@@ -630,7 +630,11 @@ fn a_store_takes_each_result_of_its_value() {
 		"function pick = (count: Integer): Array<Integer> => {\n\tlet items = make()\n\tlet other = loop {\n\t\tif count > 0 {\n\t\t\tbreak items\n\t\t}\n\t\tbreak []\n\t}\n\tother\n}\n",
 	];
 	for source in moved {
-		assert_eq!(moves_of(&format!("{header}{source}"), "items"), [true], "{source}");
+		assert_eq!(
+			moves_of(&format!("{header}{source}"), "items"),
+			[true],
+			"{source}"
+		);
 	}
 	let read_later = "function pick = (flag: Boolean): Integer => {\n\tlet items = make()\n\tlet other = if flag { items } else { [] }\n\tother.length + items.length\n}\n";
 	assert_eq!(

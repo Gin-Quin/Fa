@@ -77,16 +77,28 @@ impl Walker<'_> {
 	/// A store of a value: a conditional stores the value of the branch
 	/// taken, a block its final expression.
 	fn note_store(&mut self, value: NodeId) {
+		for result in self.stored_results(value) {
+			self.copy_sites.insert(result);
+		}
+	}
+
+	/// The values a stored value may result in, each stored as if written
+	/// in its place: the reachable results of a conditional, a block or a
+	/// loop (`result_inputs`), at any depth; itself for any other value.
+	pub(crate) fn stored_results(&self, value: NodeId) -> Vec<NodeId> {
+		let mut results = Vec::new();
 		let mut pending = vec![value];
 		while let Some(node) = pending.pop() {
 			let node = self.strip_groups(node);
-			match crate::lower::copies::result_inputs(&self.tree, node) {
+			if self.a.has_flags(node, NodeFlags::UNREACHABLE) {
+				continue;
+			}
+			match crate::lower::copies::result_inputs(&self.tree, &self.a, node) {
 				Some(inputs) => pending.extend(inputs),
-				None => {
-					self.copy_sites.insert(node);
-				}
+				None => results.push(node),
 			}
 		}
+		results
 	}
 
 	/// The use of a name node: a local itself, or the place an alias designates.

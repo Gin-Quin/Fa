@@ -76,10 +76,15 @@ pub fn place_root(tree: &TypedSyntaxTree, analysis: &Analysis, n: NodeId) -> Opt
 	root(tree, analysis, n)?.local()
 }
 
-/// The values a conditional or a block results in: the branches of an
-/// `if`, `when`, `catch` or `??`, the final expression of a block. `None`
-/// for any other node, whose value is its own.
-pub fn result_inputs(tree: &TypedSyntaxTree, node: NodeId) -> Option<Vec<NodeId>> {
+/// The values a conditional, a block or a loop results in: the branches of
+/// an `if`, `when`, `catch` or `??`, the final expression of a block, the
+/// reachable `break` values of a loop. `None` for any other node, whose
+/// value is its own.
+pub fn result_inputs(
+	tree: &TypedSyntaxTree,
+	analysis: &Analysis,
+	node: NodeId,
+) -> Option<Vec<NodeId>> {
 	Some(match syntax::view(tree, node) {
 		View::Group(inner) | View::Do(inner) | View::Try(inner) => vec![inner],
 		View::If {
@@ -95,6 +100,11 @@ pub fn result_inputs(tree: &TypedSyntaxTree, node: NodeId) -> Option<Vec<NodeId>
 		} => vec![expression, handler],
 		View::Fallback { operands } => operands.iter().collect(),
 		View::Block { statements } => statements.last().into_iter().collect(),
+		View::Loop(_) => analysis
+			.loop_results
+			.get(&node)
+			.cloned()
+			.unwrap_or_default(),
 		_ => return None,
 	})
 }
@@ -108,9 +118,8 @@ pub fn value_place_root(
 	analysis: &Analysis,
 	n: NodeId,
 ) -> Option<PlaceRoot> {
-	let branches = match (result_inputs(tree, n), syntax::view(tree, n)) {
+	let branches = match (result_inputs(tree, analysis, n), syntax::view(tree, n)) {
 		(Some(branches), _) => branches,
-		(None, View::Loop(_)) => analysis.loop_results.get(&n).cloned().unwrap_or_default(),
 		// `a.b`, `a[i]`, `a?.b`, `(a ?? b).c`: a part of the target's place
 		(
 			None,

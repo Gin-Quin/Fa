@@ -964,13 +964,20 @@ impl Walker<'_> {
 		}
 	}
 
-	/// Consumes what `value` reads when its type is move-only: a local or a
+	/// Consumes what `value` reads, or each value it results in (the branch
+	/// of a conditional, `stored_results`), when its type is move-only: a local or a
 	/// parameter as a whole, or a field of one (a partial move: the value
 	/// can't be used whole until the field is assigned again). A value not
 	/// owned here (a `use`, a loop variable, `self`) can't give a field up:
 	/// `MEM002`, saying to move the whole value.
 	fn consume_local(&mut self, value: NodeId, handles: bool) {
-		let value = self.strip_groups(value);
+		for result in self.stored_results(value) {
+			self.consume_result(result, handles);
+		}
+	}
+
+	/// [`Self::consume_local`] of one result of the stored value.
+	fn consume_result(&mut self, value: NodeId, handles: bool) {
 		let ty = self.a.type_of(value);
 		if !self.body.flow.reachable || !self.s.types.is_move_only(ty) {
 			return;

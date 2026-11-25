@@ -394,6 +394,60 @@ mod tests {
 		Diagnostic::new(&codes::values::E_ERR_8, location, "x").with_fix(fix)
 	}
 
+	/// Of two overlapping fixes, the first is applied through the file
+	/// writer and the second waits for the next run; a file without a fix
+	/// is not written.
+	#[test]
+	fn overlapping_fixes_wait_for_the_next_run() {
+		use std::os::unix::fs::MetadataExt;
+		let directory = std::env::temp_dir().join(format!("fa-overlap-{}", std::process::id()));
+		std::fs::create_dir_all(&directory).unwrap();
+		let root = std::fs::canonicalize(&directory).unwrap();
+		let editable = |name: &str| Editable {
+			path: root.join(name),
+			root: root.clone(),
+		};
+		let text = "abcdef";
+		std::fs::write(root.join("main.fa"), text).unwrap();
+		std::fs::write(root.join("other.fa"), text).unwrap();
+		let inode = std::fs::metadata(root.join("other.fa")).unwrap().ino();
+		let mut report = Report::default();
+		let diagnostics = [fixable(1, 3, "12"), fixable(2, 4, "34")];
+		report.file("main.fa", Some(editable("main.fa")), text, &diagnostics);
+		let unfixable = Diagnostic::new(&codes::values::E_ERR_8, fixable(0, 1, "").location, "x");
+		report.file("other.fa", Some(editable("other.fa")), text, &[unfixable]);
+		let fixed = report.apply_fixes();
+		assert_eq!(fixed.changed, vec![("main.fa".to_string(), 1)]);
+		assert!(fixed.failures.is_empty(), "{:?}", fixed.failures);
+		assert_eq!(
+			std::fs::read_to_string(root.join("main.fa")).unwrap(),
+			"a12def"
+		);
+		let other = std::fs::metadata(root.join("other.fa")).unwrap();
+		assert_eq!(other.ino(), inode);
+		assert_eq!(
+			std::fs::read_to_string(root.join("other.fa")).unwrap(),
+			text
+		);
+		// the next run applies the second one, found again on the new text
+		let mut report = Report::default();
+		report.file(
+			"main.fa",
+			Some(editable("main.fa")),
+			"a12def",
+			&[fixable(3, 4, "34")],
+		);
+		assert_eq!(
+			report.apply_fixes().changed,
+			vec![("main.fa".to_string(), 1)]
+		);
+		assert_eq!(
+			std::fs::read_to_string(root.join("main.fa")).unwrap(),
+			"a1234ef"
+		);
+		std::fs::remove_dir_all(&directory).unwrap();
+	}
+
 	/// The fixes are applied to the text that was analysed; a file changed
 	/// since is kept and reported, and doesn't stop the others; a file not
 	/// on the disk, or whose targets read two texts, is not written.

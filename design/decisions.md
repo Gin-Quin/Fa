@@ -3125,5 +3125,9 @@ Task `local-captures` (causes A and C of the audit of outer references).
    call applies its function's (`apply_closure_effects`, shared by `apply_call_effects` and
    `check_start_do`): the task collects them as its writes, so a block that writes a capture
    conflicts with the caller's later uses (`REF013`) as `start f()` does. They were stored by
-   `finish_effects` and never replayed (found by the review of this task). Its effects on
-   module-level values are not applied (an existing fixture relies on it: `design/todo.md`).
+   `finish_effects` and never replayed (found by the review of this task).
+5. **One rule for a started block's effects, module-level values included** (the lead, after
+   the review): they are effects of the function that starts it, as for a lambda it calls or a
+   function it starts, so that function declares its module-level ones (`EFF001` otherwise).
+   `packages/cli/tests/programs/tasks-awaited-starter.fa` relied on the gap and now declares
+   `mutates completed` (output unchanged).

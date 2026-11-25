@@ -200,7 +200,7 @@ A task uses:
 
 - the arguments of the started call,
 - the local values a `start do` block uses,
-- the module-level values in the effects of the started function (`mutates people.size`),
+- the module-level values in the effects of the started function (`mutates people.size`), or of the `start do` block: a block's effects are effects of the function that starts it, which declares them like the effects of a function it starts (`mutates completed` for a block doing `completed += 1`),
 - its [requirements](/advanced/requirements#requirements-and-concurrency).
 
 **Thread-safe values are the exception**: the methods of a `Mutex`, an atomic or a `Channel` don't declare `mutates self`, so several tasks can use the same one at once (see [thread safety](#thread-safety-and-synchronization)).

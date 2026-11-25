@@ -221,13 +221,18 @@ impl Walker<'_> {
 	}
 
 	/// The target is evaluated: the place itself is held until the store,
-	/// except the new key a plain `=` may add to a map (its map is held).
+	/// except a variable (written as itself) and the new key a plain `=` may
+	/// add to a map (its map is held).
 	pub(crate) fn end_target(&mut self, target: NodeId, plain: bool) {
 		self.holding_target = None;
 		let inserts = plain
 			&& matches!(self.view(self.strip_groups(target)), View::Index { target: map, .. }
 				if self.map_key(self.type_of(self.strip_groups(map))).is_some());
-		if !inserts && let Some(symbol) = self.hold_reference(target) {
+		let name = matches!(self.view(self.strip_groups(target)), View::Name(_));
+		if !inserts
+			&& !name
+			&& let Some(symbol) = self.hold_reference(target)
+		{
 			self.target_holds.push((target, symbol));
 		}
 	}

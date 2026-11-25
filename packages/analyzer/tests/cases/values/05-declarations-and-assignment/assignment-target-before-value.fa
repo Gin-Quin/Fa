@@ -53,7 +53,7 @@ console.log(assignEveryTarget() catch _ => "index error")
 -- prints: update value
 -- prints: [10, 22, 3] [1, 2, 30] [1, 40] [("ana", 1), ("bao", 50)] [{ name = "Cleo", age = 80 }] [{ members = [{ name = "Bao", age = 70 }] }]
 
--- the index is out of bounds: the value is still computed, then the write fails
+-- the index is out of bounds: the target fails before the value is computed
 function assignOutside = (): Integer throws IndexError => {
 	mutable items = [1, 2, 3]
 	try items[at("outside", 5)] = give("outside", 7)
@@ -61,7 +61,6 @@ function assignOutside = (): Integer throws IndexError => {
 }
 console.log(assignOutside() catch _ => -1)
 -- prints: outside target
--- prints: outside value
 -- prints: -1
 
 -- at compile time: the order recorded in a string, and `.=` computes every

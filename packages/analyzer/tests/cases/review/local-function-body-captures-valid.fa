@@ -107,5 +107,12 @@ function popped = (): Integer => {
 mutable values: Array<Integer> = [7, 8, 9]
 console.log(sameFunction(), secondFunction(), poolDelete(), poolClear(), replacedOwner())
 -- prints: 5 5 Ana Bao el
-console.log(try parameterOwner(values), inBranch(true), inBranch(false), nested(), capturedIterator(), popped())
+console.log(
+	try parameterOwner(values)
+	inBranch(true)
+	inBranch(false)
+	nested()
+	capturedIterator()
+	popped()
+)
 -- prints: 11 6 5 1 3 3

@@ -538,7 +538,7 @@ impl Generator<'_> {
 		}
 		let helper = self.helper("faMapIndex");
 		let mut arguments = vec![map.text, key.text];
-		if let Some(formatter) = self.formatter(key_ty) {
+		if let Some(formatter) = self.top_level_formatter(key_ty) {
 			arguments.push(formatter);
 		}
 		js::call(helper, &arguments)

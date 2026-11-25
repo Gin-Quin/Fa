@@ -1,0 +1,133 @@
+-- An argument passed by reference, a receiver and the container of an index
+-- are held from where they are evaluated to where they are used (the call, the
+-- read): each form has the verdict of its twin, written with `use` and `let`.
+type Row = {
+	cells: Array<Integer>
+	function total = (self, extra: Integer): Integer => self.cells.length + extra
+}
+function advance = <Item>(rows: Array<Item>): Integer mutates rows => {
+	rows.delete(0)
+	0
+}
+function show = (row: Array<Integer>, index: Integer): Integer => row.length + index
+function add = (left: Integer, right: Integer): Integer => left + right
+function pick = <Item>(rows: Array<Item>, index: Integer): Item in rows throws IndexError => try rows[index]
+
+-- an argument with no name invalidated by a later argument: REF013 (its twin: REF001)
+function call = (): Integer => {
+	mutable rows = [[1, 2, 3], [4]]
+	show(rows[0], advance(rows)) -- error: REF013
+}
+function callTwin = (): Integer => {
+	mutable rows = [[1, 2, 3], [4]]
+	use first = rows[0]
+	let second = advance(rows)
+	show(first, second) -- error: REF001
+}
+
+-- a name that is a reference: REF001, as its twin
+function alias = (): Integer => {
+	mutable rows = [[1, 2, 3], [4]]
+	use row = rows[0]
+	show(row, advance(rows)) -- error: REF001
+}
+function aliasTwin = (): Integer => {
+	mutable rows = [[1, 2, 3], [4]]
+	use row = rows[0]
+	use first = row
+	let second = advance(rows)
+	show(first, second) -- error: REF001
+}
+
+-- a reference parameter, held like any name that designates a reference
+function parameter = (rows: Array<Array<Integer>>, row: Array<Integer> in rows): Integer mutates rows => {
+	show(row, advance(rows)) -- error: REF001
+}
+
+-- named arguments are evaluated in the order they are written
+function named = (): Integer => {
+	mutable rows = [[1, 2, 3], [4]]
+	show(row = rows[0], index = advance(rows)) -- error: REF013
+}
+function namedReversed = (): Integer throws IndexError => {
+	mutable rows = [[1, 2, 3], [4]]
+	show(index = advance(rows), row = try rows[0])
+}
+
+-- the receiver of a method, built in or declared
+function builtinReceiver = (): Integer => {
+	mutable rows = [[1, 2, 3], [4]]
+	rows[0].push(advance(rows)) -- error: REF013
+	rows.length
+}
+function builtinReceiverTwin = (): Integer => {
+	mutable rows = [[1, 2, 3], [4]]
+	use first = rows[0]
+	let second = advance(rows)
+	first.push(second) -- error: REF001
+	rows.length
+}
+function receiver = (): Integer => {
+	mutable table = [Row { cells = [1] }, Row { cells = [2] }]
+	table[0].total(advance(table)) -- error: REF013
+}
+function receiverField = (): Integer => {
+	mutable table = [Row { cells = [1] }, Row { cells = [2] }]
+	table[0].cells.push(advance(table)) -- error: REF013
+	table.length
+}
+
+-- an argument that is a call returning a reference
+function referenceCall = (): Integer throws IndexError => {
+	mutable rows = [[1, 2, 3], [4]]
+	show(try pick(rows, 0), advance(rows)) -- error: REF013
+}
+function referenceCallTwin = (): Integer throws IndexError => {
+	mutable rows = [[1, 2, 3], [4]]
+	use first = try pick(rows, 0)
+	let second = advance(rows)
+	show(first, second) -- error: REF001
+}
+
+-- the container of an index that runs code, in a read
+function indexRead = (): Integer throws IndexError => {
+	mutable rows = [[1, 2, 3], [4]]
+	try rows[0][advance(rows)] -- error: REF013
+}
+function indexReadTwin = (): Integer throws IndexError => {
+	mutable rows = [[1, 2, 3], [4]]
+	use first = rows[0]
+	let second = advance(rows)
+	try first[second] -- error: REF001
+}
+
+-- stricter than the twin, as for a target: a later argument replaces the
+-- variable (compile time passed the new array, Bun the old one)
+function rootReplaced = (): Integer => {
+	mutable items = [1, 2, 3]
+	show(items, do {
+		items = [8] -- error: REF013
+		0
+	})
+}
+
+-- accepted: a flat value with no field is loaded when it is evaluated (its
+-- twin is a `let`), a later argument that runs nothing holds nothing, and the
+-- variable itself may grow or shrink
+function loaded = (): Integer => {
+	mutable counts = [1, 2, 3]
+	add(counts[0], advance(counts))
+}
+function loadedOptional = (): Integer => {
+	mutable counts = [1, 2, 3]
+	add(counts.get(1) ?? 0, counts.pop() ?? 0)
+}
+function quiet = (): Integer => {
+	mutable rows = [[1, 2, 3], [4]]
+	show(rows[0], rows.length)
+}
+function rootShrinks = (): Integer => {
+	mutable items = [1, 2, 3]
+	show(items, advance(items))
+}
+console.log("{loaded()} {loadedOptional()} {quiet()} {namedReversed() catch _ => -1} {rootShrinks()}") -- prints: 1 5 5 1 2

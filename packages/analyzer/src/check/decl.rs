@@ -621,7 +621,8 @@ impl Walker<'_> {
 		};
 		// a name assigned as a whole is written, not used (foreign.rs)
 		self.access_roots.insert(self.strip_groups(target));
-		let (place, rejected) = self.assignment_place(target);
+		let ((place, rejected), held) =
+			self.held_target(target, value, true, |w| w.assignment_place(target));
 		// a name assigned as a whole is written, not read: it has its declared
 		// type, and no narrowing to re-validate in the next rounds of a loop
 		let name = self.strip_groups(target);
@@ -631,6 +632,7 @@ impl Walker<'_> {
 		}
 		let expected = (!self.s.types.is_recovering(place.ty)).then_some(place.ty);
 		let actual = self.check(value, expected);
+		self.release(held);
 		self.sink(value, actual, place.ty);
 		let parameter = !rejected
 			&& !place.below

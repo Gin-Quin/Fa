@@ -1,0 +1,141 @@
+-- skip-target: native wasm native-freestanding
+-- An assignment evaluates its target with its checks before its value: an
+-- index out of bounds in any step fails before the value is computed, on
+-- every engine (`at` prints, `give` and `text` don't).
+type Person = { name: String, age: Integer }
+type Team = { members: Array<Person> }
+
+function at = (label: String, position: Integer): Integer => {
+	console.log("{label} target")
+	position
+}
+function give = (label: String, value: Integer): Integer => {
+	console.log("{label} value")
+	value
+}
+function text = (label: String): String => {
+	console.log("{label} value")
+	"a string long enough to be allocated on the heap {label}"
+}
+
+function plain = (): Integer throws IndexError => {
+	mutable items = [1, 2, 3]
+	try items[at("plain", 5)] = give("plain", 7)
+	items.length
+}
+function nested = (): Integer throws IndexError => {
+	mutable teams = [Team { members = [Person { name = "Bao", age = 12 }] }]
+	try teams[at("nested", 5)].members[at("member", 0)].age = give("nested", 70)
+	0
+}
+function plainString = (): Integer throws IndexError => {
+	mutable names = ["a", "b"]
+	try names[at("string", 5)] = text("string")
+	0
+}
+function fieldString = (): Integer throws IndexError => {
+	mutable people = [Person { name = "Bao", age = 12 }]
+	try people[at("fieldstring", 3)].name = text("fieldstring")
+	0
+}
+function compound = (): Integer throws IndexError => {
+	mutable items = [1, 2]
+	try items[at("compound", 5)] += give("compound", 1)
+	0
+}
+function update = (): Integer throws IndexError => {
+	mutable people = [Person { name = "Bao", age = 12 }]
+	try people[at("update", 4)] .= { name = text("update") }
+	0
+}
+console.log(plain() catch _ => -1)
+-- prints: plain target
+-- prints: -1
+console.log(nested() catch _ => -1)
+-- prints: nested target
+-- prints: -1
+console.log(plainString() catch _ => -1)
+-- prints: string target
+-- prints: -1
+console.log(fieldString() catch _ => -1)
+-- prints: fieldstring target
+-- prints: -1
+console.log(compound() catch _ => -1)
+-- prints: compound target
+-- prints: -1
+console.log(update() catch _ => -1)
+-- prints: update target
+-- prints: -1
+
+-- at compile time: the order recorded in a string
+type Trace = { text: String }
+function record = (trace: Trace, label: String, value: Integer): Integer mutates trace => {
+	trace.text += "{label} "
+	value
+}
+function recordNested = (trace: Trace): Integer throws IndexError mutates trace => {
+	mutable teams = [Team { members = [Person { name = "Bao", age = 12 }] }]
+	try teams[record(trace, "team", 5)].members[record(trace, "member", 0)].age = record(trace, "value", 70)
+	0
+}
+function recordField = (trace: Trace): Integer throws IndexError mutates trace => {
+	mutable people = [Person { name = "Bao", age = 12 }]
+	try people[record(trace, "person", 3)].age = record(trace, "value", 1)
+	0
+}
+function recordPlain = (trace: Trace): Integer throws IndexError mutates trace => {
+	mutable items = [1, 2]
+	try items[record(trace, "item", 3)] = record(trace, "value", 1)
+	0
+}
+function recordCompound = (trace: Trace): Integer throws IndexError mutates trace => {
+	mutable items = [1, 2]
+	try items[record(trace, "compound", 3)] += record(trace, "value", 1)
+	0
+}
+function recordUpdate = (trace: Trace): Integer throws IndexError mutates trace => {
+	mutable points = [Person { name = "Bao", age = 12 }]
+	try points[record(trace, "update", 3)] .= { age = record(trace, "value", 1) }
+	0
+}
+function recordMapKey = (trace: Trace): Integer mutates trace => {
+	mutable scores: Map<Integer, Integer> = [(1, 1)]
+	scores[record(trace, "key", 2)] = record(trace, "value", 5)
+	scores[record(trace, "key", 2)] += record(trace, "value", 5)
+	scores.size
+}
+function recordAll = (): String => {
+	mutable trace = Trace { text = "" }
+	let a = recordNested(trace) catch _ => -1
+	trace.text += "| "
+	let b = recordField(trace) catch _ => -1
+	trace.text += "| "
+	let c = recordPlain(trace) catch _ => -1
+	trace.text += "| "
+	let d = recordCompound(trace) catch _ => -1
+	trace.text += "| "
+	let e = recordUpdate(trace) catch _ => -1
+	trace.text += "| "
+	let f = recordMapKey(trace)
+	"{trace.text}{a} {b} {c} {d} {e} {f}"
+}
+static compiled = recordAll()
+console.log(compiled) -- prints: team | person | item | compound | update | key value key value -1 -1 -1 -1 -1 2
+console.log(recordAll()) -- prints: team | person | item | compound | update | key value key value -1 -1 -1 -1 -1 2
+
+-- a key in the middle of a target is a read: a missing key fails as
+-- `rows[key]` does, before the value, and nothing is inserted
+function fillRow = (trace: Trace, rows: Map<String, Array<Integer>>, key: String): Integer throws IndexError | KeyNotFound mutates trace, rows => {
+	try rows[key][0] = record(trace, "{key} value", 5)
+	try rows["a"][0]
+}
+function fillRows = (): String => {
+	mutable trace = Trace { text = "" }
+	mutable rows: Map<String, Array<Integer>> = [("a", [1, 2])]
+	let found = fillRow(trace, rows, "a") catch _ => -1
+	let missing = fillRow(trace, rows, "b") catch _ => -2
+	"{trace.text}{found} {missing} {rows}"
+}
+static compiledRows = fillRows()
+console.log(compiledRows) -- prints: a value 5 -2 [("a", [5, 2])]
+console.log(fillRows()) -- prints: a value 5 -2 [("a", [5, 2])]

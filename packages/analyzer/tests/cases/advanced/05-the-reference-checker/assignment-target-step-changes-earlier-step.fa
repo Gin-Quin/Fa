@@ -1,0 +1,57 @@
+-- Each evaluated step of an assignment's target is held until the store, as
+-- `use row = rows[0]` would be: a call in a later step must not change or
+-- invalidate an earlier one (`=`, `op=`, `.=`). Compute it first with `let`.
+type Cell = { value: Integer }
+type Team = { members: Array<Integer> }
+
+function advance = (rows: Array<Array<Integer>>): Integer mutates rows => {
+	rows.delete(0)
+	0
+}
+function advanceCells = (rows: Array<Array<Cell>>): Integer mutates rows => {
+	rows.delete(0)
+	0
+}
+function grow = (table: Map<String, Array<Integer>>): Integer mutates table => {
+	for key in 0..64 {
+		table["{key}"] = [key]
+	}
+	0
+}
+function renew = (team: Team): Integer mutates team => {
+	team.members = [5]
+	0
+}
+function count = (rows: Array<Array<Integer>>): Integer => rows.length - 2
+function bump = (others: Array<Integer>): Integer mutates others => {
+	others.push(1)
+	0
+}
+
+function refused = (): Void throws IndexError => {
+	mutable rows = [[1], [2]]
+	try rows[0][advance(rows)] = 7 -- error: REF013
+	try rows[0][advance(rows)] += 7 -- error: REF013
+	mutable cells = [[Cell { value = 1 }], [Cell { value = 2 }]]
+	try cells[0][advanceCells(cells)] .= { value = 7 } -- error: REF013
+	mutable table: Map<String, Array<Integer>> = [("a", [1])]
+	try table["a"][grow(table)] = 7 -- error: REF013
+	-- accepted, as its twin `use members = team.members`: a field is held,
+	-- not the array in it
+	mutable team = Team { members = [1] }
+	try team.members[renew(team)] = 7
+}
+
+function accepted = (): String throws IndexError => {
+	mutable rows = [[1], [2]]
+	-- a later step that only reads the earlier one
+	try rows[0][count(rows)] = 7
+	-- a later step that changes another collection
+	mutable others = [1]
+	try rows[1][bump(others)] += 10
+	-- the step computed first
+	let position = advance(rows)
+	try rows[0][position] = 9
+	"{rows} {others}"
+}
+console.log(accepted() catch _ => "index error") -- prints: [[9]] [1, 1]

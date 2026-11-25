@@ -286,10 +286,21 @@ impl Walker<'_> {
 		} else {
 			self.lambda_call_writes.take()
 		};
+		// an argument is held from its evaluation to the call when a later one
+		// can run code, and the receiver when any can (references.rs)
+		let held = self.held.len();
+		let last_running = binding
+			.expected
+			.iter()
+			.rposition(|&(value, _)| !self.runs_nothing(value, true));
+		if last_running.is_some() {
+			self.hold_receiver(callee);
+		}
 		let mut rounds = 1;
 		let mut round = 0;
 		while round < rounds {
 			if round == 1 {
+				self.held.truncate(held);
 				self.pop_flow_buffer(false);
 				self.push_flow_buffer();
 				if let Some(start) = &start {
@@ -300,7 +311,8 @@ impl Walker<'_> {
 				sibling_writes = self.lambda_call_writes.take().unwrap_or_default();
 				self.lambda_entry_writes = sibling_writes.clone();
 			}
-			for &(value, expected) in &binding.expected {
+			for (position, &(value, expected)) in binding.expected.iter().enumerate() {
+				let holds = last_running.is_some_and(|last| position < last);
 				let expected = expected.map(|expected| substitute(self, expected));
 				if is_extern && let Some(expected) = expected {
 					let index = positions
@@ -309,6 +321,9 @@ impl Walker<'_> {
 						.unwrap_or(usize::MAX);
 					let mutated = self.param_mutated(sig, index);
 					self.check_c_argument(value, expected, mutated);
+					if holds {
+						self.hold_argument(value);
+					}
 					continue;
 				}
 				if callee_effects
@@ -340,6 +355,9 @@ impl Walker<'_> {
 					self.check(value, expected)
 				};
 				self.kept_by = saved_kept_by;
+				if holds {
+					self.hold_argument(value);
+				}
 				if let Some(expected) = expected {
 					// a callback that throws, given to a built-in: the built-in
 					// throws its errors (design/decisions.md)
@@ -547,6 +565,7 @@ impl Walker<'_> {
 			let name = self.tree.text(callee.index()).to_string();
 			self.resolve_requirements(n, &name, &requires)
 		};
+		self.release(held);
 		self.check_reference_arguments(n, sig);
 		self.apply_call_effects(n, callee, sig.effects);
 		self.record_reference_result(n, callee, sig);

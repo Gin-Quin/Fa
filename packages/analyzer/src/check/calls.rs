@@ -989,7 +989,7 @@ impl Walker<'_> {
 				self.s.types.unify(data, actual, &bindings, &mut candidates);
 				self.resolve_candidates(&mut bindings, &candidates, &mut problems);
 			}
-			self.finish_bindings(&mut bindings, &mut problems);
+			self.finish_bindings(&mut bindings, &mut problems, true);
 			if self.type_of(n).is_unset() {
 				for (code, message) in problems {
 					let diagnostic = self.diagnostic(code, n, message);

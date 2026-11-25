@@ -278,19 +278,10 @@ impl Walker<'_> {
 				return TypeId::UNKNOWN;
 			}
 			let mut bindings = Bindings::new(&params);
-			for (index, &param) in params.iter().enumerate() {
-				let ty = match args.get(index) {
-					Some(&arg) => arg,
-					None => {
-						let default = w.s.types.param(param).default;
-						w.s.types.substitute(default, &bindings)
-					}
-				};
-				bindings.types[index] = ty;
-			}
-			let mut problems = Vec::new();
+			bindings.types[..args.len()].copy_from_slice(&args);
 			w.explicit_written_origins(&mut bindings, arguments);
-			w.check_constraints(&mut bindings, &mut problems, false);
+			let mut problems = Vec::new();
+			w.finish_bindings(&mut bindings, &mut problems, false);
 			for (code, message) in problems {
 				let diagnostic = w.diagnostic(code, n, message);
 				w.report(diagnostic);
@@ -503,12 +494,14 @@ impl Walker<'_> {
 		}
 	}
 
-	/// The defaults of the parameters still unbound, then `GN015` for the
-	/// others (bound to `UNKNOWN`).
+	/// Completes bindings wherever type parameters are bound: the defaults of
+	/// the parameters still unbound, `GN015` for the others (bound to
+	/// `UNKNOWN`), then the constraints (`check_constraints`).
 	pub(super) fn finish_bindings(
 		&mut self,
 		bindings: &mut Bindings,
 		problems: &mut Vec<(&'static crate::diagnostics::CodeInfo, String)>,
+		values: bool,
 	) {
 		for index in 0..bindings.params.len() {
 			if !bindings.types[index].is_unset() {
@@ -532,6 +525,7 @@ impl Walker<'_> {
 			));
 			bindings.types[index] = TypeId::UNKNOWN;
 		}
+		self.check_constraints(bindings, problems, values);
 	}
 
 	/// Checks the constraints of complete bindings: a union constraint binds
@@ -840,7 +834,6 @@ impl Walker<'_> {
 				.unify(declared, actual, &bindings, &mut candidates);
 			self.resolve_candidates(&mut bindings, &candidates, &mut problems);
 		}
-		self.finish_bindings(&mut bindings, &mut problems);
 		for &(value, declared) in arguments {
 			if let Some(declared) = declared {
 				self.infer_written_origin(declared, value, &mut bindings);
@@ -852,7 +845,7 @@ impl Walker<'_> {
 			.iter()
 			.find_map(|&(value, _)| self.written_item_decl(value));
 		let saved = std::mem::replace(&mut self.receiver_decl, written);
-		self.check_constraints(&mut bindings, &mut problems, true);
+		self.finish_bindings(&mut bindings, &mut problems, true);
 		self.receiver_decl = saved;
 		(bindings, problems, synthesized)
 	}
@@ -1050,31 +1043,45 @@ impl Walker<'_> {
 		let args = self.generic_arguments(&explicit, arguments);
 		self.set_flag(n, crate::analysis::NodeFlags::GENERIC_APPLICATION);
 		self.memo(n, |w| {
-			if args.len() > explicit.len() {
-				let message = format!("this function takes {} type arguments", explicit.len());
-				let diagnostic = w.diagnostic(&GN007, n, message);
-				w.report(diagnostic);
-				return TypeId::UNKNOWN;
-			}
-			let mut bindings = Bindings::new(params);
-			for (&param, &arg) in explicit.iter().zip(&args) {
-				let index = params
-					.iter()
-					.position(|&candidate| candidate == param)
-					.expect("an explicit generic parameter");
-				bindings.types[index] = arg;
-			}
-			let mut problems = Vec::new();
-			w.finish_bindings(&mut bindings, &mut problems);
-			w.explicit_written_origins(&mut bindings, arguments);
-			w.check_constraints(&mut bindings, &mut problems, false);
-			for (code, message) in problems {
-				let diagnostic = w.diagnostic(code, n, message);
-				w.report(diagnostic);
-			}
-			w.record_instantiation(n, &bindings);
-			w.s.types.substitute(ty, &bindings)
+			w.explicit_instance(n, ty, params, &explicit, &args, arguments)
 		})
+	}
+
+	/// The instance of the generic function type `ty` for the type arguments
+	/// `args` written at `n` for the `explicit` ones of its `params`; the
+	/// others take their defaults (`GN007` for too many).
+	fn explicit_instance(
+		&mut self,
+		n: NodeId,
+		ty: TypeId,
+		params: &[ParamId],
+		explicit: &[ParamId],
+		args: &[TypeId],
+		arguments: NodeList<'_>,
+	) -> TypeId {
+		if args.len() > explicit.len() {
+			let message = format!("this function takes {} type arguments", explicit.len());
+			let diagnostic = self.diagnostic(&GN007, n, message);
+			self.report(diagnostic);
+			return TypeId::UNKNOWN;
+		}
+		let mut bindings = Bindings::new(params);
+		for (&param, &arg) in explicit.iter().zip(args) {
+			let index = params
+				.iter()
+				.position(|&candidate| candidate == param)
+				.expect("an explicit generic parameter");
+			bindings.types[index] = arg;
+		}
+		self.explicit_written_origins(&mut bindings, arguments);
+		let mut problems = Vec::new();
+		self.finish_bindings(&mut bindings, &mut problems, false);
+		for (code, message) in problems {
+			let diagnostic = self.diagnostic(code, n, message);
+			self.report(diagnostic);
+		}
+		self.record_instantiation(n, &bindings);
+		self.s.types.substitute(ty, &bindings)
 	}
 
 	/// Whether an argument is written as a type (D18): a type name, a type
@@ -1147,11 +1154,16 @@ impl Walker<'_> {
 		let mut bindings = bindings;
 		let mut problems = Vec::new();
 		self.resolve_candidates(&mut bindings, &candidates, &mut problems);
-		self.finish_bindings(&mut bindings, &mut problems);
-		if !problems.is_empty() {
-			return Some(TypeId::UNKNOWN);
+		self.finish_bindings(&mut bindings, &mut problems, true);
+		// a refused instance keeps its type, so that the call around infers
+		// its other parameters without a second diagnostic
+		if problems.is_empty() {
+			self.record_instantiation(n, &bindings);
 		}
-		self.record_instantiation(n, &bindings);
+		for (code, message) in problems {
+			let diagnostic = self.diagnostic(code, n, message);
+			self.report_once_on(n, diagnostic);
+		}
 		Some(self.s.types.substitute(actual, &bindings))
 	}
 
@@ -1282,26 +1294,7 @@ impl Walker<'_> {
 		let args = self.generic_arguments(&params, arguments);
 		self.set_flag(n, crate::analysis::NodeFlags::GENERIC_APPLICATION);
 		Some(self.memo(n, |w| {
-			if args.len() != params.len() {
-				let message = format!("this function takes {} type arguments", params.len());
-				let diagnostic = w.diagnostic(&GN007, n, message);
-				w.report(diagnostic);
-				return TypeId::UNKNOWN;
-			}
-			let mut bindings = Bindings::new(&params);
-			for (index, &arg) in args.iter().enumerate() {
-				bindings.types[index] = arg;
-			}
-			let mut problems = Vec::new();
-			w.finish_bindings(&mut bindings, &mut problems);
-			w.explicit_written_origins(&mut bindings, arguments);
-			w.check_constraints(&mut bindings, &mut problems, false);
-			for (code, message) in problems {
-				let diagnostic = w.diagnostic(code, n, message);
-				w.report(diagnostic);
-			}
-			w.record_instantiation(n, &bindings);
-			w.s.types.substitute(ty, &bindings)
+			w.explicit_instance(n, ty, &params, &params, &args, arguments)
 		}))
 	}
 

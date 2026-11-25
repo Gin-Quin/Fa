@@ -1,0 +1,7 @@
+-- note: the member of a constrained generic union checks the constraint of the parameter its data binds (audit T1)
+type Box<Value: Integer | Float> = Union {
+	Full = Value
+	Empty
+}
+let good = Box.Full(2)
+let bad = Box.Full("x") -- error: GN010

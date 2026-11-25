@@ -94,8 +94,12 @@ fn ordinary_scalars_literals_and_type_level_values() {
 			"{}",
 			types.display(ty)
 		);
-		assert!((types.ownership(ty) == Ownership::Ordinary));
-		assert!(!types.is_structure(ty) && !types.is_unique(ty) && !(types.ownership(ty) == Ownership::SharedHandle));
+		assert_eq!(types.ownership(ty), Ownership::Ordinary);
+		assert!(
+			!types.is_structure(ty)
+				&& !types.is_unique(ty)
+				&& types.ownership(ty) != Ownership::SharedHandle
+		);
 	}
 }
 
@@ -136,7 +140,7 @@ fn ordinary_objects_and_transitive_structure_owners() {
 	let mut types = TypeStore::new();
 	let name = field(&mut types, "name", TypeId::STRING);
 	let ordinary = types.object(&[name], None);
-	assert!((types.ownership(ordinary) == Ownership::Ordinary));
+	assert_eq!(types.ownership(ordinary), Ownership::Ordinary);
 	let array = types.array(TypeId::INTEGER);
 	let mut nested = array;
 	for _ in 0..30 {
@@ -172,17 +176,17 @@ fn only_synchronization_handles_share_and_their_payloads_are_boundaries() {
 		SyncKind::AtomicBoolean,
 	] {
 		let handle = types.intern(TypeKind::Sync(kind, array));
-		assert!((types.ownership(handle) == Ownership::SharedHandle));
+		assert_eq!(types.ownership(handle), Ownership::SharedHandle);
 		assert!(!types.is_unique(handle) && !types.is_structure(handle));
 		let stored = field(&mut types, "handle", handle);
 		let object = types.object(&[stored], None);
 		assert!(
-			(types.ownership(object) == Ownership::Ordinary),
+			types.ownership(object) == Ownership::Ordinary,
 			"the object owns a bounded handle, not its payload"
 		);
 	}
 	let ordering = types.intern(TypeKind::Sync(SyncKind::Ordering, TypeId::NONE));
-	assert!((types.ownership(ordering) == Ownership::Ordinary));
+	assert_eq!(types.ownership(ordering), Ownership::Ordinary);
 }
 
 #[test]
@@ -205,7 +209,11 @@ fn tasks_resources_and_all_builtin_lifetime_owners_are_unique() {
 	}
 	for ty in unique {
 		assert!(types.is_unique(ty), "{}", types.display(ty));
-		assert!(!(types.ownership(ty) == Ownership::Ordinary) && !types.is_structure(ty) && !(types.ownership(ty) == Ownership::SharedHandle));
+		assert!(
+			types.ownership(ty) != Ownership::Ordinary
+				&& !types.is_structure(ty)
+				&& types.ownership(ty) != Ownership::SharedHandle
+		);
 		let owned = field(&mut types, "owned", ty);
 		let object = types.object(&[owned], None);
 		let tuple = types.tuple(&[TypeId::STRING, object]);
@@ -232,13 +240,13 @@ fn nonowning_edges_and_callable_signatures_do_not_own_their_targets() {
 		function,
 		types.intern(TypeKind::CString),
 	] {
-		assert!((types.ownership(ty) == Ownership::Ordinary));
+		assert_eq!(types.ownership(ty), Ownership::Ordinary);
 	}
 	for flags in [FieldFlags::RELATION, FieldFlags::METHOD] {
 		let mut borrowed = field(&mut types, "borrowed", task);
 		borrowed.flags = flags;
 		let object = types.object(&[borrowed], None);
-		assert!((types.ownership(object) == Ownership::Ordinary));
+		assert_eq!(types.ownership(object), Ownership::Ordinary);
 	}
 }
 
@@ -261,7 +269,7 @@ fn fixed_c_arrays_propagate_their_item_category() {
 	}
 	let opaque = nominal(&mut types, "Opaque", NominalKind::CStruct, &[]);
 	let opaque = types.nominal_type(opaque);
-	assert!((types.ownership(opaque) == Ownership::Ordinary));
+	assert_eq!(types.ownership(opaque), Ownership::Ordinary);
 }
 
 #[test]
@@ -281,7 +289,7 @@ fn named_union_masks_and_individual_members_use_only_their_payloads() {
 	let structured = types.member(nominal, 1);
 	let unique = types.member(nominal, 70);
 	assert!(types.is_unique(all));
-	assert!((types.ownership(ordinary) == Ownership::Ordinary));
+	assert_eq!(types.ownership(ordinary), Ownership::Ordinary);
 	assert!(types.is_structure(structured));
 	assert!(types.is_unique(unique));
 	let mask = types.mask(&[3, 0]);
@@ -320,12 +328,14 @@ fn recursion_through_borrowed_or_shared_storage_does_not_own_a_cycle() {
 	let next = field(&mut types, "next", reference);
 	let link = types.object(&[next], None);
 	types.set_rec_target(rec, link);
-	assert!((types.ownership(rec) == Ownership::Ordinary) && (types.ownership(link) == Ownership::Ordinary));
+	assert!(
+		types.ownership(rec) == Ownership::Ordinary && types.ownership(link) == Ownership::Ordinary
+	);
 	let key = types.decl_key(module, &["Cell"], 0);
 	let rec = types.recursive_reference(key, "Cell", &[], false);
 	let mutex = types.intern(TypeKind::Sync(SyncKind::Mutex, rec));
 	types.set_rec_target(rec, mutex);
-	assert!((types.ownership(rec) == Ownership::SharedHandle));
+	assert_eq!(types.ownership(rec), Ownership::SharedHandle);
 }
 
 #[test]
@@ -334,7 +344,7 @@ fn shared_children_are_not_mistaken_for_a_recursive_value() {
 	let scalar = field(&mut types, "value", TypeId::INTEGER);
 	let ordinary = types.object(&[scalar], None);
 	let pair = types.tuple(&[ordinary, ordinary]);
-	assert!((types.ownership(pair) == Ownership::Ordinary));
+	assert_eq!(types.ownership(pair), Ownership::Ordinary);
 }
 
 #[test]
@@ -371,12 +381,12 @@ fn generic_instances_depend_on_data_fields_not_phantom_arguments() {
 		members: crate::ids::SymListId::EMPTY,
 	});
 	let phantom = types.object(&[], Some(nominal));
-	assert!((types.ownership(phantom) == Ownership::Ordinary));
+	assert_eq!(types.ownership(phantom), Ownership::Ordinary);
 	let mutex = types.intern(TypeKind::Sync(SyncKind::Mutex, parameter_ty));
 	let task = types.intern(TypeKind::Task(parameter_ty, parameter_ty));
-	assert!((types.ownership(mutex) == Ownership::SharedHandle) && types.is_unique(task));
+	assert!(types.ownership(mutex) == Ownership::SharedHandle && types.is_unique(task));
 	let (_, value_parameter) = parameter(&mut types, true);
-	assert!((types.ownership(value_parameter) == Ownership::Ordinary));
+	assert_eq!(types.ownership(value_parameter), Ownership::Ordinary);
 }
 
 #[test]
@@ -412,9 +422,9 @@ fn open_errors_are_structures_and_concrete_errors_follow_their_payload() {
 	let code = types.member(nominal, 0);
 	let data = types.member(nominal, 1);
 	let shared = types.member(nominal, 2);
-	assert!((types.ownership(code) == Ownership::Ordinary));
+	assert_eq!(types.ownership(code), Ownership::Ordinary);
 	assert!(types.is_structure(data));
-	assert!((types.ownership(shared) == Ownership::SharedHandle));
+	assert_eq!(types.ownership(shared), Ownership::SharedHandle);
 }
 
 #[test]
@@ -541,3 +551,58 @@ fn strings_are_ordinary_and_bytes_are_structures() {
 	assert_eq!(types.ownership(TypeId::STRING), Ownership::Ordinary);
 }
 
+#[test]
+fn every_shape_of_the_page_table_has_its_category() {
+	let mut types = TypeStore::new();
+	let id = field(&mut types, "id", TypeId::INTEGER);
+	let name = field(&mut types, "name", TypeId::STRING);
+	let record = types.object(&[id, name], None);
+	assert_eq!(types.ownership(record), Ownership::Ordinary);
+	let integers = types.array(TypeId::INTEGER);
+	let shared = types.intern(TypeKind::Sync(SyncKind::Mutex, integers));
+	assert_eq!(types.ownership(shared), Ownership::SharedHandle);
+	let owner = nominal(&mut types, "File", NominalKind::Resource, &[]);
+	let resource = types.object(&[id], Some(owner));
+	let resources = types.array(resource);
+	assert!(types.is_unique(resources) && !types.is_structure(resources));
+	let held = field(&mut types, "file", resource);
+	let composite = types.object(&[held, name], None);
+	assert!(types.is_unique(composite));
+	let (_, parameter) = parameter(&mut types, false);
+	assert_eq!(types.ownership(parameter), Ownership::Dependent);
+}
+
+#[test]
+fn a_recursive_reference_is_classified_again_once_its_target_is_set() {
+	let mut types = TypeStore::new();
+	let module = types.module("ownership");
+	let key = types.decl_key(module, &["Tree"], 0);
+	let rec = types.recursive_reference(key, "Tree", &[], true);
+	let children = types.array(rec);
+	assert_eq!(types.ownership(rec), Ownership::Unresolved);
+	assert_eq!(types.ownership(children), Ownership::Unresolved);
+	assert!(
+		types.ownership_cache.is_empty(),
+		"no incomplete answer is cached"
+	);
+	let next = types.optional(rec);
+	let next = field(&mut types, "next", next);
+	let value = field(&mut types, "value", TypeId::INTEGER);
+	let node = types.object(&[value, next], None);
+	types.set_rec_target(rec, node);
+	assert!(types.is_structure(rec) && types.is_structure(children));
+	assert_eq!(types.ownership_cache.get(&rec), Some(&Ownership::Structure));
+}
+
+#[test]
+fn known_uniqueness_is_cached_even_beside_an_unfinished_part() {
+	let mut types = TypeStore::new();
+	let module = types.module("ownership");
+	let key = types.decl_key(module, &["Later"], 0);
+	let unfinished = types.recursive_reference(key, "Later", &[], true);
+	let task = task(&mut types);
+	let pair = types.tuple(&[unfinished, task]);
+	assert!(types.is_unique(pair));
+	types.set_rec_target(unfinished, TypeId::STRING);
+	assert!(types.is_unique(pair) && types.ownership_cache.contains_key(&pair));
+}

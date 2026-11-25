@@ -400,7 +400,8 @@ pub(crate) fn parse_expression_right(
 				&& !matches!(
 					context.at(left),
 					Node::Integer(_)
-						| Node::Number(_) | Node::BigInteger(_)
+						| Node::Number(_)
+						| Node::BigInteger(_)
 						| Node::Group { .. }
 						| Node::Invalid
 				) {

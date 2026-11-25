@@ -163,12 +163,13 @@ impl Walker<'_> {
 					if self.covered_above(ty, &coverage) {
 						self.report_unreachable_arm(pattern);
 					} else if !self.body.flow.reachable
-						&& entry.reachable && self
-						.s
-						.types
-						.union_members(&subject_ty)
-						.iter()
-						.all(|&part| matches!(self.s.types.kind(part), TypeKind::Int(_)))
+						&& entry.reachable
+						&& self
+							.s
+							.types
+							.union_members(&subject_ty)
+							.iter()
+							.all(|&part| matches!(self.s.types.kind(part), TypeKind::Int(_)))
 					{
 						self.unreachable_arm(n, subject, pattern, &mut entry);
 					}
@@ -184,7 +185,8 @@ impl Walker<'_> {
 					// the arms above handle every value of the subject's type,
 					// whatever is known of it (`W-WHEN-2`)
 					if position > 0
-						&& entry.reachable && self.covers_every_member(subject_ty, &coverage.covered)
+						&& entry.reachable
+						&& self.covers_every_member(subject_ty, &coverage.covered)
 					{
 						let diagnostic = self.diagnostic(
 							&W_WHEN_2,

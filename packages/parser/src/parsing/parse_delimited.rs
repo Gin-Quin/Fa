@@ -61,7 +61,8 @@ pub(crate) fn parse_delimited<'source, T>(
 			&& !matches!(
 				context.kind(),
 				TokenKind::Comma | TokenKind::Stop | TokenKind::End
-			) && !context.kind().is_closing()
+			)
+			&& !context.kind().is_closing()
 		{
 			context.go_to_next_token();
 		}

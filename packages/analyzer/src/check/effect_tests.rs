@@ -613,3 +613,28 @@ fn copying_a_closure_keeps_its_escape_checks() {
 		["REF021"]
 	);
 }
+
+/// A value that leaves through a result position (a branch, a block, a
+/// loop's `break` value) leaves as it would written directly: a task taken
+/// there is consumed (`MEM002` on a later read), and the last use of a
+/// local there moves.
+#[test]
+fn a_store_takes_each_result_of_its_value() {
+	let branch = include_str!(
+		"../../../../design/reviews/repros/moves-consumed-parameters/store-of-a-branch.fa"
+	);
+	assert!(codes(branch).contains(&"MEM002"), "{:?}", messages(branch));
+	let header = "function make = (): Array<Integer> => [1]\n";
+	let moved = [
+		"function pick = (flag: Boolean): Array<Integer> => {\n\tlet items = make()\n\tlet other = if flag { items } else { [] }\n\tother\n}\n",
+		"function pick = (count: Integer): Array<Integer> => {\n\tlet items = make()\n\tlet other = loop {\n\t\tif count > 0 {\n\t\t\tbreak items\n\t\t}\n\t\tbreak []\n\t}\n\tother\n}\n",
+	];
+	for source in moved {
+		assert_eq!(moves_of(&format!("{header}{source}"), "items"), [true], "{source}");
+	}
+	let read_later = "function pick = (flag: Boolean): Integer => {\n\tlet items = make()\n\tlet other = if flag { items } else { [] }\n\tother.length + items.length\n}\n";
+	assert_eq!(
+		moves_of(&format!("{header}{read_later}"), "items"),
+		[false, false]
+	);
+}

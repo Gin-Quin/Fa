@@ -1700,23 +1700,13 @@ impl Walker<'_> {
 						.into_iter()
 						.filter_map(|place| self.place_symbol(place))
 						.any(|symbol| !self.is_function_local(symbol));
-					// the functions given stay with the function only in its locals
 					let receivers = self.callee_receiver_places(callee);
-					let local = !receivers.is_empty()
-						&& receivers.iter().all(|&place| {
-							self.place_symbol(place)
-								.is_some_and(|symbol| self.is_function_local(symbol))
-						});
 					for argument in &info.arguments {
 						if let Argument::Given(value) = argument {
 							if outside {
 								self.task_stored(*value);
 							}
-							if local {
-								self.escape_closures(self.evaluated_origins(*value), n);
-							} else {
-								self.escape(*value, n);
-							}
+							self.escape_into(*value, &receivers, n);
 							// an item stored is a copy, maybe a move (moves.rs)
 							self.note_copy_site(*value);
 						}
@@ -2868,8 +2858,12 @@ impl Walker<'_> {
 				.syms
 				.resolve(self.a.symbols.symbol(symbol).name)
 				.to_string();
+			let why = match &self.kept_by {
+				Some(why) => format!("line {line}: {why}"),
+				None => format!("line {line}"),
+			};
 			let message = format!(
-				"`{name}` is captured by copy, since the closure escapes (line {line}): the write would be lost. Return the new value, or keep the state in a field"
+				"`{name}` is captured by copy, since the closure escapes ({why}): the write would be lost. Return the new value, or keep the state in a field"
 			);
 			let diagnostic =
 				self.diagnostic(&crate::diagnostics::codes::advanced::REF021, write, message);

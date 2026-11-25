@@ -32,7 +32,7 @@ use fa_parser::TypedSyntaxTree;
 use crate::analysis::FnParam;
 use crate::check::Walker;
 use crate::flow::values::{CallableOrigin, ValueOrigins};
-use crate::ids::{NodeId, Sym, SymbolId};
+use crate::ids::{NodeId, PlaceId, Sym, SymbolId};
 use crate::symbols::{Resolution, SymbolKind};
 use crate::syntax::{self, View};
 use crate::types::{ParamSig, TypeKind};
@@ -133,6 +133,22 @@ impl Walker<'_> {
 		}
 	}
 
+	/// `value` stored into `places`: it escapes, unless every place is a
+	/// local of the function, where its closures escape but the parameters
+	/// it carries stay with the function.
+	pub(crate) fn escape_into(&mut self, value: NodeId, places: &[PlaceId], at: NodeId) {
+		let local = !places.is_empty()
+			&& places.iter().all(|&place| {
+				self.place_symbol(place)
+					.is_some_and(|symbol| self.is_function_local(symbol))
+			});
+		if local {
+			self.escape_closures(self.evaluated_origins(value), at);
+		} else {
+			self.escape(value, at);
+		}
+	}
+
 	/// The argument `value` of a parameter (`name`) that the callee keeps
 	/// escapes; its diagnostics name the callee and the parameter.
 	pub(crate) fn escape_kept_argument(
@@ -177,7 +193,9 @@ impl Walker<'_> {
 				self.recursive_arguments.clear();
 			}
 		}
-		parameter_bits(params, |(param, _)| self.kept_parameters.contains(&param.symbol))
+		parameter_bits(params, |(param, _)| {
+			self.kept_parameters.contains(&param.symbol)
+		})
 	}
 
 	/// The recorded arguments whose parameter is kept escape, until none is.
@@ -210,8 +228,9 @@ impl Walker<'_> {
 			return;
 		};
 		let mut sig = self.s.types.sig(sig);
-		let stored =
-			parameter_bits(&info.params, |param| self.kept_parameters.contains(&param.symbol));
+		let stored = parameter_bits(&info.params, |param| {
+			self.kept_parameters.contains(&param.symbol)
+		});
 		if sig.stored == stored {
 			return;
 		}

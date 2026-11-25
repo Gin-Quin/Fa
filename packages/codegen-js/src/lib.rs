@@ -18,6 +18,10 @@
 //! assert!(output.program.contains("console.log(String(a + 1));"));
 //! ```
 
+// The boundary of the engines (design/resolved-forms.md §5.1): no raw read of the analysis
+// outside a function marked `#[expect(deprecated, reason = "raw: <family>")]`, and no stale mark.
+#![deny(deprecated, unfulfilled_lint_expectations)]
+
 mod declarations;
 mod generate;
 pub mod js;

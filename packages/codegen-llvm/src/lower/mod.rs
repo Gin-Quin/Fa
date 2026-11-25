@@ -2731,6 +2731,7 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 		}
 	}
 
+	#[expect(deprecated, reason = "raw: 3")]
 	fn expr_inner(&mut self, node: NodeId) -> Result<Val<'ctx>, Error> {
 		// a value computed at compile time (advanced brief §12): scalars and
 		// strings; the other values are compiled from their expression

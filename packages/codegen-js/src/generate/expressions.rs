@@ -44,6 +44,7 @@ impl Generator<'_> {
 	}
 
 	/// The JavaScript of an expression, before its reactive instrumentation.
+	#[expect(deprecated, reason = "raw: 3")]
 	fn expr_value(&mut self, n: NodeId) -> Expr {
 		// `f then g`, `chain[1..]`: a function calling the steps in turn
 		if let Some(steps) = self.analysis.compositions.get(&n).cloned() {

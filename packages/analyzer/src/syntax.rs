@@ -453,6 +453,7 @@ pub enum View<'t> {
 	/// `not x`
 	Not(NodeId),
 	/// `a ?? b ?? c`, folds left.
+	#[deprecated(note = "raw contract: read through fa_analyzer::lower, design/resolved-forms.md")]
 	Fallback { operands: NodeList<'t> },
 	/// `a is T`, `a is not T`
 	Is {

@@ -2207,6 +2207,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	/// local analysis: the last reference in the source, not in a loop or a
 	/// lambda that its declaration is outside of, not in an assignment whose
 	/// target reads it).
+	#[expect(deprecated, reason = "raw: 1")]
 	pub(crate) fn movable_local(&self, node: NodeId, repr: Repr) -> Option<Slot<'ctx>> {
 		let mut inner = node;
 		while let View::Group(group) = self.view(inner) {

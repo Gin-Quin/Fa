@@ -24,6 +24,9 @@
 //! - [`ide`]: the queries of editors (hover, definition, completions);
 //! - [`lower`]: desugarings shared by the backends (the decision list of a `when`).
 
+// The raw reading interfaces are marked for the engines only (design/resolved-forms.md §5.1).
+#![allow(deprecated)]
+
 pub mod analysis;
 pub mod builtins;
 pub mod c_library;

@@ -730,16 +730,16 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		self.item_place(node, array, position, index)
 	}
 
-	/// The receiver of a step of a place, then the step's operand: a field,
-	/// an element or a reference is held as its address and loaded after the
-	/// operand, which may replace its content (`team.members[renew(team)] =
-	/// 7`). A variable is read first: the operand can't replace it (`REF013`).
+	/// The receiver of a step of a place, then the step's operand: a place
+	/// is held as its address and loaded after the operand, which may replace
+	/// its content (`team.members[renew(team)] = 7`); another receiver is a
+	/// value.
 	pub(crate) fn held_receiver(
 		&mut self,
 		target: NodeId,
 		operand: NodeId,
 	) -> Result<(Val<'ctx>, Val<'ctx>), Error> {
-		if !matches!(self.view(self.ungrouped(target)), View::Name(_)) && self.is_place(target) {
+		if self.is_place(target) {
 			let slot = self.place(target)?;
 			let operand = self.expr(operand)?;
 			return Ok((self.load(slot)?, operand));

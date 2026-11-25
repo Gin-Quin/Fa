@@ -10,6 +10,6 @@ function run = (): String throws IndexError => {
 	try team.members[renew(team)] = 7
 	"{team.members}"
 }
-static compiled = run()
+static compiled = run() catch _ => "index error"
 console.log(compiled) -- prints: [7, 6]
 console.log(run() catch _ => "index error") -- prints: [7, 6]

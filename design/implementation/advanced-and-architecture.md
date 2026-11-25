@@ -1159,6 +1159,7 @@ The rules (memory-management page): objects inline; collections own the heap; ev
 - `MEM001` a recursive type without an indirection through a union or an optional: "`Node` has infinite size" (`next: Node`). Recursion through `T?`, a named union, a collection (`Array<Folder>`) is fine.
 - Recursion is allowed through named declarations only; polymorphic recursion is an error (types brief).
 - A move-only value (task — out of scope —, a `destroy` type, a worker handle, a `Subscription`) used after it was moved: `MEM002` "`database` was moved at line 7".
+- `MEM005` an error payload owns a unique value (a Task, a resource, a built-in lifetime owner, or a composite owning one): carry an identifier, a path or a message that describes the resource instead (lead, 2026-11-16). Shared synchronization handles are allowed.
 - A `Void` value can't be bound with `let`.
 
 ### 6.2 Copies and moves

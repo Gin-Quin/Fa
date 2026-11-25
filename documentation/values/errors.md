@@ -39,6 +39,13 @@ type ApiError = Errors {
 }
 ```
 
+The data of an error is data: an error is copied as it travels (thrown, caught, stored, printed), so its payload cannot own a [unique value](/advanced/memory-management#unique-values), which has a single owner: a `Task`, a resource with `destroy`, a built-in lifetime owner such as a `TcpStream` or a `Subscription`, or any value owning one through its fields, tuples, optionals, unions or collections. The declaration is refused with `MEM005`, on the payload of the member: carry data that describes the resource instead, like an identifier, a path or a message, and keep the resource with its owner. The shared synchronization handles (`Mutex`, `Channel` and the atomics) are allowed: copying one shares the same handle. A generic payload satisfies the same rule at each concrete instantiation.
+
+```fa
+type Failure = Errors { Bad = { task: Task<Integer> } } -- error: MEM005
+-- keep an identifier or a description of the task in the payload, and the Task outside it
+```
+
 ## The `Error` type
 
 Every member of an `Errors` type satisfies the built-in `Error` type: a value typed `Error` accepts any error. `Error` only exposes `toString(): String`, which gives the qualified name of the member and its data, like `ApiError.NetworkError { message = "Connection lost" }`; to read the data of an error, narrow it to its member first. Use `is` to tell error types apart in a union:

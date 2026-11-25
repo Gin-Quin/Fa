@@ -64,7 +64,7 @@ duplicate[0] = 72
 console.log(bytes[0], duplicate[0]) -- 104 72
 ```
 
-The open `Error` type is conservatively a structure, never unique: a last use moves it, and keeping both values needs `copy` (`MEM004`). A concrete error member uses its payload's category. See [errors](/values/errors#declaring-error-types).
+The open `Error` type is conservatively a structure, never unique: a last use moves it, and keeping both values needs `copy` (`MEM004`). A concrete error member uses its payload's category, which the language requires never to be unique (`MEM005`; the declarations the analyzer does not check yet are listed under [Integration status](#integration-status)). See [errors](/values/errors#declaring-error-types).
 
 A copy preserves contents, not spare capacity. Reserve the destination separately if it needs more room.
 
@@ -386,6 +386,7 @@ Across workers, use an independent copy, a common `Mutex`, or a proven exclusive
 | `MEM002` | Value was moved or invalidated; it cannot be used here. A partial move names the exact path and move line; the whole owner is invalid until the field is assigned again. Also: a borrowed resource or a field needed by its destructor cannot transfer ownership. | Use the new owner, copy copyable data before moving, acquire a new resource, or transfer the complete resource. |
 | `MEM003` | `T` is unique or owns a unique value and can't be copied; move it instead. An escaping capture cannot own it either. | Move the owner, create a new resource, or keep the closure nonescaping. `copy` cannot fix this. |
 | `MEM004` | Copying `T` duplicates a structure; write `copy value` explicitly or stop using the source so it can move. | Write `copy` at the storage site; for a capture, first create a local snapshot and capture its last use. |
+| `MEM005` | The payload of an error member owns a unique value: an error is copied as it travels, and a unique value has one owner. Reported once per member, on its payload, naming the member and the unique field or payload. | Carry data that describes the resource (an identifier, a path, a message) and keep the resource with its owner. |
 
 The following deliberately invalid example documents `MEM004`. Enforcement is a later implementation slice:
 
@@ -450,6 +451,8 @@ Copy/read/write/drop operations and binary worker codecs are generated at build 
 ### Integration status
 
 The category of a type is one query of the type store, `TypeStore::ownership` (`packages/analyzer/src/types/ownership.rs`): an iterative walk of the owned data (fields other than relations and methods, collection items and keys, tuple items, union alternatives, the payloads a named union's mask selects, recursive targets) that stops at every boundary of the table (a Task, a resource, a built-in lifetime owner, a synchronization handle, a type parameter); a cycle of owned data is a structure. A walk that reads an unfinished declaration answers `Unresolved`, unless it finds a unique value. The answer is not cached.
+
+`MEM005` reads this query once the file's declarations are complete (`finish_error_payloads` in `check/errors.rs`): a payload whose category is `Unique` is refused. A `Dependent` payload (`Bad = { item: Item }`) is not checked at its instantiations yet (`Failure<Task<Integer>>` is accepted), and an `Unresolved` one is not refused: a payload owning an instance of a generic union (`{ held: Maybe<Task<Integer>> }`) is accepted (`design/todo.md`).
 
 The `copy` syntax and existing copy operations are available in this slice. The category query exists; its use by the checks, `MEM004`, complete `MEM003`, alias/branch/loop moves, unique-resource borrows, portable generic/capture conditions, recursive moves and binary transport are the subsequent ownership slices. The rules above are the specification those slices must satisfy; current acceptance of a prohibited copy is not permission to rely on it.
 

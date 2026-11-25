@@ -1,0 +1,57 @@
+-- an error payload is data: plain values and collections are accepted, and
+-- they travel with the error
+
+type ApiError = Errors {
+	AuthenticationError = {
+		userId: String?
+	}
+	TimeoutError = {
+		duration: Integer
+	}
+	NetworkError = {
+		message: String
+	}
+}
+
+type StoreError = Errors {
+	Missing = { keys: Array<String> }
+	Closed = { descriptor: Int32, path: String }
+}
+
+function fetch = (attempt: Integer): String throws ApiError => {
+	if attempt == 0 {
+		throw ApiError.NetworkError { message = "Connection lost" }
+	}
+	if attempt == 1 {
+		throw ApiError.TimeoutError { duration = 30 }
+	}
+	if attempt == 2 {
+		throw ApiError.AuthenticationError { userId = "ada" }
+	}
+	return "data"
+}
+
+function read = (key: String): Integer throws StoreError => {
+	if key == "missing" {
+		throw StoreError.Missing { keys = [key, "other"] }
+	}
+	throw StoreError.Closed { descriptor = 4, path = "/tmp/store" }
+}
+
+console.log(fetch(0) catch error => error.toString()) -- prints: ApiError.NetworkError { message = "Connection lost" }
+console.log(fetch(1) catch error => error.toString()) -- prints: ApiError.TimeoutError { duration = 30 }
+console.log(fetch(2) catch error => error.toString()) -- prints: ApiError.AuthenticationError { userId = "ada" }
+console.log(fetch(3) catch error => error.toString()) -- prints: data
+let missing = read("missing") catch error => {
+	if error is StoreError.Missing {
+		console.log(error.keys.length) -- prints: 2
+	}
+	-1
+}
+let closed = read("closed") catch error => {
+	if error is StoreError.Closed {
+		console.log(error.path) -- prints: /tmp/store
+	}
+	-1
+}
+console.log(missing + closed) -- prints: -2

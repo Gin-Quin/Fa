@@ -1187,7 +1187,7 @@ impl Walker<'_> {
 			.generic_declaration_value(n, actual, target)
 			.unwrap_or(actual);
 		// a generic function given where a function type is expected (generics.rs)
-		let actual = match self.instantiate_function_value(n, actual, target) {
+		let actual = match self.instantiate_function_value(n, actual, target, None) {
 			Some(instance) if self.s.types.is_recovering(instance) => return,
 			Some(instance) => instance,
 			None => actual,

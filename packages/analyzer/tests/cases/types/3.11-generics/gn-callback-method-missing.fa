@@ -1,0 +1,8 @@
+-- note: a callback whose argument's written type lacks the method its constraint requires is refused, even when another type with the same fields has it (review of T1)
+type Dog = { name: String, function describe = (self): String => "dog {self.name}" }
+type Plain = { name: String }
+function describe = <Item: { describe: (self) => String }>(item: Item): String => item.describe()
+let dog = Dog { name = "Ada" }
+let plain = Plain { name = "Bea" }
+let plains = [plain]
+console.log(plains.map(describe)) -- error: GN013

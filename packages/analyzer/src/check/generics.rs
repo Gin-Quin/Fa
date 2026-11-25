@@ -10,6 +10,7 @@
 
 use std::sync::Arc;
 
+use crate::analysis::WrittenType;
 use crate::check::Walker;
 use crate::diagnostics::codes::types::{
 	GN003, GN004, GN005, GN007, GN010, GN011, GN013, GN014, GN015, GN020, GN031, TY003,
@@ -765,6 +766,7 @@ impl Walker<'_> {
 		sig: crate::types::FnSig,
 		free: &[ParamId],
 		expected: Option<TypeId>,
+		callee: NodeId,
 	) -> (
 		Bindings,
 		Vec<(&'static crate::diagnostics::CodeInfo, String)>,
@@ -790,7 +792,7 @@ impl Walker<'_> {
 		}
 		let mut candidates = Candidates::default();
 		let mut synthesized = Vec::new();
-		let mut lambdas = Vec::new();
+		let mut callbacks = Vec::new();
 		for &(value, declared) in arguments {
 			let Some(declared) = declared else {
 				continue;
@@ -800,43 +802,54 @@ impl Walker<'_> {
 				continue;
 			}
 			if matches!(self.view(value), View::Lambda { .. }) {
-				lambdas.push((value, declared));
+				callbacks.push((value, declared, None));
 				continue;
 			}
-			let mut actual = self.check(value, None);
+			let actual = self.check(value, None);
 			synthesized.push(value);
-			// a generic function given as a callback: instantiated by the callback type
-			if (!self.free_params(actual).is_empty() || !self.own_generics(actual).is_empty())
-				&& let Some(instance) = self.instantiate_function_value(value, actual, current)
-			{
-				actual = instance;
+			// a generic function given as a callback: instantiated by the
+			// callback type once the other arguments are known
+			if !self.free_params(actual).is_empty() || !self.own_generics(actual).is_empty() {
+				callbacks.push((value, declared, Some(actual)));
+				continue;
 			}
 			self.s
 				.types
 				.unify(declared, actual, &bindings, &mut candidates);
 		}
 		self.resolve_candidates(&mut bindings, &candidates, &mut problems);
-		// lambdas once their parameter types are known (`map` infers `Result`)
-		for (value, declared) in lambdas {
+		for &(value, declared) in arguments {
+			if let Some(declared) = declared {
+				self.infer_written_origin(declared, value, &mut bindings);
+			}
+		}
+		// lambdas and generic functions once their parameter types are known
+		// (`map` infers `Result`), with the written types of those parameters:
+		// bound here, or held by the receiver of a method (`cats.map(describe)`)
+		let receiver = self.receiver_written_type(callee);
+		for (value, declared, checked) in callbacks {
 			let current = self.s.types.substitute(declared, &bindings);
-			let mut actual = self.check(value, Some(current));
-			// a generic lambda given as a callback: instantiated by the callback type
-			if !self.own_generics(actual).is_empty()
-				&& let Some(instance) = self.instantiate_function_value(value, actual, current)
-			{
+			let mut actual = match checked {
+				Some(actual) => actual,
+				None => {
+					synthesized.push(value);
+					self.check(value, Some(current))
+				}
+			};
+			if (!self.free_params(actual).is_empty() || !self.own_generics(actual).is_empty())
+				&& let Some(instance) = self.instantiate_function_value(
+					value,
+					actual,
+					current,
+					Some((declared, &bindings, receiver.clone())),
+				) {
 				actual = instance;
 			}
-			synthesized.push(value);
 			let mut candidates = Candidates::default();
 			self.s
 				.types
 				.unify(declared, actual, &bindings, &mut candidates);
 			self.resolve_candidates(&mut bindings, &candidates, &mut problems);
-		}
-		for &(value, declared) in arguments {
-			if let Some(declared) = declared {
-				self.infer_written_origin(declared, value, &mut bindings);
-			}
 		}
 		// the methods a constraint requires are those of the type written for
 		// the argument (`Cat { … }`), not of another type with the same fields
@@ -851,7 +864,7 @@ impl Walker<'_> {
 
 	/// The declaration identity accompanying an inferred data type. The
 	/// structural unifier intentionally ignores it; method selection cannot.
-	fn infer_written_origin(&mut self, declared: TypeId, value: NodeId, bindings: &mut Bindings) {
+	pub(super) fn infer_written_origin(&mut self, declared: TypeId, value: NodeId, bindings: &mut Bindings) {
 		if let Some(origin) = self.written_origin(value) {
 			self.infer_type_origin(declared, origin, bindings);
 		}
@@ -1124,11 +1137,17 @@ impl Walker<'_> {
 	/// A generic function used as a value where a function type is expected
 	/// (`names.map(identity)`): instantiated by unifying the two types. The
 	/// value node records the arguments. `None` when it is not one.
+	///
+	/// `call` is the callback's declared type and the bindings of the call
+	/// it is given to: the written types of the arguments bound there are
+	/// those of the callback's parameters (the methods a constraint requires
+	/// are resolved on them, `infer_type_origin`).
 	pub(super) fn instantiate_function_value(
 		&mut self,
 		n: NodeId,
 		actual: TypeId,
 		target: TypeId,
+		call: Option<(TypeId, &Bindings, Option<(TypeId, WrittenType)>)>,
 	) -> Option<TypeId> {
 		if !matches!(self.s.types.kind(actual), TypeKind::Function(_))
 			|| !matches!(self.s.types.kind(target), TypeKind::Function(_))
@@ -1145,12 +1164,26 @@ impl Walker<'_> {
 		if free.is_empty() {
 			return None;
 		}
-		let bindings = Bindings::new(&free);
+		// already instantiated by the call it is given to, which knew the
+		// written types of its parameters: that instance is kept
+		if call.is_none()
+			&& let Some(&list) = self.a.instantiations.get(&n)
+		{
+			let bindings = Bindings {
+				params: free,
+				types: self.s.types.list_items(list).to_vec(),
+				..Default::default()
+			};
+			return Some(self.s.types.substitute(actual, &bindings));
+		}
+		let mut bindings = Bindings::new(&free);
 		let mut candidates = Candidates::default();
 		self.s
 			.types
 			.unify(actual, target, &bindings, &mut candidates);
-		let mut bindings = bindings;
+		if let Some((declared, outer, receiver)) = call {
+			self.callback_origins(actual, declared, outer, receiver, &mut bindings);
+		}
 		let mut problems = Vec::new();
 		self.resolve_candidates(&mut bindings, &candidates, &mut problems);
 		self.finish_bindings(&mut bindings, &mut problems, true);
@@ -1164,6 +1197,101 @@ impl Walker<'_> {
 			self.report_once_on(n, diagnostic);
 		}
 		Some(self.s.types.substitute(actual, &bindings))
+	}
+
+	/// The written types of a callback's parameters: those bound to the
+	/// parameters of its declared type by the call it is given to, else
+	/// those held by the receiver of the method called.
+	fn callback_origins(
+		&mut self,
+		actual: TypeId,
+		declared: TypeId,
+		outer: &Bindings,
+		receiver: Option<(TypeId, WrittenType)>,
+		bindings: &mut Bindings,
+	) {
+		let (TypeKind::Function(actual), TypeKind::Function(declared)) = (
+			self.s.types.kind(actual),
+			self.s.types.kind(self.s.types.unfold(declared)),
+		) else {
+			return;
+		};
+		let actual = self
+			.s
+			.types
+			.params(self.s.types.sig(actual).params)
+			.to_vec();
+		let declared = self
+			.s
+			.types
+			.params(self.s.types.sig(declared).params)
+			.to_vec();
+		for (parameter, declared) in actual.iter().zip(&declared) {
+			let origin = match self.s.types.kind(self.s.types.unfold(declared.ty)) {
+				TypeKind::Param(param) => outer.origins.get(&param).cloned(),
+				_ => receiver
+					.clone()
+					.and_then(|(ty, origin)| self.origin_within(ty, origin, declared.ty, 0)),
+			};
+			if let Some(origin) = origin {
+				self.infer_type_origin(parameter.ty, origin, bindings);
+			}
+		}
+	}
+
+	/// The type and the written type of the receiver of a method callee
+	/// (`self.pets` in `self.pets.map`).
+	fn receiver_written_type(&mut self, callee: NodeId) -> Option<(TypeId, WrittenType)> {
+		let tree = Arc::clone(&self.tree);
+		let View::Access { target, members } = syntax::view(&tree, self.strip_groups(callee))
+		else {
+			return None;
+		};
+		let mut origin = self.written_origin(target)?;
+		let mut ty = self.type_of(target);
+		let fields = members.len().checked_sub(1)?;
+		for member in members.iter().take(fields) {
+			let View::Name(name) = syntax::view(&tree, member) else {
+				return None;
+			};
+			let name = self.s.types.syms.intern(tree.name(name));
+			origin = self.written_field_origin(origin, name)?;
+			ty = self.type_of(member);
+		}
+		Some((ty, origin))
+	}
+
+	/// The written type of `target` inside a type `ty` written as `origin`:
+	/// `Cat` in an `Array<Cat>`.
+	fn origin_within(
+		&mut self,
+		ty: TypeId,
+		origin: WrittenType,
+		target: TypeId,
+		depth: u32,
+	) -> Option<WrittenType> {
+		if ty == target {
+			return Some(self.resolve_written_type(origin));
+		}
+		let arguments = match self.s.types.kind(self.s.types.unfold(ty)) {
+			TypeKind::Collection(
+				crate::types::CollKind::Map | crate::types::CollKind::GrowingMap,
+				item,
+				key,
+			) => vec![key, item],
+			TypeKind::Collection(_, item, _)
+			| TypeKind::Pointer(item)
+			| TypeKind::CArray(item, _) => vec![item],
+			TypeKind::Tuple(list) => self.s.types.list_items(list).to_vec(),
+			_ => return None,
+		};
+		if depth > 32 {
+			return None;
+		}
+		arguments
+			.into_iter()
+			.zip(origin.origins.iter().cloned())
+			.find_map(|(argument, origin)| self.origin_within(argument, origin?, target, depth + 1))
 	}
 
 	/// The generic parameters of a generic function type (its own, bound by

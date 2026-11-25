@@ -1,0 +1,10 @@
+-- note: a constrained generic callback calls the method of the type written for its argument, never one of another type with the same fields (review of T1)
+type Dog = { name: String, function describe = (self): String => "dog {self.name}" }
+type Cat = { name: String, function describe = (self): String => "cat {self.name}" }
+function describe = <Item: { describe: (self) => String }>(item: Item): String => item.describe()
+let dogs = [Dog { name = "Ada" }]
+let cats = [Cat { name = "Bea" }]
+console.log(dogs.map(describe))
+console.log(cats.map(describe))
+-- prints: ["dog Ada"]
+-- prints: ["cat Bea"]

@@ -38,7 +38,8 @@ use crate::diagnostics::codes::advanced::{
 	CONC010, CONC014, CONC015, CONC016, CONC017, CONC018, CONC019, REF013,
 };
 use crate::diagnostics::codes::types::{FN063, FN084};
-use crate::diagnostics::codes::values::E_TYPE_1;
+use crate::diagnostics::codes::values::{E_ERR_8, E_TYPE_1};
+use crate::diagnostics::{Fix, SourceSpan};
 use crate::ids::{NodeId, ParamId, PlaceId, SymbolId, TypeId};
 use crate::modules::FileRole;
 use crate::symbols::{Resolution, ScopeKind, SymbolKind};
@@ -253,16 +254,30 @@ impl Walker<'_> {
 		let operand = self.strip_groups(value);
 		// `await try f()`: the `try` goes first (errors.md, `E-ERR-8`)
 		if let View::Try(inner) = self.view(self.parenthesized(value))
-			&& self
-				.reported_once
-				.insert((n, crate::diagnostics::codes::values::E_ERR_8.id))
+			&& self.reported_once.insert((n, E_ERR_8.id))
 		{
-			let inner = self.tree.text(inner.index()).to_string();
-			let diagnostic = self.diagnostic(
-				&crate::diagnostics::codes::values::E_ERR_8,
-				n,
-				format!("`try` is written before `await`: write `try await {inner}`"),
+			let text = self.tree.text(inner.index()).to_string();
+			// the fix moves the `try`: inserted before `await`, removed with
+			// the spaces up to its operand, which keeps its text and comments
+			let start = self.span(n).start;
+			let removed = SourceSpan::new(
+				self.span(self.parenthesized(value)).start,
+				self.span(inner).start,
 			);
+			let fix = Fix {
+				title: "Write `try` before `await`".to_string(),
+				edits: vec![
+					self.edit(SourceSpan::new(start, start), "try "),
+					self.edit(removed, ""),
+				],
+			};
+			let diagnostic = self
+				.diagnostic(
+					&E_ERR_8,
+					n,
+					format!("`try` is written before `await`: write `try await {text}`"),
+				)
+				.with_fix(fix);
 			self.report(diagnostic);
 		}
 		let ty = match self.view(operand) {

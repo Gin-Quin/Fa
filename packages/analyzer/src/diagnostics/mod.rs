@@ -90,6 +90,22 @@ pub struct Location {
 	pub span: SourceSpan,
 }
 
+/// One edit of a fix: a span of the file and the text that replaces it (an
+/// empty span inserts). Every edit of a fix applies to the original text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TextEdit {
+	pub location: Location,
+	pub replacement: String,
+}
+
+/// A correction that is certainly what the programmer meant, applied without
+/// a choice: by `fa check --fix` and as an editor's quick fix.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Fix {
+	pub title: String,
+	pub edits: Vec<TextEdit>,
+}
+
 /// A diagnostic: a code, a message written to be acted upon, and related spans.
 #[derive(Clone, Debug)]
 pub struct Diagnostic {
@@ -103,6 +119,8 @@ pub struct Diagnostic {
 	pub location: Location,
 	/// Secondary spans with their notes (the declaration, the invalidating call…).
 	pub related: Vec<(Location, String)>,
+	/// The corrections that can be applied without a choice.
+	pub fixes: Vec<Fix>,
 }
 
 impl Diagnostic {
@@ -111,6 +129,11 @@ impl Diagnostic {
 	pub fn set_file(&mut self, file: crate::ids::FileId) {
 		let old = self.location.file;
 		self.location.file = file;
+		for edit in self.fixes.iter_mut().flat_map(|fix| &mut fix.edits) {
+			if edit.location.file == old {
+				edit.location.file = file;
+			}
+		}
 		for (location, _) in &mut self.related {
 			if location.file == old {
 				location.file = file;
@@ -126,12 +149,19 @@ impl Diagnostic {
 			message: message.into(),
 			location,
 			related: Vec::new(),
+			fixes: Vec::new(),
 		}
 	}
 
 	/// Adds a related span.
 	pub fn with_related(mut self, location: Location, note: impl Into<String>) -> Self {
 		self.related.push((location, note.into()));
+		self
+	}
+
+	/// Adds a correction that can be applied without a choice.
+	pub fn with_fix(mut self, fix: Fix) -> Self {
+		self.fixes.push(fix);
 		self
 	}
 
@@ -144,6 +174,45 @@ impl Diagnostic {
 /// Sorts diagnostics by location then code, keeping the order of equal ones.
 pub fn sort(diagnostics: &mut [Diagnostic]) {
 	diagnostics.sort_by(|a, b| a.sort_key().cmp(&b.sort_key()));
+}
+
+/// Applies fixes to the text of `file`, in their order, and counts the fixes
+/// applied. A fix is applied whole or not at all: a fix that edits another
+/// file, or with an edit that overlaps or starts with an edit already taken,
+/// is left for the next run. The edits are applied from the end of the text
+/// to its start, so that every span still points into the original text.
+pub fn apply_fixes<'a>(
+	text: &str,
+	file: FileId,
+	fixes: impl IntoIterator<Item = &'a Fix>,
+) -> (String, usize) {
+	let mut taken: Vec<&TextEdit> = Vec::new();
+	let mut applied = 0;
+	for fix in fixes {
+		let conflicts = |edit: &TextEdit| {
+			edit.location.file != file
+				|| taken
+					.iter()
+					.any(|other| overlap(edit.location.span, other.location.span))
+		};
+		if !fix.edits.iter().any(conflicts) {
+			taken.extend(&fix.edits);
+			applied += 1;
+		}
+	}
+	taken.sort_by_key(|edit| std::cmp::Reverse(edit.location.span.start));
+	let mut result = text.to_string();
+	for edit in taken {
+		let span = edit.location.span;
+		result.replace_range(span.start as usize..span.end as usize, &edit.replacement);
+	}
+	(result, applied)
+}
+
+/// Whether two edited spans can't both be applied: they share text, or start
+/// at the same offset (two insertions there have no order).
+fn overlap(first: SourceSpan, second: SourceSpan) -> bool {
+	first.start == second.start || (first.start < second.end && second.start < first.end)
 }
 
 /// Line starts of a text, to turn offsets into 1-based lines and columns.
@@ -318,6 +387,73 @@ mod tests {
 			file: FileId(0),
 			span: SourceSpan::new(start, start + 1),
 		}
+	}
+
+	fn insertion(at: u32, text: &str) -> Fix {
+		replacement(at, at, text)
+	}
+
+	fn replacement(start: u32, end: u32, text: &str) -> Fix {
+		Fix {
+			title: text.to_string(),
+			edits: vec![TextEdit {
+				location: Location {
+					file: FileId(0),
+					span: SourceSpan::new(start, end),
+				},
+				replacement: text.to_string(),
+			}],
+		}
+	}
+
+	#[test]
+	fn fixes_apply_from_the_end_and_skip_overlapping_edits() {
+		let text = "abcdef";
+		let fixes = [insertion(1, "X"), replacement(3, 5, "Y"), insertion(5, "Z")];
+		assert_eq!(
+			apply_fixes(text, FileId(0), &fixes),
+			("aXbcYZf".to_string(), 3)
+		);
+		// the second overlaps the first, the third starts where the first does
+		let fixes = [
+			replacement(1, 4, "X"),
+			replacement(3, 5, "Y"),
+			insertion(1, "Z"),
+		];
+		assert_eq!(
+			apply_fixes(text, FileId(0), &fixes),
+			("aXef".to_string(), 1)
+		);
+		// a fix that edits another file is not applied
+		let mut other = insertion(0, "X");
+		other.edits[0].location.file = FileId(1);
+		assert_eq!(
+			apply_fixes(text, FileId(0), [&other]),
+			(text.to_string(), 0)
+		);
+	}
+
+	#[test]
+	fn the_fix_of_a_try_after_await_leaves_no_diagnostic() {
+		let text = "async function one = (): Integer throws ParseError => try Integer.parse(\"1\")\n\
+			function add = (a: Integer, b: Integer) => a + b\n\
+			async function main = (): Integer throws ParseError => add(await try one(), await (try one()))\n";
+		let (session, file) = crate::analyze_source(text);
+		let diagnostics = session.diagnostics(file);
+		assert_eq!(diagnostics.len(), 2, "{diagnostics:?}");
+		let fixes = diagnostics.iter().flat_map(|diagnostic| &diagnostic.fixes);
+		let (fixed, applied) = apply_fixes(text, file, fixes);
+		assert_eq!(applied, 2);
+		assert!(
+			fixed.ends_with("add(try await one(), try await (one()))\n"),
+			"{fixed}"
+		);
+		let (session, file) = crate::analyze_source(&fixed);
+		assert!(
+			session.diagnostics(file).is_empty(),
+			"{:?}",
+			session.diagnostics(file)
+		);
 	}
 
 	#[test]

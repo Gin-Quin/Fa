@@ -109,7 +109,7 @@ use rustc_hash::FxHashMap;
 use fa_parser::TypedSyntaxTree;
 
 use crate::analysis::{Analysis, NodeFlags};
-use crate::diagnostics::{self, Code, Diagnostic, Location, SourceSpan, codes};
+use crate::diagnostics::{self, Code, Diagnostic, Location, SourceSpan, TextEdit, codes};
 use crate::flow::facts::FactStore;
 use crate::flow::{FlowState, Places};
 use crate::ids::{FileId, NodeId, PlaceId, ScopeId, SymbolId, TypeId};
@@ -1386,6 +1386,17 @@ impl Walker<'_> {
 			},
 			with_articles(message.into()),
 		)
+	}
+
+	/// An edit of a fix: `replacement` in place of `span` of the file.
+	pub fn edit(&self, span: SourceSpan, replacement: impl Into<String>) -> TextEdit {
+		TextEdit {
+			location: Location {
+				file: self.file,
+				span,
+			},
+			replacement: replacement.into(),
+		}
 	}
 
 	/// The `AN001` stub of a construct not handled yet: reported once, type

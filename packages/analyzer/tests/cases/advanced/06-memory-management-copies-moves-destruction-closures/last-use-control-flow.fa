@@ -77,3 +77,30 @@ function failing = (text: String): Integer => {
 	held + items.length
 }
 console.log(failing("3"), failing("x")) -- prints: 5 4
+
+-- a field or an item of a literal is a store: a later sibling that reads or
+-- writes the source keeps it a copy
+function laterRead = (): Integer => {
+	mutable items = [1, 2, 3]
+	let holder = { items, count = items.length }
+	items.push(4)
+	holder.items.length + holder.count + items.length
+}
+function earlierRead = (): Integer => {
+	let items = [1, 2, 3]
+	mutable holder = { count = items.length, items }
+	holder.items.push(4)
+	holder.items.length + holder.count
+}
+function laterWrite = (): Integer => {
+	mutable items = [1, 2, 3]
+	let holder = { kept = items, last = items.pop() }
+	holder.kept.length + items.length
+}
+function nested = (): Integer throws IndexError => {
+	let left = [1, 2]
+	let right = [3]
+	let pair = ([left, right], (left, 9))
+	(try pair[0][0]).length + (try pair[0][1]).length + pair[1][0].length
+}
+console.log(laterRead(), earlierRead(), laterWrite(), try nested()) -- prints: 10 7 5 5

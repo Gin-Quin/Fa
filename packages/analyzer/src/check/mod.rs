@@ -834,8 +834,15 @@ impl Walker<'_> {
 			View::Group(inner) => self.check_group(n, inner, expected),
 			View::Copy(inner) => self.check_copy(inner, expected),
 			View::EmptyGroup => self.check_empty_group(n),
-			View::Array { items } => self.check_array(n, items, expected),
-			View::Tuple { items } => self.check_tuple(n, items, expected),
+			View::Array { items } => {
+				// an item stored is a copy, maybe a move (moves.rs)
+				self.note_literal_stores(items);
+				self.check_array(n, items, expected)
+			}
+			View::Tuple { items } => {
+				self.note_literal_stores(items);
+				self.check_tuple(n, items, expected)
+			}
 			View::Spread(value) => self.check_spread(n, value),
 			View::Range {
 				start,
@@ -1013,11 +1020,13 @@ impl Walker<'_> {
 			View::Object { items } => {
 				let ty = self.check_object(n, items, expected);
 				self.check_stored_lambdas(items);
+				self.note_literal_stores(items);
 				ty
 			}
 			View::TypedObject { target, members } => {
 				let ty = self.check_typed_object(n, target, members);
 				self.check_stored_lambdas(members);
+				self.note_literal_stores(members);
 				ty
 			}
 			View::UpdateFields { target, value } => self.check_update_fields(n, target, value),

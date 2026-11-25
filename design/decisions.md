@@ -3095,3 +3095,12 @@ with these precisions and changes:
 7. **Every task that touches `check/moves*` has a check-time gate**: the checker benchmark within
    3%, and `fa check` linear on the chain input of the report's appendix.
 
+
+## Ownership categories: the query of the type store (task M5, 2026-11-25)
+
+Implementation details of the port of `TypeStore::ownership` (`packages/analyzer/src/types/ownership.rs`) from `refs/archive/feature/ownership`:
+
+1. **The answer is cached per type, with the discipline of `assign_cache`** (P9: never cleared, so never wrong). `ownership` takes `&mut self`, like `assignable`, and keeps `ownership_cache: TypeId → Ownership`. A named-union payload list and a recursive target are set once and never replaced, so a walk that read only complete data is final. A walk that reads an unfinished declaration (payloads not set, a recursive reference without its target, an unset type) answers `Unresolved`, which is never cached; the only other answer such a walk can give is `Unique`, found on a path of complete data, which completing the rest cannot undo, so it is cached.
+2. **`takes_task_parameter` and `parameter_can_be_consumed` are not ported**: they duplicate the trunk's `consumes_parameter`, which stays the one parameter-contract predicate. It is not a category (a resource is unique but borrows), so it is not written with `ownership`. The branch's `owned_any` had no other user and is not ported either.
+3. **`owns_unique` stays separate**: it is a backend drop fact ("a copy would be dropped twice"), not the unique category. It differs from `ownership == Unique` on `Subscription`, `Guard`, `Worker`, `WorkerPool`, `TcpListener` and `TcpStream` (unique, but not counted by `owns_unique`), on `CArray` items, on the members a named-union mask excludes and on relation fields (followed by `owns_unique`, not by the category). Expressing it with the category would change code generation.
+4. **`is_ordinary` and `is_shared_handle` are not ported** (no user; tests compare `ownership(…)` directly); `is_structure` and `is_unique` are.

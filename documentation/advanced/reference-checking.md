@@ -181,9 +181,9 @@ The type of a reference is `T in path`: `T` is the type of the designated value,
 
 ## Module-level references
 
-A module-level reference that can be invalidated is read only by the **top-level code of the file** that declares it: its statements, and the lambdas they call without storing them. A function or a method (hoisted, it can run from anywhere), a `watch` block, a `derived` value, a test, a started block and a lambda that escapes can't read it (`REF022`, and `REF011` for a `mutable use`).
+A module-level reference (declared at the top of a file, or as a member of a namespace) that can be invalidated is read only by the **top-level code of the file** that declares it: its statements, and the lambdas they call without storing them. A function or a method (hoisted, it can run from anywhere), a `watch` block, a `derived` value, a test, a started block and a lambda that escapes can't read it (`REF022`, and `REF011` for a `mutable use`).
 
-A reference can be invalidated when it is a `mutable use` (`reuse` moves it), or when its place is in memory owned by a value that is not a `let`: its path from that value crosses an [owning edge](#owning-edges) (an element of a collection, a slice of a string). A reference into a `let` value, or an alias of a field (`use address = user.address`), is read freely.
+A reference can be invalidated when it is a `mutable use` (`reuse` moves it), or when its place is in memory owned by a value that is not a `let`: its path from that value crosses an [owning edge](#owning-edges) (an element of a collection, a slice of a string, the payload of a union or an optional, a recursive child). A reference into a `let` value, or an alias of a field (`use address = user.address`), is read freely.
 
 ```fa
 mutable numbers: Array<Integer> = [1, 2, 3]
@@ -201,7 +201,9 @@ function readInside = (): Integer => {
 console.log(readParameter(first), [1, 2].map((value) => value + first))
 ```
 
-The verdict depends only on the declaration and on where the read is written: never on the calls of the function, nor on the target.
+The verdict depends only on the declaration and on where the read is written: never on the calls of the function, nor on the target. A lambda given to a function that keeps it (stores it in a collection, a field, an escaping closure) escapes too.
+
+A file of a package has no top-level statements: there, such a reference is read only by the initializers of the file's values. A `mutable use` can still be moved by a function (`reuse`), but nothing reads it afterwards, so declare it inside the function that uses it instead.
 
 ## Iteration
 

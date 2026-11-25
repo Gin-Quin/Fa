@@ -4,6 +4,7 @@
 -- top-level code calls.
 -- prints: 2
 -- prints: Paris
+-- prints: 1
 -- prints: 1 1
 -- prints: [11, 12]
 -- prints: 7 7
@@ -27,6 +28,7 @@ function readInside = (): Integer => {
 function grow = () mutates numbers => {
 	for index in 0..1000 { numbers.push(index) }
 }
+console.log(readParameter(first))
 grow()
 use first = numbers.get(0)
 console.log(readParameter(first), readInside())

@@ -1,0 +1,7 @@
+namespace store = {
+	mutable numbers: Array<Integer> = [1, 2, 3]
+	use first = numbers.get(0)
+}
+function read = (): Integer => store.first ?? -1
+store.numbers.clear()
+console.log(read())

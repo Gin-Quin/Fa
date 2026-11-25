@@ -1748,6 +1748,9 @@ impl Walker<'_> {
 	/// declaration that failed (no place recorded, an unknown type) has its
 	/// own error: nothing more is said about it.
 	pub(super) fn module_reference_invalidatable(&mut self, symbol: SymbolId) -> bool {
+		if let Some(&known) = self.module_reference_invalidatable.get(&symbol) {
+			return known;
+		}
 		let entry = self.a.symbols.symbol(symbol);
 		if self.s.types.is_recovering(entry.ty) {
 			return false;
@@ -1770,6 +1773,9 @@ impl Walker<'_> {
 		let effect_type = self.effect_type.take();
 		let invalidatable = self.mutation_invalidates(place, root_place);
 		self.effect_type = effect_type;
+		// a fact of the declaration, once its place is known
+		self.module_reference_invalidatable
+			.insert(symbol, invalidatable);
 		invalidatable
 	}
 
@@ -1801,18 +1807,25 @@ impl Walker<'_> {
 				let place = self.canonical_reference_place(place);
 				self.place_text(self.owner_place(place).unwrap_or(place))
 			}
-			None => value.clone(),
+			None => "its owner".to_string(),
 		};
 		let (who, what, inside) = self.module_reference_reader_text(reader);
 		let keyword = if mutable { "mutable use" } else { "use" };
-		let get_it = format!("get it inside {inside} (`{keyword} {name} = {value}`)");
+		// running a call with effects again would change something: find it
+		let again = match &value {
+			Some(value) => format!("`{keyword} {name} = {value}`"),
+			None => format!("by finding it again with `{owner}.find(…)`"),
+		};
 		let fix = match what {
 			"a function" => format!(
-				"Take it as a parameter (`{name}: {} in {owner}`) or {get_it}",
+				"Take it as a parameter (`{name}: {} in {owner}`) or get it inside {inside}: {again}",
 				self.display(ty)
 			),
-			"a `derived` value" => format!("Read `{value}` in its expression instead"),
-			_ => format!("Get it inside {inside} instead: `{keyword} {name} = {value}`"),
+			"a `derived` value" => match &value {
+				Some(value) => format!("Read `{value}` in its expression instead"),
+				None => format!("Find it in its expression instead, with `{owner}.find(…)`"),
+			},
+			_ => format!("Get it inside {inside} instead: {again}"),
 		};
 		let (code, message) = if mutable {
 			(
@@ -1835,10 +1848,10 @@ impl Walker<'_> {
 
 	/// The value to declare a module-level reference again with, for
 	/// messages: its own, unless running it again changes something
-	/// (`people.add(…)`): then a lookup, `….find(…)`.
-	fn module_reference_value_text(&self, declaration: NodeId) -> String {
+	/// (`people.add(…)`).
+	fn module_reference_value_text(&self, declaration: NodeId) -> Option<String> {
 		let View::Use { value, .. } = self.view(declaration) else {
-			return "…".to_string();
+			return None;
 		};
 		let mut call = self.strip_groups(value);
 		if let View::Try(inner) = self.view(call) {
@@ -1853,11 +1866,7 @@ impl Walker<'_> {
 			},
 			_ => false,
 		};
-		if has_effects {
-			"….find(…)".to_string()
-		} else {
-			self.tree.text(value.index()).to_string()
-		}
+		(!has_effects).then(|| self.tree.text(value.index()).to_string())
 	}
 
 	/// How messages name the reader of a module-level reference: itself, its

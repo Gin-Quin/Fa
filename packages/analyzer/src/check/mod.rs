@@ -462,6 +462,9 @@ pub struct Walker<'s> {
 	/// The parameters their function stores where they outlive the call
 	/// (`effects.rs`, `keep_parameter`): a closure given for one escapes.
 	pub(crate) kept_parameters: rustc_hash::FxHashSet<SymbolId>,
+	/// Whether each module-level reference can be invalidated, a fact of its
+	/// declaration (`references.rs`).
+	pub(crate) module_reference_invalidatable: FxHashMap<SymbolId, bool>,
 	/// The readers and module-level references already reported.
 	pub(crate) module_reference_reported: rustc_hash::FxHashSet<(NodeId, SymbolId)>,
 	/// The members naming a field common to every alternative of an anonymous
@@ -675,6 +678,7 @@ pub fn analyze(session: &mut Session, file: FileId) {
 		module_reference_reads: FxHashMap::default(),
 		module_reference_reported: rustc_hash::FxHashSet::default(),
 		kept_parameters: rustc_hash::FxHashSet::default(),
+		module_reference_invalidatable: FxHashMap::default(),
 		common_union_fields: rustc_hash::FxHashSet::default(),
 		effect_protected_references: Vec::new(),
 		invalid_reference_arguments: rustc_hash::FxHashSet::default(),

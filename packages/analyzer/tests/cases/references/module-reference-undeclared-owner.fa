@@ -1,0 +1,4 @@
+-- The same when the owner is not declared.
+use second = values.get(1) -- error: E-DECL-1
+function read = (): Integer => second ?? 0
+console.log(read())

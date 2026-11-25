@@ -1744,15 +1744,21 @@ impl Walker<'_> {
 
 	/// Whether something can invalidate a module-level reference: it is a
 	/// `mutable use`, or its place is in memory owned by a value that is not
-	/// a `let` (its path from that value crosses an owning edge). Unknown
-	/// (not declared yet): it can.
+	/// a `let` (its path from that value crosses an owning edge). A
+	/// declaration that failed (no place recorded, an unknown type) has its
+	/// own error: nothing more is said about it.
 	pub(super) fn module_reference_invalidatable(&mut self, symbol: SymbolId) -> bool {
-		if self.a.symbols.symbol(symbol).kind == SymbolKind::MutableUse {
+		let entry = self.a.symbols.symbol(symbol);
+		if self.s.types.is_recovering(entry.ty) {
+			return false;
+		}
+		let kind = entry.kind;
+		let Some(&place) = self.aliases.get(&symbol) else {
+			return false;
+		};
+		if kind == SymbolKind::MutableUse {
 			return true;
 		}
-		let Some(&place) = self.aliases.get(&symbol) else {
-			return true;
-		};
 		let place = self.canonical_reference_place(place);
 		let Some(root) = self.place_symbol(place) else {
 			return true;

@@ -1,0 +1,7 @@
+-- A module-level `use` that failed has its own error, and none where a function reads it (review h18).
+type Node = { value: Integer, next: Node? }
+mutable list = Node { value = 1, next = Node { value = 2, next = none } }
+use deep = list.next?.value -- error: REF004
+function read = (): Integer => deep ?? -1
+list.next = none
+console.log(read())

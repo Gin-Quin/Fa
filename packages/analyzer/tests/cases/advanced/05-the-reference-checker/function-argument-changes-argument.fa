@@ -19,6 +19,14 @@ function runTopLater = (action: () => Integer): Integer throws IndexError mutate
 	try bumpTop(action)
 	1
 }
+-- `peekThrough` holds a reference into `top` across the call of `action`, in
+-- `peekTop`, which it calls
+function peekTop = (action: () => Integer): Integer throws IndexError => {
+	use first = try top[0]
+	let added = action()
+	first + added
+}
+function peekThrough = (action: () => Integer): Integer throws IndexError => try peekTop(action)
 function twoLevels = (items: Array<Integer>, action: () => Integer): Integer throws IndexError mutates items => try runWith(items, action)
 
 function refused = (): Integer throws IndexError mutates top => {
@@ -50,5 +58,9 @@ function refused = (): Integer throws IndexError mutates top => {
 		top.push(4)
 		1
 	})
-	first + second + third + fourth + fifth + sixth + mapped.length
+	let seventh = try peekThrough(() => { -- error: REF013
+		top.push(4)
+		1
+	})
+	first + second + third + fourth + fifth + sixth + seventh + mapped.length
 }

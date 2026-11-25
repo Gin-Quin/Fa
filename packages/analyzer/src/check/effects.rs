@@ -2342,24 +2342,40 @@ impl Walker<'_> {
 	}
 
 	/// The module-level `mutable` values the body of the function declared
-	/// at `declaration` names.
+	/// at `declaration` names, or the bodies of the functions of this file
+	/// it names.
 	fn module_values_named(&self, declaration: NodeId) -> Vec<SymbolId> {
 		let mut read: Vec<SymbolId> = Vec::new();
-		let Some(body) = self.a.functions.get(&declaration).map(|info| info.body) else {
-			return read;
-		};
-		let mut stack = vec![body];
+		let mut walked = vec![declaration];
+		let mut stack: Vec<NodeId> = self
+			.a
+			.functions
+			.get(&declaration)
+			.map(|info| info.body)
+			.into_iter()
+			.collect();
 		while let Some(node) = stack.pop() {
 			if let View::Name(_) = self.view(node)
 				&& !self
 					.a
 					.has_flags(node, crate::analysis::NodeFlags::TYPE_EXPR)
 				&& let Resolution::Local(symbol) = self.a.resolution(node)
-				&& self.a.symbols.symbol(symbol).kind == SymbolKind::Mutable
-				&& self.is_module_level(symbol)
-				&& !read.contains(&symbol)
 			{
-				read.push(symbol);
+				let symbol_data = self.a.symbols.symbol(symbol);
+				if symbol_data.kind == SymbolKind::Mutable
+					&& self.is_module_level(symbol)
+					&& !read.contains(&symbol)
+				{
+					read.push(symbol);
+				}
+				// a function it calls or passes: what that one names
+				if symbol_data.kind == SymbolKind::Function
+					&& !walked.contains(&symbol_data.decl_node)
+					&& let Some(info) = self.a.functions.get(&symbol_data.decl_node)
+				{
+					walked.push(symbol_data.decl_node);
+					stack.push(info.body);
+				}
 			}
 			stack.extend(syntax::children(&self.tree, node));
 		}

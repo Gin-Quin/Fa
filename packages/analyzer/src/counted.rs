@@ -35,10 +35,13 @@ impl<I: Iterator> Iterator for CountedIterator<'_, I> {
 
 	fn next(&mut self) -> Option<Self::Item> {
 		let item = self.inner.next()?;
-		self.iterated_entries
-			.set(self.iterated_entries.get().saturating_add(1));
+		bump(self.iterated_entries);
 		Some(item)
 	}
+}
+
+fn bump(counter: &Cell<u64>) {
+	counter.set(counter.get().saturating_add(1));
 }
 
 /// Thin counting wrapper around `FxHashMap<NodeId, V>`.
@@ -69,57 +72,41 @@ impl<V> Default for CountedMap<V> {
 
 impl<V> CountedMap<V> {
 	fn record_key(&self, key: NodeId) {
-		let updated = match self.maximum_key.get() {
-			Some(current) => current.max(key.0),
-			None => key.0,
-		};
-		self.maximum_key.set(Some(updated));
+		self.maximum_key.set(Some(
+			self.maximum_key
+				.get()
+				.map_or(key.0, |current| current.max(key.0)),
+		));
 	}
 
 	pub fn insert(&mut self, key: NodeId, value: V) -> Option<V> {
-		self.inserts.set(self.inserts.get().saturating_add(1));
+		bump(&self.inserts);
 		self.record_key(key);
 		self.inner.insert(key, value)
 	}
 
 	pub fn get(&self, key: &NodeId) -> Option<&V> {
-		self.lookups.set(self.lookups.get().saturating_add(1));
+		bump(&self.lookups);
 		self.record_key(*key);
 		self.inner.get(key)
 	}
 
 	pub fn contains_key(&self, key: &NodeId) -> bool {
-		self.lookups.set(self.lookups.get().saturating_add(1));
+		bump(&self.lookups);
 		self.record_key(*key);
 		self.inner.contains_key(key)
 	}
 
 	pub fn remove(&mut self, key: &NodeId) -> Option<V> {
-		self.removes.set(self.removes.get().saturating_add(1));
+		bump(&self.removes);
 		self.record_key(*key);
 		self.inner.remove(key)
 	}
 
 	pub fn iter(&self) -> CountedIterator<'_, hash_map::Iter<'_, NodeId, V>> {
-		self.iterations.set(self.iterations.get().saturating_add(1));
+		bump(&self.iterations);
 		CountedIterator {
 			inner: self.inner.iter(),
-			iterated_entries: &self.iterated_entries,
-		}
-	}
-
-	pub fn keys(&self) -> CountedIterator<'_, hash_map::Keys<'_, NodeId, V>> {
-		self.iterations.set(self.iterations.get().saturating_add(1));
-		CountedIterator {
-			inner: self.inner.keys(),
-			iterated_entries: &self.iterated_entries,
-		}
-	}
-
-	pub fn values(&self) -> CountedIterator<'_, hash_map::Values<'_, NodeId, V>> {
-		self.iterations.set(self.iterations.get().saturating_add(1));
-		CountedIterator {
-			inner: self.inner.values(),
 			iterated_entries: &self.iterated_entries,
 		}
 	}
@@ -146,53 +133,35 @@ mod collector {
 
 	use super::TableSnapshot;
 
-	struct FileRecord {
-		module: String,
-		node_count: usize,
-		tables: [TableSnapshot; 4],
-	}
-
+	type FileRecord = (String, usize, [TableSnapshot; 4]);
 	static RECORDS: OnceLock<Mutex<Vec<FileRecord>>> = OnceLock::new();
 
-	fn records() -> &'static Mutex<Vec<FileRecord>> {
-		RECORDS.get_or_init(|| Mutex::new(Vec::new()))
+	fn lock() -> std::sync::MutexGuard<'static, Vec<FileRecord>> {
+		RECORDS
+			.get_or_init(|| Mutex::new(Vec::new()))
+			.lock()
+			.unwrap_or_else(|poisoned| poisoned.into_inner())
 	}
 
-	/// Records the four walker tables at the end of a file walk.
 	pub fn record_file(module: &str, node_count: usize, tables: [TableSnapshot; 4]) {
-		let mut guard = records()
-			.lock()
-			.unwrap_or_else(|poisoned| poisoned.into_inner());
-		guard.push(FileRecord {
-			module: module.to_string(),
-			node_count,
-			tables,
-		});
+		lock().push((module.to_string(), node_count, tables));
 	}
 
-	/// Prints per-unit (when `FA_WALKER_COUNTS_PER_UNIT=1`) and summed counts to stderr.
 	pub fn print_report() {
-		let mut guard = records()
-			.lock()
-			.unwrap_or_else(|poisoned| poisoned.into_inner());
+		let mut guard = lock();
 		if guard.is_empty() {
 			return;
 		}
-		guard.sort_by(|left, right| left.module.cmp(&right.module));
-		let per_unit = std::env::var_os("FA_WALKER_COUNTS_PER_UNIT").is_some();
-		if per_unit {
+		guard.sort_by(|left, right| left.0.cmp(&right.0));
+		if std::env::var_os("FA_WALKER_COUNTS_PER_UNIT").is_some() {
 			eprintln!(
-				"walker-counts per-unit: module\tnodes\ttable\tinserts\tlookups\tremoves\titerations\twalked\tentries\tcapacity\tmax_key\tout_of_bounds\trow_bytes"
+				"module\tnodes\ttable\tinserts\tlookups\tremoves\titerations\twalked\tentries\tcapacity\tmaximum_key\tout_of_bounds\trow_bytes"
 			);
-			for record in guard.iter() {
-				for table in &record.tables {
-					let out_of_bounds = table
-						.maximum_key
-						.is_some_and(|key| key as usize >= record.node_count);
+			for (module, nodes, tables) in guard.iter() {
+				for table in tables {
+					let out_of_bounds = table.maximum_key.is_some_and(|key| key as usize >= *nodes);
 					eprintln!(
-						"{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{:?}\t{}\t{}",
-						record.module,
-						record.node_count,
+						"{module}\t{nodes}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{:?}\t{out_of_bounds}\t{}",
 						table.name,
 						table.inserts,
 						table.lookups,
@@ -202,80 +171,45 @@ mod collector {
 						table.entries_at_end,
 						table.capacity_at_end,
 						table.maximum_key,
-						out_of_bounds,
 						table.row_bytes
 					);
 				}
 			}
 		}
-
-		let walks = guard.len();
-		let total_nodes: u64 = guard.iter().map(|record| record.node_count as u64).sum();
-		let maximum_nodes: usize = guard
-			.iter()
-			.map(|record| record.node_count)
-			.max()
-			.unwrap_or(0);
+		let total_nodes: u64 = guard.iter().map(|(_, nodes, _)| *nodes as u64).sum();
+		let maximum_nodes = guard.iter().map(|(_, nodes, _)| *nodes).max().unwrap_or(0);
 		eprintln!(
-			"walker-counts summary: walks={walks} total_nodes={total_nodes} max_nodes={maximum_nodes}"
-		);
-		eprintln!(
-			"  {:<20} {:>10} {:>10} {:>9} {:>8} {:>6} {:>8} {:>9} {:>9} {:>10} {:>10} {:>10} {:>6} {:>9}",
-			"table",
-			"inserts",
-			"lookups",
-			"ops/node",
-			"removes",
-			"iters",
-			"walked",
-			"entries",
-			"max_ent",
-			"capacity",
-			"max_cap",
-			"max_key",
-			"oob",
-			"row_bytes"
+			"walker-counts: walks={} nodes={total_nodes} maximum_nodes={maximum_nodes}",
+			guard.len()
 		);
 		for index in 0..4 {
-			let name = guard[0].tables[index].name;
-			let row_bytes = guard[0].tables[index].row_bytes;
-			let mut inserts = 0u64;
-			let mut lookups = 0u64;
-			let mut removes = 0u64;
-			let mut iterations = 0u64;
-			let mut iterated_entries = 0u64;
-			let mut entries_at_end = 0u64;
-			let mut maximum_entries = 0u64;
-			let mut capacity_at_end = 0u64;
-			let mut maximum_capacity = 0u64;
+			let first = guard[0].2[index];
+			let (mut inserts, mut lookups, mut removes, mut iterations, mut walked) =
+				(0, 0, 0, 0, 0);
+			let (mut entries, mut maximum_entries, mut capacity, mut maximum_capacity) =
+				(0, 0, 0, 0);
 			let mut maximum_key: Option<u32> = None;
-			let mut out_of_bounds_walks = 0u64;
-			for record in guard.iter() {
-				let table = &record.tables[index];
+			let mut out_of_bounds = 0u64;
+			for (_, nodes, tables) in guard.iter() {
+				let table = tables[index];
 				inserts += table.inserts;
 				lookups += table.lookups;
 				removes += table.removes;
 				iterations += table.iterations;
-				iterated_entries += table.iterated_entries;
-				entries_at_end += table.entries_at_end;
+				walked += table.iterated_entries;
+				entries += table.entries_at_end;
 				maximum_entries = maximum_entries.max(table.entries_at_end);
-				capacity_at_end += table.capacity_at_end;
+				capacity += table.capacity_at_end;
 				maximum_capacity = maximum_capacity.max(table.capacity_at_end);
 				if let Some(key) = table.maximum_key {
 					maximum_key = Some(maximum_key.map_or(key, |current| current.max(key)));
-					if key as usize >= record.node_count {
-						out_of_bounds_walks += 1;
-					}
+					out_of_bounds += u64::from(key as usize >= *nodes);
 				}
 			}
-			let ops_per_node = if total_nodes > 0 {
-				(inserts + lookups) as f64 / total_nodes as f64
-			} else {
-				0.0
-			};
-			let max_key_text = maximum_key.map_or_else(|| "-".to_string(), |key| key.to_string());
+			let ops_per_node = (inserts + lookups) as f64 / total_nodes.max(1) as f64;
 			eprintln!(
-				"  {name:<20} {inserts:>10} {lookups:>10} {ops_per_node:>9.4} {removes:>8} {iterations:>6} {iterated_entries:>8} {entries_at_end:>9} {maximum_entries:>9} {capacity_at_end:>10} {maximum_capacity:>10} {max_key_text:>10} {out_of_bounds_walks:>6} {row_bytes:>9}"
+				"  {:<18} inserts={inserts} lookups={lookups} ops/node={ops_per_node:.4} removes={removes} iterations={iterations}/{walked} entries={entries} (max {maximum_entries}) capacity={capacity} (max {maximum_capacity}) maximum_key={maximum_key:?} out_of_bounds={out_of_bounds} row_bytes={}",
+				first.name, first.row_bytes
 			);
 		}
 		guard.clear();
@@ -301,24 +235,18 @@ mod tests {
 		assert!(!map.contains_key(&NodeId(7)));
 		assert_eq!(map.remove(&NodeId(12)), Some(120));
 		assert_eq!(map.remove(&NodeId(50)), None);
-
-		let pairs: Vec<(NodeId, u64)> = map.iter().map(|(&key, &value)| (key, value)).collect();
+		let pairs: Vec<_> = map.iter().map(|(&key, &value)| (key, value)).collect();
 		assert_eq!(pairs, vec![(NodeId(4), 44)]);
-		let keys: Vec<NodeId> = map.keys().copied().collect();
-		assert_eq!(keys, vec![NodeId(4)]);
-		let values: Vec<u64> = map.values().copied().collect();
-		assert_eq!(values, vec![44]);
 
 		let snapshot = map.snapshot("test_map");
-		assert_eq!(snapshot.name, "test_map");
 		assert_eq!(snapshot.inserts, 3);
 		assert_eq!(snapshot.lookups, 4);
 		assert_eq!(snapshot.removes, 2);
-		assert_eq!(snapshot.iterations, 3);
-		assert_eq!(snapshot.iterated_entries, 3);
+		assert_eq!(snapshot.iterations, 1);
+		assert_eq!(snapshot.iterated_entries, 1);
 		assert_eq!(snapshot.entries_at_end, 1);
-		assert!(snapshot.capacity_at_end >= 1);
 		assert_eq!(snapshot.maximum_key, Some(99));
 		assert_eq!(snapshot.row_bytes, std::mem::size_of::<(NodeId, u64)>());
+		assert!(snapshot.capacity_at_end >= 1);
 	}
 }

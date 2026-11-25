@@ -3,12 +3,9 @@
 use std::mem::size_of;
 use std::path::Path;
 
-use fa_analyzer::analysis::{
-	Analysis, ArithEntry, CallInfo, FnInfo, NodeFlags, ObjectInfo, PatternInfo, TypeDecl,
-};
-use fa_analyzer::diagnostics::SourceSpan as AnalyzerSpan;
+use fa_analyzer::analysis::{Analysis, NodeFlags};
 use fa_analyzer::flow::values::ValueOrigins;
-use fa_analyzer::ids::{NodeId, Sym, SymbolId, TypeId};
+use fa_analyzer::ids::TypeId;
 use fa_analyzer::symbols::{Resolution, Scope, Symbol};
 use fa_analyzer::syntax::View;
 use fa_analyzer::types::TypeKind;
@@ -23,28 +20,12 @@ fn record_sizes() {
 	let type_kind = size_of::<TypeKind>();
 	let node_flags = size_of::<NodeFlags>();
 
-	println!("analyzer record sizes:");
-	println!("  View<'_>          = {view}");
-	println!("  Symbol            = {symbol}");
-	println!("  Resolution        = {resolution}");
-	println!("  TypeEntry         = {type_entry}");
-	println!("  TypeKind          = {type_kind}");
-	println!("  NodeFlags         = {node_flags}");
-	println!("  Scope             = {}", size_of::<Scope>());
-	println!("  Analysis          = {}", size_of::<Analysis>());
-	println!("  ArithEntry        = {}", size_of::<ArithEntry>());
-	println!("  FnInfo            = {}", size_of::<FnInfo>());
-	println!("  CallInfo          = {}", size_of::<CallInfo>());
-	println!("  ObjectInfo        = {}", size_of::<ObjectInfo>());
-	println!("  TypeDecl          = {}", size_of::<TypeDecl>());
-	println!("  PatternInfo       = {}", size_of::<PatternInfo>());
-	println!("  ValueOrigins      = {}", size_of::<ValueOrigins>());
-	println!("  TypeId            = {}", size_of::<TypeId>());
-	println!("  NodeId            = {}", size_of::<NodeId>());
-	println!("  SymbolId          = {}", size_of::<SymbolId>());
-	println!("  Sym               = {}", size_of::<Sym>());
-	println!("  AnalyzerSpan      = {}", size_of::<AnalyzerSpan>());
-
+	println!(
+		"analyzer record sizes: View={view} Symbol={symbol} Resolution={resolution} TypeEntry={type_entry} TypeKind={type_kind} NodeFlags={node_flags} Scope={} Analysis={} ValueOrigins={}",
+		size_of::<Scope>(),
+		size_of::<Analysis>(),
+		size_of::<ValueOrigins>()
+	);
 	assert_eq!(view, 112);
 	assert_eq!(symbol, 60);
 	assert_eq!(resolution, 12);
@@ -57,112 +38,31 @@ fn report_file_counts(label: &str, source: &str) {
 	let (session, file) = fa_analyzer::analyze_source(source);
 	let tree = session.tree(file);
 	let analysis = session.analysis(file);
-
 	let nodes = tree.nodes.len();
-	let typed_nodes = analysis
+	let capacity = tree.nodes.capacity();
+	let unused = (capacity - nodes) as f64 / capacity.max(1) as f64 * 100.0;
+	let typed = analysis
 		.types
 		.iter()
-		.filter(|&&ty| ty != TypeId::UNSET)
+		.filter(|&&t| t != TypeId::UNSET)
 		.count();
-	let resolved_nodes = analysis
+	let resolved = analysis
 		.resolutions
 		.iter()
-		.filter(|&&resolution| resolution != Resolution::Unresolved)
+		.filter(|&&r| r != Resolution::Unresolved)
 		.count();
-	let flagged_nodes = analysis
-		.flags
-		.iter()
-		.filter(|&&flags| !flags.is_empty())
-		.count();
-
-	let sparse_entries = analysis.arith.len()
-		+ analysis.coercions.len()
-		+ analysis.forwards.len()
-		+ analysis.loop_results.len()
-		+ analysis.reference_layouts.len()
-		+ analysis.reference_origins.len()
-		+ analysis.reference_sensitive.len()
-		+ analysis.compositions.len()
-		+ analysis.intervals.len()
-		+ analysis.instantiations.len()
-		+ analysis.instantiated_methods.len()
-		+ analysis.instantiation_origins.len()
-		+ analysis.written_types.len()
-		+ analysis.functions.len()
-		+ analysis.function_owners.len()
-		+ analysis.method_instantiations.len()
-		+ analysis.calls.len()
-		+ analysis.optional_receivers.len()
-		+ analysis.optional_results.len()
-		+ analysis.callback_types.len()
-		+ analysis.requirement_args.len()
-		+ analysis.escapes.len()
-		+ analysis.non_escaping.len()
-		+ analysis.type_decls.len()
-		+ analysis.objects.len()
-		+ analysis.moved_reads.len()
-		+ analysis.patterns.len()
-		+ analysis.constants.len()
-		+ analysis.static_values.len()
-		+ analysis.module_constants.len()
-		+ analysis.comptime_branches.len()
-		+ analysis.unrolled.len()
-		+ analysis.unrolled_items.len()
-		+ analysis.comptime_locals.len()
-		+ analysis.parallel_operations.len()
-		+ analysis.reactive_reads.len()
-		+ analysis.reactive_writes.len()
-		+ analysis.reactive_args.len()
-		+ analysis.flush_after.len()
-		+ analysis.relation_notifies.len()
-		+ analysis.watches.len()
-		+ analysis.externs.len()
-		+ analysis.extern_calls.len()
-		+ analysis.foreign_args.len()
-		+ analysis.async_summaries.len()
-		+ analysis.awaits.len()
-		+ analysis.starts.len();
-
-	let lines = source.bytes().filter(|&byte| byte == b'\n').count();
+	let flagged = analysis.flags.iter().filter(|&&f| !f.is_empty()).count();
 	println!(
-		"record counts for {label} ({lines} lines, {} bytes):",
-		source.len()
-	);
-	println!(
-		"  tree: nodes={} (cap {}), spans={} (cap {}), source={} B",
-		nodes,
-		tree.nodes.capacity(),
-		tree.spans.len(),
-		tree.spans.capacity(),
-		tree.source.len()
-	);
-	println!(
-		"  symbols: {} symbols, {} scopes",
+		"{label}: nodes={nodes} cap={capacity} unused={unused:.2}% symbols={} scopes={} types={} typed={typed} resolved={resolved} flagged={flagged} (written_types={} arith={} calls={} functions={} intervals={} objects={} async_summaries={})",
 		analysis.symbols.symbol_count(),
-		analysis.symbols.scopes().len()
-	);
-	println!("  types: {} entries in session store", session.types.len());
-	println!(
-		"  dense per-node: types={} ({} set), resolutions={} ({} resolved), flags={} ({} non-empty)",
-		analysis.types.len(),
-		typed_nodes,
-		analysis.resolutions.len(),
-		resolved_nodes,
-		analysis.flags.len(),
-		flagged_nodes
-	);
-	println!(
-		"  sparse total={sparse_entries} (arith={}, coercions={}, intervals={}, calls={}, functions={}, objects={}, type_decls={}, written_types={}, non_escaping={}, moved_reads={}, async_summaries={})",
+		analysis.symbols.scopes().len(),
+		session.types.len(),
+		analysis.written_types.len(),
 		analysis.arith.len(),
-		analysis.coercions.len(),
-		analysis.intervals.len(),
 		analysis.calls.len(),
 		analysis.functions.len(),
+		analysis.intervals.len(),
 		analysis.objects.len(),
-		analysis.type_decls.len(),
-		analysis.written_types.len(),
-		analysis.non_escaping.len(),
-		analysis.moved_reads.len(),
 		analysis.async_summaries.len()
 	);
 	assert!(nodes > 0);

@@ -309,8 +309,12 @@ impl Walker<'_> {
 			return;
 		};
 		let root_text = self.tree.text(root.index());
+		let replaces = match self.view(change.call) {
+			View::Call { .. } => "may replace",
+			_ => "replaces",
+		};
 		let message = format!(
-			"`{}` replaces `{root_text}`, which this assignment's target starts from: compute it first with `let`, then assign",
+			"`{}` {replaces} `{root_text}`, which this assignment's target starts from: compute it first with `let`, then assign",
 			self.operation_text(change.call)
 		);
 		let diagnostic = self.diagnostic(

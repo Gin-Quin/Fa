@@ -1873,14 +1873,19 @@ impl Walker<'_> {
 				receiver,
 			);
 			let depth = self.body.functions.len();
-			self.body
-				.value_changes
-				.extend(changed.iter().map(|&(place, _, _)| ValueChange {
+			for &(place, _, _) in &changed {
+				// a function may replace a module-level value it changes
+				let replaces = self.places.parent(place).is_none()
+					&& self
+						.place_symbol(place)
+						.is_some_and(|symbol| self.owner_of(symbol) == Owner::Module);
+				self.body.value_changes.push(ValueChange {
 					call: n,
 					depth,
 					place,
-					replaces: false,
-				}));
+					replaces,
+				});
+			}
 			if let Callee::Function(declaration) = info.callee {
 				self.check_module_read_aliasing(n, &name, declaration, &changed, &arguments);
 			} else if info.callee == Callee::Value {

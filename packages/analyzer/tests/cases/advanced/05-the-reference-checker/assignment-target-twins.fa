@@ -1,0 +1,101 @@
+-- The target of an assignment is checked as references taken where its steps
+-- are evaluated and used at the store: each assignment has the verdict of its
+-- twin, written with `use`, `let` and a store (the reviews' programs, by family).
+type Cell = { value: Integer }
+function advance = (rows: Array<Array<Integer>>): Integer mutates rows => {
+	rows.delete(0)
+	0
+}
+function grow = (items: Array<Integer>): Integer mutates items => {
+	items.push(4)
+	0
+}
+function growCells = (cells: Array<Cell>): Integer mutates cells => {
+	cells.push(Cell { value = 4 })
+	0
+}
+async function slow = (): Integer => 7
+
+-- a name that is an alias of an earlier step: REF001, as its twin
+function aliasReceiver = (at: Integer): Void throws IndexError => {
+	mutable rows = [[1], [2]]
+	use row = try rows[at]
+	try row[advance(rows)] = 7 -- error: REF001
+}
+function aliasReceiverTwin = (at: Integer): Void throws IndexError => {
+	mutable rows = [[1], [2]]
+	use row = try rows[at]
+	let index = advance(rows)
+	try row[index] = 7 -- error: REF001
+}
+
+-- a step with no name invalidated by a later step: REF013 (its twin: REF001)
+function unnamedStep = (at: Integer): Void throws IndexError => {
+	mutable rows = [[1], [2]]
+	try rows[at][advance(rows)] = 7 -- error: REF013
+}
+function unnamedStepTwin = (at: Integer): Void throws IndexError => {
+	mutable rows = [[1], [2]]
+	use step = try rows[at]
+	let index = advance(rows)
+	try step[index] = 7 -- error: REF001
+}
+
+-- the value invalidates the place written: REF013 (its twin: REF001)
+function valueGrows = (at: Integer): Void throws IndexError => {
+	mutable cells = [Cell { value = 1 }]
+	try cells[at].value = growCells(cells) -- error: REF013
+}
+function valueGrowsTwin = (at: Integer): Void throws IndexError => {
+	mutable cells = [Cell { value = 1 }]
+	use place = try cells[at].value
+	let value = growCells(cells)
+	place = value -- error: REF001
+}
+
+-- an `await` in the value while a task may change the target: REF013 (twin: REF001)
+mutable top = [1, 2, 3]
+start do {
+	top.push(4)
+}
+async function awaited = (at: Integer): Void throws IndexError mutates top => {
+	try top[at] = await slow() -- error: REF013
+}
+async function awaitedTwin = (at: Integer): Void throws IndexError mutates top => {
+	use first = try top[at]
+	let value = await slow()
+	first = value -- error: REF001
+}
+
+-- accepted as their twins: the root grows, a field is held (not the array in it)
+function rootGrows = (at: Integer): Integer throws IndexError => {
+	mutable items = [1, 2, 3]
+	try items[grow(items)] = 7
+	try items[at]
+}
+function rootGrowsTwin = (at: Integer): Integer throws IndexError => {
+	mutable items = [1, 2, 3]
+	use held = items
+	let index = grow(items)
+	try held[index] = 7
+	try items[at]
+}
+console.log("{rootGrows(0) catch _ => -1} {rootGrowsTwin(0) catch _ => -1}") -- prints: 7 7
+
+-- stricter than the twin (decided): a later step that replaces the root
+function rootReplaced = (at: Integer): Void throws IndexError => {
+	mutable items = [1, 2]
+	try items[do {
+		items = [8, 9] -- error: REF013
+		at
+	}] = 7
+}
+function rootReplacedTwin = (at: Integer): Void throws IndexError => {
+	mutable items = [1, 2]
+	use held = items
+	let index = do {
+		items = [8, 9]
+		at
+	}
+	try held[index] = 7
+}

@@ -3221,3 +3221,82 @@ null pay nothing, and the borrowed-result path shares the same guard.
 - **Arity of an explicit application.** The same for a declaration and a value: more arguments than parameters is `GN007`, fewer take the defaults (else `GN015`), as `documentation/types/generics.md` "Inference" lists the default of a parameter as the last source for any generic parameter. A generic value given fewer arguments was `GN007`.
 - **A refused generic callback** reports its problems once on the value and keeps the substituted type, without recording the instantiation, so that the call around infers its other parameters without a second diagnostic.
 - **`HAS_PARAM` and `HAS_UNKNOWN` of a named union and of its members** come from the arguments of their nominal, at interning (the arguments are part of the nominal's identity, so the flag can't go stale; the payloads are not read, so the payloads built once of `design/todo.md` don't matter). `has_nominal_params` and the detour of `collect_params` left. The stable hash of a type doesn't read the flags; the interface hash does (`modules.rs`: the roots of the reachable parameters are filtered by `HAS_PARAM`), so an interface exporting a generic union now hashes its parameters' constraints and defaults: one invalidation of the cached interfaces and objects of such packages, and a change of such a constraint is now seen by the dependents.
+
+## Architecture: designed replacement, resolved forms, and the data layout (lead, 2026-11-25)
+
+Four studies of the same day are the evidence: an audit of the analyzer's size
+([`reviews/analyzer-size-2026-11-25.md`](reviews/analyzer-size-2026-11-25.md)), an audit of the
+contract between the analyzer and the three engines
+([`reviews/engines-contract-2026-11-25.md`](reviews/engines-contract-2026-11-25.md)), and two readings
+of other compilers ([Goose](reviews/reading-goose-analyzer-2026-11-25.md), the one language with the
+same kind of checks: 21,500 lines of checker for a smaller language; [Bun's TypeScript
+checker](reviews/reading-bun-checker-2026-11-25.md): fast through its data layout). The owner asked
+whether to refactor or rewrite, added the rule "the least code that solves one problem; tests do not
+count", and asked for Bun's data layout.
+
+1. **No whole rewrite; a designed replacement, one responsibility at a time.** Of the analyzer's
+   82,200 non-test lines, 13% is located fat and 4,100 lines are backend proofs in the wrong crate; a
+   lean analyzer for this specification weighs 62,000 to 68,000. A whole rewrite reaches about 5,000
+   lines fewer for three to four times the hours and has to reproduce a contract read at 3,400 places.
+   Each part is replaced from a written design, behind the same published facts, with the old part
+   deleted in the same series. Three parts are rewritten from the specification: the built-in members
+   and calls (the prelude), the reactivity pass, and the publication of a file's interface.
+2. **The engines read resolved forms, not the raw tree** (option C of the engines audit): about
+   fifty forms computed by `fa_analyzer::lower` over the same nodes, adopted by the compile-time
+   lowering, the JavaScript generator and the LLVM generator one family at a time. **The rule that
+   makes it hold**: a decision about the program that every engine must take alike is fixed in
+   `lower/` and adopted by the three engines in the same batch, or it is not accepted; a checked-in
+   ratchet lists what each engine still reads raw and may only shrink. Shared lowering was designed
+   twice before and built neither time because nothing made it mandatory.
+3. **The data layout of a fast checker is adopted**: names as `u32` atoms interned by the parser;
+   per-node results in dense arrays behind the interface the hash maps have today; types born in one
+   shared store, with no merge; per-thread memory for scratch data; a flat syntax tree built by the
+   parser, last, once the engines no longer match on the tree. Types are already hash-consed. Each
+   step has a measurement before and a gate after.
+4. **The prelude is Fa source** (decision A12, taken on 2026-11-02 and never done), and the identity
+   of a built-in is a Rust enum generated from it, matched by the three engines in place of 847
+   path-string literals.
+5. **What keeps it lean this time** (the first analyzer's design was reviewed before code and grew
+   anyway): a line budget per part, counting non-test lines; three ratchets in the suite (function
+   length, hand-written traversals of a type, built-in path literals outside the prelude) and the
+   engines' ratchet; a dump of every published table, flag and form of a file in a stable text,
+   compared before and after every replacement; every report states the non-test lines added and
+   removed.
+6. **Language points settled on the way**: `every` and `some` of a map or a set stop at the first
+   deciding entry, as for arrays; an assignment evaluates its target before its value on every engine
+   (the page already says so; the LLVM targets did the opposite); a store between two places neither
+   of which can change may alias or copy at the engine's choice (`Share`), because no program can
+   tell; a `mutable` of a top-level block written by a function declared in that block is a captured
+   local, not a module-level value; the kept bits of a function's parameters are a fact of the
+   declaration, not part of a function type.
+7. **Facts without a reader are kept until their family of forms is done** (`loop_results`,
+   `non_escaping`, `optional_results`, `reference_origins`, `CAN_FAIL`, `PLACE`, `CONST_FOLDED`: the
+   engines derive them again today); `Analysis::build_inputs`, written and never read, is deleted.
+8. **Going below about 60,000 lines of analyzer means removing rules of the language**, not code: that
+   is the owner's decision and is not taken here.
+
+## The two working designs, and three sentences the pages lacked (lead, 2026-11-25)
+
+[`resolved-forms.md`](resolved-forms.md) (the forms the three engines read, the built-in enum, the
+ratchet) and [`analyzer-data-model.md`](analyzer-data-model.md) (dense tables, atoms, per-worker
+buffers; the flat tree last) are adopted as **working designs**: each was reviewed twice before any
+code ([forms](reviews/resolved-forms-design-review-2026-11-25.md),
+[data model](reviews/analyzer-data-model-design-review-2026-11-25.md)), and what the reviews left
+unsettled is written in each note's "Open" section rather than decided in a hurry: the end of a
+lifetime with conditional ownership, the single shared type store, the layout of the flat tree. A
+task is cut from a note only when the note gives its failing case and its gate; a family listed as
+open needs its own design first. The forms change no behaviour of the engines: they state what the
+generators do today (the arithmetic check policy included), and behaviour changes only through a
+task that says so.
+
+Three language points, each to be written in its page by the task that touches it, after a probe on
+the three engines:
+
+1. In `target += value`, the target is evaluated once to a place, its old value is read, then
+   `value` is evaluated, then the result is stored (JavaScript's order).
+2. In an object literal, the written fields and the spreads are evaluated in source order, each
+   once, then the defaults of the omitted fields in declaration order (as a call does with its
+   omitted parameters).
+3. A task that is cancelled runs its scope exits and none of its `catch` handlers; a `catch` sees
+   `Cancelled` only when it awaits another task that was cancelled.
+

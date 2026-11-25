@@ -280,6 +280,14 @@ impl Walker<'_> {
 			self.walking_functions.push(n);
 			let ty = self.check_function(lambda, signature, body, owner, expected);
 			self.walking_functions.pop();
+			// Three walks are enough, so stopping there is sound: the places
+			// of the first walk's effects are all the function's (its own
+			// operations, and the calls of the other local functions, whose
+			// effects are final: `FN015` forbids calling a later one); only
+			// the recursive calls were missing, and they change the same
+			// places. The second walk applies them at those calls; the third
+			// one only sees the entries noted at the recursive calls, with the
+			// same places and so the same invalidations.
 			let again = rounds < 3
 				&& self.recursive_closures.contains(&n)
 				&& self.closure_effects.get(&n) != known.as_ref();

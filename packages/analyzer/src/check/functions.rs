@@ -554,6 +554,8 @@ impl Walker<'_> {
 		owner: FnOwner,
 		expected: Option<FnSig>,
 	) -> TypeId {
+		// an escape inside its body has its own reason (callbacks.rs)
+		let kept_by = self.kept_by.take();
 		let block_body = matches!(self.view(body), View::Block { .. });
 		// the parameters share the scope of a block body's top-level declarations
 		let scope_owner = if block_body { body } else { lambda };
@@ -908,6 +910,8 @@ impl Walker<'_> {
 				)
 			}
 		});
+		// the parameters it keeps (callbacks.rs)
+		self.finish_kept_parameters(owner.declaration);
 		if let TypeKind::Function(sig) = self.s.types.kind(ty) {
 			let mut sig = self.s.types.sig(sig);
 			let fresh = reference.is_some() && cx.as_ref().is_some_and(|cx| cx.ref_fresh);
@@ -944,6 +948,7 @@ impl Walker<'_> {
 		if let Some(symbol) = owner.symbol {
 			self.a.symbols.symbol_mut(symbol).ty = ty;
 		}
+		self.kept_by = kept_by;
 		ty
 	}
 
@@ -972,7 +977,7 @@ impl Walker<'_> {
 	}
 
 	/// The signature id of a function type.
-	fn signature_id(&self, ty: TypeId) -> Option<SigId> {
+	pub(super) fn signature_id(&self, ty: TypeId) -> Option<SigId> {
 		match self.s.types.kind(ty) {
 			TypeKind::Function(sig) => Some(sig),
 			_ => None,

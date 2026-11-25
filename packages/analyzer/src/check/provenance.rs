@@ -13,6 +13,8 @@ pub(crate) struct CapturedOrigins {
 	pub symbol: SymbolId,
 	pub places: Vec<PlaceId>,
 	pub closures: Vec<NodeId>,
+	/// The function-typed parameters whose values it captures (callbacks.rs).
+	pub parameters: Vec<SymbolId>,
 }
 
 impl Walker<'_> {
@@ -100,6 +102,22 @@ impl Walker<'_> {
 						for place in origins.places.clone() {
 							origins.closures.extend(self.stored_origins(place).closures);
 						}
+						// the caller's closures, itself or an element of it (a loop
+						// variable): callbacks.rs
+						for index in 0..=origins.places.len() {
+							let root = match index {
+								0 => Some(symbol),
+								_ => self.place_symbol(origins.places[index - 1]),
+							};
+							if let Some(root) = root
+								&& self.is_closure_parameter(root)
+							{
+								origins.closures.push(ClosureOrigin {
+									projection: Vec::new(),
+									callable: CallableOrigin::Parameter(root),
+								});
+							}
+						}
 					}
 				}
 				origins.owned = origins.places.is_empty();
@@ -143,7 +161,7 @@ impl Walker<'_> {
 					match field {
 						FieldValue::Given(value) | FieldValue::Default(value) => {
 							for mut closure in self.evaluated_origins(value).closures {
-								closure.projection.insert(0, Step::Field(name));
+								closure.prefix(&[Step::Field(name)]);
 								origins.closures.push(closure);
 							}
 						}
@@ -164,17 +182,14 @@ impl Walker<'_> {
 							if matches!(closure.projection.first(), Some(Step::Index(_))) {
 								closure.projection[0] = Step::Index(Identity::Unknown);
 							} else {
-								closure.projection.insert(0, Step::Index(Identity::Unknown));
+								closure.prefix(&[Step::Index(Identity::Unknown)]);
 							}
 						} else {
-							closure.projection.insert(
-								0,
-								Step::Index(if shifted {
-									Identity::Unknown
-								} else {
-									Identity::Exact(index as i64)
-								}),
-							);
+							closure.prefix(&[Step::Index(if shifted {
+								Identity::Unknown
+							} else {
+								Identity::Exact(index as i64)
+							})]);
 						}
 						origins.closures.push(closure);
 					}
@@ -225,6 +240,10 @@ impl Walker<'_> {
 
 	fn project_origins(&self, mut origins: ValueOrigins, step: Step) -> ValueOrigins {
 		origins.closures.retain_mut(|closure| {
+			// the closures a parameter carries may be anywhere in its value
+			if matches!(closure.callable, CallableOrigin::Parameter(_)) {
+				return true;
+			}
 			let Some(first) = closure.projection.first() else {
 				return false;
 			};
@@ -259,9 +278,7 @@ impl Walker<'_> {
 			} else if overlap && stored_steps.len() > steps.len() {
 				let mut value = self.facts.origins.get(id).clone();
 				for closure in &mut value.closures {
-					closure
-						.projection
-						.splice(0..0, stored_steps[steps.len()..].iter().copied());
+					closure.prefix(&stored_steps[steps.len()..]);
 				}
 				result.join(&value);
 			}
@@ -363,13 +380,18 @@ impl Walker<'_> {
 		for symbol in captures {
 			let places = self.symbol_places(symbol);
 			let mut closures = Vec::new();
+			let mut parameters = Vec::new();
+			if self.is_closure_parameter(symbol) {
+				parameters.push(symbol);
+			}
 			for &place in &places {
-				closures.extend(
-					self.stored_origins(place)
-						.closures
-						.into_iter()
-						.filter_map(|origin| origin.callable.local()),
-				);
+				for origin in self.stored_origins(place).closures {
+					match origin.callable {
+						CallableOrigin::Local(lambda) => closures.push(lambda),
+						CallableOrigin::Parameter(parameter) => parameters.push(parameter),
+						CallableOrigin::External { .. } => {}
+					}
+				}
 			}
 			let declaration = self.a.symbols.symbol(symbol).decl_node;
 			if self.a.symbols.symbol(symbol).kind == SymbolKind::Function
@@ -381,9 +403,24 @@ impl Walker<'_> {
 				symbol,
 				places,
 				closures,
+				parameters,
 			});
 		}
 		self.capture_origins.insert(lambda, origins);
+	}
+
+	/// The parameters that `captures` carry (themselves, or through the
+	/// closures stored in them) outlive the call: kept (callbacks.rs).
+	pub(super) fn keep_captured_parameters(&mut self, captures: &[SymbolId]) {
+		for &symbol in captures {
+			if self.is_closure_parameter(symbol) {
+				self.kept_parameters.insert(symbol);
+			}
+			for place in self.symbol_places(symbol) {
+				let origins = self.stored_origins(place);
+				self.keep_parameters(&origins);
+			}
+		}
 	}
 
 	pub(super) fn bind_value_origins(&mut self, symbol: SymbolId, value: NodeId) {

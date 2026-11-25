@@ -1,0 +1,28 @@
+-- Callbacks that are only called, by built-ins or by user functions, directly,
+-- through two functions or by a recursive walk, are not kept: they may capture
+-- a local reference.
+type Tree = { value: Integer, children: Array<Tree> }
+function apply = (read: () => Integer): Integer => read()
+function twice = (read: () => Integer): Integer => apply(read) + apply(read)
+function walk = (tree: Tree, visit: (value: Integer) => Integer): Integer => {
+	mutable total = visit(tree.value)
+	for child in tree.children {
+		total += walk(child, visit)
+	}
+	total
+}
+function run = () => {
+	mutable numbers: Array<Integer> = [3, 1, 2]
+	use first = numbers[0]
+	console.log(apply(() => first)) -- prints: 3
+	console.log(twice(() => first)) -- prints: 6
+	console.log(numbers.map((value) => value + first)) -- prints: [6, 4, 5]
+	console.log(numbers.filter((value) => value < first)) -- prints: [1, 2]
+	console.log(numbers.reduce((sum, value) => sum + value * first, 0)) -- prints: 18
+	console.log(numbers.find((value) => value == first - 1) ?? 0) -- prints: 2
+	console.log(numbers.sort((left, right) => (left - first).abs() - (right - first).abs())) -- prints: [3, 2, 1]
+	console.log(numbers.some((value) => value > first)) -- prints: false
+	let tree = Tree { value = 1, children = [Tree { value = 2, children = [] }] }
+	console.log(walk(tree, (value) => value * first)) -- prints: 9
+}
+run()

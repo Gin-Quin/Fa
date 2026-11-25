@@ -1,0 +1,15 @@
+-- A lambda capturing a local reference, given to a function that keeps it,
+-- would outlive the local array (review h32).
+mutable handlers: Array<() => Integer> = []
+function register = (handler: () => Integer) mutates handlers => {
+	handlers.push(handler)
+}
+function setup = () mutates handlers => {
+	mutable numbers: Array<Integer> = [1, 2, 3]
+	use first = numbers[0]
+	register(() => first) -- error: MEM004
+}
+setup()
+for handler in handlers {
+	console.log(handler())
+}

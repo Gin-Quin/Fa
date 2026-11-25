@@ -10,12 +10,16 @@ pub enum CallableOrigin {
 		key: DeclKey,
 		reference: Option<PathId>,
 	},
+	/// The value of a function-typed parameter: the caller's function, which
+	/// the parameter's function keeps when it reaches a place that outlives
+	/// the call (`check/callbacks.rs`).
+	Parameter(SymbolId),
 }
 impl CallableOrigin {
 	pub fn local(self) -> Option<NodeId> {
 		match self {
 			Self::Local(node) => Some(node),
-			Self::External { .. } => None,
+			Self::External { .. } | Self::Parameter(_) => None,
 		}
 	}
 }
@@ -24,6 +28,16 @@ impl CallableOrigin {
 pub struct ClosureOrigin {
 	pub projection: Vec<Step>,
 	pub callable: CallableOrigin,
+}
+
+impl ClosureOrigin {
+	/// The closure stored below `steps` of a value. A parameter's closures may
+	/// be anywhere in its value: its projection stays empty.
+	pub fn prefix(&mut self, steps: &[Step]) {
+		if !matches!(self.callable, CallableOrigin::Parameter(_)) {
+			self.projection.splice(0..0, steps.iter().copied());
+		}
+	}
 }
 
 /// An unknown returned place is somewhere below this owner. A formal root

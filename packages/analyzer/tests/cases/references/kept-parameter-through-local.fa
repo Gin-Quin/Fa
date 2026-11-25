@@ -1,0 +1,14 @@
+-- The parameter stored through a local binding first is kept as well
+-- (review k01).
+mutable numbers: Array<Integer> = [1, 2, 3]
+use first = numbers[0]
+mutable handlers: Array<() => Integer> = []
+function register = (handler: () => Integer) mutates handlers => {
+	let kept = handler
+	handlers.push(kept)
+}
+register(() => first) -- error: REF023
+numbers.clear()
+for handler in handlers {
+	console.log(handler())
+}

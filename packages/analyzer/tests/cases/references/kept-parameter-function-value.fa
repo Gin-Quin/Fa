@@ -1,0 +1,14 @@
+-- A function called through a function value may keep every function given
+-- to it (review k05).
+mutable numbers: Array<Integer> = [1, 2, 3]
+use first = numbers[0]
+mutable handlers: Array<() => Integer> = []
+function register = (handler: () => Integer) mutates handlers => {
+	handlers.push(handler)
+}
+let registerValue = register
+registerValue(() => first) -- error: REF023
+numbers.clear()
+for handler in handlers {
+	console.log(handler())
+}

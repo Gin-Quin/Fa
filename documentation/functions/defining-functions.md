@@ -454,6 +454,8 @@ Module-level values are not captured: a closure uses them directly, like any fun
 
 A parameter can be a function. The compiler infers, for each parameter of a function type, whether the function **stores** it: in a field, a collection or a module-level value, in a returned or escaping closure, or in a started task. Like inferred effects, this is part of the interface of the function.
 
+The compiler follows the parameter through the function's local values: a function that puts it in a local list or object and calls it there doesn't store it, one that passes it to a parameter that stores it does. A function value (a parameter, or a value holding a function) may be any function, so a function passed to a function value is stored. Passing a function to a parameter that stores it makes it an [escaping closure](#closures).
+
 - A parameter that is **not stored** is only called during the call. The argument may have any effect: its effects become effects of the call. Passing a callback that throws to `map` makes the call throw.
 - A parameter that is **stored** may be called later, from anywhere. Its function type must declare every effect of the argument, as for any [value of a function type](#function-types).
 
@@ -736,6 +738,10 @@ Visible names, default owners, written parameter origins and finalizer/method ca
 ### Native and WebAssembly recursion
 
 A small base case of a direct recursive call is evaluated at the call site when its guard and result use only scalar parameters and operations; an empty node of an arena, whose optional fields are all `none`, is also such a base case. A function whose body is a `when` over a union parameter has the same shortcut for a member whose fields are all scalar: at each recursive call, the member is tested on the evaluated argument and its arm (scalar arithmetic over its fields, the parameters and constants, without calls or `try`) is computed in place; the arms before it may only test other members. Arguments are evaluated once, in order. In speed builds, an integer sum through a final optional recursive call (`prefix + (child?.walk() ?? 0)`) exposes both return paths to LLVM's tail-recursion elimination, so that the last recursive edge can become an accumulator loop. Other effects and calls keep their evaluation order.
+
+### Stored parameters
+
+The analyzer computes the stored bit of each parameter that may carry a closure (a function type, a type parameter, or an object, tuple, union or collection containing one: `TypeStore::may_carry_closure`) while it walks the function's body, with the provenance of values that already follows closures through locals, fields, collections and captures: the parameter's value is an origin of its own (with no projection: its closures may be anywhere in it), and an escape (a return, a throw, a store outside the function's locals, a capture by an escaping closure, an argument of a stored parameter) of a value with that origin sets the bit. The bit is a fact of the declaration, not of a function type (two declarations with one signature have one type, whatever they keep): calls of the same file read it from the analysis, other files from the parameters published in the file's interface; a call through a function value keeps every parameter that may carry a closure. A call of a function whose bits may still grow (its walk isn't finished, or it finished inside a walk that isn't: recursion and mutual recursion) records its arguments; at the end of each function, those given to a parameter now stored escape, which may store more parameters, until nothing changes. The bits of a cycle start at "not stored" and only grow. A variadic parameter is a collection like the others.
 
 ### Reference interfaces on every target
 

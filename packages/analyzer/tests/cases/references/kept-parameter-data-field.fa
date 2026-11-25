@@ -1,0 +1,13 @@
+-- Returning data read from a parameter that holds a callback keeps nothing: an
+-- escape keeps a parameter only when the value may carry a closure (review X2, r09).
+-- prints: 3
+type Options = { limit: Integer, name: String, onValue: (value: Integer) => Integer }
+function probe = (options: Options): Integer => {
+	options.limit
+}
+function run = () => {
+	mutable numbers: Array<Integer> = [1, 2, 3]
+	use first = numbers[0]
+	console.log(probe(Options { limit = 3, name = "a", onValue = (value) => value + first }))
+}
+run()

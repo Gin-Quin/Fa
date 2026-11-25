@@ -31,6 +31,7 @@ use crate::diagnostics::codes::advanced::{
 	REF015,
 };
 use crate::effects::{covers_any, normalized_set, path_text, set_covers};
+use crate::flow::values::ValueOrigins;
 use crate::flow::{Identity, PlaceRoot, Step};
 use crate::ids::{EffectSetId, NodeId, PathId, PlaceId, SymbolId, TypeId};
 use crate::symbols::{Resolution, ScopeKind, SymbolKind};
@@ -1699,12 +1700,13 @@ impl Walker<'_> {
 						.into_iter()
 						.filter_map(|place| self.place_symbol(place))
 						.any(|symbol| !self.is_function_local(symbol));
+					let receivers = self.callee_receiver_places(callee);
 					for argument in &info.arguments {
 						if let Argument::Given(value) = argument {
 							if outside {
 								self.task_stored(*value);
 							}
-							self.escape(*value, n);
+							self.escape_into(*value, &receivers, n);
 							// an item stored is a copy, maybe a move (moves.rs)
 							self.note_copy_site(*value);
 						}
@@ -2777,6 +2779,16 @@ impl Walker<'_> {
 	/// or the name of a local function; `at` where it escapes.
 	pub(crate) fn escape(&mut self, value: NodeId, at: NodeId) {
 		let origins = self.evaluated_origins(value);
+		// data read from a parameter keeps nothing (callbacks.rs)
+		if self.carries_closure(self.type_of(value)) {
+			self.keep_parameters(&origins);
+		}
+		self.escape_closures(origins, at);
+	}
+
+	/// The closures among `origins` escape; the parameters among them stay
+	/// with the function: a value stored in its own locals.
+	pub(crate) fn escape_closures(&mut self, origins: ValueOrigins, at: NodeId) {
 		for closure in origins.closures {
 			if let Some(lambda) = closure.callable.local() {
 				self.escape_closure(lambda, at);
@@ -2849,8 +2861,12 @@ impl Walker<'_> {
 				.syms
 				.resolve(self.a.symbols.symbol(symbol).name)
 				.to_string();
+			let why = match &self.kept_by {
+				Some(why) => format!("line {line}: {why}"),
+				None => format!("line {line}"),
+			};
 			let message = format!(
-				"`{name}` is captured by copy, since the closure escapes (line {line}): the write would be lost. Return the new value, or keep the state in a field"
+				"`{name}` is captured by copy, since the closure escapes ({why}): the write would be lost. Return the new value, or keep the state in a field"
 			);
 			let diagnostic =
 				self.diagnostic(&crate::diagnostics::codes::advanced::REF021, write, message);

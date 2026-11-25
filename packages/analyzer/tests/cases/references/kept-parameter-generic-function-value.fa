@@ -1,0 +1,9 @@
+-- A generic function that keeps its type-parameter value, used as a value: the
+-- kept parameters are a fact of its declaration, not of its type (review X1, r13).
+-- prints: 9
+-- prints: 9
+function own = <Value>(value: Value): Value => copy value
+function apply = (transform: <Value>(value: Value) => Value): Integer => transform(9)
+console.log(apply(own))
+type Tool<Item> = { function own = <Value>(value: Value): Value => copy value }
+console.log(apply(Tool<String>.own))

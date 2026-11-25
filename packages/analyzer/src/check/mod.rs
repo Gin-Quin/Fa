@@ -515,6 +515,21 @@ pub struct Walker<'s> {
 	/// The function-typed parameters each function only calls, by
 	/// declaration node (`callbacks.rs`).
 	pub(crate) only_called: FxHashMap<NodeId, u32>,
+	/// The function-typed parameters whose value reaches a place that
+	/// outlives their function's call: kept (`callbacks.rs`), a fact of the
+	/// declaration, published with its parameters in the file's interface.
+	pub(crate) kept_parameters: rustc_hash::FxHashSet<SymbolId>,
+	/// The callee and its parameter that keep the argument being escaped,
+	/// named by the diagnostics of escaping closures (`callbacks.rs`).
+	pub(crate) kept_by: Option<String>,
+	/// The functions given to the recursive calls of the functions being
+	/// walked, waiting for their kept parameters (`callbacks.rs`).
+	pub(crate) recursive_arguments: Vec<callbacks::RecursiveArgument>,
+	/// The functions finished inside a walk that isn't: their kept
+	/// parameters may still grow (`callbacks.rs`).
+	pub(crate) provisional_functions: rustc_hash::FxHashSet<NodeId>,
+	/// Whether a value of each type may carry a closure (`callbacks.rs`).
+	pub(crate) closure_types: FxHashMap<TypeId, bool>,
 	/// Names read or written, recorded before module aliases become external
 	/// resolutions (`unused.rs`). One bit per symbol, filled during the walk.
 	pub(crate) used_symbols: Vec<bool>,
@@ -719,6 +734,11 @@ pub fn analyze(session: &mut Session, file: FileId) {
 		walked_functions: Vec::new(),
 		lambda_entry_writes: Vec::new(),
 		only_called: FxHashMap::default(),
+		kept_parameters: rustc_hash::FxHashSet::default(),
+		kept_by: None,
+		recursive_arguments: Vec::new(),
+		provisional_functions: rustc_hash::FxHashSet::default(),
+		closure_types: FxHashMap::default(),
 		used_symbols: Vec::new(),
 		parents: std::cell::OnceCell::new(),
 		lambda_call_writes: None,

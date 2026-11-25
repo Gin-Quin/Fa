@@ -3162,6 +3162,65 @@ Task `local-captures` (causes A and C of the audit of outer references).
    `packages/cli/tests/programs/tasks-awaited-starter.fa` relied on the gap and now declares
    `mutates completed` (output unchanged).
 
+## Kept parameters (2026-11-25)
+
+The design is the lead's (2026-11-25): one bit per function-typed parameter, *kept*, computed once
+per function body, published in the function's interface, read at every call.
+The implementation choices below are the engineer's.
+
+1. **The taint is the existing provenance.** `check/provenance.rs` already follows closures
+   through locals, fields, collections, tuples and captures (`ValueOrigins::closures`). The
+   value of a parameter that may hold a function (a function type, or a union with one: an
+   optional function) is one more closure origin, `CallableOrigin::Parameter(symbol)`; no second
+   pass over the body, no taint set.
+2. **The sink is the existing `escape`.** `Walker::escape` (returns, stores, escaping closures,
+   started tasks) now also keeps every parameter among the origins of the escaping value; a
+   closure that escapes keeps the parameters it captures, directly or through its locals
+   (`CapturedOrigins::parameters`, read in the same transitive walk as `MEM004`). Two stores that
+   called `escape` whatever their destination now tell a local destination apart: an assignment
+   whose places are all locals of the function, and `push`/`add`/… into a local collection,
+   still escape their lambdas as before, but keep no parameter (`o03`, `o04`). A `throw` escapes
+   its value (it didn't: a lambda inside a thrown error wasn't checked).
+3. **At a call**, the argument of a kept parameter escapes through `escape_kept_argument`, which
+   names the callee and the parameter in `MEM004` and `REF023` ("`register` keeps its parameter
+   `handler`"). Built-ins keep nothing by this bit (their stores go through `stores_arguments`
+   as before). A function value (a parameter, a `let` holding a function: `Callee::Value`
+   without a known declaration) keeps every function given to it, whatever its type says, so a
+   function type's bit never needs to be trusted and function types stay assignable whatever
+   their bits (`relate_functions` ignores `stored`). A function of another file reads the bits
+   of its published type. A bound method's type drops the bit of `self`.
+4. **Recursion.** The fixed point of effects for local functions (walk again) was not needed:
+   a call of a function whose bits may still grow (its walk isn't finished: itself or a function
+   suspended by an on-demand walk; or it finished inside a walk that isn't, `provisional_functions`)
+   records its arguments that may carry closures (`recursive_arguments`, by parameter symbol). At
+   the end of each declared function, the recorded arguments whose parameter is kept escape, which
+   may keep more parameters, until nothing changes; the provisional functions publish their bits
+   again; the outermost walk clears both lists. Bits of a whole cycle start at "not kept" and only
+   grow, so mutually recursive walks that only call their visitor are accepted (review M1).
+5. **Limits, on purpose**: none left after the review fixes (item 6): a variadic parameter is a
+   collection that may carry closures, followed like any other (`for read in readers`: a name
+   designating an element of the parameter carries its origin).
+6. **Review fixes (same day).** The bit covers every parameter that may carry a closure, not only
+   function-typed ones: a function type, a type parameter, or an object, tuple, union or
+   collection containing one (`TypeStore::may_carry_closure`, a mode of the existing
+   `holds_move_only` traversal). A parameter origin has no projection (its closures may be
+   anywhere in its value): projecting keeps it, and prefixes don't grow it, which a loop's
+   fixpoint would otherwise lengthen without end. At a call, `escape` of the argument reaches the
+   lambdas inside an object or array literal, so `register(Box { read = () => first })` is refused.
+7. **Second review round (same day).** The kept bits are a fact of the declaration, not of a
+   function type (lead's decision): in `FnSig` they made a generic function used as a value a
+   second type for one signature, which the LLVM engine crashed on. `FnSig::stored` is deleted.
+   Calls of the same file read the set of kept parameter symbols; other files read
+   `Parameter::kept`, published next to `only_called` in the file's interface. An escape keeps a
+   parameter only when the escaping value's type may carry a closure (a data field read from an
+   object of callbacks keeps nothing). `may_carry_closure` is answered once per type for the
+   check of a file (a map of the walker).
+8. **Third review round (same day).** A detached task keeps the parameters it uses: the captures
+   of a detached `start do` and the arguments of a detached started call carry their parameters to
+   `kept_parameters` in `check_detached_captures` and `start_task_borrows`, the checks that already
+   refuse a detached task's references (`CONC017`). A task kept and awaited inside the callee keeps
+   nothing.
+
 ## Moves: the last use from a control-flow liveness (moves-liveness-graph, 2026-11-25)
 
 `MOVE` on a store of a whole `let` or `mutable` binding is decided by one liveness of the body's control flow (`check/moves/graph.rs`, ported by path from `refs/archive/feature/ownership` and reduced); the walk-order rule (`LastUse`, `last_uses`, `declaration_depths`, the loop of `finish_moves`) is deleted. Implementation choices:
@@ -3303,3 +3362,4 @@ The rule is the lead's ("error payloads are data", 2026-11-16); the implementati
 6. **One answer per payload type for the pass** (after review): `finish_error_payloads` keeps the answer of each payload type in a map local to the pass, since members often share one payload type and the declarations are complete at that point. It is not a cache of the type store. 5,000 members sharing a 25-object payload: 49.8 ms without it, 41.3 ms with it, 48.0 ms on the trunk in the same session (release builds, CPU 7, 15 alternating samples; the machine was busier than during the review); 500 small errors unchanged (3.3 ms).
 4. **Not checked**: the error types built by `Schema.toType` (`schemas.rs`): a schema describes data only and cannot produce a unique type.
 5. **The code table**: the `MEM005` line is added by hand to `diagnostics/codes/advanced.rs` and to the brief. Running `extract-codes.py` today rewrites about thirty other entries, since the generated files were edited by hand since their last generation; regenerating them is not this task's.
+

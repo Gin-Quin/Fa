@@ -1,0 +1,17 @@
+-- A generic function returning its parameter inside a list keeps it
+-- (review C1, a21).
+mutable handlers: Array<() => Integer> = []
+function wrap = <Item>(value: Item): Array<Item> => [value]
+function setup = () mutates handlers => {
+	mutable numbers: Array<Integer> = [1, 2, 3]
+	use first = numbers[0]
+	for item in wrap(() => first) { -- error: MEM004
+		handlers.push(item)
+	}
+}
+setup()
+mutable other: Array<Integer> = [9, 9, 9, 9, 9, 9]
+mutable more: Array<Integer> = [8, 8, 8]
+for handler in handlers {
+	console.log(handler())
+}

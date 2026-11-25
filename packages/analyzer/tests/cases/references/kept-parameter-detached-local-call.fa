@@ -1,0 +1,13 @@
+-- The functions given to a detached started call escape: a lambda capturing a
+-- local reference is refused (review Z1, h20).
+async function show = (handler: () => Integer) => {
+	console.log(handler())
+}
+function setup = () => {
+	mutable numbers: Array<Integer> = [1, 2, 3]
+	use first = numbers[0]
+	start show(() => first) -- error: MEM004
+}
+setup()
+mutable more: Array<Integer> = [8, 8, 8]
+console.log(more[0])

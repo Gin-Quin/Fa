@@ -91,21 +91,11 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			return Ok(self.context.struct_type(&fields, false));
 		}
 		for &symbol in captures {
-			let repr = self.environment_repr(symbol)?;
+			let data = self.analysis.symbols.symbol(symbol);
+			let repr = self.repr_of(data.ty, data.decl_node.index())?;
 			fields.push(self.llvm_type(repr));
 		}
 		Ok(self.context.struct_type(&fields, false))
-	}
-
-	/// What an environment holds for a captured local: the address of the
-	/// place a reference (`use`) designates, which outlives the closure
-	/// (`MEM004`), else the value.
-	fn environment_repr(&self, symbol: SymbolId) -> Result<Repr, Error> {
-		let data = self.analysis.symbols.symbol(symbol);
-		if data.kind == SymbolKind::Use {
-			return Ok(Repr::Pointer);
-		}
-		self.repr_of(data.ty, data.decl_node.index())
 	}
 
 	/// Loads the captured values of a lambda from its environment into slots
@@ -123,11 +113,10 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			let pointer =
 				self.builder
 					.build_struct_gep(structure, environment, index as u32 + 2, "")?;
-			// the variable itself, or the place a reference designates, in
-			// that place's layout (an entry, a row, a nullable address)
-			let reference = data.kind == SymbolKind::Use;
-			if by_reference || reference {
-				let repr = if reference {
+			if by_reference {
+				// the variable itself, or the place a reference designates, in
+				// that place's layout (an entry, a row, a nullable address)
+				let repr = if data.kind == SymbolKind::Use {
 					self.shared_reference_repr(symbol, data.decl_node)?
 				} else {
 					self.repr_of(data.ty, data.decl_node.index())?
@@ -291,17 +280,33 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				let field =
 					self.builder
 						.build_struct_gep(structure, pointer, index as u32 + 2, "")?;
-				if self.analysis.symbols.symbol(symbol).kind == SymbolKind::Use {
-					self.builder.build_store(field, slot.pointer)?;
-					continue;
-				}
-				// the environment holds copies
-				let loaded = self.emit_copy(self.load(slot)?)?;
+				// the environment holds copies, a reference's of the value it
+				// designates (an escaping closure holds no reference)
+				let loaded = self.captured_value(symbol, slot, node)?;
+				let loaded = self.emit_copy(loaded)?;
 				self.builder
 					.build_store(field, loaded.value.expect("a value"))?;
 			}
 			pointer
 		})
+	}
+
+	/// The value of a captured local in the layout of its type: a reference
+	/// reads the place it designates (an entry, a row, a nullable address).
+	fn captured_value(
+		&mut self,
+		symbol: SymbolId,
+		slot: Slot<'ctx>,
+		node: NodeId,
+	) -> Result<Val<'ctx>, Error> {
+		let data = self.analysis.symbols.symbol(symbol);
+		let repr = self.repr_of(data.ty, data.decl_node.index())?;
+		let value = if self.nullable_references.contains_key(&symbol) {
+			self.optional_element(slot.pointer, slot.repr, node)?
+		} else {
+			self.load(slot)?
+		};
+		self.convert(value, repr, node.index())
 	}
 
 	/// The drop and the copy of an environment in a frame: nothing to free,
@@ -348,7 +353,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	) -> Result<(FunctionValue<'ctx>, FunctionValue<'ctx>), Error> {
 		let mut reprs = Vec::new();
 		for &symbol in captures {
-			reprs.push(self.environment_repr(symbol)?);
+			let data = self.analysis.symbols.symbol(symbol);
+			reprs.push(self.repr_of(data.ty, data.decl_node.index())?);
 		}
 		let pointer = self.pointer_type();
 		let size = structure.size_of().expect("a sized environment");

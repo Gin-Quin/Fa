@@ -1,11 +1,14 @@
--- An escaping local function captures references into module-level values: their addresses, which outlive it
+-- An escaping local function owns copies of the values its captured references designate, taken when it is created
 type Reader = () => Integer
+type Namer = () => String
 let scores: Map<String, Integer> = [("ana", 1)]
 type Human = { name: String, age: Integer }
 let people: Array<Human> = [{ name = "Ana", age = 20 }]
+let columns: Columnar<Human> = [{ name = "Bao", age = 30 }]
 function make = (): Reader => {
 	use score = scores.get("ana")
-	function read = (): Integer => score ?? -1
+	use missing = scores.get("cleo")
+	function read = (): Integer => (score ?? -1) + (missing ?? 100)
 	read
 }
 function field = (): Reader => {
@@ -14,5 +17,11 @@ function field = (): Reader => {
 	function read = (): Integer => age + first.age
 	read
 }
-console.log(make()()) -- prints: 1
+function row = (): Namer => {
+	use bao = columns.find((human) => human.age > 25)
+	function read = (): String => bao?.name ?? "nobody"
+	read
+}
+console.log(make()()) -- prints: 101
 console.log(field()()) -- prints: 40
+console.log(row()()) -- prints: Bao

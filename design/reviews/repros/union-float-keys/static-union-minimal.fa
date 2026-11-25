@@ -1,0 +1,2 @@
+static keys: Set<Float | String> = [0.0 / 0.0, -0.0, 0.0, "text"]
+console.log(keys.size)

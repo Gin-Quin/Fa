@@ -125,16 +125,9 @@ impl Helper {
 fn declared_name(line: &'static str) -> Option<&'static str> {
 	let line = line.strip_prefix("export ").unwrap_or(line);
 	let line = line.strip_prefix("async ").unwrap_or(line);
-	let rest = [
-		"function* ",
-		"function ",
-		"class ",
-		"const ",
-		"let ",
-		"var ",
-	]
-	.iter()
-	.find_map(|keyword| line.strip_prefix(keyword))?;
+	let rest = ["function* ", "function ", "class ", "const ", "let "]
+		.iter()
+		.find_map(|keyword| line.strip_prefix(keyword))?;
 	let end = rest
 		.find(|character: char| !(character.is_ascii_alphanumeric() || "_$".contains(character)))
 		.unwrap_or(rest.len());
@@ -401,11 +394,13 @@ mod tests {
 					.find(|next: char| !is_identifier_character(next))
 					.unwrap_or(rest.len());
 				let word = &rest[..end];
-				if depth == 0
-					&& matches!(
-						previous_word,
-						"function" | "class" | "const" | "let" | "var"
-					) {
+				if word == "var" && previous_sign != '.' {
+					declarations.push(Err(format!(
+						"`{}`: declare with `let` or `const`: a `var` in a block is a module-level binding the extraction doesn't see",
+						line()
+					)));
+				}
+				if depth == 0 && matches!(previous_word, "function" | "class" | "const" | "let") {
 					in_declarators = !matches!(previous_word, "function" | "class");
 					declarations.push(match declared_name(line()) {
 						Some(name) if name == word => Ok(word),
@@ -416,6 +411,12 @@ mod tests {
 				previous_sign = ')';
 				rest = &rest[end..];
 			} else {
+				if character == '\\' {
+					declarations.push(Err(format!(
+						"`{}`: write the identifier without an escape (`\\u…`), so that the extraction reads its name",
+						line()
+					)));
+				}
 				if depth == 0 {
 					let destructuring = matches!(previous_word, "const" | "let" | "var")
 						&& matches!(character, '{' | '[');
@@ -490,6 +491,10 @@ mod tests {
 			"let [faArray] = [1];",
 			"const faFirst = 1, faSecond = 2;",
 			"let faFirst,\n\tfaSecond;",
+			"function faA(x) {\n\tif (x) {\n\t\tvar faHidden = 1;\n\t}\n}",
+			"var faVariable = 1;",
+			"function fa\\u004Aason() {}",
+			"const faJson\\u0043onvert = 1;",
 		] {
 			let declarations = test_top_level_declarations(unreadable);
 			assert!(

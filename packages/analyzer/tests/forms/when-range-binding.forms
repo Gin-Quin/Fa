@@ -1,6 +1,6 @@
-  WHEN When
-     subject SUBJECT : Integer
-     arm range start=open end=ZERO inclusive=no => NEGATIVE
-     arm range start=ZERO end=NINE inclusive=yes as DIGIT => DIGITS
-     arm range start=TEN end=HUNDRED inclusive=no => TWO
-     arm else => LARGE
+  21 When
+     subject 6 : Integer
+     arm range start=open end=7 inclusive=no => 9
+     arm range start=10 end=11 inclusive=yes as 13 => 15
+     arm range start=16 end=17 inclusive=no => 19
+     arm else => 20

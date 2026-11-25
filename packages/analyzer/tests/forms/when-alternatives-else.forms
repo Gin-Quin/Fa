@@ -1,9 +1,9 @@
-  WHEN When
-     subject KEY : String
-     arm equals "y" | equals "yes" => ACCEPTED
-     arm equals "n" | equals "no" => REFUSED
-     arm else => UNKNOWN
-  WHEN When
-     subject VALUE : Integer | String | None
-     arm is Integer | equals none => NUMBER
-     arm else => TEXT
+  16 When
+     subject 6 : String
+     arm equals "y" | equals "yes" => 10
+     arm equals "n" | equals "no" => 14
+     arm else => 15
+  34 When
+     subject 28 : Integer | String | None
+     arm is Integer | equals none => 32
+     arm else => 33

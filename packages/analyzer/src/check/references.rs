@@ -165,33 +165,35 @@ impl Walker<'_> {
 	/// Holds the evaluated `value` until [`Walker::release`], where it is
 	/// used: `rows[0]` in `rows[0][f()] = 7` (until the store) and in
 	/// `show(rows[0], f())` (until the call) are what `use step = rows[0]`
-	/// is until `step` is read. A name is asked its own state again there;
-	/// another place is a reference with no name, declared as `use` declares
-	/// one, so whatever invalidates a `use` invalidates it. `loaded`: the
-	/// value of a variable is held too (replacing the variable makes it stale).
+	/// is until `step` is read. A name that designates a reference is asked
+	/// its own state again there; anything else is a reference with no name,
+	/// declared as `use` declares one, so whatever invalidates a `use`
+	/// invalidates it. A variable written as itself is held when `loaded`.
 	pub(crate) fn hold(&mut self, value: NodeId, loaded: bool) {
 		let node = self.strip_groups(value);
 		if self.held.last().is_some_and(|held| held.node == node) {
 			return;
 		}
-		if !matches!(self.view(node), View::Name(_)) {
-			let origins = self.reference_origins(value);
-			return self.hold_places(node, origins, self.type_of(value));
+		if matches!(self.view(node), View::Name(_)) {
+			if let Resolution::Local(symbol) = self.a.resolution(node)
+				&& self.body.flow.ref_state(symbol).is_some()
+			{
+				return self.held.push(Held {
+					node,
+					symbol,
+					replaced: None,
+				});
+			}
+			if !loaded {
+				return;
+			}
 		}
-		if let Resolution::Local(symbol) = self.a.resolution(node)
-			&& (loaded || self.body.flow.ref_state(symbol).is_some())
-			&& self.body.flow.reachable
-		{
-			self.held.push(Held {
-				node,
-				symbol,
-				replaced: None,
-			});
-		}
+		let origins = self.reference_origins(value);
+		self.hold_places(node, origins, self.type_of(value));
 	}
 
-	/// [`Walker::hold`] of an expression that is not a name: the reference
-	/// with no name that `node` declares, to `places` (none: a value that
+	/// [`Walker::hold`] of what is not a named reference: the reference with
+	/// no name that `node` declares, to `places` (none: a value that
 	/// references nothing is not held).
 	fn hold_places(&mut self, node: NodeId, places: Vec<PlaceId>, ty: TypeId) {
 		let Some(&place) = places.first().filter(|_| self.body.flow.reachable) else {

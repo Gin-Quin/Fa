@@ -189,3 +189,14 @@ function literalRoot = (): Void throws IndexError => {
 	}
 	try items[give(() => reset())] = 7 -- error: REF013
 }
+
+-- a variable is held as `use held = top` holds it: an `await` in a later step
+-- while another task may replace it (REF013; its twin: REF001)
+async function awaitedRoot = (): Void throws IndexError mutates top => {
+	try top[await slow()] = 7 -- error: REF013
+}
+async function awaitedRootTwin = (): Void throws IndexError mutates top => {
+	use held = top
+	let index = await slow()
+	try held[index] = 7 -- error: REF001
+}

@@ -131,3 +131,17 @@ function rootShrinks = (): Integer => {
 	show(items, advance(items))
 }
 console.log("{loaded()} {loadedOptional()} {quiet()} {namedReversed() catch _ => -1} {rootShrinks()}") -- prints: 1 5 5 1 2
+
+-- a variable passed as an argument is held as `use first = shared` holds it:
+-- an `await` in a later argument while another task may replace it
+mutable shared = [1, 2, 3]
+async function slow = (): Integer => 0
+start do {
+	shared = [8, 9]
+}
+async function awaited = (): Integer => show(shared, await slow()) -- error: REF013
+async function awaitedTwin = (): Integer => {
+	use first = shared
+	let second = await slow()
+	show(first, second) -- error: REF001
+}

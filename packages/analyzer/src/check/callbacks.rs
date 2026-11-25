@@ -133,10 +133,13 @@ impl Walker<'_> {
 
 	/// The values given for parameters reach a place that outlives the call:
 	/// the function-typed parameters among their origins are kept.
-	pub(crate) fn keep_parameters(&mut self, origins: &ValueOrigins) {
+	pub(crate) fn keep_parameters_of(
+		kept: &mut rustc_hash::FxHashSet<SymbolId>,
+		origins: &ValueOrigins,
+	) {
 		for closure in &origins.closures {
 			if let CallableOrigin::Parameter(symbol) = closure.callable {
-				self.kept_parameters.insert(symbol);
+				kept.insert(symbol);
 			}
 		}
 	}

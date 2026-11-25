@@ -25,11 +25,6 @@ impl Walker<'_> {
 			.filter(|&id| id != OriginStore::ABSENT)
 	}
 
-	pub(super) fn recorded_origins(&self, node: NodeId) -> Option<&ValueOrigins> {
-		self.recorded_origin_id(node)
-			.map(|id| self.facts.origins.get(id))
-	}
-
 	pub(super) fn evaluated_origin_id(&self, node: NodeId) -> u32 {
 		self.recorded_origin_id(node).unwrap_or(OriginStore::EMPTY)
 	}
@@ -118,10 +113,7 @@ impl Walker<'_> {
 			View::Loop { .. } => Computed::Id(self.evaluated_origin_id(node)),
 			View::Lambda { .. } => {
 				self.record_capture_origins(node);
-				let mut origins = ValueOrigins {
-					owned: true,
-					..ValueOrigins::default()
-				};
+				let mut origins = ValueOrigins::OWNED;
 				origins.closures.push(ClosureOrigin {
 					projection: Vec::new(),
 					callable: CallableOrigin::Local(node),
@@ -181,43 +173,27 @@ impl Walker<'_> {
 				Computed::Owned(origins)
 			}
 			View::Access { target, members } => {
-				let mut origins = self.target_base_origins(target);
-				if !origins.closures.is_empty() {
+				Computed::Owned(self.projected_origins(node, target, |walker, mut origins| {
 					for member in members.iter() {
-						let View::Name(name) = self.view(member) else {
+						let View::Name(name) = walker.view(member) else {
 							continue;
 						};
-						let step = Step::Field(self.s.types.syms.intern(self.tree.name(name)));
-						origins = self.project_origins(origins, step);
+						let step = Step::Field(walker.s.types.syms.intern(walker.tree.name(name)));
+						origins = walker.project_origins(origins, step);
 					}
-				}
-				origins.places = self.places_of(node);
-				for &place in &origins.places {
-					origins.closures.extend(self.stored_origins(place).closures);
-				}
-				origins.owned = origins.places.is_empty();
-				Computed::Owned(origins)
+					origins
+				}))
 			}
 			View::Index { target, index } => {
-				let mut origins = self.target_base_origins(target);
-				if !origins.closures.is_empty() {
+				Computed::Owned(self.projected_origins(node, target, |walker, origins| {
 					let step = Step::Index(
-						self.reference_index_identity(index, Some(self.type_of(target))),
+						walker.reference_index_identity(index, Some(walker.type_of(target))),
 					);
-					origins = self.project_origins(origins, step);
-				}
-				origins.places = self.places_of(node);
-				for &place in &origins.places {
-					origins.closures.extend(self.stored_origins(place).closures);
-				}
-				origins.owned = origins.places.is_empty();
-				Computed::Owned(origins)
+					walker.project_origins(origins, step)
+				}))
 			}
 			View::Object { .. } | View::TypedObject { .. } => {
-				let mut origins = ValueOrigins {
-					owned: true,
-					..ValueOrigins::default()
-				};
+				let mut origins = ValueOrigins::OWNED;
 				let fields = self
 					.a
 					.objects
@@ -242,10 +218,7 @@ impl Walker<'_> {
 				Computed::Owned(origins)
 			}
 			View::Array { items } | View::Tuple { items } => {
-				let mut origins = ValueOrigins {
-					owned: true,
-					..ValueOrigins::default()
-				};
+				let mut origins = ValueOrigins::OWNED;
 				let mut shifted = false;
 				for (index, value) in items.iter().enumerate() {
 					let spread = matches!(self.view(value), View::Spread(_));
@@ -343,15 +316,29 @@ impl Walker<'_> {
 		self.set_value_origins(node, id);
 	}
 
-	fn target_base_origins(&self, target: NodeId) -> ValueOrigins {
+	fn projected_origins(
+		&mut self,
+		node: NodeId,
+		target: NodeId,
+		project: impl FnOnce(&mut Self, ValueOrigins) -> ValueOrigins,
+	) -> ValueOrigins {
 		let origins = self.evaluated_origins(target);
-		ValueOrigins {
+		let mut origins = ValueOrigins {
 			bounds: origins.bounds.clone(),
 			readonly: origins.readonly,
 			absent: origins.absent,
 			closures: origins.closures.clone(),
 			..ValueOrigins::default()
+		};
+		if !origins.closures.is_empty() {
+			origins = project(self, origins);
 		}
+		origins.places = self.places_of(node);
+		for &place in &origins.places {
+			origins.closures.extend(self.stored_origins(place).closures);
+		}
+		origins.owned = origins.places.is_empty();
+		origins
 	}
 
 	fn project_origins(&self, mut origins: ValueOrigins, step: Step) -> ValueOrigins {
@@ -534,7 +521,7 @@ impl Walker<'_> {
 			}
 			for place in self.symbol_places(symbol) {
 				let origins = self.stored_origins(place);
-				self.keep_parameters(&origins);
+				Self::keep_parameters_of(&mut self.kept_parameters, &origins);
 			}
 		}
 	}

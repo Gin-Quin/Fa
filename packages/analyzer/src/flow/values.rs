@@ -65,6 +65,21 @@ pub struct ValueOrigins {
 }
 
 impl ValueOrigins {
+	pub const EMPTY: Self = Self {
+		places: Vec::new(),
+		bounds: Vec::new(),
+		readonly: false,
+		absent: None,
+		owned: false,
+		opaque: false,
+		closures: Vec::new(),
+	};
+
+	pub const OWNED: Self = Self {
+		owned: true,
+		..Self::EMPTY
+	};
+
 	pub fn join(&mut self, other: &Self) {
 		self.owned |= other.owned;
 		self.opaque |= other.opaque;
@@ -92,26 +107,6 @@ impl ValueOrigins {
 		}
 	}
 }
-
-static EMPTY_ORIGINS: ValueOrigins = ValueOrigins {
-	places: Vec::new(),
-	bounds: Vec::new(),
-	readonly: false,
-	absent: None,
-	owned: false,
-	opaque: false,
-	closures: Vec::new(),
-};
-
-static OWNED_ORIGINS: ValueOrigins = ValueOrigins {
-	places: Vec::new(),
-	bounds: Vec::new(),
-	readonly: false,
-	absent: None,
-	owned: true,
-	opaque: false,
-	closures: Vec::new(),
-};
 
 #[derive(Default)]
 pub struct OriginStore(Interner<ValueOrigins>);
@@ -145,8 +140,8 @@ impl OriginStore {
 	}
 	pub fn get(&self, value: u32) -> &ValueOrigins {
 		match value {
-			Self::EMPTY => &EMPTY_ORIGINS,
-			Self::OWNED => &OWNED_ORIGINS,
+			Self::EMPTY => &ValueOrigins::EMPTY,
+			Self::OWNED => &ValueOrigins::OWNED,
 			other => self.0.resolve(
 				other
 					.checked_sub(Self::FIRST_INTERNED)

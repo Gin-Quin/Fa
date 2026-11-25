@@ -31,7 +31,6 @@ use crate::diagnostics::codes::advanced::{
 	REF015,
 };
 use crate::effects::{covers_any, normalized_set, path_text, set_covers};
-use crate::flow::values::CallableOrigin;
 use crate::flow::{Identity, PlaceRoot, Step};
 use crate::ids::{EffectSetId, NodeId, PathId, PlaceId, SymbolId, TypeId};
 use crate::symbols::{Resolution, ScopeKind, SymbolKind};
@@ -3136,11 +3135,7 @@ impl Walker<'_> {
 		let origins = self.evaluated_origin_id(value);
 		// data read from a parameter keeps nothing (callbacks.rs)
 		if self.carries_closure(self.type_of(value)) {
-			for closure in &self.facts.origins.get(origins).closures {
-				if let CallableOrigin::Parameter(symbol) = closure.callable {
-					self.kept_parameters.insert(symbol);
-				}
-			}
+			Self::keep_parameters_of(&mut self.kept_parameters, self.facts.origins.get(origins));
 		}
 		self.escape_closures(origins, at);
 	}

@@ -1232,15 +1232,9 @@ impl Walker<'_> {
 				.map(|value| self.evaluated_origin_id(value))
 				.unwrap_or(crate::flow::values::OriginStore::EMPTY);
 			let state = self.body.flow.fork();
-			let break_origins = if state.reachable {
-				let current = self.body.loops.last().expect("a loop").break_origins;
-				Some(self.facts.origins.join(current, origins))
-			} else {
-				None
-			};
 			let cx = self.body.loops.last_mut().expect("a loop");
-			if let Some(break_origins) = break_origins {
-				cx.break_origins = break_origins;
+			if state.reachable {
+				cx.break_origins = self.facts.origins.join(cx.break_origins, origins);
 				if let Some(value) = value {
 					cx.break_nodes.push(value);
 				}

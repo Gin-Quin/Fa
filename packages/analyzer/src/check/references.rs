@@ -417,8 +417,11 @@ impl Walker<'_> {
 
 	/// Reference origins use the same flow places as effects and calls.
 	pub(super) fn reference_origins(&mut self, value: NodeId) -> Vec<PlaceId> {
-		if let Some(origins) = self.recorded_origins(value) {
-			return origins
+		if let Some(id) = self.recorded_origin_id(value) {
+			return self
+				.facts
+				.origins
+				.get(id)
 				.places
 				.clone()
 				.into_iter()
@@ -872,8 +875,8 @@ impl Walker<'_> {
 		{
 			return self.a.reference_origins.get(&decl).cloned();
 		}
-		let origins = self.evaluated_origin_id(callee);
-		if self.facts.origins.get(origins).closures.is_empty() {
+		let origins = self.facts.origins.get(self.evaluated_origin_id(callee));
+		if origins.closures.is_empty() {
 			return None;
 		}
 		let expected = match self.s.types.kind(self.type_of(callee)) {
@@ -881,7 +884,7 @@ impl Walker<'_> {
 			_ => return None,
 		};
 		let mut summary = Vec::new();
-		for closure in &self.facts.origins.get(origins).closures {
+		for closure in &origins.closures {
 			if !closure.projection.is_empty() {
 				return None;
 			}
@@ -1091,11 +1094,8 @@ impl Walker<'_> {
 		{
 			let (places, may_find_nothing) = self.returned_reference(callee, arguments);
 			if !places.is_empty() {
-				let (bounds, source_readonly) = {
-					let source = self.evaluated_origins(callee);
-					(source.bounds.clone(), source.readonly)
-				};
-				let readonly = source_readonly
+				let source = self.facts.origins.get(self.evaluated_origin_id(callee));
+				let readonly = source.readonly
 					|| self.callee_receiver_type(callee).is_some_and(|ty| {
 						matches!(
 							self.s.types.kind(ty),
@@ -1106,7 +1106,7 @@ impl Walker<'_> {
 					value,
 					crate::flow::values::ValueOrigins {
 						places,
-						bounds,
+						bounds: source.bounds.clone(),
 						readonly,
 						absent: may_find_nothing.then_some(value),
 						..Default::default()

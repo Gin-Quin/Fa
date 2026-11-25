@@ -342,7 +342,51 @@ fn json_string(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+	use fa_analyzer::diagnostics::{Fix, Location, SourceSpan, TextEdit, codes};
+	use fa_analyzer::ids::FileId;
+
 	use super::*;
+
+	/// A diagnostic of `main.fa` with one fix: `text` in place of `start..end`.
+	fn fixable(start: u32, end: u32, text: &str) -> Diagnostic {
+		let location = Location {
+			file: FileId::new(0),
+			span: SourceSpan::new(start, end),
+		};
+		let fix = Fix {
+			title: format!("Write `{text}`"),
+			edits: vec![TextEdit {
+				location,
+				replacement: text.to_string(),
+			}],
+		};
+		Diagnostic::new(&codes::values::E_ERR_8, location, "x").with_fix(fix)
+	}
+
+	/// Of two overlapping fixes, the first is applied and the second waits
+	/// for the next run; a file without a fix, or not on the disk, is not
+	/// written.
+	#[test]
+	fn overlapping_fixes_wait_for_the_next_run() {
+		let directory = std::env::temp_dir().join(format!("fa-report-{}", std::process::id()));
+		std::fs::create_dir_all(&directory).unwrap();
+		let (main, other) = (directory.join("main.fa"), directory.join("other.fa"));
+		let text = "let a = 1\n";
+		std::fs::write(&main, text).unwrap();
+		std::fs::write(&other, text).unwrap();
+		let mut report = Report::default();
+		let diagnostics = [fixable(4, 5, "b"), fixable(4, 9, "c = 2")];
+		report.file("main.fa", Some(main.clone()), text, &diagnostics);
+		let unfixable = Diagnostic::new(&codes::values::E_ERR_8, fixable(0, 1, "").location, "x");
+		report.file("other.fa", Some(other.clone()), text, &[unfixable]);
+		report.file("dependency.fa", None, text, &diagnostics);
+		assert_eq!(report.apply_fixes(), Ok(vec![("main.fa".to_string(), 1)]));
+		assert_eq!(std::fs::read_to_string(&main).unwrap(), "let b = 1\n");
+		assert_eq!(std::fs::read_to_string(&other).unwrap(), text);
+		// the text changed since the check: nothing is written
+		assert!(report.apply_fixes().unwrap_err().contains("changed"));
+		std::fs::remove_dir_all(&directory).unwrap();
+	}
 
 	#[test]
 	fn json_strings_are_escaped() {

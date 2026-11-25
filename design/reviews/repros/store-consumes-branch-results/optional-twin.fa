@@ -1,0 +1,11 @@
+-- E3h review C1 (pre-existing): the twin without a later read: accepted;
+-- native crashes, wasm and freestanding exit 102 under the allocation checker
+async function compute = (value: Integer): Integer => value + 1
+type Holder = { tasks: Array<Task<Integer>> }
+function test = (flag: Boolean) => {
+ let holder: Holder? = Holder { tasks = [start compute(1)] }
+ let other = holder?.tasks
+ console.log(other?.length ?? 0)
+ 
+}
+test(true)

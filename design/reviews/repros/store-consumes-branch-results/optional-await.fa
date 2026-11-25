@@ -1,0 +1,11 @@
+-- E3h review C1 (pre-existing): both owners of a task taken out of an
+-- optional chain are awaited: Bun prints [2] twice, native deadlocks (101)
+async function compute = (value: Integer): Integer => value + 1
+type Holder = { tasks: Array<Task<Integer>> }
+async function test = (flag: Boolean) => {
+ let holder: Holder? = Holder { tasks = [start compute(1)] }
+ let other = if flag { holder?.tasks } else { none }
+ console.log(await Task.all(other ?? []))
+ console.log(await Task.all(holder?.tasks ?? []))
+}
+await test(true)

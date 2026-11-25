@@ -289,8 +289,14 @@ fn transfers(source: &str) -> Vec<bool> {
 		.map(NodeId::new)
 		.filter(|&node| {
 			tree.text(node.index()) == "items"
-				&& matches!(crate::syntax::view(tree, node), crate::syntax::View::Name(_))
-				&& matches!(analysis.resolution(node), crate::symbols::Resolution::Local(_))
+				&& matches!(
+					crate::syntax::view(tree, node),
+					crate::syntax::View::Name(_)
+				)
+				&& matches!(
+					analysis.resolution(node),
+					crate::symbols::Resolution::Local(_)
+				)
 		})
 		.map(|node| analysis.has_flags(node, crate::analysis::NodeFlags::MOVE))
 		.collect()

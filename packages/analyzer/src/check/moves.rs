@@ -18,10 +18,12 @@
 
 mod graph;
 
+use rustc_hash::FxHashMap;
+
 use self::graph::Graph;
 use crate::analysis::NodeFlags;
 use crate::check::Walker;
-use crate::ids::{NodeId, SymbolId, TypeId};
+use crate::ids::{NodeId, ScopeId, SymbolId, TypeId};
 use crate::symbols::{Resolution, SymbolKind};
 use crate::syntax::View;
 use crate::types::TypeKind;
@@ -105,8 +107,10 @@ impl Walker<'_> {
 	/// At the end of the walk: the `MOVE` flag on each store of a whole
 	/// local that no later event of its body reads.
 	pub(crate) fn finish_moves(&mut self) {
-		for body in self.move_bodies() {
+		let mut bodies = self.move_bodies();
+		while let Some(body) = bodies.pop() {
 			let graph = Graph::build(self, body);
+			bodies.extend(graph.tests.iter().copied());
 			let sources: Vec<(NodeId, usize, SymbolId)> = graph
 				.stores
 				.iter()
@@ -131,20 +135,36 @@ impl Walker<'_> {
 	}
 
 	/// The bodies that have their own control flow: the module, each
-	/// function, parameter default, started block, `watch` body and test.
+	/// function that declares a local a store may move, each parameter
+	/// default, started block and `watch` body (the tests come with the
+	/// graph that declares them).
 	fn move_bodies(&self) -> Vec<NodeId> {
 		let mut bodies = vec![NodeId::new(self.tree.root)];
+		let functions: FxHashMap<ScopeId, NodeId> = self
+			.a
+			.functions
+			.values()
+			.map(|info| (info.scope, info.body))
+			.collect();
+		for &value in &self.copy_sites {
+			let Some(symbol) = self.move_source(value) else {
+				continue;
+			};
+			// the innermost function whose scope holds the declaration
+			let mut scope = Some(self.a.symbols.symbol(symbol).scope);
+			while let Some(current) = scope {
+				if let Some(&body) = functions.get(&current) {
+					bodies.push(body);
+					break;
+				}
+				scope = self.a.symbols.scope(current).parent;
+			}
+		}
 		for info in self.a.functions.values() {
-			bodies.push(info.body);
 			bodies.extend(info.params.iter().filter_map(|param| param.default));
 		}
 		bodies.extend(self.a.starts.values().filter_map(|info| info.block));
 		bodies.extend(self.a.watches.values().map(|info| info.body));
-		for index in 0..self.tree.nodes.len() {
-			if let View::Test { body, .. } = self.view(NodeId::new(index)) {
-				bodies.push(body);
-			}
-		}
 		bodies.sort_unstable();
 		bodies.dedup();
 		bodies

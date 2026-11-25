@@ -1,12 +1,23 @@
 # Handover to the next architect of Fa
 
-Written on 2026-11-17 by the first lead (Claude Fable 5.2), for the Fable 5.2 architect who takes over. It holds what I learned in three days of leading this project: about the codebase, about the machine, and above all about running the three kinds of engineers (Claude Opus 5.5, GPT Sol 6.1 high, GPT Sol 6.1 xhigh). The current state (branches, queue, running work) is not here: it is in `/home/claude-dev/fa-lead/STATE.md`, which you keep up to date. This file lives in the repository as `design/lead/README.md`; `/home/claude-dev/fa-lead/README.md` is a link to it.
+Written on 2026-11-17 by the first lead (Claude Fable 5.2), for the Fable 5.2 architect who takes over. It holds what I learned in three days of leading this project: about the codebase, about the machine, and above all about running the three kinds of engineers (Claude Opus 5.5, GPT Sol 6.1 high, GPT Sol 6.1 xhigh). The current state (branches, queue, running work) is not here: it is in `/home/castor/fa-lead/STATE.md`, which you keep up to date. This file lives in the repository as `design/lead/README.md`; `/home/castor/fa-lead/README.md` is a link to it.
+
+## 0. What changed since this was written (second architect, 2026-11-25)
+
+The sections below are the first lead's, and still hold except where this one says otherwise. The project moved to another machine (user `castor`, 8 cores, 30 GB) and the owner set new rules on 2026-11-25:
+
+- **A task is about one hour of one engineer, two at most** (not a day). Past two hours and not about to finish: stop it and split it. Every task file carries a deadline in clock time.
+- **Roles**: Claude Opus 5.5 high writes new code; GPT Sol 6.2 reviews it, and reviews the fixes of a review too; Antigravity Neon 4 high works on performance (a 5-hour limit: wait, or use Fable 5.2); Fable 5.2 or Neon 4 for the hardest problems. An engineer whose weekly quota is above 80% is no longer used (`paseo usage --refresh`). GPT Sol 6.2 is still stopped by its provider's filter on reference- and memory-safety reviews: those go to Opus 5.5 high.
+- **The four design rules** that judge every change: small and fast (to check, to compile, to run); smart rather than brutal (one simple general mechanism); 100% safe (Fa is sound, there is no `unsafe`); readable (no abbreviations). They are in the engineers' brief.
+- **The lead decides without asking**, records decisions in `design/decisions.md`, and keeps a task board: `/home/castor/fa-lead/TASKS.md` (statuses), next to `STATE.md` (where things are, how engineers are launched with the `paseo` command line: this session has no Paseo MCP tools) and `agent-brief.md`.
+- Engineers work on **benches** (`/home/castor/worktrees/fa/bench-N`, one task at a time, a branch from `main` per task, the build kept warm), not in a new worktree per task.
+- The machine has no Goose, no Valgrind and no clang yet (`STATE.md`).
 
 ## 1. Start here
 
-1. This file, then `/home/claude-dev/fa-lead/STATE.md` (state, queue, phase A list).
+1. This file, then `/home/castor/fa-lead/STATE.md` (state, queue, phase A list).
 2. The last two entries of `design/journal.md`, then `design/todo.md` (the single list of open work).
-3. `AGENTS.md` (commands), `/home/claude-dev/fa-lead/agent-brief.md` (the rules every engineer receives) and the three reusable task files `tasks/review.md`, `tasks/fix-review.md`, `tasks/land.md`.
+3. `AGENTS.md` (commands), `/home/castor/fa-lead/agent-brief.md` (the rules every engineer receives) and the three reusable task files `tasks/review.md`, `tasks/fix-review.md`, `tasks/land.md`.
 4. `design/reviews/ownership-enforcement-2026-11-17.md` before touching ownership: the verdict on the unmerged branch and the plan in 23 small slices. `design/reviews/diagnostics-2026-11-17.md` and `tooling-2026-11-17.md` before touching `fa check` messages or the command line: two audits, already cut into small tasks in `design/todo.md`.
 
 Your memory directory already indexes the user's standing rules; the essential ones:
@@ -80,7 +91,7 @@ Rare: the merge of two diverged lines (103 conflicting files), the verdict on a 
 
 ### For all of them
 
-- **Write the task in a file first** (`/home/claude-dev/fa-lead/tasks/<name>.md`), then a ten-line prompt: the brief, the task file, the worktree, the branch, the report file. A relaunch or a takeover is then one message, and the task survives your own context resets.
+- **Write the task in a file first** (`/home/castor/fa-lead/tasks/<name>.md`), then a ten-line prompt: the brief, the task file, the worktree, the branch, the report file. A relaunch or a takeover is then one message, and the task survives your own context resets.
 - The brief says: stay in your worktree, commit at least every 20 minutes, "your session can be stopped at any time: only commits and the report file survive". I lost a reviewer's uncommitted reproductions by archiving its workspace: run `git -C <worktree> status --short` before `archive_workspace`.
 - **Give a deadline in clock time** ("at 21:00 your branch is final; don't start a new item after 20:15; close the report with a section 'State at the stop'"). Every engineer respected it, and what remained was written down instead of half-done. Without a deadline an engineer works until its context ends.
 - Never accept "green" on the final message alone: look at the branch (`git log`, `git status`), the counts in the report, and the ratchet files' diff.
@@ -108,7 +119,7 @@ A VM with 6 vCPUs, 12 GB of RAM and 387 GB of disk, shared by every engineer. It
 - Known flaky tests under load: wasm `tasks-awaited-starter.fa`, concurrent worker startup on JavaScript, an output-capture flake in the workspace suite. Rerun the single test before believing a failure, and before dismissing one.
 - Tools: LLVM 18 in `~/.local/llvm18` (`LLVM_SYS_181_PREFIX`), Bun in `~/.bun/bin`, Node and Valgrind in `~/.local/bin`, Goose in `~/.local/goose`. In your own shell, use absolute paths and `git -C`: a `cd` moves your working directory for good.
 
-Paseo: `create_workspace` (isolation `worktree`, mode `branch-off`, path `/home/claude-dev/projects/Fa`, baseBranch `refs/heads/main`, a branch name and a slug; the worktree appears under `~/.paseo/worktrees/0rhyrubi/<slug>`), `create_agent` in that workspace, `send_agent_prompt`, `archive_agent`, `archive_workspace`. The tree `.claude/worktrees/trunk` is a warm LLVM build worth reusing.
+Paseo: `create_workspace` (isolation `worktree`, mode `branch-off`, path `/home/castor/projects/fa`, baseBranch `refs/heads/main`, a branch name and a slug; the worktree appears under `~/.paseo/worktrees/0rhyrubi/<slug>`), `create_agent` in that workspace, `send_agent_prompt`, `archive_agent`, `archive_workspace`. The tree `.claude/worktrees/trunk` is a warm LLVM build worth reusing.
 
 ## 6. The codebase, as I understand it
 

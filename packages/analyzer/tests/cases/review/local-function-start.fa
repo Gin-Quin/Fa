@@ -1,0 +1,28 @@
+-- task local-captures (cause C of the audit of outer references): a started call of a local function is the started block it stands for: its task reads what the function captures until it is awaited, and a detached one makes the function escape
+async function pause = () => {}
+async function readsAtStart = (): Integer => {
+	mutable numbers: Array<Integer> = [1, 2, 3]
+	use first = numbers[0]
+	async function read = (): Integer => first
+	let task = start read()
+	numbers.push(4) -- error: REF013
+	await task
+}
+async function readsAfterAwait = (): Integer => {
+	mutable numbers: Array<Integer> = [1, 2, 3]
+	use first = numbers[0]
+	async function read = (): Integer => {
+		await pause()
+		first
+	}
+	let task = start read()
+	numbers.push(4) -- error: REF013
+	await task
+}
+async function detached = (): Integer => {
+	mutable numbers: Array<Integer> = [1, 2, 3]
+	use first = numbers[0]
+	async function show = () => console.log(first)
+	start show() -- error: MEM004
+	numbers.length
+}

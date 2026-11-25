@@ -1805,7 +1805,18 @@ impl Walker<'_> {
 			.requirement_args
 			.get(&call)
 			.is_some_and(|args| !args.is_empty());
+		// the local functions it runs: the task runs them as a `start do`
+		// runs its block
+		let closures = match (self.view(call), self.a.calls.get(&call)) {
+			(View::Call { callee, .. }, Some(info)) => self.called_closures(callee, info),
+			_ => Vec::new(),
+		};
 		if detached {
+			// they outlive the statement: they copy what they capture (A12)
+			for &closure in &closures {
+				let lambda = self.a.functions.get(&closure).map(|info| info.lambda);
+				self.escape_closure(lambda.unwrap_or(closure), n);
+			}
 			if required {
 				self.report_detached_use(n, "a requirement".to_string());
 			}
@@ -1823,7 +1834,16 @@ impl Walker<'_> {
 			}
 			return;
 		}
-		let mut reads = Vec::new();
+		// what they capture is read until the task ends
+		let captures: Vec<SymbolId> = closures
+			.iter()
+			.filter_map(|closure| self.a.functions.get(closure))
+			.flat_map(|info| info.captures.iter().copied())
+			.collect();
+		let mut reads: Vec<PlaceId> = captures
+			.into_iter()
+			.flat_map(|symbol| self.symbol_places(symbol))
+			.collect();
 		// a worker's call copies its arguments to the worker's thread
 		let worker = match self.view(call) {
 			View::Call { callee, .. } => match self.view(self.strip_groups(callee)) {

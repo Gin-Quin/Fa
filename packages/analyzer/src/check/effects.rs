@@ -1621,22 +1621,7 @@ impl Walker<'_> {
 		let name = self.callee_name(callee);
 		// the local functions it calls or is given: the references they
 		// capture are read here
-		let mut closures = self.called_closures(&info);
-		closures.extend(
-			self.evaluated_origins(callee)
-				.closures
-				.into_iter()
-				.filter_map(|origin| origin.callable.local())
-				.map(|lambda| {
-					self.a
-						.functions
-						.get(&lambda)
-						.and_then(|info| info.declaration)
-						.unwrap_or(lambda)
-				}),
-		);
-		closures.sort_unstable();
-		closures.dedup();
+		let closures = self.called_closures(callee, &info);
 		for &function in &closures {
 			self.check_captured_references(n, function);
 		}
@@ -1939,31 +1924,39 @@ impl Walker<'_> {
 		}
 	}
 
-	/// The local functions a call runs or is given (by declaration).
-	fn called_closures(&self, info: &crate::analysis::CallInfo) -> Vec<NodeId> {
+	/// The local functions a call (its callee `callee`) runs or is given,
+	/// by declaration.
+	pub(crate) fn called_closures(
+		&self,
+		callee: NodeId,
+		info: &crate::analysis::CallInfo,
+	) -> Vec<NodeId> {
 		let mut closures = Vec::new();
 		if let Callee::Function(declaration) = info.callee {
 			closures.push(declaration);
 		}
-		for argument in &info.arguments {
-			if let Argument::Given(value) = argument {
-				if matches!(self.view(self.strip_groups(*value)), View::Lambda { .. }) {
-					continue;
-				}
-				closures.extend(
-					self.evaluated_origins(*value)
-						.closures
-						.into_iter()
-						.filter_map(|origin| origin.callable.local())
-						.map(|lambda| {
-							self.a
-								.functions
-								.get(&lambda)
-								.and_then(|info| info.declaration)
-								.unwrap_or(lambda)
-						}),
-				);
+		let given = info.arguments.iter().filter_map(|argument| match argument {
+			Argument::Given(value)
+				if !matches!(self.view(self.strip_groups(*value)), View::Lambda { .. }) =>
+			{
+				Some(*value)
 			}
+			_ => None,
+		});
+		for value in std::iter::once(callee).chain(given) {
+			closures.extend(
+				self.evaluated_origins(value)
+					.closures
+					.into_iter()
+					.filter_map(|origin| origin.callable.local())
+					.map(|lambda| {
+						self.a
+							.functions
+							.get(&lambda)
+							.and_then(|info| info.declaration)
+							.unwrap_or(lambda)
+					}),
+			);
 		}
 		closures.sort_unstable();
 		closures.dedup();

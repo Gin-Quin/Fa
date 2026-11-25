@@ -1295,7 +1295,7 @@ impl Generator<'_> {
 	/// The container or the index of a place: a read of a local name stays
 	/// itself (nothing between the read and the write of the place can
 	/// assign it), anything else is kept once.
-	fn keep_place_part(&mut self, node: NodeId, value: Expr) -> Expr {
+	pub(crate) fn keep_place_part(&mut self, node: NodeId, value: Expr) -> Expr {
 		let node = self.strip_groups(node);
 		let local = matches!(self.view(node), View::Name(_))
 			&& match self.analysis.resolution(node) {

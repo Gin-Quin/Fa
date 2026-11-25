@@ -1688,7 +1688,6 @@ impl Walker<'_> {
 		}
 	}
 
-	/// The line of a node.
 	/// The lookup, or the `none` of a `reuse`, that may have left the
 	/// reference `symbol` designating nothing here: `None` when it designates
 	/// a place, or when a narrowing proves it (`if slot is not none`).
@@ -1726,7 +1725,7 @@ impl Walker<'_> {
 			return false;
 		};
 		// an optional argument already refused by its parameter's type
-		if self.reported_at(target) {
+		if self.refused_at(target) {
 			return true;
 		}
 		let name = self
@@ -1739,8 +1738,9 @@ impl Walker<'_> {
 			format!("it was set to `none` on line {}", self.line_of(origin))
 		} else {
 			format!(
-				"`{}` returns no reference when it finds nothing",
-				self.tree.text(origin.index())
+				"`{}` returns no reference {}",
+				self.tree.text(origin.index()),
+				self.when_nothing_found(origin)
 			)
 		};
 		let message = format!(
@@ -1751,8 +1751,10 @@ impl Walker<'_> {
 		true
 	}
 
-	/// The reference a write starts from (`slot` in `slot.count = 1`), also
-	/// before the walk has resolved its name.
+	/// The reference a write starts from (`slot` in `slot.count = 1`). An
+	/// assignment asks before it checks its target (so that the target is
+	/// checked quietly when the write is refused): on the first walk of the
+	/// statement, the name is not resolved yet, and is looked up in its scope.
 	fn written_reference(&mut self, target: NodeId) -> Option<SymbolId> {
 		let mut root = self.strip_groups(target);
 		while let View::Access { target, .. } | View::Index { target, .. } = self.view(root) {
@@ -1772,6 +1774,32 @@ impl Walker<'_> {
 		self.is_alias(symbol).then_some(symbol)
 	}
 
+	/// When a lookup finds nothing, for the message of `REF022`.
+	fn when_nothing_found(&self, lookup: NodeId) -> &'static str {
+		let View::Call { callee, .. } = self.view(self.strip_groups(lookup)) else {
+			return "when it finds nothing";
+		};
+		let callee = self.strip_groups(callee);
+		let method = match self.view(callee) {
+			View::Access { members, .. } => members.iter().last(),
+			_ => None,
+		};
+		let path = match method.map(|member| self.a.resolution(member)) {
+			Some(Resolution::Builtin(builtin)) => crate::builtins::get(builtin).path,
+			_ => return "when it finds nothing",
+		};
+		let keyed = self
+			.callee_receiver_type(callee)
+			.is_some_and(|ty| self.map_key(ty).is_some());
+		match path.rsplit('#').next() {
+			Some("find") => "when no element matches",
+			Some("get") if keyed => "when the key is missing",
+			Some("get") => "when the index is out of bounds",
+			_ => "when it finds nothing",
+		}
+	}
+
+	/// The line of a node.
 	pub(crate) fn line_of(&self, n: NodeId) -> usize {
 		let start = self.span(n).start as usize;
 		self.tree.source[..start.min(self.tree.source.len())]

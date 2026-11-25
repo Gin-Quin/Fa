@@ -188,6 +188,10 @@ pub struct FnCx {
 	pub ref_valid: bool,
 }
 
+/// How far back a flow diagnostic looks for one of the same node: the
+/// diagnostics of one operation are reported together.
+const RECENT_DIAGNOSTICS: usize = 16;
+
 impl FnCx {
 	/// The context of a function body.
 	pub fn new(node: NodeId, symbol: Option<SymbolId>, returns: TypeId, scope: ScopeId) -> Self {
@@ -1316,7 +1320,7 @@ impl Walker<'_> {
 		};
 		// one operation with two effects (`pool.delete`: the element and the
 		// size), or a node read twice by the walk, breaks a rule once
-		let repeated = target.iter().rev().take(16).any(|last| {
+		let repeated = target.iter().rev().take(RECENT_DIAGNOSTICS).any(|last| {
 			std::ptr::eq(last.code, diagnostic.code) && last.location == diagnostic.location
 		});
 		if !repeated {
@@ -1324,16 +1328,19 @@ impl Walker<'_> {
 		}
 	}
 
-	/// Whether a flow diagnostic was just reported on the node `n` (`E-OPT-1`
-	/// at an argument): a second rule broken by the same node is not reported.
-	pub(crate) fn reported_at(&self, n: NodeId) -> bool {
-		let span = self.span(n);
+	/// Whether an error was just reported on the node `n` (`E-OPT-1` at an
+	/// argument): a second rule broken by the same node is not reported.
+	pub(crate) fn refused_at(&self, n: NodeId) -> bool {
+		let location = Location {
+			file: self.file,
+			span: self.span(n),
+		};
 		let reported = self.body.flow_buffers.last().unwrap_or(&self.output);
 		reported
 			.iter()
 			.rev()
-			.take(16)
-			.any(|last| last.location.file == self.file && last.location.span == span)
+			.take(RECENT_DIAGNOSTICS)
+			.any(|last| last.severity == diagnostics::Severity::Error && last.location == location)
 	}
 
 	fn count_unsupported(&mut self, diagnostic: &Diagnostic) {

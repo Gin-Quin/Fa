@@ -1,6 +1,7 @@
 -- module-level references (codegen-js `references.rs`): the top-level code
--- reads and writes them; a function reads the ones nothing can invalidate
--- (into a `let` value, an alias of a field) and takes the others as parameters
+-- reads and writes them; a function reads and writes the ones nothing can
+-- invalidate (into a `let` value, an alias of a field) and takes the others as
+-- parameters
 type Player = { name: String, score: Integer }
 type Team = { leader: Player, size: Integer }
 mutable players: Array<Player> = [Player { name = "Ana", score = 3 }, Player { name = "Bao", score = 7 }]
@@ -27,5 +28,8 @@ count = 5
 show(score, best) -- prints: 9 203 5
 function showOthers = () => console.log("{champion.name} {champion.score} {leader.name} {leader.score}")
 showOthers() -- prints: Cleo 9 Dan 1
-team.leader.score = 6
+function promote = () mutates team.leader.score => {
+	leader.score += 5
+}
+promote()
 showOthers() -- prints: Cleo 9 Dan 6

@@ -49,3 +49,120 @@ async function runStartedCall = (): Integer => {
 	await task
 }
 console.log(await runStartedCall()) -- prints: 3
+
+-- the arguments of a started call: the task reads them when it runs
+async function countLater = (values: GrowingArray<Integer>): Integer => {
+	await Task.yield()
+	values.length
+}
+async function runStartedArgument = (): Integer => {
+	let items: GrowingArray<Integer> = [1, 2, 3]
+	let task = start countLater(items)
+	mutable other = items
+	other.push(4)
+	await task
+}
+console.log(await runStartedArgument()) -- prints: 3
+
+-- an object argument, then a write to the other binding
+type Box = { value: Integer }
+async function readLater = (box: Box): Integer => {
+	await Task.yield()
+	box.value
+}
+async function runStartedObject = (): Integer => {
+	mutable box = Box { value = 1 }
+	let task = start readLater(box)
+	mutable other = box
+	other.value = 5
+	await task
+}
+console.log(await runStartedObject()) -- prints: 1
+
+-- a named argument that is a field path
+async function countNamed = (values: GrowingArray<Integer>, extra: Integer = 0): Integer => {
+	await Task.yield()
+	values.length + extra
+}
+type Holder = { items: GrowingArray<Integer> }
+async function runStartedField = (): Integer => {
+	let holder = Holder { items = [1, 2, 3] }
+	let task = start countNamed(extra = 0, values = holder.items)
+	mutable other = holder
+	other.items.push(4)
+	await task
+}
+console.log(await runStartedField()) -- prints: 3
+
+-- the receiver of a started method call
+type Bag = {
+	items: GrowingArray<Integer>
+	async function count = (self): Integer => {
+		await Task.yield()
+		self.items.length
+	}
+}
+async function runStartedMethod = (): Integer => {
+	let bag = Bag { items = [1, 2, 3] }
+	let task = start bag.count()
+	mutable other = bag
+	other.items.push(4)
+	await task
+}
+console.log(await runStartedMethod()) -- prints: 3
+
+-- a module-level object read by a function value
+let shared = Box { value = 1 }
+function readShared = (): Integer => shared.value
+let sharedReaders = [readShared]
+mutable changed = shared
+changed.value = 5
+console.log(sharedReaders[0](), changed.value) -- prints: 1 5
+
+-- a module-level value read by a method
+let measured = [1, 2, 3]
+type Measure = {
+	size: Integer
+	count = (): Integer => measured.length
+}
+let measure = Measure { size = 0 }
+mutable remeasured = measured
+remeasured.push(4)
+console.log(measure.count(), remeasured.length) -- prints: 3 4
+
+-- a returned function value
+type Reader = () => Integer
+function makeReader = (): Reader => {
+	let items = [1, 2, 3]
+	mutable readers: GrowingArray<Reader> = []
+	readers.push(() => items.length)
+	mutable other = items
+	other.push(4)
+	readers[0] catch error => () => 0
+}
+let made = makeReader()
+console.log(made()) -- prints: 3
+
+-- a `derived` value is computed again when it is read
+function runDerived = () => {
+	let items = [1, 2, 3]
+	reactive tick = 0
+	derived size = items.length + tick
+	mutable other = items
+	other.push(4)
+	tick = 1
+	console.log(size, other.length)
+}
+runDerived() -- prints: 4 4
+
+-- a `watch` block runs again after the statement that changes what it reads
+reactive level = 0
+let watchedItems = [1, 2, 3]
+watch {
+	console.log("watched {watchedItems.length + level}")
+}
+-- prints: watched 3
+mutable watchedOther = watchedItems
+watchedOther.push(4)
+level = 1
+-- prints: watched 4

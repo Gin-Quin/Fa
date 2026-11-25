@@ -1848,11 +1848,9 @@ impl Walker<'_> {
 			let mut copies = Vec::new();
 			for value in arguments {
 				let value = self.strip_groups(value);
-				// the callbacks given outlive the call of the function (callbacks.rs)
-				if self.carries_closure(self.type_of(value)) {
-					let origins = self.evaluated_origins(value);
-					self.keep_parameters(&origins);
-				}
+				// the functions given outlive the statement: they escape, and
+				// keep the callbacks of the function they come from (callbacks.rs)
+				self.escape(value, n);
 				if self.read_local(value).is_some() {
 					// copied, moved at its last use (moves.rs, foreign.rs)
 					self.note_copy_site(value);

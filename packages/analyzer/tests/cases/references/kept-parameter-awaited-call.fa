@@ -1,0 +1,12 @@
+-- A started call kept and awaited in the same function may read a local
+-- reference: the task ends before the reference does (the twin of h20).
+-- prints: 1
+async function show = (handler: () => Integer): Integer => handler()
+async function setup = () => {
+	mutable numbers: Array<Integer> = [1, 2, 3]
+	use first = numbers[0]
+	function read = (): Integer => first
+	let task = start show(read)
+	console.log(await task)
+}
+await setup()

@@ -3543,3 +3543,27 @@ no exception: a closure that escapes copies its captures (`REF021`).
 - **E7b is cut in two branches that land together** (JavaScript with compile time; the native lowering), each
   with programs limited to its engines until the joint landing: a decision every engine must take alike is
   adopted by all of them in the same batch.
+
+
+## A reference is held from where it is evaluated to where it is used (held-references, 2026-11-25)
+
+The lead's rule (one mechanism for E7b's analyzer rule and E7d), and the implementation choices made with it:
+
+- **One table.** A held reference is a row of `FlowState::refs`, keyed by a symbol with no name declared by the
+  evaluated node (`SymbolTable::unnamed`); its state is made by `bind_reference`, the tail of `check_use` that both
+  call. `hold` and `release` (`check/references.rs`) are the only entry points: the containers of a target's steps
+  (`check_root_place`), the place of an assignment, the arguments and the receiver of a call, the container of an
+  index read. A name is never copied: its own row is asked again at the use (`REF001`), whatever declared it.
+- **Read steps too.** `(try rows[0][erase(rows)]).value = 7` evaluates its index inside a read, so the container of
+  an element read is held until the element is loaded: without it the Pool and Columnar pairs of the oracle differ.
+- **Loaded values are not held as arguments**: a flat value with no field, or a union of such values
+  (`is_loaded`). `console.log(values.get(1), values.pop())` on integers stays accepted. Rejected: holding every
+  argument as its `use` twin says (it refuses programs every engine runs right).
+- **The replacement of a root is refused for arguments and index reads as for targets** (the lead wrote it for
+  targets): `show(items, do { items = [8]; 0 })` passes the new array at compile time and the old one on Bun
+  (`reports/repros/held-references/root-replaced-argument.fa`). The fact is `EffectEntry::replaces`, born with the
+  write of a whole variable, kept by the replay of a closure's effects; a callee replaces a module-level variable
+  when its effect path is that variable itself (not when the variable is its argument).
+- **Not held, and why**: the fields of a constructor, the items of a literal, the operands of an operator and the
+  parts of a template (a copy or a load is made when each is evaluated); the arguments of a spread. See the
+  follow-ups in `todo.md`.

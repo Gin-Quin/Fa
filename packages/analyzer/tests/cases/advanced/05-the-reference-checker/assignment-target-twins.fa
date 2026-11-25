@@ -179,3 +179,13 @@ function localGrowth = (): Integer throws IndexError => {
 	try items[2]
 }
 console.log(localGrowth() catch _ => -1) -- prints: 7
+-- the replacement also travels through a function literal given in a later step
+function give = (action: () => Integer): Integer => action()
+function literalRoot = (): Void throws IndexError => {
+	mutable items = [1, 2]
+	function reset = (): Integer => {
+		items = [8, 9]
+		0
+	}
+	try items[give(() => reset())] = 7 -- error: REF013
+}

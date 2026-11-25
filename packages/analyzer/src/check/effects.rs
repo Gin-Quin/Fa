@@ -38,14 +38,12 @@ use crate::symbols::{Resolution, ScopeKind, SymbolKind};
 use crate::syntax::{self, ArithOp, NodeList, View};
 use crate::types::{CollKind, ConstValue, PathRoot, PathStep, TypeKind};
 
-/// A place changed by a call or an assignment (`BodyCx::value_changes`).
+/// A captured place changed by a function literal, recorded where it is
+/// created (`BodyCx::value_changes`).
 #[derive(Copy, Clone, Debug)]
 pub struct ValueChange {
-	/// The call or the assignment.
+	/// The function literal.
 	pub call: NodeId,
-	/// `BodyCx::functions.len()` at the call: a call in a function literal
-	/// doesn't run when the assignment around it does.
-	pub depth: usize,
 	pub place: PlaceId,
 }
 
@@ -510,15 +508,6 @@ impl Walker<'_> {
 		if !self.body.flow.reachable || self.report_absent_designation(target) {
 			return;
 		}
-		// an assignment in the value of another one changes its target too
-		let depth = self.body.functions.len();
-		for place in self.places_of(target) {
-			self.body.value_changes.push(ValueChange {
-				call: n,
-				depth,
-				place,
-			});
-		}
 		let evaluated = self.evaluated_origins(target);
 		for bound in evaluated.bounds {
 			if bound.formal.is_none() {
@@ -590,7 +579,7 @@ impl Walker<'_> {
 
 	/// [`Walker::record_effect`] of an entry: `replaces` is kept when the
 	/// effect of a closure is replayed where it runs.
-	fn record(&mut self, entry: EffectEntry) {
+	pub(crate) fn record(&mut self, entry: EffectEntry) {
 		let EffectEntry {
 			place,
 			invalidates,
@@ -1894,14 +1883,6 @@ impl Walker<'_> {
 				&arguments,
 				receiver,
 			);
-			let depth = self.body.functions.len();
-			self.body
-				.value_changes
-				.extend(changed.iter().map(|&(place, _, _)| ValueChange {
-					call: n,
-					depth,
-					place,
-				}));
 			if let Callee::Function(declaration) = info.callee {
 				self.check_module_read_aliasing(n, &name, declaration, &changed, &arguments);
 			} else if info.callee == Callee::Value {
@@ -2008,21 +1989,18 @@ impl Walker<'_> {
 				});
 			}
 		}
-		self.record_closure_changes(closure, n);
 	}
 
-	/// The captured places a closure changes, as changes of the call `n`
-	/// that runs it, or of the function literal `n` (`literal_changes`).
-	pub(crate) fn record_closure_changes(&mut self, closure: NodeId, n: NodeId) {
-		let depth = self.body.functions.len();
+	/// The captured places the function literal `lambda` changes, recorded
+	/// where it is created (`literal_changes`).
+	pub(crate) fn record_closure_changes(&mut self, lambda: NodeId) {
 		let places = self
 			.closure_effects
-			.get(&closure)
+			.get(&lambda)
 			.into_iter()
 			.flatten()
 			.map(|entry| ValueChange {
-				call: n,
-				depth,
+				call: lambda,
 				place: entry.place,
 			});
 		self.body.value_changes.extend(places);

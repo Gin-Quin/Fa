@@ -1672,17 +1672,7 @@ impl Walker<'_> {
 	/// is a name, a field or an element; a temporary value otherwise.
 	fn check_root_place(&mut self, target: NodeId) -> PlaceInfo {
 		self.access_roots.insert(self.strip_groups(target));
-		let place = self.root_place(target);
-		// held from here to the store (references.rs)
-		if self.holding {
-			self.hold(target, true);
-		}
-		place
-	}
-
-	/// [`Walker::check_root_place`], before the place is held.
-	fn root_place(&mut self, target: NodeId) -> PlaceInfo {
-		match self.view(target) {
+		let place = match self.view(target) {
 			View::Name(_) | View::Access { .. } | View::Index { .. } => {
 				let mut place = self.check_place(target);
 				// below a narrowed local, the place is its payload (`maybe.count
@@ -1710,7 +1700,12 @@ impl Walker<'_> {
 					..PlaceInfo::unknown()
 				}
 			}
+		};
+		// held from here to the store (references.rs)
+		if self.holding {
+			self.hold(target, true);
 		}
+		place
 	}
 
 	/// The type of `target[index]` (type part): the item of an array, the

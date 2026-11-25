@@ -290,9 +290,38 @@ The declared effects are still checked: `befriend` declares `mutates person.best
 
 A function given to a call counts the other way too: the places it changes through what it captures are changed by the call, since the callee may run it while it uses its other arguments. They must not overlap another argument nor a module-level value the callee uses: `runWith(items, () => items.push(4))` is an error when `runWith` also takes `items`; change `items` after the call instead.
 
-An assignment follows the same rule: its target is the place it changes, and the calls of its value (and of its target) must not change or invalidate a place that overlaps it (`items[0] = grow(items)` is an error, see [assignment](/values/declaring-values#assignment)).
-
 `use` aliases can alias each other freely: only the arguments of a call are constrained. Inside the callee, two parameters are distinct roots, except for the declared overlaps above.
+
+## Evaluated before, used after
+
+A reference is held from where it is evaluated to where it is used, with a name or without. An expression that evaluates a place, then runs code, then uses the place, holds a reference with no name in between: each step of the target of an assignment until the store, an argument until its call, the receiver of a method until its call, the container of an element until the element is read. It has the verdict of the same code written with `use` and `let`:
+
+```fa
+function advance = (rows: Array<Array<Integer>>): Integer mutates rows => {
+	rows.delete(0)
+	0
+}
+function show = (row: Array<Integer>, index: Integer): Integer => row.length + index
+
+mutable rows = [[1, 2, 3], [4]]
+
+show(rows[0], advance(rows)) -- error: `advance` invalidates `rows[0]`, which is evaluated before it and used after it
+try rows[0][advance(rows)] = 7 -- error: the same, `rows[0]` is held until the store
+rows[0].push(advance(rows)) -- error: the same, the receiver is held until the call
+
+use first = rows[0]
+let index = advance(rows)
+show(first, index) -- error: the same program with names, `first` was invalidated by `advance`
+
+let position = advance(rows)
+show(rows[0], position) -- valid: the operation is computed first
+```
+
+- A name that designates a reference (a `use`, a reference parameter, a narrowed optional reference, a loop item) is checked again where it is used, with the error of any read of it.
+- A value with nothing below it (a number, a boolean, a member of an enumeration, an optional of those) is loaded when it is evaluated: `add(counts[0], counts.pop())` holds nothing. A field of a constructor is a copy made when the field is evaluated, so a constructor holds nothing either.
+- Nothing is held when the code in between runs nothing: a name, a literal, arithmetic, a read of a field or of an element.
+- A variable may grow or shrink in between: `items[grow(items)] = 7` computes the index, then finds the element. It can't be replaced, because the expression has already read it: an assignment of `items` in a later step, in a `do` block or in a function called there, or a `reuse` of the reference the expression starts from, is an error.
+- The last step of a map target written with `=` holds the map, not the entry, which may not exist yet: `scores["bao"] = addScore(scores)` is valid. The operators that read the entry (`op=`, `.=`) hold it.
 
 ## Tasks
 
@@ -454,6 +483,7 @@ The checker is shared by every target. It runs on the typed tree, after name res
 - **Joins.** A join is a pointwise union: invalidated wins, `mutable use` sets are united, identities are widened to their convex hull. Loops iterate until the state doesn't change; intervals are widened as for [range analysis](/values/numbers#range-analysis), so a loop needs at most a few passes.
 - **Interfaces.** Result projections preserve whether their final step is a slice, independently of the unknown item identity. This distinction survives aliases, imported functions and function values, so whole-view replacement remains `REF016`. The inferred freshness of a returned reference and the escape bit of each function-typed parameter are stored with the function's inferred effects, in the same cache entry.
 - **Module-level references.** A read of a module-level `use` or `mutable use` resolved inside a function, method, test, `watch`, `derived` or started block is a static test on the declaration (`mutable use`, or a place whose root is not a `let` and whose path crosses an owning edge from it): the body never consults the top-level flow's state of the reference. A lambda of the top-level code records the references it reads, refused when it escapes.
+- **Held references.** A reference with no name is a row of the same table as a `use`: `hold` declares a symbol with no name and no scope for the evaluated node and gives it its state with `bind_reference`, the function `use` calls, so every invalidation of a `use` is one of a held reference. `release` removes the row at the use and reports `REF013` at the operation that invalidated it; a name is not copied, its own row is asked again (`REF001`). Nothing is pushed unless a later sibling can run code (`runs_nothing`). The replacement of a variable is a bit of the effect (`EffectEntry::replaces`), kept when the effects of a closure are replayed at its call, and marks the held expressions rooted at that variable (`replace_held`).
 - **Messages.** An error names the reference, the operation that invalidated it and its line, and proposes the fix: `declare it again with use someone = persons[...]`, or `reuse` for a `mutable use`, or a copy with `let` for an overlapping argument.
 
 ### Portable reference contracts

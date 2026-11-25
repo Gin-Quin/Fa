@@ -115,12 +115,9 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					.build_struct_gep(structure, environment, index as u32 + 2, "")?;
 			if by_reference {
 				// the variable itself, or the place a reference designates, in
-				// that place's layout (an entry, a row, a nullable address)
-				let repr = if data.kind == SymbolKind::Use {
-					self.shared_reference_repr(symbol, data.decl_node)?
-				} else {
-					self.repr_of(data.ty, data.decl_node.index())?
-				};
+				// that place's layout (an entry, a row, a nullable address;
+				// `nullable_references` records the last, read by the body)
+				let repr = self.shared_reference_repr(symbol, data.decl_node)?;
 				let pointer = self
 					.builder
 					.build_load(self.pointer_type(), pointer, "")?

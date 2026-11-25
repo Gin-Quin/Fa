@@ -1,0 +1,43 @@
+-- Loop items (references) of every collection captured by a local function
+type Item = { name: String, count: Integer }
+type Reader = () => Integer
+let globalRows: Columnar<Item> = [{ name = "g", count = 5 }]
+function run = (): String => {
+	let array: Array<Item> = [{ name = "a", count = 1 }, { name = "b", count = 2 }]
+	let pool: Pool<Item> = [{ name = "c", count = 4 }]
+	let set: Set<Integer> = [8, 16]
+	let map: Map<String, Integer> = [("x", 32)]
+	let rows: Columnar<Item> = [{ name = "d", count = 64 }]
+	mutable total = 0
+	for item in array {
+		function read = (): Integer => item.count
+		total += read()
+	}
+	for item in pool {
+		function read = (): Integer => item.count
+		total += read()
+	}
+	for item in set {
+		function read = (): Integer => item
+		total += read()
+	}
+	for (key, value) in map {
+		function read = (): Integer => value + key.length - 1
+		total += read()
+	}
+	for item in rows {
+		function read = (): Integer => item.count
+		total += read()
+	}
+	"{total}"
+}
+function escaping = (): Integer => {
+	mutable readers: Array<Reader> = []
+	for item in globalRows {
+		function read = (): Integer => item.count
+		readers.push(read)
+	}
+	readers.map((reader) => reader()).sum()
+}
+console.log(run()) -- prints: 127
+console.log(escaping()) -- prints: 5

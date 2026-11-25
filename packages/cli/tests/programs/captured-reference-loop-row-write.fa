@@ -1,0 +1,18 @@
+-- A local function writes through a captured columnar loop item; the neighbouring locals must not change
+type Item = { name: String, count: Integer }
+function run = (): String => {
+	mutable values: Columnar<Item> = [{ name = "a", count = 13 }]
+	mutable result = 0
+	mutable before = 1000
+	for item in values {
+		function bump = () => {
+			item.count += 1
+			item.name = "changed"
+		}
+		bump()
+		result += item.count
+	}
+	mutable after = 2000
+	"{result} {before} {after} {values.find((item) => true)?.name ?? "none"}"
+}
+console.log(run()) -- prints: 14 1000 2000 changed

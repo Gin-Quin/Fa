@@ -787,6 +787,9 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				return Err(self.unsupported(node.index(), "a cyclic reference declaration"));
 			}
 			let data = self.analysis.symbols.symbol(symbol);
+			if let Some(repr) = self.loop_item_repr(symbol)? {
+				return Ok((repr, false));
+			}
 			let View::Use { mut value, .. } = self.view(data.decl_node) else {
 				return Ok((self.repr_of(data.ty, node.index())?, false));
 			};
@@ -797,7 +800,9 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				&& let Resolution::Local(alias) = self.analysis.resolution(value)
 				&& matches!(
 					self.analysis.symbols.symbol(alias).kind,
-					SymbolKind::Use | SymbolKind::MutableUse
+					SymbolKind::Use
+						| SymbolKind::MutableUse
+						| SymbolKind::LoopVariable { copy: false }
 				) {
 				symbol = alias;
 				continue;
@@ -815,17 +820,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				} else {
 					members.get(members.len() - 2).unwrap_or(target)
 				};
-				let owner = self.concrete_type(self.type_of(receiver));
-				if let TypeKind::Collection(kind, item, _) = self.types().kind(owner) {
-					let repr = self.item_repr(item, value)?;
-					let repr = match (kind, repr, self.repr_of(owner, value.index())?) {
-						(
-							CollKind::Columnar | CollKind::GrowingColumnar,
-							Repr::Object(object),
-							Repr::Columnar(_),
-						) => Repr::Row(object),
-						_ => repr,
-					};
+				if let Some(repr) = self.element_place_repr(receiver)? {
 					let path = fa_analyzer::builtins::get(id).path;
 					return Ok((repr, path.ends_with("#get") || path.ends_with("#find")));
 				}
@@ -835,6 +830,40 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			}
 			return Ok((self.node_repr(value)?, false));
 		}
+	}
+
+	/// The layout of the slot a `for` binds its item to, when it designates
+	/// an element of a collection (not a copy): an element, or a row.
+	fn loop_item_repr(&self, symbol: SymbolId) -> Result<Option<Repr>, Error> {
+		let data = self.analysis.symbols.symbol(symbol);
+		if data.kind != (SymbolKind::LoopVariable { copy: false }) {
+			return Ok(None);
+		}
+		let parent = self.parents().get(data.decl_node.index()).copied();
+		let Some(parent) = parent.filter(|&parent| parent != usize::MAX) else {
+			return Ok(None);
+		};
+		match self.view(NodeId::new(parent)) {
+			View::For {
+				pattern: Some(pattern),
+				iterable,
+				..
+			} if pattern == data.decl_node && matches!(self.view(pattern), View::Name(_)) => {
+				self.element_place_repr(iterable)
+			}
+			_ => Ok(None),
+		}
+	}
+
+	/// The layout of the place of an element of `collection`: its item, or
+	/// a row of a columnar; `None` when it isn't a collection.
+	fn element_place_repr(&self, collection: NodeId) -> Result<Option<Repr>, Error> {
+		let owner = self.concrete_type(self.type_of(collection));
+		let TypeKind::Collection(_, item, _) = self.types().kind(owner) else {
+			return Ok(None);
+		};
+		let repr = self.repr_of(owner, collection.index())?;
+		Ok(Some(self.element_slot_repr(repr, item, collection)?))
 	}
 
 	/// Create the shared address holder after its referent layout is known.

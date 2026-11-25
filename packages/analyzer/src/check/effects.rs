@@ -2229,10 +2229,11 @@ impl Walker<'_> {
 
 	/// `REF013`: a call or an assignment inside the value of the assignment
 	/// `n` changes or invalidates the place it writes, `items[index] =
-	/// grow(items)` (reference-checking.md, "Arguments that alias"). Its
-	/// calls are the last ones recorded, inside its span.
+	/// grow(items)` (reference-checking.md, "Arguments that alias"), or one
+	/// inside a step of its target changes a step before it, which is held
+	/// until the store as a `use` would be: `rows[0][advance(rows)] = 7`.
+	/// Its calls are the last ones recorded, inside its span.
 	fn check_assignment_aliasing(&mut self, target: NodeId, n: NodeId) {
-		// the calls of the value: one in the target runs before its address
 		let value = match self.view(n) {
 			View::Assignment {
 				value: Some(value), ..
@@ -2241,7 +2242,7 @@ impl Walker<'_> {
 			| View::UpdateFields { value, .. } => value,
 			_ => return,
 		};
-		let span = self.span(value);
+		let span = self.span(n);
 		let depth = self.body.functions.len();
 		let changes: Vec<ValueChange> = self
 			.body
@@ -2258,24 +2259,61 @@ impl Walker<'_> {
 		if changes.is_empty() {
 			return;
 		}
-		let places = self.places_of(target);
-		let found = changes.iter().rev().find(|change| {
-			places
-				.iter()
-				.any(|&place| self.may_overlap(change.place, place))
-		});
-		let Some(change) = found.copied() else {
-			return;
-		};
+		// (the code that runs, the place held while it runs): the value and
+		// the whole target, then each index and the steps before it (a root
+		// name is not held: `items[grow(items)] = 7` runs before the address)
+		let mut held = vec![(value, target)];
+		let mut node = self.strip_groups(target);
+		while let View::Index {
+			target: container, ..
+		}
+		| View::Access {
+			target: container, ..
+		} = self.view(node)
+		{
+			let container = self.strip_groups(container);
+			if let View::Index { index, .. } = self.view(node)
+				&& !matches!(self.view(container), View::Name(_))
+			{
+				held.push((index, container));
+			}
+			node = container;
+		}
+		for (code, place) in held {
+			let code_span = self.span(code);
+			let places = self.places_of(place);
+			let found = changes.iter().rev().find(|change| {
+				let call = self.span(change.call);
+				call.start >= code_span.start
+					&& call.end <= code_span.end
+					&& places
+						.iter()
+						.any(|&place| self.may_overlap(change.place, place))
+			});
+			if let Some(&change) = found {
+				return self.report_assignment_aliasing(change, place, code == value);
+			}
+		}
+	}
+
+	/// The `REF013` of [`Walker::check_assignment_aliasing`]: `change` in the
+	/// value (`of_value`) or in a later step of the target, `held` the place.
+	fn report_assignment_aliasing(&mut self, change: ValueChange, held: NodeId, of_value: bool) {
 		let cause = match self.view(change.call) {
 			View::Lambda { .. } => "the function written here".to_string(),
 			_ => format!("`{}`", self.tree.text(change.call.index())),
 		};
 		let changed = self.place_text(change.place);
-		let written = self.tree.text(target.index()).to_string();
-		let message = format!(
-			"{cause} changes `{changed}`, and this assignment writes `{written}`: compute the value first with `let`, then assign it"
-		);
+		let held_text = self.tree.text(held.index()).to_string();
+		let message = if of_value {
+			format!(
+				"{cause} changes `{changed}`, and this assignment writes `{held_text}`: compute the value first with `let`, then assign it"
+			)
+		} else {
+			format!(
+				"{cause} changes `{changed}`, and this assignment's target holds `{held_text}` until the store: compute that step first with `let`, then assign"
+			)
+		};
 		let diagnostic = self.diagnostic(
 			&crate::diagnostics::codes::advanced::REF013,
 			change.call,

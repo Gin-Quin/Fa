@@ -25,7 +25,8 @@ use crate::diagnostics::codes::values::{
 use crate::ids::{NodeId, TypeId};
 use crate::symbols::{ScopeKind, SymbolKind};
 use crate::syntax::{self, Name, View};
-use crate::types::TypeKind;
+use crate::diagnostics::codes::advanced::MEM005;
+use crate::types::{FieldFlags, TypeKind};
 
 /// What covers the failing expressions of its operand.
 #[derive(Copy, Clone, Eq, PartialEq, Debug)]
@@ -51,6 +52,47 @@ pub struct Handler {
 }
 
 impl Walker<'_> {
+	/// `MEM005`: an error payload is data, and a unique value has one owner.
+	/// Run once declarations resolve, since a payload can name a resource
+	/// through a recursive or forward reference. A payload whose category
+	/// depends on a type parameter, or that the query leaves unresolved, is
+	/// not refused here (`design/todo.md`).
+	pub(super) fn finish_error_payloads(&mut self) {
+		for (definition, member, payload) in std::mem::take(&mut self.error_payloads) {
+			if !self.s.types.is_unique(payload) {
+				continue;
+			}
+			let owner = match self.unique_field(payload) {
+				Some((field, ty)) => format!("its field `{field}` is `{}`", self.display(ty)),
+				None => format!("its payload is `{}`", self.display(payload)),
+			};
+			let message = format!(
+				"`{}` owns a unique value: {owner}. An error is copied as it travels, and a unique value has one owner: carry data that describes the resource instead, like an identifier, a path or a message",
+				self.display(member),
+			);
+			let diagnostic = self.diagnostic(&MEM005, definition, message);
+			self.report(diagnostic);
+		}
+	}
+
+	/// The first owned field of an object payload that is unique, in name order.
+	fn unique_field(&self, payload: TypeId) -> Option<(String, TypeId)> {
+		let TypeKind::Object(shape) = self.s.types.kind(payload) else {
+			return None;
+		};
+		self.s
+			.types
+			.shape_fields(shape)
+			.iter()
+			.filter(|field| {
+				!field
+					.flags
+					.intersects(FieldFlags::RELATION | FieldFlags::METHOD)
+			})
+			.find(|field| self.s.types.is_unique(field.ty))
+			.map(|field| (self.s.types.syms.resolve(field.name).to_string(), field.ty))
+	}
+
 	/// A built-in error type (`DivisionByZero`, `ArithmeticError`, `IndexError`…).
 	pub(crate) fn builtin_error(&mut self, name: &str) -> TypeId {
 		error_type(&mut self.s.types, name).unwrap_or(TypeId::ERROR)

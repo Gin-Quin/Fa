@@ -194,8 +194,8 @@ function read = (): Integer => first -- error: `first` is a reference into `numb
 -- take it as a parameter, or get it inside the function
 function readParameter = (first: Integer in numbers): Integer => first
 function readInside = (): Integer => {
-	use first = try numbers[0]
-	first
+	use first = numbers.get(0)
+	first ?? 0
 }
 
 console.log(readParameter(first), [1, 2].map((value) => value + first))

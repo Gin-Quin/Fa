@@ -521,7 +521,7 @@ pub struct Walker<'s> {
 	pub(crate) recursive_arguments: Vec<callbacks::RecursiveArgument>,
 	/// The functions finished inside a walk that isn't: their kept
 	/// parameters may still grow (`callbacks.rs`).
-	pub(crate) provisional_functions: Vec<NodeId>,
+	pub(crate) provisional_functions: rustc_hash::FxHashSet<NodeId>,
 	/// Names read or written, recorded before module aliases become external
 	/// resolutions (`unused.rs`). One bit per symbol, filled during the walk.
 	pub(crate) used_symbols: Vec<bool>,
@@ -729,7 +729,7 @@ pub fn analyze(session: &mut Session, file: FileId) {
 		kept_parameters: rustc_hash::FxHashSet::default(),
 		kept_by: None,
 		recursive_arguments: Vec::new(),
-		provisional_functions: Vec::new(),
+		provisional_functions: rustc_hash::FxHashSet::default(),
 		used_symbols: Vec::new(),
 		parents: std::cell::OnceCell::new(),
 		lambda_call_writes: None,

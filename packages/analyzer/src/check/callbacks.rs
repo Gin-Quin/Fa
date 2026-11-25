@@ -182,12 +182,15 @@ impl Walker<'_> {
 		params: &[(FnParam, ParamSig)],
 	) -> u32 {
 		if let Some(declaration) = declaration {
-			self.resolve_recursive_arguments();
-			for function in self.provisional_functions.clone() {
-				self.publish_kept_parameters(function);
+			// a finished function's parameters are only kept by these escapes
+			if self.resolve_recursive_arguments() {
+				let functions: Vec<NodeId> = self.provisional_functions.iter().copied().collect();
+				for function in functions {
+					self.publish_kept_parameters(function);
+				}
 			}
 			if self.walking_functions.len() > 1 {
-				self.provisional_functions.push(declaration);
+				self.provisional_functions.insert(declaration);
 			} else {
 				self.provisional_functions.clear();
 				self.recursive_arguments.clear();
@@ -198,16 +201,19 @@ impl Walker<'_> {
 		})
 	}
 
-	/// The recorded arguments whose parameter is kept escape, until none is.
-	fn resolve_recursive_arguments(&mut self) {
+	/// The recorded arguments whose parameter is kept escape, until none is:
+	/// whether one did.
+	fn resolve_recursive_arguments(&mut self) -> bool {
+		let mut escaped = false;
 		loop {
 			let (ready, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut self.recursive_arguments)
 				.into_iter()
 				.partition(|argument| self.kept_parameters.contains(&argument.parameter));
 			self.recursive_arguments = waiting;
 			if ready.is_empty() {
-				return;
+				return escaped;
 			}
+			escaped = true;
 			for argument in ready {
 				let name = self.a.symbols.symbol(argument.parameter).name;
 				let callee = match self.view(argument.call) {

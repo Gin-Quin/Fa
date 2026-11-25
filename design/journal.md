@@ -113,3 +113,38 @@ Ownership: a function takes a parameter through `invalidates <parameter>`; a fun
 ### Next
 
 [`design/lead/README.md`](lead/README.md) is the handover to the next architect; `/home/claude-dev/fa-lead/STATE.md` holds the queue. First: the quiet rerun of the checker measurement, the five defects above, then the ownership slices A1 and A2.
+
+## 2026-11-25 — A second architect, a second verdict on the ownership branch, five soundness fixes landed
+
+The owner named a second architect (Claude Fable 5.2) on 2026-11-25, on another machine (8 cores, 30 GB), with new rules: a task is about one hour of one engineer, two at most; Claude Opus 5.5 writes new code, GPT Sol 6.2 reviews it and reviews the fixes of a review too, Neon 4 works on performance; four design rules judge every change (small and fast; smart rather than brutal; 100% safe, no `unsafe` ever; readable, no abbreviations). The rules, the task board and the way engineers are launched are in [`lead/README.md`](lead/README.md) §0 and next to it in the lead's folder.
+
+### The ownership branch: a second, independent verdict
+
+A Fable 5.2 analyst read `refs/archive/feature/ownership` and the pages before opening the review of 2026-11-17, then compared ([`reviews/ownership-branch-verdict-2026-11-25.md`](reviews/ownership-branch-verdict-2026-11-25.md)). **Keep parts, leave the branch**: about 1,200 lines of code are worth porting (the event graph of the liveness, the category query, the `MEM004` report with its fix, `MEM005`); the provenance machine for closures (5,300 lines), the loan-based interpreter (5,000) and the converting copies (2,200) are left. Measured on the branch: `fa check` twice slower on plain code and cubic on a chain of calls (19.6 s against 0.29 s for 400 functions), and one aliasing program accepted. The 23 day-long slices are replaced by twelve tasks of one to two hours (M1 to M12), and the wrong moves of the trunk turned out to be one hole that needs no code of the branch.
+
+### Landed on `main` (one integration, validated once with LLVM: 1,538 tests, 0 failed)
+
+Each branch was reviewed, fixed, and its fixes reviewed again, before one integration (`d8d03f71`).
+
+- **M1 — a value read by code that runs later is never moved**: escaping functions and lambdas, started blocks and calls with their arguments and receivers, `watch` and `derived` bodies, functions that read a module-level value. Sixty-six lines of source. The JavaScript targets printed `4 4` for `3 4` in a family of programs.
+- **A write through a reference that may designate nothing is refused** (`REF022`): the fact is part of the reference's state (a lookup that may find nothing, `reuse … = none`, a function returning an optional reference), proven present by the ordinary narrowing, with no run-time check.
+- **A module-level reference that can be invalidated is read only by the top-level code of its file** (`REF023`); namespace members and their aliases included. The verdict of a function body no longer depends on whether or where it is called.
+- **The captured references of local functions** are invalidated inside the function's body, through recursion (direct, through lambdas and nested functions), and when the function is started; `start do` and `start f()` share one path, and a started block's effects on module-level values are effects of the function that starts it.
+- **Floats inside unions as set items and map keys natively** (one comparison with a mode), with the cache of split objects versioned for it.
+
+### What the reviews found
+
+Ten reviews of first submissions, ten verdicts other than "land as is": every one found a critical or major defect in a branch whose suite passed (a fact lost when a reference is bound from another one; a recursive local function whose call to itself applied no effect; namespace members unchecked; a test that passed without the fix it guarded; a cache answering from stale data; a command that could truncate a source file). A read-only audit of 65 programs, done in six minutes before the work started, gave the task list of the reference checker. GPT Sol 6.2 is stopped by its provider's filter on reviews of reference and move safety: those go to Opus 5.5.
+
+### Decisions of the lead (all in `decisions.md`)
+
+Moves: a pinned value is in use until the end of its scope (the conservative form of the liveness rule); a sibling that writes the source is a later use; `copy` never converts item types (`CV005` stays); explicit copies land by severity (hint, migration with `fa check --fix`, error); the kept-parameter fact gets its own task. References: the three rules above; a detached start that captures a reference gets `CONC017` alone. Values: a pattern compares like `==`, so a `NaN` never matches; a `CStruct` cannot declare `destroy`. Process: no cache without a caller's measurement; a file-rewriting command writes in place through one descriptor with a backup.
+
+### Found on the way, not fixed yet (first items of `todo.md`)
+
+The "this function keeps this parameter" fact is declared and never computed (an escaping callback passed to a callee that stores it is accepted). Natively: `?.` through a reference that designates nothing reads through it; a `Map` or `Columnar` reference captured by a local function reads a wrong value; the lowering's own last-use test moves what the analyzer pinned (removed by M4). On JavaScript: a value imported from another file is stored without a copy; a nested function's temporaries shadow the outer ones. At compile time: a write through the iteration variable of `Bytes` is lost. Reactivity does not follow an element reached through an owner field or a `find`.
+
+### Next
+
+Batch B (the category query, the value-semantics corpus, the control-flow liveness, diagnostic fixes with `fa check --fix`), then M4 (the native lowering trusts the flag), `MEM005`, `MEM004` as a hint and the fixture migration; in parallel the defects above, soundness first. The performance track restarts with the installation of Goose and Valgrind on this machine and a quiet rerun of the checker measurement.
+

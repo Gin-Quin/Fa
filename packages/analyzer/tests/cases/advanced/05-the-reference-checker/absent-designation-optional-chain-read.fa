@@ -1,0 +1,18 @@
+-- `?.length` through an absent array lookup is `none` (natively too, at -O0).
+-- opt-level: 0
+function size = (index: Integer): Integer => {
+	mutable rows: Array<Array<Integer>> = [[1], [2]]
+	mutable use row = rows.get(index)
+	row?.length ?? -1
+}
+function narrowed = (index: Integer): String => {
+	mutable rows: Array<Array<Integer>> = [[1], [2]]
+	mutable use row = rows.get(index)
+	if row is not none {
+		row.push(3)
+	}
+	"{rows}"
+}
+console.log(size(4))       -- prints: -1
+console.log(size(1))       -- prints: 1
+console.log(narrowed(4))   -- prints: [[1], [2]]

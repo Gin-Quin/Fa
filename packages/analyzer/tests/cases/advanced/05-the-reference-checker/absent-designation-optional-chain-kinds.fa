@@ -1,0 +1,90 @@
+-- `?.` through a reference that may designate nothing, for every kind of
+-- lookup and every continuation: when it designates nothing, the chain is
+-- `none` and nothing after `?.` runs (a package: compiled per unit too).
+-- file: library/firstLonger.fa
+export function = (rows: Array<Array<Integer>>, length: Integer): (Array<Integer> in rows)? =>
+	rows.find((row) => row.length > length)
+-- file: library/grownLength.fa
+export function = <Item>(rows: Array<Array<Item>>, index: Integer, item: Item): Integer => {
+	mutable grown = rows
+	mutable use row = grown.get(index)
+	row?.push(item)
+	row?.length ?? -1
+}
+-- file: application/main.fa
+type Team = { name: String, scores: Array<Integer> }
+
+function arrayLookup = (index: Integer): String => {
+	mutable rows: Array<Array<Integer>> = [[1], [2, 3]]
+	mutable use row = rows.get(index)
+	row?.push(4)
+	let size = row?.length
+	let has = row?.includes(2)
+	let position = row?.indexOf(4) ?? -1
+	"{rows} {size} {has} {position}"
+}
+
+function mapLookup = (key: String): String => {
+	mutable groups: Map<String, Array<String>> = [("a", ["x"])]
+	mutable use group = groups.get(key)
+	group?.push("y")
+	"{groups} {group?.length ?? -1} {group?.join("+")}"
+}
+
+function found = (length: Integer): String => {
+	mutable rows: Array<Array<Integer>> = [[1], [2, 3]]
+	mutable use row = rows.find((row) => row.length > length)
+	row?.push(9)
+	"{rows} {row?.length ?? -1}"
+}
+
+function poolLookup = (name: String): String => {
+	mutable teams: Pool<Team> = []
+	teams.add({ name = "red", scores = [1] })
+	use team = teams.find((team) => team.name == name)
+	"{team?.name} {team?.scores.length ?? -1} {team?.name.length}"
+}
+
+function returned = (length: Integer): String => {
+	mutable rows: Array<Array<Integer>> = [[1], [2, 3]]
+	mutable use row = library.firstLonger(rows, length)
+	row?.push(7)
+	"{rows} {row?.length ?? -1}"
+}
+
+function reseated = (index: Integer): String => {
+	mutable rows: Array<Array<Integer>> = [[1], [2, 3]]
+	mutable use row = rows.get(index)
+	reuse row = none
+	row?.push(5)
+	"{rows} {row?.length ?? -1}"
+}
+
+function texts = (index: Integer): String => {
+	let words: Array<String> = ["one", "three"]
+	use word = words.get(index)
+	"{word?.length ?? -1} {word?.toUpperCase()}"
+}
+
+function bytes = (index: Integer): String => {
+	let chunks: Array<Bytes> = [Bytes.from([1, 2]), Bytes.from([3])]
+	use chunk = chunks.get(index)
+	"{chunk?.length ?? -1}"
+}
+
+export function = () => {
+	console.log(arrayLookup(1))      -- prints: [[1], [2, 3, 4]] 3 true 2
+	console.log(arrayLookup(5))      -- prints: [[1], [2, 3]] none none -1
+	console.log(mapLookup("a"))      -- prints: [("a", ["x", "y"])] 2 x+y
+	console.log(mapLookup("b"))      -- prints: [("a", ["x"])] -1 none
+	console.log(found(1))            -- prints: [[1], [2, 3, 9]] 3
+	console.log(found(4))            -- prints: [[1], [2, 3]] -1
+	console.log(poolLookup("red"))   -- prints: red 1 3
+	console.log(poolLookup("blue"))  -- prints: none -1 none
+	console.log(returned(1))         -- prints: [[1], [2, 3, 7]] 3
+	console.log(returned(4))         -- prints: [[1], [2, 3]] -1
+	console.log(reseated(0))         -- prints: [[1], [2, 3]] -1
+	console.log(texts(1), texts(2))  -- prints: 5 THREE -1 none
+	console.log(bytes(0), bytes(2))  -- prints: 2 -1
+	console.log(library.grownLength([[1]], 0, 2), library.grownLength([["a"]], 3, "b")) -- prints: 2 -1
+}

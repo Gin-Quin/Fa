@@ -188,39 +188,63 @@ pub fn sort(diagnostics: &mut [Diagnostic]) {
 
 /// Applies the fixes of diagnostics of one file to its text, in their order,
 /// and counts the fixes applied. A fix is applied whole or not at all: a fix
-/// with an edit that overlaps or starts with an edit already taken is left
-/// for the next run. The edits are applied from the end of the text to its
-/// start, so that every span still points into the original text.
+/// with an edit that isn't a span of the text (out of it, or cutting a
+/// character), or that overlaps another edit of the fix or an edit already
+/// taken, or starts at the same offset (two insertions there have no order),
+/// is left for the next run. The result is assembled in one pass.
 pub fn apply_fixes<'a>(
 	text: &str,
 	diagnostics: impl IntoIterator<Item = &'a Diagnostic>,
 ) -> (String, usize) {
-	let mut taken: Vec<&TextEdit> = Vec::new();
+	// the edits taken, by start: (end, replacement)
+	let mut taken: std::collections::BTreeMap<u32, (u32, &str)> = Default::default();
 	let mut applied = 0;
 	for fix in diagnostics.into_iter().flat_map(Diagnostic::local_fixes) {
-		let conflicts = |edit: &TextEdit| {
-			taken
-				.iter()
-				.any(|other| overlap(edit.location.span, other.location.span))
-		};
-		if !fix.edits.iter().any(conflicts) {
-			taken.extend(&fix.edits);
+		let mut spans: Vec<SourceSpan> = fix.edits.iter().map(|edit| edit.location.span).collect();
+		spans.sort_by_key(|span| span.start);
+		let valid = spans.iter().all(|span| is_span_of(text, *span));
+		let disjoint = spans.windows(2).all(|pair| !overlap(pair[0], pair[1]));
+		if valid && disjoint && !spans.iter().any(|span| conflicts(&taken, *span)) {
+			for edit in &fix.edits {
+				let span = edit.location.span;
+				taken.insert(span.start, (span.end, &edit.replacement));
+			}
 			applied += 1;
 		}
 	}
-	taken.sort_by_key(|edit| std::cmp::Reverse(edit.location.span.start));
-	let mut result = text.to_string();
-	for edit in taken {
-		let span = edit.location.span;
-		result.replace_range(span.start as usize..span.end as usize, &edit.replacement);
+	let mut result = String::with_capacity(text.len());
+	let mut copied = 0;
+	for (&start, &(end, replacement)) in &taken {
+		result.push_str(&text[copied..start as usize]);
+		result.push_str(replacement);
+		copied = end as usize;
 	}
+	result.push_str(&text[copied..]);
 	(result, applied)
 }
 
-/// Whether two edited spans can't both be applied: they share text, or start
-/// at the same offset (two insertions there have no order).
+/// Whether a span is a span of the text: in it, on character boundaries.
+fn is_span_of(text: &str, span: SourceSpan) -> bool {
+	span.start <= span.end
+		&& text.is_char_boundary(span.start as usize)
+		&& text.is_char_boundary(span.end as usize)
+}
+
+/// Whether two spans can't both be edited, the first starting first or
+/// at the same offset: they share text, or start at the same offset.
 fn overlap(first: SourceSpan, second: SourceSpan) -> bool {
-	first.start == second.start || (first.start < second.end && second.start < first.end)
+	first.start == second.start || second.start < first.end
+}
+
+/// Whether a span can't be edited with the edits taken: one starts in it
+/// (or at its offset), or the one before it reaches into it.
+fn conflicts(taken: &std::collections::BTreeMap<u32, (u32, &str)>, span: SourceSpan) -> bool {
+	let reach = span.end.max(span.start + 1);
+	taken.range(span.start..reach).next().is_some()
+		|| taken
+			.range(..span.start)
+			.next_back()
+			.is_some_and(|(_, &(end, _))| end > span.start)
 }
 
 /// Line starts of a text, to turn offsets into 1-based lines and columns.
@@ -420,6 +444,15 @@ mod tests {
 		// the second overlaps the first, the third starts where the first does
 		let diagnostics = [fixable(1, 4, "X"), fixable(3, 5, "Y"), fixable(1, 1, "Z")];
 		assert_eq!(apply_fixes(text, &diagnostics), ("aXef".to_string(), 1));
+		// a fix whose own edits overlap, or with a span out of the text
+		let mut own = fixable(1, 5, "");
+		own.fixes[0]
+			.edits
+			.push(fixable(3, 6, "").fixes[0].edits[0].clone());
+		let outside = fixable(4, 9, "X");
+		assert_eq!(apply_fixes(text, [&own, &outside]), (text.to_string(), 0));
+		let accented = fixable(1, 2, "X");
+		assert_eq!(apply_fixes("é", [&accented]), ("é".to_string(), 0));
 		// a fix that edits another file is not applied
 		let mut other = fixable(0, 0, "X");
 		other.fixes[0].edits[0].location.file = FileId(1);

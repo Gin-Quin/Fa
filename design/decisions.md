@@ -3214,3 +3214,57 @@ place. The lowering now takes the snapshot only when the address is not null, fo
 that may be null (a lookup, a reference result, `reuse … = none`); `use` and `reuse` compute that
 fact in one function. The guard is emitted, not added to the runtime: designations that can't be
 null pay nothing, and the borrowed-result path shares the same guard.
+
+## Architecture: designed replacement, resolved forms, and the data layout (lead, 2026-11-25)
+
+Four studies of the same day are the evidence: an audit of the analyzer's size
+([`reviews/analyzer-size-2026-11-25.md`](reviews/analyzer-size-2026-11-25.md)), an audit of the
+contract between the analyzer and the three engines
+([`reviews/engines-contract-2026-11-25.md`](reviews/engines-contract-2026-11-25.md)), and two readings
+of other compilers ([Goose](reviews/reading-goose-analyzer-2026-11-25.md), the one language with the
+same kind of checks: 21,500 lines of checker for a smaller language; [Bun's TypeScript
+checker](reviews/reading-bun-checker-2026-11-25.md): fast through its data layout). The owner asked
+whether to refactor or rewrite, added the rule "the least code that solves one problem; tests do not
+count", and asked for Bun's data layout.
+
+1. **No whole rewrite; a designed replacement, one responsibility at a time.** Of the analyzer's
+   82,200 non-test lines, 13% is located fat and 4,100 lines are backend proofs in the wrong crate; a
+   lean analyzer for this specification weighs 62,000 to 68,000. A whole rewrite reaches about 5,000
+   lines fewer for three to four times the hours and has to reproduce a contract read at 3,400 places.
+   Each part is replaced from a written design, behind the same published facts, with the old part
+   deleted in the same series. Three parts are rewritten from the specification: the built-in members
+   and calls (the prelude), the reactivity pass, and the publication of a file's interface.
+2. **The engines read resolved forms, not the raw tree** (option C of the engines audit): about
+   fifty forms computed by `fa_analyzer::lower` over the same nodes, adopted by the compile-time
+   lowering, the JavaScript generator and the LLVM generator one family at a time. **The rule that
+   makes it hold**: a decision about the program that every engine must take alike is fixed in
+   `lower/` and adopted by the three engines in the same batch, or it is not accepted; a checked-in
+   ratchet lists what each engine still reads raw and may only shrink. Shared lowering was designed
+   twice before and built neither time because nothing made it mandatory.
+3. **The data layout of a fast checker is adopted**: names as `u32` atoms interned by the parser;
+   per-node results in dense arrays behind the interface the hash maps have today; types born in one
+   shared store, with no merge; per-thread memory for scratch data; a flat syntax tree built by the
+   parser, last, once the engines no longer match on the tree. Types are already hash-consed. Each
+   step has a measurement before and a gate after.
+4. **The prelude is Fa source** (decision A12, taken on 2026-11-02 and never done), and the identity
+   of a built-in is a Rust enum generated from it, matched by the three engines in place of 847
+   path-string literals.
+5. **What keeps it lean this time** (the first analyzer's design was reviewed before code and grew
+   anyway): a line budget per part, counting non-test lines; three ratchets in the suite (function
+   length, hand-written traversals of a type, built-in path literals outside the prelude) and the
+   engines' ratchet; a dump of every published table, flag and form of a file in a stable text,
+   compared before and after every replacement; every report states the non-test lines added and
+   removed.
+6. **Language points settled on the way**: `every` and `some` of a map or a set stop at the first
+   deciding entry, as for arrays; an assignment evaluates its target before its value on every engine
+   (the page already says so; the LLVM targets did the opposite); a store between two places neither
+   of which can change may alias or copy at the engine's choice (`Share`), because no program can
+   tell; a `mutable` of a top-level block written by a function declared in that block is a captured
+   local, not a module-level value; the kept bits of a function's parameters are a fact of the
+   declaration, not part of a function type.
+7. **Facts without a reader are kept until their family of forms is done** (`loop_results`,
+   `non_escaping`, `optional_results`, `reference_origins`, `CAN_FAIL`, `PLACE`, `CONST_FOLDED`: the
+   engines derive them again today); `Analysis::build_inputs`, written and never read, is deleted.
+8. **Going below about 60,000 lines of analyzer means removing rules of the language**, not code: that
+   is the owner's decision and is not taken here.
+

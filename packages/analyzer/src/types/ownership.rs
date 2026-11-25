@@ -128,8 +128,9 @@ impl OwnedGraph {
 			TypeKind::Param(param) if !types.param(param).value => self.dependent = true,
 			TypeKind::ImplicitParam(..) => self.dependent = true,
 			TypeKind::Unknown => self.unresolved = true,
-			// The open `Error` type is conservatively a structure; a concrete
-			// error member follows its payload.
+			// The open `Error` type is conservatively a structure. A concrete
+			// error member is not this case: it follows its actual payload,
+			// unique data included until `MEM005` refuses them.
 			TypeKind::ErrorTop | TypeKind::Bytes => self.structure = true,
 			TypeKind::Object(_)
 			| TypeKind::Collection(..)

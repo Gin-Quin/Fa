@@ -322,7 +322,7 @@ To support several targets, branch with [`@if target`](/advanced/metaprogramming
 
 `Pointer.allocate` and `pointer.free()` also require the target's C interface: on `node` and `web`, calling either is a compile error (`FFI008`).
 
-A fixed inline `CArray` inherits the ownership category of its items; inline scalar storage alone does not require `copy`. A `CArray<T, n>` is initialized with an array literal of exactly `n` items. It has `length`, supports indexing (negative indices count from the end), writes and iteration. Copying its `CStruct` copies the array.
+A fixed inline `CArray` propagates the structure or unique category of its items; otherwise it is ordinary, and a synchronization handle among its items keeps its identity. Inline scalar storage alone does not require `copy`. A `CArray<T, n>` is initialized with an array literal of exactly `n` items. It has `length`, supports indexing (negative indices count from the end), writes and iteration. Copying its `CStruct` copies the array.
 
 `CArray` is the fixed-count array, including for non-foreign code. For a bounded list with a changing initialized length, use [InlineArray](/collections/inline-arrays); it is a Fa collection rather than a C array layout.
 

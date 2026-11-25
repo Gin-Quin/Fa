@@ -92,7 +92,7 @@ Effects use the values before the call. Popping an empty list invalidates nothin
 
 ## Ownership and values
 
-An inline array has its items' [ownership category](/advanced/memory-management): ordinary items make an ordinary value, structure items make a structure, and unique items make a unique owner. Inline storage alone does not require `copy`. Copy a structure explicitly when keeping both owners; move unique values instead. Copies visit only the initialized prefix and retain the declared capacity. Removed items are destroyed exactly once, unless `pop` or `take` transfers them to a new owner.
+An inline array propagates the structure or unique [ownership category](/advanced/memory-management) of its items: structure items make a structure, and unique items make a unique owner. Otherwise it is an ordinary value, even when its items are synchronization handles: each handle keeps its identity. Inline storage alone does not require `copy`. Copy a structure explicitly when keeping both owners; move unique values instead. Copies visit only the initialized prefix and retain the declared capacity. Removed items are destroyed exactly once, unless `pop` or `take` transfers them to a new owner.
 
 [Type reflection](/types/types-at-runtime) describes an inline array as `Schema.InlineArray { item, capacity }`. `TypeFromSchema` preserves both parts of its type and validates the capacity against the same 0…4,294,967,295 range as a written type.
 

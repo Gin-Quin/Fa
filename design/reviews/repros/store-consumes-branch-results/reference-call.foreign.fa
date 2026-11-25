@@ -1,0 +1,15 @@
+-- E3h review C1 (pre-existing): a resource returned by reference
+-- (`first(rows): Handle in rows`) stored through an `if`: accepted, `closed 1`
+-- printed twice on Bun and native
+type Handle = {
+ descriptor: Int32
+ function destroy = (self) => console.log("closed {self.descriptor}")
+}
+function first = (rows: Array<Handle>): Handle in rows throws IndexError => try rows[0]
+function test = (flag: Boolean) throws IndexError => {
+ let rows = [Handle { descriptor = 1 }]
+ let other = if flag { try first(rows) } else { Handle { descriptor = 2 } }
+ console.log(other.descriptor)
+ console.log(rows.length)
+}
+test(true) catch error => console.log("error")

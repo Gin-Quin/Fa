@@ -199,7 +199,8 @@ impl Builder<'_, '_> {
 			if walker.copy_sites.contains(&node) {
 				continue;
 			}
-			if let Some(inputs) = crate::lower::copies::result_inputs(&walker.tree, node) {
+			if let Some(inputs) = crate::lower::copies::result_inputs(&walker.tree, &walker.a, node)
+			{
 				pending.extend(inputs);
 				continue;
 			}

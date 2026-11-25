@@ -1,0 +1,25 @@
+-- a result that never runs takes nothing (in parentheses too, or in a
+-- `when` arm the facts rule out): the task stays in `tasks`, read after the
+-- store and awaited (a store of a conditional takes each reachable result,
+-- analyzer/tests/cases/advanced/14-async/branch-result-moves.fa)
+async function compute = (value: Integer): Integer => value + 1
+async function dead = (tasks: Array<Task<Integer>>): Integer => {
+	let other = if false { tasks } else { [] }
+	let grouped = if false { ((tasks)) } else { [] }
+	let results = await Task.all(tasks)
+	other.length + grouped.length + results.length * 10 + (results.get(0) ?? 0)
+}
+async function deadArm = (tasks: Array<Task<Integer>>, count: Integer): Integer => {
+	let other = if count == 0 {
+		when count is {
+			1 => tasks
+			else => []
+		}
+	} else {
+		[]
+	}
+	let results = await Task.all(tasks)
+	other.length + results.length * 10 + (results.get(0) ?? 0)
+}
+console.log(await dead([start compute(1)])) -- prints: 12
+console.log(await deadArm([start compute(1)], 0)) -- prints: 12

@@ -1,0 +1,67 @@
+-- a value that leaves through a result position (a branch of `if` or
+-- `when`, a block, `??`, a `catch` handler, a loop's `break` value) leaves
+-- as it would written directly: a task taken there can't be used
+-- afterwards (MEM002)
+type Holder = { tasks: Array<Task<Integer>> }
+async function compute = (value: Integer): Integer => value + 1
+function keep = (tasks: Array<Task<Integer>>): Integer => tasks.length
+function fresh = (text: String): Array<Task<Integer>> throws ParseError => {
+	let count = try Integer.parse(text)
+	[start compute(count)]
+}
+function storedIf = (tasks: Array<Task<Integer>>, flag: Boolean): Integer => {
+	let other = if flag { tasks } else { [] }
+	other.length + tasks.length          -- error: MEM002
+}
+function storedWhen = (tasks: Array<Task<Integer>>, count: Integer): Integer => {
+	let other = when count is {
+		0 => tasks
+		else => []
+	}
+	other.length + tasks.length          -- error: MEM002
+}
+function storedDo = (tasks: Array<Task<Integer>>): Integer => {
+	let other = do {
+		console.log("moving")
+		tasks
+	}
+	other.length + tasks.length          -- error: MEM002
+}
+function storedFallback = (tasks: Array<Task<Integer>>?): Integer => {
+	let other = tasks ?? []
+	other.length + (tasks?.length ?? 0)  -- error: MEM002
+}
+function storedCatch = (tasks: Array<Task<Integer>>, text: String): Integer => {
+	let other = fresh(text) catch error => tasks
+	other.length + tasks.length          -- error: MEM002
+}
+function storedNested = (tasks: Array<Task<Integer>>, flag: Boolean, second: Boolean): Integer => {
+	let other = if flag { if second { tasks } else { [] } } else { [] }
+	other.length + tasks.length          -- error: MEM002
+}
+function storedBreak = (tasks: Array<Task<Integer>>): Integer => {
+	let other = loop {
+		break tasks
+	}
+	other.length + tasks.length          -- error: MEM002
+}
+function given = (tasks: Array<Task<Integer>>, flag: Boolean): Integer => {
+	let count = keep(if flag { tasks } else { [] })
+	count + tasks.length                 -- error: MEM002
+}
+function field = (tasks: Array<Task<Integer>>, flag: Boolean): Integer => {
+	let holder = Holder { tasks = if flag { tasks } else { [] } }
+	holder.tasks.length + tasks.length   -- error: MEM002
+}
+function assigned = (tasks: Array<Task<Integer>>, flag: Boolean): Integer => {
+	mutable other: Array<Task<Integer>> = []
+	other = if flag { tasks } else { [] }
+	other.length + tasks.length          -- error: MEM002
+}
+-- a default value never takes a parameter, through a branch neither
+function defaulted = (
+	tasks: Array<Task<Integer>>
+	flag: Boolean
+	other: Array<Task<Integer>> = if flag { tasks } else { [] } -- error: MEM002
+): Integer => other.length
+console.log(storedIf([start compute(1)], true))

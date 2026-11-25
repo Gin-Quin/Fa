@@ -1,0 +1,12 @@
+-- E3h review M2: the arm `false` under `if flag` is dead, but the flow keeps
+-- no Boolean facts (nor does `if flag { if flag { … } else { tasks } }`):
+-- MEM002 on the later read
+async function compute = (value: Integer): Integer => value + 1
+function test = (flag: Boolean) => {
+ let tasks = [start compute(1)]
+ let other = if flag { when flag is { false => tasks
+ else => [] } } else { [] }
+ console.log(other.length)
+ console.log(tasks.length)
+}
+test(true)

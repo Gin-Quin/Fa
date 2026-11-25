@@ -1,0 +1,12 @@
+-- E3h review C2 (pre-existing): a task array returned by reference from a
+-- consumed argument, stored through an `if`: accepted; Bun and wasm print 1,
+-- native stops with `out of memory` (101), freestanding exits 1
+async function compute = (value: Integer): Integer => value + 1
+function first = (rows: Array<Array<Task<Integer>>>): Array<Task<Integer>> in rows throws IndexError => try rows[0]
+function test = (flag: Boolean) throws IndexError => {
+ let rows = [[start compute(1)]]
+ let other = if flag { try first(rows) } else { [] }
+ console.log(other.length)
+ 
+}
+test(true) catch error => console.log("error")

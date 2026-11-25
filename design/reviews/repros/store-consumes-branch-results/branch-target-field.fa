@@ -1,0 +1,12 @@
+-- E3h review C1 (pre-existing): a field of a conditional target
+-- (`(if flag { holder } else { … }).tasks`) is not consumed: accepted; native
+-- prints 1, 1 and crashes at address 0
+async function compute = (value: Integer): Integer => value + 1
+type Holder = { tasks: Array<Task<Integer>> }
+function test = (flag: Boolean) => {
+ let holder = Holder { tasks = [start compute(1)] }
+ let other = (if flag { holder } else { Holder { tasks = [] } }).tasks
+ console.log(other.length)
+ console.log(holder.tasks.length)
+}
+test(true)

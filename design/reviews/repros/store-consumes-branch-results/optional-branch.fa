@@ -1,0 +1,12 @@
+-- E3h review C1 (pre-existing): a task taken out of an optional chain in a
+-- branch (`holder?.tasks`) is not consumed: accepted; native prints 1, 1 and
+-- crashes at address 0
+async function compute = (value: Integer): Integer => value + 1
+type Holder = { tasks: Array<Task<Integer>> }
+function test = (flag: Boolean) => {
+ let holder: Holder? = Holder { tasks = [start compute(1)] }
+ let other = if flag { holder?.tasks } else { none }
+ console.log(other?.length ?? 0)
+ console.log(holder?.tasks.length ?? 0)
+}
+test(true)

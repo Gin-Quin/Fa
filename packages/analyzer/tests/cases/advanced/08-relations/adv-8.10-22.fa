@@ -1,7 +1,10 @@
 -- The implied effects of relations for reactivity: writing a direct side
 -- notifies the other sides it changes, and only them (fine-grained): a
 -- `watch` reading `bao.bestFriendOf` runs again when `ana.bestFriend`
--- changes to or from Bao, not when it changes between two others.
+-- changes to or from Bao, not when it changes between two others. The
+-- watches find their person themselves: a `watch` can't read a module-level
+-- reference into the pool (`REF023`), and deleting Cleo must not leave one.
+-- pending: a `watch` or `derived` does not subscribe to an element it reaches through a `find` (or an owner field of `town`): it doesn't run again when that element's reverse side changes (design/todo.md, "Reactivity through a found element")
 reactive town: Town = {}
 type Town = {
 	people: Pool<Person> = []
@@ -19,15 +22,17 @@ use ana = town.people.add({ name = "Ana" })
 use bao = town.people.add({ name = "Bao" })
 use cleo = town.people.add({ name = "Cleo" })
 use dan = town.people.add({ name = "Dan" })
-derived baoFans = bao.bestFriendOf.size
+derived baoFans = town.people.find((person) => person.name == "Bao")?.bestFriendOf.size ?? 0
 watch {
 	console.log("bao {baoFans}")
 }
 watch {
-	console.log("cleo {cleo.bestFriendOf.size}")
+	use cleo = town.people.find((person) => person.name == "Cleo")
+	console.log("cleo {cleo?.bestFriendOf.size ?? 0}")
 }
 watch {
-	console.log("ana mentors {ana.mentee?.name ?? "nobody"}")
+	use ana = town.people.find((person) => person.name == "Ana")
+	console.log("ana mentors {ana?.mentee?.name ?? "nobody"}")
 }
 watch {
 	console.log("people {town.people.size}")
@@ -47,6 +52,7 @@ cleo.mentor = ana -- one-to-one: `bao.mentor` becomes `none`
 -- prints: ana mentors Cleo
 dan.friends.add(ana)
 town.people.delete(cleo) -- `dan.bestFriend` becomes `none`, `ana.mentee` too
+-- prints: cleo 0
 -- prints: ana mentors nobody
 -- prints: people 3
 console.log(dan.bestFriend?.name ?? "none") -- prints: none

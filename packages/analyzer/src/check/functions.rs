@@ -276,7 +276,10 @@ impl Walker<'_> {
 			self.body.flow.values = saved.flow.values.clone();
 			self.push_flow_buffer();
 			let known = self.closure_effects.get(&n).cloned();
+			let nested = self.walked_functions.len();
+			self.walking_functions.push(n);
 			let ty = self.check_function(lambda, signature, body, owner, expected);
+			self.walking_functions.pop();
 			let again = rounds < 3
 				&& self.recursive_closures.contains(&n)
 				&& self.closure_effects.get(&n) != known.as_ref();
@@ -285,7 +288,14 @@ impl Walker<'_> {
 			if !again {
 				break ty;
 			}
+			// the local functions declared in it are walked again with it
+			for symbol in self.walked_functions.split_off(nested) {
+				self.a.symbols.symbol_mut(symbol).state = crate::symbols::DeclState::Pending;
+			}
 		};
+		if let Some(symbol) = owner.symbol {
+			self.walked_functions.push(symbol);
+		}
 		self.record_capture_origins(lambda);
 		ty
 	}

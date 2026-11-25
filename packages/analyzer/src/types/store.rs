@@ -821,6 +821,24 @@ impl TypeStore {
 		}
 	}
 
+	/// Whether a type declares `destroy`: a resource, or a C structure whose
+	/// nominal lists it (it keeps its C layout).
+	pub fn declares_destroy(&self, ty: TypeId) -> bool {
+		let nominal = match self.kind(ty) {
+			TypeKind::Object(shape) => self.shape(shape).nominal,
+			TypeKind::CStruct(nominal) => Some(nominal),
+			_ => None,
+		};
+		nominal.is_some_and(|nominal| {
+			let info = self.nominal(nominal);
+			match info.kind {
+				NominalKind::Resource => true,
+				NominalKind::CStruct => !self.sym_list(info.members).is_empty(),
+				_ => false,
+			}
+		})
+	}
+
 	/// Whether values of a type can't be copied, only moved (`design/decisions.md`,
 	/// "A type holding a task is move-only"): a `Task`, a worker's handle, a
 	/// resource (a type with `destroy`), and every object, tuple, union or

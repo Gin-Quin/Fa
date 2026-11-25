@@ -174,7 +174,14 @@ impl Walker<'_> {
 				})
 				.collect();
 			let args = self.s.types.list(&arguments);
-			let members = self.s.types.intern_sym_list(&[]);
+			// a C structure keeps its layout and lists its destructor
+			let destroy = self.s.types.syms.intern("destroy");
+			let lifetime: &[_] = if c_struct && resource {
+				&[destroy]
+			} else {
+				&[]
+			};
+			let members = self.s.types.intern_sym_list(lifetime);
 			let nominal = self.s.types.intern_nominal(NominalInfo {
 				key,
 				args,

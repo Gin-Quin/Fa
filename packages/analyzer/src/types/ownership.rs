@@ -75,7 +75,9 @@ impl TypeStore {
 		}
 		Some(match self.kind(ty) {
 			TypeKind::Task(..) | TypeKind::Subscription => Ownership::Unique,
-			TypeKind::Object(_) if self.is_resource(ty) => Ownership::Unique,
+			TypeKind::Object(_) | TypeKind::CStruct(_) if self.declares_destroy(ty) => {
+				Ownership::Unique
+			}
 			TypeKind::Sync(kind, _) => match kind {
 				SyncKind::Guard
 				| SyncKind::Worker

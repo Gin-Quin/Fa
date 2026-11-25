@@ -452,7 +452,9 @@ pub struct NominalInfo {
 	pub args: ListId,
 	/// Union, errors, enumeration…
 	pub kind: NominalKind,
-	/// The member names in declaration order (unions, errors, enumerations).
+	/// The member names in declaration order (unions, errors, enumerations);
+	/// for a C structure, `destroy` when it declares one
+	/// ([`TypeStore::declares_destroy`]).
 	pub members: SymListId,
 }
 

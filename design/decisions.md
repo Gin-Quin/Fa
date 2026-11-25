@@ -3121,3 +3121,8 @@ Task `local-captures` (causes A and C of the audit of outer references).
    pay the second walk. The local functions a call runs come
    from one function, `called_closures` (callee and given arguments), shared with
    `apply_call_effects`.
+4. **A `start do` block's effects on what it captures are applied at the `start`**, as a started
+   call applies its function's (`apply_closure_effects`, shared by `apply_call_effects` and
+   `check_start_do`): the task collects them as its writes, so a block that writes a capture
+   conflicts with the caller's later uses (`REF013`) as `start f()` does. They were stored by
+   `finish_effects` and never replayed (found by the review of this task).

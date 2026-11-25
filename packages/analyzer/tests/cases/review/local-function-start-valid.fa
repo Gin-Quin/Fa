@@ -21,5 +21,29 @@ async function readsAfterAwait = (): Integer => {
 	numbers.push(4)
 	value + numbers.length
 }
-console.log(await readsAtStart(), await readsAfterAwait())
--- prints: 5 8
+async function functionWrites = (): Integer => {
+	mutable count = 1
+	async function bump = () => {
+		await pause()
+		count = 2
+	}
+	let task = start bump()
+	await task
+	count
+}
+async function blockWrites = (): Integer => {
+	mutable count = 1
+	let task = start do {
+		await pause()
+		count = 3
+	}
+	await task
+	count
+}
+console.log(
+	await readsAtStart()
+	await readsAfterAwait()
+	await functionWrites()
+	await blockWrites()
+)
+-- prints: 5 8 2 3

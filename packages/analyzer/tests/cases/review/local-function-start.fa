@@ -1,4 +1,4 @@
--- task local-captures (cause C of the audit of outer references): a started call of a local function is the started block it stands for: its task reads what the function captures until it is awaited, and a detached one copies what the function captures (CONC017 for a reference, as for a block)
+-- task local-captures (cause C of the audit of outer references): a started call of a local function is the started block it stands for: its task reads what the function captures until it is awaited, and a detached one copies what the function captures (CONC017 for a reference, as for a block); a `start do` block that writes what it captures conflicts with the caller as a started local function does
 async function pause = () => {}
 async function readsAtStart = (): Integer => {
 	mutable numbers: Array<Integer> = [1, 2, 3]
@@ -31,4 +31,25 @@ async function detachedBlock = (): Integer => {
 	use first = numbers[0]
 	start do { console.log(first) } -- error: CONC017
 	numbers.length
+}
+async function functionWrites = (): Integer => {
+	mutable count = 1
+	async function bump = () => {
+		await pause()
+		count = 2
+	}
+	let task = start bump()
+	let seen = count -- error: REF013
+	await task
+	seen
+}
+async function blockWrites = (): Integer => {
+	mutable count = 1
+	let task = start do {
+		await pause()
+		count = 2
+	}
+	let seen = count -- error: REF013
+	await task
+	seen
 }

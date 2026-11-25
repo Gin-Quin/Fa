@@ -1928,10 +1928,16 @@ impl Walker<'_> {
 		self.kept_narrowings.clear();
 		// a local function called or given: its effects on captured places
 		for declaration in closures {
-			if let Some(entries) = self.closure_effects.get(&declaration).cloned() {
-				for entry in entries {
-					self.record_effect(entry.place, entry.invalidates, n, true);
-				}
+			self.apply_closure_effects(declaration, n);
+		}
+	}
+
+	/// The effects of a closure (a local function by declaration, a
+	/// `start do` block) on the places it captures, where it runs: at `n`.
+	pub(crate) fn apply_closure_effects(&mut self, closure: NodeId, n: NodeId) {
+		if let Some(entries) = self.closure_effects.get(&closure).cloned() {
+			for entry in entries {
+				self.record_effect(entry.place, entry.invalidates, n, true);
 			}
 		}
 	}

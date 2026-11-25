@@ -77,3 +77,10 @@ function looped = (count: Integer): String => {
 	}
 	"{values}"
 }
+function at = (values: Array<Integer>, index: Integer): (Integer in values)? => values.get(index)
+function returned = (index: Integer): String => {
+	mutable values: Array<Integer> = [1, 2]
+	mutable use slot = at(values, index)
+	slot = 5                                   -- error: REF022
+	"{values}"
+}

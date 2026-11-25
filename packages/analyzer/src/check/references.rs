@@ -1015,6 +1015,9 @@ impl Walker<'_> {
 		result.places.dedup();
 		result.bounds.sort_unstable();
 		result.bounds.dedup();
+		// an optional reference result may designate nothing; the signature
+		// doesn't tell it from a reference to an optional, so both count
+		result.absent = self.has_none(sig.ret).then_some(n);
 		self.reference_results.insert(n, result);
 	}
 

@@ -57,9 +57,11 @@ instead, one JSON object per line: `file`, `range` (`start` and `end`, with a
 1-based `line` and `column`), `severity`, `code`, `message`, and `target` when
 only the analysis for that target found it, and `fixes` when the code can be
 corrected without a choice (a `title` and `edits`: `file`, byte `span`,
-`range`, `replacement`). `--fix` applies those fixes, rewrites the files they
-change (one line each on stderr, with the number of fixes), then checks again
-and prints what remains; a fix that overlaps another is left for the next run.
+`range`, `replacement`). `--fix` applies those fixes to the files of the
+project (never a dependency's, a symbolic link, a read-only file or a file
+changed during the check), prints one line per file changed on stderr, with
+the number of fixes, then checks again and prints what remains; a fix that
+overlaps another is left for the next run.
 `--timings` prints the time of each phase and the sizes of the analysis to
 stderr.
 "

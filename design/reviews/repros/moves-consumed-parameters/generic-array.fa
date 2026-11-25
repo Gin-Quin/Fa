@@ -1,0 +1,5 @@
+-- E3c review C3: a generic identity over arrays of tasks: leaks natively
+async function compute = (value: Integer): Integer => value + 1
+function same = <Item>(items: Array<Item>): Array<Item> => items
+console.log(same([3]))
+console.log(await Task.all(same([start compute(1)])))

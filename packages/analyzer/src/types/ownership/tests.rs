@@ -630,7 +630,7 @@ fn analyze(session: &mut crate::Session, text: &str) -> crate::ids::FileId {
 }
 
 #[test]
-fn an_instance_of_a_generic_union_without_data_yet_stays_unfinished() {
+fn an_instance_of_a_generic_union_is_unresolved_before_and_after_its_data() {
 	let mut types = TypeStore::new();
 	let (param, parameter) = parameter(&mut types, false);
 	let key = types.param(param).owner;
@@ -652,25 +652,29 @@ fn an_instance_of_a_generic_union_without_data_yet_stays_unfinished() {
 	assert_eq!(types.ownership(member), Ownership::Unresolved);
 	types.set_payloads(generic, vec![parameter]);
 	assert_eq!(types.nominal_instance(info, args), instance);
-	assert_eq!(types.ownership(member), Ownership::Unique);
+	// the store keeps the list built before the declaration had data
+	assert_eq!(types.ownership(member), Ownership::Unresolved);
+	let declared = types.member(generic, 0);
+	assert_eq!(types.ownership(declared), Ownership::Dependent);
 }
 
 #[test]
-fn an_edited_generic_union_rebuilds_its_instances() {
+fn instances_of_an_edited_generic_union_are_unresolved() {
 	let mut session = crate::Session::new();
 	let file = analyze(&mut session, include_str!("revised-generic-before.fa"));
 	let before = declared(&session, file, "Concrete");
-	assert_eq!(session.types.ownership(before), Ownership::Ordinary);
+	assert_eq!(session.types.ownership(before), Ownership::Unresolved);
 	let file = analyze(&mut session, include_str!("revised-generic-after.fa"));
 	let fresh = declared(&session, file, "FreshArgument");
 	let after = declared(&session, file, "Concrete");
 	assert_eq!(before, after, "the instance keeps its identity");
-	assert_eq!(session.types.ownership(fresh), Ownership::Structure);
-	assert_eq!(session.types.ownership(after), Ownership::Structure);
+	// the store keeps the instance's list of the first revision (`Integer`)
+	assert_eq!(session.types.ownership(fresh), Ownership::Unresolved);
+	assert_eq!(session.types.ownership(after), Ownership::Unresolved);
 }
 
 #[test]
-fn completed_global_data_replace_a_local_placeholder() {
+fn a_local_placeholder_hiding_published_data_is_unresolved() {
 	let global = GlobalStore::new();
 	let mut publisher = TypeStore::view(&global);
 	let local = nominal(&mut publisher, "Choice", NominalKind::Union, &["Data"]);
@@ -685,7 +689,10 @@ fn completed_global_data_replace_a_local_placeholder() {
 	let array = reader.array(TypeId::INTEGER);
 	reader.set_payloads(published, vec![array]);
 	let member = reader.member(published, 0);
-	assert_eq!(reader.ownership(member), Ownership::Structure);
+	assert_eq!(reader.ownership(member), Ownership::Unresolved);
+	let mut fresh = TypeStore::view(&global);
+	let member = fresh.member(published, 0);
+	assert_eq!(fresh.ownership(member), Ownership::Structure);
 }
 
 #[test]

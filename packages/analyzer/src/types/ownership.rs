@@ -7,6 +7,7 @@
 
 use rustc_hash::FxHashSet;
 
+use super::global::is_local;
 use super::{CollKind, FieldFlags, SyncKind, TypeId, TypeKind, TypeStore};
 use crate::ids::NominalId;
 
@@ -43,6 +44,24 @@ impl TypeStore {
 			}
 		}
 		walk.category()
+	}
+
+	/// Whether the payloads the store gives for `nominal` are known to be
+	/// complete and current. Not for an instance of a generic union: the
+	/// store builds its list once, from the declaration's data at that time
+	/// (none yet, or those of an earlier revision of the source), and keeps
+	/// it. Not for a global nominal whose list this view also set before the
+	/// global one was published: the local placeholder hides it. The query
+	/// answers `Unresolved` rather than read them (`design/todo.md`).
+	fn has_current_payloads(&self, nominal: NominalId) -> bool {
+		let key = self.nominal(nominal).key;
+		self.has_payloads(nominal)
+			&& !self
+				.generic_nominal(key)
+				.is_some_and(|(generic, _)| generic != nominal)
+			&& !(!is_local(nominal.0)
+				&& self.payloads.contains_key(&nominal)
+				&& self.global_has_payloads(nominal))
 	}
 
 	pub fn is_structure(&self, ty: TypeId) -> bool {
@@ -215,7 +234,7 @@ impl OwnedGraph {
 						self.payload(types, nominal, index, false);
 					}
 				}
-				self.unresolved |= !types.has_payloads(nominal);
+				self.unresolved |= !types.has_current_payloads(nominal);
 			}
 			TypeKind::Member(nominal, index) => self.payload(types, nominal, index, alias),
 			TypeKind::Rec(_) => match types.rec_target(ty) {
@@ -227,7 +246,7 @@ impl OwnedGraph {
 	}
 
 	fn payload(&mut self, types: &TypeStore, nominal: NominalId, index: u16, alias: bool) {
-		self.unresolved |= !types.has_payloads(nominal);
+		self.unresolved |= !types.has_current_payloads(nominal);
 		let payload = types.payload(nominal, index);
 		if !payload.is_unset() {
 			self.push(payload, alias);

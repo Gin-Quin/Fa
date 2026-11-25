@@ -104,12 +104,14 @@ impl Walker<'_> {
 						}
 						// the caller's closures, itself or an element of it (a loop
 						// variable): callbacks.rs
-						let roots = origins
-							.places
-							.iter()
-							.filter_map(|&place| self.place_symbol(place));
-						for root in std::iter::once(symbol).chain(roots).collect::<Vec<_>>() {
-							if self.is_closure_parameter(root) {
+						for index in 0..=origins.places.len() {
+							let root = match index {
+								0 => Some(symbol),
+								_ => self.place_symbol(origins.places[index - 1]),
+							};
+							if let Some(root) = root
+								&& self.is_closure_parameter(root)
+							{
 								origins.closures.push(ClosureOrigin {
 									projection: Vec::new(),
 									callable: CallableOrigin::Parameter(root),

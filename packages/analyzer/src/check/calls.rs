@@ -717,7 +717,7 @@ impl Walker<'_> {
 					self.escape_kept_argument(value, call, callee, name);
 				} else if recursive
 					&& let Some((_, parameter)) = param.named
-					&& self.s.types.may_carry_closure(param.sig.ty)
+					&& self.carries_closure(param.sig.ty)
 				{
 					self.recursive_arguments
 						.push(super::callbacks::RecursiveArgument {

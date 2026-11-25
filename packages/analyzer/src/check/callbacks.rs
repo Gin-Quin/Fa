@@ -106,20 +106,21 @@ impl Walker<'_> {
 
 	/// Whether `symbol` is a parameter that may carry a closure: the
 	/// closures its value holds are the caller's.
-	pub(crate) fn is_closure_parameter(&self, symbol: SymbolId) -> bool {
+	pub(crate) fn is_closure_parameter(&mut self, symbol: SymbolId) -> bool {
 		let symbol = self.a.symbols.symbol(symbol);
-		matches!(symbol.kind, SymbolKind::Parameter { .. })
-			&& self.s.types.may_carry_closure(symbol.ty)
+		let (kind, ty) = (symbol.kind, symbol.ty);
+		matches!(kind, SymbolKind::Parameter { .. }) && self.carries_closure(ty)
 	}
 
 	/// Bit `i`: the parameter `i` may carry a closure.
-	pub(crate) fn closure_parameters(&self, params: &[ParamSig]) -> u32 {
-		params
-			.iter()
-			.take(32)
-			.enumerate()
-			.filter(|(_, param)| self.s.types.may_carry_closure(param.ty))
-			.fold(0, |bits, (index, _)| bits | 1 << index)
+	pub(crate) fn closure_parameters(&mut self, params: &[ParamSig]) -> u32 {
+		let mut bits = 0;
+		for (index, param) in params.iter().take(32).enumerate() {
+			if self.carries_closure(param.ty) {
+				bits |= 1 << index;
+			}
+		}
+		bits
 	}
 
 	/// Whether the kept parameters of `declaration` may still grow: its walk

@@ -9,6 +9,7 @@
 
 use fa_analyzer::analysis::{Argument, NodeFlags};
 use fa_analyzer::ids::{NodeId, TypeId};
+use fa_analyzer::lower::copies::Transfer;
 use fa_analyzer::syntax::{NodeList, View};
 use fa_analyzer::types::{CollKind, TypeKind};
 
@@ -201,7 +202,7 @@ impl Generator<'_> {
 			_ => TypeId::UNKNOWN,
 		};
 		// the items read from a place are copied (values are never shared)
-		let shared = self.place_root(source).is_some() && self.is_composite(item);
+		let shared = self.is_composite(item) && self.transfer(source, true) == Transfer::Copy;
 		let items = match self.types.kind(source_ty) {
 			TypeKind::Collection(
 				CollKind::Array | CollKind::InlineArray | CollKind::GrowingArray,

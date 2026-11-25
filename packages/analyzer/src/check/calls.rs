@@ -47,6 +47,9 @@ struct BindParam {
 	/// A function-typed parameter the callee only calls: its argument may
 	/// throw, and the call then throws its errors (`callbacks.rs`).
 	passed: bool,
+	/// A function-typed parameter the callee keeps: its argument escapes
+	/// (`callbacks.rs`).
+	kept: bool,
 }
 
 /// The result of binding the arguments of a call to the callee's parameters.
@@ -316,11 +319,27 @@ impl Walker<'_> {
 					writes.extend(sibling_writes.iter().copied());
 					self.lambda_entry_writes = writes;
 				}
+				// the closures of an argument the callee keeps escape inside it
+				// (an object literal): their diagnostics name the callee
+				let kept = binding
+					.arguments
+					.iter()
+					.position(
+						|argument| matches!(argument, Argument::Given(given) if *given == value),
+					)
+					.and_then(|index| params.get(index))
+					.filter(|param| param.kept)
+					.map(|param| self.kept_reason(callee, param.named.map(|(name, _)| name)));
+				let saved_kept_by = self.kept_by.clone();
+				if kept.is_some() {
+					self.kept_by = kept;
+				}
 				let actual = if synthesized.contains(&value) {
 					self.type_of(value)
 				} else {
 					self.check(value, expected)
 				};
+				self.kept_by = saved_kept_by;
 				if let Some(expected) = expected {
 					// a callback that throws, given to a built-in: the built-in
 					// throws its errors (design/decisions.md)
@@ -369,6 +388,7 @@ impl Walker<'_> {
 		}
 		self.lambda_entry_writes = saved_entry;
 		self.lambda_call_writes = saved_writes;
+		self.keep_arguments(n, callee, kind, &params, &binding.arguments);
 		for &(spread, value, item) in &binding.spreads {
 			let item = substitute(self, item);
 			let actual = self.check(value, None);
@@ -562,15 +582,19 @@ impl Walker<'_> {
 		let callee = self.strip_groups(callee);
 		let sigs = self.s.types.params(params).to_vec();
 		let sigs = sigs.as_slice();
+		// a function value may be any function: it may keep every callback
+		let every_function = self.closure_parameters(sigs);
 		let plain = |kind| -> (Callee, Vec<BindParam>) {
 			let params = sigs
 				.iter()
-				.map(|&sig| BindParam {
+				.enumerate()
+				.map(|(index, &sig)| BindParam {
 					sig,
 					named: None,
 					builtin_name: None,
 					has_default: false,
 					passed: false,
+					kept: kind == Callee::Value && index < 32 && every_function & (1 << index) != 0,
 				})
 				.collect();
 			(kind, params)
@@ -629,12 +653,13 @@ impl Walker<'_> {
 					let params = external
 						.into_iter()
 						.zip(sigs)
-						.map(|((named, has_default, passed), &sig)| BindParam {
+						.map(|((named, has_default, passed, kept), &sig)| BindParam {
 							sig,
 							named,
 							builtin_name: None,
 							has_default,
 							passed,
+							kept,
 						})
 						.collect();
 					return (Callee::Value, params);
@@ -672,11 +697,52 @@ impl Walker<'_> {
 						builtin_name: None,
 						has_default,
 						passed: index < 32 && passed & (1 << index) != 0,
+						kept: self.kept_parameters.contains(&symbol),
 					})
 					.collect();
 				(Callee::Function(declaration), params)
 			}
 			_ => plain(Callee::Value),
+		}
+	}
+
+	/// The arguments given to parameters the callee keeps escape; those given
+	/// to the function-typed parameters of a call of the function being
+	/// walked wait for its kept parameters (`callbacks.rs`).
+	fn keep_arguments(
+		&mut self,
+		call: NodeId,
+		callee: NodeId,
+		kind: Callee,
+		params: &[BindParam],
+		arguments: &[Argument],
+	) {
+		let recursive = match kind {
+			Callee::Function(declaration) => self.kept_may_grow(declaration),
+			_ => false,
+		};
+		for (param, argument) in params.iter().zip(arguments) {
+			let values = match argument {
+				Argument::Given(value) => std::slice::from_ref(value),
+				Argument::Variadic(values) => values.as_slice(),
+				_ => continue,
+			};
+			for &value in values {
+				if param.kept {
+					let name = param.named.map(|(name, _)| name);
+					self.escape_kept_argument(value, call, callee, name);
+				} else if recursive
+					&& let Some((_, parameter)) = param.named
+					&& self.carries_closure(param.sig.ty)
+				{
+					self.recursive_arguments
+						.push(super::callbacks::RecursiveArgument {
+							parameter,
+							value,
+							call,
+						});
+				}
+			}
 		}
 	}
 

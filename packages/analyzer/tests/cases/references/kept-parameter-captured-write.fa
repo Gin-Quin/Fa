@@ -1,0 +1,14 @@
+-- A closure given to a parameter that is kept escapes: it can't write what it
+-- captures, and REF021 names the callee and the parameter.
+mutable handlers: Array<() => Void> = []
+function register = (handler: () => Void) mutates handlers => {
+	handlers.push(handler)
+}
+function run = () mutates handlers => {
+	mutable count = 0
+	register(() => {
+		count += 1 -- error: REF021
+	})
+	console.log(count)
+}
+run()

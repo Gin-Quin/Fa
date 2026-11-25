@@ -3162,6 +3162,65 @@ Task `local-captures` (causes A and C of the audit of outer references).
    `packages/cli/tests/programs/tasks-awaited-starter.fa` relied on the gap and now declares
    `mutates completed` (output unchanged).
 
+## Kept parameters (2026-11-25)
+
+The design is the lead's (2026-11-25): one bit per function-typed parameter, *kept*, computed once
+per function body, published in the function's interface, read at every call.
+The implementation choices below are the engineer's.
+
+1. **The taint is the existing provenance.** `check/provenance.rs` already follows closures
+   through locals, fields, collections, tuples and captures (`ValueOrigins::closures`). The
+   value of a parameter that may hold a function (a function type, or a union with one: an
+   optional function) is one more closure origin, `CallableOrigin::Parameter(symbol)`; no second
+   pass over the body, no taint set.
+2. **The sink is the existing `escape`.** `Walker::escape` (returns, stores, escaping closures,
+   started tasks) now also keeps every parameter among the origins of the escaping value; a
+   closure that escapes keeps the parameters it captures, directly or through its locals
+   (`CapturedOrigins::parameters`, read in the same transitive walk as `MEM004`). Two stores that
+   called `escape` whatever their destination now tell a local destination apart: an assignment
+   whose places are all locals of the function, and `push`/`add`/… into a local collection,
+   still escape their lambdas as before, but keep no parameter (`o03`, `o04`). A `throw` escapes
+   its value (it didn't: a lambda inside a thrown error wasn't checked).
+3. **At a call**, the argument of a kept parameter escapes through `escape_kept_argument`, which
+   names the callee and the parameter in `MEM004` and `REF023` ("`register` keeps its parameter
+   `handler`"). Built-ins keep nothing by this bit (their stores go through `stores_arguments`
+   as before). A function value (a parameter, a `let` holding a function: `Callee::Value`
+   without a known declaration) keeps every function given to it, whatever its type says, so a
+   function type's bit never needs to be trusted and function types stay assignable whatever
+   their bits (`relate_functions` ignores `stored`). A function of another file reads the bits
+   of its published type. A bound method's type drops the bit of `self`.
+4. **Recursion.** The fixed point of effects for local functions (walk again) was not needed:
+   a call of a function whose bits may still grow (its walk isn't finished: itself or a function
+   suspended by an on-demand walk; or it finished inside a walk that isn't, `provisional_functions`)
+   records its arguments that may carry closures (`recursive_arguments`, by parameter symbol). At
+   the end of each declared function, the recorded arguments whose parameter is kept escape, which
+   may keep more parameters, until nothing changes; the provisional functions publish their bits
+   again; the outermost walk clears both lists. Bits of a whole cycle start at "not kept" and only
+   grow, so mutually recursive walks that only call their visitor are accepted (review M1).
+5. **Limits, on purpose**: none left after the review fixes (item 6): a variadic parameter is a
+   collection that may carry closures, followed like any other (`for read in readers`: a name
+   designating an element of the parameter carries its origin).
+6. **Review fixes (same day).** The bit covers every parameter that may carry a closure, not only
+   function-typed ones: a function type, a type parameter, or an object, tuple, union or
+   collection containing one (`TypeStore::may_carry_closure`, a mode of the existing
+   `holds_move_only` traversal). A parameter origin has no projection (its closures may be
+   anywhere in its value): projecting keeps it, and prefixes don't grow it, which a loop's
+   fixpoint would otherwise lengthen without end. At a call, `escape` of the argument reaches the
+   lambdas inside an object or array literal, so `register(Box { read = () => first })` is refused.
+7. **Second review round (same day).** The kept bits are a fact of the declaration, not of a
+   function type (lead's decision): in `FnSig` they made a generic function used as a value a
+   second type for one signature, which the LLVM engine crashed on. `FnSig::stored` is deleted.
+   Calls of the same file read the set of kept parameter symbols; other files read
+   `Parameter::kept`, published next to `only_called` in the file's interface. An escape keeps a
+   parameter only when the escaping value's type may carry a closure (a data field read from an
+   object of callbacks keeps nothing). `may_carry_closure` is answered once per type for the
+   check of a file (a map of the walker).
+8. **Third review round (same day).** A detached task keeps the parameters it uses: the captures
+   of a detached `start do` and the arguments of a detached started call carry their parameters to
+   `kept_parameters` in `check_detached_captures` and `start_task_borrows`, the checks that already
+   refuse a detached task's references (`CONC017`). A task kept and awaited inside the callee keeps
+   nothing.
+
 ## Moves: the last use from a control-flow liveness (moves-liveness-graph, 2026-11-25)
 
 `MOVE` on a store of a whole `let` or `mutable` binding is decided by one liveness of the body's control flow (`check/moves/graph.rs`, ported by path from `refs/archive/feature/ownership` and reduced); the walk-order rule (`LastUse`, `last_uses`, `declaration_depths`, the loop of `finish_moves`) is deleted. Implementation choices:
@@ -3277,6 +3336,34 @@ count", and asked for Bun's data layout.
 8. **Going below about 60,000 lines of analyzer means removing rules of the language**, not code: that
    is the owner's decision and is not taken here.
 
+
+## E2. One transfer for every stored value (2026-11-25)
+
+Decided by the engineer of E2 (implementation details):
+
+- **`fa_analyzer::lower::copies::transfer`** gives the `Transfer` (`Fresh`, `Move`, `Copy`, `Share`)
+  of a value stored into a destination (`mutable` or not); `copies` is `transfer(…) == Copy` for a
+  type that owns memory on the target. `Fresh` has no place root, `Move` is `NodeFlags::MOVE`, a call
+  flagged `PLACE` is a `Copy`, a place is a `Copy` into a mutable destination or from a place that may
+  change, a `Share` otherwise.
+- **A place's root is a `PlaceRoot`**: `Local(SymbolId)` or `Module(DeclKey)`, a module-level value
+  of another file. `place_root` keeps answering the local symbol only (its readers ask about a local:
+  the LLVM generator, the regions, the JavaScript references); `value_place_root` returns the
+  `PlaceRoot`. The regions keep the local roots only (`PlaceRoot::local`), which changes nothing
+  there: they ask about an `Access`, whose root an import never was.
+- **An imported `export mutable` value is a place that may change**: the checker, when it turns a
+  proxy into `Resolution::External`, records the key in `Analysis::mutable_imports` if the proxy is
+  reassignable. `let snapshot = counters` of an `export mutable` copies, as for a `mutable` of the
+  file (the page's rule for ordinary values).
+- **A loop's value is read from a place when one of its `break` values is** (`Analysis::loop_results`
+  in `value_place_root`), and a value read through an optional chain from its receiver's place
+  (review C1; `place_root` itself, read by the LLVM generator, does not go through it).
+  `result_inputs` stays syntactic: the moves checker reads it and is not changed here.
+- **JavaScript**: the returned value and the destructuring call `transfer`; the goldens stay
+  byte-identical. The returned value keeps one rule of its own: a local the function owns (a
+  `mutable`, or a `let` of a fresh value) is returned without a copy, which is a move the liveness
+  does not grant yet (see `design/todo.md`).
+
 ## The two working designs, and three sentences the pages lacked (lead, 2026-11-25)
 
 [`resolved-forms.md`](resolved-forms.md) (the forms the three engines read, the built-in enum, the
@@ -3302,3 +3389,52 @@ the three engines:
 3. A task that is cancelled runs its scope exits and none of its `catch` handlers; a `catch` sees
    `Cancelled` only when it awaits another task that was cancelled.
 
+## Error payloads cannot own a unique value: `MEM005` (task M7, 2026-11-25)
+
+The rule is the lead's ("error payloads are data", 2026-11-16); the implementation details of its port from `refs/archive/feature/ownership`:
+
+1. **One predicate**: the payload is refused when `TypeStore::ownership` answers `Unique` (`is_unique`), nothing else. `Dependent` and `Unresolved` payloads are not refused: a wrong refusal is worse than a late one (`design/todo.md`, "`MEM005` at instantiation").
+2. **When**: the payloads of the `Errors` declarations are collected as they are built (`type_decls.rs`) and checked once the file's statements are walked (`finish_error_payloads`), so that a payload naming a resource through a forward or recursive reference sees its complete target.
+3. **Where and what** (amended after two reviews): one diagnostic per member, on its written payload. The message names the member (`Failure.Bad`), the payload as written (an alias stays `Work`; an inline object is not repeated), the unique value it holds, and the steps of `TypeStore::unique_path` (the shortest path of owned data) in order: fields and items as one place (`rows[…].job`, `[1]` for a tuple position), and the alternative of each union on the way (`when it is `Choice.Working``; an optional adds no step). A payload that is itself a resource is named as one (`its payload `Handle` is a resource; `Handle` declares `destroy``), never by one of its fields. Then why (an error is copied as it travels; a unique value has one owner) and how to fix it (carry an identifier, a path or a message). `is_unique_boundary` is the one definition of a boundary, read by the category query too.
+6. **One answer per payload type for the pass** (after review): `finish_error_payloads` keeps the answer of each payload type in a map local to the pass, since members often share one payload type and the declarations are complete at that point. It is not a cache of the type store. 5,000 members sharing a 25-object payload: 49.8 ms without it, 41.3 ms with it, 48.0 ms on the trunk in the same session (release builds, CPU 7, 15 alternating samples; the machine was busier than during the review); 500 small errors unchanged (3.3 ms).
+4. **Not checked**: the error types built by `Schema.toType` (`schemas.rs`): a schema describes data only and cannot produce a unique type.
+5. **The code table**: the `MEM005` line is added by hand to `diagnostics/codes/advanced.rs` and to the brief. Running `extract-codes.py` today rewrites about thirty other entries, since the generated files were edited by hand since their last generation; regenerating them is not this task's.
+
+## An assignment evaluates its target first on every engine (native-assignment-order, E7, 2026-11-25)
+
+The page already says so (`values/declaring-values.md`, "Assignment"): the target's operands are
+evaluated before the value, left to right, as in JavaScript. Natively and at compile time the value
+came first; the compile-time evaluator also evaluated the keys of a compound assignment's place twice,
+and gave `.=` the fields' values one by one (`point .= { x = point.y, y = point.x }` didn't swap).
+
+- Natively, `assignment_operands` evaluates the indices and keys of the target before the value and
+  `expr` takes them back when the place is computed. The address itself is still computed after the
+  value, which may grow the collection it designates: computing the place first, as the compound
+  assignment does, would write into freed storage (see the open question in `todo.md`). Constants
+  (tuple positions, key-set keys) stay where they are. The optimized IR of `items[index] = value` is
+  unchanged; at `-O0` the same instructions load the index before the value.
+- At compile time, `keys_once` evaluates the keys of a place into temporaries before the value, once,
+  for `=`, `op=` and `.=`; `.=` computes every value before the first field changes, and accepts the
+  shorthand `{ name }`.
+- The fixture is `values/05-declarations-and-assignment/assignment-target-before-value.fa`.
+- Second round, decided by the lead: **the value of an assignment must not change or invalidate the
+  place it is assigned to** (option A of the report). It is the rule of arguments that alias applied to
+  `=`, `op=` and `.=`: every place changed by a call of the assignment (its value or its target) is
+  checked against the target's places with the overlap of `REF013`, at `write_effect`, from the
+  changes the calls record in `BodyCx::value_changes` (those inside the assignment's span, at its
+  function depth). `items[i] = grow(items)`, `items[i] += grow(items)`, `.=` likewise, a value that
+  replaces the owner (`team.members[i] = renew(team)`), a map (`scores[k] = addScore(scores)`) and a
+  pool element (`ana.age = addPerson(people)`) are refused; the fix is `let value = …` first. With it,
+  every engine may compute the whole place before the value. `textual-templates.fa` replaced `buffer`
+  in the value assigned to `buffer`: it now computes that value first.
+- Third round. The changes a value makes through a closure count: a local function called in the value
+  records the captured places it changes at its call (`apply_closure_effects`), and a function literal
+  written in the value records them where it is created (`check_lambda`), as its effects already were.
+  Only the value is checked: a call in the target (`items[growAndPoint(items)] = 7`) runs before the
+  address, so it is accepted.
+- Decided by the lead for the next task (not this branch): on every engine the target of an assignment is
+  evaluated first with its checks, left to right, each step once: an index out of bounds or a missing key
+  in a step fails before the value is evaluated. Only the insertion of a new key by the **last** step of a
+  map target stays at the store (its key expression is still evaluated first). The JavaScript helper, the
+  interpreter and the native path change together; natively `=` and the compound assignments become one
+  path and `assignment_operands` / `Frame::evaluated_operands` are deleted.

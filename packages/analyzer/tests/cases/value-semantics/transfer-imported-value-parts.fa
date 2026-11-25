@@ -1,0 +1,17 @@
+-- the parts of a module-level value of another file are copied when they
+-- are stored: the fields of a spread, the items of `Array.from`
+-- prints: 1 2
+-- prints: 1 2
+-- file: main.fa
+mutable copied = { ...holder }
+copied.items.push(2)
+console.log(holder.items.length, copied.items.length)
+mutable list = Array.from(rows)
+for row in list {
+	row.push(9)
+}
+console.log(rows[0].length catch error => 0, list[0].length catch error => 0)
+-- file: holder.fa
+export = { items = [1], name = "a" }
+-- file: rows.fa
+export = [[1]]

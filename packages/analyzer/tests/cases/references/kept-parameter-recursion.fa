@@ -1,0 +1,46 @@
+-- A recursive call waits for the kept parameters of its function: the lambda
+-- given to it escapes once the parameter turns out kept, here by the base
+-- case. The bits of mutually recursive functions grow together: `inner`
+-- keeps its parameter because `outer`, which it calls, stores it after
+-- calling `inner`.
+type Registry = { handlers: Array<() => Integer> }
+function chain = (registry: Registry, count: Integer, read: () => Integer): Void mutates registry.handlers => {
+	if count == 0 {
+		registry.handlers.push(read)
+		return
+	}
+	mutable numbers: Array<Integer> = [count]
+	use first = numbers[0]
+	chain(registry, count - 1, () => first) -- error: MEM004
+}
+function ping = (registry: Registry, count: Integer, read: () => Integer): Integer mutates registry.handlers => {
+	if count == 0 {
+		registry.handlers.push(read)
+		return 0
+	}
+	pong(registry, count - 1, read)
+}
+function pong = (registry: Registry, count: Integer, read: () => Integer): Integer mutates registry.handlers => {
+	mutable numbers: Array<Integer> = [count]
+	use first = numbers[0]
+	ping(registry, count, () => first + read()) -- error: MEM004
+}
+function outer = (registry: Registry, count: Integer, read: () => Integer): Integer mutates registry.handlers => {
+	let result = inner(registry, count, read)
+	registry.handlers.push(read)
+	result
+}
+function inner = (registry: Registry, count: Integer, read: () => Integer): Integer mutates registry.handlers => {
+	if count == 0 {
+		return read()
+	}
+	outer(registry, count - 1, read)
+}
+function run = () mutates registry.handlers => {
+	mutable numbers: Array<Integer> = [1, 2, 3]
+	use first = numbers[0]
+	console.log(inner(registry, 2, () => first)) -- error: MEM004
+}
+mutable registry = Registry { handlers = [] }
+chain(registry, 2, () => 0)
+console.log(ping(registry, 2, () => 0))

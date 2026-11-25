@@ -27,7 +27,7 @@ use crate::ids::{
 	ParamListId, PathId, RecId, ReqListId, ShapeId, SigId, StepListId, Sym, SymIntId, SymListId,
 };
 pub use int::{ComputeType, IntStorage, IntType, Interval};
-pub use ownership::Ownership;
+pub use ownership::{OwnedStep, Ownership};
 pub use relate::{Mode, Reason};
 pub use store::TypeStore;
 pub use subst::{Bindings, Candidates};
@@ -504,8 +504,6 @@ pub struct FnSig {
 	pub requires: ReqListId,
 	/// `mutates` / `invalidates` (empty in M1).
 	pub effects: EffectSetId,
-	/// Bit `i`: the function-typed parameter `i` escapes (advanced brief §5.11).
-	pub stored: u32,
 	/// `async` (out of the first version's scope).
 	pub is_async: bool,
 	/// How many trailing parameters a function given for this type may leave

@@ -1,0 +1,21 @@
+-- an error type rebuilt from the schema of a resource holds its data only:
+-- no destructor, so it is not refused (MEM005) and the program runs
+-- file: main.fa
+static resourceSchema = @typeToSchema(Handle)
+static errorSchema = Schema.Named {
+	name = "Rebuilt"
+	definition = Schema.NamedUnion {
+		errors = true
+		members = [{ name = "Bad", definition = resourceSchema }]
+	}
+}
+type Rebuilt = TypeFromSchema<errorSchema>
+function fail = (): Integer throws Rebuilt.Bad => {
+	throw Rebuilt.Bad { value = 7 }
+}
+console.log(fail() catch error => error.value + 1) -- prints: 8
+-- file: Handle.foreign.fa
+export type = {
+	value: Integer
+	function destroy = (self) => console.log("destroyed {self.value}")
+}

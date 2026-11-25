@@ -1,0 +1,33 @@
+-- Mutually recursive functions that only call their callback don't keep it:
+-- the bits of a cycle start at "not kept" and only grow (review M1, f02, f05).
+-- prints: 2
+-- prints: 3
+-- prints: 5
+type Tree = { value: Integer, children: Array<Tree> }
+function visitTree = (tree: Tree, visit: (value: Integer) => Void): Void => {
+	visit(tree.value)
+	visitChildren(tree.children, visit)
+}
+function visitChildren = (children: Array<Tree>, visit: (value: Integer) => Void): Void => {
+	for child in children {
+		visitTree(child, visit)
+	}
+}
+function runReference = () => {
+	mutable numbers: Array<Integer> = [1, 2, 3]
+	use first = numbers[0]
+	let tree = Tree { value = 1, children = [Tree { value = 2, children = [] }] }
+	visitTree(tree, (value) => console.log(value + first))
+}
+runReference()
+function run = () => {
+	mutable total = 0
+	mutable seen: Array<Integer> = []
+	let tree = Tree { value = 1, children = [Tree { value = 2, children = [] }] }
+	visitTree(tree, (value) => {
+		total += value
+		seen.push(value)
+	})
+	console.log(total + seen.length)
+}
+run()

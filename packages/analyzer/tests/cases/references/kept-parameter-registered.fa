@@ -1,0 +1,14 @@
+-- A function that pushes its parameter into a module-level list keeps it:
+-- a lambda given to it escapes, and can't read a module-level reference
+-- (review h26).
+mutable numbers: Array<Integer> = [1, 2, 3]
+use first = numbers[0]
+mutable handlers: Array<() => Integer> = []
+function register = (handler: () => Integer) mutates handlers => {
+	handlers.push(handler)
+}
+register(() => first) -- error: REF023
+numbers.clear()
+for handler in handlers {
+	console.log(handler())
+}

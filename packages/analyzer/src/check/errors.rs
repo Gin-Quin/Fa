@@ -16,16 +16,19 @@
 
 use std::sync::Arc;
 
+use rustc_hash::FxHashMap;
+
 use crate::analysis::NodeFlags;
 use crate::builtins::errors::error_type;
 use crate::check::Walker;
+use crate::diagnostics::codes::advanced::MEM005;
 use crate::diagnostics::codes::values::{
 	E_DECL_15, E_ERR_1, E_ERR_2, E_ERR_3, E_ERR_4, E_ERR_6, E_ERR_9, E_ERR_10, W_ERR_1, W_ERR_2,
 };
 use crate::ids::{NodeId, TypeId};
 use crate::symbols::{ScopeKind, SymbolKind};
 use crate::syntax::{self, Name, View};
-use crate::types::TypeKind;
+use crate::types::{OwnedStep, TypeKind};
 
 /// What covers the failing expressions of its operand.
 #[derive(Copy, Clone, Eq, PartialEq, Debug)]
@@ -51,6 +54,99 @@ pub struct Handler {
 }
 
 impl Walker<'_> {
+	/// `MEM005`: an error payload is data, and a unique value has one owner.
+	/// Run once declarations resolve, since a payload can name a resource
+	/// through a recursive or forward reference. A payload whose category
+	/// depends on a type parameter, or that the query leaves unresolved, is
+	/// not refused here (`design/todo.md`). The answer for each payload type
+	/// is kept for this pass: members often share one payload type, and the
+	/// declarations are complete, so it can't change.
+	pub(super) fn finish_error_payloads(&mut self) {
+		let mut unique: FxHashMap<TypeId, bool> = FxHashMap::default();
+		for (definition, member, payload) in std::mem::take(&mut self.error_payloads) {
+			if *unique
+				.entry(payload)
+				.or_insert_with(|| self.s.types.is_unique(payload))
+			{
+				let message = format!(
+					"`{}` owns a unique value: {}. An error is copied as it travels, and a unique value has one owner: carry data that describes the resource instead, like an identifier, a path or a message",
+					self.display(member),
+					self.unique_reason(definition, payload),
+				);
+				let diagnostic = self.diagnostic(&MEM005, definition, message);
+				self.report(diagnostic);
+			}
+		}
+	}
+
+	/// Why a unique payload is unique: the payload as written (an inline
+	/// object is not repeated), the unique value it holds, and the steps of
+	/// its owned data that lead there, in order: fields and items as a place
+	/// (`rows[…].job`), and the alternative of each union on the way.
+	fn unique_reason(&mut self, definition: NodeId, payload: TypeId) -> String {
+		let written = match syntax::view(&self.tree, definition) {
+			View::Object { .. } => None,
+			_ => Some(self.tree.text(definition.index()).to_string()),
+		};
+		let payload_name = written.as_ref().map_or("its payload".to_string(), |text| {
+			format!("its payload `{text}`")
+		});
+		let Some((path, boundary)) = self.s.types.unique_path(payload) else {
+			return format!("{payload_name} is unique");
+		};
+		let boundary_name = self.display(boundary);
+		let resource = self.s.types.is_resource(boundary);
+		let mut place = String::new();
+		let mut conditions = Vec::new();
+		for step in path {
+			match step {
+				OwnedStep::Field(name) => {
+					if !place.is_empty() {
+						place.push('.');
+					}
+					place.push_str(self.s.types.syms.resolve(name));
+				}
+				OwnedStep::Position(position) => place.push_str(&format!("[{position}]")),
+				OwnedStep::Item => place.push_str("[…]"),
+				OwnedStep::Alternative(alternative) => {
+					conditions.push((place.clone(), self.display(alternative)));
+				}
+				OwnedStep::Member(nominal, index) => {
+					let member = self.s.types.member(nominal, index);
+					conditions.push((place.clone(), self.display(member)));
+				}
+			}
+		}
+		let mut reason = if place.is_empty() && conditions.is_empty() {
+			match written {
+				_ if resource => format!("{payload_name} is a resource"),
+				Some(text) if text != boundary_name => {
+					format!("{payload_name} is `{boundary_name}`")
+				}
+				_ => format!("{payload_name} is unique"),
+			}
+		} else {
+			format!("{payload_name} holds `{boundary_name}`")
+		};
+		if !place.is_empty() {
+			reason.push_str(&format!(" at `{place}`"));
+		}
+		let conditions: Vec<String> = conditions
+			.into_iter()
+			.map(|(at, alternative)| match at.is_empty() {
+				true => format!("it is `{alternative}`"),
+				false => format!("`{at}` is `{alternative}`"),
+			})
+			.collect();
+		if !conditions.is_empty() {
+			reason.push_str(&format!(" when {}", conditions.join(" and ")));
+		}
+		if resource {
+			reason.push_str(&format!("; `{boundary_name}` declares `destroy`"));
+		}
+		reason
+	}
+
 	/// A built-in error type (`DivisionByZero`, `ArithmeticError`, `IndexError`…).
 	pub(crate) fn builtin_error(&mut self, name: &str) -> TypeId {
 		error_type(&mut self.s.types, name).unwrap_or(TypeId::ERROR)
@@ -358,6 +454,8 @@ impl Walker<'_> {
 			let errors = self.s.types.widen(ty);
 			self.propagate(n, errors, &E_ERR_2, "this throws");
 		}
+		// the error outlives the function, with the functions it holds
+		self.escape(value, n);
 		self.body.flow.set_unreachable();
 		TypeId::NEVER
 	}

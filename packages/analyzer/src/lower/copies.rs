@@ -1,14 +1,17 @@
-//! Copy decisions (advanced brief §6.2, §6.5, decision D15): when a value
-//! stored somewhere must be copied, so that two places never share an
-//! object or a collection.
+//! Copy decisions (advanced brief §6.2, §6.5, decision D15): the
+//! [`Transfer`] of a value stored somewhere (a binding, a field, an item, a
+//! result), so that two places never share an object or a collection that
+//! one of them may change.
 //!
 //! A value read from a place is copied when it is stored into a mutable
 //! destination (a `mutable` binding, an assignment, a field, an item), or
 //! when the place itself may change later (a `mutable` root, a `for`
-//! variable over a collection). Fresh values (literals, call results) are
-//! never copied, and neither is the last use of a local (`NodeFlags::MOVE`).
-//! A conditional value (`if`, `when`, `catch`, `??`, `do`) is read from a
-//! place when one of its branches is.
+//! variable over a collection); otherwise the two places share it. Fresh
+//! values (literals, call results) are never copied, and neither is the
+//! last use of a local (`NodeFlags::MOVE`). A conditional value (`if`,
+//! `when`, `catch`, `??`, `do`, a `loop` and its `break` values) is read
+//! from a place when one of its branches is. A place is rooted at a local
+//! symbol or at a module-level value of another file.
 //!
 //! Which types own memory is the backend's business (JavaScript: objects,
 //! collections, tuples, unions holding them; native code: strings too):
@@ -17,24 +20,60 @@
 use fa_parser::TypedSyntaxTree;
 
 use crate::analysis::{Analysis, NodeFlags};
-use crate::ids::{NodeId, SymbolId};
+use crate::ids::{DeclKey, NodeId, SymbolId};
 use crate::symbols::{Resolution, SymbolKind};
 use crate::syntax::{self, View};
 
-/// The local symbol at the root of a place expression (`a`, `a.b`,
-/// `a[i].b`), if the node reads a place.
-pub fn place_root(tree: &TypedSyntaxTree, analysis: &Analysis, n: NodeId) -> Option<SymbolId> {
+/// How a value reaches the destination it is stored into.
+#[derive(Copy, Clone, Eq, PartialEq, Debug)]
+pub enum Transfer {
+	/// A new value (a literal, a call result): nothing else holds it.
+	Fresh,
+	/// The last use of a local: the destination takes it over.
+	Move,
+	/// The destination needs its own value; the source stays valid.
+	Copy,
+	/// Both sides are immutable: no program can tell an alias from a copy.
+	Share,
+}
+
+/// The root of a place: a symbol of this file, or a module-level value of
+/// another file (by its declaration key).
+#[derive(Copy, Clone, Eq, PartialEq, Debug)]
+pub enum PlaceRoot {
+	Local(SymbolId),
+	Module(DeclKey),
+}
+
+impl PlaceRoot {
+	/// The symbol of a root of this file.
+	pub fn local(self) -> Option<SymbolId> {
+		match self {
+			PlaceRoot::Local(symbol) => Some(symbol),
+			PlaceRoot::Module(_) => None,
+		}
+	}
+}
+
+/// The root of a place expression (`a`, `a.b`, `a[i].b`), if the node
+/// reads a place.
+pub fn root(tree: &TypedSyntaxTree, analysis: &Analysis, n: NodeId) -> Option<PlaceRoot> {
 	match syntax::view(tree, n) {
-		View::Group(inner) => place_root(tree, analysis, inner),
+		View::Group(inner) => root(tree, analysis, inner),
 		View::Name(_) => match analysis.resolution(n) {
-			Resolution::Local(symbol) => Some(symbol),
+			Resolution::Local(symbol) => Some(PlaceRoot::Local(symbol)),
+			Resolution::External(key) => Some(PlaceRoot::Module(key)),
 			_ => None,
 		},
-		View::Access { target, .. } | View::Index { target, .. } => {
-			place_root(tree, analysis, target)
-		}
+		View::Access { target, .. } | View::Index { target, .. } => root(tree, analysis, target),
 		_ => None,
 	}
+}
+
+/// The local symbol at the root of a place expression ([`root`] of this
+/// file).
+pub fn place_root(tree: &TypedSyntaxTree, analysis: &Analysis, n: NodeId) -> Option<SymbolId> {
+	root(tree, analysis, n)?.local()
 }
 
 /// The values a conditional or a block results in: the branches of an
@@ -60,30 +99,37 @@ pub fn result_inputs(tree: &TypedSyntaxTree, node: NodeId) -> Option<Vec<NodeId>
 	})
 }
 
-/// The root of the place a value may be read from: [`place_root`], or for
-/// a conditional value, the place of one of its branches, a mutable one
-/// first.
+/// The root of the place a value may be read from: [`root`] of a name,
+/// the place of the target of an access, an index or an optional access,
+/// or for a conditional value, the place of one of its branches (a loop's
+/// `break` values), a mutable one first.
 pub fn value_place_root(
 	tree: &TypedSyntaxTree,
 	analysis: &Analysis,
 	n: NodeId,
-) -> Option<SymbolId> {
-	let branches = match result_inputs(tree, n) {
-		Some(branches) => branches,
+) -> Option<PlaceRoot> {
+	let branches = match (result_inputs(tree, n), syntax::view(tree, n)) {
+		(Some(branches), _) => branches,
+		(None, View::Loop(_)) => analysis.loop_results.get(&n).cloned().unwrap_or_default(),
+		// `a.b`, `a[i]`, `a?.b`, `(a ?? b).c`: a part of the target's place
+		(
+			None,
+			View::Access { target, .. }
+			| View::Index { target, .. }
+			| View::OptionalAccess { target, .. },
+		) => vec![target],
 		// `items.get(0)`, `scores.values()`: elements of the receiver's place
-		None => match syntax::view(tree, n) {
-			View::Call { .. } => vec![element_view(tree, analysis, n)?.0],
-			_ => return place_root(tree, analysis, n),
-		},
+		(None, View::Call { .. }) => vec![element_view(tree, analysis, n)?.0],
+		(None, _) => return root(tree, analysis, n),
 	};
-	let roots: Vec<SymbolId> = branches
+	let roots: Vec<PlaceRoot> = branches
 		.into_iter()
 		.filter_map(|branch| value_place_root(tree, analysis, branch))
 		.collect();
 	roots
 		.iter()
 		.copied()
-		.find(|&root| is_mutable_place(analysis, root))
+		.find(|&root| is_mutable_root(analysis, root))
 		.or(roots.first().copied())
 }
 
@@ -153,6 +199,15 @@ pub fn is_mutable_place(analysis: &Analysis, root: SymbolId) -> bool {
 		)
 }
 
+/// Whether the place at a root may change later: [`is_mutable_place`], or
+/// an `export mutable` value of another file.
+pub fn is_mutable_root(analysis: &Analysis, root: PlaceRoot) -> bool {
+	match root {
+		PlaceRoot::Local(symbol) => is_mutable_place(analysis, symbol),
+		PlaceRoot::Module(key) => analysis.mutable_imports.contains(&key),
+	}
+}
+
 /// Whether the read at a node is the last use of a local, in a copy
 /// position (`NodeFlags::MOVE`, parentheses skipped).
 pub fn is_move(tree: &TypedSyntaxTree, analysis: &Analysis, n: NodeId) -> bool {
@@ -163,18 +218,17 @@ pub fn is_move(tree: &TypedSyntaxTree, analysis: &Analysis, n: NodeId) -> bool {
 	analysis.has_flags(n, NodeFlags::MOVE)
 }
 
-/// Whether a value stored into a destination (`destination_mutable`: a
-/// `mutable` binding, an assignment, a field or an item) must be copied;
-/// `owns_memory` says whether values of its type own memory on the target.
-pub fn copies(
+/// The transfer of a value stored into a destination
+/// (`destination_mutable`: a `mutable` binding, an assignment, a field or
+/// an item).
+pub fn transfer(
 	tree: &TypedSyntaxTree,
 	analysis: &Analysis,
 	value: NodeId,
 	destination_mutable: bool,
-	owns_memory: bool,
-) -> bool {
-	if !owns_memory || is_move(tree, analysis, value) {
-		return false;
+) -> Transfer {
+	if is_move(tree, analysis, value) {
+		return Transfer::Move;
 	}
 	let mut borrowed = value;
 	while let View::Try(inner) | View::Group(inner) = syntax::view(tree, borrowed) {
@@ -183,12 +237,26 @@ pub fn copies(
 	if matches!(syntax::view(tree, borrowed), View::Call { .. })
 		&& analysis.has_flags(borrowed, NodeFlags::PLACE)
 	{
-		return true;
+		return Transfer::Copy;
 	}
-	let Some(root) = value_place_root(tree, analysis, value) else {
-		return false;
-	};
-	destination_mutable || is_mutable_place(analysis, root)
+	match value_place_root(tree, analysis, value) {
+		None => Transfer::Fresh,
+		Some(root) if destination_mutable || is_mutable_root(analysis, root) => Transfer::Copy,
+		Some(_) => Transfer::Share,
+	}
+}
+
+/// Whether a value stored into a destination must be copied: its
+/// [`transfer`] is a copy, and `owns_memory` says that values of its type
+/// own memory on the target.
+pub fn copies(
+	tree: &TypedSyntaxTree,
+	analysis: &Analysis,
+	value: NodeId,
+	destination_mutable: bool,
+	owns_memory: bool,
+) -> bool {
+	owns_memory && transfer(tree, analysis, value, destination_mutable) == Transfer::Copy
 }
 
 #[cfg(test)]
@@ -213,6 +281,57 @@ mod tests {
 			})
 			.expect("a declaration");
 		copies(tree, analysis, value, mutable, true)
+	}
+
+	/// The transfer of the value of the last declaration of a source.
+	fn transfer_of_last_declaration(source: &str) -> Transfer {
+		let (session, file) = crate::analyze_source(source);
+		let tree = session.tree(file);
+		let analysis = session.analysis(file);
+		let (value, mutable) = (0..tree.nodes.len())
+			.rev()
+			.map(NodeId::new)
+			.find_map(|n| match syntax::view(tree, n) {
+				View::Declaration {
+					value: Some(value),
+					kind,
+					..
+				} => Some((value, kind == syntax::BindingKind::Mutable)),
+				_ => None,
+			})
+			.expect("a declaration");
+		transfer(tree, analysis, value, mutable)
+	}
+
+	#[test]
+	fn each_stored_value_has_one_transfer() {
+		assert_eq!(
+			transfer_of_last_declaration("mutable b = [1, 2]\nb.push(3)\nconsole.log(b)\n"),
+			Transfer::Fresh
+		);
+		assert_eq!(
+			transfer_of_last_declaration(
+				"function f = () => {\n\tlet a = [1]\n\tmutable b = a\n\tb.push(2)\n\tconsole.log(b)\n}\nf()\n"
+			),
+			Transfer::Move
+		);
+		assert_eq!(
+			transfer_of_last_declaration(
+				"let a = [1]\nmutable b = a\nb.push(2)\nconsole.log(a, b)\n"
+			),
+			Transfer::Copy
+		);
+		assert_eq!(
+			transfer_of_last_declaration("let a = [1]\nlet b = a\nconsole.log(a, b)\n"),
+			Transfer::Share
+		);
+		// a loop's `break` value is read from the place it names
+		assert_eq!(
+			transfer_of_last_declaration(
+				"let a = [1]\nmutable b = loop { break a }\nb.push(2)\nconsole.log(a, b)\n"
+			),
+			Transfer::Copy
+		);
 	}
 
 	#[test]

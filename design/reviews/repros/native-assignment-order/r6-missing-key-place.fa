@@ -1,0 +1,6 @@
+function run = (): Integer throws IndexError => {
+	mutable rows: Map<String, Array<Integer>> = [("a", [1, 2])]
+	try rows["b"][0] = 5
+	rows.size
+}
+console.log(run() catch _ => -1)

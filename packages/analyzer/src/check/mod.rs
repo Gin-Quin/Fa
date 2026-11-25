@@ -84,6 +84,8 @@ mod collection_tests;
 #[cfg(test)]
 mod effect_tests;
 #[cfg(test)]
+mod error_payload_tests;
+#[cfg(test)]
 mod flow_tests;
 #[cfg(test)]
 mod function_tests;
@@ -291,6 +293,9 @@ pub struct BodyCx {
 	pub inside_loop: bool,
 	/// The `provide` statements walked, in order (`requirements.rs`).
 	pub provides: Vec<requirements::Provided>,
+	/// The places changed by the calls walked, in order (`effects.rs`): an
+	/// assignment checks those of its own calls against its target.
+	pub value_changes: Vec<effects::ValueChange>,
 }
 
 impl BodyCx {
@@ -306,6 +311,7 @@ impl BodyCx {
 			handlers: Vec::new(),
 			inside_loop: false,
 			provides: Vec::new(),
+			value_changes: Vec::new(),
 		}
 	}
 }
@@ -431,6 +437,9 @@ pub struct Walker<'s> {
 	/// The recursive reference of each type declaration that named itself
 	/// while being built (types brief §3.6).
 	pub(crate) rec_references: FxHashMap<SymbolId, TypeId>,
+	/// The payload of each `Errors` member, with the member's type and the
+	/// written payload: `MEM005` once recursive targets are complete (errors.rs).
+	pub(crate) error_payloads: Vec<(NodeId, TypeId, TypeId)>,
 	/// The sink being checked is a view (an argument of a function), not a
 	/// copy: no narrowing copy is recorded (structural.rs).
 	pub(crate) view_sink: bool,
@@ -510,6 +519,21 @@ pub struct Walker<'s> {
 	/// The function-typed parameters each function only calls, by
 	/// declaration node (`callbacks.rs`).
 	pub(crate) only_called: FxHashMap<NodeId, u32>,
+	/// The function-typed parameters whose value reaches a place that
+	/// outlives their function's call: kept (`callbacks.rs`), a fact of the
+	/// declaration, published with its parameters in the file's interface.
+	pub(crate) kept_parameters: rustc_hash::FxHashSet<SymbolId>,
+	/// The callee and its parameter that keep the argument being escaped,
+	/// named by the diagnostics of escaping closures (`callbacks.rs`).
+	pub(crate) kept_by: Option<String>,
+	/// The functions given to the recursive calls of the functions being
+	/// walked, waiting for their kept parameters (`callbacks.rs`).
+	pub(crate) recursive_arguments: Vec<callbacks::RecursiveArgument>,
+	/// The functions finished inside a walk that isn't: their kept
+	/// parameters may still grow (`callbacks.rs`).
+	pub(crate) provisional_functions: rustc_hash::FxHashSet<NodeId>,
+	/// Whether a value of each type may carry a closure (`callbacks.rs`).
+	pub(crate) closure_types: FxHashMap<TypeId, bool>,
 	/// Names read or written, recorded before module aliases become external
 	/// resolutions (`unused.rs`). One bit per symbol, filled during the walk.
 	pub(crate) used_symbols: Vec<bool>,
@@ -658,6 +682,7 @@ pub fn analyze(session: &mut Session, file: FileId) {
 		pool_state: None,
 		readonly_elements: rustc_hash::FxHashSet::default(),
 		rec_references: FxHashMap::default(),
+		error_payloads: Vec::new(),
 		view_sink: false,
 		written_decls: FxHashMap::default(),
 		written_type_keys: FxHashMap::default(),
@@ -713,6 +738,11 @@ pub fn analyze(session: &mut Session, file: FileId) {
 		walked_functions: Vec::new(),
 		lambda_entry_writes: Vec::new(),
 		only_called: FxHashMap::default(),
+		kept_parameters: rustc_hash::FxHashSet::default(),
+		kept_by: None,
+		recursive_arguments: Vec::new(),
+		provisional_functions: rustc_hash::FxHashSet::default(),
+		closure_types: FxHashMap::default(),
 		used_symbols: Vec::new(),
 		parents: std::cell::OnceCell::new(),
 		lambda_call_writes: None,
@@ -748,6 +778,8 @@ pub fn analyze(session: &mut Session, file: FileId) {
 		walker.finish_tasks(root);
 		// the fields written into copies of `Type<parameter>` (structural.rs)
 		walker.finish_implicit_writes();
+		// the error payloads that own a unique value (errors.rs)
+		walker.finish_error_payloads();
 		// the API of a C library (c_library.rs)
 		walker.finish_c_library(root);
 	}

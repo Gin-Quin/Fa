@@ -166,3 +166,11 @@ The owner found the analyzer (93,000 lines) far too large and asked whether to r
 
 Every first submission of the day (15 of 15) came back from review with a critical or major finding; several fix rounds introduced a new one (a crash from a kept bit placed in a type's identity; a file writer that could truncate a source). The reviewer that reruns the program suites with LLVM on an analyzer change finds what the engineer's run without LLVM cannot. Machine: `/tmp` is a 16 GB memory file system that reviewers' scratch builds fill; four building agents is the limit before the 20-second harness timeout fails unrelated programs.
 
+## 2026-11-25, late morning — Third landing; designs before code
+
+Landed on `main` (validated once with LLVM: 1,614 tests, 0 failed, 21 minutes on a quiet machine; website checks): **the compiler knows which parameters a function keeps** (every parameter that may carry a closure, a fact of the declaration; a closure given to a keeper escapes, detached tasks included); **one transfer for every stored value**, decided in `lower/copies.rs` and read by the JavaScript generator (imported values, `break` values, spreads, values read through optional chains); **the value of an assignment must not change or invalidate its target** (`REF013`), with the target's indices evaluated before the value natively and at compile time; **`MEM005`** (an error payload can't own a unique value).
+
+Two working designs were written, reviewed twice each before any code, and adopted with their open points listed: [`resolved-forms.md`](resolved-forms.md) and [`analyzer-data-model.md`](analyzer-data-model.md). The reviews of the designs found three compile-time evaluation defects by running probes written from the notes.
+
+Process changes of the morning: reviews go to GPT Sol 6.1 first (the owner's choice; Opus 5.5 takes over a review the provider's filter stops); each task runs as a chain (engineer, reviewer) and a wave reports once, under a deadline, to spare the lead's quota; no engineer builds while an integration validates.
+

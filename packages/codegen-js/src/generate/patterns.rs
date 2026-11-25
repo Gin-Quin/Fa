@@ -13,6 +13,7 @@
 
 use fa_analyzer::analysis::{NodeFlags, PatternBinding};
 use fa_analyzer::ids::{NodeId, SymbolId, TypeId};
+use fa_analyzer::lower::copies::Transfer;
 
 use crate::generate::Generator;
 use crate::js::{Expr, Prec};
@@ -225,9 +226,7 @@ impl Generator<'_> {
 	/// `let { a, b } = value`, `mutable [x, y] = value`.
 	pub(crate) fn destructuring(&mut self, pattern: NodeId, value: NodeId, mutable: bool) {
 		// parts of a fresh value are not shared: only a place's are copied
-		let copy = self
-			.place_root(value)
-			.is_some_and(|root| mutable || self.is_mutable_place(root));
+		let copy = self.transfer(value, mutable) == Transfer::Copy;
 		let value = self.expr(value);
 		self.bind_pattern(pattern, value, mutable, copy);
 	}

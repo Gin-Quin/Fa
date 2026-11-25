@@ -63,7 +63,9 @@ function replaceDuringEvaluation = (): Integer mutates buffer => {
 	42
 }
 let independent = "independent string data"
-buffer = "{independent}:{replaceDuringEvaluation()}"
+-- a value can't change the place it is assigned to (REF013): computed first
+let replaced = replaceDuringEvaluation()
+buffer = "{independent}:{replaced}"
 assert buffer == "independent string data:42"
 -- A string read by a template stays the value it had, even when a later
 -- part changes its variable in place.

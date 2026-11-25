@@ -222,7 +222,7 @@ function readInside = (): Integer => {
 console.log(readParameter(first), [1, 2].map((value) => value + first))
 ```
 
-The verdict depends only on the declaration and on where the read is written: never on the calls of the function, nor on the target.
+The verdict depends only on the declaration and on where the read is written: never on the calls of the function, nor on the target. A lambda given to a function that keeps it (stores it in a collection, a field, an escaping closure, see [functions as parameters](/functions/defining-functions#functions-as-parameters)) escapes too.
 
 A file of a package has no top-level statements: there, such a reference is read only by the initializers of the file's values. A `mutable use` can still be moved by a function (`reuse`), but nothing reads it afterwards, so declare it inside the function that uses it instead.
 
@@ -287,6 +287,8 @@ Two overlaps are allowed, because the callee's signature declares them, so the c
 - an implied effect on `C[..].f` overlaps the argument of a parameter typed `T in C`: [`befriend(ana, bao)`](/advanced/relations#effects), with two parameters typed `Person in people`, writes the reverse sides of `people[..]`.
 
 The declared effects are still checked: `befriend` declares `mutates person.bestFriend`, so `befriend(ana, ana)`, or `befriend(ana, someone)` where `someone` may be `ana`, is an error.
+
+An assignment follows the same rule: its target is the place it changes, and the calls of its value (and of its target) must not change or invalidate a place that overlaps it (`items[0] = grow(items)` is an error, see [assignment](/values/declaring-values#assignment)).
 
 `use` aliases can alias each other freely: only the arguments of a call are constrained. Inside the callee, two parameters are distinct roots, except for the declared overlaps above.
 

@@ -626,6 +626,7 @@ impl Walker<'_> {
 			handlers: Vec::new(),
 			inside_loop: self.body.inside_loop || !self.body.loops.is_empty(),
 			provides: self.body.provides.clone(),
+			value_changes: Vec::new(),
 		};
 		let saved = std::mem::replace(&mut self.body, inner);
 		self.body.functions.push(FnCx {
@@ -1848,6 +1849,9 @@ impl Walker<'_> {
 			let mut copies = Vec::new();
 			for value in arguments {
 				let value = self.strip_groups(value);
+				// the functions given outlive the statement: they escape, and
+				// keep the callbacks of the function they come from (callbacks.rs)
+				self.escape(value, n);
 				if self.read_local(value).is_some() {
 					// copied, moved at its last use (moves.rs, foreign.rs)
 					self.note_copy_site(value);
@@ -1999,6 +2003,8 @@ impl Walker<'_> {
 	/// `CONC017` for what a detached task captures and can't copy: a
 	/// reference, a requirement, a value that can only be moved.
 	fn check_detached_captures(&mut self, n: NodeId, captures: &[SymbolId]) {
+		// the callbacks it uses outlive the call of the function (callbacks.rs)
+		self.keep_captured_parameters(captures);
 		for &symbol in captures {
 			let data = self.a.symbols.symbol(symbol);
 			let name = self.s.types.syms.resolve(data.name).to_string();

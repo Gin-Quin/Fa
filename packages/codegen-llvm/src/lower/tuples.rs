@@ -285,7 +285,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	}
 
 	/// The constant index of a tuple item (`pair[0]`).
-	fn tuple_index(&self, index: NodeId) -> Option<u32> {
+	pub(super) fn tuple_index(&self, index: NodeId) -> Option<u32> {
 		match self.view(index) {
 			View::Integer(value) => u32::try_from(value.as_i128()).ok(),
 			View::Group(inner) => self.tuple_index(inner),

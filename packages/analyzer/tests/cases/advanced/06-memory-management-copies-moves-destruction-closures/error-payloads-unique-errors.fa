@@ -1,0 +1,23 @@
+-- an error payload is data: a payload that owns a unique value (a Task, a
+-- resource, a built-in lifetime owner, or a composite owning one) is refused,
+-- one diagnostic per member, on its payload
+-- file: main.fa
+use { TcpStream } = std.net
+
+type Failure = Errors {
+	Running = Task<Integer>                    -- error: MEM005
+	Closed = Handle                            -- error: MEM005
+	Holder = { label: String, handle: Handle } -- error: MEM005
+	Many = { handles: Array<Handle> }          -- error: MEM005
+	Maybe = { handle: Handle? }                -- error: MEM005
+	Socket = { stream: TcpStream }             -- error: MEM005
+	Watching = { subscription: Subscription }  -- error: MEM005
+	Described = { descriptor: Int32, path: String }
+}
+
+console.log(Failure.Described { descriptor = 1, path = "/tmp/data" })
+-- file: Handle.foreign.fa
+export type = {
+	descriptor: Int32
+	function destroy = (self) => console.log("closed {self.descriptor}")
+}

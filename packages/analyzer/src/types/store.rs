@@ -849,6 +849,13 @@ impl TypeStore {
 		self.holds_move_only(ty, Holds::TaskParameter, &mut Vec::new())
 	}
 
+	/// Whether a value of a type may carry a closure: a function, a type
+	/// parameter (its argument may be one), or an object, tuple, union or
+	/// collection that contains one (`check/callbacks.rs`).
+	pub fn may_carry_closure(&self, ty: TypeId) -> bool {
+		self.holds_move_only(ty, Holds::Closure, &mut Vec::new())
+	}
+
 	/// Visits each type reachable from `ty` once (`seen`): linear in the
 	/// types, recursive ones included.
 	fn holds_move_only(&self, ty: TypeId, holds: Holds, seen: &mut Vec<TypeId>) -> bool {
@@ -860,13 +867,16 @@ impl TypeStore {
 			TypeKind::Rec(_) => self
 				.rec_target(ty)
 				.is_some_and(|target| self.holds_move_only(target, holds, seen)),
-			TypeKind::Task(..) => holds != Holds::Resource,
+			TypeKind::Task(..) => !matches!(holds, Holds::Resource | Holds::Closure),
 			TypeKind::Sync(crate::types::SyncKind::Worker, _) => holds == Holds::MoveOnly,
+			TypeKind::Function(_) | TypeKind::Param(_) | TypeKind::ImplicitParam(..) => {
+				holds == Holds::Closure
+			}
 			TypeKind::Object(shape) => {
 				if self.is_resource(ty) && holds == Holds::TaskParameter {
 					return false;
 				}
-				self.is_resource(ty)
+				(holds != Holds::Closure && self.is_resource(ty))
 					|| self
 						.shape_fields(shape)
 						.iter()
@@ -1083,7 +1093,6 @@ impl TypeStore {
 			throws,
 			requires: ReqListId(0),
 			effects: EffectSetId::EMPTY,
-			stored: 0,
 			ignorable: 0,
 			generics: ListId::EMPTY,
 			is_async: false,
@@ -1966,7 +1975,6 @@ impl TypeStore {
 						.hash(self.stable_hash(requirement.ty));
 				}
 				hasher
-					.u32(sig.stored)
 					.byte(sig.is_async as u8)
 					.hash(self.effects_hash(sig.effects))
 			}
@@ -2497,4 +2505,6 @@ enum Holds {
 	Unique,
 	/// Resources.
 	Resource,
+	/// Functions, and type parameters, whose values may be functions.
+	Closure,
 }

@@ -183,6 +183,11 @@ impl Walker<'_> {
 				if external.get(symbol.index()).copied().unwrap_or(true)
 					&& let Some(resolution) = self.external_resolution(symbol)
 				{
+					if let Resolution::External(key) = resolution
+						&& crate::lower::copies::is_reassignable(&self.a, symbol)
+					{
+						self.a.mutable_imports.insert(key);
+					}
 					self.a.resolutions[index] = resolution;
 				}
 			}
@@ -558,7 +563,7 @@ impl Walker<'_> {
 		symbol: SymbolId,
 		count: usize,
 		method: bool,
-	) -> Option<Vec<(Option<(Sym, SymbolId)>, bool, bool)>> {
+	) -> Option<Vec<(Option<(Sym, SymbolId)>, bool, bool, bool)>> {
 		let (module, decl) = self.proxy_decl(symbol)?;
 		let params = self.s.interface(module)?.parameters.get(&decl)?.clone();
 		// a method called on a value: the receiver fills `self`
@@ -585,6 +590,7 @@ impl Walker<'_> {
 				Some((param.name, proxy)),
 				param.has_default,
 				param.only_called,
+				param.kept,
 			));
 		}
 		Some(parameters)

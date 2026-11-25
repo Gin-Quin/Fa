@@ -1,0 +1,15 @@
+-- an `export mutable` value of another file may change later: bound by
+-- `let`, it is copied, as a `mutable` local of the file would be
+-- prints: 1 2
+-- prints: 1
+-- file: main.fa
+let snapshot = counters
+counters.push(2)
+console.log(snapshot.length, counters.length)
+let person = owner
+owner.items.push(3)
+console.log(person.items.length)
+-- file: counters.fa
+export mutable = [1]
+-- file: owner.fa
+export mutable = { items = [1] }

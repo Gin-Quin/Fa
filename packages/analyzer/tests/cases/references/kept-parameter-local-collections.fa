@@ -1,0 +1,27 @@
+-- A function that puts its parameter in a local list or object and calls it
+-- there doesn't keep it (reviews o03, o04), nor one that pushes it into a
+-- local list or assigns it to a field of a local object.
+function viaList = (read: () => Integer): Integer => {
+	let readers = [read]
+	readers[0]()
+}
+function viaObject = (read: () => Integer): Integer => {
+	let box = { read = read }
+	box.read()
+}
+function viaPush = (read: () => Integer): Integer => {
+	mutable readers: Array<() => Integer> = []
+	readers.push(read)
+	mutable box = { read = () => 0 }
+	box.read = read
+	readers[0]() + box.read()
+}
+function run = (): Integer => {
+	mutable numbers: Array<Integer> = [1, 2, 3]
+	use first = numbers[0]
+	viaList(() => first) + viaObject(() => first) + viaPush(() => first)
+}
+console.log(run()) -- prints: 4
+mutable values: Array<Integer> = [1, 2, 3]
+use start = values[0]
+console.log(viaList(() => start)) -- prints: 1

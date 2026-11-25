@@ -5,11 +5,28 @@
 //! synchronization handles, function signatures and phantom arguments do not
 //! make their containing value own their targets.
 
-use rustc_hash::FxHashSet;
+use std::collections::VecDeque;
+
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::global::is_local;
 use super::{CollKind, FieldFlags, SyncKind, TypeId, TypeKind, TypeStore};
-use crate::ids::NominalId;
+use crate::ids::{NominalId, Sym};
+
+/// A step from an owner to one of its owned parts ([`TypeStore::unique_path`]).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum OwnedStep {
+	Field(Sym),
+	/// A position of a tuple.
+	Position(usize),
+	/// An item (or a key) of a collection.
+	Item,
+	/// The alternative of a union that owns the value (not the value of an
+	/// optional, which has one).
+	Alternative(TypeId),
+	/// The member of a named union that owns the value.
+	Member(NominalId, u16),
+}
 
 /// The storage rule of a type. Unique ownership takes precedence over structure
 /// ownership; neither is inferred from the implementation's copy/drop flags.
@@ -64,6 +81,107 @@ impl TypeStore {
 		self.has_payloads(nominal)
 			&& declaration
 			&& !(!is_local(nominal.0) && self.payloads.contains_key(&nominal))
+	}
+
+	/// A unique value by itself, whatever it holds: a Task, a resource (a type
+	/// declaring `destroy`) or a built-in lifetime owner.
+	pub fn is_unique_boundary(&self, ty: TypeId) -> bool {
+		match self.kind(ty) {
+			TypeKind::Task(..) | TypeKind::Subscription => true,
+			TypeKind::Object(_) => self.is_resource(ty),
+			TypeKind::Sync(kind, _) => matches!(
+				kind,
+				SyncKind::Guard
+					| SyncKind::Worker
+					| SyncKind::WorkerPool
+					| SyncKind::TcpListener
+					| SyncKind::TcpStream
+			),
+			_ => false,
+		}
+	}
+
+	/// The shortest path of owned data from a unique `ty` to its unique
+	/// boundary, and that boundary, for diagnostics. Unions, optionals,
+	/// members and recursive references are crossed without a step.
+	pub fn unique_path(&self, ty: TypeId) -> Option<(Vec<OwnedStep>, TypeId)> {
+		let mut parents: FxHashMap<TypeId, Option<(TypeId, Option<OwnedStep>)>> =
+			FxHashMap::default();
+		parents.insert(ty, None);
+		let mut queue = VecDeque::from([ty]);
+		while let Some(current) = queue.pop_front() {
+			if self.is_unique_boundary(current) {
+				let mut path = Vec::new();
+				let mut at = current;
+				while let Some(Some((parent, step))) = parents.get(&at) {
+					path.extend(*step);
+					at = *parent;
+				}
+				path.reverse();
+				return Some((path, current));
+			}
+			for (part, step) in self.owned_parts(current) {
+				if !parents.contains_key(&part) && self.is_unique(part) {
+					parents.insert(part, Some((current, step)));
+					queue.push_back(part);
+				}
+			}
+		}
+		None
+	}
+
+	/// The owned parts of a composite, with the step that reaches each.
+	fn owned_parts(&self, ty: TypeId) -> Vec<(TypeId, Option<OwnedStep>)> {
+		match self.kind(ty) {
+			TypeKind::Object(shape) => self
+				.shape_fields(shape)
+				.iter()
+				.filter(|field| {
+					!field
+						.flags
+						.intersects(FieldFlags::RELATION | FieldFlags::METHOD)
+				})
+				.map(|field| (field.ty, Some(OwnedStep::Field(field.name))))
+				.collect(),
+			TypeKind::Collection(_, item, key) => {
+				vec![(item, Some(OwnedStep::Item)), (key, Some(OwnedStep::Item))]
+			}
+			TypeKind::CArray(item, _) => vec![(item, Some(OwnedStep::Item))],
+			TypeKind::Tuple(list) => self
+				.list_items(list)
+				.iter()
+				.enumerate()
+				.map(|(position, &item)| (item, Some(OwnedStep::Position(position))))
+				.collect(),
+			TypeKind::Union(list) => {
+				let items = self.list_items(list);
+				let optional = items.iter().filter(|&&item| item != TypeId::NONE).count() == 1;
+				items
+					.iter()
+					.map(|&item| (item, (!optional).then_some(OwnedStep::Alternative(item))))
+					.collect()
+			}
+			TypeKind::NamedUnion(nominal, mask) => {
+				let count = self.sym_list(self.nominal(nominal).members).len() as u16;
+				(0..count)
+					.filter(|&index| self.mask_has(mask, index))
+					.map(|index| {
+						let step = OwnedStep::Member(nominal, index);
+						(self.payload(nominal, index), Some(step))
+					})
+					.collect()
+			}
+			TypeKind::Member(nominal, index) => vec![(self.payload(nominal, index), None)],
+			TypeKind::Rec(_) => self
+				.rec_target(ty)
+				.map(|target| (target, None))
+				.into_iter()
+				.collect(),
+			_ => Vec::new(),
+		}
+		.into_iter()
+		.filter(|(part, _)| !part.is_unset())
+		.collect()
 	}
 
 	pub fn is_structure(&self, ty: TypeId) -> bool {
@@ -125,31 +243,23 @@ impl OwnedGraph {
 			self.unresolved = true;
 			return None;
 		}
+		if types.is_unique_boundary(ty) {
+			return Some(Ownership::Unique);
+		}
 		match types.kind(ty) {
-			TypeKind::Task(..) | TypeKind::Subscription => return Some(Ownership::Unique),
-			TypeKind::Object(_) if types.is_resource(ty) => return Some(Ownership::Unique),
-			TypeKind::Sync(kind, _) => match kind {
-				SyncKind::Guard
-				| SyncKind::Worker
-				| SyncKind::WorkerPool
-				| SyncKind::TcpListener
-				| SyncKind::TcpStream => return Some(Ownership::Unique),
+			TypeKind::Sync(
 				SyncKind::AtomicInteger
 				| SyncKind::AtomicBoolean
 				| SyncKind::Mutex
-				| SyncKind::Channel => {
-					if alias {
-						return Some(Ownership::SharedHandle);
-					}
-				}
-				SyncKind::Ordering => {}
-			},
+				| SyncKind::Channel,
+				_,
+			) if alias => return Some(Ownership::SharedHandle),
 			TypeKind::Param(param) if !types.param(param).value => self.dependent = true,
 			TypeKind::ImplicitParam(..) => self.dependent = true,
 			TypeKind::Unknown => self.unresolved = true,
 			// The open `Error` type is conservatively a structure. A concrete
 			// error member is not this case: it follows its actual payload,
-			// unique data included until `MEM005` refuses them.
+			// unique data included: `MEM005` refuses it at the declaration.
 			TypeKind::ErrorTop | TypeKind::Bytes => self.structure = true,
 			TypeKind::Object(_)
 			| TypeKind::Collection(..)
@@ -184,7 +294,10 @@ impl OwnedGraph {
 			| TypeKind::Ref(..)
 			| TypeKind::Range
 			| TypeKind::Const(_)
-			| TypeKind::Param(_) => {}
+			| TypeKind::Param(_)
+			| TypeKind::Task(..)
+			| TypeKind::Subscription
+			| TypeKind::Sync(..) => {}
 		}
 		None
 	}

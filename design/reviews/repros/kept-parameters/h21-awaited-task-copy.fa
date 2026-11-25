@@ -1,0 +1,14 @@
+async function show = (handler: () => Integer): Integer => handler()
+async function register = (handler: () => Integer): Integer => {
+	let task = start show(handler)
+	let other = start do {
+		handler() + 1
+	}
+	(await task) + (await other)
+}
+async function setup = (): Integer => {
+	mutable numbers: Array<Integer> = [1, 2, 3]
+	let first = numbers[0]
+	await register(() => first)
+}
+console.log(await setup())

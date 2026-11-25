@@ -98,7 +98,10 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let pointer = self.when_not_null(slot.pointer, |this| {
 			this.reference_result_view(slot, buffer)
 		})?;
-		Ok(Val::new(Repr::Pointer, inkwell::values::BasicValueEnum::from(pointer)))
+		Ok(Val::new(
+			Repr::Pointer,
+			inkwell::values::BasicValueEnum::from(pointer),
+		))
 	}
 
 	/// The view a borrowed result designates (`slot` is not null).

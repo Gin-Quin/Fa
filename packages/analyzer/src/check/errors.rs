@@ -16,6 +16,8 @@
 
 use std::sync::Arc;
 
+use rustc_hash::FxHashMap;
+
 use crate::analysis::NodeFlags;
 use crate::builtins::errors::error_type;
 use crate::check::Walker;
@@ -56,10 +58,16 @@ impl Walker<'_> {
 	/// Run once declarations resolve, since a payload can name a resource
 	/// through a recursive or forward reference. A payload whose category
 	/// depends on a type parameter, or that the query leaves unresolved, is
-	/// not refused here (`design/todo.md`).
+	/// not refused here (`design/todo.md`). The answer for each payload type
+	/// is kept for this pass: members often share one payload type, and the
+	/// declarations are complete, so it can't change.
 	pub(super) fn finish_error_payloads(&mut self) {
+		let mut unique: FxHashMap<TypeId, bool> = FxHashMap::default();
 		for (definition, member, payload) in std::mem::take(&mut self.error_payloads) {
-			if self.s.types.is_unique(payload) {
+			if *unique
+				.entry(payload)
+				.or_insert_with(|| self.s.types.is_unique(payload))
+			{
 				let message = format!(
 					"`{}` owns a unique value: {}. An error is copied as it travels, and a unique value has one owner: carry data that describes the resource instead, like an identifier, a path or a message",
 					self.display(member),

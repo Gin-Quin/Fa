@@ -2779,7 +2779,10 @@ impl Walker<'_> {
 	/// or the name of a local function; `at` where it escapes.
 	pub(crate) fn escape(&mut self, value: NodeId, at: NodeId) {
 		let origins = self.evaluated_origins(value);
-		self.keep_parameters(&origins);
+		// data read from a parameter keeps nothing (callbacks.rs)
+		if self.carries_closure(self.type_of(value)) {
+			self.keep_parameters(&origins);
+		}
 		self.escape_closures(origins, at);
 	}
 

@@ -33,7 +33,7 @@ use fa_parser::TypedSyntaxTree;
 
 use crate::check::Walker;
 use crate::flow::values::{CallableOrigin, ValueOrigins};
-use crate::ids::{NodeId, PlaceId, Sym, SymbolId};
+use crate::ids::{NodeId, PlaceId, Sym, SymbolId, TypeId};
 use crate::symbols::{Resolution, SymbolKind};
 use crate::syntax::{self, View};
 use crate::types::{ParamSig, TypeKind};
@@ -90,6 +90,18 @@ impl Walker<'_> {
 			return false;
 		};
 		index < 32 && self.only_called(declaration) & (1 << index) != 0
+	}
+
+	/// Whether a value of type `ty` may carry a closure
+	/// (`TypeStore::may_carry_closure`), answered once per type for the check
+	/// of the file.
+	pub(crate) fn carries_closure(&mut self, ty: TypeId) -> bool {
+		if let Some(&answer) = self.closure_types.get(&ty) {
+			return answer;
+		}
+		let answer = self.s.types.may_carry_closure(ty);
+		self.closure_types.insert(ty, answer);
+		answer
 	}
 
 	/// Whether `symbol` is a parameter that may carry a closure: the

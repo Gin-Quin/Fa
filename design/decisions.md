@@ -3281,15 +3281,16 @@ Decided by the engineer of E2 (implementation details):
 - **A place's root is a `PlaceRoot`**: `Local(SymbolId)` or `Module(DeclKey)`, a module-level value
   of another file. `place_root` keeps answering the local symbol only (its readers ask about a local:
   the LLVM generator, the regions, the JavaScript references); `value_place_root` returns the
-  `PlaceRoot`. The regions keep the local roots only (`PlaceRoot::local`): their rejection is the
-  conservative side.
+  `PlaceRoot`. The regions keep the local roots only (`PlaceRoot::local`), which changes nothing
+  there: they ask about an `Access`, whose root an import never was.
 - **An imported `export mutable` value is a place that may change**: the checker, when it turns a
   proxy into `Resolution::External`, records the key in `Analysis::mutable_imports` if the proxy is
   reassignable. `let snapshot = counters` of an `export mutable` copies, as for a `mutable` of the
   file (the page's rule for ordinary values).
 - **A loop's value is read from a place when one of its `break` values is** (`Analysis::loop_results`
-  in `value_place_root`). `result_inputs` stays syntactic: the moves checker reads it and is not
-  changed here.
+  in `value_place_root`), and a value read through an optional chain from its receiver's place
+  (review C1; `place_root` itself, read by the LLVM generator, does not go through it).
+  `result_inputs` stays syntactic: the moves checker reads it and is not changed here.
 - **JavaScript**: the returned value and the destructuring call `transfer`; the goldens stay
   byte-identical. The returned value keeps one rule of its own: a local the function owns (a
   `mutable`, or a `let` of a fresh value) is returned without a copy, which is a move the liveness

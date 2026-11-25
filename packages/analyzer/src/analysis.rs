@@ -496,7 +496,7 @@
 //!   module), and runs once when declared.
 
 use bitflags::bitflags;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::diagnostics::Diagnostic;
 use crate::ids::{
@@ -629,7 +629,7 @@ pub struct Analysis {
 	pub loop_results: FxHashMap<NodeId, Vec<NodeId>>,
 	/// The module-level values of other files this file reads that may be
 	/// assigned later (`export mutable`): places that may change.
-	pub mutable_imports: rustc_hash::FxHashSet<DeclKey>,
+	pub mutable_imports: FxHashSet<DeclKey>,
 	pub reference_layouts: FxHashMap<NodeId, ReferenceLayout>,
 	pub reference_origins: FxHashMap<NodeId, Vec<ReferenceOrigin>>,
 	pub reference_sensitive: FxHashMap<NodeId, Vec<ParamId>>,

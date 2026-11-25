@@ -365,8 +365,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			&& matches!(
 				self.view(node),
 				View::Group(_)
-					| View::Try(_)
-					| View::Do(_)
+					| View::Try(_) | View::Do(_)
 					| View::Block { .. }
 					| View::If { .. }
 					| View::When { .. }

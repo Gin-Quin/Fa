@@ -123,13 +123,12 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					self.view(NodeId::new(at)),
 					View::Provide { .. } | View::Watch(_) | View::Use { mutable: true, .. }
 				)
-			})
-			&& !self
-				.analysis
-				.symbols
-				.symbols()
-				.iter()
-				.any(|symbol| matches!(symbol.kind, SymbolKind::Reactive));
+			}) && !self
+			.analysis
+			.symbols
+			.symbols()
+			.iter()
+			.any(|symbol| matches!(symbol.kind, SymbolKind::Reactive));
 		if !splittable {
 			return vec![statements];
 		}

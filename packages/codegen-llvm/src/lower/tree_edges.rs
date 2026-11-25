@@ -44,10 +44,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			matches!(
 				repr,
 				Repr::Int(_)
-					| Repr::Bool
-					| Repr::F32
-					| Repr::F64
-					| Repr::Enum(_)
+					| Repr::Bool | Repr::F32
+					| Repr::F64 | Repr::Enum(_)
 					| Repr::Percentage
 			)
 		})

@@ -1212,11 +1212,9 @@ impl Walker<'_> {
 			TypeKind::Sync(..) | TypeKind::Task(..)
 		);
 		if receiver == TypeId::BYTES
-			|| range
-			|| subscription
+			|| range || subscription
 			|| foreign
-			|| sync
-			|| builtins::numbers::number_owner(types, receiver).is_some()
+			|| sync || builtins::numbers::number_owner(types, receiver).is_some()
 		{
 			let Some(builtin) = builtins::instance_member(types, receiver, text) else {
 				self.no_member(member, receiver, text);
@@ -1376,12 +1374,8 @@ impl Walker<'_> {
 					&& !matches!(
 						text,
 						"length"
-							| "capacity"
-							| "get"
-							| "push"
-							| "pop"
-							| "delete"
-							| "take"
+							| "capacity" | "get" | "push"
+							| "pop" | "delete" | "take"
 							| "clear"
 					) {
 					self.no_member(member, receiver, text);

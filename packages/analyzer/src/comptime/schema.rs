@@ -184,14 +184,13 @@ fn describe(types: &TypeStore, ty: TypeId, depth: u32, named: bool) -> Value {
 				IntStorage::I128 | IntStorage::U128 => 128,
 				_ => 64,
 			};
-			let signed = !matches!(
-				storage,
-				IntStorage::U8
-					| IntStorage::U16
-					| IntStorage::U32
-					| IntStorage::U64
-					| IntStorage::U128
-			);
+			let signed =
+				!matches!(
+					storage,
+					IntStorage::U8
+						| IntStorage::U16 | IntStorage::U32
+						| IntStorage::U64 | IntStorage::U128
+				);
 			let mut fields = vec![
 				("bits", Value::int(bits)),
 				("signed", Value::Boolean(signed)),

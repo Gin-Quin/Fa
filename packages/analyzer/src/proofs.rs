@@ -756,9 +756,8 @@ impl<'p> Prover<'p> {
 								self.parents.get(at).map(|&parent| parent != usize::MAX
 									&& matches!(file.view(NodeId::new(parent)), View::Call { .. })),
 								Some(true)
-							)
-							&& (self.names(target, symbol)
-								|| self.destructured(target, &|place| self.names(place, symbol)))
+							) && (self.names(target, symbol)
+							|| self.destructured(target, &|place| self.names(place, symbol)))
 						{
 							return false;
 						}
@@ -1002,16 +1001,11 @@ impl<'p> Prover<'p> {
 					&& matches!(
 						crate::builtins::get(id).path,
 						"Array#get"
-							| "Array#pop"
-							| "Array#find"
-							| "Array#take"
-							| "Array#filter"
-							| "Array#sort"
-							| "Array#reverse"
-							| "Map#get"
-							| "Map#take"
-							| "Map#find"
-							| "Map#filter"
+							| "Array#pop" | "Array#find"
+							| "Array#take" | "Array#filter"
+							| "Array#sort" | "Array#reverse"
+							| "Map#get" | "Map#take"
+							| "Map#find" | "Map#filter"
 							| "Map#getOrInsert"
 					)
 			}

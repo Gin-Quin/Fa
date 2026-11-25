@@ -270,8 +270,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 						.all(|(x, y)| {
 							matches!(self.analysis.resolution(x), Resolution::Field(..))
 								&& self.analysis.resolution(x) == self.analysis.resolution(y)
-						})
-					&& self.same_place(first, second)
+						}) && self.same_place(first, second)
 			}
 			_ => false,
 		}
@@ -300,8 +299,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 							"String#length" | "Array#length"
 						),
 						_ => false,
-					})
-					&& self.pure(target)
+					}) && self.pure(target)
 			}
 			_ => false,
 		}

@@ -117,8 +117,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				| View::Float(_)
 				| View::String(_)
 				| View::Boolean(_)
-				| View::None
-				| View::Name(_)
+				| View::None | View::Name(_)
 				| View::Group(_)
 				| View::Access { .. }
 				| View::Index { .. }

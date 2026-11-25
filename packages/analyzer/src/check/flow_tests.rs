@@ -74,8 +74,7 @@ impl Checked {
 			.filter(|&node| lines.line(tree.spans[node].start as u32) == line)
 			.fold(NodeFlags::empty(), |flags, node| {
 				flags | analysis.flags_of(NodeId::new(node))
-			})
-			& NodeFlags::CHECKS
+			}) & NodeFlags::CHECKS
 	}
 
 	fn arith(&self, text: &str) -> Option<ArithInfo> {

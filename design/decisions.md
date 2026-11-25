@@ -3439,6 +3439,24 @@ and gave `.=` the fields' values one by one (`point .= { x = point.y, y = point.
   interpreter and the native path change together; natively `=` and the compound assignments become one
   path and `assignment_operands` / `Frame::evaluated_operands` are deleted.
 
+## The target of an assignment first, with its checks: JavaScript and compile time (assignment-target-first, E7b part 1, 2026-11-25)
+
+- JavaScript: an assignment to an unproven index keeps `faIndexSet(items, index, value)` when the
+  value has no effect (`Expr::pure`, no statement): checking at the write can't be told apart then,
+  and `items[index] = index` stays byte-identical. Otherwise the index goes through
+  `faNormalizeIndex` into a local before the value (`items[$t0] = value`). Every other place
+  (`place()`: nested paths, compound assignments, `.=`) already checked its steps first.
+- Compile time: `target_first` (`comptime/lower.rs`, was `keys_once`) evaluates each key into a
+  temporary after a read of the steps before it, then reads the whole place once, without the last
+  step of a map target (a new key is inserted by the write). The reads are the checks: the same
+  errors as an expression. The compound assignment reads its place again (one more step of the
+  budget, no other cost).
+- No helper in `fa_analyzer::lower`: each engine reads the target's syntax; the only "may insert"
+  step is the last one of a map target, one type test.
+- Out of scope (decided for a later task): `map[k] += v` on a missing key stores `NaN` on Bun and
+  throws `KeyNotFound` at compile time; `map[k] .= { … }` is a `TypeError` on Bun and a stop ("`none`
+  has no field") at compile time.
+
 ## F1. The boundary of the engines fires: proof on three items (forms/boundary-proof, 2026-11-25)
 
 Task 1 of `design/resolved-forms.md` §7.3. Implementation details, decided by the engineer:

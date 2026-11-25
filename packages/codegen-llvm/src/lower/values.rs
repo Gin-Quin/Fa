@@ -776,8 +776,10 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				return match (self.table_of(from), self.table_of(to)) {
 					(Ok(a), Ok(b)) => {
 						a.key == b.key
-							&& a.value == b.value && a.growing == b.growing
-							&& a.dense == b.dense && a.inline == b.inline
+							&& a.value == b.value
+							&& a.growing == b.growing
+							&& a.dense == b.dense
+							&& a.inline == b.inline
 					}
 					_ => false,
 				};
@@ -1093,7 +1095,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					_ => false,
 				};
 				if !same(a.key, b.key)
-					|| !same_value || a.growing != b.growing
+					|| !same_value
+					|| a.growing != b.growing
 					|| a.dense != b.dense
 					|| a.inline != b.inline
 				{

@@ -1863,7 +1863,8 @@ impl Walker<'_> {
 				| (
 					K::Float(_),
 					K::Int(_) | K::Float(_) | K::Percentage | K::BigInt
-				) | (K::BigInt, K::Int(_) | K::BigInt)
+				)
+				| (K::BigInt, K::Int(_) | K::BigInt)
 				| (K::Percentage, K::Int(_) | K::Float(_))
 		) || (matches!(to, K::Int(_)) && self.enum_fits(source, target))
 			|| (matches!(to, K::Int(_))

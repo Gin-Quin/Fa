@@ -83,16 +83,18 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					View::Index { target, .. } => target == name,
 					View::Access { target, members } => {
 						target == name
-							&& members.len() == 1 && matches!(
-							self.analysis.resolution(members.first().expect("a member")),
-							Resolution::Builtin(id)
-								if fa_analyzer::builtins::get(id).path == "Array#length"
-						) && {
-							let call = parents.get(parent).copied().unwrap_or(usize::MAX);
-							call == usize::MAX
-								|| !matches!(self.view(NodeId::new(call)),
+							&& members.len() == 1
+							&& matches!(
+								self.analysis.resolution(members.first().expect("a member")),
+								Resolution::Builtin(id)
+									if fa_analyzer::builtins::get(id).path == "Array#length"
+							)
+							&& {
+								let call = parents.get(parent).copied().unwrap_or(usize::MAX);
+								call == usize::MAX
+									|| !matches!(self.view(NodeId::new(call)),
 									View::Call { callee, .. } if callee.index() == parent)
-						}
+							}
 					}
 					_ => false,
 				};

@@ -628,7 +628,8 @@ impl<'s> Generator<'s> {
 					info.kind,
 					SymbolKind::Let
 						| SymbolKind::Mutable
-						| SymbolKind::Use | SymbolKind::MutableUse
+						| SymbolKind::Use
+						| SymbolKind::MutableUse
 						| SymbolKind::Reactive
 						| SymbolKind::Derived
 				)
@@ -1088,8 +1089,10 @@ impl<'s> Generator<'s> {
 					View::Function { .. }
 						| View::ExportFunction { .. }
 						| View::Lambda { .. }
-						| View::Return(_) | View::Try(_)
-						| View::Throw(_) | View::Assert(_)
+						| View::Return(_)
+						| View::Try(_)
+						| View::Throw(_)
+						| View::Assert(_)
 				)
 			})
 	}

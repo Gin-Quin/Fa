@@ -182,8 +182,10 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		matches!(
 			repr,
 			Repr::Void
-				| Repr::Bool | Repr::Int(_)
-				| Repr::F64 | Repr::F32
+				| Repr::Bool
+				| Repr::Int(_)
+				| Repr::F64
+				| Repr::F32
 				| Repr::Percentage
 				| Repr::Enum(_)
 				| Repr::None
@@ -438,7 +440,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 							&& let Some(callee_info) = self.analysis.function(function)
 							&& let Some(callee_self) = callee_info.params.first()
 							&& !chain.contains(&callee_info.body)
-							&& chain.len() < 4 && budget > 0
+							&& chain.len() < 4
+							&& budget > 0
 						{
 							budget -= 1;
 							let mut inner = chain.clone();

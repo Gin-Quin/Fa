@@ -3050,6 +3050,51 @@ fields, whose conversion is refused, and an enumeration's value set is known sta
 check could only fail on a type the programmer chose too small. A narrowed member type (`Status.active`)
 needs room for its own values only. Every engine agrees because the program is refused.
 
+## Ownership: second verdict on `feature/ownership`, and the plan in small tasks (lead, 2026-11-25)
+
+A second, independent reading of `refs/archive/feature/ownership` (Claude Fable 5.2, formed from the
+code and the pages before the review of 2026-11-17 was opened) is
+[`reviews/ownership-branch-verdict-2026-11-25.md`](reviews/ownership-branch-verdict-2026-11-25.md).
+Its verdict is adopted: **keep parts, leave the branch.** About 1,200 lines of code and 1,000 lines of
+tests are ported by path (the event graph of `check/moves/graph.rs` reduced to one backward pass, the
+category query of `types/ownership.rs`, the `MEM004` report with its machine-applicable `copy` fix,
+the `Fix`/`TextEdit` plumbing, `MEM005`); the provenance machine for closures and callables, the
+loan-based rewrite of the compile-time interpreter and the converting copies are left. Measured on
+the branch: `fa check` twice slower on plain code and cubic on a chain of calls (19.6 s against
+0.29 s for 400 functions), and one aliasing program accepted (`let (items, count) = pair`).
+
+The plan of that report (§5, twelve tasks of one to two hours, `main` better after each) **replaces
+the 23 slices** of the review of 2026-11-17; the language decisions of 2026-11-17 (Q1 to Q8) stand,
+with these precisions and changes:
+
+1. **A value read by code that runs later is in use until the end of its scope** (an escaping
+   function or lambda, a local function read as a value, a started block, a `watch` body, a function
+   that reads a module-level binding): no read of it is a move. This is the conservative form of
+   decision 4 of 2026-11-17 ("a function value keeps what it reads in use while it is live"); every
+   program it accepts stays accepted under the precise form, which is decided later with the counts
+   of the fixture migration. It closes the trunk's wrong moves (`g2.fa` and three siblings) without
+   any code of the branch.
+2. **Decision 3 covers sibling reads only**: the stores of one literal or argument list take effect
+   together, but a sibling that writes or invalidates the source is a later use
+   (`{ kept = items, last = items.pop() }` keeps three items in `kept`, as today).
+3. **`copy` is not a conversion operator.** Storing a structure into a type whose items are laid out
+   differently stays `CV005`, as on the trunk; no converting copier is written for any engine, and
+   decision 8 of 2026-11-17 (key collisions after a converting copy) has no object.
+4. **Explicit copies land in two stages that follow what the liveness knows** (stores of a whole
+   binding, then stores of a path once path liveness and field moves exist), and inside a stage by
+   severity: `MEM004` first as a hint, the fixtures migrated with the fix while everything stays
+   green, then the hint becomes an error. The eleven-form switch of the earlier plan is dropped.
+5. **The trunk's forward state for consumed unique values stays**; the single use-after-move pass of
+   the earlier plan (slice A4) is dropped: a structure moves only at a proven last use, so it is
+   never used after a move by construction.
+6. **Other projects found on the branch are not part of this plan** and wait under their own names:
+   shared immutable function environments (a performance task, with a benchmark), sort staging,
+   the retention summary, default arguments that borrow, loans in the interpreter. "An error never
+   rolls back completed effects" stays the recorded rule; its implementation is a task of its own
+   that starts with fixtures showing today's behaviour on every engine.
+7. **Every task that touches `check/moves*` has a check-time gate**: the checker benchmark within
+   3%, and `fa check` linear on the chain input of the report's appendix.
+
 ## Absent reference writes (2026-11-25)
 
 The rule is the lead's (2026-11-25): a reference bound from a lookup that may find nothing, or moved with `reuse x = none`, may designate nothing, and every write through it is refused (`REF022`) until a narrowing proves it present; reading stays allowed (it reads as `none`); no engine checks at run time. Implementation choices, decided by the engineer:

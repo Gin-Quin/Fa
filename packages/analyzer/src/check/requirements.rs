@@ -173,13 +173,14 @@ impl Walker<'_> {
 			// a lambda using a requirement of the code around it (REQ007)
 			if let Some(cx) = self.body.functions.last()
 				&& cx.symbol.is_none()
-				&& !cx.test && match provider {
-				Some(Provider::Provided(provided)) => {
-					!self.scope_encloses(cx.scope, provided.scope)
-				}
-				Some(Provider::Own(_)) => true,
-				None => false,
-			} {
+				&& !cx.test
+				&& match provider {
+					Some(Provider::Provided(provided)) => {
+						!self.scope_encloses(cx.scope, provided.scope)
+					}
+					Some(Provider::Own(_)) => true,
+					None => false,
+				} {
 				let lambda = cx.node;
 				let scope = match provider {
 					Some(Provider::Provided(provided)) => Some(provided.scope),

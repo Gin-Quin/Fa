@@ -804,7 +804,8 @@ impl Generator<'_> {
 				let target_ty = self.analysis.coercion(n).unwrap_or(place_ty);
 				let wraps = self.wrapped_width(n, target_ty).is_some();
 				if !overflow
-					&& !sink && !wraps
+					&& !sink
+					&& !wraps
 					&& !(repr == IntRepr::Number && op == ArithOp::Power)
 					&& let Some(operator) = simple(op)
 					&& !(op == ArithOp::Power && exponent_check)
@@ -883,7 +884,8 @@ impl Generator<'_> {
 							| fa_analyzer::types::CollKind::GrowingArray,
 						..
 					)
-			) && let Some(copy) = self.narrowing_copy(target)
+			)
+			&& let Some(copy) = self.narrowing_copy(target)
 		{
 			return js::call(&copy, &[value.text]);
 		}

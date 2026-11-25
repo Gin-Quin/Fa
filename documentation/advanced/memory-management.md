@@ -17,7 +17,7 @@ Unique ownership takes precedence: an array of resources is unique, not a copyab
 
 ### Ordinary values
 
-Numbers, booleans, `none`, ranges, enumerations, flags, strings, and nonrecursive objects, tuples, optionals and unions containing only ordinary values have value semantics. Assignment leaves both values usable. Strings are ordinary values: a string is an immutable sequence; `+=` replaces a variable's value, and never changes another string.
+Numbers, booleans, `none`, ranges, enumerations, flags, strings, and nonrecursive objects, tuples, optionals, unions, `CArray` and `InlineArray` values containing only ordinary data have value semantics. Assignment leaves both values usable. Strings are ordinary values: a string is an immutable sequence; `+=` replaces a variable's value, and never changes another string.
 
 ```fa
 mutable person = { name = "Ana", age = 20 }
@@ -32,11 +32,11 @@ An object whose only non-scalar fields are strings is ordinary. `String` never r
 
 ### Structures
 
-A **structure** is a collection, a value of a recursive type, or any value owning one transitively through fields, tuples, optionals or unions. Its owned data can grow without a bound given by the type, so it is never copied silently: its last use moves, and otherwise keeping two owners needs `copy` (`MEM004`). This category excludes scalars, strings, ranges, enumerations, flags, and nonrecursive objects, tuples, optionals and unions made only of those. Unique ownership still takes precedence; references borrow and shared handles keep identity rather than duplicating their payload.
+A **structure** is an unbounded collection, a value of a recursive type, or any value owning either transitively through fields, tuples, optionals or unions. Its owned data can grow without a bound given by the type, so it is never copied silently: its last use moves, and otherwise keeping two owners needs `copy` (`MEM004`). This category excludes scalars, strings, ranges, enumerations, flags, and nonrecursive objects, tuples, optionals and unions made only of those. Unique ownership still takes precedence; references borrow and shared handles keep identity rather than duplicating their payload.
 
-The collection types are `Bytes`, `Array`, `GrowingArray`, `Set`, `GrowingSet`, `Map`, `GrowingMap`, `Pool`, `GrowingPool`, `Columnar`, `GrowingColumnar` and `OrderedColumnar`. This includes tables represented by maps or columnars, and a relation collection when materialized as an owned value. A relation field itself is a link, not an owned copy of its targets.
+The unbounded collection types are `Bytes`, `Array`, `GrowingArray`, `Set`, `GrowingSet`, `Map`, `GrowingMap`, `Pool`, `GrowingPool`, `Columnar`, `GrowingColumnar` and `OrderedColumnar`. This includes tables represented by maps or columnars, and a relation collection when materialized as an owned value. A relation field itself is a link, not an owned copy of its targets.
 
-An object owns a structure when one of its data fields is a collection, a recursive value, or owns one transitively. Tuples, optionals and unions own the structures in their items or alternatives; named-union payloads follow the same rule. A union is copyable only if every remaining alternative is copyable. Narrowing to a particular alternative uses that alternative's category. A fixed inline `CArray` inherits its item category; its fixed inline storage alone does not make it an owning collection. References and shared handles stop this traversal: a reference borrows its target, a synchronization handle shares its state.
+An object owns a structure when one of its data fields is a collection, a recursive value, or owns one transitively. Tuples, optionals and unions own the structures in their items or alternatives; named-union payloads follow the same rule. A union is copyable only if every remaining alternative is copyable. Narrowing to a particular alternative uses that alternative's category. A fixed inline `CArray` or bounded `InlineArray` owns its initialized items; fixed inline storage alone does not make it a structure. An `InlineArray` of ordinary items is ordinary; structure or unique items propagate their category. Copying synchronization handles inside one preserves their shared state. See [inline arrays](/collections/inline-arrays#ownership-and-values). References and shared handles stop this traversal: a reference borrows its target, a synchronization handle shares its state.
 
 ```fa
 mutable original = { items = [1, 2] }
@@ -63,6 +63,8 @@ mutable duplicate = copy bytes
 duplicate[0] = 72
 console.log(bytes[0], duplicate[0]) -- 104 72
 ```
+
+The open `Error` type is conservatively a structure, never unique: a last use moves it, and keeping both values needs `copy` (`MEM004`). A concrete error member uses its payload's category. See [errors](/values/errors#declaring-error-types).
 
 A copy preserves contents, not spare capacity. Reserve the destination separately if it needs more room.
 
@@ -235,7 +237,7 @@ An implicit function adapter cannot copy a resource result into a plain data res
 
 ### Shared handles
 
-`Mutex`, `AtomicInteger`, `AtomicBoolean` and `Channel` handles share identity: assignment or `copy` gives access to the same state. An explicit copy of a composite containing both a handle and a structure duplicates its owned data independently and retains the handle; keeping both composites requires `copy`. Sharing a handle does not authorize an unprotected borrow of its payload.
+`Mutex`, `AtomicInteger`, `AtomicBoolean` and `Channel` handles share identity: assignment or `copy` gives access to the same state. An object, tuple, optional or union containing only ordinary values and these handles has ordinary value semantics: its data copies as values and its handles keep their identity. An explicit copy of a composite containing both a handle and a structure duplicates its owned data independently and retains the handle; keeping both composites requires `copy`. Sharing a handle does not authorize an unprotected borrow of its payload.
 
 ```fa
 use { Mutex } = std.concurrency
@@ -445,7 +447,9 @@ Copy/read/write/drop operations and binary worker codecs are generated at build 
 
 ### Integration status
 
-The `copy` syntax and existing copy operations are available in this slice. The category predicates, `MEM004`, complete `MEM003`, alias/branch/loop moves, unique-resource borrows, portable generic/capture conditions, recursive moves and binary transport are the subsequent ownership slices. The rules above are the specification those slices must satisfy; current acceptance of a prohibited copy is not permission to rely on it.
+The category of a type is one query of the type store, `TypeStore::ownership` (`packages/analyzer/src/types/ownership.rs`): an iterative walk of the owned data (fields other than relations and methods, collection items and keys, tuple items, union alternatives, the payloads a named union's mask selects, recursive targets) that stops at every boundary of the table (a Task, a resource, a built-in lifetime owner, a synchronization handle, a type parameter); a cycle of owned data is a structure. An answer is cached per type once it is final: payloads and recursive targets are set once, so a walk that read only complete data is final; a walk that read an unfinished declaration answers `Unresolved` and is not cached (a `Unique` found beside it is final too).
+
+The `copy` syntax and existing copy operations are available in this slice. The category query exists; its use by the checks, `MEM004`, complete `MEM003`, alias/branch/loop moves, unique-resource borrows, portable generic/capture conditions, recursive moves and binary transport are the subsequent ownership slices. The rules above are the specification those slices must satisfy; current acceptance of a prohibited copy is not permission to rely on it.
 
 ### Complete-owner link operations
 

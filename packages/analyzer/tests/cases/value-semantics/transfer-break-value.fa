@@ -1,0 +1,27 @@
+-- a binding given as a loop's value by `break`, stored into a `mutable`
+-- local and read again later, is copied
+-- (design/reviews/repros/moves-liveness-graph/break-value-not-copied.fa)
+function breakValue = (): Integer => {
+	let items = [1, 2]
+	mutable count = 0
+	mutable held = loop {
+		count += 1
+		if count == 2 { break items }
+	}
+	held.push(3)
+	held.length + items.length
+}
+console.log(breakValue()) -- prints: 5
+
+-- the `break` value of a loop nested in a conditional value
+function nestedBreakValue = (choose: Boolean): Integer => {
+	let items = [1, 2]
+	mutable held = if choose {
+		loop { break items }
+	} else {
+		[7]
+	}
+	held.push(3)
+	held.length + items.length
+}
+console.log(nestedBreakValue(true), nestedBreakValue(false)) -- prints: 5 4

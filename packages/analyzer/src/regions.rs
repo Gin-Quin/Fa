@@ -869,6 +869,7 @@ impl<'a> RegionFile<'a> {
 			if self.root_array(ty, root.ty)
 				&& let View::Access { .. } = self.view(node)
 				&& (crate::lower::copies::value_place_root(self.tree, self.analysis, node)
+					.and_then(crate::lower::copies::PlaceRoot::local)
 					.is_none()
 					|| crate::lower::copies::is_move(self.tree, self.analysis, node))
 			{

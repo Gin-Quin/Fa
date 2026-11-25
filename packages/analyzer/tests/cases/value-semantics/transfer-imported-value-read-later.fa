@@ -1,0 +1,13 @@
+-- a module-level value of another file, stored into a `mutable` local, is
+-- copied: a function of a third file still reads the export unchanged
+-- (design/reviews/repros/moves-pin-later-readers/r30-files)
+-- prints: 3 4
+-- file: main.fa
+let handlers = [total]
+mutable other = numbers
+other.push(4)
+console.log(handlers[0]() catch error => 0, other.length)
+-- file: total.fa
+export function = (): Integer => numbers.length
+-- file: numbers.fa
+export = [1, 2, 3]

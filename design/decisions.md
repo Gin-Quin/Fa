@@ -3564,6 +3564,7 @@ The lead's rule (one mechanism for E7b's analyzer rule and E7d), and the impleme
   (`reports/repros/held-references/root-replaced-argument.fa`). The fact is `EffectEntry::replaces`, born with the
   write of a whole variable, kept by the replay of a closure's effects; a callee replaces a module-level variable
   when its effect path is that variable itself (not when the variable is its argument).
-- **Not held, and why**: the fields of a constructor, the items of a literal, the operands of an operator and the
-  parts of a template (a copy or a load is made when each is evaluated); the arguments of a spread. See the
-  follow-ups in `todo.md`.
+- **Not held**: the fields of a constructor (the native lowering makes the field's own copy in the iteration that
+  evaluates it, `lower/objects.rs`, `object_literal`: `owned_as`; Bun and compile time agree on the probe). Not held
+  and not verified natively: the items of a literal, the operands of an operator, the parts of a template, the
+  arguments of a spread (follow-up in `todo.md`).

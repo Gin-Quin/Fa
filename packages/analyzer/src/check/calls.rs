@@ -239,7 +239,7 @@ impl Walker<'_> {
 			(None, Vec::new(), Vec::new())
 		} else {
 			let (bindings, problems, synthesized) =
-				self.infer_call(&binding.expected, sig, &free, expected);
+				self.infer_call(&binding.expected, sig, &free, expected, callee);
 			(Some(bindings), problems, synthesized)
 		};
 		let substitute = |w: &mut Self, ty: TypeId| match &inferred {
@@ -1055,7 +1055,10 @@ impl Walker<'_> {
 				self.s.types.unify(data, actual, &bindings, &mut candidates);
 				self.resolve_candidates(&mut bindings, &candidates, &mut problems);
 			}
-			self.finish_bindings(&mut bindings, &mut problems);
+			if let Some(value) = value {
+				self.infer_written_origin(data, value, &mut bindings);
+			}
+			self.finish_bindings(&mut bindings, &mut problems, true);
 			if self.type_of(n).is_unset() {
 				for (code, message) in problems {
 					let diagnostic = self.diagnostic(code, n, message);

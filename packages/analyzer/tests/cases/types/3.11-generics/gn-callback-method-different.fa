@@ -1,0 +1,7 @@
+-- note: a callback whose argument's method has another signature than the constraint requires is refused (review of T1)
+type Dog = { name: String, function describe = (self): String => "dog {self.name}" }
+type Cat = { name: String, function describe = (self): Integer => self.name.length }
+function describe = <Item: { describe: (self) => String }>(item: Item): String => item.describe()
+let dog = Dog { name = "Ada" }
+let cats = [Cat { name = "Bea" }]
+console.log(cats.map(describe)) -- error: GN013

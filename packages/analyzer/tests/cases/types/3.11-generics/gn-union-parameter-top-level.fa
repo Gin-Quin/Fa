@@ -1,0 +1,10 @@
+-- note: a generic union at the top level of a result is substituted (audit T2)
+type Outcome<Value, Failure> = Union {
+	Done = Value
+	Failed = Failure
+}
+function wrap = <Item>(item: Item): Outcome<Item, String> => Outcome.Done(item)
+let wrapped: Outcome<Integer, String> = wrap(1)
+let named: Outcome<String, String> = wrap("one")
+console.log("accepted")
+-- prints: accepted

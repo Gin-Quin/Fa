@@ -1,0 +1,10 @@
+-- note: a parameter typed with a nested generic union infers its type parameter from the argument (audit T2)
+type Outcome<Value, Failure> = Union {
+	Done = Value
+	Failed = Failure
+}
+function fallbackOf = <Item>(_outcomes: Array<Outcome<Item, String>>, fallback: Item): Item => fallback
+let outcomes: Array<Outcome<Integer, String>> = [Outcome.Done(1), Outcome.Failed("no")]
+let right: Integer = fallbackOf(outcomes, 2)
+console.log(right, outcomes.length)
+-- prints: 2 2

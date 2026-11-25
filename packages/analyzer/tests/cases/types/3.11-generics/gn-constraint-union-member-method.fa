@@ -1,0 +1,12 @@
+-- note: a generic union member checks the methods of the written type of its data (review of T1)
+type Dog = { name: String, function describe = (self): String => "dog {self.name}" }
+type Plain = { name: String }
+type Speaker<Item: { describe: (self) => String }> = Union {
+	Built = Item
+	Empty
+}
+let dog = Dog { name = "Ada" }
+let plain = Plain { name = "Bea" }
+let bad = Speaker.Built(plain) -- error: GN013
+let good = Speaker.Built(dog)
+console.log(bad, good)

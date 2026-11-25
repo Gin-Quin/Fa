@@ -1,0 +1,13 @@
+-- note: the constraints of a generic callback and of a generic union member, satisfied (audit T1)
+function double = <Value: Integer | Float>(value: Value): Value => value + value
+type Box<Value: Integer | Float> = Union {
+	Full = Value
+	Empty
+}
+console.log([1, 2].map(double))
+console.log([0.5, 1.5].map(double))
+let box: Box<Integer> = Box.Full(3)
+console.log("built")
+-- prints: [2, 4]
+-- prints: [1, 3]
+-- prints: built

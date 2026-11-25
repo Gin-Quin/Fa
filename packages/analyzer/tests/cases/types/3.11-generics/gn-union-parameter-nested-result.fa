@@ -1,0 +1,12 @@
+-- note: a generic union held by another type (`Array<Outcome<Item, String>>`) holds the parameter too: the result is substituted (audit T2)
+type Outcome<Value, Failure> = Union {
+	Done = Value
+	Failed = Failure
+}
+function keep = <Item>(outcomes: Array<Outcome<Item, String>>): Array<Outcome<Item, String>> => outcomes
+let numbers: Array<Outcome<Integer, String>> = [Outcome.Done(1), Outcome.Failed("no")]
+let kept: Array<Outcome<Integer, String>> = keep(numbers)
+let texts: Array<Outcome<String, String>> = [Outcome.Done("one")]
+let named: Array<Outcome<String, String>> = keep(texts)
+console.log(kept.length, named.length)
+-- prints: 2 1

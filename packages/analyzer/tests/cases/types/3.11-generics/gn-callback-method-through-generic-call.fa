@@ -1,0 +1,11 @@
+-- note: the written type of a callback's argument comes through the parameters of the generic call it is given to (review of T1)
+type Dog = { name: String, function describe = (self): String => "dog {self.name}" }
+type Cat = { name: String, function describe = (self): String => "cat {self.name}" }
+function describe = <Item: { describe: (self) => String }>(item: Item): String => item.describe()
+function each = <Item, Result>(items: Array<Item>, callback: (item: Item) => Result): Array<Result> => items.map(callback)
+let dogs = [Dog { name = "Ada" }]
+let cats = [Cat { name = "Bea" }]
+console.log(each(dogs, describe))
+console.log(each(cats, describe))
+-- prints: ["dog Ada"]
+-- prints: ["cat Bea"]

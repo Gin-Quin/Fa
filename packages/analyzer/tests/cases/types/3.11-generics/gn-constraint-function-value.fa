@@ -1,0 +1,6 @@
+-- note: a generic function given as a callback is instantiated by the callback type, and its constraints are checked there as on a call (audit T1)
+function double = <Value: Integer | Float>(value: Value): Value => value + value
+let numbers = [1, 2]
+console.log(numbers.map(double).length)
+let texts = ["a", "b"]
+let mapped = texts.map(double) -- error: GN010

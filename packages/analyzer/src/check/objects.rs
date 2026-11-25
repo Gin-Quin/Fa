@@ -346,8 +346,7 @@ impl Walker<'_> {
 		}
 		let mut problems = Vec::new();
 		self.resolve_candidates(&mut bindings, &candidates, &mut problems);
-		self.finish_bindings(&mut bindings, &mut problems);
-		self.check_constraints(&mut bindings, &mut problems, false);
+		self.finish_bindings(&mut bindings, &mut problems, false);
 		let failed = bindings.types.contains(&TypeId::UNKNOWN);
 		let instance = if failed {
 			TypeId::UNKNOWN
@@ -365,7 +364,7 @@ impl Walker<'_> {
 	}
 
 	/// Reports a type diagnostic once per node and code.
-	fn report_once_on(&mut self, n: NodeId, diagnostic: crate::diagnostics::Diagnostic) {
+	pub(super) fn report_once_on(&mut self, n: NodeId, diagnostic: crate::diagnostics::Diagnostic) {
 		if self.reported_once.insert((n, diagnostic.code.id)) {
 			self.report(diagnostic);
 		}

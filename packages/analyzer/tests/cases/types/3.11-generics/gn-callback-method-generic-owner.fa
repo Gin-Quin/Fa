@@ -1,0 +1,6 @@
+-- note: the method required of a callback's argument is the one of its generic owner, substituted (Pet<String>) (review of T1)
+type Pet<Value> = { value: Value, function describe = (self): Value => self.value }
+function describe = <Item: { describe: (self) => String }>(item: Item): String => item.describe()
+let pets = [Pet<String> { value = "Ada" }]
+console.log(pets.map(describe))
+-- prints: ["Ada"]

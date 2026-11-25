@@ -1,0 +1,7 @@
+-- note: a generic owner's method satisfies a constraint in a direct call and in a callback (review of T1)
+type Pet<Value> = { value: Value, function describe = (self): Value => self.value }
+function describe = <Item: { describe: (self) => String }>(item: Item): String => item.describe()
+console.log(describe(Pet<String> { value = "Ada" }))
+console.log([Pet<String> { value = "Ada" }].map(describe))
+-- prints: Ada
+-- prints: ["Ada"]

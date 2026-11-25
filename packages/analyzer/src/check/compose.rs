@@ -183,8 +183,7 @@ impl Walker<'_> {
 		if bindings.types.iter().any(|ty| ty.is_unset()) {
 			return None;
 		}
-		self.finish_bindings(&mut bindings, &mut problems);
-		self.check_constraints(&mut bindings, &mut problems, true);
+		self.finish_bindings(&mut bindings, &mut problems, true);
 		if let Some((code, message)) = problems.into_iter().next() {
 			let diagnostic = self.diagnostic(code, n, message);
 			self.report(diagnostic);

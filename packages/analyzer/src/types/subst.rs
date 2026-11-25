@@ -55,23 +55,11 @@ pub struct Candidates {
 impl TypeStore {
 	/// The type with the bound parameters replaced (the unbound ones stay).
 	pub fn substitute(&mut self, ty: TypeId, bindings: &Bindings) -> TypeId {
-		if !self.flags(ty).contains(TypeFlags::HAS_PARAM) && !self.has_nominal_params(ty) {
+		if !self.flags(ty).contains(TypeFlags::HAS_PARAM) {
 			return ty;
 		}
 		let mut cache = FxHashMap::default();
 		self.substitute_in(ty, bindings, &mut cache)
-	}
-
-	fn has_nominal_params(&self, ty: TypeId) -> bool {
-		match self.kind(ty) {
-			TypeKind::NamedUnion(nominal, _) | TypeKind::Member(nominal, _) => {
-				let args = self.nominal(nominal).args;
-				self.list_items(args)
-					.iter()
-					.any(|&arg| self.flags(arg).contains(TypeFlags::HAS_PARAM))
-			}
-			_ => false,
-		}
 	}
 
 	fn substitute_in(
@@ -80,7 +68,7 @@ impl TypeStore {
 		bindings: &Bindings,
 		cache: &mut FxHashMap<TypeId, TypeId>,
 	) -> TypeId {
-		if !self.flags(ty).contains(TypeFlags::HAS_PARAM) && !self.has_nominal_params(ty) {
+		if !self.flags(ty).contains(TypeFlags::HAS_PARAM) {
 			return ty;
 		}
 		if let Some(&done) = cache.get(&ty) {
@@ -302,11 +290,7 @@ impl TypeStore {
 		out: &mut Candidates,
 		depth: u32,
 	) {
-		if depth > 32
-			|| actual.is_unset()
-			|| !self.flags(declared).contains(TypeFlags::HAS_PARAM)
-				&& !self.has_nominal_params(declared)
-		{
+		if depth > 32 || actual.is_unset() || !self.flags(declared).contains(TypeFlags::HAS_PARAM) {
 			return;
 		}
 		match (self.kind(declared), self.kind(actual)) {

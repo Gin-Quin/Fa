@@ -862,7 +862,7 @@ impl Walker<'_> {
 		self.external_type_function(ty, name)
 	}
 
-	fn written_origin_matches(
+	pub(super) fn written_origin_matches(
 		&mut self,
 		origin: &crate::analysis::WrittenType,
 		ty: TypeId,

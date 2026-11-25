@@ -1,0 +1,11 @@
+-- note: a generic callback given before the argument that infers its type, and with an expected result (review of T1)
+function identity = <Value>(value: Value): Value => value
+function double = <Value: Integer | Float>(value: Value): Value => value + value
+function applyFirst = <Item>(callback: (value: Item) => Item, item: Item): Item => callback(item)
+console.log(applyFirst(identity, 3))
+console.log(applyFirst(double, 2.5))
+let total: Integer = applyFirst(double, 4)
+console.log(total)
+-- prints: 3
+-- prints: 5
+-- prints: 8

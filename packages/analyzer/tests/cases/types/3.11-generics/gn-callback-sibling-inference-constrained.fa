@@ -1,0 +1,5 @@
+-- note: a constrained generic callback is instantiated once the other arguments are inferred (review of T1)
+function double = <Value: Integer | Float>(value: Value): Value => value + value
+function apply = <Item>(item: Item, callback: (value: Item) => Item): Item => callback(item)
+console.log(apply(3, double))
+-- prints: 6

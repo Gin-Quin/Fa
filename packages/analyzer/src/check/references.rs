@@ -284,11 +284,13 @@ impl Walker<'_> {
 		}
 	}
 
-	/// Holds an argument until its call: a parameter is a view of it, unless
-	/// its value is loaded when it is evaluated.
-	pub(crate) fn hold_argument(&mut self, value: NodeId) {
+	/// Holds an operand until its use (an argument until its call, a part
+	/// until its template is built) unless its value is loaded when it is
+	/// evaluated. `variable`: a variable is held too (a parameter views it; a
+	/// template reads its value at once).
+	pub(crate) fn hold_argument(&mut self, value: NodeId, variable: bool) {
 		if !self.is_loaded(self.type_of(value)) {
-			self.hold(value, true);
+			self.hold(value, variable);
 		}
 	}
 

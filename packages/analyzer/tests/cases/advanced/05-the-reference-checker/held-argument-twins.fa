@@ -209,3 +209,11 @@ function templateLoaded = (): String => {
 	mutable counts = [1, 2, 3]
 	"{counts[0]} {advance(counts)}"
 }
+-- a template reads the value of a variable when its part is evaluated: a
+-- later part may replace the variable (the native suite's textual-templates.fa)
+mutable other = "a string long enough to own a heap buffer"
+function rewriteOther = (): Integer mutates other => {
+	other = ""
+	1
+}
+let snapshot = "{other}:{rewriteOther()}"

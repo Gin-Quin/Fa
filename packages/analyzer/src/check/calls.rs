@@ -322,7 +322,7 @@ impl Walker<'_> {
 					let mutated = self.param_mutated(sig, index);
 					self.check_c_argument(value, expected, mutated);
 					if holds {
-						self.hold_argument(value);
+						self.hold_argument(value, true);
 					}
 					continue;
 				}
@@ -356,7 +356,7 @@ impl Walker<'_> {
 				};
 				self.kept_by = saved_kept_by;
 				if holds {
-					self.hold_argument(value);
+					self.hold_argument(value, true);
 				}
 				if let Some(expected) = expected {
 					// a callback that throws, given to a built-in: the built-in

@@ -755,10 +755,7 @@ impl Walker<'_> {
 		// are the function's (defining-functions.md)
 		for (default, expected, quiet, annotation) in defaults {
 			self.quiet += u32::from(quiet);
-			let before = (
-				self.body.flow.consumed.clone(),
-				self.body.flow.moved_fields.clone(),
-			);
+			let before = self.body.flow.clone();
 			let actual = self.check(default, expected);
 			if let Some(expected) = expected {
 				self.sink(default, actual, expected);

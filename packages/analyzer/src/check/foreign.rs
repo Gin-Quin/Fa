@@ -32,12 +32,6 @@ use crate::symbols::{DeclState, Resolution, SymbolKind};
 use crate::syntax::{self, Name, NodeList, View};
 use crate::types::{CollKind, FnSig, PathRoot, TypeFlags, TypeKind};
 
-/// What a flow has consumed, and the fields it moved out (`flow::Flow`).
-type Taken = (
-	smallvec::SmallVec<[(SymbolId, NodeId); 1]>,
-	smallvec::SmallVec<[(crate::ids::PlaceId, NodeId); 1]>,
-);
-
 /// The foreign-code state of a walk.
 #[derive(Default, Debug)]
 pub(crate) struct ForeignState {
@@ -930,36 +924,32 @@ impl Walker<'_> {
 	}
 
 	/// A default value may read the parameters before it, never take one:
-	/// the function's body owns them. A parameter taken while the default
-	/// was checked and stored (a store, an argument a call consumes, an
-	/// `await`, the store of the default itself) is `MEM002`, and stays the
-	/// body's. `before`: what was consumed, and
-	/// the fields moved, before the default.
-	pub(crate) fn refuse_taken_parameters(&mut self, before: Taken) {
-		let (consumed_before, fields_before) = before;
-		let flow = &self.body.flow;
-		let consumed = flow
+	/// the body owns them. What it took of one (`flow` holds what was
+	/// consumed before it: a store, an argument a call consumes, an `await`,
+	/// the default itself) is `MEM002`, and given back to the body.
+	pub(crate) fn refuse_taken_parameters(&mut self, flow: crate::flow::FlowState) {
+		let now = &self.body.flow;
+		let consumed = now
 			.consumed
 			.iter()
-			.filter(|taken| !consumed_before.contains(taken));
-		let fields = flow
+			.filter(|entry| !flow.consumed.contains(entry));
+		let fields = now
 			.moved_fields
 			.iter()
-			.filter(|taken| !fields_before.contains(taken));
-		let taken: Vec<(SymbolId, NodeId)> = consumed
-			.copied()
-			.chain(fields.filter_map(|&(place, node)| Some((self.place_symbol(place)?, node))))
+			.filter(|entry| !flow.moved_fields.contains(entry));
+		let taken: Vec<NodeId> = (consumed.map(|&(symbol, node)| (Some(symbol), node)))
+			.chain(fields.map(|&(place, node)| (self.place_symbol(place), node)))
 			.filter(|&(symbol, _)| {
-				matches!(
-					self.a.symbols.symbol(symbol).kind,
-					SymbolKind::Parameter { .. }
-				)
+				symbol.is_some_and(|symbol| {
+					matches!(
+						self.a.symbols.symbol(symbol).kind,
+						SymbolKind::Parameter { .. }
+					)
+				})
 			})
+			.map(|(_, node)| node)
 			.collect();
-		if taken.is_empty() {
-			return;
-		}
-		for (_, node) in taken {
+		for &node in &taken {
 			let name = self.tree.text(node.index()).to_string();
 			let message = format!(
 				"a default value can't take the parameter `{name}`: the function's body owns it: only read it here, or give the value as an argument"
@@ -968,8 +958,10 @@ impl Walker<'_> {
 				self.diagnostic(&crate::diagnostics::codes::advanced::MEM002, node, message);
 			self.report_flow(diagnostic);
 		}
-		self.body.flow.consumed = consumed_before;
-		self.body.flow.moved_fields = fields_before;
+		if !taken.is_empty() {
+			self.body.flow.consumed = flow.consumed;
+			self.body.flow.moved_fields = flow.moved_fields;
+		}
 	}
 
 	/// Consumes what `value` reads when its type is move-only: a local or a

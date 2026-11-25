@@ -105,6 +105,21 @@ total = 12 -- error: `total` is not declared
 
 An assignment is a statement, not a value: `a = b = c` is an error. The target is evaluated before the value, from left to right, as in JavaScript: in `items[next()] = compute()`, `next` is called before `compute`.
 
+The value must not change the place it is assigned to: this is the rule of [arguments that alias](/advanced/reference-checking#arguments-that-alias), with the target as the changed place and the value's effects as the other side. It holds for `=`, the compound assignments (`+=`, …) and `.=`. Compute the value first:
+
+```fa
+function grow = (items: Array<Integer>): Integer mutates items => {
+	items.push(4)
+	1
+}
+
+mutable items = [1, 2, 3]
+try items[0] = grow(items) -- error: `grow` changes `items`, and this assignment writes `items[0]`
+
+let grown = grow(items)
+try items[0] = grown -- valid
+```
+
 ## Immutable values
 
 By default, all values declared with `let` are constants with "deep immutability":

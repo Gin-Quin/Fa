@@ -626,6 +626,7 @@ impl Walker<'_> {
 			handlers: Vec::new(),
 			inside_loop: self.body.inside_loop || !self.body.loops.is_empty(),
 			provides: self.body.provides.clone(),
+			value_changes: Vec::new(),
 		};
 		let saved = std::mem::replace(&mut self.body, inner);
 		self.body.functions.push(FnCx {

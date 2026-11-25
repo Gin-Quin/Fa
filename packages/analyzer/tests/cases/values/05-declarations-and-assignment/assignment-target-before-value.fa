@@ -64,20 +64,6 @@ console.log(assignOutside() catch _ => -1)
 -- prints: outside value
 -- prints: -1
 
--- the value grows the collection: the element is written in the new storage
-function grow = (items: Array<Integer>): Integer mutates items => {
-	for value in 4..=8 {
-		items.push(value)
-	}
-	1
-}
-function assignWhileGrowing = (index: Integer): Integer throws IndexError => {
-	mutable items = [1, 2, 3]
-	try items[index] = grow(items)
-	(try items[0]) + items.length
-}
-console.log(assignWhileGrowing(0) catch _ => -1) -- prints: 9
-
 -- at compile time: the order recorded in a string, and `.=` computes every
 -- value before the first field changes
 type Trace = { text: String }

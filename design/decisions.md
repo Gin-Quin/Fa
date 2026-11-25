@@ -3232,3 +3232,13 @@ and gave `.=` the fields' values one by one (`point .= { x = point.y, y = point.
   for `=`, `op=` and `.=`; `.=` computes every value before the first field changes, and accepts the
   shorthand `{ name }`.
 - The fixture is `values/05-declarations-and-assignment/assignment-target-before-value.fa`.
+- Second round, decided by the lead: **the value of an assignment must not change or invalidate the
+  place it is assigned to** (option A of the report). It is the rule of arguments that alias applied to
+  `=`, `op=` and `.=`: every place changed by a call of the assignment (its value or its target) is
+  checked against the target's places with the overlap of `REF013`, at `write_effect`, from the
+  changes the calls record in `BodyCx::value_changes` (those inside the assignment's span, at its
+  function depth). `items[i] = grow(items)`, `items[i] += grow(items)`, `.=` likewise, a value that
+  replaces the owner (`team.members[i] = renew(team)`), a map (`scores[k] = addScore(scores)`) and a
+  pool element (`ana.age = addPerson(people)`) are refused; the fix is `let value = …` first. With it,
+  every engine may compute the whole place before the value. `textual-templates.fa` replaced `buffer`
+  in the value assigned to `buffer`: it now computes that value first.

@@ -106,9 +106,7 @@ impl OwnedGraph {
 		}
 		match types.kind(ty) {
 			TypeKind::Task(..) | TypeKind::Subscription => return Some(Ownership::Unique),
-			TypeKind::Object(_) | TypeKind::CStruct(_) if types.declares_destroy(ty) => {
-				return Some(Ownership::Unique);
-			}
+			TypeKind::Object(_) if types.is_resource(ty) => return Some(Ownership::Unique),
 			TypeKind::Sync(kind, _) => match kind {
 				SyncKind::Guard
 				| SyncKind::Worker

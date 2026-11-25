@@ -689,34 +689,21 @@ fn completed_global_data_replace_a_local_placeholder() {
 }
 
 #[test]
-fn a_c_structure_declaring_destroy_is_unique_and_so_are_its_owners() {
-	let mut session = crate::Session::new();
-	let file = session.set_source(
-		"held.foreign",
-		std::sync::Arc::from(include_str!("ffi-resource.foreign.fa")),
-	);
-	session.analyze_file(file);
-	let held = declared(&session, file, "Held");
-	let types = &mut session.types;
-	assert!(types.is_unique(held));
-	let owned = field(types, "held", held);
-	let object = types.object(&[owned], None);
-	let tuple = types.tuple(&[TypeId::STRING, held]);
-	let optional = types.optional(held);
-	let union = types.union(&[held, TypeId::INTEGER]);
-	let array = types.array(held);
-	for owner in [object, tuple, optional, union, array] {
-		assert!(types.is_unique(owner), "{}", types.display(owner));
-	}
+fn a_c_structure_is_classified_by_its_fields() {
+	let mut types = TypeStore::new();
 	let module = types.module("ownership");
-	let key = types.decl_key(module, &["Plain"], 0);
+	let key = types.decl_key(module, &["Vertex"], 0);
 	let members = types.intern_sym_list(&[]);
-	let plain = types.intern_nominal(NominalInfo {
+	let nominal = types.intern_nominal(NominalInfo {
 		key,
 		args: ListId::EMPTY,
 		kind: NominalKind::CStruct,
 		members,
 	});
-	let plain = types.nominal_type(plain);
-	assert_eq!(types.ownership(plain), Ownership::Ordinary);
+	let declared = types.nominal_type(nominal);
+	let x = field(&mut types, "x", TypeId::FLOAT32);
+	let laid_out = types.object(&[x], Some(nominal));
+	for ty in [declared, laid_out] {
+		assert_eq!(types.ownership(ty), Ownership::Ordinary);
+	}
 }

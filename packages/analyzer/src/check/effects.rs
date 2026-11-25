@@ -566,11 +566,13 @@ impl Walker<'_> {
 		if call || !whole {
 			self.drop_place_facts(place);
 		}
-		// a closure's effect on a captured place is checked where it runs
-		let deferred =
-			matches!(owner, Owner::Captured) || (owner == Owner::Module && self.in_closure());
-		if !deferred {
+		// a closure's effect on a captured place is checked where it runs; the
+		// captured references it invalidates are invalid in its body too
+		let module_in_closure = owner == Owner::Module && self.in_closure();
+		if !matches!(owner, Owner::Captured) && !module_in_closure {
 			self.check_iteration(place, invalidates, n, call);
+		}
+		if !module_in_closure {
 			self.invalidate_references(place, invalidates, n);
 		}
 		self.advance_reference_epochs(place, invalidates, n);

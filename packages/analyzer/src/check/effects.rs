@@ -1846,8 +1846,7 @@ impl Walker<'_> {
 		}
 		// the alias rule (advanced brief §5.9): a changed place can't overlap
 		// another argument, and neither can one a function argument changes
-		self.check_function_argument_aliasing(n, &name, &info, receiver, &changed);
-		if !changed.is_empty() {
+		if !changed.is_empty() || self.has_function_argument(&info) {
 			// `pool.delete(element)` designates an element of the pool: that's its job
 			let element_argument = matches!(
 				info.callee,
@@ -1861,7 +1860,13 @@ impl Walker<'_> {
 			} else {
 				info.arguments.clone()
 			};
-			self.check_aliasing(n, &name, &changed, &arguments, receiver);
+			self.check_aliasing(
+				n,
+				(&name, info.callee, callee),
+				&changed,
+				&arguments,
+				receiver,
+			);
 			let depth = self.body.functions.len();
 			self.body
 				.value_changes
@@ -2031,129 +2036,13 @@ impl Walker<'_> {
 		closures
 	}
 
-	/// `REF013`: a function given to the call changes, through what it
-	/// captures, a place that another argument may designate: the callee may
-	/// run it while it uses that argument (`runWith(items, () => items.push(4))`).
-	fn check_function_argument_aliasing(
-		&mut self,
-		n: NodeId,
-		callee: &str,
-		info: &crate::analysis::CallInfo,
-		receiver: Option<NodeId>,
-		changed: &[(PlaceId, bool, Option<NodeId>)],
-	) {
-		let mut used: Vec<NodeId> = receiver.into_iter().collect();
-		for argument in &info.arguments {
-			match argument {
-				Argument::Given(node) => used.push(*node),
-				Argument::Variadic(nodes) => used.extend(nodes.iter().copied()),
-				_ => {}
-			}
-		}
-		// the function arguments that change something
-		let functions: Vec<(NodeId, Vec<PlaceId>)> = used
-			.iter()
-			.filter(|&&argument| {
-				matches!(
-					self.s.types.kind(self.type_of(argument)),
-					TypeKind::Function(_)
-				)
-			})
-			.map(|&function| (function, self.function_changes(n, function)))
-			.filter(|(_, changes)| !changes.is_empty())
-			.collect();
-		if functions.is_empty() {
-			return;
-		}
-		// what the callee uses besides the function: the other arguments, what
-		// it changes (module-level values through its effects), and the
-		// module-level values it names
-		let mut others: Vec<(NodeId, Vec<PlaceId>, String)> = used
-			.iter()
-			.map(|&other| {
-				(
-					other,
-					self.places_of(other),
-					self.tree.text(other.index()).to_string(),
-				)
-			})
-			.collect();
-		for &(place, _, _) in changed {
-			others.push((n, vec![place], self.place_text(place)));
-		}
-		if let Callee::Function(declaration) = info.callee {
-			for symbol in self.module_values_named(declaration) {
-				let name = self.a.symbols.symbol(symbol).name;
-				let name = self.s.types.syms.resolve(name).to_string();
-				others.push((n, self.symbol_places(symbol), name));
-			}
-		}
-		for (function, changes) in functions {
-			let overlap = others.iter().find_map(|(other, places, text)| {
-				let changed = changes.iter().find(|&&changed| {
-					*other != function
-						&& places.iter().any(|&place| self.may_overlap(changed, place))
-				})?;
-				Some((*changed, text.clone()))
-			});
-			let Some((changed, other_text)) = overlap else {
-				continue;
-			};
-			let changed_text = self.place_text(changed);
-			let function_text = match self.view(self.strip_groups(function)) {
-				View::Lambda { .. } => "the function written here".to_string(),
-				_ => format!("`{}`", self.tree.text(function.index())),
-			};
-			let message = format!(
-				"{function_text}, given to `{callee}`, changes `{changed_text}`, and `{callee}` also uses `{other_text}`: change `{changed_text}` after the call instead, or give `{callee}` a copy made with `let`"
-			);
-			let diagnostic =
-				self.diagnostic(&crate::diagnostics::codes::advanced::REF013, n, message);
-			self.report_flow(diagnostic);
-			return;
-		}
-	}
-
-	/// The captured places a function value given to the call `n` changes: a
-	/// function literal's, recorded where it was created (`check_lambda`), or
-	/// a local function's, by declaration.
-	fn function_changes(&self, n: NodeId, function: NodeId) -> Vec<PlaceId> {
-		let function = self.strip_groups(function);
-		if let View::Lambda { .. } = self.view(function) {
-			let span = self.span(n);
-			return self
-				.body
-				.value_changes
-				.iter()
-				.rev()
-				.take_while(|change| {
-					let call = self.span(change.call);
-					call.start >= span.start && call.end <= span.end
-				})
-				.filter(|change| change.call == function)
-				.map(|change| change.place)
-				.collect();
-		}
-		self.evaluated_origins(function)
-			.closures
-			.into_iter()
-			.filter_map(|origin| origin.callable.local())
-			.filter_map(|lambda| {
-				let declaration = self.a.functions.get(&lambda)?.declaration.unwrap_or(lambda);
-				self.closure_effects.get(&declaration)
-			})
-			.flatten()
-			.map(|entry| entry.place)
-			.collect()
-	}
-
 	/// `REF013` (advanced brief §5.9): the call changes a place that another
 	/// of its arguments may designate (`numbers.push(numbers[0])`,
 	/// `swap(team, team)`). Reading a length or a size is never an overlap.
 	fn check_aliasing(
 		&mut self,
 		n: NodeId,
-		callee: &str,
+		(callee, kind, callee_node): (&str, Callee, NodeId),
 		changed: &[(PlaceId, bool, Option<NodeId>)],
 		arguments: &[Argument],
 		receiver: Option<NodeId>,
@@ -2169,9 +2058,18 @@ impl Walker<'_> {
 		}
 		// a callback capturing a reference into a changed place (types brief
 		// po-12: `ps.deleteWhere((person) => person.age < ana.age)`)
+		// what the callee uses besides its arguments, once a function given
+		// to it changes something
+		let mut callee_uses: Option<Vec<PlaceId>> = None;
 		for &argument in &used {
 			let mut lambda = self.strip_groups(argument);
 			let named = matches!(self.view(lambda), View::Name(_));
+			// the captured places it changes: a literal's are recorded where
+			// it is created (`check_lambda`), a local function's by declaration
+			let mut changes: Vec<PlaceId> = Vec::new();
+			if let View::Lambda { .. } = self.view(lambda) {
+				changes = self.literal_changes(n, lambda);
+			}
 			// a local function given by name
 			if let View::Name(_) = self.view(lambda)
 				&& let Resolution::Local(symbol) = self.a.resolution(lambda)
@@ -2179,8 +2077,71 @@ impl Walker<'_> {
 				&& let Some(info) = self.a.functions.get(&declaration)
 			{
 				lambda = info.lambda;
+				changes = self
+					.closure_effects
+					.get(&declaration)
+					.into_iter()
+					.flatten()
+					.map(|entry| entry.place)
+					.collect();
 			}
 			if !matches!(self.view(lambda), View::Lambda { .. }) {
+				continue;
+			}
+			// what it changes can't overlap what the callee uses: the other
+			// arguments, the places the call changes, what the callee captures
+			// and the module-level values it uses
+			if !changes.is_empty() {
+				let uses = match &callee_uses {
+					Some(uses) => uses.clone(),
+					None => {
+						let uses = self.callee_uses(kind, callee_node, changed);
+						callee_uses = Some(uses.clone());
+						uses
+					}
+				};
+				let mut others: Vec<(PlaceId, String)> = Vec::new();
+				// the receiver of a method, given or not as an argument
+				let receiver = receiver.filter(|receiver| !used.contains(receiver));
+				for other in used
+					.iter()
+					.copied()
+					.chain(receiver)
+					.filter(|&other| other != argument)
+				{
+					let text = self.tree.text(other.index()).to_string();
+					others.extend(
+						self.places_of(other)
+							.into_iter()
+							.map(|place| (place, text.clone())),
+					);
+				}
+				for place in uses {
+					others.push((place, self.place_text(place)));
+				}
+				let overlap = changes.iter().find_map(|&change| {
+					others
+						.iter()
+						.find(|(place, _)| self.may_overlap(change, *place))
+						.map(|(_, text)| (change, text.clone()))
+				});
+				if let Some((change, other)) = overlap {
+					let function = if named {
+						format!("`{}`", self.tree.text(argument.index()))
+					} else {
+						"the function written here".to_string()
+					};
+					let changed_text = self.place_text(change);
+					let message = format!(
+						"{function}, given to `{callee}`, changes `{changed_text}`, and `{callee}` also uses `{other}`: change `{changed_text}` after the call instead"
+					);
+					let diagnostic =
+						self.diagnostic(&crate::diagnostics::codes::advanced::REF013, n, message);
+					self.report_flow(diagnostic);
+					return;
+				}
+			}
+			if changed.is_empty() {
 				continue;
 			}
 			// the references the function reads (top-level locals are not
@@ -2337,16 +2298,70 @@ impl Walker<'_> {
 		let Some(changed) = self.changed_arguments(changed, arguments) else {
 			return;
 		};
-		let read = self.module_values_named(declaration);
+		let read = self.module_values_used(declaration);
 		self.report_read_aliasing(n, callee, &changed, read);
 	}
 
-	/// The module-level `mutable` values the body of the function declared
-	/// at `declaration` names, or the bodies of the functions of this file
-	/// it names.
-	fn module_values_named(&self, declaration: NodeId) -> Vec<SymbolId> {
-		let mut read: Vec<SymbolId> = Vec::new();
-		let mut walked = vec![declaration];
+	/// The module-level `mutable` values the function declared at
+	/// `declaration` names, or the functions of this file it names do:
+	/// computed once per function (`Walker::module_values_used`), by a walk
+	/// in post-order that reuses what is known. A function in a cycle of
+	/// calls is not remembered (its set waits for the whole cycle).
+	fn module_values_used(&mut self, declaration: NodeId) -> Vec<SymbolId> {
+		if let Some(known) = self.module_values_used.get(&declaration) {
+			return known.clone();
+		}
+		struct Frame {
+			declaration: NodeId,
+			values: Vec<SymbolId>,
+			callees: Vec<NodeId>,
+			cyclic: bool,
+		}
+		let (values, callees) = self.module_values_named(declaration);
+		let mut path = vec![Frame {
+			declaration,
+			values,
+			callees,
+			cyclic: false,
+		}];
+		loop {
+			let top = path.len() - 1;
+			if let Some(callee) = path[top].callees.pop() {
+				if let Some(known) = self.module_values_used.get(&callee) {
+					path[top].values.extend(known.iter().copied());
+				} else if path.iter().any(|frame| frame.declaration == callee) {
+					path[top].cyclic = true;
+				} else {
+					let (values, callees) = self.module_values_named(callee);
+					path.push(Frame {
+						declaration: callee,
+						values,
+						callees,
+						cyclic: false,
+					});
+				}
+				continue;
+			}
+			let mut done = path.pop().expect("the frame just looked at");
+			done.values.sort_unstable();
+			done.values.dedup();
+			if !done.cyclic {
+				self.module_values_used
+					.insert(done.declaration, done.values.clone());
+			}
+			let Some(parent) = path.last_mut() else {
+				return done.values;
+			};
+			parent.values.extend(done.values);
+			parent.cyclic |= done.cyclic;
+		}
+	}
+
+	/// The module-level `mutable` values the body of a function names, and the
+	/// functions of this file it names.
+	fn module_values_named(&self, declaration: NodeId) -> (Vec<SymbolId>, Vec<NodeId>) {
+		let mut values: Vec<SymbolId> = Vec::new();
+		let mut callees: Vec<NodeId> = Vec::new();
 		let mut stack: Vec<NodeId> = self
 			.a
 			.functions
@@ -2361,25 +2376,74 @@ impl Walker<'_> {
 					.has_flags(node, crate::analysis::NodeFlags::TYPE_EXPR)
 				&& let Resolution::Local(symbol) = self.a.resolution(node)
 			{
-				let symbol_data = self.a.symbols.symbol(symbol);
-				if symbol_data.kind == SymbolKind::Mutable
-					&& self.is_module_level(symbol)
-					&& !read.contains(&symbol)
-				{
-					read.push(symbol);
+				let data = self.a.symbols.symbol(symbol);
+				if data.kind == SymbolKind::Mutable && self.is_module_level(symbol) {
+					values.push(symbol);
 				}
-				// a function it calls or passes: what that one names
-				if symbol_data.kind == SymbolKind::Function
-					&& !walked.contains(&symbol_data.decl_node)
-					&& let Some(info) = self.a.functions.get(&symbol_data.decl_node)
+				if data.kind == SymbolKind::Function
+					&& data.decl_node != declaration
+					&& self.a.functions.contains_key(&data.decl_node)
 				{
-					walked.push(symbol_data.decl_node);
-					stack.push(info.body);
+					callees.push(data.decl_node);
 				}
 			}
 			stack.extend(syntax::children(&self.tree, node));
 		}
-		read
+		(values, callees)
+	}
+
+	/// What a callee uses besides its arguments: the places the call changes,
+	/// what a local callee captures, and the module-level values it uses
+	/// (through the interface for a function of another file).
+	fn callee_uses(
+		&mut self,
+		kind: Callee,
+		callee: NodeId,
+		changed: &[(PlaceId, bool, Option<NodeId>)],
+	) -> Vec<PlaceId> {
+		let mut places: Vec<PlaceId> = changed.iter().map(|&(place, _, _)| place).collect();
+		let symbols = match kind {
+			Callee::Function(declaration) => {
+				let mut symbols = self.module_values_used(declaration);
+				if let Some(info) = self.a.functions.get(&declaration) {
+					symbols.extend(info.captures.iter().copied());
+				}
+				symbols
+			}
+			Callee::Value => self.external_module_values(callee),
+			_ => Vec::new(),
+		};
+		for symbol in symbols {
+			places.extend(self.symbol_places(symbol));
+		}
+		places
+	}
+
+	/// The captured places a function literal given to the call `n` changes,
+	/// recorded where it was created (`check_lambda`). The literal is an
+	/// argument of `n`, so its entries are in the suffix of `value_changes`
+	/// recorded inside the span of `n`, which ends at the first entry outside.
+	fn literal_changes(&self, n: NodeId, lambda: NodeId) -> Vec<PlaceId> {
+		let span = self.span(n);
+		self.body
+			.value_changes
+			.iter()
+			.rev()
+			.take_while(|change| {
+				let call = self.span(change.call);
+				call.start >= span.start && call.end <= span.end
+			})
+			.filter(|change| change.call == lambda)
+			.map(|change| change.place)
+			.collect()
+	}
+
+	/// Whether a call is given a function.
+	fn has_function_argument(&self, info: &crate::analysis::CallInfo) -> bool {
+		info.arguments.iter().any(|argument| {
+			matches!(argument, Argument::Given(value)
+				if matches!(self.s.types.kind(self.type_of(*value)), TypeKind::Function(_)))
+		})
 	}
 
 	/// The changes of a call to its parameters' arguments, not to its
@@ -2418,6 +2482,13 @@ impl Walker<'_> {
 		let Some(changed) = self.changed_arguments(changed, arguments) else {
 			return;
 		};
+		let read = self.external_module_values(callee);
+		self.report_read_aliasing(n, name, &changed, read);
+	}
+
+	/// The module-level `mutable` values a function of another file uses,
+	/// from its file's interface.
+	fn external_module_values(&mut self, callee: NodeId) -> Vec<SymbolId> {
 		let symbol = match self.view(self.strip_groups(callee)) {
 			View::Name(_) => self.a.resolution(self.strip_groups(callee)),
 			View::Access { members, .. } => members
@@ -2426,10 +2497,10 @@ impl Walker<'_> {
 			_ => Resolution::Unresolved,
 		};
 		let Resolution::Local(symbol) = symbol else {
-			return;
+			return Vec::new();
 		};
 		let Some((module, decl)) = self.proxy_decl(symbol) else {
-			return;
+			return Vec::new();
 		};
 		let Some(uses) = self
 			.s
@@ -2437,7 +2508,7 @@ impl Walker<'_> {
 			.and_then(|interface| interface.declared.get(&decl))
 			.map(|declared| declared.uses.clone())
 		else {
-			return;
+			return Vec::new();
 		};
 		let mut read: Vec<SymbolId> = Vec::new();
 		for key in uses {
@@ -2462,7 +2533,7 @@ impl Walker<'_> {
 				read.push(value);
 			}
 		}
-		self.report_read_aliasing(n, name, &changed, read);
+		read
 	}
 
 	/// `REF013` when a changed argument may overlap a module-level value

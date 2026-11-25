@@ -1,0 +1,15 @@
+-- The callee, in another file, holds a reference into its module-level
+-- `names` across the function it is given, which replaces `names`.
+-- file: library/names.fa
+export mutable: Array<String> = ["first", "second"]
+-- file: library/peekFirst.fa
+export function = (action: () => Integer): String throws IndexError => {
+	use first = try names[0]
+	let added = action()
+	"{first} {added}"
+}
+-- file: application/peekReplaced.fa
+export function = (): String throws IndexError mutates library.names => try library.peekFirst(() => { -- error: REF013
+	library.names = ["replaced"]
+	1
+})

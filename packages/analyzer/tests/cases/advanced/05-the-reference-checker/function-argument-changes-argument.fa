@@ -64,3 +64,28 @@ function refused = (): Integer throws IndexError mutates top => {
 	})
 	first + second + third + fourth + fifth + sixth + seventh + mapped.length
 }
+
+-- the callee is a local function: it reaches the caller's locals through
+-- what it captures
+function localCallees = (): String throws IndexError => {
+	mutable items = [1, 2, 3]
+	function runLocal = (action: () => Integer): Integer throws IndexError => {
+		try items[0] += action()
+		(try items[0]) + items.length
+	}
+	let changed = try runLocal(() => { -- error: REF013
+		items.push(4)
+		1
+	})
+	mutable names = ["first", "second"]
+	function peekLocal = (action: () => Integer): String throws IndexError => {
+		use first = try names[0]
+		let added = action()
+		"{first} {added}"
+	}
+	let read = try peekLocal(() => { -- error: REF013
+		names = ["replaced"]
+		1
+	})
+	"{changed} {read}"
+}

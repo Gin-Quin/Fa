@@ -10,6 +10,11 @@
 //! by the next iteration, inside a closure it may be read later. A use
 //! through a `use` alias, and a call of a local function that captures the
 //! local, are uses of it.
+//!
+//! A binding read by code that runs later is in use until the end of its
+//! scope, so no read of it moves (`read_later`): what an escaping closure,
+//! a local function used as a value, a started block or call, or a `watch`
+//! body captures, and a module-level value read by any function body.
 
 use crate::analysis::NodeFlags;
 use crate::check::Walker;
@@ -43,8 +48,12 @@ impl Walker<'_> {
 		let Some(&(loops, functions)) = self.declaration_depths.get(&symbol) else {
 			return;
 		};
-		let movable =
-			loops == self.body.loops.len() as u32 && functions == self.body.functions.len() as u32;
+		let depth = self.body.functions.len() as u32;
+		// a module-level value is not captured: the function reads it when it runs
+		if functions == 0 && depth > 0 {
+			self.read_later.insert(symbol);
+		}
+		let movable = loops == self.body.loops.len() as u32 && functions == depth;
 		self.last_uses.insert(symbol, LastUse { node: n, movable });
 	}
 
@@ -84,13 +93,19 @@ impl Walker<'_> {
 					for capture in info.captures.clone() {
 						self.note_use(NodeId(u32::MAX), capture);
 						if value {
-							self.pinned_captures.insert(capture);
+							self.read_later.insert(capture);
 						}
 					}
 				}
 			}
 			_ => {}
 		}
+	}
+
+	/// What a closure that runs later captures (an escaping lambda, a started
+	/// block, a `watch` body): read when it runs, never moved.
+	pub(crate) fn note_read_later(&mut self, captures: &[SymbolId]) {
+		self.read_later.extend(captures.iter().copied());
 	}
 
 	/// At the end of the walk: the `MOVE` flag on each last use that is a copy.
@@ -104,7 +119,7 @@ impl Walker<'_> {
 			if !last.movable
 				|| last.node.0 == u32::MAX
 				|| !self.copy_sites.contains(&last.node)
-				|| self.pinned_captures.contains(&symbol)
+				|| self.read_later.contains(&symbol)
 			{
 				continue;
 			}

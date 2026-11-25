@@ -461,6 +461,11 @@ impl Walker<'_> {
 
 	// ── start ─────────────────────────────────────────────────────────────
 
+	/// Whether a call is the operand of `start` (its callee runs later).
+	pub(super) fn is_started_call(&self, call: NodeId) -> bool {
+		self.tasks.modes.get(&call) == Some(&Mode::Started)
+	}
+
 	/// `start call` or `start do { … }`.
 	pub(super) fn check_start(
 		&mut self,
@@ -649,6 +654,7 @@ impl Walker<'_> {
 		let throws = cx.throws;
 		let returned = cx.returned;
 		let captures = cx.captures.clone();
+		self.note_read_later(&captures);
 		self.finish_function_async(&cx, node, None, Mode::Started);
 		if detached {
 			// it outlives the statement: it copies what it captures (A12)
@@ -1849,6 +1855,12 @@ impl Walker<'_> {
 				reads.extend(self.places_of(value));
 			}
 		}
+		// the task reads them when it runs: they are never moved (moves.rs)
+		let roots: Vec<SymbolId> = reads
+			.iter()
+			.filter_map(|&place| self.place_symbol(place))
+			.collect();
+		self.note_read_later(&roots);
 		self.add_task(
 			n,
 			Borrow {

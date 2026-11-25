@@ -2792,6 +2792,7 @@ impl Walker<'_> {
 			.get(&lambda)
 			.map(|info| info.captures.clone())
 			.unwrap_or_default();
+		self.note_read_later(&captured);
 		for symbol in captured {
 			if !self.is_moved_handle(self.a.symbols.symbol(symbol).ty) {
 				continue;

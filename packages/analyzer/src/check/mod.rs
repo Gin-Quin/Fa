@@ -498,9 +498,10 @@ pub struct Walker<'s> {
 	pub(crate) lambda_call_writes: Option<Vec<(PlaceId, bool, NodeId)>>,
 	/// The callee name of the call being checked (`moves.rs`).
 	pub(crate) callee_name_node: Option<NodeId>,
-	/// The locals captured by a local function used as a value (`let call =
-	/// show`): read whenever it is called, never moved (`moves.rs`).
-	pub(crate) pinned_captures: rustc_hash::FxHashSet<SymbolId>,
+	/// The bindings read by code that runs later (an escaping closure, a
+	/// local function used as a value, a started task, a `watch` body, a
+	/// function reading a module-level value): never moved (`moves.rs`).
+	pub(crate) read_later: rustc_hash::FxHashSet<SymbolId>,
 	/// The effects written in each function's signature, by lambda node.
 	pub(crate) declared_effect_sets: FxHashMap<NodeId, crate::ids::EffectSetId>,
 	/// The captured locals each closure writes, with the write (by lambda
@@ -689,7 +690,7 @@ pub fn analyze(session: &mut Session, file: FileId) {
 		parents: std::cell::OnceCell::new(),
 		lambda_call_writes: None,
 		callee_name_node: None,
-		pinned_captures: rustc_hash::FxHashSet::default(),
+		read_later: rustc_hash::FxHashSet::default(),
 		parallel: Vec::new(),
 		parallel_callbacks: rustc_hash::FxHashSet::default(),
 		parallel_views: Vec::new(),

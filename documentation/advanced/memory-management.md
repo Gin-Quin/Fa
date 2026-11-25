@@ -104,6 +104,8 @@ function choose = (flag: Boolean): Array<Integer> => {
 console.log(choose(true), choose(false))
 ```
 
+Code that runs later reads a value when it runs, not where it is written: a function value that escapes or is used as a value, a started block or call (with its arguments), a `watch` body, and any function reading a module-level value keep what they read in use while they are live. A later copy of that value is a copy, never a move.
+
 The compiler must prove exclusive ownership. A borrowed parameter, a `use` alias, an iteration variable, an indexed element of a collection that stays live, or an imported module value cannot silently surrender its owner's storage. Use `copy` to obtain independent copyable data; use `take` to remove an element with ownership. The fields of a last-use data record, fresh or already bound, may transfer while its unused fields are destroyed. A resource's fields cannot move out from under `destroy`: transfer the whole resource, or explicitly copy a copyable data field.
 
 #### Partial field moves
@@ -446,6 +448,8 @@ Copy/read/write/drop operations and binary worker codecs are generated at build 
 ### Integration status
 
 The `copy` syntax and existing copy operations are available in this slice. The category predicates, `MEM004`, complete `MEM003`, alias/branch/loop moves, unique-resource borrows, portable generic/capture conditions, recursive moves and binary transport are the subsequent ownership slices. The rules above are the specification those slices must satisfy; current acceptance of a prohibited copy is not permission to rely on it.
+
+The analyzer applies the rule of code that runs later in its conservative form: a binding read by such code (the captures of an escaping closure, of a local function used as a value, of a started block, of a started call and its arguments, of a `watch` body or `derived` value, and a module-level binding read by any function body) is in use until the end of its scope, so no read of it is a move (`read_later` in `check/moves.rs`). A callback that does not escape and a direct call of a local function don't pin what they read. A liveness graph of function values is the next slice.
 
 ### Complete-owner link operations
 

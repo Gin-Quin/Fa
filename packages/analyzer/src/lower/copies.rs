@@ -99,9 +99,10 @@ pub fn result_inputs(tree: &TypedSyntaxTree, node: NodeId) -> Option<Vec<NodeId>
 	})
 }
 
-/// The root of the place a value may be read from: [`root`], or for a
-/// conditional value, the place of one of its branches (a loop's `break`
-/// values), a mutable one first; through an optional chain, its receiver's.
+/// The root of the place a value may be read from: [`root`] of a name,
+/// the place of the target of an access, an index or an optional access,
+/// or for a conditional value, the place of one of its branches (a loop's
+/// `break` values), a mutable one first.
 pub fn value_place_root(
 	tree: &TypedSyntaxTree,
 	analysis: &Analysis,
@@ -110,8 +111,13 @@ pub fn value_place_root(
 	let branches = match (result_inputs(tree, n), syntax::view(tree, n)) {
 		(Some(branches), _) => branches,
 		(None, View::Loop(_)) => analysis.loop_results.get(&n).cloned().unwrap_or_default(),
-		// `holder?.items`: the place of the receiver, when it is present
-		(None, View::OptionalAccess { target, .. }) => vec![target],
+		// `a.b`, `a[i]`, `a?.b`, `(a ?? b).c`: a part of the target's place
+		(
+			None,
+			View::Access { target, .. }
+			| View::Index { target, .. }
+			| View::OptionalAccess { target, .. },
+		) => vec![target],
 		// `items.get(0)`, `scores.values()`: elements of the receiver's place
 		(None, View::Call { .. }) => vec![element_view(tree, analysis, n)?.0],
 		(None, _) => return root(tree, analysis, n),

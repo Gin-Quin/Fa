@@ -1,8 +1,12 @@
 -- a place read through an optional chain, stored into a `mutable` local or
--- a field, is copied: the source is unchanged (review of E2, C1); a group,
--- a `??` and a nested chain read the same place
+-- a field, is copied: the source is unchanged (review of E2, C1 and C1b); a
+-- group, a `??`, a member after the optional step, two optional steps,
+-- and an index of a `??` over a chain (there is no optional index) read the
+-- same place
 type Holder = { items: Array<Integer> }
 type Outer = { inner: Holder }
+type Maybe = { inner: Holder? }
+type Table = { rows: Array<Array<Integer>> }
 function grow = (holder: Holder?): Integer => {
 	mutable items = holder?.items ?? [0]
 	items.push(9)
@@ -24,9 +28,30 @@ function intoField = (holder: Holder?): Integer => {
 	box.items.push(9)
 	box.items.length
 }
+function memberAfterOptional = (outer: Outer?): Integer => {
+	mutable items = outer?.inner.items ?? [0]
+	items.push(9)
+	items.length
+}
+function twoOptionalSteps = (maybe: Maybe?): Integer => {
+	mutable items = maybe?.inner?.items ?? [0]
+	items.push(9)
+	items.length
+}
+function indexAfterOptional = (table: Table?): Integer => {
+	mutable row = (table?.rows ?? [[0]])[0] catch _error => [0]
+	row.push(9)
+	row.length
+}
 let holder: Holder = { items = [1] }
 let outer: Outer = { inner = { items = [1] } }
 console.log(grow(holder), holder.items.length) -- prints: 2 1
 console.log(viaGroup(holder), holder.items.length) -- prints: 2 1
 console.log(viaNested(outer), outer.inner.items.length) -- prints: 2 1
 console.log(intoField(holder), holder.items.length) -- prints: 2 1
+let other: Outer = { inner = { items = [1] } }
+console.log(memberAfterOptional(other), other.inner.items.length) -- prints: 2 1
+let maybe: Maybe = { inner = { items = [1] } }
+console.log(twoOptionalSteps(maybe), maybe.inner?.items.length ?? 0) -- prints: 2 1
+let table: Table = { rows = [[1]] }
+console.log(indexAfterOptional(table), table.rows[0].length catch _error => 0) -- prints: 2 1

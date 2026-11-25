@@ -142,6 +142,8 @@ impl Walker<'_> {
 		self.body.requirements = inner.requirements;
 		if let Some(cx) = &cx {
 			self.finish_captures(cx, node, None);
+			// it runs again later: what it reads is never moved (moves.rs)
+			self.note_read_later(&cx.captures);
 			// the reactive values it may write lose their facts between statements
 			if kind == ReactiveBody::Watch {
 				for entry in &cx.effects {

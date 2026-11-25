@@ -64,7 +64,8 @@ fn strings_and_bytes_agree_on_javascript_targets() {
 				.lines()
 				.filter_map(|line| line.strip_prefix("-- prints: "))
 				.collect::<Vec<_>>()
-				.join("\n") + "\n";
+				.join("\n")
+				+ "\n";
 			assert_eq!(
 				String::from_utf8(result.stdout).unwrap(),
 				expected,

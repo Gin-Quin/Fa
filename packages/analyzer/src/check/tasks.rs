@@ -461,6 +461,11 @@ impl Walker<'_> {
 
 	// ── start ─────────────────────────────────────────────────────────────
 
+	/// Whether a call is the operand of `start` (its callee runs later).
+	pub(super) fn is_started_call(&self, call: NodeId) -> bool {
+		self.tasks.modes.get(&call) == Some(&Mode::Started)
+	}
+
 	/// `start call` or `start do { … }`.
 	pub(super) fn check_start(
 		&mut self,
@@ -649,6 +654,7 @@ impl Walker<'_> {
 		let throws = cx.throws;
 		let returned = cx.returned;
 		let captures = cx.captures.clone();
+		self.note_read_later(&captures);
 		self.finish_function_async(&cx, node, None, Mode::Started);
 		if detached {
 			// it outlives the statement: it copies what it captures (A12)
@@ -1335,7 +1341,8 @@ impl Walker<'_> {
 				&& matches!(
 					self.a.symbols.symbol(symbol).kind,
 					SymbolKind::Let | SymbolKind::Mutable
-				) && self.body.flow.reachable
+				)
+				&& self.body.flow.reachable
 				&& !self
 					.body
 					.flow

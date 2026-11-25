@@ -832,39 +832,40 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 						&function.as_global_value().as_pointer_value(),
 					)
 					.is_some()
-				}) || [
-			"fa_string_split_views",
-			"fa_string_split_nonempty_views",
-			"fa_string_split_views_into",
-		]
-		.into_iter()
-		.filter_map(|name| self.module.get_function(name))
-		.any(|function| {
-			use inkwell::values::{AnyValueEnum, BasicValue, BasicValueEnum, CallSiteValue};
+				})
+			|| [
+				"fa_string_split_views",
+				"fa_string_split_nonempty_views",
+				"fa_string_split_views_into",
+			]
+			.into_iter()
+			.filter_map(|name| self.module.get_function(name))
+			.any(|function| {
+				use inkwell::values::{AnyValueEnum, BasicValue, BasicValueEnum, CallSiteValue};
 
-			let mut next = function
-				.as_global_value()
-				.as_pointer_value()
-				.get_first_use();
-			while let Some(usage) = next {
-				let instruction = match usage.get_user() {
-					AnyValueEnum::InstructionValue(instruction) => Some(instruction),
-					other => BasicValueEnum::try_from(other)
-						.ok()
-						.and_then(|value| value.as_instruction_value()),
-				};
-				if !instruction
-					.and_then(|instruction| CallSiteValue::try_from(instruction).ok())
-					.is_some_and(|call| {
-						call.get_string_attribute(AttributeLoc::Function, CANONICAL_SPLIT)
-							.is_some()
-					}) {
-					return true;
+				let mut next = function
+					.as_global_value()
+					.as_pointer_value()
+					.get_first_use();
+				while let Some(usage) = next {
+					let instruction = match usage.get_user() {
+						AnyValueEnum::InstructionValue(instruction) => Some(instruction),
+						other => BasicValueEnum::try_from(other)
+							.ok()
+							.and_then(|value| value.as_instruction_value()),
+					};
+					if !instruction
+						.and_then(|instruction| CallSiteValue::try_from(instruction).ok())
+						.is_some_and(|call| {
+							call.get_string_attribute(AttributeLoc::Function, CANONICAL_SPLIT)
+								.is_some()
+						}) {
+						return true;
+					}
+					next = usage.get_next_use();
 				}
-				next = usage.get_next_use();
-			}
-			false
-		});
+				false
+			});
 		if let Some(flag) = self.module.get_global("fa_virtual_string_slices") {
 			flag.set_initializer(
 				&self
@@ -1843,7 +1844,8 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 					let declared = self.tree.spans[data.decl_node.index()];
 					let outside = declared.start < span.start || declared.start >= span.end;
 					if matches!(data.kind, SymbolKind::Let | SymbolKind::Mutable)
-						&& outside && self.owner_of_scope(data.scope).is_none()
+						&& outside
+						&& self.owner_of_scope(data.scope).is_none()
 					{
 						self.shared.insert(symbol, ());
 					}

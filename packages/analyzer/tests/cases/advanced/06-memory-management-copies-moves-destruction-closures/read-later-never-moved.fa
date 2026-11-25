@@ -1,0 +1,51 @@
+-- docs: memory-management.md, "Last uses and moves": a value read by code that
+-- runs later is in use until the end of its scope, so no read of it is a move
+
+-- a module-level value read by a function used as a value
+let original = [1, 2, 3]
+function total = (): Integer => original.length
+let handlers = [total]
+mutable target = original
+target.push(4)
+console.log(handlers[0](), target.length) -- prints: 3 4
+
+-- the same function in an object field
+type Counter = { read: () => Integer }
+let counted = [1, 2, 3]
+function count = (): Integer => counted.length
+let counter = Counter { read = count }
+mutable grown = counted
+grown.push(4)
+console.log(counter.read(), grown.length) -- prints: 3 4
+
+-- an escaping lambda
+function runEscaping = (): Integer => {
+	let items = [1, 2, 3]
+	mutable readers: GrowingArray<() => Integer> = []
+	readers.push(() => items.length)
+	mutable other = items
+	other.push(4)
+	readers[0]()
+}
+console.log(runEscaping()) -- prints: 3
+
+-- a started block
+async function runStartedBlock = (): Integer => {
+	let items = [1, 2, 3]
+	let task = start do { items.length }
+	mutable other = items
+	other.push(4)
+	await task
+}
+console.log(await runStartedBlock()) -- prints: 3
+
+-- a started call of a local function
+async function runStartedCall = (): Integer => {
+	let items = [1, 2, 3]
+	async function length = (): Integer => items.length
+	let task = start length()
+	mutable other = items
+	other.push(4)
+	await task
+}
+console.log(await runStartedCall()) -- prints: 3

@@ -45,7 +45,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				let declared = self.tree.spans[data.decl_node.index()];
 				let outside = declared.start < span.start || declared.start >= span.end;
 				if variable
-					&& outside && self.owner_of_scope(data.scope).is_some()
+					&& outside
+					&& self.owner_of_scope(data.scope).is_some()
 					&& !captures.contains(&symbol)
 				{
 					captures.push(symbol);

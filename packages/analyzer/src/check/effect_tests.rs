@@ -258,6 +258,22 @@ fn last_uses_that_copy_are_moves() {
 	assert!(!moved(source, 4, "item"));
 }
 
+/// A binding read by code that runs later is never moved; a callback run
+/// during its call doesn't cost the move (`moves.rs`).
+#[test]
+fn a_value_read_by_code_that_runs_later_is_never_moved() {
+	let callback = include_str!("../../../../design/reviews/repros/ownership-enforcement/c5.fa");
+	assert!(moved(callback, 5, "items"));
+	let escaping = "function run = (): Integer => {\n\tlet items = [1]\n\tmutable readers: GrowingArray<() => Integer> = []\n\treaders.push(() => items.length)\n\tmutable other = items\n\treaders[0]()\n}\n";
+	assert!(!moved(escaping, 5, "items"));
+	let started = "async function run = (): Integer => {\n\tlet items = [1]\n\tlet task = start do { items.length }\n\tmutable other = items\n\tawait task\n}\n";
+	assert!(!moved(started, 4, "items"));
+	let started_call = "async function run = (): Integer => {\n\tlet items = [1]\n\tasync function count = (): Integer => items.length\n\tlet task = start count()\n\tmutable other = items\n\tawait task\n}\n";
+	assert!(!moved(started_call, 5, "items"));
+	let module_level = "let items = [1]\nfunction count = (): Integer => items.length\nlet counted = count\nmutable other = items\n";
+	assert!(!moved(module_level, 4, "items"));
+}
+
 /// Review 34-35: an invalidated reference is reported once per invalidation,
 /// and the fix never repeats a call that would add another element.
 #[test]

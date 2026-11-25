@@ -175,8 +175,11 @@ impl Walker<'_> {
 		if syntax::is_angle_application(&self.tree, n) {
 			return self.not_generic_function(n, callee);
 		}
-		// a local function called by name is not used as a value (moves.rs)
-		let saved_callee = self.callee_name_node.replace(self.strip_groups(callee));
+		// a local function called by name is not used as a value, unless the
+		// call is started: it runs later (moves.rs)
+		let started = self.is_started_call(n);
+		let called = (!started).then(|| self.strip_groups(callee));
+		let saved_callee = std::mem::replace(&mut self.callee_name_node, called);
 		let callee_ty = self.check(callee, None);
 		self.callee_name_node = saved_callee;
 		// `numbers.parallel().map(f)`: `f` follows the rules of a parallel body
@@ -264,7 +267,8 @@ impl Walker<'_> {
 			.filter(|(value, _)| {
 				matches!(self.view(self.strip_groups(*value)), View::Lambda { .. })
 			})
-			.count() >= 2;
+			.count()
+			>= 2;
 		// a lambda argument may run inside the callee after the callee's own
 		// effects: its entry facts drop the places they change (found once
 		// the arguments before it are checked), and those its siblings write
@@ -350,10 +354,11 @@ impl Walker<'_> {
 				}
 			}
 			if round == 0
-				&& siblings && self
-				.lambda_call_writes
-				.as_ref()
-				.is_some_and(|writes| !writes.is_empty())
+				&& siblings
+				&& self
+					.lambda_call_writes
+					.as_ref()
+					.is_some_and(|writes| !writes.is_empty())
 			{
 				rounds = 2;
 			}

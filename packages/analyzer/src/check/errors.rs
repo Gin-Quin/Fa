@@ -419,7 +419,8 @@ impl Walker<'_> {
 				.s
 				.types
 				.sym_list(self.s.types.nominal(nominal).members)
-				.len() == 1
+				.len()
+				== 1
 			&& self.s.types.mask_has(mask, 0)
 		{
 			let member = self.s.types.member(nominal, 0);

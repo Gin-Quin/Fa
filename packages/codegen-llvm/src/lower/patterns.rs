@@ -801,7 +801,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			.iter()
 			.filter(|s| span.start <= s.start && s.end <= span.end)
 			.take(201)
-			.count() <= 200;
+			.count()
+			<= 200;
 		// one version inside another would double the code again
 		if self.tasks.asynchronous || self.versioned_characters || !small_body {
 			return self.for_character_path(node, pattern, has_index, text, body, None);

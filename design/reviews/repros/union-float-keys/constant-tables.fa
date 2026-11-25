@@ -1,0 +1,13 @@
+type Scalar = Float | String
+static constantSet: Set<Scalar> = [0.0 / 0.0, -(0.0 / 0.0), -0.0, 0.0, "text"]
+static constantMap: Map<Scalar, Integer> = [(0.0 / 0.0, 1), (-(0.0 / 0.0), 2), (-0.0, 3), (0.0, 4), ("text", 5)]
+function exercise = (nan: Float, zero: Float) => {
+	let unionSet: Set<Scalar> = [0.0 / 0.0, -(0.0 / 0.0), -0.0, 0.0, "text"]
+	let unionMap: Map<Scalar, Integer> = [(0.0 / 0.0, 1), (-(0.0 / 0.0), 2), (-0.0, 3), (0.0, 4), ("text", 5)]
+	let scalarSet: Set<Float> = [0.0 / 0.0, -(0.0 / 0.0), -0.0, 0.0]
+	let scalarMap: Map<Float, Integer> = [(0.0 / 0.0, 1), (-(0.0 / 0.0), 2), (-0.0, 3), (0.0, 4)]
+	console.log(unionSet.size, unionSet.includes(nan), unionSet.includes(zero), unionMap.size, unionMap.get(nan) ?? 0, unionMap.get(zero) ?? 0)
+	console.log(constantSet.size, constantSet.includes(nan), constantSet.includes(zero), constantMap.size, constantMap.get(nan) ?? 0, constantMap.get(zero) ?? 0)
+	console.log(scalarSet.size, scalarSet.includes(nan), scalarSet.includes(zero), scalarMap.size, scalarMap.get(nan) ?? 0, scalarMap.get(zero) ?? 0)
+}
+exercise(-(0.0 / 0.0), -0.0)

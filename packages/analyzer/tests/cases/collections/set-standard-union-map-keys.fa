@@ -1,0 +1,22 @@
+-- The same union NaN as a map key, and ordinary `==` (IEEE) on a union holding NaN.
+let nan = 0.0 / 0.0
+mutable map: Map<Float | Boolean, Integer> = []
+map[nan] = 1
+map[nan] = 2
+let u: Float | Boolean = nan
+let v: Float | Boolean = nan
+console.log(map.size, map.get(nan) ?? 0, u == v, u == u) -- prints: 1 2 false false
+-- A `Map<Float | String, Integer>` updated through NaN and signed-zero keys.
+let negativeNan = -(0.0 / 0.0)
+mutable counts: Map<Float | String, Integer> = []
+counts[nan] = 1
+counts[negativeNan] = (counts.get(nan) ?? 0) + 1
+counts[-0.0] = 10
+counts[0.0] = (counts.get(-0.0) ?? 0) + 1
+counts["text"] = 100
+console.log(counts.size, counts.get(negativeNan) ?? 0, counts.get(0.0) ?? 0, counts.delete(nan), counts.size) -- prints: 3 2 11 true 2
+-- A union key inside a tuple key.
+mutable pairs: Map<Tuple<Float | Boolean, String>, Integer> = []
+pairs[(nan, "a")] = 1
+pairs[(negativeNan, "a")] = 2
+console.log(pairs.size, pairs.get((nan, "a")) ?? 0) -- prints: 1 2

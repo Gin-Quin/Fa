@@ -1,0 +1,9 @@
+type Scalar = Float | String
+static notANumber = 0.0 / 0.0
+function classify = (value: Scalar): Integer => when value is {
+	notANumber => 1
+	0.0 => 2
+	Float => 3
+	String => 4
+}
+console.log(@classify(0.0 / 0.0), classify(0.0 / 0.0), @classify(-0.0), classify(-0.0))

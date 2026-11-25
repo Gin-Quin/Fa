@@ -354,7 +354,12 @@ impl Builder<'_, '_> {
 					}),
 					_ => None,
 				};
-				let end = self.end(node, next, exits, defines);
+				let mut end = self.end(node, next, exits, defines);
+				// until M4, the replaced value stays in use up to its replacement
+				// (`design/todo.md`, "the liveness keeps a replaced binding")
+				if let Some(symbol) = defines {
+					end = self.event(smallvec![symbol], None, smallvec![end]);
+				}
 				let value = value.map_or(end, |value| self.expression(value, end, exits));
 				// a name assigned is written, not read
 				if defines.is_some() {

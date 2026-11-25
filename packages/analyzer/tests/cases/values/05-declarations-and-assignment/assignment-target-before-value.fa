@@ -85,3 +85,16 @@ function compileTimeOrder = (): String => recordAssignments() catch _ => "index 
 static compiled = compileTimeOrder()
 console.log(compiled) -- prints: target value target value target [10, 22, 3] [{ x = 2, y = 1 }]
 console.log(compileTimeOrder()) -- prints: target value target value target [10, 22, 3] [{ x = 2, y = 1 }]
+
+-- a call in the target that changes the collection runs before its address:
+-- accepted (the rule is about the value)
+function growAndPoint = (items: Array<Integer>): Integer mutates items => {
+	items.push(4)
+	0
+}
+function assignThroughGrowingTarget = (): String throws IndexError => {
+	mutable items = [1, 2, 3]
+	try items[growAndPoint(items)] = 7
+	"{items}"
+}
+console.log(assignThroughGrowingTarget() catch _ => "index error") -- prints: [7, 2, 3, 4]

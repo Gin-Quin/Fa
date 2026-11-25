@@ -2147,12 +2147,21 @@ impl Walker<'_> {
 		}
 	}
 
-	/// `REF013`: a call or an assignment inside the assignment `n` (in its
-	/// value or its target) changes or invalidates the place it writes, `items[index] =
+	/// `REF013`: a call or an assignment inside the value of the assignment
+	/// `n` changes or invalidates the place it writes, `items[index] =
 	/// grow(items)` (reference-checking.md, "Arguments that alias"). Its
 	/// calls are the last ones recorded, inside its span.
 	fn check_assignment_aliasing(&mut self, target: NodeId, n: NodeId) {
-		let span = self.span(n);
+		// the calls of the value: one in the target runs before its address
+		let value = match self.view(n) {
+			View::Assignment {
+				value: Some(value), ..
+			}
+			| View::CompoundAssignment { value, .. }
+			| View::UpdateFields { value, .. } => value,
+			_ => return,
+		};
+		let span = self.span(value);
 		let depth = self.body.functions.len();
 		let changes: Vec<ValueChange> = self
 			.body
@@ -2163,8 +2172,7 @@ impl Walker<'_> {
 				let call = self.span(change.call);
 				call.start >= span.start && call.end <= span.end
 			})
-			// its own write, from an earlier walk of a loop body
-			.filter(|change| change.depth == depth && change.call != n)
+			.filter(|change| change.depth == depth)
 			.copied()
 			.collect();
 		if changes.is_empty() {

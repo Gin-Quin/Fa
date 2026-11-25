@@ -3295,3 +3295,29 @@ Decided by the engineer of E2 (implementation details):
   byte-identical. The returned value keeps one rule of its own: a local the function owns (a
   `mutable`, or a `let` of a fresh value) is returned without a copy, which is a move the liveness
   does not grant yet (see `design/todo.md`).
+
+## The two working designs, and three sentences the pages lacked (lead, 2026-11-25)
+
+[`resolved-forms.md`](resolved-forms.md) (the forms the three engines read, the built-in enum, the
+ratchet) and [`analyzer-data-model.md`](analyzer-data-model.md) (dense tables, atoms, per-worker
+buffers; the flat tree last) are adopted as **working designs**: each was reviewed twice before any
+code ([forms](reviews/resolved-forms-design-review-2026-11-25.md),
+[data model](reviews/analyzer-data-model-design-review-2026-11-25.md)), and what the reviews left
+unsettled is written in each note's "Open" section rather than decided in a hurry: the end of a
+lifetime with conditional ownership, the single shared type store, the layout of the flat tree. A
+task is cut from a note only when the note gives its failing case and its gate; a family listed as
+open needs its own design first. The forms change no behaviour of the engines: they state what the
+generators do today (the arithmetic check policy included), and behaviour changes only through a
+task that says so.
+
+Three language points, each to be written in its page by the task that touches it, after a probe on
+the three engines:
+
+1. In `target += value`, the target is evaluated once to a place, its old value is read, then
+   `value` is evaluated, then the result is stored (JavaScript's order).
+2. In an object literal, the written fields and the spreads are evaluated in source order, each
+   once, then the defaults of the omitted fields in declaration order (as a call does with its
+   omitted parameters).
+3. A task that is cancelled runs its scope exits and none of its `catch` handlers; a `catch` sees
+   `Cancelled` only when it awaits another task that was cancelled.
+

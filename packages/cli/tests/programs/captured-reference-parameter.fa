@@ -1,0 +1,13 @@
+-- A reference parameter into a columnar (a row), captured by a local function
+type Item = { name: String, count: Integer }
+function direct = (people: Columnar<Item>, item: Item in people): Integer => item.count
+function parameter = (people: Columnar<Item>, item: Item in people): Integer => {
+	function read = (): Integer => item.count
+	read()
+}
+function parameters = (): String => {
+	mutable people: Columnar<Item> = []
+	use ana = people.add({ name = "a", count = 9 })
+	"{direct(people, ana)} {parameter(people, ana)}"
+}
+console.log(parameters()) -- prints: 9 9

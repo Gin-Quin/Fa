@@ -1,0 +1,15 @@
+-- A callback and a local function given to a call capture references
+type Human = { name: String, age: Integer }
+function total = (): Integer => {
+	mutable people: Columnar<Human> = []
+	use ana = people.add({ name = "Ana", age = 20 })
+	[1, 2].map((value) => value + ana.age).sum()
+}
+function scored = (): Integer => {
+	mutable scores: Map<String, Integer> = [("ana", 1)]
+	use score = scores.get("ana")
+	function add = (value: Integer): Integer => value + (score ?? -1)
+	[1, 2].map(add).sum()
+}
+console.log(total()) -- prints: 43
+console.log(scored()) -- prints: 5

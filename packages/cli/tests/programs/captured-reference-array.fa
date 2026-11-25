@@ -1,0 +1,13 @@
+-- A local function reads and writes array items through captured references
+function run = (): Integer => {
+	mutable items = [10, 20, 30]
+	use second = items[1]
+	use last = items[2]
+	function bump = () => {
+		last += 1
+	}
+	bump()
+	function read = (): Integer => second + last
+	read()
+}
+console.log(run()) -- prints: 51

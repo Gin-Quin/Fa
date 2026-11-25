@@ -1,0 +1,15 @@
+-- A local function reads and writes fields through captured references
+type Address = { city: String, number: Integer }
+type User = { name: String, address: Address }
+function run = (): String => {
+	mutable user: User = { name = "Ana", address = { city = "Lyon", number = 3 } }
+	use address = user.address
+	use number = user.address.number
+	function move = () => {
+		number += 4
+	}
+	move()
+	function read = (): String => "{address.city} {address.number} {number}"
+	read()
+}
+console.log(run()) -- prints: Lyon 7 7

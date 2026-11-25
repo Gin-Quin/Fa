@@ -1,0 +1,19 @@
+-- A local function writes through a captured columnar loop item of a large columnar
+type Item = { name: String, count: Integer }
+function run = (): Integer => {
+	mutable values: Columnar<Item> = []
+	for index in 0..40 {
+		values.add({ name = "name {index} with a long text", count = index })
+	}
+	mutable result = 0
+	for item in values {
+		function bump = () => {
+			item.count += 1
+			item.name = "changed and long enough to be on the heap"
+		}
+		bump()
+		result += item.count
+	}
+	result
+}
+console.log(run()) -- prints: 820

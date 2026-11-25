@@ -1,0 +1,6 @@
+-- note: an annotated callback over a generic owner (Pet<String>) is refused with GN018, never GN013 (lead's decision on the review of T1: a method is never chosen among the types with the same fields)
+type Pet<Value> = { value: Value, function describe = (self): Value => self.value }
+function describe = <Item: { describe: (self) => String }>(item: Item): String => item.describe()
+let pets = [Pet<String> { value = "Ada" }]
+let descriptions: Array<String> = pets.map(describe) -- error: GN018
+console.log(descriptions)

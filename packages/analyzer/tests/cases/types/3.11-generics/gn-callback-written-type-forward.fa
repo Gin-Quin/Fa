@@ -1,0 +1,15 @@
+-- note: an unconstrained generic function forwarding to a constrained callback runs the method of the written type (review of T1)
+type Dog = { name: String, function describe = (self): String => "dog {self.name}" }
+type Cat = { name: String, function describe = (self): String => "cat {self.name}" }
+function describe = <Item: { describe: (self) => String }>(item: Item): String => item.describe()
+let dogs = [Dog { name = "Ada" }]
+let cats = [Cat { name = "Bea" }]
+function all = <Item: { describe: (self) => String }>(items: Array<Item>): Array<String> => items.map(describe)
+type Shelf<Item: { describe: (self) => String }> = {
+    items: Array<Item>
+    function descriptions = (self): Array<String> => self.items.map(describe)
+}
+console.log(all(cats))
+console.log(Shelf<Cat> { items = [Cat { name = "Cee" }] }.descriptions())
+-- prints: ["cat Bea"]
+-- prints: ["cat Cee"]

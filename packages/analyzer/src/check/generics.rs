@@ -13,7 +13,7 @@ use std::sync::Arc;
 use crate::analysis::WrittenType;
 use crate::check::Walker;
 use crate::diagnostics::codes::types::{
-	GN003, GN004, GN005, GN007, GN010, GN011, GN013, GN014, GN015, GN020, GN031, TY003,
+	GN003, GN004, GN005, GN007, GN010, GN011, GN013, GN014, GN015, GN018, GN020, GN031, TY003,
 };
 use crate::ids::{ListId, NodeId, ParamId, SymbolId, TypeId};
 use crate::symbols::{DeclState, ScopeKind, SymbolKind};
@@ -607,8 +607,8 @@ impl Walker<'_> {
 						),
 					)),
 				}
-			} else if let Some(message) = method_problem {
-				problems.push((&GN013, message));
+			} else if let Some(problem) = method_problem {
+				problems.push(problem);
 			} else if values
 				&& self
 					.s
@@ -660,14 +660,16 @@ impl Walker<'_> {
 
 	/// `GN013`: a method the constraint requires (`{ describe: (self) =>
 	/// String }`) that the actual type doesn't declare, or declares with
-	/// another signature. The message, when one is missing.
+	/// another signature. `GN018` when the type is an object type whose
+	/// written type isn't known here: a method is never chosen among the
+	/// types that have the same fields.
 	fn missing_method(
 		&mut self,
 		ty: TypeId,
 		constraint: TypeId,
 		name: &str,
 		methods: &mut Vec<crate::analysis::GenericMethod>,
-	) -> Option<String> {
+	) -> Option<(&'static crate::diagnostics::CodeInfo, String)> {
 		if self.s.types.flags(ty).contains(TypeFlags::HAS_UNKNOWN)
 			|| matches!(self.s.types.kind(ty), TypeKind::Param(_))
 		{
@@ -681,13 +683,34 @@ impl Walker<'_> {
 			.copied()
 			.filter(|field| field.flags.contains(crate::types::FieldFlags::METHOD))
 			.collect();
+		let written = self
+			.receiver_origin
+			.clone()
+			.filter(|origin| self.written_origin_matches(origin, ty));
+		if written.is_none()
+			&& !required.is_empty()
+			&& let TypeKind::Object(shape) = self.s.types.kind(self.s.types.unfold(ty))
+			&& self.s.types.shape(shape).nominal.is_none()
+		{
+			return Some((
+				&GN018,
+				format!(
+					"which type's methods `{name}` requires (`{}`) can't be determined here: several types may have the fields of a `{}`. Annotate the parameter with its type, ex: `(value: Cat) => describe(value)`, or write a lambda",
+					self.display(constraint),
+					self.display(ty)
+				),
+			));
+		}
 		for method in required {
 			let text = self.s.types.syms.resolve(method.name).to_string();
 			let Some(function) = self.type_function(ty, &text) else {
-				return Some(format!(
-					"a `{}` has no method `{text}`, which `{name}` requires (`{}`)",
-					self.display(ty),
-					self.display(constraint)
+				return Some((
+					&GN013,
+					format!(
+						"a `{}` has no method `{text}`, which `{name}` requires (`{}`)",
+						self.display(ty),
+						self.display(constraint)
+					),
 				));
 			};
 			let declared = self.symbol_type(function, crate::ids::NodeId::new(0));
@@ -701,11 +724,14 @@ impl Walker<'_> {
 			};
 			let bound = self.bound_method_type(function, declared);
 			if !self.s.types.is_recovering(bound) && !self.s.types.satisfies(bound, method.ty) {
-				return Some(format!(
-					"the method `{text}` of `{}` is a `{}`, but `{name}` requires a `{}`",
-					self.display(ty),
-					self.display(bound),
-					self.display(method.ty)
+				return Some((
+					&GN013,
+					format!(
+						"the method `{text}` of `{}` is a `{}`, but `{name}` requires a `{}`",
+						self.display(ty),
+						self.display(bound),
+						self.display(method.ty)
+					),
 				));
 			}
 			let key = self
@@ -1197,9 +1223,7 @@ impl Walker<'_> {
 		self.finish_bindings(&mut bindings, &mut problems, true);
 		// a refused instance keeps its type, so that the call around infers
 		// its other parameters without a second diagnostic
-		if problems.is_empty() {
-			self.record_instantiation(n, &bindings);
-		}
+		self.record_instantiation(n, &bindings);
 		for (code, message) in problems {
 			let diagnostic = self.diagnostic(code, n, message);
 			self.report_once_on(n, diagnostic);

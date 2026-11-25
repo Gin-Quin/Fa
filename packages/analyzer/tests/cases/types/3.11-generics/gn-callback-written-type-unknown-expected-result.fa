@@ -1,0 +1,8 @@
+-- note: a callback instantiated by an annotated result, whose argument's written type is not known there, is refused (lead's decision on the review of T1: a method is never chosen among the types with the same fields)
+type Dog = { name: String, function describe = (self): String => "dog {self.name}" }
+type Cat = { name: String, function describe = (self): String => "cat {self.name}" }
+function describe = <Item: { describe: (self) => String }>(item: Item): String => item.describe()
+let dogs = [Dog { name = "Ada" }]
+let cats = [Cat { name = "Bea" }]
+let described: Array<String> = cats.map(describe) -- error: GN018
+console.log(described)

@@ -70,6 +70,7 @@ codes! {
 	GN008 = "GN008", Error, [], "a type given to a lowercase parameter, or a value to a capitalized one";
 	GN010 = "GN010", Error, [], "argument doesn't satisfy the constraint";
 	GN011 = "GN011", Error, [], "argument satisfies several members of a union constraint";
+	GN018 = "GN018", Error, [], "the type whose method a constraint requires can't be determined";
 	GN013 = "GN013", Error, [], "argument lacks a method required by the constraint";
 	GN014 = "GN014", Error, [], "inference found two different types for one parameter";
 	GN015 = "GN015", Error, [], "parameter can't be inferred";

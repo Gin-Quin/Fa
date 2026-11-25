@@ -13,13 +13,18 @@
 //!   the same scope is allowed only then (`REF003` otherwise).
 //! - `reuse x = place` moves a `mutable use` (`REF005` for anything else)
 //!   and makes it valid again.
+//! - A reference bound from a lookup that may find nothing, or reseated
+//!   with `reuse x = none`, may designate nothing (`RefState::absent`)
+//!   until a narrowing proves it present: a write through it is `REF022`.
 
 use std::sync::Arc;
+
+use smallvec::SmallVec;
 
 use crate::analysis::NodeFlags;
 use crate::check::Walker;
 use crate::diagnostics::codes::advanced::{
-	REF001, REF002, REF003, REF004, REF005, REF006, REF007, REF011,
+	REF001, REF002, REF003, REF004, REF005, REF006, REF007, REF011, REF022,
 };
 use crate::flow::Step;
 use crate::flow::refs::RefState;
@@ -105,6 +110,7 @@ impl Walker<'_> {
 					opaque,
 					bounds: evaluated.bounds.into_iter().collect(),
 					readonly: evaluated.readonly,
+					absent: evaluated.absent,
 					places,
 					..RefState::valid(designated)
 				});
@@ -1009,6 +1015,9 @@ impl Walker<'_> {
 		result.places.dedup();
 		result.bounds.sort_unstable();
 		result.bounds.dedup();
+		// an optional reference result may designate nothing; the signature
+		// doesn't tell it from a reference to an optional, so both count
+		result.absent = self.has_none(sig.ret).then_some(n);
 		self.reference_results.insert(n, result);
 	}
 
@@ -1070,7 +1079,7 @@ impl Walker<'_> {
 		if let View::Call { callee, arguments } = syntax::view(&tree, value)
 			&& !self.reference_results.contains_key(&value)
 		{
-			let places = self.returned_reference(callee, arguments);
+			let (places, may_find_nothing) = self.returned_reference(callee, arguments);
 			if !places.is_empty() {
 				let source = self.evaluated_origins(callee);
 				let readonly = source.readonly
@@ -1086,6 +1095,7 @@ impl Walker<'_> {
 						places,
 						bounds: source.bounds,
 						readonly,
+						absent: may_find_nothing.then_some(value),
 						..Default::default()
 					},
 				);
@@ -1104,44 +1114,49 @@ impl Walker<'_> {
 	/// The place a call of a built-in returning a reference designates
 	/// (advanced brief §5.3): `items.get(i)` and `map.get(key)` the element
 	/// of that index or key, `find` an unknown element, `add` of a pool a
-	/// fresh one.
+	/// fresh one. With whether the lookup may find nothing (`get`, `find`):
+	/// the reference may then designate nothing.
 	fn returned_reference(
 		&mut self,
 		callee: NodeId,
 		arguments: crate::syntax::NodeList<'_>,
-	) -> Vec<PlaceId> {
+	) -> (Vec<PlaceId>, bool) {
 		let callee = self.strip_groups(callee);
 		let View::Access { target, members } = self.view(callee) else {
-			return Vec::new();
+			return (Vec::new(), false);
 		};
 		let members: Vec<NodeId> = members.iter().collect();
 		let Some(&member) = members.last() else {
-			return Vec::new();
+			return (Vec::new(), false);
 		};
 		let Resolution::Builtin(builtin) = self.a.resolution(member) else {
-			return Vec::new();
+			return (Vec::new(), false);
 		};
 		let path = crate::builtins::get(builtin).path;
 		let method = path.rsplit('#').next().unwrap_or(path);
-		let identity = match method {
-			"get" | "getOrInsert" => match arguments.first() {
-				Some(key) => self.reference_index_identity(key, self.callee_receiver_type(callee)),
-				None => crate::flow::Identity::Unknown,
-			},
+		let key = |w: &mut Self| match arguments.first() {
+			Some(key) => w.reference_index_identity(key, w.callee_receiver_type(callee)),
+			None => crate::flow::Identity::Unknown,
+		};
+		let (identity, may_find_nothing) = match method {
+			"get" => (key(self), true),
+			"getOrInsert" => (key(self), false),
 			// an element that exists now: distinct from the ones added later
-			"find" => crate::flow::Identity::Existing(self.body.flow.time),
-			"add" if path == "OrderedColumnar#add" => crate::flow::Identity::Unknown,
+			"find" => (crate::flow::Identity::Existing(self.body.flow.time), true),
+			"add" if path == "OrderedColumnar#add" => (crate::flow::Identity::Unknown, false),
 			"add" if path.starts_with("Pool#") || path.starts_with("Columnar#") => {
 				self.body.flow.time += 1;
-				crate::flow::Identity::Fresh(self.body.flow.time)
+				(crate::flow::Identity::Fresh(self.body.flow.time), false)
 			}
-			_ => return Vec::new(),
+			_ => return (Vec::new(), false),
 		};
 		// the collection: the target and the members before the method
-		self.access_places(target, &members[..members.len() - 1])
+		let places = self
+			.access_places(target, &members[..members.len() - 1])
 			.into_iter()
 			.map(|collection| self.places.child(collection, Step::Index(identity)))
-			.collect()
+			.collect();
+		(places, may_find_nothing)
 	}
 
 	/// `REF004`: `use`/`reuse` of something that is not a place.
@@ -1304,13 +1319,19 @@ impl Walker<'_> {
 			let place = place.or_else(|| self.aliases.get(&symbol).copied());
 			if let Some(place) = place {
 				let designated = place;
-				let places = origins.into_iter().collect();
 				let evaluated = self.evaluated_origins(value);
+				// `reuse name = none`: the same owner, no element of it
+				let (places, absent) = if is_none {
+					(SmallVec::from_slice(&[designated]), Some(value))
+				} else {
+					(origins.into_iter().collect(), evaluated.absent)
+				};
 				let opaque = evaluated.opaque;
 				let state = self.facts.refs.state(RefState {
 					opaque,
 					bounds: evaluated.bounds.into_iter().collect(),
 					readonly: evaluated.readonly,
+					absent,
 					places,
 					..RefState::valid(designated)
 				});
@@ -1664,6 +1685,121 @@ impl Walker<'_> {
 				format!("{} = …", self.tree.text(target.index()))
 			}
 			_ => self.tree.text(by.index()).to_string(),
+		}
+	}
+
+	/// The lookup, or the `none` of a `reuse`, that may have left the
+	/// reference `symbol` designating nothing here: `None` when it designates
+	/// a place, or when a narrowing proves it (`if slot is not none`), or
+	/// when it is invalidated (`REF001`/`REF002` say what to fix).
+	pub(super) fn absent_designation(&mut self, symbol: SymbolId) -> Option<NodeId> {
+		let state = self.facts.refs.get(self.body.flow.ref_state(symbol)?);
+		if state.invalidated.is_some() {
+			return None;
+		}
+		let origin = state.absent?;
+		let current = self.current_type(symbol);
+		self.has_none(current).then_some(origin)
+	}
+
+	/// `REF022`: a write through a reference that may designate nothing.
+	/// `target` is the written place or the mutated argument. A write the
+	/// narrowing allows proves the place present for the rest of the path
+	/// (writing `none` into it keeps it). Flow part; returns whether it
+	/// reported.
+	pub(crate) fn report_absent_designation(&mut self, target: NodeId) -> bool {
+		let Some(symbol) = self.written_reference(target) else {
+			return false;
+		};
+		let Some(state) = self.body.flow.ref_state(symbol) else {
+			return false;
+		};
+		// an invalidated reference is `REF001`/`REF002`: its fix comes first
+		let current = self.facts.refs.get(state);
+		if current.absent.is_none() || current.invalidated.is_some() {
+			return false;
+		}
+		let Some(origin) = self.absent_designation(symbol) else {
+			let present = RefState {
+				absent: None,
+				..self.facts.refs.get(state).clone()
+			};
+			let present = self.facts.refs.state(present);
+			self.body.flow.set_ref_state(symbol, present);
+			return false;
+		};
+		// an optional argument already refused by its parameter's type
+		if self.refused_at(target) {
+			return true;
+		}
+		let name = self
+			.s
+			.types
+			.syms
+			.resolve(self.a.symbols.symbol(symbol).name)
+			.to_string();
+		let why = if matches!(self.view(self.strip_groups(origin)), View::None) {
+			format!("it was set to `none` on line {}", self.line_of(origin))
+		} else {
+			format!(
+				"`{}` returns no reference {}",
+				self.tree.text(origin.index()),
+				self.when_nothing_found(origin)
+			)
+		};
+		let message = format!(
+			"`{name}` may designate nothing ({why}): check it first: `if {name} is not none {{ … }}`"
+		);
+		let diagnostic = self.diagnostic(&REF022, target, message);
+		self.report_flow(diagnostic);
+		true
+	}
+
+	/// The reference a write starts from (`slot` in `slot.count = 1`). An
+	/// assignment asks before it checks its target (so that the target is
+	/// checked quietly when the write is refused): on the first walk of the
+	/// statement, the name is not resolved yet, and is looked up in its scope.
+	fn written_reference(&mut self, target: NodeId) -> Option<SymbolId> {
+		let mut root = self.strip_groups(target);
+		while let View::Access { target, .. } | View::Index { target, .. } = self.view(root) {
+			root = self.strip_groups(target);
+		}
+		let View::Name(name) = self.view(root) else {
+			return None;
+		};
+		let symbol = match self.a.resolution(root) {
+			Resolution::Local(symbol) => symbol,
+			Resolution::Unresolved => {
+				let sym = self.s.types.syms.intern(self.tree.name(name));
+				self.a.symbols.lookup(self.body.scope, sym)?
+			}
+			_ => return None,
+		};
+		self.is_alias(symbol).then_some(symbol)
+	}
+
+	/// When a lookup finds nothing, for the message of `REF022`.
+	fn when_nothing_found(&self, lookup: NodeId) -> &'static str {
+		let View::Call { callee, .. } = self.view(self.strip_groups(lookup)) else {
+			return "when it finds nothing";
+		};
+		let callee = self.strip_groups(callee);
+		let method = match self.view(callee) {
+			View::Access { members, .. } => members.iter().last(),
+			_ => None,
+		};
+		let path = match method.map(|member| self.a.resolution(member)) {
+			Some(Resolution::Builtin(builtin)) => crate::builtins::get(builtin).path,
+			_ => return "when it finds nothing",
+		};
+		let keyed = self
+			.callee_receiver_type(callee)
+			.is_some_and(|ty| self.map_key(ty).is_some());
+		match path.rsplit('#').next() {
+			Some("find") => "when no element matches",
+			Some("get") if keyed => "when the key is missing",
+			Some("get") => "when the index is out of bounds",
+			_ => "when it finds nothing",
 		}
 	}
 

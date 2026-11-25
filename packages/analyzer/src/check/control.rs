@@ -925,6 +925,7 @@ impl Walker<'_> {
 				opaque: false,
 				bounds: Default::default(),
 				readonly: false,
+				absent: None,
 				invalidated: None,
 				reported: false,
 			});

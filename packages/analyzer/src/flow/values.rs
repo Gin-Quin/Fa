@@ -41,6 +41,9 @@ pub struct ValueOrigins {
 	pub places: Vec<PlaceId>,
 	pub bounds: Vec<ReferenceBound>,
 	pub readonly: bool,
+	/// A reference that may designate nothing: the lookup that may have
+	/// found nothing (`RefState::absent`).
+	pub absent: Option<NodeId>,
 	pub owned: bool,
 	/// A user-call result whose physical projection is not known here.
 	pub opaque: bool,
@@ -52,6 +55,7 @@ impl ValueOrigins {
 		self.owned |= other.owned;
 		self.opaque |= other.opaque;
 		self.readonly |= other.readonly;
+		self.absent = self.absent.or(other.absent);
 		self.bounds.extend_from_slice(&other.bounds);
 		self.bounds.sort_unstable();
 		self.bounds.dedup();
@@ -67,6 +71,7 @@ impl ValueOrigins {
 			places: Vec::new(),
 			bounds: Vec::new(),
 			readonly: false,
+			absent: None,
 			owned: true,
 			opaque: false,
 			closures: self.closures.clone(),

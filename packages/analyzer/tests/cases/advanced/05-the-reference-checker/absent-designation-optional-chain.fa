@@ -1,0 +1,9 @@
+-- `?.` through a reference that may designate nothing: when it designates
+-- nothing, it reads as `none` and the call doesn't run.
+function chained = (index: Integer): String => {
+	mutable rows: Array<Array<Integer>> = [[1], [2]]
+	mutable use row = rows.get(index)
+	row?.push(3)
+	"{rows}"
+}
+console.log(chained(1), chained(4)) -- prints: [[1], [2, 3]] [[1], [2]]

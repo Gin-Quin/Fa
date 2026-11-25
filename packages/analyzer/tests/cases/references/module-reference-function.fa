@@ -6,6 +6,6 @@ use first = numbers[0]
 function grow = () mutates numbers => {
 	for index in 0..1000 { numbers.push(index) }
 }
-function read = (): Integer => first -- error: REF022
+function read = (): Integer => first -- error: REF023
 grow()
 console.log(read())

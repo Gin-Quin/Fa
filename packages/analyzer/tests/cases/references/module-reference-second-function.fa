@@ -6,7 +6,7 @@ function grow = () mutates numbers => {
 }
 function both = (): Integer mutates numbers => {
 	grow()
-	first -- error: REF022
+	first -- error: REF023
 }
 function twice = (): Integer mutates numbers => both() + both()
 console.log(twice())

@@ -457,7 +457,7 @@ pub struct Walker<'s> {
 	pub(crate) aliases: FxHashMap<SymbolId, PlaceId>,
 	/// The module-level references that can be invalidated read by each
 	/// lambda of the top-level code, with the first read: refused when the
-	/// lambda escapes (`references.rs`, `REF022`).
+	/// lambda escapes (`references.rs`, `REF023`).
 	pub(crate) module_reference_reads: FxHashMap<NodeId, Vec<(SymbolId, NodeId)>>,
 	/// The parameters their function stores where they outlive the call
 	/// (`effects.rs`, `keep_parameter`): a closure given for one escapes.

@@ -3,6 +3,6 @@
 type Reader = () => Integer
 mutable numbers: Array<Integer> = [1, 2, 3]
 use first = numbers[0]
-let readers: Array<Reader> = [() => first] -- error: REF022
+let readers: Array<Reader> = [() => first] -- error: REF023
 numbers.push(4)
 console.log(readers[0]())

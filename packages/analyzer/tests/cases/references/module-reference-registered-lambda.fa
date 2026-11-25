@@ -6,7 +6,7 @@ mutable handlers: Array<() => String> = []
 function register = (handler: () => String) mutates handlers => {
 	handlers.push(handler)
 }
-register(() => ana.name) -- error: REF022
+register(() => ana.name) -- error: REF023
 people.clear()
 people.add(Person { name = "Bao, another name beyond the inline storage" })
 for handler in handlers {

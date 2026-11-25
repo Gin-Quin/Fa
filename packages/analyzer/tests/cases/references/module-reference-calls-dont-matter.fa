@@ -2,16 +2,16 @@
 -- declared, or on the target: every function reading `first` is refused at
 -- the read, the same way (no function sees the state of the top-level flow).
 type Reader = () => Integer
-function declaredBefore = (): Integer => first -- error: REF022
+function declaredBefore = (): Integer => first -- error: REF023
 mutable numbers: Array<Integer> = [1, 2, 3]
 use first = numbers[0]
-function uncalled = (): Integer => first -- error: REF022
-function calledAfterPush = (): Integer => first -- error: REF022
-function takenAsValue = (): Integer => first -- error: REF022
-function calledOnNative = (): Integer => first -- error: REF022
+function uncalled = (): Integer => first -- error: REF023
+function calledAfterPush = (): Integer => first -- error: REF023
+function takenAsValue = (): Integer => first -- error: REF023
+function calledOnNative = (): Integer => first -- error: REF023
 let reader: Reader = takenAsValue
 numbers.push(4)
-function declaredAfterPush = (): Integer => first -- error: REF022
+function declaredAfterPush = (): Integer => first -- error: REF023
 console.log(calledAfterPush(), declaredBefore())
 @if target is "native" {
 	console.log(calledOnNative())

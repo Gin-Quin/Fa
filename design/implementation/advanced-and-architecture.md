@@ -796,7 +796,7 @@ Module-level values and requirements are never captured.
 | `REF017` | `use` of a reference into a temporary |
 | `REF020` | argument of a `T in p` parameter that is not a reference into the argument of `p` |
 | `REF021` | an escaping closure writes a captured value |
-| `REF022` | a module-level reference that can be invalidated, read outside the top-level code of its file |
+| `REF023` | a module-level reference that can be invalidated, read outside the top-level code of its file |
 
 ### 5.13 Tests
 

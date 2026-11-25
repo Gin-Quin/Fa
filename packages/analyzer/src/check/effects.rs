@@ -2017,7 +2017,7 @@ impl Walker<'_> {
 			let mut stack = vec![lambda];
 			while let Some(node) = stack.pop() {
 				// a function can't read a module-level reference that can
-				// be invalidated (`REF022` in its body already)
+				// be invalidated (`REF023` in its body already)
 				if let Resolution::Local(symbol) = self.a.resolution(node)
 					&& self.aliases.contains_key(&symbol)
 					&& !captures.contains(&symbol)

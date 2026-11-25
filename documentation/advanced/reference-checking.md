@@ -181,7 +181,7 @@ The type of a reference is `T in path`: `T` is the type of the designated value,
 
 ## Module-level references
 
-A module-level reference (declared at the top of a file, or as a member of a namespace) that can be invalidated is read only by the **top-level code of the file** that declares it: its statements, and the lambdas they call without storing them. A function or a method (hoisted, it can run from anywhere), a `watch` block, a `derived` value, a test, a started block and a lambda that escapes can't read it (`REF022`, and `REF011` for a `mutable use`).
+A module-level reference (declared at the top of a file, or as a member of a namespace) that can be invalidated is read only by the **top-level code of the file** that declares it: its statements, and the lambdas they call without storing them. A function or a method (hoisted, it can run from anywhere), a `watch` block, a `derived` value, a test, a started block and a lambda that escapes can't read it (`REF023`, and `REF011` for a `mutable use`).
 
 A reference can be invalidated when it is a `mutable use` (`reuse` moves it), or when its place is in memory owned by a value that is not a `let`: its path from that value crosses an [owning edge](#owning-edges) (an element of a collection, a slice of a string, the payload of a union or an optional, a recursive child). A reference into a `let` value, or an alias of a field (`use address = user.address`), is read freely.
 

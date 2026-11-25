@@ -8,7 +8,7 @@ export function = () mutates numbers => {
 }
 -- file: library/readFirst.fa
 use first = numbers.get(0)
-export function = (): Integer => first ?? -1 -- error: REF022
+export function = (): Integer => first ?? -1 -- error: REF023
 -- file: application/main.fa
 export function = () mutates library.numbers => {
 	library.grow()

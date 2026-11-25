@@ -5,7 +5,7 @@ mutable handlers: Array<() => Integer> = []
 function register = (handler: () => Integer) mutates handlers => {
 	handlers.push(handler)
 }
-register(() => first) -- error: REF022
+register(() => first) -- error: REF023
 numbers.clear()
 for handler in handlers {
 	console.log(handler())

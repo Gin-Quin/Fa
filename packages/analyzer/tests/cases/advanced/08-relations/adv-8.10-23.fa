@@ -1,7 +1,7 @@
 -- A `watch` block that writes a direct side writes its reverse side too
 -- (§8.6): reading the reverse side there would run forever. (The people
 -- are found inside the block: a `watch` can't read a module-level reference
--- into a collection, `REF022`.)
+-- into a collection, `REF023`.)
 reactive people: Pool<Person> = []
 type Person = {
 	name: String

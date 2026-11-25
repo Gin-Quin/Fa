@@ -19,7 +19,7 @@ use std::sync::Arc;
 use crate::analysis::NodeFlags;
 use crate::check::Walker;
 use crate::diagnostics::codes::advanced::{
-	REF001, REF002, REF003, REF004, REF005, REF006, REF007, REF011, REF022,
+	REF001, REF002, REF003, REF004, REF005, REF006, REF007, REF011, REF023,
 };
 use crate::flow::Step;
 use crate::flow::refs::RefState;
@@ -1695,7 +1695,7 @@ impl Walker<'_> {
 
 	/// A module-level reference that can be invalidated is read only by the
 	/// top-level code of its file and the non-escaping lambdas it calls
-	/// (reference-checking.md, "Module-level references"): `REF022` (`REF011`
+	/// (reference-checking.md, "Module-level references"): `REF023` (`REF011`
 	/// for a `mutable use`) in any other reader, once per reader and
 	/// reference. A reader never sees the top-level flow's state of the
 	/// reference: whether it is handled here (`true`) depends only on the
@@ -1780,7 +1780,7 @@ impl Walker<'_> {
 	}
 
 	/// The lambdas of the top-level code that read module-level references
-	/// can't escape: `REF022` at their first read when one does.
+	/// can't escape: `REF023` at their first read when one does.
 	pub(crate) fn check_escaping_module_references(&mut self, lambda: NodeId) {
 		let Some(reads) = self.module_reference_reads.get(&lambda).cloned() else {
 			return;
@@ -1790,7 +1790,7 @@ impl Walker<'_> {
 		}
 	}
 
-	/// `REF022` (`REF011` for a `mutable use`): the reference `symbol`, read
+	/// `REF023` (`REF011` for a `mutable use`): the reference `symbol`, read
 	/// at `n` by `reader`, can be changed before `reader` runs.
 	fn report_module_reference(&mut self, n: NodeId, symbol: SymbolId, reader: NodeId) {
 		if !self.module_reference_reported.insert((reader, symbol)) {
@@ -1836,7 +1836,7 @@ impl Walker<'_> {
 			)
 		} else {
 			(
-				&REF022,
+				&REF023,
 				format!(
 					"`{name}` is a reference into `{owner}`, which other code can change before {who}: {what} can't use it. {fix}"
 				),

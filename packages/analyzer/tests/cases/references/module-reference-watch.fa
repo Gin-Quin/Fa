@@ -3,6 +3,6 @@
 reactive numbers: Array<Integer> = [1, 2, 3]
 use first = numbers[0]
 watch {
-	console.log(first) -- error: REF022
+	console.log(first) -- error: REF023
 }
 numbers.push(4)

@@ -4,7 +4,7 @@ type Reader = () => Integer
 type Holder = { reader: Reader }
 mutable numbers: Array<Integer> = [1, 2, 3]
 use first = numbers[0]
-function read = (): Integer => first -- error: REF022
+function read = (): Integer => first -- error: REF023
 let readers: Array<Reader> = [read]
 let holder = Holder { reader = read }
 function pick = (): Reader => read

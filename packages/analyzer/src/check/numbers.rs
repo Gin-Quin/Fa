@@ -1465,11 +1465,11 @@ impl Walker<'_> {
 		target: NodeId,
 		value: NodeId,
 	) -> TypeId {
-		self.begin_target(target);
-		let (mut place, rejected) = self.assignment_place(target);
-		self.end_target(target, false);
+		let ((mut place, rejected), held) =
+			self.held_target(target, value, false, |w| w.assignment_place(target));
 		if rejected {
 			self.check(value, None);
+			self.release(held);
 			return self.memo(n, |_| TypeId::VOID);
 		}
 		// the target is read first: an optional narrowed here has its narrowed type
@@ -1491,6 +1491,7 @@ impl Walker<'_> {
 		// `permissions += Permissions.read` (fields.rs)
 		if self.is_fields(place.ty) {
 			let actual = self.check(value, Some(place.ty));
+			self.release(held);
 			self.memo(n, |w| {
 				w.check_assignable(target, &place);
 				w.fields_operation_type(n, op, &[target, value], &[place.ty, actual]);
@@ -1510,6 +1511,7 @@ impl Walker<'_> {
 		let literal = self.is_number_literal(value);
 		let int_place = matches!(self.num_kind(place.ty), NumKind::Int(_));
 		let actual = self.check(value, expected.filter(|_| literal && !int_place));
+		self.release(held);
 		self.memo(n, |w| {
 			w.check_assignable(target, &place);
 			w.compound_type(n, op, (target, value), &place, actual);

@@ -1459,6 +1459,12 @@ impl Walker<'_> {
 	/// Whether computing an expression has no effect (no call, no assignment,
 	/// nothing that can fail but arithmetic).
 	pub(super) fn is_pure_expression(&self, n: NodeId) -> bool {
+		self.runs_nothing(n, false)
+	}
+
+	/// [`Walker::is_pure_expression`]; with `failing`, an index and a `try`
+	/// count too: they can fail, but they change no place.
+	pub(super) fn runs_nothing(&self, n: NodeId, failing: bool) -> bool {
 		let pure = matches!(
 			self.view(n),
 			View::Integer(_)
@@ -1485,9 +1491,9 @@ impl Walker<'_> {
 				| View::Fallback { .. }
 				| View::Is { .. }
 				| View::Lambda { .. }
-		);
+		) || failing && matches!(self.view(n), View::Index { .. } | View::Try(_));
 		pure && (matches!(self.view(n), View::Lambda { .. })
-			|| syntax::children(&self.tree, n).all(|child| self.is_pure_expression(child)))
+			|| syntax::children(&self.tree, n).all(|child| self.runs_nothing(child, failing)))
 	}
 
 	/// Whether no unsupported construct or parse error was met in the body

@@ -348,15 +348,22 @@ impl Walker<'_> {
 			return ty;
 		}
 		let target_ty = self.check(target, None);
-		if let Some(key) = self.map_key(target_ty) {
+		// the container is held until its element is read, when the index can
+		// run code (references.rs)
+		let held = self.held.len();
+		if !self.runs_nothing(index, true) {
+			self.hold(target, true);
+		}
+		let key = self.map_key(target_ty);
+		let index_ty = self.check(index, Some(key.unwrap_or(TypeId::INTEGER)));
+		self.release(held);
+		if let Some(key) = key {
 			// `map[key]`: `KeyNotFound` unless the key is proven present (D32)
-			let key_ty = self.check(index, Some(key));
-			self.sink(index, key_ty, key);
-			let ty = self.memo(n, |w| w.index_type(n, target, target_ty, index, key_ty));
+			self.sink(index, index_ty, key);
+			let ty = self.memo(n, |w| w.index_type(n, target, target_ty, index, index_ty));
 			self.check_key_presence(n, target, index);
 			return ty;
 		}
-		let index_ty = self.check(index, Some(TypeId::INTEGER));
 		let ty = self.memo(n, |w| w.index_type(n, target, target_ty, index, index_ty));
 		self.check_index_bounds(n, target, index);
 		if crate::builtins::strings::is_string_like(&self.s.types, target_ty)

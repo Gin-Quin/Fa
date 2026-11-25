@@ -47,9 +47,6 @@ pub struct ValueChange {
 	/// doesn't run when the assignment around it does.
 	pub depth: usize,
 	pub place: PlaceId,
-	/// The change replaces the variable `place` as a whole (`items = …`,
-	/// `reuse`), rather than changing what it holds.
-	pub replaces: bool,
 }
 
 /// An effect of the function being walked, on a place of its flow.
@@ -63,6 +60,10 @@ pub struct EffectEntry {
 	pub node: NodeId,
 	/// The effect comes from a call (`EFF001`), not a write (`EFF003`).
 	pub call: bool,
+	/// The effect replaces the variable `place` as a whole (an assignment of
+	/// its name), wherever a call replays it: what was loaded from the
+	/// variable before is stale (`Walker::replace_held`).
+	pub replaces: bool,
 }
 
 /// Who the root of a place belongs to, seen from the function being walked.
@@ -506,19 +507,16 @@ impl Walker<'_> {
 
 	/// A write of `place` (an assignment, a compound assignment, `.=`).
 	pub(crate) fn write_effect(&mut self, target: NodeId, n: NodeId) {
-		self.store_target(target, n);
 		if !self.body.flow.reachable || self.report_absent_designation(target) {
 			return;
 		}
 		// an assignment in the value of another one changes its target too
 		let depth = self.body.functions.len();
 		for place in self.places_of(target) {
-			let replaces = self.replaces(n, place);
 			self.body.value_changes.push(ValueChange {
 				call: n,
 				depth,
 				place,
-				replaces,
 			});
 		}
 		let evaluated = self.evaluated_origins(target);
@@ -579,8 +577,32 @@ impl Walker<'_> {
 		n: NodeId,
 		call: bool,
 	) {
+		// a write of a whole variable replaces it
+		let replaces = !call && self.places.parent(place).is_none();
+		self.record(EffectEntry {
+			place,
+			invalidates,
+			node: n,
+			call,
+			replaces,
+		});
+	}
+
+	/// [`Walker::record_effect`] of an entry: `replaces` is kept when the
+	/// effect of a closure is replayed where it runs.
+	fn record(&mut self, entry: EffectEntry) {
+		let EffectEntry {
+			place,
+			invalidates,
+			node: n,
+			call,
+			replaces,
+		} = entry;
 		if !self.body.flow.reachable {
 			return;
+		}
+		if replaces {
+			self.replace_held(place, n);
 		}
 		// in a parallel body: only the iteration's own places (concurrency.rs)
 		self.check_parallel_write(place, n, call);
@@ -606,12 +628,6 @@ impl Walker<'_> {
 		if matches!(owner, Owner::Local | Owner::Outside) {
 			return;
 		}
-		let entry = EffectEntry {
-			place,
-			invalidates,
-			node: n,
-			call,
-		};
 		let Some(top) = self.body.functions.last_mut() else {
 			return;
 		};
@@ -1837,11 +1853,17 @@ impl Walker<'_> {
 						}
 						// a collection that owner fields point into (relations.rs)
 						let (data, steps) = self.s.types.path_data(path);
+						// a callee may replace a module-level variable it names
+						let replaces =
+							steps.is_empty() && matches!(data.root, PathRoot::ModuleValue(_));
 						if matches!(data.root, PathRoot::Param(_))
 							&& !steps.iter().any(|step| {
 								matches!(step, PathStep::Field(_) | PathStep::Private(_))
 							}) {
 							self.check_owned_collection_alias(argument);
+						}
+						if replaces {
+							self.replace_held(place, n);
 						}
 						changed.push((place, invalidates, Some(argument)));
 					}
@@ -1873,19 +1895,13 @@ impl Walker<'_> {
 				receiver,
 			);
 			let depth = self.body.functions.len();
-			for &(place, _, _) in &changed {
-				// a function may replace a module-level value it changes
-				let replaces = self.places.parent(place).is_none()
-					&& self
-						.place_symbol(place)
-						.is_some_and(|symbol| self.owner_of(symbol) == Owner::Module);
-				self.body.value_changes.push(ValueChange {
+			self.body
+				.value_changes
+				.extend(changed.iter().map(|&(place, _, _)| ValueChange {
 					call: n,
 					depth,
 					place,
-					replaces,
-				});
-			}
+				}));
 			if let Callee::Function(declaration) = info.callee {
 				self.check_module_read_aliasing(n, &name, declaration, &changed, &arguments);
 			} else if info.callee == Callee::Value {
@@ -1985,43 +2001,31 @@ impl Walker<'_> {
 	pub(crate) fn apply_closure_effects(&mut self, closure: NodeId, n: NodeId) {
 		if let Some(entries) = self.closure_effects.get(&closure).cloned() {
 			for entry in entries {
-				self.record_effect(entry.place, entry.invalidates, n, true);
+				self.record(EffectEntry {
+					node: n,
+					call: true,
+					..entry
+				});
 			}
 		}
 		self.record_closure_changes(closure, n);
 	}
 
 	/// The captured places a closure changes, as changes of the call `n`
-	/// that runs it, or of the function literal `n` (`check_root_replaced`).
+	/// that runs it, or of the function literal `n` (`literal_changes`).
 	pub(crate) fn record_closure_changes(&mut self, closure: NodeId, n: NodeId) {
 		let depth = self.body.functions.len();
-		let entries = self
+		let places = self
 			.closure_effects
 			.get(&closure)
-			.cloned()
-			.unwrap_or_default();
-		for entry in entries {
-			let replaces = self.replaces(entry.node, entry.place);
-			self.body.value_changes.push(ValueChange {
+			.into_iter()
+			.flatten()
+			.map(|entry| ValueChange {
 				call: n,
 				depth,
 				place: entry.place,
-				replaces,
 			});
-		}
-	}
-
-	/// Whether the write `n` of `place` replaces a variable as a whole: an
-	/// assignment of its name, or a `reuse`.
-	pub(crate) fn replaces(&self, n: NodeId, place: PlaceId) -> bool {
-		self.places.parent(place).is_none()
-			&& match self.view(n) {
-				View::Assignment { target, .. } => {
-					matches!(self.view(self.strip_groups(target)), View::Name(_))
-				}
-				View::Reuse { .. } => true,
-				_ => false,
-			}
+		self.body.value_changes.extend(places);
 	}
 
 	/// The local functions a call (its callee `callee`) runs or is given,
@@ -2597,7 +2601,7 @@ impl Walker<'_> {
 	}
 
 	/// The local a place expression starts from: `hero` in `hero.power`.
-	fn root_symbol(&self, n: NodeId) -> Option<SymbolId> {
+	pub(crate) fn root_symbol(&self, n: NodeId) -> Option<SymbolId> {
 		let mut n = self.strip_groups(n);
 		loop {
 			match self.view(n) {

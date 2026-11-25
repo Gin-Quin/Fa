@@ -489,13 +489,12 @@ pub struct Walker<'s> {
 	pub(crate) common_union_fields: rustc_hash::FxHashSet<NodeId>,
 	/// Borrowed call results, recorded once after that evaluation's effects.
 	pub(crate) effect_protected_references: Vec<SymbolId>,
-	/// The target of an assignment whose steps are being evaluated: each
-	/// container is then held until the store (references.rs).
-	pub(crate) holding_target: Option<NodeId>,
-	/// The references held by the targets being evaluated, by target.
-	pub(crate) target_holds: Vec<(NodeId, SymbolId)>,
-	/// The hidden symbol holding each evaluated step, by node.
-	pub(crate) held_steps: rustc_hash::FxHashMap<NodeId, SymbolId>,
+	/// The references held from their evaluation to their use, innermost
+	/// last (references.rs).
+	pub(crate) held: Vec<references::Held>,
+	/// The steps of the assignment target being evaluated are held: a later
+	/// step or the value can run code.
+	pub(crate) holding: bool,
 	pub(crate) invalid_reference_arguments: rustc_hash::FxHashSet<NodeId>,
 	pub(crate) reference_results: WalkerMap<crate::flow::values::ValueOrigins>,
 	/// Borrowed result leaves, captured before their branch flow is joined.
@@ -732,9 +731,8 @@ pub fn analyze(session: &mut Session, file: FileId) {
 		module_reference_invalidatable: FxHashMap::default(),
 		common_union_fields: rustc_hash::FxHashSet::default(),
 		effect_protected_references: Vec::new(),
-		holding_target: None,
-		target_holds: Vec::new(),
-		held_steps: rustc_hash::FxHashMap::default(),
+		held: Vec::new(),
+		holding: false,
 		invalid_reference_arguments: rustc_hash::FxHashSet::default(),
 		reference_results: WalkerMap::default(),
 		value_origins: WalkerMap::default(),

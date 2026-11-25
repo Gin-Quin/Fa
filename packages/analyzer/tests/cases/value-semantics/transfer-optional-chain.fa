@@ -1,0 +1,32 @@
+-- a place read through an optional chain, stored into a `mutable` local or
+-- a field, is copied: the source is unchanged (review of E2, C1); a group,
+-- a `??` and a nested chain read the same place
+type Holder = { items: Array<Integer> }
+type Outer = { inner: Holder }
+function grow = (holder: Holder?): Integer => {
+	mutable items = holder?.items ?? [0]
+	items.push(9)
+	items.length
+}
+function viaGroup = (holder: Holder): Integer => {
+	mutable items = (holder.items)
+	items.push(9)
+	items.length
+}
+function viaNested = (outer: Outer?): Integer => {
+	mutable inner = outer?.inner ?? { items = [0] }
+	inner.items.push(9)
+	inner.items.length
+}
+function intoField = (holder: Holder?): Integer => {
+	mutable box: Holder = { items = [] }
+	box.items = holder?.items ?? [0]
+	box.items.push(9)
+	box.items.length
+}
+let holder: Holder = { items = [1] }
+let outer: Outer = { inner = { items = [1] } }
+console.log(grow(holder), holder.items.length) -- prints: 2 1
+console.log(viaGroup(holder), holder.items.length) -- prints: 2 1
+console.log(viaNested(outer), outer.inner.items.length) -- prints: 2 1
+console.log(intoField(holder), holder.items.length) -- prints: 2 1

@@ -10,14 +10,17 @@
 //! and ends where the next marker starts (or at the end of the file). The
 //! text before the first marker (the file's comment and its `import` lines)
 //! belongs to no helper. A helper is one exported function or class (plus its
-//! private module-level state, like a cache), and has no top-level side
-//! effect, so any subset of the helpers is a valid program prefix.
+//! private module-level state and functions, like a cache), and has no
+//! top-level side effect, so any subset of the helpers is a valid program
+//! prefix. A helper's top-level declarations start at the start of a line:
+//! their names ([`Helper::bindings`]) are reserved for the program
+//! (`names::is_reserved`), which shares its module when it is inlined.
 //!
 //! [`collect_helpers`] resolves the dependencies of a list of helpers and
 //! returns their code, deduplicated, with every dependency before its
 //! dependents (a class must be declared before a class extending it).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
 /// The runtime files, in canonical order: helpers are emitted in this order,
@@ -58,6 +61,9 @@ pub struct Helper {
 	pub file: &'static str,
 	/// The helpers it uses, as written in its marker.
 	pub dependencies: Vec<&'static str>,
+	/// The names its code declares at the top level: its own and its
+	/// private ones (`faJsonConvert`).
+	pub bindings: Vec<&'static str>,
 	/// Its code, from the line after its marker to the next marker, with
 	/// `export` declarations.
 	pub code: &'static str,
@@ -66,6 +72,8 @@ pub struct Helper {
 struct Registry {
 	helpers: Vec<Helper>,
 	by_name: HashMap<&'static str, usize>,
+	/// The top-level bindings of every helper.
+	bindings: HashSet<&'static str>,
 }
 
 fn registry() -> &'static Registry {
@@ -81,8 +89,56 @@ fn registry() -> &'static Registry {
 				panic!("the runtime helper `{}` is defined twice", helper.name);
 			}
 		}
-		Registry { helpers, by_name }
+		let bindings = helpers
+			.iter()
+			.flat_map(|helper| helper.bindings.iter().copied())
+			.collect();
+		Registry {
+			helpers,
+			by_name,
+			bindings,
+		}
 	})
+}
+
+impl Helper {
+	fn new(
+		name: &'static str,
+		file: &'static str,
+		dependencies: Vec<&'static str>,
+		code: &'static str,
+	) -> Self {
+		let code = code.trim_end();
+		let bindings = code.lines().filter_map(declared_name).collect();
+		Helper {
+			name,
+			file,
+			dependencies,
+			bindings,
+			code,
+		}
+	}
+}
+
+/// The name a top-level declaration line declares (`function faRound(…`,
+/// `export const faSegmenter = …`, `let faLaterChannel;`).
+fn declared_name(line: &'static str) -> Option<&'static str> {
+	let line = line.strip_prefix("export ").unwrap_or(line);
+	let line = line.strip_prefix("async ").unwrap_or(line);
+	let rest = [
+		"function* ",
+		"function ",
+		"class ",
+		"const ",
+		"let ",
+		"var ",
+	]
+	.iter()
+	.find_map(|keyword| line.strip_prefix(keyword))?;
+	let end = rest
+		.find(|character: char| !(character.is_ascii_alphanumeric() || "_$".contains(character)))
+		.unwrap_or(rest.len());
+	Some(&rest[..end])
 }
 
 /// Splits a runtime file into its helpers, at the marker lines.
@@ -94,12 +150,12 @@ fn parse_helpers(file: &'static str, source: &'static str) -> Vec<Helper> {
 	for line in source.split_inclusive('\n') {
 		if let Some(marker) = line.trim_end().strip_prefix(MARKER) {
 			if let Some((name, dependencies, start)) = current.take() {
-				helpers.push(Helper {
+				helpers.push(Helper::new(
 					name,
 					file,
 					dependencies,
-					code: source[start..offset].trim_end(),
-				});
+					&source[start..offset],
+				));
 			}
 			let (name, dependencies) = match marker.split_once(DEPENDENCIES) {
 				Some((name, dependencies)) => {
@@ -112,12 +168,7 @@ fn parse_helpers(file: &'static str, source: &'static str) -> Vec<Helper> {
 		offset += line.len();
 	}
 	if let Some((name, dependencies, start)) = current {
-		helpers.push(Helper {
-			name,
-			file,
-			dependencies,
-			code: source[start..].trim_end(),
-		});
+		helpers.push(Helper::new(name, file, dependencies, &source[start..]));
 	}
 	helpers
 }
@@ -134,6 +185,11 @@ pub fn helper(name: &str) -> Option<&'static Helper> {
 		.by_name
 		.get(name)
 		.map(|&index| &registry.helpers[index])
+}
+
+/// Whether a helper declares this name at the top level of its code.
+pub fn is_binding(name: &str) -> bool {
+	registry().bindings.contains(name)
 }
 
 /// The code of a helper (with its `export`), without its dependencies.
@@ -279,6 +335,106 @@ mod tests {
 			!before.is_some_and(is_identifier_character)
 				&& !after.is_some_and(is_identifier_character)
 		})
+	}
+
+	/// The names `code` declares outside every bracket, found by scanning its
+	/// tokens (comments and strings skipped), independently of the lines the
+	/// extraction reads.
+	fn test_top_level_declarations(code: &str) -> Vec<String> {
+		let mut declared = Vec::new();
+		let mut depth = 0i32;
+		let mut previous_word = String::new();
+		// the last character outside a word: a `/` after an operator starts
+		// a regular expression, after a value it divides
+		let mut previous_sign = ';';
+		let mut rest = code;
+		while let Some(character) = rest.chars().next() {
+			if rest.starts_with("//") {
+				rest = rest.split_once('\n').map_or("", |(_, after)| after);
+			} else if rest.starts_with("/*") {
+				rest = rest[2..].split_once("*/").map_or("", |(_, after)| after);
+			} else if character == '/'
+				&& (previous_word == "return" || "(,=:[!&|?{};".contains(previous_sign))
+			{
+				let mut escaped = false;
+				let mut in_class = false;
+				let end = rest[1..]
+					.find(|next: char| {
+						let closes = !escaped && !in_class && next == '/';
+						if !escaped {
+							in_class = (in_class || next == '[') && !(in_class && next == ']');
+						}
+						escaped = !escaped && next == '\\';
+						closes
+					})
+					.expect("a closed regular expression");
+				rest = &rest[end + 2..];
+				previous_sign = ')';
+			} else if matches!(character, '"' | '\'' | '`') {
+				let mut escaped = false;
+				let end = rest[1..]
+					.find(|next: char| {
+						let closes = !escaped && next == character;
+						escaped = !escaped && next == '\\';
+						closes
+					})
+					.expect("a closed string");
+				rest = &rest[end + 2..];
+				previous_sign = ')';
+			} else if is_identifier_character(character) {
+				let end = rest
+					.find(|next: char| !is_identifier_character(next))
+					.unwrap_or(rest.len());
+				let word = &rest[..end];
+				if depth == 0
+					&& matches!(
+						previous_word.as_str(),
+						"function" | "class" | "const" | "let" | "var"
+					) {
+					declared.push(word.to_string());
+				}
+				previous_word = word.to_string();
+				previous_sign = ')';
+				rest = &rest[end..];
+			} else {
+				match character {
+					'{' | '(' | '[' => depth += 1,
+					'}' | ')' | ']' => depth -= 1,
+					_ => {}
+				}
+				if !character.is_whitespace() && character != '*' {
+					previous_word.clear();
+					previous_sign = character;
+				}
+				rest = &rest[character.len_utf8()..];
+			}
+		}
+		assert_eq!(depth, 0, "unbalanced brackets in:\n{code}");
+		declared
+	}
+
+	/// A standalone program inlines the helpers into its module: every name
+	/// a helper declares at the top level, private ones included, is
+	/// reserved, so a Fa name of the same spelling is the one renamed.
+	#[test]
+	fn every_top_level_binding_of_a_helper_is_reserved() {
+		let mut unreserved = Vec::new();
+		let mut private = Vec::new();
+		for helper in helpers() {
+			for name in test_top_level_declarations(helper.code) {
+				if !crate::names::is_reserved(&name) {
+					unreserved.push(format!("`{name}` of `{}`", helper.name));
+				}
+				if name != helper.name {
+					private.push(name);
+				}
+			}
+		}
+		assert!(unreserved.is_empty(), "not reserved: {unreserved:#?}");
+		assert!(
+			private.contains(&"faJsonConvert".to_string()),
+			"the scan misses private bindings: {private:?}"
+		);
 	}
 
 	#[test]

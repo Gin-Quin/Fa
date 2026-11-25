@@ -1711,7 +1711,9 @@ impl Walker<'_> {
 		let Some(state) = self.body.flow.ref_state(symbol) else {
 			return false;
 		};
-		if self.facts.refs.get(state).absent.is_none() {
+		// an invalidated reference is `REF001`/`REF002`: its fix comes first
+		let current = self.facts.refs.get(state);
+		if current.absent.is_none() || current.invalidated.is_some() {
 			return false;
 		}
 		let Some(origin) = self.absent_designation(symbol) else {

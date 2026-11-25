@@ -111,3 +111,16 @@ function reusedFrom = (index: Integer): String => {
 	slot = 5                                   -- error: REF022
 	"{values}"
 }
+-- an invalidated reference reports its invalidation, not its absence
+function pushThree = (values: Array<Integer>) mutates values => {
+	values.push(3)
+}
+function invalidated = (index: Integer): String => {
+	mutable values: Array<Integer> = [1, 2]
+	mutable use slot = values.get(index)
+	if slot is not none {
+		pushThree(values)
+		slot = 5                               -- error: REF001
+	}
+	"{values}"
+}

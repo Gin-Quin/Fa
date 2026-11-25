@@ -409,6 +409,20 @@ impl Walker<'_> {
 		self.capture_origins.insert(lambda, origins);
 	}
 
+	/// The parameters that `captures` carry (themselves, or through the
+	/// closures stored in them) outlive the call: kept (callbacks.rs).
+	pub(super) fn keep_captured_parameters(&mut self, captures: &[SymbolId]) {
+		for &symbol in captures {
+			if self.is_closure_parameter(symbol) {
+				self.kept_parameters.insert(symbol);
+			}
+			for place in self.symbol_places(symbol) {
+				let origins = self.stored_origins(place);
+				self.keep_parameters(&origins);
+			}
+		}
+	}
+
 	pub(super) fn bind_value_origins(&mut self, symbol: SymbolId, value: NodeId) {
 		let place = self.places.symbol(symbol);
 		self.store_value_origins(vec![place], value);

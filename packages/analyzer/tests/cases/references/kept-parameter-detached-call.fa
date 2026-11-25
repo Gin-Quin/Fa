@@ -1,0 +1,16 @@
+-- A detached call started by the callee keeps the callback given to it (review
+-- Y1, h18).
+async function show = (handler: () => Integer) => {
+	console.log(handler())
+}
+function register = (handler: () => Integer) => {
+	start show(handler)
+}
+function setup = () => {
+	mutable numbers: Array<Integer> = [1, 2, 3]
+	use first = numbers[0]
+	register(() => first) -- error: MEM004
+}
+setup()
+mutable more: Array<Integer> = [8, 8, 8]
+console.log(more[0])

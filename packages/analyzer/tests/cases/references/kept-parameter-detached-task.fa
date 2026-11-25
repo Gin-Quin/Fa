@@ -1,0 +1,15 @@
+-- A detached task started by the callee keeps the callback it uses: the closure
+-- given escapes (review Y1, h13).
+function register = (handler: () => Integer) => {
+	start do {
+		console.log(handler())
+	}
+}
+function setup = () => {
+	mutable numbers: Array<Integer> = [1, 2, 3]
+	use first = numbers[0]
+	register(() => first) -- error: MEM004
+}
+setup()
+mutable more: Array<Integer> = [8, 8, 8]
+console.log(more[0])

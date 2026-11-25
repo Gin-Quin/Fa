@@ -1,0 +1,15 @@
+-- A task the callee keeps and awaits ends during the call: the callback it uses
+-- is not kept (the accepted twin of the detached tasks, review Y1).
+-- prints: 1
+async function run = (handler: () => Integer) => {
+	let task = start do {
+		handler()
+	}
+	console.log(await task)
+}
+async function setup = () => {
+	mutable numbers: Array<Integer> = [1, 2, 3]
+	use first = numbers[0]
+	await run(() => first)
+}
+await setup()

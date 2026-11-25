@@ -3215,3 +3215,8 @@ The implementation choices below are the engineer's.
    parameter only when the escaping value's type may carry a closure (a data field read from an
    object of callbacks keeps nothing). `may_carry_closure` is answered once per type for the
    check of a file (a map of the walker).
+8. **Third review round (same day).** A detached task keeps the parameters it uses: the captures
+   of a detached `start do` and the arguments of a detached started call carry their parameters to
+   `kept_parameters` in `check_detached_captures` and `start_task_borrows`, the checks that already
+   refuse a detached task's references (`CONC017`). A task kept and awaited inside the callee keeps
+   nothing.

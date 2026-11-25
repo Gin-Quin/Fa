@@ -1841,6 +1841,11 @@ impl Walker<'_> {
 			let mut copies = Vec::new();
 			for value in arguments {
 				let value = self.strip_groups(value);
+				// the callbacks given outlive the call of the function (callbacks.rs)
+				if self.carries_closure(self.type_of(value)) {
+					let origins = self.evaluated_origins(value);
+					self.keep_parameters(&origins);
+				}
 				if self.read_local(value).is_some() {
 					// copied, moved at its last use (moves.rs, foreign.rs)
 					self.note_copy_site(value);
@@ -1992,6 +1997,8 @@ impl Walker<'_> {
 	/// `CONC017` for what a detached task captures and can't copy: a
 	/// reference, a requirement, a value that can only be moved.
 	fn check_detached_captures(&mut self, n: NodeId, captures: &[SymbolId]) {
+		// the callbacks it uses outlive the call of the function (callbacks.rs)
+		self.keep_captured_parameters(captures);
 		for &symbol in captures {
 			let data = self.a.symbols.symbol(symbol);
 			let name = self.s.types.syms.resolve(data.name).to_string();

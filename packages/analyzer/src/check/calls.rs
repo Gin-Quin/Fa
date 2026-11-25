@@ -267,8 +267,7 @@ impl Walker<'_> {
 			.filter(|(value, _)| {
 				matches!(self.view(self.strip_groups(*value)), View::Lambda { .. })
 			})
-			.count()
-			>= 2;
+			.count() >= 2;
 		// a lambda argument may run inside the callee after the callee's own
 		// effects: its entry facts drop the places they change (found once
 		// the arguments before it are checked), and those its siblings write
@@ -354,11 +353,10 @@ impl Walker<'_> {
 				}
 			}
 			if round == 0
-				&& siblings
-				&& self
-					.lambda_call_writes
-					.as_ref()
-					.is_some_and(|writes| !writes.is_empty())
+				&& siblings && self
+				.lambda_call_writes
+				.as_ref()
+				.is_some_and(|writes| !writes.is_empty())
 			{
 				rounds = 2;
 			}

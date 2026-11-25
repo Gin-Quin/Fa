@@ -399,8 +399,7 @@ impl Generator<'_> {
 			&& before.iter().any(|&member| {
 				self.analysis
 					.has_flags(member, fa_analyzer::analysis::NodeFlags::TYPE_EXPR)
-			})
-			&& let Resolution::Member(nominal, index) = self.analysis.resolution(last)
+			}) && let Resolution::Member(nominal, index) = self.analysis.resolution(last)
 		{
 			return self.nominal_member_value(last, nominal, index);
 		}

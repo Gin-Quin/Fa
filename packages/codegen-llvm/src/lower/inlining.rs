@@ -102,8 +102,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			&& function.params.len() == arguments.len()
 			&& function.params.iter().all(|(r, default)| {
 				!default && matches!(r, Repr::Int(_) | Repr::Bool | Repr::F32 | Repr::F64)
-			})
-			&& function.by_pointer.iter().all(|p| !p)
+			}) && function.by_pointer.iter().all(|p| !p)
 			&& !function
 				.info
 				.sig

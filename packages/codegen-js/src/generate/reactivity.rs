@@ -252,10 +252,9 @@ impl Generator<'_> {
 			&& matches!(
 				self.types.kind(self.type_of(container)),
 				TypeKind::Collection(CollKind::Map | CollKind::GrowingMap, ..)
-			)
-			&& let Some(place) = places
-				.iter()
-				.find(|place| matches!(place.steps.last(), Some(ReactiveStep::Index(_))))
+			) && let Some(place) = places
+			.iter()
+			.find(|place| matches!(place.steps.last(), Some(ReactiveStep::Index(_))))
 		{
 			let mut place = place.clone();
 			place.steps.pop();
@@ -534,8 +533,7 @@ impl Generator<'_> {
 						self.view(node),
 						View::Call { .. }
 							| View::TypedObject { .. }
-							| View::Object { .. }
-							| View::Tuple { .. }
+							| View::Object { .. } | View::Tuple { .. }
 					) && self.types.contains_resource(self.type_of(node))
 				});
 				self.has_try_lock = Some(known);
@@ -748,8 +746,7 @@ impl Generator<'_> {
 					info.kind,
 					SymbolKind::Let
 						| SymbolKind::Mutable
-						| SymbolKind::Use
-						| SymbolKind::MutableUse
+						| SymbolKind::Use | SymbolKind::MutableUse
 						| SymbolKind::Parameter { .. }
 				);
 				if outside && value && !found.contains(&symbol) && !referred.contains(&symbol) {

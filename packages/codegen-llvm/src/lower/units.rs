@@ -1350,11 +1350,10 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 								split
 									.elsewhere
 									.contains(function.value.get_name().to_string_lossy().as_ref())
-							})
-							&& inkwell::values::BasicValue::get_first_use(
-								&function.value.as_global_value().as_pointer_value(),
-							)
-							.is_some()
+							}) && inkwell::values::BasicValue::get_first_use(
+							&function.value.as_global_value().as_pointer_value(),
+						)
+						.is_some()
 					})
 					.map(|(node, _)| *node)
 					.collect();
@@ -1385,10 +1384,8 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 					matches!(
 						declared.kind,
 						SymbolKind::Let
-							| SymbolKind::Mutable
-							| SymbolKind::Reactive
-							| SymbolKind::Use
-							| SymbolKind::MutableUse
+							| SymbolKind::Mutable | SymbolKind::Reactive
+							| SymbolKind::Use | SymbolKind::MutableUse
 					)
 				})
 			})

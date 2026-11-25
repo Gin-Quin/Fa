@@ -347,9 +347,11 @@ impl UnitSink for BuildSink<'_> {
 					.source_file(file)
 					.interface
 					.key_loop_params
-					.is_empty()
-				|| fa_codegen_js::reads_program_claims(session, file, self.options.overflow_checks)
-			{
+					.is_empty() || fa_codegen_js::reads_program_claims(
+				session,
+				file,
+				self.options.overflow_checks,
+			) {
 				generated.push(session.module(file).to_string());
 			} else {
 				self.generate(session, file, &self.options);

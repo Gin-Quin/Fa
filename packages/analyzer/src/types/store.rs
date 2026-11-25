@@ -1860,10 +1860,8 @@ impl TypeStore {
 			flags |= child_flags
 				& (F::HAS_PARAM
 					| F::HAS_UNKNOWN
-					| F::MOVE_ONLY
-					| F::HAS_VOID
-					| F::RECURSIVE
-					| F::HAS_FOREIGN);
+					| F::MOVE_ONLY | F::HAS_VOID
+					| F::RECURSIVE | F::HAS_FOREIGN);
 			if child == TypeId::VOID {
 				flags |= F::HAS_VOID;
 			}

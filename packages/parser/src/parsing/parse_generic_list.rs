@@ -86,8 +86,7 @@ pub(crate) fn parse_generic_list<'source>(
 			&& !matches!(
 				context.kind(),
 				TokenKind::Comma | TokenKind::Stop | TokenKind::End
-			)
-			&& context.kind() != closing
+			) && context.kind() != closing
 			&& !context.kind().is_closing()
 		{
 			context.go_to_next_token();

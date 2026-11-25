@@ -97,8 +97,7 @@ impl TypeStore {
 				}
 				let absorbed = absorbers.iter().any(|&other| {
 					other != index
-						&& kept[other]
-						&& scratch[other] != member
+						&& kept[other] && scratch[other] != member
 						&& self.assignable(member, scratch[other], Mode::View).is_ok()
 				});
 				if absorbed {

@@ -562,8 +562,7 @@ pub(crate) fn run_llvm_tests(
 		let line = tree.source[..start]
 			.bytes()
 			.filter(|&byte| byte == b'\n')
-			.count()
-			+ 1;
+			.count() + 1;
 		described.push((text, session.display_path(file), line, modifier));
 	}
 	let focused = described

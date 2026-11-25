@@ -610,8 +610,7 @@ impl Walker<'_> {
 				// `T[i]`: the iteration's own element
 				View::Index { target, index: at }
 					if self.read_local(target).is_some_and(|s| shared.contains(&s))
-						&& index.is_some()
-						&& self.read_local(at) == index =>
+						&& index.is_some() && self.read_local(at) == index =>
 				{
 					stack.push((at, None));
 					continue;

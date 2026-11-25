@@ -156,8 +156,7 @@ impl Walker<'_> {
 					&& matches!(
 						self.s.types.kind(self.type_of(self.strip_groups(owner))),
 						TypeKind::Collection(CollKind::Array, ..)
-							| TypeKind::Bytes
-							| TypeKind::String
+							| TypeKind::Bytes | TypeKind::String
 							| TypeKind::StringLit(_)
 					)
 			}
@@ -1257,8 +1256,7 @@ impl Walker<'_> {
 				&& w.s
 					.types
 					.assignable(actual, expected, crate::types::Mode::Exact)
-					.is_err()
-				&& !(is_none && w.s.types.union_members(&expected).contains(&TypeId::NONE))
+					.is_err() && !(is_none && w.s.types.union_members(&expected).contains(&TypeId::NONE))
 			{
 				let message = format!(
 					"`{text}` is a `{}`: it can't designate a `{}`",
@@ -1672,8 +1670,7 @@ impl Walker<'_> {
 		let start = self.span(n).start as usize;
 		self.tree.source[..start.min(self.tree.source.len())]
 			.matches('\n')
-			.count()
-			+ 1
+			.count() + 1
 	}
 
 	/// Whether a `use` declaration's value is a call (through `try`).
@@ -1772,10 +1769,9 @@ impl Walker<'_> {
 							}
 						}));
 			let touched = bounded
-				|| reached
-				|| designated_places
-					.iter()
-					.any(|&designated| self.may_overlap(designated, place));
+				|| reached || designated_places
+				.iter()
+				.any(|&designated| self.may_overlap(designated, place));
 			if touched {
 				// the facts read through the alias may be stale; its narrowing
 				// stays when the effect is below what it designates, or changes

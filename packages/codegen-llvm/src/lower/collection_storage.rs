@@ -258,10 +258,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				repr,
 				Repr::Array(_)
 					| Repr::Growing(_)
-					| Repr::Map(_)
-					| Repr::Set(_)
-					| Repr::Pool(_)
-					| Repr::Columnar(_)
+					| Repr::Map(_) | Repr::Set(_)
+					| Repr::Pool(_) | Repr::Columnar(_)
 			)
 	}
 

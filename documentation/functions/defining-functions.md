@@ -448,7 +448,7 @@ A value that can't be copied, like a [task](/advanced/concurrency#tasks) or a va
 
 Modifying a captured value is not an effect that the closure declares: the value belongs to the enclosing function, which sees the change. To share state with an escaping closure, pass it as a mutated parameter, or return the new value. The compiler can share immutable storage when no write or lifetime difference can be observed; this optimization never makes an otherwise forbidden collection copy legal. A closure can't capture a `mutable use` alias.
 
-Module-level values are not captured: a closure uses them directly, like any function, and declares their mutations in its effects. [Requirements](/advanced/requirements) are not captured either: they are resolved where the closure is called.
+Module-level values are not captured: a closure uses them directly, like any function, and declares their mutations in its effects. Module-level references are the exception: one that can be invalidated (a `mutable use`, or a reference into a collection or a string that isn't a `let`) is read only by the top-level code of its file and the lambdas it calls without storing them, so a function takes it as a parameter instead (see [module-level references](/advanced/reference-checking#module-level-references)). [Requirements](/advanced/requirements) are not captured either: they are resolved where the closure is called.
 
 ## Functions as parameters
 

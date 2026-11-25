@@ -1,0 +1,8 @@
+-- error: EF015
+-- brief: ✗ ma-16: a key in the middle of an assignment target is a read: KeyNotFound to handle
+type Person = { age: Integer }
+function birthday = (name: String): Integer => {
+	mutable people: Map<String, Person> = [("ana", Person { age = 12 })]
+	people[name].age = 13
+	people.size
+}

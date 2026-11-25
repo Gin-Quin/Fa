@@ -1,0 +1,7 @@
+-- error: E-ERR-4
+-- brief: ✗ ma-17: a key in the middle of an element target is a read: its KeyNotFound is propagated too
+function fill = (name: String): Integer throws IndexError => {
+	mutable rows: Map<String, Array<Integer>> = [("a", [1, 2])]
+	try rows[name][0] = 5
+	rows.size
+}

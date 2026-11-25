@@ -81,6 +81,18 @@ fn the_contract_rejects_each_broken_fixture() {
 			"slice 3 is adopted by llvm, which still reads it raw in lower/mod.rs",
 		),
 		(
+			"combined-lint-attributes",
+			"packages/codegen-js/src/generate/mod.rs:1: `#[allow(dead_code, deprecated)]`",
+		),
+		(
+			"combined-lint-attributes",
+			"packages/codegen-js/src/generate/mod.rs:4: `#[expect(dead_code, deprecated, reason = \"raw: 3\")]`",
+		),
+		(
+			"combined-lint-attributes",
+			"packages/codegen-js/src/generate/mod.rs:7: `#[cfg_attr(test, allow(",
+		),
+		(
 			"same-name",
 			"two marked functions are `llvm 3 lower/mod.rs same`",
 		),
@@ -95,11 +107,11 @@ fn the_contract_rejects_each_broken_fixture() {
 		),
 		(
 			"lint-allowed",
-			"packages/codegen-js/src/generate/mod.rs:1: an engine never allows",
+			"packages/codegen-js/src/generate/mod.rs:1: `#![allow(deprecated)]`",
 		),
 		(
 			"lint-allowed",
-			"packages/codegen-llvm/src/lower/mod.rs:2: write a mark as",
+			"packages/codegen-llvm/src/lower/mod.rs:2: `#[expect(deprecated)]`",
 		),
 		(
 			"lint-allowed",
@@ -180,47 +192,106 @@ fn scan(root: &Path) -> (Vec<String>, Vec<String>) {
 	(marks, problems)
 }
 
-/// Reports each mark of `text` with the function it is on.
+/// Reports each mark of `text` with the function it is on. Every attribute is
+/// read whatever its spelling (arguments in any order, over several lines,
+/// inside `cfg_attr`): one that sets the level of a lint of the boundary is
+/// either the root policy or a mark of the one form.
 fn scan_file(
 	text: &str,
 	shown: &str,
 	mut mark: impl FnMut(&str, &str),
 	problems: &mut Vec<String>,
 ) {
-	let lines: Vec<&str> = text.lines().map(str::trim).collect();
-	for (index, line) in lines.iter().enumerate() {
-		let at = format!("{shown}:{}", index + 1);
-		if line.starts_with("//") {
-			continue;
-		}
-		if line.contains("allow(deprecated") {
-			problems.push(format!(
-				"{at}: an engine never allows `deprecated`; mark the function"
-			));
-		}
-		if !line.contains("expect(deprecated") {
-			continue;
-		}
-		let Some(slice) = line
-			.strip_prefix(MARK)
-			.and_then(|rest| rest.strip_suffix("\")]"))
-		else {
-			problems.push(format!(
-				"{at}: write a mark as `{MARK}<slice>\")]`, on one line"
-			));
+	let code: Vec<&str> = text
+		.lines()
+		.map(|line| {
+			if line.trim_start().starts_with("//") {
+				""
+			} else {
+				line
+			}
+		})
+		.collect();
+	let code = code.join("\n");
+	let mut from = 0;
+	while let Some(offset) = code[from..].find('#') {
+		let start = from + offset;
+		from = start + 1;
+		let Some(length) = attribute_length(&code[start..]) else {
 			continue;
 		};
-		let item = lines[index + 1..]
-			.iter()
-			.find(|line| !line.starts_with("#[") && !line.starts_with("//"))
-			.unwrap_or(&"");
-		match function_name(item) {
-			Some(function) => mark(slice, function),
-			None => problems.push(format!(
+		let end = start + length;
+		let attribute = code[start..end]
+			.split_whitespace()
+			.collect::<Vec<_>>()
+			.join(" ");
+		if attribute == ROOT_POLICY || !sets_a_boundary_lint(&attribute) {
+			continue;
+		}
+		let at = format!("{shown}:{}", code[..start].matches('\n').count() + 1);
+		let slice = attribute
+			.strip_prefix(MARK)
+			.and_then(|rest| rest.strip_suffix("\")]"))
+			.filter(|slice| !slice.contains('"'));
+		let item = item_after(&code[end..]);
+		match (slice, function_name(item)) {
+			(Some(slice), Some(function)) => mark(slice, function),
+			(Some(_), None) => problems.push(format!(
 				"{at}: a mark belongs on a function, not on `{item}`"
+			)),
+			(None, _) => problems.push(format!(
+				"{at}: `{attribute}` sets the level of a lint of the boundary: only the mark \
+				 `{MARK}<slice>\")]` may, on a function"
 			)),
 		}
 	}
+}
+
+/// The length of the attribute `text` starts with (`#[…]` or `#![…]`).
+fn attribute_length(text: &str) -> Option<usize> {
+	let body = text
+		.strip_prefix("#[")
+		.or_else(|| text.strip_prefix("#!["))?;
+	let mut depth = 1;
+	let mut in_string = false;
+	let mut escaped = false;
+	for (index, character) in body.char_indices() {
+		match (in_string, escaped, character) {
+			(true, true, _) => escaped = false,
+			(true, false, '\\') => escaped = true,
+			(true, false, '"') | (false, _, '"') => in_string = !in_string,
+			(false, _, '[') => depth += 1,
+			(false, _, ']') => {
+				depth -= 1;
+				if depth == 0 {
+					return Some(text.len() - body.len() + index + 1);
+				}
+			}
+			_ => {}
+		}
+	}
+	None
+}
+
+/// Whether an attribute sets the level of `deprecated`, of
+/// `unfulfilled_lint_expectations` or of their group `warnings`.
+fn sets_a_boundary_lint(attribute: &str) -> bool {
+	let without_strings: String = attribute.split('"').step_by(2).collect();
+	let mut words = without_strings
+		.split(|character: char| !character.is_alphanumeric() && character != '_')
+		.filter(|word| !word.is_empty());
+	let levels = ["allow", "expect", "warn", "deny", "forbid", "cfg_attr"];
+	words.next().is_some_and(|name| levels.contains(&name))
+		&& words
+			.any(|word| ["deprecated", "unfulfilled_lint_expectations", "warnings"].contains(&word))
+}
+
+/// The first line of the item after an attribute, past the other attributes.
+fn item_after(mut rest: &str) -> &str {
+	while let Some(length) = attribute_length(rest.trim_start()) {
+		rest = &rest.trim_start()[length..];
+	}
+	rest.trim_start().lines().next().unwrap_or("").trim()
 }
 
 /// The name of the function an item line declares.

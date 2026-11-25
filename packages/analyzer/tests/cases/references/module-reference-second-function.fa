@@ -1,0 +1,12 @@
+-- Through a second function: the body of `both` grows the array, then reads.
+mutable numbers: Array<Integer> = [1, 2, 3]
+use first = numbers[0]
+function grow = () mutates numbers => {
+	for index in 0..1000 { numbers.push(index) }
+}
+function both = (): Integer mutates numbers => {
+	grow()
+	first -- error: REF022
+}
+function twice = (): Integer mutates numbers => both() + both()
+console.log(twice())

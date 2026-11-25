@@ -1,0 +1,12 @@
+-- A function stored as a value (an array, a field, a returned function) runs
+-- whenever its holder calls it: its body can't read the reference either.
+type Reader = () => Integer
+type Holder = { reader: Reader }
+mutable numbers: Array<Integer> = [1, 2, 3]
+use first = numbers[0]
+function read = (): Integer => first -- error: REF022
+let readers: Array<Reader> = [read]
+let holder = Holder { reader = read }
+function pick = (): Reader => read
+for index in 0..1000 { numbers.push(index) }
+console.log(readers[0](), holder.reader(), pick()())

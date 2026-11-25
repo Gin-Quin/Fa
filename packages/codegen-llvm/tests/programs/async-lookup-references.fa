@@ -22,10 +22,13 @@ await exercise()
 
 mutable globalMap: Map<String, String> = [("a", "module string beyond inline capacity")]
 mutable use globalText = globalMap.get("a")
-async function readGlobal = (): String => {
-	await sleep(0)
-	globalText ?? "absent"
-}
-console.log(await readGlobal()) -- prints: module string beyond inline capacity
+console.log(globalText ?? "absent") -- prints: module string beyond inline capacity
 reuse globalText = none
-console.log(await readGlobal()) -- prints: absent
+console.log(globalText ?? "absent") -- prints: absent
+let frozenMap: Map<String, String> = [("a", "frozen string beyond inline capacity")]
+use frozenText = frozenMap.get("a")
+async function readFrozen = (): String => {
+	await sleep(0)
+	frozenText ?? "absent"
+}
+console.log(await readFrozen()) -- prints: frozen string beyond inline capacity

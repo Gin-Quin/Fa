@@ -1,14 +1,20 @@
 -- A `watch` block that writes a direct side writes its reverse side too
--- (§8.6): reading the reverse side there would run forever.
+-- (§8.6): reading the reverse side there would run forever. (The people
+-- are found inside the block: a `watch` can't read a module-level reference
+-- into a collection, `REF022`.)
 reactive people: Pool<Person> = []
 type Person = {
 	name: String
 	bestFriend: (Person in people)?
 	bestFriendOf: Pool<people->bestFriend>
 }
-use ana = people.add({ name = "Ana" })
-use bao = people.add({ name = "Bao" })
+people.add({ name = "Ana" })
+people.add({ name = "Bao" })
 watch {
-	console.log(bao.bestFriendOf.size)
-	ana.bestFriend = bao -- error REA003
+	use ana = people.find((person) => person.name == "Ana")
+	use bao = people.find((person) => person.name == "Bao")
+	if ana is not none and bao is not none {
+		console.log(bao.bestFriendOf.size)
+		ana.bestFriend = bao -- error REA003
+	}
 }

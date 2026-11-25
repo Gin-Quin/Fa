@@ -1,0 +1,11 @@
+-- A function can't read a module-level reference that can be invalidated
+-- (reference-checking.md, "Module-level references"): `grow()` may move the
+-- elements before `read` runs. Refused at the read, whether or not it is called.
+mutable numbers: Array<Integer> = [1, 2, 3]
+use first = numbers[0]
+function grow = () mutates numbers => {
+	for index in 0..1000 { numbers.push(index) }
+}
+function read = (): Integer => first -- error: REF022
+grow()
+console.log(read())

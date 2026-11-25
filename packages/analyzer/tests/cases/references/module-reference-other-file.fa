@@ -1,0 +1,16 @@
+-- Another file calls the function that reads the reference, after growing its
+-- owner: the read is refused in the function, whoever calls it.
+-- file: library/numbers.fa
+export mutable: Array<Integer> = [1, 2, 3]
+-- file: library/grow.fa
+export function = () mutates numbers => {
+	for index in 0..1000 { numbers.push(index) }
+}
+-- file: library/readFirst.fa
+use first = numbers.get(0)
+export function = (): Integer => first ?? -1 -- error: REF022
+-- file: application/main.fa
+export function = () mutates library.numbers => {
+	library.grow()
+	console.log(library.readFirst())
+}

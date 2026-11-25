@@ -1,0 +1,8 @@
+-- kind: test
+-- A test runs after the top-level code, in any order with the other tests.
+mutable numbers: Array<Integer> = [1, 2, 3]
+use first = try numbers[0]
+test "reads after a push" {
+	numbers.push(4)
+	assert first == 1 -- error: REF022
+}

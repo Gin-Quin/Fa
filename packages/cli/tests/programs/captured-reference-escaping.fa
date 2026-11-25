@@ -1,0 +1,18 @@
+-- An escaping local function captures references into module-level values: their addresses, which outlive it
+type Reader = () => Integer
+let scores: Map<String, Integer> = [("ana", 1)]
+type Human = { name: String, age: Integer }
+let people: Array<Human> = [{ name = "Ana", age = 20 }]
+function make = (): Reader => {
+	use score = scores.get("ana")
+	function read = (): Integer => score ?? -1
+	read
+}
+function field = (): Reader => {
+	use first = people[0]
+	use age = first.age
+	function read = (): Integer => age + first.age
+	read
+}
+console.log(make()()) -- prints: 1
+console.log(field()()) -- prints: 40

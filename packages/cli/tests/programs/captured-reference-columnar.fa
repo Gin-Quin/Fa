@@ -1,0 +1,11 @@
+-- A local function reads columnar rows through captured references (from `add` and `find`)
+type Human = { name: String, age: Integer }
+function run = (): String => {
+	mutable people: Columnar<Human> = []
+	use ana = people.add({ name = "Ana", age = 20 })
+	use bao = people.add({ name = "Bao", age = 30 })
+	use older = people.find((human) => human.age > 25)
+	function read = (): String => "{ana.age} {bao.name} {older?.name ?? "nobody"}"
+	read()
+}
+console.log(run()) -- prints: 20 Bao Bao

@@ -1,0 +1,8 @@
+-- A local function reads the optional reference `find` gives into a set
+function run = (): Integer => {
+	mutable tags: Set<Integer> = [3, 5, 8]
+	use found = tags.find((tag) => tag > 4)
+	function read = (): Integer => found ?? -1
+	read()
+}
+console.log(run()) -- prints: 5

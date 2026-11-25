@@ -1,0 +1,10 @@
+-- A local function reads slices of an array and a string through captured references
+function run = (): String => {
+	let items = [1, 2, 3, 4]
+	let text = "hello world"
+	use part = items[1..3]
+	use word = text[0..5]
+	function read = (): String => "{word} {part.length} {part.sum()}"
+	read()
+}
+console.log(run()) -- prints: hello 2 5

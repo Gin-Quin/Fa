@@ -190,6 +190,9 @@ struct LoopFrame<'ctx> {
 struct Frame<'ctx> {
 	/// Explicit borrowed result expressions use the address-return ABI.
 	reference_returns: rustc_hash::FxHashSet<NodeId>,
+	/// The operands of an assignment's target, evaluated before its value
+	/// (`assignment_operands`): `expr` takes them instead of lowering again.
+	evaluated_operands: FxHashMap<NodeId, Val<'ctx>>,
 	reference_buffer: Option<PointerValue<'ctx>>,
 	return_slot: Option<Slot<'ctx>>,
 	nrvo_local: Option<(FileId, SymbolId)>,
@@ -1866,6 +1869,7 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 		let collection_budget = self.collection_budget_for(owner);
 		self.frame = Some(Frame {
 			reference_returns: rustc_hash::FxHashSet::default(),
+			evaluated_operands: FxHashMap::default(),
 			reference_buffer: None,
 			return_slot: None,
 			nrvo_local: None,
@@ -2668,6 +2672,9 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 	/// (`coercions`): the range check of a `SINK_CHECK` root, `Float32` →
 	/// `Float`, `Integer` ↔ `Int64`.
 	pub(crate) fn expr(&mut self, node: NodeId) -> Result<Val<'ctx>, Error> {
+		if let Some(value) = self.frame_mut().evaluated_operands.remove(&node) {
+			return Ok(value);
+		}
 		if self.frame().reference_returns.contains(&node) {
 			return self.borrowed_result(node);
 		}
@@ -3221,8 +3228,13 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 				return Ok(Val::void());
 			}
 		}
-		let value_lowered = self.expr(value)?;
+		let value_lowered = if self.assignment_operands(target)? {
+			self.expr(value)?
+		} else {
+			Val::never()
+		};
 		if value_lowered.repr == Repr::Never {
+			self.frame_mut().evaluated_operands.clear();
 			return Ok(Val::never());
 		}
 		if self.range_assignment(target, value_lowered)? {
@@ -3285,6 +3297,30 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 				.build_store(flag, self.context.bool_type().const_int(1, false))?;
 		}
 		Ok(Val::void())
+	}
+
+	/// Evaluates the operands of an assignment's target (its indices and
+	/// keys, left to right) before the value, as the page says. The address
+	/// itself is computed after the value, which may move the collection it
+	/// designates. False when an operand never completes.
+	fn assignment_operands(&mut self, target: NodeId) -> Result<bool, Error> {
+		match self.view(target) {
+			View::Group(inner) | View::Try(inner) => self.assignment_operands(inner),
+			View::Access { target, .. } => self.assignment_operands(target),
+			View::Index { target: receiver, index } => {
+				if !self.assignment_operands(receiver)? {
+					return Ok(false);
+				}
+				// a key of a key set or a tuple position: known at compile time
+				if self.analysis.key_reads.contains(&target) || self.tuple_index(index).is_some() {
+					return Ok(true);
+				}
+				let operand = self.expr(index)?;
+				self.frame_mut().evaluated_operands.insert(index, operand);
+				Ok(operand.repr != Repr::Never)
+			}
+			_ => Ok(true),
+		}
 	}
 
 	// ── control flow ────────────────────────────────────────────────────

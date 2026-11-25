@@ -529,6 +529,7 @@ impl Walker<'_> {
 		};
 		// its writes of captured places happen where it is created: the facts
 		// of the written places go (effects.rs)
+		self.record_closure_changes(n, n);
 		if let Some(entries) = self.closure_effects.remove(&n) {
 			for entry in entries {
 				self.drop_place_facts(entry.place);

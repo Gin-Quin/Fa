@@ -1969,6 +1969,24 @@ impl Walker<'_> {
 				self.record_effect(entry.place, entry.invalidates, n, true);
 			}
 		}
+		self.record_closure_changes(closure, n);
+	}
+
+	/// The captured places a closure changes, as changes of the call `n`
+	/// that runs it, or of the function literal `n` (`check_assignment_aliasing`).
+	pub(crate) fn record_closure_changes(&mut self, closure: NodeId, n: NodeId) {
+		let depth = self.body.functions.len();
+		let places = self
+			.closure_effects
+			.get(&closure)
+			.into_iter()
+			.flatten()
+			.map(|entry| ValueChange {
+				call: n,
+				depth,
+				place: entry.place,
+			});
+		self.body.value_changes.extend(places);
 	}
 
 	/// The local functions a call (its callee `callee`) runs or is given,
@@ -2161,11 +2179,14 @@ impl Walker<'_> {
 		let Some(change) = found.copied() else {
 			return;
 		};
-		let cause = self.tree.text(change.call.index()).to_string();
+		let cause = match self.view(change.call) {
+			View::Lambda { .. } => "the function written here".to_string(),
+			_ => format!("`{}`", self.tree.text(change.call.index())),
+		};
 		let changed = self.place_text(change.place);
 		let written = self.tree.text(target.index()).to_string();
 		let message = format!(
-			"`{cause}` changes `{changed}`, and this assignment writes `{written}`: compute the value first with `let`, then assign it"
+			"{cause} changes `{changed}`, and this assignment writes `{written}`: compute the value first with `let`, then assign it"
 		);
 		let diagnostic = self.diagnostic(
 			&crate::diagnostics::codes::advanced::REF013,

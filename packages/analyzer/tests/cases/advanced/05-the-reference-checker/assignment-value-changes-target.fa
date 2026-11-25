@@ -34,6 +34,8 @@ function sum = (items: Array<Integer>): Integer => {
 	total
 }
 
+function apply = (action: () => Integer): Integer => action()
+
 function refused = (index: Integer): Void throws IndexError => {
 	mutable items = [1, 2, 3]
 	try items[index] = grow(items) -- error: REF013
@@ -52,6 +54,28 @@ function refused = (index: Integer): Void throws IndexError => {
 		items = [7, 8, 9] -- error: REF013
 		5
 	}
+	-- through a function literal, a local function (round 2 of the review)
+	try items[index] += apply(() => { -- error: REF013
+		items.push(9)
+		1
+	})
+	function growItems = (): Integer => {
+		items.push(9)
+		1
+	}
+	try items[index] += growItems() -- error: REF013
+	function growLocalCells = (): Integer => {
+		cells.push(Cell { value = 9 })
+		2
+	}
+	try cells[0] .= { value = growLocalCells() } -- error: REF013
+	function fill = (): Integer => {
+		for key in 0..64 {
+			scores["{key}"] = key
+		}
+		1
+	}
+	scores["ana"] += fill() -- error: REF013
 }
 
 function accepted = (index: Integer): Integer throws IndexError => {
@@ -64,6 +88,17 @@ function accepted = (index: Integer): Integer throws IndexError => {
 	mutable cells = [Cell { value = 1 }]
 	let value = growCells(cells)
 	try cells[index] .= { value }
+	-- a local function that changes another collection, and one bound first
+	function growOthers = (): Integer => {
+		others.push(9)
+		1
+	}
+	try items[index] += growOthers()
+	let given = apply(() => {
+		items.push(9)
+		1
+	})
+	try items[index] += given
 	try items[0] + items.length + others.length + cells.length
 }
 console.log(accepted(0) catch _ => -1)

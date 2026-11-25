@@ -3095,3 +3095,22 @@ with these precisions and changes:
 7. **Every task that touches `check/moves*` has a check-time gate**: the checker benchmark within
    3%, and `fa check` linear on the chain input of the report's appendix.
 
+
+## Local captures: one path for the captured references of every closure (2026-11-25)
+
+Task `local-captures` (causes A and C of the audit of outer references).
+
+1. **An effect on a captured owner invalidates the captured references in the closure's own
+   body** (`record_effect`, `check/effects.rs`): the same `invalidate_references` as for a local
+   owner, for lambdas and named local functions alike. Only the iteration rule stays deferred
+   to the call (the loop over the owner is the caller's). The body's flow is its own copy, so
+   the caller still sees the effects only through the call, as before. A called local function's
+   effects reach this path through the call (`call = true`), so `grow()` then `read()` inside a
+   third function is refused at `read()`. Module-level references in closures stay deferred
+   (another task).
+2. **`start f()` runs the local functions the call runs as `start do` runs its block**
+   (`start_task_borrows`, `check/tasks.rs`): a kept task reads their captures until it ends
+   (`REF013` on a conflicting operation), a detached one makes them escape (`escape_closure`:
+   `MEM004` for a captured reference, `REF021` for a write). The local functions a call runs come
+   from one function, `called_closures` (callee and given arguments), shared with
+   `apply_call_effects`.

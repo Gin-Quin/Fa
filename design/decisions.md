@@ -3199,3 +3199,10 @@ The implementation choices below are the engineer's.
 5. **Limits, on purpose**: the functions collected by a variadic parameter are always kept (the
    array is not followed); parameters of other types (an object or array holding functions) are
    not tracked, as the design says.
+6. **Review fixes (same day).** The bit covers every parameter that may carry a closure, not only
+   function-typed ones: a function type, a type parameter, or an object, tuple, union or
+   collection containing one (`TypeStore::may_carry_closure`, a mode of the existing
+   `holds_move_only` traversal). A parameter origin has no projection (its closures may be
+   anywhere in its value): projecting keeps it, and prefixes don't grow it, which a loop's
+   fixpoint would otherwise lengthen without end. At a call, `escape` of the argument reaches the
+   lambdas inside an object or array literal, so `register(Box { read = () => first })` is refused.

@@ -1,0 +1,15 @@
+-- A parameter of a type parameter may carry a closure: a generic function
+-- returning it keeps it (review C1, a03).
+mutable handlers: Array<() => Integer> = []
+function identity = <Item>(value: Item): Item => value
+function setup = () mutates handlers => {
+	mutable numbers: Array<Integer> = [1, 2, 3]
+	use first = numbers[0]
+	handlers.push(identity(() => first)) -- error: MEM004
+}
+setup()
+mutable other: Array<Integer> = [9, 9, 9, 9, 9, 9]
+mutable more: Array<Integer> = [8, 8, 8]
+for handler in handlers {
+	console.log(handler())
+}

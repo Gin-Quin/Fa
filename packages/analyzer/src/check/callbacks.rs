@@ -91,26 +91,12 @@ impl Walker<'_> {
 		index < 32 && self.only_called(declaration) & (1 << index) != 0
 	}
 
-	/// Whether a value of type `ty` may be a function: a function type, or a
-	/// union with one (an optional function).
-	fn may_be_function(&self, ty: TypeId) -> bool {
-		match self.s.types.kind(ty) {
-			TypeKind::Function(_) => true,
-			TypeKind::Union(members) => self
-				.s
-				.types
-				.list_items(members)
-				.iter()
-				.any(|&member| matches!(self.s.types.kind(member), TypeKind::Function(_))),
-			_ => false,
-		}
-	}
-
-	/// Whether `symbol` is a parameter that may hold a function: its value is
-	/// the caller's function.
+	/// Whether `symbol` is a parameter that may carry a closure: the
+	/// closures its value holds are the caller's.
 	pub(crate) fn is_function_parameter(&self, symbol: SymbolId) -> bool {
 		let symbol = self.a.symbols.symbol(symbol);
-		matches!(symbol.kind, SymbolKind::Parameter { .. }) && self.may_be_function(symbol.ty)
+		matches!(symbol.kind, SymbolKind::Parameter { .. })
+			&& self.s.types.may_carry_closure(symbol.ty)
 	}
 
 	/// Bit `i`: the parameter `i` may hold a function. A variadic one, whose
@@ -129,8 +115,8 @@ impl Walker<'_> {
 	/// for a variadic parameter (`Array<T>`) its items.
 	pub(crate) fn passes_functions(&self, param: &ParamSig) -> bool {
 		match self.s.types.kind(param.ty) {
-			TypeKind::Collection(_, item, _) if param.variadic => self.may_be_function(item),
-			_ => !param.variadic && self.may_be_function(param.ty),
+			TypeKind::Collection(_, item, _) if param.variadic => self.s.types.may_carry_closure(item),
+			_ => !param.variadic && self.s.types.may_carry_closure(param.ty),
 		}
 	}
 

@@ -152,7 +152,7 @@ impl Walker<'_> {
 					match field {
 						FieldValue::Given(value) | FieldValue::Default(value) => {
 							for mut closure in self.evaluated_origins(value).closures {
-								closure.projection.insert(0, Step::Field(name));
+								closure.prefix(&[Step::Field(name)]);
 								origins.closures.push(closure);
 							}
 						}
@@ -173,17 +173,14 @@ impl Walker<'_> {
 							if matches!(closure.projection.first(), Some(Step::Index(_))) {
 								closure.projection[0] = Step::Index(Identity::Unknown);
 							} else {
-								closure.projection.insert(0, Step::Index(Identity::Unknown));
+								closure.prefix(&[Step::Index(Identity::Unknown)]);
 							}
 						} else {
-							closure.projection.insert(
-								0,
-								Step::Index(if shifted {
-									Identity::Unknown
-								} else {
-									Identity::Exact(index as i64)
-								}),
-							);
+							closure.prefix(&[Step::Index(if shifted {
+								Identity::Unknown
+							} else {
+								Identity::Exact(index as i64)
+							})]);
 						}
 						origins.closures.push(closure);
 					}
@@ -234,6 +231,10 @@ impl Walker<'_> {
 
 	fn project_origins(&self, mut origins: ValueOrigins, step: Step) -> ValueOrigins {
 		origins.closures.retain_mut(|closure| {
+			// the closures a parameter carries may be anywhere in its value
+			if matches!(closure.callable, CallableOrigin::Parameter(_)) {
+				return true;
+			}
 			let Some(first) = closure.projection.first() else {
 				return false;
 			};
@@ -268,9 +269,7 @@ impl Walker<'_> {
 			} else if overlap && stored_steps.len() > steps.len() {
 				let mut value = self.facts.origins.get(id).clone();
 				for closure in &mut value.closures {
-					closure
-						.projection
-						.splice(0..0, stored_steps[steps.len()..].iter().copied());
+					closure.prefix(&stored_steps[steps.len()..]);
 				}
 				result.join(&value);
 			}

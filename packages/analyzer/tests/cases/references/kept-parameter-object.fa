@@ -1,3 +1,6 @@
+-- A parameter of an object type with a function field may carry a closure:
+-- a function storing the object keeps it, and the lambda inside the object
+-- literal given to it escapes.
 type Box = { read: () => Integer }
 mutable boxes: Array<Box> = []
 function register = (box: Box) mutates boxes => {
@@ -6,7 +9,7 @@ function register = (box: Box) mutates boxes => {
 function setup = () mutates boxes => {
 	mutable numbers: Array<Integer> = [1, 2, 3]
 	use first = numbers[0]
-	register(Box { read = () => first })
+	register(Box { read = () => first }) -- error: MEM004
 }
 setup()
 for box in boxes {

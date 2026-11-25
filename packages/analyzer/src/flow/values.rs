@@ -30,6 +30,16 @@ pub struct ClosureOrigin {
 	pub callable: CallableOrigin,
 }
 
+impl ClosureOrigin {
+	/// The closure stored below `steps` of a value. A parameter's closures may
+	/// be anywhere in its value: its projection stays empty.
+	pub fn prefix(&mut self, steps: &[Step]) {
+		if !matches!(self.callable, CallableOrigin::Parameter(_)) {
+			self.projection.splice(0..0, steps.iter().copied());
+		}
+	}
+}
+
 /// An unknown returned place is somewhere below this owner. A formal root
 /// preserves the identity of an explicitly borrowed parameter inside its body.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]

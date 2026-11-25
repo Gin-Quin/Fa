@@ -272,6 +272,8 @@ fn a_value_read_by_code_that_runs_later_is_never_moved() {
 	assert!(!moved(started_call, 5, "items"));
 	let module_level = "let items = [1]\nfunction count = (): Integer => items.length\nlet counted = count\nmutable other = items\n";
 	assert!(!moved(module_level, 4, "items"));
+	let watched = "function run = () => {\n\tlet items = [1]\n\twatch {\n\t\tconsole.log(items.length)\n\t}\n\tmutable other = items\n}\n";
+	assert!(!moved(watched, 6, "items"));
 }
 
 /// Review 34-35: an invalidated reference is reported once per invalidation,

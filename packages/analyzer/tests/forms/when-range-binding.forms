@@ -1,0 +1,6 @@
+  WHEN When
+     subject SUBJECT : Integer
+     arm range start=open end=ZERO inclusive=no => NEGATIVE
+     arm range start=ZERO end=NINE inclusive=yes as DIGIT => DIGITS
+     arm range start=TEN end=HUNDRED inclusive=no => TWO
+     arm else => LARGE

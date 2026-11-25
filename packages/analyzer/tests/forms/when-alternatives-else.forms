@@ -1,0 +1,9 @@
+  WHEN When
+     subject KEY : String
+     arm equals "y" | equals "yes" => ACCEPTED
+     arm equals "n" | equals "no" => REFUSED
+     arm else => UNKNOWN
+  WHEN When
+     subject VALUE : Integer | String | None
+     arm is Integer | equals none => NUMBER
+     arm else => TEXT

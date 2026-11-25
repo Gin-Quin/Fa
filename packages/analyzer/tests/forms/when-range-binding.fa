@@ -1,0 +1,8 @@
+function classify = (score: Integer): String => when score is {
+	..0 => "negative"
+	0..=9 as digit => "digit {digit}"
+	10..100 => "two digits"
+	else => "large"
+}
+
+console.log(classify(7))

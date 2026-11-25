@@ -2672,7 +2672,9 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 	/// (`coercions`): the range check of a `SINK_CHECK` root, `Float32` →
 	/// `Float`, `Integer` ↔ `Int64`.
 	pub(crate) fn expr(&mut self, node: NodeId) -> Result<Val<'ctx>, Error> {
-		if let Some(value) = self.frame_mut().evaluated_operands.remove(&node) {
+		if !self.frame().evaluated_operands.is_empty()
+			&& let Some(value) = self.frame_mut().evaluated_operands.remove(&node)
+		{
 			return Ok(value);
 		}
 		if self.frame().reference_returns.contains(&node) {
@@ -3314,7 +3316,7 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 				if !self.assignment_operands(receiver)? {
 					return Ok(false);
 				}
-				// a key of a key set or a tuple position: known at compile time
+				// a key of a key set or a constant index: known at compile time
 				if self.analysis.key_reads.contains(&target) || self.tuple_index(index).is_some() {
 					return Ok(true);
 				}

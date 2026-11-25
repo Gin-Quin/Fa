@@ -714,3 +714,87 @@ fn a_c_structure_is_classified_by_its_fields() {
 		assert_eq!(types.ownership(ty), Ownership::Ordinary);
 	}
 }
+
+fn revise(session: &mut crate::Session, text: &str, name: &str) -> TypeId {
+	let file = analyze(session, text);
+	declared(session, file, name)
+}
+
+fn union_nominal(types: &TypeStore, ty: TypeId) -> NominalId {
+	let TypeKind::NamedUnion(nominal, _) = types.kind(ty) else {
+		panic!("expected a named union: {}", types.display(ty))
+	};
+	nominal
+}
+
+#[test]
+fn a_stale_unique_payload_does_not_escape_the_fallback() {
+	let mut session = crate::Session::new();
+	let before = revise(&mut session, include_str!("fallback-before.fa"), "Concrete");
+	let after = revise(&mut session, include_str!("fallback-after.fa"), "Concrete");
+	assert_eq!(before, after);
+	let nominal = union_nominal(&session.types, after);
+	let stale = session.types.payload(nominal, 0);
+	assert!(matches!(session.types.kind(stale), TypeKind::Task(..)));
+	let member = session.types.member(nominal, 0);
+	let tuple = session.types.tuple(&[member, TypeId::INTEGER]);
+	for ty in [after, member, tuple] {
+		assert_eq!(session.types.ownership(ty), Ownership::Unresolved);
+	}
+}
+
+#[test]
+fn a_handle_read_from_an_instance_does_not_escape_the_fallback() {
+	let (mut session, file) = crate::analyze_source(
+		"
+		use { Mutex } = std.concurrency
+		type Choice<Item> = Union { Data = Item, Empty }
+		type Concrete = Choice<Mutex<Integer>>
+	",
+	);
+	let ty = declared(&session, file, "Concrete");
+	let nominal = union_nominal(&session.types, ty);
+	let member = session.types.member(nominal, 0);
+	assert_eq!(session.types.ownership(member), Ownership::Unresolved);
+}
+
+#[test]
+fn a_conflicting_local_list_of_a_global_union_supplies_no_evidence() {
+	let global = GlobalStore::new();
+	let mut publisher = TypeStore::view(&global);
+	let local = nominal(&mut publisher, "Choice", NominalKind::Union, &["Data"]);
+	let published = publisher.merger(None).nominal(local);
+	let mut reader = TypeStore::view(&global);
+	let stale = task(&mut reader);
+	reader.set_payloads(published, vec![stale]);
+	let complete = publisher.array(TypeId::INTEGER);
+	publisher.set_payloads(local, vec![complete]);
+	assert_eq!(publisher.merger(None).nominal(local), published);
+	let member = reader.member(published, 0);
+	let known_unique = reader.tuple(&[stale, member]);
+	assert_eq!(reader.ownership(known_unique), Ownership::Unique);
+	assert_eq!(reader.ownership(member), Ownership::Unresolved);
+}
+
+#[test]
+fn an_instance_published_without_its_declaration_is_unresolved() {
+	let mut session = crate::Session::new();
+	let before = revise(&mut session, include_str!("fallback-after.fa"), "Concrete");
+	let after = revise(
+		&mut session,
+		"
+		type Choice<Item> = Union { Data = Integer, Empty }
+		type Concrete = Choice<Task<Integer>>
+	",
+		"Concrete",
+	);
+	assert_eq!(before, after);
+	assert_eq!(session.types.ownership(after), Ownership::Unresolved);
+	let published = session.types.merger(None).ty(after);
+	let reader = TypeStore::view(session.types.global());
+	let nominal = union_nominal(&reader, published);
+	let info = reader.nominal(nominal);
+	assert!(!reader.list_items(info.args).is_empty());
+	assert!(reader.generic_nominal(info.key).is_none());
+	assert_eq!(reader.ownership(published), Ownership::Unresolved);
+}

@@ -47,21 +47,23 @@ impl TypeStore {
 	}
 
 	/// Whether the payloads the store gives for `nominal` are known to be
-	/// complete and current. Not for an instance of a generic union: the
-	/// store builds its list once, from the declaration's data at that time
-	/// (none yet, or those of an earlier revision of the source), and keeps
-	/// it. Not for a global nominal whose list this view also set before the
-	/// global one was published: the local placeholder hides it. The query
-	/// answers `Unresolved` rather than read them (`design/todo.md`).
+	/// complete and current. Not for a generic union other than its own
+	/// declaration: the store builds an instance's list once, from the
+	/// declaration's data at that time (none yet, or those of an earlier
+	/// revision of the source), and a type can be published before the
+	/// registration of its declaration. Not for a list this view set for a
+	/// global nominal: it may be a placeholder for, or hide, the published
+	/// one. The query answers `Unresolved` rather than read them
+	/// (`design/todo.md`).
 	fn has_current_payloads(&self, nominal: NominalId) -> bool {
-		let key = self.nominal(nominal).key;
+		let info = self.nominal(nominal);
+		let declaration = self.list_items(info.args).is_empty()
+			|| self
+				.generic_nominal(info.key)
+				.is_some_and(|(generic, _)| generic == nominal);
 		self.has_payloads(nominal)
-			&& !self
-				.generic_nominal(key)
-				.is_some_and(|(generic, _)| generic != nominal)
-			&& !(!is_local(nominal.0)
-				&& self.payloads.contains_key(&nominal)
-				&& self.global_has_payloads(nominal))
+			&& declaration
+			&& !(!is_local(nominal.0) && self.payloads.contains_key(&nominal))
 	}
 
 	pub fn is_structure(&self, ty: TypeId) -> bool {
@@ -228,13 +230,16 @@ impl OwnedGraph {
 				}
 			}
 			TypeKind::NamedUnion(nominal, mask) => {
+				if !types.has_current_payloads(nominal) {
+					self.unresolved = true;
+					return;
+				}
 				let count = types.sym_list(types.nominal(nominal).members).len() as u16;
 				for index in 0..count {
 					if types.mask_has(mask, index) {
 						self.payload(types, nominal, index, false);
 					}
 				}
-				self.unresolved |= !types.has_current_payloads(nominal);
 			}
 			TypeKind::Member(nominal, index) => self.payload(types, nominal, index, alias),
 			TypeKind::Rec(_) => match types.rec_target(ty) {
@@ -246,7 +251,11 @@ impl OwnedGraph {
 	}
 
 	fn payload(&mut self, types: &TypeStore, nominal: NominalId, index: u16, alias: bool) {
-		self.unresolved |= !types.has_current_payloads(nominal);
+		// an untrusted list is not read at all: nothing seen in it decides
+		if !types.has_current_payloads(nominal) {
+			self.unresolved = true;
+			return;
+		}
 		let payload = types.payload(nominal, index);
 		if !payload.is_unset() {
 			self.push(payload, alias);

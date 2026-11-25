@@ -3161,3 +3161,13 @@ Task `local-captures` (causes A and C of the audit of outer references).
    function it starts, so that function declares its module-level ones (`EFF001` otherwise).
    `packages/cli/tests/programs/tasks-awaited-starter.fa` relied on the gap and now declares
    `mutates completed` (output unchanged).
+
+## Native `?.` through an absent reference (2026-11-25)
+
+The optional chain already tested a nullable reference before reading through it; the binding
+did not. A reference to an `Array`, `Bytes` or `String` referent holds a snapshot of the view
+descriptor of its place (`fa_*_reference`), and the array and byte functions dereferenced a null
+place. The lowering now takes the snapshot only when the address is not null, for a designation
+that may be null (a lookup, a reference result, `reuse … = none`); `use` and `reuse` compute that
+fact in one function. The guard is emitted, not added to the runtime: designations that can't be
+null pay nothing, and the borrowed-result path shares the same guard.

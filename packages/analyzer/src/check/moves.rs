@@ -4,57 +4,40 @@
 //! `MOVE` flag of the read: native code skips the copy and the drop of the
 //! source, JavaScript skips the copy (D15).
 //!
-//! The walk follows the evaluation order, so the last use recorded for a
-//! local is its last use. A use counts only at the loop and function depth
-//! of the local's declaration: inside a deeper loop the value is read again
-//! by the next iteration, inside a closure it may be read later. A use
-//! through a `use` alias, and a call of a local function that captures the
-//! local, are uses of it.
+//! Last use is a control-flow property, not the last textual occurrence:
+//! a store of a whole `let` or `mutable` binding moves it when no later
+//! event of its body, on any path, reads it (`graph.rs`): a branch, a loop
+//! back edge, a `return`, a failure edge to a `catch`, a call that borrows
+//! its earlier arguments until it finishes. A use through a `use` alias,
+//! and a call of a local function that captures the local, are uses of it.
 //!
 //! A binding read by code that runs later is in use until the end of its
 //! scope, so no read of it moves (`read_later`): what an escaping closure,
 //! a local function used as a value, a started block or call, or a `watch`
 //! body captures, and a module-level value read by any function body.
 
+mod graph;
+
+use self::graph::Graph;
 use crate::analysis::NodeFlags;
 use crate::check::Walker;
 use crate::ids::{NodeId, SymbolId, TypeId};
-use crate::symbols::SymbolKind;
+use crate::symbols::{Resolution, SymbolKind};
+use crate::syntax::View;
 use crate::types::TypeKind;
 
-/// The last use of a local seen so far.
-#[derive(Copy, Clone, Debug)]
-pub(crate) struct LastUse {
-	/// The read.
-	pub node: NodeId,
-	/// At the loop and function depth of the declaration.
-	pub movable: bool,
-}
-
 impl Walker<'_> {
-	/// Records the loop and function depth of a local's declaration.
-	pub(crate) fn note_declaration(&mut self, symbol: SymbolId) {
-		let depth = (
-			self.body.loops.len() as u32,
-			self.body.functions.len() as u32,
-		);
-		self.declaration_depths.insert(symbol, depth);
-		self.last_uses.remove(&symbol);
-	}
-
-	/// Records a use of a local (a read or a write of its name, or through
-	/// an alias of a place below it).
-	pub(crate) fn note_use(&mut self, n: NodeId, symbol: SymbolId) {
-		let Some(&(loops, functions)) = self.declaration_depths.get(&symbol) else {
-			return;
-		};
-		let depth = self.body.functions.len() as u32;
+	/// Records a use of a local at a node (a read or a write of its name, or
+	/// through an alias of a place below it, or a call of a local function).
+	fn note_use(&mut self, n: NodeId, symbol: SymbolId) {
 		// a module-level value is not captured: the function reads it when it runs
-		if functions == 0 && depth > 0 {
+		if !self.body.functions.is_empty() && self.is_module_level(symbol) {
 			self.read_later.insert(symbol);
 		}
-		let movable = loops == self.body.loops.len() as u32 && functions == depth;
-		self.last_uses.insert(symbol, LastUse { node: n, movable });
+		let reads = self.move_reads.entry(n).or_default();
+		if !reads.contains(&symbol) {
+			reads.push(symbol);
+		}
 	}
 
 	/// A value node in a copy position: the value of a `let`/`mutable`, of
@@ -63,7 +46,18 @@ impl Walker<'_> {
 		let value = self.strip_groups(value);
 		// a resource (a type with `destroy`) is moved (foreign.rs)
 		self.note_resource_move(value);
-		self.copy_sites.insert(value);
+		// a conditional stores the value of the branch taken, a block its
+		// final expression
+		let mut pending = vec![value];
+		while let Some(node) = pending.pop() {
+			let node = self.strip_groups(node);
+			match crate::lower::copies::result_inputs(&self.tree, node) {
+				Some(inputs) => pending.extend(inputs),
+				None => {
+					self.copy_sites.insert(node);
+				}
+			}
+		}
 	}
 
 	/// The use of a name node: a local itself, or the place an alias designates.
@@ -79,7 +73,7 @@ impl Walker<'_> {
 						&& root != symbol
 					{
 						// a read through the alias is not a copy of the root
-						self.note_use(NodeId(u32::MAX), root);
+						self.note_use(n, root);
 					}
 				}
 			}
@@ -91,7 +85,7 @@ impl Walker<'_> {
 					// used as a value: it may run at any later point
 					let value = self.callee_name_node != Some(n);
 					for capture in info.captures.clone() {
-						self.note_use(NodeId(u32::MAX), capture);
+						self.note_use(n, capture);
 						if value {
 							self.read_later.insert(capture);
 						}
@@ -108,26 +102,68 @@ impl Walker<'_> {
 		self.read_later.extend(captures.iter().copied());
 	}
 
-	/// At the end of the walk: the `MOVE` flag on each last use that is a copy.
+	/// At the end of the walk: the `MOVE` flag on each store of a whole
+	/// local that no later event of its body reads.
 	pub(crate) fn finish_moves(&mut self) {
-		let uses: Vec<(SymbolId, LastUse)> = self
-			.last_uses
-			.iter()
-			.map(|(&symbol, &last)| (symbol, last))
-			.collect();
-		for (symbol, last) in uses {
-			if !last.movable
-				|| last.node.0 == u32::MAX
-				|| !self.copy_sites.contains(&last.node)
-				|| self.read_later.contains(&symbol)
-			{
+		for body in self.move_bodies() {
+			let graph = Graph::build(self, body);
+			let sources: Vec<(NodeId, usize, SymbolId)> = graph
+				.stores
+				.iter()
+				.filter_map(|&(value, event)| {
+					let symbol = self.move_source(value)?;
+					graph.defines(symbol).then_some((value, event, symbol))
+				})
+				.collect();
+			if sources.is_empty() {
 				continue;
 			}
-			let ty = self.a.symbols.symbol(symbol).ty;
-			if self.owns_memory(ty) {
-				self.set_flag(last.node, NodeFlags::MOVE);
+			let mut symbols: Vec<SymbolId> = sources.iter().map(|source| source.2).collect();
+			symbols.sort_unstable();
+			symbols.dedup();
+			let liveness = graph.liveness(&symbols);
+			for (value, event, symbol) in sources {
+				if !graph.read_after(&liveness, event, symbol) {
+					self.set_flag(value, NodeFlags::MOVE);
+				}
 			}
 		}
+	}
+
+	/// The bodies that have their own control flow: the module, each
+	/// function, parameter default, started block, `watch` body and test.
+	fn move_bodies(&self) -> Vec<NodeId> {
+		let mut bodies = vec![NodeId::new(self.tree.root)];
+		for info in self.a.functions.values() {
+			bodies.push(info.body);
+			bodies.extend(info.params.iter().filter_map(|param| param.default));
+		}
+		bodies.extend(self.a.starts.values().filter_map(|info| info.block));
+		bodies.extend(self.a.watches.values().map(|info| info.body));
+		for index in 0..self.tree.nodes.len() {
+			if let View::Test { body, .. } = self.view(NodeId::new(index)) {
+				bodies.push(body);
+			}
+		}
+		bodies.sort_unstable();
+		bodies.dedup();
+		bodies
+	}
+
+	/// The `let` or `mutable` binding a stored name reads whole, when it
+	/// may be moved: not read later, of a type whose copy copies memory.
+	fn move_source(&self, value: NodeId) -> Option<SymbolId> {
+		if !matches!(self.view(value), View::Name(_)) {
+			return None;
+		}
+		let Resolution::Local(symbol) = self.a.resolution(value) else {
+			return None;
+		};
+		let data = self.a.symbols.symbol(symbol);
+		(matches!(data.kind, SymbolKind::Let | SymbolKind::Mutable)
+			&& !self.read_later.contains(&symbol)
+			&& self.owns_memory(data.ty))
+		.then_some(symbol)
 	}
 
 	/// Whether copying a value of this type copies memory (a collection, a

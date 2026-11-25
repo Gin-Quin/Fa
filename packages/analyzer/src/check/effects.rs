@@ -2242,7 +2242,7 @@ impl Walker<'_> {
 	}
 
 	/// Whether a symbol is declared outside every function of the file.
-	fn is_module_level(&self, symbol: SymbolId) -> bool {
+	pub(crate) fn is_module_level(&self, symbol: SymbolId) -> bool {
 		let mut current = Some(self.a.symbols.symbol(symbol).scope);
 		while let Some(scope) = current {
 			let data = self.a.symbols.scope(scope);

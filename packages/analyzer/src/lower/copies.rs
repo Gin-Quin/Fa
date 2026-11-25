@@ -37,16 +37,12 @@ pub fn place_root(tree: &TypedSyntaxTree, analysis: &Analysis, n: NodeId) -> Opt
 	}
 }
 
-/// The root of the place a value may be read from: [`place_root`], or for
-/// a conditional value, the place of one of its branches, a mutable one
-/// first.
-pub fn value_place_root(
-	tree: &TypedSyntaxTree,
-	analysis: &Analysis,
-	n: NodeId,
-) -> Option<SymbolId> {
-	let branches: Vec<NodeId> = match syntax::view(tree, n) {
-		View::Group(inner) | View::Do(inner) => vec![inner],
+/// The values a conditional or a block results in: the branches of an
+/// `if`, `when`, `catch` or `??`, the final expression of a block. `None`
+/// for any other node, whose value is its own.
+pub fn result_inputs(tree: &TypedSyntaxTree, node: NodeId) -> Option<Vec<NodeId>> {
+	Some(match syntax::view(tree, node) {
+		View::Group(inner) | View::Do(inner) | View::Try(inner) => vec![inner],
 		View::If {
 			then_body,
 			else_body,
@@ -59,13 +55,26 @@ pub fn value_place_root(
 			..
 		} => vec![expression, handler],
 		View::Fallback { operands } => operands.iter().collect(),
-		View::Block { statements } => statements.iter().last().into_iter().collect(),
+		View::Block { statements } => statements.last().into_iter().collect(),
+		_ => return None,
+	})
+}
+
+/// The root of the place a value may be read from: [`place_root`], or for
+/// a conditional value, the place of one of its branches, a mutable one
+/// first.
+pub fn value_place_root(
+	tree: &TypedSyntaxTree,
+	analysis: &Analysis,
+	n: NodeId,
+) -> Option<SymbolId> {
+	let branches = match result_inputs(tree, n) {
+		Some(branches) => branches,
 		// `items.get(0)`, `scores.values()`: elements of the receiver's place
-		View::Call { .. } => match element_view(tree, analysis, n) {
-			Some((receiver, _)) => vec![receiver],
-			None => return None,
+		None => match syntax::view(tree, n) {
+			View::Call { .. } => vec![element_view(tree, analysis, n)?.0],
+			_ => return place_root(tree, analysis, n),
 		},
-		_ => return place_root(tree, analysis, n),
 	};
 	let roots: Vec<SymbolId> = branches
 		.into_iter()

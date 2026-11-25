@@ -1,0 +1,12 @@
+-- `?.push` through an absent array lookup does nothing (natively too, at -O0).
+-- opt-level: 0
+function chained = (index: Integer): String => {
+	mutable rows: Array<Array<Integer>> = [[1], [2]]
+	mutable use row = rows.get(index)
+	row?.push(3)
+	"{rows}"
+}
+console.log(chained(4))   -- prints: [[1], [2]]
+console.log(chained(2))   -- prints: [[1], [2]]
+console.log(chained(9))   -- prints: [[1], [2]]
+console.log(chained(1))   -- prints: [[1], [2, 3]]

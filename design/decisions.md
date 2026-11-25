@@ -3189,3 +3189,14 @@ Implementation details of the port of `TypeStore::ownership` (`packages/analyzer
 - `fa check --fix` writes only the files of the project (never a dependency's) and prints `<path>: N fixes applied` on stderr (stdout stays the JSON of `--format=json`).
 - The first fix is `E-ERR-8` (`await try f()` → `try await f()`): `try ` inserted before `await`, and the keyword removed with the horizontal space after it (before it when a line break or a comment follows), so that comments, line breaks and indentation stay. The indentation of a line starting with `try` stays. The fix is offered only when it is certain: the operand of `try` is a call whose result is not and may not be a `Task` (its analysed type, and the declared return of its function, which may be a type parameter: there `try await f()` gives the task), outside the operand of a `catch` (removing `try` may be what was meant), and never for a pair holding another `await` (`await try await f()`, `await try await try f()`): when in doubt, no fix; the diagnostic stays.
 - The language server offers the fixes only to a client that declares versioned document edits (`workspace.workspaceEdit.documentChanges`; otherwise no code action capability and no action), sends a fix as a versioned document edit (the version its ranges were computed for), only when the caret or selection is on the half-open range of the diagnostic, and only when the requested kinds admit quick fixes.
+
+
+## Native `?.` through an absent reference (2026-11-25)
+
+The optional chain already tested a nullable reference before reading through it; the binding
+did not. A reference to an `Array`, `Bytes` or `String` referent holds a snapshot of the view
+descriptor of its place (`fa_*_reference`), and the array and byte functions dereferenced a null
+place. The lowering now takes the snapshot only when the address is not null, for a designation
+that may be null (a lookup, a reference result, `reuse … = none`); `use` and `reuse` compute that
+fact in one function. The guard is emitted, not added to the runtime: designations that can't be
+null pay nothing, and the borrowed-result path shares the same guard.

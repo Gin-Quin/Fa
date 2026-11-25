@@ -1,8 +1,12 @@
-//! Conversion of the backend's diagnostics (byte spans) to LSP diagnostics.
+//! Conversion of the backend's diagnostics (byte spans) to LSP diagnostics,
+//! and of their fixes to quick fixes.
+
+use std::collections::HashMap;
 
 use tower_lsp::lsp_types::{
-	Diagnostic, DiagnosticRelatedInformation, DiagnosticSeverity, DiagnosticTag, Location,
-	NumberOrString, Url,
+	CodeAction, CodeActionKind, CodeActionOrCommand, Diagnostic, DiagnosticRelatedInformation,
+	DiagnosticSeverity, DiagnosticTag, Location, NumberOrString, Range, TextEdit, Url,
+	WorkspaceEdit,
 };
 
 use crate::backend::{FileDiagnostic, Severity};
@@ -54,6 +58,51 @@ pub fn to_lsp_diagnostic<'a>(
 	}
 }
 
+/// The quick fixes of a diagnostic of the document `uri` when it touches
+/// `range` (the selection of the editor): one action per fix, all its edits
+/// applied at once.
+pub fn code_actions<'a>(
+	diagnostic: &FileDiagnostic,
+	uri: &Url,
+	document: &Document,
+	range: Range,
+	encoding: PositionEncoding,
+	find_document: impl Fn(&Url) -> Option<&'a Document>,
+) -> Vec<CodeActionOrCommand> {
+	if diagnostic.fixes.is_empty() {
+		return Vec::new();
+	}
+	let converted = to_lsp_diagnostic(diagnostic, document, encoding, find_document);
+	if converted.range.start > range.end || range.start > converted.range.end {
+		return Vec::new();
+	}
+	diagnostic
+		.fixes
+		.iter()
+		.map(|fix| {
+			let edits = fix
+				.edits
+				.iter()
+				.map(|edit| TextEdit {
+					range: document.range(edit.span, encoding),
+					new_text: edit.new_text.clone(),
+				})
+				.collect();
+			CodeActionOrCommand::CodeAction(CodeAction {
+				title: fix.title.clone(),
+				kind: Some(CodeActionKind::QUICKFIX),
+				diagnostics: Some(vec![converted.clone()]),
+				edit: Some(WorkspaceEdit {
+					changes: Some(HashMap::from([(uri.clone(), edits)])),
+					..Default::default()
+				}),
+				is_preferred: Some(true),
+				..Default::default()
+			})
+		})
+		.collect()
+}
+
 #[cfg(test)]
 mod tests {
 	use fa_parser::SourceSpan;
@@ -74,6 +123,7 @@ mod tests {
 			span,
 			related: Vec::new(),
 			unnecessary: false,
+			fixes: Vec::new(),
 		}
 	}
 
@@ -159,5 +209,71 @@ mod tests {
 		assert_eq!(related[1].location.uri, uri("b.fa"));
 		assert_eq!(related[1].location.range.start, Position::new(1, 0));
 		assert_eq!(converted.range.start, Position::new(1, 0));
+	}
+
+	/// The fix of `E-ERR-8` is offered where the diagnostic is, in the
+	/// positions of the editor, and leaves no diagnostic once applied.
+	#[test]
+	fn a_fix_is_a_quick_fix_of_the_range_of_its_diagnostic() {
+		use std::sync::Arc;
+
+		use crate::backend::AnalysisBackend;
+
+		let uri = uri("main.fa");
+		let source = "async function one = (): Integer throws ParseError => try Integer.parse(\"1\")\n\
+			async function total = (): Integer throws ParseError => await try one()\n";
+		let document = Document::new(source.into(), 1);
+		let mut backend = crate::analyzer_backend::AnalyzerBackend::new();
+		backend.set_document(&uri, Arc::from(source));
+		let diagnostics = backend.diagnostics(&uri);
+		let [diagnostic] = diagnostics.as_slice() else {
+			panic!("{diagnostics:?}")
+		};
+		let range = Range::new(Position::new(1, 56), Position::new(1, 56));
+		let actions = code_actions(
+			diagnostic,
+			&uri,
+			&document,
+			range,
+			PositionEncoding::Utf16,
+			|_| None,
+		);
+		let [CodeActionOrCommand::CodeAction(action)] = actions.as_slice() else {
+			panic!("{actions:?}")
+		};
+		assert_eq!(action.title, "Write `try` before `await`");
+		let edits = &action.edit.as_ref().unwrap().changes.as_ref().unwrap()[&uri];
+		assert_eq!(
+			edits,
+			&[
+				TextEdit {
+					range: Range::new(Position::new(1, 56), Position::new(1, 56)),
+					new_text: "try ".into()
+				},
+				TextEdit {
+					range: Range::new(Position::new(1, 62), Position::new(1, 66)),
+					new_text: String::new()
+				}
+			]
+		);
+		let mut fixed = source.to_string();
+		for edit in edits.iter().rev() {
+			let start = document.offset(edit.range.start, PositionEncoding::Utf16);
+			let end = document.offset(edit.range.end, PositionEncoding::Utf16);
+			fixed.replace_range(start..end, &edit.new_text);
+		}
+		backend.set_document(&uri, Arc::from(fixed));
+		assert_eq!(backend.diagnostics(&uri), Vec::new());
+		// another line: no action
+		let elsewhere = Range::new(Position::new(0, 0), Position::new(0, 3));
+		let actions = code_actions(
+			diagnostic,
+			&uri,
+			&document,
+			elsewhere,
+			PositionEncoding::Utf16,
+			|_| None,
+		);
+		assert!(actions.is_empty());
 	}
 }

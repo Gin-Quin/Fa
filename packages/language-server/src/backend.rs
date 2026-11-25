@@ -36,6 +36,22 @@ pub struct FileDiagnostic {
 	pub related: Vec<RelatedInformation>,
 	/// Code that is unused or unreachable: editors fade it out.
 	pub unnecessary: bool,
+	/// The corrections of the checker, each offered as a quick fix.
+	pub fixes: Vec<DiagnosticFix>,
+}
+
+/// A correction of a diagnostic: a title and edits of its file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiagnosticFix {
+	pub title: String,
+	pub edits: Vec<SourceEdit>,
+}
+
+/// `new_text` in place of `span` (an empty span inserts).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceEdit {
+	pub span: SourceSpan,
+	pub new_text: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -158,6 +174,7 @@ pub fn parser_diagnostic(uri: &Url, diagnostic: &fa_parser::Diagnostic) -> FileD
 			})
 			.collect(),
 		unnecessary: false,
+		fixes: Vec::new(),
 	}
 }
 

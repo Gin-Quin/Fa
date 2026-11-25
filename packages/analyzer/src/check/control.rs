@@ -893,8 +893,7 @@ impl Walker<'_> {
 				.places
 				.child(collection, crate::flow::Step::Index(identity));
 			if let Some(pattern) = pattern
-				&& elements
-				&& let Some(variable) = self.a.symbols.symbol_of_decl(pattern)
+				&& elements && let Some(variable) = self.a.symbols.symbol_of_decl(pattern)
 				&& matches!(
 					self.a.symbols.symbol(variable).kind,
 					SymbolKind::LoopVariable { copy: false }
@@ -904,8 +903,7 @@ impl Walker<'_> {
 			}
 			// `for (key, value) in map`: the value designates the map's value
 			if let Some(pattern) = pattern
-				&& elements
-				&& self.map_key(self.type_of(iterable)).is_some()
+				&& elements && self.map_key(self.type_of(iterable)).is_some()
 				&& let View::TuplePattern { items } = syntax::view(&tree, pattern)
 				&& let Some(value) = items.get(1)
 				&& let Some(variable) = self.a.symbols.symbol_of_decl(value)

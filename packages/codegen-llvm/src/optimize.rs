@@ -241,17 +241,15 @@ fn duplicate_return_paths(module: &Module<'_>) -> bool {
 						&& phi
 							.get_incomings()
 							.all(|(_, predecessor)| unique.contains(&predecessor))
-				})
-				|| !incoming.iter().all(|predecessor| {
-					predecessor
-						.get_terminator()
-						.is_some_and(|terminator| terminator.get_opcode() == InstructionOpcode::Br)
-				})
-				|| !incoming.iter().any(|predecessor| {
-					predecessor
-						.get_instructions()
-						.any(|instruction| recursive_call(instruction, function))
-				}) {
+				}) || !incoming.iter().all(|predecessor| {
+				predecessor
+					.get_terminator()
+					.is_some_and(|terminator| terminator.get_opcode() == InstructionOpcode::Br)
+			}) || !incoming.iter().any(|predecessor| {
+				predecessor
+					.get_instructions()
+					.any(|instruction| recursive_call(instruction, function))
+			}) {
 				continue;
 			}
 			for predecessor in incoming {

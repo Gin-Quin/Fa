@@ -92,12 +92,11 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					|| matches!(self.types().kind(self.type_of(target)), TypeKind::Member(owner, index) if self.member_data(owner, index) == Some(data));
 				matches!(self.view(target), View::Name(_))
 					&& matches!(self.analysis.resolution(target), Resolution::Local(symbol) if bindings.contains(&symbol))
-					&& payload
-					&& matches!(
-						self.analysis
-							.resolution(members.first().expect("one field")),
-						Resolution::Field(..)
-					)
+					&& payload && matches!(
+					self.analysis
+						.resolution(members.first().expect("one field")),
+					Resolution::Field(..)
+				)
 			}
 			_ => false,
 		}
@@ -181,15 +180,14 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				self.shared.contains_key(&p.symbol)
 					|| self.references.contains_key(&p.symbol)
 					|| self.is_moved_parameter(p.symbol)
-			})
-			|| function.info.sig.is_some_and(|sig| {
-				self.types().sig(sig).is_async
-					|| (self.overflow_checks()
-						&& self
-							.types()
-							.as_int(self.types().sig(sig).ret)
-							.is_some_and(|range| !range.is_full()))
-			}) {
+			}) || function.info.sig.is_some_and(|sig| {
+			self.types().sig(sig).is_async
+				|| (self.overflow_checks()
+					&& self
+						.types()
+						.as_int(self.types().sig(sig).ret)
+						.is_some_and(|range| !range.is_full()))
+		}) {
 			return Ok(None);
 		}
 		let Some(body) = self.base_expression(function.info.body) else {

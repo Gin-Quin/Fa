@@ -310,12 +310,9 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let flat = matches!(
 			self.node_repr(inner),
 			Ok(Repr::Int(_)
-				| Repr::Bool
-				| Repr::F64
-				| Repr::F32
-				| Repr::Percentage
-				| Repr::Str
-				| Repr::Enum(_))
+				| Repr::Bool | Repr::F64
+				| Repr::F32 | Repr::Percentage
+				| Repr::Str | Repr::Enum(_))
 		) && self.is_place(inner)
 			&& !matches!(self.view(inner), View::Index { .. });
 		// a map entry: its size before
@@ -326,8 +323,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			&& matches!(
 				self.types().kind(self.type_of(container)),
 				TypeKind::Collection(CollKind::Map | CollKind::GrowingMap, ..)
-			)
-			&& self.is_place(container)
+			) && self.is_place(container)
 			&& let Some(place) = places
 				.iter()
 				.find(|place| matches!(place.steps.last(), Some(ReactiveStep::Index(_))))
@@ -513,8 +509,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				let value = !matches!(
 					data.kind,
 					SymbolKind::Function
-						| SymbolKind::Type
-						| SymbolKind::Namespace
+						| SymbolKind::Type | SymbolKind::Namespace
 						| SymbolKind::Requirement { .. }
 				);
 				if outside && value && !found.contains(&symbol) {
@@ -809,12 +804,9 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let flat = matches!(
 			repr,
 			Repr::Int(_)
-				| Repr::Bool
-				| Repr::F64
-				| Repr::F32
-				| Repr::Percentage
-				| Repr::Str
-				| Repr::Enum(_)
+				| Repr::Bool | Repr::F64
+				| Repr::F32 | Repr::Percentage
+				| Repr::Str | Repr::Enum(_)
 		);
 		let compute = self.observer_function("fa.derived", &captures, |this, observer| {
 			let computed = this.expr(value)?;

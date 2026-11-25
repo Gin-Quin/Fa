@@ -239,8 +239,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					data.kind,
 					SymbolKind::Let
 						| SymbolKind::Static
-						| SymbolKind::Type
-						| SymbolKind::TypeParameter
+						| SymbolKind::Type | SymbolKind::TypeParameter
 						| SymbolKind::Namespace
 				) && !inside(data.decl_node.index())
 				{

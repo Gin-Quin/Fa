@@ -60,8 +60,7 @@ impl Parser<'_> {
 		let line = self.bytes[..self.position.min(self.bytes.len())]
 			.iter()
 			.filter(|&&b| b == b'\n')
-			.count()
-			+ 1;
+			.count() + 1;
 		Error::Thrown(Value::error(
 			"ParseError",
 			vec![(

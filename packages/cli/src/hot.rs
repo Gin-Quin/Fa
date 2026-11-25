@@ -311,8 +311,7 @@ impl Channel {
 		ready
 			&& BufReader::new(std::io::Read::take(reader, self.token.len() as u64 + 2))
 				.read_line(&mut line)
-				.is_ok()
-			&& line.trim_end() == self.token
+				.is_ok() && line.trim_end() == self.token
 	}
 
 	/// Asks the development server of `--target=web` to reload its pages.

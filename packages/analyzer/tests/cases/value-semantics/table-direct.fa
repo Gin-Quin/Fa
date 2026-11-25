@@ -1,0 +1,116 @@
+-- docs: memory-management.md, "Copies, moves, unique values and shared handles":
+-- storing a structure into a `mutable` and changing the copy leaves the source
+-- unchanged; the source is read (a) directly, after the change of the copy
+-- (the table of task M2: one section per owning type)
+
+type Holder = { items: Array<Integer>, count: Integer }
+type Shape = Union { Group = { items: Array<Integer> }, Dot = { size: Integer } }
+function shapeSize = (shape: Shape): Integer => when shape is {
+	Shape.Group => shape.items.length
+	Shape.Dot => shape.size
+}
+type Link = { value: Integer, next: Link? }
+function linkLength = (link: Link): Integer => if link.next is not none { 1 + linkLength(link.next) } else { 1 }
+type Note = { text: String, count: Integer }
+
+-- Array<Integer>
+function arrayDirect = (): String => {
+	let source: Array<Integer> = [1, 2, 3]
+	mutable other = source
+	other.push(4)
+	"{source.length} {other.length}"
+}
+console.log(arrayDirect(), @arrayDirect()) -- prints: 3 4 3 4
+
+-- GrowingArray<Integer>
+function growingArrayDirect = (): String => {
+	let source: GrowingArray<Integer> = [1, 2, 3]
+	mutable other = source
+	other.push(4)
+	"{source.length} {other.length}"
+}
+console.log(growingArrayDirect(), @growingArrayDirect()) -- prints: 3 4 3 4
+
+-- Map<String, Integer>
+function mapDirect = (): String => {
+	let source: Map<String, Integer> = [("a", 1), ("b", 2), ("c", 3)]
+	mutable other = source
+	other["d"] = 4
+	"{source.size} {other.size}"
+}
+console.log(mapDirect(), @mapDirect()) -- prints: 3 4 3 4
+
+-- Set<Integer>
+function setDirect = (): String => {
+	let source: Set<Integer> = [1, 2, 3]
+	mutable other = source
+	other.add(4)
+	"{source.size} {other.size}"
+}
+console.log(setDirect(), @setDirect()) -- prints: 3 4 3 4
+
+-- Bytes
+function bytesDirect = (): String => {
+	let source = Bytes.from([1, 2, 3])
+	mutable other = source
+	for index in 0..other.length { other[index] = 9 }
+	"{source.get(0) ?? 0} {other.get(0) ?? 0}"
+}
+console.log(bytesDirect(), @bytesDirect()) -- prints: 1 9 1 9
+
+-- Holder
+function holderDirect = (): String => {
+	let source = Holder { items = [1, 2, 3], count = 1 }
+	mutable other = source
+	other.items.push(4)
+	"{source.items.length} {other.items.length}"
+}
+console.log(holderDirect(), @holderDirect()) -- prints: 3 4 3 4
+
+-- (Array<Integer>, Integer)
+function tupleDirect = (): String => {
+	let source: (Array<Integer>, Integer) = ([1, 2, 3], 1)
+	mutable other = source
+	other[0].push(4)
+	"{source[0].length} {other[0].length}"
+}
+console.log(tupleDirect(), @tupleDirect()) -- prints: 3 4 3 4
+
+-- Array<Integer>?
+function optionalDirect = (): String => {
+	let source: Array<Integer>? = [1, 2, 3]
+	mutable other = source
+	if other is not none { other.push(4) }
+	"{source?.length ?? 0} {other?.length ?? 0}"
+}
+console.log(optionalDirect(), @optionalDirect()) -- prints: 3 4 3 4
+
+-- Shape
+function shapeDirect = (): String => {
+	let source = Shape.Group { items = [1, 2, 3] }
+	mutable other = source
+	when other is {
+		Shape.Group => { other.items.push(4) }
+		Shape.Dot => {}
+	}
+	"{shapeSize(source)} {shapeSize(other)}"
+}
+console.log(shapeDirect(), @shapeDirect()) -- prints: 3 4 3 4
+
+-- Link
+function linkDirect = (): String => {
+	let source = Link { value = 1, next = Link { value = 2, next = none } }
+	mutable other = source
+	other.next = none
+	"{linkLength(source)} {linkLength(other)}"
+}
+console.log(linkDirect(), @linkDirect()) -- prints: 2 1 2 1
+
+-- Note
+function noteDirect = (): String => {
+	let source = Note { text = "a text longer than twenty-three bytes", count = 1 }
+	mutable other = source
+	other.text += "!"
+	"{source.text.length} {other.text.length}"
+}
+console.log(noteDirect(), @noteDirect()) -- prints: 37 38 37 38

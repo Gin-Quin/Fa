@@ -1,0 +1,138 @@
+-- docs: memory-management.md, "Copies, moves, unique values and shared handles":
+-- storing a structure into a `mutable` and changing the copy leaves the source
+-- unchanged; the source is read (b) through an escaping function created before the store
+-- (the table of task M2: one section per owning type)
+
+type Holder = { items: Array<Integer>, count: Integer }
+type Shape = Union { Group = { items: Array<Integer> }, Dot = { size: Integer } }
+function shapeSize = (shape: Shape): Integer => when shape is {
+	Shape.Group => shape.items.length
+	Shape.Dot => shape.size
+}
+type Link = { value: Integer, next: Link? }
+function linkLength = (link: Link): Integer => if link.next is not none { 1 + linkLength(link.next) } else { 1 }
+type Note = { text: String, count: Integer }
+
+-- Array<Integer>
+function arrayEscaping = (): String => {
+	let source: Array<Integer> = [1, 2, 3]
+	mutable readers: GrowingArray<() => String> = []
+	readers.push(() => "{source.length}")
+	mutable other = source
+	other.push(4)
+	"{readers[0]()} {other.length}"
+}
+console.log(arrayEscaping(), @arrayEscaping()) -- prints: 3 4 3 4
+
+-- GrowingArray<Integer>
+function growingArrayEscaping = (): String => {
+	let source: GrowingArray<Integer> = [1, 2, 3]
+	mutable readers: GrowingArray<() => String> = []
+	readers.push(() => "{source.length}")
+	mutable other = source
+	other.push(4)
+	"{readers[0]()} {other.length}"
+}
+console.log(growingArrayEscaping(), @growingArrayEscaping()) -- prints: 3 4 3 4
+
+-- Map<String, Integer>
+function mapEscaping = (): String => {
+	let source: Map<String, Integer> = [("a", 1), ("b", 2), ("c", 3)]
+	mutable readers: GrowingArray<() => String> = []
+	readers.push(() => "{source.size}")
+	mutable other = source
+	other["d"] = 4
+	"{readers[0]()} {other.size}"
+}
+console.log(mapEscaping(), @mapEscaping()) -- prints: 3 4 3 4
+
+-- Set<Integer>
+function setEscaping = (): String => {
+	let source: Set<Integer> = [1, 2, 3]
+	mutable readers: GrowingArray<() => String> = []
+	readers.push(() => "{source.size}")
+	mutable other = source
+	other.add(4)
+	"{readers[0]()} {other.size}"
+}
+console.log(setEscaping(), @setEscaping()) -- prints: 3 4 3 4
+
+-- Bytes
+function bytesEscaping = (): String => {
+	let source = Bytes.from([1, 2, 3])
+	mutable readers: GrowingArray<() => String> = []
+	readers.push(() => "{source.get(0) ?? 0}")
+	mutable other = source
+	for index in 0..other.length { other[index] = 9 }
+	"{readers[0]()} {other.get(0) ?? 0}"
+}
+console.log(bytesEscaping(), @bytesEscaping()) -- prints: 1 9 1 9
+
+-- Holder
+function holderEscaping = (): String => {
+	let source = Holder { items = [1, 2, 3], count = 1 }
+	mutable readers: GrowingArray<() => String> = []
+	readers.push(() => "{source.items.length}")
+	mutable other = source
+	other.items.push(4)
+	"{readers[0]()} {other.items.length}"
+}
+console.log(holderEscaping(), @holderEscaping()) -- prints: 3 4 3 4
+
+-- (Array<Integer>, Integer)
+function tupleEscaping = (): String => {
+	let source: (Array<Integer>, Integer) = ([1, 2, 3], 1)
+	mutable readers: GrowingArray<() => String> = []
+	readers.push(() => "{source[0].length}")
+	mutable other = source
+	other[0].push(4)
+	"{readers[0]()} {other[0].length}"
+}
+console.log(tupleEscaping(), @tupleEscaping()) -- prints: 3 4 3 4
+
+-- Array<Integer>?
+function optionalEscaping = (): String => {
+	let source: Array<Integer>? = [1, 2, 3]
+	mutable readers: GrowingArray<() => String> = []
+	readers.push(() => "{source?.length ?? 0}")
+	mutable other = source
+	if other is not none { other.push(4) }
+	"{readers[0]()} {other?.length ?? 0}"
+}
+console.log(optionalEscaping(), @optionalEscaping()) -- prints: 3 4 3 4
+
+-- Shape
+function shapeEscaping = (): String => {
+	let source = Shape.Group { items = [1, 2, 3] }
+	mutable readers: GrowingArray<() => String> = []
+	readers.push(() => "{shapeSize(source)}")
+	mutable other = source
+	when other is {
+		Shape.Group => { other.items.push(4) }
+		Shape.Dot => {}
+	}
+	"{readers[0]()} {shapeSize(other)}"
+}
+console.log(shapeEscaping(), @shapeEscaping()) -- prints: 3 4 3 4
+
+-- Link
+function linkEscaping = (): String => {
+	let source = Link { value = 1, next = Link { value = 2, next = none } }
+	mutable readers: GrowingArray<() => String> = []
+	readers.push(() => "{linkLength(source)}")
+	mutable other = source
+	other.next = none
+	"{readers[0]()} {linkLength(other)}"
+}
+console.log(linkEscaping(), @linkEscaping()) -- prints: 2 1 2 1
+
+-- Note
+function noteEscaping = (): String => {
+	let source = Note { text = "a text longer than twenty-three bytes", count = 1 }
+	mutable readers: GrowingArray<() => String> = []
+	readers.push(() => "{source.text.length}")
+	mutable other = source
+	other.text += "!"
+	"{readers[0]()} {other.text.length}"
+}
+console.log(noteEscaping(), @noteEscaping()) -- prints: 37 38 37 38

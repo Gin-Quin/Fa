@@ -1,0 +1,131 @@
+-- docs: memory-management.md, "Last uses and moves":
+-- a store into a `mutable`, a field, an element, a pattern or an alias leaves the
+-- source unchanged when the source is read afterwards
+-- (the accepted programs of design/reviews/repros/ownership-enforcement/, one section each,
+-- their top-level names suffixed with the repro's name)
+
+-- h6
+function runH6 = (): Integer => {
+	let items = [1, 2, 3]
+	mutable other = items
+	other.push(4)
+	console.log("{items.length} {other.length}") -- prints: 3 4
+	other.length
+}
+console.log(runH6()) -- prints: 4
+
+-- l1
+function buildL1 = (): Array<Integer> => {
+	let values = [1, 2]
+	let other = values
+	console.log(values.length) -- prints: 2
+	other
+}
+console.log(buildL1()) -- prints: [1, 2]
+
+-- h9
+function runH9 = (): Integer => {
+	let pair = ([1, 2], [3])
+	mutable (left, right) = pair
+	left.push(9)
+	left.length + right.length + pair[0].length
+}
+console.log(runH9()) -- prints: 6
+
+-- s20
+function runS20 = (): Integer => {
+	let pair = ([1, 2], [3])
+	let (left, right) = pair
+	left.length + right.length + pair[0].length
+}
+console.log(runS20()) -- prints: 5
+
+-- s21
+function runS21 = (flag: Boolean): Integer => {
+	let items = [1, 2, 3]
+	let fallback = [0]
+	mutable chosen = if flag { items } else { fallback }
+	chosen.push(4)
+	chosen.length + items.length
+}
+console.log(runS21(true)) -- prints: 7
+
+-- s27
+function runS27 = (): Integer => {
+	let items = [1, 2, 3]
+	mutable holder = { items = [0] }
+	holder.items = items
+	holder.items.push(4)
+	holder.items.length + items.length
+}
+console.log(runS27()) -- prints: 7
+
+-- s28
+function runS28 = (): Integer => {
+	let row = [1, 2, 3]
+	mutable matrix = [[0], [0]]
+	matrix[0] = row
+	matrix[0].push(4)
+	matrix[0].length + row.length
+}
+console.log(runS28()) -- prints: 7
+
+-- s6
+function runS6 = (): Integer => {
+	mutable holder = { items = [1, 2, 3], count = 1 }
+	use inner = holder.items
+	mutable moved = holder
+	moved.items.push(4)
+	inner.length + moved.items.length
+}
+console.log(runS6()) -- prints: 7
+
+-- p3
+function runP3 = (): Integer => {
+	mutable items = [1, 2, 3]
+	use alias = items
+	mutable other = items
+	other.push(4)
+	alias.length + other.length
+}
+console.log(runP3()) -- prints: 7
+
+-- p5
+function runP5 = (flag: Boolean): Integer => {
+	let items = [1, 2, 3]
+	mutable holder = { items = [0] }
+	if flag {
+		holder = { items }
+	}
+	holder.items.push(9)
+	items.length + holder.items.length
+}
+console.log(runP5(true)) -- prints: 7
+
+-- p8
+type HolderP8 = { items: Array<Integer> }
+function firstP8 = (holder: HolderP8): Array<Integer> => holder.items
+function runP8 = (): Integer => {
+	let holder = HolderP8 { items = [1, 2] }
+	let taken = firstP8(holder)
+	taken.length + holder.items.length
+}
+console.log(runP8()) -- prints: 4
+
+-- h13
+function runH13 = (): Integer => {
+	let items = [1, 2, 3]
+	let holder = { items, count = items.length }
+	holder.items.length + holder.count
+}
+console.log(runH13()) -- prints: 6
+
+-- h11
+function runH11 = (): Integer => {
+	let items = [1, 2, 3]
+	let wrapped: Array<Integer>? = items
+	mutable total = 0
+	if wrapped is not none { total += wrapped.length }
+	total + items.length
+}
+console.log(runH11()) -- prints: 6

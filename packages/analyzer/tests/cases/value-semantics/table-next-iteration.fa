@@ -1,0 +1,160 @@
+-- docs: memory-management.md, "Copies, moves, unique values and shared handles":
+-- storing a structure into a `mutable` and changing the copy leaves the source
+-- unchanged; the source is read (g) on the next iteration of a loop
+-- (the table of task M2: one section per owning type)
+
+type Holder = { items: Array<Integer>, count: Integer }
+type Shape = Union { Group = { items: Array<Integer> }, Dot = { size: Integer } }
+function shapeSize = (shape: Shape): Integer => when shape is {
+	Shape.Group => shape.items.length
+	Shape.Dot => shape.size
+}
+type Link = { value: Integer, next: Link? }
+function linkLength = (link: Link): Integer => if link.next is not none { 1 + linkLength(link.next) } else { 1 }
+type Note = { text: String, count: Integer }
+
+-- Array<Integer>
+function arrayLoop = (): String => {
+	let source: Array<Integer> = [1, 2, 3]
+	mutable seen = ""
+	for round in 0..2 {
+		mutable other = source
+		other.push(4)
+		seen += "[{source.length} {other.length}]"
+	}
+	seen
+}
+console.log(arrayLoop(), @arrayLoop()) -- prints: [3 4][3 4] [3 4][3 4]
+
+-- GrowingArray<Integer>
+function growingArrayLoop = (): String => {
+	let source: GrowingArray<Integer> = [1, 2, 3]
+	mutable seen = ""
+	for round in 0..2 {
+		mutable other = source
+		other.push(4)
+		seen += "[{source.length} {other.length}]"
+	}
+	seen
+}
+console.log(growingArrayLoop(), @growingArrayLoop()) -- prints: [3 4][3 4] [3 4][3 4]
+
+-- Map<String, Integer>
+function mapLoop = (): String => {
+	let source: Map<String, Integer> = [("a", 1), ("b", 2), ("c", 3)]
+	mutable seen = ""
+	for round in 0..2 {
+		mutable other = source
+		other["d"] = 4
+		seen += "[{source.size} {other.size}]"
+	}
+	seen
+}
+console.log(mapLoop(), @mapLoop()) -- prints: [3 4][3 4] [3 4][3 4]
+
+-- Set<Integer>
+function setLoop = (): String => {
+	let source: Set<Integer> = [1, 2, 3]
+	mutable seen = ""
+	for round in 0..2 {
+		mutable other = source
+		other.add(4)
+		seen += "[{source.size} {other.size}]"
+	}
+	seen
+}
+console.log(setLoop(), @setLoop()) -- prints: [3 4][3 4] [3 4][3 4]
+
+-- Bytes
+function bytesLoop = (): String => {
+	let source = Bytes.from([1, 2, 3])
+	mutable seen = ""
+	for round in 0..2 {
+		mutable other = source
+		for index in 0..other.length { other[index] = 9 }
+		seen += "[{source.get(0) ?? 0} {other.get(0) ?? 0}]"
+	}
+	seen
+}
+console.log(bytesLoop(), @bytesLoop()) -- prints: [1 9][1 9] [1 9][1 9]
+
+-- Holder
+function holderLoop = (): String => {
+	let source = Holder { items = [1, 2, 3], count = 1 }
+	mutable seen = ""
+	for round in 0..2 {
+		mutable other = source
+		other.items.push(4)
+		seen += "[{source.items.length} {other.items.length}]"
+	}
+	seen
+}
+console.log(holderLoop(), @holderLoop()) -- prints: [3 4][3 4] [3 4][3 4]
+
+-- (Array<Integer>, Integer)
+function tupleLoop = (): String => {
+	let source: (Array<Integer>, Integer) = ([1, 2, 3], 1)
+	mutable seen = ""
+	for round in 0..2 {
+		mutable other = source
+		other[0].push(4)
+		seen += "[{source[0].length} {other[0].length}]"
+	}
+	seen
+}
+console.log(tupleLoop(), @tupleLoop()) -- prints: [3 4][3 4] [3 4][3 4]
+
+-- Array<Integer>?
+function optionalLoop = (): String => {
+	let source: Array<Integer>? = [1, 2, 3]
+	mutable seen = ""
+	for round in 0..2 {
+		mutable other = source
+		if other is not none { other.push(4) }
+		seen += "[{source?.length ?? 0} {other?.length ?? 0}]"
+	}
+	seen
+}
+console.log(optionalLoop(), @optionalLoop()) -- prints: [3 4][3 4] [3 4][3 4]
+
+-- Shape
+function shapeLoop = (): String => {
+	let source = Shape.Group { items = [1, 2, 3] }
+	mutable seen = ""
+	for round in 0..2 {
+		mutable other = source
+		when other is {
+			Shape.Group => { other.items.push(4) }
+			Shape.Dot => {}
+		}
+		seen += "[{shapeSize(source)} {shapeSize(other)}]"
+	}
+	seen
+}
+console.log(shapeLoop(), @shapeLoop()) -- prints: [3 4][3 4] [3 4][3 4]
+
+-- Link
+function linkLoop = (): String => {
+	let source = Link { value = 1, next = Link { value = 2, next = none } }
+	mutable seen = ""
+	for round in 0..2 {
+		mutable other = source
+		other.next = none
+		seen += "[{linkLength(source)} {linkLength(other)}]"
+	}
+	seen
+}
+console.log(linkLoop(), @linkLoop()) -- prints: [2 1][2 1] [2 1][2 1]
+
+-- Note
+function noteLoop = (): String => {
+	let source = Note { text = "a text longer than twenty-three bytes", count = 1 }
+	mutable seen = ""
+	for round in 0..2 {
+		mutable other = source
+		other.text += "!"
+		seen += "[{source.text.length} {other.text.length}]"
+	}
+	seen
+}
+console.log(noteLoop(), @noteLoop()) -- prints: [37 38][37 38] [37 38][37 38]

@@ -1,0 +1,116 @@
+-- docs: memory-management.md, "Copies, moves, unique values and shared handles":
+-- storing a structure into a `mutable` and changing the copy leaves the source
+-- unchanged; the source is read (f) in the other branch of an `if`
+-- (the table of task M2: one section per owning type)
+
+type Holder = { items: Array<Integer>, count: Integer }
+type Shape = Union { Group = { items: Array<Integer> }, Dot = { size: Integer } }
+function shapeSize = (shape: Shape): Integer => when shape is {
+	Shape.Group => shape.items.length
+	Shape.Dot => shape.size
+}
+type Link = { value: Integer, next: Link? }
+function linkLength = (link: Link): Integer => if link.next is not none { 1 + linkLength(link.next) } else { 1 }
+type Note = { text: String, count: Integer }
+
+-- Array<Integer>
+function arrayBranch = (flag: Boolean): String => {
+	let source: Array<Integer> = [1, 2, 3]
+	mutable other = source
+	other.push(4)
+	if flag { "{other.length}" } else { "{source.length}" }
+}
+console.log(arrayBranch(true), arrayBranch(false), @arrayBranch(false)) -- prints: 4 3 3
+
+-- GrowingArray<Integer>
+function growingArrayBranch = (flag: Boolean): String => {
+	let source: GrowingArray<Integer> = [1, 2, 3]
+	mutable other = source
+	other.push(4)
+	if flag { "{other.length}" } else { "{source.length}" }
+}
+console.log(growingArrayBranch(true), growingArrayBranch(false), @growingArrayBranch(false)) -- prints: 4 3 3
+
+-- Map<String, Integer>
+function mapBranch = (flag: Boolean): String => {
+	let source: Map<String, Integer> = [("a", 1), ("b", 2), ("c", 3)]
+	mutable other = source
+	other["d"] = 4
+	if flag { "{other.size}" } else { "{source.size}" }
+}
+console.log(mapBranch(true), mapBranch(false), @mapBranch(false)) -- prints: 4 3 3
+
+-- Set<Integer>
+function setBranch = (flag: Boolean): String => {
+	let source: Set<Integer> = [1, 2, 3]
+	mutable other = source
+	other.add(4)
+	if flag { "{other.size}" } else { "{source.size}" }
+}
+console.log(setBranch(true), setBranch(false), @setBranch(false)) -- prints: 4 3 3
+
+-- Bytes
+function bytesBranch = (flag: Boolean): String => {
+	let source = Bytes.from([1, 2, 3])
+	mutable other = source
+	for index in 0..other.length { other[index] = 9 }
+	if flag { "{other.get(0) ?? 0}" } else { "{source.get(0) ?? 0}" }
+}
+console.log(bytesBranch(true), bytesBranch(false), @bytesBranch(false)) -- prints: 9 1 1
+
+-- Holder
+function holderBranch = (flag: Boolean): String => {
+	let source = Holder { items = [1, 2, 3], count = 1 }
+	mutable other = source
+	other.items.push(4)
+	if flag { "{other.items.length}" } else { "{source.items.length}" }
+}
+console.log(holderBranch(true), holderBranch(false), @holderBranch(false)) -- prints: 4 3 3
+
+-- (Array<Integer>, Integer)
+function tupleBranch = (flag: Boolean): String => {
+	let source: (Array<Integer>, Integer) = ([1, 2, 3], 1)
+	mutable other = source
+	other[0].push(4)
+	if flag { "{other[0].length}" } else { "{source[0].length}" }
+}
+console.log(tupleBranch(true), tupleBranch(false), @tupleBranch(false)) -- prints: 4 3 3
+
+-- Array<Integer>?
+function optionalBranch = (flag: Boolean): String => {
+	let source: Array<Integer>? = [1, 2, 3]
+	mutable other = source
+	if other is not none { other.push(4) }
+	if flag { "{other?.length ?? 0}" } else { "{source?.length ?? 0}" }
+}
+console.log(optionalBranch(true), optionalBranch(false), @optionalBranch(false)) -- prints: 4 3 3
+
+-- Shape
+function shapeBranch = (flag: Boolean): String => {
+	let source = Shape.Group { items = [1, 2, 3] }
+	mutable other = source
+	when other is {
+		Shape.Group => { other.items.push(4) }
+		Shape.Dot => {}
+	}
+	if flag { "{shapeSize(other)}" } else { "{shapeSize(source)}" }
+}
+console.log(shapeBranch(true), shapeBranch(false), @shapeBranch(false)) -- prints: 4 3 3
+
+-- Link
+function linkBranch = (flag: Boolean): String => {
+	let source = Link { value = 1, next = Link { value = 2, next = none } }
+	mutable other = source
+	other.next = none
+	if flag { "{linkLength(other)}" } else { "{linkLength(source)}" }
+}
+console.log(linkBranch(true), linkBranch(false), @linkBranch(false)) -- prints: 1 2 2
+
+-- Note
+function noteBranch = (flag: Boolean): String => {
+	let source = Note { text = "a text longer than twenty-three bytes", count = 1 }
+	mutable other = source
+	other.text += "!"
+	if flag { "{other.text.length}" } else { "{source.text.length}" }
+}
+console.log(noteBranch(true), noteBranch(false), @noteBranch(false)) -- prints: 38 37 37

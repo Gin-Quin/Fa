@@ -1,0 +1,94 @@
+-- docs: memory-management.md, "Copies, moves, unique values and shared handles":
+-- storing a structure into a `mutable` and changing the copy leaves the source
+-- unchanged; the source is read (e) from a function that reads a module-level binding
+-- (the table of task M2: one section per owning type)
+
+type Holder = { items: Array<Integer>, count: Integer }
+type Shape = Union { Group = { items: Array<Integer> }, Dot = { size: Integer } }
+function shapeSize = (shape: Shape): Integer => when shape is {
+	Shape.Group => shape.items.length
+	Shape.Dot => shape.size
+}
+type Link = { value: Integer, next: Link? }
+function linkLength = (link: Link): Integer => if link.next is not none { 1 + linkLength(link.next) } else { 1 }
+type Note = { text: String, count: Integer }
+
+-- Array<Integer>
+let arrayModule: Array<Integer> = [1, 2, 3]
+function arrayModuleRead = (): String => "{arrayModule.length}"
+mutable arrayModuleOther = arrayModule
+arrayModuleOther.push(4)
+console.log(arrayModuleRead(), arrayModuleOther.length) -- prints: 3 4
+
+-- GrowingArray<Integer>
+let growingArrayModule: GrowingArray<Integer> = [1, 2, 3]
+function growingArrayModuleRead = (): String => "{growingArrayModule.length}"
+mutable growingArrayModuleOther = growingArrayModule
+growingArrayModuleOther.push(4)
+console.log(growingArrayModuleRead(), growingArrayModuleOther.length) -- prints: 3 4
+
+-- Map<String, Integer>
+let mapModule: Map<String, Integer> = [("a", 1), ("b", 2), ("c", 3)]
+function mapModuleRead = (): String => "{mapModule.size}"
+mutable mapModuleOther = mapModule
+mapModuleOther["d"] = 4
+console.log(mapModuleRead(), mapModuleOther.size) -- prints: 3 4
+
+-- Set<Integer>
+let setModule: Set<Integer> = [1, 2, 3]
+function setModuleRead = (): String => "{setModule.size}"
+mutable setModuleOther = setModule
+setModuleOther.add(4)
+console.log(setModuleRead(), setModuleOther.size) -- prints: 3 4
+
+-- Bytes
+let bytesModule = Bytes.from([1, 2, 3])
+function bytesModuleRead = (): String => "{bytesModule.get(0) ?? 0}"
+mutable bytesModuleOther = bytesModule
+for index in 0..bytesModuleOther.length { bytesModuleOther[index] = 9 }
+console.log(bytesModuleRead(), bytesModuleOther.get(0) ?? 0) -- prints: 1 9
+
+-- Holder
+let holderModule = Holder { items = [1, 2, 3], count = 1 }
+function holderModuleRead = (): String => "{holderModule.items.length}"
+mutable holderModuleOther = holderModule
+holderModuleOther.items.push(4)
+console.log(holderModuleRead(), holderModuleOther.items.length) -- prints: 3 4
+
+-- (Array<Integer>, Integer)
+let tupleModule: (Array<Integer>, Integer) = ([1, 2, 3], 1)
+function tupleModuleRead = (): String => "{tupleModule[0].length}"
+mutable tupleModuleOther = tupleModule
+tupleModuleOther[0].push(4)
+console.log(tupleModuleRead(), tupleModuleOther[0].length) -- prints: 3 4
+
+-- Array<Integer>?
+let optionalModule: Array<Integer>? = [1, 2, 3]
+function optionalModuleRead = (): String => "{optionalModule?.length ?? 0}"
+mutable optionalModuleOther = optionalModule
+if optionalModuleOther is not none { optionalModuleOther.push(4) }
+console.log(optionalModuleRead(), optionalModuleOther?.length ?? 0) -- prints: 3 4
+
+-- Shape
+let shapeModule = Shape.Group { items = [1, 2, 3] }
+function shapeModuleRead = (): String => "{shapeSize(shapeModule)}"
+mutable shapeModuleOther = shapeModule
+when shapeModuleOther is {
+	Shape.Group => { shapeModuleOther.items.push(4) }
+	Shape.Dot => {}
+}
+console.log(shapeModuleRead(), shapeSize(shapeModuleOther)) -- prints: 3 4
+
+-- Link
+let linkModule = Link { value = 1, next = Link { value = 2, next = none } }
+function linkModuleRead = (): String => "{linkLength(linkModule)}"
+mutable linkModuleOther = linkModule
+linkModuleOther.next = none
+console.log(linkModuleRead(), linkLength(linkModuleOther)) -- prints: 2 1
+
+-- Note
+let noteModule = Note { text = "a text longer than twenty-three bytes", count = 1 }
+function noteModuleRead = (): String => "{noteModule.text.length}"
+mutable noteModuleOther = noteModule
+noteModuleOther.text += "!"
+console.log(noteModuleRead(), noteModuleOther.text.length) -- prints: 37 38

@@ -745,7 +745,17 @@ impl Walker<'_> {
 
 	/// Assignment checks must not turn a rejected slice replacement into a
 	/// write effect, while a slice still stays writable as the root of an item.
+	/// A write through a reference that may designate nothing is `REF022`
+	/// alone: the target is checked quietly (its optional type would repeat
+	/// it as `E-OPT-1`).
 	pub(super) fn assignment_place(&mut self, target: NodeId) -> (PlaceInfo, bool) {
+		if self.body.flow.reachable && self.report_absent_designation(target) {
+			self.quiet += 1;
+			let mut place = self.check_place(target);
+			self.quiet -= 1;
+			place.assignable = false;
+			return (place, true);
+		}
 		let mut place = self.check_place(target);
 		let slice = self.is_slice_assignment_target(target);
 		let unit = self.is_string_item_assignment_target(target);

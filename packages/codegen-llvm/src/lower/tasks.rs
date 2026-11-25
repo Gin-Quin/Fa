@@ -1974,7 +1974,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				let variable = !matches!(
 					data.kind,
 					SymbolKind::Function
-						| SymbolKind::Type | SymbolKind::Namespace
+						| SymbolKind::Type
+						| SymbolKind::Namespace
 						| SymbolKind::TypeParameter
 						| SymbolKind::Test
 				);

@@ -1420,7 +1420,8 @@ impl Walker<'_> {
 				| View::String(_)
 				| View::Template { .. }
 				| View::Boolean(_)
-				| View::None | View::Name(_)
+				| View::None
+				| View::Name(_)
 				| View::ImplicitMember(_)
 				| View::Group(_)
 				| View::Array { .. }

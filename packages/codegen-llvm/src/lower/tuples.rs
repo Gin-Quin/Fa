@@ -575,30 +575,30 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		Ok((start, end, flags))
 	}
 
-	/// Writes a logical range field into its packed bounds/flags storage.
-	pub(crate) fn range_assignment(
+	/// The place of a range bound written to (`range.start = …`): the slot of
+	/// the range, the bound's position and its flag; `None` for another target.
+	pub(crate) fn range_bound_place(
 		&mut self,
 		target: NodeId,
-		value: Val<'ctx>,
-	) -> Result<bool, Error> {
+	) -> Result<Option<(Slot<'ctx>, (u32, u64))>, Error> {
 		let View::Access {
 			target: base,
 			members,
 		} = self.view(target)
 		else {
-			return Ok(false);
+			return Ok(None);
 		};
 		let Some(member) = members.iter().last() else {
-			return Ok(false);
+			return Ok(None);
 		};
 		let Resolution::Builtin(builtin) = self.analysis.resolution(member) else {
-			return Ok(false);
+			return Ok(None);
 		};
-		let (index, flag) = match fa_analyzer::builtins::get(builtin).path {
+		let bound = match fa_analyzer::builtins::get(builtin).path {
 			"Range#start" => (0, HAS_START),
 			"Range#end" => (1, HAS_END),
 			"Range#includesEnd" => (2, INCLUSIVE),
-			_ => return Ok(false),
+			_ => return Ok(None),
 		};
 		let slot = self.place(base)?;
 		let slot = self.place_members(
@@ -606,6 +606,17 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			self.type_of(base),
 			members.iter().take(members.len() - 1),
 		)?;
+		Ok(Some((slot, bound)))
+	}
+
+	/// Writes a logical range field into its packed bounds/flags storage.
+	pub(crate) fn assign_range_bound(
+		&mut self,
+		slot: Slot<'ctx>,
+		(index, flag): (u32, u64),
+		value: Val<'ctx>,
+		target: NodeId,
+	) -> Result<(), Error> {
 		let range = self.load(slot)?.value.expect("a range").into_struct_value();
 		let flags = self
 			.builder
@@ -647,8 +658,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			slot,
 			Val::new(Repr::Range, range.into_struct_value()),
 			target,
-		)?;
-		Ok(true)
+		)
 	}
 
 	pub(crate) fn ranges_equal(

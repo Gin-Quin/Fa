@@ -3439,6 +3439,19 @@ and gave `.=` the fields' values one by one (`point .= { x = point.y, y = point.
   interpreter and the native path change together; natively `=` and the compound assignments become one
   path and `assignment_operands` / `Frame::evaluated_operands` are deleted.
 
+## The target of an assignment first, with its checks: the native lowering (assignment-target-first-native, E7b, 2026-11-25)
+
+- Decided by the lead: a step in the middle of a target is a read, for the analyzer too. `check_step_place`
+  (`check/objects.rs`) flags `map[key]` below the last step of a field or element target like the read
+  (`INDEX_CHECK | CAN_FAIL`, `KeyNotFound`, unless the key is proven present): `people[name].age = 9` needs
+  `try` or `catch`. The last step of `=` still adds the key; the target of `.=` and of `op=` is unchanged.
+- Natively `=` computes its place first, as `op=` and `.=` already did: `assigned_place` (`lower/mod.rs`) calls
+  `place`, whose steps run left to right, once, with their checks. Two targets are not a plain slot
+  (`AssignedPlace`): the last step of a map (its map and key evaluated first, the entry found or added by
+  `table_place` after the value, so a value that fails adds nothing) and a range bound (`range.start`, packed:
+  the range's slot first, `assign_range_bound` after the value). `table_place` reads the analyzer's flag: a
+  flagged step looks the key up and fails as the read does (`table_read_place`, shared with `table_index`).
+
 ## F1. The boundary of the engines fires: proof on three items (forms/boundary-proof, 2026-11-25)
 
 Task 1 of `design/resolved-forms.md` §7.3. Implementation details, decided by the engineer:

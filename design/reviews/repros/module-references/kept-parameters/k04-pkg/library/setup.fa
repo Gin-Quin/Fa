@@ -1,0 +1,5 @@
+export function = () mutates handlers => {
+	mutable numbers: Array<Integer> = [1, 2, 3]
+	use first = numbers.get(0)
+	register(() => first ?? -1)
+}

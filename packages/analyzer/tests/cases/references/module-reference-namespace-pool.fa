@@ -1,0 +1,9 @@
+-- The same with a Pool element (review h19).
+type Person = { name: String }
+namespace store = {
+	mutable people: Pool<Person> = []
+	use ana = people.add(Person { name = "Ana, a name beyond the inline storage" })
+	function read = (): String => ana.name -- error: REF023
+}
+store.people.clear()
+console.log(store.read())

@@ -1,0 +1,4 @@
+use { first } = utils
+use again = utils.first
+use chained = again
+export function = (): Integer => (first ?? -1) + (again ?? -1) + (chained ?? -1) + (utils.first ?? -1)

@@ -1,0 +1,6 @@
+export function = () mutates library.handlers => {
+	library.setup()
+	for handler in library.handlers {
+		console.log(handler())
+	}
+}

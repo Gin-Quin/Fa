@@ -1,0 +1,13 @@
+type Person = { name: String }
+mutable people: Pool<Person> = []
+use ana = people.add(Person { name = "Ana, a name beyond the inline storage" })
+mutable handlers: Array<() => String> = []
+function register = (handler: () => String) mutates handlers => {
+	handlers.push(handler)
+}
+register(() => ana.name)
+people.clear()
+people.add(Person { name = "Bao, another name beyond the inline storage" })
+for handler in handlers {
+	console.log(handler())
+}

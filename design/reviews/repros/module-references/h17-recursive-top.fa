@@ -1,0 +1,5 @@
+type Node = { value: Integer, next: Node? }
+mutable list = Node { value = 1, next = Node { value = 2, next = none } }
+use second = list.next
+list.next = none
+console.log(second?.value ?? -1)

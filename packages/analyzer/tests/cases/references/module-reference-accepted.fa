@@ -1,0 +1,42 @@
+-- Read freely: references nothing can invalidate (into a `let` value, an alias
+-- of a field), a reference given as a parameter or obtained in the function,
+-- the top-level code after declaring the reference again, and a lambda the
+-- top-level code calls.
+-- prints: 2
+-- prints: Paris
+-- prints: 1
+-- prints: 1 1
+-- prints: [11, 12]
+-- prints: 7 7
+type User = { name: String, address: { city: String } }
+let frozen: Array<Integer> = [1, 2, 3]
+use second = frozen[1]
+function show = (): Integer => second
+console.log(show())
+mutable user = User { name = "Ana", address = { city = "Lyon" } }
+use address = user.address
+function city = (): String => address.city
+user.address.city = "Paris"
+console.log(city())
+mutable numbers: Array<Integer> = [1, 2, 3]
+use first = numbers.get(0)
+function readParameter = (first: Integer? in numbers): Integer => first ?? -1
+function readInside = (): Integer => {
+	use first = numbers.get(0)
+	first ?? -1
+}
+function grow = () mutates numbers => {
+	for index in 0..1000 { numbers.push(index) }
+}
+console.log(readParameter(first))
+grow()
+use first = numbers.get(0)
+console.log(readParameter(first), readInside())
+console.log([10, 11].map((value) => value + (first ?? 0)))
+mutable use found = numbers.find((value) => value == 2)
+grow()
+reuse found = numbers.find((value) => value == 2)
+if found is not none {
+	found = 7
+}
+console.log(numbers.get(1) ?? -1, found ?? -1)

@@ -1,0 +1,8 @@
+-- A started function or block runs while the top-level code goes on.
+mutable numbers: Array<Integer> = [1, 2, 3]
+use first = numbers[0]
+async function read = (): Integer => first -- error: REF023
+let task = start read()
+let block = start do { first + 1 } -- error: REF023
+numbers.push(4)
+console.log(await task, await block)

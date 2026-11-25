@@ -1,0 +1,8 @@
+-- A namespace `mutable use` read by a namespace function (review h33).
+namespace store = {
+	mutable numbers: Array<Integer> = [1, 2, 3]
+	mutable use cursor = numbers.get(0)
+	function read = (): Integer => cursor ?? -1 -- error: REF011
+}
+store.numbers.clear()
+console.log(store.read())

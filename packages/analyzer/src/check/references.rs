@@ -24,13 +24,13 @@ use smallvec::SmallVec;
 use crate::analysis::NodeFlags;
 use crate::check::Walker;
 use crate::diagnostics::codes::advanced::{
-	REF001, REF002, REF003, REF004, REF005, REF006, REF007, REF011, REF022,
+	REF001, REF002, REF003, REF004, REF005, REF006, REF007, REF011, REF022, REF023,
 };
 use crate::flow::Step;
 use crate::flow::refs::RefState;
 use crate::ids::{NodeId, PlaceId, SymbolId, TypeId};
 use crate::symbols::{DeclState, Resolution, Symbol, SymbolKind};
-use crate::syntax::{self, Name, View};
+use crate::syntax::{self, Name, NodeList, View};
 use crate::types::{CollKind, TypeKind};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1471,31 +1471,47 @@ impl Walker<'_> {
 		{
 			return;
 		}
-		// a top-level `mutable use` of a file read by a lambda is captured too
-		let top_level_in_lambda = || {
-			self.body
-				.functions
-				.last()
-				.is_some_and(|cx| cx.symbol.is_none() && !cx.test)
-				&& self.declared_outside_functions(symbol)
-		};
-		if kind == SymbolKind::MutableUse
-			&& (self.is_captured(symbol) || top_level_in_lambda())
-			&& self.reported_once.insert((n, "REF011"))
+		// a module-level reference outside the top-level code of its file
+		if self.is_module_reference(symbol) && self.read_module_reference(n, symbol)
+			|| self.is_captured(symbol) && self.captured_mutable_use(n, symbol)
 		{
-			let name = self
-				.s
-				.types
-				.syms
-				.resolve(self.a.symbols.symbol(symbol).name);
-			let message = format!(
-				"`{name}` is a `mutable use`: a closure can't capture it. Copy what you need with `let` first"
-			);
-			let diagnostic = self.diagnostic(&REF011, n, message);
-			self.report(diagnostic);
 			return;
 		}
 		self.check_reference_valid(n, symbol, None);
+	}
+
+	/// A member of a namespace of this file read through it (`store.first`):
+	/// a module-level reference, read only by the top-level code.
+	pub(super) fn use_namespace_member(&mut self, members: NodeList<'_>) {
+		for member in members.iter() {
+			if let Resolution::Local(symbol) = self.a.resolution(member)
+				&& self.is_module_reference(symbol)
+			{
+				self.read_module_reference(member, symbol);
+			}
+		}
+	}
+
+	/// `REF011`: a closure can't capture a `mutable use`, a local one or one
+	/// of the top-level code read by its lambdas. Whether it is one.
+	fn captured_mutable_use(&mut self, n: NodeId, symbol: SymbolId) -> bool {
+		if self.a.symbols.symbol(symbol).kind != SymbolKind::MutableUse {
+			return false;
+		}
+		if !self.reported_once.insert((n, "REF011")) {
+			return true;
+		}
+		let name = self
+			.s
+			.types
+			.syms
+			.resolve(self.a.symbols.symbol(symbol).name);
+		let message = format!(
+			"`{name}` is a `mutable use`: a closure can't capture it. Copy what you need with `let` first"
+		);
+		let diagnostic = self.diagnostic(&REF011, n, message);
+		self.report(diagnostic);
+		true
 	}
 
 	/// The captured references a local function reads are read at its calls
@@ -1674,6 +1690,275 @@ impl Walker<'_> {
 			current = data.parent;
 		}
 		true
+	}
+
+	// ── module-level references ─────────────────────────────────────────
+
+	/// Whether a symbol is a `use` or `mutable use` declared at the top level
+	/// of its file, or as a member of a namespace (no function nor block on
+	/// the way to the file).
+	pub(super) fn is_module_reference(&self, symbol: SymbolId) -> bool {
+		let entry = self.a.symbols.symbol(symbol);
+		if !matches!(entry.kind, SymbolKind::Use | SymbolKind::MutableUse) {
+			return false;
+		}
+		// a member of another file's namespace
+		if self.modules.proxies.contains_key(&symbol) {
+			return true;
+		}
+		let mut current = Some(entry.scope);
+		while let Some(scope) = current {
+			let data = self.a.symbols.scope(scope);
+			match data.kind {
+				crate::symbols::ScopeKind::Module => return true,
+				crate::symbols::ScopeKind::Namespace => current = data.parent,
+				_ => return false,
+			}
+		}
+		false
+	}
+
+	/// A module-level reference that can be invalidated is read only by the
+	/// top-level code of its file and the non-escaping lambdas it calls
+	/// (reference-checking.md, "Module-level references"): `REF023` (`REF011`
+	/// for a `mutable use`) in any other reader, once per reader and
+	/// reference. A reader never sees the top-level flow's state of the
+	/// reference: whether it is handled here (`true`) depends only on the
+	/// declaration and on where the read is written.
+	fn read_module_reference(&mut self, n: NodeId, symbol: SymbolId) -> bool {
+		let Some(reader) = self.module_reference_reader() else {
+			if self.body.functions.is_empty() {
+				return false;
+			}
+			// a lambda of the top-level code can't capture a `mutable use`
+			if self.captured_mutable_use(n, symbol) {
+				return true;
+			}
+			if self.module_reference_invalidatable(symbol) {
+				// a top-level lambda: refused at its escape (`snapshot_closure`)
+				for cx in &self.body.functions {
+					let reads = self.module_reference_reads.entry(cx.node).or_default();
+					if !reads.iter().any(|&(other, _)| other == symbol) {
+						reads.push((symbol, n));
+					}
+				}
+			}
+			return false;
+		};
+		if self.module_reference_invalidatable(symbol) {
+			self.report_module_reference(n, symbol, reader);
+		}
+		true
+	}
+
+	/// The reader of a module-level reference read here, when it is not the
+	/// top-level code (its statements and the lambdas they hold): the
+	/// outermost function, method, test, `watch`, `derived` or started block.
+	fn module_reference_reader(&self) -> Option<NodeId> {
+		self.body
+			.functions
+			.iter()
+			.find(|cx| {
+				cx.symbol.is_some()
+					|| cx.test
+					|| cx.reactive.is_some()
+					|| !matches!(self.view(cx.node), View::Lambda { .. })
+			})
+			.map(|cx| cx.node)
+	}
+
+	/// Whether something can invalidate a module-level reference: it is a
+	/// `mutable use`, or its place is in memory owned by a value that is not
+	/// a `let` (its path from that value crosses an owning edge). A
+	/// declaration that failed (no place recorded, an unknown type) has its
+	/// own error: nothing more is said about it.
+	pub(super) fn module_reference_invalidatable(&mut self, symbol: SymbolId) -> bool {
+		if let Some(&known) = self.module_reference_invalidatable.get(&symbol) {
+			return known;
+		}
+		// a name alias (`use again = store.first`, `use { first } = store`):
+		// the reference it names, unknown when it is another file's
+		let symbol = self.named_reference(symbol);
+		if self.modules.proxies.contains_key(&symbol) {
+			return true;
+		}
+		let entry = self.a.symbols.symbol(symbol);
+		if self.s.types.is_recovering(entry.ty) {
+			return false;
+		}
+		let kind = entry.kind;
+		let Some(&place) = self.aliases.get(&symbol) else {
+			return false;
+		};
+		if kind == SymbolKind::MutableUse {
+			return true;
+		}
+		let place = self.canonical_reference_place(place);
+		let Some(root) = self.place_symbol(place) else {
+			return true;
+		};
+		// a reference into a name alias of another reference: that one's answer
+		if root != symbol && self.is_module_reference(root) {
+			return self.module_reference_invalidatable(root);
+		}
+		if self.a.symbols.symbol(root).kind == SymbolKind::Let {
+			return false;
+		}
+		let root_place = self.places.symbol(root);
+		let effect_type = self.effect_type.take();
+		let invalidatable = self.mutation_invalidates(place, root_place);
+		self.effect_type = effect_type;
+		// a fact of the declaration, once its place is known
+		self.module_reference_invalidatable
+			.insert(symbol, invalidatable);
+		invalidatable
+	}
+
+	/// The reference a name alias of a namespace member designates, through
+	/// aliases of aliases (`modules.rs`, `declare_alias`); itself otherwise.
+	fn named_reference(&self, mut symbol: SymbolId) -> SymbolId {
+		while let Some(&target) = self.modules.aliases.get(&symbol) {
+			symbol = target;
+		}
+		symbol
+	}
+
+	/// The lambdas of the top-level code that read module-level references
+	/// can't escape: `REF023` at their first read when one does.
+	pub(crate) fn check_escaping_module_references(&mut self, lambda: NodeId) {
+		let Some(reads) = self.module_reference_reads.get(&lambda).cloned() else {
+			return;
+		};
+		for (symbol, n) in reads {
+			self.report_module_reference(n, symbol, lambda);
+		}
+	}
+
+	/// `REF023` (`REF011` for a `mutable use`): the reference `symbol`, read
+	/// at `n` by `reader`, can be changed before `reader` runs.
+	fn report_module_reference(&mut self, n: NodeId, symbol: SymbolId, reader: NodeId) {
+		if !self.module_reference_reported.insert((reader, symbol)) {
+			return;
+		}
+		let entry = self.a.symbols.symbol(symbol);
+		let name = self.s.types.syms.resolve(entry.name).to_string();
+		let mutable = entry.kind == SymbolKind::MutableUse;
+		let (ty, declaration) = (entry.ty, entry.decl_node);
+		// declared in another file: its declaration is not in this tree
+		if self
+			.modules
+			.proxies
+			.contains_key(&self.named_reference(symbol))
+		{
+			let (who, what, inside) = self.module_reference_reader_text(reader);
+			let message = format!(
+				"`{name}` is a reference declared in another file, which other code can change before {who}: {what} can't use it. Get it inside {inside}, or take it as a parameter"
+			);
+			let code = if mutable { &REF011 } else { &REF023 };
+			let diagnostic = self.diagnostic(code, n, message);
+			self.report(diagnostic);
+			return;
+		}
+		let value = self.module_reference_value_text(declaration);
+		// the collection or string it is an element of: `town.people`
+		let owner = match self.aliases.get(&self.named_reference(symbol)).copied() {
+			Some(place) => {
+				let place = self.canonical_reference_place(place);
+				self.place_text(self.owner_place(place).unwrap_or(place))
+			}
+			None => "its owner".to_string(),
+		};
+		let (who, what, inside) = self.module_reference_reader_text(reader);
+		let keyword = if mutable { "mutable use" } else { "use" };
+		// running a call with effects again would change something: find it
+		let again = match &value {
+			Some(value) => format!("`{keyword} {name} = {value}`"),
+			None => format!("by finding it again with `{owner}.find(…)`"),
+		};
+		let fix = match what {
+			"a function" => format!(
+				"Take it as a parameter (`{name}: {} in {owner}`) or get it inside {inside}: {again}",
+				self.display(ty)
+			),
+			"a `derived` value" => match &value {
+				Some(value) => format!("Read `{value}` in its expression instead"),
+				None => format!("Find it in its expression instead, with `{owner}.find(…)`"),
+			},
+			_ => format!("Get it inside {inside} instead: {again}"),
+		};
+		let (code, message) = if mutable {
+			(
+				&REF011,
+				format!(
+					"`{name}` is a `mutable use`, which other code can move before {who}: {what} can't use it. {fix}"
+				),
+			)
+		} else {
+			(
+				&REF023,
+				format!(
+					"`{name}` is a reference into `{owner}`, which other code can change before {who}: {what} can't use it. {fix}"
+				),
+			)
+		};
+		let diagnostic = self.diagnostic(code, n, message);
+		self.report(diagnostic);
+	}
+
+	/// The value to declare a module-level reference again with, for
+	/// messages: its own, unless running it again changes something
+	/// (`people.add(…)`).
+	fn module_reference_value_text(&self, declaration: NodeId) -> Option<String> {
+		let View::Use { value, .. } = self.view(declaration) else {
+			return None;
+		};
+		let mut call = self.strip_groups(value);
+		if let View::Try(inner) = self.view(call) {
+			call = self.strip_groups(inner);
+		}
+		let has_effects = match self.view(call) {
+			View::Call { callee, .. } => match self.s.types.kind(self.type_of(callee)) {
+				TypeKind::Function(sig) => {
+					self.s.types.sig(sig).effects != crate::ids::EffectSetId::EMPTY
+				}
+				_ => true,
+			},
+			_ => false,
+		};
+		(!has_effects).then(|| self.tree.text(value.index()).to_string())
+	}
+
+	/// How messages name the reader of a module-level reference: itself, its
+	/// kind, and where the reference can be obtained instead.
+	fn module_reference_reader_text(&self, reader: NodeId) -> (String, &'static str, &'static str) {
+		let cx = self.body.functions.iter().find(|cx| cx.node == reader);
+		if let Some(symbol) = cx.and_then(|cx| cx.symbol) {
+			let name = self
+				.s
+				.types
+				.syms
+				.resolve(self.a.symbols.symbol(symbol).name);
+			return (format!("`{name}` runs"), "a function", "the function");
+		}
+		match cx.map(|cx| (cx.test, cx.reactive)) {
+			Some((true, _)) => ("this test runs".into(), "a test", "the test"),
+			Some((_, Some(crate::check::reactivity::ReactiveBody::Watch))) => (
+				"this `watch` block runs".into(),
+				"a `watch` block",
+				"the block",
+			),
+			Some((_, Some(crate::check::reactivity::ReactiveBody::Derived))) => (
+				"this `derived` value is computed".into(),
+				"a `derived` value",
+				"",
+			),
+			Some(_) if !matches!(self.view(reader), View::Lambda { .. }) => (
+				"this started block runs".into(),
+				"a started block",
+				"the block",
+			),
+			_ => ("this function runs".into(), "a function", "the function"),
+		}
 	}
 
 	/// The operation that invalidated a reference, for messages:

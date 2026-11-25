@@ -788,7 +788,7 @@ Module-level values and requirements are never captured.
 | `REF008` | a return type `T in p` whose path doesn't start at a parameter or a module-level value, or a plain alias returned as a reference |
 | `REF009` | a returned reference whose owner differs from the declared one |
 | `REF010` | a local collection of references, or a reference-typed field that is not a relation side |
-| `REF011` | a closure captures a `mutable use` |
+| `REF011` | a closure captures a `mutable use` (or a function, `watch`, `derived`, test or started block uses a module-level one) |
 | `REF012` | the iteration rule |
 | `REF013` | the alias rule |
 | `REF014` | writing through a read-only reference (immutable collection, set element, map key) |
@@ -797,6 +797,7 @@ Module-level values and requirements are never captured.
 | `REF020` | argument of a `T in p` parameter that is not a reference into the argument of `p` |
 | `REF021` | an escaping closure writes a captured value |
 | `REF022` | writing through a reference that may designate nothing (a lookup that may find nothing, `reuse x = none`), until a narrowing proves it present |
+| `REF023` | a module-level reference that can be invalidated, read outside the top-level code of its file |
 
 ### 5.13 Tests
 

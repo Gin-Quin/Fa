@@ -1,0 +1,4 @@
+mutable numbers: Array<Integer> = [1, 2, 3]
+use first = numbers[0]
+function apply = (read: () => Integer): Integer => read()
+console.log(apply(() => first))

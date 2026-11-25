@@ -1,0 +1,10 @@
+-- A name alias of a namespace member reference is the same reference (review n02).
+namespace store = {
+	mutable numbers: Array<Integer> = [1, 2, 3]
+	use first = numbers.get(0)
+}
+use { first } = store
+use again = store.first
+function read = (): Integer => (first ?? -1) + (again ?? -1) -- error: REF023, REF023
+store.numbers.clear()
+console.log(read())

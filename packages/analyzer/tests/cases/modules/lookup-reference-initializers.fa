@@ -1,7 +1,8 @@
--- References initialize after their owners, before functions can read them.
+-- References initialize after their owners, before the declarations that read
+-- them: the initializers of the file, and the functions reading a reference
+-- that nothing can invalidate (into a `let` value).
 -- prints: 1 7 7
--- prints: 0 -1 7
--- prints: 1 -1 7
+-- prints: 1 7
 -- file: application/main.fa
 export function = () => { library.check() }
 -- file: library/check.fa
@@ -10,15 +11,14 @@ mutable use current = values.get("a")
 mutable items: Array<Integer?> = [none, 7]
 mutable use selected = items.get(1)
 use fixed = selected
-function read = (): Integer => current ?? 0
-function readSelected = (): Integer => selected ?? -1
-function readFixed = (): Integer => fixed ?? -1
+let initial = [current ?? 0, selected ?? -1, fixed ?? -1]
+let frozenValues: Map<String, Integer> = [("a", 1)]
+use frozen = frozenValues.get("a")
+let frozenItems: Array<Integer?> = [none, 7]
+use frozenItem = frozenItems.get(1)
+function read = (): Integer => frozen ?? 0
+function readItem = (): Integer => frozenItem ?? -1
 export function = () => {
-	console.log(read(), readSelected(), readFixed())
-	reuse current = none
-	reuse selected = none
-	console.log(read(), readSelected(), readFixed())
-	reuse current = values.get("a")
-	reuse selected = items.get(0)
-	console.log(read(), readSelected(), readFixed())
+	console.log(initial[0], initial[1], initial[2])
+	console.log(read(), readItem())
 }

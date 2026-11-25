@@ -1,0 +1,13 @@
+-- Every place in memory owned by a `mutable` value: a map value, a pool
+-- element, a string slice.
+type Person = { name: String }
+mutable scores: Map<String, Integer> = [("ana", 1), ("bao", 2)]
+use score = scores.get("ana")
+mutable people: Pool<Person> = []
+use ana = people.add(Person { name = "Ana" })
+mutable text = "hello world"
+use middle = text[1..3]
+function readScore = (): Integer => score ?? -1 -- error: REF023
+function readName = (): String => ana.name -- error: REF023
+function readMiddle = (): String => middle -- error: REF023
+console.log(readScore(), readName(), readMiddle())

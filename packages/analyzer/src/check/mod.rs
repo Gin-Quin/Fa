@@ -459,6 +459,15 @@ pub struct Walker<'s> {
 	pub(crate) hoisted_blocks: rustc_hash::FxHashSet<NodeId>,
 	/// The place each `use` alias and `for` variable over a collection designates.
 	pub(crate) aliases: FxHashMap<SymbolId, PlaceId>,
+	/// The module-level references that can be invalidated read by each
+	/// lambda of the top-level code, with the first read: refused when the
+	/// lambda escapes (`references.rs`, `REF023`).
+	pub(crate) module_reference_reads: FxHashMap<NodeId, Vec<(SymbolId, NodeId)>>,
+	/// Whether each module-level reference can be invalidated, a fact of its
+	/// declaration (`references.rs`).
+	pub(crate) module_reference_invalidatable: FxHashMap<SymbolId, bool>,
+	/// The readers and module-level references already reported.
+	pub(crate) module_reference_reported: rustc_hash::FxHashSet<(NodeId, SymbolId)>,
 	/// The members naming a field common to every alternative of an anonymous
 	/// union (`value.count`): a field step of their receiver's place, though
 	/// they have no single shape to resolve to.
@@ -668,6 +677,9 @@ pub fn analyze(session: &mut Session, file: FileId) {
 		implicit_write_calls: Vec::new(),
 		key_sets: key_sets::KeySetState::default(),
 		aliases: FxHashMap::default(),
+		module_reference_reads: FxHashMap::default(),
+		module_reference_reported: rustc_hash::FxHashSet::default(),
+		module_reference_invalidatable: FxHashMap::default(),
 		common_union_fields: rustc_hash::FxHashSet::default(),
 		effect_protected_references: Vec::new(),
 		invalid_reference_arguments: rustc_hash::FxHashSet::default(),

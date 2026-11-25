@@ -1996,6 +1996,7 @@ impl Walker<'_> {
 		// po-12: `ps.deleteWhere((person) => person.age < ana.age)`)
 		for &argument in &used {
 			let mut lambda = self.strip_groups(argument);
+			let named = matches!(self.view(lambda), View::Name(_));
 			// a local function given by name
 			if let View::Name(_) = self.view(lambda)
 				&& let Resolution::Local(symbol) = self.a.resolution(lambda)
@@ -2014,9 +2015,14 @@ impl Walker<'_> {
 			let mut captures: Vec<SymbolId> = Vec::new();
 			let mut stack = vec![lambda];
 			while let Some(node) = stack.pop() {
+				// a function can't read a module-level reference that can
+				// be invalidated (`REF023` in its body already)
 				if let Resolution::Local(symbol) = self.a.resolution(node)
 					&& self.aliases.contains_key(&symbol)
 					&& !captures.contains(&symbol)
+					&& !(named
+						&& self.is_module_reference(symbol)
+						&& self.module_reference_invalidatable(symbol))
 				{
 					captures.push(symbol);
 				}
@@ -2789,6 +2795,7 @@ impl Walker<'_> {
 
 	fn snapshot_closure(&mut self, lambda: NodeId, at: NodeId) {
 		self.a.escapes.insert(lambda);
+		self.check_escaping_module_references(lambda);
 		let captured: Vec<SymbolId> = self
 			.a
 			.functions

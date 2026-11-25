@@ -1,0 +1,17 @@
+-- A namespace member reference of another file, read through the namespace
+-- and destructured (review n05).
+-- file: library/store.fa
+export namespace = {
+	mutable numbers: Array<Integer> = [1, 2, 3]
+	use first = numbers.get(0) -- warning: W-DECL-2
+}
+-- file: library/reader.fa
+export function = (): Integer => store.first ?? -1 -- error: REF023
+-- file: library/destructured.fa
+use { first } = store
+export function = (): Integer => first ?? -1 -- error: REF023
+-- file: application/main.fa
+export function = () mutates library.store.numbers => {
+	library.store.numbers.clear()
+	console.log(library.reader(), library.destructured())
+}

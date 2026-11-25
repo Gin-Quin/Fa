@@ -200,6 +200,32 @@ function reset = (values: Array<Integer?>, index: Integer) mutates values => {
 }
 ```
 
+## Module-level references
+
+A module-level reference (declared at the top of a file, or as a member of a namespace) that can be invalidated is read only by the **top-level code of the file** that declares it: its statements, and the lambdas they call without storing them. A function or a method (hoisted, it can run from anywhere), a `watch` block, a `derived` value, a test, a started block and a lambda that escapes can't read it (`REF023`, and `REF011` for a `mutable use`).
+
+A reference can be invalidated when it is a `mutable use` (`reuse` moves it), or when its place is in memory owned by a value that is not a `let`: its path from that value crosses an [owning edge](#owning-edges) (an element of a collection, a slice of a string, the payload of a union or an optional, a recursive child). A reference into a `let` value, or an alias of a field (`use address = user.address`), is read freely.
+
+```fa
+mutable numbers: Array<Integer> = [1, 2, 3]
+use first = numbers[0]
+
+function read = (): Integer => first -- error: `first` is a reference into `numbers`, which other code can change before `read` runs
+
+-- take it as a parameter, or get it inside the function
+function readParameter = (first: Integer in numbers): Integer => first
+function readInside = (): Integer => {
+	use first = numbers.get(0)
+	first ?? 0
+}
+
+console.log(readParameter(first), [1, 2].map((value) => value + first))
+```
+
+The verdict depends only on the declaration and on where the read is written: never on the calls of the function, nor on the target.
+
+A file of a package has no top-level statements: there, such a reference is read only by the initializers of the file's values. A `mutable use` can still be moved by a function (`reuse`), but nothing reads it afterwards, so declare it inside the function that uses it instead.
+
 ## Iteration
 
 While a `for` loop iterates over a collection place `L`, its body can't:
@@ -423,6 +449,7 @@ The checker is shared by every target. It runs on the typed tree, after name res
 - **Effects.** Each call substitutes the arguments into the callee's effect paths and adds the implied effects of relations, which are computed once per relation declaration. The paths are interned; the overlap test walks two paths step by step with the rules of [may designate](#may-designate).
 - **Joins.** A join is a pointwise union: invalidated wins, `mutable use` sets are united, identities are widened to their convex hull. Loops iterate until the state doesn't change; intervals are widened as for [range analysis](/values/numbers#range-analysis), so a loop needs at most a few passes.
 - **Interfaces.** Result projections preserve whether their final step is a slice, independently of the unknown item identity. This distinction survives aliases, imported functions and function values, so whole-view replacement remains `REF016`. The inferred freshness of a returned reference and the escape bit of each function-typed parameter are stored with the function's inferred effects, in the same cache entry.
+- **Module-level references.** A read of a module-level `use` or `mutable use` resolved inside a function, method, test, `watch`, `derived` or started block is a static test on the declaration (`mutable use`, or a place whose root is not a `let` and whose path crosses an owning edge from it): the body never consults the top-level flow's state of the reference. A lambda of the top-level code records the references it reads, refused when it escapes.
 - **Messages.** An error names the reference, the operation that invalidated it and its line, and proposes the fix: `declare it again with use someone = persons[...]`, or `reuse` for a `mutable use`, or a copy with `let` for an overlapping argument.
 
 ### Portable reference contracts

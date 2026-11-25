@@ -1,0 +1,13 @@
+mutable handlers: Array<() => Integer> = []
+function register = (handler: () => Integer) mutates handlers => {
+	handlers.push(handler)
+}
+function setup = () mutates handlers => {
+	mutable numbers: Array<Integer> = [1, 2, 3]
+	use first = numbers[0]
+	register(() => first)
+}
+setup()
+for handler in handlers {
+	console.log(handler())
+}

@@ -1,0 +1,6 @@
+type Box = { value: Array<Integer>? }
+mutable box = Box { value = [1, 2, 3] }
+use inner = box.value
+function read = (): Integer => inner?.get(0) ?? -1
+box.value = none
+console.log(read())

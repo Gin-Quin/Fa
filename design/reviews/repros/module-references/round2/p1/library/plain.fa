@@ -1,0 +1,3 @@
+use { double, base } = utils
+use point = utils.Point
+export function = (): Integer => double(base) + utils.double(utils.base)

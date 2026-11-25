@@ -265,6 +265,8 @@ impl Walker<'_> {
 	) -> TypeId {
 		// `library.math.add`, `counter.count`: through namespaces (modules.rs)
 		if let Some(ty) = self.check_module_access(n, target, members) {
+			// a module-level reference of a namespace (references.rs)
+			self.use_namespace_member(members);
 			return ty;
 		}
 		let ty = match self.builtin_namespace(target) {

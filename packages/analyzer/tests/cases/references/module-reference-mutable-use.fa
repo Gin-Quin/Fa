@@ -1,0 +1,17 @@
+-- A module-level `mutable use` can be moved (`reuse`): a function can't use
+-- it (`REF011`, as a closure can't capture a local one).
+mutable numbers: Array<Integer> = [1, 2, 3]
+mutable use found = numbers.find((value) => value == 2)
+function grow = () mutates numbers => {
+	for index in 0..1000 { numbers.push(index) }
+}
+function write = (): Integer mutates numbers => {
+	if found is not none { -- error: REF011
+		found = 7
+		return found
+	}
+	0
+}
+grow()
+console.log(write())
+console.log(numbers.get(1) ?? -1)

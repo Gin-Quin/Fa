@@ -1,0 +1,10 @@
+type User = { name: String, address: { city: String } }
+mutable user = User { name = "Ana", address = { city = "Lyon" } }
+use address = user.address
+function city = (): String => address.city
+function apply = (read: () => String): String mutates user => {
+	user.address.city = "Paris"
+	read()
+}
+console.log(apply(city))
+console.log(apply(() => address.city))

@@ -1,0 +1,8 @@
+-- A lambda of the top-level code that escapes (stored in a value) runs after
+-- the statements that may change the owner: it can't read the reference.
+type Reader = () => Integer
+mutable numbers: Array<Integer> = [1, 2, 3]
+use first = numbers[0]
+let readers: Array<Reader> = [() => first] -- error: REF023
+numbers.push(4)
+console.log(readers[0]())

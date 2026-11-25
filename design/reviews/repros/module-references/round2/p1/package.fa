@@ -1,0 +1,5 @@
+export = {
+	name = "pkground"
+	version = "0.1.0"
+	targets = ["bun", "native"]
+}

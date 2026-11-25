@@ -1,0 +1,8 @@
+-- A top-level function reading a namespace member through the namespace (review h09).
+namespace store = {
+	mutable numbers: Array<Integer> = [1, 2, 3]
+	use first = numbers.get(0)
+}
+function read = (): Integer => store.first ?? -1 -- error: REF023
+store.numbers.clear()
+console.log(read())

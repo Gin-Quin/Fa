@@ -1,0 +1,7 @@
+-- The same for a destructuring `use` (review h15).
+type Person = { name: String, age: Integer }
+mutable people: Array<Person> = [Person { name = "Ana", age = 3 }]
+use { name } = people[0] -- error: AN001
+function read = (): String => name
+people.clear()
+console.log(read())

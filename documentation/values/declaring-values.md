@@ -339,6 +339,8 @@ function restart = () mutates people => {
 
 The files of `library/` and `application/` contain only declarations, so module-level values are changed from functions. They are initialized once, in the order of their dependencies: see [module-level values and initialization](/architecture/modules#module-level-values-and-initialization).
 
+A module-level reference (`use first = numbers[0]`) into a value that can change is read only by the top-level code of its file: a function takes it as a parameter (`first: Integer in numbers`) or gets it itself, since other code may change `numbers` before the function runs. A reference into a `let` value, or an alias of a field, is read by any function: see [module-level references](/advanced/reference-checking#module-level-references).
+
 A function that modifies a module-level value declares it in its effects, with the full path, like a parameter (see [mutating parameters](/functions/defining-functions#mutating-parameters)). The path says exactly what the function may change:
 
 ```fa

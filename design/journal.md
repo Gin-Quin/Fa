@@ -148,3 +148,21 @@ The "this function keeps this parameter" fact is declared and never computed (an
 
 Batch B (the category query, the value-semantics corpus, the control-flow liveness, diagnostic fixes with `fa check --fix`), then M4 (the native lowering trusts the flag), `MEM005`, `MEM004` as a hint and the fixture migration; in parallel the defects above, soundness first. The performance track restarts with the installation of Goose and Valgrind on this machine and a quiet rerun of the checker measurement.
 
+## 2026-11-25, morning — Second landing, and the architecture decided on evidence
+
+### Landed on `main` (`26321ca4`, validated once with LLVM: 1,602 tests, 0 failed; website checks)
+
+- **M3 — the last use is a control-flow property**: an event graph per body and one backward pass replace the walk-order rule; every node that can fail has an edge to its `catch`. The IR of the 26 benchmarks is byte-identical. Cost: 3 to 5% of check time on move-dense inputs (a follow-up).
+- **M2 — a corpus of value semantics**: 12 owner types × 7 ways of reading the source later, generated, on every engine.
+- **M5 — the ownership category of a type** as one query of the type store (no cache; `Unresolved` when a payload can't be trusted).
+- **M6 — diagnostics carry fixes**, `fa check --fix` applies them (in place through one descriptor, with a backup), the editor offers them.
+- **Natively, `?.` through a reference that designates nothing gives `none`** (the binding of the reference was the cause).
+
+### The question of the size
+
+The owner found the analyzer (93,000 lines) far too large and asked whether to refactor or rewrite. Two audits and two readings answered within three hours (`design/reviews/*-2026-11-25.md`): the size is mostly the language (13% located fat); the engines disagree because 18 decisions are written three times; Bun is fast through its data layout, not its scheduling; Goose is small mostly because its language is. The decisions are in `decisions.md` ("Architecture: designed replacement, resolved forms, and the data layout"): no whole rewrite; parts replaced from written designs behind the same facts; the engines read about fifty resolved forms adopted family by family under a ratchet; the data layout of a fast checker; the prelude in Fa.
+
+### What the reviews keep teaching
+
+Every first submission of the day (15 of 15) came back from review with a critical or major finding; several fix rounds introduced a new one (a crash from a kept bit placed in a type's identity; a file writer that could truncate a source). The reviewer that reruns the program suites with LLVM on an analyzer change finds what the engineer's run without LLVM cannot. Machine: `/tmp` is a 16 GB memory file system that reviewers' scratch builds fill; four building agents is the limit before the 20-second harness timeout fails unrelated programs.
+

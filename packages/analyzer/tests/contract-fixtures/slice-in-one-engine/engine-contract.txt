@@ -1,0 +1,2 @@
+# Fixture: see tests/engine_contract.rs.
+slice 3 javascript

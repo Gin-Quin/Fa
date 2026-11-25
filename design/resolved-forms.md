@@ -691,7 +691,7 @@ Last pass (second review, then the lead's closing instruction): this section lis
 - *Gate.* The two dumps; no `..` in the renderer's patterns. *Depends on.* Nothing.
 
 **5. The dump in the command.**
-- *Scope.* The forms section of `fa check --dump-analysis <file>` (T7's command; this task creates it with that one section if T7 has not landed): the version line, the relative path, the target, one block per body; `when` nodes rendered, every other node `raw <View>`; the `raw` baseline of the 25 golden sources enters `engine-contract.txt` here, once.
+- *Scope.* The forms section of `fa check --dump-analysis <file>` (T7's command; this task creates it with that one section if T7 has not landed): the version line, the relative path, the target, one block per body; `when` nodes rendered, every other node `raw <View>`; the `raw` baseline of the 25 golden sources enters `engine-contract.txt` here, once. This task also adds the count line to `engine_contract.rs` and the fixture tree with a raised count that task 2 listed (deferred here by the lead on 2026-11-25: there is nothing to count before the dump).
 - *Files.* `packages/cli/src/lib.rs`, `packages/analyzer/src/lower/dump.rs`. *Lines.* +70, −0.
 - *Red before.* A test compares the dump of one golden source across one and eight threads and against its checked-in text.
 - *Gate.* That test; `check_speed.py` inside its spread. *Depends on.* Tasks 2 and 4.

@@ -1,0 +1,14 @@
+# Engine functions that still read the analyzed tree raw. Lines only leave this file.
+# Rewritten by FA_UPDATE_CONTRACT=1 cargo test -p fa-analyzer --test engine_contract
+# (design/resolved-forms.md §5.1). `<engine> <slice> <path> <function>`: a function marked
+# `#[expect(deprecated, reason = "raw: <slice>")]`, its path relative to the crate's `src`.
+# `slice <name> <engine>`: the engine adopted the slice (the three engines, or a `transition`).
+# The slices are the families of §4 until their slices are cut.
+# No count line yet: the count of `raw` dump lines, and its fixture, come with the dump (task 5).
+compile-time 3 comptime/lower.rs expr
+compile-time 4 comptime/lower.rs mark_reference_result
+javascript 3 generate/expressions.rs expr_value
+llvm 1 lower/collection_storage.rs collection_returned_binding
+llvm 1 lower/ownership.rs movable_local
+llvm 3 lower/mod.rs expr_inner
+llvm 4 lower/references.rs prepare_reference_values

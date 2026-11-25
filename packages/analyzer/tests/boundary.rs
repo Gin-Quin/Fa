@@ -7,8 +7,14 @@
 //! function that reads nothing raw. `known_gap_boolean_wrapper.rs` compiles:
 //! it records what the boundary does not see. `TRYBUILD=overwrite` rewrites
 //! the expected `.stderr` files (review the diff).
+//!
+//! Out of the regular suite: `trybuild` builds the analyzer again in its own
+//! target directory (about 40 seconds and 556 MB after any edit of the
+//! analyzer). The landing runs it: `cargo test -p fa-analyzer --test boundary
+//! -- --ignored`.
 
 #[test]
+#[ignore = "rebuilds the analyzer: run by the landing, see AGENTS.md"]
 fn raw_reads_outside_a_marked_function_do_not_compile() {
 	let cases = trybuild::TestCases::new();
 	cases.compile_fail("tests/boundary/variant_through_alias.rs");

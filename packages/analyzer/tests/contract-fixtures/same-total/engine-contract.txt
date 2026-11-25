@@ -1,0 +1,2 @@
+# Fixture: see tests/engine_contract.rs.
+javascript 3 generate/expressions.rs expr_value

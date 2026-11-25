@@ -3196,9 +3196,9 @@ The implementation choices below are the engineer's.
    kept" and only grow, so a walk that hands its callback to itself is not kept for that reason.
    A call of a function whose walk is suspended by another's (mutual recursion, or a local
    function calling its enclosing function) keeps every callback: its bits are not known yet.
-5. **Limits, on purpose**: the functions collected by a variadic parameter are always kept (the
-   array is not followed); parameters of other types (an object or array holding functions) are
-   not tracked, as the design says.
+5. **Limits, on purpose**: none left after the review fixes (item 6): a variadic parameter is a
+   collection that may carry closures, followed like any other (`for read in readers`: a name
+   designating an element of the parameter carries its origin).
 6. **Review fixes (same day).** The bit covers every parameter that may carry a closure, not only
    function-typed ones: a function type, a type parameter, or an object, tuple, union or
    collection containing one (`TypeStore::may_carry_closure`, a mode of the existing

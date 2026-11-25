@@ -568,7 +568,7 @@ impl Walker<'_> {
 		let sigs = self.s.types.params(params).to_vec();
 		let sigs = sigs.as_slice();
 		// a function value may be any function: it may keep every callback
-		let every_function = self.function_parameters(sigs);
+		let every_function = self.closure_parameters(sigs);
 		let plain = |kind| -> (Callee, Vec<BindParam>) {
 			let params = sigs
 				.iter()
@@ -709,35 +709,27 @@ impl Walker<'_> {
 			_ => false,
 		};
 		for (index, (param, argument)) in params.iter().zip(arguments).enumerate() {
-			if let (true, Argument::Variadic(values)) = (param.kept, argument) {
-				for &value in values {
-					self.escape_kept_argument(
-						value,
-						call,
-						callee,
-						param.named.map(|(name, _)| name),
-					);
-				}
-				continue;
-			}
-			let Argument::Given(value) = *argument else {
-				continue;
+			let values = match argument {
+				Argument::Given(value) => std::slice::from_ref(value),
+				Argument::Variadic(values) => values.as_slice(),
+				_ => continue,
 			};
-			if param.kept {
-				let name = param.named.map(|(name, _)| name);
-				self.escape_kept_argument(value, call, callee, name);
-			} else if recursive
-				&& let Callee::Function(declaration) = kind
-				&& !param.sig.variadic
-				&& self.passes_functions(&param.sig)
-			{
-				self.recursive_arguments
-					.push(super::callbacks::RecursiveArgument {
-						callee: declaration,
-						index,
-						value,
-						call,
-					});
+			for &value in values {
+				if param.kept {
+					let name = param.named.map(|(name, _)| name);
+					self.escape_kept_argument(value, call, callee, name);
+				} else if recursive
+					&& let Callee::Function(declaration) = kind
+					&& self.s.types.may_carry_closure(param.sig.ty)
+				{
+					self.recursive_arguments
+						.push(super::callbacks::RecursiveArgument {
+							callee: declaration,
+							index,
+							value,
+							call,
+						});
+				}
 			}
 		}
 	}

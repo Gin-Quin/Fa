@@ -1,8 +1,8 @@
 -- A parameter is kept when its value reaches a place that outlives the call:
 -- returned, captured by a closure that escapes, stored in a parameter, given
 -- to a parameter that is kept, or to a recursive call that keeps it. An
--- optional function is followed the same way; the functions collected by a
--- variadic parameter are always kept.
+-- optional function and a variadic parameter of functions are followed the
+-- same way.
 type Reader = () => Integer
 type Box = { read: () => Integer }
 type Registry = { handlers: Array<() => Integer> }

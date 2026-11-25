@@ -102,12 +102,16 @@ impl Walker<'_> {
 						for place in origins.places.clone() {
 							origins.closures.extend(self.stored_origins(place).closures);
 						}
-						// the caller's function (callbacks.rs)
-						if self.is_function_parameter(symbol) {
-							origins.closures.push(ClosureOrigin {
-								projection: Vec::new(),
-								callable: CallableOrigin::Parameter(symbol),
-							});
+						// the caller's closures, itself or an element of it (a loop
+						// variable): callbacks.rs
+						let roots = origins.places.iter().filter_map(|&place| self.place_symbol(place));
+						for root in std::iter::once(symbol).chain(roots).collect::<Vec<_>>() {
+							if self.is_closure_parameter(root) {
+								origins.closures.push(ClosureOrigin {
+									projection: Vec::new(),
+									callable: CallableOrigin::Parameter(root),
+								});
+							}
 						}
 					}
 				}
@@ -372,7 +376,7 @@ impl Walker<'_> {
 			let places = self.symbol_places(symbol);
 			let mut closures = Vec::new();
 			let mut parameters = Vec::new();
-			if self.is_function_parameter(symbol) {
+			if self.is_closure_parameter(symbol) {
 				parameters.push(symbol);
 			}
 			for &place in &places {

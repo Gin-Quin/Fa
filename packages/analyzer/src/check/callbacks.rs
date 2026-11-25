@@ -32,7 +32,7 @@ use fa_parser::TypedSyntaxTree;
 use crate::analysis::FnParam;
 use crate::check::Walker;
 use crate::flow::values::{CallableOrigin, ValueOrigins};
-use crate::ids::{NodeId, Sym, SymbolId, TypeId};
+use crate::ids::{NodeId, Sym, SymbolId};
 use crate::symbols::{Resolution, SymbolKind};
 use crate::syntax::{self, View};
 use crate::types::{ParamSig, TypeKind};
@@ -93,41 +93,15 @@ impl Walker<'_> {
 
 	/// Whether `symbol` is a parameter that may carry a closure: the
 	/// closures its value holds are the caller's.
-	pub(crate) fn is_function_parameter(&self, symbol: SymbolId) -> bool {
+	pub(crate) fn is_closure_parameter(&self, symbol: SymbolId) -> bool {
 		let symbol = self.a.symbols.symbol(symbol);
 		matches!(symbol.kind, SymbolKind::Parameter { .. })
 			&& self.s.types.may_carry_closure(symbol.ty)
 	}
 
-	/// Bit `i`: the parameter `i` may hold a function. A variadic one, whose
-	/// functions are collected in an array the analysis doesn't follow, is
-	/// always kept.
-	pub(crate) fn function_parameters(&self, params: &[ParamSig]) -> u32 {
-		params
-			.iter()
-			.take(32)
-			.enumerate()
-			.filter(|(_, param)| self.passes_functions(param))
-			.fold(0, |bits, (index, _)| bits | 1 << index)
-	}
-
-	/// Whether the arguments of a parameter may be functions: its type, or
-	/// for a variadic parameter (`Array<T>`) its items.
-	pub(crate) fn passes_functions(&self, param: &ParamSig) -> bool {
-		match self.s.types.kind(param.ty) {
-			TypeKind::Collection(_, item, _) if param.variadic => self.s.types.may_carry_closure(item),
-			_ => !param.variadic && self.s.types.may_carry_closure(param.ty),
-		}
-	}
-
-	/// Bit `i`: the variadic parameter `i` collects functions (kept).
-	fn variadic_functions(&self, params: &[(FnParam, ParamSig)]) -> u32 {
-		params
-			.iter()
-			.take(32)
-			.enumerate()
-			.filter(|(_, (_, sig))| sig.variadic && self.passes_functions(sig))
-			.fold(0, |bits, (index, _)| bits | 1 << index)
+	/// Bit `i`: the parameter `i` may carry a closure.
+	pub(crate) fn closure_parameters(&self, params: &[ParamSig]) -> u32 {
+		parameter_bits(params, |param| self.s.types.may_carry_closure(param.ty))
 	}
 
 	/// The parameters a direct call of `declaration` keeps: `stored`, its
@@ -147,22 +121,8 @@ impl Walker<'_> {
 			.rposition(|&node| node == declaration)
 		{
 			None => stored,
-			// its variadic functions are kept
-			Some(position) if position + 1 == self.walking_functions.len() => {
-				let variadic: Vec<ParamSig> = params
-					.iter()
-					.map(|&param| ParamSig {
-						ty: if param.variadic {
-							param.ty
-						} else {
-							TypeId::VOID
-						},
-						..param
-					})
-					.collect();
-				self.function_parameters(&variadic)
-			}
-			Some(_) => self.function_parameters(params),
+			Some(position) if position + 1 == self.walking_functions.len() => 0,
+			Some(_) => self.closure_parameters(params),
 		}
 	}
 
@@ -206,15 +166,8 @@ impl Walker<'_> {
 		declaration: Option<NodeId>,
 		params: &[(FnParam, ParamSig)],
 	) -> u32 {
-		let variadic = self.variadic_functions(params);
 		let bits = |w: &Self| {
-			variadic
-				| params
-					.iter()
-					.take(32)
-					.enumerate()
-					.filter(|(_, (param, _))| w.kept_parameters.contains(&param.symbol))
-					.fold(0u32, |bits, (index, _)| bits | 1 << index)
+			parameter_bits(params, |(param, _)| w.kept_parameters.contains(&param.symbol))
 		};
 		let Some(declaration) = declaration else {
 			return bits(self);
@@ -314,4 +267,14 @@ fn only_calls(tree: &TypedSyntaxTree, n: NodeId, name: &str, callee: bool, neste
 		}
 		_ => syntax::children(tree, n).all(|child| only_calls(tree, child, name, false, nested)),
 	}
+}
+
+/// Bit `i`: `keep` holds for the parameter `i` (at most 32 parameters).
+pub(crate) fn parameter_bits<T>(params: &[T], keep: impl Fn(&T) -> bool) -> u32 {
+	params
+		.iter()
+		.take(32)
+		.enumerate()
+		.filter(|(_, param)| keep(param))
+		.fold(0, |bits, (index, _)| bits | 1 << index)
 }

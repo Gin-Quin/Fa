@@ -133,7 +133,7 @@ mod collector {
 
 	use super::TableSnapshot;
 
-	type FileRecord = (String, usize, [TableSnapshot; 4]);
+	type FileRecord = (String, usize, [TableSnapshot; 3]);
 	static RECORDS: OnceLock<Mutex<Vec<FileRecord>>> = OnceLock::new();
 
 	fn lock() -> std::sync::MutexGuard<'static, Vec<FileRecord>> {
@@ -143,7 +143,7 @@ mod collector {
 			.unwrap_or_else(|poisoned| poisoned.into_inner())
 	}
 
-	pub fn record_file(module: &str, node_count: usize, tables: [TableSnapshot; 4]) {
+	pub fn record_file(module: &str, node_count: usize, tables: [TableSnapshot; 3]) {
 		lock().push((module.to_string(), node_count, tables));
 	}
 
@@ -182,7 +182,7 @@ mod collector {
 			"walker-counts: walks={} nodes={total_nodes} maximum_nodes={maximum_nodes}",
 			guard.len()
 		);
-		for index in 0..4 {
+		for index in 0..3 {
 			let first = guard[0].2[index];
 			let (mut inserts, mut lookups, mut removes, mut iterations, mut walked) =
 				(0, 0, 0, 0, 0);

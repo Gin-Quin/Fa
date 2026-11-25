@@ -118,7 +118,9 @@ impl Walker<'_> {
 					("Iterator", "map") => self
 						.iterator_source(receiver)
 						.map(|(place, _)| (place, false)),
-					(_, "values" | "keys") => Some((self.evaluated_origins(receiver).places, true)),
+					(_, "values" | "keys") => {
+						Some((self.evaluated_origins(receiver).places.clone(), true))
+					}
 					_ => None,
 				}
 			}

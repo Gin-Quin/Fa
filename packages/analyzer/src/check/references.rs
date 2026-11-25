@@ -104,11 +104,11 @@ impl Walker<'_> {
 			if self.body.flow.reachable {
 				let designated = place;
 				let places = origins.into_iter().collect();
-				let evaluated = self.evaluated_origins(value);
-				let opaque = evaluated.opaque;
+				let origins_id = self.evaluated_origin_id(value);
+				let evaluated = self.facts.origins.get(origins_id);
 				let state = self.facts.refs.state(RefState {
-					opaque,
-					bounds: evaluated.bounds.into_iter().collect(),
+					opaque: evaluated.opaque,
+					bounds: evaluated.bounds.iter().copied().collect(),
 					readonly: evaluated.readonly,
 					absent: evaluated.absent,
 					places,
@@ -384,16 +384,18 @@ impl Walker<'_> {
 		};
 		let owner = self.canonical_reference_place(owner);
 		let depth = self.place_steps(owner).len();
-		let origins = self.evaluated_origins(value);
-		!origins.owned
-			&& origins.places.iter().all(|&place| {
-				let place = self.canonical_reference_place(place);
-				self.may_be_at_or_below(place, owner)
-					&& matches!(
-						self.place_steps(place).get(depth),
-						Some(Step::Index(crate::flow::Identity::Fresh(_)))
-					)
-			})
+		if self.evaluated_origins(value).owned {
+			return false;
+		}
+		let places = self.evaluated_origins(value).places.clone();
+		places.into_iter().all(|place| {
+			let place = self.canonical_reference_place(place);
+			self.may_be_at_or_below(place, owner)
+				&& matches!(
+					self.place_steps(place).get(depth),
+					Some(Step::Index(crate::flow::Identity::Fresh(_)))
+				)
+		})
 	}
 
 	fn bind_reference_identity(&mut self, symbol: SymbolId, value: NodeId) {
@@ -415,7 +417,7 @@ impl Walker<'_> {
 
 	/// Reference origins use the same flow places as effects and calls.
 	pub(super) fn reference_origins(&mut self, value: NodeId) -> Vec<PlaceId> {
-		if let Some(origins) = self.value_origins.get(&value) {
+		if let Some(origins) = self.recorded_origins(value) {
 			return origins
 				.places
 				.clone()
@@ -446,8 +448,7 @@ impl Walker<'_> {
 		let Some(owner) = owner else {
 			return true;
 		};
-		let origins = self.evaluated_origins(value);
-		!origins.owned
+		!self.evaluated_origins(value).owned
 			&& self
 				.reference_origins(value)
 				.into_iter()
@@ -479,9 +480,9 @@ impl Walker<'_> {
 				cx.ref_layout = Some(cx.ref_layout.map_or(layout, |old| old.joined(layout)));
 			}
 		}
-		let origins = self.evaluated_origins(value);
+		let owned = self.evaluated_origins(value).owned;
 		let places = self.reference_origins(value);
-		if origins.owned {
+		if owned {
 			let diagnostic = self.diagnostic(&crate::diagnostics::codes::advanced::REF008, value,
 				"this result has no borrowed place: return a reference into the declared collection, or declare an ordinary owned result");
 			self.report_flow(diagnostic);
@@ -505,7 +506,8 @@ impl Walker<'_> {
 		owner: PlaceId,
 	) -> Option<crate::analysis::ReferenceLayout> {
 		use crate::analysis::ReferenceLayout;
-		let origins = self.evaluated_origins(value);
+		let origins_id = self.evaluated_origin_id(value);
+		let origins = self.facts.origins.get(origins_id);
 		if origins.places.is_empty() {
 			return None;
 		}
@@ -544,7 +546,7 @@ impl Walker<'_> {
 			return Some(ReferenceLayout::Owner);
 		}
 		let mut layout = None;
-		for place in origins.places {
+		for &place in &origins.places {
 			let entry = self.places.get(place);
 			let parent_is_map = entry
 				.parent
@@ -762,9 +764,16 @@ impl Walker<'_> {
 		&mut self,
 		value: NodeId,
 	) -> Vec<crate::analysis::ReferenceOrigin> {
-		let origins = self.evaluated_origins(value);
+		let (places, bounds, readonly) = {
+			let origins = self.evaluated_origins(value);
+			(
+				origins.places.clone(),
+				origins.bounds.clone(),
+				origins.readonly,
+			)
+		};
 		let mut summary = Vec::new();
-		for place in origins.places {
+		for place in places {
 			if let Some(path) = self.effect_path(place) {
 				summary.push(crate::analysis::ReferenceOrigin {
 					path,
@@ -773,11 +782,11 @@ impl Walker<'_> {
 						Some(Step::Range(..) | Step::All | Step::Characters)
 					),
 					descendant: false,
-					readonly: origins.readonly || self.readonly_place(place),
+					readonly: readonly || self.readonly_place(place),
 				});
 			}
 		}
-		for bound in origins.bounds {
+		for bound in bounds {
 			if bound.formal.is_none()
 				&& let Some(path) = self.effect_path(bound.place)
 			{
@@ -785,7 +794,7 @@ impl Walker<'_> {
 					path,
 					slice: false,
 					descendant: true,
-					readonly: origins.readonly,
+					readonly,
 				});
 			}
 		}
@@ -863,8 +872,8 @@ impl Walker<'_> {
 		{
 			return self.a.reference_origins.get(&decl).cloned();
 		}
-		let origins = self.evaluated_origins(callee);
-		if origins.closures.is_empty() {
+		let origins = self.evaluated_origin_id(callee);
+		if self.facts.origins.get(origins).closures.is_empty() {
 			return None;
 		}
 		let expected = match self.s.types.kind(self.type_of(callee)) {
@@ -872,7 +881,7 @@ impl Walker<'_> {
 			_ => return None,
 		};
 		let mut summary = Vec::new();
-		for closure in origins.closures {
+		for closure in &self.facts.origins.get(origins).closures {
 			if !closure.projection.is_empty() {
 				return None;
 			}
@@ -934,7 +943,7 @@ impl Walker<'_> {
 						call.arguments.get(index as usize)
 				{
 					let actual = self.evaluated_origins(*argument);
-					result.bounds.extend(actual.bounds);
+					result.bounds.extend_from_slice(&actual.bounds);
 					result.readonly |= actual.readonly;
 				}
 				result.readonly |= origin.readonly;
@@ -1082,8 +1091,11 @@ impl Walker<'_> {
 		{
 			let (places, may_find_nothing) = self.returned_reference(callee, arguments);
 			if !places.is_empty() {
-				let source = self.evaluated_origins(callee);
-				let readonly = source.readonly
+				let (bounds, source_readonly) = {
+					let source = self.evaluated_origins(callee);
+					(source.bounds.clone(), source.readonly)
+				};
+				let readonly = source_readonly
 					|| self.callee_receiver_type(callee).is_some_and(|ty| {
 						matches!(
 							self.s.types.kind(ty),
@@ -1094,7 +1106,7 @@ impl Walker<'_> {
 					value,
 					crate::flow::values::ValueOrigins {
 						places,
-						bounds: source.bounds,
+						bounds,
 						readonly,
 						absent: may_find_nothing.then_some(value),
 						..Default::default()
@@ -1320,17 +1332,17 @@ impl Walker<'_> {
 			let place = place.or_else(|| self.aliases.get(&symbol).copied());
 			if let Some(place) = place {
 				let designated = place;
-				let evaluated = self.evaluated_origins(value);
+				let origins_id = self.evaluated_origin_id(value);
+				let evaluated = self.facts.origins.get(origins_id);
 				// `reuse name = none`: the same owner, no element of it
 				let (places, absent) = if is_none {
 					(SmallVec::from_slice(&[designated]), Some(value))
 				} else {
 					(origins.into_iter().collect(), evaluated.absent)
 				};
-				let opaque = evaluated.opaque;
 				let state = self.facts.refs.state(RefState {
-					opaque,
-					bounds: evaluated.bounds.into_iter().collect(),
+					opaque: evaluated.opaque,
+					bounds: evaluated.bounds.iter().copied().collect(),
 					readonly: evaluated.readonly,
 					absent,
 					places,

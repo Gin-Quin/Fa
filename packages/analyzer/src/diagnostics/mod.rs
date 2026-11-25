@@ -519,6 +519,10 @@ mod tests {
 				"await -- before\n\ttry one()",
 				"try await -- before\n\tone()",
 			),
+			(
+				"await (\n\ttry -- after\n\tone())",
+				"try await (\n\t-- after\n\tone())",
+			),
 		];
 		for (body, expected) in cases {
 			assert_eq!(fixed_body(body).as_deref(), Some(expected), "{body:?}");
@@ -532,6 +536,31 @@ mod tests {
 		assert_eq!(fixed_body("await try one() catch _error => 9"), None);
 		assert_eq!(fixed_body("await try await try one()"), None);
 		assert_eq!(fixed_body("await try (await try one())"), None);
+		assert_eq!(fixed_body("await try await one()"), None);
+	}
+
+	/// A factory of tasks: the swap is certain for a plain function, not
+	/// for an `async` one, whose `try await` would give the task.
+	#[test]
+	fn the_fix_of_a_try_after_await_reads_what_is_awaited() {
+		let fixes = |modifier: &str| {
+			let text = format!(
+				"{modifier}function outer = (): Task<Integer> throws ParseError => {{\n\
+				\tlet _n = try Integer.parse(\"9\")\n\tstart do {{ 7 }}\n}}\n\
+				async function total = (): Integer throws ParseError | Cancelled => await try outer()\n"
+			);
+			let (session, file) = crate::analyze_source(&text);
+			let diagnostics = session.diagnostics(file);
+			assert!(
+				diagnostics
+					.iter()
+					.any(|diagnostic| diagnostic.code.id == "E-ERR-8"),
+				"{diagnostics:?}"
+			);
+			apply_fixes(&text, diagnostics).1
+		};
+		assert_eq!(fixes(""), 1);
+		assert_eq!(fixes("async "), 0);
 	}
 
 	#[test]

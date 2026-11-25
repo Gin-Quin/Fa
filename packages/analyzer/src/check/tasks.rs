@@ -253,21 +253,12 @@ impl Walker<'_> {
 		}
 		let operand = self.strip_groups(value);
 		// `await try f()`: the `try` goes first (errors.md, `E-ERR-8`)
-		if let View::Try(inner) = self.view(self.parenthesized(value))
-			&& self.reported_once.insert((n, E_ERR_8.id))
-		{
-			let text = self.tree.text(inner.index()).to_string();
-			let diagnostic = self.diagnostic(
-				&E_ERR_8,
-				n,
-				format!("`try` is written before `await`: write `try await {text}`"),
-			);
-			let diagnostic = match self.order_fix(n, self.parenthesized(value), inner) {
-				Some(fix) => diagnostic.with_fix(fix),
-				None => diagnostic,
-			};
-			self.report(diagnostic);
+		// (reported once the operand is checked: its fix reads its type)
+		let misordered = match self.view(self.parenthesized(value)) {
+			View::Try(inner) => Some(inner),
+			_ => None,
 		}
+		.filter(|_| self.reported_once.insert((n, E_ERR_8.id)));
 		let ty = match self.view(operand) {
 			View::Call { callee, .. } => {
 				self.tasks.modes.insert(operand, Mode::Awaited);
@@ -285,6 +276,19 @@ impl Walker<'_> {
 				self.await_task(n, operand, ty, false)
 			}
 		};
+		if let Some(inner) = misordered {
+			let text = self.tree.text(inner.index()).to_string();
+			let diagnostic = self.diagnostic(
+				&E_ERR_8,
+				n,
+				format!("`try` is written before `await`: write `try await {text}`"),
+			);
+			let diagnostic = match self.order_fix(n, self.parenthesized(value), inner) {
+				Some(fix) => diagnostic.with_fix(fix),
+				None => diagnostic,
+			};
+			self.report(diagnostic);
+		}
 		// the awaited tasks end, and their borrows with them
 		self.end_tasks_of(operand);
 		// other tasks may run here: what is known of module-level values goes (A2)
@@ -2312,15 +2316,24 @@ pub(crate) struct Borrow {
 
 impl Walker<'_> {
 	/// The fix of `await try operand` (`E-ERR-8`): `try` moved before
-	/// `await`. None where moving it is a choice (inside the operand of a
-	/// `catch`, which may handle the error instead) or doesn't give the
-	/// right order in one step (`await try await try f()`).
+	/// `await`. Only where it is certain: the operand is a call of a
+	/// function that isn't an `async` function returning a `Task` (there,
+	/// `try await f()` would give the task, not its result), outside the
+	/// operand of a `catch` (which may handle the error instead), and not in
+	/// a pair holding another `await` (`await try await f()`), whose order
+	/// one swap doesn't prove.
 	fn order_fix(&self, awaited: NodeId, keyword: NodeId, operand: NodeId) -> Option<Fix> {
-		let nested_operand = matches!(
-			self.view(self.strip_groups(operand)),
-			View::Await(_) | View::Try(_)
-		);
-		if self.inside_catch() || nested_operand || self.is_awaited_try_operand(awaited) {
+		let View::Call { callee, .. } = self.view(self.strip_groups(operand)) else {
+			return None;
+		};
+		let async_task_factory = match self.s.types.kind(self.type_of(callee)) {
+			TypeKind::Function(signature) => {
+				let signature = self.s.types.sig(signature);
+				signature.is_async && matches!(self.s.types.kind(signature.ret), TypeKind::Task(..))
+			}
+			_ => true,
+		};
+		if async_task_factory || self.inside_catch() || self.is_awaited_try_operand(awaited) {
 			return None;
 		}
 		let start = self.span(awaited).start;
@@ -2361,17 +2374,18 @@ impl Walker<'_> {
 			.take_while(|byte| horizontal(byte))
 			.count();
 		let next = &source[end + after..];
-		if next.is_empty()
-			|| next.starts_with(b"\n")
-			|| next.starts_with(b"\r")
-			|| next.starts_with(b"--")
-		{
-			let before = source[..start as usize]
-				.iter()
-				.rev()
-				.take_while(|byte| horizontal(byte))
-				.count();
+		let line_end = next.is_empty() || next.starts_with(b"\n") || next.starts_with(b"\r");
+		let before = source[..start as usize]
+			.iter()
+			.rev()
+			.take_while(|byte| horizontal(byte))
+			.count();
+		// the indentation of a line starting with `try` stays
+		let indented = matches!(source[..start as usize - before].last(), None | Some(b'\n'));
+		if (line_end || next.starts_with(b"--")) && !indented {
 			SourceSpan::new(start - before as u32, end as u32)
+		} else if line_end {
+			SourceSpan::new(start, end as u32)
 		} else {
 			SourceSpan::new(start, (end + after) as u32)
 		}

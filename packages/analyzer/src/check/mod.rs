@@ -1324,6 +1324,18 @@ impl Walker<'_> {
 		}
 	}
 
+	/// Whether a flow diagnostic was just reported on the node `n` (`E-OPT-1`
+	/// at an argument): a second rule broken by the same node is not reported.
+	pub(crate) fn reported_at(&self, n: NodeId) -> bool {
+		let span = self.span(n);
+		let reported = self.body.flow_buffers.last().unwrap_or(&self.output);
+		reported
+			.iter()
+			.rev()
+			.take(16)
+			.any(|last| last.location.file == self.file && last.location.span == span)
+	}
+
 	fn count_unsupported(&mut self, diagnostic: &Diagnostic) {
 		if std::ptr::eq(diagnostic.code, &codes::analyzer::AN001) {
 			self.unsupported_seen += 1;

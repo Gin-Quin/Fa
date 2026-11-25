@@ -1,0 +1,64 @@
+-- A reference that may designate nothing is written once a narrowing proves
+-- it present; a place that exists and holds an optional is written freely.
+function narrowed = (index: Integer): String => {
+	mutable values: Array<Integer?> = [3, none]
+	mutable use slot = values.get(index)
+	if slot is not none {
+		slot = 5
+	}
+	"{values} {slot}"
+}
+function asserted = (index: Integer): String => {
+	mutable values: Array<Integer> = [1, 2]
+	mutable use slot = values.get(index)
+	assert slot is not none
+	slot += 10
+	"{values}"
+}
+function early = (index: Integer): String => {
+	mutable values: Array<Integer> = [1, 2]
+	mutable use slot = values.get(index)
+	if slot is none {
+		return "absent"
+	}
+	slot = 9
+	"{values}"
+}
+function existing = (): String => {
+	mutable values: Array<Integer?> = [3, none]
+	mutable use slot = values[0]
+	slot = 5
+	slot = none
+	slot = 6
+	"{values}"
+}
+function counted = (key: String): String => {
+	mutable scores: Map<String, Integer> = [("a", 1)]
+	mutable use score = scores.get(key)
+	if score is not none {
+		score += 1
+	}
+	"{scores}"
+}
+function emptied = (index: Integer): String => {
+	mutable values: Array<Integer?> = [3, 4]
+	mutable use slot = values.get(index)
+	if slot is not none {
+		slot = none
+		slot = 8
+	}
+	"{values}"
+}
+function chained = (index: Integer): String => {
+	mutable rows: Array<Array<Integer>> = [[1], [2]]
+	mutable use row = rows.get(index)
+	row?.push(3)
+	"{rows}"
+}
+console.log(narrowed(0), narrowed(7))   -- prints: [5, none] 5 [3, none] none
+console.log(asserted(1))                -- prints: [1, 12]
+console.log(early(0), early(5))         -- prints: [9, 2] absent
+console.log(existing())                 -- prints: [6, none]
+console.log(counted("a"), counted("b")) -- prints: [("a", 2)] [("a", 1)]
+console.log(emptied(0), emptied(9))     -- prints: [8, 4] [3, 4]
+console.log(chained(1), chained(4))     -- prints: [[1], [2, 3]] [[1], [2]]

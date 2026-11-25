@@ -1,0 +1,79 @@
+-- A reference that may designate nothing can't be written until a narrowing
+-- proves it present (`REF022`): a lookup that may find nothing, or `reuse … = none`.
+function arrayLookup = (index: Integer): String => {
+	mutable values: Array<Integer?> = [3, none]
+	mutable use slot = values.get(index)
+	slot = 5                                   -- error: REF022
+	"{values} {slot}"
+}
+function mapLookup = (): String => {
+	mutable scores: Map<String, Integer> = [("a", 1)]
+	mutable use score = scores.get("missing")
+	score = 5                                  -- error: REF022
+	"{scores}"
+}
+function found = (): String => {
+	mutable values: Array<Integer> = [1, 2, 3]
+	mutable use found = values.find((value) => value == 2)
+	found = 7                                  -- error: REF022
+	"{values}"
+}
+function compound = (index: Integer): String => {
+	mutable values: Array<Integer> = [1, 2]
+	mutable use slot = values.get(index)
+	slot += 1                                  -- error: REF022
+	"{values}"
+}
+type Point = { x: Integer, y: Integer }
+function below = (index: Integer): String => {
+	mutable points: Array<Point> = [{ x = 1, y = 2 }]
+	mutable use point = points.get(index)
+	point.x = 3                                -- error: REF022
+	point .= { y = 4 }                         -- error: REF022
+	"{points}"
+}
+function grow = (values: Array<Integer>) mutates values => {
+	values.push(1)
+}
+function growMaybe = (values: Array<Integer>?) mutates values => {
+	if values is not none {
+		values.push(1)
+	}
+}
+-- the type already refuses an optional where a value is expected: one diagnostic
+function given = (index: Integer): String => {
+	mutable rows: Array<Array<Integer>> = [[1], [2]]
+	mutable use row = rows.get(index)
+	growMaybe(row)                             -- error: REF022
+	grow(row)                                  -- error: E-OPT-1
+	row.push(1)                                -- error: E-OPT-1
+	"{rows}"
+}
+function reseated = (index: Integer): String => {
+	mutable values: Array<Integer?> = [3, none]
+	mutable use slot = values.get(index)
+	if slot is not none {
+		slot = 4
+		reuse slot = none
+		slot = 5                               -- error: REF022
+	}
+	"{values}"
+}
+function oneBranch = (index: Integer, check: Boolean): String => {
+	mutable values: Array<Integer?> = [3, none]
+	mutable use slot = values.get(index)
+	if check {
+		assert slot is not none
+	}
+	slot = 5                                   -- error: REF022
+	"{values}"
+}
+function looped = (count: Integer): String => {
+	mutable values: Array<Integer?> = [3, none]
+	mutable use slot = values[0]
+	for index in 0..count {
+		slot = index                           -- error: REF022
+		reuse slot = values.get(index)
+	}
+	"{values}"
+}

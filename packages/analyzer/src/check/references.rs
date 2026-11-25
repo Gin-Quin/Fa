@@ -1720,6 +1720,10 @@ impl Walker<'_> {
 			self.body.flow.set_ref_state(symbol, present);
 			return false;
 		};
+		// an optional argument already refused by its parameter's type
+		if self.reported_at(target) {
+			return true;
+		}
 		let name = self
 			.s
 			.types

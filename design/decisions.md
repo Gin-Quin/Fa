@@ -3460,6 +3460,16 @@ and gave `.=` the fields' values one by one (`point .= { x = point.y, y = point.
   = 7` stays accepted). The engines need nothing more. M3: `faMapIndex` received the nested formatter
   of a `String` key (`faQuote`): the key of `KeyNotFound` is its `toString()`, raw
   (`top_level_formatter`).
+- Round 4 (lead, 2026-11-25): **the target of an assignment is checked as references taken where its
+  steps are evaluated and used at the store**, the verdict of its twin `use step = …`, `let index =
+  …`, `let value = …`, `step[index] = value`. Each container of a step (and the place, except a
+  variable and the map of a plain `=` that inserts) is a hidden reference (`hold_reference`, built as
+  `check_use` builds one), used at the store (`REF013`); the named references the target goes through
+  are checked again there (`REF001`). Stricter than the twin, decided: a later step or the value that
+  replaces the root variable (`items = …`, `reuse`, a local function, a call that changes a whole
+  module-level value) is `REF013`. The later-step rule above and the E7 value rule are deleted;
+  `scores["bao"] = addScore(scores)` and `scores["ana"] += fill()` are accepted (map entries are
+  stable across insertions).
 - Out of scope (decided for a later task): `map[k] += v` on a missing key stores `NaN` on Bun and
   throws `KeyNotFound` at compile time; `map[k] .= { … }` is a `TypeError` on Bun and a stop ("`none`
   has no field") at compile time.

@@ -120,7 +120,7 @@ impl<'s> Generator<'s> {
 	pub(crate) fn fields_formatter(&mut self, ty: TypeId) -> String {
 		let names = self.fields_names(ty);
 		let helper = self.helper("faFormatFields");
-		format!("(value) => {helper}(value, {names})")
+		format!("($value) => {helper}($value, {names})")
 	}
 
 	/// The paths and stable tag of an application, independent of a file's

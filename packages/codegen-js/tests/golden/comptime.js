@@ -1,6 +1,6 @@
 // helpers: FaStop, faStop, faOverflow, faCheckInteger, faIsBytes, faQuote, faFormatRange, faSides, faFormatNested, faFormat, faFormatArray, faFormatBytes, faExit, faStopMessage, faIsStackOverflow, faWriteError, faIsError, faReport, faRun
 
-const format = (value) => faFormatArray(value, String);
+const format = ($value) => faFormatArray($value, String);
 
 function square(x) {
 	return faCheckInteger(x * x, "comptime.fa:1:44");

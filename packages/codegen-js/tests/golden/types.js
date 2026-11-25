@@ -1,8 +1,8 @@
 // helpers: FaStop, faStop, faOverflow, faCheckInteger, faFormatObject, faExit, faStopMessage, faIsStackOverflow, faWriteError, faIsError, faReport, faRun
 
-const copy$Point = (value) => ({ x: value.x, y: value.y });
+const copy$Point = ($value) => ({ x: $value.x, y: $value.y });
 const Shape$Empty = Object.freeze({ $t: "Shape.Empty" });
-const format = (value) => faFormatObject(value, [["x", String], ["y", String]]);
+const format = ($value) => faFormatObject($value, [["x", String], ["y", String]]);
 const Color$names = ["red", "green"];
 
 function Point$length2(self) {

@@ -513,7 +513,7 @@ impl Generator<'_> {
 			}
 			if self.analysis.symbols.symbol(symbol).kind == SymbolKind::Mutable {
 				lines.push(format!(
-					"export const {export}$ref = {{ get v() {{ return {local}; }}, set v(value) {{ {local} = value; }} }};"
+					"export const {export}$ref = {{ get v() {{ return {local}; }}, set v($value) {{ {local} = $value; }} }};"
 				));
 			}
 			let generics = self.function_generics(decl);

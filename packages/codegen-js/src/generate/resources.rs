@@ -114,7 +114,7 @@ impl Generator<'_> {
 				return None;
 			}
 			return Some(format!(
-				"(function {name}(value) {{ if (value === undefined) return; {} }})",
+				"(function {name}($value) {{ if ($value === undefined) return; {} }})",
 				lines.join(" ")
 			));
 		}
@@ -129,7 +129,7 @@ impl Generator<'_> {
 		self.constants.push((
 			name.clone(),
 			format!(
-				"(value) => {{ if (value === undefined) return; {} }}",
+				"($value) => {{ if ($value === undefined) return; {} }}",
 				lines.join(" ")
 			),
 		));
@@ -160,7 +160,7 @@ impl Generator<'_> {
 				let mut lines = Vec::new();
 				if self.types.is_resource(ty) {
 					let destroy = self.destroy_call(ty)?;
-					lines.push(format!("{destroy}(value);"));
+					lines.push(format!("{destroy}($value);"));
 				}
 				let fields: Vec<(String, TypeId)> = self
 					.types
@@ -175,7 +175,7 @@ impl Generator<'_> {
 					.collect();
 				for (name, field_type) in fields.into_iter().rev() {
 					if let Some(drop) = self.drop_function(field_type) {
-						lines.push(format!("{drop}(value.{name});"));
+						lines.push(format!("{drop}($value.{name});"));
 					}
 				}
 				Some(lines)
@@ -185,7 +185,7 @@ impl Generator<'_> {
 				let mut lines = Vec::new();
 				for (index, item) in items.into_iter().enumerate().rev() {
 					if let Some(drop) = self.drop_function(item) {
-						lines.push(format!("{drop}(value[{index}]);"));
+						lines.push(format!("{drop}($value[{index}]);"));
 					}
 				}
 				Some(lines)
@@ -196,12 +196,15 @@ impl Generator<'_> {
 					CollKind::Map | CollKind::GrowingMap => {
 						let mut each = Vec::new();
 						if let Some(drop) = self.drop_function(key) {
-							each.push(format!("{drop}(key);"));
+							each.push(format!("{drop}($key);"));
 						}
 						if let Some(drop) = item_drop {
-							each.push(format!("{drop}(item);"));
+							each.push(format!("{drop}($item);"));
 						}
-						format!("for (const [key, item] of value) {{ {} }}", each.join(" "))
+						format!(
+							"for (const [$key, $item] of $value) {{ {} }}",
+							each.join(" ")
+						)
 					}
 					CollKind::Array
 					| CollKind::InlineArray
@@ -212,7 +215,7 @@ impl Generator<'_> {
 					| CollKind::GrowingPool
 					| CollKind::OrderedColumnar => {
 						let drop = item_drop?;
-						format!("for (const item of value) {drop}(item);")
+						format!("for (const $item of $value) {drop}($item);")
 					}
 					_ => return None,
 				};
@@ -241,11 +244,11 @@ impl Generator<'_> {
 						crate::js::string_literal(&self.member_qualified_name(nominal, index));
 					// an object payload is the member's object, other data its `$v`
 					let data = if matches!(self.types.kind(payload), TypeKind::Object(_)) {
-						"value"
+						"$value"
 					} else {
-						"value.$v"
+						"$value.$v"
 					};
-					lines.push(format!("if (value.$t === {tag}) {drop}({data});"));
+					lines.push(format!("if ($value.$t === {tag}) {drop}({data});"));
 				}
 				Some(lines)
 			}
@@ -272,8 +275,8 @@ impl Generator<'_> {
 						.collect();
 					let test = self.member_test(member, &others)?;
 					match test {
-						Some(test) => lines.push(format!("if ({test}) {drop}(value);")),
-						None => lines.push(format!("{drop}(value);")),
+						Some(test) => lines.push(format!("if ({test}) {drop}($value);")),
+						None => lines.push(format!("{drop}($value);")),
 					}
 				}
 				Some(lines)
@@ -300,13 +303,13 @@ impl Generator<'_> {
 			return Some(None);
 		}
 		if !others.iter().any(|&other| is_object(other)) {
-			return Some(Some("typeof value === \"object\"".to_string()));
+			return Some(Some("typeof $value === \"object\"".to_string()));
 		}
 		match self.types.kind(member) {
 			TypeKind::NamedUnion(nominal, _) | TypeKind::Member(nominal, _) => {
 				let prefix = format!("{}.", self.types.decl_name(self.types.nominal(nominal).key));
 				Some(Some(format!(
-					"value?.$t?.startsWith({}) === true",
+					"$value?.$t?.startsWith({}) === true",
 					crate::js::string_literal(&prefix)
 				)))
 			}
@@ -333,7 +336,7 @@ impl Generator<'_> {
 				{
 					let name = crate::js::string_literal(self.types.syms.resolve(field.name));
 					return Some(Some(format!(
-						"typeof value === \"object\" && Object.hasOwn(value, {name})"
+						"typeof $value === \"object\" && Object.hasOwn($value, {name})"
 					)));
 				}
 				// a literal discriminant
@@ -348,7 +351,7 @@ impl Generator<'_> {
 				let literal = self.literal_of(field.ty)?;
 				let name = Self::property(self.types.syms.resolve(field.name));
 				Some(Some(format!(
-					"typeof value === \"object\" && value.{name} === {}",
+					"typeof $value === \"object\" && $value.{name} === {}",
 					literal.text
 				)))
 			}

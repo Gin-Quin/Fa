@@ -59,8 +59,8 @@ fn render(
 	extra: &[(String, Vec<Diagnostic>)],
 ) -> diagnostics::Report {
 	let session = &prepared.session;
-	// (module, path, text, diagnostics)
-	let mut files: Vec<(String, String, String, Vec<Diagnostic>)> = Vec::new();
+	// (module, path, text, diagnostics, whether the text is the analysed one)
+	let mut files: Vec<(String, String, String, Vec<Diagnostic>, bool)> = Vec::new();
 	// the configuration files, analyzed while preparing
 	for file in (0..session.file_count()).map(FileId::new) {
 		let module = session.module(file);
@@ -72,6 +72,7 @@ fn render(
 			shown(session, &prepared.project, module),
 			session.text(file).to_string(),
 			session.diagnostics(file).to_vec(),
+			true,
 		));
 	}
 	for module in &report.modules {
@@ -83,16 +84,18 @@ fn render(
 		if diagnostics.is_empty() {
 			continue;
 		}
-		// the text is read again
-		let text = session
-			.resolver()
-			.and_then(|resolver| resolver.source(&module.module))
-			.unwrap_or_default();
+		// the text analysed when it has fixes, else read again (to show lines)
+		let text = module.source.clone().or_else(|| {
+			session
+				.resolver()
+				.and_then(|resolver| resolver.source(&module.module))
+		});
 		files.push((
 			module.module.clone(),
 			shown(session, &prepared.project, &module.module),
-			text.to_string(),
+			text.as_deref().unwrap_or_default().to_string(),
 			diagnostics,
+			module.source.is_some(),
 		));
 	}
 	files.sort_by(|a, b| a.0.cmp(&b.0));
@@ -100,8 +103,11 @@ fn render(
 	for warning in &prepared.warnings {
 		out.warning(warning);
 	}
-	for (_, path, text, diagnostics) in &files {
-		out.file(path, text, diagnostics);
+	for (module, path, text, diagnostics, analysed) in &files {
+		let disk = analysed
+			.then(|| project::editable_file(session, &prepared.project.base, module))
+			.flatten();
+		out.file(path, disk, text, diagnostics);
 	}
 	out
 }
@@ -132,16 +138,16 @@ fn record(report: &Report) {
 	timings::record_pipeline(&report.stats, report.modules.len());
 }
 
-/// `fa check` of a package: every module analyzed for the default target,
-/// then the modules that depend on the target analyzed again for each
-/// other target of the configuration (bug: the whole package was analyzed
-/// again, §4 #19).
-pub(crate) fn check(project: Project, format: diagnostics::Format) -> i32 {
+/// The diagnostics of `fa check` of a package, and whether one is an
+/// error: every module analyzed for the default target, then the modules
+/// that depend on the target analyzed again for each other target of the
+/// configuration (bug: the whole package was analyzed again, §4 #19).
+pub(crate) fn diagnose(project: Project) -> Option<(diagnostics::Report, bool)> {
 	let prepared = match prepare(&project, "bun", None) {
 		Ok(prepared) => prepared,
 		Err(message) => {
 			crate::color::eprintln_message(&message);
-			return 1;
+			return None;
 		}
 	};
 	let mut prepared = prepared;
@@ -199,8 +205,7 @@ pub(crate) fn check(project: Project, format: diagnostics::Format) -> i32 {
 			rendered.merge_target(render(&other, &again, &[]), target);
 		}
 	}
-	rendered.print(format);
-	i32::from(errors)
+	Some((rendered, errors))
 }
 
 /// Whether the configuration files have an error.

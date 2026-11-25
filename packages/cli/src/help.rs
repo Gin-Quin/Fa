@@ -48,15 +48,22 @@ default, a program is asynchronous when it starts a task or may wait).
 		}
 		"check" => {
 			"\
-Usage: fa check [<file.fa> | <package>] [--format=text|json] [--timings]
+Usage: fa check [<file.fa> | <package>] [--fix] [--format=text|json] [--timings]
 
 Analyzes every file (library, application, scripts, tests) and prints the
 diagnostics; exits with 1 when there is an error. In a workspace, without a
 package, every package is checked. `--format=json` prints them to stdout
 instead, one JSON object per line: `file`, `range` (`start` and `end`, with a
 1-based `line` and `column`), `severity`, `code`, `message`, and `target` when
-only the analysis for that target found it. `--timings` prints the time of each
-phase and the sizes of the analysis to stderr.
+only the analysis for that target found it, and `fixes` when the code can be
+corrected without a choice (a `title` and `edits`: `file`, byte `span`,
+`range`, `replacement`). `--fix` applies those fixes to the files of the
+project (never a dependency's, a path through a symbolic link, a file it
+can't open for writing or a file changed during the check), in place, prints one line per file changed on stderr, with
+the number of fixes, then checks again and prints what remains; a fix that
+overlaps another is left for the next run.
+`--timings` prints the time of each phase and the sizes of the analysis to
+stderr.
 "
 		}
 		"build" => {

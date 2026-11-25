@@ -15,7 +15,7 @@ use fa_analyzer::mounts::MountedResolver;
 use fa_analyzer::{CodebaseResolver, ModuleResolver, Program, Session, Severity};
 use fa_codebase_parser::Codebase;
 
-use crate::report::Report;
+use crate::report::{Editable, Report};
 use crate::{dependencies, timings, workspace};
 
 /// What a command works on.
@@ -76,6 +76,18 @@ pub(crate) fn unreadable(file: &Path) -> String {
 
 fn find_package(start: &Path) -> Option<PathBuf> {
 	fa_codebase_parser::discover(start).package
+}
+
+/// The file of a module on the disk when `fa check --fix` may rewrite it:
+/// a file of the project (its folder `base`), not of a dependency.
+pub(crate) fn editable_file(session: &Session, base: &Path, module: &str) -> Option<Editable> {
+	if module.starts_with(fa_analyzer::mounts::DEPENDENCY_PREFIX) {
+		return None;
+	}
+	Some(Editable {
+		path: session.resolver()?.file(module)?,
+		root: base.to_path_buf(),
+	})
 }
 
 /// The project of a path given on the command line (a `.fa` file or a
@@ -499,6 +511,7 @@ impl Loaded {
 		for file in self.all_files() {
 			report.file(
 				&self.shown(file),
+				editable_file(&self.session, &self.project.base, self.session.module(file)),
 				self.session.text(file),
 				self.session.diagnostics(file),
 			);

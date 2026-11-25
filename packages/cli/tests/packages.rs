@@ -656,6 +656,256 @@ fn check_prints_json_diagnostics() {
 	assert!(stderr.contains("--format=json"), "{stderr}");
 }
 
+/// A function that may fail, awaited by the fixtures of `fa check --fix`.
+const ASYNC_ONE: &str =
+	"async function one = (): Integer throws ParseError => try Integer.parse(\"1\")\n";
+
+/// `fa check --fix` on a file: two fixes on one line (`E-ERR-8`, `await try`
+/// written for `try await`), applied and checked again; a second run
+/// changes nothing; the fixed program runs.
+#[test]
+fn check_fix_rewrites_a_file_and_a_second_run_changes_nothing() {
+	let cache = scratch("fix-file");
+	let root = scratch("fix-file-root");
+	let source = format!(
+		"{ASYNC_ONE}function add = (a: Integer, b: Integer) => a + b\n\
+		async function total = (): Integer throws ParseError => add(await try one(), await (try one()))\n\
+		console.log(try await total())\n"
+	);
+	fs::write(root.join("main.fa"), &source).unwrap();
+	let (_, stderr, code) = fa(&["check", "main.fa", "--fix"], &root, &cache);
+	assert_eq!(stderr, "main.fa: 2 fixes applied\n");
+	assert_eq!(code, 0);
+	let fixed = fs::read_to_string(root.join("main.fa")).unwrap();
+	assert_eq!(
+		fixed,
+		source.replace(
+			"add(await try one(), await (try one()))",
+			"add(try await one(), try await (one()))"
+		)
+	);
+	let (_, stderr, code) = fa(&["check", "main.fa", "--fix"], &root, &cache);
+	assert_eq!((stderr.as_str(), code), ("", 0));
+	assert_eq!(fs::read_to_string(root.join("main.fa")).unwrap(), fixed);
+	if has_bun() {
+		let (stdout, stderr, code) = fa(&["run", "main.fa"], &root, &cache);
+		assert_eq!((stdout.as_str(), code), ("2\n", 0), "{stderr}");
+	}
+}
+
+/// `fa check --fix` applies the fixable diagnostic next to an error without
+/// a fix, which stays (exit code 1); with `--format=json` it prints the
+/// diagnostics that remain, and a fix has its edits.
+#[test]
+fn check_fix_keeps_the_errors_without_a_fix() {
+	let cache = scratch("fix-unfixable");
+	let root = scratch("fix-unfixable-root");
+	let source = format!(
+		"{ASYNC_ONE}async function total = (): Integer throws ParseError => await try one()\n\
+		let small: Int8 = 300\n"
+	);
+	fs::write(root.join("main.fa"), &source).unwrap();
+	let (stdout, _, code) = fa(&["check", "main.fa", "--format=json"], &root, &cache);
+	assert_eq!(code, 1);
+	assert_eq!(stdout.lines().count(), 2, "{stdout}");
+	assert!(
+		stdout.contains(
+			"\"code\":\"E-ERR-8\",\"message\":\"`try` is written before `await`: write `try await one()`\",\"fixes\":[{\"title\":\"Write `try` before `await`\",\"edits\":[{\"file\":\"main.fa\",\"span\":{\"start\":133,\"end\":133},\"range\":{\"start\":{\"line\":2,\"column\":57},\"end\":{\"line\":2,\"column\":57}},\"replacement\":\"try \"},{\"file\":\"main.fa\",\"span\":{\"start\":139,\"end\":143}"
+		),
+		"{stdout}"
+	);
+	let (stdout, stderr, code) = fa(
+		&["check", "main.fa", "--fix", "--format=json"],
+		&root,
+		&cache,
+	);
+	assert_eq!(code, 1);
+	assert_eq!(stderr, "main.fa: 1 fix applied\n");
+	assert_eq!(stdout.lines().count(), 1, "{stdout}");
+	assert!(stdout.contains("\"code\":\"E-NUM-6\""), "{stdout}");
+	assert!(
+		fs::read_to_string(root.join("main.fa"))
+			.unwrap()
+			.contains("=> try await one()\n")
+	);
+}
+
+/// `fa check --fix` on a package rewrites each file with a fix, and on a
+/// workspace every package.
+#[test]
+fn check_fix_rewrites_the_files_of_a_package_and_of_a_workspace() {
+	let cache = scratch("fix-workspace");
+	let root = scratch("fix-workspace-root");
+	let one = format!("export {}", ASYNC_ONE.replace(" one", ""));
+	let awaiting = "export async function = (): Integer throws ParseError => await try one()\n";
+	for (path, text) in [
+		("workspace.fa", "export = { name = \"w\" }\n".to_string()),
+		(
+			"packages/a/package.fa",
+			"export = { name = \"a\" }\n".to_string(),
+		),
+		("packages/a/library/one.fa", one.clone()),
+		("packages/a/library/x.fa", awaiting.to_string()),
+		("packages/a/library/y.fa", awaiting.to_string()),
+		(
+			"packages/b/package.fa",
+			"export = { name = \"b\" }\n".to_string(),
+		),
+		("packages/b/library/one.fa", one),
+		("packages/b/library/z.fa", awaiting.to_string()),
+	] {
+		let path = root.join(path);
+		fs::create_dir_all(path.parent().unwrap()).unwrap();
+		fs::write(path, text).unwrap();
+	}
+	let (_, stderr, code) = fa(&["check", "--fix"], &root.join("packages/a"), &cache);
+	assert_eq!(code, 0, "{stderr}");
+	assert_eq!(
+		stderr,
+		"library/x.fa: 1 fix applied\nlibrary/y.fa: 1 fix applied\n"
+	);
+	let (_, stderr, code) = fa(&["check", "--fix"], &root, &cache);
+	assert_eq!(code, 0, "{stderr}");
+	assert!(stderr.contains("z.fa: 1 fix applied\n"), "{stderr}");
+	assert!(!stderr.contains("x.fa"), "{stderr}");
+	for path in [
+		"packages/a/library/x.fa",
+		"packages/a/library/y.fa",
+		"packages/b/library/z.fa",
+	] {
+		let text = fs::read_to_string(root.join(path)).unwrap();
+		assert!(text.ends_with("=> try await one()\n"), "{path}: {text}");
+	}
+}
+
+/// A package of `files` (path, text) in a scratch folder.
+fn scratch_package(name: &str, configuration: &str, files: &[(&str, &str)]) -> PathBuf {
+	let root = scratch(name);
+	fs::write(root.join("package.fa"), configuration).unwrap();
+	let one = format!("export {}", ASYNC_ONE.replace(" one", ""));
+	for (path, text) in [("library/one.fa", one.as_str())].iter().chain(files) {
+		let path = root.join(path);
+		fs::create_dir_all(path.parent().unwrap()).unwrap();
+		fs::write(path, text).unwrap();
+	}
+	root
+}
+
+/// A diagnostic that only the analysis for another target reports is fixed
+/// too, on both analysis paths.
+#[test]
+fn check_fix_applies_a_fix_found_for_another_target() {
+	let cache = scratch("fix-target-cache");
+	let text = "export async function = (): Integer throws ParseError => {\n\
+		\t@if target is \"web\" {\n\t\treturn await try one()\n\t} @else {\n\t\treturn try await one()\n\t}\n}\n";
+	for pipeline in ["1", "0"] {
+		let root = scratch_package(
+			&format!("fix-target-{pipeline}"),
+			"export = { name = \"t\", targets = [\"bun\", \"web\"] }\n",
+			&[("library/x.fa", text)],
+		);
+		let arguments = ["check", "--fix", "--format=json"];
+		let (stdout, stderr, code) =
+			fa_with(&arguments, &root, &cache, &[("FA_PIPELINE", pipeline)]);
+		assert_eq!(
+			(stdout.as_str(), stderr.as_str(), code),
+			("", "library/x.fa: 1 fix applied\n", 0)
+		);
+		let fixed = fs::read_to_string(root.join("library/x.fa")).unwrap();
+		assert_eq!(fixed, text.replace("await try one", "try await one"));
+	}
+}
+
+/// A file that can't be written doesn't hide the files changed: they are
+/// reported, the package is checked again, and the exit code is 1.
+#[test]
+fn check_fix_reports_the_files_changed_when_one_fails() {
+	use std::os::unix::fs::PermissionsExt;
+	let cache = scratch("fix-mixed-cache");
+	let awaiting = "export async function = (): Integer throws ParseError => await try one()\n";
+	let root = scratch_package(
+		"fix-mixed",
+		"export = { name = \"m\" }\n",
+		&[("library/x.fa", awaiting), ("library/y.fa", awaiting)],
+	);
+	let read_only = root.join("library/y.fa");
+	fs::set_permissions(&read_only, fs::Permissions::from_mode(0o444)).unwrap();
+	let (stdout, stderr, code) = fa(&["check", "--fix", "--format=json"], &root, &cache);
+	assert_eq!(code, 1);
+	assert!(
+		stderr.starts_with("library/x.fa: 1 fix applied\n"),
+		"{stderr}"
+	);
+	assert!(
+		stderr.contains("y.fa: can't be opened for writing"),
+		"{stderr}"
+	);
+	assert_eq!(stdout.lines().count(), 1, "{stdout}");
+	assert!(stdout.contains("\"file\":\"library/y.fa\""), "{stdout}");
+	assert_eq!(fs::read_to_string(&read_only).unwrap(), awaiting);
+}
+
+/// In a workspace, every package is fixed before any is checked: a fix in a
+/// dependency doesn't leave its old error in the package that uses it.
+#[test]
+fn check_fix_checks_the_workspace_after_fixing_every_package() {
+	let cache = scratch("fix-order-cache");
+	let root = scratch("fix-order");
+	fs::write(root.join("workspace.fa"), "export = { name = \"order\" }\n").unwrap();
+	let awaiting = "export async function = (): Integer throws ParseError => await try one()\n";
+	for (name, files) in [
+		(
+			"a",
+			vec![
+				("dependencies.fa", "export = { dependency = \"../b\" }\n"),
+				(
+					"library/uses.fa",
+					"export async function = (): Integer throws ParseError => try await dependency.x()\n",
+				),
+			],
+		),
+		("b", vec![("library/x.fa", awaiting)]),
+	] {
+		let package = scratch_package(
+			&format!("fix-order-{name}"),
+			&format!("export = {{ name = \"{name}\" }}\n"),
+			&files,
+		);
+		fs::create_dir_all(root.join("packages")).unwrap();
+		fs::rename(&package, root.join("packages").join(name)).unwrap();
+	}
+	let (stdout, stderr, code) = fa(&["check", "--fix", "--format=json"], &root, &cache);
+	assert_eq!((stdout.as_str(), code), ("", 0), "{stderr}");
+	assert!(stderr.contains("library/x.fa: 1 fix applied"), "{stderr}");
+	// each package is named once, an unknown one is reported once
+	assert_eq!(stderr.matches("package `a`").count(), 1, "{stderr}");
+	let (_, stderr, code) = fa(&["check", "--fix", "missing"], &root, &cache);
+	assert_eq!(code, 1);
+	assert_eq!(stderr.matches("CLI004").count(), 1, "{stderr}");
+}
+
+/// `fa check --fix` never edits a file through a symbolic link, the file
+/// itself or a folder of its path.
+#[test]
+fn check_fix_refuses_a_path_through_a_link() {
+	let cache = scratch("fix-link-cache");
+	let root = scratch("fix-link");
+	let outside = root.join("outside");
+	fs::create_dir_all(&outside).unwrap();
+	let source = format!(
+		"{ASYNC_ONE}async function total = (): Integer throws ParseError => await try one()\n"
+	);
+	fs::write(outside.join("main.fa"), &source).unwrap();
+	std::os::unix::fs::symlink(&outside, root.join("alias")).unwrap();
+	std::os::unix::fs::symlink(outside.join("main.fa"), root.join("main.fa")).unwrap();
+	for path in ["alias/main.fa", "main.fa"] {
+		let (_, stderr, code) = fa(&["check", path, "--fix"], &root, &cache);
+		assert_eq!(code, 1, "{stderr}");
+		assert!(stderr.contains("is a symbolic link"), "{stderr}");
+	}
+	assert_eq!(fs::read_to_string(outside.join("main.fa")).unwrap(), source);
+}
+
 /// A computed `package.fa`, `static` values read from a file and from a
 /// library function, `configuration` and `target` (advanced brief §12, §16.3).
 #[test]

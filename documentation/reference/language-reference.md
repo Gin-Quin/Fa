@@ -769,7 +769,7 @@ See [packages](/architecture/packages), [workspaces](/architecture/workspaces), 
 | `fa new package <name>`, `fa new workspace [<name>]` | scaffold a package or a workspace |
 | `fa develop [<package>] [--target=...]` | run with hot reloading |
 | `fa test [<package>] [--watch] [--coverage] [--target=...]` | run the tests |
-| `fa check [<package>]` | check every file for every configured target and run the compile-time tests |
+| `fa check [<file.fa> \| <package>] [--fix]` | check every file for every configured target and run the compile-time tests; `--fix` applies the fixes that need no choice to the files of the project |
 | `fa format [<files>...] [--check]` | format the code |
 | `fa build [<package> \| <file.fa>] [--target=...] [--output=<directory>]` | compile into `<directory>/<target>/` (`build/` by default) |
 | `fa preview [<package>] [--target=...]` | run the compiled output |

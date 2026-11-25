@@ -9,16 +9,17 @@ use fa_parser::SourceSpan;
 use tokio::sync::{mpsc, oneshot};
 use tower_lsp::jsonrpc::Result;
 use tower_lsp::lsp_types::{
-	CompletionOptions, CompletionParams, CompletionResponse, DidChangeTextDocumentParams,
-	DidChangeWatchedFilesParams, DidChangeWatchedFilesRegistrationOptions,
-	DidCloseTextDocumentParams, DidOpenTextDocumentParams, DidSaveTextDocumentParams,
-	DocumentFormattingParams, DocumentSymbolParams, DocumentSymbolResponse, FileSystemWatcher,
-	FoldingRange, FoldingRangeParams, FoldingRangeProviderCapability, GlobPattern,
-	GotoDefinitionParams, GotoDefinitionResponse, Hover, HoverContents, HoverParams,
-	HoverProviderCapability, InitializeParams, InitializeResult, InitializedParams, Location,
-	MarkupContent, MarkupKind, MessageType, OneOf, Range, Registration, SelectionRange,
-	SelectionRangeParams, SelectionRangeProviderCapability, SemanticTokens,
-	SemanticTokensFullOptions, SemanticTokensOptions, SemanticTokensParams, SemanticTokensResult,
+	CodeActionParams, CodeActionProviderCapability, CodeActionResponse, CompletionOptions,
+	CompletionParams, CompletionResponse, DidChangeTextDocumentParams, DidChangeWatchedFilesParams,
+	DidChangeWatchedFilesRegistrationOptions, DidCloseTextDocumentParams,
+	DidOpenTextDocumentParams, DidSaveTextDocumentParams, DocumentFormattingParams,
+	DocumentSymbolParams, DocumentSymbolResponse, FileSystemWatcher, FoldingRange,
+	FoldingRangeParams, FoldingRangeProviderCapability, GlobPattern, GotoDefinitionParams,
+	GotoDefinitionResponse, Hover, HoverContents, HoverParams, HoverProviderCapability,
+	InitializeParams, InitializeResult, InitializedParams, Location, MarkupContent, MarkupKind,
+	MessageType, OneOf, Range, Registration, SelectionRange, SelectionRangeParams,
+	SelectionRangeProviderCapability, SemanticTokens, SemanticTokensFullOptions,
+	SemanticTokensOptions, SemanticTokensParams, SemanticTokensResult,
 	SemanticTokensServerCapabilities, ServerCapabilities, ServerInfo, TextDocumentSyncCapability,
 	TextDocumentSyncKind, TextDocumentSyncOptions, TextDocumentSyncSaveOptions, TextEdit, Url,
 	WorkDoneProgressOptions,
@@ -27,7 +28,9 @@ use tower_lsp::{Client, LanguageServer, LspService};
 
 use crate::analyzer_backend::AnalyzerBackend;
 use crate::backend::AnalysisBackend;
-use crate::features::{completion, folding, formatting, selection, semantic_tokens, symbols};
+use crate::features::{
+	completion, diagnostics, folding, formatting, selection, semantic_tokens, symbols,
+};
 use crate::line_index::{LineIndex, PositionEncoding};
 use crate::worker::{self, Message, Options, Outgoing, QueryContext};
 
@@ -38,6 +41,10 @@ pub struct FaLanguageServer {
 	cancel: Option<Arc<AtomicBool>>,
 	/// Whether the client can register file watchers after `initialize`.
 	can_watch: AtomicBool,
+	/// Whether the client applies versioned document edits: the quick fixes
+	/// are offered only then (an edit without the version could land on a
+	/// newer text).
+	versioned_edits: AtomicBool,
 }
 
 /// The files whose changes on the disk the server follows: the sources, and the lockfile (the
@@ -66,6 +73,7 @@ impl FaLanguageServer {
 			worker,
 			cancel,
 			can_watch: AtomicBool::new(false),
+			versioned_edits: AtomicBool::new(false),
 		}
 	}
 
@@ -106,7 +114,7 @@ async fn forward(client: Client, mut receiver: mpsc::UnboundedReceiver<Outgoing>
 	}
 }
 
-pub fn capabilities(encoding: PositionEncoding) -> ServerCapabilities {
+pub fn capabilities(encoding: PositionEncoding, versioned_edits: bool) -> ServerCapabilities {
 	ServerCapabilities {
 		position_encoding: Some(encoding.kind()),
 		text_document_sync: Some(TextDocumentSyncCapability::Options(
@@ -135,6 +143,7 @@ pub fn capabilities(encoding: PositionEncoding) -> ServerCapabilities {
 			..Default::default()
 		}),
 		document_formatting_provider: Some(OneOf::Left(true)),
+		code_action_provider: versioned_edits.then_some(CodeActionProviderCapability::Simple(true)),
 		..Default::default()
 	}
 }
@@ -193,8 +202,17 @@ impl LanguageServer for FaLanguageServer {
 			.and_then(|watched| watched.dynamic_registration)
 			.unwrap_or(false);
 		self.can_watch.store(can_watch, Ordering::SeqCst);
+		let versioned_edits = params
+			.capabilities
+			.workspace
+			.as_ref()
+			.and_then(|workspace| workspace.workspace_edit.as_ref())
+			.and_then(|edit| edit.document_changes)
+			.unwrap_or(false);
+		self.versioned_edits
+			.store(versioned_edits, Ordering::SeqCst);
 		Ok(InitializeResult {
-			capabilities: capabilities(encoding),
+			capabilities: capabilities(encoding, versioned_edits),
 			server_info: Some(ServerInfo {
 				name: "fa-language-server".to_string(),
 				version: Some(env!("CARGO_PKG_VERSION").to_string()),
@@ -390,6 +408,32 @@ impl LanguageServer for FaLanguageServer {
 					offset,
 					names,
 				))
+			})
+			.await)
+	}
+
+	async fn code_action(&self, params: CodeActionParams) -> Result<Option<CodeActionResponse>> {
+		if !self.versioned_edits.load(Ordering::SeqCst) {
+			return Ok(None);
+		}
+		Ok(self
+			.query(params.text_document.uri, move |context| {
+				context
+					.backend
+					.diagnostics(context.uri)
+					.iter()
+					.flat_map(|diagnostic| {
+						diagnostics::code_actions(
+							diagnostic,
+							context.uri,
+							context.document,
+							params.range,
+							params.context.only.as_deref(),
+							context.encoding,
+							|uri| context.documents.get(uri),
+						)
+					})
+					.collect()
 			})
 			.await)
 	}

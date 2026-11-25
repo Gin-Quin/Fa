@@ -1,0 +1,42 @@
+-- A function given to a call must not change, through what it captures, a
+-- place that another argument of the call designates (reference-checking.md,
+-- "Arguments that alias"): the callee may run it while it uses that argument.
+function runWith = (items: Array<Integer>, action: () => Integer): Integer throws IndexError mutates items => {
+	try items[0] += action()
+	(try items[0]) + items.length
+}
+function readWith = (items: Array<Integer>, action: () => Integer): Integer => items.length + action()
+mutable top = [1, 2, 3]
+function runTop = (action: () => Integer): Integer throws IndexError mutates top => {
+	try top[0] += action()
+	(try top[0]) + top.length
+}
+function twoLevels = (items: Array<Integer>, action: () => Integer): Integer throws IndexError mutates items => try runWith(items, action)
+
+function refused = (): Integer throws IndexError mutates top => {
+	mutable items = [1, 2, 3]
+	let first = try runWith(items, () => { -- error: REF013
+		items.push(4)
+		1
+	})
+	function grow = (): Integer => {
+		items.push(4)
+		1
+	}
+	let second = try runWith(items, grow) -- error: REF013
+	let third = try twoLevels(items, () => { -- error: REF013
+		items.push(4)
+		1
+	})
+	let fourth = readWith(items, grow) -- error: REF013
+	let mapped = items.map((item) => { -- error: REF013
+		items.push(item)
+		item
+	})
+	-- the callee changes a module-level value that the function changes
+	let fifth = try runTop(() => { -- error: REF013
+		top.push(4)
+		1
+	})
+	first + second + third + fourth + fifth + mapped.length
+}

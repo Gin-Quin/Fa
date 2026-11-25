@@ -1,0 +1,29 @@
+-- Accepted: a function given to a call reads the other argument, or changes
+-- a place no other argument designates.
+function runWith = (items: Array<Integer>, action: () => Integer): Integer throws IndexError mutates items => {
+	try items[0] += action()
+	(try items[0]) + items.length
+}
+
+function accepted = (): String throws IndexError => {
+	mutable items = [1, 2, 3]
+	let read = try runWith(items, () => items.length)
+	mutable others = [1]
+	let other = try runWith(items, () => {
+		others.push(4)
+		1
+	})
+	function growOthers = (): Integer => {
+		others.push(5)
+		2
+	}
+	let named = try runWith(items, growOthers)
+	let mapped = items.map((item) => item + 1)
+	mutable seen = 0
+	let kept = items.filter((item) => {
+		seen += 1
+		item > 4
+	})
+	"{read} {other} {named} {items} {others} {mapped} {kept} {seen}"
+}
+console.log(accepted() catch _ => "index error") -- prints: 7 8 10 [7, 2, 3] [1, 4, 5] [8, 3, 4] [7] 3

@@ -1,0 +1,37 @@
+-- A parameter is kept when its value reaches a place that outlives the call:
+-- returned, captured by a closure that escapes, stored in a parameter, given
+-- to a parameter that is kept, or to a recursive call that keeps it.
+type Reader = () => Integer
+type Box = { read: () => Integer }
+type Registry = { handlers: Array<() => Integer> }
+function same = (read: () => Integer): Reader => read
+function wrapped = (read: () => Integer): Reader => () => read() + 1
+function into = (registry: Registry, read: () => Integer) mutates registry.handlers => {
+	registry.handlers.push(read)
+}
+function boxed = (box: Box, read: () => Integer) mutates box.read => {
+	box.read = read
+}
+function passOn = (registry: Registry, read: () => Integer) mutates registry.handlers => {
+	into(registry, read)
+}
+function recursive = (registry: Registry, count: Integer, read: () => Integer): Integer mutates registry.handlers => {
+	if count == 0 {
+		registry.handlers.push(read)
+		return 0
+	}
+	recursive(registry, count - 1, () => read() + 1)
+}
+function run = () => {
+	mutable numbers: Array<Integer> = [1, 2, 3]
+	use first = numbers[0]
+	mutable registry = Registry { handlers = [] }
+	mutable box = Box { read = () => 0 }
+	let _a = same(() => first) -- error: MEM004
+	let _b = wrapped(() => first) -- error: MEM004
+	into(registry, () => first) -- error: MEM004
+	boxed(box, () => first) -- error: MEM004
+	passOn(registry, () => first) -- error: MEM004
+	recursive(registry, 2, () => first) -- error: MEM004
+}
+run()

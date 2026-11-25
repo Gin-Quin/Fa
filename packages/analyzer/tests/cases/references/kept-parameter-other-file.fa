@@ -1,0 +1,21 @@
+-- The kept parameters are part of the function's interface: the callee is in
+-- another file (review k04).
+-- file: library/handlers.fa
+export mutable: Array<() => Integer> = []
+-- file: library/register.fa
+export function = (handler: () => Integer) mutates handlers => {
+	handlers.push(handler)
+}
+-- file: library/setup.fa
+export function = () mutates handlers => {
+	mutable numbers: Array<Integer> = [1, 2, 3]
+	use first = numbers.get(0)
+	register(() => first ?? -1) -- error: MEM004
+}
+-- file: application/main.fa
+export function = () mutates library.handlers => {
+	library.setup()
+	for handler in library.handlers {
+		console.log(handler())
+	}
+}

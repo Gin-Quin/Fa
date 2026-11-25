@@ -1410,8 +1410,12 @@ impl Walker<'_> {
 						.types
 						.syms
 						.resolve(self.a.symbols.symbol(symbol).name);
+					let closure = match &self.kept_by {
+						Some(why) => format!("this closure escapes ({why}): it"),
+						None => "this escaping closure".to_string(),
+					};
 					let diagnostic = self.diagnostic(&crate::diagnostics::codes::advanced::MEM004, at,
-					format!("this escaping closure captures `{name}`, a reference into `{owner}`, whose elements may not outlive the closure: capture the value's data instead, or keep `{owner}` in an owner that outlives the closure"));
+					format!("{closure} captures `{name}`, a reference into `{owner}`, whose elements may not outlive the closure: capture the value's data instead, or keep `{owner}` in an owner that outlives the closure"));
 					self.report(diagnostic);
 				}
 			}
@@ -1944,6 +1948,14 @@ impl Walker<'_> {
 	/// How messages name the reader of a module-level reference: itself, its
 	/// kind, and where the reference can be obtained instead.
 	fn module_reference_reader_text(&self, reader: NodeId) -> (String, &'static str, &'static str) {
+		let (who, what, inside) = self.module_reference_reader_kind(reader);
+		match &self.kept_by {
+			Some(why) => (format!("{who} ({why})"), what, inside),
+			None => (who, what, inside),
+		}
+	}
+
+	fn module_reference_reader_kind(&self, reader: NodeId) -> (String, &'static str, &'static str) {
 		let cx = self.body.functions.iter().find(|cx| cx.node == reader);
 		if let Some(symbol) = cx.and_then(|cx| cx.symbol) {
 			let name = self

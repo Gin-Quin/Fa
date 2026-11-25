@@ -2,8 +2,8 @@
 -- `when`, a block, `??`, a `catch` handler, a loop's `break` value, a
 -- returned conditional, an argument, a field) leaves as it would written
 -- directly: a task moves there when nothing reads it afterwards; a value
--- that can be copied is copied when something does; a branch that never
--- runs takes nothing
+-- that can be copied is copied when something does (a branch that never
+-- runs: codegen-llvm/tests/programs/async-dead-branch-result.fa)
 type Holder = { tasks: Array<Task<Integer>> }
 async function compute = (value: Integer): Integer => value + 1
 function keep = (tasks: Array<Task<Integer>>): Integer => tasks.length
@@ -54,11 +54,6 @@ function field = (tasks: Array<Task<Integer>>, flag: Boolean): Integer => {
 	holder.tasks.length
 }
 function defaulted = (flag: Boolean, other: Array<Task<Integer>> = if flag { [start compute(9)] } else { [] }): Integer => other.length
--- a dead branch takes nothing
-function dead = (tasks: Array<Task<Integer>>): Integer => {
-	let other = if false { tasks } else { [] } -- warning: W-BOOL-1
-	other.length + tasks.length
-}
 -- a value that can be copied is copied: the source keeps its own
 function copied = (items: Array<Integer>, flag: Boolean): Integer => {
 	mutable other = if flag { items } else { [] }
@@ -82,7 +77,6 @@ async function main = () => {
 	console.log(given([start compute(1)], true)) -- prints: 1
 	console.log(field([start compute(1)], false)) -- prints: 0
 	console.log(defaulted(true)) -- prints: 1
-	console.log(dead([start compute(1)])) -- prints: 1
 	console.log(copied([1, 2, 3], true)) -- prints: 43
 	console.log(copied([1, 2, 3], false)) -- prints: 13
 }

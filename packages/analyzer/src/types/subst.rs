@@ -257,11 +257,6 @@ impl TypeStore {
 		let Some((generic, params)) = self.generic_nominal(info.key) else {
 			return instance;
 		};
-		// a declaration whose data are not set yet: the instance stays
-		// unfinished until it is instantiated again
-		if !self.has_payloads(generic) {
-			return instance;
-		}
 		let count = self.sym_list(info.members).len() as u16;
 		let bindings = Bindings {
 			params,

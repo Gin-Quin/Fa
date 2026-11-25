@@ -3161,3 +3161,41 @@ Task `local-captures` (causes A and C of the audit of outer references).
    function it starts, so that function declares its module-level ones (`EFF001` otherwise).
    `packages/cli/tests/programs/tasks-awaited-starter.fa` relied on the gap and now declares
    `mutates completed` (output unchanged).
+
+## Kept parameters (2026-11-25)
+
+The design is the lead's (2026-11-25): one bit per function-typed parameter, *kept*, computed once
+per function body, published in the function's interface (`FnSig::stored`), read at every call.
+The implementation choices below are the engineer's.
+
+1. **The taint is the existing provenance.** `check/provenance.rs` already follows closures
+   through locals, fields, collections, tuples and captures (`ValueOrigins::closures`). The
+   value of a parameter that may hold a function (a function type, or a union with one: an
+   optional function) is one more closure origin, `CallableOrigin::Parameter(symbol)`; no second
+   pass over the body, no taint set.
+2. **The sink is the existing `escape`.** `Walker::escape` (returns, stores, escaping closures,
+   started tasks) now also keeps every parameter among the origins of the escaping value; a
+   closure that escapes keeps the parameters it captures, directly or through its locals
+   (`CapturedOrigins::parameters`, read in the same transitive walk as `MEM004`). Two stores that
+   called `escape` whatever their destination now tell a local destination apart: an assignment
+   whose places are all locals of the function, and `push`/`add`/… into a local collection,
+   still escape their lambdas as before, but keep no parameter (`o03`, `o04`). A `throw` escapes
+   its value (it didn't: a lambda inside a thrown error wasn't checked).
+3. **At a call**, the argument of a kept parameter escapes through `escape_kept_argument`, which
+   names the callee and the parameter in `MEM004` and `REF023` ("`register` keeps its parameter
+   `handler`"). Built-ins keep nothing by this bit (their stores go through `stores_arguments`
+   as before). A function value (a parameter, a `let` holding a function: `Callee::Value`
+   without a known declaration) keeps every function given to it, whatever its type says, so a
+   function type's bit never needs to be trusted and function types stay assignable whatever
+   their bits (`relate_functions` ignores `stored`). A function of another file reads the bits
+   of its published type. A bound method's type drops the bit of `self`.
+4. **Recursion.** The fixed point of effects for local functions (walk again) was not needed:
+   a call of the function being walked (the innermost of `walking_functions`) records its
+   function arguments (`recursive_arguments`); at the end of the walk, those given to a kept
+   parameter escape, which may keep more parameters, until nothing changes. Bits start at "not
+   kept" and only grow, so a walk that hands its callback to itself is not kept for that reason.
+   A call of a function whose walk is suspended by another's (mutual recursion, or a local
+   function calling its enclosing function) keeps every callback: its bits are not known yet.
+5. **Limits, on purpose**: the functions collected by a variadic parameter are always kept (the
+   array is not followed); parameters of other types (an object or array holding functions) are
+   not tracked, as the design says.

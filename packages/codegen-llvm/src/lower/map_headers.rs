@@ -64,9 +64,12 @@ impl<'ctx> Lowering<'_, 'ctx> {
 						if !matches!(
 							path,
 							"Map#get"
-								| "Map#includes" | "Map#getOrInsert"
-								| "Map#delete" | "Map#take"
-								| "Map#clear" | "Map#reserve"
+								| "Map#includes"
+								| "Map#getOrInsert"
+								| "Map#delete"
+								| "Map#take"
+								| "Map#clear"
+								| "Map#reserve"
 								| "Collection#reserve"
 						) {
 							return false;
@@ -118,7 +121,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			|| !matches!(
 				self.analysis.symbols.symbol(symbol).kind,
 				SymbolKind::Let | SymbolKind::Mutable
-			) || !self.private_map_header_uses(declaration, symbol)
+			)
+			|| !self.private_map_header_uses(declaration, symbol)
 		{
 			return Ok(());
 		}

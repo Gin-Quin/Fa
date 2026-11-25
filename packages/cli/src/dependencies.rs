@@ -1636,13 +1636,14 @@ impl<'s> Resolver<'s> {
 						.range
 						.as_ref()
 						.is_none_or(|range| range.matches(version))
-				}) && (version.pre.is_none()
-				|| group.iter().any(|request| {
-					request
-						.range
-						.as_ref()
-						.is_some_and(|range| range.pre.is_some())
-				}))
+				})
+				&& (version.pre.is_none()
+					|| group.iter().any(|request| {
+						request
+							.range
+							.as_ref()
+							.is_some_and(|range| range.pre.is_some())
+					}))
 		};
 		let updating = self.updating(repository);
 		if !updating
@@ -1653,10 +1654,11 @@ impl<'s> Resolver<'s> {
 						.as_deref()
 						.and_then(Version::parse)
 						.is_some_and(|version| satisfies(&version))
-			}) && let (Some(version), Some(commit)) = (
-			entry.version.as_deref().and_then(Version::parse),
-			entry.commit.clone(),
-		) {
+			})
+			&& let (Some(version), Some(commit)) = (
+				entry.version.as_deref().and_then(Version::parse),
+				entry.commit.clone(),
+			) {
 			let hash = entry.hash.clone();
 			return self.materialize(repository, &url, version, commit, Some(hash));
 		}

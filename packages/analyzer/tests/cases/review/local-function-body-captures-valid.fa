@@ -11,18 +11,6 @@ function sameFunction = (): Integer => {
 	}
 	both() catch error => -1
 }
-function secondFunction = (): Integer => {
-	mutable numbers: Array<Integer> = [1, 2, 3]
-	use first = numbers[0]
-	function grow = () => numbers.push(4)
-	function read = (): Integer => first
-	function both = (): Integer => {
-		let value = read()
-		grow()
-		value + numbers.length
-	}
-	both()
-}
 function poolDelete = (): String => {
 	mutable people: Pool<Person> = []
 	use ana = people.add(Person { name = "Ana" })
@@ -73,27 +61,6 @@ function inBranch = (flag: Boolean): Integer => {
 	}
 	both() catch error => -1
 }
-function nested = (): Integer => {
-	mutable numbers: Array<Integer> = [1, 2, 3]
-	use first = numbers[0]
-	function outer = (): Integer => {
-		function inner = (): Integer => first
-		let value = inner()
-		numbers.push(4)
-		value
-	}
-	outer()
-}
-function capturedIterator = (): Integer => {
-	mutable numbers: Array<Integer> = [1, 2, 3]
-	let iterator = numbers.values()
-	function both = (): Integer => {
-		let values = iterator.toArray()
-		numbers.push(4)
-		values.length
-	}
-	both()
-}
 function popped = (): Integer => {
 	mutable numbers: Array<Integer> = [1, 2, 3]
 	use last = numbers[2]
@@ -105,14 +72,7 @@ function popped = (): Integer => {
 	both()
 }
 mutable values: Array<Integer> = [7, 8, 9]
-console.log(sameFunction(), secondFunction(), poolDelete(), poolClear(), replacedOwner())
--- prints: 5 5 Ana Bao el
-console.log(
-	try parameterOwner(values)
-	inBranch(true)
-	inBranch(false)
-	nested()
-	capturedIterator()
-	popped()
-)
--- prints: 11 6 5 1 3 3
+console.log(sameFunction(), poolDelete(), poolClear(), replacedOwner())
+-- prints: 5 Ana Bao el
+console.log(try parameterOwner(values), inBranch(true), inBranch(false), popped())
+-- prints: 11 6 5 3

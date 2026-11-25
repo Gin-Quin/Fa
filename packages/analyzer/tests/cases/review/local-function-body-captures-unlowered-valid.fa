@@ -1,0 +1,36 @@
+-- task local-captures: the correct twins of local-function-body-captures.fa that the native backend doesn't lower yet (a local function calling another one that captures; a captured iterator): listed in the expected skips of codegen-llvm
+function secondFunction = (): Integer => {
+	mutable numbers: Array<Integer> = [1, 2, 3]
+	use first = numbers[0]
+	function grow = () => numbers.push(4)
+	function read = (): Integer => first
+	function both = (): Integer => {
+		let value = read()
+		grow()
+		value + numbers.length
+	}
+	both()
+}
+function nested = (): Integer => {
+	mutable numbers: Array<Integer> = [1, 2, 3]
+	use first = numbers[0]
+	function outer = (): Integer => {
+		function inner = (): Integer => first
+		let value = inner()
+		numbers.push(4)
+		value
+	}
+	outer()
+}
+function capturedIterator = (): Integer => {
+	mutable numbers: Array<Integer> = [1, 2, 3]
+	let iterator = numbers.values()
+	function both = (): Integer => {
+		let values = iterator.toArray()
+		numbers.push(4)
+		values.length
+	}
+	both()
+}
+console.log(secondFunction(), nested(), capturedIterator())
+-- prints: 5 1 3

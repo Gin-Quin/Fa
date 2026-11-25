@@ -32,6 +32,12 @@ impl Walker<'_> {
 	/// Records a use of a local at a node (a read or a write of its name, or
 	/// through an alias of a place below it, or a call of a local function).
 	fn note_use(&mut self, n: NodeId, symbol: SymbolId) {
+		// only a local whose copy copies memory is ever moved (a type not
+		// inferred yet, read by a function above the declaration, may be)
+		let ty = self.a.symbols.symbol(symbol).ty;
+		if !ty.is_unset() && !self.owns_memory(ty) {
+			return;
+		}
 		// a module-level value is not captured: the function reads it when it runs
 		if !self.body.functions.is_empty() && self.is_module_level(symbol) {
 			self.read_later.insert(symbol);

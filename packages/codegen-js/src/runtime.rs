@@ -337,18 +337,33 @@ mod tests {
 		})
 	}
 
-	/// The names `code` declares outside every bracket, found by scanning its
-	/// tokens (comments and strings skipped), independently of the lines the
-	/// extraction reads.
-	fn test_top_level_declarations(code: &str) -> Vec<String> {
-		let mut declared = Vec::new();
+	/// The declarations of `code` outside every bracket, found by scanning
+	/// its tokens (comments, strings and regular expressions skipped),
+	/// independently of the lines the extraction reads: the name of each, or
+	/// the line of a declaration the extraction can't read (indented,
+	/// destructuring, several declarators).
+	fn test_top_level_declarations(code: &'static str) -> Vec<Result<&'static str, String>> {
+		let mut declarations = Vec::new();
 		let mut depth = 0i32;
-		let mut previous_word = String::new();
+		let mut previous_word = "";
 		// the last character outside a word: a `/` after an operator starts
 		// a regular expression, after a value it divides
 		let mut previous_sign = ';';
+		// in a `const`, `let` or `var` declaration, until its `;`
+		let mut in_declarators = false;
 		let mut rest = code;
 		while let Some(character) = rest.chars().next() {
+			let offset = code.len() - rest.len();
+			let line = || {
+				let start = code[..offset].rfind('\n').map_or(0, |index| index + 1);
+				code[start..].lines().next().unwrap_or_default()
+			};
+			let unreadable = || {
+				Err(format!(
+					"`{}`: write a top-level declaration of the runtime at the start of its line, with one name (`function name(`, `class Name`, `const name = …;`), so that the extraction reads and reserves it",
+					line()
+				))
+			};
 			if rest.starts_with("//") {
 				rest = rest.split_once('\n').map_or("", |(_, after)| after);
 			} else if rest.starts_with("/*") {
@@ -388,53 +403,100 @@ mod tests {
 				let word = &rest[..end];
 				if depth == 0
 					&& matches!(
-						previous_word.as_str(),
+						previous_word,
 						"function" | "class" | "const" | "let" | "var"
 					) {
-					declared.push(word.to_string());
+					in_declarators = !matches!(previous_word, "function" | "class");
+					declarations.push(match declared_name(line()) {
+						Some(name) if name == word => Ok(word),
+						_ => unreadable(),
+					});
 				}
-				previous_word = word.to_string();
+				previous_word = word;
 				previous_sign = ')';
 				rest = &rest[end..];
 			} else {
+				if depth == 0 {
+					let destructuring = matches!(previous_word, "const" | "let" | "var")
+						&& matches!(character, '{' | '[');
+					if destructuring || (in_declarators && character == ',') {
+						declarations.push(unreadable());
+					}
+					in_declarators &= character != ';';
+				}
 				match character {
 					'{' | '(' | '[' => depth += 1,
 					'}' | ')' | ']' => depth -= 1,
 					_ => {}
 				}
 				if !character.is_whitespace() && character != '*' {
-					previous_word.clear();
+					previous_word = "";
 					previous_sign = character;
 				}
 				rest = &rest[character.len_utf8()..];
 			}
 		}
 		assert_eq!(depth, 0, "unbalanced brackets in:\n{code}");
-		declared
+		declarations
 	}
 
 	/// A standalone program inlines the helpers into its module: every name
 	/// a helper declares at the top level, private ones included, is
-	/// reserved, so a Fa name of the same spelling is the one renamed.
+	/// reserved, so a Fa name of the same spelling is the one renamed. A
+	/// declaration the extraction can't read fails, whatever its name.
 	#[test]
 	fn every_top_level_binding_of_a_helper_is_reserved() {
-		let mut unreserved = Vec::new();
+		let mut problems = Vec::new();
 		let mut private = Vec::new();
 		for helper in helpers() {
-			for name in test_top_level_declarations(helper.code) {
-				if !crate::names::is_reserved(&name) {
-					unreserved.push(format!("`{name}` of `{}`", helper.name));
-				}
-				if name != helper.name {
-					private.push(name);
+			for declaration in test_top_level_declarations(helper.code) {
+				match declaration {
+					Ok(name) if !crate::names::is_reserved(name) => {
+						problems.push(format!("`{name}` of `{}` is not reserved", helper.name));
+					}
+					Ok(name) if name != helper.name => private.push(name),
+					Ok(_) => {}
+					Err(problem) => problems.push(format!("in `{}`, {problem}", helper.name)),
 				}
 			}
 		}
-		assert!(unreserved.is_empty(), "not reserved: {unreserved:#?}");
+		assert!(problems.is_empty(), "{problems:#?}");
 		assert!(
-			private.contains(&"faJsonConvert".to_string()),
+			private.contains(&"faJsonConvert"),
 			"the scan misses private bindings: {private:?}"
 		);
+	}
+
+	/// The guard reads the forms the extraction reads, and refuses the
+	/// others (review of task 43: each refused form escaped it).
+	#[test]
+	fn the_guard_refuses_the_declarations_the_extraction_cannot_read() {
+		for readable in [
+			"function faA(value) {\n\treturn value / 2;\n}",
+			"export async function* faB() {}",
+			"class FaC extends FaD {\n\tstatic x = /[{]/;\n}",
+			"export const faE = Object.freeze({ a: 1, b: [2, 3] });",
+			"let faG;\nconst faH = (a, b) => [a, b];",
+		] {
+			let declarations = test_top_level_declarations(readable);
+			assert!(
+				!declarations.is_empty() && declarations.iter().all(Result::is_ok),
+				"{readable}: {declarations:?}"
+			);
+		}
+		for unreadable in [
+			" function faIndented() {}",
+			"const { faObject } = { faObject: 1 };",
+			"let [faArray] = [1];",
+			"const faFirst = 1, faSecond = 2;",
+			"let faFirst,\n\tfaSecond;",
+		] {
+			let declarations = test_top_level_declarations(unreadable);
+			assert!(
+				declarations.iter().any(Result::is_err),
+				"{unreadable}: {declarations:?}"
+			);
+		}
 	}
 
 	#[test]

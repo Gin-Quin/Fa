@@ -481,6 +481,59 @@ mod tests {
 		);
 	}
 
+	/// The text of `body` (the body of an async function) after the fixes,
+	/// `None` when no diagnostic has one.
+	fn fixed_body(body: &str) -> Option<String> {
+		let prefix = "async function one = (): Integer throws ParseError => try Integer.parse(\"1\")\n\
+			async function total = (): Integer throws ParseError => ";
+		let text = format!("{prefix}{body}\n");
+		let (session, file) = crate::analyze_source(&text);
+		let diagnostics = session.diagnostics(file);
+		assert!(
+			diagnostics
+				.iter()
+				.any(|diagnostic| diagnostic.code.id == "E-ERR-8"),
+			"{body:?}"
+		);
+		let (fixed, applied) = apply_fixes(&text, diagnostics);
+		(applied > 0).then(|| fixed[prefix.len()..fixed.len() - 1].to_string())
+	}
+
+	/// The fix of `E-ERR-8` removes the keyword and at most its horizontal
+	/// space: comments, line breaks and indentation stay.
+	#[test]
+	fn the_fix_of_a_try_after_await_keeps_comments_and_lines() {
+		let cases = [
+			("await try one()", "try await one()"),
+			(
+				"await try -- keep me\n\tone()",
+				"try await -- keep me\n\tone()",
+			),
+			(
+				"await try --- keep me --- one()",
+				"try await --- keep me --- one()",
+			),
+			("await try\n\tone()", "try await\n\tone()"),
+			("await try\r\n\tone()", "try await\r\n\tone()"),
+			(
+				"await -- before\n\ttry one()",
+				"try await -- before\n\tone()",
+			),
+		];
+		for (body, expected) in cases {
+			assert_eq!(fixed_body(body).as_deref(), Some(expected), "{body:?}");
+		}
+	}
+
+	/// No fix where moving `try` is a choice (a `catch` may handle the
+	/// error instead), nor for nested pairs, which one swap doesn't order.
+	#[test]
+	fn the_fix_of_a_try_after_await_is_only_offered_when_certain() {
+		assert_eq!(fixed_body("await try one() catch _error => 9"), None);
+		assert_eq!(fixed_body("await try await try one()"), None);
+		assert_eq!(fixed_body("await try (await try one())"), None);
+	}
+
 	#[test]
 	fn line_index_finds_lines_and_columns() {
 		let lines = LineIndex::new("let a = 1\nlet b = 2\n\nx");

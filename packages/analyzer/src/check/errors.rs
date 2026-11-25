@@ -128,7 +128,7 @@ impl Walker<'_> {
 	}
 
 	/// Whether a `catch` of the current body is open around this point.
-	fn inside_catch(&self) -> bool {
+	pub(super) fn inside_catch(&self) -> bool {
 		let depth = self.body.functions.len();
 		self.body
 			.handlers

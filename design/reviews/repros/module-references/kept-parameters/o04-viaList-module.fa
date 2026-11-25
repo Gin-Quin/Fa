@@ -1,0 +1,7 @@
+mutable numbers: Array<Integer> = [1, 2, 3]
+use first = numbers[0]
+function viaList = (read: () => Integer): Integer => {
+	let readers = [read]
+	readers[0]()
+}
+console.log(viaList(() => first))

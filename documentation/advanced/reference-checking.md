@@ -201,7 +201,7 @@ function readInside = (): Integer => {
 console.log(readParameter(first), [1, 2].map((value) => value + first))
 ```
 
-The verdict depends only on the declaration and on where the read is written: never on the calls of the function, nor on the target. A lambda given to a function that keeps it (stores it in a collection, a field, an escaping closure) escapes too.
+The verdict depends only on the declaration and on where the read is written: never on the calls of the function, nor on the target.
 
 A file of a package has no top-level statements: there, such a reference is read only by the initializers of the file's values. A `mutable use` can still be moved by a function (`reuse`), but nothing reads it afterwards, so declare it inside the function that uses it instead.
 

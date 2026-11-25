@@ -1,0 +1,14 @@
+function viaList = (read: () => Integer): Integer => {
+	let readers = [read]
+	readers[0]()
+}
+function viaObject = (read: () => Integer): Integer => {
+	let box = { read = read }
+	box.read()
+}
+function run = (): Integer => {
+	mutable numbers: Array<Integer> = [1, 2, 3]
+	use first = numbers[0]
+	viaList(() => first) + viaObject(() => first)
+}
+console.log(run())

@@ -1,6 +1,5 @@
--- an error payload is data: plain values, collections and shared
--- synchronization handles are accepted, and the error travels with them
-use { Mutex } = std.concurrency
+-- an error payload is data: plain values and collections are accepted, and
+-- they travel with the error (a shared handle: error-payloads-shared-handle.fa)
 
 type ApiError = Errors {
 	AuthenticationError = {
@@ -16,7 +15,6 @@ type ApiError = Errors {
 
 type StoreError = Errors {
 	Missing = { keys: Array<String> }
-	Locked = { counter: Mutex<Integer> }
 	Closed = { descriptor: Int32, path: String }
 }
 
@@ -37,9 +35,6 @@ function read = (key: String): Integer throws StoreError => {
 	if key == "missing" {
 		throw StoreError.Missing { keys = [key, "other"] }
 	}
-	if key == "locked" {
-		throw StoreError.Locked { counter = Mutex<Integer> { value = 3 } }
-	}
 	throw StoreError.Closed { descriptor = 4, path = "/tmp/store" }
 }
 
@@ -53,17 +48,10 @@ let missing = read("missing") catch error => {
 	}
 	-1
 }
-let locked = read("locked") catch error => {
-	if error is StoreError.Locked {
-		let guard = error.counter.tryLock()
-		console.log(guard?.value ?? 0) -- prints: 3
-	}
-	-1
-}
 let closed = read("closed") catch error => {
 	if error is StoreError.Closed {
 		console.log(error.path) -- prints: /tmp/store
 	}
 	-1
 }
-console.log(missing + locked + closed) -- prints: -3
+console.log(missing + closed) -- prints: -2

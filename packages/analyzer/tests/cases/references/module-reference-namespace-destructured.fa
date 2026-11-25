@@ -1,0 +1,9 @@
+-- A destructured namespace member, renamed (review n03).
+namespace store = {
+	mutable numbers: Array<Integer> = [1, 2, 3]
+	use first = numbers.get(0) -- warning: W-DECL-2
+}
+use { first as head } = store
+function read = (): Integer => head ?? -1 -- error: REF023
+store.numbers.clear()
+console.log(read())

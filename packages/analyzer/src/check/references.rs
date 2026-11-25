@@ -1681,6 +1681,10 @@ impl Walker<'_> {
 		if !matches!(entry.kind, SymbolKind::Use | SymbolKind::MutableUse) {
 			return false;
 		}
+		// a member of another file's namespace
+		if self.modules.proxies.contains_key(&symbol) {
+			return true;
+		}
 		let mut current = Some(entry.scope);
 		while let Some(scope) = current {
 			let data = self.a.symbols.scope(scope);
@@ -1751,6 +1755,12 @@ impl Walker<'_> {
 		if let Some(&known) = self.module_reference_invalidatable.get(&symbol) {
 			return known;
 		}
+		// a name alias (`use again = store.first`, `use { first } = store`):
+		// the reference it names, unknown when it is another file's
+		let symbol = self.named_reference(symbol);
+		if self.modules.proxies.contains_key(&symbol) {
+			return true;
+		}
 		let entry = self.a.symbols.symbol(symbol);
 		if self.s.types.is_recovering(entry.ty) {
 			return false;
@@ -1766,6 +1776,10 @@ impl Walker<'_> {
 		let Some(root) = self.place_symbol(place) else {
 			return true;
 		};
+		// a reference into a name alias of another reference: that one's answer
+		if root != symbol && self.is_module_reference(root) {
+			return self.module_reference_invalidatable(root);
+		}
 		if self.a.symbols.symbol(root).kind == SymbolKind::Let {
 			return false;
 		}
@@ -1777,6 +1791,15 @@ impl Walker<'_> {
 		self.module_reference_invalidatable
 			.insert(symbol, invalidatable);
 		invalidatable
+	}
+
+	/// The reference a name alias of a namespace member designates, through
+	/// aliases of aliases (`modules.rs`, `declare_alias`); itself otherwise.
+	fn named_reference(&self, mut symbol: SymbolId) -> SymbolId {
+		while let Some(&target) = self.modules.aliases.get(&symbol) {
+			symbol = target;
+		}
+		symbol
 	}
 
 	/// The lambdas of the top-level code that read module-level references
@@ -1800,9 +1823,24 @@ impl Walker<'_> {
 		let name = self.s.types.syms.resolve(entry.name).to_string();
 		let mutable = entry.kind == SymbolKind::MutableUse;
 		let (ty, declaration) = (entry.ty, entry.decl_node);
+		// declared in another file: its declaration is not in this tree
+		if self
+			.modules
+			.proxies
+			.contains_key(&self.named_reference(symbol))
+		{
+			let (who, what, inside) = self.module_reference_reader_text(reader);
+			let message = format!(
+				"`{name}` is a reference declared in another file, which other code can change before {who}: {what} can't use it. Get it inside {inside}, or take it as a parameter"
+			);
+			let code = if mutable { &REF011 } else { &REF023 };
+			let diagnostic = self.diagnostic(code, n, message);
+			self.report(diagnostic);
+			return;
+		}
 		let value = self.module_reference_value_text(declaration);
 		// the collection or string it is an element of: `town.people`
-		let owner = match self.aliases.get(&symbol).copied() {
+		let owner = match self.aliases.get(&self.named_reference(symbol)).copied() {
 			Some(place) => {
 				let place = self.canonical_reference_place(place);
 				self.place_text(self.owner_place(place).unwrap_or(place))

@@ -1,0 +1,10 @@
+-- An alias of an alias of a namespace member.
+namespace store = {
+	mutable numbers: Array<Integer> = [1, 2, 3]
+	use first = numbers.get(0)
+}
+use again = store.first
+use twice = again
+function read = (): Integer => twice ?? -1 -- error: REF023
+store.numbers.clear()
+console.log(read())

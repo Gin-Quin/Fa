@@ -1018,12 +1018,14 @@ impl Walker<'_> {
 		inclusive: bool,
 	) -> bool {
 		if let (Identity::Symbol(x, a), Identity::Symbol(y, b)) = (index, start)
-			&& x == y && a < b
+			&& x == y
+			&& a < b
 		{
 			return true;
 		}
 		if let (Identity::Symbol(x, a), Identity::Symbol(y, b)) = (index, end)
-			&& x == y && (a > b || (a == b && !inclusive))
+			&& x == y
+			&& (a > b || (a == b && !inclusive))
 		{
 			return true;
 		}
@@ -1117,7 +1119,8 @@ impl Walker<'_> {
 				let (data, steps) = self.s.types.path_data(path);
 				if reference_parameter.is_none()
 					&& steps.is_empty()
-					&& !kind && !matches!(data.root, PathRoot::ModuleValue(_))
+					&& !kind
+					&& !matches!(data.root, PathRoot::ModuleValue(_))
 					&& self.is_primitive(ty)
 				{
 					let text =
@@ -1304,7 +1307,8 @@ impl Walker<'_> {
 							let positioned = matches!(
 								kind,
 								CollKind::Array
-									| CollKind::InlineArray | CollKind::GrowingArray
+									| CollKind::InlineArray
+									| CollKind::GrowingArray
 									| CollKind::OrderedColumnar
 							);
 							let (has, step) = if positioned {
@@ -2819,7 +2823,8 @@ impl Walker<'_> {
 			let start = self.span(at).start as usize;
 			self.tree.source[..start.min(self.tree.source.len())]
 				.matches('\n')
-				.count() + 1
+				.count()
+				+ 1
 		};
 		for (symbol, write) in writes {
 			if !self.reported_once.insert((write, "REF021")) {

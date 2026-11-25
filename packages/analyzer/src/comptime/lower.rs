@@ -351,6 +351,25 @@ impl<'a> Lowerer<'a> {
 		slot
 	}
 
+	/// The statements that evaluate the keys of `place` into temporaries,
+	/// left to right, and the place that reads them: an assignment evaluates
+	/// its target once, before its value.
+	fn keys_once(&mut self, mut place: Place) -> (Vec<Expr>, Place) {
+		let mut statements = Vec::new();
+		for step in &mut place.steps {
+			let (Step::Index(key) | Step::Key(key)) = step else {
+				continue;
+			};
+			if matches!(key, Expr::Const(_)) {
+				continue;
+			}
+			let slot = self.temp();
+			let key = std::mem::replace(key, Expr::Local(slot));
+			statements.push(Expr::Let(slot, key.boxed()));
+		}
+		(statements, place)
+	}
+
 	fn types(&self) -> &TypeStore {
 		&self.session.types
 	}
@@ -1115,6 +1134,14 @@ impl<'a> Lowerer<'a> {
 		let Some(place) = self.place(target) else {
 			return self.unsupported("this assignment");
 		};
+		let (mut statements, place) = self.keys_once(place);
+		let assignment = self.compound_step(op, target, place, value);
+		statements.push(assignment);
+		Expr::Block(statements)
+	}
+
+	/// `place op= value`, the keys of `place` already evaluated.
+	fn compound_step(&mut self, op: ArithOp, target: NodeId, place: Place, value: NodeId) -> Expr {
 		let num = self.num(self.a.type_of(target));
 		let value = self.expr(value);
 		// `set += flags`, `set -= flags`
@@ -1440,9 +1467,13 @@ impl<'a> Lowerer<'a> {
 		let Some(value) = value else {
 			return Expr::none();
 		};
-		let value = self.expr(value);
 		match self.place(target) {
-			Some(place) => Expr::Assign(place, value.boxed()),
+			Some(place) => {
+				let (mut statements, place) = self.keys_once(place);
+				let value = self.expr(value);
+				statements.push(Expr::Assign(place, value.boxed()));
+				Expr::Block(statements)
+			}
 			None => match self.module_target(target) {
 				Some(name) => self.impure(format!("a change of the module-level `{name}`")),
 				None => self.unsupported("this assignment"),
@@ -1458,23 +1489,32 @@ impl<'a> Lowerer<'a> {
 		let View::Object { items } = syntax::view(self.tree, value) else {
 			return self.unsupported("this `.=`");
 		};
-		let mut statements = Vec::new();
+		let (mut statements, place) = self.keys_once(place);
+		let mut assignments = Vec::new();
 		for item in items.iter() {
-			if let View::Assignment {
-				target: field,
-				value: Some(field_value),
-				..
-			} = syntax::view(self.tree, item)
-				&& let View::Name(name) = syntax::view(self.tree, field)
-			{
-				let mut place = place.clone();
-				place
-					.steps
-					.push(Step::Field(Arc::from(self.tree.name(name))));
-				let field_value = self.expr(field_value);
-				statements.push(Expr::Assign(place, field_value.boxed()));
-			}
+			let (field, field_value) = match syntax::view(self.tree, item) {
+				View::Assignment {
+					target,
+					value: Some(value),
+					..
+				} => (target, value),
+				View::Name(_) => (item, item),
+				_ => return self.unsupported("this `.=`"),
+			};
+			let View::Name(name) = syntax::view(self.tree, field) else {
+				return self.unsupported("this `.=`");
+			};
+			let mut field_place = place.clone();
+			field_place
+				.steps
+				.push(Step::Field(Arc::from(self.tree.name(name))));
+			// every value is computed before the first field changes
+			let slot = self.temp();
+			let field_value = self.expr(field_value);
+			statements.push(Expr::Let(slot, field_value.boxed()));
+			assignments.push(Expr::Assign(field_place, Expr::Local(slot).boxed()));
 		}
+		statements.extend(assignments);
 		Expr::Block(statements)
 	}
 

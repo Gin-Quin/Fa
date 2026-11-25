@@ -1,0 +1,101 @@
+-- An assignment evaluates its target (indices, keys) before its value, left
+-- to right, on every engine: `at` and `key` print before `give`.
+type Person = { name: String, age: Integer }
+type Team = { members: Array<Person> }
+
+function at = (label: String, position: Integer): Integer => {
+	console.log("{label} target")
+	position
+}
+function key = (label: String, text: String): String => {
+	console.log("{label} target")
+	text
+}
+function give = (label: String, value: Integer): Integer => {
+	console.log("{label} value")
+	value
+}
+
+function assignEveryTarget = (): String throws IndexError => {
+	mutable items = [1, 2, 3]
+	try items[at("array", 0)] = give("array", 10)
+	try items[at("compound", 1)] += give("compound", 20)
+	mutable growing: GrowingArray<Integer> = [1, 2, 3]
+	try growing[at("growing", 2)] = give("growing", 30)
+	mutable inline: InlineArray<Integer, 4> = [1, 2]
+	try inline[at("inline", 1)] = give("inline", 40)
+	mutable scores: Map<String, Integer> = [("ana", 1)]
+	scores[key("map", "bao")] = give("map", 50)
+	mutable people = [Person { name = "Ana", age = 31 }]
+	try people[at("field", 0)].age = give("field", 60)
+	mutable teams = [Team { members = [Person { name = "Bao", age = 12 }] }]
+	try teams[at("team", 0)].members[at("member", 0)].age = give("nested", 70)
+	try people[at("update", 0)] .= { name = "Cleo", age = give("update", 80) }
+	"{items} {growing} {inline} {scores} {people} {teams}"
+}
+console.log(assignEveryTarget() catch _ => "index error")
+-- prints: array target
+-- prints: array value
+-- prints: compound target
+-- prints: compound value
+-- prints: growing target
+-- prints: growing value
+-- prints: inline target
+-- prints: inline value
+-- prints: map target
+-- prints: map value
+-- prints: field target
+-- prints: field value
+-- prints: team target
+-- prints: member target
+-- prints: nested value
+-- prints: update target
+-- prints: update value
+-- prints: [10, 22, 3] [1, 2, 30] [1, 40] [("ana", 1), ("bao", 50)] [{ name = "Cleo", age = 80 }] [{ members = [{ name = "Bao", age = 70 }] }]
+
+-- the index is out of bounds: the value is still computed, then the write fails
+function assignOutside = (): Integer throws IndexError => {
+	mutable items = [1, 2, 3]
+	try items[at("outside", 5)] = give("outside", 7)
+	items.length
+}
+console.log(assignOutside() catch _ => -1)
+-- prints: outside target
+-- prints: outside value
+-- prints: -1
+
+-- the value grows the collection: the element is written in the new storage
+function grow = (items: Array<Integer>): Integer mutates items => {
+	for value in 4..=8 {
+		items.push(value)
+	}
+	1
+}
+function assignWhileGrowing = (index: Integer): Integer throws IndexError => {
+	mutable items = [1, 2, 3]
+	try items[index] = grow(items)
+	(try items[0]) + items.length
+}
+console.log(assignWhileGrowing(0) catch _ => -1) -- prints: 9
+
+-- at compile time: the order recorded in a string, and `.=` computes every
+-- value before the first field changes
+type Trace = { text: String }
+type Point = { x: Integer, y: Integer }
+function record = (trace: Trace, label: String, value: Integer): Integer mutates trace => {
+	trace.text += "{label} "
+	value
+}
+function recordAssignments = (): String throws IndexError => {
+	mutable trace = Trace { text = "" }
+	mutable items = [1, 2, 3]
+	try items[record(trace, "target", 0)] = record(trace, "value", 10)
+	try items[record(trace, "target", 1)] += record(trace, "value", 20)
+	mutable points = [Point { x = 1, y = 2 }]
+	try points[record(trace, "target", 0)] .= { x = points[0].y, y = points[0].x }
+	"{trace.text}{items} {points}"
+}
+function compileTimeOrder = (): String => recordAssignments() catch _ => "index error"
+static compiled = compileTimeOrder()
+console.log(compiled) -- prints: target value target value target [10, 22, 3] [{ x = 2, y = 1 }]
+console.log(compileTimeOrder()) -- prints: target value target value target [10, 22, 3] [{ x = 2, y = 1 }]

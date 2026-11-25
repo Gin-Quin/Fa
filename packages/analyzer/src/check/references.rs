@@ -1755,21 +1755,15 @@ impl Walker<'_> {
 		let name = self.s.types.syms.resolve(entry.name).to_string();
 		let mutable = entry.kind == SymbolKind::MutableUse;
 		let (ty, declaration) = (entry.ty, entry.decl_node);
-		let value = match self.view(declaration) {
-			View::Use { value, .. } => self.tree.text(value.index()).to_string(),
-			_ => "…".to_string(),
+		let value = self.module_reference_value_text(declaration);
+		// the collection or string it is an element of: `town.people`
+		let owner = match self.aliases.get(&symbol).copied() {
+			Some(place) => {
+				let place = self.canonical_reference_place(place);
+				self.place_text(self.owner_place(place).unwrap_or(place))
+			}
+			None => value.clone(),
 		};
-		let owner = self
-			.aliases
-			.get(&symbol)
-			.and_then(|&place| self.place_symbol(place))
-			.map_or_else(
-				|| value.clone(),
-				|root| {
-					let name = self.a.symbols.symbol(root).name;
-					self.s.types.syms.resolve(name).to_string()
-				},
-			);
 		let (who, what, inside) = self.module_reference_reader_text(reader);
 		let keyword = if mutable { "mutable use" } else { "use" };
 		let get_it = format!("get it inside {inside} (`{keyword} {name} = {value}`)");
@@ -1798,6 +1792,33 @@ impl Walker<'_> {
 		};
 		let diagnostic = self.diagnostic(code, n, message);
 		self.report(diagnostic);
+	}
+
+	/// The value to declare a module-level reference again with, for
+	/// messages: its own, unless running it again changes something
+	/// (`people.add(…)`): then a lookup, `….find(…)`.
+	fn module_reference_value_text(&self, declaration: NodeId) -> String {
+		let View::Use { value, .. } = self.view(declaration) else {
+			return "…".to_string();
+		};
+		let mut call = self.strip_groups(value);
+		if let View::Try(inner) = self.view(call) {
+			call = self.strip_groups(inner);
+		}
+		let has_effects = match self.view(call) {
+			View::Call { callee, .. } => match self.s.types.kind(self.type_of(callee)) {
+				TypeKind::Function(sig) => {
+					self.s.types.sig(sig).effects != crate::ids::EffectSetId::EMPTY
+				}
+				_ => true,
+			},
+			_ => false,
+		};
+		if has_effects {
+			"….find(…)".to_string()
+		} else {
+			self.tree.text(value.index()).to_string()
+		}
 	}
 
 	/// How messages name the reader of a module-level reference: itself, its

@@ -1,0 +1,13 @@
+function answer = (key: String): String => when key is {
+	"y" | "yes" => "accepted"
+	"n" | "no" => "refused"
+	else => "unknown"
+}
+
+function kind = (value: Integer | String | None): String => when value is {
+	Integer | none => "number or nothing"
+	else => "text"
+}
+
+console.log(answer("yes"))
+console.log(kind(none))

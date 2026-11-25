@@ -81,6 +81,9 @@ impl Walker<'_> {
 						origins.bounds = state.bounds.to_vec();
 						origins.readonly = state.readonly;
 					}
+					// a reference bound from it may designate nothing as well,
+					// unless a narrowing proves it here
+					origins.absent = self.absent_designation(symbol);
 					origins.readonly |= self.readonly_elements.contains(&symbol);
 					if self.a.symbols.symbol(symbol).kind == SymbolKind::Function {
 						if let Some(info) = self

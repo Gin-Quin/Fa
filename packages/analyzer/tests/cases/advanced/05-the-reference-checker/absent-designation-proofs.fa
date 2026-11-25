@@ -64,6 +64,15 @@ function returned = (index: Integer): String => {
 	}
 	"{values}"
 }
+function aliasOfNarrowed = (index: Integer): String => {
+	mutable values: Array<Integer> = [1, 2]
+	mutable use slot = values.get(index)
+	if slot is not none {
+		mutable use other = slot
+		other = 5
+	}
+	"{values}"
+}
 console.log(narrowed(0), narrowed(7))   -- prints: [5, none] 5 [3, none] none
 console.log(asserted(1))                -- prints: [1, 12]
 console.log(early(0), early(5))         -- prints: [9, 2] absent
@@ -72,3 +81,4 @@ console.log(counted("a"), counted("b")) -- prints: [("a", 2)] [("a", 1)]
 console.log(emptied(0), emptied(9))     -- prints: [8, 4] [3, 4]
 console.log(chained(1), chained(4))     -- prints: [[1], [2, 3]] [[1], [2]]
 console.log(returned(1), returned(2))       -- prints: [1, 5] [1, 2]
+console.log(aliasOfNarrowed(0), aliasOfNarrowed(7)) -- prints: [5, 2] [1, 2]

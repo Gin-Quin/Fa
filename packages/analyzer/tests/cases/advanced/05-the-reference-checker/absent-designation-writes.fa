@@ -84,3 +84,30 @@ function returned = (index: Integer): String => {
 	slot = 5                                   -- error: REF022
 	"{values}"
 }
+-- a reference bound from one that may designate nothing may designate nothing
+function aliased = (index: Integer): String => {
+	mutable values: Array<Integer> = [1, 2]
+	mutable use slot = values.get(index)
+	mutable use other = slot
+	other = 5                                  -- error: REF022
+	"{values}"
+}
+function aliasedBelow = (index: Integer): String => {
+	mutable points: Array<Point> = [{ x = 1, y = 2 }]
+	mutable rows: Array<Array<Integer>> = [[1]]
+	mutable use point = points.get(index)
+	mutable use other = point
+	other .= { x = 3 }                         -- error: REF022
+	mutable use row = rows.get(index)
+	mutable use otherRow = row
+	growMaybe(otherRow)                        -- error: REF022
+	"{points} {rows}"
+}
+function reusedFrom = (index: Integer): String => {
+	mutable values: Array<Integer> = [1, 2]
+	mutable use slot = values.get(0)
+	mutable use maybe = values.get(index)
+	reuse slot = maybe
+	slot = 5                                   -- error: REF022
+	"{values}"
+}

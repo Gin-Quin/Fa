@@ -1718,7 +1718,6 @@ impl Walker<'_> {
 				}
 			}
 			Callee::Function(_) | Callee::Value => {
-				self.escape_kept_arguments(n, &info);
 				let (mutates, invalidates) = {
 					let (m, i) = self.s.types.effects(sig_effects);
 					(m.to_vec(), i.to_vec())
@@ -2765,7 +2764,6 @@ impl Walker<'_> {
 	/// captures, so it can't write any of it (`REF021`). `value` is a lambda,
 	/// or the name of a local function; `at` where it escapes.
 	pub(crate) fn escape(&mut self, value: NodeId, at: NodeId) {
-		self.keep_parameter(value);
 		let origins = self.evaluated_origins(value);
 		for closure in origins.closures {
 			if let Some(lambda) = closure.callable.local() {
@@ -2777,41 +2775,9 @@ impl Walker<'_> {
 	/// Stored closures snapshot their captures. Check borrowed lifetimes at
 	/// the eventual escape, after replacements of local fields or items.
 	pub(crate) fn store_closures(&mut self, value: NodeId, at: NodeId) {
-		self.keep_parameter(value);
 		for closure in self.evaluated_origins(value).closures {
 			if let Some(lambda) = closure.callable.local() {
 				self.snapshot_closure(lambda, at);
-			}
-		}
-	}
-
-	/// A parameter stored where it outlives the call (`handlers.push(handler)`,
-	/// a field, an escaping closure capturing it): its function keeps it, and
-	/// a closure given for it escapes at each call (`escape_kept_arguments`).
-	fn keep_parameter(&mut self, value: NodeId) {
-		if let Resolution::Local(symbol) = self.a.resolution(self.strip_groups(value))
-			&& matches!(
-				self.a.symbols.symbol(symbol).kind,
-				SymbolKind::Parameter { .. }
-			) {
-			self.kept_parameters.insert(symbol);
-		}
-	}
-
-	/// The closures given to the parameters a called function keeps escape
-	/// at the call (advanced brief §5.11: the escape bit of a parameter).
-	fn escape_kept_arguments(&mut self, n: NodeId, info: &crate::analysis::CallInfo) {
-		let Callee::Function(declaration) = info.callee else {
-			return;
-		};
-		let Some(params) = self.a.functions.get(&declaration).map(|f| f.params.clone()) else {
-			return;
-		};
-		for (param, argument) in params.iter().zip(&info.arguments) {
-			if let Argument::Given(value) = argument
-				&& self.kept_parameters.contains(&param.symbol)
-			{
-				self.escape(*value, n);
 			}
 		}
 	}
@@ -2834,13 +2800,6 @@ impl Walker<'_> {
 			.map(|info| info.captures.clone())
 			.unwrap_or_default();
 		for symbol in captured {
-			// a parameter an escaping closure captures outlives the call
-			if matches!(
-				self.a.symbols.symbol(symbol).kind,
-				SymbolKind::Parameter { .. }
-			) {
-				self.kept_parameters.insert(symbol);
-			}
 			if !self.is_moved_handle(self.a.symbols.symbol(symbol).ty) {
 				continue;
 			}

@@ -92,7 +92,7 @@ impl Hasher for StableHasher {
 /// unit's object depends on the facts its lowering consulted only (checked
 /// by `cached_unit` against its `.facts` file), the runtime on none.
 fn options_key(target: Target, options: &Options, split: &SplitOptions, hasher: &mut StableHasher) {
-	VERSION.hash(hasher);
+	split.cache_version.unwrap_or(VERSION).hash(hasher);
 	// the runtime's IR, so that editing `fa_runtime.c` invalidates the objects
 	crate::runtime::tier1_text(target).hash(hasher);
 	target.name().hash(hasher);

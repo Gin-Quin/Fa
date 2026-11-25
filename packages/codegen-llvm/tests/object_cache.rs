@@ -44,6 +44,16 @@ fn build_files(
 	files: &[(String, String)],
 	names: &[&str],
 ) -> BTreeMap<String, SystemTime> {
+	build_with_version(directory, files, names, None)
+}
+
+/// [`build_files`] with the objects keyed by another compiler version.
+fn build_with_version(
+	directory: &Path,
+	files: &[(String, String)],
+	names: &[&str],
+	cache_version: Option<&'static str>,
+) -> BTreeMap<String, SystemTime> {
 	let mut session = fa_analyzer::session::Session::new();
 	session.set_target(Target::Native.analysis_target());
 	session.set_resolver(Box::new(CodebaseResolver::from_texts(files, None)));
@@ -56,6 +66,7 @@ fn build_files(
 		lto: false,
 		cache: Some(cache.clone()),
 		runtime_cache: Some(PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("fa-runtime")),
+		cache_version,
 		..SplitOptions::default()
 	};
 	let (report, outcome) = fa_codegen_llvm::compile_package(
@@ -148,6 +159,39 @@ fn a_changed_fact_rebuilds_only_the_units_that_read_it() {
 	std::thread::sleep(std::time::Duration::from_millis(20));
 	let back = build(&directory, other);
 	assert_eq!(rebuilt(&referenced, &back), ["counts"]);
+}
+
+#[test]
+fn objects_of_an_earlier_compiler_are_never_reused() {
+	if !fa_codegen_llvm::llvm_available() {
+		eprintln!("{}", fa_codegen_llvm::LLVM_MISSING);
+		return;
+	}
+	let directory = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("fa-object-cache-upgrade");
+	let _ = std::fs::remove_dir_all(&directory);
+	std::fs::create_dir_all(&directory).unwrap();
+	let names = ["counts", "double", "main"];
+	let plain =
+		files("export function = () => {\n\tconsole.log(library.counts(), library.double(2))\n}\n");
+	let other =
+		files("export function = () => {\n\tconsole.log(library.double(2), library.counts())\n}\n");
+	// the cache an earlier compiler filled: none of its objects is reused
+	let earlier = build_with_version(&directory, &plain, &names, Some("earlier"));
+	std::thread::sleep(std::time::Duration::from_millis(20));
+	let upgraded = build_files(&directory, &plain, &names);
+	assert_eq!(
+		rebuilt(&earlier, &upgraded),
+		names,
+		"{earlier:?} {upgraded:?}"
+	);
+	// an earlier cache, then one unit edited: the others are not reused
+	// either (an object of each compiler is never mixed in one program)
+	let directory = directory.join("edited");
+	std::fs::create_dir_all(&directory).unwrap();
+	let earlier = build_with_version(&directory, &plain, &names, Some("earlier"));
+	std::thread::sleep(std::time::Duration::from_millis(20));
+	let edited = build_files(&directory, &other, &names);
+	assert_eq!(rebuilt(&earlier, &edited), names, "{earlier:?} {edited:?}");
 }
 
 #[test]

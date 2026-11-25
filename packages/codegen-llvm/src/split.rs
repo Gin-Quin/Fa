@@ -262,6 +262,10 @@ pub struct SplitOptions {
 	/// (`jit.rs`, `fa run --target=native`): its objects are compiled with
 	/// emulated thread-local variables, and kept apart in the cache.
 	pub in_memory: bool,
+	/// The version that keys the cached objects instead of the compiler's
+	/// own: the tests of an upgrade build with an earlier version, then
+	/// with the compiler's.
+	pub cache_version: Option<&'static str>,
 }
 
 /// What [`crate::compile_package`] gives besides the analysis' report.

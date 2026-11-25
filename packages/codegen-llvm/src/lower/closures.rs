@@ -123,11 +123,10 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			let pointer =
 				self.builder
 					.build_struct_gep(structure, environment, index as u32 + 2, "")?;
-			// a reference is the place it designates, in that place's layout
-			// (an entry, a row, a nullable address)
+			// the variable itself, or the place a reference designates, in
+			// that place's layout (an entry, a row, a nullable address)
 			let reference = data.kind == SymbolKind::Use;
 			if by_reference || reference {
-				// the variable itself, or the place a reference designates
 				let repr = if reference {
 					self.shared_reference_repr(symbol, data.decl_node)?
 				} else {

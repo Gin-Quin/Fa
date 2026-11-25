@@ -1,0 +1,11 @@
+-- E3c review M1: a default value takes a preceding parameter that cannot be
+-- copied: MEM002 (the body owns it)
+async function compute = (value: Integer): Integer => value + 1
+function keep = (
+	tasks: Array<Task<Integer>>
+	count: Integer = do {
+		let other = tasks
+		other.length
+	}
+): Integer => count
+console.log(keep([start compute(1)]))

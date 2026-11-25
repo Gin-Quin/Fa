@@ -1,0 +1,8 @@
+-- E3c review C3: a generic store then a read of the old owner: accepted for
+-- an instantiation with tasks (expected MEM002)
+async function compute = (value: Integer): Integer => value + 1
+function keep = <Item>(items: Array<Item>): Integer => {
+	let other = items
+	items.length + other.length
+}
+console.log(keep([3]), keep([start compute(1)]))

@@ -1,0 +1,8 @@
+-- E3c third review: a default whose taking branch is unreachable: accepted,
+-- prints 1
+async function compute = (value: Integer): Integer => value + 1
+function keep = (
+	tasks: Array<Task<Integer>>
+	other: Array<Task<Integer>> = if false { tasks } else { [] }
+): Integer => tasks.length + other.length
+console.log(keep([start compute(1)]))

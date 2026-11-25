@@ -5,7 +5,9 @@
 //! source, JavaScript skips the copy (D15).
 //!
 //! Last use is a control-flow property, not the last textual occurrence:
-//! a store of a whole `let` or `mutable` binding moves it when no later
+//! a store of a whole `let` or `mutable` binding, or of a parameter whose
+//! type the function consumes (a task: its caller moved it in), whose copy
+//! copies memory or which can't be copied (a task, a resource), moves it when no later
 //! event of its body, on any path, reads it (`graph.rs`): a branch, a loop
 //! back edge, a `return`, a failure edge to a `catch`, a call that borrows
 //! its earlier arguments until it finishes. A use through a `use` alias,
@@ -32,10 +34,9 @@ impl Walker<'_> {
 	/// Records a use of a local at a node (a read or a write of its name, or
 	/// through an alias of a place below it, or a call of a local function).
 	fn note_use(&mut self, n: NodeId, symbol: SymbolId) {
-		// only a local whose copy copies memory is ever moved (a type not
-		// inferred yet, read by a function above the declaration, may be)
-		let ty = self.a.symbols.symbol(symbol).ty;
-		if !ty.is_unset() && !self.owns_memory(ty) {
+		// only a local a store may move is tracked (a type not inferred yet,
+		// read by a function above the declaration, may be one)
+		if !self.a.symbols.symbol(symbol).ty.is_unset() && !self.may_move(symbol) {
 			return;
 		}
 		// a module-level value is not captured: the function reads it when it runs
@@ -92,7 +93,9 @@ impl Walker<'_> {
 	pub(crate) fn note_name_use(&mut self, n: NodeId, symbol: SymbolId) {
 		let kind = self.a.symbols.symbol(symbol).kind;
 		match kind {
-			SymbolKind::Let | SymbolKind::Mutable => self.note_use(n, symbol),
+			SymbolKind::Let | SymbolKind::Mutable | SymbolKind::Parameter { .. } => {
+				self.note_use(n, symbol)
+			}
 			SymbolKind::Use | SymbolKind::MutableUse | SymbolKind::LoopVariable { copy: false } => {
 				// every place it may designate here (a `reuse` on one branch only)
 				let places = self.symbol_places(symbol);
@@ -133,9 +136,10 @@ impl Walker<'_> {
 	/// At the end of the walk: the `MOVE` flag on each store of a whole
 	/// local that no later event of its body reads.
 	pub(crate) fn finish_moves(&mut self) {
-		let mut bodies = self.move_bodies();
+		let (mut bodies, parameters) = self.move_bodies();
 		while let Some(body) = bodies.pop() {
-			let graph = Graph::build(self, body);
+			let owned = parameters.get(&body).map_or(&[][..], Vec::as_slice);
+			let graph = Graph::build(self, body, owned);
 			bodies.extend(graph.tests.iter().copied());
 			let sources: Vec<(NodeId, usize, SymbolId)> = graph
 				.stores
@@ -166,8 +170,9 @@ impl Walker<'_> {
 	/// The bodies that have their own control flow: the module, each
 	/// function that declares a local a store may move, each parameter
 	/// default, started block and `watch` body (the tests come with the
-	/// graph that declares them).
-	fn move_bodies(&self) -> Vec<NodeId> {
+	/// graph that declares them); and the parameters a store may move, by
+	/// the body of their function.
+	fn move_bodies(&self) -> (Vec<NodeId>, FxHashMap<NodeId, Vec<SymbolId>>) {
 		let mut bodies = vec![NodeId::new(self.tree.root)];
 		let functions: FxHashMap<ScopeId, NodeId> = self
 			.a
@@ -175,15 +180,20 @@ impl Walker<'_> {
 			.values()
 			.map(|info| (info.scope, info.body))
 			.collect();
+		let mut parameters: FxHashMap<NodeId, Vec<SymbolId>> = FxHashMap::default();
 		for &value in &self.copy_sites {
 			let Some(symbol) = self.move_source(value) else {
 				continue;
 			};
 			// the innermost function whose scope holds the declaration
-			let mut scope = Some(self.a.symbols.symbol(symbol).scope);
+			let data = self.a.symbols.symbol(symbol);
+			let mut scope = Some(data.scope);
 			while let Some(current) = scope {
 				if let Some(&body) = functions.get(&current) {
 					bodies.push(body);
+					if matches!(data.kind, SymbolKind::Parameter { .. }) {
+						parameters.entry(body).or_default().push(symbol);
+					}
 					break;
 				}
 				scope = self.a.symbols.scope(current).parent;
@@ -196,11 +206,11 @@ impl Walker<'_> {
 		bodies.extend(self.a.watches.values().map(|info| info.body));
 		bodies.sort_unstable();
 		bodies.dedup();
-		bodies
+		(bodies, parameters)
 	}
 
-	/// The `let` or `mutable` binding a stored name reads whole, when it
-	/// may be moved: not read later, of a type whose copy copies memory.
+	/// The binding a stored name reads whole, when it may be moved
+	/// (`may_move`): not read later.
 	fn move_source(&self, value: NodeId) -> Option<SymbolId> {
 		if !matches!(self.view(value), View::Name(_)) {
 			return None;
@@ -208,11 +218,22 @@ impl Walker<'_> {
 		let Resolution::Local(symbol) = self.a.resolution(value) else {
 			return None;
 		};
+		(self.may_move(symbol) && !self.read_later.contains(&symbol)).then_some(symbol)
+	}
+
+	/// Whether a store may move a binding: its function owns it (a `let`, a
+	/// `mutable`, or a parameter whose type the function consumes,
+	/// `TypeStore::consumes_parameter`: its caller moved it in), and its
+	/// type's copy copies memory, or it can't be copied at all
+	/// (`TypeStore::owns_unique`: the move is the only way the value leaves).
+	fn may_move(&self, symbol: SymbolId) -> bool {
 		let data = self.a.symbols.symbol(symbol);
-		(matches!(data.kind, SymbolKind::Let | SymbolKind::Mutable)
-			&& !self.read_later.contains(&symbol)
-			&& self.owns_memory(data.ty))
-		.then_some(symbol)
+		let owned = match data.kind {
+			SymbolKind::Let | SymbolKind::Mutable => true,
+			SymbolKind::Parameter { .. } => self.s.types.consumes_parameter(data.ty),
+			_ => false,
+		};
+		owned && (self.owns_memory(data.ty) || self.s.types.owns_unique(data.ty))
 	}
 
 	/// Whether copying a value of this type copies memory (a collection, a

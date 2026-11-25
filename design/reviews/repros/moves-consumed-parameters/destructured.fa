@@ -1,0 +1,6 @@
+-- E3c review C2: a destructured consumed parameter returned: Bun prints [2],
+-- native deadlocks (exit 101), wasm prints [0] and leaks
+async function compute = (value: Integer): Integer => value + 1
+type Holder = { tasks: Array<Task<Integer>> }
+function keep = ({ tasks }: Holder): Array<Task<Integer>> => tasks
+console.log(await Task.all(keep(Holder { tasks = [start compute(1)] })))

@@ -1,0 +1,11 @@
+-- a parameter whose type its function consumes, read by a started block, then
+-- moved into a local: accepted; Bun, Node and web print 1 twice; native:
+-- segmentation fault at 0x8 (the same program with a `let` runs)
+async function compute = (value: Integer): Integer => value + 1
+async function keep = (tasks: Array<Task<Integer>>): Integer => {
+	let counter = start do { tasks.length }
+	let other = tasks
+	console.log(other.length)
+	await counter
+}
+console.log(await keep([start compute(1)]))

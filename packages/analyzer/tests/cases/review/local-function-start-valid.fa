@@ -1,0 +1,49 @@
+-- task local-captures: the correct twins of local-function-start.fa: the task of a local function is awaited before its captures change
+async function pause = () => {}
+async function readsAtStart = (): Integer => {
+	mutable numbers: Array<Integer> = [1, 2, 3]
+	use first = numbers[0]
+	async function read = (): Integer => first
+	let task = start read()
+	let value = await task
+	numbers.push(4)
+	value + numbers.length
+}
+async function readsAfterAwait = (): Integer => {
+	mutable numbers: Array<Integer> = [5, 6]
+	use first = numbers[0]
+	async function read = (): Integer => {
+		await pause()
+		first
+	}
+	let task = start read()
+	let value = await task
+	numbers.push(4)
+	value + numbers.length
+}
+async function functionWrites = (): Integer => {
+	mutable count = 1
+	async function bump = () => {
+		await pause()
+		count = 2
+	}
+	let task = start bump()
+	await task
+	count
+}
+async function blockWrites = (): Integer => {
+	mutable count = 1
+	let task = start do {
+		await pause()
+		count = 3
+	}
+	await task
+	count
+}
+console.log(
+	await readsAtStart()
+	await readsAfterAwait()
+	await functionWrites()
+	await blockWrites()
+)
+-- prints: 5 8 2 3

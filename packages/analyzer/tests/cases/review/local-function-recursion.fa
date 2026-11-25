@@ -1,0 +1,151 @@
+-- review of task local-captures, finding 1: a local function's call of itself applies its effects on what it captures (its body is walked again once they are known), through a lambda, a callback of a builtin, a started call or nested local functions too
+type Person = { name: String }
+function apply = (step: (Integer) => String, count: Integer): String => step(count)
+function readAfterRecursion = (): Integer => {
+	mutable numbers: Array<Integer> = [1, 2, 3]
+	use first = numbers[0]
+	function walk = (count: Integer): Integer => {
+		if count == 0 {
+			numbers.push(4)
+			return 0
+		}
+		let before = walk(count - 1)
+		before + first -- error: REF001
+	}
+	walk(2)
+}
+function pushAtEnd = (): Integer => {
+	mutable numbers: Array<Integer> = [1, 2, 3]
+	use first = numbers[0]
+	function walk = (count: Integer): Integer => {
+		if count == 0 {
+			return 0
+		}
+		let value = walk(count - 1) + first -- error: REF001
+		numbers.push(value)
+		value
+	}
+	walk(2)
+}
+function poolDelete = (): String => {
+	mutable people: Pool<Person> = []
+	use ana = people.add(Person { name = "Ana" })
+	function walk = (count: Integer): String => {
+		if count == 0 {
+			people.delete(ana)
+			return "deleted"
+		}
+		let inner = walk(count - 1)
+		"{inner} {ana.name}" -- error: REF001
+	}
+	walk(1)
+}
+function generic = (): Integer => {
+	mutable numbers: Array<Integer> = [1, 2, 3]
+	use first = numbers[0]
+	function walk = <Item>(value: Item, count: Integer): Integer => {
+		if count == 0 {
+			numbers.push(4)
+			return 0
+		}
+		walk(value, count - 1) + first -- error: REF001
+	}
+	walk("x", 1)
+}
+async function asynchronous = (): String => {
+	mutable people: Pool<Person> = []
+	use ana = people.add(Person { name = "Ana" })
+	async function walk = (count: Integer): String => {
+		if count == 0 {
+			people.delete(ana)
+			return "deleted"
+		}
+		let inner = await walk(count - 1)
+		"{inner} {ana.name}" -- error: REF001
+	}
+	await walk(1)
+}
+function throughCallback = (): String => {
+	mutable people: Pool<Person> = []
+	use ana = people.add(Person { name = "Ana" })
+	function walk = (count: Integer): String => {
+		if count == 0 {
+			people.delete(ana)
+			return "deleted"
+		}
+		let inner = apply(walk, count - 1)
+		"{inner} {ana.name}" -- error: REF001
+	}
+	walk(1)
+}
+function applyLater = (step: () => String): String => step()
+function throughLambda = (): String => {
+	mutable people: Pool<Person> = []
+	use ana = people.add(Person { name = "Ana" })
+	function walk = (count: Integer): String => {
+		if count == 0 {
+			people.delete(ana)
+			return "deleted"
+		}
+		let inner = applyLater(() => walk(count - 1)) -- error: REF002
+		"{inner} {ana.name}"                          -- error: REF001
+	}
+	walk(1)
+}
+function throughNestedFunction = (): String => {
+	mutable people: Pool<Person> = []
+	use ana = people.add(Person { name = "Ana" })
+	function walk = (count: Integer): String => {
+		if count == 0 {
+			people.delete(ana)
+			return "deleted"
+		}
+		function again = (): String => walk(count - 1)
+		let inner = again()
+		"{inner} {ana.name}" -- error: REF001
+	}
+	walk(1)
+}
+function throughMap = (): String => {
+	mutable people: Pool<Person> = []
+	use ana = people.add(Person { name = "Ana" })
+	function walk = (count: Integer): String => {
+		if count == 0 {
+			people.delete(ana)
+			return "deleted"
+		}
+		let inner = [count - 1].map((value) => walk(value)).join("") -- error: REF002
+		"{inner} {ana.name}"                                         -- error: REF001
+	}
+	walk(1)
+}
+async function throughStart = (): String => {
+	mutable people: Pool<Person> = []
+	use ana = people.add(Person { name = "Ana" })
+	async function walk = (count: Integer): String => {
+		if count == 0 {
+			people.delete(ana)
+			return "deleted"
+		}
+		let inner = await start walk(count - 1)
+		"{inner} {ana.name}" -- error: REF001
+	}
+	await walk(1)
+}
+function twoLevels = (): String => {
+	mutable people: Pool<Person> = []
+	use ana = people.add(Person { name = "Ana" })
+	function walk = (count: Integer): String => {
+		if count == 0 {
+			people.delete(ana)
+			return "deleted"
+		}
+		function first = (): String => {
+			function second = (): String => walk(count - 1)
+			second()
+		}
+		let inner = first()
+		"{inner} {ana.name}" -- error: REF001
+	}
+	walk(1)
+}

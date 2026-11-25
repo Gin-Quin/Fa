@@ -1,0 +1,78 @@
+-- task local-captures: the correct twins of local-function-body-captures.fa: the captured reference is read before the invalidation, or declared again after it, inside the local function
+type Person = { name: String }
+function sameFunction = (): Integer => {
+	mutable numbers: Array<Integer> = [1, 2, 3]
+	use first = numbers[0]
+	function both = (): Integer throws IndexError => {
+		let before = first
+		numbers.push(4)
+		use first = try numbers[3]
+		before + first
+	}
+	both() catch error => -1
+}
+function poolDelete = (): String => {
+	mutable people: Pool<Person> = []
+	use ana = people.add(Person { name = "Ana" })
+	function both = (): String => {
+		let name = ana.name
+		people.delete(ana)
+		name
+	}
+	both()
+}
+function poolClear = (): String => {
+	mutable people: Pool<Person> = []
+	use ana = people.add(Person { name = "Bao" })
+	function both = (): String => {
+		let name = ana.name
+		people.clear()
+		name
+	}
+	both()
+}
+function replacedOwner = (): String => {
+	mutable text = "hello world"
+	use middle = text[1..3]
+	function both = (): String => {
+		let before = "{middle}"
+		text = "x"
+		before
+	}
+	both()
+}
+function parameterOwner = (numbers: Array<Integer>): Integer throws IndexError mutates numbers => {
+	use first = try numbers[0]
+	function both = (): Integer => {
+		let before = first
+		numbers.push(4)
+		before + numbers.length
+	}
+	both()
+}
+function inBranch = (flag: Boolean): Integer => {
+	mutable numbers: Array<Integer> = [1, 2, 3]
+	use first = numbers[0]
+	function both = (): Integer throws IndexError => {
+		let before = first
+		if flag { numbers.push(4) }
+		use first = try numbers[0]
+		before + first + numbers.length
+	}
+	both() catch error => -1
+}
+function popped = (): Integer => {
+	mutable numbers: Array<Integer> = [1, 2, 3]
+	use last = numbers[2]
+	function both = (): Integer => {
+		let value = last
+		numbers.pop()
+		value
+	}
+	both()
+}
+mutable values: Array<Integer> = [7, 8, 9]
+console.log(sameFunction(), poolDelete(), poolClear(), replacedOwner())
+-- prints: 5 Ana Bao el
+console.log(try parameterOwner(values), inBranch(true), inBranch(false), popped())
+-- prints: 11 6 5 3

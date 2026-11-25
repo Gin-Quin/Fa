@@ -3124,3 +3124,40 @@ The cached objects of a split build are keyed by `VERSION` in `packages/codegen-
 A module-level reference that can be invalidated is read only by the top-level code of the file that declares it: its statements, in the flow the checker follows, and the non-escaping lambdas they call. No function or method (hoisted, exported, stored, started, called from other files), `watch`, `derived`, test, started block or escaping lambda reads it. *Can be invalidated* is a property of the declaration: a `mutable use`, or a place below a value that is not a `let` through an owning edge. A reference into a `let` value, or an alias of a field path crossing no owning edge, is read freely. Rejected: treating a function as capturing the module-level references it reads and checking them at each call, the rule of local functions; at module level that is a whole-program analysis whose every gap is an unsound acceptance, for the sole benefit of not writing a parameter. The strict rule is one static test, obviously sound, and can be relaxed later without breaking a program. The fix a programmer applies: a reference parameter (`first: Integer in numbers`) or a `use` inside the function.
 
 Implementation (module-references task, 2026-11-25): `REF023` for a `use`, the `REF011` wording adapted ("which other code can move before `read` runs") for a `mutable use`, once per reader and reference at the first read. The test is static (`module_reference_invalidatable`: the alias's canonical place, its root's kind, `mutation_invalidates` from the root), so a body's verdict no longer depends on the top-level flow state it was analysed in (cause D of the audit): the reader never consults it. A declaration that failed (its own error: no place recorded, a recovering type) gets nothing more; a name alias of a namespace member reference (`use again = store.first`, `use { first } = store`, an alias of such an alias) is the reference it names, and one declared in another file counts as invalidatable. A lambda of the top-level code records the references it reads (`Walker::module_reference_reads`) and is refused where it escapes (`snapshot_closure`); a non-escaping one keeps the flow check at its call. The callback alias rule (`REF013`) skips the module-level references a named function reads, already refused in its body. A `reuse` in a function of a module-level `mutable use` is not a read and stays accepted (it keeps the owner, `REF006`). Package files have no top-level statements, so there an invalidatable reference is read only by the initializers of the file.
+
+
+## Local captures: one path for the captured references of every closure (2026-11-25)
+
+Task `local-captures` (causes A and C of the audit of outer references).
+
+1. **An effect on a captured owner invalidates the captured references in the closure's own
+   body** (`record_effect`, `check/effects.rs`): the same `invalidate_references` as for a local
+   owner, for lambdas and named local functions alike. Only the iteration rule stays deferred
+   to the call (the loop over the owner is the caller's). The body's flow is its own copy, so
+   the caller still sees the effects only through the call, as before. A called local function's
+   effects reach this path through the call (`call = true`), so `grow()` then `read()` inside a
+   third function is refused at `read()`. Module-level references in closures stay deferred
+   (another task).
+2. **`start f()` runs the local functions the call runs as `start do` runs its block**
+   (`start_task_borrows`, `check/tasks.rs`): a kept task reads their captures until it ends
+   (`REF013` on a conflicting operation), a detached one snapshots them (`snapshot_closure`:
+   `REF021` for a write) and checks their captures as a detached block's (one function,
+   `check_detached_captures`): a captured reference is `CONC017` only, for both forms (the lead,
+   after the review: one mistake, one diagnostic; no `MEM004` beside it).
+3. **A local function that calls itself is walked again once its captured effects are known**
+   (`check_named_function`, `check/functions.rs`; the recursion is noted by `apply_call_effects`
+   in `recursive_closures`), at most three walks, the flow diagnostics of a discarded walk
+   dropped, as `check_lambda` does for the facts a lambda writes. Only recursive local functions
+   pay the second walk. The local functions a call runs come
+   from one function, `called_closures` (callee and given arguments), shared with
+   `apply_call_effects`.
+4. **A `start do` block's effects on what it captures are applied at the `start`**, as a started
+   call applies its function's (`apply_closure_effects`, shared by `apply_call_effects` and
+   `check_start_do`): the task collects them as its writes, so a block that writes a capture
+   conflicts with the caller's later uses (`REF013`) as `start f()` does. They were stored by
+   `finish_effects` and never replayed (found by the review of this task).
+5. **One rule for a started block's effects, module-level values included** (the lead, after
+   the review): they are effects of the function that starts it, as for a lambda it calls or a
+   function it starts, so that function declares its module-level ones (`EFF001` otherwise).
+   `packages/cli/tests/programs/tasks-awaited-starter.fa` relied on the gap and now declares
+   `mutates completed` (output unchanged).

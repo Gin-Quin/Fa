@@ -566,11 +566,13 @@ impl Walker<'_> {
 		if call || !whole {
 			self.drop_place_facts(place);
 		}
-		// a closure's effect on a captured place is checked where it runs
-		let deferred =
-			matches!(owner, Owner::Captured) || (owner == Owner::Module && self.in_closure());
-		if !deferred {
+		// a closure's effect on a captured place is checked where it runs; the
+		// captured references it invalidates are invalid in its body too
+		let module_in_closure = owner == Owner::Module && self.in_closure();
+		if !matches!(owner, Owner::Captured) && !module_in_closure {
 			self.check_iteration(place, invalidates, n, call);
+		}
+		if !module_in_closure {
 			self.invalidate_references(place, invalidates, n);
 		}
 		self.advance_reference_epochs(place, invalidates, n);
@@ -1623,22 +1625,14 @@ impl Walker<'_> {
 		let name = self.callee_name(callee);
 		// the local functions it calls or is given: the references they
 		// capture are read here
-		let mut closures = self.called_closures(&info);
-		closures.extend(
-			self.evaluated_origins(callee)
-				.closures
-				.into_iter()
-				.filter_map(|origin| origin.callable.local())
-				.map(|lambda| {
-					self.a
-						.functions
-						.get(&lambda)
-						.and_then(|info| info.declaration)
-						.unwrap_or(lambda)
-				}),
-		);
-		closures.sort_unstable();
-		closures.dedup();
+		let closures = self.called_closures(callee, &info);
+		// a local function called while its body is walked (directly, or from
+		// a lambda or a function inside it): its effects are known after it
+		for &function in &closures {
+			if self.walking_functions.contains(&function) {
+				self.recursive_closures.insert(function);
+			}
+		}
 		for &function in &closures {
 			self.check_captured_references(n, function);
 		}
@@ -1933,39 +1927,54 @@ impl Walker<'_> {
 		self.kept_narrowings.clear();
 		// a local function called or given: its effects on captured places
 		for declaration in closures {
-			if let Some(entries) = self.closure_effects.get(&declaration).cloned() {
-				for entry in entries {
-					self.record_effect(entry.place, entry.invalidates, n, true);
-				}
+			self.apply_closure_effects(declaration, n);
+		}
+	}
+
+	/// The effects of a closure (a local function by declaration, a
+	/// `start do` block) on the places it captures and on module-level
+	/// values, where it runs: at `n`.
+	pub(crate) fn apply_closure_effects(&mut self, closure: NodeId, n: NodeId) {
+		if let Some(entries) = self.closure_effects.get(&closure).cloned() {
+			for entry in entries {
+				self.record_effect(entry.place, entry.invalidates, n, true);
 			}
 		}
 	}
 
-	/// The local functions a call runs or is given (by declaration).
-	fn called_closures(&self, info: &crate::analysis::CallInfo) -> Vec<NodeId> {
+	/// The local functions a call (its callee `callee`) runs or is given,
+	/// by declaration.
+	pub(crate) fn called_closures(
+		&self,
+		callee: NodeId,
+		info: &crate::analysis::CallInfo,
+	) -> Vec<NodeId> {
 		let mut closures = Vec::new();
 		if let Callee::Function(declaration) = info.callee {
 			closures.push(declaration);
 		}
-		for argument in &info.arguments {
-			if let Argument::Given(value) = argument {
-				if matches!(self.view(self.strip_groups(*value)), View::Lambda { .. }) {
-					continue;
-				}
-				closures.extend(
-					self.evaluated_origins(*value)
-						.closures
-						.into_iter()
-						.filter_map(|origin| origin.callable.local())
-						.map(|lambda| {
-							self.a
-								.functions
-								.get(&lambda)
-								.and_then(|info| info.declaration)
-								.unwrap_or(lambda)
-						}),
-				);
+		let given = info.arguments.iter().filter_map(|argument| match argument {
+			Argument::Given(value)
+				if !matches!(self.view(self.strip_groups(*value)), View::Lambda { .. }) =>
+			{
+				Some(*value)
 			}
+			_ => None,
+		});
+		for value in std::iter::once(callee).chain(given) {
+			closures.extend(
+				self.evaluated_origins(value)
+					.closures
+					.into_iter()
+					.filter_map(|origin| origin.callable.local())
+					.map(|lambda| {
+						self.a
+							.functions
+							.get(&lambda)
+							.and_then(|info| info.declaration)
+							.unwrap_or(lambda)
+					}),
+			);
 		}
 		closures.sort_unstable();
 		closures.dedup();
@@ -2793,7 +2802,7 @@ impl Walker<'_> {
 		self.snapshot_closure(lambda, at);
 	}
 
-	fn snapshot_closure(&mut self, lambda: NodeId, at: NodeId) {
+	pub(crate) fn snapshot_closure(&mut self, lambda: NodeId, at: NodeId) {
 		self.a.escapes.insert(lambda);
 		self.check_escaping_module_references(lambda);
 		let captured: Vec<SymbolId> = self

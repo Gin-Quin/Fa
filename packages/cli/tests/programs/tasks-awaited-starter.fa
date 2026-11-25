@@ -4,7 +4,7 @@
 -- (backends review 2026-11-05, findings 9 and 10)
 mutable completed = 0
 
-async function run = (name: String) => {
+async function run = (name: String) mutates completed => {
 	start do {
 		console.log("{name} task starts")
 		await Task.yield()

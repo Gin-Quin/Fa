@@ -146,15 +146,7 @@ impl Walker<'_> {
 					.and_then(|expected| self.signature_of(expected));
 				let rigid = self.rigid_params.len();
 				self.rigid_params.extend(params.iter().copied());
-				let scope = self.body.scope;
-				let inside_loop = self.body.inside_loop || !self.body.loops.is_empty();
-				let saved = std::mem::replace(&mut self.body, BodyCx::new(scope));
-				self.body.inside_loop = inside_loop;
-				self.body.flow.refs = saved.flow.refs.clone();
-				self.body.flow.values = saved.flow.values.clone();
-				let ty = self.check_function(value, signature, body, owner, expected);
-				self.body = saved;
-				self.record_capture_origins(value);
+				let ty = self.check_named_function(n, value, signature, body, owner, expected);
 				self.rigid_params.truncate(rigid);
 				self.body.scope = saved_scope;
 				for key in [n, value] {
@@ -223,17 +215,7 @@ impl Walker<'_> {
 					}
 					None => None,
 				};
-				// a named function sees no facts of its surroundings (decision A11)
-				let scope = self.body.scope;
-				let inside_loop = self.body.inside_loop || !self.body.loops.is_empty();
-				let saved = std::mem::replace(&mut self.body, BodyCx::new(scope));
-				self.body.inside_loop = inside_loop;
-				self.body.flow.refs = saved.flow.refs.clone();
-				self.body.flow.values = saved.flow.values.clone();
-				let ty = self.check_function(value, signature, body, owner, expected);
-				self.body = saved;
-				self.record_capture_origins(value);
-				ty
+				self.check_named_function(n, value, signature, body, owner, expected)
 			}
 			// `function f = g then h`, `function f = chain[1..]` (compose.rs)
 			View::Compose { .. } | View::Index { .. } if annotation.is_none() => {
@@ -266,6 +248,64 @@ impl Walker<'_> {
 			self.a.symbols.symbol_mut(symbol).ty = ty;
 		}
 		TypeId::VOID
+	}
+
+	/// The body of a `function` declaration (`n`, its value `lambda`). It sees
+	/// no facts of its surroundings (decision A11), only the references it
+	/// captures. A local function that calls itself is walked again once its
+	/// effects on what it captures are known, as many times as they grow (at
+	/// most three walks, as a lambda's, `check_lambda`); the flow diagnostics
+	/// of a walk done again are dropped.
+	fn check_named_function(
+		&mut self,
+		n: NodeId,
+		lambda: NodeId,
+		signature: SignatureView<'_>,
+		body: NodeId,
+		owner: FnOwner,
+		expected: Option<FnSig>,
+	) -> TypeId {
+		let scope = self.body.scope;
+		let inside_loop = self.body.inside_loop || !self.body.loops.is_empty();
+		let mut rounds = 0u32;
+		let ty = loop {
+			rounds += 1;
+			let saved = std::mem::replace(&mut self.body, BodyCx::new(scope));
+			self.body.inside_loop = inside_loop;
+			self.body.flow.refs = saved.flow.refs.clone();
+			self.body.flow.values = saved.flow.values.clone();
+			self.push_flow_buffer();
+			let known = self.closure_effects.get(&n).cloned();
+			let nested = self.walked_functions.len();
+			self.walking_functions.push(n);
+			let ty = self.check_function(lambda, signature, body, owner, expected);
+			self.walking_functions.pop();
+			// Three walks are enough, so stopping there is sound: the places
+			// of the first walk's effects are all the function's (its own
+			// operations, and the calls of the other local functions, whose
+			// effects are final: `FN015` forbids calling a later one); only
+			// the recursive calls were missing, and they change the same
+			// places. The second walk applies them at those calls; the third
+			// one only sees the entries noted at the recursive calls, with the
+			// same places and so the same invalidations.
+			let again = rounds < 3
+				&& self.recursive_closures.contains(&n)
+				&& self.closure_effects.get(&n) != known.as_ref();
+			self.pop_flow_buffer(!again);
+			self.body = saved;
+			if !again {
+				break ty;
+			}
+			// the local functions declared in it are walked again with it
+			for symbol in self.walked_functions.split_off(nested) {
+				self.a.symbols.symbol_mut(symbol).state = crate::symbols::DeclState::Pending;
+			}
+		};
+		if let Some(symbol) = owner.symbol {
+			self.walked_functions.push(symbol);
+		}
+		self.record_capture_origins(lambda);
+		ty
 	}
 
 	/// The generic parameters of a generic lambda or function, declared in a

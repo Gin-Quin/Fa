@@ -1,0 +1,8 @@
+-- Map: a local function only reads the optional reference (no growth)
+function run = (): Integer => {
+	mutable scores: Map<String, Integer> = [("ana", 1), ("bao", 2)]
+	use score = scores.get("ana")
+	function both = (): Integer => score ?? -1
+	both()
+}
+console.log(run())

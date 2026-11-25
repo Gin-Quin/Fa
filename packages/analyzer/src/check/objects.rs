@@ -1554,7 +1554,7 @@ impl Walker<'_> {
 		if let Some(place) = self.module_place(n, target, members) {
 			return place;
 		}
-		let root = self.check_root_place(target);
+		let root = self.check_step_place(target);
 		self.memo(n, |w| {
 			let mut current = root.ty;
 			let count = members.len();
@@ -1622,7 +1622,7 @@ impl Walker<'_> {
 		target: NodeId,
 		index: NodeId,
 	) -> PlaceInfo {
-		let root = self.check_root_place(target);
+		let root = self.check_step_place(target);
 		let ty = match self.map_key(root.ty) {
 			// `map[key] = value` adds or replaces: it never fails
 			Some(key) => {
@@ -1650,6 +1650,19 @@ impl Walker<'_> {
 			assignable: root.assignable,
 			below: true,
 		}
+	}
+
+	/// The receiver of a field or an element written into: a step below the
+	/// last one is a read, so a missing key fails as `map[key]` does (it is
+	/// never inserted).
+	fn check_step_place(&mut self, target: NodeId) -> PlaceInfo {
+		let place = self.check_root_place(target);
+		if let View::Index { target: map, index } = self.view(target)
+			&& self.map_key(self.type_of(self.strip_groups(map))).is_some()
+		{
+			self.check_key_presence(target, map, index);
+		}
+		place
 	}
 
 	/// The place a field or element is written into: a place itself when it

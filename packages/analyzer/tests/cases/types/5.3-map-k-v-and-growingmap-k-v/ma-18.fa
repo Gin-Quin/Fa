@@ -1,0 +1,26 @@
+-- brief: ✓ ma-18: a key in the middle of a target, proven present or handled → 14 / 14 / 2
+type Person = { age: Integer }
+function birthday = (name: String): Integer throws KeyNotFound => {
+	mutable people: Map<String, Person> = [("ana", Person { age = 12 })]
+	people["ana"].age = 13
+	try people[name].age += 1
+	(try people[name]).age
+}
+function present = (name: String): Integer => {
+	mutable people: Map<String, Person> = [("ana", Person { age = 12 })]
+	if people.includes(name) {
+		people[name].age = 14
+	}
+	(people[name] catch _ => Person { age = 0 }).age
+}
+function last = (name: String): Integer => {
+	mutable rows: Map<String, Array<Integer>> = [("a", [1, 2])]
+	rows[name] = [3]
+	rows.size
+}
+console.log(birthday("ana") catch _ => -1)
+console.log(present("ana"))
+console.log(last("b"))
+-- prints: 14
+-- prints: 14
+-- prints: 2

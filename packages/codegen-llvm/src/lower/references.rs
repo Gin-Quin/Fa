@@ -15,7 +15,7 @@
 //!   `mutable use x` keeps that address in a slot of its own, which
 //!   `reuse x = place` changes.
 
-use fa_analyzer::analysis::Argument;
+use fa_analyzer::analysis::{Argument, FnInfo};
 use fa_analyzer::ids::{NodeId, PathId, SymbolId, TypeId};
 use fa_analyzer::symbols::{Resolution, SymbolKind};
 use fa_analyzer::syntax::View;
@@ -790,6 +790,9 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			if let Some(repr) = self.loop_item_repr(symbol)? {
 				return Ok((repr, false));
 			}
+			if let Some(place) = self.parameter_place(symbol) {
+				return Ok(place);
+			}
 			let View::Use { mut value, .. } = self.view(data.decl_node) else {
 				return Ok((self.repr_of(data.ty, node.index())?, false));
 			};
@@ -853,6 +856,48 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			}
 			_ => Ok(None),
 		}
+	}
+
+	/// The layout of the caller's place a parameter passed by pointer
+	/// designates (a local function captures it): see [`Self::parameter_place_repr`].
+	fn parameter_place(&self, symbol: SymbolId) -> Option<(Repr, bool)> {
+		let data = self.analysis.symbols.symbol(symbol);
+		let owner = (*self.scope_owners.get(&data.scope)?)?;
+		let function = self.functions.get(&owner)?;
+		let position = function
+			.info
+			.params
+			.iter()
+			.position(|param| param.symbol == symbol)?;
+		let (repr, _) = *function.params.get(position)?;
+		function.by_pointer[position]
+			.then(|| self.parameter_place_repr(&function.info, position, repr))
+	}
+
+	/// The layout of the caller's place a parameter passed by pointer
+	/// designates, and whether its address may be null: an optional
+	/// reference's element, a row of a columnar.
+	pub(super) fn parameter_place_repr(
+		&self,
+		info: &FnInfo,
+		position: usize,
+		repr: Repr,
+	) -> (Repr, bool) {
+		let (repr, nullable) = match repr {
+			Repr::Optional(element) if self.explicit_reference_parameter(info.ty, position) => {
+				(element.repr(), true)
+			}
+			repr => (repr, false),
+		};
+		let Some(sig) = info.sig else {
+			return (repr, nullable);
+		};
+		let params = self.types().params(self.types().sig(sig).params);
+		let Some(path) = params.get(position).and_then(|param| param.reference) else {
+			return (repr, nullable);
+		};
+		let roots: Vec<_> = params.iter().map(|param| param.ty).collect();
+		(self.reference_item_repr(path, &roots, repr), nullable)
 	}
 
 	/// The layout of the place of an element of `collection`: its item, or

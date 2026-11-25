@@ -1,0 +1,41 @@
+-- A `when … as` binding and optional references tested before, captured by local functions
+type Item = { name: String, count: Integer }
+type Shape = Union { Circle = { radius: Integer }, Square = { side: Integer } }
+function run = (shapes: Array<Shape>): Integer => {
+	mutable total = 0
+	for shape in shapes {
+		when shape is {
+			Shape.Circle as circle => {
+				function read = (): Integer => circle.radius
+				total += read()
+			}
+			Shape.Square as square => {
+				function read = (): Integer => square.side * 100
+				total += read()
+			}
+		}
+	}
+	total
+}
+function narrowed = (): Integer => {
+	mutable scores: Map<String, Integer> = [("ana", 4)]
+	use score = scores.get("ana")
+	if score is not none {
+		function read = (): Integer => (score ?? 0) + 1
+		return read()
+	}
+	-1
+}
+function rows = (): Integer => {
+	mutable people: Columnar<Item> = []
+	people.add({ name = "a", count = 7 })
+	use found = people.find((item) => item.count > 5)
+	if found is not none {
+		function read = (): Integer => found?.count ?? 0
+		return read()
+	}
+	-1
+}
+console.log(run([Shape.Circle { radius = 2 }, Shape.Square { side = 3 }])) -- prints: 302
+console.log(narrowed()) -- prints: 5
+console.log(rows()) -- prints: 7

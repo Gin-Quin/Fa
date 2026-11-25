@@ -3535,3 +3535,54 @@ A parameter whose type `TypeStore::consumes_parameter` accepts (a task, a value 
 ## JavaScript temporaries are numbered across a nest of functions (task 11, javascript-nested-temporaries, 2026-11-25)
 
 A nested JavaScript function (a local function, a lambda, an instance of either, a started block: everything generated through `Generator::in_function`) numbers its `$t` temporaries on from the function around it, which resumes after them. A temporary's name is therefore unique among the functions that can see it, so a captured `use` that reads through an outer `$t` is never shadowed by an inner `const $t` (it printed 4 instead of 3, or threw in the temporal dead zone). Siblings may reuse numbers: they don't see each other. At the module level (`FnCx::module_level`) nothing resumes, so every top-level function, method and instance still starts at `$t0` and no existing golden changed. Kept over naming temporaries through `Scopes::declare`: an inline temporary is declared at the start of its function, after the scopes it was allocated in are gone, so two of them could get the same name. Every name the generator invents and doesn't allocate (`temp`, `Scopes`) starts with `$`, which a Fa program cannot spell: the parameters of the generated functions (copies, formatters, drops, equalities, sums, the hot-reload and export-accessor setters: `$value`, `$a`, `$b`), rest parameters (`...$a` of a composition, `...$values` of a C binding, `...$arguments` of a promise wrapper), loop variables (`$key`, `$item`). Two of the old spellings hid a program's name (review of the task): a composition of a function named `a` threw a `TypeError` (`(...a) => b(a(...a))`), and the setter of an exported mutable named `value` discarded the write (`set v(value) { value = value; }`); the hot-reload setter had the same form. Untouched: an error class's constructor parameters (its field names; the body only copies them into `this`), and the names `Scopes` allocates, which see the enclosing scopes.
+
+## Wave E, second part: what the reviews of 16:00 decided (lead, 2026-11-25)
+
+- **Each evaluated step of a target is a reference held until the store.** `try rows[0][advance(rows)] = 7`,
+  where `advance` deletes the row the first step designates, was accepted: Bun wrote the removed row, the
+  compile-time evaluator the row that took its place, and a native lowering that computes the place first
+  would write into freed storage. It is refused with the rule of arguments that alias (`REF013`), as
+  `use row = rows[0]` followed by `row[advance(rows)] = 7` already is. Rejected: retaining the receiver in each
+  engine (three implementations of a lifetime the language does not have).
+- **A default value may read the parameters before it, not take one.** The body still owns them. The store
+  of a parameter that cannot be copied, inside a default expression of its own function, is refused; a
+  copyable one is copied.
+- **A value that cannot be copied moves like any other.** The liveness's test accepts a type whose copy copies
+  memory or a type that cannot be copied, for `let`s and parameters alike.
+- **Moving a value invalidates the references into it** (E3e), and is refused while a delayed reader still
+  reads it; **the bindings of a consumed parameter's pattern are owned** (E3f).
+- **Generic code and types that cannot be copied** (E3g): one fact per type parameter of a declaration, "the
+  body copies a value of this type", published in the interface; an instantiation binding it to a type that
+  cannot be copied is refused, naming the copy. One body must be right for every instantiation, because
+  JavaScript erases generics; ownership per instantiation is rejected for that reason.
+- **K1's scope, revised.** `contains_key`, `len` and `clear` are not written until a client calls them.
+- **The target of an assignment is checked as references taken where its steps are evaluated and used at the
+  store** (17:15, after two reviews found holes in the list of cases from two sides). `rows[0][f()] = v` gets
+  the verdict of its twin `use step = rows[0]`, `let index = f()`, `let value = v`, `step[index] = value`: the
+  reference checker already refuses the twins (`REF001`), accepts growth of the root, and refuses a reference
+  held across an `await` that lets a task invalidate it. The assignment did not ask it, because it counted the
+  receiver as used where it is written, not at the store. One exception, stricter than the twin: a later step
+  or the value that assigns the root variable of the target is refused (the engines load the old value).
+  The oracle of this rule is differential: an assignment and its hand-written twin get the same verdict.
+- **K2's result.** `value_origins` as a dense table of 96-byte rows: 2.3 to 3.0% less CPU at 2,000 files, 8 MB
+  more peak memory of 280: rolled back by its own stop rule, and K1 does not land without a client. What the
+  experiment says: a dense table pays for small rows present on most nodes, not for an 88-byte row of three
+  vectors present on 57% of them. The next step is the row, not the table: intern the value (it is `Eq` and
+  `Hash`) and keep a `u32` per node, after counting how many distinct values a unit has.
+- **An argument passed by reference is held until the call** (E7d). `show(rows[0], advance(rows))`, where
+  `advance` deletes the rows, is accepted today and natively reads freed memory. It is the assignment's defect
+  for any call: the function that creates a hidden reference for a step of a target creates one for each
+  argument passed by reference, used at the call.
+- **A value that leaves through a result position leaves as it would written directly** (E3h). The store asks
+  for the reachable results of the expression it stores (`if`, `when`, blocks, `try … catch`, `??`, `break`
+  values) and treats each as the stored value, for the consumption check and for the move flag alike. E3c lands
+  with a default value stored into its parameter by the code of `let`, so both are fixed at once.
+- **A name the generator or its runtime brings into a module cannot collide with a name of the program**, by
+  construction: it starts with `$`, or it is reserved in the scope where the program's names are allocated
+  (so the program's name is the one renamed). The names allocated through `Scopes` keep their spelling: the
+  rule is the absence of collision, not the prefix. The runtime's private bindings are reserved from its
+  source, never from a list kept by hand (task 43).
+- **A measurement's code lands only if it will be run again.** M4 answered its question (one value is 54% of the
+  value origins; 16 to 20% are distinct per walk; 3.3 of 5.2 million lookups clone the row) with 212 lines of
+  counters whose secondary counts the review found wrong: the answer is used (K3: the value interned, a `u32`
+  per node), the counters are not landed.

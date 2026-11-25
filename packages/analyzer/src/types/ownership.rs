@@ -36,7 +36,10 @@ impl TypeStore {
 	/// recursive targets are set once and never replaced, so a walk that read
 	/// only complete data is final, and a walk that read an incomplete one
 	/// answers `Unresolved` (or `Unique`, which completing other parts of the
-	/// type cannot undo). No incomplete answer is cached.
+	/// type cannot undo). No incomplete answer is cached. The two places that
+	/// set placeholder payloads before the real ones (`nominal_instance` and
+	/// the `Schema` builder) do it inside one `&mut self` call that only
+	/// builds types, so no category can be queried in between.
 	pub fn ownership(&mut self, ty: TypeId) -> Ownership {
 		if let Some(&category) = self.ownership_cache.get(&ty) {
 			return category;

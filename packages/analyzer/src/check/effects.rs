@@ -2348,6 +2348,11 @@ impl Walker<'_> {
 					let data = self.a.symbols.symbol(symbol);
 					// a declaration of another file: a `mutable` value, or a
 					// function, with what its interface says it uses
+					let named = matches!(data.kind, SymbolKind::Mutable | SymbolKind::Function);
+					if !named {
+						stack.extend(syntax::children(&self.tree, node));
+						continue;
+					}
 					let other_file = self.proxy_decl(symbol).and_then(|(module, decl)| {
 						let declared = self.s.interface(module)?.declared.get(&decl)?;
 						Some((declared.kind, declared.values_used.clone()))

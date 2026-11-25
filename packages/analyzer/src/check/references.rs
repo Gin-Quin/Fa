@@ -243,7 +243,7 @@ impl Walker<'_> {
 			}
 			let operation = self.operation_text(by);
 			let message = format!(
-				"`{operation}` (line {}) {verb} `{}`, which is evaluated before it and used after it: compute `{operation}` first with `let`",
+				"`{operation}` (line {}) {verb} `{}`, which is evaluated before it and used after it: compute the operation first with `let`",
 				self.line_of(by),
 				self.tree.text(held.node.index())
 			);
@@ -265,12 +265,24 @@ impl Walker<'_> {
 		}
 	}
 
-	/// Holds an argument until its call: a parameter is a view of it, but of
-	/// a flat value with no field, loaded when it is evaluated.
+	/// Holds an argument until its call: a parameter is a view of it, unless
+	/// its value is loaded when it is evaluated.
 	pub(crate) fn hold_argument(&mut self, value: NodeId) {
-		let ty = self.type_of(value);
-		if !(self.is_flat(ty) && self.s.types.fields_of(ty).is_empty()) {
+		if !self.is_loaded(self.type_of(value)) {
 			self.hold(value, true);
+		}
+	}
+
+	/// Whether a value of `ty` is loaded whole when it is evaluated, leaving
+	/// nothing in its place to view: a flat value with no field, or a union
+	/// of such values (an optional number).
+	fn is_loaded(&self, ty: TypeId) -> bool {
+		match self.s.types.kind(ty) {
+			TypeKind::Union(list) => {
+				let members = self.s.types.list_items(list);
+				members.iter().all(|&member| self.is_loaded(member))
+			}
+			_ => self.is_flat(ty) && self.s.types.fields_of(ty).is_empty(),
 		}
 	}
 

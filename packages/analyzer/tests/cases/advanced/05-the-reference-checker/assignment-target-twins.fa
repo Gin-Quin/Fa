@@ -99,3 +99,83 @@ function rootReplacedTwin = (at: Integer): Void throws IndexError => {
 	}
 	try held[index] = 7
 }
+
+-- a name is asked its state again at the store whatever declared it: a
+-- reference parameter, a narrowed optional one (REF001, as their twins)
+function erase = <Item>(rows: Array<Item>): Integer mutates rows => {
+	rows.delete(0)
+	0
+}
+function parameter = (rows: Array<Array<Integer>>, row: Array<Integer> in rows): Void throws IndexError mutates rows => {
+	try row[erase(rows)] = 7 -- error: REF001
+}
+function parameterTwin = (rows: Array<Array<Integer>>, row: Array<Integer> in rows): Void throws IndexError mutates rows => {
+	use held: Array<Integer> = row
+	let index = erase(rows)
+	try held[index] = 7 -- error: REF001
+}
+function optionalParameter = (rows: Array<Array<Integer>>, row: (Array<Integer> in rows)?): Void throws IndexError mutates rows => {
+	if row is not none {
+		try row[erase(rows)] += 7 -- error: REF001
+	}
+}
+function optionalParameterTwin = (rows: Array<Array<Integer>>, row: (Array<Integer> in rows)?): Void throws IndexError mutates rows => {
+	if row is not none {
+		use held: Array<Integer> = row
+		let index = erase(rows)
+		try held[index] += 7 -- error: REF001
+	}
+}
+
+-- a call returning a reference inside the target is a call like any other:
+-- its arguments are held until it runs (REF013; its twin: REF001)
+function pick = <Item>(row: Array<Item>, index: Integer): Item in row throws IndexError => try row[index]
+function callInTarget = (): Void throws IndexError => {
+	mutable rows = [[Cell { value = 1 }], [Cell { value = 2 }]]
+	(try pick(rows[0], erase(rows))).value = 7 -- error: REF013
+}
+function callInTargetTwin = (): Void throws IndexError => {
+	mutable rows = [[Cell { value = 1 }], [Cell { value = 2 }]]
+	use held = rows[0]
+	let index = erase(rows)
+	use result = try pick(held, index) -- error: REF001
+	result.value = 7
+}
+
+-- an element read inside the target holds its container while its index runs
+function readInTarget = (): Void throws IndexError => {
+	mutable rows = [[Cell { value = 1 }], [Cell { value = 2 }]]
+	(try rows[0][erase(rows)]).value = 7 -- error: REF013
+}
+
+-- stricter than the twin (decided): the replacement of the root travels as
+-- an effect, through a local function that calls another, and a `reuse`
+function indirectRoot = (): Void throws IndexError => {
+	mutable items = [1, 2]
+	function reset = (): Integer => {
+		items = [8, 9]
+		0
+	}
+	function indirect = (): Integer => reset()
+	try items[indirect()] = 7 -- error: REF013
+	try items[indirect()] += 7 -- error: REF013
+}
+function reseatedRoot = (): Void throws IndexError => {
+	mutable boxes = [[Cell { value = 1 }], [Cell { value = 2 }]]
+	mutable use owner = boxes[0]
+	try owner[do {
+		reuse owner = boxes[1] -- error: REF013
+		0
+	}] .= { value = 7 }
+}
+-- a local function that only grows the root replaces nothing: accepted
+function localGrowth = (): Integer throws IndexError => {
+	mutable items = [1, 2]
+	function more = (): Integer => {
+		items.push(3)
+		2
+	}
+	try items[more()] = 7
+	try items[2]
+}
+console.log(localGrowth() catch _ => -1) -- prints: 7

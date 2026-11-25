@@ -1,0 +1,6 @@
+-- E3c review C3: a generic identity instantiated with a task: deadlocks on
+-- Bun, Node and web
+async function compute = (value: Integer): Integer => value + 1
+function same = <Item>(item: Item): Item => item
+console.log(same(3))
+console.log(await same(start compute(1)))

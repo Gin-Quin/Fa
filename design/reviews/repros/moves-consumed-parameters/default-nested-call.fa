@@ -1,0 +1,12 @@
+-- E3c fix review: a local function in a default returns the captured parameter:
+-- accepted (a capture moved out of a closure, with E3b)
+async function compute = (value: Integer): Integer => value + 1
+function keep = (
+	tasks: Array<Task<Integer>>
+	count: Integer = do {
+		function take = (): Array<Task<Integer>> => tasks
+		let other = take()
+		other.length
+	}
+): Integer => count
+console.log(keep([start compute(1)]))

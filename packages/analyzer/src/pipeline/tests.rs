@@ -230,3 +230,94 @@ fn the_origins_of_a_type_are_kept_sorted_once_each() {
 	let copy = origins.snapshot();
 	assert_eq!(copy.get(ty).unwrap().len(), 3);
 }
+
+/// Wraps a resolver and optionally returns `None` on any read of a module after the first.
+struct CountingResolver {
+	inner: CodebaseResolver,
+	drop_second_read: bool,
+	reads: Mutex<FxHashMap<String, usize>>,
+}
+
+impl CountingResolver {
+	fn new(files: &[(String, String)], drop_second_read: bool) -> Self {
+		Self {
+			inner: CodebaseResolver::from_texts(files, None),
+			drop_second_read,
+			reads: Mutex::new(FxHashMap::default()),
+		}
+	}
+}
+
+impl crate::modules::ModuleResolver for CountingResolver {
+	fn role(&self, module: &str) -> FileRole {
+		self.inner.role(module)
+	}
+
+	fn name(&self, module: &str) -> Option<String> {
+		self.inner.name(module)
+	}
+
+	fn lookup(&self, from: &str, name: &str) -> Option<crate::modules::ModuleEntry> {
+		self.inner.lookup(from, name)
+	}
+
+	fn member(&self, folder: &str, name: &str) -> Option<crate::modules::ModuleEntry> {
+		self.inner.member(folder, name)
+	}
+
+	fn source(&self, module: &str) -> Option<Arc<str>> {
+		let mut reads = self.reads.lock().unwrap();
+		let count = reads.entry(module.to_string()).or_insert(0);
+		*count += 1;
+		if self.drop_second_read && *count > 1 {
+			return None;
+		}
+		self.inner.source(module)
+	}
+
+	fn path(&self, module: &str) -> String {
+		self.inner.path(module)
+	}
+
+	fn modules(&self) -> Vec<String> {
+		self.inner.modules()
+	}
+}
+
+#[test]
+fn parse_counts_separate_scan_cache_and_successful_reparses() {
+	let source = "export namespace = {\n\tfunction one = (): Integer => 1\n}\n".to_string();
+	let files = vec![
+		(
+			"package.fa".to_string(),
+			"export = {\n\tname = \"p\"\n\tversion = \"0.1.0\"\n}\n".to_string(),
+		),
+		("library/first.fa".to_string(), source.clone()),
+		("library/second.fa".to_string(), source.clone()),
+	];
+	let one_tree_bytes =
+		parse_module(FileId::new(0), "library/first", Arc::from(source), None).tree_bytes();
+	let options = Options {
+		threads: Some(1),
+		tree_budget: Some(one_tree_bytes),
+		..Options::default()
+	};
+
+	// Budget holds exactly one tree: 2 scanned, 1 taken from cache, 1 parsed again.
+	let mut session = Session::new();
+	session.set_resolver(Box::new(CountingResolver::new(&files, false)));
+	let report = analyze_package(&mut session, &options, None, &NoSink);
+	assert_eq!(report.stats.scan_parsed, 2);
+	assert_eq!(report.stats.trees_cached, 1);
+	assert_eq!(report.stats.parsed_again, 1);
+	assert_eq!(report.stats.tree_cache_bytes, one_tree_bytes);
+
+	// When the second source read returns None, it is not counted as a reparse.
+	let mut session = Session::new();
+	session.set_resolver(Box::new(CountingResolver::new(&files, true)));
+	let report = analyze_package(&mut session, &options, None, &NoSink);
+	assert_eq!(report.stats.scan_parsed, 2);
+	assert_eq!(report.stats.trees_cached, 1);
+	assert_eq!(report.stats.parsed_again, 0);
+	assert_eq!(report.stats.tree_cache_bytes, one_tree_bytes);
+}

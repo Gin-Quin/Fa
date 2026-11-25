@@ -601,7 +601,7 @@ impl Generator<'_> {
 		}
 		Some((
 			format!("{base}{suffix}"),
-			format!("(...args) => {helper}({async_name}{suffix}, args)"),
+			format!("(...$arguments) => {helper}({async_name}{suffix}, $arguments)"),
 		))
 	}
 

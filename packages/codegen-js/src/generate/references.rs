@@ -1747,7 +1747,7 @@ impl Generator<'_> {
 			if resource_array {
 				self.out.line(format!("{target}.length = 0;"));
 				self.out
-					.line(format!("for (const item of {temp}) {target}.push(item);"));
+					.line(format!("for (const $item of {temp}) {target}.push($item);"));
 			} else {
 				self.out.line(format!("Object.assign({target}, {temp});"));
 			}

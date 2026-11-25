@@ -257,8 +257,12 @@ pub(crate) fn print(command: &str) {
 		);
 		let _ = writeln!(
 			out,
-			"  trees streamed: dropped with their unit, {} parsed again (tree budget); peak units in flight {}",
-			first.parsed_again, first.peak_in_flight
+			"  trees streamed: dropped with their unit, {} scanned, {} cached ({}), {} parsed again (tree budget); peak units in flight {}",
+			first.scan_parsed,
+			first.trees_cached,
+			megabytes(first.tree_cache_bytes),
+			first.parsed_again,
+			first.peak_in_flight
 		);
 		for (stats, _) in &timings.pipeline {
 			workers(&mut out, stats);

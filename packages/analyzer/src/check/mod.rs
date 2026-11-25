@@ -347,6 +347,12 @@ impl PlaceInfo {
 	}
 }
 
+/// Per-node walker table: plain `FxHashMap` by default, counting wrapper under `walker-counts`.
+#[cfg(not(feature = "walker-counts"))]
+type WalkerMap<V> = FxHashMap<NodeId, V>;
+#[cfg(feature = "walker-counts")]
+type WalkerMap<V> = crate::counted::CountedMap<V>;
+
 /// The walker of one file.
 pub struct Walker<'s> {
 	/// The session: the type store, other files (M2).
@@ -484,10 +490,10 @@ pub struct Walker<'s> {
 	/// Borrowed call results, recorded once after that evaluation's effects.
 	pub(crate) effect_protected_references: Vec<SymbolId>,
 	pub(crate) invalid_reference_arguments: rustc_hash::FxHashSet<NodeId>,
-	pub(crate) reference_results: FxHashMap<NodeId, crate::flow::values::ValueOrigins>,
+	pub(crate) reference_results: WalkerMap<crate::flow::values::ValueOrigins>,
 	/// Borrowed result leaves, captured before their branch flow is joined.
-	pub(crate) value_origins: FxHashMap<NodeId, crate::flow::values::ValueOrigins>,
-	pub(crate) capture_origins: FxHashMap<NodeId, Vec<provenance::CapturedOrigins>>,
+	pub(crate) value_origins: WalkerMap<crate::flow::values::ValueOrigins>,
+	pub(crate) capture_origins: WalkerMap<Vec<provenance::CapturedOrigins>>,
 	/// Whole reference annotations in borrowing positions; nested storage is never allowed.
 	pub(crate) borrowed_type_nodes: rustc_hash::FxHashSet<NodeId>,
 	pub(crate) type_expression_root: Option<NodeId>,
@@ -503,7 +509,7 @@ pub struct Walker<'s> {
 	pub(crate) relation_pool_places: rustc_hash::FxHashSet<PlaceId>,
 	/// The effects of each local function on the places it captures, applied
 	/// at its calls (`effects.rs`), by declaration node.
-	pub(crate) closure_effects: FxHashMap<NodeId, Vec<effects::EffectEntry>>,
+	pub(crate) closure_effects: WalkerMap<Vec<effects::EffectEntry>>,
 	/// The local functions (by declaration) whose body calls them while its
 	/// captured effects are being collected: walked again (`functions.rs`).
 	pub(crate) recursive_closures: rustc_hash::FxHashSet<NodeId>,
@@ -720,9 +726,9 @@ pub fn analyze(session: &mut Session, file: FileId) {
 		common_union_fields: rustc_hash::FxHashSet::default(),
 		effect_protected_references: Vec::new(),
 		invalid_reference_arguments: rustc_hash::FxHashSet::default(),
-		reference_results: FxHashMap::default(),
-		value_origins: FxHashMap::default(),
-		capture_origins: FxHashMap::default(),
+		reference_results: WalkerMap::default(),
+		value_origins: WalkerMap::default(),
+		capture_origins: WalkerMap::default(),
 		borrowed_type_nodes: rustc_hash::FxHashSet::default(),
 		type_expression_root: None,
 		reference_parameters: FxHashMap::default(),
@@ -736,7 +742,7 @@ pub fn analyze(session: &mut Session, file: FileId) {
 		iterator_locals: FxHashMap::default(),
 		relations: relations::RelationState::default(),
 		relation_pool_places: rustc_hash::FxHashSet::default(),
-		closure_effects: FxHashMap::default(),
+		closure_effects: WalkerMap::default(),
 		recursive_closures: rustc_hash::FxHashSet::default(),
 		walking_functions: Vec::new(),
 		walked_functions: Vec::new(),
@@ -797,6 +803,18 @@ pub fn analyze(session: &mut Session, file: FileId) {
 	// the values never used (unused.rs)
 	walker.report_unused();
 
+	#[cfg(feature = "walker-counts")]
+	crate::counted::record_file(
+		walker.s.module(file),
+		walker.tree.nodes.len(),
+		[
+			walker.value_origins.snapshot("value_origins"),
+			walker.reference_results.snapshot("reference_results"),
+			walker.capture_origins.snapshot("capture_origins"),
+			walker.closure_effects.snapshot("closure_effects"),
+		],
+	);
+
 	let Walker {
 		s, mut a, output, ..
 	} = walker;
@@ -805,6 +823,16 @@ pub fn analyze(session: &mut Session, file: FileId) {
 	a.diagnostics.extend(output);
 	s.put_analysis(file, a);
 }
+
+/// Compile-time check that the four candidate walker fields keep their plain
+/// `FxHashMap` types when `walker-counts` is off.
+#[cfg(not(feature = "walker-counts"))]
+const _: fn(&Walker<'_>) = |walker| {
+	let _: &FxHashMap<NodeId, crate::flow::values::ValueOrigins> = &walker.value_origins;
+	let _: &FxHashMap<NodeId, crate::flow::values::ValueOrigins> = &walker.reference_results;
+	let _: &FxHashMap<NodeId, Vec<provenance::CapturedOrigins>> = &walker.capture_origins;
+	let _: &FxHashMap<NodeId, Vec<effects::EffectEntry>> = &walker.closure_effects;
+};
 
 impl Walker<'_> {
 	/// Checks an expression in value position and returns its type. `expected`

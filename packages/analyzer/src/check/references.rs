@@ -197,9 +197,16 @@ impl Walker<'_> {
 		let Some(&place) = places.first().filter(|_| self.body.flow.reachable) else {
 			return;
 		};
-		let name = self.s.types.syms.intern("");
-		let symbol = Symbol::new(name, SymbolKind::Use, node, self.span(node));
-		let symbol = self.a.symbols.unnamed(symbol);
+		let symbol = match self.unnamed.get(&node) {
+			Some(&symbol) => symbol,
+			None => {
+				let name = self.s.types.syms.intern("");
+				let symbol = Symbol::new(name, SymbolKind::Use, node, self.span(node));
+				let symbol = self.a.symbols.unnamed(symbol);
+				self.unnamed.insert(node, symbol);
+				symbol
+			}
+		};
 		self.a.symbols.symbol_mut(symbol).ty = ty;
 		self.bind_reference(symbol, place, places, node);
 		self.held.push(Held {

@@ -254,14 +254,11 @@ impl SymbolTable {
 		(id, previous)
 	}
 
-	/// The symbol with no scope of the node `symbol.decl_node`, which no name
-	/// finds: the reference held to an evaluated expression (references.rs).
+	/// A symbol in no scope, which no name finds: the reference held to an
+	/// evaluated expression (references.rs).
 	pub fn unnamed(&mut self, symbol: Symbol) -> SymbolId {
 		let id = SymbolId::new(self.symbols.len());
-		let id = *self.by_decl.entry(symbol.decl_node).or_insert(id);
-		if id.index() == self.symbols.len() {
-			self.symbols.push(symbol);
-		}
+		self.symbols.push(symbol);
 		id
 	}
 

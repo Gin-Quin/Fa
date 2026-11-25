@@ -1,0 +1,12 @@
+-- The map of a plain `=` that inserts is not held: the value may add keys (map entries are stable),
+-- the new key is inserted at the store.
+function addScore = (scores: Map<String, Integer>): Integer mutates scores => {
+	for key in 0..64 {
+		scores["k{key}"] = key
+	}
+	4
+}
+mutable scores: Map<String, Integer> = [("ana", 1)]
+scores["bao"] = addScore(scores)
+console.log("{scores.size} {scores["bao"] catch _ => -1} {scores["k63"] catch _ => -1}")
+-- prints: 66 4 63

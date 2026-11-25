@@ -1,0 +1,7 @@
+-- A lambda given to a function that only calls it doesn't escape: it reads
+-- the module-level reference during the call (review f04).
+-- prints: 2
+mutable numbers: Array<Integer> = [1, 2, 3]
+use first = numbers[0]
+function twice = (read: () => Integer): Integer => read() * 2
+console.log(twice(() => first))

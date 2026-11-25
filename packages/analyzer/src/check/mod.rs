@@ -459,6 +459,9 @@ pub struct Walker<'s> {
 	/// lambda of the top-level code, with the first read: refused when the
 	/// lambda escapes (`references.rs`, `REF022`).
 	pub(crate) module_reference_reads: FxHashMap<NodeId, Vec<(SymbolId, NodeId)>>,
+	/// The parameters their function stores where they outlive the call
+	/// (`effects.rs`, `keep_parameter`): a closure given for one escapes.
+	pub(crate) kept_parameters: rustc_hash::FxHashSet<SymbolId>,
 	/// The readers and module-level references already reported.
 	pub(crate) module_reference_reported: rustc_hash::FxHashSet<(NodeId, SymbolId)>,
 	/// The members naming a field common to every alternative of an anonymous
@@ -671,6 +674,7 @@ pub fn analyze(session: &mut Session, file: FileId) {
 		aliases: FxHashMap::default(),
 		module_reference_reads: FxHashMap::default(),
 		module_reference_reported: rustc_hash::FxHashSet::default(),
+		kept_parameters: rustc_hash::FxHashSet::default(),
 		common_union_fields: rustc_hash::FxHashSet::default(),
 		effect_protected_references: Vec::new(),
 		invalid_reference_arguments: rustc_hash::FxHashSet::default(),

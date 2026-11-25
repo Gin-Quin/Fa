@@ -1,0 +1,14 @@
+-- A lambda given to a function that stores its parameter escapes: it can't read a module-level reference (review h31).
+type Person = { name: String }
+mutable people: Pool<Person> = []
+use ana = people.add(Person { name = "Ana, a name beyond the inline storage" })
+mutable handlers: Array<() => String> = []
+function register = (handler: () => String) mutates handlers => {
+	handlers.push(handler)
+}
+register(() => ana.name) -- error: REF022
+people.clear()
+people.add(Person { name = "Bao, another name beyond the inline storage" })
+for handler in handlers {
+	console.log(handler())
+}

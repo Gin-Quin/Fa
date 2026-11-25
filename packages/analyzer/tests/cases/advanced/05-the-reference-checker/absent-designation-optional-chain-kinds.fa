@@ -60,6 +60,24 @@ function reseated = (index: Integer): String => {
 	"{rows} {row?.length ?? -1}"
 }
 
+function reuseAbsent = (index: Integer): String => {
+	mutable rows: Array<Array<Integer>> = [[1], [2, 3]]
+	mutable use row = rows.get(0)
+	reuse row = rows.get(index)
+	row?.push(5)
+	"{rows} {row?.length ?? -1} {row is none} {row == none}"
+}
+
+function bytesReuse = (index: Integer): String => {
+	let chunks: Array<Bytes> = [Bytes.from([1, 2]), Bytes.from([3])]
+	mutable use chunk = chunks.get(0)
+	reuse chunk = chunks.get(index)
+	let words: Array<String> = ["one", "three"]
+	mutable use word = words.get(1)
+	reuse word = words.get(index)
+	"{chunk?.length ?? -1} {word ?? "none"} {chunk == none} {word is not none}"
+}
+
 function texts = (index: Integer): String => {
 	let words: Array<String> = ["one", "three"]
 	use word = words.get(index)
@@ -84,6 +102,10 @@ export function = () => {
 	console.log(returned(1))         -- prints: [[1], [2, 3, 7]] 3
 	console.log(returned(4))         -- prints: [[1], [2, 3]] -1
 	console.log(reseated(0))         -- prints: [[1], [2, 3]] -1
+	console.log(reuseAbsent(1))      -- prints: [[1], [2, 3, 5]] 3 false false
+	console.log(reuseAbsent(9))      -- prints: [[1], [2, 3]] -1 true true
+	console.log(bytesReuse(1))       -- prints: 1 three false true
+	console.log(bytesReuse(7))       -- prints: -1 none true false
 	console.log(texts(1), texts(2))  -- prints: 5 THREE -1 none
 	console.log(bytes(0), bytes(2))  -- prints: 2 -1
 	console.log(library.grownLength([[1]], 0, 2), library.grownLength([["a"]], 3, "b")) -- prints: 2 -1

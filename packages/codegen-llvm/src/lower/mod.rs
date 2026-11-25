@@ -3307,7 +3307,10 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 		match self.view(target) {
 			View::Group(inner) | View::Try(inner) => self.assignment_operands(inner),
 			View::Access { target, .. } => self.assignment_operands(target),
-			View::Index { target: receiver, index } => {
+			View::Index {
+				target: receiver,
+				index,
+			} => {
 				if !self.assignment_operands(receiver)? {
 					return Ok(false);
 				}

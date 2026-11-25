@@ -1461,7 +1461,8 @@ impl Generator<'_> {
 				path,
 				"Map#get"
 					| "Map#getOrInsert"
-					| "Array#get" | "Array#find"
+					| "Array#get"
+					| "Array#find"
 					| "OrderedColumnar#get"
 					| "OrderedColumnar#find"
 					| "OrderedColumnar#add"
@@ -1682,7 +1683,8 @@ impl Generator<'_> {
 						|| matches!(
 							self.analysis.symbols.symbol(root).kind,
 							SymbolKind::Parameter { .. } | SymbolKind::SelfParameter
-						) || self.is_module_value(root)
+						)
+						|| self.is_module_value(root)
 				})
 			}
 			_ => false,
@@ -1696,7 +1698,8 @@ impl Generator<'_> {
 					|| matches!(
 						self.analysis.symbols.symbol(root).kind,
 						SymbolKind::Parameter { .. } | SymbolKind::SelfParameter
-					) || self.is_module_value(root)
+					)
+					|| self.is_module_value(root)
 			})
 	}
 

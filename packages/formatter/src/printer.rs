@@ -2052,7 +2052,8 @@ impl<'a> Printer<'a> {
 			|| matches!(
 				self.tree.at(*value),
 				Node::Assignment { .. } | Node::Spread { .. }
-			) || self.comments.any_before(self.end(index))
+			)
+			|| self.comments.any_before(self.end(index))
 		{
 			return None;
 		}

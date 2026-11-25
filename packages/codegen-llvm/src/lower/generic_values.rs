@@ -580,11 +580,10 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					.enumerate()
 					.any(|(index, &(owner, position, _))| {
 						owner != producer.node || position as usize != index
-					}) || producer
-				.methods
-				.iter()
-				.any(|(owner, position, _)| *owner != producer.node || *position as usize >= count)
-			{
+					})
+				|| producer.methods.iter().any(|(owner, position, _)| {
+					*owner != producer.node || *position as usize >= count
+				}) {
 				return Err(self.unsupported(
 					node.index(),
 					"an incomplete generic declaration owner (split build)",

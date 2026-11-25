@@ -830,10 +830,11 @@ impl Walker<'_> {
 			|| self.body.flow.ref_state(symbol).is_some_and(|state| {
 				let state = self.facts.refs.get(state);
 				state.readonly || state.places.iter().any(|&place| self.readonly_place(place))
-			}) || self
-			.reference_parameters
-			.get(&symbol)
-			.is_some_and(|&place| self.readonly_place(place));
+			})
+			|| self
+				.reference_parameters
+				.get(&symbol)
+				.is_some_and(|&place| self.readonly_place(place));
 		if !readonly {
 			return false;
 		}

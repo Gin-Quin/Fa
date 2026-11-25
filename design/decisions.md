@@ -3433,14 +3433,15 @@ and gave `.=` the fields' values one by one (`point .= { x = point.y, y = point.
 ## A function argument's changes count for arguments that alias (task 41, callback-argument-effects, 2026-11-25)
 
 At a call, the places a function argument changes through what it captures are changed by the call for
-the overlap check of `REF013` (`check_function_argument_aliasing`, `check/effects.rs`): a function
-literal's, recorded where it is created (`check_lambda` → `value_changes`), and a local function's, by
-declaration (`closure_effects`). They must not overlap another argument (the receiver included), a place the
-call itself changes (a module-level value changed through the callee's effects, even through a function it
-calls), nor a module-level `mutable` value the callee's body names, or the body of a function of this file it
-names, transitively (`module_values_named`, shared with `check_module_read_aliasing`, which follows the
-functions a callee calls too). Only function-typed arguments are looked at. So `runWith(items, () => items.push(4))`, where `runWith` does
-`items[0] += action()`, is refused at the call; inside the callee nothing changes: an assignment whose
-value calls a function parameter is covered, because the caller can't give it a function that changes a
-place the callee was also given or names. A kept parameter needs no exception: a closure that escapes
-copies its captures (`REF021` on its writes), so it changes nothing of the caller.
+the overlap check of `REF013`. One loop, the callback loop of `check_aliasing` (`check/effects.rs`), checks
+both directions for each function argument (a literal, or a local function given by name): the references
+it reads against the places the call changes (as before), and the places it changes (a literal's,
+recorded where it is created, `check_lambda` → `value_changes`; a local function's, `closure_effects` of
+its declaration) against what the callee uses: its other arguments and receiver, the places the call
+changes (a module-level value changed through the callee's effects), what a local callee captures, and the
+module-level `mutable` values it uses: for a function of this file, those it or the functions it calls
+name (`module_values_used`, computed once per function and remembered in the walker, shared with
+`check_module_read_aliasing`; no per-function summary of the module values used existed: the interface's
+`declared.uses` lists direct uses, for other files); for a function of another file, the interface's
+declared uses (`external_module_values`, shared with `check_external_read_aliasing`). A kept parameter needs
+no exception: a closure that escapes copies its captures (`REF021`).

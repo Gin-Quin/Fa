@@ -845,6 +845,40 @@ fn check_fix_reports_the_files_changed_when_one_fails() {
 	assert_eq!(fs::read_to_string(&read_only).unwrap(), awaiting);
 }
 
+/// In a workspace, every package is fixed before any is checked: a fix in a
+/// dependency doesn't leave its old error in the package that uses it.
+#[test]
+fn check_fix_checks_the_workspace_after_fixing_every_package() {
+	let cache = scratch("fix-order-cache");
+	let root = scratch("fix-order");
+	fs::write(root.join("workspace.fa"), "export = { name = \"order\" }\n").unwrap();
+	let awaiting = "export async function = (): Integer throws ParseError => await try one()\n";
+	for (name, files) in [
+		(
+			"a",
+			vec![
+				("dependencies.fa", "export = { dependency = \"../b\" }\n"),
+				(
+					"library/uses.fa",
+					"export async function = (): Integer throws ParseError => try await dependency.x()\n",
+				),
+			],
+		),
+		("b", vec![("library/x.fa", awaiting)]),
+	] {
+		let package = scratch_package(
+			&format!("fix-order-{name}"),
+			&format!("export = {{ name = \"{name}\" }}\n"),
+			&files,
+		);
+		fs::create_dir_all(root.join("packages")).unwrap();
+		fs::rename(&package, root.join("packages").join(name)).unwrap();
+	}
+	let (stdout, stderr, code) = fa(&["check", "--fix", "--format=json"], &root, &cache);
+	assert_eq!((stdout.as_str(), code), ("", 0), "{stderr}");
+	assert!(stderr.contains("library/x.fa: 1 fix applied"), "{stderr}");
+}
+
 /// `fa check --fix` never edits a file through a symbolic link, the file
 /// itself or a folder of its path.
 #[test]

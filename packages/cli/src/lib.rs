@@ -488,36 +488,44 @@ fn check(arguments: &[OsString]) -> i32 {
 		);
 		return 1;
 	}
-	on_selection(path.as_deref(), Implements::All, "check", |path| {
-		check_one(path, format, fix)
-	})
+	// every selected package is fixed before any is checked: a fix in a
+	// package another one uses must not leave the other's old error
+	let fixed = if fix {
+		on_selection(path.as_deref(), Implements::All, "check", fix_one)
+	} else {
+		0
+	};
+	let checked = on_selection(path.as_deref(), Implements::All, "check", |path| {
+		check_one(path, format)
+	});
+	if checked == 0 { fixed } else { checked }
 }
 
-/// `fa check` of one file or package; with `--fix`, the fixes of its
-/// diagnostics are applied and the program is checked again.
-fn check_one(path: Option<&Path>, format: report::Format, fix: bool) -> i32 {
-	let Some((mut report, mut errors)) = diagnose(path) else {
+/// `fa check` of one file or package.
+fn check_one(path: Option<&Path>, format: report::Format) -> i32 {
+	let Some((report, errors)) = diagnose(path) else {
 		return 1;
 	};
-	if fix {
-		let fixed = report.apply_fixes();
-		for (path, count) in &fixed.changed {
-			let plural = if *count == 1 { "" } else { "es" };
-			eprintln!("{path}: {count} fix{plural} applied");
-		}
-		for failure in &fixed.failures {
-			crate::color::eprintln_message(failure);
-		}
-		if !fixed.changed.is_empty() {
-			let Some(again) = diagnose(path) else {
-				return 1;
-			};
-			(report, errors) = again;
-		}
-		errors |= !fixed.failures.is_empty();
-	}
 	report.print(format);
 	i32::from(errors)
+}
+
+/// `fa check --fix` of one file or package: the fixes of its diagnostics
+/// applied, one line per file changed and per failure on stderr; 1 when a
+/// file couldn't be fixed.
+fn fix_one(path: Option<&Path>) -> i32 {
+	let Some((report, _)) = diagnose(path) else {
+		return 1;
+	};
+	let fixed = report.apply_fixes();
+	for (path, count) in &fixed.changed {
+		let plural = if *count == 1 { "" } else { "es" };
+		eprintln!("{path}: {count} fix{plural} applied");
+	}
+	for failure in &fixed.failures {
+		crate::color::eprintln_message(failure);
+	}
+	i32::from(!fixed.failures.is_empty())
 }
 
 /// The diagnostics of one file or package, and whether one is an error;

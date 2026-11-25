@@ -2316,23 +2316,30 @@ pub(crate) struct Borrow {
 
 impl Walker<'_> {
 	/// The fix of `await try operand` (`E-ERR-8`): `try` moved before
-	/// `await`. Only where it is certain: the operand is a call of a
-	/// function that isn't an `async` function returning a `Task` (there,
-	/// `try await f()` would give the task, not its result), outside the
-	/// operand of a `catch` (which may handle the error instead), and not in
-	/// a pair holding another `await` (`await try await f()`), whose order
-	/// one swap doesn't prove.
+	/// `await`. Only where it is certain: the operand is a call whose
+	/// result is not and may not be a `Task` (its analysed type, and the
+	/// declared return of its function: a type parameter may be one), since
+	/// `try await f()` would then give the task, outside the operand of a
+	/// `catch` (which may handle the error instead), and not in a pair
+	/// holding another `await` (`await try await f()`), whose order one swap
+	/// doesn't prove.
 	fn order_fix(&self, awaited: NodeId, keyword: NodeId, operand: NodeId) -> Option<Fix> {
-		let View::Call { callee, .. } = self.view(self.strip_groups(operand)) else {
+		let call = self.strip_groups(operand);
+		let View::Call { callee, .. } = self.view(call) else {
 			return None;
 		};
-		let async_task_factory = match self.s.types.kind(self.type_of(callee)) {
-			TypeKind::Function(signature) => {
-				let signature = self.s.types.sig(signature);
-				signature.is_async && matches!(self.s.types.kind(signature.ret), TypeKind::Task(..))
-			}
-			_ => true,
+		let may_be_task = |ty: TypeId| {
+			self.s.types.is_recovering(ty)
+				|| matches!(
+					self.s.types.kind(ty),
+					TypeKind::Task(..) | TypeKind::Param(_) | TypeKind::ImplicitParam(..)
+				)
 		};
+		let async_task_factory = may_be_task(self.type_of(call))
+			|| match self.s.types.kind(self.type_of(callee)) {
+				TypeKind::Function(signature) => may_be_task(self.s.types.sig(signature).ret),
+				_ => true,
+			};
 		if async_task_factory || self.inside_catch() || self.is_awaited_try_operand(awaited) {
 			return None;
 		}

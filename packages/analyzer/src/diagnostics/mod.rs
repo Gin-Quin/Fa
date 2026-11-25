@@ -539,16 +539,23 @@ mod tests {
 		assert_eq!(fixed_body("await try await one()"), None);
 	}
 
-	/// A factory of tasks: the swap is certain for a plain function, not
-	/// for an `async` one, whose `try await` would give the task.
+	/// No fix when the awaited call's result is or may be a task: a task
+	/// factory (plain or `async`), and a generic `async` function whose
+	/// result is inferred as one (`try await` would give the task).
 	#[test]
 	fn the_fix_of_a_try_after_await_reads_what_is_awaited() {
-		let fixes = |modifier: &str| {
-			let text = format!(
+		let factory = |modifier: &str| {
+			format!(
 				"{modifier}function outer = (): Task<Integer> throws ParseError => {{\n\
 				\tlet _n = try Integer.parse(\"9\")\n\tstart do {{ 7 }}\n}}\n\
 				async function total = (): Integer throws ParseError | Cancelled => await try outer()\n"
-			);
+			)
+		};
+		let generic = "async function outer = <Value>(value: Value): Value throws ParseError => {\n\
+			\tlet _number = try Integer.parse(\"9\")\n\tvalue\n}\n\
+			async function total = (): Integer throws ParseError | Cancelled => {\n\
+			\tlet result = await try outer(start do { 7 })\n\tresult\n}\n";
+		for text in [factory(""), factory("async "), generic.to_string()] {
 			let (session, file) = crate::analyze_source(&text);
 			let diagnostics = session.diagnostics(file);
 			assert!(
@@ -557,10 +564,8 @@ mod tests {
 					.any(|diagnostic| diagnostic.code.id == "E-ERR-8"),
 				"{diagnostics:?}"
 			);
-			apply_fixes(&text, diagnostics).1
-		};
-		assert_eq!(fixes(""), 1);
-		assert_eq!(fixes("async "), 0);
+			assert_eq!(apply_fixes(&text, diagnostics).1, 0, "{text}");
+		}
 	}
 
 	#[test]

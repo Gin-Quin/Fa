@@ -386,12 +386,6 @@ impl Walker<'_> {
 	fn collect_params(&self, ty: TypeId, out: &mut Vec<ParamId>, depth: u32) {
 		let types = &self.s.types;
 		if depth > 32 || !types.flags(ty).contains(TypeFlags::HAS_PARAM) {
-			if let TypeKind::NamedUnion(nominal, _) | TypeKind::Member(nominal, _) = types.kind(ty)
-			{
-				for &arg in types.list_items(types.nominal(nominal).args) {
-					self.collect_params(arg, out, depth + 1);
-				}
-			}
 			return;
 		}
 		match types.kind(ty) {
@@ -437,6 +431,11 @@ impl Walker<'_> {
 			TypeKind::Collection(_, item, key) => {
 				self.collect_params(item, out, depth + 1);
 				self.collect_params(key, out, depth + 1);
+			}
+			TypeKind::NamedUnion(nominal, _) | TypeKind::Member(nominal, _) => {
+				for &argument in types.list_items(types.nominal(nominal).args) {
+					self.collect_params(argument, out, depth + 1);
+				}
 			}
 			_ => {}
 		}

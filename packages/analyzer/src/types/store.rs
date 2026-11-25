@@ -1720,8 +1720,12 @@ impl TypeStore {
 			TypeKind::Enum(..) | TypeKind::EnumMember(..) => {
 				scalar.with_runtime_kind(RuntimeKind::Number)
 			}
-			TypeKind::NamedUnion(..) | TypeKind::Member(..) => {
-				F::COMPARABLE.with_runtime_kind(RuntimeKind::Object)
+			// the payloads are not walked: the arguments say what they hold
+			TypeKind::NamedUnion(nominal, _) | TypeKind::Member(nominal, _) => {
+				let arguments = self.list_items(self.nominal(nominal).args).iter().copied();
+				let inherited =
+					self.aggregate(arguments, F::empty()) & (F::HAS_PARAM | F::HAS_UNKNOWN);
+				(inherited | F::COMPARABLE).with_runtime_kind(RuntimeKind::Object)
 			}
 			// a JavaScript number up to 32 flags, a `bigint` above (D14)
 			TypeKind::Fields(_) if self.fields_width_of_kind(kind) > 32 => {

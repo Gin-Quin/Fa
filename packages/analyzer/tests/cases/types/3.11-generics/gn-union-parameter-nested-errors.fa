@@ -1,0 +1,10 @@
+-- note: the substituted result of a nested generic union is checked like any other (audit T2)
+type Outcome<Value, Failure> = Union {
+	Done = Value
+	Failed = Failure
+}
+function wrap = <Item>(item: Item): Array<Outcome<Item, String>> => [Outcome.Done(item)]
+function fallbackOf = <Item>(_outcomes: Array<Outcome<Item, String>>, fallback: Item): Item => fallback
+let wrong: Array<Outcome<String, String>> = wrap(1) -- error: E-TYPE-1
+let outcomes: Array<Outcome<Integer, String>> = [Outcome.Done(1)]
+let mixed: String = fallbackOf(outcomes, "two") -- error: E-TYPE-1

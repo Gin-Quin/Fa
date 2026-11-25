@@ -3268,3 +3268,29 @@ count", and asked for Bun's data layout.
 8. **Going below about 60,000 lines of analyzer means removing rules of the language**, not code: that
    is the owner's decision and is not taken here.
 
+
+## E2. One transfer for every stored value (2026-11-25)
+
+Decided by the engineer of E2 (implementation details):
+
+- **`fa_analyzer::lower::copies::transfer`** gives the `Transfer` (`Fresh`, `Move`, `Copy`, `Share`)
+  of a value stored into a destination (`mutable` or not); `copies` is `transfer(…) == Copy` for a
+  type that owns memory on the target. `Fresh` has no place root, `Move` is `NodeFlags::MOVE`, a call
+  flagged `PLACE` is a `Copy`, a place is a `Copy` into a mutable destination or from a place that may
+  change, a `Share` otherwise.
+- **A place's root is a `PlaceRoot`**: `Local(SymbolId)` or `Module(DeclKey)`, a module-level value
+  of another file. `place_root` keeps answering the local symbol only (its readers ask about a local:
+  the LLVM generator, the regions, the JavaScript references); `value_place_root` returns the
+  `PlaceRoot`. The regions keep the local roots only (`PlaceRoot::local`): their rejection is the
+  conservative side.
+- **An imported `export mutable` value is a place that may change**: the checker, when it turns a
+  proxy into `Resolution::External`, records the key in `Analysis::mutable_imports` if the proxy is
+  reassignable. `let snapshot = counters` of an `export mutable` copies, as for a `mutable` of the
+  file (the page's rule for ordinary values).
+- **A loop's value is read from a place when one of its `break` values is** (`Analysis::loop_results`
+  in `value_place_root`). `result_inputs` stays syntactic: the moves checker reads it and is not
+  changed here.
+- **JavaScript**: the returned value and the destructuring call `transfer`; the goldens stay
+  byte-identical. The returned value keeps one rule of its own: a local the function owns (a
+  `mutable`, or a `let` of a fresh value) is returned without a copy, which is a move the liveness
+  does not grant yet (see `design/todo.md`).

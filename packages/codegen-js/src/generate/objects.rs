@@ -299,7 +299,7 @@ impl Generator<'_> {
 						.iter()
 						.find(|field| field.name == *name)
 						.map_or(TypeId::UNKNOWN, |field| field.ty);
-					if self.is_composite(ty) && self.place_root(*node).is_some() {
+					if self.is_composite(ty) && self.transfer(*node, true) == Transfer::Copy {
 						Some(self.copy_value(read, ty))
 					} else {
 						Some(read)

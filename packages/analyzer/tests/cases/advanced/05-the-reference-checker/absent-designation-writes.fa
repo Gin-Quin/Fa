@@ -124,3 +124,12 @@ function invalidated = (index: Integer): String => {
 	}
 	"{values}"
 }
+-- an alias of an invalidated reference: the invalidation alone
+function invalidatedAlias = (index: Integer): String => {
+	mutable values: Array<Integer> = [1, 2]
+	mutable use slot = values.get(index)
+	values.push(3)
+	mutable use other = slot                   -- error: REF001
+	other = 5
+	"{values}"
+}

@@ -1,0 +1,11 @@
+function run = (index: Integer): String => {
+	mutable values: Array<Integer?> = [1, 2]
+	mutable use slot = values.get(index)
+	mutable use other = values[0]
+	if slot is not none {
+		reuse other = slot
+	}
+	other = 5   -- valid: other designates values[0] or an existing element
+	"{values}"
+}
+console.log(run(1), run(7))   -- expected [1, 5] [5, 2]

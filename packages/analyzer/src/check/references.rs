@@ -1690,10 +1690,14 @@ impl Walker<'_> {
 
 	/// The lookup, or the `none` of a `reuse`, that may have left the
 	/// reference `symbol` designating nothing here: `None` when it designates
-	/// a place, or when a narrowing proves it (`if slot is not none`).
+	/// a place, or when a narrowing proves it (`if slot is not none`), or
+	/// when it is invalidated (`REF001`/`REF002` say what to fix).
 	pub(super) fn absent_designation(&mut self, symbol: SymbolId) -> Option<NodeId> {
-		let state = self.body.flow.ref_state(symbol)?;
-		let origin = self.facts.refs.get(state).absent?;
+		let state = self.facts.refs.get(self.body.flow.ref_state(symbol)?);
+		if state.invalidated.is_some() {
+			return None;
+		}
+		let origin = state.absent?;
 		let current = self.current_type(symbol);
 		self.has_none(current).then_some(origin)
 	}

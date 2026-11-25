@@ -550,6 +550,7 @@ bitflags! {
 		/// instead of copied (native: no copy and no drop of the source;
 		/// JavaScript: no copy, D15). Only for values that a copy would
 		/// duplicate (objects, collections, strings, unions holding them).
+		#[deprecated(note = "raw contract: read through fa_analyzer::lower, design/resolved-forms.md")]
 		const MOVE = 1 << 14;
 		/// The expression can fail with an error.
 		const CAN_FAIL = 1 << 15;
@@ -626,6 +627,7 @@ pub struct Analysis {
 	/// value's fields that the node's type has).
 	pub forwards: FxHashMap<NodeId, NodeId>,
 	/// Reachable break values of each loop expression, targeting that loop.
+	#[deprecated(note = "raw contract: read through fa_analyzer::lower, design/resolved-forms.md")]
 	pub loop_results: FxHashMap<NodeId, Vec<NodeId>>,
 	/// The module-level values of other files this file reads that may be
 	/// assigned later (`export mutable`): places that may change.

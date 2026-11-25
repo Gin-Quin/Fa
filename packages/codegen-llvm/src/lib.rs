@@ -11,6 +11,10 @@
 //! (see `scripts/setup-llvm.sh` and `build.rs`): check [`llvm_available`].
 //! See `design/llvm-backend-plan.md`.
 
+// The boundary of the engines (design/resolved-forms.md §5.1): no raw read of the analysis
+// outside a function marked `#[expect(deprecated, reason = "raw: <family>")]`, and no stale mark.
+#![deny(deprecated, unfulfilled_lint_expectations)]
+
 /// Whether this build of the crate links LLVM (`LLVM_SYS_181_PREFIX` was set).
 pub const fn llvm_available() -> bool {
 	cfg!(fa_llvm)

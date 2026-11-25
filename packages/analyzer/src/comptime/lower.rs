@@ -743,6 +743,7 @@ impl<'a> Lowerer<'a> {
 	}
 
 	/// Lowers an expression or a statement.
+	#[expect(deprecated, reason = "raw: 3")]
 	pub fn expr(&mut self, n: NodeId) -> Expr {
 		if let Some(&(_, slot)) = self.chain_values.iter().rev().find(|&&(node, _)| node == n) {
 			return Expr::Local(slot);
@@ -1238,6 +1239,7 @@ impl<'a> Lowerer<'a> {
 		)
 	}
 
+	#[expect(deprecated, reason = "raw: 4")]
 	fn mark_reference_result(&mut self, value: NodeId) {
 		match syntax::view(self.tree, value) {
 			View::Group(inner) | View::Try(inner) | View::Do(inner) | View::Return(Some(inner)) => {

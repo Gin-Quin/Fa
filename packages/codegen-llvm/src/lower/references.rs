@@ -212,6 +212,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		self.prepare_reference_values(roots.into_iter().collect());
 	}
 
+	#[expect(deprecated, reason = "raw: 4")]
 	fn prepare_reference_values(&mut self, roots: Vec<NodeId>) {
 		let mut pending = roots;
 		let mut values = rustc_hash::FxHashSet::default();

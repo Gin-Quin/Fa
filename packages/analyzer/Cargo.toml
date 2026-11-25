@@ -15,3 +15,6 @@ hashbrown = "0.14"
 smallvec = { version = "1.13", features = ["union", "const_generics"] }
 ethnum = "1.5"
 bitflags = "2"
+
+[dev-dependencies]
+trybuild = "1"

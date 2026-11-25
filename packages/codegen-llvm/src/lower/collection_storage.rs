@@ -302,6 +302,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		}
 	}
 
+	#[expect(deprecated, reason = "raw: 1")]
 	pub(super) fn collection_returned_binding(&mut self, symbol: SymbolId) -> bool {
 		let data = self.analysis.symbols.symbol(symbol);
 		if data.kind != SymbolKind::Let

@@ -3438,3 +3438,13 @@ and gave `.=` the fields' values one by one (`point .= { x = point.y, y = point.
   map target stays at the store (its key expression is still evaluated first). The JavaScript helper, the
   interpreter and the native path change together; natively `=` and the compound assignments become one
   path and `assignment_operands` / `Frame::evaluated_operands` are deleted.
+
+## F1. The boundary of the engines fires: proof on three items (forms/boundary-proof, 2026-11-25)
+
+Task 1 of `design/resolved-forms.md` §7.3. Implementation details, decided by the engineer:
+
+- **Marked**: `View::Fallback`, `Analysis::loop_results`, `NodeFlags::MOVE`, each `#[deprecated(note = "raw contract: read through fa_analyzer::lower, design/resolved-forms.md")]`. Nothing else.
+- **The lint fires on a constant made by `bitflags!`** (bitflags 2.13, rustc 1.100): "use of deprecated associated constant `NodeFlags::MOVE`". The fallback of the note (a marked accessor) is not needed. Marking a variant also marks its fields: a pattern `View::Fallback { operands }` reports both.
+- **Levels**: `fa-analyzer` allows `deprecated` at its root; `comptime/mod.rs`, `fa-codegen-js`, `fa-codegen-llvm` and `fa-interpreter` deny `deprecated` and `unfulfilled_lint_expectations` at theirs. The language server and the command line needed no `allow` (they read none of the three items): they get one when an item they read is marked. `fa-interpreter` does not depend on `fa-analyzer`, so no marked item reaches it today; decided by the lead after the review: a crate listed as an engine carries the same root attributes all the same.
+- **The reason names the family** of §4 (`#[expect(deprecated, reason = "raw: 3")]`) until task 2 names the slices. Marked: compile time `Lowerer::expr` (3) and `mark_reference_result` (4); JavaScript `expr_value` (3); LLVM `expr_inner` (3), `prepare_reference_values` (4), `collection_returned_binding` and `movable_local` (1).
+- **The proof** is `packages/analyzer/tests/boundary.rs` (`trybuild`, a new dev-dependency of the analyzer) over `tests/boundary/`: four sources must fail with the checked-in `.stderr` (the variant through `use View as Shape`; the field through `self.a` and through a local binding; the flag constant; a stale `#[expect]`), and `known_gap_boolean_wrapper.rs` must compile, the written record of what the boundary does not see. Its cost: 1.3 s warm, about 40 s after an edit of the analyzer (trybuild rebuilds it in `target/tests/trybuild`, 556 MB).

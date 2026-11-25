@@ -48,6 +48,10 @@ function refused = (index: Integer): Void throws IndexError => {
 	mutable people = Pool<Person>.from([], capacity = 4)
 	use ana = people.add(Person { name = "Ana", age = 31 })
 	ana.age = addPerson(people) -- error: REF013
+	try items[index] = do {
+		items = [7, 8, 9] -- error: REF013
+		5
+	}
 }
 
 function accepted = (index: Integer): Integer throws IndexError => {

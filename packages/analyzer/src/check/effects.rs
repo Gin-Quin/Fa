@@ -2303,93 +2303,87 @@ impl Walker<'_> {
 	}
 
 	/// The module-level `mutable` values the function declared at
-	/// `declaration` names, or the functions of this file it names do:
-	/// computed once per function (`Walker::module_values_used`), by a walk
-	/// in post-order that reuses what is known. A function in a cycle of
-	/// calls is not remembered (its set waits for the whole cycle).
+	/// `declaration` uses, directly or through the functions it calls.
 	fn module_values_used(&mut self, declaration: NodeId) -> Vec<SymbolId> {
-		if let Some(known) = self.module_values_used.get(&declaration) {
-			return known.clone();
-		}
-		struct Frame {
-			declaration: NodeId,
-			values: Vec<SymbolId>,
-			callees: Vec<NodeId>,
-			cyclic: bool,
-		}
-		let (values, callees) = self.module_values_named(declaration);
-		let mut path = vec![Frame {
-			declaration,
-			values,
-			callees,
-			cyclic: false,
-		}];
-		loop {
-			let top = path.len() - 1;
-			if let Some(callee) = path[top].callees.pop() {
-				if let Some(known) = self.module_values_used.get(&callee) {
-					path[top].values.extend(known.iter().copied());
-				} else if path.iter().any(|frame| frame.declaration == callee) {
-					path[top].cyclic = true;
-				} else {
-					let (values, callees) = self.module_values_named(callee);
-					path.push(Frame {
-						declaration: callee,
-						values,
-						callees,
-						cyclic: false,
-					});
-				}
-				continue;
-			}
-			let mut done = path.pop().expect("the frame just looked at");
-			done.values.sort_unstable();
-			done.values.dedup();
-			if !done.cyclic {
-				self.module_values_used
-					.insert(done.declaration, done.values.clone());
-			}
-			let Some(parent) = path.last_mut() else {
-				return done.values;
-			};
-			parent.values.extend(done.values);
-			parent.cyclic |= done.cyclic;
-		}
+		self.file_module_values()
+			.get(&declaration)
+			.cloned()
+			.unwrap_or_default()
 	}
 
-	/// The module-level `mutable` values the body of a function names, and the
-	/// functions of this file it names.
-	fn module_values_named(&self, declaration: NodeId) -> (Vec<SymbolId>, Vec<NodeId>) {
-		let mut values: Vec<SymbolId> = Vec::new();
-		let mut callees: Vec<NodeId> = Vec::new();
-		let mut stack: Vec<NodeId> = self
-			.a
-			.functions
-			.get(&declaration)
-			.map(|info| info.body)
-			.into_iter()
-			.collect();
-		while let Some(node) = stack.pop() {
-			if let View::Name(_) = self.view(node)
-				&& !self
-					.a
-					.has_flags(node, crate::analysis::NodeFlags::TYPE_EXPR)
-				&& let Resolution::Local(symbol) = self.a.resolution(node)
-			{
-				let data = self.a.symbols.symbol(symbol);
-				if data.kind == SymbolKind::Mutable && self.is_module_level(symbol) {
-					values.push(symbol);
-				}
-				if data.kind == SymbolKind::Function
-					&& data.decl_node != declaration
-					&& self.a.functions.contains_key(&data.decl_node)
+	/// The module-level `mutable` values each function of the file uses,
+	/// directly or through the functions it calls, by declaration: one fact
+	/// per function, computed once for the file (and published in its
+	/// interface). One pass over the tree gives each function its direct
+	/// uses and the functions it names (a nested function's are its
+	/// enclosing functions' too); a worklist then carries the uses of each
+	/// function to its callers until nothing changes (sets only grow, so
+	/// recursion needs no special case).
+	pub(crate) fn file_module_values(&mut self) -> &rustc_hash::FxHashMap<NodeId, Vec<SymbolId>> {
+		if self.module_values_used.is_none() {
+			let mut uses: rustc_hash::FxHashMap<NodeId, Vec<SymbolId>> =
+				rustc_hash::FxHashMap::default();
+			let mut callees: Vec<(NodeId, NodeId)> = Vec::new();
+			let mut enclosing: Vec<(NodeId, usize)> = Vec::new();
+			let mut stack = vec![NodeId::new(self.tree.root)];
+			while let Some(node) = stack.pop() {
+				while enclosing
+					.last()
+					.is_some_and(|&(_, depth)| stack.len() < depth)
 				{
-					callees.push(data.decl_node);
+					enclosing.pop();
+				}
+				if let Some(symbol) = self.a.symbols.symbol_of_decl(node)
+					&& self.a.symbols.symbol(symbol).kind == SymbolKind::Function
+				{
+					uses.entry(node).or_default();
+					enclosing.push((node, stack.len()));
+				}
+				if let Resolution::Local(symbol) = self.a.resolution(node)
+					&& !self
+						.a
+						.has_flags(node, crate::analysis::NodeFlags::TYPE_EXPR)
+				{
+					let data = self.a.symbols.symbol(symbol);
+					let value = data.kind == SymbolKind::Mutable && self.is_module_level(symbol);
+					for &(function, _) in &enclosing {
+						if value {
+							uses.entry(function).or_default().push(symbol);
+						} else if data.kind == SymbolKind::Function && data.decl_node != function {
+							callees.push((function, data.decl_node));
+						}
+					}
+				}
+				stack.extend(syntax::children(&self.tree, node));
+			}
+			let mut callers: rustc_hash::FxHashMap<NodeId, Vec<NodeId>> =
+				rustc_hash::FxHashMap::default();
+			for (caller, callee) in callees {
+				callers.entry(callee).or_default().push(caller);
+			}
+			for list in uses.values_mut() {
+				list.sort_unstable();
+				list.dedup();
+			}
+			let mut work: Vec<NodeId> = uses.keys().copied().collect();
+			while let Some(callee) = work.pop() {
+				let Some(added) = uses.get(&callee).filter(|list| !list.is_empty()).cloned() else {
+					continue;
+				};
+				for &caller in callers.get(&callee).into_iter().flatten() {
+					let list = uses.entry(caller).or_default();
+					let before = list.len();
+					list.extend(added.iter().copied());
+					list.sort_unstable();
+					list.dedup();
+					if list.len() != before {
+						work.push(caller);
+					}
 				}
 			}
-			stack.extend(syntax::children(&self.tree, node));
+			self.module_values_used = Some(uses);
 		}
-		(values, callees)
+		self.module_values_used.as_ref().expect("computed above")
 	}
 
 	/// What a callee uses besides its arguments: the places the call changes,

@@ -19,13 +19,13 @@ use std::sync::Arc;
 use crate::analysis::NodeFlags;
 use crate::builtins::errors::error_type;
 use crate::check::Walker;
+use crate::diagnostics::codes::advanced::MEM005;
 use crate::diagnostics::codes::values::{
 	E_DECL_15, E_ERR_1, E_ERR_2, E_ERR_3, E_ERR_4, E_ERR_6, E_ERR_9, E_ERR_10, W_ERR_1, W_ERR_2,
 };
 use crate::ids::{NodeId, TypeId};
 use crate::symbols::{ScopeKind, SymbolKind};
 use crate::syntax::{self, Name, View};
-use crate::diagnostics::codes::advanced::MEM005;
 use crate::types::{FieldFlags, TypeKind};
 
 /// What covers the failing expressions of its operand.

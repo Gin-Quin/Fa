@@ -23,8 +23,14 @@ fn payload_messages(source: &str) -> Vec<(String, String)> {
 fn a_unique_error_payload_is_rejected_at_its_declaration() {
 	for (payload, owner) in [
 		("Task<Integer>", "its payload is `Task<Integer>`"),
-		("{ task: Task<Integer> }", "its field `task` is `Task<Integer>`"),
-		("Array<Task<Integer>>", "its payload is `Array<Task<Integer>>`"),
+		(
+			"{ task: Task<Integer> }",
+			"its field `task` is `Task<Integer>`",
+		),
+		(
+			"Array<Task<Integer>>",
+			"its payload is `Array<Task<Integer>>`",
+		),
 		(
 			"(String, Task<Integer>?)",
 			"its payload is `Tuple<String, Task<Integer>?>`",
@@ -35,9 +41,15 @@ fn a_unique_error_payload_is_rejected_at_its_declaration() {
 		assert_eq!(found.len(), 1, "{source}: {found:?}");
 		let (text, message) = &found[0];
 		assert_eq!(text, payload);
-		assert!(message.starts_with("`Failure.Bad` owns a unique value"), "{message}");
+		assert!(
+			message.starts_with("`Failure.Bad` owns a unique value"),
+			"{message}"
+		);
 		assert!(message.contains(owner), "{message}");
-		assert!(message.contains("an identifier, a path or a message"), "{message}");
+		assert!(
+			message.contains("an identifier, a path or a message"),
+			"{message}"
+		);
 	}
 }
 
@@ -53,7 +65,10 @@ fn each_member_with_a_unique_payload_has_its_own_diagnostic() {
 	assert!(found[0].1.starts_with("`Failure.First`"), "{found:?}");
 	// one unique field is named, the first in name order
 	assert!(found[1].1.starts_with("`Failure.Second`"), "{found:?}");
-	assert!(found[1].1.contains("field `other` is `Task<String>`"), "{found:?}");
+	assert!(
+		found[1].1.contains("field `other` is `Task<String>`"),
+		"{found:?}"
+	);
 }
 
 #[test]

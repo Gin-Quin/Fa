@@ -3214,3 +3214,21 @@ place. The lowering now takes the snapshot only when the address is not null, fo
 that may be null (a lookup, a reference result, `reuse … = none`); `use` and `reuse` compute that
 fact in one function. The guard is emitted, not added to the runtime: designations that can't be
 null pay nothing, and the borrowed-result path shares the same guard.
+
+## An assignment evaluates its target first on every engine (native-assignment-order, E7, 2026-11-25)
+
+The page already says so (`values/declaring-values.md`, "Assignment"): the target's operands are
+evaluated before the value, left to right, as in JavaScript. Natively and at compile time the value
+came first; the compile-time evaluator also evaluated the keys of a compound assignment's place twice,
+and gave `.=` the fields' values one by one (`point .= { x = point.y, y = point.x }` didn't swap).
+
+- Natively, `assignment_operands` evaluates the indices and keys of the target before the value and
+  `expr` takes them back when the place is computed. The address itself is still computed after the
+  value, which may grow the collection it designates: computing the place first, as the compound
+  assignment does, would write into freed storage (see the open question in `todo.md`). Constants
+  (tuple positions, key-set keys) stay where they are. The optimized IR of `items[index] = value` is
+  unchanged; at `-O0` the same instructions load the index before the value.
+- At compile time, `keys_once` evaluates the keys of a place into temporaries before the value, once,
+  for `=`, `op=` and `.=`; `.=` computes every value before the first field changes, and accepts the
+  shorthand `{ name }`.
+- The fixture is `values/05-declarations-and-assignment/assignment-target-before-value.fa`.

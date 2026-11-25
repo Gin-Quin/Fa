@@ -1,0 +1,11 @@
+error: use of deprecated associated constant `fa_analyzer::analysis::NodeFlags::MOVE`: raw contract: read through fa_analyzer::lower, design/resolved-forms.md
+ --> tests/boundary/flag_constant.rs:8:38
+  |
+8 |     analysis.has_flags(node, NodeFlags::MOVE)
+  |                                         ^^^^
+  |
+note: the lint level is defined here
+ --> tests/boundary/flag_constant.rs:2:9
+  |
+2 | #![deny(deprecated, unfulfilled_lint_expectations)]
+  |         ^^^^^^^^^^

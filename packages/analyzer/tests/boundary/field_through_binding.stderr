@@ -1,0 +1,17 @@
+error: use of deprecated field `fa_analyzer::analysis::Analysis::loop_results`: raw contract: read through fa_analyzer::lower, design/resolved-forms.md
+  --> tests/boundary/field_through_binding.rs:13:3
+   |
+13 |         self.a.loop_results.len()
+   |         ^^^^^^^^^^^^^^^^^^^
+   |
+note: the lint level is defined here
+  --> tests/boundary/field_through_binding.rs:3:9
+   |
+ 3 | #![deny(deprecated, unfulfilled_lint_expectations)]
+   |         ^^^^^^^^^^
+
+error: use of deprecated field `fa_analyzer::analysis::Analysis::loop_results`: raw contract: read through fa_analyzer::lower, design/resolved-forms.md
+  --> tests/boundary/field_through_binding.rs:19:17
+   |
+19 |     let results = &tables.loop_results;
+   |                    ^^^^^^^^^^^^^^^^^^^

@@ -185,7 +185,12 @@ impl Report {
 				continue;
 			}
 			match crate::rewrite::replace_file(&disk.path, &disk.root, &file.text, &text) {
-				Ok(()) => fixed.changed.push((file.path.clone(), count)),
+				Ok(note) => {
+					fixed.changed.push((file.path.clone(), count));
+					fixed
+						.failures
+						.extend(note.map(|note| format!("fa check: {note}")));
+				}
 				Err(message) => fixed.failures.push(format!("fa check: {message}")),
 			}
 		}

@@ -13,13 +13,14 @@ use std::path::{Path, PathBuf};
 /// Refuses a symbolic link, anything but a regular file, a file whose
 /// canonical path is not `path` under `root` (the project's folder,
 /// canonical), a file that can't be opened for writing, and a file that
-/// changed since it was analysed (the newer version is kept).
+/// changed since it was analysed (the newer version is kept). `Ok(Some)`:
+/// fixed, with a note to report (a backup left behind).
 pub(crate) fn replace_file(
 	path: &Path,
 	root: &Path,
 	analysed: &str,
 	fixed: &str,
-) -> Result<(), String> {
+) -> Result<Option<String>, String> {
 	let shown = path.display();
 	let canonical = fs::canonicalize(path).map_err(|error| format!("{shown}: {error}"))?;
 	if canonical != path || !canonical.starts_with(root) {
@@ -45,23 +46,36 @@ pub(crate) fn replace_file(
 	}
 	let backup = create_backup(path, &original)
 		.map_err(|error| format!("{shown}: can't write a backup next to it: {error}"))?;
-	match overwrite(&mut file, fixed.as_bytes()) {
-		Ok(()) => {
-			let _ = fs::remove_file(&backup);
-			Ok(())
-		}
-		Err(error) => match overwrite(&mut file, &original) {
-			Ok(()) => {
-				let _ = fs::remove_file(&backup);
-				Err(format!(
-					"{shown}: can't write the fixed text ({error}): kept"
-				))
-			}
-			Err(_) => Err(format!(
-				"{shown}: can't write the fixed text ({error}), nor restore it: its text is in `{}`",
-				backup.display()
+	let written = match overwrite(&mut file, fixed.as_bytes()) {
+		Ok(()) => Ok(()),
+		// nothing written yet: the file is intact
+		Err((error, false)) => Err(format!(
+			"{shown}: can't write the fixed text ({error}): kept"
+		)),
+		Err((error, true)) => match overwrite(&mut file, &original) {
+			Ok(()) => Err(format!(
+				"{shown}: can't write the fixed text ({error}): kept"
 			)),
+			// the backup stays: it holds the only copy of the original
+			Err(_) => {
+				return Err(format!(
+					"{shown}: can't write the fixed text ({error}), nor restore it: its text is in `{}`",
+					backup.display()
+				));
+			}
 		},
+	};
+	let removed = fs::remove_file(&backup).map_err(|error| {
+		format!(
+			"its backup `{}` can't be removed ({error}): delete it",
+			backup.display()
+		)
+	});
+	match (written, removed) {
+		(Ok(()), Ok(())) => Ok(None),
+		(Ok(()), Err(note)) => Ok(Some(format!("{shown}: fixed, but {note}"))),
+		(Err(error), Ok(())) => Err(error),
+		(Err(error), Err(note)) => Err(format!("{error}; {note}")),
 	}
 }
 
@@ -77,16 +91,30 @@ fn open_without_following(path: &Path) -> io::Result<File> {
 	options.open(path)
 }
 
-/// Replaces the content of an open file: truncated, written, flushed.
-fn overwrite(file: &mut File, bytes: &[u8]) -> io::Result<()> {
-	file.set_len(0)?;
-	file.rewind()?;
-	file.write_all(bytes)?;
-	file.sync_all()
+/// Replaces the content of an open file: the new bytes written over the old
+/// ones first, the length set last, then flushed. The error says whether
+/// the file was changed (some byte written, or its length set).
+fn overwrite(file: &mut File, bytes: &[u8]) -> Result<(), (io::Error, bool)> {
+	file.rewind().map_err(|error| (error, false))?;
+	let mut written = 0;
+	while written < bytes.len() {
+		match file.write(&bytes[written..]) {
+			Ok(0) => return Err((io::ErrorKind::WriteZero.into(), written > 0)),
+			Ok(count) => written += count,
+			Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+			Err(error) => return Err((error, written > 0)),
+		}
+	}
+	let length = file.metadata().map_err(|error| (error, written > 0))?.len();
+	if length != bytes.len() as u64 {
+		file.set_len(bytes.len() as u64)
+			.map_err(|error| (error, written > 0))?;
+	}
+	file.sync_all().map_err(|error| (error, true))
 }
 
 /// Creates a backup of `bytes` next to `path`: a new file (never one that
-/// exists), readable by its owner only, flushed to disk.
+/// exists), readable by its owner only, flushed to disk with its folder.
 fn create_backup(path: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
 	let mut options = OpenOptions::new();
 	options.write(true).create_new(true);
@@ -102,14 +130,25 @@ fn create_backup(path: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
 			Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
 			Err(error) => return Err(error),
 		};
-		// from here on, the file is this run's
-		let written = file.write_all(bytes).and_then(|()| file.sync_all());
+		// from here on, the file is this run's; it and its name are on the
+		// disk before the source is touched
+		let directory = backup.parent().unwrap_or(Path::new("."));
+		let written = file
+			.write_all(bytes)
+			.and_then(|()| file.sync_all())
+			.and_then(|()| File::open(directory)?.sync_all());
 		return match written {
 			Ok(()) => Ok(backup),
-			Err(error) => {
-				let _ = fs::remove_file(&backup);
-				Err(error)
-			}
+			Err(error) => match fs::remove_file(&backup) {
+				Ok(()) => Err(error),
+				Err(_) => Err(io::Error::new(
+					error.kind(),
+					format!(
+						"{error}; the incomplete backup `{}` is left: delete it",
+						backup.display()
+					),
+				)),
+			},
 		};
 	}
 	Err(io::Error::new(
@@ -144,7 +183,7 @@ mod tests {
 		fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
 		fs::hard_link(&path, root.join("link.fa")).unwrap();
 		let inode = fs::metadata(&path).unwrap().ino();
-		replace_file(&path, &root, "old", "new").unwrap();
+		assert_eq!(replace_file(&path, &root, "old", "new"), Ok(None));
 		assert_eq!(fs::read_to_string(&path).unwrap(), "new");
 		assert_eq!(fs::read_to_string(root.join("link.fa")).unwrap(), "new");
 		let metadata = fs::metadata(&path).unwrap();
@@ -157,13 +196,37 @@ mod tests {
 		fs::remove_dir_all(&root).unwrap();
 	}
 
+	/// A write that fails before any byte changed reports it, and the file
+	/// is intact (no restore is attempted); a shorter text is written over
+	/// the start and the length is set last.
+	#[test]
+	fn a_write_changes_the_file_only_from_its_first_byte() {
+		let root = scratch("overwrite", "original text");
+		let path = root.join("main.fa");
+		let mut read_only = File::open(&path).unwrap();
+		let (_, changed) = overwrite(&mut read_only, b"new").unwrap_err();
+		assert!(!changed);
+		assert_eq!(fs::read_to_string(&path).unwrap(), "original text");
+		let mut file = OpenOptions::new()
+			.read(true)
+			.write(true)
+			.open(&path)
+			.unwrap();
+		overwrite(&mut file, b"new").unwrap();
+		assert_eq!(fs::read_to_string(&path).unwrap(), "new");
+		fs::remove_dir_all(&root).unwrap();
+	}
+
 	/// A backup name already taken is never deleted: another name is used.
 	#[test]
 	fn a_backup_never_replaces_an_existing_file() {
 		let root = scratch("collision", "old");
 		let taken = root.join(format!(".fa-backup-{}-0", std::process::id()));
 		fs::write(&taken, "unrelated bytes").unwrap();
-		replace_file(&root.join("main.fa"), &root, "old", "new").unwrap();
+		assert_eq!(
+			replace_file(&root.join("main.fa"), &root, "old", "new"),
+			Ok(None)
+		);
 		assert_eq!(fs::read_to_string(&taken).unwrap(), "unrelated bytes");
 		assert_eq!(fs::read_to_string(root.join("main.fa")).unwrap(), "new");
 		fs::remove_dir_all(&root).unwrap();

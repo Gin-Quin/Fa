@@ -380,16 +380,37 @@ fn a_default_value_cannot_take_a_parameter() {
 	let taken = include_str!(
 		"../../../../design/reviews/repros/moves-consumed-parameters/default-store-previous.fa"
 	);
-	let found = messages(taken);
-	assert!(
-		found.iter().any(|message| message
-			.starts_with("MEM002 a default value can't take the parameter `tasks`")),
-		"{found:?}"
-	);
+	assert_default_takes(taken);
+	let header = "async function compute = (value: Integer): Integer => value + 1\nfunction same = (tasks: Array<Task<Integer>>): Array<Task<Integer>> => tasks\n";
+	let taking = [
+		// the default itself, in a declaration, a method, a function literal
+		"function keep = (tasks: Array<Task<Integer>>, other: Array<Task<Integer>> = tasks): Integer => tasks.length + other.length\n",
+		"function keep = (task: Task<Integer>, other: Task<Integer> = task): Task<Integer> => other\n",
+		"type Example = {\n\tvalue: Integer\n\tfunction keep = (self, tasks: Array<Task<Integer>>, other: Array<Task<Integer>> = tasks): Integer => self.value + other.length\n}\n",
+		"function apply = (callback: (tasks: Array<Task<Integer>>) => Integer): Integer => 0\nconsole.log(apply((tasks: Array<Task<Integer>>, other: Array<Task<Integer>> = tasks): Integer => other.length))\n",
+		// given to a call that consumes it, the result of a block
+		"function keep = (tasks: Array<Task<Integer>>, other: Array<Task<Integer>> = same(tasks)): Integer => other.length\n",
+		"function keep = (tasks: Array<Task<Integer>>, flag: Boolean, other: Array<Task<Integer>> = if flag { tasks } else { [] }): Integer => other.length\n",
+	];
+	for source in taking {
+		assert_default_takes(&format!("{header}{source}"));
+	}
 	let copied = "function keep = (items: Array<Integer>, count: Integer = do {\n\tlet other = items\n\tother.length\n}): Integer => count\nconsole.log(keep([1]))\n";
 	assert!(!codes(copied).contains(&"MEM002"));
 	let read = "function keep = (tasks: Array<Task<Integer>>, count: Integer = tasks.length): Integer => count\nconsole.log(keep([]))\n";
 	assert!(!codes(read).contains(&"MEM002"));
+	let copied_directly = "function keep = (items: Array<Integer>, other: Array<Integer> = items): Integer => items.length + other.length\nconsole.log(keep([1]))\n";
+	assert!(!codes(copied_directly).contains(&"MEM002"));
+}
+
+fn assert_default_takes(source: &str) {
+	let found = messages(source);
+	assert!(
+		found
+			.iter()
+			.any(|message| message.starts_with("MEM002 a default value can't take the parameter")),
+		"{source}\n{found:?}"
+	);
 }
 
 /// A store a later event may read keeps the copy decision of a `let`: in a

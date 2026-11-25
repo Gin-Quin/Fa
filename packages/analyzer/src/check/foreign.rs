@@ -32,6 +32,12 @@ use crate::symbols::{DeclState, Resolution, SymbolKind};
 use crate::syntax::{self, Name, NodeList, View};
 use crate::types::{CollKind, FnSig, PathRoot, TypeFlags, TypeKind};
 
+/// What a flow has consumed, and the fields it moved out (`flow::Flow`).
+type Taken = (
+	smallvec::SmallVec<[(SymbolId, NodeId); 1]>,
+	smallvec::SmallVec<[(crate::ids::PlaceId, NodeId); 1]>,
+);
+
 /// The foreign-code state of a walk.
 #[derive(Default, Debug)]
 pub(crate) struct ForeignState {
@@ -923,6 +929,57 @@ impl Walker<'_> {
 		self.consume_local(value, false);
 	}
 
+	/// A default value may read the parameters before it, never take one:
+	/// the function's body owns them. Its parameter receives each result of
+	/// the default (a store); a parameter taken by that store or while the
+	/// default was checked (a store, an argument a call consumes, an `await`)
+	/// is `MEM002`, and stays the body's. `before`: what was consumed, and
+	/// the fields moved, before the default.
+	pub(crate) fn refuse_taken_parameters(&mut self, default: NodeId, before: Taken) {
+		let (consumed_before, fields_before) = before;
+		let mut pending = vec![default];
+		while let Some(node) = pending.pop() {
+			let node = self.strip_groups(node);
+			match crate::lower::copies::result_inputs(&self.tree, node) {
+				Some(inputs) => pending.extend(inputs),
+				None => self.note_resource_move(node),
+			}
+		}
+		let flow = &self.body.flow;
+		let consumed = flow
+			.consumed
+			.iter()
+			.filter(|taken| !consumed_before.contains(taken));
+		let fields = flow
+			.moved_fields
+			.iter()
+			.filter(|taken| !fields_before.contains(taken));
+		let taken: Vec<(SymbolId, NodeId)> = consumed
+			.copied()
+			.chain(fields.filter_map(|&(place, node)| Some((self.place_symbol(place)?, node))))
+			.filter(|&(symbol, _)| {
+				matches!(
+					self.a.symbols.symbol(symbol).kind,
+					SymbolKind::Parameter { .. }
+				)
+			})
+			.collect();
+		if taken.is_empty() {
+			return;
+		}
+		for (_, node) in taken {
+			let name = self.tree.text(node.index()).to_string();
+			let message = format!(
+				"a default value can't take the parameter `{name}`: the function's body owns it: only read it here, or give the value as an argument"
+			);
+			let diagnostic =
+				self.diagnostic(&crate::diagnostics::codes::advanced::MEM002, node, message);
+			self.report_flow(diagnostic);
+		}
+		self.body.flow.consumed = consumed_before;
+		self.body.flow.moved_fields = fields_before;
+	}
+
 	/// Consumes what `value` reads when its type is move-only: a local or a
 	/// parameter as a whole, or a field of one (a partial move: the value
 	/// can't be used whole until the field is assigned again). A value not
@@ -979,16 +1036,6 @@ impl Walker<'_> {
 			let text = tree.text(value.index());
 			let diagnostic = self.diagnostic(&crate::diagnostics::codes::advanced::MEM002, value,
 				format!("`{text}` is borrowed and cannot move into owned storage: borrow it, move an owned local, or return a copyable data projection"));
-			self.report_flow(diagnostic);
-			return;
-		}
-		// the body owns its parameters: a default value can read them, not take one
-		if matches!(kind, SymbolKind::Parameter { .. })
-			&& self.body.functions.last().is_some_and(|cx| cx.in_default)
-		{
-			let name = tree.text(root.index());
-			let diagnostic = self.diagnostic(&crate::diagnostics::codes::advanced::MEM002, value,
-				format!("a default value can't take the parameter `{name}`: the function's body owns it: only read it here, or give the value as an argument"));
 			self.report_flow(diagnostic);
 			return;
 		}

@@ -755,17 +755,15 @@ impl Walker<'_> {
 		// are the function's (defining-functions.md)
 		for (default, expected, quiet, annotation) in defaults {
 			self.quiet += u32::from(quiet);
-			let in_default = |walker: &mut Self, value| {
-				if let Some(cx) = walker.body.functions.last_mut() {
-					cx.in_default = value;
-				}
-			};
-			in_default(self, true);
+			let before = (
+				self.body.flow.consumed.clone(),
+				self.body.flow.moved_fields.clone(),
+			);
 			let actual = self.check(default, expected);
-			in_default(self, false);
 			if let Some(expected) = expected {
 				self.sink(default, actual, expected);
 			}
+			self.refuse_taken_parameters(default, before);
 			if let Some(owner) =
 				annotation.and_then(|annotation| self.reference_return_owner(annotation))
 			{

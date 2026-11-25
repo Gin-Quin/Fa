@@ -5,6 +5,10 @@ authors = ["Matthieu Gindre 'Gin Quin' <gin.the.quin@gmail.com>"]
 edition = "2024"
 description = "The `fa` command: check, build and run Fa programs"
 
+[features]
+default = []
+walker-counts = ["fa-analyzer/walker-counts"]
+
 [[bin]]
 name = "fa"
 path = "src/main.rs"

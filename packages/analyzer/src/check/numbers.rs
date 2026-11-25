@@ -1465,7 +1465,9 @@ impl Walker<'_> {
 		target: NodeId,
 		value: NodeId,
 	) -> TypeId {
+		self.begin_target(target);
 		let (mut place, rejected) = self.assignment_place(target);
+		self.end_target(target, false);
 		if rejected {
 			self.check(value, None);
 			return self.memo(n, |_| TypeId::VOID);

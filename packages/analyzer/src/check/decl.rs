@@ -621,7 +621,9 @@ impl Walker<'_> {
 		};
 		// a name assigned as a whole is written, not used (foreign.rs)
 		self.access_roots.insert(self.strip_groups(target));
+		self.begin_target(target);
 		let (place, rejected) = self.assignment_place(target);
+		self.end_target(target, true);
 		// a name assigned as a whole is written, not read: it has its declared
 		// type, and no narrowing to re-validate in the next rounds of a loop
 		let name = self.strip_groups(target);

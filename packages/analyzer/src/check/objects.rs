@@ -1623,6 +1623,9 @@ impl Walker<'_> {
 		index: NodeId,
 	) -> PlaceInfo {
 		let root = self.check_step_place(target);
+		// the container is held from here to the store (references.rs)
+		self.hold_step(target);
+		let holding = self.holding_target.take();
 		let ty = match self.map_key(root.ty) {
 			// `map[key] = value` adds or replaces: it never fails
 			Some(key) => {
@@ -1643,6 +1646,7 @@ impl Walker<'_> {
 				ty
 			}
 		};
+		self.holding_target = holding;
 		PlaceInfo {
 			symbol: root.symbol,
 			place: None,
@@ -1796,7 +1800,9 @@ impl Walker<'_> {
 		target: NodeId,
 		value: NodeId,
 	) -> TypeId {
+		self.begin_target(target);
 		let place = self.check_root_place(target);
+		self.end_target(target, false);
 		let tree = Arc::clone(&self.tree);
 		let fields = match syntax::view(&tree, value) {
 			View::Object { items } => self.literal_fields(items),

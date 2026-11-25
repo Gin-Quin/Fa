@@ -46,17 +46,16 @@ function refused = (index: Integer): Void throws IndexError => {
 	mutable team = Team { members = [1] }
 	try team.members[index] = renew(team) -- error: REF013
 	mutable scores: Map<String, Integer> = [("ana", 1)]
-	scores["bao"] = addScore(scores) -- error: REF013
 	mutable people = Pool<Person>.from([], capacity = 4)
 	use ana = people.add(Person { name = "Ana", age = 31 })
-	ana.age = addPerson(people) -- error: REF013
+	ana.age = addPerson(people) -- error: REF001
 	try items[index] = do {
 		items = [7, 8, 9] -- error: REF013
 		5
 	}
 	-- through a function literal, a local function (round 2 of the review)
-	try items[index] += apply(() => { -- error: REF013
-		items.push(9)
+	try items[index] += apply(() => {
+		items.push(9) -- error: REF013
 		1
 	})
 	function growItems = (): Integer => {
@@ -75,7 +74,8 @@ function refused = (index: Integer): Void throws IndexError => {
 		}
 		1
 	}
-	scores["ana"] += fill() -- error: REF013
+	-- accepted: an entry of a map stays where it is when keys are added
+	scores["ana"] += fill()
 }
 
 function accepted = (index: Integer): Integer throws IndexError => {
@@ -85,6 +85,9 @@ function accepted = (index: Integer): Integer throws IndexError => {
 	try items[index] += sum(items)
 	mutable others = [1]
 	try items[index] = grow(others)
+	-- a new key: the map is held, the key is added at the store
+	mutable scores: Map<String, Integer> = [("ana", 1)]
+	scores["bao"] = addScore(scores)
 	mutable cells = [Cell { value = 1 }]
 	let value = growCells(cells)
 	try cells[index] .= { value }

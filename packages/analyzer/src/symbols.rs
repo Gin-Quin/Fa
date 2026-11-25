@@ -254,6 +254,14 @@ impl SymbolTable {
 		(id, previous)
 	}
 
+	/// A symbol in no scope, which no name finds: the reference an
+	/// assignment's target holds to an evaluated step (references.rs).
+	pub fn hidden(&mut self, symbol: Symbol) -> SymbolId {
+		let id = SymbolId::new(self.symbols.len());
+		self.symbols.push(symbol);
+		id
+	}
+
 	/// Sets the parent of a scope (the imports scope above a module scope).
 	pub fn set_parent(&mut self, scope: ScopeId, parent: Option<ScopeId>) {
 		self.scopes[scope.index()].parent = parent;

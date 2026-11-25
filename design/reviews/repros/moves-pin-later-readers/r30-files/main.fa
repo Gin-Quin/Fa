@@ -1,0 +1,5 @@
+-- a module-level value of another file read by a function of a third file: expected 3 4
+let handlers = [total]
+mutable other = numbers
+other.push(4)
+console.log(handlers[0]() catch error => 0, other.length)

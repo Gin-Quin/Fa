@@ -1,0 +1,4 @@
+-- an imported module value stored, then read directly: expected 3 4
+mutable other = numbers
+other.push(4)
+console.log(numbers.length, other.length)

@@ -1,0 +1,30 @@
+-- asynchronous: false
+-- The program's own names are the old spellings of the names the JavaScript generator invents (`a`, `b`, `value`, `values`, `key`, `item`, `args`): every generated name starts with `$`, so none of them hides one of the program's (a composition of a function named `a` threw a `TypeError`; the setter of an exported mutable named `value` discarded the write).
+-- file: application/main.fa
+type Pair = { key: Integer, item: Array<Integer> }
+function a = (x: Integer): Integer => x + 1
+function b = (x: Integer): Integer => x * 2
+export function = (): Integer => {
+	console.log(library.value)
+	library.value = 7
+	console.log(library.value)
+	function combined = a then b
+	mutable args = b
+	let bound = a then args
+	args = a
+	console.log(combined(2), bound(2), (b then a)(2))
+	let key = Pair { key = 1, item = [2, 3] }
+	let item = copy key
+	let values = [key, item]
+	let value = copy values
+	console.log(key == item, value == values, "{value}", [a(1), b(1)].sum())
+	0
+}
+-- file: library/value.fa
+export mutable: Integer = 1
+-- file: package.fa
+export = { name = "generatedNames" }
+-- prints: 1
+-- prints: 7
+-- prints: 6 6 5
+-- prints: true true [{ key = 1, item = [2, 3] }, { key = 1, item = [2, 3] }] 4

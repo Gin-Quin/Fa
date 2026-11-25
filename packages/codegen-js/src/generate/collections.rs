@@ -366,7 +366,7 @@ impl Generator<'_> {
 					helper,
 					&[
 						receiver.text.clone(),
-						"(a, b) => a + b".to_string(),
+						"($a, $b) => $a + $b".to_string(),
 						item.to_string(),
 					],
 				)

@@ -1,0 +1,10 @@
+-- the value a `watch` body reads, moved into a field afterwards: accepted
+-- (no MEM002) for a parameter and a `let` alike; the store is pinned (no MOVE)
+type Holder = { tasks: Array<Task<Integer>> }
+function keep = (tasks: Array<Task<Integer>>): Holder => {
+	watch {
+		console.log(tasks.length)
+	}
+	Holder { tasks }
+}
+console.log(keep([]).tasks.length)

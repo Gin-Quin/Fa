@@ -167,7 +167,7 @@ impl Generator<'_> {
 			.iter()
 			.map(|library| js::string_literal(library))
 			.collect();
-		self.out.line(format!("function {name}(...values) {{"));
+		self.out.line(format!("function {name}(...$values) {{"));
 		self.out.line(format!(
 			"\t{name}.c ??= {bind}([{}], {}, [{}], {});",
 			libraries.join(", "),
@@ -175,7 +175,7 @@ impl Generator<'_> {
 			args.join(", "),
 			js::string_literal(returns)
 		));
-		self.out.line(format!("\treturn {name}.c(...values);"));
+		self.out.line(format!("\treturn {name}.c(...$values);"));
 		self.out.line("}");
 	}
 
@@ -359,7 +359,7 @@ impl Generator<'_> {
 			.iter()
 			.map(|library| js::string_literal(library))
 			.collect();
-		self.out.line(format!("function {name}(...values) {{"));
+		self.out.line(format!("function {name}(...$values) {{"));
 		self.out.line(format!(
 			"\t{name}.c ??= {bind}([{}], {}, {}, [{}], [{ret_spec}, {ret_size}, {bigint}]);",
 			libraries.join(", "),
@@ -367,7 +367,7 @@ impl Generator<'_> {
 			js::string_literal(&source),
 			param_specs.join(", "),
 		));
-		self.out.line(format!("\treturn {name}.c(...values);"));
+		self.out.line(format!("\treturn {name}.c(...$values);"));
 		self.out.line("}");
 	}
 

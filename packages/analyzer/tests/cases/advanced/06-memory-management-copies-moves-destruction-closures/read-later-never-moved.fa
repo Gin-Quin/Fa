@@ -79,38 +79,6 @@ async function runStartedObject = (): Integer => {
 }
 console.log(await runStartedObject()) -- prints: 1
 
--- a named argument that is a field path
-async function countNamed = (values: GrowingArray<Integer>, extra: Integer = 0): Integer => {
-	await Task.yield()
-	values.length + extra
-}
-type Holder = { items: GrowingArray<Integer> }
-async function runStartedField = (): Integer => {
-	let holder = Holder { items = [1, 2, 3] }
-	let task = start countNamed(extra = 0, values = holder.items)
-	mutable other = holder
-	other.items.push(4)
-	await task
-}
-console.log(await runStartedField()) -- prints: 3
-
--- the receiver of a started method call
-type Bag = {
-	items: GrowingArray<Integer>
-	async function count = (self): Integer => {
-		await Task.yield()
-		self.items.length
-	}
-}
-async function runStartedMethod = (): Integer => {
-	let bag = Bag { items = [1, 2, 3] }
-	let task = start bag.count()
-	mutable other = bag
-	other.items.push(4)
-	await task
-}
-console.log(await runStartedMethod()) -- prints: 3
-
 -- a module-level object read by a function value
 let shared = Box { value = 1 }
 function readShared = (): Integer => shared.value

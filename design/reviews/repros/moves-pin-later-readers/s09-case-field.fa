@@ -1,0 +1,14 @@
+-- a named argument that is a field path
+async function countNamed = (values: GrowingArray<Integer>, extra: Integer = 0): Integer => {
+	await Task.yield()
+	values.length + extra
+}
+type Holder = { items: GrowingArray<Integer> }
+async function runStartedField = (): Integer => {
+	let holder = Holder { items = [1, 2, 3] }
+	let task = start countNamed(extra = 0, values = holder.items)
+	mutable other = holder
+	other.items.push(4)
+	await task
+}
+console.log(await runStartedField()) -- prints: 3

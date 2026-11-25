@@ -1,0 +1,15 @@
+-- found by the review of M3 (2026-11-25), from its `f-more.fa`: a binding
+-- given as a loop's value by `break` is not copied in JavaScript
+-- (`n=e;break`, no copy): Bun prints 6, native and wasm print 5 (correct),
+-- on the trunk and on the branch alike
+function breakValue = (): Integer => {
+	let items = [1, 2]
+	mutable count = 0
+	mutable held = loop {
+		count += 1
+		if count == 2 { break items }
+	}
+	held.push(3)
+	held.length + items.length
+}
+console.log(breakValue()) -- prints: 5

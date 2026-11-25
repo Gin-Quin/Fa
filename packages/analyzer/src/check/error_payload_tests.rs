@@ -194,3 +194,55 @@ fn every_standard_library_error_payload_is_data() {
 		assert_ne!(types.ownership(ty), Ownership::Dependent, "{}", error.name);
 	}
 }
+
+/// An error type built from a schema is not checked by `MEM005`: a schema
+/// describes data only, so the schema of a resource rebuilds its data fields,
+/// without its destructor. If it ever kept the destructor, this test fails and
+/// the schema path must be checked too.
+#[test]
+fn an_error_rebuilt_from_the_schema_of_a_resource_holds_its_data_only() {
+	let source = "type Handle = { value: Integer, function destroy = (self) => {} }\n\
+		static resourceSchema = @typeToSchema(Handle)\n\
+		static errorSchema = Schema.Named {\n\
+		\tname = \"Rebuilt\"\n\
+		\tdefinition = Schema.NamedUnion {\n\
+		\t\terrors = true\n\
+		\t\tmembers = [{ name = \"Bad\", definition = resourceSchema }]\n\
+		\t}\n\
+		}\n\
+		type Rebuilt = TypeFromSchema<errorSchema>\n\
+		function fail = (): Integer throws Rebuilt.Bad => {\n\
+		\tthrow Rebuilt.Bad { value = 7 }\n\
+		}\n\
+		console.log(fail() catch error => error.value + 1)\n";
+	let mut session = Session::new();
+	let file = session.set_source("schema.foreign", Arc::from(source));
+	session.analyze_file(file);
+	let found: Vec<_> = session
+		.diagnostics(file)
+		.iter()
+		.map(|diagnostic| format!("{} {}", diagnostic.code.id, diagnostic.message))
+		.collect();
+	assert!(found.is_empty(), "{found:#?}");
+	let types = session.types();
+	let declared = |name: &str| {
+		session
+			.analysis(file)
+			.symbols
+			.symbols()
+			.iter()
+			.find(|symbol| types.syms.resolve(symbol.name) == name)
+			.unwrap_or_else(|| panic!("the type `{name}`"))
+			.ty
+	};
+	let (handle, rebuilt) = (declared("Handle"), declared("Rebuilt"));
+	assert!(types.is_resource(handle));
+	let crate::types::TypeKind::NamedUnion(nominal, _) = types.kind(rebuilt) else {
+		panic!("`Rebuilt` is {}", session.display_type(rebuilt));
+	};
+	let payload = types.payload(nominal, 0);
+	// a data type of the same name and fields, not the resource
+	assert_ne!(payload, handle);
+	assert!(!types.is_resource(payload));
+	assert_eq!(types.ownership(payload), Ownership::Ordinary);
+}

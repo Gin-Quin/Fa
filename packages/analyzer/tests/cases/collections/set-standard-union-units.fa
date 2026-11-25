@@ -1,0 +1,18 @@
+-- require-split: true
+-- Union float keys across units: a set built in one unit, probed and updated in another.
+-- file: library/keys.fa
+export function = (): Set<Float | String> => {
+	let nan = 0.0 / 0.0
+	[nan, -(0.0 / 0.0), -0.0, 0.0, "text"]
+}
+-- file: application/main.fa
+export function = () => {
+	let nan = 0.0 / 0.0
+	mutable keys = library.keys()
+	console.log(keys.size, keys.includes(-(0.0 / 0.0)), keys.delete(nan), keys.size) -- prints: 3 true true 2
+	mutable counts: Map<Float | Boolean, Integer> = []
+	counts[nan] = 1
+	counts[-(0.0 / 0.0)] = 2
+	let a: Float | String = nan
+	console.log(counts.size, counts.get(nan) ?? 0, a == a) -- prints: 1 2 false
+}

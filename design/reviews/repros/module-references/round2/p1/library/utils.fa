@@ -1,0 +1,9 @@
+export namespace = {
+	function double = (value: Integer): Integer => value * 2
+	let base = 10
+	let frozen: Array<Integer> = [4, 5]
+	use second = frozen.get(1)
+	type Point = { x: Integer }
+	mutable numbers: Array<Integer> = [1, 2, 3]
+	use first = numbers.get(0)
+}

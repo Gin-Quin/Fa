@@ -176,8 +176,29 @@ The type of a reference is `T in path`: `T` is the type of the designated value,
 - `use { name, age } = person` declares one alias per field.
 - A `mutable use` can be declared on an immutable collection: it designates read-only places, and can be moved with `reuse`. `reuse x = ...` takes the same forms as `use`, and must give the declared type, with the same owner: `none` if the type is optional.
 - `use y = x`, where `x` is a `mutable use`, designates the place `x` designates at that moment: a later `reuse x` doesn't move `y`.
+- A reference that [may designate nothing](#a-reference-that-may-designate-nothing) can't be written until a test proves it designates a place.
 - References to the elements of a `Set` or `GrowingSet` and to the keys of a `Map` or `GrowingMap` are read-only, including loop variables over a `mutable` collection: changing them would change their place in the table. These element types are invariant under [structural views](/advanced/structural-typing): a `Set<Hero>` is not a `Set<Human>`.
 - A local collection of references (`Array<Person in people>`) is not allowed in this version: keep indices, or declare a relation `Pool`. Besides `use` aliases, parameters and loop variables, an iterator (`values()`) is the only local value that holds references.
+
+### A reference that may designate nothing
+
+A reference bound from a lookup that may find nothing (`get`, `find`, a function returning an optional reference), or moved with `reuse x = none`, **may designate nothing**. This is a fact of the reference, not of its type: `use slot = values[0]` on an `Array<Integer?>` designates a place that exists and holds an optional, while `values.get(index)` may designate no place at all, and both have the type `Integer?`.
+
+- Reading such a reference is allowed: when it designates nothing, it reads as `none`.
+- Every **write** through it is an error: an assignment, a compound assignment, `.=`, a call that mutates or invalidates it (as the receiver or as an argument).
+- A test proves it designates a place, exactly as it narrows an optional: `if slot is not none { … }`, `assert slot is not none`, an early exit when `slot is none`, a `while` or a `when`. The proof ends where the narrowing ends, and at `reuse`. After branches, a reference that may designate nothing in one of them may designate nothing; loops reach a fixpoint like the rest of the state.
+- There is no check at run time: a program that passes the checker never writes through a reference that designates nothing.
+
+```fa
+function reset = (values: Array<Integer?>, index: Integer) mutates values => {
+	mutable use slot = values.get(index)
+	slot = 0 -- error: `slot` may designate nothing (when `index` is out of bounds)
+	if slot is not none {
+		slot = 0 -- valid: `slot` designates an element of `values`
+		slot = none -- valid: the element exists, and holds an optional
+	}
+}
+```
 
 ## Module-level references
 

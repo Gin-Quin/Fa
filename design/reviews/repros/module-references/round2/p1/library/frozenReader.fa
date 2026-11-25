@@ -1,0 +1,3 @@
+use { second } = utils
+use again = utils.second
+export function = (): Integer => (second ?? -1) + (again ?? -1) + (utils.second ?? -1)

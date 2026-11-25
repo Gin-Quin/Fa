@@ -1,0 +1,16 @@
+-- the receiver of a started method call
+type Bag = {
+	items: GrowingArray<Integer>
+	async function count = (self): Integer => {
+		await Task.yield()
+		self.items.length
+	}
+}
+async function runStartedMethod = (): Integer => {
+	let bag = Bag { items = [1, 2, 3] }
+	let task = start bag.count()
+	mutable other = bag
+	other.items.push(4)
+	await task
+}
+console.log(await runStartedMethod()) -- prints: 3

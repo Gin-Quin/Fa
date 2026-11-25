@@ -188,6 +188,10 @@ pub struct FnCx {
 	pub ref_valid: bool,
 }
 
+/// How far back a flow diagnostic looks for one of the same node: the
+/// diagnostics of one operation are reported together.
+const RECENT_DIAGNOSTICS: usize = 16;
+
 impl FnCx {
 	/// The context of a function body.
 	pub fn new(node: NodeId, symbol: Option<SymbolId>, returns: TypeId, scope: ScopeId) -> Self {
@@ -507,9 +511,10 @@ pub struct Walker<'s> {
 	pub(crate) lambda_call_writes: Option<Vec<(PlaceId, bool, NodeId)>>,
 	/// The callee name of the call being checked (`moves.rs`).
 	pub(crate) callee_name_node: Option<NodeId>,
-	/// The locals captured by a local function used as a value (`let call =
-	/// show`): read whenever it is called, never moved (`moves.rs`).
-	pub(crate) pinned_captures: rustc_hash::FxHashSet<SymbolId>,
+	/// The bindings read by code that runs later (an escaping closure, a
+	/// local function used as a value, a started task, a `watch` body, a
+	/// function reading a module-level value): never moved (`moves.rs`).
+	pub(crate) read_later: rustc_hash::FxHashSet<SymbolId>,
 	/// The effects written in each function's signature, by lambda node.
 	pub(crate) declared_effect_sets: FxHashMap<NodeId, crate::ids::EffectSetId>,
 	/// The captured locals each closure writes, with the write (by lambda
@@ -701,7 +706,7 @@ pub fn analyze(session: &mut Session, file: FileId) {
 		parents: std::cell::OnceCell::new(),
 		lambda_call_writes: None,
 		callee_name_node: None,
-		pinned_captures: rustc_hash::FxHashSet::default(),
+		read_later: rustc_hash::FxHashSet::default(),
 		parallel: Vec::new(),
 		parallel_callbacks: rustc_hash::FxHashSet::default(),
 		parallel_views: Vec::new(),
@@ -1328,12 +1333,27 @@ impl Walker<'_> {
 		};
 		// one operation with two effects (`pool.delete`: the element and the
 		// size), or a node read twice by the walk, breaks a rule once
-		let repeated = target.iter().rev().take(16).any(|last| {
+		let repeated = target.iter().rev().take(RECENT_DIAGNOSTICS).any(|last| {
 			std::ptr::eq(last.code, diagnostic.code) && last.location == diagnostic.location
 		});
 		if !repeated {
 			target.push(diagnostic);
 		}
+	}
+
+	/// Whether an error was just reported on the node `n` (`E-OPT-1` at an
+	/// argument): a second rule broken by the same node is not reported.
+	pub(crate) fn refused_at(&self, n: NodeId) -> bool {
+		let location = Location {
+			file: self.file,
+			span: self.span(n),
+		};
+		let reported = self.body.flow_buffers.last().unwrap_or(&self.output);
+		reported
+			.iter()
+			.rev()
+			.take(RECENT_DIAGNOSTICS)
+			.any(|last| last.severity == diagnostics::Severity::Error && last.location == location)
 	}
 
 	fn count_unsupported(&mut self, diagnostic: &Diagnostic) {

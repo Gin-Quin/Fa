@@ -491,7 +491,7 @@ impl Walker<'_> {
 
 	/// A write of `place` (an assignment, a compound assignment, `.=`).
 	pub(crate) fn write_effect(&mut self, target: NodeId, n: NodeId) {
-		if !self.body.flow.reachable {
+		if !self.body.flow.reachable || self.report_absent_designation(target) {
 			return;
 		}
 		let evaluated = self.evaluated_origins(target);
@@ -2489,6 +2489,9 @@ impl Walker<'_> {
 		callee: &str,
 		method: bool,
 	) -> bool {
+		if self.report_absent_designation(node) {
+			return false;
+		}
 		// a set element or a map key is read-only (`CL031`, collections.rs)
 		if let Some(symbol) = self.root_symbol(node)
 			&& (self.readonly_elements.contains(&symbol)
@@ -2799,6 +2802,7 @@ impl Walker<'_> {
 			.get(&lambda)
 			.map(|info| info.captures.clone())
 			.unwrap_or_default();
+		self.note_read_later(&captured);
 		for symbol in captured {
 			if !self.is_moved_handle(self.a.symbols.symbol(symbol).ty) {
 				continue;

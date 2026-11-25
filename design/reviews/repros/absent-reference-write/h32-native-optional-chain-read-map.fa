@@ -1,0 +1,6 @@
+function size = (key: String): Integer => {
+	let groups: Map<String, Array<Integer>> = [("a", [1, 2])]
+	use group = groups.get(key)
+	group?.length ?? -1
+}
+console.log(size("a"), size("b"))   -- expected 2 -1

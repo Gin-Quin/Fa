@@ -1,0 +1,136 @@
+-- docs: memory-management.md, "Last uses and moves": a value read by code that
+-- runs later is in use until the end of its scope, so no read of it is a move
+
+-- a module-level value read by a function used as a value
+let original = [1, 2, 3]
+function total = (): Integer => original.length
+let handlers = [total]
+mutable target = original
+target.push(4)
+console.log(handlers[0](), target.length) -- prints: 3 4
+
+-- the same function in an object field
+type Counter = { read: () => Integer }
+let counted = [1, 2, 3]
+function count = (): Integer => counted.length
+let counter = Counter { read = count }
+mutable grown = counted
+grown.push(4)
+console.log(counter.read(), grown.length) -- prints: 3 4
+
+-- an escaping lambda
+function runEscaping = (): Integer => {
+	let items = [1, 2, 3]
+	mutable readers: GrowingArray<() => Integer> = []
+	readers.push(() => items.length)
+	mutable other = items
+	other.push(4)
+	readers[0]()
+}
+console.log(runEscaping()) -- prints: 3
+
+-- a started block
+async function runStartedBlock = (): Integer => {
+	let items = [1, 2, 3]
+	let task = start do { items.length }
+	mutable other = items
+	other.push(4)
+	await task
+}
+console.log(await runStartedBlock()) -- prints: 3
+
+-- a started call of a local function
+async function runStartedCall = (): Integer => {
+	let items = [1, 2, 3]
+	async function length = (): Integer => items.length
+	let task = start length()
+	mutable other = items
+	other.push(4)
+	await task
+}
+console.log(await runStartedCall()) -- prints: 3
+
+-- the arguments of a started call: the task reads them when it runs
+async function countLater = (values: GrowingArray<Integer>): Integer => {
+	await Task.yield()
+	values.length
+}
+async function runStartedArgument = (): Integer => {
+	let items: GrowingArray<Integer> = [1, 2, 3]
+	let task = start countLater(items)
+	mutable other = items
+	other.push(4)
+	await task
+}
+console.log(await runStartedArgument()) -- prints: 3
+
+-- an object argument, then a write to the other binding
+type Box = { value: Integer }
+async function readLater = (box: Box): Integer => {
+	await Task.yield()
+	box.value
+}
+async function runStartedObject = (): Integer => {
+	mutable box = Box { value = 1 }
+	let task = start readLater(box)
+	mutable other = box
+	other.value = 5
+	await task
+}
+console.log(await runStartedObject()) -- prints: 1
+
+-- a module-level object read by a function value
+let shared = Box { value = 1 }
+function readShared = (): Integer => shared.value
+let sharedReaders = [readShared]
+mutable changed = shared
+changed.value = 5
+console.log(sharedReaders[0](), changed.value) -- prints: 1 5
+
+-- a module-level value read by a method
+let measured = [1, 2, 3]
+type Measure = {
+	size: Integer
+	count = (): Integer => measured.length
+}
+let measure = Measure { size = 0 }
+mutable remeasured = measured
+remeasured.push(4)
+console.log(measure.count(), remeasured.length) -- prints: 3 4
+
+-- a returned function value
+type Reader = () => Integer
+function makeReader = (): Reader => {
+	let items = [1, 2, 3]
+	mutable readers: GrowingArray<Reader> = []
+	readers.push(() => items.length)
+	mutable other = items
+	other.push(4)
+	readers[0]
+}
+let made = makeReader()
+console.log(made()) -- prints: 3
+
+-- a `derived` value is computed again when it is read
+function runDerived = () => {
+	let items = [1, 2, 3]
+	reactive tick = 0
+	derived size = items.length + tick
+	mutable other = items
+	other.push(4)
+	tick = 1
+	console.log(size, other.length)
+}
+runDerived() -- prints: 4 4
+
+-- a `watch` block runs again after the statement that changes what it reads
+reactive level = 0
+let watchedItems = [1, 2, 3]
+watch {
+	console.log("watched {watchedItems.length + level}")
+}
+-- prints: watched 3
+mutable watchedOther = watchedItems
+watchedOther.push(4)
+level = 1
+-- prints: watched 4

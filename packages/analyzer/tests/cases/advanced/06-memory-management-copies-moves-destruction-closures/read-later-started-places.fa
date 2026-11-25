@@ -1,0 +1,35 @@
+-- docs: memory-management.md, "Last uses and moves": what a started call borrows is
+-- read by the task when it runs, so no later store moves it
+-- skip-target: native wasm native-freestanding (the native lowering's own last-use test moves these values: design/todo.md, "Native moves of values read by code that runs later", fixed by task M4)
+
+-- a named argument that is a field path
+async function countNamed = (values: GrowingArray<Integer>, extra: Integer = 0): Integer => {
+	await Task.yield()
+	values.length + extra
+}
+type Holder = { items: GrowingArray<Integer> }
+async function runStartedField = (): Integer => {
+	let holder = Holder { items = [1, 2, 3] }
+	let task = start countNamed(extra = 0, values = holder.items)
+	mutable other = holder
+	other.items.push(4)
+	await task
+}
+console.log(await runStartedField()) -- prints: 3
+
+-- the receiver of a started method call
+type Bag = {
+	items: GrowingArray<Integer>
+	async function count = (self): Integer => {
+		await Task.yield()
+		self.items.length
+	}
+}
+async function runStartedMethod = (): Integer => {
+	let bag = Bag { items = [1, 2, 3] }
+	let task = start bag.count()
+	mutable other = bag
+	other.items.push(4)
+	await task
+}
+console.log(await runStartedMethod()) -- prints: 3

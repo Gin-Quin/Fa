@@ -189,7 +189,7 @@ best.score += 10 -- writes into the best player of `players`
 - `reuse` is not a declaration: it moves the reference where it was declared, even from an inner block.
 - The type of the reference doesn't change: `best` is a `Player in players`, so it can only designate another element of `players`.
 - Only a reference declared with `mutable use` can be moved: `reuse` on a `use` is a compile error.
-- `reuse` takes the same forms as `use` (a place, or a call that returns a reference), and must give the declared type, with the same owner. When the type is optional, `reuse best = none` is allowed.
+- `reuse` takes the same forms as `use` (a place, or a call that returns a reference), and must give the declared type, with the same owner. When the type is optional, `reuse best = none` is allowed: `best` then designates nothing, and can't be written until `if best is not none` proves it designates a place again (see [references that may designate nothing](/advanced/reference-checking#a-reference-that-may-designate-nothing)).
 - A `mutable use` can be declared on an immutable collection: it designates read-only places, and can still be moved with `reuse`.
 - `use other = best` designates the place `best` designates at that moment: a later `reuse best = ...` doesn't move `other`.
 

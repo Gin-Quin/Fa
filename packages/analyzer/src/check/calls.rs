@@ -175,8 +175,11 @@ impl Walker<'_> {
 		if syntax::is_angle_application(&self.tree, n) {
 			return self.not_generic_function(n, callee);
 		}
-		// a local function called by name is not used as a value (moves.rs)
-		let saved_callee = self.callee_name_node.replace(self.strip_groups(callee));
+		// a local function called by name is not used as a value, unless the
+		// call is started: it runs later (moves.rs)
+		let started = self.is_started_call(n);
+		let called = (!started).then(|| self.strip_groups(callee));
+		let saved_callee = std::mem::replace(&mut self.callee_name_node, called);
 		let callee_ty = self.check(callee, None);
 		self.callee_name_node = saved_callee;
 		// `numbers.parallel().map(f)`: `f` follows the rules of a parallel body

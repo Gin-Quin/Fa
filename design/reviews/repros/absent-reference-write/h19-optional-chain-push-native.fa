@@ -1,0 +1,9 @@
+function chained = (index: Integer): String => {
+	mutable rows: Array<Array<Integer>> = [[1], [2]]
+	mutable use row = rows.get(index)
+	row?.push(3)
+	"{rows}"
+}
+console.log(chained(4))   -- expected [[1], [2]]
+console.log(chained(2))   -- expected [[1], [2]]
+console.log(chained(9))   -- expected [[1], [2]]

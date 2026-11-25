@@ -1,0 +1,25 @@
+-- A float inside an anonymous union: SameValueZero must hold as for a plain Float.
+let nan = 0.0 / 0.0
+let negativeNan = -(0.0 / 0.0)
+let zeros: Set<Float | String> = [-0.0, 0.0]
+let nans: Set<Float | String> = [nan, nan]
+let signedNans: Set<Float | String> = [nan, negativeNan]
+mutable found: Set<Float | String> = [nan]
+let plain: Set<Float> = [nan, negativeNan, -0.0, 0.0]
+let numbers: Set<Float | Boolean> = [nan, negativeNan, -0.0, 0.0]
+console.log(zeros.size, nans.size, signedNans.size, found.includes(nan), found.delete(negativeNan), plain.size, numbers.size)
+-- prints: 1 1 1 true true 2 2
+-- `delete` and `includes` with a NaN of the other sign, and `-0.0` for `0.0`.
+mutable signs: Set<Float | String> = [negativeNan, 0.0, "text"]
+console.log(signs.includes(nan), signs.includes(-0.0), signs.delete(nan), signs.delete(-0.0), signs.size) -- prints: true true true true 1
+-- A float two levels deep: a union inside a tuple, and inside an object inside a union.
+let tuples: Set<Tuple<Float | String, Integer>> = [(nan, 1), (negativeNan, 1), (-0.0, 2), (0.0, 2)]
+console.log(tuples.size, tuples.includes((negativeNan, 1)), tuples.includes((0.0, 2))) -- prints: 2 true true
+type Point = { x: Float | String }
+let points: Set<Point | Boolean> = [{ x = nan }, { x = negativeNan }, { x = -0.0 }, { x = 0.0 }, true]
+console.log(points.size, points.includes({ x = negativeNan }), points.includes({ x = 0.0 })) -- prints: 3 true true
+-- Ordinary `==` on unions stays IEEE: NaN is not equal to itself, -0.0 equals 0.0.
+let a: Float | String = nan
+let zero: Float | String = -0.0
+let otherZero: Float | String = 0.0
+console.log(a == a, zero == otherZero, a != a) -- prints: false true true

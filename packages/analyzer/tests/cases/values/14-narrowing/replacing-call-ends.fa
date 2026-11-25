@@ -28,5 +28,5 @@ mutable byName: Map<String, Holder> = [("a", Holder { items = none })]
 use entry = byName.get("a")
 if entry is not none {
 	byName["a"] = Holder { items = [1] }
-	entry.items = [2]                -- error: E-OPT-1
+	entry.items = [2]                -- error: REF022
 }

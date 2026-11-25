@@ -837,6 +837,7 @@ pub(crate) fn build_native(
 		c_library: None,
 		// set below, once the libraries are known
 		in_memory: false,
+		cache_version: None,
 	};
 	// a C library (`build.cLibrary`, `fa build` only): the API file is the entry
 	let configuration = prepared.configuration.as_ref().filter(|_| !development);

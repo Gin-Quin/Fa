@@ -1,5 +1,6 @@
 # The programs the native target doesn't pass yet, with the reason
 # (`tests/programs.rs`): any other compile error fails.
+analyzer/tests/cases/advanced/05-the-reference-checker/absent-designation-optional-chain.fa: runtime: `?.` through a reference that designates nothing reads the absent storage (design/todo.md, "Native `?.` through an absent reference")
 cli/tests/programs/builtin-methods.fa: line 34: `Integer#checkedPow` is not supported by the native backend yet
 cli/tests/programs/js-million-copy.fa: runtime: recursive deep copy/equality exhausts the stack at one million nodes; use iterative native helpers
 cli/tests/programs/number-api.fa: line 47: this name is not supported by the native backend yet

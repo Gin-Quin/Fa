@@ -19,6 +19,10 @@ pub struct RefState {
 	pub opaque: bool,
 	pub bounds: SmallVec<[ReferenceBound; 2]>,
 	pub readonly: bool,
+	/// It may designate nothing: the lookup that may have found nothing
+	/// (`values.get(index)`), or the `none` of `reuse name = none`, until a
+	/// narrowing proves it present (`REF022`, references.rs).
+	pub absent: Option<NodeId>,
 	/// `None` while valid; else the operation that invalidated it, and
 	/// whether only some paths did (`maybe`: `REF002`, else `REF001`).
 	pub invalidated: Option<(NodeId, bool)>,
@@ -35,6 +39,7 @@ impl RefState {
 			opaque: false,
 			bounds: SmallVec::new(),
 			readonly: false,
+			absent: None,
 			invalidated: None,
 			reported: false,
 		}
@@ -92,6 +97,7 @@ impl RefStore {
 			opaque: left.opaque || right.opaque,
 			bounds,
 			readonly: left.readonly || right.readonly,
+			absent: left.absent.or(right.absent),
 			invalidated,
 			reported: false,
 		})

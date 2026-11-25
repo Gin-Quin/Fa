@@ -1632,12 +1632,11 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 	/// own uses call the entry object's.
 	fn export_box_functions(&mut self) {
 		let unit = self.split.as_ref().expect("a unit").name.clone();
-		for name in [
-			"fa.drop_box",
-			"fa.copy_box",
-			"fa_format_union",
-			"fa.equal_box",
-		] {
+		let equalities = super::EQUAL_BOX_FUNCTIONS;
+		for name in ["fa.drop_box", "fa.copy_box", "fa_format_union"]
+			.into_iter()
+			.chain(equalities)
+		{
 			let Some(function) = self.module.get_function(name) else {
 				continue;
 			};

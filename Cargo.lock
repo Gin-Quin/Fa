@@ -206,6 +206,7 @@ dependencies = [
  "fa-formatter",
  "fa-interpreter",
  "fa-parser",
+ "libc",
  "mimalloc",
 ]
 

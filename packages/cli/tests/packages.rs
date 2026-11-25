@@ -836,10 +836,35 @@ fn check_fix_reports_the_files_changed_when_one_fails() {
 		stderr.starts_with("library/x.fa: 1 fix applied\n"),
 		"{stderr}"
 	);
-	assert!(stderr.contains("y.fa: the file is read-only"), "{stderr}");
+	assert!(
+		stderr.contains("y.fa: can't be opened for writing"),
+		"{stderr}"
+	);
 	assert_eq!(stdout.lines().count(), 1, "{stdout}");
 	assert!(stdout.contains("\"file\":\"library/y.fa\""), "{stdout}");
 	assert_eq!(fs::read_to_string(&read_only).unwrap(), awaiting);
+}
+
+/// `fa check --fix` never edits a file through a symbolic link, the file
+/// itself or a folder of its path.
+#[test]
+fn check_fix_refuses_a_path_through_a_link() {
+	let cache = scratch("fix-link-cache");
+	let root = scratch("fix-link");
+	let outside = root.join("outside");
+	fs::create_dir_all(&outside).unwrap();
+	let source = format!(
+		"{ASYNC_ONE}async function total = (): Integer throws ParseError => await try one()\n"
+	);
+	fs::write(outside.join("main.fa"), &source).unwrap();
+	std::os::unix::fs::symlink(&outside, root.join("alias")).unwrap();
+	std::os::unix::fs::symlink(outside.join("main.fa"), root.join("main.fa")).unwrap();
+	for path in ["alias/main.fa", "main.fa"] {
+		let (_, stderr, code) = fa(&["check", path, "--fix"], &root, &cache);
+		assert_eq!(code, 1, "{stderr}");
+		assert!(stderr.contains("is a symbolic link"), "{stderr}");
+	}
+	assert_eq!(fs::read_to_string(outside.join("main.fa")).unwrap(), source);
 }
 
 /// A computed `package.fa`, `static` values read from a file and from a

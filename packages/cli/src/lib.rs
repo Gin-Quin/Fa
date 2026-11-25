@@ -478,11 +478,13 @@ fn check(arguments: &[OsString]) -> i32 {
 	// the files edited are the project's, never reached through a link
 	if fix
 		&& let Some(path) = &path
-		&& fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_symlink())
+		&& let Some(link) = path
+			.ancestors()
+			.find(|part| fs::symlink_metadata(part).is_ok_and(|metadata| metadata.is_symlink()))
 	{
 		eprintln!(
-			"fa check: `{}` is a symbolic link: `--fix` edits only the files themselves",
-			path.display()
+			"fa check: `{}` is a symbolic link: `--fix` edits only the files of the project, not through a link",
+			link.display()
 		);
 		return 1;
 	}

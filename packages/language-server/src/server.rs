@@ -411,6 +411,7 @@ impl LanguageServer for FaLanguageServer {
 							context.uri,
 							context.document,
 							params.range,
+							params.context.only.as_deref(),
 							context.encoding,
 							|uri| context.documents.get(uri),
 						)

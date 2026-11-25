@@ -46,7 +46,7 @@ compare() {
 		elif [[ ! -f $after/$file ]]; then
 			echo "$file: only in $before"
 		elif ! cmp -s "$before/$file" "$after/$file"; then
-			line=$(cmp "$before/$file" "$after/$file" 2>&1 | sed -n 's/.*line \([0-9]*\).*/\1/p')
+			line=$({ cmp "$before/$file" "$after/$file" 2>&1 || true; } | sed -n 's/.*line \([0-9]*\).*/\1/p')
 			if [[ -n $line ]]; then
 				echo "$file: $(function_at "$before/$file" "$line")"
 			else # one file is the beginning of the other

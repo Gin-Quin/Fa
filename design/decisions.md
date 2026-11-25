@@ -3508,3 +3508,12 @@ no exception: a closure that escapes copies its captures (`REF021`).
 - **E7b is cut in two branches that land together** (JavaScript with compile time; the native lowering), each
   with programs limited to its engines until the joint landing: a decision every engine must take alike is
   adopted by all of them in the same batch.
+
+## F3. The IR oracle of the whole-program pipeline (forms/ir-oracle, 2026-11-25)
+
+Task 3 of `design/resolved-forms.md` §7.3. Implementation details, decided by the engineer:
+
+- **The manifest is `scripts/ir-oracle-inputs.txt`**: one input path per line, or `refused <path> <reason>`. Every `benchmarks/**/main.fa` that Git sees (tracked, or untracked and not ignored, so a benchmark not yet committed counts) must be listed; a listed path must exist; a refused file must still be refused (the run fails when one compiles, so the list cannot go stale).
+- **The output is flat**: `<benchmark>.ll` (`binary-trees.ll`, …), the IR only; the executable and object are built in a scratch directory and discarded. The binary used, the commit (`--dirty` included) and the options are printed, not written into the directory, so two runs of different commits compare cleanly with `diff -r`.
+- **The options**: `-O0 --overflow-checks=true --target=native --emit-ir`. The leak check (off) and the asynchronous runtime (each program's own choice) are the example's defaults, which have no explicit spelling; the script says so in its header.
+- **"The first differing function"** is the `define` around the first line `cmp` reports, in the "before" file; a difference outside a function prints that line (`outside functions: …`), and a file that is the beginning of the other names the function of its first extra line. Files present on one side only are listed as such.

@@ -25,15 +25,15 @@ fn a_unique_error_payload_is_rejected_at_its_declaration() {
 		("Task<Integer>", "its payload `Task<Integer>` is unique"),
 		(
 			"{ task: Task<Integer> }",
-			"`task` in its payload is `Task<Integer>`",
+			"its payload holds `Task<Integer>` at `task`",
 		),
 		(
 			"Array<Task<Integer>>",
-			"an item of its payload is `Task<Integer>`",
+			"its payload `Array<Task<Integer>>` holds `Task<Integer>` at `[…]`",
 		),
 		(
 			"(String, Task<Integer>?)",
-			"the item `[1]` of its payload is `Task<Integer>`",
+			"its payload `(String, Task<Integer>?)` holds `Task<Integer>` at `[1]`",
 		),
 	] {
 		let source = format!("type Failure = Errors {{ Bad = {payload} }}\n");
@@ -68,38 +68,59 @@ fn each_member_with_a_unique_payload_has_its_own_diagnostic() {
 	assert!(
 		found[1]
 			.1
-			.contains("`other` in its payload is `Task<String>`"),
+			.contains("its payload holds `Task<String>` at `other`"),
 		"{found:?}"
 	);
 }
 
+/// The reviewer's cases: the payload as written, the place of the unique
+/// value in order, and the alternative of a union that owns it.
 #[test]
 fn the_message_names_the_written_payload_and_the_path_to_the_unique_value() {
 	let source = "type Work = Task<Integer>\n\
-		type Container = { inner: { job: Work } }\n\
+		type Container = { rows: Array<{ job: Work }> }\n\
 		type Choice = Union { Working = Work, Plain = String }\n\
 		type Failure = Errors {\n\
 		\tThroughAlias = Work\n\
-		\tThroughField = { holding: Work }\n\
-		\tThroughNestedField = Container\n\
-		\tThroughOtherMember = { choice: Choice.Working }\n\
-		\tThroughItems = { works: Array<Work> }\n\
+		\tThroughRows = Container\n\
+		\tThroughInlineRows = { rows: Array<{ job: Work }> }\n\
+		\tThroughNestedItems = { rows: Array<Array<Work>> }\n\
+		\tThroughNamedChoice = Choice\n\
+		\tThroughOptional = { first: Choice? }\n\
+		\tDirect = { first: Choice?, second: { job: Work } }\n\
 		}\n";
+	let fix = ". An error is copied as it travels, and a unique value has one owner: carry data that describes the resource instead, like an identifier, a path or a message";
 	let found: Vec<String> = payload_messages(source)
 		.into_iter()
 		.map(|(_, message)| message)
 		.collect();
 	let expected = [
-		"its payload `Work` is `Task<Integer>`",
-		"`holding` in its payload is `Task<Integer>`",
-		"`inner.job` in its payload is `Task<Integer>`",
-		"`choice` in its payload is `Task<Integer>`",
-		"an item of `works` in its payload is `Task<Integer>`",
+		"`Failure.ThroughAlias` owns a unique value: its payload `Work` is `Task<Integer>`",
+		"`Failure.ThroughRows` owns a unique value: its payload `Container` holds `Task<Integer>` at `rows[…].job`",
+		"`Failure.ThroughInlineRows` owns a unique value: its payload holds `Task<Integer>` at `rows[…].job`",
+		"`Failure.ThroughNestedItems` owns a unique value: its payload holds `Task<Integer>` at `rows[…][…]`",
+		"`Failure.ThroughNamedChoice` owns a unique value: its payload `Choice` holds `Task<Integer>` when it is `Choice.Working`",
+		"`Failure.ThroughOptional` owns a unique value: its payload holds `Task<Integer>` at `first` when `first` is `Choice.Working`",
+		"`Failure.Direct` owns a unique value: its payload holds `Task<Integer>` at `second.job`",
 	];
-	assert_eq!(found.len(), expected.len(), "{found:#?}");
-	for (message, reason) in found.iter().zip(expected) {
-		assert!(message.contains(reason), "{message}\n{reason}");
-	}
+	let expected: Vec<String> = expected
+		.iter()
+		.map(|reason| format!("{reason}{fix}"))
+		.collect();
+	assert_eq!(found, expected);
+}
+
+#[test]
+fn an_anonymous_union_names_the_alternative_that_owns_the_unique_value() {
+	let found = payload_messages("type Failure = Errors { Bad = Task<Integer> | String }\n");
+	assert_eq!(found.len(), 1, "{found:?}");
+	assert!(
+		found[0].1.contains(
+			"its payload `Task<Integer> | String` holds `Task<Integer>` when it is `Task<Integer>`"
+		),
+		"{}",
+		found[0].1
+	);
 }
 
 #[test]
@@ -120,12 +141,13 @@ fn a_resource_payload_is_named_rather_than_one_of_its_fields() {
 			.collect();
 		assert_eq!(found.len(), 2, "{source}: {found:#?}");
 		assert!(
-			found[0].contains("its payload `Handle` is unique, a resource (it declares `destroy`)"),
+			found[0].contains("its payload `Handle` is a resource; `Handle` declares `destroy`"),
 			"{}",
 			found[0]
 		);
 		assert!(
-			found[1].contains("`handle` in its payload is `Handle`, a resource"),
+			found[1]
+				.contains("its payload holds `Handle` at `handle`; `Handle` declares `destroy`"),
 			"{}",
 			found[1]
 		);

@@ -79,28 +79,25 @@ impl Walker<'_> {
 		}
 	}
 
-	/// Why a unique payload is unique: the payload as written, and the path
-	/// of its owned data to the Task, resource or lifetime owner.
-	fn unique_reason(&self, definition: NodeId, payload: TypeId) -> String {
-		let written = self.tree.text(definition.index()).to_string();
-		let Some((path, boundary)) = self.s.types.unique_path(payload) else {
-			return format!("its payload `{written}` is unique");
+	/// Why a unique payload is unique: the payload as written (an inline
+	/// object is not repeated), the unique value it holds, and the steps of
+	/// its owned data that lead there, in order: fields and items as a place
+	/// (`rows[…].job`), and the alternative of each union on the way.
+	fn unique_reason(&mut self, definition: NodeId, payload: TypeId) -> String {
+		let written = match syntax::view(&self.tree, definition) {
+			View::Object { .. } => None,
+			_ => Some(self.tree.text(definition.index()).to_string()),
 		};
-		let resource = if self.s.types.is_resource(boundary) {
-			", a resource (it declares `destroy`)"
-		} else {
-			""
+		let payload_name = written.as_ref().map_or("its payload".to_string(), |text| {
+			format!("its payload `{text}`")
+		});
+		let Some((path, boundary)) = self.s.types.unique_path(payload) else {
+			return format!("{payload_name} is unique");
 		};
 		let boundary_name = self.display(boundary);
-		if path.is_empty() {
-			return if written == boundary_name {
-				format!("its payload `{written}` is unique{resource}")
-			} else {
-				format!("its payload `{written}` is `{boundary_name}`{resource}")
-			};
-		}
+		let resource = self.s.types.is_resource(boundary);
 		let mut place = String::new();
-		let mut item = false;
+		let mut conditions = Vec::new();
 		for step in path {
 			match step {
 				OwnedStep::Field(name) => {
@@ -110,18 +107,44 @@ impl Walker<'_> {
 					place.push_str(self.s.types.syms.resolve(name));
 				}
 				OwnedStep::Position(position) => place.push_str(&format!("[{position}]")),
-				OwnedStep::Item => item = true,
+				OwnedStep::Item => place.push_str("[…]"),
+				OwnedStep::Alternative(alternative) => {
+					conditions.push((place.clone(), self.display(alternative)));
+				}
+				OwnedStep::Member(nominal, index) => {
+					let member = self.s.types.member(nominal, index);
+					conditions.push((place.clone(), self.display(member)));
+				}
 			}
 		}
-		let part = match (place.is_empty(), item) {
-			(true, _) => "an item of its payload".to_string(),
-			(false, false) if place.starts_with('[') => {
-				format!("the item `{place}` of its payload")
+		let mut reason = if place.is_empty() && conditions.is_empty() {
+			match written {
+				_ if resource => format!("{payload_name} is a resource"),
+				Some(text) if text != boundary_name => {
+					format!("{payload_name} is `{boundary_name}`")
+				}
+				_ => format!("{payload_name} is unique"),
 			}
-			(false, false) => format!("`{place}` in its payload"),
-			(false, true) => format!("an item of `{place}` in its payload"),
+		} else {
+			format!("{payload_name} holds `{boundary_name}`")
 		};
-		format!("{part} is `{boundary_name}`{resource}")
+		if !place.is_empty() {
+			reason.push_str(&format!(" at `{place}`"));
+		}
+		let conditions: Vec<String> = conditions
+			.into_iter()
+			.map(|(at, alternative)| match at.is_empty() {
+				true => format!("it is `{alternative}`"),
+				false => format!("`{at}` is `{alternative}`"),
+			})
+			.collect();
+		if !conditions.is_empty() {
+			reason.push_str(&format!(" when {}", conditions.join(" and ")));
+		}
+		if resource {
+			reason.push_str(&format!("; `{boundary_name}` declares `destroy`"));
+		}
+		reason
 	}
 
 	/// A built-in error type (`DivisionByZero`, `ArithmeticError`, `IndexError`…).

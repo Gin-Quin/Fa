@@ -21,6 +21,11 @@ pub enum OwnedStep {
 	Position(usize),
 	/// An item (or a key) of a collection.
 	Item,
+	/// The alternative of a union that owns the value (not the value of an
+	/// optional, which has one).
+	Alternative(TypeId),
+	/// The member of a named union that owns the value.
+	Member(NominalId, u16),
 }
 
 /// The storage rule of a type. Unique ownership takes precedence over structure
@@ -148,16 +153,22 @@ impl TypeStore {
 				.enumerate()
 				.map(|(position, &item)| (item, Some(OwnedStep::Position(position))))
 				.collect(),
-			TypeKind::Union(list) => self
-				.list_items(list)
-				.iter()
-				.map(|&item| (item, None))
-				.collect(),
+			TypeKind::Union(list) => {
+				let items = self.list_items(list);
+				let optional = items.iter().filter(|&&item| item != TypeId::NONE).count() == 1;
+				items
+					.iter()
+					.map(|&item| (item, (!optional).then_some(OwnedStep::Alternative(item))))
+					.collect()
+			}
 			TypeKind::NamedUnion(nominal, mask) => {
 				let count = self.sym_list(self.nominal(nominal).members).len() as u16;
 				(0..count)
 					.filter(|&index| self.mask_has(mask, index))
-					.map(|index| (self.payload(nominal, index), None))
+					.map(|index| {
+						let step = OwnedStep::Member(nominal, index);
+						(self.payload(nominal, index), Some(step))
+					})
 					.collect()
 			}
 			TypeKind::Member(nominal, index) => vec![(self.payload(nominal, index), None)],

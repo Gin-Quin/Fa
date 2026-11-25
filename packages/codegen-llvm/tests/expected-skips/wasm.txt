@@ -20,3 +20,4 @@ analyzer/tests/cases/review/written-method-origins-async.fa: CONC010: blocking d
 
 # analyzer/pending-a un-pended this case: a `do` block whose only value is `none` (type `Void`), annotated `Integer?`.
 analyzer/tests/cases/values/19-do-blocks-and-block-values/T-DO-4.fa: line 2: a value of type `Void` is not supported by the native backend yet (a `do` block whose only value is `none`, read as an optional)
+analyzer/tests/cases/value-semantics/ownership-union-moves.fa: line 8: storing this value in a union is not supported by the native backend yet (an `Array<Integer>` returned as `Array<Integer> | String`)

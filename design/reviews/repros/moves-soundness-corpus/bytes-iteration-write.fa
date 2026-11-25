@@ -1,0 +1,10 @@
+-- writes through the iteration variable of `Bytes` are lost at compile time
+-- (Bun: `9 9`; the `@` call: `1 9`, the `Array` written, the `Bytes` not)
+function written = (): String => {
+	mutable bytes = Bytes.from([1, 2, 3])
+	for item in bytes { item = 9 }
+	mutable items: Array<Integer> = [1, 2, 3]
+	for item in items { item = 9 }
+	"{bytes.get(0) ?? 0} {items.get(0) ?? 0}"
+}
+console.log(written(), @written()) -- prints: 9 9 9 9

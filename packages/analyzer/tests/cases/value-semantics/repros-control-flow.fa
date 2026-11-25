@@ -1,0 +1,100 @@
+-- docs: memory-management.md, "Last uses and moves":
+-- moves in branches, loops and failure edges: a value read on another path, a later
+-- iteration or after a `catch` keeps its contents
+-- (the accepted programs of design/reviews/repros/ownership-enforcement/, one section each,
+-- their top-level names suffixed with the repro's name)
+
+-- c6: last-use store in mutually exclusive branches, then nothing
+function chooseC6 = (flag: Boolean): Array<Integer> => {
+	let values = [1, 2]
+	mutable kept = [0]
+	if flag { kept = values } else { kept = values }
+	kept
+}
+console.log(chooseC6(true), chooseC6(false)) -- prints: [1, 2] [1, 2]
+
+-- l2
+function buildL2 = (flag: Boolean): Array<Integer> => {
+	let values = [1, 2]
+	mutable kept = [0]
+	for index in 0..2 {
+		kept = values
+	}
+	kept
+}
+console.log(buildL2(true)) -- prints: [1, 2]
+
+-- c8: failure edge after a move
+function runC8 = (text: String): Integer => {
+	let items = [1, 2, 3]
+	mutable other = [0]
+	let parsed = do {
+		other = items
+		Integer.parse(text)
+	} catch _error => other.length
+	parsed + other.length
+}
+console.log(runC8("x"), runC8("5")) -- prints: 6 8
+
+-- p7
+function runP7 = (text: String): Integer => {
+	let items = [1, 2, 3]
+	mutable other = [0]
+	do {
+		other = items
+		Integer.parse(text)
+	} catch _error => items.length
+}
+console.log(runP7("x")) -- prints: 3
+
+-- h10
+type ShapeH10 = Union { Group = { items: Array<Integer> }, Dot = { size: Integer } }
+function runH10 = (shape: ShapeH10): Integer => {
+	mutable kept = [0]
+	when shape is {
+		ShapeH10.Group => { kept = shape.items }
+		ShapeH10.Dot => { kept = [shape.size] }
+	}
+	kept.push(1)
+	kept.length
+}
+let groupH10 = ShapeH10.Group { items = [1, 2] }
+console.log(runH10(groupH10), runH10(groupH10)) -- prints: 3 3
+
+-- h12
+function runH12 = (): Integer => {
+	mutable items = [1, 2, 3]
+	mutable log: GrowingArray<Array<Integer>> = []
+	mutable round = 0
+	while round < 2 {
+		log.push(items)
+		if round == 0 { items = [7] }
+		round += 1
+	}
+	log.length
+}
+console.log(runH12()) -- prints: 2
+
+-- p4
+function runP4 = (): Integer => {
+	let items = [1, 2, 3]
+	mutable all: GrowingArray<Array<Integer>> = []
+	mutable index = 0
+	while index < 3 {
+		all.push(items)
+		index += 1
+	}
+	all.length
+}
+console.log(runP4()) -- prints: 3
+
+-- s7
+function runS7 = (): Integer => {
+	let matrix = [[1], [2, 3]]
+	mutable kept = [0]
+	for row in matrix {
+		kept = row
+	}
+	kept.length + matrix.length
+}
+console.log(runS7()) -- prints: 4

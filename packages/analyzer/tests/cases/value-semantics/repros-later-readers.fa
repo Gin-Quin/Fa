@@ -1,0 +1,58 @@
+-- docs: memory-management.md, "Last uses and moves":
+-- functions that read the source later (local functions, callbacks, module-level
+-- readers, default arguments) see the source, not the changed copy
+-- (the accepted programs of design/reviews/repros/ownership-enforcement/, one section each,
+-- their top-level names suffixed with the repro's name)
+
+-- g1
+let originalG1 = [1, 2, 3]
+function totalG1 = (): Integer => originalG1.length
+mutable targetG1 = originalG1
+targetG1.push(4)
+console.log(totalG1(), targetG1.length) -- prints: 3 4
+
+-- g2
+let originalG2 = [1, 2, 3]
+function totalG2 = (): Integer => originalG2.length
+let handlersG2 = [totalG2]
+mutable targetG2 = originalG2
+targetG2.push(4)
+console.log(handlersG2[0](), targetG2.length) -- prints: 3 4
+
+-- s1
+function runS1 = (): Integer => {
+	let items = [1, 2, 3]
+	function reader = () => items.length
+	mutable other = items
+	other.push(4)
+	reader() + other.length
+}
+console.log(runS1()) -- prints: 7
+
+-- s4
+function applyS4 = (callback: () => Integer): Integer => callback()
+function runS4 = (): Integer => {
+	let items = [1, 2, 3]
+	function reader = () => items.length
+	mutable other = items
+	other.push(4)
+	applyS4(reader) + other.length
+}
+console.log(runS4()) -- prints: 7
+
+-- s14
+function runS14 = (): Integer => {
+	let items = [1, 2, 3]
+	mutable other = items
+	other.push(4)
+	function reader = () => items.length
+	reader() + other.length
+}
+console.log(runS14()) -- prints: 7
+
+-- s13
+let baseS13 = [1, 2]
+function sizeS13 = (items: Array<Integer> = baseS13): Integer => items.length
+mutable otherS13 = baseS13
+otherS13.push(3)
+console.log(sizeS13(), otherS13.length) -- prints: 2 3

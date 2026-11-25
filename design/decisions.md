@@ -3453,6 +3453,13 @@ and gave `.=` the fields' values one by one (`point .= { x = point.y, y = point.
   budget, no other cost).
 - No helper in `fa_analyzer::lower`: each engine reads the target's syntax; the only "may insert"
   step is the last one of a map target, one type test.
+- Review round (lead, C1): each evaluated step of a target is held until the store, as `use row =
+  rows[0]` would be, so a call in a later index that changes an earlier step is `REF013`
+  (`try rows[0][advance(rows)] = 7`, `=`, `op=`, `.=`): `check_assignment_aliasing` checks the calls
+  of each index against the places of the steps before it (a root name is not held: `items[grow(items)]
+  = 7` stays accepted). The engines need nothing more. M3: `faMapIndex` received the nested formatter
+  of a `String` key (`faQuote`): the key of `KeyNotFound` is its `toString()`, raw
+  (`top_level_formatter`).
 - Out of scope (decided for a later task): `map[k] += v` on a missing key stores `NaN` on Bun and
   throws `KeyNotFound` at compile time; `map[k] .= { … }` is a `TypeError` on Bun and a stop ("`none`
   has no field") at compile time.

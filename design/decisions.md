@@ -3110,7 +3110,14 @@ Task `local-captures` (causes A and C of the audit of outer references).
    (another task).
 2. **`start f()` runs the local functions the call runs as `start do` runs its block**
    (`start_task_borrows`, `check/tasks.rs`): a kept task reads their captures until it ends
-   (`REF013` on a conflicting operation), a detached one makes them escape (`escape_closure`:
-   `MEM004` for a captured reference, `REF021` for a write). The local functions a call runs come
+   (`REF013` on a conflicting operation), a detached one snapshots them (`snapshot_closure`:
+   `REF021` for a write) and checks their captures as a detached block's (one function,
+   `check_detached_captures`): a captured reference is `CONC017` only, for both forms (the lead,
+   after the review: one mistake, one diagnostic; no `MEM004` beside it).
+3. **A local function that calls itself is walked again once its captured effects are known**
+   (`check_named_function`, `check/functions.rs`; the recursion is noted by `apply_call_effects`
+   in `recursive_closures`), at most three walks, the flow diagnostics of a discarded walk
+   dropped, as `check_lambda` does for the facts a lambda writes. Only recursive local functions
+   pay the second walk. The local functions a call runs come
    from one function, `called_closures` (callee and given arguments), shared with
    `apply_call_effects`.

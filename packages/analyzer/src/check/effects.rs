@@ -2787,7 +2787,7 @@ impl Walker<'_> {
 		self.snapshot_closure(lambda, at);
 	}
 
-	fn snapshot_closure(&mut self, lambda: NodeId, at: NodeId) {
+	pub(crate) fn snapshot_closure(&mut self, lambda: NodeId, at: NodeId) {
 		self.a.escapes.insert(lambda);
 		let captured: Vec<SymbolId> = self
 			.a

@@ -206,6 +206,9 @@ fn block(into: &mut AsyncSummary, blocking: TargetSet, chain: impl FnOnce() -> S
 	}
 }
 
+/// The fix of `CONC017` for what a detached task can't copy.
+const GIVE_OWNED_VALUES: &str = "keep the task and await it, or give it values it can own";
+
 impl Walker<'_> {
 	// ── contexts ──────────────────────────────────────────────────────────
 
@@ -1812,14 +1815,21 @@ impl Walker<'_> {
 			(View::Call { callee, .. }, Some(info)) => self.called_closures(callee, info),
 			_ => Vec::new(),
 		};
+		let captures: Vec<SymbolId> = closures
+			.iter()
+			.filter_map(|closure| self.a.functions.get(closure))
+			.flat_map(|info| info.captures.iter().copied())
+			.collect();
 		if detached {
-			// they outlive the statement: they copy what they capture (A12)
+			// they outlive the statement: they copy what they capture (A12),
+			// which must be copyable (`CONC017`, not the `MEM004` of a stored closure)
 			for &closure in &closures {
 				let lambda = self.a.functions.get(&closure).map(|info| info.lambda);
-				self.escape_closure(lambda.unwrap_or(closure), n);
+				self.snapshot_closure(lambda.unwrap_or(closure), n);
 			}
+			self.check_detached_captures(n, &captures);
 			if required {
-				self.report_detached_use(n, "a requirement".to_string());
+				self.report_detached_use(n, "a requirement".to_string(), GIVE_OWNED_VALUES);
 			}
 			let mut copies = Vec::new();
 			for value in arguments {
@@ -1836,15 +1846,7 @@ impl Walker<'_> {
 			return;
 		}
 		// what they capture is read until the task ends
-		let captures: Vec<SymbolId> = closures
-			.iter()
-			.filter_map(|closure| self.a.functions.get(closure))
-			.flat_map(|info| info.captures.iter().copied())
-			.collect();
-		let mut reads: Vec<PlaceId> = captures
-			.into_iter()
-			.flat_map(|symbol| self.symbol_places(symbol))
-			.collect();
+		let mut reads = self.task_reads(&captures);
 		// a worker's call copies its arguments to the worker's thread
 		let worker = match self.view(call) {
 			View::Call { callee, .. } => match self.view(self.strip_groups(callee)) {
@@ -1934,25 +1936,9 @@ impl Walker<'_> {
 			return;
 		}
 		if detached {
-			for &symbol in &cx.captures {
-				let data = self.a.symbols.symbol(symbol);
-				let name = self.s.types.syms.resolve(data.name).to_string();
-				let what = match data.kind {
-					SymbolKind::Use | SymbolKind::MutableUse => {
-						Some(format!("`{name}`, a reference (it can't be copied)"))
-					}
-					SymbolKind::Requirement { .. } => Some(format!("the requirement `{name}`")),
-					_ if self.s.types.flags(data.ty).contains(TypeFlags::MOVE_ONLY) => Some(
-						format!("`{name}`, which can't be copied (it can only be moved)"),
-					),
-					_ => None,
-				};
-				if let Some(what) = what {
-					self.report_detached_use(n, what);
-				}
-			}
+			self.check_detached_captures(n, &cx.captures);
 			if provided {
-				self.report_detached_use(n, "a requirement".to_string());
+				self.report_detached_use(n, "a requirement".to_string(), GIVE_OWNED_VALUES);
 			}
 			// the module-level values (the top level's included) are read,
 			// not copied: they are not captured (`concurrency.md`, tasks)
@@ -1970,11 +1956,7 @@ impl Walker<'_> {
 			}
 			return;
 		}
-		let reads = cx
-			.captures
-			.iter()
-			.flat_map(|&symbol| self.symbol_places(symbol))
-			.collect();
+		let reads = self.task_reads(&cx.captures);
 		self.add_task(
 			n,
 			Borrow {
@@ -1985,14 +1967,49 @@ impl Walker<'_> {
 		);
 	}
 
+	/// The places a kept task reads until it ends: those of the locals it
+	/// captures (a `start do`'s, or the local functions' a started call runs).
+	fn task_reads(&mut self, captures: &[SymbolId]) -> Vec<PlaceId> {
+		captures
+			.iter()
+			.flat_map(|&symbol| self.symbol_places(symbol))
+			.collect()
+	}
+
+	/// `CONC017` for what a detached task captures and can't copy: a
+	/// reference, a requirement, a value that can only be moved.
+	fn check_detached_captures(&mut self, n: NodeId, captures: &[SymbolId]) {
+		for &symbol in captures {
+			let data = self.a.symbols.symbol(symbol);
+			let name = self.s.types.syms.resolve(data.name).to_string();
+			let (what, fix) = match data.kind {
+				SymbolKind::Use | SymbolKind::MutableUse => (
+					format!("`{name}`, a reference (it can't be copied)"),
+					format!(
+						"keep the task and await it, or copy what it needs from `{name}` with `let` before the `start`"
+					),
+				),
+				SymbolKind::Requirement { .. } => (
+					format!("the requirement `{name}`"),
+					GIVE_OWNED_VALUES.to_string(),
+				),
+				_ if self.s.types.flags(data.ty).contains(TypeFlags::MOVE_ONLY) => (
+					format!("`{name}`, which can't be copied (it can only be moved)"),
+					GIVE_OWNED_VALUES.to_string(),
+				),
+				_ => continue,
+			};
+			self.report_detached_use(n, what, &fix);
+		}
+	}
+
 	/// `CONC017`: a detached task uses what it can't copy.
-	fn report_detached_use(&mut self, n: NodeId, what: String) {
+	fn report_detached_use(&mut self, n: NodeId, what: String, fix: &str) {
 		if !self.reported_once.insert((n, CONC017.id)) {
 			return;
 		}
-		let message = format!(
-			"this task is detached, so it copies what it uses, and it uses {what}: keep the task and await it, or give it values it can own"
-		);
+		let message =
+			format!("this task is detached, so it copies what it uses, and it uses {what}: {fix}");
 		let diagnostic = self.diagnostic(&CONC017, n, message);
 		self.report(diagnostic);
 	}

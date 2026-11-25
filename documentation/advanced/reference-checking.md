@@ -245,7 +245,7 @@ The declared effects are still checked: `befriend` declares `mutates person.best
 
 ## Tasks
 
-`start f(...)` applies the effects of `f` to the caller's references at the `start`: the references they invalidate are invalidated there. Until the task ends (it is awaited, cancelled, or its scope ends), the places it reads can't be modified and the places it modifies can't be used, as [tasks and references](/advanced/concurrency#tasks-and-references) explains. The task of a function declared in a block reads what the function captures, as a `start do` block reads what it captures, and a detached one makes the function escape.
+`start f(...)` applies the effects of `f` to the caller's references at the `start`: the references they invalidate are invalidated there. Until the task ends (it is awaited, cancelled, or its scope ends), the places it reads can't be modified and the places it modifies can't be used, as [tasks and references](/advanced/concurrency#tasks-and-references) explains. The task of a function declared in a block reads what the function captures, as a `start do` block reads what it captures; a detached one copies what the function captures, as a detached block does, so it can't capture a reference (`CONC017`: keep the task and await it, or copy the data with `let` before the `start`).
 
 ## Worked examples
 

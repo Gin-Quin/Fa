@@ -1,8 +1,8 @@
 // helpers: faQuote, faFormatError, FaError, faCaught, faSegmenter, faCharacters, faStringCodePoints, faCodePointCount, faUtf8Encoder, faUtf8LossyDecoder, faUtf8Decoder, Utf8Error, faInvalidUtf8, faFromUtf8, IndexError, faNormalizeIndex, faSliceBounds, faIndex, faBytesEqual, faIsBytes, faFormatRange, faSides, faFormatNested, faFormat, faFormatOptional, faFormatArray, faFormatBytes, faExit, FaStop, faStopMessage, faIsStackOverflow, faWriteError, faIsError, faReport, faRun
 
-const format = (value) => faFormatOptional(value, String);
-const format$1 = (value) => faFormatArray(value, faQuote);
-const format$2 = (value) => faFormatArray(value, String);
+const format = ($value) => faFormatOptional($value, String);
+const format$1 = ($value) => faFormatArray($value, faQuote);
+const format$2 = ($value) => faFormatArray($value, String);
 
 function inspect(text, i, replacement) {
 	console.log(`${text.length} ${text.length} ${Buffer.byteLength(text)} ${text.isWellFormed()}`);

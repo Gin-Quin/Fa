@@ -1741,7 +1741,7 @@ impl Generator<'_> {
 					.into_iter()
 					.enumerate()
 					.map(|(index, item)| {
-						let read = Expr::primary(format!("value[{index}]"));
+						let read = Expr::primary(format!("$value[{index}]"));
 						if self.is_composite(item) {
 							self.copy_of(read, item).text
 						} else {
@@ -1751,7 +1751,7 @@ impl Generator<'_> {
 					.collect();
 				(
 					"copy$tuple".to_string(),
-					format!("(value) => [{}]", parts.join(", ")),
+					format!("($value) => [{}]", parts.join(", ")),
 				)
 			}
 			// an owner of related collections: copied with its links (relations.rs)
@@ -1761,7 +1761,7 @@ impl Generator<'_> {
 					Some(name) => format!("copy${name}"),
 					None => "copy$object".to_string(),
 				};
-				(wanted, format!("(value) => {helper}(value)"))
+				(wanted, format!("($value) => {helper}($value)"))
 			}
 			TypeKind::Object(_) => {
 				let fields: Vec<(String, TypeId)> = self
@@ -1805,7 +1805,7 @@ impl Generator<'_> {
 					else {
 						continue;
 					};
-					let read = Expr::primary(format!("value.{name}"));
+					let read = Expr::primary(format!("$value.{name}"));
 					// a copy of an element has no links (relations.rs)
 					if relation_sides.contains(&name) {
 						parts.push(format!("{name}: {}", self.empty_side(field_ty)));
@@ -1837,13 +1837,15 @@ impl Generator<'_> {
 				} else {
 					format!("{{ {} }}", parts.join(", "))
 				};
-				(wanted, format!("(value) => ({object})"))
+				(wanted, format!("($value) => ({object})"))
 			}
 			TypeKind::Range => {
 				let class = self.helper("FaRange");
 				(
 					"copy$Range".to_string(),
-					format!("(value) => new {class}(value.start, value.end, value.includesEnd)"),
+					format!(
+						"($value) => new {class}($value.start, $value.end, $value.includesEnd)"
+					),
 				)
 			}
 			TypeKind::Collection(CollKind::Array | CollKind::InlineArray, item, _)
@@ -1852,18 +1854,18 @@ impl Generator<'_> {
 			{
 				let item_copy = self.copy_function(item)?;
 				let wanted = format!("{item_copy}$array");
-				(wanted, format!("(value) => value.map({item_copy})"))
+				(wanted, format!("($value) => $value.map({item_copy})"))
 			}
 			TypeKind::CArray(..) => (
 				"copy$cArray".to_string(),
-				"(value) => value.slice()".to_string(),
+				"($value) => $value.slice()".to_string(),
 			),
 			// a pool of values: its values, in new slots
 			TypeKind::Collection(..) if self.is_value_pool(ty) => {
 				let class = self.helper("FaValuePool");
 				(
 					"copy$valuePool".to_string(),
-					format!("(value) => new {class}(value)"),
+					format!("($value) => new {class}($value)"),
 				)
 			}
 			// a pool or a columnar: a `Set` of objects, copied one by one
@@ -1872,13 +1874,13 @@ impl Generator<'_> {
 				let wanted = format!("{item_copy}$pool");
 				(
 					wanted,
-					format!("(value) => new Set(Array.from(value, {item_copy}))"),
+					format!("($value) => new Set(Array.from($value, {item_copy}))"),
 				)
 			}
 			TypeKind::Collection(CollKind::OrderedColumnar, item, _) => {
 				let item_copy = self.copy_function(item)?;
 				let wanted = format!("{item_copy}$array");
-				(wanted, format!("(value) => value.map({item_copy})"))
+				(wanted, format!("($value) => $value.map({item_copy})"))
 			}
 			_ => return None,
 		};
@@ -1897,7 +1899,7 @@ impl Generator<'_> {
 			let item_copy = self.copy_function(item)?;
 			return Some(self.constant(
 				&format!("{item_copy}$array"),
-				format!("(value) => value.map({item_copy})"),
+				format!("($value) => $value.map({item_copy})"),
 			));
 		}
 		self.copy_function(ty)
@@ -1937,13 +1939,13 @@ impl Generator<'_> {
 			}
 			let test = match self.repr(field_ty) {
 				crate::generate::Repr::Other => match self.equality_function(field_ty) {
-					Some(equals) => format!("{equals}(a.{name}, b.{name})"),
+					Some(equals) => format!("{equals}($a.{name}, $b.{name})"),
 					None => {
 						let helper = self.helper("faEquals");
-						format!("{helper}(a.{name}, b.{name})")
+						format!("{helper}($a.{name}, $b.{name})")
 					}
 				},
-				_ => format!("a.{name} === b.{name}"),
+				_ => format!("$a.{name} === $b.{name}"),
 			};
 			tests.push(test);
 		}
@@ -1956,7 +1958,7 @@ impl Generator<'_> {
 			Some(name) => format!("equals${name}"),
 			None => "equals$object".to_string(),
 		};
-		let name = self.constant(&wanted, format!("(a, b) => {body}"));
+		let name = self.constant(&wanted, format!("($a, $b) => {body}"));
 		self.equalities.insert(ty, name.clone());
 		Some(name)
 	}

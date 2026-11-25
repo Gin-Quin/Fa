@@ -762,7 +762,7 @@ impl<'s> Generator<'s> {
 		let key = crate::js::string_literal(&format!("{}#{name}", program.path));
 		let helper = self.helper("faHotValue");
 		Some(format!(
-			"\tif ({helper}({key}, () => {name}, (value) => {{ {name} = value; }})) return;"
+			"\tif ({helper}({key}, () => {name}, ($value) => {{ {name} = $value; }})) return;"
 		))
 	}
 

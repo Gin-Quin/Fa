@@ -1,0 +1,6 @@
+-- A namespace `mutable use` read by a lambda of the top-level code (review h37).
+namespace store = {
+	mutable numbers: Array<Integer> = [1, 2, 3]
+	mutable use cursor = numbers.get(0)
+}
+console.log([1, 2].map((value) => value + (store.cursor ?? 0))) -- error: REF011

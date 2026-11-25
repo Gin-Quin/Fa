@@ -1,0 +1,8 @@
+-- A namespace member is module-level: its function can't read a reference into its collection (review h08).
+namespace store = {
+	mutable numbers: Array<Integer> = [1, 2, 3]
+	use first = numbers.get(0)
+	function read = (): Integer => first ?? -1 -- error: REF022
+}
+store.numbers.clear()
+console.log(store.read())

@@ -25,7 +25,7 @@ use crate::flow::Step;
 use crate::flow::refs::RefState;
 use crate::ids::{NodeId, PlaceId, SymbolId, TypeId};
 use crate::symbols::{DeclState, Resolution, Symbol, SymbolKind};
-use crate::syntax::{self, Name, View};
+use crate::syntax::{self, Name, NodeList, View};
 use crate::types::{CollKind, TypeKind};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1451,28 +1451,46 @@ impl Walker<'_> {
 			return;
 		}
 		// a module-level reference outside the top-level code of its file
-		let module_level = self.is_module_reference(symbol);
-		if module_level && self.read_module_reference(n, symbol) {
-			return;
-		}
-		// a top-level `mutable use` of a file read by a lambda is captured too
-		if kind == SymbolKind::MutableUse
-			&& (self.is_captured(symbol) || module_level && !self.body.functions.is_empty())
-			&& self.reported_once.insert((n, "REF011"))
+		if self.is_module_reference(symbol) && self.read_module_reference(n, symbol)
+			|| self.is_captured(symbol) && self.captured_mutable_use(n, symbol)
 		{
-			let name = self
-				.s
-				.types
-				.syms
-				.resolve(self.a.symbols.symbol(symbol).name);
-			let message = format!(
-				"`{name}` is a `mutable use`: a closure can't capture it. Copy what you need with `let` first"
-			);
-			let diagnostic = self.diagnostic(&REF011, n, message);
-			self.report(diagnostic);
 			return;
 		}
 		self.check_reference_valid(n, symbol, None);
+	}
+
+	/// A member of a namespace of this file read through it (`store.first`):
+	/// a module-level reference, read only by the top-level code.
+	pub(super) fn use_namespace_member(&mut self, members: NodeList<'_>) {
+		for member in members.iter() {
+			if let Resolution::Local(symbol) = self.a.resolution(member)
+				&& self.is_module_reference(symbol)
+			{
+				self.read_module_reference(member, symbol);
+			}
+		}
+	}
+
+	/// `REF011`: a closure can't capture a `mutable use`, a local one or one
+	/// of the top-level code read by its lambdas. Whether it is one.
+	fn captured_mutable_use(&mut self, n: NodeId, symbol: SymbolId) -> bool {
+		if self.a.symbols.symbol(symbol).kind != SymbolKind::MutableUse {
+			return false;
+		}
+		if !self.reported_once.insert((n, "REF011")) {
+			return true;
+		}
+		let name = self
+			.s
+			.types
+			.syms
+			.resolve(self.a.symbols.symbol(symbol).name);
+		let message = format!(
+			"`{name}` is a `mutable use`: a closure can't capture it. Copy what you need with `let` first"
+		);
+		let diagnostic = self.diagnostic(&REF011, n, message);
+		self.report(diagnostic);
+		true
 	}
 
 	/// The captured references a local function reads are read at its calls
@@ -1656,11 +1674,23 @@ impl Walker<'_> {
 	// ── module-level references ─────────────────────────────────────────
 
 	/// Whether a symbol is a `use` or `mutable use` declared at the top level
-	/// of its file.
+	/// of its file, or as a member of a namespace (no function nor block on
+	/// the way to the file).
 	pub(super) fn is_module_reference(&self, symbol: SymbolId) -> bool {
 		let entry = self.a.symbols.symbol(symbol);
-		matches!(entry.kind, SymbolKind::Use | SymbolKind::MutableUse)
-			&& self.a.symbols.scope(entry.scope).kind == crate::symbols::ScopeKind::Module
+		if !matches!(entry.kind, SymbolKind::Use | SymbolKind::MutableUse) {
+			return false;
+		}
+		let mut current = Some(entry.scope);
+		while let Some(scope) = current {
+			let data = self.a.symbols.scope(scope);
+			match data.kind {
+				crate::symbols::ScopeKind::Module => return true,
+				crate::symbols::ScopeKind::Namespace => current = data.parent,
+				_ => return false,
+			}
+		}
+		false
 	}
 
 	/// A module-level reference that can be invalidated is read only by the
@@ -1672,11 +1702,14 @@ impl Walker<'_> {
 	/// declaration and on where the read is written.
 	fn read_module_reference(&mut self, n: NodeId, symbol: SymbolId) -> bool {
 		let Some(reader) = self.module_reference_reader() else {
-			// a `mutable use` there is `REF011` already
-			if !self.body.functions.is_empty()
-				&& self.a.symbols.symbol(symbol).kind == SymbolKind::Use
-				&& self.module_reference_invalidatable(symbol)
-			{
+			if self.body.functions.is_empty() {
+				return false;
+			}
+			// a lambda of the top-level code can't capture a `mutable use`
+			if self.captured_mutable_use(n, symbol) {
+				return true;
+			}
+			if self.module_reference_invalidatable(symbol) {
 				// a top-level lambda: refused at its escape (`snapshot_closure`)
 				for cx in &self.body.functions {
 					let reads = self.module_reference_reads.entry(cx.node).or_default();

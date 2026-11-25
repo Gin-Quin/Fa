@@ -895,6 +895,7 @@ impl Walker<'_> {
 					}
 					summary.extend(self.external_reference_summary(key)?);
 				}
+				CallableOrigin::Parameter(_) => return None,
 			}
 		}
 		summary.sort_unstable();
@@ -1380,9 +1381,12 @@ impl Walker<'_> {
 				symbol,
 				places: origins,
 				closures,
+				parameters,
 			} in captures
 			{
 				pending.extend(closures);
+				// what an escaping closure captures outlives the call (callbacks.rs)
+				self.kept_parameters.extend(parameters);
 				for place in origins {
 					let place = self.canonical_reference_place(place);
 					let Some(owner) = self.owner_place(place) else {

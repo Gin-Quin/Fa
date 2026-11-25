@@ -11,16 +11,45 @@
 //! parameter's name in the body and the default values is the callee of a
 //! call (`action()`), outside of any nested function. A local of the same
 //! name only makes the answer `false`, never wrongly `true`.
+//!
+//! A function-typed parameter is *kept* when its value reaches a place that
+//! outlives the call (decision "Kept parameters"): the value of the
+//! parameter is a closure origin of its own (`CallableOrigin::Parameter`,
+//! `provenance.rs`), carried through locals, objects, collections and
+//! captures like the closures, and [`Walker::escape`] keeps every
+//! parameter among the origins of a value that escapes (returned, stored
+//! outside the function's locals, captured by an escaping closure, given to
+//! a parameter that is kept). The bits are published in the function's type
+//! (`FnSig::stored`), so other files read them. At a call, the argument of a
+//! kept parameter escapes, and so does every function given to a function
+//! value, which may keep it. A call of the function being walked waits for
+//! its bits: from "not kept", they only grow until nothing changes.
 
 use std::sync::Arc;
 
 use fa_parser::TypedSyntaxTree;
 
+use crate::analysis::FnParam;
 use crate::check::Walker;
-use crate::ids::{NodeId, SymbolId};
+use crate::flow::values::{CallableOrigin, ValueOrigins};
+use crate::ids::{NodeId, Sym, SymbolId};
 use crate::symbols::{Resolution, SymbolKind};
 use crate::syntax::{self, View};
-use crate::types::TypeKind;
+use crate::types::{ParamSig, TypeKind};
+
+/// A function given to a function-typed parameter of a call of the function
+/// being walked: it escapes if that parameter turns out kept.
+#[derive(Copy, Clone, Debug)]
+pub(crate) struct RecursiveArgument {
+	/// The function called (its declaration).
+	pub callee: NodeId,
+	/// The parameter.
+	pub index: usize,
+	/// The argument.
+	pub value: NodeId,
+	/// The call.
+	pub call: NodeId,
+}
 
 impl Walker<'_> {
 	/// Bit `i`: the function-typed parameter `i` of the function declared by
@@ -60,6 +89,118 @@ impl Walker<'_> {
 			return false;
 		};
 		index < 32 && self.only_called(declaration) & (1 << index) != 0
+	}
+
+	/// Whether `symbol` is a parameter of a function type: its value is the
+	/// caller's function.
+	pub(crate) fn is_function_parameter(&self, symbol: SymbolId) -> bool {
+		let symbol = self.a.symbols.symbol(symbol);
+		matches!(symbol.kind, SymbolKind::Parameter { .. })
+			&& matches!(self.s.types.kind(symbol.ty), TypeKind::Function(_))
+	}
+
+	/// Bit `i`: the parameter `i` has a function type.
+	pub(crate) fn function_parameters(&self, params: &[ParamSig]) -> u32 {
+		params
+			.iter()
+			.take(32)
+			.enumerate()
+			.filter(|(_, param)| {
+				!param.variadic && matches!(self.s.types.kind(param.ty), TypeKind::Function(_))
+			})
+			.fold(0, |bits, (index, _)| bits | 1 << index)
+	}
+
+	/// The parameters a direct call of `declaration` keeps: `stored`, its
+	/// published bits, unless its body is being walked. A call of the
+	/// function being walked waits for its bits (`finish_kept_parameters`);
+	/// one of a function whose walk waits for another (mutual recursion)
+	/// keeps every callback: its bits are not known yet.
+	pub(crate) fn kept_by_callee(&self, declaration: NodeId, stored: u32, every: u32) -> u32 {
+		match self.walking_functions.iter().rposition(|&node| node == declaration) {
+			None => stored,
+			Some(position) if position + 1 == self.walking_functions.len() => 0,
+			Some(_) => every,
+		}
+	}
+
+	/// The values given for parameters reach a place that outlives the call:
+	/// the function-typed parameters among their origins are kept.
+	pub(crate) fn keep_parameters(&mut self, origins: &ValueOrigins) {
+		for closure in &origins.closures {
+			if let CallableOrigin::Parameter(symbol) = closure.callable {
+				self.kept_parameters.insert(symbol);
+			}
+		}
+	}
+
+	/// The argument `value` of a parameter (`name`) that the callee keeps
+	/// escapes; its diagnostics name the callee and the parameter.
+	pub(crate) fn escape_kept_argument(
+		&mut self,
+		value: NodeId,
+		call: NodeId,
+		callee: NodeId,
+		name: Option<Sym>,
+	) {
+		let text = self.tree.text(callee.index()).to_string();
+		let why = match name {
+			Some(name) => format!(
+				"`{text}` keeps its parameter `{}`",
+				self.s.types.syms.resolve(name)
+			),
+			None => format!("`{text}` is a function value, which may keep its arguments"),
+		};
+		let saved = self.kept_by.replace(why);
+		self.escape(value, call);
+		self.kept_by = saved;
+	}
+
+	/// The kept bits of a function's parameters, once its body is walked: the
+	/// functions given to its own recursive calls for a kept parameter
+	/// escape, which may keep more of its parameters, until nothing changes.
+	pub(crate) fn finish_kept_parameters(
+		&mut self,
+		declaration: Option<NodeId>,
+		params: &[(FnParam, ParamSig)],
+	) -> u32 {
+		let bits = |w: &Self| {
+			params
+				.iter()
+				.take(32)
+				.enumerate()
+				.filter(|(_, (param, _))| w.kept_parameters.contains(&param.symbol))
+				.fold(0u32, |bits, (index, _)| bits | 1 << index)
+		};
+		let Some(declaration) = declaration else {
+			return bits(self);
+		};
+		loop {
+			let kept = bits(self);
+			let (ready, waiting): (Vec<_>, Vec<_>) =
+				std::mem::take(&mut self.recursive_arguments)
+					.into_iter()
+					.partition(|argument| {
+						argument.callee == declaration
+							&& argument.index < 32 && kept & (1 << argument.index) != 0
+					});
+			self.recursive_arguments = waiting;
+			if ready.is_empty() {
+				self.recursive_arguments
+					.retain(|argument| argument.callee != declaration);
+				return kept;
+			}
+			for argument in ready {
+				let name = params
+					.get(argument.index)
+					.map(|(param, _)| self.a.symbols.symbol(param.symbol).name);
+				let callee = match self.view(argument.call) {
+					View::Call { callee, .. } => callee,
+					_ => argument.call,
+				};
+				self.escape_kept_argument(argument.value, argument.call, callee, name);
+			}
+		}
 	}
 
 	/// A call whose extra callback errors belong to the enclosing function's

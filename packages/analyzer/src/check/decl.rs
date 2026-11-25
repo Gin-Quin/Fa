@@ -681,8 +681,18 @@ impl Walker<'_> {
 		self.check_relation_write(n, target, value);
 		// Retain the evaluated function values in their assigned storage.
 		let destinations = self.places_of(target);
+		// a function stored in a local of the function stays with it (callbacks.rs)
+		let local = !destinations.is_empty()
+			&& destinations.iter().all(|&place| {
+				self.place_symbol(place)
+					.is_some_and(|symbol| self.is_function_local(symbol))
+			});
 		self.store_value_origins(destinations, value);
-		self.escape(value, n);
+		if local {
+			self.escape_closures(self.evaluated_origins(value), n);
+		} else {
+			self.escape(value, n);
+		}
 		self.note_copy_site(value);
 		// flow: the value's facts replace the place's (numbers.rs)
 		if let Some(symbol) = place.symbol.filter(|_| place.assignable && !place.below) {

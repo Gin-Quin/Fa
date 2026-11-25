@@ -1458,6 +1458,7 @@ impl Walker<'_> {
 		let list = self.s.types.param_list(params.get(1..).unwrap_or(&[]));
 		self.s.types.function(FnSig {
 			params: list,
+			stored: sig.stored >> 1,
 			..sig
 		})
 	}

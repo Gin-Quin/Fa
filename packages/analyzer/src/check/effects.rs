@@ -31,6 +31,7 @@ use crate::diagnostics::codes::advanced::{
 	REF015,
 };
 use crate::effects::{covers_any, normalized_set, path_text, set_covers};
+use crate::flow::values::ValueOrigins;
 use crate::flow::{Identity, PlaceRoot, Step};
 use crate::ids::{EffectSetId, NodeId, PathId, PlaceId, SymbolId, TypeId};
 use crate::symbols::{Resolution, ScopeKind, SymbolKind};
@@ -1699,12 +1700,23 @@ impl Walker<'_> {
 						.into_iter()
 						.filter_map(|place| self.place_symbol(place))
 						.any(|symbol| !self.is_function_local(symbol));
+					// the functions given stay with the function only in its locals
+					let receivers = self.callee_receiver_places(callee);
+					let local = !receivers.is_empty()
+						&& receivers.iter().all(|&place| {
+							self.place_symbol(place)
+								.is_some_and(|symbol| self.is_function_local(symbol))
+						});
 					for argument in &info.arguments {
 						if let Argument::Given(value) = argument {
 							if outside {
 								self.task_stored(*value);
 							}
-							self.escape(*value, n);
+							if local {
+								self.escape_closures(self.evaluated_origins(*value), n);
+							} else {
+								self.escape(*value, n);
+							}
 							// an item stored is a copy, maybe a move (moves.rs)
 							self.note_copy_site(*value);
 						}
@@ -2777,6 +2789,13 @@ impl Walker<'_> {
 	/// or the name of a local function; `at` where it escapes.
 	pub(crate) fn escape(&mut self, value: NodeId, at: NodeId) {
 		let origins = self.evaluated_origins(value);
+		self.keep_parameters(&origins);
+		self.escape_closures(origins, at);
+	}
+
+	/// The closures among `origins` escape; the parameters among them stay
+	/// with the function: a value stored in its own locals.
+	pub(crate) fn escape_closures(&mut self, origins: ValueOrigins, at: NodeId) {
 		for closure in origins.closures {
 			if let Some(lambda) = closure.callable.local() {
 				self.escape_closure(lambda, at);

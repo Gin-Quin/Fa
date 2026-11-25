@@ -47,6 +47,9 @@ struct BindParam {
 	/// A function-typed parameter the callee only calls: its argument may
 	/// throw, and the call then throws its errors (`callbacks.rs`).
 	passed: bool,
+	/// A function-typed parameter the callee keeps: its argument escapes
+	/// (`callbacks.rs`).
+	kept: bool,
 }
 
 /// The result of binding the arguments of a call to the callee's parameters.
@@ -222,7 +225,7 @@ impl Walker<'_> {
 				});
 			}
 		};
-		let (kind, params) = self.callee_parameters(callee, sig.params);
+		let (kind, params) = self.callee_parameters(callee, sig.params, sig.stored);
 		// the generic parameters of the function called, in declaration
 		// order: the order of its recorded instantiation
 		let declared = self.callee_generics(callee, kind);
@@ -369,6 +372,7 @@ impl Walker<'_> {
 		}
 		self.lambda_entry_writes = saved_entry;
 		self.lambda_call_writes = saved_writes;
+		self.keep_arguments(n, callee, kind, &params, &binding.arguments);
 		for &(spread, value, item) in &binding.spreads {
 			let item = substitute(self, item);
 			let actual = self.check(value, None);
@@ -558,19 +562,24 @@ impl Walker<'_> {
 		&mut self,
 		callee: NodeId,
 		params: crate::ids::ParamListId,
+		stored: u32,
 	) -> (Callee, Vec<BindParam>) {
 		let callee = self.strip_groups(callee);
 		let sigs = self.s.types.params(params).to_vec();
 		let sigs = sigs.as_slice();
+		// a function value may be any function: it may keep every callback
+		let every_function = self.function_parameters(sigs);
 		let plain = |kind| -> (Callee, Vec<BindParam>) {
 			let params = sigs
 				.iter()
-				.map(|&sig| BindParam {
+				.enumerate()
+				.map(|(index, &sig)| BindParam {
 					sig,
 					named: None,
 					builtin_name: None,
 					has_default: false,
 					passed: false,
+					kept: kind == Callee::Value && index < 32 && every_function & (1 << index) != 0,
 				})
 				.collect();
 			(kind, params)
@@ -629,12 +638,14 @@ impl Walker<'_> {
 					let params = external
 						.into_iter()
 						.zip(sigs)
-						.map(|((named, has_default, passed), &sig)| BindParam {
+						.enumerate()
+						.map(|(index, ((named, has_default, passed), &sig))| BindParam {
 							sig,
 							named,
 							builtin_name: None,
 							has_default,
 							passed,
+							kept: index < 32 && stored & (1 << index) != 0,
 						})
 						.collect();
 					return (Callee::Value, params);
@@ -662,6 +673,7 @@ impl Walker<'_> {
 					.map(|param| (param.symbol, param.default.is_some()))
 					.collect();
 				let passed = self.only_called(declaration) >> skip;
+				let kept = self.kept_by_callee(declaration, stored, every_function);
 				let params = params
 					.into_iter()
 					.zip(sigs)
@@ -672,11 +684,50 @@ impl Walker<'_> {
 						builtin_name: None,
 						has_default,
 						passed: index < 32 && passed & (1 << index) != 0,
+						kept: index < 32 && kept & (1 << index) != 0,
 					})
 					.collect();
 				(Callee::Function(declaration), params)
 			}
 			_ => plain(Callee::Value),
+		}
+	}
+
+	/// The arguments given to parameters the callee keeps escape; those given
+	/// to the function-typed parameters of a call of the function being
+	/// walked wait for its kept parameters (`callbacks.rs`).
+	fn keep_arguments(
+		&mut self,
+		call: NodeId,
+		callee: NodeId,
+		kind: Callee,
+		params: &[BindParam],
+		arguments: &[Argument],
+	) {
+		let recursive = match kind {
+			Callee::Function(declaration) => {
+				self.walking_functions.last() == Some(&declaration)
+			}
+			_ => false,
+		};
+		for (index, (param, argument)) in params.iter().zip(arguments).enumerate() {
+			let Argument::Given(value) = *argument else {
+				continue;
+			};
+			if param.kept {
+				let name = param.named.map(|(name, _)| name);
+				self.escape_kept_argument(value, call, callee, name);
+			} else if recursive
+				&& let Callee::Function(declaration) = kind
+				&& matches!(self.s.types.kind(param.sig.ty), TypeKind::Function(_))
+			{
+				self.recursive_arguments.push(super::callbacks::RecursiveArgument {
+					callee: declaration,
+					index,
+					value,
+					call,
+				});
+			}
 		}
 	}
 

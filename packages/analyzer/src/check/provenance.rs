@@ -13,6 +13,8 @@ pub(crate) struct CapturedOrigins {
 	pub symbol: SymbolId,
 	pub places: Vec<PlaceId>,
 	pub closures: Vec<NodeId>,
+	/// The function-typed parameters whose values it captures (callbacks.rs).
+	pub parameters: Vec<SymbolId>,
 }
 
 impl Walker<'_> {
@@ -99,6 +101,13 @@ impl Walker<'_> {
 					} else {
 						for place in origins.places.clone() {
 							origins.closures.extend(self.stored_origins(place).closures);
+						}
+						// the caller's function (callbacks.rs)
+						if self.is_function_parameter(symbol) {
+							origins.closures.push(ClosureOrigin {
+								projection: Vec::new(),
+								callable: CallableOrigin::Parameter(symbol),
+							});
 						}
 					}
 				}
@@ -363,13 +372,18 @@ impl Walker<'_> {
 		for symbol in captures {
 			let places = self.symbol_places(symbol);
 			let mut closures = Vec::new();
+			let mut parameters = Vec::new();
+			if self.is_function_parameter(symbol) {
+				parameters.push(symbol);
+			}
 			for &place in &places {
-				closures.extend(
-					self.stored_origins(place)
-						.closures
-						.into_iter()
-						.filter_map(|origin| origin.callable.local()),
-				);
+				for origin in self.stored_origins(place).closures {
+					match origin.callable {
+						CallableOrigin::Local(lambda) => closures.push(lambda),
+						CallableOrigin::Parameter(parameter) => parameters.push(parameter),
+						CallableOrigin::External { .. } => {}
+					}
+				}
 			}
 			let declaration = self.a.symbols.symbol(symbol).decl_node;
 			if self.a.symbols.symbol(symbol).kind == SymbolKind::Function
@@ -381,6 +395,7 @@ impl Walker<'_> {
 				symbol,
 				places,
 				closures,
+				parameters,
 			});
 		}
 		self.capture_origins.insert(lambda, origins);

@@ -358,6 +358,8 @@ impl Walker<'_> {
 			let errors = self.s.types.widen(ty);
 			self.propagate(n, errors, &E_ERR_2, "this throws");
 		}
+		// the error outlives the function, with the functions it holds
+		self.escape(value, n);
 		self.body.flow.set_unreachable();
 		TypeId::NEVER
 	}

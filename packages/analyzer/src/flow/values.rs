@@ -10,12 +10,16 @@ pub enum CallableOrigin {
 		key: DeclKey,
 		reference: Option<PathId>,
 	},
+	/// The value of a function-typed parameter: the caller's function, which
+	/// the parameter's function keeps when it reaches a place that outlives
+	/// the call (`FnSig::stored`, `check/callbacks.rs`).
+	Parameter(SymbolId),
 }
 impl CallableOrigin {
 	pub fn local(self) -> Option<NodeId> {
 		match self {
 			Self::Local(node) => Some(node),
-			Self::External { .. } => None,
+			Self::External { .. } | Self::Parameter(_) => None,
 		}
 	}
 }

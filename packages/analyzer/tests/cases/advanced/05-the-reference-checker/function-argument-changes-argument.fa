@@ -11,6 +11,14 @@ function runTop = (action: () => Integer): Integer throws IndexError mutates top
 	try top[0] += action()
 	(try top[0]) + top.length
 }
+-- `runTopLater` changes `top` only through `bumpTop`, without naming it
+function bumpTop = (action: () => Integer): Void throws IndexError mutates top => {
+	try top[0] += action()
+}
+function runTopLater = (action: () => Integer): Integer throws IndexError mutates top => {
+	try bumpTop(action)
+	1
+}
 function twoLevels = (items: Array<Integer>, action: () => Integer): Integer throws IndexError mutates items => try runWith(items, action)
 
 function refused = (): Integer throws IndexError mutates top => {
@@ -38,5 +46,9 @@ function refused = (): Integer throws IndexError mutates top => {
 		top.push(4)
 		1
 	})
-	first + second + third + fourth + fifth + mapped.length
+	let sixth = try runTopLater(() => { -- error: REF013
+		top.push(4)
+		1
+	})
+	first + second + third + fourth + fifth + sixth + mapped.length
 }

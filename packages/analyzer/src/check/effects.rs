@@ -1846,7 +1846,7 @@ impl Walker<'_> {
 		}
 		// the alias rule (advanced brief §5.9): a changed place can't overlap
 		// another argument, and neither can one a function argument changes
-		self.check_function_argument_aliasing(n, &name, &info, receiver);
+		self.check_function_argument_aliasing(n, &name, &info, receiver, &changed);
 		if !changed.is_empty() {
 			// `pool.delete(element)` designates an element of the pool: that's its job
 			let element_argument = matches!(
@@ -2040,6 +2040,7 @@ impl Walker<'_> {
 		callee: &str,
 		info: &crate::analysis::CallInfo,
 		receiver: Option<NodeId>,
+		changed: &[(PlaceId, bool, Option<NodeId>)],
 	) {
 		let mut used: Vec<NodeId> = receiver.into_iter().collect();
 		for argument in &info.arguments {
@@ -2049,8 +2050,9 @@ impl Walker<'_> {
 				_ => {}
 			}
 		}
-		// what the callee uses besides the function: the other arguments, and
-		// the module-level values it names
+		// what the callee uses besides the function: the other arguments, what
+		// it changes (module-level values through its effects), and the
+		// module-level values it names
 		let mut others: Vec<(NodeId, Vec<PlaceId>, String)> = used
 			.iter()
 			.map(|&other| {
@@ -2061,6 +2063,9 @@ impl Walker<'_> {
 				)
 			})
 			.collect();
+		for &(place, _, _) in changed {
+			others.push((n, vec![place], self.place_text(place)));
+		}
 		if let Callee::Function(declaration) = info.callee {
 			for symbol in self.module_values_named(declaration) {
 				let name = self.a.symbols.symbol(symbol).name;

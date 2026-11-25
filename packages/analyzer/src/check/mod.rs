@@ -529,10 +529,9 @@ pub struct Walker<'s> {
 	/// The captured locals each closure writes, with the write (by lambda
 	/// node): `REF021` if it escapes.
 	pub(crate) closure_writes: FxHashMap<NodeId, Vec<(SymbolId, NodeId)>>,
-	/// The loop and function depths of each local's declaration (`moves.rs`).
-	pub(crate) declaration_depths: FxHashMap<SymbolId, (u32, u32)>,
-	/// The last use of each local so far (`moves.rs`).
-	pub(crate) last_uses: FxHashMap<SymbolId, moves::LastUse>,
+	/// The locals each node reads (`moves.rs`): a name, a name through a
+	/// `use` alias, a call of a local function that captures them.
+	pub(crate) move_reads: FxHashMap<NodeId, smallvec::SmallVec<[SymbolId; 1]>>,
 	/// The value nodes in a copy position (`moves.rs`).
 	pub(crate) copy_sites: rustc_hash::FxHashSet<NodeId>,
 	/// The providers of the requirements of the call being applied.
@@ -728,8 +727,7 @@ pub fn analyze(session: &mut Session, file: FileId) {
 		previous_reference: FxHashMap::default(),
 		effect_type: None,
 		call_providers: Vec::new(),
-		declaration_depths: FxHashMap::default(),
-		last_uses: FxHashMap::default(),
+		move_reads: FxHashMap::default(),
 		copy_sites: rustc_hash::FxHashSet::default(),
 		effect_types: FxHashMap::default(),
 		closure_writes: FxHashMap::default(),

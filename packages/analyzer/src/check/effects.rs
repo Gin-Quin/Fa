@@ -31,7 +31,7 @@ use crate::diagnostics::codes::advanced::{
 	REF015,
 };
 use crate::effects::{covers_any, normalized_set, path_text, set_covers};
-use crate::flow::values::CallableOrigin;
+use crate::flow::values::ValueOrigins;
 use crate::flow::{Identity, PlaceRoot, Step};
 use crate::ids::{EffectSetId, NodeId, PathId, PlaceId, SymbolId, TypeId};
 use crate::symbols::{Resolution, ScopeKind, SymbolKind};
@@ -120,7 +120,7 @@ impl Walker<'_> {
 					.map(|place| self.places.child(place, step))
 					.collect()
 			}
-			_ => self.evaluated_origins(n).places.clone(),
+			_ => self.evaluated_origins(n).places,
 		}
 	}
 	pub(crate) fn access_places(&mut self, target: NodeId, members: &[NodeId]) -> Vec<PlaceId> {
@@ -516,8 +516,8 @@ impl Walker<'_> {
 				place,
 			});
 		}
-		let bounds = self.evaluated_origins(target).bounds.clone();
-		for bound in bounds {
+		let evaluated = self.evaluated_origins(target);
+		for bound in evaluated.bounds {
 			if bound.formal.is_none() {
 				self.record_bounded_effect(
 					bound.place,
@@ -1903,7 +1903,7 @@ impl Walker<'_> {
 		// the effects
 		self.kept_narrowings = kept;
 		if !receiver_places.is_empty() {
-			let bounds = self.evaluated_origins(callee).bounds.clone();
+			let bounds = self.evaluated_origins(callee).bounds;
 			for &effect in &builtin_effects {
 				let receiver_ty = self.callee_receiver_type(callee);
 				let ty = match effect {
@@ -2020,7 +2020,7 @@ impl Walker<'_> {
 			closures.extend(
 				self.evaluated_origins(value)
 					.closures
-					.iter()
+					.into_iter()
 					.filter_map(|origin| origin.callable.local())
 					.map(|lambda| {
 						self.a
@@ -2686,7 +2686,7 @@ impl Walker<'_> {
 				};
 				let place = match arguments.get(index as usize) {
 					Some(Argument::Receiver(callee)) => self.callee_receiver_places(*callee),
-					_ => self.evaluated_origins(node).places.clone(),
+					_ => self.evaluated_origins(node).places,
 				};
 				(place, node)
 			}
@@ -2697,7 +2697,7 @@ impl Walker<'_> {
 				// `a.b.method()`: the receiver is `a.b`, not `a`
 				let place = match arguments.first() {
 					Some(Argument::Receiver(callee)) => self.callee_receiver_places(*callee),
-					_ => self.evaluated_origins(node).places.clone(),
+					_ => self.evaluated_origins(node).places,
 				};
 				(place, node)
 			}
@@ -2773,7 +2773,7 @@ impl Walker<'_> {
 	) -> Vec<(PlaceId, PlaceId, NodeId)> {
 		let mut places = self.substitute_places(path, arguments, receiver, call);
 		for (_, base, argument) in places.clone() {
-			for bound in &self.evaluated_origins(argument).bounds {
+			for bound in self.evaluated_origins(argument).bounds {
 				if bound.formal.is_none() {
 					places.push((bound.place, base, argument));
 				}
@@ -3133,41 +3133,31 @@ impl Walker<'_> {
 	/// captures, so it can't write any of it (`REF021`). `value` is a lambda,
 	/// or the name of a local function; `at` where it escapes.
 	pub(crate) fn escape(&mut self, value: NodeId, at: NodeId) {
-		let origins = self.evaluated_origin_id(value);
+		let origins = self.evaluated_origins(value);
 		// data read from a parameter keeps nothing (callbacks.rs)
 		if self.carries_closure(self.type_of(value)) {
-			for closure in &self.facts.origins.get(origins).closures {
-				if let CallableOrigin::Parameter(symbol) = closure.callable {
-					self.kept_parameters.insert(symbol);
-				}
-			}
+			self.keep_parameters(&origins);
 		}
 		self.escape_closures(origins, at);
 	}
 
-	fn local_closures(&self, origins: u32) -> smallvec::SmallVec<[NodeId; 2]> {
-		self.facts
-			.origins
-			.get(origins)
-			.closures
-			.iter()
-			.filter_map(|closure| closure.callable.local())
-			.collect()
-	}
-
 	/// The closures among `origins` escape; the parameters among them stay
 	/// with the function: a value stored in its own locals.
-	pub(crate) fn escape_closures(&mut self, origins: u32, at: NodeId) {
-		for lambda in self.local_closures(origins) {
-			self.escape_closure(lambda, at);
+	pub(crate) fn escape_closures(&mut self, origins: ValueOrigins, at: NodeId) {
+		for closure in origins.closures {
+			if let Some(lambda) = closure.callable.local() {
+				self.escape_closure(lambda, at);
+			}
 		}
 	}
 
 	/// Stored closures snapshot their captures. Check borrowed lifetimes at
 	/// the eventual escape, after replacements of local fields or items.
 	pub(crate) fn store_closures(&mut self, value: NodeId, at: NodeId) {
-		for lambda in self.local_closures(self.evaluated_origin_id(value)) {
-			self.snapshot_closure(lambda, at);
+		for closure in self.evaluated_origins(value).closures {
+			if let Some(lambda) = closure.callable.local() {
+				self.snapshot_closure(lambda, at);
+			}
 		}
 	}
 

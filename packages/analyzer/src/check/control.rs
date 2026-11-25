@@ -379,7 +379,7 @@ impl Walker<'_> {
 			value_used,
 			function_depth,
 			break_types: Vec::new(),
-			break_origins: crate::flow::values::OriginStore::EMPTY,
+			break_origins: Default::default(),
 			break_nodes: Vec::new(),
 			break_values: Some(None),
 		});
@@ -412,7 +412,7 @@ impl Walker<'_> {
 				cx.breaks.clear();
 				cx.continues.clear();
 				cx.break_types.clear();
-				cx.break_origins = crate::flow::values::OriginStore::EMPTY;
+				cx.break_origins = Default::default();
 				cx.break_nodes.clear();
 				cx.break_values = Some(None);
 			}
@@ -1040,7 +1040,7 @@ impl Walker<'_> {
 			Some(FlowState::unreachable())
 		});
 		let cx = self.leave_loop(exit);
-		self.set_value_origins(n, cx.break_origins);
+		self.value_origins.insert(n, cx.break_origins.clone());
 		self.a.loop_results.insert(n, cx.break_nodes.clone());
 		let ty = self.memo(n, |w| {
 			if cx.break_types.is_empty() {
@@ -1229,18 +1229,12 @@ impl Walker<'_> {
 				_ => None,
 			};
 			let origins = value
-				.map(|value| self.evaluated_origin_id(value))
-				.unwrap_or(crate::flow::values::OriginStore::EMPTY);
+				.map(|value| self.evaluated_origins(value))
+				.unwrap_or_default();
 			let state = self.body.flow.fork();
-			let break_origins = if state.reachable {
-				let current = self.body.loops.last().expect("a loop").break_origins;
-				Some(self.facts.origins.join(current, origins))
-			} else {
-				None
-			};
 			let cx = self.body.loops.last_mut().expect("a loop");
-			if let Some(break_origins) = break_origins {
-				cx.break_origins = break_origins;
+			if state.reachable {
+				cx.break_origins.join(&origins);
 				if let Some(value) = value {
 					cx.break_nodes.push(value);
 				}

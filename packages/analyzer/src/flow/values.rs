@@ -93,143 +93,21 @@ impl ValueOrigins {
 	}
 }
 
-static EMPTY_ORIGINS: ValueOrigins = ValueOrigins {
-	places: Vec::new(),
-	bounds: Vec::new(),
-	readonly: false,
-	absent: None,
-	owned: false,
-	opaque: false,
-	closures: Vec::new(),
-};
-
-static OWNED_ORIGINS: ValueOrigins = ValueOrigins {
-	places: Vec::new(),
-	bounds: Vec::new(),
-	readonly: false,
-	absent: None,
-	owned: true,
-	opaque: false,
-	closures: Vec::new(),
-};
-
 #[derive(Default)]
 pub struct OriginStore(Interner<ValueOrigins>);
 impl OriginStore {
-	/// Sentinel for a node with no recorded origins in the per-node column.
-	pub const ABSENT: u32 = 0;
-	/// The empty default [`ValueOrigins`] (unreachable or absent, not owned).
-	pub const EMPTY: u32 = 1;
-	/// A fresh owned value with no places, bounds, closures or extra flags.
-	pub const OWNED: u32 = 2;
-	const FIRST_INTERNED: u32 = 3;
-
 	pub fn intern(&mut self, value: ValueOrigins) -> u32 {
-		if value.places.is_empty()
-			&& value.bounds.is_empty()
-			&& !value.readonly
-			&& value.absent.is_none()
-			&& !value.opaque
-			&& value.closures.is_empty()
-		{
-			return if value.owned {
-				Self::OWNED
-			} else {
-				Self::EMPTY
-			};
-		}
-		self.0
-			.intern(value)
-			.checked_add(Self::FIRST_INTERNED)
-			.expect("origin store overflow")
+		self.0.intern(value)
 	}
 	pub fn get(&self, value: u32) -> &ValueOrigins {
-		match value {
-			Self::EMPTY => &EMPTY_ORIGINS,
-			Self::OWNED => &OWNED_ORIGINS,
-			other => self.0.resolve(
-				other
-					.checked_sub(Self::FIRST_INTERNED)
-					.expect("absent value-origin id"),
-			),
-		}
+		self.0.resolve(value)
 	}
 	pub fn join(&mut self, left: u32, right: u32) -> u32 {
-		if left == right || right == Self::EMPTY {
-			return left;
-		}
-		if left == Self::EMPTY {
-			return right;
-		}
-		if left == Self::OWNED && self.get(right).owned {
-			return right;
-		}
-		if right == Self::OWNED && self.get(left).owned {
+		if left == right {
 			return left;
 		}
 		let mut value = self.get(left).clone();
 		value.join(self.get(right));
 		self.intern(value)
-	}
-}
-
-#[cfg(test)]
-mod tests {
-	use super::*;
-
-	#[test]
-	fn constant_origins_skip_interner_and_short_circuit_joins() {
-		let mut store = OriginStore::default();
-		let owned = ValueOrigins {
-			owned: true,
-			..ValueOrigins::default()
-		};
-		assert_eq!(store.intern(ValueOrigins::default()), OriginStore::EMPTY);
-		assert_eq!(store.intern(owned.clone()), OriginStore::OWNED);
-		assert_eq!(store.get(OriginStore::EMPTY), &ValueOrigins::default());
-		assert_eq!(store.get(OriginStore::OWNED), &owned);
-		assert_eq!(
-			store.join(OriginStore::EMPTY, OriginStore::OWNED),
-			OriginStore::OWNED
-		);
-		assert_eq!(
-			store.join(OriginStore::OWNED, OriginStore::EMPTY),
-			OriginStore::OWNED
-		);
-		assert_eq!(
-			store.join(OriginStore::OWNED, OriginStore::OWNED),
-			OriginStore::OWNED
-		);
-		assert!(store.0.is_empty());
-
-		let borrowed = store.intern(ValueOrigins {
-			places: vec![PlaceId(4)],
-			..ValueOrigins::default()
-		});
-		assert!(borrowed >= OriginStore::FIRST_INTERNED);
-		assert_eq!(
-			store.intern(ValueOrigins {
-				places: vec![PlaceId(4)],
-				..ValueOrigins::default()
-			}),
-			borrowed
-		);
-		assert_eq!(store.join(OriginStore::EMPTY, borrowed), borrowed);
-		assert_eq!(store.join(borrowed, OriginStore::EMPTY), borrowed);
-		assert_eq!(store.0.len(), 1);
-
-		let mixed = store.join(borrowed, OriginStore::OWNED);
-		assert_ne!(mixed, borrowed);
-		assert_ne!(mixed, OriginStore::OWNED);
-		assert_eq!(store.join(OriginStore::OWNED, mixed), mixed);
-		assert_eq!(store.join(mixed, OriginStore::OWNED), mixed);
-		assert_eq!(store.0.len(), 2);
-	}
-
-	#[test]
-	#[should_panic(expected = "absent value-origin id")]
-	fn absent_id_panics_on_lookup() {
-		let store = OriginStore::default();
-		let _ = store.get(OriginStore::ABSENT);
 	}
 }

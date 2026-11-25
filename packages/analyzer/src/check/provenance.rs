@@ -1,7 +1,7 @@
 //! Evaluated provenance: one transfer per value, before its flow is lost.
 use crate::analysis::FieldValue;
 use crate::check::Walker;
-use crate::flow::values::{CallableOrigin, ClosureOrigin, OriginStore, ValueOrigins};
+use crate::flow::values::{CallableOrigin, ClosureOrigin, ValueOrigins};
 use crate::flow::{Identity, Step};
 use crate::ids::{NodeId, PlaceId, SymbolId, TypeId};
 use crate::symbols::{Resolution, SymbolKind};
@@ -18,92 +18,43 @@ pub(crate) struct CapturedOrigins {
 }
 
 impl Walker<'_> {
-	pub(super) fn recorded_origin_id(&self, node: NodeId) -> Option<u32> {
-		self.value_origins
-			.get(node.index())
-			.copied()
-			.filter(|&id| id != OriginStore::ABSENT)
-	}
-
-	pub(super) fn recorded_origins(&self, node: NodeId) -> Option<&ValueOrigins> {
-		self.recorded_origin_id(node)
-			.map(|id| self.facts.origins.get(id))
-	}
-
-	pub(super) fn evaluated_origin_id(&self, node: NodeId) -> u32 {
-		self.recorded_origin_id(node).unwrap_or(OriginStore::EMPTY)
-	}
-
-	pub(super) fn evaluated_origins(&self, node: NodeId) -> &ValueOrigins {
-		self.facts.origins.get(self.evaluated_origin_id(node))
-	}
-
-	pub(super) fn set_value_origins(&mut self, node: NodeId, id: u32) {
-		debug_assert_ne!(id, OriginStore::ABSENT);
-		self.value_origins[node.index()] = id;
+	pub(super) fn evaluated_origins(&self, node: NodeId) -> ValueOrigins {
+		self.value_origins.get(&node).cloned().unwrap_or_default()
 	}
 
 	pub(super) fn record_value_origins(&mut self, node: NodeId) {
-		enum Computed {
-			Id(u32),
-			Owned(ValueOrigins),
-		}
-
+		let mut origins = ValueOrigins::default();
 		let tree = std::sync::Arc::clone(&self.tree);
-		let computed = match crate::syntax::view(&tree, node) {
+		match crate::syntax::view(&tree, node) {
 			View::Group(inner)
 			| View::Try(inner)
 			| View::Do(inner)
 			| View::Copy(inner)
-			| View::Spread(inner) => Computed::Id(self.evaluated_origin_id(inner)),
-			View::None => Computed::Id(OriginStore::EMPTY),
-			View::Block { statements } => Computed::Id(
-				statements
-					.last()
-					.map_or(OriginStore::EMPTY, |last| self.evaluated_origin_id(last)),
-			),
+			| View::Spread(inner) => origins = self.evaluated_origins(inner),
+			View::None => {}
+			View::Block { statements } => {
+				if let Some(last) = statements.last() {
+					origins = self.evaluated_origins(last);
+				}
+			}
 			View::If {
 				then_body,
 				else_body,
 				..
 			} => {
 				let taken = self.a.comptime_branches.get(&node).copied();
-				let mut id = OriginStore::EMPTY;
 				if taken != Some(false) {
-					id = self
-						.facts
-						.origins
-						.join(id, self.evaluated_origin_id(then_body));
+					origins.join(&self.evaluated_origins(then_body));
 				}
 				if taken != Some(true)
 					&& let Some(body) = else_body
 				{
-					id = self.facts.origins.join(id, self.evaluated_origin_id(body));
+					origins.join(&self.evaluated_origins(body));
 				}
-				Computed::Id(id)
 			}
 			View::When { arms, .. } => {
-				let mut id = OriginStore::EMPTY;
-				let mut joined: Option<ValueOrigins> = None;
 				for arm in arms.iter() {
-					let arm_id = self.evaluated_origin_id(arm.value);
-					if let Some(accumulated) = &mut joined {
-						if arm_id != OriginStore::EMPTY {
-							accumulated.join(self.facts.origins.get(arm_id));
-						}
-					} else if arm_id == OriginStore::EMPTY || arm_id == id {
-						continue;
-					} else if id == OriginStore::EMPTY {
-						id = arm_id;
-					} else {
-						let mut value = self.facts.origins.get(id).clone();
-						value.join(self.facts.origins.get(arm_id));
-						joined = Some(value);
-					}
-				}
-				match joined {
-					Some(origins) => Computed::Owned(origins),
-					None => Computed::Id(id),
+					origins.join(&self.evaluated_origins(arm.value));
 				}
 			}
 			View::Catch {
@@ -111,28 +62,20 @@ impl Walker<'_> {
 				handler,
 				..
 			} => {
-				let left = self.evaluated_origin_id(expression);
-				let right = self.evaluated_origin_id(handler);
-				Computed::Id(self.facts.origins.join(left, right))
+				origins.join(&self.evaluated_origins(expression));
+				origins.join(&self.evaluated_origins(handler));
 			}
-			View::Loop { .. } => Computed::Id(self.evaluated_origin_id(node)),
+			View::Loop { .. } => origins = self.evaluated_origins(node),
 			View::Lambda { .. } => {
 				self.record_capture_origins(node);
-				let mut origins = ValueOrigins {
-					owned: true,
-					..ValueOrigins::default()
-				};
+				origins.owned = true;
 				origins.closures.push(ClosureOrigin {
 					projection: Vec::new(),
 					callable: CallableOrigin::Local(node),
 				});
-				Computed::Owned(origins)
 			}
 			View::Name(_) => {
-				let mut origins = ValueOrigins {
-					places: self.places_of(node),
-					..ValueOrigins::default()
-				};
+				origins.places = self.places_of(node);
 				if let Resolution::Local(symbol) = self.a.resolution(node) {
 					if let Some(state) = self.body.flow.ref_state(symbol) {
 						let state = self.facts.refs.get(state);
@@ -156,7 +99,7 @@ impl Walker<'_> {
 							});
 						}
 					} else {
-						for &place in &origins.places {
+						for place in origins.places.clone() {
 							origins.closures.extend(self.stored_origins(place).closures);
 						}
 						// the caller's closures, itself or an element of it (a loop
@@ -178,46 +121,36 @@ impl Walker<'_> {
 					}
 				}
 				origins.owned = origins.places.is_empty();
-				Computed::Owned(origins)
 			}
 			View::Access { target, members } => {
-				let mut origins = self.target_base_origins(target);
-				if !origins.closures.is_empty() {
-					for member in members.iter() {
-						let View::Name(name) = self.view(member) else {
-							continue;
-						};
-						let step = Step::Field(self.s.types.syms.intern(self.tree.name(name)));
-						origins = self.project_origins(origins, step);
-					}
-				}
-				origins.places = self.places_of(node);
-				for &place in &origins.places {
-					origins.closures.extend(self.stored_origins(place).closures);
-				}
-				origins.owned = origins.places.is_empty();
-				Computed::Owned(origins)
-			}
-			View::Index { target, index } => {
-				let mut origins = self.target_base_origins(target);
-				if !origins.closures.is_empty() {
-					let step = Step::Index(
-						self.reference_index_identity(index, Some(self.type_of(target))),
-					);
+				origins = self.evaluated_origins(target);
+				for member in members.iter() {
+					let View::Name(name) = self.view(member) else {
+						continue;
+					};
+					let step = Step::Field(self.s.types.syms.intern(self.tree.name(name)));
 					origins = self.project_origins(origins, step);
 				}
 				origins.places = self.places_of(node);
-				for &place in &origins.places {
+				origins.opaque = false;
+				for place in origins.places.clone() {
 					origins.closures.extend(self.stored_origins(place).closures);
 				}
 				origins.owned = origins.places.is_empty();
-				Computed::Owned(origins)
+			}
+			View::Index { target, index } => {
+				let step =
+					Step::Index(self.reference_index_identity(index, Some(self.type_of(target))));
+				origins = self.project_origins(self.evaluated_origins(target), step);
+				origins.places = self.places_of(node);
+				origins.opaque = false;
+				for place in origins.places.clone() {
+					origins.closures.extend(self.stored_origins(place).closures);
+				}
+				origins.owned = origins.places.is_empty();
 			}
 			View::Object { .. } | View::TypedObject { .. } => {
-				let mut origins = ValueOrigins {
-					owned: true,
-					..ValueOrigins::default()
-				};
+				origins.owned = true;
 				let fields = self
 					.a
 					.objects
@@ -227,30 +160,24 @@ impl Walker<'_> {
 				for (name, field) in fields {
 					match field {
 						FieldValue::Given(value) | FieldValue::Default(value) => {
-							for closure in &self.evaluated_origins(value).closures {
-								let mut closure = closure.clone();
+							for mut closure in self.evaluated_origins(value).closures {
 								closure.prefix(&[Step::Field(name)]);
 								origins.closures.push(closure);
 							}
 						}
 						FieldValue::Spread(value) => origins
 							.closures
-							.extend(self.evaluated_origins(value).closures.iter().cloned()),
+							.extend(self.evaluated_origins(value).closures),
 						_ => {}
 					}
 				}
-				Computed::Owned(origins)
 			}
 			View::Array { items } | View::Tuple { items } => {
-				let mut origins = ValueOrigins {
-					owned: true,
-					..ValueOrigins::default()
-				};
+				origins.owned = true;
 				let mut shifted = false;
 				for (index, value) in items.iter().enumerate() {
 					let spread = matches!(self.view(value), View::Spread(_));
-					for closure in &self.evaluated_origins(value).closures {
-						let mut closure = closure.clone();
+					for mut closure in self.evaluated_origins(value).closures {
 						if spread {
 							if matches!(closure.projection.first(), Some(Step::Index(_))) {
 								closure.projection[0] = Step::Index(Identity::Unknown);
@@ -268,68 +195,37 @@ impl Walker<'_> {
 					}
 					shifted |= spread;
 				}
-				Computed::Owned(origins)
 			}
 			View::Assignment {
 				value: Some(value), ..
-			} => Computed::Id(self.evaluated_origin_id(value)),
+			} => origins = self.evaluated_origins(value),
 			_ => {
 				self.ensure_builtin_reference(node);
-				if let Some(result) = self.reference_results.get(&node) {
-					let mut origins = result.clone();
-					origins.owned = origins.places.is_empty();
-					origins.opaque = !origins.bounds.is_empty();
-					Computed::Owned(origins)
-				} else {
-					let places = self.places_of(node);
-					if places.is_empty() {
-						Computed::Id(OriginStore::OWNED)
-					} else {
-						Computed::Owned(ValueOrigins {
-							places,
-							..ValueOrigins::default()
-						})
-					}
-				}
+				origins = self
+					.reference_results
+					.get(&node)
+					.cloned()
+					.unwrap_or_else(|| ValueOrigins {
+						places: self.places_of(node),
+						..ValueOrigins::default()
+					});
+				origins.owned = origins.places.is_empty();
+				origins.opaque = !origins.bounds.is_empty();
 			}
-		};
-		let external = if let crate::types::TypeKind::Function(sig) =
-			self.s.types.kind(self.type_of(node))
+		}
+		if let crate::types::TypeKind::Function(sig) = self.s.types.kind(self.type_of(node))
 			&& let Resolution::External(key) = self.reference_callee_resolution(node)
 		{
-			Some(ClosureOrigin {
+			origins.closures.push(ClosureOrigin {
 				projection: Vec::new(),
 				callable: CallableOrigin::External {
 					key,
 					reference: self.s.types.sig(sig).reference,
 				},
-			})
-		} else {
-			None
-		};
-		if self.type_of(node) == TypeId::NEVER {
-			self.set_value_origins(node, OriginStore::EMPTY);
-			return;
+			});
 		}
-		let mut origins = match computed {
-			Computed::Id(id) if external.is_none() => {
-				let stored = self.facts.origins.get(id);
-				if stored.readonly
-					|| stored
-						.places
-						.iter()
-						.all(|&place| !self.readonly_place(place))
-				{
-					self.set_value_origins(node, id);
-					return;
-				}
-				stored.clone()
-			}
-			Computed::Id(id) => self.facts.origins.get(id).clone(),
-			Computed::Owned(origins) => origins,
-		};
-		if let Some(closure) = external {
-			origins.closures.push(closure);
+		if self.type_of(node) == TypeId::NEVER {
+			origins = ValueOrigins::default();
 		}
 		origins.readonly |= origins
 			.places
@@ -339,19 +235,7 @@ impl Walker<'_> {
 		origins.places.dedup();
 		origins.closures.sort_unstable();
 		origins.closures.dedup();
-		let id = self.facts.origins.intern(origins);
-		self.set_value_origins(node, id);
-	}
-
-	fn target_base_origins(&self, target: NodeId) -> ValueOrigins {
-		let origins = self.evaluated_origins(target);
-		ValueOrigins {
-			bounds: origins.bounds.clone(),
-			readonly: origins.readonly,
-			absent: origins.absent,
-			closures: origins.closures.clone(),
-			..ValueOrigins::default()
-		}
+		self.value_origins.insert(node, origins);
 	}
 
 	fn project_origins(&self, mut origins: ValueOrigins, step: Step) -> ValueOrigins {

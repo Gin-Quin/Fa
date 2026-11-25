@@ -151,7 +151,7 @@ impl Walker<'_> {
 					.is_some_and(|symbol| self.is_function_local(symbol))
 			});
 		if local {
-			self.escape_closures(self.evaluated_origin_id(value), at);
+			self.escape_closures(self.evaluated_origins(value), at);
 		} else {
 			self.escape(value, at);
 		}

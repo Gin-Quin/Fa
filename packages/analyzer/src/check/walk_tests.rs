@@ -114,19 +114,3 @@ fn the_analyzer_does_not_panic_on_broken_code() {
 		let _ = analyze_source(source);
 	}
 }
-
-#[test]
-fn reparsing_growing_tree_resizes_value_origins_column() {
-	let mut session = crate::session::Session::new();
-	for count in [1usize, 60, 2, 120] {
-		let mut source = String::new();
-		for index in 0..count {
-			source.push_str(&format!(
-				"function compute{index} = (value: Integer): Integer => value + {index}\n"
-			));
-		}
-		let file = session.set_source("growing", std::sync::Arc::from(source));
-		let analysis = session.analyze_file(file);
-		assert!(analysis.diagnostics.is_empty());
-	}
-}

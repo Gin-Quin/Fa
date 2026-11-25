@@ -330,34 +330,60 @@ fn on_selection(
 	argument: Option<&Path>,
 	implements: Implements,
 	command: &str,
-	mut run: impl FnMut(Option<&Path>) -> i32,
+	run: impl FnMut(Option<&Path>) -> i32,
 ) -> i32 {
+	match select(argument, implements, command) {
+		Ok(selection) => run_selection(&selection, command, true, run),
+		Err(code) => code,
+	}
+}
+
+/// What a command selects; the error is printed (`Err` holds the exit
+/// code), as is the message of a workspace without such a package (`Err(0)`).
+fn select(
+	argument: Option<&Path>,
+	implements: Implements,
+	command: &str,
+) -> Result<Selection, i32> {
 	let selection = match workspace::select(argument, implements) {
 		Ok(selection) => selection,
 		Err(message) => {
 			crate::color::eprintln_message(&message);
-			return 1;
+			return Err(1);
 		}
 	};
+	if let Selection::Packages(packages) = &selection
+		&& packages.is_empty()
+	{
+		let why = match implements {
+			Implements::All => {
+				"the workspace has no package yet: create one in `packages/` with `fa new package <name>`"
+			}
+			Implements::Application => {
+				"no package of the workspace has an application (`application/main.fa`)"
+			}
+			Implements::Tests => "no package of the workspace has test files (`*.test.fa`)",
+		};
+		eprintln!("fa {command}: {why}");
+		return Err(0);
+	}
+	Ok(selection)
+}
+
+/// Runs a command on a selection, with a header per package of several
+/// when `headers`; returns the first failing exit code.
+fn run_selection(
+	selection: &Selection,
+	command: &str,
+	headers: bool,
+	mut run: impl FnMut(Option<&Path>) -> i32,
+) -> i32 {
 	match selection {
 		Selection::One(path) => run(path.as_deref()),
 		Selection::Packages(packages) => {
-			if packages.is_empty() {
-				let why = match implements {
-					Implements::All => {
-						"the workspace has no package yet: create one in `packages/` with `fa new package <name>`"
-					}
-					Implements::Application => {
-						"no package of the workspace has an application (`application/main.fa`)"
-					}
-					Implements::Tests => "no package of the workspace has test files (`*.test.fa`)",
-				};
-				eprintln!("fa {command}: {why}");
-				return 0;
-			}
 			let mut code = 0;
-			for (name, directory) in &packages {
-				if packages.len() > 1 {
+			for (name, directory) in packages {
+				if headers && packages.len() > 1 {
 					eprintln!("fa {command}: package `{name}` ({})", directory.display());
 				}
 				let result = run(Some(directory));
@@ -490,14 +516,16 @@ fn check(arguments: &[OsString]) -> i32 {
 	}
 	// every selected package is fixed before any is checked: a fix in a
 	// package another one uses must not leave the other's old error
+	let selection = match select(path.as_deref(), Implements::All, "check") {
+		Ok(selection) => selection,
+		Err(code) => return code,
+	};
 	let fixed = if fix {
-		on_selection(path.as_deref(), Implements::All, "check", fix_one)
+		run_selection(&selection, "check", false, fix_one)
 	} else {
 		0
 	};
-	let checked = on_selection(path.as_deref(), Implements::All, "check", |path| {
-		check_one(path, format)
-	});
+	let checked = run_selection(&selection, "check", true, |path| check_one(path, format));
 	if checked == 0 { fixed } else { checked }
 }
 

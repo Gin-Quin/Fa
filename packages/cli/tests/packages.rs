@@ -877,6 +877,11 @@ fn check_fix_checks_the_workspace_after_fixing_every_package() {
 	let (stdout, stderr, code) = fa(&["check", "--fix", "--format=json"], &root, &cache);
 	assert_eq!((stdout.as_str(), code), ("", 0), "{stderr}");
 	assert!(stderr.contains("library/x.fa: 1 fix applied"), "{stderr}");
+	// each package is named once, an unknown one is reported once
+	assert_eq!(stderr.matches("package `a`").count(), 1, "{stderr}");
+	let (_, stderr, code) = fa(&["check", "--fix", "missing"], &root, &cache);
+	assert_eq!(code, 1);
+	assert_eq!(stderr.matches("CLI004").count(), 1, "{stderr}");
 }
 
 /// `fa check --fix` never edits a file through a symbolic link, the file

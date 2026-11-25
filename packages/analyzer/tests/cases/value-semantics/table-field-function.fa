@@ -59,12 +59,12 @@ console.log(mapFieldFunction(), @mapFieldFunction()) -- prints: 1 9 1 9
 -- set: Set<Integer>
 function setFieldFunction = (): String => {
 	let source: Set<Integer> = [1, 2, 3]
-	let reader = Reader { read = () => "{source.includes(4)}" }
+	let reader = Reader { read = () => "{source.includes(2)}" }
 	mutable other = source
-	other.add(4)
-	"{reader.read()} {other.includes(4)}"
+	other.delete(2)
+	"{reader.read()} {other.includes(2)}"
 }
-console.log(setFieldFunction(), @setFieldFunction()) -- prints: false true false true
+console.log(setFieldFunction(), @setFieldFunction()) -- prints: true false true false
 
 -- bytes: Bytes
 function bytesFieldFunction = (): String => {

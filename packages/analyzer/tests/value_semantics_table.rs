@@ -60,7 +60,8 @@ fn first_item(place: &str) -> String {
 }
 
 /// Every row writes a payload the source already has through the copy, and
-/// reads that payload from the source: two owners sharing one storage differ.
+/// reads that payload from the source: two owners sharing one storage differ
+/// (a `Set` deletes a member it has, since an insertion may rebuild its table).
 const OWNERS: [Owner; 12] = [
 	Owner {
 		name: "array",
@@ -93,10 +94,10 @@ const OWNERS: [Owner; 12] = [
 		name: "set",
 		type_name: "Set<Integer>",
 		make: "[1, 2, 3]",
-		change: |place| vec![format!("{place}.add(4)")],
-		observe: |place| format!("{place}.includes(4)"),
-		before: "false",
-		after: "true",
+		change: |place| vec![format!("{place}.delete(2)")],
+		observe: |place| format!("{place}.includes(2)"),
+		before: "true",
+		after: "false",
 	},
 	Owner {
 		name: "bytes",
@@ -310,13 +311,14 @@ fn other_branch(owner: &Owner) -> String {
 
 /// The store and the change happen on the first iteration, the only read of
 /// the source on the second: the loop back edge alone keeps the source alive.
+/// The reading arm comes first, so the store is the last use in source order.
 fn next_iteration(owner: &Owner) -> String {
 	let body = format!(
-		"\t{}\n\tmutable changed = \"\"\n\tmutable original = \"\"\n\tfor round in 0..2 {{\n\t\tif round == 0 {{\n\t\t\tmutable other = source\n{}\t\t\tchanged = \"{}\"\n\t\t}} else {{\n\t\t\toriginal = \"{}\"\n\t\t}}\n\t}}\n\t\"{{original}} {{changed}}\"\n",
+		"\t{}\n\tmutable changed = \"\"\n\tmutable original = \"\"\n\tfor round in 0..2 {{\n\t\tif round != 0 {{\n\t\t\toriginal = \"{}\"\n\t\t}} else {{\n\t\t\tmutable other = source\n{}\t\t\tchanged = \"{}\"\n\t\t}}\n\t}}\n\t\"{{original}} {{changed}}\"\n",
 		owner.declare("source"),
+		owner.show("source"),
 		owner.change("other", "\t\t\t"),
 		owner.show("other"),
-		owner.show("source"),
 	);
 	let printed = format!("{} {}", owner.before, owner.after);
 	checked(&format!("{}Loop", owner.name), &body, &printed)

@@ -62,12 +62,12 @@ console.log(mapEscaping(), @mapEscaping()) -- prints: 1 9 1 9
 function setEscaping = (): String => {
 	let source: Set<Integer> = [1, 2, 3]
 	mutable readers: GrowingArray<() => String> = []
-	readers.push(() => "{source.includes(4)}")
+	readers.push(() => "{source.includes(2)}")
 	mutable other = source
-	other.add(4)
-	"{readers[0]()} {other.includes(4)}"
+	other.delete(2)
+	"{readers[0]()} {other.includes(2)}"
 }
-console.log(setEscaping(), @setEscaping()) -- prints: false true false true
+console.log(setEscaping(), @setEscaping()) -- prints: true false true false
 
 -- bytes: Bytes
 function bytesEscaping = (): String => {

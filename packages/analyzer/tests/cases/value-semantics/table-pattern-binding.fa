@@ -90,20 +90,20 @@ function setTuplePattern = (): String => {
 	let pair: (Set<Integer>, Integer) = ([1, 2, 3], 1)
 	let (source, count) = pair
 	mutable other = source
-	other.add(4)
+	other.delete(2)
 	let (again, _) = pair
-	"{source.includes(4)} {again.includes(4)} {count} {other.includes(4)}"
+	"{source.includes(2)} {again.includes(2)} {count} {other.includes(2)}"
 }
-console.log(setTuplePattern(), @setTuplePattern()) -- prints: false false 1 true false false 1 true
+console.log(setTuplePattern(), @setTuplePattern()) -- prints: true true 1 false true true 1 false
 
 function setObjectPattern = (): String => {
 	let box: { value: Set<Integer>, count: Integer } = { value = [1, 2, 3], count = 1 }
 	mutable otherBox = box
-	otherBox.value.add(4)
+	otherBox.value.delete(2)
 	let { value, count } = box
-	"{value.includes(4)} {value.includes(4)} {count} {otherBox.value.includes(4)}"
+	"{value.includes(2)} {value.includes(2)} {count} {otherBox.value.includes(2)}"
 }
-console.log(setObjectPattern(), @setObjectPattern()) -- prints: false false 1 true false false 1 true
+console.log(setObjectPattern(), @setObjectPattern()) -- prints: true true 1 false true true 1 false
 
 -- bytes: Bytes
 function bytesTuplePattern = (): String => {

@@ -31,12 +31,12 @@ function arrayLoop = (): String => {
 	mutable changed = ""
 	mutable original = ""
 	for round in 0..2 {
-		if round == 0 {
+		if round != 0 {
+			original = "{source.get(0) ?? 0}"
+		} else {
 			mutable other = source
 			for item in other { item = 9 }
 			changed = "{other.get(0) ?? 0}"
-		} else {
-			original = "{source.get(0) ?? 0}"
 		}
 	}
 	"{original} {changed}"
@@ -49,12 +49,12 @@ function growingArrayLoop = (): String => {
 	mutable changed = ""
 	mutable original = ""
 	for round in 0..2 {
-		if round == 0 {
+		if round != 0 {
+			original = "{source.get(0) ?? 0}"
+		} else {
 			mutable other = source
 			for item in other { item = 9 }
 			changed = "{other.get(0) ?? 0}"
-		} else {
-			original = "{source.get(0) ?? 0}"
 		}
 	}
 	"{original} {changed}"
@@ -67,12 +67,12 @@ function mapLoop = (): String => {
 	mutable changed = ""
 	mutable original = ""
 	for round in 0..2 {
-		if round == 0 {
+		if round != 0 {
+			original = "{source.get("a") ?? 0}"
+		} else {
 			mutable other = source
 			other["a"] = 9
 			changed = "{other.get("a") ?? 0}"
-		} else {
-			original = "{source.get("a") ?? 0}"
 		}
 	}
 	"{original} {changed}"
@@ -85,17 +85,17 @@ function setLoop = (): String => {
 	mutable changed = ""
 	mutable original = ""
 	for round in 0..2 {
-		if round == 0 {
-			mutable other = source
-			other.add(4)
-			changed = "{other.includes(4)}"
+		if round != 0 {
+			original = "{source.includes(2)}"
 		} else {
-			original = "{source.includes(4)}"
+			mutable other = source
+			other.delete(2)
+			changed = "{other.includes(2)}"
 		}
 	}
 	"{original} {changed}"
 }
-console.log(setLoop(), @setLoop()) -- prints: false true false true
+console.log(setLoop(), @setLoop()) -- prints: true false true false
 
 -- bytes: Bytes
 function bytesLoop = (): String => {
@@ -103,12 +103,12 @@ function bytesLoop = (): String => {
 	mutable changed = ""
 	mutable original = ""
 	for round in 0..2 {
-		if round == 0 {
+		if round != 0 {
+			original = "{source.get(0) ?? 0}"
+		} else {
 			mutable other = source
 			writeBytes(other)
 			changed = "{other.get(0) ?? 0}"
-		} else {
-			original = "{source.get(0) ?? 0}"
 		}
 	}
 	"{original} {changed}"
@@ -121,12 +121,12 @@ function holderLoop = (): String => {
 	mutable changed = ""
 	mutable original = ""
 	for round in 0..2 {
-		if round == 0 {
+		if round != 0 {
+			original = "{source.items.get(0) ?? 0}"
+		} else {
 			mutable other = source
 			for item in other.items { item = 9 }
 			changed = "{other.items.get(0) ?? 0}"
-		} else {
-			original = "{source.items.get(0) ?? 0}"
 		}
 	}
 	"{original} {changed}"
@@ -139,12 +139,12 @@ function tupleLoop = (): String => {
 	mutable changed = ""
 	mutable original = ""
 	for round in 0..2 {
-		if round == 0 {
+		if round != 0 {
+			original = "{source[0].get(0) ?? 0}"
+		} else {
 			mutable other = source
 			for item in other[0] { item = 9 }
 			changed = "{other[0].get(0) ?? 0}"
-		} else {
-			original = "{source[0].get(0) ?? 0}"
 		}
 	}
 	"{original} {changed}"
@@ -157,12 +157,12 @@ function optionalLoop = (): String => {
 	mutable changed = ""
 	mutable original = ""
 	for round in 0..2 {
-		if round == 0 {
+		if round != 0 {
+			original = "{optionalFirst(source)}"
+		} else {
 			mutable other = source
 			if other is not none { for item in other { item = 9 } }
 			changed = "{optionalFirst(other)}"
-		} else {
-			original = "{optionalFirst(source)}"
 		}
 	}
 	"{original} {changed}"
@@ -175,12 +175,12 @@ function shapeLoop = (): String => {
 	mutable changed = ""
 	mutable original = ""
 	for round in 0..2 {
-		if round == 0 {
+		if round != 0 {
+			original = "{shapeFirst(source)}"
+		} else {
 			mutable other = source
 			changeShape(other)
 			changed = "{shapeFirst(other)}"
-		} else {
-			original = "{shapeFirst(source)}"
 		}
 	}
 	"{original} {changed}"
@@ -193,12 +193,12 @@ function groupLoop = (): String => {
 	mutable changed = ""
 	mutable original = ""
 	for round in 0..2 {
-		if round == 0 {
+		if round != 0 {
+			original = "{shapeFirst(source)}"
+		} else {
 			mutable other = source
 			for item in other.items { item = 9 }
 			changed = "{shapeFirst(other)}"
-		} else {
-			original = "{shapeFirst(source)}"
 		}
 	}
 	"{original} {changed}"
@@ -211,12 +211,12 @@ function linkLoop = (): String => {
 	mutable changed = ""
 	mutable original = ""
 	for round in 0..2 {
-		if round == 0 {
+		if round != 0 {
+			original = "{source.next?.value ?? 0}"
+		} else {
 			mutable other = source
 			if other.next is not none { other.next.value = 9 }
 			changed = "{other.next?.value ?? 0}"
-		} else {
-			original = "{source.next?.value ?? 0}"
 		}
 	}
 	"{original} {changed}"
@@ -229,12 +229,12 @@ function noteLoop = (): String => {
 	mutable changed = ""
 	mutable original = ""
 	for round in 0..2 {
-		if round == 0 {
+		if round != 0 {
+			original = "{source.text == longText(20)}"
+		} else {
 			mutable other = source
 			other.text += "!"
 			changed = "{other.text == longText(20)}"
-		} else {
-			original = "{source.text == longText(20)}"
 		}
 	}
 	"{original} {changed}"

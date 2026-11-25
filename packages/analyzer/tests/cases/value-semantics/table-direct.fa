@@ -56,10 +56,10 @@ console.log(mapDirect(), @mapDirect()) -- prints: 1 9 1 9
 function setDirect = (): String => {
 	let source: Set<Integer> = [1, 2, 3]
 	mutable other = source
-	other.add(4)
-	"{source.includes(4)} {other.includes(4)}"
+	other.delete(2)
+	"{source.includes(2)} {other.includes(2)}"
 }
-console.log(setDirect(), @setDirect()) -- prints: false true false true
+console.log(setDirect(), @setDirect()) -- prints: true false true false
 
 -- bytes: Bytes
 function bytesDirect = (): String => {

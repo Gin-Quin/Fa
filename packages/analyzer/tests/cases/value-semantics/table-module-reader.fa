@@ -66,16 +66,16 @@ console.log(mapModuleCopy(), @mapModuleCopy()) -- prints: 1 9 1 9
 
 -- set: Set<Integer>
 let setModule: Set<Integer> = [1, 2, 3]
-function setModuleRead = (): String => "{setModule.includes(4)}"
+function setModuleRead = (): String => "{setModule.includes(2)}"
 mutable setModuleOther = setModule
-setModuleOther.add(4)
-console.log(setModuleRead(), setModuleOther.includes(4)) -- prints: false true
+setModuleOther.delete(2)
+console.log(setModuleRead(), setModuleOther.includes(2)) -- prints: true false
 function setModuleCopy = (): String => {
 	mutable other = setModule
-	other.add(4)
-	"{setModuleRead()} {other.includes(4)}"
+	other.delete(2)
+	"{setModuleRead()} {other.includes(2)}"
 }
-console.log(setModuleCopy(), @setModuleCopy()) -- prints: false true false true
+console.log(setModuleCopy(), @setModuleCopy()) -- prints: true false true false
 
 -- bytes: Bytes
 let bytesModule = Bytes.from([1, 2, 3])

@@ -56,10 +56,10 @@ console.log(mapBranch(true), mapBranch(false), @mapBranch(false)) -- prints: 9 1
 function setBranch = (flag: Boolean): String => {
 	let source: Set<Integer> = [1, 2, 3]
 	mutable other = source
-	other.add(4)
-	if flag { "{other.includes(4)}" } else { "{source.includes(4)}" }
+	other.delete(2)
+	if flag { "{other.includes(2)}" } else { "{source.includes(2)}" }
 }
-console.log(setBranch(true), setBranch(false), @setBranch(false)) -- prints: true false false
+console.log(setBranch(true), setBranch(false), @setBranch(false)) -- prints: false true true
 
 -- bytes: Bytes
 function bytesBranch = (flag: Boolean): String => {

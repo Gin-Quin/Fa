@@ -57,7 +57,8 @@ impl MapFacts {
 					&& matches!(
 						view(tree, node),
 						View::Name(_) | View::Access { .. } | View::Lambda { .. }
-					) && used_as_value(tree, node, &parents)
+					)
+					&& used_as_value(tree, node, &parents)
 				{
 					self.producer_types.insert(merger.ty(ty));
 				}

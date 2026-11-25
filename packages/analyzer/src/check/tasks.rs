@@ -1341,7 +1341,8 @@ impl Walker<'_> {
 				&& matches!(
 					self.a.symbols.symbol(symbol).kind,
 					SymbolKind::Let | SymbolKind::Mutable
-				) && self.body.flow.reachable
+				)
+				&& self.body.flow.reachable
 				&& !self
 					.body
 					.flow

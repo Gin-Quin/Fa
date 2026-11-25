@@ -381,7 +381,8 @@ impl Walker<'_> {
 							.is_some_and(|other| other.reference == info.reference)
 				});
 				if !info.mutable
-					&& !direct && !named_by_direct
+					&& !direct
+					&& !named_by_direct
 					&& let CollectionRef::Module { declaration } = info.reference
 					&& self.reported_once.insert((declaration, REL019.id))
 				{
@@ -1546,7 +1547,8 @@ impl Walker<'_> {
 				for to in self.places_of(value) {
 					if let (Some(from), Some(to)) =
 						(self.collection_owner(from), self.collection_owner(to))
-						&& from != to && self.reported_once.insert((n, REL012.id))
+						&& from != to
+						&& self.reported_once.insert((n, REL012.id))
 					{
 						let message = format!(
 							"`{}` is an element of `{}`, `{}` of `{}`: a relation links elements of the same owner",
@@ -2286,10 +2288,12 @@ impl Walker<'_> {
 						);
 					let permitted_owner = self.declared_reference_owner(n, argument);
 					if element
-						|| permitted_owner || matches!(
-						self.places.get(other).step,
-						Some(crate::flow::Step::Length | crate::flow::Step::Size)
-					) || !self.may_overlap(place, other)
+						|| permitted_owner
+						|| matches!(
+							self.places.get(other).step,
+							Some(crate::flow::Step::Length | crate::flow::Step::Size)
+						)
+						|| !self.may_overlap(place, other)
 					{
 						continue;
 					}

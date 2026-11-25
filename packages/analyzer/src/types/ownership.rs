@@ -33,68 +33,104 @@ impl TypeStore {
 	/// references and callable signatures do not own the types they mention.
 	/// The type is walked at each query: no answer is cached.
 	pub fn ownership(&self, ty: TypeId) -> Ownership {
-		self.classify_ownership(ty)
-	}
-
-	/// [`TypeStore::ownership`], walking the type: aliases (recursive
-	/// references, named-union members) first, then the owned graph.
-	fn classify_ownership(&self, ty: TypeId) -> Ownership {
-		let mut root = ty;
-		let mut aliases = FxHashSet::default();
-		while !root.is_unset() {
-			let next = match self.kind(root) {
-				TypeKind::Rec(_) => match self.rec_target(root) {
-					Some(target) => target,
-					None => return Ownership::Unresolved,
-				},
-				TypeKind::Member(nominal, index) => {
-					if !self.has_payloads(nominal) {
-						return Ownership::Unresolved;
-					}
-					let payload = self.payload(nominal, index);
-					if payload.is_unset() {
-						return Ownership::Ordinary;
-					}
-					payload
-				}
-				_ => break,
-			};
-			if !aliases.insert(root) {
-				return Ownership::Structure;
+		let mut walk = OwnedGraph::default();
+		walk.push(ty, true);
+		while let Some(visit) = walk.pending.pop() {
+			if visit.leaving {
+				walk.active.remove(&visit.ty);
+			} else if let Some(category) = walk.visit(self, visit.ty, visit.alias) {
+				return category;
 			}
-			root = next;
 		}
-		self.ownership_leaf(root)
-			.unwrap_or_else(|| OwnedGraph::default().classify(self, root))
+		walk.category()
 	}
 
-	/// A terminal ownership boundary, or None when owned children must be read.
-	fn ownership_leaf(&self, ty: TypeId) -> Option<Ownership> {
-		if ty.is_unset() {
-			return Some(Ownership::Unresolved);
+	pub fn is_structure(&self, ty: TypeId) -> bool {
+		self.ownership(ty) == Ownership::Structure
+	}
+
+	pub fn is_unique(&self, ty: TypeId) -> bool {
+		self.ownership(ty) == Ownership::Unique
+	}
+}
+
+/// A type to visit, or to leave once its children are visited. `alias`: the
+/// queried type itself, or what it stands for (a recursive target, a
+/// member's payload), whose shared handle is the answer rather than a part.
+#[derive(Clone, Copy)]
+struct Visit {
+	ty: TypeId,
+	leaving: bool,
+	alias: bool,
+}
+
+/// Iterative DFS: sharing a child is not recursion, and an ownership boundary
+/// stops a cycle. Each owned type and edge is visited once, without a depth cap.
+#[derive(Default)]
+struct OwnedGraph {
+	pending: Vec<Visit>,
+	visited: FxHashSet<TypeId>,
+	active: FxHashSet<TypeId>,
+	structure: bool,
+	dependent: bool,
+	unresolved: bool,
+}
+
+impl OwnedGraph {
+	fn push(&mut self, ty: TypeId, alias: bool) {
+		self.pending.push(Visit {
+			ty,
+			leaving: false,
+			alias,
+		});
+	}
+
+	/// The category of what was visited, once no part decided it alone.
+	fn category(&self) -> Ownership {
+		if self.unresolved {
+			Ownership::Unresolved
+		} else if self.dependent {
+			Ownership::Dependent
+		} else if self.structure {
+			Ownership::Structure
+		} else {
+			Ownership::Ordinary
 		}
-		Some(match self.kind(ty) {
-			TypeKind::Task(..) | TypeKind::Subscription => Ownership::Unique,
-			TypeKind::Object(_) | TypeKind::CStruct(_) if self.declares_destroy(ty) => {
-				Ownership::Unique
+	}
+
+	/// Records what `ty` owns, or returns the answer it decides alone.
+	fn visit(&mut self, types: &TypeStore, ty: TypeId, alias: bool) -> Option<Ownership> {
+		if ty.is_unset() {
+			self.unresolved = true;
+			return None;
+		}
+		match types.kind(ty) {
+			TypeKind::Task(..) | TypeKind::Subscription => return Some(Ownership::Unique),
+			TypeKind::Object(_) | TypeKind::CStruct(_) if types.declares_destroy(ty) => {
+				return Some(Ownership::Unique);
 			}
 			TypeKind::Sync(kind, _) => match kind {
 				SyncKind::Guard
 				| SyncKind::Worker
 				| SyncKind::WorkerPool
 				| SyncKind::TcpListener
-				| SyncKind::TcpStream => Ownership::Unique,
+				| SyncKind::TcpStream => return Some(Ownership::Unique),
 				SyncKind::AtomicInteger
 				| SyncKind::AtomicBoolean
 				| SyncKind::Mutex
-				| SyncKind::Channel => Ownership::SharedHandle,
-				SyncKind::Ordering => Ownership::Ordinary,
+				| SyncKind::Channel => {
+					if alias {
+						return Some(Ownership::SharedHandle);
+					}
+				}
+				SyncKind::Ordering => {}
 			},
-			TypeKind::Param(param) if !self.param(param).value => Ownership::Dependent,
-			TypeKind::ImplicitParam(..) => Ownership::Dependent,
-			TypeKind::Unknown => Ownership::Unresolved,
-			// Error payloads are data, never unique (lead, 2026-11-16).
-			TypeKind::ErrorTop | TypeKind::Bytes => Ownership::Structure,
+			TypeKind::Param(param) if !types.param(param).value => self.dependent = true,
+			TypeKind::ImplicitParam(..) => self.dependent = true,
+			TypeKind::Unknown => self.unresolved = true,
+			// The open `Error` type is conservatively a structure; a concrete
+			// error member follows its payload.
+			TypeKind::ErrorTop | TypeKind::Bytes => self.structure = true,
 			TypeKind::Object(_)
 			| TypeKind::Collection(..)
 			| TypeKind::CArray(..)
@@ -102,7 +138,7 @@ impl TypeStore {
 			| TypeKind::Union(_)
 			| TypeKind::NamedUnion(..)
 			| TypeKind::Member(..)
-			| TypeKind::Rec(_) => return None,
+			| TypeKind::Rec(_) => self.enter(types, ty, alias),
 			TypeKind::Never
 			| TypeKind::Void
 			| TypeKind::None
@@ -128,84 +164,27 @@ impl TypeStore {
 			| TypeKind::Ref(..)
 			| TypeKind::Range
 			| TypeKind::Const(_)
-			| TypeKind::Param(_) => Ownership::Ordinary,
-		})
-	}
-
-	pub fn is_structure(&self, ty: TypeId) -> bool {
-		self.ownership(ty) == Ownership::Structure
-	}
-
-	pub fn is_unique(&self, ty: TypeId) -> bool {
-		self.ownership(ty) == Ownership::Unique
-	}
-}
-
-/// Iterative DFS: sharing a child is not recursion, and an ownership boundary
-/// stops a cycle. Each owned type and edge is visited once, without a depth cap.
-#[derive(Default)]
-struct OwnedGraph {
-	pending: Vec<(TypeId, bool)>,
-	visited: FxHashSet<TypeId>,
-	active: FxHashSet<TypeId>,
-	structure: bool,
-	dependent: bool,
-	unresolved: bool,
-}
-
-impl OwnedGraph {
-	fn classify(mut self, types: &TypeStore, root: TypeId) -> Ownership {
-		self.push(root);
-		while let Some((ty, leaving)) = self.pending.pop() {
-			if leaving {
-				self.active.remove(&ty);
-				continue;
-			}
-			if let Some(category) = types.ownership_leaf(ty) {
-				match category {
-					Ownership::Unique => return Ownership::Unique,
-					Ownership::Dependent => self.dependent = true,
-					Ownership::Unresolved => self.unresolved = true,
-					Ownership::Structure => self.structure = true,
-					Ownership::Ordinary | Ownership::SharedHandle => {}
-				}
-				continue;
-			}
-			if self.active.contains(&ty) {
-				self.structure = true;
-				continue;
-			}
-			if !self.visited.insert(ty) {
-				continue;
-			}
-			self.active.insert(ty);
-			self.pending.push((ty, true));
-			self.children(types, ty);
+			| TypeKind::Param(_) => {}
 		}
-		if self.unresolved {
-			Ownership::Unresolved
-		} else if self.dependent {
-			Ownership::Dependent
-		} else if self.structure {
-			Ownership::Structure
-		} else {
-			Ownership::Ordinary
+		None
+	}
+
+	/// Visits the owned children of a composite once; meeting it again while
+	/// its children are visited is a cycle of owned data: a structure.
+	fn enter(&mut self, types: &TypeStore, ty: TypeId, alias: bool) {
+		if self.active.contains(&ty) {
+			self.structure = true;
+			return;
 		}
-	}
-
-	fn push(&mut self, ty: TypeId) {
-		self.pending.push((ty, false));
-	}
-
-	fn payload(&mut self, types: &TypeStore, nominal: NominalId, index: u16) {
-		self.unresolved |= !types.has_payloads(nominal);
-		let payload = types.payload(nominal, index);
-		if !payload.is_unset() {
-			self.push(payload);
+		if !self.visited.insert(ty) {
+			return;
 		}
-	}
-
-	fn children(&mut self, types: &TypeStore, ty: TypeId) {
+		self.active.insert(ty);
+		self.pending.push(Visit {
+			ty,
+			leaving: true,
+			alias,
+		});
 		match types.kind(ty) {
 			TypeKind::Object(shape) => {
 				for field in types.shape_fields(shape) {
@@ -213,38 +192,46 @@ impl OwnedGraph {
 						.flags
 						.intersects(FieldFlags::RELATION | FieldFlags::METHOD)
 					{
-						self.push(field.ty);
+						self.push(field.ty, false);
 					}
 				}
 			}
-			TypeKind::Collection(CollKind::InlineArray, item, _) => self.push(item),
+			TypeKind::Collection(CollKind::InlineArray, item, _) | TypeKind::CArray(item, _) => {
+				self.push(item, false)
+			}
 			TypeKind::Collection(_, item, key) => {
 				self.structure = true;
-				self.push(item);
-				self.push(key);
+				self.push(item, false);
+				self.push(key, false);
 			}
-			TypeKind::CArray(item, _) => self.push(item),
 			TypeKind::Tuple(list) | TypeKind::Union(list) => {
 				for &item in types.list_items(list) {
-					self.push(item);
+					self.push(item, false);
 				}
 			}
 			TypeKind::NamedUnion(nominal, mask) => {
 				let count = types.sym_list(types.nominal(nominal).members).len() as u16;
 				for index in 0..count {
 					if types.mask_has(mask, index) {
-						self.payload(types, nominal, index);
+						self.payload(types, nominal, index, false);
 					}
 				}
 				self.unresolved |= !types.has_payloads(nominal);
 			}
-			TypeKind::Member(nominal, index) => self.payload(types, nominal, index),
+			TypeKind::Member(nominal, index) => self.payload(types, nominal, index, alias),
 			TypeKind::Rec(_) => match types.rec_target(ty) {
-				Some(target) => self.push(target),
+				Some(target) => self.push(target, alias),
 				None => self.unresolved = true,
 			},
-			// Every other kind is a boundary of `ownership_leaf`.
-			_ => {}
+			_ => unreachable!("`visit` enters only composite types"),
+		}
+	}
+
+	fn payload(&mut self, types: &TypeStore, nominal: NominalId, index: u16, alias: bool) {
+		self.unresolved |= !types.has_payloads(nominal);
+		let payload = types.payload(nominal, index);
+		if !payload.is_unset() {
+			self.push(payload, alias);
 		}
 	}
 }

@@ -95,16 +95,18 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		else {
 			return Ok(Val::new(Repr::Pointer, slot.pointer));
 		};
-		let present = self.append_block("reference_view_present");
-		let end = self.append_block("reference_view_end");
-		let before = self
-			.builder
-			.get_insert_block()
-			.expect("a reference return block");
-		let exists = self.builder.build_is_not_null(slot.pointer, "")?;
-		self.builder
-			.build_conditional_branch(exists, present, end)?;
-		self.builder.position_at_end(present);
+		let pointer = self.when_not_null(slot.pointer, |this| {
+			this.reference_result_view(slot, buffer)
+		})?;
+		Ok(Val::new(Repr::Pointer, inkwell::values::BasicValueEnum::from(pointer)))
+	}
+
+	/// The view a borrowed result designates (`slot` is not null).
+	fn reference_result_view(
+		&mut self,
+		slot: Slot<'ctx>,
+		buffer: PointerValue<'ctx>,
+	) -> Result<PointerValue<'ctx>, Error> {
 		// A unit indexed from a String is an inline value, not a writable slot.
 		let owner_is_text = self
 			.frame()
@@ -128,29 +130,57 @@ impl<'ctx> Lowering<'_, 'ctx> {
 						)
 					})
 			});
-		let pointer = if slot.repr == Repr::Str && owner_is_text {
+		if slot.repr == Repr::Str && owner_is_text {
 			let value = self.load(slot)?;
 			self.builder
 				.build_store(buffer, value.value.expect("a borrowed string"))?;
-			buffer
-		} else {
-			self.call_value(
-				self.runtime.function(match slot.repr {
-					Repr::Bytes => "fa_bytes_reference",
-					Repr::Array(_) => "fa_array_reference",
-					_ => "fa_string_reference",
-				})?,
-				&[slot.pointer.into(), buffer.into()],
-			)?
-			.into_pointer_value()
+			return Ok(buffer);
+		}
+		self.content_reference(slot, buffer)
+	}
+
+	/// The address a reference to a text, a byte string or an array holds:
+	/// the place, or a snapshot of it in `buffer` when the place holds a
+	/// view (the runtime's `fa_*_reference`). The place is not null.
+	fn content_reference(
+		&mut self,
+		place: Slot<'ctx>,
+		buffer: PointerValue<'ctx>,
+	) -> Result<PointerValue<'ctx>, Error> {
+		let function = match place.repr {
+			Repr::Bytes => "fa_bytes_reference",
+			Repr::Array(_) => "fa_array_reference",
+			_ => "fa_string_reference",
 		};
+		Ok(self
+			.call_value(
+				self.runtime.function(function)?,
+				&[place.pointer.into(), buffer.into()],
+			)?
+			.into_pointer_value())
+	}
+
+	/// `pointer` when it is null, else the pointer `present` builds from it:
+	/// an address that designates nothing stays null.
+	fn when_not_null(
+		&mut self,
+		pointer: PointerValue<'ctx>,
+		present: impl FnOnce(&mut Self) -> Result<PointerValue<'ctx>, Error>,
+	) -> Result<PointerValue<'ctx>, Error> {
+		let before = self.builder.get_insert_block().expect("a current block");
+		let present_block = self.append_block("designation_present");
+		let end = self.append_block("designation_end");
+		let exists = self.builder.build_is_not_null(pointer, "")?;
+		self.builder
+			.build_conditional_branch(exists, present_block, end)?;
+		self.builder.position_at_end(present_block);
+		let built = present(self)?;
+		let after = self.builder.get_insert_block().expect("a current block");
 		self.builder.build_unconditional_branch(end)?;
 		self.builder.position_at_end(end);
-		let phi = self
-			.builder
-			.build_phi(self.pointer_type(), "reference_view")?;
-		phi.add_incoming(&[(&slot.pointer, before), (&pointer, present)]);
-		Ok(Val::new(Repr::Pointer, phi.as_basic_value()))
+		let phi = self.builder.build_phi(self.pointer_type(), "designation")?;
+		phi.add_incoming(&[(&pointer, before), (&built, after)]);
+		Ok(phi.as_basic_value().into_pointer_value())
 	}
 
 	/// Determine borrowed-result expressions before lowering their function.
@@ -400,10 +430,13 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		}
 	}
 
+	/// The address a reference to a text, a byte string or an array holds
+	/// (`content_reference`); a `nullable` place may designate nothing.
 	fn snapshot_content_designation(
 		&mut self,
 		symbol: SymbolId,
 		place: Slot<'ctx>,
+		nullable: bool,
 	) -> Result<Slot<'ctx>, Error> {
 		if !matches!(place.repr, Repr::Str | Repr::Bytes | Repr::Array(_)) {
 			return Ok(place);
@@ -432,18 +465,13 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				slot
 			}
 		};
-		let pointer = self
-			.call_value(
-				self.runtime.function(if place.repr == Repr::Bytes {
-					"fa_bytes_reference"
-				} else if matches!(place.repr, Repr::Array(_)) {
-					"fa_array_reference"
-				} else {
-					"fa_string_reference"
-				})?,
-				&[place.pointer.into(), snapshot.pointer.into()],
-			)?
-			.into_pointer_value();
+		let pointer = if nullable {
+			self.when_not_null(place.pointer, |this| {
+				this.content_reference(place, snapshot.pointer)
+			})?
+		} else {
+			self.content_reference(place, snapshot.pointer)?
+		};
 		Ok(Slot {
 			pointer,
 			repr: place.repr,
@@ -706,24 +734,11 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		{
 			return Ok(Val::void());
 		}
-		let place = match self.collection_reference(value)? {
-			Some((place, nullable)) => {
-				if nullable {
-					self.nullable_references.insert(symbol, ());
-				}
-				place
-			}
-			None => {
-				let place = self.reference_place(value)?;
-				if matches!(self.node_repr(value)?, Repr::Optional(_))
-					&& !matches!(place.repr, Repr::Optional(_))
-				{
-					self.nullable_references.insert(symbol, ());
-				}
-				place
-			}
-		};
-		let place = self.snapshot_content_designation(symbol, place)?;
+		let (place, nullable) = self.designation(value)?;
+		if nullable {
+			self.nullable_references.insert(symbol, ());
+		}
+		let place = self.snapshot_content_designation(symbol, place, nullable)?;
 		let data = self.analysis.symbols.symbol(symbol);
 		if self.shared.contains_key(&symbol) {
 			// a top-level reference that functions read
@@ -934,11 +949,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				.build_store(holder, self.pointer_type().const_null())?;
 			return Ok(Val::void());
 		}
-		let place = match self.collection_reference(value)? {
-			Some((place, _)) => place,
-			None => self.reference_place(value)?,
-		};
-		let place = self.snapshot_content_designation(symbol, place)?;
+		let (place, nullable) = self.designation(value)?;
+		let place = self.snapshot_content_designation(symbol, place, nullable)?;
 		self.builder.build_store(holder, place.pointer)?;
 		Ok(Val::void())
 	}
@@ -1088,6 +1100,18 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			return Ok(Some(found));
 		}
 		Ok(self.map_get_reference(node)?.map(|slot| (slot, true)))
+	}
+
+	/// The place `use` or `reuse` binds a reference to, and whether its
+	/// address may be null: a lookup that finds nothing designates nothing.
+	fn designation(&mut self, value: NodeId) -> Result<(Slot<'ctx>, bool), Error> {
+		if let Some(found) = self.collection_reference(value)? {
+			return Ok(found);
+		}
+		let place = self.reference_place(value)?;
+		let nullable = matches!(self.node_repr(value)?, Repr::Optional(_))
+			&& !matches!(place.repr, Repr::Optional(_));
+		Ok((place, nullable))
 	}
 
 	/// The place a reference designates: a place, or the result of a call

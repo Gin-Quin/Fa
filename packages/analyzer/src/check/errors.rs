@@ -26,7 +26,7 @@ use crate::diagnostics::codes::values::{
 use crate::ids::{NodeId, TypeId};
 use crate::symbols::{ScopeKind, SymbolKind};
 use crate::syntax::{self, Name, View};
-use crate::types::{FieldFlags, TypeKind};
+use crate::types::{OwnedStep, TypeKind};
 
 /// What covers the failing expressions of its operand.
 #[derive(Copy, Clone, Eq, PartialEq, Debug)]
@@ -59,38 +59,61 @@ impl Walker<'_> {
 	/// not refused here (`design/todo.md`).
 	pub(super) fn finish_error_payloads(&mut self) {
 		for (definition, member, payload) in std::mem::take(&mut self.error_payloads) {
-			if !self.s.types.is_unique(payload) {
-				continue;
+			if self.s.types.is_unique(payload) {
+				let message = format!(
+					"`{}` owns a unique value: {}. An error is copied as it travels, and a unique value has one owner: carry data that describes the resource instead, like an identifier, a path or a message",
+					self.display(member),
+					self.unique_reason(definition, payload),
+				);
+				let diagnostic = self.diagnostic(&MEM005, definition, message);
+				self.report(diagnostic);
 			}
-			let owner = match self.unique_field(payload) {
-				Some((field, ty)) => format!("its field `{field}` is `{}`", self.display(ty)),
-				None => format!("its payload is `{}`", self.display(payload)),
-			};
-			let message = format!(
-				"`{}` owns a unique value: {owner}. An error is copied as it travels, and a unique value has one owner: carry data that describes the resource instead, like an identifier, a path or a message",
-				self.display(member),
-			);
-			let diagnostic = self.diagnostic(&MEM005, definition, message);
-			self.report(diagnostic);
 		}
 	}
 
-	/// The first owned field of an object payload that is unique, in name order.
-	fn unique_field(&self, payload: TypeId) -> Option<(String, TypeId)> {
-		let TypeKind::Object(shape) = self.s.types.kind(payload) else {
-			return None;
+	/// Why a unique payload is unique: the payload as written, and the path
+	/// of its owned data to the Task, resource or lifetime owner.
+	fn unique_reason(&self, definition: NodeId, payload: TypeId) -> String {
+		let written = self.tree.text(definition.index()).to_string();
+		let Some((path, boundary)) = self.s.types.unique_path(payload) else {
+			return format!("its payload `{written}` is unique");
 		};
-		self.s
-			.types
-			.shape_fields(shape)
-			.iter()
-			.filter(|field| {
-				!field
-					.flags
-					.intersects(FieldFlags::RELATION | FieldFlags::METHOD)
-			})
-			.find(|field| self.s.types.is_unique(field.ty))
-			.map(|field| (self.s.types.syms.resolve(field.name).to_string(), field.ty))
+		let resource = if self.s.types.is_resource(boundary) {
+			", a resource (it declares `destroy`)"
+		} else {
+			""
+		};
+		let boundary_name = self.display(boundary);
+		if path.is_empty() {
+			return if written == boundary_name {
+				format!("its payload `{written}` is unique{resource}")
+			} else {
+				format!("its payload `{written}` is `{boundary_name}`{resource}")
+			};
+		}
+		let mut place = String::new();
+		let mut item = false;
+		for step in path {
+			match step {
+				OwnedStep::Field(name) => {
+					if !place.is_empty() {
+						place.push('.');
+					}
+					place.push_str(self.s.types.syms.resolve(name));
+				}
+				OwnedStep::Position(position) => place.push_str(&format!("[{position}]")),
+				OwnedStep::Item => item = true,
+			}
+		}
+		let part = match (place.is_empty(), item) {
+			(true, _) => "an item of its payload".to_string(),
+			(false, false) if place.starts_with('[') => {
+				format!("the item `{place}` of its payload")
+			}
+			(false, false) => format!("`{place}` in its payload"),
+			(false, true) => format!("an item of `{place}` in its payload"),
+		};
+		format!("{part} is `{boundary_name}`{resource}")
 	}
 
 	/// A built-in error type (`DivisionByZero`, `ArithmeticError`, `IndexError`…).

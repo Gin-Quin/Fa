@@ -22,18 +22,18 @@ fn payload_messages(source: &str) -> Vec<(String, String)> {
 #[test]
 fn a_unique_error_payload_is_rejected_at_its_declaration() {
 	for (payload, owner) in [
-		("Task<Integer>", "its payload is `Task<Integer>`"),
+		("Task<Integer>", "its payload `Task<Integer>` is unique"),
 		(
 			"{ task: Task<Integer> }",
-			"its field `task` is `Task<Integer>`",
+			"`task` in its payload is `Task<Integer>`",
 		),
 		(
 			"Array<Task<Integer>>",
-			"its payload is `Array<Task<Integer>>`",
+			"an item of its payload is `Task<Integer>`",
 		),
 		(
 			"(String, Task<Integer>?)",
-			"its payload is `Tuple<String, Task<Integer>?>`",
+			"the item `[1]` of its payload is `Task<Integer>`",
 		),
 	] {
 		let source = format!("type Failure = Errors {{ Bad = {payload} }}\n");
@@ -63,12 +63,73 @@ fn each_member_with_a_unique_payload_has_its_own_diagnostic() {
 	let found = payload_messages(source);
 	assert_eq!(found.len(), 2, "{found:?}");
 	assert!(found[0].1.starts_with("`Failure.First`"), "{found:?}");
-	// one unique field is named, the first in name order
+	// the shortest path is named, the first field in name order on a tie
 	assert!(found[1].1.starts_with("`Failure.Second`"), "{found:?}");
 	assert!(
-		found[1].1.contains("field `other` is `Task<String>`"),
+		found[1]
+			.1
+			.contains("`other` in its payload is `Task<String>`"),
 		"{found:?}"
 	);
+}
+
+#[test]
+fn the_message_names_the_written_payload_and_the_path_to_the_unique_value() {
+	let source = "type Work = Task<Integer>\n\
+		type Container = { inner: { job: Work } }\n\
+		type Choice = Union { Working = Work, Plain = String }\n\
+		type Failure = Errors {\n\
+		\tThroughAlias = Work\n\
+		\tThroughField = { holding: Work }\n\
+		\tThroughNestedField = Container\n\
+		\tThroughOtherMember = { choice: Choice.Working }\n\
+		\tThroughItems = { works: Array<Work> }\n\
+		}\n";
+	let found: Vec<String> = payload_messages(source)
+		.into_iter()
+		.map(|(_, message)| message)
+		.collect();
+	let expected = [
+		"its payload `Work` is `Task<Integer>`",
+		"`holding` in its payload is `Task<Integer>`",
+		"`inner.job` in its payload is `Task<Integer>`",
+		"`choice` in its payload is `Task<Integer>`",
+		"an item of `works` in its payload is `Task<Integer>`",
+	];
+	assert_eq!(found.len(), expected.len(), "{found:#?}");
+	for (message, reason) in found.iter().zip(expected) {
+		assert!(message.contains(reason), "{message}\n{reason}");
+	}
+}
+
+#[test]
+fn a_resource_payload_is_named_rather_than_one_of_its_fields() {
+	for child in ["Task<Integer>?", "Integer"] {
+		let source = format!(
+			"type Handle = {{ value: Integer, child: {child}, function destroy = (self) => {{}} }}\n\
+			type Failure = Errors {{ Bad = Handle, Inside = {{ handle: Handle }} }}\n"
+		);
+		let mut session = Session::new();
+		let file = session.set_source("payload.foreign", Arc::from(source.as_str()));
+		session.analyze_file(file);
+		let found: Vec<_> = session
+			.diagnostics(file)
+			.iter()
+			.filter(|diagnostic| diagnostic.code.id == "MEM005")
+			.map(|diagnostic| diagnostic.message.clone())
+			.collect();
+		assert_eq!(found.len(), 2, "{source}: {found:#?}");
+		assert!(
+			found[0].contains("its payload `Handle` is unique, a resource (it declares `destroy`)"),
+			"{}",
+			found[0]
+		);
+		assert!(
+			found[1].contains("`handle` in its payload is `Handle`, a resource"),
+			"{}",
+			found[1]
+		);
+	}
 }
 
 #[test]

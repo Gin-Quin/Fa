@@ -1,6 +1,8 @@
 -- A parameter is kept when its value reaches a place that outlives the call:
 -- returned, captured by a closure that escapes, stored in a parameter, given
--- to a parameter that is kept, or to a recursive call that keeps it.
+-- to a parameter that is kept, or to a recursive call that keeps it. An
+-- optional function is followed the same way; the functions collected by a
+-- variadic parameter are always kept.
 type Reader = () => Integer
 type Box = { read: () => Integer }
 type Registry = { handlers: Array<() => Integer> }
@@ -22,6 +24,16 @@ function recursive = (registry: Registry, count: Integer, read: () => Integer): 
 	}
 	recursive(registry, count - 1, () => read() + 1)
 }
+function maybe = (registry: Registry, read: (() => Integer)?) mutates registry.handlers => {
+	if read is not none {
+		registry.handlers.push(read)
+	}
+}
+function all = (registry: Registry, ...readers: () => Integer) mutates registry.handlers => {
+	for read in readers {
+		registry.handlers.push(read)
+	}
+}
 function run = () => {
 	mutable numbers: Array<Integer> = [1, 2, 3]
 	use first = numbers[0]
@@ -33,5 +45,7 @@ function run = () => {
 	boxed(box, () => first) -- error: MEM004
 	passOn(registry, () => first) -- error: MEM004
 	recursive(registry, 2, () => first) -- error: MEM004
+	maybe(registry, () => first) -- error: MEM004
+	all(registry, () => first) -- error: MEM004
 }
 run()

@@ -32,7 +32,7 @@ use fa_parser::TypedSyntaxTree;
 use crate::analysis::FnParam;
 use crate::check::Walker;
 use crate::flow::values::{CallableOrigin, ValueOrigins};
-use crate::ids::{NodeId, Sym, SymbolId};
+use crate::ids::{NodeId, Sym, SymbolId, TypeId};
 use crate::symbols::{Resolution, SymbolKind};
 use crate::syntax::{self, View};
 use crate::types::{ParamSig, TypeKind};
@@ -91,23 +91,56 @@ impl Walker<'_> {
 		index < 32 && self.only_called(declaration) & (1 << index) != 0
 	}
 
-	/// Whether `symbol` is a parameter of a function type: its value is the
-	/// caller's function.
-	pub(crate) fn is_function_parameter(&self, symbol: SymbolId) -> bool {
-		let symbol = self.a.symbols.symbol(symbol);
-		matches!(symbol.kind, SymbolKind::Parameter { .. })
-			&& matches!(self.s.types.kind(symbol.ty), TypeKind::Function(_))
+	/// Whether a value of type `ty` may be a function: a function type, or a
+	/// union with one (an optional function).
+	fn may_be_function(&self, ty: TypeId) -> bool {
+		match self.s.types.kind(ty) {
+			TypeKind::Function(_) => true,
+			TypeKind::Union(members) => self
+				.s
+				.types
+				.list_items(members)
+				.iter()
+				.any(|&member| matches!(self.s.types.kind(member), TypeKind::Function(_))),
+			_ => false,
+		}
 	}
 
-	/// Bit `i`: the parameter `i` has a function type.
+	/// Whether `symbol` is a parameter that may hold a function: its value is
+	/// the caller's function.
+	pub(crate) fn is_function_parameter(&self, symbol: SymbolId) -> bool {
+		let symbol = self.a.symbols.symbol(symbol);
+		matches!(symbol.kind, SymbolKind::Parameter { .. }) && self.may_be_function(symbol.ty)
+	}
+
+	/// Bit `i`: the parameter `i` may hold a function. A variadic one, whose
+	/// functions are collected in an array the analysis doesn't follow, is
+	/// always kept.
 	pub(crate) fn function_parameters(&self, params: &[ParamSig]) -> u32 {
 		params
 			.iter()
 			.take(32)
 			.enumerate()
-			.filter(|(_, param)| {
-				!param.variadic && matches!(self.s.types.kind(param.ty), TypeKind::Function(_))
-			})
+			.filter(|(_, param)| self.passes_functions(param))
+			.fold(0, |bits, (index, _)| bits | 1 << index)
+	}
+
+	/// Whether the arguments of a parameter may be functions: its type, or
+	/// for a variadic parameter (`Array<T>`) its items.
+	pub(crate) fn passes_functions(&self, param: &ParamSig) -> bool {
+		match self.s.types.kind(param.ty) {
+			TypeKind::Collection(_, item, _) if param.variadic => self.may_be_function(item),
+			_ => !param.variadic && self.may_be_function(param.ty),
+		}
+	}
+
+	/// Bit `i`: the variadic parameter `i` collects functions (kept).
+	fn variadic_functions(&self, params: &[(FnParam, ParamSig)]) -> u32 {
+		params
+			.iter()
+			.take(32)
+			.enumerate()
+			.filter(|(_, (_, sig))| sig.variadic && self.passes_functions(sig))
 			.fold(0, |bits, (index, _)| bits | 1 << index)
 	}
 
@@ -116,11 +149,26 @@ impl Walker<'_> {
 	/// function being walked waits for its bits (`finish_kept_parameters`);
 	/// one of a function whose walk waits for another (mutual recursion)
 	/// keeps every callback: its bits are not known yet.
-	pub(crate) fn kept_by_callee(&self, declaration: NodeId, stored: u32, every: u32) -> u32 {
+	pub(crate) fn kept_by_callee(
+		&self,
+		declaration: NodeId,
+		stored: u32,
+		params: &[ParamSig],
+	) -> u32 {
 		match self.walking_functions.iter().rposition(|&node| node == declaration) {
 			None => stored,
-			Some(position) if position + 1 == self.walking_functions.len() => 0,
-			Some(_) => every,
+			// its variadic functions are kept
+			Some(position) if position + 1 == self.walking_functions.len() => {
+				let variadic: Vec<ParamSig> = params
+					.iter()
+					.map(|&param| ParamSig {
+						ty: if param.variadic { param.ty } else { TypeId::VOID },
+						..param
+					})
+					.collect();
+				self.function_parameters(&variadic)
+			}
+			Some(_) => self.function_parameters(params),
 		}
 	}
 
@@ -164,8 +212,9 @@ impl Walker<'_> {
 		declaration: Option<NodeId>,
 		params: &[(FnParam, ParamSig)],
 	) -> u32 {
+		let variadic = self.variadic_functions(params);
 		let bits = |w: &Self| {
-			params
+			variadic | params
 				.iter()
 				.take(32)
 				.enumerate()

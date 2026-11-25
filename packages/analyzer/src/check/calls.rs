@@ -673,7 +673,7 @@ impl Walker<'_> {
 					.map(|param| (param.symbol, param.default.is_some()))
 					.collect();
 				let passed = self.only_called(declaration) >> skip;
-				let kept = self.kept_by_callee(declaration, stored, every_function);
+				let kept = self.kept_by_callee(declaration, stored, sigs);
 				let params = params
 					.into_iter()
 					.zip(sigs)
@@ -711,6 +711,12 @@ impl Walker<'_> {
 			_ => false,
 		};
 		for (index, (param, argument)) in params.iter().zip(arguments).enumerate() {
+			if let (true, Argument::Variadic(values)) = (param.kept, argument) {
+				for &value in values {
+					self.escape_kept_argument(value, call, callee, param.named.map(|(name, _)| name));
+				}
+				continue;
+			}
 			let Argument::Given(value) = *argument else {
 				continue;
 			};
@@ -719,7 +725,8 @@ impl Walker<'_> {
 				self.escape_kept_argument(value, call, callee, name);
 			} else if recursive
 				&& let Callee::Function(declaration) = kind
-				&& matches!(self.s.types.kind(param.sig.ty), TypeKind::Function(_))
+				&& !param.sig.variadic
+				&& self.passes_functions(&param.sig)
 			{
 				self.recursive_arguments.push(super::callbacks::RecursiveArgument {
 					callee: declaration,

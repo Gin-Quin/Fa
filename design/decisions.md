@@ -3125,4 +3125,5 @@ Task `local-captures` (causes A and C of the audit of outer references).
    call applies its function's (`apply_closure_effects`, shared by `apply_call_effects` and
    `check_start_do`): the task collects them as its writes, so a block that writes a capture
    conflicts with the caller's later uses (`REF013`) as `start f()` does. They were stored by
-   `finish_effects` and never replayed (found by the review of this task).
+   `finish_effects` and never replayed (found by the review of this task). Its effects on
+   module-level values are not applied (an existing fixture relies on it: `design/todo.md`).

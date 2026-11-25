@@ -645,7 +645,7 @@ impl Walker<'_> {
 		// its effects on what it captures happen at the start (effects.rs)
 		let outer = self.tasks.collected.replace(Vec::new());
 		self.finish_effects(&cx, None);
-		self.apply_closure_effects(node, n);
+		self.apply_closure_effects(node, n, false);
 		let writes = std::mem::replace(&mut self.tasks.collected, outer).unwrap_or_default();
 		if let Some(outer) = &mut self.tasks.collected {
 			outer.extend(writes.iter().copied());

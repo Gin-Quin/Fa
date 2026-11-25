@@ -3439,9 +3439,14 @@ it reads against the places the call changes (as before), and the places it chan
 recorded where it is created, `check_lambda` → `value_changes`; a local function's, `closure_effects` of
 its declaration) against what the callee uses: its other arguments and receiver, the places the call
 changes (a module-level value changed through the callee's effects), what a local callee captures, and the
-module-level `mutable` values it uses: for a function of this file, those it or the functions it calls
-name (`module_values_used`, computed once per function and remembered in the walker, shared with
-`check_module_read_aliasing`; no per-function summary of the module values used existed: the interface's
-`declared.uses` lists direct uses, for other files); for a function of another file, the interface's
-declared uses (`external_module_values`, shared with `check_external_read_aliasing`). A kept parameter needs
+module-level `mutable` values it uses, directly or through the functions it calls. That set is one fact
+per function (`Walker::file_module_values`), computed once per file: one pass over the tree gives each
+function its direct uses and the functions it names (a function of another file contributes what its
+interface publishes), then a worklist carries each function's set to its callers until nothing changes
+(sets only grow: recursion needs no special case). The interface publishes it as `Declared::values_used`,
+next to the direct `uses` (the worker check, `program.rs::shared_value_of`, names the functions a chain
+goes through), and the interface hash covers it. A callee of another file is read through it
+(`external_module_values`, shared with `check_external_read_aliasing`), so a value reached through a
+helper of the callee's file counts. The whole-program summaries of `program.rs` come after every file is
+checked, too late for this check. A kept parameter needs
 no exception: a closure that escapes copies its captures (`REF021`).

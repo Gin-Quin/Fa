@@ -3095,3 +3095,9 @@ with these precisions and changes:
 7. **Every task that touches `check/moves*` has a check-time gate**: the checker benchmark within
    3%, and `fa check` linear on the chain input of the report's appendix.
 
+## Diagnostic fixes and `fa check --fix` (M6, 2026-11-25)
+
+- A `Fix` is a title and edits of the diagnostic's file (`Diagnostic::local_fixes`: a fix with an edit in another file is never offered nor applied until a diagnostic needs one). The JSON output, `fa check --fix` and the language server read only `local_fixes`.
+- One application rule, `fa_analyzer::diagnostics::apply_fixes`: fixes in the order of the diagnostics, each applied whole or not at all; a fix with an edit that overlaps an edit already taken, or that starts at the same offset (two insertions at one place have no order), waits for the next run; the edits are applied from the end of the text to its start. No fixpoint loop.
+- `fa check --fix` writes only the files of the project (the resolver's file of a module, never a dependency's), refuses to write a file whose text changed since the check, prints `<path>: N fixes applied` on stderr (stdout stays the JSON of `--format=json`), then checks again and prints what remains.
+- The first fix is `E-ERR-8` (`await try f()` → `try await f()`): two edits, `try ` inserted before `await` and `try` removed with the spaces up to its operand, so that the operand's text and comments are kept and nested cases fix in one run.

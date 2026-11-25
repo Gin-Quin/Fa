@@ -49,53 +49,61 @@ impl Owner {
 	}
 }
 
-const OWNERS: [Owner; 11] = [
+/// Writes 9 into every item of an array place.
+fn write_items(place: &str) -> Vec<String> {
+	vec![format!("for item in {place} {{ item = 9 }}")]
+}
+
+/// Reads the first item of an array place.
+fn first_item(place: &str) -> String {
+	format!("{place}.get(0) ?? 0")
+}
+
+/// Every row writes a payload the source already has through the copy, and
+/// reads that payload from the source: two owners sharing one storage differ.
+const OWNERS: [Owner; 12] = [
 	Owner {
 		name: "array",
 		type_name: "Array<Integer>",
 		make: "[1, 2, 3]",
-		change: |place| vec![format!("{place}.push(4)")],
-		observe: |place| format!("{place}.length"),
-		before: "3",
-		after: "4",
+		change: write_items,
+		observe: first_item,
+		before: "1",
+		after: "9",
 	},
 	Owner {
 		name: "growingArray",
 		type_name: "GrowingArray<Integer>",
 		make: "[1, 2, 3]",
-		change: |place| vec![format!("{place}.push(4)")],
-		observe: |place| format!("{place}.length"),
-		before: "3",
-		after: "4",
+		change: write_items,
+		observe: first_item,
+		before: "1",
+		after: "9",
 	},
 	Owner {
 		name: "map",
 		type_name: "Map<String, Integer>",
 		make: r#"[("a", 1), ("b", 2), ("c", 3)]"#,
-		change: |place| vec![format!(r#"{place}["d"] = 4"#)],
-		observe: |place| format!("{place}.size"),
-		before: "3",
-		after: "4",
+		change: |place| vec![format!(r#"{place}["a"] = 9"#)],
+		observe: |place| format!(r#"{place}.get("a") ?? 0"#),
+		before: "1",
+		after: "9",
 	},
 	Owner {
 		name: "set",
 		type_name: "Set<Integer>",
 		make: "[1, 2, 3]",
 		change: |place| vec![format!("{place}.add(4)")],
-		observe: |place| format!("{place}.size"),
-		before: "3",
-		after: "4",
+		observe: |place| format!("{place}.includes(4)"),
+		before: "false",
+		after: "true",
 	},
 	Owner {
 		name: "bytes",
 		type_name: "Bytes",
 		make: "Bytes.from([1, 2, 3])",
-		change: |place| {
-			vec![format!(
-				"for index in 0..{place}.length {{ {place}[index] = 9 }}"
-			)]
-		},
-		observe: |place| format!("{place}.get(0) ?? 0"),
+		change: |place| vec![format!("writeBytes({place})")],
+		observe: first_item,
 		before: "1",
 		after: "9",
 	},
@@ -103,74 +111,96 @@ const OWNERS: [Owner; 11] = [
 		name: "holder",
 		type_name: "Holder",
 		make: "Holder { items = [1, 2, 3], count = 1 }",
-		change: |place| vec![format!("{place}.items.push(4)")],
-		observe: |place| format!("{place}.items.length"),
-		before: "3",
-		after: "4",
+		change: |place| write_items(&format!("{place}.items")),
+		observe: |place| first_item(&format!("{place}.items")),
+		before: "1",
+		after: "9",
 	},
 	Owner {
 		name: "tuple",
 		type_name: "(Array<Integer>, Integer)",
 		make: "([1, 2, 3], 1)",
-		change: |place| vec![format!("{place}[0].push(4)")],
-		observe: |place| format!("{place}[0].length"),
-		before: "3",
-		after: "4",
+		change: |place| write_items(&format!("{place}[0]")),
+		observe: |place| first_item(&format!("{place}[0]")),
+		before: "1",
+		after: "9",
 	},
 	Owner {
 		name: "optional",
 		type_name: "Array<Integer>?",
 		make: "[1, 2, 3]",
-		change: |place| vec![format!("if {place} is not none {{ {place}.push(4) }}")],
-		observe: |place| format!("{place}?.length ?? 0"),
-		before: "3",
-		after: "4",
+		change: |place| {
+			vec![format!(
+				"if {place} is not none {{ for item in {place} {{ item = 9 }} }}"
+			)]
+		},
+		observe: |place| format!("optionalFirst({place})"),
+		before: "1",
+		after: "9",
 	},
 	Owner {
 		name: "shape",
 		type_name: "Shape",
-		make: "Shape.Group { items = [1, 2, 3] }",
-		change: |place| {
-			vec![
-				format!("when {place} is {{"),
-				format!("\tShape.Group => {{ {place}.items.push(4) }}"),
-				"\tShape.Dot => {}".to_string(),
-				"}".to_string(),
-			]
-		},
-		observe: |place| format!("shapeSize({place})"),
-		before: "3",
-		after: "4",
+		make: "makeShape(true)",
+		change: |place| vec![format!("changeShape({place})")],
+		observe: |place| format!("shapeFirst({place})"),
+		before: "1",
+		after: "9",
+	},
+	Owner {
+		name: "group",
+		type_name: "Shape.Group",
+		make: "makeGroup()",
+		change: |place| write_items(&format!("{place}.items")),
+		observe: |place| format!("shapeFirst({place})"),
+		before: "1",
+		after: "9",
 	},
 	Owner {
 		name: "link",
 		type_name: "Link",
 		make: "Link { value = 1, next = Link { value = 2, next = none } }",
-		change: |place| vec![format!("{place}.next = none")],
-		observe: |place| format!("linkLength({place})"),
+		change: |place| {
+			vec![format!(
+				"if {place}.next is not none {{ {place}.next.value = 9 }}"
+			)]
+		},
+		observe: |place| format!("{place}.next?.value ?? 0"),
 		before: "2",
-		after: "1",
+		after: "9",
 	},
 	Owner {
 		name: "note",
 		type_name: "Note",
-		make: r#"Note { text = "a text longer than twenty-three bytes", count = 1 }"#,
+		make: "Note { text = longText(20), count = 1 }",
 		change: |place| vec![format!(r#"{place}.text += "!""#)],
-		observe: |place| format!("{place}.text.length"),
-		before: "37",
-		after: "38",
+		observe: |place| format!("{place}.text == longText(20)"),
+		before: "true",
+		after: "false",
 	},
 ];
 
-const PRELUDE: &str = "type Holder = { items: Array<Integer>, count: Integer }
+const PRELUDE: &str = "function writeBytes = (bytes: Bytes) mutates bytes => {
+	for index in 0..bytes.length { bytes[index] = 9 }
+}
+type Holder = { items: Array<Integer>, count: Integer }
+function optionalFirst = (items: Array<Integer>?): Integer => if items is not none { items.get(0) ?? 0 } else { 0 }
 type Shape = Union { Group = { items: Array<Integer> }, Dot = { size: Integer } }
-function shapeSize = (shape: Shape): Integer => when shape is {
-	Shape.Group => shape.items.length
+function makeShape = (group: Boolean): Shape => if group { Shape.Group { items = [1, 2, 3] } } else { Shape.Dot { size = 1 } }
+function changeShape = (shape: Shape) mutates shape => {
+	when shape is {
+		Shape.Group => { for item in shape.items { item = 9 } }
+		Shape.Dot => { shape.size = 9 }
+	}
+}
+function makeGroup = (): Shape.Group => Shape.Group { items = [1, 2, 3] }
+function shapeFirst = (shape: Shape): Integer => when shape is {
+	Shape.Group => shape.items.get(0) ?? 0
 	Shape.Dot => shape.size
 }
 type Link = { value: Integer, next: Link? }
-function linkLength = (link: Link): Integer => if link.next is not none { 1 + linkLength(link.next) } else { 1 }
 type Note = { text: String, count: Integer }
+function longText = (count: Integer<min = 0>): String => \"ab\".repeat(count)
 ";
 
 /// A function returning its observations, printed at run time and at compile time.
@@ -219,14 +249,16 @@ fn pattern_binding(owner: &Owner) -> String {
 		owner.show("again"),
 		owner.show("other"),
 	);
+	// The wrapper is copied and its copy changed; the source is read only by
+	// destructuring the original wrapper afterwards.
 	let object = format!(
-		"\tlet box: {{ value: {}, count: Integer }} = {{ value = {}, count = 1 }}\n\tlet {{ value, count }} = box\n\tmutable other = value\n{}\t\"{} {} {{count}} {}\"\n",
+		"\tlet box: {{ value: {}, count: Integer }} = {{ value = {}, count = 1 }}\n\tmutable otherBox = box\n{}\tlet {{ value, count }} = box\n\t\"{} {} {{count}} {}\"\n",
 		owner.type_name,
 		owner.make,
-		owner.change("other", "\t"),
+		owner.change("otherBox.value", "\t"),
 		owner.show("value"),
-		owner.show("box.value"),
-		owner.show("other"),
+		owner.show("value"),
+		owner.show("otherBox.value"),
 	);
 	format!(
 		"{}\n{}",
@@ -251,14 +283,16 @@ fn module_reader(owner: &Owner) -> String {
 	let source = format!("{}Module", owner.name);
 	let other = format!("{}ModuleOther", owner.name);
 	let reader = format!("{}ModuleRead", owner.name);
+	let copy = format!("{}ModuleCopy", owner.name);
+	let (before, after) = (owner.before, owner.after);
 	format!(
-		"{}\nfunction {reader} = (): String => \"{}\"\nmutable {other} = {source}\n{}console.log({reader}(), {}) -- prints: {} {}\n",
+		"{}\nfunction {reader} = (): String => \"{}\"\nmutable {other} = {source}\n{}console.log({reader}(), {}) -- prints: {before} {after}\nfunction {copy} = (): String => {{\n\tmutable other = {source}\n{}\t\"{{{reader}()}} {}\"\n}}\nconsole.log({copy}(), @{copy}()) -- prints: {before} {after} {before} {after}\n",
 		owner.declare(&source),
 		owner.show(&source),
 		owner.change(&other, ""),
 		(owner.observe)(&other),
-		owner.before,
-		owner.after,
+		owner.change("other", "\t"),
+		owner.show("other"),
 	)
 }
 
@@ -274,15 +308,17 @@ fn other_branch(owner: &Owner) -> String {
 	)
 }
 
+/// The store and the change happen on the first iteration, the only read of
+/// the source on the second: the loop back edge alone keeps the source alive.
 fn next_iteration(owner: &Owner) -> String {
 	let body = format!(
-		"\t{}\n\tmutable seen = \"\"\n\tfor round in 0..2 {{\n\t\tmutable other = source\n{}\t\tseen += \"[{} {}]\"\n\t}}\n\tseen\n",
+		"\t{}\n\tmutable changed = \"\"\n\tmutable original = \"\"\n\tfor round in 0..2 {{\n\t\tif round == 0 {{\n\t\t\tmutable other = source\n{}\t\t\tchanged = \"{}\"\n\t\t}} else {{\n\t\t\toriginal = \"{}\"\n\t\t}}\n\t}}\n\t\"{{original}} {{changed}}\"\n",
 		owner.declare("source"),
-		owner.change("other", "\t\t"),
-		owner.show("source"),
+		owner.change("other", "\t\t\t"),
 		owner.show("other"),
+		owner.show("source"),
 	);
-	let printed = format!("[{0} {1}][{0} {1}]", owner.before, owner.after);
+	let printed = format!("{} {}", owner.before, owner.after);
 	checked(&format!("{}Loop", owner.name), &body, &printed)
 }
 
@@ -303,7 +339,7 @@ const FORMS: [(&str, &str, Section); 7] = [
 	),
 	(
 		"pattern-binding",
-		"(c) through a tuple pattern and an object pattern",
+		"(c) through a tuple pattern and an object pattern read after the change",
 		pattern_binding,
 	),
 	(
@@ -323,7 +359,7 @@ const FORMS: [(&str, &str, Section); 7] = [
 	),
 	(
 		"next-iteration",
-		"(g) on the next iteration of a loop",
+		"(g) only on the next iteration of the loop that stores it",
 		next_iteration,
 	),
 ];
@@ -336,7 +372,12 @@ fn table(key: &str, way: &str, section: Section) -> String {
 		text.push_str("type Reader = { read: () => String }\n");
 	}
 	for owner in &OWNERS {
-		text.push_str(&format!("\n-- {}\n{}", owner.type_name, section(owner)));
+		text.push_str(&format!(
+			"\n-- {}: {}\n{}",
+			owner.name,
+			owner.type_name,
+			section(owner)
+		));
 	}
 	text
 }

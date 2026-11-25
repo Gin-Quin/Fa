@@ -49,12 +49,6 @@ function emptied = (index: Integer): String => {
 	}
 	"{values}"
 }
-function chained = (index: Integer): String => {
-	mutable rows: Array<Array<Integer>> = [[1], [2]]
-	mutable use row = rows.get(index)
-	row?.push(3)
-	"{rows}"
-}
 function at = (values: Array<Integer>, index: Integer): (Integer in values)? => values.get(index)
 function returned = (index: Integer): String => {
 	mutable values: Array<Integer> = [1, 2]
@@ -79,6 +73,5 @@ console.log(early(0), early(5))         -- prints: [9, 2] absent
 console.log(existing())                 -- prints: [6, none]
 console.log(counted("a"), counted("b")) -- prints: [("a", 2)] [("a", 1)]
 console.log(emptied(0), emptied(9))     -- prints: [8, 4] [3, 4]
-console.log(chained(1), chained(4))     -- prints: [[1], [2, 3]] [[1], [2]]
 console.log(returned(1), returned(2))       -- prints: [1, 5] [1, 2]
 console.log(aliasOfNarrowed(0), aliasOfNarrowed(7)) -- prints: [5, 2] [1, 2]

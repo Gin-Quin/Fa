@@ -1,0 +1,15 @@
+function size = (index: Integer): Integer => {
+	mutable rows: Array<Array<Integer>> = [[1], [2]]
+	mutable use row = rows.get(index)
+	row?.length ?? -1
+}
+function narrowed = (index: Integer): String => {
+	mutable rows: Array<Array<Integer>> = [[1], [2]]
+	mutable use row = rows.get(index)
+	if row is not none {
+		row.push(3)
+	}
+	"{rows}"
+}
+console.log(size(4))       -- expected -1
+console.log(narrowed(4))   -- expected [[1], [2]]

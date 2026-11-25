@@ -188,6 +188,9 @@ pub struct FnCx {
 	pub ref_layout: Option<crate::analysis::ReferenceLayout>,
 	pub ref_origins: Vec<crate::analysis::ReferenceOrigin>,
 	pub ref_valid: bool,
+	/// Checking a default value of its parameters: it may read the parameters
+	/// before it, never take one (`consume_local`).
+	pub in_default: bool,
 }
 
 /// How far back a flow diagnostic looks for one of the same node: the
@@ -227,6 +230,7 @@ impl FnCx {
 			ref_layout: None,
 			ref_origins: Vec::new(),
 			ref_valid: true,
+			in_default: false,
 		}
 	}
 }

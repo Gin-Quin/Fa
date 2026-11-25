@@ -982,6 +982,16 @@ impl Walker<'_> {
 			self.report_flow(diagnostic);
 			return;
 		}
+		// the body owns its parameters: a default value can read them, not take one
+		if matches!(kind, SymbolKind::Parameter { .. })
+			&& self.body.functions.last().is_some_and(|cx| cx.in_default)
+		{
+			let name = tree.text(root.index());
+			let diagnostic = self.diagnostic(&crate::diagnostics::codes::advanced::MEM002, value,
+				format!("a default value can't take the parameter `{name}`: the function's body owns it: only read it here, or give the value as an argument"));
+			self.report_flow(diagnostic);
+			return;
+		}
 		let owned = matches!(
 			kind,
 			SymbolKind::Let | SymbolKind::Mutable | SymbolKind::Parameter { .. }

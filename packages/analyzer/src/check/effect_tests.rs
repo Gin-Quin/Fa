@@ -361,6 +361,37 @@ fn a_consumed_parameter_moves_at_its_last_use() {
 	);
 }
 
+/// One test for lets and parameters: a binding its function owns moves
+/// when its copy copies memory or when it can't be copied (a bare task).
+#[test]
+fn a_value_that_cannot_be_copied_moves_like_a_parameter() {
+	let header = "async function compute = (value: Integer): Integer => value + 1\n";
+	let local =
+		"function begin = (): Task<Integer> => {\n\tlet task = start compute(1)\n\ttask\n}\n";
+	assert_eq!(moves_of(&format!("{header}{local}"), "task"), [true]);
+	let parameter = "function same = (task: Task<Integer>): Task<Integer> => task\n";
+	assert_eq!(moves_of(&format!("{header}{parameter}"), "task"), [true]);
+}
+
+/// A default value may read the parameters before it, never take one: the
+/// body owns it (`MEM002`); a value that can be copied is copied there.
+#[test]
+fn a_default_value_cannot_take_a_parameter() {
+	let taken = include_str!(
+		"../../../../design/reviews/repros/moves-consumed-parameters/default-store-previous.fa"
+	);
+	let found = messages(taken);
+	assert!(
+		found.iter().any(|message| message
+			.starts_with("MEM002 a default value can't take the parameter `tasks`")),
+		"{found:?}"
+	);
+	let copied = "function keep = (items: Array<Integer>, count: Integer = do {\n\tlet other = items\n\tother.length\n}): Integer => count\nconsole.log(keep([1]))\n";
+	assert!(!codes(copied).contains(&"MEM002"));
+	let read = "function keep = (tasks: Array<Task<Integer>>, count: Integer = tasks.length): Integer => count\nconsole.log(keep([]))\n";
+	assert!(!codes(read).contains(&"MEM002"));
+}
+
 /// A store a later event may read keeps the copy decision of a `let`: in a
 /// loop, before a local function that reads it runs (both refused for a
 /// value that can't be copied, `MEM002`).

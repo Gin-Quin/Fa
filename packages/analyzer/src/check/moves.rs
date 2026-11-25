@@ -6,7 +6,8 @@
 //!
 //! Last use is a control-flow property, not the last textual occurrence:
 //! a store of a whole `let` or `mutable` binding, or of a parameter whose
-//! type the function consumes (a task: its caller moved it in), moves it when no later
+//! type the function consumes (a task: its caller moved it in), whose copy
+//! copies memory or which can't be copied (a task, a resource), moves it when no later
 //! event of its body, on any path, reads it (`graph.rs`): a branch, a loop
 //! back edge, a `return`, a failure edge to a `catch`, a call that borrows
 //! its earlier arguments until it finishes. A use through a `use` alias,
@@ -220,17 +221,19 @@ impl Walker<'_> {
 		(self.may_move(symbol) && !self.read_later.contains(&symbol)).then_some(symbol)
 	}
 
-	/// Whether its function owns a binding a store may move: a `let` or a
-	/// `mutable` whose copy copies memory, or a parameter whose type the
-	/// function consumes (`TypeStore::consumes_parameter`: its caller moved
-	/// it in, so it is owned like a `let`).
+	/// Whether a store may move a binding: its function owns it (a `let`, a
+	/// `mutable`, or a parameter whose type the function consumes,
+	/// `TypeStore::consumes_parameter`: its caller moved it in), and its
+	/// type's copy copies memory, or it can't be copied at all
+	/// (`TypeStore::owns_unique`: the move is the only way the value leaves).
 	fn may_move(&self, symbol: SymbolId) -> bool {
 		let data = self.a.symbols.symbol(symbol);
-		match data.kind {
-			SymbolKind::Let | SymbolKind::Mutable => self.owns_memory(data.ty),
+		let owned = match data.kind {
+			SymbolKind::Let | SymbolKind::Mutable => true,
 			SymbolKind::Parameter { .. } => self.s.types.consumes_parameter(data.ty),
 			_ => false,
-		}
+		};
+		owned && (self.owns_memory(data.ty) || self.s.types.owns_unique(data.ty))
 	}
 
 	/// Whether copying a value of this type copies memory (a collection, a

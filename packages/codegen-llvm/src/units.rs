@@ -32,7 +32,7 @@ use rustc_hash::FxHashSet;
 use crate::artifact::{Artifact, Timings};
 use crate::error::Error;
 use crate::link;
-use crate::lower::Lowering;
+use crate::lower::{EQUAL_BOX_FUNCTIONS, Lowering};
 use crate::options::Libraries;
 use crate::runtime::Runtime;
 use crate::split::{
@@ -877,19 +877,19 @@ fn entry_object(
 			owners.entry(id).or_insert(unit.name.as_str());
 		}
 	}
-	let switches: [(&str, inkwell::types::FunctionType<'_>); 4] = [
+	let equality = i32.fn_type(&[pointer.into(), pointer.into()], false);
+	let switches: [(&str, inkwell::types::FunctionType<'_>); 5] = [
 		("fa.drop_box", void.fn_type(&[pointer.into()], false)),
 		("fa.copy_box", pointer.fn_type(&[pointer.into()], false)),
 		(
 			"fa_format_union",
 			void.fn_type(&[pointer.into(), i32.into()], false),
 		),
-		(
-			"fa.equal_box",
-			i32.fn_type(&[pointer.into(), pointer.into()], false),
-		),
+		(EQUAL_BOX_FUNCTIONS[0], equality),
+		(EQUAL_BOX_FUNCTIONS[1], equality),
 	];
 	for (name, ty) in switches {
+		let is_equality = EQUAL_BOX_FUNCTIONS.contains(&name);
 		let function = match module.get_function(name) {
 			Some(function) => function,
 			None => module.add_function(name, ty, Some(Linkage::External)),
@@ -916,7 +916,7 @@ fn entry_object(
 		let id = builder.build_load(i64, box_pointer, "id")?.into_int_value();
 		let switch_block = builder.get_insert_block().expect("a block");
 		// `==`: a member no unit registers has no data, its id is its value
-		let unowned = if name == "fa.equal_box" {
+		let unowned = if is_equality {
 			let unowned = context.append_basic_block(function, "unowned");
 			builder.position_at_end(unowned);
 			let other = function
@@ -955,7 +955,7 @@ fn entry_object(
 		builder.position_at_end(end);
 		if name == "fa.copy_box" {
 			builder.build_return(Some(&box_pointer))?;
-		} else if name == "fa.equal_box" {
+		} else if is_equality {
 			// a null box: equal to itself only
 			let other = function
 				.get_nth_param(1)

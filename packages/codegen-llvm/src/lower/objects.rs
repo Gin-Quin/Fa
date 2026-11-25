@@ -26,6 +26,11 @@ use crate::error::Error;
 use crate::lower::values::{Repr, Val};
 use crate::lower::{Lowering, Slot};
 
+/// The two `==` of values of unions (boxes): ordinary equality (IEEE for
+/// floats), and key equality (`Set` items, `Map` keys: floats with
+/// SameValueZero at every depth), indexed by `same_value_zero`.
+pub(crate) const EQUAL_BOX_FUNCTIONS: [&str; 2] = ["fa.equal_box", "fa.key_equal_box"];
+
 /// The first id of the members that aren't built-in errors.
 const FIRST_MEMBER_ID: u64 = 16;
 
@@ -2513,19 +2518,23 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	}
 
 	/// `fa.equal_box(ptr a, ptr b) -> i32`: `==` of two values of unions
-	/// (boxes), defined last ([`Lowering::define_equal_box`]).
-	pub(crate) fn box_equal_function(&self) -> inkwell::values::FunctionValue<'ctx> {
-		self.module.get_function("fa.equal_box").unwrap_or_else(|| {
+	/// (boxes), or `fa.key_equal_box` under key equality (floats with
+	/// SameValueZero at every depth), defined last
+	/// ([`Lowering::define_equal_box`]).
+	pub(crate) fn box_equal_function(
+		&self,
+		same_value_zero: bool,
+	) -> inkwell::values::FunctionValue<'ctx> {
+		let name = EQUAL_BOX_FUNCTIONS[usize::from(same_value_zero)];
+		self.module.get_function(name).unwrap_or_else(|| {
 			let pointer = self.pointer_type();
 			let r#type = self
 				.context
 				.i32_type()
 				.fn_type(&[pointer.into(), pointer.into()], false);
-			let function = self.module.add_function(
-				"fa.equal_box",
-				r#type,
-				Some(inkwell::module::Linkage::Internal),
-			);
+			let function =
+				self.module
+					.add_function(name, r#type, Some(inkwell::module::Linkage::Internal));
 			self.runtime.add_attributes(function, &["nounwind"]);
 			function
 		})
@@ -2552,7 +2561,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		};
 		let left = self.union_view(left)?;
 		let right = self.union_view(right)?;
-		let function = self.box_equal_function();
+		let function = self.box_equal_function(self.frame().same_value_zero);
 		let equal = self
 			.builder
 			.build_call(
@@ -2575,13 +2584,26 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		)?)
 	}
 
-	/// Defines `fa.equal_box` when a comparison declared it: the same box,
-	/// or the same member id and equal data (a switch on the id).
+	/// Defines the two `==` of unions a comparison declared
+	/// ([`EQUAL_BOX_FUNCTIONS`]).
 	pub(crate) fn define_equal_box(&mut self) -> Result<(), Error> {
+		self.define_equal_box_with(false)?;
+		self.define_equal_box_with(true)
+	}
+
+	/// Defines `fa.equal_box` or `fa.key_equal_box` when a comparison
+	/// declared it: the same member id and equal data (a switch on the id),
+	/// the data compared under the same rule. Under key equality the same
+	/// box is equal at once; under `==` it isn't (a `NaN` is not equal to
+	/// itself).
+	fn define_equal_box_with(&mut self, same_value_zero: bool) -> Result<(), Error> {
 		// per unit, always: the entry object's switch calls each unit's
-		let function = match self.module.get_function("fa.equal_box") {
+		let function = match self
+			.module
+			.get_function(EQUAL_BOX_FUNCTIONS[usize::from(same_value_zero)])
+		{
 			Some(function) => function,
-			None if self.split.is_some() => self.box_equal_function(),
+			None if self.split.is_some() => self.box_equal_function(same_value_zero),
 			None => return Ok(()),
 		};
 		if function.count_basic_blocks() > 0 {
@@ -2590,21 +2612,29 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let saved_frame = self.frame.take();
 		let saved_block = self.builder.get_insert_block();
 		self.begin_function(function, Repr::Void, None);
+		self.frame_mut().same_value_zero = same_value_zero;
 		let i32 = self.context.i32_type();
 		let i64 = self.context.i64_type();
 		let a = function.get_nth_param(0).expect("a").into_pointer_value();
 		let b = function.get_nth_param(1).expect("b").into_pointer_value();
 		let yes = self.append_block("equal_boxes");
 		let no = self.append_block("different_boxes");
-		let same = self.builder.build_int_compare(IntPredicate::EQ, a, b, "")?;
-		let next = self.append_block("other_boxes");
-		self.builder.build_conditional_branch(same, yes, next)?;
-		self.builder.position_at_end(next);
+		if same_value_zero {
+			let same = self.builder.build_int_compare(IntPredicate::EQ, a, b, "")?;
+			let next = self.append_block("other_boxes");
+			self.builder.build_conditional_branch(same, yes, next)?;
+			self.builder.position_at_end(next);
+		}
+		// a null box: equal to itself only
 		let a_null = self.builder.build_is_null(a, "")?;
 		let b_null = self.builder.build_is_null(b, "")?;
 		let null = self.builder.build_or(a_null, b_null, "")?;
+		let both_null = self.builder.build_and(a_null, b_null, "")?;
+		let some_null = self.append_block("null_box");
 		let next = self.append_block("present_boxes");
-		self.builder.build_conditional_branch(null, no, next)?;
+		self.builder.build_conditional_branch(null, some_null, next)?;
+		self.builder.position_at_end(some_null);
+		self.builder.build_conditional_branch(both_null, yes, no)?;
 		self.builder.position_at_end(next);
 		let a_id = self.union_id(&self.builder, a)?;
 		let b_id = self.union_id(&self.builder, b)?;

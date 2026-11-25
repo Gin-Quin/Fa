@@ -58,6 +58,7 @@ mod map_headers;
 mod map_probes;
 mod numbers;
 mod objects;
+pub(crate) use objects::EQUAL_BOX_FUNCTIONS;
 mod ownership;
 mod packed;
 mod parallel;

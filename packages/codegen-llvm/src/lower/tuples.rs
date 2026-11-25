@@ -577,11 +577,11 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	}
 
 	/// The place of a range bound written to (`range.start = …`): the slot of
-	/// the range, the bound's position and its flag; `None` for another target.
+	/// the range, the bound's position and flag; `None` for another target.
 	pub(crate) fn range_bound_place(
 		&mut self,
 		target: NodeId,
-	) -> Result<Option<(Slot<'ctx>, (u32, u64))>, Error> {
+	) -> Result<Option<super::AssignedPlace<'ctx>>, Error> {
 		let View::Access {
 			target: base,
 			members,
@@ -607,7 +607,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			self.type_of(base),
 			members.iter().take(members.len() - 1),
 		)?;
-		Ok(Some((slot, bound)))
+		Ok(Some(super::AssignedPlace::RangeBound(slot, bound)))
 	}
 
 	/// Writes a logical range field into its packed bounds/flags storage.

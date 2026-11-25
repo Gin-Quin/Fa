@@ -187,7 +187,7 @@ struct LoopFrame<'ctx> {
 }
 
 /// The place of an assignment, computed before its value (`assigned_place`).
-enum AssignedPlace<'ctx> {
+pub(crate) enum AssignedPlace<'ctx> {
 	Slot(Slot<'ctx>),
 	/// `map[key]` (the node, the map, the key): the entry found, or added, at the store.
 	Entry(NodeId, Val<'ctx>, Val<'ctx>),
@@ -3322,10 +3322,10 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 			}
 			return Ok(Some(AssignedPlace::Entry(node, map, key)));
 		}
-		if let Some((range, bound)) = self.range_bound_place(target)? {
-			return Ok(Some(AssignedPlace::RangeBound(range, bound)));
+		match self.range_bound_place(target)? {
+			Some(bound) => Ok(Some(bound)),
+			None => Ok(Some(AssignedPlace::Slot(self.place(target)?))),
 		}
-		Ok(Some(AssignedPlace::Slot(self.place(target)?)))
 	}
 
 	// ── control flow ────────────────────────────────────────────────────

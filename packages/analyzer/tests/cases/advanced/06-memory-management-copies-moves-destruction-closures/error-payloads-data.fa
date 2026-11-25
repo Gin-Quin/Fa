@@ -1,5 +1,5 @@
 -- an error payload is data: plain values and collections are accepted, and
--- they travel with the error (a shared handle: error-payloads-shared-handle.fa)
+-- they travel with the error
 
 type ApiError = Errors {
 	AuthenticationError = {

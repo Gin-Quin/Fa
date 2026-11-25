@@ -233,6 +233,42 @@ async fn initialize_advertises_the_capabilities() {
 	assert_eq!(result["serverInfo"]["name"], "fa-language-server");
 }
 
+/// The quick fixes are offered only to a client that applies versioned
+/// document edits, tied to the version their ranges were computed for.
+#[tokio::test]
+async fn quick_fixes_need_versioned_document_edits() {
+	let text = "async function one = (): Integer throws ParseError => try Integer.parse(\"1\")\n\
+		async function total = (): Integer throws ParseError => await try one()\n";
+	let action = json!({
+		"textDocument": { "uri": URI },
+		"range": range((1, 56), (1, 56)),
+		"context": { "diagnostics": [] }
+	});
+	let unversioned = json!({ "workspace": { "workspaceEdit": { "documentChanges": false } } });
+	for capabilities in [json!({}), unversioned] {
+		let (mut client, result) = Client::initialized(capabilities).await;
+		assert_eq!(result["capabilities"]["codeActionProvider"], Value::Null);
+		client.open(text).await;
+		client.diagnostics().await;
+		let answer = client
+			.request("textDocument/codeAction", action.clone())
+			.await;
+		assert_eq!(answer, Ok(Value::Null));
+	}
+	let versioned = json!({ "workspace": { "workspaceEdit": { "documentChanges": true } } });
+	let (mut client, result) = Client::initialized(versioned).await;
+	assert_eq!(result["capabilities"]["codeActionProvider"], true);
+	client.open(text).await;
+	client.diagnostics().await;
+	let actions = client
+		.request("textDocument/codeAction", action)
+		.await
+		.unwrap();
+	let change = &actions[0]["edit"]["documentChanges"][0];
+	assert_eq!(change["textDocument"], json!({ "uri": URI, "version": 1 }));
+	assert_eq!(change["edits"][0]["newText"], "try ");
+}
+
 #[tokio::test]
 async fn initialize_negotiates_utf8() {
 	let (_, result) =

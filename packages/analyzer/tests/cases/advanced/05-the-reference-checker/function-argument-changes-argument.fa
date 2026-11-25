@@ -1,0 +1,91 @@
+-- A function given to a call must not change, through what it captures, a
+-- place that another argument of the call designates (reference-checking.md,
+-- "Arguments that alias"): the callee may run it while it uses that argument.
+function runWith = (items: Array<Integer>, action: () => Integer): Integer throws IndexError mutates items => {
+	try items[0] += action()
+	(try items[0]) + items.length
+}
+function readWith = (items: Array<Integer>, action: () => Integer): Integer => items.length + action()
+mutable top = [1, 2, 3]
+function runTop = (action: () => Integer): Integer throws IndexError mutates top => {
+	try top[0] += action()
+	(try top[0]) + top.length
+}
+-- `runTopLater` changes `top` only through `bumpTop`, without naming it
+function bumpTop = (action: () => Integer): Void throws IndexError mutates top => {
+	try top[0] += action()
+}
+function runTopLater = (action: () => Integer): Integer throws IndexError mutates top => {
+	try bumpTop(action)
+	1
+}
+-- `peekThrough` holds a reference into `top` across the call of `action`, in
+-- `peekTop`, which it calls
+function peekTop = (action: () => Integer): Integer throws IndexError => {
+	use first = try top[0]
+	let added = action()
+	first + added
+}
+function peekThrough = (action: () => Integer): Integer throws IndexError => try peekTop(action)
+function twoLevels = (items: Array<Integer>, action: () => Integer): Integer throws IndexError mutates items => try runWith(items, action)
+
+function refused = (): Integer throws IndexError mutates top => {
+	mutable items = [1, 2, 3]
+	let first = try runWith(items, () => { -- error: REF013
+		items.push(4)
+		1
+	})
+	function grow = (): Integer => {
+		items.push(4)
+		1
+	}
+	let second = try runWith(items, grow) -- error: REF013
+	let third = try twoLevels(items, () => { -- error: REF013
+		items.push(4)
+		1
+	})
+	let fourth = readWith(items, grow) -- error: REF013
+	let mapped = items.map((item) => { -- error: REF013
+		items.push(item)
+		item
+	})
+	-- the callee changes a module-level value that the function changes
+	let fifth = try runTop(() => { -- error: REF013
+		top.push(4)
+		1
+	})
+	let sixth = try runTopLater(() => { -- error: REF013
+		top.push(4)
+		1
+	})
+	let seventh = try peekThrough(() => { -- error: REF013
+		top.push(4)
+		1
+	})
+	first + second + third + fourth + fifth + sixth + seventh + mapped.length
+}
+
+-- the callee is a local function: it reaches the caller's locals through
+-- what it captures
+function localCallees = (): String throws IndexError => {
+	mutable items = [1, 2, 3]
+	function runLocal = (action: () => Integer): Integer throws IndexError => {
+		try items[0] += action()
+		(try items[0]) + items.length
+	}
+	let changed = try runLocal(() => { -- error: REF013
+		items.push(4)
+		1
+	})
+	mutable names = ["first", "second"]
+	function peekLocal = (action: () => Integer): String throws IndexError => {
+		use first = try names[0]
+		let added = action()
+		"{first} {added}"
+	}
+	let read = try peekLocal(() => { -- error: REF013
+		names = ["replaced"]
+		1
+	})
+	"{changed} {read}"
+}

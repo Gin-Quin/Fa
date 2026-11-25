@@ -523,6 +523,10 @@ pub struct Walker<'s> {
 	/// outlives their function's call: kept (`callbacks.rs`), a fact of the
 	/// declaration, published with its parameters in the file's interface.
 	pub(crate) kept_parameters: rustc_hash::FxHashSet<SymbolId>,
+	/// The module-level `mutable` values each function of the file uses,
+	/// directly or through the functions it calls, by declaration
+	/// (`Walker::file_module_values`): computed once, when first needed.
+	pub(crate) module_values_used: Option<FxHashMap<NodeId, Vec<SymbolId>>>,
 	/// The callee and its parameter that keep the argument being escaped,
 	/// named by the diagnostics of escaping closures (`callbacks.rs`).
 	pub(crate) kept_by: Option<String>,
@@ -739,6 +743,7 @@ pub fn analyze(session: &mut Session, file: FileId) {
 		lambda_entry_writes: Vec::new(),
 		only_called: FxHashMap::default(),
 		kept_parameters: rustc_hash::FxHashSet::default(),
+		module_values_used: None,
 		kept_by: None,
 		recursive_arguments: Vec::new(),
 		provisional_functions: rustc_hash::FxHashSet::default(),

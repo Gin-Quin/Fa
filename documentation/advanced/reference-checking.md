@@ -288,6 +288,8 @@ Two overlaps are allowed, because the callee's signature declares them, so the c
 
 The declared effects are still checked: `befriend` declares `mutates person.bestFriend`, so `befriend(ana, ana)`, or `befriend(ana, someone)` where `someone` may be `ana`, is an error.
 
+A function given to a call counts the other way too: the places it changes through what it captures are changed by the call, since the callee may run it while it uses its other arguments. They must not overlap another argument nor a module-level value the callee uses: `runWith(items, () => items.push(4))` is an error when `runWith` also takes `items`; change `items` after the call instead.
+
 An assignment follows the same rule: its target is the place it changes, and the calls of its value (and of its target) must not change or invalidate a place that overlaps it (`items[0] = grow(items)` is an error, see [assignment](/values/declaring-values#assignment)).
 
 `use` aliases can alias each other freely: only the arguments of a call are constrained. Inside the callee, two parameters are distinct roots, except for the declared overlaps above.

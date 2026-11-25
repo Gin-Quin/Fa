@@ -342,6 +342,7 @@ impl Walker<'_> {
 						span: self.span(node),
 						function: function_of(node),
 						uses: Vec::new(),
+						values_used: Vec::new(),
 						thread_safe: matches!(
 							self.s.types.kind(data.ty),
 							crate::types::TypeKind::Sync(kind, _) if kind.is_handle()
@@ -395,6 +396,35 @@ impl Walker<'_> {
 		for entry in declared.values_mut() {
 			entry.uses.sort_unstable();
 			entry.uses.dedup();
+		}
+		// the module-level values each function uses through its calls too
+		let values: Vec<(NodeId, Vec<SymbolId>)> = self
+			.file_module_values()
+			.iter()
+			.map(|(&function, values)| (function, values.clone()))
+			.collect();
+		for (function, values) in values {
+			// a value of another file: its own key
+			let keys: Vec<DeclKey> = values
+				.into_iter()
+				.map(|value| {
+					self.proxy_decl(value)
+						.and_then(|(module, decl)| {
+							let interface = self.s.interface(module)?;
+							interface
+								.keys
+								.iter()
+								.find(|(_, keyed)| keyed.node == decl)
+								.map(|(&key, _)| key)
+						})
+						.unwrap_or_else(|| self.symbol_key(value))
+				})
+				.collect();
+			if let Some(entry) = declared.get_mut(&function) {
+				entry.values_used = keys;
+				entry.values_used.sort_unstable();
+				entry.values_used.dedup();
+			}
 		}
 		uses.sort_unstable();
 		uses.dedup();

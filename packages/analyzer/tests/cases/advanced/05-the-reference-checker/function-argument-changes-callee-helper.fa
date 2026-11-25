@@ -1,0 +1,17 @@
+-- The callee, in another file, holds a reference into a module-level value
+-- in a helper of its own file, across the function it is given.
+-- file: library/names.fa
+export mutable: Array<String> = ["first", "second"]
+-- file: library/peekTop.fa
+export function = (action: () => Integer): String throws IndexError => {
+	use first = try names[0]
+	let added = action()
+	"{first} {added}"
+}
+-- file: library/peekThrough.fa
+export function = (action: () => Integer): String throws IndexError => try peekTop(action)
+-- file: application/peekReplaced.fa
+export function = (): String throws IndexError mutates library.names => try library.peekThrough(() => { -- error: REF013
+	library.names = ["replaced"]
+	1
+})

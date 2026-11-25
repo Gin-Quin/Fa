@@ -3459,3 +3459,24 @@ Task 2 of `design/resolved-forms.md` §7.3. Implementation details, decided by t
 - `FA_UPDATE_CONTRACT=1` removes the lines whose mark is gone (keeping comments and the `slice`/`transition` lines) and fails when a mark has no line: the first seven lines were added by hand.
 - After the review: the scan reads every attribute whatever its spelling (arguments in any order, over several lines, inside `cfg_attr`); one that sets the level of `deprecated`, `unfulfilled_lint_expectations` or `warnings` is the root policy or a mark of the one form, else the test fails. `slice` and `transition` lines name one of the three engines. Two marked functions with the same line (two methods `same` of one file) are refused: one is renamed. The count of `raw` dump lines and its fixture are deferred to task 5, by the lead.
 - The boundary test of F1 is `#[ignore]`d in the regular suite on the lead's instruction (it rebuilds the analyzer in `target/tests/trybuild`); `AGENTS.md` gives the command the landing runs.
+
+## A function argument's changes count for arguments that alias (task 41, callback-argument-effects, 2026-11-25)
+
+At a call, the places a function argument changes through what it captures are changed by the call for
+the overlap check of `REF013`. One loop, the callback loop of `check_aliasing` (`check/effects.rs`), checks
+both directions for each function argument (a literal, or a local function given by name): the references
+it reads against the places the call changes (as before), and the places it changes (a literal's,
+recorded where it is created, `check_lambda` → `value_changes`; a local function's, `closure_effects` of
+its declaration) against what the callee uses: its other arguments and receiver, the places the call
+changes (a module-level value changed through the callee's effects), what a local callee captures, and the
+module-level `mutable` values it uses, directly or through the functions it calls. That set is one fact
+per function (`Walker::file_module_values`), computed once per file: one pass over the tree gives each
+function its direct uses and the functions it names (a function of another file contributes what its
+interface publishes), then a worklist carries each function's set to its callers until nothing changes
+(sets only grow: recursion needs no special case). The interface publishes it as `Declared::values_used`,
+next to the direct `uses` (the worker check, `program.rs::shared_value_of`, names the functions a chain
+goes through), and the interface hash covers it. A callee of another file is read through it
+(`external_module_values`, shared with `check_external_read_aliasing`), so a value reached through a
+helper of the callee's file counts. The whole-program summaries of `program.rs` come after every file is
+checked, too late for this check. A kept parameter needs
+no exception: a closure that escapes copies its captures (`REF021`).

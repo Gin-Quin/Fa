@@ -559,6 +559,11 @@ pub struct Declared {
 	/// The module-level declarations (and functions called directly) its
 	/// declaration uses, by key, sorted.
 	pub uses: Vec<DeclKey>,
+	/// For a function: the module-level `mutable` values it uses, directly
+	/// or through the functions of its file it calls, by key, sorted
+	/// (`Walker::file_module_values`). `uses` stays direct: the worker check
+	/// names the functions a chain goes through.
+	pub values_used: Vec<DeclKey>,
 	/// For a value: whether its type is thread-safe (a `Mutex`, an atomic,
 	/// a `Channel`), which worker code may use (`CONC008`).
 	pub thread_safe: bool,
@@ -872,6 +877,11 @@ impl Interface {
 		}
 		for (&function, &owner) in &self.function_owners {
 			parts.push((105, key_hash(function), types.decl_hash(owner), 0));
+		}
+		for (&decl, declared) in &self.declared {
+			for &used in &declared.values_used {
+				parts.push((106, key_hash(decl), types.decl_hash(used), 0));
+			}
 		}
 		for exported in self.members.values().chain(&self.export) {
 			parts.push((

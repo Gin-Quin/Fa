@@ -59,8 +59,8 @@ fn render(
 	extra: &[(String, Vec<Diagnostic>)],
 ) -> diagnostics::Report {
 	let session = &prepared.session;
-	// (module, path, text, diagnostics)
-	let mut files: Vec<(String, String, String, Vec<Diagnostic>)> = Vec::new();
+	// (module, path, text, diagnostics, whether the text is the analysed one)
+	let mut files: Vec<(String, String, String, Vec<Diagnostic>, bool)> = Vec::new();
 	// the configuration files, analyzed while preparing
 	for file in (0..session.file_count()).map(FileId::new) {
 		let module = session.module(file);
@@ -72,6 +72,7 @@ fn render(
 			shown(session, &prepared.project, module),
 			session.text(file).to_string(),
 			session.diagnostics(file).to_vec(),
+			true,
 		));
 	}
 	for module in &report.modules {
@@ -83,16 +84,18 @@ fn render(
 		if diagnostics.is_empty() {
 			continue;
 		}
-		// the text is read again
-		let text = session
-			.resolver()
-			.and_then(|resolver| resolver.source(&module.module))
-			.unwrap_or_default();
+		// the text analysed when it has fixes, else read again (to show lines)
+		let text = module.source.clone().or_else(|| {
+			session
+				.resolver()
+				.and_then(|resolver| resolver.source(&module.module))
+		});
 		files.push((
 			module.module.clone(),
 			shown(session, &prepared.project, &module.module),
-			text.to_string(),
+			text.as_deref().unwrap_or_default().to_string(),
 			diagnostics,
+			module.source.is_some(),
 		));
 	}
 	files.sort_by(|a, b| a.0.cmp(&b.0));
@@ -100,8 +103,10 @@ fn render(
 	for warning in &prepared.warnings {
 		out.warning(warning);
 	}
-	for (module, path, text, diagnostics) in &files {
-		let disk = project::editable_file(session, module);
+	for (module, path, text, diagnostics, analysed) in &files {
+		let disk = analysed
+			.then(|| project::editable_file(session, &prepared.project.base, module))
+			.flatten();
 		out.file(path, disk, text, diagnostics);
 	}
 	out

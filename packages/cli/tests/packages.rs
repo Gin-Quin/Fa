@@ -778,6 +778,70 @@ fn check_fix_rewrites_the_files_of_a_package_and_of_a_workspace() {
 	}
 }
 
+/// A package of `files` (path, text) in a scratch folder.
+fn scratch_package(name: &str, configuration: &str, files: &[(&str, &str)]) -> PathBuf {
+	let root = scratch(name);
+	fs::write(root.join("package.fa"), configuration).unwrap();
+	let one = format!("export {}", ASYNC_ONE.replace(" one", ""));
+	for (path, text) in [("library/one.fa", one.as_str())].iter().chain(files) {
+		let path = root.join(path);
+		fs::create_dir_all(path.parent().unwrap()).unwrap();
+		fs::write(path, text).unwrap();
+	}
+	root
+}
+
+/// A diagnostic that only the analysis for another target reports is fixed
+/// too, on both analysis paths.
+#[test]
+fn check_fix_applies_a_fix_found_for_another_target() {
+	let cache = scratch("fix-target-cache");
+	let text = "export async function = (): Integer throws ParseError => {\n\
+		\t@if target is \"web\" {\n\t\treturn await try one()\n\t} @else {\n\t\treturn try await one()\n\t}\n}\n";
+	for pipeline in ["1", "0"] {
+		let root = scratch_package(
+			&format!("fix-target-{pipeline}"),
+			"export = { name = \"t\", targets = [\"bun\", \"web\"] }\n",
+			&[("library/x.fa", text)],
+		);
+		let arguments = ["check", "--fix", "--format=json"];
+		let (stdout, stderr, code) =
+			fa_with(&arguments, &root, &cache, &[("FA_PIPELINE", pipeline)]);
+		assert_eq!(
+			(stdout.as_str(), stderr.as_str(), code),
+			("", "library/x.fa: 1 fix applied\n", 0)
+		);
+		let fixed = fs::read_to_string(root.join("library/x.fa")).unwrap();
+		assert_eq!(fixed, text.replace("await try one", "try await one"));
+	}
+}
+
+/// A file that can't be written doesn't hide the files changed: they are
+/// reported, the package is checked again, and the exit code is 1.
+#[test]
+fn check_fix_reports_the_files_changed_when_one_fails() {
+	use std::os::unix::fs::PermissionsExt;
+	let cache = scratch("fix-mixed-cache");
+	let awaiting = "export async function = (): Integer throws ParseError => await try one()\n";
+	let root = scratch_package(
+		"fix-mixed",
+		"export = { name = \"m\" }\n",
+		&[("library/x.fa", awaiting), ("library/y.fa", awaiting)],
+	);
+	let read_only = root.join("library/y.fa");
+	fs::set_permissions(&read_only, fs::Permissions::from_mode(0o444)).unwrap();
+	let (stdout, stderr, code) = fa(&["check", "--fix", "--format=json"], &root, &cache);
+	assert_eq!(code, 1);
+	assert!(
+		stderr.starts_with("library/x.fa: 1 fix applied\n"),
+		"{stderr}"
+	);
+	assert!(stderr.contains("y.fa: the file is read-only"), "{stderr}");
+	assert_eq!(stdout.lines().count(), 1, "{stdout}");
+	assert!(stdout.contains("\"file\":\"library/y.fa\""), "{stdout}");
+	assert_eq!(fs::read_to_string(&read_only).unwrap(), awaiting);
+}
+
 /// A computed `package.fa`, `static` values read from a file and from a
 /// library function, `configuration` and `target` (advanced brief §12, §16.3).
 #[test]

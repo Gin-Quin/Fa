@@ -60,6 +60,7 @@ mod offline;
 mod preview;
 mod project;
 mod report;
+mod rewrite;
 mod run;
 mod sha256;
 mod streaming;
@@ -474,6 +475,17 @@ fn check(arguments: &[OsString]) -> i32 {
 		Ok(path) => path,
 		Err(code) => return code,
 	};
+	// the files edited are the project's, never reached through a link
+	if fix
+		&& let Some(path) = &path
+		&& fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_symlink())
+	{
+		eprintln!(
+			"fa check: `{}` is a symbolic link: `--fix` edits only the files themselves",
+			path.display()
+		);
+		return 1;
+	}
 	on_selection(path.as_deref(), Implements::All, "check", |path| {
 		check_one(path, format, fix)
 	})
@@ -486,23 +498,21 @@ fn check_one(path: Option<&Path>, format: report::Format, fix: bool) -> i32 {
 		return 1;
 	};
 	if fix {
-		let fixed = match report.apply_fixes() {
-			Ok(fixed) => fixed,
-			Err(message) => {
-				crate::color::eprintln_message(&message);
-				return 1;
-			}
-		};
-		for (path, count) in &fixed {
+		let fixed = report.apply_fixes();
+		for (path, count) in &fixed.changed {
 			let plural = if *count == 1 { "" } else { "es" };
 			eprintln!("{path}: {count} fix{plural} applied");
 		}
-		if !fixed.is_empty() {
+		for failure in &fixed.failures {
+			crate::color::eprintln_message(failure);
+		}
+		if !fixed.changed.is_empty() {
 			let Some(again) = diagnose(path) else {
 				return 1;
 			};
 			(report, errors) = again;
 		}
+		errors |= !fixed.failures.is_empty();
 	}
 	report.print(format);
 	i32::from(errors)

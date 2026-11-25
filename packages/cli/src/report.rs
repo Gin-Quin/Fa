@@ -46,12 +46,30 @@ struct Entry {
 struct File {
 	/// Its path as shown.
 	path: String,
-	/// Its file on the disk when `fa check --fix` may rewrite it: a file of
-	/// the project (not of a dependency).
-	disk: Option<PathBuf>,
+	/// Its file on the disk when `fa check --fix` may rewrite it; then
+	/// `text` is the text that was analysed.
+	disk: Option<Editable>,
+	/// Another target's analysis read another text: its fixes are refused.
+	stale: bool,
 	/// Its text, for the positions and the source lines.
 	text: String,
 	entries: Vec<Entry>,
+}
+
+/// A file that `fa check --fix` may rewrite: a file of the project (not of
+/// a dependency), and the project's folder (canonical) it must stay in.
+#[derive(Clone)]
+pub(crate) struct Editable {
+	pub path: PathBuf,
+	pub root: PathBuf,
+}
+
+/// What `fa check --fix` did: the files changed (the path shown and the
+/// number of fixes), and the files it refused or failed to write.
+#[derive(Default)]
+pub(crate) struct Fixed {
+	pub changed: Vec<(String, usize)>,
+	pub failures: Vec<String>,
 }
 
 /// The diagnostics of a command.
@@ -75,7 +93,7 @@ impl Report {
 	pub(crate) fn file(
 		&mut self,
 		path: &str,
-		disk: Option<PathBuf>,
+		disk: Option<Editable>,
 		text: &str,
 		diagnostics: &[Diagnostic],
 	) {
@@ -102,6 +120,7 @@ impl Report {
 		self.files.push(File {
 			path: path.to_string(),
 			disk: None,
+			stale: false,
 			text: text.to_string(),
 			entries: Vec::new(),
 		});
@@ -116,6 +135,10 @@ impl Report {
 		for file in other.files {
 			let index = self.index_of(&file.path, &file.text);
 			let known = &mut self.files[index];
+			known.stale |= known.text != file.text;
+			if known.disk.is_none() {
+				known.disk = file.disk;
+			}
 			for entry in file.entries {
 				let same = |other: &Entry| {
 					let (a, b) = (&other.diagnostic, &entry.diagnostic);
@@ -134,31 +157,39 @@ impl Report {
 	}
 
 	/// `fa check --fix`: applies the fixes of the diagnostics of each file
-	/// on the disk ([`apply_fixes`]) and rewrites the files they change.
-	/// Returns the path shown and the number of fixes of each file changed.
-	/// A file whose text changed since it was analyzed is an error.
-	pub(crate) fn apply_fixes(&self) -> Result<Vec<(String, usize)>, String> {
-		let mut fixed = Vec::new();
+	/// that may be rewritten ([`apply_fixes`]) to the text that was analysed,
+	/// and replaces the files they change ([`crate::rewrite::replace_file`]).
+	/// A file that fails doesn't stop the others.
+	pub(crate) fn apply_fixes(&self) -> Fixed {
+		let mut fixed = Fixed::default();
 		for file in &self.files {
 			let Some(disk) = &file.disk else {
 				continue;
 			};
 			let diagnostics = file.entries.iter().map(|entry| &entry.diagnostic);
+			if !diagnostics
+				.clone()
+				.any(|diagnostic| diagnostic.local_fixes().next().is_some())
+			{
+				continue;
+			}
+			if file.stale {
+				fixed.failures.push(format!(
+					"{}: changed while it was checked: kept, run `fa check --fix` again",
+					file.path
+				));
+				continue;
+			}
 			let (text, count) = apply_fixes(&file.text, diagnostics);
 			if count == 0 {
 				continue;
 			}
-			if std::fs::read_to_string(disk).ok().as_ref() != Some(&file.text) {
-				return Err(format!(
-					"fa check: `{}` changed while it was checked: run `fa check --fix` again",
-					file.path
-				));
+			match crate::rewrite::replace_file(&disk.path, &disk.root, &file.text, &text) {
+				Ok(()) => fixed.changed.push((file.path.clone(), count)),
+				Err(message) => fixed.failures.push(format!("fa check: {message}")),
 			}
-			std::fs::write(disk, text)
-				.map_err(|error| format!("fa check: can't write `{}`: {error}", file.path))?;
-			fixed.push((file.path.clone(), count));
 		}
-		Ok(fixed)
+		fixed
 	}
 
 	/// The report as text: the warnings, then each file's diagnostics, then
@@ -363,28 +394,51 @@ mod tests {
 		Diagnostic::new(&codes::values::E_ERR_8, location, "x").with_fix(fix)
 	}
 
-	/// Of two overlapping fixes, the first is applied and the second waits
-	/// for the next run; a file without a fix, or not on the disk, is not
-	/// written.
+	/// The fixes are applied to the text that was analysed; a file changed
+	/// since is kept and reported, and doesn't stop the others; a file not
+	/// on the disk, or whose targets read two texts, is not written.
 	#[test]
-	fn overlapping_fixes_wait_for_the_next_run() {
+	fn a_file_changed_since_the_check_is_kept_and_reported() {
 		let directory = std::env::temp_dir().join(format!("fa-report-{}", std::process::id()));
 		std::fs::create_dir_all(&directory).unwrap();
-		let (main, other) = (directory.join("main.fa"), directory.join("other.fa"));
+		let root = std::fs::canonicalize(&directory).unwrap();
+		let editable = |name: &str| Editable {
+			path: root.join(name),
+			root: root.clone(),
+		};
 		let text = "let a = 1\n";
-		std::fs::write(&main, text).unwrap();
-		std::fs::write(&other, text).unwrap();
+		std::fs::write(root.join("main.fa"), text).unwrap();
+		std::fs::write(root.join("saved.fa"), "let a = 2\n").unwrap();
 		let mut report = Report::default();
-		let diagnostics = [fixable(4, 5, "b"), fixable(4, 9, "c = 2")];
-		report.file("main.fa", Some(main.clone()), text, &diagnostics);
-		let unfixable = Diagnostic::new(&codes::values::E_ERR_8, fixable(0, 1, "").location, "x");
-		report.file("other.fa", Some(other.clone()), text, &[unfixable]);
+		let diagnostics = [fixable(4, 5, "b")];
+		report.file("main.fa", Some(editable("main.fa")), text, &diagnostics);
+		report.file("saved.fa", Some(editable("saved.fa")), text, &diagnostics);
 		report.file("dependency.fa", None, text, &diagnostics);
-		assert_eq!(report.apply_fixes(), Ok(vec![("main.fa".to_string(), 1)]));
-		assert_eq!(std::fs::read_to_string(&main).unwrap(), "let b = 1\n");
-		assert_eq!(std::fs::read_to_string(&other).unwrap(), text);
-		// the text changed since the check: nothing is written
-		assert!(report.apply_fixes().unwrap_err().contains("changed"));
+		let mut other = Report::default();
+		other.file(
+			"dependency.fa",
+			Some(editable("dependency.fa")),
+			"let a = 3\n",
+			&diagnostics,
+		);
+		report.merge_target(other, "web");
+		let fixed = report.apply_fixes();
+		assert_eq!(fixed.changed, vec![("main.fa".to_string(), 1)]);
+		assert_eq!(fixed.failures.len(), 2, "{:?}", fixed.failures);
+		assert!(
+			fixed
+				.failures
+				.iter()
+				.all(|failure| failure.contains("changed while it was checked"))
+		);
+		assert_eq!(
+			std::fs::read_to_string(root.join("main.fa")).unwrap(),
+			"let b = 1\n"
+		);
+		assert_eq!(
+			std::fs::read_to_string(root.join("saved.fa")).unwrap(),
+			"let a = 2\n"
+		);
 		std::fs::remove_dir_all(&directory).unwrap();
 	}
 

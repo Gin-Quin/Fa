@@ -3049,3 +3049,7 @@ type"). Refusing rather than checking with `ArithmeticError`: the page groups en
 fields, whose conversion is refused, and an enumeration's value set is known statically, so a
 check could only fail on a type the programmer chose too small. A narrowed member type (`Status.active`)
 needs room for its own values only. Every engine agrees because the program is refused.
+
+## Union float keys (2026-11-25)
+
+The LLVM comparison of two values of unions exists in two modes, `fa.equal_box` (`==`, IEEE) and `fa.key_equal_box` (`Set` items and `Map` keys, floats with SameValueZero), both defined by `define_equal_box_with(same_value_zero)`: the mode is the frame's `same_value_zero` flag, which the float comparison and the nested structural comparisons already read, so a float at any depth under a union key gets key equality. `unions_equal` picks the function from the current frame. A separate symbol per mode, rather than a third mode argument, keeps the mode a compile-time fact as for the other comparison functions; the per-unit entry object switches over both (`EQUAL_BOX_FUNCTIONS`). The same-box shortcut exists only under key equality (a `NaN` in one box is not `==` to itself); a null box is equal only to another null box in both modes. Hashing needs no change: a union hashes its member id only, and floats hash `NaN` canonically and `-0.0` as `0.0`.

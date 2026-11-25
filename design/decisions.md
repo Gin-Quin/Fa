@@ -3568,3 +3568,13 @@ The lead's rule (one mechanism for E7b's analyzer rule and E7d), and the impleme
   evaluates it, `lower/objects.rs`, `object_literal`: `owned_as`; Bun and compile time agree on the probe). Not held
   and not verified natively: the items of a literal, the operands of an operator, the parts of a template, the
   arguments of a spread (follow-up in `todo.md`).
+- **Second round, after the review (2026-11-25).** A held plain variable is an unnamed row like any step (what
+  `use held = top` is), so an `await` while another task may replace it invalidates it as its twin; the stricter
+  case (`Held::replaced`) asks the places the held row designates as well as the first name of its syntax, so a
+  root replaced under an alias (`use alias = items`, `use alias = box.cells`) is refused. Held through the same
+  function: a spread argument (its value is checked with the other arguments, in the written order), the receiver
+  of an optional call, a part of a template. **Decided not held, each a copy or a load made when it is evaluated**
+  (programs: `reports/repros/held-references/review/positions/`): an item of an array literal, an item of a tuple,
+  a field of an object literal, an operand of `==`, a callee read from a collection (the closure is loaded), and a
+  variable read by a template part (the native suite's `textual-templates.fa` asserts the string keeps the value it
+  had). Their `use` twin is refused: a known difference, their twin is a `let`.

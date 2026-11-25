@@ -294,7 +294,7 @@ A function given to a call counts the other way too: the places it changes throu
 
 ## Evaluated before, used after
 
-A reference is held from where it is evaluated to where it is used, with a name or without. An expression that evaluates a place, then runs code, then uses the place, holds a reference with no name in between: each step of the target of an assignment until the store, an argument until its call, the receiver of a method until its call, the container of an element until the element is read. It has the verdict of the same code written with `use` and `let`:
+A reference is held from where it is evaluated to where it is used, with a name or without. An expression that evaluates a place, then runs code, then uses the place, holds a reference with no name in between: each step of the target of an assignment until the store, an argument until its call (a spread one too), the receiver of a method until its call (an optional call too), a part of a template until the string is built, the container of an element until the element is read. It has the verdict of the same code written with `use` and `let`:
 
 ```fa
 function advance = (rows: Array<Array<Integer>>): Integer mutates rows => {
@@ -318,7 +318,7 @@ show(rows[0], position) -- valid: the operation is computed first
 ```
 
 - A name that designates a reference (a `use`, a reference parameter, a narrowed optional reference, a loop item) is checked again where it is used, with the error of any read of it.
-- A value with nothing below it (a number, a boolean, a member of an enumeration, an optional of those) is loaded when it is evaluated: `add(counts[0], counts.pop())` holds nothing. A field of a constructor is a copy made when the field is evaluated, so a constructor holds nothing either.
+- A value with nothing below it (a number, a boolean, a member of an enumeration, an optional of those) is loaded when it is evaluated: `add(counts[0], counts.pop())` holds nothing. A field of a constructor, an item of an array or tuple literal and an operand of `==` are copied or compared from a value read when they are evaluated, so they hold nothing either. A part of a template is held like an argument, except a variable, whose value the template reads at once.
 - Nothing is held when the code in between runs nothing: a name, a literal, arithmetic, a read of a field or of an element.
 - A variable may grow or shrink in between: `items[grow(items)] = 7` computes the index, then finds the element. It can't be replaced, because the expression has already read it: an assignment of `items` in a later step, in a `do` block or in a function called there, or a `reuse` of the reference the expression starts from, is an error.
 - The last step of a map target written with `=` holds the map, not the entry, which may not exist yet: `scores["bao"] = addScore(scores)` is valid. The operators that read the entry (`op=`, `.=`) hold it.

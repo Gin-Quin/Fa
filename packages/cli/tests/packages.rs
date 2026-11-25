@@ -656,6 +656,128 @@ fn check_prints_json_diagnostics() {
 	assert!(stderr.contains("--format=json"), "{stderr}");
 }
 
+/// A function that may fail, awaited by the fixtures of `fa check --fix`.
+const ASYNC_ONE: &str =
+	"async function one = (): Integer throws ParseError => try Integer.parse(\"1\")\n";
+
+/// `fa check --fix` on a file: two fixes on one line (`E-ERR-8`, `await try`
+/// written for `try await`), applied and checked again; a second run
+/// changes nothing; the fixed program runs.
+#[test]
+fn check_fix_rewrites_a_file_and_a_second_run_changes_nothing() {
+	let cache = scratch("fix-file");
+	let root = scratch("fix-file-root");
+	let source = format!(
+		"{ASYNC_ONE}function add = (a: Integer, b: Integer) => a + b\n\
+		async function total = (): Integer throws ParseError => add(await try one(), await (try one()))\n\
+		console.log(try await total())\n"
+	);
+	fs::write(root.join("main.fa"), &source).unwrap();
+	let (_, stderr, code) = fa(&["check", "main.fa", "--fix"], &root, &cache);
+	assert_eq!(stderr, "main.fa: 2 fixes applied\n");
+	assert_eq!(code, 0);
+	let fixed = fs::read_to_string(root.join("main.fa")).unwrap();
+	assert_eq!(
+		fixed,
+		source.replace(
+			"add(await try one(), await (try one()))",
+			"add(try await one(), try await (one()))"
+		)
+	);
+	let (_, stderr, code) = fa(&["check", "main.fa", "--fix"], &root, &cache);
+	assert_eq!((stderr.as_str(), code), ("", 0));
+	assert_eq!(fs::read_to_string(root.join("main.fa")).unwrap(), fixed);
+	if has_bun() {
+		let (stdout, stderr, code) = fa(&["run", "main.fa"], &root, &cache);
+		assert_eq!((stdout.as_str(), code), ("2\n", 0), "{stderr}");
+	}
+}
+
+/// `fa check --fix` applies the fixable diagnostic next to an error without
+/// a fix, which stays (exit code 1); with `--format=json` it prints the
+/// diagnostics that remain, and a fix has its edits.
+#[test]
+fn check_fix_keeps_the_errors_without_a_fix() {
+	let cache = scratch("fix-unfixable");
+	let root = scratch("fix-unfixable-root");
+	let source = format!(
+		"{ASYNC_ONE}async function total = (): Integer throws ParseError => await try one()\n\
+		let small: Int8 = 300\n"
+	);
+	fs::write(root.join("main.fa"), &source).unwrap();
+	let (stdout, _, code) = fa(&["check", "main.fa", "--format=json"], &root, &cache);
+	assert_eq!(code, 1);
+	assert_eq!(stdout.lines().count(), 2, "{stdout}");
+	assert!(
+		stdout.contains(
+			"\"code\":\"E-ERR-8\",\"message\":\"`try` is written before `await`: write `try await one()`\",\"fixes\":[{\"title\":\"Write `try` before `await`\",\"edits\":[{\"file\":\"main.fa\",\"span\":{\"start\":133,\"end\":133},\"range\":{\"start\":{\"line\":2,\"column\":57},\"end\":{\"line\":2,\"column\":57}},\"replacement\":\"try \"},{\"file\":\"main.fa\",\"span\":{\"start\":139,\"end\":143}"
+		),
+		"{stdout}"
+	);
+	let (stdout, stderr, code) = fa(
+		&["check", "main.fa", "--fix", "--format=json"],
+		&root,
+		&cache,
+	);
+	assert_eq!(code, 1);
+	assert_eq!(stderr, "main.fa: 1 fix applied\n");
+	assert_eq!(stdout.lines().count(), 1, "{stdout}");
+	assert!(stdout.contains("\"code\":\"E-NUM-6\""), "{stdout}");
+	assert!(
+		fs::read_to_string(root.join("main.fa"))
+			.unwrap()
+			.contains("=> try await one()\n")
+	);
+}
+
+/// `fa check --fix` on a package rewrites each file with a fix, and on a
+/// workspace every package.
+#[test]
+fn check_fix_rewrites_the_files_of_a_package_and_of_a_workspace() {
+	let cache = scratch("fix-workspace");
+	let root = scratch("fix-workspace-root");
+	let one = format!("export {}", ASYNC_ONE.replace(" one", ""));
+	let awaiting = "export async function = (): Integer throws ParseError => await try one()\n";
+	for (path, text) in [
+		("workspace.fa", "export = { name = \"w\" }\n".to_string()),
+		(
+			"packages/a/package.fa",
+			"export = { name = \"a\" }\n".to_string(),
+		),
+		("packages/a/library/one.fa", one.clone()),
+		("packages/a/library/x.fa", awaiting.to_string()),
+		("packages/a/library/y.fa", awaiting.to_string()),
+		(
+			"packages/b/package.fa",
+			"export = { name = \"b\" }\n".to_string(),
+		),
+		("packages/b/library/one.fa", one),
+		("packages/b/library/z.fa", awaiting.to_string()),
+	] {
+		let path = root.join(path);
+		fs::create_dir_all(path.parent().unwrap()).unwrap();
+		fs::write(path, text).unwrap();
+	}
+	let (_, stderr, code) = fa(&["check", "--fix"], &root.join("packages/a"), &cache);
+	assert_eq!(code, 0, "{stderr}");
+	assert_eq!(
+		stderr,
+		"library/x.fa: 1 fix applied\nlibrary/y.fa: 1 fix applied\n"
+	);
+	let (_, stderr, code) = fa(&["check", "--fix"], &root, &cache);
+	assert_eq!(code, 0, "{stderr}");
+	assert!(stderr.contains("z.fa: 1 fix applied\n"), "{stderr}");
+	assert!(!stderr.contains("x.fa"), "{stderr}");
+	for path in [
+		"packages/a/library/x.fa",
+		"packages/a/library/y.fa",
+		"packages/b/library/z.fa",
+	] {
+		let text = fs::read_to_string(root.join(path)).unwrap();
+		assert!(text.ends_with("=> try await one()\n"), "{path}: {text}");
+	}
+}
+
 /// A computed `package.fa`, `static` values read from a file and from a
 /// library function, `configuration` and `target` (advanced brief §12, §16.3).
 #[test]

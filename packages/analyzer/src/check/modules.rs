@@ -183,6 +183,11 @@ impl Walker<'_> {
 				if external.get(symbol.index()).copied().unwrap_or(true)
 					&& let Some(resolution) = self.external_resolution(symbol)
 				{
+					if let Resolution::External(key) = resolution
+						&& crate::lower::copies::is_reassignable(&self.a, symbol)
+					{
+						self.a.mutable_imports.insert(key);
+					}
 					self.a.resolutions[index] = resolution;
 				}
 			}

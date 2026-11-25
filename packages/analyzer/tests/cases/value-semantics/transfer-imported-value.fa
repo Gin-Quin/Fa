@@ -1,0 +1,10 @@
+-- a module-level value of another file, stored into a `mutable` local, is
+-- copied: the export read directly is unchanged
+-- (design/reviews/repros/moves-pin-later-readers/r31-files)
+-- prints: 3 4
+-- file: main.fa
+mutable other = numbers
+other.push(4)
+console.log(numbers.length, other.length)
+-- file: numbers.fa
+export = [1, 2, 3]

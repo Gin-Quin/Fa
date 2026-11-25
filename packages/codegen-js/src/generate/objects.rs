@@ -22,6 +22,7 @@ use std::collections::HashSet;
 use fa_analyzer::analysis::{FieldValue, NodeFlags};
 use fa_analyzer::builtins;
 use fa_analyzer::ids::{NodeId, NominalId, SymbolId, TypeId};
+use fa_analyzer::lower::copies::{PlaceRoot, Transfer};
 use fa_analyzer::lower::index::IndexAccess;
 use fa_analyzer::symbols::{Resolution, SymbolKind};
 use fa_analyzer::syntax::{NodeList, View};
@@ -298,7 +299,7 @@ impl Generator<'_> {
 						.iter()
 						.find(|field| field.name == *name)
 						.map_or(TypeId::UNKNOWN, |field| field.ty);
-					if self.is_composite(ty) && self.place_root(*node).is_some() {
+					if self.is_composite(ty) && self.transfer(*node, true) == Transfer::Copy {
 						Some(self.copy_value(read, ty))
 					} else {
 						Some(read)
@@ -1409,7 +1410,7 @@ impl Generator<'_> {
 
 	/// The root of a place a value may be read from, conditional values
 	/// included (`fa_analyzer::lower::copies`).
-	fn value_place_root(&self, n: NodeId) -> Option<SymbolId> {
+	fn value_place_root(&self, n: NodeId) -> Option<PlaceRoot> {
 		fa_analyzer::lower::copies::value_place_root(self.tree, self.analysis, n)
 	}
 
@@ -1561,16 +1562,23 @@ impl Generator<'_> {
 			return value;
 		}
 		let ty = self.type_of(node);
-		if !self.is_composite(ty) || self.is_move(node) {
+		if !self.is_composite(ty) || self.transfer(node, true) != Transfer::Copy {
 			return value;
 		}
-		let Some(root) = self.value_place_root(node) else {
-			return value;
-		};
-		if self.is_owned_local(root) {
+		if self
+			.value_place_root(node)
+			.and_then(PlaceRoot::local)
+			.is_some_and(|root| self.is_owned_local(root))
+		{
 			return value;
 		}
 		self.copy_of(value, ty)
+	}
+
+	/// The transfer of a value stored into a destination
+	/// (`fa_analyzer::lower::copies`).
+	pub(crate) fn transfer(&self, node: NodeId, destination_mutable: bool) -> Transfer {
+		fa_analyzer::lower::copies::transfer(self.tree, self.analysis, node, destination_mutable)
 	}
 
 	/// `local = place` for a `mutable` array local of primitives that no

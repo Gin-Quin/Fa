@@ -3435,9 +3435,10 @@ and gave `.=` the fields' values one by one (`point .= { x = point.y, y = point.
 At a call, the places a function argument changes through what it captures are changed by the call for
 the overlap check of `REF013` (`check_function_argument_aliasing`, `check/effects.rs`): a function
 literal's, recorded where it is created (`check_lambda` → `value_changes`), and a local function's, by
-declaration (`closure_effects`). They must not overlap another argument (the receiver included) nor a
-module-level `mutable` value the callee's body names (`module_values_named`, shared with
-`check_module_read_aliasing`). So `runWith(items, () => items.push(4))`, where `runWith` does
+declaration (`closure_effects`). They must not overlap another argument (the receiver included), a place the
+call itself changes (a module-level value changed through the callee's effects, even through a function it
+calls), nor a module-level `mutable` value the callee's body names (`module_values_named`, shared with
+`check_module_read_aliasing`). Only function-typed arguments are looked at. So `runWith(items, () => items.push(4))`, where `runWith` does
 `items[0] += action()`, is refused at the call; inside the callee nothing changes: an assignment whose
 value calls a function parameter is covered, because the caller can't give it a function that changes a
 place the callee was also given or names. A kept parameter needs no exception: a closure that escapes

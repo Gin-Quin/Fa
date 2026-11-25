@@ -2050,6 +2050,21 @@ impl Walker<'_> {
 				_ => {}
 			}
 		}
+		// the function arguments that change something
+		let functions: Vec<(NodeId, Vec<PlaceId>)> = used
+			.iter()
+			.filter(|&&argument| {
+				matches!(
+					self.s.types.kind(self.type_of(argument)),
+					TypeKind::Function(_)
+				)
+			})
+			.map(|&function| (function, self.function_changes(n, function)))
+			.filter(|(_, changes)| !changes.is_empty())
+			.collect();
+		if functions.is_empty() {
+			return;
+		}
 		// what the callee uses besides the function: the other arguments, what
 		// it changes (module-level values through its effects), and the
 		// module-level values it names
@@ -2073,8 +2088,7 @@ impl Walker<'_> {
 				others.push((n, self.symbol_places(symbol), name));
 			}
 		}
-		for &function in &used {
-			let changes = self.function_changes(n, function);
+		for (function, changes) in functions {
 			let overlap = others.iter().find_map(|(other, places, text)| {
 				let changed = changes.iter().find(|&&changed| {
 					*other != function

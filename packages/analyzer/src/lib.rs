@@ -35,6 +35,8 @@ pub mod check;
 mod closed_world;
 pub mod comptime;
 pub mod configuration;
+#[cfg(any(test, feature = "walker-counts"))]
+pub mod counted;
 pub mod diagnostics;
 pub mod effects;
 pub mod flow;

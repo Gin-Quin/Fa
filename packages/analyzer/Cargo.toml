@@ -5,6 +5,10 @@ authors = ["Matthieu Gindre 'Gin Quin' <gin.the.quin@gmail.com>"]
 edition = "2024"
 description = "The single-pass semantic analyzer of Fa: names, types, effects, flow facts, diagnostics"
 
+[features]
+default = []
+walker-counts = []
+
 [dependencies]
 fa-parser = { path = "../parser" }
 fa-codebase-parser = { path = "../codebase-parser" }

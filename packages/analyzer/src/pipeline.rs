@@ -368,7 +368,13 @@ pub struct Stats {
 	pub peak_in_flight: usize,
 	/// The types of the global store at the end.
 	pub global_types: usize,
-	/// The trees parsed again when their unit ran (beyond the budget).
+	/// The modules successfully parsed by the scan.
+	pub scan_parsed: usize,
+	/// The trees taken from the scan cache by workers.
+	pub trees_cached: usize,
+	/// The counted bytes of trees kept in the scan cache.
+	pub tree_cache_bytes: usize,
+	/// The trees successfully parsed again when their unit ran (beyond the budget).
 	pub parsed_again: usize,
 	/// The worker threads of the units.
 	pub threads: usize,
@@ -447,8 +453,10 @@ pub fn analyze_package(
 
 	// 1. the scan
 	let started = Instant::now();
-	let (paths, scanned) = scan_modules(&resolver, options, reuse);
+	let (paths, scanned, scan_parsed, tree_cache_bytes) = scan_modules(&resolver, options, reuse);
 	stats.scan = started.elapsed();
+	stats.scan_parsed = scan_parsed;
+	stats.tree_cache_bytes = tree_cache_bytes;
 	// the modules, interned in the global store: their ids are global everywhere
 	let global = Arc::clone(root.types.global());
 	let module_ids: Vec<ModuleId> = paths
@@ -489,6 +497,7 @@ pub fn analyze_package(
 		ready: Mutex::new(BinaryHeap::new()),
 		in_flight: AtomicUsize::new(0),
 		peak: AtomicUsize::new(0),
+		trees_cached: AtomicUsize::new(0),
 		parsed_again: AtomicUsize::new(0),
 		seed: options.seed,
 		measure: options.measure,
@@ -594,9 +603,10 @@ fn scan_modules(
 	resolver: &Arc<dyn crate::modules::ModuleResolver>,
 	options: &Options,
 	reuse: Option<&Report>,
-) -> (Vec<String>, Vec<Scanned>) {
+) -> (Vec<String>, Vec<Scanned>, usize, usize) {
 	let budget = options.tree_budget.unwrap_or(128 << 20);
 	let kept_bytes = AtomicUsize::new(0);
+	let scan_parsed = AtomicUsize::new(0);
 	let dirty = options.dirty.as_ref();
 	let scan_one = |path: &String| -> ScanResult {
 		// another target, or a module not changed: the scans are the same,
@@ -612,6 +622,7 @@ fn scan_modules(
 		};
 		let bytes = text.len();
 		let parsed = parse_module(FileId::new(0), path, text, Some(&**resolver));
+		scan_parsed.fetch_add(1, Ordering::Relaxed);
 		let scan = Arc::new(parsed.scan.clone());
 		let size = parsed.tree_bytes();
 		let keep = kept_bytes.fetch_add(size, Ordering::Relaxed) + size <= budget;
@@ -650,10 +661,16 @@ fn scan_modules(
 	}
 	let mut found: Vec<(String, ScanResult)> = found.into_iter().collect();
 	found.sort_by(|a, b| a.0.cmp(&b.0));
-	found
+	let (paths, scanned) = found
 		.into_iter()
 		.map(|(path, (scan, parsed, bytes))| (path, (scan, Mutex::new(parsed), bytes)))
-		.unzip()
+		.unzip();
+	(
+		paths,
+		scanned,
+		scan_parsed.into_inner(),
+		kept_bytes.into_inner(),
+	)
 }
 
 /// The units of the module graph (its strongly connected components,
@@ -934,6 +951,7 @@ struct Runner<'r> {
 	ready: Mutex<BinaryHeap<Ready>>,
 	in_flight: AtomicUsize,
 	peak: AtomicUsize,
+	trees_cached: AtomicUsize,
 	parsed_again: AtomicUsize,
 	seed: u64,
 	/// Whether the times as the system's scheduler saw them are measured.
@@ -983,6 +1001,7 @@ impl Runner<'_> {
 	fn record(&self, stats: &mut Stats) {
 		let time = |counter: &AtomicU64| Duration::from_nanos(counter.load(Ordering::Relaxed));
 		stats.peak_in_flight = self.peak.load(Ordering::Relaxed);
+		stats.trees_cached = self.trees_cached.load(Ordering::Relaxed);
 		stats.parsed_again = self.parsed_again.load(Ordering::Relaxed);
 		stats.busy = time(&self.times.busy);
 		stats.setup = time(&self.times.setup);
@@ -1197,17 +1216,19 @@ impl Runner<'_> {
 			let file = FileId::new(session.file_count());
 			let parsed = match lock(&self.scanned[module].1).take() {
 				Some(mut parsed) => {
+					self.trees_cached.fetch_add(1, Ordering::Relaxed);
 					for diagnostic in &mut parsed.diagnostics {
 						diagnostic.set_file(file);
 					}
 					parsed
 				}
 				None => {
+					let Some(text) = self.resolver.source(path) else {
+						continue;
+					};
+					let parsed = parse_module(file, path, text, Some(&**self.resolver));
 					self.parsed_again.fetch_add(1, Ordering::Relaxed);
-					match self.resolver.source(path) {
-						Some(text) => parse_module(file, path, text, Some(&**self.resolver)),
-						None => continue,
-					}
+					parsed
 				}
 			};
 			files.push(session.add_module(path, parsed));

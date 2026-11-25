@@ -174,3 +174,15 @@ Two working designs were written, reviewed twice each before any code, and adopt
 
 Process changes of the morning: reviews go to GPT Sol 6.1 first (the owner's choice; Opus 5.5 takes over a review the provider's filter stops); each task runs as a chain (engineer, reviewer) and a wave reports once, under a deadline, to spare the lead's quota; no engineer builds while an integration validates.
 
+
+## 2026-11-25, afternoon — Fourth landing; the instruments of the two designs
+
+Landed on `main` (validated once with LLVM: 1,624 tests, 0 failed, 23 minutes; the boundary test; website checks): **generic constraints are checked wherever parameters are bound** (T1, T2: explicit lists, inference, methods, the written type of a callback's argument; the routes that cannot be checked yet are refused with `GN018`); **a function given as an argument counts for the rule of arguments that alias** (task 41: the module-level values a function uses, transitively, are one fact per function, computed once per file by a worklist and published in the interface; the first attempt walked the callee at each call and was 33 times slower on a call cycle); **the fields and items of a literal are stores the liveness decides** (the first slice of "the native lowering moves only where the analyzer says so", cut again after its first form was refused by review: the analyzer learns each case first, the backend's own rule is deleted last).
+
+The first instruments of the two designs are in: **the boundary between the engines and the raw tree fires** (F1: `#[deprecated]` marks, `#[expect(deprecated, reason = "raw: …")]` on each reader, denied at the root of the three engines, proved by sources that must fail to compile); **the contract list** (F2: `engine-contract.txt`, a test that refuses an unlisted mark, a stale line, a slice adopted by one engine only); **the data model's three measurements** (Neon 4): at 2,000 files 1,710 trees are parsed twice; `value_origins` does 1.34 hash operations per node and becomes the first dense table, the three other walker maps stay hash maps; `Node` is 64 bytes, `View` 112, `Symbol` 60, `TypeEntry` 32; the parser reserves by token count and leaves 30 to 37% of its node vector unused. Two claims of the note did not survive the review and were withdrawn (a dense table is smaller; the unused room comes from doubling).
+
+One number to act on: with five workers at 2,000 files the checker's peak memory is 458 to 507 MB on this machine, above the note's 448 MiB ceiling and at the edge of the 512 MB rule for every tool. It gets its own task (attribute first, then cut).
+
+Skip lists after this landing: native 10, wasm 16, native-freestanding 78 (two programs that build a generic union inside generic code; float printing on freestanding); analyzer cases still pending: 71.
+
+Running: a parameter the callee consumes moves by the analyzer's decision (E3c); the target of an assignment first, with its checks, on every engine (E7b, in two branches that land together); then the IR oracle as a script, the dump renderer and the table primitive.

@@ -3481,6 +3481,34 @@ helper of the callee's file counts. The whole-program summaries of `program.rs` 
 checked, too late for this check. A kept parameter needs
 no exception: a closure that escapes copies its captures (`REF021`).
 
+## Wave E: three sentences fixed before the code (lead, 2026-11-25)
+
+- **A step in the middle of an assignment's target is a read.** In `rows["b"][0] = 5`, `rows["b"]` fails exactly
+  as the read `rows["b"]` fails in an expression (same error, catchable by `try` the same way) and never inserts;
+  an index out of bounds in a middle step fails as the read does; both fail before the value is evaluated. Only
+  the last step of a map target may insert. Rejected: a distinct error for "missing key in a target" (one more
+  code for the same fact), and inserting a default (it invents a value and was the native crash).
+- **A parameter the callee consumes is a value its function owns**, like a `let`: it is defined at the entry of
+  its body's graph and the liveness decides its moves. The rule is by category (`TypeStore::consumes_parameter`),
+  with no type named. Wherever the "consumed" check lets a value that cannot be copied leave, the move flag must
+  be there: the two are one fact, and a disagreement between them is a defect to report, not to patch on one side.
+- **The measurements decide the tables.** `value_origins` (1.34 operations per node, keys always below the node
+  count) becomes a dense table (K2); `reference_results`, `capture_origins` and `closure_effects` (0.44, 0.02 and
+  0.08) stay hash maps until a measurement says otherwise. No table is converted on the argument of memory: the
+  review showed a growing vector of rows can own more than the hash map it replaces. The parser's reservation by
+  token count (30 to 37% unused) is a follow-up of its own.
+- **A write that reads its entry reads the key.** Found on `main` while cutting E7b: `counters[name] += 1` on a
+  missing key is accepted and stores `NaN` in a `Map<String, Integer>` on Bun (natively a zero is inserted first);
+  `people[name].age = 9` and `people[name] .= { age = 9 }` are accepted and crash Bun with a `TypeError`. One rule:
+  every read of a map key is checked the same wherever it is written, so a middle step of a target, and the last
+  step of an operator that reads the current value (`op=`, `.=`), `throws KeyNotFound` unless the key is proven
+  present; only plain `map[key] = value` adds a key. Counting stays the page's idiom: `use count = counts.getOrInsert(word, 0)`, then `count += 1`. Rejected:
+  inserting a default (no type has a default value in general; it is the `NaN` above) and a separate rule for
+  numbers (a special case of one type). The middle steps land with E7b, the last step as its own task (E7c).
+- **E7b is cut in two branches that land together** (JavaScript with compile time; the native lowering), each
+  with programs limited to its engines until the joint landing: a decision every engine must take alike is
+  adopted by all of them in the same batch.
+
 ## E3c. A parameter its function consumes moves at its last use (moves/consumed-parameters, 2026-11-25)
 
 A parameter whose type `TypeStore::consumes_parameter` accepts (a task, a value holding one: its caller moved it in) is owned by its function like a `let`: `may_move` (`check/moves.rs`) is the one test of a binding a store may move (a `let`/`mutable` whose copy copies memory, or such a parameter), read by `move_source` and by `note_use`, and `move_bodies` gives each function body the parameters its stores may move, which `Graph::build` defines at the entry of the body's graph. The liveness then decides their stores as it does a `let`'s: a return, a field of a literal, a declaration, an item pushed carries `MOVE` at a last use; a store in a loop, before a local function that reads the parameter runs, or of a value read by code that runs later keeps its copy (those programs are refused with `MEM002` for a move-only value). A resource parameter is borrowed (`consumes_parameter` says no): never moved. The native lowering and the JavaScript generator are unchanged: the IR of the 26 benchmarks, of `task-moves.fa` and of the async programs E3d broke is byte-identical, since the native rule already granted these moves. What still leaves without the flag is listed in `todo.md`, "What leaves without the `MOVE` flag".

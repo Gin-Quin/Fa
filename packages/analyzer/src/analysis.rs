@@ -627,6 +627,9 @@ pub struct Analysis {
 	pub forwards: FxHashMap<NodeId, NodeId>,
 	/// Reachable break values of each loop expression, targeting that loop.
 	pub loop_results: FxHashMap<NodeId, Vec<NodeId>>,
+	/// The module-level values of other files this file reads that may be
+	/// assigned later (`export mutable`): places that may change.
+	pub mutable_imports: rustc_hash::FxHashSet<DeclKey>,
 	pub reference_layouts: FxHashMap<NodeId, ReferenceLayout>,
 	pub reference_origins: FxHashMap<NodeId, Vec<ReferenceOrigin>>,
 	pub reference_sensitive: FxHashMap<NodeId, Vec<ParamId>>,
@@ -1724,6 +1727,7 @@ impl Analysis {
 			coercions: FxHashMap::default(),
 			forwards: FxHashMap::default(),
 			loop_results: FxHashMap::default(),
+			mutable_imports: Default::default(),
 			reference_layouts: FxHashMap::default(),
 			reference_origins: FxHashMap::default(),
 			reference_sensitive: FxHashMap::default(),

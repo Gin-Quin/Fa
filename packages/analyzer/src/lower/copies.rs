@@ -191,11 +191,13 @@ pub fn is_mutable_place(analysis: &Analysis, root: SymbolId) -> bool {
 		)
 }
 
-/// [`is_mutable_place`] of a root; a module-level value of another file is
-/// taken as immutable (its `export mutable` is not known here).
+/// Whether the place at a root may change later: [`is_mutable_place`], or
+/// an `export mutable` value of another file.
 pub fn is_mutable_root(analysis: &Analysis, root: PlaceRoot) -> bool {
-	root.local()
-		.is_some_and(|symbol| is_mutable_place(analysis, symbol))
+	match root {
+		PlaceRoot::Local(symbol) => is_mutable_place(analysis, symbol),
+		PlaceRoot::Module(key) => analysis.mutable_imports.contains(&key),
+	}
 }
 
 /// Whether the read at a node is the last use of a local, in a copy
@@ -271,6 +273,57 @@ mod tests {
 			})
 			.expect("a declaration");
 		copies(tree, analysis, value, mutable, true)
+	}
+
+	/// The transfer of the value of the last declaration of a source.
+	fn transfer_of_last_declaration(source: &str) -> Transfer {
+		let (session, file) = crate::analyze_source(source);
+		let tree = session.tree(file);
+		let analysis = session.analysis(file);
+		let (value, mutable) = (0..tree.nodes.len())
+			.rev()
+			.map(NodeId::new)
+			.find_map(|n| match syntax::view(tree, n) {
+				View::Declaration {
+					value: Some(value),
+					kind,
+					..
+				} => Some((value, kind == syntax::BindingKind::Mutable)),
+				_ => None,
+			})
+			.expect("a declaration");
+		transfer(tree, analysis, value, mutable)
+	}
+
+	#[test]
+	fn each_stored_value_has_one_transfer() {
+		assert_eq!(
+			transfer_of_last_declaration("mutable b = [1, 2]\nb.push(3)\nconsole.log(b)\n"),
+			Transfer::Fresh
+		);
+		assert_eq!(
+			transfer_of_last_declaration(
+				"function f = () => {\n\tlet a = [1]\n\tmutable b = a\n\tb.push(2)\n\tconsole.log(b)\n}\nf()\n"
+			),
+			Transfer::Move
+		);
+		assert_eq!(
+			transfer_of_last_declaration(
+				"let a = [1]\nmutable b = a\nb.push(2)\nconsole.log(a, b)\n"
+			),
+			Transfer::Copy
+		);
+		assert_eq!(
+			transfer_of_last_declaration("let a = [1]\nlet b = a\nconsole.log(a, b)\n"),
+			Transfer::Share
+		);
+		// a loop's `break` value is read from the place it names
+		assert_eq!(
+			transfer_of_last_declaration(
+				"let a = [1]\nmutable b = loop { break a }\nb.push(2)\nconsole.log(a, b)\n"
+			),
+			Transfer::Copy
+		);
 	}
 
 	#[test]

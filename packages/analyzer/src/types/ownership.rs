@@ -31,24 +31,9 @@ pub enum Ownership {
 impl TypeStore {
 	/// The canonical category of the value's owned data. Phantom arguments,
 	/// references and callable signatures do not own the types they mention.
-	///
-	/// The answer is cached per type unless it is `Unresolved`: payloads and
-	/// recursive targets are set once and never replaced, so a walk that read
-	/// only complete data is final, and a walk that read an incomplete one
-	/// answers `Unresolved` (or `Unique`, which completing other parts of the
-	/// type cannot undo). No incomplete answer is cached. The two places that
-	/// set placeholder payloads before the real ones (`nominal_instance` and
-	/// the `Schema` builder) do it inside one `&mut self` call that only
-	/// builds types, so no category can be queried in between.
-	pub fn ownership(&mut self, ty: TypeId) -> Ownership {
-		if let Some(&category) = self.ownership_cache.get(&ty) {
-			return category;
-		}
-		let category = self.classify_ownership(ty);
-		if category != Ownership::Unresolved {
-			self.ownership_cache.insert(ty, category);
-		}
-		category
+	/// The type is walked at each query: no answer is cached.
+	pub fn ownership(&self, ty: TypeId) -> Ownership {
+		self.classify_ownership(ty)
 	}
 
 	/// [`TypeStore::ownership`], walking the type: aliases (recursive
@@ -145,11 +130,11 @@ impl TypeStore {
 		})
 	}
 
-	pub fn is_structure(&mut self, ty: TypeId) -> bool {
+	pub fn is_structure(&self, ty: TypeId) -> bool {
 		self.ownership(ty) == Ownership::Structure
 	}
 
-	pub fn is_unique(&mut self, ty: TypeId) -> bool {
+	pub fn is_unique(&self, ty: TypeId) -> bool {
 		self.ownership(ty) == Ownership::Unique
 	}
 }

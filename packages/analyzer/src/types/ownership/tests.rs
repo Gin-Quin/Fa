@@ -400,7 +400,7 @@ fn late_payloads_are_reclassified_and_global_views_read_the_same_category() {
 	types.set_payloads(nominal, vec![task]);
 	assert!(types.is_unique(member));
 	let published = types.merger(None).ty(member);
-	let mut reader = TypeStore::view(&global);
+	let reader = TypeStore::view(&global);
 	assert!(reader.is_unique(published));
 }
 
@@ -472,7 +472,7 @@ fn recursive_generic_instances_classify_substituted_payloads() {
 	let unique = types.recursive_reference(key, "Generic", &[task], true);
 	assert!(types.is_unique(unique));
 	let published = types.merger(None).ty(unique);
-	let mut reader = TypeStore::view(&types.global);
+	let reader = TypeStore::view(&types.global);
 	assert!(reader.is_unique(published));
 }
 
@@ -573,7 +573,7 @@ fn every_shape_of_the_page_table_has_its_category() {
 }
 
 #[test]
-fn a_recursive_reference_is_classified_again_once_its_target_is_set() {
+fn a_recursive_reference_is_unresolved_until_its_target_is_set() {
 	let mut types = TypeStore::new();
 	let module = types.module("ownership");
 	let key = types.decl_key(module, &["Tree"], 0);
@@ -581,28 +581,25 @@ fn a_recursive_reference_is_classified_again_once_its_target_is_set() {
 	let children = types.array(rec);
 	assert_eq!(types.ownership(rec), Ownership::Unresolved);
 	assert_eq!(types.ownership(children), Ownership::Unresolved);
-	assert!(
-		types.ownership_cache.is_empty(),
-		"no incomplete answer is cached"
-	);
 	let next = types.optional(rec);
 	let next = field(&mut types, "next", next);
 	let value = field(&mut types, "value", TypeId::INTEGER);
 	let node = types.object(&[value, next], None);
 	types.set_rec_target(rec, node);
 	assert!(types.is_structure(rec) && types.is_structure(children));
-	assert_eq!(types.ownership_cache.get(&rec), Some(&Ownership::Structure));
 }
 
 #[test]
-fn known_uniqueness_is_cached_even_beside_an_unfinished_part() {
+fn known_uniqueness_wins_over_an_unfinished_part() {
 	let mut types = TypeStore::new();
 	let module = types.module("ownership");
 	let key = types.decl_key(module, &["Later"], 0);
 	let unfinished = types.recursive_reference(key, "Later", &[], true);
 	let task = task(&mut types);
-	let pair = types.tuple(&[unfinished, task]);
-	assert!(types.is_unique(pair));
-	types.set_rec_target(unfinished, TypeId::STRING);
-	assert!(types.is_unique(pair) && types.ownership_cache.contains_key(&pair));
+	for pair in [
+		types.tuple(&[unfinished, task]),
+		types.tuple(&[task, unfinished]),
+	] {
+		assert!(types.is_unique(pair));
+	}
 }

@@ -306,8 +306,6 @@ pub struct TypeStore {
 	/// their unfoldings (coinduction).
 	pub(crate) rec_assumptions: Vec<(TypeId, TypeId)>,
 	pub(crate) assign_cache: FxHashMap<(TypeId, TypeId, Mode), Result<(), Reason>>,
-	/// The final ownership categories ([`TypeStore::ownership`]).
-	pub(crate) ownership_cache: FxHashMap<TypeId, crate::types::Ownership>,
 	/// Counts the reads of incomplete types (payloads not set yet, a
 	/// recursive reference without its target, a parameter whose bounds are
 	/// not resolved yet): a relation that read one is not cached (P9), so
@@ -366,7 +364,6 @@ impl TypeStore {
 			visible: None,
 			rec_assumptions: Vec::new(),
 			assign_cache: FxHashMap::default(),
-			ownership_cache: FxHashMap::default(),
 			incomplete_reads: std::sync::atomic::AtomicU32::new(0),
 			pending_bounds: FxHashSet::default(),
 			scratch: Vec::new(),

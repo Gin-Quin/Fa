@@ -109,7 +109,7 @@ use rustc_hash::FxHashMap;
 use fa_parser::TypedSyntaxTree;
 
 use crate::analysis::{Analysis, NodeFlags};
-use crate::diagnostics::{self, Code, Diagnostic, Location, SourceSpan, codes};
+use crate::diagnostics::{self, Code, Diagnostic, Location, SourceSpan, TextEdit, codes};
 use crate::flow::facts::FactStore;
 use crate::flow::{FlowState, Places};
 use crate::ids::{FileId, NodeId, PlaceId, ScopeId, SymbolId, TypeId};
@@ -544,10 +544,9 @@ pub struct Walker<'s> {
 	/// The captured locals each closure writes, with the write (by lambda
 	/// node): `REF021` if it escapes.
 	pub(crate) closure_writes: FxHashMap<NodeId, Vec<(SymbolId, NodeId)>>,
-	/// The loop and function depths of each local's declaration (`moves.rs`).
-	pub(crate) declaration_depths: FxHashMap<SymbolId, (u32, u32)>,
-	/// The last use of each local so far (`moves.rs`).
-	pub(crate) last_uses: FxHashMap<SymbolId, moves::LastUse>,
+	/// The locals each node reads (`moves.rs`): a name, a name through a
+	/// `use` alias, a call of a local function that captures them.
+	pub(crate) move_reads: FxHashMap<NodeId, smallvec::SmallVec<[SymbolId; 1]>>,
 	/// The value nodes in a copy position (`moves.rs`).
 	pub(crate) copy_sites: rustc_hash::FxHashSet<NodeId>,
 	/// The providers of the requirements of the call being applied.
@@ -748,8 +747,7 @@ pub fn analyze(session: &mut Session, file: FileId) {
 		previous_reference: FxHashMap::default(),
 		effect_type: None,
 		call_providers: Vec::new(),
-		declaration_depths: FxHashMap::default(),
-		last_uses: FxHashMap::default(),
+		move_reads: FxHashMap::default(),
 		copy_sites: rustc_hash::FxHashSet::default(),
 		effect_types: FxHashMap::default(),
 		closure_writes: FxHashMap::default(),
@@ -1450,6 +1448,17 @@ impl Walker<'_> {
 			},
 			with_articles(message.into()),
 		)
+	}
+
+	/// An edit of a fix: `replacement` in place of `span` of the file.
+	pub fn edit(&self, span: SourceSpan, replacement: impl Into<String>) -> TextEdit {
+		TextEdit {
+			location: Location {
+				file: self.file,
+				span,
+			},
+			replacement: replacement.into(),
+		}
 	}
 
 	/// The `AN001` stub of a construct not handled yet: reported once, type

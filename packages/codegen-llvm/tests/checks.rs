@@ -2360,14 +2360,16 @@ console.log(items, stable, words, maybe)
 	}
 
 	#[test]
-	fn references_and_captures_keep_early_returns_on_the_copy_path() {
+	fn an_early_return_moves_past_a_reference_and_a_call_on_the_other_path() {
+		// the alias and the local function are read only after the `if`:
+		// the control-flow liveness lets the returned local move
 		let ir = ir_of(
 			"return-aliased-local",
 			include_str!("programs/return-local-ownership.fa"),
 		);
 		for name in ["fa.referenced", "fa.captured"] {
 			let body = function(&ir, name);
-			assert!(body.contains("@fa.copy"), "{body}");
+			assert!(!body.contains("@fa.copy"), "{body}");
 		}
 	}
 

@@ -1,6 +1,5 @@
 # The programs the native-freestanding target doesn't pass yet, with the reason
 # (`tests/programs.rs`): any other compile error fails.
-analyzer/tests/cases/advanced/05-the-reference-checker/absent-designation-optional-chain.fa: runtime: `?.` through a reference that designates nothing reads the absent storage (design/todo.md, "Native `?.` through an absent reference")
 analyzer/tests/cases/comptime/for-per-item.fa: main.fa:19:14: a value of type `Void` is not supported by the native backend yet
 analyzer/tests/cases/modules/field-defaults-across-files.fa: target limit: formatting Float, Float32 or Percentage values needs libc snprintf; build for native
 analyzer/tests/cases/std/json-defaults-across-files.fa: target limit: std.json requires libc (AN004); build for native
@@ -81,3 +80,4 @@ cli/tests/programs/pool-direct-reference-removal.fa: line 3: delete/take accepts
 analyzer/tests/cases/values/19-do-blocks-and-block-values/T-DO-4.fa: line 2: a value of type `Void` is not supported by the native backend yet (a `do` block whose only value is `none`, read as an optional)
 # task local-captures: native local closures (design/todo.md)
 analyzer/tests/cases/review/local-function-body-captures-unlowered-valid.fa: line 8: a local function calling another one that captures (a closure) and line 28: a captured `Iterator<Integer>` are not supported by the native backend yet (design/todo.md, native local closures)
+analyzer/tests/cases/value-semantics/ownership-union-moves.fa: line 8: storing this value in a union is not supported by the native backend yet (an `Array<Integer>` returned as `Array<Integer> | String`)

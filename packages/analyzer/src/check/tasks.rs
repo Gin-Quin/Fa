@@ -38,7 +38,8 @@ use crate::diagnostics::codes::advanced::{
 	CONC010, CONC014, CONC015, CONC016, CONC017, CONC018, CONC019, REF013,
 };
 use crate::diagnostics::codes::types::{FN063, FN084};
-use crate::diagnostics::codes::values::E_TYPE_1;
+use crate::diagnostics::codes::values::{E_ERR_8, E_TYPE_1};
+use crate::diagnostics::{Fix, SourceSpan};
 use crate::ids::{NodeId, ParamId, PlaceId, SymbolId, TypeId};
 use crate::modules::FileRole;
 use crate::symbols::{Resolution, ScopeKind, SymbolKind};
@@ -255,19 +256,12 @@ impl Walker<'_> {
 		}
 		let operand = self.strip_groups(value);
 		// `await try f()`: the `try` goes first (errors.md, `E-ERR-8`)
-		if let View::Try(inner) = self.view(self.parenthesized(value))
-			&& self
-				.reported_once
-				.insert((n, crate::diagnostics::codes::values::E_ERR_8.id))
-		{
-			let inner = self.tree.text(inner.index()).to_string();
-			let diagnostic = self.diagnostic(
-				&crate::diagnostics::codes::values::E_ERR_8,
-				n,
-				format!("`try` is written before `await`: write `try await {inner}`"),
-			);
-			self.report(diagnostic);
+		// (reported once the operand is checked: its fix reads its type)
+		let misordered = match self.view(self.parenthesized(value)) {
+			View::Try(inner) => Some(inner),
+			_ => None,
 		}
+		.filter(|_| self.reported_once.insert((n, E_ERR_8.id)));
 		let ty = match self.view(operand) {
 			View::Call { callee, .. } => {
 				self.tasks.modes.insert(operand, Mode::Awaited);
@@ -285,6 +279,19 @@ impl Walker<'_> {
 				self.await_task(n, operand, ty, false)
 			}
 		};
+		if let Some(inner) = misordered {
+			let text = self.tree.text(inner.index()).to_string();
+			let diagnostic = self.diagnostic(
+				&E_ERR_8,
+				n,
+				format!("`try` is written before `await`: write `try await {text}`"),
+			);
+			let diagnostic = match self.order_fix(n, self.parenthesized(value), inner) {
+				Some(fix) => diagnostic.with_fix(fix),
+				None => diagnostic,
+			};
+			self.report(diagnostic);
+		}
 		// the awaited tasks end, and their borrows with them
 		self.end_tasks_of(operand);
 		// other tasks may run here: what is known of module-level values goes (A2)
@@ -2362,6 +2369,91 @@ pub(crate) struct Borrow {
 	writes: Vec<PlaceId>,
 	/// It gets a requirement from a `provide` of the code around it.
 	provided: bool,
+}
+
+impl Walker<'_> {
+	/// The fix of `await try operand` (`E-ERR-8`): `try` moved before
+	/// `await`. Only where it is certain: the operand is a call whose
+	/// result is not and may not be a `Task` (its analysed type, and the
+	/// declared return of its function: a type parameter may be one), since
+	/// `try await f()` would then give the task, outside the operand of a
+	/// `catch` (which may handle the error instead), and not in a pair
+	/// holding another `await` (`await try await f()`), whose order one swap
+	/// doesn't prove.
+	fn order_fix(&self, awaited: NodeId, keyword: NodeId, operand: NodeId) -> Option<Fix> {
+		let call = self.strip_groups(operand);
+		let View::Call { callee, .. } = self.view(call) else {
+			return None;
+		};
+		let may_be_task = |ty: TypeId| {
+			self.s.types.is_recovering(ty)
+				|| matches!(
+					self.s.types.kind(ty),
+					TypeKind::Task(..) | TypeKind::Param(_) | TypeKind::ImplicitParam(..)
+				)
+		};
+		let async_task_factory = may_be_task(self.type_of(call))
+			|| match self.s.types.kind(self.type_of(callee)) {
+				TypeKind::Function(signature) => may_be_task(self.s.types.sig(signature).ret),
+				_ => true,
+			};
+		if async_task_factory || self.inside_catch() || self.is_awaited_try_operand(awaited) {
+			return None;
+		}
+		let start = self.span(awaited).start;
+		Some(Fix {
+			title: "Write `try` before `await`".to_string(),
+			edits: vec![
+				self.edit(SourceSpan::new(start, start), "try "),
+				self.edit(self.keyword_removal(self.span(keyword).start), ""),
+			],
+		})
+	}
+
+	/// Whether an `await` is the operand of a `try` that is awaited
+	/// (`await try await f()`): the outer pair is an `E-ERR-8` too.
+	fn is_awaited_try_operand(&self, awaited: NodeId) -> bool {
+		let outer = |node: NodeId| {
+			let mut current = self.parent(node)?;
+			while let View::Group(_) = self.view(current) {
+				current = self.parent(current)?;
+			}
+			Some(current)
+		};
+		outer(awaited).is_some_and(|keyword| {
+			matches!(self.view(keyword), View::Try(_))
+				&& outer(keyword).is_some_and(|node| matches!(self.view(node), View::Await(_)))
+		})
+	}
+
+	/// The span of the keyword `try` at `start` with the horizontal space
+	/// after it, or before it when a line break or a comment follows: the
+	/// comments, line breaks and indentation stay.
+	fn keyword_removal(&self, start: u32) -> SourceSpan {
+		let source = self.tree.source.as_bytes();
+		let end = start as usize + "try".len();
+		let horizontal = |byte: &u8| *byte == b' ' || *byte == b'\t';
+		let after = source[end..]
+			.iter()
+			.take_while(|byte| horizontal(byte))
+			.count();
+		let next = &source[end + after..];
+		let line_end = next.is_empty() || next.starts_with(b"\n") || next.starts_with(b"\r");
+		let before = source[..start as usize]
+			.iter()
+			.rev()
+			.take_while(|byte| horizontal(byte))
+			.count();
+		// the indentation of a line starting with `try` stays
+		let indented = matches!(source[..start as usize - before].last(), None | Some(b'\n'));
+		if (line_end || next.starts_with(b"--")) && !indented {
+			SourceSpan::new(start - before as u32, end as u32)
+		} else if line_end {
+			SourceSpan::new(start, end as u32)
+		} else {
+			SourceSpan::new(start, (end + after) as u32)
+		}
+	}
 }
 
 #[cfg(test)]

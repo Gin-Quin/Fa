@@ -1,8 +1,10 @@
-//! Conversion of the backend's diagnostics (byte spans) to LSP diagnostics.
+//! Conversion of the backend's diagnostics (byte spans) to LSP diagnostics,
+//! and of their fixes to quick fixes.
 
 use tower_lsp::lsp_types::{
-	Diagnostic, DiagnosticRelatedInformation, DiagnosticSeverity, DiagnosticTag, Location,
-	NumberOrString, Url,
+	CodeAction, CodeActionKind, CodeActionOrCommand, Diagnostic, DiagnosticRelatedInformation,
+	DiagnosticSeverity, DiagnosticTag, DocumentChanges, Location, NumberOrString, OneOf,
+	OptionalVersionedTextDocumentIdentifier, Range, TextDocumentEdit, TextEdit, Url, WorkspaceEdit,
 };
 
 use crate::backend::{FileDiagnostic, Severity};
@@ -54,6 +56,81 @@ pub fn to_lsp_diagnostic<'a>(
 	}
 }
 
+/// The quick fixes of a diagnostic of the document `uri` when it is under
+/// `range` (the selection or the caret of the editor) and `only` (the kinds
+/// asked for, all without it) admits quick fixes: one action per fix, its
+/// edits tied to the version of the document their ranges were computed for.
+pub fn code_actions<'a>(
+	diagnostic: &FileDiagnostic,
+	uri: &Url,
+	document: &Document,
+	range: Range,
+	only: Option<&[CodeActionKind]>,
+	encoding: PositionEncoding,
+	find_document: impl Fn(&Url) -> Option<&'a Document>,
+) -> Vec<CodeActionOrCommand> {
+	let quick_fixes = only.is_none_or(|kinds| {
+		kinds
+			.iter()
+			.any(|kind| kind.as_str().is_empty() || *kind == CodeActionKind::QUICKFIX)
+	});
+	if diagnostic.fixes.is_empty() || !quick_fixes {
+		return Vec::new();
+	}
+	let converted = to_lsp_diagnostic(diagnostic, document, encoding, find_document);
+	if !under(converted.range, range) {
+		return Vec::new();
+	}
+	diagnostic
+		.fixes
+		.iter()
+		.map(|fix| {
+			let edits = fix
+				.edits
+				.iter()
+				.map(|edit| {
+					OneOf::Left(TextEdit {
+						range: document.range(edit.span, encoding),
+						new_text: edit.new_text.clone(),
+					})
+				})
+				.collect();
+			let changes = DocumentChanges::Edits(vec![TextDocumentEdit {
+				text_document: OptionalVersionedTextDocumentIdentifier {
+					uri: uri.clone(),
+					version: Some(document.version),
+				},
+				edits,
+			}]);
+			CodeActionOrCommand::CodeAction(CodeAction {
+				title: fix.title.clone(),
+				kind: Some(CodeActionKind::QUICKFIX),
+				diagnostics: Some(vec![converted.clone()]),
+				edit: Some(WorkspaceEdit {
+					document_changes: Some(changes),
+					..Default::default()
+				}),
+				is_preferred: Some(true),
+				..Default::default()
+			})
+		})
+		.collect()
+}
+
+/// Whether the editor's selection (or caret) is on a diagnostic's range,
+/// both half-open: a caret right after the diagnostic is not on it.
+fn under(diagnostic: Range, selection: Range) -> bool {
+	match (
+		selection.start == selection.end,
+		diagnostic.start == diagnostic.end,
+	) {
+		(true, true) => selection.start == diagnostic.start,
+		(true, false) => diagnostic.start <= selection.start && selection.start < diagnostic.end,
+		(false, true) => selection.start <= diagnostic.start && diagnostic.start < selection.end,
+		(false, false) => selection.start < diagnostic.end && diagnostic.start < selection.end,
+	}
+}
+
 #[cfg(test)]
 mod tests {
 	use fa_parser::SourceSpan;
@@ -74,6 +151,7 @@ mod tests {
 			span,
 			related: Vec::new(),
 			unnecessary: false,
+			fixes: Vec::new(),
 		}
 	}
 
@@ -159,5 +237,88 @@ mod tests {
 		assert_eq!(related[1].location.uri, uri("b.fa"));
 		assert_eq!(related[1].location.range.start, Position::new(1, 0));
 		assert_eq!(converted.range.start, Position::new(1, 0));
+	}
+
+	/// The fix of `E-ERR-8` is offered where the diagnostic is, in the
+	/// positions of the editor, and leaves no diagnostic once applied.
+	#[test]
+	fn a_fix_is_a_quick_fix_of_the_range_of_its_diagnostic() {
+		use std::sync::Arc;
+
+		use crate::backend::AnalysisBackend;
+
+		let uri = uri("main.fa");
+		let source = "async function one = (): Integer throws ParseError => try Integer.parse(\"1\")\n\
+			async function total = (): Integer throws ParseError => await try one()\n";
+		let document = Document::new(source.into(), 1);
+		let mut backend = crate::analyzer_backend::AnalyzerBackend::new();
+		backend.set_document(&uri, Arc::from(source));
+		let diagnostics = backend.diagnostics(&uri);
+		let [diagnostic] = diagnostics.as_slice() else {
+			panic!("{diagnostics:?}")
+		};
+		let range = Range::new(Position::new(1, 56), Position::new(1, 56));
+		let actions = |range: Range, only: Option<&[CodeActionKind]>| {
+			code_actions(
+				diagnostic,
+				&uri,
+				&document,
+				range,
+				only,
+				PositionEncoding::Utf16,
+				|_| None,
+			)
+		};
+		let found = actions(range, Some(&[CodeActionKind::QUICKFIX]));
+		let [CodeActionOrCommand::CodeAction(action)] = found.as_slice() else {
+			panic!("{found:?}")
+		};
+		assert_eq!(action.title, "Write `try` before `await`");
+		let Some(DocumentChanges::Edits(changes)) = &action.edit.as_ref().unwrap().document_changes
+		else {
+			panic!("{action:?}")
+		};
+		let [change] = changes.as_slice() else {
+			panic!("{changes:?}")
+		};
+		// tied to the version the ranges were computed for
+		assert_eq!(change.text_document.version, Some(1));
+		let edits: Vec<&TextEdit> = change
+			.edits
+			.iter()
+			.map(|edit| match edit {
+				OneOf::Left(edit) => edit,
+				OneOf::Right(annotated) => &annotated.text_edit,
+			})
+			.collect();
+		assert_eq!(
+			edits,
+			[
+				&TextEdit {
+					range: Range::new(Position::new(1, 56), Position::new(1, 56)),
+					new_text: "try ".into()
+				},
+				&TextEdit {
+					range: Range::new(Position::new(1, 62), Position::new(1, 66)),
+					new_text: String::new()
+				}
+			]
+		);
+		let mut fixed = source.to_string();
+		for edit in edits.iter().rev() {
+			let start = document.offset(edit.range.start, PositionEncoding::Utf16);
+			let end = document.offset(edit.range.end, PositionEncoding::Utf16);
+			fixed.replace_range(start..end, &edit.new_text);
+		}
+		backend.set_document(&uri, Arc::from(fixed));
+		assert_eq!(backend.diagnostics(&uri), Vec::new());
+		// elsewhere, right after the diagnostic (its end is excluded), or
+		// when other kinds than quick fixes are asked for: no action
+		assert!(actions(Range::new(Position::new(0, 0), Position::new(0, 3)), None).is_empty());
+		let end = Position::new(1, 71);
+		assert!(actions(Range::new(end, end), None).is_empty());
+		let before = Position::new(1, 70);
+		assert_eq!(actions(Range::new(before, before), None).len(), 1);
+		assert!(actions(range, Some(&[CodeActionKind::REFACTOR])).is_empty());
 	}
 }

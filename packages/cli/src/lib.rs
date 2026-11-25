@@ -60,6 +60,7 @@ mod offline;
 mod preview;
 mod project;
 mod report;
+mod rewrite;
 mod run;
 mod sha256;
 mod streaming;
@@ -329,34 +330,60 @@ fn on_selection(
 	argument: Option<&Path>,
 	implements: Implements,
 	command: &str,
-	mut run: impl FnMut(Option<&Path>) -> i32,
+	run: impl FnMut(Option<&Path>) -> i32,
 ) -> i32 {
+	match select(argument, implements, command) {
+		Ok(selection) => run_selection(&selection, command, true, run),
+		Err(code) => code,
+	}
+}
+
+/// What a command selects; the error is printed (`Err` holds the exit
+/// code), as is the message of a workspace without such a package (`Err(0)`).
+fn select(
+	argument: Option<&Path>,
+	implements: Implements,
+	command: &str,
+) -> Result<Selection, i32> {
 	let selection = match workspace::select(argument, implements) {
 		Ok(selection) => selection,
 		Err(message) => {
 			crate::color::eprintln_message(&message);
-			return 1;
+			return Err(1);
 		}
 	};
+	if let Selection::Packages(packages) = &selection
+		&& packages.is_empty()
+	{
+		let why = match implements {
+			Implements::All => {
+				"the workspace has no package yet: create one in `packages/` with `fa new package <name>`"
+			}
+			Implements::Application => {
+				"no package of the workspace has an application (`application/main.fa`)"
+			}
+			Implements::Tests => "no package of the workspace has test files (`*.test.fa`)",
+		};
+		eprintln!("fa {command}: {why}");
+		return Err(0);
+	}
+	Ok(selection)
+}
+
+/// Runs a command on a selection, with a header per package of several
+/// when `headers`; returns the first failing exit code.
+fn run_selection(
+	selection: &Selection,
+	command: &str,
+	headers: bool,
+	mut run: impl FnMut(Option<&Path>) -> i32,
+) -> i32 {
 	match selection {
 		Selection::One(path) => run(path.as_deref()),
 		Selection::Packages(packages) => {
-			if packages.is_empty() {
-				let why = match implements {
-					Implements::All => {
-						"the workspace has no package yet: create one in `packages/` with `fa new package <name>`"
-					}
-					Implements::Application => {
-						"no package of the workspace has an application (`application/main.fa`)"
-					}
-					Implements::Tests => "no package of the workspace has test files (`*.test.fa`)",
-				};
-				eprintln!("fa {command}: {why}");
-				return 0;
-			}
 			let mut code = 0;
-			for (name, directory) in &packages {
-				if packages.len() > 1 {
+			for (name, directory) in packages {
+				if headers && packages.len() > 1 {
 					eprintln!("fa {command}: package `{name}` ({})", directory.display());
 				}
 				let result = run(Some(directory));
@@ -448,13 +475,16 @@ fn new(arguments: &[OsString]) -> i32 {
 	}
 }
 
-/// `fa check [<file.fa> | <package>] [--format=text|json]`.
+/// `fa check [<file.fa> | <package>] [--format=text|json] [--fix]`.
 fn check(arguments: &[OsString]) -> i32 {
 	let mut format = report::Format::Text;
+	let mut fix = false;
 	let mut paths = Vec::new();
 	for argument in arguments {
 		let text = argument.to_string_lossy();
-		if let Some(value) = report::Format::option(&text) {
+		if text == "--fix" {
+			fix = true;
+		} else if let Some(value) = report::Format::option(&text) {
 			let Ok(value) = value else {
 				eprintln!("fa check: `{text}`: write `--format=text` or `--format=json`");
 				return USAGE;
@@ -471,24 +501,75 @@ fn check(arguments: &[OsString]) -> i32 {
 		Ok(path) => path,
 		Err(code) => return code,
 	};
-	on_selection(path.as_deref(), Implements::All, "check", |path| {
-		check_one(path, format)
-	})
+	// the files edited are the project's, never reached through a link
+	if fix
+		&& let Some(path) = &path
+		&& let Some(link) = path
+			.ancestors()
+			.find(|part| fs::symlink_metadata(part).is_ok_and(|metadata| metadata.is_symlink()))
+	{
+		eprintln!(
+			"fa check: `{}` is a symbolic link: `--fix` edits only the files of the project, not through a link",
+			link.display()
+		);
+		return 1;
+	}
+	// every selected package is fixed before any is checked: a fix in a
+	// package another one uses must not leave the other's old error
+	let selection = match select(path.as_deref(), Implements::All, "check") {
+		Ok(selection) => selection,
+		Err(code) => return code,
+	};
+	let fixed = if fix {
+		run_selection(&selection, "check", false, fix_one)
+	} else {
+		0
+	};
+	let checked = run_selection(&selection, "check", true, |path| check_one(path, format));
+	if checked == 0 { fixed } else { checked }
 }
 
 /// `fa check` of one file or package.
 fn check_one(path: Option<&Path>, format: report::Format) -> i32 {
+	let Some((report, errors)) = diagnose(path) else {
+		return 1;
+	};
+	report.print(format);
+	i32::from(errors)
+}
+
+/// `fa check --fix` of one file or package: the fixes of its diagnostics
+/// applied, one line per file changed and per failure on stderr; 1 when a
+/// file couldn't be fixed.
+fn fix_one(path: Option<&Path>) -> i32 {
+	let Some((report, _)) = diagnose(path) else {
+		return 1;
+	};
+	let fixed = report.apply_fixes();
+	for (path, count) in &fixed.changed {
+		let plural = if *count == 1 { "" } else { "es" };
+		eprintln!("{path}: {count} fix{plural} applied");
+	}
+	for failure in &fixed.failures {
+		crate::color::eprintln_message(failure);
+	}
+	i32::from(!fixed.failures.is_empty())
+}
+
+/// The diagnostics of one file or package, and whether one is an error;
+/// `None` when it can't be loaded (the message is printed).
+fn diagnose(path: Option<&Path>) -> Option<(report::Report, bool)> {
 	// a package: on the parallel and streaming pipeline (`streaming.rs`)
 	if pipeline_enabled()
 		&& let Some(project) = streaming::locate(path)
 	{
-		return streaming::check(project, format);
+		return streaming::diagnose(project);
 	}
 	let loaded = match Loaded::load(path, "bun") {
 		Ok(loaded) => loaded,
 		Err(message) => {
 			crate::color::eprintln_message(&message);
-			return 1;
+			return None;
 		}
 	};
 	let mut report = timings::phase("render", || loaded.report());
@@ -519,8 +600,7 @@ fn check_one(path: Option<&Path>, format: report::Format) -> i32 {
 			report.merge_target(other.report(), target);
 		}
 	}
-	report.print(format);
-	i32::from(errors)
+	Some((report, errors))
 }
 
 /// Prints the error that stopped the load of a package for another target

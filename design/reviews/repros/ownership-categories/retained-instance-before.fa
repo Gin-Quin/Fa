@@ -1,0 +1,4 @@
+type Choice<Item> = Union { Data = Item, Empty }
+type UnusedAfterEdit = Choice<"old">
+type ReusedAfterEdit = Choice<"reused">
+type OldBox = Choice<Array<Integer>>

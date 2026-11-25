@@ -17,7 +17,7 @@ Unique ownership takes precedence: an array of resources is unique, not a copyab
 
 ### Ordinary values
 
-Numbers, booleans, `none`, ranges, enumerations, flags, strings, and nonrecursive objects, tuples, optionals and unions containing only ordinary values have value semantics. Assignment leaves both values usable. Strings are ordinary values: a string is an immutable sequence; `+=` replaces a variable's value, and never changes another string.
+Numbers, booleans, `none`, ranges, enumerations, flags, strings, and nonrecursive objects, tuples, optionals, unions, `CArray` and `InlineArray` values containing only ordinary data have value semantics. Assignment leaves both values usable. Strings are ordinary values: a string is an immutable sequence; `+=` replaces a variable's value, and never changes another string.
 
 ```fa
 mutable person = { name = "Ana", age = 20 }
@@ -32,11 +32,11 @@ An object whose only non-scalar fields are strings is ordinary. `String` never r
 
 ### Structures
 
-A **structure** is a collection, a value of a recursive type, or any value owning one transitively through fields, tuples, optionals or unions. Its owned data can grow without a bound given by the type, so it is never copied silently: its last use moves, and otherwise keeping two owners needs `copy` (`MEM004`). This category excludes scalars, strings, ranges, enumerations, flags, and nonrecursive objects, tuples, optionals and unions made only of those. Unique ownership still takes precedence; references borrow and shared handles keep identity rather than duplicating their payload.
+A **structure** is an unbounded collection, a value of a recursive type, or any value owning either transitively through fields, tuples, optionals or unions. Its owned data can grow without a bound given by the type, so it is never copied silently: its last use moves, and otherwise keeping two owners needs `copy` (`MEM004`). This category excludes scalars, strings, ranges, enumerations, flags, and nonrecursive objects, tuples, optionals and unions made only of those. Unique ownership still takes precedence; references borrow and shared handles keep identity rather than duplicating their payload.
 
-The collection types are `Bytes`, `Array`, `GrowingArray`, `Set`, `GrowingSet`, `Map`, `GrowingMap`, `Pool`, `GrowingPool`, `Columnar`, `GrowingColumnar` and `OrderedColumnar`. This includes tables represented by maps or columnars, and a relation collection when materialized as an owned value. A relation field itself is a link, not an owned copy of its targets.
+The unbounded collection types are `Bytes`, `Array`, `GrowingArray`, `Set`, `GrowingSet`, `Map`, `GrowingMap`, `Pool`, `GrowingPool`, `Columnar`, `GrowingColumnar` and `OrderedColumnar`. This includes tables represented by maps or columnars, and a relation collection when materialized as an owned value. A relation field itself is a link, not an owned copy of its targets.
 
-An object owns a structure when one of its data fields is a collection, a recursive value, or owns one transitively. Tuples, optionals and unions own the structures in their items or alternatives; named-union payloads follow the same rule. A union is copyable only if every remaining alternative is copyable. Narrowing to a particular alternative uses that alternative's category. A fixed inline `CArray` inherits its item category; its fixed inline storage alone does not make it an owning collection. References and shared handles stop this traversal: a reference borrows its target, a synchronization handle shares its state.
+An object owns a structure when one of its data fields is a collection, a recursive value, or owns one transitively. Tuples, optionals and unions own the structures in their items or alternatives; named-union payloads follow the same rule. A union is copyable only if every remaining alternative is copyable. Narrowing to a particular alternative uses that alternative's category. A fixed inline `CArray` or bounded `InlineArray` owns its initialized items; fixed inline storage alone does not make it a structure. An `InlineArray` of ordinary items is ordinary; structure or unique items propagate their category. Copying synchronization handles inside one preserves their shared state. See [inline arrays](/collections/inline-arrays#ownership-and-values). References and shared handles stop this traversal: a reference borrows its target, a synchronization handle shares its state.
 
 ```fa
 mutable original = { items = [1, 2] }
@@ -63,6 +63,8 @@ mutable duplicate = copy bytes
 duplicate[0] = 72
 console.log(bytes[0], duplicate[0]) -- 104 72
 ```
+
+The open `Error` type is conservatively a structure, never unique: a last use moves it, and keeping both values needs `copy` (`MEM004`). A concrete error member uses its payload's category. See [errors](/values/errors#declaring-error-types).
 
 A copy preserves contents, not spare capacity. Reserve the destination separately if it needs more room.
 
@@ -237,7 +239,7 @@ An implicit function adapter cannot copy a resource result into a plain data res
 
 ### Shared handles
 
-`Mutex`, `AtomicInteger`, `AtomicBoolean` and `Channel` handles share identity: assignment or `copy` gives access to the same state. An explicit copy of a composite containing both a handle and a structure duplicates its owned data independently and retains the handle; keeping both composites requires `copy`. Sharing a handle does not authorize an unprotected borrow of its payload.
+`Mutex`, `AtomicInteger`, `AtomicBoolean` and `Channel` handles share identity: assignment or `copy` gives access to the same state. An object, tuple, optional or union containing only ordinary values and these handles has ordinary value semantics: its data copies as values and its handles keep their identity. An explicit copy of a composite containing both a handle and a structure duplicates its owned data independently and retains the handle; keeping both composites requires `copy`. Sharing a handle does not authorize an unprotected borrow of its payload.
 
 ```fa
 use { Mutex } = std.concurrency
@@ -447,9 +449,13 @@ Copy/read/write/drop operations and binary worker codecs are generated at build 
 
 ### Integration status
 
-The `copy` syntax and existing copy operations are available in this slice. The category predicates, `MEM004`, complete `MEM003`, alias/branch/loop moves, unique-resource borrows, portable generic/capture conditions, recursive moves and binary transport are the subsequent ownership slices. The rules above are the specification those slices must satisfy; current acceptance of a prohibited copy is not permission to rely on it.
+The category of a type is one query of the type store, `TypeStore::ownership` (`packages/analyzer/src/types/ownership.rs`): an iterative walk of the owned data (fields other than relations and methods, collection items and keys, tuple items, union alternatives, the payloads a named union's mask selects, recursive targets) that stops at every boundary of the table (a Task, a resource, a built-in lifetime owner, a synchronization handle, a type parameter); a cycle of owned data is a structure. A walk that reads an unfinished declaration answers `Unresolved`, unless it finds a unique value. The answer is not cached.
+
+The `copy` syntax and existing copy operations are available in this slice. The category query exists; its use by the checks, `MEM004`, complete `MEM003`, alias/branch/loop moves, unique-resource borrows, portable generic/capture conditions, recursive moves and binary transport are the subsequent ownership slices. The rules above are the specification those slices must satisfy; current acceptance of a prohibited copy is not permission to rely on it.
 
 The analyzer applies the rule of code that runs later in its conservative form: a binding read by such code (the captures of an escaping closure, of a local function used as a value, of a started block, of a started call and its arguments, of a `watch` body or `derived` value, and a module-level binding read by any function body) is in use until the end of its scope, so no read of it is a move (`read_later` in `check/moves.rs`). A callback that does not escape and a direct call of a local function don't pin what they read. A liveness graph of function values is the next slice.
+
+The last use itself is decided once, in the analyzer, from the control flow of each body (`check/moves/graph.rs`): one event per node that reads a local (a name, a name through a `use` alias, the captures of a lambda where it is created, the captures of a local function where it is called), defines one (a declaration, an assignment of the whole name), stores a value or can fail; edges for the sequence, the branches of `if`, `when`, `and`, `or` and `??`, the back edge of a loop, `break`, `continue`, `return`, and the failure edge to the lexical `catch`. A call reads again, when it finishes, the places given to it (its receiver and arguments, through fields, items and branch results, and what a lambda argument captures), so an earlier argument stays borrowed while a later one is evaluated; a stored argument is transferred instead. A store of a conditional or a block is a store of each branch's result. One backward pass over bit sets gives, after each store of a whole `let` or `mutable` binding whose type owns memory, the locals a later event may still read; the store gets `MOVE` when its source is not among them. A pattern binding, a parameter, a loop variable, a `use` alias and a field are not sources of a move yet.
 
 ### Complete-owner link operations
 

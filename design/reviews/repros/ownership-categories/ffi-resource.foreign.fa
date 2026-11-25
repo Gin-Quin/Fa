@@ -1,0 +1,4 @@
+type Held = CStruct {
+	value: Int32
+	function destroy = (self) => {}
+}

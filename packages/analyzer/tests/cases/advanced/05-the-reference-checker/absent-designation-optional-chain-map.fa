@@ -1,0 +1,8 @@
+-- `?.length` through an absent `Map` lookup is `none` (natively too, at -O0).
+-- opt-level: 0
+function size = (key: String): Integer => {
+	let groups: Map<String, Array<Integer>> = [("a", [1, 2])]
+	use group = groups.get(key)
+	group?.length ?? -1
+}
+console.log(size("a"), size("b"))   -- prints: 2 -1

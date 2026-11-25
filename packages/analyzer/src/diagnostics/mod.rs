@@ -90,6 +90,22 @@ pub struct Location {
 	pub span: SourceSpan,
 }
 
+/// One edit of a fix: a span of the file and the text that replaces it (an
+/// empty span inserts). Every edit of a fix applies to the original text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TextEdit {
+	pub location: Location,
+	pub replacement: String,
+}
+
+/// A correction that is certainly what the programmer meant, applied without
+/// a choice: by `fa check --fix` and as an editor's quick fix.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Fix {
+	pub title: String,
+	pub edits: Vec<TextEdit>,
+}
+
 /// A diagnostic: a code, a message written to be acted upon, and related spans.
 #[derive(Clone, Debug)]
 pub struct Diagnostic {
@@ -103,6 +119,8 @@ pub struct Diagnostic {
 	pub location: Location,
 	/// Secondary spans with their notes (the declaration, the invalidating call…).
 	pub related: Vec<(Location, String)>,
+	/// The corrections that can be applied without a choice.
+	pub fixes: Vec<Fix>,
 }
 
 impl Diagnostic {
@@ -111,6 +129,11 @@ impl Diagnostic {
 	pub fn set_file(&mut self, file: crate::ids::FileId) {
 		let old = self.location.file;
 		self.location.file = file;
+		for edit in self.fixes.iter_mut().flat_map(|fix| &mut fix.edits) {
+			if edit.location.file == old {
+				edit.location.file = file;
+			}
+		}
 		for (location, _) in &mut self.related {
 			if location.file == old {
 				location.file = file;
@@ -126,6 +149,7 @@ impl Diagnostic {
 			message: message.into(),
 			location,
 			related: Vec::new(),
+			fixes: Vec::new(),
 		}
 	}
 
@@ -133,6 +157,22 @@ impl Diagnostic {
 	pub fn with_related(mut self, location: Location, note: impl Into<String>) -> Self {
 		self.related.push((location, note.into()));
 		self
+	}
+
+	/// Adds a correction that can be applied without a choice.
+	pub fn with_fix(mut self, fix: Fix) -> Self {
+		self.fixes.push(fix);
+		self
+	}
+
+	/// The fixes that edit only the file of the diagnostic: the ones the
+	/// tools apply (a fix of several files isn't offered yet).
+	pub fn local_fixes(&self) -> impl Iterator<Item = &Fix> {
+		self.fixes.iter().filter(|fix| {
+			fix.edits
+				.iter()
+				.all(|edit| edit.location.file == self.location.file)
+		})
 	}
 
 	/// The order of the output: file, then span, then code.
@@ -144,6 +184,67 @@ impl Diagnostic {
 /// Sorts diagnostics by location then code, keeping the order of equal ones.
 pub fn sort(diagnostics: &mut [Diagnostic]) {
 	diagnostics.sort_by(|a, b| a.sort_key().cmp(&b.sort_key()));
+}
+
+/// Applies the fixes of diagnostics of one file to its text, in their order,
+/// and counts the fixes applied. A fix is applied whole or not at all: a fix
+/// with an edit that isn't a span of the text (out of it, or cutting a
+/// character), or that overlaps another edit of the fix or an edit already
+/// taken, or starts at the same offset (two insertions there have no order),
+/// is left for the next run. The result is assembled in one pass.
+pub fn apply_fixes<'a>(
+	text: &str,
+	diagnostics: impl IntoIterator<Item = &'a Diagnostic>,
+) -> (String, usize) {
+	// the edits taken, by start: (end, replacement)
+	let mut taken: std::collections::BTreeMap<u32, (u32, &str)> = Default::default();
+	let mut applied = 0;
+	for fix in diagnostics.into_iter().flat_map(Diagnostic::local_fixes) {
+		let mut spans: Vec<SourceSpan> = fix.edits.iter().map(|edit| edit.location.span).collect();
+		spans.sort_by_key(|span| span.start);
+		let valid = spans.iter().all(|span| is_span_of(text, *span));
+		let disjoint = spans.windows(2).all(|pair| !overlap(pair[0], pair[1]));
+		if valid && disjoint && !spans.iter().any(|span| conflicts(&taken, *span)) {
+			for edit in &fix.edits {
+				let span = edit.location.span;
+				taken.insert(span.start, (span.end, &edit.replacement));
+			}
+			applied += 1;
+		}
+	}
+	let mut result = String::with_capacity(text.len());
+	let mut copied = 0;
+	for (&start, &(end, replacement)) in &taken {
+		result.push_str(&text[copied..start as usize]);
+		result.push_str(replacement);
+		copied = end as usize;
+	}
+	result.push_str(&text[copied..]);
+	(result, applied)
+}
+
+/// Whether a span is a span of the text: in it, on character boundaries.
+fn is_span_of(text: &str, span: SourceSpan) -> bool {
+	span.start <= span.end
+		&& text.is_char_boundary(span.start as usize)
+		&& text.is_char_boundary(span.end as usize)
+}
+
+/// Whether two spans can't both be edited, the first starting first or
+/// at the same offset: they share text, or start at the same offset.
+fn overlap(first: SourceSpan, second: SourceSpan) -> bool {
+	first.start == second.start || second.start < first.end
+}
+
+/// Whether a span can't be edited with the edits taken: one starts in it
+/// (or at its offset), or the one before it reaches into it.
+fn conflicts(taken: &std::collections::BTreeMap<u32, (u32, &str)>, span: SourceSpan) -> bool {
+	let reach = span.end.max(span.start + 1);
+	taken.range(span.start..reach).next().is_some()
+		|| taken
+			.range(..span.start)
+			.next_back()
+			.is_some_and(|(_, &(end, _))| end > span.start)
 }
 
 /// Line starts of a text, to turn offsets into 1-based lines and columns.
@@ -317,6 +418,153 @@ mod tests {
 		Location {
 			file: FileId(0),
 			span: SourceSpan::new(start, start + 1),
+		}
+	}
+
+	/// A diagnostic with one fix: `text` in place of `start..end`.
+	fn fixable(start: u32, end: u32, text: &str) -> Diagnostic {
+		let edit = TextEdit {
+			location: Location {
+				file: FileId(0),
+				span: SourceSpan::new(start, end),
+			},
+			replacement: text.to_string(),
+		};
+		Diagnostic::new(&codes::values::E_ERR_8, location(0), "x").with_fix(Fix {
+			title: text.to_string(),
+			edits: vec![edit],
+		})
+	}
+
+	#[test]
+	fn fixes_apply_from_the_end_and_skip_overlapping_edits() {
+		let text = "abcdef";
+		let diagnostics = [fixable(1, 1, "X"), fixable(3, 5, "Y"), fixable(5, 5, "Z")];
+		assert_eq!(apply_fixes(text, &diagnostics), ("aXbcYZf".to_string(), 3));
+		// the second overlaps the first, the third starts where the first does
+		let diagnostics = [fixable(1, 4, "X"), fixable(3, 5, "Y"), fixable(1, 1, "Z")];
+		assert_eq!(apply_fixes(text, &diagnostics), ("aXef".to_string(), 1));
+		// a fix whose own edits overlap, or with a span out of the text
+		let mut own = fixable(1, 5, "");
+		own.fixes[0]
+			.edits
+			.push(fixable(3, 6, "").fixes[0].edits[0].clone());
+		let outside = fixable(4, 9, "X");
+		assert_eq!(apply_fixes(text, [&own, &outside]), (text.to_string(), 0));
+		let accented = fixable(1, 2, "X");
+		assert_eq!(apply_fixes("é", [&accented]), ("é".to_string(), 0));
+		// a fix that edits another file is not applied
+		let mut other = fixable(0, 0, "X");
+		other.fixes[0].edits[0].location.file = FileId(1);
+		assert_eq!(apply_fixes(text, [&other]), (text.to_string(), 0));
+	}
+
+	#[test]
+	fn the_fix_of_a_try_after_await_leaves_no_diagnostic() {
+		let text = "async function one = (): Integer throws ParseError => try Integer.parse(\"1\")\n\
+			function add = (a: Integer, b: Integer) => a + b\n\
+			async function main = (): Integer throws ParseError => add(await try one(), await (try one()))\n";
+		let (session, file) = crate::analyze_source(text);
+		let diagnostics = session.diagnostics(file);
+		assert_eq!(diagnostics.len(), 2, "{diagnostics:?}");
+		let (fixed, applied) = apply_fixes(text, diagnostics);
+		assert_eq!(applied, 2);
+		assert!(
+			fixed.ends_with("add(try await one(), try await (one()))\n"),
+			"{fixed}"
+		);
+		let (session, file) = crate::analyze_source(&fixed);
+		assert!(
+			session.diagnostics(file).is_empty(),
+			"{:?}",
+			session.diagnostics(file)
+		);
+	}
+
+	/// The text of `body` (the body of an async function) after the fixes,
+	/// `None` when no diagnostic has one.
+	fn fixed_body(body: &str) -> Option<String> {
+		let prefix = "async function one = (): Integer throws ParseError => try Integer.parse(\"1\")\n\
+			async function total = (): Integer throws ParseError => ";
+		let text = format!("{prefix}{body}\n");
+		let (session, file) = crate::analyze_source(&text);
+		let diagnostics = session.diagnostics(file);
+		assert!(
+			diagnostics
+				.iter()
+				.any(|diagnostic| diagnostic.code.id == "E-ERR-8"),
+			"{body:?}"
+		);
+		let (fixed, applied) = apply_fixes(&text, diagnostics);
+		(applied > 0).then(|| fixed[prefix.len()..fixed.len() - 1].to_string())
+	}
+
+	/// The fix of `E-ERR-8` removes the keyword and at most its horizontal
+	/// space: comments, line breaks and indentation stay.
+	#[test]
+	fn the_fix_of_a_try_after_await_keeps_comments_and_lines() {
+		let cases = [
+			("await try one()", "try await one()"),
+			(
+				"await try -- keep me\n\tone()",
+				"try await -- keep me\n\tone()",
+			),
+			(
+				"await try --- keep me --- one()",
+				"try await --- keep me --- one()",
+			),
+			("await try\n\tone()", "try await\n\tone()"),
+			("await try\r\n\tone()", "try await\r\n\tone()"),
+			(
+				"await -- before\n\ttry one()",
+				"try await -- before\n\tone()",
+			),
+			(
+				"await (\n\ttry -- after\n\tone())",
+				"try await (\n\t-- after\n\tone())",
+			),
+		];
+		for (body, expected) in cases {
+			assert_eq!(fixed_body(body).as_deref(), Some(expected), "{body:?}");
+		}
+	}
+
+	/// No fix where moving `try` is a choice (a `catch` may handle the
+	/// error instead), nor for nested pairs, which one swap doesn't order.
+	#[test]
+	fn the_fix_of_a_try_after_await_is_only_offered_when_certain() {
+		assert_eq!(fixed_body("await try one() catch _error => 9"), None);
+		assert_eq!(fixed_body("await try await try one()"), None);
+		assert_eq!(fixed_body("await try (await try one())"), None);
+		assert_eq!(fixed_body("await try await one()"), None);
+	}
+
+	/// No fix when the awaited call's result is or may be a task: a task
+	/// factory (plain or `async`), and a generic `async` function whose
+	/// result is inferred as one (`try await` would give the task).
+	#[test]
+	fn the_fix_of_a_try_after_await_reads_what_is_awaited() {
+		let factory = |modifier: &str| {
+			format!(
+				"{modifier}function outer = (): Task<Integer> throws ParseError => {{\n\
+				\tlet _n = try Integer.parse(\"9\")\n\tstart do {{ 7 }}\n}}\n\
+				async function total = (): Integer throws ParseError | Cancelled => await try outer()\n"
+			)
+		};
+		let generic = "async function outer = <Value>(value: Value): Value throws ParseError => {\n\
+			\tlet _number = try Integer.parse(\"9\")\n\tvalue\n}\n\
+			async function total = (): Integer throws ParseError | Cancelled => {\n\
+			\tlet result = await try outer(start do { 7 })\n\tresult\n}\n";
+		for text in [factory(""), factory("async "), generic.to_string()] {
+			let (session, file) = crate::analyze_source(&text);
+			let diagnostics = session.diagnostics(file);
+			assert!(
+				diagnostics
+					.iter()
+					.any(|diagnostic| diagnostic.code.id == "E-ERR-8"),
+				"{diagnostics:?}"
+			);
+			assert_eq!(apply_fixes(&text, diagnostics).1, 0, "{text}");
 		}
 	}
 

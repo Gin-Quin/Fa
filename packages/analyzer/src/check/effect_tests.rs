@@ -280,6 +280,114 @@ fn a_value_read_by_code_that_runs_later_is_never_moved() {
 	assert!(!moved(started_argument, 5, "items"));
 }
 
+/// The `MOVE` flag of every read of a local named `items`, in source order.
+fn transfers(source: &str) -> Vec<bool> {
+	let (session, file) = analyze_source(source);
+	let tree = session.tree(file);
+	let analysis = session.analysis(file);
+	(0..tree.nodes.len())
+		.map(NodeId::new)
+		.filter(|&node| {
+			tree.text(node.index()) == "items"
+				&& matches!(
+					crate::syntax::view(tree, node),
+					crate::syntax::View::Name(_)
+				)
+				&& matches!(
+					analysis.resolution(node),
+					crate::symbols::Resolution::Local(_)
+				)
+		})
+		.map(|node| analysis.has_flags(node, crate::analysis::NodeFlags::MOVE))
+		.collect()
+}
+
+/// Last use is a control-flow property (`moves/graph.rs`), not the last
+/// textual occurrence.
+#[test]
+fn both_exclusive_branch_results_transfer_the_owner() {
+	let source = "function choose = (flag: Boolean): Array<Integer> => { let items = [1]\nif flag { items } else { items } }\n";
+	assert_eq!(transfers(source), [true, true]);
+}
+
+#[test]
+fn a_loop_back_edge_keeps_an_outer_owner_alive() {
+	let source = "function run = (count: Integer) => { let items = [1]\nfor index in 0..count { let held = items\nconsole.log(held) } }\n";
+	assert_eq!(transfers(source), [false]);
+}
+
+#[test]
+fn a_return_can_move_before_a_textually_later_read() {
+	let source = "function choose = (flag: Boolean): Array<Integer> => { let items = [1]\nif flag { return items }\nconsole.log(items)\nitems }\n";
+	assert_eq!(transfers(source), [true, false, true]);
+}
+
+#[test]
+fn a_reference_and_a_later_local_call_keep_the_owner_alive() {
+	let source = "function run = () => { let items = [1]\nuse alias = items\nlet held = items\nconsole.log(alias, held) }\n";
+	assert_eq!(transfers(source), [false, false]);
+	let source = "function run = () => { let items = [1]\nfunction read = () => items.length\nlet held = items\nconsole.log(read(), held) }\n";
+	assert_eq!(transfers(source), [false, false]);
+	// a write through a `mutable use` is a use of the place it designates
+	let source = "function run = () => { mutable items = [1]\nmutable use alias = items\nlet held = items\nalias = [2]\nconsole.log(held) }\n";
+	assert_eq!(codes(source), Vec::<&str>::new());
+	assert_eq!(transfers(source), [false, false]);
+}
+
+#[test]
+fn earlier_arguments_borrow_until_the_call_finishes() {
+	let source = "function both = (left: Array<Integer>, right: { items: Array<Integer> }) => console.log(left, right.items)\nfunction run = () => { let items = [1]\nboth(items, { items = items }) }\n";
+	assert_eq!(transfers(source), [false, false]);
+	// an item stored through a conditional: each branch's result
+	let source = "function run = () => { let items = [1]\nmutable all: Array<Array<Integer>> = []\nall.push(if items.length > 0 { items } else { [] })\nconsole.log(all) }\n";
+	assert_eq!(transfers(source), [false, true]);
+}
+
+#[test]
+fn an_alias_argument_borrows_the_owner_through_later_arguments() {
+	let source = "function both = (left: Array<Integer>, right: { items: Array<Integer> }) => console.log(left, right.items)\nfunction run = () => { let items = [1]\nuse alias = items\nboth(alias, { items = items }) }\n";
+	assert_eq!(transfers(source), [false, false]);
+}
+
+#[test]
+fn later_failure_edges_keep_the_original_owner_live() {
+	let source = "function run = (text: String): Integer => { let items = [1]\nlet held = do { (items, Integer.parse(text)) } catch _error => { console.log(items)\n([], 0) }\nheld[1] }\n";
+	assert_eq!(transfers(source), [false, false]);
+}
+
+/// A failing pattern has a failure edge: the handler reads the source.
+#[test]
+fn a_failing_pattern_keeps_the_owner_live_for_its_handler() {
+	let source = "function run = (values: Array<Integer>): Integer => { let items = [1]\nlet result = do { mutable held = items\nlet [first] = values\nheld.length + first } catch _error => items.length\nresult }\n";
+	assert_eq!(transfers(source), [false, false]);
+}
+
+#[test]
+fn a_replacement_ends_the_previous_value_before_the_back_edge() {
+	// until M4 the replaced value stays in use up to its replacement
+	// (`design/todo.md`): after M4 this asserts `[true, false]`
+	let source = "function run = (count: Integer) => { mutable items = [1]\nfor index in 0..count { let held = items\nitems = [index]\nconsole.log(held) } }\n";
+	assert_eq!(transfers(source), [false, false]);
+	// the list-building and replacement shapes keep the trunk's flags: no
+	// read of the replaced binding moves
+	let source = "type Link = { value: Integer, next: Link? }\nfunction run = (count: Integer): Integer => { mutable items: Link? = None\nfor index in 0..count { items = Link { value = index, next = items } }\nmutable total = 0\nmutable cursor = items\nwhile cursor is Link { total += cursor.value\ncursor = cursor.next }\nitems = copy items\ntotal }\n";
+	assert!(
+		!transfers(source).contains(&true),
+		"{:?}",
+		transfers(source)
+	);
+}
+
+/// A pattern binding is not a source of a move, and a sibling that writes
+/// the source is a later use.
+#[test]
+fn a_pattern_binding_and_a_written_sibling_keep_the_copy() {
+	let pattern = "function run = (): Integer => { let pair = ([1, 2, 3], 4)\nlet (items, count) = pair\nmutable other = items\nother.push(5)\npair[0].length + count }\n";
+	assert_eq!(transfers(pattern), [false]);
+	let sibling = "function run = (): Integer => { mutable items = [1, 2, 3]\nlet holder = { kept = items, last = items.pop() }\nholder.kept.length }\n";
+	assert_eq!(transfers(sibling), [false, false]);
+}
+
 /// Review 34-35: an invalidated reference is reported once per invalidation,
 /// and the fix never repeats a call that would add another element.
 #[test]

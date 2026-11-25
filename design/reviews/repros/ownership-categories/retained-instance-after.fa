@@ -1,0 +1,2 @@
+type Choice<Item> = Union { Data = Array<Item>, Empty }
+type ReusedAfterEdit = Choice<"reused">

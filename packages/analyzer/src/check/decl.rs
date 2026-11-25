@@ -540,7 +540,6 @@ impl Walker<'_> {
 
 			// a copy of its value, maybe a move (moves.rs)
 			self.note_copy_site(value);
-			self.note_declaration(symbol);
 			// an iterator: a reference into its collection (iterators.rs)
 			self.declare_iterator_local(symbol, value);
 			// the literal keys of a literal map are present (collections.rs, D32)

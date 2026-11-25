@@ -200,6 +200,8 @@ pub struct ModuleReport {
 	pub reads_target: bool,
 	/// Whether it was analyzed in this run (not kept from a previous one).
 	pub analyzed: bool,
+	/// The text analysed, kept when a diagnostic has a fix (to apply it).
+	pub source: Option<Arc<str>>,
 }
 
 impl ModuleReport {
@@ -1174,6 +1176,11 @@ impl Runner<'_> {
 				diagnostics: session.diagnostics(file).to_vec(),
 				reads_target: session.analysis(file).reads_target,
 				analyzed: true,
+				source: session
+					.diagnostics(file)
+					.iter()
+					.any(|diagnostic| diagnostic.local_fixes().next().is_some())
+					.then(|| Arc::from(session.text(file))),
 			})
 			.collect();
 		self.sink.keep(session, &files);

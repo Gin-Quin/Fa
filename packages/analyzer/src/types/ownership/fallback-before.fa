@@ -1,0 +1,2 @@
+type Choice<Item> = Union { Data = Item, Empty }
+type Concrete = Choice<Task<Integer>>

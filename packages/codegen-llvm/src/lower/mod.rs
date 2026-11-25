@@ -3312,8 +3312,12 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 			&& !self.analysis.key_reads.contains(&node)
 			&& matches!(self.node_repr(map)?, Repr::Map(_))
 		{
-			let (map, key) = self.held_receiver(map, index)?;
-			if map.repr == Repr::Never || key.repr == Repr::Never {
+			let map = self.expr(map)?;
+			if map.repr == Repr::Never {
+				return Ok(None);
+			}
+			let key = self.expr(index)?;
+			if key.repr == Repr::Never {
 				return Ok(None);
 			}
 			return Ok(Some(AssignedPlace::Entry(node, map, key)));

@@ -98,10 +98,10 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		&mut self,
 		node: NodeId,
 		bytes: Val<'ctx>,
-		position: Val<'ctx>,
 		index: NodeId,
 	) -> Result<Slot<'ctx>, Error> {
 		let array = self.bytes_as_array(bytes)?;
+		let position = self.expr(index)?;
 		let byte = self.repr_of(TypeId::BYTE, node.index())?;
 		let pointer = self.checked_item(
 			node,

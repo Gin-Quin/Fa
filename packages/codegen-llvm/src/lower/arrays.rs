@@ -719,71 +719,44 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		negative && !self.proven_non_negative(node)
 	}
 
-	/// The place `array[index]`: its receiver held (`held_receiver`).
+	/// The place `array[index]`.
 	pub(crate) fn index_place(
 		&mut self,
 		node: NodeId,
 		target: NodeId,
 		index: NodeId,
 	) -> Result<Slot<'ctx>, Error> {
-		let (array, position) = self.held_receiver(target, index)?;
-		self.item_place(node, array, position, index)
-	}
-
-	/// The receiver of a step of a place, then the step's operand: a place
-	/// is held as its address and loaded after the operand, which may replace
-	/// its content (`team.members[renew(team)] = 7`); another receiver is a
-	/// value.
-	pub(crate) fn held_receiver(
-		&mut self,
-		target: NodeId,
-		operand: NodeId,
-	) -> Result<(Val<'ctx>, Val<'ctx>), Error> {
-		if self.is_place(target) {
-			let slot = self.place(target)?;
-			let operand = self.expr(operand)?;
-			return Ok((self.load(slot)?, operand));
-		}
-		let receiver = self.expr(target)?;
-		Ok((receiver, self.expr(operand)?))
-	}
-
-	/// The item at `position` of an array, `Bytes` or growing array.
-	fn item_place(
-		&mut self,
-		node: NodeId,
-		array: Val<'ctx>,
-		position: Val<'ctx>,
-		index: NodeId,
-	) -> Result<Slot<'ctx>, Error> {
+		let array = self.expr(target)?;
 		if array.repr == Repr::Bytes {
-			return self.bytes_index_place(node, array, position, index);
+			return self.bytes_index_place(node, array, index);
 		}
 		if let Repr::Growing(_) = array.repr {
-			return self.growing_item(node, array, position, Some(index));
+			let index_node = index;
+			let index = self.expr(index)?;
+			return self.growing_item(node, array, index, Some(index_node));
 		}
 		let Repr::Array(item_type) = array.repr else {
 			return Err(self.unsupported(node.index(), "indexing this value"));
 		};
 		let item = self.item_repr(item_type, node)?;
+		let index_node = index;
+		let index = self.expr(index)?;
 		let array = array.value.expect("an array").into_pointer_value();
-		let pointer = self.checked_item(node, array, item, position, Some(index))?;
+		let pointer = self.checked_item(node, array, item, index, Some(index_node))?;
 		Ok(Slot {
 			pointer,
 			repr: item,
 		})
 	}
 
-	/// `array[index]`: the receiver read before the index.
+	/// `array[index]`.
 	pub(crate) fn index_read(
 		&mut self,
 		node: NodeId,
 		target: NodeId,
 		index: NodeId,
 	) -> Result<Val<'ctx>, Error> {
-		let array = self.expr(target)?;
-		let position = self.expr(index)?;
-		let slot = self.item_place(node, array, position, index)?;
+		let slot = self.index_place(node, target, index)?;
 		self.load(slot)
 	}
 

@@ -554,6 +554,8 @@ impl Walker<'_> {
 		owner: FnOwner,
 		expected: Option<FnSig>,
 	) -> TypeId {
+		// an escape inside its body has its own reason (callbacks.rs)
+		let kept_by = self.kept_by.take();
 		let block_body = matches!(self.view(body), View::Block { .. });
 		// the parameters share the scope of a block body's top-level declarations
 		let scope_owner = if block_body { body } else { lambda };
@@ -946,6 +948,7 @@ impl Walker<'_> {
 		if let Some(symbol) = owner.symbol {
 			self.a.symbols.symbol_mut(symbol).ty = ty;
 		}
+		self.kept_by = kept_by;
 		ty
 	}
 

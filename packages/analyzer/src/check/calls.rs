@@ -319,11 +319,27 @@ impl Walker<'_> {
 					writes.extend(sibling_writes.iter().copied());
 					self.lambda_entry_writes = writes;
 				}
+				// the closures of an argument the callee keeps escape inside it
+				// (an object literal): their diagnostics name the callee
+				let kept = binding
+					.arguments
+					.iter()
+					.position(
+						|argument| matches!(argument, Argument::Given(given) if *given == value),
+					)
+					.and_then(|index| params.get(index))
+					.filter(|param| param.kept)
+					.map(|param| self.kept_reason(callee, param.named.map(|(name, _)| name)));
+				let saved_kept_by = self.kept_by.clone();
+				if kept.is_some() {
+					self.kept_by = kept;
+				}
 				let actual = if synthesized.contains(&value) {
 					self.type_of(value)
 				} else {
 					self.check(value, expected)
 				};
+				self.kept_by = saved_kept_by;
 				if let Some(expected) = expected {
 					// a callback that throws, given to a built-in: the built-in
 					// throws its errors (design/decisions.md)

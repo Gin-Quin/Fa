@@ -157,6 +157,19 @@ impl Walker<'_> {
 		}
 	}
 
+	/// Why an argument escapes: the callee keeps its parameter `name`, or is
+	/// a function value (named by the diagnostics of escaping closures).
+	pub(crate) fn kept_reason(&self, callee: NodeId, name: Option<Sym>) -> String {
+		let text = self.tree.text(callee.index());
+		match name {
+			Some(name) => format!(
+				"`{text}` keeps its parameter `{}`",
+				self.s.types.syms.resolve(name)
+			),
+			None => format!("`{text}` is a function value, which may keep its arguments"),
+		}
+	}
+
 	/// The argument `value` of a parameter (`name`) that the callee keeps
 	/// escapes; its diagnostics name the callee and the parameter.
 	pub(crate) fn escape_kept_argument(
@@ -166,14 +179,7 @@ impl Walker<'_> {
 		callee: NodeId,
 		name: Option<Sym>,
 	) {
-		let text = self.tree.text(callee.index()).to_string();
-		let why = match name {
-			Some(name) => format!(
-				"`{text}` keeps its parameter `{}`",
-				self.s.types.syms.resolve(name)
-			),
-			None => format!("`{text}` is a function value, which may keep its arguments"),
-		};
+		let why = self.kept_reason(callee, name);
 		let saved = self.kept_by.replace(why);
 		self.escape(value, call);
 		self.kept_by = saved;

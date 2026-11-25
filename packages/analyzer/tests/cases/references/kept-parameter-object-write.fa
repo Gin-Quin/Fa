@@ -1,0 +1,15 @@
+-- A closure inside an object literal given to a parameter that is kept escapes:
+-- REF021 names the callee and the parameter (review X4, r10).
+mutable handlers: Array<() => Integer> = []
+type Box = { read: () => Integer }
+function register = (box: Box) mutates handlers => {
+	handlers.push(box.read)
+}
+function setup = () mutates handlers => {
+	mutable count = 0
+	register(Box { read = () => {
+		count += 1 -- error: REF021
+		count
+	} })
+}
+setup()

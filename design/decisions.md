@@ -3320,3 +3320,14 @@ and gave `.=` the fields' values one by one (`point .= { x = point.y, y = point.
   pool element (`ana.age = addPerson(people)`) are refused; the fix is `let value = …` first. With it,
   every engine may compute the whole place before the value. `textual-templates.fa` replaced `buffer`
   in the value assigned to `buffer`: it now computes that value first.
+- Third round. The changes a value makes through a closure count: a local function called in the value
+  records the captured places it changes at its call (`apply_closure_effects`), and a function literal
+  written in the value records them where it is created (`check_lambda`), as its effects already were.
+  Only the value is checked: a call in the target (`items[growAndPoint(items)] = 7`) runs before the
+  address, so it is accepted.
+- Decided by the lead for the next task (not this branch): on every engine the target of an assignment is
+  evaluated first with its checks, left to right, each step once: an index out of bounds or a missing key
+  in a step fails before the value is evaluated. Only the insertion of a new key by the **last** step of a
+  map target stays at the store (its key expression is still evaluated first). The JavaScript helper, the
+  interpreter and the native path change together; natively `=` and the compound assignments become one
+  path and `assignment_operands` / `Frame::evaluated_operands` are deleted.

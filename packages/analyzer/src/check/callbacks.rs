@@ -155,14 +155,22 @@ impl Walker<'_> {
 		stored: u32,
 		params: &[ParamSig],
 	) -> u32 {
-		match self.walking_functions.iter().rposition(|&node| node == declaration) {
+		match self
+			.walking_functions
+			.iter()
+			.rposition(|&node| node == declaration)
+		{
 			None => stored,
 			// its variadic functions are kept
 			Some(position) if position + 1 == self.walking_functions.len() => {
 				let variadic: Vec<ParamSig> = params
 					.iter()
 					.map(|&param| ParamSig {
-						ty: if param.variadic { param.ty } else { TypeId::VOID },
+						ty: if param.variadic {
+							param.ty
+						} else {
+							TypeId::VOID
+						},
 						..param
 					})
 					.collect();
@@ -214,25 +222,26 @@ impl Walker<'_> {
 	) -> u32 {
 		let variadic = self.variadic_functions(params);
 		let bits = |w: &Self| {
-			variadic | params
-				.iter()
-				.take(32)
-				.enumerate()
-				.filter(|(_, (param, _))| w.kept_parameters.contains(&param.symbol))
-				.fold(0u32, |bits, (index, _)| bits | 1 << index)
+			variadic
+				| params
+					.iter()
+					.take(32)
+					.enumerate()
+					.filter(|(_, (param, _))| w.kept_parameters.contains(&param.symbol))
+					.fold(0u32, |bits, (index, _)| bits | 1 << index)
 		};
 		let Some(declaration) = declaration else {
 			return bits(self);
 		};
 		loop {
 			let kept = bits(self);
-			let (ready, waiting): (Vec<_>, Vec<_>) =
-				std::mem::take(&mut self.recursive_arguments)
-					.into_iter()
-					.partition(|argument| {
-						argument.callee == declaration
-							&& argument.index < 32 && kept & (1 << argument.index) != 0
-					});
+			let (ready, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut self.recursive_arguments)
+				.into_iter()
+				.partition(|argument| {
+					argument.callee == declaration
+						&& argument.index < 32
+						&& kept & (1 << argument.index) != 0
+				});
 			self.recursive_arguments = waiting;
 			if ready.is_empty() {
 				self.recursive_arguments

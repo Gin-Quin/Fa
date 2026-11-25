@@ -705,15 +705,18 @@ impl Walker<'_> {
 		arguments: &[Argument],
 	) {
 		let recursive = match kind {
-			Callee::Function(declaration) => {
-				self.walking_functions.last() == Some(&declaration)
-			}
+			Callee::Function(declaration) => self.walking_functions.last() == Some(&declaration),
 			_ => false,
 		};
 		for (index, (param, argument)) in params.iter().zip(arguments).enumerate() {
 			if let (true, Argument::Variadic(values)) = (param.kept, argument) {
 				for &value in values {
-					self.escape_kept_argument(value, call, callee, param.named.map(|(name, _)| name));
+					self.escape_kept_argument(
+						value,
+						call,
+						callee,
+						param.named.map(|(name, _)| name),
+					);
 				}
 				continue;
 			}
@@ -728,12 +731,13 @@ impl Walker<'_> {
 				&& !param.sig.variadic
 				&& self.passes_functions(&param.sig)
 			{
-				self.recursive_arguments.push(super::callbacks::RecursiveArgument {
-					callee: declaration,
-					index,
-					value,
-					call,
-				});
+				self.recursive_arguments
+					.push(super::callbacks::RecursiveArgument {
+						callee: declaration,
+						index,
+						value,
+						call,
+					});
 			}
 		}
 	}

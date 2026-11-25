@@ -3450,7 +3450,7 @@ and gave `.=` the fields' values one by one (`point .= { x = point.y, y = point.
   (`AssignedPlace`): the last step of a map (its map and key evaluated first, the entry found or added by
   `table_place` after the value, so a value that fails adds nothing) and a range bound (`range.start`, packed:
   the range's slot first, `assign_range_bound` after the value). `table_place` reads the analyzer's flag: a
-  flagged step looks the key up and fails as the read does (`table_read_place`, shared with `table_index`).
+  flagged step looks the key up and fails as the read does (`table_index`, the place of the read).
 
 ## F1. The boundary of the engines fires: proof on three items (forms/boundary-proof, 2026-11-25)
 

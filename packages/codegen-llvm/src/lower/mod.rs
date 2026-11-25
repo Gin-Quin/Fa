@@ -189,17 +189,10 @@ struct LoopFrame<'ctx> {
 /// The place of an assignment, computed before its value (`assigned_place`).
 enum AssignedPlace<'ctx> {
 	Slot(Slot<'ctx>),
-	/// `map[key]`: the entry found, or added, at the store.
-	Entry {
-		node: NodeId,
-		map: Val<'ctx>,
-		key: Val<'ctx>,
-	},
-	/// `range.start`: a bound packed in the range (`tuples.rs`).
-	RangeBound {
-		range: Slot<'ctx>,
-		bound: (u32, u64),
-	},
+	/// `map[key]` (the node, the map, the key): the entry found, or added, at the store.
+	Entry(NodeId, Val<'ctx>, Val<'ctx>),
+	/// `range.start`: the range's slot, the bound packed in it (`tuples.rs`).
+	RangeBound(Slot<'ctx>, (u32, u64)),
 }
 
 /// The function being lowered.
@@ -3247,8 +3240,8 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 		}
 		let slot = match place {
 			AssignedPlace::Slot(slot) => slot,
-			AssignedPlace::Entry { node, map, key } => self.table_place(node, map, key)?,
-			AssignedPlace::RangeBound { range, bound } => {
+			AssignedPlace::Entry(node, map, key) => self.table_place(node, map, key)?,
+			AssignedPlace::RangeBound(range, bound) => {
 				self.assign_range_bound(range, bound, value_lowered, target)?;
 				return Ok(Val::void());
 			}
@@ -3327,10 +3320,10 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 			if key.repr == Repr::Never {
 				return Ok(None);
 			}
-			return Ok(Some(AssignedPlace::Entry { node, map, key }));
+			return Ok(Some(AssignedPlace::Entry(node, map, key)));
 		}
 		if let Some((range, bound)) = self.range_bound_place(target)? {
-			return Ok(Some(AssignedPlace::RangeBound { range, bound }));
+			return Ok(Some(AssignedPlace::RangeBound(range, bound)));
 		}
 		Ok(Some(AssignedPlace::Slot(self.place(target)?)))
 	}

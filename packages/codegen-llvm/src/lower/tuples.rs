@@ -432,7 +432,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				if map.repr == Repr::Never || key.repr == Repr::Never {
 					return Ok(Some(Val::never()));
 				}
-				Ok(Some(self.table_index(node, map, key)?))
+				let slot = self.table_index(node, map, key)?;
+				Ok(Some(self.load(slot)?))
 			}
 			Repr::Array(_) | Repr::Bytes
 				if self.node_repr(index)? != Repr::Range

@@ -2324,6 +2324,7 @@ impl Walker<'_> {
 			let mut uses: rustc_hash::FxHashMap<NodeId, Vec<SymbolId>> =
 				rustc_hash::FxHashMap::default();
 			let mut callees: Vec<(NodeId, NodeId)> = Vec::new();
+			let mut external: Vec<(NodeId, crate::ids::DeclKey)> = Vec::new();
 			let mut enclosing: Vec<(NodeId, usize)> = Vec::new();
 			let mut stack = vec![NodeId::new(self.tree.root)];
 			while let Some(node) = stack.pop() {
@@ -2345,16 +2346,57 @@ impl Walker<'_> {
 						.has_flags(node, crate::analysis::NodeFlags::TYPE_EXPR)
 				{
 					let data = self.a.symbols.symbol(symbol);
-					let value = data.kind == SymbolKind::Mutable && self.is_module_level(symbol);
+					// a declaration of another file: a `mutable` value, or a
+					// function, with what its interface says it uses
+					let other_file = self.proxy_decl(symbol).and_then(|(module, decl)| {
+						let declared = self.s.interface(module)?.declared.get(&decl)?;
+						Some((declared.kind, declared.values_used.clone()))
+					});
+					let value = match &other_file {
+						Some((kind, _)) => *kind == SymbolKind::Mutable,
+						None => data.kind == SymbolKind::Mutable && self.is_module_level(symbol),
+					};
+					let other_file = other_file
+						.filter(|(kind, _)| *kind == SymbolKind::Function)
+						.map(|(_, keys)| keys);
 					for &(function, _) in &enclosing {
 						if value {
 							uses.entry(function).or_default().push(symbol);
+						} else if let Some(keys) = &other_file {
+							external.extend(keys.iter().map(|&key| (function, key)));
 						} else if data.kind == SymbolKind::Function && data.decl_node != function {
 							callees.push((function, data.decl_node));
 						}
 					}
 				}
+				// a name of another file of the package: a `mutable` value, or a
+				// function, with what its interface says it uses
+				if let Resolution::External(key) = self.a.resolution(node)
+					&& !self
+						.a
+						.has_flags(node, crate::analysis::NodeFlags::TYPE_EXPR)
+				{
+					let module = self.s.types.decl_key_data(key).module;
+					let found = self.s.interface(module).and_then(|interface| {
+						let declared = interface.declared.get(&interface.keys.get(&key)?.node)?;
+						match declared.kind {
+							SymbolKind::Mutable => Some(vec![key]),
+							SymbolKind::Function => Some(declared.values_used.clone()),
+							_ => None,
+						}
+					});
+					for &(function, _) in &enclosing {
+						external.extend(found.iter().flatten().map(|&key| (function, key)));
+					}
+				}
 				stack.extend(syntax::children(&self.tree, node));
+			}
+			for (function, key) in external {
+				let value = match self.module_values.get(&key) {
+					Some(&symbol) => Some(symbol),
+					None => self.module_value_proxy(key),
+				};
+				uses.entry(function).or_default().extend(value);
 			}
 			let mut callers: rustc_hash::FxHashMap<NodeId, Vec<NodeId>> =
 				rustc_hash::FxHashMap::default();
@@ -2500,7 +2542,7 @@ impl Walker<'_> {
 			.s
 			.interface(module)
 			.and_then(|interface| interface.declared.get(&decl))
-			.map(|declared| declared.uses.clone())
+			.map(|declared| declared.values_used.clone())
 		else {
 			return Vec::new();
 		};

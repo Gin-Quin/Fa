@@ -1397,6 +1397,11 @@ fn merge_interface(
 						.iter()
 						.map(|&used| merger.decl_key(used))
 						.collect(),
+					values_used: declared
+						.values_used
+						.iter()
+						.map(|&used| merger.decl_key(used))
+						.collect(),
 					thread_safe: declared.thread_safe,
 				};
 				(decl, merged)

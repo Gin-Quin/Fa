@@ -3517,3 +3517,13 @@ no exception: a closure that escapes copies its captures (`REF021`).
 - **E7b is cut in two branches that land together** (JavaScript with compile time; the native lowering), each
   with programs limited to its engines until the joint landing: a decision every engine must take alike is
   adopted by all of them in the same batch.
+
+## F3. The IR oracle of the whole-program pipeline (forms/ir-oracle, 2026-11-25)
+
+Task 3 of `design/resolved-forms.md` §7.3. Implementation details, decided by the engineer:
+
+- **The manifest is `scripts/ir-oracle-inputs.txt`**: one input path per line, or `refused <path> <reason>`. Every `benchmarks/**/main.fa` that Git sees (tracked, or untracked and not ignored, so a benchmark not yet committed counts) must be listed; a listed path must exist; a refused file must still be refused (the run fails when one compiles, so the list cannot go stale).
+- **The output is flat**: `<benchmark>.ll` (`binary-trees.ll`, …), the IR only; the executable and object are built in a scratch directory and discarded. The binary used, the commit (`--dirty` included) and the options are printed, not written into the directory, so two runs of different commits compare cleanly with `diff -r`.
+- **The options**: `-O0 --overflow-checks=true --target=native --emit-ir`. The leak check (off) and the asynchronous runtime (each program's own choice) are the example's defaults, which have no explicit spelling; the script says so in its header. **Every `FA_*` variable is cleared** (after the review: `FA_COMPRESSED_LINKS=0` changed five files silently); the header lists those the compiler reads.
+- **The compiler is the executable Cargo names** (`--message-format=json`), after the review found that `[build] target-dir` made the script run a stale binary; it must be newer than every source of its dep-info (`build.d`), else exit 2.
+- **"The first differing function"** is the `define` around the first line `cmp` reports, in the "before" file; a blank or comment line between functions belongs to the next `define`; another line outside the functions is printed (`outside functions: …`); when one file is the beginning of the other, the first extra line of the longer one. Files present on one side only are listed as such. Any error (a directory or file that can't be read, Git failing) exits 2, never 0.

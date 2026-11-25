@@ -1,0 +1,35 @@
+# The inputs of `scripts/ir-oracle.sh`: every `benchmarks/**/main.fa`, one per
+# line, either compiled to LLVM IR or listed after `refused` with the reason the
+# analyzer refuses it on purpose. The script fails on a `main.fa` missing from
+# this list, on a listed path that does not exist, and on a refused file that
+# compiles (move it to the inputs).
+benchmarks/binary-trees/main.fa
+benchmarks/blur/main.fa
+benchmarks/calc/main.fa
+benchmarks/fannkuch-redux/main.fa
+benchmarks/fib/main.fa
+benchmarks/graph/main.fa
+benchmarks/growing-index/main.fa
+benchmarks/interp/main.fa
+benchmarks/lru/main.fa
+benchmarks/mandelbrot/main.fa
+benchmarks/nbody/main.fa
+benchmarks/particles/main.fa
+benchmarks/push/main.fa
+benchmarks/records/main.fa
+benchmarks/respond/main.fa
+benchmarks/scene/main.fa
+benchmarks/sexp/main.fa
+benchmarks/sieve/main.fa
+benchmarks/sort-objects/main.fa
+benchmarks/spectral-norm/main.fa
+benchmarks/string-building/main.fa
+benchmarks/strlist/main.fa
+benchmarks/sum/main.fa
+benchmarks/tree/main.fa
+benchmarks/word-count/main.fa
+benchmarks/words/main.fa
+refused benchmarks/audit/ports/local-marks/main.fa REF010, a stored reference outside a relation (a port written ahead of relations)
+refused benchmarks/audit/ports/pool-links/main.fa REL001, a relation without its reverse side (a port written ahead of relations)
+refused benchmarks/audit/ports/scene-children/main.fa REF010, a stored reference outside a relation (a port written ahead of relations)
+refused benchmarks/audit/ports/words-slice-key/main.fa REL001 and REL002, a slice key without its reverse side (a port written ahead of relations)

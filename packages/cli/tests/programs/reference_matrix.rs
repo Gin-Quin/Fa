@@ -645,11 +645,12 @@ fn generated_reference_matrix() {
 				&expected,
 				&scratch,
 				10000
-					+ batch * 10 + match target {
-					"bun" => 0,
-					"node" => 1,
-					_ => 2,
-				},
+					+ batch * 10
+					+ match target {
+						"bun" => 0,
+						"node" => 1,
+						_ => 2,
+					},
 			);
 			assert_eq!(outcome.exit, 0, "{target}: {outcome:?}; {}", path.display());
 			assert_eq!(

@@ -124,6 +124,7 @@ codes! {
 	REF016 = "REF016", Error, [], "assigning a slice view as a whole or applying a structural operation to it";
 	REF020 = "REF020", Error, ["CL050"], "argument of a T in p parameter that is not a reference into the argument of p";
 	REF021 = "REF021", Error, ["FN070"], "an escaping closure writes a captured value";
+	REF022 = "REF022", Error, [], "a module-level reference that can be invalidated, read outside the top-level code of its file";
 	REL001 = "REL001", Error, [], "direct side without reverse side";
 	REL002 = "REL002", Error, [], "direct side neither optional nor Pool";
 	REL003 = "REL003", Error, ["CL051"], "relation into a collection without stable addresses";

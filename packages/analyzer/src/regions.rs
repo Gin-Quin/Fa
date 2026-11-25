@@ -707,11 +707,12 @@ impl<'a> RegionFile<'a> {
 			|| self.analysis.functions.values().any(|info| {
 				!info.generics.is_empty()
 					|| info.sig.is_some_and(|sig| self.types.sig(sig).is_async)
-			}) || self
-			.analysis
-			.types
-			.iter()
-			.any(|&ty| matches!(self.types.kind(ty), TypeKind::Task(..)))
+			})
+			|| self
+				.analysis
+				.types
+				.iter()
+				.any(|&ty| matches!(self.types.kind(ty), TypeKind::Task(..)))
 		{
 			claims.insert(OPAQUE.to_string());
 			return;
@@ -868,7 +869,8 @@ impl<'a> RegionFile<'a> {
 			if self.root_array(ty, root.ty)
 				&& let View::Access { .. } = self.view(node)
 				&& (crate::lower::copies::value_place_root(self.tree, self.analysis, node)
-					.is_none() || crate::lower::copies::is_move(self.tree, self.analysis, node))
+					.is_none()
+					|| crate::lower::copies::is_move(self.tree, self.analysis, node))
 			{
 				reject(claims);
 			}
@@ -962,14 +964,14 @@ impl<'a> RegionFile<'a> {
 					if !self.place_contains(value, root) {
 						continue;
 					}
-					let allowed_array =
-						self.root_array(self.analysis.type_of(value), root.ty)
-							&& matches!(self.view(value), View::Name(_))
-							&& matches!(self.analysis.resolution(value), Resolution::Local(symbol) if {
-								let symbol = self.analysis.symbols.symbol(symbol);
-								matches!(symbol.kind, SymbolKind::Mutable | SymbolKind::Let)
-									&& self.owners[symbol.decl_node.index()] == self.owners[index]
-							}) && matches!(builtin, Some("Array#push" | "Array#reserve"));
+					let allowed_array = self.root_array(self.analysis.type_of(value), root.ty)
+						&& matches!(self.view(value), View::Name(_))
+						&& matches!(self.analysis.resolution(value), Resolution::Local(symbol) if {
+							let symbol = self.analysis.symbols.symbol(symbol);
+							matches!(symbol.kind, SymbolKind::Mutable | SymbolKind::Let)
+								&& self.owners[symbol.decl_node.index()] == self.owners[index]
+						})
+						&& matches!(builtin, Some("Array#push" | "Array#reserve"));
 					if !allowed_array {
 						reject(claims);
 					}

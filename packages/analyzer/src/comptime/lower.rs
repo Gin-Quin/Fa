@@ -1197,7 +1197,8 @@ impl<'a> Lowerer<'a> {
 		matches!(
 			path,
 			"Pool#add"
-				| "Set#find" | "Pool#find"
+				| "Set#find"
+				| "Pool#find"
 				| "Columnar#add"
 				| "Columnar#find"
 				| "OrderedColumnar#add"
@@ -1205,7 +1206,8 @@ impl<'a> Lowerer<'a> {
 				| "OrderedColumnar#get"
 				| "Array#get"
 				| "Array#find"
-				| "Map#get" | "Map#getOrInsert"
+				| "Map#get"
+				| "Map#getOrInsert"
 		)
 	}
 

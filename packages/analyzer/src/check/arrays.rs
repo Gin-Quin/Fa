@@ -315,8 +315,10 @@ impl Walker<'_> {
 				CollKind::Array
 					| CollKind::InlineArray
 					| CollKind::GrowingArray
-					| CollKind::Set | CollKind::GrowingSet
-					| CollKind::Map | CollKind::GrowingMap
+					| CollKind::Set
+					| CollKind::GrowingSet
+					| CollKind::Map
+					| CollKind::GrowingMap
 					| CollKind::Pool
 					| CollKind::GrowingPool
 					| CollKind::Columnar

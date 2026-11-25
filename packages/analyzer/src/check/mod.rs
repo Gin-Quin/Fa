@@ -482,6 +482,9 @@ pub struct Walker<'s> {
 	/// The effects of each local function on the places it captures, applied
 	/// at its calls (`effects.rs`), by declaration node.
 	pub(crate) closure_effects: FxHashMap<NodeId, Vec<effects::EffectEntry>>,
+	/// The local functions (by declaration) whose body calls them while its
+	/// captured effects are being collected: walked again (`functions.rs`).
+	pub(crate) recursive_closures: rustc_hash::FxHashSet<NodeId>,
 	/// The places the lambdas of the call being checked write (with the
 	/// write): their facts aren't valid at the entry of a sibling lambda.
 	pub(crate) lambda_entry_writes: Vec<(PlaceId, bool, NodeId)>,
@@ -683,6 +686,7 @@ pub fn analyze(session: &mut Session, file: FileId) {
 		relations: relations::RelationState::default(),
 		relation_pool_places: rustc_hash::FxHashSet::default(),
 		closure_effects: FxHashMap::default(),
+		recursive_closures: rustc_hash::FxHashSet::default(),
 		lambda_entry_writes: Vec::new(),
 		only_called: FxHashMap::default(),
 		used_symbols: Vec::new(),

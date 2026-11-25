@@ -1,0 +1,18 @@
+-- review of task local-captures, finding 1: the correct twin of local-function-recursion.fa: the recursive local function reads what it captures before the call that invalidates it
+type Person = { name: String }
+function run = (): String => {
+	mutable people: Pool<Person> = []
+	use ana = people.add(Person { name = "Ana" })
+	function walk = (count: Integer): String => {
+		if count == 0 {
+			people.delete(ana)
+			return "deleted"
+		}
+		let name = ana.name
+		let inner = walk(count - 1)
+		"{inner} {name}"
+	}
+	walk(1)
+}
+console.log(run())
+-- prints: deleted Ana

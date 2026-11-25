@@ -1626,6 +1626,14 @@ impl Walker<'_> {
 		// the local functions it calls or is given: the references they
 		// capture are read here
 		let closures = self.called_closures(callee, &info);
+		// a local function calling itself: its effects are known after its body
+		for &function in &closures {
+			if let Some(lambda) = self.a.functions.get(&function).map(|info| info.lambda)
+				&& self.body.functions.iter().any(|cx| cx.node == lambda)
+			{
+				self.recursive_closures.insert(function);
+			}
+		}
 		for &function in &closures {
 			self.check_captured_references(n, function);
 		}

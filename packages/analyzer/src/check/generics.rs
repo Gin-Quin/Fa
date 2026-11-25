@@ -20,6 +20,9 @@ use crate::symbols::{DeclState, ScopeKind, SymbolKind};
 use crate::syntax::{self, NodeList, View};
 use crate::types::{Bindings, Candidates, ParamInfo, TypeFlags, TypeKind};
 
+/// The type and the written type of the receiver of a method call.
+type Receiver = (TypeId, WrittenType);
+
 impl Walker<'_> {
 	/// An old application is still analyzed for error recovery and the
 	/// migration command, but never accepted as valid Fa.
@@ -864,7 +867,12 @@ impl Walker<'_> {
 
 	/// The declaration identity accompanying an inferred data type. The
 	/// structural unifier intentionally ignores it; method selection cannot.
-	pub(super) fn infer_written_origin(&mut self, declared: TypeId, value: NodeId, bindings: &mut Bindings) {
+	pub(super) fn infer_written_origin(
+		&mut self,
+		declared: TypeId,
+		value: NodeId,
+		bindings: &mut Bindings,
+	) {
 		if let Some(origin) = self.written_origin(value) {
 			self.infer_type_origin(declared, origin, bindings);
 		}
@@ -1147,7 +1155,7 @@ impl Walker<'_> {
 		n: NodeId,
 		actual: TypeId,
 		target: TypeId,
-		call: Option<(TypeId, &Bindings, Option<(TypeId, WrittenType)>)>,
+		call: Option<(TypeId, &Bindings, Option<Receiver>)>,
 	) -> Option<TypeId> {
 		if !matches!(self.s.types.kind(actual), TypeKind::Function(_))
 			|| !matches!(self.s.types.kind(target), TypeKind::Function(_))
@@ -1207,7 +1215,7 @@ impl Walker<'_> {
 		actual: TypeId,
 		declared: TypeId,
 		outer: &Bindings,
-		receiver: Option<(TypeId, WrittenType)>,
+		receiver: Option<Receiver>,
 		bindings: &mut Bindings,
 	) {
 		let (TypeKind::Function(actual), TypeKind::Function(declared)) = (
@@ -1241,7 +1249,7 @@ impl Walker<'_> {
 
 	/// The type and the written type of the receiver of a method callee
 	/// (`self.pets` in `self.pets.map`).
-	fn receiver_written_type(&mut self, callee: NodeId) -> Option<(TypeId, WrittenType)> {
+	fn receiver_written_type(&mut self, callee: NodeId) -> Option<Receiver> {
 		let tree = Arc::clone(&self.tree);
 		let View::Access { target, members } = syntax::view(&tree, self.strip_groups(callee))
 		else {

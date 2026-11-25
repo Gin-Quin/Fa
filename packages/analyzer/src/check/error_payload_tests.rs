@@ -98,21 +98,14 @@ fn known_unique_generic_payloads_are_rejected_and_dependent_ones_are_deferred() 
 /// owning an instance of a generic union is `Unresolved` for the query.
 #[test]
 fn instantiated_and_unresolved_payloads_are_not_refused_yet() {
-	assert!(
-		codes(
-			"type Failure<Item> = Errors { Bad = { item: Item } }\n\
-			function fail = (task: Task<Integer>): Void throws Failure<Task<Integer>> => throw Failure<Task<Integer>>.Bad { item = task }\n"
-		)
-		.iter()
-		.all(|code| *code != "MEM005")
+	analyzed(
+		"type Failure<Item> = Errors { Bad = { item: Item } }\n\
+		let failures: Array<Failure<Task<Integer>>> = []\n\
+		console.log(failures.length)\n",
 	);
-	assert!(
-		codes(
-			"type Maybe<Item> = Union { Some = Item, Nothing }\n\
-			type Failure = Errors { Bad = { held: Maybe<Task<Integer>> } }\n"
-		)
-		.iter()
-		.all(|code| *code != "MEM005")
+	analyzed(
+		"type Maybe<Item> = Union { Some = Item, Nothing }\n\
+		type Failure = Errors { Bad = { held: Maybe<Task<Integer>> } }\n",
 	);
 }
 

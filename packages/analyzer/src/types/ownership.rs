@@ -149,7 +149,7 @@ impl OwnedGraph {
 			TypeKind::Unknown => self.unresolved = true,
 			// The open `Error` type is conservatively a structure. A concrete
 			// error member is not this case: it follows its actual payload,
-			// unique data included until `MEM005` refuses them.
+			// unique data included: `MEM005` refuses it at the declaration.
 			TypeKind::ErrorTop | TypeKind::Bytes => self.structure = true,
 			TypeKind::Object(_)
 			| TypeKind::Collection(..)

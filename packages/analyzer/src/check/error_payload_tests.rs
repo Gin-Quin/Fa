@@ -190,8 +190,7 @@ fn every_standard_library_error_payload_is_data() {
 	let mut types = crate::types::TypeStore::new();
 	for error in crate::builtins::errors::ERRORS {
 		let ty = crate::builtins::errors::error_type(&mut types, error.name).unwrap();
-		assert!(!types.is_unique(ty), "{}", error.name);
-		assert_ne!(types.ownership(ty), Ownership::Dependent, "{}", error.name);
+		assert_eq!(types.ownership(ty), Ownership::Ordinary, "{}", error.name);
 	}
 }
 

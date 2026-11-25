@@ -2310,6 +2310,74 @@ pub(crate) struct Borrow {
 	provided: bool,
 }
 
+impl Walker<'_> {
+	/// The fix of `await try operand` (`E-ERR-8`): `try` moved before
+	/// `await`. None where moving it is a choice (inside the operand of a
+	/// `catch`, which may handle the error instead) or doesn't give the
+	/// right order in one step (`await try await try f()`).
+	fn order_fix(&self, awaited: NodeId, keyword: NodeId, operand: NodeId) -> Option<Fix> {
+		let nested_operand = matches!(
+			self.view(self.strip_groups(operand)),
+			View::Await(_) | View::Try(_)
+		);
+		if self.inside_catch() || nested_operand || self.is_awaited_try_operand(awaited) {
+			return None;
+		}
+		let start = self.span(awaited).start;
+		Some(Fix {
+			title: "Write `try` before `await`".to_string(),
+			edits: vec![
+				self.edit(SourceSpan::new(start, start), "try "),
+				self.edit(self.keyword_removal(self.span(keyword).start), ""),
+			],
+		})
+	}
+
+	/// Whether an `await` is the operand of a `try` that is awaited
+	/// (`await try await f()`): the outer pair is an `E-ERR-8` too.
+	fn is_awaited_try_operand(&self, awaited: NodeId) -> bool {
+		let outer = |node: NodeId| {
+			let mut current = self.parent(node)?;
+			while let View::Group(_) = self.view(current) {
+				current = self.parent(current)?;
+			}
+			Some(current)
+		};
+		outer(awaited).is_some_and(|keyword| {
+			matches!(self.view(keyword), View::Try(_))
+				&& outer(keyword).is_some_and(|node| matches!(self.view(node), View::Await(_)))
+		})
+	}
+
+	/// The span of the keyword `try` at `start` with the horizontal space
+	/// after it, or before it when a line break or a comment follows: the
+	/// comments, line breaks and indentation stay.
+	fn keyword_removal(&self, start: u32) -> SourceSpan {
+		let source = self.tree.source.as_bytes();
+		let end = start as usize + "try".len();
+		let horizontal = |byte: &u8| *byte == b' ' || *byte == b'\t';
+		let after = source[end..]
+			.iter()
+			.take_while(|byte| horizontal(byte))
+			.count();
+		let next = &source[end + after..];
+		if next.is_empty()
+			|| next.starts_with(b"\n")
+			|| next.starts_with(b"\r")
+			|| next.starts_with(b"--")
+		{
+			let before = source[..start as usize]
+				.iter()
+				.rev()
+				.take_while(|byte| horizontal(byte))
+				.count();
+			SourceSpan::new(start - before as u32, end as u32)
+		} else {
+			SourceSpan::new(start, (end + after) as u32)
+		}
+	}
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -2468,73 +2536,5 @@ mod tests {
 			summary.suspends = false;
 		}
 		assert_ne!(changed.hash(session.types()), hash);
-	}
-}
-
-impl Walker<'_> {
-	/// The fix of `await try operand` (`E-ERR-8`): `try` moved before
-	/// `await`. None where moving it is a choice (inside the operand of a
-	/// `catch`, which may handle the error instead) or doesn't give the
-	/// right order in one step (`await try await try f()`).
-	fn order_fix(&self, awaited: NodeId, keyword: NodeId, operand: NodeId) -> Option<Fix> {
-		let nested_operand = matches!(
-			self.view(self.strip_groups(operand)),
-			View::Await(_) | View::Try(_)
-		);
-		if self.inside_catch() || nested_operand || self.is_awaited_try_operand(awaited) {
-			return None;
-		}
-		let start = self.span(awaited).start;
-		Some(Fix {
-			title: "Write `try` before `await`".to_string(),
-			edits: vec![
-				self.edit(SourceSpan::new(start, start), "try "),
-				self.edit(self.keyword_removal(self.span(keyword).start), ""),
-			],
-		})
-	}
-
-	/// Whether an `await` is the operand of a `try` that is awaited
-	/// (`await try await f()`): the outer pair is an `E-ERR-8` too.
-	fn is_awaited_try_operand(&self, awaited: NodeId) -> bool {
-		let outer = |node: NodeId| {
-			let mut current = self.parent(node)?;
-			while let View::Group(_) = self.view(current) {
-				current = self.parent(current)?;
-			}
-			Some(current)
-		};
-		outer(awaited).is_some_and(|keyword| {
-			matches!(self.view(keyword), View::Try(_))
-				&& outer(keyword).is_some_and(|node| matches!(self.view(node), View::Await(_)))
-		})
-	}
-
-	/// The span of the keyword `try` at `start` with the horizontal space
-	/// after it, or before it when a line break or a comment follows: the
-	/// comments, line breaks and indentation stay.
-	fn keyword_removal(&self, start: u32) -> SourceSpan {
-		let source = self.tree.source.as_bytes();
-		let end = start as usize + "try".len();
-		let horizontal = |byte: &u8| *byte == b' ' || *byte == b'\t';
-		let after = source[end..]
-			.iter()
-			.take_while(|byte| horizontal(byte))
-			.count();
-		let next = &source[end + after..];
-		if next.is_empty()
-			|| next.starts_with(b"\n")
-			|| next.starts_with(b"\r")
-			|| next.starts_with(b"--")
-		{
-			let before = source[..start as usize]
-				.iter()
-				.rev()
-				.take_while(|byte| horizontal(byte))
-				.count();
-			SourceSpan::new(start - before as u32, end as u32)
-		} else {
-			SourceSpan::new(start, (end + after) as u32)
-		}
 	}
 }

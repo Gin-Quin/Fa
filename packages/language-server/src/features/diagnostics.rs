@@ -4,8 +4,7 @@
 use tower_lsp::lsp_types::{
 	CodeAction, CodeActionKind, CodeActionOrCommand, Diagnostic, DiagnosticRelatedInformation,
 	DiagnosticSeverity, DiagnosticTag, DocumentChanges, Location, NumberOrString, OneOf,
-	OptionalVersionedTextDocumentIdentifier, Position, Range, TextDocumentEdit, TextEdit, Url,
-	WorkspaceEdit,
+	OptionalVersionedTextDocumentIdentifier, Range, TextDocumentEdit, TextEdit, Url, WorkspaceEdit,
 };
 
 use crate::backend::{FileDiagnostic, Severity};

@@ -42,9 +42,6 @@ struct Exits {
 struct Builder<'a, 's> {
 	walker: &'a Walker<'s>,
 	graph: Graph,
-	/// The locals read by the callee and the arguments of each call being
-	/// built, innermost last: they stay borrowed until the call finishes.
-	borrowed: Vec<Reads>,
 }
 
 /// The locals still read after each store, by symbol.
@@ -61,7 +58,6 @@ impl Graph {
 		let mut builder = Builder {
 			walker,
 			graph: Self::default(),
-			borrowed: Vec::new(),
 		};
 		builder.event(SmallVec::new(), None, SmallVec::new());
 		let exits = Exits {
@@ -163,10 +159,6 @@ impl Builder<'_, '_> {
 			.move_reads
 			.get(&node)
 			.map_or_else(SmallVec::new, |reads| reads.iter().copied().collect());
-		// a stored value is transferred, not borrowed by the call
-		if !stored && let Some(borrowed) = self.borrowed.last_mut() {
-			borrowed.extend(reads.iter().copied());
-		}
 		let fails = self.walker.a.has_flags(node, NodeFlags::CAN_FAIL)
 			&& matches!(
 				self.walker.view(node),
@@ -184,6 +176,37 @@ impl Builder<'_, '_> {
 			next.push(exits.failure);
 		}
 		self.event(reads, defines, next)
+	}
+
+	/// The locals whose places these values designate (a name, an alias,
+	/// a field or an item of one, a branch's result, a receiver, what a
+	/// lambda captures): a stored value is transferred, not borrowed.
+	fn borrowed(&self, values: impl IntoIterator<Item = NodeId>) -> Reads {
+		let walker = self.walker;
+		let mut reads = Reads::new();
+		let mut pending: Vec<NodeId> = values.into_iter().collect();
+		while let Some(node) = pending.pop() {
+			let node = walker.strip_groups(node);
+			if walker.copy_sites.contains(&node) {
+				continue;
+			}
+			if let Some(inputs) = crate::lower::copies::result_inputs(&walker.tree, node) {
+				pending.extend(inputs);
+				continue;
+			}
+			match walker.view(node) {
+				View::Access { target, .. }
+				| View::OptionalAccess { target, .. }
+				| View::Index { target, .. } => pending.push(target),
+				View::Call { callee, .. } => pending.push(callee),
+				View::Lambda { .. } => {
+					let captures = walker.a.functions.get(&node).map(|info| &info.captures);
+					reads.extend(captures.into_iter().flatten().copied());
+				}
+				_ => reads.extend(walker.move_reads.get(&node).into_iter().flatten().copied()),
+			}
+		}
+		reads
 	}
 
 	/// A loop: `head` is where `continue` and the back edge go; `enter`
@@ -223,9 +246,6 @@ impl Builder<'_, '_> {
 					.functions
 					.get(&node)
 					.map_or_else(SmallVec::new, |info| info.captures.iter().copied().collect());
-				if let Some(borrowed) = self.borrowed.last_mut() {
-					borrowed.extend(captures.iter().copied());
-				}
 				let tail = self.end(node, next, exits, None);
 				self.event(captures, None, smallvec![tail])
 			}
@@ -341,9 +361,6 @@ impl Builder<'_, '_> {
 				self.sequence(values, tail, exits)
 			}
 			View::Call { callee, arguments } => {
-				let end = self.end(node, next, exits, None);
-				let finish = self.event(SmallVec::new(), None, smallvec![end]);
-				self.borrowed.push(SmallVec::new());
 				let arguments: Vec<_> = arguments
 					.iter()
 					.filter_map(|argument| match self.walker.view(argument) {
@@ -351,14 +368,12 @@ impl Builder<'_, '_> {
 						_ => Some(argument),
 					})
 					.collect();
+				let end = self.end(node, next, exits, None);
+				// the places given to the call stay borrowed until it finishes
+				let borrowed = self.borrowed(arguments.iter().copied().chain([callee]));
+				let finish = self.event(borrowed, None, smallvec![end]);
 				let arguments = self.sequence(arguments, finish, exits);
-				let entry = self.expression(callee, arguments, exits);
-				let borrowed = self.borrowed.pop().unwrap_or_default();
-				if let Some(outer) = self.borrowed.last_mut() {
-					outer.extend(borrowed.iter().copied());
-				}
-				self.graph.events[finish].reads = borrowed;
-				entry
+				self.expression(callee, arguments, exits)
 			}
 			_ => {
 				let end = self.end(node, next, exits, None);

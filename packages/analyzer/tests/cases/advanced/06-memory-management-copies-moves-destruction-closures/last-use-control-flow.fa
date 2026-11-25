@@ -1,0 +1,79 @@
+-- docs: memory-management.md, "Last uses and moves": last use is a control-flow
+-- property, not the last textual occurrence
+
+-- each exclusive branch moves its value
+function choose = (flag: Boolean): Array<Integer> => {
+	let values = [1, 2]
+	if flag { values } else { values }
+}
+console.log(choose(true).length, choose(false).length) -- prints: 2 2
+
+-- a return moves before a textually later read
+function early = (flag: Boolean): Array<Integer> => {
+	mutable items = [1, 2, 3]
+	if flag { return items }
+	items.push(4)
+	items
+}
+console.log(early(true).length, early(false).length) -- prints: 3 4
+
+-- a loop's back edge reads the value again
+function repeated = (count: Integer): Integer => {
+	let items = [1, 2]
+	mutable total = 0
+	for index in 0..count {
+		mutable held = items
+		held.push(index)
+		total += held.length
+	}
+	total + items.length
+}
+console.log(repeated(3)) -- prints: 11
+
+-- a replacement ends the previous value before the back edge
+function replaced = (count: Integer): Integer => {
+	mutable items = [1]
+	mutable total = 0
+	for index in 0..count {
+		let held = items
+		items = [index, index]
+		total += held.length
+	}
+	total + items.length
+}
+console.log(replaced(3)) -- prints: 7
+
+-- a sibling that writes the source is a later use
+function sibling = (): Integer => {
+	mutable items = [1, 2, 3]
+	let holder = { kept = items, last = items.pop() }
+	holder.kept.length
+}
+function siblingTuple = (): Integer => {
+	mutable items = [1, 2, 3]
+	let both = (items, items.pop())
+	both[0].length
+}
+console.log(sibling(), siblingTuple()) -- prints: 3 3
+
+-- a pattern binding is not moved
+function pattern = (): Integer => {
+	let pair = ([1, 2, 3], 4)
+	let (items, count) = pair
+	mutable other = items
+	other.push(5)
+	pair[0].length + count
+}
+console.log(pattern()) -- prints: 7
+
+-- a failure edge reaches a handler that reads the value
+function failing = (text: String): Integer => {
+	let items = [1, 2]
+	let held = do {
+		mutable stored = items
+		stored.push(Integer.parse(text))
+		stored.length
+	} catch _error => items.length
+	held + items.length
+}
+console.log(failing("3"), failing("x")) -- prints: 5 4

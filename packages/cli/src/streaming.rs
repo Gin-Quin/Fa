@@ -100,8 +100,9 @@ fn render(
 	for warning in &prepared.warnings {
 		out.warning(warning);
 	}
-	for (_, path, text, diagnostics) in &files {
-		out.file(path, text, diagnostics);
+	for (module, path, text, diagnostics) in &files {
+		let disk = project::editable_file(session, module);
+		out.file(path, disk, text, diagnostics);
 	}
 	out
 }
@@ -132,16 +133,16 @@ fn record(report: &Report) {
 	timings::record_pipeline(&report.stats, report.modules.len());
 }
 
-/// `fa check` of a package: every module analyzed for the default target,
-/// then the modules that depend on the target analyzed again for each
-/// other target of the configuration (bug: the whole package was analyzed
-/// again, §4 #19).
-pub(crate) fn check(project: Project, format: diagnostics::Format) -> i32 {
+/// The diagnostics of `fa check` of a package, and whether one is an
+/// error: every module analyzed for the default target, then the modules
+/// that depend on the target analyzed again for each other target of the
+/// configuration (bug: the whole package was analyzed again, §4 #19).
+pub(crate) fn diagnose(project: Project) -> Option<(diagnostics::Report, bool)> {
 	let prepared = match prepare(&project, "bun", None) {
 		Ok(prepared) => prepared,
 		Err(message) => {
 			crate::color::eprintln_message(&message);
-			return 1;
+			return None;
 		}
 	};
 	let mut prepared = prepared;
@@ -199,8 +200,7 @@ pub(crate) fn check(project: Project, format: diagnostics::Format) -> i32 {
 			rendered.merge_target(render(&other, &again, &[]), target);
 		}
 	}
-	rendered.print(format);
-	i32::from(errors)
+	Some((rendered, errors))
 }
 
 /// Whether the configuration files have an error.

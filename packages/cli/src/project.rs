@@ -78,6 +78,15 @@ fn find_package(start: &Path) -> Option<PathBuf> {
 	fa_codebase_parser::discover(start).package
 }
 
+/// The file of a module on the disk when `fa check --fix` may rewrite it:
+/// a file of the project, not of a dependency.
+pub(crate) fn editable_file(session: &Session, module: &str) -> Option<PathBuf> {
+	if module.starts_with(fa_analyzer::mounts::DEPENDENCY_PREFIX) {
+		return None;
+	}
+	session.resolver()?.file(module)
+}
+
 /// The project of a path given on the command line (a `.fa` file or a
 /// folder), or of the current folder when none is given.
 pub(crate) fn locate(path: Option<&Path>) -> Result<Project, String> {
@@ -499,6 +508,7 @@ impl Loaded {
 		for file in self.all_files() {
 			report.file(
 				&self.shown(file),
+				editable_file(&self.session, self.session.module(file)),
 				self.session.text(file),
 				self.session.diagnostics(file),
 			);

@@ -448,13 +448,16 @@ fn new(arguments: &[OsString]) -> i32 {
 	}
 }
 
-/// `fa check [<file.fa> | <package>] [--format=text|json]`.
+/// `fa check [<file.fa> | <package>] [--format=text|json] [--fix]`.
 fn check(arguments: &[OsString]) -> i32 {
 	let mut format = report::Format::Text;
+	let mut fix = false;
 	let mut paths = Vec::new();
 	for argument in arguments {
 		let text = argument.to_string_lossy();
-		if let Some(value) = report::Format::option(&text) {
+		if text == "--fix" {
+			fix = true;
+		} else if let Some(value) = report::Format::option(&text) {
 			let Ok(value) = value else {
 				eprintln!("fa check: `{text}`: write `--format=text` or `--format=json`");
 				return USAGE;
@@ -472,23 +475,53 @@ fn check(arguments: &[OsString]) -> i32 {
 		Err(code) => return code,
 	};
 	on_selection(path.as_deref(), Implements::All, "check", |path| {
-		check_one(path, format)
+		check_one(path, format, fix)
 	})
 }
 
-/// `fa check` of one file or package.
-fn check_one(path: Option<&Path>, format: report::Format) -> i32 {
+/// `fa check` of one file or package; with `--fix`, the fixes of its
+/// diagnostics are applied and the program is checked again.
+fn check_one(path: Option<&Path>, format: report::Format, fix: bool) -> i32 {
+	let Some((mut report, mut errors)) = diagnose(path) else {
+		return 1;
+	};
+	if fix {
+		let fixed = match report.apply_fixes() {
+			Ok(fixed) => fixed,
+			Err(message) => {
+				crate::color::eprintln_message(&message);
+				return 1;
+			}
+		};
+		for (path, count) in &fixed {
+			let plural = if *count == 1 { "" } else { "es" };
+			eprintln!("{path}: {count} fix{plural} applied");
+		}
+		if !fixed.is_empty() {
+			let Some(again) = diagnose(path) else {
+				return 1;
+			};
+			(report, errors) = again;
+		}
+	}
+	report.print(format);
+	i32::from(errors)
+}
+
+/// The diagnostics of one file or package, and whether one is an error;
+/// `None` when it can't be loaded (the message is printed).
+fn diagnose(path: Option<&Path>) -> Option<(report::Report, bool)> {
 	// a package: on the parallel and streaming pipeline (`streaming.rs`)
 	if pipeline_enabled()
 		&& let Some(project) = streaming::locate(path)
 	{
-		return streaming::check(project, format);
+		return streaming::diagnose(project);
 	}
 	let loaded = match Loaded::load(path, "bun") {
 		Ok(loaded) => loaded,
 		Err(message) => {
 			crate::color::eprintln_message(&message);
-			return 1;
+			return None;
 		}
 	};
 	let mut report = timings::phase("render", || loaded.report());
@@ -519,8 +552,7 @@ fn check_one(path: Option<&Path>, format: report::Format) -> i32 {
 			report.merge_target(other.report(), target);
 		}
 	}
-	report.print(format);
-	i32::from(errors)
+	Some((report, errors))
 }
 
 /// Prints the error that stopped the load of a package for another target

@@ -165,6 +165,16 @@ impl Diagnostic {
 		self
 	}
 
+	/// The fixes that edit only the file of the diagnostic: the ones the
+	/// tools apply (a fix of several files isn't offered yet).
+	pub fn local_fixes(&self) -> impl Iterator<Item = &Fix> {
+		self.fixes.iter().filter(|fix| {
+			fix.edits
+				.iter()
+				.all(|edit| edit.location.file == self.location.file)
+		})
+	}
+
 	/// The order of the output: file, then span, then code.
 	pub fn sort_key(&self) -> (Location, &'static str) {
 		(self.location, self.code.id)
@@ -176,24 +186,22 @@ pub fn sort(diagnostics: &mut [Diagnostic]) {
 	diagnostics.sort_by(|a, b| a.sort_key().cmp(&b.sort_key()));
 }
 
-/// Applies fixes to the text of `file`, in their order, and counts the fixes
-/// applied. A fix is applied whole or not at all: a fix that edits another
-/// file, or with an edit that overlaps or starts with an edit already taken,
-/// is left for the next run. The edits are applied from the end of the text
-/// to its start, so that every span still points into the original text.
+/// Applies the fixes of diagnostics of one file to its text, in their order,
+/// and counts the fixes applied. A fix is applied whole or not at all: a fix
+/// with an edit that overlaps or starts with an edit already taken is left
+/// for the next run. The edits are applied from the end of the text to its
+/// start, so that every span still points into the original text.
 pub fn apply_fixes<'a>(
 	text: &str,
-	file: FileId,
-	fixes: impl IntoIterator<Item = &'a Fix>,
+	diagnostics: impl IntoIterator<Item = &'a Diagnostic>,
 ) -> (String, usize) {
 	let mut taken: Vec<&TextEdit> = Vec::new();
 	let mut applied = 0;
-	for fix in fixes {
+	for fix in diagnostics.into_iter().flat_map(Diagnostic::local_fixes) {
 		let conflicts = |edit: &TextEdit| {
-			edit.location.file != file
-				|| taken
-					.iter()
-					.any(|other| overlap(edit.location.span, other.location.span))
+			taken
+				.iter()
+				.any(|other| overlap(edit.location.span, other.location.span))
 		};
 		if !fix.edits.iter().any(conflicts) {
 			taken.extend(&fix.edits);
@@ -389,48 +397,33 @@ mod tests {
 		}
 	}
 
-	fn insertion(at: u32, text: &str) -> Fix {
-		replacement(at, at, text)
-	}
-
-	fn replacement(start: u32, end: u32, text: &str) -> Fix {
-		Fix {
+	/// A diagnostic with one fix: `text` in place of `start..end`.
+	fn fixable(start: u32, end: u32, text: &str) -> Diagnostic {
+		let edit = TextEdit {
+			location: Location {
+				file: FileId(0),
+				span: SourceSpan::new(start, end),
+			},
+			replacement: text.to_string(),
+		};
+		Diagnostic::new(&codes::values::E_ERR_8, location(0), "x").with_fix(Fix {
 			title: text.to_string(),
-			edits: vec![TextEdit {
-				location: Location {
-					file: FileId(0),
-					span: SourceSpan::new(start, end),
-				},
-				replacement: text.to_string(),
-			}],
-		}
+			edits: vec![edit],
+		})
 	}
 
 	#[test]
 	fn fixes_apply_from_the_end_and_skip_overlapping_edits() {
 		let text = "abcdef";
-		let fixes = [insertion(1, "X"), replacement(3, 5, "Y"), insertion(5, "Z")];
-		assert_eq!(
-			apply_fixes(text, FileId(0), &fixes),
-			("aXbcYZf".to_string(), 3)
-		);
+		let diagnostics = [fixable(1, 1, "X"), fixable(3, 5, "Y"), fixable(5, 5, "Z")];
+		assert_eq!(apply_fixes(text, &diagnostics), ("aXbcYZf".to_string(), 3));
 		// the second overlaps the first, the third starts where the first does
-		let fixes = [
-			replacement(1, 4, "X"),
-			replacement(3, 5, "Y"),
-			insertion(1, "Z"),
-		];
-		assert_eq!(
-			apply_fixes(text, FileId(0), &fixes),
-			("aXef".to_string(), 1)
-		);
+		let diagnostics = [fixable(1, 4, "X"), fixable(3, 5, "Y"), fixable(1, 1, "Z")];
+		assert_eq!(apply_fixes(text, &diagnostics), ("aXef".to_string(), 1));
 		// a fix that edits another file is not applied
-		let mut other = insertion(0, "X");
-		other.edits[0].location.file = FileId(1);
-		assert_eq!(
-			apply_fixes(text, FileId(0), [&other]),
-			(text.to_string(), 0)
-		);
+		let mut other = fixable(0, 0, "X");
+		other.fixes[0].edits[0].location.file = FileId(1);
+		assert_eq!(apply_fixes(text, [&other]), (text.to_string(), 0));
 	}
 
 	#[test]
@@ -441,8 +434,7 @@ mod tests {
 		let (session, file) = crate::analyze_source(text);
 		let diagnostics = session.diagnostics(file);
 		assert_eq!(diagnostics.len(), 2, "{diagnostics:?}");
-		let fixes = diagnostics.iter().flat_map(|diagnostic| &diagnostic.fixes);
-		let (fixed, applied) = apply_fixes(text, file, fixes);
+		let (fixed, applied) = apply_fixes(text, diagnostics);
 		assert_eq!(applied, 2);
 		assert!(
 			fixed.ends_with("add(try await one(), try await (one()))\n"),

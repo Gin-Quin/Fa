@@ -7,8 +7,9 @@
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
+use std::path::PathBuf;
 
-use fa_analyzer::diagnostics::{SourceView, render};
+use fa_analyzer::diagnostics::{SourceView, apply_fixes, render};
 use fa_analyzer::{Diagnostic, Severity};
 
 /// How diagnostics are printed.
@@ -45,6 +46,9 @@ struct Entry {
 struct File {
 	/// Its path as shown.
 	path: String,
+	/// Its file on the disk when `fa check --fix` may rewrite it: a file of
+	/// the project (not of a dependency).
+	disk: Option<PathBuf>,
 	/// Its text, for the positions and the source lines.
 	text: String,
 	entries: Vec<Entry>,
@@ -66,8 +70,15 @@ impl Report {
 		self.warnings.push(message.to_string());
 	}
 
-	/// Adds the diagnostics of a file (nothing when there are none).
-	pub(crate) fn file(&mut self, path: &str, text: &str, diagnostics: &[Diagnostic]) {
+	/// Adds the diagnostics of a file (nothing when there are none), and
+	/// its file on the disk when its fixes may be applied.
+	pub(crate) fn file(
+		&mut self,
+		path: &str,
+		disk: Option<PathBuf>,
+		text: &str,
+		diagnostics: &[Diagnostic],
+	) {
 		if diagnostics.is_empty() {
 			return;
 		}
@@ -79,6 +90,7 @@ impl Report {
 			})
 			.collect();
 		let index = self.index_of(path, text);
+		self.files[index].disk = disk;
 		self.files[index].entries.extend(entries);
 	}
 
@@ -89,6 +101,7 @@ impl Report {
 		}
 		self.files.push(File {
 			path: path.to_string(),
+			disk: None,
 			text: text.to_string(),
 			entries: Vec::new(),
 		});
@@ -118,6 +131,34 @@ impl Report {
 				}
 			}
 		}
+	}
+
+	/// `fa check --fix`: applies the fixes of the diagnostics of each file
+	/// on the disk ([`apply_fixes`]) and rewrites the files they change.
+	/// Returns the path shown and the number of fixes of each file changed.
+	/// A file whose text changed since it was analyzed is an error.
+	pub(crate) fn apply_fixes(&self) -> Result<Vec<(String, usize)>, String> {
+		let mut fixed = Vec::new();
+		for file in &self.files {
+			let Some(disk) = &file.disk else {
+				continue;
+			};
+			let diagnostics = file.entries.iter().map(|entry| &entry.diagnostic);
+			let (text, count) = apply_fixes(&file.text, diagnostics);
+			if count == 0 {
+				continue;
+			}
+			if std::fs::read_to_string(disk).ok().as_ref() != Some(&file.text) {
+				return Err(format!(
+					"fa check: `{}` changed while it was checked: run `fa check --fix` again",
+					file.path
+				));
+			}
+			std::fs::write(disk, text)
+				.map_err(|error| format!("fa check: can't write `{}`: {error}", file.path))?;
+			fixed.push((file.path.clone(), count));
+		}
+		Ok(fixed)
 	}
 
 	/// The report as text: the warnings, then each file's diagnostics, then
@@ -167,7 +208,9 @@ impl Report {
 	/// The report as JSON lines: one object per diagnostic (hints left out)
 	/// with `file`, `range` (1-based lines, columns in characters, the end
 	/// excluded), `severity`, `code`, `message`, and `target` when it was
-	/// found for one target only. A warning rendered already has no file.
+	/// found for one target only, and `fixes` when it has some: each with a
+	/// `title` and `edits` (`file`, byte `span`, `range`, `replacement`). A
+	/// warning rendered already has no file.
 	pub(crate) fn json(&self) -> String {
 		let mut out = String::new();
 		for warning in &self.warnings {
@@ -201,6 +244,7 @@ impl Report {
 				if let Some(target) = &entry.target {
 					let _ = write!(out, ",\"target\":{}", json_string(target));
 				}
+				write_fixes(&mut out, diagnostic, &source);
 				out.push_str("}\n");
 			}
 		}
@@ -214,6 +258,34 @@ impl Report {
 			Format::Text => crate::color::eprint_diagnostics(&self.text()),
 			Format::Json => print!("{}", self.json()),
 		}
+	}
+}
+
+/// The `fixes` of a diagnostic in the JSON output (nothing without one).
+fn write_fixes(out: &mut String, diagnostic: &Diagnostic, source: &SourceView) {
+	for (index, fix) in diagnostic.local_fixes().enumerate() {
+		out.push_str(if index == 0 { ",\"fixes\":[" } else { "," });
+		let _ = write!(out, "{{\"title\":{},\"edits\":[", json_string(&fix.title));
+		for (index, edit) in fix.edits.iter().enumerate() {
+			if index != 0 {
+				out.push(',');
+			}
+			let span = edit.location.span;
+			let (start_line, start_column) = source.position(span.start);
+			let (end_line, end_column) = source.position(span.end);
+			let _ = write!(
+				out,
+				"{{\"file\":{},\"span\":{{\"start\":{},\"end\":{}}},\"range\":{{\"start\":{{\"line\":{start_line},\"column\":{start_column}}},\"end\":{{\"line\":{end_line},\"column\":{end_column}}}}},\"replacement\":{}}}",
+				json_string(source.path),
+				span.start,
+				span.end,
+				json_string(&edit.replacement)
+			);
+		}
+		out.push_str("]}");
+	}
+	if diagnostic.local_fixes().next().is_some() {
+		out.push(']');
 	}
 }
 

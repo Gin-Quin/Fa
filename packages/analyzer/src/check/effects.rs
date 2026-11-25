@@ -38,6 +38,17 @@ use crate::symbols::{Resolution, ScopeKind, SymbolKind};
 use crate::syntax::{self, ArithOp, NodeList, View};
 use crate::types::{CollKind, ConstValue, PathRoot, PathStep, TypeKind};
 
+/// A place changed by a call or an assignment (`BodyCx::value_changes`).
+#[derive(Copy, Clone, Debug)]
+pub struct ValueChange {
+	/// The call or the assignment.
+	pub call: NodeId,
+	/// `BodyCx::functions.len()` at the call: a call in a function literal
+	/// doesn't run when the assignment around it does.
+	pub depth: usize,
+	pub place: PlaceId,
+}
+
 /// An effect of the function being walked, on a place of its flow.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct EffectEntry {
@@ -494,6 +505,16 @@ impl Walker<'_> {
 	pub(crate) fn write_effect(&mut self, target: NodeId, n: NodeId) {
 		if !self.body.flow.reachable || self.report_absent_designation(target) {
 			return;
+		}
+		self.check_assignment_aliasing(target, n);
+		// an assignment in the value of another one changes its target too
+		let depth = self.body.functions.len();
+		for place in self.places_of(target) {
+			self.body.value_changes.push(ValueChange {
+				call: n,
+				depth,
+				place,
+			});
 		}
 		let evaluated = self.evaluated_origins(target);
 		for bound in evaluated.bounds {
@@ -1840,6 +1861,14 @@ impl Walker<'_> {
 				info.arguments.clone()
 			};
 			self.check_aliasing(n, &name, &changed, &arguments, receiver);
+			let depth = self.body.functions.len();
+			self.body
+				.value_changes
+				.extend(changed.iter().map(|&(place, _, _)| ValueChange {
+					call: n,
+					depth,
+					place,
+				}));
 			if let Callee::Function(declaration) = info.callee {
 				self.check_module_read_aliasing(n, &name, declaration, &changed, &arguments);
 			} else if info.callee == Callee::Value {
@@ -1942,6 +1971,24 @@ impl Walker<'_> {
 				self.record_effect(entry.place, entry.invalidates, n, true);
 			}
 		}
+		self.record_closure_changes(closure, n);
+	}
+
+	/// The captured places a closure changes, as changes of the call `n`
+	/// that runs it, or of the function literal `n` (`check_assignment_aliasing`).
+	pub(crate) fn record_closure_changes(&mut self, closure: NodeId, n: NodeId) {
+		let depth = self.body.functions.len();
+		let places = self
+			.closure_effects
+			.get(&closure)
+			.into_iter()
+			.flatten()
+			.map(|entry| ValueChange {
+				call: n,
+				depth,
+				place: entry.place,
+			});
+		self.body.value_changes.extend(places);
 	}
 
 	/// The local functions a call (its callee `callee`) runs or is given,
@@ -2100,6 +2147,63 @@ impl Walker<'_> {
 				}
 			}
 		}
+	}
+
+	/// `REF013`: a call or an assignment inside the value of the assignment
+	/// `n` changes or invalidates the place it writes, `items[index] =
+	/// grow(items)` (reference-checking.md, "Arguments that alias"). Its
+	/// calls are the last ones recorded, inside its span.
+	fn check_assignment_aliasing(&mut self, target: NodeId, n: NodeId) {
+		// the calls of the value: one in the target runs before its address
+		let value = match self.view(n) {
+			View::Assignment {
+				value: Some(value), ..
+			}
+			| View::CompoundAssignment { value, .. }
+			| View::UpdateFields { value, .. } => value,
+			_ => return,
+		};
+		let span = self.span(value);
+		let depth = self.body.functions.len();
+		let changes: Vec<ValueChange> = self
+			.body
+			.value_changes
+			.iter()
+			.rev()
+			.take_while(|change| {
+				let call = self.span(change.call);
+				call.start >= span.start && call.end <= span.end
+			})
+			.filter(|change| change.depth == depth)
+			.copied()
+			.collect();
+		if changes.is_empty() {
+			return;
+		}
+		let places = self.places_of(target);
+		let found = changes.iter().rev().find(|change| {
+			places
+				.iter()
+				.any(|&place| self.may_overlap(change.place, place))
+		});
+		let Some(change) = found.copied() else {
+			return;
+		};
+		let cause = match self.view(change.call) {
+			View::Lambda { .. } => "the function written here".to_string(),
+			_ => format!("`{}`", self.tree.text(change.call.index())),
+		};
+		let changed = self.place_text(change.place);
+		let written = self.tree.text(target.index()).to_string();
+		let message = format!(
+			"{cause} changes `{changed}`, and this assignment writes `{written}`: compute the value first with `let`, then assign it"
+		);
+		let diagnostic = self.diagnostic(
+			&crate::diagnostics::codes::advanced::REF013,
+			change.call,
+			message,
+		);
+		self.report_flow(diagnostic);
 	}
 
 	/// `REF013` for an argument that a callee of this file changes, while

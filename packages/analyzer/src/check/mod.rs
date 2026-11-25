@@ -293,6 +293,9 @@ pub struct BodyCx {
 	pub inside_loop: bool,
 	/// The `provide` statements walked, in order (`requirements.rs`).
 	pub provides: Vec<requirements::Provided>,
+	/// The places changed by the calls walked, in order (`effects.rs`): an
+	/// assignment checks those of its own calls against its target.
+	pub value_changes: Vec<effects::ValueChange>,
 }
 
 impl BodyCx {
@@ -308,6 +311,7 @@ impl BodyCx {
 			handlers: Vec::new(),
 			inside_loop: false,
 			provides: Vec::new(),
+			value_changes: Vec::new(),
 		}
 	}
 }

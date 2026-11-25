@@ -3391,3 +3391,41 @@ The rule is the lead's ("error payloads are data", 2026-11-16); the implementati
 4. **Not checked**: the error types built by `Schema.toType` (`schemas.rs`): a schema describes data only and cannot produce a unique type.
 5. **The code table**: the `MEM005` line is added by hand to `diagnostics/codes/advanced.rs` and to the brief. Running `extract-codes.py` today rewrites about thirty other entries, since the generated files were edited by hand since their last generation; regenerating them is not this task's.
 
+## An assignment evaluates its target first on every engine (native-assignment-order, E7, 2026-11-25)
+
+The page already says so (`values/declaring-values.md`, "Assignment"): the target's operands are
+evaluated before the value, left to right, as in JavaScript. Natively and at compile time the value
+came first; the compile-time evaluator also evaluated the keys of a compound assignment's place twice,
+and gave `.=` the fields' values one by one (`point .= { x = point.y, y = point.x }` didn't swap).
+
+- Natively, `assignment_operands` evaluates the indices and keys of the target before the value and
+  `expr` takes them back when the place is computed. The address itself is still computed after the
+  value, which may grow the collection it designates: computing the place first, as the compound
+  assignment does, would write into freed storage (see the open question in `todo.md`). Constants
+  (tuple positions, key-set keys) stay where they are. The optimized IR of `items[index] = value` is
+  unchanged; at `-O0` the same instructions load the index before the value.
+- At compile time, `keys_once` evaluates the keys of a place into temporaries before the value, once,
+  for `=`, `op=` and `.=`; `.=` computes every value before the first field changes, and accepts the
+  shorthand `{ name }`.
+- The fixture is `values/05-declarations-and-assignment/assignment-target-before-value.fa`.
+- Second round, decided by the lead: **the value of an assignment must not change or invalidate the
+  place it is assigned to** (option A of the report). It is the rule of arguments that alias applied to
+  `=`, `op=` and `.=`: every place changed by a call of the assignment (its value or its target) is
+  checked against the target's places with the overlap of `REF013`, at `write_effect`, from the
+  changes the calls record in `BodyCx::value_changes` (those inside the assignment's span, at its
+  function depth). `items[i] = grow(items)`, `items[i] += grow(items)`, `.=` likewise, a value that
+  replaces the owner (`team.members[i] = renew(team)`), a map (`scores[k] = addScore(scores)`) and a
+  pool element (`ana.age = addPerson(people)`) are refused; the fix is `let value = …` first. With it,
+  every engine may compute the whole place before the value. `textual-templates.fa` replaced `buffer`
+  in the value assigned to `buffer`: it now computes that value first.
+- Third round. The changes a value makes through a closure count: a local function called in the value
+  records the captured places it changes at its call (`apply_closure_effects`), and a function literal
+  written in the value records them where it is created (`check_lambda`), as its effects already were.
+  Only the value is checked: a call in the target (`items[growAndPoint(items)] = 7`) runs before the
+  address, so it is accepted.
+- Decided by the lead for the next task (not this branch): on every engine the target of an assignment is
+  evaluated first with its checks, left to right, each step once: an index out of bounds or a missing key
+  in a step fails before the value is evaluated. Only the insertion of a new key by the **last** step of a
+  map target stays at the store (its key expression is still evaluated first). The JavaScript helper, the
+  interpreter and the native path change together; natively `=` and the compound assignments become one
+  path and `assignment_operands` / `Frame::evaluated_operands` are deleted.

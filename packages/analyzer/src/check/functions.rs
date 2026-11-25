@@ -975,7 +975,7 @@ impl Walker<'_> {
 	}
 
 	/// The signature id of a function type.
-	fn signature_id(&self, ty: TypeId) -> Option<SigId> {
+	pub(super) fn signature_id(&self, ty: TypeId) -> Option<SigId> {
 		match self.s.types.kind(ty) {
 			TypeKind::Function(sig) => Some(sig),
 			_ => None,

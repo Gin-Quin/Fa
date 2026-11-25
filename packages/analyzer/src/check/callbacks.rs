@@ -37,14 +37,14 @@ use crate::symbols::{Resolution, SymbolKind};
 use crate::syntax::{self, View};
 use crate::types::{ParamSig, TypeKind};
 
-/// A function given to a function-typed parameter of a call of the function
-/// being walked: it escapes if that parameter turns out kept.
+/// An argument given to a parameter that may carry a closure, at a call of a
+/// function whose kept parameters may still grow (its walk isn't finished,
+/// or it finished inside one that isn't): it escapes if that parameter turns
+/// out kept.
 #[derive(Copy, Clone, Debug)]
 pub(crate) struct RecursiveArgument {
-	/// The function called (its declaration).
-	pub callee: NodeId,
 	/// The parameter.
-	pub index: usize,
+	pub parameter: SymbolId,
 	/// The argument.
 	pub value: NodeId,
 	/// The call.
@@ -104,25 +104,22 @@ impl Walker<'_> {
 		parameter_bits(params, |param| self.s.types.may_carry_closure(param.ty))
 	}
 
+	/// Whether the kept parameters of `declaration` may still grow: its walk
+	/// isn't finished, or it finished inside one that isn't. Its calls record
+	/// their arguments (`recursive_arguments`).
+	pub(crate) fn kept_may_grow(&self, declaration: NodeId) -> bool {
+		self.walking_functions.contains(&declaration)
+			|| self.provisional_functions.contains(&declaration)
+	}
+
 	/// The parameters a direct call of `declaration` keeps: `stored`, its
-	/// published bits, unless its body is being walked. A call of the
-	/// function being walked waits for its bits (`finish_kept_parameters`);
-	/// one of a function whose walk waits for another (mutual recursion)
-	/// keeps every callback: its bits are not known yet.
-	pub(crate) fn kept_by_callee(
-		&self,
-		declaration: NodeId,
-		stored: u32,
-		params: &[ParamSig],
-	) -> u32 {
-		match self
-			.walking_functions
-			.iter()
-			.rposition(|&node| node == declaration)
-		{
-			None => stored,
-			Some(position) if position + 1 == self.walking_functions.len() => 0,
-			Some(_) => self.closure_parameters(params),
+	/// published bits, or none yet while its body is being walked (the bits
+	/// of a cycle of functions start at "not kept" and only grow).
+	pub(crate) fn kept_by_callee(&self, declaration: NodeId, stored: u32) -> u32 {
+		if self.walking_functions.contains(&declaration) {
+			0
+		} else {
+			stored
 		}
 	}
 
@@ -158,45 +155,78 @@ impl Walker<'_> {
 		self.kept_by = saved;
 	}
 
-	/// The kept bits of a function's parameters, once its body is walked: the
-	/// functions given to its own recursive calls for a kept parameter
-	/// escape, which may keep more of its parameters, until nothing changes.
+	/// The kept bits of a function's parameters, once its body is walked.
+	/// For a declared function, the arguments recorded at calls of functions
+	/// whose bits may still grow escape when their parameter is kept, which
+	/// may keep more parameters, until nothing changes; the functions finished
+	/// inside the outermost walk publish their bits again.
 	pub(crate) fn finish_kept_parameters(
 		&mut self,
 		declaration: Option<NodeId>,
 		params: &[(FnParam, ParamSig)],
 	) -> u32 {
-		let bits = |w: &Self| {
-			parameter_bits(params, |(param, _)| w.kept_parameters.contains(&param.symbol))
-		};
-		let Some(declaration) = declaration else {
-			return bits(self);
-		};
+		if let Some(declaration) = declaration {
+			self.resolve_recursive_arguments();
+			for function in self.provisional_functions.clone() {
+				self.publish_kept_parameters(function);
+			}
+			if self.walking_functions.len() > 1 {
+				self.provisional_functions.push(declaration);
+			} else {
+				self.provisional_functions.clear();
+				self.recursive_arguments.clear();
+			}
+		}
+		parameter_bits(params, |(param, _)| self.kept_parameters.contains(&param.symbol))
+	}
+
+	/// The recorded arguments whose parameter is kept escape, until none is.
+	fn resolve_recursive_arguments(&mut self) {
 		loop {
-			let kept = bits(self);
 			let (ready, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut self.recursive_arguments)
 				.into_iter()
-				.partition(|argument| {
-					argument.callee == declaration
-						&& argument.index < 32
-						&& kept & (1 << argument.index) != 0
-				});
+				.partition(|argument| self.kept_parameters.contains(&argument.parameter));
 			self.recursive_arguments = waiting;
 			if ready.is_empty() {
-				self.recursive_arguments
-					.retain(|argument| argument.callee != declaration);
-				return kept;
+				return;
 			}
 			for argument in ready {
-				let name = params
-					.get(argument.index)
-					.map(|(param, _)| self.a.symbols.symbol(param.symbol).name);
+				let name = self.a.symbols.symbol(argument.parameter).name;
 				let callee = match self.view(argument.call) {
 					View::Call { callee, .. } => callee,
 					_ => argument.call,
 				};
-				self.escape_kept_argument(argument.value, argument.call, callee, name);
+				self.escape_kept_argument(argument.value, argument.call, callee, Some(name));
 			}
+		}
+	}
+
+	/// Publishes the kept bits of a finished function again, when they grew.
+	fn publish_kept_parameters(&mut self, declaration: NodeId) {
+		let Some(info) = self.a.functions.get(&declaration).cloned() else {
+			return;
+		};
+		let Some(sig) = info.sig else {
+			return;
+		};
+		let mut sig = self.s.types.sig(sig);
+		let stored =
+			parameter_bits(&info.params, |param| self.kept_parameters.contains(&param.symbol));
+		if sig.stored == stored {
+			return;
+		}
+		sig.stored = stored;
+		let ty = self.s.types.function(sig);
+		let id = self.signature_id(ty);
+		self.set_type(info.lambda, ty);
+		for key in [info.lambda, declaration] {
+			if let Some(info) = self.a.functions.get_mut(&key) {
+				info.ty = ty;
+				info.sig = id;
+			}
+		}
+		if let Some(symbol) = info.symbol {
+			self.a.symbols.symbol_mut(symbol).ty = ty;
 		}
 	}
 

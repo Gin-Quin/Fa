@@ -3190,12 +3190,13 @@ The implementation choices below are the engineer's.
    their bits (`relate_functions` ignores `stored`). A function of another file reads the bits
    of its published type. A bound method's type drops the bit of `self`.
 4. **Recursion.** The fixed point of effects for local functions (walk again) was not needed:
-   a call of the function being walked (the innermost of `walking_functions`) records its
-   function arguments (`recursive_arguments`); at the end of the walk, those given to a kept
-   parameter escape, which may keep more parameters, until nothing changes. Bits start at "not
-   kept" and only grow, so a walk that hands its callback to itself is not kept for that reason.
-   A call of a function whose walk is suspended by another's (mutual recursion, or a local
-   function calling its enclosing function) keeps every callback: its bits are not known yet.
+   a call of a function whose bits may still grow (its walk isn't finished: itself or a function
+   suspended by an on-demand walk; or it finished inside a walk that isn't, `provisional_functions`)
+   records its arguments that may carry closures (`recursive_arguments`, by parameter symbol). At
+   the end of each declared function, the recorded arguments whose parameter is kept escape, which
+   may keep more parameters, until nothing changes; the provisional functions publish their bits
+   again; the outermost walk clears both lists. Bits of a whole cycle start at "not kept" and only
+   grow, so mutually recursive walks that only call their visitor are accepted (review M1).
 5. **Limits, on purpose**: none left after the review fixes (item 6): a variadic parameter is a
    collection that may carry closures, followed like any other (`for read in readers`: a name
    designating an element of the parameter carries its origin).

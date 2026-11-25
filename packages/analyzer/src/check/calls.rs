@@ -673,7 +673,7 @@ impl Walker<'_> {
 					.map(|param| (param.symbol, param.default.is_some()))
 					.collect();
 				let passed = self.only_called(declaration) >> skip;
-				let kept = self.kept_by_callee(declaration, stored, sigs);
+				let kept = self.kept_by_callee(declaration, stored);
 				let params = params
 					.into_iter()
 					.zip(sigs)
@@ -705,10 +705,10 @@ impl Walker<'_> {
 		arguments: &[Argument],
 	) {
 		let recursive = match kind {
-			Callee::Function(declaration) => self.walking_functions.last() == Some(&declaration),
+			Callee::Function(declaration) => self.kept_may_grow(declaration),
 			_ => false,
 		};
-		for (index, (param, argument)) in params.iter().zip(arguments).enumerate() {
+		for (param, argument) in params.iter().zip(arguments) {
 			let values = match argument {
 				Argument::Given(value) => std::slice::from_ref(value),
 				Argument::Variadic(values) => values.as_slice(),
@@ -719,13 +719,12 @@ impl Walker<'_> {
 					let name = param.named.map(|(name, _)| name);
 					self.escape_kept_argument(value, call, callee, name);
 				} else if recursive
-					&& let Callee::Function(declaration) = kind
+					&& let Some((_, parameter)) = param.named
 					&& self.s.types.may_carry_closure(param.sig.ty)
 				{
 					self.recursive_arguments
 						.push(super::callbacks::RecursiveArgument {
-							callee: declaration,
-							index,
+							parameter,
 							value,
 							call,
 						});

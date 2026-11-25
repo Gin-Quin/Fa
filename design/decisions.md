@@ -3480,3 +3480,31 @@ goes through), and the interface hash covers it. A callee of another file is rea
 helper of the callee's file counts. The whole-program summaries of `program.rs` come after every file is
 checked, too late for this check. A kept parameter needs
 no exception: a closure that escapes copies its captures (`REF021`).
+
+## Wave E: three sentences fixed before the code (lead, 2026-11-25)
+
+- **A step in the middle of an assignment's target is a read.** In `rows["b"][0] = 5`, `rows["b"]` fails exactly
+  as the read `rows["b"]` fails in an expression (same error, catchable by `try` the same way) and never inserts;
+  an index out of bounds in a middle step fails as the read does; both fail before the value is evaluated. Only
+  the last step of a map target may insert. Rejected: a distinct error for "missing key in a target" (one more
+  code for the same fact), and inserting a default (it invents a value and was the native crash).
+- **A parameter the callee consumes is a value its function owns**, like a `let`: it is defined at the entry of
+  its body's graph and the liveness decides its moves. The rule is by category (`TypeStore::consumes_parameter`),
+  with no type named. Wherever the "consumed" check lets a value that cannot be copied leave, the move flag must
+  be there: the two are one fact, and a disagreement between them is a defect to report, not to patch on one side.
+- **The measurements decide the tables.** `value_origins` (1.34 operations per node, keys always below the node
+  count) becomes a dense table (K2); `reference_results`, `capture_origins` and `closure_effects` (0.44, 0.02 and
+  0.08) stay hash maps until a measurement says otherwise. No table is converted on the argument of memory: the
+  review showed a growing vector of rows can own more than the hash map it replaces. The parser's reservation by
+  token count (30 to 37% unused) is a follow-up of its own.
+- **A write that reads its entry reads the key.** Found on `main` while cutting E7b: `counters[name] += 1` on a
+  missing key is accepted and stores `NaN` in a `Map<String, Integer>` on Bun (natively a zero is inserted first);
+  `people[name].age = 9` and `people[name] .= { age = 9 }` are accepted and crash Bun with a `TypeError`. One rule:
+  every read of a map key is checked the same wherever it is written, so a middle step of a target, and the last
+  step of an operator that reads the current value (`op=`, `.=`), `throws KeyNotFound` unless the key is proven
+  present; only plain `map[key] = value` adds a key. Counting stays the page's idiom: `use count = counts.getOrInsert(word, 0)`, then `count += 1`. Rejected:
+  inserting a default (no type has a default value in general; it is the `NaN` above) and a separate rule for
+  numbers (a special case of one type). The middle steps land with E7b, the last step as its own task (E7c).
+- **E7b is cut in two branches that land together** (JavaScript with compile time; the native lowering), each
+  with programs limited to its engines until the joint landing: a decision every engine must take alike is
+  adopted by all of them in the same batch.

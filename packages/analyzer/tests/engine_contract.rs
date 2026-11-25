@@ -81,6 +81,11 @@ fn the_contract_rejects_each_broken_fixture() {
 			"slice 3 is adopted by llvm, which still reads it raw in lower/mod.rs",
 		),
 		(
+			"unknown-engine",
+			"unknown engine `typo_compile_time` in `slice 3 typo_compile_time`",
+		),
+		("unknown-engine", "slice 3 is adopted by javascript only"),
+		(
 			"lint-allowed",
 			"packages/codegen-js/src/lib.rs does not deny",
 		),
@@ -248,6 +253,11 @@ fn check(contract: &str, marks: &[String]) -> Vec<String> {
 	for line in contract.lines().filter_map(content) {
 		let words: Vec<&str> = line.split_whitespace().collect();
 		match words[..] {
+			["slice" | "transition", _, engine]
+				if !ENGINES.iter().any(|(name, _, _)| *name == engine) =>
+			{
+				problems.push(format!("unknown engine `{engine}` in `{line}`"));
+			}
 			["slice", slice, engine] => {
 				adopted.entry(slice).or_default().insert(engine);
 			}

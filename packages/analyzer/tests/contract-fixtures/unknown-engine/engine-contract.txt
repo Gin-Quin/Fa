@@ -1,0 +1,6 @@
+# Fixture: see tests/engine_contract.rs.
+slice 3 javascript
+slice 3 typo_compile_time
+slice 3 typo_llvm
+compile-time 3 comptime/lower.rs expr
+llvm 3 lower/mod.rs expr_inner

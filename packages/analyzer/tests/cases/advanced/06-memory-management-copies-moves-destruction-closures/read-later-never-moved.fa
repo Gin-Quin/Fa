@@ -138,7 +138,7 @@ function makeReader = (): Reader => {
 	readers.push(() => items.length)
 	mutable other = items
 	other.push(4)
-	readers[0] catch error => () => 0
+	readers[0]
 }
 let made = makeReader()
 console.log(made()) -- prints: 3

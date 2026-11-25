@@ -128,3 +128,27 @@ fn diagnostics_have_line_and_column() {
 fn node_is_small() {
 	assert!(std::mem::size_of::<Node>() <= 64);
 }
+
+#[test]
+fn record_sizes() {
+	use std::mem::size_of;
+
+	use crate::nodes::{FunctionSignature, HoistedSymbol, PatternField, StringPart, WhenBranch};
+	use crate::source::SourceSpan;
+	use crate::typed_syntax_tree::TypedSyntaxTree;
+
+	let node = size_of::<Node>();
+	let span = size_of::<SourceSpan>();
+	println!("parser record sizes:");
+	println!("  Node              = {node}");
+	println!("  SourceSpan        = {span}");
+	println!("  Name              = {}", size_of::<Name>());
+	println!("  HoistedSymbol     = {}", size_of::<HoistedSymbol>());
+	println!("  FunctionSignature = {}", size_of::<FunctionSignature>());
+	println!("  StringPart        = {}", size_of::<StringPart>());
+	println!("  WhenBranch        = {}", size_of::<WhenBranch>());
+	println!("  PatternField      = {}", size_of::<PatternField>());
+	println!("  TypedSyntaxTree   = {}", size_of::<TypedSyntaxTree>());
+	assert_eq!(node, 64);
+	assert_eq!(span, 16);
+}

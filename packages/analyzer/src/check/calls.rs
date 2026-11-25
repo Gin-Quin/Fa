@@ -409,7 +409,7 @@ impl Walker<'_> {
 		self.keep_arguments(n, callee, kind, &params, &binding.arguments);
 		for &(spread, value, item) in &binding.spreads {
 			let item = substitute(self, item);
-			let actual = self.check(value, None);
+			let actual = self.type_of(value);
 			self.set_type(spread, actual);
 			self.sink_spread(value, actual, item);
 		}
@@ -881,6 +881,8 @@ impl Walker<'_> {
 						if let Argument::Variadic(items) = &mut binding.arguments[index] {
 							items.push(spread);
 						}
+						// checked with the other arguments, in the written order
+						binding.expected.push((value, None));
 						binding.spreads.push((spread, value, item));
 					}
 					_ => {

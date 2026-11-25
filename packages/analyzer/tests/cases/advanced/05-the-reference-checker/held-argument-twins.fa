@@ -155,3 +155,57 @@ function aliasRootReplaced = (): Integer => {
 		0
 	})
 }
+
+-- a spread argument is an argument like the others, in the written order
+function many = (row: Array<Integer>, ...rest: Integer): Integer => row.length * 10 + rest.length
+function restOf = (rows: Array<Array<Integer>>): Array<Integer> mutates rows => {
+	rows.delete(0)
+	[0]
+}
+function spreadLater = (): Integer => {
+	mutable rows = [[1, 2, 3], [4]]
+	many(rows[0], ...restOf(rows)) -- error: REF013
+}
+function spreadLaterTwin = (): Integer => {
+	mutable rows = [[1, 2, 3], [4]]
+	use first = rows[0]
+	let second = restOf(rows)
+	many(first, ...second) -- error: REF001
+}
+function spreadFirst = (): Integer => {
+	mutable rows = [[1, 2, 3], [4]]
+	many([0], ...rows[0], advance(rows)) -- error: REF013
+}
+function spreadFirstTwin = (): Integer => {
+	mutable rows = [[1, 2, 3], [4]]
+	use first = rows[0]
+	let second = advance(rows)
+	many([0], ...first, second) -- error: REF001
+}
+
+-- the receiver of an optional call
+function optionalReceiver = (): Integer => {
+	mutable table = [Row { cells = [1] }, Row { cells = [2] }]
+	use maybe = table.get(0)
+	maybe?.total(advance(table)) ?? 0 -- error: REF001
+}
+function optionalReceiverUnnamed = (): Integer => {
+	mutable table = [Row { cells = [1] }, Row { cells = [2] }]
+	table.get(0)?.total(advance(table)) ?? 0 -- error: REF013
+}
+
+-- a part of a template, until the string is built
+function template = (): String => {
+	mutable rows = [[1, 2, 3], [4]]
+	"{rows[0]} {advance(rows)}" -- error: REF013
+}
+function templateTwin = (): String => {
+	mutable rows = [[1, 2, 3], [4]]
+	use first = rows[0]
+	let second = advance(rows)
+	"{first} {second}" -- error: REF001
+}
+function templateLoaded = (): String => {
+	mutable counts = [1, 2, 3]
+	"{counts[0]} {advance(counts)}"
+}

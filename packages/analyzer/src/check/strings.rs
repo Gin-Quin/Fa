@@ -55,10 +55,22 @@ impl Walker<'_> {
 		let mut values = smallvec::SmallVec::<[(NodeId, TypeId); 4]>::new();
 		for part in parts.iter() {
 			if let TemplatePart::Expression(value) = part {
-				let ty = self.check(value, None);
-				values.push((value, ty));
+				values.push((value, TypeId::UNKNOWN));
 			}
 		}
+		// a part is held from its evaluation to the string built when a later
+		// one can run code (references.rs)
+		let held = self.held.len();
+		let last_running = values
+			.iter()
+			.rposition(|&(value, _)| !self.runs_nothing(value, true));
+		for (position, part) in values.iter_mut().enumerate() {
+			part.1 = self.check(part.0, None);
+			if last_running.is_some_and(|last| position < last) {
+				self.hold_argument(part.0);
+			}
+		}
+		self.release(held);
 		self.memo(n, |w| {
 			for (value, ty) in values {
 				w.check_printable(value, ty);

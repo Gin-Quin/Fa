@@ -306,17 +306,21 @@ impl Walker<'_> {
 	}
 
 	/// Holds the receiver of a method call until the call: `rows[0]` in
-	/// `rows[0].push(f())`.
+	/// `rows[0].push(f())` and in `rows[0]?.push(f())`.
 	pub(crate) fn hold_receiver(&mut self, callee: NodeId) {
 		let callee = self.strip_groups(callee);
-		match self.view(callee) {
-			View::Access { target, members } if members.len() == 1 => self.hold(target, true),
-			View::Access { .. } => {
-				let places = self.callee_receiver_places(callee);
-				let ty = self.callee_receiver_type(callee).unwrap_or(TypeId::UNKNOWN);
-				self.hold_places(callee, places, ty);
+		let (View::Access { target, members } | View::OptionalAccess { target, members }) =
+			self.view(callee)
+		else {
+			return;
+		};
+		let members: Vec<NodeId> = members.iter().collect();
+		match members.split_last() {
+			Some((_, receiver @ [.., last])) => {
+				let places = self.access_places(target, receiver);
+				self.hold_places(callee, places, self.type_of(*last));
 			}
-			_ => {}
+			_ => self.hold(target, true),
 		}
 	}
 

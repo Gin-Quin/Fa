@@ -2632,7 +2632,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let both_null = self.builder.build_and(a_null, b_null, "")?;
 		let some_null = self.append_block("null_box");
 		let next = self.append_block("present_boxes");
-		self.builder.build_conditional_branch(null, some_null, next)?;
+		self.builder
+			.build_conditional_branch(null, some_null, next)?;
 		self.builder.position_at_end(some_null);
 		self.builder.build_conditional_branch(both_null, yes, no)?;
 		self.builder.position_at_end(next);

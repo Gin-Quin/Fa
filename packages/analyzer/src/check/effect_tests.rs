@@ -364,7 +364,11 @@ fn a_replacement_ends_the_previous_value_before_the_back_edge() {
 	// the list-building and replacement shapes keep the trunk's flags: no
 	// read of the replaced binding moves
 	let source = "type Link = { value: Integer, next: Link? }\nfunction run = (count: Integer): Integer => { mutable items: Link? = None\nfor index in 0..count { items = Link { value = index, next = items } }\nmutable total = 0\nmutable cursor = items\nwhile cursor is Link { total += cursor.value\ncursor = cursor.next }\nitems = copy items\ntotal }\n";
-	assert!(!transfers(source).contains(&true), "{:?}", transfers(source));
+	assert!(
+		!transfers(source).contains(&true),
+		"{:?}",
+		transfers(source)
+	);
 }
 
 /// A pattern binding is not a source of a move, and a sibling that writes

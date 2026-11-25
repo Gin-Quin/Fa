@@ -56,6 +56,10 @@ fn the_renderer_names_every_field() {
 			let after = line[position + 2..].trim_start();
 			after.is_empty() || after.starts_with(['}', ')', ']', ','])
 		});
-		assert!(!elided, "dump.rs:{}: `..` in a pattern: {line}", line_number + 1);
+		assert!(
+			!elided,
+			"dump.rs:{}: `..` in a pattern: {line}",
+			line_number + 1
+		);
 	}
 }

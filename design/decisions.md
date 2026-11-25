@@ -3460,6 +3460,15 @@ Task 2 of `design/resolved-forms.md` §7.3. Implementation details, decided by t
 - After the review: the scan reads every attribute whatever its spelling (arguments in any order, over several lines, inside `cfg_attr`); one that sets the level of `deprecated`, `unfulfilled_lint_expectations` or `warnings` is the root policy or a mark of the one form, else the test fails. `slice` and `transition` lines name one of the three engines. Two marked functions with the same line (two methods `same` of one file) are refused: one is renamed. The count of `raw` dump lines and its fixture are deferred to task 5, by the lead.
 - The boundary test of F1 is `#[ignore]`d in the regular suite on the lead's instruction (it rebuilds the analyzer in `target/tests/trybuild`); `AGENTS.md` gives the command the landing runs.
 
+## F4. The dump renderer of a `when` (forms/dump-renderer, 2026-11-25)
+
+Task 4 of `design/resolved-forms.md` §7.3. Implementation details, decided by the engineer:
+
+- `lower::dump::when(out, types, node, list)` writes the entry of one `DecisionList`; the header lines of the dump (version, path, target, bodies) and the node's result type after the form name are task 5's, common to every form.
+- **The entry**: `  <node> When`, then `     subject <node> : <type>` (its evaluation list: the subject is the only operand a `when` evaluates before its tests, §2.4), then one line per arm in source order: `arm <tests> [as <binding>] => <value>`, the alternatives joined by ` | `, an `else` arm as `arm else`. A test is `equals <literal>` (an integer in decimal, a float as Rust's `{:?}` so that `2.0` keeps its point, a string quoted with Rust's escapes, `true`, `false`, `none`), `is <type>` (`TypeStore::display`) or `range start=<node> end=<node> inclusive=yes|no`, an absent bound `open`: the bounds are expression nodes, so they are printed as `key=value` and never as `3..=9`, which would read as values. Nodes are numbers only, as in §5.2's example; the binding is its pattern node.
+- **No `..` in a pattern of `lower/dump.rs`**: checked by `tests/forms.rs` (a `..` followed by `}`, `)`, `]`, `,` or the end of the line), until the ratchet test of task 5 takes it over.
+- The expected dumps are `packages/analyzer/tests/forms/*.forms`, beside their sources, compared by `tests/forms.rs` with no rewrite mode: they are written by hand.
+
 ## A function argument's changes count for arguments that alias (task 41, callback-argument-effects, 2026-11-25)
 
 At a call, the places a function argument changes through what it captures are changed by the call for

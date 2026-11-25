@@ -4,6 +4,6 @@
      arm equals "n" | equals "no" => 14
      arm else => 15
   34 When
-     subject 28 : Integer | String | None
+     subject 28 : (Integer | String)?
      arm is Integer | equals none => 32
      arm else => 33

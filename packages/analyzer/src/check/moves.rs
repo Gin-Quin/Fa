@@ -21,6 +21,7 @@
 mod graph;
 
 use rustc_hash::FxHashMap;
+use smallvec::{SmallVec, smallvec};
 
 use self::graph::Graph;
 use crate::analysis::NodeFlags;
@@ -52,10 +53,12 @@ impl Walker<'_> {
 	/// A value node in a copy position: the value of a `let`/`mutable`, of
 	/// an assignment, of a `return`, an item stored by `push`/`add`.
 	pub(crate) fn note_copy_site(&mut self, value: NodeId) {
-		let value = self.strip_groups(value);
-		// a resource (a type with `destroy`) is moved (foreign.rs)
-		self.note_resource_move(value);
-		self.note_store(value);
+		self.for_each_stored_result(value, |walker, result| {
+			// a value that can't be copied is taken (foreign.rs); a worker's
+			// handle is shared by a copy, and moves where `move_handles` says
+			walker.consume_result(result, false);
+			walker.copy_sites.insert(result);
+		});
 	}
 
 	/// The fields and items of a literal (an object, a member of a union, an
@@ -77,28 +80,31 @@ impl Walker<'_> {
 	/// A store of a value: a conditional stores the value of the branch
 	/// taken, a block its final expression.
 	fn note_store(&mut self, value: NodeId) {
-		for result in self.stored_results(value) {
-			self.copy_sites.insert(result);
-		}
+		self.for_each_stored_result(value, |walker, result| {
+			walker.copy_sites.insert(result);
+		});
 	}
 
-	/// The values a stored value may result in, each stored as if written
-	/// in its place: the reachable results of a conditional, a block or a
-	/// loop (`result_inputs`), at any depth; itself for any other value.
-	pub(crate) fn stored_results(&self, value: NodeId) -> Vec<NodeId> {
-		let mut results = Vec::new();
-		let mut pending = vec![value];
+	/// Visits the values a stored value may result in, each stored as if
+	/// written in its place: the results of a conditional, a block or a loop
+	/// (`result_inputs`), at any depth, except what the checker found
+	/// unreachable (`UNREACHABLE`, on a group as on its value); itself for
+	/// any other value.
+	pub(crate) fn for_each_stored_result(
+		&mut self,
+		value: NodeId,
+		mut visit: impl FnMut(&mut Self, NodeId),
+	) {
+		let mut pending: SmallVec<[NodeId; 4]> = smallvec![value];
 		while let Some(node) = pending.pop() {
-			let node = self.strip_groups(node);
 			if self.a.has_flags(node, NodeFlags::UNREACHABLE) {
 				continue;
 			}
 			match crate::lower::copies::result_inputs(&self.tree, &self.a, node) {
 				Some(inputs) => pending.extend(inputs),
-				None => results.push(node),
+				None => visit(self, node),
 			}
 		}
-		results
 	}
 
 	/// The use of a name node: a local itself, or the place an alias designates.

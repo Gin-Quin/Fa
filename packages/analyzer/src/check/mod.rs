@@ -839,6 +839,10 @@ impl Walker<'_> {
 	/// is the type the context expects (a sink, a parameter), used for literal
 	/// adaptation and contextual typing; it is not a check (see [`Walker::sink`]).
 	pub fn check(&mut self, n: NodeId, expected: Option<TypeId>) -> TypeId {
+		// whether the node can run, by the flow (a store skips a result that can't)
+		if let Some(slot) = self.a.flags.get_mut(n.index()) {
+			slot.set(NodeFlags::UNREACHABLE, !self.body.flow.reachable);
+		}
 		let tree = Arc::clone(&self.tree);
 		let ty = match syntax::view(&tree, n) {
 			// structure (decl.rs)

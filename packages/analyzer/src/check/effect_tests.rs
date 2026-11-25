@@ -636,6 +636,20 @@ fn a_store_takes_each_result_of_its_value() {
 			"{source}"
 		);
 	}
+	// a result the checker knows can't run takes nothing, whatever wraps it
+	let task_header = "async function compute = (value: Integer): Integer => value + 1\n";
+	let dead = [
+		"function test = (tasks: Array<Task<Integer>>): Integer => {\n\tlet other = if false { ((tasks)) } else { [] }\n\tother.length + tasks.length\n}\n",
+		"function test = (tasks: Array<Task<Integer>>, count: Integer): Integer => {\n\tlet other = if count == 0 { when count is {\n\t\t1 => tasks\n\t\telse => []\n\t} } else { [] }\n\tother.length + tasks.length\n}\n",
+	];
+	for source in dead {
+		let source = format!("{task_header}{source}");
+		assert!(
+			!codes(&source).contains(&"MEM002"),
+			"{source}\n{:?}",
+			messages(&source)
+		);
+	}
 	let read_later = "function pick = (flag: Boolean): Integer => {\n\tlet items = make()\n\tlet other = if flag { items } else { [] }\n\tother.length + items.length\n}\n";
 	assert_eq!(
 		moves_of(&format!("{header}{read_later}"), "items"),

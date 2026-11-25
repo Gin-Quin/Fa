@@ -915,14 +915,6 @@ impl Walker<'_> {
 		}
 	}
 
-	/// A copy of a move-only value (a declaration, an assignment, a returned
-	/// value, an item pushed) moves it: a later use is `MEM002`.
-	pub(crate) fn note_resource_move(&mut self, value: NodeId) {
-		// a worker's handle is shared by a copy (a `start` of its method):
-		// it moves where `move_handles` says
-		self.consume_local(value, false);
-	}
-
 	/// A default value may read the parameters before it, never take one:
 	/// the body owns them. What it took of one (`flow` holds what was
 	/// consumed before it: a store, an argument a call consumes, an `await`,
@@ -965,19 +957,19 @@ impl Walker<'_> {
 	}
 
 	/// Consumes what `value` reads, or each value it results in (the branch
-	/// of a conditional, `stored_results`), when its type is move-only: a local or a
+	/// of a conditional, `for_each_stored_result`), when its type is move-only: a local or a
 	/// parameter as a whole, or a field of one (a partial move: the value
 	/// can't be used whole until the field is assigned again). A value not
 	/// owned here (a `use`, a loop variable, `self`) can't give a field up:
 	/// `MEM002`, saying to move the whole value.
 	fn consume_local(&mut self, value: NodeId, handles: bool) {
-		for result in self.stored_results(value) {
-			self.consume_result(result, handles);
-		}
+		self.for_each_stored_result(value, |walker, result| {
+			walker.consume_result(result, handles);
+		});
 	}
 
 	/// [`Self::consume_local`] of one result of the stored value.
-	fn consume_result(&mut self, value: NodeId, handles: bool) {
+	pub(crate) fn consume_result(&mut self, value: NodeId, handles: bool) {
 		let ty = self.a.type_of(value);
 		if !self.body.flow.reachable || !self.s.types.is_move_only(ty) {
 			return;

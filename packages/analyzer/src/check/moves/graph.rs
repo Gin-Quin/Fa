@@ -149,19 +149,9 @@ impl Builder<'_, '_> {
 	/// The event of the node itself, after its children: its definition,
 	/// its failure edge.
 	fn end(&mut self, node: NodeId, next: usize, exits: Exits, defines: Option<SymbolId>) -> usize {
-		let flags = self.walker.a.flags_of(node);
-		let fails = flags.contains(NodeFlags::SINK_CHECK)
-			|| flags.contains(NodeFlags::CAN_FAIL)
-				&& matches!(
-					syntax::view(self.tree, node),
-					View::Call { .. }
-						| View::Index { .. }
-						| View::Arithmetic { .. }
-						| View::Negate(_)
-						| View::Await(_)
-						| View::Assert(_)
-						| View::Copy(_)
-				);
+		// any node the analyzer marks as able to fail, whatever its kind
+		let fails =
+			(self.walker.a.flags_of(node)).intersects(NodeFlags::CAN_FAIL | NodeFlags::SINK_CHECK);
 		if defines.is_none() && !fails {
 			return next;
 		}
@@ -230,15 +220,22 @@ impl Builder<'_, '_> {
 	}
 
 	/// A loop: `head` is where `continue` and the back edge go, then the
-	/// condition, then the choice to run the body again or to leave.
-	fn repeat(&mut self, body: NodeId, next: usize, exits: Exits, test: Option<NodeId>) -> usize {
+	/// condition, then the choice to run the steps again (the pattern of
+	/// the iteration, which may fail, then the body) or to leave.
+	fn repeat(
+		&mut self,
+		steps: [Option<NodeId>; 2],
+		next: usize,
+		exits: Exits,
+		test: Option<NodeId>,
+	) -> usize {
 		let head = self.event(SmallVec::new(), None, SmallVec::new());
 		let inner = Exits {
 			break_to: Some(next),
 			continue_to: Some(head),
 			..exits
 		};
-		let body = self.expression(body, head, inner);
+		let body = self.sequence(steps.into_iter().flatten(), head, inner);
 		let choice = self.event(SmallVec::new(), None, smallvec![body, next]);
 		let start = test.map_or(choice, |test| self.expression(test, choice, exits));
 		self.graph.events[head].next.push(start);
@@ -330,13 +327,30 @@ impl Builder<'_, '_> {
 				value.map_or(target, |value| self.expression(value, target, exits))
 			}
 			View::Continue => exits.continue_to.unwrap_or(0),
-			View::While { condition, body } => self.repeat(body, next, exits, Some(condition)),
-			View::WhileLet { value, body, .. } => self.repeat(body, next, exits, Some(value)),
+			View::While { condition, body } => {
+				self.repeat([None, Some(body)], next, exits, Some(condition))
+			}
+			View::WhileLet {
+				pattern,
+				value,
+				body,
+			} => self.repeat([Some(pattern), Some(body)], next, exits, Some(value)),
 			// a `loop` leaves by `break`: its edge out is only conservative
-			View::Loop(body) => self.repeat(body, next, exits, None),
-			View::For { iterable, body, .. } => {
-				let head = self.repeat(body, next, exits, None);
+			View::Loop(body) => self.repeat([None, Some(body)], next, exits, None),
+			View::For {
+				pattern,
+				iterable,
+				body,
+				..
+			} => {
+				let head = self.repeat([pattern, Some(body)], next, exits, None);
 				self.expression(iterable, head, exits)
+			}
+			// the pattern is matched after the value, and may fail
+			View::Destructuring { pattern, value, .. } => {
+				let end = self.end(node, next, exits, None);
+				let pattern = self.expression(pattern, end, exits);
+				self.expression(value, pattern, exits)
 			}
 			View::Declaration { value, .. } => {
 				let defines = self.walker.a.symbols.symbol_of_decl(node);

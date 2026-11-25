@@ -355,6 +355,13 @@ fn later_failure_edges_keep_the_original_owner_live() {
 	assert_eq!(transfers(source), [false, false]);
 }
 
+/// A failing pattern has a failure edge: the handler reads the source.
+#[test]
+fn a_failing_pattern_keeps_the_owner_live_for_its_handler() {
+	let source = "function run = (values: Array<Integer>): Integer => { let items = [1]\nlet result = do { mutable held = items\nlet [first] = values\nheld.length + first } catch _error => items.length\nresult }\n";
+	assert_eq!(transfers(source), [false, false]);
+}
+
 #[test]
 fn a_replacement_ends_the_previous_value_before_the_back_edge() {
 	// until M4 the replaced value stays in use up to its replacement

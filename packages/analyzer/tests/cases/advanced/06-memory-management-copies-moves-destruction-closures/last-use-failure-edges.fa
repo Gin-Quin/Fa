@@ -1,0 +1,41 @@
+-- docs: memory-management.md, "Last uses and moves": a failed operation follows
+-- the failure edge; a failing destructuring keeps the value its handler reads
+
+function destructured = (values: Array<Integer>): Integer => {
+	let items = [1, 2]
+	let result = do {
+		mutable held = items
+		held.push(7)
+		let [first, second, third] = values
+		held.length + first + second + third
+	} catch _error => items.length * 100
+	result
+}
+console.log(destructured([1, 2, 3]), destructured([1])) -- prints: 9 200
+
+-- an assignment store before a failing destructuring, handler reads the source
+function assigned = (values: Array<Integer>): Integer => {
+	let items = [1, 2]
+	mutable held = [0]
+	let result = do {
+		held = items
+		held.push(7)
+		let [first, second] = values
+		first + second
+	} catch _error => items.length * 100
+	result + held.length
+}
+console.log(assigned([1, 2]), assigned([1])) -- prints: 6 203
+
+-- a string source
+function texts = (values: Array<Integer>): String => {
+	let text = "abc"
+	let result = do {
+		mutable held = text
+		held = held + "!"
+		let [_first] = values
+		held
+	} catch _error => text
+	result
+}
+console.log(texts([1]), texts([])) -- prints: abc! abc

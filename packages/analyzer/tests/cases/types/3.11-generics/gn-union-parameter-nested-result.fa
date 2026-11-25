@@ -3,8 +3,10 @@ type Outcome<Value, Failure> = Union {
 	Done = Value
 	Failed = Failure
 }
-function wrap = <Item>(item: Item): Array<Outcome<Item, String>> => [Outcome.Done(item)]
-let wrapped: Array<Outcome<Integer, String>> = wrap(1)
-let named: Array<Outcome<String, String>> = wrap("one")
-console.log(wrapped.length, named.length)
--- prints: 1 1
+function keep = <Item>(outcomes: Array<Outcome<Item, String>>): Array<Outcome<Item, String>> => outcomes
+let numbers: Array<Outcome<Integer, String>> = [Outcome.Done(1), Outcome.Failed("no")]
+let kept: Array<Outcome<Integer, String>> = keep(numbers)
+let texts: Array<Outcome<String, String>> = [Outcome.Done("one")]
+let named: Array<Outcome<String, String>> = keep(texts)
+console.log(kept.length, named.length)
+-- prints: 2 1

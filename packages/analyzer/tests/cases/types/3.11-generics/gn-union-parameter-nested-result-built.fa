@@ -1,0 +1,10 @@
+-- note: a generic function that builds a generic union held by another type (`[Outcome.Done(item)]` as an `Array<Outcome<Item, String>>`): the result is substituted (audit T2); the native backend does not lower a generic union built in generic code yet (design/todo.md)
+type Outcome<Value, Failure> = Union {
+	Done = Value
+	Failed = Failure
+}
+function wrap = <Item>(item: Item): Array<Outcome<Item, String>> => [Outcome.Done(item)]
+let wrapped: Array<Outcome<Integer, String>> = wrap(1)
+let named: Array<Outcome<String, String>> = wrap("one")
+console.log(wrapped.length, named.length)
+-- prints: 1 1

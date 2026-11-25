@@ -120,6 +120,9 @@ struct FnCx {
 	moving_replaced: Option<NodeId>,
 	/// The next temporary number.
 	temps: u32,
+	/// Outside of every JavaScript function: the functions generated here
+	/// are not nested, their temporaries are numbered from 0.
+	module_level: bool,
 	/// Temporaries assigned inside expressions (`($t0 = f())`), declared at
 	/// the start of the function.
 	inline_temps: Vec<String>,
@@ -326,7 +329,10 @@ pub(crate) fn generate_module(
 		reference_call_keys: HashMap::new(),
 		call_arguments: HashMap::new(),
 		reference_layout: fa_analyzer::analysis::ReferenceLayout::General,
-		fcx: FnCx::default(),
+		fcx: FnCx {
+			module_level: true,
+			..FnCx::default()
+		},
 		module_scope: None,
 		module_values: HashSet::new(),
 		uses_arguments: false,
@@ -801,16 +807,20 @@ impl<'s> Generator<'s> {
 
 	/// Runs `f` with an empty function state (the body of `function`, a
 	/// `FnInfo::lambda`), and returns its result with the inline temporaries
-	/// the body declared.
+	/// the body declared. The temporaries are numbered on from the enclosing
+	/// function's, and it resumes after them: a nested function's temporary
+	/// never shadows one it can see.
 	pub(crate) fn in_function<T>(
 		&mut self,
 		function: NodeId,
 		f: impl FnOnce(&mut Self) -> T,
 	) -> (T, Vec<String>) {
-		let saved = std::mem::replace(
+		let temps = self.fcx.temps;
+		let mut saved = std::mem::replace(
 			&mut self.fcx,
 			FnCx {
 				function: Some(function),
+				temps,
 				..FnCx::default()
 			},
 		);
@@ -829,6 +839,9 @@ impl<'s> Generator<'s> {
 		self.references = references;
 		self.guard_frames = guards;
 		self.guard_bindings = guard_bindings;
+		if !saved.module_level {
+			saved.temps = self.fcx.temps;
+		}
 		let fcx = std::mem::replace(&mut self.fcx, saved);
 		(result, fcx.inline_temps)
 	}

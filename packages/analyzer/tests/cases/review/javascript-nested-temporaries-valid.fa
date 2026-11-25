@@ -1,0 +1,58 @@
+-- task javascript-nested-temporaries: a nested function's temporaries never shadow the ones of the functions around it (a captured `use` reads through an outer temporary)
+function run = (numbers: Array<Integer>): Integer throws IndexError => {
+	use first = try numbers[0]
+	function both = (): Integer throws IndexError => {
+		use second = try numbers[1]
+		first + second
+	}
+	try both()
+}
+function twoLevels = (numbers: Array<Integer>): Integer throws IndexError => {
+	use first = try numbers[0]
+	function middle = (): Integer throws IndexError => {
+		use second = try numbers[1]
+		function inner = (): Integer throws IndexError => {
+			use third = try numbers[2]
+			first + second + third
+		}
+		try inner()
+	}
+	try middle()
+}
+function declaredBefore = (numbers: Array<Integer>): Integer throws IndexError => {
+	function both = (): Integer throws IndexError => {
+		use second = try numbers[1]
+		second * 10
+	}
+	use first = try numbers[0]
+	first + try both()
+}
+function call = (action: () => Integer throws IndexError): Integer throws IndexError => try action()
+function lambda = (numbers: Array<Integer>): Integer throws IndexError => {
+	use first = try numbers[0]
+	try call(() => {
+		use second = try numbers[1]
+		first + second
+	})
+}
+function generic = (numbers: Array<Integer>): Integer throws IndexError => {
+	use first = try numbers[0]
+	function pick = <Item>(items: Array<Item>, fallback: Item): Item throws IndexError => {
+		use second = try items[1]
+		if first == 1 { second } else { fallback }
+	}
+	first + try pick(numbers, 0)
+}
+async function asynchronous = (numbers: Array<Integer>): Integer throws IndexError => {
+	use first = try numbers[0]
+	async function both = (): Integer throws IndexError => {
+		use second = try numbers[1]
+		first + second
+	}
+	try await both()
+}
+let numbers = [1, 2, 3]
+console.log(try run(numbers), try twoLevels(numbers), try declaredBefore(numbers))
+-- prints: 3 6 21
+console.log(try lambda(numbers), try generic(numbers), try await asynchronous(numbers))
+-- prints: 3 3 3

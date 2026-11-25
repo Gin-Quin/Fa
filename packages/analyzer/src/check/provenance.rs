@@ -113,7 +113,7 @@ impl Walker<'_> {
 			View::Loop { .. } => Computed::Id(self.evaluated_origin_id(node)),
 			View::Lambda { .. } => {
 				self.record_capture_origins(node);
-				let mut origins = ValueOrigins::OWNED;
+				let mut origins = ValueOrigins::owned();
 				origins.closures.push(ClosureOrigin {
 					projection: Vec::new(),
 					callable: CallableOrigin::Local(node),
@@ -193,7 +193,7 @@ impl Walker<'_> {
 				}))
 			}
 			View::Object { .. } | View::TypedObject { .. } => {
-				let mut origins = ValueOrigins::OWNED;
+				let mut origins = ValueOrigins::owned();
 				let fields = self
 					.a
 					.objects
@@ -218,7 +218,7 @@ impl Walker<'_> {
 				Computed::Owned(origins)
 			}
 			View::Array { items } | View::Tuple { items } => {
-				let mut origins = ValueOrigins::OWNED;
+				let mut origins = ValueOrigins::owned();
 				let mut shifted = false;
 				for (index, value) in items.iter().enumerate() {
 					let spread = matches!(self.view(value), View::Spread(_));

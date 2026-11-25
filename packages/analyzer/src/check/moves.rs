@@ -122,7 +122,10 @@ impl Walker<'_> {
 				.iter()
 				.filter_map(|&(value, event)| {
 					let symbol = self.move_source(value)?;
-					graph.defines(symbol).then_some((value, event, symbol))
+					graph
+						.defined
+						.contains(&symbol)
+						.then_some((value, event, symbol))
 				})
 				.collect();
 			if sources.is_empty() {
@@ -131,7 +134,7 @@ impl Walker<'_> {
 			let mut symbols: Vec<SymbolId> = sources.iter().map(|source| source.2).collect();
 			symbols.sort_unstable();
 			symbols.dedup();
-			let liveness = graph.liveness(&symbols);
+			let liveness = graph.liveness(symbols);
 			for (value, event, symbol) in sources {
 				if !graph.read_after(&liveness, event, symbol) {
 					self.set_flag(value, NodeFlags::MOVE);

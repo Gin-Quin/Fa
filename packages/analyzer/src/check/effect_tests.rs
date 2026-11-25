@@ -328,6 +328,10 @@ fn a_reference_and_a_later_local_call_keep_the_owner_alive() {
 	assert_eq!(transfers(source), [false, false]);
 	let source = "function run = () => { let items = [1]\nfunction read = () => items.length\nlet held = items\nconsole.log(read(), held) }\n";
 	assert_eq!(transfers(source), [false, false]);
+	// a write through a `mutable use` is a use of the place it designates
+	let source = "function run = () => { mutable items = [1]\nmutable use alias = items\nlet held = items\nalias = [2]\nconsole.log(held) }\n";
+	assert_eq!(codes(source), Vec::<&str>::new());
+	assert_eq!(transfers(source), [false, false]);
 }
 
 #[test]

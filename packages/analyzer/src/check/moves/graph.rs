@@ -8,16 +8,16 @@
 //! for each store, which locals a later event may still read.
 
 use fa_parser::TypedSyntaxTree;
-use rustc_hash::FxHashMap;
 use smallvec::{SmallVec, smallvec};
 
 use crate::analysis::NodeFlags;
 use crate::check::Walker;
 use crate::ids::{NodeId, SymbolId};
-use crate::symbols::Resolution;
+use crate::symbols::{Resolution, SymbolKind};
 use crate::syntax::{self, View};
 
 type Reads = SmallVec<[SymbolId; 2]>;
+type Next = SmallVec<[usize; 2]>;
 
 #[derive(Default)]
 pub(super) struct Graph {
@@ -25,7 +25,7 @@ pub(super) struct Graph {
 	/// Each store and its event, right after the value is computed.
 	pub stores: Vec<(NodeId, usize)>,
 	/// The locals the body declares or assigns.
-	defined: Vec<SymbolId>,
+	pub defined: Vec<SymbolId>,
 	/// The bodies of the tests it declares, which have their own graphs.
 	pub tests: Vec<NodeId>,
 }
@@ -33,11 +33,12 @@ pub(super) struct Graph {
 struct Event {
 	reads: Reads,
 	defines: Option<SymbolId>,
-	next: SmallVec<[usize; 2]>,
+	next: Next,
 }
 
-/// Where the control goes on a failure, a `break` and a `continue`.
-#[derive(Clone, Copy)]
+/// Where the control goes on a failure, a `break` and a `continue` (the
+/// exit, event 0, by default).
+#[derive(Clone, Copy, Default)]
 struct Exits {
 	failure: usize,
 	break_to: Option<usize>,
@@ -50,9 +51,9 @@ struct Builder<'a, 's> {
 	graph: Graph,
 }
 
-/// The locals still read after each store, by symbol.
+/// The locals live before each event, one bit per symbol.
 pub(super) struct Liveness {
-	bits: FxHashMap<SymbolId, usize>,
+	symbols: Vec<SymbolId>,
 	words: usize,
 	live: Vec<u64>,
 }
@@ -67,30 +68,17 @@ impl Graph {
 			graph: Self::default(),
 		};
 		builder.event(SmallVec::new(), None, SmallVec::new());
-		let exits = Exits {
-			failure: 0,
-			break_to: None,
-			continue_to: None,
-		};
-		builder.expression(body, 0, exits);
+		builder.expression(body, 0, Exits::default());
 		builder.graph
-	}
-
-	/// Whether the body defines this local (its declaration is in it).
-	pub fn defines(&self, symbol: SymbolId) -> bool {
-		self.defined.contains(&symbol)
 	}
 
 	/// One backward pass (repeated while a back edge changes something):
 	/// a local is live before an event when the event reads it, or when it
 	/// is live after the event and the event doesn't define it again.
-	pub fn liveness(&self, symbols: &[SymbolId]) -> Liveness {
-		let bits: FxHashMap<SymbolId, usize> = symbols
-			.iter()
-			.enumerate()
-			.map(|(bit, &symbol)| (symbol, bit))
-			.collect();
+	/// `symbols` is sorted: a symbol's bit is its position.
+	pub fn liveness(&self, symbols: Vec<SymbolId>) -> Liveness {
 		let words = symbols.len().div_ceil(64);
+		let position = |symbol: &SymbolId| symbols.binary_search(symbol).ok();
 		let mut live = vec![0u64; self.events.len() * words];
 		let mut row = vec![0u64; words];
 		let mut changed = true;
@@ -98,51 +86,45 @@ impl Graph {
 			changed = false;
 			// successors are mostly built before their predecessors
 			for (index, event) in self.events.iter().enumerate() {
-				self.live_after(&live, index, words, &mut row);
-				if let Some(bit) = event.defines.and_then(|symbol| bits.get(&symbol)) {
+				row.fill(0);
+				for &next in &event.next {
+					for (word, value) in row.iter_mut().zip(&live[next * words..][..words]) {
+						*word |= value;
+					}
+				}
+				if let Some(bit) = event.defines.as_ref().and_then(position) {
 					row[bit / 64] &= !(1 << (bit % 64));
 				}
-				for bit in event.reads.iter().filter_map(|symbol| bits.get(symbol)) {
+				for bit in event.reads.iter().filter_map(position) {
 					row[bit / 64] |= 1 << (bit % 64);
 				}
-				let slot = &mut live[index * words..(index + 1) * words];
+				let slot = &mut live[index * words..][..words];
 				if slot != row.as_slice() {
 					slot.copy_from_slice(&row);
 					changed = true;
 				}
 			}
 		}
-		Liveness { bits, words, live }
-	}
-
-	/// The union of what is live before the successors of an event.
-	fn live_after(&self, live: &[u64], index: usize, words: usize, row: &mut [u64]) {
-		row.fill(0);
-		for &next in &self.events[index].next {
-			for (word, value) in row.iter_mut().zip(&live[next * words..(next + 1) * words]) {
-				*word |= value;
-			}
+		Liveness {
+			symbols,
+			words,
+			live,
 		}
 	}
 
 	/// Whether a later event may read the local after this store's event.
 	pub fn read_after(&self, liveness: &Liveness, event: usize, symbol: SymbolId) -> bool {
-		let Some(&bit) = liveness.bits.get(&symbol) else {
+		let Ok(bit) = liveness.symbols.binary_search(&symbol) else {
 			return true;
 		};
-		let mut row = vec![0u64; liveness.words];
-		self.live_after(&liveness.live, event, liveness.words, &mut row);
-		row[bit / 64] & (1 << (bit % 64)) != 0
+		let (word, mask) = (bit / 64, 1 << (bit % 64));
+		let live = |next: &usize| liveness.live[next * liveness.words + word] & mask != 0;
+		self.events[event].next.iter().any(live)
 	}
 }
 
 impl Builder<'_, '_> {
-	fn event(
-		&mut self,
-		reads: Reads,
-		defines: Option<SymbolId>,
-		next: SmallVec<[usize; 2]>,
-	) -> usize {
+	fn event(&mut self, reads: Reads, defines: Option<SymbolId>, next: Next) -> usize {
 		self.graph.defined.extend(defines);
 		self.graph.events.push(Event {
 			reads,
@@ -167,33 +149,6 @@ impl Builder<'_, '_> {
 	/// The event of the node itself, after its children: its definition,
 	/// its failure edge.
 	fn end(&mut self, node: NodeId, next: usize, exits: Exits, defines: Option<SymbolId>) -> usize {
-		self.node_event(node, next, exits, defines, Reads::new())
-	}
-
-	/// A name: the locals it reads, then the store of its value (a local
-	/// is read and stored only through a name).
-	fn name(&mut self, node: NodeId, next: usize, exits: Exits) -> usize {
-		let mut tail = next;
-		if self.walker.copy_sites.contains(&node) {
-			tail = self.event(SmallVec::new(), None, smallvec![tail]);
-			self.graph.stores.push((node, tail));
-		}
-		let reads = self
-			.walker
-			.move_reads
-			.get(&node)
-			.map_or_else(SmallVec::new, |reads| reads.iter().copied().collect());
-		self.node_event(node, tail, exits, None, reads)
-	}
-
-	fn node_event(
-		&mut self,
-		node: NodeId,
-		next: usize,
-		exits: Exits,
-		defines: Option<SymbolId>,
-		reads: Reads,
-	) -> usize {
 		let flags = self.walker.a.flags_of(node);
 		let fails = flags.contains(NodeFlags::SINK_CHECK)
 			|| flags.contains(NodeFlags::CAN_FAIL)
@@ -207,14 +162,37 @@ impl Builder<'_, '_> {
 						| View::Assert(_)
 						| View::Copy(_)
 				);
-		if reads.is_empty() && defines.is_none() && !fails {
+		if defines.is_none() && !fails {
 			return next;
 		}
 		let mut successors = smallvec![next];
 		if fails {
 			successors.push(exits.failure);
 		}
-		self.event(reads, defines, successors)
+		self.event(Reads::new(), defines, successors)
+	}
+
+	/// A name: the locals it reads, then the store of its value (a local
+	/// is read and stored only through a name).
+	fn name(&mut self, node: NodeId, next: usize, exits: Exits) -> usize {
+		let walker = self.walker;
+		let mut tail = next;
+		if walker.copy_sites.contains(&node) {
+			tail = self.event(SmallVec::new(), None, smallvec![tail]);
+			self.graph.stores.push((node, tail));
+		}
+		let tail = self.end(node, tail, exits, None);
+		let reads: Reads = walker
+			.move_reads
+			.get(&node)
+			.into_iter()
+			.flatten()
+			.copied()
+			.collect();
+		match reads.is_empty() {
+			true => tail,
+			false => self.event(reads, None, smallvec![tail]),
+		}
 	}
 
 	/// The locals whose places these values designate (a name, an alias,
@@ -238,25 +216,22 @@ impl Builder<'_, '_> {
 				| View::OptionalAccess { target, .. }
 				| View::Index { target, .. } => pending.push(target),
 				View::Call { callee, .. } => pending.push(callee),
-				View::Lambda { .. } => {
-					let captures = walker.a.functions.get(&node).map(|info| &info.captures);
-					reads.extend(captures.into_iter().flatten().copied());
-				}
+				View::Lambda { .. } => reads.extend(self.captures(node)),
 				_ => reads.extend(walker.move_reads.get(&node).into_iter().flatten().copied()),
 			}
 		}
 		reads
 	}
 
-	/// A loop: `head` is where `continue` and the back edge go; `enter`
-	/// builds the condition or the iterable before the head's choice.
-	fn repeat(
-		&mut self,
-		body: NodeId,
-		next: usize,
-		exits: Exits,
-		condition: Option<NodeId>,
-	) -> usize {
+	/// What a lambda captures, read where it is created.
+	fn captures(&self, lambda: NodeId) -> Reads {
+		let info = self.walker.a.functions.get(&lambda);
+		info.map_or_else(Reads::new, |info| info.captures.iter().copied().collect())
+	}
+
+	/// A loop: `head` is where `continue` and the back edge go, then the
+	/// condition, then the choice to run the body again or to leave.
+	fn repeat(&mut self, body: NodeId, next: usize, exits: Exits, test: Option<NodeId>) -> usize {
 		let head = self.event(SmallVec::new(), None, SmallVec::new());
 		let inner = Exits {
 			break_to: Some(next),
@@ -265,9 +240,7 @@ impl Builder<'_, '_> {
 		};
 		let body = self.expression(body, head, inner);
 		let choice = self.event(SmallVec::new(), None, smallvec![body, next]);
-		let start = condition.map_or(choice, |condition| {
-			self.expression(condition, choice, exits)
-		});
+		let start = test.map_or(choice, |test| self.expression(test, choice, exits));
 		self.graph.events[head].next.push(start);
 		head
 	}
@@ -291,16 +264,8 @@ impl Builder<'_, '_> {
 			}
 			View::Lambda { .. } => {
 				// a callback reads what it captures while the call runs
-				let captures: Reads = self
-					.walker
-					.a
-					.functions
-					.get(&node)
-					.map_or_else(SmallVec::new, |info| {
-						info.captures.iter().copied().collect()
-					});
 				let tail = self.end(node, next, exits, None);
-				self.event(captures, None, smallvec![tail])
+				self.event(self.captures(node), None, smallvec![tail])
 			}
 			View::Watch(_) => self.end(node, next, exits, None),
 			View::Start(inner) if matches!(self.walker.view(inner), View::Do(_)) => {
@@ -319,7 +284,7 @@ impl Builder<'_, '_> {
 				let tail = self.end(node, next, exits, None);
 				let then_entry = self.expression(then_body, tail, exits);
 				let else_entry = else_body.map_or(tail, |body| self.expression(body, tail, exits));
-				let branches = match self.walker.view(condition) {
+				let branches: Next = match self.walker.view(condition) {
 					View::Boolean(true) => smallvec![then_entry],
 					View::Boolean(false) => smallvec![else_entry],
 					_ => smallvec![then_entry, else_entry],
@@ -367,17 +332,8 @@ impl Builder<'_, '_> {
 			View::Continue => exits.continue_to.unwrap_or(0),
 			View::While { condition, body } => self.repeat(body, next, exits, Some(condition)),
 			View::WhileLet { value, body, .. } => self.repeat(body, next, exits, Some(value)),
-			View::Loop(body) => {
-				let head = self.event(SmallVec::new(), None, SmallVec::new());
-				let inner = Exits {
-					break_to: Some(next),
-					continue_to: Some(head),
-					..exits
-				};
-				let body = self.expression(body, head, inner);
-				self.graph.events[head].next.push(body);
-				head
-			}
+			// a `loop` leaves by `break`: its edge out is only conservative
+			View::Loop(body) => self.repeat(body, next, exits, None),
 			View::For { iterable, body, .. } => {
 				let head = self.repeat(body, next, exits, None);
 				self.expression(iterable, head, exits)
@@ -388,9 +344,14 @@ impl Builder<'_, '_> {
 				value.map_or(end, |value| self.expression(value, end, exits))
 			}
 			View::Assignment { target, value, .. } => {
+				// a whole `let`/`mutable` is replaced; a write through a `use`
+				// alias is a use of the place it designates
 				let target = self.walker.strip_groups(target);
 				let defines = match (self.walker.view(target), self.walker.a.resolution(target)) {
-					(View::Name(_), Resolution::Local(symbol)) => Some(symbol),
+					(View::Name(_), Resolution::Local(symbol)) => Some(symbol).filter(|&symbol| {
+						let kind = self.walker.a.symbols.symbol(symbol).kind;
+						matches!(kind, SymbolKind::Let | SymbolKind::Mutable)
+					}),
 					_ => None,
 				};
 				let end = self.end(node, next, exits, defines);

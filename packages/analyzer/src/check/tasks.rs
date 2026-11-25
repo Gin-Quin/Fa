@@ -1855,6 +1855,12 @@ impl Walker<'_> {
 				reads.extend(self.places_of(value));
 			}
 		}
+		// the task reads them when it runs: they are never moved (moves.rs)
+		let roots: Vec<SymbolId> = reads
+			.iter()
+			.filter_map(|&place| self.place_symbol(place))
+			.collect();
+		self.note_read_later(&roots);
 		self.add_task(
 			n,
 			Borrow {

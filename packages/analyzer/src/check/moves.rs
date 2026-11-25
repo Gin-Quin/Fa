@@ -25,7 +25,7 @@ use crate::analysis::NodeFlags;
 use crate::check::Walker;
 use crate::ids::{NodeId, ScopeId, SymbolId, TypeId};
 use crate::symbols::{Resolution, SymbolKind};
-use crate::syntax::View;
+use crate::syntax::{NodeList, View};
 use crate::types::TypeKind;
 
 impl Walker<'_> {
@@ -54,8 +54,28 @@ impl Walker<'_> {
 		let value = self.strip_groups(value);
 		// a resource (a type with `destroy`) is moved (foreign.rs)
 		self.note_resource_move(value);
-		// a conditional stores the value of the branch taken, a block its
-		// final expression
+		self.note_store(value);
+	}
+
+	/// The fields and items of a literal (an object, a member of a union, an
+	/// array, a tuple): each is stored like the value of a `let`. A later
+	/// sibling that reads or writes the source is a later use (`graph.rs`).
+	pub(crate) fn note_literal_stores(&mut self, items: NodeList<'_>) {
+		for item in items.iter() {
+			let value = match self.view(item) {
+				View::Assignment { value, .. } => value,
+				View::Function { .. } | View::TypeDecl { .. } | View::Spread(_) => None,
+				_ => Some(item),
+			};
+			if let Some(value) = value {
+				self.note_store(value);
+			}
+		}
+	}
+
+	/// A store of a value: a conditional stores the value of the branch
+	/// taken, a block its final expression.
+	fn note_store(&mut self, value: NodeId) {
 		let mut pending = vec![value];
 		while let Some(node) = pending.pop() {
 			let node = self.strip_groups(node);

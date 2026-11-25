@@ -355,6 +355,23 @@ fn later_failure_edges_keep_the_original_owner_live() {
 	assert_eq!(transfers(source), [false, false]);
 }
 
+/// A field or an item of a literal is a store like any other; a later
+/// sibling that reads or writes the source keeps it a copy.
+#[test]
+fn storing_a_literal_item_transfers_at_its_last_use() {
+	let source = "function run = (): Array<Array<Integer>> => { let items = [1]\n[items] }\n";
+	assert_eq!(transfers(source), [true]);
+	let source = "function run = (): { nested: Array<Integer> } => { let items = [1]\n{ nested = items } }\n";
+	assert_eq!(transfers(source), [true]);
+	let source =
+		"function run = (): (Array<Integer>, Integer) => { let items = [1]\n(items, 2) }\n";
+	assert_eq!(transfers(source), [true]);
+	let source = "function run = (): { items: Array<Integer>, count: Integer } => { let items = [1]\n{ items, count = items.length } }\n";
+	assert_eq!(transfers(source), [false, false]);
+	let source = "function run = (): { items: Array<Integer>, count: Integer } => { let items = [1]\n{ count = items.length, items } }\n";
+	assert_eq!(transfers(source), [false, true]);
+}
+
 /// A failing pattern has a failure edge: the handler reads the source.
 #[test]
 fn a_failing_pattern_keeps_the_owner_live_for_its_handler() {

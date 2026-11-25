@@ -12,7 +12,7 @@ pub enum CallableOrigin {
 	},
 	/// The value of a function-typed parameter: the caller's function, which
 	/// the parameter's function keeps when it reaches a place that outlives
-	/// the call (`FnSig::stored`, `check/callbacks.rs`).
+	/// the call (`check/callbacks.rs`).
 	Parameter(SymbolId),
 }
 impl CallableOrigin {

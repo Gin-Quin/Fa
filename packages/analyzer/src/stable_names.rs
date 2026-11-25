@@ -271,8 +271,5 @@ fn write_signature(
 		texts.sort();
 		out.push_str(&format!(" {word} {}", texts.join(", ")));
 	}
-	if sig.stored != 0 {
-		out.push_str(&format!(" stores {:#x}", sig.stored));
-	}
 	written
 }

@@ -511,7 +511,8 @@ pub struct Walker<'s> {
 	/// declaration node (`callbacks.rs`).
 	pub(crate) only_called: FxHashMap<NodeId, u32>,
 	/// The function-typed parameters whose value reaches a place that
-	/// outlives their function's call: kept (`callbacks.rs`, `FnSig::stored`).
+	/// outlives their function's call: kept (`callbacks.rs`), a fact of the
+	/// declaration, published with its parameters in the file's interface.
 	pub(crate) kept_parameters: rustc_hash::FxHashSet<SymbolId>,
 	/// The callee and its parameter that keep the argument being escaped,
 	/// named by the diagnostics of escaping closures (`callbacks.rs`).

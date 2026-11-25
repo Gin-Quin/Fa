@@ -12,24 +12,25 @@
 //! call (`action()`), outside of any nested function. A local of the same
 //! name only makes the answer `false`, never wrongly `true`.
 //!
-//! A function-typed parameter is *kept* when its value reaches a place that
+//! A parameter that may carry a closure is *kept* when its value reaches a place that
 //! outlives the call (decision "Kept parameters"): the value of the
 //! parameter is a closure origin of its own (`CallableOrigin::Parameter`,
 //! `provenance.rs`), carried through locals, objects, collections and
 //! captures like the closures, and [`Walker::escape`] keeps every
 //! parameter among the origins of a value that escapes (returned, stored
 //! outside the function's locals, captured by an escaping closure, given to
-//! a parameter that is kept). The bits are published in the function's type
-//! (`FnSig::stored`), so other files read them. At a call, the argument of a
-//! kept parameter escapes, and so does every function given to a function
-//! value, which may keep it. A call of the function being walked waits for
-//! its bits: from "not kept", they only grow until nothing changes.
+//! a parameter that is kept). The fact belongs to the declaration, not to a
+//! function type: the set of kept parameter symbols, published with the
+//! parameters in the file's interface (`Parameter::kept`). At a call, the
+//! argument of a kept parameter escapes, and so does every function given to
+//! a function value, which may keep it. A call of a function whose kept
+//! parameters may still grow records its arguments: from "not kept", the
+//! parameters of a cycle only grow until nothing changes.
 
 use std::sync::Arc;
 
 use fa_parser::TypedSyntaxTree;
 
-use crate::analysis::FnParam;
 use crate::check::Walker;
 use crate::flow::values::{CallableOrigin, ValueOrigins};
 use crate::ids::{NodeId, PlaceId, Sym, SymbolId};
@@ -101,7 +102,12 @@ impl Walker<'_> {
 
 	/// Bit `i`: the parameter `i` may carry a closure.
 	pub(crate) fn closure_parameters(&self, params: &[ParamSig]) -> u32 {
-		parameter_bits(params, |param| self.s.types.may_carry_closure(param.ty))
+		params
+			.iter()
+			.take(32)
+			.enumerate()
+			.filter(|(_, param)| self.s.types.may_carry_closure(param.ty))
+			.fold(0, |bits, (index, _)| bits | 1 << index)
 	}
 
 	/// Whether the kept parameters of `declaration` may still grow: its walk
@@ -110,17 +116,6 @@ impl Walker<'_> {
 	pub(crate) fn kept_may_grow(&self, declaration: NodeId) -> bool {
 		self.walking_functions.contains(&declaration)
 			|| self.provisional_functions.contains(&declaration)
-	}
-
-	/// The parameters a direct call of `declaration` keeps: `stored`, its
-	/// published bits, or none yet while its body is being walked (the bits
-	/// of a cycle of functions start at "not kept" and only grow).
-	pub(crate) fn kept_by_callee(&self, declaration: NodeId, stored: u32) -> u32 {
-		if self.walking_functions.contains(&declaration) {
-			0
-		} else {
-			stored
-		}
 	}
 
 	/// The values given for parameters reach a place that outlives the call:
@@ -171,49 +166,33 @@ impl Walker<'_> {
 		self.kept_by = saved;
 	}
 
-	/// The kept bits of a function's parameters, once its body is walked.
-	/// For a declared function, the arguments recorded at calls of functions
-	/// whose bits may still grow escape when their parameter is kept, which
-	/// may keep more parameters, until nothing changes; the functions finished
-	/// inside the outermost walk publish their bits again.
-	pub(crate) fn finish_kept_parameters(
-		&mut self,
-		declaration: Option<NodeId>,
-		params: &[(FnParam, ParamSig)],
-	) -> u32 {
-		if let Some(declaration) = declaration {
-			// a finished function's parameters are only kept by these escapes
-			if self.resolve_recursive_arguments() {
-				let functions: Vec<NodeId> = self.provisional_functions.iter().copied().collect();
-				for function in functions {
-					self.publish_kept_parameters(function);
-				}
-			}
-			if self.walking_functions.len() > 1 {
-				self.provisional_functions.insert(declaration);
-			} else {
-				self.provisional_functions.clear();
-				self.recursive_arguments.clear();
-			}
+	/// Once a declared function's body is walked: the arguments recorded at
+	/// calls of functions whose kept parameters may still grow escape when
+	/// their parameter is kept, which may keep more parameters, until nothing
+	/// changes. The outermost walk ends the cycle.
+	pub(crate) fn finish_kept_parameters(&mut self, declaration: Option<NodeId>) {
+		let Some(declaration) = declaration else {
+			return;
+		};
+		self.resolve_recursive_arguments();
+		if self.walking_functions.len() > 1 {
+			self.provisional_functions.insert(declaration);
+		} else {
+			self.provisional_functions.clear();
+			self.recursive_arguments.clear();
 		}
-		parameter_bits(params, |(param, _)| {
-			self.kept_parameters.contains(&param.symbol)
-		})
 	}
 
-	/// The recorded arguments whose parameter is kept escape, until none is:
-	/// whether one did.
-	fn resolve_recursive_arguments(&mut self) -> bool {
-		let mut escaped = false;
+	/// The recorded arguments whose parameter is kept escape, until none is.
+	fn resolve_recursive_arguments(&mut self) {
 		loop {
 			let (ready, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut self.recursive_arguments)
 				.into_iter()
 				.partition(|argument| self.kept_parameters.contains(&argument.parameter));
 			self.recursive_arguments = waiting;
 			if ready.is_empty() {
-				return escaped;
+				return;
 			}
-			escaped = true;
 			for argument in ready {
 				let name = self.a.symbols.symbol(argument.parameter).name;
 				let callee = match self.view(argument.call) {
@@ -222,36 +201,6 @@ impl Walker<'_> {
 				};
 				self.escape_kept_argument(argument.value, argument.call, callee, Some(name));
 			}
-		}
-	}
-
-	/// Publishes the kept bits of a finished function again, when they grew.
-	fn publish_kept_parameters(&mut self, declaration: NodeId) {
-		let Some(info) = self.a.functions.get(&declaration).cloned() else {
-			return;
-		};
-		let Some(sig) = info.sig else {
-			return;
-		};
-		let mut sig = self.s.types.sig(sig);
-		let stored = parameter_bits(&info.params, |param| {
-			self.kept_parameters.contains(&param.symbol)
-		});
-		if sig.stored == stored {
-			return;
-		}
-		sig.stored = stored;
-		let ty = self.s.types.function(sig);
-		let id = self.signature_id(ty);
-		self.set_type(info.lambda, ty);
-		for key in [info.lambda, declaration] {
-			if let Some(info) = self.a.functions.get_mut(&key) {
-				info.ty = ty;
-				info.sig = id;
-			}
-		}
-		if let Some(symbol) = info.symbol {
-			self.a.symbols.symbol_mut(symbol).ty = ty;
 		}
 	}
 
@@ -322,14 +271,4 @@ fn only_calls(tree: &TypedSyntaxTree, n: NodeId, name: &str, callee: bool, neste
 		}
 		_ => syntax::children(tree, n).all(|child| only_calls(tree, child, name, false, nested)),
 	}
-}
-
-/// Bit `i`: `keep` holds for the parameter `i` (at most 32 parameters).
-pub(crate) fn parameter_bits<T>(params: &[T], keep: impl Fn(&T) -> bool) -> u32 {
-	params
-		.iter()
-		.take(32)
-		.enumerate()
-		.filter(|(_, param)| keep(param))
-		.fold(0, |bits, (index, _)| bits | 1 << index)
 }

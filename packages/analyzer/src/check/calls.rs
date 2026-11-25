@@ -225,7 +225,7 @@ impl Walker<'_> {
 				});
 			}
 		};
-		let (kind, params) = self.callee_parameters(callee, sig.params, sig.stored);
+		let (kind, params) = self.callee_parameters(callee, sig.params);
 		// the generic parameters of the function called, in declaration
 		// order: the order of its recorded instantiation
 		let declared = self.callee_generics(callee, kind);
@@ -562,7 +562,6 @@ impl Walker<'_> {
 		&mut self,
 		callee: NodeId,
 		params: crate::ids::ParamListId,
-		stored: u32,
 	) -> (Callee, Vec<BindParam>) {
 		let callee = self.strip_groups(callee);
 		let sigs = self.s.types.params(params).to_vec();
@@ -638,14 +637,13 @@ impl Walker<'_> {
 					let params = external
 						.into_iter()
 						.zip(sigs)
-						.enumerate()
-						.map(|(index, ((named, has_default, passed), &sig))| BindParam {
+						.map(|((named, has_default, passed, kept), &sig)| BindParam {
 							sig,
 							named,
 							builtin_name: None,
 							has_default,
 							passed,
-							kept: index < 32 && stored & (1 << index) != 0,
+							kept,
 						})
 						.collect();
 					return (Callee::Value, params);
@@ -673,7 +671,6 @@ impl Walker<'_> {
 					.map(|param| (param.symbol, param.default.is_some()))
 					.collect();
 				let passed = self.only_called(declaration) >> skip;
-				let kept = self.kept_by_callee(declaration, stored);
 				let params = params
 					.into_iter()
 					.zip(sigs)
@@ -684,7 +681,7 @@ impl Walker<'_> {
 						builtin_name: None,
 						has_default,
 						passed: index < 32 && passed & (1 << index) != 0,
-						kept: index < 32 && kept & (1 << index) != 0,
+						kept: self.kept_parameters.contains(&symbol),
 					})
 					.collect();
 				(Callee::Function(declaration), params)

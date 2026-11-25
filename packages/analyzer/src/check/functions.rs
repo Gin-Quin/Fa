@@ -908,15 +908,14 @@ impl Walker<'_> {
 				)
 			}
 		});
-		// the function-typed parameters it keeps (callbacks.rs)
-		let stored = self.finish_kept_parameters(owner.declaration, &params);
+		// the parameters it keeps (callbacks.rs)
+		self.finish_kept_parameters(owner.declaration);
 		if let TypeKind::Function(sig) = self.s.types.kind(ty) {
 			let mut sig = self.s.types.sig(sig);
 			let fresh = reference.is_some() && cx.as_ref().is_some_and(|cx| cx.ref_fresh);
-			if sig.throws != throws || sig.fresh != fresh || sig.stored != stored {
+			if sig.throws != throws || sig.fresh != fresh {
 				sig.fresh = fresh;
 				sig.throws = throws;
-				sig.stored = stored;
 				ty = self.s.types.function(sig);
 				self.set_type(lambda, ty);
 			}

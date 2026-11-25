@@ -502,8 +502,6 @@ pub struct FnSig {
 	pub requires: ReqListId,
 	/// `mutates` / `invalidates` (empty in M1).
 	pub effects: EffectSetId,
-	/// Bit `i`: the function-typed parameter `i` escapes (advanced brief §5.11).
-	pub stored: u32,
 	/// `async` (out of the first version's scope).
 	pub is_async: bool,
 	/// How many trailing parameters a function given for this type may leave

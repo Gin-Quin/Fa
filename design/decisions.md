@@ -3165,7 +3165,7 @@ Task `local-captures` (causes A and C of the audit of outer references).
 ## Kept parameters (2026-11-25)
 
 The design is the lead's (2026-11-25): one bit per function-typed parameter, *kept*, computed once
-per function body, published in the function's interface (`FnSig::stored`), read at every call.
+per function body, published in the function's interface, read at every call.
 The implementation choices below are the engineer's.
 
 1. **The taint is the existing provenance.** `check/provenance.rs` already follows closures
@@ -3207,3 +3207,11 @@ The implementation choices below are the engineer's.
    anywhere in its value): projecting keeps it, and prefixes don't grow it, which a loop's
    fixpoint would otherwise lengthen without end. At a call, `escape` of the argument reaches the
    lambdas inside an object or array literal, so `register(Box { read = () => first })` is refused.
+7. **Second review round (same day).** The kept bits are a fact of the declaration, not of a
+   function type (lead's decision): in `FnSig` they made a generic function used as a value a
+   second type for one signature, which the LLVM engine crashed on. `FnSig::stored` is deleted.
+   Calls of the same file read the set of kept parameter symbols; other files read
+   `Parameter::kept`, published next to `only_called` in the file's interface. An escape keeps a
+   parameter only when the escaping value's type may carry a closure (a data field read from an
+   object of callbacks keeps nothing). `may_carry_closure` is answered once per type for the
+   check of a file (a map of the walker).

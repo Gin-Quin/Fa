@@ -1093,7 +1093,6 @@ impl TypeStore {
 			throws,
 			requires: ReqListId(0),
 			effects: EffectSetId::EMPTY,
-			stored: 0,
 			ignorable: 0,
 			generics: ListId::EMPTY,
 			is_async: false,
@@ -1972,7 +1971,6 @@ impl TypeStore {
 						.hash(self.stable_hash(requirement.ty));
 				}
 				hasher
-					.u32(sig.stored)
 					.byte(sig.is_async as u8)
 					.hash(self.effects_hash(sig.effects))
 			}

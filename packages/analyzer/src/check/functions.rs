@@ -763,7 +763,9 @@ impl Walker<'_> {
 			if let Some(expected) = expected {
 				self.sink(default, actual, expected);
 			}
-			self.refuse_taken_parameters(default, before);
+			// the parameter stores the default's value, as a `let` would
+			self.note_copy_site(default);
+			self.refuse_taken_parameters(before);
 			if let Some(owner) =
 				annotation.and_then(|annotation| self.reference_return_owner(annotation))
 			{

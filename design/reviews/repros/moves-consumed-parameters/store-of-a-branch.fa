@@ -1,0 +1,9 @@
+-- a store of a conditional does not consume its branch result: accepted; Bun
+-- prints 2, native crashes (segmentation fault at 0x0). A default value bound
+-- to its parameter is the same store (`if flag { tasks } else { [] }`)
+async function compute = (value: Integer): Integer => value + 1
+function keep = (tasks: Array<Task<Integer>>, flag: Boolean): Integer => {
+	let other = if flag { tasks } else { [] }
+	other.length + tasks.length
+}
+console.log(keep([start compute(1)], true))

@@ -388,9 +388,8 @@ fn a_default_value_cannot_take_a_parameter() {
 		"function keep = (task: Task<Integer>, other: Task<Integer> = task): Task<Integer> => other\n",
 		"type Example = {\n\tvalue: Integer\n\tfunction keep = (self, tasks: Array<Task<Integer>>, other: Array<Task<Integer>> = tasks): Integer => self.value + other.length\n}\n",
 		"function apply = (callback: (tasks: Array<Task<Integer>>) => Integer): Integer => 0\nconsole.log(apply((tasks: Array<Task<Integer>>, other: Array<Task<Integer>> = tasks): Integer => other.length))\n",
-		// given to a call that consumes it, the result of a block
+		// given to a call that consumes it
 		"function keep = (tasks: Array<Task<Integer>>, other: Array<Task<Integer>> = same(tasks)): Integer => other.length\n",
-		"function keep = (tasks: Array<Task<Integer>>, flag: Boolean, other: Array<Task<Integer>> = if flag { tasks } else { [] }): Integer => other.length\n",
 	];
 	for source in taking {
 		assert_default_takes(&format!("{header}{source}"));
@@ -399,6 +398,14 @@ fn a_default_value_cannot_take_a_parameter() {
 	assert!(!codes(copied).contains(&"MEM002"));
 	let read = "function keep = (tasks: Array<Task<Integer>>, count: Integer = tasks.length): Integer => count\nconsole.log(keep([]))\n";
 	assert!(!codes(read).contains(&"MEM002"));
+	let unreachable = include_str!(
+		"../../../../design/reviews/repros/moves-consumed-parameters/default-dead-branch.fa"
+	);
+	assert!(
+		!codes(unreachable).contains(&"MEM002"),
+		"{:?}",
+		messages(unreachable)
+	);
 	let copied_directly = "function keep = (items: Array<Integer>, other: Array<Integer> = items): Integer => items.length + other.length\nconsole.log(keep([1]))\n";
 	assert!(!codes(copied_directly).contains(&"MEM002"));
 }

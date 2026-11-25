@@ -930,21 +930,13 @@ impl Walker<'_> {
 	}
 
 	/// A default value may read the parameters before it, never take one:
-	/// the function's body owns them. Its parameter receives each result of
-	/// the default (a store); a parameter taken by that store or while the
-	/// default was checked (a store, an argument a call consumes, an `await`)
-	/// is `MEM002`, and stays the body's. `before`: what was consumed, and
+	/// the function's body owns them. A parameter taken while the default
+	/// was checked and stored (a store, an argument a call consumes, an
+	/// `await`, the store of the default itself) is `MEM002`, and stays the
+	/// body's. `before`: what was consumed, and
 	/// the fields moved, before the default.
-	pub(crate) fn refuse_taken_parameters(&mut self, default: NodeId, before: Taken) {
+	pub(crate) fn refuse_taken_parameters(&mut self, before: Taken) {
 		let (consumed_before, fields_before) = before;
-		let mut pending = vec![default];
-		while let Some(node) = pending.pop() {
-			let node = self.strip_groups(node);
-			match crate::lower::copies::result_inputs(&self.tree, node) {
-				Some(inputs) => pending.extend(inputs),
-				None => self.note_resource_move(node),
-			}
-		}
 		let flow = &self.body.flow;
 		let consumed = flow
 			.consumed

@@ -145,3 +145,13 @@ async function awaitedTwin = (): Integer => {
 	let second = await slow()
 	show(first, second) -- error: REF001
 }
+
+-- the stricter case through an alias of the variable
+function aliasRootReplaced = (): Integer => {
+	mutable items = [1, 2, 3]
+	use alias = items
+	show(alias, do {
+		items = [8] -- error: REF013
+		0
+	})
+}

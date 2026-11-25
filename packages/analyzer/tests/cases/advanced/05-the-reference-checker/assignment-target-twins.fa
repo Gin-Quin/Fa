@@ -200,3 +200,48 @@ async function awaitedRootTwin = (): Void throws IndexError mutates top => {
 	let index = await slow()
 	try held[index] = 7 -- error: REF001
 }
+
+-- the stricter case asks the place the target starts from, not its first
+-- name: a root replaced while an alias of it (of a field of it) is held
+type Box = { cells: Array<Integer> }
+function resetTop = (): Integer mutates top => {
+	top = [8, 9]
+	0
+}
+function aliasRoot = (): Void throws IndexError => {
+	mutable items = [1, 2, 3]
+	use alias = items
+	try alias[do {
+		items = [8, 9] -- error: REF013
+		0
+	}] = 7
+}
+function mutableAliasRoot = (): Void throws IndexError => {
+	mutable items = [1, 2, 3]
+	mutable use alias = items
+	try alias[do {
+		items = [8, 9] -- error: REF013
+		0
+	}] = 7
+}
+function fieldAliasRoot = (): Void throws IndexError => {
+	mutable box = Box { cells = [1, 2, 3] }
+	use alias = box.cells
+	try alias[do {
+		box = Box { cells = [8, 9] } -- error: REF013
+		0
+	}] = 7
+}
+function moduleAliasRoot = (): Void throws IndexError mutates top => {
+	use alias = top
+	try alias[resetTop()] = 7 -- error: REF013
+}
+-- an alias of an element is invalidated by the replacement: REF001, as any read
+function elementAlias = (): Void throws IndexError => {
+	mutable rows = [[1, 2, 3], [4]]
+	use alias = rows[0]
+	try alias[do { -- error: REF001
+		rows = [[8, 9]]
+		0
+	}] = 7
+}

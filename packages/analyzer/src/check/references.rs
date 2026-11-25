@@ -236,17 +236,17 @@ impl Walker<'_> {
 			if unnamed {
 				self.body.flow.refs.retain(|entry| entry.0 != held.symbol);
 			}
-			let stale = match (held.replaced, invalidated) {
-				(Some(by), _) => Some((by, "replaces the root of")),
-				(None, Some((by, true))) => Some((by, "may invalidate")),
-				(None, Some((by, false))) => Some((by, "invalidates")),
+			let stale = match (invalidated, held.replaced) {
+				(Some((by, true)), _) => Some((by, "may invalidate")),
+				(Some((by, false)), _) => Some((by, "invalidates")),
+				(None, Some(by)) => Some((by, "replaces the root of")),
 				(None, None) => None,
 			};
 			let Some((by, verb)) = stale.filter(|_| !reported) else {
 				continue;
 			};
 			reported = true;
-			if !unnamed && held.replaced.is_none() {
+			if !unnamed && invalidated.is_some() {
 				self.check_reference_valid(held.node, held.symbol, None);
 				continue;
 			}
@@ -263,12 +263,22 @@ impl Walker<'_> {
 	}
 
 	/// The write `n` replaces the variable `place` as a whole (an assignment
-	/// of its name, a `reuse`, a function that does one): the value a target
-	/// or a list of arguments loaded from it before is stale.
+	/// of its name, a `reuse`, a function that does one): what a target or a
+	/// list of arguments loaded before from it, or from a place a held
+	/// reference designates in it (an alias of the variable), is stale.
 	pub(crate) fn replace_held(&mut self, place: PlaceId, n: NodeId) {
-		let variable = self.place_symbol(place);
+		let Some(variable) = self.place_symbol(place) else {
+			return;
+		};
 		for index in 0..self.held.len() {
-			if self.root_symbol(self.held[index].node) == variable {
+			let held = &self.held[index];
+			let designates = self.body.flow.ref_state(held.symbol).is_some_and(|state| {
+				let places = &self.facts.refs.get(state).places;
+				places
+					.iter()
+					.any(|&place| self.place_symbol(place) == Some(variable))
+			});
+			if designates || self.root_symbol(held.node) == Some(variable) {
 				self.held[index].replaced.get_or_insert(n);
 			}
 		}

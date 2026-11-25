@@ -312,6 +312,7 @@ impl Walker<'_> {
 				self.lambda_entry_writes = sibling_writes.clone();
 			}
 			for (position, &(value, expected)) in binding.expected.iter().enumerate() {
+				let holds = last_running.is_some_and(|last| position < last);
 				let expected = expected.map(|expected| substitute(self, expected));
 				if is_extern && let Some(expected) = expected {
 					let index = positions
@@ -320,6 +321,9 @@ impl Walker<'_> {
 						.unwrap_or(usize::MAX);
 					let mutated = self.param_mutated(sig, index);
 					self.check_c_argument(value, expected, mutated);
+					if holds {
+						self.hold_argument(value);
+					}
 					continue;
 				}
 				if callee_effects
@@ -351,7 +355,7 @@ impl Walker<'_> {
 					self.check(value, expected)
 				};
 				self.kept_by = saved_kept_by;
-				if last_running.is_some_and(|last| position < last) {
+				if holds {
 					self.hold_argument(value);
 				}
 				if let Some(expected) = expected {

@@ -81,6 +81,10 @@ fn the_contract_rejects_each_broken_fixture() {
 			"slice 3 is adopted by llvm, which still reads it raw in lower/mod.rs",
 		),
 		(
+			"same-name",
+			"two marked functions are `llvm 3 lower/mod.rs same`",
+		),
+		(
 			"unknown-engine",
 			"unknown engine `typo_compile_time` in `slice 3 typo_compile_time`",
 		),
@@ -167,6 +171,12 @@ fn scan(root: &Path) -> (Vec<String>, Vec<String>) {
 		}
 	}
 	marks.sort();
+	for pair in marks.windows(2).filter(|pair| pair[0] == pair[1]) {
+		problems.push(format!(
+			"two marked functions are `{}`: rename one, so that each mark has its own line",
+			pair[0]
+		));
+	}
 	(marks, problems)
 }
 
@@ -269,6 +279,9 @@ fn check(contract: &str, marks: &[String]) -> Vec<String> {
 		}
 	}
 	listed.sort();
+	for pair in listed.windows(2).filter(|pair| pair[0] == pair[1]) {
+		problems.push(format!("listed twice: `{}`", pair[0]));
+	}
 	for mark in marks.iter().filter(|mark| !listed.contains(mark)) {
 		problems.push(format!(
 			"a raw reader was added: `{mark}`. Lines only leave this file: read through \

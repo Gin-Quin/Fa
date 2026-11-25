@@ -1,0 +1,2 @@
+# Fixture: see tests/engine_contract.rs.
+llvm 3 lower/mod.rs same

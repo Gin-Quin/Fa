@@ -128,3 +128,12 @@ fn diagnostics_have_line_and_column() {
 fn node_is_small() {
 	assert!(std::mem::size_of::<Node>() <= 64);
 }
+
+#[test]
+fn record_sizes() {
+	let node = std::mem::size_of::<Node>();
+	let span = std::mem::size_of::<crate::source::SourceSpan>();
+	println!("parser record sizes: Node={node} SourceSpan={span}");
+	assert_eq!(node, 64);
+	assert_eq!(span, 16);
+}

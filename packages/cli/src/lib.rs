@@ -107,11 +107,15 @@ pub fn main(arguments: Vec<OsString>) -> i32 {
 		Some("check") => {
 			let code = check(&rest);
 			timings::print("check");
+			#[cfg(feature = "walker-counts")]
+			fa_analyzer::counted::print_report();
 			code
 		}
 		Some("build") => {
 			let code = build(&rest);
 			timings::print("build");
+			#[cfg(feature = "walker-counts")]
+			fa_analyzer::counted::print_report();
 			code
 		}
 		Some("run") => run(&rest),

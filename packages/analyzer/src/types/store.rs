@@ -1243,12 +1243,25 @@ impl TypeStore {
 	/// member order (`UNSET` for a member without data). Set once, after the
 	/// nominal is interned, so that a member may refer to its union. The
 	/// data of a global nominal are already set (by the unit that declared
-	/// it): they are kept.
+	/// it): they are kept, and replace a placeholder of this view. Setting
+	/// the data of a generic declaration again (its source was edited)
+	/// forgets those of its instances: the next instantiation rebuilds them.
 	pub fn set_payloads(&mut self, nominal: NominalId, payloads: Vec<TypeId>) {
 		if !is_local(nominal.0) && self.global_late(&nominal).payloads.contains_key(&nominal) {
+			self.payloads.remove(&nominal);
 			return;
 		}
 		self.payloads.insert(nominal, payloads);
+		let key = self.nominal(nominal).key;
+		if self
+			.generic_nominals
+			.get(&key)
+			.is_some_and(|&(generic, _)| generic == nominal)
+		{
+			let nominals = &self.nominals;
+			self.payloads
+				.retain(|&other, _| other == nominal || nominals.resolve(other.0).key != key);
+		}
 	}
 
 	/// The shard of the late-bound data of the global types that holds the

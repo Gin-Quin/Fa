@@ -1,0 +1,9 @@
+-- Columnar: a local function only reads (no add)
+type Human = { name: String, age: Integer }
+function run = (): Integer => {
+	mutable people: Columnar<Human> = []
+	use ana = people.add({ name = "Ana", age = 20 })
+	function both = (): Integer => ana.age
+	both()
+}
+console.log(run())

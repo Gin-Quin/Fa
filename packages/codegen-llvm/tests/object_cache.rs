@@ -161,6 +161,13 @@ fn a_changed_fact_rebuilds_only_the_units_that_read_it() {
 	assert_eq!(rebuilt(&referenced, &back), ["counts"]);
 }
 
+/// The version of the objects before the key equality of unions
+/// (`fa.key_equal_box.<unit>`): an object it cached lacks that symbol.
+const BEFORE_UNION_KEY_EQUALITY: &str = concat!(
+	env!("CARGO_PKG_VERSION"),
+	"-split-7-platform-1-effects-1-errors-1-regions-1-packed-capacity-1-frame-1-sync-payload-1-region-string-view-1-region-edges-1-inline-length-4-template-size-1-coroutine-decimal-1-frozen-ascii-2-array-capacities-1-strings-review-6-map-probes-3-key32-sentinel-3-map-headers-3-map-positive-probes-1-map-scalar64-1-map-generic-layout-2-unique-sections-1-reference-results-8-links-inline-merge-2-links-strings-merge-1-reference-views-1-array-extents-1-growing-bulk-cache-1-arithmetic-width-1"
+);
+
 #[test]
 fn objects_of_an_earlier_compiler_are_never_reused() {
 	if !fa_codegen_llvm::llvm_available() {
@@ -175,8 +182,8 @@ fn objects_of_an_earlier_compiler_are_never_reused() {
 		files("export function = () => {\n\tconsole.log(library.counts(), library.double(2))\n}\n");
 	let other =
 		files("export function = () => {\n\tconsole.log(library.double(2), library.counts())\n}\n");
-	// the cache an earlier compiler filled: none of its objects is reused
-	let earlier = build_with_version(&directory, &plain, &names, Some("earlier"));
+	// the cache the previous compiler filled: none of its objects is reused
+	let earlier = build_with_version(&directory, &plain, &names, Some(BEFORE_UNION_KEY_EQUALITY));
 	std::thread::sleep(std::time::Duration::from_millis(20));
 	let upgraded = build_files(&directory, &plain, &names);
 	assert_eq!(
@@ -188,7 +195,7 @@ fn objects_of_an_earlier_compiler_are_never_reused() {
 	// either (an object of each compiler is never mixed in one program)
 	let directory = directory.join("edited");
 	std::fs::create_dir_all(&directory).unwrap();
-	let earlier = build_with_version(&directory, &plain, &names, Some("earlier"));
+	let earlier = build_with_version(&directory, &plain, &names, Some(BEFORE_UNION_KEY_EQUALITY));
 	std::thread::sleep(std::time::Duration::from_millis(20));
 	let edited = build_files(&directory, &other, &names);
 	assert_eq!(rebuilt(&earlier, &edited), names, "{earlier:?} {edited:?}");

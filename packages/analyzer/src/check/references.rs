@@ -1553,8 +1553,19 @@ impl Walker<'_> {
 		let kind = self.a.symbols.symbol(symbol).kind;
 		let entry = self.a.symbols.symbol(symbol);
 		let name = self.s.types.syms.resolve(entry.name).to_string();
-		let operation = self.operation_text(by);
 		let line = self.line_of(by);
+		// a `start do` is named by its line, not quoted whole
+		let (operation, cause) = match self.view(by) {
+			View::Start(operand) if matches!(self.view(operand), View::Do(_)) => (
+				"start".to_string(),
+				format!("the block started on line {line}"),
+			),
+			_ => {
+				let operation = self.operation_text(by);
+				let cause = format!("`{operation}` (line {line})");
+				(operation, cause)
+			}
+		};
 		let fix = match kind {
 			SymbolKind::MutableUse => format!("move it with `reuse {name} = …`"),
 			SymbolKind::Let | SymbolKind::Mutable => {
@@ -1579,14 +1590,12 @@ impl Walker<'_> {
 		let (code, message) = if maybe {
 			(
 				&REF002,
-				format!(
-					"{reads}`{name}` may have been invalidated by `{operation}` (line {line}): {fix}"
-				),
+				format!("{reads}`{name}` may have been invalidated by {cause}: {fix}"),
 			)
 		} else {
 			(
 				&REF001,
-				format!("{reads}`{name}` was invalidated by `{operation}` (line {line}): {fix}"),
+				format!("{reads}`{name}` was invalidated by {cause}: {fix}"),
 			)
 		};
 		let diagnostic = self.diagnostic(code, n, message);

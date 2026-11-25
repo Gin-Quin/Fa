@@ -1,3 +1,4 @@
+// Uses the helpers of `packages/analyzer/src/types/ownership/tests.rs` (`field`, `parameter`, `task`, `nominal`).
 fn declared(session: &crate::Session, file: crate::ids::FileId, name: &str) -> TypeId {
 	let analysis = session.analysis(file);
 	assert!(

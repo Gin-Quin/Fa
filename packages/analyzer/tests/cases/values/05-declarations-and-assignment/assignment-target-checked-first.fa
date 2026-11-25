@@ -122,3 +122,20 @@ function recordAll = (): String => {
 static compiled = recordAll()
 console.log(compiled) -- prints: team | person | item | compound | update | key value key value -1 -1 -1 -1 -1 2
 console.log(recordAll()) -- prints: team | person | item | compound | update | key value key value -1 -1 -1 -1 -1 2
+
+-- a key in the middle of a target is a read: a missing key fails as
+-- `rows[key]` does, before the value, and nothing is inserted
+function fillRow = (trace: Trace, rows: Map<String, Array<Integer>>, key: String): Integer throws IndexError | KeyNotFound mutates trace, rows => {
+	try rows[key][0] = record(trace, "{key} value", 5)
+	try rows["a"][0]
+}
+function fillRows = (): String => {
+	mutable trace = Trace { text = "" }
+	mutable rows: Map<String, Array<Integer>> = [("a", [1, 2])]
+	let found = fillRow(trace, rows, "a") catch _ => -1
+	let missing = fillRow(trace, rows, "b") catch _ => -2
+	"{trace.text}{found} {missing} {rows}"
+}
+static compiledRows = fillRows()
+console.log(compiledRows) -- prints: a value 5 -2 [("a", [5, 2])]
+console.log(fillRows()) -- prints: a value 5 -2 [("a", [5, 2])]

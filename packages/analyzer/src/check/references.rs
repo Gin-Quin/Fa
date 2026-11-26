@@ -334,9 +334,21 @@ impl Walker<'_> {
 	/// to the operation ([`Walker::before_operand`]), but one that is stored
 	/// or loaded when it is evaluated, and the children of what is not one
 	/// operation (control flow, a body, a short-circuit, a binding, an
-	/// assignment, whose target holds its own steps: `held_target`).
-	pub(super) fn open_operands(&mut self, n: NodeId, view: &View<'_>) {
+	/// assignment, whose target holds its own steps: `held_target`). A leaf
+	/// opens nothing (false).
+	pub(super) fn open_operands(&mut self, n: NodeId, view: &View<'_>) -> bool {
 		let operation = match *view {
+			View::Integer(_)
+			| View::Float(_)
+			| View::BigInt(_)
+			| View::Boolean(_)
+			| View::None
+			| View::String(_)
+			| View::Name(_)
+			| View::ImplicitMember(_)
+			| View::EmptyGroup
+			| View::Continue
+			| View::Error => return false,
 			View::Module { .. }
 			| View::Block { .. }
 			| View::Do(_)
@@ -376,6 +388,7 @@ impl Walker<'_> {
 			mark: self.held.len(),
 			pending: SmallVec::new(),
 		});
+		true
 	}
 
 	/// Holds the operands read so far when `n`, the next one, can run code.
@@ -436,6 +449,7 @@ impl Walker<'_> {
 	pub(super) fn close_operands(&mut self) {
 		if let Some(frame) = self.operands.pop()
 			&& frame.operation != Operation::Released
+			&& self.held.len() > frame.mark
 		{
 			self.release(frame.mark);
 		}
@@ -478,7 +492,8 @@ impl Walker<'_> {
 				members.iter().all(|&member| self.is_loaded(member))
 			}
 			TypeKind::Function(_) => true,
-			_ => self.is_flat(ty) && self.s.types.fields_of(ty).is_empty(),
+			TypeKind::Object(_) => self.s.types.fields_of(ty).is_empty(),
+			_ => self.is_flat(ty),
 		}
 	}
 

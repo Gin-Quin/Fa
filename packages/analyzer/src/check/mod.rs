@@ -866,7 +866,7 @@ impl Walker<'_> {
 		self.before_operand(n);
 		let tree = Arc::clone(&self.tree);
 		let view = syntax::view(&tree, n);
-		self.open_operands(n, &view);
+		let operation = self.open_operands(n, &view);
 		let ty = match view {
 			// structure (decl.rs)
 			View::Module { statements } => self.check_module(n, statements),
@@ -1107,7 +1107,9 @@ impl Walker<'_> {
 			| View::Requires { .. }
 			| View::Effect { .. } => self.check_type_in_value_position(n),
 		};
-		self.close_operands();
+		if operation {
+			self.close_operands();
+		}
 		if let Some(slot) = self.a.types.get_mut(n.index())
 			&& slot.is_unset()
 		{

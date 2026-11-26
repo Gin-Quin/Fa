@@ -3810,3 +3810,29 @@ step's content is loaded is then not observable. It is the stricter case already
 generalized; an assignment or a call is never looser than its twin, and is stricter exactly here. Still
 accepted: growth of the root by a later step; a later operand that adds other keys to a map of which an entry
 is held (map slots are stable; natively the map type of such a step counts as referenced).
+
+## Workspace build profile, stale artifacts and shared caches (task 46, 2026-11-26)
+
+- **Profile**: add `[profile.dev]` with `debug = "line-tables-only"` in the root `Cargo.toml` (inherited by
+  `[profile.test]`). Measured across three runs each (`taskset -c 0-6`, `CARGO_BUILD_JOBS=6`, LLVM enabled):
+  cold `cargo build -p fa` drops from 20.68 s to 17.90 s (−13%), incremental rebuilds after touching
+  `packages/analyzer/src/lib.rs` or editing a body in `check/moves.rs` drop from 21.35–26.67 s to 2.12–3.14 s
+  (−87% to −91%), `target/` shrinks from 4.75 GB to 2.28 GB (−52%, `fa` 229 MB → 78 MB, `fa-native` 252 MB → 100 MB),
+  test run times stay unchanged (`fa-analyzer` 14.11 s vs 15.44 s, `programs` 73.71 s vs 73.40 s), and panicking
+  test backtraces keep full file and line locations.
+- **Rejected alternatives**: `[profile.dev.package."*"] debug = false` saves only 3.4% disk and 0% rebuild time
+  because ~97% of debug information is in our own workspace crates; `split-debuginfo = "unpacked"` is slower
+  cold (21.95 s), slightly slower incrementally (2.68–3.59 s), larger on disk (2.92 GB) and spawns 26,840 `.dwo`
+  files; `opt-level = 1` for our crates speeds up `fa-analyzer` runs (14.1 s → 3.9 s) at the cost of 2.6× slower
+  cold builds (53.37 s) and 30.8–52.5 s incremental edits, losing on edit-test loops.
+- **Linker**: `rustc 1.100.0` already invokes bundled `rust-lld` (LLD 23.1.5) by default on `x86_64-unknown-linux-gnu`.
+  With `debug = "line-tables-only"`, linking `fa` and `fa-native` takes 0.28–0.29 s each (down from 4.16 s), so
+  installing `mold` would save at most ~0.2 s per rebuild and is not worth adding a host dependency.
+- **Target directory hygiene**: Cargo 1.100 stores per-unit hash directories under `target/debug/build/<crate>/<hash>/`
+  and never prunes superseded variants of our own crates. Run `cargo clean --workspace` (which removes only our nine
+  workspace crates' `build/` and `incremental/` artifacts while preserving compiled registry dependencies) at the
+  start of each task, or prune `target/debug/build/fa*` and `target/debug/incremental/` entries older than a task
+  when disk exceeds a threshold.
+- **Shared dependency cache (`sccache`)**: not worth setting up for `fa` builds. Measuring `cargo build -p fa` cold
+  vs after `cargo clean --workspace` (all registry dependencies precompiled) shows 20.68 s vs 18.64 s — dependencies
+  compile in parallel with `fa-parser`/`fa-analyzer` (the critical path is our own crates) and save only 2.05 s (10%).

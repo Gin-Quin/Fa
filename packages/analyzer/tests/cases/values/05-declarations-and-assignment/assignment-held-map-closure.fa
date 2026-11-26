@@ -10,7 +10,7 @@ function run = (): Integer throws KeyNotFound => {
 		}
 		7
 	}
-	try people["ana"].age = crowd()
+	people["ana"].age = crowd()
 	(try people["ana"]).age + people.size
 }
 console.log(run() catch _ => -1)

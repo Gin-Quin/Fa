@@ -4,7 +4,7 @@
 type Person = { age: Integer, name: String }
 function run = (): Integer throws KeyNotFound => {
 	mutable people: Map<String, Person> = [("ana", Person { age = 1, name = "Ana" })]
-	try people["ana"].age = do {
+	people["ana"].age = do {
 		for i in 0..64 {
 			people["p{i}"] = Person { age = i, name = "P{i}" }
 		}

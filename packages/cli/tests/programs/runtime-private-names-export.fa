@@ -1,3 +1,4 @@
+-- skip-target: native-freestanding (JSON needs the C library's floats)
 -- asynchronous: false
 -- An exported function named after a private binding of the runtime (`faJsonConvert`) keeps its name for the other modules of the package, which use the runtime's own.
 -- file: application/main.fa

@@ -10,7 +10,7 @@ function run = (): Integer throws KeyNotFound | IndexError => {
 		}
 		7
 	}
-	try people["ana"].age += crowd()
+	people["ana"].age += crowd()
 	(try people["ana"]).age * 1000 + (try people["ana"].tags[0]) * 100 + people.size
 }
 console.log(run() catch _ => -1)

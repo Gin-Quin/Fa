@@ -3898,3 +3898,48 @@ the operation runs; the default is "held") is one frame per expression in `Walke
 - **Cost**: `fa check` of `chain400.fa` and `plain400.fa` within 1% of `main` (`runs_nothing` is asked only while an
   operand waits; leaves open no frame; the pending operands of all frames share one vector; whether an operand is a
   `copy` is asked only when it is held; the frame functions are `#[inline]`).
+
+## Wave G: the build profile, and three designs approved before their code (lead, 2026-11-26)
+
+- **The workspace builds with line tables only** (`[profile.dev] debug = "line-tables-only"`, task 46, measured
+  alone on the machine): a rebuild after an edit of the analyzer goes from 21–27 s to 2–3 s, the link from 4.2 s
+  to 0.3 s, `target/` is halved, the test run times do not change, and a panic still shows file and line.
+  `opt-level = 1` does not pay back its build time; a shared cache for dependencies saves two seconds of a cold
+  build; another linker saves a fraction of a second: none is set up. Each task starts with
+  `cargo clean --workspace`.
+- **A template part is converted to its text when it is evaluated, on every engine** (E9). `"{items}
+  {grow(items)}"` prints the old array on Bun and the grown one natively. JavaScript converts each part as it
+  is evaluated; the native lowering and the compile-time evaluator will too. A template is then a sequence of
+  stores and its parts need no holding. Rejected: temporaries in JavaScript to imitate the native order, and a
+  refusal by position in the analyzer.
+- **What may be taken is what every engine can give up** (E3i, correcting the sentence written the night
+  before): a value that cannot be copied is taken from a whole owned place written as a name or a chain of
+  fields of a name. Reached through a conditional target or an optional chain it is refused, and the message
+  gives the direct form. Widening it would be an engine task nobody has asked for.
+- **Operands are held by default** (the design of the engineer of the held references, adopted): a frame per
+  operation in the walker's `check`; the exempt kinds are control flow, bodies that run later, short-circuits,
+  assignments (their own frame) and stores; a type is "loaded when evaluated" only with a program per engine
+  that proves it (function types yes; strings not yet: no sanitizer on this machine can prove a freed string
+  was not read).
+- **The fact "a generic body copies its type parameter" is collected, not derived** (E3g, second cut): from
+  the transfers of `lower/copies.rs`, the explicit `copy` and the captures of an escaping closure.
+- **Instantiating a generic function type with a type that cannot be copied is refused** (E3g, decided on the
+  review's question): the function behind a value of type `<Item>(Item) => Item` is not known where it is
+  called, and the type promises nothing about copies. The other rule (a generic function given for such a type
+  must copy nothing) refused eleven ordinary programs. A reader that only reads is refused too: a known false
+  refusal, whose message says to give the function a concrete type.
+- **"Loaded when evaluated" is proved natively only with the leak check**, at -O0 and -O3. A plain run reads
+  freed bytes that are still there: it "proved" that function values are loaded when they are not (a freed
+  closure was read).
+- **A module-level value is not a place a function owns**: nothing is taken from it.
+- **The items of a literal are stores for the take check too** (they were for the liveness since the literal
+  stores): one function decides what a store may take, wherever the store is written.
+- **A task's bench is a folder copied from a warm template, not a git worktree** (owner's proposal, 2026-11-26,
+  measured the same morning): after a build, a copy of the folder recompiles nothing (Cargo's fingerprints are
+  relative to the workspace; `cp -a` keeps the dates), a commit made in the copy is fetched from the original
+  with `git fetch <folder> <branch>`, and deleting the folder leaves nothing behind. A worktree starts with an
+  empty build directory and freshly dated sources, so it always starts cold. The copy uses
+  `cp --reflink=auto`: instant on a copy-on-write file system, seconds on ext4.
+- **Optionals are not "loaded when evaluated"** (the operand task): natively an indexed `Integer?` printed
+  `none` after a later delete where Bun printed the value; the refusal is the safe side and the native defect is
+  recorded.

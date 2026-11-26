@@ -55,8 +55,8 @@ enum Operation {
 	/// Reads its operands when it runs.
 	Reads,
 	/// A literal: its items are stored when they are evaluated, but the
-	/// values spread in it (the literal, when it has some).
-	Stores(Option<NodeId>),
+	/// values spread in it (`Walker::spread_values`).
+	Stores,
 	/// A template: a string part is copied when it is evaluated.
 	Template,
 	/// A call of the callee: a member holds its receiver.
@@ -69,9 +69,10 @@ enum Operation {
 pub(crate) struct Operands {
 	operation: Operation,
 	/// The length of `Walker::held` when it opened.
-	mark: usize,
-	/// The operands read and not held yet.
-	pending: SmallVec<[NodeId; 2]>,
+	mark: u32,
+	/// Where its operands read and not held yet start in
+	/// `Walker::pending_operands`.
+	pending: u32,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -328,7 +329,7 @@ impl Walker<'_> {
 		}
 	}
 
-	/// Opens the operation of the expression `n` being checked: until
+	/// Opens the operation of the expression being checked (`view`): until
 	/// [`Walker::close_operands`], every expression checked is one of its
 	/// operands, whoever walks them. An operand is held from its evaluation
 	/// to the operation ([`Walker::before_operand`]), but one that is stored
@@ -336,7 +337,7 @@ impl Walker<'_> {
 	/// operation (control flow, a body, a short-circuit, a binding, an
 	/// assignment, whose target holds its own steps: `held_target`). A leaf
 	/// opens nothing (false).
-	pub(super) fn open_operands(&mut self, n: NodeId, view: &View<'_>) -> bool {
+	pub(super) fn open_operands(&mut self, view: &View<'_>) -> bool {
 		let operation = match *view {
 			View::Integer(_)
 			| View::Float(_)
@@ -373,39 +374,40 @@ impl Walker<'_> {
 			View::Array { items }
 			| View::Tuple { items }
 			| View::Object { items }
-			| View::TypedObject { members: items, .. } => Operation::Stores(
-				items
-					.iter()
-					.any(|item| matches!(self.view(item), View::Spread(_)))
-					.then_some(n),
-			),
+			| View::TypedObject { members: items, .. } => {
+				for item in items.iter() {
+					if let View::Spread(value) = self.view(item) {
+						self.spread_values.insert(value);
+					}
+				}
+				Operation::Stores
+			}
 			View::Template { .. } => Operation::Template,
 			View::Call { callee, .. } => Operation::Call(callee),
 			_ => Operation::Reads,
 		};
 		self.operands.push(Operands {
 			operation,
-			mark: self.held.len(),
-			pending: SmallVec::new(),
+			mark: self.held.len() as u32,
+			pending: self.pending_operands.len() as u32,
 		});
 		true
 	}
 
 	/// Holds the operands read so far when `n`, the next one, can run code.
 	pub(super) fn before_operand(&mut self, n: NodeId) {
-		if self
-			.operands
-			.last()
-			.is_none_or(|frame| frame.pending.is_empty())
-			|| self.runs_nothing(n, true)
-		{
-			return;
-		}
-		let Some(frame) = self.operands.last_mut() else {
+		let Some(&Operands {
+			operation, pending, ..
+		}) = self.operands.last()
+		else {
 			return;
 		};
-		let operation = frame.operation;
-		for operand in std::mem::take(&mut frame.pending) {
+		if self.pending_operands.len() as u32 == pending || self.runs_nothing(n, true) {
+			return;
+		}
+		let operands: SmallVec<[NodeId; 4]> =
+			self.pending_operands.drain(pending as usize..).collect();
+		for operand in operands {
 			match operation {
 				Operation::Call(callee) if callee == operand => self.hold_receiver(callee),
 				// a string is copied when its part is evaluated
@@ -418,41 +420,46 @@ impl Walker<'_> {
 		}
 	}
 
-	/// `n`, just checked, is read by its operation unless it is loaded or
-	/// stored when it is evaluated: an item of a literal (but a spread), a
-	/// value whose type [`Walker::is_loaded`]. A callee that is a member is
-	/// its receiver.
+	/// `n`, just checked, is read by its operation unless it is stored when
+	/// it is evaluated (an item of a literal but a spread one, a `copy`) or
+	/// loaded (its type [`Walker::is_loaded`]). A callee that is a member
+	/// is its receiver.
 	pub(super) fn after_operand(&mut self, n: NodeId) {
 		let Some(frame) = self.operands.last() else {
 			return;
 		};
 		let read = match frame.operation {
 			Operation::Nothing | Operation::Released => false,
-			Operation::Stores(literal) => literal.is_some_and(|literal| {
-				syntax::children(&self.tree, literal)
-					.any(|item| matches!(self.view(item), View::Spread(value) if value == n))
-			}),
-			Operation::Call(callee) if callee == n => matches!(
-				self.view(self.strip_groups(n)),
-				View::Access { .. } | View::OptionalAccess { .. }
-			),
-			_ => !self.is_loaded(self.type_of(n)),
+			Operation::Stores => {
+				self.spread_values.contains(&n)
+					&& !matches!(self.view(self.strip_groups(n)), View::Copy(_))
+			}
+			Operation::Call(callee)
+				if callee == n
+					&& matches!(
+						self.view(self.strip_groups(n)),
+						View::Access { .. } | View::OptionalAccess { .. }
+					) =>
+			{
+				true
+			}
+			_ => {
+				!self.is_loaded(self.type_of(n))
+					&& !matches!(self.view(self.strip_groups(n)), View::Copy(_))
+			}
 		};
-		if read
-			&& self.body.flow.reachable
-			&& let Some(frame) = self.operands.last_mut()
-		{
-			frame.pending.push(n);
+		if read && self.body.flow.reachable {
+			self.pending_operands.push(n);
 		}
 	}
 
 	/// Closes the operation opened last: its operands are used.
 	pub(super) fn close_operands(&mut self) {
-		if let Some(frame) = self.operands.pop()
-			&& frame.operation != Operation::Released
-			&& self.held.len() > frame.mark
-		{
-			self.release(frame.mark);
+		if let Some(frame) = self.operands.pop() {
+			self.pending_operands.truncate(frame.pending as usize);
+			if frame.operation != Operation::Released && self.held.len() > frame.mark as usize {
+				self.release(frame.mark as usize);
+			}
 		}
 	}
 
@@ -461,51 +468,60 @@ impl Walker<'_> {
 	pub(crate) fn release_operands(&mut self) {
 		if let Some(frame) = self.operands.last_mut() {
 			frame.operation = Operation::Released;
-			frame.pending.clear();
-			let mark = frame.mark;
+			let (mark, pending) = (frame.mark as usize, frame.pending as usize);
+			self.pending_operands.truncate(pending);
 			self.release(mark);
 		}
 	}
 
 	/// What [`Walker::restore_operands`] returns to: the operands read so far.
 	pub(crate) fn operands_snapshot(&self) -> (usize, SmallVec<[NodeId; 2]>) {
-		let pending = self.operands.last().map(|frame| frame.pending.clone());
-		(self.held.len(), pending.unwrap_or_default())
+		let start = self
+			.operands
+			.last()
+			.map_or(0, |frame| frame.pending as usize);
+		(
+			self.held.len(),
+			self.pending_operands[start..].iter().copied().collect(),
+		)
 	}
 
 	/// Checks the operands after `snapshot` again (a call whose lambdas are
 	/// checked in a second round): what they held is let go.
 	pub(crate) fn restore_operands(&mut self, snapshot: &(usize, SmallVec<[NodeId; 2]>)) {
 		self.held.truncate(snapshot.0);
-		if let Some(frame) = self.operands.last_mut() {
-			frame.pending.clone_from(&snapshot.1);
-		}
+		let start = self
+			.operands
+			.last()
+			.map_or(0, |frame| frame.pending as usize);
+		self.pending_operands.truncate(start);
+		self.pending_operands.extend_from_slice(&snapshot.1);
 	}
 
 	/// Whether a value of `ty` is loaded whole when it is evaluated, leaving
 	/// nothing in its place to view: a flat value with no field, a union of
-	/// such values (an optional number), a function (its closure, captures
-	/// included: `review/positions/callee-from-collection`).
+	/// such values (an optional number). Proved natively with the leak check
+	/// at -O0 and -O3 (`design/decisions.md`); a function is not loaded.
 	fn is_loaded(&self, ty: TypeId) -> bool {
 		match self.s.types.kind(ty) {
 			TypeKind::Union(list) => {
 				let members = self.s.types.list_items(list);
 				members.iter().all(|&member| self.is_loaded(member))
 			}
-			TypeKind::Function(_) => true,
 			TypeKind::Object(_) => self.s.types.fields_of(ty).is_empty(),
 			_ => self.is_flat(ty),
 		}
 	}
 
 	/// Holds the receiver of a method call until the call: `rows[0]` in
-	/// `rows[0].push(f())` and in `rows[0]?.push(f())`.
+	/// `rows[0].push(f())` and in `rows[0]?.push(f())`; another callee is
+	/// held itself (`actions[0](f())`).
 	fn hold_receiver(&mut self, callee: NodeId) {
 		let callee = self.strip_groups(callee);
 		let (View::Access { target, members } | View::OptionalAccess { target, members }) =
 			self.view(callee)
 		else {
-			return;
+			return self.hold(callee, true);
 		};
 		let members: Vec<NodeId> = members.iter().collect();
 		match members.split_last() {

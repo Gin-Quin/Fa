@@ -476,19 +476,6 @@ impl Walker<'_> {
 		if valid { fields } else { TypeId::UNKNOWN }
 	}
 
-	/// `x is in s` with `s` of the `Fields` type `fields`: `x` is a value of
-	/// the same type (a key set literal allowed).
-	pub(super) fn check_fields_is_in(
-		&mut self,
-		n: NodeId,
-		value: NodeId,
-		fields: TypeId,
-	) -> TypeId {
-		let value_ty = self.check(value, Some(fields));
-		self.sink(value, value_ty, fields);
-		self.memo(n, |_| TypeId::BOOLEAN)
-	}
-
 	/// The pattern of a `when` arm over a set of flags, when it is a value
 	/// of the subject's `Fields` type (`T { … }`, `T.flag`, a key set): its
 	/// bits, compared with the subject's. `None` for another pattern.

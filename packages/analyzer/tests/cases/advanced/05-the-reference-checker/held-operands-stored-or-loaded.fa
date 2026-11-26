@@ -1,33 +1,21 @@
--- An operand stored when it is evaluated (an item of a literal) or loaded
--- (a closure read from a collection, with its captures, as a callee or as an
--- argument) is not held: a later operand that deletes it changes nothing (`design/decisions.md`, "Operands
--- are held until their operation runs").
-type Action = (Integer) => Integer
-function advance = (rows: Array<Array<Integer>>): Integer mutates rows => {
+-- An operand stored when it is evaluated (an item of a literal, a `copy`) is
+-- not held: a later operand that deletes its source changes nothing
+-- (`design/decisions.md`, "Operands are held until their operation runs").
+function advance = (rows: Array<Array<Integer>>): Integer<min = 0> mutates rows => {
 	rows.delete(0)
 	0
-}
-function replaceFirst = (actions: Array<Action>): Integer mutates actions => {
-	actions.delete(0)
-	actions.push((n) => n + 7)
-	1
-}
-function make = (cells: Array<Integer>): Action => {
-	let kept = copy cells
-	(n) => kept.length * 1000 + n
 }
 function literalItem = (): Array<Array<Integer>> => {
 	mutable rows = [[1, 2, 3], [4]]
 	[rows[0], [advance(rows)]]
 }
-function apply = (action: Action, value: Integer): Integer => action(value)
-function calleeFromCollection = (): Integer => {
-	mutable actions = [make([1, 2, 3, 4, 5]), make([6])]
-	actions[0](replaceFirst(actions))
+function copiedOperand = (): Boolean => {
+	mutable rows = [[1, 2, 3], [4]]
+	copy rows[0] == [advance(rows) + 1, 2, 3]
 }
-function argumentFromCollection = (): Integer => {
-	mutable actions = [make([1, 2, 3, 4, 5]), make([6])]
-	apply(actions[0], replaceFirst(actions))
+function copiedSpread = (): Integer => {
+	mutable rows = [[1, 2, 3], [4]]
+	[...copy rows[0], advance(rows)].length
 }
--- prints: [[1, 2, 3], [0]] 5001 5001
-console.log(literalItem(), calleeFromCollection(), argumentFromCollection())
+-- prints: [[1, 2, 3], [0]] true 4
+console.log(literalItem(), copiedOperand(), copiedSpread())

@@ -49,14 +49,22 @@ function spreadItem = (): Integer => {
 	[...rows[0], advance(rows)].length -- error: REF013
 }
 
--- stored when evaluated, or loaded: accepted (their twin is a `let`)
-function literalItem = (): Integer => {
+-- the value of `is in` is evaluated before the collection: REF013
+function isIn = (): Boolean => {
 	mutable rows = [[1, 2, 3], [4]]
-	[rows[0], [advance(rows)]].length
+	rows[0] is in [[advance(rows) + 1, 2, 3]] -- error: REF013
 }
+
+-- a function is not loaded when it is evaluated (natively, the closure is
+-- not retained): a callee or an argument read from a collection is held
+function apply = (action: Action, value: Integer): Integer => action(value)
 function calleeFromCollection = (): Integer => {
 	mutable actions = [make([1, 2, 3, 4, 5]), make([6])]
-	actions[0](replaceFirst(actions))
+	actions[0](replaceFirst(actions)) -- error: REF013
+}
+function argumentFromCollection = (): Integer => {
+	mutable actions = [make([1, 2, 3, 4, 5]), make([6])]
+	apply(actions[0], replaceFirst(actions)) -- error: REF013
 }
 function calleeTwin = (): Integer => {
 	mutable actions = [make([1, 2, 3, 4, 5]), make([6])]
@@ -64,4 +72,9 @@ function calleeTwin = (): Integer => {
 	let second = replaceFirst(actions)
 	first(second)
 }
-console.log(literalItem(), calleeFromCollection(), calleeTwin())
+
+-- stored when evaluated: accepted (their twin is a `let`)
+function literalItem = (): Integer => {
+	mutable rows = [[1, 2, 3], [4]]
+	[rows[0], [advance(rows)]].length
+}

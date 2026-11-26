@@ -1065,10 +1065,16 @@ impl Walker<'_> {
 		collection: NodeId,
 		_negated: bool,
 	) -> TypeId {
+		// the value is evaluated first: it is checked first when the collection
+		// runs code, so that it is held (references.rs); otherwise after it, with
+		// the item type as its expected type
+		let early = (!self.runs_nothing(collection, true)).then(|| self.check(value, None));
 		let collection_ty = self.check(collection, None);
 		// `Permissions.write is in permissions` (fields.rs)
 		if self.is_fields(collection_ty) {
-			return self.check_fields_is_in(n, value, collection_ty);
+			let value_ty = self.value_in(early, value, collection_ty);
+			self.sink(value, value_ty, collection_ty);
+			return self.memo(n, |_| TypeId::BOOLEAN);
 		}
 		// an array, a set (an element equal to the value) or a map (a key)
 		let item = match self.s.types.kind(collection_ty) {
@@ -1080,7 +1086,7 @@ impl Walker<'_> {
 			_ => self.map_key(collection_ty),
 		};
 		if let Some(item) = item {
-			let value_ty = self.check(value, Some(item));
+			let value_ty = self.value_in(early, value, item);
 			return self.memo(n, |w| {
 				let comparable = w.s.types.is_recovering(value_ty)
 					|| w.s.types.is_recovering(item)
@@ -1105,7 +1111,7 @@ impl Walker<'_> {
 			return self.unsupported(n, "`is in` on this collection");
 		}
 		if collection_ty != TypeId::RANGE {
-			let value_ty = self.check(value, None);
+			let value_ty = early.unwrap_or_else(|| self.check(value, None));
 			return self.memo(n, |w| {
 				if !w.s.types.is_recovering(collection_ty) && !w.s.types.is_recovering(value_ty) {
 					let message = format!(
@@ -1118,7 +1124,7 @@ impl Walker<'_> {
 				TypeId::BOOLEAN
 			});
 		}
-		let value_ty = self.check(value, Some(TypeId::INTEGER));
+		let value_ty = self.value_in(early, value, TypeId::INTEGER);
 		self.memo(n, |w| {
 			if !w.s.types.is_recovering(value_ty) && !w.is_integer_subject(value_ty) {
 				let message = format!(
@@ -1140,6 +1146,11 @@ impl Walker<'_> {
 			}
 			TypeId::BOOLEAN
 		})
+	}
+
+	/// The type of the value of `is in`: `early` when it was checked first.
+	fn value_in(&mut self, early: Option<TypeId>, value: NodeId, expected: TypeId) -> TypeId {
+		early.unwrap_or_else(|| self.check(value, Some(expected)))
 	}
 
 	/// `a?.b?.c`

@@ -1209,10 +1209,13 @@ impl Walker<'_> {
 		)
 	}
 
-	/// A module-level value seen from a function: every call reads the same
-	/// one, so none can take it.
+	/// A value declared at the top of the module, seen from a function (a
+	/// test's locals are not): every call reads the same one, so none can
+	/// take it.
 	pub(crate) fn is_module_value(&self, symbol: SymbolId) -> bool {
-		!self.body.functions.is_empty() && self.is_module_level(symbol)
+		let scope = self.a.symbols.symbol(symbol).scope;
+		!self.body.functions.is_empty()
+			&& self.a.symbols.scope(scope).kind == crate::symbols::ScopeKind::Module
 	}
 
 	/// Whether the function owns a local: a `let`, a `mutable`, or a

@@ -492,6 +492,9 @@ pub struct Walker<'s> {
 	/// The references held from their evaluation to their use, innermost
 	/// last (references.rs).
 	pub(crate) held: Vec<references::Held>,
+	/// The operation of each expression being checked, innermost last: the
+	/// operands it read so far (references.rs, [`Walker::open_operands`]).
+	pub(crate) operands: Vec<references::Operands>,
 	/// The symbol with no name of each node held so far.
 	pub(crate) unnamed: rustc_hash::FxHashMap<NodeId, SymbolId>,
 	/// The steps of the assignment target being evaluated are held: a later
@@ -736,6 +739,7 @@ pub fn analyze(session: &mut Session, file: FileId) {
 		common_union_fields: rustc_hash::FxHashSet::default(),
 		effect_protected_references: Vec::new(),
 		held: Vec::new(),
+		operands: Vec::new(),
 		unnamed: rustc_hash::FxHashMap::default(),
 		holding: false,
 		invalid_reference_arguments: rustc_hash::FxHashSet::default(),
@@ -858,8 +862,12 @@ impl Walker<'_> {
 		if let Some(slot) = self.a.flags.get_mut(n.index()) {
 			slot.set(NodeFlags::UNREACHABLE, !self.body.flow.reachable);
 		}
+		// an operand of the operation being checked (references.rs)
+		self.before_operand(n);
 		let tree = Arc::clone(&self.tree);
-		let ty = match syntax::view(&tree, n) {
+		let view = syntax::view(&tree, n);
+		self.open_operands(n, &view);
+		let ty = match view {
 			// structure (decl.rs)
 			View::Module { statements } => self.check_module(n, statements),
 			View::Block { statements } => self.check_block(n, statements, expected),
@@ -1099,6 +1107,7 @@ impl Walker<'_> {
 			| View::Requires { .. }
 			| View::Effect { .. } => self.check_type_in_value_position(n),
 		};
+		self.close_operands();
 		if let Some(slot) = self.a.types.get_mut(n.index())
 			&& slot.is_unset()
 		{
@@ -1110,6 +1119,7 @@ impl Walker<'_> {
 			self.body.flow.set_unreachable();
 		}
 		self.record_value_origins(n);
+		self.after_operand(n);
 		ty
 	}
 

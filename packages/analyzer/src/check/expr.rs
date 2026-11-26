@@ -347,16 +347,10 @@ impl Walker<'_> {
 		if let Some(ty) = self.check_composition_slice(n, target, index) {
 			return ty;
 		}
+		// the container is held until its element is read (references.rs)
 		let target_ty = self.check(target, None);
-		// the container is held until its element is read, when the index can
-		// run code (references.rs)
-		let held = self.held.len();
-		if !self.runs_nothing(index, true) {
-			self.hold(target, true);
-		}
 		let key = self.map_key(target_ty);
 		let index_ty = self.check(index, Some(key.unwrap_or(TypeId::INTEGER)));
-		self.release(held);
 		if let Some(key) = key {
 			// `map[key]`: `KeyNotFound` unless the key is proven present (D32)
 			self.sink(index, index_ty, key);

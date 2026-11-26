@@ -47,7 +47,15 @@ impl Walker<'_> {
 	/// copies `Value` at the call), the bindings refused, and the fact
 	/// published.
 	pub(super) fn finish_copied_params(&mut self) {
-		let mut sites: Vec<NodeId> = self.copy_sites.iter().copied().collect();
+		let mut sites: Vec<NodeId> = self
+			.copy_sites
+			.iter()
+			.copied()
+			.filter(|&site| {
+				let ty = self.a.type_of(site);
+				self.s.types.flags(ty).contains(TypeFlags::HAS_PARAM)
+			})
+			.collect();
 		sites.sort_unstable();
 		for site in sites {
 			if matches!(
@@ -90,6 +98,15 @@ impl Walker<'_> {
 			};
 			let diagnostic = self.diagnostic(&MEM003, n, message);
 			self.report_once_on(n, diagnostic);
+		}
+		if self.copied_params.is_empty() {
+			// what an earlier analysis of the file published
+			self.s
+				.source_file_mut(self.file)
+				.interface
+				.copied_params
+				.clear();
+			return;
 		}
 		let reachable = self.published_params();
 		let published = self

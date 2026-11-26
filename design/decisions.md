@@ -3583,3 +3583,15 @@ The lead's rule (one mechanism for E7b's analyzer rule and E7d), and the impleme
   the exemption is the type (a string is copied when evaluated), not the syntax "a variable". **An operand of `==`
   or `!=` is not compared from a value read when it is evaluated** when it is an element that is an array or an
   object (`rows[0] == [advance(rows) + 1, 2, 3]`: Bun `true`, native `false`): it is not held yet; `todo.md`.
+- **The stricter case is every place on the path (decided by the lead, 2026-11-26).** Between the evaluation of a
+  held reference and its use, nothing may invalidate it nor assign the place it designates or a place it goes
+  through (the root, a field, an element, a union member): `team.members[renew(team)] = 7`,
+  `rows[0][try replace()] = 9`, `holder.shape.sides[flip(holder)] = 7` and their argument forms are `REF013`, so the
+  moment an engine loads a step is not observable. One check for targets and arguments (`assign_held`). **The bit
+  stays**: inside a function and through local functions an assignment is known exactly (a write that is not a
+  call), but the effects of a signature are `mutates` and `invalidates` paths, which do not tell an assignment
+  from a change in place. Choice made: a callee's path assigns its place and everything below it, except a bare
+  parameter (never replaced, `EFF006`), so root growth stays accepted and `mutates team` refuses every held field
+  of `team`; a precise declaration (`mutates team.count`) is accepted. Choice made: the comparison is by the
+  steps of the places, an index or a key that only may be equal is another one (the map whose other keys a later
+  step adds stays accepted; `rows[i] = …` with an unknown `i` while `rows[0]` is held is not refused).

@@ -1,0 +1,66 @@
+-- a resource taken out of a place its taker owns, or by an owning removal
+-- (`pop`, `take`), is destroyed exactly once
+type Handle = {
+	descriptor: Int32
+	function destroy = (self) => console.log("closed {self.descriptor}")
+}
+type Holder = { handle: Handle }
+type Labelled = { handle: Handle, label: String }
+function parenthesized = () => {
+	let holder = Holder { handle = Handle { descriptor = 1 } }
+	let other = (holder).handle
+	console.log(other.descriptor)
+}
+function eachBranch = (flag: Boolean) => {
+	let holder = Holder { handle = Handle { descriptor = 2 } }
+	let other = if flag { holder.handle } else { Handle { descriptor = 3 } }
+	console.log(other.descriptor)
+}
+function popped = () => {
+	mutable rows = [Handle { descriptor = 4 }]
+	let other = rows.pop()
+	console.log(other?.descriptor ?? 0)
+}
+function taken = () => {
+	mutable rows = [Handle { descriptor = 5 }, Handle { descriptor = 6 }]
+	let other = rows.take(1)
+	console.log(other.descriptor)
+}
+function literals = () => {
+	let holder = Holder { handle = Handle { descriptor = 7 } }
+	let handle = Handle { descriptor = 8 }
+	let rows = [holder.handle, handle]
+	let pair = { inner = Handle { descriptor = 9 } }
+	console.log(rows.length, pair.inner.descriptor)
+}
+literals() -- prints: 2 9
+-- prints: closed 9
+-- prints: closed 7
+-- prints: closed 8
+function inOrder = () => {
+	let first = Handle { descriptor = 10 }
+	let second = Handle { descriptor = 11 }
+	let rows = [first, second]
+	let handle = Handle { descriptor = 12 }
+	let pair = (handle.descriptor, handle)
+	let holder = Labelled { handle = Handle { descriptor = 13 }, label = "a" }
+	let both = (holder.handle, holder.label)
+	console.log(rows.length, pair[0], both[1])
+}
+inOrder() -- prints: 2 12 a
+-- prints: closed 13
+-- prints: closed 12
+-- prints: closed 10
+-- prints: closed 11
+parenthesized() -- prints: 1
+-- prints: closed 1
+eachBranch(true) -- prints: 2
+-- prints: closed 2
+eachBranch(false) -- prints: 3
+-- prints: closed 3
+-- prints: closed 2
+popped() -- prints: 4
+-- prints: closed 4
+taken() -- prints: 6
+-- prints: closed 6
+-- prints: closed 5

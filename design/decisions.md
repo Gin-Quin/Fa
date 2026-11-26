@@ -3764,8 +3764,12 @@ The lead's rule (one mechanism for E7b's analyzer rule and E7d), and the impleme
   consumption check recognizes a name or a field of a name by syntax and lets every other form through as if it
   were a fresh value (an optional chain, a field of a conditional target, a call returning a reference: double
   destruction or a crash natively). It is decided by the resolved origins of the result: fresh, or a whole
-  owned place that is then taken; a value that designates someone else's storage is refused, and the message
-  names the owning removal operation to use.
+  owned place written as a name or a chain of fields of a name (parentheses included), the only places every
+  engine gives up, which is then taken; any other value that designates storage is refused, and the message
+  names the owning removal operation to use, or, for an owned place reached through a conditional target or
+  an optional chain, the direct form (`if flag { holder.tasks } else { … }`, `when holder is { none => …;
+  else => holder.tasks }`). *Corrected 2026-11-26 (E3i, lead):* the first wording took those two forms too;
+  no engine gives a place up there, and widening it is an engine task.
 - **The JavaScript runtime's style is checked, not parsed.** A top-level declaration of a runtime chunk declares
   one name in a form the extraction reads; `var` and escaped identifiers are refused. (A simpler rule exists if
   this guard grows again: reserve the prefix `fa` followed by a capital for the runtime, and rename any such
@@ -3843,3 +3847,16 @@ is held (map slots are stable; natively the map type of such a step counts as re
 - **Refused where a parameter is bound to a type that is `TypeStore::is_unique`** (the canonical query: a guard, a worker, a subscription too), `MEM003`, the message naming the copy's line and, when it is another file, its module.
 - **The parameters of a generic function type are copied** (proposed by the engineer, **decided by the lead** after the review, 2026-11-26; the rule is in the public part of `memory-management.md`): the body of the function given for it is not known where the type's value is called, so `transform(task)` inside `apply = (transform: <Value>(value: Value) => Value)` is refused, and `apply(same)` is accepted. Refusing the function given instead refused every `describe(identity)` of the repository (11 cases). Consequence: a value of a generic function type is never called with a type that can't be copied, even when the function given only reads (`generic-copies-resources.fa`); a function type that says it doesn't copy was the other option, not taken. The reader (`design/reviews/repros/generic-copies/function-type-reader.foreign.fa`, which only reads and printed `8`) is a known false refusal; the message says the way out: a function type without generic parameters.
 - **The last use of a local that owns a type parameter's value moves** (`may_move`, `check/moves.rs`): an instantiation may own memory or be unique. Without it every `let first = make(); first` was a copy: the trunk deadlocked on Bun with a task and destroyed a resource twice. The JavaScript goldens and the native IR of the 26 benchmarks are unchanged (the native lowering already moved there by its own rule).
+
+## A value that cannot be copied is taken only from a place its taker owns (E3i, 2026-11-26)
+
+- One function, `taken_root` (`check/foreign.rs`), replaces the syntax cases of `consume_result` and
+  `report_item_moved_out`: a name or a chain of fields of a name is taken as before (its root symbol decides
+  owned, borrowed or not owned; the resource holder above a field is found on the place, `resource_holder`);
+  any other result is fresh when `places_of` gives no place and its origins have no bound and aren't opaque,
+  and refused (`MEM002`) otherwise. The message is chosen from the places: an item step names the collection
+  and its owning removal (`take(index)`/`pop()`, `take(key)`, `take(value)`, `take(…)`); all places owned
+  roots through fields names the direct form; otherwise the storage is someone else's.
+- `places_of` designates through an optional chain as through an access (`holder?.tasks` designated nothing,
+  so it looked fresh). IR of the 26 benchmarks unchanged.
+

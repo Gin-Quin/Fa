@@ -895,13 +895,15 @@ impl Walker<'_> {
 			View::Copy(inner) => self.check_copy(inner, expected),
 			View::EmptyGroup => self.check_empty_group(n),
 			View::Array { items } => {
+				let ty = self.check_array(n, items, expected);
 				// an item stored is a copy, maybe a move (moves.rs)
 				self.note_literal_stores(items);
-				self.check_array(n, items, expected)
+				ty
 			}
 			View::Tuple { items } => {
+				let ty = self.check_tuple(n, items, expected);
 				self.note_literal_stores(items);
-				self.check_tuple(n, items, expected)
+				ty
 			}
 			View::Spread(value) => self.check_spread(n, value),
 			View::Range {

@@ -1,0 +1,10 @@
+type Handle = {
+	descriptor: Int32
+	function destroy = (self) => console.log("closed {self.descriptor}")
+}
+function f = () => {
+	let pair = (Handle { descriptor = 33 }, 1)
+	let (other, _) = pair
+	console.log(other.descriptor)
+}
+f()

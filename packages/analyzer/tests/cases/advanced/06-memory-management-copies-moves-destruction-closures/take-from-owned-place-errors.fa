@@ -1,0 +1,44 @@
+-- a value that can't be copied is taken only from a place its taker owns:
+-- a value designating someone else's storage (an element of a collection,
+-- an entry of a map, what a call returns `in rows`) is refused, and so is an
+-- owned place reached through a value (a conditional target, an optional
+-- chain): its engines can't make that place give the value up
+type Holder = { tasks: Array<Task<Integer>> }
+async function compute = (value: Integer): Integer => value + 1
+function first = (rows: Array<Array<Task<Integer>>>): Array<Task<Integer>> in rows throws IndexError => try rows[0]
+function optionalChain = (flag: Boolean): Integer => {
+	let holder: Holder? = Holder { tasks = [start compute(1)] }
+	let other = if flag { holder?.tasks } else { none } -- error: MEM002
+	other?.length ?? 0
+}
+function optionalChainAlone = (): Integer => {
+	let holder: Holder? = Holder { tasks = [start compute(1)] }
+	let other = holder?.tasks -- error: MEM002
+	other?.length ?? 0
+}
+function conditionalTarget = (flag: Boolean): Integer => {
+	let holder = Holder { tasks = [start compute(1)] }
+	let other = (if flag { holder } else { Holder { tasks = [] } }).tasks -- error: MEM002
+	other.length
+}
+function referenceCall = (flag: Boolean): Integer throws IndexError => {
+	let rows = [[start compute(1)]]
+	let other = if flag { try first(rows) } else { [] } -- error: MEM002
+	other.length
+}
+function arrayElement = (): Integer => {
+	let rows = [[start compute(1)]]
+	let other = (rows[0]) -- error: MEM002
+	other.length
+}
+function entry = (table: Map<String, Array<Task<Integer>>>): Array<Task<Integer>> in table throws KeyNotFound => try table["a"]
+function mapEntry = (table: Map<String, Array<Task<Integer>>>): Integer throws KeyNotFound => {
+	let other = try table["a"] -- error: MEM002
+	other.length
+}
+function mapEntryCall = (table: Map<String, Array<Task<Integer>>>): Integer throws KeyNotFound => {
+	let other = try entry(table) -- error: MEM002
+	other.length
+}
+let shared = start compute(1)
+async function awaitModuleTask = (): Integer => await shared -- error: MEM002

@@ -118,7 +118,7 @@ impl Walker<'_> {
 				Resolution::Local(symbol) => self.symbol_places(symbol),
 				_ => Vec::new(),
 			},
-			View::Access { target, members } => {
+			View::Access { target, members } | View::OptionalAccess { target, members } => {
 				self.access_places(target, &members.iter().collect::<Vec<_>>())
 			}
 			View::Index { target, index } => {

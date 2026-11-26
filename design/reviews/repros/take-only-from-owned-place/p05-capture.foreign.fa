@@ -1,0 +1,15 @@
+type Handle = {
+	descriptor: Int32
+	function destroy = (self) => console.log("closed {self.descriptor}")
+}
+type Holder = { handle: Handle }
+function f = () => {
+	let handle = Handle { descriptor = 5 }
+	function g = () => {
+		let other = handle
+		console.log(other.descriptor)
+	}
+	g()
+	g()
+}
+f()

@@ -370,7 +370,9 @@ impl Walker<'_> {
 			| View::Use { .. }
 			| View::Reuse { .. }
 			| View::Assignment { .. }
-			| View::CompoundAssignment { .. } => Operation::Nothing,
+			| View::CompoundAssignment { .. }
+			| View::UpdateFields { .. }
+			| View::Destructuring { .. } => Operation::Nothing,
 			View::Array { items }
 			| View::Tuple { items }
 			| View::Object { items }

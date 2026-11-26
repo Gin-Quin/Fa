@@ -15,12 +15,15 @@ const PRELUDE: &str = "type Team = { members: Array<Integer> }
 function showRow = (row: Array<Integer>, index: Integer): Integer => row.length * 10 + index
 function showText = (word: String, index: Integer): Integer => word.length * 10 + index
 async function later = (): Integer<min = 0> => 0
+type Action = (Integer) => Integer
+function applyAction = (action: Action, value: Integer): Integer => action(value)
 ";
 
 #[derive(Clone, Copy, PartialEq)]
 enum Shape {
 	Array,
 	String,
+	Function,
 }
 
 /// An earlier operand: its type, its declaration, its text, the root a
@@ -36,7 +39,21 @@ struct Operand {
 	actions: [(&'static str, Option<&'static str>); 4],
 }
 
-const OPERANDS: [Operand; 4] = [
+const OPERANDS: [Operand; 5] = [
+	Operand {
+		name: "closure",
+		shape: Shape::Function,
+		declaration: "mutable actions: Array<Action> = [(n) => n + 1, (n) => n + 2]",
+		text: "actions[0]",
+		root: "actions",
+		root_type: "Array<Action>",
+		actions: [
+			("reads", Some("actions.length")),
+			("grows", Some("actions.push((n) => n)")),
+			("deletes", Some("actions.delete(0)")),
+			("assigns", Some("actions[0] = (n) => n")),
+		],
+	},
 	Operand {
 		name: "element",
 		shape: Shape::Array,
@@ -101,80 +118,185 @@ const OPERANDS: [Operand; 4] = [
 /// evaluation order is the written order, named arguments included).
 struct Operation {
 	name: &'static str,
+	/// The kinds of the walker (`View`) the row checks.
+	covers: &'static [&'static str],
 	array: Option<&'static str>,
 	string: Option<&'static str>,
+	function: Option<&'static str>,
 	stores: bool,
 	later_first: bool,
 }
 
-const OPERATIONS: [Operation; 10] = [
+const OPERATIONS: [Operation; 19] = [
+	Operation {
+		name: "is-in",
+		covers: &["IsIn"],
+		array: Some("{0} is in [[{1}, 2]]"),
+		string: Some("{0} is in [\"{{{1}}}\"]"),
+		function: None,
+		stores: false,
+		later_first: false,
+	},
+	Operation {
+		name: "receiver",
+		covers: &["Access", "Call"],
+		array: Some("{0}.includes({1})"),
+		string: Some("{0}.startsWith(\"{{{1}}}\")"),
+		function: None,
+		stores: false,
+		later_first: false,
+	},
+	Operation {
+		name: "comparison",
+		covers: &["Comparison"],
+		array: None,
+		string: Some("{0} < \"{{{1}}}\""),
+		function: None,
+		stores: false,
+		later_first: false,
+	},
+	Operation {
+		name: "concatenation",
+		covers: &["Arithmetic"],
+		array: None,
+		string: Some("{0} + \"{{{1}}}\""),
+		function: None,
+		stores: false,
+		later_first: false,
+	},
+	Operation {
+		name: "range",
+		covers: &["Range", "IsIn"],
+		array: Some("{0}.length is in 1..({1})"),
+		string: Some("{0}.length is in 1..({1})"),
+		function: None,
+		// a length is loaded when it is evaluated
+		stores: true,
+		later_first: false,
+	},
+	Operation {
+		name: "copy",
+		covers: &["Copy"],
+		array: Some("copy {0} == [{1}, 2]"),
+		string: Some("copy {0} == \"{{{1}}}\""),
+		function: None,
+		stores: true,
+		later_first: false,
+	},
+	Operation {
+		name: "copy-spread",
+		covers: &["Copy", "Spread"],
+		array: Some("[...copy {0}, {1}].length"),
+		string: None,
+		function: None,
+		stores: true,
+		later_first: false,
+	},
+	Operation {
+		name: "callee",
+		covers: &["Call"],
+		array: None,
+		string: None,
+		function: Some("{0}({1})"),
+		stores: false,
+		later_first: false,
+	},
+	Operation {
+		name: "function-argument",
+		covers: &["Call"],
+		array: None,
+		string: None,
+		function: Some("applyAction({0}, {1})"),
+		stores: false,
+		later_first: false,
+	},
 	Operation {
 		name: "named",
+		covers: &["Call"],
 		array: Some("showRow(row = {0}, index = {1})"),
 		string: Some("showText(word = {0}, index = {1})"),
+		function: None,
 		stores: false,
 		later_first: false,
 	},
 	Operation {
 		name: "named-later-first",
-		array: Some("showRow(index = {1}, row = {0})"),
-		string: Some("showText(index = {1}, word = {0})"),
+		covers: &["Call"],
+		array: Some("showRow(index = {1}, row = try {0})"),
+		string: Some("showText(index = {1}, word = try {0})"),
+		function: None,
 		stores: false,
 		later_first: true,
 	},
 	Operation {
 		name: "equality",
+		covers: &["Equality"],
 		array: Some("{0} == [{1}, 2]"),
 		string: Some("{0} == \"{{{1}}}\""),
+		function: None,
 		stores: false,
 		later_first: false,
 	},
 	Operation {
 		name: "inequality",
+		covers: &["Equality"],
 		array: Some("{0} != [{1}, 2]"),
 		string: Some("{0} != \"{{{1}}}\""),
+		function: None,
 		stores: false,
 		later_first: false,
 	},
 	Operation {
 		name: "template",
+		covers: &["Template"],
 		array: Some("\"{{{0}}} {{{1}}}\""),
 		string: Some("\"{{{0}}} {{{1}}}\""),
+		function: None,
 		stores: false,
 		later_first: false,
 	},
 	Operation {
 		name: "argument",
+		covers: &["Call"],
 		array: Some("showRow({0}, {1})"),
 		string: Some("showText({0}, {1})"),
+		function: None,
 		stores: false,
 		later_first: false,
 	},
 	Operation {
 		name: "index",
+		covers: &["Index"],
 		array: Some("try {0}[{1}]"),
 		string: None,
+		function: None,
 		stores: false,
 		later_first: false,
 	},
 	Operation {
 		name: "from",
+		covers: &["Call"],
 		array: Some("Array<Integer>.from({0}, capacity = {1}).length"),
 		string: None,
+		function: None,
 		stores: false,
 		later_first: false,
 	},
 	Operation {
 		name: "spread",
+		covers: &["Array", "Spread"],
 		array: Some("[...{0}, {1}].length"),
 		string: None,
+		function: None,
 		stores: false,
 		later_first: false,
 	},
 	Operation {
 		name: "literal",
+		covers: &["Array"],
 		array: Some("[{0}, [{1}]].length"),
 		string: Some("[{0}, \"{{{1}}}\"].length"),
+		function: None,
 		stores: true,
 		later_first: false,
 	},
@@ -197,6 +319,7 @@ fn programs(operation: &Operation, operand: &Operand, later: &str) -> Option<(St
 	let form = match operand.shape {
 		Shape::Array => operation.array?,
 		Shape::String => operation.string?,
+		Shape::Function => operation.function?,
 	};
 	let mut throws = form.contains("try ");
 	let (function, call) = match later {
@@ -246,7 +369,9 @@ fn programs(operation: &Operation, operand: &Operand, later: &str) -> Option<(St
 		fill(form, operand.text, &call)
 	));
 	let keyword = if operation.stores { "let" } else { "use" };
-	let first = format!("\t{keyword} first = {}\n", operand.text);
+	// an element read after the later operand may be gone: `try` in both
+	let attempt = if form.contains("try {0}") { "try " } else { "" };
+	let first = format!("\t{keyword} first = {attempt}{}\n", operand.text);
 	let second = format!("\tlet second = {call}\n");
 	let declarations = if operation.later_first {
 		second + &first
@@ -292,6 +417,9 @@ fn held_operands_are_never_looser_than_their_twin() {
 				pairs += 1;
 				let name = format!("{}-{}-{later}", operation.name, operand.name);
 				let (found, expected) = (errors(&expression), errors(&twin));
+				if std::env::var_os("FA_VERBOSE").is_some() {
+					println!("{name}: {found:?}, twin {expected:?}");
+				}
 				// a stored operand has its `let` twin's verdict; a read one is
 				// refused at least whenever its `use` twin is
 				let wrong = if operation.stores {
@@ -307,11 +435,147 @@ fn held_operands_are_never_looser_than_their_twin() {
 			}
 		}
 	}
-	assert_eq!(pairs, 185, "the table generates every pair");
+	assert_eq!(pairs, PAIRS, "the table generates every pair");
 	assert!(
 		failures.is_empty(),
 		"{} of {pairs} pairs differ from their twin:\n{}",
 		failures.len(),
 		failures.join("\n")
+	);
+}
+
+/// The pairs the table generates.
+const PAIRS: usize = 300;
+
+/// The kinds of the walker (`Walker::check`) that no row needs: what is not
+/// one operation (its children are not operands: `open_operands`), the
+/// leaves, the kinds with one operand (nothing runs between its evaluation
+/// and its use), the other literals (the frame of an array literal), and
+/// what is not a value.
+const NOT_ONE_OPERATION: &[&str] = &[
+	"Module",
+	"Block",
+	"Do",
+	"If",
+	"When",
+	"While",
+	"WhileLet",
+	"For",
+	"Loop",
+	"Watch",
+	"Test",
+	"Function",
+	"Lambda",
+	"Catch",
+	"Logic",
+	"Fallback",
+	"Declaration",
+	"Use",
+	"Reuse",
+	"Assignment",
+	"CompoundAssignment",
+	"UpdateFields",
+	"Destructuring",
+];
+const LEAVES: &[&str] = &[
+	"Integer",
+	"Float",
+	"BigInt",
+	"Boolean",
+	"None",
+	"String",
+	"Name",
+	"ImplicitMember",
+	"EmptyGroup",
+	"Continue",
+	"Error",
+	"Unsupported",
+	"Link",
+];
+const ONE_OPERAND: &[&str] = &[
+	"Group",
+	"Await",
+	"Start",
+	"Try",
+	"Throw",
+	"Return",
+	"Break",
+	"Negate",
+	"Not",
+	"Percentage",
+	"OptionalAccess",
+	"Readonly",
+	"Is",
+	"Assert",
+	"Provide",
+];
+const OTHER_LITERALS: &[&str] = &["Tuple", "Object", "TypedObject"];
+const NOT_VALUES: &[&str] = &[
+	"TypeDecl",
+	"Namespace",
+	"ExportValue",
+	"ExportFunction",
+	"ExportType",
+	"ExportNamespace",
+	"Parameters",
+	"DestructuredParameter",
+	"ObjectPattern",
+	"ArrayPattern",
+	"TuplePattern",
+	"ErrorType",
+	"Union",
+	"Optional",
+	"RefType",
+	"Throws",
+	"Requires",
+	"Effect",
+];
+/// Kinds with two operands of function type and no row yet (`design/todo.md`).
+const WITHOUT_ROW: &[&str] = &["Compose", "PartialApplication"];
+
+#[test]
+fn every_operation_kind_of_the_walker_has_a_row() {
+	let source = include_str!("../src/check/mod.rs");
+	let start = source
+		.find("pub fn check(&mut self, n: NodeId")
+		.expect("Walker::check");
+	let end = start
+		+ source[start..]
+			.find("self.after_operand(n);")
+			.expect("its end");
+	let mut kinds: Vec<&str> = source[start..end]
+		.split("View::")
+		.skip(1)
+		.map(|rest| {
+			rest.split(|c: char| !c.is_alphanumeric())
+				.next()
+				.unwrap_or("")
+		})
+		.collect();
+	kinds.sort_unstable();
+	kinds.dedup();
+	let rows: Vec<&str> = OPERATIONS
+		.iter()
+		.flat_map(|operation| operation.covers.iter().copied())
+		.collect();
+	let missing: Vec<&str> = kinds
+		.into_iter()
+		.filter(|kind| {
+			![
+				NOT_ONE_OPERATION,
+				LEAVES,
+				ONE_OPERAND,
+				OTHER_LITERALS,
+				NOT_VALUES,
+				WITHOUT_ROW,
+			]
+			.iter()
+			.any(|list| list.contains(kind))
+				&& !rows.contains(kind)
+		})
+		.collect();
+	assert!(
+		missing.is_empty(),
+		"kinds of Walker::check with no row in OPERATIONS nor a reason: {missing:?}"
 	);
 }

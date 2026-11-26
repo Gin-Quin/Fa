@@ -3575,6 +3575,11 @@ The lead's rule (one mechanism for E7b's analyzer rule and E7d), and the impleme
   function: a spread argument (its value is checked with the other arguments, in the written order), the receiver
   of an optional call, a part of a template. **Decided not held, each a copy or a load made when it is evaluated**
   (programs: `reports/repros/held-references/review/positions/`): an item of an array literal, an item of a tuple,
-  a field of an object literal, an operand of `==`, a callee read from a collection (the closure is loaded), and a
-  variable read by a template part (the native suite's `textual-templates.fa` asserts the string keeps the value it
-  had). Their `use` twin is refused: a known difference, their twin is a `let`.
+  a field of an object literal, a callee read from a collection (a closure with no capture is loaded; one that
+  captures heap storage is not verified), and a string variable read by a template part (the native suite's
+  `textual-templates.fa`). Their `use` twin is refused: a known difference, their twin is a `let`.
+- **Third round (2026-11-26), two claims of the second corrected.** A template part that is a variable of another
+  type than a string is held like an argument (`"{items} {do { items = [8, 9]; 0 }}"` printed `[] 0` natively):
+  the exemption is the type (a string is copied when evaluated), not the syntax "a variable". **An operand of `==`
+  or `!=` is not compared from a value read when it is evaluated** when it is an element that is an array or an
+  object (`rows[0] == [advance(rows) + 1, 2, 3]`: Bun `true`, native `false`): it is not held yet; `todo.md`.

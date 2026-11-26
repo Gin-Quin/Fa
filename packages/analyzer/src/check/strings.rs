@@ -67,7 +67,10 @@ impl Walker<'_> {
 		for (position, part) in values.iter_mut().enumerate() {
 			part.1 = self.check(part.0, None);
 			if last_running.is_some_and(|last| position < last) {
-				self.hold_argument(part.0, false);
+				// a string is copied when its part is evaluated: a variable
+				// of another type is held like an argument
+				let copied = is_string_like(&self.s.types, part.1);
+				self.hold_argument(part.0, !copied);
 			}
 		}
 		self.release(held);

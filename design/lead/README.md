@@ -13,6 +13,13 @@ The sections below are the first lead's, and still hold except where this one sa
 - Engineers work on **benches** (`/home/castor/worktrees/fa/bench-N`, one task at a time, a branch from `main` per task, the build kept warm), not in a new worktree per task.
 - The machine has no Goose, no Valgrind and no clang yet (`STATE.md`).
 
+**Since 2026-11-26 (after seven landings in a day; the work is paused at the owner's request until told to resume):**
+
+- **No git worktrees.** A task gets a folder copied from a built template (`/home/castor/benches/fa/template`, a clone of the lead's repository at `main`, built with LLVM): the copy is a git repository of its own and starts warm, because a copied build recompiles nothing. The engineer commits there, the lead fetches the branch, merges it into an integration branch, validates once, fast-forwards `main`, deletes the folder. Scripts: `bench-new.sh`, `bench-land.sh`, `bench-drop.sh`, `bench-refresh.sh`, `launch-engineer.sh`, `chain.sh`, `validate-integration.sh` in `/home/castor/fa-lead/bin/`; how to use them is in `/home/castor/fa-lead/STATE.md`.
+- **Three building agents at most, and a validation runs alone on the machine.** The workspace builds with line tables only (`Cargo.toml`): a rebuild after an edit takes 2 to 3 seconds.
+- **Where to take the work up again:** the top of `/home/castor/fa-lead/TASKS.md` (an ordered list: soundness first), then this repository's `design/todo.md` for each item's programs.
+- **What the reviews taught, to keep:** a rule that two review rounds each break with a new case is a list of cases: state the mechanism in one sentence, give it a differential oracle (an expression against its twin written with `use` and `let`), ask for the design before the code. A claim about native behaviour is proved with the leak check at -O0 and -O3, never by a plain run. A gate names several quantities, and the lead reads the whole result before applying it.
+
 ## 1. Start here
 
 1. This file, then `/home/castor/fa-lead/STATE.md` (state, queue, phase A list).

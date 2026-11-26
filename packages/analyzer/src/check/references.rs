@@ -23,6 +23,7 @@ use smallvec::SmallVec;
 
 use crate::analysis::NodeFlags;
 use crate::check::Walker;
+use crate::check::effects::Assigns;
 use crate::diagnostics::codes::advanced::{
 	REF001, REF002, REF003, REF004, REF005, REF006, REF007, REF011, REF022, REF023,
 };
@@ -262,15 +263,15 @@ impl Walker<'_> {
 		}
 	}
 
-	/// The operation `n` assigns `place` (an assignment, a `reuse`, a function
-	/// that does one) or, with `below`, may assign any place strictly below
-	/// it (a callee that mutates its argument): a held reference that
-	/// designates that place or goes through it was loaded before, and is
-	/// stale. An index or a key that only may be the same is another one.
-	pub(crate) fn assign_held(&mut self, place: PlaceId, n: NodeId, below: bool) {
-		if self.held.is_empty() {
+	/// The operation `n` may assign `place` or what is below it (`assigns`:
+	/// an assignment, a `reuse`, a function that does one): a held reference
+	/// that designates such a place or goes through it was loaded before,
+	/// and is stale. An index or a key that only may be the same is another.
+	pub(crate) fn assign_held(&mut self, place: PlaceId, n: NodeId, assigns: Assigns) {
+		if self.held.is_empty() || assigns == Assigns::Nothing {
 			return;
 		}
+		let below = assigns == Assigns::Below;
 		let variable = self.place_symbol(place);
 		let assigned = self.canonical_reference_place(place);
 		let prefix = self.place_steps(assigned);
@@ -1468,7 +1469,7 @@ impl Walker<'_> {
 		// what was loaded through this reference before is stale
 		if let Some(symbol) = target {
 			let own = self.places.symbol(symbol);
-			self.assign_held(own, n, false);
+			self.assign_held(own, n, Assigns::Place);
 		}
 		let origins = self.reference_origins(value);
 		let place = if is_none {

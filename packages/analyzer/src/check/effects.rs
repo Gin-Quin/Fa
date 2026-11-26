@@ -58,10 +58,22 @@ pub struct EffectEntry {
 	pub node: NodeId,
 	/// The effect comes from a call (`EFF001`), not a write (`EFF003`).
 	pub call: bool,
-	/// The effect assigns `place` (a write that is not a call), wherever a
-	/// call replays it: what was loaded from it or through it before is
-	/// stale (`Walker::assign_held`).
-	pub replaces: bool,
+	/// What the effect may assign, wherever a call replays it: what was
+	/// loaded from there before is stale (`Walker::assign_held`).
+	pub assigns: Assigns,
+}
+
+/// What an effect may assign, for the references held across it.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Assigns {
+	/// Nothing: the place is changed in place (a built-in method).
+	Nothing,
+	/// The place and what is below it: a write that is not a call, a path
+	/// of a callee's effects (a signature does not say more).
+	Place,
+	/// Only what is strictly below the place: a callee that mutates its
+	/// parameter, which is never replaced (`EFF006`).
+	Below,
 }
 
 /// Who the root of a place belongs to, seen from the function being walked.
@@ -566,18 +578,21 @@ impl Walker<'_> {
 		n: NodeId,
 		call: bool,
 	) {
-		// a write that is not a call assigns its place
-		let replaces = !call;
+		let assigns = if call {
+			Assigns::Nothing
+		} else {
+			Assigns::Place
+		};
 		self.record(EffectEntry {
 			place,
 			invalidates,
 			node: n,
 			call,
-			replaces,
+			assigns,
 		});
 	}
 
-	/// [`Walker::record_effect`] of an entry: `replaces` is kept when the
+	/// [`Walker::record_effect`] of an entry: `assigns` is kept when the
 	/// effect of a closure is replayed where it runs.
 	pub(crate) fn record(&mut self, entry: EffectEntry) {
 		let EffectEntry {
@@ -585,14 +600,12 @@ impl Walker<'_> {
 			invalidates,
 			node: n,
 			call,
-			replaces,
+			assigns,
 		} = entry;
 		if !self.body.flow.reachable {
 			return;
 		}
-		if replaces {
-			self.assign_held(place, n, false);
-		}
+		self.assign_held(place, n, assigns);
 		// in a parallel body: only the iteration's own places (concurrency.rs)
 		self.check_parallel_write(place, n, call);
 		// a place a pending task uses, or one a started task changes (tasks.rs)
@@ -1672,6 +1685,8 @@ impl Walker<'_> {
 		let mut bound_protections: rustc_hash::FxHashMap<(PlaceId, NodeId), bool> =
 			rustc_hash::FxHashMap::default();
 		let mut changed: Vec<(PlaceId, bool, Option<NodeId>)> = Vec::new();
+		// what each changed place may assign (`Assigns`)
+		let mut assigned: Vec<(PlaceId, Assigns)> = Vec::new();
 		let mut builtin_effects: Vec<BuiltinEffect> = Vec::new();
 		let mut receiver_places = Vec::new();
 		// the places changed in place, never replaced: they keep their narrowing
@@ -1844,15 +1859,16 @@ impl Walker<'_> {
 						let (data, steps) = self.s.types.path_data(path);
 						// a callee may assign what it mutates, and any place below
 						// it; a parameter itself is never replaced (`EFF006`)
-						let below =
+						let bare =
 							steps.is_empty() && !matches!(data.root, PathRoot::ModuleValue(_));
+						let assigns = if bare { Assigns::Below } else { Assigns::Place };
 						if matches!(data.root, PathRoot::Param(_))
 							&& !steps.iter().any(|step| {
 								matches!(step, PathStep::Field(_) | PathStep::Private(_))
 							}) {
 							self.check_owned_collection_alias(argument);
 						}
-						self.assign_held(place, n, below);
+						assigned.push((place, assigns));
 						changed.push((place, invalidates, Some(argument)));
 					}
 				}
@@ -1957,7 +1973,17 @@ impl Walker<'_> {
 					.filter(|&argument| bound_protections.get(&(place, argument)) == Some(&true))
 					.map(|argument| self.protect_reference_argument(argument));
 				self.effect_type = self.effect_types.get(&place).copied();
-				self.record_effect(place, invalidates, n, true);
+				let assigns = assigned
+					.iter()
+					.find(|entry| entry.0 == place)
+					.map_or(Assigns::Nothing, |entry| entry.1);
+				self.record(EffectEntry {
+					place,
+					invalidates,
+					node: n,
+					call: true,
+					assigns,
+				});
 				self.effect_type = None;
 				if let Some(previous) = previous {
 					self.effect_protected_references = previous;

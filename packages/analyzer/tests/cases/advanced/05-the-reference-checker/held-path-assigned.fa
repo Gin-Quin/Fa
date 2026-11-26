@@ -78,3 +78,14 @@ function accepted = (): Integer throws IndexError | KeyNotFound => {
 	(try people["ana"].tags[0]) + team.members.length + items.length
 }
 console.log(accepted() catch _ => -1) -- prints: 15
+
+-- the fact travels through a local function that calls the callee, and the
+-- root may still grow through one
+function wrapped = (): Void throws IndexError => {
+	mutable team = Team { members = [1, 2], count = 0 }
+	function indirect = (): Integer => renew(team)
+	try team.members[indirect()] = 7 -- error: REF013
+	mutable items = [1, 2, 3]
+	function more = (): Integer => grow(items)
+	try items[more()] = 7
+}

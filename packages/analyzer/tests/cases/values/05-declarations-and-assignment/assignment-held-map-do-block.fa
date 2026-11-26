@@ -1,0 +1,16 @@
+-- An entry of a map held by an assignment target stays in place while other keys are added
+-- (map slots are stable): natively its map type gets stable entries (`referenced_map_types`).
+-- s01 without a closure: the value is a block that adds 64 other keys
+type Person = { age: Integer, name: String }
+function run = (): Integer throws KeyNotFound => {
+	mutable people: Map<String, Person> = [("ana", Person { age = 1, name = "Ana" })]
+	try people["ana"].age = do {
+		for i in 0..64 {
+			people["p{i}"] = Person { age = i, name = "P{i}" }
+		}
+		7
+	}
+	(try people["ana"]).age * 100 + people.size
+}
+console.log(run() catch _ => -1)
+-- prints: 765

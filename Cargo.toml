@@ -11,3 +11,6 @@ members = [
     "packages/cli",
     "packages/formatter",
 ]
+
+[profile.dev]
+debug = "line-tables-only"

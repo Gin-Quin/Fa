@@ -90,7 +90,7 @@ impl Walker<'_> {
 			let message = match self.param_owner(param) {
 				// the key of a generic function type's parameters (type_expr.rs)
 				owner if owner == "this function type" => format!(
-					"`{given}` can't be copied, but the function given for the generic function type of {place} may copy its `{name}`: give it a value that can be copied"
+					"`{given}` can't be copied, but the function given for the generic function type of {place} may copy its `{name}`: give it a value that can be copied, or give the parameter a function type without generic parameters (`(value: {given}) => …`)"
 				),
 				owner => format!(
 					"`{given}` can't be copied, but `{owner}` copies its `{name}` ({place}): give it a value that can be copied, or make `{owner}` borrow its `{name}` instead of storing or returning it"

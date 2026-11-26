@@ -1,0 +1,8 @@
+type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+type Holder<Item> = { item: Item, count: Integer }
+function f = (holder: Holder<Resource>): Holder<Resource> => Holder<Resource> { ...holder, count = 2 }
+do {
+	let owner = Holder<Resource> { item = Resource { value = 7 }, count = 1 }
+	let copied = f(owner)
+	console.log("checked", copied.count)
+}

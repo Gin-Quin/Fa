@@ -1,0 +1,12 @@
+async function compute = (): Integer => 7
+type Choice<Item> = Union { Some = { item: Item }, Empty }
+function unwrap = <Item>(make: () => Choice<Item>): Array<Item> => when make() is {
+	Choice<Item>.Some as value => [value.item]
+	Choice<Item>.Empty => []
+}
+function make = (): Choice<Task<Integer>> => Choice<Task<Integer>>.Some { item = start compute() }
+async function main = () => {
+	let tasks = unwrap(make)
+	console.log(tasks.length)
+}
+await main()

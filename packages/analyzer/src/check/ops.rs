@@ -1065,10 +1065,11 @@ impl Walker<'_> {
 		collection: NodeId,
 		_negated: bool,
 	) -> TypeId {
-		// the value is evaluated first: it is checked first when the collection
-		// runs code, so that it is held (references.rs); otherwise after it, with
-		// the item type as its expected type
-		let early = (!self.runs_nothing(collection, true)).then(|| self.check(value, None));
+		// the value is evaluated first: it is checked first when either side
+		// runs code, so that the frame holds what waits (references.rs);
+		// otherwise after the collection, with the item type as its expected type
+		let early = (!self.runs_nothing(collection, true) || !self.runs_nothing(value, true))
+			.then(|| self.check(value, None));
 		let collection_ty = self.check(collection, None);
 		// `Permissions.write is in permissions` (fields.rs)
 		if self.is_fields(collection_ty) {

@@ -127,7 +127,7 @@ struct Operation {
 	later_first: bool,
 }
 
-const OPERATIONS: [Operation; 19] = [
+const OPERATIONS: [Operation; 20] = [
 	Operation {
 		name: "is-in",
 		covers: &["IsIn"],
@@ -136,6 +136,15 @@ const OPERATIONS: [Operation; 19] = [
 		function: None,
 		stores: false,
 		later_first: false,
+	},
+	Operation {
+		name: "is-in-later-first",
+		covers: &["IsIn"],
+		array: Some("({1}) is in (try {0})"),
+		string: None,
+		function: None,
+		stores: false,
+		later_first: true,
 	},
 	Operation {
 		name: "receiver",
@@ -445,7 +454,7 @@ fn held_operands_are_never_looser_than_their_twin() {
 }
 
 /// The pairs the table generates.
-const PAIRS: usize = 300;
+const PAIRS: usize = 315;
 
 /// The kinds of the walker (`Walker::check`) that no row needs: what is not
 /// one operation (its children are not operands: `open_operands`), the

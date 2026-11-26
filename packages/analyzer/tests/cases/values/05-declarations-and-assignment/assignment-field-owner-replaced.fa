@@ -1,5 +1,6 @@
--- A field step is held as `use members = team.members`: the index may replace the field, and the
--- element's address is computed after the index.
+-- error: REF013
+-- The index assigns the field the target goes through: nothing may assign a place a held step
+-- goes through between its evaluation and the store (decided by the lead, 2026-11-26).
 type Team = { members: Array<Integer> }
 function renew = (team: Team): Integer mutates team => {
 	team.members = [5, 6]
@@ -10,6 +11,4 @@ function run = (): String throws IndexError => {
 	try team.members[renew(team)] = 7
 	"{team.members}"
 }
-static compiled = run() catch _ => "index error"
-console.log(compiled) -- prints: [7, 6]
-console.log(run() catch _ => "index error") -- prints: [7, 6]
+console.log(run() catch _ => "index error")

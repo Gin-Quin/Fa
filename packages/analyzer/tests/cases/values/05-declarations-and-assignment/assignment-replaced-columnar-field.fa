@@ -1,0 +1,19 @@
+-- error: REF013
+-- The index assigns the field holding the collection the target goes through: refused.
+type Person = { age: Integer }
+type Holder = { people: OrderedColumnar<Person> }
+function index = (holder: Holder): Integer mutates holder => {
+	mutable fresh: OrderedColumnar<Person> = []
+	fresh.add({ age = 5 })
+	fresh.add({ age = 6 })
+	holder.people = fresh
+	1
+}
+function run = (): Integer throws IndexError => {
+	mutable people: OrderedColumnar<Person> = []
+	people.add({ age = 1 })
+	mutable holder = Holder { people }
+	try holder.people[index(holder)].age = 9
+	holder.people.length
+}
+console.log(run() catch _ => -1)

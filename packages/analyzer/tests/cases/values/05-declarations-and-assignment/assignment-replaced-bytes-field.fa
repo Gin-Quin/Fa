@@ -1,0 +1,13 @@
+-- error: REF013
+-- The index assigns the field holding the collection the target goes through: refused.
+type Holder = { data: Bytes }
+function index = (holder: Holder): Integer mutates holder => {
+	holder.data = Bytes.from([5, 6, 7])
+	1
+}
+function run = (): Integer throws IndexError => {
+	mutable holder = Holder { data = Bytes.from([1]) }
+	try holder.data[index(holder)] = 9
+	holder.data.length
+}
+console.log(run() catch _ => -1)

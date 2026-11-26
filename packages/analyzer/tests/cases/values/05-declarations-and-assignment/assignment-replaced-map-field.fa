@@ -1,0 +1,13 @@
+-- error: REF013
+-- The index assigns the field holding the collection the target goes through: refused.
+type Holder = { scores: Map<String, Integer> }
+function key = (holder: Holder): String mutates holder => {
+	holder.scores = [("x", 1)]
+	"z"
+}
+function run = (): Integer => {
+	mutable holder = Holder { scores = [("a", 1)] }
+	holder.scores[key(holder)] = 3
+	holder.scores.size
+}
+console.log(run())

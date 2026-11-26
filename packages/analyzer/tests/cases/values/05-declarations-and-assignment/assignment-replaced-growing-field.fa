@@ -1,0 +1,13 @@
+-- error: REF013
+-- The index assigns the field holding the collection the target goes through: refused.
+type Holder = { items: GrowingArray<Integer> }
+function index = (holder: Holder): Integer mutates holder => {
+	holder.items = [5, 6, 7]
+	1
+}
+function run = (): Integer throws IndexError => {
+	mutable holder = Holder { items = [1] }
+	try holder.items[index(holder)] = 9
+	holder.items.length
+}
+console.log(run() catch _ => -1)

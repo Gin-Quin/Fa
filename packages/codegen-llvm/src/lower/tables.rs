@@ -1616,13 +1616,13 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		Ok((self.emit_copy(key)?, self.emit_copy(value)?))
 	}
 
-	/// `map[key]`: the value (a view), `KeyNotFound` when absent and not proven.
+	/// `map[key]`: the place of its value, `KeyNotFound` when absent and not proven.
 	pub(crate) fn table_index(
 		&mut self,
 		node: NodeId,
 		map: Val<'ctx>,
 		key: Val<'ctx>,
-	) -> Result<Val<'ctx>, Error> {
+	) -> Result<Slot<'ctx>, Error> {
 		let table = self.table_of(map.repr)?;
 		let pointer = map.value.expect("a map").into_pointer_value();
 		let (position, _) = self.table_find(pointer, table, key, node)?;
@@ -1640,18 +1640,21 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			})?;
 		}
 		let entry = self.entry_at(pointer, table, position)?;
-		let slot = self.entry_slot(entry, table, true)?;
-		self.load(slot)
+		self.entry_slot(entry, table, true)
 	}
 
 	/// The place `map[key]`: the value of its entry, added with a zero value
-	/// (dropped as nothing) when absent.
+	/// (dropped as nothing) when absent. A step below the last one of a
+	/// target is a read (`INDEX_CHECK`): absent, it fails as `map[key]` does.
 	pub(crate) fn table_place(
 		&mut self,
 		node: NodeId,
 		map: Val<'ctx>,
 		key: Val<'ctx>,
 	) -> Result<Slot<'ctx>, Error> {
+		if self.flags(node).contains(NodeFlags::INDEX_CHECK) {
+			return self.table_index(node, map, key);
+		}
 		let table = self.table_of(map.repr)?;
 		let pointer = map.value.expect("a map").into_pointer_value();
 		let entry = self.table_entry_for(pointer, table, key, None, node)?;

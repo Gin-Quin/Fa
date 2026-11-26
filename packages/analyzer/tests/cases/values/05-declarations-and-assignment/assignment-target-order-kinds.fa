@@ -1,0 +1,68 @@
+-- The target of an assignment first, each step once and left to right, then the value.
+type Person = { name: String, age: Integer }
+type Team = { members: Array<Person> }
+type Cell = { value: Integer }
+
+function at = (label: String, position: Integer): Integer => {
+	console.log("{label} target")
+	position
+}
+function key = (label: String, text: String): String => {
+	console.log("{label} target")
+	text
+}
+function give = (label: String, value: Integer): Integer => {
+	console.log("{label} value")
+	value
+}
+function row = (rows: Array<Array<Integer>>, index: Integer): Array<Integer> in rows throws IndexError => {
+	console.log("row call")
+	try rows[index]
+}
+
+function run = (): String throws IndexError => {
+	-- index inside index, each once
+	mutable items = [1, 2, 3]
+	let positions = [0, 1, 2]
+	try items[try positions[at("outer", 1)]] = give("outer", 9)
+	-- a reference-returning call with an index after it
+	mutable rows = [[1, 2], [3, 4]]
+	try (try row(rows, at("rowindex", 1)))[at("col", 0)] = give("refindex", 30)
+	-- compound on a map key
+	mutable scores: Map<String, Integer> = [("ana", 1)]
+	scores[key("mapnew", "bao")] = give("mapnew", 5)
+	-- compound in a loop: once per iteration
+	for i in 0..2 {
+		try items[at("loop", i)] += give("loop", 100)
+	}
+	-- two indices in a nested path, compound
+	mutable teams = [Team { members = [Person { name = "Bao", age = 12 }] }]
+	try teams[at("t", 0)].members[at("m", 0)].age += give("nestedcompound", 1)
+	-- .= on a nested element
+	try teams[at("u", 0)].members[at("v", 0)] .= { age = give("nestedupdate", 50) }
+	-- mutable tuple
+	mutable pair = (1, "a")
+	pair[0] = give("tuple", 7)
+	"{items} {rows} {scores} {teams} {pair}"
+}
+console.log(run() catch _ => "index error")
+-- prints: outer target
+-- prints: outer value
+-- prints: rowindex target
+-- prints: row call
+-- prints: col target
+-- prints: refindex value
+-- prints: mapnew target
+-- prints: mapnew value
+-- prints: loop target
+-- prints: loop value
+-- prints: loop target
+-- prints: loop value
+-- prints: t target
+-- prints: m target
+-- prints: nestedcompound value
+-- prints: u target
+-- prints: v target
+-- prints: nestedupdate value
+-- prints: tuple value
+-- prints: [101, 109, 3] [[1, 2], [30, 4]] [("ana", 1), ("bao", 5)] [{ members = [{ name = "Bao", age = 50 }] }] (7, "a")

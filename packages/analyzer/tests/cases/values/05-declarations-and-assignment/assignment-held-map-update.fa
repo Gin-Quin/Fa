@@ -1,0 +1,17 @@
+-- An entry of a map held by an assignment target stays in place while other keys are added
+-- (map slots are stable): natively its map type gets stable entries (`referenced_map_types`).
+-- s01 variant: the value adds 64 other keys while the middle step's entry is held
+type Person = { age: Integer, name: String, tags: Array<Integer> }
+function run = (): Integer throws KeyNotFound | IndexError => {
+	mutable people: Map<String, Person> = [("ana", Person { age = 1, name = "Ana", tags = [1] })]
+	function crowd = (): Integer => {
+		for i in 0..64 {
+			people["p{i}"] = Person { age = i, name = "P{i}", tags = [i] }
+		}
+		7
+	}
+	try people["ana"] .= { age = crowd() }
+	(try people["ana"]).age * 1000 + (try people["ana"].tags[0]) * 100 + people.size
+}
+console.log(run() catch _ => -1)
+-- prints: 7165

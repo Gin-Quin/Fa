@@ -3439,6 +3439,19 @@ and gave `.=` the fields' values one by one (`point .= { x = point.y, y = point.
   interpreter and the native path change together; natively `=` and the compound assignments become one
   path and `assignment_operands` / `Frame::evaluated_operands` are deleted.
 
+## The target of an assignment first, with its checks: the native lowering (assignment-target-first-native, E7b, 2026-11-25)
+
+- Decided by the lead: a step in the middle of a target is a read, for the analyzer too. `check_step_place`
+  (`check/objects.rs`) flags `map[key]` below the last step of a field or element target like the read
+  (`INDEX_CHECK | CAN_FAIL`, `KeyNotFound`, unless the key is proven present): `people[name].age = 9` needs
+  `try` or `catch`. The last step of `=` still adds the key; the target of `.=` and of `op=` is unchanged.
+- Natively `=` computes its place first, as `op=` and `.=` already did: `assigned_place` (`lower/mod.rs`) calls
+  `place`, whose steps run left to right, once, with their checks. Two targets are not a plain slot
+  (`AssignedPlace`): the last step of a map (its map and key evaluated first, the entry found or added by
+  `table_place` after the value, so a value that fails adds nothing) and a range bound (`range.start`, packed:
+  the range's slot first, `assign_range_bound` after the value). `table_place` reads the analyzer's flag: a
+  flagged step looks the key up and fails as the read does (`table_index`, the place of the read).
+
 ## The target of an assignment first, with its checks: JavaScript and compile time (assignment-target-first, E7b part 1, 2026-11-25)
 
 - JavaScript: an assignment to an unproven index keeps `faIndexSet(items, index, value)` when the
@@ -3693,3 +3706,28 @@ A standalone program inlines the runtime helpers it uses into its one module, so
 ## E3h. A store consumes each reachable result of the expression it stores (store-consumes-branch-results, 2026-11-25)
 
 A value that leaves through a result position leaves as it would written directly (the lead's rule). One enumeration, `Walker::for_each_stored_result` (`check/moves.rs`): the results of the stored value through `copies::result_inputs`, at any depth, skipping a node the checker flagged `UNREACHABLE`; itself for any other value. `note_store` (the copy sites the liveness gives `MOVE`) and `consume_local` (`check/foreign.rs`: the consumption of a move-only value, `MEM002` on a later use, a borrowed source refused) both read it, so every store, argument a call consumes, field of a literal, awaited operand and default value takes each result of a conditional, not the conditional as a whole. Two functions enumerated results: `result_inputs` (tree only) and `value_place_root`'s own arm for a loop's `break` values (`Analysis::loop_results`); `result_inputs` now takes the analysis and returns a loop's `break` values, and the second arm is gone. (`comptime/lower.rs` reads `loop_results` for its own lowering of a loop's value and stays.) An unreachable `break` was never recorded in `loop_results`. After the review (M1, M2): `check` records the flow's reachability on every node it checks (`UNREACHABLE` set or cleared, not only on block statements), and the results are visited without stripping groups, so a dead result in parentheses or in a `when` arm the facts rule out takes nothing; one visit (`for_each_stored_result`, no allocation for a plain value) serves the consumption and the copy site of a store (M3).
+
+
+## A reference is held from where it is evaluated to where it is used (held-references, 2026-11-25)
+
+The lead's rule (one mechanism for E7b's analyzer rule and E7d), and the implementation choices made with it:
+
+- **One table.** A held reference is a row of `FlowState::refs`, keyed by a symbol with no name declared by the
+  evaluated node (`SymbolTable::unnamed`); its state is made by `bind_reference`, the tail of `check_use` that both
+  call. `hold` and `release` (`check/references.rs`) are the only entry points: the containers of a target's steps
+  (`check_root_place`), the place of an assignment, the arguments and the receiver of a call, the container of an
+  index read. A name is never copied: its own row is asked again at the use (`REF001`), whatever declared it.
+- **Read steps too.** `(try rows[0][erase(rows)]).value = 7` evaluates its index inside a read, so the container of
+  an element read is held until the element is loaded: without it the Pool and Columnar pairs of the oracle differ.
+- **Loaded values are not held as arguments**: a flat value with no field, or a union of such values
+  (`is_loaded`). `console.log(values.get(1), values.pop())` on integers stays accepted. Rejected: holding every
+  argument as its `use` twin says (it refuses programs every engine runs right).
+- **The replacement of a root is refused for arguments and index reads as for targets** (the lead wrote it for
+  targets): `show(items, do { items = [8]; 0 })` passes the new array at compile time and the old one on Bun
+  (`reports/repros/held-references/root-replaced-argument.fa`). The fact is `EffectEntry::replaces`, born with the
+  write of a whole variable, kept by the replay of a closure's effects; a callee replaces a module-level variable
+  when its effect path is that variable itself (not when the variable is its argument).
+- **Not held**: the fields of a constructor (the native lowering makes the field's own copy in the iteration that
+  evaluates it, `lower/objects.rs`, `object_literal`: `owned_as`; Bun and compile time agree on the probe). Not held
+  and not verified natively: the items of a literal, the operands of an operator, the parts of a template, the
+  arguments of a spread (follow-up in `todo.md`).

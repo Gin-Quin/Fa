@@ -1,0 +1,39 @@
+-- A missing key in the middle of a target is a read: it fails with `KeyNotFound`, before the
+-- value, and is never inserted. Only the last step of `=` adds a key, after the value.
+type Person = { age: Integer }
+function give = (label: String, value: Integer): Integer => {
+	console.log("{label} value")
+	value
+}
+function run = (): Integer throws IndexError | KeyNotFound => {
+	mutable rows: Map<String, Array<Integer>> = [("a", [1, 2])]
+	try rows["b"][0] = give("element", 5)
+	rows.size
+}
+function field = (name: String): Integer throws KeyNotFound => {
+	mutable people: Map<String, Person> = [("ana", Person { age = 12 })]
+	try people[name].age = give("field", 13)
+	(try people[name]).age
+}
+function fail = (items: Array<Integer>): Integer throws IndexError => try items[5]
+function addFailing = (rows: Map<String, Array<Integer>>): Integer throws IndexError mutates rows => {
+	rows["d"] = [try fail([1])]
+	0
+}
+function added = (): Integer => {
+	mutable rows: Map<String, Array<Integer>> = [("a", [1, 2])]
+	rows["b"] = [fail([1]) catch _ => 0]
+	let failed = addFailing(rows) catch _ => -1
+	rows["c"] = [give("added", 3)]
+	rows.size * 10 + failed
+}
+console.log(run() catch _ => -1)
+console.log(field("ana") catch _ => -1)
+console.log(field("bao") catch _ => -1)
+console.log(added())
+-- prints: -1
+-- prints: field value
+-- prints: 13
+-- prints: -1
+-- prints: added value
+-- prints: 29

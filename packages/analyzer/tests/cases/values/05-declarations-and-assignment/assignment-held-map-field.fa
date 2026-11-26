@@ -1,0 +1,17 @@
+-- An entry of a map held by an assignment target stays in place while other keys are added
+-- (map slots are stable): natively its map type gets stable entries (`referenced_map_types`).
+-- a map entry's field held as a place (middle step), the index adds other keys and replaces the field
+type Person = { age: Integer, tags: Array<Integer> }
+function run = (): Integer throws IndexError | KeyNotFound => {
+	mutable people: Map<String, Person> = [("ana", Person { age = 1, tags = [1, 2] })]
+	function index = (): Integer => {
+		for i in 0..64 {
+			people["p{i}"] = Person { age = i, tags = [i] }
+		}
+		0
+	}
+	try people["ana"].tags[index()] = 9
+	(try people["ana"].tags[0]) * 100 + people.size
+}
+console.log(run() catch _ => -1)
+-- prints: 965

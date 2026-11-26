@@ -70,6 +70,17 @@ mutable counters: Map<String, Integer> = [
 counters["visits"] = 2
 ```
 
+Only the last step of a target adds a key. A key in the middle of a target, like `people[name]` in `people[name].age = 9`, is a read: it fails with `KeyNotFound` when the key is absent, before the value is evaluated, and needs `try` or `catch` unless the compiler proves the key present.
+
+```fa
+type Person = { age: Integer }
+
+function birthday = (people: Map<String, Person>, name: String): Integer throws KeyNotFound mutates people => {
+	try people[name].age += 1
+	(try people[name]).age
+}
+```
+
 ## Adding and removing
 
 ```fa

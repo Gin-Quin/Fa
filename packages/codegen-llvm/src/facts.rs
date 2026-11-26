@@ -475,6 +475,12 @@ pub(super) fn referenced_map_types(session: &Session, files: &[FileId]) -> BTree
 					mark(value, None, &mut found);
 				}
 				View::Lambda { .. } if !declared.contains(&node) => mark(node, None, &mut found),
+				View::Assignment { target, .. } => {
+					held_maps(tree, analysis, types, target, true, &mut found)
+				}
+				View::CompoundAssignment { target, .. } | View::UpdateFields { target, .. } => {
+					held_maps(tree, analysis, types, target, false, &mut found)
+				}
 				View::Call { .. } => {
 					let Some(info) = analysis.call(node) else {
 						continue;
@@ -496,6 +502,36 @@ pub(super) fn referenced_map_types(session: &Session, files: &[FileId]) -> BTree
 		}
 	}
 	found
+}
+
+/// The maps whose entry an assignment holds from its target to its store
+/// (`=`, `op=`, `.=`): every map step of the target, but the last step of a
+/// plain `=`, whose entry is found or added at the store. The value, or a
+/// later step, may add other keys, which must not move the held entry.
+fn held_maps(
+	tree: &fa_parser::TypedSyntaxTree,
+	analysis: &fa_analyzer::analysis::Analysis,
+	types: &TypeStore,
+	target: NodeId,
+	inserts: bool,
+	found: &mut BTreeSet<TypeId>,
+) {
+	let mut node = target;
+	let mut last = true;
+	loop {
+		match view(tree, node) {
+			View::Group(inner) | View::Try(inner) => node = inner,
+			View::Access { target, .. } => (node, last) = (target, false),
+			View::Index { target, .. } => {
+				let ty = analysis.type_of(target);
+				if is_map(types, ty) && !(last && inserts) {
+					found.insert(ty);
+				}
+				(node, last) = (target, false);
+			}
+			_ => return,
+		}
+	}
 }
 
 /// See [`DELETED_WHILE_ITERATED_MAPS`].

@@ -1,0 +1,17 @@
+-- An entry of a map held by an assignment target stays in place while other keys are added
+-- (map slots are stable): natively its map type gets stable entries (`referenced_map_types`).
+-- the value inserts other keys into the map whose entry holds the target object: rehash moves the entry
+type Person = { age: Integer, name: String }
+function run = (): Integer throws KeyNotFound => {
+	mutable people: Map<String, Person> = [("ana", Person { age = 1, name = "Ana" })]
+	function crowd = (): Integer => {
+		for i in 0..64 {
+			people["p{i}"] = Person { age = i, name = "P{i}" }
+		}
+		7
+	}
+	try people["ana"].age = crowd()
+	(try people["ana"]).age + people.size
+}
+console.log(run() catch _ => -1)
+-- prints: 72

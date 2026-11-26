@@ -1,0 +1,14 @@
+-- error: REF013
+-- The index assigns the field the target goes through: nothing may assign a place a held step
+-- goes through between its evaluation and the store (decided by the lead, 2026-11-26).
+type Team = { members: Array<Integer> }
+function renew = (team: Team): Integer mutates team => {
+	team.members = [5, 6]
+	0
+}
+function run = (): String throws IndexError => {
+	mutable team = Team { members = [1] }
+	try team.members[renew(team)] = 7
+	"{team.members}"
+}
+console.log(run() catch _ => "index error")

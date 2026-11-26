@@ -1,0 +1,43 @@
+-- design/decisions.md, "Generic code and types that cannot be copied" (E3g):
+-- a generic body that copies a value of its type parameter can't take a
+-- type that cannot be copied (a task): one body serves every instantiation
+async function compute = (value: Integer): Integer => value + 1
+function same = <Item>(item: Item): Item => item
+function sameItems = <Item>(items: Array<Item>): Array<Item> => items
+function keep = <Item>(items: Array<Item>): Integer => {
+	let other = items
+	items.length + other.length
+}
+function copies = <Item>(items: Array<Item>): Array<Item> => {
+	mutable copied: Array<Item> = []
+	for item in items {
+		copied.push(item)
+	}
+	copied
+}
+function pair = <Item>(item: Item): Array<Item> => [item]
+function outer = <Value>(value: Value): Value => same(value)
+function outerItems = <Value>(values: Array<Value>): Array<Value> => sameItems(values)
+type Box<Item> = {
+	item: Item
+	function get = (self): Item => self.item
+}
+type Shelf = {
+	size: Integer
+	function hold = <Item>(self, item: Item): Array<Item> => [item]
+}
+async function main = () => {
+	console.log(same(3))
+	console.log(await same(start compute(1)))                       -- error: MEM003
+	console.log(await Task.all(sameItems([start compute(1)])))      -- error: MEM003
+	console.log(keep([3]), keep([start compute(1)]))                -- error: MEM003
+	console.log(await Task.all(copies([start compute(1)])))         -- error: MEM003
+	console.log(await Task.all(pair(start compute(1))))             -- error: MEM003
+	console.log(await same<Task<Integer>>(start compute(1)))        -- error: MEM003
+	console.log(await outer(start compute(1)))                      -- error: MEM003
+	console.log(await Task.all(outerItems([start compute(1)])))     -- error: MEM003
+	let box = Box { item = start compute(1) }                       -- error: MEM003
+	let shelf = Shelf { size = 1 }
+	console.log(await Task.all(shelf.hold(start compute(1))))       -- error: MEM003
+}
+await main()

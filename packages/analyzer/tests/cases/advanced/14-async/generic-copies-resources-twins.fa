@@ -1,0 +1,22 @@
+-- design/decisions.md, "Generic copies from the copy decisions" (E3g, second
+-- cut): a generic body that reads its resource, moves an owned one at its
+-- last use, or is given for a generic function type and only reads, takes a
+-- resource
+-- file: main.foreign.fa
+type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+function read = <Item: { value: Integer }>(item: Item): Integer => item.value
+function once = <Item>(make: () => Item): Item => {
+	let first = make()
+	first
+}
+function measure = <Item: { value: Integer }>(item: Item): Integer => item.value + 1
+function apply = (measureIt: <Value: { value: Integer }>(value: Value) => Integer, resource: Resource): Integer => measureIt(resource)
+function make = (): Resource => Resource { value = 7 }
+export function = () => {
+	let owner = Resource { value = 1 }
+	console.log(read(owner))                                    -- prints: 1
+	console.log(once(make).value)                               -- prints: 7
+	-- prints: drop 7
+	console.log(apply(measure, owner))                          -- prints: 2
+}
+-- prints: drop 1

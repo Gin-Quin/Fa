@@ -1,0 +1,17 @@
+-- design/decisions.md, "Generic code and types that cannot be copied" (E3g):
+-- the fact that a generic function copies its type parameter's values comes
+-- to the callers of other files through the interface
+-- file: library/generic.fa
+export namespace = {
+	function same = <Item>(item: Item): Item => item
+	function count = <Item>(items: Array<Item>): Integer => items.length
+}
+-- file: application/main.fa
+async function compute = (value: Integer): Integer => value + 1
+function forward = <Value>(value: Value): Value => library.generic.same(value)
+export async function = () => {
+	console.log(library.generic.same(1), forward(2))               -- prints: 1 2
+	console.log(library.generic.count([start compute(1)]))         -- prints: 1
+	console.log(await library.generic.same(start compute(1)))      -- error: MEM003
+	console.log(await forward(start compute(1)))                   -- error: MEM003
+}

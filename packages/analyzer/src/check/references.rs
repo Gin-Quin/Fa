@@ -337,6 +337,7 @@ impl Walker<'_> {
 	/// operation (control flow, a body, a short-circuit, a binding, an
 	/// assignment, whose target holds its own steps: `held_target`). A leaf
 	/// opens nothing (false).
+	#[inline]
 	pub(super) fn open_operands(&mut self, view: &View<'_>) -> bool {
 		let operation = match *view {
 			View::Integer(_)
@@ -397,6 +398,7 @@ impl Walker<'_> {
 	}
 
 	/// Holds the operands read so far when `n`, the next one, can run code.
+	#[inline]
 	pub(super) fn before_operand(&mut self, n: NodeId) {
 		let Some(&Operands {
 			operation, pending, ..
@@ -410,6 +412,10 @@ impl Walker<'_> {
 		let operands: SmallVec<[NodeId; 4]> =
 			self.pending_operands.drain(pending as usize..).collect();
 		for operand in operands {
+			// a copy is a fresh value: it designates nothing
+			if matches!(self.view(self.strip_groups(operand)), View::Copy(_)) {
+				continue;
+			}
 			match operation {
 				Operation::Call(callee) if callee == operand => self.hold_receiver(callee),
 				// a string is copied when its part is evaluated
@@ -426,16 +432,14 @@ impl Walker<'_> {
 	/// it is evaluated (an item of a literal but a spread one, a `copy`) or
 	/// loaded (its type [`Walker::is_loaded`]). A callee that is a member
 	/// is its receiver.
+	#[inline]
 	pub(super) fn after_operand(&mut self, n: NodeId) {
 		let Some(frame) = self.operands.last() else {
 			return;
 		};
 		let read = match frame.operation {
 			Operation::Nothing | Operation::Released => false,
-			Operation::Stores => {
-				self.spread_values.contains(&n)
-					&& !matches!(self.view(self.strip_groups(n)), View::Copy(_))
-			}
+			Operation::Stores => self.spread_values.contains(&n),
 			Operation::Call(callee)
 				if callee == n
 					&& matches!(
@@ -445,10 +449,7 @@ impl Walker<'_> {
 			{
 				true
 			}
-			_ => {
-				!self.is_loaded(self.type_of(n))
-					&& !matches!(self.view(self.strip_groups(n)), View::Copy(_))
-			}
+			_ => !self.is_loaded(self.type_of(n)),
 		};
 		if read && self.body.flow.reachable {
 			self.pending_operands.push(n);
@@ -456,6 +457,7 @@ impl Walker<'_> {
 	}
 
 	/// Closes the operation opened last: its operands are used.
+	#[inline]
 	pub(super) fn close_operands(&mut self) {
 		if let Some(frame) = self.operands.pop() {
 			self.pending_operands.truncate(frame.pending as usize);

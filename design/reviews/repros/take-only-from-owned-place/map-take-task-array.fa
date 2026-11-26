@@ -1,0 +1,10 @@
+-- found by E3i (2026-11-26, pre-existing on main): `take` of a map entry
+-- holding an array of tasks; Bun prints [8], native stops with "deadlock:
+-- every task waits", wasm prints [0]
+async function compute = (value: Integer): Integer => value + 1
+async function takenEntry = (): Array<Integer> => {
+	mutable table: Map<String, Array<Task<Integer>>> = [("a", [start compute(7)])]
+	let other = table.take("a") ?? []
+	await Task.all(other)
+}
+console.log(await takenEntry())

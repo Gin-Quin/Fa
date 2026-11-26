@@ -3764,8 +3764,12 @@ The lead's rule (one mechanism for E7b's analyzer rule and E7d), and the impleme
   consumption check recognizes a name or a field of a name by syntax and lets every other form through as if it
   were a fresh value (an optional chain, a field of a conditional target, a call returning a reference: double
   destruction or a crash natively). It is decided by the resolved origins of the result: fresh, or a whole
-  owned place that is then taken; a value that designates someone else's storage is refused, and the message
-  names the owning removal operation to use.
+  owned place written as a name or a chain of fields of a name (parentheses included), the only places every
+  engine gives up, which is then taken; any other value that designates storage is refused, and the message
+  names the owning removal operation to use, or, for an owned place reached through a conditional target or
+  an optional chain, the direct form (`if flag { holder.tasks } else { … }`, `when holder is { none => …;
+  else => holder.tasks }`). *Corrected 2026-11-26 (E3i, lead):* the first wording took those two forms too;
+  no engine gives a place up there, and widening it is an engine task.
 - **The JavaScript runtime's style is checked, not parsed.** A top-level declaration of a runtime chunk declares
   one name in a form the extraction reads; `var` and escaped identifiers are refused. (A simpler rule exists if
   this guard grows again: reserve the prefix `fa` followed by a capital for the runtime, and rename any such
@@ -3836,3 +3840,16 @@ is held (map slots are stable; natively the map type of such a step counts as re
 - **Shared dependency cache (`sccache`)**: not worth setting up for `fa` builds. Measuring `cargo build -p fa` cold
   vs after `cargo clean --workspace` (all registry dependencies precompiled) shows 20.68 s vs 18.64 s — dependencies
   compile in parallel with `fa-parser`/`fa-analyzer` (the critical path is our own crates) and save only 2.05 s (10%).
+
+## A value that cannot be copied is taken only from a place its taker owns (E3i, 2026-11-26)
+
+- One function, `taken_root` (`check/foreign.rs`), replaces the syntax cases of `consume_result` and
+  `report_item_moved_out`: a name or a chain of fields of a name is taken as before (its root symbol decides
+  owned, borrowed or not owned; the resource holder above a field is found on the place, `resource_holder`);
+  any other result is fresh when `places_of` gives no place and its origins have no bound and aren't opaque,
+  and refused (`MEM002`) otherwise. The message is chosen from the places: an item step names the collection
+  and its owning removal (`take(index)`/`pop()`, `take(key)`, `take(value)`, `take(…)`); all places owned
+  roots through fields names the direct form; otherwise the storage is someone else's.
+- `places_of` designates through an optional chain as through an access (`holder?.tasks` designated nothing,
+  so it looked fresh). IR of the 26 benchmarks unchanged.
+

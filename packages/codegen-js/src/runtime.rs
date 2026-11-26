@@ -10,14 +10,17 @@
 //! and ends where the next marker starts (or at the end of the file). The
 //! text before the first marker (the file's comment and its `import` lines)
 //! belongs to no helper. A helper is one exported function or class (plus its
-//! private module-level state, like a cache), and has no top-level side
-//! effect, so any subset of the helpers is a valid program prefix.
+//! private module-level state and functions, like a cache), and has no
+//! top-level side effect, so any subset of the helpers is a valid program
+//! prefix. A helper's top-level declarations start at the start of a line:
+//! their names ([`Helper::bindings`]) are reserved for the program
+//! (`names::is_reserved`), which shares its module when it is inlined.
 //!
 //! [`collect_helpers`] resolves the dependencies of a list of helpers and
 //! returns their code, deduplicated, with every dependency before its
 //! dependents (a class must be declared before a class extending it).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
 /// The runtime files, in canonical order: helpers are emitted in this order,
@@ -58,6 +61,9 @@ pub struct Helper {
 	pub file: &'static str,
 	/// The helpers it uses, as written in its marker.
 	pub dependencies: Vec<&'static str>,
+	/// The names its code declares at the top level: its own and its
+	/// private ones (`faJsonConvert`).
+	pub bindings: Vec<&'static str>,
 	/// Its code, from the line after its marker to the next marker, with
 	/// `export` declarations.
 	pub code: &'static str,
@@ -66,6 +72,8 @@ pub struct Helper {
 struct Registry {
 	helpers: Vec<Helper>,
 	by_name: HashMap<&'static str, usize>,
+	/// The top-level bindings of every helper.
+	bindings: HashSet<&'static str>,
 }
 
 fn registry() -> &'static Registry {
@@ -81,8 +89,49 @@ fn registry() -> &'static Registry {
 				panic!("the runtime helper `{}` is defined twice", helper.name);
 			}
 		}
-		Registry { helpers, by_name }
+		let bindings = helpers
+			.iter()
+			.flat_map(|helper| helper.bindings.iter().copied())
+			.collect();
+		Registry {
+			helpers,
+			by_name,
+			bindings,
+		}
 	})
+}
+
+impl Helper {
+	fn new(
+		name: &'static str,
+		file: &'static str,
+		dependencies: Vec<&'static str>,
+		code: &'static str,
+	) -> Self {
+		let code = code.trim_end();
+		let bindings = code.lines().filter_map(declared_name).collect();
+		Helper {
+			name,
+			file,
+			dependencies,
+			bindings,
+			code,
+		}
+	}
+}
+
+/// The name a top-level declaration line declares (`function faRound(…`,
+/// `export const faSegmenter = …`, `let faLaterChannel;`).
+fn declared_name(line: &'static str) -> Option<&'static str> {
+	let line = line.strip_prefix("export ").unwrap_or(line);
+	let line = line.strip_prefix("async ").unwrap_or(line);
+	let rest = ["function* ", "function ", "class ", "const ", "let "]
+		.iter()
+		.find_map(|keyword| line.strip_prefix(keyword))?;
+	let end = rest
+		.find(|character: char| !(character.is_ascii_alphanumeric() || "_$".contains(character)))
+		.unwrap_or(rest.len());
+	Some(&rest[..end])
 }
 
 /// Splits a runtime file into its helpers, at the marker lines.
@@ -94,12 +143,12 @@ fn parse_helpers(file: &'static str, source: &'static str) -> Vec<Helper> {
 	for line in source.split_inclusive('\n') {
 		if let Some(marker) = line.trim_end().strip_prefix(MARKER) {
 			if let Some((name, dependencies, start)) = current.take() {
-				helpers.push(Helper {
+				helpers.push(Helper::new(
 					name,
 					file,
 					dependencies,
-					code: source[start..offset].trim_end(),
-				});
+					&source[start..offset],
+				));
 			}
 			let (name, dependencies) = match marker.split_once(DEPENDENCIES) {
 				Some((name, dependencies)) => {
@@ -112,12 +161,7 @@ fn parse_helpers(file: &'static str, source: &'static str) -> Vec<Helper> {
 		offset += line.len();
 	}
 	if let Some((name, dependencies, start)) = current {
-		helpers.push(Helper {
-			name,
-			file,
-			dependencies,
-			code: source[start..].trim_end(),
-		});
+		helpers.push(Helper::new(name, file, dependencies, &source[start..]));
 	}
 	helpers
 }
@@ -134,6 +178,11 @@ pub fn helper(name: &str) -> Option<&'static Helper> {
 		.by_name
 		.get(name)
 		.map(|&index| &registry.helpers[index])
+}
+
+/// Whether a helper declares this name at the top level of its code.
+pub fn is_binding(name: &str) -> bool {
+	registry().bindings.contains(name)
 }
 
 /// The code of a helper (with its `export`), without its dependencies.
@@ -279,6 +328,180 @@ mod tests {
 			!before.is_some_and(is_identifier_character)
 				&& !after.is_some_and(is_identifier_character)
 		})
+	}
+
+	/// The declarations of `code` outside every bracket, found by scanning
+	/// its tokens (comments, strings and regular expressions skipped),
+	/// independently of the lines the extraction reads: the name of each, or
+	/// the line of a declaration the extraction can't read (indented,
+	/// destructuring, several declarators).
+	fn test_top_level_declarations(code: &'static str) -> Vec<Result<&'static str, String>> {
+		let mut declarations = Vec::new();
+		let mut depth = 0i32;
+		let mut previous_word = "";
+		// the last character outside a word: a `/` after an operator starts
+		// a regular expression, after a value it divides
+		let mut previous_sign = ';';
+		// in a `const`, `let` or `var` declaration, until its `;`
+		let mut in_declarators = false;
+		let mut rest = code;
+		while let Some(character) = rest.chars().next() {
+			let offset = code.len() - rest.len();
+			let line = || {
+				let start = code[..offset].rfind('\n').map_or(0, |index| index + 1);
+				code[start..].lines().next().unwrap_or_default()
+			};
+			let unreadable = || {
+				Err(format!(
+					"`{}`: write a top-level declaration of the runtime at the start of its line, with one name (`function name(`, `class Name`, `const name = …;`), so that the extraction reads and reserves it",
+					line()
+				))
+			};
+			if rest.starts_with("//") {
+				rest = rest.split_once('\n').map_or("", |(_, after)| after);
+			} else if rest.starts_with("/*") {
+				rest = rest[2..].split_once("*/").map_or("", |(_, after)| after);
+			} else if character == '/'
+				&& (previous_word == "return" || "(,=:[!&|?{};".contains(previous_sign))
+			{
+				let mut escaped = false;
+				let mut in_class = false;
+				let end = rest[1..]
+					.find(|next: char| {
+						let closes = !escaped && !in_class && next == '/';
+						if !escaped {
+							in_class = (in_class || next == '[') && !(in_class && next == ']');
+						}
+						escaped = !escaped && next == '\\';
+						closes
+					})
+					.expect("a closed regular expression");
+				rest = &rest[end + 2..];
+				previous_sign = ')';
+			} else if matches!(character, '"' | '\'' | '`') {
+				let mut escaped = false;
+				let end = rest[1..]
+					.find(|next: char| {
+						let closes = !escaped && next == character;
+						escaped = !escaped && next == '\\';
+						closes
+					})
+					.expect("a closed string");
+				rest = &rest[end + 2..];
+				previous_sign = ')';
+			} else if is_identifier_character(character) {
+				let end = rest
+					.find(|next: char| !is_identifier_character(next))
+					.unwrap_or(rest.len());
+				let word = &rest[..end];
+				if word == "var" && previous_sign != '.' {
+					declarations.push(Err(format!(
+						"`{}`: declare with `let` or `const`: a `var` in a block is a module-level binding the extraction doesn't see",
+						line()
+					)));
+				}
+				if depth == 0 && matches!(previous_word, "function" | "class" | "const" | "let") {
+					in_declarators = !matches!(previous_word, "function" | "class");
+					declarations.push(match declared_name(line()) {
+						Some(name) if name == word => Ok(word),
+						_ => unreadable(),
+					});
+				}
+				previous_word = word;
+				previous_sign = ')';
+				rest = &rest[end..];
+			} else {
+				if character == '\\' {
+					declarations.push(Err(format!(
+						"`{}`: write the identifier without an escape (`\\u…`), so that the extraction reads its name",
+						line()
+					)));
+				}
+				if depth == 0 {
+					let destructuring = matches!(previous_word, "const" | "let" | "var")
+						&& matches!(character, '{' | '[');
+					if destructuring || (in_declarators && character == ',') {
+						declarations.push(unreadable());
+					}
+					in_declarators &= character != ';';
+				}
+				match character {
+					'{' | '(' | '[' => depth += 1,
+					'}' | ')' | ']' => depth -= 1,
+					_ => {}
+				}
+				if !character.is_whitespace() && character != '*' {
+					previous_word = "";
+					previous_sign = character;
+				}
+				rest = &rest[character.len_utf8()..];
+			}
+		}
+		assert_eq!(depth, 0, "unbalanced brackets in:\n{code}");
+		declarations
+	}
+
+	/// A standalone program inlines the helpers into its module: every name
+	/// a helper declares at the top level, private ones included, is
+	/// reserved, so a Fa name of the same spelling is the one renamed. A
+	/// declaration the extraction can't read fails, whatever its name.
+	#[test]
+	fn every_top_level_binding_of_a_helper_is_reserved() {
+		let mut problems = Vec::new();
+		let mut private = Vec::new();
+		for helper in helpers() {
+			for declaration in test_top_level_declarations(helper.code) {
+				match declaration {
+					Ok(name) if !crate::names::is_reserved(name) => {
+						problems.push(format!("`{name}` of `{}` is not reserved", helper.name));
+					}
+					Ok(name) if name != helper.name => private.push(name),
+					Ok(_) => {}
+					Err(problem) => problems.push(format!("in `{}`, {problem}", helper.name)),
+				}
+			}
+		}
+		assert!(problems.is_empty(), "{problems:#?}");
+		assert!(
+			private.contains(&"faJsonConvert"),
+			"the scan misses private bindings: {private:?}"
+		);
+	}
+
+	/// The guard reads the forms the extraction reads, and refuses the
+	/// others (review of task 43: each refused form escaped it).
+	#[test]
+	fn the_guard_refuses_the_declarations_the_extraction_cannot_read() {
+		for readable in [
+			"function faA(value) {\n\treturn value / 2;\n}",
+			"export async function* faB() {}",
+			"class FaC extends FaD {\n\tstatic x = /[{]/;\n}",
+			"export const faE = Object.freeze({ a: 1, b: [2, 3] });",
+			"let faG;\nconst faH = (a, b) => [a, b];",
+		] {
+			let declarations = test_top_level_declarations(readable);
+			assert!(
+				!declarations.is_empty() && declarations.iter().all(Result::is_ok),
+				"{readable}: {declarations:?}"
+			);
+		}
+		for unreadable in [
+			" function faIndented() {}",
+			"const { faObject } = { faObject: 1 };",
+			"let [faArray] = [1];",
+			"const faFirst = 1, faSecond = 2;",
+			"let faFirst,\n\tfaSecond;",
+			"function faA(x) {\n\tif (x) {\n\t\tvar faHidden = 1;\n\t}\n}",
+			"var faVariable = 1;",
+			"function fa\\u004Aason() {}",
+			"const faJson\\u0043onvert = 1;",
+		] {
+			let declarations = test_top_level_declarations(unreadable);
+			assert!(
+				declarations.iter().any(Result::is_err),
+				"{unreadable}: {declarations:?}"
+			);
+		}
 	}
 
 	#[test]

@@ -3495,6 +3495,15 @@ Task 2 of `design/resolved-forms.md` §7.3. Implementation details, decided by t
 - After the review: the scan reads every attribute whatever its spelling (arguments in any order, over several lines, inside `cfg_attr`); one that sets the level of `deprecated`, `unfulfilled_lint_expectations` or `warnings` is the root policy or a mark of the one form, else the test fails. `slice` and `transition` lines name one of the three engines. Two marked functions with the same line (two methods `same` of one file) are refused: one is renamed. The count of `raw` dump lines and its fixture are deferred to task 5, by the lead.
 - The boundary test of F1 is `#[ignore]`d in the regular suite on the lead's instruction (it rebuilds the analyzer in `target/tests/trybuild`); `AGENTS.md` gives the command the landing runs.
 
+## F4. The dump renderer of a `when` (forms/dump-renderer, 2026-11-25)
+
+Task 4 of `design/resolved-forms.md` §7.3. Implementation details, decided by the engineer:
+
+- `lower::dump::when(out, types, node, list)` writes the entry of one `DecisionList`; the header lines of the dump (version, path, target, bodies) and the node's result type after the form name are task 5's, common to every form.
+- **The entry**: `  <node> When`, then `     subject <node> : <type>` (its evaluation list: the subject is the only operand a `when` evaluates before its tests, §2.4), then one line per arm in source order: `arm <tests> [as <binding>] => <value>`, the alternatives joined by ` | `, an `else` arm as `arm else`. A test is `equals <literal>` (an integer in decimal, a float as Rust's `{:?}` so that `2.0` keeps its point, a string quoted with Rust's escapes, `true`, `false`, `none`), `is <type>` (`TypeStore::display`) or `range start=<node> end=<node> inclusive=yes|no`, an absent bound `open`: the bounds are expression nodes, so they are printed as `key=value` and never as `3..=9`, which would read as values. Nodes are numbers only, as in §5.2's example; the binding is its pattern node.
+- **No `..` in a pattern of `lower/dump.rs`**: checked by `tests/forms.rs` (a `..` followed by `}`, `)`, `]`, `,` or the end of the line), until the ratchet test of task 5 takes it over.
+- The expected dumps are `packages/analyzer/tests/forms/*.forms`, beside their sources, compared by `tests/forms.rs` with no rewrite mode: they are written by hand.
+
 ## A function argument's changes count for arguments that alias (task 41, callback-argument-effects, 2026-11-25)
 
 At a call, the places a function argument changes through what it captures are changed by the call for
@@ -3595,3 +3604,92 @@ The lead's rule (one mechanism for E7b's analyzer rule and E7d), and the impleme
   of `team`; a precise declaration (`mutates team.count`) is accepted. Choice made: the comparison is by the
   steps of the places, an index or a key that only may be equal is another one (the map whose other keys a later
   step adds stays accepted; `rows[i] = …` with an unknown `i` while `rows[0]` is held is not refused).
+
+## F3. The IR oracle of the whole-program pipeline (forms/ir-oracle, 2026-11-25)
+
+Task 3 of `design/resolved-forms.md` §7.3. Implementation details, decided by the engineer:
+
+- **The manifest is `scripts/ir-oracle-inputs.txt`**: one input path per line, or `refused <path> <reason>`. Every `benchmarks/**/main.fa` that Git sees (tracked, or untracked and not ignored, so a benchmark not yet committed counts) must be listed; a listed path must exist; a refused file must still be refused (the run fails when one compiles, so the list cannot go stale).
+- **The output is flat**: `<benchmark>.ll` (`binary-trees.ll`, …), the IR only; the executable and object are built in a scratch directory and discarded. The binary used, the commit (`--dirty` included) and the options are printed, not written into the directory, so two runs of different commits compare cleanly with `diff -r`.
+- **The options**: `-O0 --overflow-checks=true --target=native --emit-ir`. The leak check (off) and the asynchronous runtime (each program's own choice) are the example's defaults, which have no explicit spelling; the script says so in its header. **Every `FA_*` variable is cleared** (after the review: `FA_COMPRESSED_LINKS=0` changed five files silently); the header lists those the compiler reads.
+- **The compiler is the executable Cargo names** (`--message-format=json`), after the review found that `[build] target-dir` made the script run a stale binary; it must be newer than every source of its dep-info (`build.d`), else exit 2.
+- **"The first differing function"** is the `define` around the first line `cmp` reports, in the "before" file; a blank or comment line between functions belongs to the next `define`; another line outside the functions is printed (`outside functions: …`); when one file is the beginning of the other, the first extra line of the longer one. Files present on one side only are listed as such. Any error (a directory or file that can't be read, Git failing) exits 2, never 0.
+
+## E3c. A parameter its function consumes moves at its last use (moves/consumed-parameters, 2026-11-25)
+
+A parameter whose type `TypeStore::consumes_parameter` accepts (a task, a value holding one: its caller moved it in) is owned by its function like a `let`: `may_move` (`check/moves.rs`) is the one test of a binding a store may move (a `let`/`mutable` whose copy copies memory, or such a parameter), read by `move_source` and by `note_use`, and `move_bodies` gives each function body the parameters its stores may move, which `Graph::build` defines at the entry of the body's graph. The liveness then decides their stores as it does a `let`'s: a return, a field of a literal, a declaration, an item pushed carries `MOVE` at a last use; a store in a loop, before a local function that reads the parameter runs, or of a value read by code that runs later keeps its copy (those programs are refused with `MEM002` for a move-only value). A resource parameter is borrowed (`consumes_parameter` says no): never moved. The native lowering and the JavaScript generator are unchanged: the IR of the 26 benchmarks, of `task-moves.fa` and of the async programs E3d broke is byte-identical, since the native rule already granted these moves. What still leaves without the flag is listed in `todo.md`, "What leaves without the `MOVE` flag".
+
+## JavaScript temporaries are numbered across a nest of functions (task 11, javascript-nested-temporaries, 2026-11-25)
+
+A nested JavaScript function (a local function, a lambda, an instance of either, a started block: everything generated through `Generator::in_function`) numbers its `$t` temporaries on from the function around it, which resumes after them. A temporary's name is therefore unique among the functions that can see it, so a captured `use` that reads through an outer `$t` is never shadowed by an inner `const $t` (it printed 4 instead of 3, or threw in the temporal dead zone). Siblings may reuse numbers: they don't see each other. At the module level (`FnCx::module_level`) nothing resumes, so every top-level function, method and instance still starts at `$t0` and no existing golden changed. Kept over naming temporaries through `Scopes::declare`: an inline temporary is declared at the start of its function, after the scopes it was allocated in are gone, so two of them could get the same name. Every name the generator invents and doesn't allocate (`temp`, `Scopes`) starts with `$`, which a Fa program cannot spell: the parameters of the generated functions (copies, formatters, drops, equalities, sums, the hot-reload and export-accessor setters: `$value`, `$a`, `$b`), rest parameters (`...$a` of a composition, `...$values` of a C binding, `...$arguments` of a promise wrapper), loop variables (`$key`, `$item`). Two of the old spellings hid a program's name (review of the task): a composition of a function named `a` threw a `TypeError` (`(...a) => b(a(...a))`), and the setter of an exported mutable named `value` discarded the write (`set v(value) { value = value; }`); the hot-reload setter had the same form. Untouched: an error class's constructor parameters (its field names; the body only copies them into `this`), and the names `Scopes` allocates, which see the enclosing scopes.
+
+## Wave E, second part: what the reviews of 16:00 decided (lead, 2026-11-25)
+
+- **Each evaluated step of a target is a reference held until the store.** `try rows[0][advance(rows)] = 7`,
+  where `advance` deletes the row the first step designates, was accepted: Bun wrote the removed row, the
+  compile-time evaluator the row that took its place, and a native lowering that computes the place first
+  would write into freed storage. It is refused with the rule of arguments that alias (`REF013`), as
+  `use row = rows[0]` followed by `row[advance(rows)] = 7` already is. Rejected: retaining the receiver in each
+  engine (three implementations of a lifetime the language does not have).
+- **A default value may read the parameters before it, not take one.** The body still owns them. The store
+  of a parameter that cannot be copied, inside a default expression of its own function, is refused; a
+  copyable one is copied.
+- **A value that cannot be copied moves like any other.** The liveness's test accepts a type whose copy copies
+  memory or a type that cannot be copied, for `let`s and parameters alike.
+- **Moving a value invalidates the references into it** (E3e), and is refused while a delayed reader still
+  reads it; **the bindings of a consumed parameter's pattern are owned** (E3f).
+- **Generic code and types that cannot be copied** (E3g): one fact per type parameter of a declaration, "the
+  body copies a value of this type", published in the interface; an instantiation binding it to a type that
+  cannot be copied is refused, naming the copy. One body must be right for every instantiation, because
+  JavaScript erases generics; ownership per instantiation is rejected for that reason.
+- **K1's scope, revised.** `contains_key`, `len` and `clear` are not written until a client calls them.
+- **The target of an assignment is checked as references taken where its steps are evaluated and used at the
+  store** (17:15, after two reviews found holes in the list of cases from two sides). `rows[0][f()] = v` gets
+  the verdict of its twin `use step = rows[0]`, `let index = f()`, `let value = v`, `step[index] = value`: the
+  reference checker already refuses the twins (`REF001`), accepts growth of the root, and refuses a reference
+  held across an `await` that lets a task invalidate it. The assignment did not ask it, because it counted the
+  receiver as used where it is written, not at the store. One exception, stricter than the twin: a later step
+  or the value that assigns the root variable of the target is refused (the engines load the old value).
+  The oracle of this rule is differential: an assignment and its hand-written twin get the same verdict.
+- **K2's result.** `value_origins` as a dense table of 96-byte rows: 2.3 to 3.0% less CPU at 2,000 files, 8 MB
+  more peak memory of 280: rolled back by its own stop rule, and K1 does not land without a client. What the
+  experiment says: a dense table pays for small rows present on most nodes, not for an 88-byte row of three
+  vectors present on 57% of them. The next step is the row, not the table: intern the value (it is `Eq` and
+  `Hash`) and keep a `u32` per node, after counting how many distinct values a unit has.
+- **An argument passed by reference is held until the call** (E7d). `show(rows[0], advance(rows))`, where
+  `advance` deletes the rows, is accepted today and natively reads freed memory. It is the assignment's defect
+  for any call: the function that creates a hidden reference for a step of a target creates one for each
+  argument passed by reference, used at the call.
+- **A value that leaves through a result position leaves as it would written directly** (E3h). The store asks
+  for the reachable results of the expression it stores (`if`, `when`, blocks, `try … catch`, `??`, `break`
+  values) and treats each as the stored value, for the consumption check and for the move flag alike. E3c lands
+  with a default value stored into its parameter by the code of `let`, so both are fixed at once.
+- **A name the generator or its runtime brings into a module cannot collide with a name of the program**, by
+  construction: it starts with `$`, or it is reserved in the scope where the program's names are allocated
+  (so the program's name is the one renamed). The names allocated through `Scopes` keep their spelling: the
+  rule is the absence of collision, not the prefix. The runtime's private bindings are reserved from its
+  source, never from a list kept by hand (task 43).
+- **A measurement's code lands only if it will be run again.** M4 answered its question (one value is 54% of the
+  value origins; 16 to 20% are distinct per walk; 3.3 of 5.2 million lookups clone the row) with 212 lines of
+  counters whose secondary counts the review found wrong: the answer is used (K3: the value interned, a `u32`
+  per node), the counters are not landed.
+
+## A captured reference reads the place it designates, in that place's layout (task 12, native-captured-map-reference, 2026-11-25)
+
+- **Cause.** The native closure environment treated a captured `use` like any local, with the layout of its declared type (`repr_of(ty)`): `Integer?` for `scores.get("ana")`, `Human` for a `Columnar` element. But the frame binds a `use` to the place it designates, in that place's layout: a nullable address of an `Integer` entry, a `Row` of the columns. A local function read the entry as a stored optional and the row as an object: garbage (`c06c`), 0 (`c02c`). An escaping local function copied the place's bytes into a field of the type's layout: wrong values, or a copy of garbage (`stop: out of memory`).
+- **Rule, for every kind of reference, in both environment forms.** A non-escaping closure (the frame's pointers) binds the captured address with the layout `shared_reference_repr` already computes for a top-level reference that functions read (`references.rs`): one mechanism for both. An escaping closure owns a copy taken at its creation and holds no reference (`defining-functions.md`, "Closures"; `reference-checking.md`): `captured_value` reads the place as a read of the name does (`optional_element` for a nullable address, a row as its object) and converts it to the type's layout. A `mutable use` is never captured (`REF011`); destructuring `use` is not analyzed yet (`AN001`).
+- **Every binding that designates a place, not only `use` (review C1, 2026-11-25).** A non-escaping closure takes the layout of every capture from `shared_reference_repr`, which knows three kinds of declaration: a `use` (its call or place, and the aliases it follows, to a `use` or a loop item), a `for` item over a collection that is not a copy (`loop_item_repr`: `element_slot_repr`, a row for a columnar), and a parameter passed by pointer (`parameter_place_repr`, shared with the frame: a nullable element of an optional reference, a row through `reference_item_repr`). Anything else has the layout of its type. Checked and already right: destructured loop items and `when … as` bindings (copies or slots of their type), a narrowed optional reference (narrowing does not reach a local function: it is captured as an optional).
+- **Programs** (`packages/cli/tests/programs/captured-reference-*.fa`, every engine): array items (read and written), map (`get` present and absent, `getOrInsert` written), set (`find`), pool (`add`, `find`), `Columnar` (`add`, `find`), fields (read and written), union payload and optional value, array and string slices, a callback and a local function passed to `map`, escaping local functions (map `get` present and absent, array item and its field, `Columnar` `find` with a `String`); loop items of every collection (the review's `k10`, `k18`, `k19`, `k20`, and growing and inline collections), a `when … as` binding, a reference parameter into a columnar. The map, set, pool, `Columnar`, callback and escaping ones were wrong on native, wasm and native-freestanding; the others stay as regression programs. The snapshot itself is the analyzer case `references/inline-array-local-closure-storage.fa`.
+
+## K3. Interning `value_origins` adopted (2026-11-25)
+
+- **Adopted (updating the rollback note).** Interning the walker's `value_origins` into `Walker::facts.origins` (`OriginStore`, exact single-walk lifetime, with constant non-hashed `EMPTY`/`OWNED` ids and a per-node `Vec<u32>` column, removing the 3.3M `evaluated_origins` clones) passed every behaviour check and cut CPU across every workload (**−4.2% to −6.1%** at 2,000 files 1 worker, **−6.3% to −10.9%** at 5 workers, **−3.2% to −7.8%** on `chain400.fa`, **−5.8% to −9.2%** on `plain400.fa`), as well as single-file peak RSS (**−8.2 MB** default / **−4.3 MB** `MIMALLOC_PURGE_DELAY=0` on `chain400.fa`; **−6.1 MB** / **−0.53 MB** on `plain400.fa`).
+- **2,000-file RSS gate.** At 2,000 files (~4,000 nodes per unit), one in-flight walker's `value_origins` is ~415 KB on `main` vs ~83 KB interned, far below the 266–280 MB (1 worker) / 314–472 MB (5 workers) process RSS and its run-to-run swing. Paired RSS in two 9-pair release series (`fa-base` vs `fa-cand-vec`) was **+224 / +516 KiB** (default) and **−208 / +1,068 KiB** (`MIMALLOC_PURGE_DELAY=0`) at 1 worker, and **−26,204 / −1,228 KiB** (default) and **−2,372 / +12,772 KiB** (`purge=0`) at 5 workers. Replacing `Vec<u32>` with `FxHashMap<NodeId, u32>` was strictly worse on both memory (+9.1 MB default / +2.3 MB `purge=0` at 1 worker) and CPU. The 2,000-file peak-memory gate was the lead's error: throwing away −4% to −10% check CPU and −6 to −8 MB on large single files for ~0.5% flat memory at 2,000 files was wrong, so the lead adopted K3. To bring 2,000-file peak RSS down materially, memory work must target persistent multi-unit owners (`trees_cached`, `Session`, `Interface`s, `TypeStore`).
+
+## Every top-level binding of the JavaScript runtime is reserved (task 43, javascript-runtime-private-names, 2026-11-25)
+
+A standalone program inlines the runtime helpers it uses into its one module, so a helper's private top-level bindings (eleven today: `faJsonConvert` and six other `faJson…` functions of `system.js`, `faFieldSources` and `faBump` of `reactive.js`, `faLaterChannel` and `faLaterQueue` of `tasks.js`) shared the module with the program's names: a Fa function named `faJsonConvert` replaced the runtime's, and `Json.parse("1")` returned its result. The rule of task 11 holds by construction: a name the generator or its runtime brings into a module either starts with `$`, or is reserved where the program's names are allocated, so the program's name is the one renamed (`faJsonConvert$`; an exported function keeps its export name for the other modules). The runtime takes the second way: the extraction of the helpers (`runtime.rs`, `Helper::bindings`) reads every top-level declaration of a helper's code (a declaration at the start of a line, the form `bun fmt` gives), and `names::is_reserved` reserves them all, never a list kept by hand; the test `every_top_level_binding_of_a_helper_is_reserved` scans the tokens of every helper independently and fails on a top-level binding that is not reserved, and on a top-level declaration the extraction can't read (indented, destructuring, several declarators), on any `var` (a `var` in a block is a module-level binding: the runtime declares with `let` and `const` only) and on a backslash in an identifier (`fa\u004Ason`): rules of the runtime's style, since the runtime is our code, instead of a JavaScript parser (review of the task). The names `Scopes` allocates (`format`, `main`, …) already satisfy the rule and keep their spelling (the review of task 11 asked for `$` there too; the lead's answer: the rule is the absence of collision, not the prefix).
+
+## E3h. A store consumes each reachable result of the expression it stores (store-consumes-branch-results, 2026-11-25)
+
+A value that leaves through a result position leaves as it would written directly (the lead's rule). One enumeration, `Walker::for_each_stored_result` (`check/moves.rs`): the results of the stored value through `copies::result_inputs`, at any depth, skipping a node the checker flagged `UNREACHABLE`; itself for any other value. `note_store` (the copy sites the liveness gives `MOVE`) and `consume_local` (`check/foreign.rs`: the consumption of a move-only value, `MEM002` on a later use, a borrowed source refused) both read it, so every store, argument a call consumes, field of a literal, awaited operand and default value takes each result of a conditional, not the conditional as a whole. Two functions enumerated results: `result_inputs` (tree only) and `value_place_root`'s own arm for a loop's `break` values (`Analysis::loop_results`); `result_inputs` now takes the analysis and returns a loop's `break` values, and the second arm is gone. (`comptime/lower.rs` reads `loop_results` for its own lowering of a loop's value and stays.) An unreachable `break` was never recorded in `loop_results`. After the review (M1, M2): `check` records the flow's reachability on every node it checks (`UNREACHABLE` set or cleared, not only on block statements), and the results are visited without stripping groups, so a dead result in parentheses or in a `when` arm the facts rule out takes nothing; one visit (`for_each_stored_result`, no allocation for a plain value) serves the consumption and the copy site of a store (M3).

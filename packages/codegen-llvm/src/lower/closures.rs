@@ -110,12 +110,14 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let mut saved = Vec::new();
 		for (index, &symbol) in captures.iter().enumerate() {
 			let data = self.analysis.symbols.symbol(symbol);
-			let repr = self.repr_of(data.ty, data.decl_node.index())?;
 			let pointer =
 				self.builder
 					.build_struct_gep(structure, environment, index as u32 + 2, "")?;
 			if by_reference {
-				// the variable itself
+				// the variable itself, or the place a reference designates, in
+				// that place's layout (an entry, a row, a nullable address;
+				// `nullable_references` records the last, read by the body)
+				let repr = self.shared_reference_repr(symbol, data.decl_node)?;
 				let pointer = self
 					.builder
 					.build_load(self.pointer_type(), pointer, "")?
@@ -123,6 +125,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				saved.push((symbol, self.slots.insert(symbol, Slot { pointer, repr })));
 				continue;
 			}
+			let repr = self.repr_of(data.ty, data.decl_node.index())?;
 			let value = self.builder.build_load(self.llvm_type(repr), pointer, "")?;
 			let slot = self.alloca(repr, "captured")?;
 			self.builder.build_store(slot.pointer, value)?;
@@ -271,17 +274,36 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			}
 			for (index, &symbol) in captures.iter().enumerate() {
 				let slot = self.slot_of(symbol, node)?;
-				let loaded = self.load(slot)?;
-				// the environment holds copies
-				let loaded = self.emit_copy(loaded)?;
 				let field =
 					self.builder
 						.build_struct_gep(structure, pointer, index as u32 + 2, "")?;
+				// the environment holds copies, a reference's of the value it
+				// designates (an escaping closure holds no reference)
+				let loaded = self.captured_value(symbol, slot, node)?;
+				let loaded = self.emit_copy(loaded)?;
 				self.builder
 					.build_store(field, loaded.value.expect("a value"))?;
 			}
 			pointer
 		})
+	}
+
+	/// The value of a captured local in the layout of its type: a reference
+	/// reads the place it designates (an entry, a row, a nullable address).
+	fn captured_value(
+		&mut self,
+		symbol: SymbolId,
+		slot: Slot<'ctx>,
+		node: NodeId,
+	) -> Result<Val<'ctx>, Error> {
+		let data = self.analysis.symbols.symbol(symbol);
+		let repr = self.repr_of(data.ty, data.decl_node.index())?;
+		let value = if self.nullable_references.contains_key(&symbol) {
+			self.optional_element(slot.pointer, slot.repr, node)?
+		} else {
+			self.load(slot)?
+		};
+		self.convert(value, repr, node.index())
 	}
 
 	/// The drop and the copy of an environment in a frame: nothing to free,

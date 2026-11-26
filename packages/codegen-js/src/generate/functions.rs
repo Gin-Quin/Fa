@@ -203,21 +203,21 @@ impl Generator<'_> {
 				bound.push((name, text));
 			}
 		}
-		let mut call = String::from("...a");
+		let mut call = String::from("...$a");
 		for (index, function) in functions.iter().enumerate() {
 			call = if index == 0 {
-				format!("{function}(...a)")
+				format!("{function}(...$a)")
 			} else {
 				format!("{function}({call})")
 			};
 		}
 		if bound.is_empty() {
-			return Expr::primary(format!("((...a) => {call})"));
+			return Expr::primary(format!("((...$a) => {call})"));
 		}
 		let names: Vec<&str> = bound.iter().map(|(name, _)| name.as_str()).collect();
 		let values: Vec<&str> = bound.iter().map(|(_, value)| value.as_str()).collect();
 		Expr::primary(format!(
-			"(({}) => (...a) => {call})({})",
+			"(({}) => (...$a) => {call})({})",
 			names.join(", "),
 			values.join(", ")
 		))
@@ -1683,13 +1683,20 @@ impl Generator<'_> {
 							let location = self.location(n);
 							helper(self, "faSumIntegers", vec![location])
 						} else {
-							method("reduce", &["(a, b) => a + b".to_string(), "0".to_string()])
+							method(
+								"reduce",
+								&["($a, $b) => $a + $b".to_string(), "0".to_string()],
+							)
 						}
 					}
-					crate::generate::Kind::Int(_) | crate::generate::Kind::BigInt => {
-						method("reduce", &["(a, b) => a + b".to_string(), "0n".to_string()])
-					}
-					_ => method("reduce", &["(a, b) => a + b".to_string(), "0".to_string()]),
+					crate::generate::Kind::Int(_) | crate::generate::Kind::BigInt => method(
+						"reduce",
+						&["($a, $b) => $a + $b".to_string(), "0n".to_string()],
+					),
+					_ => method(
+						"reduce",
+						&["($a, $b) => $a + $b".to_string(), "0".to_string()],
+					),
 				}
 			}
 			_ => self.unsupported(n, &format!("`{path}`")),

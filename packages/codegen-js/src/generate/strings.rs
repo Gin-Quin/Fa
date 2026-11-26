@@ -281,7 +281,7 @@ impl Generator<'_> {
 			}
 			TypeKind::Enum(nominal, _) | TypeKind::EnumMember(nominal, _) => {
 				let names = self.enum_names(nominal);
-				format!("(value) => {names}[value]")
+				format!("($value) => {names}[$value]")
 			}
 			TypeKind::Fields(_) => self.fields_formatter(ty),
 			TypeKind::Tuple(list) => {
@@ -291,17 +291,17 @@ impl Generator<'_> {
 					.map(|item| self.nested_formatter(item))
 					.collect();
 				let helper = self.helper("faFormatTuple");
-				format!("(value) => {helper}(value, [{}])", formats.join(", "))
+				format!("($value) => {helper}($value, [{}])", formats.join(", "))
 			}
 			TypeKind::Collection(kind, item, key) => {
 				let item_format = self.nested_formatter(item);
 				if !matches!(kind, CollKind::Map | CollKind::GrowingMap) {
 					let helper = self.helper("faFormatArray");
-					format!("(value) => {helper}(value, {item_format})")
+					format!("($value) => {helper}($value, {item_format})")
 				} else {
 					let key_format = self.nested_formatter(key);
 					let helper = self.helper("faFormatMap");
-					format!("(value) => {helper}(value, {key_format}, {item_format})")
+					format!("($value) => {helper}($value, {key_format}, {item_format})")
 				}
 			}
 			TypeKind::Union(list) => return self.union_formatter(list),
@@ -338,7 +338,7 @@ impl Generator<'_> {
 			_ if tuples => {
 				let helper = self.helper("faFormatTuple");
 				let nested = self.helper("faFormatNested");
-				let code = format!("(value) => {helper}(value, value.map(() => {nested}))");
+				let code = format!("($value) => {helper}($value, $value.map(() => {nested}))");
 				self.constant("format", code)
 			}
 			_ => return None,
@@ -347,7 +347,7 @@ impl Generator<'_> {
 			return Some(Ok(inner));
 		}
 		let helper = self.helper("faFormatOptional");
-		Some(Err(format!("(value) => {helper}(value, {inner})")))
+		Some(Err(format!("($value) => {helper}($value, {inner})")))
 	}
 
 	/// The code of the formatter of an object type: its fields in
@@ -396,7 +396,7 @@ impl Generator<'_> {
 		}
 		let helper = self.helper("faFormatObject");
 		Some(format!(
-			"(value) => {helper}(value, [{}])",
+			"($value) => {helper}($value, [{}])",
 			entries.join(", ")
 		))
 	}

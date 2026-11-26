@@ -1,0 +1,22 @@
+-- skip-target: native-freestanding (JSON needs the C library's floats)
+-- A Fa name equal to a private top-level binding of an inlined runtime helper (`faJsonConvert`, `faJsonIs`, `faJsonMember`, `faJsonWrite` of `system.js`) is the one renamed: the runtime keeps its own (a function `faJsonConvert` replaced the runtime's, and `Json.parse("1")` returned 7).
+use { Json } = std.json
+
+type Point = {
+	x: Integer
+	y: Integer
+	function faJsonWrite = (self): Integer => self.x + self.y
+}
+
+function faJsonConvert = (): Integer => 7
+let faJsonIs = 8
+function twice = (faJsonMember: Integer): Integer => faJsonMember * 2
+
+let parsed: Integer = try Json.parse("1")
+console.log(parsed, faJsonConvert())
+-- prints: 1 7
+let point: Point = try Json.parse("{{\"x\": 1, \"y\": 2}}")
+console.log(point.x, point.y, faJsonIs, twice(3), point.faJsonWrite())
+-- prints: 1 2 8 6 3
+console.log(Json.stringify(point))
+-- prints: {"x":1,"y":2}

@@ -1,0 +1,15 @@
+-- a nested function numbers its temporaries on from the function around it, which resumes after them: no `$t` of a nested function shadows one it can see
+function run = (numbers: Array<Integer>): Integer throws IndexError => {
+	use first = try numbers[0]
+	function middle = (): Integer throws IndexError => {
+		use second = try numbers[1]
+		function inner = (): Integer throws IndexError => {
+			use third = try numbers[2]
+			first + second + third
+		}
+		try inner()
+	}
+	use last = try numbers[2]
+	last + try middle()
+}
+console.log(try run([1, 2, 3]))

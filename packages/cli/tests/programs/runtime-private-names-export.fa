@@ -1,0 +1,18 @@
+-- asynchronous: false
+-- An exported function named after a private binding of the runtime (`faJsonConvert`) keeps its name for the other modules of the package, which use the runtime's own.
+-- file: application/main.fa
+use { Json } = std.json
+export function = (): Integer => {
+	let parsed: Integer = Json.parse("1") catch error => 0
+	console.log(parsed, library.faJsonConvert())
+	0
+}
+-- file: library/faJsonConvert.fa
+use { Json } = std.json
+export function = (): Integer => {
+	let parsed: Integer = Json.parse("2") catch error => 0
+	parsed + 5
+}
+-- file: package.fa
+export = { name = "runtimePrivateNames" }
+-- prints: 1 7

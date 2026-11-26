@@ -1,0 +1,10 @@
+-- E3c review C1: a `use` alias read after its unique owner moved: accepted;
+-- Bun prints 1 twice, native crashes (segmentation fault at 0x8), wasm prints 0
+async function compute = (value: Integer): Integer => value + 1
+function keep = (tasks: Array<Task<Integer>>): Integer => {
+	use view = tasks
+	let other = tasks
+	console.log(other.length)
+	view.length
+}
+console.log(keep([start compute(1)]))

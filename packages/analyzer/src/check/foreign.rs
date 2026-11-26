@@ -915,21 +915,61 @@ impl Walker<'_> {
 		}
 	}
 
-	/// A copy of a move-only value (a declaration, an assignment, a returned
-	/// value, an item pushed) moves it: a later use is `MEM002`.
-	pub(crate) fn note_resource_move(&mut self, value: NodeId) {
-		// a worker's handle is shared by a copy (a `start` of its method):
-		// it moves where `move_handles` says
-		self.consume_local(value, false);
+	/// A default value may read the parameters before it, never take one:
+	/// the body owns them. What it took of one (`flow` holds what was
+	/// consumed before it: a store, an argument a call consumes, an `await`,
+	/// the default itself) is `MEM002`, and given back to the body.
+	pub(crate) fn refuse_taken_parameters(&mut self, flow: crate::flow::FlowState) {
+		let now = &self.body.flow;
+		let consumed = now
+			.consumed
+			.iter()
+			.filter(|entry| !flow.consumed.contains(entry));
+		let fields = now
+			.moved_fields
+			.iter()
+			.filter(|entry| !flow.moved_fields.contains(entry));
+		let taken: Vec<NodeId> = (consumed.map(|&(symbol, node)| (Some(symbol), node)))
+			.chain(fields.map(|&(place, node)| (self.place_symbol(place), node)))
+			.filter(|&(symbol, _)| {
+				symbol.is_some_and(|symbol| {
+					matches!(
+						self.a.symbols.symbol(symbol).kind,
+						SymbolKind::Parameter { .. }
+					)
+				})
+			})
+			.map(|(_, node)| node)
+			.collect();
+		for &node in &taken {
+			let name = self.tree.text(node.index()).to_string();
+			let message = format!(
+				"a default value can't take the parameter `{name}`: the function's body owns it: only read it here, or give the value as an argument"
+			);
+			let diagnostic =
+				self.diagnostic(&crate::diagnostics::codes::advanced::MEM002, node, message);
+			self.report_flow(diagnostic);
+		}
+		if !taken.is_empty() {
+			self.body.flow.consumed = flow.consumed;
+			self.body.flow.moved_fields = flow.moved_fields;
+		}
 	}
 
-	/// Consumes what `value` reads when its type is move-only: a local or a
+	/// Consumes what `value` reads, or each value it results in (the branch
+	/// of a conditional, `for_each_stored_result`), when its type is move-only: a local or a
 	/// parameter as a whole, or a field of one (a partial move: the value
 	/// can't be used whole until the field is assigned again). A value not
 	/// owned here (a `use`, a loop variable, `self`) can't give a field up:
 	/// `MEM002`, saying to move the whole value.
 	fn consume_local(&mut self, value: NodeId, handles: bool) {
-		let value = self.strip_groups(value);
+		self.for_each_stored_result(value, |walker, result| {
+			walker.consume_result(result, handles);
+		});
+	}
+
+	/// [`Self::consume_local`] of one result of the stored value.
+	pub(crate) fn consume_result(&mut self, value: NodeId, handles: bool) {
 		let ty = self.a.type_of(value);
 		if !self.body.flow.reachable || !self.s.types.is_move_only(ty) {
 			return;

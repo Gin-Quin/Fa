@@ -1,0 +1,21 @@
+-- Destructured loop items of a columnar and an array, captured by a local function
+type Item = { name: String, count: Integer }
+function run = (): String => {
+	let rows: Columnar<Item> = [{ name = "a", count = 13 }, { name = "b", count = 17 }]
+	let items: Array<Item> = [{ name = "c", count = 100 }]
+	mutable total = 0
+	mutable names = ""
+	for { name, count } in rows {
+		function read = (): Integer => count
+		function label = (): String => name
+		total += read()
+		names = "{names}{label()}"
+	}
+	for { name, count } in items {
+		function read = (): Integer => count
+		total += read()
+		names = "{names}{name}"
+	}
+	"{total} {names}"
+}
+console.log(run()) -- prints: 130 abc

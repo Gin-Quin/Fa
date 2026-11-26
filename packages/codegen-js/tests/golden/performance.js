@@ -1,7 +1,7 @@
 // helpers: FaStop, faStop, faOverflow, faCheckInteger, faCheckRange, faSortIntegers, faSortFloats, faSortStrings, faQuote, faFormatArray
 
-const format = (value) => faFormatArray(value, String);
-const format$1 = (value) => faFormatArray(value, faQuote);
+const format = ($value) => faFormatArray($value, String);
+const format$1 = ($value) => faFormatArray($value, faQuote);
 
 function primes(limit) {
 	void (faCheckRange(faCheckInteger(limit + 1, "performance.fa:6:55"), 0, 9223372036854775807, "Integer<min = 0>", "performance.fa:6:55"));

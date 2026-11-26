@@ -24,7 +24,7 @@ pub(super) struct Graph {
 	events: Vec<Event>,
 	/// Each store and its event, right after the value is computed.
 	pub stores: Vec<(NodeId, usize)>,
-	/// The locals the body declares or assigns.
+	/// The locals the body declares or assigns, and the parameters it owns.
 	pub defined: Vec<SymbolId>,
 	/// The bodies of the tests it declares, which have their own graphs.
 	pub tests: Vec<NodeId>,
@@ -60,13 +60,15 @@ pub(super) struct Liveness {
 
 impl Graph {
 	/// The graph of a body (a function body, a started block, a `watch`
-	/// body, a test, the module). Event 0 is the exit.
-	pub fn build(walker: &Walker<'_>, body: NodeId) -> Self {
+	/// body, a test, the module), with the parameters of its function
+	/// defined at its entry. Event 0 is the exit.
+	pub fn build(walker: &Walker<'_>, body: NodeId, parameters: &[SymbolId]) -> Self {
 		let mut builder = Builder {
 			walker,
 			tree: &walker.tree,
 			graph: Self::default(),
 		};
+		builder.graph.defined.extend_from_slice(parameters);
 		builder.event(SmallVec::new(), None, SmallVec::new());
 		builder.expression(body, 0, Exits::default());
 		builder.graph
@@ -197,7 +199,8 @@ impl Builder<'_, '_> {
 			if walker.copy_sites.contains(&node) {
 				continue;
 			}
-			if let Some(inputs) = crate::lower::copies::result_inputs(&walker.tree, node) {
+			if let Some(inputs) = crate::lower::copies::result_inputs(&walker.tree, &walker.a, node)
+			{
 				pending.extend(inputs);
 				continue;
 			}

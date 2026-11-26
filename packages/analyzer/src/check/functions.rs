@@ -755,10 +755,14 @@ impl Walker<'_> {
 		// are the function's (defining-functions.md)
 		for (default, expected, quiet, annotation) in defaults {
 			self.quiet += u32::from(quiet);
+			let before = self.body.flow.clone();
 			let actual = self.check(default, expected);
 			if let Some(expected) = expected {
 				self.sink(default, actual, expected);
 			}
+			// the parameter stores the default's value, as a `let` would
+			self.note_copy_site(default);
+			self.refuse_taken_parameters(before);
 			if let Some(owner) =
 				annotation.and_then(|annotation| self.reference_return_owner(annotation))
 			{

@@ -1,0 +1,36 @@
+-- Loop items of growing and inline collections, captured by local functions (a growing columnar's item written)
+type Item = { name: String, count: Integer }
+function run = (): String => {
+	mutable growing: GrowingArray<Item> = [{ name = "a", count = 1 }]
+	mutable growingRows: GrowingColumnar<Item> = [{ name = "b", count = 2 }]
+	mutable inline: InlineArray<Item, 2> = [{ name = "c", count = 3 }, { name = "d", count = 4 }]
+	mutable growingPool: GrowingPool<Item> = [{ name = "e", count = 5 }]
+	mutable growingSet: GrowingSet<Integer> = [6]
+	mutable result = ""
+	for item in growing {
+		function read = (): String => "{item.name}{item.count}"
+		result = result + read()
+	}
+	for item in growingRows {
+		function bump = () => {
+			item.count += 10
+		}
+		bump()
+		function read = (): String => "{item.name}{item.count}"
+		result = result + read()
+	}
+	for item in inline {
+		function read = (): String => "{item.name}{item.count}"
+		result = result + read()
+	}
+	for item in growingPool {
+		function read = (): String => "{item.name}{item.count}"
+		result = result + read()
+	}
+	for value in growingSet {
+		function read = (): Integer => value
+		result = "{result}{read()}"
+	}
+	result
+}
+console.log(run()) -- prints: a1b12c3d4e56

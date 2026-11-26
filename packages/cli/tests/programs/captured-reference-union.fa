@@ -1,0 +1,18 @@
+-- A local function reads a union payload and an optional's value through captured references
+type Shape = Union { Circle = { radius: Integer }, Square = { side: Integer } }
+function run = (shape: Shape): Integer => {
+	if shape is Shape.Circle {
+		use radius = shape.radius
+		function read = (): Integer => radius * 2
+		return read()
+	}
+	0
+}
+function optional = (value: Integer?): Integer => {
+	use inner = value
+	function read = (): Integer => (inner ?? -2) + 1
+	read()
+}
+console.log(run(Shape.Circle { radius = 4 })) -- prints: 8
+console.log(optional(41)) -- prints: 42
+console.log(optional(none)) -- prints: -1

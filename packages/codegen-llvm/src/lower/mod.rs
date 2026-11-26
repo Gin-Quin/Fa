@@ -2090,27 +2090,10 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 					}
 					_ => pointer,
 				};
-				let repr = if self.explicit_reference_parameter(info.ty, position) {
-					if let Repr::Optional(element) = repr {
-						self.nullable_references.insert(param.symbol, ());
-						element.repr()
-					} else {
-						repr
-					}
-				} else {
-					repr
-				};
-				let repr = if let Some(sig) = info.sig {
-					let params = self.types().params(self.types().sig(sig).params);
-					if let Some(path) = params.get(position).and_then(|param| param.reference) {
-						let roots: Vec<_> = params.iter().map(|param| param.ty).collect();
-						self.reference_item_repr(path, &roots, repr)
-					} else {
-						repr
-					}
-				} else {
-					repr
-				};
+				let (repr, nullable) = self.parameter_place_repr(&info, position, repr);
+				if nullable {
+					self.nullable_references.insert(param.symbol, ());
+				}
 				self.slots.insert(param.symbol, Slot { pointer, repr });
 				if repr == Repr::Str
 					&& function.borrowed[position]

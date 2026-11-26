@@ -4,8 +4,8 @@
 //! its meaning:
 //!
 //! - a JavaScript reserved word, a global the generated code uses (`Math`,
-//!   `BigInt`, `process`…) or a runtime helper name gets a `$` suffix
-//!   (`class$`);
+//!   `BigInt`, `process`…) or a top-level binding of the runtime (a helper,
+//!   or its private state: `faJsonConvert`) gets a `$` suffix (`class$`);
 //! - a name declared while another name with the same spelling is visible
 //!   (Fa shadowing, which JavaScript would turn into a temporal dead zone
 //!   error: `let x = x + 1` in an inner block) gets a numbered suffix (`x$1`).
@@ -153,7 +153,7 @@ pub fn is_object_property(name: &str) -> bool {
 
 /// Whether a name can't be used as is.
 pub fn is_reserved(name: &str) -> bool {
-	RESERVED.contains(&name) || crate::runtime::helper(name).is_some()
+	RESERVED.contains(&name) || crate::runtime::is_binding(name)
 }
 
 /// The names visible at a point of the generated code, by scope.

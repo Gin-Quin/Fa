@@ -1,0 +1,19 @@
+-- A local function reads optional references from `get` (present and absent) and an entry from `getOrInsert`
+function run = (): Integer => {
+	mutable scores: Map<String, Integer> = [("ana", 1), ("bao", 2)]
+	use score = scores.get("ana")
+	use missing = scores.get("cleo")
+	function both = (): Integer => (score ?? -1) + (missing ?? 100)
+	both()
+}
+function count = (): Integer => {
+	mutable counts: Map<String, Integer> = [("ana", 4)]
+	use ana = counts.getOrInsert("ana", 0)
+	function add = () => {
+		ana += 3
+	}
+	add()
+	ana
+}
+console.log(run()) -- prints: 101
+console.log(count()) -- prints: 7

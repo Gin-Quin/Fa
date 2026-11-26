@@ -1,0 +1,11 @@
+-- A local function reads and writes pool elements through captured references
+type Human = { name: String, age: Integer }
+function run = (): Integer => {
+	mutable people: Pool<Human> = []
+	use ana = people.add({ name = "Ana", age = 20 })
+	use bao = people.add({ name = "Bao", age = 30 })
+	use older = people.find((human) => human.age > 25)
+	function both = (): Integer => ana.age + bao.age + (older?.age ?? 0)
+	both()
+}
+console.log(run()) -- prints: 80

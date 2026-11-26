@@ -1,0 +1,83 @@
+-- a value that leaves through a result position (a branch of `if` or
+-- `when`, a block, `??`, a `catch` handler, a loop's `break` value, a
+-- returned conditional, an argument, a field) leaves as it would written
+-- directly: a task moves there when nothing reads it afterwards; a value
+-- that can be copied is copied when something does (a branch that never
+-- runs: codegen-llvm/tests/programs/async-dead-branch-result.fa)
+type Holder = { tasks: Array<Task<Integer>> }
+async function compute = (value: Integer): Integer => value + 1
+function keep = (tasks: Array<Task<Integer>>): Integer => tasks.length
+function fresh = (text: String): Array<Task<Integer>> throws ParseError => {
+	let count = try Integer.parse(text)
+	[start compute(count)]
+}
+function storedIf = (tasks: Array<Task<Integer>>, flag: Boolean): Integer => {
+	let other = if flag { tasks } else { [] }
+	other.length
+}
+function storedWhen = (tasks: Array<Task<Integer>>, count: Integer): Integer => {
+	let other = when count is {
+		0 => tasks
+		else => []
+	}
+	other.length
+}
+function storedDo = (tasks: Array<Task<Integer>>): Integer => {
+	let other = do {
+		console.log("moving")
+		tasks
+	}
+	other.length
+}
+function storedFallback = (tasks: Array<Task<Integer>>?): Integer => {
+	let other = tasks ?? []
+	other.length
+}
+function storedCatch = (tasks: Array<Task<Integer>>, text: String): Integer => {
+	let other = fresh(text) catch error => tasks
+	other.length
+}
+function storedNested = (tasks: Array<Task<Integer>>, flag: Boolean, second: Boolean): Integer => {
+	let other = if flag { if second { tasks } else { [] } } else { [] }
+	other.length
+}
+function storedBreak = (tasks: Array<Task<Integer>>): Integer => {
+	let other = loop {
+		break tasks
+	}
+	other.length
+}
+function returned = (tasks: Array<Task<Integer>>, flag: Boolean): Array<Task<Integer>> => if flag { tasks } else { [] }
+function given = (tasks: Array<Task<Integer>>, flag: Boolean): Integer => keep(if flag { tasks } else { [] })
+function field = (tasks: Array<Task<Integer>>, flag: Boolean): Integer => {
+	let holder = Holder { tasks = if flag { tasks } else { [] } }
+	holder.tasks.length
+}
+function defaulted = (flag: Boolean, other: Array<Task<Integer>> = if flag { [start compute(9)] } else { [] }): Integer => other.length
+-- a value that can be copied is copied: the source keeps its own
+function copied = (items: Array<Integer>, flag: Boolean): Integer => {
+	mutable other = if flag { items } else { [] }
+	other.push(4)
+	other.length * 10 + items.length
+}
+async function main = () => {
+	console.log(storedIf([start compute(1)], true)) -- prints: 1
+	console.log(storedIf([start compute(1)], false)) -- prints: 0
+	console.log(storedWhen([start compute(1)], 0)) -- prints: 1
+	console.log(storedWhen([start compute(1)], 1)) -- prints: 0
+	console.log(storedDo([start compute(1)])) -- prints: moving
+	-- prints: 1
+	console.log(storedFallback([start compute(1)])) -- prints: 1
+	console.log(storedFallback(none)) -- prints: 0
+	console.log(storedCatch([start compute(1), start compute(2)], "x")) -- prints: 2
+	console.log(storedCatch([start compute(1), start compute(2)], "3")) -- prints: 1
+	console.log(storedNested([start compute(1)], true, true)) -- prints: 1
+	console.log(storedBreak([start compute(1)])) -- prints: 1
+	console.log(await Task.all(returned([start compute(1)], true))) -- prints: [2]
+	console.log(given([start compute(1)], true)) -- prints: 1
+	console.log(field([start compute(1)], false)) -- prints: 0
+	console.log(defaulted(true)) -- prints: 1
+	console.log(copied([1, 2, 3], true)) -- prints: 43
+	console.log(copied([1, 2, 3], false)) -- prints: 13
+}
+await main()

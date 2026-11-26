@@ -252,7 +252,7 @@ pub struct LoopCx {
 	pub function_depth: usize,
 	/// The types of the `break` values of the current round.
 	pub break_types: Vec<(NodeId, TypeId)>,
-	pub break_origins: crate::flow::values::ValueOrigins,
+	pub break_origins: u32,
 	pub break_nodes: Vec<NodeId>,
 	/// The hull of the integer `break` values of the current round (`None`
 	/// inside: a value that is not an integer).
@@ -500,7 +500,8 @@ pub struct Walker<'s> {
 	pub(crate) invalid_reference_arguments: rustc_hash::FxHashSet<NodeId>,
 	pub(crate) reference_results: WalkerMap<crate::flow::values::ValueOrigins>,
 	/// Borrowed result leaves, captured before their branch flow is joined.
-	pub(crate) value_origins: WalkerMap<crate::flow::values::ValueOrigins>,
+	/// Indexed by `NodeId`; ids live in `self.facts.origins` (`OriginStore::ABSENT` = absent).
+	pub(crate) value_origins: Vec<u32>,
 	pub(crate) capture_origins: WalkerMap<Vec<provenance::CapturedOrigins>>,
 	/// Whole reference annotations in borrowing positions; nested storage is never allowed.
 	pub(crate) borrowed_type_nodes: rustc_hash::FxHashSet<NodeId>,
@@ -672,6 +673,7 @@ fn with_articles(message: String) -> String {
 /// Runs the walk over a file and stores its analysis in the session.
 pub fn analyze(session: &mut Session, file: FileId) {
 	let (tree, mut analysis) = session.take_analysis(file);
+	let node_count = tree.nodes.len();
 	let root = NodeId::new(tree.root);
 	let scope = analysis.symbols.scope_for(root, None, ScopeKind::Module);
 	let parse_errors = tree
@@ -738,7 +740,7 @@ pub fn analyze(session: &mut Session, file: FileId) {
 		holding: false,
 		invalid_reference_arguments: rustc_hash::FxHashSet::default(),
 		reference_results: WalkerMap::default(),
-		value_origins: WalkerMap::default(),
+		value_origins: vec![crate::flow::values::OriginStore::ABSENT; node_count],
 		capture_origins: WalkerMap::default(),
 		borrowed_type_nodes: rustc_hash::FxHashSet::default(),
 		type_expression_root: None,
@@ -819,7 +821,6 @@ pub fn analyze(session: &mut Session, file: FileId) {
 		walker.s.module(file),
 		walker.tree.nodes.len(),
 		[
-			walker.value_origins.snapshot("value_origins"),
 			walker.reference_results.snapshot("reference_results"),
 			walker.capture_origins.snapshot("capture_origins"),
 			walker.closure_effects.snapshot("closure_effects"),
@@ -835,11 +836,14 @@ pub fn analyze(session: &mut Session, file: FileId) {
 	s.put_analysis(file, a);
 }
 
-/// Compile-time check that the four candidate walker fields keep their plain
-/// `FxHashMap` types when `walker-counts` is off.
+/// Compile-time check that `value_origins` is a dense `u32` column in every
+/// build and the three remaining candidate fields keep their plain `FxHashMap`
+/// types when `walker-counts` is off.
+const _: fn(&Walker<'_>) = |walker| {
+	let _: &Vec<u32> = &walker.value_origins;
+};
 #[cfg(not(feature = "walker-counts"))]
 const _: fn(&Walker<'_>) = |walker| {
-	let _: &FxHashMap<NodeId, crate::flow::values::ValueOrigins> = &walker.value_origins;
 	let _: &FxHashMap<NodeId, crate::flow::values::ValueOrigins> = &walker.reference_results;
 	let _: &FxHashMap<NodeId, Vec<provenance::CapturedOrigins>> = &walker.capture_origins;
 	let _: &FxHashMap<NodeId, Vec<effects::EffectEntry>> = &walker.closure_effects;
@@ -850,6 +854,10 @@ impl Walker<'_> {
 	/// is the type the context expects (a sink, a parameter), used for literal
 	/// adaptation and contextual typing; it is not a check (see [`Walker::sink`]).
 	pub fn check(&mut self, n: NodeId, expected: Option<TypeId>) -> TypeId {
+		// whether the node can run, by the flow (a store skips a result that can't)
+		if let Some(slot) = self.a.flags.get_mut(n.index()) {
+			slot.set(NodeFlags::UNREACHABLE, !self.body.flow.reachable);
+		}
 		let tree = Arc::clone(&self.tree);
 		let ty = match syntax::view(&tree, n) {
 			// structure (decl.rs)

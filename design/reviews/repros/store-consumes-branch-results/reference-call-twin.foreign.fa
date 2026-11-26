@@ -1,0 +1,13 @@
+-- E3h review C1 (pre-existing): the twin without a later read destroys the
+-- resource twice too: a collection reference can't become an owner
+type Handle = {
+ descriptor: Int32
+ function destroy = (self) => console.log("closed {self.descriptor}")
+}
+function first = (rows: Array<Handle>): Handle in rows throws IndexError => try rows[0]
+function test = (flag: Boolean) throws IndexError => {
+ let rows = [Handle { descriptor = 1 }]
+ let other = if flag { try first(rows) } else { Handle { descriptor = 2 } }
+ console.log(other.descriptor)
+}
+test(true) catch error => console.log("error")

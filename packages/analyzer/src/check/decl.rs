@@ -103,14 +103,14 @@ impl Walker<'_> {
 		// Value blocks are also checked directly by branches and function bodies,
 		// outside `check`, so publish their evaluated result at this boundary.
 		let origins = if result.0 == TypeId::NEVER {
-			Default::default()
+			crate::flow::values::OriginStore::EMPTY
 		} else {
 			result
 				.1
-				.map(|value| self.evaluated_origins(value))
-				.unwrap_or_default()
+				.map(|value| self.evaluated_origin_id(value))
+				.unwrap_or(crate::flow::values::OriginStore::EMPTY)
 		};
-		self.value_origins.insert(n, origins);
+		self.set_value_origins(n, origins);
 		// a task bound in the block ends with it: its borrows too (tasks.rs)
 		self.end_block_tasks(scope, result.1);
 		self.body.scope = parent;

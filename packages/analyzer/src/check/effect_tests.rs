@@ -282,21 +282,32 @@ fn a_value_read_by_code_that_runs_later_is_never_moved() {
 
 /// The `MOVE` flag of every read of a local named `items`, in source order.
 fn transfers(source: &str) -> Vec<bool> {
+	moves_of(source, "items")
+}
+
+/// The `MOVE` flag of every read of a local named `name` (a parameter's
+/// declaration is not a read), in source order.
+fn moves_of(source: &str, name: &str) -> Vec<bool> {
 	let (session, file) = analyze_source(source);
+	moves_in(&session, file, name)
+}
+
+fn moves_in(session: &Session, file: FileId, name: &str) -> Vec<bool> {
 	let tree = session.tree(file);
 	let analysis = session.analysis(file);
 	(0..tree.nodes.len())
 		.map(NodeId::new)
 		.filter(|&node| {
-			tree.text(node.index()) == "items"
+			let crate::symbols::Resolution::Local(symbol) = analysis.resolution(node) else {
+				return false;
+			};
+			let declaration = analysis.symbols().symbol(symbol).decl_node;
+			tree.text(node.index()) == name
 				&& matches!(
 					crate::syntax::view(tree, node),
 					crate::syntax::View::Name(_)
 				)
-				&& matches!(
-					analysis.resolution(node),
-					crate::symbols::Resolution::Local(_)
-				)
+				&& tree.spans[node.index()].start != tree.spans[declaration.index()].start
 		})
 		.map(|node| analysis.has_flags(node, crate::analysis::NodeFlags::MOVE))
 		.collect()
@@ -314,6 +325,133 @@ fn both_exclusive_branch_results_transfer_the_owner() {
 fn a_loop_back_edge_keeps_an_outer_owner_alive() {
 	let source = "function run = (count: Integer) => { let items = [1]\nfor index in 0..count { let held = items\nconsole.log(held) } }\n";
 	assert_eq!(transfers(source), [false]);
+}
+
+/// A parameter whose type its function consumes (a task, a value holding
+/// one) is owned like a `let`: its store at a last use moves it, a function
+/// that never stores it drops it (`moves.rs`).
+#[test]
+fn a_consumed_parameter_moves_at_its_last_use() {
+	let header = "type Holder = { task: Task<Integer> }\nasync function compute = (value: Integer): Integer => value + 1\n";
+	let returned = "function same = (task: Task<Integer>): Task<Integer> => task\n";
+	assert_eq!(moves_of(&format!("{header}{returned}"), "task"), [true]);
+	let stored = "function hold = (task: Task<Integer>): Holder => Holder { task = task }\n";
+	assert_eq!(moves_of(&format!("{header}{stored}"), "task"), [true]);
+	let declared =
+		"function keep = (task: Task<Integer>): Integer => {\n\tlet kept = task\n\t0\n}\n";
+	assert_eq!(moves_of(&format!("{header}{declared}"), "task"), [true]);
+	let pushed = "function collect = (task: Task<Integer>): Array<Task<Integer>> => {\n\tmutable tasks: Array<Task<Integer>> = []\n\ttasks.push(task)\n\ttasks\n}\n";
+	assert_eq!(moves_of(&format!("{header}{pushed}"), "task"), [true]);
+	let branches = "function pick = (task: Task<Integer>, flag: Boolean): Task<Integer> => if flag { Holder { task = task }.task } else { task }\n";
+	assert_eq!(
+		moves_of(&format!("{header}{branches}"), "task"),
+		[true, true]
+	);
+	// awaited, given to a call, never used: no store (the operand of an
+	// operation that consumes it is not one yet, `design/todo.md`)
+	let given = "function same = (task: Task<Integer>): Task<Integer> => task\nfunction twice = (task: Task<Integer>): Task<Integer> => same(same(task))\n";
+	assert_eq!(moves_of(&format!("{header}{given}"), "task"), [true, false]);
+	let awaited =
+		"async function wait = (task: Task<Integer>): Integer => await task catch error => -1\n";
+	assert_eq!(moves_of(&format!("{header}{awaited}"), "task"), [false]);
+	let ignored = "function ignore = (task: Task<Integer>): Integer => 0\n";
+	assert_eq!(
+		moves_of(&format!("{header}{ignored}"), "task"),
+		Vec::<bool>::new()
+	);
+}
+
+/// One test for lets and parameters: a binding its function owns moves
+/// when its copy copies memory or when it can't be copied (a bare task).
+#[test]
+fn a_value_that_cannot_be_copied_moves_like_a_parameter() {
+	let header = "async function compute = (value: Integer): Integer => value + 1\n";
+	let local =
+		"function begin = (): Task<Integer> => {\n\tlet task = start compute(1)\n\ttask\n}\n";
+	assert_eq!(moves_of(&format!("{header}{local}"), "task"), [true]);
+	let parameter = "function same = (task: Task<Integer>): Task<Integer> => task\n";
+	assert_eq!(moves_of(&format!("{header}{parameter}"), "task"), [true]);
+}
+
+/// A default value may read the parameters before it, never take one: the
+/// body owns it (`MEM002`); a value that can be copied is copied there.
+#[test]
+fn a_default_value_cannot_take_a_parameter() {
+	let taken = include_str!(
+		"../../../../design/reviews/repros/moves-consumed-parameters/default-store-previous.fa"
+	);
+	assert_default_takes(taken);
+	let header = "async function compute = (value: Integer): Integer => value + 1\nfunction same = (tasks: Array<Task<Integer>>): Array<Task<Integer>> => tasks\n";
+	let taking = [
+		// the default itself, in a declaration, a method, a function literal
+		"function keep = (tasks: Array<Task<Integer>>, other: Array<Task<Integer>> = tasks): Integer => tasks.length + other.length\n",
+		"function keep = (task: Task<Integer>, other: Task<Integer> = task): Task<Integer> => other\n",
+		"type Example = {\n\tvalue: Integer\n\tfunction keep = (self, tasks: Array<Task<Integer>>, other: Array<Task<Integer>> = tasks): Integer => self.value + other.length\n}\n",
+		"function apply = (callback: (tasks: Array<Task<Integer>>) => Integer): Integer => 0\nconsole.log(apply((tasks: Array<Task<Integer>>, other: Array<Task<Integer>> = tasks): Integer => other.length))\n",
+		// given to a call that consumes it
+		"function keep = (tasks: Array<Task<Integer>>, other: Array<Task<Integer>> = same(tasks)): Integer => other.length\n",
+	];
+	for source in taking {
+		assert_default_takes(&format!("{header}{source}"));
+	}
+	let copied = "function keep = (items: Array<Integer>, count: Integer = do {\n\tlet other = items\n\tother.length\n}): Integer => count\nconsole.log(keep([1]))\n";
+	assert!(!codes(copied).contains(&"MEM002"));
+	let read = "function keep = (tasks: Array<Task<Integer>>, count: Integer = tasks.length): Integer => count\nconsole.log(keep([]))\n";
+	assert!(!codes(read).contains(&"MEM002"));
+	let unreachable = include_str!(
+		"../../../../design/reviews/repros/moves-consumed-parameters/default-dead-branch.fa"
+	);
+	assert!(
+		!codes(unreachable).contains(&"MEM002"),
+		"{:?}",
+		messages(unreachable)
+	);
+	let copied_directly = "function keep = (items: Array<Integer>, other: Array<Integer> = items): Integer => items.length + other.length\nconsole.log(keep([1]))\n";
+	assert!(!codes(copied_directly).contains(&"MEM002"));
+}
+
+fn assert_default_takes(source: &str) {
+	let found = messages(source);
+	assert!(
+		found
+			.iter()
+			.any(|message| message.starts_with("MEM002 a default value can't take the parameter")),
+		"{source}\n{found:?}"
+	);
+}
+
+/// A store a later event may read keeps the copy decision of a `let`: in a
+/// loop, before a local function that reads it runs (both refused for a
+/// value that can't be copied, `MEM002`).
+#[test]
+fn a_consumed_parameter_read_later_is_not_moved() {
+	let header = "type Holder = { task: Task<Integer> }\n";
+	let looped = "function collect = (task: Task<Integer>, count: Integer): Array<Task<Integer>> => {\n\tmutable tasks: Array<Task<Integer>> = []\n\tfor index in 0..count {\n\t\ttasks.push(task)\n\t}\n\ttasks\n}\n";
+	let source = format!("{header}{looped}");
+	assert_eq!(moves_of(&source, "task"), [false]);
+	assert!(codes(&source).contains(&"MEM002"));
+	let local = "function hold = (tasks: Array<Task<Integer>>): Array<Array<Task<Integer>>> => {\n\tfunction count = (): Integer => tasks.length\n\tmutable all: Array<Array<Task<Integer>>> = []\n\tall.push(tasks)\n\tconsole.log(count())\n\tall\n}\n";
+	assert_eq!(moves_of(local, "tasks"), [false, false]);
+	assert!(codes(local).contains(&"MEM002"));
+}
+
+/// The rule is by category: a value holding a task is consumed (moved), a
+/// resource parameter is borrowed (never moved, `MEM002` when stored).
+#[test]
+fn a_parameter_moves_by_the_category_of_its_type() {
+	let unique = "function keep = (tasks: Array<Task<Integer>>, flag: Boolean): Array<Task<Integer>> => {\n\tconsole.log(tasks.length)\n\tif flag { tasks } else { [] }\n}\n";
+	assert_eq!(moves_of(unique, "tasks"), [false, true]);
+	let resource = "type Handle = {\n\tid: Integer\n\tfunction destroy = (self) => {\n\t\tconsole.log(self.id)\n\t}\n}\nfunction keep = (handle: Handle): Integer => {\n\tlet kept = handle\n\t0\n}\n";
+	let mut session = Session::new();
+	let file = session.set_source("handle.foreign", std::sync::Arc::from(resource));
+	session.analyze_file(file);
+	assert_eq!(moves_in(&session, file, "handle"), [false]);
+	let diagnostics = session.diagnostics(file);
+	assert!(
+		diagnostics
+			.iter()
+			.any(|diagnostic| diagnostic.code.id == "MEM002")
+	);
 }
 
 #[test]
@@ -473,5 +611,48 @@ fn copying_a_closure_keeps_its_escape_checks() {
 			"type Action = () => Void\nfunction make = (): Action => { mutable count = 0\nfunction change = () => { count += 1 }\ncopy change }\n"
 		),
 		["REF021"]
+	);
+}
+
+/// A value that leaves through a result position (a branch, a block, a
+/// loop's `break` value) leaves as it would written directly: a task taken
+/// there is consumed (`MEM002` on a later read), and the last use of a
+/// local there moves.
+#[test]
+fn a_store_takes_each_result_of_its_value() {
+	let branch = include_str!(
+		"../../../../design/reviews/repros/moves-consumed-parameters/store-of-a-branch.fa"
+	);
+	assert!(codes(branch).contains(&"MEM002"), "{:?}", messages(branch));
+	let header = "function make = (): Array<Integer> => [1]\n";
+	let moved = [
+		"function pick = (flag: Boolean): Array<Integer> => {\n\tlet items = make()\n\tlet other = if flag { items } else { [] }\n\tother\n}\n",
+		"function pick = (count: Integer): Array<Integer> => {\n\tlet items = make()\n\tlet other = loop {\n\t\tif count > 0 {\n\t\t\tbreak items\n\t\t}\n\t\tbreak []\n\t}\n\tother\n}\n",
+	];
+	for source in moved {
+		assert_eq!(
+			moves_of(&format!("{header}{source}"), "items"),
+			[true],
+			"{source}"
+		);
+	}
+	// a result the checker knows can't run takes nothing, whatever wraps it
+	let task_header = "async function compute = (value: Integer): Integer => value + 1\n";
+	let dead = [
+		"function test = (tasks: Array<Task<Integer>>): Integer => {\n\tlet other = if false { ((tasks)) } else { [] }\n\tother.length + tasks.length\n}\n",
+		"function test = (tasks: Array<Task<Integer>>, count: Integer): Integer => {\n\tlet other = if count == 0 { when count is {\n\t\t1 => tasks\n\t\telse => []\n\t} } else { [] }\n\tother.length + tasks.length\n}\n",
+	];
+	for source in dead {
+		let source = format!("{task_header}{source}");
+		assert!(
+			!codes(&source).contains(&"MEM002"),
+			"{source}\n{:?}",
+			messages(&source)
+		);
+	}
+	let read_later = "function pick = (flag: Boolean): Integer => {\n\tlet items = make()\n\tlet other = if flag { items } else { [] }\n\tother.length + items.length\n}\n";
+	assert_eq!(
+		moves_of(&format!("{header}{read_later}"), "items"),
+		[false, false]
 	);
 }

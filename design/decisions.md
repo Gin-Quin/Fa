@@ -3731,3 +3731,82 @@ The lead's rule (one mechanism for E7b's analyzer rule and E7d), and the impleme
   evaluates it, `lower/objects.rs`, `object_literal`: `owned_as`; Bun and compile time agree on the probe). Not held
   and not verified natively: the items of a literal, the operands of an operator, the parts of a template, the
   arguments of a spread (follow-up in `todo.md`).
+
+## Wave E, third part: the held references, and a gate the lead wrote wrongly (lead, 2026-11-25)
+
+- **The held reference is a row of the table of `use`.** The mechanism decided at 17:15 was implemented by a
+  second engineer in ninety minutes after four rounds of case patches by the first: `hold` gives an evaluated
+  node a symbol with no name and its state through the tail of `check_use`; `release` asks a named reference's
+  own row again, whatever declared it, and reports an unnamed one at the operation that invalidated it. The
+  callers are the steps of a target, the three assignment forms, arguments and receivers, and index reads;
+  nothing is held unless a later sibling can run code. Its oracle (the reviewers' pairs: an assignment or a call
+  against its twin written with `use` and `let`) shows no pair accepted on one side and refused on the other,
+  except the decided stricter case (a later step or the value that assigns the root).
+- **Positions not yet covered are a second task, from a list**, not more cases found one review at a time:
+  literal items, operator operands, template parts, spread arguments, factory calls, optional method receivers.
+- **K3 is adopted against its own gate.** The task said: roll back unless peak memory at 2,000 files goes down.
+  It did not (flat, inside the swing), and the engineer and the reviewer rolled it back correctly. But the same
+  measurements show the check 4 to 8% faster on every workload, memory 6 to 8 MB lower on large files, and
+  identical diagnostics. Speed of checking is the first design rule: the gate named the wrong quantity. A gate
+  says what must not get worse and what must get better **among several quantities**, and the lead reads the
+  whole result before applying it.
+  The lead's own series on the final head, machine quiet (load 1 to 3, nine alternating pairs): at 2,000 files
+  with five workers, the configuration the 512 MB rule is about, peak memory 472 → 435 MB (every pair lower, by
+  12 to 60 MB) and CPU −5.8%; with one worker CPU −2.9% and memory +14 MB (280 → 294 MB, a steady difference,
+  not explained: a question for the performance track, far from the limit); `chain400.fa` −8 MB and −2.2% CPU,
+  `plain400.fa` −6 MB and −5.0%.
+- **A held step is a place, and its loads happen at its use** (native, E7b). `team.members[renew(team)] = 7`,
+  where `renew` replaces the array of the field, is accepted (its twin with `use members = team.members` is, and
+  writes the new array on Bun and at compile time); the native lowering loaded the array's header before the
+  index and wrote the freed one. `index_place` computes the receiver's place, evaluates the index, then loads.
+  A step that designates an element is an address into a buffer: the analyzer refuses what would invalidate it.
+- **A value that cannot be copied is taken only from a place its taker owns** (E3i, from the review of E3h): the
+  consumption check recognizes a name or a field of a name by syntax and lets every other form through as if it
+  were a fresh value (an optional chain, a field of a conditional target, a call returning a reference: double
+  destruction or a crash natively). It is decided by the resolved origins of the result: fresh, or a whole
+  owned place that is then taken; a value that designates someone else's storage is refused, and the message
+  names the owning removal operation to use.
+- **The JavaScript runtime's style is checked, not parsed.** A top-level declaration of a runtime chunk declares
+  one name in a form the extraction reads; `var` and escaped identifiers are refused. (A simpler rule exists if
+  this guard grows again: reserve the prefix `fa` followed by a capital for the runtime, and rename any such
+  name of a program.)
+
+## Blaze: not a tool for this workspace now; five measured steps for Fa's own edit-to-run time (lead, 2026-11-26)
+
+The owner asked whether Blaze (github.com/indexable-inc/blaze: Rust rebuilt in milliseconds by compiling only the
+changed functions) should build this workspace, and whether its ideas can give the Fa compiler fast incremental
+builds. The reading is [`reviews/reading-blaze-2026-11-26.md`](reviews/reading-blaze-2026-11-26.md).
+
+- **As a tool: no, for now.** Its measured peak memory on Linux x86-64 is 5.8 to 7.6 GB for projects of our size
+  (helix, nushell, biome), per project instance, and five or six engineers build in separate worktrees on 30 GB;
+  it compiles with its own nightly and its own front end, so clippy, the `deprecated` boundary and the
+  compile-fail tests still need cargo at every landing; and its repository head is a rewrite in which `build`
+  does not exist and `run` and `test` write no executable, while our suites launch `fa` and `fa-native`
+  thousands of times. What costs us is elsewhere: build directories of 27 to 51 GB per bench (stale variants of
+  our own crates, full debug information, no `[profile]` section), which is task 46.
+- **For Fa's compiler: the central idea is already there** (an interface hash per unit, objects keyed by
+  source, the dependencies' interface hashes, options and the whole-program facts actually read). The reading's
+  list of what not to take is adopted: no resident process holding gigabytes, no second linker or code
+  generator, no migration of a running native program's state.
+- **Adopted as tasks, in this order, each a measurement with a gate before any mechanism:** the time from a
+  saved file to the first output, by stage, on a 100-file package (the watcher polls every 150 ms today); the
+  identity of the compiler in the key of a cached object, computed, not bumped by hand (it was task 20); a
+  bounded reuse of the previous analysis between two native builds; an oracle that compares an incremental
+  result with a clean one over a sequence of edits; and a census that says whether compiling one function alone
+  would beat the file as the unit. **The file (or the cycle of files) stays the unit of recompilation** until
+  that census says that unchanged bodies cost more than 20 ms and 30% of an edit.
+
+## Between the evaluation of a held reference and its use, nothing may assign what it goes through (lead, 2026-11-26)
+
+Reverses the sentence "a held step is a place, and its loads happen at its use" written above the same night.
+That sentence followed the twin faithfully (`use members = team.members` survives `team.members = […]` and sees
+the new array), and each instance then cost an engine: the native lowering had to load a header after the index
+(and nearly lost a vectorization), JavaScript loads the old element (`rows[0][replace()] = 9` prints differently
+on Bun and natively), a `Bytes` field differs the same way, and a union member switched by a later operand
+crashed natively. The rule that needs no engine: **a later step, a later argument or the value may neither
+invalidate a held reference nor assign the place it designates or a place it goes through** (the root, a field,
+an element, a union or optional payload on its path): `REF013`, fix: compute it first with `let`. The moment a
+step's content is loaded is then not observable. It is the stricter case already decided for the root variable,
+generalized; an assignment or a call is never looser than its twin, and is stricter exactly here. Still
+accepted: growth of the root by a later step; a later operand that adds other keys to a map of which an entry
+is held (map slots are stable; natively the map type of such a step counts as referenced).

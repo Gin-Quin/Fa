@@ -1211,7 +1211,7 @@ impl Walker<'_> {
 
 	/// A module-level value seen from a function: every call reads the same
 	/// one, so none can take it.
-	fn is_module_value(&self, symbol: SymbolId) -> bool {
+	pub(crate) fn is_module_value(&self, symbol: SymbolId) -> bool {
 		!self.body.functions.is_empty() && self.is_module_level(symbol)
 	}
 

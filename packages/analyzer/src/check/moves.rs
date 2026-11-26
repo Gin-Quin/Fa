@@ -26,7 +26,7 @@ use smallvec::{SmallVec, smallvec};
 use self::graph::Graph;
 use crate::analysis::NodeFlags;
 use crate::check::Walker;
-use crate::ids::{NodeId, ScopeId, SymbolId, TypeId};
+use crate::ids::{NodeId, PlaceId, ScopeId, SymbolId, TypeId};
 use crate::symbols::{Resolution, SymbolKind};
 use crate::syntax::{NodeList, View};
 use crate::types::TypeKind;
@@ -66,16 +66,71 @@ impl Walker<'_> {
 	/// `let`, and takes what it holds that can't be copied. A later
 	/// sibling that reads or writes the source is a later use (`graph.rs`).
 	pub(crate) fn note_literal_stores(&mut self, items: NodeList<'_>) {
-		for item in items.iter() {
-			let value = match self.view(item) {
+		let values: SmallVec<[NodeId; 8]> = items
+			.iter()
+			.filter_map(|item| match self.view(item) {
 				View::Assignment { value, .. } => value,
 				View::Function { .. } | View::TypeDecl { .. } | View::Spread(_) => None,
 				_ => Some(item),
-			};
-			if let Some(value) = value {
-				self.note_copy_site(value);
+			})
+			.collect();
+		for (index, &value) in values.iter().enumerate() {
+			let consumed = self.body.flow.consumed.len();
+			let fields = self.body.flow.moved_fields.len();
+			self.note_copy_site(value);
+			// the items are stored in the order they are written: a later
+			// one can't use what this one took
+			let mut taken: SmallVec<[PlaceId; 2]> = (self.body.flow.moved_fields[fields..].iter())
+				.map(|&(place, _)| place)
+				.collect();
+			for index in consumed..self.body.flow.consumed.len() {
+				let symbol = self.body.flow.consumed[index].0;
+				taken.push(self.places.symbol(symbol));
+			}
+			if taken.is_empty() {
+				continue;
+			}
+			for &later in &values[index + 1..] {
+				if let Some(read) = self.use_of_places(later, &taken) {
+					let text = self.tree.text(read.index()).to_string();
+					let message = format!(
+						"`{text}` is used after the item on line {} took it: the items of a literal are stored in the order they are written, and its value can't be copied; use it before that item",
+						self.line_of(value)
+					);
+					let diagnostic = self.diagnostic(
+						&crate::diagnostics::codes::advanced::MEM002,
+						read,
+						message,
+					);
+					self.report_flow(diagnostic);
+				}
 			}
 		}
+	}
+
+	/// The first node of `node` that uses one of `places`, a part of one or
+	/// a whole holding one; a field access designating another place is not.
+	fn use_of_places(&mut self, node: NodeId, places: &[PlaceId]) -> Option<NodeId> {
+		if matches!(
+			self.view(node),
+			View::Name(_) | View::Access { .. } | View::OptionalAccess { .. }
+		) {
+			let designated = self.places_of(node);
+			let overlaps = designated.iter().any(|&place| {
+				places.iter().any(|&taken| {
+					self.places.is_at_or_below(place, taken)
+						|| self.places.is_at_or_below(taken, place)
+				})
+			});
+			if overlaps {
+				return Some(node);
+			}
+			if !designated.is_empty() {
+				return None;
+			}
+		}
+		let tree = std::sync::Arc::clone(&self.tree);
+		crate::syntax::children(&tree, node).find_map(|child| self.use_of_places(child, places))
 	}
 
 	/// Visits the values a stored value may result in, each stored as if

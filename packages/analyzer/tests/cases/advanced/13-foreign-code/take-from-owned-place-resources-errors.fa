@@ -67,6 +67,16 @@ function moduleOptionalChain = () => {
 	let given = sharedHolder?.handle -- error: MEM002
 	console.log(given?.descriptor ?? 0)
 }
+function literalTwice = () => {
+	let handle = Handle { descriptor = 14 }
+	let rows = [handle, handle] -- error: MEM002
+	console.log(rows.length)
+}
+function literalSiblingRead = () => {
+	let handle = Handle { descriptor = 15 }
+	let pair = (handle, handle.descriptor) -- error: MEM002
+	console.log(pair[1])
+}
 -- file: Handle.foreign.fa
 export type = {
 	descriptor: Int32

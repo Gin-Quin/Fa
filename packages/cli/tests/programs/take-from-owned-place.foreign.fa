@@ -5,6 +5,7 @@ type Handle = {
 	function destroy = (self) => console.log("closed {self.descriptor}")
 }
 type Holder = { handle: Handle }
+type Labelled = { handle: Handle, label: String }
 function parenthesized = () => {
 	let holder = Holder { handle = Handle { descriptor = 1 } }
 	let other = (holder).handle
@@ -36,6 +37,21 @@ literals() -- prints: 2 9
 -- prints: closed 9
 -- prints: closed 7
 -- prints: closed 8
+function inOrder = () => {
+	let first = Handle { descriptor = 10 }
+	let second = Handle { descriptor = 11 }
+	let rows = [first, second]
+	let handle = Handle { descriptor = 12 }
+	let pair = (handle.descriptor, handle)
+	let holder = Labelled { handle = Handle { descriptor = 13 }, label = "a" }
+	let both = (holder.handle, holder.label)
+	console.log(rows.length, pair[0], both[1])
+}
+inOrder() -- prints: 2 12 a
+-- prints: closed 13
+-- prints: closed 12
+-- prints: closed 10
+-- prints: closed 11
 parenthesized() -- prints: 1
 -- prints: closed 1
 eachBranch(true) -- prints: 2

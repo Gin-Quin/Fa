@@ -351,23 +351,55 @@ impl<'a> Lowerer<'a> {
 		slot
 	}
 
-	/// The statements that evaluate the keys of `place` into temporaries,
-	/// left to right, and the place that reads them: an assignment evaluates
-	/// its target once, before its value.
-	fn keys_once(&mut self, mut place: Place) -> (Vec<Expr>, Place) {
+	/// The statements that evaluate the target of an assignment before its
+	/// value, left to right, each step once and with its check: every key
+	/// goes to a temporary, after a read of the steps before it (an index out
+	/// of bounds, a missing key fails there); a last read checks the whole
+	/// place, except a new key of a map in the last step, left to the write.
+	/// Returns them and the place that reads the temporaries.
+	fn target_first(&mut self, target: NodeId, mut place: Place) -> (Vec<Expr>, Place) {
 		let mut statements = Vec::new();
-		for step in &mut place.steps {
-			let (Step::Index(key) | Step::Key(key)) = step else {
+		let mut checked = 0;
+		for position in 0..place.steps.len() {
+			let (Step::Index(key) | Step::Key(key)) = &place.steps[position] else {
 				continue;
 			};
 			if matches!(key, Expr::Const(_)) {
 				continue;
 			}
+			Self::check_steps(&mut statements, &place, &mut checked, position);
 			let slot = self.temp();
+			let (Step::Index(key) | Step::Key(key)) = &mut place.steps[position] else {
+				continue;
+			};
 			let key = std::mem::replace(key, Expr::Local(slot));
 			statements.push(Expr::Let(slot, key.boxed()));
 		}
+		let inserts = matches!(
+			syntax::view(self.tree, self.strip_groups(target)),
+			View::Index { target: map, .. } if matches!(
+				self.types().kind(self.a.type_of(map)),
+				TypeKind::Collection(CollKind::Map | CollKind::GrowingMap, ..)
+			)
+		);
+		let end = place.steps.len().saturating_sub(usize::from(inserts));
+		Self::check_steps(&mut statements, &place, &mut checked, end);
 		(statements, place)
+	}
+
+	/// A read of `place` up to `end` when a step from `checked` on may fail.
+	fn check_steps(statements: &mut Vec<Expr>, place: &Place, checked: &mut usize, end: usize) {
+		let unchecked = &place.steps[*checked..end];
+		if unchecked
+			.iter()
+			.any(|step| matches!(step, Step::Index(_) | Step::Key(_)))
+		{
+			statements.push(Expr::Read(Place {
+				slot: place.slot,
+				steps: place.steps[..end].to_vec(),
+			}));
+		}
+		*checked = end.max(*checked);
 	}
 
 	fn types(&self) -> &TypeStore {
@@ -1135,7 +1167,7 @@ impl<'a> Lowerer<'a> {
 		let Some(place) = self.place(target) else {
 			return self.unsupported("this assignment");
 		};
-		let (mut statements, place) = self.keys_once(place);
+		let (mut statements, place) = self.target_first(target, place);
 		let assignment = self.compound_step(op, target, place, value);
 		statements.push(assignment);
 		Expr::Block(statements)
@@ -1471,7 +1503,7 @@ impl<'a> Lowerer<'a> {
 		};
 		match self.place(target) {
 			Some(place) => {
-				let (mut statements, place) = self.keys_once(place);
+				let (mut statements, place) = self.target_first(target, place);
 				let value = self.expr(value);
 				statements.push(Expr::Assign(place, value.boxed()));
 				Expr::Block(statements)
@@ -1491,7 +1523,7 @@ impl<'a> Lowerer<'a> {
 		let View::Object { items } = syntax::view(self.tree, value) else {
 			return self.unsupported("this `.=`");
 		};
-		let (mut statements, place) = self.keys_once(place);
+		let (mut statements, place) = self.target_first(target, place);
 		let mut assignments = Vec::new();
 		for item in items.iter() {
 			let (field, field_value) = match syntax::view(self.tree, item) {

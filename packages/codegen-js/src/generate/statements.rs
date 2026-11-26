@@ -991,29 +991,49 @@ impl Generator<'_> {
 			}
 			return;
 		}
-		if let View::Index { index, .. } = self.view(target_node)
+		if let View::Index {
+			target: container,
+			index,
+		} = self.view(target_node)
 			&& self.index_needs_normalizing(target_node, index)
 			&& !self.needs_statements(value)
 		{
-			// `faIndexSet(items, index, value)`: the place, then the value, then the check
-			let View::Index {
-				target: container,
-				index,
-			} = self.view(target_node)
-			else {
+			let parts = self.in_order(&[container, index], |g, node| g.expr(node));
+			let (lines, (pure, stored)) = self.capture(|g| {
+				let computed = g.expr(value);
+				(computed.pure, g.copy_stored(value, computed))
+			});
+			let pure = pure && lines.is_empty();
+			let drop = self.drop_function(self.type_of(target_node));
+			// a value without effects: `faIndexSet(items, index, value)`, whose
+			// check at the write can't be told from a check before the value
+			if pure {
+				let helper = self.helper("faIndexSet");
+				let drop = drop.map(|drop| format!(", {drop}")).unwrap_or_default();
+				self.out.line(format!(
+					"{helper}({}, {}, {}{drop});",
+					parts[0].text, parts[1].text, stored.text
+				));
+				return;
+			}
+			// otherwise the index is checked before the value is computed
+			let items = self.keep_place_part(container, parts[0].clone());
+			let helper = self.helper("faNormalizeIndex");
+			let position = self.temp();
+			let item = format!("{}[{position}]", items.primary_text());
+			self.out.line(format!(
+				"const {position} = {helper}({}.length, {});",
+				items.primary_text(),
+				parts[1].text
+			));
+			self.out.append(lines);
+			let Some(drop) = drop else {
+				self.out.line(format!("{item} = {};", stored.text));
 				return;
 			};
-			let values = self.in_order(&[container, index, value], |g, node| g.expr(node));
-			let stored = self.copy_stored(value, values[2].clone());
-			let helper = self.helper("faIndexSet");
-			let drop = self
-				.drop_function(self.type_of(target_node))
-				.map(|drop| format!(", {drop}"))
-				.unwrap_or_default();
-			self.out.line(format!(
-				"{helper}({}, {}, {}{drop});",
-				values[0].text, values[1].text, stored.text
-			));
+			let replacement = self.keep(stored);
+			self.out.line(format!("{drop}({item});"));
+			self.out.line(format!("{item} = {};", replacement.text));
 			return;
 		}
 		let Some(place) = self.place(target_node, !self.needs_statements(value)) else {

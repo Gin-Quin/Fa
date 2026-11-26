@@ -23,6 +23,7 @@ use smallvec::SmallVec;
 
 use crate::analysis::NodeFlags;
 use crate::check::Walker;
+use crate::check::effects::Assigns;
 use crate::diagnostics::codes::advanced::{
 	REF001, REF002, REF003, REF004, REF005, REF006, REF007, REF011, REF022, REF023,
 };
@@ -32,6 +33,18 @@ use crate::ids::{NodeId, PlaceId, SymbolId, TypeId};
 use crate::symbols::{DeclState, Resolution, Symbol, SymbolKind};
 use crate::syntax::{self, Name, NodeList, View};
 use crate::types::{CollKind, TypeKind};
+
+/// A reference held from where it is evaluated to where it is used
+/// ([`Walker::hold`]).
+pub(crate) struct Held {
+	/// The evaluated expression.
+	node: NodeId,
+	/// Its row in `FlowState::refs`: the symbol of a name, or the symbol
+	/// with no name declared by `node`.
+	symbol: SymbolId,
+	/// The operation that replaced the variable it was loaded from.
+	replaced: Option<NodeId>,
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ReferenceReach {
@@ -100,22 +113,8 @@ impl Walker<'_> {
 		// declaring the name again: only over an invalidated `use`
 		self.check_declared_again(n, name, symbol);
 		if let Some(place) = place {
-			self.aliases.insert(symbol, place);
+			self.bind_reference(symbol, place, origins, value);
 			if self.body.flow.reachable {
-				let designated = place;
-				let places = origins.into_iter().collect();
-				let origins_id = self.evaluated_origin_id(value);
-				let evaluated = self.facts.origins.get(origins_id);
-				let state = self.facts.refs.state(RefState {
-					opaque: evaluated.opaque,
-					bounds: evaluated.bounds.iter().copied().collect(),
-					readonly: evaluated.readonly,
-					absent: evaluated.absent,
-					places,
-					..RefState::valid(designated)
-				});
-				self.body.flow.set_ref_state(symbol, state);
-				self.bind_reference_identity(symbol, value);
 				// the narrowing of the place, as a fact of the alias
 				let declared_ty = self.a.symbols.symbol(symbol).ty;
 				let narrowed = self.s.types.widen(actual);
@@ -133,6 +132,240 @@ impl Walker<'_> {
 			}
 		}
 		TypeId::VOID
+	}
+
+	/// Makes `symbol` a valid reference to `place`, the place of the
+	/// evaluated expression `value` (`origins`: its places): what `use symbol
+	/// = value` declares, and what [`Walker::hold`] holds without a name.
+	fn bind_reference(
+		&mut self,
+		symbol: SymbolId,
+		place: PlaceId,
+		origins: Vec<PlaceId>,
+		value: NodeId,
+	) {
+		self.aliases.insert(symbol, place);
+		if !self.body.flow.reachable {
+			return;
+		}
+		let origins_id = self.evaluated_origin_id(value);
+		let evaluated = self.facts.origins.get(origins_id);
+		let state = self.facts.refs.state(RefState {
+			opaque: evaluated.opaque,
+			bounds: evaluated.bounds.iter().copied().collect(),
+			readonly: evaluated.readonly,
+			absent: evaluated.absent,
+			places: origins.into_iter().collect(),
+			..RefState::valid(place)
+		});
+		self.body.flow.set_ref_state(symbol, state);
+		self.bind_reference_identity(symbol, value);
+	}
+
+	// ── holding references ────────────────────────────────────────────────
+
+	/// Holds the evaluated `value` until [`Walker::release`], where it is
+	/// used: `rows[0]` in `rows[0][f()] = 7` (until the store) and in
+	/// `show(rows[0], f())` (until the call) are what `use step = rows[0]`
+	/// is until `step` is read. A name that designates a reference is asked
+	/// its own state again there; anything else is a reference with no name,
+	/// declared as `use` declares one, so whatever invalidates a `use`
+	/// invalidates it. A variable written as itself is held when `loaded`.
+	pub(crate) fn hold(&mut self, value: NodeId, loaded: bool) {
+		let node = self.strip_groups(value);
+		if self.held.last().is_some_and(|held| held.node == node) {
+			return;
+		}
+		if matches!(self.view(node), View::Name(_)) {
+			if let Resolution::Local(symbol) = self.a.resolution(node)
+				&& self.body.flow.ref_state(symbol).is_some()
+			{
+				return self.held.push(Held {
+					node,
+					symbol,
+					replaced: None,
+				});
+			}
+			if !loaded {
+				return;
+			}
+		}
+		let origins = self.reference_origins(value);
+		self.hold_places(node, origins, self.type_of(value));
+	}
+
+	/// [`Walker::hold`] of what is not a named reference: the reference with
+	/// no name that `node` declares, to `places` (none: a value that
+	/// references nothing is not held).
+	fn hold_places(&mut self, node: NodeId, places: Vec<PlaceId>, ty: TypeId) {
+		let Some(&place) = places.first().filter(|_| self.body.flow.reachable) else {
+			return;
+		};
+		let symbol = match self.unnamed.get(&node) {
+			Some(&symbol) => symbol,
+			None => {
+				let name = self.s.types.syms.intern("");
+				let symbol = Symbol::new(name, SymbolKind::Use, node, self.span(node));
+				let symbol = self.a.symbols.unnamed(symbol);
+				self.unnamed.insert(node, symbol);
+				symbol
+			}
+		};
+		self.a.symbols.symbol_mut(symbol).ty = ty;
+		self.bind_reference(symbol, place, places, node);
+		self.held.push(Held {
+			node,
+			symbol,
+			replaced: None,
+		});
+	}
+
+	/// The use of the references held since `mark`, which are let go: the
+	/// first one invalidated since its evaluation is reported, a named one
+	/// as at any read (`REF001`), an unnamed one or a replaced variable at
+	/// the operation that did it (`REF013`), with the fix of computing that
+	/// operation first.
+	pub(crate) fn release(&mut self, mark: usize) {
+		let mut reported = !self.body.flow.reachable;
+		while self.held.len() > mark {
+			let held = self.held.remove(mark);
+			let unnamed = self.a.symbols.symbol(held.symbol).decl_node == held.node;
+			let invalidated = self
+				.body
+				.flow
+				.ref_state(held.symbol)
+				.and_then(|state| self.facts.refs.get(state).invalidated);
+			if unnamed {
+				self.body.flow.refs.retain(|entry| entry.0 != held.symbol);
+			}
+			let stale = match (invalidated, held.replaced) {
+				(Some((by, true)), _) => Some((by, "may invalidate")),
+				(Some((by, false)), _) => Some((by, "invalidates")),
+				(None, Some(by)) => Some((by, "may replace what holds")),
+				(None, None) => None,
+			};
+			let Some((by, verb)) = stale.filter(|_| !reported) else {
+				continue;
+			};
+			reported = true;
+			if !unnamed && invalidated.is_some() {
+				self.check_reference_valid(held.node, held.symbol, None);
+				continue;
+			}
+			let operation = self.operation_text(by);
+			let message = format!(
+				"`{operation}` (line {}) {verb} `{}`, which is evaluated before it and used after it: compute the operation first with `let`",
+				self.line_of(by),
+				self.tree.text(held.node.index())
+			);
+			let diagnostic =
+				self.diagnostic(&crate::diagnostics::codes::advanced::REF013, by, message);
+			self.report_flow(diagnostic);
+		}
+	}
+
+	/// The operation `n` may assign `place` or what is below it (`assigns`:
+	/// an assignment, a `reuse`, a function that does one): a held reference
+	/// that designates such a place or goes through it was loaded before,
+	/// and is stale. An index or a key that only may be the same is another.
+	pub(crate) fn assign_held(&mut self, place: PlaceId, n: NodeId, assigns: Assigns) {
+		if self.held.is_empty() || assigns == Assigns::Nothing {
+			return;
+		}
+		let below = assigns == Assigns::Below;
+		let variable = self.place_symbol(place);
+		let assigned = self.canonical_reference_place(place);
+		let prefix = self.place_steps(assigned);
+		for index in 0..self.held.len() {
+			let symbol = self.held[index].symbol;
+			let places = match self.body.flow.ref_state(symbol) {
+				Some(state) => self.facts.refs.get(state).places.to_vec(),
+				None => Vec::new(),
+			};
+			// a `reuse` moves the reference the expression starts from
+			let mut through = !below
+				&& prefix.is_empty()
+				&& variable.is_some()
+				&& self.root_symbol(self.held[index].node) == variable;
+			for designated in places {
+				let designated = self.canonical_reference_place(designated);
+				let steps = self.place_steps(designated);
+				through |= self.places.get(designated).root == self.places.get(assigned).root
+					&& steps.starts_with(&prefix)
+					&& !(below && steps.len() == prefix.len());
+			}
+			if through {
+				self.held[index].replaced.get_or_insert(n);
+			}
+		}
+	}
+
+	/// Holds an operand until its use (an argument until its call, a part
+	/// until its template is built) unless its value is loaded when it is
+	/// evaluated. `variable`: a variable is held too (a parameter views it; a
+	/// template copies a string variable at once).
+	pub(crate) fn hold_argument(&mut self, value: NodeId, variable: bool) {
+		if !self.is_loaded(self.type_of(value)) {
+			self.hold(value, variable);
+		}
+	}
+
+	/// Whether a value of `ty` is loaded whole when it is evaluated, leaving
+	/// nothing in its place to view: a flat value with no field, or a union
+	/// of such values (an optional number).
+	fn is_loaded(&self, ty: TypeId) -> bool {
+		match self.s.types.kind(ty) {
+			TypeKind::Union(list) => {
+				let members = self.s.types.list_items(list);
+				members.iter().all(|&member| self.is_loaded(member))
+			}
+			_ => self.is_flat(ty) && self.s.types.fields_of(ty).is_empty(),
+		}
+	}
+
+	/// Holds the receiver of a method call until the call: `rows[0]` in
+	/// `rows[0].push(f())` and in `rows[0]?.push(f())`.
+	pub(crate) fn hold_receiver(&mut self, callee: NodeId) {
+		let callee = self.strip_groups(callee);
+		let (View::Access { target, members } | View::OptionalAccess { target, members }) =
+			self.view(callee)
+		else {
+			return;
+		};
+		let members: Vec<NodeId> = members.iter().collect();
+		match members.split_last() {
+			Some((_, receiver @ [.., last])) => {
+				let places = self.access_places(target, receiver);
+				self.hold_places(callee, places, self.type_of(*last));
+			}
+			_ => self.hold(target, true),
+		}
+	}
+
+	/// Evaluates the target of an assignment (`place`) and holds its steps
+	/// until the store, the [`Walker::release`] of the mark returned, when a
+	/// later step or `value` can run code: the container of each step
+	/// (`check_root_place`), then the place itself, but the entry a `plain`
+	/// `=` may add to a map (its map is held).
+	pub(crate) fn held_target<Place>(
+		&mut self,
+		target: NodeId,
+		value: NodeId,
+		plain: bool,
+		place: impl FnOnce(&mut Self) -> Place,
+	) -> (Place, usize) {
+		let mark = self.held.len();
+		let holds = !(self.runs_nothing(target, true) && self.runs_nothing(value, true));
+		let outer = std::mem::replace(&mut self.holding, holds);
+		let place = place(self);
+		self.holding = outer;
+		let inserts = plain
+			&& matches!(self.view(self.strip_groups(target)), View::Index { target: map, .. }
+				if self.map_key(self.type_of(self.strip_groups(map))).is_some());
+		if holds && !inserts {
+			self.hold(target, false);
+		}
+		(place, mark)
 	}
 
 	/// A slice is a range view, not a replaceable collection header. Item
@@ -1246,6 +1479,11 @@ impl Walker<'_> {
 			.filter(|ty| !ty.is_unset());
 		let is_none = matches!(self.view(self.strip_groups(value)), View::None);
 		let actual = self.check(value, expected);
+		// what was loaded through this reference before is stale
+		if let Some(symbol) = target {
+			let own = self.places.symbol(symbol);
+			self.assign_held(own, n, Assigns::Place);
+		}
 		let origins = self.reference_origins(value);
 		let place = if is_none {
 			None

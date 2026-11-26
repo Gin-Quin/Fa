@@ -1,0 +1,18 @@
+-- An argument of a C function is held until the call like any other one
+-- file: main.fa
+console.log(libc.run())
+-- file: libc.foreign.fa
+use c = std.c
+
+export namespace = {
+	type Buffer = CStruct { size: c.Int }
+	function measure: (buffer: Pointer<Buffer>, extra: c.Int) => c.Int = @extern("measure")
+	function advance = (buffers: Array<Buffer>): c.Int mutates buffers => {
+		buffers.delete(0)
+		0
+	}
+	function run = (): c.Int => {
+		mutable buffers = [Buffer { size = 1 }, Buffer { size = 2 }]
+		measure(buffers[0], advance(buffers)) -- error: REF013
+	}
+}

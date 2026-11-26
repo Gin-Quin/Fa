@@ -103,9 +103,9 @@ count = 1 -- assignment
 total = 12 -- error: `total` is not declared
 ```
 
-An assignment is a statement, not a value: `a = b = c` is an error. The target is evaluated before the value, from left to right, as in JavaScript: in `items[next()] = compute()`, `next` is called before `compute`.
+An assignment is a statement, not a value: `a = b = c` is an error. The target is evaluated before the value, from left to right, as in JavaScript: in `items[next()] = compute()`, `next` is called before `compute`. Each step of the target is checked when it is evaluated: an index out of bounds fails before the value is computed (`try items[9] = compute()` doesn't call `compute`). Only a new key, added to a map by the last step of the target, waits for the value.
 
-The value must not change the place it is assigned to: this is the rule of [arguments that alias](/advanced/reference-checking#arguments-that-alias), with the target as the changed place and the value's effects as the other side. It holds for `=`, the compound assignments (`+=`, …) and `.=`. Compute the value first:
+The steps of the target are held from where they are evaluated to the store: a later step or the value must not invalidate them, nor replace the variable the target starts from. This is the rule of [evaluated before, used after](/advanced/reference-checking#evaluated-before-used-after), the one of a `use` declared at each step. It holds for `=`, the compound assignments (`+=`, …) and `.=`. Compute the value first:
 
 ```fa
 function grow = (items: Array<Integer>): Integer mutates items => {
@@ -114,7 +114,7 @@ function grow = (items: Array<Integer>): Integer mutates items => {
 }
 
 mutable items = [1, 2, 3]
-try items[0] = grow(items) -- error: `grow` changes `items`, and this assignment writes `items[0]`
+try items[0] = grow(items) -- error: `grow` invalidates `items[0]`, which is evaluated before it and used after it
 
 let grown = grow(items)
 try items[0] = grown -- valid
@@ -428,4 +428,9 @@ do {
 - A `use` alias of a primitive place has no JavaScript equivalent: the compiler evaluates the container and the key or index once, into locals, and rewrites each use of the alias into the place (`use score = player.score` then `score += 1` compiles to `player.score += 1`).
 - A `mutable use` of a primitive place is a pair of locals (container, key or index), which `reuse` reassigns.
 - Facts and inferred types don't exist at runtime: they only remove checks.
+- An assignment to an unproven index is `faIndexSet(items, index, value)` when the value has no effect (checking at the write can't be told apart then: `items[index] = index` in a loop stays one call); otherwise the index goes through `faNormalizeIndex` into a local before the value is computed.
+
+### Compile time
+
+- The steps of the target are evaluated into temporaries, then the place (without the last step of a map target) is read once, which checks every step, then the value is computed and written (`target_first` in `comptime/lower.rs`).
 :::

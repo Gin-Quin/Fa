@@ -3439,6 +3439,41 @@ and gave `.=` the fields' values one by one (`point .= { x = point.y, y = point.
   interpreter and the native path change together; natively `=` and the compound assignments become one
   path and `assignment_operands` / `Frame::evaluated_operands` are deleted.
 
+## The target of an assignment first, with its checks: JavaScript and compile time (assignment-target-first, E7b part 1, 2026-11-25)
+
+- JavaScript: an assignment to an unproven index keeps `faIndexSet(items, index, value)` when the
+  value has no effect (`Expr::pure`, no statement): checking at the write can't be told apart then,
+  and `items[index] = index` stays byte-identical. Otherwise the index goes through
+  `faNormalizeIndex` into a local before the value (`items[$t0] = value`). Every other place
+  (`place()`: nested paths, compound assignments, `.=`) already checked its steps first.
+- Compile time: `target_first` (`comptime/lower.rs`, was `keys_once`) evaluates each key into a
+  temporary after a read of the steps before it, then reads the whole place once, without the last
+  step of a map target (a new key is inserted by the write). The reads are the checks: the same
+  errors as an expression. The compound assignment reads its place again (one more step of the
+  budget, no other cost).
+- No helper in `fa_analyzer::lower`: each engine reads the target's syntax; the only "may insert"
+  step is the last one of a map target, one type test.
+- Review round (lead, C1): each evaluated step of a target is held until the store, as `use row =
+  rows[0]` would be, so a call in a later index that changes an earlier step is `REF013`
+  (`try rows[0][advance(rows)] = 7`, `=`, `op=`, `.=`): `check_assignment_aliasing` checks the calls
+  of each index against the places of the steps before it (a root name is not held: `items[grow(items)]
+  = 7` stays accepted). The engines need nothing more. M3: `faMapIndex` received the nested formatter
+  of a `String` key (`faQuote`): the key of `KeyNotFound` is its `toString()`, raw
+  (`top_level_formatter`).
+- Round 4 (lead, 2026-11-25): **the target of an assignment is checked as references taken where its
+  steps are evaluated and used at the store**, the verdict of its twin `use step = …`, `let index =
+  …`, `let value = …`, `step[index] = value`. Each container of a step (and the place, except a
+  variable and the map of a plain `=` that inserts) is a hidden reference (`hold_reference`, built as
+  `check_use` builds one), used at the store (`REF013`); the named references the target goes through
+  are checked again there (`REF001`). Stricter than the twin, decided: a later step or the value that
+  replaces the root variable (`items = …`, `reuse`, a local function, a call that changes a whole
+  module-level value) is `REF013`. The later-step rule above and the E7 value rule are deleted;
+  `scores["bao"] = addScore(scores)` and `scores["ana"] += fill()` are accepted (map entries are
+  stable across insertions).
+- Out of scope (decided for a later task): `map[k] += v` on a missing key stores `NaN` on Bun and
+  throws `KeyNotFound` at compile time; `map[k] .= { … }` is a `TypeError` on Bun and a stop ("`none`
+  has no field") at compile time.
+
 ## F1. The boundary of the engines fires: proof on three items (forms/boundary-proof, 2026-11-25)
 
 Task 1 of `design/resolved-forms.md` §7.3. Implementation details, decided by the engineer:
@@ -3517,6 +3552,58 @@ no exception: a closure that escapes copies its captures (`REF021`).
 - **E7b is cut in two branches that land together** (JavaScript with compile time; the native lowering), each
   with programs limited to its engines until the joint landing: a decision every engine must take alike is
   adopted by all of them in the same batch.
+
+
+## A reference is held from where it is evaluated to where it is used (held-references, 2026-11-25)
+
+The lead's rule (one mechanism for E7b's analyzer rule and E7d), and the implementation choices made with it:
+
+- **One table.** A held reference is a row of `FlowState::refs`, keyed by a symbol with no name declared by the
+  evaluated node (`SymbolTable::unnamed`); its state is made by `bind_reference`, the tail of `check_use` that both
+  call. `hold` and `release` (`check/references.rs`) are the only entry points: the containers of a target's steps
+  (`check_root_place`), the place of an assignment, the arguments and the receiver of a call, the container of an
+  index read. A name is never copied: its own row is asked again at the use (`REF001`), whatever declared it.
+- **Read steps too.** `(try rows[0][erase(rows)]).value = 7` evaluates its index inside a read, so the container of
+  an element read is held until the element is loaded: without it the Pool and Columnar pairs of the oracle differ.
+- **Loaded values are not held as arguments**: a flat value with no field, or a union of such values
+  (`is_loaded`). `console.log(values.get(1), values.pop())` on integers stays accepted. Rejected: holding every
+  argument as its `use` twin says (it refuses programs every engine runs right).
+- **The replacement of a root is refused for arguments and index reads as for targets** (the lead wrote it for
+  targets): `show(items, do { items = [8]; 0 })` passes the new array at compile time and the old one on Bun
+  (`reports/repros/held-references/root-replaced-argument.fa`). The fact is `EffectEntry::replaces`, born with the
+  write of a whole variable, kept by the replay of a closure's effects; a callee replaces a module-level variable
+  when its effect path is that variable itself (not when the variable is its argument).
+- **Not held**: the fields of a constructor (the native lowering makes the field's own copy in the iteration that
+  evaluates it, `lower/objects.rs`, `object_literal`: `owned_as`; Bun and compile time agree on the probe). Not held
+  and not verified natively: the items of a literal, the operands of an operator, the parts of a template, the
+  arguments of a spread (follow-up in `todo.md`).
+- **Second round, after the review (2026-11-25).** A held plain variable is an unnamed row like any step (what
+  `use held = top` is), so an `await` while another task may replace it invalidates it as its twin; the stricter
+  case (`Held::replaced`) asks the places the held row designates as well as the first name of its syntax, so a
+  root replaced under an alias (`use alias = items`, `use alias = box.cells`) is refused. Held through the same
+  function: a spread argument (its value is checked with the other arguments, in the written order), the receiver
+  of an optional call, a part of a template. **Decided not held, each a copy or a load made when it is evaluated**
+  (programs: `reports/repros/held-references/review/positions/`): an item of an array literal, an item of a tuple,
+  a field of an object literal, a callee read from a collection (a closure with no capture is loaded; one that
+  captures heap storage is not verified), and a string variable read by a template part (the native suite's
+  `textual-templates.fa`). Their `use` twin is refused: a known difference, their twin is a `let`.
+- **Third round (2026-11-26), two claims of the second corrected.** A template part that is a variable of another
+  type than a string is held like an argument (`"{items} {do { items = [8, 9]; 0 }}"` printed `[] 0` natively):
+  the exemption is the type (a string is copied when evaluated), not the syntax "a variable". **An operand of `==`
+  or `!=` is not compared from a value read when it is evaluated** when it is an element that is an array or an
+  object (`rows[0] == [advance(rows) + 1, 2, 3]`: Bun `true`, native `false`): it is not held yet; `todo.md`.
+- **The stricter case is every place on the path (decided by the lead, 2026-11-26).** Between the evaluation of a
+  held reference and its use, nothing may invalidate it nor assign the place it designates or a place it goes
+  through (the root, a field, an element, a union member): `team.members[renew(team)] = 7`,
+  `rows[0][try replace()] = 9`, `holder.shape.sides[flip(holder)] = 7` and their argument forms are `REF013`, so the
+  moment an engine loads a step is not observable. One check for targets and arguments (`assign_held`). **The bit
+  stays**: inside a function and through local functions an assignment is known exactly (a write that is not a
+  call), but the effects of a signature are `mutates` and `invalidates` paths, which do not tell an assignment
+  from a change in place. Choice made: a callee's path assigns its place and everything below it, except a bare
+  parameter (never replaced, `EFF006`), so root growth stays accepted and `mutates team` refuses every held field
+  of `team`; a precise declaration (`mutates team.count`) is accepted. Choice made: the comparison is by the
+  steps of the places, an index or a key that only may be equal is another one (the map whose other keys a later
+  step adds stays accepted; `rows[i] = …` with an unknown `i` while `rows[0]` is held is not refused).
 
 ## F3. The IR oracle of the whole-program pipeline (forms/ir-oracle, 2026-11-25)
 

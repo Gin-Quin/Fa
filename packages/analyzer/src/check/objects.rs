@@ -1554,7 +1554,7 @@ impl Walker<'_> {
 		if let Some(place) = self.module_place(n, target, members) {
 			return place;
 		}
-		let root = self.check_root_place(target);
+		let root = self.check_step_place(target);
 		self.memo(n, |w| {
 			let mut current = root.ty;
 			let count = members.len();
@@ -1622,7 +1622,9 @@ impl Walker<'_> {
 		target: NodeId,
 		index: NodeId,
 	) -> PlaceInfo {
-		let root = self.check_root_place(target);
+		let root = self.check_step_place(target);
+		// the index is not a step of the target: what it holds is its own
+		let holding = std::mem::take(&mut self.holding);
 		let ty = match self.map_key(root.ty) {
 			// `map[key] = value` adds or replaces: it never fails
 			Some(key) => {
@@ -1643,6 +1645,7 @@ impl Walker<'_> {
 				ty
 			}
 		};
+		self.holding = holding;
 		PlaceInfo {
 			symbol: root.symbol,
 			place: None,
@@ -1652,11 +1655,24 @@ impl Walker<'_> {
 		}
 	}
 
+	/// The receiver of a field or an element written into: a step below the
+	/// last one is a read, so a missing key fails as `map[key]` does (it is
+	/// never inserted).
+	fn check_step_place(&mut self, target: NodeId) -> PlaceInfo {
+		let place = self.check_root_place(target);
+		if let View::Index { target: map, index } = self.view(target)
+			&& self.map_key(self.type_of(self.strip_groups(map))).is_some()
+		{
+			self.check_key_presence(target, map, index);
+		}
+		place
+	}
+
 	/// The place a field or element is written into: a place itself when it
 	/// is a name, a field or an element; a temporary value otherwise.
 	fn check_root_place(&mut self, target: NodeId) -> PlaceInfo {
 		self.access_roots.insert(self.strip_groups(target));
-		match self.view(target) {
+		let place = match self.view(target) {
 			View::Name(_) | View::Access { .. } | View::Index { .. } => {
 				let mut place = self.check_place(target);
 				// below a narrowed local, the place is its payload (`maybe.count
@@ -1684,7 +1700,12 @@ impl Walker<'_> {
 					..PlaceInfo::unknown()
 				}
 			}
+		};
+		// held from here to the store (references.rs)
+		if self.holding {
+			self.hold(target, true);
 		}
+		place
 	}
 
 	/// The type of `target[index]` (type part): the item of an array, the
@@ -1783,7 +1804,7 @@ impl Walker<'_> {
 		target: NodeId,
 		value: NodeId,
 	) -> TypeId {
-		let place = self.check_root_place(target);
+		let (place, held) = self.held_target(target, value, false, |w| w.check_root_place(target));
 		let tree = Arc::clone(&self.tree);
 		let fields = match syntax::view(&tree, value) {
 			View::Object { items } => self.literal_fields(items),
@@ -1791,6 +1812,7 @@ impl Walker<'_> {
 		};
 		let Some(fields) = fields else {
 			self.check(value, None);
+			self.release(held);
 			return self.memo(n, |w| {
 				let diagnostic = w.diagnostic(
 					&E_OBJ_13,
@@ -1817,6 +1839,7 @@ impl Walker<'_> {
 				self.sink(field.value, actual, expected);
 			}
 		}
+		self.release(held);
 		// the write: an effect on the place (effects.rs)
 		if place.assignable {
 			self.write_effect(target, n);

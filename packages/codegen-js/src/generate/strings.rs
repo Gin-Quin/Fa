@@ -169,6 +169,16 @@ impl Generator<'_> {
 		}
 	}
 
+	/// The function giving the `toString()` of a value of a type (the key of
+	/// a `KeyNotFound`): `None` where `faFormat` gives it, for a string (raw
+	/// at the top level, unlike nested) or a union holding one.
+	pub(crate) fn top_level_formatter(&mut self, ty: TypeId) -> Option<String> {
+		if self.kind(ty) == Kind::Text || self.holds_text(ty) {
+			return None;
+		}
+		self.formatter(ty)
+	}
+
 	/// Whether a union type has a string member (`"a" | "b"`, `String?`).
 	fn holds_text(&self, ty: TypeId) -> bool {
 		match self.types.kind(ty) {

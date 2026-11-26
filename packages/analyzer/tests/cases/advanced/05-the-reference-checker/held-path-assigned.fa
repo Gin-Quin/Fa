@@ -1,0 +1,91 @@
+-- Between the evaluation of a held reference and its use, nothing may assign
+-- the place it designates or a place it goes through (the root, a field, an
+-- element, a union member on the path): stricter than the twin, decided, so
+-- that the moment an engine loads a step is not observable.
+type Team = { members: Array<Integer>, count: Integer }
+type Circle = { radius: Integer }
+type Square = { sides: Array<Integer> }
+type Holder = { shape: Circle | Square }
+type Person = { age: Integer, tags: Array<Integer> }
+function renew = (team: Team): Integer mutates team => {
+	team.members = [5, 6]
+	0
+}
+function tick = (team: Team): Integer mutates team.count => {
+	team.count += 1
+	0
+}
+function flip = (holder: Holder): Integer mutates holder => {
+	holder.shape = Circle { radius = 4 }
+	0
+}
+function show = (row: Array<Integer>, index: Integer): Integer => row.length + index
+function grow = (items: Array<Integer>): Integer mutates items => {
+	items.push(4)
+	0
+}
+
+-- a field on the path, by a callee that mutates its owner: every form
+function field = (): Integer throws IndexError => {
+	mutable team = Team { members = [1, 2], count = 0 }
+	try team.members[renew(team)] = 7 -- error: REF013
+	try team.members[renew(team)] += 7 -- error: REF013
+	show(team.members, renew(team)) -- error: REF013
+}
+-- a field on the path, assigned in a later step
+function fieldAssigned = (): Void throws IndexError => {
+	mutable team = Team { members = [1, 2], count = 0 }
+	try team.members[do {
+		team.members = [5, 6] -- error: REF013
+		0
+	}] = 7
+}
+-- an element on the path, by a local function
+function element = (): Void throws IndexError => {
+	mutable rows = [[1, 2], [3, 4]]
+	function replace = (): Integer throws IndexError => {
+		try rows[0] = [5, 6, 7]
+		1
+	}
+	try rows[0][try replace()] = 9 -- error: REF013
+	try rows[0][try replace()] += 9 -- error: REF013
+	let shown = show(rows[0], try replace()) -- error: REF013
+}
+-- a union member on the path
+function member = (): Void throws IndexError => {
+	mutable holder = Holder { shape = Square { sides = [1, 2, 3] } }
+	if holder.shape is Square {
+		try holder.shape.sides[flip(holder)] = 7 -- error: REF013
+	}
+}
+
+-- accepted: the root grows, a callee that declares another field, a later
+-- operand that only reads, a local function that adds other keys to a map
+function accepted = (): Integer throws IndexError | KeyNotFound => {
+	mutable items = [1, 2, 3]
+	try items[grow(items)] = 7
+	mutable team = Team { members = [1, 2], count = 0 }
+	try team.members[tick(team)] = 7
+	try team.members[team.count] = 8
+	mutable people: Map<String, Person> = [("ana", Person { age = 1, tags = [1, 2] })]
+	function index = (): Integer => {
+		for i in 0..4 {
+			people["p{i}"] = Person { age = i, tags = [i] }
+		}
+		0
+	}
+	try people["ana"].tags[index()] = 9
+	(try people["ana"].tags[0]) + team.members.length + items.length
+}
+console.log(accepted() catch _ => -1) -- prints: 15
+
+-- the fact travels through a local function that calls the callee, and the
+-- root may still grow through one
+function wrapped = (): Void throws IndexError => {
+	mutable team = Team { members = [1, 2], count = 0 }
+	function indirect = (): Integer => renew(team)
+	try team.members[indirect()] = 7 -- error: REF013
+	mutable items = [1, 2, 3]
+	function more = (): Integer => grow(items)
+	try items[more()] = 7
+}

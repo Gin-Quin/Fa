@@ -1,0 +1,13 @@
+-- The `key` of a `KeyNotFound` is the `toString()` of the key
+-- (values/errors.md): a string key is not quoted twice.
+function read = (key: String): String => {
+	let rows: Map<String, Integer> = [("a", 1)]
+	"{rows[key] catch error => error}"
+}
+function readNumber = (key: Integer): String => {
+	let rows: Map<Integer, Integer> = [(1, 1)]
+	"{rows[key] catch error => error}"
+}
+static compiled = "{read("b")} {readNumber(2)}"
+console.log(compiled) -- prints: KeyNotFound { key = "b" } KeyNotFound { key = "2" }
+console.log("{read("b")} {readNumber(2)}") -- prints: KeyNotFound { key = "b" } KeyNotFound { key = "2" }

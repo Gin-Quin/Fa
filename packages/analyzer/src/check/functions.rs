@@ -529,11 +529,11 @@ impl Walker<'_> {
 		};
 		// its writes of captured places happen where it is created: the facts
 		// of the written places go (effects.rs)
-		self.record_closure_changes(n, n);
+		self.record_closure_changes(n);
 		if let Some(entries) = self.closure_effects.remove(&n) {
 			for entry in entries {
 				self.drop_place_facts(entry.place);
-				self.record_effect(entry.place, entry.invalidates, entry.node, entry.call);
+				self.record(entry);
 				if let Some(writes) = &mut self.lambda_call_writes {
 					writes.push((entry.place, entry.invalidates, entry.node));
 				}
@@ -1463,6 +1463,12 @@ impl Walker<'_> {
 	/// Whether computing an expression has no effect (no call, no assignment,
 	/// nothing that can fail but arithmetic).
 	pub(super) fn is_pure_expression(&self, n: NodeId) -> bool {
+		self.runs_nothing(n, false)
+	}
+
+	/// [`Walker::is_pure_expression`]; with `failing`, an index and a `try`
+	/// count too: they can fail, but they change no place.
+	pub(super) fn runs_nothing(&self, n: NodeId, failing: bool) -> bool {
 		let pure = matches!(
 			self.view(n),
 			View::Integer(_)
@@ -1489,9 +1495,9 @@ impl Walker<'_> {
 				| View::Fallback { .. }
 				| View::Is { .. }
 				| View::Lambda { .. }
-		);
+		) || failing && matches!(self.view(n), View::Index { .. } | View::Try(_));
 		pure && (matches!(self.view(n), View::Lambda { .. })
-			|| syntax::children(&self.tree, n).all(|child| self.is_pure_expression(child)))
+			|| syntax::children(&self.tree, n).all(|child| self.runs_nothing(child, failing)))
 	}
 
 	/// Whether no unsupported construct or parse error was met in the body

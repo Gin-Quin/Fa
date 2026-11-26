@@ -1,5 +1,8 @@
 mutable optional: InlineArray<Integer?, 3> = [none, 4]
-console.log(optional.get(0), optional.get(1), optional.pop()) -- prints: none 4 4
+-- an optional is not loaded when it is evaluated: read it before the `pop`
+let gotFirst = optional.get(0)
+let gotSecond = optional.get(1)
+console.log(gotFirst, gotSecond, optional.pop()) -- prints: none 4 4
 optional.clear()
 mutable emptyItems: InlineArray<none, 2> = [none]
 emptyItems.push(none)

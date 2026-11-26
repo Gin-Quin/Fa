@@ -3860,3 +3860,41 @@ is held (map slots are stable; natively the map type of such a step counts as re
 - `places_of` designates through an optional chain as through an access (`holder?.tasks` designated nothing,
   so it looked fresh). IR of the 26 benchmarks unchanged.
 
+## Operands are held until their operation runs (operands-held-by-default, 2026-11-26)
+
+The rule decided by the lead (an operand is stored when it is evaluated, or read by its operation and held until
+the operation runs; the default is "held") is one frame per expression in `Walker::check` (`check/references.rs`:
+`open_operands`, `before_operand`, `after_operand`, `close_operands`). Decided while implementing it:
+
+- **The frame is the call of `check`, not the syntax of the parent.** Every expression checked while a frame is the
+  innermost one is its operand, whoever walks it, so the calls with their own argument walk (`Array<T>.from`,
+  `Set.from`, conversions, `pick`/`omit`) hold like the others, and a handler's order of checking is the evaluation
+  order: the written order, named arguments included (the lead's decision; generated in both orders).
+- **Not one operation** (a frame that holds nothing and hides its children): `Module`, `Block`, `Do`, `If`, `When`,
+  `While`, `WhileLet`, `For`, `Loop`, `Watch`, `Test`, `Function`, `Lambda`, `Catch`, `and`/`or`, `??`, `let`, `use`,
+  `reuse`, and the assignments (their target keeps `held_target`). A leaf (a literal, a name) opens no frame.
+- **Stored**: the items of an array, tuple or object literal and the fields of a constructor; a value spread in a
+  literal is read, and held (`review/positions/array-literal-spread`). A template part keeps part 1's rule (a string
+  variable is copied) until the decided conversion at evaluation lands (`todo.md`).
+- **`is_loaded` grows by evidence only, and natively the evidence is a run with the leak check at -O0 and -O3**
+  (`cargo run -p fa-codegen-llvm --example build -- file.fa --target=native -O0 --leak-check --run`; the lead's rule
+  after the review): a plain run reads freed bytes that are still there. A function is **not** loaded: with the
+  leak check, `apply(actions[0], replaceFirst(actions))` crashes at -O0 and prints garbage at -O3 (the closure is
+  not retained when it is evaluated), so a callee or an argument of function type read from a collection is held
+  like any operand. **An optional is not loaded either**: `values[0]` of an `Array<Integer?>` (and `Boolean?`) read
+  before a later operand deletes it prints `none` natively with the leak check at -O0 and -O3 (Bun: `7`; `get(0)`
+  is right), so a union with `none` is held; `collections/inline-array-variants.fa` reads its `get`s first with
+  `let`. Proved loaded with the leak check: `Integer`, `Boolean`, an enumeration member, a union of integer literals
+  (`/tmp` programs of the task, listed in its report). Not added either: `String`, a whole variable a later operand
+  replaces.
+- **A `copy` is a store**: `copy rows[0] == […]`, `[...copy rows[0], advance(rows)]` hold nothing (a fresh value).
+- **The evaluation order is the written order, and the checker follows it**: `check_is_in` checks the value first
+  when the collection runs code (otherwise after it, for its expected type: nothing runs in between). The generated
+  table has a row per operation kind of `Walker::check`, and a test fails on a kind with no row nor a listed reason.
+- **A call releases before its own effects** (`release_operands`), so its effects never stale its own operands; its
+  two rounds of lambdas restart the frame (`operands_snapshot`, `restore_operands`).
+- **Refused now, right on today's engines**: `Array<Integer>.from(rows[0], capacity = shrink(rows))` (the engines copy
+  the source before the capacity runs): refused as its `use` twin is, by the rule; no exception by position.
+- **Cost**: `fa check` of `chain400.fa` and `plain400.fa` within 1% of `main` (`runs_nothing` is asked only while an
+  operand waits; leaves open no frame; the pending operands of all frames share one vector; whether an operand is a
+  `copy` is asked only when it is held; the frame functions are `#[inline]`).

@@ -22,6 +22,7 @@ use std::sync::Arc;
 use smallvec::SmallVec;
 
 use crate::analysis::NodeFlags;
+use crate::builtins::strings::is_string_like;
 use crate::check::Walker;
 use crate::check::effects::Assigns;
 use crate::diagnostics::codes::advanced::{
@@ -44,6 +45,34 @@ pub(crate) struct Held {
 	symbol: SymbolId,
 	/// The operation that replaced the variable it was loaded from.
 	replaced: Option<NodeId>,
+}
+
+/// What an expression does with its operands ([`Walker::open_operands`]).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Operation {
+	/// Its children are not the operands of one operation.
+	Nothing,
+	/// Reads its operands when it runs.
+	Reads,
+	/// A literal: its items are stored when they are evaluated, but the
+	/// values spread in it (`Walker::spread_values`).
+	Stores,
+	/// A template: a string part is copied when it is evaluated.
+	Template,
+	/// A call of the callee: a member holds its receiver.
+	Call(NodeId),
+	/// Its operands are used: what is checked now is not one of them.
+	Released,
+}
+
+/// The operation of an expression being checked and the operands it read.
+pub(crate) struct Operands {
+	operation: Operation,
+	/// The length of `Walker::held` when it opened.
+	mark: u32,
+	/// Where its operands read and not held yet start in
+	/// `Walker::pending_operands`.
+	pending: u32,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -300,37 +329,206 @@ impl Walker<'_> {
 		}
 	}
 
-	/// Holds an operand until its use (an argument until its call, a part
-	/// until its template is built) unless its value is loaded when it is
-	/// evaluated. `variable`: a variable is held too (a parameter views it; a
-	/// template copies a string variable at once).
-	pub(crate) fn hold_argument(&mut self, value: NodeId, variable: bool) {
-		if !self.is_loaded(self.type_of(value)) {
-			self.hold(value, variable);
+	/// Opens the operation of the expression being checked (`view`): until
+	/// [`Walker::close_operands`], every expression checked is one of its
+	/// operands, whoever walks them. An operand is held from its evaluation
+	/// to the operation ([`Walker::before_operand`]), but one that is stored
+	/// or loaded when it is evaluated, and the children of what is not one
+	/// operation (control flow, a body, a short-circuit, a binding, an
+	/// assignment, whose target holds its own steps: `held_target`). A leaf
+	/// opens nothing (false).
+	#[inline]
+	pub(super) fn open_operands(&mut self, view: &View<'_>) -> bool {
+		let operation = match *view {
+			View::Integer(_)
+			| View::Float(_)
+			| View::BigInt(_)
+			| View::Boolean(_)
+			| View::None
+			| View::String(_)
+			| View::Name(_)
+			| View::ImplicitMember(_)
+			| View::EmptyGroup
+			| View::Continue
+			| View::Error => return false,
+			View::Module { .. }
+			| View::Block { .. }
+			| View::Do(_)
+			| View::If { .. }
+			| View::When { .. }
+			| View::While { .. }
+			| View::WhileLet { .. }
+			| View::For { .. }
+			| View::Loop(_)
+			| View::Watch(_)
+			| View::Test { .. }
+			| View::Function { .. }
+			| View::Lambda { .. }
+			| View::Catch { .. }
+			| View::Logic { .. }
+			| View::Fallback { .. }
+			| View::Declaration { .. }
+			| View::Use { .. }
+			| View::Reuse { .. }
+			| View::Assignment { .. }
+			| View::CompoundAssignment { .. }
+			| View::UpdateFields { .. }
+			| View::Destructuring { .. } => Operation::Nothing,
+			View::Array { items }
+			| View::Tuple { items }
+			| View::Object { items }
+			| View::TypedObject { members: items, .. } => {
+				for item in items.iter() {
+					if let View::Spread(value) = self.view(item) {
+						self.spread_values.insert(value);
+					}
+				}
+				Operation::Stores
+			}
+			View::Template { .. } => Operation::Template,
+			View::Call { callee, .. } => Operation::Call(callee),
+			_ => Operation::Reads,
+		};
+		self.operands.push(Operands {
+			operation,
+			mark: self.held.len() as u32,
+			pending: self.pending_operands.len() as u32,
+		});
+		true
+	}
+
+	/// Holds the operands read so far when `n`, the next one, can run code.
+	#[inline]
+	pub(super) fn before_operand(&mut self, n: NodeId) {
+		let Some(&Operands {
+			operation, pending, ..
+		}) = self.operands.last()
+		else {
+			return;
+		};
+		if self.pending_operands.len() as u32 == pending || self.runs_nothing(n, true) {
+			return;
+		}
+		let operands: SmallVec<[NodeId; 4]> =
+			self.pending_operands.drain(pending as usize..).collect();
+		for operand in operands {
+			// a copy is a fresh value: it designates nothing
+			if matches!(self.view(self.strip_groups(operand)), View::Copy(_)) {
+				continue;
+			}
+			match operation {
+				Operation::Call(callee) if callee == operand => self.hold_receiver(callee),
+				// a string is copied when its part is evaluated
+				Operation::Template => {
+					let copied = is_string_like(&self.s.types, self.type_of(operand));
+					self.hold(operand, !copied);
+				}
+				_ => self.hold(operand, true),
+			}
 		}
 	}
 
+	/// `n`, just checked, is read by its operation unless it is stored when
+	/// it is evaluated (an item of a literal but a spread one, a `copy`) or
+	/// loaded (its type [`Walker::is_loaded`]). A callee that is a member
+	/// is its receiver.
+	#[inline]
+	pub(super) fn after_operand(&mut self, n: NodeId) {
+		let Some(frame) = self.operands.last() else {
+			return;
+		};
+		let read = match frame.operation {
+			Operation::Nothing | Operation::Released => false,
+			Operation::Stores => self.spread_values.contains(&n),
+			Operation::Call(callee)
+				if callee == n
+					&& matches!(
+						self.view(self.strip_groups(n)),
+						View::Access { .. } | View::OptionalAccess { .. }
+					) =>
+			{
+				true
+			}
+			_ => !self.is_loaded(self.type_of(n)),
+		};
+		if read && self.body.flow.reachable {
+			self.pending_operands.push(n);
+		}
+	}
+
+	/// Closes the operation opened last: its operands are used.
+	#[inline]
+	pub(super) fn close_operands(&mut self) {
+		if let Some(frame) = self.operands.pop() {
+			self.pending_operands.truncate(frame.pending as usize);
+			if frame.operation != Operation::Released && self.held.len() > frame.mark as usize {
+				self.release(frame.mark as usize);
+			}
+		}
+	}
+
+	/// The operation being checked runs now, before its own effects (a call):
+	/// its operands are used.
+	pub(crate) fn release_operands(&mut self) {
+		if let Some(frame) = self.operands.last_mut() {
+			frame.operation = Operation::Released;
+			let (mark, pending) = (frame.mark as usize, frame.pending as usize);
+			self.pending_operands.truncate(pending);
+			self.release(mark);
+		}
+	}
+
+	/// What [`Walker::restore_operands`] returns to: the operands read so far.
+	pub(crate) fn operands_snapshot(&self) -> (usize, SmallVec<[NodeId; 2]>) {
+		let start = self
+			.operands
+			.last()
+			.map_or(0, |frame| frame.pending as usize);
+		(
+			self.held.len(),
+			self.pending_operands[start..].iter().copied().collect(),
+		)
+	}
+
+	/// Checks the operands after `snapshot` again (a call whose lambdas are
+	/// checked in a second round): what they held is let go.
+	pub(crate) fn restore_operands(&mut self, snapshot: &(usize, SmallVec<[NodeId; 2]>)) {
+		self.held.truncate(snapshot.0);
+		let start = self
+			.operands
+			.last()
+			.map_or(0, |frame| frame.pending as usize);
+		self.pending_operands.truncate(start);
+		self.pending_operands.extend_from_slice(&snapshot.1);
+	}
+
 	/// Whether a value of `ty` is loaded whole when it is evaluated, leaving
-	/// nothing in its place to view: a flat value with no field, or a union
-	/// of such values (an optional number).
+	/// nothing in its place to view: a flat value with no field, a union of
+	/// such values but `none` (`1 | 2 | 3`). Proved natively with the leak
+	/// check at -O0 and -O3 (`design/decisions.md`): an optional and a
+	/// function are not loaded.
 	fn is_loaded(&self, ty: TypeId) -> bool {
 		match self.s.types.kind(ty) {
 			TypeKind::Union(list) => {
 				let members = self.s.types.list_items(list);
-				members.iter().all(|&member| self.is_loaded(member))
+				members.iter().all(|&member| {
+					!matches!(self.s.types.kind(member), TypeKind::None) && self.is_loaded(member)
+				})
 			}
-			_ => self.is_flat(ty) && self.s.types.fields_of(ty).is_empty(),
+			TypeKind::Object(_) => self.s.types.fields_of(ty).is_empty(),
+			_ => self.is_flat(ty),
 		}
 	}
 
 	/// Holds the receiver of a method call until the call: `rows[0]` in
-	/// `rows[0].push(f())` and in `rows[0]?.push(f())`.
-	pub(crate) fn hold_receiver(&mut self, callee: NodeId) {
+	/// `rows[0].push(f())` and in `rows[0]?.push(f())`; another callee is
+	/// held itself (`actions[0](f())`).
+	fn hold_receiver(&mut self, callee: NodeId) {
 		let callee = self.strip_groups(callee);
 		let (View::Access { target, members } | View::OptionalAccess { target, members }) =
 			self.view(callee)
 		else {
-			return;
+			return self.hold(callee, true);
 		};
 		let members: Vec<NodeId> = members.iter().collect();
 		match members.split_last() {

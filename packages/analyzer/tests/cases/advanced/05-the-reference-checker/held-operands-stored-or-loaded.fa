@@ -1,0 +1,17 @@
+-- An operand stored when it is evaluated (an item of a literal, a `copy`) is
+-- not held: a later operand that deletes its source changes nothing
+-- (`design/decisions.md`, "Operands are held until their operation runs").
+function advance = (rows: Array<Array<Integer>>): Integer<min = 0> mutates rows => {
+	rows.delete(0)
+	0
+}
+function literalItem = (): Array<Array<Integer>> => {
+	mutable rows = [[1, 2, 3], [4]]
+	[rows[0], [advance(rows)]]
+}
+function copiedOperand = (): Boolean => {
+	mutable rows = [[1, 2, 3], [4]]
+	copy rows[0] == [advance(rows) + 1, 2, 3]
+}
+-- prints: [[1, 2, 3], [0]] true
+console.log(literalItem(), copiedOperand())

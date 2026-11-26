@@ -3853,10 +3853,16 @@ the operation runs; the default is "held") is one frame per expression in `Walke
 - **Stored**: the items of an array, tuple or object literal and the fields of a constructor; a value spread in a
   literal is read, and held (`review/positions/array-literal-spread`). A template part keeps part 1's rule (a string
   variable is copied) until the decided conversion at evaluation lands (`todo.md`).
-- **`is_loaded` grows by evidence only**: function types are loaded (a closure read from an array, capturing a heap
-  array, with the element deleted and replaced by a later operand: `5001` on Bun, Node, native, wasm and
-  native-freestanding, as a callee and as an argument: `held-operands-stored-or-loaded.fa`). Not added: `String`
-  (the programs do not discriminate natively), a whole variable a later operand replaces (refused as its twin).
+- **`is_loaded` grows by evidence only, and natively the evidence is a run with the leak check at -O0 and -O3**
+  (`cargo run -p fa-codegen-llvm --example build -- file.fa --target=native -O0 --leak-check --run`; the lead's rule
+  after the review): a plain run reads freed bytes that are still there. A function is **not** loaded: with the
+  leak check, `apply(actions[0], replaceFirst(actions))` crashes at -O0 and prints garbage at -O3 (the closure is
+  not retained when it is evaluated), so a callee or an argument of function type read from a collection is held
+  like any operand. Not added either: `String`, a whole variable a later operand replaces.
+- **A `copy` is a store**: `copy rows[0] == […]`, `[...copy rows[0], advance(rows)]` hold nothing (a fresh value).
+- **The evaluation order is the written order, and the checker follows it**: `check_is_in` checks the value first
+  when the collection runs code (otherwise after it, for its expected type: nothing runs in between). The generated
+  table has a row per operation kind of `Walker::check`, and a test fails on a kind with no row nor a listed reason.
 - **A call releases before its own effects** (`release_operands`), so its effects never stale its own operands; its
   two rounds of lambdas restart the frame (`operands_snapshot`, `restore_operands`).
 - **Refused now, right on today's engines**: `Array<Integer>.from(rows[0], capacity = shrink(rows))` (the engines copy

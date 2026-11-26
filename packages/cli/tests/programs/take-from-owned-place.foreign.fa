@@ -25,6 +25,17 @@ function taken = () => {
 	let other = rows.take(1)
 	console.log(other.descriptor)
 }
+function literals = () => {
+	let holder = Holder { handle = Handle { descriptor = 7 } }
+	let handle = Handle { descriptor = 8 }
+	let rows = [holder.handle, handle]
+	let pair = { inner = Handle { descriptor = 9 } }
+	console.log(rows.length, pair.inner.descriptor)
+}
+literals() -- prints: 2 9
+-- prints: closed 9
+-- prints: closed 7
+-- prints: closed 8
 parenthesized() -- prints: 1
 -- prints: closed 1
 eachBranch(true) -- prints: 2

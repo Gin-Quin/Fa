@@ -62,7 +62,8 @@ impl Walker<'_> {
 	}
 
 	/// The fields and items of a literal (an object, a member of a union, an
-	/// array, a tuple): each is stored like the value of a `let`. A later
+	/// array, a tuple), once checked: each is stored like the value of a
+	/// `let`, and takes what it holds that can't be copied. A later
 	/// sibling that reads or writes the source is a later use (`graph.rs`).
 	pub(crate) fn note_literal_stores(&mut self, items: NodeList<'_>) {
 		for item in items.iter() {
@@ -72,17 +73,9 @@ impl Walker<'_> {
 				_ => Some(item),
 			};
 			if let Some(value) = value {
-				self.note_store(value);
+				self.note_copy_site(value);
 			}
 		}
-	}
-
-	/// A store of a value: a conditional stores the value of the branch
-	/// taken, a block its final expression.
-	fn note_store(&mut self, value: NodeId) {
-		self.for_each_stored_result(value, |walker, result| {
-			walker.copy_sites.insert(result);
-		});
 	}
 
 	/// Visits the values a stored value may result in, each stored as if

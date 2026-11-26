@@ -986,8 +986,17 @@ impl Walker<'_> {
 		let Some(root) = self.taken_root(value) else {
 			return;
 		};
-		let Resolution::Local(symbol) = self.a.resolution(root) else {
-			return;
+		let symbol = match self.a.resolution(root) {
+			Resolution::Local(symbol) if !self.is_module_value(symbol) => symbol,
+			Resolution::Local(_) | Resolution::External(..) => {
+				let text = tree.text(value.index()).to_string();
+				let message = Self::module_value_take(&text, tree.text(root.index()));
+				let diagnostic =
+					self.diagnostic(&crate::diagnostics::codes::advanced::MEM002, value, message);
+				self.report_flow(diagnostic);
+				return;
+			}
+			_ => return,
 		};
 		let kind = self.a.symbols.symbol(symbol).kind;
 		let borrowed = matches!(
@@ -1133,6 +1142,13 @@ impl Walker<'_> {
 			format!(
 				"`{text}` can't be moved out of `{name}`: its value can't be copied, and a collection can't keep a hole; {removal}, or move the whole collection"
 			)
+		} else if let Some(&place) = places.iter().find(|&&place| {
+			self.place_symbol(place)
+				.is_some_and(|symbol| self.is_module_value(symbol))
+		}) {
+			let symbol = self.place_symbol(place).expect("a module-level root");
+			let name = self.a.symbols.symbol(symbol).name;
+			Self::module_value_take(&text, self.s.types.syms.resolve(name))
 		} else if let [place, ..] = places
 			&& places.iter().all(|&place| {
 				self.place_symbol(place)
@@ -1186,9 +1202,25 @@ impl Walker<'_> {
 		None
 	}
 
+	/// The message of a take from a module-level value.
+	fn module_value_take(text: &str, name: &str) -> String {
+		format!(
+			"`{text}` can't be taken: `{name}` is a module-level value, which no function can take from; `take` it from a collection, or keep it and pass a reference"
+		)
+	}
+
+	/// A module-level value seen from a function: every call reads the same
+	/// one, so none can take it.
+	fn is_module_value(&self, symbol: SymbolId) -> bool {
+		!self.body.functions.is_empty() && self.is_module_level(symbol)
+	}
+
 	/// Whether the function owns a local: a `let`, a `mutable`, or a
 	/// parameter its type makes the function consume.
 	fn owns(&self, symbol: SymbolId) -> bool {
+		if self.is_module_value(symbol) {
+			return false;
+		}
 		let symbol = self.a.symbols.symbol(symbol);
 		match symbol.kind {
 			SymbolKind::Let | SymbolKind::Mutable => true,

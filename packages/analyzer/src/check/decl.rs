@@ -294,7 +294,10 @@ impl Walker<'_> {
 				let saved_quiet = std::mem::take(&mut self.quiet);
 				let saved_implicit = std::mem::take(&mut self.pending_implicit);
 				let saved_comptime = std::mem::take(&mut self.comptime_values);
+				// its expressions are not operands of the one reading it
+				let saved_operands = std::mem::take(&mut self.operands);
 				self.check_stmt(node);
+				self.operands = saved_operands;
 				self.comptime_values = saved_comptime;
 				self.pending_implicit = saved_implicit;
 				self.quiet = saved_quiet;

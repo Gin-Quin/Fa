@@ -438,10 +438,11 @@ impl Walker<'_> {
 			),
 			_ => !self.is_loaded(self.type_of(n)),
 		};
-		if read && self.body.flow.reachable {
-			if let Some(frame) = self.operands.last_mut() {
-				frame.pending.push(n);
-			}
+		if read
+			&& self.body.flow.reachable
+			&& let Some(frame) = self.operands.last_mut()
+		{
+			frame.pending.push(n);
 		}
 	}
 

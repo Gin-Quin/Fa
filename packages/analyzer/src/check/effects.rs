@@ -58,9 +58,9 @@ pub struct EffectEntry {
 	pub node: NodeId,
 	/// The effect comes from a call (`EFF001`), not a write (`EFF003`).
 	pub call: bool,
-	/// The effect replaces the variable `place` as a whole (an assignment of
-	/// its name), wherever a call replays it: what was loaded from the
-	/// variable before is stale (`Walker::replace_held`).
+	/// The effect assigns `place` (a write that is not a call), wherever a
+	/// call replays it: what was loaded from it or through it before is
+	/// stale (`Walker::assign_held`).
 	pub replaces: bool,
 }
 
@@ -566,8 +566,8 @@ impl Walker<'_> {
 		n: NodeId,
 		call: bool,
 	) {
-		// a write of a whole variable replaces it
-		let replaces = !call && self.places.parent(place).is_none();
+		// a write that is not a call assigns its place
+		let replaces = !call;
 		self.record(EffectEntry {
 			place,
 			invalidates,
@@ -591,7 +591,7 @@ impl Walker<'_> {
 			return;
 		}
 		if replaces {
-			self.replace_held(place, n);
+			self.assign_held(place, n, false);
 		}
 		// in a parallel body: only the iteration's own places (concurrency.rs)
 		self.check_parallel_write(place, n, call);
@@ -1842,18 +1842,17 @@ impl Walker<'_> {
 						}
 						// a collection that owner fields point into (relations.rs)
 						let (data, steps) = self.s.types.path_data(path);
-						// a callee may replace a module-level variable it names
-						let replaces =
-							steps.is_empty() && matches!(data.root, PathRoot::ModuleValue(_));
+						// a callee may assign what it mutates, and any place below
+						// it; a parameter itself is never replaced (`EFF006`)
+						let below =
+							steps.is_empty() && !matches!(data.root, PathRoot::ModuleValue(_));
 						if matches!(data.root, PathRoot::Param(_))
 							&& !steps.iter().any(|step| {
 								matches!(step, PathStep::Field(_) | PathStep::Private(_))
 							}) {
 							self.check_owned_collection_alias(argument);
 						}
-						if replaces {
-							self.replace_held(place, n);
-						}
+						self.assign_held(place, n, below);
 						changed.push((place, invalidates, Some(argument)));
 					}
 				}

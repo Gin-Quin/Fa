@@ -239,7 +239,7 @@ impl Walker<'_> {
 			let stale = match (invalidated, held.replaced) {
 				(Some((by, true)), _) => Some((by, "may invalidate")),
 				(Some((by, false)), _) => Some((by, "invalidates")),
-				(None, Some(by)) => Some((by, "replaces the root of")),
+				(None, Some(by)) => Some((by, "may replace what holds")),
 				(None, None) => None,
 			};
 			let Some((by, verb)) = stale.filter(|_| !reported) else {
@@ -262,23 +262,37 @@ impl Walker<'_> {
 		}
 	}
 
-	/// The write `n` replaces the variable `place` as a whole (an assignment
-	/// of its name, a `reuse`, a function that does one): what a target or a
-	/// list of arguments loaded before from it, or from a place a held
-	/// reference designates in it (an alias of the variable), is stale.
-	pub(crate) fn replace_held(&mut self, place: PlaceId, n: NodeId) {
-		let Some(variable) = self.place_symbol(place) else {
+	/// The operation `n` assigns `place` (an assignment, a `reuse`, a function
+	/// that does one) or, with `below`, may assign any place strictly below
+	/// it (a callee that mutates its argument): a held reference that
+	/// designates that place or goes through it was loaded before, and is
+	/// stale. An index or a key that only may be the same is another one.
+	pub(crate) fn assign_held(&mut self, place: PlaceId, n: NodeId, below: bool) {
+		if self.held.is_empty() {
 			return;
-		};
+		}
+		let variable = self.place_symbol(place);
+		let assigned = self.canonical_reference_place(place);
+		let prefix = self.place_steps(assigned);
 		for index in 0..self.held.len() {
-			let held = &self.held[index];
-			let designates = self.body.flow.ref_state(held.symbol).is_some_and(|state| {
-				let places = &self.facts.refs.get(state).places;
-				places
-					.iter()
-					.any(|&place| self.place_symbol(place) == Some(variable))
-			});
-			if designates || self.root_symbol(held.node) == Some(variable) {
+			let symbol = self.held[index].symbol;
+			let places = match self.body.flow.ref_state(symbol) {
+				Some(state) => self.facts.refs.get(state).places.to_vec(),
+				None => Vec::new(),
+			};
+			// a `reuse` moves the reference the expression starts from
+			let mut through = !below
+				&& prefix.is_empty()
+				&& variable.is_some()
+				&& self.root_symbol(self.held[index].node) == variable;
+			for designated in places {
+				let designated = self.canonical_reference_place(designated);
+				let steps = self.place_steps(designated);
+				through |= self.places.get(designated).root == self.places.get(assigned).root
+					&& steps.starts_with(&prefix)
+					&& !(below && steps.len() == prefix.len());
+			}
+			if through {
 				self.held[index].replaced.get_or_insert(n);
 			}
 		}
@@ -1454,7 +1468,7 @@ impl Walker<'_> {
 		// what was loaded through this reference before is stale
 		if let Some(symbol) = target {
 			let own = self.places.symbol(symbol);
-			self.replace_held(own, n);
+			self.assign_held(own, n, false);
 		}
 		let origins = self.reference_origins(value);
 		let place = if is_none {

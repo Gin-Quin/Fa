@@ -36,10 +36,10 @@ function refused = (): Void throws IndexError => {
 	try cells[0][advanceCells(cells)] .= { value = 7 } -- error: REF013
 	mutable table: Map<String, Array<Integer>> = [("a", [1])]
 	try table["a"][grow(table)] = 7 -- error: REF013
-	-- accepted, as its twin `use members = team.members`: a field is held,
-	-- not the array in it
+	-- stricter than its twin `use members = team.members` (decided): a
+	-- later step may assign the field the target goes through
 	mutable team = Team { members = [1] }
-	try team.members[renew(team)] = 7
+	try team.members[renew(team)] = 7 -- error: REF013
 }
 
 function accepted = (): String throws IndexError => {

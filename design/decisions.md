@@ -3836,3 +3836,30 @@ is held (map slots are stable; natively the map type of such a step counts as re
 - **Shared dependency cache (`sccache`)**: not worth setting up for `fa` builds. Measuring `cargo build -p fa` cold
   vs after `cargo clean --workspace` (all registry dependencies precompiled) shows 20.68 s vs 18.64 s — dependencies
   compile in parallel with `fa-parser`/`fa-analyzer` (the critical path is our own crates) and save only 2.05 s (10%).
+
+## Operands are held until their operation runs (operands-held-by-default, 2026-11-26)
+
+The rule decided by the lead (an operand is stored when it is evaluated, or read by its operation and held until
+the operation runs; the default is "held") is one frame per expression in `Walker::check` (`check/references.rs`:
+`open_operands`, `before_operand`, `after_operand`, `close_operands`). Decided while implementing it:
+
+- **The frame is the call of `check`, not the syntax of the parent.** Every expression checked while a frame is the
+  innermost one is its operand, whoever walks it, so the calls with their own argument walk (`Array<T>.from`,
+  `Set.from`, conversions, `pick`/`omit`) hold like the others, and a handler's order of checking is the evaluation
+  order: the written order, named arguments included (the lead's decision; generated in both orders).
+- **Not one operation** (a frame that holds nothing and hides its children): `Module`, `Block`, `Do`, `If`, `When`,
+  `While`, `WhileLet`, `For`, `Loop`, `Watch`, `Test`, `Function`, `Lambda`, `Catch`, `and`/`or`, `??`, `let`, `use`,
+  `reuse`, and the assignments (their target keeps `held_target`). A leaf (a literal, a name) opens no frame.
+- **Stored**: the items of an array, tuple or object literal and the fields of a constructor; a value spread in a
+  literal is read, and held (`review/positions/array-literal-spread`). A template part keeps part 1's rule (a string
+  variable is copied) until the decided conversion at evaluation lands (`todo.md`).
+- **`is_loaded` grows by evidence only**: function types are loaded (a closure read from an array, capturing a heap
+  array, with the element deleted and replaced by a later operand: `5001` on Bun, Node, native, wasm and
+  native-freestanding, as a callee and as an argument: `held-operands-stored-or-loaded.fa`). Not added: `String`
+  (the programs do not discriminate natively), a whole variable a later operand replaces (refused as its twin).
+- **A call releases before its own effects** (`release_operands`), so its effects never stale its own operands; its
+  two rounds of lambdas restart the frame (`operands_snapshot`, `restore_operands`).
+- **Refused now, right on today's engines**: `Array<Integer>.from(rows[0], capacity = shrink(rows))` (the engines copy
+  the source before the capacity runs): refused as its `use` twin is, by the rule; no exception by position.
+- **Cost**: `fa check` of `chain400.fa` and `plain400.fa` within 1% of `main` (`runs_nothing` is asked only while an
+  operand waits; leaves open no frame).

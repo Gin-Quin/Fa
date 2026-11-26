@@ -1,6 +1,6 @@
 -- An operand stored when it is evaluated (an item of a literal) or loaded
--- (a closure read from a collection, with its captures) is not held: a later
--- operand that deletes it changes nothing (`design/decisions.md`, "Operands
+-- (a closure read from a collection, with its captures, as a callee or as an
+-- argument) is not held: a later operand that deletes it changes nothing (`design/decisions.md`, "Operands
 -- are held until their operation runs").
 type Action = (Integer) => Integer
 function advance = (rows: Array<Array<Integer>>): Integer mutates rows => {
@@ -20,9 +20,14 @@ function literalItem = (): Array<Array<Integer>> => {
 	mutable rows = [[1, 2, 3], [4]]
 	[rows[0], [advance(rows)]]
 }
+function apply = (action: Action, value: Integer): Integer => action(value)
 function calleeFromCollection = (): Integer => {
 	mutable actions = [make([1, 2, 3, 4, 5]), make([6])]
 	actions[0](replaceFirst(actions))
 }
--- prints: [[1, 2, 3], [0]] 5001
-console.log(literalItem(), calleeFromCollection())
+function argumentFromCollection = (): Integer => {
+	mutable actions = [make([1, 2, 3, 4, 5]), make([6])]
+	apply(actions[0], replaceFirst(actions))
+}
+-- prints: [[1, 2, 3], [0]] 5001 5001
+console.log(literalItem(), calleeFromCollection(), argumentFromCollection())

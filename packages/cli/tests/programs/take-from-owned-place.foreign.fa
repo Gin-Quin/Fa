@@ -1,0 +1,39 @@
+-- a resource taken out of a place its taker owns, or by an owning removal
+-- (`pop`, `take`), is destroyed exactly once
+type Handle = {
+	descriptor: Int32
+	function destroy = (self) => console.log("closed {self.descriptor}")
+}
+type Holder = { handle: Handle }
+function parenthesized = () => {
+	let holder = Holder { handle = Handle { descriptor = 1 } }
+	let other = (holder).handle
+	console.log(other.descriptor)
+}
+function eachBranch = (flag: Boolean) => {
+	let holder = Holder { handle = Handle { descriptor = 2 } }
+	let other = if flag { holder.handle } else { Handle { descriptor = 3 } }
+	console.log(other.descriptor)
+}
+function popped = () => {
+	mutable rows = [Handle { descriptor = 4 }]
+	let other = rows.pop()
+	console.log(other?.descriptor ?? 0)
+}
+function taken = () => {
+	mutable rows = [Handle { descriptor = 5 }, Handle { descriptor = 6 }]
+	let other = rows.take(1)
+	console.log(other.descriptor)
+}
+parenthesized() -- prints: 1
+-- prints: closed 1
+eachBranch(true) -- prints: 2
+-- prints: closed 2
+eachBranch(false) -- prints: 3
+-- prints: closed 3
+-- prints: closed 2
+popped() -- prints: 4
+-- prints: closed 4
+taken() -- prints: 6
+-- prints: closed 6
+-- prints: closed 5

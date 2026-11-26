@@ -1,0 +1,49 @@
+-- the twins of take-from-owned-place-errors.fa: a value that can't be copied
+-- is taken from a place its taker owns (a local, a field of one, through
+-- parentheses or in each branch), or out of a collection by an owning
+-- removal (`take`, `pop`): each task is awaited once, nothing leaks
+type Holder = { tasks: Array<Task<Integer>> }
+async function compute = (value: Integer): Integer => value + 1
+async function parenthesized = (): Array<Integer> => {
+	let tasks = [start compute(1)]
+	let other = ((tasks))
+	await Task.all(other)
+}
+async function parenthesizedField = (): Array<Integer> => {
+	let holder = Holder { tasks = [start compute(2)] }
+	let other = (holder).tasks
+	await Task.all(other)
+}
+async function eachBranch = (flag: Boolean): Array<Integer> => {
+	let holder = Holder { tasks = [start compute(3)] }
+	let other = if flag { holder.tasks } else { Holder { tasks = [] }.tasks }
+	await Task.all(other)
+}
+async function narrowedOptional = (): Array<Integer> => {
+	let holder: Holder? = Holder { tasks = [start compute(4)] }
+	let other = when holder is {
+		none => []
+		else => holder.tasks
+	}
+	await Task.all(other)
+}
+async function popped = (): Array<Integer> => {
+	mutable rows = [[start compute(5)]]
+	let other = rows.pop() ?? []
+	await Task.all(other)
+}
+async function taken = (): Array<Integer> => {
+	mutable rows = [[start compute(6)]]
+	let other = rows.take(0)
+	await Task.all(other)
+}
+async function main = () => {
+	console.log(await parenthesized()) -- prints: [2]
+	console.log(await parenthesizedField()) -- prints: [3]
+	console.log(await eachBranch(true)) -- prints: [4]
+	console.log(await eachBranch(false)) -- prints: []
+	console.log(await narrowedOptional()) -- prints: [5]
+	console.log(await popped()) -- prints: [6]
+	console.log(await taken()) -- prints: [7]
+}
+await main()

@@ -1,0 +1,31 @@
+-- a resource is taken only from a place its taker owns: what a call returns
+-- `in rows` and an element of a collection are refused, and so is an owned
+-- place reached through a value (an optional chain, a conditional target)
+-- file: main.fa
+type Holder = { handle: Handle }
+function first = (rows: Array<Handle>): Handle in rows throws IndexError => try rows[0]
+function referenceCall = (flag: Boolean) throws IndexError => {
+	let rows = [Handle { descriptor = 1 }]
+	let other = if flag { try first(rows) } else { Handle { descriptor = 2 } } -- error: MEM002
+	console.log(other.descriptor)
+}
+function optionalChain = () => {
+	let holder: Holder? = Holder { handle = Handle { descriptor = 3 } }
+	let other = holder?.handle -- error: MEM002
+	console.log(other?.descriptor ?? 0)
+}
+function conditionalTarget = (flag: Boolean) => {
+	let holder = Holder { handle = Handle { descriptor = 4 } }
+	let other = (if flag { holder } else { Holder { handle = Handle { descriptor = 5 } } }).handle -- error: MEM002
+	console.log(other.descriptor)
+}
+function element = () => {
+	let rows = [Handle { descriptor = 6 }]
+	let other = rows[0] -- error: MEM002
+	console.log(other.descriptor)
+}
+-- file: Handle.foreign.fa
+export type = {
+	descriptor: Int32
+	function destroy = (self) => console.log("closed {self.descriptor}")
+}

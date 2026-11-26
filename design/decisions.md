@@ -3858,7 +3858,12 @@ the operation runs; the default is "held") is one frame per expression in `Walke
   after the review): a plain run reads freed bytes that are still there. A function is **not** loaded: with the
   leak check, `apply(actions[0], replaceFirst(actions))` crashes at -O0 and prints garbage at -O3 (the closure is
   not retained when it is evaluated), so a callee or an argument of function type read from a collection is held
-  like any operand. Not added either: `String`, a whole variable a later operand replaces.
+  like any operand. **An optional is not loaded either**: `values[0]` of an `Array<Integer?>` (and `Boolean?`) read
+  before a later operand deletes it prints `none` natively with the leak check at -O0 and -O3 (Bun: `7`; `get(0)`
+  is right), so a union with `none` is held; `collections/inline-array-variants.fa` reads its `get`s first with
+  `let`. Proved loaded with the leak check: `Integer`, `Boolean`, an enumeration member, a union of integer literals
+  (`/tmp` programs of the task, listed in its report). Not added either: `String`, a whole variable a later operand
+  replaces.
 - **A `copy` is a store**: `copy rows[0] == […]`, `[...copy rows[0], advance(rows)]` hold nothing (a fresh value).
 - **The evaluation order is the written order, and the checker follows it**: `check_is_in` checks the value first
   when the collection runs code (otherwise after it, for its expected type: nothing runs in between). The generated
@@ -3868,4 +3873,5 @@ the operation runs; the default is "held") is one frame per expression in `Walke
 - **Refused now, right on today's engines**: `Array<Integer>.from(rows[0], capacity = shrink(rows))` (the engines copy
   the source before the capacity runs): refused as its `use` twin is, by the rule; no exception by position.
 - **Cost**: `fa check` of `chain400.fa` and `plain400.fa` within 1% of `main` (`runs_nothing` is asked only while an
-  operand waits; leaves open no frame).
+  operand waits; leaves open no frame; the pending operands of all frames share one vector; whether an operand is a
+  `copy` is asked only when it is held; the frame functions are `#[inline]`).

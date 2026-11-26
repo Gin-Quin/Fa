@@ -1279,6 +1279,11 @@ fn merge_interface(
 				(decl, params)
 			})
 			.collect(),
+		copied_params: interface
+			.copied_params
+			.iter()
+			.map(|(&param, &line)| (merger.param(param), line))
+			.collect(),
 		implicit_writes: interface
 			.implicit_writes
 			.iter()

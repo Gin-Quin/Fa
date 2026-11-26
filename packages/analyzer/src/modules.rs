@@ -667,6 +667,9 @@ pub struct Interface {
 	/// keyed by that hidden generic parameter. Callers must reject narrower
 	/// field types even when the callee's tree has been dropped (`EF004`).
 	pub implicit_writes: FxHashMap<ParamId, Vec<(Vec<Sym>, TypeId)>>,
+	/// The type parameters whose values a generic body copies, with the
+	/// line of the copy: a binding to a type that can't be copied is `MEM003`.
+	pub copied_params: FxHashMap<ParamId, u32>,
 	/// Generic parameter order and capabilities of externally callable functions.
 	pub generic_functions: FxHashMap<NodeId, GenericFunction>,
 	/// Key sets and derived types reached by the exported signatures.
@@ -943,6 +946,11 @@ impl Interface {
 					types.stable_hash(*written),
 				));
 			}
+		}
+		for (&param, &line) in &self.copied_params {
+			let info = types.param(param);
+			let owner = types.decl_hash(info.owner) ^ u128::from(info.index);
+			parts.push((19, owner, u128::from(line), 0));
 		}
 		let param_hash = |param| {
 			let info = types.param(param);

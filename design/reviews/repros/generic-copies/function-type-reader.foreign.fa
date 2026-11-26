@@ -1,0 +1,6 @@
+type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+function measure = <Item: { value: Integer }>(item: Item): Integer => item.value + 1
+function measureWith = (measureIt: <Value: { value: Integer }>(value: Value) => Integer, resource: Resource): Integer => measureIt(resource)
+do {
+	console.log(measureWith(measure, Resource { value = 7 }))
+}

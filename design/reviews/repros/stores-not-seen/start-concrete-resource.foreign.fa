@@ -1,0 +1,12 @@
+type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+async function measure = <Item: { value: Integer }>(item: Item): Integer => item.value
+function spawn = (item: Resource): Task<Integer> => start measure(item)
+async function main = () => {
+	let task = do {
+		let owner = Resource { value = 7 }
+		spawn(owner)
+	}
+	console.log("before")
+	console.log(await task)
+}
+await main()

@@ -1,0 +1,28 @@
+-- design/decisions.md, "Generic code and types that cannot be copied" (E3g):
+-- a generic body that only reads its type parameter's values, or passes
+-- them by reference, accepts every type, tasks included; one that copies
+-- them accepts the types that can be copied
+async function compute = (value: Integer): Integer => value + 1
+type Point = { x: Integer, y: Integer }
+function same = <Item>(item: Item): Item => item
+function keep = <Item>(items: Array<Item>): Integer => {
+	let other = items
+	items.length + other.length
+}
+function count = <Item>(items: Array<Item>): Integer => items.length
+function countTwice = <Value>(values: Array<Value>): Integer => count(values) + count(values)
+type Box<Item> = {
+	item: Item
+	function get = (self): Item => self.item
+}
+async function main = () => {
+	console.log(same(3), same("a"), same(Point { x = 1, y = 2 }).y) -- prints: 3 a 2
+	console.log(keep([1, 2]))                                   -- prints: 4
+	console.log(count([start compute(1), start compute(2)]))    -- prints: 2
+	console.log(countTwice([start compute(1)]))                 -- prints: 2
+	let groups: Array<Array<Task<Integer>>> = [[start compute(3)]]
+	console.log(count(groups))                                  -- prints: 1
+	let box = Box<Integer> { item = 5 }
+	console.log(box.get())                                      -- prints: 5
+}
+await main()

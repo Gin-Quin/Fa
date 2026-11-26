@@ -11,7 +11,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::global::is_local;
 use super::{CollKind, FieldFlags, SyncKind, TypeId, TypeKind, TypeStore};
-use crate::ids::{NominalId, Sym};
+use crate::ids::{NominalId, ParamId, Sym};
 
 /// A step from an owner to one of its owned parts ([`TypeStore::unique_path`]).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -51,16 +51,34 @@ impl TypeStore {
 	/// references and callable signatures do not own the types they mention.
 	/// The type is walked at each query: no answer is cached.
 	pub fn ownership(&self, ty: TypeId) -> Ownership {
+		let walk = self.owned_graph(ty);
+		walk.decided.unwrap_or_else(|| walk.category())
+	}
+
+	/// The type parameters whose values a value of `ty` owns, those that
+	/// make it `Dependent`: copying the value copies a value of each. None
+	/// through a function signature, a reference or a shared handle, nor in
+	/// a value that is unique or a shared handle by itself.
+	pub fn owned_params(&self, ty: TypeId) -> Vec<ParamId> {
+		let walk = self.owned_graph(ty);
+		if walk.decided.is_some() {
+			return Vec::new();
+		}
+		walk.params
+	}
+
+	fn owned_graph(&self, ty: TypeId) -> OwnedGraph {
 		let mut walk = OwnedGraph::default();
 		walk.push(ty, true);
 		while let Some(visit) = walk.pending.pop() {
 			if visit.leaving {
 				walk.active.remove(&visit.ty);
 			} else if let Some(category) = walk.visit(self, visit.ty, visit.alias) {
-				return category;
+				walk.decided = Some(category);
+				break;
 			}
 		}
-		walk.category()
+		walk
 	}
 
 	/// Whether the payloads the store gives for `nominal` are known to be
@@ -213,6 +231,10 @@ struct OwnedGraph {
 	structure: bool,
 	dependent: bool,
 	unresolved: bool,
+	/// The type parameters met (`TypeStore::owned_params`).
+	params: Vec<ParamId>,
+	/// The category a part decided alone.
+	decided: Option<Ownership>,
 }
 
 impl OwnedGraph {
@@ -254,7 +276,12 @@ impl OwnedGraph {
 				| SyncKind::Channel,
 				_,
 			) if alias => return Some(Ownership::SharedHandle),
-			TypeKind::Param(param) if !types.param(param).value => self.dependent = true,
+			TypeKind::Param(param) if !types.param(param).value => {
+				self.dependent = true;
+				if !self.params.contains(&param) {
+					self.params.push(param);
+				}
+			}
 			TypeKind::ImplicitParam(..) => self.dependent = true,
 			TypeKind::Unknown => self.unresolved = true,
 			// The open `Error` type is conservatively a structure. A concrete

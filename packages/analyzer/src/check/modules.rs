@@ -1073,6 +1073,9 @@ impl Walker<'_> {
 						.entry(param)
 						.or_insert_with(|| writes.clone());
 				}
+				for (&param, &line) in &interface.copied_params {
+					self.copied_params.entry(param).or_insert(line);
+				}
 				for (&param, &info) in &interface.key_set_params {
 					self.key_sets.metadata.insert(param, info);
 					self.a.key_set_params.insert(param, info.subject);

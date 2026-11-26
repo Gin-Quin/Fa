@@ -1,0 +1,40 @@
+-- design/decisions.md, "Generic copies from the copy decisions" (E3g, second
+-- cut): every copy the compiler decides in a generic body counts, whatever
+-- its form: an explicit `copy`, an owned local read again, a `when` binding
+-- stored, a capture of an escaping closure; the function given for a
+-- generic function type may copy (its body is unknown where the type's
+-- value is called); a guard can't be copied either
+use { Mutex } = std.concurrency
+async function compute = (value: Integer): Integer => value + 1
+type Choice<Item> = Union { Some = { item: Item }, Empty }
+type Reader = () => Integer
+function duplicate = <Item>(item: Item): Item => copy item
+function twice = <Item>(make: () => Item): Item => {
+	let first = make()
+	let second = first
+	first
+}
+function payloads = <Item>(choice: Choice<Item>): Array<Item> => when choice is {
+	Choice<Item>.Some as value => [value.item]
+	Choice<Item>.Empty => []
+}
+function counter = <Item>(items: Array<Item>): Reader => () => items.length
+function same = <Item>(item: Item): Item => item
+async function apply = (transform: <Value>(value: Value) => Value): Integer => {
+	let first = start compute(1)
+	let second = transform(first)                                               -- error: MEM003
+	await second
+}
+function make = (): Task<Integer> => start compute(1)
+async function main = () => {
+	console.log(await duplicate(start compute(1)))                              -- error: MEM003
+	console.log(await twice(make))                                              -- error: MEM003
+	let owner = start compute(1)
+	console.log(payloads(Choice<Task<Integer>>.Some { item = owner }).length)   -- error: MEM003
+	console.log(counter([start compute(1)])())                                  -- error: MEM003
+	console.log(await apply(same))
+	mutable mutex = Mutex<Integer> { value = 7 }
+	let guard = await mutex.lock()
+	do { let second = same(guard) }                                             -- error: MEM003
+}
+await main()

@@ -1,0 +1,33 @@
+-- design/decisions.md, "Generic copies from the copy decisions" (E3g, second
+-- cut): the copies of a generic body refuse a resource (a type with
+-- `destroy`) as they refuse a task
+-- file: main.foreign.fa
+type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+type Choice<Item> = Union { Some = { item: Item }, Empty }
+type Reader = () => Integer
+function duplicate = <Item>(item: Item): Item => copy item
+function twice = <Item>(make: () => Item): Item => {
+	let first = make()
+	let second = first
+	first
+}
+function payloads = <Item>(choice: Choice<Item>): Array<Item> => when choice is {
+	Choice<Item>.Some as value => [value.item]
+	Choice<Item>.Empty => []
+}
+function capture = <Item: { value: Integer }>(item: Item): Reader => () => item.value
+function same = <Item>(item: Item): Item => item
+function apply = (transform: <Value>(value: Value) => Value, resource: Resource): Resource => transform(resource) -- error: MEM003
+function make = (): Resource => Resource { value = 7 }
+export function = () => {
+	let owner = Resource { value = 7 }
+	console.log(duplicate(owner).value)                                     -- error: MEM003
+	console.log(twice(make).value)                                          -- error: MEM003
+	console.log(payloads(Choice<Resource>.Some { item = make() }).length)   -- error: MEM003
+	console.log(capture(owner)())                                           -- error: MEM003
+	console.log(apply(same, make()).value)
+}
+-- the function given for a generic function type may copy, even one that
+-- only reads (E3g: a known refusal, `design/todo.md`)
+function measure = <Item: { value: Integer }>(item: Item): Integer => item.value + 1
+function measureWith = (measureIt: <Value: { value: Integer }>(value: Value) => Integer, resource: Resource): Integer => measureIt(resource) -- error: MEM003

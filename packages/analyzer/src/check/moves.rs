@@ -243,7 +243,8 @@ impl Walker<'_> {
 	/// `mutable`, or a parameter whose type the function consumes,
 	/// `TypeStore::consumes_parameter`: its caller moved it in), and its
 	/// type's copy copies memory, or it can't be copied at all
-	/// (`TypeStore::owns_unique`: the move is the only way the value leaves).
+	/// (`TypeStore::owns_unique`: the move is the only way the value leaves),
+	/// or it owns a type parameter's value, which may be either.
 	fn may_move(&self, symbol: SymbolId) -> bool {
 		let data = self.a.symbols.symbol(symbol);
 		let owned = match data.kind {
@@ -251,7 +252,20 @@ impl Walker<'_> {
 			SymbolKind::Parameter { .. } => self.s.types.consumes_parameter(data.ty),
 			_ => false,
 		};
-		owned && (self.owns_memory(data.ty) || self.s.types.owns_unique(data.ty))
+		owned
+			&& (self.owns_memory(data.ty)
+				|| self.s.types.owns_unique(data.ty)
+				|| self.may_own_memory(data.ty))
+	}
+
+	/// Whether a type owns a type parameter's value, which may own memory
+	/// or be unique: the worst case of every instantiation.
+	fn may_own_memory(&self, ty: TypeId) -> bool {
+		self.s
+			.types
+			.flags(ty)
+			.contains(crate::types::TypeFlags::HAS_PARAM)
+			&& self.s.types.ownership(ty) == crate::types::Ownership::Dependent
 	}
 
 	/// Whether copying a value of this type copies memory (a collection, a

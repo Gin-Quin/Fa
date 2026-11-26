@@ -449,29 +449,19 @@ impl Walker<'_> {
 				(key, keyed)
 			})
 			.collect();
+		{
+			let interface = &mut self.s.source_file_mut(self.file).interface;
+			interface.type_functions = type_functions;
+			interface.nested_types = nested_types;
+			interface.generic_functions = generic_functions;
+		}
 		let reachable = if self.implicit_writes.is_empty()
 			&& self.key_sets.metadata.is_empty()
 			&& self.a.derived_params.is_empty()
 		{
 			Default::default()
 		} else {
-			let interface = &self.s.source_file(self.file).interface;
-			let roots = interface
-				.members
-				.values()
-				.chain(&interface.export)
-				.map(|export| export.ty)
-				.chain(
-					type_functions
-						.values()
-						.flatten()
-						.map(|function| function.ty),
-				)
-				.chain(nested_types.values().flatten().map(|nested| nested.ty))
-				.chain(generic_functions.values().flat_map(|function| {
-					self.s.types.list_items(function.generics).iter().copied()
-				}));
-			crate::modules::reachable_params(&self.s.types, roots)
+			self.published_params()
 		};
 		let implicit_writes = self
 			.implicit_writes
@@ -529,16 +519,13 @@ impl Walker<'_> {
 		interface.reference_defaults = reference_defaults;
 		interface.keys = keys;
 		interface.externs = externs;
-		interface.type_functions = type_functions;
 		interface.type_parameters = type_parameters;
 		interface.written_types = written_types;
 		interface.written_returns = written_returns;
 		interface.written_fields = written_fields;
 		interface.function_owners = function_owners;
-		interface.nested_types = nested_types;
 		interface.parameters = parameters;
 		interface.implicit_writes = implicit_writes;
-		interface.generic_functions = generic_functions;
 		interface.reference_layouts = self.a.reference_layouts.clone();
 		interface.reference_origins = self.a.reference_origins.clone();
 		interface.reference_sensitive = self.a.reference_sensitive.clone();
@@ -554,6 +541,36 @@ impl Walker<'_> {
 		interface.reads_target = reads_target;
 		interface.worker_work = worker_work;
 		interface.complete = true;
+	}
+
+	/// The type parameters the published interface reaches: those of the
+	/// exported types, type functions, nested types and generic functions.
+	pub(super) fn published_params(&self) -> rustc_hash::FxHashSet<crate::ids::ParamId> {
+		let interface = &self.s.source_file(self.file).interface;
+		let roots =
+			interface
+				.members
+				.values()
+				.chain(&interface.export)
+				.map(|export| export.ty)
+				.chain(
+					interface
+						.type_functions
+						.values()
+						.flatten()
+						.map(|function| function.ty),
+				)
+				.chain(
+					interface
+						.nested_types
+						.values()
+						.flatten()
+						.map(|nested| nested.ty),
+				)
+				.chain(interface.generic_functions.values().flat_map(|function| {
+					self.s.types.list_items(function.generics).iter().copied()
+				}));
+		crate::modules::reachable_params(&self.s.types, roots)
 	}
 
 	/// What the work given to `WorkerPool.submit` uses (`worker_work`): the

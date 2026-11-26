@@ -1,0 +1,10 @@
+use { Channel, ChannelClosed } = std.concurrency
+type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+async function forward = <Item>(channel: Channel<Item>, item: Item) throws ChannelClosed => try await channel.send(item)
+async function main = () throws ChannelClosed => {
+	mutable channel = Channel<Resource> { capacity = 1 }
+	let owner = Resource { value = 7 }
+	try await forward(channel, owner)
+	console.log("sent")
+}
+try await main()

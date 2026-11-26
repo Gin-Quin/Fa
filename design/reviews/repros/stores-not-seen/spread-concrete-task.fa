@@ -1,0 +1,8 @@
+async function compute = (value: Integer): Integer => value + 1
+function f = (items: Array<Task<Integer>>): Array<Task<Integer>> => [...items]
+async function main = () => {
+	let items = [start compute(1)]
+	let copied = f(items)
+	console.log("checked")
+}
+await main()

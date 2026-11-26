@@ -1,0 +1,26 @@
+-- design/decisions.md, "Generic copies from the copy decisions" (E3g, second
+-- cut): what copies no value of the type parameter takes every type: a
+-- callback whose type mentions it, a shared handle, an owned local moved at
+-- its last use
+use { Mutex } = std.concurrency
+async function compute = (value: Integer): Integer => value + 1
+function retain = <Item>(callback: (item: Item) => Integer): Integer => {
+	let saved = callback
+	2
+}
+function read = (_task: Task<Integer>): Integer => 7
+function share = <Item>(handle: Mutex<Item>): Mutex<Item> => handle
+function once = <Item>(make: () => Item): Item => {
+	let first = make()
+	let second = first
+	second
+}
+function make = (): Task<Integer> => start compute(4)
+async function main = () => {
+	console.log(retain(read))                                   -- prints: 2
+	mutable handle = Mutex<Task<Integer>> { value = start compute(1) }
+	let shared = share<Task<Integer>>(handle)
+	console.log("shared")                                       -- prints: shared
+	console.log(await once(make))                               -- prints: 5
+}
+await main()

@@ -1,0 +1,10 @@
+use { Channel, ChannelClosed } = std.concurrency
+async function compute = (): Integer => 7
+async function forward = <Item>(channel: Channel<Item>, item: Item) throws ChannelClosed => try await channel.send(item)
+async function main = () throws ChannelClosed => {
+	mutable channel = Channel<Task<Integer>> { capacity = 1 }
+	let owner = start compute()
+	try await forward(channel, owner)
+	console.log("sent")
+}
+try await main()

@@ -1,0 +1,67 @@
+-- An operand read by its operation is held from where it is evaluated to
+-- where its operation runs, whatever the operation (`design/decisions.md`,
+-- "Operands are held until their operation runs"): each form is refused at
+-- least where its twin, written with `use` and `let`, is. An item of a
+-- literal is stored when it is evaluated: it is not held.
+type Row = { cells: Array<Integer> }
+type Action = (Integer) => Integer
+function advance = <Item>(rows: Array<Item>): Integer<min = 0> mutates rows => {
+	rows.delete(0)
+	0
+}
+function replaceFirst = (actions: Array<Action>): Integer mutates actions => {
+	actions.delete(0)
+	actions.push((n) => n + 7)
+	1
+}
+function make = (cells: Array<Integer>): Action => {
+	let kept = copy cells
+	(n) => kept.length * 1000 + n
+}
+
+-- an operand of `==` or `!=`: REF013 (its twin: REF001)
+function equality = (): Boolean => {
+	mutable rows = [[1, 2, 3], [4]]
+	rows[0] == [advance(rows) + 1, 2, 3] -- error: REF013
+}
+function inequality = (): Boolean => {
+	mutable rows = [[1, 2, 3], [4]]
+	rows[0] != [advance(rows) + 1, 2, 3] -- error: REF013
+}
+function equalityObject = (): Boolean => {
+	mutable table = [Row { cells = [1, 2, 3] }, Row { cells = [4] }]
+	table[0] == Row { cells = [advance(table), 2, 3] } -- error: REF013
+}
+function equalityTwin = (): Boolean => {
+	mutable rows = [[1, 2, 3], [4]]
+	use first = rows[0]
+	let second = [advance(rows) + 1, 2, 3]
+	first == second -- error: REF001
+}
+
+-- a call that walks its own arguments, and a spread item: REF013
+function fromSource = (): Integer => {
+	mutable rows = [[1, 2, 3], [4]]
+	Array<Integer>.from(rows[0], capacity = advance(rows)).length -- error: REF013
+}
+function spreadItem = (): Integer => {
+	mutable rows = [[1, 2, 3], [4]]
+	[...rows[0], advance(rows)].length -- error: REF013
+}
+
+-- stored when evaluated, or loaded: accepted (their twin is a `let`)
+function literalItem = (): Integer => {
+	mutable rows = [[1, 2, 3], [4]]
+	[rows[0], [advance(rows)]].length
+}
+function calleeFromCollection = (): Integer => {
+	mutable actions = [make([1, 2, 3, 4, 5]), make([6])]
+	actions[0](replaceFirst(actions))
+}
+function calleeTwin = (): Integer => {
+	mutable actions = [make([1, 2, 3, 4, 5]), make([6])]
+	let first = actions[0]
+	let second = replaceFirst(actions)
+	first(second)
+}
+console.log(literalItem(), calleeFromCollection(), calleeTwin())

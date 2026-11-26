@@ -27,7 +27,8 @@ use crate::diagnostics::codes::advanced::{
 	FFI001, FFI002, FFI003, FFI005, FFI006, FFI008, FFI009, FFI010, FFI011,
 };
 use crate::diagnostics::codes::types::{TY003, TY007};
-use crate::ids::{NodeId, SymbolId, TypeId};
+use crate::flow::{Place, Step};
+use crate::ids::{NodeId, PlaceId, SymbolId, TypeId};
 use crate::symbols::{DeclState, Resolution, SymbolKind};
 use crate::syntax::{self, Name, NodeList, View};
 use crate::types::{CollKind, FnSig, PathRoot, TypeFlags, TypeKind};
@@ -982,24 +983,9 @@ impl Walker<'_> {
 			return;
 		}
 		let tree = std::sync::Arc::clone(&self.tree);
-		let root = match syntax::view(&tree, value) {
-			View::Name(_) => value,
-			View::Access { target, members }
-				if members
-					.iter()
-					.all(|member| matches!(self.a.resolution(member), Resolution::Field(..))) =>
-			{
-				self.strip_groups(target)
-			}
-			_ => {
-				self.report_item_moved_out(value);
-				return;
-			}
-		};
-		if !matches!(syntax::view(&tree, root), View::Name(_)) {
-			self.report_item_moved_out(value);
+		let Some(root) = self.taken_root(value) else {
 			return;
-		}
+		};
 		let Resolution::Local(symbol) = self.a.resolution(root) else {
 			return;
 		};
@@ -1044,23 +1030,17 @@ impl Walker<'_> {
 			return;
 		}
 		// a field moved out
-		if let View::Access { members, .. } = syntax::view(&tree, value) {
-			let count = members.len();
-			let holders = std::iter::once(root).chain(members.iter().take(count - 1));
-			let resource = holders
-				.into_iter()
-				.find(|&holder| self.s.types.is_resource(self.a.type_of(holder)));
-			if let Some(resource) = resource {
-				let text = tree.text(value.index()).to_string();
-				let name = tree.text(resource.index()).to_string();
-				let message = format!(
-					"`{text}` can't be moved out of `{name}`: its type has `destroy`, which uses every field; move the whole value instead"
-				);
-				let diagnostic =
-					self.diagnostic(&crate::diagnostics::codes::advanced::MEM002, value, message);
-				self.report_flow(diagnostic);
-				return;
-			}
+		let places = self.places_of(value);
+		if let Some(resource) = places.iter().find_map(|&place| self.resource_holder(place)) {
+			let text = tree.text(value.index()).to_string();
+			let name = self.place_text(resource);
+			let message = format!(
+				"`{text}` can't be moved out of `{name}`: its type has `destroy`, which uses every field; move the whole value instead"
+			);
+			let diagnostic =
+				self.diagnostic(&crate::diagnostics::codes::advanced::MEM002, value, message);
+			self.report_flow(diagnostic);
+			return;
 		}
 		if !owned {
 			let text = tree.text(value.index()).to_string();
@@ -1073,7 +1053,7 @@ impl Walker<'_> {
 			self.report_flow(diagnostic);
 			return;
 		}
-		for place in self.places_of(value) {
+		for place in places {
 			if !self
 				.body
 				.flow
@@ -1086,27 +1066,135 @@ impl Walker<'_> {
 		}
 	}
 
-	/// A move-only value read out of an item of a collection (`items[0]`,
-	/// `items[0].task`): it can't leave a hole in the collection (MEM002).
-	fn report_item_moved_out(&mut self, value: NodeId) {
-		let tree = std::sync::Arc::clone(&self.tree);
-		let mut current = value;
-		let collection = loop {
-			match syntax::view(&tree, current) {
-				View::Group(inner) => current = inner,
-				View::Access { target, .. } => current = target,
-				View::Index { target, .. } => break target,
-				_ => return,
+	/// The name at the root of a place a value that can't be copied is taken
+	/// from: a local written as a name or as a chain of its fields
+	/// (parentheses included), the only places every engine gives up. Any
+	/// other value is taken only when its origins say it is fresh (a literal,
+	/// a call's owned result); one that designates storage is refused.
+	fn taken_root(&mut self, value: NodeId) -> Option<NodeId> {
+		if let Some(root) = self.field_chain_root(value) {
+			return Some(root);
+		}
+		let places = self.places_of(value);
+		let origins = self.evaluated_origins(value);
+		if !places.is_empty() || !origins.bounds.is_empty() || origins.opaque {
+			self.report_designated_take(value, &places);
+		}
+		None
+	}
+
+	/// The name at the root of a name or of a chain of fields of one.
+	fn field_chain_root(&self, value: NodeId) -> Option<NodeId> {
+		let value = self.strip_groups(value);
+		match self.view(value) {
+			View::Name(_) => Some(value),
+			View::Access { target, members }
+				if members
+					.iter()
+					.all(|member| matches!(self.a.resolution(member), Resolution::Field(..))) =>
+			{
+				self.field_chain_root(target)
 			}
+			_ => None,
+		}
+	}
+
+	/// `MEM002` for a value that can't be copied, taken from storage that
+	/// can't give it up: an item of a collection (the message names its
+	/// owning removal), an owned place reached through a value (a
+	/// conditional target, an optional chain), or storage the function
+	/// doesn't own.
+	fn report_designated_take(&mut self, value: NodeId, places: &[PlaceId]) {
+		let text = self.tree.text(value.index()).to_string();
+		let message = if let Some(collection) =
+			places.iter().find_map(|&place| self.collection_of(place))
+		{
+			let name = self.place_text(collection);
+			let kind = self.place_type(collection).map(|ty| self.s.types.kind(ty));
+			let removal = match kind {
+				Some(TypeKind::Collection(CollKind::Array | CollKind::GrowingArray, ..)) => {
+					format!("take it out with `{name}.take(index)` or `{name}.pop()`")
+				}
+				Some(TypeKind::Collection(CollKind::Map | CollKind::GrowingMap, ..)) => {
+					format!("take it out with `{name}.take(key)`")
+				}
+				Some(TypeKind::Collection(CollKind::Set | CollKind::GrowingSet, ..)) => {
+					format!("take it out with `{name}.take(value)`")
+				}
+				Some(TypeKind::Collection(
+					CollKind::Pool
+					| CollKind::GrowingPool
+					| CollKind::Columnar
+					| CollKind::GrowingColumnar,
+					..,
+				)) => format!("take it out with `{name}.take(…)`"),
+				_ => "build a new value".to_string(),
+			};
+			format!(
+				"`{text}` can't be moved out of `{name}`: its value can't be copied, and a collection can't keep a hole; {removal}, or move the whole collection"
+			)
+		} else if let [place, ..] = places
+			&& places.iter().all(|&place| {
+				self.place_symbol(place)
+					.is_some_and(|symbol| self.owns(symbol))
+			}) {
+			let name = self.place_text(*place);
+			format!(
+				"`{text}` reaches `{name}` through a conditional or an optional chain, which can't give it up: its value can't be copied; take it where it is written directly: `if … {{ {name} }} else {{ … }}`, or `when … is {{ none => …; else => {name} }}`"
+			)
+		} else {
+			format!(
+				"`{text}` designates storage this function doesn't own, and its value can't be copied: take it out of its owner with an owning removal (`take`, `pop`), or move the owner"
+			)
 		};
-		let text = tree.text(value.index()).to_string();
-		let name = tree.text(collection.index()).to_string();
-		let message = format!(
-			"`{text}` can't be moved out of `{name}`: its value can't be copied, and a collection can't keep a hole; take it out with `{name}.take(…)`, or move the whole collection"
-		);
 		let diagnostic =
 			self.diagnostic(&crate::diagnostics::codes::advanced::MEM002, value, message);
 		self.report_flow(diagnostic);
+	}
+
+	/// The collection above the outermost item a place goes through.
+	fn collection_of(&self, place: PlaceId) -> Option<PlaceId> {
+		let mut collection = None;
+		let mut current = place;
+		while let Place {
+			parent: Some(parent),
+			step: Some(step),
+			..
+		} = self.places.get(current)
+		{
+			if !matches!(step, Step::Field(_) | Step::Payload(_)) {
+				collection = Some(parent);
+			}
+			current = parent;
+		}
+		collection
+	}
+
+	/// The value with `destroy` above a place, if one holds it: it can't
+	/// give a field up.
+	fn resource_holder(&self, place: PlaceId) -> Option<PlaceId> {
+		let mut current = self.places.get(place).parent;
+		while let Some(holder) = current {
+			if self
+				.place_type(holder)
+				.is_some_and(|ty| self.s.types.is_resource(ty))
+			{
+				return Some(holder);
+			}
+			current = self.places.get(holder).parent;
+		}
+		None
+	}
+
+	/// Whether the function owns a local: a `let`, a `mutable`, or a
+	/// parameter its type makes the function consume.
+	fn owns(&self, symbol: SymbolId) -> bool {
+		let symbol = self.a.symbols.symbol(symbol);
+		match symbol.kind {
+			SymbolKind::Let | SymbolKind::Mutable => true,
+			SymbolKind::Parameter { .. } => self.s.types.consumes_parameter(symbol.ty),
+			_ => false,
+		}
 	}
 
 	/// `MEM002` when an access reads a field moved out of its local, or

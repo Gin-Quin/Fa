@@ -73,7 +73,18 @@ function calleeTwin = (): Integer => {
 	first(second)
 }
 
+-- an optional element is not loaded natively: held like any operand
+function pair = (first: Integer?, second: Integer): Integer => second
+function optionalElement = (): Integer => {
+	mutable values: Array<Integer?> = [7, none]
+	pair(values[0], advance(values)) -- error: REF013
+}
+
 -- stored when evaluated: accepted (their twin is a `let`)
+function copiedSpread = (): Integer => {
+	mutable rows = [[1, 2, 3], [4]]
+	[...copy rows[0], advance(rows)].length
+}
 function literalItem = (): Integer => {
 	mutable rows = [[1, 2, 3], [4]]
 	[rows[0], [advance(rows)]].length

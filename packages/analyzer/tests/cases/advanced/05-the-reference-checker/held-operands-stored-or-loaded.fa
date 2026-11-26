@@ -13,9 +13,5 @@ function copiedOperand = (): Boolean => {
 	mutable rows = [[1, 2, 3], [4]]
 	copy rows[0] == [advance(rows) + 1, 2, 3]
 }
-function copiedSpread = (): Integer => {
-	mutable rows = [[1, 2, 3], [4]]
-	[...copy rows[0], advance(rows)].length
-}
--- prints: [[1, 2, 3], [0]] true 4
-console.log(literalItem(), copiedOperand(), copiedSpread())
+-- prints: [[1, 2, 3], [0]] true
+console.log(literalItem(), copiedOperand())

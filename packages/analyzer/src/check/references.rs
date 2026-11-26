@@ -502,13 +502,16 @@ impl Walker<'_> {
 
 	/// Whether a value of `ty` is loaded whole when it is evaluated, leaving
 	/// nothing in its place to view: a flat value with no field, a union of
-	/// such values (an optional number). Proved natively with the leak check
-	/// at -O0 and -O3 (`design/decisions.md`); a function is not loaded.
+	/// such values but `none` (`1 | 2 | 3`). Proved natively with the leak
+	/// check at -O0 and -O3 (`design/decisions.md`): an optional and a
+	/// function are not loaded.
 	fn is_loaded(&self, ty: TypeId) -> bool {
 		match self.s.types.kind(ty) {
 			TypeKind::Union(list) => {
 				let members = self.s.types.list_items(list);
-				members.iter().all(|&member| self.is_loaded(member))
+				members.iter().all(|&member| {
+					!matches!(self.s.types.kind(member), TypeKind::None) && self.is_loaded(member)
+				})
 			}
 			TypeKind::Object(_) => self.s.types.fields_of(ty).is_empty(),
 			_ => self.is_flat(ty),

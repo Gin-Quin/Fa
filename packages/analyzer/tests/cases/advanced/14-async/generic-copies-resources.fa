@@ -17,7 +17,7 @@ function payloads = <Item>(choice: Choice<Item>): Array<Item> => when choice is 
 }
 function capture = <Item: { value: Integer }>(item: Item): Reader => () => item.value
 function same = <Item>(item: Item): Item => item
-function apply = (transform: <Value>(value: Value) => Value, resource: Resource): Resource => transform(resource)
+function apply = (transform: <Value>(value: Value) => Value, resource: Resource): Resource => transform(resource) -- error: MEM003
 function make = (): Resource => Resource { value = 7 }
 export function = () => {
 	let owner = Resource { value = 7 }
@@ -25,5 +25,9 @@ export function = () => {
 	console.log(twice(make).value)                                          -- error: MEM003
 	console.log(payloads(Choice<Resource>.Some { item = make() }).length)   -- error: MEM003
 	console.log(capture(owner)())                                           -- error: MEM003
-	console.log(apply(same, make()).value)                                  -- error: MEM003
+	console.log(apply(same, make()).value)
 }
+-- the function given for a generic function type may copy, even one that
+-- only reads (E3g: a known refusal, `design/todo.md`)
+function measure = <Item: { value: Integer }>(item: Item): Integer => item.value + 1
+function measureWith = (measureIt: <Value: { value: Integer }>(value: Value) => Integer, resource: Resource): Integer => measureIt(resource) -- error: MEM003

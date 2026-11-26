@@ -205,6 +205,7 @@ impl Walker<'_> {
 		} else {
 			ty
 		};
+		self.note_generic_copy(inner, target);
 		if self.s.types.owns_unique(target) {
 			let diagnostic = self.diagnostic(&crate::diagnostics::codes::advanced::MEM003, inner,
 				"this value owns a Task or a resource and cannot be copied: borrow it, move the owner, or copy a data projection without its unique fields");

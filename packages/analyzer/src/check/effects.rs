@@ -3162,6 +3162,8 @@ impl Walker<'_> {
 			.unwrap_or_default();
 		self.note_read_later(&captured);
 		for symbol in captured {
+			// the closure holds its own copy (copied_params.rs)
+			self.note_generic_copy(lambda, self.a.symbols.symbol(symbol).ty);
 			if !self.is_moved_handle(self.a.symbols.symbol(symbol).ty) {
 				continue;
 			}

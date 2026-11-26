@@ -25,6 +25,7 @@ mod compose;
 mod comptime;
 mod concurrency;
 mod control;
+mod copied_params;
 mod decl;
 mod destructuring;
 pub mod effects;
@@ -423,6 +424,12 @@ pub struct Walker<'s> {
 	/// with their arguments: checked against `implicit_writes` once every
 	/// body is walked (`EF004`, structural.rs).
 	pub(crate) implicit_write_calls: Vec<(String, NodeId, Vec<crate::analysis::Argument>)>,
+	/// The type parameters whose values a generic body copies, with the line
+	/// of the copy, and the bindings to check against them at the end of the
+	/// file: each node, parameter and bound type (copied_params.rs). A
+	/// generic function type's parameters are copied: its body is unknown.
+	pub(crate) copied_params: FxHashMap<crate::ids::ParamId, u32>,
+	pub(crate) param_bindings: Vec<(NodeId, crate::ids::ParamId, TypeId)>,
 	/// Key sets and `Fields` types (fields.rs).
 	pub(crate) key_sets: key_sets::KeySetState,
 	/// The type parameters of the generic built-in methods (`Array.map`), per owner.
@@ -728,6 +735,8 @@ pub fn analyze(session: &mut Session, file: FileId) {
 		instance_bindings: FxHashMap::default(),
 		implicit_writes: FxHashMap::default(),
 		implicit_write_calls: Vec::new(),
+		copied_params: FxHashMap::default(),
+		param_bindings: Vec::new(),
 		key_sets: key_sets::KeySetState::default(),
 		aliases: FxHashMap::default(),
 		module_reference_reads: FxHashMap::default(),
@@ -811,6 +820,10 @@ pub fn analyze(session: &mut Session, file: FileId) {
 	walker.finish_relations();
 	// the last uses that are copies are moves (moves.rs)
 	walker.finish_moves();
+	// the generic bodies' copies, once the moves are known (copied_params.rs)
+	if root.index() < walker.tree.nodes.len() {
+		walker.finish_copied_params();
+	}
 	// the static sets of reactivity, and its tables (reactivity.rs)
 	walker.finish_reactivity();
 	// the values never used (unused.rs)

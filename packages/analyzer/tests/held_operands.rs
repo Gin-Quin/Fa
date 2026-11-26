@@ -97,62 +97,86 @@ const OPERANDS: [Operand; 4] = [
 
 /// An operation: its form per type of the earlier operand (`{0}` the
 /// earlier operand, `{1}` the later one), and whether the earlier operand
-/// is stored when it is evaluated.
+/// is stored when it is evaluated, or written after the later one (the
+/// evaluation order is the written order, named arguments included).
 struct Operation {
 	name: &'static str,
 	array: Option<&'static str>,
 	string: Option<&'static str>,
 	stores: bool,
+	later_first: bool,
 }
 
-const OPERATIONS: [Operation; 8] = [
+const OPERATIONS: [Operation; 10] = [
+	Operation {
+		name: "named",
+		array: Some("showRow(row = {0}, index = {1})"),
+		string: Some("showText(word = {0}, index = {1})"),
+		stores: false,
+		later_first: false,
+	},
+	Operation {
+		name: "named-later-first",
+		array: Some("showRow(index = {1}, row = {0})"),
+		string: Some("showText(index = {1}, word = {0})"),
+		stores: false,
+		later_first: true,
+	},
 	Operation {
 		name: "equality",
 		array: Some("{0} == [{1}, 2]"),
 		string: Some("{0} == \"{{{1}}}\""),
 		stores: false,
+		later_first: false,
 	},
 	Operation {
 		name: "inequality",
 		array: Some("{0} != [{1}, 2]"),
 		string: Some("{0} != \"{{{1}}}\""),
 		stores: false,
+		later_first: false,
 	},
 	Operation {
 		name: "template",
 		array: Some("\"{{{0}}} {{{1}}}\""),
 		string: Some("\"{{{0}}} {{{1}}}\""),
 		stores: false,
+		later_first: false,
 	},
 	Operation {
 		name: "argument",
 		array: Some("showRow({0}, {1})"),
 		string: Some("showText({0}, {1})"),
 		stores: false,
+		later_first: false,
 	},
 	Operation {
 		name: "index",
 		array: Some("try {0}[{1}]"),
 		string: None,
 		stores: false,
+		later_first: false,
 	},
 	Operation {
 		name: "from",
 		array: Some("Array<Integer>.from({0}, capacity = {1}).length"),
 		string: None,
 		stores: false,
+		later_first: false,
 	},
 	Operation {
 		name: "spread",
 		array: Some("[...{0}, {1}].length"),
 		string: None,
 		stores: false,
+		later_first: false,
 	},
 	Operation {
 		name: "literal",
 		array: Some("[{0}, [{1}]].length"),
 		string: Some("[{0}, \"{{{1}}}\"].length"),
 		stores: true,
+		later_first: false,
 	},
 ];
 
@@ -222,9 +246,15 @@ fn programs(operation: &Operation, operand: &Operand, later: &str) -> Option<(St
 		fill(form, operand.text, &call)
 	));
 	let keyword = if operation.stores { "let" } else { "use" };
+	let first = format!("\t{keyword} first = {}\n", operand.text);
+	let second = format!("\tlet second = {call}\n");
+	let declarations = if operation.later_first {
+		second + &first
+	} else {
+		first + &second
+	};
 	let twin = program(format!(
-		"\t{keyword} first = {}\n\tlet second = {call}\n\tconsole.log({})\n",
-		operand.text,
+		"{declarations}\tconsole.log({})\n",
 		fill(form, "first", "second")
 	));
 	Some((expression, twin))
@@ -277,7 +307,7 @@ fn held_operands_are_never_looser_than_their_twin() {
 			}
 		}
 	}
-	assert_eq!(pairs, 145, "the table generates every pair");
+	assert_eq!(pairs, 185, "the table generates every pair");
 	assert!(
 		failures.is_empty(),
 		"{} of {pairs} pairs differ from their twin:\n{}",

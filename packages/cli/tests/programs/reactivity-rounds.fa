@@ -1,6 +1,6 @@
 -- Watch blocks that keep scheduling each other stop the program after 100 rounds.
-reactive ping = 0
-reactive pong = 0
+state ping = 0
+state pong = 0
 watch { pong = ping + 1 }
 watch { ping = pong + 1 }
 console.log("unreachable")

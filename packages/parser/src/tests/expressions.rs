@@ -559,10 +559,10 @@ fn watch_blocks() {
 }
 
 #[test]
-fn reactive_fields() {
+fn state_fields() {
 	assert_statement(
-		"type Counter = { reactive count: Integer = 0, derived double = count * 2 }",
-		"type Counter = {\n\treactive count: Integer = 0\n\tderived double = (count * 2)\n}",
+		"type Counter = { state count: Integer = 0, derived double = count * 2 }",
+		"type Counter = {\n\tstate count: Integer = 0\n\tderived double = (count * 2)\n}",
 	);
 }
 

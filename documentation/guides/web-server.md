@@ -214,7 +214,7 @@ Tasks are structured: if `profileTask` fails, the handler returns early, and the
 Reactivity is not only for user interfaces. Use it to keep derived state consistent:
 
 ```fa
-reactive configuration = loadConfiguration()
+state configuration = loadConfiguration()
 
 derived poolSize = configuration.database.connections
 

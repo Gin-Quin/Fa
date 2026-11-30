@@ -1897,7 +1897,7 @@ impl Walker<'_> {
 				.syms
 				.resolve(self.a.symbols.symbol(symbol).name);
 			let what = if kind == SymbolKind::Reactive {
-				"reactive"
+				"state"
 			} else {
 				"derived"
 			};

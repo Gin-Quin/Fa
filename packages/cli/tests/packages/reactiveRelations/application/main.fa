@@ -1,4 +1,4 @@
-reactive town: library.Town = {}
+state town: library.Town = {}
 
 export function = () => {
 	use ana = town.people.add({ name = "Ana", mood = "calm" })

@@ -5,7 +5,7 @@
 -- watches find their person themselves: a `watch` can't read a module-level
 -- reference into the pool (`REF023`), and deleting Cleo must not leave one.
 -- pending: a `watch` or `derived` does not subscribe to an element it reaches through a `find` (or an owner field of `town`): it doesn't run again when that element's reverse side changes (design/todo.md, "Reactivity through a found element")
-reactive town: Town = {}
+state town: Town = {}
 type Town = {
 	people: Pool<Person> = []
 	type Person = {

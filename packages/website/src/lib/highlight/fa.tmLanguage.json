@@ -81,7 +81,11 @@
 				},
 				{
 					"name": "storage.type.fa",
-					"match": "\\b(type|function|let|mutable|static|reactive|derived|namespace|use|export|async|readonly)\\b"
+					"match": "\\b(type|function|let|mutable|static|derived|namespace|use|export|async|readonly)\\b"
+				},
+				{
+					"name": "storage.type.fa",
+					"match": "\\bstate\\b(?=[ \\t]+(?!(?:is|in|and|or|as|not|then|with)\\b)[A-Za-z_])"
 				},
 				{
 					"name": "keyword.control.fa",

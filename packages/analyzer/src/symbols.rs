@@ -46,7 +46,7 @@ pub enum SymbolKind {
 	Namespace,
 	/// `test`
 	Test,
-	/// `reactive`
+	/// `state`
 	Reactive,
 	/// `derived`
 	Derived,

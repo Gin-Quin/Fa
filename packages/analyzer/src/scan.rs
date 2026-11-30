@@ -37,7 +37,7 @@ pub struct FileScan {
 	pub namespace_blocks: FxHashMap<NodeId, NodeId>,
 	/// The export statement and the kind of what it exports.
 	pub export: Option<(NodeId, SymbolKind)>,
-	/// Whether the file declares `reactive` or `derived` values or `watch`es.
+	/// Whether the file declares `state` or `derived` values or `watch`es.
 	pub has_reactivity: bool,
 	/// Whether the file may declare relations (reverse sides, reference
 	/// types): the files reading it import them (check/relations.rs).

@@ -85,7 +85,7 @@ fn declared_name(node: &Node) -> Option<Name> {
 		| Node::Reuse { name, .. }
 		| Node::Static { name, .. }
 		| Node::Type { name, .. }
-		| Node::Reactive { name, .. }
+		| Node::State { name, .. }
 		| Node::Derived { name, .. }
 		| Node::Namespace { name, .. }
 		| Node::Function { name, .. } => Some(*name),

@@ -171,10 +171,21 @@ fn keywords() {
 	assert_tokens("errors", vec![TokenKind::Identifier]);
 	assert_tokens("enum", vec![TokenKind::Identifier]);
 	assert_tokens("fields", vec![TokenKind::Identifier]);
-	assert_tokens("reactive", vec![TokenKind::Identifier]);
+	assert_tokens("state", vec![TokenKind::Identifier]);
+	assert_tokens("state foo", vec![TokenKind::State, TokenKind::Identifier]);
+	// `state` is a common name: it stays one wherever no name follows it
+	assert_tokens(
+		"state = 1",
+		vec![TokenKind::Identifier, TokenKind::Equal, TokenKind::Integer],
+	);
+	assert_tokens(
+		"pool.state",
+		vec![TokenKind::Identifier, TokenKind::Dot, TokenKind::Identifier],
+	);
+	// the former keyword is an ordinary name
 	assert_tokens(
 		"reactive foo",
-		vec![TokenKind::Reactive, TokenKind::Identifier],
+		vec![TokenKind::Identifier, TokenKind::Identifier],
 	);
 	assert_tokens("derived", vec![TokenKind::Identifier]);
 	assert_tokens(

@@ -81,7 +81,7 @@ fn keyword(kind: SymbolKind) -> &'static str {
 		SymbolKind::Type | SymbolKind::TypeParameter => "type",
 		SymbolKind::Namespace => "namespace",
 		SymbolKind::Test => "test",
-		SymbolKind::Reactive => "reactive",
+		SymbolKind::Reactive => "state",
 		SymbolKind::Derived => "derived",
 		SymbolKind::NameAlias | SymbolKind::Implicit => "let",
 		SymbolKind::Requirement { .. } => "requires",

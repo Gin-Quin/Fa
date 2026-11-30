@@ -162,7 +162,7 @@ impl Walker<'_> {
 					};
 					let bare = |name: &str| {
 						name.trim_start_matches("readonly ")
-							.trim_start_matches("reactive ")
+							.trim_start_matches("state ")
 							.to_string()
 					};
 					let mut fields: Vec<(String, String)> = Vec::with_capacity(result.len());
@@ -243,7 +243,7 @@ impl Walker<'_> {
 								|| self.display(self.type_of(annotation)),
 								Spelled::text,
 							);
-							add_field(&mut fields, (format!("reactive {}", tree.name(name)), ty));
+							add_field(&mut fields, (format!("state {}", tree.name(name)), ty));
 						}
 						// the functions of a type are not part of its spelling
 						View::Function { .. } | View::TypeDecl { .. } => {}
@@ -547,7 +547,7 @@ const TYPE_OPERATIONS: &[&str] = &[
 fn add_field(fields: &mut Vec<(String, String)>, field: (String, String)) {
 	let bare = |name: &str| {
 		name.trim_start_matches("readonly ")
-			.trim_start_matches("reactive ")
+			.trim_start_matches("state ")
 			.to_string()
 	};
 	let name = bare(&field.0);

@@ -1586,7 +1586,7 @@ fn develop_rebuilds_the_native_program_after_a_change() {
 }
 
 /// `fa develop` swaps the edited module in the running program (D43): the
-/// module-level values of the other modules are kept, a `reactive` value
+/// module-level values of the other modules are kept, a `state` value
 /// of the swapped module too (by declaration path), the tests covering the
 /// edit run again; a change of a type restarts it.
 #[test]
@@ -1597,7 +1597,7 @@ fn develop_swaps_the_edited_modules_in_the_running_program() {
 	let scratch = Scratch::new("hot");
 	let greet = |word: &str, cow: &str| {
 		format!(
-			"type Cow = {{ {cow} }}\n\nreactive calls = 0\n\nexport function = (): String mutates calls => {{\n\tcalls += 1\n\t\"{word} {{calls}}\"\n}}\n"
+			"type Cow = {{ {cow} }}\n\nstate calls = 0\n\nexport function = (): String mutates calls => {{\n\tcalls += 1\n\t\"{word} {{calls}}\"\n}}\n"
 		)
 	};
 	let package = scratch.write(

@@ -262,7 +262,7 @@ There is no `Dispose` to implement and no finaliser to get wrong.
 - Typed errors and requirements in every signature, checked at compile time
 - No GC pauses, no runtime, instant startup
 - Compile-time execution instead of source generators and reflection
-- Built-in reactivity — `INotifyPropertyChanged` becomes `reactive`
+- Built-in reactivity — `INotifyPropertyChanged` becomes `state`
 - Real exhaustiveness checking on unions
 
 ## What to watch out for

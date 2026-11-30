@@ -1,5 +1,5 @@
 let multiplier = 2
-reactive number = 3
+state number = 3
 derived multiplied = number * multiplier
 watch {
 	console.log("Multiplied is {multiplied}")

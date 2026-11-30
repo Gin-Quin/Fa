@@ -208,7 +208,7 @@ fn a_package_relates_the_types_of_its_files() {
 }
 
 /// Reactivity across files: functions of the library, which declare no
-/// reactivity, write relation sides and a `reactive` field of the
+/// reactivity, write relation sides and a `state` field of the
 /// application's reactive town; only the `watch` blocks reading what changed
 /// run again, on Bun and natively (per unit, then as one module).
 #[test]

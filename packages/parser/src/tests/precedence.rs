@@ -46,7 +46,7 @@ fn reserved_copy_cannot_be_a_declared_name() {
 		"function copy = () => 1",
 		"type copy = Integer",
 		"namespace copy = {}",
-		"reactive copy = 1",
+		"state copy = 1",
 		"derived copy = 1",
 		"function apply = (copy: Integer) => 1",
 		"function apply = (copy) => 1",

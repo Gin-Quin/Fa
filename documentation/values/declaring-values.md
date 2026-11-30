@@ -10,7 +10,7 @@ In Fa, you declare values using a declaration keyword:
 - `mutable use` to declare a reference that can later designate another value, with `reuse`
 - `static` to declare a value computed at compile time
 - `function` to declare a function (see [defining functions](/functions/defining-functions))
-- `reactive` to declare a mutable value that can be observed for changes
+- `state` to declare a mutable value that can be observed for changes
 - `derived` to declare a value that is computed from other reactive values
 
 All these statements have the same syntax:
@@ -255,14 +255,14 @@ Learn more about [functions](/functions/defining-functions).
 
 ## Reactive values
 
-A **reactive value** is a mutable value that can trigger side effects when it changes. Declare it with `reactive`.
+A **state value** is a mutable value that can trigger side effects when it changes. Declare it with `state`.
 
-`derived` declares a read-only value computed from other reactive values. It is always up to date when read: it is recomputed on read when one of its dependencies changed.
+`derived` declares a read-only value computed from state values and other derived values. It is always up to date when read: it is recomputed on read when one of its dependencies changed.
 
 ```fa
-reactive x = 12
+state x = 12
 
--- derived from a reactive value
+-- derived from a state value
 derived doubled = x * 2
 
 -- derived from another derived value

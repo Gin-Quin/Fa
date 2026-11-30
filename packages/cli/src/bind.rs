@@ -63,7 +63,7 @@ const RESERVED_VALUES: &[&str] = &[
 	"mutable",
 	"static",
 	"type",
-	"reactive",
+	"state",
 	"derived",
 	"namespace",
 	"return",

@@ -85,7 +85,7 @@ The rise of frontend development has led to many frameworks trying to solve the 
 **This is because programming languages were not designed for user interfaces.** In Fa, reactivity is part of the type system:
 
 ```fa
-reactive count = 0
+state count = 0
 derived doubled = count * 2
 
 count = 5 -- `doubled` is now 10

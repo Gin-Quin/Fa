@@ -1,4 +1,4 @@
-reactive channelName = "general"
+state channelName = "general"
 function joinChannel = (name: String) => console.log("join {name}")
 function leaveChannel = (name: String) => console.log("leave {name}")
 watch {

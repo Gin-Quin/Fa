@@ -391,7 +391,7 @@ bitflags! {
 	pub struct FieldFlags: u8 {
 		/// `readonly`: written only at creation.
 		const READONLY = 1 << 0;
-		/// `reactive` (M3).
+		/// `state` (M3).
 		const REACTIVE = 1 << 1;
 		/// A direct or reverse relation side (M3).
 		const RELATION = 1 << 2;
@@ -411,7 +411,7 @@ pub struct FieldEntry {
 	pub name: Sym,
 	/// The field type.
 	pub ty: TypeId,
-	/// `readonly`, `reactive`, relation, private.
+	/// `readonly`, `state`, relation, private.
 	pub flags: FieldFlags,
 }
 

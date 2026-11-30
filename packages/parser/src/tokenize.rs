@@ -685,7 +685,7 @@ fn keyword_or_identifier(word: &[u8]) -> TokenKind {
 		b"mutable" => TokenKind::Mutable,
 		b"static" => TokenKind::Static,
 		b"type" => TokenKind::Type,
-		b"reactive" => TokenKind::Reactive,
+		b"state" => TokenKind::State,
 		b"derived" => TokenKind::Derived,
 		b"namespace" => TokenKind::Namespace,
 		b"return" => TokenKind::Return,
@@ -822,12 +822,12 @@ fn resolve_start_keywords(tokens: &mut [Token]) {
 fn is_contextual_keyword(kind: TokenKind) -> bool {
 	matches!(
 		kind,
-		TokenKind::Type | TokenKind::Reactive | TokenKind::Derived | TokenKind::Namespace
+		TokenKind::Type | TokenKind::State | TokenKind::Derived | TokenKind::Namespace
 	)
 }
 
 /// A token that can be a declared name: a name, or a contextual keyword (`start` included, which
-/// is a name after a declaration keyword, like in `reactive start = 0`).
+/// is a name after a declaration keyword, like in `state start = 0`).
 fn is_identifier_like(kind: TokenKind) -> bool {
 	matches!(kind, TokenKind::Identifier | TokenKind::Start) || is_contextual_keyword(kind)
 }

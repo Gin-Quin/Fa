@@ -1,6 +1,6 @@
 -- A relation side read by a callback (the predicate of `find`) is tracked
 -- too: the derived value is computed again when a side it read changes.
-reactive people: Pool<Person> = []
+state people: Pool<Person> = []
 type Person = {
 	name: String
 	bestFriend: (Person in people)?

@@ -25,7 +25,7 @@ beforeEach(() => {
 });
 
 /**
- * A reactive cell, like the code the compiler generates for `reactive x = …`.
+ * A reactive cell, like the code the compiler generates for `state x = …`.
  * @template T
  * @param {T} initial
  */

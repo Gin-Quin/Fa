@@ -558,7 +558,7 @@ pub enum Node {
 		angle_brackets: bool,
 		expression: usize,
 	},
-	Reactive {
+	State {
 		name: Name,
 		type_expression: Option<usize>,
 		expression: Option<usize>,
@@ -897,7 +897,7 @@ impl Node {
 				expression,
 				..
 			}
-			| Node::Reactive {
+			| Node::State {
 				type_expression,
 				expression,
 				..
@@ -1098,7 +1098,7 @@ impl Node {
 			Node::Static { .. } => "Static",
 			Node::Test { .. } => "Test",
 			Node::Type { .. } => "Type",
-			Node::Reactive { .. } => "Reactive",
+			Node::State { .. } => "State",
 			Node::Derived { .. } => "Derived",
 			Node::Namespace { .. } => "Namespace",
 			Node::Function { .. } => "Function",

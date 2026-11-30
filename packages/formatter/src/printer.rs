@@ -880,11 +880,11 @@ impl<'a> Printer<'a> {
 				type_expression,
 				expression,
 			} => self.declaration("static ", *name, *type_expression, Some(*expression)),
-			Node::Reactive {
+			Node::State {
 				name,
 				type_expression,
 				expression,
-			} => self.declaration("reactive ", *name, *type_expression, *expression),
+			} => self.declaration("state ", *name, *type_expression, *expression),
 			Node::Derived {
 				name,
 				type_expression,

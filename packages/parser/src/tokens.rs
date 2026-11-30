@@ -57,7 +57,7 @@ pub enum TokenKind {
 	Start,
 	// contextual keywords (see `resolve_contextual_keywords`), so they keep the following newline
 	Type,
-	Reactive,
+	State,
 	Derived,
 	Namespace,
 
@@ -208,7 +208,7 @@ impl TokenKind {
 				| TokenKind::Error
 				| TokenKind::Identifier
 				| TokenKind::Type
-				| TokenKind::Reactive
+				| TokenKind::State
 				| TokenKind::Derived
 				| TokenKind::Namespace
 				| TokenKind::Start
@@ -252,7 +252,7 @@ impl TokenKind {
 			TokenKind::Start => "`start`",
 			TokenKind::Copy => "`copy`",
 			TokenKind::Type => "`type`",
-			TokenKind::Reactive => "`reactive`",
+			TokenKind::State => "`state`",
 			TokenKind::Derived => "`derived`",
 			TokenKind::Namespace => "`namespace`",
 			TokenKind::Minus => "`-`",

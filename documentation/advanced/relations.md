@@ -272,7 +272,7 @@ function befriend = (person: Person in people, friend: Person in people) mutates
 }
 ```
 
-Implied effects also drive reactivity. A relation side of an element of a reactive collection is observed like a reactive field: a `derived` value or `watch` reading `bao.bestFriendOf` reruns when a link adds Bao or removes Bao, including deletion, and only when that side changes. Relation sides are not data, so this does not change a dependency on `people.size`. A watch that writes a direct side and reads its reverse side writes what it reads and is rejected.
+Implied effects also drive reactivity. A relation side of an element of a reactive collection is observed like a `state` field: a `derived` value or `watch` reading `bao.bestFriendOf` reruns when a link adds Bao or removes Bao, including deletion, and only when that side changes. Relation sides are not data, so this does not change a dependency on `people.size`. A watch that writes a direct side and reads its reverse side writes what it reads and is rejected.
 
 ## Deleting an object
 

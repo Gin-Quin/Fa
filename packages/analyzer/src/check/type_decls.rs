@@ -272,7 +272,7 @@ impl Walker<'_> {
 					parts.incomplete = true;
 					continue;
 				}
-				// `reactive count: Integer` (advanced brief §11.2)
+				// `state count: Integer` (advanced brief §11.2)
 				View::Declaration {
 					kind: BindingKind::Reactive,
 					..

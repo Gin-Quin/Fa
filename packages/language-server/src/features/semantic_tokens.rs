@@ -273,7 +273,7 @@ fn token_type_of(kind: TokenKind) -> Option<TokenType> {
 		| K::Start
 		| K::Copy
 		| K::Type
-		| K::Reactive
+		| K::State
 		| K::Derived
 		| K::Namespace
 		| K::If
@@ -514,7 +514,7 @@ fn declarations(tree: &TypedSyntaxTree) -> HashMap<usize, (TokenType, u32)> {
 				declare(*name, TokenType::Variable, READONLY)
 			}
 			Node::Mutable { name, .. }
-			| Node::Reactive { name, .. }
+			| Node::State { name, .. }
 			| Node::Use { name, .. }
 			| Node::Reuse { name, .. } => declare(*name, TokenType::Variable, 0),
 			Node::ArrowFunction { signature, .. } => {

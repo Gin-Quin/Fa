@@ -50,7 +50,7 @@
 			name: "reactivity",
 			icon: "refresh",
 			title: "Reactive values",
-			text: "reactive, derived and watch replace signals, hooks and stores, on the frontend and the backend.",
+			text: "state, derived and watch replace signals, hooks and stores, on the frontend and the backend.",
 			href: "/advanced/reactivity",
 		},
 		{

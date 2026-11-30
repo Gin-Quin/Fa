@@ -36,7 +36,7 @@ export function faHotModule(path, namespace) {
 // @fa-helper faHotKeep deps:
 /**
  * An object kept across the swaps of its module, by its key (the source of
- * a module-level `reactive` value: `library/state.js#count$s`): created by
+ * a module-level `state` value: `library/state.js#count$s`): created by
  * the first version of the module, reused by the next ones.
  * @template T
  * @param {string} key
@@ -56,7 +56,7 @@ export function faHotKeep(key, create) {
 
 // @fa-helper faHotValue deps:
 /**
- * At the initialization of a module-level `reactive` value (`library/state.js#count`):
+ * At the initialization of a module-level `state` value (`library/state.js#count`):
  * when a previous version of its module holds it, its value is given to
  * the new version (`set`) and `true` is returned (the initializer doesn't
  * run); `get` reads the value of this version from now on.

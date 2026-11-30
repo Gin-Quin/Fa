@@ -243,7 +243,7 @@ pub(crate) struct Generator<'s> {
 	// ── reactivity (reactivity.rs) ──
 	/// Whether the file has reactive places to instrument.
 	has_reactivity: bool,
-	/// The source of each `reactive` value.
+	/// The source of each `state` value.
 	sources: HashMap<SymbolId, String>,
 	/// In a reactive instance: the hidden source parameter of each parameter.
 	param_sources: HashMap<SymbolId, String>,
@@ -523,7 +523,7 @@ impl<'s> Generator<'s> {
 			if !temps.is_empty() {
 				body.line(format!("\tlet {};", temps.join(", ")));
 			}
-			// a hot build (D43): a `reactive` value keeps its value across a
+			// a hot build (D43): a `state` value keeps its value across a
 			// swap of its module, by its declaration path
 			if let Some(line) = self.hot_reactive_value(value) {
 				body.line(line);
@@ -746,7 +746,7 @@ impl<'s> Generator<'s> {
 
 	/// Records a module value as a module-level constant.
 	/// In a hot build, the first line of the initialization function of a
-	/// module-level `reactive` value: the value of the module's previous
+	/// module-level `state` value: the value of the module's previous
 	/// version, when there is one (`faHotValue`).
 	fn hot_reactive_value(&mut self, value: NodeId) -> Option<String> {
 		let program = self.program.filter(|_| self.options.hot)?;

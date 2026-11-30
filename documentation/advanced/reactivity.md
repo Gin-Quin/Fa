@@ -4,7 +4,7 @@ Reactivity is part of the Fa language, not a library or a compilation step bolte
 
 ```fa
 let multiplier = 2
-reactive number = 3
+state number = 3
 derived multiplied = number * multiplier
 
 watch {
@@ -18,23 +18,23 @@ number = 5 -- `multiplied` is now 10, and the `watch` block runs again after thi
 
 | Keyword | Declares |
 | --- | --- |
-| `reactive` | a mutable value that can be observed |
+| `state` | a mutable value that can be observed |
 | `derived` | a read-only value computed from reactive values |
 | `watch` | a block that runs again when what it reads changes |
 
-`derived` and `watch` do not declare their dependencies: each time they run, Fa records the reactive values they read, and depends on exactly those. The reads made inside the functions they call count too, at any depth.
+`state` and `derived` values are the **reactive values**. `derived` and `watch` do not declare their dependencies: each time they run, Fa records the reactive values they read, and depends on exactly those. The reads made inside the functions they call count too, at any depth.
 
 ```fa
-reactive firstName = "Ada"
-reactive lastName = "Lovelace"
-reactive showFull = true
+state firstName = "Ada"
+state lastName = "Lovelace"
+state showFull = true
 
 derived label = if showFull { "{firstName} {lastName}" } else { firstName }
 ```
 
 When `showFull` is `false`, the last computation of `label` did not read `lastName`, so changing `lastName` recomputes nothing.
 
-`reactive` and `derived` values are declared in a function body or at the top of a module. They can't be exported in this version.
+`state` and `derived` values are declared in a function body or at the top of a module. They can't be exported in this version.
 
 :::note
 A `watch` block is code that reacts to changes. Not to be confused with the effects of a [function signature](/functions/defining-functions) (`throws`, `requires`, `mutates`, `invalidates`).
@@ -42,10 +42,10 @@ A `watch` block is code that reacts to changes. Not to be confused with the effe
 
 ## Reactive collections and objects
 
-Any type can be reactive, including objects and collections:
+A `state` value can hold any type, including objects and collections:
 
 ```fa
-reactive numbers = [1, 2, 3]
+state numbers = [1, 2, 3]
 
 watch {
 	console.log("Numbers are {numbers}")
@@ -62,19 +62,19 @@ Reactivity is fine-grained: a read depends on the path it reads.
 
 So a `watch` block reading `numbers.length` does not run again when the value of an element changes, only when the length does. Assigning a flat value (a number, a boolean, a union of literals) that is equal to the current one changes nothing.
 
-Being reactive is a property of a place, not of a type: `reactive count = 0` is an `Integer`. What depends on where the value is used:
+Being reactive is a property of a place, not of a type: `state count = 0` is an `Integer`. What depends on where the value is used:
 
 - A copy is a plain value: `let snapshot = count` reads `count` once, and `snapshot` is not reactive.
 - A reference keeps the place reactive: a `use` alias of a reactive value, and a parameter that receives one, are tracked when they are read, and notify when they are written. A function declared with `mutates numbers` that pushes into a reactive array runs the `watch` blocks that read it.
 
-## Reactive fields
+## State fields
 
-A field of a type can be reactive on its own:
+A field of a type can be reactive on its own, declared with `state`:
 
 ```fa
 type Counter = {
 	label: String
-	reactive count: Integer
+	state count: Integer
 }
 
 mutable counter = Counter { label = "clicks", count = 1 }
@@ -85,9 +85,9 @@ counter.count = 5
 assert next == 6
 ```
 
-The object must be `mutable`: a `reactive` field is still a mutable field, and `let` values are deeply immutable without exception.
+The object must be `mutable`: a `state` field is still a mutable field, and `let` values are deeply immutable without exception.
 
-`reactive` is part of the field, like `readonly`: `{ reactive count: Integer }` and `{ count: Integer }` are not the same type. A value with reactive fields is still accepted where the same fields without `reactive` are expected, and the reads and writes made through that view are tracked. A copy of an object has the same reactive fields, with no dependents.
+`state` is part of the field, like `readonly`: `{ state count: Integer }` and `{ count: Integer }` are not the same type. A value with `state` fields is still accepted where the same fields without `state` are expected, and the reads and writes made through that view are tracked. A copy of an object has the same reactive fields, with no dependents.
 
 ## Derived values
 
@@ -100,7 +100,7 @@ A `derived` value refers to the reactive values it reads. The other local values
 A `watch` block runs once when it is declared, and again after a value it read has changed.
 
 ```fa
-reactive query = ""
+state query = ""
 
 watch {
 	console.log("Searching for {query}")
@@ -109,14 +109,14 @@ watch {
 
 ### When watch blocks run
 
-Changing a reactive value doesn't run the `watch` blocks right away: they become pending, and run:
+Changing a `state` value doesn't run the `watch` blocks right away: they become pending, and run:
 
 - when the current statement of the outermost running code ends: a statement of the entry function, of a task, of a test, of a `watch` block, of a callback called by the platform, or a top-level statement of a standalone file,
 - and before the current task suspends at an `await`.
 
 Each pending `watch` block runs once, however many of its dependencies changed, in the order the blocks were declared. When it runs, every `derived` value it reads is up to date: a `watch` block never sees a mix of old and new values.
 
-A `watch` block can write reactive values: the blocks that depend on them become pending, and run after it. A block that writes a value it reads itself is a compile error. If the pending blocks keep scheduling each other more than 100 times in a row, the program stops.
+A `watch` block can write `state` values: the blocks that depend on them become pending, and run after it. A block that writes a value it reads itself is a compile error. If the pending blocks keep scheduling each other more than 100 times in a row, the program stops.
 
 A `watch` block is not an async context, and can't throw: handle errors with `catch` inside it. To wait for something, `start` a task inside the block: the task belongs to this run of the block, and is cancelled when the block runs again or is destroyed.
 
@@ -127,7 +127,7 @@ Like a `derived` value, a `watch` block refers to the reactive values it reads, 
 A `watch` block can end with a cleanup function: when its last expression is a lambda, that lambda is the cleanup. The cleanup function runs before the next execution of the block, and when the block is destroyed:
 
 ```fa
-reactive channelName = "general"
+state channelName = "general"
 
 watch {
 	joinChannel(channelName)
@@ -143,7 +143,7 @@ Like every escaping closure, the cleanup function captures `channelName` by copy
 A `watch` block lives as long as the scope that declared it: like every value, it is destroyed at the end of its scope, and a `watch` block declared at the top of a module lives as long as the program. To stop it earlier, keep its subscription and stop it:
 
 ```fa
-reactive count = 0
+state count = 0
 
 let subscription = watch {
 	console.log(count)
@@ -159,8 +159,8 @@ The subscription is a `Subscription`, from the prelude. It is a [unique built-in
 The changes made by one statement are applied together: the `watch` blocks that depend on them run once, after the statement. A `do` block is one statement, so it groups several changes:
 
 ```fa
-reactive width = 10
-reactive height = 20
+state width = 10
+state height = 20
 derived area = width * height
 
 watch {
@@ -203,7 +203,7 @@ derived loggedTotal = do { -- error: a derived value must be pure
 
 ## Reactivity and concurrency
 
-Reactive values, `derived` values and `watch` blocks belong to the thread that declares them. The [tasks](/advanced/concurrency#tasks) of that thread can read and write them, and the pending `watch` blocks run before a task suspends. A reactive value can't be read or written in a parallel loop, and a worker only receives a plain copy of it.
+`state` values, `derived` values and `watch` blocks belong to the thread that declares them. The [tasks](/advanced/concurrency#tasks) of that thread can read and write them, and the pending `watch` blocks run before a task suspends. A reactive value can't be read or written in a parallel loop, and a worker only receives a plain copy of it.
 
 ## Where to use it
 
@@ -212,7 +212,7 @@ The obvious place is a user interface, where reactivity replaces the virtual DOM
 But nothing about it is specific to the frontend:
 
 ```fa
-reactive settings = loadSettings()
+state settings = loadSettings()
 
 derived poolSize = settings.database.connections
 

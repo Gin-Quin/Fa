@@ -114,7 +114,7 @@ console.log(made()) -- prints: 3
 -- a `derived` value is computed again when it is read
 function runDerived = () => {
 	let items = [1, 2, 3]
-	reactive tick = 0
+	state tick = 0
 	derived size = items.length + tick
 	mutable other = items
 	other.push(4)
@@ -124,7 +124,7 @@ function runDerived = () => {
 runDerived() -- prints: 4 4
 
 -- a `watch` block runs again after the statement that changes what it reads
-reactive level = 0
+state level = 0
 let watchedItems = [1, 2, 3]
 watch {
 	console.log("watched {watchedItems.length + level}")

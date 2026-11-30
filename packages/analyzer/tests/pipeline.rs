@@ -50,7 +50,7 @@ fn package(levels: usize, errors: &[usize]) -> Vec<(String, String)> {
 		(
 			"library/counter.fa",
 			"export namespace = {
-	type Counter = { label: String, reactive count: Integer }
+	type Counter = { label: String, state count: Integer }
 	function next = (start: Integer): Integer => {
 		mutable counter = Counter { label = \"clicks\", count = start }
 		derived following = counter.count + town.count()

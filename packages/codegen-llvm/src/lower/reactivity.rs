@@ -1,4 +1,4 @@
-//! Reactivity (advanced brief §11, `advanced/reactivity.md`): `reactive`,
+//! Reactivity (advanced brief §11, `advanced/reactivity.md`): `state`,
 //! `derived` and `watch` over the runtime's sources and observers
 //! (`fa_runtime.c`, "reactivity"), as the JavaScript backend does over
 //! `runtime/reactive.js`.
@@ -7,9 +7,9 @@
 //! (`Analysis::reactive_reads`, `reactive_writes`, `reactive_args`,
 //! `flush_after`, `watches`).
 //!
-//! - A `reactive` value has a source (`FaSource *`) in a slot of its own: a
+//! - A `state` value has a source (`FaSource *`) in a slot of its own: a
 //!   global at the top level of the module, an alloca in a function. A
-//!   `reactive` field has a source kept by the runtime per object address.
+//!   `state` field has a source kept by the runtime per object address.
 //! - A read is preceded by `fa_track(source)`; a write is followed by
 //!   `fa_notify(source)` (for a flat value, only when the value changed; a
 //!   new map key also notifies the size).
@@ -50,7 +50,7 @@ enum Capture {
 	/// A copy of its value made when the observer is declared (a `mutable`
 	/// local: later writes don't reach the observer).
 	Copy(SymbolId, Repr),
-	/// A pointer to the slot holding the local's source (a `reactive`
+	/// A pointer to the slot holding the local's source (a `state`
 	/// value), or its derived node.
 	Source(SymbolId),
 	Derived(SymbolId),
@@ -86,7 +86,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 
 	// ── sources ─────────────────────────────────────────────────────────
 
-	/// The slot holding the source of a `reactive` value (a global at the
+	/// The slot holding the source of a `state` value (a global at the
 	/// top level, created on first use).
 	fn source_slot(&mut self, symbol: SymbolId) -> Result<PointerValue<'ctx>, Error> {
 		if let Some(&slot) = self.reactive_sources.get(&symbol) {
@@ -110,7 +110,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		Ok(slot)
 	}
 
-	/// `reactive x = value`: a mutable value and its new source.
+	/// `state x = value`: a mutable value and its new source.
 	pub(crate) fn reactive_declaration(
 		&mut self,
 		node: NodeId,

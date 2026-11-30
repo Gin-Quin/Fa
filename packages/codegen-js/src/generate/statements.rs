@@ -881,7 +881,7 @@ impl Generator<'_> {
 
 	/// `let name = value`, `mutable name = value`.
 	fn declaration(&mut self, n: NodeId, kind: BindingKind, value: Option<NodeId>) {
-		// reactivity.rs: a `reactive` value is a `mutable` one with a source
+		// reactivity.rs: a `state` value is a `mutable` one with a source
 		let kind = match (kind, value) {
 			(BindingKind::Derived, Some(value)) => return self.derived_declaration(n, value),
 			(BindingKind::Reactive, _) => {

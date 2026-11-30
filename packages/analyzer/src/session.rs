@@ -320,7 +320,7 @@ impl Session {
 		self.entry = entry.map(str::to_string);
 	}
 
-	/// Whether the program declares reactivity anywhere (a `reactive` value
+	/// Whether the program declares reactivity anywhere (a `state` value
 	/// or field, a `derived` value, a `watch` block), from the scans of its
 	/// files: a whole-program fact. Without it, no write anywhere notifies
 	/// observers (check/reactivity.rs).

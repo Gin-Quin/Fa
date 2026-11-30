@@ -264,7 +264,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 
 	/// The key of the source of a relation side of an object type in
 	/// `fa_field_source`: its byte offset, apart from the indices of
-	/// `reactive` fields (`FA_SIDE_KEY` of the runtime); `None` for another
+	/// `state` fields (`FA_SIDE_KEY` of the runtime); `None` for another
 	/// field.
 	pub(crate) fn side_source_key(&self, object: TypeId, name: Sym) -> Option<u64> {
 		self.side_repr(object, name)?;

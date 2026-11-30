@@ -32,7 +32,7 @@ function starts = () => {
 }
 
 -- `watch` and `derived` run synchronously
-reactive count = 0
+state count = 0
 watch {
 	let value = await work() -- error CONC014
 	console.log("{count + value}")

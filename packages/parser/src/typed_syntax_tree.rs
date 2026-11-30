@@ -296,14 +296,14 @@ impl TypedSyntaxTree {
 					)
 				}
 			}
-			Node::Reactive {
+			Node::State {
 				name,
 				type_expression,
 				expression,
 				..
 			} => declaration_with_optional_type_and_expression(
 				self,
-				"reactive",
+				"state",
 				name,
 				type_expression,
 				expression,

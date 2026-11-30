@@ -80,7 +80,7 @@ pub(crate) fn parse_export(context: &mut Context<'_>, stop_at: &[TokenKind]) -> 
 			(node, expression)
 		}
 		// a reactive value belongs to its module (advanced brief §11.2, `REA005`)
-		TokenKind::Reactive | TokenKind::Derived => {
+		TokenKind::State | TokenKind::Derived => {
 			let keyword = context.slice().to_string();
 			context.error_at_token_with_code(
 				"REA005",

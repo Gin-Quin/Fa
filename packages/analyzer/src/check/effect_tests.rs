@@ -274,7 +274,7 @@ fn a_value_read_by_code_that_runs_later_is_never_moved() {
 	assert!(!moved(module_level, 4, "items"));
 	let watched = "function run = () => {\n\tlet items = [1]\n\twatch {\n\t\tconsole.log(items.length)\n\t}\n\tmutable other = items\n}\n";
 	assert!(!moved(watched, 6, "items"));
-	let derived = "function run = () => {\n\tlet items = [1]\n\treactive tick = 0\n\tderived size = items.length + tick\n\tmutable other = items\n\tconsole.log(size)\n}\n";
+	let derived = "function run = () => {\n\tlet items = [1]\n\tstate tick = 0\n\tderived size = items.length + tick\n\tmutable other = items\n\tconsole.log(size)\n}\n";
 	assert!(!moved(derived, 5, "items"));
 	let started_argument = "async function count = (values: Array<Integer>): Integer => values.length\nasync function run = (): Integer => {\n\tlet items = [1]\n\tlet task = start count(items)\n\tmutable other = items\n\tawait task\n}\n";
 	assert!(!moved(started_argument, 5, "items"));

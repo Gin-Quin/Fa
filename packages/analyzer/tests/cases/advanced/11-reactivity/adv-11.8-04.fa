@@ -1,5 +1,5 @@
-reactive width = 10
-reactive height = 20
+state width = 10
+state height = 20
 derived area = width * height
 watch {
 	console.log("Area: {area}")

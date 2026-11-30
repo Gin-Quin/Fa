@@ -63,7 +63,7 @@ Two object types are compared by their **public data fields**: their names and t
 - **Methods** are not compared. A method call is resolved from the type written at the use site: after `let human: Human = animal`, `human.describe()` calls the `describe` of `Human`. In [generic code](/types/generics#checking-generic-code), it is resolved on the actual type. A union exposes compatible common members and dispatches to its actual alternative, preserving distinct written method/finalizer origins.
 - **Default values** are not compared either: they are used when an object literal of that type leaves the field out.
 - **`readonly`** is part of the field: a `readonly` field can't be passed where a writable field is mutated (see [mutating through a narrower type](#mutating-through-a-narrower-type)).
-- **`reactive`** is part of the field too: a value with [reactive](/advanced/reactivity) fields is still accepted through a narrower type, and writes through it notify the watchers.
+- **`state`** is part of the field too: a value with [`state`](/advanced/reactivity#state-fields) fields is still accepted through a narrower type, and writes through it notify the watchers.
 - A type with **`#private` fields** is not structural: it is distinct from every other type, since only its own methods can use its private fields.
 
 ```fa

@@ -203,7 +203,7 @@ pub enum BindingKind {
 	MutableUse,
 	/// `static` (M3)
 	Static,
-	/// `reactive` (M3)
+	/// `state` (M3)
 	Reactive,
 	/// `derived` (M3)
 	Derived,
@@ -218,7 +218,7 @@ impl BindingKind {
 			BindingKind::Use => "use",
 			BindingKind::MutableUse => "mutable use",
 			BindingKind::Static => "static",
-			BindingKind::Reactive => "reactive",
+			BindingKind::Reactive => "state",
 			BindingKind::Derived => "derived",
 		}
 	}
@@ -469,7 +469,7 @@ pub enum View<'t> {
 	},
 
 	// ── declarations and assignments ─────────────────────────────────────
-	/// `let`, `mutable`, `static`, `reactive`, `derived`.
+	/// `let`, `mutable`, `static`, `state`, `derived`.
 	Declaration {
 		kind: BindingKind,
 		name: Name,
@@ -707,11 +707,11 @@ pub fn decode_integer(literal: fa_parser::nodes::IntegerLiteral) -> I256 {
 	}
 }
 
-/// Whether node `n` declares a `reactive` or `derived` value or a `watch`.
+/// Whether node `n` declares a `state` or `derived` value or a `watch`.
 pub fn is_reactive(tree: &TypedSyntaxTree, n: NodeId) -> bool {
 	matches!(
 		tree.nodes.get(n.index()),
-		Some(Node::Reactive { .. } | Node::Derived { .. } | Node::Watch { .. })
+		Some(Node::State { .. } | Node::Derived { .. } | Node::Watch { .. })
 	)
 }
 
@@ -939,7 +939,7 @@ pub fn view(tree: &TypedSyntaxTree, n: NodeId) -> View<'_> {
 			type_expression,
 			expression,
 		}
-		| Node::Reactive {
+		| Node::State {
 			name,
 			type_expression,
 			expression,
@@ -952,7 +952,7 @@ pub fn view(tree: &TypedSyntaxTree, n: NodeId) -> View<'_> {
 			kind: match node {
 				Node::Let { .. } => BindingKind::Let,
 				Node::Mutable { .. } => BindingKind::Mutable,
-				Node::Reactive { .. } => BindingKind::Reactive,
+				Node::State { .. } => BindingKind::Reactive,
 				_ => BindingKind::Derived,
 			},
 			name: *name,
@@ -1290,7 +1290,7 @@ pub enum HoistKind {
 	Type,
 	/// `namespace`
 	Namespace,
-	/// A value declaration at the module level of a package file (`let`, `mutable`, `static`, `reactive`).
+	/// A value declaration at the module level of a package file (`let`, `mutable`, `static`, `state`).
 	Value,
 	/// A `derived` value: hoisted in every block, so that a cycle between
 	/// derived values is found (advanced brief §11.3) rather than a use

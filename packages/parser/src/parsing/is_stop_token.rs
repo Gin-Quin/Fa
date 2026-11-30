@@ -33,7 +33,7 @@ pub(crate) fn can_start_expression(kind: TokenKind) -> bool {
 			| TokenKind::Start
 			| TokenKind::Copy
 			| TokenKind::Type
-			| TokenKind::Reactive
+			| TokenKind::State
 			| TokenKind::Derived
 			| TokenKind::Namespace
 			| TokenKind::Minus

@@ -1,4 +1,4 @@
-reactive items = [1, 2]
+state items = [1, 2]
 derived loggedTotal = do { -- error REA002
 	console.log("computing the total")
 	items.length

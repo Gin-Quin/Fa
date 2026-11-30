@@ -203,7 +203,7 @@ Each file exports exactly one thing, named after the file. See [modules](/archit
 
 - **Metaprogramming** — run Fa at compile time: `@readFile`, `@for`, compile-time functions
 - **Type reflection** — `@typeToSchema(User)` gives you a type's shape as a value
-- **Built-in reactivity** — `reactive` and `derived` values, with no framework
+- **Built-in reactivity** — `state` and `derived` values, with no framework
 - **True immutability** — deep, enforced, not just `readonly`
 - **Native and WebAssembly output** — optimized binaries, no runtime, no garbage collector
 - **Colourless async** — an `async` function can also be called synchronously

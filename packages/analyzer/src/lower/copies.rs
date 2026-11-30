@@ -190,7 +190,7 @@ pub fn element_view(
 }
 
 /// Whether a symbol may be assigned or reseated after its declaration
-/// (`mutable`, `mutable use`, `reactive`).
+/// (`mutable`, `mutable use`, `state`).
 pub fn is_reassignable(analysis: &Analysis, symbol: SymbolId) -> bool {
 	matches!(
 		analysis.symbols.symbol(symbol).kind,

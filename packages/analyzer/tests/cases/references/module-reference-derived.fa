@@ -1,5 +1,5 @@
 -- A `derived` value is computed again after a change of what it reads.
-reactive numbers: Array<Integer> = [1, 2, 3]
+state numbers: Array<Integer> = [1, 2, 3]
 use first = numbers[0]
 derived doubled = first * 2 -- error: REF023
 numbers.push(4)

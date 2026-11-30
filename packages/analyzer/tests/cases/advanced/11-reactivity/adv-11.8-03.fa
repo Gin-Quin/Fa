@@ -1,4 +1,4 @@
-reactive numbers = [1, 2, 3]
+state numbers = [1, 2, 3]
 watch {
 	console.log("Length {numbers.length}")
 }

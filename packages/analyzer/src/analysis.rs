@@ -455,7 +455,7 @@
 //!
 //! Values stay plain: a reactive place has a side *source* (a version and
 //! observers), and only the places listed here are instrumented. A file
-//! without `reactive`, `derived` nor `watch` has empty tables.
+//! without `state`, `derived` nor `watch` has empty tables.
 //!
 //! - Declarations: `View::Declaration { kind: Reactive }` is a `mutable`
 //!   value with its own source (`ReactiveRoot::Value`);
@@ -466,7 +466,7 @@
 //!   run later: they copy the non-reactive locals they use when declared
 //!   (escaping closures, §5.11), except the values whose reactive fields
 //!   they read.
-//! - A `reactive` field: `FieldFlags::REACTIVE` on the field; its source
+//! - A `state` field: `FieldFlags::REACTIVE` on the field; its source
 //!   belongs to its object (created on demand, never copied with it).
 //! - [`Analysis::reactive_reads`]: per read node (the outermost place
 //!   expression; for a built-in method reading its receiver as a whole, the
@@ -834,7 +834,7 @@ pub struct Analysis {
 	/// a reactive place, or reached through a parameter): the two-sided
 	/// update also notifies the sides it changes on the other elements
 	/// (the previous and new targets, the holders that lose their target),
-	/// each a source of its object like a `reactive` field.
+	/// each a source of its object like a `state` field.
 	pub relation_notifies: rustc_hash::FxHashSet<NodeId>,
 	/// Every `watch` node: its cleanup and whether its value is kept.
 	pub watches: FxHashMap<NodeId, WatchInfo>,
@@ -1129,14 +1129,14 @@ pub struct ReactivePlace {
 /// The root source of a [`ReactivePlace`].
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum ReactiveRoot {
-	/// A `reactive` value (local or module-level): its own source
+	/// A `state` value (local or module-level): its own source
 	/// (`count$s` in JavaScript).
 	Value(SymbolId),
 	/// A parameter of a non-flat type (or `self`): reactive only in the
 	/// instances of its function that receive a reactive place for it, with
 	/// its source as a hidden argument (D24). The symbol is the parameter's.
 	Param(SymbolId),
-	/// A `reactive` field: the field at index `member` of the members of the
+	/// A `state` field: the field at index `member` of the members of the
 	/// `Access` node `access`; the object is the access's target with the
 	/// members before it (evaluate the target once). Its source belongs to
 	/// the object (created on demand, never copied with it).

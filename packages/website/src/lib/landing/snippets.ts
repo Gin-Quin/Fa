@@ -57,7 +57,7 @@ people.delete(bao) -- \`ana.bestFriend\` becomes \`none\``,
 	{
 		name: "counter.fa",
 		label: "Reactivity",
-		code: `reactive count = 0
+		code: `state count = 0
 derived doubled = count * 2
 
 watch {
@@ -149,7 +149,7 @@ let user = try getUser("42")`,
 	words: `if user is none or user.age < 18 {
 	return
 }`,
-	reactivity: `reactive count = 0
+	reactivity: `state count = 0
 derived doubled = count * 2`,
 	parallel: `for parallel image in images {
 	image.thumbnail = image.resize(256)

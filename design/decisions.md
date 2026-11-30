@@ -3943,3 +3943,29 @@ the operation runs; the default is "held") is one frame per expression in `Walke
 - **Optionals are not "loaded when evaluated"** (the operand task): natively an indexed `Integer?` printed
   `none` after a later delete where Bun printed the value; the refusal is the safe side and the native defect is
   recorded.
+
+## `reactive` becomes `state`; `derived` stays (owner, 2026-11-30)
+
+- **`state` declares a mutable value that can be observed** (`state count = 0`), and a field that can be
+  observed on its own (`{ state count: Integer }`). It replaces `reactive`, which is now an ordinary name.
+  Decided by the owner.
+- **`derived` keeps its name** (owner, on the lead's recommendation). `state` / `derived` / `watch` is the
+  vocabulary of Svelte 5 (`$state`, `$derived`, `$effect`), the closest precedent to the planned frontend, and
+  `derived` says what the value is: derived from state. Rejected:
+  - `reactive` for derived values: in Vue, `reactive` declares mutable state, the opposite role, which would
+    surprise JavaScript developers; and every value of the feature is reactive, state included.
+  - `computed` (Vue, Angular, Preact, MobX, `Signal.Computed` of the TC39 proposal): the most common word, but
+    Fa already says "computed at compile time" for its `@` code, and `computed` is a common variable name.
+- **`state` is a contextual keyword**, like `type` and `derived`: a keyword only when a name follows it
+  (`resolve_contextual_keywords` in `packages/parser/src/tokenize.rs`). `state` stays an ordinary name
+  everywhere else: `let state = …`, `pool.state`, and the `state` field of `WorkerPool` in
+  `advanced/concurrency.md`. The website's grammar colors it as a declaration only before a name that is not a
+  word operator (`if state is none` stays plain).
+- **Words**: a *state value* is declared with `state`, a *derived value* with `derived`; both are the
+  **reactive values** (the umbrella word of `advanced/reactivity.md`, which keeps the name of the feature).
+- **Code**: the syntax names follow the keyword (`TokenKind::State`, `Node::State`,
+  `VariableDeclarationKind::State`); the analyzer's semantic names (`SymbolKind::Reactive`,
+  `BindingKind::Reactive`, `FieldFlags::REACTIVE`, the `reactivity` modules, the runtimes' `reactive.js` and
+  `fa_reactive_*`) keep theirs: they name the category, reactive sources, not the keyword. Every text a user
+  sees says `state`: diagnostics, the type display (`{ state count: Integer }`), the formatter, the language
+  server's completion and outline, and the reserved names of `fa bind`.

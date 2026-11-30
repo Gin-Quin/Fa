@@ -1,6 +1,6 @@
 -- Optional reads retain reactive dependencies on their present branch.
-type Counter = { reactive count: Integer }
-reactive current: Counter? = none
+type Counter = { state count: Integer }
+state current: Counter? = none
 watch {
 	console.log(current?.count)
 }

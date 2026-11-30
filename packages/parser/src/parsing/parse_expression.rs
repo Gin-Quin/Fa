@@ -315,8 +315,8 @@ fn parse_left_expression<'source>(
 		TokenKind::Static => {
 			parse_variable_declaration(context, VariableDeclarationKind::Static, stop_at)
 		}
-		TokenKind::Reactive => {
-			parse_variable_declaration(context, VariableDeclarationKind::Reactive, stop_at)
+		TokenKind::State => {
+			parse_variable_declaration(context, VariableDeclarationKind::State, stop_at)
 		}
 		TokenKind::Derived => {
 			parse_variable_declaration(context, VariableDeclarationKind::Derived, stop_at)

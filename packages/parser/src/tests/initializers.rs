@@ -5,14 +5,14 @@ fn keyword_initializers() {
 	assert_statement("mutable count = 1", "mutable count = 1");
 	assert_statement("type User = Id", "type User = Id");
 	assert_statement("static version = 1", "static version = 1");
-	assert_statement("reactive value = source()", "reactive value = source()");
+	assert_statement("state value = source()", "state value = source()");
 	assert_statement("derived total = a + b", "derived total = (a + b)");
 	assert_statement("namespace Ui = styles()", "namespace Ui = styles()");
 }
 
 #[test]
 fn start_is_a_name_after_a_declaration_keyword() {
-	assert_statement("reactive start = 0", "reactive start = 0");
+	assert_statement("state start = 0", "state start = 0");
 	assert_statement("derived start = count * 2", "derived start = (count * 2)");
 	assert_statement("namespace start = {}", "namespace start = {}");
 	assert_statement("let start = 1", "let start = 1");

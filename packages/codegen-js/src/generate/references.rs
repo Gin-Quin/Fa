@@ -1891,7 +1891,7 @@ impl Generator<'_> {
 
 	/// Copies of the local values `symbols` that may change later, which a
 	/// closure being generated reads instead (see
-	/// [`Generator::copy_captures`]). A `reactive` value is always copied,
+	/// [`Generator::copy_captures`]). A `state` value is always copied,
 	/// even a module-level one: it is captured by the closures that don't
 	/// track it (the cleanup of a `watch` block). Returns the aliases to
 	/// restore.

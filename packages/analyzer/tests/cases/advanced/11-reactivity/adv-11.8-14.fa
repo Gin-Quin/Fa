@@ -1,4 +1,4 @@
-reactive source = "1"
+state source = "1"
 watch {
 	let value = try Integer.parse(source) -- error REA004
 }

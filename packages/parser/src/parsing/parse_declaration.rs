@@ -1,4 +1,4 @@
-//! Declarations: `let`, `mutable`, `use`, `static`, `reactive`, `derived`, `reuse`, `type`,
+//! Declarations: `let`, `mutable`, `use`, `static`, `state`, `derived`, `reuse`, `type`,
 //! `namespace`, their destructuring forms, and the generic parameters of types and functions.
 
 use crate::context::Context;
@@ -20,7 +20,7 @@ pub(crate) enum VariableDeclarationKind {
 	Mutable,
 	Use,
 	MutableUse,
-	Reactive,
+	State,
 	Derived,
 }
 
@@ -32,7 +32,7 @@ impl VariableDeclarationKind {
 			VariableDeclarationKind::Mutable => "mutable",
 			VariableDeclarationKind::Use => "use",
 			VariableDeclarationKind::MutableUse => "mutable use",
-			VariableDeclarationKind::Reactive => "reactive",
+			VariableDeclarationKind::State => "state",
 			VariableDeclarationKind::Derived => "derived",
 		}
 	}
@@ -53,7 +53,7 @@ pub(crate) const TYPE_ANNOTATION_STOP_TOKENS: [TokenKind; 5] = [
 	TokenKind::BracketsClose,
 ];
 
-/// Parse `let`, `mutable`, `use`, `mutable use`, `static`, `reactive` and `derived` declarations,
+/// Parse `let`, `mutable`, `use`, `mutable use`, `static`, `state` and `derived` declarations,
 /// starting at the keyword: `let name: Type = value`, or a destructuring like `let { a } = b`.
 pub(crate) fn parse_variable_declaration<'source>(
 	context: &mut Context<'source>,
@@ -155,7 +155,7 @@ pub(crate) fn parse_variable_declaration<'source>(
 			type_expression,
 			expression,
 		},
-		VariableDeclarationKind::Reactive => Node::Reactive {
+		VariableDeclarationKind::State => Node::State {
 			name,
 			type_expression,
 			expression,
@@ -243,7 +243,7 @@ fn parse_destructuring_declaration(
 		VariableDeclarationKind::Use => DeclarationKind::Use,
 		VariableDeclarationKind::MutableUse => DeclarationKind::MutableUse,
 		VariableDeclarationKind::Static
-		| VariableDeclarationKind::Reactive
+		| VariableDeclarationKind::State
 		| VariableDeclarationKind::Derived => {
 			context.error_at_token(format!(
 				"A `{keyword}` value can't be destructured: declare it with a name, like `{keyword} name = ...`"

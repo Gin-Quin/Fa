@@ -1,1 +1,1 @@
-export reactive count = 0 -- error REA005
+export state count = 0 -- error REA005

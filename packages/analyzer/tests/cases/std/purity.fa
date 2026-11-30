@@ -8,5 +8,5 @@ function load = (): String => File.readText("settings.json") catch error => ""
 static settings = @load() -- error META002
 
 -- nor in a derived value
-reactive count = 0
+state count = 0
 derived stamped = count + now() -- error REA002

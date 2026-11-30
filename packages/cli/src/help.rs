@@ -113,7 +113,7 @@ Usage: fa develop [<package>] [--target=bun|web|native]
 Compiles the application for Bun, runs it, watches the files of the package
 (and of the packages of the workspace it uses), and reloads the edited modules
 in the running program after each change (their module-level values initialized
-again, `reactive` values and the others kept), or restarts it when the change
+again, `state` values and the others kept), or restarts it when the change
 can't be reloaded (a type, the exports or the files changed;
 `develop.hotReload = false` always restarts); a change with errors keeps the
 running program until it is fixed. The test files that read an edited file run

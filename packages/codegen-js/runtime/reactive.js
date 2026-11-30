@@ -105,7 +105,7 @@ export class FaSource {
 
 // @fa-helper faSource deps: FaSource
 /**
- * A new source, for a `reactive` value.
+ * A new source, for a `state` value.
  * @returns {FaSource}
  */
 export function faSource() {
@@ -114,7 +114,7 @@ export function faSource() {
 
 // @fa-helper faFieldSource deps: FaSource
 /**
- * The source of a `reactive` field of an object: created on demand, and
+ * The source of a `state` field of an object: created on demand, and
  * kept outside the object, so that a copy of the object (which copies its
  * properties) starts without dependents. With `existing`, `undefined` when
  * nothing created it yet.

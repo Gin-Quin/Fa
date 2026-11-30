@@ -23,7 +23,7 @@
 //! initialization order), asks Bun to swap them (`faHotListen`), and waits
 //! for its answer on the channel `fa develop` opened for the program (a
 //! local socket, [`Channel`], on every system). The values of the other
-//! modules keep their current values; a module-level `reactive` value keeps
+//! modules keep their current values; a module-level `state` value keeps
 //! its value and its source (by declaration path, `faHotValue`).
 
 use std::collections::BTreeMap;

@@ -1,9 +1,9 @@
 //! Reactivity (advanced brief §11.6, `advanced/reactivity.md`): the
-//! lowering of `reactive`, `derived` and `watch` over the runtime of
+//! lowering of `state`, `derived` and `watch` over the runtime of
 //! `runtime/reactive.js`.
 //!
 //! Values stay plain JavaScript values; a reactive value has a side source
-//! (`count$s`, `faSource()`), a `reactive` field a source kept by its object
+//! (`count$s`, `faSource()`), a `state` field a source kept by its object
 //! (`faFieldSource(object, "count")`). Only the places the analyzer lists are
 //! instrumented (`Analysis::reactive_reads`, `reactive_writes`,
 //! `reactive_args`, `flush_after`, `watches`): code that never touches a
@@ -72,7 +72,7 @@ impl Generator<'_> {
 		self.reactive_instances = instances;
 	}
 
-	/// The source of a `reactive` value: a module-level constant for a
+	/// The source of a `state` value: a module-level constant for a
 	/// value of the module, a `const` declared here otherwise.
 	pub(crate) fn value_source(&mut self, symbol: SymbolId) -> String {
 		if let Some(name) = self.sources.get(&symbol) {
@@ -104,7 +104,7 @@ impl Generator<'_> {
 		name
 	}
 
-	/// At the declaration of a `reactive` value: its source (declared again
+	/// At the declaration of a `state` value: its source (declared again
 	/// in each instance of a function generated twice).
 	pub(crate) fn declare_value_source(&mut self, symbol: SymbolId) {
 		if Some(self.analysis.symbols.symbol(symbol).scope) != self.module_scope {
@@ -703,7 +703,7 @@ impl Generator<'_> {
 		}
 	}
 
-	/// The `reactive` values read inside node `n`.
+	/// The `state` values read inside node `n`.
 	fn reactive_reads_of(&self, n: NodeId) -> Vec<SymbolId> {
 		let mut found = Vec::new();
 		let mut pending = vec![n];

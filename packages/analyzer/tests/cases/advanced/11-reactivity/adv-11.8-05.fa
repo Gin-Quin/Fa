@@ -1,4 +1,4 @@
-reactive count = 1
+state count = 1
 watch {
 	console.log(count)
 }

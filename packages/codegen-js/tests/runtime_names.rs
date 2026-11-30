@@ -35,7 +35,7 @@ fn test_program(bindings: &[&str]) -> String {
 		"use { Json } = std.json
 use { sleep } = std.time
 
-type Counter = { label: String, reactive count: Integer }
+type Counter = { label: String, state count: Integer }
 type Point = { x: Integer, y: Integer }
 
 async function total = (): Integer => {

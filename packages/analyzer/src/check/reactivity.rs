@@ -1,10 +1,10 @@
-//! Reactivity (advanced brief §11, `advanced/reactivity.md`): `reactive`
+//! Reactivity (advanced brief §11, `advanced/reactivity.md`): `state`
 //! values and fields, `derived` values, `watch` blocks and their
 //! subscriptions.
 //!
 //! In the walk:
 //!
-//! - a `reactive` value is a mutable place with no flow facts (a `watch`
+//! - a `state` value is a mutable place with no flow facts (a `watch`
 //!   block may change it between two statements); a `derived` value is
 //!   read-only (`REA010`) and hoisted, so that a cycle is reported as such;
 //! - the value of a `derived` declaration and the body of a `watch` block
@@ -355,7 +355,7 @@ impl Walker<'_> {
 		// a program without reactivity needs nothing (found by the scans of
 		// its files, scan.rs); a file of a program with reactivity that
 		// declares none still instruments what it writes and reads of the
-		// sources of objects (relation sides, `reactive` fields), which its
+		// sources of objects (relation sides, `state` fields), which its
 		// functions may be given by other files
 		let declares = self.s.source_file(self.file).scan.has_reactivity;
 		if !declares && !self.s.program_has_reactivity() {
@@ -489,7 +489,7 @@ impl Walker<'_> {
 				&REQ005,
 				at,
 				format!(
-					"a derived value can't use requirements (line {line}): give the value as a reactive value instead"
+					"a derived value can't use requirements (line {line}): give the value as a `state` value instead"
 				),
 			);
 			self.report(diagnostic);
@@ -743,7 +743,7 @@ enum SRoot {
 /// A step of a static path.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 enum SStep {
-	/// A field, and whether it is `reactive`.
+	/// A field, and whether it is `state`.
 	Field(Sym, bool),
 	/// An element: its index when it is a literal.
 	Index(Option<i128>),
@@ -855,7 +855,7 @@ struct Chain {
 /// The state of the pass.
 struct Pass {
 	/// The file declares no reactivity: only the sources of objects
-	/// (relation sides, `reactive` fields) are instrumented, not its
+	/// (relation sides, `state` fields) are instrumented, not its
 	/// parameters (no reactive instances).
 	objects_only: bool,
 	summaries: FxHashMap<NodeId, Summary>,
@@ -1316,7 +1316,7 @@ impl Pass {
 			}
 			Callee::Value | Callee::Conversion(_) | Callee::Member(_) => {
 				// a function of another file may write the sources of the
-				// objects it is given (relation sides, `reactive` fields): the
+				// objects it is given (relation sides, `state` fields): the
 				// pending blocks run after the statement
 				let external = match w.view(w.strip_groups(callee)) {
 					View::Name(_) => matches!(w.a.resolution(callee), Resolution::External(_)),
@@ -1553,7 +1553,7 @@ impl Pass {
 					let entry = w.s.types.shape_fields(shape).get(field as usize).copied()?;
 					// a relation side of an element below a reactive place (or
 					// of a parameter's): a source of its object, like a
-					// `reactive` field, which the writes of the other side
+					// `state` field, which the writes of the other side
 					// notify (relation_notifies)
 					let owner = match index {
 						0 => w.type_of(w.strip_groups(target)),

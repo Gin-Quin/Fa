@@ -3,7 +3,7 @@
 -- instances of the functions that receive a reactive place.
 
 -- reactive fields
-type Counter = { label: String, reactive count: Integer }
+type Counter = { label: String, state count: Integer }
 
 mutable counter = Counter { label = "clicks", count = 1 }
 derived next = counter.count + 1
@@ -18,7 +18,7 @@ let snapshot = counter -- a copy has the same fields, with no dependents
 console.log(snapshot.count)
 
 -- subscriptions
-reactive total = 0
+state total = 0
 let subscription = watch {
 	console.log("total {total}")
 }
@@ -33,7 +33,7 @@ function addAll = (numbers: Array<Integer>, extra: Array<Integer>) mutates numbe
 	}
 }
 
-reactive values = [1]
+state values = [1]
 watch {
 	console.log("values {values.length}")
 }
@@ -44,7 +44,7 @@ console.log(plain.length)
 
 -- a watch block lives as long as its scope
 function observe = (label: String) => {
-	reactive local = 1
+	state local = 1
 	watch {
 		console.log("{label} {local}")
 		() => console.log("{label} cleanup")
@@ -55,7 +55,7 @@ function observe = (label: String) => {
 observe("first")
 
 -- fine-grained elements
-reactive items = [10, 20, 30]
+state items = [10, 20, 30]
 watch {
 	console.log("second item {items[1]}")
 }
@@ -65,7 +65,7 @@ items[1] = 21
 -- the local values a derived value uses are copied when it is declared
 function copies = () => {
 	mutable multiplier = 2
-	reactive base = 3
+	state base = 3
 	derived product = base * multiplier
 	multiplier = 10
 	base = 4
@@ -74,7 +74,7 @@ function copies = () => {
 copies()
 
 -- iteration, maps and sets
-reactive names = ["a", "b"]
+state names = ["a", "b"]
 watch {
 	mutable text = ""
 	for name in names {
@@ -84,21 +84,21 @@ watch {
 }
 names.push("c")
 
-reactive scores: Map<String, Integer> = []
+state scores: Map<String, Integer> = []
 watch {
 	console.log("size {scores.size}")
 }
 scores["x"] = 1
 scores["x"] = 2 -- the size doesn't change
 
-reactive tags: Set<String> = []
+state tags: Set<String> = []
 watch {
 	console.log("has red {tags.includes("red")}")
 }
 tags.add("red")
 
 -- derived values of derived values, functions reading reactive values
-reactive a = 1
+state a = 1
 derived double = a * 2
 derived quadruple = double * 2
 watch {
@@ -112,11 +112,11 @@ a = 2
 
 -- a function generated twice (plain and reactive instances) with a reactive local
 function grow = (numbers: Array<Integer>) mutates numbers => {
-	reactive extra = 1
+	state extra = 1
 	derived next = numbers.length + extra
 	numbers.push(next)
 }
-reactive grown = [1]
+state grown = [1]
 watch {
 	console.log("grown {grown}")
 }

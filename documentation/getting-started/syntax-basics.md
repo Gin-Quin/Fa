@@ -174,7 +174,7 @@ The declaration keywords are:
 | `function` | a function (`async function` for an asynchronous one) |
 | `type` | a type |
 | `namespace` | a namespace |
-| `reactive` | a mutable value that can be observed |
+| `state` | a mutable value that can be observed |
 | `derived` | a read-only value computed from reactive values |
 | `export` | the single exported entity of a file |
 
@@ -260,14 +260,14 @@ break        catch        continue     derived      do
 else         export       false        for          function
 if           in           invalidates  is           let
 loop         mutable      mutates      namespace    none
-not          or           parallel     provide      reactive
-readonly     requires     return       reuse        start
+not          or           parallel     provide      readonly
+requires     return       reuse        start        state
 static       test         then         throw        throws
 true         try          type         use          watch
 when         while        with
 ```
 
-`skip` and `only` are keywords only after `test`. `self` (the receiver of a method) and `Self` (the type being declared) are special names, not keywords.
+`skip` and `only` are keywords only after `test`. `state` is a keyword only before a name (`state count = 0`), so it stays an ordinary name everywhere else (`let state = …`, `pool.state`). `self` (the receiver of a method) and `Self` (the type being declared) are special names, not keywords.
 
 ## What the compiler enforces
 

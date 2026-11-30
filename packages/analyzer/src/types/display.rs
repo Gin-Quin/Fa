@@ -125,7 +125,7 @@ impl TypeStore {
 						out.push_str("readonly ");
 					}
 					if field.flags.contains(FieldFlags::REACTIVE) {
-						out.push_str("reactive ");
+						out.push_str("state ");
 					}
 					out.push_str(self.syms.resolve(field.name));
 					out.push_str(": ");

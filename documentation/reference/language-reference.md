@@ -34,7 +34,7 @@ static version = @readFile("version.txt")  -- compile-time value, used plainly: 
 function add = (a: Integer, b: Integer): Integer => a + b
 type Point = { x: Integer, y: Integer }
 namespace utils = { ... }
-reactive score = 0
+state score = 0
 derived doubled = score * 2
 export = total
 ```
@@ -559,7 +559,7 @@ See [memory management](/advanced/memory-management), [owned references](/advanc
 ## Reactivity
 
 ```fa
-reactive count = 0
+state count = 0
 derived doubled = count * 2
 
 watch {
@@ -570,7 +570,7 @@ let subscription = watch { ... }
 subscription.stop()
 ```
 
-Dependencies are tracked automatically, at runtime. A `derived` expression must be pure; it is computed when it is read, and is always up to date. `watch` blocks run after the current statement of the running code and before each `await`, each at most once per change; a watch can't throw, and can't write a value it reads. Reactiveness belongs to places, not types: a copy of a reactive value is a plain value. `reactive` is part of a field, like `readonly`. Reactive and derived values can't be exported.
+Dependencies are tracked automatically, at runtime. A `derived` expression must be pure; it is computed when it is read, and is always up to date. `watch` blocks run after the current statement of the running code and before each `await`, each at most once per change; a watch can't throw, and can't write a value it reads. Reactiveness belongs to places, not types: a copy of a reactive value is a plain value. `state` is part of a field, like `readonly`. `state` and `derived` values can't be exported.
 
 See [reactivity](/advanced/reactivity).
 
@@ -721,7 +721,7 @@ library.greet("Ada")  -- from a file of `application/`
 - `#name` members are private.
 - `*.test.fa`, `*.worker.fa` and `*.foreign.fa` files are named by the part before their suffix; test files are never names.
 - `application/main.fa` exports the entry function. It may be `async`, take `arguments: Array<String>` (empty on `web`; `arguments.get(0)` is the first argument) and return an exit code (`Integer`, ignored on `web`); its errors are declared with `throws`, its other effects are inferred. The top level of a standalone file or a script sees the same implicit `arguments`.
-- A `mutable` member of an exported namespace can be read by every file but written only by its own file. `reactive`, `derived` and `static` values can't be exported. A generic export is written `export type<First, Second> = ...` or `export function = <Item>(...) => ...`.
+- A `mutable` member of an exported namespace can be read by every file but written only by its own file. `state`, `derived` and `static` values can't be exported. A generic export is written `export type<First, Second> = ...` or `export function = <Item>(...) => ...`.
 - `(group)` folders can appear at any level: their contents merge into the parent folder. See [name lookup](/architecture/modules#name-lookup) and the [prelude](/architecture/modules#prelude).
 
 See [modules](/architecture/modules).
@@ -783,13 +783,14 @@ Commands exit with `0` on success and `1` on failure; `fa run` and `fa preview` 
 
 ```
 and          as           assert       async        await        break
-catch        continue     copy         derived      do           else         export
-false        for          function     if           in           invalidates
-is           let          loop         mutable      mutates      namespace
-none         not          or           parallel     provide      reactive
-readonly     requires     return       reuse        start        static
-test         then         throw        throws       true         try
-type         use          watch        when         while        with
+catch        continue     copy         derived      do           else
+export       false        for          function     if           in
+invalidates  is           let          loop         mutable      mutates
+namespace    none         not          or           parallel     provide
+readonly     requires     return       reuse        start        state
+static       test         then         throw        throws       true
+try          type         use          watch        when         while
+with
 ```
 
-`copy` is a reserved prefix, like `await`: `copy items` copies a value. Contextual keywords include `skip` and `only` (after `test`), and `start`. Special names: `self` (the receiver of a method) and `Self` (the type being declared).
+`copy` is a reserved prefix, like `await`: `copy items` copies a value. Contextual keywords include `skip` and `only` (after `test`), `start`, and `state` (a keyword only before a name: `let state = …` and `pool.state` stay valid). Special names: `self` (the receiver of a method) and `Self` (the type being declared).

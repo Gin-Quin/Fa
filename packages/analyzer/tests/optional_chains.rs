@@ -106,7 +106,7 @@ fn generic_awaited_and_reactive_nullable_results_keep_their_absence() {
 		&["E-OPT-1"],
 	);
 	assert_errors(
-		&format!("{BOX}\nreactive box: Box? = none\nderived text = box?.maybe().trim()"),
+		&format!("{BOX}\nstate box: Box? = none\nderived text = box?.maybe().trim()"),
 		&["E-OPT-1"],
 	);
 }

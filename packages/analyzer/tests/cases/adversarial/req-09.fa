@@ -1,7 +1,7 @@
 -- a watch outlives the block that provides its requirements (returned subscription)
 type Settings = { factor: Integer }
 function factor = (): Integer requires settings: Settings => settings.factor
-reactive count = 0
+state count = 0
 function install = (): Subscription => {
 	provide Settings = { factor = 2 }
 	let subscription = watch { -- error: REQ010

@@ -96,7 +96,7 @@ impl Collector<'_> {
 				type_expression,
 				expression,
 			}
-			| Node::Reactive {
+			| Node::State {
 				name,
 				type_expression,
 				expression,
@@ -109,7 +109,7 @@ impl Collector<'_> {
 				let keyword = match node {
 					Node::Let { .. } => "let",
 					Node::Mutable { .. } => "mutable",
-					Node::Reactive { .. } => "reactive",
+					Node::State { .. } => "state",
 					_ => "derived",
 				};
 				self.value(
@@ -543,10 +543,10 @@ mod tests {
 	}
 
 	#[test]
-	fn static_reactive_and_derived_values() {
+	fn static_state_and_derived_values() {
 		assert_eq!(
-			outline("static version = 3\nreactive score = 0\nderived doubled = score * 2"),
-			"Constant version [static]\nVariable score [reactive]\nVariable doubled [derived]"
+			outline("static version = 3\nstate score = 0\nderived doubled = score * 2"),
+			"Constant version [static]\nVariable score [state]\nVariable doubled [derived]"
 		);
 	}
 

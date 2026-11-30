@@ -55,7 +55,7 @@ pub(crate) fn parse_member_expression(context: &mut Context<'_>, stop_at: &[Toke
 		| TokenKind::Mutable
 		| TokenKind::Use
 		| TokenKind::Static
-		| TokenKind::Reactive
+		| TokenKind::State
 		| TokenKind::Derived
 		| TokenKind::Watch
 		| TokenKind::AtTest

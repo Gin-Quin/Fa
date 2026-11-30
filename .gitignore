@@ -25,6 +25,8 @@ cache/
 
 .svelte-kit/
 
+.cloudflare/
+
 
 .zig-cache/
 

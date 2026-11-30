@@ -182,6 +182,145 @@
 	color: var(--color-success);
 }
 
+/* ─── Formulas ─────────────────────────────────────────── */
+
+/* a `:::formula` container: its lines wrap instead of scrolling */
+.prose .formula {
+	margin: var(--space-5) 0;
+	padding: 1.5rem 1.25rem;
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-md);
+	background: var(--code-background);
+	color: var(--code-text);
+	font-family: "STIX Two Text", "Cambria", "Iowan Old Style", Georgia, serif;
+	font-size: 1.3rem;
+	font-style: italic;
+	line-height: 1.9;
+	text-align: center;
+	text-wrap: balance;
+}
+
+.prose .formula p {
+	margin: 0;
+}
+
+.prose .formula p + p {
+	margin-top: 1rem;
+	padding-top: 1rem;
+	border-top: 1px solid color-mix(in srgb, currentColor 15%, transparent);
+}
+
+.prose .formula strong {
+	background: var(--gradient-brand);
+	-webkit-background-clip: text;
+	background-clip: text;
+	color: transparent;
+}
+
+.prose .formula-number {
+	color: var(--code-constant);
+	font-style: normal;
+}
+
+.prose .formula-operator {
+	color: var(--code-keyword);
+	font-style: normal;
+}
+
+.prose .fraction {
+	display: inline-flex;
+	flex-direction: column;
+	vertical-align: middle;
+	line-height: 1.4;
+}
+
+.prose .fraction > span + span {
+	border-top: 1px solid currentColor;
+	padding: 0 0.4em;
+}
+
+/* ─── Code tabs ────────────────────────────────────────── */
+
+/* a `:::tabs` container shows one of its code blocks at a time, with radio buttons: no JavaScript */
+.prose .code-tabs {
+	position: relative;
+	display: flex;
+	flex-wrap: wrap;
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-md);
+	background: var(--code-header);
+	overflow: hidden;
+}
+
+:root[data-theme="light"] .prose .code-tabs {
+	border-color: transparent;
+	box-shadow: var(--shadow-md);
+}
+
+.prose .code-tabs > input {
+	position: absolute;
+	opacity: 0;
+	pointer-events: none;
+}
+
+.prose .code-tabs > label {
+	padding: var(--space-3) var(--space-4);
+	border-bottom: 2px solid transparent;
+	font-family: var(--font-mono);
+	font-size: var(--text-xs);
+	color: var(--code-muted);
+	cursor: pointer;
+	transition: color var(--duration-fast);
+}
+
+.prose .code-tabs > label:hover,
+.prose .code-tabs > input:checked + label {
+	color: var(--code-text);
+}
+
+.prose .code-tabs > input:checked + label {
+	border-bottom-color: var(--color-accent);
+}
+
+.prose .code-tabs > input:focus-visible + label {
+	outline: 2px solid var(--color-focus);
+	outline-offset: -2px;
+}
+
+.prose .code-tabs > .code-block,
+:root[data-theme="light"] .prose .code-tabs > .code-block {
+	position: static;
+	display: none;
+	flex-basis: 100%;
+	border: none;
+	border-top: 1px solid var(--code-border);
+	border-radius: 0;
+	box-shadow: none;
+}
+
+.prose .code-tabs > input:nth-of-type(1):checked ~ .code-block:nth-of-type(1),
+.prose .code-tabs > input:nth-of-type(2):checked ~ .code-block:nth-of-type(2),
+.prose .code-tabs > input:nth-of-type(3):checked ~ .code-block:nth-of-type(3),
+.prose .code-tabs > input:nth-of-type(4):checked ~ .code-block:nth-of-type(4),
+.prose .code-tabs > input:nth-of-type(5):checked ~ .code-block:nth-of-type(5),
+.prose .code-tabs > input:nth-of-type(6):checked ~ .code-block:nth-of-type(6) {
+	display: block;
+}
+
+/* the tabs name the languages: the header of a block only keeps its copy button, in the row of the tabs */
+.prose .code-tabs .code-block-header {
+	position: absolute;
+	top: 0;
+	right: 0;
+	padding: var(--space-2) var(--space-3);
+	border: none;
+	background: none;
+}
+
+.prose .code-tabs .code-block-language {
+	display: none;
+}
+
 /* ─── Tables ───────────────────────────────────────────── */
 
 .prose .table-wrapper {
@@ -197,8 +336,12 @@
 	line-height: 1.6;
 }
 
-.prose :where(th) {
+/* a column with an alignment (`---:`) aligns its header like its cells */
+.prose :where(th:not([align])) {
 	text-align: left;
+}
+
+.prose :where(th) {
 	font-weight: var(--weight-semibold);
 	color: var(--color-text);
 	background: var(--color-surface-raised);
@@ -265,4 +408,12 @@
 	border-radius: 2px;
 	background: var(--callout-color);
 	transform: rotate(45deg);
+}
+
+/* the images of the articles */
+.prose :where(img) {
+	width: 100%;
+	height: auto;
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-lg);
 }

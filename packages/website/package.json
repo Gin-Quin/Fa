@@ -8,9 +8,11 @@
 	"scripts": {
 		"dev": "bun --bun vite dev",
 		"build": "bun --bun vite build",
+		"deploy": "bun run build && cf deploy build",
 		"preview": "bun --bun vite preview",
 		"check": "bun --bun svelte-kit sync && bun check && bun --bun svelte-check",
-		"check:snippets": "bun scripts/checkSnippets.ts"
+		"check:snippets": "bun scripts/checkSnippets.ts",
+		"check:articles": "bun scripts/syntaxScore.ts && bun scripts/checkLineWidth.ts"
 	},
 	"devDependencies": {
 		"@shikijs/rehype": "^4.5.0",
@@ -19,6 +21,7 @@
 		"@sveltejs/vite-plugin-svelte": "^7.3.1",
 		"@types/bun": "^1.4.4",
 		"@typescript/native": "npm:typescript@^7.0.2",
+		"cf": "1.0.0-beta.31",
 		"github-slugger": "^2.0.0",
 		"hast-util-to-string": "^3.0.1",
 		"rehype-stringify": "^10.0.1",

@@ -63,6 +63,11 @@ const theme: ThemeRegistration = {
 			settings: { foreground: "var(--code-keyword)" },
 		},
 		{
+			// the arrow of a relation (`people->bestFriend`), which grey would lose between chevrons
+			scope: ["keyword.operator.relation"],
+			settings: { foreground: "var(--code-keyword)", fontStyle: "bold" },
+		},
+		{
 			scope: ["keyword.other.effect"],
 			settings: { foreground: "var(--code-effect)", fontStyle: "bold" },
 		},

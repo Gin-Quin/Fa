@@ -82,9 +82,7 @@
 
 		<div class="stage">
 			<div class="window-glow" aria-hidden="true"></div>
-			<div class="tilt">
-				<CodeWindow {files} />
-			</div>
+			<CodeWindow {files} />
 		</div>
 	</div>
 </section>
@@ -277,7 +275,6 @@
 		width: 100%;
 		max-width: 62rem;
 		margin-top: var(--space-9);
-		perspective: 1800px;
 		animation: rise 1.1s var(--ease-out) 0.4s both;
 	}
 
@@ -288,30 +285,6 @@
 		background: var(--gradient-brand);
 		filter: blur(70px);
 		opacity: 0.32;
-	}
-
-	.tilt {
-		transform-origin: 50% 100%;
-	}
-
-	/* the window straightens up as it scrolls into view */
-	@supports (animation-timeline: view()) {
-		@media (prefers-reduced-motion: no-preference) {
-			.tilt {
-				animation: straighten linear both;
-				animation-timeline: view();
-				animation-range: entry 0% cover 45%;
-			}
-		}
-	}
-
-	@keyframes straighten {
-		from {
-			transform: rotateX(18deg) scale(0.94);
-		}
-		to {
-			transform: none;
-		}
 	}
 
 	@keyframes rise {

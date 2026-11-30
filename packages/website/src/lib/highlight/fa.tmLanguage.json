@@ -126,8 +126,12 @@
 		"operators": {
 			"patterns": [
 				{
+					"name": "keyword.operator.relation.fa",
+					"match": "->"
+				},
+				{
 					"name": "keyword.operator.arrow.fa",
-					"match": "=>|->|\\.\\.\\.|\\.\\.=?|\\?\\?|\\?\\."
+					"match": "=>|\\.\\.\\.|\\.\\.=?|\\?\\?|\\?\\."
 				},
 				{
 					"name": "keyword.operator.fa",

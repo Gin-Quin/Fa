@@ -188,6 +188,8 @@ kbd {
 
 pre.shiki {
 	overflow-x: auto;
+	scrollbar-width: thin;
+	scrollbar-color: color-mix(in srgb, var(--code-text) 25%, transparent) transparent;
 	padding: var(--space-4) var(--space-5);
 	font-size: 0.875rem;
 	line-height: 1.7;

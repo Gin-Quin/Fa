@@ -64,7 +64,7 @@ duplicate[0] = 72
 console.log(bytes[0], duplicate[0]) -- 104 72
 ```
 
-The open `Error` type is conservatively a structure, never unique: a last use moves it, and keeping both values needs `copy` (`MEM004`). A concrete error member uses its payload's category, which the language requires never to be unique (`MEM005`; the declarations the analyzer does not check yet are listed under [Integration status](#integration-status)). See [errors](/values/errors#declaring-error-types).
+The open `Error` type is conservatively a structure, never unique: a last use moves it, and keeping both values needs `copy` (`MEM004`). A concrete error member uses its payload's category, which the language requires never to be unique (`MEM005`; the analyzer does not check every declaration yet). See [errors](/values/errors#declaring-error-types).
 
 A copy preserves contents, not spare capacity. Reserve the destination separately if it needs more room.
 

@@ -9,7 +9,7 @@ export const heroFiles = [
 		label: "Typed errors",
 		code: `type UserError = Errors {
 	NotFound = { id: String }
-	Banned = { reason: String }
+	Banned = { id: String }
 }
 
 function getUser = (id: String): User throws DbError | UserError requires db: Database => {
@@ -17,6 +17,9 @@ function getUser = (id: String): User throws DbError | UserError requires db: Da
 
 	if user is none {
 		throw UserError.NotFound { id = id }
+	}
+	if user.banned {
+		throw UserError.Banned { id = id }
 	}
 
 	user
@@ -85,7 +88,7 @@ count += 1 -- logs "1 × 2 = 2"`,
 			kind: "success" as const,
 			message: "both requests run at the same time",
 			location: "tasks.fa",
-			help: "compiles to the event loop on the web, and to Tokio natively",
+			help: "runs on the event loop in JavaScript, and on Fa's own executor natively",
 		},
 	},
 ];
@@ -148,8 +151,8 @@ let user = try getUser("42")`,
 }`,
 	reactivity: `reactive count = 0
 derived doubled = count * 2`,
-	parallel: `for parallel image, index in images {
-	thumbnails[index] = image.resize(256)
+	parallel: `for parallel image in images {
+	image.thumbnail = image.resize(256)
 }`,
 	compileTime: `@if target is "web" {
 	console.log("Hello from the browser")

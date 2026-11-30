@@ -77,8 +77,8 @@
 		{
 			name: "integers",
 			icon: "cpu",
-			title: "Integers that never overflow silently",
-			text: "Ranges are tracked at compile time: an impossible overflow costs nothing, a possible one is checked.",
+			title: "Integers with tracked ranges",
+			text: "A certain overflow is a compile error, an impossible one costs nothing, and a possible one stops the program in development.",
 			href: "/values/numbers",
 		},
 	];
@@ -182,8 +182,10 @@
 		flex: 1;
 	}
 
+	/* the code keeps its width, the text beside it wraps instead */
 	.wide .snippet {
 		flex: 1.2;
+		min-width: max-content;
 	}
 
 	.icon {
@@ -244,6 +246,10 @@
 			grid-column: auto;
 			flex-direction: column;
 			align-items: stretch;
+		}
+
+		.wide .snippet {
+			min-width: 0;
 		}
 	}
 </style>

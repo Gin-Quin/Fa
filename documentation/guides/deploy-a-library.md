@@ -79,9 +79,13 @@ Use `#` to keep something out of the public surface:
 ```fa
 -- library/parser.fa
 export namespace = {
-	function parse = (input: String): Ast throws ParseError => try #parseInternal(input, 0)
+	function parse = (input: String): Ast throws ParseError => {
+		try #parseInternal(input, 0)
+	}
 
-	function #parseInternal = (input: String, depth: Integer): Ast throws ParseError => ...
+	function #parseInternal = (input: String, depth: Integer): Ast
+		throws ParseError
+	=> ...
 }
 ```
 

@@ -205,7 +205,7 @@ Every field of `build`, `develop`, `test` and `overrides` is optional.
 
 ### `targets`
 
-The targets to build for: any of `web`, `bun`, `node`, `native` and `wasm`. See [targets](/architecture/packages#targets) for what each one produces.
+The targets to build for: any of `web`, `bun`, `node`, `native` and `wasm`, plus the cross-compiled native targets `native-linux`, `native-windows` and `native-macos` (with an optional `-arm64` suffix). See [targets](/architecture/packages#targets) for what each one produces.
 
 ```fa
 export = {

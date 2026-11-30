@@ -58,7 +58,9 @@ export type = Errors {
 
 ```fa
 -- library/parseScores.fa
-export function = (contents: String): Array<Score> throws ScoreError.MalformedLine | ScoreError.OutOfRange => {
+export function = (contents: String): Array<Score>
+	throws ScoreError.MalformedLine | ScoreError.OutOfRange
+=> {
 	mutable scores: Array<Score> = []
 	let lines = contents.split("\n")
 
@@ -73,7 +75,9 @@ export function = (contents: String): Array<Score> throws ScoreError.MalformedLi
 			throw ScoreError.MalformedLine { line = index, content = line }
 		}
 
-		let value = Integer.parse(parts[1].trim()) catch error => throw ScoreError.MalformedLine { line = index, content = line }
+		let value = Integer.parse(parts[1].trim()) catch error => {
+			throw ScoreError.MalformedLine { line = index, content = line }
+		}
 
 		if value is not 0..=100 {
 			throw ScoreError.OutOfRange { line = index, value }
@@ -163,7 +167,9 @@ use { File } = std.fs
 export function = (arguments: Array<String>): Integer throws ScoreError => {
 	let path = arguments.get(0) ?? "scores.csv"
 
-	let contents = File.readText(path) catch error => throw ScoreError.FileNotFound { path }
+	let contents = File.readText(path) catch error => {
+		throw ScoreError.FileNotFound { path }
+	}
 
 	let scores = try parseScores(contents)
 

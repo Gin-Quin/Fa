@@ -58,7 +58,9 @@ type CreateUser = {
 }
 
 export function = (request: Request): Response => {
-	let body: CreateUser = Json.parse(request.body) catch error => return Response.badRequest(error.toString())
+	let body: CreateUser = Json.parse(request.body) catch error => {
+		return Response.badRequest(error.toString())
+	}
 
 	let user = createUser(body) catch error => return toResponse(error)
 
@@ -95,9 +97,15 @@ type ApiError = Errors {
 }
 
 function toResponse = (error: ApiError): Response => when error is {
-	ApiError.NotFound as notFound => Response.json({ error = "{notFound.resource} {notFound.id} not found" }, status = 404)
-	ApiError.Unauthorized => Response.json({ error = "unauthorized" }, status = 401)
-	ApiError.Conflict as { message } => Response.json({ error = message }, status = 409)
+	ApiError.NotFound as { resource, id } => {
+		Response.json({ error = "{resource} {id} not found" }, status = 404)
+	}
+	ApiError.Unauthorized => {
+		Response.json({ error = "unauthorized" }, status = 401)
+	}
+	ApiError.Conflict as { message } => {
+		Response.json({ error = message }, status = 409)
+	}
 }
 
 function loadUser = (id: Integer): User throws ApiError.NotFound => {
@@ -111,8 +119,12 @@ function loadUser = (id: Integer): User throws ApiError.NotFound => {
 }
 
 server.get("/users/{{id}}", (request: Request): Response => {
-	let text = request.parameters["id"] catch error => return Response.badRequest("missing id")
-	let id = Integer.parse(text) catch error => return Response.badRequest("id must be a number")
+	let text = request.parameters["id"] catch error => {
+		return Response.badRequest("missing id")
+	}
+	let id = Integer.parse(text) catch error => {
+		return Response.badRequest("id must be a number")
+	}
 	let user = loadUser(id) catch error => return toResponse(error)
 
 	return Response.json(user)
@@ -135,7 +147,11 @@ function addTimestamp = (request: Request): { ...Request, ...Timestamp } => {
 	return { ...request, timestamp = std.time.now() }
 }
 
-function authenticate = (request: { ...Request, ...Timestamp }): { ...Request, ...Timestamp, ...Authenticated } throws ApiError => {
+function authenticate = (
+	request: { ...Request, ...Timestamp }
+): { ...Request, ...Timestamp, ...Authenticated }
+	throws ApiError
+=> {
 	let token = request.headers.get("authorization") ?? ""
 	let user = try verifyToken(token)
 
@@ -147,7 +163,9 @@ function showProfile = (request: { ...Request, ...Authenticated }): Response =>
 
 function profile = addTimestamp then authenticate then showProfile
 
-server.get("/me", (request: Request): Response => profile(request) catch error => toResponse(error))
+server.get("/me", (request: Request): Response => {
+	profile(request) catch error => toResponse(error)
+})
 ```
 
 Putting `showProfile` before `authenticate` is a compile error, because its parameter needs a `user` field that nothing has added yet. The composition `profile` can fail with the errors of its steps, here `ApiError`, which the route handles with `catch`.
@@ -161,7 +179,10 @@ type Database = {
 	connection: Connection
 }
 
-function placeOrder = (body: String): Order throws ApiError requires database: Database => {
+function placeOrder = (body: String): Order
+	throws ApiError
+	requires database: Database
+=> {
 	-- uses `database.connection`, and so can every function it calls
 	...
 }
@@ -189,7 +210,9 @@ An `async function` can `await`. `start` runs a call in the background and retur
 
 ```fa
 async function showDashboard = (request: Request): Response => {
-	let userId = request.parameters["userId"] catch error => return Response.badRequest("missing user id")
+	let userId = request.parameters["userId"] catch error => {
+		return Response.badRequest("missing user id")
+	}
 
 	let profileTask = start loadProfile(userId)
 	let ordersTask = start loadOrders(userId)
@@ -197,7 +220,9 @@ async function showDashboard = (request: Request): Response => {
 
 	let profile = await profileTask catch error => return toResponse(error)
 	let orders = await ordersTask catch error => return toResponse(error)
-	let notifications = await notificationsTask catch error => return toResponse(error)
+	let notifications = await notificationsTask catch error => {
+		return toResponse(error)
+	}
 
 	return Response.json({ profile, orders, notifications })
 }
@@ -233,7 +258,9 @@ Generate routes at compile time, so they cost nothing at startup. Here, every fi
 static publicFiles = @readDirectory("public")
 
 @for file in publicFiles {
-	server.get("/{file.name}", (request: Request): Response => Response.text(@readFile(file.path)))
+	server.get("/{file.name}", (request: Request): Response => {
+		Response.text(@readFile(file.path))
+	})
 }
 ```
 

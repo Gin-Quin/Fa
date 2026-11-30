@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { afterNavigate } from "$app/navigation";
+	import { page } from "$app/state";
 	import type { Snippet } from "svelte";
 
 	import Header from "#lib/components/Header.svelte";
@@ -31,7 +32,11 @@
 
 <div class="layout">
 	<aside class="sidebar" class:open={menuOpen}>
-		<Sidebar navigation={data.navigation} onnavigate={() => (menuOpen = false)} />
+		<Sidebar
+			navigation={data.navigation}
+			toc={page.data.alone ? page.data.page?.toc : undefined}
+			onnavigate={() => (menuOpen = false)}
+		/>
 	</aside>
 	{#if menuOpen}
 		<div class="scrim" role="presentation" onclick={() => (menuOpen = false)}></div>

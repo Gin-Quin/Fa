@@ -3,48 +3,70 @@
 
 	import Icon from "#lib/components/Icon.svelte";
 
-	import type { NavigationSection } from "./types.ts";
+	import TableOfContents from "./TableOfContents.svelte";
+	import type { NavigationSection, TocEntry } from "./types.ts";
 
-	let { navigation, onnavigate }: { navigation: NavigationSection[]; onnavigate?: () => void } =
-		$props();
+	let {
+		navigation,
+		toc,
+		onnavigate,
+	}: {
+		navigation: NavigationSection[];
+		/** The headings of a page alone in its part of the website: listed instead of its link. */
+		toc?: TocEntry[];
+		onnavigate?: () => void;
+	} = $props();
 
 	const current = $derived(page.url.pathname.slice(1));
 
 	// every section is open by default; the reader can collapse the ones they don't need
 	let collapsed = $state<Record<string, boolean>>({});
+
+	// a lone section holds the current page, which keeps it open: nothing to collapse
+	const collapsible = $derived(navigation.length > 1);
 </script>
 
 <nav aria-label="Documentation">
-	{#each navigation as section (section.title)}
-		{@const isCollapsed =
-			collapsed[section.title] && !section.pages.some((item) => item.slug === current)}
-		<div class="section">
-			<button
-				type="button"
-				class="section-title"
-				aria-expanded={!isCollapsed}
-				onclick={() => (collapsed[section.title] = !isCollapsed)}
-			>
-				{section.title}
-				<Icon name="chevronDown" size={14} class="chevron" />
-			</button>
-			{#if !isCollapsed}
-				<ul>
-					{#each section.pages as item (item.slug)}
-						<li>
-							<a
-								href="/{item.slug}"
-								aria-current={item.slug === current ? "page" : undefined}
-								onclick={onnavigate}
-							>
-								{item.title}
-							</a>
-						</li>
-					{/each}
-				</ul>
-			{/if}
+	{#if toc}
+		<div class="contents">
+			<TableOfContents entries={toc} title={navigation[0]?.pages[0]?.title} />
 		</div>
-	{/each}
+	{:else}
+		{#each navigation as section (section.title)}
+			{@const isCollapsed =
+				collapsed[section.title] && !section.pages.some((item) => item.slug === current)}
+			<div class="section">
+				{#if collapsible}
+					<button
+						type="button"
+						class="section-title"
+						aria-expanded={!isCollapsed}
+						onclick={() => (collapsed[section.title] = !isCollapsed)}
+					>
+						{section.title}
+						<Icon name="chevronDown" size={14} class="chevron" />
+					</button>
+				{:else}
+					<p class="section-title">{section.title}</p>
+				{/if}
+				{#if !isCollapsed}
+					<ul>
+						{#each section.pages as item (item.slug)}
+							<li>
+								<a
+									href="/{item.slug}"
+									aria-current={item.slug === current ? "page" : undefined}
+									onclick={onnavigate}
+								>
+									{item.title}
+								</a>
+							</li>
+						{/each}
+					</ul>
+				{/if}
+			</div>
+		{/each}
+	{/if}
 </nav>
 
 <style>
@@ -53,6 +75,10 @@
 		flex-direction: column;
 		gap: var(--space-5);
 		padding: var(--space-6) var(--space-4) var(--space-8);
+	}
+
+	.contents {
+		padding-inline: var(--space-3);
 	}
 
 	.section-title {

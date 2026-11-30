@@ -1,7 +1,7 @@
 <script lang="ts">
 	import type { TocEntry } from "./types.ts";
 
-	let { entries }: { entries: TocEntry[] } = $props();
+	let { entries, title = "On this page" }: { entries: TocEntry[]; title?: string } = $props();
 
 	let active = $state("");
 
@@ -29,8 +29,8 @@
 </script>
 
 {#if entries.length > 0}
-	<nav aria-label="On this page">
-		<p class="title">On this page</p>
+	<nav aria-label={title}>
+		<p class="title">{title}</p>
 		<ul>
 			{#each entries as entry (entry.id)}
 				<li class:nested={entry.depth === 3}>

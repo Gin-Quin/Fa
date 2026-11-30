@@ -5,35 +5,95 @@
 
 export const heroFiles = [
 	{
-		name: "users.fa",
-		label: "Typed errors",
-		code: `type UserError = Errors {
-	NotFound = { id: String }
-	Banned = { id: String }
+		name: "memory.fa",
+		pitch: "Memory safe, without a garbage collector or lifetimes.",
+		code: `type Point = { x: Integer, y: Integer }
+
+-- fine-grained mutation tracking
+function shift = (point: Point) mutates point.x => {
+	point.x += 1
 }
 
-function getUser = (id: String): User throws DbError | UserError requires db: Database => {
-	let user = try db.findUser(id)
+mutable points: Array<Point> = [{ x = 1, y = 2 }, { x = 5, y = 6 }]
 
-	if user is none {
-		throw UserError.NotFound { id = id }
-	}
-	if user.banned {
-		throw UserError.Banned { id = id }
-	}
+let copied = points[0] -- objects are copied
+use first = points[0] -- unless aliased with \`use\`
+use last = points[1]
+shift(first) -- parameters are references
+first.x += last.x -- unlike Rust, this is valid Fa
 
-	user
-}`,
+let backup = copy points -- collections are only copied explicitly
+points.clear() -- invalidates \`first\` and \`last\`
+
+console.log(first.x) -- ❌ \`first\` designates an element that no longer exists`,
 		diagnostic: {
 			kind: "error" as const,
-			message: "`getUser` can fail with `DbError | UserError`",
-			location: "main.fa:4:13",
-			help: "use `try` to propagate the error, or `catch` to handle it",
+			message: "`first` was invalidated by `points.clear` (line 17)",
+			location: "memory.fa:19:13",
+			help: "declare it again with `use first = points[0]`",
 		},
 	},
 	{
-		name: "people.fa",
-		label: "Relations",
+		name: "errors.fa",
+		pitch: "Every error is typed, declared and handled.",
+		code: `type LoginError = Errors { UnknownUser, WrongPassword }
+
+-- the signature says how a call can fail
+function login = (name: String, password: String): String throws LoginError => {
+	if name != "ana" {
+		throw LoginError.UnknownUser
+	}
+	if password != "secret" {
+		throw LoginError.WrongPassword
+	}
+	"Welcome, {name}!"
+}
+
+-- handle every case with \`catch\`, or propagate with \`try\`
+let message = login("ana", "1234") catch error => when error is {
+	LoginError.UnknownUser => "Who are you?"
+	LoginError.WrongPassword => "Wrong password"
+}`,
+		diagnostic: {
+			kind: "success" as const,
+			message: "every error of `login` is handled",
+			location: "errors.fa",
+			help: "`when` is exhaustive: forget a case and it doesn't compile",
+		},
+	},
+	{
+		name: "requirements.fa",
+		pitch: "Context flows down the calls, checked at compile time.",
+		code: `type Logger = { prefix: String }
+type Session = { user: String }
+
+-- a function declares the context it needs, like parameters
+function save = (item: String) requires logger: Logger, session: Session => {
+	console.log("{logger.prefix} {session.user} saved {item}")
+}
+
+-- a one-line function infers its requirements
+function checkout = () => save("the cart")
+
+-- provide a value once: every call below receives it
+provide Logger = { prefix = "[shop]" }
+provide Session = { user = "Ana" }
+checkout() -- [shop] Ana saved the cart
+
+do {
+	provide Session = { user = "Bao" } -- overrides the session in this block only
+	checkout()                         -- [shop] Bao saved the cart
+}`,
+		diagnostic: {
+			kind: "success" as const,
+			message: "`checkout` receives `Logger` and `Session` from its callers",
+			location: "requirements.fa",
+			help: "a missing `provide` is a compile error, never a runtime one",
+		},
+	},
+	{
+		name: "relations.fa",
+		pitch: "Both sides of a link stay in sync.",
 		code: `mutable people: Pool<Person> = []
 
 type Person = {
@@ -50,13 +110,13 @@ people.delete(bao) -- \`ana.bestFriend\` becomes \`none\``,
 		diagnostic: {
 			kind: "success" as const,
 			message: "both sides of `bestFriend` are kept in sync",
-			location: "people.fa",
+			location: "relations.fa",
 			help: "no weak pointer, no dangling reference, no garbage collector",
 		},
 	},
 	{
-		name: "counter.fa",
-		label: "Reactivity",
+		name: "reactivity.fa",
+		pitch: "Derived values never go stale.",
 		code: `state count = 0
 derived doubled = count * 2
 
@@ -68,13 +128,13 @@ count += 1 -- logs "1 × 2 = 2"`,
 		diagnostic: {
 			kind: "success" as const,
 			message: "`watch` runs again when `count` or `doubled` changes",
-			location: "counter.fa",
+			location: "reactivity.fa",
 			help: "reactivity is part of the language: no framework, no hooks",
 		},
 	},
 	{
-		name: "tasks.fa",
-		label: "Concurrency",
+		name: "concurrency.fa",
+		pitch: "Run calls at once, await when needed.",
 		code: `async function loadDashboard = (user: User): Dashboard throws HttpError => {
 	let orders = start fetchOrders(user.id)
 	let messages = start fetchMessages(user.id)
@@ -87,8 +147,64 @@ count += 1 -- logs "1 × 2 = 2"`,
 		diagnostic: {
 			kind: "success" as const,
 			message: "both requests run at the same time",
-			location: "tasks.fa",
+			location: "concurrency.fa",
 			help: "runs on the event loop in JavaScript, and on Fa's own executor natively",
+		},
+	},
+	{
+		name: "colorless.fa",
+		pitch: "One function, called blocking, awaited or started.",
+		code: `use { sleep } = std.time
+
+-- \`async\` means "may wait", not "must be awaited"
+async function double = (value: Integer): Integer => {
+	await sleep(100)
+	value * 2
+}
+
+-- a plain function calls it: it blocks, and stays plain
+function sum = (): Integer => double(1) + double(2)
+
+let blocked = sum() -- blocks the thread until both are done
+let awaited = await double(3) -- other tasks run meanwhile
+let task = start double(4) -- runs in the background
+
+console.log(blocked, awaited, await task) -- 6 6 8`,
+		diagnostic: {
+			kind: "success" as const,
+			message: "`double` is called blocking, awaited and started",
+			location: "colorless.fa",
+			help: "no colored functions: each caller decides how to call it",
+		},
+	},
+	{
+		name: "columnar.fa",
+		pitch: "Struct of arrays: a system streams only the fields it reads.",
+		code: `type Particle = { x: Float, y: Float, speed: Float, sprite: String, name: String }
+
+-- stored by column: [x x x …] [y y y …] [speed speed …] [sprite …] [name …]
+mutable particles: Columnar<Particle> = []
+
+for index in 0..100_000 {
+	particles.add({
+		x = 0.0
+		y = 0.0
+		speed = 2.0
+		sprite = "spark.png"
+		name = "spark"
+	})
+}
+
+-- fast iteration, ideal for game systems (ECS):
+-- only the \`y\` and \`speed\` columns are read
+for { y, speed } in particles {
+	y += speed
+}`,
+		diagnostic: {
+			kind: "success" as const,
+			message: "the loop reads 2 of the 5 columns of `particles`",
+			location: "columnar.fa",
+			help: "contiguous columns fill the CPU cache with useful data only, and the loop is vectorized",
 		},
 	},
 ];

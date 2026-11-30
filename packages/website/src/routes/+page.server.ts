@@ -58,7 +58,7 @@ export const load: PageServerLoad = async () => ({
 	hero: await Promise.all(
 		heroFiles.map(async (file) => ({
 			name: file.name,
-			label: file.label,
+			pitch: file.pitch,
 			diagnostic: file.diagnostic,
 			html: await highlight(file.code),
 		})),

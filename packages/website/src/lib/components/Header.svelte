@@ -2,6 +2,7 @@
 	import { page } from "$app/state";
 	import type { Snippet } from "svelte";
 
+	import { books } from "#lib/docs/navigation.ts";
 	import { search } from "#lib/search/search.svelte.ts";
 
 	import GithubIcon from "./GithubIcon.svelte";
@@ -11,23 +12,17 @@
 
 	let { before }: { before?: Snippet } = $props();
 
-	const LINKS = [
-		{ label: "Docs", href: "/getting-started/introduction", match: "" },
-		{ label: "Reference", href: "/reference/language-reference", match: "/reference" },
-		{ label: "Guides", href: "/guides/hello-world", match: "/guides" },
-	];
+	// one link per part of the website, to its first page
+	const LINKS = books.map((book) => {
+		const pages = book.sections.flatMap((section) => section.pages);
+		return { label: book.label, href: `/${pages[0]}`, pages };
+	});
 
 	let scrolled = $state(false);
 
 	const isDocumentation = $derived(page.url.pathname !== "/");
 
-	function isActive(match: string) {
-		const path = page.url.pathname;
-		if (match) {
-			return path.startsWith(match);
-		}
-		return isDocumentation && !LINKS.some((link) => link.match && path.startsWith(link.match));
-	}
+	const current = $derived(page.url.pathname.slice(1));
 </script>
 
 <svelte:window onscroll={() => (scrolled = window.scrollY > 8)} />
@@ -42,7 +37,7 @@
 
 		<nav aria-label="Main">
 			{#each LINKS as link (link.href)}
-				<a href={link.href} class:active={isActive(link.match)}>{link.label}</a>
+				<a href={link.href} class:active={link.pages.includes(current)}>{link.label}</a>
 			{/each}
 		</nav>
 
@@ -129,7 +124,7 @@
 		position: absolute;
 		left: var(--space-3);
 		right: var(--space-3);
-		bottom: -2px;
+		bottom: 5px;
 		height: 2px;
 		border-radius: 2px;
 		background: var(--gradient-brand);

@@ -38,7 +38,7 @@
 	<meta property="og:description" content={page.description} />
 </svelte:head>
 
-<div class="page">
+<div class="page" class:alone={data.alone}>
 	<article>
 		<header>
 			<p class="section">{page.section}</p>
@@ -70,9 +70,11 @@
 		</footer>
 	</article>
 
-	<aside class="toc">
-		<TableOfContents entries={page.toc} />
-	</aside>
+	{#if !data.alone}
+		<aside class="toc">
+			<TableOfContents entries={page.toc} />
+		</aside>
+	{/if}
 </div>
 
 <style>
@@ -181,6 +183,11 @@
 		max-height: calc(100vh - var(--height-header) - var(--space-8));
 		overflow-y: auto;
 		scrollbar-width: thin;
+	}
+
+	/* the sidebar holds the table of contents */
+	.page.alone {
+		grid-template-columns: minmax(0, var(--width-prose));
 	}
 
 	@media (max-width: 1240px) {

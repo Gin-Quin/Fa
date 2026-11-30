@@ -2,7 +2,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 
 import { type RenderedMarkdown, renderMarkdown } from "./markdown.server.ts";
-import { navigation } from "./navigation.ts";
+import { books, navigation } from "./navigation.ts";
 import type { NavigationSection, PageLink } from "./types.ts";
 
 /** The folder holding the Markdown sources: the website is built from `packages/website`. */
@@ -87,16 +87,34 @@ function readTitle(slug: string) {
 const link = (slug: string | undefined): PageLink | undefined =>
 	slug ? { slug, title: readTitle(slug) } : undefined;
 
-export function getNavigation(): NavigationSection[] {
-	return navigation.map((section) => ({
+/** The part of the website holding a page; the first one for a page that doesn't exist. */
+function bookOf(slug: string) {
+	return (
+		books.find((book) => book.sections.some((section) => section.pages.includes(slug))) ?? books[0]
+	);
+}
+
+/** The sidebar of a page: the sections of its part of the website. */
+export function getNavigation(slug: string): NavigationSection[] {
+	return bookOf(slug).sections.map((section) => ({
 		title: section.title,
-		pages: section.pages.map((slug) => ({ slug, title: readTitle(slug) })),
+		pages: section.pages.map((page) => ({ slug: page, title: readTitle(page) })),
 	}));
 }
 
+/**
+ * Whether a page is alone in its part of the website: its sidebar then shows its own headings, in
+ * place of the table of contents beside it.
+ */
+export function isAlone(slug: string) {
+	return bookOf(slug).sections.flatMap((section) => section.pages).length === 1;
+}
+
+/** The previous and next pages, in the same part of the website. */
 export function getNeighbours(slug: string) {
-	const index = ORDER.indexOf(slug);
-	return { previous: link(ORDER[index - 1]), next: link(ORDER[index + 1]) };
+	const pages = bookOf(slug).sections.flatMap((section) => section.pages);
+	const index = pages.indexOf(slug);
+	return { previous: link(pages[index - 1]), next: link(pages[index + 1]) };
 }
 
 export const PAGE_SLUGS = ORDER;

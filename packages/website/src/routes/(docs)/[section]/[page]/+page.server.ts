@@ -1,6 +1,6 @@
 import { error } from "@sveltejs/kit";
 
-import { getNeighbours, getPage, PAGE_SLUGS } from "#lib/docs/pages.server.ts";
+import { getNeighbours, getPage, isAlone, PAGE_SLUGS } from "#lib/docs/pages.server.ts";
 
 import type { EntryGenerator, PageServerLoad } from "./$types";
 
@@ -17,5 +17,5 @@ export const load: PageServerLoad = async ({ params }) => {
 		error(404, "This page does not exist");
 	}
 	const { sections: _, ...content } = page;
-	return { page: content, ...getNeighbours(slug) };
+	return { page: content, alone: isAlone(slug), ...getNeighbours(slug) };
 };

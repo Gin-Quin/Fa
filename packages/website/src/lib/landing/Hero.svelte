@@ -273,7 +273,7 @@
 	.stage {
 		position: relative;
 		width: 100%;
-		max-width: 62rem;
+		max-width: 68rem;
 		margin-top: var(--space-9);
 		animation: rise 1.1s var(--ease-out) 0.4s both;
 	}

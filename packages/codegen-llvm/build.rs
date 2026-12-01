@@ -80,9 +80,10 @@ fn main() {
 }
 
 /// Exposes `FA_BACKEND_FINGERPRINT`, a hash of every file of the backend
-/// (`src/`, `shim/`, `runtime/`) and of the workspace's `Cargo.lock` (the
-/// versions of inkwell and llvm-sys): the object caches hash it, so that any
-/// edit of the code that turns a module into an object invalidates them.
+/// (`src/`, `shim/`, `runtime/`), of this script (how the shim is compiled)
+/// and of the workspace's `Cargo.lock` (the versions of inkwell and
+/// llvm-sys): the object caches hash it, so that any edit of the code that
+/// turns a module into an object invalidates them.
 fn backend_fingerprint() {
 	let mut files = Vec::new();
 	for folder in ["src", "shim", "runtime"] {
@@ -91,6 +92,7 @@ fn backend_fingerprint() {
 	}
 	println!("cargo::rerun-if-changed=../../Cargo.lock");
 	files.push(PathBuf::from("../../Cargo.lock"));
+	files.push(PathBuf::from("build.rs"));
 	files.sort();
 	let mut hasher = std::hash::DefaultHasher::new();
 	for file in files {
@@ -128,9 +130,14 @@ fn build_shim(llvm_config: &Path) {
 	let compiler = env::var_os("CXX").unwrap_or_else(|| "c++".into());
 	let flags = llvm_config_output(llvm_config, &["--cxxflags"]);
 	// the script runs again on every edit of the backend (its fingerprint):
-	// the shim is compiled again only when it or its command changed
+	// the shim is compiled again only when it, the compiler, LLVM's flags or
+	// this script (the rest of its command) changed
 	let command = out.join("thin_bitcode.command");
-	let stamp = format!("{compiler:?} {flags}");
+	let mut script = std::hash::DefaultHasher::new();
+	std::fs::read("build.rs")
+		.expect("the build script")
+		.hash(&mut script);
+	let stamp = format!("{compiler:?} {flags} {:016x}", script.finish());
 	let library = out.join("libfa_llvm_shim.a");
 	let modified = |path: &Path| std::fs::metadata(path).and_then(|metadata| metadata.modified());
 	let up_to_date = matches!(

@@ -963,7 +963,7 @@ impl Walker<'_> {
 	/// can't be used whole until the field is assigned again). A value not
 	/// owned here (a `use`, a loop variable, `self`) can't give a field up:
 	/// `MEM002`, saying to move the whole value.
-	fn consume_local(&mut self, value: NodeId, handles: bool) {
+	pub(crate) fn consume_local(&mut self, value: NodeId, handles: bool) {
 		self.for_each_stored_result(value, |walker, result| {
 			walker.consume_result(result, handles);
 		});

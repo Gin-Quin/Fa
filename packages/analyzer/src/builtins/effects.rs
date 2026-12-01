@@ -95,6 +95,20 @@ pub fn effects_of_kind(kind: crate::types::CollKind, method: &str) -> Vec<Builti
 		.collect()
 }
 
+/// Whether the result of the built-in at `path` may take the memory of its
+/// source (the receiver of a method, else the first argument) when nothing
+/// reads the source afterwards: a conversion between text and bytes.
+pub fn takes_source(path: &str) -> bool {
+	matches!(
+		path,
+		"String#toUtf8"
+			| "Bytes#toArray"
+			| "Bytes.from"
+			| "String.fromUtf8"
+			| "String.fromUtf8Lossy"
+	)
+}
+
 /// Whether the built-in method at `path` keeps its arguments (a closure
 /// given to it escapes: it may run after the call).
 pub fn stores_arguments(path: &str) -> bool {

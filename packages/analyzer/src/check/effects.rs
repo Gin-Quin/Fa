@@ -1737,6 +1737,17 @@ impl Walker<'_> {
 						}
 					}
 				}
+				// a conversion's result may take its source's memory (moves.rs)
+				if crate::builtins::effects::takes_source(path) {
+					let source = match info.arguments.first() {
+						_ if path.contains('#') => receiver,
+						Some(Argument::Given(value)) => Some(*value),
+						_ => None,
+					};
+					if let Some(source) = source {
+						self.note_copy_site(source);
+					}
+				}
 				// a value stored into a collection escapes (closures)
 				if crate::builtins::effects::stores_arguments(path) {
 					// a collection that outlives the function (tasks.rs)

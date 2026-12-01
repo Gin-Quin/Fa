@@ -47,14 +47,17 @@ impl Walker<'_> {
 					let (Some(key_node), Some(value_node)) = (parts.get(0), parts.get(1)) else {
 						continue;
 					};
+					// the key, then the value, take what can't be copied (foreign.rs);
+					// they are not move sources: JavaScript may share a copyable one
+					// with an earlier binding (`let saved = values`)
 					let actual = self.check(key_node, Some(key));
 					self.sink(key_node, actual, key);
 					self.store_closures(key_node, n);
+					self.consume_local(key_node, false);
 					let actual = self.check(value_node, Some(value));
 					self.sink(value_node, actual, value);
 					self.store_closures(value_node, n);
-					// the key and the value are stored like a tuple's items (moves.rs)
-					self.note_literal_stores(parts);
+					self.consume_local(value_node, false);
 					self.memo(inner, |_| pair);
 					self.memo(item, |_| pair);
 					keys.push(key_node);

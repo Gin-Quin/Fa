@@ -1,0 +1,38 @@
+-- docs: memory-management.md, "Last uses and moves": a value stored after an
+-- immutable binding took it keeps that binding's value (review of M4,
+-- ownership-native, 2026-12-01: JavaScript shares an immutable binding's
+-- object, so neither a map literal's entry nor a recursive value moves there);
+-- a conversion between text and bytes may take its dead source's memory
+-- natively, and a binding that took the source keeps its value
+type Node = { label: String, children: Array<Node> }
+function recursiveValue = () throws IndexError => {
+	mutable root = Node { label = "root", children = [Node { label = "before", children = [] }] }
+	let extracted = try root.children[0]
+	let saved = extracted
+	mutable changed = extracted
+	changed.label = "after"
+	console.log(saved.label, changed.label)
+}
+try recursiveValue() -- prints: before after
+function mapEntry = () => {
+	let values = [1, 2]
+	let saved = values
+	mutable table: Map<String, Array<Integer>> = [("key", values)]
+	table["key"].push(3)
+	console.log(saved.length, table.get("key")?.length ?? 0)
+}
+mapEntry() -- prints: 2 3
+function conversions = (): String throws Utf8Error => {
+	let bytes = Bytes.from([104, 105, 104, 105, 104, 105, 104, 105, 104, 105, 104, 105, 104, 105, 104, 105, 104, 105, 104, 105, 104, 105, 104, 105, 33])
+	let saved = bytes
+	let text = try String.fromUtf8(bytes)
+	mutable heap = "a heap string longer than the inline storage of strings"
+	let kept = heap
+	let encoded = heap.toUtf8()
+	mutable list: Array<Byte> = [1, 2, 3]
+	let copied = list
+	let packed = Bytes.from(list)
+	let back = packed.toArray()
+	"{saved.length} {text} {kept.length} {encoded.length} {copied} {back}"
+}
+console.log(try conversions()) -- prints: 25 hihihihihihihihihihihihi! 55 55 [1, 2, 3] [1, 2, 3]

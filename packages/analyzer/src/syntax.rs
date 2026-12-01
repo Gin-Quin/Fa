@@ -18,7 +18,7 @@
 //!   parser node never breaks the build: it shows up as `AN001` until mapped.
 //!
 //! [`block_declarations`] is the hoisting scan of a block (one pass over its
-//! statements, never into bodies). The parser's own `hoisted_symbols` are not read.
+//! statements, never into bodies); the parser records no hoisting.
 
 use ethnum::I256;
 use fa_parser::nodes::{
@@ -799,10 +799,10 @@ pub fn view(tree: &TypedSyntaxTree, n: NodeId) -> View<'_> {
 		)
 	};
 	match node {
-		Node::Module { statements, .. } => View::Module {
+		Node::Module { statements } => View::Module {
 			statements: list(statements),
 		},
-		Node::Block { statements, .. } => View::Block {
+		Node::Block { statements } => View::Block {
 			statements: list(statements),
 		},
 		Node::Invalid | Node::Placeholder => View::Error,
@@ -1793,5 +1793,17 @@ mod tests {
 		);
 		assert_eq!(names(true)[0], ("a".to_string(), HoistKind::Value));
 		assert_eq!(names(true).len(), 4);
+	}
+
+	#[test]
+	fn hoisting_scans_a_nested_block() {
+		let (tree, statement) = first("if a {\n\tf()\n\tfunction f = () => 1\n}");
+		let View::If { then_body, .. } = view(&tree, statement) else {
+			panic!("expected an if");
+		};
+		let declarations = block_declarations(&tree, then_body, false);
+		assert_eq!(declarations.len(), 1);
+		assert_eq!(tree.name(declarations[0].name), "f");
+		assert_eq!(declarations[0].kind, HoistKind::Function);
 	}
 }

@@ -1,5 +1,3 @@
-use std::path::PathBuf;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SourceSpan {
 	pub start: usize,
@@ -46,54 +44,5 @@ impl SourceMap {
 		let start = self.line_col(span.start)?;
 		let end = self.line_col(span.end)?;
 		Some((start, end))
-	}
-}
-
-#[derive(Debug, Clone)]
-pub struct SourceFile {
-	pub path: Option<PathBuf>,
-	pub text: String,
-	pub source_map: SourceMap,
-}
-
-impl SourceFile {
-	pub fn new(text: impl Into<String>) -> Self {
-		let text = text.into();
-		let source_map = SourceMap::new(&text);
-		SourceFile {
-			path: None,
-			text,
-			source_map,
-		}
-	}
-
-	pub fn with_source_map(text: impl Into<String>, source_map: SourceMap) -> Self {
-		SourceFile {
-			path: None,
-			text: text.into(),
-			source_map,
-		}
-	}
-
-	pub fn with_path(path: impl Into<PathBuf>, text: impl Into<String>) -> Self {
-		let text = text.into();
-		let source_map = SourceMap::new(&text);
-		SourceFile {
-			path: Some(path.into()),
-			text,
-			source_map,
-		}
-	}
-
-	pub fn slice(&self, span: SourceSpan) -> Option<&str> {
-		self.text.get(span.start..span.end)
-	}
-
-	pub fn line_col(&self, offset: usize) -> Option<(usize, usize)> {
-		self.source_map.line_col(offset)
-	}
-
-	pub fn span_to_line_col(&self, span: SourceSpan) -> Option<((usize, usize), (usize, usize))> {
-		self.source_map.span_to_line_col(span)
 	}
 }

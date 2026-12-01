@@ -78,11 +78,6 @@ fn parse_expression_inner<'source>(
 		return report_missing_expression(context, stop_at);
 	};
 
-	if let Node::Function { name, .. } = context.at(left) {
-		let name = *name;
-		context.add_hoisted_symbol(name, left);
-	}
-
 	// each new node that contains the previous one, like each call of `f()()`, nests the tree
 	// one level deeper
 	let mut links = 0;

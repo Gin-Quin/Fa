@@ -27,14 +27,6 @@ impl Name {
 	}
 }
 
-/// A declaration hoisted to the top of its block (only functions, for now), so that it can be
-/// used before the line that declares it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct HoistedSymbol {
-	pub name: Name,
-	pub reference: usize,
-}
-
 #[derive(Debug, Clone, PartialEq)]
 pub enum WhenBranchPattern {
 	Expression(usize),
@@ -218,13 +210,11 @@ pub struct FunctionSignature {
 pub enum Node {
 	Module {
 		statements: Vec<usize>,
-		hoisted_symbols: Vec<HoistedSymbol>,
 	},
 	Block {
 		// the body of `if`, `for`, `while`, `loop`, `do`, `watch`, `test`, a function, a `when`
 		// branch or a `catch` handler
 		statements: Vec<usize>,
-		hoisted_symbols: Vec<HoistedSymbol>,
 	},
 	// code that could not be parsed: a diagnostic always explains why
 	Invalid,
@@ -716,9 +706,7 @@ impl Node {
 			| Node::Continue
 			| Node::EmptyGroup => {}
 
-			Node::Module { statements, .. } | Node::Block { statements, .. } => {
-				all(statements, visit)
-			}
+			Node::Module { statements } | Node::Block { statements } => all(statements, visit),
 			Node::StringTemplate { parts } => {
 				for part in parts {
 					if let StringPart::Expression(index) = part {

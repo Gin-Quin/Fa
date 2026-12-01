@@ -82,7 +82,7 @@ impl<'a> Printer<'a> {
 	pub fn module(mut self) -> (String, usize) {
 		let root = self.tree.root;
 		let statements = match self.tree.at(root) {
-			Node::Module { statements, .. } => statements.clone(),
+			Node::Module { statements } => statements.clone(),
 			_ => vec![root],
 		};
 		let elements = self.statement_elements(&statements);
@@ -512,7 +512,7 @@ impl<'a> Printer<'a> {
 	pub fn node(&mut self, index: usize) -> Document<'a> {
 		let tree = self.tree;
 		match tree.at(index) {
-			Node::Module { statements, .. } | Node::Block { statements, .. } => {
+			Node::Module { statements } | Node::Block { statements } => {
 				self.block(index, statements)
 			}
 			Node::Invalid

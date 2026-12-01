@@ -49,8 +49,7 @@ pub(crate) fn parse_statements(context: &mut Context<'_>, closing: TokenKind) ->
 	}
 }
 
-/// Parse a block, from its `{` to its `}`, into a `Block` node with its own scope of hoisted
-/// declarations. `label` names the construct that owns the block in diagnostics, like "if".
+/// Parse a block, from its `{` to its `}`, into a `Block` node. `label` names the construct that owns the block in diagnostics, like "if".
 /// A missing `{` is reported, and gives an empty block.
 pub(crate) fn parse_block(context: &mut Context<'_>, label: &str) -> usize {
 	let open = context.token();
@@ -63,14 +62,12 @@ pub(crate) fn parse_block(context: &mut Context<'_>, label: &str) -> usize {
 		return context.insert(
 			Node::Block {
 				statements: Vec::new(),
-				hoisted_symbols: Vec::new(),
 			},
 			position,
 			position,
 		);
 	}
 	context.go_to_next_token();
-	context.enter_hoisted_scope();
 	let statements = parse_statements(context, TokenKind::BracesClose);
 
 	let end = if context.kind() == TokenKind::BracesClose {
@@ -86,15 +83,7 @@ pub(crate) fn parse_block(context: &mut Context<'_>, label: &str) -> usize {
 		context.last_end()
 	};
 
-	let hoisted_symbols = context.exit_hoisted_scope();
-	context.insert(
-		Node::Block {
-			statements,
-			hoisted_symbols,
-		},
-		open.start,
-		end,
-	)
+	context.insert(Node::Block { statements }, open.start, end)
 }
 
 /// Parse a keyword followed by a block, like `loop { ... }`, `do { ... }` or `watch { ... }`.

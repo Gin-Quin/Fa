@@ -20,7 +20,7 @@ pub fn document_symbols(
 		encoding,
 	};
 	let mut symbols = Vec::new();
-	if let Some(Node::Module { statements, .. }) = tree.nodes.get(tree.root) {
+	if let Some(Node::Module { statements }) = tree.nodes.get(tree.root) {
 		for statement in statements {
 			collector.collect(*statement, Scope::Module, &mut symbols);
 		}

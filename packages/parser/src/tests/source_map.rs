@@ -1,6 +1,6 @@
 use crate::diagnostic::Diagnostic;
 use crate::parsing::parse::parse;
-use crate::source::{SourceFile, SourceMap, SourceSpan};
+use crate::source::{SourceMap, SourceSpan};
 
 #[test]
 fn source_map_line_starts() {
@@ -9,8 +9,8 @@ fn source_map_line_starts() {
 }
 
 #[test]
-fn source_file_line_col() {
-	let source = SourceFile::new("alpha\nbeta\ngamma");
+fn source_map_line_col() {
+	let source = SourceMap::new("alpha\nbeta\ngamma");
 	assert_eq!(source.line_col(0), Some((0, 0)));
 	assert_eq!(source.line_col(3), Some((0, 3)));
 	assert_eq!(source.line_col(6), Some((1, 0)));
@@ -18,8 +18,8 @@ fn source_file_line_col() {
 }
 
 #[test]
-fn source_file_span_to_line_col() {
-	let source = SourceFile::new("ab\ncd\nef");
+fn source_map_span_to_line_col() {
+	let source = SourceMap::new("ab\ncd\nef");
 	let span = SourceSpan::new(3, 5);
 	assert_eq!(source.span_to_line_col(span), Some(((1, 0), (1, 2))));
 }
@@ -39,14 +39,17 @@ fn line_col_of_an_empty_source_and_of_its_end() {
 }
 
 #[test]
-fn source_file_slices_its_text() {
-	let source = SourceFile::with_path("main.fa", "let a = 1");
+fn parsed_tree_slices_its_source() {
+	let tree = parse("let a = 1\nlet b = 2");
+	assert_eq!(tree.text(tree.root), "let a = 1\nlet b = 2");
+	let crate::Node::Module { statements } = tree.at(tree.root) else {
+		panic!("expected a module");
+	};
+	assert_eq!(tree.text(statements[1]), "let b = 2");
 	assert_eq!(
-		source.path.as_deref(),
-		Some(std::path::Path::new("main.fa"))
+		tree.source_map.span_to_line_col(tree.span(statements[1])),
+		Some(((1, 0), (1, 9)))
 	);
-	assert_eq!(source.slice(SourceSpan::new(4, 5)), Some("a"));
-	assert_eq!(source.slice(SourceSpan::new(4, 50)), None);
 }
 
 #[test]

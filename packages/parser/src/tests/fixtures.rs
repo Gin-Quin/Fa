@@ -16,7 +16,7 @@ fn parse_fixture(name: &str) -> crate::TypedSyntaxTree {
 #[test]
 fn parse_long_fixture() {
 	let tree = parse_fixture("long-file.fa");
-	let Node::Module { statements, .. } = tree.at(tree.root) else {
+	let Node::Module { statements } = tree.at(tree.root) else {
 		panic!("the root should be a module");
 	};
 	assert_eq!(statements.len(), 17);

@@ -166,7 +166,7 @@ impl TypedSyntaxTree {
 		}
 
 		match node {
-			Node::Module { statements, .. } => {
+			Node::Module { statements } => {
 				let content = ListWithoutParenthesis!(";\n", statements);
 				if content.is_empty() {
 					String::new()
@@ -464,7 +464,7 @@ impl TypedSyntaxTree {
 			Node::Loop { body } => format!("loop {}", self.node_to_string(*body)),
 			Node::Watch { body } => format!("watch {}", self.node_to_string(*body)),
 			Node::Do { body } => format!("do {}", self.node_to_string(*body)),
-			Node::Block { statements, .. } => {
+			Node::Block { statements } => {
 				let content = ListWithoutParenthesis!("\n\t", statements);
 				format!("{{\n\t{content}\n}}")
 			}

@@ -20,7 +20,7 @@ fn children_lists_every_child() {
 #[test]
 fn children_of_a_lambda_include_its_signature() {
 	let tree = parse("(a: Integer): Integer throws E => a");
-	let Node::Module { statements, .. } = tree.at(tree.root) else {
+	let Node::Module { statements } = tree.at(tree.root) else {
 		panic!("expected a module");
 	};
 	assert_eq!(tree.at(statements[0]).children().count(), 4);
@@ -29,7 +29,7 @@ fn children_of_a_lambda_include_its_signature() {
 #[test]
 fn kind_name_names_the_variant() {
 	let tree = parse("f(x)");
-	let Node::Module { statements, .. } = tree.at(tree.root) else {
+	let Node::Module { statements } = tree.at(tree.root) else {
 		panic!("expected a module");
 	};
 	assert_eq!(tree.at(statements[0]).kind_name(), "FunctionCall");
@@ -39,7 +39,7 @@ fn kind_name_names_the_variant() {
 #[test]
 fn names_point_into_the_source() {
 	let tree = parse("let count = 1");
-	let Node::Module { statements, .. } = tree.at(tree.root) else {
+	let Node::Module { statements } = tree.at(tree.root) else {
 		panic!("expected a module");
 	};
 	let Node::Let { name, .. } = tree.at(statements[0]) else {
@@ -66,40 +66,40 @@ fn tree_outlives_the_parsed_string() {
 }
 
 #[test]
-fn blocks_are_nodes_with_hoisted_functions() {
-	let tree = parse("if a {\n\tf()\n\tfunction f = () => 1\n}");
-	let Node::Module { statements, .. } = tree.at(tree.root) else {
+fn blocks_are_nodes_holding_a_use_before_its_function() {
+	let source = "if a {\n\tf()\n\tfunction f = () => 1\n}";
+	let tree = parse(source);
+	assert!(tree.diagnostics.is_empty(), "{:?}", tree.diagnostics);
+	let Node::Module { statements } = tree.at(tree.root) else {
 		panic!("expected a module");
 	};
 	let Node::If { then_body, .. } = tree.at(statements[0]) else {
 		panic!("expected an if");
 	};
-	let Node::Block {
-		hoisted_symbols, ..
-	} = tree.at(*then_body)
-	else {
+	let Node::Block { statements } = tree.at(*then_body) else {
 		panic!("expected a block");
 	};
-	assert_eq!(hoisted_symbols.len(), 1);
-	assert_eq!(tree.name(hoisted_symbols[0].name), "f");
+	assert_eq!(tree.text(*then_body), &source[5..]);
+	assert!(matches!(tree.at(statements[0]), Node::FunctionCall { .. }));
+	let Node::Function { name, .. } = tree.at(statements[1]) else {
+		panic!("expected a function");
+	};
+	assert_eq!(tree.name(*name), "f");
+	assert_eq!(tree.text(statements[1]), "function f = () => 1");
 }
 
 #[test]
-fn module_hoists_its_functions() {
+fn module_holds_a_use_before_its_function() {
 	let tree = parse("f()\nfunction f = () => 1");
-	let Node::Module {
-		hoisted_symbols, ..
-	} = tree.at(tree.root)
-	else {
-		panic!("expected a module");
-	};
-	assert_eq!(hoisted_symbols.len(), 1);
+	assert!(tree.diagnostics.is_empty(), "{:?}", tree.diagnostics);
+	assert_eq!(tree.to_string(), "f();\nfunction f = () => 1;");
+	assert_eq!(tree.span(tree.root), crate::SourceSpan::new(0, 24));
 }
 
 #[test]
 fn documentation_is_the_comment_above_a_declaration() {
 	let tree = parse("-- the answer\n-- to everything\nlet answer = 42");
-	let Node::Module { statements, .. } = tree.at(tree.root) else {
+	let Node::Module { statements } = tree.at(tree.root) else {
 		panic!("expected a module");
 	};
 	assert_eq!(
@@ -111,7 +111,7 @@ fn documentation_is_the_comment_above_a_declaration() {
 #[test]
 fn blank_line_detaches_the_documentation() {
 	let tree = parse("-- a note\n\nlet answer = 42");
-	let Node::Module { statements, .. } = tree.at(tree.root) else {
+	let Node::Module { statements } = tree.at(tree.root) else {
 		panic!("expected a module");
 	};
 	assert_eq!(tree.documentation(statements[0]), None);

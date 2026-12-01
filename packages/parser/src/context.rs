@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use crate::diagnostic::Diagnostic;
-use crate::nodes::{HoistedSymbol, Name, Node};
+use crate::nodes::{Name, Node};
 use crate::source::SourceSpan;
 use crate::tokenize::tokenize_range;
 use crate::tokens::{Token, TokenKind};
@@ -17,7 +17,6 @@ pub struct Context<'source> {
 	pub tree: TypedSyntaxTree,
 	pub tokens: Vec<Token>,
 	pub token_index: usize,
-	pub hoisted_scopes: Vec<Vec<HoistedSymbol>>,
 	// the current nesting: the `parse_expression` and `parse_pattern` calls, and the links of the
 	// chains being parsed, like `f()()`
 	pub depth: usize,
@@ -41,14 +40,11 @@ impl<'source> Context<'source> {
 		// most tokens become a node
 		tree.nodes.reserve(tokens.len());
 		tree.spans.reserve(tokens.len());
-		let mut hoisted_scopes = Vec::with_capacity(16);
-		hoisted_scopes.push(Vec::new());
 		Context {
 			source,
 			tree,
 			tokens,
 			token_index: 0,
-			hoisted_scopes,
 			depth: 0,
 			depth_exceeded: false,
 		}
@@ -146,20 +142,6 @@ impl<'source> Context<'source> {
 	pub fn skip_stops(&mut self) {
 		while self.kind() == TokenKind::Stop {
 			self.go_to_next_token();
-		}
-	}
-
-	pub fn enter_hoisted_scope(&mut self) {
-		self.hoisted_scopes.push(Vec::new());
-	}
-
-	pub fn exit_hoisted_scope(&mut self) -> Vec<HoistedSymbol> {
-		self.hoisted_scopes.pop().unwrap_or_default()
-	}
-
-	pub fn add_hoisted_symbol(&mut self, name: Name, reference: usize) {
-		if let Some(scope) = self.hoisted_scopes.last_mut() {
-			scope.push(HoistedSymbol { name, reference });
 		}
 	}
 

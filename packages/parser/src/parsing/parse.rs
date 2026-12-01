@@ -18,20 +18,12 @@ pub fn parse(source: &str) -> TypedSyntaxTree {
 pub fn parse_shared(source: Arc<str>) -> TypedSyntaxTree {
 	let mut context = Context::new(&source, source.clone());
 	let statements = parse_statements(&mut context, TokenKind::End);
-	let hoisted_symbols = context.exit_hoisted_scope();
 
 	let (start, end) = match (statements.first(), statements.last()) {
 		(Some(first), Some(last)) => (context.span(*first).start, context.span(*last).end),
 		_ => (0, 0),
 	};
-	let root = context.insert(
-		Node::Module {
-			statements,
-			hoisted_symbols,
-		},
-		start,
-		end,
-	);
+	let root = context.insert(Node::Module { statements }, start, end);
 
 	let mut tree = context.tree;
 	tree.root = root;

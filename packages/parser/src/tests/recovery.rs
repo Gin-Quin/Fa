@@ -110,7 +110,7 @@ fn unclosed_block_is_reported_at_its_brace() {
 fn missing_member_name_gives_an_access() {
 	let tree = parse("user.");
 	assert!(tree.has_errors());
-	let Node::Module { statements, .. } = tree.at(tree.root) else {
+	let Node::Module { statements } = tree.at(tree.root) else {
 		panic!("expected a module");
 	};
 	let Node::Access { operands } = tree.at(statements[0]) else {
@@ -237,7 +237,7 @@ fn empty_interpolation_is_reported() {
 #[test]
 fn line_feeds_of_a_string_are_normalized() {
 	let tree = parse("\"a\r\nb\"");
-	let Node::Module { statements, .. } = tree.at(tree.root) else {
+	let Node::Module { statements } = tree.at(tree.root) else {
 		panic!("expected a module");
 	};
 	assert_eq!(

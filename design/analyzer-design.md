@@ -10,7 +10,7 @@ Status: accepted by the project lead. It builds on `design/compiler-architecture
 | A2 | **Typing that depended on narrowing records a *narrowing requirement* on the node.** The flow part re-validates it at every visit. | The types are memoized from iteration 1, but a narrowing lost at the fixpoint must still produce E-OPT-1 / E-NAR-1 (T-NAR-4, T-NAR-9). |
 | A3 | **Flow diagnostics are buffered per loop iteration and per SCC round. Only the last, stable round is kept.** Type diagnostics are emitted inside the memoized part, so they come out once by construction. | Advanced brief §2.2. |
 | A4 | **Reference checking is part of the flow state of the same walk.** This overrides the types brief §1 ("a second walk"). | Architecture doc. Advanced brief §2.1, D1. |
-| A5 | **The analyzer reads the parser through a view layer, `syntax.rs`.** It is the only module that matches on `fa_parser::Node`. The analyzer computes block hoisting itself: one scan of the block's statements, never of bodies. | The parser is changing now, and today it hoists only `function`, not `type`/`namespace`. |
+| A5 | **The analyzer reads the parser through a view layer, `syntax.rs`.** It is the only module that matches on `fa_parser::Node`. The analyzer computes block hoisting itself: one scan of the block's statements, never of bodies. | The parser is changing now, and it records no hoisting. |
 | A6 | **Diagnostic codes come from one registry: one canonical code plus aliases.** The canonical code belongs to the brief that owns the area: values brief → `E-*`/`W-*`; types brief → `TY/GN/TF/CV/FN/CL`; advanced brief → `EFF/REF/MOD/REQ/…`. Exact duplicates become aliases, for example `EF015`→`E-ERR-3`, `EF030`→`REF013`, `E-DECL-16`→`REF001`, `FN010`→`EFF020`, `CV001`→`E-NUM-11`, `CL060`→`E-NUM-17`, `WEF002`→`W-ERR-1`, `E-TYPE-2`→`TY040`. Codes owned by the analyzer itself are `AN0xx`, for example `AN001` "construct not supported yet". | Brief tests can be pasted verbatim, and the output has one stable code per condition. |
 | A7 | **The `Session` is single-threaded in v1.** Files are parsed in parallel, but analysis runs on one thread with `&mut TypeStore`. The sharded interner of types brief §2.1 is an internal upgrade of `types/store.rs`, kept for later. | Cross-module on-demand analysis is sequential anyway. A file is analyzed in milliseconds. |
 | A8 | **Intervals use `ethnum::I256`, saturating at ±2^250, which stands for ±∞.** | Covers `UInt128` products without overflow (values brief §1, types brief §2.2). |
@@ -624,7 +624,7 @@ console.log(x)                   -- prints: 3                             (ignor
   - `nodes[i]` and `spans[i]` are aligned;
   - children are referenced by index, with no order assumption.
 
-  It never reads the nodes' `resolved_type` fields or the parser's `hoisted_symbols` (A5).
+  It never reads the nodes' `resolved_type` fields (A5).
 - **Requests to the parser agent**, none blocking for M0:
   1. `Node::children(&self) -> impl Iterator<Item = usize>` and `Node::kind_name()` next to the enum. Until they exist, `syntax.rs` has its own copy.
   2. Error nodes with spans instead of panics, and `Access` with a missing member for `x.` (needed for completions).

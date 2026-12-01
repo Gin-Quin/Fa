@@ -29,7 +29,6 @@
 
 pub mod builtins;
 mod callbacks;
-mod code;
 pub mod eval;
 pub mod ir;
 pub mod json;
@@ -232,7 +231,7 @@ mod tests {
 
 	use super::*;
 	use crate::ir::{
-		Arg, ArithOp, CompareOp, Expr, FnKey, Function, Item, Num, Param, Part, Place, Step,
+		Arg, ArithOp, CompareOp, Expr, FnKey, Function, Item, Node, Num, Param, Part, Place, Step,
 	};
 
 	/// A host over a table of functions (no globals).
@@ -274,12 +273,46 @@ mod tests {
 		Expr::Const(Value::int(value))
 	}
 
-	fn local(slot: u32) -> Box<Expr> {
-		Box::new(Expr::Local(slot))
+	fn local(slot: u32) -> Node {
+		node(Expr::Local(slot))
 	}
 
-	fn run(host: &mut Functions, expr: &Expr, slots: u32) -> Result<Value, Error> {
-		Interpreter::new(host, Limits::default()).evaluate(expr, slots)
+	std::thread_local! {
+		/// The expressions of the function being built, children first.
+		static NODES: std::cell::RefCell<Vec<Expr>> = const { std::cell::RefCell::new(Vec::new()) };
+	}
+
+	/// Adds an expression to the function being built: its index.
+	fn node(expr: Expr) -> Node {
+		NODES.with(|nodes| {
+			let mut nodes = nodes.borrow_mut();
+			nodes.push(expr);
+			nodes.len() - 1
+		})
+	}
+
+	fn nodes(exprs: Vec<Expr>) -> Vec<Node> {
+		exprs.into_iter().map(node).collect()
+	}
+
+	/// The expressions of the function built so far.
+	fn take_nodes() -> Vec<Expr> {
+		NODES.with(std::cell::RefCell::take)
+	}
+
+	/// The expressions built so far, `expr` last.
+	fn code(expr: Expr, slots: u32) -> Arc<Function> {
+		let body = node(expr);
+		Arc::new(Function {
+			slots,
+			nodes: take_nodes(),
+			body,
+			..Function::default()
+		})
+	}
+
+	fn run(host: &mut Functions, expr: Expr, slots: u32) -> Result<Value, Error> {
+		Interpreter::new(host, Limits::default()).evaluate(code(expr, slots))
 	}
 
 	/// `function add = (x, y) => x + y`.
@@ -293,12 +326,13 @@ mod tests {
 				},
 				Param {
 					slot: 1,
-					default: Some(int(10)),
+					default: Some(node(int(10))),
 				},
 			],
 			captures: Vec::new(),
 			slots: 2,
-			body: Expr::Arith(ArithOp::Add, INTEGER, local(0), local(1)),
+			body: node(Expr::Arith(ArithOp::Add, INTEGER, local(0), local(1))),
+			nodes: take_nodes(),
 		}
 	}
 
@@ -310,14 +344,14 @@ mod tests {
 				slot: 0,
 				steps: vec![],
 			};
-			let body = Expr::Block(vec![
-				Expr::Mutate("Array#push", place.clone(), vec![int(9)]),
+			let body = Expr::Block(nodes(vec![
+				Expr::Mutate("Array#push", place.clone(), nodes(vec![int(9)])),
 				if fails {
-					Expr::Throw(int(4).boxed())
+					Expr::Throw(node(int(4)))
 				} else {
 					Expr::none()
 				},
-			]);
+			]));
 			host.0.insert(
 				FnKey(0, 80),
 				Arc::new(Function {
@@ -328,22 +362,25 @@ mod tests {
 					}],
 					captures: vec![],
 					slots: 1,
-					body,
+					body: node(body),
+					nodes: take_nodes(),
 				}),
 			);
-			let call =
-				Expr::CallFunction(FnKey(0, 80), vec![Arg::Value(Expr::Borrow(place, false))]);
-			let expr = Expr::Block(vec![
-				Expr::Let(0, Expr::Array(vec![Item::One(int(1))]).boxed()),
+			let call = Expr::CallFunction(
+				FnKey(0, 80),
+				vec![Arg::Value(node(Expr::Borrow(place, false)))],
+			);
+			let expr = Expr::Block(nodes(vec![
+				Expr::Let(0, node(Expr::Array(vec![Item::One(node(int(1)))]))),
 				Expr::Catch {
-					body: call.boxed(),
+					body: node(call),
 					slot: None,
-					handler: Expr::none().boxed(),
+					handler: node(Expr::none()),
 				},
 				Expr::Local(0),
-			]);
+			]));
 			assert_eq!(
-				run(&mut host, &expr, 1),
+				run(&mut host, expr, 1),
 				Ok(Value::array(vec![Value::int(1), Value::int(9)]))
 			);
 		}
@@ -353,10 +390,13 @@ mod tests {
 	fn calls_bind_arguments_and_defaults() {
 		let mut host = Functions::default();
 		host.0.insert(FnKey(0, 1), Arc::new(add()));
-		let call = Expr::CallFunction(FnKey(0, 1), vec![Arg::Value(int(2)), Arg::Value(int(4))]);
-		assert_eq!(run(&mut host, &call, 0), Ok(Value::int(6)));
-		let call = Expr::CallFunction(FnKey(0, 1), vec![Arg::Value(int(2)), Arg::Default]);
-		assert_eq!(run(&mut host, &call, 0), Ok(Value::int(12)));
+		let call = Expr::CallFunction(
+			FnKey(0, 1),
+			vec![Arg::Value(node(int(2))), Arg::Value(node(int(4)))],
+		);
+		assert_eq!(run(&mut host, call, 0), Ok(Value::int(6)));
+		let call = Expr::CallFunction(FnKey(0, 1), vec![Arg::Value(node(int(2))), Arg::Default]);
+		assert_eq!(run(&mut host, call, 0), Ok(Value::int(12)));
 	}
 
 	#[test]
@@ -369,17 +409,18 @@ mod tests {
 				name: "first".into(),
 				params: vec![Param {
 					slot: 0,
-					default: Some(Expr::Array(vec![Item::One(int(7))])),
+					default: Some(node(Expr::Array(vec![Item::One(node(int(7)))]))),
 				}],
 				captures: Vec::new(),
 				slots: 1,
-				body: Expr::Borrow(
+				body: node(Expr::Borrow(
 					Place {
 						slot: 0,
-						steps: vec![Step::Index(int(0))],
+						steps: vec![Step::Index(node(int(0)))],
 					},
 					false,
-				),
+				)),
+				nodes: take_nodes(),
 			}),
 		);
 		let owner = Place {
@@ -390,17 +431,20 @@ mod tests {
 			slot: 1,
 			steps: Vec::new(),
 		};
-		let expr = Expr::Block(vec![
-			Expr::Let(0, Expr::Array(vec![Item::One(int(7))]).boxed()),
+		let expr = Expr::Block(nodes(vec![
+			Expr::Let(0, node(Expr::Array(vec![Item::One(node(int(7)))]))),
 			Expr::Let(
 				1,
-				Expr::CallFunction(key, vec![Arg::Value(Expr::Borrow(owner, false))]).boxed(),
+				node(Expr::CallFunction(
+					key,
+					vec![Arg::Value(node(Expr::Borrow(owner, false)))],
+				)),
 			),
-			Expr::Assign(reference, int(9).boxed()),
+			Expr::Assign(reference, node(int(9))),
 			Expr::Local(0),
-		]);
+		]));
 		assert_eq!(
-			run(&mut host, &expr, 2),
+			run(&mut host, expr, 2),
 			Ok(Value::array(vec![Value::int(9)]))
 		);
 		// The public host entry has no lowered caller argument slot; it creates
@@ -413,40 +457,42 @@ mod tests {
 		let value = Interpreter::new(&mut host, Limits::default())
 			.call_value(&function, vec![Value::array(vec![Value::int(9)])]);
 		assert_eq!(value, Ok(Value::int(9)));
-		let omitted = Expr::Dereference(Expr::CallFunction(key, vec![Arg::Default]).boxed());
-		assert_eq!(run(&mut host, &omitted, 0), Ok(Value::int(7)));
+		let omitted = Expr::Dereference(node(Expr::CallFunction(key, vec![Arg::Default])));
+		assert_eq!(run(&mut host, omitted, 0), Ok(Value::int(7)));
 	}
 
 	#[test]
 	fn borrowed_indices_are_evaluated_once_and_stale_frames_are_errors() {
 		let mut host = Functions::default();
-		let expr = Expr::Block(vec![
+		let expr = Expr::Block(nodes(vec![
 			Expr::Let(
 				0,
-				Expr::Array(vec![Item::One(int(7)), Item::One(int(9))]).boxed(),
+				node(Expr::Array(vec![
+					Item::One(node(int(7))),
+					Item::One(node(int(9))),
+				])),
 			),
-			Expr::Let(1, int(0).boxed()),
+			Expr::Let(1, node(int(0))),
 			Expr::Let(
 				2,
-				Expr::Borrow(
+				node(Expr::Borrow(
 					Place {
 						slot: 0,
-						steps: vec![Step::Index(Expr::Local(1))],
+						steps: vec![Step::Index(node(Expr::Local(1)))],
 					},
 					false,
-				)
-				.boxed(),
+				)),
 			),
 			Expr::Assign(
 				Place {
 					slot: 1,
 					steps: Vec::new(),
 				},
-				int(1).boxed(),
+				node(int(1)),
 			),
 			Expr::Local(2),
-		]);
-		assert_eq!(run(&mut host, &expr, 3), Ok(Value::int(7)));
+		]));
+		assert_eq!(run(&mut host, expr, 3), Ok(Value::int(7)));
 		let key = FnKey(0, 91);
 		host.0.insert(
 			key,
@@ -455,8 +501,8 @@ mod tests {
 				params: Vec::new(),
 				captures: Vec::new(),
 				slots: 1,
-				body: Expr::Block(vec![
-					Expr::Let(0, int(7).boxed()),
+				body: node(Expr::Block(nodes(vec![
+					Expr::Let(0, node(int(7))),
 					Expr::Borrow(
 						Place {
 							slot: 0,
@@ -464,12 +510,13 @@ mod tests {
 						},
 						false,
 					),
-				]),
+				]))),
+				nodes: take_nodes(),
 			}),
 		);
-		let escaped = Expr::Dereference(Expr::CallFunction(key, Vec::new()).boxed());
+		let escaped = Expr::Dereference(node(Expr::CallFunction(key, Vec::new())));
 		assert!(
-			matches!(run(&mut host, &escaped, 0), Err(Error::Stop(message)) if message.contains("outlived its collection"))
+			matches!(run(&mut host, escaped, 0), Err(Error::Stop(message)) if message.contains("outlived its collection"))
 		);
 	}
 
@@ -484,34 +531,35 @@ mod tests {
 					{
 						let next = if mode == "mutual" { next } else { key };
 						let argument =
-							Expr::Arith(ArithOp::Subtract, INTEGER, local(0), int(1).boxed());
+							Expr::Arith(ArithOp::Subtract, INTEGER, local(0), node(int(1)));
 						let call = match mode {
-							"value" => {
-								Expr::Call(Expr::Function(next).boxed(), vec![Arg::Value(argument)])
-							}
+							"value" => Expr::Call(
+								node(Expr::Function(next)),
+								vec![Arg::Value(node(argument))],
+							),
 							"callback" => Expr::Builtin(
 								"Array#get",
-								vec![
+								nodes(vec![
 									Expr::Builtin(
 										"Array#map",
-										vec![
-											Expr::Array(vec![Item::One(argument)]),
+										nodes(vec![
+											Expr::Array(vec![Item::One(node(argument))]),
 											Expr::Function(next),
-										],
+										]),
 									),
 									int(0),
-								],
+								]),
 							),
-							"default" => {
-								Expr::CallFunction(next, vec![Arg::Value(argument), Arg::Default])
-							}
-							_ => Expr::CallFunction(next, vec![Arg::Value(argument)]),
+							"default" => Expr::CallFunction(
+								next,
+								vec![Arg::Value(node(argument)), Arg::Default],
+							),
+							_ => Expr::CallFunction(next, vec![Arg::Value(node(argument))]),
 						};
 						let result = Expr::If(
-							Expr::Compare(CompareOp::Greater, local(0), int(0).boxed()).boxed(),
-							Expr::Arith(ArithOp::Add, INTEGER, int(1).boxed(), call.boxed())
-								.boxed(),
-							Some(int(0).boxed()),
+							node(Expr::Compare(CompareOp::Greater, local(0), node(int(0)))),
+							node(Expr::Arith(ArithOp::Add, INTEGER, node(int(1)), node(call))),
+							Some(node(int(0))),
 						);
 						let mut params = vec![Param {
 							slot: 0,
@@ -520,7 +568,7 @@ mod tests {
 						let (body, slots) = if mode == "default" {
 							params.push(Param {
 								slot: 1,
-								default: Some(result),
+								default: Some(node(result)),
 							});
 							(Expr::Local(1), 2)
 						} else {
@@ -533,7 +581,8 @@ mod tests {
 								params,
 								captures: Vec::new(),
 								slots,
-								body,
+								body: node(body),
+								nodes: take_nodes(),
 							}),
 						);
 					}
@@ -541,14 +590,14 @@ mod tests {
 						Expr::CallFunction(
 							FnKey(0, 10),
 							if mode == "default" {
-								vec![Arg::Value(int(n)), Arg::Default]
+								vec![Arg::Value(node(int(n))), Arg::Default]
 							} else {
-								vec![Arg::Value(int(n))]
+								vec![Arg::Value(node(int(n)))]
 							},
 						)
 					};
 					assert_eq!(
-						run(&mut host, &call(9_000), 0),
+						run(&mut host, call(9_000), 0),
 						Ok(Value::int(9_000)),
 						"{mode}"
 					);
@@ -558,12 +607,12 @@ mod tests {
 					};
 					let mut interpreter = Interpreter::new(&mut host, limits);
 					assert_eq!(
-						interpreter.evaluate(&call(9_000), 0),
+						interpreter.evaluate(code(call(9_000), 0)),
 						Err(Error::Depth(2_000)),
 						"{mode}"
 					);
 					assert_eq!(
-						interpreter.evaluate(&call(3), 0),
+						interpreter.evaluate(code(call(3), 0)),
 						Ok(Value::int(3)),
 						"{mode}"
 					);
@@ -591,28 +640,31 @@ mod tests {
 						}],
 						captures: Vec::new(),
 						slots: 1,
-						body: Expr::If(
-							Expr::Compare(CompareOp::Greater, local(0), int(0).boxed()).boxed(),
-							Expr::CallFunction(
+						body: node(Expr::If(
+							node(Expr::Compare(CompareOp::Greater, local(0), node(int(0)))),
+							node(Expr::CallFunction(
 								FnKey(0, 12),
-								vec![Arg::Value(Expr::Arith(
+								vec![Arg::Value(node(Expr::Arith(
 									ArithOp::Subtract,
 									INTEGER,
 									local(0),
-									int(1).boxed(),
-								))],
-							)
-							.boxed(),
-							Some(Expr::Throw(Expr::Const(error.clone()).boxed()).boxed()),
-						),
+									node(int(1)),
+								)))],
+							)),
+							Some(node(Expr::Throw(node(Expr::Const(error.clone()))))),
+						)),
+						nodes: take_nodes(),
 					}),
 				);
 				let caught = Expr::Catch {
-					body: Expr::CallFunction(FnKey(0, 12), vec![Arg::Value(int(9_000))]).boxed(),
+					body: node(Expr::CallFunction(
+						FnKey(0, 12),
+						vec![Arg::Value(node(int(9_000)))],
+					)),
 					slot: Some(0),
 					handler: local(0),
 				};
-				assert_eq!(run(&mut host, &caught, 1), Ok(error));
+				assert_eq!(run(&mut host, caught, 1), Ok(error));
 			})
 			.unwrap()
 			.join()
@@ -623,21 +675,21 @@ mod tests {
 	fn preparation_and_continuations_do_not_consume_evaluation_steps() {
 		let mut host = Functions::default();
 		host.0.insert(FnKey(0, 1), Arc::new(add()));
-		let call = Expr::CallFunction(FnKey(0, 1), vec![Arg::Value(int(2)), Arg::Default]);
+		let call = Expr::CallFunction(FnKey(0, 1), vec![Arg::Value(node(int(2))), Arg::Default]);
 		let mut interpreter = Interpreter::new(&mut host, Limits::default());
-		assert_eq!(interpreter.evaluate(&call, 0), Ok(Value::int(12)));
+		assert_eq!(interpreter.evaluate(code(call, 0)), Ok(Value::int(12)));
 		assert_eq!(interpreter.steps(), 6);
 		let mapped = Expr::Builtin(
 			"Array#map",
-			vec![
-				Expr::Array(vec![Item::One(int(1)), Item::One(int(2))]),
+			nodes(vec![
+				Expr::Array(vec![Item::One(node(int(1))), Item::One(node(int(2)))]),
 				Expr::Function(FnKey(0, 1)),
-			],
+			]),
 		);
 		let mut interpreter = Interpreter::new(&mut host, Limits::default());
 		assert_eq!(
 			interpreter
-				.evaluate(&mapped, 0)
+				.evaluate(code(mapped, 0))
 				.map(|value| value.to_text()),
 			Ok("[1, 3]".into())
 		);
@@ -647,33 +699,30 @@ mod tests {
 	#[test]
 	fn callback_builtins_preserve_results_and_atomic_mutations() {
 		let mut host = Functions::default();
-		let predicate = Expr::Equals(
-			Expr::Arith(ArithOp::Remainder, INTEGER, local(0), int(2).boxed()).boxed(),
-			int(0).boxed(),
-			false,
-		);
-		for (key, body, slots) in [
-			(20, predicate, 1),
-			(
-				21,
-				Expr::Arith(ArithOp::Add, INTEGER, local(0), local(1)),
-				2,
-			),
-			(
-				22,
-				Expr::Arith(ArithOp::Subtract, INTEGER, local(0), local(1)),
-				2,
-			),
-			(
-				23,
-				Expr::If(
-					Expr::Equals(local(0), int(2).boxed(), false).boxed(),
-					Expr::Throw(Expr::Const(Value::error("Bad", Vec::new())).boxed()).boxed(),
-					Some(Expr::Const(Value::Boolean(true)).boxed()),
+		for (key, slots) in [(20, 1), (21, 2), (22, 2), (23, 1)] {
+			// each body is built with its function: a function owns its nodes
+			let body = match key {
+				20 => Expr::Equals(
+					node(Expr::Arith(
+						ArithOp::Remainder,
+						INTEGER,
+						local(0),
+						node(int(2)),
+					)),
+					node(int(0)),
+					false,
 				),
-				1,
-			),
-		] {
+				21 => Expr::Arith(ArithOp::Add, INTEGER, local(0), local(1)),
+				22 => Expr::Arith(ArithOp::Subtract, INTEGER, local(0), local(1)),
+				_ => Expr::If(
+					node(Expr::Equals(local(0), node(int(2)), false)),
+					node(Expr::Throw(node(Expr::Const(Value::error(
+						"Bad",
+						Vec::new(),
+					))))),
+					Some(node(Expr::Const(Value::Boolean(true)))),
+				),
+			};
 			host.0.insert(
 				FnKey(0, key),
 				Arc::new(Function {
@@ -686,7 +735,8 @@ mod tests {
 						.collect(),
 					captures: Vec::new(),
 					slots,
-					body,
+					body: node(body),
+					nodes: take_nodes(),
 				}),
 			);
 		}
@@ -694,7 +744,7 @@ mod tests {
 			Expr::Array(
 				[1, 2, 3, 4]
 					.into_iter()
-					.map(|n| Item::One(int(n)))
+					.map(|n| Item::One(node(int(n))))
 					.collect(),
 			)
 		};
@@ -705,23 +755,23 @@ mod tests {
 			("Array#some", "true"),
 			("Array#every", "false"),
 		] {
-			let expression = Expr::Builtin(path, vec![values(), callback(20)]);
+			let expression = Expr::Builtin(path, nodes(vec![values(), callback(20)]));
 			assert_eq!(
-				run(&mut host, &expression, 0).map(|value| value.to_text()),
+				run(&mut host, expression, 0).map(|value| value.to_text()),
 				Ok(expected.into())
 			);
 		}
-		let reduce = Expr::Builtin("Array#reduce", vec![values(), callback(21), int(0)]);
-		assert_eq!(run(&mut host, &reduce, 0), Ok(Value::int(10)));
+		let reduce = Expr::Builtin("Array#reduce", nodes(vec![values(), callback(21), int(0)]));
+		assert_eq!(run(&mut host, reduce, 0), Ok(Value::int(10)));
 		let set = Expr::Set(
 			[1, 2, 3, 4]
 				.into_iter()
-				.map(|n| Item::One(int(n)))
+				.map(|n| Item::One(node(int(n))))
 				.collect(),
 		);
-		let filtered = Expr::Builtin("Set#filter", vec![set, callback(20)]);
+		let filtered = Expr::Builtin("Set#filter", nodes(vec![set, callback(20)]));
 		assert_eq!(
-			run(&mut host, &filtered, 0),
+			run(&mut host, filtered, 0),
 			Ok(Value::Set(Arc::new(vec![Value::int(2), Value::int(4)])))
 		);
 		host.0.insert(
@@ -736,36 +786,44 @@ mod tests {
 					.collect(),
 				captures: Vec::new(),
 				slots: 2,
-				body: Expr::If(
-					Expr::CallFunction(FnKey(0, 20), vec![Arg::Value(*local(0))]).boxed(),
-					Expr::Equals(
+				body: node(Expr::If(
+					node(Expr::CallFunction(FnKey(0, 20), vec![Arg::Value(local(0))])),
+					node(Expr::Equals(
 						local(1),
-						Expr::Arith(ArithOp::Multiply, INTEGER, local(0), int(10).boxed()).boxed(),
+						node(Expr::Arith(
+							ArithOp::Multiply,
+							INTEGER,
+							local(0),
+							node(int(10)),
+						)),
 						false,
-					)
-					.boxed(),
-					Some(Expr::Const(Value::Boolean(false)).boxed()),
-				),
+					)),
+					Some(node(Expr::Const(Value::Boolean(false)))),
+				)),
+				nodes: take_nodes(),
 			}),
 		);
 		let map = Expr::Map(
 			[1, 2]
 				.into_iter()
-				.map(|n| Item::One(Expr::Tuple(vec![int(n), int(n * 10)])))
+				.map(|n| Item::One(node(Expr::Tuple(nodes(vec![int(n), int(n * 10)])))))
 				.collect(),
 		);
-		let filtered = Expr::Builtin("Map#filter", vec![map, callback(24)]);
+		let filtered = Expr::Builtin("Map#filter", nodes(vec![map, callback(24)]));
 		assert_eq!(
-			run(&mut host, &filtered, 0),
+			run(&mut host, filtered, 0),
 			Ok(Value::Map(Arc::new(vec![(Value::int(2), Value::int(20))])))
 		);
 		for compare in [None, Some(callback(22))] {
 			let mut arguments = vec![Expr::Array(
-				[3, 1, 2].into_iter().map(|n| Item::One(int(n))).collect(),
+				[3, 1, 2]
+					.into_iter()
+					.map(|n| Item::One(node(int(n))))
+					.collect(),
 			)];
 			arguments.extend(compare);
 			assert_eq!(
-				run(&mut host, &Expr::Builtin("Array#sort", arguments), 0)
+				run(&mut host, Expr::Builtin("Array#sort", nodes(arguments)), 0)
 					.map(|value| value.to_text()),
 				Ok("[1, 2, 3]".into())
 			);
@@ -774,27 +832,39 @@ mod tests {
 			slot: 0,
 			steps: Vec::new(),
 		};
-		let unchanged = Expr::Block(vec![
-			Expr::Let(0, values().boxed()),
+		let unchanged = Expr::Block(nodes(vec![
+			Expr::Let(0, node(values())),
 			Expr::Catch {
-				body: Expr::Mutate("Array#deleteWhere", place.clone(), vec![callback(23)]).boxed(),
+				body: node(Expr::Mutate(
+					"Array#deleteWhere",
+					place.clone(),
+					nodes(vec![callback(23)]),
+				)),
 				slot: None,
-				handler: Expr::none().boxed(),
+				handler: node(Expr::none()),
 			},
 			Expr::Read(place.clone()),
-		]);
+		]));
 		assert_eq!(
-			run(&mut host, &unchanged, 1).map(|value| value.to_text()),
+			run(&mut host, unchanged, 1).map(|value| value.to_text()),
 			Ok("[1, 2, 3, 4]".into())
 		);
-		let changed = Expr::Block(vec![
-			Expr::Let(0, values().boxed()),
-			Expr::Mutate("Array#deleteWhere", place.clone(), vec![callback(20)]),
-			Expr::Mutate("Array#sortInPlace", place.clone(), vec![callback(22)]),
+		let changed = Expr::Block(nodes(vec![
+			Expr::Let(0, node(values())),
+			Expr::Mutate(
+				"Array#deleteWhere",
+				place.clone(),
+				nodes(vec![callback(20)]),
+			),
+			Expr::Mutate(
+				"Array#sortInPlace",
+				place.clone(),
+				nodes(vec![callback(22)]),
+			),
 			Expr::Read(place),
-		]);
+		]));
 		assert_eq!(
-			run(&mut host, &changed, 1).map(|value| value.to_text()),
+			run(&mut host, changed, 1).map(|value| value.to_text()),
 			Ok("[1, 3]".into())
 		);
 	}
@@ -804,52 +874,42 @@ mod tests {
 		let mut host = Functions::default();
 		let big = Expr::Const(Value::Integer(I256::from(1i64 << 53)));
 		// fine on native, an overflow on JavaScript (D49)
-		let native = Expr::Arith(ArithOp::Add, INTEGER, big.clone().boxed(), int(1).boxed());
-		assert!(run(&mut host, &native, 0).is_ok());
-		let js = Expr::Arith(ArithOp::Add, js_integer(), big.boxed(), int(1).boxed());
-		assert!(matches!(run(&mut host, &js, 0), Err(Error::Overflow(_))));
-		let divide = Expr::Arith(
-			ArithOp::IntegerDivide,
-			INTEGER,
-			int(-7).boxed(),
-			int(2).boxed(),
-		);
-		assert_eq!(run(&mut host, &divide, 0), Ok(Value::int(-4)));
-		let remainder = Expr::Arith(ArithOp::Remainder, INTEGER, int(-7).boxed(), int(2).boxed());
-		assert_eq!(run(&mut host, &remainder, 0), Ok(Value::int(1)));
-		let zero = Expr::Arith(
-			ArithOp::IntegerDivide,
-			INTEGER,
-			int(1).boxed(),
-			int(0).boxed(),
-		);
-		assert!(matches!(run(&mut host, &zero, 0), Err(Error::Thrown(_))));
-		let float = Expr::Arith(ArithOp::Divide, INTEGER, int(1).boxed(), int(4).boxed());
-		assert_eq!(run(&mut host, &float, 0), Ok(Value::Float(0.25)));
+		let native = Expr::Arith(ArithOp::Add, INTEGER, node(big.clone()), node(int(1)));
+		assert!(run(&mut host, native, 0).is_ok());
+		let js = Expr::Arith(ArithOp::Add, js_integer(), node(big), node(int(1)));
+		assert!(matches!(run(&mut host, js, 0), Err(Error::Overflow(_))));
+		let divide = Expr::Arith(ArithOp::IntegerDivide, INTEGER, node(int(-7)), node(int(2)));
+		assert_eq!(run(&mut host, divide, 0), Ok(Value::int(-4)));
+		let remainder = Expr::Arith(ArithOp::Remainder, INTEGER, node(int(-7)), node(int(2)));
+		assert_eq!(run(&mut host, remainder, 0), Ok(Value::int(1)));
+		let zero = Expr::Arith(ArithOp::IntegerDivide, INTEGER, node(int(1)), node(int(0)));
+		assert!(matches!(run(&mut host, zero, 0), Err(Error::Thrown(_))));
+		let float = Expr::Arith(ArithOp::Divide, INTEGER, node(int(1)), node(int(4)));
+		assert_eq!(run(&mut host, float, 0), Ok(Value::Float(0.25)));
 	}
 
 	#[test]
 	fn loops_mutations_and_templates() {
 		let mut host = Functions::default();
 		// mutable result = ""; for i in 0..3 { result += "ab" }; mutable list = []; list.push(…)
-		let program = Expr::Block(vec![
-			Expr::Let(0, Expr::Const(Value::string("")).boxed()),
-			Expr::Let(2, Expr::Array(Vec::new()).boxed()),
+		let program = Expr::Block(nodes(vec![
+			Expr::Let(0, node(Expr::Const(Value::string("")))),
+			Expr::Let(2, node(Expr::Array(Vec::new()))),
 			Expr::For {
+				utf8: false,
 				item: Some(1),
 				index: None,
-				iterable: Expr::Range(Some(int(0).boxed()), Some(int(3).boxed()), false).boxed(),
-				body: Expr::Block(vec![
+				iterable: node(Expr::Range(Some(node(int(0))), Some(node(int(3))), false)),
+				body: node(Expr::Block(nodes(vec![
 					Expr::Assign(
 						Place {
 							slot: 0,
 							steps: Vec::new(),
 						},
-						Expr::Template(vec![
-							Part::Value(Expr::Local(0)),
+						node(Expr::Template(vec![
+							Part::Value(node(Expr::Local(0))),
 							Part::Text(Arc::from("ab")),
-						])
-						.boxed(),
+						])),
 					),
 					Expr::Mutate(
 						"Array#push",
@@ -857,15 +917,14 @@ mod tests {
 							slot: 2,
 							steps: Vec::new(),
 						},
-						vec![Expr::Local(1)],
+						nodes(vec![Expr::Local(1)]),
 					),
-				])
-				.boxed(),
+				]))),
 			},
-			Expr::Tuple(vec![Expr::Local(0), Expr::Local(2)]),
-		]);
+			Expr::Tuple(nodes(vec![Expr::Local(0), Expr::Local(2)])),
+		]));
 		assert_eq!(
-			run(&mut host, &program, 3).map(|value| value.to_text()),
+			run(&mut host, program, 3).map(|value| value.to_text()),
 			Ok("(\"ababab\", [0, 1, 2])".to_string())
 		);
 	}
@@ -874,10 +933,10 @@ mod tests {
 	fn copies_are_independent() {
 		let mut host = Functions::default();
 		// let a = { x = 1 }; mutable b = a; b.x = 2; (a.x, b.x)
-		let program = Expr::Block(vec![
+		let program = Expr::Block(nodes(vec![
 			Expr::Let(
 				0,
-				Expr::Const(Value::object(vec![("x", Value::int(1))])).boxed(),
+				node(Expr::Const(Value::object(vec![("x", Value::int(1))]))),
 			),
 			Expr::Let(1, local(0)),
 			Expr::Assign(
@@ -885,15 +944,15 @@ mod tests {
 					slot: 1,
 					steps: vec![Step::Field(Arc::from("x"))],
 				},
-				int(2).boxed(),
+				node(int(2)),
 			),
-			Expr::Tuple(vec![
+			Expr::Tuple(nodes(vec![
 				Expr::Field(local(0), Arc::from("x"), false),
 				Expr::Field(local(1), Arc::from("x"), false),
-			]),
-		]);
+			])),
+		]));
 		assert_eq!(
-			run(&mut host, &program, 2).map(|value| value.to_text()),
+			run(&mut host, program, 2).map(|value| value.to_text()),
 			Ok("(1, 2)".to_string())
 		);
 	}
@@ -912,25 +971,26 @@ mod tests {
 				}],
 				captures: vec![1],
 				slots: 2,
-				body: Expr::Arith(ArithOp::Multiply, INTEGER, local(0), local(1)),
+				body: node(Expr::Arith(ArithOp::Multiply, INTEGER, local(0), local(1))),
+				nodes: take_nodes(),
 			}),
 		);
-		let program = Expr::Block(vec![
-			Expr::Let(0, int(3).boxed()),
+		let program = Expr::Block(nodes(vec![
+			Expr::Let(0, node(int(3))),
 			Expr::Builtin(
 				"Array#map",
-				vec![
-					Expr::Array(vec![Item::One(int(1)), Item::One(int(2))]),
+				nodes(vec![
+					Expr::Array(vec![Item::One(node(int(1))), Item::One(node(int(2)))]),
 					Expr::Closure {
 						function: FnKey(0, 2),
 						captures: vec![0],
 						borrowed: false,
 					},
-				],
+				]),
 			),
-		]);
+		]));
 		assert_eq!(
-			run(&mut host, &program, 1).map(|value| value.to_text()),
+			run(&mut host, program, 1).map(|value| value.to_text()),
 			Ok("[3, 6]".to_string())
 		);
 	}
@@ -938,13 +998,13 @@ mod tests {
 	#[test]
 	fn the_budget_and_the_depth_are_bounded() {
 		let mut host = Functions::default();
-		let forever = Expr::Loop(Expr::Block(Vec::new()).boxed());
+		let forever = Expr::Loop(node(Expr::Block(Vec::new())));
 		let limits = Limits {
 			steps: 10_000,
 			depth: 50,
 			..Limits::default()
 		};
-		let result = Interpreter::new(&mut host, limits).evaluate(&forever, 0);
+		let result = Interpreter::new(&mut host, limits).evaluate(code(forever, 0));
 		assert_eq!(result, Err(Error::Steps(10_000)));
 		// function loop = (n) => loop(n + 1)
 		host.0.insert(
@@ -957,24 +1017,28 @@ mod tests {
 				}],
 				captures: Vec::new(),
 				slots: 1,
-				body: Expr::CallFunction(
+				body: node(Expr::CallFunction(
 					FnKey(0, 3),
-					vec![Arg::Value(Expr::Arith(
+					vec![Arg::Value(node(Expr::Arith(
 						ArithOp::Add,
 						INTEGER,
 						local(0),
-						int(1).boxed(),
-					))],
-				),
+						node(int(1)),
+					)))],
+				)),
+				nodes: take_nodes(),
 			}),
 		);
-		let call = Expr::CallFunction(FnKey(0, 3), vec![Arg::Value(int(1))]);
-		let result = Interpreter::new(&mut host, limits).evaluate(&call, 0);
+		let call = code(
+			Expr::CallFunction(FnKey(0, 3), vec![Arg::Value(node(int(1)))]),
+			0,
+		);
+		let result = Interpreter::new(&mut host, limits).evaluate(Arc::clone(&call));
 		assert_eq!(result, Err(Error::Depth(50)));
 		// The configured call limit does not depend on the evaluation
 		// thread's native stack or the process's address-space limit.
 		let result =
-			on_large_stack(|| Interpreter::new(&mut host, Limits::default()).evaluate(&call, 0));
+			on_large_stack(|| Interpreter::new(&mut host, Limits::default()).evaluate(call));
 		assert_eq!(result, Err(Error::Depth(Limits::default().depth)));
 	}
 
@@ -986,37 +1050,34 @@ mod tests {
 			steps: Vec::new(),
 		};
 		// mutable text = "ab"; loop { text += text }
-		let doubling = Expr::Block(vec![
-			Expr::Let(0, Expr::Const(Value::string("ab")).boxed()),
-			Expr::Loop(
-				Expr::Assign(
-					text.clone(),
-					Expr::Template(vec![
-						Part::Value(Expr::Read(text.clone())),
-						Part::Value(Expr::Read(text)),
-					])
-					.boxed(),
-				)
-				.boxed(),
-			),
-		]);
+		let doubling = Expr::Block(nodes(vec![
+			Expr::Let(0, node(Expr::Const(Value::string("ab")))),
+			Expr::Loop(node(Expr::Assign(
+				text.clone(),
+				node(Expr::Template(vec![
+					Part::Value(node(Expr::Read(text.clone()))),
+					Part::Value(node(Expr::Read(text))),
+				])),
+			))),
+		]));
 		let limits = Limits {
 			memory: 1 << 20,
 			..Limits::default()
 		};
-		let result = Interpreter::new(&mut host, limits).evaluate(&doubling, 1);
+		let result = Interpreter::new(&mut host, limits).evaluate(code(doubling, 1));
 		assert_eq!(result, Err(Error::Memory(1 << 20)));
 		// the items of a range are not built by a loop, but are by a spread
-		let range = |end: i64| Expr::Range(Some(int(0).boxed()), Some(int(end).boxed()), false);
+		let range = |end: i64| Expr::Range(Some(node(int(0))), Some(node(int(end))), false);
 		let looped = Expr::For {
+			utf8: false,
 			item: Some(0),
 			index: None,
-			iterable: range(1 << 40).boxed(),
-			body: Expr::Break(None).boxed(),
+			iterable: node(range(1 << 40)),
+			body: node(Expr::Break(None)),
 		};
-		assert_eq!(run(&mut host, &looped, 1), Ok(Value::None));
-		let spread = Expr::Array(vec![Item::Spread(range(1 << 40))]);
-		assert!(matches!(run(&mut host, &spread, 0), Err(Error::Memory(_))));
+		assert_eq!(run(&mut host, looped, 1), Ok(Value::None));
+		let spread = Expr::Array(vec![Item::Spread(node(range(1 << 40)))]);
+		assert!(matches!(run(&mut host, spread, 0), Err(Error::Memory(_))));
 	}
 
 	#[test]
@@ -1028,18 +1089,26 @@ mod tests {
 		};
 		// mutable items = []; for index in 0..200_000 { items.push(index) }; items.length
 		// (a copy per push would take minutes)
-		let program = Expr::Block(vec![
-			Expr::Let(0, Expr::Array(Vec::new()).boxed()),
+		let program = Expr::Block(nodes(vec![
+			Expr::Let(0, node(Expr::Array(Vec::new()))),
 			Expr::For {
+				utf8: false,
 				item: Some(1),
 				index: None,
-				iterable: Expr::Range(Some(int(0).boxed()), Some(int(200_000).boxed()), false)
-					.boxed(),
-				body: Expr::Mutate("Array#push", items.clone(), vec![Expr::Local(1)]).boxed(),
+				iterable: node(Expr::Range(
+					Some(node(int(0))),
+					Some(node(int(200_000))),
+					false,
+				)),
+				body: node(Expr::Mutate(
+					"Array#push",
+					items.clone(),
+					nodes(vec![Expr::Local(1)]),
+				)),
 			},
-			Expr::Builtin("Array#length", vec![Expr::Read(items)]),
-		]);
-		assert_eq!(run(&mut host, &program, 2), Ok(Value::int(200_000)));
+			Expr::Builtin("Array#length", nodes(vec![Expr::Read(items)])),
+		]));
+		assert_eq!(run(&mut host, program, 2), Ok(Value::int(200_000)));
 	}
 
 	/// Evaluations from many threads run on the pool, borrowing from their
@@ -1077,23 +1146,28 @@ mod tests {
 	#[test]
 	fn errors_are_thrown_and_caught() {
 		let mut host = Functions::default();
-		let parse = Expr::Builtin("Integer.parse", vec![Expr::Const(Value::string("x"))]);
-		let result = run(&mut host, &parse, 0);
+		let parse = || {
+			Expr::Builtin(
+				"Integer.parse",
+				nodes(vec![Expr::Const(Value::string("x"))]),
+			)
+		};
+		let result = run(&mut host, parse(), 0);
 		assert!(
 			matches!(&result, Err(Error::Thrown(error)) if error.to_text().starts_with("ParseError"))
 		);
 		let caught = Expr::Catch {
-			body: parse.boxed(),
+			body: node(parse()),
 			slot: Some(0),
-			handler: int(0).boxed(),
+			handler: node(int(0)),
 		};
-		assert_eq!(run(&mut host, &caught, 1), Ok(Value::int(0)));
+		assert_eq!(run(&mut host, caught, 1), Ok(Value::int(0)));
 		let impure = Expr::Impure(Arc::from("console.log"));
 		assert_eq!(
-			run(&mut host, &impure, 0),
+			run(&mut host, impure, 0),
 			Err(Error::Impure("console.log".into()))
 		);
-		let compare = Expr::Compare(CompareOp::Less, int(1).boxed(), int(2).boxed());
-		assert_eq!(run(&mut host, &compare, 0), Ok(Value::Boolean(true)));
+		let compare = Expr::Compare(CompareOp::Less, node(int(1)), node(int(2)));
+		assert_eq!(run(&mut host, compare, 0), Ok(Value::Boolean(true)));
 	}
 }

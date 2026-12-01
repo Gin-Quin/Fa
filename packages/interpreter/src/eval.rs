@@ -7,13 +7,11 @@
 //! [`Error::Overflow`]) end the evaluation: the analyzer reports them at the
 //! `@` call (`META005`, `META013`).
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use ethnum::I256;
 
-use crate::code::Code;
-use crate::ir::{ArithOp, CompareOp, Expr, FnKey, Function, Num};
+use crate::ir::{ArithOp, CompareOp, FnKey, Function, Num};
 use crate::machine::Machine;
 use crate::memory;
 use crate::value::{MemberKind, Value};
@@ -111,7 +109,6 @@ pub struct Interpreter<'h> {
 	pub(crate) limits: Limits,
 	steps: u64,
 	pub(crate) depth: u32,
-	compiled: HashMap<FnKey, Arc<Code>>,
 	/// The heap this thread had allocated when the evaluation started
 	/// ([`crate::memory`]).
 	baseline: usize,
@@ -125,7 +122,6 @@ impl<'h> Interpreter<'h> {
 			limits,
 			steps: 0,
 			depth: 0,
-			compiled: HashMap::new(),
 			baseline: memory::allocated(),
 		}
 	}
@@ -135,9 +131,9 @@ impl<'h> Interpreter<'h> {
 		self.steps
 	}
 
-	/// Evaluates an expression lowered with `slots` locals.
-	pub fn evaluate(&mut self, expr: &Expr, slots: u32) -> Result<Value, Error> {
-		let code = Arc::new(Code::expression(expr, slots, || self.reserve(0))?);
+	/// Evaluates a lowered compile-time expression (a function without
+	/// parameters).
+	pub fn evaluate(&mut self, code: Arc<Function>) -> Result<Value, Error> {
 		match Machine::evaluate(self, code) {
 			Ok(value) | Err(Flow::Return(value)) | Err(Flow::Break(value)) => Ok(value),
 			Err(Flow::Continue) => Ok(Value::None),
@@ -154,14 +150,12 @@ impl<'h> Interpreter<'h> {
 		)
 	}
 
-	pub(crate) fn code(&mut self, key: FnKey) -> Result<Arc<Code>, Error> {
-		if let Some(code) = self.compiled.get(&key) {
-			return Ok(Arc::clone(code));
-		}
+	/// The lowered function of a key, within the memory budget (the host
+	/// may have just lowered it on this thread).
+	pub(crate) fn code(&mut self, key: FnKey) -> Result<Arc<Function>, Error> {
 		let function = self.host.function(key)?;
-		let code = Arc::new(Code::function(&function, || self.reserve(0))?);
-		self.compiled.insert(key, Arc::clone(&code));
-		Ok(code)
+		self.reserve(0)?;
+		Ok(function)
 	}
 
 	pub(crate) fn callback_builtin(

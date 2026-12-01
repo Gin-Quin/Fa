@@ -26,7 +26,7 @@ use std::sync::Arc;
 
 use rustc_hash::FxHashMap;
 
-use fa_interpreter::ir::{Expr, FnKey, Function, GlobalKey, Item, Part, Place, Step};
+use fa_interpreter::ir::{Arg, Expr, FnKey, Function, GlobalKey, Item, Node, Part, Place, Step};
 use fa_interpreter::{Error, Value};
 
 use crate::ids::TypeId;
@@ -204,14 +204,16 @@ fn widened_exact(types: &mut TypeStore, value: &Value, depth: u32) -> TypeId {
 	}
 }
 
-/// The first impure primitive an expression may reach, through the
-/// functions it names (`functions` lowers one; `memo` keeps each answer).
+/// The first impure primitive the expression `root` of `nodes` may reach,
+/// through the functions it names (`functions` lowers one; `memo` keeps each
+/// answer).
 pub fn impurity(
-	expr: &Expr,
+	nodes: &[Expr],
+	root: Node,
 	functions: &mut dyn FnMut(FnKey) -> Option<Option<String>>,
 ) -> Option<String> {
 	let mut found = None;
-	visit(expr, &mut |expr| {
+	visit(nodes, root, &mut |expr| {
 		if found.is_some() {
 			return;
 		}
@@ -233,22 +235,18 @@ pub fn impurity(
 	found
 }
 
-/// Visits every expression of a tree.
-pub fn visit(expr: &Expr, f: &mut dyn FnMut(&Expr)) {
+/// Visits every expression reached from `root`, before its children (a node
+/// reached twice is visited twice; a node no expression reaches is not).
+pub fn visit(nodes: &[Expr], root: Node, f: &mut dyn FnMut(&Expr)) {
+	let expr = &nodes[root];
 	f(expr);
-	let place = |place: &Place, f: &mut dyn FnMut(&Expr)| {
-		for step in &place.steps {
-			if let Step::Index(index) = step {
-				visit(index, f);
-			}
+	let mut each = |children: &mut dyn Iterator<Item = Node>| {
+		for child in children {
+			visit(nodes, child, f);
 		}
 	};
-	let items = |items: &[Item], f: &mut dyn FnMut(&Expr)| {
-		for item in items {
-			match item {
-				Item::One(value) | Item::Spread(value) => visit(value, f),
-			}
-		}
+	let item = |item: &Item| match item {
+		Item::One(value) | Item::Spread(value) => *value,
 	};
 	match expr {
 		Expr::Const(_)
@@ -269,30 +267,18 @@ pub fn visit(expr: &Expr, f: &mut dyn FnMut(&Expr)) {
 		| Expr::Not(value)
 		| Expr::Is(value, ..)
 		| Expr::MemberData(value)
-		| Expr::Field(value, ..) => visit(value, f),
-		Expr::Dereference(value) => visit(value, f),
-		Expr::Assign(target, value) => {
-			place(target, f);
-			visit(value, f);
-		}
-		Expr::Read(target) | Expr::Borrow(target, _) => place(target, f),
+		| Expr::Field(value, ..)
+		| Expr::Dereference(value) => each(&mut std::iter::once(*value)),
+		Expr::Assign(target, value) => each(&mut place(target).chain([*value])),
+		Expr::Read(target) | Expr::Borrow(target, _) => each(&mut place(target)),
 		Expr::Block(values) | Expr::Tuple(values) | Expr::Builtin(_, values) => {
-			for value in values {
-				visit(value, f);
-			}
+			each(&mut values.iter().copied())
 		}
 		Expr::Mutate(_, target, values) | Expr::BorrowBuiltin(_, target, values) => {
-			place(target, f);
-			for value in values {
-				visit(value, f);
-			}
+			each(&mut place(target).chain(values.iter().copied()))
 		}
 		Expr::If(condition, then, otherwise) => {
-			visit(condition, f);
-			visit(then, f);
-			if let Some(otherwise) = otherwise {
-				visit(otherwise, f);
-			}
+			each(&mut [*condition, *then].into_iter().chain(*otherwise))
 		}
 		Expr::While(a, b)
 		| Expr::Arith(_, _, a, b)
@@ -302,76 +288,54 @@ pub fn visit(expr: &Expr, f: &mut dyn FnMut(&Expr)) {
 		| Expr::Or(a, b)
 		| Expr::Fallback(a, b)
 		| Expr::IsIn(a, b, _)
-		| Expr::Index(a, b) => {
-			visit(a, f);
-			visit(b, f);
+		| Expr::Index(a, b)
+		| Expr::For {
+			iterable: a,
+			body: b,
+			..
 		}
-		Expr::For { iterable, body, .. } | Expr::ForUtf8 { iterable, body, .. } => {
-			visit(iterable, f);
-			visit(body, f);
-		}
-		Expr::Break(value) | Expr::Return(value) => {
-			if let Some(value) = value {
-				visit(value, f);
-			}
-		}
-		Expr::Catch { body, handler, .. } => {
-			visit(body, f);
-			visit(handler, f);
-		}
+		| Expr::Catch {
+			body: a,
+			handler: b,
+			..
+		} => each(&mut [*a, *b].into_iter()),
+		Expr::Break(value) | Expr::Return(value) => each(&mut value.iter().copied()),
 		Expr::Call(callee, arguments) => {
-			visit(callee, f);
-			for argument in arguments {
-				visit_argument(argument, f);
-			}
+			each(&mut std::iter::once(*callee).chain(arguments.iter().flat_map(argument)))
 		}
-		Expr::CallFunction(_, arguments) => {
-			for argument in arguments {
-				visit_argument(argument, f);
-			}
-		}
+		Expr::CallFunction(_, arguments) => each(&mut arguments.iter().flat_map(argument)),
 		Expr::Array(values) | Expr::Pool(values) | Expr::Set(values) | Expr::Map(values) => {
-			items(values, f)
+			each(&mut values.iter().map(item))
 		}
-		Expr::Object(fields) => {
-			for (_, value) in fields {
-				visit(value, f);
-			}
-		}
-		Expr::Member { data, .. } => {
-			if let Some(data) = data {
-				visit(data, f);
-			}
-		}
-		Expr::Range(start, end, _) => {
-			if let Some(start) = start {
-				visit(start, f);
-			}
-			if let Some(end) = end {
-				visit(end, f);
-			}
-		}
-		Expr::Template(parts) => {
-			for part in parts {
-				if let Part::Value(value) = part {
-					visit(value, f);
-				}
-			}
-		}
+		Expr::Object(fields) => each(&mut fields.iter().map(|(_, value)| *value)),
+		Expr::Member { data, .. } => each(&mut data.iter().copied()),
+		Expr::Range(start, end, _) => each(&mut start.iter().chain(end).copied()),
+		Expr::Template(parts) => each(&mut parts.iter().filter_map(|part| match part {
+			Part::Value(value) => Some(*value),
+			Part::Text(_) => None,
+		})),
 	}
 }
 
-fn visit_argument(argument: &fa_interpreter::ir::Arg, f: &mut dyn FnMut(&Expr)) {
+/// The index expressions of a place (not the checked paths of `Step::Key`).
+fn place(place: &Place) -> impl Iterator<Item = Node> + '_ {
+	place.steps.iter().filter_map(|step| match step {
+		Step::Index(index) => Some(*index),
+		_ => None,
+	})
+}
+
+/// The expressions filling one parameter at a call.
+fn argument(argument: &Arg) -> Vec<Node> {
 	match argument {
-		fa_interpreter::ir::Arg::Value(value) => visit(value, f),
-		fa_interpreter::ir::Arg::Default => {}
-		fa_interpreter::ir::Arg::Variadic(items) => {
-			for item in items {
-				match item {
-					Item::One(value) | Item::Spread(value) => visit(value, f),
-				}
-			}
-		}
+		Arg::Value(value) => vec![*value],
+		Arg::Default => Vec::new(),
+		Arg::Variadic(items) => items
+			.iter()
+			.map(|item| match item {
+				Item::One(value) | Item::Spread(value) => *value,
+			})
+			.collect(),
 	}
 }
 

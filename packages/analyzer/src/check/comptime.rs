@@ -11,7 +11,7 @@
 
 use std::sync::Arc;
 
-use fa_interpreter::ir::{Expr, FnKey, Function, GlobalKey};
+use fa_interpreter::ir::{FnKey, Function, GlobalKey};
 use fa_interpreter::{Error, Host, Interpreter, Limits, Value};
 
 use crate::check::Walker;
@@ -55,18 +55,18 @@ impl Walker<'_> {
 			let lowerer = Lowerer::new(&*w.s, w.file, &w.tree, &w.a).with_externals(externals);
 			lowerer.compile_time_expression(n)
 		});
-		let (expr, slots) = match lowered {
+		let code = match lowered {
 			Ok(lowered) => lowered,
 			Err(not_known) => {
 				self.report_not_known(&not_known);
 				return None;
 			}
 		};
-		if let Some(what) = self.expr_impurity(&expr) {
+		if let Some(what) = self.expr_impurity(&code) {
 			self.report_impure(at, &what);
 			return None;
 		}
-		match self.run(&expr, slots) {
+		match self.run(code) {
 			Ok(value) => Some(value),
 			Err(error) => {
 				self.report_comptime_error(at, &error);
@@ -113,14 +113,17 @@ impl Walker<'_> {
 	}
 
 	/// Runs lowered code on the interpreter, on a thread with a large stack.
-	fn run(&mut self, expr: &Expr, slots: u32) -> Result<Value, Error> {
+	fn run(&mut self, code: Function) -> Result<Value, Error> {
 		let limits = Limits::default();
-		fa_interpreter::on_large_stack(|| Interpreter::new(self, limits).evaluate(expr, slots))
+		let code = Arc::new(code);
+		fa_interpreter::on_large_stack(|| Interpreter::new(self, limits).evaluate(code))
 	}
 
-	/// The first impure primitive an expression may reach.
-	fn expr_impurity(&mut self, expr: &Expr) -> Option<String> {
-		comptime::impurity(expr, &mut |key| self.function_impurity(key))
+	/// The first impure primitive a lowered expression may reach.
+	fn expr_impurity(&mut self, code: &Function) -> Option<String> {
+		comptime::impurity(&code.nodes, code.body, &mut |key| {
+			self.function_impurity(key)
+		})
 	}
 
 	/// The impure primitive a function may reach (`None` inside: pure),
@@ -132,12 +135,16 @@ impl Walker<'_> {
 		// a cycle is pure until proven otherwise
 		self.s.comptime.purity.insert(key, None);
 		let function = self.function(key).ok()?;
-		let mut found = comptime::impurity(&function.body, &mut |key| self.function_impurity(key));
+		let mut found = comptime::impurity(&function.nodes, function.body, &mut |key| {
+			self.function_impurity(key)
+		});
 		for param in &function.params {
 			if found.is_none()
-				&& let Some(default) = &param.default
+				&& let Some(default) = param.default
 			{
-				found = comptime::impurity(default, &mut |key| self.function_impurity(key));
+				found = comptime::impurity(&function.nodes, default, &mut |key| {
+					self.function_impurity(key)
+				});
 			}
 		}
 		self.s.comptime.purity.insert(key, found.clone());
@@ -342,12 +349,12 @@ impl Walker<'_> {
 					.compile_time_expression(value)
 			}
 		});
-		let (expr, slots) =
+		let code =
 			lowered.map_err(|not_known| Error::Unsupported(format!("`{}`", not_known.name)))?;
-		if let Some(what) = self.expr_impurity(&expr) {
+		if let Some(what) = self.expr_impurity(&code) {
 			return Err(Error::Impure(what));
 		}
-		Interpreter::new(self, Limits::default()).evaluate(&expr, slots)
+		Interpreter::new(self, Limits::default()).evaluate(Arc::new(code))
 	}
 
 	// ── static values ────────────────────────────────────────────────────
@@ -943,7 +950,7 @@ impl Walker<'_> {
 			let lowerer = Lowerer::new(&*w.s, w.file, &w.tree, &w.a).with_externals(externals);
 			lowerer.compile_time_expression(iterable)
 		});
-		let (expr, slots) = match lowered {
+		let code = match lowered {
 			Ok(lowered) => lowered,
 			Err(not_known) => {
 				let parameter = matches!(self.a.resolution(not_known.node), Resolution::Local(symbol)
@@ -959,14 +966,14 @@ impl Walker<'_> {
 				return;
 			}
 		};
-		if let Some(what) = self.expr_impurity(&expr) {
+		if let Some(what) = self.expr_impurity(&code) {
 			self.report_impure(iterable, &what);
 			return;
 		}
 		// a key set: the dotted paths of its keys (fields.rs)
 		let key_set = self.type_of(iterable);
 		if self.is_fields(key_set) {
-			match self.run(&expr, slots) {
+			match self.run(code) {
 				Ok(Value::Integer(bits)) => {
 					let items = self.key_items(key_set, bits);
 					self.a.unrolled.insert(n, items);
@@ -976,7 +983,7 @@ impl Walker<'_> {
 			}
 			return;
 		}
-		match self.run(&expr, slots) {
+		match self.run(code) {
 			Ok(value) => match fa_interpreter::builtins::iterate(&value) {
 				Ok(items) => {
 					self.a.unrolled.insert(n, items);
@@ -1133,18 +1140,18 @@ impl Walker<'_> {
 			let lowerer = Lowerer::new(&*w.s, w.file, &w.tree, &w.a).with_externals(externals);
 			lowerer.compile_time_expression(body)
 		});
-		let (expr, slots) = match lowered {
+		let code = match lowered {
 			Ok(lowered) => lowered,
 			Err(not_known) => {
 				self.report_not_known(&not_known);
 				return;
 			}
 		};
-		if let Some(what) = self.expr_impurity(&expr) {
+		if let Some(what) = self.expr_impurity(&code) {
 			self.report_impure(n, &what);
 			return;
 		}
-		match self.run(&expr, slots) {
+		match self.run(code) {
 			Ok(_) => {}
 			Err(Error::Stop(reason)) => {
 				let diagnostic = self.diagnostic(

@@ -32,11 +32,11 @@ impl SessionHost<'_> {
 	/// Evaluates the value node `n` of `file` (module-level values allowed).
 	pub fn evaluate(&mut self, file: FileId, n: NodeId) -> Result<Value, Error> {
 		let tree = Arc::clone(&self.session.source_file(file).tree);
-		let (expr, slots) = Lowerer::new(self.session, file, &tree, self.session.analysis(file))
+		let code = Lowerer::new(self.session, file, &tree, self.session.analysis(file))
 			.with_globals()
 			.compile_time_expression(n)
 			.map_err(|not_known| Error::Unsupported(format!("`{}`", not_known.name)))?;
-		Interpreter::new(self, Limits::default()).evaluate(&expr, slots)
+		Interpreter::new(self, Limits::default()).evaluate(Arc::new(code))
 	}
 }
 

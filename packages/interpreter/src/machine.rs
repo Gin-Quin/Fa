@@ -7,9 +7,11 @@ use std::sync::Arc;
 use ethnum::I256;
 
 use crate::callbacks::{Callback, Progress};
-use crate::code::{Argument, Code, Item, Node, Op, Part, Place, Step};
 use crate::eval::{self, Error, Eval, Flow, Interpreter};
-use crate::ir::{ArithOp, CompareOp, FnKey, GlobalKey, Num, Slot, TypeTest};
+use crate::ir::{
+	Arg, ArithOp, CompareOp, Expr, FnKey, Function, GlobalKey, Item, Node, Num, Param, Part, Place,
+	Slot, Step, TypeTest,
+};
 use crate::references::{Key, Reference};
 use crate::text::Text;
 use crate::value::{Closure, Member, MemberKind, Object, Value, equals};
@@ -30,7 +32,7 @@ struct Frame {
 	generation: u64,
 	function: Option<FnKey>,
 	default_slots: HashMap<(FnKey, Slot), Slot>,
-	code: Arc<Code>,
+	code: Arc<Function>,
 	locals: Vec<Value>,
 }
 
@@ -158,7 +160,7 @@ enum Continuation {
 		short: bool,
 	},
 	Fallback(Node),
-	Callee(Vec<Argument>),
+	Callee(Vec<Arg>),
 	Gather(Gather),
 	Assign(Place),
 	Loop(Node),
@@ -185,7 +187,7 @@ pub(crate) struct Machine<'i, 'h> {
 }
 
 impl<'i, 'h> Machine<'i, 'h> {
-	pub fn evaluate(interpreter: &'i mut Interpreter<'h>, code: Arc<Code>) -> Eval {
+	pub fn evaluate(interpreter: &'i mut Interpreter<'h>, code: Arc<Function>) -> Eval {
 		let body = code.body;
 		Self::new(interpreter, code)?.run(Action::Eval(body))
 	}
@@ -195,7 +197,7 @@ impl<'i, 'h> Machine<'i, 'h> {
 		callee: Value,
 		arguments: Vec<Option<Value>>,
 	) -> Result<Value, Error> {
-		let code = Arc::new(Code::expression(&crate::ir::Expr::none(), 0, || Ok(()))?);
+		let code = Arc::default();
 		Self::new(interpreter, code)?
 			.run(Action::Call(Target::Value(callee), arguments))
 			.map_err(Error::from)
@@ -206,7 +208,7 @@ impl<'i, 'h> Machine<'i, 'h> {
 		path: &str,
 		arguments: Vec<Value>,
 	) -> Result<Value, Error> {
-		let code = Arc::new(Code::expression(&crate::ir::Expr::none(), 0, || Ok(()))?);
+		let code = Arc::default();
 		let mut machine = Self::new(interpreter, code)?;
 		let action = machine
 			.start_callback(path, arguments, CallbackFinish::Value)
@@ -214,7 +216,7 @@ impl<'i, 'h> Machine<'i, 'h> {
 		machine.run(action).map_err(Error::from)
 	}
 
-	fn new(interpreter: &'i mut Interpreter<'h>, code: Arc<Code>) -> Result<Self, Error> {
+	fn new(interpreter: &'i mut Interpreter<'h>, code: Arc<Function>) -> Result<Self, Error> {
 		interpreter.reserve(memory::values_size(code.slots as usize))?;
 		let locals = vec![Value::None; code.slots as usize];
 		Ok(Self {
@@ -274,12 +276,12 @@ impl<'i, 'h> Machine<'i, 'h> {
 		// the host to prepare another function.
 		let code = Arc::clone(&self.frame().code);
 		match &code.nodes[node] {
-			Op::Const(value) => Self::done(value.clone()),
-			Op::Local(slot) => {
+			Expr::Const(value) => Self::done(value.clone()),
+			Expr::Local(slot) => {
 				Self::done(self.read_value(self.frame().locals[*slot as usize].clone())?)
 			}
-			Op::Global(key) => Self::done(self.interpreter.host.global(*key)?),
-			Op::BorrowGlobal(key) => {
+			Expr::Global(key) => Self::done(self.interpreter.host.global(*key)?),
+			Expr::BorrowGlobal(key) => {
 				let slot = if let Some(&slot) = self.globals.get(key) {
 					slot
 				} else {
@@ -297,12 +299,16 @@ impl<'i, 'h> Machine<'i, 'h> {
 					keys: Vec::new(),
 				})))
 			}
-			Op::Function(function) => Self::done(Value::Function(Arc::new(Closure {
+			Expr::Function(function) => Self::done(Value::Function(Arc::new(Closure {
 				function: *function,
 				captured: Vec::new(),
 				bound: Vec::new(),
 			}))),
-			Op::Closure(function, captures, borrowed) => {
+			Expr::Closure {
+				function,
+				captures,
+				borrowed,
+			} => {
 				let mut captured = Vec::with_capacity(captures.len());
 				for &slot in captures {
 					captured.push(if *borrowed {
@@ -317,34 +323,34 @@ impl<'i, 'h> Machine<'i, 'h> {
 					bound: Vec::new(),
 				})))
 			}
-			Op::Let(slot, value) => {
+			Expr::Let(slot, value) => {
 				self.evaluate_after(*value, Continuation::Unary(Unary::Let(*slot)))
 			}
-			Op::Assign(place, value) => {
+			Expr::Assign(place, value) => {
 				self.evaluate_after(*value, Continuation::Assign(place.clone()))
 			}
-			Op::Read(place) => self.place(place.clone(), PlaceAction::Read),
-			Op::Borrow(place, optional) => {
+			Expr::Read(place) => self.place(place.clone(), PlaceAction::Read),
+			Expr::Borrow(place, optional) => {
 				self.place(place.clone(), PlaceAction::Borrow(*optional))
 			}
-			Op::Dereference(value) => {
+			Expr::Dereference(value) => {
 				self.evaluate_after(*value, Continuation::Unary(Unary::Dereference))
 			}
-			Op::Block(nodes) => {
+			Expr::Block(nodes) => {
 				let mut nodes = nodes.clone().into_iter();
 				match nodes.next() {
 					Some(node) => self.evaluate_after(node, Continuation::Block(nodes)),
 					None => Self::done(Value::None),
 				}
 			}
-			Op::If(condition, then, otherwise) => {
+			Expr::If(condition, then, otherwise) => {
 				self.evaluate_after(*condition, Continuation::If(*then, *otherwise))
 			}
-			Op::Loop(body) => self.evaluate_after(*body, Continuation::Loop(*body)),
-			Op::While(condition, body) => {
+			Expr::Loop(body) => self.evaluate_after(*body, Continuation::Loop(*body)),
+			Expr::While(condition, body) => {
 				self.evaluate_after(*condition, Continuation::WhileCondition(*condition, *body))
 			}
-			Op::For {
+			Expr::For {
 				utf8,
 				item,
 				index,
@@ -354,90 +360,94 @@ impl<'i, 'h> Machine<'i, 'h> {
 				*iterable,
 				Continuation::ForIterable(*item, *index, *body, *utf8),
 			),
-			Op::Break(value) => match value {
+			Expr::Break(value) => match value {
 				Some(value) => self.evaluate_after(*value, Continuation::Unary(Unary::Break)),
 				None => Err(Flow::Break(Value::None)),
 			},
-			Op::Continue => Err(Flow::Continue),
-			Op::Return(value) => match value {
+			Expr::Continue => Err(Flow::Continue),
+			Expr::Return(value) => match value {
 				Some(value) => self.evaluate_after(*value, Continuation::Unary(Unary::Return)),
 				None => Err(Flow::Return(Value::None)),
 			},
-			Op::Throw(value) => self.evaluate_after(*value, Continuation::Unary(Unary::Throw)),
-			Op::Catch {
+			Expr::Throw(value) => self.evaluate_after(*value, Continuation::Unary(Unary::Throw)),
+			Expr::Catch {
 				body,
 				slot,
 				handler,
 			} => self.evaluate_after(*body, Continuation::Catch(*slot, *handler)),
-			Op::Assert(condition, text) => self.evaluate_after(
+			Expr::Assert(condition, text) => self.evaluate_after(
 				*condition,
 				Continuation::Unary(Unary::Assert(Arc::clone(text))),
 			),
-			Op::Arith(op, num, left, right) => self.binary(Binary::Arith(*op, *num), *left, *right),
-			Op::Negate(num, value) => {
+			Expr::Arith(op, num, left, right) => {
+				self.binary(Binary::Arith(*op, *num), *left, *right)
+			}
+			Expr::Negate(num, value) => {
 				self.evaluate_after(*value, Continuation::Unary(Unary::Negate(*num)))
 			}
-			Op::Convert(num, value) => {
+			Expr::Convert(num, value) => {
 				self.evaluate_after(*value, Continuation::Unary(Unary::Convert(*num)))
 			}
-			Op::Equals(left, right, negated) => {
+			Expr::Equals(left, right, negated) => {
 				self.binary(Binary::Equals(*negated), *left, *right)
 			}
-			Op::Compare(op, left, right) => self.binary(Binary::Compare(*op), *left, *right),
-			Op::And(left, right) => self.evaluate_after(
+			Expr::Compare(op, left, right) => self.binary(Binary::Compare(*op), *left, *right),
+			Expr::And(left, right) => self.evaluate_after(
 				*left,
 				Continuation::ShortCircuit {
 					right: *right,
 					short: false,
 				},
 			),
-			Op::Or(left, right) => self.evaluate_after(
+			Expr::Or(left, right) => self.evaluate_after(
 				*left,
 				Continuation::ShortCircuit {
 					right: *right,
 					short: true,
 				},
 			),
-			Op::Not(value) => self.evaluate_after(*value, Continuation::Unary(Unary::Not)),
-			Op::Fallback(left, right) => self.evaluate_after(*left, Continuation::Fallback(*right)),
-			Op::Is(value, test, negated) => self.evaluate_after(
+			Expr::Not(value) => self.evaluate_after(*value, Continuation::Unary(Unary::Not)),
+			Expr::Fallback(left, right) => {
+				self.evaluate_after(*left, Continuation::Fallback(*right))
+			}
+			Expr::Is(value, test, negated) => self.evaluate_after(
 				*value,
 				Continuation::Unary(Unary::Is(test.clone(), *negated)),
 			),
-			Op::IsIn(value, collection, negated) => {
+			Expr::IsIn(value, collection, negated) => {
 				self.binary(Binary::IsIn(*negated), *value, *collection)
 			}
-			Op::Call(callee, arguments) => {
+			Expr::Call(callee, arguments) => {
 				self.evaluate_after(*callee, Continuation::Callee(arguments.clone()))
 			}
-			Op::CallFunction(key, arguments) => {
+			Expr::CallFunction(key, arguments) => {
 				self.arguments(Target::Function(*key), arguments.clone())
 			}
-			Op::Builtin(path, arguments) => self.gather(
+			Expr::Builtin(path, arguments) => self.gather(
 				arguments.iter().map(|&node| Input::Expr(node)).collect(),
 				Finish::Builtin(path),
 			),
-			Op::Mutate(path, place, arguments) => self.gather(
+			Expr::Mutate(path, place, arguments) => self.gather(
 				arguments.iter().map(|&node| Input::Expr(node)).collect(),
 				Finish::Mutate(path, place.clone()),
 			),
-			Op::BorrowBuiltin(path, place, arguments) => self.gather(
+			Expr::BorrowBuiltin(path, place, arguments) => self.gather(
 				arguments.iter().map(|&node| Input::Expr(node)).collect(),
 				Finish::BorrowBuiltin(path, place.clone()),
 			),
-			Op::Array(items) => self.gather_items(items.clone(), Finish::Array),
-			Op::Pool(items) => self.gather_items(items.clone(), Finish::Pool),
-			Op::Set(items) => self.gather_items(items.clone(), Finish::Set),
-			Op::Map(items) => self.gather_items(items.clone(), Finish::Map),
-			Op::Tuple(nodes) => self.gather(
+			Expr::Array(items) => self.gather_items(items.clone(), Finish::Array),
+			Expr::Pool(items) => self.gather_items(items.clone(), Finish::Pool),
+			Expr::Set(items) => self.gather_items(items.clone(), Finish::Set),
+			Expr::Map(items) => self.gather_items(items.clone(), Finish::Map),
+			Expr::Tuple(nodes) => self.gather(
 				nodes.iter().map(|&node| Input::Expr(node)).collect(),
 				Finish::Tuple,
 			),
-			Op::Object(fields) => self.gather(
+			Expr::Object(fields) => self.gather(
 				fields.iter().map(|(_, node)| Input::Expr(*node)).collect(),
 				Finish::Object(fields.iter().map(|(name, _)| Arc::clone(name)).collect()),
 			),
-			Op::Member { name, kind, data } => match data {
+			Expr::Member { name, kind, data } => match data {
 				Some(data) => self.evaluate_after(
 					*data,
 					Continuation::Unary(Unary::Member(Arc::clone(name), *kind)),
@@ -448,22 +458,22 @@ impl<'i, 'h> Machine<'i, 'h> {
 					data: None,
 				}))),
 			},
-			Op::MemberData(value) => {
+			Expr::MemberData(value) => {
 				self.evaluate_after(*value, Continuation::Unary(Unary::MemberData))
 			}
-			Op::Field(value, name, optional) => self.evaluate_after(
+			Expr::Field(value, name, optional) => self.evaluate_after(
 				*value,
 				Continuation::Unary(Unary::Field(Arc::clone(name), *optional)),
 			),
-			Op::Index(value, index) => self.binary(Binary::Index, *value, *index),
-			Op::Range(start, end, inclusive) => {
+			Expr::Index(value, index) => self.binary(Binary::Index, *value, *index),
+			Expr::Range(start, end, inclusive) => {
 				let start = start
 					.map(Input::Expr)
 					.unwrap_or(Input::Constant(Value::None));
 				let end = end.map(Input::Expr).unwrap_or(Input::Constant(Value::None));
 				self.gather(vec![start, end], Finish::Range(*inclusive))
 			}
-			Op::Template(parts) => self.gather(
+			Expr::Template(parts) => self.gather(
 				parts
 					.iter()
 					.map(|part| match part {
@@ -475,8 +485,8 @@ impl<'i, 'h> Machine<'i, 'h> {
 					.collect(),
 				Finish::Template,
 			),
-			Op::Impure(what) => Err(Error::Impure(what.to_string()).into()),
-			Op::Unsupported(what) => Err(Error::Unsupported(what.to_string()).into()),
+			Expr::Impure(what) => Err(Error::Impure(what.to_string()).into()),
+			Expr::Unsupported(what) => Err(Error::Unsupported(what.to_string()).into()),
 		}
 	}
 
@@ -484,14 +494,14 @@ impl<'i, 'h> Machine<'i, 'h> {
 		self.evaluate_after(left, Continuation::BinaryLeft(op, right))
 	}
 
-	fn arguments(&mut self, target: Target, arguments: Vec<Argument>) -> Result<Action, Flow> {
+	fn arguments(&mut self, target: Target, arguments: Vec<Arg>) -> Result<Action, Flow> {
 		self.gather(
 			arguments
 				.into_iter()
 				.map(|argument| match argument {
-					Argument::Value(value) => Input::Expr(value),
-					Argument::Default => Input::Default,
-					Argument::Variadic(items) => Input::Variadic(items),
+					Arg::Value(value) => Input::Expr(value),
+					Arg::Default => Input::Default,
+					Arg::Variadic(items) => Input::Variadic(items),
 				})
 				.collect(),
 			Finish::Arguments(target),
@@ -502,12 +512,9 @@ impl<'i, 'h> Machine<'i, 'h> {
 		self.gather(
 			items
 				.into_iter()
-				.map(|item| {
-					if item.spread {
-						Input::Spread(item.node)
-					} else {
-						Input::Expr(item.node)
-					}
+				.map(|item| match item {
+					Item::One(node) => Input::Expr(node),
+					Item::Spread(node) => Input::Spread(node),
 				})
 				.collect(),
 			finish,
@@ -995,9 +1002,10 @@ impl<'i, 'h> Machine<'i, 'h> {
 		}
 		// Host callbacks and bound arguments also need caller-lived storage
 		// when a borrowed result is read after the callee has returned.
-		for ((slot, _), value) in code.params.iter().zip(&mut arguments) {
+		for (param, value) in code.params.iter().zip(&mut arguments) {
 			if let Some(given) = value.take() {
-				*value = Some(self.argument_storage(self.frames.len() - 1, key, *slot, given)?);
+				*value =
+					Some(self.argument_storage(self.frames.len() - 1, key, param.slot, given)?);
 			}
 		}
 		if self.interpreter.depth >= self.interpreter.limits.depth {
@@ -1028,7 +1036,7 @@ impl<'i, 'h> Machine<'i, 'h> {
 		mut arguments: std::vec::IntoIter<Option<Value>>,
 		mut index: usize,
 	) -> Result<Action, Flow> {
-		while let Some(&(slot, default)) = self.frame().code.params.get(index) {
+		while let Some(&Param { slot, default }) = self.frame().code.params.get(index) {
 			match (arguments.next().flatten(), default) {
 				(Some(value), _) => self.locals()[slot as usize] = value,
 				(None, Some(default)) => {

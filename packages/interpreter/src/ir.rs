@@ -1,11 +1,12 @@
 //! The code the interpreter runs: analyzed Fa, lowered by the analyzer.
 //!
 //! The analyzer turns the checked tree of a function (or of a compile-time
-//! expression) into an [`Expr`] tree where every decision of the analysis is
+//! expression) into a [`Function`] the machine runs as it is: its [`Expr`]
+//! nodes, children by index, where every decision of the analysis is
 //! explicit: names are frame slots, globals or functions; calls name their
-//! callee and give their arguments in parameter order; arithmetic carries the
-//! range of its result under the target (decision D49); `when` is a chain of
-//! tests; built-in methods are named by their prelude path (`Array#push`).
+//! callee and give their arguments in parameter order; arithmetic carries
+//! the range of its result under the target (decision D49); `when` is a chain
+//! of tests; built-in methods are named by their prelude path (`Array#push`).
 //!
 //! Functions and module-level values are named by opaque keys
 //! ([`FnKey`], [`GlobalKey`]) that the [`Host`](crate::Host) resolves on
@@ -28,8 +29,12 @@ pub struct GlobalKey(pub u32, pub u32);
 /// A local of a function's frame.
 pub type Slot = u32;
 
-/// A lowered function.
-#[derive(Clone, Debug)]
+/// An expression of a [`Function`]: its index in [`Function::nodes`].
+pub type Node = usize;
+
+/// A lowered function (or a compile-time expression: no parameters, no
+/// captures).
+#[derive(Clone, Debug, Default)]
 pub struct Function {
 	/// Its name, for messages (`add`, `<lambda>`).
 	pub name: String,
@@ -40,8 +45,10 @@ pub struct Function {
 	pub captures: Vec<Slot>,
 	/// The number of slots of its frame.
 	pub slots: u32,
-	/// Its body: its value is the function's result (or `return`).
-	pub body: Expr,
+	/// Its expressions: the children of an expression are indices into them.
+	pub nodes: Vec<Expr>,
+	/// Its body, in `nodes`: its value is the function's result (or `return`).
+	pub body: Node,
 }
 
 /// A parameter of a lowered function.
@@ -51,7 +58,7 @@ pub struct Param {
 	pub slot: Slot,
 	/// Its default value, evaluated in the callee after the previous
 	/// parameters are bound, when the call omits it.
-	pub default: Option<Expr>,
+	pub default: Option<Node>,
 }
 
 /// The kind of number an operation computes, with the range of its result
@@ -137,16 +144,16 @@ pub enum TypeTest {
 #[derive(Clone, Debug)]
 pub enum Item {
 	/// A value.
-	One(Expr),
+	One(Node),
 	/// `...collection`: its items.
-	Spread(Expr),
+	Spread(Node),
 }
 
 /// What fills one parameter at a call.
 #[derive(Clone, Debug)]
 pub enum Arg {
 	/// A value.
-	Value(Expr),
+	Value(Node),
 	/// Omitted: the parameter's default.
 	Default,
 	/// The items collected by a variadic parameter.
@@ -159,9 +166,9 @@ pub enum Step {
 	/// `.field`
 	Field(Arc<str>),
 	/// `[index]` (or `[key]` of a map).
-	Index(Expr),
+	Index(Node),
 	/// The checked dotted field path of a key-set loop.
-	Key(Expr),
+	Key(Node),
 }
 
 /// An assignable place: a local and the steps below it.
@@ -179,7 +186,7 @@ pub enum Part {
 	/// Literal text.
 	Text(Arc<str>),
 	/// An interpolated value (its `toString`).
-	Value(Expr),
+	Value(Node),
 }
 
 /// A lowered expression. Every evaluated node is one step of the budget
@@ -204,88 +211,83 @@ pub enum Expr {
 		borrowed: bool,
 	},
 	/// Binds a local (a declaration): its value is `none`.
-	Let(Slot, Box<Expr>),
+	Let(Slot, Node),
 	/// Writes a place: its value is `none`.
-	Assign(Place, Box<Expr>),
+	Assign(Place, Node),
 	/// Reads a place (a compound assignment reads its target).
 	Read(Place),
 	/// Retain a place across a call; an optional lookup may give `none`.
 	Borrow(Place, bool),
 	/// Materialize the data designated by an explicitly borrowed call result.
-	Dereference(Box<Expr>),
+	Dereference(Node),
 	/// Statements; the value of the last one (`none` when empty).
-	Block(Vec<Expr>),
+	Block(Vec<Node>),
 	/// `if`: the value of the branch taken (`none` without `else`).
-	If(Box<Expr>, Box<Expr>, Option<Box<Expr>>),
+	If(Node, Node, Option<Node>),
 	/// `loop { … }`: until `break`, whose value it takes.
-	Loop(Box<Expr>),
+	Loop(Node),
 	/// `while condition { … }`.
-	While(Box<Expr>, Box<Expr>),
+	While(Node, Node),
 	/// `for item, index in iterable { … }`: arrays, sets, maps (tuples of
-	/// key and value), ranges, strings (characters).
+	/// key and value), ranges, strings (characters); `utf8`: a direct loop
+	/// over `text.toUtf8()`, encoding one scalar at a time.
 	For {
+		utf8: bool,
 		item: Option<Slot>,
 		index: Option<Slot>,
-		iterable: Box<Expr>,
-		body: Box<Expr>,
-	},
-	/// A direct loop over `text.toUtf8()`, encoding one scalar at a time.
-	ForUtf8 {
-		item: Option<Slot>,
-		index: Option<Slot>,
-		iterable: Box<Expr>,
-		body: Box<Expr>,
+		iterable: Node,
+		body: Node,
 	},
 	/// `break`, `break value`.
-	Break(Option<Box<Expr>>),
+	Break(Option<Node>),
 	/// `continue`.
 	Continue,
 	/// `return`, `return value`.
-	Return(Option<Box<Expr>>),
+	Return(Option<Node>),
 	/// `throw error`.
-	Throw(Box<Expr>),
+	Throw(Node),
 	/// `body catch error => handler`.
 	Catch {
-		body: Box<Expr>,
+		body: Node,
 		slot: Option<Slot>,
-		handler: Box<Expr>,
+		handler: Node,
 	},
 	/// `assert condition`: a stop when false, with the condition's text.
-	Assert(Box<Expr>, Arc<str>),
+	Assert(Node, Arc<str>),
 	/// Arithmetic, folded left (`**` folded right by the lowering).
-	Arith(ArithOp, Num, Box<Expr>, Box<Expr>),
+	Arith(ArithOp, Num, Node, Node),
 	/// `-x`.
-	Negate(Num, Box<Expr>),
+	Negate(Num, Node),
 	/// A conversion to a number type (`Int8(x)`, `Float(n)`).
-	Convert(Num, Box<Expr>),
+	Convert(Num, Node),
 	/// `==` (`negated`: `!=`).
-	Equals(Box<Expr>, Box<Expr>, bool),
+	Equals(Node, Node, bool),
 	/// An ordering comparison.
-	Compare(CompareOp, Box<Expr>, Box<Expr>),
+	Compare(CompareOp, Node, Node),
 	/// `and`, short-circuit.
-	And(Box<Expr>, Box<Expr>),
+	And(Node, Node),
 	/// `or`, short-circuit.
-	Or(Box<Expr>, Box<Expr>),
+	Or(Node, Node),
 	/// `not x`.
-	Not(Box<Expr>),
+	Not(Node),
 	/// `a ?? b`: `b` when `a` is `none`.
-	Fallback(Box<Expr>, Box<Expr>),
+	Fallback(Node, Node),
 	/// `value is T` (`negated`: `is not`).
-	Is(Box<Expr>, TypeTest, bool),
+	Is(Node, TypeTest, bool),
 	/// `value is in collection` (`negated`: `is not in`).
-	IsIn(Box<Expr>, Box<Expr>, bool),
+	IsIn(Node, Node, bool),
 	/// A call of a function value.
-	Call(Box<Expr>, Vec<Arg>),
+	Call(Node, Vec<Arg>),
 	/// A direct call of a function.
 	CallFunction(FnKey, Vec<Arg>),
 	/// A built-in function or method that doesn't change its arguments,
 	/// by its prelude path (`String#length`, `Array#map`, `Integer.parse`);
 	/// a method's receiver is the first argument.
-	Builtin(&'static str, Vec<Expr>),
+	Builtin(&'static str, Vec<Node>),
 	/// A built-in method changing its receiver (`Array#push`, `Set#add`).
-	Mutate(&'static str, Place, Vec<Expr>),
+	Mutate(&'static str, Place, Vec<Node>),
 	/// A collection operation whose result is its element place.
-	BorrowBuiltin(&'static str, Place, Vec<Expr>),
+	BorrowBuiltin(&'static str, Place, Vec<Node>),
 	/// A list literal.
 	Array(Vec<Item>),
 	/// A stable collection, whose element indices survive unrelated deletions.
@@ -295,23 +297,23 @@ pub enum Expr {
 	/// A map literal: tuples of key and value.
 	Map(Vec<Item>),
 	/// A tuple.
-	Tuple(Vec<Expr>),
+	Tuple(Vec<Node>),
 	/// An object, fields in declaration order.
-	Object(Vec<(Arc<str>, Expr)>),
+	Object(Vec<(Arc<str>, Node)>),
 	/// A member of a named union, an enumeration or an error type.
 	Member {
 		name: Arc<str>,
 		kind: MemberKind,
-		data: Option<Box<Expr>>,
+		data: Option<Node>,
 	},
 	/// The data of a member (`as` in a `when` arm).
-	MemberData(Box<Expr>),
+	MemberData(Node),
 	/// `value.field` (`optional`: `value?.field`, `none` on `none`).
-	Field(Box<Expr>, Arc<str>, bool),
+	Field(Node, Arc<str>, bool),
 	/// `value[index]`: an item, a map value, a character, a slice.
-	Index(Box<Expr>, Box<Expr>),
+	Index(Node, Node),
 	/// `a..b`, `a..=b`, open bounds.
-	Range(Option<Box<Expr>>, Option<Box<Expr>>, bool),
+	Range(Option<Node>, Option<Node>, bool),
 	/// A string with interpolations.
 	Template(Vec<Part>),
 	/// Code with an outside effect (I/O, the clock, `console`…): reaching it
@@ -322,11 +324,6 @@ pub enum Expr {
 }
 
 impl Expr {
-	/// A boxed expression.
-	pub fn boxed(self) -> Box<Expr> {
-		Box::new(self)
-	}
-
 	/// The `none` constant.
 	pub fn none() -> Expr {
 		Expr::Const(Value::None)

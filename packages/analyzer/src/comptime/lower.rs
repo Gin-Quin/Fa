@@ -21,8 +21,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use fa_interpreter::Value;
 use fa_interpreter::ir::{
-	Arg, ArithOp as IrArith, CompareOp as IrCompare, Expr, FnKey, Function, GlobalKey, Item, Num,
-	Param, Part, Place, Slot, Step, TypeTest,
+	Arg, ArithOp as IrArith, CompareOp as IrCompare, Expr, FnKey, Function, GlobalKey, Item, Node,
+	Num, Param, Part, Place, Slot, Step, TypeTest,
 };
 use fa_interpreter::value::MemberKind;
 use fa_parser::TypedSyntaxTree;
@@ -111,6 +111,9 @@ pub struct Lowerer<'a> {
 	/// During the walk of the file, what its proxies of other files'
 	/// declarations stand for (`check/modules.rs`).
 	externals: FxHashMap<SymbolId, Resolution>,
+	/// The expressions of the function being lowered: children before their
+	/// parent.
+	nodes: Vec<Expr>,
 }
 
 impl<'a> Lowerer<'a> {
@@ -138,6 +141,7 @@ impl<'a> Lowerer<'a> {
 			next: 0,
 			compile_time: true,
 			globals: false,
+			nodes: Vec::new(),
 			not_known: None,
 			externals: FxHashMap::default(),
 		}
@@ -160,13 +164,49 @@ impl<'a> Lowerer<'a> {
 		self.next
 	}
 
-	/// Lowers a compile-time expression.
-	pub fn compile_time_expression(mut self, n: NodeId) -> Result<(Expr, u32), NotKnown> {
+	/// Adds an expression to the function being lowered: its index.
+	fn push(&mut self, expr: Expr) -> Node {
+		self.nodes.push(expr);
+		self.nodes.len() - 1
+	}
+
+	/// Lowers the expression `n` and adds it: its index.
+	fn node(&mut self, n: NodeId) -> Node {
+		let expr = self.expr(n);
+		self.push(expr)
+	}
+
+	/// The expressions of `exprs`, added in order.
+	fn push_all(&mut self, exprs: Vec<Expr>) -> Vec<Node> {
+		exprs.into_iter().map(|expr| self.push(expr)).collect()
+	}
+
+	/// The lowered function of `params` and `body`, owning the expressions.
+	fn finish(
+		mut self,
+		name: String,
+		params: Vec<Param>,
+		captures: Vec<Slot>,
+		body: Expr,
+	) -> Function {
+		let body = self.push(body);
+		Function {
+			name,
+			params,
+			captures,
+			slots: self.next,
+			nodes: self.nodes,
+			body,
+		}
+	}
+
+	/// Lowers a compile-time expression: a function without parameters.
+	pub fn compile_time_expression(mut self, n: NodeId) -> Result<Function, NotKnown> {
 		self.compile_time = true;
 		let expr = self.expr(n);
-		match self.not_known {
+		match self.not_known.take() {
 			Some(not_known) => Err(not_known),
-			None => Ok((expr, self.next)),
+			None => Ok(self.finish("<expression>".into(), Vec::new(), Vec::new(), expr)),
 		}
 	}
 
@@ -181,13 +221,7 @@ impl<'a> Lowerer<'a> {
 				.map(|symbol| self.bind(symbol))
 				.collect();
 			let body = self.expr(expression);
-			return Some(Function {
-				name: "<JSON field default>".into(),
-				params: Vec::new(),
-				captures,
-				slots: self.next,
-				body,
-			});
+			return Some(self.finish("<JSON field default>".into(), Vec::new(), captures, body));
 		}
 		let info = self.a.function(node)?.clone();
 		if info
@@ -263,11 +297,12 @@ impl<'a> Lowerer<'a> {
 					.is_some_and(|param| param.reference.is_some())
 			});
 			params[hidden_count + index].default = param.default.map(|default| {
-				if reference {
+				let default = if reference {
 					self.borrow_value(default)
 				} else {
 					self.expr(default)
-				}
+				};
+				self.push(default)
 			});
 		}
 		let mut prologue = Vec::new();
@@ -287,15 +322,9 @@ impl<'a> Lowerer<'a> {
 			body
 		} else {
 			prologue.push(body);
-			Expr::Block(prologue)
+			Expr::Block(self.push_all(prologue))
 		};
-		Some(Function {
-			name,
-			params,
-			captures,
-			slots: self.next,
-			body,
-		})
+		Some(self.finish(name, params, captures, body))
 	}
 
 	/// The free values of a field default, in a stable order shared by its
@@ -364,16 +393,17 @@ impl<'a> Lowerer<'a> {
 			let (Step::Index(key) | Step::Key(key)) = &place.steps[position] else {
 				continue;
 			};
-			if matches!(key, Expr::Const(_)) {
+			if matches!(self.nodes[*key], Expr::Const(_)) {
 				continue;
 			}
 			Self::check_steps(&mut statements, &place, &mut checked, position);
 			let slot = self.temp();
+			let local = self.push(Expr::Local(slot));
 			let (Step::Index(key) | Step::Key(key)) = &mut place.steps[position] else {
 				continue;
 			};
-			let key = std::mem::replace(key, Expr::Local(slot));
-			statements.push(Expr::Let(slot, key.boxed()));
+			let key = std::mem::replace(key, local);
+			statements.push(Expr::Let(slot, key));
 		}
 		let inserts = matches!(
 			syntax::view(self.tree, self.strip_groups(target)),
@@ -794,7 +824,7 @@ impl<'a> Lowerer<'a> {
 			View::Module { statements } | View::Block { statements } => Expr::Block(
 				statements
 					.iter()
-					.map(|statement| self.expr(statement))
+					.map(|statement| self.node(statement))
 					.collect(),
 			),
 			View::Error => self.unsupported("code with a syntax error"),
@@ -809,7 +839,10 @@ impl<'a> Lowerer<'a> {
 					.iter()
 					.map(|part| match part {
 						TemplatePart::Text(text) => Part::Text(Arc::from(text)),
-						TemplatePart::Expression(value) => Part::Value(self.printed(value)),
+						TemplatePart::Expression(value) => {
+							let printed = self.printed(value);
+							Part::Value(self.push(printed))
+						}
 					})
 					.collect(),
 			),
@@ -839,7 +872,7 @@ impl<'a> Lowerer<'a> {
 			View::EmptyGroup => Expr::none(),
 			View::Array { items } => self.array(n, items),
 			View::Tuple { items } => {
-				Expr::Tuple(items.iter().map(|item| self.expr(item)).collect())
+				Expr::Tuple(items.iter().map(|item| self.node(item)).collect())
 			}
 			View::Spread(value) => self.expr(value),
 			View::Object { .. } | View::TypedObject { .. } => self.object(n),
@@ -848,19 +881,17 @@ impl<'a> Lowerer<'a> {
 				end,
 				inclusive,
 			} => Expr::Range(
-				start.map(|start| self.expr(start).boxed()),
-				end.map(|end| self.expr(end).boxed()),
+				start.map(|start| self.node(start)),
+				end.map(|end| self.node(end)),
 				inclusive,
 			),
 			View::Access { target, members } => self.access(n, target, members, false),
 			View::OptionalAccess { target, members } => self.access(n, target, members, true),
-			View::Index { target, index } => {
-				Expr::Index(self.expr(target).boxed(), self.expr(index).boxed())
-			}
+			View::Index { target, index } => Expr::Index(self.node(target), self.node(index)),
 			View::Call { callee, arguments } => {
 				let call = self.call(n, callee, arguments);
 				if self.call_borrows(callee) {
-					Expr::Dereference(call.boxed())
+					Expr::Dereference(self.push(call))
 				} else {
 					call
 				}
@@ -871,18 +902,17 @@ impl<'a> Lowerer<'a> {
 					return self.number(n, -integer.as_f64(), Some(-integer));
 				}
 				let num = self.num(self.a.type_of(n));
-				Expr::Negate(num, self.expr(value).boxed())
+				Expr::Negate(num, self.node(value))
 			}
-			View::Percentage(value) => Expr::Convert(
-				Num::Percentage,
-				Expr::Arith(
+			View::Percentage(value) => {
+				let divide = Expr::Arith(
 					IrArith::Divide,
 					Num::Float,
-					self.expr(value).boxed(),
-					Expr::Const(Value::Float(100.0)).boxed(),
-				)
-				.boxed(),
-			),
+					self.node(value),
+					self.push(Expr::Const(Value::Float(100.0))),
+				);
+				Expr::Convert(Num::Percentage, self.push(divide))
+			}
 			View::CompoundAssignment { op, target, value } => {
 				self.compound_assignment(op, target, value)
 			}
@@ -890,34 +920,37 @@ impl<'a> Lowerer<'a> {
 				left,
 				right,
 				negated,
-			} => Expr::Equals(self.expr(left).boxed(), self.expr(right).boxed(), negated),
+			} => Expr::Equals(self.node(left), self.node(right), negated),
 			View::Comparison {
 				operands,
 				operators,
 			} => self.comparison(operands, operators),
 			View::Logic { op, operands } => {
-				let mut values = operands.iter().map(|operand| self.expr(operand));
+				let values: Vec<Expr> = operands.iter().map(|operand| self.expr(operand)).collect();
+				let mut values = values.into_iter();
 				let mut result = values.next().unwrap_or_else(Expr::none);
 				for right in values {
+					let (left, right) = (self.push(result), self.push(right));
 					result = match op {
-						LogicOp::And => Expr::And(result.boxed(), right.boxed()),
-						LogicOp::Or => Expr::Or(result.boxed(), right.boxed()),
+						LogicOp::And => Expr::And(left, right),
+						LogicOp::Or => Expr::Or(left, right),
 					};
 				}
 				result
 			}
-			View::Not(value) => Expr::Not(self.expr(value).boxed()),
+			View::Not(value) => Expr::Not(self.node(value)),
 			View::Fallback { operands } => {
-				let mut values = operands.iter().map(|operand| self.expr(operand));
+				let values: Vec<Expr> = operands.iter().map(|operand| self.expr(operand)).collect();
+				let mut values = values.into_iter();
 				let mut result = values.next().unwrap_or_else(Expr::none);
 				for right in values {
-					result = Expr::Fallback(result.boxed(), right.boxed());
+					result = Expr::Fallback(self.push(result), self.push(right));
 				}
 				result
 			}
 			View::Is { value, ty, negated } => {
 				let test = self.is_pattern(ty);
-				Expr::Is(self.expr(value).boxed(), test, negated)
+				Expr::Is(self.node(value), test, negated)
 			}
 			// a set of flags: a bit test
 			View::IsIn {
@@ -931,10 +964,10 @@ impl<'a> Lowerer<'a> {
 			{
 				let test = Expr::Builtin(
 					"Fields#includes",
-					vec![self.expr(collection), self.expr(value)],
+					vec![self.node(collection), self.node(value)],
 				);
 				if negated {
-					Expr::Not(test.boxed())
+					Expr::Not(self.push(test))
 				} else {
 					test
 				}
@@ -943,18 +976,14 @@ impl<'a> Lowerer<'a> {
 				value,
 				collection,
 				negated,
-			} => Expr::IsIn(
-				self.expr(value).boxed(),
-				self.expr(collection).boxed(),
-				negated,
-			),
+			} => Expr::IsIn(self.node(value), self.node(collection), negated),
 			View::Declaration { kind, value, .. } => match (kind, value) {
 				(BindingKind::Let | BindingKind::Mutable, Some(value)) => {
 					let value = self.expr(value);
 					match self.a.symbols.symbol_of_decl(n) {
 						Some(symbol) => {
 							let slot = self.bind(symbol);
-							Expr::Let(slot, value.boxed())
+							Expr::Let(slot, self.push(value))
 						}
 						None => value,
 					}
@@ -970,7 +999,7 @@ impl<'a> Lowerer<'a> {
 					self.slots
 						.get(&symbol)
 						.copied()
-						.map(|slot| Expr::Let(slot, value.boxed()))
+						.map(|slot| Expr::Let(slot, self.push(value)))
 						.unwrap_or_else(Expr::none)
 				}
 				_ => Expr::none(),
@@ -988,7 +1017,7 @@ impl<'a> Lowerer<'a> {
 				{
 					let closure = self.lambda(value);
 					let slot = self.bind(symbol);
-					Expr::Let(slot, closure.boxed())
+					Expr::Let(slot, self.push(closure))
 				} else {
 					Expr::none()
 				}
@@ -1011,9 +1040,7 @@ impl<'a> Lowerer<'a> {
 				compile_time,
 			} => self.if_expr(n, condition, then_body, else_body, compile_time),
 			View::When { .. } => self.when(n),
-			View::While { condition, body } => {
-				Expr::While(self.expr(condition).boxed(), self.expr(body).boxed())
-			}
+			View::While { condition, body } => Expr::While(self.node(condition), self.node(body)),
 			View::WhileLet {
 				pattern,
 				value,
@@ -1035,13 +1062,13 @@ impl<'a> Lowerer<'a> {
 				parallel.is_some(),
 				compile_time,
 			),
-			View::Loop(body) => Expr::Loop(self.expr(body).boxed()),
+			View::Loop(body) => Expr::Loop(self.node(body)),
 			View::Do(body) => self.expr(body),
-			View::Break(value) => Expr::Break(value.map(|value| self.expr(value).boxed())),
+			View::Break(value) => Expr::Break(value.map(|value| self.node(value))),
 			View::Continue => Expr::Continue,
-			View::Return(value) => Expr::Return(value.map(|value| self.expr(value).boxed())),
+			View::Return(value) => Expr::Return(value.map(|value| self.node(value))),
 			View::Try(value) => self.expr(value),
-			View::Throw(value) => Expr::Throw(self.expr(value).boxed()),
+			View::Throw(value) => Expr::Throw(self.node(value)),
 			View::Catch {
 				expression,
 				handler,
@@ -1050,7 +1077,7 @@ impl<'a> Lowerer<'a> {
 			View::Test { .. } => Expr::none(),
 			View::Assert(condition) => {
 				let text = Arc::from(self.text(condition));
-				Expr::Assert(self.expr(condition).boxed(), text)
+				Expr::Assert(self.node(condition), text)
 			}
 			View::ObjectPattern { .. }
 			| View::ArrayPattern { .. }
@@ -1104,7 +1131,7 @@ impl<'a> Lowerer<'a> {
 			return value;
 		}
 		let names = self.fields_names(ty);
-		Expr::Builtin("Fields#format", vec![value, names])
+		Expr::Builtin("Fields#format", vec![self.push(value), self.push(names)])
 	}
 
 	/// The dotted paths of the flags of a `Fields` type, by bit.
@@ -1127,9 +1154,12 @@ impl<'a> Lowerer<'a> {
 			} else {
 				"Fields#difference"
 			};
-			let mut values = operands.iter().map(|operand| self.expr(operand));
+			let values: Vec<Expr> = operands.iter().map(|operand| self.expr(operand)).collect();
+			let mut values = values.into_iter();
 			let first = values.next().unwrap_or_else(Expr::none);
-			return values.fold(first, |acc, value| Expr::Builtin(path, vec![acc, value]));
+			return values.fold(first, |acc, value| {
+				Expr::Builtin(path, vec![self.push(acc), self.push(value)])
+			});
 		}
 		// `"a" + "b"`: a concatenation
 		if op == ArithOp::Add
@@ -1139,7 +1169,7 @@ impl<'a> Lowerer<'a> {
 			) {
 			let parts = operands
 				.iter()
-				.map(|operand| Part::Value(self.expr(operand)))
+				.map(|operand| Part::Value(self.node(operand)))
 				.collect();
 			return Expr::Template(parts);
 		}
@@ -1149,14 +1179,14 @@ impl<'a> Lowerer<'a> {
 		if op.is_right_associative() {
 			let mut result = values.pop().unwrap_or_else(Expr::none);
 			while let Some(left) = values.pop() {
-				result = Expr::Arith(op_ir, num, left.boxed(), result.boxed());
+				result = Expr::Arith(op_ir, num, self.push(left), self.push(result));
 			}
 			result
 		} else {
 			let mut values = values.into_iter();
 			let mut result = values.next().unwrap_or_else(Expr::none);
 			for right in values {
-				result = Expr::Arith(op_ir, num, result.boxed(), right.boxed());
+				result = Expr::Arith(op_ir, num, self.push(result), self.push(right));
 			}
 			result
 		}
@@ -1170,13 +1200,13 @@ impl<'a> Lowerer<'a> {
 		let (mut statements, place) = self.target_first(target, place);
 		let assignment = self.compound_step(op, target, place, value);
 		statements.push(assignment);
-		Expr::Block(statements)
+		Expr::Block(self.push_all(statements))
 	}
 
 	/// `place op= value`, the keys of `place` already evaluated.
 	fn compound_step(&mut self, op: ArithOp, target: NodeId, place: Place, value: NodeId) -> Expr {
 		let num = self.num(self.a.type_of(target));
-		let value = self.expr(value);
+		let value = self.node(value);
 		// `set += flags`, `set -= flags`
 		if matches!(
 			self.types().kind(self.a.type_of(target)),
@@ -1187,37 +1217,28 @@ impl<'a> Lowerer<'a> {
 			} else {
 				"Fields#difference"
 			};
-			return Expr::Assign(
-				place.clone(),
-				Expr::Builtin(path, vec![Expr::Read(place), value]).boxed(),
-			);
+			let read = self.push(Expr::Read(place.clone()));
+			let union = self.push(Expr::Builtin(path, vec![read, value]));
+			return Expr::Assign(place, union);
 		}
 		let num = if matches!(op, ArithOp::Add)
 			&& matches!(self.types().kind(self.a.type_of(target)), TypeKind::String)
 		{
 			// `text += "x"`
-			return Expr::Assign(
-				place.clone(),
-				Expr::Template(vec![Part::Value(Expr::Read(place)), Part::Value(value)]).boxed(),
-			);
+			let read = self.push(Expr::Read(place.clone()));
+			let text = self.push(Expr::Template(vec![Part::Value(read), Part::Value(value)]));
+			return Expr::Assign(place, text);
 		} else {
 			num
 		};
-		Expr::Assign(
-			place.clone(),
-			Expr::Arith(
-				Self::arith_op(op),
-				num,
-				Expr::Read(place).boxed(),
-				value.boxed(),
-			)
-			.boxed(),
-		)
+		let read = self.push(Expr::Read(place.clone()));
+		let result = self.push(Expr::Arith(Self::arith_op(op), num, read, value));
+		Expr::Assign(place, result)
 	}
 
 	/// A chain of comparisons: `a < b <= c` is `a < b and b <= c`.
 	fn comparison(&mut self, operands: NodeList<'_>, operators: CompareOps<'_>) -> Expr {
-		let values: Vec<Expr> = operands.iter().map(|operand| self.expr(operand)).collect();
+		let values: Vec<Node> = operands.iter().map(|operand| self.node(operand)).collect();
 		let mut result: Option<Expr> = None;
 		for (index, op) in operators.iter().enumerate() {
 			let op = match op {
@@ -1226,13 +1247,9 @@ impl<'a> Lowerer<'a> {
 				CompareOp::Greater => IrCompare::Greater,
 				CompareOp::GreaterOrEqual => IrCompare::GreaterOrEqual,
 			};
-			let test = Expr::Compare(
-				op,
-				values[index].clone().boxed(),
-				values[index + 1].clone().boxed(),
-			);
+			let test = Expr::Compare(op, values[index], values[index + 1]);
 			result = Some(match result {
-				Some(previous) => Expr::And(previous.boxed(), test.boxed()),
+				Some(previous) => Expr::And(self.push(previous), self.push(test)),
 				None => test,
 			});
 		}
@@ -1246,7 +1263,7 @@ impl<'a> Lowerer<'a> {
 		};
 		let value = self.borrow_value(value);
 		let slot = self.bind(symbol);
-		Expr::Let(slot, value.boxed())
+		Expr::Let(slot, self.push(value))
 	}
 
 	fn call_borrows(&self, callee: NodeId) -> bool {
@@ -1376,7 +1393,7 @@ impl<'a> Lowerer<'a> {
 						.arguments
 						.iter()
 						.filter_map(|argument| match argument {
-							Argument::Given(value) => Some(self.expr(*value)),
+							Argument::Given(value) => Some(self.node(*value)),
 							_ => None,
 						})
 						.collect();
@@ -1405,16 +1422,19 @@ impl<'a> Lowerer<'a> {
 					other @ (Expr::Impure(_) | Expr::Unsupported(_)) => other,
 					Expr::Const(value) => {
 						let slot = self.temp();
-						Expr::Block(vec![
-							Expr::Let(slot, Expr::Const(value).boxed()),
-							Expr::Borrow(
-								Place {
-									slot,
-									steps: Vec::new(),
-								},
-								false,
-							),
-						])
+						{
+							let statements = vec![
+								Expr::Let(slot, self.push(Expr::Const(value))),
+								Expr::Borrow(
+									Place {
+										slot,
+										steps: Vec::new(),
+									},
+									false,
+								),
+							];
+							Expr::Block(self.push_all(statements))
+						}
 					}
 					_ => self.unsupported("a reference to this constant"),
 				}
@@ -1429,25 +1449,31 @@ impl<'a> Lowerer<'a> {
 					};
 					steps.push(Step::Field(Arc::from(self.tree.name(name))));
 				}
-				Expr::Block(vec![
-					Expr::Let(slot, owner.boxed()),
-					Expr::Borrow(Place { slot, steps }, false),
-				])
+				{
+					let statements = vec![
+						Expr::Let(slot, self.push(owner)),
+						Expr::Borrow(Place { slot, steps }, false),
+					];
+					Expr::Block(self.push_all(statements))
+				}
 			}
 			View::Index { target, index } => {
 				let owner = self.borrow_value(target);
 				let slot = self.temp();
-				let index = self.expr(index);
-				Expr::Block(vec![
-					Expr::Let(slot, owner.boxed()),
-					Expr::Borrow(
-						Place {
-							slot,
-							steps: vec![Step::Index(index)],
-						},
-						false,
-					),
-				])
+				let index = self.node(index);
+				{
+					let statements = vec![
+						Expr::Let(slot, self.push(owner)),
+						Expr::Borrow(
+							Place {
+								slot,
+								steps: vec![Step::Index(index)],
+							},
+							false,
+						),
+					];
+					Expr::Block(self.push_all(statements))
+				}
 			}
 			_ => {
 				// A builtin may borrow an owned receiver temporary, e.g.
@@ -1458,23 +1484,26 @@ impl<'a> Lowerer<'a> {
 					self.borrowed_values.insert(value);
 				}
 				let slot = self.temp();
-				Expr::Block(vec![
-					Expr::Let(slot, data.boxed()),
-					Expr::Borrow(
-						Place {
-							slot,
-							steps: Vec::new(),
-						},
-						false,
-					),
-				])
+				{
+					let statements = vec![
+						Expr::Let(slot, self.push(data)),
+						Expr::Borrow(
+							Place {
+								slot,
+								steps: Vec::new(),
+							},
+							false,
+						),
+					];
+					Expr::Block(self.push_all(statements))
+				}
 			}
 		}
 	}
 
 	/// Borrow a builtin's receiver, including immutable module owners and
 	/// nested reference-returning expressions, without copying its data.
-	fn borrow_builtin(&mut self, callee: NodeId, path: &'static str, values: Vec<Expr>) -> Expr {
+	fn borrow_builtin(&mut self, callee: NodeId, path: &'static str, values: Vec<Node>) -> Expr {
 		if let Some(place) = self.receiver_place(callee) {
 			return Expr::BorrowBuiltin(path, place, values);
 		}
@@ -1490,10 +1519,13 @@ impl<'a> Lowerer<'a> {
 			};
 			steps.push(Step::Field(Arc::from(self.tree.name(name))));
 		}
-		Expr::Block(vec![
-			Expr::Let(slot, owner.boxed()),
-			Expr::BorrowBuiltin(path, Place { slot, steps }, values),
-		])
+		{
+			let statements = vec![
+				Expr::Let(slot, self.push(owner)),
+				Expr::BorrowBuiltin(path, Place { slot, steps }, values),
+			];
+			Expr::Block(self.push_all(statements))
+		}
 	}
 
 	/// `target = value`.
@@ -1505,8 +1537,8 @@ impl<'a> Lowerer<'a> {
 			Some(place) => {
 				let (mut statements, place) = self.target_first(target, place);
 				let value = self.expr(value);
-				statements.push(Expr::Assign(place, value.boxed()));
-				Expr::Block(statements)
+				statements.push(Expr::Assign(place, self.push(value)));
+				Expr::Block(self.push_all(statements))
 			}
 			None => match self.module_target(target) {
 				Some(name) => self.impure(format!("a change of the module-level `{name}`")),
@@ -1545,11 +1577,11 @@ impl<'a> Lowerer<'a> {
 			// every value is computed before the first field changes
 			let slot = self.temp();
 			let field_value = self.expr(field_value);
-			statements.push(Expr::Let(slot, field_value.boxed()));
-			assignments.push(Expr::Assign(field_place, Expr::Local(slot).boxed()));
+			statements.push(Expr::Let(slot, self.push(field_value)));
+			assignments.push(Expr::Assign(field_place, self.push(Expr::Local(slot))));
 		}
 		statements.extend(assignments);
-		Expr::Block(statements)
+		Expr::Block(self.push_all(statements))
 	}
 
 	/// A function literal: a closure over the slots of its captures.
@@ -1599,8 +1631,8 @@ impl<'a> Lowerer<'a> {
 		}
 		let condition = self.expr(condition);
 		let then = self.expr(then_body);
-		let otherwise = else_body.map(|body| self.expr(body).boxed());
-		Expr::If(condition.boxed(), then.boxed(), otherwise)
+		let otherwise = else_body.map(|body| self.node(body));
+		Expr::If(self.push(condition), self.push(then), otherwise)
 	}
 
 	/// `while let x = value { … }`: until the value is `none`.
@@ -1611,24 +1643,20 @@ impl<'a> Lowerer<'a> {
 		let bind = match self.a.symbols.symbol_of_decl(pattern) {
 			Some(symbol) => {
 				let slot = self.bind(symbol);
-				Expr::Let(slot, Expr::Local(temp).boxed())
+				Expr::Let(slot, self.push(Expr::Local(temp)))
 			}
 			None => self.destructure(pattern, Expr::Local(temp)),
 		};
 		let body = self.expr(body);
-		Expr::Loop(
-			Expr::Block(vec![
-				Expr::Let(temp, value.boxed()),
-				Expr::If(
-					Expr::Is(Expr::Local(temp).boxed(), TypeTest::None, false).boxed(),
-					Expr::Break(None).boxed(),
-					None,
-				),
-				bind,
-				body,
-			])
-			.boxed(),
-		)
+		let local = self.push(Expr::Local(temp));
+		let done = Expr::If(
+			self.push(Expr::Is(local, TypeTest::None, false)),
+			self.push(Expr::Break(None)),
+			None,
+		);
+		let statements = vec![Expr::Let(temp, self.push(value)), done, bind, body];
+		let block = Expr::Block(self.push_all(statements));
+		Expr::Loop(self.push(block))
 	}
 
 	/// `for item in iterable { … }` (an `@for` iterates over its unrolled items).
@@ -1699,23 +1727,18 @@ impl<'a> Lowerer<'a> {
 		};
 		let body = self.expr(body);
 		let body = match prologue {
-			Some(prologue) => Expr::Block(vec![prologue, body]),
+			Some(prologue) => {
+				let statements = vec![prologue, body];
+				Expr::Block(self.push_all(statements))
+			}
 			None => body,
 		};
-		if utf8 {
-			Expr::ForUtf8 {
-				item,
-				index: index_slot,
-				iterable: iterable.boxed(),
-				body: body.boxed(),
-			}
-		} else {
-			Expr::For {
-				item,
-				index: index_slot,
-				iterable: iterable.boxed(),
-				body: body.boxed(),
-			}
+		Expr::For {
+			utf8,
+			item,
+			index: index_slot,
+			iterable: self.push(iterable),
+			body: self.push(body),
 		}
 	}
 
@@ -1729,17 +1752,17 @@ impl<'a> Lowerer<'a> {
 			.map(|symbol| self.bind(symbol));
 		let handler = self.expr(handler);
 		Expr::Catch {
-			body: body.boxed(),
+			body: self.push(body),
 			slot,
-			handler: handler.boxed(),
+			handler: self.push(handler),
 		}
 	}
 
 	fn items(&mut self, items: impl Iterator<Item = NodeId>) -> Vec<Item> {
 		items
 			.map(|item| match syntax::view(self.tree, item) {
-				View::Spread(value) => Item::Spread(self.expr(value)),
-				_ => Item::One(self.expr(item)),
+				View::Spread(value) => Item::Spread(self.node(value)),
+				_ => Item::One(self.node(item)),
 			})
 			.collect()
 	}
@@ -1801,7 +1824,7 @@ impl<'a> Lowerer<'a> {
 			}
 			View::Index { target, index } => {
 				let mut place = self.place(target)?;
-				let index = self.expr(index);
+				let index = self.node(index);
 				place.steps.push(if self.a.key_reads.contains(&n) {
 					Step::Key(index)
 				} else {
@@ -1879,14 +1902,14 @@ impl<'a> Lowerer<'a> {
 			self.chain_values.pop();
 		}
 		self.chain_prefixes.pop();
-		Expr::Block(vec![
-			Expr::Let(slot, receiver.boxed()),
-			Expr::If(
-				Expr::Is(Expr::Local(slot).boxed(), TypeTest::None, false).boxed(),
-				Expr::none().boxed(),
-				Some(present.boxed()),
-			),
-		])
+		let local = self.push(Expr::Local(slot));
+		let guard = Expr::If(
+			self.push(Expr::Is(local, TypeTest::None, false)),
+			self.push(Expr::none()),
+			Some(self.push(present)),
+		);
+		let statements = vec![Expr::Let(slot, self.push(receiver)), guard];
+		Expr::Block(self.push_all(statements))
 	}
 
 	/// The receiver prefix, including flattened field chains and grouped
@@ -1927,7 +1950,7 @@ impl<'a> Lowerer<'a> {
 				.is_some_and(|first| self.a.has_flags(first, NodeFlags::CODE_POINT_COUNT));
 		let count = if counted {
 			self.string_call_receiver(target)
-				.map(|text| Expr::Builtin("String#codePointCount", vec![text]))
+				.map(|text| Expr::Builtin("String#codePointCount", vec![self.push(text)]))
 		} else {
 			None
 		};
@@ -2006,10 +2029,13 @@ impl<'a> Lowerer<'a> {
 								.types()
 								.inline_array_types(self.a.type_of(receiver))
 								.expect("an inline array");
-							Expr::Block(vec![value, self.generic_value(capacity)])
+							{
+								let statements = vec![value, self.generic_value(capacity)];
+								Expr::Block(self.push_all(statements))
+							}
 						}
 						"Range#start" | "Range#end" | "Range#includesEnd" => {
-							Expr::Field(value.boxed(), name, optional)
+							Expr::Field(self.push(value), name, optional)
 						}
 						"Array#capacity"
 							if self
@@ -2021,12 +2047,15 @@ impl<'a> Lowerer<'a> {
 								.types()
 								.as_int(self.a.type_of(member))
 								.expect("a constant capacity");
-							Expr::Block(vec![value, Expr::Const(Value::Integer(int.min))])
+							{
+								let statements = vec![value, Expr::Const(Value::Integer(int.min))];
+								Expr::Block(self.push_all(statements))
+							}
 						}
-						_ => Expr::Builtin(path, vec![value]),
+						_ => Expr::Builtin(path, vec![self.push(value)]),
 					}
 				}
-				(Some(value), _) => Expr::Field(value.boxed(), name, optional),
+				(Some(value), _) => Expr::Field(self.push(value), name, optional),
 				(None, resolution) => self.resolved(member, resolution),
 			});
 		}
@@ -2062,15 +2091,15 @@ impl<'a> Lowerer<'a> {
 						None => {
 							let slot = self.temp();
 							let lowered = self.expr(value);
-							statements.push(Expr::Let(slot, lowered.boxed()));
+							statements.push(Expr::Let(slot, self.push(lowered)));
 							spreads.insert(value, slot);
 							slot
 						}
 					};
-					Expr::Field(Expr::Local(slot).boxed(), Arc::clone(&name), false)
+					Expr::Field(self.push(Expr::Local(slot)), Arc::clone(&name), false)
 				}
 			};
-			fields.push((name, value));
+			fields.push((name, self.push(value)));
 		}
 		let object = Expr::Object(fields);
 		let value = match info.member {
@@ -2078,7 +2107,7 @@ impl<'a> Lowerer<'a> {
 				TypeKind::Member(nominal, index) => Expr::Member {
 					name: Arc::from(member_name(self.types(), nominal, index)),
 					kind: self.member_kind(nominal),
-					data: Some(object.boxed()),
+					data: Some(self.push(object)),
 				},
 				_ => object,
 			},
@@ -2088,7 +2117,7 @@ impl<'a> Lowerer<'a> {
 			value
 		} else {
 			statements.push(value);
-			Expr::Block(statements)
+			Expr::Block(self.push_all(statements))
 		}
 	}
 
@@ -2126,7 +2155,7 @@ impl<'a> Lowerer<'a> {
 						Some(symbol) => self.read_symbol(callee, symbol),
 						None => return self.unsupported("this call"),
 					};
-					Expr::Call(read.boxed(), args)
+					Expr::Call(self.push(read), args)
 				}
 			}
 			Callee::Builtin(id) => {
@@ -2139,11 +2168,12 @@ impl<'a> Lowerer<'a> {
 						.arguments
 						.iter()
 						.filter_map(|argument| match argument {
-							Argument::Given(value) => Some(self.expr(*value)),
+							Argument::Given(value) => Some(self.node(*value)),
 							_ => None,
 						})
 						.collect();
-					return Expr::Dereference(self.borrow_builtin(callee, path, values).boxed());
+					let call = self.borrow_builtin(callee, path, values);
+					return Expr::Dereference(self.push(call));
 				}
 				let method = path.contains('#');
 				let mut values = Vec::new();
@@ -2211,7 +2241,7 @@ impl<'a> Lowerer<'a> {
 						super::json::schema(self.types(), self.a, self.file, self.a.type_of(n));
 					let mut expressions = Vec::new();
 					let input = self.temp();
-					expressions.push(Expr::Let(input, values.remove(0).boxed()));
+					expressions.push(Expr::Let(input, self.push(values.remove(0))));
 					values.push(Expr::Local(input));
 					let mut closures = Vec::new();
 					for key in defaults {
@@ -2221,24 +2251,24 @@ impl<'a> Lowerer<'a> {
 						for symbol in self.default_captures(expression) {
 							let read = self.read_symbol(expression, symbol);
 							let slot = self.temp();
-							expressions.push(Expr::Let(slot, read.boxed()));
+							expressions.push(Expr::Let(slot, self.push(read)));
 							captures.push(slot);
 						}
-						closures.push(Item::One(Expr::Closure {
+						closures.push(Item::One(self.push(Expr::Closure {
 							borrowed: false,
 							function: key,
 							captures,
-						}));
+						})));
 					}
-					values.push(Expr::Builtin(
-						"$Json.bindDefaults",
-						vec![self.json_schema(&schema), Expr::Array(closures)],
-					));
+					let schema = self.json_schema(&schema);
+					let bind = vec![self.push(schema), self.push(Expr::Array(closures))];
+					values.push(Expr::Builtin("$Json.bindDefaults", bind));
 					values.push(Expr::Const(Value::Boolean(crate::comptime::is_js_target(
 						&self.session.comptime.target,
 					))));
+					let values = self.push_all(values);
 					expressions.push(Expr::Builtin(path, values));
-					return Expr::Block(expressions);
+					return Expr::Block(self.push_all(expressions));
 				}
 				// the paths of the flags, by bit
 				if path == "Fields#toStringArray"
@@ -2253,6 +2283,7 @@ impl<'a> Lowerer<'a> {
 				{
 					values.push(self.generic_value(capacity));
 				}
+				let values = self.push_all(values);
 				match place {
 					Some(place) => Expr::Mutate(path, place, values),
 					None => Expr::Builtin(path, values),
@@ -2264,11 +2295,11 @@ impl<'a> Lowerer<'a> {
 					Some(Argument::Given(value)) => self.expr(*value),
 					_ => return self.unsupported("this conversion"),
 				};
-				Expr::Convert(num, value.boxed())
+				Expr::Convert(num, self.push(value))
 			}
 			Callee::Member(member) => {
 				let data = match info.arguments.first() {
-					Some(Argument::Given(value)) => Some(self.expr(*value).boxed()),
+					Some(Argument::Given(value)) => Some(self.node(*value)),
 					_ => None,
 				};
 				match self.types().kind(member) {
@@ -2289,7 +2320,7 @@ impl<'a> Lowerer<'a> {
 				}
 				let _ = arguments;
 				let callee = self.expr(callee);
-				Expr::Call(callee.boxed(), args)
+				Expr::Call(self.push(callee), args)
 			}
 		}
 	}
@@ -2302,7 +2333,7 @@ impl<'a> Lowerer<'a> {
 					Arg::Value(value) => Some(value),
 					_ => None,
 				})
-				.collect::<Vec<_>>()
+				.collect::<Vec<Node>>()
 		} else {
 			let TypeKind::Function(sig) = self.types().kind(self.a.type_of(callee)) else {
 				return self.unsupported("this generic function");
@@ -2316,7 +2347,7 @@ impl<'a> Lowerer<'a> {
 				.instantiation(n)
 				.map(|list| self.types().list_items(list).to_vec())
 				.unwrap_or_default();
-			generics
+			let values = generics
 				.iter()
 				.zip(bindings)
 				.filter_map(|(&param, ty)| match self.types().kind(param) {
@@ -2325,13 +2356,14 @@ impl<'a> Lowerer<'a> {
 					}
 					_ => None,
 				})
-				.collect()
+				.collect::<Vec<Expr>>();
+			self.push_all(values)
 		};
-		let mut values = vec![value];
-		values.extend(hidden);
-		if values.len() == 1 {
-			values.pop().expect("a callee")
+		if hidden.is_empty() {
+			value
 		} else {
+			let mut values = vec![self.push(value)];
+			values.extend(hidden);
 			Expr::Builtin("Function#bind", values)
 		}
 	}
@@ -2424,7 +2456,7 @@ impl<'a> Lowerer<'a> {
 		generics
 			.into_iter()
 			.map(|(index, key_set)| {
-				Arg::Value(bindings.get(index).map_or_else(
+				let value = bindings.get(index).map_or_else(
 					|| self.unsupported("an unresolved compile-time value parameter"),
 					|&ty| {
 						if key_set {
@@ -2433,21 +2465,25 @@ impl<'a> Lowerer<'a> {
 							self.generic_value(ty)
 						}
 					},
-				))
+				);
+				Arg::Value(self.push(value))
 			})
 			.collect()
 	}
 
 	/// Substitute VM value parameters only along the schema's dynamic paths.
 	/// Static subtrees stay shared constants, including lazy field defaults.
-	fn json_schema(&self, schema: &Value) -> Expr {
-		fn dynamic(lowerer: &Lowerer<'_>, value: &Value) -> Option<Expr> {
+	fn json_schema(&mut self, schema: &Value) -> Expr {
+		fn dynamic(lowerer: &mut Lowerer<'_>, value: &Value) -> Option<Expr> {
 			match value {
-				Value::Member(member) => Some(Expr::Member {
-					name: Arc::clone(&member.name),
-					kind: member.kind,
-					data: Some(dynamic(lowerer, member.data.as_ref()?)?.boxed()),
-				}),
+				Value::Member(member) => {
+					let data = dynamic(lowerer, member.data.as_ref()?)?;
+					Some(Expr::Member {
+						name: Arc::clone(&member.name),
+						kind: member.kind,
+						data: Some(lowerer.push(data)),
+					})
+				}
 				Value::Object(object) => {
 					let capacity = object.get("$capacityType").and_then(Value::as_int);
 					let mut changed = capacity.is_some();
@@ -2468,23 +2504,37 @@ impl<'a> Lowerer<'a> {
 							};
 							(Arc::clone(name), value)
 						})
-						.collect();
-					changed.then_some(Expr::Object(fields))
+						.collect::<Vec<_>>();
+					changed.then(|| {
+						Expr::Object(
+							fields
+								.into_iter()
+								.map(|(name, value)| (name, lowerer.push(value)))
+								.collect(),
+						)
+					})
 				}
 				Value::Array(items) => {
 					let mut changed = false;
 					let items = items
 						.iter()
 						.map(|value| {
-							Item::One(if let Some(expression) = dynamic(lowerer, value) {
+							if let Some(expression) = dynamic(lowerer, value) {
 								changed = true;
 								expression
 							} else {
 								Expr::Const(value.clone())
-							})
+							}
 						})
-						.collect();
-					changed.then_some(Expr::Array(items))
+						.collect::<Vec<_>>();
+					changed.then(|| {
+						Expr::Array(
+							items
+								.into_iter()
+								.map(|value| Item::One(lowerer.push(value)))
+								.collect(),
+						)
+					})
 				}
 				_ => None,
 			}
@@ -2570,7 +2620,7 @@ impl<'a> Lowerer<'a> {
 		let mut args = Vec::with_capacity(arguments.len());
 		for (position, argument) in arguments.iter().enumerate() {
 			args.push(match argument {
-				Argument::Given(value) if !position.checked_sub(skip).and_then(|position| references.get(position)).copied().unwrap_or(false) && matches!(self.types().kind(self.a.type_of(*value)), TypeKind::String | TypeKind::StringLit(_)) => { Arg::Value(self.expr(*value)) }
+				Argument::Given(value) if !position.checked_sub(skip).and_then(|position| references.get(position)).copied().unwrap_or(false) && matches!(self.types().kind(self.a.type_of(*value)), TypeKind::String | TypeKind::StringLit(_)) => { Arg::Value(self.node(*value)) }
 				Argument::Given(value) => {
 					let mut node = *value;
 					while let View::Group(inner) | View::Try(inner) = syntax::view(self.tree, node) { node = inner; }
@@ -2580,19 +2630,23 @@ impl<'a> Lowerer<'a> {
 						// ordinary read of a borrowed result happens before it dies.
 						let value = self.expr(*value);
 						let slot = self.temp();
-						Expr::Block(vec![Expr::Let(slot, value.boxed()), Expr::Borrow(Place { slot, steps: Vec::new() }, false)])
+						{
+let statements = vec![Expr::Let(slot, self.push(value)), Expr::Borrow(Place { slot, steps: Vec::new() }, false)];
+Expr::Block(self.push_all(statements))
+}
 					};
-					Arg::Value(value)
+					Arg::Value(self.push(value))
 				}
 				Argument::Default | Argument::Missing => Arg::Default,
 				Argument::Variadic(items) => Arg::Variadic(self.items(items.iter().copied())),
 				Argument::Receiver(_) => {
 					if let Some(place) = callee.and_then(|callee| self.receiver_place(callee)) {
-						args.push(Arg::Value(Expr::Borrow(place, false)));
+						args.push(Arg::Value(self.push(Expr::Borrow(place, false))));
 						continue;
 					}
 					let receiver = callee.and_then(|callee| self.call_receiver(callee));
-					Arg::Value(receiver.unwrap_or_else(|| self.unsupported("this receiver")))
+					let receiver = receiver.unwrap_or_else(|| self.unsupported("this receiver"));
+					Arg::Value(self.push(receiver))
 				}
 			});
 		}
@@ -2621,8 +2675,8 @@ impl<'a> Lowerer<'a> {
 							Literal::None => Value::None,
 						};
 						Expr::Equals(
-							Expr::Local(subject).boxed(),
-							Expr::Const(value).boxed(),
+							self.push(Expr::Local(subject)),
+							self.push(Expr::Const(value)),
 							false,
 						)
 					}
@@ -2635,8 +2689,8 @@ impl<'a> Lowerer<'a> {
 						if let Some(start) = start {
 							parts.push(Expr::Compare(
 								IrCompare::GreaterOrEqual,
-								Expr::Local(subject).boxed(),
-								self.expr(*start).boxed(),
+								self.push(Expr::Local(subject)),
+								self.node(*start),
 							));
 						}
 						if let Some(end) = end {
@@ -2647,57 +2701,60 @@ impl<'a> Lowerer<'a> {
 							};
 							parts.push(Expr::Compare(
 								op,
-								Expr::Local(subject).boxed(),
-								self.expr(*end).boxed(),
+								self.push(Expr::Local(subject)),
+								self.node(*end),
 							));
 						}
 						let integer = Expr::Is(
-							Expr::Local(subject).boxed(),
+							self.push(Expr::Local(subject)),
 							TypeTest::Integer {
 								min: I256::MIN,
 								max: I256::MAX,
 							},
 							false,
 						);
-						parts
-							.into_iter()
-							.fold(integer, |all, part| Expr::And(all.boxed(), part.boxed()))
+						parts.into_iter().fold(integer, |all, part| {
+							Expr::And(self.push(all), self.push(part))
+						})
 					}
 					Test::IsType(ty) => {
 						if matches!(self.types().kind(*ty), TypeKind::Member(..)) {
 							member_data = true;
 						}
-						Expr::Is(Expr::Local(subject).boxed(), self.type_test(*ty), false)
+						Expr::Is(self.push(Expr::Local(subject)), self.type_test(*ty), false)
 					}
 				};
 				tests = Some(match tests {
-					Some(previous) => Expr::Or(previous.boxed(), expr.boxed()),
+					Some(previous) => Expr::Or(self.push(previous), self.push(expr)),
 					None => expr,
 				});
 			}
 			let mut body = Vec::new();
 			if let Some(binding) = decision.binding {
 				let source = if member_data {
-					Expr::MemberData(Expr::Local(subject).boxed())
+					Expr::MemberData(self.push(Expr::Local(subject)))
 				} else {
 					Expr::Local(subject)
 				};
 				body.push(self.bind_as(binding, source));
 			}
 			body.push(self.expr(decision.value));
-			let arm = Expr::Block(body);
+			let arm = Expr::Block(self.push_all(body));
 			chain = Some(match (tests, chain) {
 				(None, _) => arm,
 				(Some(tests), Some(rest)) => {
-					Expr::If(tests.boxed(), arm.boxed(), Some(rest.boxed()))
+					Expr::If(self.push(tests), self.push(arm), Some(self.push(rest)))
 				}
-				(Some(tests), None) => Expr::If(tests.boxed(), arm.boxed(), None),
+				(Some(tests), None) => Expr::If(self.push(tests), self.push(arm), None),
 			});
 		}
-		Expr::Block(vec![
-			Expr::Let(subject, subject_value.boxed()),
-			chain.unwrap_or_else(Expr::none),
-		])
+		{
+			let statements = vec![
+				Expr::Let(subject, self.push(subject_value)),
+				chain.unwrap_or_else(Expr::none),
+			];
+			Expr::Block(self.push_all(statements))
+		}
 	}
 
 	/// `as name`, `as { a, b }` of a `when` arm.
@@ -2706,13 +2763,13 @@ impl<'a> Lowerer<'a> {
 			View::Name(_) => match self.a.symbols.symbol_of_decl(binding) {
 				Some(symbol) => {
 					let slot = self.bind(symbol);
-					Expr::Let(slot, source.boxed())
+					Expr::Let(slot, self.push(source))
 				}
 				None => Expr::none(),
 			},
 			View::ObjectPattern { fields, .. } => {
 				let temp = self.temp();
-				let mut statements = vec![Expr::Let(temp, source.boxed())];
+				let mut statements = vec![Expr::Let(temp, self.push(source))];
 				let symbols: Vec<SymbolId> = (0..self.a.symbols.symbols().len())
 					.map(SymbolId::new)
 					.filter(|&symbol| self.a.symbols.symbol(symbol).decl_node == binding)
@@ -2720,12 +2777,11 @@ impl<'a> Lowerer<'a> {
 				for (field, symbol) in fields.iter().zip(symbols) {
 					let name: Arc<str> = Arc::from(self.tree.name(field.name));
 					let slot = self.bind(symbol);
-					statements.push(Expr::Let(
-						slot,
-						Expr::Field(Expr::Local(temp).boxed(), name, false).boxed(),
-					));
+					let local = self.push(Expr::Local(temp));
+					let field = self.push(Expr::Field(local, name, false));
+					statements.push(Expr::Let(slot, field));
 				}
-				Expr::Block(statements)
+				Expr::Block(self.push_all(statements))
 			}
 			_ => self.unsupported("this binding"),
 		}
@@ -2737,23 +2793,23 @@ impl<'a> Lowerer<'a> {
 			return match self.a.symbols.symbol_of_decl(pattern) {
 				Some(symbol) => {
 					let slot = self.bind(symbol);
-					Expr::Let(slot, source.boxed())
+					Expr::Let(slot, self.push(source))
 				}
 				None => self.unsupported("this pattern"),
 			};
 		};
 		let temp = self.temp();
-		let mut statements = vec![Expr::Let(temp, source.boxed())];
+		let mut statements = vec![Expr::Let(temp, self.push(source))];
 		for (position, element) in info.elements.iter().enumerate() {
 			let read = match element.field {
 				Some(field) => Expr::Field(
-					Expr::Local(temp).boxed(),
+					self.push(Expr::Local(temp)),
 					Arc::from(self.session.types.syms.resolve(field)),
 					false,
 				),
 				None => Expr::Index(
-					Expr::Local(temp).boxed(),
-					Expr::Const(Value::int(position as i64)).boxed(),
+					self.push(Expr::Local(temp)),
+					self.push(Expr::Const(Value::int(position as i64))),
 				),
 			};
 			let read = if element.absent {
@@ -2762,14 +2818,14 @@ impl<'a> Lowerer<'a> {
 					.map_or_else(Expr::none, |default| self.expr(default))
 			} else {
 				match element.default {
-					Some(default) => Expr::Fallback(read.boxed(), self.expr(default).boxed()),
+					Some(default) => Expr::Fallback(self.push(read), self.node(default)),
 					None => read,
 				}
 			};
 			match element.binding {
 				PatternBinding::Symbol(symbol) => {
 					let slot = self.bind(symbol);
-					statements.push(Expr::Let(slot, read.boxed()));
+					statements.push(Expr::Let(slot, self.push(read)));
 				}
 				PatternBinding::Nested(nested) => statements.push(self.destructure(nested, read)),
 				PatternBinding::None => {}
@@ -2783,14 +2839,17 @@ impl<'a> Lowerer<'a> {
 					// the fields not named by the pattern
 					self.unsupported("`...rest` of an object pattern")
 				}
-				_ => Expr::Index(
-					Expr::Local(temp).boxed(),
-					Expr::Range(Some(Expr::Const(Value::int(count)).boxed()), None, false).boxed(),
-				),
+				_ => {
+					let start = self.push(Expr::Const(Value::int(count)));
+					Expr::Index(
+						self.push(Expr::Local(temp)),
+						self.push(Expr::Range(Some(start), None, false)),
+					)
+				}
 			};
-			statements.push(Expr::Let(slot, rest.boxed()));
+			statements.push(Expr::Let(slot, self.push(rest)));
 		}
-		Expr::Block(statements)
+		Expr::Block(self.push_all(statements))
 	}
 }
 

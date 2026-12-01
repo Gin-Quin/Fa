@@ -591,7 +591,7 @@ fn chained_string_views_respect_a_small_evaluation_budget() {
 		let node = (0..tree.nodes.len())
 			.find(|&node| tree.text(node) == expression)
 			.unwrap();
-		let (expr, slots) = Lowerer::new(&session, file, tree, session.analysis(file))
+		let code = Lowerer::new(&session, file, tree, session.analysis(file))
 			.compile_time_expression(NodeId::new(node))
 			.unwrap();
 		let limits = Limits {
@@ -599,7 +599,7 @@ fn chained_string_views_respect_a_small_evaluation_budget() {
 			..Limits::default()
 		};
 		assert_eq!(
-			Interpreter::new(&mut NoHost, limits).evaluate(&expr, slots),
+			Interpreter::new(&mut NoHost, limits).evaluate(std::sync::Arc::new(code)),
 			Ok(expected)
 		);
 	}

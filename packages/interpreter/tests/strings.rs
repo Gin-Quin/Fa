@@ -1,6 +1,9 @@
+use std::cell::RefCell;
 use std::sync::Arc;
 
-use fa_interpreter::ir::{Expr, FnKey, Function, GlobalKey, Item, Part, Place, Step, TypeTest};
+use fa_interpreter::ir::{
+	Expr, FnKey, Function, GlobalKey, Item, Node, Part, Place, Step, TypeTest,
+};
 use fa_interpreter::text::Text;
 use fa_interpreter::{Error, Host, Interpreter, Limits, Value};
 
@@ -14,8 +17,38 @@ impl Host for NoHost {
 	}
 }
 
+thread_local! {
+	/// The expressions of the code being built, children first.
+	static NODES: RefCell<Vec<Expr>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Adds an expression to the code being built: its index.
+fn node(expr: Expr) -> Node {
+	NODES.with(|nodes| {
+		let mut nodes = nodes.borrow_mut();
+		nodes.push(expr);
+		nodes.len() - 1
+	})
+}
+
+fn nodes(exprs: Vec<Expr>) -> Vec<Node> {
+	exprs.into_iter().map(node).collect()
+}
+
 fn run(expr: Expr, slots: u32) -> Result<Value, Error> {
-	Interpreter::new(&mut NoHost, Limits::default()).evaluate(&expr, slots)
+	run_with(expr, slots, Limits::default())
+}
+
+/// Runs the code built so far, `expr` last.
+fn run_with(expr: Expr, slots: u32, limits: Limits) -> Result<Value, Error> {
+	let body = node(expr);
+	let code = Function {
+		slots,
+		nodes: NODES.with(RefCell::take),
+		body,
+		..Function::default()
+	};
+	Interpreter::new(&mut NoHost, limits).evaluate(Arc::new(code))
 }
 fn value(v: Value) -> Expr {
 	Expr::Const(v)
@@ -31,7 +64,7 @@ fn bytes(b: &[u8]) -> Value {
 }
 fn call(path: &'static str, args: Vec<Value>) -> Result<Value, Error> {
 	run(
-		Expr::Builtin(path, args.into_iter().map(value).collect()),
+		Expr::Builtin(path, nodes(args.into_iter().map(value).collect())),
 		0,
 	)
 }
@@ -41,7 +74,7 @@ fn slice(s: Value, from: Option<i64>, to: Option<i64>, inclusive: bool) -> Resul
 		end: to.map(Into::into),
 		inclusive,
 	};
-	run(Expr::Index(value(s).boxed(), value(range).boxed()), 0)
+	run(Expr::Index(node(value(s)), node(value(range))), 0)
 }
 
 #[test]
@@ -85,10 +118,7 @@ fn indexing_slicing_and_optional_access_preserve_lone_surrogates() {
 	] {
 		assert_eq!(
 			run(
-				Expr::Index(
-					value(text.clone()).boxed(),
-					value(Value::int(index)).boxed()
-				),
+				Expr::Index(node(value(text.clone())), node(value(Value::int(index)))),
 				0
 			),
 			Ok(units(&[unit]))
@@ -139,26 +169,25 @@ fn concatenation_templates_and_to_string_join_pairs() {
 		Ok(high.clone())
 	);
 	let expr = Expr::Template(vec![
-		Part::Value(value(high.clone())),
-		Part::Value(value(low.clone())),
+		Part::Value(node(value(high.clone()))),
+		Part::Value(node(value(low.clone()))),
 	]);
 	assert_eq!(run(expr, 0), Ok(string("😀")));
 	let place = Place {
 		slot: 0,
 		steps: vec![],
 	};
-	let expr = Expr::Block(vec![
-		Expr::Let(0, value(high.clone()).boxed()),
+	let expr = Expr::Block(nodes(vec![
+		Expr::Let(0, node(value(high.clone()))),
 		Expr::Assign(
 			place.clone(),
-			Expr::Template(vec![
-				Part::Value(Expr::Read(place)),
-				Part::Value(value(low.clone())),
-			])
-			.boxed(),
+			node(Expr::Template(vec![
+				Part::Value(node(Expr::Read(place))),
+				Part::Value(node(value(low.clone()))),
+			])),
 		),
 		Expr::Local(0),
-	]);
+	]));
 	assert_eq!(run(expr, 1), Ok(string("😀")));
 	assert_eq!(
 		call(
@@ -183,7 +212,7 @@ fn ordering_is_by_code_unit_and_equality_does_not_normalize() {
 	] {
 		assert_eq!(
 			run(
-				Expr::Compare(CompareOp::Less, value(a).boxed(), value(b).boxed()),
+				Expr::Compare(CompareOp::Less, node(value(a)), node(value(b))),
 				0
 			),
 			Ok(Value::Boolean(true))
@@ -393,21 +422,24 @@ fn string_loops_use_code_points_and_code_unit_indices() {
 		steps: vec![],
 	};
 	let input = units(&[0xe9, 0x65e5, 0xd83d, 0xde00, 0xd800, 97]);
-	let expr = Expr::Block(vec![
-		Expr::Let(0, Expr::Array(vec![]).boxed()),
+	let expr = Expr::Block(nodes(vec![
+		Expr::Let(0, node(Expr::Array(vec![]))),
 		Expr::For {
+			utf8: false,
 			item: Some(1),
 			index: Some(2),
-			iterable: value(input).boxed(),
-			body: Expr::Mutate(
+			iterable: node(value(input)),
+			body: node(Expr::Mutate(
 				"Array#push",
 				out.clone(),
-				vec![Expr::Tuple(vec![Expr::Local(1), Expr::Local(2)])],
-			)
-			.boxed(),
+				vec![node(Expr::Tuple(vec![
+					node(Expr::Local(1)),
+					node(Expr::Local(2)),
+				]))],
+			)),
 		},
 		Expr::Read(out),
-	]);
+	]));
 	let expected = [
 		(string("é"), 0),
 		(string("日"), 1),
@@ -430,7 +462,7 @@ fn bytes_are_distinct_compact_values_with_independent_copies() {
 		(TypeTest::String, false),
 	] {
 		assert_eq!(
-			run(Expr::Is(value(data.clone()).boxed(), test, false), 0),
+			run(Expr::Is(node(value(data.clone())), test, false), 0),
 			Ok(Value::Boolean(expected))
 		);
 	}
@@ -484,20 +516,20 @@ fn bytes_are_distinct_compact_values_with_independent_copies() {
 	let place = Place {
 		slot: 1,
 		steps: vec![
-			Step::Index(value(Value::Range {
+			Step::Index(node(value(Value::Range {
 				start: Some(1.into()),
 				end: Some(3.into()),
 				inclusive: false,
-			})),
-			Step::Index(value(Value::int(-1))),
+			}))),
+			Step::Index(node(value(Value::int(-1)))),
 		],
 	};
-	let expr = Expr::Block(vec![
-		Expr::Let(0, value(data.clone()).boxed()),
-		Expr::Let(1, Expr::Local(0).boxed()),
-		Expr::Assign(place, value(Value::int(255)).boxed()),
-		Expr::Tuple(vec![Expr::Local(0), Expr::Local(1)]),
-	]);
+	let expr = Expr::Block(nodes(vec![
+		Expr::Let(0, node(value(data.clone()))),
+		Expr::Let(1, node(Expr::Local(0))),
+		Expr::Assign(place, node(value(Value::int(255)))),
+		Expr::Tuple(vec![node(Expr::Local(0)), node(Expr::Local(1))]),
+	]));
 	assert_eq!(
 		run(expr, 2),
 		Ok(Value::Tuple(Arc::new(vec![data, bytes(&[1, 2, 255])])))
@@ -562,31 +594,31 @@ fn allocation_limits_cover_strings_bytes_and_expansions() {
 			],
 		),
 	] {
-		let expr = Expr::Builtin(path, args.into_iter().map(value).collect());
+		let expr = Expr::Builtin(path, nodes(args.into_iter().map(value).collect()));
 		assert_eq!(
-			Interpreter::new(&mut NoHost, limits).evaluate(&expr, 0),
+			run_with(expr, 0, limits),
 			Err(Error::Memory(1024)),
 			"{path}"
 		);
 	}
 	let empty = Expr::Builtin(
 		"String#repeat",
-		vec![value(string("")), value(Value::Integer(ethnum::I256::MAX))],
+		vec![
+			node(value(string(""))),
+			node(value(Value::Integer(ethnum::I256::MAX))),
+		],
 	);
-	assert_eq!(
-		Interpreter::new(&mut NoHost, limits).evaluate(&empty, 0),
-		Ok(string(""))
-	);
+	assert_eq!(run_with(empty, 0, limits), Ok(string("")));
 }
 
 #[test]
 fn spreading_strings_walks_points_and_bytes_walks_bytes() {
-	let expr = Expr::Array(vec![Item::Spread(value(string("é日😀")))]);
+	let expr = Expr::Array(vec![Item::Spread(node(value(string("é日😀"))))]);
 	assert_eq!(
 		run(expr, 0),
 		Ok(Value::array(vec![string("é"), string("日"), string("😀")]))
 	);
-	let expr = Expr::Array(vec![Item::Spread(value(bytes(&[195, 169])))]);
+	let expr = Expr::Array(vec![Item::Spread(node(value(bytes(&[195, 169]))))]);
 	assert_eq!(
 		run(expr, 0),
 		Ok(Value::array(vec![Value::int(195), Value::int(169)]))
@@ -600,21 +632,24 @@ fn utf8_loops_and_point_counts_do_not_allocate_their_views() {
 		slot: 0,
 		steps: vec![],
 	};
-	let expr = Expr::Block(vec![
-		Expr::Let(0, Expr::Array(vec![]).boxed()),
-		Expr::ForUtf8 {
+	let expr = Expr::Block(nodes(vec![
+		Expr::Let(0, node(Expr::Array(vec![]))),
+		Expr::For {
+			utf8: true,
 			item: Some(1),
 			index: Some(2),
-			iterable: value(source).boxed(),
-			body: Expr::Mutate(
+			iterable: node(value(source)),
+			body: node(Expr::Mutate(
 				"Array#push",
 				out.clone(),
-				vec![Expr::Tuple(vec![Expr::Local(1), Expr::Local(2)])],
-			)
-			.boxed(),
+				vec![node(Expr::Tuple(vec![
+					node(Expr::Local(1)),
+					node(Expr::Local(2)),
+				]))],
+			)),
 		},
 		Expr::Read(out),
-	]);
+	]));
 	let expected = "é日😀�"
 		.as_bytes()
 		.iter()
@@ -632,21 +667,16 @@ fn utf8_loops_and_point_counts_do_not_allocate_their_views() {
 		memory: 1024,
 		..Limits::default()
 	};
-	let looped = Expr::ForUtf8 {
+	let looped = Expr::For {
+		utf8: true,
 		item: None,
 		index: None,
-		iterable: value(large.clone()).boxed(),
-		body: Expr::Break(None).boxed(),
+		iterable: node(value(large.clone())),
+		body: node(Expr::Break(None)),
 	};
-	assert_eq!(
-		Interpreter::new(&mut NoHost, limits).evaluate(&looped, 0),
-		Ok(Value::None)
-	);
-	let count = Expr::Builtin("String#codePointCount", vec![value(large)]);
-	assert_eq!(
-		Interpreter::new(&mut NoHost, limits).evaluate(&count, 0),
-		Ok(Value::int(10_000))
-	);
+	assert_eq!(run_with(looped, 0, limits), Ok(Value::None));
+	let count = Expr::Builtin("String#codePointCount", vec![node(value(large))]);
+	assert_eq!(run_with(count, 0, limits), Ok(Value::int(10_000)));
 }
 
 #[test]
@@ -722,26 +752,23 @@ fn byte_copy_on_write_is_checked_before_allocating() {
 	let data = bytes(&vec![0; 4096]);
 	let place = Place {
 		slot: 0,
-		steps: vec![Step::Index(value(Value::int(0)))],
+		steps: vec![Step::Index(node(value(Value::int(0))))],
 	};
-	let expr = Expr::Block(vec![
-		Expr::Let(0, value(data).boxed()),
-		Expr::Assign(place, value(Value::int(255)).boxed()),
-	]);
+	let expr = Expr::Block(nodes(vec![
+		Expr::Let(0, node(value(data))),
+		Expr::Assign(place, node(value(Value::int(255)))),
+	]));
 	let limits = Limits {
 		memory: 1024,
 		..Limits::default()
 	};
-	assert_eq!(
-		Interpreter::new(&mut NoHost, limits).evaluate(&expr, 1),
-		Err(Error::Memory(1024))
-	);
+	assert_eq!(run_with(expr, 1, limits), Err(Error::Memory(1024)));
 }
 
 #[test]
 fn composite_interpolation_preserves_raw_units_until_output() {
 	let composite = Value::array(vec![units(&[0xd800])]);
-	let formatted = run(Expr::Template(vec![Part::Value(value(composite))]), 0).unwrap();
+	let formatted = run(Expr::Template(vec![Part::Value(node(value(composite)))]), 0).unwrap();
 	assert_eq!(formatted, units(&[91, 34, 0xd800, 34, 93]));
 	assert_eq!(formatted.to_text(), "[\"�\"]");
 }
@@ -758,10 +785,7 @@ fn slices_check_their_output_before_copying() {
 			end: Some(2000.into()),
 			inclusive: false,
 		};
-		let expr = Expr::Index(value(input).boxed(), value(range).boxed());
-		assert_eq!(
-			Interpreter::new(&mut NoHost, limits).evaluate(&expr, 0),
-			Err(Error::Memory(1024))
-		);
+		let expr = Expr::Index(node(value(input)), node(value(range)));
+		assert_eq!(run_with(expr, 0, limits), Err(Error::Memory(1024)));
 	}
 }

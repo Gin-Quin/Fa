@@ -22,18 +22,20 @@ impl Host for Recursive {
 
 #[test]
 fn explicit_call_frames_are_checked_against_the_heap_budget() {
+	// `forever()`, whose body calls `forever()`
+	let call = Function {
+		nodes: vec![Expr::CallFunction(FnKey(0, 0), Vec::new())],
+		body: 0,
+		..Function::default()
+	};
 	let mut host = Recursive(Arc::new(Function {
 		name: "forever".into(),
-		params: Vec::new(),
-		captures: Vec::new(),
-		slots: 0,
-		body: Expr::CallFunction(FnKey(0, 0), Vec::new()),
+		..call.clone()
 	}));
 	let limits = Limits {
 		memory: 64 << 10,
 		..Limits::default()
 	};
-	let result = Interpreter::new(&mut host, limits)
-		.evaluate(&Expr::CallFunction(FnKey(0, 0), Vec::new()), 0);
+	let result = Interpreter::new(&mut host, limits).evaluate(Arc::new(call));
 	assert_eq!(result, Err(Error::Memory(64 << 10)));
 }

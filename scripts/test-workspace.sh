@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# Runs every test of the workspace, as `cargo test --workspace` does, with the test binaries running
+# concurrently: at most FA_TEST_JOBS binaries at once (default 3), the longest of the previous complete
+# run first (binaries without a recorded time start before the others), the doc tests as one more job.
+# Each binary runs alone, from its package's folder, as cargo runs it; its output is printed in one
+# block when it ends. The arguments are given to every binary (`-- <arguments>` of cargo test).
+# Exits with 1 if the build or any test failed.
+set -uo pipefail
+
+jobs=${FA_TEST_JOBS:-3}
+root=$(cd "$(dirname "$0")/.." && pwd)
+cd "$root" || exit 1
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/fa-test-workspace.XXXXXX")
+trap 'rm -rf "$scratch"' EXIT
+
+cargo test --workspace --no-run --message-format=json-render-diagnostics >"$scratch/build.json" || exit 1
+target=$(cargo metadata --format-version=1 --no-deps | jq -r .target_directory)
+times="$target/test-workspace-times.tsv"
+touch "$times" "$scratch/results"
+
+# One line per binary: the options of cargo test that run it alone (its key), its name as cargo
+# prints it, its package's folder, its executable.
+jq -r 'select(.reason == "compiler-artifact" and .executable != null and .profile.test)
+	| (.package_id | capture("#(?<name>[^@]+)@").name) as $package
+	| (.manifest_path | rtrimstr("/Cargo.toml")) as $folder
+	| (.target.src_path | ltrimstr($folder + "/")) as $source
+	| .executable as $executable
+	| if .target.kind == ["test"] then ["--test " + .target.name, $source]
+	  elif .target.kind == ["bin"] then ["--bin " + .target.name, "unittests " + $source]
+	  else ["--lib", "unittests " + $source] end
+	| ["-p " + $package + " " + .[0], .[1], $folder, $executable] | @tsv' "$scratch/build.json" \
+	>"$scratch/binaries.tsv" && [ -s "$scratch/binaries.tsv" ] || exit 1
+printf -- '--workspace --doc\tdoc tests\t%s\tdoc\n' "$root" >>"$scratch/binaries.tsv"
+
+# Longest recorded first, unknown ones before every known one, so a new binary never starts last.
+awk -F '\t' 'FILENAME == ARGV[1] { seconds[$1] = $2; next } { print (($1 in seconds) ? seconds[$1] : 1e9) "\t" $0 }' \
+	"$times" "$scratch/binaries.tsv" | sort -t $'\t' -k1,1gr | cut -f2- >"$scratch/order.tsv"
+
+run_binary() {
+	local key=$1 display=$2 folder=$3 executable=$4 output status start=$SECONDS
+	shift 4
+	output="$scratch/$(printf '%s' "$key" | tr -c 'a-zA-Z0-9_-' _).log"
+	if [ "$executable" = doc ]; then
+		cargo test --workspace --doc -- "$@" >"$output" 2>&1 </dev/null
+	else
+		(cd "$folder" && CARGO_MANIFEST_DIR="$folder" "$executable" "$@") \
+			>"$output" 2>&1 </dev/null
+	fi
+	status=$?
+	(
+		flock 9
+		[ "$executable" = doc ] || printf '     Running %s (%s)\n' "$display" "${executable#"$root"/}"
+		cat "$output"
+		printf '%s\t%s\n' "$key" "$((SECONDS - start))" >>"$scratch/times.tsv"
+		if [ "$status" != 0 ]; then
+			printf 'error: test failed, to rerun pass `%s`\n\n' "$key"
+			printf '%s\n' "$key" >>"$scratch/failed"
+		fi
+		grep -h '^test result:' "$output" >>"$scratch/results"
+	) 9>"$scratch/lock"
+}
+
+running=0
+while IFS=$'\t' read -r key display folder executable; do
+	if [ "$running" -ge "$jobs" ]; then
+		wait -n
+		running=$((running - 1))
+	fi
+	running=$((running + 1))
+	run_binary "$key" "$display" "$folder" "$executable" "$@" &
+done <"$scratch/order.tsv"
+wait
+
+# Durations of a complete run only: a filtered one would reorder the next runs.
+if [ $# = 0 ]; then
+	awk -F '\t' '!seen[$1]++' "$scratch/times.tsv" "$times" >"$scratch/merged.tsv" && mv "$scratch/merged.tsv" "$times"
+fi
+awk '{ passed += $4; failed += $6; ignored += $8 }
+	END { printf "\nworkspace: %d test results, %d passed; %d failed; %d ignored\n", NR, passed, failed, ignored }' \
+	"$scratch/results"
+if [ -s "$scratch/failed" ]; then
+	printf 'error: %d test binaries failed:\n' "$(wc -l <"$scratch/failed")"
+	sed 's/^/    /' "$scratch/failed"
+	exit 1
+fi
+exit 0

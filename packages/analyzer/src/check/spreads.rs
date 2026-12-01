@@ -128,7 +128,7 @@ impl Walker<'_> {
 
 	/// The public data fields a spread value brings (an object, or a member
 	/// with object data); none for anything else (`E-OBJ-9`, reported later).
-	fn spread_source_fields(&self, ty: TypeId) -> Vec<FieldEntry> {
+	pub(super) fn spread_source_fields(&self, ty: TypeId) -> Vec<FieldEntry> {
 		let object = match self.s.types.kind(self.s.types.unfold(ty)) {
 			TypeKind::Member(nominal, index) => self.s.types.payload(nominal, index),
 			_ => self.s.types.unfold(ty),

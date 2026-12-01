@@ -38,11 +38,24 @@ function readers = () => {
 		console.log(data.descriptor, descriptor)
 	}
 }
+type Labelled = {
+	label: String
+	#handle: Handle
+	function make = (label: String, descriptor: Int32): Labelled => Labelled { label, #handle = Handle { descriptor } }
+}
+function projections = () => {
+	let labelled = Labelled.make("public", 8)
+	let plain = { ...labelled }
+	let token = Token {}
+	let empty = { ...token }
+	console.log(plain.label, empty)
+}
 async function main = () throws ChannelClosed => {
 	try await sendHandle()
 	try await sendTask()
 	copyableParts()
 	readers()
+	projections()
 	let numbers = [1, 2]
 	console.log(Array.from(numbers), numbers.filter((number) => number > 1))
 }
@@ -58,9 +71,16 @@ try await main()
 -- prints: closed 5
 -- prints: closed 6
 -- prints: closed 4
+-- prints: public {}
+-- prints: closed token
+-- prints: closed 8
 -- prints: [1, 2] [2]
 -- file: Handle.foreign.fa
 export type = {
 	descriptor: Int32
 	function destroy = (self) => console.log("closed {self.descriptor}")
+}
+-- file: Token.foreign.fa
+export type = {
+	function destroy = (self) => console.log("closed token")
 }

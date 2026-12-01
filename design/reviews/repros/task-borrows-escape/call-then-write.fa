@@ -1,0 +1,9 @@
+async function upload = (scores: Array<Integer>): Integer => scores.length
+function spawn = (scores: Array<Integer>): Task<Integer> => start upload(scores)
+async function main = () => {
+	mutable scores = [1, 2, 3]
+	let task = spawn(scores)
+	scores.push(4)
+	console.log(await task)
+}
+await main()

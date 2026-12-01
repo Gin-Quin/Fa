@@ -44,7 +44,7 @@ let { retries = 3, verbose, timeout = 30 } = options
 
 ### Rest
 
-`...rest` collects the remaining fields into a new object, or remaining items into a new array. It owns those values, even with `use`. Ordinary data copies; structures must move from an exclusive last-use owner or be explicitly copied, and unique values cannot be duplicated. Write `copy` on the source when keeping it usable and an extracted/rest value is a structure:
+`...rest` collects the remaining fields into a new object, or remaining items into a new array. It owns those values, even with `use`. Ordinary data copies; structures must move from an exclusive last-use owner or be explicitly copied, and unique values cannot be duplicated: a pattern can't bind a value that can't be copied, such as a task or a resource (`MEM003`); bind the whole value, then take the field directly (`let handle = holder.handle`). Write `copy` on the source when keeping it usable and an extracted/rest value is a structure:
 
 ```fa
 let { name, ...details } = copy person -- `details` has every field of `person` except `name`

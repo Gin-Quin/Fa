@@ -50,9 +50,13 @@ unsafe extern "C" {
 }
 
 /// The version of the objects: a cached object of another version of the
-/// compiler is never reused.
-const VERSION: &str = concat!(
+/// compiler, or of a compiler whose backend was edited, is never reused.
+pub(crate) const VERSION: &str = concat!(
 	env!("CARGO_PKG_VERSION"),
+	// every file of the backend (`build.rs`): an edit of the code that turns
+	// a module into an object invalidates the cached objects
+	"-backend-",
+	env!("FA_BACKEND_FINGERPRINT"),
 	"-split-7-platform-1-effects-1-errors-1-regions-1-packed-capacity-1-frame-1-sync-payload-1-region-string-view-1-region-edges-1-inline-length-4-template-size-1-coroutine-decimal-1-frozen-ascii-2-array-capacities-1-strings-review-6-map-probes-3-key32-sentinel-3-map-headers-3-map-positive-probes-1-map-scalar64-1-map-generic-layout-2-unique-sections-1-reference-results-8-links-inline-merge-2-links-strings-merge-1-reference-views-1-array-extents-1-growing-bulk-cache-1-arithmetic-width-1-union-key-equality-1"
 );
 

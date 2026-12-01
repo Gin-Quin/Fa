@@ -409,12 +409,9 @@ pub(crate) fn with_module<R>(
 /// when what an entry holds changes meaning.
 const OBJECT_CACHE_FORMAT: &str = "whole-module-1";
 
-/// The entry of the object cache for a verified module before any pass: its
-/// key is the module (the program and the runtime linked in, as bitcode),
-/// the target and the options that reach LLVM (`options_key`: the compiler's
-/// version, the machine, the pipeline), the asynchronous mode, the LLVM
-/// version and [`OBJECT_CACHE_FORMAT`]. None without a cache, for the JIT,
-/// or when the optimized IR is written.
+/// The entry of the object cache for a verified module before any pass,
+/// named by [`module_key`]. None without a cache, for the JIT, or when the
+/// optimized IR is written.
 fn object_cache_entry(
 	module: &Module<'_>,
 	target: Target,
@@ -426,8 +423,31 @@ fn object_cache_entry(
 		.object_cache
 		.filter(|_| !options.emit_ir && !emulated_tls)?;
 	prune_object_cache(cache);
+	let key = module_key(
+		module,
+		target,
+		options,
+		asynchronous,
+		&SplitOptions::default(),
+	);
+	Some(cache.join(format!("{}-{key:016x}.o", target.name())))
+}
+
+/// The key of a module's object: the module (the program and the runtime
+/// linked in, as bitcode), `options_key` (the compiler's `VERSION`, which
+/// holds the fingerprint of the backend's code: the pipelines, the passes,
+/// the target machines and the shim that interpret the options; the
+/// runtime's IR, the target and the options' values), the asynchronous
+/// mode, the LLVM version and [`OBJECT_CACHE_FORMAT`].
+fn module_key(
+	module: &Module<'_>,
+	target: Target,
+	options: &Options,
+	asynchronous: bool,
+	split: &SplitOptions,
+) -> u64 {
 	let mut hasher = StableHasher::default();
-	options_key(target, options, &SplitOptions::default(), &mut hasher);
+	options_key(target, options, split, &mut hasher);
 	OBJECT_CACHE_FORMAT.hash(&mut hasher);
 	inkwell::support::get_llvm_version().hash(&mut hasher);
 	asynchronous.hash(&mut hasher);
@@ -435,7 +455,7 @@ fn object_cache_entry(
 		.write_bitcode_to_memory()
 		.as_slice()
 		.hash(&mut hasher);
-	Some(cache.join(format!("{}-{:016x}.o", target.name(), hasher.finish())))
+	hasher.finish()
 }
 
 /// The checksum that ends an entry of the object cache.
@@ -446,10 +466,11 @@ fn checksum(bytes: &[u8]) -> [u8; 8] {
 }
 
 /// The object of an entry of the object cache (its bytes followed by their
-/// checksum), marked as used; None when missing, truncated or corrupted.
+/// checksum), marked as used; None when missing, empty, truncated or
+/// corrupted.
 fn cached_object(entry: &Path) -> Option<Vec<u8>> {
 	let mut bytes = fs::read(entry).ok()?;
-	let length = bytes.len().checked_sub(8)?;
+	let length = bytes.len().checked_sub(8).filter(|&length| length > 0)?;
 	if checksum(&bytes[..length]) != bytes[length..] {
 		return None;
 	}
@@ -763,4 +784,48 @@ pub fn lowered_ir(path: &Path, target: Target, options: &Options) -> Result<Stri
 /// on native, with Node (or Bun, or `$FA_JS_RUNTIME`) and the loader on wasm.
 pub fn run(artifact: &Artifact, arguments: &[&str]) -> Result<Output, Error> {
 	link::run(artifact, arguments)
+}
+
+#[cfg(test)]
+mod object_cache_tests {
+	use super::*;
+
+	fn key(module: &Module<'_>, split: &SplitOptions) -> u64 {
+		module_key(module, Target::Native, &Options::default(), false, split)
+	}
+
+	#[test]
+	fn the_key_holds_the_backend_and_the_module() {
+		let context = Context::create();
+		let module = context.create_module("program");
+		let base = key(&module, &SplitOptions::default());
+		assert_eq!(base, key(&module, &SplitOptions::default()));
+		// the same bitcode and options from an edited backend
+		assert!(crate::units::VERSION.contains(env!("FA_BACKEND_FINGERPRINT")));
+		let edited_backend = SplitOptions {
+			cache_version: Some("another backend fingerprint"),
+			..SplitOptions::default()
+		};
+		assert_ne!(base, key(&module, &edited_backend));
+		// a function added to the module, as by an edit of the runtime
+		module.add_function("fa_helper", context.void_type().fn_type(&[], false), None);
+		assert_ne!(base, key(&module, &SplitOptions::default()));
+	}
+
+	#[test]
+	fn an_entry_without_an_object_is_a_miss() {
+		let folder = std::env::temp_dir().join(format!("fa-object-entry-{}", std::process::id()));
+		fs::create_dir_all(&folder).unwrap();
+		let entry = folder.join("entry.o");
+		// a valid checksum of an empty object
+		fs::write(&entry, checksum(&[])).unwrap();
+		assert_eq!(cached_object(&entry), None);
+		fs::write(
+			&entry,
+			[b"object".as_slice(), &checksum(b"object")].concat(),
+		)
+		.unwrap();
+		assert_eq!(cached_object(&entry).as_deref(), Some(b"object".as_slice()));
+		fs::remove_dir_all(&folder).unwrap();
+	}
 }

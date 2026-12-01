@@ -4012,6 +4012,17 @@ Follow-up to M4 (`5b23d439`), keeping the analyzer as the single authority for e
   constant `OBJECT_CACHE_FORMAT` (bump it when an entry changes meaning), the LLVM version, the
   resolved asynchronous mode, and the module's bitcode (the program and the runtime linked in).
   One `StableHasher` for both caches. Not cached: the JIT (in-memory objects) and `emit_ir`.
+- **The backend's fingerprint (lead, after the review)**: option values are not enough, the code
+  that interprets them (pipelines, pre- and post-passes, target machines, the shim) changes too.
+  `build.rs` hashes every file of `src/`, `shim/` and `runtime/` and the workspace `Cargo.lock`
+  (with `rerun-if-changed` on those folders: no list of files to maintain) into
+  `FA_BACKEND_FINGERPRINT`, which `VERSION` holds: all three caches (whole modules, units,
+  runtime) miss after any edit of the backend. An edit of the analyzer, the JavaScript generator
+  or the tools keeps them warm. The script now runs on every backend edit, so it compiles the C++
+  shim again only when the shim or its command changed.
+- **`Options::object_cache` stays `Option<&'static Path>`** (the review's minor point): `Options`
+  is `Copy` and copied by value in about a hundred places; every wired folder is a literal
+  (`concat!(env!("CARGO_TARGET_TMPDIR"), …)`), so nothing leaks outside the cache's own tests.
 - **Entries**: `<target>-<key>.o`, the object followed by an 8-byte checksum; a missing,
   truncated or corrupted entry is a miss and is written again (unique name, then `rename`).
   The first use of a folder in a process removes the entries not used for 7 days; a hit

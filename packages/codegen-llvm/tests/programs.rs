@@ -249,6 +249,10 @@ mod with_llvm {
 			} else {
 				fa_codegen_llvm::OptLevel::default()
 			},
+			object_cache: Some(std::path::Path::new(concat!(
+				env!("CARGO_TARGET_TMPDIR"),
+				"/fa-objects"
+			))),
 			..Options::default()
 		};
 		let compiled = if program.files.is_empty() {

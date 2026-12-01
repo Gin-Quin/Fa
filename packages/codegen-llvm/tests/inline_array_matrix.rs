@@ -244,6 +244,10 @@ mod with_llvm {
 			} else {
 				OptLevel::O3
 			},
+			object_cache: Some(std::path::Path::new(concat!(
+				env!("CARGO_TARGET_TMPDIR"),
+				"/fa-objects"
+			))),
 			..Options::default()
 		};
 		let output = path.with_extension(format!("{}-O{level}", target.name()));

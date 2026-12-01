@@ -186,6 +186,10 @@ fn run_shard(index: usize, program: &Path, scratch: &Path, full: bool) -> Vec<St
 				let options = Options {
 					opt_level,
 					leak_check: true,
+					object_cache: Some(std::path::Path::new(concat!(
+						env!("CARGO_TARGET_TMPDIR"),
+						"/fa-objects"
+					))),
 					..Options::default()
 				};
 				let destination = scratch.join(format!("{index}-{}-{opt_level:?}", target.name()));

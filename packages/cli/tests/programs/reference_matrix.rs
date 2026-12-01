@@ -673,6 +673,10 @@ fn generated_reference_matrix() {
 			session.analyze_file(file);
 			let options = fa_codegen_llvm::Options {
 				leak_check: true,
+				object_cache: Some(std::path::Path::new(concat!(
+					env!("CARGO_TARGET_TMPDIR"),
+					"/fa-objects"
+				))),
 				..Default::default()
 			};
 			let artifact = match fa_codegen_llvm::compile(

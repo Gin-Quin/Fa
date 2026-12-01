@@ -112,6 +112,10 @@ fn assert_program(
 			overflow_checks,
 			leak_check: true,
 			asynchronous: Some(false),
+			object_cache: Some(std::path::Path::new(concat!(
+				env!("CARGO_TARGET_TMPDIR"),
+				"/fa-objects"
+			))),
 			..Options::default()
 		},
 		output,

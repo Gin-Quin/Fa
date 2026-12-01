@@ -181,6 +181,11 @@ impl<'a> Lowerer<'a> {
 		exprs.into_iter().map(|expr| self.push(expr)).collect()
 	}
 
+	/// A block of `statements`, added in order.
+	fn block(&mut self, statements: Vec<Expr>) -> Expr {
+		Expr::Block(self.push_all(statements))
+	}
+
 	/// The lowered function of `params` and `body`, owning the expressions.
 	fn finish(
 		mut self,
@@ -322,7 +327,7 @@ impl<'a> Lowerer<'a> {
 			body
 		} else {
 			prologue.push(body);
-			Expr::Block(self.push_all(prologue))
+			self.block(prologue)
 		};
 		Some(self.finish(name, params, captures, body))
 	}
@@ -804,9 +809,9 @@ impl<'a> Lowerer<'a> {
 		self.expr(body)
 	}
 
-	/// Lowers an expression or a statement.
+	/// Lowers an expression or a statement (its children are added to `nodes`).
 	#[expect(deprecated, reason = "raw: 3")]
-	pub fn expr(&mut self, n: NodeId) -> Expr {
+	fn expr(&mut self, n: NodeId) -> Expr {
 		if let Some(&(_, slot)) = self.chain_values.iter().rev().find(|&&(node, _)| node == n) {
 			return Expr::Local(slot);
 		}
@@ -1200,7 +1205,7 @@ impl<'a> Lowerer<'a> {
 		let (mut statements, place) = self.target_first(target, place);
 		let assignment = self.compound_step(op, target, place, value);
 		statements.push(assignment);
-		Expr::Block(self.push_all(statements))
+		self.block(statements)
 	}
 
 	/// `place op= value`, the keys of `place` already evaluated.
@@ -1433,7 +1438,7 @@ impl<'a> Lowerer<'a> {
 									false,
 								),
 							];
-							Expr::Block(self.push_all(statements))
+							self.block(statements)
 						}
 					}
 					_ => self.unsupported("a reference to this constant"),
@@ -1454,7 +1459,7 @@ impl<'a> Lowerer<'a> {
 						Expr::Let(slot, self.push(owner)),
 						Expr::Borrow(Place { slot, steps }, false),
 					];
-					Expr::Block(self.push_all(statements))
+					self.block(statements)
 				}
 			}
 			View::Index { target, index } => {
@@ -1472,7 +1477,7 @@ impl<'a> Lowerer<'a> {
 							false,
 						),
 					];
-					Expr::Block(self.push_all(statements))
+					self.block(statements)
 				}
 			}
 			_ => {
@@ -1495,7 +1500,7 @@ impl<'a> Lowerer<'a> {
 							false,
 						),
 					];
-					Expr::Block(self.push_all(statements))
+					self.block(statements)
 				}
 			}
 		}
@@ -1524,7 +1529,7 @@ impl<'a> Lowerer<'a> {
 				Expr::Let(slot, self.push(owner)),
 				Expr::BorrowBuiltin(path, Place { slot, steps }, values),
 			];
-			Expr::Block(self.push_all(statements))
+			self.block(statements)
 		}
 	}
 
@@ -1538,7 +1543,7 @@ impl<'a> Lowerer<'a> {
 				let (mut statements, place) = self.target_first(target, place);
 				let value = self.expr(value);
 				statements.push(Expr::Assign(place, self.push(value)));
-				Expr::Block(self.push_all(statements))
+				self.block(statements)
 			}
 			None => match self.module_target(target) {
 				Some(name) => self.impure(format!("a change of the module-level `{name}`")),
@@ -1581,7 +1586,7 @@ impl<'a> Lowerer<'a> {
 			assignments.push(Expr::Assign(field_place, self.push(Expr::Local(slot))));
 		}
 		statements.extend(assignments);
-		Expr::Block(self.push_all(statements))
+		self.block(statements)
 	}
 
 	/// A function literal: a closure over the slots of its captures.
@@ -1655,7 +1660,7 @@ impl<'a> Lowerer<'a> {
 			None,
 		);
 		let statements = vec![Expr::Let(temp, self.push(value)), done, bind, body];
-		let block = Expr::Block(self.push_all(statements));
+		let block = self.block(statements);
 		Expr::Loop(self.push(block))
 	}
 
@@ -1727,10 +1732,7 @@ impl<'a> Lowerer<'a> {
 		};
 		let body = self.expr(body);
 		let body = match prologue {
-			Some(prologue) => {
-				let statements = vec![prologue, body];
-				Expr::Block(self.push_all(statements))
-			}
+			Some(prologue) => self.block(vec![prologue, body]),
 			None => body,
 		};
 		Expr::For {
@@ -1909,7 +1911,7 @@ impl<'a> Lowerer<'a> {
 			Some(self.push(present)),
 		);
 		let statements = vec![Expr::Let(slot, self.push(receiver)), guard];
-		Expr::Block(self.push_all(statements))
+		self.block(statements)
 	}
 
 	/// The receiver prefix, including flattened field chains and grouped
@@ -2031,7 +2033,7 @@ impl<'a> Lowerer<'a> {
 								.expect("an inline array");
 							{
 								let statements = vec![value, self.generic_value(capacity)];
-								Expr::Block(self.push_all(statements))
+								self.block(statements)
 							}
 						}
 						"Range#start" | "Range#end" | "Range#includesEnd" => {
@@ -2047,10 +2049,7 @@ impl<'a> Lowerer<'a> {
 								.types()
 								.as_int(self.a.type_of(member))
 								.expect("a constant capacity");
-							{
-								let statements = vec![value, Expr::Const(Value::Integer(int.min))];
-								Expr::Block(self.push_all(statements))
-							}
+							self.block(vec![value, Expr::Const(Value::Integer(int.min))])
 						}
 						_ => Expr::Builtin(path, vec![self.push(value)]),
 					}
@@ -2117,7 +2116,7 @@ impl<'a> Lowerer<'a> {
 			value
 		} else {
 			statements.push(value);
-			Expr::Block(self.push_all(statements))
+			self.block(statements)
 		}
 	}
 
@@ -2268,7 +2267,7 @@ impl<'a> Lowerer<'a> {
 					))));
 					let values = self.push_all(values);
 					expressions.push(Expr::Builtin(path, values));
-					return Expr::Block(self.push_all(expressions));
+					return self.block(expressions);
 				}
 				// the paths of the flags, by bit
 				if path == "Fields#toStringArray"
@@ -2632,7 +2631,7 @@ impl<'a> Lowerer<'a> {
 						let slot = self.temp();
 						{
 let statements = vec![Expr::Let(slot, self.push(value)), Expr::Borrow(Place { slot, steps: Vec::new() }, false)];
-Expr::Block(self.push_all(statements))
+self.block(statements)
 }
 					};
 					Arg::Value(self.push(value))
@@ -2739,7 +2738,7 @@ Expr::Block(self.push_all(statements))
 				body.push(self.bind_as(binding, source));
 			}
 			body.push(self.expr(decision.value));
-			let arm = Expr::Block(self.push_all(body));
+			let arm = self.block(body);
 			chain = Some(match (tests, chain) {
 				(None, _) => arm,
 				(Some(tests), Some(rest)) => {
@@ -2753,7 +2752,7 @@ Expr::Block(self.push_all(statements))
 				Expr::Let(subject, self.push(subject_value)),
 				chain.unwrap_or_else(Expr::none),
 			];
-			Expr::Block(self.push_all(statements))
+			self.block(statements)
 		}
 	}
 
@@ -2781,7 +2780,7 @@ Expr::Block(self.push_all(statements))
 					let field = self.push(Expr::Field(local, name, false));
 					statements.push(Expr::Let(slot, field));
 				}
-				Expr::Block(self.push_all(statements))
+				self.block(statements)
 			}
 			_ => self.unsupported("this binding"),
 		}
@@ -2849,7 +2848,7 @@ Expr::Block(self.push_all(statements))
 			};
 			statements.push(Expr::Let(slot, self.push(rest)));
 		}
-		Expr::Block(self.push_all(statements))
+		self.block(statements)
 	}
 }
 

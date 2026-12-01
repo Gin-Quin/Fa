@@ -526,6 +526,18 @@ mod tests {
 		assert_eq!(uses.len(), 2);
 		assert_eq!(uses[1], (false, false, false));
 
+		// Boxed scalar unions (`Integer | Boolean`, `Int32 | Float64`) are NOT loaded scalars:
+		// earlier field/index reads of them must keep the owner borrowed across later arguments.
+		let boxed_union_arg = "type Holder = { value: Integer | Boolean }\nfunction f = (input: Integer | Boolean) => {\n\tlet h = Holder { value = input }\n\tconsole.log(h.value, do {\n\t\tmutable moved = h\n\t\tmoved.value = true\n\t\tmoved.value\n\t})\n}\nf(123)\n";
+		let uses = name_flags(boxed_union_arg, "h");
+		assert_eq!(uses.len(), 2);
+		assert_eq!(uses[1], (false, false, false));
+
+		let mixed_float_union_arg = "type Pair = { value: Float64 | Boolean }\nfunction f = (input: Float64 | Boolean) => {\n\tlet p = Pair { value = input }\n\tconsole.log(p.value, do {\n\t\tmutable moved = p\n\t\tmoved.value = true\n\t\tmoved.value\n\t})\n}\nf(1.5)\n";
+		let uses = name_flags(mixed_float_union_arg, "p");
+		assert_eq!(uses.len(), 2);
+		assert_eq!(uses[1], (false, false, false));
+
 		// 8. `when ... as` tracks subject owner root: live binding blocks both moves,
 		//    dead binding allows moves, escaping lambda on binding shares subject.
 		let when_live = "type Box = { items: Array<Integer> }\nfunction f = () => {\n\tlet box = Box { items = [1, 2] }\n\twhen box is { Box as { items } => {\n\t\tmutable changed = box\n\t\tchanged.items.push(3)\n\t\tconsole.log(items.length, changed.items.length)\n\t} }\n}\nf()\n";

@@ -1571,14 +1571,20 @@ impl<'ctx> Lowering<'_, 'ctx> {
 							let key_node = pair.get(0).expect("a key");
 							let value_node = pair.get(1).expect("a value");
 							let key = self.expr(key_node)?;
-							let value = self.expr(value_node)?;
-							if key.repr == Repr::Never || value.repr == Repr::Never {
+							if key.repr == Repr::Never {
 								return Ok(Val::never());
 							}
-							(
-								self.owned_as(key, table.key, Some(key_node))?,
-								self.owned_as(value, value_repr, Some(value_node))?,
-							)
+							// Own the key before evaluating the value so value-side
+							// mutations or replacements cannot change the stored key,
+							// and register it on the cleanup stack if the value throws.
+							let key = self.fresh(self.owned_as(key, table.key, Some(key_node))?);
+							let value = self.expr(value_node)?;
+							if value.repr == Repr::Never {
+								return Ok(Val::never());
+							}
+							let value = self.owned_as(value, value_repr, Some(value_node))?;
+							let key = self.take(key, None)?;
+							(key, value)
 						}
 						_ => {
 							let pair = self.expr(item)?;

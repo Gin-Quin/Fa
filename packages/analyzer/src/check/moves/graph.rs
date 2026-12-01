@@ -189,33 +189,21 @@ impl Builder<'_, '_> {
 		}
 	}
 
-	/// Whether a type is a scalar value loaded directly into a register
-	/// (never holds a heap pointer or borrowed view across sibling arguments).
+	/// Whether a type is a non-owning scalar value loaded directly into a register
+	/// on every target (never a boxed union or heap pointer held across sibling arguments).
 	fn is_loaded_scalar(&self, ty: TypeId) -> bool {
-		match self.walker.s.types.kind(ty) {
+		matches!(
+			self.walker.s.types.kind(ty),
 			TypeKind::Int(..)
-			| TypeKind::Float(..)
-			| TypeKind::FloatLit(..)
-			| TypeKind::Boolean
-			| TypeKind::BoolLit(_)
-			| TypeKind::Enum(..)
-			| TypeKind::EnumMember(..)
-			| TypeKind::None
-			| TypeKind::Void => true,
-			TypeKind::Union(list) => self.walker.s.types.list_items(list).iter().all(|&member| {
-				matches!(
-					self.walker.s.types.kind(member),
-					TypeKind::Int(..)
-						| TypeKind::Float(..)
-						| TypeKind::FloatLit(..)
-						| TypeKind::Boolean
-						| TypeKind::BoolLit(_)
-						| TypeKind::Enum(..)
-						| TypeKind::EnumMember(..)
-				)
-			}),
-			_ => false,
-		}
+				| TypeKind::Float(..)
+				| TypeKind::FloatLit(..)
+				| TypeKind::Boolean
+				| TypeKind::BoolLit(_)
+				| TypeKind::Enum(..)
+				| TypeKind::EnumMember(..)
+				| TypeKind::None
+				| TypeKind::Void
+		)
 	}
 
 	/// The locals whose places the outer call's `callee` and `arguments`

@@ -58,17 +58,36 @@ function patternBindingMoves = () => {
 }
 patternBindingMoves() -- prints: [1] [10, 20, 30] [[2], [3], [4]]
 
--- 5. Escaping closures (`View::Lambda`) + split-view holder safety (F1)
-function escapingClosureAndView = (input: String) => {
-	let source = copy input
+-- 5. Escaping closures (`View::Lambda`) + split-view holder safety (F1, dynamic large heap)
+function makeLongWords = (seed: Integer): String => {
+	mutable text = String.from("alpha", capacity = 256)
+	for i in 0..16 {
+		text += " word{i + seed}"
+	}
+	text
+}
+function escapingClosureAndView = (seed: Integer) => {
+	let source = makeLongWords(seed)
 	let parts = source.split(" ")
 	mutable readers: GrowingArray<() => Integer> = []
 	readers.push(() => source.length)
 	mutable changed = source
 	changed = "replaced"
-	console.log(parts.length, parts.get(0) ?? "", readers[0](), changed)
+	console.log(parts.length, parts.get(0) ?? "", parts.get(16) ?? "", readers[0](), changed)
 }
-escapingClosureAndView("a long heap string with enough words to avoid inline storage") -- prints: 11 a 60 replaced
+escapingClosureAndView(10) -- prints: 17 alpha word25 117 replaced
+
+function splitViewSafeBlock = (seed: Integer) => {
+	let source = makeLongWords(seed)
+	let count = do {
+		let parts = source.split(" ")
+		parts.length
+	}
+	mutable moved = source
+	moved = "gone"
+	console.log(count, moved)
+}
+splitViewSafeBlock(10) -- prints: 17 gone
 
 -- 6. Unstored `??` fallback (concrete copyable owning + generic optional)
 function pickLength = <Item>(value: Item?, fallback: Item, size: (Item) => Integer): Integer => size(value ?? fallback)
@@ -96,3 +115,69 @@ function callArgMoves = () throws Utf8Error => {
 	acceptElem(nested.get(0), nested) -- prints: [10, 20] 2
 }
 try callArgMoves()
+
+-- 8. Boxed scalar unions held across sibling arguments via field access and index (R1)
+type UnionHolder = { value: Integer | Boolean }
+function heldBoxedUnion = (input: Integer | Boolean) => {
+	let h = UnionHolder { value = input }
+	console.log(h.value, do {
+		mutable moved = h
+		moved.value = true
+		moved.value
+	})
+}
+heldBoxedUnion(123) -- prints: 123 true
+heldBoxedUnion(false) -- prints: false true
+
+function heldIndexedUnion = (input: Integer | Boolean) => {
+	let arr: Array<Integer | Boolean> = [input]
+	console.log(arr[0], do {
+		mutable moved = arr
+		moved[0] = true
+		moved[0]
+	})
+}
+heldIndexedUnion(456) -- prints: 456 true
+heldIndexedUnion(false) -- prints: false true
+
+-- 9. Grouped map entry evaluation order, replacement, throwing value, duplicate keys, and (x, x) (R2)
+type MapTestError = Errors { Boom = {} }
+function maybeFail = (fail: Boolean): Integer throws MapTestError => {
+	if fail {
+		throw MapTestError.Boom {}
+	}
+	11
+}
+function mapEntryOrderAndCleanup = () => {
+	-- Key snapshot before value mutates key
+	mutable key = [1, 2]
+	let m1: Map<Array<Integer>, Integer> = [(key, do {
+		key.push(3)
+		7
+	})]
+	console.log(m1.get([1, 2]) ?? 0, m1.get([1, 2, 3]) ?? 0, key) -- prints: 7 0 [1, 2, 3]
+
+	-- Key snapshot before value replaces key
+	mutable rep = [4, 5]
+	let m2: Map<Array<Integer>, Integer> = [(rep, do {
+		rep = [9]
+		8
+	})]
+	console.log(m2.get([4, 5]) ?? 0, m2.get([9]) ?? 0, rep) -- prints: 8 0 [9]
+
+	-- Throwing value cleans up owned key without leaking
+	let kThrow = [10, 20, 30]
+	let threw = do {
+		let _m: Map<Array<Integer>, Integer> = [(kThrow, maybeFail(true))]
+		0
+	} catch _ => 1
+	console.log(threw, kThrow.length) -- prints: 1 3
+
+	-- Duplicate keys and (x, x) self-entry
+	let dup = [1, 2]
+	let m3: Map<Array<Integer>, Integer> = [(dup, 1), (dup, 2)]
+	let selfArr = [6, 7]
+	let m4: Map<Array<Integer>, Array<Integer>> = [(selfArr, selfArr)]
+	console.log(m3.size, m3.get([1, 2]) ?? 0, m4.get([6, 7]) ?? []) -- prints: 1 2 [6, 7]
+}
+mapEntryOrderAndCleanup()

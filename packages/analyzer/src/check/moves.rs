@@ -42,6 +42,8 @@ use crate::symbols::{Resolution, SymbolKind};
 use crate::syntax::{BindingKind, NodeList, View};
 use crate::types::TypeKind;
 
+type PatternDefaultEntry = (SmallVec<[SymbolId; 4]>, NodeId);
+
 impl Walker<'_> {
 	/// Resolves a binding during the walk to the movable owner root local(s) it
 	/// designates using the active point-of-use `symbol_places` and
@@ -534,7 +536,7 @@ impl Walker<'_> {
 		// 3. Single pass over recorded `View::Destructuring` declarations.
 		for &(kind, pattern, rhs) in &self.destructuring_bindings {
 			let mut all_bound: SmallVec<[SymbolId; 4]> = SmallVec::new();
-			let mut defaults: SmallVec<[(SmallVec<[SymbolId; 4]>, NodeId); 2]> = SmallVec::new();
+			let mut defaults: SmallVec<[PatternDefaultEntry; 2]> = SmallVec::new();
 			self.collect_pattern_sharing(pattern, &mut all_bound, &mut defaults);
 			if kind == BindingKind::Let {
 				// `let pattern = rhs`: JS `copy` is `transfer(rhs, false) == Copy`.
@@ -762,7 +764,7 @@ impl Walker<'_> {
 		&self,
 		pattern: NodeId,
 		all_bound: &mut SmallVec<[SymbolId; 4]>,
-		defaults: &mut SmallVec<[(SmallVec<[SymbolId; 4]>, NodeId); 2]>,
+		defaults: &mut SmallVec<[PatternDefaultEntry; 2]>,
 	) {
 		let Some(info) = self.a.pattern(pattern) else {
 			return;

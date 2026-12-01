@@ -1593,14 +1593,46 @@ function move_scalar_earlier_arg = (): Integer throws Utf8Error => {
 	let bytes = Bytes.filled(64, 97)
 	pair_take(bytes.length, try String.fromUtf8(bytes))
 }
-function keep_split_view_source = (input: String): Integer => {
-	let source = copy input
+function make_long_words = (seed: Integer): String => {
+	mutable text = String.from("alpha", capacity = 256)
+	for i in 0..16 {
+		text += " word{i + seed}"
+	}
+	text
+}
+function keep_split_view_source = (seed: Integer): Integer => {
+	let source = make_long_words(seed)
 	let parts = source.split(" ")
 	mutable readers: GrowingArray<() => Integer> = []
 	readers.push(() => source.length)
 	mutable changed = source
 	changed = "other"
 	parts.length + readers[0]() + changed.length
+}
+function allow_split_view_safe_block = (seed: Integer): Integer => {
+	let source = make_long_words(seed)
+	let count = do {
+		let parts = source.split(" ")
+		parts.length
+	}
+	count + source.length
+}
+type UnionHolder = { value: Integer | Boolean }
+function keep_boxed_union_held_arg = (input: Integer | Boolean) => {
+	let h = UnionHolder { value = input }
+	console.log(h.value, do {
+		mutable moved = h
+		moved.value = true
+		moved.value
+	})
+}
+function map_key_before_value_mutation = (): Integer => {
+	mutable key = [1, 2]
+	let m: Map<Array<Integer>, Integer> = [(key, do {
+		key.push(3)
+		7
+	})]
+	m.get([1, 2]) ?? 0
 }
 mutable readers: GrowingArray<() => Integer> = []
 console.log(
@@ -1617,8 +1649,11 @@ console.log(
 	keep_direct_alias_capture(),
 	move_unstored_fallback(true),
 	try move_scalar_earlier_arg(),
-	keep_split_view_source("a long heap string with spaces for split views")
+	keep_split_view_source(10),
+	allow_split_view_safe_block(10),
+	map_key_before_value_mutation()
 )
+keep_boxed_union_held_arg(123)
 print_bytes_no_copy(Bytes.filled(64, 97))
 "#,
 		);
@@ -1695,11 +1730,39 @@ print_bytes_no_copy(Bytes.filled(64, 97))
 			"{}",
 			function(&ir, "fa.move_unstored_fallback")
 		);
-		// Split-view holder (F1): `source` is moved into `changed`, so `split` must NOT emit a split view borrowing `source`.
+		// Split-view holder (F1/R3): moved source must NOT emit split views (`fa_string_split_views` / `fa_string_split_views_into`),
+		// while a safe inner-block twin whose source never moves DOES emit split views.
+		let vetoed_split = function(&ir, "fa.keep_split_view_source");
 		assert!(
-			!function(&ir, "fa.keep_split_view_source").contains("@fa_string_split_view("),
-			"{}",
-			function(&ir, "fa.keep_split_view_source")
+			!vetoed_split.contains("@fa_string_split_views(")
+				&& !vetoed_split.contains("@fa_string_split_views_into("),
+			"{vetoed_split}"
+		);
+		let safe_split = function(&ir, "fa.allow_split_view_safe_block");
+		assert!(
+			safe_split.contains("@fa_string_split_views(")
+				|| safe_split.contains("@fa_string_split_views_into("),
+			"{safe_split}"
+		);
+
+		// Boxed scalar union held across sibling argument (R1): `h` must be copied, not moved/nulled.
+		let union_body = function(&ir, "fa.keep_boxed_union_held_arg");
+		assert!(union_body.contains("@fa.copy."), "{union_body}");
+
+		// Grouped map entry evaluation order (R2): key copy happens BEFORE value's `fa_array_push` / growth.
+		let map_order = function(&ir, "fa.map_key_before_value_mutation");
+		let copy_pos = map_order.find("@fa.copy.").unwrap_or_else(|| {
+			panic!("expected key copy in map_key_before_value_mutation:\n{map_order}")
+		});
+		let grow_pos = map_order
+			.find("fa_array_grow")
+			.or_else(|| map_order.find("store i64 3,"))
+			.unwrap_or_else(|| {
+				panic!("expected key.push(3) store in map_key_before_value_mutation:\n{map_order}")
+			});
+		assert!(
+			copy_pos < grow_pos,
+			"key copy must precede value mutation:\n{map_order}"
 		);
 	}
 

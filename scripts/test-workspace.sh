@@ -5,18 +5,26 @@
 # Each binary runs alone, from its package's folder, as cargo runs it; its output is printed in one
 # block when it ends. Usage, as cargo test's: `scripts/test-workspace.sh [cargo options] [-- test arguments]`
 # (e.g. `--exclude fa-codegen-llvm`, `-- --ignored`): the options select the binaries, the test arguments are
-# given to every binary.
-# Exits with 1 if the build or any test failed.
+# given to every binary; with a target selector (`--lib`, `--test <name>`…) the doc tests run only if cargo
+# would run them. Exits with 1 if the build, any test, or any job failed or did not finish.
 set -uo pipefail
 
 jobs=${FA_TEST_JOBS:-3}
+[[ $jobs =~ ^[1-9][0-9]*$ ]] || { echo "error: FA_TEST_JOBS must be a positive integer, not \`$jobs\`" >&2; exit 1; }
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root" || exit 1
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/fa-test-workspace.XXXXXX")
 trap 'rm -rf "$scratch"' EXIT
 
 options=()
+doc=1
 while [ $# -gt 0 ] && [ "$1" != -- ]; do
+	case $1 in
+	--doc) echo 'error: run the doc tests alone with `cargo test --workspace --doc`' >&2 && exit 1 ;;
+	--lib | --bin* | --test* | --example* | --bench* | --all-targets) doc= ;;
+	--target-dir) export CARGO_TARGET_DIR=$2 && shift 2 && continue ;;
+	--target-dir=*) export CARGO_TARGET_DIR=${1#*=} && shift && continue ;;
+	esac
 	options+=("$1")
 	shift
 done
@@ -25,7 +33,10 @@ done
 cargo test --workspace "${options[@]}" --no-run --message-format=json-render-diagnostics >"$scratch/build.json" || exit 1
 target=$(cargo metadata --format-version=1 --no-deps | jq -r .target_directory)
 times="$target/test-workspace-times.tsv"
-touch "$times" "$scratch/results"
+touch "$times" "$scratch/results" "$scratch/finished"
+# What cargo adds to the library path of a test: its dependencies' folder (the executable's) and the
+# toolchain's libraries.
+libraries="$(rustc --print target-libdir)${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 
 # One line per binary: the options of cargo test that run it alone (its key), its name as cargo
 # prints it, its package's folder, its executable.
@@ -39,7 +50,7 @@ jq -r 'select(.reason == "compiler-artifact" and .executable != null and .profil
 	  else ["--lib", "unittests " + $source] end
 	| ["-p " + $package + " " + .[0], .[1], $folder, $executable] | @tsv' "$scratch/build.json" \
 	>"$scratch/binaries.tsv" && [ -s "$scratch/binaries.tsv" ] || exit 1
-printf -- '--workspace --doc\tdoc tests\t%s\tdoc\n' "$root" >>"$scratch/binaries.tsv"
+[ -z "$doc" ] || printf -- '--workspace --doc\tdoc tests\t%s\tdoc\n' "$root" >>"$scratch/binaries.tsv"
 
 # Longest recorded first, unknown ones before every known one, so a new binary never starts last.
 awk -F '\t' 'FILENAME == ARGV[1] { seconds[$1] = $2; next } { print (($1 in seconds) ? seconds[$1] : 1e9) "\t" $0 }' \
@@ -52,7 +63,7 @@ run_binary() {
 	if [ "$executable" = doc ]; then
 		cargo test --workspace "${options[@]}" --doc -- "$@" >"$output" 2>&1 </dev/null
 	else
-		(cd "$folder" && CARGO_MANIFEST_DIR="$folder" "$executable" "$@") \
+		(cd "$folder" && CARGO_MANIFEST_DIR="$folder" LD_LIBRARY_PATH="${executable%/*}:$libraries" "$executable" "$@") \
 			>"$output" 2>&1 </dev/null
 	fi
 	status=$?
@@ -66,7 +77,9 @@ run_binary() {
 			printf '%s\n' "$key" >>"$scratch/failed"
 		fi
 		grep -h '^test result:' "$output" >>"$scratch/results"
+		printf '%s\n' "$key" >>"$scratch/finished"
 	) 9>"$scratch/lock"
+	return "$status"
 }
 
 running=0
@@ -79,10 +92,16 @@ while IFS=$'\t' read -r key display folder executable; do
 	run_binary "$key" "$display" "$folder" "$executable" "$@" &
 done <"$scratch/order.tsv"
 wait
+# A job killed before its record is a failure too.
+cut -f1 "$scratch/order.tsv" | grep -vxFf "$scratch/finished" | sed 's/$/ (did not finish)/' >>"$scratch/failed"
 
 # Durations of a run without test arguments only: those filter the tests and would reorder the next runs.
+# Merged under a lock and renamed in place: runs sharing the target folder keep each other's.
 if [ $# = 0 ]; then
-	awk -F '\t' '!seen[$1]++' "$scratch/times.tsv" "$times" >"$scratch/merged.tsv" && mv "$scratch/merged.tsv" "$times"
+	(
+		flock 8
+		awk -F '\t' '!seen[$1]++' "$scratch/times.tsv" "$times" >"$times.new" && mv "$times.new" "$times"
+	) 8>"$times.lock"
 fi
 awk '{ passed += $4; failed += $6; ignored += $8 }
 	END { printf "\nworkspace: %d test results, %d passed; %d failed; %d ignored\n", NR, passed, failed, ignored }' \

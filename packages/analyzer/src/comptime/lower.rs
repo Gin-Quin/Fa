@@ -410,13 +410,17 @@ impl<'a> Lowerer<'a> {
 			let key = std::mem::replace(key, local);
 			statements.push(Expr::Let(slot, key));
 		}
-		let inserts = matches!(
-			syntax::view(self.tree, self.strip_groups(target)),
-			View::Index { target: map, .. } if matches!(
-				self.types().kind(self.a.type_of(map)),
-				TypeKind::Collection(CollKind::Map | CollKind::GrowingMap, ..)
-			)
-		);
+		// the last step of a map target adds its key at the write, unless the
+		// analyzer flagged it as a read (`op=`, `.=`: `KeyNotFound` first)
+		let target = self.strip_groups(target);
+		let inserts = !self.a.has_flags(target, NodeFlags::INDEX_CHECK)
+			&& matches!(
+				syntax::view(self.tree, target),
+				View::Index { target: map, .. } if matches!(
+					self.types().kind(self.a.type_of(map)),
+					TypeKind::Collection(CollKind::Map | CollKind::GrowingMap, ..)
+				)
+			);
 		let end = place.steps.len().saturating_sub(usize::from(inserts));
 		Self::check_steps(&mut statements, &place, &mut checked, end);
 		(statements, place)

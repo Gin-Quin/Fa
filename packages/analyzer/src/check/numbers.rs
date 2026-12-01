@@ -1470,8 +1470,20 @@ impl Walker<'_> {
 		target: NodeId,
 		value: NodeId,
 	) -> TypeId {
-		let ((mut place, rejected), held) =
-			self.held_target(target, value, false, |w| w.assignment_place(target));
+		let ((mut place, rejected), held) = self.held_target(target, value, false, |w| {
+			let place = w.assignment_place(target);
+			// a missing key: the page's idiom adds it (collections/maps.md)
+			if let View::Index { target: map, index } = w.view(w.strip_groups(target)) {
+				let (map, key) = (w.tree.text(map.index()), w.tree.text(index.index()));
+				w.failure_fix = Some(format!(
+					"to add the key when it is missing, write `use value = {map}.getOrInsert({key}, initial)`, then `value {}= …`",
+					op.symbol()
+				));
+			}
+			w.check_read_step(target);
+			w.failure_fix = None;
+			place
+		});
 		if rejected {
 			self.check(value, None);
 			self.release(held);

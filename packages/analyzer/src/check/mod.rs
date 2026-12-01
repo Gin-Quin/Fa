@@ -559,6 +559,9 @@ pub struct Walker<'s> {
 	/// The callee and its parameter that keep the argument being escaped,
 	/// named by the diagnostics of escaping closures (`callbacks.rs`).
 	pub(crate) kept_by: Option<String>,
+	/// A way out that an `E-ERR-3` reported meanwhile adds to its message
+	/// (`counts[word] += 1` on a missing key: the `getOrInsert` idiom).
+	pub(crate) failure_fix: Option<String>,
 	/// The functions given to the recursive calls of the functions being
 	/// walked, waiting for their kept parameters (`callbacks.rs`).
 	pub(crate) recursive_arguments: Vec<callbacks::RecursiveArgument>,
@@ -804,6 +807,7 @@ pub fn analyze(session: &mut Session, file: FileId) {
 		kept_parameters: rustc_hash::FxHashSet::default(),
 		module_values_used: None,
 		kept_by: None,
+		failure_fix: None,
 		recursive_arguments: Vec::new(),
 		provisional_functions: rustc_hash::FxHashSet::default(),
 		closure_types: FxHashMap::default(),

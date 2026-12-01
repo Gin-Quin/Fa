@@ -1,0 +1,28 @@
+-- design/decisions.md, "Wave E" (E7c): the last step of an operator that
+-- reads the current value (`op=`, `.=`) is the read `map[key]`: it throws
+-- `KeyNotFound` unless the key is proven present, and only a plain `=` adds
+-- a key; a missing `mutates` is reported once
+type Person = { name: String, age: Integer }
+mutable counters: Map<String, Integer> = [("visits", 1)]
+mutable people: Map<String, Person> = []
+function bump = (name: String) mutates counters => {
+	counters[name] += 1 -- error: E-ERR-3
+}
+function older = (name: String) mutates people => {
+	people[name] .= { age = 9 } -- error: E-ERR-3
+}
+function guarded = (name: String) mutates counters => {
+	if counters.includes(name) {
+		counters[name] *= 2
+	}
+}
+function counted = (name: String) mutates counters => {
+	use count = counters.getOrInsert(name, 0)
+	count += 1
+}
+function added = (name: String) => {
+	counters[name] = 1 -- error: EFF003
+}
+function bumped = (name: String) throws KeyNotFound => {
+	try counters[name] += 1 -- error: EFF003
+}

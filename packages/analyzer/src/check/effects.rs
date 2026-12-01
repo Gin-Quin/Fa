@@ -534,12 +534,14 @@ impl Walker<'_> {
 		for place in self.places_of(target) {
 			self.record_effect(place, false, n, false);
 			// `map[key] = value` may add the key: `mutates self[key], self.size`
-			if let View::Index { target: map, .. } = self.view(self.strip_groups(target))
+			// (`op=` and `.=` read the entry first: they never add one)
+			if matches!(self.view(n), View::Assignment { .. })
+				&& let View::Index { target: map, .. } = self.view(self.strip_groups(target))
 				&& self.map_key(self.type_of(self.strip_groups(map))).is_some()
 				&& let Some(parent) = self.places.parent(place)
 			{
 				let size = self.places.child(parent, Step::Size);
-				self.record_effect(size, false, n, true);
+				self.record_effect(size, false, n, false);
 			}
 		}
 	}

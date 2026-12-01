@@ -70,7 +70,7 @@ mutable counters: Map<String, Integer> = [
 counters["visits"] = 2
 ```
 
-Only the last step of a target adds a key. A key in the middle of a target, like `people[name]` in `people[name].age = 9`, is a read: it fails with `KeyNotFound` when the key is absent, before the value is evaluated, and needs `try` or `catch` unless the compiler proves the key present.
+Only a plain `=` adds a key, at the last step of its target. Every other step that reads the entry is a read of `map[key]`: a key in the middle of a target, like `people[name]` in `people[name].age = 9`, and the last step of an operator that reads the current value, like `visits[name] += 1` or `people[name] .= { age = 9 }`. It fails with `KeyNotFound` when the key is absent, before the value is evaluated and without adding the key, and needs `try` or `catch` unless the compiler proves the key present. To count with a key that may be missing, add it first with [`getOrInsert`](#default-values): `use count = counts.getOrInsert(word, 0)`, then `count += 1`.
 
 ```fa
 type Person = { age: Integer }
@@ -78,6 +78,10 @@ type Person = { age: Integer }
 function birthday = (people: Map<String, Person>, name: String): Integer throws KeyNotFound mutates people => {
 	try people[name].age += 1
 	(try people[name]).age
+}
+
+function visit = (visits: Map<String, Integer>, name: String) throws KeyNotFound mutates visits => {
+	try visits[name] += 1 -- `KeyNotFound` when `name` is absent: nothing is added
 }
 ```
 
@@ -164,7 +168,7 @@ let byPoint: Map<Tuple<Integer, Integer>, String> = [
 
 ## Stable references
 
-A map stores its values in stable slots, like a [`Pool`](/collections/pools): adding a key never moves the other values. Writing a key (`map[key] = value`) declares `mutates self[key], self.size`, since it may add the key: it only invalidates the references into the memory the previous value of that key owned, and none when the values are flat, like integers. Because it may change the size, writing a key is not allowed while iterating over the map: write through the value the loop gives instead (`for (name, score) in scores { score += 1 }`). `getOrInsert` only adds a key, and declares `mutates self.size`: it invalidates nothing.
+A map stores its values in stable slots, like a [`Pool`](/collections/pools): adding a key never moves the other values. Writing a key (`map[key] = value`) declares `mutates self[key], self.size`, since it may add the key (`map[key] += value` and `map[key] .= { … }` read the entry first and never add one: they declare `mutates self[key]`): it only invalidates the references into the memory the previous value of that key owned, and none when the values are flat, like integers. Because it may change the size, writing a key is not allowed while iterating over the map: write through the value the loop gives instead (`for (name, score) in scores { score += 1 }`). `getOrInsert` only adds a key, and declares `mutates self.size`: it invalidates nothing.
 
 ```fa
 mutable scores: Map<String, Integer> = [("ana", 10)]

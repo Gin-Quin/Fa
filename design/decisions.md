@@ -4042,3 +4042,13 @@ Follow-up to M4 (`5b23d439`), keeping the analyzer as the single authority for e
   binary without a recorded time starts first, so a new long binary is never started last. With three jobs the
   wall time is the longest binary's (the LLVM `programs` harness, measured: 1,602 s of a 1,602 s run under a
   load of 20).
+
+## E7c. A write that reads its entry reads the key (the lead, 2026-12-01)
+
+Implemented by the lead at the owner's request, on the rule decided in "Wave E" (a write that reads its entry reads the key). What was decided while doing it:
+
+- **One check, one flag.** `check_read_step` (`check/objects.rs`) is the check of a step that reads its entry, shared by the middle steps of a target (E7b's `check_step_place`) and now by the last step of `op=` (`check_compound_assignment`) and of `.=` (`check_update_fields`): on a map it is the read's `check_key_presence`, which sets `INDEX_CHECK | CAN_FAIL` and `KeyNotFound` unless one of the page's three proofs holds. The engines already read that flag on that node: the native `table_place` fails as the read does, JavaScript's `place()` reads the entry through `faMapIndex`, and the compile-time `target_first` now includes the last step in its checking read when it is flagged (it excluded every last map step). No engine needed another change: Bun, Node, native, wasm and native-freestanding print the same, the value is not evaluated on a missing key, and the map is unchanged.
+- **`op=` and `.=` declare `mutates self[key]` only.** `write_effect` adds `self.size` for a plain `=` alone. A consequence, right by the rule: a key proven present stays proven after `counts["a"] += 5`, so `references.fa` lost a `catch` the analyzer now calls useless (`W-ERR-2`).
+- **The message is the read's**, and for `op=` it adds the page's idiom, `use value = counts.getOrInsert(key, initial)`, then `value += …`, through a context field of the walker (`failure_fix`, read by the next `E-ERR-3`, as `kept_by` is read by the messages of escaping closures).
+- **A missing `mutates` is reported once.** The size effect of `map[key] = value` was recorded as a call's (`EFF001`, "this call mutates `counters.size`") next to the place's `EFF003`: it is recorded as the write's own effect, and the two give one `EFF003`. A held reference is not affected: no reference designates `size`.
+- **Migration**: one analyzer case (`assignment-target-checked-first.fa`, a key inserted the line before, which a call result can't prove) and one program (`references.fa`); no benchmark counts with `op=` on a map (`words` uses `getOrInsert`).

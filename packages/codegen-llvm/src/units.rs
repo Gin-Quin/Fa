@@ -1294,10 +1294,10 @@ pub fn link_program(
 			output: shared,
 			loader,
 			ir: None,
-			c_library: Some(crate::artifact::CLibraryArtifacts {
+			c_library: Some(Box::new(crate::artifact::CLibraryArtifacts {
 				archive: (target == Target::Native).then_some(archive),
 				header: PathBuf::new(),
-			}),
+			})),
 			timings,
 		});
 	}

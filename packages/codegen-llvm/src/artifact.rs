@@ -49,8 +49,9 @@ pub struct Artifact {
 	pub loader: Option<PathBuf>,
 	/// The optimized IR, with [`Options::emit_ir`].
 	pub ir: Option<PathBuf>,
-	/// A C library (`output` is its shared library or wasm module).
-	pub c_library: Option<CLibraryArtifacts>,
+	/// A C library (`output` is its shared library or wasm module); boxed:
+	/// an artifact stays small in the enums that hold one.
+	pub c_library: Option<Box<CLibraryArtifacts>>,
 	pub output_size: u64,
 	pub timings: Timings,
 }

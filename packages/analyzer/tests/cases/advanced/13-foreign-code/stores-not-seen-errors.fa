@@ -1,7 +1,8 @@
 -- design/decisions.md, "E3k. Every store is seen": a spread, a built-in
--- that builds a new collection out of the items of its source, and a value
--- sent through a channel are stores like any other: what can't be copied
--- is refused there, in concrete code and through a generic body
+-- that builds a new collection out of the items of its source, a value
+-- sent through a channel and the bindings of a destructuring pattern are
+-- stores like any other: what can't be copied is refused there, in
+-- concrete code and through a generic body
 -- file: main.fa
 use { Channel, ChannelClosed } = std.concurrency
 type Holder<Item> = { item: Item, count: Integer }
@@ -27,11 +28,40 @@ function genericObjectSpread = <Item>(holder: Holder<Item>): Holder<Item> => Hol
 async function forward = <Item>(channel: Channel<Item>, item: Item) throws ChannelClosed => try await channel.send(item)
 async function sendBorrowed = (channel: Channel<Handle>, handle: Handle) throws ChannelClosed => try await channel.send(handle) -- error: MEM002
 function trySendBorrowed = (channel: Channel<Handle>, handle: Handle): Boolean => channel.trySend(handle) -- error: MEM002
+type Pair = { handle: Handle, count: Integer }
+function objectPattern = () => {
+	let pair = Pair { handle = Handle { descriptor = 5 }, count = 1 }
+	let { handle, count } = pair -- error: MEM003
+	console.log(handle.descriptor, count)
+}
+function borrowedPattern = (pair: Pair) => {
+	let { handle } = pair -- error: MEM003
+	console.log(handle.descriptor)
+}
+function arrayPattern = () => {
+	let rows = [Handle { descriptor = 6 }, Handle { descriptor = 7 }]
+	let [first, ...rest] = rows -- error: MEM003, MEM003
+	console.log(first.descriptor, rest.length)
+}
+function tuplePattern = () => {
+	let pair = (Handle { descriptor = 8 }, 1)
+	let (handle, _) = pair -- error: MEM003
+	console.log(handle.descriptor)
+}
+async function freshTasks = (): Integer => {
+	let (first, second) = (start compute(1), start compute(2)) -- error: MEM003, MEM003
+	(await first) + (await second)
+}
+function genericPattern = <Item>(pair: (Item, Integer)): Integer => {
+	let (item, count) = pair
+	count
+}
 async function main = () throws ChannelClosed => {
 	console.log(genericSpread([Handle { descriptor = 3 }]).length) -- error: MEM003
 	console.log(genericFrom([start compute(1)]).length) -- error: MEM003
 	let holder = Holder<Handle> { item = Handle { descriptor = 4 }, count = 1 }
 	console.log(genericObjectSpread(holder).count) -- error: MEM003
+	console.log(genericPattern((Handle { descriptor = 9 }, 1))) -- error: MEM003
 	mutable channel = Channel<Task<Integer>> { capacity = 1 }
 	try await forward(channel, start compute(2)) -- error: MEM003
 }

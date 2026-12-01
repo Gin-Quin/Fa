@@ -75,8 +75,61 @@ impl Walker<'_> {
 		let actual = self.check(value, None);
 		let mut names = PatternNames::default();
 		self.destructure(pattern, actual, symbol_kind, Some(value), &mut names);
+		self.copy_pattern_bindings(pattern, value);
 		self.note_destructuring_binding(kind, pattern, value);
 		self.memo(n, |_| TypeId::VOID)
+	}
+
+	/// The bindings of a `let`/`mutable` pattern copy the parts they bind: no
+	/// engine gives up part of a destructured value, so a binding of a value
+	/// that can't be copied is `MEM003` (the message gives the direct form),
+	/// and a generic body copies its type parameters.
+	fn copy_pattern_bindings(&mut self, pattern: NodeId, value: NodeId) {
+		let Some(info) = self.a.patterns.get(&pattern).cloned() else {
+			return;
+		};
+		let rest = info
+			.rest
+			.map(|(symbol, _)| (None, PatternBinding::Symbol(symbol)));
+		let bindings = info
+			.elements
+			.iter()
+			.map(|element| (element.field, element.binding));
+		for (field, binding) in bindings.chain(rest) {
+			let symbol = match binding {
+				PatternBinding::Symbol(symbol) => symbol,
+				PatternBinding::Nested(nested) => {
+					self.copy_pattern_bindings(nested, value);
+					continue;
+				}
+				PatternBinding::None => continue,
+			};
+			let data = self.a.symbols.symbol(symbol);
+			let (node, ty, name) = (data.decl_node, data.ty, data.name);
+			if !self.copies_unique(node, ty) || !self.body.flow.reachable {
+				continue;
+			}
+			let name = self.s.types.syms.resolve(name).to_string();
+			let way_out = match field {
+				Some(field) => {
+					let source = match self.view(self.strip_groups(value)) {
+						View::Name(_) => self.tree.text(value.index()).to_string(),
+						_ => "value".to_string(),
+					};
+					let field = self.s.types.syms.resolve(field);
+					format!(
+						"bind the whole value, then take the field directly (`let {name} = {source}.{field}`)"
+					)
+				}
+				None => "keep the whole value, or take the item out with an owning removal (`pop`, `take`)".to_string(),
+			};
+			let message = format!(
+				"`{name}` would hold a copy of part of the destructured value, which owns a Task or a resource and can't be copied: a pattern copies what it binds; {way_out}"
+			);
+			let diagnostic =
+				self.diagnostic(&crate::diagnostics::codes::advanced::MEM003, node, message);
+			self.report_flow(diagnostic);
+		}
 	}
 
 	/// `use { a, b } = object`: aliases of places come with the reference

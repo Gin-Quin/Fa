@@ -1,6 +1,7 @@
 -- the twins of stores-not-seen-errors.fa: a value sent through a channel
 -- moves into it from an owned local or a parameter that consumes it, and
--- is destroyed once, by its receiver; copyable items are still copied
+-- is destroyed once, by its receiver; copyable items are still copied, and
+-- a pattern binds the parts that can be copied
 -- file: main.fa
 use { Channel, ChannelClosed } = std.concurrency
 async function compute = (value: Integer): Integer => value + 1
@@ -20,9 +21,17 @@ async function sendTask = () throws ChannelClosed => {
 		console.log("awaited", await received)
 	}
 }
+type Pair = { handle: Handle, count: Integer }
+function copyableParts = () => {
+	let pair = Pair { handle = Handle { descriptor = 3 }, count = 1 }
+	let { count } = pair
+	let handle = pair.handle
+	console.log(count, handle.descriptor)
+}
 async function main = () throws ChannelClosed => {
 	try await sendHandle()
 	try await sendTask()
+	copyableParts()
 	let numbers = [1, 2]
 	console.log(Array.from(numbers), numbers.filter((number) => number > 1))
 }
@@ -30,6 +39,8 @@ try await main()
 -- prints: received 7
 -- prints: closed 7
 -- prints: awaited 2
+-- prints: 1 3
+-- prints: closed 3
 -- prints: [1, 2] [2]
 -- file: Handle.foreign.fa
 export type = {

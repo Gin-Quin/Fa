@@ -227,6 +227,13 @@ types and must not be replaced by fact-name equality.
 
 ## 4. Performance
 
+- **Whole-module object cache follow-ups** ([decision](decisions.md#an-object-cache-for-whole-modules-perfllvm-object-cache-2026-12-01)).
+  The JIT path (`fa test --target=native`, `fa run` of a file, hence the native runs of
+  `packages/cli/tests/programs.rs`) could take its in-memory object from the same cache (with
+  emulated thread-local variables in the key). The key costs about 4% of a miss, nearly all
+  in writing the bitcode: hashing the module's functions directly would be cheaper. The
+  freestanding refusals (about 64 compilations of `tests/programs.rs`) are optimized on every
+  run: a negative entry would skip them.
 - **Wide asynchronous aggregate compilation.** Profile optimized compilation of
   `packages/cli/tests/programs/inline-array-second-wide-async.fa`. Its native and
   freestanding executions and leak checks pass within the 512 MiB compiler

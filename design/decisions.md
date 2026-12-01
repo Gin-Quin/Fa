@@ -3998,3 +3998,22 @@ Follow-up to M4 (`5b23d439`), keeping the analyzer as the single authority for e
   - Refined `borrowed_call` in `check/moves/graph.rs`: keeps `View::Spread`, `element_view` calls, `PLACE` reads, and boxed unions (such as `Integer | Boolean`) borrowed across later arguments, while allowing unboxed non-owning scalar reads (`bytes.length`, `arr.length`) to finish without pinning a later move/conversion of the same local, and skipping `storage_only_sites` when materialized before a chained call.
   - Native `views.rs::split_view_holder` vetoes split-string views when any read of the source moves (`is_storage_move || moved_reads`); `tables.rs` unwraps `self.ungrouped(item)` on map literal pairs while owning and registering the key for unwind cleanup before evaluating the value, eliminating the temporary tuple double-copy without shifting key evaluation order; `text.rs::print` drops the obsolete `fa_bytes_own` snapshot copy on printed `Bytes` so `console.log(bytes)` borrows zero-copy.
 - **53-record accounting and measurements.** Against M4's parity table (`parity-final-joined.tsv`, 48 historical + 5 in `moves-after-a-share.fa` — 1 `Rec` read + 2 `Bytes` reads each queried twice): the planned classification is **44** recoverable safe moves, **3** eliminated printed-`Bytes` copies, and **6** genuinely unsafe moves retained as copies (`T-STR-31.fa:2`, `bytes_argument_lifetime.fa:2`, `async-frame-strings.fa:24`, `special-names.fa:23`), verified across all 22 unique fixtures and targeted per-function IR checks. All 26 whole-program IR oracle benchmarks match base byte-for-byte; O3 heap benchmarks improve by −18.4% to −52.0% vs base M4 (and `map-entry-heap` beats pre-M4); all five existing check-time gates stay within +3% and `share100`/`200`/`400`/`800` scale linearly in interleaved CPU-7 measurements.
+
+## An object cache for whole modules (perf/llvm-object-cache, 2026-12-01)
+
+- **What**: `Options::object_cache` (a folder, off by default) lets `compile.rs::with_module` reuse
+  the object of a module handed to LLVM as in an earlier compilation: the verified module is
+  hashed before any pass, and a hit skips the pre-passes, the pipeline and the emission. Linking
+  always runs (the object does not depend on it). The LLVM test harnesses (`codegen-llvm`
+  `programs`, `division_boundaries`, `inline_array_matrix`; `cli` `string_differential`,
+  `reference_matrix`) set it to `$CARGO_TARGET_TMPDIR/fa-objects`; `fa build` and `fa run` don't.
+- **Key**: `units::options_key` (the compiler's `VERSION`, the runtime's IR, the target, the
+  optimization level, size, overflow and leak checks) with `SplitOptions::default()`, the format
+  constant `OBJECT_CACHE_FORMAT` (bump it when an entry changes meaning), the LLVM version, the
+  resolved asynchronous mode, and the module's bitcode (the program and the runtime linked in).
+  One `StableHasher` for both caches. Not cached: the JIT (in-memory objects) and `emit_ir`.
+- **Entries**: `<target>-<key>.o`, the object followed by an 8-byte checksum; a missing,
+  truncated or corrupted entry is a miss and is written again (unique name, then `rename`).
+  The first use of a folder in a process removes the entries not used for 7 days; a hit
+  touches its entry. A refusal after optimization (floats on the freestanding target) stores
+  nothing and is computed again each time.

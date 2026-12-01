@@ -10,6 +10,8 @@
 
 #[path = "../../analyzer/tests/support/fixture_notation.rs"]
 mod fixture_notation;
+#[path = "../../analyzer/tests/support/workers.rs"]
+mod workers;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -1273,15 +1275,17 @@ fn multi_file_cases(target: &str) {
 		}
 	}
 	paths.sort();
-	let mut failures = Vec::new();
-	let mut ran = 0;
-	for (index, path) in paths.iter().enumerate() {
-		let Some(case) = parse_case(&fs::read_to_string(path).unwrap()) else {
-			continue;
-		};
-		if case.pending || case.skip_targets.iter().any(|skipped| skipped == target) {
-			continue;
-		}
+	let selected: Vec<_> = paths
+		.iter()
+		.enumerate()
+		.filter_map(|(index, path)| {
+			let case = parse_case(&fs::read_to_string(path).unwrap())?;
+			let skipped = case.skip_targets.iter().any(|skipped| skipped == target);
+			(!case.pending && !skipped).then_some((index, path, case))
+		})
+		.collect();
+	// a few cases at once (`FA_LLVM_TEST_COMPILATIONS`, 4 by default)
+	let failures = workers::run_cases(&selected, |(index, path, case)| {
 		let directory = scratch(&format!("packages-case-{target}-{index}"));
 		let is_package = case
 			.files
@@ -1310,17 +1314,17 @@ fn multi_file_cases(target: &str) {
 			&directory,
 			&directory.join("cache"),
 		);
-		ran += 1;
 		let printed: Vec<String> = stdout.lines().map(str::to_string).collect();
 		if printed != case.stdout || code != case.exit {
-			failures.push(format!(
+			return Err(format!(
 				"{}: printed {printed:?} (exit {code}), expected {:?} (exit {})\n{stderr}",
 				path.strip_prefix(&cases).unwrap_or(path).display(),
 				case.stdout,
 				case.exit
 			));
 		}
-	}
-	eprintln!("{ran} multi-file cases ran on {target}");
+		Ok(())
+	});
+	eprintln!("{} multi-file cases ran on {target}", selected.len());
 	assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

@@ -4028,3 +4028,17 @@ Follow-up to M4 (`5b23d439`), keeping the analyzer as the single authority for e
   The first use of a folder in a process removes the entries not used for 7 days; a hit
   touches its entry. A refusal after optimization (floats on the freestanding target) stores
   nothing and is computed again each time.
+
+## The workspace's test binaries run concurrently (concurrent-test-binaries, 2026-12-01)
+
+- **`just test` (`scripts/test-workspace.sh`) runs what `cargo test --workspace` runs, the binaries at once**:
+  at most `FA_TEST_JOBS` (default 3, one agent's share of the machine), each binary one process run as cargo
+  runs it (its package's folder, `CARGO_MANIFEST_DIR`), the doc tests as one more job. A script and not
+  cargo-nextest: nothing to install, and since every binary stays one process the limits a harness shares
+  between its tests (`RUNNING`, `RUNNING_PROGRAMS`) keep bounding it; nextest runs each test in its own
+  process and would need the same limits stated a second time as test groups.
+- **The longest first, from measured durations** (`target/test-workspace-times.tsv`, written by every run
+  without test arguments), not from a list kept in the script: it follows the harnesses as they change. A
+  binary without a recorded time starts first, so a new long binary is never started last. With three jobs the
+  wall time is the longest binary's (the LLVM `programs` harness, measured: 1,602 s of a 1,602 s run under a
+  load of 20).

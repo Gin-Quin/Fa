@@ -1,8 +1,9 @@
 use std::fs;
+use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::process::Output;
-use std::sync::Arc;
-use std::time::Instant;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime};
 
 use fa_analyzer::Severity;
 use fa_analyzer::modules::Program;
@@ -22,7 +23,9 @@ use crate::error::Error;
 use crate::link;
 use crate::lower::Lowering;
 use crate::options::Libraries;
+use crate::split::SplitOptions;
 use crate::target::{Options, Target};
+use crate::units::{StableHasher, options_key};
 
 /// The number of instructions above which a function is not optimized: the
 /// passes of LLVM take a time and a memory that grow faster than the size of
@@ -256,6 +259,11 @@ pub(crate) struct Built<'a, 'ctx> {
 	pub timings: Timings,
 	/// The functions a C library exports.
 	pub c_exports: Vec<String>,
+	/// The object of the module, from the object cache: the module was
+	/// not optimized.
+	pub cached_object: Option<Vec<u8>>,
+	/// Where the object goes in the object cache once emitted.
+	pub cache_entry: Option<PathBuf>,
 }
 
 /// Lowers the files of a program into one module, verifies and optimizes
@@ -325,6 +333,19 @@ pub(crate) fn with_module<R>(
 	module.verify()?;
 	timings.verify = start.elapsed();
 
+	let cache_entry = object_cache_entry(&module, target, options, asynchronous, emulated_tls);
+	if let Some(object) = cache_entry.as_deref().and_then(cached_object) {
+		timings.cached = true;
+		return then(Built {
+			module: &module,
+			machine: &machine,
+			timings,
+			c_exports,
+			cached_object: Some(object),
+			cache_entry: None,
+		});
+	}
+
 	let start = Instant::now();
 	if !options.size {
 		// The checked-in runtime is produced with clang -Os to keep its IR
@@ -379,7 +400,109 @@ pub(crate) fn with_module<R>(
 		machine: &machine,
 		timings,
 		c_exports,
+		cached_object: None,
+		cache_entry,
 	})
+}
+
+/// The version of the entries of the object cache of whole modules: bump it
+/// when what an entry holds changes meaning.
+const OBJECT_CACHE_FORMAT: &str = "whole-module-1";
+
+/// The entry of the object cache for a verified module before any pass: its
+/// key is the module (the program and the runtime linked in, as bitcode),
+/// the target and the options that reach LLVM (`options_key`: the compiler's
+/// version, the machine, the pipeline), the asynchronous mode, the LLVM
+/// version and [`OBJECT_CACHE_FORMAT`]. None without a cache, for the JIT,
+/// or when the optimized IR is written.
+fn object_cache_entry(
+	module: &Module<'_>,
+	target: Target,
+	options: &Options,
+	asynchronous: bool,
+	emulated_tls: bool,
+) -> Option<PathBuf> {
+	let cache = options
+		.object_cache
+		.filter(|_| !options.emit_ir && !emulated_tls)?;
+	prune_object_cache(cache);
+	let mut hasher = StableHasher::default();
+	options_key(target, options, &SplitOptions::default(), &mut hasher);
+	OBJECT_CACHE_FORMAT.hash(&mut hasher);
+	inkwell::support::get_llvm_version().hash(&mut hasher);
+	asynchronous.hash(&mut hasher);
+	module
+		.write_bitcode_to_memory()
+		.as_slice()
+		.hash(&mut hasher);
+	Some(cache.join(format!("{}-{:016x}.o", target.name(), hasher.finish())))
+}
+
+/// The checksum that ends an entry of the object cache.
+fn checksum(bytes: &[u8]) -> [u8; 8] {
+	let mut hasher = StableHasher::default();
+	hasher.write(bytes);
+	hasher.finish().to_le_bytes()
+}
+
+/// The object of an entry of the object cache (its bytes followed by their
+/// checksum), marked as used; None when missing, truncated or corrupted.
+fn cached_object(entry: &Path) -> Option<Vec<u8>> {
+	let mut bytes = fs::read(entry).ok()?;
+	let length = bytes.len().checked_sub(8)?;
+	if checksum(&bytes[..length]) != bytes[length..] {
+		return None;
+	}
+	bytes.truncate(length);
+	// used now: kept by `prune_object_cache`
+	let _ = fs::OpenOptions::new()
+		.append(true)
+		.open(entry)
+		.and_then(|file| file.set_modified(SystemTime::now()));
+	Some(bytes)
+}
+
+/// Stores an emitted object in the object cache. Written under a unique
+/// name, then renamed: a reader never sees a partial entry. A failure only
+/// loses the entry.
+fn store_object(entry: &Path, object: &Path) {
+	let unique = unique_path(entry);
+	let stored = fs::read(object).and_then(|mut bytes| {
+		let sum = checksum(&bytes);
+		bytes.extend_from_slice(&sum);
+		fs::write(&unique, bytes)?;
+		fs::rename(&unique, entry)
+	});
+	if stored.is_err() {
+		let _ = fs::remove_file(&unique);
+	}
+}
+
+/// Removes the entries of an object cache unused for a week, the first time
+/// a process uses it.
+fn prune_object_cache(cache: &Path) {
+	static PRUNED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+	let mut pruned = PRUNED
+		.lock()
+		.unwrap_or_else(|poisoned| poisoned.into_inner());
+	if pruned.iter().any(|folder| folder == cache) {
+		return;
+	}
+	pruned.push(cache.to_path_buf());
+	drop(pruned);
+	let _ = fs::create_dir_all(cache);
+	let Some(week_ago) = SystemTime::now().checked_sub(Duration::from_secs(7 * 24 * 3600)) else {
+		return;
+	};
+	for entry in fs::read_dir(cache).into_iter().flatten().flatten() {
+		let unused = entry
+			.metadata()
+			.and_then(|metadata| metadata.modified())
+			.is_ok_and(|modified| modified < week_ago);
+		if unused {
+			let _ = fs::remove_file(entry.path());
+		}
+	}
 }
 
 /// The object of a module, and its link into an executable, a `.wasm`
@@ -398,6 +521,8 @@ fn emit_and_link(
 		machine,
 		mut timings,
 		c_exports,
+		cached_object,
+		cache_entry,
 	} = built;
 	let mut output = output.to_path_buf();
 	if target == Target::Wasm
@@ -422,7 +547,15 @@ fn emit_and_link(
 
 	let object = with_suffix(&output, ".o");
 	let start = Instant::now();
-	machine.write_to_file(module, FileType::Object, &object)?;
+	match cached_object {
+		Some(bytes) => fs::write(&object, bytes)?,
+		None => {
+			machine.write_to_file(module, FileType::Object, &object)?;
+			if let Some(entry) = &cache_entry {
+				store_object(entry, &object);
+			}
+		}
+	}
 	timings.emit = start.elapsed();
 
 	let start = Instant::now();
@@ -531,6 +664,14 @@ pub(crate) fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
 	let mut text = path.as_os_str().to_os_string();
 	text.push(suffix);
 	PathBuf::from(text)
+}
+
+/// `path` followed by a suffix unique to this write: several processes (and
+/// threads of one) may write the same cache entry at once.
+pub(crate) fn unique_path(path: &Path) -> PathBuf {
+	static WRITES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+	let write = WRITES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+	with_suffix(path, &format!(".{}-{write}", std::process::id()))
 }
 
 /// Reads, analyzes and compiles a standalone file (`fa build file.fa`).

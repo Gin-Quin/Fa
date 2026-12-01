@@ -608,3 +608,237 @@ fn remote_array_and_opaque_uses_invalidate_exact_extents() {
 		baseline = restored;
 	}
 }
+
+/// The object cache of whole modules (`compile.rs`, `Options::object_cache`):
+/// a module handed to LLVM as in an earlier compilation takes its object
+/// from the cache instead of being optimized and emitted again.
+mod whole_modules {
+	use std::path::{Path, PathBuf};
+
+	use fa_codegen_llvm::{Artifact, OptLevel, Options, Target, compile_file};
+
+	const PROGRAM: &str = "mutable total = 0\nfor index in 0..10 {\n\ttotal += index\n}\nconsole.log(\"total: {total}\")\n";
+
+	/// A fresh folder for a test: its program and its cache.
+	fn folder(test: &str) -> PathBuf {
+		let folder = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+			.join("whole-module-cache")
+			.join(test);
+		let _ = std::fs::remove_dir_all(&folder);
+		std::fs::create_dir_all(&folder).unwrap();
+		folder
+	}
+
+	fn options(folder: &Path) -> Options {
+		let cache: &'static Path = Box::leak(folder.join("objects").into_boxed_path());
+		Options {
+			leak_check: true,
+			object_cache: Some(cache),
+			..Options::default()
+		}
+	}
+
+	/// Compiles `source`, always written at `folder/main.fa` (its path is in
+	/// the module), into `folder/<output>`.
+	fn build(
+		folder: &Path,
+		source: &str,
+		target: Target,
+		options: &Options,
+		output: &str,
+	) -> Artifact {
+		let path = folder.join("main.fa");
+		std::fs::write(&path, source).unwrap();
+		compile_file(&path, target, options, &folder.join(output)).expect("it compiles")
+	}
+
+	fn printed(artifact: &Artifact) -> String {
+		let output = fa_codegen_llvm::run(artifact, &[]).unwrap();
+		assert!(output.status.success(), "{output:?}");
+		String::from_utf8(output.stdout).unwrap()
+	}
+
+	/// The entries of the cache, with their bytes.
+	fn entries(folder: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+		let mut entries: Vec<_> = std::fs::read_dir(folder.join("objects"))
+			.unwrap()
+			.flatten()
+			.map(|entry| (entry.path(), std::fs::read(entry.path()).unwrap()))
+			.collect();
+		entries.sort();
+		entries
+	}
+
+	#[test]
+	fn a_second_compilation_takes_the_object_from_the_cache() {
+		if !fa_codegen_llvm::llvm_available() {
+			eprintln!("{}", fa_codegen_llvm::LLVM_MISSING);
+			return;
+		}
+		for target in [Target::Native, Target::Wasm] {
+			let folder = folder(&format!("hit-{}", target.name()));
+			let options = options(&folder);
+			let first = build(&folder, PROGRAM, target, &options, "first");
+			assert!(!first.timings.cached, "an empty cache is a miss");
+			assert_eq!(entries(&folder).len(), 1);
+			let second = build(&folder, PROGRAM, target, &options, "second");
+			assert!(second.timings.cached, "the same module is a hit");
+			assert_eq!(
+				second.timings.optimize,
+				std::time::Duration::ZERO,
+				"a hit runs no pass"
+			);
+			assert_eq!(
+				std::fs::read(&first.output).unwrap(),
+				std::fs::read(&second.output).unwrap(),
+				"a hit links the same {} artifact",
+				target.name()
+			);
+			assert_eq!(printed(&first), "total: 45\n");
+			assert_eq!(printed(&second), "total: 45\n");
+			// without the cache, the same artifact
+			let uncached = Options {
+				object_cache: None,
+				..options
+			};
+			let third = build(&folder, PROGRAM, target, &uncached, "third");
+			assert!(!third.timings.cached);
+			assert_eq!(
+				std::fs::read(&first.output).unwrap(),
+				std::fs::read(&third.output).unwrap()
+			);
+		}
+	}
+
+	#[test]
+	fn a_change_of_any_part_of_the_key_is_a_miss() {
+		if !fa_codegen_llvm::llvm_available() {
+			eprintln!("{}", fa_codegen_llvm::LLVM_MISSING);
+			return;
+		}
+		let folder = folder("key");
+		let options = options(&folder);
+		assert!(
+			!build(&folder, PROGRAM, Target::Native, &options, "base")
+				.timings
+				.cached
+		);
+		let changes: [(&str, &str, Target, Options); 6] = [
+			(
+				"source",
+				&PROGRAM.replace("10", "11"),
+				Target::Native,
+				options,
+			),
+			("target", PROGRAM, Target::NativeFreestanding, options),
+			(
+				"optimization level",
+				PROGRAM,
+				Target::Native,
+				Options {
+					opt_level: OptLevel::O0,
+					..options
+				},
+			),
+			(
+				"size",
+				PROGRAM,
+				Target::Native,
+				Options {
+					size: true,
+					..options
+				},
+			),
+			(
+				"overflow checks",
+				PROGRAM,
+				Target::Native,
+				Options {
+					overflow_checks: false,
+					..options
+				},
+			),
+			(
+				"leak check",
+				PROGRAM,
+				Target::Native,
+				Options {
+					leak_check: false,
+					..options
+				},
+			),
+		];
+		for (index, (part, source, target, changed)) in changes.iter().enumerate() {
+			let artifact = build(
+				&folder,
+				source,
+				*target,
+				changed,
+				&format!("change-{index}"),
+			);
+			assert!(!artifact.timings.cached, "a change of the {part} is a miss");
+		}
+		assert_eq!(entries(&folder).len(), 7, "one entry per key");
+		let again = build(&folder, PROGRAM, Target::Native, &options, "again");
+		assert!(again.timings.cached, "the first entry is still there");
+	}
+
+	#[test]
+	fn a_corrupted_or_truncated_entry_is_a_miss() {
+		if !fa_codegen_llvm::llvm_available() {
+			eprintln!("{}", fa_codegen_llvm::LLVM_MISSING);
+			return;
+		}
+		let folder = folder("corrupted");
+		let options = options(&folder);
+		let first = build(&folder, PROGRAM, Target::Native, &options, "first");
+		let expected = std::fs::read(&first.output).unwrap();
+		let (path, bytes) = entries(&folder).remove(0);
+		let middle = bytes.len() / 2;
+		let mut flipped = bytes.clone();
+		flipped[middle] ^= 0x40;
+		let damages = [
+			("truncated", bytes[..middle].to_vec()),
+			("one flipped byte", flipped),
+			("empty", Vec::new()),
+		];
+		for (index, (damage, damaged)) in damages.into_iter().enumerate() {
+			std::fs::write(&path, damaged).unwrap();
+			let artifact = build(
+				&folder,
+				PROGRAM,
+				Target::Native,
+				&options,
+				&format!("damaged-{index}"),
+			);
+			assert!(!artifact.timings.cached, "a {damage} entry is a miss");
+			assert_eq!(std::fs::read(&artifact.output).unwrap(), expected);
+			assert_eq!(printed(&artifact), "total: 45\n");
+			assert_eq!(
+				std::fs::read(&path).unwrap(),
+				bytes,
+				"the miss writes the entry again"
+			);
+		}
+		let leftovers: Vec<_> = entries(&folder).into_iter().map(|(path, _)| path).collect();
+		assert_eq!(leftovers, [path], "no temporary file is left");
+	}
+
+	#[test]
+	fn the_optimized_ir_is_never_taken_from_the_cache() {
+		if !fa_codegen_llvm::llvm_available() {
+			eprintln!("{}", fa_codegen_llvm::LLVM_MISSING);
+			return;
+		}
+		let folder = folder("emit-ir");
+		let options = options(&folder);
+		build(&folder, PROGRAM, Target::Native, &options, "first");
+		let with_ir = Options {
+			emit_ir: true,
+			..options
+		};
+		let artifact = build(&folder, PROGRAM, Target::Native, &with_ir, "second");
+		assert!(!artifact.timings.cached);
+		assert!(artifact.ir.is_some_and(|ir| ir.is_file()));
+	}
+}

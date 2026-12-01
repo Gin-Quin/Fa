@@ -26,6 +26,9 @@ pub struct Timings {
 	pub emit: Duration,
 	/// `cc`, `ld.lld` or `wasm-ld`.
 	pub link: Duration,
+	/// The object came from the object cache: the module was neither
+	/// optimized nor emitted (`Options::object_cache`).
+	pub cached: bool,
 }
 
 impl Timings {

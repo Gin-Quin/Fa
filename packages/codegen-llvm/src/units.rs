@@ -69,7 +69,7 @@ fn file_name(module: &str) -> String {
 
 /// A stable hash (the cache keys): FNV-1a over the parts.
 #[derive(Default)]
-struct StableHasher(u64, u64);
+pub(crate) struct StableHasher(u64, u64);
 
 impl Hasher for StableHasher {
 	fn finish(&self) -> u64 {
@@ -91,7 +91,12 @@ impl Hasher for StableHasher {
 /// The options that change an object. Not the whole-program facts: a
 /// unit's object depends on the facts its lowering consulted only (checked
 /// by `cached_unit` against its `.facts` file), the runtime on none.
-fn options_key(target: Target, options: &Options, split: &SplitOptions, hasher: &mut StableHasher) {
+pub(crate) fn options_key(
+	target: Target,
+	options: &Options,
+	split: &SplitOptions,
+	hasher: &mut StableHasher,
+) {
 	split.cache_version.unwrap_or(VERSION).hash(hasher);
 	// the runtime's IR, so that editing `fa_runtime.c` invalidates the objects
 	crate::runtime::tier1_text(target).hash(hasher);
@@ -566,11 +571,7 @@ fn runtime_object(
 		}
 	}
 	module.verify()?;
-	// a unique name first: several builds (and threads of one) may write
-	// the cache at once
-	static WRITES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-	let write = WRITES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-	let unique = crate::compile::with_suffix(&path, &format!(".{}-{write}", std::process::id()));
+	let unique = crate::compile::unique_path(&path);
 	emit(
 		&module,
 		&machine,

@@ -96,6 +96,11 @@ pub struct Options {
 	/// from the entry (a reachable `start`, or an `await` that may
 	/// suspend); `compile_program` takes `Program::asynchronous`.
 	pub asynchronous: Option<bool>,
+	/// The folder of the object cache of whole modules (`compile.rs`): a
+	/// module handed to LLVM as in an earlier compilation takes its object
+	/// from there instead of being optimized and emitted again. Off by
+	/// default; the test harnesses set it.
+	pub object_cache: Option<&'static std::path::Path>,
 }
 
 /// The C libraries a program links (foreign code: `build.link` and
@@ -168,6 +173,7 @@ impl Default for Options {
 			overflow_checks: true,
 			leak_check: false,
 			asynchronous: None,
+			object_cache: None,
 		}
 	}
 }

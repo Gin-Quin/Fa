@@ -439,15 +439,15 @@ impl Walker<'_> {
 				immediate_task: immediate,
 			},
 		);
-		// awaiting a field moves it out of its local (foreign.rs), and a
-		// module-level task is not the function's: `move_handles` refuses it
-		let module_value = local.is_some_and(|symbol| self.is_module_value(symbol));
-		if local.is_none() || module_value {
+		// awaiting a field moves it out of its local (foreign.rs), and a task
+		// declared outside the function is not its own: `move_handles` refuses it
+		let outer = local.is_some_and(|symbol| self.is_outer_value(symbol));
+		if local.is_none() || outer {
 			self.move_handles(&[operand]);
 		}
 		// awaiting consumes the task
 		if let Some(symbol) = local
-			&& !module_value
+			&& !outer
 			&& self.body.flow.reachable
 			&& !self
 				.body

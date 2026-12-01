@@ -1,9 +1,10 @@
--- review 14: a call of a local function uses the task it captures: not after the task was moved
+-- review 14: a call of a local function uses the task it captures: not after the task was moved;
+-- and the local function can't take it either (E3k: it belongs to the code around it)
 async function compute = (n: Integer): Integer => n * 2
 
 async function capture = () => {
 	let task = start compute(1)
-	async function later = () => await task
+	async function later = () => await task -- error: MEM002
 	let moved = task
 	console.log(await moved)
 	console.log(await later()) -- error: MEM002

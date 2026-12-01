@@ -2,7 +2,8 @@
 -- that builds a new collection out of the items of its source, a value
 -- sent through a channel and the bindings of a destructuring pattern are
 -- stores like any other: what can't be copied is refused there, in
--- concrete code and through a generic body
+-- concrete code and through a generic body; and a function (a local
+-- function, a lambda, a started block) takes nothing declared outside it
 -- file: main.fa
 use { Channel, ChannelClosed } = std.concurrency
 type Holder<Item> = { item: Item, count: Integer }
@@ -55,6 +56,20 @@ async function freshTasks = (): Integer => {
 function genericPattern = <Item>(pair: (Item, Integer)): Integer => {
 	let (item, count) = pair
 	count
+}
+function capturedTake = () => {
+	let handle = Handle { descriptor = 10 }
+	function take = () => {
+		let other = handle -- error: MEM002
+		console.log(other.descriptor)
+	}
+	take()
+	take()
+}
+async function startedTake = (): Integer => {
+	let task = start compute(3)
+	let waiting = start do { await task } -- error: MEM002
+	await waiting
 }
 async function main = () throws ChannelClosed => {
 	console.log(genericSpread([Handle { descriptor = 3 }]).length) -- error: MEM003

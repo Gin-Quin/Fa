@@ -521,7 +521,7 @@ mod tests {
 		assert_eq!(uses.len(), 2);
 		assert_eq!(uses[1], (false, false, false));
 
-		let elem_arg = "function take = (x: Array<Integer>?, xs: Array<Array<Integer>>) => console.log(x, xs.length)\nfunction f = () => {\n\tlet xs = [[1, 2]]\n\ttake(xs.get(0), xs)\n}\nf()\n";
+		let elem_arg = "function take = (x: Array<Integer>?, ys: Array<Array<Integer>>) => console.log(x, ys.length)\nfunction f = () => {\n\tlet xs = [[1, 2]]\n\ttake(xs.get(0), xs)\n}\nf()\n";
 		let uses = name_flags(elem_arg, "xs");
 		assert_eq!(uses.len(), 2);
 		assert_eq!(uses[1], (false, false, false));

@@ -1,6 +1,6 @@
 # What TypeScript can't do, but Fa can
 
-TypeScript is JavaScript with types, and its types disappear when it compiles. Fa compiles to JavaScript too, but it is a language of its own, so its compiler can do much more than remove types. Here are six things you can do in Fa that TypeScript can't, even when the target is the same JavaScript.
+TypeScript is JavaScript with types, and its types disappear when it compiles. Fa compiles to JavaScript too, but it is a language of its own, so its compiler can do much more than remove types. Here are six things you can do in Fa that TypeScript can't.
 
 TypeScript follows one strict rule: the JavaScript that comes out is the JavaScript you wrote, without the types. This rule is the reason for its success. You can add TypeScript to any project, one file at a time, and use every JavaScript library. But it is also its limit. TypeScript can check what your code does, it can never change it. It can't run code while compiling, it can't keep a type for runtime, and it can't generate two versions of a function.
 
@@ -11,7 +11,7 @@ Fa doesn't have this rule. It builds for Bun, Node and the browser, and also for
 3. **Type functions**: compute types with the language you already know.
 4. **Generics that take values**: a generic parameter can depend on another one, and be used in the code.
 5. **Built-in reactivity**: no extra compiler, no proxies.
-6. **Function composition**: typed plugins that depend on each other.
+6. **WebAssembly and native code**: the same code, compiled to small and fast executables.
 
 ## 1. Colorless async
 
@@ -311,100 +311,53 @@ derived b = a + 1 -- error: cyclic dependency between `a` and `b`
 
 And since it is not tied to a user interface, it works on the server too, to keep a cache or a connection pool in sync with the settings.
 
-## 6. Function composition: plugins that depend on each other
+## 6. Compile to WebAssembly and native code
 
-Say you write a server library, and its users extend the application with plugins. Each plugin receives what the previous ones built, and adds something: the configuration, then a database that reads the configuration, then a router that uses the database. The natural API is a list:
+TypeScript compiles to JavaScript, and only to JavaScript. When a part of a TypeScript program must run faster, use less memory, or run where there is no JavaScript engine, it is rewritten in another language: Rust, Go or C++. The tools that turn a TypeScript program into an executable, like `bun build --compile`, put a whole JavaScript engine inside it, so a "hello world" weighs dozens of megabytes.
 
-```ts
-startServer([loadConfig, addDatabase, addRouter]);
-```
-
-But TypeScript can't type this list. A `Plugin[]` loses the link between two plugins: each one would receive `any`. To keep it, you write one type per length of the list:
-
-```ts
-type Plugins1<App> = [() => App];
-type Plugins2<P1, App> = [() => P1, (p1: P1) => App];
-type Plugins3<P1, P2, App> = [() => P1, (p1: P1) => P2, (p2: P2) => App];
-// ... and so on, up to a length you hope nobody will reach
-```
-
-Then one overload of `startServer` per type. This is not a rare problem: the `pipe` function of fp-ts has about twenty overloads written this way, and the one of RxJS stops typing its operators after nine.
-
-The other way out is to give up the list, and nest the calls in a function:
-
-```ts
-startServer(() => addRouter(addDatabase(loadConfig())));
-```
-
-This is typed, for any number of plugins. Function composition in Fa is the same idea, built into the language, and it does a few things that nested calls can't.
-
-### How Fa does it
-
-In Fa, `first then second` creates a function that calls `first`, then gives its result to `second`. So the plugins are ordinary functions:
+Fa compiles the same code to JavaScript, to WebAssembly, and to native code. A package lists its targets:
 
 ```fa
-type Config = { databaseUrl: String, port: Integer }
-type WithDatabase = { ...Config, database: Database }
-type WithRouter = { ...WithDatabase, router: Router }
-
-function loadConfig = () => Config { databaseUrl = "app.db", port = 3000 }
-
-function addDatabase = (app: Config) => WithDatabase {
-	...app
-	database = connect(app.databaseUrl)
+export = {
+	name = "scores"
+	targets = ["web", "bun", "native", "wasm"]
 }
-
-function addRouter = (app: WithDatabase) => WithRouter {
-	...app
-	router = createRouter(app.database)
-}
-
-function createApp = loadConfig then addDatabase then addRouter
 ```
 
-The library takes the composition, which is a single function, and only asks its result to have a `port` and a `router`:
-
-```fa
-async function startServer = <App: { port: Integer, router: Router }>(
-	createApp: async () => App
-) => {
-	let app = await createApp()
-	app.router.listen(app.port)
-}
-
-await startServer(createApp)
+```bash
+fa build                              # every target of the package
+fa build --target=native-windows      # a Windows executable, from any machine
+fa build --target=native-linux-arm64  # a Linux executable for ARM
 ```
 
-Every mistake is a compile error:
+A native build is a real executable: no JavaScript engine, no virtual machine, no garbage collector. On [the benchmarks of the repository](https://github.com/Gin-Quin/Fa/blob/main/benchmarks/README.md), the native programs run about as fast as the same programs written in Rust, and their executables weigh between 20 and 50 KB. Cross-compiling needs nothing more than the `fa` command: no SDK, no Docker image.
 
-```fa
-await startServer(loadConfig then addRouter)
--- error: `addRouter` expects a `WithDatabase`, but receives a `Config`
-
-await startServer(loadConfig then addDatabase)
--- error: a `WithDatabase` has no field `router: Router`
-```
-
-### What composition adds to nested calls
-
-- **It reads in order.** `loadConfig then addDatabase then addRouter` lists the plugins in the order they run. Nested calls read from the inside out.
-- **It stays a list.** A composition remembers its steps, and a range takes a part of it. In a test, skip `loadConfig` and start from a configuration of your own:
-
-  ```fa
-  function createTestApp = createApp[1..] -- (app: Config) => WithRouter
-
-  let app = await createTestApp(Config { databaseUrl = ":memory:", port = 0 })
-  ```
-
-  A function that nests calls is closed: you can't take a part of it.
-- **The effects follow.** Make `addDatabase` `async`, and the composition becomes `async`: `startServer(createApp)` doesn't change, since `startServer` takes an `async () => App`, which also accepts a function that never waits. In TypeScript, the lambda becomes `async () => addRouter(await addDatabase(loadConfig()))`, and `startServer` must accept a promise. Errors follow too: if `addDatabase` throws a `DatabaseError` and `addRouter` a `RouteError`, the composition `throws DatabaseError | RouteError`. TypeScript doesn't type errors at all.
+The WebAssembly target runs the heavy parts of a web application, like image processing, physics or parsing, at close to native speed in the browser, with the same code as the JavaScript target. And a package can also be built as a C library, with a generated header, to be called from C, Python, or any language that can call C.
 
 ### Why TypeScript can't
 
-TypeScript could add a `pipe` helper, but a helper is a function that takes a list of functions, and this brings back the overloads. Fa can do it because `then` is an operator of the language, and it is **binary**: it checks two functions at a time. `a then b then c` is `(a then b) then c`, so a chain of any length is checked step by step, and there is no length to plan for.
+TypeScript has the semantics of JavaScript: objects are shared references cleaned by a garbage collector, every number is a 64-bit float, and any value can change shape at runtime. To run that faithfully, you need a JavaScript engine. This is why TypeScript compiles to JavaScript, and nothing else.
+
+Fa was designed for every target from the start. Objects are stored inline, collections own their memory, and the compiler checks every reference, so memory is freed without a garbage collector. An `Integer` is an integer, and an overflow is never silent. The same rules hold on JavaScript, so a program behaves the same everywhere: the test suite of the compiler runs its programs on Bun, Node, the browser, native code and WebAssembly, and compares their outputs.
+
+When a target lacks a feature, the compiler says so. Reading a file doesn't exist in the browser, and threads don't exist in JavaScript: using them on such a target is a compile error, not a crash. And `@if` keeps the code of one target only:
+
+```fa
+@if target is "native" {
+	for parallel item, index in items {
+		results[index] = process(item)
+	}
+} @else {
+	for item, index in items {
+		results[index] = process(item)
+	}
+}
+```
+
+So you write a library once, in one language, and it runs in the browser, on the server, and as a native program.
 
 ## The price of the rule
 
 TypeScript's rule, "only add types to JavaScript", is a good rule for TypeScript. It made it possible to type the existing JavaScript of the world.
 
-But it means that every feature of this article must live outside the language: in a code generator, a bundler plugin, a framework with its own compiler, or a runtime library that pays for its work at every call. Fa has no such rule. Its compiler sees the whole program, with its types, so it can generate the blocking and the awaited version of a function, run your code at build time, keep the shape of your types, and track your reactive values without proxies. And it still outputs JavaScript.
+But it means that every feature of this article must live outside the language: in a code generator, a bundler plugin, a framework with its own compiler, or a runtime library that pays for its work at every call. Fa has no such rule. Its compiler sees the whole program, with its types, so it can generate the blocking and the awaited version of a function, run your code at build time, keep the shape of your types, and track your reactive values without proxies. And it outputs JavaScript, WebAssembly or native code, from the same program.

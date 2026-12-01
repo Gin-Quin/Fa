@@ -1,8 +1,10 @@
 //! Runs the cases of a harness a few at a time, shared by the harnesses that
 //! compile and run many programs (`packages/codegen-llvm/tests`, the
 //! multi-file cases of `packages/cli/tests/packages.rs`), which include this
-//! file with `#[path]`.
+//! file with `#[path]`. Tested by `packages/analyzer/tests/workers.rs`.
 
+use std::any::Any;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex};
 
@@ -20,13 +22,21 @@ pub fn workers() -> usize {
 }
 
 /// Runs `check` on every case, [`workers`] at once in the whole binary, and
-/// returns the failures in the order of the cases. A panic of `check` fails
-/// the test once the other cases have run.
+/// returns the failures in the order of the cases. A case that panics is one
+/// more failure: the other cases still run.
 pub fn run_cases<Case: Sync>(
 	cases: &[Case],
 	check: impl Fn(&Case) -> Result<(), String> + Sync,
 ) -> Vec<String> {
-	let limit = workers();
+	run_cases_with(workers(), cases, check)
+}
+
+/// [`run_cases`] with at most `limit` cases running in the whole binary.
+pub fn run_cases_with<Case: Sync>(
+	limit: usize,
+	cases: &[Case],
+	check: impl Fn(&Case) -> Result<(), String> + Sync,
+) -> Vec<String> {
 	let next = AtomicUsize::new(0);
 	let failures = Mutex::new(Vec::new());
 	std::thread::scope(|scope| {
@@ -38,7 +48,9 @@ pub fn run_cases<Case: Sync>(
 						break;
 					};
 					let _slot = Slot::take(limit);
-					if let Err(failure) = check(case) {
+					let outcome = catch_unwind(AssertUnwindSafe(|| check(case)))
+						.unwrap_or_else(|panic| Err(panic_message(panic.as_ref())));
+					if let Err(failure) = outcome {
 						failures.lock().unwrap().push((index, failure));
 					}
 				}
@@ -48,6 +60,16 @@ pub fn run_cases<Case: Sync>(
 	let mut failures = failures.into_inner().unwrap();
 	failures.sort_by_key(|(index, _)| *index);
 	failures.into_iter().map(|(_, failure)| failure).collect()
+}
+
+/// The message of a caught panic.
+fn panic_message(panic: &(dyn Any + Send)) -> String {
+	let message = panic
+		.downcast_ref::<&str>()
+		.map(|message| message.to_string())
+		.or_else(|| panic.downcast_ref::<String>().cloned())
+		.unwrap_or_else(|| "no message".to_string());
+	format!("panicked: {message}")
 }
 
 /// One of the running cases, given back when dropped (even by a panic).

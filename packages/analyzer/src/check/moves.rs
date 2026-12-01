@@ -309,14 +309,13 @@ impl Walker<'_> {
 	/// copied, and a generic body copies its type parameters.
 	pub(crate) fn copy_spread(&mut self, source: NodeId) {
 		let ty = self.a.type_of(source);
-		// an object gives its data fields, never its `destroy`; a collection its items
-		let fields: SmallVec<[TypeId; 4]> = (self.s.types.fields_of(ty).iter())
-			.map(|field| field.ty)
-			.collect();
-		let copied = if fields.is_empty() {
-			smallvec![ty]
-		} else {
-			fields
+		// a collection gives its items; an object the public data fields the
+		// spread brings (spreads.rs), never its private fields nor its `destroy`
+		let copied: SmallVec<[TypeId; 4]> = match self.iteration_item(ty) {
+			Some(item) => smallvec![item],
+			None => (self.spread_source_fields(ty).iter())
+				.map(|field| field.ty)
+				.collect(),
 		};
 		let mut unique = false;
 		for ty in copied {

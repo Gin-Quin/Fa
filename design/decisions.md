@@ -3998,3 +3998,17 @@ Follow-up to M4 (`5b23d439`), keeping the analyzer as the single authority for e
   - Refined `borrowed_call` in `check/moves/graph.rs`: keeps `View::Spread`, `element_view` calls, `PLACE` reads, and boxed unions (such as `Integer | Boolean`) borrowed across later arguments, while allowing unboxed non-owning scalar reads (`bytes.length`, `arr.length`) to finish without pinning a later move/conversion of the same local, and skipping `storage_only_sites` when materialized before a chained call.
   - Native `views.rs::split_view_holder` vetoes split-string views when any read of the source moves (`is_storage_move || moved_reads`); `tables.rs` unwraps `self.ungrouped(item)` on map literal pairs while owning and registering the key for unwind cleanup before evaluating the value, eliminating the temporary tuple double-copy without shifting key evaluation order; `text.rs::print` drops the obsolete `fa_bytes_own` snapshot copy on printed `Bytes` so `console.log(bytes)` borrows zero-copy.
 - **53-record accounting and measurements.** Against M4's parity table (`parity-final-joined.tsv`, 48 historical + 5 in `moves-after-a-share.fa` — 1 `Rec` read + 2 `Bytes` reads each queried twice): the planned classification is **44** recoverable safe moves, **3** eliminated printed-`Bytes` copies, and **6** genuinely unsafe moves retained as copies (`T-STR-31.fa:2`, `bytes_argument_lifetime.fa:2`, `async-frame-strings.fa:24`, `special-names.fa:23`), verified across all 22 unique fixtures and targeted per-function IR checks. All 26 whole-program IR oracle benchmarks match base byte-for-byte; O3 heap benchmarks improve by −18.4% to −52.0% vs base M4 (and `map-entry-heap` beats pre-M4); all five existing check-time gates stay within +3% and `share100`/`200`/`400`/`800` scale linearly in interleaved CPU-7 measurements.
+
+## The workspace's test binaries run concurrently (concurrent-test-binaries, 2026-12-01)
+
+- **`just test` (`scripts/test-workspace.sh`) runs what `cargo test --workspace` runs, the binaries at once**:
+  at most `FA_TEST_JOBS` (default 3, one agent's share of the machine), each binary one process run as cargo
+  runs it (its package's folder, `CARGO_MANIFEST_DIR`), the doc tests as one more job. A script and not
+  cargo-nextest: nothing to install, and since every binary stays one process the limits a harness shares
+  between its tests (`RUNNING`, `RUNNING_PROGRAMS`) keep bounding it; nextest runs each test in its own
+  process and would need the same limits stated a second time as test groups.
+- **The longest first, from measured durations** (`target/test-workspace-times.tsv`, written by every run
+  without test arguments), not from a list kept in the script: it follows the harnesses as they change. A
+  binary without a recorded time starts first, so a new long binary is never started last. With three jobs the
+  wall time is the longest binary's (the LLVM `programs` harness, measured: 1,602 s of a 1,602 s run under a
+  load of 20).

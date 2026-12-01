@@ -3230,10 +3230,12 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 			}
 		};
 		// an array read from a place into an array local: its items are
-		// copied into the local's own block (no allocation, nothing leaked)
+		// copied into the local's own block (no allocation, nothing leaked),
+		// unless the local may have given its block up (`moves_out`)
 		if let (View::Name(_), Repr::Array(item_type)) = (self.view(target), value_lowered.repr)
 			&& self.is_place_read(value)
 			&& self.copies_bytewise(item_type, value)?
+			&& !matches!(self.analysis.resolution(target), Resolution::Local(symbol) if self.moves_out(symbol))
 		{
 			let destination = self.load(slot)?;
 			let item = self.item_repr(item_type, value)?;

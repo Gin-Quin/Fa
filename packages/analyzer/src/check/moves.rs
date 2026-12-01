@@ -320,7 +320,13 @@ impl Walker<'_> {
 	/// string, an object or a union holding one): a move saves that.
 	fn owns_memory(&self, ty: TypeId) -> bool {
 		match self.s.types.kind(ty) {
-			TypeKind::Collection(..) | TypeKind::String | TypeKind::Tuple(_) => true,
+			// a string literal type holds a string (`let s: "+" | "-" = c`); a
+			// node of a recursive type holds its children
+			TypeKind::Collection(..)
+			| TypeKind::String
+			| TypeKind::StringLit(_)
+			| TypeKind::Tuple(_)
+			| TypeKind::Rec(_) => true,
 			// an object: a JavaScript object, or fields that may own memory
 			TypeKind::Object(_) => true,
 			TypeKind::Union(list) => self

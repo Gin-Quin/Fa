@@ -318,7 +318,7 @@ fn moves_in(session: &Session, file: FileId, name: &str) -> Vec<bool> {
 #[test]
 fn both_exclusive_branch_results_transfer_the_owner() {
 	let source = "function choose = (flag: Boolean): Array<Integer> => { let items = [1]\nif flag { items } else { items } }\n";
-	assert_eq!(transfers(source), [true, true]);
+	assert_eq!(transfers(source), [false, true, true]);
 }
 
 #[test]
@@ -519,18 +519,19 @@ fn a_failing_pattern_keeps_the_owner_live_for_its_handler() {
 
 #[test]
 fn a_replacement_ends_the_previous_value_before_the_back_edge() {
-	// until M4 the replaced value stays in use up to its replacement
-	// (`design/todo.md`): after M4 this asserts `[true, false]`
 	let source = "function run = (count: Integer) => { mutable items = [1]\nfor index in 0..count { let held = items\nitems = [index]\nconsole.log(held) } }\n";
-	assert_eq!(transfers(source), [false, false]);
-	// the list-building and replacement shapes keep the trunk's flags: no
-	// read of the replaced binding moves
+	assert_eq!(transfers(source), [true, false]);
+	// a list built by replacement moves its previous root; a later reader
+	// keeps its copy
 	let source = "type Link = { value: Integer, next: Link? }\nfunction run = (count: Integer): Integer => { mutable items: Link? = None\nfor index in 0..count { items = Link { value = index, next = items } }\nmutable total = 0\nmutable cursor = items\nwhile cursor is Link { total += cursor.value\ncursor = cursor.next }\nitems = copy items\ntotal }\n";
-	assert!(
-		!transfers(source).contains(&true),
-		"{:?}",
-		transfers(source)
-	);
+	assert_eq!(transfers(source), [false, true, false, false, false]);
+	// `x = x + text` moves the left string into the result
+	let source = "function run = (count: Integer): String => { mutable items = \"\"\nfor index in 0..count { items = items + \"{index}\" }\nitems }\n";
+	assert_eq!(transfers(source), [false, true, true]);
+	// a growing collection reset with `[]` keeps its memory: the reset reads
+	// the old value, so a copy taken before it is not a move
+	let source = "function run = (): Integer => { mutable items: GrowingArray<Integer> = [1, 2]\nlet kept = items\nitems = []\nitems.push(3)\nkept.length + items.length }\n";
+	assert_eq!(transfers(source), [false, false, false, false]);
 }
 
 /// A pattern binding is not a source of a move, and a sibling that writes

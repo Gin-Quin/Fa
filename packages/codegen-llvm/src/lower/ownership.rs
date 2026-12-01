@@ -2551,6 +2551,15 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		})
 	}
 
+	/// Whether a read of a local gives its value up (the analyzer's `MOVE`
+	/// or `moved_reads`): its slot may then be empty when it is assigned.
+	pub(crate) fn moves_out(&self, symbol: SymbolId) -> bool {
+		self.uses_of(symbol).into_iter().any(|read| {
+			fa_analyzer::lower::copies::is_move(self.tree, self.analysis, read)
+				|| self.analysis.moved_reads.contains(&read)
+		})
+	}
+
 	/// The nodes that read a local.
 	pub(crate) fn uses_of(&self, symbol: SymbolId) -> Vec<NodeId> {
 		let mut uses = self.local_uses.borrow_mut();

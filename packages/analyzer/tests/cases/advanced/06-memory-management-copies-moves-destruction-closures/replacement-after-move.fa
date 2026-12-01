@@ -1,0 +1,85 @@
+-- docs: memory-management.md, "Last uses and moves": a binding assigned a new
+-- value is not read by its replacement, so its last read before it moves; the
+-- assignment then fills the emptied binding (an array read from a place, a
+-- string emptied or rebuilt, a growing array reset with `[]`, in a branch, in
+-- a loop). A reset keeps the growing array's memory: it reads the old value,
+-- so a copy taken before it stays a copy.
+type Holder = { items: Array<Integer> }
+function arrayFromPlace = (flag: Boolean): Integer => {
+	mutable values = [1, 2, 3]
+	let holder = Holder { items = [4, 5, 6, 7] }
+	mutable total = 0
+	if flag {
+		let kept = values
+		total = kept.length
+	}
+	values = holder.items
+	values.push(8)
+	values.length * 100 + total * 10 + holder.items.length
+}
+console.log(arrayFromPlace(true), arrayFromPlace(false)) -- prints: 534 504
+
+function strings = (flag: Boolean, count: Integer): String => {
+	mutable text = "a heap string longer than the inline storage {count}"
+	mutable kept = ""
+	if flag {
+		kept = text
+	}
+	text = ""
+	text = text + "x"
+	mutable short = "ab"
+	let other = short
+	short = "{count} and a template longer than the inline storage"
+	for index in 0..count {
+		let held = text
+		text = held + "{index}"
+	}
+	"{kept.length} {text} {other} {short.length}"
+}
+console.log(strings(true, 3)) -- prints: 46 x012 ab 47
+console.log(strings(false, 2)) -- prints: 0 x01 ab 47
+
+function growingReset = (flag: Boolean): Integer => {
+	mutable segmented: GrowingArray<Integer> = []
+	for index in 0..70 { segmented.push(index) }
+	mutable total = 0
+	if flag {
+		let kept = segmented
+		total = kept.length
+	}
+	let copied = segmented
+	segmented = []
+	segmented.push(9)
+	total * 1000 + copied.length * 10 + segmented.length
+}
+console.log(growingReset(true), growingReset(false)) -- prints: 70701 701
+
+function loopReplacement = (count: Integer): Integer => {
+	mutable items = [1]
+	mutable total = 0
+	for index in 0..count {
+		let held = items
+		items = [index, index]
+		total += held.length
+	}
+	total * 10 + items.length
+}
+console.log(loopReplacement(3)) -- prints: 52
+
+type Link = { value: Integer, next: Link? }
+function prepend = (count: Integer): Integer => {
+	mutable list: Link? = none
+	for index in 0..count {
+		list = Link { value = index, next = list }
+	}
+	mutable length = 0
+	mutable sum = 0
+	mutable cursor = list
+	while cursor is not none {
+		length += 1
+		sum += cursor.value
+		cursor = cursor.next
+	}
+	length * 1000 + sum
+}
+console.log(prepend(10)) -- prints: 10045

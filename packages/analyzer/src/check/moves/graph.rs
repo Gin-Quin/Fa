@@ -15,6 +15,7 @@ use crate::check::Walker;
 use crate::ids::{NodeId, SymbolId};
 use crate::symbols::{Resolution, SymbolKind};
 use crate::syntax::{self, View};
+use crate::types::{CollKind, TypeKind};
 
 type Reads = SmallVec<[SymbolId; 2]>;
 type Next = SmallVec<[usize; 2]>;
@@ -216,6 +217,27 @@ impl Builder<'_, '_> {
 		reads
 	}
 
+	/// `growing = []`: the collection keeps its memory for the next items
+	/// (`growing-collections.md`), so the old value is read, not replaced.
+	fn resets(&self, target: NodeId, value: Option<NodeId>) -> bool {
+		let walker = self.walker;
+		let empty = value.is_some_and(|value| {
+			matches!(walker.view(walker.strip_groups(value)), View::Array { items } if items.is_empty())
+		});
+		empty
+			&& matches!(
+				walker.s.types.kind(walker.a.type_of(target)),
+				TypeKind::Collection(
+					CollKind::GrowingArray
+						| CollKind::GrowingSet
+						| CollKind::GrowingMap
+						| CollKind::GrowingPool
+						| CollKind::GrowingColumnar,
+					..
+				)
+			)
+	}
+
 	/// What a lambda captures, read where it is created.
 	fn captures(&self, lambda: NodeId) -> Reads {
 		let info = self.walker.a.functions.get(&lambda);
@@ -368,15 +390,11 @@ impl Builder<'_, '_> {
 					(View::Name(_), Resolution::Local(symbol)) => Some(symbol).filter(|&symbol| {
 						let kind = self.walker.a.symbols.symbol(symbol).kind;
 						matches!(kind, SymbolKind::Let | SymbolKind::Mutable)
+							&& !self.resets(target, value)
 					}),
 					_ => None,
 				};
-				let mut end = self.end(node, next, exits, defines);
-				// until M4, the replaced value stays in use up to its replacement
-				// (`design/todo.md`, "the liveness keeps a replaced binding")
-				if let Some(symbol) = defines {
-					end = self.event(smallvec![symbol], None, smallvec![end]);
-				}
+				let end = self.end(node, next, exits, defines);
 				let value = value.map_or(end, |value| self.expression(value, end, exits));
 				// a name assigned is written, not read
 				if defines.is_some() {

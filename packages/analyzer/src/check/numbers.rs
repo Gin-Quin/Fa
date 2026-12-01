@@ -773,6 +773,11 @@ impl Walker<'_> {
 		if types.iter().all(|&ty| self.num_kind(ty) == NumKind::BigInt) {
 			self.big_int_divisor(n, op, operands);
 		}
+		// `first + second`: the result takes the left string, whose buffer
+		// may grow in place when it is not read afterwards (moves.rs)
+		if op == ArithOp::Add && matches!(self.s.types.kind(ty), TypeKind::String) {
+			self.note_copy_site(nodes[0]);
+		}
 		ty
 	}
 

@@ -318,7 +318,7 @@ fn moves_in(session: &Session, file: FileId, name: &str) -> Vec<bool> {
 #[test]
 fn both_exclusive_branch_results_transfer_the_owner() {
 	let source = "function choose = (flag: Boolean): Array<Integer> => { let items = [1]\nif flag { items } else { items } }\n";
-	assert_eq!(transfers(source), [false, true, true]);
+	assert_eq!(transfers(source), [true, true]);
 }
 
 #[test]

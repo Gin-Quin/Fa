@@ -1566,7 +1566,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					self.table_insert(pointer, table, value, None, item)?;
 				}
 				Some(value_repr) => {
-					let (key, value) = match self.view(item) {
+					let (key, value) = match self.view(self.ungrouped(item)) {
 						View::Tuple { items: pair } if pair.len() == 2 => {
 							let key_node = pair.get(0).expect("a key");
 							let value_node = pair.get(1).expect("a value");

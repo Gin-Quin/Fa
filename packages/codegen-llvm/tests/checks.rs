@@ -1513,6 +1513,197 @@ console.log(encode_live("abc"), encode_dead(), try decode_live(Bytes.filled(1, 9
 	}
 
 	#[test]
+	fn recovered_safe_moves_elide_copies_and_keep_negative_twins() {
+		let ir = ir_of(
+			"recovered-safe-moves-ir",
+			r#"
+type Tree = { label: String, children: Array<Tree> }
+type Box = { items: Array<Integer> }
+
+function move_rec = (): Tree => {
+	let leaf = Tree { label = "leaf", children = [] }
+	let moved = leaf
+	moved
+}
+function keep_rec = (): (Tree, Tree) => {
+	let leaf = Tree { label = "leaf", children = [] }
+	let copy1 = leaf
+	(leaf, copy1)
+}
+function move_map_entry = (): Map<String, Array<Integer>> => {
+	mutable values = [1, 2, 3]
+	values.push(4)
+	[("k", values)]
+}
+function keep_map_entry = (): (Array<Integer>, Map<String, Array<Integer>>) => {
+	mutable values = [1, 2, 3]
+	values.push(4)
+	let table: Map<String, Array<Integer>> = [("k", values)]
+	(values, table)
+}
+function move_bytes_decode = (): String throws Utf8Error => {
+	let raw = Bytes.filled(64, 97)
+	try String.fromUtf8(raw)
+}
+function keep_bytes_decode = (): (Bytes, String) throws Utf8Error => {
+	let raw = Bytes.filled(64, 97)
+	let text = try String.fromUtf8(raw)
+	(raw, text)
+}
+function move_bytes_to_array = (): Array<Byte> => {
+	let arr: Array<Byte> = [1, 2, 3, 4]
+	let packed = Bytes.from(arr)
+	packed.toArray()
+}
+function keep_bytes_to_array = (): (Bytes, Array<Byte>) => {
+	let raw = Bytes.filled(64, 97)
+	let arr = raw.toArray()
+	(raw, arr)
+}
+function print_bytes_no_copy = (raw: Bytes) => {
+	console.log(raw)
+}
+function move_pattern_binding = (): Array<Integer> => {
+	let { items } = Box { items = [1, 2, 3] }
+	mutable out = items
+	out
+}
+function move_after_escaping_lambda = (readers: GrowingArray<() => Integer>): Array<Integer> mutates readers => {
+	mutable source = [1, 2, 3]
+	source.push(4)
+	readers.push(() => source.length)
+	mutable out = source
+	out
+}
+function keep_direct_alias_capture = (): Integer => {
+	let source = Bytes.from([1, 2, 3])
+	use alias = source
+	function size = () => alias.length
+	let moved = source
+	size() + moved.length
+}
+function move_unstored_fallback = (flag: Boolean): Integer => {
+	mutable items = [1, 2, 3]
+	items.push(4)
+	let present: Array<Integer>? = if flag { items } else { none }
+	(present ?? [0]).length
+}
+function pair_take = (len: Integer, text: String): Integer => len + text.length
+function move_scalar_earlier_arg = (): Integer throws Utf8Error => {
+	let bytes = Bytes.filled(64, 97)
+	pair_take(bytes.length, try String.fromUtf8(bytes))
+}
+function keep_split_view_source = (input: String): Integer => {
+	let source = copy input
+	let parts = source.split(" ")
+	mutable readers: GrowingArray<() => Integer> = []
+	readers.push(() => source.length)
+	mutable changed = source
+	changed = "other"
+	parts.length + readers[0]() + changed.length
+}
+mutable readers: GrowingArray<() => Integer> = []
+console.log(
+	move_rec().label,
+	keep_rec()[0].label,
+	move_map_entry().size,
+	keep_map_entry()[0].length,
+	try move_bytes_decode(),
+	(try keep_bytes_decode())[1],
+	move_bytes_to_array().length,
+	keep_bytes_to_array()[1].length,
+	move_pattern_binding().length,
+	move_after_escaping_lambda(readers).length,
+	keep_direct_alias_capture(),
+	move_unstored_fallback(true),
+	try move_scalar_earlier_arg(),
+	keep_split_view_source("a long heap string with spaces for split views")
+)
+print_bytes_no_copy(Bytes.filled(64, 97))
+"#,
+		);
+
+		// Recovered zero-copy sites must not emit heap copy helpers (or must pass move = i32 1).
+		assert!(
+			!function(&ir, "fa.move_rec").contains("@fa.copy."),
+			"{}",
+			function(&ir, "fa.move_rec")
+		);
+		assert!(
+			function(&ir, "fa.keep_rec").contains("@fa.copy."),
+			"{}",
+			function(&ir, "fa.keep_rec")
+		);
+		assert!(
+			!function(&ir, "fa.move_map_entry").contains("@fa.copy."),
+			"{}",
+			function(&ir, "fa.move_map_entry")
+		);
+		assert!(
+			function(&ir, "fa.keep_map_entry").contains("@fa.copy."),
+			"{}",
+			function(&ir, "fa.keep_map_entry")
+		);
+
+		for (name, helper, moved) in [
+			("fa.move_bytes_decode", "@fa_string_decode_bytes(", true),
+			("fa.keep_bytes_decode", "@fa_string_decode_bytes(", false),
+			("fa.move_bytes_to_array", "@fa_bytes_to_array(", true),
+			("fa.keep_bytes_to_array", "@fa_bytes_to_array(", false),
+			(
+				"fa.move_scalar_earlier_arg",
+				"@fa_string_decode_bytes(",
+				true,
+			),
+		] {
+			let body = function(&ir, name);
+			let call = body
+				.lines()
+				.find(|line| line.contains(helper))
+				.unwrap_or_else(|| panic!("missing {helper} in {name}:\n{body}"));
+			assert!(
+				call.contains(if moved { "i32 1" } else { "i32 0" }),
+				"{name}:\n{body}"
+			);
+		}
+
+		// Printed Bytes borrows without calling `fa_bytes_copy` or `fa_bytes_own`.
+		let print_body = function(&ir, "fa.print_bytes_no_copy");
+		assert!(
+			!print_body.contains("@fa_bytes_copy(") && !print_body.contains("@fa_bytes_own("),
+			"{print_body}"
+		);
+
+		// Pattern binding: `bind_pattern` copies once from the Box, then `out = items` moves without copying.
+		let pat_body = function(&ir, "fa.move_pattern_binding");
+		assert_eq!(pat_body.matches("@fa.copy.").count(), 1, "{pat_body}");
+		assert!(
+			pat_body.contains("store ptr null, ptr %local"),
+			"{pat_body}"
+		);
+		// Escaping lambda copies once for the lambda's capture, NOT a second time for `out = source`.
+		let esc_body = function(&ir, "fa.move_after_escaping_lambda");
+		assert_eq!(esc_body.matches("@fa.copy.").count(), 1, "{esc_body}");
+		// Direct-alias capture (`use alias = source; function size = () => alias.length`) keeps `source` copied.
+		assert!(
+			function(&ir, "fa.keep_direct_alias_capture").contains("@fa.copy."),
+			"{}",
+			function(&ir, "fa.keep_direct_alias_capture")
+		);
+		assert!(
+			!function(&ir, "fa.move_unstored_fallback").contains("@fa.copy."),
+			"{}",
+			function(&ir, "fa.move_unstored_fallback")
+		);
+		// Split-view holder (F1): `source` is moved into `changed`, so `split` must NOT emit a split view borrowing `source`.
+		assert!(
+			!function(&ir, "fa.keep_split_view_source").contains("@fa_string_split_view("),
+			"{}",
+			function(&ir, "fa.keep_split_view_source")
+		);
+	}
+
+	#[test]
 	fn ascii_packed_text_keeps_its_short_and_extended_headers() {
 		let source = format!(
 			r#"

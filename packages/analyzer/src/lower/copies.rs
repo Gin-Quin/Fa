@@ -420,4 +420,130 @@ mod tests {
 		}
 		assert!(found);
 	}
+
+	/// Collects `(is_move, is_storage_move, is_shared_symbol)` for every `View::Name`
+	/// matching `target_name` inside the analyzed source.
+	fn name_flags(source: &str, target_name: &str) -> Vec<(bool, bool, bool)> {
+		let (session, file) = crate::analyze_source(source);
+		let errors: Vec<_> = session
+			.diagnostics(file)
+			.iter()
+			.filter(|d| d.severity == crate::Severity::Error)
+			.collect();
+		assert!(errors.is_empty(), "{errors:?}");
+		let tree = session.tree(file);
+		let analysis = session.analysis(file);
+		let mut out = Vec::new();
+		for index in 0..tree.nodes.len() {
+			let node = NodeId::new(index);
+			if let View::Name(name) = syntax::view(tree, node)
+				&& tree.name(name) == target_name
+				&& let Resolution::Local(symbol) = analysis.resolution(node)
+			{
+				out.push((
+					is_move(tree, analysis, node),
+					is_storage_move(tree, analysis, node),
+					is_shared(analysis, symbol),
+				));
+			}
+		}
+		out
+	}
+
+	#[test]
+	fn share_then_move_preserves_js_copy_and_grants_storage_move() {
+		// Direct share-then-move: `values` shared with `saved` is NOT a JS `MOVE`,
+		// IS a native `STORAGE_MOVE`, and both `values` and `saved` are marked shared.
+		let source = "function f = () => {\n\tlet values = [1, 2]\n\tlet saved = values\n\tmutable changed = values\n\tchanged.push(3)\n\tconsole.log(saved, changed)\n}\nf()\n";
+		let uses = name_flags(source, "values");
+		assert_eq!(uses.len(), 2);
+		assert_eq!(uses[0], (false, false, true)); // `let saved = values`
+		assert_eq!(uses[1], (false, true, true)); // `mutable changed = values`
+
+		// Transitive 3-hop chain (`a -> b -> c`, `a` stays live): `c` inherits `shared`.
+		let chain = "function f = () => {\n\tlet a = [1, 2]\n\tlet b = a\n\tlet c = b\n\tmutable d = c\n\td.push(3)\n\tconsole.log(a, d)\n}\nf()\n";
+		let c_uses = name_flags(chain, "c");
+		assert_eq!(c_uses, vec![(false, true, true)]);
+
+		// Pure exclusive dead chain (`a -> b -> c`, nothing else reads `a` or `b`):
+		// neither `a` nor `b` is shared, so both JS `MOVE` and native `STORAGE_MOVE` apply.
+		let exclusive = "function f = () => {\n\tlet a = [1, 2]\n\tlet b = a\n\tmutable c = b\n\tc.push(3)\n\tconsole.log(c)\n}\nf()\n";
+		assert_eq!(name_flags(exclusive, "a"), vec![(true, true, false)]);
+		assert_eq!(name_flags(exclusive, "b"), vec![(true, true, false)]);
+	}
+
+	#[test]
+	fn recovered_categories_grant_expected_move_flags() {
+		// 1. Recursive `Rec` type
+		let rec = "type Node = { label: String, children: Array<Node> }\nfunction f = () => {\n\tlet leaf = Node { label = \"a\", children = [] }\n\tmutable moved = leaf\n\tconsole.log(moved.label)\n}\nf()\n";
+		assert_eq!(name_flags(rec, "leaf"), vec![(true, true, false)]);
+
+		// 2. Map literal entry value
+		let map = "function f = () => {\n\tlet values = [1, 2]\n\tlet table: Map<String, Array<Integer>> = [(\"k\", values)]\n\tconsole.log(table.size)\n}\nf()\n";
+		assert_eq!(name_flags(map, "values"), vec![(true, true, false)]);
+
+		// 3. Bytes standalone dead local
+		let bytes = "function f = () throws Utf8Error => {\n\tlet raw = Bytes.filled(64, 97)\n\tlet text = try String.fromUtf8(raw)\n\tconsole.log(text)\n}\ntry f()\n";
+		assert_eq!(name_flags(bytes, "raw"), vec![(true, true, false)]);
+
+		// 4. Pattern binding from fresh RHS vs from live immutable place
+		let pat_fresh = "type Box = { items: Array<Integer> }\nfunction f = () => {\n\tlet { items } = Box { items = [1, 2] }\n\tmutable changed = items\n\tchanged.push(3)\n\tconsole.log(changed)\n}\nf()\n";
+		assert_eq!(name_flags(pat_fresh, "items"), vec![(true, true, false)]);
+
+		let pat_shared = "type Box = { items: Array<Integer> }\nfunction f = () => {\n\tlet box = Box { items = [1, 2] }\n\tlet { items } = box\n\tmutable changed = items\n\tchanged.push(3)\n\tconsole.log(box.items, changed)\n}\nf()\n";
+		assert_eq!(name_flags(pat_shared, "items"), vec![(false, true, true)]);
+
+		// 5. Escaping lambda vs borrowing local function through `use` alias
+		let escaping = "function f = () => {\n\tlet source = [1, 2]\n\tmutable readers: GrowingArray<() => Integer> = []\n\treaders.push(() => source.length)\n\tmutable changed = source\n\tchanged.push(3)\n\tconsole.log(readers[0](), changed)\n}\nf()\n";
+		let uses = name_flags(escaping, "source");
+		assert_eq!(uses.last().copied(), Some((false, true, true)));
+
+		let direct_alias = "function f = () => {\n\tlet source = Bytes.from([1, 2])\n\tuse alias = source\n\tfunction size = () => alias.length\n\tmutable changed = source\n\tconsole.log(size(), changed.length)\n}\nf()\n";
+		let uses = name_flags(direct_alias, "source");
+		assert_eq!(uses.last().copied(), Some((false, false, false)));
+
+		let escaping_alias = "function f = () => {\n\tlet source = [1, 2]\n\tuse alias = source\n\tmutable readers: GrowingArray<() => Integer> = []\n\treaders.push(() => alias.length)\n\tmutable changed = source\n\tchanged.push(3)\n\tconsole.log(readers[0](), changed)\n}\nf()\n";
+		let uses = name_flags(escaping_alias, "source");
+		assert_eq!(uses.last().copied(), Some((false, true, true)));
+
+		// 6. Unstored `??`: STORAGE_MOVE only (never logical MOVE)
+		let fallback = "function f = (flag: Boolean): Integer => {\n\tlet present: Array<Integer>? = if flag { [1, 2] } else { none }\n\t(present ?? [0]).length\n}\nconsole.log(f(true))\n";
+		assert_eq!(name_flags(fallback, "present"), vec![(false, true, false)]);
+
+		// 7. Scalar-loaded earlier arg vs non-scalar earlier arg vs spread/element_view
+		let scalar_arg = "function pair = (len: Integer, text: String) => console.log(len, text)\nfunction f = () throws Utf8Error => {\n\tlet bytes = Bytes.filled(40, 97)\n\tpair(bytes.length, try String.fromUtf8(bytes))\n}\ntry f()\n";
+		let uses = name_flags(scalar_arg, "bytes");
+		assert_eq!(uses.len(), 2);
+		assert_eq!(uses[1], (true, true, false));
+
+		let held_arg = "function f = () => {\n\tlet h = [1, 2]\n\tconsole.log(h, [h])\n}\nf()\n";
+		let uses = name_flags(held_arg, "h");
+		assert_eq!(uses.len(), 2);
+		assert_eq!(uses[1], (false, false, false));
+
+		let elem_arg = "function take = (x: Array<Integer>?, xs: Array<Array<Integer>>) => console.log(x, xs.length)\nfunction f = () => {\n\tlet xs = [[1, 2]]\n\ttake(xs.get(0), xs)\n}\nf()\n";
+		let uses = name_flags(elem_arg, "xs");
+		assert_eq!(uses.len(), 2);
+		assert_eq!(uses[1], (false, false, false));
+
+		// 8. `when ... as` tracks subject owner root: live binding blocks both moves,
+		//    dead binding allows moves, escaping lambda on binding shares subject.
+		let when_live = "type Box = { items: Array<Integer> }\nfunction f = () => {\n\tlet box = Box { items = [1, 2] }\n\twhen box is { Box as { items } => {\n\t\tmutable changed = box\n\t\tchanged.items.push(3)\n\t\tconsole.log(items.length, changed.items.length)\n\t} }\n}\nf()\n";
+		assert_eq!(
+			name_flags(when_live, "box").last().copied(),
+			Some((false, false, false))
+		);
+
+		let when_dead = "type Box = { items: Array<Integer> }\nfunction f = () => {\n\tlet box = Box { items = [1, 2] }\n\twhen box is { Box as { items } => {\n\t\tlet n = items.length\n\t\tmutable changed = box\n\t\tchanged.items.push(n)\n\t\tconsole.log(changed.items.length)\n\t} }\n}\nf()\n";
+		assert_eq!(
+			name_flags(when_dead, "box").last().copied(),
+			Some((true, true, false))
+		);
+
+		let when_escaping = "type Box = { items: Array<Integer> }\nfunction f = () => {\n\tlet box = Box { items = [1, 2] }\n\tmutable readers: GrowingArray<() => Integer> = []\n\twhen box is { Box as { items } => {\n\t\treaders.push(() => items.length)\n\t\tmutable changed = box\n\t\tchanged.items.push(3)\n\t\tconsole.log(readers[0](), changed.items.length)\n\t} }\n}\nf()\n";
+		assert_eq!(
+			name_flags(when_escaping, "box").last().copied(),
+			Some((false, true, true))
+		);
+	}
 }

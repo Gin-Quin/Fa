@@ -1,0 +1,98 @@
+-- docs: memory-management.md, "Last uses and moves": every safe move category
+-- recovered under the split logical-MOVE / native-STORAGE_MOVE model and its
+-- negative twins (live sources, non-scalar earlier call arguments, split views,
+-- borrowing local functions, and throwing conversions).
+
+type Tree = { label: String, children: Array<Tree> }
+type Box = { items: Array<Integer> }
+
+-- 1. Recursive (`Rec`) values: dead move vs live copy
+function recMoves = () => {
+	let leaf = Tree { label = "leaf", children = [] }
+	let moved = leaf
+	let shared = Tree { label = "kept", children = [moved] }
+	mutable changed = shared
+	changed.label = "changed"
+	console.log(shared.label, shared.children.length, changed.label, changed.children.length)
+}
+recMoves() -- prints: kept 1 changed 1
+
+-- 2. Map literal entries: dead move vs live copy
+function mapEntryMoves = () => {
+	let dead = [1, 2, 3]
+	let live = [4, 5]
+	mutable table: Map<String, Array<Integer>> = [("dead", dead), ("live", live)]
+	table["dead"].push(9)
+	table["live"].push(8)
+	console.log(live, table.get("dead") ?? [], table.get("live") ?? [])
+}
+mapEntryMoves() -- prints: [4, 5] [1, 2, 3, 9] [4, 5, 8]
+
+-- 3. Bytes standalone, round-trip, escaping closure, printed Bytes, and held-arg twin
+function bytesMoves = () throws Utf8Error => {
+	let raw = Bytes.filled(40, 97)
+	let decoded = try String.fromUtf8(raw)
+	mutable arr: Array<Byte> = [65, 66, 67, 68]
+	let packed = Bytes.from(arr)
+	mutable unpacked = packed.toArray()
+	unpacked.push(69)
+	let printed = Bytes.from([1, 2, 3])
+	console.log(printed) -- prints: [1, 2, 3]
+	let both = Bytes.from([104, 105, 33])
+	console.log(both, try String.fromUtf8(both)) -- prints: [104, 105, 33] hi!
+	let invalid = Bytes.from([255, 254])
+	let bad = String.fromUtf8(invalid) catch _ => "err"
+	console.log(decoded.length, unpacked, invalid.length, bad) -- prints: 40 [65, 66, 67, 68, 69] 2 err
+}
+try bytesMoves()
+
+-- 4. Pattern bindings: fresh RHS, mutable RHS, defaults, and rest
+function patternBindingMoves = () => {
+	let { items } = Box { items = [10, 20] }
+	mutable moved = items
+	moved.push(30)
+	let [first, ...rest] = [[1], [2], [3]]
+	mutable tail = rest
+	tail.push([4])
+	console.log(first, moved, tail)
+}
+patternBindingMoves() -- prints: [1] [10, 20, 30] [[2], [3], [4]]
+
+-- 5. Escaping closures (`View::Lambda`) + split-view holder safety (F1)
+function escapingClosureAndView = (input: String) => {
+	let source = copy input
+	let parts = source.split(" ")
+	mutable readers: GrowingArray<() => Integer> = []
+	readers.push(() => source.length)
+	mutable changed = source
+	changed = "replaced"
+	console.log(parts.length, parts.get(0) ?? "", readers[0](), changed)
+}
+escapingClosureAndView("a long heap string with enough words to avoid inline storage") -- prints: 11 a 60 replaced
+
+-- 6. Unstored `??` fallback (concrete copyable owning + generic optional)
+function pickLength = <Item>(value: Item?, fallback: Item, size: (Item) => Integer): Integer => size(value ?? fallback)
+function fallbackMoves = (flag: Boolean) => {
+	let present: Array<Integer>? = if flag { [1, 2, 3, 4] } else { none }
+	let a = (present ?? [0]).length
+	let heap: String? = if flag { copy "a heap string longer than inline storage" } else { none }
+	let b = (heap ?? "").length
+	let generic: Array<Integer>? = if flag { [7, 8] } else { none }
+	let c = pickLength(generic, [9], (xs) => xs.length)
+	console.log(a, b, c)
+}
+fallbackMoves(true) -- prints: 4 40 2
+fallbackMoves(false) -- prints: 1 0 1
+
+-- 7. Scalar-loaded earlier call argument vs non-scalar held earlier call argument
+function acceptPair = (len: Integer, text: String) => console.log(len, text.length)
+function acceptElem = (first: Array<Integer>?, all: Array<Array<Integer>>) => console.log(first ?? [], all.length)
+function callArgMoves = () throws Utf8Error => {
+	let bytes = Bytes.filled(48, 98)
+	acceptPair(bytes.length, try String.fromUtf8(bytes)) -- prints: 48 48
+	let held = [1, 2]
+	console.log(held, [held]) -- prints: [1, 2] [[1, 2]]
+	let nested = [[10, 20], [30]]
+	acceptElem(nested.get(0), nested) -- prints: [10, 20] 2
+}
+try callArgMoves()

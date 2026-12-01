@@ -235,7 +235,7 @@ impl Builder<'_, '_> {
 		}
 		while let Some((node, is_callee)) = pending.pop() {
 			let node = walker.strip_groups(node);
-			if walker.copy_sites.contains(&node) {
+			if walker.copy_sites.contains(&node) || walker.storage_only_sites.contains(&node) {
 				continue;
 			}
 			if let Some(inputs) = result_inputs(&walker.tree, &walker.a, node) {

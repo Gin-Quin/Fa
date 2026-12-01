@@ -1,0 +1,123 @@
+-- docs: memory-management.md, "Last uses and moves": value-semantics soundness
+-- across JS sharing and native storage moves (direct & transitive chains,
+-- destructuring defaults, nested defaults, `when ... as`, `use` alias provenance,
+-- `throw`/`catch`, and escaping closures).
+
+type Box = { items: Array<Integer> }
+type OptionalBox = { items: Array<Integer>? }
+type Child = { items: Array<Integer> }
+type Parent = { child: Child? }
+type Pair = { a: Array<Integer>, b: Array<Integer> }
+type PayloadError = Errors {
+	Failed = { items: Array<Integer> }
+}
+
+-- 1. Direct & transitive 3-hop Share-then-MOVE
+function transitiveShare = () => {
+	let a = [1, 2]
+	let b = a
+	let c = b
+	mutable d = c
+	d.push(3)
+	console.log(a, d)
+}
+transitiveShare() -- prints: [1, 2] [1, 2, 3]
+
+-- 2. Field, element_view, and conditional-join sharing
+function fieldAndJoinShare = (flag: Boolean) => {
+	let box = Box { items = [10, 20] }
+	let alias = box.items
+	mutable moved = alias
+	moved.push(30)
+	let left = [1]
+	let right = [2]
+	let chosen = if flag { left } else { right }
+	mutable changed = chosen
+	changed.push(9)
+	console.log(box.items, moved, left, right, changed)
+}
+fieldAndJoinShare(true) -- prints: [10, 20] [10, 20, 30] [1] [2] [1, 9]
+fieldAndJoinShare(false) -- prints: [10, 20] [10, 20, 30] [1] [2] [2, 9]
+
+-- 3. Destructuring defaults: present-branch mutable RHS (F3) & nested defaults (R1)
+function destructuringDefaults = () => {
+	mutable box = OptionalBox { items = [1, 2] }
+	let { items = [0] } = box
+	mutable changed = items
+	changed.push(3)
+	let fallback = Child { items = [4, 5] }
+	mutable { child { items as nestedMut } = fallback } = Parent { child = none }
+	nestedMut.push(6)
+	let { child { items as nestedLet } = fallback } = Parent { child = none }
+	mutable nestedCopied = nestedLet
+	nestedCopied.push(7)
+	let pair = Pair { a = [1], b = [2] }
+	let { a, ...rest } = pair
+	mutable restMut = rest
+	restMut.b.push(8)
+	console.log(box.items, changed, fallback.items, nestedMut, nestedCopied, a, pair.b, restMut.b)
+}
+destructuringDefaults() -- prints: [1, 2] [1, 2, 3] [4, 5] [4, 5, 6] [4, 5, 7] [1] [2] [2, 8]
+
+-- 4. `when ... as` aliasing (F2)
+function whenAsShare = () => {
+	let box = Box { items = [1, 2] }
+	when box is { Box as { items } => {
+		mutable changed = box
+		changed.items.push(3)
+		console.log(items.length, changed.items.length) -- prints: 2 3
+	} }
+	let whole = Box { items = [7, 8] }
+	when whole is { Box as bound => {
+		mutable other = whole
+		other.items.push(9)
+		console.log(bound.items, other.items) -- prints: [7, 8] [7, 8, 9]
+	} }
+}
+whenAsShare()
+
+-- 5. `use` alias provenance with direct-called local function (F4)
+function directAliasCapture = () => {
+	let source = Bytes.from([1, 2])
+	use alias = source
+	function size = () => alias.length
+	mutable changed = source
+	console.log(size(), changed.length)
+}
+directAliasCapture() -- prints: 2 2
+
+-- 6. `throw`/`catch` value sharing
+function failWith = (items: Array<Integer>, flag: Boolean): Array<Integer> throws PayloadError => {
+	if flag {
+		throw PayloadError.Failed { items = items }
+	}
+	[0]
+}
+function throwAndCatchShare = () => {
+	let payload = [1, 2]
+	let caught = failWith(payload, true) catch err => when err is {
+		PayloadError.Failed as { items } => {
+			mutable out = items
+			out.push(9)
+			out
+		}
+	}
+	mutable after = payload
+	after.push(5)
+	console.log(caught, after)
+}
+throwAndCatchShare() -- prints: [1, 2, 9] [1, 2, 5]
+
+-- 7. Returned local captured by escaping closure
+function returnCaptured = (readers: GrowingArray<() => Integer>): Array<Integer> mutates readers => {
+	let xs = [1, 2, 3]
+	readers.push(() => xs.length)
+	xs
+}
+function testReturnCaptured = () throws IndexError => {
+	mutable readers: GrowingArray<() => Integer> = []
+	mutable returned = returnCaptured(readers)
+	returned.push(4)
+	console.log((try readers[0])(), returned)
+}
+try testReturnCaptured() -- prints: 3 [1, 2, 3, 4]

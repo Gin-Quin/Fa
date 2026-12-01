@@ -11,7 +11,8 @@ use crate::lower::values::{IntRepr, Repr, Val};
 use crate::lower::{Lowering, Slot};
 
 impl<'ctx> Lowering<'_, 'ctx> {
-	/// Borrow a live input; consume only a temporary or a proven last read.
+	/// Borrow a live input; consume only a temporary or a read the analyzer
+	/// moves (`movable_local`).
 	pub(super) fn conversion_source(
 		&self,
 		value: Val<'ctx>,

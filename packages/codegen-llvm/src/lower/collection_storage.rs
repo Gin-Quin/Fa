@@ -302,7 +302,6 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		}
 	}
 
-	#[expect(deprecated, reason = "raw: 1")]
 	pub(super) fn collection_returned_binding(&mut self, symbol: SymbolId) -> bool {
 		let data = self.analysis.symbols.symbol(symbol);
 		if data.kind != SymbolKind::Let
@@ -326,16 +325,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				let node = NodeId::new(i);
 				*r != Resolution::Local(symbol)
 					|| !self.collection_value_returned(node)
-					|| self
-						.analysis
-						.flags_of(node)
-						.contains(fa_analyzer::analysis::NodeFlags::MOVE)
-					|| self.is_returned_local(symbol, node, self.frame().ret)
-					|| self.is_last_use(
-						symbol,
-						node,
-						self.analysis.symbols.symbol(symbol).decl_node,
-					)
+					|| fa_analyzer::lower::copies::is_move(self.tree, self.analysis, node)
 			})
 	}
 

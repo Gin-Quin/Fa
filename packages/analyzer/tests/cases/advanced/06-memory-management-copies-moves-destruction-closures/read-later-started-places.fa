@@ -1,6 +1,5 @@
 -- docs: memory-management.md, "Last uses and moves": what a started call borrows is
 -- read by the task when it runs, so no later store moves it
--- skip-target: native wasm native-freestanding (the native lowering's own last-use test moves these values: design/todo.md, "Native moves of values read by code that runs later", fixed by task M4)
 
 -- a named argument that is a field path
 async function countNamed = (values: GrowingArray<Integer>, extra: Integer = 0): Integer => {

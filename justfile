@@ -29,6 +29,10 @@ dev package:
     	echo "❌ Invalid package: {{ package }}"; \
     fi
 
+# Run every test of the workspace, the test binaries concurrently (`FA_TEST_JOBS` at once, default 3)
+test *arguments:
+    scripts/test-workspace.sh {{ arguments }}
+
 # Format the JavaScript, TypeScript and Svelte code (Rust: `cargo fmt --all`)
 fmt:
     bun fmt

@@ -9,6 +9,10 @@ fn llvm_tests_are_skipped_without_llvm() {
 }
 
 #[cfg(fa_llvm)]
+#[path = "../../analyzer/tests/support/workers.rs"]
+mod workers;
+
+#[cfg(fa_llvm)]
 mod with_llvm {
 	use std::fs;
 	use std::path::{Path, PathBuf};
@@ -18,6 +22,8 @@ mod with_llvm {
 
 	use fa_analyzer::Session;
 	use fa_codegen_llvm::{OptLevel, Options, Target, compile_file, run};
+
+	use super::workers;
 
 	fn directory() -> PathBuf {
 		Path::new(env!("CARGO_TARGET_TMPDIR")).join("inline-array-matrix")
@@ -183,8 +189,8 @@ mod with_llvm {
 			.collect();
 		files.sort();
 		assert!(!files.is_empty(), "the generated matrix has matching cases");
-		let mut failures = Vec::new();
-		for path in &files {
+		// a few files at once (`FA_LLVM_TEST_COMPILATIONS`, 4 by default)
+		let failures = workers::run_cases(&files, |path| {
 			if path.to_string_lossy().contains(".reject.") {
 				let source = fs::read_to_string(path).unwrap();
 				let expected = source
@@ -206,9 +212,10 @@ mod with_llvm {
 						session.diagnostics(file)
 					);
 				}
-				continue;
+				return Ok(());
 			}
 			reference(path);
+			let mut failures = Vec::new();
 			for target in [Target::Native, Target::Wasm, Target::NativeFreestanding] {
 				for level in ["0", "3"] {
 					if let Err(error) = child(path, target, level) {
@@ -220,10 +227,15 @@ mod with_llvm {
 				"matrix: {} checked",
 				path.file_name().unwrap().to_string_lossy()
 			);
-		}
+			if failures.is_empty() {
+				Ok(())
+			} else {
+				Err(failures.join("\n"))
+			}
+		});
 		assert!(
 			failures.is_empty(),
-			"{} matrix failures:\n{}",
+			"{} matrix files failed:\n{}",
 			failures.len(),
 			failures.join("\n")
 		);

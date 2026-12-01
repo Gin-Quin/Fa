@@ -1,0 +1,37 @@
+-- docs: memory-management.md, "Last uses and moves": a task combinator takes the
+-- array of tasks it is given like an argument a function consumes: a local, a
+-- consumed parameter, a field of an owned local (moved out), each result of a
+-- conditional; a key and a value of a map literal are stored like a tuple's items
+type Holder = { tasks: Array<Task<Integer>>, label: String }
+async function compute = (value: Integer): Integer => value + 1
+async function fromField = (): Integer => {
+	let holder = Holder { tasks = [start compute(1), start compute(2)], label = "kept" }
+	let results = await Task.all(holder.tasks)
+	results.length * 10 + holder.label.length
+}
+async function fromParameter = (tasks: Array<Task<Integer>>): Integer => {
+	let results = await Task.all(tasks)
+	results.get(0) ?? 0
+}
+async function fromBranch = (flag: Boolean): Integer => {
+	let first = [start compute(5)]
+	let second = [start compute(7)]
+	let results = await Task.all(if flag { first } else { second })
+	results.get(0) ?? 0
+}
+async function anyOfLocal = (): Integer => {
+	mutable pending: Array<Task<Integer>> = []
+	pending.push(start compute(20))
+	await Task.any(pending)
+}
+async function mapEntries = (): Integer => {
+	let key = "a key longer than the inline storage of a string"
+	let values = [1, 2, 3]
+	let map: Map<String, Array<Integer>> = [(key, values)]
+	map.get("a key longer than the inline storage of a string")?.length ?? 0
+}
+console.log(await fromField()) -- prints: 24
+console.log(await fromParameter([start compute(40)])) -- prints: 41
+console.log(await fromBranch(true), await fromBranch(false)) -- prints: 6 8
+console.log(await anyOfLocal()) -- prints: 21
+console.log(await mapEntries()) -- prints: 3

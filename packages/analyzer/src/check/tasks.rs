@@ -1289,8 +1289,9 @@ impl Walker<'_> {
 		};
 		let value = *value;
 		let ty = self.check(value, None);
-		// the tasks are moved into the combinator: so are their borrows
-		self.move_tasks(value);
+		// the tasks are moved into the combinator, like an argument a
+		// function consumes (foreign.rs): so are their borrows
+		self.move_handles(&[value]);
 		let starts = self.task_starts(value);
 		self.tasks.groups.insert(n, starts);
 		self.set_type(callee, TypeId::UNKNOWN);
@@ -1341,33 +1342,6 @@ impl Walker<'_> {
 				}
 			}
 		}))
-	}
-
-	/// The tasks given to a combinator are moved: a local array, or the
-	/// local tasks of an array literal.
-	fn move_tasks(&mut self, value: NodeId) {
-		let value = self.strip_groups(value);
-		let names: Vec<NodeId> = match self.view(value) {
-			View::Array { items } => items.iter().collect(),
-			_ => vec![value],
-		};
-		for name in names {
-			if let Some(symbol) = self.read_local(name)
-				&& matches!(
-					self.a.symbols.symbol(symbol).kind,
-					SymbolKind::Let | SymbolKind::Mutable
-				)
-				&& self.body.flow.reachable
-				&& !self
-					.body
-					.flow
-					.consumed
-					.iter()
-					.any(|&(other, _)| other == symbol)
-			{
-				self.body.flow.consumed.push((symbol, name));
-			}
-		}
 	}
 
 	// ── the end of the file ───────────────────────────────────────────────

@@ -53,6 +53,8 @@ impl Walker<'_> {
 					let actual = self.check(value_node, Some(value));
 					self.sink(value_node, actual, value);
 					self.store_closures(value_node, n);
+					// the key and the value are stored like a tuple's items (moves.rs)
+					self.note_literal_stores(parts);
 					self.memo(inner, |_| pair);
 					self.memo(item, |_| pair);
 					keys.push(key_node);

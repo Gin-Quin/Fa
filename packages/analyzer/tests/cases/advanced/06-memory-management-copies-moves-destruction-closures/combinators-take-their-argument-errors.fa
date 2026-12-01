@@ -1,0 +1,36 @@
+-- the twins of combinators-take-their-argument.fa: what a combinator or a map
+-- literal took can't be used afterwards, and a borrowed array can't be taken
+type Holder = { tasks: Array<Task<Integer>> }
+async function compute = (value: Integer): Integer => value + 1
+async function parameterReadAgain = (tasks: Array<Task<Integer>>): Integer => {
+	let results = await Task.all(tasks)
+	results.length + tasks.length -- error: MEM002
+}
+async function branchSourceReadAgain = (flag: Boolean): Integer => {
+	let first = [start compute(5)]
+	let results = await Task.all(if flag { first } else { [] })
+	results.length + first.length -- error: MEM002
+}
+async function borrowedAlias = (): Integer => {
+	let holder = Holder { tasks = [start compute(1)] }
+	use tasks = holder.tasks
+	let results = await Task.all(tasks) -- error: MEM002
+	results.length
+}
+async function borrowedLoopItem = (groups: Array<Array<Task<Integer>>>): Integer => {
+	mutable count = 0
+	for group in groups {
+		count += (await Task.all(group)).length -- error: MEM002
+	}
+	count
+}
+async function mapValueReadAgain = (): Integer => {
+	let task = start compute(1)
+	let tasks: Map<String, Task<Integer>> = [("task", task)]
+	tasks.size + await task -- error: MEM002
+}
+async function mapValueTwice = (): Integer => {
+	let task = start compute(1)
+	let tasks: Map<String, Task<Integer>> = [("first", task), ("second", task)] -- error: MEM002
+	tasks.size
+}

@@ -75,34 +75,37 @@ impl Walker<'_> {
 		let actual = self.check(value, None);
 		let mut names = PatternNames::default();
 		self.destructure(pattern, actual, symbol_kind, Some(value), &mut names);
-		self.copy_pattern_bindings(pattern, value);
+		self.copy_pattern_bindings(pattern, Some(value), false);
 		self.note_destructuring_binding(kind, pattern, value);
 		self.memo(n, |_| TypeId::VOID)
 	}
 
-	/// The bindings of a `let`/`mutable` pattern copy the parts they bind: no
-	/// engine gives up part of a destructured value, so a binding of a value
-	/// that can't be copied is `MEM003` (the message gives the direct form),
-	/// and a generic body copies its type parameters.
-	fn copy_pattern_bindings(&mut self, pattern: NodeId, value: NodeId) {
+	/// The bindings of a `let`/`mutable` pattern copy the parts they bind, and
+	/// the rest of any pattern is a new value (`rests_only`: the other
+	/// bindings of a loop pattern borrow): no engine gives up part of a
+	/// destructured value, so a copy of a value that can't be copied is
+	/// `MEM003` (the message gives the direct form), and a generic body
+	/// copies its type parameters.
+	pub(super) fn copy_pattern_bindings(
+		&mut self,
+		pattern: NodeId,
+		value: Option<NodeId>,
+		rests_only: bool,
+	) {
 		let Some(info) = self.a.patterns.get(&pattern).cloned() else {
 			return;
 		};
-		let rest = info
-			.rest
-			.map(|(symbol, _)| (None, PatternBinding::Symbol(symbol)));
-		let bindings = info
-			.elements
-			.iter()
-			.map(|element| (element.field, element.binding));
-		for (field, binding) in bindings.chain(rest) {
+		let rest = (info.rest).map(|(symbol, _)| (None, PatternBinding::Symbol(symbol), true));
+		let bindings =
+			(info.elements.iter()).map(|element| (element.field, element.binding, false));
+		for (field, binding, is_rest) in bindings.chain(rest) {
 			let symbol = match binding {
-				PatternBinding::Symbol(symbol) => symbol,
+				PatternBinding::Symbol(symbol) if is_rest || !rests_only => symbol,
 				PatternBinding::Nested(nested) => {
-					self.copy_pattern_bindings(nested, value);
+					self.copy_pattern_bindings(nested, value, rests_only);
 					continue;
 				}
-				PatternBinding::None => continue,
+				_ => continue,
 			};
 			let data = self.a.symbols.symbol(symbol);
 			let (node, ty, name) = (data.decl_node, data.ty, data.name);
@@ -112,8 +115,10 @@ impl Walker<'_> {
 			let name = self.s.types.syms.resolve(name).to_string();
 			let way_out = match field {
 				Some(field) => {
-					let source = match self.view(self.strip_groups(value)) {
-						View::Name(_) => self.tree.text(value.index()).to_string(),
+					let source = match value {
+						Some(value) if matches!(self.view(self.strip_groups(value)), View::Name(_)) => {
+							self.tree.text(value.index()).to_string()
+						}
 						_ => "value".to_string(),
 					};
 					let field = self.s.types.syms.resolve(field);

@@ -1003,12 +1003,14 @@ impl Walker<'_> {
 			_ => return,
 		};
 		let kind = self.a.symbols.symbol(symbol).kind;
+		// a `when` binding designates a part of its subject, which the code around still owns
 		let borrowed = matches!(
 			kind,
 			SymbolKind::SelfParameter
 				| SymbolKind::Use
 				| SymbolKind::MutableUse
 				| SymbolKind::LoopVariable { copy: false }
+				| SymbolKind::PatternBinding
 		) || (matches!(kind, SymbolKind::Parameter { .. })
 			&& !self
 				.s

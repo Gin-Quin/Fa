@@ -71,6 +71,31 @@ async function startedTake = (): Integer => {
 	let waiting = start do { await task } -- error: MEM002
 	await waiting
 }
+function consume = (...handles: Handle) => console.log(handles.length)
+function variadicSpread = () => {
+	let rows = [Handle { descriptor = 11 }]
+	consume(...rows) -- error: MEM003
+}
+type Slot = { handle: Handle, count: Integer }
+function loopRest = (slots: Array<Slot>) => {
+	for { count, ...rest } in slots { -- error: MEM003
+		console.log(count, rest.handle.descriptor)
+	}
+}
+type Choice = Union { Some = { handle: Handle }, Empty }
+function whenTake = (choice: Choice) => {
+	when choice is {
+		Choice.Some as { handle } => {
+			let other = handle -- error: MEM002
+			console.log(other.descriptor)
+		}
+		Choice.Empty => {}
+	}
+}
+function madeItems = (numbers: Array<Int32>): Integer => {
+	let made = numbers.values().map((number) => Handle { descriptor = number }).toArray() -- error: MEM003
+	made.length
+}
 async function main = () throws ChannelClosed => {
 	console.log(genericSpread([Handle { descriptor = 3 }]).length) -- error: MEM003
 	console.log(genericFrom([start compute(1)]).length) -- error: MEM003

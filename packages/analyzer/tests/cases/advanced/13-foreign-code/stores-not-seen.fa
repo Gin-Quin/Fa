@@ -28,10 +28,21 @@ function copyableParts = () => {
 	let handle = pair.handle
 	console.log(count, handle.descriptor)
 }
+function readers = () => {
+	let handles = [Handle { descriptor = 4 }]
+	console.log(...handles)
+	let data = { ...handles[0] }
+	let numbers: Array<Int32> = [5, 6]
+	let made = numbers.map((number) => Handle { descriptor = number })
+	for { descriptor } in made {
+		console.log(data.descriptor, descriptor)
+	}
+}
 async function main = () throws ChannelClosed => {
 	try await sendHandle()
 	try await sendTask()
 	copyableParts()
+	readers()
 	let numbers = [1, 2]
 	console.log(Array.from(numbers), numbers.filter((number) => number > 1))
 }
@@ -41,6 +52,12 @@ try await main()
 -- prints: awaited 2
 -- prints: 1 3
 -- prints: closed 3
+-- prints: { descriptor = 4 }
+-- prints: 4 5
+-- prints: 4 6
+-- prints: closed 5
+-- prints: closed 6
+-- prints: closed 4
 -- prints: [1, 2] [2]
 -- file: Handle.foreign.fa
 export type = {

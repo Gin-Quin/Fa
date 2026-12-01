@@ -307,9 +307,22 @@ impl Walker<'_> {
 	/// `...source` in a literal copies what its source holds (its items, its
 	/// fields), as `copy source` does: `MEM003` for a value that can't be
 	/// copied, and a generic body copies its type parameters.
-	fn copy_spread(&mut self, source: NodeId) {
+	pub(crate) fn copy_spread(&mut self, source: NodeId) {
 		let ty = self.a.type_of(source);
-		if !self.copies_unique(source, ty) || !self.body.flow.reachable {
+		// an object gives its data fields, never its `destroy`; a collection its items
+		let fields: SmallVec<[TypeId; 4]> = (self.s.types.fields_of(ty).iter())
+			.map(|field| field.ty)
+			.collect();
+		let copied = if fields.is_empty() {
+			smallvec![ty]
+		} else {
+			fields
+		};
+		let mut unique = false;
+		for ty in copied {
+			unique |= self.copies_unique(source, ty);
+		}
+		if !unique || !self.body.flow.reachable {
 			return;
 		}
 		let text = self.tree.text(source.index()).to_string();
@@ -334,15 +347,22 @@ impl Walker<'_> {
 		else {
 			return;
 		};
-		if !crate::builtins::effects::copies_items(crate::builtins::get(builtin).path)
+		let path = crate::builtins::get(builtin).path;
+		if !crate::builtins::effects::copies_items(path)
 			|| !self.copies_unique(call, ty)
 			|| !self.body.flow.reachable
 		{
 			return;
 		}
 		let text = self.tree.text(call.index()).to_string();
+		// natively an iterator's items are copies, even those its `map` makes
+		let way_out = if path == "Iterator#toArray" {
+			"map the collection directly (`items.map(…)` owns what its callback returns), or take the items out (`pop`, `take`)"
+		} else {
+			"move the whole collection instead, change it in place (`deleteWhere`, `sortInPlace`, `reverseInPlace`), or take the items out (`pop`, `take`)"
+		};
 		let message = format!(
-			"`{text}` builds a new collection with copies of the items of its source, which own a Task or a resource and can't be copied: move the whole collection instead, change it in place (`deleteWhere`, `sortInPlace`, `reverseInPlace`), or take the items out (`pop`, `take`)"
+			"`{text}` builds a new collection with copies of the items of its source, which own a Task or a resource and can't be copied: {way_out}"
 		);
 		let diagnostic =
 			self.diagnostic(&crate::diagnostics::codes::advanced::MEM003, call, message);

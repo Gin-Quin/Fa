@@ -1,0 +1,37 @@
+-- the twins of map-write-reads-key-errors.fa: `op=` and `.=` on a missing key
+-- fail with `KeyNotFound` before their value is evaluated, on every engine
+-- and at compile time, and leave the map unchanged; a present key is updated
+type Person = { name: String, age: Integer }
+mutable counters: Map<String, Integer> = [("visits", 1)]
+mutable people: Map<String, Person> = [("ana", Person { name = "Ana", age = 3 })]
+function trace = (text: String): Integer => {
+	console.log(text)
+	1
+}
+function bump = (name: String) throws KeyNotFound mutates counters => {
+	try counters[name] += trace("adding to {name}")
+}
+function older = (name: String) throws KeyNotFound mutates people => {
+	try people[name] .= { age = 8 + trace("aging {name}") }
+}
+function counted = (name: String): Integer throws KeyNotFound => {
+	mutable local: Map<String, Integer> = [("visits", 1)]
+	try local[name] += 1
+	local.size * 10 + (local.get(name) ?? 0)
+}
+bump("visits") catch _error => console.log("missing visits")
+bump("clicks") catch _error => console.log("missing clicks")
+older("ana") catch _error => console.log("missing ana")
+older("bao") catch _error => console.log("missing bao")
+console.log(counters.size, counters.get("visits") ?? -1, counters.get("clicks") ?? -1)
+console.log(people.size, people.get("ana")?.age ?? -1, people.get("bao")?.age ?? -1)
+static visits = counted("visits") catch _error => -1 -- warning: W-ERR-2
+static clicks = counted("clicks") catch _error => -1 -- warning: W-ERR-2
+console.log(visits, clicks, counted("visits") catch _error => -1, counted("clicks") catch _error => -1)
+-- prints: adding to visits
+-- prints: missing clicks
+-- prints: aging ana
+-- prints: missing bao
+-- prints: 1 2 -1
+-- prints: 1 9 -1
+-- prints: 12 -1 12 -1

@@ -1660,12 +1660,21 @@ impl Walker<'_> {
 	/// never inserted).
 	fn check_step_place(&mut self, target: NodeId) -> PlaceInfo {
 		let place = self.check_root_place(target);
+		self.check_read_step(target);
+		place
+	}
+
+	/// A step of a target that reads its entry: a step below the last one,
+	/// and the last one of an operator that reads the current value (`op=`,
+	/// `.=`). On a map it is the read `map[key]`: `KeyNotFound` unless the
+	/// key is proven present; only a plain `=` adds a key.
+	pub(super) fn check_read_step(&mut self, target: NodeId) {
+		let target = self.strip_groups(target);
 		if let View::Index { target: map, index } = self.view(target)
 			&& self.map_key(self.type_of(self.strip_groups(map))).is_some()
 		{
 			self.check_key_presence(target, map, index);
 		}
-		place
 	}
 
 	/// The place a field or element is written into: a place itself when it
@@ -1804,7 +1813,11 @@ impl Walker<'_> {
 		target: NodeId,
 		value: NodeId,
 	) -> TypeId {
-		let (place, held) = self.held_target(target, value, false, |w| w.check_root_place(target));
+		let (place, held) = self.held_target(target, value, false, |w| {
+			let place = w.check_root_place(target);
+			w.check_read_step(target);
+			place
+		});
 		let tree = Arc::clone(&self.tree);
 		let fields = match syntax::view(&tree, value) {
 			View::Object { items } => self.literal_fields(items),

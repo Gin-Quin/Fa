@@ -97,10 +97,10 @@ function recordUpdate = (trace: Trace): Integer throws IndexError mutates trace 
 	try points[record(trace, "update", 3)] .= { age = record(trace, "value", 1) }
 	0
 }
-function recordMapKey = (trace: Trace): Integer mutates trace => {
+function recordMapKey = (trace: Trace): Integer throws KeyNotFound mutates trace => {
 	mutable scores: Map<Integer, Integer> = [(1, 1)]
 	scores[record(trace, "key", 2)] = record(trace, "value", 5)
-	scores[record(trace, "key", 2)] += record(trace, "value", 5)
+	try scores[record(trace, "key", 2)] += record(trace, "value", 5)
 	scores.size
 }
 function recordAll = (): String => {
@@ -115,7 +115,7 @@ function recordAll = (): String => {
 	trace.text += "| "
 	let e = recordUpdate(trace) catch _ => -1
 	trace.text += "| "
-	let f = recordMapKey(trace)
+	let f = recordMapKey(trace) catch _ => -1
 	"{trace.text}{a} {b} {c} {d} {e} {f}"
 }
 static compiled = recordAll()

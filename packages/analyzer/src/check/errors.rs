@@ -194,10 +194,13 @@ impl Walker<'_> {
 				} else {
 					"this expression".to_string()
 				};
-				let message = format!(
+				let mut message = format!(
 					"{what} can fail with `{}`: use `try` to propagate the error, or `catch` to handle it",
 					self.display(errors)
 				);
+				if let Some(fix) = &self.failure_fix {
+					message = format!("{message}; {fix}");
+				}
 				let diagnostic = self.diagnostic(&E_ERR_3, n, message);
 				self.report_flow(diagnostic);
 			}

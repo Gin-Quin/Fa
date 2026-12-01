@@ -581,6 +581,13 @@ bitflags! {
 		const UTF8_ITERATION = 1 << 21;
 		/// An inline append needs its capacity guard.
 		const CAPACITY_CHECK = 1 << 22;
+		/// A copyable owned local whose own native storage is dead after this
+		/// read (no borrowing later reader and no later control-flow read; an
+		/// escaping `View::Lambda` that captured it already copied its own
+		/// environment). Backends with independent per-binding storage (LLVM)
+		/// may move it even when JavaScript shares the backing object.
+		#[deprecated(note = "raw contract: read through fa_analyzer::lower, design/resolved-forms.md")]
+		const STORAGE_MOVE = 1 << 23;
 	}
 }
 
@@ -708,6 +715,11 @@ pub struct Analysis {
 	/// parameter, a field of one: `holder.task` returned or passed): the
 	/// place gives the value up (a zero, which its drop skips).
 	pub moved_reads: rustc_hash::FxHashSet<NodeId>,
+	/// The local bindings whose JavaScript runtime object may be shared with
+	/// another binding or closure (`Transfer::Share`, escaping closure
+	/// capture, `when ... as`, or thrown value): never moved on JavaScript
+	/// (`copies::is_shared`).
+	pub shared_bindings: rustc_hash::FxHashSet<SymbolId>,
 	/// Every destructuring pattern node (`ObjectPattern`, `ArrayPattern`,
 	/// `TuplePattern`) of a declaration, a `for` or a parameter: what each
 	/// element reads and binds ([`PatternInfo`]).
@@ -1756,6 +1768,7 @@ impl Analysis {
 			json_defaults: FxHashMap::default(),
 			inline_field_orders: FxHashMap::default(),
 			moved_reads: rustc_hash::FxHashSet::default(),
+			shared_bindings: rustc_hash::FxHashSet::default(),
 			patterns: FxHashMap::default(),
 			relations: Vec::new(),
 			relation_fields: FxHashMap::default(),

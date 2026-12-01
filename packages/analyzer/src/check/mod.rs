@@ -579,18 +579,39 @@ pub struct Walker<'s> {
 	pub(crate) callee_name_node: Option<NodeId>,
 	/// The bindings read by code that runs later (an escaping closure, a
 	/// local function used as a value, a started task, a `watch` body, a
-	/// function reading a module-level value): never moved (`moves.rs`).
+	/// function reading a module-level value): never logically moved (`moves.rs`).
 	pub(crate) read_later: rustc_hash::FxHashSet<SymbolId>,
+	/// The subset of `read_later` whose later reader borrows the binding's own
+	/// native storage (module functions, local function values, started blocks
+	/// and calls, `watch`, `derived`, non-lambda closures): never storage-moved.
+	pub(crate) borrowing_read_later: rustc_hash::FxHashSet<SymbolId>,
 	/// The effects written in each function's signature, by lambda node.
 	pub(crate) declared_effect_sets: FxHashMap<NodeId, crate::ids::EffectSetId>,
 	/// The captured locals each closure writes, with the write (by lambda
 	/// node): `REF021` if it escapes.
 	pub(crate) closure_writes: FxHashMap<NodeId, Vec<(SymbolId, NodeId)>>,
 	/// The locals each node reads (`moves.rs`): a name, a name through a
-	/// `use` alias, a call of a local function that captures them.
+	/// `use` alias or `when ... as` binding, a call of a local function that
+	/// captures them.
 	pub(crate) move_reads: FxHashMap<NodeId, smallvec::SmallVec<[SymbolId; 1]>>,
 	/// The value nodes in a copy position (`moves.rs`).
 	pub(crate) copy_sites: rustc_hash::FxHashSet<NodeId>,
+	/// Concrete copyable owning operands materialized by native lowering
+	/// (unstored `??`): eligible for `STORAGE_MOVE` only (`moves.rs`).
+	pub(crate) storage_only_sites: rustc_hash::FxHashSet<NodeId>,
+	/// The subject root local(s) each `when ... as` `PatternBinding` aliases.
+	pub(crate) pattern_binding_roots: FxHashMap<SymbolId, smallvec::SmallVec<[SymbolId; 2]>>,
+	/// Point-of-use owner roots captured by each closure (`finish_captures`).
+	pub(crate) lambda_capture_roots: FxHashMap<NodeId, smallvec::SmallVec<[SymbolId; 2]>>,
+	/// Monotonic union of owner roots designated by each reference alias across
+	/// `use`, `reuse`, and `for` bindings (for post-walk sharing analysis).
+	pub(crate) alias_all_roots: FxHashMap<SymbolId, smallvec::SmallVec<[SymbolId; 2]>>,
+	/// Immutable `let` declarations of owning types, for JS sharing analysis.
+	pub(crate) let_bindings: Vec<(SymbolId, NodeId)>,
+	/// `let`/`mutable` destructuring declarations, for JS sharing analysis.
+	pub(crate) destructuring_bindings: Vec<(crate::syntax::BindingKind, NodeId, NodeId)>,
+	/// Expressions passed to `throw`, for JS sharing analysis.
+	pub(crate) thrown_values: Vec<NodeId>,
 	/// The providers of the requirements of the call being applied.
 	pub(crate) call_providers: Vec<Option<requirements::Provider>>,
 	/// The declared type of the callee's effect path being applied (advanced
@@ -791,6 +812,7 @@ pub fn analyze(session: &mut Session, file: FileId) {
 		lambda_call_writes: None,
 		callee_name_node: None,
 		read_later: rustc_hash::FxHashSet::default(),
+		borrowing_read_later: rustc_hash::FxHashSet::default(),
 		parallel: Vec::new(),
 		parallel_callbacks: rustc_hash::FxHashSet::default(),
 		parallel_views: Vec::new(),
@@ -802,6 +824,13 @@ pub fn analyze(session: &mut Session, file: FileId) {
 		call_providers: Vec::new(),
 		move_reads: FxHashMap::default(),
 		copy_sites: rustc_hash::FxHashSet::default(),
+		storage_only_sites: rustc_hash::FxHashSet::default(),
+		pattern_binding_roots: FxHashMap::default(),
+		lambda_capture_roots: FxHashMap::default(),
+		alias_all_roots: FxHashMap::default(),
+		let_bindings: Vec::new(),
+		destructuring_bindings: Vec::new(),
+		thrown_values: Vec::new(),
 		effect_types: FxHashMap::default(),
 		closure_writes: FxHashMap::default(),
 		rejected_effect_roots: rustc_hash::FxHashSet::default(),

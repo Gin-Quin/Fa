@@ -921,7 +921,7 @@ impl Walker<'_> {
 				.filter_map(|&(other, place)| (other == variable).then_some(place))
 				.collect();
 			let state = self.facts.refs.state(crate::flow::refs::RefState {
-				places,
+				places: places.clone(),
 				opaque: false,
 				bounds: Default::default(),
 				readonly: false,
@@ -930,6 +930,7 @@ impl Walker<'_> {
 				reported: false,
 			});
 			self.body.flow.set_ref_state(variable, state);
+			self.note_alias_places(variable, &places);
 			self.body.flow.bind_reference_alias(variable, None);
 		}
 

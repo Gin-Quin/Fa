@@ -3093,6 +3093,7 @@ impl Walker<'_> {
 				info.captures = cx.captures.clone();
 			}
 		}
+		self.note_lambda_captures(lambda, &cx.captures);
 		for &symbol in &cx.captures {
 			if self.is_captured(symbol)
 				&& let Some(parent) = self.body.functions.last_mut()
@@ -3171,7 +3172,11 @@ impl Walker<'_> {
 			.get(&lambda)
 			.map(|info| info.captures.clone())
 			.unwrap_or_default();
-		self.note_read_later(&captured);
+		if matches!(self.view(lambda), View::Lambda { .. }) {
+			self.note_escaped_lambda_captures(&captured);
+		} else {
+			self.note_read_later(&captured);
+		}
 		for symbol in captured {
 			// the closure holds its own copy (copied_params.rs)
 			self.note_generic_copy(lambda, self.a.symbols.symbol(symbol).ty);

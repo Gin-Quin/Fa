@@ -543,6 +543,9 @@ impl Walker<'_> {
 
 			// a copy of its value, maybe a move (moves.rs)
 			self.note_copy_site(value);
+			if kind == BindingKind::Let {
+				self.note_let_binding(symbol, value);
+			}
 			// an iterator: a reference into its collection (iterators.rs)
 			self.declare_iterator_local(symbol, value);
 			// the literal keys of a literal map are present (collections.rs, D32)

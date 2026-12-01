@@ -325,7 +325,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				let node = NodeId::new(i);
 				*r != Resolution::Local(symbol)
 					|| !self.collection_value_returned(node)
-					|| fa_analyzer::lower::copies::is_move(self.tree, self.analysis, node)
+					|| fa_analyzer::lower::copies::is_storage_move(self.tree, self.analysis, node)
 			})
 	}
 

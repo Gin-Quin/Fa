@@ -613,7 +613,7 @@ impl<'a> RegionFile<'a> {
 			};
 			// A conditional expression may mix borrowed and owned branches;
 			// only an actual parameter place proves the payload stays borrowed.
-			return !crate::lower::copies::is_move(self.tree, self.analysis, subject)
+			return !crate::lower::copies::is_storage_move(self.tree, self.analysis, subject)
 				&& crate::lower::copies::place_root(self.tree, self.analysis, subject)
 					.is_some_and(|symbol| {
 						info.params.iter().any(|param| param.symbol == symbol)
@@ -869,7 +869,7 @@ impl<'a> RegionFile<'a> {
 			if self.root_array(ty, root.ty)
 				&& let View::Access { .. } = self.view(node)
 				&& (crate::lower::copies::place_root(self.tree, self.analysis, node).is_none()
-					|| crate::lower::copies::is_move(self.tree, self.analysis, node))
+					|| crate::lower::copies::is_storage_move(self.tree, self.analysis, node))
 			{
 				reject(claims);
 			}

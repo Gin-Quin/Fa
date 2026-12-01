@@ -1665,6 +1665,9 @@ impl Generator<'_> {
 		let Some(function) = self.current_function() else {
 			return false;
 		};
+		if fa_analyzer::lower::copies::is_shared(self.analysis, symbol) {
+			return false;
+		}
 		let info = self.analysis.symbols.symbol(symbol);
 		let span = self.tree.spans[info.decl_node.index()];
 		let body = self.tree.spans[function.index()];

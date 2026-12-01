@@ -275,7 +275,10 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		}
 		let home = self.body_of(source_data.decl_node.index(), &parents);
 		for read in self.uses_of(source) {
-			if !self.writes_local(read, &parents) {
+			let invalidates = self.writes_local(read, &parents)
+				|| fa_analyzer::lower::copies::is_storage_move(self.tree, self.analysis, read)
+				|| self.analysis.moved_reads.contains(&read);
+			if !invalidates {
 				continue;
 			}
 			let start = self.tree.spans[read.index()].start;

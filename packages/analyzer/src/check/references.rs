@@ -184,10 +184,12 @@ impl Walker<'_> {
 			bounds: evaluated.bounds.iter().copied().collect(),
 			readonly: evaluated.readonly,
 			absent: evaluated.absent,
-			places: origins.into_iter().collect(),
+			places: origins.iter().copied().collect(),
 			..RefState::valid(place)
 		});
 		self.body.flow.set_ref_state(symbol, state);
+		self.note_alias_places(symbol, &origins);
+		self.note_alias_places(symbol, &[place]);
 		self.bind_reference_identity(symbol, value);
 	}
 
@@ -1781,10 +1783,12 @@ impl Walker<'_> {
 					bounds: evaluated.bounds.iter().copied().collect(),
 					readonly: evaluated.readonly,
 					absent,
-					places,
+					places: places.clone(),
 					..RefState::valid(designated)
 				});
 				self.body.flow.set_ref_state(symbol, state);
+				self.note_alias_places(symbol, &places);
+				self.note_alias_places(symbol, &[designated]);
 				self.bind_reference_identity(symbol, value);
 				// the facts known of the old place are not the new one's
 				let own = self.places.symbol(symbol);

@@ -10,9 +10,10 @@
 use fa_parser::TypedSyntaxTree;
 use smallvec::{SmallVec, smallvec};
 
-use crate::analysis::NodeFlags;
+use crate::analysis::{NodeFlags, PatternBinding};
 use crate::check::Walker;
-use crate::ids::{NodeId, SymbolId};
+use crate::ids::{NodeId, SymbolId, TypeId};
+use crate::lower::copies::{element_view, result_inputs};
 use crate::symbols::{Resolution, SymbolKind};
 use crate::syntax::{self, View};
 use crate::types::{CollKind, TypeKind};
@@ -23,7 +24,7 @@ type Next = SmallVec<[usize; 2]>;
 #[derive(Default)]
 pub(super) struct Graph {
 	events: Vec<Event>,
-	/// Each store and its event, right after the value is computed.
+	/// Each store (or storage-only site) and its event, right after the value is computed.
 	pub stores: Vec<(NodeId, usize)>,
 	/// The locals the body declares or assigns, and the parameters it owns.
 	pub defined: Vec<SymbolId>,
@@ -170,7 +171,7 @@ impl Builder<'_, '_> {
 	fn name(&mut self, node: NodeId, next: usize, exits: Exits) -> usize {
 		let walker = self.walker;
 		let mut tail = next;
-		if walker.copy_sites.contains(&node) {
+		if walker.copy_sites.contains(&node) || walker.storage_only_sites.contains(&node) {
 			tail = self.event(SmallVec::new(), None, smallvec![tail]);
 			self.graph.stores.push((node, tail));
 		}
@@ -188,28 +189,82 @@ impl Builder<'_, '_> {
 		}
 	}
 
-	/// The locals whose places these values designate (a name, an alias,
-	/// a field or an item of one, a branch's result, a receiver, what a
-	/// lambda captures): a stored value is transferred, not borrowed.
-	fn borrowed(&self, values: impl IntoIterator<Item = NodeId>) -> Reads {
+	/// Whether a type is a scalar value loaded directly into a register
+	/// (never holds a heap pointer or borrowed view across sibling arguments).
+	fn is_loaded_scalar(&self, ty: TypeId) -> bool {
+		match self.walker.s.types.kind(ty) {
+			TypeKind::Int(..)
+			| TypeKind::Float(..)
+			| TypeKind::FloatLit(..)
+			| TypeKind::Boolean
+			| TypeKind::BoolLit(_)
+			| TypeKind::Enum(..)
+			| TypeKind::EnumMember(..)
+			| TypeKind::None
+			| TypeKind::Void => true,
+			TypeKind::Union(list) => self.walker.s.types.list_items(list).iter().all(|&member| {
+				matches!(
+					self.walker.s.types.kind(member),
+					TypeKind::Int(..)
+						| TypeKind::Float(..)
+						| TypeKind::FloatLit(..)
+						| TypeKind::Boolean
+						| TypeKind::BoolLit(_)
+						| TypeKind::Enum(..)
+						| TypeKind::EnumMember(..)
+				)
+			}),
+			_ => false,
+		}
+	}
+
+	/// The locals whose places the outer call's `callee` and `arguments`
+	/// designate until the call finishes: a stored value is transferred, not
+	/// borrowed. The outer `callee` is always borrowed (its receiver lives
+	/// until the call completes); non-`PLACE` scalar accesses/indexes and
+	/// scalar-returning non-`element_view` nested calls have already loaded
+	/// their register value and hold no borrow.
+	fn borrowed_call(&self, callee: NodeId, arguments: &[NodeId]) -> Reads {
 		let walker = self.walker;
 		let mut reads = Reads::new();
-		let mut pending: Vec<NodeId> = values.into_iter().collect();
-		while let Some(node) = pending.pop() {
+		// (node, is_outer_callee)
+		let mut pending: Vec<(NodeId, bool)> = Vec::with_capacity(arguments.len() + 1);
+		pending.push((callee, true));
+		for &argument in arguments {
+			pending.push((argument, false));
+		}
+		while let Some((node, is_callee)) = pending.pop() {
 			let node = walker.strip_groups(node);
 			if walker.copy_sites.contains(&node) {
 				continue;
 			}
-			if let Some(inputs) = crate::lower::copies::result_inputs(&walker.tree, &walker.a, node)
-			{
-				pending.extend(inputs);
+			if let Some(inputs) = result_inputs(&walker.tree, &walker.a, node) {
+				pending.extend(inputs.into_iter().map(|input| (input, is_callee)));
 				continue;
 			}
 			match walker.view(node) {
+				View::Spread(inner) => pending.push((inner, is_callee)),
 				View::Access { target, .. }
 				| View::OptionalAccess { target, .. }
-				| View::Index { target, .. } => pending.push(target),
-				View::Call { callee, .. } => pending.push(callee),
+				| View::Index { target, .. } => {
+					if !is_callee
+						&& !walker.a.has_flags(node, NodeFlags::PLACE)
+						&& self.is_loaded_scalar(walker.a.type_of(node))
+					{
+						continue;
+					}
+					pending.push((target, is_callee));
+				}
+				View::Call { callee: inner, .. } => {
+					if !is_callee
+						&& !walker.a.has_flags(node, NodeFlags::PLACE)
+						&& element_view(&walker.tree, &walker.a, node).is_none()
+						&& self.is_loaded_scalar(walker.a.type_of(node))
+					{
+						continue;
+					}
+					pending.push((inner, is_callee));
+				}
 				View::Lambda { .. } => reads.extend(self.captures(node)),
 				_ => reads.extend(walker.move_reads.get(&node).into_iter().flatten().copied()),
 			}
@@ -238,10 +293,60 @@ impl Builder<'_, '_> {
 			)
 	}
 
-	/// What a lambda captures, read where it is created.
+	/// What a lambda captures (point-of-use owner roots recorded at `finish_captures`),
+	/// read where the lambda is created.
 	fn captures(&self, lambda: NodeId) -> Reads {
-		let info = self.walker.a.functions.get(&lambda);
-		info.map_or_else(Reads::new, |info| info.captures.iter().copied().collect())
+		match self.walker.lambda_capture_roots.get(&lambda) {
+			Some(roots) => roots.iter().copied().collect(),
+			None => Reads::new(),
+		}
+	}
+
+	/// Defines the copyable `Let`/`Mutable` bindings of a `View::Destructuring`
+	/// pattern in evaluation order (after any conditional default and after
+	/// the pattern's own failure check).
+	fn destructuring_pattern(&mut self, pattern: NodeId, next: usize, exits: Exits) -> usize {
+		let Some(info) = self.walker.a.pattern(pattern) else {
+			return self.expression(pattern, next, exits);
+		};
+		// Built backwards from `next`: rest is bound last, then elements in reverse,
+		// then the pattern's own failure edge (`INDEX_CHECK`).
+		let mut current = next;
+		if let Some((symbol, _)) = info.rest {
+			current = self.define_pattern_symbol(symbol, current);
+		}
+		for element in info.elements.iter().rev() {
+			current = match element.binding {
+				PatternBinding::Symbol(symbol) => self.define_pattern_symbol(symbol, current),
+				PatternBinding::Nested(nested) => {
+					self.destructuring_pattern(nested, current, exits)
+				}
+				PatternBinding::None => current,
+			};
+			if let Some(default) = element.default {
+				let default_entry = self.expression(default, current, exits);
+				current = if element.absent {
+					default_entry
+				} else {
+					// conditional default: may run or be skipped when present
+					self.event(SmallVec::new(), None, smallvec![default_entry, current])
+				};
+			}
+		}
+		self.end(pattern, current, exits, None)
+	}
+
+	/// Emits a definition event for a copyable `Let`/`Mutable` pattern binding.
+	fn define_pattern_symbol(&mut self, symbol: SymbolId, next: usize) -> usize {
+		let data = self.walker.a.symbols.symbol(symbol);
+		if matches!(data.kind, SymbolKind::Let | SymbolKind::Mutable)
+			&& !self.walker.s.types.owns_unique(data.ty)
+			&& self.walker.may_move(symbol)
+		{
+			self.event(Reads::new(), Some(symbol), smallvec![next])
+		} else {
+			next
+		}
 	}
 
 	/// A loop: `head` is where `continue` and the back edge go, then the
@@ -371,10 +476,10 @@ impl Builder<'_, '_> {
 				let head = self.repeat([pattern, Some(body)], next, exits, None);
 				self.expression(iterable, head, exits)
 			}
-			// the pattern is matched after the value, and may fail
+			// the pattern is matched after the value, may fail, and defines its bindings
 			View::Destructuring { pattern, value, .. } => {
 				let end = self.end(node, next, exits, None);
-				let pattern = self.expression(pattern, end, exits);
+				let pattern = self.destructuring_pattern(pattern, end, exits);
 				self.expression(value, pattern, exits)
 			}
 			View::Declaration { value, .. } => {
@@ -424,7 +529,7 @@ impl Builder<'_, '_> {
 					.collect();
 				let end = self.end(node, next, exits, None);
 				// the places given to the call stay borrowed until it finishes
-				let borrowed = self.borrowed(arguments.iter().copied().chain([callee]));
+				let borrowed = self.borrowed_call(callee, &arguments);
 				let finish = self.event(borrowed, None, smallvec![end]);
 				let arguments = self.sequence(arguments, finish, exits);
 				self.expression(callee, arguments, exits)

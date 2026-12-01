@@ -1,37 +1,211 @@
 //! Copies and moves (advanced brief §6.2): the last use of a local that is
 //! a copy (`let b = a`, `x = a`, `return a`, `items.push(a)`) can move the
-//! value instead, since nothing reads it afterwards. The backends read the
-//! `MOVE` flag of the read: native code skips the copy and the drop of the
-//! source, JavaScript skips the copy (D15).
+//! value instead, since nothing reads it afterwards.
 //!
 //! Last use is a control-flow property, not the last textual occurrence:
-//! a store of a whole `let` or `mutable` binding, or of a parameter whose
-//! type the function consumes (a task: its caller moved it in), whose copy
-//! copies memory or which can't be copied (a task, a resource), moves it when no later
-//! event of its body, on any path, reads it (`graph.rs`): a branch, a loop
-//! back edge, a `return`, a failure edge to a `catch`, a call that borrows
-//! its earlier arguments until it finishes. A use through a `use` alias,
-//! and a call of a local function that captures the local, are uses of it.
+//! a store of a whole `let` or `mutable` binding (including `View::Destructuring`
+//! bindings of copyable types), or of a parameter whose type the function
+//! consumes (a task: its caller moved it in), whose copy copies memory or which
+//! can't be copied (a task, a resource), moves it when no later event of its
+//! body, on any path, reads it (`graph.rs`): a branch, a loop back edge, a
+//! `return`, a failure edge to a `catch`, a call that borrows its earlier
+//! arguments until it finishes. A use through a `use` alias or a `when ... as`
+//! `PatternBinding`, and a call of a local function that captures the local (or
+//! an alias of it), are uses of it.
 //!
-//! A binding read by code that runs later is in use until the end of its
-//! scope, so no read of it moves (`read_later`): what an escaping closure,
-//! a local function used as a value, a started block or call, or a `watch`
-//! body captures, and a module-level value read by any function body.
+//! Two facts are published through `fa_analyzer::lower::copies`:
+//! - `NodeFlags::MOVE` (`copies::is_move`): an exclusive logical move valid on
+//!   every backend (including JavaScript). Never set on a binding in
+//!   `read_later` or `shared_bindings`.
+//! - `NodeFlags::STORAGE_MOVE` (`copies::is_storage_move`): an independent-
+//!   storage move valid on backends where every `let`, `View::Destructuring`
+//!   binding and escaping `View::Lambda` capture owns its own copy (LLVM).
+//!   Never set on a unique value or a binding in `borrowing_read_later`.
+//! - `Analysis::shared_bindings` (`copies::is_shared`): bindings whose
+//!   JavaScript runtime object may be shared with another binding or closure
+//!   (computed in O(V + E) time by worklist propagation).
 
 mod graph;
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::{SmallVec, smallvec};
 
 use self::graph::Graph;
-use crate::analysis::NodeFlags;
+use crate::analysis::{NodeFlags, PatternBinding};
 use crate::check::Walker;
 use crate::ids::{NodeId, PlaceId, ScopeId, SymbolId, TypeId};
+use crate::lower::copies::{
+	PlaceRoot, element_view, is_mutable_root, result_inputs, root as place_root_of,
+	value_place_root,
+};
 use crate::symbols::{Resolution, SymbolKind};
-use crate::syntax::{NodeList, View};
+use crate::syntax::{BindingKind, NodeList, View};
 use crate::types::TypeKind;
 
 impl Walker<'_> {
+	/// Resolves a binding during the walk to the movable owner root local(s) it
+	/// designates using the active point-of-use `symbol_places` and
+	/// `pattern_binding_roots`.
+	pub(crate) fn owner_roots(&mut self, symbol: SymbolId) -> SmallVec<[SymbolId; 2]> {
+		let mut roots: SmallVec<[SymbolId; 2]> = SmallVec::new();
+		let mut visited_aliases: SmallVec<[SymbolId; 4]> = SmallVec::new();
+		let mut pending: SmallVec<[SymbolId; 4]> = smallvec![symbol];
+		while let Some(current) = pending.pop() {
+			let kind = self.a.symbols.symbol(current).kind;
+			match kind {
+				SymbolKind::Use
+				| SymbolKind::MutableUse
+				| SymbolKind::LoopVariable { copy: false } => {
+					if visited_aliases.contains(&current) {
+						continue;
+					}
+					visited_aliases.push(current);
+					for place in self.symbol_places(current) {
+						if let Some(root) = self.place_symbol(place)
+							&& root != current
+						{
+							pending.push(root);
+						}
+					}
+				}
+				SymbolKind::PatternBinding => {
+					if visited_aliases.contains(&current) {
+						continue;
+					}
+					visited_aliases.push(current);
+					if let Some(subject_roots) = self.pattern_binding_roots.get(&current) {
+						for &root in subject_roots {
+							pending.push(root);
+						}
+					}
+				}
+				_ => {
+					if !roots.contains(&current) {
+						roots.push(current);
+					}
+				}
+			}
+		}
+		roots
+	}
+
+	/// Post-walk owner root resolution for sharing analysis, reading the
+	/// monotonic `alias_all_roots` and `pattern_binding_roots` maps.
+	fn historical_owner_roots(&self, symbol: SymbolId) -> SmallVec<[SymbolId; 2]> {
+		let mut roots: SmallVec<[SymbolId; 2]> = SmallVec::new();
+		let mut visited_aliases: SmallVec<[SymbolId; 4]> = SmallVec::new();
+		let mut pending: SmallVec<[SymbolId; 4]> = smallvec![symbol];
+		while let Some(current) = pending.pop() {
+			let kind = self.a.symbols.symbol(current).kind;
+			match kind {
+				SymbolKind::Use
+				| SymbolKind::MutableUse
+				| SymbolKind::LoopVariable { copy: false } => {
+					if visited_aliases.contains(&current) {
+						continue;
+					}
+					visited_aliases.push(current);
+					if let Some(historical) = self.alias_all_roots.get(&current) {
+						for &root in historical {
+							pending.push(root);
+						}
+					}
+				}
+				SymbolKind::PatternBinding => {
+					if visited_aliases.contains(&current) {
+						continue;
+					}
+					visited_aliases.push(current);
+					if let Some(subject_roots) = self.pattern_binding_roots.get(&current) {
+						for &root in subject_roots {
+							pending.push(root);
+						}
+					}
+				}
+				_ => {
+					if !roots.contains(&current) {
+						roots.push(current);
+					}
+				}
+			}
+		}
+		roots
+	}
+
+	/// Accumulates the point-of-use owner roots designated by a reference alias
+	/// (`use`, `reuse`, `for`) so post-walk sharing analysis never loses an
+	/// earlier `reuse` target.
+	pub(crate) fn note_alias_places(&mut self, symbol: SymbolId, places: &[PlaceId]) {
+		let mut resolved: SmallVec<[SymbolId; 2]> = SmallVec::new();
+		for &place in places {
+			if let Some(root) = self.place_symbol(place)
+				&& root != symbol
+			{
+				for owner in self.owner_roots(root) {
+					if owner != symbol && !resolved.contains(&owner) {
+						resolved.push(owner);
+					}
+				}
+			}
+		}
+		if resolved.is_empty() {
+			return;
+		}
+		let entry = self.alias_all_roots.entry(symbol).or_default();
+		for root in resolved {
+			if !entry.contains(&root) {
+				entry.push(root);
+			}
+		}
+	}
+
+	/// Records the subject's local owner roots for every `SymbolKind::PatternBinding`
+	/// declared by a `when ... as` arm binding (whole name, object fields, tuple).
+	pub(crate) fn note_pattern_binding_roots(&mut self, binding: NodeId, subject: NodeId) {
+		let (has_root, subject_roots) = self.collect_walk_place_roots(subject);
+		if !has_root || subject_roots.is_empty() {
+			return;
+		}
+		let mut bound: SmallVec<[SymbolId; 4]> = SmallVec::new();
+		for item in crate::lower::when::arm_bindings(&self.tree, &self.a, binding) {
+			bound.push(item.symbol);
+		}
+		// Tuple pattern bindings (`Shape.Segment as (a, b)`) publish `PatternInfo`.
+		if bound.is_empty() {
+			self.collect_pattern_symbols(binding, &mut bound);
+		}
+		for symbol in bound {
+			let entry = self.pattern_binding_roots.entry(symbol).or_default();
+			for &root in &subject_roots {
+				if root != symbol && !entry.contains(&root) {
+					entry.push(root);
+				}
+			}
+		}
+	}
+
+	/// Snapshots the point-of-use owner roots captured by `lambda` (`finish_captures`).
+	/// Accumulates monotonically so repeated walks never lose an earlier root.
+	pub(crate) fn note_lambda_captures(&mut self, lambda: NodeId, captures: &[SymbolId]) {
+		let mut resolved: SmallVec<[SymbolId; 2]> = SmallVec::new();
+		for &capture in captures {
+			for root in self.owner_roots(capture) {
+				if !resolved.contains(&root) {
+					resolved.push(root);
+				}
+			}
+		}
+		if resolved.is_empty() {
+			return;
+		}
+		let entry = self.lambda_capture_roots.entry(lambda).or_default();
+		for root in resolved {
+			if !entry.contains(&root) {
+				entry.push(root);
+			}
+		}
+	}
+
 	/// Records a use of a local at a node (a read or a write of its name, or
 	/// through an alias of a place below it, or a call of a local function).
 	fn note_use(&mut self, n: NodeId, symbol: SymbolId) {
@@ -42,6 +216,7 @@ impl Walker<'_> {
 		}
 		// a module-level value is not captured: the function reads it when it runs
 		if !self.body.functions.is_empty() && self.is_module_level(symbol) {
+			self.borrowing_read_later.insert(symbol);
 			self.read_later.insert(symbol);
 		}
 		let reads = self.move_reads.entry(n).or_default();
@@ -59,6 +234,20 @@ impl Walker<'_> {
 			walker.consume_result(result, false);
 			walker.copy_sites.insert(result);
 		});
+	}
+
+	/// A concrete copyable owning operand materialized by native lowering
+	/// (an unstored `??` operand): eligible for `STORAGE_MOVE` only (never
+	/// logical `MOVE`, never consumes unique values, never enters `copied_params`).
+	pub(crate) fn note_storage_move_site(&mut self, value: NodeId) {
+		let node = self.strip_groups(value);
+		if self.a.has_flags(node, NodeFlags::UNREACHABLE) {
+			return;
+		}
+		let ty = self.a.type_of(node);
+		if self.owns_memory(ty) && !self.s.types.owns_unique(ty) && !self.may_own_memory(ty) {
+			self.storage_only_sites.insert(node);
+		}
 	}
 
 	/// The fields and items of a literal (an object, a member of a union, an
@@ -148,43 +337,46 @@ impl Walker<'_> {
 			if self.a.has_flags(node, NodeFlags::UNREACHABLE) {
 				continue;
 			}
-			match crate::lower::copies::result_inputs(&self.tree, &self.a, node) {
+			match result_inputs(&self.tree, &self.a, node) {
 				Some(inputs) => pending.extend(inputs),
 				None => visit(self, node),
 			}
 		}
 	}
 
-	/// The use of a name node: a local itself, or the place an alias designates.
+	/// The use of a name node: a local itself, or the owner root(s) an alias
+	/// (`use`, `for`, `when ... as`) or local function designates.
 	pub(crate) fn note_name_use(&mut self, n: NodeId, symbol: SymbolId) {
 		let kind = self.a.symbols.symbol(symbol).kind;
 		match kind {
 			SymbolKind::Let | SymbolKind::Mutable | SymbolKind::Parameter { .. } => {
 				self.note_use(n, symbol)
 			}
-			SymbolKind::Use | SymbolKind::MutableUse | SymbolKind::LoopVariable { copy: false } => {
-				// every place it may designate here (a `reuse` on one branch only)
-				let places = self.symbol_places(symbol);
-				for place in places {
-					if let Some(root) = self.place_symbol(place)
-						&& root != symbol
-					{
+			SymbolKind::Use
+			| SymbolKind::MutableUse
+			| SymbolKind::LoopVariable { copy: false }
+			| SymbolKind::PatternBinding => {
+				for root in self.owner_roots(symbol) {
+					if root != symbol {
 						// a read through the alias is not a copy of the root
 						self.note_use(n, root);
 					}
 				}
 			}
 			SymbolKind::Function => {
-				// a local function reads what it captures when it runs
+				// a local function reads what it captures (and their alias roots) when it runs
 				if let Some(declaration) = self.direct_function(symbol)
 					&& let Some(info) = self.a.functions.get(&declaration)
 				{
 					// used as a value: it may run at any later point
 					let value = self.callee_name_node != Some(n);
 					for capture in info.captures.clone() {
-						self.note_use(n, capture);
-						if value {
-							self.read_later.insert(capture);
+						for root in self.owner_roots(capture) {
+							self.note_use(n, root);
+							if value {
+								self.borrowing_read_later.insert(root);
+								self.read_later.insert(root);
+							}
 						}
 					}
 				}
@@ -193,29 +385,75 @@ impl Walker<'_> {
 		}
 	}
 
-	/// What a closure that runs later captures (an escaping lambda, a started
-	/// block, a `watch` body): read when it runs, never moved.
+	/// What later-running code that borrows storage captures (a started block
+	/// or call, a `watch` body, a `derived` value, a non-lambda closure):
+	/// pinned in both `borrowing_read_later` and `read_later`.
 	pub(crate) fn note_read_later(&mut self, captures: &[SymbolId]) {
-		self.read_later.extend(captures.iter().copied());
+		for &capture in captures {
+			for root in self.owner_roots(capture) {
+				self.borrowing_read_later.insert(root);
+				self.read_later.insert(root);
+			}
+		}
 	}
 
-	/// At the end of the walk: the `MOVE` flag on each store of a whole
-	/// local that no later event of its body reads.
+	/// What an escaping `View::Lambda` captures: pinned in `read_later`
+	/// (preserving logical `MOVE` and JavaScript sharing), but NOT added to
+	/// `borrowing_read_later` because native lowering copies escaping lambda
+	/// captures into a heap environment at lambda creation (`closures.rs`).
+	pub(crate) fn note_escaped_lambda_captures(&mut self, captures: &[SymbolId]) {
+		for &capture in captures {
+			for root in self.owner_roots(capture) {
+				self.read_later.insert(root);
+			}
+		}
+	}
+
+	/// Records an immutable `let` declaration of an owning type for JS sharing analysis.
+	pub(crate) fn note_let_binding(&mut self, symbol: SymbolId, value: NodeId) {
+		if self.may_move(symbol) {
+			self.let_bindings.push((symbol, value));
+		}
+	}
+
+	/// Records a `let`/`mutable` destructuring declaration for JS sharing analysis.
+	pub(crate) fn note_destructuring_binding(
+		&mut self,
+		kind: BindingKind,
+		pattern: NodeId,
+		value: NodeId,
+	) {
+		if matches!(kind, BindingKind::Let | BindingKind::Mutable) {
+			self.destructuring_bindings.push((kind, pattern, value));
+		}
+	}
+
+	/// Records a thrown expression for JS sharing analysis (`throw` does not copy on JS).
+	pub(crate) fn note_thrown_value(&mut self, value: NodeId) {
+		self.thrown_values.push(value);
+	}
+
+	/// At the end of the walk: compute liveness per body, propagate JS
+	/// `shared_bindings` in O(V + E) time, and publish `NodeFlags::MOVE` and
+	/// `NodeFlags::STORAGE_MOVE`.
 	pub(crate) fn finish_moves(&mut self) {
 		let (mut bodies, parameters) = self.move_bodies();
+		let mut candidates: Vec<(NodeId, SymbolId, bool)> = Vec::new();
+		let mut live_free_copy_sites: FxHashSet<NodeId> = FxHashSet::default();
 		while let Some(body) = bodies.pop() {
 			let owned = parameters.get(&body).map_or(&[][..], Vec::as_slice);
 			let graph = Graph::build(self, body, owned);
 			bodies.extend(graph.tests.iter().copied());
-			let sources: Vec<(NodeId, usize, SymbolId)> = graph
+			let sources: Vec<(NodeId, usize, SymbolId, bool)> = graph
 				.stores
 				.iter()
 				.filter_map(|&(value, event)| {
-					let symbol = self.move_source(value)?;
+					let symbol = self.candidate_move_source(value)?;
+					let storage_only = !self.copy_sites.contains(&value);
 					graph
 						.defined
 						.contains(&symbol)
-						.then_some((value, event, symbol))
+						.then_some((value, event, symbol, storage_only))
 				})
 				.collect();
 			if sources.is_empty() {
@@ -225,19 +463,340 @@ impl Walker<'_> {
 			symbols.sort_unstable();
 			symbols.dedup();
 			let liveness = graph.liveness(symbols);
-			for (value, event, symbol) in sources {
+			for (value, event, symbol, storage_only) in sources {
 				if !graph.read_after(&liveness, event, symbol) {
-					self.set_flag(value, NodeFlags::MOVE);
+					candidates.push((value, symbol, storage_only));
+					if !storage_only && !self.read_later.contains(&symbol) {
+						live_free_copy_sites.insert(value);
+					}
+				}
+			}
+		}
+
+		let shared = self.compute_shared_bindings(&live_free_copy_sites);
+		for (value, symbol, storage_only) in candidates {
+			let ty = self.a.symbols.symbol(symbol).ty;
+			let unique = self.s.types.owns_unique(ty);
+			if !storage_only && !self.read_later.contains(&symbol) && !shared.contains(&symbol) {
+				self.set_flag(value, NodeFlags::MOVE);
+			}
+			if !unique
+				&& !self.borrowing_read_later.contains(&symbol)
+				&& (!storage_only || !self.may_own_memory(ty))
+			{
+				self.set_flag(value, NodeFlags::STORAGE_MOVE);
+			}
+		}
+		self.a.shared_bindings = shared;
+	}
+
+	/// Strictly O(V + E) worklist computation of `Analysis::shared_bindings`:
+	/// every local whose JavaScript runtime object may be shared with another
+	/// binding or closure.
+	fn compute_shared_bindings(
+		&self,
+		live_free_copy_sites: &FxHashSet<NodeId>,
+	) -> FxHashSet<SymbolId> {
+		let mut shared: FxHashSet<SymbolId> = FxHashSet::default();
+		let mut worklist: Vec<SymbolId> = Vec::new();
+		let mut dependents: FxHashMap<SymbolId, SmallVec<[SymbolId; 2]>> = FxHashMap::default();
+		let mark =
+			|symbol: SymbolId, shared: &mut FxHashSet<SymbolId>, worklist: &mut Vec<SymbolId>| {
+				if shared.insert(symbol) {
+					worklist.push(symbol);
+				}
+			};
+
+		// 1. Seeds: all `read_later` bindings (already owner-root normalized)
+		//    and any local roots of thrown values (`throw` does not copy in JS).
+		for &symbol in &self.read_later {
+			mark(symbol, &mut shared, &mut worklist);
+		}
+		for &value in &self.thrown_values {
+			let (_, roots) = self.collect_historical_place_roots(value);
+			for root in roots {
+				mark(root, &mut shared, &mut worklist);
+			}
+		}
+
+		// 2. Single pass over recorded immutable `let` declarations.
+		for &(dst, rhs) in &self.let_bindings {
+			self.record_sharing_rhs(
+				&[dst],
+				rhs,
+				live_free_copy_sites,
+				&mut dependents,
+				&mut shared,
+				&mut worklist,
+			);
+		}
+
+		// 3. Single pass over recorded `View::Destructuring` declarations.
+		for &(kind, pattern, rhs) in &self.destructuring_bindings {
+			let mut all_bound: SmallVec<[SymbolId; 4]> = SmallVec::new();
+			let mut defaults: SmallVec<[(SmallVec<[SymbolId; 4]>, NodeId); 2]> = SmallVec::new();
+			self.collect_pattern_sharing(pattern, &mut all_bound, &mut defaults);
+			if kind == BindingKind::Let {
+				// `let pattern = rhs`: JS `copy` is `transfer(rhs, false) == Copy`.
+				// If RHS is not copied and reads any place (RHS itself is never
+				// moved by destructuring), every bound symbol and RHS root shares.
+				if !self.js_copies_for_let(rhs) {
+					let (has_root, rhs_roots) = self.collect_historical_place_roots(rhs);
+					if has_root {
+						for &symbol in &all_bound {
+							mark(symbol, &mut shared, &mut worklist);
+						}
+						for root in rhs_roots {
+							mark(root, &mut shared, &mut worklist);
+						}
+					}
+				}
+				// Pattern defaults on `let` destructuring (both leaf and nested):
+				// propagate sharing to every symbol bound under that element.
+				for (bound_syms, default_node) in defaults {
+					if !bound_syms.is_empty() {
+						self.record_sharing_rhs(
+							&bound_syms,
+							default_node,
+							live_free_copy_sites,
+							&mut dependents,
+							&mut shared,
+							&mut worklist,
+						);
+					}
+				}
+			}
+		}
+
+		// 4. O(V + E) worklist propagation: every node and edge visited at most once.
+		while let Some(symbol) = worklist.pop() {
+			if let Some(next) = dependents.get(&symbol) {
+				for &dependent in next {
+					if shared.insert(dependent) {
+						worklist.push(dependent);
+					}
+				}
+			}
+		}
+		shared
+	}
+
+	/// Whether JavaScript's `copy_into(rhs, false)` copies the entire value of
+	/// `rhs` (so an immutable `let` binding from `rhs` does NOT share it).
+	fn js_copies_for_let(&self, rhs: NodeId) -> bool {
+		let mut borrowed = rhs;
+		while let View::Try(inner) | View::Group(inner) = self.view(borrowed) {
+			borrowed = inner;
+		}
+		if matches!(self.view(borrowed), View::Call { .. })
+			&& self.a.has_flags(borrowed, NodeFlags::PLACE)
+		{
+			return true;
+		}
+		value_place_root(&self.tree, &self.a, rhs)
+			.is_some_and(|root| is_mutable_root(&self.a, root))
+	}
+
+	/// Records sharing seeds or directed exclusive-transfer edges from `rhs`
+	/// into `destinations` for an immutable binding (`let` or `let` pattern default).
+	fn record_sharing_rhs(
+		&self,
+		destinations: &[SymbolId],
+		rhs: NodeId,
+		live_free_copy_sites: &FxHashSet<NodeId>,
+		dependents: &mut FxHashMap<SymbolId, SmallVec<[SymbolId; 2]>>,
+		shared: &mut FxHashSet<SymbolId>,
+		worklist: &mut Vec<SymbolId>,
+	) {
+		let stripped = self.strip_groups(rhs);
+		// A direct whole-local read that is a live-free copy site transfers
+		// exclusively unless the source itself turns out to be shared (even if
+		// the source is `mutable`: JS moves it when MOVE is set).
+		if matches!(self.view(stripped), View::Name(_))
+			&& let Resolution::Local(src) = self.a.resolution(stripped)
+			&& live_free_copy_sites.contains(&stripped)
+		{
+			let entry = dependents.entry(src).or_default();
+			for &dst in destinations {
+				if dst != src && !entry.contains(&dst) {
+					entry.push(dst);
+				}
+			}
+			return;
+		}
+		// Otherwise, if JS copies the whole RHS for `let` (mutable root or PLACE call),
+		// nothing is shared.
+		if self.js_copies_for_let(rhs) {
+			return;
+		}
+		// Walk all reachable leaves through `result_inputs`.
+		let mut pending: SmallVec<[NodeId; 4]> = smallvec![rhs];
+		while let Some(node) = pending.pop() {
+			if self.a.has_flags(node, NodeFlags::UNREACHABLE) {
+				continue;
+			}
+			if let Some(inputs) = result_inputs(&self.tree, &self.a, node) {
+				pending.extend(inputs);
+				continue;
+			}
+			let leaf = self.strip_groups(node);
+			if matches!(self.view(leaf), View::Name(_))
+				&& let Resolution::Local(src) = self.a.resolution(leaf)
+				&& live_free_copy_sites.contains(&leaf)
+			{
+				let entry = dependents.entry(src).or_default();
+				for &dst in destinations {
+					if dst != src && !entry.contains(&dst) {
+						entry.push(dst);
+					}
+				}
+				continue;
+			}
+			let (has_root, local_roots) = self.collect_historical_place_roots(leaf);
+			if has_root {
+				for &dst in destinations {
+					if shared.insert(dst) {
+						worklist.push(dst);
+					}
+				}
+				for root in local_roots {
+					if shared.insert(root) {
+						worklist.push(root);
+					}
 				}
 			}
 		}
 	}
 
+	/// Collects raw place symbols (local and external) under `node` without alias expansion.
+	fn raw_place_symbols(&self, node: NodeId) -> (bool, SmallVec<[SymbolId; 2]>) {
+		let mut has_any = false;
+		let mut locals: SmallVec<[SymbolId; 2]> = SmallVec::new();
+		let mut pending: SmallVec<[NodeId; 4]> = smallvec![node];
+		while let Some(current) = pending.pop() {
+			if self.a.has_flags(current, NodeFlags::UNREACHABLE) {
+				continue;
+			}
+			if let Some(inputs) = result_inputs(&self.tree, &self.a, current) {
+				pending.extend(inputs);
+				continue;
+			}
+			match self.view(current) {
+				View::Access { target, .. }
+				| View::Index { target, .. }
+				| View::OptionalAccess { target, .. } => pending.push(target),
+				View::Call { .. } => {
+					if let Some((target, _)) = element_view(&self.tree, &self.a, current) {
+						pending.push(target);
+					}
+				}
+				_ => match place_root_of(&self.tree, &self.a, current) {
+					Some(PlaceRoot::Local(symbol)) => {
+						has_any = true;
+						if !locals.contains(&symbol) {
+							locals.push(symbol);
+						}
+					}
+					Some(PlaceRoot::Module(_)) => {
+						has_any = true;
+					}
+					None => {}
+				},
+			}
+		}
+		(has_any, locals)
+	}
+
+	/// Point-of-use place root collection (during the walk).
+	fn collect_walk_place_roots(&mut self, node: NodeId) -> (bool, SmallVec<[SymbolId; 2]>) {
+		let (has_any, locals) = self.raw_place_symbols(node);
+		let mut roots: SmallVec<[SymbolId; 2]> = SmallVec::new();
+		for symbol in locals {
+			for root in self.owner_roots(symbol) {
+				if !roots.contains(&root) {
+					roots.push(root);
+				}
+			}
+		}
+		(has_any, roots)
+	}
+
+	/// Post-walk place root collection (using monotonic `alias_all_roots`).
+	fn collect_historical_place_roots(&self, node: NodeId) -> (bool, SmallVec<[SymbolId; 2]>) {
+		let (has_any, locals) = self.raw_place_symbols(node);
+		let mut roots: SmallVec<[SymbolId; 2]> = SmallVec::new();
+		for symbol in locals {
+			for root in self.historical_owner_roots(symbol) {
+				if !roots.contains(&root) {
+					roots.push(root);
+				}
+			}
+		}
+		(has_any, roots)
+	}
+
+	/// Collects all symbols bound by a `PatternInfo` subtree.
+	pub(super) fn collect_pattern_symbols(
+		&self,
+		pattern: NodeId,
+		out: &mut SmallVec<[SymbolId; 4]>,
+	) {
+		let Some(info) = self.a.pattern(pattern) else {
+			return;
+		};
+		for element in &info.elements {
+			match element.binding {
+				PatternBinding::Symbol(symbol) => out.push(symbol),
+				PatternBinding::Nested(nested) => self.collect_pattern_symbols(nested, out),
+				PatternBinding::None => {}
+			}
+		}
+		if let Some((symbol, _)) = info.rest {
+			out.push(symbol);
+		}
+	}
+
+	/// Collects all symbols bound by `pattern` and every `(bound_symbols_under_element, default)`
+	/// pair (covering both leaf and nested defaults).
+	fn collect_pattern_sharing(
+		&self,
+		pattern: NodeId,
+		all_bound: &mut SmallVec<[SymbolId; 4]>,
+		defaults: &mut SmallVec<[(SmallVec<[SymbolId; 4]>, NodeId); 2]>,
+	) {
+		let Some(info) = self.a.pattern(pattern) else {
+			return;
+		};
+		for element in &info.elements {
+			match element.binding {
+				PatternBinding::Symbol(symbol) => {
+					all_bound.push(symbol);
+					if let Some(default) = element.default {
+						defaults.push((smallvec![symbol], default));
+					}
+				}
+				PatternBinding::Nested(nested) => {
+					let start = all_bound.len();
+					self.collect_pattern_sharing(nested, all_bound, defaults);
+					if let Some(default) = element.default {
+						let nested_syms: SmallVec<[SymbolId; 4]> =
+							all_bound[start..].iter().copied().collect();
+						defaults.push((nested_syms, default));
+					}
+				}
+				PatternBinding::None => {}
+			}
+		}
+		if let Some((symbol, _)) = info.rest {
+			all_bound.push(symbol);
+		}
+	}
+
 	/// The bodies that have their own control flow: the module, each
-	/// function that declares a local a store may move, each parameter
-	/// default, started block and `watch` body (the tests come with the
-	/// graph that declares them); and the parameters a store may move, by
-	/// the body of their function.
+	/// function that declares a local a store or storage-move site may move,
+	/// each parameter default, started block and `watch` body (the tests come
+	/// with the graph that declares them); and the parameters a store may move,
+	/// by the body of their function.
 	fn move_bodies(&self) -> (Vec<NodeId>, FxHashMap<NodeId, Vec<SymbolId>>) {
 		let mut bodies = vec![NodeId::new(self.tree.root)];
 		let functions: FxHashMap<ScopeId, NodeId> = self
@@ -247,8 +806,8 @@ impl Walker<'_> {
 			.map(|info| (info.scope, info.body))
 			.collect();
 		let mut parameters: FxHashMap<NodeId, Vec<SymbolId>> = FxHashMap::default();
-		for &value in &self.copy_sites {
-			let Some(symbol) = self.move_source(value) else {
+		for &value in self.copy_sites.iter().chain(&self.storage_only_sites) {
+			let Some(symbol) = self.candidate_move_source(value) else {
 				continue;
 			};
 			// the innermost function whose scope holds the declaration
@@ -275,16 +834,16 @@ impl Walker<'_> {
 		(bodies, parameters)
 	}
 
-	/// The binding a stored name reads whole, when it may be moved
-	/// (`may_move`): not read later.
-	fn move_source(&self, value: NodeId) -> Option<SymbolId> {
+	/// The binding a stored name reads whole, when it may be moved (`may_move`)
+	/// and is not pinned by a borrowing later reader (`borrowing_read_later`).
+	fn candidate_move_source(&self, value: NodeId) -> Option<SymbolId> {
 		if !matches!(self.view(value), View::Name(_)) {
 			return None;
 		}
 		let Resolution::Local(symbol) = self.a.resolution(value) else {
 			return None;
 		};
-		(self.may_move(symbol) && !self.read_later.contains(&symbol)).then_some(symbol)
+		(self.may_move(symbol) && !self.borrowing_read_later.contains(&symbol)).then_some(symbol)
 	}
 
 	/// Whether a store may move a binding: its function owns it (a `let`, a
@@ -293,7 +852,7 @@ impl Walker<'_> {
 	/// type's copy copies memory, or it can't be copied at all
 	/// (`TypeStore::owns_unique`: the move is the only way the value leaves),
 	/// or it owns a type parameter's value, which may be either.
-	fn may_move(&self, symbol: SymbolId) -> bool {
+	pub(super) fn may_move(&self, symbol: SymbolId) -> bool {
 		let data = self.a.symbols.symbol(symbol);
 		let owned = match data.kind {
 			SymbolKind::Let | SymbolKind::Mutable => true,
@@ -317,13 +876,16 @@ impl Walker<'_> {
 	}
 
 	/// Whether copying a value of this type copies memory (a collection, a
-	/// string, an object or a union holding one): a move saves that.
-	fn owns_memory(&self, ty: TypeId) -> bool {
+	/// string, `Bytes`, a recursive value, an object, tuple or union holding
+	/// one): a move saves that.
+	pub(super) fn owns_memory(&self, ty: TypeId) -> bool {
 		match self.s.types.kind(ty) {
 			// a string literal type holds a string (`let s: "+" | "-" = c`)
 			TypeKind::Collection(..)
 			| TypeKind::String
 			| TypeKind::StringLit(_)
+			| TypeKind::Bytes
+			| TypeKind::Rec(_)
 			| TypeKind::Tuple(_) => true,
 			// an object: a JavaScript object, or fields that may own memory
 			TypeKind::Object(_) => true,

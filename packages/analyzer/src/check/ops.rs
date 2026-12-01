@@ -764,6 +764,9 @@ impl Walker<'_> {
 			};
 			left_node = right;
 		}
+		for operand in operands.iter() {
+			self.note_storage_move_site(operand);
+		}
 		let result = left_ty;
 		self.memo(n, |w| {
 			for (node, failing, ty, site) in problems {

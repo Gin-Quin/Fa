@@ -98,12 +98,15 @@ impl Generator<'_> {
 					);
 				}
 				PatternBinding::Nested(nested) => {
-					let read = match element.default {
-						Some(default) if !element.absent => self.with_default(read, default),
-						Some(default) => self.expr(default),
-						None => read,
-					};
-					self.bind_pattern(nested, read, mutable, copy);
+					self.bind_nested_element(
+						nested,
+						read,
+						element.ty,
+						element.default,
+						element.absent,
+						mutable,
+						copy,
+					);
 				}
 				PatternBinding::None => {}
 			}
@@ -140,46 +143,121 @@ impl Generator<'_> {
 		} else {
 			"const "
 		};
-		let value = match default {
-			Some(default) if absent => self.expr(default),
+		match default {
+			Some(default) if absent => {
+				let fallback = self.expr(default);
+				let value = self.copy_into(default, fallback, mutable);
+				let keyword = if !module_value && self.guard_binding(&name) {
+					""
+				} else {
+					keyword
+				};
+				self.out.line(format!("{keyword}{name} = {};", value.text));
+			}
 			Some(default) => {
+				let present_needs_copy = copy && self.is_composite(ty);
 				let indent = self.out.indentation() + 1;
-				let (lines, fallback) = self.capture_at(indent, |g| g.expr(default));
-				if !lines.is_empty() {
-					// a default that needs statements: assigned when the field is `none`
-					let declared = if module_value || self.guard_binding(&name) {
-						name.clone()
+				let (lines, fallback) = self.capture_at(indent, |g| {
+					let expr = g.expr(default);
+					g.copy_into(default, expr, mutable)
+				});
+				if lines.is_empty() && !present_needs_copy {
+					let value = crate::js::binary(&read, "??", &fallback, Prec::Nullish);
+					let keyword = if !module_value && self.guard_binding(&name) {
+						""
 					} else {
-						format!("let {name}")
+						keyword
 					};
-					self.out.line(format!("{declared} = {};", read.text));
-					self.out.open(format!("if ({name} === undefined)"));
-					self.out.append(lines);
-					self.out.line(format!("{name} = {};", fallback.text));
-					self.out.close("");
+					self.out.line(format!("{keyword}{name} = {};", value.text));
 					return;
 				}
-				crate::js::binary(&read, "??", &fallback, Prec::Nullish)
+				// statement-emitting default or present-branch copy: evaluate lazily
+				let declared = if module_value || self.guard_binding(&name) {
+					name.clone()
+				} else {
+					format!("let {name}")
+				};
+				self.out.line(format!("{declared} = {};", read.text));
+				self.out.open(format!("if ({name} === undefined)"));
+				self.out.append(lines);
+				self.out.line(format!("{name} = {};", fallback.text));
+				if present_needs_copy {
+					let copied = self.copy_value(Expr::name(name.clone(), true), ty);
+					self.out.reopen("else");
+					self.out.line(format!("{name} = {};", copied.text));
+				}
+				self.out.close("");
 			}
-			None => read,
-		};
-		let value = if copy && self.is_composite(ty) && default.is_none() {
-			self.copy_value(value, ty)
-		} else {
-			value
-		};
-		let keyword = if !module_value && self.guard_binding(&name) {
-			""
-		} else {
-			keyword
-		};
-		self.out.line(format!("{keyword}{name} = {};", value.text));
+			None => {
+				let value = if copy && self.is_composite(ty) {
+					self.copy_value(read, ty)
+				} else {
+					read
+				};
+				let keyword = if !module_value && self.guard_binding(&name) {
+					""
+				} else {
+					keyword
+				};
+				self.out.line(format!("{keyword}{name} = {};", value.text));
+			}
+		}
 	}
 
-	/// `read ?? default` for a nested pattern's value.
-	fn with_default(&mut self, read: Expr, default: NodeId) -> Expr {
-		let fallback = self.expr(default);
-		crate::js::binary(&read, "??", &fallback, Prec::Nullish)
+	/// A nested pattern element, applying branch-specific copy/share decisions
+	/// when a default is present so neither a place default nor a mutable RHS
+	/// aliases the destination.
+	#[allow(clippy::too_many_arguments)]
+	fn bind_nested_element(
+		&mut self,
+		nested: NodeId,
+		read: Expr,
+		ty: TypeId,
+		default: Option<NodeId>,
+		absent: bool,
+		mutable: bool,
+		copy: bool,
+	) {
+		match default {
+			None => self.bind_pattern(nested, read, mutable, copy),
+			Some(default) if absent => {
+				let nested_copy = self.transfer(default, mutable) == Transfer::Copy;
+				let fallback = self.expr(default);
+				self.bind_pattern(nested, fallback, mutable, nested_copy);
+			}
+			Some(default) => {
+				let nested_ty = self.analysis.pattern(nested).map_or(ty, |info| info.ty);
+				let present_needs_copy = copy && self.is_composite(nested_ty);
+				let absent_needs_copy = self.is_composite(nested_ty)
+					&& self.transfer(default, mutable) == Transfer::Copy;
+				let indent = self.out.indentation() + 1;
+				let (lines, fallback) = self.capture_at(indent, |g| {
+					let expr = g.expr(default);
+					if absent_needs_copy {
+						g.copy_value(expr, nested_ty)
+					} else {
+						expr
+					}
+				});
+				if lines.is_empty() && !present_needs_copy {
+					let combined = crate::js::binary(&read, "??", &fallback, Prec::Nullish);
+					self.bind_pattern(nested, combined, mutable, false);
+					return;
+				}
+				let temp = self.temp();
+				self.out.line(format!("let {temp} = {};", read.text));
+				self.out.open(format!("if ({temp} === undefined)"));
+				self.out.append(lines);
+				self.out.line(format!("{temp} = {};", fallback.text));
+				if present_needs_copy {
+					let copied = self.copy_value(Expr::name(temp.clone(), true), nested_ty);
+					self.out.reopen("else");
+					self.out.line(format!("{temp} = {};", copied.text));
+				}
+				self.out.close("");
+				self.bind_pattern(nested, Expr::name(temp, true), mutable, false);
+			}
+		}
 	}
 
 	/// `...rest` of an object pattern: a new object with the other fields,

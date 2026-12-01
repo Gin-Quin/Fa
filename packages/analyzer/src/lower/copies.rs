@@ -217,14 +217,37 @@ pub fn is_mutable_root(analysis: &Analysis, root: PlaceRoot) -> bool {
 	}
 }
 
-/// Whether the read at a node is the last use of a local, in a copy
-/// position (`NodeFlags::MOVE`, parentheses skipped).
+/// Whether the read at a node is an exclusive last use of a local, in a copy
+/// position (`NodeFlags::MOVE`, parentheses skipped): valid on every engine,
+/// including JavaScript (never set on a shared binding or `read_later`).
 pub fn is_move(tree: &TypedSyntaxTree, analysis: &Analysis, n: NodeId) -> bool {
 	let mut n = n;
 	while let View::Group(inner) = syntax::view(tree, n) {
 		n = inner;
 	}
 	analysis.has_flags(n, NodeFlags::MOVE)
+}
+
+/// Whether a backend with independent per-binding storage (LLVM: native, wasm,
+/// freestanding) may move this read (`NodeFlags::MOVE | NodeFlags::STORAGE_MOVE`,
+/// parentheses skipped): no borrowing later reader and no later control-flow
+/// event reads the binding's own storage.
+pub fn is_storage_move(tree: &TypedSyntaxTree, analysis: &Analysis, n: NodeId) -> bool {
+	let mut n = n;
+	while let View::Group(inner) = syntax::view(tree, n) {
+		n = inner;
+	}
+	analysis
+		.flags_of(n)
+		.intersects(NodeFlags::MOVE | NodeFlags::STORAGE_MOVE)
+}
+
+/// Whether JavaScript may share `symbol`'s backing object with another binding
+/// or closure (through `Transfer::Share`, an escaping capture, a `when ... as`
+/// alias or a thrown value): JavaScript must copy before mutating or returning
+/// it as fresh.
+pub fn is_shared(analysis: &Analysis, symbol: SymbolId) -> bool {
+	analysis.shared_bindings.contains(&symbol)
 }
 
 /// The transfer of a value stored into a destination

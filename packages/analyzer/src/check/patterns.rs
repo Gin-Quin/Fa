@@ -217,6 +217,7 @@ impl Walker<'_> {
 				&& arm.pattern.is_some()
 			{
 				self.bind_pattern(binding, matched);
+				self.note_pattern_binding_roots(binding, subject);
 			}
 			if statement {
 				self.check_stmt(arm.value);

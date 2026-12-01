@@ -75,6 +75,7 @@ impl Walker<'_> {
 		let actual = self.check(value, None);
 		let mut names = PatternNames::default();
 		self.destructure(pattern, actual, symbol_kind, Some(value), &mut names);
+		self.note_destructuring_binding(kind, pattern, value);
 		self.memo(n, |_| TypeId::VOID)
 	}
 

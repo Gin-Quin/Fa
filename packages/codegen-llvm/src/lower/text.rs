@@ -1723,13 +1723,6 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			if value.repr == Repr::Never {
 				return Ok(Val::never());
 			}
-			// A later conversion may consume the source block before these
-			// deferred arguments are formatted. Retain an owning snapshot.
-			let value = if value.repr == Repr::Bytes {
-				self.own(value, Some(node))?
-			} else {
-				value
-			};
 			values.push((value, node, spread));
 		}
 		let separated = self.alloca(Repr::Bool, "print_separator")?;

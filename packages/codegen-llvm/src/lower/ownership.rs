@@ -2246,7 +2246,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		if self.holds_views(symbol) {
 			return None;
 		}
-		fa_analyzer::lower::copies::is_move(self.tree, self.analysis, inner).then_some(slot)
+		fa_analyzer::lower::copies::is_storage_move(self.tree, self.analysis, inner).then_some(slot)
 	}
 
 	/// The locals that a reference designates a part of (`use`, `reuse`,
@@ -2282,11 +2282,11 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		})
 	}
 
-	/// Whether a read of a local gives its value up (the analyzer's `MOVE`
-	/// or `moved_reads`): its slot may then be empty when it is assigned.
+	/// Whether a read of a local gives its value up (the analyzer's `MOVE`,
+	/// `STORAGE_MOVE`, or `moved_reads`): its slot may then be empty when it is assigned.
 	pub(crate) fn moves_out(&self, symbol: SymbolId) -> bool {
 		self.uses_of(symbol).into_iter().any(|read| {
-			fa_analyzer::lower::copies::is_move(self.tree, self.analysis, read)
+			fa_analyzer::lower::copies::is_storage_move(self.tree, self.analysis, read)
 				|| self.analysis.moved_reads.contains(&read)
 		})
 	}

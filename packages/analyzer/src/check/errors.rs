@@ -456,6 +456,7 @@ impl Walker<'_> {
 		}
 		// the error outlives the function, with the functions it holds
 		self.escape(value, n);
+		self.note_thrown_value(value);
 		self.body.flow.set_unreachable();
 		TypeId::NEVER
 	}

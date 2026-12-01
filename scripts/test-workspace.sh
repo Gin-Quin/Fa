@@ -3,7 +3,9 @@
 # concurrently: at most FA_TEST_JOBS binaries at once (default 3), the longest of the previous complete
 # run first (binaries without a recorded time start before the others), the doc tests as one more job.
 # Each binary runs alone, from its package's folder, as cargo runs it; its output is printed in one
-# block when it ends. The arguments are given to every binary (`-- <arguments>` of cargo test).
+# block when it ends. Usage, as cargo test's: `scripts/test-workspace.sh [cargo options] [-- test arguments]`
+# (e.g. `--exclude fa-codegen-llvm`, `-- --ignored`): the options select the binaries, the test arguments are
+# given to every binary.
 # Exits with 1 if the build or any test failed.
 set -uo pipefail
 
@@ -13,7 +15,14 @@ cd "$root" || exit 1
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/fa-test-workspace.XXXXXX")
 trap 'rm -rf "$scratch"' EXIT
 
-cargo test --workspace --no-run --message-format=json-render-diagnostics >"$scratch/build.json" || exit 1
+options=()
+while [ $# -gt 0 ] && [ "$1" != -- ]; do
+	options+=("$1")
+	shift
+done
+[ $# -gt 0 ] && shift
+
+cargo test --workspace "${options[@]}" --no-run --message-format=json-render-diagnostics >"$scratch/build.json" || exit 1
 target=$(cargo metadata --format-version=1 --no-deps | jq -r .target_directory)
 times="$target/test-workspace-times.tsv"
 touch "$times" "$scratch/results"
@@ -41,7 +50,7 @@ run_binary() {
 	shift 4
 	output="$scratch/$(printf '%s' "$key" | tr -c 'a-zA-Z0-9_-' _).log"
 	if [ "$executable" = doc ]; then
-		cargo test --workspace --doc -- "$@" >"$output" 2>&1 </dev/null
+		cargo test --workspace "${options[@]}" --doc -- "$@" >"$output" 2>&1 </dev/null
 	else
 		(cd "$folder" && CARGO_MANIFEST_DIR="$folder" "$executable" "$@") \
 			>"$output" 2>&1 </dev/null
@@ -71,7 +80,7 @@ while IFS=$'\t' read -r key display folder executable; do
 done <"$scratch/order.tsv"
 wait
 
-# Durations of a complete run only: a filtered one would reorder the next runs.
+# Durations of a run without test arguments only: those filter the tests and would reorder the next runs.
 if [ $# = 0 ]; then
 	awk -F '\t' '!seen[$1]++' "$scratch/times.tsv" "$times" >"$scratch/merged.tsv" && mv "$scratch/merged.tsv" "$times"
 fi

@@ -15,12 +15,9 @@ ignorePatterns = [
 	# the records of the measurements, as their scripts wrote them
 	"/design/*.json",
 	"/idea/",
-	"/sandbox/",
 	"/packages/benchmark-typescript/fixtures/",
 	"/packages/codebase-parser/",
 	"/packages/codegen-js/tests/golden/",
 	"/packages/language-server/",
-	"/packages/library/",
 	"/packages/parser/",
-	"/packages/transpiler/",
 ]

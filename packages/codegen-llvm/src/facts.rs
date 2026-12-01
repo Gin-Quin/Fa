@@ -20,8 +20,8 @@
 //! order to the same result.
 //!
 //! A fact kind is a [`FactKind`]: a name, what a unit contributes, and how
-//! two contributions merge. Its keys are stable names: the same in every
-//! unit's session ([`stable_type_name`] for types).
+//! the union of contributions is resolved. Its keys are stable names: the same
+//! in every unit's session ([`stable_type_name`] for types).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::hash::Hash;
@@ -38,8 +38,6 @@ pub struct FactKind {
 	pub name: &'static str,
 	/// The keys a unit contributes, from its analyzed files.
 	pub collect: fn(&Session, &[FileId]) -> BTreeSet<String>,
-	/// Merges a unit's contribution into what is merged so far.
-	pub merge: fn(&mut BTreeSet<String>, BTreeSet<String>),
 	/// Turns the merged set into the program's facts, once every unit's is
 	/// merged (the driver, `ProgramFacts::finish`).
 	pub finish: fn(BTreeSet<String>) -> BTreeSet<String>,
@@ -48,12 +46,6 @@ pub struct FactKind {
 /// A merged set that is the program's facts as is.
 pub fn unchanged(merged: BTreeSet<String>) -> BTreeSet<String> {
 	merged
-}
-
-/// A set merged by union: a fact that holds when one unit makes it hold
-/// (a "may" fact).
-pub fn union(merged: &mut BTreeSet<String>, contribution: BTreeSet<String>) {
-	merged.extend(contribution);
 }
 
 /// The map types whose values something may keep a reference into
@@ -124,43 +116,36 @@ pub const KINDS: &[FactKind] = &[
 	FactKind {
 		name: ARRAY_CAPACITIES,
 		collect: fa_analyzer::capacities::unit_claims,
-		merge: union,
 		finish: fa_analyzer::capacities::resolve_claims,
 	},
 	FactKind {
 		name: ROOT_REGIONS,
 		collect: fa_analyzer::regions::unit_claims,
-		merge: union,
 		finish: fa_analyzer::regions::resolve_claims,
 	},
 	FactKind {
 		name: REFERENCED_MAPS,
 		collect: referenced_maps,
-		merge: union,
 		finish: unchanged,
 	},
 	FactKind {
 		name: DELETED_WHILE_ITERATED_MAPS,
 		collect: deleted_while_iterated_maps,
-		merge: union,
 		finish: unchanged,
 	},
 	FactKind {
 		name: RELATION_SIDES,
 		collect: relation_sides,
-		merge: union,
 		finish: unchanged,
 	},
 	FactKind {
 		name: PROOF_CLAIMS,
 		collect: proof_claims,
-		merge: union,
 		finish: fa_analyzer::proofs::resolve_claims_owned,
 	},
 	FactKind {
 		name: WRITTEN_FIELDS,
 		collect: written_fields,
-		merge: union,
 		finish: unchanged,
 	},
 ];
@@ -274,10 +259,13 @@ impl ProgramFacts {
 	}
 
 	/// Merges another unit's facts, kind by kind.
-	pub fn merge(&mut self, other: ProgramFacts) {
+	pub fn merge(&mut self, mut other: ProgramFacts) {
 		for kind in KINDS {
-			let contribution = other.facts.get(kind.name).cloned().unwrap_or_default();
-			(kind.merge)(self.facts.entry(kind.name).or_default(), contribution);
+			let contribution = other.facts.remove(kind.name).unwrap_or_default();
+			self.facts
+				.entry(kind.name)
+				.or_default()
+				.extend(contribution);
 		}
 	}
 

@@ -13,7 +13,6 @@
 		"check:snippets": "bun scripts/checkSnippets.ts"
 	},
 	"devDependencies": {
-		"@shikijs/rehype": "^4.5.0",
 		"@sveltejs/adapter-static": "^4.0.0",
 		"@sveltejs/kit": "^3.1.0",
 		"@sveltejs/vite-plugin-svelte": "^7.3.1",

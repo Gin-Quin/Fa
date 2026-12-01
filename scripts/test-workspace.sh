@@ -34,19 +34,24 @@ cargo test --workspace "${options[@]}" --no-run --message-format=json-render-dia
 target=$(cargo metadata --format-version=1 --no-deps | jq -r .target_directory)
 times="$target/test-workspace-times.tsv"
 touch "$times" "$scratch/results" "$scratch/finished"
-# What cargo adds to the library path of a test: its dependencies' folder (the executable's) and the
-# toolchain's libraries.
-libraries="$(rustc --print target-libdir)${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+# The library path of the binaries: the folders of the shared libraries this build made and the
+# `linked_paths` of its build scripts, then the toolchain's libraries, then the inherited path.
+libraries=$(jq -r 'if .reason == "compiler-artifact" then .filenames[] | select(endswith(".so")) | sub("/[^/]*$"; "")
+	elif .reason == "build-script-executed" then .linked_paths[] | sub("^[a-z]+="; "") else empty end' \
+	"$scratch/build.json" | awk '!seen[$0]++' | paste -sd:)
+libraries="${libraries:+$libraries:}$(rustc --print target-libdir)${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 
-# One line per binary: the options of cargo test that run it alone (its key), its name as cargo
-# prints it, its package's folder, its executable.
+# One line per binary: the options of cargo test that run it alone (its key, for its duration), its name
+# as cargo prints it, its package's folder, its executable. Its line in the schedule is its identity.
 jq -r 'select(.reason == "compiler-artifact" and .executable != null and .profile.test)
 	| (.package_id | capture("#(?<name>[^@]+)@").name) as $package
 	| (.manifest_path | rtrimstr("/Cargo.toml")) as $folder
 	| (.target.src_path | ltrimstr($folder + "/")) as $source
 	| .executable as $executable
 	| if .target.kind == ["test"] then ["--test " + .target.name, $source]
-	  elif .target.kind == ["bin"] then ["--bin " + .target.name, "unittests " + $source]
+	  elif .target.kind == ["bench"] then ["--bench " + .target.name, $source]
+	  elif .target.kind == ["bin"] or .target.kind == ["example"]
+	  then ["--" + .target.kind[0] + " " + .target.name, "unittests " + $source]
 	  else ["--lib", "unittests " + $source] end
 	| ["-p " + $package + " " + .[0], .[1], $folder, $executable] | @tsv' "$scratch/build.json" \
 	>"$scratch/binaries.tsv" && [ -s "$scratch/binaries.tsv" ] || exit 1
@@ -57,13 +62,12 @@ awk -F '\t' 'FILENAME == ARGV[1] { seconds[$1] = $2; next } { print (($1 in seco
 	"$times" "$scratch/binaries.tsv" | sort -t $'\t' -k1,1gr | cut -f2- >"$scratch/order.tsv"
 
 run_binary() {
-	local key=$1 display=$2 folder=$3 executable=$4 output status start=$SECONDS
-	shift 4
-	output="$scratch/$(printf '%s' "$key" | tr -c 'a-zA-Z0-9_-' _).log"
+	local identity=$1 key=$2 display=$3 folder=$4 executable=$5 output="$scratch/$1.log" status start=$SECONDS
+	shift 5
 	if [ "$executable" = doc ]; then
 		cargo test --workspace "${options[@]}" --doc -- "$@" >"$output" 2>&1 </dev/null
 	else
-		(cd "$folder" && CARGO_MANIFEST_DIR="$folder" LD_LIBRARY_PATH="${executable%/*}:$libraries" "$executable" "$@") \
+		(cd "$folder" && CARGO_MANIFEST_DIR="$folder" LD_LIBRARY_PATH="$libraries" "$executable" "$@") \
 			>"$output" 2>&1 </dev/null
 	fi
 	status=$?
@@ -77,23 +81,26 @@ run_binary() {
 			printf '%s\n' "$key" >>"$scratch/failed"
 		fi
 		grep -h '^test result:' "$output" >>"$scratch/results"
-		printf '%s\n' "$key" >>"$scratch/finished"
+		printf '%s\n' "$identity" >>"$scratch/finished"
 	) 9>"$scratch/lock"
 	return "$status"
 }
 
-running=0
+# A worker's status is its binary's; a killed worker's is not zero either.
+running=0 identity=0 worker=0
 while IFS=$'\t' read -r key display folder executable; do
 	if [ "$running" -ge "$jobs" ]; then
-		wait -n
+		wait -n || worker=$?
 		running=$((running - 1))
 	fi
-	running=$((running + 1))
-	run_binary "$key" "$display" "$folder" "$executable" "$@" &
+	running=$((running + 1)) identity=$((identity + 1))
+	run_binary "$identity" "$key" "$display" "$folder" "$executable" "$@" &
 done <"$scratch/order.tsv"
-wait
+for ((; running > 0; running--)); do wait -n || worker=$?; done
 # A job killed before its record is a failure too.
-cut -f1 "$scratch/order.tsv" | grep -vxFf "$scratch/finished" | sed 's/$/ (did not finish)/' >>"$scratch/failed"
+awk -F '\t' 'FILENAME == ARGV[1] { finished[$1]; next } !(FNR in finished) { print $1 " (did not finish)" }' \
+	"$scratch/finished" "$scratch/order.tsv" >>"$scratch/failed"
+[ "$worker" = 0 ] || [ -s "$scratch/failed" ] || echo "a worker ended with status $worker" >>"$scratch/failed"
 
 # Durations of a run without test arguments only: those filter the tests and would reorder the next runs.
 # Merged under a lock and renamed in place: runs sharing the target folder keep each other's.

@@ -1067,7 +1067,12 @@ impl Walker<'_> {
 				arguments,
 			} => self.check_partial_application(n, function, arguments),
 			View::Provide { ty, value } => self.check_provide(n, ty, value),
-			View::Call { callee, arguments } => self.check_call(n, callee, arguments, expected),
+			View::Call { callee, arguments } => {
+				let ty = self.check_call(n, callee, arguments, expected);
+				// a new collection of a source's items copies them (moves.rs)
+				self.copy_built_items(n, ty);
+				ty
+			}
 
 			// control flow (control.rs)
 			View::If {

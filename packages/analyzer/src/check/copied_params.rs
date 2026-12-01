@@ -32,6 +32,16 @@ impl Walker<'_> {
 		}
 	}
 
+	/// A copy of a value of type `ty` at a node: an explicit `copy`, a spread,
+	/// a built-in that copies the items of its source, a binding of a
+	/// pattern. Notes the type parameters it copies, and answers whether the
+	/// value owns one that can't be copied (`MEM003`, reported by the caller
+	/// with the way out of its form).
+	pub(crate) fn copies_unique(&mut self, n: NodeId, ty: TypeId) -> bool {
+		self.note_generic_copy(n, ty);
+		self.s.types.owns_unique(ty)
+	}
+
 	/// The bindings of an instantiation, checked at the end of the file.
 	pub(super) fn note_param_bindings(&mut self, n: NodeId, bindings: &Bindings) {
 		for (&param, &ty) in bindings.params.iter().zip(&bindings.types) {

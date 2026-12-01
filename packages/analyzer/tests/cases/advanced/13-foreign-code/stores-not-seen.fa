@@ -1,0 +1,66 @@
+-- the twins of stores-not-seen-errors.fa: a value sent through a channel
+-- moves into it from an owned local or a parameter that consumes it, and
+-- is destroyed once, by its receiver; copyable items are still copied, and
+-- a pattern binds the parts that can be copied
+-- file: main.fa
+use { Channel, ChannelClosed } = std.concurrency
+async function compute = (value: Integer): Integer => value + 1
+async function forward = (channel: Channel<Task<Integer>>, task: Task<Integer>) throws ChannelClosed => try await channel.send(task)
+async function sendHandle = () throws ChannelClosed => {
+	mutable channel = Channel<Handle> { capacity = 1 }
+	let owner = Handle { descriptor = 7 }
+	try await channel.send(owner)
+	let received = await channel.receive()
+	console.log("received", received?.descriptor ?? 0)
+}
+async function sendTask = () throws ChannelClosed => {
+	mutable channel = Channel<Task<Integer>> { capacity = 1 }
+	try await forward(channel, start compute(1))
+	let received = await channel.receive()
+	if received is not none {
+		console.log("awaited", await received)
+	}
+}
+type Pair = { handle: Handle, count: Integer }
+function copyableParts = () => {
+	let pair = Pair { handle = Handle { descriptor = 3 }, count = 1 }
+	let { count } = pair
+	let handle = pair.handle
+	console.log(count, handle.descriptor)
+}
+function readers = () => {
+	let handles = [Handle { descriptor = 4 }]
+	console.log(...handles)
+	let data = { ...handles[0] }
+	let numbers: Array<Int32> = [5, 6]
+	let made = numbers.map((number) => Handle { descriptor = number })
+	for { descriptor } in made {
+		console.log(data.descriptor, descriptor)
+	}
+}
+async function main = () throws ChannelClosed => {
+	try await sendHandle()
+	try await sendTask()
+	copyableParts()
+	readers()
+	let numbers = [1, 2]
+	console.log(Array.from(numbers), numbers.filter((number) => number > 1))
+}
+try await main()
+-- prints: received 7
+-- prints: closed 7
+-- prints: awaited 2
+-- prints: 1 3
+-- prints: closed 3
+-- prints: { descriptor = 4 }
+-- prints: 4 5
+-- prints: 4 6
+-- prints: closed 5
+-- prints: closed 6
+-- prints: closed 4
+-- prints: [1, 2] [2]
+-- file: Handle.foreign.fa
+export type = {
+	descriptor: Int32
+	function destroy = (self) => console.log("closed {self.descriptor}")
+}

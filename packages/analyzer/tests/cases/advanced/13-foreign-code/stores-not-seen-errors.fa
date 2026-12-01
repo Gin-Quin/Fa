@@ -1,0 +1,112 @@
+-- design/decisions.md, "E3k. Every store is seen": a spread, a built-in
+-- that builds a new collection out of the items of its source, a value
+-- sent through a channel and the bindings of a destructuring pattern are
+-- stores like any other: what can't be copied is refused there, in
+-- concrete code and through a generic body; and a function (a local
+-- function, a lambda, a started block) takes nothing declared outside it
+-- file: main.fa
+use { Channel, ChannelClosed } = std.concurrency
+type Holder<Item> = { item: Item, count: Integer }
+async function compute = (value: Integer): Integer => value + 1
+function spread = (rows: Array<Handle>): Array<Handle> => [...rows] -- error: MEM003
+function spreadLocal = () => {
+	let rows = [Handle { descriptor = 1 }]
+	let other = [...rows] -- error: MEM003
+	console.log(other.length)
+}
+function spreadTasks = (tasks: Array<Task<Integer>>): Array<Task<Integer>> => [...tasks] -- error: MEM003
+function objectSpread = (holder: Holder<Handle>): Holder<Handle> => Holder<Handle> { ...holder, count = 2 } -- error: MEM003
+function arrayFrom = (rows: Array<Handle>): Array<Handle> => Array.from(rows) -- error: MEM003
+function filtered = () => {
+	let rows = [Handle { descriptor = 2 }]
+	let kept = rows.filter((row) => row.descriptor > 0) -- error: MEM003
+	console.log(kept.length)
+}
+function sorted = (tasks: Array<Task<Integer>>): Integer => tasks.reverse().length -- error: MEM003
+function genericSpread = <Item>(items: Array<Item>): Array<Item> => [...items]
+function genericFrom = <Item>(items: Array<Item>): Array<Item> => Array.from(items)
+function genericObjectSpread = <Item>(holder: Holder<Item>): Holder<Item> => Holder<Item> { ...holder, count = 2 }
+async function forward = <Item>(channel: Channel<Item>, item: Item) throws ChannelClosed => try await channel.send(item)
+async function sendBorrowed = (channel: Channel<Handle>, handle: Handle) throws ChannelClosed => try await channel.send(handle) -- error: MEM002
+function trySendBorrowed = (channel: Channel<Handle>, handle: Handle): Boolean => channel.trySend(handle) -- error: MEM002
+type Pair = { handle: Handle, count: Integer }
+function objectPattern = () => {
+	let pair = Pair { handle = Handle { descriptor = 5 }, count = 1 }
+	let { handle, count } = pair -- error: MEM003
+	console.log(handle.descriptor, count)
+}
+function borrowedPattern = (pair: Pair) => {
+	let { handle } = pair -- error: MEM003
+	console.log(handle.descriptor)
+}
+function arrayPattern = () => {
+	let rows = [Handle { descriptor = 6 }, Handle { descriptor = 7 }]
+	let [first, ...rest] = rows -- error: MEM003, MEM003
+	console.log(first.descriptor, rest.length)
+}
+function tuplePattern = () => {
+	let pair = (Handle { descriptor = 8 }, 1)
+	let (handle, _) = pair -- error: MEM003
+	console.log(handle.descriptor)
+}
+async function freshTasks = (): Integer => {
+	let (first, second) = (start compute(1), start compute(2)) -- error: MEM003, MEM003
+	(await first) + (await second)
+}
+function genericPattern = <Item>(pair: (Item, Integer)): Integer => {
+	let (item, count) = pair
+	count
+}
+function capturedTake = () => {
+	let handle = Handle { descriptor = 10 }
+	function take = () => {
+		let other = handle -- error: MEM002
+		console.log(other.descriptor)
+	}
+	take()
+	take()
+}
+async function startedTake = (): Integer => {
+	let task = start compute(3)
+	let waiting = start do { await task } -- error: MEM002
+	await waiting
+}
+function consume = (...handles: Handle) => console.log(handles.length)
+function variadicSpread = () => {
+	let rows = [Handle { descriptor = 11 }]
+	consume(...rows) -- error: MEM003
+}
+type Slot = { handle: Handle, count: Integer }
+function loopRest = (slots: Array<Slot>) => {
+	for { count, ...rest } in slots { -- error: MEM003
+		console.log(count, rest.handle.descriptor)
+	}
+}
+type Choice = Union { Some = { handle: Handle }, Empty }
+function whenTake = (choice: Choice) => {
+	when choice is {
+		Choice.Some as { handle } => {
+			let other = handle -- error: MEM002
+			console.log(other.descriptor)
+		}
+		Choice.Empty => {}
+	}
+}
+function madeItems = (numbers: Array<Int32>): Integer => {
+	let made = numbers.values().map((number) => Handle { descriptor = number }).toArray() -- error: MEM003
+	made.length
+}
+async function main = () throws ChannelClosed => {
+	console.log(genericSpread([Handle { descriptor = 3 }]).length) -- error: MEM003
+	console.log(genericFrom([start compute(1)]).length) -- error: MEM003
+	let holder = Holder<Handle> { item = Handle { descriptor = 4 }, count = 1 }
+	console.log(genericObjectSpread(holder).count) -- error: MEM003
+	console.log(genericPattern((Handle { descriptor = 9 }, 1))) -- error: MEM003
+	mutable channel = Channel<Task<Integer>> { capacity = 1 }
+	try await forward(channel, start compute(2)) -- error: MEM003
+}
+-- file: Handle.foreign.fa
+export type = {
+	descriptor: Int32
+	function destroy = (self) => console.log("closed {self.descriptor}")
+}

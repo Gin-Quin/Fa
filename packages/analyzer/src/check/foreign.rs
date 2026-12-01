@@ -987,10 +987,14 @@ impl Walker<'_> {
 			return;
 		};
 		let symbol = match self.a.resolution(root) {
-			Resolution::Local(symbol) if !self.is_module_value(symbol) => symbol,
-			Resolution::Local(_) | Resolution::External(..) => {
+			Resolution::Local(symbol) if !self.is_outer_value(symbol) => symbol,
+			resolution @ (Resolution::Local(_) | Resolution::External(..)) => {
 				let text = tree.text(value.index()).to_string();
-				let message = Self::module_value_take(&text, tree.text(root.index()));
+				let captured = match resolution {
+					Resolution::Local(symbol) => !self.is_module_level(symbol),
+					_ => false,
+				};
+				let message = Self::outer_value_take(&text, tree.text(root.index()), captured);
 				let diagnostic =
 					self.diagnostic(&crate::diagnostics::codes::advanced::MEM002, value, message);
 				self.report_flow(diagnostic);
@@ -999,12 +1003,14 @@ impl Walker<'_> {
 			_ => return,
 		};
 		let kind = self.a.symbols.symbol(symbol).kind;
+		// a `when` binding designates a part of its subject, which the code around still owns
 		let borrowed = matches!(
 			kind,
 			SymbolKind::SelfParameter
 				| SymbolKind::Use
 				| SymbolKind::MutableUse
 				| SymbolKind::LoopVariable { copy: false }
+				| SymbolKind::PatternBinding
 		) || (matches!(kind, SymbolKind::Parameter { .. })
 			&& !self
 				.s
@@ -1142,13 +1148,14 @@ impl Walker<'_> {
 			format!(
 				"`{text}` can't be moved out of `{name}`: its value can't be copied, and a collection can't keep a hole; {removal}, or move the whole collection"
 			)
-		} else if let Some(&place) = places.iter().find(|&&place| {
-			self.place_symbol(place)
-				.is_some_and(|symbol| self.is_module_value(symbol))
-		}) {
-			let symbol = self.place_symbol(place).expect("a module-level root");
+		} else if let Some(symbol) = places
+			.iter()
+			.filter_map(|&place| self.place_symbol(place))
+			.find(|&symbol| self.is_outer_value(symbol))
+		{
 			let name = self.a.symbols.symbol(symbol).name;
-			Self::module_value_take(&text, self.s.types.syms.resolve(name))
+			let captured = !self.is_module_level(symbol);
+			Self::outer_value_take(&text, self.s.types.syms.resolve(name), captured)
 		} else if let [place, ..] = places
 			&& places.iter().all(|&place| {
 				self.place_symbol(place)
@@ -1202,26 +1209,43 @@ impl Walker<'_> {
 		None
 	}
 
-	/// The message of a take from a module-level value.
-	fn module_value_take(text: &str, name: &str) -> String {
-		format!(
-			"`{text}` can't be taken: `{name}` is a module-level value, which no function can take from; `take` it from a collection, or keep it and pass a reference"
-		)
+	/// The message of a take from a value declared outside the function: a
+	/// module-level value, or a local of the code around it (`captured`).
+	fn outer_value_take(text: &str, name: &str, captured: bool) -> String {
+		if captured {
+			format!(
+				"`{text}` can't be taken: `{name}` belongs to the code around this function, which still owns it, and a function (a lambda, a started or reactive body) may run again; take it where it is declared, or give it as an argument"
+			)
+		} else {
+			format!(
+				"`{text}` can't be taken: `{name}` is a module-level value, which no function can take from; `take` it from a collection, or keep it and pass a reference"
+			)
+		}
 	}
 
-	/// A value declared at the top of the module, seen from a function (a
-	/// test's locals are not): every call reads the same one, so none can
-	/// take it.
-	pub(crate) fn is_module_value(&self, symbol: SymbolId) -> bool {
-		let scope = self.a.symbols.symbol(symbol).scope;
-		!self.body.functions.is_empty()
-			&& self.a.symbols.scope(scope).kind == crate::symbols::ScopeKind::Module
+	/// A value declared outside the function being walked, which it can't
+	/// take: a module-level value seen from a function (a test's locals are
+	/// not), or a local of the code around it, captured by a local function,
+	/// a lambda, a started block or a reactive body. Every call, every run
+	/// would take the same one, and the code around it still owns it.
+	pub(crate) fn is_outer_value(&self, symbol: SymbolId) -> bool {
+		let Some(function) = self.body.functions.last() else {
+			return false;
+		};
+		let mut scope = Some(self.a.symbols.symbol(symbol).scope);
+		while let Some(id) = scope {
+			if id == function.scope {
+				return false;
+			}
+			scope = self.a.symbols.scope(id).parent;
+		}
+		true
 	}
 
 	/// Whether the function owns a local: a `let`, a `mutable`, or a
 	/// parameter its type makes the function consume.
 	fn owns(&self, symbol: SymbolId) -> bool {
-		if self.is_module_value(symbol) {
+		if self.is_outer_value(symbol) {
 			return false;
 		}
 		let symbol = self.a.symbols.symbol(symbol);

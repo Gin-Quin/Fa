@@ -813,11 +813,13 @@ impl Walker<'_> {
 					self.destructure(pattern, item, kind, None, &mut names);
 					self.quiet -= 1;
 				}
-				// `for (key, value) in pairs`, `for { name } in people` (destructuring.rs)
+				// `for (key, value) in pairs`, `for { name } in people` (destructuring.rs):
+				// the bindings borrow, a rest is a new value
 				_ => {
 					let mut names = super::destructuring::PatternNames::default();
 					let kind = SymbolKind::LoopVariable { copy: false };
 					self.destructure(pattern, item, kind, None, &mut names);
+					self.copy_pattern_bindings(pattern, None, true);
 				}
 			}
 		}

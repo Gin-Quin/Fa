@@ -159,7 +159,7 @@ async function loadAll = (urls: Array<String>): Array<Response> throws HttpError
 
 A task is **structured**:
 
-- A task can't be copied: assigning it, passing it to `Task.all` or storing it in a collection moves it, and the previous name can't be used anymore.
+- A task can't be copied: assigning it, passing it to `Task.all`, storing it in a collection or sending it through a `Channel` moves it, and the previous name can't be used anymore.
 - `await task` waits for the result and consumes the task.
 - **Leaving its scope cancels a task and waits for it.** A task that is still running when the value holding it is destroyed is cancelled, so nothing keeps running unnoticed.
 - A `start` whose task is not kept (a `start` statement) is **detached**: it runs to its end, independently of the scope that started it. Since nobody awaits it, it can't have `throws` (handle its errors with `catch` inside), and like an [escaping closure](/functions/defining-functions#closures), it owns its arguments and captures under the [storage rules](/advanced/memory-management#copies-moves-unique-values-and-shared-handles): ordinary values copy, collections move at last use or require explicit `copy`, and unique captures are forbidden (`MEM003`). So it uses no local value and no requirement, and doesn't reserve the module-level values it modifies: other code sees its changes after each `await`. The program waits for its detached tasks before it exits.

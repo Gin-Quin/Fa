@@ -257,6 +257,11 @@ impl Walker<'_> {
 	/// `let`, and takes what it holds that can't be copied. A later
 	/// sibling that reads or writes the source is a later use (`graph.rs`).
 	pub(crate) fn note_literal_stores(&mut self, items: NodeList<'_>) {
+		for item in items.iter() {
+			if let View::Spread(source) = self.view(item) {
+				self.copy_spread(source);
+			}
+		}
 		let values: SmallVec<[NodeId; 8]> = items
 			.iter()
 			.filter_map(|item| match self.view(item) {
@@ -297,6 +302,71 @@ impl Walker<'_> {
 				}
 			}
 		}
+	}
+
+	/// `...source` in a literal copies what its source holds (its items, its
+	/// fields), as `copy source` does: `MEM003` for a value that can't be
+	/// copied, and a generic body copies its type parameters.
+	pub(crate) fn copy_spread(&mut self, source: NodeId) {
+		let ty = self.a.type_of(source);
+		// an object gives its data fields, never its `destroy`; a collection its items
+		let fields: SmallVec<[TypeId; 4]> = (self.s.types.fields_of(ty).iter())
+			.map(|field| field.ty)
+			.collect();
+		let copied = if fields.is_empty() {
+			smallvec![ty]
+		} else {
+			fields
+		};
+		let mut unique = false;
+		for ty in copied {
+			unique |= self.copies_unique(source, ty);
+		}
+		if !unique || !self.body.flow.reachable {
+			return;
+		}
+		let text = self.tree.text(source.index()).to_string();
+		let message = format!(
+			"`...{text}` copies what `{text}` holds, which owns a Task or a resource and can't be copied: move the whole value instead (`let other = {text}`), or take out what you need (a field, `{text}.pop()`, `{text}.take(…)`)"
+		);
+		let diagnostic = self.diagnostic(
+			&crate::diagnostics::codes::advanced::MEM003,
+			source,
+			message,
+		);
+		self.report_flow(diagnostic);
+	}
+
+	/// A built-in that builds a new collection out of the items of its
+	/// source (`builtins::effects::copies_items`: `Array.from`, `filter`,
+	/// `sort`, …) copies them, as `copy` does: `MEM003` for items that can't
+	/// be copied, and a generic body copies its type parameters.
+	pub(crate) fn copy_built_items(&mut self, call: NodeId, ty: TypeId) {
+		let Some(crate::analysis::Callee::Builtin(builtin)) =
+			self.a.calls.get(&call).map(|info| info.callee)
+		else {
+			return;
+		};
+		let path = crate::builtins::get(builtin).path;
+		if !crate::builtins::effects::copies_items(path)
+			|| !self.copies_unique(call, ty)
+			|| !self.body.flow.reachable
+		{
+			return;
+		}
+		let text = self.tree.text(call.index()).to_string();
+		// natively an iterator's items are copies, even those its `map` makes
+		let way_out = if path == "Iterator#toArray" {
+			"map the collection directly (`items.map(…)` owns what its callback returns), or take the items out (`pop`, `take`)"
+		} else {
+			"move the whole collection instead, change it in place (`deleteWhere`, `sortInPlace`, `reverseInPlace`), or take the items out (`pop`, `take`)"
+		};
+		let message = format!(
+			"`{text}` builds a new collection with copies of the items of its source, which own a Task or a resource and can't be copied: {way_out}"
+		);
+		let diagnostic =
+			self.diagnostic(&crate::diagnostics::codes::advanced::MEM003, call, message);
+		self.report_flow(diagnostic);
 	}
 
 	/// The first node of `node` that uses one of `places`, a part of one or

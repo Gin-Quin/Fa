@@ -397,6 +397,11 @@ impl Walker<'_> {
 			let actual = self.type_of(value);
 			self.set_type(spread, actual);
 			self.sink_spread(value, actual, item);
+			// the array of a function's variadic parameter is a new collection
+			// of the spread's items (a built-in only reads them: moves.rs)
+			if !matches!(kind, Callee::Builtin(_)) {
+				self.copy_spread(value);
+			}
 		}
 		let ret = substitute(self, sig.ret);
 		// the errors the callee may throw (errors.rs)

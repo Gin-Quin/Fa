@@ -39,11 +39,17 @@ fn llvm_tests_are_skipped_without_llvm() {
 }
 
 #[cfg(fa_llvm)]
+#[path = "../../analyzer/tests/support/fixture_notation.rs"]
+mod fixture_notation;
+
+#[cfg(fa_llvm)]
 mod with_llvm {
 	use std::path::{Path, PathBuf};
 	use std::sync::{Condvar, Mutex};
 
 	use fa_codegen_llvm::{Error, Options, Target, compile_file};
+
+	use super::fixture_notation::{after, file_sections, printed_lines};
 
 	/// A program and what it must do.
 	struct Program {
@@ -85,58 +91,25 @@ mod with_llvm {
 			overflow_checks: true,
 			asynchronous: None,
 			dev: false,
-			files: Vec::new(),
+			files: file_sections(&text),
 		};
 		for line in text.lines() {
-			if let Some(path) = line.trim_start().strip_prefix("-- file:") {
-				program.files.push((path.trim().to_string(), String::new()));
+			if line.trim_start().starts_with("-- file:") {
 				continue;
 			}
-			if let Some((_, file)) = program.files.last_mut() {
-				file.push_str(line);
-				file.push('\n');
+			if let Some(printed) = after(line, "-- prints:") {
+				printed_lines(printed, &mut program.prints);
 			}
-			if let Some(index) = line.find("-- prints:") {
-				let printed = &line[index + "-- prints:".len()..];
-				let printed = printed.strip_prefix(' ').unwrap_or(printed).trim_end();
-				let printed = printed.replace("<TAB>", "\t");
-				// `"line" ×3`: the line, three times
-				match printed.rsplit_once(" ×").and_then(|(line, count)| {
-					let count: usize = count.parse().ok()?;
-					let line = line.strip_prefix('"')?.strip_suffix('"')?;
-					Some((line.to_string(), count))
-				}) {
-					Some((line, count)) => program.prints.extend(std::iter::repeat_n(line, count)),
-					// `"text"`: the brief's notation of a printed string
-					None => match printed
-						.strip_prefix('"')
-						.and_then(|line| line.strip_suffix('"'))
-					{
-						Some(line) if !line.contains('"') => program.prints.push(line.to_string()),
-						_ => program.prints.push(printed),
-					},
-				}
+			if let Some(code) = after(line, "-- exit:") {
+				program.exit = code.trim().parse().expect("an exit code");
 			}
-			if let Some(index) = line.find("-- exit:") {
-				program.exit = line[index + "-- exit:".len()..]
-					.trim()
-					.parse()
-					.expect("an exit code");
+			if let Some(signal) = after(line, "-- signal:") {
+				program.signal = Some(signal.trim().parse().expect("a signal number"));
 			}
-			if let Some(index) = line.find("-- signal:") {
-				program.signal = Some(
-					line[index + "-- signal:".len()..]
-						.trim()
-						.parse()
-						.expect("a signal number"),
-				);
-			}
-			if let Some(index) = line.find("-- skip-target:") {
-				program.skip_targets.extend(
-					line[index + "-- skip-target:".len()..]
-						.split_whitespace()
-						.map(str::to_string),
-				);
+			if let Some(targets) = after(line, "-- skip-target:") {
+				program
+					.skip_targets
+					.extend(targets.split_whitespace().map(str::to_string));
 			}
 			if line.contains("-- overflow-checks: false") {
 				program.overflow_checks = false;
@@ -153,25 +126,17 @@ mod with_llvm {
 			if line.contains("-- require-split: true") {
 				program.required = true;
 			}
-			if let Some(index) = line.find("-- stderr:") {
-				program
-					.stderr
-					.push(line[index + "-- stderr:".len()..].trim().to_string());
+			if let Some(text) = after(line, "-- stderr:") {
+				program.stderr.push(text.trim().to_string());
 			}
-			if let Some(index) = line.find("-- args:") {
-				program.arguments = line[index + "-- args:".len()..]
-					.split_whitespace()
-					.map(str::to_string)
-					.collect();
+			if let Some(arguments) = after(line, "-- args:") {
+				program.arguments = arguments.split_whitespace().map(str::to_string).collect();
 			}
 			if !required && line.contains("-- pending") {
 				return None;
 			}
-			if let Some(index) = line.find("-- arguments:") {
-				program.arguments = line[index + "-- arguments:".len()..]
-					.split_whitespace()
-					.map(str::to_string)
-					.collect();
+			if let Some(arguments) = after(line, "-- arguments:") {
+				program.arguments = arguments.split_whitespace().map(str::to_string).collect();
 			}
 			if !required {
 				// `-- error: E-NUM-6`, `-- kind: test`…: an expected diagnostic or a

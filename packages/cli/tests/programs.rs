@@ -50,11 +50,16 @@ mod targets;
 #[path = "programs/string_differential.rs"]
 mod string_differential;
 
+#[path = "../../analyzer/tests/support/fixture_notation.rs"]
+mod fixture_notation;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
+
+use fixture_notation::{file_sections, find_comment, printed_lines};
 
 /// How many programs a test runs at the same time.
 const WORKERS: usize = 3;
@@ -155,23 +160,6 @@ struct Expected {
 	pending: Option<String>,
 }
 
-/// The start of the comment of a line (`--` outside a string).
-fn find_comment(line: &str) -> Option<usize> {
-	let bytes = line.as_bytes();
-	let mut in_string = false;
-	let mut index = 0;
-	while index + 1 < bytes.len() {
-		match bytes[index] {
-			b'\\' if in_string => index += 1,
-			b'"' => in_string = !in_string,
-			b'-' if !in_string && bytes[index + 1] == b'-' => return Some(index),
-			_ => {}
-		}
-		index += 1;
-	}
-	None
-}
-
 /// The annotations of a program.
 fn expectations(text: &str) -> Expected {
 	let mut expected = Expected::default();
@@ -181,8 +169,7 @@ fn expectations(text: &str) -> Expected {
 		};
 		let comment = line[start + 2..].trim_start();
 		if let Some(printed) = comment.strip_prefix("prints:") {
-			let printed = printed.strip_prefix(' ').unwrap_or(printed).trim_end();
-			printed_lines(&printed.replace("<TAB>", "\t"), &mut expected.stdout);
+			printed_lines(printed, &mut expected.stdout);
 			expected.annotated = true;
 		} else if let Some(code) = comment.strip_prefix("exit:") {
 			expected.exit = code.trim().parse().unwrap_or(-1);
@@ -211,27 +198,6 @@ fn expectations(text: &str) -> Expected {
 		}
 	}
 	expected
-}
-
-/// The lines of a `prints:` annotation: `"text"` is `text`, and
-/// `"text" ×3` is three lines `text` (the notation of the briefs).
-fn printed_lines(printed: &str, lines: &mut Vec<String>) {
-	let repeated = printed.rsplit_once(" ×").and_then(|(line, count)| {
-		let count: usize = count.parse().ok()?;
-		let line = line.strip_prefix('"')?.strip_suffix('"')?;
-		Some((line, count))
-	});
-	if let Some((line, count)) = repeated {
-		lines.extend(std::iter::repeat_n(line.to_string(), count));
-		return;
-	}
-	match printed
-		.strip_prefix('"')
-		.and_then(|line| line.strip_suffix('"'))
-	{
-		Some(line) if !line.contains('"') => lines.push(line.to_string()),
-		_ => lines.push(printed.to_string()),
-	}
 }
 
 /// What a run gave.
@@ -512,16 +478,7 @@ fn a_timeout_stops_the_program_below_the_fa_process() {
 /// its package root, or the path of its entry (`main.fa`, else the first
 /// `.fa` file). `None` for a program of one file.
 fn multi_file_entry(program: &Path, directory: &Path) -> Option<PathBuf> {
-	let text = fs::read_to_string(program).ok()?;
-	let mut files: Vec<(String, String)> = Vec::new();
-	for line in text.lines() {
-		if let Some(path) = line.trim_start().strip_prefix("-- file:") {
-			files.push((path.trim().to_string(), String::new()));
-		} else if let Some((_, file)) = files.last_mut() {
-			file.push_str(line);
-			file.push('\n');
-		}
-	}
+	let files = file_sections(&fs::read_to_string(program).ok()?);
 	if files.is_empty() {
 		return None;
 	}

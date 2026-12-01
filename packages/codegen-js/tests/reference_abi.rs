@@ -1,8 +1,13 @@
+#[path = "../../analyzer/tests/support/fixture_notation.rs"]
+mod fixture_notation;
+
 use std::path::PathBuf;
 use std::process::Command;
 
 use fa_analyzer::{CodebaseResolver, Session, Severity};
 use fa_codegen_js::{EntryOptions, Options, Target, generate, generate_program};
+
+use fixture_notation::file_sections;
 
 #[test]
 fn fixed_result_keys_select_container_entries() {
@@ -44,10 +49,7 @@ fn async_reference_exports_initialize_their_callable_families() {
 		"package.fa".to_string(),
 		"export = { name = \"references\" }\n".to_string(),
 	)];
-	for section in source.split("-- file: ").skip(1) {
-		let (path, text) = section.split_once('\n').unwrap();
-		files.push((path.trim().to_string(), text.to_string()));
-	}
+	files.extend(file_sections(source));
 	for target in [Target::Bun, Target::Node, Target::Web] {
 		for asynchronous in [false, true] {
 			let mut session = Session::new();

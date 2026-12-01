@@ -1,11 +1,16 @@
 //! Equal layouts retain the methods selected from written types, through
 //! generic calls, function values, fields and generic type owners.
 
+#[path = "../../analyzer/tests/support/fixture_notation.rs"]
+mod fixture_notation;
+
 use std::path::PathBuf;
 use std::process::Command;
 
 use fa_analyzer::{CodebaseResolver, Session};
 use fa_codegen_js::{EntryOptions, Options, Target, generate, generate_program};
+
+use fixture_notation::file_sections;
 
 fn runtime(target: Target) -> Option<PathBuf> {
 	let name = if target == Target::Web {
@@ -29,19 +34,6 @@ fn runtime(target: Target) -> Option<PathBuf> {
 		.map(|_| PathBuf::from(name))
 }
 
-fn files(source: &str) -> Vec<(String, String)> {
-	let mut files: Vec<(String, String)> = Vec::new();
-	for line in source.lines() {
-		if let Some(path) = line.strip_prefix("-- file: ") {
-			files.push((path.trim().to_string(), String::new()));
-		} else if let Some((_, text)) = files.last_mut() {
-			text.push_str(line);
-			text.push('\n');
-		}
-	}
-	files
-}
-
 #[test]
 fn written_method_origins_survive_erasure_on_all_javascript_targets() {
 	let fixtures = [
@@ -60,7 +52,7 @@ fn written_method_origins_survive_erasure_on_all_javascript_targets() {
 		};
 		for (index, source) in fixtures.iter().enumerate() {
 			let options = Options::new(target, "method-origins.fa");
-			let mut files = files(source);
+			let mut files = file_sections(source);
 			let modules = if files.is_empty() {
 				let mut session = Session::new();
 				session.set_target(target.name());

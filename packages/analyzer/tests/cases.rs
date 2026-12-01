@@ -30,6 +30,9 @@
 //! `FA_CASES=filter` runs only the cases whose path contains `filter`.
 //! `FA_VERBOSE=1` also prints the problems of the pending cases.
 
+#[path = "support/fixture_notation.rs"]
+mod fixture_notation;
+
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::panic::{self, AssertUnwindSafe};
@@ -40,6 +43,8 @@ use fa_analyzer::analysis::NodeFlags;
 use fa_analyzer::diagnostics::{LineIndex, codes};
 use fa_analyzer::ids::NodeId;
 use fa_analyzer::{CodebaseResolver, Session, Severity};
+
+use fixture_notation::find_comment;
 
 /// An expected diagnostic: its canonical code, and its line (`None`: anywhere).
 #[derive(Clone, Debug, PartialEq)]
@@ -80,22 +85,6 @@ struct Case {
 	analysis_target: Option<String>,
 	files: Vec<CaseFile>,
 	errors: Vec<String>,
-}
-
-fn find_comment(line: &str) -> Option<usize> {
-	let bytes = line.as_bytes();
-	let mut in_string = false;
-	let mut index = 0;
-	while index + 1 < bytes.len() {
-		match bytes[index] {
-			b'\\' if in_string => index += 1,
-			b'"' => in_string = !in_string,
-			b'-' if !in_string && bytes[index + 1] == b'-' => return Some(index),
-			_ => {}
-		}
-		index += 1;
-	}
-	None
 }
 
 /// The codes after each `error` / `warning` keyword of a comment.

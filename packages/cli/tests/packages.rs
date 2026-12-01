@@ -8,9 +8,14 @@
 //! Bun is found on the `PATH` or in `~/.bun/bin`; without it, the tests
 //! print a message and pass.
 
+#[path = "../../analyzer/tests/support/fixture_notation.rs"]
+mod fixture_notation;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+use fixture_notation::{after, file_sections};
 
 /// Runs `fa` with arguments in a folder: `(stdout, stderr, exit code)`.
 fn fa(arguments: &[&str], directory: &Path, cache: &Path) -> (String, String, i32) {
@@ -1179,41 +1184,33 @@ struct Case {
 /// Reads the `-- file:` sections and the `prints:` / `exit:` annotations.
 fn parse_case(text: &str) -> Option<Case> {
 	let mut case = Case {
-		files: Vec::new(),
+		files: file_sections(text),
 		stdout: Vec::new(),
 		exit: 0,
 		pending: false,
 		skip_targets: Vec::new(),
 	};
 	for line in text.lines() {
-		if let Some(position) = line.find("-- skip-target:") {
-			case.skip_targets.extend(
-				line[position + "-- skip-target:".len()..]
-					.split_whitespace()
-					.map(str::to_string),
-			);
+		if let Some(targets) = after(line, "-- skip-target:") {
+			case.skip_targets
+				.extend(targets.split_whitespace().map(str::to_string));
 		}
 		let trimmed = line.trim_start();
-		if let Some(path) = trimmed.strip_prefix("-- file:") {
-			case.files.push((path.trim().to_string(), String::new()));
+		if trimmed.starts_with("-- file:") {
 			continue;
 		}
 		if trimmed.starts_with("-- pending") || trimmed.starts_with("-- error") {
 			case.pending = true;
 		}
-		if let Some(position) = line.find("-- prints:") {
-			case.stdout
-				.push(line[position + "-- prints:".len()..].trim().to_string());
+		// the printed text as written: no `"text"` nor `×3` notation here
+		if let Some(printed) = after(line, "-- prints:") {
+			case.stdout.push(printed.trim().to_string());
 		}
-		if let Some(position) = line.find("-- exit:") {
-			case.exit = line[position + "-- exit:".len()..].trim().parse().ok()?;
+		if let Some(code) = after(line, "-- exit:") {
+			case.exit = code.trim().parse().ok()?;
 		}
 		if line.contains("-- error") || line.contains("-- warning") {
 			case.pending = true;
-		}
-		if let Some((_, text)) = case.files.last_mut() {
-			text.push_str(line);
-			text.push('\n');
 		}
 	}
 	(case.files.len() > 1 && !case.stdout.is_empty()).then_some(case)

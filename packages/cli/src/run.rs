@@ -97,7 +97,7 @@ pub(crate) fn run(arguments: &[OsString]) -> i32 {
 		let _ = fs::remove_dir_all(&directory);
 		return code;
 	}
-	let mut loaded = match Loaded::new(&path) {
+	let mut loaded = match Loaded::load(Some(&path), "bun") {
 		Ok(loaded) => loaded,
 		Err(message) => {
 			crate::color::eprintln_message(&message);
@@ -109,8 +109,8 @@ pub(crate) fn run(arguments: &[OsString]) -> i32 {
 		crate::color::eprint_diagnostics(&loaded.rendered());
 		return 1;
 	}
-	let mut options = Options::new(Target::Bun, loaded.shown.clone());
-	options.asynchronous = Some(loaded.inner.program.asynchronous);
+	let mut options = Options::new(Target::Bun, String::new());
+	options.asynchronous = Some(loaded.program.asynchronous);
 	options.libraries = loaded.c_libraries();
 	options.overflow_checks = native.overflow_checks;
 	let generated = match loaded.generate(&options) {

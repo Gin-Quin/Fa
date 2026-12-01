@@ -65,9 +65,8 @@ pub(crate) struct Plan {
 
 /// The initialization functions of a program, in order.
 fn inits_of(loaded: &Loaded) -> Vec<(String, String)> {
-	let session = &loaded.inner.session;
+	let session = &loaded.session;
 	loaded
-		.inner
 		.program
 		.init_order
 		.iter()
@@ -121,8 +120,8 @@ impl Running {
 		edited: &[(String, String)],
 	) -> Result<Plan, String> {
 		for (module, before) in edited {
-			let file = loaded.inner.session.loaded_module(module);
-			let after = file.map(|file| loaded.inner.session.text(file).to_string());
+			let file = loaded.session.loaded_module(module);
+			let after = file.map(|file| loaded.session.text(file).to_string());
 			if after.is_some_and(|after| type_declarations(&after) != type_declarations(before)) {
 				return Err(format!("a type of `{module}.fa` changed"));
 			}
@@ -160,10 +159,7 @@ impl Running {
 		// the values to initialize again: of the swapped modules, reading
 		// one of them, or new
 		let all_inits = inits_of(loaded);
-		let reads = loaded
-			.inner
-			.session
-			.initializer_reads(&loaded.inner.program);
+		let reads = loaded.session.initializer_reads(&loaded.program);
 		let mut selected = vec![false; all_inits.len()];
 		for (index, init) in all_inits.iter().enumerate() {
 			selected[index] = changed.contains(&init.0)

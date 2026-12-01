@@ -191,12 +191,12 @@ fn run_limit() -> Option<usize> {
 /// The folders a loaded package is watched through: the package, the
 /// packages of the workspace it uses, the root files of its workspace.
 fn watched_roots(loaded: &Loaded) -> Vec<(PathBuf, bool)> {
-	let project = &loaded.inner.project;
+	let project = &loaded.project;
 	if !project.package {
 		return vec![(project.base.clone(), false)];
 	}
 	let mut roots = vec![(project.base.clone(), true)];
-	for directory in &loaded.inner.local_dependencies {
+	for directory in &loaded.local_dependencies {
 		roots.push((directory.clone(), true));
 	}
 	if let Some(root) = crate::project::workspace_root(&project.base) {
@@ -222,7 +222,7 @@ fn load_watched(path: Option<&Path>, target: &str) -> Result<(Loaded, Watcher), 
 /// Why a change needs the package to be loaded again rather than analyzed
 /// incrementally; `None` for edits of the package's own sources.
 fn reload_reason(loaded: &Loaded, changes: &Changes) -> Option<String> {
-	let base = &loaded.inner.project.base;
+	let base = &loaded.project.base;
 	let shown = |path: &Path| {
 		path.strip_prefix(base).map_or_else(
 			|_| crate::dependencies::shown_path(path),
@@ -246,7 +246,7 @@ fn reload_reason(loaded: &Loaded, changes: &Changes) -> Option<String> {
 		) {
 			return Some(format!("the configuration `{}` changed", shown(path)));
 		}
-		if !path.starts_with(base) || !loaded.inner.project.package {
+		if !path.starts_with(base) || !loaded.project.package {
 			return Some(format!("`{}` changed", shown(path)));
 		}
 	}
@@ -257,7 +257,7 @@ fn reload_reason(loaded: &Loaded, changes: &Changes) -> Option<String> {
 /// analyzed again with its readers ([`fa_analyzer::Session::update`]),
 /// then the program assembled again. Returns the edited files as shown.
 fn apply_edits(loaded: &mut Loaded, modified: &[PathBuf]) -> Vec<String> {
-	let base = loaded.inner.project.base.clone();
+	let base = loaded.project.base.clone();
 	let mut shown = Vec::new();
 	for path in modified {
 		let Ok(relative) = path.strip_prefix(&base) else {
@@ -278,28 +278,21 @@ fn apply_edits(loaded: &mut Loaded, modified: &[PathBuf]) -> Vec<String> {
 				continue;
 			}
 		};
-		loaded.inner.session.update(&module, text.into());
+		loaded.session.update(&module, text.into());
 		shown.push(relative.to_string_lossy().replace('\\', "/"));
 	}
 	let entry = loaded
-		.inner
 		.program
 		.entry
-		.map(|file| loaded.inner.session.module(file).to_string());
-	let session = &mut loaded.inner.session;
-	loaded.inner.program = match &loaded.inner.project.entry {
-		Some(script) => session
-			.analyze_program(script)
-			.unwrap_or_else(|| loaded.inner.program.clone()),
-		None => session.analyze_package(entry.as_deref()),
-	};
-	if let Some(file) = loaded
-		.inner
-		.program
-		.entry
-		.or_else(|| loaded.inner.program.files.first().copied())
-	{
-		loaded.file = file;
+		.map(|file| loaded.session.module(file).to_string());
+	let session = &mut loaded.session;
+	match &loaded.project.entry {
+		Some(script) => {
+			if let Some(program) = session.analyze_program(script) {
+				loaded.program = program;
+			}
+		}
+		None => loaded.program = session.analyze_package(entry.as_deref()),
 	}
 	shown
 }
@@ -307,14 +300,14 @@ fn apply_edits(loaded: &mut Loaded, modified: &[PathBuf]) -> Vec<String> {
 /// The modules of the edited files of the package's own sources, with
 /// their texts before the edit.
 fn texts_before(loaded: &Loaded, modified: &[PathBuf]) -> Vec<(String, String)> {
-	let base = &loaded.inner.project.base;
+	let base = &loaded.project.base;
 	modified
 		.iter()
 		.filter_map(|path| {
 			let relative = path.strip_prefix(base).ok()?;
 			let module = crate::project::module_of(relative);
-			let file = loaded.inner.session.loaded_module(&module)?;
-			let text = loaded.inner.session.text(file).to_string();
+			let file = loaded.session.loaded_module(&module)?;
+			let text = loaded.session.text(file).to_string();
 			Some((module, text))
 		})
 		.collect()
@@ -444,7 +437,6 @@ impl Developed {
 		self.target != DevelopTarget::Native
 			&& self
 				.loaded
-				.inner
 				.configuration
 				.as_ref()
 				.is_none_or(|configuration| configuration.develop.hot_reload)
@@ -455,10 +447,9 @@ impl Developed {
 	/// read one of them, directly or through other files, each in a Bun
 	/// process of its own, while the program goes on.
 	fn run_covering_tests(&mut self, edited: &[(String, String)]) {
-		let session = &self.loaded.inner.session;
+		let session = &self.loaded.session;
 		let tests: Vec<String> = self
 			.loaded
-			.inner
 			.program
 			.tests
 			.iter()
@@ -493,7 +484,7 @@ impl Developed {
 			self.prefix(),
 			shown.join(", ")
 		);
-		let options = Options::new(Target::Bun, self.loaded.shown.clone());
+		let options = Options::new(Target::Bun, String::new());
 		let entry = fa_codegen_js::EntryOptions { tests: true };
 		let generated = match self.loaded.generate_program(&options, &entry) {
 			Ok(generated) => generated,
@@ -502,7 +493,7 @@ impl Developed {
 				return;
 			}
 		};
-		let marker = self.loaded.inner.project.base.join(".fa-develop-tests");
+		let marker = self.loaded.project.base.join(".fa-develop-tests");
 		match write_run_script(&marker, &generated) {
 			Ok(main) => {
 				crate::run_test_processes(&main, &covering);
@@ -523,7 +514,7 @@ impl Developed {
 			);
 			return Reload::Errors;
 		}
-		let mut options = Options::new(self.javascript_target(), self.loaded.shown.clone());
+		let mut options = Options::new(self.javascript_target(), String::new());
 		options.hot = true;
 		let output = match self.loaded.generate(&options) {
 			Ok(JsBuild::Program(output)) => output,
@@ -567,7 +558,7 @@ impl Developed {
 		}
 		// the server of the pages runs on: the new build replaces the old one
 		let serving = self.target == DevelopTarget::Web && self.child.is_some();
-		let mut options = Options::new(self.javascript_target(), self.loaded.shown.clone());
+		let mut options = Options::new(self.javascript_target(), String::new());
 		options.hot = self.hot_enabled();
 		let generated = match self.loaded.generate(&options) {
 			Ok(generated) => generated,
@@ -576,7 +567,7 @@ impl Developed {
 				return false;
 			}
 		};
-		let marker = self.loaded.inner.project.base.join(".fa-develop");
+		let marker = self.loaded.project.base.join(".fa-develop");
 		let script = match write_run_script(&marker, &generated) {
 			Ok(script) => script,
 			Err(error) => {
@@ -615,7 +606,6 @@ impl Developed {
 			let root = script.parent().map(Path::to_path_buf).unwrap_or_default();
 			let port = self
 				.loaded
-				.inner
 				.configuration
 				.as_ref()
 				.map_or(3000, |configuration| configuration.develop.port);
@@ -636,7 +626,7 @@ impl Developed {
 			Ok(child) => {
 				self.child = Some(child);
 				// `develop.open`: a browser on the served pages
-				let configuration = self.loaded.inner.configuration.as_ref();
+				let configuration = self.loaded.configuration.as_ref();
 				if self.target == DevelopTarget::Web
 					&& configuration.is_some_and(|configuration| configuration.develop.open)
 				{
@@ -669,7 +659,7 @@ impl Developed {
 			eprintln!("fa develop: the `native` target needs `fa-native`");
 			return false;
 		};
-		let base = self.loaded.inner.project.base.clone();
+		let base = self.loaded.project.base.clone();
 		let directory = crate::cache_directory().join(format!(
 			"develop-native-{:016x}",
 			crate::fnv1a(base.to_string_lossy().as_bytes())
@@ -823,7 +813,7 @@ pub(crate) fn develop(arguments: &[OsString]) -> i32 {
 				return 1;
 			}
 		};
-		if loaded.inner.project.package && loaded.inner.program.entry.is_none() {
+		if loaded.project.package && loaded.program.entry.is_none() {
 			eprintln!("fa develop: the package has no application to run (`application/main.fa`)");
 			return 1;
 		}

@@ -423,27 +423,25 @@ pub(crate) fn build_javascript(options: &BuildOptions, target: Target) -> i32 {
 	if options.verbose {
 		eprintln!(
 			"fa build: asynchronous mode {}",
-			loaded.inner.program.asynchronous_reason
+			loaded.program.asynchronous_reason
 		);
 	}
 	crate::color::eprint_diagnostics(&timings::phase("render", || loaded.rendered()));
 	if loaded.has_errors() {
 		return 1;
 	}
-	let mut js_options = Options::new(target, loaded.shown.clone());
-	js_options.asynchronous = Some(loaded.inner.program.asynchronous);
+	let mut js_options = Options::new(target, String::new());
+	js_options.asynchronous = Some(loaded.program.asynchronous);
 	js_options.libraries = loaded.c_libraries();
 	js_options.declarations = options.declarations;
 	js_options.overflow_checks = options.native.overflow_checks;
 	let configuration = loaded
-		.inner
 		.configuration
 		.as_ref()
-		.filter(|_| loaded.inner.project.package);
+		.filter(|_| loaded.project.package);
 	// a package builds into `<package>/<build.output>/<target>/` (D36)
 	let directory = match (&options.output, configuration) {
 		(None, Some(configuration)) => loaded
-			.inner
 			.project
 			.base
 			.join(&configuration.build.output)
@@ -453,7 +451,7 @@ pub(crate) fn build_javascript(options: &BuildOptions, target: Target) -> i32 {
 	let minify = options
 		.minify
 		.unwrap_or_else(|| configuration.is_none_or(|configuration| configuration.build.minify));
-	let written = if loaded.inner.is_single_file() {
+	let written = if loaded.single_file().is_some() {
 		let generated = match timings::phase("generation", || loaded.generate(&js_options)) {
 			Ok(generated) => generated,
 			Err(rendered) => {
@@ -598,12 +596,11 @@ pub(crate) fn stream_build(
 	fs::create_dir_all(&partial)?;
 	let sink = project::DirectorySink::new(&partial);
 	let mut options = options.clone();
-	options.path = loaded.inner.project.shown.display().to_string();
-	let program = loaded.inner.program.clone();
+	options.path = loaded.project.shown.display().to_string();
 	let entry = fa_codegen_js::EntryOptions::default();
 	let result = fa_codegen_js::generate_program_into(
-		&mut loaded.inner.session,
-		&program,
+		&mut loaded.session,
+		&loaded.program,
 		&options,
 		&entry,
 		&sink,
@@ -614,7 +611,7 @@ pub(crate) fn stream_build(
 			let _ = fs::remove_dir_all(&partial);
 			return match error {
 				fa_codegen_js::WriteError::Generate(GenerateError { diagnostics }) => {
-					Ok(Err(loaded.inner.render_errors(&diagnostics)))
+					Ok(Err(loaded.render_errors(&diagnostics)))
 				}
 				fa_codegen_js::WriteError::Io(error) => Err(error),
 			};
@@ -815,10 +812,11 @@ fn build_native_artifact(
 	}
 	let mut loaded = Loaded::load(Some(path), target.analysis_target())?;
 	let c_library = c_library_of(
-		loaded.inner.configuration.as_ref().filter(|_| {
-			!development && loaded.inner.project.package && loaded.inner.project.entry.is_none()
-		}),
-		&loaded.inner.project.base,
+		loaded
+			.configuration
+			.as_ref()
+			.filter(|_| !development && loaded.project.package && loaded.project.entry.is_none()),
+		&loaded.project.base,
 	)?;
 	loaded.configure_asynchronous(
 		if c_library.is_some() {
@@ -831,18 +829,18 @@ fn build_native_artifact(
 	// a C library: the API file is the program's entry
 	if let Some(library) = &c_library {
 		let module = library.api_module();
-		let Some(api) = loaded.inner.session.loaded_module(&module) else {
+		let Some(api) = loaded.session.loaded_module(&module) else {
 			return Err(format!(
 				"fa build: the API of `build.cLibrary`, `{}`, is not a file of the package\n",
 				library.api
 			));
 		};
-		loaded.inner.program.entry = Some(api);
+		loaded.program.entry = Some(api);
 	}
 	if mode.verbose {
 		eprintln!(
 			"fa build: asynchronous mode {}",
-			loaded.inner.program.asynchronous_reason
+			loaded.program.asynchronous_reason
 		);
 	}
 	let rendered = loaded.rendered();
@@ -852,18 +850,16 @@ fn build_native_artifact(
 	crate::color::eprint_diagnostics(&rendered);
 	// the mode resolved above (design/async.md A5–A7)
 	let options = &fa_codegen_llvm::Options {
-		asynchronous: Some(loaded.inner.program.asynchronous),
+		asynchronous: Some(loaded.program.asynchronous),
 		..*options
 	};
 	let configuration = loaded
-		.inner
 		.configuration
 		.as_ref()
-		.filter(|_| loaded.inner.project.package);
+		.filter(|_| loaded.project.package);
 	let directory = match (output, configuration) {
 		(Some(output), _) => output.to_path_buf(),
 		(None, Some(configuration)) => loaded
-			.inner
 			.project
 			.base
 			.join(&configuration.build.output)
@@ -877,7 +873,6 @@ fn build_native_artifact(
 	let directory = directory.as_path();
 	// the C libraries of foreign code (`build.link`, `build.libraryPaths`)
 	let libraries = loaded
-		.inner
 		.configuration
 		.as_ref()
 		.map(|configuration| fa_codegen_llvm::Libraries {
@@ -887,22 +882,23 @@ fn build_native_artifact(
 				.build
 				.library_paths
 				.iter()
-				.map(|path| loaded.inner.project.base.join(path))
+				.map(|path| loaded.project.base.join(path))
 				.collect(),
 		})
 		.unwrap_or_default();
 	// a program of several files: one LLVM module (advanced brief §15.7)
-	let input = if loaded.inner.is_single_file() && c_library.is_none() {
-		native::Input::File {
-			file: loaded.file,
-			shown: &loaded.shown,
-		}
-	} else {
-		native::Input::Program(&loaded.inner.program)
+	let single = loaded.single_file().filter(|_| c_library.is_none());
+	let shown = single.map(|file| loaded.shown(file)).unwrap_or_default();
+	let input = match single {
+		Some(file) => native::Input::File {
+			file,
+			shown: &shown,
+		},
+		None => native::Input::Program(&loaded.program),
 	};
 	// the program in this process, without an object nor a link
 	if jit && fa_codegen_llvm::jit_available(target, options, &libraries) {
-		let program = timings::phase("llvm", || backend.load(loaded.session(), input, options))?;
+		let program = timings::phase("llvm", || backend.load(&loaded.session, input, options))?;
 		if let Some(program) = program {
 			return Ok(NativeProgram::Loaded(program));
 		}
@@ -910,7 +906,7 @@ fn build_native_artifact(
 	// generation, optimization and link: one call for now
 	timings::phase("llvm", || {
 		backend.compile(
-			loaded.session(),
+			&loaded.session,
 			input,
 			target,
 			options,

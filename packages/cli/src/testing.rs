@@ -151,13 +151,13 @@ pub(crate) fn run_tests(loaded: &mut Loaded) -> i32 {
 	if loaded.has_errors() {
 		return 1;
 	}
-	let tests = loaded.inner.program.tests.clone();
+	let tests = loaded.program.tests.clone();
 	if tests.is_empty() {
 		eprintln!("fa test: no test file (`*.test.fa`) in this package");
 		return 0;
 	}
 	let focused = tests.iter().any(|&file| {
-		let tree = loaded.session().tree(file);
+		let tree = loaded.session.tree(file);
 		(0..tree.nodes.len()).any(|index| {
 			matches!(
 				fa_analyzer::syntax::view(tree, fa_analyzer::ids::NodeId::new(index)),
@@ -168,13 +168,13 @@ pub(crate) fn run_tests(loaded: &mut Loaded) -> i32 {
 			)
 		})
 	});
-	if focused && let Some(reason) = project::focus_forbidden(&loaded.inner.project.base) {
+	if focused && let Some(reason) = project::focus_forbidden(&loaded.project.base) {
 		eprintln!(
 			"error[TEST004]: a `test only` would hide the other tests, and {reason}: remove `only`"
 		);
 		return 1;
 	}
-	let mut options = Options::new(Target::Bun, loaded.shown.clone());
+	let mut options = Options::new(Target::Bun, String::new());
 	options.libraries = loaded.c_libraries();
 	let entry = fa_codegen_js::EntryOptions { tests: true };
 	let generated = match loaded.generate_program(&options, &entry) {
@@ -184,7 +184,7 @@ pub(crate) fn run_tests(loaded: &mut Loaded) -> i32 {
 			return 1;
 		}
 	};
-	let base = loaded.inner.project.base.join("package.fa");
+	let base = loaded.project.base.join("package.fa");
 	let script = match write_run_script(&base, &generated) {
 		Ok(script) => script,
 		Err(error) => {
@@ -540,8 +540,8 @@ pub(crate) fn run_llvm_tests(
 	if loaded.has_errors() {
 		return 1;
 	}
-	let session = loaded.session();
-	let program = &loaded.inner.program;
+	let session = &loaded.session;
+	let program = &loaded.program;
 	let tests = fa_codegen_llvm::program_tests(session, program);
 	if tests.is_empty() {
 		eprintln!("fa test: no test file (`*.test.fa`) in this package");
@@ -569,13 +569,13 @@ pub(crate) fn run_llvm_tests(
 	let focused = described
 		.iter()
 		.any(|(_, _, _, modifier)| *modifier == Some(TestModifier::Only));
-	if focused && let Some(reason) = project::focus_forbidden(&loaded.inner.project.base) {
+	if focused && let Some(reason) = project::focus_forbidden(&loaded.project.base) {
 		eprintln!(
 			"error[TEST004]: a `test only` would hide the other tests, and {reason}: remove `only`"
 		);
 		return 1;
 	}
-	let directory = run_directory(&loaded.inner.project.base.join("package.fa"))
+	let directory = run_directory(&loaded.project.base.join("package.fa"))
 		.with_file_name(format!("{}-tests", target.name()));
 	if let Err(error) = fs::create_dir_all(&directory) {
 		eprintln!(

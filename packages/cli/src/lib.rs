@@ -41,9 +41,7 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use fa_analyzer::Session;
 use fa_analyzer::diagnostics::{SourceView, render_all};
-use fa_analyzer::ids::FileId;
 use fa_codegen_js::{GenerateError, JsOutput, Options, Target};
 
 mod bind;
@@ -158,16 +156,7 @@ pub fn main(arguments: Vec<OsString>) -> i32 {
 	}
 }
 
-/// A program loaded and analyzed: a standalone file and the files next to
-/// it, or a package (`project.rs`).
-pub(crate) struct Loaded {
-	pub(crate) inner: project::Loaded,
-	/// The file the program runs (the standalone file, the script, the
-	/// application's entry), or its first file.
-	pub(crate) file: FileId,
-	/// The path of `file` as shown in messages.
-	pub(crate) shown: String,
-}
+pub(crate) use project::Loaded;
 
 /// The JavaScript of a program: one module, or one module per file.
 pub(crate) enum JsBuild {
@@ -178,44 +167,18 @@ pub(crate) enum JsBuild {
 }
 
 impl Loaded {
-	/// Reads and analyzes a file or a package folder.
-	fn new(path: &Path) -> Result<Self, String> {
-		Self::load(Some(path), "bun")
-	}
-
-	/// Reads and analyzes the project of a path (the current folder's when
-	/// none), for a target.
-	pub(crate) fn load(path: Option<&Path>, target: &str) -> Result<Self, String> {
-		let project = project::locate(path)?;
-		let inner = project::load(project, target)?;
-		let file = inner
-			.program
-			.entry
-			.or_else(|| inner.program.files.first().copied())
-			.or_else(|| inner.program.tests.first().copied())
-			.ok_or_else(|| "fa: the package has no file to analyze".to_string())?;
-		let shown = inner.shown(file);
-		Ok(Self { inner, file, shown })
-	}
-
 	/// The C libraries of foreign code for `bun:ffi`:
 	/// `build.link`, a name found in a folder of `build.libraryPaths` as
 	/// the path of its shared library.
 	fn c_libraries(&self) -> Vec<String> {
-		c_libraries(self.inner.configuration.as_ref(), &self.inner.project.base)
-	}
-
-	/// Whether the analysis found errors.
-	pub(crate) fn has_errors(&self) -> bool {
-		self.inner.has_errors()
+		c_libraries(self.configuration.as_ref(), &self.project.base)
 	}
 
 	/// Whether the program uses a foreign file (`*.foreign.fa`): it calls C.
 	pub(crate) fn uses_foreign_code(&self) -> bool {
-		self.inner
-			.all_files()
+		self.all_files()
 			.iter()
-			.any(|&file| self.session().module(file).ends_with(".foreign"))
+			.any(|&file| self.session.module(file).ends_with(".foreign"))
 	}
 
 	/// Resolves the program's asynchronous mode (design/async.md A5–A7):
@@ -224,40 +187,27 @@ impl Loaded {
 	/// join the file's.
 	pub(crate) fn configure_asynchronous(&mut self, flag: Option<bool>, tests: bool) {
 		let configured = flag.or_else(|| {
-			self.inner
-				.configuration
+			self.configuration
 				.as_ref()
 				.and_then(|configuration| configuration.build.asynchronous)
 		});
-		let mut program = self.inner.program.clone();
-		self.inner
-			.session
-			.configure_asynchronous(&mut program, configured, tests);
-		self.inner.program = program;
+		self.session
+			.configure_asynchronous(&mut self.program, configured, tests);
 	}
 
-	/// The diagnostics of the analysis.
-	pub(crate) fn report(&self) -> report::Report {
-		self.inner.report()
-	}
-
-	/// The diagnostics of the analysis, rendered.
-	pub(crate) fn rendered(&self) -> String {
-		self.inner.rendered()
-	}
-
-	/// The session.
-	fn session(&self) -> &Session {
-		&self.inner.session
-	}
-
-	/// Generates the JavaScript; on failure, the rendered errors.
+	/// Generates the JavaScript (`options.path` is set here); on failure,
+	/// the rendered errors.
 	pub(crate) fn generate(&mut self, options: &Options) -> Result<JsBuild, String> {
-		if self.inner.is_single_file() {
-			return match fa_codegen_js::generate(&mut self.inner.session, self.file, options) {
+		if let Some(file) = self.single_file() {
+			let shown = self.shown(file);
+			let options = Options {
+				path: shown.clone(),
+				..options.clone()
+			};
+			return match fa_codegen_js::generate(&mut self.session, file, &options) {
 				Ok(output) => Ok(JsBuild::Single(output)),
 				Err(GenerateError { diagnostics }) => {
-					let source = SourceView::new(&self.shown, self.inner.session.text(self.file));
+					let source = SourceView::new(&shown, self.session.text(file));
 					Err(render_all(&diagnostics, &source))
 				}
 			};
@@ -272,11 +222,10 @@ impl Loaded {
 		entry: &fa_codegen_js::EntryOptions,
 	) -> Result<JsBuild, String> {
 		let mut options = options.clone();
-		options.path = self.inner.project.shown.display().to_string();
-		let program = self.inner.program.clone();
-		match fa_codegen_js::generate_program(&mut self.inner.session, &program, &options, entry) {
+		options.path = self.project.shown.display().to_string();
+		match fa_codegen_js::generate_program(&mut self.session, &self.program, &options, entry) {
 			Ok(output) => Ok(JsBuild::Program(output)),
-			Err(GenerateError { diagnostics }) => Err(self.inner.render_errors(&diagnostics)),
+			Err(GenerateError { diagnostics }) => Err(self.render_errors(&diagnostics)),
 		}
 	}
 }
@@ -581,13 +530,12 @@ fn diagnose(path: Option<&Path>) -> Option<(report::Report, bool)> {
 	// code that reads `target` or `configuration` is checked for every
 	// target of the configuration (D22); the rest is the same everywhere
 	let depends = loaded
-		.inner
 		.all_files()
 		.iter()
-		.any(|&file| loaded.session().depends_on_target(file));
+		.any(|&file| loaded.session.depends_on_target(file));
 	if depends {
 		// a standalone program binding C (a foreign file) can't run on the web
-		let targets = loaded.inner.configuration.as_ref().map_or_else(
+		let targets = loaded.configuration.as_ref().map_or_else(
 			|| default_targets(loaded.uses_foreign_code()),
 			|configuration| configuration.targets.clone(),
 		);

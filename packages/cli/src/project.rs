@@ -473,6 +473,17 @@ fn workspace_configuration(package: &Path) -> Option<ConfigValue> {
 }
 
 impl Loaded {
+	/// Reads and analyzes the project of a path (the current folder's when
+	/// none), for a target; `Err` when it has no file at all.
+	pub(crate) fn load(path: Option<&Path>, target: &str) -> Result<Self, String> {
+		let loaded = load(locate(path)?, target)?;
+		let program = &loaded.program;
+		if program.entry.is_none() && program.files.is_empty() && program.tests.is_empty() {
+			return Err("fa: the package has no file to analyze".to_string());
+		}
+		Ok(loaded)
+	}
+
 	/// Every file of the program, its configuration files and tests included.
 	pub(crate) fn all_files(&self) -> Vec<fa_analyzer::ids::FileId> {
 		let mut files: Vec<_> = self
@@ -534,15 +545,14 @@ impl Loaded {
 		})
 	}
 
-	/// Whether the program is one standalone file that uses no other file
-	/// and exports nothing: it is generated as one JavaScript module.
-	pub(crate) fn is_single_file(&self) -> bool {
-		let Some(entry) = self.program.entry else {
-			return false;
-		};
-		!self.project.package
+	/// The file of a program that is one standalone file using no other
+	/// file and exporting nothing: it is generated as one JavaScript module.
+	pub(crate) fn single_file(&self) -> Option<fa_analyzer::ids::FileId> {
+		let entry = self.program.entry?;
+		(!self.project.package
 			&& self.program.files == [entry]
-			&& self.session.source_file(entry).interface.export.is_none()
+			&& self.session.source_file(entry).interface.export.is_none())
+		.then_some(entry)
 	}
 
 	/// The errors of the JavaScript backend, rendered with their files.

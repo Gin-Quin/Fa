@@ -349,7 +349,10 @@ fn borrowed_callback_environments_outlive_the_callers_suspension() {
 		let (stdout, stderr, code) = fa(&arguments, &folder, true);
 		assert_eq!(
 			(stdout.as_str(), code),
-			("3\n24\n15\nworld!\nderived value!\nhello! world!\n", 0),
+			(
+				"3\n24\n15\nworld!\nderived value!\nhello! world!\n7?\n14\n",
+				0
+			),
 			"{level}: {stderr}"
 		);
 		assert!(

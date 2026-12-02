@@ -2013,7 +2013,14 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		symbols.sort();
 		let mut captures = Vec::new();
 		for symbol in symbols {
-			if self.shared.contains_key(&symbol) || self.global_slots.contains_key(&symbol) {
+			let module_level = self
+				.owner_of_scope(self.analysis.symbols.symbol(symbol).scope)
+				.is_none();
+			if self.shared.contains_key(&symbol)
+				|| self.global_slots.contains_key(&symbol)
+				|| (self.is_derived(symbol) && module_level)
+			{
+				// read where it is: its observer's slot is a global
 				continue;
 			}
 			let slot = if self.is_derived(symbol) {

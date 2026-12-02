@@ -80,9 +80,25 @@ async function started = (): String => {
 }
 console.log(await started())
 
+-- a module-level derived value is read where it is, by a kept or a
+-- detached task
+state number = 7
+derived doubled = number * 2
+derived numberText = "{number}?"
+let kept = start do {
+	echo(numberText)
+}
+console.log(await kept)
+start do {
+	console.log(doubled)
+}
+await Task.yield()
+
 -- prints: 3
 -- prints: 24
 -- prints: 15
 -- prints: world!
 -- prints: derived value!
 -- prints: hello! world!
+-- prints: 7?
+-- prints: 14

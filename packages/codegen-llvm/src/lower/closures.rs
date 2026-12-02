@@ -16,7 +16,7 @@ use fa_analyzer::types::TypeKind;
 use inkwell::module::Linkage;
 use inkwell::types::{BasicMetadataTypeEnum, BasicType, BasicTypeEnum, FunctionType, StructType};
 use inkwell::values::{BasicMetadataValueEnum, FunctionValue, PointerValue};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::error::Error;
 use crate::lower::values::{Repr, Val};
@@ -40,7 +40,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		}
 		let span = self.tree.spans[lambda.index()];
 		let mut captures = Vec::new();
-		for symbol in self.named_symbols(lambda) {
+		let symbols = self.named_symbols(lambda);
+		for &symbol in &symbols {
 			let data = self.analysis.symbols.symbol(symbol);
 			// declared outside the lambda, in a function or a top-level
 			// block (the file's own locals are globals)
@@ -54,7 +55,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				captures.push(symbol);
 			}
 		}
-		let mut more = self.reached_closures(lambda);
+		let mut more = self.reached_closures(lambda, &symbols);
 		if let Some(info) = self.analysis.functions.get(&lambda) {
 			more.extend(info.captures.iter().copied());
 		}
@@ -100,10 +101,11 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	/// The local functions a lambda names (through their aliases), declared
 	/// outside it and not around it, in a function or a top-level block: a
 	/// module-level function can't name a local one.
-	fn named_local_functions(&mut self, lambda: NodeId) -> Vec<SymbolId> {
+	fn named_local_functions(&mut self, lambda: NodeId, symbols: &[SymbolId]) -> Vec<SymbolId> {
 		let span = self.tree.spans[lambda.index()];
 		let mut functions = Vec::new();
-		for symbol in self.named_symbols(lambda) {
+		let mut seen = FxHashSet::default();
+		for &symbol in symbols {
 			if self.analysis.symbols.symbol(symbol).kind != SymbolKind::Function {
 				continue;
 			}
@@ -113,8 +115,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			let place = self.tree.spans[self.analysis.symbols.symbol(function).decl_node.index()];
 			let outside = place.start < span.start || place.start >= span.end;
 			let around = place.start <= span.start && place.end >= span.end;
-			if outside && !around && self.is_block_local(function) && !functions.contains(&function)
-			{
+			if outside && !around && self.is_block_local(function) && seen.insert(function) {
 				functions.push(function);
 			}
 		}
@@ -126,26 +127,32 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	/// once per strongly connected component of the local functions
 	/// (Tarjan's algorithm), so a call graph is walked once, whatever its
 	/// paths and cycles.
-	fn reached_closures(&mut self, lambda: NodeId) -> Vec<SymbolId> {
+	/// `symbols`: the names of its body ([`Self::named_symbols`]).
+	fn reached_closures(&mut self, lambda: NodeId, symbols: &[SymbolId]) -> Vec<SymbolId> {
 		if !self
 			.capture_reach
 			.reached
 			.contains_key(&(self.file, lambda))
 		{
-			self.reach_component(lambda);
+			self.reach_component(lambda, Some(symbols));
 		}
 		self.capture_reach.reached[&(self.file, lambda)].clone()
 	}
 
 	/// Tarjan's visit of `lambda`: its low link.
-	fn reach_component(&mut self, lambda: NodeId) -> usize {
+	/// `named`: the names of its body, when already found.
+	fn reach_component(&mut self, lambda: NodeId, named: Option<&[SymbolId]>) -> usize {
 		let key = (self.file, lambda);
 		let index = self.capture_reach.index.len();
 		self.capture_reach.index.insert(key, index);
 		self.capture_reach.stack.push(lambda);
 		let mut low = index;
 		let mut reached = Vec::new();
-		for function in self.named_local_functions(lambda) {
+		let symbols = match named {
+			Some(symbols) => symbols.to_vec(),
+			None => self.named_symbols(lambda),
+		};
+		for function in self.named_local_functions(lambda, &symbols) {
 			let declaration = self.analysis.symbols.symbol(function).decl_node;
 			if self.copies_at_declaration(declaration) {
 				reached.push(function);
@@ -159,7 +166,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				// on the stack: the same component
 				low = low.min(other);
 			} else {
-				low = low.min(self.reach_component(callee));
+				low = low.min(self.reach_component(callee, None));
 				if let Some(found) = self.capture_reach.reached.get(&callee_key) {
 					reached.extend(found.iter().copied());
 				}
@@ -176,6 +183,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				}
 			}
 			let mut union: Vec<SymbolId> = Vec::new();
+			let mut seen = FxHashSet::default();
 			for member in &members {
 				for symbol in self
 					.capture_reach
@@ -183,7 +191,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					.remove(member)
 					.unwrap_or_default()
 				{
-					if !union.contains(&symbol) {
+					if seen.insert(symbol) {
 						union.push(symbol);
 					}
 				}

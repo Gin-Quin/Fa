@@ -1,0 +1,26 @@
+-- design/decisions.md, "native-tasks-resources": a task stored in a `Map`,
+-- an array or a record literal is owned by the collection (`MEM002` on a
+-- later use of its owner), awaited or dropped once on every target, with a
+-- local or a module-level owner
+async function compute = (value: Integer): Integer => value + 1
+type Holder = { task: Task<Integer> }
+let task = start compute(1)
+let tasks: Map<String, Task<Integer>> = [("task", task), ("other", start compute(2))]
+console.log(tasks.size)
+let groups: Map<String, Array<Task<Integer>>> = [("group", [start compute(3)])]
+console.log(groups.size)
+let holders: Map<Integer, Holder> = [(1, Holder { task = start compute(4) })]
+console.log(holders.size)
+async function local = (): Integer throws Cancelled => {
+	let first = start compute(30)
+	let second = [start compute(5)]
+	let tasks: Map<String, Task<Integer>> = [("first", first), ("second", start compute(6))]
+	let lists = [second, [start compute(7)]]
+	let record = { task = start compute(8), tasks = lists }
+	tasks.size + record.tasks.length + (try await record.task)
+}
+console.log(try await local())
+-- prints: 2
+-- prints: 1
+-- prints: 1
+-- prints: 13

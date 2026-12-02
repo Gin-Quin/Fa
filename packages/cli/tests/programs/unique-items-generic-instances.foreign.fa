@@ -1,0 +1,39 @@
+-- design/decisions.md, "native-tasks-resources": in a generic instance over
+-- a resource or a task, a local moved out is not destroyed (its drop flag
+-- is the instance's), and a parameter of a type parameter borrows its
+-- argument, which stays its caller's
+type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+async function compute = (value: Integer): Integer => value + 1
+function once = <Item>(make: () => Item): Item => {
+	let first = make()
+	first
+}
+function count = <Item>(items: Array<Item>): Integer => items.length
+function countTwice = <Value>(values: Array<Value>): Integer => count(values) + count(values)
+let kept = once(() => Resource { value = 7 })
+console.log(kept.value)
+async function main = () => {
+	console.log(countTwice([start compute(1)]))
+	let tasks = [start compute(2), start compute(3)]
+	console.log(count(tasks))
+	let task = once(() => start compute(4))
+	console.log(await task)
+}
+await main()
+do {
+	let local = once(() => Resource { value = 8 })
+	console.log(local.value)
+	let resources = [Resource { value = 9 }]
+	console.log(countTwice(resources))
+}
+console.log("end")
+-- prints: 7
+-- prints: 2
+-- prints: 2
+-- prints: 5
+-- prints: 8
+-- prints: 2
+-- prints: drop 9
+-- prints: drop 8
+-- prints: end
+-- prints: drop 7

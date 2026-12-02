@@ -1,0 +1,54 @@
+-- design/decisions.md, "E3l": the twins of `task-borrows-escape-errors.fa`
+-- over resources: what the task borrows is destroyed after the task ends
+-- file: main.foreign.fa
+type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+async function measure = (item: Resource): Integer => item.value
+async function upload = (scores: Array<Integer>): Integer => scores.length
+function spawn = (item: Resource): Task<Integer> => start measure(item)
+function spawnTwice = (item: Resource): Task<Integer> => {
+	let task = spawn(item)
+	task
+}
+function spawnScores = (scores: Array<Integer>): Task<Integer> => start upload(scores)
+function spawnDeep = (item: Resource, depth: Integer): Task<Integer> => {
+	if depth == 0 {
+		start measure(item)
+	} else {
+		spawnDeep(item, depth - 1)
+	}
+}
+export async function = () => {
+	-- the task awaited inside the block
+	let awaited = do {
+		let owner = Resource { value = 1 }
+		let task = spawn(owner)
+		await task
+		-- prints: drop 1
+	}
+	console.log(awaited)                                   -- prints: 1
+	-- a task that owns its value: it declares it
+	let owned = do {
+		start do {
+			let owner = Resource { value = 2 }
+			await measure(owner)
+			-- prints: drop 2
+		}
+	}
+	console.log(await owned)                               -- prints: 2
+	-- through two calls, the owner declared outside the block
+	let outer = Resource { value = 3 }
+	let twice = do {
+		spawnTwice(outer)
+	}
+	console.log(await twice)                               -- prints: 3
+	-- a recursive spawner
+	let deep = spawnDeep(outer, 3)
+	console.log(await deep)                                -- prints: 3
+	-- the call's task ends when it is awaited: the scores can change again
+	mutable scores = [1, 2, 3]
+	let counting = spawnScores(scores)
+	console.log(await counting)                            -- prints: 3
+	scores.push(4)
+	console.log(scores.length)                             -- prints: 4
+	-- prints: drop 3
+}

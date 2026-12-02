@@ -1,0 +1,20 @@
+-- design/decisions.md, "E3l": the parameters a function's returned task
+-- borrows come to the callers of other files through the interface
+-- file: library/spawning.fa
+export namespace = {
+	async function upload = (scores: Array<Integer>): Integer => scores.length
+	function spawn = (scores: Array<Integer>): Task<Integer> => start upload(scores)
+	function relay = (scores: Array<Integer>): Task<Integer> => spawn(scores)
+}
+-- file: application/main.fa
+export async function = () => {
+	let task = do {
+		let scores = [1, 2, 3]
+		library.spawning.relay(scores)           -- error: CONC018
+	}
+	console.log(await task)
+	mutable kept = [1, 2]
+	let pending = library.spawning.spawn(kept)
+	kept.push(3)                                 -- error: REF013
+	console.log(await pending)
+}

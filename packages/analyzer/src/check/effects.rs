@@ -1769,17 +1769,11 @@ impl Walker<'_> {
 				// a value stored into a collection (its closures escape where the
 				// built-in keeps its argument: `ParamSig::callback`)
 				if crate::builtins::effects::stores_arguments(path) {
-					// a collection that outlives the function (tasks.rs)
-					let outside = self
-						.callee_receiver_places(callee)
-						.into_iter()
-						.filter_map(|place| self.place_symbol(place))
-						.any(|symbol| !self.is_function_local(symbol));
+					let receivers = self.callee_receiver_places(callee);
 					for argument in &info.arguments {
 						if let Argument::Given(value) = argument {
-							if outside {
-								self.task_stored(*value);
-							}
+							// what a task stored borrows outlives the receiver (tasks.rs)
+							self.task_stored(*value, &receivers);
 							// an item stored is a copy, maybe a move (moves.rs)
 							self.note_copy_site(*value);
 						}

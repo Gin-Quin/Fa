@@ -1,0 +1,28 @@
+-- The errors of a destructured parameter's defaults are its function's, as
+-- the errors of a parameter's own default are (defining-functions.md).
+type Failure = Errors { Failed }
+function failing = (): Integer throws Failure => throw Failure.Failed
+type First = { count: Integer? }
+type Outer = { inner: First }
+
+function undeclared = ({ count = try failing() }: First): Integer => { -- error: E-ERR-4
+	count
+}
+
+function nestedUndeclared = ({ inner { count = try failing() } }: Outer): Integer => { -- error: E-ERR-4
+	count
+}
+
+-- an expression body infers them: its calls can fail
+function inferred = ({ count = try failing() }: First): Integer => count
+let value = inferred(First { count = none }) -- error: E-ERR-3
+
+-- a pattern's default sees the parameters before it only: a later one is
+-- not declared yet there
+function laterParameter = ({ count = later }: First, later: Integer): Integer => count -- error: E-DECL-1
+function cycle = ({ count = later }: First, later: Integer = count): Integer => count -- error: E-DECL-1
+function nestedLater = ({ inner { count = later } }: Outer, later: Integer): Integer => count -- error: E-DECL-1
+function nestedForward = ({ count = do {
+	function inner = ({ count as value = later }: First): Integer => value -- error: E-DECL-1
+	inner(First { count = none })
+} }: First, later: Integer = count): Integer => count + later

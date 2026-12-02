@@ -15,6 +15,7 @@ use std::sync::Arc;
 use rustc_hash::FxHashSet;
 
 use crate::analysis::{FnInfo, FnParam};
+use crate::check::destructuring::PatternDefault;
 use crate::check::{BodyCx, FnCx, Walker};
 use crate::diagnostics::SourceSpan;
 use crate::diagnostics::codes::types::{
@@ -50,6 +51,16 @@ struct ParamSyntax {
 /// expected type, whether it is checked quietly (`FN020`), and the
 /// parameter's annotation.
 type DeferredDefault = (NodeId, Option<TypeId>, bool, Option<NodeId>);
+
+/// The parameters of a signature, whether it is incomplete, and the
+/// defaults checked in the function's context: the parameters' and their
+/// patterns' (`Walker::check_params`).
+type CheckedParams = (
+	Vec<(FnParam, ParamSig)>,
+	bool,
+	Vec<DeferredDefault>,
+	Vec<PatternDefault>,
+);
 
 /// What is being analyzed: a `function` declaration or a lambda.
 #[derive(Copy, Clone, Debug)]
@@ -595,7 +606,7 @@ impl Walker<'_> {
 		}
 
 		// 1. the signature
-		let (params, incomplete, defaults) =
+		let (params, incomplete, defaults, pattern_defaults) =
 			self.check_params(lambda, signature.parameters, expected, owner.lenient);
 		// the parameters named by `Type(…)` are declared: the body's lambdas are not
 		self.pending_implicit.clear();
@@ -763,7 +774,13 @@ impl Walker<'_> {
 			cx.ref_owner = ref_owner;
 		}
 		// a default value runs inside the function: its errors and effects
-		// are the function's (defining-functions.md)
+		// are the function's (defining-functions.md); a pattern's sees what
+		// it saw where it is written, the parameters and bindings before it
+		for pattern in pattern_defaults {
+			self.a.symbols.hide(pattern.scope, pattern.visible);
+			self.check_field_default(pattern.default, Some(pattern.expected), pattern.consumed);
+			self.a.symbols.reveal();
+		}
 		for (default, expected, quiet, annotation) in defaults {
 			self.quiet += u32::from(quiet);
 			let before = self.body.flow.clone();
@@ -1011,7 +1028,7 @@ impl Walker<'_> {
 		parameters: NodeList<'_>,
 		expected: Option<FnSig>,
 		lenient: bool,
-	) -> (Vec<(FnParam, ParamSig)>, bool, Vec<DeferredDefault>) {
+	) -> CheckedParams {
 		let expected_params: Vec<ParamSig> = expected
 			.map(|sig| self.s.types.params(sig.params).to_vec())
 			.unwrap_or_default();
@@ -1034,6 +1051,7 @@ impl Walker<'_> {
 		let mut params = Vec::with_capacity(parameters.len());
 		// the default values, checked in the function's context
 		let mut defaults = Vec::new();
+		let mut pattern_defaults = Vec::new();
 		for (position, parameter) in parameters.iter().enumerate() {
 			if let Some(name) = self.self_parameter(parameter) {
 				match self.declare_self(parameter, name, position == 0) {
@@ -1127,7 +1145,9 @@ impl Walker<'_> {
 				};
 				let mut names = super::destructuring::PatternNames::default();
 				names.consumed = consumed;
+				names.deferred = Some(std::mem::take(&mut pattern_defaults));
 				self.destructure(pattern, body_ty, kind, None, &mut names);
+				pattern_defaults = names.deferred.unwrap_or_default();
 				if !consumed {
 					self.copy_pattern_bindings(pattern, None, true);
 				}
@@ -1147,7 +1167,7 @@ impl Walker<'_> {
 				},
 			));
 		}
-		(params, incomplete, defaults)
+		(params, incomplete, defaults, pattern_defaults)
 	}
 
 	/// The name of a `self` parameter (`self`, or `self: T`, which is `FN041`).

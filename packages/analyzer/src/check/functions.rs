@@ -1113,10 +1113,9 @@ impl Walker<'_> {
 					SymbolKind::PatternBinding
 				};
 				let mut names = super::destructuring::PatternNames::default();
+				names.consumed = consumed;
 				self.destructure(pattern, body_ty, kind, None, &mut names);
-				if consumed {
-					self.borrow_resource_patterns(pattern);
-				} else {
+				if !consumed {
 					self.copy_pattern_bindings(pattern, None, true);
 				}
 			}

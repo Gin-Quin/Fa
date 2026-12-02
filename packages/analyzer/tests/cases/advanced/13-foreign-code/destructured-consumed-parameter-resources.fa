@@ -259,6 +259,19 @@ let givenHandle = Handle { descriptor = 38 }
 console.log(await insideDefault(MaybeHeld { task = start compute(250), handle = givenHandle })) -- prints: 38
 -- prints: closed 38
 -- prints: 251
+-- a later default reads an earlier binding, never takes it
+type Boxed = { handle: Handle }
+type Reading = { task: Task<Integer>, boxed: Boxed }
+function reading = (
+	{ boxed { handle }, descriptor = handle.descriptor + 1, task }: Reading
+): Task<Integer> => {
+	console.log(descriptor, handle.descriptor)
+	task
+}
+let boxed = Boxed { handle = Handle { descriptor = 39 } }
+console.log(await reading(Reading { task = start compute(260), boxed })) -- prints: 40 39
+-- prints: closed 39
+-- prints: 261
 -- prints: closed 20
 -- prints: closed 16
 -- prints: closed 9

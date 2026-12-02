@@ -36,10 +36,12 @@ use crate::symbols::{DeclState, SymbolKind};
 use crate::syntax::{self, BindingKind, Name, View};
 use crate::types::{CollKind, FieldEntry, TypeKind};
 
-/// The names bound so far by the pattern being declared (`E-DST-7`).
+/// The names bound so far by the pattern being declared (`E-DST-7`), and
+/// whether it is the pattern of a parameter its function consumes.
 #[derive(Default)]
 pub(super) struct PatternNames {
 	seen: Vec<String>,
+	pub(super) consumed: bool,
 }
 
 impl Walker<'_> {
@@ -78,33 +80,6 @@ impl Walker<'_> {
 		self.copy_pattern_bindings(pattern, Some(value), false);
 		self.note_destructuring_binding(kind, pattern, value);
 		self.memo(n, |_| TypeId::VOID)
-	}
-
-	/// The bindings of a consumed parameter's pattern under a resource
-	/// borrow their parts, like a borrowed parameter's: the transfer stops
-	/// at a resource, which stays whole for its `destroy` (E3f).
-	pub(super) fn borrow_resource_patterns(&mut self, pattern: NodeId) {
-		let Some(info) = self.a.patterns.get(&pattern).cloned() else {
-			return;
-		};
-		for element in &info.elements {
-			let PatternBinding::Nested(nested) = element.binding else {
-				continue;
-			};
-			let Some(ty) = self.a.patterns.get(&nested).map(|nested| nested.ty) else {
-				continue;
-			};
-			if !self.s.types.is_resource(self.s.types.unfold(ty)) {
-				self.borrow_resource_patterns(nested);
-				continue;
-			}
-			let mut symbols = smallvec::SmallVec::new();
-			self.collect_pattern_symbols(nested, &mut symbols);
-			for symbol in symbols {
-				self.a.symbols.symbol_mut(symbol).kind = SymbolKind::PatternBinding;
-			}
-			self.copy_pattern_bindings(nested, None, true);
-		}
 	}
 
 	/// The bindings of a `let`/`mutable` pattern copy the parts they bind, and
@@ -268,6 +243,17 @@ impl Walker<'_> {
 		value: Option<NodeId>,
 		names: &mut PatternNames,
 	) {
+		// a consumed parameter's pattern borrows what is under a resource,
+		// which stays whole for its `destroy`; its rest and defaults are
+		// copies (E3f)
+		if names.consumed
+			&& matches!(kind, SymbolKind::Let)
+			&& self.s.types.is_resource(self.s.types.unfold(ty))
+		{
+			self.destructure(pattern, ty, SymbolKind::PatternBinding, value, names);
+			self.copy_pattern_bindings(pattern, None, true);
+			return;
+		}
 		let tree = Arc::clone(&self.tree);
 		match syntax::view(&tree, pattern) {
 			View::Name(name) => self.bind_name(pattern, name, ty, kind, value, names),
@@ -520,6 +506,11 @@ impl Walker<'_> {
 				.find(|entry| self.s.types.syms.resolve(entry.name) == text)
 				.copied();
 			let field_ty = found.map_or(TypeId::UNKNOWN, |entry| entry.ty);
+			// a consumed parameter's binding owns its default's value, which may
+			// read the bindings before it but never take one, as a parameter's (E3f)
+			let owned_default =
+				field.default.is_some() && names.consumed && matches!(kind, SymbolKind::Let);
+			let before = owned_default.then(|| self.body.flow.clone());
 			let bound_ty = match (found, field.default) {
 				(Some(_), Some(default)) => {
 					let expected = self.without_none(field_ty);
@@ -535,6 +526,10 @@ impl Walker<'_> {
 				(Some(_), None) => field_ty,
 				(None, None) => TypeId::UNKNOWN,
 			};
+			if let (Some(default), Some(before)) = (field.default, before) {
+				self.consume_local(default, false);
+				self.refuse_taken_parameters(before);
+			}
 			if let Some(nested) = field.nested {
 				self.destructure(nested, bound_ty, kind, None, names);
 			}

@@ -51,6 +51,16 @@ function absentNested = ({ label, holding { handle } = holdingOf() }: Labeled): 
 -- stays whole for its `destroy`
 type Outer = { first: Task<Integer>, wrapped: Wrapped }
 function steal = ({ first, wrapped { task } }: Outer): Array<Task<Integer>> => [first, task] -- error: MEM002
+-- a later default of the pattern reads what is under a resource, never takes it
+function stealDefault = (
+	{ wrapped { task }, extra = task, first }: Outer -- error: MEM002
+): Array<Task<Integer>> => [first, extra]
+-- nor a binding the function owns
+type Inner = { task: Task<Integer> }
+type Paired = { first: Task<Integer>, inner: Inner }
+function takeDefault = (
+	{ inner { task }, extra = task, first }: Paired -- error: MEM002
+): Array<Task<Integer>> => [first, extra]
 -- file: Wrapped.foreign.fa
 export type = {
 	task: Task<Integer>

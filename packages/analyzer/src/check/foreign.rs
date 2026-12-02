@@ -1090,7 +1090,7 @@ impl Walker<'_> {
 	}
 
 	/// `MEM002` for each value moved out of a module-level value that code
-	/// which may run later reads (`Walker::later_reader`), once the walk has
+	/// which may run later reads (`Walker::refuse_moving_read`), once the walk has
 	/// seen every reader: the bodies of the module's functions are walked
 	/// after the top-level code, and they live as long as the program.
 	pub(crate) fn refuse_pinned_moves(&mut self) {

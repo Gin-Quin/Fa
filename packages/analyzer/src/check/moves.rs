@@ -470,7 +470,7 @@ impl Walker<'_> {
 	/// Pins `root` in both `borrowing_read_later` and `read_later`: code that
 	/// runs later borrows its storage, so no store moves it. A value that
 	/// can't be copied can't move while `reader` may still read it
-	/// (`Walker::later_reader`): a `watch` block or a `derived` value, or a
+	/// (`Walker::refuse_moving_read`): a `watch` block or a `derived` value, or a
 	/// function reading a module-level value. `None` when the flow follows
 	/// that code: a started task (`Walker::task_write` until it is awaited),
 	/// a function used as a value (`Walker::check_captured_references` at

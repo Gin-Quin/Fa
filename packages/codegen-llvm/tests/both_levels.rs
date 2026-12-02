@@ -17,6 +17,8 @@ fn fixtures_print_the_same_at_both_levels() {
 		"../cli/tests/programs/derived-arguments.fa",
 		// a callback's borrowed environment read after its caller suspended
 		"tests/programs/async-borrowed-callbacks.fa",
+		// a `state` value written by a started block, a callback and a local function
+		"../cli/tests/programs/captures.fa",
 	] {
 		let source = manifest.join(fixture);
 		let name = source.file_stem().unwrap().to_string_lossy().into_owned();

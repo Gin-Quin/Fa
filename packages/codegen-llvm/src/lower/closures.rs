@@ -121,18 +121,13 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					.builder
 					.build_load(self.pointer_type(), pointer, "")?
 					.into_pointer_value();
-				if self.is_derived(symbol) {
-					// the slot of its observer, read by `derived_read`
-					self.derived_nodes.insert(symbol, pointer);
-					continue;
-				}
 				let repr = self.shared_reference_repr(symbol, data.decl_node)?;
-				saved.push((symbol, self.slots.insert(symbol, Slot { pointer, repr })));
+				saved.push((symbol, self.bind_captured_address(symbol, pointer, repr)?));
 				continue;
 			}
 			let repr = self.repr_of(data.ty, data.decl_node.index())?;
 			let value = self.builder.build_load(self.llvm_type(repr), pointer, "")?;
-			let slot = self.alloca(repr, "captured")?;
+			let slot = self.captured_copy_slot(symbol, repr)?;
 			self.builder.build_store(slot.pointer, value)?;
 			saved.push((symbol, self.slots.insert(symbol, slot)));
 		}
@@ -260,11 +255,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					.build_store(field, function.as_global_value().as_pointer_value())?;
 			}
 			for (index, &symbol) in captures.iter().enumerate() {
-				let variable = if self.is_derived(symbol) {
-					self.derived_slot(symbol)?
-				} else {
-					self.slot_of(symbol, node)?.pointer
-				};
+				let variable = self.captured_address(symbol, node)?;
 				let field =
 					self.builder
 						.build_struct_gep(structure, pointer, index as u32 + 2, "")?;

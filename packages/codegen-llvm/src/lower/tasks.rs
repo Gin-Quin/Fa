@@ -2023,17 +2023,9 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				// read where it is: its observer's slot is a global
 				continue;
 			}
-			let slot = if self.is_derived(symbol) {
-				// the slot of its observer, bound by `start_do_function`
-				let repr = self.repr_of(self.analysis.symbols.symbol(symbol).ty, node.index())?;
-				Slot {
-					pointer: self.derived_slot(symbol)?,
-					repr,
-				}
-			} else {
-				self.slot_of(symbol, node)?
-			};
-			captures.push((symbol, slot));
+			let repr = self.repr_of(self.analysis.symbols.symbol(symbol).ty, node.index())?;
+			let pointer = self.captured_address(symbol, node)?;
+			captures.push((symbol, Slot { pointer, repr }));
 		}
 		Ok(captures)
 	}
@@ -2200,24 +2192,15 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			this.begin_coroutine(ret, throws, mode, true, false, name)?;
 			for (index, (symbol, slot)) in captures.iter().enumerate() {
 				let parameter = function.get_nth_param(index as u32).expect("a capture");
-				if this.is_derived(*symbol) {
-					this.derived_nodes
-						.insert(*symbol, parameter.into_pointer_value());
-				} else if detached {
-					let own = this.alloca(slot.repr, "captured")?;
+				if detached {
+					let own = this.captured_copy_slot(*symbol, slot.repr)?;
 					this.builder.build_store(own.pointer, parameter)?;
 					this.slots.insert(*symbol, own);
 					if this.needs_drop(own.repr) {
 						this.cleanups.borrow_mut().push(Cleanup::Local(own));
 					}
 				} else {
-					this.slots.insert(
-						*symbol,
-						Slot {
-							pointer: parameter.into_pointer_value(),
-							repr: slot.repr,
-						},
-					);
+					this.bind_captured_address(*symbol, parameter.into_pointer_value(), slot.repr)?;
 				}
 			}
 			this.lazy_suspend(mode, |_| Ok(()))?;
@@ -2242,9 +2225,12 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let owner = outer.as_ref().and_then(|frame| frame.owner);
 		let saved_slots = std::mem::take(&mut self.slots);
 		let saved_owned = std::mem::take(&mut self.owned_locals);
-		// the derived values of the outer function are captured, if read
+		// the reactive values of the outer function are captured, if read
 		let saved_derived = self.derived_nodes.clone();
+		let saved_sources = self.reactive_sources.clone();
 		self.derived_nodes
+			.retain(|_, slot| super::reactivity::is_global(*slot));
+		self.reactive_sources
 			.retain(|_, slot| super::reactivity::is_global(*slot));
 		self.begin_function(function, ret, owner);
 		let result = body(self);
@@ -2253,6 +2239,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		self.slots = saved_slots;
 		self.owned_locals = saved_owned;
 		self.derived_nodes = saved_derived;
+		self.reactive_sources = saved_sources;
 		self.builder.position_at_end(resume);
 		result?;
 		ended

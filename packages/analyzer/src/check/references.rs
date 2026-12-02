@@ -113,7 +113,9 @@ impl Walker<'_> {
 		};
 		self.memo(n, |w| {
 			if place.is_none() && !w.s.types.is_recovering(actual) {
-				w.report_not_a_place(value, "use");
+				let tree = Arc::clone(&w.tree);
+				let keyword = if mutable { "mutable use" } else { "use" };
+				w.report_not_a_place(value, keyword, tree.name(name));
 			}
 			// a collection that owner fields point into (REL016, relations.rs)
 			w.check_owned_collection_alias(value);
@@ -1502,10 +1504,22 @@ impl Walker<'_> {
 		if !matches!(
 			self.view(node),
 			View::Name(_) | View::Access { .. } | View::Index { .. } | View::Call { .. }
-		) {
+		) || self.derived_root(node).is_some()
+		{
 			return None;
 		}
 		self.reference_origins(value).first().copied()
+	}
+
+	/// The `derived` value a reference operand designates, or a part of:
+	/// computed when it is read, it is not a place.
+	fn derived_root(&self, node: NodeId) -> Option<SymbolId> {
+		let node = match self.view(node) {
+			View::Call { callee, .. } => callee,
+			_ => node,
+		};
+		self.root_symbol(node)
+			.filter(|&symbol| self.a.symbols.symbol(symbol).kind == SymbolKind::Derived)
 	}
 
 	pub(super) fn ensure_builtin_reference(&mut self, value: NodeId) {
@@ -1598,12 +1612,36 @@ impl Walker<'_> {
 		(places, may_find_nothing)
 	}
 
-	/// `REF004`: `use`/`reuse` of something that is not a place.
-	fn report_not_a_place(&mut self, value: NodeId, keyword: &str) {
+	/// `REF004`: `use`, `mutable use` or `reuse` (`keyword`, of `name`) of
+	/// something that is not a place.
+	fn report_not_a_place(&mut self, value: NodeId, keyword: &str, name: &str) {
 		let text = self.tree.text(value.index()).to_string();
-		let message = format!(
-			"`{keyword}` needs a place: `{text}` has no place to designate. Use `let` to keep a value, or `mutable use` and `reuse` to choose between places"
-		);
+		let operand = self.reference_operand(value);
+		let message = if let Some(root) = self.derived_root(operand) {
+			let root = self
+				.s
+				.types
+				.syms
+				.resolve(self.a.symbols.symbol(root).name)
+				.to_string();
+			let what = if matches!(self.view(operand), View::Name(_)) {
+				format!("`{text}` is a `derived` value")
+			} else {
+				format!("`{text}` is a part of the `derived` value `{root}`")
+			};
+			let fix = match keyword {
+				"use" => format!("Write `let {name} = {text}` to keep its current value"),
+				"mutable use" => {
+					format!("Write `mutable {name} = {text}` to keep its current value")
+				}
+				_ => "Keep its current value in a `let` or `mutable` value instead".to_string(),
+			};
+			format!("`{keyword}` needs a place: {what}, computed when it is read. {fix}")
+		} else {
+			format!(
+				"`{keyword}` needs a place: `{text}` has no place to designate. Use `let` to keep a value, or `mutable use` and `reuse` to choose between places"
+			)
+		};
 		let diagnostic = self.diagnostic(&REF004, value, message);
 		self.report(diagnostic);
 	}
@@ -1707,7 +1745,7 @@ impl Walker<'_> {
 				return TypeId::VOID;
 			}
 			if place.is_none() && !is_none && !w.s.types.is_recovering(actual) {
-				w.report_not_a_place(value, "reuse");
+				w.report_not_a_place(value, "reuse", &text);
 				return TypeId::VOID;
 			}
 			if let Some(expected) = expected

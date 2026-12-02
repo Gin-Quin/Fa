@@ -2009,8 +2009,10 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 			self.frame_mut().collection_result_root = Some(info.body);
 		}
 		let mut saved = Vec::new();
-		// the derived values of another function are not this one's
+		// the reactive values of another function are not this one's
 		self.derived_nodes
+			.retain(|_, slot| reactivity::is_global(*slot));
+		self.reactive_sources
 			.retain(|_, slot| reactivity::is_global(*slot));
 		if lambda && !captures.is_empty() {
 			let environment = value
@@ -2510,7 +2512,11 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 		{
 			// a local of this function, or of a function whose body is
 			// expanded into it (`destination.rs`)
-			self.alloca(repr, "local")?
+			if self.is_state(symbol) {
+				self.state_cell(symbol, repr)?
+			} else {
+				self.alloca(repr, "local")?
+			}
 		} else {
 			return Err(self.unsupported(
 				node.index(),

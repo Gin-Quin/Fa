@@ -1,0 +1,13 @@
+-- A `derived` value is computed when it is read: it is not a place, and a
+-- reference can't designate it, nor a part of it (decided by the lead,
+-- 2026-12-02).
+type Labelled = { name: String, tags: Array<String> }
+state name = "hello"
+derived text = name
+derived labelled = Labelled { name = name, tags = [name] }
+use alias = text -- error REF004
+use field = labelled.name -- error REF004
+use item = labelled.tags.get(0) -- error REF004
+mutable use changing = text -- error REF004
+mutable use other = name
+reuse other = text -- error REF004

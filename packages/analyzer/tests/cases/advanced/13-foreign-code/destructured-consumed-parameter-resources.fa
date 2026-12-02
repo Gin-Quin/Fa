@@ -220,6 +220,15 @@ let orderedFailed = ordered(orderedOf(none, 30), false) catch _error => none -- 
 -- prints: closed 31
 -- prints: closed 30
 console.log(orderedFailed is none) -- prints: true
+-- the whole value drops its parts in the same order
+function wholeTwo = (_value: Two): Integer => 1
+console.log(wholeTwo(two(210, 33))) -- prints: closed 34
+-- prints: closed 33
+-- prints: 1
+function bothHandles = ({ second, first }: Two): Integer => first.descriptor + second.descriptor
+console.log(bothHandles(two(220, 35))) -- prints: closed 36
+-- prints: closed 35
+-- prints: 71
 -- prints: closed 20
 -- prints: closed 16
 -- prints: closed 9

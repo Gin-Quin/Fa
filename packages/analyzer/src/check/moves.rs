@@ -407,8 +407,15 @@ impl Walker<'_> {
 		{
 			return;
 		}
+		// the items a `map` makes belong to the array: taken, not copied
+		if path == "Iterator#toArray"
+			&& let View::Call { callee, .. } = self.view(call)
+			&& let Some(receiver) = self.callee_receiver_node(callee)
+			&& let Some((_, false)) = self.iterator_source(receiver)
+		{
+			return;
+		}
 		let text = self.tree.text(call.index()).to_string();
-		// natively an iterator's items are copies, even those its `map` makes
 		let way_out = if path == "Iterator#toArray" {
 			"map the collection directly (`items.map(…)` owns what its callback returns), or take the items out (`pop`, `take`)"
 		} else {

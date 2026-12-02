@@ -312,6 +312,22 @@ function chooseSaver = (first: Callback) mutates kept => {
 }
 function makeSaver = (value: Integer) mutates kept => chooseSaver(first = () => value)
 makeSaver(311)
+-- mutual-methods
+type Relay = {
+	read: Callback
+	function get = (self, count: Integer): Callback => {
+		if count > 0 { self.forward(count - 1) } else { self.read }
+	}
+	function forward = (self, count: Integer): Callback => self.get(count)
+}
+function chooseRelay = (first: Callback): Callback => {
+	let relay = Relay { read = first }
+	relay.forward(2)
+}
+function makeRelay = (value: Integer): Callback => chooseRelay(first = () => value)
+let firstRelay = makeRelay(320)
+keep(makeRelay(321))
+console.log(firstRelay(), makeRelay(322)()) -- prints: 320 322
 for callback in kept {
 	console.log(callback())
 }
@@ -346,3 +362,4 @@ for callback in kept {
 -- prints: 291
 -- prints: 301
 -- prints: 311
+-- prints: 321

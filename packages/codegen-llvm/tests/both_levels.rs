@@ -26,6 +26,8 @@ fn fixtures_print_the_same_at_both_levels() {
 		// the values an iterator's `map` makes, taken by `toArray` or a `for` loop
 		"../cli/tests/programs/unique-items-iterator-map.foreign.fa",
 		"tests/programs/unique-items-iterator-for.foreign.fa",
+		// generic instances over a resource and a task
+		"../cli/tests/programs/unique-items-generic-instances.foreign.fa",
 	] {
 		let source = manifest.join(fixture);
 		let name = source.file_stem().unwrap().to_string_lossy().into_owned();

@@ -325,3 +325,12 @@ Validated on `integrate/p`: 1,659 passed, 0 failed; boundary, no-LLVM check, web
 - Seventeen review rounds over five engineers; two Fable architect decisions. One narrowing accepted at the landing (a renamed function keeping a `derived` value is refused natively; the general fix is queued).
 
 Validated on `integrate/q` (`FA_TEST_JOBS=4`, full reference matrix): 1,661 passed, 0 failed; boundary, no-LLVM check, website green. `main` = `d131acc5`.
+
+## 2026-12-02, night — Tasks and resources in variadics, iterators and generic instances, natively
+
+- **A variadic parameter owns or borrows its items as its parameter does** (the array was dropped by the caller and by the callee: tasks segfaulted, resources were destroyed twice); a later argument that throws no longer leaks the half-built array.
+- **`toArray` takes what an iterator's `map` made** instead of copying it; a `for` loop over such a chain no longer prints `drop 0` or destroys twice. Lifting E3k's `MEM003` there was withdrawn: the JavaScript targets never destroy resources made by iterator chains (recorded).
+- **A generic instance's drop flags follow the instance's type**, and a caller gives an argument away only when the callee owns the parameter. Six native skip entries pass now and left the lists.
+- Three Sol 6.1 rounds. The `Map` literal holding a task already ran natively (stale entry). Recorded: a borrowed resource converted to a union parameter destroyed twice, a callback lent a task dropping it natively (next task, with the lead's decision that a lending built-in gives its callback a borrowed parameter).
+
+Validated on `integrate/r` (`FA_TEST_JOBS=4`, full reference matrix): every failure was a 20-second (or 1-second) limit while the template was rebuilt beside it (load 18); each failed case passed alone; boundary, no-LLVM check, website green. `main` = `dfdd9d9e`.

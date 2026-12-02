@@ -1,0 +1,106 @@
+-- At module level, local functions and lambdas read the loop items of every collection kind (written in the loop body)
+type Item = { name: String, count: Integer }
+mutable rows: Columnar<Item> = [{ name = "s", count = 30 }]
+mutable array: Array<Item> = [{ name = "a", count = 4 }]
+mutable pool: Pool<Item> = [{ name = "p", count = 5 }]
+mutable growing: GrowingArray<Item> = [{ name = "g", count = 6 }]
+mutable growingRows: GrowingColumnar<Item> = [{ name = "c", count = 7 }]
+mutable inline: InlineArray<Item, 1> = [{ name = "i", count = 8 }]
+mutable growingPool: GrowingPool<Item> = [{ name = "e", count = 9 }]
+let set: Set<Integer> = [11]
+let growingSet: GrowingSet<Integer> = [12]
+let numbers: Array<Integer> = [13]
+for item in rows {
+	item.count += 100
+	function read = (): String => "{item.name}{item.count}"
+	console.log(read()) -- prints: s130
+	console.log([1, 2].map((value) => value + item.count).sum()) -- prints: 263
+}
+for item in array {
+	item.count += 100
+	function read = (): String => "{item.name}{item.count}"
+	console.log(read()) -- prints: a104
+	console.log([1, 2].map((value) => value + item.count).sum()) -- prints: 211
+}
+for item in pool {
+	item.count += 100
+	function read = (): String => "{item.name}{item.count}"
+	console.log(read()) -- prints: p105
+}
+for item in growing {
+	item.count += 100
+	function read = (): String => "{item.name}{item.count}"
+	console.log(read()) -- prints: g106
+}
+for item in growingRows {
+	item.count += 100
+	function read = (): String => "{item.name}{item.count}"
+	console.log(read()) -- prints: c107
+}
+for item in inline {
+	function read = (): String => "{item.name}{item.count}"
+	console.log(read()) -- prints: i8
+}
+for item in growingPool {
+	function read = (): String => "{item.name}{item.count}"
+	console.log(read()) -- prints: e9
+}
+for value in set {
+	function read = (): Integer => value
+	console.log(read()) -- prints: 11
+}
+for value in growingSet {
+	console.log([1].map((other) => other + value).sum()) -- prints: 13
+}
+for value in numbers {
+	function read = (): Integer => value
+	console.log(read()) -- prints: 13
+}
+console.log("{array[0].count} {growing[0].count}") -- prints: 104 106
+let pair: Array<Item> = [{ name = "x", count = 4 }, { name = "y", count = 5 }]
+for item, index in pair {
+	function read = (): String => "{item.name}{item.count}{index}"
+	console.log(read()) -- prints: x40
+}
+-- prints: y51
+for item in pair.filter((each) => each.count > 4) {
+	function read = (): String => "{item.name}{item.count}"
+	console.log(read()) -- prints: y5
+}
+let values: Array<Integer> = [3, 7]
+for item in values.values() {
+	function read = (): Integer => item
+	console.log(read()) -- prints: 3
+	console.log([1].map((other) => item + other).sum()) -- prints: 4
+}
+-- prints: 7
+-- prints: 8
+for item in array.values().filter((each) => each.count > 100) {
+	function read = (): String => "{item.name}{item.count}"
+	console.log(read()) -- prints: a104
+}
+mutable data = Bytes.from([4, 9])
+for byte in data {
+	function read = (): Integer => byte
+	console.log(read()) -- prints: 4
+	console.log([1].map((other) => byte + other).sum()) -- prints: 5
+}
+-- prints: 9
+-- prints: 10
+for item in array {
+	console.log([1, 2].map((other) => {
+		item.count += other
+		item.count
+	}).sum()) -- prints: 212
+	console.log(item.count) -- prints: 107
+}
+for item in rows {
+	console.log([5].map((other) => {
+		item.count += other
+		other
+	}).sum()) -- prints: 5
+}
+for item in rows {
+	function read = (): Integer => item.count
+	console.log(read()) -- prints: 135
+}

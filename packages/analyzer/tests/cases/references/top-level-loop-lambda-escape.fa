@@ -1,0 +1,7 @@
+-- error: MEM004
+-- Expected: MEM004; a lambda of a top-level loop body stored after the loop captures the item, a reference into a mutable owner, as in a function body.
+mutable callbacks: Array<() => Integer> = []
+mutable items = [4, 9]
+for item in items { callbacks.push(() => item) }
+items = []
+for callback in callbacks { console.log(callback()) }

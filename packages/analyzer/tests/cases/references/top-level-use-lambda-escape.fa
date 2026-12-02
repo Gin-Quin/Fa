@@ -1,0 +1,11 @@
+-- error: MEM004
+-- Expected: MEM004; a lambda of a top-level loop body stored after the loop captures a `use` of an element of a mutable owner.
+type Item = { count: Integer }
+mutable callbacks: Array<() => Integer> = []
+mutable items: Array<Item> = [{ count = 4 }, { count = 9 }]
+for index in 0..2 {
+	use item = items[index]
+	callbacks.push(() => item.count)
+}
+items = []
+for callback in callbacks { console.log(callback()) }

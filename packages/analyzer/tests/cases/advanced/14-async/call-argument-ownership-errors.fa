@@ -36,6 +36,10 @@ function borrowedAlias = (holder: Holder): Integer => {
 function borrowedReceiver = (holder: Holder): Integer => {
 	holder.count(holder.tasks)           -- error: REF013
 }
+type Outer = { holder: Holder, count: Integer }
+function nestedReceiver = (outer: Outer): Integer => {
+	outer.holder.count(outer.holder.tasks) -- error: REF013
+}
 -- a variadic parameter takes its items
 function all = (...lists: Array<Task<Integer>>): Integer => lists.length
 function firstAndAll = (first: Array<Task<Integer>>, ...lists: Array<Task<Integer>>): Integer => first.length + lists.length
@@ -47,4 +51,4 @@ function fixedAndVariadic = (tasks: Array<Task<Integer>>): Integer => {
 }
 console.log(twice([]), fieldAndWhole(Holder { tasks = [], values = [] }), wholeAndField(Holder { tasks = [], values = [] }), local())
 console.log(borrowedField(Holder { tasks = [], values = [] }), borrowedAlias(Holder { tasks = [], values = [] }), borrowedReceiver(Holder { tasks = [], values = [] }))
-console.log(variadicTwice([]), fixedAndVariadic([]))
+console.log(variadicTwice([]), fixedAndVariadic([]), nestedReceiver(Outer { holder = Holder { tasks = [], values = [] }, count = 0 }))

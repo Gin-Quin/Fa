@@ -947,18 +947,22 @@ impl Walker<'_> {
 	}
 
 	/// The arguments `given` a call consumes, taken when it runs, after every
-	/// argument was read: another of its `arguments` (a method's receiver included)
-	/// that designates what one takes is a second move when it is consumed
-	/// too (`both(tasks, tasks)`: `MEM002`), else a reference the callee may
-	/// outlive (`read(holder.values, holder)`: `REF013`), unless the
-	/// signature relates them. A value loaded when it is read (a number) is
-	/// read before.
+	/// argument was read: another of its `arguments` (a method's receiver
+	/// included) that designates what one takes is a second move when it is
+	/// consumed too (`both(tasks, tasks)`: `MEM002`), else a reference the
+	/// callee may outlive (`read(holder.values, holder)`: `REF013`), unless
+	/// the signature relates them. A value loaded when it is read (a number)
+	/// is read before.
 	pub(crate) fn move_arguments(
 		&mut self,
 		call: NodeId,
 		given: &[NodeId],
 		arguments: &[Argument],
 	) {
+		if given.is_empty() {
+			return;
+		}
+		let designated = self.designated_arguments(arguments);
 		let mut reported = false;
 		for &value in given {
 			let mark = self.taken_mark();
@@ -967,22 +971,23 @@ impl Walker<'_> {
 			if reported || taken.is_empty() {
 				continue;
 			}
-			for other in self.argument_values(arguments) {
-				if other == value || self.is_loaded(self.a.type_of(other)) {
-					continue;
-				}
-				let places = self.places_of(other);
-				if !places
+			for (other, places, receiver) in &designated {
+				let overlap = places
 					.iter()
-					.any(|&place| taken.iter().any(|&taken| self.may_overlap(place, taken)))
-					// a reference parameter declared into the taken one (`item: Item in shelf.items`)
-					|| self.declared_reference_overlap(call, Some(value), other)
-				{
+					.copied()
+					.find(|&place| taken.iter().any(|&taken| self.may_overlap(place, taken)));
+				// a reference parameter declared into the taken one (`item: Item in shelf.items`)
+				let Some(place) = overlap.filter(|_| {
+					*other != value && !self.declared_reference_overlap(call, Some(value), *other)
+				}) else {
 					continue;
-				}
-				let (text, other_text) =
-					(self.tree.text(value.index()), self.tree.text(other.index()));
-				let (code, consequence) = if given.contains(&other) {
+				};
+				let text = self.tree.text(value.index()).to_string();
+				let other_text = match receiver {
+					true => self.place_text(place),
+					false => self.tree.text(other.index()).to_string(),
+				};
+				let (code, consequence) = if given.contains(other) {
 					(&MEM002, "a value that can't be copied has one owner, so it can't be given twice: give it once".to_string())
 				} else {
 					(
@@ -995,7 +1000,7 @@ impl Walker<'_> {
 				let message = format!(
 					"this call takes `{text}`, and its argument `{other_text}` overlaps it (the same value, a part of it, or a value holding it): {consequence}"
 				);
-				let diagnostic = self.diagnostic(code, other, message);
+				let diagnostic = self.diagnostic(code, *other, message);
 				self.report_flow(diagnostic);
 				reported = true;
 				break;
@@ -1003,25 +1008,31 @@ impl Walker<'_> {
 		}
 	}
 
-	/// The values of a call's arguments: the given ones, the variadic ones
-	/// (a spread too), and the receiver a method's `self` designates.
-	pub(crate) fn argument_values(&self, arguments: &[Argument]) -> SmallVec<[NodeId; 4]> {
-		let mut values = SmallVec::new();
+	/// What the arguments of a call designate, read once before it takes
+	/// any: each given or variadic value that isn't loaded when it is read,
+	/// and the receiver of a method (`a.b` in `a.b.method(…)`: `true`).
+	fn designated_arguments(
+		&mut self,
+		arguments: &[Argument],
+	) -> SmallVec<[(NodeId, Vec<PlaceId>, bool); 4]> {
+		let mut designated = SmallVec::new();
 		for argument in arguments {
-			match argument {
-				Argument::Given(value) => values.push(*value),
-				Argument::Variadic(given) => values.extend(given.iter().copied()),
+			let values = match argument {
+				Argument::Given(value) => std::slice::from_ref(value),
+				Argument::Variadic(values) => values.as_slice(),
 				Argument::Receiver(callee) => {
-					if let View::Access { target, .. } | View::OptionalAccess { target, .. } =
-						self.view(self.strip_groups(*callee))
-					{
-						values.push(target);
-					}
+					designated.push((*callee, self.callee_receiver_places(*callee), true));
+					continue;
 				}
-				Argument::Default | Argument::Missing => {}
+				Argument::Default | Argument::Missing => continue,
+			};
+			for &value in values {
+				if !self.is_loaded(self.a.type_of(value)) {
+					designated.push((value, self.places_of(value), false));
+				}
 			}
 		}
-		values
+		designated
 	}
 
 	/// A default value may read the parameters before it, never take one:

@@ -751,7 +751,13 @@ impl Walker<'_> {
 				_ => None,
 			};
 			// (a variadic parameter's items too, but a spread, which copies them)
-			let given: Vec<NodeId> = (self.argument_values(&arguments).into_iter())
+			let given: Vec<NodeId> = (arguments.iter())
+				.flat_map(|argument| match argument {
+					Argument::Given(value) => std::slice::from_ref(value),
+					Argument::Variadic(values) => values.as_slice(),
+					_ => &[],
+				})
+				.copied()
 				.filter(|&value| {
 					Some(self.strip_groups(value)) != receiver
 						&& !matches!(self.view(value), View::Spread(_))

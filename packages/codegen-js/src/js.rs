@@ -93,6 +93,12 @@ impl Expr {
 		}
 	}
 
+	/// Whether it may be evaluated after `other` although it is written
+	/// before: neither can change what the other evaluates to.
+	pub fn commutes_with(&self, other: &Expr) -> bool {
+		(self.pure || other.stable) && (other.pure || self.stable)
+	}
+
 	/// Sets whether it is pure and stable.
 	pub fn with_purity(mut self, pure: bool, stable: bool) -> Self {
 		self.pure = pure;

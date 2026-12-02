@@ -2029,7 +2029,7 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 		let (received, mut index) =
 			self.receive_arguments(value, &info, &params, &by_pointer, first)?;
 		for (position, (param, (repr, has_default))) in info.params.iter().zip(params).enumerate() {
-			let index = received[position].0;
+			let index = received[position].index;
 			if by_pointer[position] {
 				// the caller's place itself
 				let pointer = value
@@ -2118,46 +2118,32 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 					self.frame_mut().readonly_strings.insert(pointer);
 				}
 				self.bind_parameter_pattern(param.node, param.symbol)?;
-				self.after_later_arguments(&received[position + 1..]);
+				self.after_later_arguments(received[position]);
 				continue;
 			}
 			if let (true, Some(default)) = (has_default, param.default) {
-				let slot = self.alloca(repr, "parameter")?;
-				self.slots.insert(param.symbol, slot);
-				let given = value.get_nth_param(index).expect("a parameter");
+				// not given: the default, owned by the function
+				let slot = self.slot_of(param.symbol, param.node)?;
 				let flag = value
 					.get_nth_param(index + 1)
 					.expect("a flag")
 					.into_int_value();
 				let use_default = self.append_block("default");
 				let join = self.append_block("given");
-				self.builder.build_store(slot.pointer, given)?;
-				// the parameter owns its value when it is the default
-				let owned = self
-					.needs_drop(repr)
-					.then(|| self.alloca(Repr::Bool, "default"));
-				let owned = owned.transpose()?;
-				if let Some(owned) = owned {
-					self.builder
-						.build_store(owned.pointer, self.context.bool_type().const_zero())?;
-				}
 				self.builder
 					.build_conditional_branch(flag, join, use_default)?;
 				self.builder.position_at_end(use_default);
 				let default_value = self.region(Some(repr), default, |this| this.expr(default))?;
 				self.store(slot, default_value, default)?;
-				if let Some(owned) = owned {
+				if let Some(owned) = received[position].owned {
 					self.builder
-						.build_store(owned.pointer, self.context.bool_type().const_int(1, false))?;
+						.build_store(owned, self.context.bool_type().const_int(1, false))?;
 				}
 				self.branch_to(join)?;
 				self.builder.position_at_end(join);
-				if let Some(owned) = owned {
-					self.own_flagged(slot, owned.pointer);
-				}
 			}
 			self.bind_parameter_pattern(param.node, param.symbol)?;
-			self.after_later_arguments(&received[position + 1..]);
+			self.after_later_arguments(received[position]);
 		}
 		if let Some(sig) = info.sig {
 			let requires = self.types().sig(sig).requires;

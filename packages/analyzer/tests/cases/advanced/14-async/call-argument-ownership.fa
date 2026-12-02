@@ -1,7 +1,8 @@
 -- the twins of call-argument-ownership-errors.fa: a value that can be
 -- copied is copied for each parameter, the disjoint fields of one owner are
 -- taken by one call, and a field that is loaded when it is read (a number)
--- is read before the call takes its owner
+-- is read before the call takes its owner; a function stored in a field
+-- is not a method: calling it gives nothing but its arguments
 type Holder = { tasks: Array<Task<Integer>>, more: Array<Task<Integer>>, count: Integer }
 type Numbers = { values: Array<Integer>, count: Integer }
 async function compute = (value: Integer): Integer => value + 1
@@ -17,3 +18,7 @@ let holder = Holder { tasks = [start compute(1)], more = [start compute(2), star
 console.log(both(holder.tasks, holder.more))                             -- prints: 3
 let other = Holder { tasks = [start compute(1)], more = [], count = 5 }
 console.log(counted(other.count, other))                                 -- prints: 6
+type Operated = { tasks: Array<Task<Integer>>, operation: (tasks: Array<Task<Integer>>) => Integer }
+function count = (tasks: Array<Task<Integer>>): Integer => tasks.length
+let operated = Operated { tasks = [start compute(1), start compute(2)], operation = count }
+console.log(operated.operation(operated.tasks))                          -- prints: 2

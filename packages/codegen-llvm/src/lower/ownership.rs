@@ -67,9 +67,17 @@ pub(crate) enum Cleanup<'ctx> {
 	Dispose(PointerValue<'ctx>),
 }
 
-/// A parameter as the prologue received it: the index of its first LLVM
-/// parameter, and the slot whose cleanup it registered (`receive_arguments`).
-pub(super) type Received<'ctx> = (u32, Option<PointerValue<'ctx>>);
+/// A parameter as the prologue received it (`receive_arguments`).
+#[derive(Clone, Copy)]
+pub(super) struct Received<'ctx> {
+	/// The index of its first LLVM parameter.
+	pub(super) index: u32,
+	/// A parameter with a default: set when the function owns its value.
+	pub(super) owned: Option<PointerValue<'ctx>>,
+	/// The slot of the first later argument whose cleanup was registered,
+	/// and how many later ones were (`after_later_arguments`).
+	pub(super) later: Option<(PointerValue<'ctx>, usize)>,
+}
 
 impl<'ctx> Lowering<'_, 'ctx> {
 	/// Retain the memory ABI of wide helper calls through optimization.
@@ -1999,11 +2007,11 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			&& self.types().consumes_parameter(data.ty)
 	}
 
-	/// Receives the arguments not given a default, before any default runs:
-	/// each consumed one is owned from here (a pattern takes its parts in
-	/// place of the whole: `bind_parameter_pattern`). For each parameter,
-	/// the index of its first LLVM parameter and the slot whose cleanup it
-	/// registered; and the index after the last.
+	/// Receives every argument before any default runs: each one the
+	/// function consumes is owned from here (a pattern takes its parts in
+	/// place of the whole: `bind_parameter_pattern`; a parameter with a
+	/// default owns what was given, and its default's value once it runs).
+	/// Returns the index after the last LLVM parameter.
 	pub(super) fn receive_arguments(
 		&mut self,
 		function: FunctionValue<'ctx>,
@@ -2013,42 +2021,67 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		mut index: u32,
 	) -> Result<(Vec<Received<'ctx>>, u32), Error> {
 		let mut received = Vec::with_capacity(params.len());
+		let mut owners = Vec::with_capacity(params.len());
 		for (position, (param, &(repr, has_default))) in info.params.iter().zip(params).enumerate()
 		{
 			let defaulted = has_default && param.default.is_some();
-			received.push((index, None));
-			let given = function.get_nth_param(index).expect("a parameter");
+			let (given, present) = (
+				function.get_nth_param(index),
+				function.get_nth_param(index + 1),
+			);
+			received.push(Received {
+				index,
+				owned: None,
+				later: None,
+			});
+			owners.push(None);
 			index += 1 + u32::from(defaulted);
-			if by_pointer[position] || defaulted {
+			if by_pointer[position] {
 				continue;
 			}
 			let slot = self.alloca(repr, "parameter")?;
 			self.slots.insert(param.symbol, slot);
-			self.builder.build_store(slot.pointer, given)?;
-			if !self.is_moved_parameter(param.symbol) || !self.needs_drop(repr) {
+			self.builder
+				.build_store(slot.pointer, given.expect("a parameter"))?;
+			let moved = self.is_moved_parameter(param.symbol);
+			if !self.needs_drop(repr) || !(moved || defaulted) {
 				continue;
 			}
-			if matches!(self.view(param.node), View::DestructuredParameter { .. }) {
+			if defaulted {
+				let owned = self.alloca(Repr::Bool, "default")?;
+				let given = match moved {
+					true => present.expect("a flag").into_int_value(),
+					false => self.context.bool_type().const_zero(),
+				};
+				self.builder.build_store(owned.pointer, given)?;
+				self.own_flagged(slot, owned.pointer);
+				received[position].owned = Some(owned.pointer);
+			} else if matches!(self.view(param.node), View::DestructuredParameter { .. }) {
 				self.cleanups.borrow_mut().push(Cleanup::Local(slot));
 			} else {
 				self.own_local(param.symbol, slot);
 			}
-			received[position].1 = Some(slot.pointer);
+			owners[position] = Some(slot.pointer);
+		}
+		let mut later = None;
+		for (entry, owner) in received.iter_mut().zip(owners).rev() {
+			entry.later = later;
+			if let Some(slot) = owner {
+				later = Some((slot, later.map_or(1, |(_, count)| count + 1)));
+			}
 		}
 		Ok((received, index))
 	}
 
 	/// After a parameter's default and pattern: the cleanups of the later
-	/// arguments (`later`, received first) move after what it added, so the
-	/// values drop in the reverse order of their declarations.
-	pub(super) fn after_later_arguments(&self, later: &[Received<'ctx>]) {
-		let mut slots = later.iter().filter_map(|&(_, slot)| slot);
-		let Some(first) = slots.next() else {
+	/// arguments (registered first) move after what it added, so the values
+	/// drop in the reverse order of their declarations.
+	pub(super) fn after_later_arguments(&self, received: Received<'ctx>) {
+		let Some((first, count)) = received.later else {
 			return;
 		};
-		let count = 1 + slots.count();
 		let mut cleanups = self.cleanups.borrow_mut();
-		let position = cleanups.iter().position(|cleanup| {
+		let position = cleanups.iter().rposition(|cleanup| {
 			matches!(cleanup, Cleanup::Local(slot) | Cleanup::Flagged(slot, _) if slot.pointer == first)
 		});
 		if let Some(position) = position {

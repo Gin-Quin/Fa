@@ -750,19 +750,15 @@ impl Walker<'_> {
 				View::Access { target, .. } => Some(self.strip_groups(target)),
 				_ => None,
 			};
-			let given: Vec<NodeId> = arguments
-				.iter()
-				.filter_map(|argument| match argument {
-					Argument::Given(value)
-						if Some(self.strip_groups(*value)) != receiver
-							&& self.s.types.consumes_parameter(self.a.type_of(*value)) =>
-					{
-						Some(*value)
-					}
-					_ => None,
+			// (a variadic parameter's items too, but a spread, which copies them)
+			let given: Vec<NodeId> = (self.argument_values(&arguments).into_iter())
+				.filter(|&value| {
+					Some(self.strip_groups(value)) != receiver
+						&& !matches!(self.view(value), View::Spread(_))
+						&& self.s.types.consumes_parameter(self.a.type_of(value))
 				})
 				.collect();
-			self.move_arguments(n, &given, &arguments, receiver);
+			self.move_arguments(n, &given, &arguments);
 		}
 		// `pool.submit(task)`: the task is stored until a worker is free, so it
 		// escapes, and its captures are copies (concurrency.md)

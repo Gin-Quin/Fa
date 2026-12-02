@@ -39,6 +39,20 @@ function nested = ({ task as _task, inner { count = try failing(true) } }: Neste
 console.log(nested(Nested { task = start compute(), inner = Inner { count = none } }, second(3), false) catch _error => -3)
 -- prints: closed 3
 -- prints: -3
+-- a later consumed parameter with a default owns what it was given, and
+-- the value of its default once it runs (not when an earlier one failed)
+function defaulted = (count: Integer = try failing(true), later: Second = second(9)): Integer throws Failure => count + later.handle.descriptor
+console.log(defaulted(later = second(6)) catch _error => -6)
+-- prints: closed 6
+-- prints: -6
+console.log(defaulted() catch _error => -7)                -- prints: -7
+function given = (count: Integer = try failing(false), later: Second = second(9)): Integer throws Failure => count + later.handle.descriptor
+console.log(given(later = second(8)) catch _error => -8)
+-- prints: closed 8
+-- prints: 9
+console.log(given() catch _error => -9)
+-- prints: closed 9
+-- prints: 10
 -- the defaults succeed: each value drops once, in the reverse order of the
 -- declarations (the later argument before the bindings of an earlier pattern)
 function succeeds = ({ task as _task, handle as first, count = try failing(false) }: Second, later: Second, fail: Boolean): Integer throws Failure => {

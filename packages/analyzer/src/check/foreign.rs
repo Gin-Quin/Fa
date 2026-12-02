@@ -947,7 +947,7 @@ impl Walker<'_> {
 	}
 
 	/// The arguments `given` a call consumes, taken when it runs, after every
-	/// argument was read: another of its `arguments` (the receiver included)
+	/// argument was read: another of its `arguments` (a method's receiver included)
 	/// that designates what one takes is a second move when it is consumed
 	/// too (`both(tasks, tasks)`: `MEM002`), else a reference the callee may
 	/// outlive (`read(holder.values, holder)`: `REF013`), unless the
@@ -958,7 +958,6 @@ impl Walker<'_> {
 		call: NodeId,
 		given: &[NodeId],
 		arguments: &[Argument],
-		receiver: Option<NodeId>,
 	) {
 		let mut reported = false;
 		for &value in given {
@@ -968,14 +967,7 @@ impl Walker<'_> {
 			if reported || taken.is_empty() {
 				continue;
 			}
-			let others = (arguments.iter())
-				.flat_map(|argument| match argument {
-					Argument::Given(other) => std::slice::from_ref(other),
-					Argument::Variadic(others) => others.as_slice(),
-					_ => &[],
-				})
-				.chain(&receiver);
-			for &other in others {
+			for other in self.argument_values(arguments) {
 				if other == value || self.is_loaded(self.a.type_of(other)) {
 					continue;
 				}
@@ -1009,6 +1001,27 @@ impl Walker<'_> {
 				break;
 			}
 		}
+	}
+
+	/// The values of a call's arguments: the given ones, the variadic ones
+	/// (a spread too), and the receiver a method's `self` designates.
+	pub(crate) fn argument_values(&self, arguments: &[Argument]) -> SmallVec<[NodeId; 4]> {
+		let mut values = SmallVec::new();
+		for argument in arguments {
+			match argument {
+				Argument::Given(value) => values.push(*value),
+				Argument::Variadic(given) => values.extend(given.iter().copied()),
+				Argument::Receiver(callee) => {
+					if let View::Access { target, .. } | View::OptionalAccess { target, .. } =
+						self.view(self.strip_groups(*callee))
+					{
+						values.push(target);
+					}
+				}
+				Argument::Default | Argument::Missing => {}
+			}
+		}
+		values
 	}
 
 	/// A default value may read the parameters before it, never take one:

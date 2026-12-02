@@ -702,7 +702,7 @@ impl Walker<'_> {
 			return false;
 		}
 		match self.a.resolution(self.strip_groups(holder)) {
-			Resolution::Local(symbol) => !self.is_reference_symbol(symbol),
+			Resolution::Local(symbol) => !self.writes_through(symbol),
 			_ => false,
 		}
 	}
@@ -1444,7 +1444,7 @@ impl Walker<'_> {
 				let Resolution::Local(symbol) = self.a.resolution(target) else {
 					return;
 				};
-				if !self.is_reference_symbol(symbol) {
+				if !self.writes_through(symbol) {
 					return;
 				}
 				let value = self.strip_groups(value);
@@ -1504,7 +1504,7 @@ impl Walker<'_> {
 		let active = match self.view(holder_node) {
 			View::Name(_) => match self.a.resolution(holder_node) {
 				Resolution::Local(symbol) => {
-					self.is_reference_symbol(symbol)
+					self.writes_through(symbol)
 						|| self.a.symbols.symbol(symbol).kind == SymbolKind::SelfParameter
 				}
 				_ => true,

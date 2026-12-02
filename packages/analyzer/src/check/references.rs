@@ -2027,13 +2027,69 @@ impl Walker<'_> {
 	}
 
 	/// Whether a name designates a reference: a `use` or `mutable use`, a loop
-	/// variable over a collection, a parameter typed `T in c`. The one
-	/// predicate of the checks that ask this of a name.
+	/// variable over a collection, a parameter typed `T in c`, a `when … as`
+	/// binding of a place. The one predicate of the checks that ask this of a
+	/// name.
 	pub(crate) fn is_reference_symbol(&self, symbol: SymbolId) -> bool {
-		matches!(
-			self.a.symbols.symbol(symbol).kind,
-			SymbolKind::Use | SymbolKind::MutableUse | SymbolKind::LoopVariable { copy: false }
-		) || self.reference_parameters.contains_key(&symbol)
+		match self.a.symbols.symbol(symbol).kind {
+			SymbolKind::Use | SymbolKind::MutableUse | SymbolKind::LoopVariable { copy: false } => {
+				true
+			}
+			SymbolKind::PatternBinding => self.aliases.contains_key(&symbol),
+			_ => self.reference_parameters.contains_key(&symbol),
+		}
+	}
+
+	/// Whether a write to `symbol` (or below it) writes the place it
+	/// designates: a reference, except a `when … as` binding, which is
+	/// immutable.
+	pub(crate) fn writes_through(&self, symbol: SymbolId) -> bool {
+		self.is_reference_symbol(symbol)
+			&& self.a.symbols.symbol(symbol).kind != SymbolKind::PatternBinding
+	}
+
+	/// The bindings of a `when … as` arm whose subject is a place designate
+	/// it, as `use` names do: the whole binding the payload of the `matched`
+	/// member (replacing the subject ends it), a field binding its field.
+	pub(crate) fn bind_arm_references(
+		&mut self,
+		binding: NodeId,
+		subject: NodeId,
+		matched: TypeId,
+	) {
+		let Some(subject_place) = self.reference_place(subject) else {
+			return;
+		};
+		let origins = self.reference_origins(subject);
+		// the declared type of the place: a narrowed read is still a union's
+		let declared = (self.place_type(subject_place)).unwrap_or_else(|| self.type_of(subject));
+		let union = matches!(
+			self.s.types.kind(declared),
+			TypeKind::Union(_) | TypeKind::NamedUnion(..)
+		);
+		let tree = Arc::clone(&self.tree);
+		for item in crate::lower::when::arm_bindings(&tree, &self.a, binding) {
+			let field = item
+				.field
+				.map(|field| self.s.types.syms.intern(tree.name(field)));
+			let mut below = |place| {
+				let place = match union {
+					true => self.places.child(place, Step::Payload(matched)),
+					false => place,
+				};
+				match field {
+					Some(field) => self.places.child(place, Step::Field(field)),
+					None => place,
+				}
+			};
+			let place = below(subject_place);
+			let places = origins.iter().map(|&origin| below(origin)).collect();
+			self.bind_reference(item.symbol, place, places, subject);
+			// a binding below the subject is not the subject itself
+			if union || field.is_some() {
+				self.body.flow.bind_reference_alias(item.symbol, None);
+			}
+		}
 	}
 
 	/// Whether a read of `symbol` (direct, or by a function that captures it)
@@ -2553,7 +2609,7 @@ impl Walker<'_> {
 			}
 			_ => return None,
 		};
-		self.is_reference_symbol(symbol).then_some(symbol)
+		self.writes_through(symbol).then_some(symbol)
 	}
 
 	/// When a lookup finds nothing, for the message of `REF022`.

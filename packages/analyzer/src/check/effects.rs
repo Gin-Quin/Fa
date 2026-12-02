@@ -3005,7 +3005,7 @@ impl Walker<'_> {
 		symbol: SymbolId,
 		below: bool,
 	) -> bool {
-		if !self.is_reference_symbol(symbol) {
+		if !self.writes_through(symbol) {
 			return false;
 		}
 		let entry = self.a.symbols.symbol(symbol);

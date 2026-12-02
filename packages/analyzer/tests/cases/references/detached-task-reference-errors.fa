@@ -38,3 +38,33 @@ function namedParameter = (values: Array<Integer>, value: Integer in values) thr
 	try values[0] = 20
 	start show() -- error: CONC017
 }
+-- a `start do` block copies a loaded reference it reads itself, not one a local function declared outside it reads (review round 5)
+function wrappedRead = () => {
+	mutable values = [10]
+	use value = values[0]
+	function read = (): Integer => value
+	values[0] = 20
+	start do { -- error: CONC017
+		console.log(read())
+	}
+	values.clear()
+}
+function wrappedAsync = () => {
+	mutable values = [10]
+	use value = values[0]
+	async function display = () => console.log(value)
+	start do { -- error: CONC017
+		await display()
+	}
+	values.clear()
+}
+function throughInner = () => {
+	mutable values = [10]
+	use value = values[0]
+	function read = (): Integer => value
+	start do { -- error: CONC017
+		function twice = (): Integer => read() * 2
+		console.log(twice())
+	}
+	values.clear()
+}

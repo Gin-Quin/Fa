@@ -4,6 +4,7 @@
 -- prints: 7
 -- prints: 8
 -- prints: 20
+-- prints: 20
 type Item = { name: String, count: Integer }
 function parameter = (pool: Pool<Item>, item: Item in pool) mutates pool => {
 	let count = item.count
@@ -36,9 +37,20 @@ function blockUse = () => {
 	}
 	values.clear()
 }
+function helperInside = () => {
+	mutable values = [10]
+	use value = values[0]
+	values[0] = 20
+	start do {
+		function read = (): Integer => value
+		console.log(read())
+	}
+	values.clear()
+}
 mutable shared: Pool<Item> = []
 use element = shared.add({ name = "a", count = 1 })
 parameter(shared, element)
 looped([{ name = "b", count = 2 }])
 loopedIntegers([7, 8])
 blockUse()
+helperInside()

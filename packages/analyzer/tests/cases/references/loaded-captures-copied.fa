@@ -4,6 +4,9 @@
 -- prints: 3
 -- prints: 2
 -- prints: 10
+-- prints: 101
+-- prints: 3
+-- prints: 3
 -- prints: pool 4
 -- prints: detached 7
 -- prints: detached 8
@@ -34,6 +37,21 @@ function detached = (pool: Pool<Item>) => {
 		}
 	}
 }
+-- a local function that escapes copies where it is declared, also when an escaping closure calls it (review round 1)
+function throughEscaping = (values: Array<Integer>): Reader throws IndexError mutates values => {
+	use first = try values[0]
+	function read = (): Integer => first
+	let stored = Reader { read = read }
+	try values[0] = 20
+	Reader { read = () => stored.read() * 100 + read() }
+}
+function laterEscape = (values: Array<Integer>): Array<Reader> throws IndexError mutates values => {
+	use first = try values[1]
+	function read = (): Integer => first
+	let caller = Reader { read = () => read() }
+	try values[1] = 40
+	[caller, Reader { read = read }]
+}
 function main = () throws IndexError => {
 	mutable values = [1, 2, 3]
 	let readers = loopInteger(values)
@@ -52,5 +70,10 @@ function main = () throws IndexError => {
 	mutable pool: Pool<Item> = []
 	pool.add({ name = "a", count = 4 })
 	detached(pool)
+	mutable others = [1, 3]
+	console.log((try throughEscaping(others)).read())
+	for each in try laterEscape(others) {
+		console.log(each.read())
+	}
 }
 try main()

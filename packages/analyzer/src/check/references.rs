@@ -1859,11 +1859,15 @@ impl Walker<'_> {
 				continue;
 			}
 			// a capture it reaches through a local function declared outside
-			// it is read where it is, on JavaScript: it copies no reference
-			// then (as for `CONC017`)
+			// it that doesn't escape (an escaping one copies where it is
+			// declared) is read where it is, on JavaScript: it copies no
+			// reference then (as for `CONC017`)
 			let copies = |walker: &Self, symbol| {
-				let through = (walker.called_captures.get(&lambda))
-					.is_some_and(|called| called.iter().any(|&(captured, _)| captured == symbol));
+				let through = (walker.called_captures.get(&lambda)).is_some_and(|called| {
+					called.iter().any(|&(captured, function)| {
+						captured == symbol && !walker.function_escapes(function)
+					})
+				});
 				match through {
 					true => !walker.is_reference_symbol(symbol),
 					false => !walker.captures_reference(symbol),
@@ -2088,6 +2092,13 @@ impl Walker<'_> {
 				self.check_reference_valid(n, symbol, Some(function));
 			}
 		}
+	}
+
+	/// Whether a local function escapes (`Analysis::escapes`) so far.
+	fn function_escapes(&self, function: SymbolId) -> bool {
+		let declaration = self.a.symbols.symbol(function).decl_node;
+		(self.a.functions.get(&declaration))
+			.is_some_and(|info| self.a.escapes.contains(&info.lambda))
 	}
 
 	/// Whether a name designates a reference: a `use` or `mutable use`, a loop

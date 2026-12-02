@@ -582,3 +582,23 @@ fn captured_reference_owner_names_the_inner_function() {
 		diagnostic.message
 	);
 }
+
+#[test]
+fn captured_reference_parameter_names_the_call_and_the_invalidation() {
+	let source = include_str!(
+		"../../tests/cases/references/captured-reference-parameter-invalidated.fa"
+	);
+	let (session, file) = analyze_source(source);
+	let messages: Vec<&str> = session
+		.diagnostics(file)
+		.iter()
+		.filter(|diagnostic| diagnostic.code.id == "REF001")
+		.map(|diagnostic| diagnostic.message.as_str())
+		.collect();
+	assert!(
+		messages.contains(
+			&"this call runs `read`, which reads `item`: `item` was invalidated by `pool.delete` (line 10): declare it again with `use item = …`"
+		),
+		"{messages:#?}"
+	);
+}

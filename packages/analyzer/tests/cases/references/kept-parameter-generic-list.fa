@@ -3,9 +3,9 @@
 mutable handlers: Array<() => Integer> = []
 function wrap = <Item>(value: Item): Array<Item> => [value]
 function setup = () mutates handlers => {
-	mutable numbers: Array<Integer> = [1, 2, 3]
-	use first = numbers[0]
-	for item in wrap(() => first) { -- error: MEM004
+	mutable rows: Array<Array<Integer>> = [[1], [2], [3]]
+	use first = rows[0]
+	for item in wrap(() => first.length) { -- error: MEM004
 		handlers.push(item)
 	}
 }

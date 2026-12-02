@@ -7,9 +7,9 @@ function register = (box: Box) mutates boxes => {
 	boxes.push(box)
 }
 function setup = () mutates boxes => {
-	mutable numbers: Array<Integer> = [1, 2, 3]
-	use first = numbers[0]
-	register(Box { read = () => first }) -- error: MEM004
+	mutable rows: Array<Array<Integer>> = [[1], [2], [3]]
+	use first = rows[0]
+	register(Box { read = () => first.length }) -- error: MEM004
 }
 setup()
 for box in boxes {

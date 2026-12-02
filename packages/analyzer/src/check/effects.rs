@@ -521,7 +521,7 @@ impl Walker<'_> {
 		}
 		// a write through a captured reference writes the closure's copy
 		if let Some(symbol) = self.root_symbol(target)
-			&& self.writes_copied_reference(symbol)
+			&& self.writes_captured_reference(symbol)
 			&& let Some(cx) = self.body.functions.last_mut()
 		{
 			cx.reference_writes.push((symbol, n));
@@ -3131,11 +3131,10 @@ impl Walker<'_> {
 	}
 
 	/// Whether a write to `symbol` (or below it), in the function being
-	/// walked, writes its copy of a reference it captures: a reference the
-	/// capture copies (one it doesn't is refused at the capture, `MEM004`,
-	/// `CONC017`).
-	fn writes_copied_reference(&self, symbol: SymbolId) -> bool {
-		self.writes_through(symbol) && !self.captures_reference(symbol) && self.is_captured(symbol)
+	/// walked, writes its copy of a reference it captures: what outlives its
+	/// creation holds a copy, never a reference (decided by Fable, 2026-12-02).
+	fn writes_captured_reference(&self, symbol: SymbolId) -> bool {
+		self.writes_through(symbol) && self.is_captured(symbol)
 	}
 
 	/// A closure walked inside the function being walked: its writes through
@@ -3147,7 +3146,7 @@ impl Walker<'_> {
 		let passed: Vec<(SymbolId, NodeId)> = writes
 			.iter()
 			.copied()
-			.filter(|&(symbol, _)| self.writes_copied_reference(symbol))
+			.filter(|&(symbol, _)| self.writes_captured_reference(symbol))
 			.collect();
 		if let Some(parent) = self.body.functions.last_mut() {
 			parent.reference_writes.extend(passed);

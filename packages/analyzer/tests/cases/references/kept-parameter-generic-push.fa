@@ -5,9 +5,9 @@ function keep = <Item>(into: Array<Item>, value: Item) mutates into => {
 	into.push(value)
 }
 function setup = () mutates handlers => {
-	mutable numbers: Array<Integer> = [1, 2, 3]
-	use first = numbers[0]
-	keep(handlers, () => first) -- error: MEM004
+	mutable rows: Array<Array<Integer>> = [[1], [2], [3]]
+	use first = rows[0]
+	keep(handlers, () => first.length) -- error: MEM004
 }
 setup()
 mutable other: Array<Integer> = [9, 9, 9, 9, 9, 9]

@@ -35,17 +35,17 @@ function all = (registry: Registry, ...readers: () => Integer) mutates registry.
 	}
 }
 function run = () => {
-	mutable numbers: Array<Integer> = [1, 2, 3]
-	use first = numbers[0]
+	mutable rows: Array<Array<Integer>> = [[1], [2], [3]]
+	use first = rows[0]
 	mutable registry = Registry { handlers = [] }
 	mutable box = Box { read = () => 0 }
-	let _a = same(() => first) -- error: MEM004
-	let _b = wrapped(() => first) -- error: MEM004
-	into(registry, () => first) -- error: MEM004
-	boxed(box, () => first) -- error: MEM004
-	passOn(registry, () => first) -- error: MEM004
-	recursive(registry, 2, () => first) -- error: MEM004
-	maybe(registry, () => first) -- error: MEM004
-	all(registry, () => first) -- error: MEM004
+	let _a = same(() => first.length) -- error: MEM004
+	let _b = wrapped(() => first.length) -- error: MEM004
+	into(registry, () => first.length) -- error: MEM004
+	boxed(box, () => first.length) -- error: MEM004
+	passOn(registry, () => first.length) -- error: MEM004
+	recursive(registry, 2, () => first.length) -- error: MEM004
+	maybe(registry, () => first.length) -- error: MEM004
+	all(registry, () => first.length) -- error: MEM004
 }
 run()

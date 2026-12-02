@@ -99,12 +99,12 @@ function detachedParameterCompound = (values: Array<Integer>, value: Integer in 
 		console.log("detached {value}")
 	}
 }
--- a capture already refused needs no second diagnostic
+-- a capture refused because it isn't copied: its write is refused too, as the fix of the capture (a `let` copy of the data) would still lose it
 function refusedLoop = (points: Array<Point>): Array<Reader> mutates points => {
 	mutable readers: Array<Reader> = []
 	for point in points {
 		readers.push(Reader { read = () => { -- error: MEM004, MEM004
-			point.x = 5
+			point.x = 5 -- error: REF021
 			point.x
 		} })
 	}
@@ -113,8 +113,17 @@ function refusedLoop = (points: Array<Point>): Array<Reader> mutates points => {
 function refusedDetached = (points: Array<Point>) mutates points => {
 	for point in points {
 		start do { -- error: CONC017
-			point.x = 5
+			point.x = 5 -- error: REF021
 			console.log("detached {point.x}")
 		}
 	}
+}
+-- a field reference into a local is copied by the escaping closure: its write is lost
+function fieldWrite = (): Reader => {
+	mutable holder = { point = Point { x = 1, y = 2 } }
+	use point = holder.point
+	Reader { read = () => {
+		point.x += 5 -- error: REF021
+		point.x
+	} }
 }

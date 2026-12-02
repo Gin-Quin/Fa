@@ -3,9 +3,9 @@ function register = (handler: () => Integer) mutates handlers => {
 	handlers.push(handler)
 }
 function setup = () mutates handlers => {
-	mutable numbers: Array<Integer> = [1, 2, 3]
-	use first = numbers[0]
-	register(() => first)
+	mutable rows: Array<Array<Integer>> = [[1], [2], [3]]
+	use first = rows[0]
+	register(() => first.length)
 }
 setup()
 for handler in handlers {

@@ -1,0 +1,42 @@
+-- the twins of call-argument-ownership-errors.fa: a value that can be
+-- copied is copied for each parameter, the disjoint fields of one owner are
+-- taken by one call, and a field that is loaded when it is read (a number)
+-- is read before the call takes its owner; a function stored in a field
+-- is not a method: calling it gives nothing but its arguments; a method's
+-- receiver (`holder.inner` in `holder.inner.add(…)`, an optional one too) is
+-- borrowed, never taken, and only what it designates overlaps
+type Holder = { tasks: Array<Task<Integer>>, more: Array<Task<Integer>>, count: Integer }
+type Numbers = { values: Array<Integer>, count: Integer }
+async function compute = (value: Integer): Integer => value + 1
+function both = (first: Array<Task<Integer>>, second: Array<Task<Integer>>): Integer => first.length + second.length
+function sum = (first: Array<Integer>, second: Array<Integer>): Integer => first.length + second.length
+function numbers = (values: Array<Integer>, numbers: Numbers): Integer => values.length + numbers.count
+function counted = (count: Integer, holder: Holder): Integer => count + holder.tasks.length
+let values = [1, 2]
+console.log(sum(values, values))                                         -- prints: 4
+let held = Numbers { values = [1, 2, 3], count = 4 }
+console.log(numbers(held.values, held))                                  -- prints: 7
+let holder = Holder { tasks = [start compute(1)], more = [start compute(2), start compute(3)], count = 5 }
+console.log(both(holder.tasks, holder.more))                             -- prints: 3
+let other = Holder { tasks = [start compute(1)], more = [], count = 5 }
+console.log(counted(other.count, other))                                 -- prints: 6
+type Operated = { tasks: Array<Task<Integer>>, operation: (tasks: Array<Task<Integer>>) => Integer }
+function count = (tasks: Array<Task<Integer>>): Integer => tasks.length
+let operated = Operated { tasks = [start compute(1), start compute(2)], operation = count }
+console.log(operated.operation(operated.tasks))                          -- prints: 2
+type Counter = {
+	count: Integer
+	function add = (self, tasks: Array<Task<Integer>>): Integer => self.count + tasks.length
+}
+type Nested = { inner: Counter, tasks: Array<Task<Integer>> }
+let nested = Nested { inner = Counter { count = 4 }, tasks = [start compute(1)] }
+console.log(nested.inner.add(nested.tasks))                              -- prints: 5
+type Counted = {
+	tasks: Array<Task<Integer>>
+	function count = (self): Integer => self.tasks.length
+}
+function optional = (counted: Counted?): Integer => {
+	let count = counted?.count() ?? 0
+	count + (counted?.tasks.length ?? 0)
+}
+console.log(optional(Counted { tasks = [start compute(1)] }))            -- prints: 2

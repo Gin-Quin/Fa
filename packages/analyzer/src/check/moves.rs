@@ -309,18 +309,11 @@ impl Walker<'_> {
 			})
 			.collect();
 		for (index, &value) in values.iter().enumerate() {
-			let consumed = self.body.flow.consumed.len();
-			let fields = self.body.flow.moved_fields.len();
+			let mark = self.taken_mark();
 			self.note_copy_site(value);
 			// the items are stored in the order they are written: a later
 			// one can't use what this one took
-			let mut taken: SmallVec<[PlaceId; 2]> = (self.body.flow.moved_fields[fields..].iter())
-				.map(|&(place, _)| place)
-				.collect();
-			for index in consumed..self.body.flow.consumed.len() {
-				let symbol = self.body.flow.consumed[index].0;
-				taken.push(self.places.symbol(symbol));
-			}
+			let taken = self.taken_since(mark);
 			if taken.is_empty() {
 				continue;
 			}
@@ -340,6 +333,29 @@ impl Walker<'_> {
 				}
 			}
 		}
+	}
+
+	/// Where [`Self::taken_since`] starts: what the flow has taken so far.
+	pub(crate) fn taken_mark(&self) -> (usize, usize) {
+		(
+			self.body.flow.consumed.len(),
+			self.body.flow.moved_fields.len(),
+		)
+	}
+
+	/// The places taken since `mark`: the fields moved out, and the values
+	/// consumed whole.
+	pub(crate) fn taken_since(
+		&mut self,
+		(consumed, fields): (usize, usize),
+	) -> SmallVec<[PlaceId; 2]> {
+		let mut taken: SmallVec<[PlaceId; 2]> = (self.body.flow.moved_fields[fields..].iter())
+			.map(|&(place, _)| place)
+			.collect();
+		for index in consumed..self.body.flow.consumed.len() {
+			taken.push(self.places.symbol(self.body.flow.consumed[index].0));
+		}
+		taken
 	}
 
 	/// `...source` in a literal copies what its source holds (its items, its

@@ -1,0 +1,21 @@
+-- design/decisions.md, "The lead's answers to E3f": a default may read the
+-- bindings written before it in the same pattern, direct or nested, as in
+-- JavaScript (`{ a, b = a }`), and a parameter's default the bindings of an
+-- earlier parameter's pattern; in a consumed parameter's pattern and in a
+-- borrowed one's
+async function compute = (value: Integer): Integer => value + 1
+type Holder = { tasks: Array<Task<Integer>>, count: Integer? }
+type Inner = { tasks: Array<Task<Integer>> }
+type Nested = { inner: Inner, count: Integer? }
+type Numbers = { values: Array<Integer>, count: Integer?, label: String? }
+function direct = ({ tasks, count = tasks.length }: Holder): Integer => count + tasks.length
+console.log(direct(Holder { tasks = [start compute(1)], count = none }))     -- prints: 2
+console.log(direct(Holder { tasks = [start compute(1)], count = 5 }))        -- prints: 6
+function nested = ({ inner { tasks }, count = tasks.length }: Nested): Integer => count
+console.log(nested(Nested { inner = Inner { tasks = [start compute(1)] }, count = none })) -- prints: 1
+function renamed = ({ values as items, count = items.length, label = "{count} of {items.length}" }: Numbers): String => label
+console.log(renamed(Numbers { values = [1, 2, 3], count = none, label = none })) -- prints: 3 of 3
+function parameter = ({ tasks }: Holder, count: Integer = tasks.length): Integer => count
+console.log(parameter(Holder { tasks = [start compute(1), start compute(2)], count = none })) -- prints: 2
+let { values, count = values.length } = Numbers { values = [4, 5], count = none, label = none }
+console.log(values, count)                                                   -- prints: [4, 5] 2

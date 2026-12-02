@@ -4,11 +4,12 @@
 //!
 //! A use is any name resolving to the symbol other than its declaration:
 //! a read, a write, a capture. Module-level values (other files may use
-//! them), loop variables, pattern bindings and `self` are not reported.
+//! them), loop variables, the bindings of a `when` arm's pattern and
+//! `self` are not reported.
 
 use crate::check::Walker;
 use crate::diagnostics::codes::values::W_DECL_2;
-use crate::symbols::SymbolKind;
+use crate::symbols::{ScopeKind, SymbolKind};
 
 impl Walker<'_> {
 	/// `W-DECL-2` for the locals, parameters and catch bindings never used.
@@ -27,6 +28,12 @@ impl Walker<'_> {
 				SymbolKind::Use | SymbolKind::MutableUse => "reference",
 				SymbolKind::Parameter { .. } => "parameter",
 				SymbolKind::CatchBinding => "error",
+				// a binding of a borrowed parameter's pattern (a `when` arm's is not reported)
+				SymbolKind::PatternBinding
+					if self.a.symbols.scope(symbol.scope).kind == ScopeKind::Function =>
+				{
+					"value"
+				}
 				_ => continue,
 			};
 			// a symbol standing for a declaration of another file (the
@@ -58,7 +65,7 @@ impl Walker<'_> {
 		let mut current = Some(scope);
 		while let Some(scope) = current {
 			let data = self.a.symbols.scope(scope);
-			if data.kind == crate::symbols::ScopeKind::Function {
+			if data.kind == ScopeKind::Function {
 				return true;
 			}
 			current = data.parent;

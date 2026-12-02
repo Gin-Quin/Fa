@@ -360,6 +360,12 @@ impl Generator<'_> {
 			if required {
 				g.requirement_scopes.push(requirements);
 			}
+			// a function that drops what it consumes evaluates its defaults
+			// in the `try` that drops it, so a default that fails drops it too
+			let drops_arguments = info.params.iter().any(|param| {
+				let ty = g.analysis.symbols.symbol(param.symbol).ty;
+				g.types.consumes_parameter(ty) && g.owns_resource(param.symbol)
+			});
 			for (position, param) in info.params.iter().enumerate() {
 				// a destructured parameter: a temporary, its pattern bound in the body
 				if let View::DestructuredParameter { pattern, .. } = g.view(param.node) {
@@ -457,7 +463,7 @@ impl Generator<'_> {
 					prologue.line(format!("{name} = {};", value.text));
 					prologue.close("");
 					parameters.push(name);
-				} else if lines.is_empty() && prologue.is_empty() {
+				} else if lines.is_empty() && prologue.is_empty() && !drops_arguments {
 					parameters.push(format!("{name} = {}", value.at(Prec::Assign)));
 				} else {
 					// a default that needs statements: in the body

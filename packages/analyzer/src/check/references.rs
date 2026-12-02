@@ -504,7 +504,7 @@ impl Walker<'_> {
 	/// such values but `none` (`1 | 2 | 3`). Proved natively with the leak
 	/// check at -O0 and -O3 (`design/decisions.md`): an optional and a
 	/// function are not loaded.
-	fn is_loaded(&self, ty: TypeId) -> bool {
+	pub(super) fn is_loaded(&self, ty: TypeId) -> bool {
 		match self.s.types.kind(ty) {
 			TypeKind::Union(list) => {
 				let members = self.s.types.list_items(list);

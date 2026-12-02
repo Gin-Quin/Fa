@@ -499,7 +499,10 @@ impl Walker<'_> {
 		let object_fields: Vec<FieldEntry> = object
 			.map(|object| self.s.types.fields_of(object).to_vec())
 			.unwrap_or_default();
-		// each field: its type, its default checked against it (every visit)
+		// each field: its type, its default checked against it (every visit),
+		// and its binding, declared on the first visit before the later
+		// defaults, which may read it
+		let first = self.a.type_of(pattern).is_unset();
 		let mut elements = Vec::new();
 		for field in fields.iter() {
 			let text = tree.name(field.name);
@@ -534,10 +537,18 @@ impl Walker<'_> {
 				}
 				self.refuse_taken_parameters(before);
 			}
-			if let Some(nested) = field.nested {
-				self.destructure(nested, bound_ty, kind, None, names);
-			}
-			elements.push((field, found, field_ty, bound_ty));
+			let symbol = match field.nested {
+				Some(nested) => {
+					self.destructure(nested, bound_ty, kind, None, names);
+					None
+				}
+				None if first => {
+					let name = field.alias.unwrap_or(field.name);
+					self.declare_pattern_name(pattern, name, bound_ty, kind, names)
+				}
+				None => None,
+			};
+			elements.push((field, found, field_ty, symbol));
 		}
 		let rest_ty = match object {
 			Some(_) => {
@@ -568,7 +579,7 @@ impl Walker<'_> {
 				}
 			}
 			let mut infos = Vec::with_capacity(elements.len());
-			for &(field, found, field_ty, bound_ty) in &elements {
+			for &(field, found, field_ty, symbol) in &elements {
 				let text = w.tree.name(field.name).to_string();
 				if found.is_none() && field.default.is_none() && object.is_some() {
 					let message = format!(
@@ -579,13 +590,9 @@ impl Walker<'_> {
 						w.diagnostic_at(&E_DST_3, syntax::name_span(field.name), message);
 					w.report(diagnostic);
 				}
-				let binding = match field.nested {
-					Some(nested) => PatternBinding::Nested(nested),
-					None => {
-						let name = field.alias.unwrap_or(field.name);
-						w.declare_pattern_name(pattern, name, bound_ty, kind, names)
-							.map_or(PatternBinding::None, PatternBinding::Symbol)
-					}
+				let binding = match (field.nested, symbol) {
+					(Some(nested), _) => PatternBinding::Nested(nested),
+					(None, symbol) => symbol.map_or(PatternBinding::None, PatternBinding::Symbol),
 				};
 				let field_sym = w.s.types.syms.intern(&text);
 				infos.push(PatternElement {

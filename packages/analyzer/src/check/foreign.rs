@@ -22,10 +22,10 @@ use std::sync::Arc;
 use rustc_hash::FxHashSet;
 use smallvec::SmallVec;
 
-use crate::analysis::{ExternCall, ForeignArg};
+use crate::analysis::{Argument, ExternCall, ForeignArg};
 use crate::check::Walker;
 use crate::diagnostics::codes::advanced::{
-	FFI001, FFI002, FFI003, FFI005, FFI006, FFI008, FFI009, FFI010, FFI011,
+	FFI001, FFI002, FFI003, FFI005, FFI006, FFI008, FFI009, FFI010, FFI011, MEM002, REF013,
 };
 use crate::diagnostics::codes::types::{TY003, TY007};
 use crate::flow::{Place, Step};
@@ -944,6 +944,95 @@ impl Walker<'_> {
 		for &value in values {
 			self.consume_local(value, true);
 		}
+	}
+
+	/// The arguments `given` a call consumes, taken when it runs, after every
+	/// argument was read: another of its `arguments` (a method's receiver
+	/// included) that designates what one takes is a second move when it is
+	/// consumed too (`both(tasks, tasks)`: `MEM002`), else a reference the
+	/// callee may outlive (`read(holder.values, holder)`: `REF013`), unless
+	/// the signature relates them. A value loaded when it is read (a number)
+	/// is read before.
+	pub(crate) fn move_arguments(
+		&mut self,
+		call: NodeId,
+		given: &[NodeId],
+		arguments: &[Argument],
+	) {
+		if given.is_empty() {
+			return;
+		}
+		let designated = self.designated_arguments(arguments);
+		let mut reported = false;
+		for &value in given {
+			let mark = self.taken_mark();
+			self.consume_local(value, true);
+			let taken = self.taken_since(mark);
+			if reported || taken.is_empty() {
+				continue;
+			}
+			for (other, places, receiver) in &designated {
+				let overlap = places
+					.iter()
+					.copied()
+					.find(|&place| taken.iter().any(|&taken| self.may_overlap(place, taken)));
+				// a reference parameter declared into the taken one (`item: Item in shelf.items`)
+				let Some(place) = overlap.filter(|_| {
+					*other != value && !self.declared_reference_overlap(call, Some(value), *other)
+				}) else {
+					continue;
+				};
+				let text = self.tree.text(value.index()).to_string();
+				let other_text = match receiver {
+					true => self.place_text(place),
+					false => self.tree.text(other.index()).to_string(),
+				};
+				let (code, consequence) = if given.contains(other) {
+					(&MEM002, "a value that can't be copied has one owner, so it can't be given twice: give it once".to_string())
+				} else {
+					(
+						&REF013,
+						format!(
+							"the function it calls owns `{text}` and may move it while `{other_text}` is read: give a copy (`copy {other_text}`), or compute what the call needs from it first with `let`"
+						),
+					)
+				};
+				let message = format!(
+					"this call takes `{text}`, and its argument `{other_text}` overlaps it (the same value, a part of it, or a value holding it): {consequence}"
+				);
+				let diagnostic = self.diagnostic(code, *other, message);
+				self.report_flow(diagnostic);
+				reported = true;
+				break;
+			}
+		}
+	}
+
+	/// What the arguments of a call designate, read once before it takes
+	/// any: each given or variadic value that isn't loaded when it is read,
+	/// and the receiver of a method (`a.b` in `a.b.method(…)`: `true`).
+	fn designated_arguments(
+		&mut self,
+		arguments: &[Argument],
+	) -> SmallVec<[(NodeId, Vec<PlaceId>, bool); 4]> {
+		let mut designated = SmallVec::new();
+		for argument in arguments {
+			let values = match argument {
+				Argument::Given(value) => std::slice::from_ref(value),
+				Argument::Variadic(values) => values.as_slice(),
+				Argument::Receiver(callee) => {
+					designated.push((*callee, self.callee_receiver_places(*callee), true));
+					continue;
+				}
+				Argument::Default | Argument::Missing => continue,
+			};
+			for &value in values {
+				if !self.is_loaded(self.a.type_of(value)) {
+					designated.push((value, self.places_of(value), false));
+				}
+			}
+		}
+		designated
 	}
 
 	/// A default value may read the parameters before it, never take one:

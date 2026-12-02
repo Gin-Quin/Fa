@@ -10,7 +10,7 @@ use crate::check::Walker;
 use crate::diagnostics::codes::analyzer::AN001;
 use crate::diagnostics::codes::types::{FN043, TY008};
 use crate::diagnostics::codes::values::E_DECL_1;
-use crate::ids::{BuiltinId, NodeId, TypeId};
+use crate::ids::{BuiltinId, NodeId, Sym, SymbolId, TypeId};
 use crate::symbols::{Resolution, SymbolKind};
 use crate::syntax::{self, Name, NodeList, TemplateParts, View};
 
@@ -56,6 +56,24 @@ impl Walker<'_> {
 		self.template_type(n, parts)
 	}
 
+	/// The symbol `sym` names here, but the parameters after the pattern
+	/// being destructured (`Walker::later_parameters`): not declared yet
+	/// there, the name is looked up around the function.
+	fn lookup_visible(&self, sym: Sym) -> Option<SymbolId> {
+		let mut scope = self.body.scope;
+		loop {
+			let symbol = self.a.symbols.lookup(scope, sym)?;
+			if !self.later_parameters.contains(&symbol) {
+				return Some(symbol);
+			}
+			scope = self
+				.a
+				.symbols
+				.scope(self.a.symbols.symbol(symbol).scope)
+				.parent?;
+		}
+	}
+
 	/// A name in value position: a local, then the prelude (`E-DECL-1` otherwise).
 	pub(super) fn check_name(&mut self, n: NodeId, name: Name) -> TypeId {
 		let ty = self.memo(n, |w| {
@@ -69,7 +87,7 @@ impl Walker<'_> {
 				return ty;
 			}
 			let sym = w.s.types.syms.intern(text);
-			if let Some(symbol) = w.a.symbols.lookup(w.body.scope, sym) {
+			if let Some(symbol) = w.lookup_visible(sym) {
 				w.set_resolution(n, Resolution::Local(symbol));
 				// a key-set parameter: the iterable of an `@for` (fields.rs)
 				w.check_key_set_read(n, symbol);

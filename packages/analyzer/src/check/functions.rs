@@ -767,10 +767,17 @@ impl Walker<'_> {
 			cx.ref_owner = ref_owner;
 		}
 		// a default value runs inside the function: its errors and effects
-		// are the function's (defining-functions.md), as a pattern's are
+		// are the function's (defining-functions.md), as a pattern's are; a
+		// pattern sees the parameters before it only, as when declared
+		let symbols: Vec<SymbolId> = params.iter().map(|(param, _)| param.symbol).collect();
+		let outer_later = std::mem::take(&mut self.later_parameters);
 		for (pattern, symbol) in patterns {
+			let position = symbols.iter().position(|&other| other == symbol);
+			self.later_parameters =
+				position.map_or(Vec::new(), |position| symbols[position + 1..].to_vec());
 			self.destructure_parameter(pattern, symbol);
 		}
+		self.later_parameters = outer_later;
 		for (default, expected, quiet, annotation) in defaults {
 			self.quiet += u32::from(quiet);
 			let before = self.body.flow.clone();

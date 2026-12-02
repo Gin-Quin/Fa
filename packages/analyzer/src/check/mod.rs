@@ -549,6 +549,9 @@ pub struct Walker<'s> {
 	/// The tasks each closure may cancel (`FnCx::cancels`), by lambda and
 	/// declaration node.
 	pub(crate) closure_cancels: FxHashMap<NodeId, SmallVec<[SymbolId; 1]>>,
+	/// While a parameter's pattern is destructured, the parameters after it:
+	/// its defaults can't see them (`Walker::lookup_visible`).
+	pub(crate) later_parameters: Vec<SymbolId>,
 	/// The local functions (by declaration) whose body calls them while its
 	/// captured effects are being collected: walked again (`functions.rs`).
 	pub(crate) recursive_closures: rustc_hash::FxHashSet<NodeId>,
@@ -829,6 +832,7 @@ pub fn analyze(session: &mut Session, file: FileId) {
 		relation_pool_places: rustc_hash::FxHashSet::default(),
 		closure_effects: WalkerMap::default(),
 		closure_cancels: FxHashMap::default(),
+		later_parameters: Vec::new(),
 		recursive_closures: rustc_hash::FxHashSet::default(),
 		walking_functions: Vec::new(),
 		walked_functions: Vec::new(),

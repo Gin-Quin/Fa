@@ -86,7 +86,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 
 	/// The slot holding the source of a `state` value: a global at the top
 	/// level, created on first use; in a function, the second field of the
-	/// value's cell (`state_cell`), or a null source for a copy of the value.
+	/// value's cell (`state_cell`), or a null source for a slot bound without
+	/// its source (a parallel loop's view of the locals around it).
 	fn source_slot(&mut self, symbol: SymbolId) -> Result<PointerValue<'ctx>, Error> {
 		if let Some(&slot) = self.reactive_sources.get(&symbol) {
 			return Ok(slot);
@@ -136,6 +137,24 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let source = builder.build_struct_gep(self.state_cell_type(repr), pointer, 1, "source")?;
 		self.reactive_sources.insert(symbol, source);
 		Ok(Slot { pointer, repr })
+	}
+
+	/// The slot of a copy of a captured local (an escaping function value's,
+	/// a detached task's): a `state` value's is a cell too, with no source,
+	/// so that a capture of its address designates a source.
+	pub(crate) fn captured_copy_slot(
+		&mut self,
+		symbol: SymbolId,
+		repr: Repr,
+	) -> Result<Slot<'ctx>, Error> {
+		if self.analysis.symbols.symbol(symbol).kind != SymbolKind::Reactive {
+			return self.alloca(repr, "captured");
+		}
+		let slot = self.state_cell(symbol, repr)?;
+		let source = self.reactive_sources[&symbol];
+		self.builder
+			.build_store(source, self.pointer_type().const_null())?;
+		Ok(slot)
 	}
 
 	/// The address a borrowed environment, a kept `start do` or an observer

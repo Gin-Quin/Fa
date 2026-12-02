@@ -127,7 +127,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			}
 			let repr = self.repr_of(data.ty, data.decl_node.index())?;
 			let value = self.builder.build_load(self.llvm_type(repr), pointer, "")?;
-			let slot = self.alloca(repr, "captured")?;
+			let slot = self.captured_copy_slot(symbol, repr)?;
 			self.builder.build_store(slot.pointer, value)?;
 			saved.push((symbol, self.slots.insert(symbol, slot)));
 		}

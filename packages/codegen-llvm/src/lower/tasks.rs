@@ -2193,7 +2193,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			for (index, (symbol, slot)) in captures.iter().enumerate() {
 				let parameter = function.get_nth_param(index as u32).expect("a capture");
 				if detached {
-					let own = this.alloca(slot.repr, "captured")?;
+					let own = this.captured_copy_slot(*symbol, slot.repr)?;
 					this.builder.build_store(own.pointer, parameter)?;
 					this.slots.insert(*symbol, own);
 					if this.needs_drop(own.repr) {

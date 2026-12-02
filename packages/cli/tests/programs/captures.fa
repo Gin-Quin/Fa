@@ -25,10 +25,35 @@ async function started = (): String => {
 	"{result} {name} {greeting}"
 }
 
+-- a callback of an escaping function value, and of a detached task, read
+-- their copy of the value (a copy has no source)
+function makeCounting = (): Reader => {
+	state count = 1
+	() => {
+		mutable seen = 0
+		apply(() => { seen = count + 1 })
+		seen
+	}
+}
+let counting = makeCounting()
+state trigger = 0
+watch { console.log("trigger {trigger} {counting()}") }
+trigger = 1
+async function detached = (): String => {
+	state name = "kept"
+	start do {
+		apply(() => console.log("{name} copy"))
+	}
+	await Task.yield()
+	name = "changed"
+	name
+}
+
 -- the statements of the entry function are the outermost running code: a
 -- write is flushed after its statement
 export async function = () => {
 	console.log(await started())
+	console.log(await detached())
 	state count = 1
 	derived double = count * 2
 	watch { console.log("watched {count}") }
@@ -57,7 +82,11 @@ export async function = () => {
 	})
 }
 
+-- prints: trigger 0 2
+-- prints: trigger 1 2
 -- prints: inner inner inner!
+-- prints: kept copy
+-- prints: changed
 -- prints: watched 1
 -- prints: 6 2 4
 -- prints: watched 12

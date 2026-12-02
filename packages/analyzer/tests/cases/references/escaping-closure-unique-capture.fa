@@ -82,7 +82,7 @@ function chooseConverted = (first: Callback): Callback => {
 }
 function chooseMapped = (first: Callback): Callback => {
 	let values: Map<String, Callback> = [("key", first)]
-	values["key"] catch _ => () => 0
+	values["key"]
 }
 function makeLooped = (): Callback => {
 	let resource = Resource { value = 12 }

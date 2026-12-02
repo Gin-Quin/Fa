@@ -20,6 +20,7 @@
 use std::sync::Arc;
 
 use rustc_hash::FxHashSet;
+use smallvec::SmallVec;
 
 use crate::analysis::{ExternCall, ForeignArg};
 use crate::check::Walker;
@@ -65,6 +66,35 @@ const C_INTEGERS: [(&str, u32, bool); 18] = [
 	("WChar", 32, true),
 	("Bool", 1, false),
 ];
+
+/// What a later reader reads ([`Walker::reads_of`]): per owner, the places
+/// of its chains of fields, or `None` for the whole value.
+#[derive(Default)]
+pub(crate) struct ReaderReads {
+	owners: rustc_hash::FxHashMap<SymbolId, Option<SmallVec<[PlaceId; 2]>>>,
+	/// It calls a function value whose closures are not known.
+	everything: bool,
+}
+
+impl ReaderReads {
+	/// `owner` read at `places`, or whole (no place).
+	fn add(&mut self, owner: SymbolId, places: &[PlaceId]) {
+		let read = self
+			.owners
+			.entry(owner)
+			.or_insert_with(|| Some(SmallVec::new()));
+		match read {
+			Some(read) if !places.is_empty() => {
+				for &place in places {
+					if !read.contains(&place) {
+						read.push(place);
+					}
+				}
+			}
+			_ => *read = None,
+		}
+	}
+}
 
 impl Walker<'_> {
 	/// Whether the file being analyzed is a foreign file (`*.foreign.fa`).
@@ -1032,6 +1062,7 @@ impl Walker<'_> {
 			self.a.moved_reads.insert(value);
 		}
 		if root == value {
+			let whole = self.places.symbol(symbol);
 			if owned
 				&& !self
 					.body
@@ -1039,7 +1070,10 @@ impl Walker<'_> {
 					.consumed
 					.iter()
 					.any(|&(other, _)| other == symbol)
+				&& (self.is_module_level(symbol)
+					|| !self.refuse_moving_read(symbol, &[whole], value, true))
 			{
+				self.record_move(whole, value);
 				self.body.flow.consumed.push((symbol, value));
 			}
 			return;
@@ -1068,7 +1102,11 @@ impl Walker<'_> {
 			self.report_flow(diagnostic);
 			return;
 		}
+		if !self.is_module_level(symbol) && self.refuse_moving_read(symbol, &places, value, true) {
+			return;
+		}
 		for place in places {
+			self.record_move(place, value);
 			if !self
 				.body
 				.flow
@@ -1079,6 +1117,253 @@ impl Walker<'_> {
 				self.body.flow.moved_fields.push((place, value));
 			}
 		}
+	}
+
+	/// `MEM002` for each value moved out of a module-level value that code
+	/// which may run later reads (`Walker::refuse_moving_read`), once the walk has
+	/// seen every reader: the bodies of the module's functions are walked
+	/// after the top-level code, and they live as long as the program.
+	pub(crate) fn refuse_pinned_moves(&mut self) {
+		let mut moved: Vec<NodeId> = self.a.moved_reads.iter().copied().collect();
+		moved.sort_unstable();
+		for value in moved {
+			if let Some(Resolution::Local(symbol)) = self
+				.field_chain_root(value)
+				.map(|root| self.a.resolution(root))
+				&& self.is_module_level(symbol)
+			{
+				let places = self.places_of(value);
+				self.refuse_moving_read(symbol, &places, value, false);
+			}
+		}
+	}
+
+	/// `MEM002` when the move of `symbol`'s value, or of fields of it
+	/// (`places`), at `value` takes what code that may run later still reads
+	/// (`Walker::pin`): a value that can't be copied has no copy to leave it.
+	/// `alive`: only a reader still alive at this point of the flow counts
+	/// (its scope is open, its subscription not stopped). True when refused.
+	pub(crate) fn refuse_moving_read(
+		&mut self,
+		symbol: SymbolId,
+		places: &[PlaceId],
+		value: NodeId,
+		alive: bool,
+	) -> bool {
+		let readers = self
+			.borrowing_read_later
+			.get(&symbol)
+			.cloned()
+			.unwrap_or_default();
+		let Some(reader) = readers.into_iter().find(|&reader| {
+			(!alive || self.reader_alive(reader)) && self.reader_reads(reader, symbol, places)
+		}) else {
+			return false;
+		};
+		let text = self.tree.text(value.index()).to_string();
+		let reader_text = match self.a.functions.get(&reader).map(|info| info.symbol) {
+			Some(Some(function)) => format!(
+				"the function `{}`",
+				self.s
+					.types
+					.syms
+					.resolve(self.a.symbols.symbol(function).name)
+			),
+			Some(None) => "a function".to_string(),
+			None if matches!(self.view(reader), View::Do(_)) => "the started block".to_string(),
+			None if self.a.watches.contains_key(&reader) => "the `watch` block".to_string(),
+			None => "the `derived` value".to_string(),
+		};
+		let message = format!(
+			"`{text}` can't be moved: {reader_text} (line {}) reads it and may run later, and it can't be copied: move it where nothing reads it afterwards",
+			self.line_of(reader)
+		);
+		let diagnostic =
+			self.diagnostic(&crate::diagnostics::codes::advanced::MEM002, value, message);
+		self.report_flow(diagnostic);
+		true
+	}
+
+	/// Whether a `watch` block or a `derived` value may still run here: it
+	/// was given to a subscription (which may be kept elsewhere, and whose
+	/// stop on every path the flow doesn't know), or the scope it is
+	/// declared in is open.
+	fn reader_alive(&self, reader: NodeId) -> bool {
+		let watch = self.a.watches.get(&reader);
+		if watch.is_some_and(|watch| watch.subscription) {
+			return true;
+		}
+		let body = watch.map_or(reader, |watch| watch.body);
+		let declared = (self.a.symbols.scope_of_owner(body))
+			.and_then(|scope| self.a.symbols.scope(scope).parent);
+		let mut scope = Some(self.body.scope);
+		while scope.is_some() && scope != declared {
+			scope = scope.and_then(|scope| self.a.symbols.scope(scope).parent);
+		}
+		declared.is_none() || scope.is_some()
+	}
+
+	/// Whether the code of `reader` may read one of `places` of `symbol`
+	/// (`Walker::reader_places`, found once per reader).
+	fn reader_reads(&mut self, reader: NodeId, symbol: SymbolId, places: &[PlaceId]) -> bool {
+		let reads = match self.reader_places.remove(&reader) {
+			Some(reads) => reads,
+			None => self.reads_of(reader),
+		};
+		let read = reads.everything
+			|| reads.owners.get(&symbol).is_some_and(|read| {
+				read.as_ref().is_none_or(|read| {
+					read.iter()
+						.any(|&read| places.iter().any(|&moved| self.may_overlap(read, moved)))
+				})
+			});
+		self.reader_places.insert(reader, reads);
+		read
+	}
+
+	/// What the code of `reader` reads, in one walk: a name or a chain of
+	/// fields of one reads its places, as places of the owners they designate
+	/// (`Walker::owner_places`; the whole owners when they are not known); a
+	/// function (a local function, a value of a function type) reads the
+	/// owners its closures capture, whole; a function value whose closures
+	/// are not known reads everything.
+	fn reads_of(&mut self, reader: NodeId) -> ReaderReads {
+		let mut reads = ReaderReads::default();
+		let mut pending = vec![reader];
+		while let Some(node) = pending.pop() {
+			let Some(root) = self.field_chain_root(node) else {
+				self.tree.nodes[node.index()]
+					.for_each_child(|child| pending.push(NodeId::new(child)));
+				continue;
+			};
+			let Resolution::Local(local) = self.a.resolution(root) else {
+				continue;
+			};
+			match self.function_captures(node, local) {
+				Some(captures) => {
+					for capture in captures {
+						for owner in self.owner_roots(capture) {
+							reads.add(owner, &[]);
+						}
+					}
+				}
+				None => reads.everything = true,
+			}
+			let places = self.places_of(node);
+			let mut owned: SmallVec<[PlaceId; 2]> = SmallVec::new();
+			for &place in &places {
+				let designated = self.owner_places(place);
+				if designated.is_empty() {
+					owned.clear();
+					break;
+				}
+				owned.extend(designated);
+			}
+			if owned.is_empty() {
+				for owner in self.owner_roots(local) {
+					reads.add(owner, &[]);
+				}
+			}
+			for place in owned {
+				if let Some(owner) = self.place_symbol(place) {
+					reads.add(owner, &[place]);
+				}
+			}
+		}
+		reads
+	}
+
+	/// The places of owners `place` designates: a place rooted at an alias
+	/// (a `use`, a loop item, a `when … as` binding, a reference parameter)
+	/// is the place the alias designates with the same steps after it, until
+	/// the root is an owner. Empty when what an alias designates is not known.
+	fn owner_places(&mut self, place: PlaceId) -> SmallVec<[PlaceId; 2]> {
+		let mut owned = SmallVec::new();
+		let mut pending: SmallVec<[PlaceId; 2]> = smallvec::smallvec![place];
+		let mut visited: SmallVec<[SymbolId; 4]> = SmallVec::new();
+		while let Some(place) = pending.pop() {
+			// a reference parameter: its owner (references.rs)
+			let place = self.canonical_reference_place(place);
+			let Some(root) = self.place_symbol(place) else {
+				return SmallVec::new();
+			};
+			let targets = match self.a.symbols.symbol(root).kind {
+				SymbolKind::Use
+				| SymbolKind::MutableUse
+				| SymbolKind::LoopVariable { copy: false } => self.symbol_places(root),
+				SymbolKind::PatternBinding => self
+					.pattern_binding_places
+					.get(&root)
+					.cloned()
+					.unwrap_or_default(),
+				_ => {
+					owned.push(self.without_payloads(place));
+					continue;
+				}
+			};
+			if visited.contains(&root) {
+				return SmallVec::new();
+			}
+			visited.push(root);
+			let steps = self.place_steps(place);
+			let mut known = false;
+			for target in targets {
+				if self.place_symbol(target) == Some(root) {
+					continue;
+				}
+				known = true;
+				let mut target = target;
+				for &step in &steps {
+					target = self.places.child(target, step);
+				}
+				pending.push(target);
+			}
+			if !known {
+				return SmallVec::new();
+			}
+		}
+		owned
+	}
+
+	/// `place` without its union payload steps (`Step::Payload`, a `when`
+	/// binding's place): a member's fields are the subject's own storage, so
+	/// a move of `subject.field` reaches a read of `subject.Payload(member).field`.
+	fn without_payloads(&mut self, place: PlaceId) -> PlaceId {
+		let steps = self.place_steps(place);
+		if !steps.iter().any(|step| matches!(step, Step::Payload(_))) {
+			return place;
+		}
+		let mut stripped = self.places.root(self.places.get(place).root);
+		for step in steps {
+			if !matches!(step, Step::Payload(_)) {
+				stripped = self.places.child(stripped, step);
+			}
+		}
+		stripped
+	}
+
+	/// The locals reading `symbol` at `node` may run code over: what a local
+	/// function or a function value's closures capture (none for any other
+	/// value); `None` when those closures are not known.
+	fn function_captures(&mut self, node: NodeId, symbol: SymbolId) -> Option<Vec<SymbolId>> {
+		let data = self.a.symbols.symbol(symbol);
+		if data.kind == SymbolKind::Function {
+			let declaration = self.direct_function(symbol)?;
+			return Some(self.a.functions.get(&declaration)?.captures.clone());
+		}
+		if !matches!(self.s.types.kind(data.ty), TypeKind::Function(_)) {
+			return Some(Vec::new());
+		}
+		let origins = self.evaluated_origins(node);
+		if origins.opaque {
+			return None;
+		}
+		let captures = (origins.closures.iter())
+			.filter_map(|closure| closure.callable.local())
+			.filter_map(|closure| self.a.functions.get(&closure))
+			.flat_map(|info| info.captures.iter().copied())
+			.collect();
+		Some(captures)
 	}
 
 	/// The name at the root of a place a value that can't be copied is taken

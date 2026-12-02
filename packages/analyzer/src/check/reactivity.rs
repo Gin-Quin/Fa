@@ -144,7 +144,7 @@ impl Walker<'_> {
 		if let Some(cx) = &cx {
 			self.finish_captures(cx, node, None);
 			// it runs again later: what it reads is never moved (moves.rs)
-			self.note_read_later(&cx.captures);
+			self.note_read_later(&cx.captures, Some(node));
 			// the reactive values it may write lose their facts between statements
 			if kind == ReactiveBody::Watch {
 				for entry in &cx.effects {
@@ -1472,7 +1472,7 @@ impl Pass {
 					_ => None,
 				};
 				// a `use` alias or a `for` variable: the place it designates
-				if w.is_alias(symbol)
+				if w.is_reference_symbol(symbol)
 					&& let [alias] = w.evaluated_origins(n).places.as_slice()
 					&& let Some(path) = w.flow_path(*alias)
 				{

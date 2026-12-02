@@ -169,6 +169,11 @@ pub struct FnCx {
 	pub uncovered: bool,
 	/// The locals of enclosing functions it reads or writes (`FnInfo::captures`).
 	pub captures: Vec<SymbolId>,
+	/// Those of its captures that a local function declared outside it reads
+	/// when it calls it (directly, or through a function declared inside it),
+	/// with that function: it reads them where they are, not a copy of this
+	/// one (`CONC017`, tasks.rs).
+	pub called_captures: Vec<(SymbolId, SymbolId)>,
 	/// Its declared requirements, in signature order (`requirements.rs`).
 	pub requires: Vec<(crate::types::Requirement, SymbolId)>,
 	/// A single-expression named function infers the requirements of its calls.
@@ -217,6 +222,7 @@ impl FnCx {
 			signature_node: None,
 			uncovered: false,
 			captures: Vec::new(),
+			called_captures: Vec::new(),
 			requires: Vec::new(),
 			infers_requires: false,
 			inferred_requires: Vec::new(),
@@ -586,13 +592,20 @@ pub struct Walker<'s> {
 	pub(crate) read_later: rustc_hash::FxHashSet<SymbolId>,
 	/// The subset of `read_later` whose later reader borrows the binding's own
 	/// native storage (module functions, local function values, started blocks
-	/// and calls, `watch`, `derived`, non-lambda closures): never storage-moved.
-	pub(crate) borrowing_read_later: rustc_hash::FxHashSet<SymbolId>,
+	/// and calls, `watch`, `derived`, non-lambda closures): never storage-moved,
+	/// and a value that can't be copied can't move while one of the readers
+	/// it lists may still read it (`Walker::pin`).
+	pub(crate) borrowing_read_later: FxHashMap<SymbolId, smallvec::SmallVec<[NodeId; 1]>>,
+	/// What such a reader reads, found once per reader (`Walker::reader_reads`).
+	pub(crate) reader_places: FxHashMap<NodeId, foreign::ReaderReads>,
 	/// The effects written in each function's signature, by lambda node.
 	pub(crate) declared_effect_sets: FxHashMap<NodeId, crate::ids::EffectSetId>,
 	/// The captured locals each closure writes, with the write (by lambda
 	/// node): `REF021` if it escapes.
 	pub(crate) closure_writes: FxHashMap<NodeId, Vec<(SymbolId, NodeId)>>,
+	/// The captures each function reaches through a local function declared
+	/// outside it (`FnCx::called_captures`), by lambda and declaration node.
+	pub(crate) called_captures: FxHashMap<NodeId, Vec<(SymbolId, SymbolId)>>,
 	/// The locals each node reads (`moves.rs`): a name, a name through a
 	/// `use` alias or `when ... as` binding, a call of a local function that
 	/// captures them.
@@ -604,6 +617,8 @@ pub struct Walker<'s> {
 	pub(crate) storage_only_sites: rustc_hash::FxHashSet<NodeId>,
 	/// The subject root local(s) each `when ... as` `PatternBinding` aliases.
 	pub(crate) pattern_binding_roots: FxHashMap<SymbolId, smallvec::SmallVec<[SymbolId; 2]>>,
+	/// The places of the subject each such binding designates (`Walker::owner_places`).
+	pub(crate) pattern_binding_places: FxHashMap<SymbolId, Vec<PlaceId>>,
 	/// Point-of-use owner roots captured by each closure (`finish_captures`).
 	pub(crate) lambda_capture_roots: FxHashMap<NodeId, smallvec::SmallVec<[SymbolId; 2]>>,
 	/// Monotonic union of owner roots designated by each reference alias across
@@ -816,7 +831,8 @@ pub fn analyze(session: &mut Session, file: FileId) {
 		lambda_call_writes: None,
 		callee_name_node: None,
 		read_later: rustc_hash::FxHashSet::default(),
-		borrowing_read_later: rustc_hash::FxHashSet::default(),
+		borrowing_read_later: FxHashMap::default(),
+		reader_places: FxHashMap::default(),
 		parallel: Vec::new(),
 		parallel_callbacks: rustc_hash::FxHashSet::default(),
 		parallel_views: Vec::new(),
@@ -830,6 +846,7 @@ pub fn analyze(session: &mut Session, file: FileId) {
 		copy_sites: rustc_hash::FxHashSet::default(),
 		storage_only_sites: rustc_hash::FxHashSet::default(),
 		pattern_binding_roots: FxHashMap::default(),
+		pattern_binding_places: FxHashMap::default(),
 		lambda_capture_roots: FxHashMap::default(),
 		alias_all_roots: FxHashMap::default(),
 		let_bindings: Vec::new(),
@@ -837,6 +854,7 @@ pub fn analyze(session: &mut Session, file: FileId) {
 		thrown_values: Vec::new(),
 		effect_types: FxHashMap::default(),
 		closure_writes: FxHashMap::default(),
+		called_captures: FxHashMap::default(),
 		rejected_effect_roots: rustc_hash::FxHashSet::default(),
 		modules: modules::ModuleState::default(),
 		comptime_evaluated: rustc_hash::FxHashSet::default(),
@@ -1297,7 +1315,7 @@ impl Walker<'_> {
 				});
 				let assignable = match self.a.resolution(n) {
 					// a `use` alias or a `for` variable writes the place it designates
-					Resolution::Local(symbol) if self.is_alias(symbol) => {
+					Resolution::Local(symbol) if self.writes_through(symbol) => {
 						self.alias_writable(symbol)
 					}
 					Resolution::Local(symbol) => {

@@ -702,7 +702,7 @@ impl Walker<'_> {
 			return false;
 		}
 		match self.a.resolution(self.strip_groups(holder)) {
-			Resolution::Local(symbol) => !self.is_reference_symbol(symbol),
+			Resolution::Local(symbol) => !self.writes_through(symbol),
 			_ => false,
 		}
 	}
@@ -1316,25 +1316,6 @@ impl Walker<'_> {
 		self.relations.by_type.get(&(ty, sym)).copied()
 	}
 
-	/// Whether a symbol designates an element of a collection: a `use`, a
-	/// loop variable over a collection, a parameter typed `T in c`.
-	pub(crate) fn is_reference_symbol(&self, symbol: SymbolId) -> bool {
-		let entry = self.a.symbols.symbol(symbol);
-		match entry.kind {
-			SymbolKind::Use | SymbolKind::MutableUse | SymbolKind::LoopVariable { copy: false } => {
-				true
-			}
-			SymbolKind::Parameter { .. } => match self.view(entry.decl_node) {
-				View::Assignment {
-					annotation: Some(annotation),
-					..
-				} => self.contains_reference_type(annotation),
-				_ => false,
-			},
-			_ => false,
-		}
-	}
-
 	/// Whether a type expression contains stored references before erasure.
 	/// Follow resolved alias declarations (including imported summaries), not
 	/// structural TypeIds: `Array<Node in nodes>` and `Array<Node>` erase to
@@ -1463,7 +1444,7 @@ impl Walker<'_> {
 				let Resolution::Local(symbol) = self.a.resolution(target) else {
 					return;
 				};
-				if !self.is_reference_symbol(symbol) {
+				if !self.writes_through(symbol) {
 					return;
 				}
 				let value = self.strip_groups(value);
@@ -1523,7 +1504,7 @@ impl Walker<'_> {
 		let active = match self.view(holder_node) {
 			View::Name(_) => match self.a.resolution(holder_node) {
 				Resolution::Local(symbol) => {
-					self.is_reference_symbol(symbol)
+					self.writes_through(symbol)
 						|| self.a.symbols.symbol(symbol).kind == SymbolKind::SelfParameter
 				}
 				_ => true,

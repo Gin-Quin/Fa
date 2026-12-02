@@ -17,8 +17,8 @@ function nestedUndeclared = ({ inner { count = try failing() } }: Outer): Intege
 function inferred = ({ count = try failing() }: First): Integer => count
 let value = inferred(First { count = none }) -- error: E-ERR-3
 
--- a pattern's default reads the parameters before it only, as a
--- parameter's default does
-function laterParameter = ({ count = later }: First, later: Integer): Integer => count -- error: FN020
-function cycle = ({ count = later }: First, later: Integer = count): Integer => count -- error: FN020
-function nestedLater = ({ inner { count = later } }: Outer, later: Integer): Integer => count -- error: FN020
+-- a pattern's default sees the parameters before it only: a later one is
+-- not declared yet there
+function laterParameter = ({ count = later }: First, later: Integer): Integer => count -- error: E-DECL-1
+function cycle = ({ count = later }: First, later: Integer = count): Integer => count -- error: E-DECL-1
+function nestedLater = ({ inner { count = later } }: Outer, later: Integer): Integer => count -- error: E-DECL-1

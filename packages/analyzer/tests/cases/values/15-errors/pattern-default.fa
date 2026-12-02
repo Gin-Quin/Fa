@@ -16,6 +16,22 @@ function inferred = ({ count = try failing() }: First): Integer => count
 -- a later default and a later pattern read an earlier pattern's bindings
 function earlier = ({ count = try failing() }: First, { count as second = count + 2 }: First, value: Integer = count + 1): Integer throws Failure => value + second
 
+-- a name of a later parameter in a pattern's default is what it names
+-- there: a value around the function, a local of the default
+let later = 7
+function outer = ({ count = later }: First, later: Integer = count + 1): Integer => count + later
+function outerGiven = ({ count = later }: First, later: Integer): Integer => count * 10 + later
+function local = ({ count = do {
+	let later = 7
+	later
+} }: First, later: Integer): Integer => count + later
+type Second = { action: ((Integer) => Integer)? }
+function lambda = ({ action = (later: Integer) => later + 1 }: Second, later: Integer): Integer => action(later)
+
+console.log(outer(First { count = none })) -- prints: 15
+console.log(outerGiven(First { count = none }, 9)) -- prints: 79
+console.log(local(First { count = none }, 2)) -- prints: 9
+console.log(lambda(Second { action = none }, 2)) -- prints: 3
 console.log(declared(First { count = none }) catch _error => -1) -- prints: -1
 console.log(declared(First { count = 2 }) catch _error => -1) -- prints: 2
 console.log(nested(Outer { inner = First { count = none } }) catch _error => -2) -- prints: -2

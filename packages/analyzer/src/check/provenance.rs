@@ -397,16 +397,9 @@ impl Walker<'_> {
 	}
 
 	pub(super) fn project_origins(&self, mut origins: ValueOrigins, step: Step) -> ValueOrigins {
-		// a union member's data is its value: its literal adds no step
-		if let Step::Payload(_) = step {
-			return origins;
-		}
 		origins.closures.retain_mut(|closure| {
-			// the closures a parameter carries may be anywhere in its value,
-			// unless it was placed at a known projection
-			if matches!(closure.callable, CallableOrigin::Parameter(_))
-				&& closure.projection.is_empty()
-			{
+			// the closures a parameter carries may be anywhere in its value
+			if matches!(closure.callable, CallableOrigin::Parameter(_)) {
 				return true;
 			}
 			let Some(first) = closure.projection.first() else {

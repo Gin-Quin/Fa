@@ -3188,26 +3188,28 @@ impl Walker<'_> {
 		}
 		for symbol in captured {
 			// the closure holds its own copy (copied_params.rs), never of a
-			// resource, which would then have two owners (decisions.md,
-			// "Parameters/captures"; a task moves in, the local is consumed)
+			// unique value, which a closure called again would give twice
+			// (decisions.md, "Parameters/captures"; decided by Fable,
+			// 2026-12-02): it doesn't move in
 			let ty = self.a.symbols.symbol(symbol).ty;
 			self.note_generic_copy(lambda, ty);
-			if closure
-				&& self.s.types.contains_resource(ty)
-				&& self.reported_once.insert((lambda, "MEM003"))
-			{
-				let name = self
-					.s
-					.types
-					.syms
-					.resolve(self.a.symbols.symbol(symbol).name);
-				let message = format!(
-					"this escaping closure captures `{name}`, which is or owns a resource (a type with `destroy`): a closure that escapes can't own it, even at its last use. Keep the closure nonescaping, or pass the value to it as an argument"
-				);
-				let diagnostic =
-					self.diagnostic(&crate::diagnostics::codes::advanced::MEM003, at, message);
-				self.report(diagnostic);
+			if closure && self.s.types.is_unique(ty) {
+				if self.reported_once.insert((lambda, "MEM003")) {
+					let name = self
+						.s
+						.types
+						.syms
+						.resolve(self.a.symbols.symbol(symbol).name);
+					let message = format!(
+						"this escaping closure captures `{name}`, a unique value (a task, a resource, or a value owning one): a closure that escapes can't own it, even at its last use. Pass the value to it as an argument, or keep the closure nonescaping"
+					);
+					let diagnostic =
+						self.diagnostic(&crate::diagnostics::codes::advanced::MEM003, at, message);
+					self.report(diagnostic);
+				}
+				continue;
 			}
+			// what a `watch`, `derived` or started block captures moves in
 			if !self.is_moved_handle(ty) {
 				continue;
 			}

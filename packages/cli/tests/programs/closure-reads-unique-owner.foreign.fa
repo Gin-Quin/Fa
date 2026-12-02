@@ -1,0 +1,13 @@
+-- The twins of the MEM003 cases: a task passed to a stored closure as an argument, and nonescaping callbacks reading a resource and a record owning a task
+type Resource = { value: Integer, function destroy = (self) => console.log("drop {self.value}") }
+type Holder = { label: Integer, task: Task<Integer> }
+async function compute = (value: Integer): Integer => value + 1
+type Give = (task: Task<Integer>) => Task<Integer>
+let gives: Array<Give> = [(task) => task]
+console.log(await gives[0](start compute(1))) -- prints: 2
+let resource = Resource { value = 7 }
+console.log([1, 2].map((other) => other + resource.value).sum()) -- prints: 17
+let holder = Holder { label = 10, task = start compute(4) }
+console.log([1].map((other) => other + holder.label).sum()) -- prints: 11
+console.log(await holder.task catch _ => 0) -- prints: 5
+-- prints: drop 7

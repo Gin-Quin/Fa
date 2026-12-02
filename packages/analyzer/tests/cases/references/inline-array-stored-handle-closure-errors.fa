@@ -1,9 +1,9 @@
--- Owning a captured handle still snapshots other data and rejects lost writes.
+-- An escaping closure can't own a captured task (MEM003), and still rejects its lost writes of the other captures (REF021).
 async function compute = (): Integer => 1
 function check = () => {
 	let task = start compute()
 	mutable count = 0
-	let callbacks: InlineArray<() => Task<Integer>, 1> = [
+	let callbacks: InlineArray<() => Task<Integer>, 1> = [ -- error: MEM003
 		() => {
 			count += 1 -- error: REF021
 			task

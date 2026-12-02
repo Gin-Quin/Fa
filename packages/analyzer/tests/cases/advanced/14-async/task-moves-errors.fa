@@ -1,5 +1,5 @@
--- a moved task (into a function, a field, an array, a closure, on one
--- branch, in a loop) can't be used afterwards: MEM002
+-- a moved task (into a function, a field, an array, on one branch, in a
+-- loop) can't be used afterwards: MEM002; an escaping closure can't own one: MEM003
 type Holder = { task: Task<Integer> }
 async function compute = (value: Integer): Integer => value + 1
 function same = (task: Task<Integer>): Task<Integer> => task
@@ -12,18 +12,18 @@ async function main = (flag: Boolean) => {
 	let holder = Holder { task = c }
 	console.log(await c)                 -- error: MEM002
 	let d = start compute(3)
-	let stored = [() => d]
+	let stored = [() => d]  -- error: MEM003
 	console.log(run(stored[0]))
-	console.log(await d)                 -- error: MEM002
+	console.log(await d)
 	let tupleTask = start compute(6)
-	let pair = ((() => tupleTask), 0)
-	console.log(await tupleTask)         -- error: MEM002
+	let pair = ((() => tupleTask), 0)  -- error: MEM003
+	console.log(await tupleTask)
 	let objectTask = start compute(7)
-	let callbacks = { work = () => objectTask }
-	console.log(await objectTask)        -- error: MEM002
+	let callbacks = { work = () => objectTask }  -- error: MEM003
+	console.log(await objectTask)
 	let inlineTask = start compute(8)
-	let inlineCallbacks: InlineArray<() => Task<Integer>, 1> = [() => inlineTask]
-	console.log(await inlineTask)        -- error: MEM002
+	let inlineCallbacks: InlineArray<() => Task<Integer>, 1> = [() => inlineTask]  -- error: MEM003
+	console.log(await inlineTask)
 	let e = start compute(4)
 	if flag {
 		let moved = same(e)

@@ -291,3 +291,12 @@ Validated on `integrate/l` (`FA_TEST_JOBS=4`, two engineers building): 1,658 pas
 - Review by Opus 5.5 (both Sol 6.1 reviewers stopped by their provider's filter before writing), two rounds. Found on the way and recorded: a write through a `use` alias of a `state` notifies nothing on every engine, `reactivity.fa` fails LLVM's verifier, the JavaScript entry function of a dashed file name, a cascading `REF014` (next task).
 
 Validated on `integrate/m`: 1,658 passed, 0 failed; boundary, no-LLVM check, website green. `main` = `76b0dfac`.
+
+## 2026-12-02, evening — The ownership of a call's arguments
+
+- **One owner given twice to one call is refused**: `both(tasks, tasks)` with consuming parameters (native crashed) is `MEM002`, through fields, aliases and variadic items; copyable values and disjoint fields stay accepted.
+- **The callee owns every consumed argument before any default runs**, natively and in JavaScript: a failing default drops each later argument exactly once (Bun never destroyed it, native leaked it).
+- **A default reads the bindings written before it in its pattern** (decided by the lead with E3f), and an unused binding of a borrowed parameter's pattern is `W-DECL-2` again.
+- Three Sol 6.1 rounds (round 2 found two regressions of round 1's fix: an optional method's receiver consumed, a nested receiver widened). Four pre-existing native defects recorded in `todo.md` (variadic task-holding values, a defaulted resource parameter moved out, an optional resource parameter destroyed late, a `try` in a pattern default).
+
+Validated on `integrate/n` (`FA_TEST_JOBS=4`, load 18–24): 1,657 passed; `js-million-copy.fa` on web hit its 20-second limit and passed alone in 6 s; boundary, no-LLVM check, website green. `main` = `eee12276`.

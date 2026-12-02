@@ -1071,16 +1071,24 @@ impl Walker<'_> {
 				(None, None) if lenient => TypeId::UNKNOWN,
 				(None, None) => TypeId::UNSET,
 			};
+			// a default, or a pattern's, reads the parameters before it only
 			let mut later_use = None;
-			if let Some(default) = param.default {
+			let mut default_reads_later = false;
+			if param.default.is_some() || param.pattern.is_some() {
 				let tree = Arc::clone(&self.tree);
 				let later: Vec<&str> = syntaxes[index..]
 					.iter()
 					.map(|later| tree.name(later.name))
 					.collect();
-				later_use = self.find_name_use(default, &later);
+				later_use = param
+					.default
+					.and_then(|default| self.find_name_use(default, &later));
+				default_reads_later = later_use.is_some();
+				later_use = later_use.or_else(|| self.find_name_use(param.pattern?, &later));
+			}
+			if let Some(default) = param.default {
 				let expected = (!declared.is_unset()).then_some(declared);
-				defaults.push((default, expected, later_use.is_some(), param.annotation));
+				defaults.push((default, expected, default_reads_later, param.annotation));
 			}
 			let last = index + 1 == syntaxes.len();
 			let ty = self.memo(param.node, |w| {

@@ -2345,14 +2345,14 @@ impl Walker<'_> {
 		self.report(diagnostic);
 	}
 
-	/// The task `symbol` may be cancelled from here on (A11). In a closure,
-	/// a task of an enclosing function: it is cancelled wherever the closure
-	/// may run (`apply_closure_cancels`).
+	/// The task `symbol` may be cancelled from here on (A11). A task the
+	/// function doesn't own (of the code around a closure, or module-level):
+	/// it is cancelled wherever the function may run (`apply_closure_cancels`).
 	pub(crate) fn note_cancelled(&mut self, symbol: SymbolId) {
 		if !self.body.flow.cancelled.contains(&symbol) {
 			self.body.flow.cancelled.push(symbol);
 		}
-		if self.is_captured(symbol)
+		if self.is_outer_value(symbol)
 			&& let Some(cx) = self.body.functions.last_mut()
 			&& !cx.cancels.contains(&symbol)
 		{

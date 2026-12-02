@@ -126,6 +126,8 @@ pub(crate) struct TaskState {
 	cycle_edges: Vec<(SymbolId, SymbolId, usize)>,
 	/// The diagnostics that hold if a parameter of a cycle is used so much.
 	conditional: Vec<Conditional>,
+	/// The length of `conditional` when each open flow round started.
+	conditional_marks: Vec<usize>,
 	/// The name each `start` node is declared with (`let task = start …`),
 	/// recorded when it is checked, for messages.
 	labels: FxHashMap<NodeId, crate::syntax::Name>,
@@ -1848,18 +1850,21 @@ impl Walker<'_> {
 		}
 		// what they capture is read until the task ends
 		let reads = self.task_reads(&captures);
-		// a worker's call copies its arguments to the worker's thread
+		// a worker's call copies its arguments to the worker's thread, not
+		// its handle (the receiver)
 		let worker = match self.view(call) {
 			View::Call { callee, .. } => match self.view(self.strip_groups(callee)) {
-				View::Access { target, .. } => matches!(
-					self.s.types.kind(self.type_of(self.strip_groups(target))),
-					TypeKind::Sync(SyncKind::Worker, _)
-				),
-				_ => false,
+				View::Access { target, .. } => Some(self.strip_groups(target)).filter(|&target| {
+					matches!(
+						self.s.types.kind(self.type_of(target)),
+						TypeKind::Sync(SyncKind::Worker, _)
+					)
+				}),
+				_ => None,
 			},
-			_ => false,
+			_ => None,
 		};
-		let awaited = self.tasks.awaited_start == Some(n) || worker;
+		let awaited = self.tasks.awaited_start == Some(n) || worker.is_some();
 		let mut borrow = Borrow {
 			reads,
 			writes,
@@ -1867,10 +1872,12 @@ impl Walker<'_> {
 			..Borrow::default()
 		};
 		self.borrow_arguments(n, &arguments, (awaited, false, None), &mut borrow);
-		if worker {
-			borrow.copied = borrow.reads.clone();
+		if let Some(handle) = worker {
+			let handle = self.places_of(handle);
+			let sent = borrow.reads.iter().filter(|place| !handle.contains(place));
+			borrow.copied = sent.copied().collect();
 		}
-		self.read_later(&borrow.reads);
+		self.read_later(borrow.reads.iter().copied());
 		self.add_task(n, borrow);
 	}
 
@@ -1992,15 +1999,16 @@ impl Walker<'_> {
 			if used == ResultBorrow::None {
 				continue;
 			}
+			// the callee owns an omitted default: destroyed when it returns,
+			// even when its task is awaited in the statement
 			if matches!(argument, Argument::Default)
-				&& !awaited
 				&& !self
 					.s
 					.types
 					.flags(ty)
 					.contains(TypeFlags::TRIVIALLY_COPYABLE)
 			{
-				let message = "this task uses the default value of a parameter, a temporary value destroyed at the end of the statement while the task still runs: declare the value first (`let value = …`) and give it to the call";
+				let message = "this task uses the default value of a parameter, which the function destroys when it returns, while the task still runs: declare the value first (`let value = …`) and give it to the call";
 				self.refuse_escape(n, n, message.to_string(), condition);
 			}
 			let values = self.argument_values(argument);
@@ -2011,17 +2019,16 @@ impl Walker<'_> {
 			return;
 		}
 		self.label_task(n);
-		let mut pinned = borrow.reads.clone();
-		pinned.extend(borrow.cycle.iter().map(|argument| argument.place));
-		self.read_later(&pinned);
+		let cycle = borrow.cycle.iter().map(|argument| argument.place);
+		self.read_later(borrow.reads.iter().copied().chain(cycle));
 		self.tasks.groups.insert(n, vec![n]);
 		self.add_task(n, borrow);
 	}
 
 	/// The places a task reads when it runs: they are never moved (moves.rs).
-	fn read_later(&mut self, reads: &[PlaceId]) {
-		let roots: Vec<SymbolId> = (reads.iter())
-			.filter_map(|&place| self.place_symbol(place))
+	fn read_later(&mut self, reads: impl IntoIterator<Item = PlaceId>) {
+		let roots: Vec<SymbolId> = (reads.into_iter())
+			.filter_map(|place| self.place_symbol(place))
 			.collect();
 		self.note_read_later(&roots, None);
 	}
@@ -2092,19 +2099,21 @@ impl Walker<'_> {
 	) {
 		let diagnostic = self.diagnostic(&CONC018, at, message);
 		let condition = condition.map(|parameter| (parameter, ResultBorrow::Reads));
-		self.report_once_when((start, CONC018.id), diagnostic, condition);
+		self.report_when(Some((start, CONC018.id)), diagnostic, condition);
 	}
 
-	/// Reports a diagnostic once per `key`; with a condition, once the cycle
-	/// of the parameter is settled, if it is used at least so much.
-	fn report_once_when(
+	/// Reports a diagnostic once per `key`, or as a flow diagnostic without
+	/// one; with a condition, once the cycle of the parameter is settled, if
+	/// it is used at least so much. A condition belongs to the flow round
+	/// that made it (`end_conditionals`).
+	fn report_when(
 		&mut self,
-		key: (NodeId, &'static str),
+		key: Option<(NodeId, &'static str)>,
 		diagnostic: crate::diagnostics::Diagnostic,
 		condition: Option<((SymbolId, usize), ResultBorrow)>,
 	) {
-		match condition {
-			Some((parameter, needed)) if self.quiet == 0 => {
+		match (condition, key) {
+			(Some((parameter, needed)), _) if self.quiet == 0 => {
 				let conditional = Conditional {
 					parameter,
 					needed,
@@ -2113,9 +2122,27 @@ impl Walker<'_> {
 				};
 				self.tasks.conditional.push(conditional);
 			}
-			Some(_) => {}
-			None if self.reported_once.insert(key) => self.report(diagnostic),
-			None => {}
+			(Some(_), _) => {}
+			(None, None) => self.report_flow(diagnostic),
+			(None, Some(key)) if self.reported_once.insert(key) => self.report(diagnostic),
+			(None, Some(_)) => {}
+		}
+	}
+
+	/// A flow round starts (`push_flow_buffer`): the conditions it makes
+	/// are its own.
+	pub(super) fn mark_conditionals(&mut self) {
+		self.tasks
+			.conditional_marks
+			.push(self.tasks.conditional.len());
+	}
+
+	/// A flow round ends: a discarded one takes its conditions with it.
+	pub(super) fn end_conditionals(&mut self, keep: bool) {
+		if let Some(mark) = self.tasks.conditional_marks.pop()
+			&& !keep
+		{
+			self.tasks.conditional.truncate(mark);
 		}
 	}
 
@@ -2177,7 +2204,7 @@ impl Walker<'_> {
 		for conditional in ready {
 			let used = self.result_borrows.get(&conditional.parameter.0).copied();
 			if used.unwrap_or_default() >= conditional.needed {
-				self.report_once_when(conditional.key, conditional.diagnostic, None);
+				self.report_when(conditional.key, conditional.diagnostic, None);
 			}
 		}
 		self.tasks.cycle_low.retain(|_, position| *position < index);
@@ -2454,6 +2481,9 @@ impl Walker<'_> {
 				.filter(|argument| overlaps(&argument.place))
 				.map(|argument| argument.parameter)
 				.collect();
+			if !read && cycle.is_empty() {
+				continue;
+			}
 			let text = self.place_text(place);
 			let task = self.task_label(start);
 			// a call into a cycle reads it if its parameter turns out used
@@ -2463,7 +2493,7 @@ impl Walker<'_> {
 				);
 				let diagnostic = self.diagnostic(&REF013, n, message);
 				let condition = Some((parameter, ResultBorrow::Reads));
-				self.report_once_when((n, REF013.id), diagnostic, condition);
+				self.report_when(None, diagnostic, condition);
 			}
 			if !read {
 				continue;
@@ -2496,6 +2526,9 @@ impl Walker<'_> {
 				.filter(|argument| designates(&argument.place))
 				.map(|argument| argument.parameter)
 				.collect();
+			if !modified && cycle.is_empty() {
+				continue;
+			}
 			let name = self.tree.text(n.index()).to_string();
 			let task = self.task_label(start);
 			let message = format!(
@@ -2504,7 +2537,7 @@ impl Walker<'_> {
 			for parameter in cycle {
 				let diagnostic = self.diagnostic(&REF013, n, message.clone());
 				let condition = Some((parameter, ResultBorrow::Modifies));
-				self.report_once_when((n, REF013.id), diagnostic, condition);
+				self.report_when(None, diagnostic, condition);
 			}
 			if modified {
 				let diagnostic = self.diagnostic(&REF013, n, message);
@@ -2799,7 +2832,8 @@ pub(crate) struct CycleArgument {
 pub(crate) struct Conditional {
 	parameter: (SymbolId, usize),
 	needed: ResultBorrow,
-	key: (NodeId, &'static str),
+	/// Reported once per key; a flow diagnostic has none.
+	key: Option<(NodeId, &'static str)>,
 	diagnostic: crate::diagnostics::Diagnostic,
 }
 

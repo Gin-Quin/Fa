@@ -211,3 +211,8 @@ for index in 0..2 {
 	stored.push(start upload(scores))            -- error: CONC018
 }
 console.log(await Task.all(stored))
+-- the function destroys an omitted default when it returns: awaiting its
+-- task in the statement is too late
+async function awaitedDefault = () => {
+	console.log(await spawnDefault())            -- error: CONC018
+}

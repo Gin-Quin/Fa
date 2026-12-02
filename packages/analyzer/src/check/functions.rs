@@ -54,6 +54,15 @@ type DeferredDefault = (NodeId, Option<TypeId>, bool, Option<NodeId>);
 /// defaults run there): the pattern and the parameter's symbol.
 type DeferredPattern = (NodeId, SymbolId);
 
+/// The parameters of a signature, whether it is incomplete, and what is
+/// checked in the function's context (`Walker::check_params`).
+type CheckedParams = (
+	Vec<(FnParam, ParamSig)>,
+	bool,
+	Vec<DeferredDefault>,
+	Vec<DeferredPattern>,
+);
+
 /// What is being analyzed: a `function` declaration or a lambda.
 #[derive(Copy, Clone, Debug)]
 struct FnOwner {
@@ -1009,12 +1018,7 @@ impl Walker<'_> {
 		parameters: NodeList<'_>,
 		expected: Option<FnSig>,
 		lenient: bool,
-	) -> (
-		Vec<(FnParam, ParamSig)>,
-		bool,
-		Vec<DeferredDefault>,
-		Vec<DeferredPattern>,
-	) {
+	) -> CheckedParams {
 		let expected_params: Vec<ParamSig> = expected
 			.map(|sig| self.s.types.params(sig.params).to_vec())
 			.unwrap_or_default();

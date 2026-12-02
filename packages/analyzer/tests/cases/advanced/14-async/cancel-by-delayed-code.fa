@@ -60,7 +60,7 @@ async function nested = (): Integer => {
 async function kept = (): Integer => {
 	let task = start compute()
 	function stop = () => task.cancel()
-	let action = stop
+	let _action = stop
 	await task catch _error => -1
 }
 

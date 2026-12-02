@@ -33,14 +33,20 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	/// lambda reads, itself or through the local functions it calls
 	/// (`FnInfo::captures`).
 	pub(crate) fn find_captures(&mut self, lambda: NodeId) -> Vec<SymbolId> {
-		self.captures_of(lambda, &mut Vec::new())
-	}
-
-	/// [`Self::find_captures`], `visiting` the lambdas whose captures are
-	/// being found (recursion through local functions).
-	fn captures_of(&mut self, lambda: NodeId, visiting: &mut Vec<NodeId>) -> Vec<SymbolId> {
-		visiting.push(lambda);
+		if let Some(found) = self.found_captures.get(&(self.file, lambda)) {
+			return found.clone();
+		}
+		// a cycle of local functions: what the outer walk finds is complete
+		if self.visiting_captures.contains(&lambda) {
+			self.capture_cycles += 1;
+			return Vec::new();
+		}
+		let cycles = self.capture_cycles;
+		self.visiting_captures.push(lambda);
 		let span = self.tree.spans[lambda.index()];
+		let outside = |declared: fa_parser::SourceSpan| {
+			declared.start < span.start || declared.start >= span.end
+		};
 		let mut captures = Vec::new();
 		let mut stack = vec![lambda.index()];
 		while let Some(node) = stack.pop() {
@@ -49,42 +55,36 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				// declared outside the lambda, in a function or a top-level
 				// block (the file's own locals are globals)
 				let declared = self.tree.spans[data.decl_node.index()];
-				let outside = declared.start < span.start || declared.start >= span.end;
-				// the lambda is inside it (its own declaration)
-				let around = declared.start <= span.start && declared.end >= span.end;
-				let other_function = outside && !around;
 				let mut found = Vec::new();
 				match data.kind {
-					// a local function that copies: its closure, unless the
-					// lambda is inside it
-					SymbolKind::Function
-						if other_function && self.copies_at_declaration(data.decl_node) =>
-					{
-						found.push(symbol);
-					}
-					// another one: the closures of copying functions it reaches
-					SymbolKind::Function if other_function => {
-						if let Some(called) = self
-							.analysis
-							.functions
-							.get(&data.decl_node)
-							.map(|info| info.lambda)
-							&& !visiting.contains(&called)
-						{
-							for reached in self.captures_of(called, visiting) {
-								let place = self.tree.spans
-									[self.analysis.symbols.symbol(reached).decl_node.index()];
-								if self.analysis.symbols.symbol(reached).kind
-									== SymbolKind::Function
-									&& (place.start < span.start || place.start >= span.end)
-								{
-									found.push(reached);
+					// a local function (through its aliases) declared outside
+					// the lambda and not around it: its closure if it copies,
+					// else the closures of the copying ones it reaches
+					SymbolKind::Function => {
+						if let Some(function) = self.aliased_function(symbol) {
+							let decl = self.analysis.symbols.symbol(function).decl_node;
+							let place = self.tree.spans[decl.index()];
+							let around = place.start <= span.start && place.end >= span.end;
+							if outside(place) && !around {
+								if self.copies_at_declaration(decl) {
+									found.push(function);
+								} else {
+									let called = self.analysis.functions[&decl].lambda;
+									for reached in self.find_captures(called) {
+										let reached_data = self.analysis.symbols.symbol(reached);
+										if reached_data.kind == SymbolKind::Function
+											&& outside(
+												self.tree.spans[reached_data.decl_node.index()],
+											) {
+											found.push(reached);
+										}
+									}
 								}
 							}
 						}
 					}
-					SymbolKind::Function | SymbolKind::Type | SymbolKind::Namespace => {}
-					_ if outside => found.push(symbol),
+					SymbolKind::Type | SymbolKind::Namespace => {}
+					_ if outside(declared) => found.push(symbol),
 					_ => {}
 				}
 				for symbol in found {
@@ -118,8 +118,31 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			}
 		}
 		captures.sort();
-		visiting.pop();
+		self.visiting_captures.pop();
+		if self.capture_cycles == cycles {
+			self.found_captures
+				.insert((self.file, lambda), captures.clone());
+		}
 		captures
+	}
+
+	/// The local function `symbol` names, through `function` aliases
+	/// (`function alias = read`): one with an analyzed body.
+	fn aliased_function(&self, mut symbol: SymbolId) -> Option<SymbolId> {
+		for _ in 0..64 {
+			let decl = self.analysis.symbols.symbol(symbol).decl_node;
+			if self.analysis.functions.contains_key(&decl) {
+				return Some(symbol);
+			}
+			let View::Function { value, .. } = self.view(decl) else {
+				return None;
+			};
+			let Resolution::Local(target) = self.analysis.resolution(value) else {
+				return None;
+			};
+			symbol = target;
+		}
+		None
 	}
 
 	/// A local of a function, or of a block of the top-level code: not a

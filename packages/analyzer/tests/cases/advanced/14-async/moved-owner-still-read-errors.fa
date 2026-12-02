@@ -108,6 +108,36 @@ function derivedReadsThroughAlias = (holder: Holder): Integer => {
 	console.log(count)
 	other.tasks.length
 }
+type Counted = { tasks: Array<Task<Integer>>, count: Integer }
+type Empty = { size: Integer }
+function watchReadsThroughWhenBinding = (either: Counted | Empty): Integer => {
+	when either is {
+		Counted as counted => {
+			watch {
+				console.log(counted.count)
+			}
+			let other = either               -- error: MEM002
+			0
+		}
+		Empty => 0
+	}
+}
+function takeCounted = (counted: Array<Counted>): Integer => counted.length
+function watchReadsThroughLoopItem = (all: Array<Counted>): Integer => {
+	for counted in all {
+		watch {
+			console.log(counted.count)
+		}
+		return takeCounted(all)          -- error: MEM002
+	}
+	0
+}
+function watchReadsThroughReferenceParameter = (all: Array<Counted>, counted: Counted in all): Integer => {
+	watch {
+		console.log(counted.count)
+	}
+	takeCounted(all)                     -- error: MEM002
+}
 function secondWatchAlive = (tasks: Array<Task<Integer>>): Integer => {
 	do {
 		watch {
@@ -158,4 +188,4 @@ console.log(aliasOfField(Holder { tasks = [start compute(1)] }), aliasOnOneBranc
 console.log(await startedBefore([start compute(1)]), watchBefore([]).tasks.length)
 console.log(derivedBefore([]).tasks.length, functionValueBefore([]))
 console.log(argumentBefore([]), loopItem([]), await combinator())
-console.log(watchReadsMovedField(Holder { tasks = [] }), watchCallsCapturingValue(Holder { tasks = [] }), derivedReadsThroughAlias(Holder { tasks = [] }), secondWatchAlive([]), keptSubscription([]), subscriptionStopped([], true), await startedCall([]))
+console.log(watchReadsMovedField(Holder { tasks = [] }), watchCallsCapturingValue(Holder { tasks = [] }), derivedReadsThroughAlias(Holder { tasks = [] }), watchReadsThroughWhenBinding(Empty { size = 0 }), watchReadsThroughLoopItem([]), secondWatchAlive([]), keptSubscription([]), subscriptionStopped([], true), await startedCall([]))

@@ -47,7 +47,8 @@ type PatternDefaultEntry = (SmallVec<[SymbolId; 4]>, NodeId);
 impl Walker<'_> {
 	/// Resolves a binding during the walk to the movable owner root local(s) it
 	/// designates using the active point-of-use `symbol_places` and
-	/// `pattern_binding_roots`.
+	/// `pattern_binding_roots` (a reference parameter, `item: Item in items`,
+	/// by the owners its reference is bound to).
 	pub(crate) fn owner_roots(&mut self, symbol: SymbolId) -> SmallVec<[SymbolId; 2]> {
 		let mut roots: SmallVec<[SymbolId; 2]> = SmallVec::new();
 		let mut visited_aliases: SmallVec<[SymbolId; 4]> = SmallVec::new();
@@ -78,6 +79,23 @@ impl Walker<'_> {
 					if let Some(subject_roots) = self.pattern_binding_roots.get(&current) {
 						for &root in subject_roots {
 							pending.push(root);
+						}
+					}
+				}
+				// a reference parameter (`item: Item in items`): its owners
+				SymbolKind::Parameter { .. }
+					if let Some(state) = self.body.flow.ref_state(current)
+						&& !self.facts.refs.get(state).bounds.is_empty() =>
+				{
+					let owners: SmallVec<[PlaceId; 2]> = (self.facts.refs.get(state).bounds)
+						.iter()
+						.map(|bound| bound.place)
+						.collect();
+					for owner in owners {
+						match self.place_symbol(owner) {
+							Some(root) if root != current => pending.push(root),
+							_ if !roots.contains(&current) => roots.push(current),
+							_ => {}
 						}
 					}
 				}

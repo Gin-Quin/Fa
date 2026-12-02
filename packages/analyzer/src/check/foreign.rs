@@ -1235,10 +1235,14 @@ impl Walker<'_> {
 				&& root != self.strip_groups(node)
 				&& let Resolution::Local(local) = self.a.resolution(root)
 			{
-				// through an alias: the owners it designates
+				// through an alias: the owners it designates, whole unless the
+				// places are theirs (a `when … as` binding has its own)
 				let places = self.places_of(node);
 				for owner in self.owner_roots(local) {
-					reads.add(owner, &places);
+					let own = places
+						.iter()
+						.all(|&place| self.place_symbol(place) == Some(owner));
+					reads.add(owner, if own { &places } else { &[] });
 				}
 				continue;
 			}

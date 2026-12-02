@@ -266,3 +266,12 @@ Validated once on `integrate/i` with LLVM (`FA_TEST_JOBS=6 just test`, full refe
 - Four Sol 6.1 rounds; IR of the 26 benchmarks identical. Follow-up found by the review: natively, a derived `String` passed to a function crashes (being fixed now).
 
 Validated alone-ish on `integrate/j` (`FA_TEST_JOBS=4`, three engineers building, load 12–15): 1,655 passed, 0 failed; boundary, no-LLVM check, website green. `main` = `8dee1c4a`. Running: the closure-escape rule decided by Fable (task 44's branch, CE1–CE3), E3f's second part (one owner per part of a taken pattern), the native derived `String` and the JIT's awaited sum.
+
+## 2026-12-02, afternoon — A derived value read as an argument, and two awaited tasks summed, natively (task 40)
+
+- **A `derived` value is always read through its observer natively**: the backend treated a `derived` name as a stored variable and read a slot never written (a `String` passed to a function crashed). Arguments, fields, items, callbacks and local functions reading a `derived` of their function, and a kept `start do`, all read the observer now.
+- **Task 40 was not the JIT's**: at -O0 the linked executable printed garbage too. A callback's environment reached the awaited function only inside the function value, so LLVM left it on a stack gone when the started tasks read it; its lifetime now ends with the coroutine.
+- Four Sol 6.1 rounds (one regression of the branch caught: module-level derived values refused in detached tasks). IR of the 26 benchmarks identical.
+- **Decided by the lead**: `use` of a `derived` value is an error (a `derived` value is computed when read, not a place; `language-reference.md`: `use` takes a place or a call that returns a reference); being implemented with the reactive captures task.
+
+Validated on `integrate/k` (`FA_TEST_JOBS=4`, load 20–25 from three engineers): 1,656 passed; three trivial CLI cases hit the 20-second limit under that load and passed alone; boundary, no-LLVM check, website green. `main` = `d2f36fd5`.

@@ -18,3 +18,23 @@ function looped = (values: Array<Item>) => {
 		}
 	}
 }
+-- a started local function copies no reference, not even a loaded one: JavaScript copies its captures where it is declared, not at the `start` (review round 4, `todo.md`)
+function namedUse = () => {
+	mutable values = [10]
+	use value = values[0]
+	async function show = () => console.log(value)
+	values[0] = 20
+	start show() -- error: CONC017
+}
+function namedLoop = (values: Array<Integer>) throws IndexError mutates values => {
+	for value in values {
+		async function show = () => console.log(value)
+		try values[0] = 30
+		start show() -- error: CONC017
+	}
+}
+function namedParameter = (values: Array<Integer>, value: Integer in values) throws IndexError mutates values => {
+	async function show = () => console.log(value)
+	try values[0] = 20
+	start show() -- error: CONC017
+}

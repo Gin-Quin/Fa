@@ -13,9 +13,10 @@ let holder = Holder { handle = Handle { descriptor = 1 }, label = "holder" }
 console.log(show(holder)) -- prints: holder
 -- prints: 1
 console.log(holder.handle.descriptor) -- prints: 1
-let outer = Outer { holder = Holder { handle = Handle { descriptor = 2 }, label = "outer" }, count = 3 }
+let inner = Holder { handle = Handle { descriptor = 2 }, label = "outer" }
+let outer = Outer { holder = inner, count = 3 }
 console.log(nested(outer)) -- prints: 5
-console.log(outer.count) -- prints: 3
+console.log(outer.count)   -- prints: 3
 -- prints: closed 2
 -- prints: closed 1
 -- file: Handle.foreign.fa

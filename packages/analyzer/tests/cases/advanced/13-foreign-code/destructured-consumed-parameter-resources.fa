@@ -3,6 +3,15 @@
 -- and the function destroys what the pattern doesn't bind, once
 -- file: main.fa
 async function compute = (value: Integer): Integer => value + 1
+function mixed = (value: Integer, descriptor: Int32): Mixed => Mixed {
+	task = start compute(value)
+	handle = Handle { descriptor }
+}
+function two = (value: Integer, first: Int32): Two => Two {
+	task = start compute(value)
+	first = Handle { descriptor = first }
+	second = Handle { descriptor = first + 1 }
+}
 type Mixed = { task: Task<Integer>, handle: Handle }
 function both = ({ task, handle }: Mixed): Task<Integer> => {
 	console.log(handle.descriptor)
@@ -12,7 +21,7 @@ console.log(await both(Mixed { task = start compute(1), handle = Handle { descri
 -- prints: closed 7
 -- prints: 2
 function onlyTask = ({ task }: Mixed): Task<Integer> => task
-console.log(await onlyTask(Mixed { task = start compute(2), handle = Handle { descriptor = 8 } })) -- prints: closed 8
+console.log(await onlyTask(mixed(2, 8))) -- prints: closed 8
 -- prints: 3
 function keepHandle = ({ handle }: Mixed): Handle => handle
 let kept = keepHandle(Mixed { task = start compute(3), handle = Handle { descriptor = 9 } })
@@ -21,7 +30,7 @@ async function later = ({ task, handle }: Mixed): Integer => {
 	console.log(handle.descriptor)
 	await task
 }
-console.log(await later(Mixed { task = start compute(50), handle = Handle { descriptor = 10 } })) -- prints: 10
+console.log(await later(mixed(50, 10))) -- prints: 10
 -- prints: closed 10
 -- prints: 51
 -- two resources, one bound: destroyed once each, the unbound one by the function
@@ -30,7 +39,7 @@ function first = ({ task, first }: Two): Task<Integer> => {
 	console.log(first.descriptor)
 	task
 }
-console.log(await first(Two { task = start compute(60), first = Handle { descriptor = 11 }, second = Handle { descriptor = 12 } }))
+console.log(await first(two(60, 11)))
 -- prints: 11
 -- prints: closed 12
 -- prints: closed 11
@@ -40,7 +49,7 @@ function rest = ({ task, ...others }: Two): Task<Integer> => {
 	console.log(others.second.descriptor)
 	task
 }
-console.log(await rest(Two { task = start compute(70), first = Handle { descriptor = 13 }, second = Handle { descriptor = 14 } }))
+console.log(await rest(two(70, 13)))
 -- prints: 14
 -- prints: closed 14
 -- prints: closed 13
@@ -51,7 +60,7 @@ function nested = ({ mixed { task }, count }: Outer): Task<Integer> => {
 	console.log(count)
 	task
 }
-console.log(await nested(Outer { mixed = Mixed { task = start compute(80), handle = Handle { descriptor = 15 } }, count = 3 }))
+console.log(await nested(Outer { mixed = mixed(80, 15), count = 3 }))
 -- prints: 3
 -- prints: closed 15
 -- prints: 81

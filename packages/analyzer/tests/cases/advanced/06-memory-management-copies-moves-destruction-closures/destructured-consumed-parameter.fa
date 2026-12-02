@@ -11,7 +11,7 @@ console.log(await Task.all(keep(Holder { tasks = [start compute(1)] }))) -- prin
 
 -- a tuple pattern: the item it binds and doesn't use is dropped by the function
 function first = ((task, other): (Task<Integer>, Task<Integer>)): Task<Integer> => task -- warning: W-DECL-2
-console.log(await first((start compute(2), start compute(3)))) -- prints: 3
+console.log(await first((start compute(2), start compute(3))))                          -- prints: 3
 
 -- a nested pattern, next to copyable bindings
 type Inner = { task: Task<Integer>, label: String }
@@ -20,7 +20,11 @@ function take = ({ inner { task, label }, count }: Outer): Task<Integer> => {
 	console.log("{label} {count}")
 	task
 }
-console.log(await take(Outer { inner = Inner { task = start compute(4), label = "nested" }, count = 2 })) -- prints: nested 2
+function outer = (value: Integer): Outer => Outer {
+	inner = Inner { task = start compute(value), label = "nested" }
+	count = 2
+}
+console.log(await take(outer(4))) -- prints: nested 2
 -- prints: 5
 
 -- a default for an absent field
@@ -40,7 +44,12 @@ function split = ({ first, ...others }: Pair): Array<Task<Integer>> => {
 	console.log(others.label)
 	[first, others.second]
 }
-console.log(await Task.all(split(Pair { first = start compute(7), second = start compute(8), label = "rest" }))) -- prints: rest
+function pair = (value: Integer): Pair => Pair {
+	first = start compute(value)
+	second = start compute(value + 1)
+	label = "rest"
+}
+console.log(await Task.all(split(pair(7)))) -- prints: rest
 -- prints: [8, 9]
 
 -- a field the pattern doesn't bind is dropped by the function
@@ -53,7 +62,10 @@ function readThenKeep = ({ tasks }: Holder): Array<Task<Integer>> => {
 	console.log(tasks.length)
 	tasks
 }
-console.log(await Task.all(readThenKeep(Holder { tasks = [start compute(11), start compute(12)] }))) -- prints: 2
+function holder = (value: Integer): Holder => Holder {
+	tasks = [start compute(value), start compute(value + 1)]
+}
+console.log(await Task.all(readThenKeep(holder(11)))) -- prints: 2
 -- prints: [12, 13]
 
 -- a copyable holder: the bindings are copies, the caller keeps its value
@@ -83,20 +95,26 @@ console.log(await fallback(Maybe { task = start compute(20), label = "present" }
 -- a nested pattern with a default: what it doesn't bind of the default is dropped
 type Twins = { task: Task<Integer>, other: Task<Integer> }
 type MaybeTwins = { twins: Twins?, count: Integer }
-function nestedDefault = ({ twins { task } = Twins { task = start compute(30), other = start compute(31) }, count }: MaybeTwins): Task<Integer> => {
+function twinsOf = (value: Integer): Twins => Twins {
+	task = start compute(value)
+	other = start compute(value + 1)
+}
+function nestedDefault = ({ twins { task } = twinsOf(30), count }: MaybeTwins): Task<Integer> => {
 	console.log(count)
 	task
 }
 console.log(await nestedDefault(MaybeTwins { twins = none, count = 1 })) -- prints: 1
 -- prints: 31
-console.log(await nestedDefault(MaybeTwins { twins = Twins { task = start compute(40), other = start compute(41) }, count = 2 })) -- prints: 2
+console.log(await nestedDefault(MaybeTwins { twins = twinsOf(40), count = 2 })) -- prints: 2
 -- prints: 41
 
 -- an asynchronous function, a lambda
 async function later = ({ tasks }: Holder): Integer => (await Task.all(tasks)).length
 console.log(await later(Holder { tasks = [start compute(50), start compute(51)] })) -- prints: 2
-function apply = (choose: ((Task<Integer>, Task<Integer>)) => Task<Integer>): Task<Integer> => choose((start compute(60), start compute(61)))
-console.log(await apply(((_first, second): (Task<Integer>, Task<Integer>)): Task<Integer> => second)) -- prints: 62
+type Tasks = (Task<Integer>, Task<Integer>)
+function apply = (choose: (Tasks) => Task<Integer>): Task<Integer> =>
+	choose((start compute(60), start compute(61)))
+console.log(await apply(((_first, second): Tasks): Task<Integer> => second)) -- prints: 62
 
 -- an array pattern binds no item (it could fail): its rest is the whole array
 function all = ([...tasks]: Array<Task<Integer>>): Array<Task<Integer>> => tasks

@@ -1,0 +1,31 @@
+-- A task cancelled by code that may run before its `await`: the error
+-- must be handled (`cancel-by-delayed-code.fa`)
+async function compute = (): Integer => 8
+
+function runNow = (action: () => Void) => action()
+
+async function inWatch = (): Integer => {
+	let task = start compute()
+	watch { task.cancel() }
+	await task -- error: E-ERR-3
+}
+
+async function inCallback = (): Integer => {
+	let task = start compute()
+	runNow(() => task.cancel())
+	await task -- error: E-ERR-3
+}
+
+async function inLocalFunction = (): Integer => {
+	let task = start compute()
+	function stop = () => task.cancel()
+	stop()
+	await task -- error: E-ERR-3
+}
+
+async function inStartedBlock = (): Integer => {
+	let task = start compute()
+	let other = start do { task.cancel() }
+	await other
+	await task -- error: E-ERR-3
+}

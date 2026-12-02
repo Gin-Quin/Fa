@@ -1,0 +1,97 @@
+-- A task cancelled by code that may run before its `await` (a `watch`
+-- body, a `derived` value, a local function or a callback that may be
+-- called, a started block) may be cancelled: its `await` can fail with
+-- `Cancelled` (A11), as after a direct `task.cancel()`.
+async function compute = (): Integer => 8
+
+async function inWatch = (): Integer => {
+	let task = start compute()
+	watch { task.cancel() }
+	await task catch _error => -1
+}
+
+async function inLocalFunction = (): Integer => {
+	let task = start compute()
+	function stop = () => task.cancel()
+	stop()
+	await task catch _error => -1
+}
+
+function runNow = (action: () => Void) => action()
+
+async function inCallback = (): Integer => {
+	let task = start compute()
+	runNow(() => task.cancel())
+	await task catch _error => -1
+}
+
+async function inLocalFunctionGiven = (): Integer => {
+	let task = start compute()
+	function stop = () => task.cancel()
+	runNow(stop)
+	await task catch _error => -1
+}
+
+async function inDerived = (): Integer => {
+	let task = start compute()
+	derived stopped = do {
+		task.cancel()
+		true
+	}
+	console.log(stopped)
+	await task catch _error => -1
+}
+
+async function inStartedBlock = (): Integer => {
+	let task = start compute()
+	let other = start do { task.cancel() }
+	await other
+	await task catch _error => -1
+}
+
+-- a lambda in a watch body, a local function calling another one
+async function nested = (): Integer => {
+	let task = start compute()
+	function stop = () => task.cancel()
+	function stopLater = () => stop()
+	watch { runNow(() => stopLater()) }
+	await task catch _error => -1
+}
+
+-- a local function that may be called later (it is given as a value)
+async function kept = (): Integer => {
+	let task = start compute()
+	function stop = () => task.cancel()
+	let action = stop
+	await task catch _error => -1
+}
+
+-- the twins: the cancelling code is created after the `await`, or cancels
+-- another task: the awaited result can't fail
+async function watchAfter = (): Integer => {
+	let task = start compute()
+	let result = await task catch _error => -1 -- warning: W-ERR-2
+	let other = start compute()
+	watch { other.cancel() }
+	result
+}
+
+async function otherTask = (): Integer => {
+	let task = start compute()
+	let other = start compute()
+	watch { other.cancel() }
+	let result = await task catch _error => -1 -- warning: W-ERR-2
+	result + (await other catch _error => 0)
+}
+
+console.log(await inWatch()) -- prints: -1
+console.log(await inLocalFunction()) -- prints: -1
+console.log(await inCallback()) -- prints: -1
+console.log(await inLocalFunctionGiven()) -- prints: -1
+console.log(await inDerived()) -- prints: true
+-- prints: -1
+console.log(await inStartedBlock()) -- prints: -1
+console.log(await nested()) -- prints: -1
+console.log(await kept()) -- prints: 8
+console.log(await watchAfter()) -- prints: 8
+console.log(await otherTask()) -- prints: 8

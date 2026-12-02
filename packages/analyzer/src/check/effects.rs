@@ -519,13 +519,7 @@ impl Walker<'_> {
 		if !self.body.flow.reachable || self.report_absent_designation(target) {
 			return;
 		}
-		// a write through a captured reference writes the closure's copy
-		if let Some(symbol) = self.root_symbol(target)
-			&& self.writes_captured_reference(symbol)
-			&& let Some(cx) = self.body.functions.last_mut()
-		{
-			cx.reference_writes.push((symbol, n));
-		}
+		self.note_reference_write(target, n);
 		let bounds = self.evaluated_origins(target).bounds.clone();
 		for bound in bounds {
 			if bound.formal.is_none() {
@@ -1903,6 +1897,9 @@ impl Walker<'_> {
 			}
 			_ => {}
 		}
+		for argument in changed.iter().filter_map(|entry| entry.2) {
+			self.note_reference_write(argument, n);
+		}
 		// the alias rule (advanced brief §5.9): a changed place can't overlap
 		// another argument, and neither can one a function argument changes
 		if !changed.is_empty() || self.has_function_argument(&info) {
@@ -3128,6 +3125,25 @@ impl Walker<'_> {
 			self.closure_writes.insert(lambda, writes);
 		}
 		self.pass_reference_writes(lambda);
+	}
+
+	/// A write at `n` of `target` (assigned, or mutated by a call): through
+	/// a captured reference, or a local alias of one, it writes the closure's
+	/// copy (`REF021` if it escapes).
+	fn note_reference_write(&mut self, target: NodeId, n: NodeId) {
+		let Some(root) = self
+			.root_symbol(target)
+			.filter(|&root| self.writes_through(root))
+		else {
+			return;
+		};
+		let captured = (self.body.flow.reference_equivalents(root).into_iter())
+			.find(|&symbol| self.writes_captured_reference(symbol));
+		if let Some(symbol) = captured
+			&& let Some(cx) = self.body.functions.last_mut()
+		{
+			cx.reference_writes.push((symbol, n));
+		}
 	}
 
 	/// Whether a write to `symbol` (or below it), in the function being

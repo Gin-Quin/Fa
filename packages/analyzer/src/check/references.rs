@@ -1858,6 +1858,17 @@ impl Walker<'_> {
 			if !visited.insert(lambda) {
 				continue;
 			}
+			// a capture it reaches through a local function declared outside
+			// it is read where it is, on JavaScript: it copies no reference
+			// then (as for `CONC017`)
+			let copies = |walker: &Self, symbol| {
+				let through = (walker.called_captures.get(&lambda))
+					.is_some_and(|called| called.iter().any(|&(captured, _)| captured == symbol));
+				match through {
+					true => !walker.is_reference_symbol(symbol),
+					false => !walker.captures_reference(symbol),
+				}
+			};
 			let captures = self
 				.capture_origins
 				.get(&lambda)
@@ -1874,7 +1885,7 @@ impl Walker<'_> {
 				// what an escaping closure captures outlives the call (callbacks.rs)
 				self.kept_parameters.extend(parameters);
 				// a reference the closure copies outlives nothing
-				if !self.captures_reference(symbol) {
+				if copies(self, symbol) {
 					continue;
 				}
 				for place in origins {

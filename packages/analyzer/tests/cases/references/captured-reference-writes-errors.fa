@@ -127,3 +127,41 @@ function fieldWrite = (): Reader => {
 		point.x
 	} }
 }
+-- a local alias of a captured reference designates the same copy (review round 1)
+function aliasWrite = (values: Array<Integer>): Reader throws IndexError mutates values => {
+	use first = try values[0]
+	Reader { read = () => {
+		use alias = first
+		alias += 1 -- error: REF021
+		alias
+	} }
+}
+function detachedAliasWrite = (values: Array<Integer>) throws IndexError mutates values => {
+	use first = try values[0]
+	start do {
+		use alias = first
+		alias = 3 -- error: REF021
+		console.log("detached {alias}")
+	}
+}
+-- a call that mutates a captured reference writes the copy (review round 1)
+function bump = (point: Point) mutates point.x => {
+	point.x += 1
+}
+function helperWrite = (): Reader => {
+	mutable holder = { point = Point { x = 1, y = 2 } }
+	use point = holder.point
+	Reader { read = () => {
+		bump(point) -- error: REF021
+		point.x
+	} }
+}
+-- a local function declared outside the closure reads the reference where it is: the closure doesn't copy it (review round 1)
+function throughFunction = (): Reader => {
+	mutable values = [10]
+	use first = values[0]
+	function read = (): Integer => first
+	let holder = { read = () => read() }
+	values[0] = 20
+	Reader { read = holder.read } -- error: MEM004
+}

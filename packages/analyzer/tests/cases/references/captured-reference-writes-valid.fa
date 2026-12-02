@@ -2,6 +2,7 @@
 -- prints: 11 13 13
 -- prints: 101 121 13
 -- prints: 10 22 30
+-- prints: 2101 42
 function nonescaping = (values: Array<Integer>) throws IndexError mutates values => {
 	for value in values {
 		function bump = () => {
@@ -27,6 +28,29 @@ async function kept = (values: Array<Integer>) throws IndexError mutates values 
 	}
 	await other
 }
+async function aliased = (values: Array<Integer>) throws IndexError mutates values => {
+	use first = try values[0]
+	function bump = () => {
+		use alias = first
+		alias += 1000
+	}
+	bump()
+	let task = start do {
+		use alias = first
+		alias += 1000
+	}
+	await task
+}
+function twice = (point: { x: Integer }) mutates point.x => {
+	point.x *= 2
+}
+function helper = (): Integer => {
+	mutable holder = { point = { x = 21 } }
+	use inner = holder.point
+	function double = () => twice(inner)
+	double()
+	holder.point.x
+}
 function parameter = (values: Array<Integer>, value: Integer in values) mutates values => {
 	function triple = () => {
 		value *= 3
@@ -43,5 +67,7 @@ async function main = () throws IndexError => {
 	use last = others[2]
 	parameter(others, last)
 	console.log(try others[0], try others[1], try others[2])
+	try await aliased(values)
+	console.log(try values[0], helper())
 }
 try await main()

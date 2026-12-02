@@ -558,6 +558,9 @@ pub struct Walker<'s> {
 	/// outlives their function's call: kept (`callbacks.rs`), a fact of the
 	/// declaration, published with its parameters in the file's interface.
 	pub(crate) kept_parameters: rustc_hash::FxHashSet<SymbolId>,
+	/// The parameters the task a function returns borrows (`tasks.rs`), a
+	/// fact of the declaration published with its parameters.
+	pub(crate) result_borrows: FxHashMap<SymbolId, crate::modules::ResultBorrow>,
 	/// The module-level `mutable` values each function of the file uses,
 	/// directly or through the functions it calls, by declaration
 	/// (`Walker::file_module_values`): computed once, when first needed.
@@ -820,6 +823,7 @@ pub fn analyze(session: &mut Session, file: FileId) {
 		lambda_entry_writes: Vec::new(),
 		only_called: FxHashMap::default(),
 		kept_parameters: rustc_hash::FxHashSet::default(),
+		result_borrows: FxHashMap::default(),
 		module_values_used: None,
 		kept_by: None,
 		failure_fix: None,

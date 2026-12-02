@@ -40,8 +40,8 @@ use crate::diagnostics::codes::advanced::{
 use crate::diagnostics::codes::types::{FN063, FN084};
 use crate::diagnostics::codes::values::{E_ERR_8, E_TYPE_1};
 use crate::diagnostics::{Fix, SourceSpan};
-use crate::ids::{NodeId, ParamId, PlaceId, SymbolId, TypeId};
-use crate::modules::FileRole;
+use crate::ids::{ModuleId, NodeId, ParamId, PlaceId, ScopeId, SymbolId, TypeId};
+use crate::modules::{FileRole, ResultBorrow};
 use crate::symbols::{Resolution, ScopeKind, SymbolKind};
 use crate::syntax::{NodeList, View};
 use crate::types::{CollKind, FieldFlags, SyncKind, TypeFlags, TypeKind};
@@ -111,8 +111,23 @@ pub(crate) struct TaskState {
 	borrows: FxHashMap<NodeId, Borrow>,
 	/// The places the effects of the call being started change.
 	collected: Option<Vec<PlaceId>>,
-	/// The tasks moved into each combinator call (`Task.all(…)`).
+	/// The tasks moved into each combinator call (`Task.all(…)`), and the
+	/// task each call whose result borrows its arguments makes (`[call]`).
 	groups: FxHashMap<NodeId, Vec<NodeId>>,
+	/// The tasks assigned to each local task (`task = start …`).
+	assigned: FxHashMap<SymbolId, Vec<NodeId>>,
+	/// The calls of a function of a cycle not yet settled: the places of
+	/// the arguments of each parameter (E3l).
+	cycle_calls: FxHashMap<NodeId, Vec<(SymbolId, Vec<PlaceId>)>>,
+	/// The functions walked that call one being walked, directly or not:
+	/// their facts may grow until the cycle is settled.
+	cycle_functions: rustc_hash::FxHashSet<NodeId>,
+	/// A parameter of a cycle's callee, and the parameter of the caller
+	/// whose argument it receives in a returned task: borrowed when it is.
+	cycle_edges: Vec<(SymbolId, SymbolId)>,
+	/// The `CONC018` refusals that hold if a parameter of a cycle is
+	/// borrowed: the parameter, the task, the node and the message.
+	conditional: Vec<(SymbolId, NodeId, NodeId, String)>,
 	/// The name each `start` node is declared with (`let task = start …`),
 	/// recorded when it is checked, for messages.
 	labels: FxHashMap<NodeId, crate::syntax::Name>,
@@ -138,7 +153,12 @@ enum Target {
 	/// A function of this file: its lambda node and name.
 	Local(NodeId, String),
 	/// A function of another file: its summary and name.
-	External(Option<AsyncSummary>, Vec<ParamId>, String),
+	External(
+		Option<AsyncSummary>,
+		Vec<ParamId>,
+		String,
+		Option<(ModuleId, NodeId)>,
+	),
 	/// A method called through a generic constraint.
 	Method(AsyncMethod),
 	/// A function value of an `async` type.
@@ -355,7 +375,7 @@ impl Walker<'_> {
 					immediate_task: false,
 				})
 			}
-			Target::External(summary, _, _) if is_async => Some(AwaitInfo {
+			Target::External(summary, ..) if is_async => Some(AwaitInfo {
 				kind: AwaitKind::Call,
 				suspends: summary.is_some_and(|summary| summary.suspends),
 				cancelled: false,
@@ -487,16 +507,7 @@ impl Walker<'_> {
 		expected: Option<TypeId>,
 	) -> TypeId {
 		let detached = self.is_statement(n);
-		if let Some(statement) = self.statement
-			&& let View::Declaration {
-				name,
-				value: Some(declared),
-				..
-			} = self.view(statement)
-			&& self.strip_groups(declared) == n
-		{
-			self.tasks.labels.insert(n, name);
-		}
+		self.label_task(n);
 		let operand = self.strip_groups(value);
 		let acc = &mut self.acc().own;
 		acc.starts = true;
@@ -726,6 +737,9 @@ impl Walker<'_> {
 		}
 		let mode = self.tasks.modes.get(&n).copied().unwrap_or(Mode::Blocking);
 		let target = self.call_target(n, callee);
+		if mode != Mode::Started {
+			self.borrow_call_result(n, &target, mode == Mode::Awaited);
+		}
 		// `task.cancel()` (A11)
 		if let View::Access {
 			target: receiver, ..
@@ -841,14 +855,14 @@ impl Walker<'_> {
 					self.tasks.blocking_calls.push((n, key, name));
 				}
 			}
-			Target::External(Some(summary), _, name) if summary.methods.is_empty() => {
+			Target::External(Some(summary), _, name, _) if summary.methods.is_empty() => {
 				self.a.reads_target |= mode == Mode::Blocking && !summary.blocking.is_all();
 				merge(&mut self.acc().own, &summary, mode, &name, true);
 				if mode == Mode::Blocking && !summary.blocking.contains(current) {
 					self.report_blocking_call(n, &name, &summary);
 				}
 			}
-			Target::External(Some(summary), parameters, name) => {
+			Target::External(Some(summary), parameters, name, _) => {
 				let edge = self.async_call(n, AsyncCallee::External(summary), &parameters);
 				self.tasks.calls.insert(n, edge);
 				self.acc().deps.push((n, mode, name.clone()));
@@ -1007,7 +1021,7 @@ impl Walker<'_> {
 			let parameters = declaration
 				.map(|(module, decl)| self.async_parameters(module, decl))
 				.unwrap_or_default();
-			return Target::External(summary, parameters, name);
+			return Target::External(summary, parameters, name, declaration);
 		}
 		let callee_ty = self.optional_callable_type(callee);
 		match self.signature_of(callee_ty) {
@@ -1782,15 +1796,7 @@ impl Walker<'_> {
 			Some(info) => info
 				.arguments
 				.iter()
-				.flat_map(|argument| match argument {
-					Argument::Given(value) => vec![*value],
-					Argument::Variadic(values) => values.clone(),
-					Argument::Receiver(callee) => match self.view(self.strip_groups(*callee)) {
-						View::Access { target, .. } => vec![target],
-						_ => Vec::new(),
-					},
-					_ => Vec::new(),
-				})
+				.flat_map(|argument| self.argument_values(argument))
 				.collect(),
 			None => Vec::new(),
 		};
@@ -1856,38 +1862,201 @@ impl Walker<'_> {
 			_ => false,
 		};
 		let awaited = self.tasks.awaited_start == Some(n) || worker;
-		for value in arguments {
-			let value = self.strip_groups(value);
-			if !awaited {
-				self.check_temporary_argument(n, value);
-			}
-			if matches!(
-				self.view(value),
-				View::Name(_) | View::Access { .. } | View::Index { .. }
-			) {
-				reads.extend(self.places_of(value));
-			}
-		}
-		// the task reads them when it runs: they are never moved (moves.rs)
-		let roots: Vec<SymbolId> = reads
+		let given = self.argument_reads(n, &arguments, awaited, None);
+		let copied = given
 			.iter()
-			.filter_map(|&place| self.place_symbol(place))
+			.filter(|&&(_, loaded)| loaded)
+			.map(|&(place, _)| place)
 			.collect();
-		self.note_read_later(&roots, None);
+		reads.extend(given.into_iter().map(|(place, _)| place));
+		self.read_later(&reads);
 		self.add_task(
 			n,
 			Borrow {
 				reads,
 				writes,
 				provided,
+				copied,
 			},
 		);
 	}
 
+	/// The values an argument gives (a receiver: its target).
+	fn argument_values(&self, argument: &Argument) -> Vec<NodeId> {
+		match argument {
+			Argument::Given(value) => vec![*value],
+			Argument::Variadic(values) => values.clone(),
+			Argument::Receiver(callee) => match self.view(self.strip_groups(*callee)) {
+				View::Access { target, .. } => vec![target],
+				_ => Vec::new(),
+			},
+			_ => Vec::new(),
+		}
+	}
+
+	/// The places a kept task (`task`: its `start`, or a call whose result
+	/// is one) reads through the arguments given to it, with whether the
+	/// argument is loaded (copied when the task starts). A temporary given
+	/// dies at the end of the statement (`CONC018`), unless the task is
+	/// `awaited` there.
+	fn argument_reads(
+		&mut self,
+		task: NodeId,
+		values: &[NodeId],
+		awaited: bool,
+		condition: Option<SymbolId>,
+	) -> Vec<(PlaceId, bool)> {
+		let mut reads = Vec::new();
+		for &value in values {
+			let value = self.strip_groups(value);
+			if !awaited {
+				self.check_temporary_argument(task, value, condition);
+			}
+			if matches!(
+				self.view(value),
+				View::Name(_) | View::Access { .. } | View::Index { .. }
+			) {
+				let loaded = self.is_loaded(self.type_of(value));
+				reads.extend(
+					self.places_of(value)
+						.into_iter()
+						.map(|place| (place, loaded)),
+				);
+			}
+		}
+		reads
+	}
+
+	/// A call whose result is a task that borrows some of its arguments
+	/// (decision E3l): the result holds them as a `start` of the call would,
+	/// until it ends (`REF013`), and can't leave their scope (`CONC018`).
+	/// The parameters borrowed are a fact of the callee (`result_borrows`,
+	/// `Parameter::borrowed`). A callee whose walk isn't finished (a cycle)
+	/// may still borrow each argument: the flow holds them all, modified,
+	/// and the exits read them by parameter (`cycle_calls`) until the cycle
+	/// is settled (`finish_result_borrows`).
+	fn borrow_call_result(&mut self, n: NodeId, target: &Target, awaited: bool) {
+		let result = self.strip_none(self.type_of(n)).0;
+		if !matches!(self.s.types.kind(result), TypeKind::Task(..)) {
+			return;
+		}
+		let Some(CallInfo { callee, arguments }) = self.a.calls.get(&n).cloned() else {
+			return;
+		};
+		let parameters: Vec<(Option<SymbolId>, ResultBorrow)> = match (callee, target) {
+			(Callee::Function(declaration), _) => {
+				// a function being walked, or one that called one: its fact may grow
+				let cycle = self.walking_functions.contains(&declaration)
+					|| self.tasks.cycle_functions.contains(&declaration);
+				if let (true, Some(&caller)) = (cycle, self.walking_functions.last()) {
+					self.tasks.cycle_functions.insert(caller);
+				}
+				let Some(info) = self.a.functions.get(&declaration) else {
+					return;
+				};
+				(info.params.iter())
+					.map(|param| match cycle {
+						true => (Some(param.symbol), ResultBorrow::Modifies),
+						false => (
+							None,
+							self.result_borrows
+								.get(&param.symbol)
+								.copied()
+								.unwrap_or_default(),
+						),
+					})
+					.collect()
+			}
+			(_, Target::External(_, _, _, Some((module, declaration)))) => {
+				let interface = self.s.interface(*module);
+				match interface.and_then(|interface| interface.parameters.get(declaration)) {
+					Some(parameters) => parameters
+						.iter()
+						.map(|param| (None, param.borrowed))
+						.collect(),
+					None => return,
+				}
+			}
+			_ => return,
+		};
+		let (mut reads, mut writes, mut copied, mut by_parameter) =
+			(Vec::new(), Vec::new(), Vec::new(), Vec::new());
+		for ((condition, borrow), argument) in parameters.into_iter().zip(&arguments) {
+			if borrow == ResultBorrow::None {
+				continue;
+			}
+			let values = self.argument_values(argument);
+			let given = self.argument_reads(n, &values, awaited, condition);
+			let places: Vec<PlaceId> = given.iter().map(|&(place, _)| place).collect();
+			if borrow == ResultBorrow::Modifies {
+				writes.extend(places.iter().copied());
+			}
+			reads.extend(places);
+			let kept = given
+				.iter()
+				.filter(|&&(_, loaded)| !loaded)
+				.map(|&(place, _)| place);
+			by_parameter.extend(condition.map(|parameter| (parameter, kept.collect())));
+			copied.extend(
+				given
+					.iter()
+					.filter(|&&(_, loaded)| loaded)
+					.map(|&(place, _)| place),
+			);
+		}
+		if reads.is_empty() && by_parameter.is_empty() {
+			return;
+		}
+		if !by_parameter.is_empty() {
+			self.tasks.cycle_calls.insert(n, by_parameter);
+		}
+		self.label_task(n);
+		self.read_later(&reads);
+		self.tasks.groups.insert(n, vec![n]);
+		self.add_task(
+			n,
+			Borrow {
+				reads,
+				writes,
+				provided: false,
+				copied,
+			},
+		);
+	}
+
+	/// The places a task reads when it runs: they are never moved (moves.rs).
+	fn read_later(&mut self, reads: &[PlaceId]) {
+		let roots: Vec<SymbolId> = (reads.iter())
+			.filter_map(|&place| self.place_symbol(place))
+			.collect();
+		self.note_read_later(&roots, None);
+	}
+
+	/// The name a task is declared with (`let task = start …`), for messages.
+	fn label_task(&mut self, n: NodeId) {
+		if let Some(statement) = self.statement
+			&& let View::Declaration {
+				name,
+				value: Some(declared),
+				..
+			} = self.view(statement)
+			&& self.strip_groups(declared) == n
+		{
+			self.tasks.labels.insert(n, name);
+		}
+	}
+
 	/// An argument of a kept task that is a temporary owning memory
 	/// (`start f(Channel(String) { capacity = 1 })`): it is destroyed at the
-	/// end of the statement, while the task borrows it (`CONC018`).
-	fn check_temporary_argument(&mut self, start: NodeId, value: NodeId) {
+	/// end of the statement, while the task borrows it (`CONC018`; when the
+	/// task borrows it only if a parameter of a cycle turns out borrowed,
+	/// once the cycle is settled).
+	fn check_temporary_argument(
+		&mut self,
+		start: NodeId,
+		value: NodeId,
+		condition: Option<SymbolId>,
+	) {
 		if matches!(
 			self.view(value),
 			View::Name(_)
@@ -1908,7 +2077,6 @@ impl Walker<'_> {
 				.types
 				.flags(ty)
 				.contains(TypeFlags::TRIVIALLY_COPYABLE)
-			|| !self.reported_once.insert((start, CONC018.id))
 		{
 			return;
 		}
@@ -1916,8 +2084,59 @@ impl Walker<'_> {
 			"this task borrows `{}`, a temporary value destroyed at the end of the statement while the task still runs: declare it first (`let value = …`) and give the task its name",
 			self.tree.text(value.index())
 		);
-		let diagnostic = self.diagnostic(&CONC018, value, message);
-		self.report(diagnostic);
+		self.refuse_escape(start, value, message, condition);
+	}
+
+	/// `CONC018` at `at` for the task of `start`, once per task; with a
+	/// `condition`, only if that parameter of a cycle turns out borrowed
+	/// (`finish_result_borrows`).
+	fn refuse_escape(
+		&mut self,
+		start: NodeId,
+		at: NodeId,
+		message: String,
+		condition: Option<SymbolId>,
+	) {
+		if let Some(parameter) = condition {
+			self.tasks.conditional.push((parameter, start, at, message));
+		} else if self.reported_once.insert((start, CONC018.id)) {
+			let diagnostic = self.diagnostic(&CONC018, at, message);
+			self.report(diagnostic);
+		}
+	}
+
+	/// Once the walk of a cycle of functions ends: the parameters their
+	/// returned tasks borrow through the calls of the cycle grow until
+	/// nothing changes (the least answer), then the refusals that depended
+	/// on them are reported. A lambda belongs to its function's walk.
+	pub(crate) fn finish_result_borrows(&mut self, declaration: Option<NodeId>) {
+		if declaration.is_none() || self.walking_functions.len() > 1 {
+			return;
+		}
+		self.tasks.cycle_functions.clear();
+		let edges = std::mem::take(&mut self.tasks.cycle_edges);
+		let mut changed = true;
+		while changed {
+			changed = false;
+			for &(callee, caller) in &edges {
+				let Some(&borrowed) = self.result_borrows.get(&callee) else {
+					continue;
+				};
+				if self
+					.result_borrows
+					.get(&caller)
+					.is_none_or(|&known| known < borrowed)
+				{
+					self.result_borrows.insert(caller, borrowed);
+					changed = true;
+				}
+			}
+		}
+		for (parameter, start, at, message) in std::mem::take(&mut self.tasks.conditional) {
+			if self.result_borrows.contains_key(&parameter) {
+				self.refuse_escape(start, at, message, None);
+			}
+		}
 	}
 
 	/// A `start do`: a kept task borrows the locals it uses and the places
@@ -1971,6 +2190,7 @@ impl Walker<'_> {
 				reads,
 				writes,
 				provided,
+				copied: Vec::new(),
 			},
 		);
 	}
@@ -2067,6 +2287,11 @@ impl Walker<'_> {
 					}
 					continue;
 				}
+				// a block designates its value
+				View::Block { statements } => {
+					stack.extend(statements.last());
+					continue;
+				}
 				_ => {}
 			}
 			if let Some(group) = self.tasks.groups.get(&node) {
@@ -2077,7 +2302,9 @@ impl Walker<'_> {
 		found
 	}
 
-	/// The `start` nodes of the task a local holds (its declaration's value).
+	/// The `start` nodes of the task a local holds: those of its
+	/// declaration's value (a `start`, a call, another task, a block…) and
+	/// of the values assigned to it.
 	fn starts_of_symbol(&self, symbol: SymbolId) -> Vec<NodeId> {
 		let data = self.a.symbols.symbol(symbol);
 		if !matches!(data.kind, SymbolKind::Let | SymbolKind::Mutable)
@@ -2085,17 +2312,19 @@ impl Walker<'_> {
 		{
 			return Vec::new();
 		}
-		let View::Declaration {
+		let mut starts = self
+			.tasks
+			.assigned
+			.get(&symbol)
+			.cloned()
+			.unwrap_or_default();
+		if let View::Declaration {
 			value: Some(value), ..
 		} = self.view(data.decl_node)
-		else {
-			return Vec::new();
-		};
-		let value = self.strip_groups(value);
-		match self.view(value) {
-			View::Start(_) => vec![value],
-			_ => self.tasks.groups.get(&value).cloned().unwrap_or_default(),
+		{
+			starts.extend(self.task_starts(value));
 		}
+		starts
 	}
 
 	/// The tasks an awaited expression designates end: their borrows too.
@@ -2107,7 +2336,13 @@ impl Walker<'_> {
 	/// The end of a block (decision of the second analyzer review): the
 	/// tasks bound in it are cancelled and waited for, so their borrows end
 	/// (structured tasks). A task that is the block's value leaves it.
-	pub(super) fn end_block_tasks(&mut self, scope: crate::ids::ScopeId, value: Option<NodeId>) {
+	pub(super) fn end_block_tasks(&mut self, scope: ScopeId, value: Option<NodeId>) {
+		// what it borrows must outlive the block (E3l); a function's body is
+		// left by its function's exit (`task_returned`)
+		let body = self.body.functions.last().map(|cx| cx.scope);
+		if let Some(value) = value.filter(|_| Some(scope) != body) {
+			self.task_leaves(self.strip_groups(value), scope, Exit::Block);
+		}
 		if self.body.flow.tasks.is_empty() {
 			return;
 		}
@@ -2208,55 +2443,177 @@ impl Walker<'_> {
 	}
 
 	/// The value of a function: a task it returns can't use the function's
-	/// locals, which are destroyed when it returns (`CONC018`).
+	/// locals, which are destroyed when it returns (`CONC018`); the
+	/// parameters it borrows are the function's fact (`result_borrows`).
 	pub(super) fn task_returned(&mut self, value: NodeId) {
-		if !matches!(self.s.types.kind(self.type_of(value)), TypeKind::Task(..)) {
-			return;
-		}
-		let Some(scope) = self.body.functions.last().map(|cx| cx.scope) else {
-			return;
-		};
-		for start in self.task_starts(value) {
-			let Some(borrow) = self.tasks.borrows.get(&start) else {
-				continue;
-			};
-			let local = borrow
-				.reads
-				.iter()
-				.chain(&borrow.writes)
-				.filter_map(|&place| self.place_symbol(place))
-				.find(|&symbol| self.is_local_of(symbol, scope));
-			let what = match local {
-				Some(symbol) => {
-					let name = self
-						.s
-						.types
-						.syms
-						.resolve(self.a.symbols.symbol(symbol).name)
-						.to_string();
-					format!("`{name}`, which is destroyed when the function returns")
-				}
-				None if borrow.provided => {
-					"a provided requirement, which ends with its block".to_string()
-				}
-				None => continue,
-			};
-			if !self.reported_once.insert((start, CONC018.id)) {
-				continue;
-			}
-			let message = format!(
-				"this task outlives a value it uses: {what}; give the task values it owns (`start do {{ … }}` declaring them), or copies"
-			);
-			let diagnostic = self.diagnostic(&CONC018, start, message);
-			self.report(diagnostic);
+		if let Some(scope) = self.body.functions.last().map(|cx| cx.scope) {
+			self.task_leaves(value, scope, Exit::Function);
 		}
 	}
 
-	/// A task stored into a collection that outlives the function (a
-	/// parameter's, a module-level one): like a returned task, it can't use
-	/// the function's locals (`CONC018`).
-	pub(crate) fn task_stored(&mut self, value: NodeId) {
-		self.task_returned(value);
+	/// A task stored into `places` (an assignment, a built-in that keeps its
+	/// argument): what it borrows must outlive the destination. A value
+	/// declared in the destination's own scope is destroyed after it (in the
+	/// reverse order, while no task runs), one declared in a scope inside it
+	/// before; a destination outside the function outlives its locals and
+	/// its parameters.
+	pub(crate) fn task_stored(&mut self, value: NodeId, places: &[PlaceId]) {
+		let roots: Vec<SymbolId> = places
+			.iter()
+			.filter_map(|&place| self.place_symbol(place))
+			.collect();
+		// a local task assigned: it holds the tasks of the value too
+		for &root in &roots {
+			if matches!(
+				self.s.types.kind(self.a.symbols.symbol(root).ty),
+				TypeKind::Task(..)
+			) {
+				let starts = self.task_starts(value);
+				self.tasks.assigned.entry(root).or_default().extend(starts);
+			}
+		}
+		let Some(function) = self.body.functions.last().map(|cx| cx.scope) else {
+			return;
+		};
+		if let Some(&outside) = roots.iter().find(|&&root| !self.is_function_local(root)) {
+			self.task_leaves(value, function, Exit::Store(outside));
+			return;
+		}
+		// the destination declared outermost lives the longest
+		let Some(&root) = roots
+			.iter()
+			.min_by_key(|&&root| self.scope_depth(self.a.symbols.symbol(root).scope))
+		else {
+			return;
+		};
+		if let Some(inside) = self.scope_inside(self.a.symbols.symbol(root).scope) {
+			self.task_leaves(value, inside, Exit::Store(root));
+		}
+	}
+
+	/// A task value leaves `scope` (decision E3l): a value it borrows that
+	/// is declared in `scope` is destroyed while the task may still run
+	/// (`CONC018`). At a function's exit, a parameter of the function it
+	/// borrows is recorded (`result_borrows`); stored outside the function,
+	/// it may be destroyed before the destination.
+	fn task_leaves(&mut self, value: NodeId, scope: ScopeId, exit: Exit) {
+		if !matches!(self.s.types.kind(self.type_of(value)), TypeKind::Task(..)) {
+			return;
+		}
+		let function = self.body.functions.last().map(|cx| cx.scope);
+		for start in self.task_starts(value) {
+			// what it uses: a call in a cycle by the callee's parameter each
+			// argument fills, which may turn out borrowed
+			let used: Vec<(PlaceId, ResultBorrow, Option<SymbolId>)> = match (
+				self.tasks.cycle_calls.get(&start),
+				self.tasks.borrows.get(&start),
+			) {
+				(Some(arguments), _) => (arguments.iter())
+					.flat_map(|(parameter, places)| {
+						places
+							.iter()
+							.map(|&place| (place, ResultBorrow::None, Some(*parameter)))
+					})
+					.collect(),
+				(None, Some(borrow)) => (borrow.reads.iter())
+					.filter(|place| !borrow.copied.contains(place))
+					.map(|&place| (place, ResultBorrow::Reads, None))
+					.chain(
+						borrow
+							.writes
+							.iter()
+							.map(|&place| (place, ResultBorrow::Modifies, None)),
+					)
+					.collect(),
+				(None, None) => continue,
+			};
+			let provided = self
+				.tasks
+				.borrows
+				.get(&start)
+				.is_some_and(|borrow| borrow.provided);
+			let mut dying: Option<(SymbolId, Option<SymbolId>)> = None;
+			for (place, borrow, condition) in used {
+				let Some(symbol) = self.place_symbol(place) else {
+					continue;
+				};
+				let data = self.a.symbols.symbol(symbol);
+				let parameter = Some(data.scope) == function
+					&& matches!(
+						data.kind,
+						SymbolKind::Parameter { .. } | SymbolKind::SelfParameter
+					);
+				if parameter && exit == Exit::Function {
+					match condition {
+						Some(callee) => self.tasks.cycle_edges.push((callee, symbol)),
+						None => {
+							let recorded = self.result_borrows.entry(symbol).or_insert(borrow);
+							*recorded = (*recorded).max(borrow);
+						}
+					}
+				} else if (self.is_local_of(symbol, scope)
+					|| (parameter
+						&& matches!(exit, Exit::Store(root) if !self.is_function_local(root))))
+					&& dying.is_none_or(|(_, known)| known.is_some())
+				{
+					dying = Some((symbol, condition));
+				}
+			}
+			let (what, condition) = match dying {
+				Some((symbol, condition)) => {
+					let name = self.symbol_name(symbol);
+					let what = match exit {
+						Exit::Function => {
+							format!("`{name}`, which is destroyed when the function returns")
+						}
+						Exit::Block => {
+							format!("`{name}`, which is destroyed at the end of its block")
+						}
+						Exit::Store(root) => format!(
+							"`{name}`, which may be destroyed before `{}`, where the task is stored",
+							self.symbol_name(root)
+						),
+					};
+					(what, condition)
+				}
+				None if provided && exit == Exit::Function => (
+					"a provided requirement, which ends with its block".to_string(),
+					None,
+				),
+				None => continue,
+			};
+			let fix = match exit {
+				Exit::Function => {
+					"give the task values it owns (`start do { … }` declaring them), or copies"
+				}
+				Exit::Block => {
+					"await the task inside the block, or declare what it uses outside the block"
+				}
+				Exit::Store(_) => {
+					"await the task before, or declare what it uses where the task is stored"
+				}
+			};
+			let message = format!("this task outlives a value it uses: {what}; {fix}");
+			self.refuse_escape(start, start, message, condition);
+		}
+	}
+
+	/// The number of scopes around `scope`.
+	fn scope_depth(&self, scope: ScopeId) -> usize {
+		std::iter::successors(Some(scope), |&id| self.a.symbols.scope(id).parent).count()
+	}
+
+	/// The scope inside `outer` that holds the current one (`None`: the
+	/// current one is `outer`, or not inside it).
+	fn scope_inside(&self, outer: ScopeId) -> Option<ScopeId> {
+		let mut current = self.body.scope;
+		loop {
+			let parent = self.a.symbols.scope(current).parent?;
+			if parent == outer {
+				return Some(current);
+			}
+			current = parent;
+		}
 	}
 
 	/// Whether a symbol is a local of the function being walked (everything
@@ -2370,6 +2727,20 @@ pub(crate) struct Borrow {
 	writes: Vec<PlaceId>,
 	/// It gets a requirement from a `provide` of the code around it.
 	provided: bool,
+	/// The places of its loaded arguments (numbers…), copied when it
+	/// starts: read until it ends, but they can't die before it.
+	copied: Vec<PlaceId>,
+}
+
+/// Where a task value leaves a scope (`Walker::task_leaves`).
+#[derive(Copy, Clone, PartialEq, Eq)]
+enum Exit {
+	/// A function's value or `return`.
+	Function,
+	/// A block's value.
+	Block,
+	/// A store into a place of this root.
+	Store(SymbolId),
 }
 
 impl Walker<'_> {

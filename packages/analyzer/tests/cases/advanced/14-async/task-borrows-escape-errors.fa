@@ -108,3 +108,45 @@ async function callThenRead = () => {
 	console.log(best.value)                      -- error: REF013
 	await task
 }
+-- the fact follows the function's locals and explicit returns
+function spawnAlias = (scores: Array<Integer>): Task<Integer> => {
+	let first = start upload(scores)
+	let second = first
+	second
+}
+function spawnBlock = (scores: Array<Integer>): Task<Integer> => {
+	let task = do {
+		start upload(scores)
+	}
+	task
+}
+function spawnReturn = (scores: Array<Integer>): Task<Integer> => {
+	return start upload(scores)
+}
+async function throughLocals = () => {
+	mutable scores = [1, 2, 3]
+	let alias = spawnAlias(scores)
+	scores.push(4)                               -- error: REF013
+	await alias
+	let block = spawnBlock(scores)
+	scores.push(5)                               -- error: REF013
+	await block
+	let returned = spawnReturn(scores)
+	scores.push(6)                               -- error: REF013
+	await returned
+}
+-- a cycle's parameters swap: the task may modify either
+function spawnSwapped = (first: Score, second: Score, depth: Integer): Task<Void> mutates first, second => {
+	if depth == 0 {
+		start reset(first)
+	} else {
+		spawnSwapped(second, first, depth - 1)
+	}
+}
+async function swapped = () => {
+	mutable first = Score { value = 10 }
+	mutable second = Score { value = 20 }
+	let task = spawnSwapped(first, second, 1)
+	console.log(second.value)                    -- error: REF013
+	await task
+}

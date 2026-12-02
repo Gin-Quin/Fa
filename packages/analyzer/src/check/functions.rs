@@ -916,8 +916,10 @@ impl Walker<'_> {
 				)
 			}
 		});
-		// the parameters it keeps (callbacks.rs)
+		// the parameters it keeps (callbacks.rs), those its returned task
+		// borrows (tasks.rs)
 		self.finish_kept_parameters(owner.declaration);
+		self.finish_result_borrows(owner.declaration);
 		if let TypeKind::Function(sig) = self.s.types.kind(ty) {
 			let mut sig = self.s.types.sig(sig);
 			let fresh = reference.is_some() && cx.as_ref().is_some_and(|cx| cx.ref_fresh);
@@ -1647,6 +1649,7 @@ impl Walker<'_> {
 		}
 		if let Some(value) = value {
 			self.escape(value, value);
+			self.task_returned(self.strip_groups(value));
 		}
 		let state = self.body.flow.fork();
 		if let Some(cx) = self.body.functions.last_mut() {

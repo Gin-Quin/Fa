@@ -690,6 +690,8 @@ impl Walker<'_> {
 		let destinations = self.places_of(target);
 		self.store_value_origins(destinations.clone(), value);
 		self.escape_into(value, &destinations, n);
+		// what a task stored borrows outlives the destination (tasks.rs)
+		self.task_stored(value, &destinations);
 		self.note_copy_site(value);
 		// flow: the value's facts replace the place's (numbers.rs)
 		if let Some(symbol) = place.symbol.filter(|_| place.assignable && !place.below) {

@@ -13,6 +13,15 @@ function spawnDeep = (scores: Array<Integer>, depth: Integer): Task<Integer> => 
 		spawnDeep(scores, depth - 1)
 	}
 }
+-- a cycle that forwards a value its task never uses
+async function work = (): Integer => 7
+function spawnUnused = (unused: Array<Integer>, depth: Integer): Task<Integer> => {
+	if depth == 0 {
+		start work()
+	} else {
+		spawnUnused(unused, depth - 1)
+	}
+}
 type Holder = {
 	scores: Array<Integer>
 	function spawn = (self): Task<Integer> => start upload(self.scores)
@@ -53,6 +62,20 @@ console.log(await fromMethod)                          -- prints: 4
 -- a recursive spawner
 let deep = spawnDeep(outer, 3)
 console.log(await deep)                                -- prints: 3
+let unusedTask = do {
+	let unused = [1, 2, 3]
+	spawnUnused(unused, 1)
+}
+console.log(await unusedTask)                          -- prints: 7
+-- a temporary lives until the end of the statement that awaits the task
+console.log(await spawn([1, 2]))                       -- prints: 2
+-- a number is copied when the task starts
+async function double = (value: Integer): Integer => value * 2
+mutable doubled: Array<Task<Integer>> = []
+for index in 0..3 {
+	doubled.push(start double(index))
+}
+console.log(await Task.all(doubled))                   -- prints: [0, 2, 4]
 -- the call's task ends when it is awaited: the value can change again
 mutable scores = [1, 2, 3]
 let counting = spawn(scores)

@@ -1,0 +1,63 @@
+-- brief: `is in` and `is not in` evaluate the value, then the collection, on
+-- every engine and every kind of collection
+type Permissions = Fields { read, write }
+function number = (log: Array<String>, label: String, value: Integer): Integer mutates log => {
+	log.push(label)
+	value
+}
+function text = (log: Array<String>, label: String, value: String): String mutates log => {
+	log.push(label)
+	value
+}
+function array = (log: Array<String>, label: String): Array<Integer> mutates log => {
+	log.push(label)
+	[1, 2]
+}
+function set = (log: Array<String>, label: String): Set<Integer> mutates log => {
+	log.push(label)
+	[1, 2]
+}
+function map = (log: Array<String>, label: String): Map<Integer, String> mutates log => {
+	log.push(label)
+	[(1, "one")]
+}
+function range = (log: Array<String>, label: String): Range mutates log => {
+	log.push(label)
+	1..3
+}
+function flags = (log: Array<String>, label: String): Permissions mutates log => {
+	log.push(label)
+	Permissions { read }
+}
+function flag = (log: Array<String>, label: String): Permissions mutates log => {
+	log.push(label)
+	Permissions.read
+}
+
+function membership = (): String => {
+	mutable log: Array<String> = []
+	let results = [
+		number(log, "value", 1) is in [number(log, "item", 1)]
+		number(log, "value", 3) is not in array(log, "array")
+		text(log, "value", "a") is in [text(log, "item", "a")]
+		number(log, "value", 2) is in set(log, "set")
+		number(log, "value", 2) is not in map(log, "map")
+		number(log, "value", 2) is in range(log, "range")
+		flag(log, "value") is in flags(log, "flags")
+	]
+	"{results} {log}"
+}
+static computed = @membership()
+console.log(computed)
+-- prints: [true, true, true, true, true, true, true] ["value", "item", "value", "array", "value", "item", "value", "set", "value", "map", "value", "range", "value", "flags"]
+console.log(membership() == computed) -- prints: true
+
+-- the program of the review, printed as it runs
+function trace = (label: String, value: Integer): Integer => {
+	console.log(label)
+	value
+}
+console.log(trace("left", 1) is in [trace("right", 1)])
+-- prints: left
+-- prints: right
+-- prints: true

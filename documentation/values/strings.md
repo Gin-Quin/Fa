@@ -83,7 +83,7 @@ let label = "Name: {user.name ?? "anonymous"}"
 let origin = "Origin: {Point { x = 0, y = 0 }}"
 ```
 
-Interpolated values are converted with their `toString` method, which every value has except functions (see [type conversion](/types/type-conversion)). Numbers print as in JavaScript (see [printing numbers](/values/numbers#printing-numbers)), and composite values in Fa notation, with the strings they contain quoted: `{ name = "Ana", scores = [1, 2] }`, `(1, "one")`, `Shape.Circle { radius = 1 }`, `none`.
+Interpolated values are converted with their `toString` method, which every value has except functions (see [type conversion](/types/type-conversion)). Each part is converted to its text when it is evaluated, in the written order: a later part that changes a value does not change the text of an earlier one, so `"{items} {grow(items)}"` prints `items` as it was before `grow`. Numbers print as in JavaScript (see [printing numbers](/values/numbers#printing-numbers)), and composite values in Fa notation, with the strings they contain quoted: `{ name = "Ana", scores = [1, 2] }`, `(1, "one")`, `Shape.Circle { radius = 1 }`, `none`.
 
 `console.log` prints its arguments the same way, separated by a space, followed by a newline: `console.log("Total:", 3)` prints `Total: 3`.
 
@@ -285,6 +285,8 @@ The semantics are UTF-16 code units; the native storage is UTF-8. Text arrives a
 String literal types store well-formed UTF-8. A runtime `Schema.StringLiteral` is data: the well-formedness restriction applies to known compile-time construction and whenever a schema becomes a type, not to an unknown runtime payload. An exact compile-time value containing a lone surrogate widens to `String`; schema reconstruction or using that value as a literal type must diagnose it rather than replace or encode away the surrogate.
 
 ### Native
+
+A template evaluates its parts in the written order and converts a part to its text when a later part may run code (a call, an assignment, an `await`): a string that is not a temporary is copied, another value that is not a number is formatted; a number, and a template whose later parts only read, are formatted when the text is built, which gives the same text. JavaScript formats each part inside the template literal, or into the temporary that holds it when a later part is lifted to statements.
 
 Interpolation constructors and appended interpolations check each addition of byte lengths against the String representation limit before allocating or reserving. The check applies at both native and wasm pointer widths; an LLVM no-wrap annotation alone does not establish the bound.
 

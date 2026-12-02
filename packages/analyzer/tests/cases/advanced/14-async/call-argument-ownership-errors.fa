@@ -1,0 +1,40 @@
+-- design/decisions.md, "Call argument ownership": a call takes the
+-- arguments it consumes when it runs, after every argument was read, so
+-- another argument of the same call can't designate what one of them takes:
+-- given to a consuming parameter it is a second move (MEM002), given to a
+-- borrowing one it is a reference the callee may outlive (REF013)
+type Holder = {
+	tasks: Array<Task<Integer>>
+	values: Array<Integer>
+	function count = (self, tasks: Array<Task<Integer>>): Integer => self.tasks.length + tasks.length
+}
+async function compute = (value: Integer): Integer => value + 1
+function both = (first: Array<Task<Integer>>, second: Array<Task<Integer>>): Integer => first.length + second.length
+function pair = (tasks: Array<Task<Integer>>, holder: Holder): Integer => tasks.length + holder.tasks.length
+function reversed = (holder: Holder, tasks: Array<Task<Integer>>): Integer => tasks.length + holder.tasks.length
+function read = (values: Array<Integer>, holder: Holder): Integer => values.length + holder.tasks.length
+function twice = (tasks: Array<Task<Integer>>): Integer => {
+	both(tasks, tasks)                   -- error: MEM002
+}
+function fieldAndWhole = (holder: Holder): Integer => {
+	pair(holder.tasks, holder)           -- error: MEM002
+}
+function wholeAndField = (holder: Holder): Integer => {
+	reversed(holder, holder.tasks)       -- error: MEM002
+}
+function local = (): Integer => {
+	let tasks = [start compute(1)]
+	both(tasks, tasks)                   -- error: MEM002
+}
+function borrowedField = (holder: Holder): Integer => {
+	read(holder.values, holder)          -- error: REF013
+}
+function borrowedAlias = (holder: Holder): Integer => {
+	use view = holder.values
+	read(view, holder)                   -- error: REF013
+}
+function borrowedReceiver = (holder: Holder): Integer => {
+	holder.count(holder.tasks)           -- error: REF013
+}
+console.log(twice([]), fieldAndWhole(Holder { tasks = [], values = [] }), wholeAndField(Holder { tasks = [], values = [] }), local())
+console.log(borrowedField(Holder { tasks = [], values = [] }), borrowedAlias(Holder { tasks = [], values = [] }), borrowedReceiver(Holder { tasks = [], values = [] }))

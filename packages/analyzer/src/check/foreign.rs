@@ -22,10 +22,10 @@ use std::sync::Arc;
 use rustc_hash::FxHashSet;
 use smallvec::SmallVec;
 
-use crate::analysis::{ExternCall, ForeignArg};
+use crate::analysis::{Argument, ExternCall, ForeignArg};
 use crate::check::Walker;
 use crate::diagnostics::codes::advanced::{
-	FFI001, FFI002, FFI003, FFI005, FFI006, FFI008, FFI009, FFI010, FFI011,
+	FFI001, FFI002, FFI003, FFI005, FFI006, FFI008, FFI009, FFI010, FFI011, MEM002, REF013,
 };
 use crate::diagnostics::codes::types::{TY003, TY007};
 use crate::flow::{Place, Step};
@@ -943,6 +943,77 @@ impl Walker<'_> {
 	pub(crate) fn move_handles(&mut self, values: &[NodeId]) {
 		for &value in values {
 			self.consume_local(value, true);
+		}
+	}
+
+	/// The arguments `given` a call consumes, taken when it runs, after every
+	/// argument was read: another of its `arguments` (the receiver included)
+	/// that designates what one takes is a second move when it is consumed
+	/// too (`both(tasks, tasks)`: `MEM002`), else a reference the callee may
+	/// outlive (`read(holder.values, holder)`: `REF013`). A value loaded when
+	/// it is read (a number) is read before.
+	pub(crate) fn move_arguments(
+		&mut self,
+		given: &[NodeId],
+		arguments: &[Argument],
+		receiver: Option<NodeId>,
+	) {
+		let mut reported = false;
+		for &value in given {
+			let (consumed, fields) = (
+				self.body.flow.consumed.len(),
+				self.body.flow.moved_fields.len(),
+			);
+			self.consume_local(value, true);
+			if reported {
+				continue;
+			}
+			let mut taken: SmallVec<[PlaceId; 2]> = (self.body.flow.moved_fields[fields..].iter())
+				.map(|&(place, _)| place)
+				.collect();
+			for index in consumed..self.body.flow.consumed.len() {
+				taken.push(self.places.symbol(self.body.flow.consumed[index].0));
+			}
+			let others = (arguments.iter())
+				.flat_map(|argument| match argument {
+					Argument::Given(other) => std::slice::from_ref(other),
+					Argument::Variadic(others) => others.as_slice(),
+					_ => &[],
+				})
+				.chain(&receiver);
+			for &other in others {
+				if other == value || taken.is_empty() || self.is_loaded(self.a.type_of(other)) {
+					continue;
+				}
+				let places = self.places_of(other);
+				if !places
+					.iter()
+					.any(|&place| taken.iter().any(|&taken| self.may_overlap(place, taken)))
+				{
+					continue;
+				}
+				let text = self.tree.text(value.index()).to_string();
+				let other_text = self.tree.text(other.index()).to_string();
+				let (code, message) = if given.contains(&other) {
+					(
+						&MEM002,
+						format!(
+							"this call takes `{text}`, and its argument `{other_text}` overlaps it (the same value, a part of it, or a value holding it): a value that can't be copied has one owner, so it can't be given twice: give it once"
+						),
+					)
+				} else {
+					(
+						&REF013,
+						format!(
+							"this call takes `{text}`, and its argument `{other_text}` overlaps it (the same value, a part of it, or a value holding it): the function it calls owns `{text}` and may move it while `{other_text}` is read: give a copy (`copy {other_text}`), or compute what the call needs from it first with `let`"
+						),
+					)
+				};
+				let diagnostic = self.diagnostic(code, other, message);
+				self.report_flow(diagnostic);
+				reported = true;
+				break;
+			}
 		}
 	}
 

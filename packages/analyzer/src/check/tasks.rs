@@ -762,7 +762,7 @@ impl Walker<'_> {
 					_ => None,
 				})
 				.collect();
-			self.move_handles(&given);
+			self.move_arguments(&given, &arguments, receiver);
 		}
 		// `pool.submit(task)`: the task is stored until a worker is free, so it
 		// escapes, and its captures are copies (concurrency.md)

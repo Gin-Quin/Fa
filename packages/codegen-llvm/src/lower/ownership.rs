@@ -67,6 +67,10 @@ pub(crate) enum Cleanup<'ctx> {
 	Dispose(PointerValue<'ctx>),
 }
 
+/// A parameter as the prologue received it: the index of its first LLVM
+/// parameter, and the slot whose cleanup it registered (`receive_arguments`).
+pub(super) type Received<'ctx> = (u32, Option<PointerValue<'ctx>>);
+
 impl<'ctx> Lowering<'_, 'ctx> {
 	/// Retain the memory ABI of wide helper calls through optimization.
 	/// Inlining their aggregate loads/stores expands thousands of unused
@@ -2007,7 +2011,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		params: &[(Repr, bool)],
 		by_pointer: &[bool],
 		mut index: u32,
-	) -> Result<(Vec<(u32, Option<PointerValue<'ctx>>)>, u32), Error> {
+	) -> Result<(Vec<Received<'ctx>>, u32), Error> {
 		let mut received = Vec::with_capacity(params.len());
 		for (position, (param, &(repr, has_default))) in info.params.iter().zip(params).enumerate()
 		{
@@ -2037,7 +2041,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	/// After a parameter's default and pattern: the cleanups of the later
 	/// arguments (`later`, received first) move after what it added, so the
 	/// values drop in the reverse order of their declarations.
-	pub(super) fn after_later_arguments(&self, later: &[(u32, Option<PointerValue<'ctx>>)]) {
+	pub(super) fn after_later_arguments(&self, later: &[Received<'ctx>]) {
 		let mut slots = later.iter().filter_map(|&(_, slot)| slot);
 		let Some(first) = slots.next() else {
 			return;

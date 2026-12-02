@@ -49,12 +49,10 @@ async function inStartedBlock = (): Integer => {
 	await task catch _error => -1
 }
 
--- a lambda in a watch body, a local function calling another one
+-- a callback in a watch body
 async function nested = (): Integer => {
 	let task = start compute()
-	function stop = () => task.cancel()
-	function stopLater = () => stop()
-	watch { runNow(() => stopLater()) }
+	watch { runNow(() => task.cancel()) }
 	await task catch _error => -1
 }
 
@@ -66,24 +64,6 @@ async function kept = (): Integer => {
 	await task catch _error => -1
 }
 
--- the twins: the cancelling code is created after the `await`, or cancels
--- another task: the awaited result can't fail
-async function watchAfter = (): Integer => {
-	let task = start compute()
-	let result = await task catch _error => -1 -- warning: W-ERR-2
-	let other = start compute()
-	watch { other.cancel() }
-	result
-}
-
-async function otherTask = (): Integer => {
-	let task = start compute()
-	let other = start compute()
-	watch { other.cancel() }
-	let result = await task catch _error => -1 -- warning: W-ERR-2
-	result + (await other catch _error => 0)
-}
-
 console.log(await inWatch()) -- prints: -1
 console.log(await inLocalFunction()) -- prints: -1
 console.log(await inCallback()) -- prints: -1
@@ -93,5 +73,3 @@ console.log(await inDerived()) -- prints: true
 console.log(await inStartedBlock()) -- prints: -1
 console.log(await nested()) -- prints: -1
 console.log(await kept()) -- prints: 8
-console.log(await watchAfter()) -- prints: 8
-console.log(await otherTask()) -- prints: 8

@@ -143,8 +143,10 @@ impl Walker<'_> {
 		self.body.requirements = inner.requirements;
 		if let Some(cx) = &cx {
 			self.finish_captures(cx, node, None);
-			// it runs again later: what it reads is never moved (moves.rs)
+			// it runs before the next `await` and again later: what it reads
+			// is never moved (moves.rs), the tasks it cancels may be cancelled
 			self.note_read_later(&cx.captures, Some(node));
+			self.apply_closure_cancels(node);
 			// the reactive values it may write lose their facts between statements
 			if kind == ReactiveBody::Watch {
 				for entry in &cx.effects {

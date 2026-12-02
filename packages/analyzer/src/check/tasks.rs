@@ -747,9 +747,7 @@ impl Walker<'_> {
 			&& self.builtin_path(n, callee) == Some("Task#cancel")
 			&& let Some(symbol) = self.read_local(receiver)
 		{
-			if !self.body.flow.cancelled.contains(&symbol) {
-				self.body.flow.cancelled.push(symbol);
-			}
+			self.note_cancelled(symbol);
 			self.end_task_borrow(symbol);
 		}
 		// Only the Task-consuming parameter contract transfers ownership.
@@ -2345,6 +2343,31 @@ impl Walker<'_> {
 			format!("this task is detached, so it copies what it uses, and it uses {what}: {fix}");
 		let diagnostic = self.diagnostic(&CONC017, n, message);
 		self.report(diagnostic);
+	}
+
+	/// The task `symbol` may be cancelled from here on (A11). In a closure,
+	/// a task of an enclosing function: it is cancelled wherever the closure
+	/// may run (`apply_closure_cancels`).
+	pub(crate) fn note_cancelled(&mut self, symbol: SymbolId) {
+		if !self.body.flow.cancelled.contains(&symbol) {
+			self.body.flow.cancelled.push(symbol);
+		}
+		if self.is_captured(symbol)
+			&& let Some(cx) = self.body.functions.last_mut()
+			&& !cx.cancels.contains(&symbol)
+		{
+			cx.cancels.push(symbol);
+		}
+	}
+
+	/// The closure `closure` (by lambda or declaration node) may run here:
+	/// the tasks it may cancel may be cancelled from here on.
+	pub(crate) fn apply_closure_cancels(&mut self, closure: NodeId) {
+		if let Some(cancels) = self.closure_cancels.get(&closure).cloned() {
+			for symbol in cancels {
+				self.note_cancelled(symbol);
+			}
+		}
 	}
 
 	/// A kept task starts: it is pending until awaited, cancelled or dropped.

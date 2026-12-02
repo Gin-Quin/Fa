@@ -108,6 +108,7 @@ mod walk_tests;
 use std::sync::Arc;
 
 use rustc_hash::FxHashMap;
+use smallvec::SmallVec;
 
 use fa_parser::TypedSyntaxTree;
 
@@ -174,6 +175,9 @@ pub struct FnCx {
 	/// with that function: it reads them where they are, not a copy of this
 	/// one (`CONC017`, tasks.rs).
 	pub called_captures: Vec<(SymbolId, SymbolId)>,
+	/// The tasks of enclosing functions it may cancel: cancelled where it
+	/// may run (`Walker::apply_closure_cancels`, A11).
+	pub cancels: SmallVec<[SymbolId; 1]>,
 	/// Its declared requirements, in signature order (`requirements.rs`).
 	pub requires: Vec<(crate::types::Requirement, SymbolId)>,
 	/// A single-expression named function infers the requirements of its calls.
@@ -223,6 +227,7 @@ impl FnCx {
 			uncovered: false,
 			captures: Vec::new(),
 			called_captures: Vec::new(),
+			cancels: SmallVec::new(),
 			requires: Vec::new(),
 			infers_requires: false,
 			inferred_requires: Vec::new(),
@@ -541,6 +546,9 @@ pub struct Walker<'s> {
 	/// The effects of each local function on the places it captures, applied
 	/// at its calls (`effects.rs`), by declaration node.
 	pub(crate) closure_effects: WalkerMap<Vec<effects::EffectEntry>>,
+	/// The tasks each closure may cancel (`FnCx::cancels`), by lambda and
+	/// declaration node.
+	pub(crate) closure_cancels: FxHashMap<NodeId, SmallVec<[SymbolId; 1]>>,
 	/// The local functions (by declaration) whose body calls them while its
 	/// captured effects are being collected: walked again (`functions.rs`).
 	pub(crate) recursive_closures: rustc_hash::FxHashSet<NodeId>,
@@ -820,6 +828,7 @@ pub fn analyze(session: &mut Session, file: FileId) {
 		relations: relations::RelationState::default(),
 		relation_pool_places: rustc_hash::FxHashSet::default(),
 		closure_effects: WalkerMap::default(),
+		closure_cancels: FxHashMap::default(),
 		recursive_closures: rustc_hash::FxHashSet::default(),
 		walking_functions: Vec::new(),
 		walked_functions: Vec::new(),

@@ -961,26 +961,6 @@ impl<'a> Lowerer<'a> {
 				let test = self.is_pattern(ty);
 				Expr::Is(self.node(value), test, negated)
 			}
-			// a set of flags: a bit test
-			View::IsIn {
-				value,
-				collection,
-				negated,
-			} if matches!(
-				self.types().kind(self.a.type_of(collection)),
-				TypeKind::Fields(_)
-			) =>
-			{
-				let test = Expr::Builtin(
-					"Fields#includes",
-					vec![self.node(collection), self.node(value)],
-				);
-				if negated {
-					Expr::Not(self.push(test))
-				} else {
-					test
-				}
-			}
 			View::IsIn {
 				value,
 				collection,

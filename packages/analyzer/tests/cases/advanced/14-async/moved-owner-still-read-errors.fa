@@ -1,9 +1,10 @@
 -- moving a value invalidates the references into it, like any other
 -- operation that invalidates (REF001; REF012 for the collection a loop
 -- iterates; REF013 for an argument evaluated before), and a value that can't be copied
--- can't move while a delayed reader still reads it: a started block not
--- awaited yet (REF013), a `watch` or `derived` body, a function used as a
--- value or a function reading a module-level value (MEM002)
+-- can't move while a delayed reader still reads it: a started block or call
+-- not awaited yet (REF013), a `watch` block or a `derived` value still alive
+-- that reads the moved place, a function reading a module-level value
+-- (MEM002); a function used as a value is checked where it runs (MEM002)
 type Holder = { tasks: Array<Task<Integer>> }
 async function compute = (value: Integer): Integer => value + 1
 function take = (tasks: Array<Task<Integer>>): Integer => tasks.length
@@ -80,9 +81,45 @@ function derivedBefore = (tasks: Array<Task<Integer>>): Holder => {
 function functionValueBefore = (tasks: Array<Task<Integer>>): Integer => {
 	function count = (): Integer => tasks.length
 	let counter = count
-	let other = tasks                    -- error: MEM002
+	let other = tasks
 	console.log(other.length)
 	run(counter)                         -- error: MEM002
+}
+function watchReadsMovedField = (holder: Holder): Integer => {
+	watch {
+		console.log(holder.tasks.length)
+	}
+	let tasks = holder.tasks             -- error: MEM002
+	tasks.length
+}
+function secondWatchAlive = (tasks: Array<Task<Integer>>): Integer => {
+	do {
+		watch {
+			console.log(tasks.length)
+		}
+	}
+	watch {
+		console.log(tasks.length)
+	}
+	let other = tasks                    -- error: MEM002
+	other.length
+}
+function keptSubscription = (tasks: Array<Task<Integer>>): Integer => {
+	mutable kept: Array<Subscription> = []
+	do {
+		let subscription = watch {
+			console.log(tasks.length)
+		}
+		kept.push(subscription)
+	}
+	let other = tasks                    -- error: MEM002
+	other.length + kept.length
+}
+async function startedCall = (tasks: Array<Task<Integer>>): Integer => {
+	async function count = (): Integer => tasks.length
+	let counter = start count()
+	let other = tasks                    -- error: REF013
+	other.length + await counter
 }
 let moduleTasks = [start compute(1)]
 function countModuleTasks = (): Integer => moduleTasks.length
@@ -93,3 +130,4 @@ console.log(aliasOfField(Holder { tasks = [start compute(1)] }), aliasOnOneBranc
 console.log(await startedBefore([start compute(1)]), watchBefore([]).tasks.length)
 console.log(derivedBefore([]).tasks.length, functionValueBefore([]))
 console.log(argumentBefore([]), loopItem([]), await combinator())
+console.log(watchReadsMovedField(Holder { tasks = [] }), secondWatchAlive([]), keptSubscription([]), await startedCall([]))

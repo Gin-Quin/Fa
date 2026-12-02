@@ -1,5 +1,7 @@
 -- the twins of moved-owner-still-read-errors.fa: a reference used only
--- before the move, a started block awaited before it; and a value that can
+-- before the move, a started block or call awaited before it, a `watch`
+-- block that reads another field, ended with its scope or stopped, a
+-- function value used in a scope that ended; and a value that can
 -- be copied, in every refused shape: it is copied where a later reader
 -- still reads it (the liveness's pin), with the same output on every engine
 type Holder = { tasks: Array<Task<Integer>> }
@@ -18,6 +20,46 @@ function loopBefore = (holders: Array<Holder>): Integer => {
 function argumentAfter = (tasks: Array<Task<Integer>>): Integer => {
 	let count = tasks.length
 	count + take(tasks)
+}
+type Counted = { tasks: Array<Task<Integer>>, count: Integer }
+function watchReadsOtherField = (counted: Counted): Integer => {
+	watch {
+		console.log(counted.count)
+	}
+	let tasks = counted.tasks
+	tasks.length + counted.count
+}
+function watchEnded = (tasks: Array<Task<Integer>>): Integer => {
+	do {
+		watch {
+			console.log(tasks.length)
+		}
+	}
+	let other = tasks
+	other.length
+}
+function watchStopped = (tasks: Array<Task<Integer>>): Integer => {
+	let subscription = watch {
+		console.log(tasks.length)
+	}
+	subscription.stop()
+	let other = tasks
+	other.length
+}
+function functionValueEnded = (tasks: Array<Task<Integer>>): Integer => {
+	function count = (): Integer => tasks.length
+	do {
+		console.log(run(count))
+	}
+	let other = tasks
+	other.length
+}
+async function startedCallAwaited = (tasks: Array<Task<Integer>>): Integer => {
+	async function count = (): Integer => tasks.length
+	let counter = start count()
+	let counted = await counter
+	let other = tasks
+	counted + other.length
 }
 function aliasBefore = (tasks: Array<Task<Integer>>): Integer => {
 	use view = tasks
@@ -68,6 +110,15 @@ movedModuleValues.push(4)
 console.log(movedModuleValues.length, countModuleValues()) -- prints: 4 3
 console.log(loopBefore([Holder { tasks = [start compute(1)] }])) -- prints: 2
 console.log(argumentAfter([start compute(1)])) -- prints: 2
+console.log(watchReadsOtherField(Counted { tasks = [start compute(1)], count = 3 })) -- prints: 3
+-- prints: 4
+console.log(watchEnded([start compute(1)])) -- prints: 1
+-- prints: 1
+console.log(watchStopped([start compute(1)])) -- prints: 1
+-- prints: 1
+console.log(functionValueEnded([start compute(1)])) -- prints: 1
+-- prints: 1
+console.log(await startedCallAwaited([start compute(1)])) -- prints: 2
 console.log(aliasBefore([start compute(1)])) -- prints: 1
 -- prints: 1
 console.log(await startedAwaited([start compute(1), start compute(2)])) -- prints: 4

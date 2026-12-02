@@ -1040,6 +1040,8 @@ impl Walker<'_> {
 					.consumed
 					.iter()
 					.any(|&(other, _)| other == symbol)
+				&& (self.is_module_level(symbol)
+					|| !self.refuse_moving_read(symbol, &[whole], value, true))
 			{
 				self.record_move(whole, value);
 				self.body.flow.consumed.push((symbol, value));
@@ -1070,6 +1072,9 @@ impl Walker<'_> {
 			self.report_flow(diagnostic);
 			return;
 		}
+		if !self.is_module_level(symbol) && self.refuse_moving_read(symbol, &places, value, true) {
+			return;
+		}
 		for place in places {
 			self.record_move(place, value);
 			if !self
@@ -1084,45 +1089,132 @@ impl Walker<'_> {
 		}
 	}
 
-	/// `MEM002` for each value moved out of a local that code which may run
-	/// at any later point still reads (the liveness's pin, `Walker::pin`,
-	/// complete after the walk): the liveness can't make that store a move,
-	/// and a value that gives its place up (`moved_reads`) has no copy.
+	/// `MEM002` for each value moved out of a module-level value that code
+	/// which may run later reads (`Walker::later_reader`), once the walk has
+	/// seen every reader: the bodies of the module's functions are walked
+	/// after the top-level code, and they live as long as the program.
 	pub(crate) fn refuse_pinned_moves(&mut self) {
 		let mut moved: Vec<NodeId> = self.a.moved_reads.iter().copied().collect();
 		moved.sort_unstable();
 		for value in moved {
-			let Some(Resolution::Local(symbol)) = self
+			if let Some(Resolution::Local(symbol)) = self
 				.field_chain_root(value)
 				.map(|root| self.a.resolution(root))
-			else {
-				continue;
-			};
-			let Some(&Some(reader)) = self.borrowing_read_later.get(&symbol) else {
-				continue;
-			};
-			let text = self.tree.text(value.index()).to_string();
-			let reader_text = match self.a.functions.get(&reader).map(|info| info.symbol) {
-				Some(Some(function)) => format!(
-					"the function `{}`",
-					self.s
-						.types
-						.syms
-						.resolve(self.a.symbols.symbol(function).name)
-				),
-				Some(None) => "a function".to_string(),
-				None if matches!(self.view(reader), View::Do(_)) => "the started block".to_string(),
-				None if self.a.watches.contains_key(&reader) => "the `watch` block".to_string(),
-				None => "the `derived` value".to_string(),
-			};
-			let message = format!(
-				"`{text}` can't be moved: {reader_text} (line {}) reads it and may run later, and it can't be copied: move it where nothing reads it afterwards",
-				self.line_of(reader)
-			);
-			let diagnostic =
-				self.diagnostic(&crate::diagnostics::codes::advanced::MEM002, value, message);
-			self.report(diagnostic);
+				&& self.is_module_level(symbol)
+			{
+				let places = self.places_of(value);
+				self.refuse_moving_read(symbol, &places, value, false);
+			}
 		}
+	}
+
+	/// `MEM002` when the move of `symbol`'s value, or of fields of it
+	/// (`places`), at `value` takes what code that may run later still reads
+	/// (`Walker::pin`): a value that can't be copied has no copy to leave it.
+	/// `alive`: only a reader still alive at this point of the flow counts
+	/// (its scope is open, its subscription not stopped). True when refused.
+	pub(crate) fn refuse_moving_read(
+		&mut self,
+		symbol: SymbolId,
+		places: &[PlaceId],
+		value: NodeId,
+		alive: bool,
+	) -> bool {
+		let readers = self
+			.borrowing_read_later
+			.get(&symbol)
+			.cloned()
+			.unwrap_or_default();
+		let Some(reader) = readers.into_iter().find(|&reader| {
+			(!alive || self.reader_alive(reader)) && self.reader_reads(reader, symbol, places)
+		}) else {
+			return false;
+		};
+		let text = self.tree.text(value.index()).to_string();
+		let reader_text = match self.a.functions.get(&reader).map(|info| info.symbol) {
+			Some(Some(function)) => format!(
+				"the function `{}`",
+				self.s
+					.types
+					.syms
+					.resolve(self.a.symbols.symbol(function).name)
+			),
+			Some(None) => "a function".to_string(),
+			None if matches!(self.view(reader), View::Do(_)) => "the started block".to_string(),
+			None if self.a.watches.contains_key(&reader) => "the `watch` block".to_string(),
+			None => "the `derived` value".to_string(),
+		};
+		let message = format!(
+			"`{text}` can't be moved: {reader_text} (line {}) reads it and may run later, and it can't be copied: move it where nothing reads it afterwards",
+			self.line_of(reader)
+		);
+		let diagnostic =
+			self.diagnostic(&crate::diagnostics::codes::advanced::MEM002, value, message);
+		self.report_flow(diagnostic);
+		true
+	}
+
+	/// Whether a `watch` block or a `derived` value still lives here: the
+	/// scope it is declared in is open, or it was given to a subscription
+	/// (which may be kept elsewhere) that is not stopped.
+	fn reader_alive(&self, reader: NodeId) -> bool {
+		let watch = self.a.watches.get(&reader);
+		if watch.is_some_and(|watch| watch.subscription) {
+			return !self.body.flow.consumed.iter().any(|&(subscription, _)| {
+				matches!(
+					self.view(self.a.symbols.symbol(subscription).decl_node),
+					View::Declaration { value: Some(value), .. } if self.strip_groups(value) == reader
+				)
+			});
+		}
+		let body = watch.map_or(reader, |watch| watch.body);
+		let declared = (self.a.symbols.scope_of_owner(body))
+			.and_then(|scope| self.a.symbols.scope(scope).parent);
+		let mut scope = Some(self.body.scope);
+		while scope.is_some() && scope != declared {
+			scope = scope.and_then(|scope| self.a.symbols.scope(scope).parent);
+		}
+		declared.is_none() || scope.is_some()
+	}
+
+	/// Whether the code of `reader` may read one of `places`, or a place of
+	/// `symbol` that overlaps them: a chain of fields of `symbol` reads its
+	/// place; `symbol` written alone, an alias or a function (which may
+	/// reach it) read the whole value.
+	fn reader_reads(&mut self, reader: NodeId, symbol: SymbolId, places: &[PlaceId]) -> bool {
+		let mut pending = vec![reader];
+		while let Some(node) = pending.pop() {
+			if let Some(root) = self.field_chain_root(node)
+				&& self.a.resolution(root) == Resolution::Local(symbol)
+			{
+				let read = self.places_of(node);
+				if self.strip_groups(node) == root
+					|| read.is_empty()
+					|| read
+						.iter()
+						.any(|&read| places.iter().any(|&moved| self.may_overlap(read, moved)))
+				{
+					return true;
+				}
+				continue;
+			}
+			if let Resolution::Local(other) = self.a.resolution(node) {
+				let other = self.a.symbols.symbol(other);
+				if matches!(
+					other.kind,
+					SymbolKind::Use
+						| SymbolKind::MutableUse
+						| SymbolKind::LoopVariable { copy: false }
+						| SymbolKind::PatternBinding
+						| SymbolKind::Function
+				) || matches!(self.s.types.kind(other.ty), TypeKind::Function(_))
+				{
+					return true;
+				}
+			}
+			self.tree.nodes[node.index()].for_each_child(|child| pending.push(NodeId::new(child)));
+		}
+		false
 	}
 
 	/// The name at the root of a place a value that can't be copied is taken

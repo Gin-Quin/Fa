@@ -446,7 +446,7 @@ impl Walker<'_> {
 						for root in self.owner_roots(capture) {
 							self.note_use(n, root);
 							if value {
-								self.pin(root, Some(declaration));
+								self.pin(root, None);
 							}
 						}
 					}
@@ -468,15 +468,19 @@ impl Walker<'_> {
 	}
 
 	/// Pins `root` in both `borrowing_read_later` and `read_later`: code that
-	/// runs later borrows its storage, so no store moves it, and a value that
-	/// can't be copied can't move at all (`Walker::refuse_pinned_moves`). `reader` is
-	/// that code when it may run at any later point (a function, a `watch`
-	/// block, a `derived` value); `None` for a started task, whose end the
-	/// flow knows (`Walker::task_write` until it is awaited).
+	/// runs later borrows its storage, so no store moves it. A value that
+	/// can't be copied can't move while `reader` may still read it
+	/// (`Walker::later_reader`): a `watch` block or a `derived` value, or a
+	/// function reading a module-level value. `None` when the flow follows
+	/// that code: a started task (`Walker::task_write` until it is awaited),
+	/// a function used as a value (`Walker::check_captured_references` at
+	/// each of its calls, a snapshot when it escapes).
 	fn pin(&mut self, root: SymbolId, reader: Option<NodeId>) {
-		let pinned = self.borrowing_read_later.entry(root).or_insert(reader);
-		if pinned.is_none() {
-			*pinned = reader;
+		let readers = self.borrowing_read_later.entry(root).or_default();
+		if let Some(reader) = reader
+			&& !readers.contains(&reader)
+		{
+			readers.push(reader);
 		}
 		self.read_later.insert(root);
 	}

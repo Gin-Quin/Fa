@@ -587,8 +587,9 @@ pub struct Walker<'s> {
 	/// The subset of `read_later` whose later reader borrows the binding's own
 	/// native storage (module functions, local function values, started blocks
 	/// and calls, `watch`, `derived`, non-lambda closures): never storage-moved,
-	/// and a value that can't be copied can't move (`Walker::pin`).
-	pub(crate) borrowing_read_later: FxHashMap<SymbolId, Option<NodeId>>,
+	/// and a value that can't be copied can't move while one of the readers
+	/// it lists may still read it (`Walker::pin`).
+	pub(crate) borrowing_read_later: FxHashMap<SymbolId, smallvec::SmallVec<[NodeId; 1]>>,
 	/// The effects written in each function's signature, by lambda node.
 	pub(crate) declared_effect_sets: FxHashMap<NodeId, crate::ids::EffectSetId>,
 	/// The captured locals each closure writes, with the write (by lambda

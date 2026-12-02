@@ -3193,7 +3193,7 @@ impl Walker<'_> {
 		if matches!(self.view(lambda), View::Lambda { .. }) {
 			self.note_escaped_lambda_captures(&captured);
 		} else {
-			self.note_read_later(&captured, Some(lambda));
+			self.note_read_later(&captured, None);
 		}
 		for symbol in captured {
 			// the closure holds its own copy (copied_params.rs)

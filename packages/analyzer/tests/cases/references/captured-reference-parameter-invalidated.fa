@@ -39,6 +39,17 @@ function nested = (pool: Pool<Item>, item: Item in pool) mutates pool => {
 	pool.clear()
 	console.log(twice()) -- error: REF001
 }
+function optional = (pool: Pool<Item>, item: (Item in pool)?) mutates pool => {
+	function read = (): Integer => item?.count ?? 0
+	pool.clear()
+	console.log(read()) -- error: REF001
+}
+function throughLocal = (pool: Pool<Item>, item: Item in pool): Integer mutates pool => {
+	function read = (): Integer => item.count
+	function drop = () => pool.delete(item)
+	drop()
+	read() -- error: REF001
+}
 mutable shared: Pool<Item> = []
 use element = shared.add({ name = "a", count = 1 })
 direct(shared, element)

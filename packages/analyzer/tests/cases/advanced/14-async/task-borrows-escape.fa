@@ -1,0 +1,70 @@
+-- design/decisions.md, "E3l": the twins of `task-borrows-escape-errors.fa`,
+-- where what the task borrows lives, unchanged, until it ends
+async function upload = (scores: Array<Integer>): Integer => scores.length
+function spawn = (scores: Array<Integer>): Task<Integer> => start upload(scores)
+function spawnTwice = (scores: Array<Integer>): Task<Integer> => {
+	let task = spawn(scores)
+	task
+}
+function spawnDeep = (scores: Array<Integer>, depth: Integer): Task<Integer> => {
+	if depth == 0 {
+		start upload(scores)
+	} else {
+		spawnDeep(scores, depth - 1)
+	}
+}
+type Holder = {
+	scores: Array<Integer>
+	function spawn = (self): Task<Integer> => start upload(self.scores)
+}
+let moduleScores = [1, 2, 3, 4, 5]
+
+-- the task awaited inside the block
+let awaited = do {
+	let scores = [1]
+	let task = spawn(scores)
+	await task
+}
+console.log(awaited)                                   -- prints: 1
+-- a task that owns its value: it declares it
+let owned = do {
+	start do {
+		let scores = [1, 2]
+		await upload(scores)
+	}
+}
+console.log(await owned)                               -- prints: 2
+-- a module-level value lives as long as the program
+let fromModule = do {
+	spawn(moduleScores)
+}
+console.log(await fromModule)                          -- prints: 5
+-- through two calls, and through a method, the value declared outside the block
+let outer = [1, 2, 3]
+let twice = do {
+	spawnTwice(outer)
+}
+console.log(await twice)                               -- prints: 3
+let holder = Holder { scores = [1, 2, 3, 4] }
+let fromMethod = do {
+	holder.spawn()
+}
+console.log(await fromMethod)                          -- prints: 4
+-- a recursive spawner
+let deep = spawnDeep(outer, 3)
+console.log(await deep)                                -- prints: 3
+-- the call's task ends when it is awaited: the value can change again
+mutable scores = [1, 2, 3]
+let counting = spawn(scores)
+console.log(await counting)                            -- prints: 3
+scores.push(4)
+console.log(scores.length)                             -- prints: 4
+-- stored into a collection declared in the same scope as the value
+async function stored = (): Integer => {
+	mutable tasks: Array<Task<Integer>> = []
+	let values = [1, 2]
+	tasks.push(start upload(values))
+	let results = await Task.all(tasks)
+	results.length + values.length
+}
+console.log(await stored())                            -- prints: 3

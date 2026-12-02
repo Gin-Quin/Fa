@@ -1,0 +1,110 @@
+-- design/decisions.md, "E3l": a task value can't leave the scope of a value
+-- it borrows (`CONC018`), and the result of a call borrows the arguments
+-- its returned task uses, as a direct `start` does (`REF013`)
+-- file: main.foreign.fa
+type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+type Score = { value: Integer }
+async function measure = (item: Resource): Integer => item.value
+async function measureGeneric = <Item: { value: Integer }>(item: Item): Integer => item.value
+async function upload = (scores: Array<Integer>): Integer => scores.length
+async function reset = (score: Score) mutates score => {
+	score.value = 0
+}
+function spawn = (item: Resource): Task<Integer> => start measure(item)
+function spawnGeneric = <Item: { value: Integer }>(item: Item): Task<Integer> => start measureGeneric(item)
+function spawnScores = (scores: Array<Integer>): Task<Integer> => start upload(scores)
+function spawnReset = (score: Score): Task<Void> mutates score => start reset(score)
+function spawnTwice = (item: Resource): Task<Integer> => {
+	let task = spawn(item)
+	task
+}
+type Holder = {
+	scores: Array<Integer>
+	function spawn = (self): Task<Integer> => start upload(self.scores)
+}
+let moduleOwner = Resource { value = 9 }
+
+-- a block's value
+async function blockValue = () => {
+	let task = do {
+		let owner = Resource { value = 1 }
+		start measure(owner)                     -- error: CONC018
+	}
+	console.log(await task)
+}
+async function callInBlock = () => {
+	let task = do {
+		let owner = Resource { value = 2 }
+		spawn(owner)                             -- error: CONC018
+	}
+	console.log(await task)
+}
+async function genericCallInBlock = () => {
+	let task = do {
+		let owner = Resource { value = 3 }
+		spawnGeneric(owner)                      -- error: CONC018
+	}
+	console.log(await task)
+}
+async function twoCallsInBlock = () => {
+	let task = do {
+		let owner = Resource { value = 4 }
+		spawnTwice(owner)                        -- error: CONC018
+	}
+	console.log(await task)
+}
+async function methodInBlock = () => {
+	let task = do {
+		let holder = Holder { scores = [1, 2] }
+		holder.spawn()                           -- error: CONC018
+	}
+	console.log(await task)
+}
+-- a temporary dies at the end of its statement
+async function temporary = () => {
+	let task = spawn(Resource { value = 5 })     -- error: CONC018
+	console.log(await task)
+}
+-- a function's value
+function returnsLocal = (): Task<Integer> => {
+	let owner = Resource { value = 6 }
+	spawn(owner)                                 -- error: CONC018
+}
+function recursiveLeak = (item: Resource, depth: Integer): Task<Integer> => {
+	if depth == 0 {
+		start measure(item)
+	} else {
+		let owner = Resource { value = depth }
+		recursiveLeak(owner, depth - 1)          -- error: CONC018
+	}
+}
+-- a store into what outlives the borrowed value
+async function storedInLoop = () => {
+	mutable tasks: Array<Task<Integer>> = []
+	for index in 0..2 {
+		let owner = Resource { value = index }
+		tasks.push(start measure(owner))         -- error: CONC018
+	}
+	console.log(await Task.all(tasks))
+}
+async function assignedInBlock = () => {
+	mutable task = spawn(moduleOwner)
+	if arguments.length > 0 {
+		let owner = Resource { value = 7 }
+		task = spawn(owner)                      -- error: CONC018
+	}
+	console.log(await task)
+}
+-- the call's task holds its arguments until it ends
+async function callThenWrite = () => {
+	mutable scores = [1, 2, 3]
+	let task = spawnScores(scores)
+	scores.push(4)                               -- error: REF013
+	console.log(await task)
+}
+async function callThenRead = () => {
+	mutable best = Score { value = 10 }
+	let task = spawnReset(best)
+	console.log(best.value)                      -- error: REF013
+	await task
+}

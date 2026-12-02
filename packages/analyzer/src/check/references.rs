@@ -283,9 +283,9 @@ impl Walker<'_> {
 				self.check_reference_valid(held.node, held.symbol, None);
 				continue;
 			}
-			let operation = self.operation_text(by);
 			let message = format!(
-				"`{operation}` (line {}) {verb} `{}`, which is evaluated before it and used after it: compute the operation first with `let`",
+				"{} (line {}) {verb} `{}`, which is evaluated before it and used after it: compute the operation first with `let`",
+				self.invalidation_text(by),
 				self.line_of(by),
 				self.tree.text(held.node.index())
 			);
@@ -2210,13 +2210,13 @@ impl Walker<'_> {
 				"start".to_string(),
 				format!("the block started on line {line}"),
 			),
-			_ => {
-				let operation = self.operation_text(by);
-				let cause = format!("`{operation}` (line {line})");
-				(operation, cause)
-			}
+			_ => (
+				self.operation_text(by),
+				format!("{} (line {line})", self.invalidation_text(by)),
+			),
 		};
 		let fix = match kind {
+			_ if self.a.moved_reads.contains(&by) => format!("use `{name}` before the move"),
 			SymbolKind::MutableUse => format!("move it with `reuse {name} = …`"),
 			SymbolKind::Let | SymbolKind::Mutable => {
 				"an iterator reads its collection: ask for a new one with `values()`".to_string()
@@ -2591,6 +2591,17 @@ impl Walker<'_> {
 				"the block",
 			),
 			_ => ("this function runs".into(), "a function", "the function"),
+		}
+	}
+
+	/// The operation that invalidated a reference, quoted: `` `persons.push` ``,
+	/// or the move of a value that gives its place up (`moved_reads`).
+	fn invalidation_text(&self, by: NodeId) -> String {
+		let operation = self.operation_text(by);
+		if self.a.moved_reads.contains(&by) {
+			format!("the move of `{operation}`")
+		} else {
+			format!("`{operation}`")
 		}
 	}
 

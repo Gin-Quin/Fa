@@ -592,8 +592,12 @@ pub struct Walker<'s> {
 	pub(crate) read_later: rustc_hash::FxHashSet<SymbolId>,
 	/// The subset of `read_later` whose later reader borrows the binding's own
 	/// native storage (module functions, local function values, started blocks
-	/// and calls, `watch`, `derived`, non-lambda closures): never storage-moved.
-	pub(crate) borrowing_read_later: rustc_hash::FxHashSet<SymbolId>,
+	/// and calls, `watch`, `derived`, non-lambda closures): never storage-moved,
+	/// and a value that can't be copied can't move while one of the readers
+	/// it lists may still read it (`Walker::pin`).
+	pub(crate) borrowing_read_later: FxHashMap<SymbolId, smallvec::SmallVec<[NodeId; 1]>>,
+	/// What such a reader reads, found once per reader (`Walker::reader_reads`).
+	pub(crate) reader_places: FxHashMap<NodeId, foreign::ReaderReads>,
 	/// The effects written in each function's signature, by lambda node.
 	pub(crate) declared_effect_sets: FxHashMap<NodeId, crate::ids::EffectSetId>,
 	/// The captured locals each closure writes, with the write (by lambda
@@ -613,6 +617,8 @@ pub struct Walker<'s> {
 	pub(crate) storage_only_sites: rustc_hash::FxHashSet<NodeId>,
 	/// The subject root local(s) each `when ... as` `PatternBinding` aliases.
 	pub(crate) pattern_binding_roots: FxHashMap<SymbolId, smallvec::SmallVec<[SymbolId; 2]>>,
+	/// The places of the subject each such binding designates (`Walker::owner_places`).
+	pub(crate) pattern_binding_places: FxHashMap<SymbolId, Vec<PlaceId>>,
 	/// Point-of-use owner roots captured by each closure (`finish_captures`).
 	pub(crate) lambda_capture_roots: FxHashMap<NodeId, smallvec::SmallVec<[SymbolId; 2]>>,
 	/// Monotonic union of owner roots designated by each reference alias across
@@ -825,7 +831,8 @@ pub fn analyze(session: &mut Session, file: FileId) {
 		lambda_call_writes: None,
 		callee_name_node: None,
 		read_later: rustc_hash::FxHashSet::default(),
-		borrowing_read_later: rustc_hash::FxHashSet::default(),
+		borrowing_read_later: FxHashMap::default(),
+		reader_places: FxHashMap::default(),
 		parallel: Vec::new(),
 		parallel_callbacks: rustc_hash::FxHashSet::default(),
 		parallel_views: Vec::new(),
@@ -839,6 +846,7 @@ pub fn analyze(session: &mut Session, file: FileId) {
 		copy_sites: rustc_hash::FxHashSet::default(),
 		storage_only_sites: rustc_hash::FxHashSet::default(),
 		pattern_binding_roots: FxHashMap::default(),
+		pattern_binding_places: FxHashMap::default(),
 		lambda_capture_roots: FxHashMap::default(),
 		alias_all_roots: FxHashMap::default(),
 		let_bindings: Vec::new(),

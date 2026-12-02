@@ -166,7 +166,7 @@ In a foreign file, a type can declare a `destroy` function. It runs when a value
 - A type with `destroy`, and every type that contains one, is **move-only**, like a [`Task`](/advanced/concurrency#tasks): assigning it moves it, and using the source afterwards is a compile error. A C resource is therefore released exactly once.
 - `destroy` takes `self`, and can't throw or be `async`.
 
-`copy resource` is an error (`MEM003`); create a new instance with `open`, `create` or a constructor when two resources are needed. A resource parameter borrows: the callee never destroys it, including when it owns a Task. It cannot return or store that borrowed resource as an owner. Moving an owner invalidates its aliases too (`MEM002`). An escaping closure cannot own a resource.
+`copy resource` is an error (`MEM003`); create a new instance with `open`, `create` or a constructor when two resources are needed. A resource parameter borrows: the callee never destroys it, including when it owns a Task. It cannot return or store that borrowed resource as an owner. Moving an owner invalidates its aliases too (`REF001`). An escaping closure cannot own a resource.
 
 A destructor still owns every field when it runs. Never move a field out from under it: move the whole resource, or use `copy resource.items` for a copyable data field. A function adapter cannot silently copy a resource result into plain data; write the projection and any required `copy` in the function itself.
 

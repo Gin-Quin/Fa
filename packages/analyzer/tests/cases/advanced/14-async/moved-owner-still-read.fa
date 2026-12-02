@@ -1,0 +1,213 @@
+-- the twins of moved-owner-still-read-errors.fa: a reference used only
+-- before the move, a started block or call awaited before it, a `watch`
+-- block that reads another field (itself, through a function, a function
+-- value or an alias), ended with
+-- its scope, a
+-- function value used in a scope that ended; and a value that can
+-- be copied, in every refused shape: it is copied where a later reader
+-- still reads it (the liveness's pin), with the same output on every engine
+type Holder = { tasks: Array<Task<Integer>> }
+type Numbers = { values: Array<Integer> }
+async function compute = (value: Integer): Integer => value + 1
+function take = (tasks: Array<Task<Integer>>): Integer => tasks.length
+function run = (work: () => Integer): Integer => work()
+function show = (value: Integer) => console.log(value)
+function takeHolders = (holders: Array<Holder>): Integer => holders.length
+function loopBefore = (holders: Array<Holder>): Integer => {
+	mutable count = 0
+	for holder in holders {
+		count += holder.tasks.length
+	}
+	count + takeHolders(holders)
+}
+function argumentAfter = (tasks: Array<Task<Integer>>): Integer => {
+	let count = tasks.length
+	count + take(tasks)
+}
+type Counted = { tasks: Array<Task<Integer>>, count: Integer }
+function watchReadsOtherField = (counted: Counted): Integer => {
+	watch {
+		console.log(counted.count)
+	}
+	let tasks = counted.tasks
+	tasks.length + counted.count
+}
+function watchReadsOtherFieldThroughValue = (counted: Counted): Integer => {
+	let output = show
+	watch {
+		output(counted.count)
+	}
+	let tasks = counted.tasks
+	tasks.length + counted.count
+}
+function watchReadsOtherFieldThroughAlias = (counted: Counted): Integer => {
+	use view = counted
+	watch {
+		console.log(view.count)
+	}
+	let tasks = counted.tasks
+	tasks.length + counted.count
+}
+-- a reader through an alias reads the alias's place plus its fields: a
+-- sibling field still moves (a `use` of a field, a `when … as` binding of a
+-- field, destructured too, a loop item; a reference parameter and a tuple
+-- binding in moved-owner-still-read-checked.fa)
+type Item = { count: Integer }
+type Shelf = { items: Array<Item>, tasks: Array<Task<Integer>> }
+type Sized = { size: Integer }
+type Boxed = { either: Item | Sized, tasks: Array<Task<Integer>> }
+function siblingThroughFieldAlias = (counted: Counted): Integer => {
+	use view = counted.count
+	watch {
+		console.log(view)
+	}
+	let tasks = counted.tasks
+	tasks.length
+}
+function siblingThroughWhenBinding = (boxed: Boxed): Integer => {
+	when boxed.either is {
+		Item as item => {
+			watch {
+				console.log(item.count)
+			}
+			let tasks = boxed.tasks
+			return tasks.length
+		}
+		Sized => 0
+	}
+}
+type Pair = { item: Item, weight: Integer }
+type Paired = { either: Pair | Sized, tasks: Array<Task<Integer>> }
+function siblingThroughDestructuredBinding = (paired: Paired): Integer => {
+	when paired.either is {
+		Pair as { item } => {
+			watch {
+				console.log(item.count)
+			}
+			let tasks = paired.tasks
+			return tasks.length
+		}
+		Sized => 0
+	}
+}
+function siblingThroughLoopItem = (shelf: Shelf): Integer => {
+	for item in shelf.items {
+		watch {
+			console.log(item.count)
+		}
+		let tasks = shelf.tasks
+		return tasks.length
+	}
+	0
+}
+function watchEnded = (tasks: Array<Task<Integer>>): Integer => {
+	do {
+		watch {
+			console.log(tasks.length)
+		}
+	}
+	let other = tasks
+	other.length
+}
+function watchReadsOtherFieldThroughHelper = (counted: Counted): Integer => {
+	watch {
+		show(counted.count)
+	}
+	let tasks = counted.tasks
+	tasks.length + counted.count
+}
+function functionValueEnded = (tasks: Array<Task<Integer>>): Integer => {
+	function count = (): Integer => tasks.length
+	do {
+		console.log(run(count))
+	}
+	let other = tasks
+	other.length
+}
+async function startedCallAwaited = (tasks: Array<Task<Integer>>): Integer => {
+	async function count = (): Integer => tasks.length
+	let counter = start count()
+	let counted = await counter
+	let other = tasks
+	counted + other.length
+}
+function aliasBefore = (tasks: Array<Task<Integer>>): Integer => {
+	use view = tasks
+	console.log(view.length)
+	let other = tasks
+	other.length
+}
+async function startedAwaited = (tasks: Array<Task<Integer>>): Integer => {
+	let counter = start do { tasks.length }
+	let counted = await counter
+	let other = tasks
+	counted + other.length
+}
+function copiedAlias = (values: Array<Integer>): Integer => {
+	use view = values
+	let other = values
+	other.length + view.length
+}
+async function copiedStarted = (values: Array<Integer>): Integer => {
+	let counter = start do { values.length }
+	mutable other = values
+	other.push(4)
+	other.length + await counter
+}
+function copiedWatch = (values: Array<Integer>): Numbers => {
+	watch {
+		console.log(values.length)
+	}
+	Numbers { values }
+}
+function copiedDerived = (values: Array<Integer>): Numbers => {
+	derived count = values.length
+	let numbers = Numbers { values }
+	console.log(count)
+	numbers
+}
+function copiedFunctionValue = (values: Array<Integer>): Integer => {
+	function count = (): Integer => values.length
+	let counter = count
+	mutable other = values
+	other.push(4)
+	other.length + run(counter)
+}
+let moduleValues = [1, 2, 3]
+function countModuleValues = (): Integer => moduleValues.length
+mutable movedModuleValues = moduleValues
+movedModuleValues.push(4)
+console.log(movedModuleValues.length, countModuleValues()) -- prints: 4 3
+console.log(loopBefore([Holder { tasks = [start compute(1)] }])) -- prints: 2
+console.log(argumentAfter([start compute(1)])) -- prints: 2
+console.log(watchReadsOtherField(Counted { tasks = [start compute(1)], count = 3 })) -- prints: 3
+-- prints: 4
+console.log(watchReadsOtherFieldThroughValue(Counted { tasks = [start compute(1)], count = 3 })) -- prints: 3
+-- prints: 4
+console.log(watchReadsOtherFieldThroughAlias(Counted { tasks = [start compute(1)], count = 3 })) -- prints: 3
+-- prints: 4
+console.log(siblingThroughFieldAlias(Counted { tasks = [start compute(1)], count = 3 })) -- prints: 3
+-- prints: 1
+console.log(siblingThroughWhenBinding(Boxed { either = Item { count = 3 }, tasks = [start compute(1)] })) -- prints: 3
+-- prints: 1
+console.log(siblingThroughDestructuredBinding(Paired { either = Pair { item = Item { count = 3 }, weight = 1 }, tasks = [start compute(1)] })) -- prints: 3
+-- prints: 1
+console.log(siblingThroughLoopItem(Shelf { items = [Item { count = 3 }], tasks = [start compute(1)] })) -- prints: 3
+-- prints: 1
+console.log(watchEnded([start compute(1)])) -- prints: 1
+-- prints: 1
+console.log(watchReadsOtherFieldThroughHelper(Counted { tasks = [start compute(1)], count = 3 })) -- prints: 3
+-- prints: 4
+console.log(functionValueEnded([start compute(1)])) -- prints: 1
+-- prints: 1
+console.log(await startedCallAwaited([start compute(1)])) -- prints: 2
+console.log(aliasBefore([start compute(1)])) -- prints: 1
+-- prints: 1
+console.log(await startedAwaited([start compute(1), start compute(2)])) -- prints: 4
+console.log(copiedAlias([1, 2, 3])) -- prints: 6
+console.log(await copiedStarted([1, 2, 3])) -- prints: 7
+console.log(copiedWatch([1, 2]).values.length) -- prints: 2
+-- prints: 2
+console.log(copiedDerived([1, 2, 3]).values.length) -- prints: 3
+-- prints: 3
+console.log(copiedFunctionValue([1, 2, 3])) -- prints: 7

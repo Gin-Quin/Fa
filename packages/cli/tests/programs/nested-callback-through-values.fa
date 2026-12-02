@@ -1,0 +1,50 @@
+-- A lambda that calls a callback parameter, placed in a value that the function returns (a loop item, a conversion, a map pair, grouped or not, a rest, a pattern binding, a receiver's field, a popped item): the callback given to the parameter copies what it reads, so it outlives its frame (closure escape task 3: the closed forms alone missed these flows on a file's first walk; `nested-callback-through-values-writes.fa` is the refused twin)
+type Callback = () => Integer
+type Holder = { read: Callback, function get = (self): Callback => self.read }
+function throughLoop = (first: Callback): Callback => {
+	for read in [() => first()] {
+		return read
+	}
+	() => 0
+}
+function throughConversion = (first: Callback): Callback => {
+	let reads = Array.from([() => first()])
+	reads[0] catch _ => () => 0
+}
+function throughMap = (first: Callback): Callback => {
+	let reads: Map<String, Callback> = [("a", () => first())]
+	reads["a"]
+}
+function throughGroupedMap = (first: Callback): Callback => {
+	let reads: Map<String, Callback> = [((("a", () => first())))]
+	reads["a"]
+}
+function throughRest = (first: Callback): Callback => {
+	let [_, ...rest] = [() => 0, () => first()]
+	rest[0] catch _ => () => 0
+}
+function throughPattern = (first: Callback): Callback => {
+	let { read } = { read = () => first() }
+	read
+}
+function throughReceiver = (first: Callback): Callback => {
+	let holder = Holder { read = () => first() }
+	holder.get()
+}
+function throughPop = (first: Callback): Callback => {
+	mutable reads = [() => first()]
+	reads.pop() ?? (() => 0)
+}
+function make = (value: Integer): Array<Callback> => [
+	throughLoop(first = () => value + 1),
+	throughConversion(first = () => value + 2),
+	throughMap(first = () => value + 3),
+	throughGroupedMap(first = () => value + 4),
+	throughRest(first = () => value + 5),
+	throughPattern(first = () => value + 6),
+	throughReceiver(first = () => value + 7),
+	throughPop(first = () => value + 8),
+]
+let a = make(10)
+let b = make(20)
+console.log(a.map((read) => read()), b.map((read) => read())) -- prints: [11, 12, 13, 14, 15, 16, 17, 18] [21, 22, 23, 24, 25, 26, 27, 28]

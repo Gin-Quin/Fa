@@ -1,4 +1,4 @@
--- Helpers declared inside a detached block read the block's copy of a loaded reference, even when one calls the other: accepted (task 45 review round 6). No `-- prints:`: the native backends don't compile a capturing function that calls another one yet; Bun, Node and web print 40 and 20.
+-- Helpers declared inside a detached block read the block's copy of a loaded reference, even when one calls the other: accepted (task 45 review round 6); the native backends compile a capturing function that calls another one since task 44.
 function run = () => {
 	mutable values = [10]
 	use value = values[0]
@@ -6,7 +6,7 @@ function run = () => {
 	start do {
 		function read = (): Integer => value
 		function twice = (): Integer => read() * 2
-		console.log(twice())
+		console.log(twice()) -- prints: 40
 	}
 	values.clear()
 }
@@ -19,7 +19,7 @@ function three = () => {
 		function first = (): Integer => value
 		function second = (): Integer => first()
 		function third = (): Integer => second()
-		console.log(third())
+		console.log(third()) -- prints: 20
 	}
 	values.clear()
 }

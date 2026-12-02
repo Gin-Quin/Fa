@@ -229,21 +229,21 @@ impl Walker<'_> {
 			"isEmpty" => self.method(&[], TypeId::BOOLEAN),
 			"includes" | "add" | "delete" => self.method(&[item], TypeId::BOOLEAN),
 			"take" => self.method(&[item], optional_item),
-			"deleteWhere" => self.method(&[predicate], TypeId::VOID),
+			"deleteWhere" => self.method_with_callbacks(&[predicate], TypeId::VOID),
 			"clear" => self.method(&[], TypeId::VOID),
-			"find" => self.method(&[predicate], optional_item),
-			"filter" => self.method(&[predicate], set),
-			"every" | "some" => self.method(&[predicate], TypeId::BOOLEAN),
+			"find" => self.method_with_callbacks(&[predicate], optional_item),
+			"filter" => self.method_with_callbacks(&[predicate], set),
+			"every" | "some" => self.method_with_callbacks(&[predicate], TypeId::BOOLEAN),
 			"map" => {
 				let result = self.builtin_param("Set.map", "Result", TypeId::UNKNOWN);
 				let transform = self.callback_with(&[item], result, 0);
 				let mapped = self.s.types.array(result);
-				self.method(&[transform], mapped)
+				self.method_with_callbacks(&[transform], mapped)
 			}
 			"reduce" => {
 				let accumulator = self.builtin_param("Set.reduce", "Accumulator", TypeId::UNKNOWN);
 				let combine = self.callback_with(&[accumulator, item], accumulator, 0);
-				self.method(&[combine, accumulator], accumulator)
+				self.method_with_callbacks(&[combine, accumulator.into()], accumulator)
 			}
 			"sum" => {
 				let sum = self.array_method_type("sum", item)?;
@@ -287,25 +287,25 @@ impl Walker<'_> {
 			"getOrInsert" => self.method(&[key, value], value),
 			"values" => self.values_method(value),
 			"keys" => self.values_method(key),
-			"deleteWhere" => self.method(&[predicate], TypeId::VOID),
+			"deleteWhere" => self.method_with_callbacks(&[predicate], TypeId::VOID),
 			"clear" => self.method(&[], TypeId::VOID),
 			"find" => {
 				let pair = self.s.types.tuple(&[key, value]);
 				let found = self.s.types.optional(pair);
-				self.method(&[predicate], found)
+				self.method_with_callbacks(&[predicate], found)
 			}
-			"filter" => self.method(&[predicate], map),
-			"every" | "some" => self.method(&[predicate], TypeId::BOOLEAN),
+			"filter" => self.method_with_callbacks(&[predicate], map),
+			"every" | "some" => self.method_with_callbacks(&[predicate], TypeId::BOOLEAN),
 			"map" => {
 				let result = self.builtin_param("Map.map", "Result", TypeId::UNKNOWN);
 				let transform = self.callback_with(&[key, value], result, 0);
 				let mapped = self.s.types.collection(CollKind::Map, result, key);
-				self.method(&[transform], mapped)
+				self.method_with_callbacks(&[transform], mapped)
 			}
 			"reduce" => {
 				let accumulator = self.builtin_param("Map.reduce", "Accumulator", TypeId::UNKNOWN);
 				let combine = self.callback_with(&[accumulator, key, value], accumulator, 0);
-				self.method(&[combine, accumulator], accumulator)
+				self.method_with_callbacks(&[combine, accumulator.into()], accumulator)
 			}
 			_ => return None,
 		})

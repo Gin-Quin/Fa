@@ -1,0 +1,12 @@
+-- A lambda in a parameter's default or a pattern's default that calls a parameter, returned: the closure given to that parameter copies what it reads, so it outlives its frame (`default-lambda-keeps-captured-parameter.fa` is the refused twin)
+type Callback = () => Integer
+function nested = (first: Callback, second: Callback = () => first()): Callback => second
+function pattern = (first: Callback): Callback => {
+	let holder: { read: Callback? } = { read = none }
+	let { read = () => first() } = holder
+	read
+}
+function make = (value: Integer): Array<Callback> => [nested(first = () => value + 5), nested(first = () => value + 6, second = () => 0), pattern(first = () => value + 7)]
+let a = make(10)
+let b = make(20)
+console.log(a.map((read) => read()), b.map((read) => read())) -- prints: [15, 0, 17] [25, 0, 27]

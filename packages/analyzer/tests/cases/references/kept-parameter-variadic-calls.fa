@@ -1,5 +1,7 @@
--- A variadic parameter of callbacks is a collection that may carry closures:
--- a function that only calls them doesn't keep them (review M2, f03).
+-- A variadic parameter of callbacks is a collection: a function that loops
+-- over it keeps it, even if it only calls the items (closed forms, decided by
+-- Fable, 2026-12-02; review M2, f03 had it borrow): the callbacks given to it
+-- escape, and can't capture a reference into a collection (MEM004).
 function callAll = (...readers: () => Integer): Integer => {
 	mutable total = 0
 	for read in readers {
@@ -10,6 +12,6 @@ function callAll = (...readers: () => Integer): Integer => {
 function run = () => {
 	mutable numbers: Array<Integer> = [1, 2, 3]
 	use first = numbers[0]
-	console.log(callAll(() => first, () => first + 1)) -- prints: 3
+	console.log(callAll(() => first, () => first + 1)) -- error: MEM004
 }
 run()

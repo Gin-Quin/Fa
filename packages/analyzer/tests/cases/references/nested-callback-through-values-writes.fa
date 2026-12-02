@@ -1,0 +1,94 @@
+-- A lambda that writes a capture, given to a callback parameter that a lambda of the callee calls inside a value it returns (a loop item, a conversion, a map pair, grouped or not, a rest, a pattern binding, a receiver's field, a popped item): the parameter is kept, so the write would be lost (REF021). The closed forms alone missed these flows on a file's first walk (closure escape task 3); `nested-callback-through-values.fa` is the reading twin
+type Callback = () => Integer
+type Holder = { read: Callback, function get = (self): Callback => self.read }
+function throughLoop = (first: Callback): Callback => {
+	for read in [() => first()] {
+		return read
+	}
+	() => 0
+}
+function throughConversion = (first: Callback): Callback => {
+	let reads = Array.from([() => first()])
+	reads[0] catch _ => () => 0
+}
+function throughMap = (first: Callback): Callback => {
+	let reads: Map<String, Callback> = [("a", () => first())]
+	reads["a"]
+}
+function throughGroupedMap = (first: Callback): Callback => {
+	let reads: Map<String, Callback> = [((("a", () => first())))]
+	reads["a"]
+}
+function throughRest = (first: Callback): Callback => {
+	let [_, ...rest] = [() => 0, () => first()]
+	rest[0] catch _ => () => 0
+}
+function throughPattern = (first: Callback): Callback => {
+	let { read } = { read = () => first() }
+	read
+}
+function throughReceiver = (first: Callback): Callback => {
+	let holder = Holder { read = () => first() }
+	holder.get()
+}
+function throughPop = (first: Callback): Callback => {
+	mutable reads = [() => first()]
+	reads.pop() ?? (() => 0)
+}
+function throughLoopWrites = (start: Integer): Callback => {
+	mutable count = start
+	throughLoop(first = () => {
+		count += 1 -- error: REF021
+		count
+	})
+}
+function throughConversionWrites = (start: Integer): Callback => {
+	mutable count = start
+	throughConversion(first = () => {
+		count += 1 -- error: REF021
+		count
+	})
+}
+function throughMapWrites = (start: Integer): Callback => {
+	mutable count = start
+	throughMap(first = () => {
+		count += 1 -- error: REF021
+		count
+	})
+}
+function throughGroupedMapWrites = (start: Integer): Callback => {
+	mutable count = start
+	throughGroupedMap(first = () => {
+		count += 1 -- error: REF021
+		count
+	})
+}
+function throughRestWrites = (start: Integer): Callback => {
+	mutable count = start
+	throughRest(first = () => {
+		count += 1 -- error: REF021
+		count
+	})
+}
+function throughPatternWrites = (start: Integer): Callback => {
+	mutable count = start
+	throughPattern(first = () => {
+		count += 1 -- error: REF021
+		count
+	})
+}
+function throughReceiverWrites = (start: Integer): Callback => {
+	mutable count = start
+	throughReceiver(first = () => {
+		count += 1 -- error: REF021
+		count
+	})
+}
+function throughPopWrites = (start: Integer): Callback => {
+	mutable count = start
+	throughPop(first = () => {
+		count += 1 -- error: REF021
+		count
+	})
+}
+console.log(throughLoopWrites(1)(), throughPopWrites(1)())

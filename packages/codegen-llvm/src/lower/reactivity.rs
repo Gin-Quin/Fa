@@ -37,6 +37,7 @@ use inkwell::IntPredicate;
 use inkwell::module::Linkage;
 use inkwell::types::{BasicType, BasicTypeEnum};
 use inkwell::values::{BasicValue, FunctionValue, IntValue, PointerValue};
+use rustc_hash::FxHashMap;
 
 use crate::error::Error;
 use crate::lower::values::{IntRepr, Repr, Val};
@@ -716,11 +717,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let saved_slots = std::mem::take(&mut self.slots);
 		let saved_owned = std::mem::take(&mut self.owned_locals);
 		let saved_references = std::mem::take(&mut self.references);
-		let saved_sources = self.reactive_sources.clone();
-		let saved_derived = self.derived_nodes.clone();
+		let reactive = self.enter_reactive_values();
 		let saved_params = std::mem::take(&mut self.param_sources);
-		self.reactive_sources.retain(|_, slot| is_global(*slot));
-		self.derived_nodes.retain(|_, slot| is_global(*slot));
 		self.slots = saved_slots
 			.iter()
 			.filter(|(_, slot)| is_global(slot.pointer))
@@ -779,8 +777,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		self.slots = saved_slots;
 		self.owned_locals = saved_owned;
 		self.references = saved_references;
-		self.reactive_sources = saved_sources;
-		self.derived_nodes = saved_derived;
+		self.leave_reactive_values(reactive);
 		self.param_sources = saved_params;
 		if let Some(block) = saved_block {
 			self.builder.position_at_end(block);
@@ -1100,6 +1097,36 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			self.call_runtime("fa_reactive_release", &[])?;
 		}
 		Ok(())
+	}
+}
+
+/// The derived values and the sources of `state` values of a function
+/// being lowered (`derived_nodes`, `reactive_sources`).
+pub(crate) type ReactiveValues<'ctx> = (
+	FxHashMap<SymbolId, PointerValue<'ctx>>,
+	FxHashMap<SymbolId, PointerValue<'ctx>>,
+);
+
+impl<'ctx> Lowering<'_, 'ctx> {
+	/// Before lowering a function, maybe in the middle of another one (a
+	/// local function of a top-level block): the reactive values of the
+	/// function around it are not its own (it binds those it captures,
+	/// `bind_captured_address`). Returns them for `leave_reactive_values`.
+	pub(crate) fn enter_reactive_values(&mut self) -> ReactiveValues<'ctx> {
+		let saved = (self.derived_nodes.clone(), self.reactive_sources.clone());
+		self.derived_nodes.retain(|_, slot| is_global(*slot));
+		self.reactive_sources.retain(|_, slot| is_global(*slot));
+		saved
+	}
+
+	/// After lowering a function: the reactive values of the function
+	/// around it again, with the globals made meanwhile (a global is a
+	/// constant; an argument of the function lowered is not).
+	pub(crate) fn leave_reactive_values(&mut self, (derived, sources): ReactiveValues<'ctx>) {
+		let inner = std::mem::replace(&mut self.derived_nodes, derived);
+		(self.derived_nodes).extend(inner.into_iter().filter(|(_, slot)| slot.is_const()));
+		let inner = std::mem::replace(&mut self.reactive_sources, sources);
+		(self.reactive_sources).extend(inner.into_iter().filter(|(_, slot)| slot.is_const()));
 	}
 }
 

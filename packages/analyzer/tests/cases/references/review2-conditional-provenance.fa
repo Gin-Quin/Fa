@@ -14,6 +14,6 @@ function escaped = (flag: Boolean): Reader => {
 	use two = second[0]
 	function readOne = (): Integer => one
 	function readTwo = (): Integer => two
-	let selected = if flag { readOne } else { readTwo }
+	let selected = if flag { readOne } else { readTwo } -- error: MEM004, MEM004
 	selected -- error: MEM004
 }

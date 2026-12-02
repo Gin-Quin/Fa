@@ -1,0 +1,11 @@
+-- error: MEM004
+-- error: MEM004
+-- Expected: MEM004; a lambda of a top-level loop body over a growing array, stored and called after the array grew, captures a reference into it.
+type Item = { count: Integer }
+mutable callbacks: Array<() => Integer> = []
+mutable items: GrowingArray<Item> = [{ count = 4 }, { count = 9 }]
+for item in items {
+	callbacks.push(() => item.count)
+}
+for index in 0..100 { items.push({ count = index }) }
+for callback in callbacks { console.log(callback()) }

@@ -84,6 +84,19 @@ impl Walker<'_> {
 		}
 		let comptime = self.is_at_callee(callee);
 		let ty = self.check_runtime_call(n, callee, arguments, expected, comptime);
+		// a call that binds no parameter it knows (a union member, a
+		// conversion, a callee checked alone) keeps every argument;
+		// `keep_arguments` decides for the others
+		let decided = match self.a.calls.get(&n).map(|info| info.callee) {
+			Some(Callee::Function(_) | Callee::Builtin(_) | Callee::Value) => true,
+			Some(Callee::Member(_) | Callee::Conversion(_)) => false,
+			None => self.s.types.is_recovering(self.type_of(callee)),
+		};
+		if !decided {
+			for argument in arguments.iter() {
+				self.keep_direct(argument, n);
+			}
+		}
 		if self.is_passed_callback(callee) {
 			self.set_flag(n, NodeFlags::CALLBACK_CALL);
 		}
@@ -332,7 +345,7 @@ impl Walker<'_> {
 					)
 					.and_then(|index| params.get(index))
 					.filter(|param| param.kept)
-					.map(|param| self.kept_reason(callee, param.named.map(|(name, _)| name)));
+					.map(|param| self.kept_reason(callee, kind, param.named.map(|(name, _)| name)));
 				let saved_kept_by = self.kept_by.clone();
 				if kept.is_some() {
 					self.kept_by = kept;
@@ -348,15 +361,14 @@ impl Walker<'_> {
 					// throws its errors (design/decisions.md)
 					// (decision "Callbacks that throw, in user functions"): a
 					// parameter the callee only calls too
-					let passed = matches!(kind, Callee::Builtin(_))
-						|| binding
-							.arguments
-							.iter()
-							.position(
-								|argument| matches!(argument, Argument::Given(given) if *given == value),
-							)
-							.and_then(|index| params.get(index))
-							.is_some_and(|param| param.passed);
+					let passed = binding
+						.arguments
+						.iter()
+						.position(
+							|argument| matches!(argument, Argument::Given(given) if *given == value),
+						)
+						.and_then(|index| params.get(index))
+						.is_some_and(|param| param.passed);
 					let expected = match passed {
 						true => match self.callback_throws(expected, actual) {
 							Some((widened, errors)) => {
@@ -591,19 +603,19 @@ impl Walker<'_> {
 		let callee = self.strip_groups(callee);
 		let sigs = self.s.types.params(params).to_vec();
 		let sigs = sigs.as_slice();
-		// a function value may be any function: it may keep every callback
-		let every_function = self.closure_parameters(sigs);
+		// a function value may be any function: it may keep every argument; a
+		// built-in only calls its callbacks (`ParamSig::callback`) and keeps
+		// every other argument
 		let plain = |kind| -> (Callee, Vec<BindParam>) {
 			let params = sigs
 				.iter()
-				.enumerate()
-				.map(|(index, &sig)| BindParam {
+				.map(|&sig| BindParam {
 					sig,
 					named: None,
 					builtin_name: None,
 					has_default: false,
-					passed: false,
-					kept: kind == Callee::Value && index < 32 && every_function & (1 << index) != 0,
+					passed: kind != Callee::Value && sig.callback,
+					kept: kind == Callee::Value || !sig.callback,
 				})
 				.collect();
 			(kind, params)
@@ -739,11 +751,8 @@ impl Walker<'_> {
 			for &value in values {
 				if param.kept {
 					let name = param.named.map(|(name, _)| name);
-					self.escape_kept_argument(value, call, callee, name);
-				} else if recursive
-					&& let Some((_, parameter)) = param.named
-					&& self.carries_closure(param.sig.ty)
-				{
+					self.escape_kept_argument(value, call, callee, kind, name);
+				} else if recursive && let Some((_, parameter)) = param.named {
 					self.recursive_arguments
 						.push(super::callbacks::RecursiveArgument {
 							parameter,

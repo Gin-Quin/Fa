@@ -9,13 +9,14 @@
 //! environment. Calling a function value is an indirect call, with the
 //! signature of the value's own type.
 
-use fa_analyzer::ids::{NodeId, SymbolId, TypeId};
+use fa_analyzer::ids::{FileId, NodeId, SymbolId, TypeId};
 use fa_analyzer::symbols::{Resolution, SymbolKind};
 use fa_analyzer::syntax::View;
 use fa_analyzer::types::TypeKind;
 use inkwell::module::Linkage;
 use inkwell::types::{BasicMetadataTypeEnum, BasicType, BasicTypeEnum, FunctionType, StructType};
 use inkwell::values::{BasicMetadataValueEnum, FunctionValue, PointerValue};
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::error::Error;
 use crate::lower::values::{Repr, Val};
@@ -29,42 +30,62 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			.struct_type(&[pointer.into(), pointer.into()], false)
 	}
 
-	/// The locals of enclosing functions that a lambda reads.
+	/// The locals of enclosing functions (or of top-level blocks) that a
+	/// lambda reads, itself or through the local functions it calls
+	/// (`FnInfo::captures`), and the closures of the copying local functions
+	/// it reaches ([`Self::reached_closures`]).
 	pub(crate) fn find_captures(&mut self, lambda: NodeId) -> Vec<SymbolId> {
+		if let Some(found) = self.found_captures.get(&(self.file, lambda)) {
+			return found.clone();
+		}
 		let span = self.tree.spans[lambda.index()];
 		let mut captures = Vec::new();
+		let symbols = self.named_symbols(lambda);
+		for &symbol in &symbols {
+			let data = self.analysis.symbols.symbol(symbol);
+			// declared outside the lambda, in a function or a top-level
+			// block (the file's own locals are globals)
+			let declared = self.tree.spans[data.decl_node.index()];
+			let outside = declared.start < span.start || declared.start >= span.end;
+			let variable = !matches!(
+				data.kind,
+				SymbolKind::Function | SymbolKind::Type | SymbolKind::Namespace
+			);
+			if variable && outside && self.is_block_local(symbol) && !captures.contains(&symbol) {
+				captures.push(symbol);
+			}
+		}
+		let mut more = self.reached_closures(lambda, &symbols);
+		if let Some(info) = self.analysis.functions.get(&lambda) {
+			more.extend(info.captures.iter().copied());
+		}
+		for symbol in more {
+			if self.is_block_local(symbol) && !captures.contains(&symbol) {
+				captures.push(symbol);
+			}
+		}
+		captures.sort();
+		self.found_captures
+			.insert((self.file, lambda), captures.clone());
+		captures
+	}
+
+	/// The names a lambda's body resolves to locals, nested functions
+	/// included (a named argument's label names the callee's parameter: it
+	/// reads nothing).
+	fn named_symbols(&self, lambda: NodeId) -> Vec<SymbolId> {
+		let mut symbols = Vec::new();
 		let mut stack = vec![lambda.index()];
 		while let Some(node) = stack.pop() {
-			let named = match self.analysis.resolution(NodeId::new(node)) {
-				Resolution::Local(symbol) => Some(symbol),
-				_ => None,
-			};
-			// a reference to a `state` value: its source too
-			for symbol in named
-				.into_iter()
-				.chain(self.reactive_values_at(NodeId::new(node)))
-			{
-				let data = self.analysis.symbols.symbol(symbol);
-				let variable = !matches!(
-					data.kind,
-					SymbolKind::Function | SymbolKind::Type | SymbolKind::Namespace
-				);
-				// declared outside the lambda, in a function (top-level locals are globals)
-				let declared = self.tree.spans[data.decl_node.index()];
-				let outside = declared.start < span.start || declared.start >= span.end;
-				if variable
-					&& outside
-					&& self.owner_of_scope(data.scope).is_some()
-					&& !captures.contains(&symbol)
-				{
-					captures.push(symbol);
-				}
+			let n = NodeId::new(node);
+			if let Resolution::Local(symbol) = self.analysis.resolution(n) {
+				symbols.push(symbol);
 			}
-			if let View::Call { callee, arguments } = self.view(NodeId::new(node)) {
+			// a reference to a `state` value: its source too
+			symbols.extend(self.reactive_values_at(n));
+			if let View::Call { callee, arguments } = self.view(n) {
 				stack.push(callee.index());
 				for argument in arguments.iter() {
-					// A named argument's label resolves to the callee's parameter
-					// for navigation; it does not read or capture that parameter.
 					let value = match self.view(argument) {
 						View::Assignment {
 							value: Some(value), ..
@@ -77,8 +98,143 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				self.tree.nodes[node].for_each_child(|child| stack.push(child));
 			}
 		}
-		captures.sort();
-		captures
+		symbols
+	}
+
+	/// The local functions a lambda names (through their aliases), declared
+	/// outside it and not around it, in a function or a top-level block: a
+	/// module-level function can't name a local one.
+	fn named_local_functions(&mut self, lambda: NodeId, symbols: &[SymbolId]) -> Vec<SymbolId> {
+		let span = self.tree.spans[lambda.index()];
+		let mut functions = Vec::new();
+		let mut seen = FxHashSet::default();
+		for &symbol in symbols {
+			if self.analysis.symbols.symbol(symbol).kind != SymbolKind::Function {
+				continue;
+			}
+			let Some(function) = self.aliased_function(symbol) else {
+				continue;
+			};
+			let place = self.tree.spans[self.analysis.symbols.symbol(function).decl_node.index()];
+			let outside = place.start < span.start || place.start >= span.end;
+			let around = place.start <= span.start && place.end >= span.end;
+			if outside && !around && self.is_block_local(function) && seen.insert(function) {
+				functions.push(function);
+			}
+		}
+		functions
+	}
+
+	/// The copying local functions whose closures a lambda reaches: those it
+	/// names, and those the other local functions it names reach. Computed
+	/// once per strongly connected component of the local functions
+	/// (Tarjan's algorithm), so a call graph is walked once, whatever its
+	/// paths and cycles.
+	/// `symbols`: the names of its body ([`Self::named_symbols`]).
+	fn reached_closures(&mut self, lambda: NodeId, symbols: &[SymbolId]) -> Vec<SymbolId> {
+		if !self
+			.capture_reach
+			.reached
+			.contains_key(&(self.file, lambda))
+		{
+			self.reach_component(lambda, Some(symbols));
+		}
+		self.capture_reach.reached[&(self.file, lambda)].clone()
+	}
+
+	/// Tarjan's visit of `lambda`: its low link.
+	/// `named`: the names of its body, when already found.
+	fn reach_component(&mut self, lambda: NodeId, named: Option<&[SymbolId]>) -> usize {
+		let key = (self.file, lambda);
+		let index = self.capture_reach.index.len();
+		self.capture_reach.index.insert(key, index);
+		self.capture_reach.stack.push(lambda);
+		let mut low = index;
+		let mut reached = Vec::new();
+		let symbols = match named {
+			Some(symbols) => symbols.to_vec(),
+			None => self.named_symbols(lambda),
+		};
+		for function in self.named_local_functions(lambda, &symbols) {
+			let declaration = self.analysis.symbols.symbol(function).decl_node;
+			if self.copies_at_declaration(declaration) {
+				reached.push(function);
+				continue;
+			}
+			let callee = self.analysis.functions[&declaration].lambda;
+			let callee_key = (self.file, callee);
+			if let Some(found) = self.capture_reach.reached.get(&callee_key) {
+				reached.extend(found.iter().copied());
+			} else if let Some(&other) = self.capture_reach.index.get(&callee_key) {
+				// on the stack: the same component
+				low = low.min(other);
+			} else {
+				low = low.min(self.reach_component(callee, None));
+				if let Some(found) = self.capture_reach.reached.get(&callee_key) {
+					reached.extend(found.iter().copied());
+				}
+			}
+		}
+		self.capture_reach.partial.insert(lambda, reached);
+		if low == index {
+			// the component is complete: one set for all its members
+			let mut members = Vec::new();
+			while let Some(member) = self.capture_reach.stack.pop() {
+				members.push(member);
+				if member == lambda {
+					break;
+				}
+			}
+			let mut union: Vec<SymbolId> = Vec::new();
+			let mut seen = FxHashSet::default();
+			for member in &members {
+				for symbol in self
+					.capture_reach
+					.partial
+					.remove(member)
+					.unwrap_or_default()
+				{
+					if seen.insert(symbol) {
+						union.push(symbol);
+					}
+				}
+			}
+			for member in members {
+				self.capture_reach
+					.reached
+					.insert((self.file, member), union.clone());
+			}
+		}
+		low
+	}
+
+	/// The local function `symbol` names, through `function` aliases
+	/// (`function alias = read`): one with an analyzed body.
+	fn aliased_function(&self, mut symbol: SymbolId) -> Option<SymbolId> {
+		let mut seen = Vec::new();
+		while !seen.contains(&symbol) {
+			seen.push(symbol);
+			let decl = self.analysis.symbols.symbol(symbol).decl_node;
+			if self.analysis.functions.contains_key(&decl) {
+				return Some(symbol);
+			}
+			let View::Function { value, .. } = self.view(decl) else {
+				return None;
+			};
+			let Resolution::Local(target) = self.analysis.resolution(value) else {
+				return None;
+			};
+			symbol = target;
+		}
+		None
+	}
+
+	/// A local of a function, or of a block of the top-level code: not a
+	/// global of the file.
+	pub(crate) fn is_block_local(&mut self, symbol: SymbolId) -> bool {
+		let scope = self.analysis.symbols.symbol(symbol).scope;
+		self.owner_of_scope(scope).is_some()
+			|| self.analysis.symbols.is_top_level_block_local(symbol)
 	}
 
 	/// The struct of an environment: its drop and its copy, then the
@@ -124,12 +280,13 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			if by_reference {
 				// the variable itself, or the place a reference designates, in
 				// that place's layout (an entry, a row, a nullable address;
-				// `nullable_references` records the last, read by the body)
+				// `nullable_references` records the last, read by the body),
+				// or the copy of an escaping closure around
 				let pointer = self
 					.builder
 					.build_load(self.pointer_type(), pointer, "")?
 					.into_pointer_value();
-				let repr = self.shared_reference_repr(symbol, data.decl_node)?;
+				let repr = self.captured_repr(symbol)?;
 				saved.push((symbol, self.bind_captured_address(symbol, pointer, repr)?));
 				continue;
 			}
@@ -263,7 +420,24 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					.build_store(field, function.as_global_value().as_pointer_value())?;
 			}
 			for (index, &symbol) in captures.iter().enumerate() {
-				let variable = self.captured_address(symbol, node)?;
+				// a closure copies it: the function binds the copy's layout,
+				// and a frame holding the place lends it a copy (a derived
+				// value's observer slot otherwise, reactivity.rs)
+				let variable = match self.copied_repr(symbol)? {
+					Some(copy) if !self.is_derived(symbol) => {
+						let slot = self.slot_of(symbol, node)?;
+						if copy == slot.repr {
+							slot.pointer
+						} else {
+							let value = self.captured_value(symbol, slot, node)?;
+							let lent = self.alloca(copy, "lent")?;
+							self.builder
+								.build_store(lent.pointer, value.value.expect("a value"))?;
+							lent.pointer
+						}
+					}
+					_ => self.captured_address(symbol, node)?,
+				};
 				let field =
 					self.builder
 						.build_struct_gep(structure, pointer, index as u32 + 2, "")?;
@@ -302,6 +476,141 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			}
 			pointer
 		})
+	}
+
+	/// Whether the local function declared by `declaration` copies what it
+	/// captures (it escapes): it then takes its copies where it is declared
+	/// (defining-functions.md, "Closures"), a closure in the slot of its
+	/// name, which its direct calls lend and its values copy, and which the
+	/// functions inside its scope capture like a local.
+	fn copies_at_declaration(&mut self, declaration: NodeId) -> bool {
+		self.analysis
+			.functions
+			.get(&declaration)
+			.is_some_and(|info| {
+				info.generics.is_empty() && self.analysis.escapes.contains(&info.lambda)
+			})
+			&& self
+				.analysis
+				.symbols
+				.symbol_of_decl(declaration)
+				.is_some_and(|symbol| self.is_block_local(symbol))
+			&& self.analysis.functions[&declaration]
+				.captures
+				.clone()
+				.into_iter()
+				.any(|symbol| self.is_block_local(symbol))
+	}
+
+	/// A local function declared ([`Self::copies_at_declaration`]).
+	pub(crate) fn copy_local_function(&mut self, declaration: NodeId) -> Result<Val<'ctx>, Error> {
+		let Some(symbol) = self.analysis.symbols.symbol_of_decl(declaration) else {
+			return Ok(Val::void());
+		};
+		if self.frame.is_none() || !self.copies_at_declaration(declaration) {
+			return Ok(Val::void());
+		}
+		let closure = self.function_value(declaration, declaration)?;
+		let closure = self.take(closure, None)?;
+		// dropped at the end of its scope (each turn of a loop)
+		let slot = self.alloca(closure.repr, "copied_function")?;
+		self.builder
+			.build_store(slot.pointer, closure.value.expect("a closure"))?;
+		self.cleanups
+			.borrow_mut()
+			.push(super::ownership::Cleanup::Local(slot));
+		self.slots.insert(symbol, slot);
+		Ok(Val::void())
+	}
+
+	/// The environment a copying local function took where it is declared,
+	/// when its closure is in reach: lent, or a copy (`copy`).
+	pub(crate) fn copied_environment(
+		&mut self,
+		declaration: NodeId,
+		copy: bool,
+	) -> Result<Option<PointerValue<'ctx>>, Error> {
+		let Some(&slot) = self
+			.analysis
+			.symbols
+			.symbol_of_decl(declaration)
+			.and_then(|symbol| self.slots.get(&symbol))
+		else {
+			return Ok(None);
+		};
+		let mut closure = self.load(slot)?;
+		if copy {
+			closure = self.emit_copy(closure)?;
+		}
+		let pair = closure.value.expect("a closure").into_struct_value();
+		Ok(Some(
+			self.builder
+				.build_extract_value(pair, 1, "")?
+				.into_pointer_value(),
+		))
+	}
+
+	/// Drops an environment of copies: its drop function comes first.
+	pub(crate) fn drop_environment(
+		&mut self,
+		environment: PointerValue<'ctx>,
+	) -> Result<(), Error> {
+		let drop = self
+			.builder
+			.build_load(self.pointer_type(), environment, "")?
+			.into_pointer_value();
+		let r#type = self
+			.context
+			.void_type()
+			.fn_type(&[self.pointer_type().into()], false);
+		self.builder
+			.build_indirect_call(r#type, drop, &[environment.into()], "")?;
+		Ok(())
+	}
+
+	/// The layout in which a function binds its capture of `symbol` by
+	/// reference: the place the name designates, or its copy.
+	fn captured_repr(&mut self, symbol: SymbolId) -> Result<Repr, Error> {
+		match self.copied_repr(symbol)? {
+			Some(copy) => Ok(copy),
+			None => {
+				self.shared_reference_repr(symbol, self.analysis.symbols.symbol(symbol).decl_node)
+			}
+		}
+	}
+
+	/// The layout of the copy of `symbol` when an escaping closure captures
+	/// it and the copy's layout isn't the place's (an object and its row):
+	/// then every function binds the copy. Such a place is read only: an
+	/// element of a module-level `let` or `static` (`MEM004` for any other
+	/// owner) or of a temporary collection (`REF014`), so a lent copy loses
+	/// no write. (A closure that copies without escaping, not given to a
+	/// call, gives no such guarantee.)
+	fn copied_repr(&mut self, symbol: SymbolId) -> Result<Option<Repr>, Error> {
+		if !self.copied_captures.contains_key(&self.file) {
+			let copied = self
+				.analysis
+				.functions
+				.values()
+				.filter(|info| self.analysis.escapes.contains(&info.lambda))
+				.flat_map(|info| info.captures.iter().copied())
+				.collect();
+			self.copied_captures.insert(self.file, copied);
+		}
+		if !self.copied_captures[&self.file].contains(&symbol) {
+			return Ok(None);
+		}
+		let data = self.analysis.symbols.symbol(symbol);
+		let place = self.shared_reference_repr(symbol, data.decl_node)?;
+		let copy = self.repr_of(data.ty, data.decl_node.index())?;
+		Ok((place != copy).then_some(copy))
+	}
+
+	/// Whether a function sees the variables it captures themselves: it
+	/// doesn't escape (the analyzer's fact: not stored, returned or kept by
+	/// a callee), so it runs while they live; else it copies them.
+	pub(crate) fn captures_by_reference(&self, lambda: NodeId) -> bool {
+		!self.analysis.escapes.contains(&lambda)
 	}
 
 	/// The value of a captured local in the layout of its type: a reference
@@ -536,7 +845,11 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				function.captures.clone(),
 				function.by_reference,
 			);
-			let environment = self.build_environment(&captures, by_reference, node)?;
+			// looked up by the declaration: `key` may be a generic instance
+			let environment = match self.copied_environment(declaration, true)? {
+				Some(environment) => environment,
+				None => self.build_environment(&captures, by_reference, node)?,
+			};
 			let entry = self.async_value_entry(
 				&function,
 				target.as_global_value().as_pointer_value(),
@@ -1236,4 +1549,15 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let declaration = self.analysis.symbols.symbol(symbol).decl_node;
 		self.function_value(declaration, node)
 	}
+}
+
+/// The state of [`Lowering::reached_closures`]: the sets found, by file and
+/// lambda; Tarjan's indices, the stack of the lambdas being visited and
+/// their sets so far.
+#[derive(Default)]
+pub(crate) struct CaptureReach {
+	reached: FxHashMap<(FileId, NodeId), Vec<SymbolId>>,
+	index: FxHashMap<(FileId, NodeId), usize>,
+	stack: Vec<NodeId>,
+	partial: FxHashMap<NodeId, Vec<SymbolId>>,
 }

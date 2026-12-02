@@ -1,0 +1,132 @@
+-- At module level, a function or lambda that a block stores and calls later captures the names of the block by copy, as in a function body
+type Item = { name: String, count: Integer }
+type Shape = Union { Circle = { radius: Integer }, Square = { side: Integer } }
+let items = [4, 9]
+let rows: Columnar<Item> = [{ name = "s", count = 30 }, { name = "t", count = 31 }]
+let shapes: Array<Shape> = [Shape.Circle { radius = 2 }, Shape.Circle { radius = 3 }]
+mutable readers: Array<() => Integer> = []
+for item in items {
+	function read = (): Integer => item
+	readers.push(read)
+}
+for item in rows {
+	readers.push(() => item.count + item.name.length)
+}
+for index in 0..2 {
+	let value = index * 10
+	readers.push(() => value)
+}
+for shape in shapes {
+	when shape is {
+		Shape.Circle as circle => { readers.push(() => circle.radius) }
+		Shape.Square as square => {}
+	}
+}
+let names: Array<String> = ["ab", "cde"]
+mutable labels: Array<() => String> = []
+for name in names {
+	labels.push(() => "<{name}>")
+}
+for read in readers {
+	console.log(read())
+}
+-- prints: 4
+-- prints: 9
+-- prints: 31
+-- prints: 32
+-- prints: 0
+-- prints: 10
+-- prints: 2
+-- prints: 3
+for label in labels {
+	console.log(label()) -- prints: <ab>
+}
+-- prints: <cde>
+let counts: Columnar<{ count: Integer }> = [{ count = 30 }, { count = 31 }]
+mutable sums: Array<() => Integer> = []
+for each in counts {
+	sums.push(() => [1, 2].map((other) => other + each.count).sum())
+}
+function collect = (): Array<Integer> => {
+	mutable inner: Array<() => Integer> = []
+	for each in counts {
+		inner.push(() => [1].map((other) => other + each.count).sum())
+	}
+	inner.map((read) => read())
+}
+for sum in sums {
+	console.log(sum()) -- prints: 63
+}
+-- prints: 65
+console.log(collect()) -- prints: [31, 32]
+mutable deeper: Array<() => Integer> = []
+for each in counts {
+	deeper.push(() => [1, 2].map((other) => [10].map((last) => last + other + each.count).sum()).sum())
+	function helper = (): Integer => each.count
+	deeper.push(() => helper() + 1)
+	deeper.push(() => [1].map((other) => {
+		function read = (): Integer => each.count
+		other + read()
+	}).sum())
+}
+function collectDeeper = (): Array<Integer> => {
+	mutable inner: Array<() => Integer> = []
+	for each in counts {
+		inner.push(() => [1].map((other) => [10].map((last) => last + other + each.count).sum()).sum())
+	}
+	inner.map((read) => read())
+}
+for read in deeper {
+	console.log(read()) -- prints: 83
+}
+-- prints: 31
+-- prints: 31
+-- prints: 85
+-- prints: 32
+-- prints: 32
+console.log(collectDeeper()) -- prints: [41, 42]
+mutable lent: Array<() => Integer> = []
+for each in counts {
+	function helper = (): Integer => each.count
+	console.log(helper()) -- prints: 30
+	lent.push(() => helper() + 1)
+}
+-- prints: 31
+for read in lent {
+	console.log(read()) -- prints: 31
+}
+-- prints: 32
+function generic = <Tag>(_tag: Tag): Array<Integer> => {
+	mutable inner: Array<() => Integer> = []
+	for each in counts {
+		function helper = (): Integer => each.count
+		inner.push(() => helper() + 1)
+	}
+	inner.map((read) => read())
+}
+console.log(generic(1), generic("x")) -- prints: [31, 32] [31, 32]
+mutable written: Columnar<{ count: Integer }> = [{ count = 30 }]
+for each in written {
+	console.log((() => each.count)()) -- prints: 30
+	console.log([1].map((other) => {
+		each.count += other
+		each.count
+	}).sum()) -- prints: 31
+}
+function writeInBody = () => {
+	mutable local: Columnar<{ count: Integer }> = [{ count = 50 }]
+	for each in local {
+		console.log((() => each.count)()) -- prints: 50
+		[1].map((other) => {
+			each.count += other
+			each.count
+		}).sum()
+	}
+	for each in local {
+		console.log(each.count) -- prints: 51
+	}
+}
+writeInBody()
+for each in written {
+	console.log(each.count) -- prints: 31
+}

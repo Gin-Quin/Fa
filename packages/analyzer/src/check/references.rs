@@ -2314,7 +2314,8 @@ impl Walker<'_> {
 			)
 	}
 
-	/// Whether a symbol is a local of an enclosing function (a capture).
+	/// Whether a symbol is a local of an enclosing function, or of a block
+	/// of the top-level code around the function (a capture).
 	pub(crate) fn is_captured(&self, symbol: SymbolId) -> bool {
 		let Some(top) = self.body.functions.last() else {
 			return false;
@@ -2329,6 +2330,9 @@ impl Walker<'_> {
 				|| self.body.functions.iter().any(|cx| cx.scope == scope)
 			{
 				return true;
+			}
+			if data.kind == crate::symbols::ScopeKind::Module {
+				return self.a.symbols.is_top_level_block_local(symbol);
 			}
 			current = data.parent;
 		}

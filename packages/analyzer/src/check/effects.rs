@@ -1766,14 +1766,14 @@ impl Walker<'_> {
 						self.note_copy_site(source);
 					}
 				}
-				// a value stored into a collection escapes (closures)
+				// a value stored into a collection (its closures escape where the
+				// built-in keeps its argument: `ParamSig::callback`)
 				if crate::builtins::effects::stores_arguments(path) {
 					let receivers = self.callee_receiver_places(callee);
 					for argument in &info.arguments {
 						if let Argument::Given(value) = argument {
 							// what a task stored borrows outlives the receiver (tasks.rs)
 							self.task_stored(*value, &receivers);
-							self.escape_into(*value, &receivers, n);
 							// an item stored is a copy, maybe a move (moves.rs)
 							self.note_copy_site(*value);
 						}
@@ -3099,14 +3099,7 @@ impl Walker<'_> {
 			}
 		}
 		self.note_lambda_captures(lambda, &cx.captures);
-		for &symbol in &cx.captures {
-			if self.is_captured(symbol)
-				&& let Some(parent) = self.body.functions.last_mut()
-				&& !parent.captures.contains(&symbol)
-			{
-				parent.captures.push(symbol);
-			}
-		}
+		self.capture_in_enclosing_function(&cx.captures);
 		// a function it calls stays outside the parent only if declared there
 		for &(symbol, through) in &cx.called_captures {
 			if self.is_captured(symbol) && self.is_captured(through) {
@@ -3125,6 +3118,19 @@ impl Walker<'_> {
 			.collect();
 		if !writes.is_empty() {
 			self.closure_writes.insert(lambda, writes);
+		}
+	}
+
+	/// What a nested function captures that is a local of the code around
+	/// the enclosing function: a capture of the enclosing function too.
+	pub(crate) fn capture_in_enclosing_function(&mut self, captures: &[SymbolId]) {
+		for &symbol in captures {
+			if self.is_captured(symbol)
+				&& let Some(parent) = self.body.functions.last_mut()
+				&& !parent.captures.contains(&symbol)
+			{
+				parent.captures.push(symbol);
+			}
 		}
 	}
 
@@ -3183,15 +3189,37 @@ impl Walker<'_> {
 			.get(&lambda)
 			.map(|info| info.captures.clone())
 			.unwrap_or_default();
-		if matches!(self.view(lambda), View::Lambda { .. }) {
+		let closure = matches!(self.view(lambda), View::Lambda { .. });
+		if closure {
 			self.note_escaped_lambda_captures(&captured);
 		} else {
 			self.note_read_later(&captured, None);
 		}
 		for symbol in captured {
-			// the closure holds its own copy (copied_params.rs)
-			self.note_generic_copy(lambda, self.a.symbols.symbol(symbol).ty);
-			if !self.is_moved_handle(self.a.symbols.symbol(symbol).ty) {
+			// the closure holds its own copy (copied_params.rs), never of a
+			// unique value, which a closure called again would give twice
+			// (decisions.md, "Parameters/captures"; decided by Fable,
+			// 2026-12-02): it doesn't move in
+			let ty = self.a.symbols.symbol(symbol).ty;
+			self.note_generic_copy(lambda, ty);
+			if closure && self.s.types.is_unique(ty) {
+				if self.reported_once.insert((lambda, "MEM003")) {
+					let name = self
+						.s
+						.types
+						.syms
+						.resolve(self.a.symbols.symbol(symbol).name);
+					let message = format!(
+						"this escaping closure captures `{name}`, a unique value (a task, a resource, or a value owning one): a closure that escapes can't own it, even at its last use. Pass the value to it as an argument, or keep the closure nonescaping"
+					);
+					let diagnostic =
+						self.diagnostic(&crate::diagnostics::codes::advanced::MEM003, at, message);
+					self.report(diagnostic);
+				}
+				continue;
+			}
+			// what a `watch`, `derived` or started block captures moves in
+			if !self.is_moved_handle(ty) {
 				continue;
 			}
 			if self.body.flow.reachable
@@ -3217,8 +3245,13 @@ impl Walker<'_> {
 				.count()
 				+ 1
 		};
+		// a `watch` block refers to the reactive values it reads, it copies
+		// the others (advanced/reactivity.md)
+		let watch = matches!(self.view(lambda), View::Watch(_));
 		for (symbol, write) in writes {
-			if !self.reported_once.insert((write, "REF021")) {
+			if watch && self.a.symbols.symbol(symbol).kind == SymbolKind::Reactive
+				|| !self.reported_once.insert((write, "REF021"))
+			{
 				continue;
 			}
 			let name = self

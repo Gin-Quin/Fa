@@ -302,6 +302,9 @@ pub(crate) struct Lowering<'a, 'ctx> {
 	/// The functions whose bodies are being expanded into the function being
 	/// lowered (`destination.rs`): their locals are its own.
 	expanded_functions: Vec<NodeId>,
+	/// The names a closure that copies its captures captures, by file
+	/// (`closures.rs`, `copied_repr`).
+	copied_captures: FxHashMap<FileId, rustc_hash::FxHashSet<SymbolId>>,
 	/// The fields of `self` read once at the entry of the method being
 	/// lowered, and the bytes and length of the strings among them
 	/// (`frozen.rs`); the program's writes of fields, once computed.
@@ -386,6 +389,10 @@ pub(crate) struct Lowering<'a, 'ctx> {
 	saved_cleanups: Vec<Vec<ownership::Cleanup<'ctx>>>,
 	/// The locals of the function being lowered that own their value.
 	owned_locals: FxHashMap<SymbolId, Slot<'ctx>>,
+	/// The captures of each lambda (`closures.rs`), by file, and the
+	/// closures of copying local functions each one reaches.
+	found_captures: FxHashMap<(FileId, NodeId), Vec<SymbolId>>,
+	capture_reach: closures::CaptureReach,
 	/// The generated drops and copies, by shape.
 	drop_functions: std::cell::RefCell<FxHashMap<String, FunctionValue<'ctx>>>,
 	copy_functions: std::cell::RefCell<FxHashMap<String, FunctionValue<'ctx>>>,
@@ -572,6 +579,7 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 			hoisted_parts: FxHashMap::default(),
 			growing_loops: FxHashMap::default(),
 			expanded_functions: Vec::new(),
+			copied_captures: FxHashMap::default(),
 			frozen_reads: Vec::new(),
 			frozen_string_parts: Vec::new(),
 			written_fields: std::cell::OnceCell::new(),
@@ -605,6 +613,8 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 			content_view_slots: FxHashMap::default(),
 			saved_cleanups: Vec::new(),
 			owned_locals: FxHashMap::default(),
+			found_captures: FxHashMap::default(),
+			capture_reach: closures::CaptureReach::default(),
 			drop_functions: std::cell::RefCell::new(FxHashMap::default()),
 			copy_functions: std::cell::RefCell::new(FxHashMap::default()),
 			local_uses: std::cell::RefCell::new(FxHashMap::default()),
@@ -1552,16 +1562,7 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 			let is_lambda = info.declaration.is_none();
 			let captures = self.find_captures(info.lambda);
 			let lambda = is_lambda || !captures.is_empty();
-			// a lambda sees the variables themselves only when it is given
-			// directly to a call (a callback) and doesn't escape from it
-			let given_to_call = info.declaration.is_some() || {
-				let parent = self.parents().get(info.lambda.index()).copied();
-				parent.is_some_and(|parent| {
-					parent != usize::MAX
-						&& matches!(self.view(NodeId::new(parent)), View::Call { .. })
-				})
-			};
-			let by_reference = !self.analysis.escapes.contains(&info.lambda) && given_to_call;
+			let by_reference = self.captures_by_reference(info.lambda);
 			let Some(sig) = info.sig else {
 				return Err(self.unsupported(node.index(), "a function without a signature"));
 			};
@@ -1787,7 +1788,7 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 			)
 			.collect();
 		bodies.sort();
-		for (owner, lambda) in bodies {
+		for (_, lambda) in bodies {
 			let mut stack = vec![lambda.index()];
 			while let Some(node) = stack.pop() {
 				if let Resolution::Local(symbol) = self.analysis.resolution(NodeId::new(node)) {
@@ -1796,11 +1797,9 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 						data.kind,
 						SymbolKind::Function | SymbolKind::Type | SymbolKind::Namespace
 					);
-					if variable {
-						let symbol_owner = self.owner_of_scope(data.scope);
-						if symbol_owner.is_none() && symbol_owner != Some(owner) {
-							self.shared.insert(symbol, ());
-						}
+					// a local of a top-level block is captured (`find_captures`)
+					if variable && !self.is_block_local(symbol) {
+						self.shared.insert(symbol, ());
 					}
 				}
 				self.tree.nodes[node].for_each_child(|child| stack.push(child));
@@ -1940,7 +1939,9 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 		let saved_values = self
 			.value_bindings
 			.replace(self.functions[&key].values.clone());
+		let reactive = self.enter_reactive_values();
 		let result = self.lower_function_body(key);
+		self.leave_reactive_values(reactive);
 		self.slots = saved_slots;
 		self.owned_locals = saved_owned;
 		self.bindings.replace(saved_bindings);
@@ -2009,11 +2010,6 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 			self.frame_mut().collection_result_root = Some(info.body);
 		}
 		let mut saved = Vec::new();
-		// the reactive values of another function are not this one's
-		self.derived_nodes
-			.retain(|_, slot| reactivity::is_global(*slot));
-		self.reactive_sources
-			.retain(|_, slot| reactivity::is_global(*slot));
 		if lambda && !captures.is_empty() {
 			let environment = value
 				.get_nth_param(0)
@@ -2877,7 +2873,8 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 					this.compound_assignment(node, op, target, value)
 				})
 			}
-			View::Function { .. } | View::TypeDecl { .. } => Ok(Val::void()),
+			View::Function { .. } => self.copy_local_function(node),
+			View::TypeDecl { .. } => Ok(Val::void()),
 			View::If {
 				condition,
 				then_body,

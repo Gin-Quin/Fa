@@ -1,0 +1,21 @@
+-- A local function that copies its captures (it is stored) and is also called by name: the environment the direct call builds is dropped when the call returns (it leaked natively), and the values it returns are the caller's
+type Pair = { left: String, right: Array<String> }
+function run = (prefix: String) => {
+	let text = "{prefix} and a long text that lives on the heap"
+	let pair = Pair { left = "{prefix} left side on the heap", right = ["{prefix} item on the heap"] }
+	function name = (): String => text
+	function whole = (): Pair => pair
+	function items = (): Array<String> => pair.right
+	let kept = [name]
+	let wholes = [whole]
+	let lists = [items]
+	let got = name()
+	let other = whole()
+	let list = items()
+	let _noise = ["a{prefix}", "b{prefix}", "c{prefix}", "d{prefix}"]
+	console.log(got, other.left, list.join(","), kept.length + wholes.length + lists.length)
+}
+run("x")
+run("y")
+-- prints: x and a long text that lives on the heap x left side on the heap x item on the heap 3
+-- prints: y and a long text that lives on the heap y left side on the heap y item on the heap 3

@@ -1,0 +1,34 @@
+-- At module level, local functions and lambdas read destructured loop items: map entries, columnar and array fields, tuples
+type Item = { name: String, count: Integer }
+mutable map: Map<String, Integer> = [("k", 6)]
+let rows: Columnar<Item> = [{ name = "s", count = 30 }]
+let array: Array<Item> = [{ name = "a", count = 4 }]
+let pairs: Array<(String, Integer)> = [("t", 3)]
+for (key, value) in map {
+	value += 100
+	function read = (): String => "{key}{value}"
+	console.log(read()) -- prints: k106
+	console.log([1].map((other) => other + value).sum()) -- prints: 107
+}
+for { name, count } in rows {
+	function read = (): String => "{name}{count}"
+	console.log(read()) -- prints: s30
+	console.log([1].map((other) => other + count).sum()) -- prints: 31
+}
+for { name, count } in array {
+	function read = (): String => "{name}{count}"
+	console.log(read()) -- prints: a4
+}
+for (name, count) in pairs {
+	function read = (): String => "{name}{count}"
+	console.log(read()) -- prints: t3
+}
+for (key, value) in map {
+	console.log("{key}{value}") -- prints: k106
+}
+type Entry = { label: String, amount: Integer, extra: Integer }
+let entries: Array<Entry> = [{ label = "r", amount = 4, extra = 9 }]
+for { label, ...rest } in entries {
+	function read = (): String => "{label}{rest.amount}{rest.extra}"
+	console.log(read()) -- prints: r49
+}

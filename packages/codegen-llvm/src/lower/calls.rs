@@ -328,12 +328,6 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			evaluated.insert(position, lowered);
 		}
 		let mut arguments: Vec<BasicMetadataValueEnum<'ctx>> = Vec::new();
-		if function.lambda {
-			// a local function using locals around it: its environment
-			let (captures, by_reference) = (function.captures.clone(), function.by_reference);
-			let environment = self.build_environment(&captures, by_reference, node)?;
-			arguments.push(environment.into());
-		}
 		for (position, ((repr, has_default), argument)) in
 			params.into_iter().zip(&info.arguments).enumerate()
 		{
@@ -382,6 +376,27 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				_ => return Err(self.unsupported(node.index(), "these arguments")),
 			}
 		}
+		// a local function using locals around it: its environment, once
+		// every argument is evaluated (an argument may throw). A copying one
+		// lends the copies it took where it is declared, or gives a started
+		// call its own; one built here is owned until the call returns
+		let mut owned_environment = None;
+		if function.lambda {
+			let (captures, by_reference) = (function.captures.clone(), function.by_reference);
+			let started = self.is_started_call(node);
+			let (environment, owned) =
+				match self.copied_environment(function.declaration, started)? {
+					Some(environment) => (environment, started),
+					None => (
+						self.build_environment(&captures, by_reference, node)?,
+						!by_reference && !captures.is_empty(),
+					),
+				};
+			arguments.insert(0, environment.into());
+			if owned {
+				owned_environment = Some(environment);
+			}
+		}
 		if let Some(sig) = sig {
 			let requires = self.types().sig(sig).requires;
 			let keys: Vec<TypeId> = self
@@ -426,6 +441,9 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			Some(super::tasks::TaskCall::Result(raw)) => raw,
 			None => self.plain_call(&function, node, info, value, &arguments)?,
 		};
+		if let Some(environment) = owned_environment {
+			self.drop_environment(environment)?;
+		}
 		for write_back in write_backs {
 			self.write_back(write_back)?;
 		}

@@ -1,0 +1,102 @@
+-- A built-in keeps every argument but the callbacks its signature marks
+-- (closed forms, task 2, decided by Fable, 2026-12-02): a lambda given to
+-- `push`, `insert`, `getOrInsert`, `add` or `trySend`, stored with
+-- `map[key] =`, given in a list to `Array.from` or `Map.from`, or put in a
+-- `Mutex` copies what it captures, so it reads the values of its creation once
+-- returned; the callbacks of `map`, `filter`, `reduce`, `sort` and `forEach`
+-- are only called, so they may still write what they capture.
+use { Mutex, Channel } = std.concurrency
+type Callback = () => Integer
+function pushed = (): Array<Callback> => {
+	mutable base = 1
+	mutable list: Array<Callback> = []
+	list.push(() => base * 10)
+	base = 2
+	list.insert(0, () => base * 10)
+	list
+}
+function stored = (): Map<String, Callback> => {
+	let first = 3
+	mutable map: Map<String, Callback> = []
+	map["first"] = () => first
+	map.getOrInsert("second", () => first + 1)
+	map
+}
+function added = (): Pool<Callback> => {
+	let value = 5
+	mutable pool: Pool<Callback> = []
+	pool.add(() => value)
+	pool
+}
+function copied = (): Array<Callback> => {
+	let value = 6
+	let list = Array.from([() => value])
+	list
+}
+function keyed = (): Map<String, Callback> => {
+	let value = 7
+	let map = Map.from([("seven", () => value)])
+	map
+}
+function locked = (): Mutex<Callback> => {
+	let value = 8
+	Mutex<Callback> { value = () => value }
+}
+function sent = (): Channel<Callback> => {
+	let value = 9
+	mutable channel = Channel<Callback> { capacity = 1 }
+	channel.trySend(() => value)
+	channel
+}
+function keepLocal = (read: Callback): Integer => {
+	mutable list: Array<Callback> = []
+	list.push(read)
+	list.push(read)
+	mutable total = 0
+	for item in list {
+		total += item()
+	}
+	total
+}
+function callOptional = (read: Callback?): Integer => if read is not none { read() } else { 0 }
+function callLocked = (mutex: Mutex<Callback>): Integer => {
+	mutable guard = mutex.tryLock() ?? return 0
+	let read = guard.value
+	read()
+}
+for read in pushed() {
+	console.log(read())
+}
+-- prints: 20
+-- prints: 10
+let map = stored()
+console.log(callOptional(map.get("first")), callOptional(map.get("second"))) -- prints: 3 4
+for read in added() {
+	console.log(read()) -- prints: 5
+}
+console.log(callOptional(copied().get(0))) -- prints: 6
+console.log(callOptional(keyed().get("seven"))) -- prints: 7
+console.log(callLocked(locked())) -- prints: 8
+console.log(callOptional(sent().tryReceive())) -- prints: 9
+let eleven = 11
+console.log(keepLocal(() => eleven)) -- prints: 22
+-- callbacks only called: they may write what they capture
+mutable calls = 0
+let numbers = [3, 1, 2]
+let doubled = numbers.map((value) => {
+	calls += 1
+	value * 2
+})
+let small = numbers.filter((value) => {
+	calls += 1
+	value < 3
+})
+let sum = numbers.reduce((total, value) => {
+	calls += 1
+	total + value
+}, 0)
+let sorted = numbers.sort((left, right) => {
+	calls += 1
+	left - right
+})
+console.log(doubled, small, sum, sorted.get(0) ?? 0, calls > 6) -- prints: [6, 2, 4] [1, 2] 6 1 true

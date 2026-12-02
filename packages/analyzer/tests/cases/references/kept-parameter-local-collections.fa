@@ -1,6 +1,8 @@
 -- A function that puts its parameter in a local list or object and calls it
--- there doesn't keep it (reviews o03, o04), nor one that pushes it into a
--- local list or assigns it to a field of a local object.
+-- there keeps it, as one that pushes it into a local list or assigns it to a
+-- field of a local object (closed forms, decided by Fable, 2026-12-02; reviews
+-- o03, o04 had them borrow): the callbacks given to it escape, and can't
+-- capture a reference into a collection (MEM004, REF023).
 function viaList = (read: () => Integer): Integer => {
 	let readers = [read]
 	readers[0]()
@@ -19,9 +21,9 @@ function viaPush = (read: () => Integer): Integer => {
 function run = (): Integer => {
 	mutable numbers: Array<Integer> = [1, 2, 3]
 	use first = numbers[0]
-	viaList(() => first) + viaObject(() => first) + viaPush(() => first)
+	viaList(() => first) + viaObject(() => first) + viaPush(() => first) -- error: MEM004, MEM004, MEM004
 }
-console.log(run()) -- prints: 4
+console.log(run())
 mutable values: Array<Integer> = [1, 2, 3]
 use start = values[0]
-console.log(viaList(() => start)) -- prints: 1
+console.log(viaList(() => start)) -- error: REF023

@@ -287,26 +287,20 @@ impl Walker<'_> {
 					self.builtin_param("WorkerPool.submit.errors", "Errors", TypeId::UNKNOWN);
 				let worker =
 					builtins::concurrency::sync(&mut self.s.types, SyncKind::Worker, state);
-				let callback = self.callback_with(&[worker], result, 0);
-				// the task is `async`: it awaits the worker's methods
-				let callback = match self.s.types.kind(callback) {
-					TypeKind::Function(sig) => {
-						let sig = self.s.types.sig(sig);
-						self.s.types.function(crate::types::FnSig {
-							is_async: true,
-							throws: errors,
-							..sig
-						})
-					}
-					_ => callback,
-				};
+				// the task is `async`: it awaits the worker's methods. It runs
+				// after the call returns: not a callback, `submit` keeps it
+				let sig = self.s.types.simple_sig(&[worker], result, errors);
+				let work = self.s.types.function(crate::types::FnSig {
+					is_async: true,
+					..sig
+				});
 				// `WorkerTimeout` when the pool may have a `timeout`: the call
 				// leaves it out where the pool is known not to (`after_call`)
 				let timeout = builtins::errors::error_type(&mut self.s.types, "WorkerTimeout")
 					.unwrap_or(TypeId::UNKNOWN);
 				let thrown = self.s.types.union(&[errors, timeout]);
 				let task = self.task_type(result, thrown);
-				self.method(&[callback], task)
+				self.method(&[work], task)
 			}
 			_ => self.method(&[], TypeId::VOID),
 		};

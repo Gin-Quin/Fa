@@ -1647,6 +1647,14 @@ impl<'ctx> Lowering<'_, 'ctx> {
 
 	/// An awaited or started call of a function (`calls.rs`), with its
 	/// arguments: its async instance, or `None` for a plain call.
+	/// Whether the call `node` is started (its task may outlive the frame).
+	pub(crate) fn is_started_call(&self, node: NodeId) -> bool {
+		matches!(
+			self.tasks.call_modes.get(&node),
+			Some(CallMode::Start { .. })
+		)
+	}
+
 	pub(crate) fn task_call(
 		&mut self,
 		node: NodeId,
@@ -2226,20 +2234,14 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let saved_slots = std::mem::take(&mut self.slots);
 		let saved_owned = std::mem::take(&mut self.owned_locals);
 		// the reactive values of the outer function are captured, if read
-		let saved_derived = self.derived_nodes.clone();
-		let saved_sources = self.reactive_sources.clone();
-		self.derived_nodes
-			.retain(|_, slot| super::reactivity::is_global(*slot));
-		self.reactive_sources
-			.retain(|_, slot| super::reactivity::is_global(*slot));
+		let reactive = self.enter_reactive_values();
 		self.begin_function(function, ret, owner);
 		let result = body(self);
 		let ended = self.end_function();
 		self.frame = outer;
 		self.slots = saved_slots;
 		self.owned_locals = saved_owned;
-		self.derived_nodes = saved_derived;
-		self.reactive_sources = saved_sources;
+		self.leave_reactive_values(reactive);
 		self.builder.position_at_end(resume);
 		result?;
 		ended

@@ -744,6 +744,7 @@ impl Walker<'_> {
 				reference,
 				ty,
 				variadic,
+				callback: false,
 			});
 		}
 		let ret = self.check_reference_type_expr(body);

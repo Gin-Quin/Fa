@@ -1,0 +1,11 @@
+-- error: MEM004
+-- Expected: MEM004; a local function of a top-level loop body stored after the loop captures the item, a reference into a mutable owner, as in a function body.
+type Item = { count: Integer }
+mutable callbacks: Array<() => Integer> = []
+mutable items: Array<Item> = [{ count = 4 }, { count = 9 }]
+for item in items {
+	function read = (): Integer => item.count
+	callbacks.push(read)
+}
+items = []
+for callback in callbacks { console.log(callback()) }

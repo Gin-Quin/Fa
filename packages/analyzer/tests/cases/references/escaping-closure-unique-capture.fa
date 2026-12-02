@@ -1,0 +1,182 @@
+-- file: main.foreign.fa
+-- An escaping closure can't own a unique value, even at its last use (MEM003): a resource and a task, a record owning a task, a lambda, a stored local function, a nested callback, a returned closure, a callback kept through a pattern, a `when … as` binding, a loop, a conversion, a map literal (its pairs in parentheses too), a method that keeps `self` (through mutual recursion too), a union member, or a transfer that reshapes the value (reversed, popped, a rest), at module level and in a function body
+type Resource = { value: Integer, function destroy = (self) => console.log("drop {self.value}") }
+mutable readers: Array<() => Integer> = []
+for index in 1..3 {
+	let resource = Resource { value = index }
+	readers.push(() => resource.value) -- error: MEM003
+}
+for index in 1..3 {
+	let resource = Resource { value = index }
+	function read = (): Integer => resource.value
+	readers.push(read) -- error: MEM003
+}
+for index in 1..3 {
+	let resource = Resource { value = index }
+	readers.push(() => [1].map((other) => other + resource.value).sum()) -- error: MEM003
+}
+function run = () mutates readers => {
+	let resource = Resource { value = 7 }
+	readers.push(() => resource.value) -- error: MEM003
+}
+run()
+async function compute = (value: Integer): Integer => value + 1
+type Holder = { task: Task<Integer> }
+type Give = () => Task<Integer>
+mutable tasks: Array<Give> = []
+function keep = () mutates tasks => {
+	let task = start compute(1)
+	tasks.push(() => task) -- error: MEM003
+	let holder = Holder { task = start compute(2) }
+	tasks.push(() => holder.task) -- error: MEM003
+	let other = start compute(3)
+	function give = (): Task<Integer> => other
+	tasks.push(give) -- error: MEM003
+}
+function later = (): Give => {
+	let task = start compute(4)
+	() => task -- error: MEM003
+}
+keep()
+let _kept = later()
+function fromPattern = (): Give => {
+	let task = start compute(5)
+	let holder: { give: Give? } = { give = none }
+	let { give = () => task } = holder -- error: MEM003
+	give
+}
+let _patterned = fromPattern()
+type Callback = () => Integer
+type Choice = Union { Some = { read: Callback }, Empty }
+function chooseBound = (first: Callback): Callback => {
+	let holder = { read = first }
+	let { read } = holder
+	read
+}
+function chooseMember = (first: Callback): Callback => {
+	let choice: Choice = Choice.Some { read = first }
+	when choice is {
+		Choice.Some as { read } => read
+		Choice.Empty => () => 0
+	}
+}
+function makeBound = (): Callback => {
+	let resource = Resource { value = 10 }
+	chooseBound(first = () => resource.value) -- error: MEM003
+}
+function makeMember = (): Callback => {
+	let resource = Resource { value = 11 }
+	chooseMember(first = () => resource.value) -- error: MEM003
+}
+let _bound = makeBound()
+let _member = makeMember()
+function chooseLooped = (first: Callback): Callback => {
+	for read in [first] {
+		return read
+	}
+	() => 0
+}
+function chooseConverted = (first: Callback): Callback => {
+	let values = Array.from([first])
+	values[0] catch _ => () => 0
+}
+function chooseMapped = (first: Callback): Callback => {
+	let values: Map<String, Callback> = [("key", first)]
+	values["key"]
+}
+function makeLooped = (): Callback => {
+	let resource = Resource { value = 12 }
+	chooseLooped(first = () => resource.value) -- error: MEM003
+}
+function makeConverted = (): Callback => {
+	let resource = Resource { value = 13 }
+	chooseConverted(first = () => resource.value) -- error: MEM003
+}
+function makeMapped = (): Callback => {
+	let resource = Resource { value = 14 }
+	chooseMapped(first = () => resource.value) -- error: MEM003
+}
+let _looped = makeLooped()
+let _converted = makeConverted()
+let _mapped = makeMapped()
+function chooseGroupedPair = (first: Callback): Callback => {
+	let values: Map<String, Callback> = [((("key", first)))]
+	values["key"]
+}
+mutable saved: Array<Callback> = []
+type Saver = {
+	read: Callback
+	function save = (self) mutates saved => saved.push(self.read)
+}
+function chooseSaved = (first: Callback) mutates saved => {
+	let saver = Saver { read = first }
+	saver.save()
+}
+function chooseWrapped = (first: Callback): Callback => {
+	type Wrapped = Union { Some = Callback, Empty }
+	let wrapped = Wrapped.Some(first)
+	when wrapped is {
+		Wrapped.Some as read => read
+		Wrapped.Empty => () => 0
+	}
+}
+function makeGroupedPair = (): Callback => {
+	let resource = Resource { value = 15 }
+	chooseGroupedPair(first = () => resource.value) -- error: MEM003
+}
+function makeSaved = () mutates saved => {
+	let resource = Resource { value = 16 }
+	chooseSaved(first = () => resource.value) -- error: MEM003
+}
+function makeWrapped = (): Callback => {
+	let resource = Resource { value = 17 }
+	chooseWrapped(first = () => resource.value) -- error: MEM003
+}
+let _groupedPair = makeGroupedPair()
+makeSaved()
+let _wrapped = makeWrapped()
+type Relay = {
+	read: Callback
+	function get = (self, count: Integer): Callback => {
+		if count > 0 { self.forward(count - 1) } else { self.read }
+	}
+	function forward = (self, count: Integer): Callback => self.get(count)
+}
+function chooseRelay = (first: Callback): Callback => {
+	let relay = Relay { read = first }
+	relay.forward(2)
+}
+function makeRelay = (): Callback => {
+	let resource = Resource { value = 18 }
+	chooseRelay(first = () => resource.value) -- error: MEM003
+}
+let _relay = makeRelay()
+function chooseReversed = (first: Callback): Callback => {
+	let values: Array<Callback> = [() => 0, first]
+	values.reverse()[0] catch _ => () => 0
+}
+function choosePopped = (first: Callback): Callback => {
+	mutable values = [{ read = first }]
+	let item = values.pop()
+	item?.read ?? (() => 0)
+}
+function chooseRest = (first: Callback): Callback => {
+	let values: Array<Callback> = [() => 0, first]
+	let [_skip, ...rest] = values
+	rest[0] catch _ => () => 0
+}
+function makeReversed = (): Callback => {
+	let resource = Resource { value = 19 }
+	chooseReversed(first = () => resource.value) -- error: MEM003
+}
+function makePopped = (): Callback => {
+	let resource = Resource { value = 20 }
+	choosePopped(first = () => resource.value) -- error: MEM003
+}
+function makeRest = (): Callback => {
+	let resource = Resource { value = 21 }
+	chooseRest(first = () => resource.value) -- error: MEM003
+}
+let _reversed = makeReversed()
+let _popped = makePopped()
+let _rest = makeRest()

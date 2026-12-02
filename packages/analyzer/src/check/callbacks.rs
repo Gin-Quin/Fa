@@ -12,31 +12,34 @@
 //! call (`action()`), outside of any nested function. A local of the same
 //! name only makes the answer `false`, never wrongly `true`.
 //!
-//! A parameter that may carry a closure is *kept* when its value reaches a place that
-//! outlives the call (decision "Kept parameters"): the value of the
-//! parameter is a closure origin of its own (`CallableOrigin::Parameter`,
-//! `provenance.rs`), carried through locals, objects, collections and
-//! captures like the closures, and [`Walker::escape`] keeps every
-//! parameter among the origins of a value that escapes (returned, stored
-//! outside the function's locals, captured by an escaping closure, given to
-//! a parameter that is kept). The fact belongs to the declaration, not to a
-//! function type: the set of kept parameter symbols, published with the
-//! parameters in the file's interface (`Parameter::kept`). At a call, the
-//! argument of a kept parameter escapes, and so does every function given to
-//! a function value, which may keep it. A call of a function whose kept
-//! parameters may still grow records its arguments: from "not kept", the
-//! parameters of a cycle only grow until nothing changes.
+//! A closure borrows only in a closed form (decided by Fable, 2026-12-02):
+//! every use of it is direct ([`Walker::is_direct_use`]), the callee of a
+//! call or an argument given to a parameter that is not *kept*. A lambda,
+//! the name of a function or of a parameter anywhere else escapes, or keeps
+//! the parameter ([`Walker::keep_named`]), at the end of the lambda's check
+//! or where the name resolves: no flow of values is followed, and no type is
+//! tested. A parameter used by an escaping closure is kept too, and the
+//! provenance of values (`CallableOrigin::Parameter`, `provenance.rs`) still
+//! keeps a parameter whose value reaches a place that outlives the call. The
+//! fact belongs to the declaration, not to a function type: the set of kept
+//! parameter symbols, published with the parameters in the file's interface
+//! (`Parameter::kept`). At a call, the argument of a kept parameter escapes
+//! by its kind ([`Walker::keep_direct`]), and so does every argument of a
+//! function value, a union member or a conversion. A call of a function
+//! whose kept parameters may still grow records its arguments: from "not
+//! kept", the parameters of a cycle only grow until nothing changes.
 
 use std::sync::Arc;
 
 use fa_parser::TypedSyntaxTree;
 
+use crate::analysis::Callee;
 use crate::check::Walker;
 use crate::flow::values::{CallableOrigin, ValueOrigins};
 use crate::ids::{NodeId, PlaceId, Sym, SymbolId, TypeId};
 use crate::symbols::{Resolution, SymbolKind};
 use crate::syntax::{self, View};
-use crate::types::{ParamSig, TypeKind};
+use crate::types::TypeKind;
 
 /// An argument given to a parameter that may carry a closure, at a call of a
 /// function whose kept parameters may still grow (its walk isn't finished,
@@ -92,6 +95,130 @@ impl Walker<'_> {
 		index < 32 && self.only_called(declaration) & (1 << index) != 0
 	}
 
+	/// Whether `n` (a lambda or a name) is in a direct position (decided by
+	/// Fable, 2026-12-02): the callee or an argument of a call, through
+	/// parentheses, `try`, a named argument and the value of a `do` block; or
+	/// the lambda of a `function` declaration, which is not a use. A closure
+	/// used anywhere else copies.
+	pub(crate) fn is_direct_use(&self, n: NodeId) -> bool {
+		let mut node = n;
+		while let Some(parent) = self.parent(node) {
+			match self.view(parent) {
+				View::Group(_) | View::Try(_) | View::Do(_) => {}
+				View::Block { statements }
+					if statements.last() == Some(node)
+						&& self
+							.parent(parent)
+							.is_some_and(|outer| matches!(self.view(outer), View::Do(_))) => {}
+				View::Assignment {
+					target,
+					annotation: None,
+					value: Some(value),
+				} if value == node && matches!(self.view(target), View::Name(_)) => {
+					return self
+						.parent(parent)
+						.is_some_and(|call| matches!(self.view(call), View::Call { .. }));
+				}
+				// `read<Integer>` is the function, not a call of it
+				View::Call { .. } if self.is_generic_application(parent) => {}
+				View::Call { .. } => return true,
+				// the value of a `function` declaration is its own lambda; a
+				// function it renames is used as a value (it copies)
+				View::Function { .. } | View::ExportFunction { .. } => {
+					return matches!(self.view(n), View::Lambda { .. });
+				}
+				_ => return false,
+			}
+			node = parent;
+		}
+		false
+	}
+
+	/// Whether the call `n` applies generic arguments (`read<Integer>`).
+	fn is_generic_application(&self, n: NodeId) -> bool {
+		syntax::is_angle_application(&self.tree, n)
+			|| self
+				.a
+				.has_flags(n, crate::analysis::NodeFlags::GENERIC_APPLICATION)
+	}
+
+	/// The closure an argument designates, through the wrappers of a direct
+	/// position ([`Self::is_direct_use`]).
+	fn direct_operand(&self, mut n: NodeId) -> NodeId {
+		loop {
+			n = match self.view(n) {
+				View::Group(inner) | View::Try(inner) => inner,
+				View::Call { callee, .. } if self.is_generic_application(n) => callee,
+				View::Assignment {
+					value: Some(value), ..
+				} => value,
+				View::Do(body) => match self.view(body) {
+					View::Block { statements } => match statements.last() {
+						Some(last) => last,
+						None => return n,
+					},
+					_ => return n,
+				},
+				_ => return n,
+			};
+		}
+	}
+
+	/// The argument `value` of a parameter that the callee keeps, or of a
+	/// callee that may keep it: the closure it designates by its kind
+	/// escapes (a lambda, a function), or the parameter it names is kept.
+	pub(crate) fn keep_direct(&mut self, value: NodeId, at: NodeId) {
+		let operand = self.direct_operand(value);
+		match self.view(operand) {
+			View::Lambda { .. } => self.escape_closure(operand, at),
+			View::Name(_) => {
+				if let Resolution::Local(symbol) = self.a.resolution(operand) {
+					self.keep_named(symbol, at);
+				}
+			}
+			_ => {}
+		}
+	}
+
+	/// A started call (`start f(…)`): the parameters it calls or is given
+	/// outlive the call; the task binds its other arguments to the frame
+	/// (tasks.rs).
+	pub(crate) fn keep_started_parameters(&mut self, call: NodeId) {
+		let tree = Arc::clone(&self.tree);
+		let View::Call { callee, arguments } = syntax::view(&tree, call) else {
+			return;
+		};
+		for value in std::iter::once(callee).chain(arguments.iter()) {
+			let operand = self.direct_operand(value);
+			if let Resolution::Local(symbol) = self.a.resolution(operand)
+				&& matches!(
+					self.a.symbols.symbol(symbol).kind,
+					SymbolKind::Parameter { .. }
+				) {
+				self.kept_parameters.insert(symbol);
+			}
+		}
+	}
+
+	/// A name used outside a direct position, or given to a parameter that
+	/// is kept: the function it names escapes, the parameter it names is
+	/// kept (no type test: only a closure can be bound to it directly).
+	pub(crate) fn keep_named(&mut self, symbol: SymbolId, at: NodeId) {
+		match self.a.symbols.symbol(symbol).kind {
+			SymbolKind::Function => {
+				if let Some(declaration) = self.direct_function(symbol)
+					&& let Some(lambda) = self.a.functions.get(&declaration).map(|info| info.lambda)
+				{
+					self.escape_closure(lambda, at);
+				}
+			}
+			SymbolKind::Parameter { .. } => {
+				self.kept_parameters.insert(symbol);
+			}
+			_ => {}
+		}
+	}
+
 	/// Whether a value of type `ty` may carry a closure
 	/// (`TypeStore::may_carry_closure`), answered once per type for the check
 	/// of the file.
@@ -110,17 +237,6 @@ impl Walker<'_> {
 		let symbol = self.a.symbols.symbol(symbol);
 		let (kind, ty) = (symbol.kind, symbol.ty);
 		matches!(kind, SymbolKind::Parameter { .. }) && self.carries_closure(ty)
-	}
-
-	/// Bit `i`: the parameter `i` may carry a closure.
-	pub(crate) fn closure_parameters(&mut self, params: &[ParamSig]) -> u32 {
-		let mut bits = 0;
-		for (index, param) in params.iter().take(32).enumerate() {
-			if self.carries_closure(param.ty) {
-				bits |= 1 << index;
-			}
-		}
-		bits
 	}
 
 	/// Whether the kept parameters of `declaration` may still grow: its walk
@@ -160,16 +276,18 @@ impl Walker<'_> {
 		}
 	}
 
-	/// Why an argument escapes: the callee keeps its parameter `name`, or is
-	/// a function value (named by the diagnostics of escaping closures).
-	pub(crate) fn kept_reason(&self, callee: NodeId, name: Option<Sym>) -> String {
+	/// Why an argument escapes: the callee keeps its parameter `name`, is a
+	/// built-in keeping it, or is a function value (named by the diagnostics
+	/// of escaping closures).
+	pub(crate) fn kept_reason(&self, callee: NodeId, kind: Callee, name: Option<Sym>) -> String {
 		let text = self.tree.text(callee.index());
-		match name {
-			Some(name) => format!(
+		match (name, kind) {
+			(Some(name), _) => format!(
 				"`{text}` keeps its parameter `{}`",
 				self.s.types.syms.resolve(name)
 			),
-			None => format!("`{text}` is a function value, which may keep its arguments"),
+			(None, Callee::Builtin(_)) => format!("`{text}` keeps its argument"),
+			(None, _) => format!("`{text}` is a function value, which may keep its arguments"),
 		}
 	}
 
@@ -180,11 +298,13 @@ impl Walker<'_> {
 		value: NodeId,
 		call: NodeId,
 		callee: NodeId,
+		kind: Callee,
 		name: Option<Sym>,
 	) {
-		let why = self.kept_reason(callee, name);
+		let why = self.kept_reason(callee, kind, name);
 		let saved = self.kept_by.replace(why);
 		self.escape(value, call);
+		self.keep_direct(value, call);
 		self.kept_by = saved;
 	}
 
@@ -221,7 +341,12 @@ impl Walker<'_> {
 					View::Call { callee, .. } => callee,
 					_ => argument.call,
 				};
-				self.escape_kept_argument(argument.value, argument.call, callee, Some(name));
+				let kind = self
+					.a
+					.calls
+					.get(&argument.call)
+					.map_or(Callee::Value, |info| info.callee);
+				self.escape_kept_argument(argument.value, argument.call, callee, kind, Some(name));
 			}
 		}
 	}

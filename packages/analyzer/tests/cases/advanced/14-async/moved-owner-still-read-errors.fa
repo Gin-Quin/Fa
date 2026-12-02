@@ -80,10 +80,10 @@ function derivedBefore = (tasks: Array<Task<Integer>>): Holder => {
 }
 function functionValueBefore = (tasks: Array<Task<Integer>>): Integer => {
 	function count = (): Integer => tasks.length
-	let counter = count
+	let counter = count                  -- error: MEM003
 	let other = tasks
 	console.log(other.length)
-	run(counter)                         -- error: MEM002
+	run(counter)
 }
 function watchReadsMovedField = (holder: Holder): Integer => {
 	watch {
@@ -94,7 +94,7 @@ function watchReadsMovedField = (holder: Holder): Integer => {
 }
 function watchCallsCapturingValue = (holder: Holder): Integer => {
 	function count = (): Integer => holder.tasks.length
-	let output = count
+	let output = count                   -- error: MEM003
 	watch {
 		console.log(output())
 	}

@@ -302,6 +302,9 @@ pub(crate) struct Lowering<'a, 'ctx> {
 	/// The functions whose bodies are being expanded into the function being
 	/// lowered (`destination.rs`): their locals are its own.
 	expanded_functions: Vec<NodeId>,
+	/// The names a closure that copies its captures captures, by file
+	/// (`closures.rs`, `copied_repr`).
+	copied_captures: FxHashMap<FileId, rustc_hash::FxHashSet<SymbolId>>,
 	/// The fields of `self` read once at the entry of the method being
 	/// lowered, and the bytes and length of the strings among them
 	/// (`frozen.rs`); the program's writes of fields, once computed.
@@ -572,6 +575,7 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 			hoisted_parts: FxHashMap::default(),
 			growing_loops: FxHashMap::default(),
 			expanded_functions: Vec::new(),
+			copied_captures: FxHashMap::default(),
 			frozen_reads: Vec::new(),
 			frozen_string_parts: Vec::new(),
 			written_fields: std::cell::OnceCell::new(),
@@ -1552,16 +1556,7 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 			let is_lambda = info.declaration.is_none();
 			let captures = self.find_captures(info.lambda);
 			let lambda = is_lambda || !captures.is_empty();
-			// a lambda sees the variables themselves only when it is given
-			// directly to a call (a callback) and doesn't escape from it
-			let given_to_call = info.declaration.is_some() || {
-				let parent = self.parents().get(info.lambda.index()).copied();
-				parent.is_some_and(|parent| {
-					parent != usize::MAX
-						&& matches!(self.view(NodeId::new(parent)), View::Call { .. })
-				})
-			};
-			let by_reference = !self.analysis.escapes.contains(&info.lambda) && given_to_call;
+			let by_reference = self.captures_by_reference(&info);
 			let Some(sig) = info.sig else {
 				return Err(self.unsupported(node.index(), "a function without a signature"));
 			};
@@ -2012,7 +2007,7 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 				.get_nth_param(0)
 				.expect("an environment")
 				.into_pointer_value();
-			saved = self.bind_captures(environment, &captures, by_reference, key)?;
+			saved = self.bind_captures(environment, &captures, by_reference)?;
 		}
 		// the parameters, then their defaults in order
 		let mut index = u32::from(lambda)

@@ -9,6 +9,7 @@
 //! environment. Calling a function value is an indirect call, with the
 //! signature of the value's own type.
 
+use fa_analyzer::analysis::FnInfo;
 use fa_analyzer::ids::{NodeId, SymbolId, TypeId};
 use fa_analyzer::symbols::{Resolution, SymbolKind};
 use fa_analyzer::syntax::View;
@@ -120,7 +121,6 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		environment: PointerValue<'ctx>,
 		captures: &[SymbolId],
 		by_reference: bool,
-		key: NodeId,
 	) -> Result<Vec<(SymbolId, Option<Slot<'ctx>>)>, Error> {
 		let structure = self.environment_type(captures, by_reference)?;
 		let mut saved = Vec::new();
@@ -134,7 +134,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				// that place's layout (an entry, a row, a nullable address;
 				// `nullable_references` records the last, read by the body),
 				// or the copy of an escaping closure around
-				let repr = self.captured_repr(symbol, Some(key))?;
+				let repr = self.captured_repr(symbol)?;
 				let pointer = self
 					.builder
 					.build_load(self.pointer_type(), pointer, "")?
@@ -235,8 +235,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		};
 		let (value, captures) = (function.value, function.captures.clone());
 		let by_reference = function.by_reference;
-		let callee = Some(function.declaration);
-		let environment = self.build_environment(&captures, by_reference, callee, node)?;
+		let environment = self.build_environment(&captures, by_reference, node)?;
 		// an async lambda: its async instance too (tasks.rs)
 		let entry =
 			self.async_value_entry(&function, value.as_global_value().as_pointer_value(), false)?;
@@ -256,7 +255,6 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		&mut self,
 		captures: &[SymbolId],
 		by_reference: bool,
-		callee: Option<NodeId>,
 		node: NodeId,
 	) -> Result<PointerValue<'ctx>, Error> {
 		Ok(if captures.is_empty() {
@@ -274,20 +272,15 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			}
 			for (index, &symbol) in captures.iter().enumerate() {
 				let mut slot = self.slot_of(symbol, node)?;
-				// the function binds it in the layout its creators and callers
-				// hold: a caller holding the place of what another one holds a
-				// copy of lends it a copy (read only: the function can't write
-				// it, `REF021` for the escaping caller)
-				if let Some(callee) = callee
-					&& let Some(bound) = self.copy_or_place_repr(symbol, Some(callee))?
-					&& bound != slot.repr
-					&& !self.same_layout(slot.repr, bound)
+				// a closure copies it: the function binds the copy's layout,
+				// and a frame holding the place lends it a copy
+				if let Some(copy) = self.copied_repr(symbol)?
+					&& copy != slot.repr
 				{
-					let value = self.load(slot)?;
-					let lent = self.alloca(bound, "lent")?;
+					let value = self.captured_value(symbol, slot, node)?;
+					slot = self.alloca(copy, "lent")?;
 					self.builder
-						.build_store(lent.pointer, value.value.expect("a value"))?;
-					slot = lent;
+						.build_store(slot.pointer, value.value.expect("a value"))?;
 				}
 				let field =
 					self.builder
@@ -322,90 +315,54 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		})
 	}
 
-	/// The layout in which `function` binds its capture of `symbol` by
-	/// reference: the place the name designates, or the copy an escaping
-	/// closure holds when the frames that create or call it hold one.
-	fn captured_repr(&mut self, symbol: SymbolId, function: Option<NodeId>) -> Result<Repr, Error> {
-		match self.copy_or_place_repr(symbol, function)? {
-			Some(repr) => Ok(repr),
+	/// The layout in which a function binds its capture of `symbol` by
+	/// reference: the place the name designates, or its copy.
+	fn captured_repr(&mut self, symbol: SymbolId) -> Result<Repr, Error> {
+		match self.copied_repr(symbol)? {
+			Some(copy) => Ok(copy),
 			None => {
 				self.shared_reference_repr(symbol, self.analysis.symbols.symbol(symbol).decl_node)
 			}
 		}
 	}
 
-	/// [`Self::captured_repr`] when the copy and the place of `symbol` have
-	/// different layouts (a row and its object), else `None`.
-	fn copy_or_place_repr(
-		&mut self,
-		symbol: SymbolId,
-		function: Option<NodeId>,
-	) -> Result<Option<Repr>, Error> {
-		let data = self.analysis.symbols.symbol(symbol);
-		let place = self.shared_reference_repr(symbol, data.decl_node)?;
-		let value = self.repr_of(data.ty, data.decl_node.index())?;
-		if place == value {
+	/// The layout of the copy of `symbol` when a closure that copies its
+	/// captures (`captures_by_reference`) captures it and the copy's layout
+	/// isn't the place's (an object and its row): then every function binds
+	/// the copy. Such a place is read only: an element of a module-level
+	/// `let` or `static` (`MEM004` for any other owner) or of a temporary
+	/// collection (`REF014`), so a lent copy loses no write.
+	fn copied_repr(&mut self, symbol: SymbolId) -> Result<Option<Repr>, Error> {
+		if !self.copied_captures.contains_key(&self.file) {
+			let copied = self
+				.analysis
+				.functions
+				.values()
+				.filter(|info| !self.captures_by_reference(info))
+				.flat_map(|info| info.captures.iter().copied())
+				.collect();
+			self.copied_captures.insert(self.file, copied);
+		}
+		if !self.copied_captures[&self.file].contains(&symbol) {
 			return Ok(None);
 		}
-		let copied = self.holds_copy(function, symbol, &mut Vec::new());
-		Ok(Some(if copied { value } else { place }))
+		let data = self.analysis.symbols.symbol(symbol);
+		let place = self.shared_reference_repr(symbol, data.decl_node)?;
+		let copy = self.repr_of(data.ty, data.decl_node.index())?;
+		Ok((place != copy).then_some(copy))
 	}
 
-	/// Whether `frame` (`None`: the top-level code) holds a copy of `symbol`:
-	/// an escaping closure capturing it, or a function capturing it by
-	/// reference from frames holding one (the function around a lambda,
-	/// the frames calling a local function).
-	fn holds_copy(
-		&mut self,
-		frame: Option<NodeId>,
-		symbol: SymbolId,
-		seen: &mut Vec<NodeId>,
-	) -> bool {
-		let Some(function) = frame.and_then(|frame| self.functions.get(&frame)) else {
-			return false;
-		};
-		if seen.contains(&function.declaration) || !function.captures.contains(&symbol) {
-			return false;
-		}
-		seen.push(function.declaration);
-		if !function.by_reference {
-			return true;
-		}
-		let info = function.info.clone();
-		let creators = match info.symbol.filter(|_| info.declaration.is_some()) {
-			Some(name) => self.frames_reading(name),
-			None => {
-				let around = self.analysis.symbols.scope(info.scope).parent;
-				vec![around.and_then(|scope| self.owner_of_scope(scope))]
-			}
-		};
-		creators
-			.into_iter()
-			.any(|creator| self.holds_copy(creator, symbol, seen))
-	}
-
-	/// The functions (`None`: the top-level code) whose own code reads `name`.
-	fn frames_reading(&self, name: SymbolId) -> Vec<Option<NodeId>> {
-		let declaration = self.analysis.symbols.symbol(name).decl_node;
-		(0..self.tree.nodes.len())
-			.filter(|&at| {
-				at != declaration.index()
-					&& self.analysis.resolution(NodeId::new(at)) == Resolution::Local(name)
+	/// Whether a function sees the variables it captures themselves: given
+	/// directly to a call (a callback, or a local function) and not
+	/// escaping; else it copies them.
+	pub(crate) fn captures_by_reference(&self, info: &FnInfo) -> bool {
+		let given_to_call = info.declaration.is_some() || {
+			let parent = self.parents().get(info.lambda.index()).copied();
+			parent.is_some_and(|parent| {
+				parent != usize::MAX && matches!(self.view(NodeId::new(parent)), View::Call { .. })
 			})
-			.map(|at| {
-				let span = self.tree.spans[at];
-				let enclosing = self.functions.iter().filter(|(_, function)| {
-					let body = self.tree.spans[function.info.lambda.index()];
-					body.start <= span.start && span.end <= body.end
-				});
-				enclosing
-					.min_by_key(|(_, function)| {
-						let body = self.tree.spans[function.info.lambda.index()];
-						body.end - body.start
-					})
-					.map(|(_, function)| function.declaration)
-			})
-			.collect()
+		};
+		!self.analysis.escapes.contains(&info.lambda) && given_to_call
 	}
 
 	/// The value of a captured local in the layout of its type: a reference
@@ -640,8 +597,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				function.captures.clone(),
 				function.by_reference,
 			);
-			let callee = Some(function.declaration);
-			let environment = self.build_environment(&captures, by_reference, callee, node)?;
+			let environment = self.build_environment(&captures, by_reference, node)?;
 			let entry = self.async_value_entry(
 				&function,
 				target.as_global_value().as_pointer_value(),

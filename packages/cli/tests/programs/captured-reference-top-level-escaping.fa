@@ -97,3 +97,12 @@ for read in lent {
 	console.log(read()) -- prints: 31
 }
 -- prints: 32
+function generic = <Tag>(_tag: Tag): Array<Integer> => {
+	mutable inner: Array<() => Integer> = []
+	for each in counts {
+		function helper = (): Integer => each.count
+		inner.push(() => helper() + 1)
+	}
+	inner.map((read) => read())
+}
+console.log(generic(1), generic("x")) -- prints: [31, 32] [31, 32]

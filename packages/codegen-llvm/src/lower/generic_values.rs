@@ -713,7 +713,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			})
 		};
 		let by_reference = !self.analysis.escapes.contains(&node) && given_to_call;
-		let environment = self.build_environment(&captures, by_reference, None, node)?;
+		let environment = self.build_environment(&captures, by_reference, node)?;
 		let closure = self.closure_pair(table, environment, self.type_of(node))?;
 		Ok(if by_reference {
 			closure

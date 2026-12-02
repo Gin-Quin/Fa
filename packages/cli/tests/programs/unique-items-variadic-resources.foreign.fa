@@ -1,0 +1,41 @@
+-- design/decisions.md, "native-tasks-resources": a variadic parameter that
+-- borrows its items reads them where they are: a resource given from a
+-- local or a module-level value is destroyed once, by its owner, and one
+-- made for the call at the end of the call's statement
+type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+function total = (...resources: Resource): Integer => {
+	mutable sum = 0
+	for resource in resources {
+		sum += resource.value
+	}
+	sum
+}
+function join = (...names: String): String => names.join(",")
+function count = (...values: String | Integer): Integer => values.length
+let kept = Resource { value = 10 }
+console.log(total(kept, Resource { value = 11 }))
+do {
+	let first = Resource { value = 1 }
+	let second = Resource { value = 2 }
+	console.log(total(first, second))
+	console.log(total(Resource { value = 3 }))
+	console.log(first.value)
+	let name = "a" + first.value.toString()
+	console.log(join(name, "b" + "c", ...["d", name]))
+	console.log(count(name, 1, "x" + name))
+	console.log(name)
+}
+console.log(kept.value)
+-- prints: 21
+-- prints: drop 11
+-- prints: 3
+-- prints: 3
+-- prints: drop 3
+-- prints: 1
+-- prints: a1,bc,d,a1
+-- prints: 3
+-- prints: a1
+-- prints: drop 2
+-- prints: drop 1
+-- prints: 10
+-- prints: drop 10

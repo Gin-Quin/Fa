@@ -19,6 +19,10 @@ fn fixtures_print_the_same_at_both_levels() {
 		"tests/programs/async-borrowed-callbacks.fa",
 		// a `state` value written by a started block, a callback and a local function
 		"../cli/tests/programs/captures.fa",
+		// tasks and resources held by collection literals and variadic parameters
+		"../cli/tests/programs/unique-items-map-literal.fa",
+		"../cli/tests/programs/unique-items-variadic.fa",
+		"../cli/tests/programs/unique-items-variadic-resources.foreign.fa",
 	] {
 		let source = manifest.join(fixture);
 		let name = source.file_stem().unwrap().to_string_lossy().into_owned();

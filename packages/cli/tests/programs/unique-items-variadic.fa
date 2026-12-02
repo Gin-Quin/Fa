@@ -1,0 +1,36 @@
+-- design/decisions.md, "native-tasks-resources": a variadic parameter that
+-- owns tasks owns the array of its items, which the call takes from their
+-- owners (local or module-level), once
+async function compute = (value: Integer): Integer => value + 1
+function all = (...lists: Array<Task<Integer>>): Integer => lists.length
+function count = (...tasks: Task<Integer>): Integer => tasks.length
+async function sum = (...tasks: Task<Integer>): Integer => {
+	mutable total = 0
+	for value in try await Task.all(tasks) {
+		total += value
+	}
+	total
+}
+let first = [start compute(1)]
+let second = [start compute(2)]
+console.log(all(first, second))
+let task = start compute(3)
+console.log(count(task, start compute(4)))
+console.log(count(start compute(5)))
+function local = (): Integer => {
+	let first = [start compute(1)]
+	let second = [start compute(2)]
+	let task = start compute(3)
+	all(first, second) + count(task)
+}
+console.log(local())
+async function awaited = (): Integer => {
+	let task = start compute(10)
+	try await sum(task, start compute(20))
+}
+console.log(await awaited())
+-- prints: 2
+-- prints: 2
+-- prints: 1
+-- prints: 3
+-- prints: 32

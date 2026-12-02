@@ -50,6 +50,10 @@ struct ParamSyntax {
 /// expected type, and whether it is checked quietly (`FN020`).
 type DeferredDefault = (NodeId, Option<TypeId>, bool, Option<NodeId>);
 
+/// A destructured parameter, destructured in the function's context (its
+/// defaults run there): the pattern and the parameter's symbol.
+type DeferredPattern = (NodeId, SymbolId);
+
 /// What is being analyzed: a `function` declaration or a lambda.
 #[derive(Copy, Clone, Debug)]
 struct FnOwner {
@@ -586,7 +590,7 @@ impl Walker<'_> {
 		}
 
 		// 1. the signature
-		let (params, incomplete, defaults) =
+		let (params, incomplete, defaults, patterns) =
 			self.check_params(lambda, signature.parameters, expected, owner.lenient);
 		// the parameters named by `Type(…)` are declared: the body's lambdas are not
 		self.pending_implicit.clear();
@@ -754,7 +758,10 @@ impl Walker<'_> {
 			cx.ref_owner = ref_owner;
 		}
 		// a default value runs inside the function: its errors and effects
-		// are the function's (defining-functions.md)
+		// are the function's (defining-functions.md), as a pattern's are
+		for (pattern, symbol) in patterns {
+			self.destructure_parameter(pattern, symbol);
+		}
 		for (default, expected, quiet, annotation) in defaults {
 			self.quiet += u32::from(quiet);
 			let before = self.body.flow.clone();
@@ -1002,7 +1009,12 @@ impl Walker<'_> {
 		parameters: NodeList<'_>,
 		expected: Option<FnSig>,
 		lenient: bool,
-	) -> (Vec<(FnParam, ParamSig)>, bool, Vec<DeferredDefault>) {
+	) -> (
+		Vec<(FnParam, ParamSig)>,
+		bool,
+		Vec<DeferredDefault>,
+		Vec<DeferredPattern>,
+	) {
 		let expected_params: Vec<ParamSig> = expected
 			.map(|sig| self.s.types.params(sig.params).to_vec())
 			.unwrap_or_default();
@@ -1023,8 +1035,9 @@ impl Walker<'_> {
 		let mut syntaxes = Vec::with_capacity(parameters.len());
 		let mut incomplete = false;
 		let mut params = Vec::with_capacity(parameters.len());
-		// the default values, checked in the function's context
+		// the default values and the patterns, checked in the function's context
 		let mut defaults = Vec::new();
+		let mut patterns = Vec::new();
 		for (position, parameter) in parameters.iter().enumerate() {
 			if let Some(name) = self.self_parameter(parameter) {
 				match self.declare_self(parameter, name, position == 0) {
@@ -1106,22 +1119,8 @@ impl Walker<'_> {
 				}
 			}
 			let body_ty = self.a.symbols.symbol(symbol).ty;
-			// the pattern reads the parameter: its bindings are owned like a
-			// consumed parameter (`move_bodies`), or borrow, a rest copied (E3f)
 			if let Some(pattern) = param.pattern {
-				self.mark_used(symbol);
-				let consumed = self.s.types.consumes_parameter(body_ty);
-				let kind = if consumed {
-					SymbolKind::Let
-				} else {
-					SymbolKind::PatternBinding
-				};
-				let mut names = super::destructuring::PatternNames::default();
-				names.consumed = consumed;
-				self.destructure(pattern, body_ty, kind, None, &mut names);
-				if !consumed {
-					self.copy_pattern_bindings(pattern, None, true);
-				}
+				patterns.push((pattern, symbol));
 			}
 			params.push((
 				FnParam {
@@ -1137,7 +1136,26 @@ impl Walker<'_> {
 				},
 			));
 		}
-		(params, incomplete, defaults)
+		(params, incomplete, defaults, patterns)
+	}
+
+	/// The pattern of a parameter reads it: its bindings are owned like a
+	/// consumed parameter (`move_bodies`), or borrow, a rest copied (E3f).
+	fn destructure_parameter(&mut self, pattern: NodeId, symbol: SymbolId) {
+		self.mark_used(symbol);
+		let ty = self.a.symbols.symbol(symbol).ty;
+		let consumed = self.s.types.consumes_parameter(ty);
+		let kind = if consumed {
+			SymbolKind::Let
+		} else {
+			SymbolKind::PatternBinding
+		};
+		let mut names = super::destructuring::PatternNames::default();
+		names.consumed = consumed;
+		self.destructure(pattern, ty, kind, None, &mut names);
+		if !consumed {
+			self.copy_pattern_bindings(pattern, None, true);
+		}
 	}
 
 	/// The name of a `self` parameter (`self`, or `self: T`, which is `FN041`).

@@ -12,6 +12,10 @@ function total = (...resources: Resource): Integer => {
 }
 function join = (...names: String): String => names.join(",")
 function count = (...values: String | Integer): Integer => values.length
+function plain = (...values: { value: Integer }): Integer => values.length
+type Failure = Errors { Failed }
+function fail = (): Resource throws Failure => { throw Failure.Failed }
+function interrupted = (): Integer throws Failure => total(Resource { value = 5 }, try fail())
 let kept = Resource { value = 10 }
 console.log(total(kept, Resource { value = 11 }))
 do {
@@ -26,6 +30,8 @@ do {
 	console.log(name)
 }
 console.log(kept.value)
+console.log(plain(kept, Resource { value = 9 }))
+console.log(interrupted() catch _error => -1)
 -- prints: 21
 -- prints: drop 11
 -- prints: 3
@@ -38,4 +44,8 @@ console.log(kept.value)
 -- prints: drop 2
 -- prints: drop 1
 -- prints: 10
+-- prints: 2
+-- prints: drop 9
+-- prints: drop 5
+-- prints: -1
 -- prints: drop 10

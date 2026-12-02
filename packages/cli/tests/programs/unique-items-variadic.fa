@@ -4,6 +4,9 @@
 async function compute = (value: Integer): Integer => value + 1
 function all = (...lists: Array<Task<Integer>>): Integer => lists.length
 function count = (...tasks: Task<Integer>): Integer => tasks.length
+type Failure = Errors { Failed }
+function failing = (): Task<Integer> throws Failure => { throw Failure.Failed }
+function interrupted = (): Integer throws Failure => count(start compute(1), try failing())
 async function sum = (...tasks: Task<Integer>): Integer => {
 	mutable total = 0
 	for value in try await Task.all(tasks) {
@@ -29,8 +32,10 @@ async function awaited = (): Integer => {
 	try await sum(task, start compute(20))
 }
 console.log(await awaited())
+console.log(interrupted() catch _error => -1)
 -- prints: 2
 -- prints: 2
 -- prints: 1
 -- prints: 3
 -- prints: 32
+-- prints: -1

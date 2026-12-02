@@ -1,5 +1,5 @@
 //! Evaluated provenance: one transfer per value, before its flow is lost.
-use crate::analysis::{Argument, Callee, FieldValue};
+use crate::analysis::FieldValue;
 use crate::check::Walker;
 use crate::flow::values::{CallableOrigin, ClosureOrigin, OriginStore, ValueOrigins};
 use crate::flow::{Identity, Step};
@@ -353,48 +353,14 @@ impl Walker<'_> {
 	}
 
 	/// The operands whose closures a value without a transfer of its own
-	/// holds: the source of a built-in call (its receiver itself, or the
-	/// argument of a static conversion like `Array.from`), the receiver of a
-	/// method that keeps `self`, none of another call of a function (its
-	/// arguments are answered by its kept parameters), every child of
-	/// anything else.
+	/// holds: a method call's receiver itself (its arguments are answered
+	/// by the callee's kept parameters), every child of anything else.
 	fn operands(&self, node: NodeId) -> Vec<NodeId> {
 		match self.view(node) {
-			View::Call { callee, .. } => {
-				let receiver = match self.view(callee) {
-					View::Access { target, .. } | View::OptionalAccess { target, .. } => {
-						Some(target)
-					}
-					_ => None,
-				};
-				let id = match self.a.call(node).map(|call| call.callee) {
-					Some(Callee::Builtin(id)) => id,
-					Some(Callee::Function(declaration)) => {
-						let keeps_self = (self.a.functions.get(&declaration))
-							.and_then(|info| info.params.first())
-							.is_some_and(|param| self.kept_parameters.contains(&param.symbol));
-						return receiver.filter(|_| keeps_self).into_iter().collect();
-					}
-					_ => return Vec::new(),
-				};
-				match self.view(callee) {
-					View::Access { target, .. } | View::OptionalAccess { target, .. }
-						if crate::builtins::get(id).path.contains('#') =>
-					{
-						vec![target]
-					}
-					_ => self
-						.a
-						.call(node)
-						.into_iter()
-						.flat_map(|call| &call.arguments)
-						.filter_map(|argument| match argument {
-							Argument::Given(value) => Some(*value),
-							_ => None,
-						})
-						.collect(),
-				}
-			}
+			View::Call { callee, .. } => match self.view(callee) {
+				View::Access { target, .. } | View::OptionalAccess { target, .. } => vec![target],
+				_ => Vec::new(),
+			},
 			_ => {
 				let mut children = Vec::new();
 				self.tree.nodes[node.index()]

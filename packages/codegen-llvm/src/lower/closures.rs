@@ -9,13 +9,14 @@
 //! environment. Calling a function value is an indirect call, with the
 //! signature of the value's own type.
 
-use fa_analyzer::ids::{NodeId, SymbolId, TypeId};
+use fa_analyzer::ids::{FileId, NodeId, SymbolId, TypeId};
 use fa_analyzer::symbols::{Resolution, SymbolKind};
 use fa_analyzer::syntax::View;
 use fa_analyzer::types::TypeKind;
 use inkwell::module::Linkage;
 use inkwell::types::{BasicMetadataTypeEnum, BasicType, BasicTypeEnum, FunctionType, StructType};
 use inkwell::values::{BasicMetadataValueEnum, FunctionValue, PointerValue};
+use rustc_hash::FxHashMap;
 
 use crate::error::Error;
 use crate::lower::values::{Repr, Val};
@@ -31,79 +32,56 @@ impl<'ctx> Lowering<'_, 'ctx> {
 
 	/// The locals of enclosing functions (or of top-level blocks) that a
 	/// lambda reads, itself or through the local functions it calls
-	/// (`FnInfo::captures`).
+	/// (`FnInfo::captures`), and the closures of the copying local functions
+	/// it reaches ([`Self::reached_closures`]).
 	pub(crate) fn find_captures(&mut self, lambda: NodeId) -> Vec<SymbolId> {
 		if let Some(found) = self.found_captures.get(&(self.file, lambda)) {
 			return found.clone();
 		}
-		// a cycle of local functions: what the walk of its first function
-		// finds is complete; the functions after it are walked again
-		if let Some(depth) = self
-			.visiting_captures
-			.iter()
-			.position(|&other| other == lambda)
-		{
-			self.capture_cycle = self.capture_cycle.min(depth);
-			return Vec::new();
-		}
-		let depth = self.visiting_captures.len();
-		let outer_cycle = std::mem::replace(&mut self.capture_cycle, usize::MAX);
-		self.visiting_captures.push(lambda);
 		let span = self.tree.spans[lambda.index()];
-		let outside = |declared: fa_parser::SourceSpan| {
-			declared.start < span.start || declared.start >= span.end
-		};
 		let mut captures = Vec::new();
+		for symbol in self.named_symbols(lambda) {
+			let data = self.analysis.symbols.symbol(symbol);
+			// declared outside the lambda, in a function or a top-level
+			// block (the file's own locals are globals)
+			let declared = self.tree.spans[data.decl_node.index()];
+			let outside = declared.start < span.start || declared.start >= span.end;
+			let variable = !matches!(
+				data.kind,
+				SymbolKind::Function | SymbolKind::Type | SymbolKind::Namespace
+			);
+			if variable && outside && self.is_block_local(symbol) && !captures.contains(&symbol) {
+				captures.push(symbol);
+			}
+		}
+		let mut more = self.reached_closures(lambda);
+		if let Some(info) = self.analysis.functions.get(&lambda) {
+			more.extend(info.captures.iter().copied());
+		}
+		for symbol in more {
+			if self.is_block_local(symbol) && !captures.contains(&symbol) {
+				captures.push(symbol);
+			}
+		}
+		captures.sort();
+		self.found_captures
+			.insert((self.file, lambda), captures.clone());
+		captures
+	}
+
+	/// The names a lambda's body resolves to locals, nested functions
+	/// included (a named argument's label names the callee's parameter: it
+	/// reads nothing).
+	fn named_symbols(&self, lambda: NodeId) -> Vec<SymbolId> {
+		let mut symbols = Vec::new();
 		let mut stack = vec![lambda.index()];
 		while let Some(node) = stack.pop() {
 			if let Resolution::Local(symbol) = self.analysis.resolution(NodeId::new(node)) {
-				let data = self.analysis.symbols.symbol(symbol);
-				// declared outside the lambda, in a function or a top-level
-				// block (the file's own locals are globals)
-				let declared = self.tree.spans[data.decl_node.index()];
-				let mut found = Vec::new();
-				match data.kind {
-					// a local function (through its aliases) declared outside
-					// the lambda and not around it: its closure if it copies,
-					// else the closures of the copying ones it reaches
-					SymbolKind::Function => {
-						if let Some(function) = self.aliased_function(symbol) {
-							let decl = self.analysis.symbols.symbol(function).decl_node;
-							let place = self.tree.spans[decl.index()];
-							let around = place.start <= span.start && place.end >= span.end;
-							if outside(place) && !around {
-								if self.copies_at_declaration(decl) {
-									found.push(function);
-								} else {
-									let called = self.analysis.functions[&decl].lambda;
-									for reached in self.find_captures(called) {
-										let reached_data = self.analysis.symbols.symbol(reached);
-										if reached_data.kind == SymbolKind::Function
-											&& outside(
-												self.tree.spans[reached_data.decl_node.index()],
-											) {
-											found.push(reached);
-										}
-									}
-								}
-							}
-						}
-					}
-					SymbolKind::Type | SymbolKind::Namespace => {}
-					_ if outside(declared) => found.push(symbol),
-					_ => {}
-				}
-				for symbol in found {
-					if self.is_block_local(symbol) && !captures.contains(&symbol) {
-						captures.push(symbol);
-					}
-				}
+				symbols.push(symbol);
 			}
 			if let View::Call { callee, arguments } = self.view(NodeId::new(node)) {
 				stack.push(callee.index());
 				for argument in arguments.iter() {
-					// A named argument's label resolves to the callee's parameter
-					// for navigation; it does not read or capture that parameter.
 					let value = match self.view(argument) {
 						View::Assignment {
 							value: Some(value), ..
@@ -116,23 +94,107 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				self.tree.nodes[node].for_each_child(|child| stack.push(child));
 			}
 		}
-		if let Some(info) = self.analysis.functions.get(&lambda) {
-			for &symbol in &info.captures {
-				if self.is_block_local(symbol) && !captures.contains(&symbol) {
-					captures.push(symbol);
+		symbols
+	}
+
+	/// The local functions a lambda names (through their aliases), declared
+	/// outside it and not around it, in a function or a top-level block: a
+	/// module-level function can't name a local one.
+	fn named_local_functions(&mut self, lambda: NodeId) -> Vec<SymbolId> {
+		let span = self.tree.spans[lambda.index()];
+		let mut functions = Vec::new();
+		for symbol in self.named_symbols(lambda) {
+			if self.analysis.symbols.symbol(symbol).kind != SymbolKind::Function {
+				continue;
+			}
+			let Some(function) = self.aliased_function(symbol) else {
+				continue;
+			};
+			let place = self.tree.spans[self.analysis.symbols.symbol(function).decl_node.index()];
+			let outside = place.start < span.start || place.start >= span.end;
+			let around = place.start <= span.start && place.end >= span.end;
+			if outside && !around && self.is_block_local(function) && !functions.contains(&function)
+			{
+				functions.push(function);
+			}
+		}
+		functions
+	}
+
+	/// The copying local functions whose closures a lambda reaches: those it
+	/// names, and those the other local functions it names reach. Computed
+	/// once per strongly connected component of the local functions
+	/// (Tarjan's algorithm), so a call graph is walked once, whatever its
+	/// paths and cycles.
+	fn reached_closures(&mut self, lambda: NodeId) -> Vec<SymbolId> {
+		if !self
+			.capture_reach
+			.reached
+			.contains_key(&(self.file, lambda))
+		{
+			self.reach_component(lambda);
+		}
+		self.capture_reach.reached[&(self.file, lambda)].clone()
+	}
+
+	/// Tarjan's visit of `lambda`: its low link.
+	fn reach_component(&mut self, lambda: NodeId) -> usize {
+		let key = (self.file, lambda);
+		let index = self.capture_reach.index.len();
+		self.capture_reach.index.insert(key, index);
+		self.capture_reach.stack.push(lambda);
+		let mut low = index;
+		let mut reached = Vec::new();
+		for function in self.named_local_functions(lambda) {
+			let declaration = self.analysis.symbols.symbol(function).decl_node;
+			if self.copies_at_declaration(declaration) {
+				reached.push(function);
+				continue;
+			}
+			let callee = self.analysis.functions[&declaration].lambda;
+			let callee_key = (self.file, callee);
+			if let Some(found) = self.capture_reach.reached.get(&callee_key) {
+				reached.extend(found.iter().copied());
+			} else if let Some(&other) = self.capture_reach.index.get(&callee_key) {
+				// on the stack: the same component
+				low = low.min(other);
+			} else {
+				low = low.min(self.reach_component(callee));
+				if let Some(found) = self.capture_reach.reached.get(&callee_key) {
+					reached.extend(found.iter().copied());
 				}
 			}
 		}
-		captures.sort();
-		self.visiting_captures.pop();
-		if self.capture_cycle >= depth {
-			self.found_captures
-				.insert((self.file, lambda), captures.clone());
-			self.capture_cycle = outer_cycle;
-		} else {
-			self.capture_cycle = self.capture_cycle.min(outer_cycle);
+		self.capture_reach.partial.insert(lambda, reached);
+		if low == index {
+			// the component is complete: one set for all its members
+			let mut members = Vec::new();
+			while let Some(member) = self.capture_reach.stack.pop() {
+				members.push(member);
+				if member == lambda {
+					break;
+				}
+			}
+			let mut union: Vec<SymbolId> = Vec::new();
+			for member in &members {
+				for symbol in self
+					.capture_reach
+					.partial
+					.remove(member)
+					.unwrap_or_default()
+				{
+					if !union.contains(&symbol) {
+						union.push(symbol);
+					}
+				}
+			}
+			for member in members {
+				self.capture_reach
+					.reached
+					.insert((self.file, member), union.clone());
+			}
 		}
-		captures
+		low
 	}
 
 	/// The local function `symbol` names, through `function` aliases
@@ -1461,4 +1523,15 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let declaration = self.analysis.symbols.symbol(symbol).decl_node;
 		self.function_value(declaration, node)
 	}
+}
+
+/// The state of [`Lowering::reached_closures`]: the sets found, by file and
+/// lambda; Tarjan's indices, the stack of the lambdas being visited and
+/// their sets so far.
+#[derive(Default)]
+pub(crate) struct CaptureReach {
+	reached: FxHashMap<(FileId, NodeId), Vec<SymbolId>>,
+	index: FxHashMap<(FileId, NodeId), usize>,
+	stack: Vec<NodeId>,
+	partial: FxHashMap<NodeId, Vec<SymbolId>>,
 }

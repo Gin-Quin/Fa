@@ -389,12 +389,10 @@ pub(crate) struct Lowering<'a, 'ctx> {
 	saved_cleanups: Vec<Vec<ownership::Cleanup<'ctx>>>,
 	/// The locals of the function being lowered that own their value.
 	owned_locals: FxHashMap<SymbolId, Slot<'ctx>>,
-	/// The captures of each lambda (`closures.rs`), by file; the lambdas
-	/// whose captures are being found, and the shallowest of them a cycle of
-	/// local functions led back to.
+	/// The captures of each lambda (`closures.rs`), by file, and the
+	/// closures of copying local functions each one reaches.
 	found_captures: FxHashMap<(FileId, NodeId), Vec<SymbolId>>,
-	visiting_captures: Vec<NodeId>,
-	capture_cycle: usize,
+	capture_reach: closures::CaptureReach,
 	/// The generated drops and copies, by shape.
 	drop_functions: std::cell::RefCell<FxHashMap<String, FunctionValue<'ctx>>>,
 	copy_functions: std::cell::RefCell<FxHashMap<String, FunctionValue<'ctx>>>,
@@ -616,8 +614,7 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 			saved_cleanups: Vec::new(),
 			owned_locals: FxHashMap::default(),
 			found_captures: FxHashMap::default(),
-			visiting_captures: Vec::new(),
-			capture_cycle: usize::MAX,
+			capture_reach: closures::CaptureReach::default(),
 			drop_functions: std::cell::RefCell::new(FxHashMap::default()),
 			copy_functions: std::cell::RefCell::new(FxHashMap::default()),
 			local_uses: std::cell::RefCell::new(FxHashMap::default()),

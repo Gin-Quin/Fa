@@ -1865,7 +1865,7 @@ impl Walker<'_> {
 			provided,
 			..Borrow::default()
 		};
-		self.borrow_arguments(n, &arguments, awaited, false, &mut borrow);
+		self.borrow_arguments(n, &arguments, (awaited, false, None), &mut borrow);
 		self.read_later(&borrow.reads);
 		self.add_task(n, borrow);
 	}
@@ -1892,11 +1892,9 @@ impl Walker<'_> {
 		&mut self,
 		task: NodeId,
 		values: &[NodeId],
-		awaited: bool,
-		modifies: bool,
+		(awaited, modifies, condition): (bool, bool, Option<SymbolId>),
 		borrow: &mut Borrow,
 	) {
-		let condition = borrow.cycle.last().map(|(parameter, _)| *parameter);
 		for &value in values {
 			let value = self.strip_groups(value);
 			if !awaited {
@@ -1911,8 +1909,10 @@ impl Walker<'_> {
 			let places = self.places_of(value);
 			if self.is_loaded(self.type_of(value)) {
 				borrow.copied.extend(places.iter().copied());
-			} else if let Some((_, kept)) = borrow.cycle.last_mut() {
-				kept.extend(places.iter().copied());
+			} else if let Some(parameter) = condition {
+				borrow
+					.cycle
+					.extend(places.iter().map(|&place| (place, parameter)));
 			}
 			if modifies {
 				borrow.writes.extend(places.iter().copied());
@@ -1972,14 +1972,11 @@ impl Walker<'_> {
 			if used == ResultBorrow::None {
 				continue;
 			}
-			borrow
-				.cycle
-				.extend(condition.map(|parameter| (parameter, Vec::new())));
 			let values = self.argument_values(argument);
 			let modifies = used == ResultBorrow::Modifies;
-			self.borrow_arguments(n, &values, awaited, modifies, &mut borrow);
+			self.borrow_arguments(n, &values, (awaited, modifies, condition), &mut borrow);
 		}
-		if borrow.reads.is_empty() && borrow.cycle.is_empty() {
+		if borrow.reads.is_empty() {
 			return;
 		}
 		self.label_task(n);
@@ -2460,26 +2457,22 @@ impl Walker<'_> {
 				continue;
 			};
 			// what it uses: through a call of a cycle, by the callee's parameter
+			let reads = borrow
+				.reads
+				.iter()
+				.filter(|place| !borrow.copied.contains(place));
 			let used: Vec<(PlaceId, ResultBorrow, Option<SymbolId>)> = match borrow.cycle.is_empty()
 			{
-				true => (borrow
-					.reads
-					.iter()
-					.filter(|place| !borrow.copied.contains(place)))
-				.map(|&place| (place, ResultBorrow::Reads, None))
-				.chain(
-					borrow
-						.writes
-						.iter()
-						.map(|&place| (place, ResultBorrow::Modifies, None)),
-				)
-				.collect(),
-				false => (borrow.cycle.iter())
-					.flat_map(|(parameter, places)| {
-						places
+				true => (reads.map(|&place| (place, ResultBorrow::Reads, None)))
+					.chain(
+						borrow
+							.writes
 							.iter()
-							.map(|&place| (place, ResultBorrow::None, Some(*parameter)))
-					})
+							.map(|&place| (place, ResultBorrow::Modifies, None)),
+					)
+					.collect(),
+				false => (borrow.cycle.iter())
+					.map(|&(place, parameter)| (place, ResultBorrow::Modifies, Some(parameter)))
 					.collect(),
 			};
 			let provided = borrow.provided;
@@ -2513,25 +2506,19 @@ impl Walker<'_> {
 			let (what, condition) = match dying {
 				Some((symbol, condition)) => (format!("`{}`", self.symbol_name(symbol)), condition),
 				None if provided && exit == Exit::Function => {
-					("a provided requirement".to_string(), None)
+					("a provided requirement".into(), None)
 				}
 				None => continue,
 			};
 			let (destroyed, fix) = match exit {
-				Exit::Function => (
-					"when the function returns".to_string(),
-					"give the task values it owns (`start do { … }` declaring them), or copies",
-				),
-				Exit::Block => (
-					"at the end of its block".to_string(),
-					"await the task inside the block, or declare what it uses outside the block",
-				),
+				Exit::Function => ("when the function returns".into(), OWNED_TASK_VALUES),
+				Exit::Block => ("at the end of its block".into(), AWAIT_IN_BLOCK),
 				Exit::Store(root) => (
 					format!(
 						"before `{}`, where the task is stored",
 						self.symbol_name(root)
 					),
-					"await the task before, or declare what it uses where the task is stored",
+					AWAIT_BEFORE_STORE,
 				),
 			};
 			let message =
@@ -2668,9 +2655,17 @@ pub(crate) struct Borrow {
 	/// starts: read until it ends, but they can't die before it.
 	copied: Vec<PlaceId>,
 	/// A call of a function of a cycle not yet settled: the places of the
-	/// arguments of each parameter, which it may turn out to borrow.
-	cycle: Vec<(SymbolId, Vec<PlaceId>)>,
+	/// arguments it may turn out to borrow, with their parameter.
+	cycle: Vec<(PlaceId, SymbolId)>,
 }
+
+/// The fixes of `CONC018` at each exit (`Walker::task_leaves`).
+const OWNED_TASK_VALUES: &str =
+	"give the task values it owns (`start do { … }` declaring them), or copies";
+const AWAIT_IN_BLOCK: &str =
+	"await the task inside the block, or declare what it uses outside the block";
+const AWAIT_BEFORE_STORE: &str =
+	"await the task before, or declare what it uses where the task is stored";
 
 /// Where a task value leaves a scope (`Walker::task_leaves`).
 #[derive(Copy, Clone, PartialEq, Eq)]

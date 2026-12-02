@@ -67,6 +67,35 @@ const C_INTEGERS: [(&str, u32, bool); 18] = [
 	("Bool", 1, false),
 ];
 
+/// What a later reader reads ([`Walker::reads_of`]): per owner, the places
+/// of its chains of fields, or `None` for the whole value.
+#[derive(Default)]
+pub(crate) struct ReaderReads {
+	owners: rustc_hash::FxHashMap<SymbolId, Option<SmallVec<[PlaceId; 2]>>>,
+	/// It calls a function value whose closures are not known.
+	everything: bool,
+}
+
+impl ReaderReads {
+	/// `owner` read at `places`, or whole (no place).
+	fn add(&mut self, owner: SymbolId, places: &[PlaceId]) {
+		let read = self
+			.owners
+			.entry(owner)
+			.or_insert_with(|| Some(SmallVec::new()));
+		match read {
+			Some(read) if !places.is_empty() => {
+				for &place in places {
+					if !read.contains(&place) {
+						read.push(place);
+					}
+				}
+			}
+			_ => *read = None,
+		}
+	}
+}
+
 impl Walker<'_> {
 	/// Whether the file being analyzed is a foreign file (`*.foreign.fa`).
 	pub(crate) fn in_foreign_file(&self) -> bool {
@@ -1175,76 +1204,80 @@ impl Walker<'_> {
 	}
 
 	/// Whether the code of `reader` may read one of `places` of `symbol`
-	/// (`Walker::reader_places`, found once per reader and owner).
+	/// (`Walker::reader_places`, found once per reader).
 	fn reader_reads(&mut self, reader: NodeId, symbol: SymbolId, places: &[PlaceId]) -> bool {
-		let read = match self.reader_places.get(&(reader, symbol)) {
-			Some(read) => read.clone(),
-			None => {
-				let read = self.read_places(reader, symbol);
-				self.reader_places.insert((reader, symbol), read.clone());
-				read
-			}
+		let reads = match self.reader_places.remove(&reader) {
+			Some(reads) => reads,
+			None => self.reads_of(reader),
 		};
-		read.is_none_or(|read| {
-			read.iter()
-				.any(|&read| places.iter().any(|&moved| self.may_overlap(read, moved)))
-		})
+		let read = reads.everything
+			|| reads.owners.get(&symbol).is_some_and(|read| {
+				read.as_ref().is_none_or(|read| {
+					read.iter()
+						.any(|&read| places.iter().any(|&moved| self.may_overlap(read, moved)))
+				})
+			});
+		self.reader_places.insert(reader, reads);
+		read
 	}
 
-	/// The places the code of `reader` reads of `symbol`: those of its
-	/// chains of fields; `None` (the whole value) when it reads `symbol`
-	/// alone, or a local that may reach it (`Walker::reaches`).
-	fn read_places(&mut self, reader: NodeId, symbol: SymbolId) -> Option<SmallVec<[PlaceId; 2]>> {
-		let mut read = SmallVec::new();
+	/// What the code of `reader` reads, in one walk: a chain of fields of an
+	/// owner reads its place; an owner alone reads the whole value, and so
+	/// does an alias read the owners it designates (`Walker::owner_roots`),
+	/// or a function (a local function, a value of a function type) the
+	/// owners its closures capture; a function value whose closures are not
+	/// known reads everything.
+	fn reads_of(&mut self, reader: NodeId) -> ReaderReads {
+		let mut reads = ReaderReads::default();
 		let mut pending = vec![reader];
 		while let Some(node) = pending.pop() {
 			if let Some(root) = self.field_chain_root(node)
-				&& self.a.resolution(root) == Resolution::Local(symbol)
+				&& root != self.strip_groups(node)
+				&& let Resolution::Local(owner) = self.a.resolution(root)
 			{
 				let places = self.places_of(node);
-				if self.strip_groups(node) == root || places.is_empty() {
-					return None;
-				}
-				for place in places {
-					if !read.contains(&place) {
-						read.push(place);
-					}
-				}
+				reads.add(owner, &places);
 				continue;
 			}
-			if let Resolution::Local(other) = self.a.resolution(node)
-				&& other != symbol
-				&& self.reaches(other, symbol)
-			{
-				return None;
+			if let Resolution::Local(symbol) = self.a.resolution(node) {
+				match self.read_through(node, symbol) {
+					Some(read) => {
+						for local in read {
+							for owner in self.owner_roots(local) {
+								reads.add(owner, &[]);
+							}
+						}
+					}
+					None => reads.everything = true,
+				}
 			}
 			self.tree.nodes[node.index()].for_each_child(|child| pending.push(NodeId::new(child)));
 		}
-		Some(read)
+		reads
 	}
 
-	/// Whether reading the local `other` may read `symbol`: an alias of it
-	/// (`Walker::owner_roots`), a local function that captures it or such an
-	/// alias, a value of a function type (which function is not known).
-	fn reaches(&mut self, other: SymbolId, symbol: SymbolId) -> bool {
-		let data = self.a.symbols.symbol(other);
-		match data.kind {
-			SymbolKind::Use
-			| SymbolKind::MutableUse
-			| SymbolKind::LoopVariable { copy: false }
-			| SymbolKind::PatternBinding => self.owner_roots(other).contains(&symbol),
-			SymbolKind::Function => {
-				let captures = (self.direct_function(other))
-					.and_then(|declaration| self.a.functions.get(&declaration))
-					.map(|info| info.captures.clone());
-				captures.is_none_or(|captures| {
-					captures
-						.into_iter()
-						.any(|capture| self.owner_roots(capture).contains(&symbol))
-				})
+	/// The locals that reading `symbol` at `node` reads whole: itself, and
+	/// what a local function or a function value's closures capture; `None`
+	/// when those closures are not known.
+	fn read_through(&mut self, node: NodeId, symbol: SymbolId) -> Option<Vec<SymbolId>> {
+		let data = self.a.symbols.symbol(symbol);
+		let captures = if data.kind == SymbolKind::Function {
+			let declaration = self.direct_function(symbol)?;
+			self.a.functions.get(&declaration)?.captures.clone()
+		} else if matches!(self.s.types.kind(data.ty), TypeKind::Function(_)) {
+			let origins = self.evaluated_origins(node);
+			if origins.opaque {
+				return None;
 			}
-			_ => matches!(self.s.types.kind(data.ty), TypeKind::Function(_)),
-		}
+			(origins.closures.iter())
+				.filter_map(|closure| closure.callable.local())
+				.filter_map(|closure| self.a.functions.get(&closure))
+				.flat_map(|info| info.captures.iter().copied())
+				.collect()
+		} else {
+			Vec::new()
+		};
+		Some(captures.into_iter().chain([symbol]).collect())
 	}
 
 	/// The name at the root of a place a value that can't be copied is taken

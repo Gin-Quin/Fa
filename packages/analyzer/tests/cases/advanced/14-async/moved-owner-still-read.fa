@@ -1,6 +1,7 @@
 -- the twins of moved-owner-still-read-errors.fa: a reference used only
 -- before the move, a started block or call awaited before it, a `watch`
--- block that reads another field (itself or through a function), ended with
+-- block that reads another field (itself, through a function or a function
+-- value), ended with
 -- its scope, a
 -- function value used in a scope that ended; and a value that can
 -- be copied, in every refused shape: it is copied where a later reader
@@ -27,6 +28,14 @@ type Counted = { tasks: Array<Task<Integer>>, count: Integer }
 function watchReadsOtherField = (counted: Counted): Integer => {
 	watch {
 		console.log(counted.count)
+	}
+	let tasks = counted.tasks
+	tasks.length + counted.count
+}
+function watchReadsOtherFieldThroughValue = (counted: Counted): Integer => {
+	let output = show
+	watch {
+		output(counted.count)
 	}
 	let tasks = counted.tasks
 	tasks.length + counted.count
@@ -112,6 +121,8 @@ console.log(movedModuleValues.length, countModuleValues()) -- prints: 4 3
 console.log(loopBefore([Holder { tasks = [start compute(1)] }])) -- prints: 2
 console.log(argumentAfter([start compute(1)])) -- prints: 2
 console.log(watchReadsOtherField(Counted { tasks = [start compute(1)], count = 3 })) -- prints: 3
+-- prints: 4
+console.log(watchReadsOtherFieldThroughValue(Counted { tasks = [start compute(1)], count = 3 })) -- prints: 3
 -- prints: 4
 console.log(watchEnded([start compute(1)])) -- prints: 1
 -- prints: 1

@@ -60,3 +60,40 @@ for sum in sums {
 }
 -- prints: 65
 console.log(collect()) -- prints: [31, 32]
+mutable deeper: Array<() => Integer> = []
+for each in counts {
+	deeper.push(() => [1, 2].map((other) => [10].map((last) => last + other + each.count).sum()).sum())
+	function helper = (): Integer => each.count
+	deeper.push(() => helper() + 1)
+	deeper.push(() => [1].map((other) => {
+		function read = (): Integer => each.count
+		other + read()
+	}).sum())
+}
+function collectDeeper = (): Array<Integer> => {
+	mutable inner: Array<() => Integer> = []
+	for each in counts {
+		inner.push(() => [1].map((other) => [10].map((last) => last + other + each.count).sum()).sum())
+	}
+	inner.map((read) => read())
+}
+for read in deeper {
+	console.log(read()) -- prints: 83
+}
+-- prints: 31
+-- prints: 31
+-- prints: 85
+-- prints: 32
+-- prints: 32
+console.log(collectDeeper()) -- prints: [41, 42]
+mutable lent: Array<() => Integer> = []
+for each in counts {
+	function helper = (): Integer => each.count
+	console.log(helper()) -- prints: 30
+	lent.push(() => helper() + 1)
+}
+-- prints: 31
+for read in lent {
+	console.log(read()) -- prints: 31
+}
+-- prints: 32

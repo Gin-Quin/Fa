@@ -3194,7 +3194,7 @@ impl Walker<'_> {
 			self.note_generic_copy(lambda, ty);
 			if closure
 				&& self.s.types.contains_resource(ty)
-				&& self.reported_once.insert((at, "MEM003"))
+				&& self.reported_once.insert((lambda, "MEM003"))
 			{
 				let name = self
 					.s

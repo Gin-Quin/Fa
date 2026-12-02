@@ -37,7 +37,7 @@ function makeStarted = (): Task<Integer> => {
 function startRead = (read: Callback): Task<Integer> => start later(read)
 function makeStartRead = (): Task<Integer> => {
 	let resource = Resource { value = 7 }
-	startRead(() => resource.value) -- error: MEM003
+	startRead(() => resource.value) -- error: MEM003, CONC018
 }
 function startCall = (read: Callback): Task<Integer> => start read()
 function makeStartCall = (): Task<Integer> => {

@@ -1,0 +1,62 @@
+-- A callback given directly to an async function borrows the locals it
+-- reads: its environment lives in the caller's coroutine frame until the
+-- call is awaited, and the tasks the callee starts read it after the caller
+-- suspended (natively, the environment is in the frame, not on the stack).
+
+async function show = (handler: () => Integer): Integer => handler()
+
+async function register = (handler: () => Integer): Integer => {
+	let task = start show(handler)
+	let other = start do {
+		handler() + 1
+	}
+	(await task) + (await other)
+}
+
+async function three = (handler: () => Integer): Integer => {
+	let first = start show(handler)
+	let second = start show(handler)
+	let third = start do {
+		handler() * 10
+	}
+	(await first) + (await second) + (await third)
+}
+
+async function setup = (): Integer => {
+	mutable numbers: Array<Integer> = [1, 2, 3]
+	let first = numbers[0]
+	await register(() => first)
+}
+console.log(await setup())
+
+async function summed = (): Integer => {
+	let value = 2
+	await three(() => value)
+}
+console.log(await summed())
+
+async function looped = (): Integer => {
+	mutable total = 0
+	for value in [1, 2, 3] {
+		total += await register(() => value)
+	}
+	total
+}
+console.log(await looped())
+
+async function exclaimed = (handler: () => String): String => {
+	let task = start do {
+		"{handler()}!"
+	}
+	await task
+}
+async function greeting = (): String => {
+	let name = "world"
+	await exclaimed(() => name)
+}
+console.log(await greeting())
+
+-- prints: 3
+-- prints: 24
+-- prints: 15
+-- prints: world!

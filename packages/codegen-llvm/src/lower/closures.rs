@@ -245,6 +245,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		} else if by_reference {
 			let structure = self.environment_type(captures, true)?;
 			let pointer = self.alloca_type(structure.into(), "environment")?;
+			self.keep_in_frame(pointer);
 			let (drop, copy) = self.shared_environment_functions();
 			for (index, function) in [drop, copy].into_iter().enumerate() {
 				let field = self

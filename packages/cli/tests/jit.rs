@@ -334,3 +334,31 @@ fn loaded_and_linked_storage_and_return_destinations_agree() {
 		}
 	}
 }
+
+/// A callback's borrowed environment, read by the tasks its async callee
+/// starts after the caller suspended: in the caller's coroutine frame.
+#[test]
+fn borrowed_callback_environments_outlive_the_callers_suspension() {
+	if !llvm() {
+		return;
+	}
+	let source = include_str!("../../codegen-llvm/tests/programs/async-borrowed-callbacks.fa");
+	let folder = scratch("borrowed-callbacks", &[("main.fa", source)]);
+	for level in ["-O0", "-O3"] {
+		let arguments = ["run", "--target=native", level, "main.fa"];
+		let (stdout, stderr, code) = fa(&arguments, &folder, true);
+		assert_eq!(
+			(stdout.as_str(), code),
+			("3\n24\n15\nworld!\n", 0),
+			"{level}: {stderr}"
+		);
+		assert!(
+			stderr.contains("jit: loaded 1 object in "),
+			"{level}: {stderr}"
+		);
+		assert_eq!(
+			fa(&arguments, &folder, false),
+			(stdout, String::new(), code)
+		);
+	}
+}

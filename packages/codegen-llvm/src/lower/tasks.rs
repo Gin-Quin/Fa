@@ -188,6 +188,9 @@ pub(crate) struct Coroutine<'ctx> {
 	top: bool,
 	/// Its name, for the dev profile's messages.
 	name: String,
+	/// The environments of the callbacks it borrows its locals to
+	/// (`build_environment`): ended at `finish`, after every suspension.
+	environments: Vec<PointerValue<'ctx>>,
 }
 
 impl<'ctx> Lowering<'_, 'ctx> {
@@ -572,8 +575,20 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			coop,
 			top,
 			name,
+			environments: Vec::new(),
 		});
 		Ok(())
+	}
+
+	/// A borrowed environment (an alloca) whose address a function value
+	/// carries: in a coroutine it must stay in the frame while the call it
+	/// is given to is awaited. LLVM's frame building doesn't follow an
+	/// address into an aggregate (`insertvalue`), so the coroutine's end
+	/// ends its lifetime, a use after every suspension.
+	pub(crate) fn keep_in_frame(&mut self, environment: PointerValue<'ctx>) {
+		if let FrameTask::Coroutine(coroutine) = &mut self.frame_mut().task {
+			coroutine.environments.push(environment);
+		}
 	}
 
 	/// The end of the coroutine being lowered: the block every return goes
@@ -585,6 +600,14 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			return Ok(());
 		};
 		self.builder.position_at_end(coroutine.finish);
+		for environment in &coroutine.environments {
+			let unknown_size = self.context.i64_type().const_all_ones();
+			self.coro_intrinsic(
+				"llvm.lifetime.end",
+				&[self.pointer_type().into()],
+				&[unknown_size.as_value_ref(), environment.as_value_ref()],
+			)?;
+		}
 		self.record_site(&format!("{}, at its end", coroutine.name))?;
 		self.call_runtime("fa_task_finish", &[coroutine.handle.into()])?;
 		let state = self.coro_intrinsic(

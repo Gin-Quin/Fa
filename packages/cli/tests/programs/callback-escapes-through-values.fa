@@ -292,6 +292,26 @@ function makeMethodField = (value: Integer): Callback => chooseMethodField(first
 let firstMethodField = makeMethodField(290)
 keep(makeMethodField(291))
 console.log(firstMethodField(), makeMethodField(292)()) -- prints: 290 292
+-- map-grouped-pairs
+function chooseMapGrouped = (first: Callback): Callback => {
+	let values: Map<String, Callback> = [((("key", first)))]
+	values["key"]
+}
+function makeMapGrouped = (value: Integer): Callback => chooseMapGrouped(first = () => value)
+let firstMapGrouped = makeMapGrouped(300)
+keep(makeMapGrouped(301))
+console.log(firstMapGrouped(), makeMapGrouped(302)()) -- prints: 300 302
+-- method-keeps-self
+type Saver = {
+	read: Callback
+	function save = (self) mutates kept => kept.push(self.read)
+}
+function chooseSaver = (first: Callback) mutates kept => {
+	let saver = Saver { read = first }
+	saver.save()
+}
+function makeSaver = (value: Integer) mutates kept => chooseSaver(first = () => value)
+makeSaver(311)
 for callback in kept {
 	console.log(callback())
 }
@@ -324,3 +344,5 @@ for callback in kept {
 -- prints: 271
 -- prints: 281
 -- prints: 291
+-- prints: 301
+-- prints: 311

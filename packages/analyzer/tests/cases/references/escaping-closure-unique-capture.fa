@@ -1,5 +1,5 @@
 -- file: main.foreign.fa
--- An escaping closure can't own a unique value, even at its last use (MEM003): a resource and a task, a record owning a task, a lambda, a stored local function, a nested callback, a returned closure, a callback kept through a pattern, a `when … as` binding, a loop, a conversion or a map literal, at module level and in a function body
+-- An escaping closure can't own a unique value, even at its last use (MEM003): a resource and a task, a record owning a task, a lambda, a stored local function, a nested callback, a returned closure, a callback kept through a pattern, a `when … as` binding, a loop, a conversion, a map literal (its pairs in parentheses too), a method that keeps `self` or a union member, at module level and in a function body
 type Resource = { value: Integer, function destroy = (self) => console.log("drop {self.value}") }
 mutable readers: Array<() => Integer> = []
 for index in 1..3 {
@@ -99,3 +99,39 @@ function makeMapped = (): Callback => {
 let _looped = makeLooped()
 let _converted = makeConverted()
 let _mapped = makeMapped()
+function chooseGroupedPair = (first: Callback): Callback => {
+	let values: Map<String, Callback> = [((("key", first)))]
+	values["key"]
+}
+mutable saved: Array<Callback> = []
+type Saver = {
+	read: Callback
+	function save = (self) mutates saved => saved.push(self.read)
+}
+function chooseSaved = (first: Callback) mutates saved => {
+	let saver = Saver { read = first }
+	saver.save()
+}
+function chooseWrapped = (first: Callback): Callback => {
+	type Wrapped = Union { Some = Callback, Empty }
+	let wrapped = Wrapped.Some(first)
+	when wrapped is {
+		Wrapped.Some as read => read
+		Wrapped.Empty => () => 0
+	}
+}
+function makeGroupedPair = (): Callback => {
+	let resource = Resource { value = 15 }
+	chooseGroupedPair(first = () => resource.value) -- error: MEM003
+}
+function makeSaved = () mutates saved => {
+	let resource = Resource { value = 16 }
+	chooseSaved(first = () => resource.value) -- error: MEM003
+}
+function makeWrapped = (): Callback => {
+	let resource = Resource { value = 17 }
+	chooseWrapped(first = () => resource.value) -- error: MEM003
+}
+let _groupedPair = makeGroupedPair()
+makeSaved()
+let _wrapped = makeWrapped()

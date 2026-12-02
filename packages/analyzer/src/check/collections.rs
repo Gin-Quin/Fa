@@ -60,10 +60,16 @@ impl Walker<'_> {
 					self.note_copy_site(value_node);
 					self.memo(inner, |_| pair);
 					self.memo(item, |_| pair);
-					// the pair holds the closures of its key and value
-					self.record_value_origins(inner);
-					if item != inner {
-						self.record_value_origins(item);
+					// the pair holds the closures of its key and value, and so
+					// does each pair of parentheses around it, innermost first
+					let mut groups = vec![item];
+					while let View::Group(group) =
+						syntax::view(&tree, *groups.last().expect("an item"))
+					{
+						groups.push(group);
+					}
+					for &node in groups.iter().rev() {
+						self.record_value_origins(node);
 					}
 					keys.push(key_node);
 				}

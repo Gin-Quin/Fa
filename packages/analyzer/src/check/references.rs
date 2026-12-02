@@ -1824,6 +1824,12 @@ impl Walker<'_> {
 			if !visited.insert(lambda) {
 				continue;
 			}
+			// a closure escaping where it is created (`check_lambda`) is
+			// checked before its value records its captures: on the first
+			// walk of a file, the parameters it captures must be kept too
+			if !self.capture_origins.contains_key(&lambda) {
+				self.record_capture_origins(lambda);
+			}
 			let captures = self
 				.capture_origins
 				.get(&lambda)

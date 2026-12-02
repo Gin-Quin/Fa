@@ -150,3 +150,64 @@ async function swapped = () => {
 	console.log(second.value)                    -- error: REF013
 	await task
 }
+-- a cycle: every value its task may use is checked, not the last one only
+function spawnFirst = (first: Array<Integer>, unused: Array<Integer>, depth: Integer): Task<Integer> => {
+	if depth == 0 {
+		start upload(first)
+	} else {
+		do {
+			let localFirst = [1, 2]
+			let localSecond = [3, 4]
+			spawnFirst(localFirst, localSecond, depth - 1) -- error: CONC018
+		}
+	}
+}
+-- a mutual recursion
+function ping = (scores: Array<Integer>, depth: Integer): Task<Integer> => {
+	if depth == 0 {
+		start upload(scores)
+	} else {
+		pong(scores, depth - 1)
+	}
+}
+function pong = (scores: Array<Integer>, depth: Integer): Task<Integer> => ping(scores, depth)
+async function mutual = () => {
+	let task = do {
+		let scores = [1, 2]
+		ping(scores, 3)                          -- error: CONC018
+	}
+	console.log(await task)
+}
+-- a loop's value
+async function loopValue = () => {
+	let task = loop {
+		let scores = [1, 2, 3]
+		break start upload(scores)               -- error: CONC018
+	}
+	console.log(await task)
+}
+function spawnLoop = (scores: Array<Integer>, flag: Boolean): Task<Integer> => loop {
+	if flag {
+		break start upload(scores)
+	}
+	break start measure(moduleOwner)
+}
+async function loopFact = () => {
+	mutable scores = [1, 2, 3]
+	let task = spawnLoop(scores, true)
+	scores.push(4)                               -- error: REF013
+	console.log(await task)
+}
+-- an omitted default is a temporary of the call
+function spawnDefault = (item: Resource = Resource { value = 8 }): Task<Integer> => start measure(item)
+async function defaulted = () => {
+	let task = spawnDefault()                    -- error: CONC018
+	console.log(await task)
+}
+-- a store of the top-level code
+mutable stored: Array<Task<Integer>> = []
+for index in 0..2 {
+	let scores = [1, 2, 3]
+	stored.push(start upload(scores))            -- error: CONC018
+}
+console.log(await Task.all(stored))

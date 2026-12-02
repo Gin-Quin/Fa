@@ -257,6 +257,8 @@ pub struct LoopCx {
 	pub value_used: bool,
 	/// `functions.len()` when the loop started: a deeper `break` crosses a function.
 	pub function_depth: usize,
+	/// The scope around the loop: a `break` value leaves the ones inside it.
+	pub scope: crate::ids::ScopeId,
 	/// The types of the `break` values of the current round.
 	pub break_types: Vec<(NodeId, TypeId)>,
 	pub break_origins: u32,

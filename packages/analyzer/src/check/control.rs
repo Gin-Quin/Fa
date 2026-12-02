@@ -378,6 +378,7 @@ impl Walker<'_> {
 			expected,
 			value_used,
 			function_depth,
+			scope: self.body.scope,
 			break_types: Vec::new(),
 			break_origins: crate::flow::values::OriginStore::EMPTY,
 			break_nodes: Vec::new(),
@@ -1234,6 +1235,10 @@ impl Walker<'_> {
 			let origins = value
 				.map(|value| self.evaluated_origin_id(value))
 				.unwrap_or(crate::flow::values::OriginStore::EMPTY);
+			// a task given leaves the scopes inside the loop's (tasks.rs)
+			if let Some(value) = value {
+				self.task_breaks(value);
+			}
 			let state = self.body.flow.fork();
 			let cx = self.body.loops.last_mut().expect("a loop");
 			if state.reachable {

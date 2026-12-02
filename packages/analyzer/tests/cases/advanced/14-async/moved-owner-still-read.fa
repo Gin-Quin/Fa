@@ -7,6 +7,18 @@ type Numbers = { values: Array<Integer> }
 async function compute = (value: Integer): Integer => value + 1
 function take = (tasks: Array<Task<Integer>>): Integer => tasks.length
 function run = (work: () => Integer): Integer => work()
+function takeHolders = (holders: Array<Holder>): Integer => holders.length
+function loopBefore = (holders: Array<Holder>): Integer => {
+	mutable count = 0
+	for holder in holders {
+		count += holder.tasks.length
+	}
+	count + takeHolders(holders)
+}
+function argumentAfter = (tasks: Array<Task<Integer>>): Integer => {
+	let count = tasks.length
+	count + take(tasks)
+}
 function aliasBefore = (tasks: Array<Task<Integer>>): Integer => {
 	use view = tasks
 	console.log(view.length)
@@ -54,6 +66,8 @@ function countModuleValues = (): Integer => moduleValues.length
 mutable movedModuleValues = moduleValues
 movedModuleValues.push(4)
 console.log(movedModuleValues.length, countModuleValues()) -- prints: 4 3
+console.log(loopBefore([Holder { tasks = [start compute(1)] }])) -- prints: 2
+console.log(argumentAfter([start compute(1)])) -- prints: 2
 console.log(aliasBefore([start compute(1)])) -- prints: 1
 -- prints: 1
 console.log(await startedAwaited([start compute(1), start compute(2)])) -- prints: 4

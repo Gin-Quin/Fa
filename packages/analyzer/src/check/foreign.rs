@@ -1041,7 +1041,7 @@ impl Walker<'_> {
 					.iter()
 					.any(|&(other, _)| other == symbol)
 			{
-				self.move_out(&[whole], value);
+				self.record_move(whole, value);
 				self.body.flow.consumed.push((symbol, value));
 			}
 			return;
@@ -1070,8 +1070,8 @@ impl Walker<'_> {
 			self.report_flow(diagnostic);
 			return;
 		}
-		self.move_out(&places, value);
 		for place in places {
+			self.record_move(place, value);
 			if !self
 				.body
 				.flow
@@ -1081,17 +1081,6 @@ impl Walker<'_> {
 			{
 				self.body.flow.moved_fields.push((place, value));
 			}
-		}
-	}
-
-	/// Moves an owned local's value, or fields of it (`places`), out at
-	/// `value`: like any operation that invalidates, the move invalidates the
-	/// references into it and is refused while a pending task reads it
-	/// (`REF013`).
-	fn move_out(&mut self, places: &[PlaceId], value: NodeId) {
-		for &place in places {
-			self.task_write(place, value);
-			self.invalidate_references(place, true, value);
 		}
 	}
 

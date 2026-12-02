@@ -1,5 +1,6 @@
 -- moving a value invalidates the references into it, like any other
--- operation that invalidates (REF001), and a value that can't be copied
+-- operation that invalidates (REF001; REF012 for the collection a loop
+-- iterates; REF013 for an argument evaluated before), and a value that can't be copied
 -- can't move while a delayed reader still reads it: a started block not
 -- awaited yet (REF013), a `watch` or `derived` body, a function used as a
 -- value or a function reading a module-level value (MEM002)
@@ -7,6 +8,8 @@ type Holder = { tasks: Array<Task<Integer>> }
 async function compute = (value: Integer): Integer => value + 1
 function take = (tasks: Array<Task<Integer>>): Integer => tasks.length
 function run = (work: () => Integer): Integer => work()
+function show = (tasks: Array<Task<Integer>>, count: Integer): Integer => tasks.length + count
+function takeHolders = (holders: Array<Holder>): Integer => holders.length
 function aliasBefore = (tasks: Array<Task<Integer>>): Integer => {
 	use view = tasks
 	let other = tasks
@@ -39,6 +42,22 @@ function aliasOnOneBranch = (tasks: Array<Task<Integer>>, flag: Boolean): Intege
 		console.log(take(tasks))
 	}
 	view.length                          -- error: REF002
+}
+function argumentBefore = (tasks: Array<Task<Integer>>): Integer => {
+	show(tasks, take(tasks))             -- error: REF013
+}
+function loopItem = (holders: Array<Holder>): Integer => {
+	for holder in holders {
+		let count = takeHolders(holders)  -- error: REF012
+		return count + holder.tasks.length
+	}
+	0
+}
+async function combinator = (): Integer => {
+	let pending = [start compute(1), start compute(2)]
+	use view = pending
+	let all = await Task.all(pending)
+	all.length + view.length             -- error: REF001
 }
 async function startedBefore = (tasks: Array<Task<Integer>>): Integer => {
 	let counter = start do { tasks.length }
@@ -73,3 +92,4 @@ console.log(aliasBefore([start compute(1)]), aliasOfLocal(), aliasOfArgument([st
 console.log(aliasOfField(Holder { tasks = [start compute(1)] }), aliasOnOneBranch([start compute(1)], false))
 console.log(await startedBefore([start compute(1)]), watchBefore([]).tasks.length)
 console.log(derivedBefore([]).tasks.length, functionValueBefore([]))
+console.log(argumentBefore([]), loopItem([]), await combinator())

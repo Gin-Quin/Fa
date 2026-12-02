@@ -642,6 +642,18 @@ impl Walker<'_> {
 		}
 	}
 
+	/// The move of a value out of `place` at `n` (`Walker::consume_result`):
+	/// the steps of [`Walker::record`] that an operation that invalidates
+	/// takes on storage its function owns: a pending task that uses it
+	/// (`REF013`), the iteration rule (`REF012`), the references into it
+	/// (`REF001`). Nothing is accumulated: the caller of a function that
+	/// consumes a parameter gave the value up.
+	pub(crate) fn record_move(&mut self, place: PlaceId, n: NodeId) {
+		self.task_write(place, n);
+		self.check_iteration(place, true, n, false);
+		self.invalidate_references(place, true, n);
+	}
+
 	/// An implied effect of a relation write or delete, `mutates C[..].r`
 	/// (advanced brief §8.6, `relations.rs`): the facts go and the iteration
 	/// rule applies, but relation sides are flat (no local reference points
@@ -971,6 +983,10 @@ impl Walker<'_> {
 				format!(
 					"this call changes `{}` while the loop iterates over `{what}`: collect the changes, and apply them after the loop",
 					self.place_text(place)
+				)
+			} else if self.a.moved_reads.contains(&n) {
+				format!(
+					"`{what}` can't be moved while the loop iterates over it: move it after the loop"
 				)
 			} else {
 				format!(

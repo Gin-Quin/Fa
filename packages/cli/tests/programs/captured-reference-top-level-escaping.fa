@@ -3,7 +3,7 @@ type Item = { name: String, count: Integer }
 type Shape = Union { Circle = { radius: Integer }, Square = { side: Integer } }
 let items = [4, 9]
 let rows: Columnar<Item> = [{ name = "s", count = 30 }, { name = "t", count = 31 }]
-mutable shapes: Array<Shape> = [Shape.Circle { radius = 2 }, Shape.Circle { radius = 3 }]
+let shapes: Array<Shape> = [Shape.Circle { radius = 2 }, Shape.Circle { radius = 3 }]
 mutable readers: Array<() => Integer> = []
 for item in items {
 	function read = (): Integer => item
@@ -27,7 +27,6 @@ mutable labels: Array<() => String> = []
 for name in names {
 	labels.push(() => "<{name}>")
 }
-shapes = []
 for read in readers {
 	console.log(read())
 }

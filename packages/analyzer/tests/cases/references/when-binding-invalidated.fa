@@ -70,3 +70,14 @@ function looped = (shapes: Array<Shape>): String throws IndexError mutates shape
 	}
 	"no"
 }
+function takeText = (): String => {
+	mutable pending: String? = "a text long enough to live on the heap"
+	when pending is {
+		String as text => {
+			pending = none
+			-- a `String` is not loaded when it is evaluated (reference-checking.md): the binding designates the variable
+			return text -- error: REF001
+		}
+		else => "none"
+	}
+}

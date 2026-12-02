@@ -4,6 +4,10 @@
 -- prints: long label
 -- prints: fresh
 -- prints: 7
+-- prints: 7
+-- prints: 3
+-- prints: 2
+-- prints: a text long enough to live on the heap
 type Shape = Union { Circle = { label: String, radius: Integer }, Square = { side: Integer } }
 function before = (shapes: Array<Shape>): String throws IndexError mutates shapes => {
 	when try shapes[0] is {
@@ -47,6 +51,49 @@ function grown = (sides: Array<Integer>, shape: Shape): Integer mutates sides =>
 		else => 0
 	}
 }
+function takeNumber = (): Integer => {
+	mutable pending: Integer? = 7
+	when pending is {
+		Integer as value => {
+			pending = none
+			return value
+		}
+		else => 0
+	}
+}
+type Value = Union { Number = Integer, Text = String }
+function payload = (): Integer => {
+	mutable value: Value = Value.Number(3)
+	when value is {
+		Value.Number as number => {
+			function read = (): Integer => number
+			value = Value.Text("x")
+			return read()
+		}
+		else => 0
+	}
+}
+function numberField = (): Integer => {
+	mutable shape: Shape = Shape.Circle { label = "a", radius = 2 }
+	when shape is {
+		Shape.Circle as { radius } => {
+			shape = Shape.Square { side = 1 }
+			return radius
+		}
+		else => 0
+	}
+}
+function takeText = (): String => {
+	mutable pending: String? = "a text long enough to live on the heap"
+	when pending is {
+		String as text => {
+			let taken = text
+			pending = none
+			return taken
+		}
+		else => "none"
+	}
+}
 mutable first: Array<Shape> = [Shape.Circle { label = "long label", radius = 2 }]
 console.log(try before(first))
 mutable second: Array<Shape> = [Shape.Circle { label = "long label", radius = 2 }]
@@ -56,3 +103,7 @@ console.log(fresh(third, "long label"))
 console.log(fresh(third, "fresh"))
 mutable sides: Array<Integer> = []
 console.log(grown(sides, Shape.Square { side = 7 }))
+console.log(takeNumber())
+console.log(payload())
+console.log(numberField())
+console.log(takeText())

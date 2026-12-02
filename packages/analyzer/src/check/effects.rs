@@ -1202,7 +1202,7 @@ impl Walker<'_> {
 						&& let Resolution::Local(symbol) =
 							self.a.resolution(self.strip_groups(node))
 					{
-						self.rejected_effect_roots.insert(symbol);
+						self.refused_write_roots.insert(symbol);
 					}
 					continue;
 				}

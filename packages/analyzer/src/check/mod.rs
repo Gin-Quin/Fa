@@ -641,9 +641,10 @@ pub struct Walker<'s> {
 	pub(crate) previous_reference: FxHashMap<NodeId, SymbolId>,
 	/// The module-level values named by effect paths.
 	pub(crate) module_values: FxHashMap<crate::ids::DeclKey, SymbolId>,
-	/// The parameters a signature declares as mutated although they can't be
-	/// (`EFF005`): their writes are not reported again.
-	pub(crate) rejected_effect_roots: rustc_hash::FxHashSet<SymbolId>,
+	/// The names whose writes are not reported again: the parameters a
+	/// signature declares as mutated although they can't be (`EFF005`), the
+	/// references to no place (`REF004`).
+	pub(crate) refused_write_roots: rustc_hash::FxHashSet<SymbolId>,
 	/// The module system: imports, exports, namespaces (`modules.rs`).
 	pub(crate) modules: modules::ModuleState,
 	/// The compile-time constructs evaluated already (`comptime.rs`): an
@@ -855,7 +856,7 @@ pub fn analyze(session: &mut Session, file: FileId) {
 		effect_types: FxHashMap::default(),
 		closure_writes: FxHashMap::default(),
 		called_captures: FxHashMap::default(),
-		rejected_effect_roots: rustc_hash::FxHashSet::default(),
+		refused_write_roots: rustc_hash::FxHashSet::default(),
 		modules: modules::ModuleState::default(),
 		comptime_evaluated: rustc_hash::FxHashSet::default(),
 		comptime_values: 0,

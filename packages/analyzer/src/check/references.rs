@@ -132,6 +132,9 @@ impl Walker<'_> {
 				let entry = w.a.symbols.symbol_mut(symbol);
 				entry.ty = ty;
 				entry.state = DeclState::Sequential;
+				if place.is_none() {
+					w.refused_write_roots.insert(symbol);
+				}
 			}
 			TypeId::VOID
 		});

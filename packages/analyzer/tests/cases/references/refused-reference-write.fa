@@ -1,0 +1,9 @@
+-- A reference refused by `REF004` designates nothing: a write through it is
+-- not reported again (one diagnostic per mistake).
+export function = () => {
+	mutable use number = 5 -- error REF004
+	number = 6
+	use other = 7 -- error REF004
+	other += 1
+	console.log(number + other)
+}

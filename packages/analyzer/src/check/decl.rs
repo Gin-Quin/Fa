@@ -719,7 +719,7 @@ impl Walker<'_> {
 		// a set element or a map key (`CL031`), even below; an alias of an
 		// immutable place (references.rs)
 		if let Some(symbol) = place.symbol
-			&& (self.rejected_effect_roots.contains(&symbol)
+			&& (self.refused_write_roots.contains(&symbol)
 				|| self.report_readonly_element(target, symbol)
 				|| self.report_read_only_alias(target, symbol, place.below))
 		{

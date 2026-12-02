@@ -1,5 +1,5 @@
 -- file: main.foreign.fa
--- A lambda in a parameter's default that captures another parameter keeps it, from the first walk of the file: a closure given to that parameter copies its captures (REF021, MEM003)
+-- A lambda in a parameter's default or a pattern's default that captures a parameter keeps it, in every walk of the file: a closure given to that parameter copies its captures (REF021, MEM003). The closed forms alone miss it (closure escape, task 3)
 type Callback = () => Integer
 type Resource = { value: Integer, function destroy = (self) => console.log("drop {self.value}") }
 function nested = (first: Callback, second: Callback = () => first()): Callback => second
@@ -14,4 +14,20 @@ function owning = (value: Integer): Callback => {
 	let resource = Resource { value = value }
 	nested(first = () => resource.value) -- error: MEM003
 }
-console.log(counting(10)(), owning(3)())
+function pattern = (first: Callback): Callback => {
+	let holder: { read: Callback? } = { read = none }
+	let { read = () => first() } = holder
+	read
+}
+function countingPattern = (start: Integer): Callback => {
+	mutable count = start
+	pattern(first = () => {
+		count += 1 -- error: REF021
+		count
+	})
+}
+function owningPattern = (value: Integer): Callback => {
+	let resource = Resource { value = value }
+	pattern(first = () => resource.value) -- error: MEM003
+}
+console.log(counting(10)(), owning(3)(), countingPattern(10)(), owningPattern(3)())

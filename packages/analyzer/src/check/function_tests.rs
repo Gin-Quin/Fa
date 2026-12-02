@@ -601,3 +601,20 @@ fn captured_reference_parameter_names_the_call_and_the_invalidation() {
 		"{messages:#?}"
 	);
 }
+
+#[test]
+fn invalidated_when_binding_is_copied_with_let() {
+	let source = include_str!("../../tests/cases/references/when-binding-invalidated.fa");
+	let (session, file) = analyze_source(source);
+	let message = session
+		.diagnostics(file)
+		.iter()
+		.find(|diagnostic| diagnostic.message.starts_with("`circle` was invalidated"))
+		.map(|diagnostic| diagnostic.message.as_str());
+	assert_eq!(
+		message,
+		Some(
+			"`circle` was invalidated by `shapes.clear` (line 6): read `circle` before `shapes.clear`, or copy what you need with `let`"
+		)
+	);
+}

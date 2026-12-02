@@ -2050,25 +2050,33 @@ impl Walker<'_> {
 
 	/// The bindings of a `when … as` arm whose subject is a place designate
 	/// it, as `use` names do: the whole binding the payload of the `matched`
-	/// member (replacing the subject ends it), a field binding its field.
+	/// member (replacing the subject ends it), a field binding its field. A
+	/// binding of a loaded value (a number…) is a copy, on every engine.
 	pub(crate) fn bind_arm_references(
 		&mut self,
 		binding: NodeId,
 		subject: NodeId,
 		matched: TypeId,
 	) {
+		let tree = Arc::clone(&self.tree);
+		let mut bindings = crate::lower::when::arm_bindings(&tree, &self.a, binding);
+		bindings.retain(|item| !self.is_loaded(self.a.symbols.symbol(item.symbol).ty));
+		if bindings.is_empty() {
+			return;
+		}
 		let Some(subject_place) = self.reference_place(subject) else {
 			return;
 		};
 		let origins = self.reference_origins(subject);
 		// the declared type of the place: a narrowed read is still a union's
-		let declared = (self.place_type(subject_place)).unwrap_or_else(|| self.type_of(subject));
+		let declared = self
+			.place_type(subject_place)
+			.unwrap_or_else(|| self.type_of(subject));
 		let union = matches!(
 			self.s.types.kind(declared),
 			TypeKind::Union(_) | TypeKind::NamedUnion(..)
 		);
-		let tree = Arc::clone(&self.tree);
-		for item in crate::lower::when::arm_bindings(&tree, &self.a, binding) {
+		for item in bindings {
 			let field = item
 				.field
 				.map(|field| self.s.types.syms.intern(tree.name(field)));
@@ -2139,6 +2147,9 @@ impl Walker<'_> {
 			SymbolKind::MutableUse => format!("move it with `reuse {name} = …`"),
 			SymbolKind::Let | SymbolKind::Mutable => {
 				"an iterator reads its collection: ask for a new one with `values()`".to_string()
+			}
+			SymbolKind::PatternBinding => {
+				format!("read `{name}` before `{operation}`, or copy what you need with `let`")
 			}
 			// a call initializer would run again (`people.add(…)` adds another)
 			_ if self.initialized_by_call(entry.decl_node) => format!(

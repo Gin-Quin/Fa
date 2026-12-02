@@ -1566,15 +1566,15 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			}
 		}
 		// a part whose function builds its result in the destination
-		// (`destination.rs`): the parts are appended one after the other,
-		// when no other part runs code (it could read the destination, or
-		// throw, after it grew)
+		// (`destination.rs`, never throws): the parts are appended one after
+		// the other, when nothing else runs code (an argument or another
+		// part could read the destination, or throw, after it grew)
 		let mut builds_in_destination = false;
 		let streams = parts.iter().all(|part| match part {
 			TemplatePart::Text(_) => true,
 			TemplatePart::Expression(node) if self.destination_call(node, place).is_some() => {
 				builds_in_destination = true;
-				true
+				fa_analyzer::syntax::children(self.tree, node).all(|child| self.is_inert(child))
 			}
 			TemplatePart::Expression(node) => self.is_inert(node),
 		});

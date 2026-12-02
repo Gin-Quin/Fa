@@ -145,18 +145,22 @@ function laterGiven = (
 let laterFailed = laterGiven(
 	Later { task = start compute(170), count = none, handle = Handle { descriptor = 24 } }
 	false
-) catch _error => none         -- prints: closed 24
+) catch _error => none           -- prints: closed 24
 console.log(laterFailed is none) -- prints: true
 let laterMade = laterGiven(
 	Later { task = start compute(170), count = 1, handle = none }
 	false
-) catch _error => none        -- prints: 1 0
+) catch _error => none -- prints: 1 0
 -- prints: closed 0
 console.log(laterMade is none) -- prints: false
 type Inner = { handle: Handle }
 type LaterInner = { task: Task<Integer>, count: Integer?, inner: Inner? }
 function laterNested = (
-	{ task, count = try failingCount(), inner { handle } = Inner { handle = Handle { descriptor = 0 } } }: LaterInner
+	{
+		task
+		count = try failingCount()
+		inner { handle } = Inner { handle = Handle { descriptor = 0 } }
+	}: LaterInner
 	fail: Boolean
 ): Task<Integer> throws Failure => {
 	if fail { throw Failure.Failed }
@@ -167,7 +171,7 @@ let nestedGiven = Inner { handle = Handle { descriptor = 25 } }
 let laterNestedFailed = laterNested(
 	LaterInner { task = start compute(180), count = none, inner = nestedGiven }
 	false
-) catch _error => none               -- prints: closed 25
+) catch _error => none                 -- prints: closed 25
 console.log(laterNestedFailed is none) -- prints: true
 type Listed = { task: Task<Integer>, count: Integer?, items: Array<Handle> }
 function listed = (
@@ -181,11 +185,17 @@ function listed = (
 let listedFailed = listed(
 	Listed { task = start compute(190), count = none, items = [Handle { descriptor = 26 }] }
 	false
-) catch _error => none          -- prints: closed 26
+) catch _error => none            -- prints: closed 26
 console.log(listedFailed is none) -- prints: true
 -- the parts drop in the order of the whole value, whoever owns them, after
 -- the body or when a default fails
-type Ordered = { first: Handle, task: Task<Integer>, count: Integer?, second: Handle, third: Handle }
+type Ordered = {
+	first: Handle
+	task: Task<Integer>
+	count: Integer?
+	second: Handle
+	third: Handle
+}
 function orderedOf = (count: Integer?, base: Int32): Ordered => Ordered {
 	first = Handle { descriptor = base }
 	task = start compute(200)
@@ -205,7 +215,7 @@ let orderedMade = ordered(orderedOf(1, 27), false) catch _error => none -- print
 -- prints: closed 29
 -- prints: closed 28
 -- prints: closed 27
-console.log(orderedMade is none) -- prints: false
+console.log(orderedMade is none)                                             -- prints: false
 let orderedFailed = ordered(orderedOf(none, 30), false) catch _error => none -- prints: closed 32
 -- prints: closed 31
 -- prints: closed 30

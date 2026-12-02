@@ -1297,7 +1297,7 @@ impl Walker<'_> {
 					.cloned()
 					.unwrap_or_default(),
 				_ => {
-					owned.push(place);
+					owned.push(self.without_payloads(place));
 					continue;
 				}
 			};
@@ -1323,6 +1323,23 @@ impl Walker<'_> {
 			}
 		}
 		owned
+	}
+
+	/// `place` without its union payload steps (`Step::Payload`, a `when`
+	/// binding's place): a member's fields are the subject's own storage, so
+	/// a move of `subject.field` reaches a read of `subject.Payload(member).field`.
+	fn without_payloads(&mut self, place: PlaceId) -> PlaceId {
+		let steps = self.place_steps(place);
+		if !steps.iter().any(|step| matches!(step, Step::Payload(_))) {
+			return place;
+		}
+		let mut stripped = self.places.root(self.places.get(place).root);
+		for step in steps {
+			if !matches!(step, Step::Payload(_)) {
+				stripped = self.places.child(stripped, step);
+			}
+		}
+		stripped
 	}
 
 	/// The locals reading `symbol` at `node` may run code over: what a local

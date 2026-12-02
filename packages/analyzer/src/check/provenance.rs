@@ -354,10 +354,10 @@ impl Walker<'_> {
 
 	/// The operands whose closures a value without a transfer of its own
 	/// holds: the source of a built-in call (its receiver itself, or the
-	/// argument of a static conversion like `Array.from`), the data of a
-	/// union member, none of a call of a function (its arguments and its
-	/// receiver are answered by its kept parameters, `keep_arguments`),
-	/// every child of anything else.
+	/// argument of a static conversion like `Array.from`), the receiver of a
+	/// method that keeps `self`, none of another call of a function (its
+	/// arguments are answered by its kept parameters), every child of
+	/// anything else.
 	fn operands(&self, node: NodeId) -> Vec<NodeId> {
 		match self.view(node) {
 			View::Call { callee, .. } => {
@@ -367,14 +367,22 @@ impl Walker<'_> {
 					}
 					_ => None,
 				};
-				let static_call = match self.a.call(node).map(|call| call.callee) {
-					Some(Callee::Builtin(id)) => !crate::builtins::get(id).path.contains('#'),
-					// a member of a named union built with its data
-					Some(Callee::Member(_)) => true,
+				let id = match self.a.call(node).map(|call| call.callee) {
+					Some(Callee::Builtin(id)) => id,
+					Some(Callee::Function(declaration)) => {
+						let keeps_self = (self.a.functions.get(&declaration))
+							.and_then(|info| info.params.first())
+							.is_some_and(|param| self.kept_parameters.contains(&param.symbol));
+						return receiver.filter(|_| keeps_self).into_iter().collect();
+					}
 					_ => return Vec::new(),
 				};
-				match receiver {
-					Some(receiver) if !static_call => vec![receiver],
+				match self.view(callee) {
+					View::Access { target, .. } | View::OptionalAccess { target, .. }
+						if crate::builtins::get(id).path.contains('#') =>
+					{
+						vec![target]
+					}
 					_ => self
 						.a
 						.call(node)

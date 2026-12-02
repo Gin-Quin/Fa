@@ -727,35 +727,6 @@ impl Walker<'_> {
 		}
 	}
 
-	/// The receiver of a call of a method that keeps `self`: a method of
-	/// this file whose `self` is kept, or any method of another file when
-	/// the receiver may carry a closure.
-	fn kept_receiver(
-		&mut self,
-		callee: NodeId,
-		kind: Callee,
-		arguments: &[Argument],
-	) -> Option<NodeId> {
-		let (View::Access { target, members } | View::OptionalAccess { target, members }) =
-			self.view(callee)
-		else {
-			return None;
-		};
-		let kept = match kind {
-			Callee::Function(declaration) => self.a.function(declaration).is_some_and(|info| {
-				info.params.len() == arguments.len() + 1
-					&& self.kept_parameters.contains(&info.params[0].symbol)
-			}),
-			Callee::Value => {
-				let method = members.last().map(|member| self.a.resolution(member));
-				matches!(method, Some(Resolution::Local(method)) if self.modules.methods.get(&method) == Some(&true))
-					&& self.carries_closure(self.type_of(target))
-			}
-			_ => false,
-		};
-		kept.then_some(target)
-	}
-
 	/// The arguments given to parameters the callee keeps escape; those given
 	/// to the function-typed parameters of a call of the function being
 	/// walked wait for its kept parameters (`callbacks.rs`).
@@ -771,12 +742,6 @@ impl Walker<'_> {
 			Callee::Function(declaration) => self.kept_may_grow(declaration),
 			_ => false,
 		};
-		// the receiver of a method that keeps `self` escapes as an argument
-		// does (a method of another file may keep it, as a function value
-		// may keep every callback)
-		if let Some(receiver) = self.kept_receiver(callee, kind, arguments) {
-			self.escape_kept_argument(receiver, call, callee, kind, None);
-		}
 		for (param, argument) in params.iter().zip(arguments) {
 			let values = match argument {
 				Argument::Given(value) => std::slice::from_ref(value),

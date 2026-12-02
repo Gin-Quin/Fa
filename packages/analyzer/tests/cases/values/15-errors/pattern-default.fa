@@ -28,9 +28,31 @@ function local = ({ count = do {
 type Second = { action: ((Integer) => Integer)? }
 function lambda = ({ action = (later: Integer) => later + 1 }: Second, later: Integer): Integer => action(later)
 
+-- in a pattern of a function declared in the default, as a type, at compile time
+function nestedOuter = ({ count = do {
+	function inner = ({ count as value = later }: First): Integer => value
+	inner(First { count = none })
+} }: First, later: Integer = count): Integer => count + later
+function deeper = ({ count = do {
+	function inner = ({ count as value = do {
+		function innermost = ({ count as deep = later }: First, value: Integer = 1): Integer => deep + value
+		innermost(First { count = none })
+	} }: First): Integer => value
+	inner(First { count = none })
+} }: First, later: Integer = count): Integer => count + later
+type Value = { value: Integer }
+type Third = { item: Value? }
+function typed = ({ item = Value { value = 7 } }: Third, Value: Integer): Integer => item.value + Value
+function make = (): Integer => 7
+function compileTime = ({ count = @make() }: First, make: Integer): Integer => count + make
+
 console.log(outer(First { count = none })) -- prints: 15
 console.log(outerGiven(First { count = none }, 9)) -- prints: 79
 console.log(local(First { count = none }, 2)) -- prints: 9
+console.log(nestedOuter(First { count = none })) -- prints: 14
+console.log(deeper(First { count = none })) -- prints: 16
+console.log(typed(Third { item = none }, 2)) -- prints: 9
+console.log(compileTime(First { count = none }, 2)) -- prints: 9
 console.log(lambda(Second { action = none }, 2)) -- prints: 3
 console.log(declared(First { count = none }) catch _error => -1) -- prints: -1
 console.log(declared(First { count = 2 }) catch _error => -1) -- prints: 2

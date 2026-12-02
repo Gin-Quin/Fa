@@ -22,3 +22,7 @@ let value = inferred(First { count = none }) -- error: E-ERR-3
 function laterParameter = ({ count = later }: First, later: Integer): Integer => count -- error: E-DECL-1
 function cycle = ({ count = later }: First, later: Integer = count): Integer => count -- error: E-DECL-1
 function nestedLater = ({ inner { count = later } }: Outer, later: Integer): Integer => count -- error: E-DECL-1
+function nestedForward = ({ count = do {
+	function inner = ({ count as value = later }: First): Integer => value -- error: E-DECL-1
+	inner(First { count = none })
+} }: First, later: Integer = count): Integer => count + later

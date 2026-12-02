@@ -314,6 +314,24 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		})
 	}
 
+	/// Drops an environment of copies: its drop function comes first.
+	pub(crate) fn drop_environment(
+		&mut self,
+		environment: PointerValue<'ctx>,
+	) -> Result<(), Error> {
+		let drop = self
+			.builder
+			.build_load(self.pointer_type(), environment, "")?
+			.into_pointer_value();
+		let r#type = self
+			.context
+			.void_type()
+			.fn_type(&[self.pointer_type().into()], false);
+		self.builder
+			.build_indirect_call(r#type, drop, &[environment.into()], "")?;
+		Ok(())
+	}
+
 	/// The layout in which a function binds its capture of `symbol` by
 	/// reference: the place the name designates, or its copy.
 	fn captured_repr(&mut self, symbol: SymbolId) -> Result<Repr, Error> {

@@ -328,11 +328,16 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			evaluated.insert(position, lowered);
 		}
 		let mut arguments: Vec<BasicMetadataValueEnum<'ctx>> = Vec::new();
+		// a local function using locals around it: its environment, which a
+		// copying one owns until the call returns
+		let mut owned_environment = None;
 		if function.lambda {
-			// a local function using locals around it: its environment
 			let (captures, by_reference) = (function.captures.clone(), function.by_reference);
 			let environment = self.build_environment(&captures, by_reference, node)?;
 			arguments.push(environment.into());
+			if !by_reference && !captures.is_empty() {
+				owned_environment = Some(environment);
+			}
 		}
 		for (position, ((repr, has_default), argument)) in
 			params.into_iter().zip(&info.arguments).enumerate()
@@ -426,6 +431,9 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			Some(super::tasks::TaskCall::Result(raw)) => raw,
 			None => self.plain_call(&function, node, info, value, &arguments)?,
 		};
+		if let Some(environment) = owned_environment {
+			self.drop_environment(environment)?;
+		}
 		for write_back in write_backs {
 			self.write_back(write_back)?;
 		}

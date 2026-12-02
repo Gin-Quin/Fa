@@ -39,14 +39,20 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		while let Some(node) = stack.pop() {
 			if let Resolution::Local(symbol) = self.analysis.resolution(NodeId::new(node)) {
 				let data = self.analysis.symbols.symbol(symbol);
-				let variable = !matches!(
-					data.kind,
-					SymbolKind::Function | SymbolKind::Type | SymbolKind::Namespace
-				);
 				// declared outside the lambda, in a function or a top-level
 				// block (the file's own locals are globals)
 				let declared = self.tree.spans[data.decl_node.index()];
 				let outside = declared.start < span.start || declared.start >= span.end;
+				// a local function that copies: its closure, unless the
+				// lambda is inside it
+				let variable = match data.kind {
+					SymbolKind::Function => {
+						let decl = data.decl_node;
+						let inside = declared.start <= span.start && declared.end >= span.end;
+						!inside && self.copies_at_declaration(decl)
+					}
+					kind => !matches!(kind, SymbolKind::Type | SymbolKind::Namespace),
+				};
 				if variable && outside && self.is_block_local(symbol) && !captures.contains(&symbol)
 				{
 					captures.push(symbol);
@@ -312,6 +318,78 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			}
 			pointer
 		})
+	}
+
+	/// Whether the local function declared by `declaration` copies what it
+	/// captures (it escapes): it then takes its copies where it is declared
+	/// (defining-functions.md, "Closures"), a closure in the slot of its
+	/// name, which its direct calls lend and its values copy, and which the
+	/// functions inside its scope capture like a local.
+	fn copies_at_declaration(&mut self, declaration: NodeId) -> bool {
+		self.analysis
+			.functions
+			.get(&declaration)
+			.is_some_and(|info| {
+				info.generics.is_empty() && self.analysis.escapes.contains(&info.lambda)
+			})
+			&& self
+				.analysis
+				.symbols
+				.symbol_of_decl(declaration)
+				.is_some_and(|symbol| self.is_block_local(symbol))
+			&& self.analysis.functions[&declaration]
+				.captures
+				.clone()
+				.into_iter()
+				.any(|symbol| self.is_block_local(symbol))
+	}
+
+	/// A local function declared ([`Self::copies_at_declaration`]).
+	pub(crate) fn copy_local_function(&mut self, declaration: NodeId) -> Result<Val<'ctx>, Error> {
+		let Some(symbol) = self.analysis.symbols.symbol_of_decl(declaration) else {
+			return Ok(Val::void());
+		};
+		if self.frame.is_none() || !self.copies_at_declaration(declaration) {
+			return Ok(Val::void());
+		}
+		let closure = self.function_value(declaration, declaration)?;
+		let closure = self.take(closure, None)?;
+		// dropped at the end of its scope (each turn of a loop)
+		let slot = self.alloca(closure.repr, "copied_function")?;
+		self.builder
+			.build_store(slot.pointer, closure.value.expect("a closure"))?;
+		self.cleanups
+			.borrow_mut()
+			.push(super::ownership::Cleanup::Local(slot));
+		self.slots.insert(symbol, slot);
+		Ok(Val::void())
+	}
+
+	/// The environment a copying local function took where it is declared,
+	/// when its closure is in reach: lent, or a copy (`copy`).
+	pub(crate) fn copied_environment(
+		&mut self,
+		declaration: NodeId,
+		copy: bool,
+	) -> Result<Option<PointerValue<'ctx>>, Error> {
+		let Some(&slot) = self
+			.analysis
+			.symbols
+			.symbol_of_decl(declaration)
+			.and_then(|symbol| self.slots.get(&symbol))
+		else {
+			return Ok(None);
+		};
+		let mut closure = self.load(slot)?;
+		if copy {
+			closure = self.emit_copy(closure)?;
+		}
+		let pair = closure.value.expect("a closure").into_struct_value();
+		Ok(Some(
+			self.builder
+				.build_extract_value(pair, 1, "")?
+				.into_pointer_value(),
+		))
 	}
 
 	/// Drops an environment of copies: its drop function comes first.
@@ -609,7 +687,10 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				function.captures.clone(),
 				function.by_reference,
 			);
-			let environment = self.build_environment(&captures, by_reference, node)?;
+			let environment = match self.copied_environment(key, true)? {
+				Some(environment) => environment,
+				None => self.build_environment(&captures, by_reference, node)?,
+			};
 			let entry = self.async_value_entry(
 				&function,
 				target.as_global_value().as_pointer_value(),

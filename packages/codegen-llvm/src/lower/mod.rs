@@ -2876,7 +2876,8 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 					this.compound_assignment(node, op, target, value)
 				})
 			}
-			View::Function { .. } | View::TypeDecl { .. } => Ok(Val::void()),
+			View::Function { .. } => self.copy_local_function(node),
+			View::TypeDecl { .. } => Ok(Val::void()),
 			View::If {
 				condition,
 				then_body,

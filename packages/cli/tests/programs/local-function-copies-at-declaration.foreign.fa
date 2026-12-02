@@ -1,0 +1,60 @@
+-- A local function that copies what it captures takes its copies where it is declared (defining-functions.md, "Closures"), on every engine: its direct calls, its values and the callbacks calling it read the values of the declaration, even after the captured local is assigned again; in a loop each turn takes its own, and its copies and the resource beside it are dropped once (natively the direct calls rebuilt the environment from the current locals)
+type Resource = { value: Integer, function destroy = (self) => console.log("drop {self.value}") }
+mutable readers: Array<() => Integer> = []
+function renamed = () => {
+	mutable count = 10
+	function read = (): Integer => count
+	function alias = read
+	count = 20
+	console.log(alias(), read())
+}
+renamed()
+function stored = () mutates readers => {
+	mutable count = 10
+	function read = (): Integer => count
+	readers.push(read)
+	count = 20
+	console.log(read(), count)
+}
+stored()
+function twice = () => {
+	mutable text = "first {readers.length}"
+	function read = (): String => text
+	let kept = [read]
+	console.log(read())
+	text = "second {readers.length}"
+	console.log(read(), kept[0](), text)
+}
+twice()
+function nested = (): Integer => {
+	mutable count = 7
+	function read = (): Integer => count
+	function alias = read
+	count = 8
+	[1].map((other) => other + read()).sum() + alias()
+}
+console.log(nested())
+for index in 1..3 {
+	mutable count = index * 10
+	let resource = Resource { value = index }
+	let value = resource.value
+	function read = (): Integer => count + value
+	readers.push(read)
+	count += 5
+	console.log(read(), count)
+}
+for reader in readers {
+	console.log(reader())
+}
+-- prints: 10 10
+-- prints: 10 20
+-- prints: first 1
+-- prints: first 1 first 1 second 1
+-- prints: 15
+-- prints: 11 15
+-- prints: drop 1
+-- prints: 22 25
+-- prints: drop 2
+-- prints: 10
+-- prints: 11
+-- prints: 22

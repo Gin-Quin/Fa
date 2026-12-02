@@ -376,15 +376,24 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				_ => return Err(self.unsupported(node.index(), "these arguments")),
 			}
 		}
-		// a local function using locals around it: its environment, built
-		// once every argument is evaluated (an argument may throw), which a
-		// copying one owns until the call returns
+		// a local function using locals around it: its environment, once
+		// every argument is evaluated (an argument may throw). A copying one
+		// lends the copies it took where it is declared, or gives a started
+		// call its own; one built here is owned until the call returns
 		let mut owned_environment = None;
 		if function.lambda {
 			let (captures, by_reference) = (function.captures.clone(), function.by_reference);
-			let environment = self.build_environment(&captures, by_reference, node)?;
+			let started = self.is_started_call(node);
+			let (environment, owned) =
+				match self.copied_environment(function.declaration, started)? {
+					Some(environment) => (environment, started),
+					None => (
+						self.build_environment(&captures, by_reference, node)?,
+						!by_reference && !captures.is_empty(),
+					),
+				};
 			arguments.insert(0, environment.into());
-			if !by_reference && !captures.is_empty() {
+			if owned {
 				owned_environment = Some(environment);
 			}
 		}

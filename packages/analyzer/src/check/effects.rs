@@ -1775,11 +1775,13 @@ impl Walker<'_> {
 						.into_iter()
 						.filter_map(|place| self.place_symbol(place))
 						.any(|symbol| !self.is_function_local(symbol));
+					let receivers = self.callee_receiver_places(callee);
 					for argument in &info.arguments {
 						if let Argument::Given(value) = argument {
 							if outside {
 								self.task_stored(*value);
 							}
+							self.store_item_closures(&receivers, *value);
 							// an item stored is a copy, maybe a move (moves.rs)
 							self.note_copy_site(*value);
 						}

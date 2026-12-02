@@ -31,6 +31,8 @@ use crate::check::Walker;
 use crate::diagnostics::codes::values::{
 	E_DST_1, E_DST_2, E_DST_3, E_DST_4, E_DST_5, E_DST_7, E_OPT_1,
 };
+use crate::flow::values::{CallableOrigin, ClosureOrigin, ValueOrigins};
+use crate::flow::{Identity, Step};
 use crate::ids::{NodeId, SymbolId, TypeId};
 use crate::symbols::{DeclState, SymbolKind};
 use crate::syntax::{self, BindingKind, Name, View};
@@ -76,6 +78,7 @@ impl Walker<'_> {
 		let mut names = PatternNames::default();
 		self.destructure(pattern, actual, symbol_kind, Some(value), &mut names);
 		self.copy_pattern_bindings(pattern, Some(value), false);
+		self.bind_pattern_closures(pattern, self.evaluated_origins(value).copied());
 		self.note_destructuring_binding(kind, pattern, value);
 		self.memo(n, |_| TypeId::VOID)
 	}
@@ -134,6 +137,73 @@ impl Walker<'_> {
 			let diagnostic =
 				self.diagnostic(&crate::diagnostics::codes::advanced::MEM003, node, message);
 			self.report_flow(diagnostic);
+		}
+	}
+
+	/// The closures the bindings of a pattern hold (decided by Fable,
+	/// 2026-12-02: silence inherits): each binding that may carry a closure
+	/// stores those of its source, projected by its field or position and
+	/// joined with its default's (a default's closures escape, as a `let`'s
+	/// value), recursively; a rest holds the whole source. A `when … as`
+	/// binding without a pattern reads its field of the subject, or all of it.
+	pub(super) fn bind_pattern_closures(&mut self, pattern: NodeId, source: ValueOrigins) {
+		let Some(info) = self.a.patterns.get(&pattern).cloned() else {
+			for binding in crate::lower::when::arm_bindings(&self.tree, &self.a, pattern) {
+				let origins = match binding.field {
+					Some(field) => {
+						let field = self.s.types.syms.intern(self.tree.name(field));
+						self.project_origins(source.clone(), Step::Field(field))
+					}
+					None => source.clone(),
+				};
+				self.store_binding_closures(binding.symbol, origins);
+			}
+			return;
+		};
+		for (position, element) in info.elements.iter().enumerate() {
+			let step = match element.field {
+				Some(field) => Step::Field(field),
+				None => Step::Index(Identity::Exact(position as i64)),
+			};
+			let mut origins = self.project_origins(source.clone(), step);
+			if let Some(default) = element.default {
+				self.escape_closures(self.evaluated_origin_id(default), default);
+				origins.join(&self.evaluated_origins(default).copied());
+			}
+			match element.binding {
+				PatternBinding::Symbol(symbol) => self.store_binding_closures(symbol, origins),
+				PatternBinding::Nested(nested) => self.bind_pattern_closures(nested, origins),
+				PatternBinding::None => {}
+			}
+		}
+		if let Some((rest, _)) = info.rest {
+			self.store_binding_closures(rest, source);
+		}
+	}
+
+	/// The closures a pattern of a loop binds: those of an item of `iterable`.
+	pub(super) fn bind_item_closures(&mut self, pattern: NodeId, iterable: NodeId) {
+		let source = self.evaluated_origins(iterable).copied();
+		let item = self.project_origins(source, Step::Index(Identity::Unknown));
+		self.bind_pattern_closures(pattern, item);
+	}
+
+	/// The closures a parameter holds: its caller's.
+	pub(super) fn parameter_closures(&mut self, symbol: SymbolId) -> ValueOrigins {
+		let mut origins = ValueOrigins::owned();
+		if self.is_closure_parameter(symbol) {
+			origins.closures.push(ClosureOrigin {
+				projection: Vec::new(),
+				callable: CallableOrigin::Parameter(symbol),
+			});
+		}
+		origins
+	}
+
+	fn store_binding_closures(&mut self, symbol: SymbolId, origins: ValueOrigins) {
+		if self.carries_closure(self.a.symbols.symbol(symbol).ty) {
+			let place = self.symbol_place(symbol);
+			self.store_origins(vec![place], origins);
 		}
 	}
 
@@ -569,24 +639,6 @@ impl Walker<'_> {
 			for symbol in symbols {
 				self.bind_pattern_value(symbol, None);
 			}
-		}
-		// a default is stored in its binding, as a `let` would: its closures
-		// escape, and keeping the binding keeps the callbacks it may hold
-		let defaults: Vec<(SymbolId, NodeId)> = self
-			.a
-			.patterns
-			.get(&pattern)
-			.into_iter()
-			.flat_map(|info| &info.elements)
-			.filter_map(|element| match (element.binding, element.default) {
-				(PatternBinding::Symbol(symbol), Some(default)) => Some((symbol, default)),
-				_ => None,
-			})
-			.collect();
-		for (symbol, default) in defaults {
-			self.escape_closures(self.evaluated_origin_id(default), default);
-			let place = self.symbol_place(symbol);
-			self.store_value_origins(vec![place], default);
 		}
 	}
 

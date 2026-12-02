@@ -1124,6 +1124,8 @@ impl Walker<'_> {
 			if let Some(pattern) = param.pattern {
 				let mut names = super::destructuring::PatternNames::default();
 				self.destructure(pattern, body_ty, SymbolKind::Let, None, &mut names);
+				let source = self.parameter_closures(symbol);
+				self.bind_pattern_closures(pattern, source);
 			}
 			params.push((
 				FnParam {

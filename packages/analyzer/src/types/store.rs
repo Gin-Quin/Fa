@@ -885,10 +885,6 @@ impl TypeStore {
 			TypeKind::Collection(_, item, key) => {
 				self.holds_move_only(item, holds, seen) || self.holds_move_only(key, holds, seen)
 			}
-			// an iterator yields what its source holds
-			TypeKind::Iterator(item, _) if holds == Holds::Closure => {
-				self.holds_move_only(item, holds, seen)
-			}
 			TypeKind::Tuple(list) | TypeKind::Union(list) => self
 				.list_items(list)
 				.iter()

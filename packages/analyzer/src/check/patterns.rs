@@ -219,7 +219,6 @@ impl Walker<'_> {
 				self.bind_pattern(binding, matched);
 				self.note_pattern_binding_roots(binding, subject);
 				self.bind_arm_references(binding, subject, matched);
-				self.bind_pattern_closures(binding, self.evaluated_origins(subject).copied());
 			}
 			if statement {
 				self.check_stmt(arm.value);

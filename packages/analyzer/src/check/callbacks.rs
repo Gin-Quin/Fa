@@ -118,8 +118,15 @@ impl Walker<'_> {
 						.parent(parent)
 						.is_some_and(|call| matches!(self.view(call), View::Call { .. }));
 				}
-				View::Call { .. } | View::Function { .. } | View::ExportFunction { .. } => {
-					return true;
+				// `read<Integer>` is the function, not a call of it
+				View::Call { .. } if self.is_generic_application(parent) => {}
+				View::Call { .. } => return true,
+				// the value of a `function` declaration: its own lambda, or
+				// another function it renames (its uses are the alias's)
+				View::Function { .. } | View::ExportFunction { .. } => {
+					return matches!(self.view(n), View::Lambda { .. })
+						|| matches!(self.a.resolution(n), Resolution::Local(symbol)
+							if self.a.symbols.symbol(symbol).kind == SymbolKind::Function);
 				}
 				_ => return false,
 			}
@@ -128,12 +135,21 @@ impl Walker<'_> {
 		false
 	}
 
+	/// Whether the call `n` applies generic arguments (`read<Integer>`).
+	fn is_generic_application(&self, n: NodeId) -> bool {
+		syntax::is_angle_application(&self.tree, n)
+			|| self
+				.a
+				.has_flags(n, crate::analysis::NodeFlags::GENERIC_APPLICATION)
+	}
+
 	/// The closure an argument designates, through the wrappers of a direct
 	/// position ([`Self::is_direct_use`]).
 	fn direct_operand(&self, mut n: NodeId) -> NodeId {
 		loop {
 			n = match self.view(n) {
 				View::Group(inner) | View::Try(inner) => inner,
+				View::Call { callee, .. } if self.is_generic_application(n) => callee,
 				View::Assignment {
 					value: Some(value), ..
 				} => value,

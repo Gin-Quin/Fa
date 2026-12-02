@@ -328,17 +328,6 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			evaluated.insert(position, lowered);
 		}
 		let mut arguments: Vec<BasicMetadataValueEnum<'ctx>> = Vec::new();
-		// a local function using locals around it: its environment, which a
-		// copying one owns until the call returns
-		let mut owned_environment = None;
-		if function.lambda {
-			let (captures, by_reference) = (function.captures.clone(), function.by_reference);
-			let environment = self.build_environment(&captures, by_reference, node)?;
-			arguments.push(environment.into());
-			if !by_reference && !captures.is_empty() {
-				owned_environment = Some(environment);
-			}
-		}
 		for (position, ((repr, has_default), argument)) in
 			params.into_iter().zip(&info.arguments).enumerate()
 		{
@@ -385,6 +374,18 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					arguments.push(array.value.expect("an array").into());
 				}
 				_ => return Err(self.unsupported(node.index(), "these arguments")),
+			}
+		}
+		// a local function using locals around it: its environment, built
+		// once every argument is evaluated (an argument may throw), which a
+		// copying one owns until the call returns
+		let mut owned_environment = None;
+		if function.lambda {
+			let (captures, by_reference) = (function.captures.clone(), function.by_reference);
+			let environment = self.build_environment(&captures, by_reference, node)?;
+			arguments.insert(0, environment.into());
+			if !by_reference && !captures.is_empty() {
+				owned_environment = Some(environment);
 			}
 		}
 		if let Some(sig) = sig {

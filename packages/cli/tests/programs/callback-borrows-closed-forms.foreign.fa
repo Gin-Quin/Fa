@@ -1,4 +1,4 @@
--- A callback borrows when every use of it is a direct use (closed forms, decided by Fable, 2026-12-02): forwarded to a parameter that is only called, by position and by name, through parentheses and a `do` block's value, through mutual recursion, from a nested callback calling the parameter, and as a block-level function passed on (reading: a function that writes declares it in its type). Its writes reach the caller's variables, and a captured resource is destroyed once
+-- A callback borrows when every use of it is a direct use (closed forms, decided by Fable, 2026-12-02): forwarded to a parameter that is only called, by position and by name, through parentheses and a `do` block's value, through mutual recursion, from a nested callback calling the parameter, a generic block-level function called through its application (`pick<Integer>(3)`), and as a block-level function passed on (reading: a function that writes declares it in its type). Its writes reach the caller's variables, and a captured resource is destroyed once
 type Callback = () => Integer
 type Resource = { value: Integer, function destroy = (self) => console.log("drop {self.value}") }
 function apply = (read: Callback): Integer => read()
@@ -41,7 +41,8 @@ for index in 1..3 {
 		viaDo(() => resource.value)
 	)
 	function read = (): Integer => resource.value * 10
-	console.log(chain(read), odd(1, read))
+	function pick = <T>(_value: T): Integer => resource.value + value
+	console.log(chain(read), odd(1, read), pick<Integer>(3))
 }
 function run = () => {
 	let resource = Resource { value = 7 }
@@ -51,11 +52,11 @@ function run = () => {
 run()
 -- prints: 23 13 32 16 16
 -- prints: 2 1 5 1
--- prints: 20 10
+-- prints: 20 10 17
 -- prints: drop 1
 -- prints: 43 23 52 26 26
 -- prints: 4 2 7 2
--- prints: 40 20
+-- prints: 40 20 28
 -- prints: drop 2
 -- prints: 16 8 19 8
 -- prints: drop 7

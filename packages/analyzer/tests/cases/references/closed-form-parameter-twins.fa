@@ -1,5 +1,5 @@
 -- file: main.foreign.fa
--- A parameter named anywhere but as a callee or a direct argument is stored (closed forms, decided by Fable, 2026-12-02): a callback given to it escapes, and can't own a unique value (MEM003). The ways of naming it: a shorthand field, a template, a spread, a composition (`then`), another parameter's default value, a local alias, an argument of a started call; a lambda given to a started call is borrowed by the task (CONC018)
+-- A parameter named anywhere but as a callee or a direct argument is stored (closed forms, decided by Fable, 2026-12-02): a callback given to it escapes, and can't own a unique value (MEM003). The ways of naming it: a shorthand field, a template, a spread, a composition (`then`), another parameter's default value, a local alias, a `function` alias, an argument of a started call; a generic application (`read<Integer>`) is the function, not a call of it; a lambda given to a started call is borrowed by the task (CONC018)
 type Callback = () => Integer
 type Resource = { value: Integer, function destroy = (self) => console.log("drop {self.value}") }
 type Holder = { read: Callback }
@@ -51,4 +51,31 @@ function aliased = (read: Callback): Callback => {
 function makeAliased = (): Callback => {
 	let resource = Resource { value = 9 }
 	aliased(() => resource.value) -- error: MEM003
+}
+function renamed = (read: Callback): Callback => {
+	function alias = read
+	alias
+}
+function makeRenamed = (): Callback => {
+	let resource = Resource { value = 10 }
+	renamed(() => resource.value) -- error: MEM003
+}
+function renamedWrites = (): Integer => {
+	mutable count = 0
+	renamed(() => {
+		count += 1 -- error: REF021
+		count
+	})()
+}
+type Reader = (Integer) => Integer
+function keepReader = (read: Reader): Reader => read
+function makeApplied = (): Reader => {
+	let resource = Resource { value = 11 }
+	function read = <T>(_value: T): Integer => resource.value
+	read<Integer> -- error: MEM003
+}
+function makeKeptApplied = (): Reader => {
+	let resource = Resource { value = 12 }
+	function read = <T>(_value: T): Integer => resource.value
+	keepReader(read<Integer>) -- error: MEM003
 }

@@ -310,6 +310,9 @@ pub struct BodyCx {
 	/// The places changed by the calls walked, in order (`effects.rs`): an
 	/// assignment checks those of its own calls against its target.
 	pub value_changes: Vec<effects::ValueChange>,
+	/// Inside an operand that is not evaluated (`Type<…>`, `structural.rs`):
+	/// nothing it names runs, so no task is cancelled (`tasks.rs`).
+	pub unevaluated: bool,
 }
 
 impl BodyCx {
@@ -326,6 +329,7 @@ impl BodyCx {
 			inside_loop: false,
 			provides: Vec::new(),
 			value_changes: Vec::new(),
+			unevaluated: false,
 		}
 	}
 }

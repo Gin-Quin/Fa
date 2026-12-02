@@ -56,6 +56,14 @@ async function typeOnly = (): Integer => {
 	await task catch _error => -1 -- warning: W-ERR-2
 }
 
+async function typeOnlyNested = (): Integer => {
+	let task = start compute()
+	function stop = () => task.cancel()
+	function inspect = () => console.log(@typeToString(Type<(stop)>))
+	inspect()
+	await task catch _error => -1 -- warning: W-ERR-2
+}
+
 async function otherTask = (): Integer => {
 	let task = start compute()
 	let other = start compute()

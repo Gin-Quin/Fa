@@ -72,6 +72,15 @@ async function typeOnly = (): Integer => {
 	await task
 }
 
+-- in parentheses, in a function that only names it in a type
+async function typeOnlyGrouped = (): Integer => {
+	let task = start compute()
+	function stop = () => task.cancel()
+	function inspect = () => console.log(@typeToString(Type<(stop)>))
+	inspect()
+	await task
+}
+
 console.log(await inWatch()) -- prints: -1
 console.log(await inLocalFunction()) -- prints: -1
 console.log(await inCallback()) -- prints: -1
@@ -82,4 +91,6 @@ console.log(await inStartedBlock()) -- prints: -1
 console.log(await nested()) -- prints: -1
 console.log(await kept()) -- prints: 8
 console.log(await typeOnly()) -- prints: () => Void
+-- prints: 8
+console.log(await typeOnlyGrouped()) -- prints: () => Void
 -- prints: 8

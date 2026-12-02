@@ -29,3 +29,11 @@ let inStartedBlock = start compute()
 let other = start do { inStartedBlock.cancel() }
 await other
 console.log(await inStartedBlock catch _error => -1) -- prints: -1
+
+-- a function first named in a type, whose body is walked there, cancels
+-- where it is called
+let named = start compute()
+console.log(@typeToString(Type<stopNamed>)) -- prints: () => Void
+stopNamed()
+console.log(await named catch _error => -1) -- prints: -1
+function stopNamed = () => named.cancel()

@@ -101,6 +101,13 @@ function watchCallsCapturingValue = (holder: Holder): Integer => {
 	let tasks = holder.tasks             -- error: MEM002
 	tasks.length
 }
+function derivedReadsThroughAlias = (holder: Holder): Integer => {
+	use view = holder
+	derived count = view.tasks.length
+	let other = holder                   -- error: MEM002
+	console.log(count)
+	other.tasks.length
+}
 function secondWatchAlive = (tasks: Array<Task<Integer>>): Integer => {
 	do {
 		watch {
@@ -151,4 +158,4 @@ console.log(aliasOfField(Holder { tasks = [start compute(1)] }), aliasOnOneBranc
 console.log(await startedBefore([start compute(1)]), watchBefore([]).tasks.length)
 console.log(derivedBefore([]).tasks.length, functionValueBefore([]))
 console.log(argumentBefore([]), loopItem([]), await combinator())
-console.log(watchReadsMovedField(Holder { tasks = [] }), watchCallsCapturingValue(Holder { tasks = [] }), secondWatchAlive([]), keptSubscription([]), subscriptionStopped([], true), await startedCall([]))
+console.log(watchReadsMovedField(Holder { tasks = [] }), watchCallsCapturingValue(Holder { tasks = [] }), derivedReadsThroughAlias(Holder { tasks = [] }), secondWatchAlive([]), keptSubscription([]), subscriptionStopped([], true), await startedCall([]))

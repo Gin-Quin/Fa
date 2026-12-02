@@ -1233,10 +1233,13 @@ impl Walker<'_> {
 		while let Some(node) = pending.pop() {
 			if let Some(root) = self.field_chain_root(node)
 				&& root != self.strip_groups(node)
-				&& let Resolution::Local(owner) = self.a.resolution(root)
+				&& let Resolution::Local(local) = self.a.resolution(root)
 			{
+				// through an alias: the owners it designates
 				let places = self.places_of(node);
-				reads.add(owner, &places);
+				for owner in self.owner_roots(local) {
+					reads.add(owner, &places);
+				}
 				continue;
 			}
 			if let Resolution::Local(symbol) = self.a.resolution(node) {

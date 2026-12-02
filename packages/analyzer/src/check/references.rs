@@ -1987,12 +1987,29 @@ impl Walker<'_> {
 			.functions
 			.get(&function)
 			.is_some_and(|info| self.a.escapes.contains(&info.lambda));
+		// what it reads where it is: everything when it is declared outside
+		// the function calling it, else what it reaches through such a function
+		let outer = self
+			.a
+			.functions
+			.get(&function)
+			.and_then(|info| info.symbol)
+			.is_some_and(|declared| self.is_captured(declared));
+		let through = self
+			.called_captures
+			.get(&function)
+			.cloned()
+			.unwrap_or_default();
 		for symbol in captures {
 			if self.is_captured(symbol)
 				&& let Some(cx) = self.body.functions.last_mut()
-				&& !cx.captures.contains(&symbol)
 			{
-				cx.captures.push(symbol);
+				if !cx.captures.contains(&symbol) {
+					cx.captures.push(symbol);
+				}
+				if (outer || through.contains(&symbol)) && !cx.called_captures.contains(&symbol) {
+					cx.called_captures.push(symbol);
+				}
 			}
 			// a captured task (worker's handle, resource) moved away since
 			if !(owns_captures && self.is_moved_handle(self.a.symbols.symbol(symbol).ty))

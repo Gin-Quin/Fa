@@ -3085,14 +3085,22 @@ impl Walker<'_> {
 			if let Some(info) = self.a.functions.get_mut(&key) {
 				info.captures = cx.captures.clone();
 			}
+			if !cx.called_captures.is_empty() {
+				self.called_captures.insert(key, cx.called_captures.clone());
+			}
 		}
 		self.note_lambda_captures(lambda, &cx.captures);
 		for &symbol in &cx.captures {
 			if self.is_captured(symbol)
 				&& let Some(parent) = self.body.functions.last_mut()
-				&& !parent.captures.contains(&symbol)
 			{
-				parent.captures.push(symbol);
+				if !parent.captures.contains(&symbol) {
+					parent.captures.push(symbol);
+				}
+				if cx.called_captures.contains(&symbol) && !parent.called_captures.contains(&symbol)
+				{
+					parent.called_captures.push(symbol);
+				}
 			}
 		}
 		let writes: Vec<(SymbolId, NodeId)> = cx

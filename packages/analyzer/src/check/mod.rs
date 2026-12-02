@@ -169,6 +169,11 @@ pub struct FnCx {
 	pub uncovered: bool,
 	/// The locals of enclosing functions it reads or writes (`FnInfo::captures`).
 	pub captures: Vec<SymbolId>,
+	/// Those of its captures that a local function declared outside it reads
+	/// when it calls it (directly, or through a function declared inside it):
+	/// that function reads them where they are, not a copy of this one
+	/// (`CONC017`, tasks.rs).
+	pub called_captures: Vec<SymbolId>,
 	/// Its declared requirements, in signature order (`requirements.rs`).
 	pub requires: Vec<(crate::types::Requirement, SymbolId)>,
 	/// A single-expression named function infers the requirements of its calls.
@@ -217,6 +222,7 @@ impl FnCx {
 			signature_node: None,
 			uncovered: false,
 			captures: Vec::new(),
+			called_captures: Vec::new(),
 			requires: Vec::new(),
 			infers_requires: false,
 			inferred_requires: Vec::new(),
@@ -593,6 +599,9 @@ pub struct Walker<'s> {
 	/// The captured locals each closure writes, with the write (by lambda
 	/// node): `REF021` if it escapes.
 	pub(crate) closure_writes: FxHashMap<NodeId, Vec<(SymbolId, NodeId)>>,
+	/// The captures each function reaches through a local function declared
+	/// outside it (`FnCx::called_captures`), by lambda and declaration node.
+	pub(crate) called_captures: FxHashMap<NodeId, Vec<SymbolId>>,
 	/// The locals each node reads (`moves.rs`): a name, a name through a
 	/// `use` alias or `when ... as` binding, a call of a local function that
 	/// captures them.
@@ -837,6 +846,7 @@ pub fn analyze(session: &mut Session, file: FileId) {
 		thrown_values: Vec::new(),
 		effect_types: FxHashMap::default(),
 		closure_writes: FxHashMap::default(),
+		called_captures: FxHashMap::default(),
 		rejected_effect_roots: rustc_hash::FxHashSet::default(),
 		modules: modules::ModuleState::default(),
 		comptime_evaluated: rustc_hash::FxHashSet::default(),

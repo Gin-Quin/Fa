@@ -1297,7 +1297,7 @@ impl Walker<'_> {
 				});
 				let assignable = match self.a.resolution(n) {
 					// a `use` alias or a `for` variable writes the place it designates
-					Resolution::Local(symbol) if self.is_alias(symbol) => {
+					Resolution::Local(symbol) if self.is_reference_symbol(symbol) => {
 						self.alias_writable(symbol)
 					}
 					Resolution::Local(symbol) => {

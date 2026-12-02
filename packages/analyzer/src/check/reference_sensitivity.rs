@@ -61,7 +61,7 @@ impl Walker<'_> {
 					}
 					View::Assignment { target, .. } | View::CompoundAssignment { target, .. } => {
 						if let Resolution::Local(symbol) = self.a.resolution(target)
-							&& self.is_alias(symbol)
+							&& self.is_reference_symbol(symbol)
 						{
 							roots.push(self.type_of(target));
 						}

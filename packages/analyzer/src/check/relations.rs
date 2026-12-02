@@ -1316,25 +1316,6 @@ impl Walker<'_> {
 		self.relations.by_type.get(&(ty, sym)).copied()
 	}
 
-	/// Whether a symbol designates an element of a collection: a `use`, a
-	/// loop variable over a collection, a parameter typed `T in c`.
-	pub(crate) fn is_reference_symbol(&self, symbol: SymbolId) -> bool {
-		let entry = self.a.symbols.symbol(symbol);
-		match entry.kind {
-			SymbolKind::Use | SymbolKind::MutableUse | SymbolKind::LoopVariable { copy: false } => {
-				true
-			}
-			SymbolKind::Parameter { .. } => match self.view(entry.decl_node) {
-				View::Assignment {
-					annotation: Some(annotation),
-					..
-				} => self.contains_reference_type(annotation),
-				_ => false,
-			},
-			_ => false,
-		}
-	}
-
 	/// Whether a type expression contains stored references before erasure.
 	/// Follow resolved alias declarations (including imported summaries), not
 	/// structural TypeIds: `Array<Node in nodes>` and `Array<Node>` erase to

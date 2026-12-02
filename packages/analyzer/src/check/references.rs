@@ -1925,10 +1925,7 @@ impl Walker<'_> {
 		{
 			cx.captures.push(symbol);
 		}
-		if !matches!(kind, SymbolKind::Use | SymbolKind::MutableUse)
-			&& !self.reference_parameters.contains_key(&symbol)
-			&& !self.iterator_locals.contains_key(&symbol)
-		{
+		if !self.read_checks_validity(symbol) {
 			return;
 		}
 		// a module-level reference outside the top-level code of its file
@@ -2023,13 +2020,32 @@ impl Walker<'_> {
 					self.diagnostic(&crate::diagnostics::codes::advanced::MEM002, n, message);
 				self.report_flow(diagnostic);
 			}
-			let kind = self.a.symbols.symbol(symbol).kind;
-			if matches!(kind, SymbolKind::Use | SymbolKind::MutableUse)
-				|| self.iterator_locals.contains_key(&symbol)
-			{
+			if self.read_checks_validity(symbol) {
 				self.check_reference_valid(n, symbol, Some(function));
 			}
 		}
+	}
+
+	/// Whether a name designates a reference: a `use` or `mutable use`, a loop
+	/// variable over a collection, a parameter typed `T in c`. The one
+	/// predicate of the checks that ask this of a name.
+	pub(crate) fn is_reference_symbol(&self, symbol: SymbolId) -> bool {
+		matches!(
+			self.a.symbols.symbol(symbol).kind,
+			SymbolKind::Use | SymbolKind::MutableUse | SymbolKind::LoopVariable { copy: false }
+		) || self.reference_parameters.contains_key(&symbol)
+	}
+
+	/// Whether a read of `symbol` (direct, or by a function that captures it)
+	/// checks that it is still valid: a reference, or an iterator. A loop
+	/// variable is not: what would invalidate it is refused (`REF012`).
+	fn read_checks_validity(&self, symbol: SymbolId) -> bool {
+		let loop_variable = matches!(
+			self.a.symbols.symbol(symbol).kind,
+			SymbolKind::LoopVariable { .. }
+		);
+		self.is_reference_symbol(symbol) && !loop_variable
+			|| self.iterator_locals.contains_key(&symbol)
 	}
 
 	/// `REF001`/`REF002` when the reference `symbol`, read at `n` (or by the
@@ -2537,7 +2553,7 @@ impl Walker<'_> {
 			}
 			_ => return None,
 		};
-		self.is_alias(symbol).then_some(symbol)
+		self.is_reference_symbol(symbol).then_some(symbol)
 	}
 
 	/// When a lookup finds nothing, for the message of `REF022`.

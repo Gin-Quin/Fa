@@ -2973,15 +2973,6 @@ impl Walker<'_> {
 
 	// ── aliases ───────────────────────────────────────────────────────────
 
-	/// Whether a symbol designates another place: a `use`, a `mutable use`,
-	/// a `for` variable over a collection.
-	pub(crate) fn is_alias(&self, symbol: SymbolId) -> bool {
-		matches!(
-			self.a.symbols.symbol(symbol).kind,
-			SymbolKind::Use | SymbolKind::MutableUse | SymbolKind::LoopVariable { copy: false }
-		)
-	}
-
 	/// Whether the place an alias designates may be written.
 	pub(crate) fn alias_writable(&self, symbol: SymbolId) -> bool {
 		// a set element or a map key is read-only (`CL031`, collections.rs)
@@ -3014,7 +3005,7 @@ impl Walker<'_> {
 		symbol: SymbolId,
 		below: bool,
 	) -> bool {
-		if !self.is_alias(symbol) {
+		if !self.is_reference_symbol(symbol) {
 			return false;
 		}
 		let entry = self.a.symbols.symbol(symbol);

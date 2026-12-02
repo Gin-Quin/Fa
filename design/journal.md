@@ -283,3 +283,11 @@ Validated on `integrate/k` (`FA_TEST_JOBS=4`, load 20–25 from three engineers)
 - **Decided by the lead** (`decisions.md`, "The lead's answers to E3f"): the destruction order is the reverse order of declaration (bindings, then unbound parts); bindings under a resource borrow; a default may read the bindings written before it in its pattern, as in JavaScript (follow-up). Landed with its last round at `fix` on a pre-existing `E-DECL-1` only, recorded.
 
 Validated on `integrate/l` (`FA_TEST_JOBS=4`, two engineers building): 1,658 passed, 0 failed; boundary, no-LLVM check, website green. `main` = `0c87e6fe`.
+
+## 2026-12-02, evening — Reactive values captured natively; `use` of a `derived` value refused
+
+- **One cell per `state` value of a function, natively**: `{ value, source }`; a callback, a kept `start do` and an observer capture its address, so a write from any of them notifies (`Capture::Source` deleted). Before, a `start do` writing a `state` failed LLVM's verifier, and a callback's write ran no `watch` and left a `derived` stale. Copies (escaping function values, detached tasks) are cells with an empty source.
+- **`use`, `mutable use` and `reuse` of a `derived` value are `REF004`** (decided by the lead: a `derived` value is computed when read, not a place); each message proposes a `let` or `mutable` that compiles.
+- Review by Opus 5.5 (both Sol 6.1 reviewers stopped by their provider's filter before writing), two rounds. Found on the way and recorded: a write through a `use` alias of a `state` notifies nothing on every engine, `reactivity.fa` fails LLVM's verifier, the JavaScript entry function of a dashed file name, a cascading `REF014` (next task).
+
+Validated on `integrate/m`: 1,658 passed, 0 failed; boundary, no-LLVM check, website green. `main` = `76b0dfac`.

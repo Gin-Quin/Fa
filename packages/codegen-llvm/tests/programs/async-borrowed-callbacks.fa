@@ -56,7 +56,15 @@ async function greeting = (): String => {
 }
 console.log(await greeting())
 
+async function observed = (): String => {
+	state name = "derived"
+	derived text = "{name} value"
+	await exclaimed(() => text)
+}
+console.log(await observed())
+
 -- prints: 3
 -- prints: 24
 -- prints: 15
 -- prints: world!
+-- prints: derived value!

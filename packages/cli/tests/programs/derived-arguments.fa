@@ -53,6 +53,14 @@ console.log(counted(observedLabelled.tags))
 name = "second"
 console.log(described(renamed(observedLabelled)))
 
+-- a watch block reading a derived value only as an argument depends on it
+state watchedName = "one"
+derived watchedText = "{watchedName}?"
+watch {
+	console.log("watched {exclaimed(watchedText)} {measured(watchedText)}")
+}
+watchedName = "three"
+
 -- a derived value local to a function
 function local = (start: String): String => {
 	state text = start
@@ -62,6 +70,18 @@ function local = (start: String): String => {
 	"{first} {exclaimed(doubled)} {measured(doubled)}"
 }
 console.log(local("y"))
+
+-- a derived value of a function read by a callback and by a local function
+function apply = (handler: () => String): String => handler()
+function captured = (): String => {
+	state name = "hello"
+	derived text = name
+	function read = (): String => exclaimed(text)
+	let first = apply(() => exclaimed(text))
+	name = "world"
+	"{first} {apply(() => exclaimed(text))} {read()} {apply(() => "{measured(text)}")}"
+}
+console.log(captured())
 
 -- prints: start!
 -- prints: start!
@@ -79,4 +99,7 @@ console.log(local("y"))
 -- prints: first!
 -- prints: 1
 -- prints: second! ["tag", "renamed"]
+-- prints: watched one?! 4
+-- prints: watched three?! 6
 -- prints: yy! zz! 2
+-- prints: hello! world! world! 5

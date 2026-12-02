@@ -2009,6 +2009,9 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 			self.frame_mut().collection_result_root = Some(info.body);
 		}
 		let mut saved = Vec::new();
+		// the derived values of another function are not this one's
+		self.derived_nodes
+			.retain(|_, slot| reactivity::is_global(*slot));
 		if lambda && !captures.is_empty() {
 			let environment = value
 				.get_nth_param(0)

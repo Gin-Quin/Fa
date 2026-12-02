@@ -84,6 +84,19 @@ impl Walker<'_> {
 		}
 		let comptime = self.is_at_callee(callee);
 		let ty = self.check_runtime_call(n, callee, arguments, expected, comptime);
+		// a call that binds no parameter it knows (a union member, a
+		// conversion, a callee checked alone) keeps every argument;
+		// `keep_arguments` decides for the others
+		let decided = match self.a.calls.get(&n).map(|info| info.callee) {
+			Some(Callee::Function(_) | Callee::Builtin(_) | Callee::Value) => true,
+			Some(Callee::Member(_) | Callee::Conversion(_)) => false,
+			None => self.s.types.is_recovering(self.type_of(callee)),
+		};
+		if !decided {
+			for argument in arguments.iter() {
+				self.keep_direct(argument, n);
+			}
+		}
 		if self.is_passed_callback(callee) {
 			self.set_flag(n, NodeFlags::CALLBACK_CALL);
 		}
@@ -591,19 +604,17 @@ impl Walker<'_> {
 		let callee = self.strip_groups(callee);
 		let sigs = self.s.types.params(params).to_vec();
 		let sigs = sigs.as_slice();
-		// a function value may be any function: it may keep every callback
-		let every_function = self.closure_parameters(sigs);
+		// a function value may be any function: it may keep every argument
 		let plain = |kind| -> (Callee, Vec<BindParam>) {
 			let params = sigs
 				.iter()
-				.enumerate()
-				.map(|(index, &sig)| BindParam {
+				.map(|&sig| BindParam {
 					sig,
 					named: None,
 					builtin_name: None,
 					has_default: false,
 					passed: false,
-					kept: kind == Callee::Value && index < 32 && every_function & (1 << index) != 0,
+					kept: kind == Callee::Value,
 				})
 				.collect();
 			(kind, params)
@@ -815,10 +826,7 @@ impl Walker<'_> {
 				if param.kept {
 					let name = param.named.map(|(name, _)| name);
 					self.escape_kept_argument(value, call, callee, name);
-				} else if recursive
-					&& let Some((_, parameter)) = param.named
-					&& self.carries_closure(param.sig.ty)
-				{
+				} else if recursive && let Some((_, parameter)) = param.named {
 					self.recursive_arguments
 						.push(super::callbacks::RecursiveArgument {
 							parameter,

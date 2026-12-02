@@ -1,0 +1,54 @@
+-- file: main.foreign.fa
+-- A parameter named anywhere but as a callee or a direct argument is stored (closed forms, decided by Fable, 2026-12-02): a callback given to it escapes, and can't own a unique value (MEM003). The ways of naming it: a shorthand field, a template, a spread, a composition (`then`), another parameter's default value, a local alias, an argument of a started call; a lambda given to a started call is borrowed by the task (CONC018)
+type Callback = () => Integer
+type Resource = { value: Integer, function destroy = (self) => console.log("drop {self.value}") }
+type Holder = { read: Callback }
+function shorthand = (read: Callback): Holder => Holder { read }
+function makeShorthand = (): Holder => {
+	let resource = Resource { value = 1 }
+	shorthand(() => resource.value) -- error: MEM003
+}
+function template = (read: Callback): String => "{[read].length}"
+function makeTemplate = (): String => {
+	let resource = Resource { value = 2 }
+	template(() => resource.value) -- error: MEM003
+}
+function spread = (...reads: Callback): Array<Callback> => [...reads]
+function makeSpread = (): Array<Callback> => {
+	let resource = Resource { value = 3 }
+	spread(() => resource.value) -- error: MEM003
+}
+function double = (value: Integer): Integer => value * 2
+function piped = (read: Callback): Callback => read then double
+function makePiped = (): Callback => {
+	let resource = Resource { value = 4 }
+	piped(() => resource.value) -- error: MEM003
+}
+function defaulted = (read: Callback, other: Callback = read): Callback => other
+function makeDefaulted = (): Callback => {
+	let resource = Resource { value = 5 }
+	defaulted(() => resource.value) -- error: MEM003
+}
+async function later = (read: Callback): Integer => read()
+function makeStarted = (): Task<Integer> => {
+	let resource = Resource { value = 6 }
+	start later(() => resource.value) -- error: CONC018
+}
+function startRead = (read: Callback): Task<Integer> => start later(read)
+function makeStartRead = (): Task<Integer> => {
+	let resource = Resource { value = 7 }
+	startRead(() => resource.value) -- error: MEM003
+}
+function startCall = (read: Callback): Task<Integer> => start read()
+function makeStartCall = (): Task<Integer> => {
+	let resource = Resource { value = 8 }
+	startCall(() => resource.value) -- error: MEM003
+}
+function aliased = (read: Callback): Callback => {
+	let alias = read
+	alias
+}
+function makeAliased = (): Callback => {
+	let resource = Resource { value = 9 }
+	aliased(() => resource.value) -- error: MEM003
+}

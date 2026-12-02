@@ -36,7 +36,7 @@ use crate::flow::values::{CallableOrigin, ValueOrigins};
 use crate::ids::{NodeId, PlaceId, Sym, SymbolId, TypeId};
 use crate::symbols::{Resolution, SymbolKind};
 use crate::syntax::{self, View};
-use crate::types::{ParamSig, TypeKind};
+use crate::types::TypeKind;
 
 /// An argument given to a parameter that may carry a closure, at a call of a
 /// function whose kept parameters may still grow (its walk isn't finished,
@@ -92,6 +92,115 @@ impl Walker<'_> {
 		index < 32 && self.only_called(declaration) & (1 << index) != 0
 	}
 
+	/// Whether `n` (a lambda or a name) is in a direct position (decided by
+	/// Fable, 2026-12-02): the callee or an argument of a call, through
+	/// parentheses, `try`, a named argument and the value of
+	/// a `do` block; or the value of a `function` declaration, which is not a
+	/// use. A closure used anywhere else copies.
+	pub(crate) fn is_direct_use(&self, n: NodeId) -> bool {
+		let mut node = n;
+		while let Some(parent) = self.parent(node) {
+			match self.view(parent) {
+				View::Group(_) | View::Try(_) | View::Do(_) => {}
+				View::Block { statements }
+					if statements.last() == Some(node)
+						&& self
+							.parent(parent)
+							.is_some_and(|outer| matches!(self.view(outer), View::Do(_))) => {}
+				View::Assignment {
+					target,
+					annotation: None,
+					value: Some(value),
+				} if value == node && matches!(self.view(target), View::Name(_)) => {
+					return self
+						.parent(parent)
+						.is_some_and(|call| matches!(self.view(call), View::Call { .. }));
+				}
+				View::Call { .. } | View::Function { .. } | View::ExportFunction { .. } => return true,
+				_ => return false,
+			}
+			node = parent;
+		}
+		false
+	}
+
+	/// The closure an argument designates, through the wrappers of a direct
+	/// position ([`Self::is_direct_use`]).
+	fn direct_operand(&self, mut n: NodeId) -> NodeId {
+		loop {
+			n = match self.view(n) {
+				View::Group(inner) | View::Try(inner) => inner,
+				View::Do(body) => match self.view(body) {
+					View::Block { statements } => match statements.last() {
+						Some(last) => last,
+						None => return n,
+					},
+					_ => body,
+				},
+				_ => return n,
+			};
+		}
+	}
+
+	/// The argument `value` of a parameter that the callee keeps, or of a
+	/// callee that may keep it: the closure it designates by its kind
+	/// escapes (a lambda, a function), or the parameter it names is kept.
+	pub(crate) fn keep_direct(&mut self, value: NodeId, at: NodeId) {
+		let operand = self.direct_operand(value);
+		match self.view(operand) {
+			View::Lambda { .. } => self.escape_closure(operand, at),
+			View::Name(_) => {
+				if let Resolution::Local(symbol) = self.a.resolution(operand) {
+					self.keep_named(symbol, at);
+				}
+			}
+			_ => {}
+		}
+	}
+
+	/// A started call (`start f(…)`): the parameters it calls or is given
+	/// outlive the call; the task binds its other arguments to the frame
+	/// (tasks.rs).
+	pub(crate) fn keep_started_parameters(&mut self, call: NodeId) {
+		let tree = Arc::clone(&self.tree);
+		let View::Call { callee, arguments } = syntax::view(&tree, call) else {
+			return;
+		};
+		for value in std::iter::once(callee).chain(arguments.iter()) {
+			let value = match self.view(value) {
+				View::Assignment {
+					value: Some(value), ..
+				} => value,
+				_ => value,
+			};
+			let operand = self.direct_operand(value);
+			if let Resolution::Local(symbol) = self.a.resolution(operand)
+				&& matches!(self.a.symbols.symbol(symbol).kind, SymbolKind::Parameter { .. })
+			{
+				self.kept_parameters.insert(symbol);
+			}
+		}
+	}
+
+	/// A name used outside a direct position, or given to a parameter that
+	/// is kept: the function it names escapes, the parameter it names is
+	/// kept (no type test: only a closure can be bound to it directly).
+	pub(crate) fn keep_named(&mut self, symbol: SymbolId, at: NodeId) {
+		match self.a.symbols.symbol(symbol).kind {
+			SymbolKind::Function => {
+				if let Some(declaration) = self.direct_function(symbol)
+					&& let Some(lambda) = self.a.functions.get(&declaration).map(|info| info.lambda)
+				{
+					self.escape_closure(lambda, at);
+				}
+			}
+			SymbolKind::Parameter { .. } => {
+				self.kept_parameters.insert(symbol);
+			}
+			_ => {}
+		}
+	}
+
 	/// Whether a value of type `ty` may carry a closure
 	/// (`TypeStore::may_carry_closure`), answered once per type for the check
 	/// of the file.
@@ -113,17 +222,6 @@ impl Walker<'_> {
 			kind,
 			SymbolKind::Parameter { .. } | SymbolKind::SelfParameter
 		) && self.carries_closure(ty)
-	}
-
-	/// Bit `i`: the parameter `i` may carry a closure.
-	pub(crate) fn closure_parameters(&mut self, params: &[ParamSig]) -> u32 {
-		let mut bits = 0;
-		for (index, param) in params.iter().take(32).enumerate() {
-			if self.carries_closure(param.ty) {
-				bits |= 1 << index;
-			}
-		}
-		bits
 	}
 
 	/// Whether the kept parameters of `declaration` may still grow: its walk
@@ -188,6 +286,7 @@ impl Walker<'_> {
 		let why = self.kept_reason(callee, name);
 		let saved = self.kept_by.replace(why);
 		self.escape(value, call);
+		self.keep_direct(value, call);
 		self.kept_by = saved;
 	}
 

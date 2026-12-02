@@ -545,7 +545,8 @@ impl Walker<'_> {
 			}
 		}
 		self.lambda_entry_writes = entry_writes;
-		if self.a.escapes.contains(&n) {
+		// a lambda borrows only in a direct position (callbacks.rs)
+		if self.a.escapes.contains(&n) || !self.is_direct_use(n) {
 			self.escape_closure(n, n);
 		}
 		ty

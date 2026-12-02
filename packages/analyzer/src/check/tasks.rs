@@ -523,6 +523,7 @@ impl Walker<'_> {
 					outer.extend(inner.iter().copied());
 				}
 				self.check_worker_start(n, operand);
+				self.keep_started_parameters(operand);
 				let errors = self
 					.tasks
 					.start_errors

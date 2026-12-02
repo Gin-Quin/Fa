@@ -1,6 +1,7 @@
--- Returning data read from a parameter that holds a callback keeps nothing: an
--- escape keeps a parameter only when the value may carry a closure (review X2, r09).
--- prints: 3
+-- A callback in a field of an object literal escapes, whatever the callee does
+-- with the object (closed forms, decided by Fable, 2026-12-02; review X2, r09
+-- had it borrow when only data was read): it can't capture a reference into a
+-- collection (MEM004).
 type Options = { limit: Integer, name: String, onValue: (value: Integer) => Integer }
 function probe = (options: Options): Integer => {
 	options.limit
@@ -8,6 +9,6 @@ function probe = (options: Options): Integer => {
 function run = () => {
 	mutable numbers: Array<Integer> = [1, 2, 3]
 	use first = numbers[0]
-	console.log(probe(Options { limit = 3, name = "a", onValue = (value) => value + first }))
+	console.log(probe(Options { limit = 3, name = "a", onValue = (value) => value + first })) -- error: MEM004
 }
 run()

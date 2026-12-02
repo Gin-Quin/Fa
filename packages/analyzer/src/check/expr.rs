@@ -125,6 +125,12 @@ impl Walker<'_> {
 		self.use_reference(n);
 		// a stopped subscription is gone (reactivity.rs)
 		self.check_consumed(n);
+		// a function or a parameter named outside a direct position (callbacks.rs)
+		if let Resolution::Local(symbol) = self.a.resolution(n)
+			&& !self.is_direct_use(n)
+		{
+			self.keep_named(symbol, n);
+		}
 		ty
 	}
 

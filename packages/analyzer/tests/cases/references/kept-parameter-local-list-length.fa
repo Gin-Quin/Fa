@@ -1,6 +1,7 @@
--- The length of a local list holding the parameter is data: returning it keeps
--- nothing (review X2, r15).
--- prints: 1
+-- A local list holding the parameter keeps it, even when only its length is
+-- returned (closed forms, decided by Fable, 2026-12-02; review X2, r15 had it
+-- borrow): the callback given to it escapes, and can't capture a reference
+-- into a collection (MEM004).
 function probe = (value: () => Integer): Integer => {
 	let list = [value]
 	list.length
@@ -8,6 +9,6 @@ function probe = (value: () => Integer): Integer => {
 function run = () => {
 	mutable numbers: Array<Integer> = [1, 2, 3]
 	use first = numbers[0]
-	console.log(probe(() => first))
+	console.log(probe(() => first)) -- error: MEM004
 }
 run()

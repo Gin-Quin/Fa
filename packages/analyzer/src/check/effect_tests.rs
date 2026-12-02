@@ -454,6 +454,28 @@ fn a_parameter_moves_by_the_category_of_its_type() {
 	);
 }
 
+/// The bindings of a consumed parameter's pattern are owned like the
+/// parameter (E3f): defined at the entry of the body, each moves at its
+/// last use; a copyable holder's bindings are not consumed.
+#[test]
+fn a_consumed_parameter_pattern_binding_moves_at_its_last_use() {
+	let header = "type Holder = { tasks: Array<Task<Integer>>, count: Integer }\n";
+	let object = "function keep = ({ tasks }: Holder): Array<Task<Integer>> => tasks\n";
+	assert_eq!(moves_of(&format!("{header}{object}"), "tasks"), [true]);
+	let read = "function keep = ({ tasks, count }: Holder): Array<Task<Integer>> => {\n\tconsole.log(tasks.length + count)\n\ttasks\n}\n";
+	assert_eq!(moves_of(&format!("{header}{read}"), "tasks"), [false, true]);
+	let tuple = "function first = ((tasks, other): (Array<Task<Integer>>, Array<Task<Integer>>)): Array<Task<Integer>> => tasks\n";
+	assert_eq!(moves_of(tuple, "tasks"), [true]);
+	let nested = "type Outer = { holder: Holder }\nfunction keep = ({ holder { tasks } }: Outer): Array<Task<Integer>> => tasks\n";
+	assert_eq!(moves_of(&format!("{header}{nested}"), "tasks"), [true]);
+	let looped = "function keep = ({ tasks }: Holder, count: Integer): Array<Array<Task<Integer>>> => {\n\tmutable all: Array<Array<Task<Integer>>> = []\n\tfor index in 0..count {\n\t\tall.push(tasks)\n\t}\n\tall\n}\n";
+	let source = format!("{header}{looped}");
+	assert_eq!(moves_of(&source, "tasks"), [false]);
+	assert!(codes(&source).contains(&"MEM002"));
+	let copyable = "type Bag = { items: Array<Integer> }\nfunction keep = ({ items }: Bag): Array<Integer> => items\n";
+	assert_eq!(moves_of(copyable, "items"), [false]);
+}
+
 #[test]
 fn a_return_can_move_before_a_textually_later_read() {
 	let source = "function choose = (flag: Boolean): Array<Integer> => { let items = [1]\nif flag { return items }\nconsole.log(items)\nitems }\n";

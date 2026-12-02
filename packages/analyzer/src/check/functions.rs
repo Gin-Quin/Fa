@@ -1102,9 +1102,21 @@ impl Walker<'_> {
 				}
 			}
 			let body_ty = self.a.symbols.symbol(symbol).ty;
+			// the pattern reads the parameter: its bindings are owned like a
+			// consumed parameter (`move_bodies`), or borrow, a rest copied (E3f)
 			if let Some(pattern) = param.pattern {
+				self.mark_used(symbol);
+				let consumed = self.s.types.consumes_parameter(body_ty);
+				let kind = if consumed {
+					SymbolKind::Let
+				} else {
+					SymbolKind::PatternBinding
+				};
 				let mut names = super::destructuring::PatternNames::default();
-				self.destructure(pattern, body_ty, SymbolKind::Let, None, &mut names);
+				self.destructure(pattern, body_ty, kind, None, &mut names);
+				if !consumed {
+					self.copy_pattern_bindings(pattern, None, true);
+				}
 			}
 			params.push((
 				FnParam {

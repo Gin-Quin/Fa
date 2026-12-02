@@ -1,0 +1,22 @@
+-- design/decisions.md, "E3f": a resource parameter is borrowed, and so are
+-- the bindings of its pattern: the caller keeps the value, which is
+-- destroyed once, by its owner
+-- file: main.fa
+type Holder = { handle: Handle, label: String }
+function show = ({ handle, label }: Holder): Integer => {
+	console.log(label)
+	handle.descriptor
+}
+function nested = ({ holder { handle }, count }: Outer): Integer => handle.descriptor + count
+type Outer = { holder: Holder, count: Integer }
+let holder = Holder { handle = Handle { descriptor = 1 }, label = "holder" }
+console.log(show(holder)) -- prints: holder, 1
+console.log(holder.handle.descriptor) -- prints: 1
+let outer = Outer { holder = Holder { handle = Handle { descriptor = 2 }, label = "outer" }, count = 3 }
+console.log(nested(outer)) -- prints: 5
+console.log(outer.count) -- prints: 3, closed 2, closed 1
+-- file: Handle.foreign.fa
+export type = {
+	descriptor: Int32
+	function destroy = (self) => console.log("closed {self.descriptor}")
+}

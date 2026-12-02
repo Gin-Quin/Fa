@@ -1,0 +1,64 @@
+-- design/decisions.md, "E3f": the bindings of the pattern of a parameter its
+-- function consumes are values the function owns, defined at the entry of
+-- its body like the parameter itself: a binding moves at its last use, and
+-- what the pattern does not bind is dropped by the function, once
+async function compute = (value: Integer): Integer => value + 1
+
+-- an object pattern
+type Holder = { tasks: Array<Task<Integer>> }
+function keep = ({ tasks }: Holder): Array<Task<Integer>> => tasks
+console.log(await Task.all(keep(Holder { tasks = [start compute(1)] }))) -- prints: [2]
+
+-- a tuple pattern: the item it binds and doesn't use is dropped by the function
+function first = ((task, other): (Task<Integer>, Task<Integer>)): Task<Integer> => task -- warning: W-DECL-2
+console.log(await first((start compute(2), start compute(3)))) -- prints: 3
+
+-- a nested pattern, next to copyable bindings
+type Inner = { task: Task<Integer>, label: String }
+type Outer = { inner: Inner, count: Integer }
+function take = ({ inner { task, label }, count }: Outer): Task<Integer> => {
+	console.log("{label} {count}")
+	task
+}
+console.log(await take(Outer { inner = Inner { task = start compute(4), label = "nested" }, count = 2 })) -- prints: nested 2, 5
+
+-- a default for an absent field
+type Labeled = { task: Task<Integer>, label: String? }
+function labeled = ({ task, label = "none given" }: Labeled): Task<Integer> => {
+	console.log(label)
+	task
+}
+console.log(await labeled(Labeled { task = start compute(5), label = none })) -- prints: none given, 6
+console.log(await labeled(Labeled { task = start compute(6), label = "given" })) -- prints: given, 7
+
+-- a rest: the fields the pattern doesn't name, owned by the rest
+type Pair = { first: Task<Integer>, second: Task<Integer>, label: String }
+function split = ({ first, ...others }: Pair): Array<Task<Integer>> => {
+	console.log(others.label)
+	[first, others.second]
+}
+console.log(await Task.all(split(Pair { first = start compute(7), second = start compute(8), label = "rest" }))) -- prints: rest, [8, 9]
+
+-- a field the pattern doesn't bind is dropped by the function
+type Unbound = { kept: Task<Integer>, dropped: Task<Integer> }
+function keepOne = ({ kept }: Unbound): Task<Integer> => kept
+console.log(await keepOne(Unbound { kept = start compute(9), dropped = start compute(10) })) -- prints: 10
+
+-- a binding read, then moved at its last use
+function readThenKeep = ({ tasks }: Holder): Array<Task<Integer>> => {
+	console.log(tasks.length)
+	tasks
+}
+console.log(await Task.all(readThenKeep(Holder { tasks = [start compute(11), start compute(12)] }))) -- prints: 2, [12, 13]
+
+-- a copyable holder: the bindings are copies, the caller keeps its value
+type Bag = { items: Array<Integer>, name: String }
+function items = ({ items, name }: Bag): Array<Integer> => {
+	console.log(name)
+	items
+}
+let bag = Bag { items = [1, 2, 3], name = "bag" }
+mutable kept = items(bag)
+kept.push(4)
+console.log(kept) -- prints: bag, [1, 2, 3, 4]
+console.log(bag.items) -- prints: [1, 2, 3]

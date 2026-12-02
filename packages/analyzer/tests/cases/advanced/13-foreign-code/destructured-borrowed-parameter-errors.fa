@@ -1,0 +1,19 @@
+-- design/decisions.md, "E3f": the bindings of a borrowed parameter's
+-- pattern borrow: storing one is refused as storing the parameter is, and
+-- a rest is a copy, refused for what can't be copied
+-- file: main.fa
+type Holder = { handle: Handle, label: String }
+type Pair = { first: Handle, second: Handle }
+function keep = ({ handle }: Holder): Holder => Holder { handle = handle, label = "kept" } -- error: MEM002
+function collect = ({ handle, label }: Holder): Array<Handle> => {
+	mutable handles: Array<Handle> = []
+	handles.push(handle) -- error: MEM002
+	console.log(label)
+	handles
+}
+function rest = ({ first, ...others }: Pair): Integer => first.descriptor + others.second.descriptor -- error: MEM003
+-- file: Handle.foreign.fa
+export type = {
+	descriptor: Int32
+	function destroy = (self) => console.log("closed {self.descriptor}")
+}

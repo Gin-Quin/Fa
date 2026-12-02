@@ -952,6 +952,16 @@ impl Walker<'_> {
 		}
 		for info in self.a.functions.values() {
 			bodies.extend(info.params.iter().filter_map(|param| param.default));
+			// the bindings of a consumed parameter's pattern are owned like it (E3f)
+			for param in &info.params {
+				if let View::DestructuredParameter { pattern, .. } = self.view(param.node)
+					&& self.may_move(param.symbol)
+				{
+					let mut bound = SmallVec::new();
+					self.collect_pattern_symbols(pattern, &mut bound);
+					parameters.entry(info.body).or_default().extend(bound);
+				}
+			}
 		}
 		bodies.extend(self.a.starts.values().filter_map(|info| info.block));
 		bodies.extend(self.a.watches.values().map(|info| info.body));

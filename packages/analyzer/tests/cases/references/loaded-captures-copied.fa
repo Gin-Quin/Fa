@@ -1,0 +1,56 @@
+-- An escaping closure and a detached task copy a reference to a value the engines copy (an Integer loop item, `use` or reference parameter): the copy is taken at the creation, the collection can change after it (decided by Fable, 2026-12-02)
+-- prints: 1
+-- prints: 2
+-- prints: 3
+-- prints: 2
+-- prints: 10
+-- prints: pool 4
+-- prints: detached 7
+-- prints: detached 8
+type Reader = { read: () => Integer }
+type Item = { name: String, count: Integer }
+function loopInteger = (values: Array<Integer>): Array<Reader> => {
+	mutable readers: Array<Reader> = []
+	for value in values {
+		readers.push(Reader { read = () => value })
+	}
+	readers
+}
+function useInteger = (values: Array<Integer>): Reader throws IndexError => {
+	use first = try values[1]
+	Reader { read = () => first }
+}
+function parameterInteger = (values: Array<Integer>, value: Integer in values): Reader => Reader { read = () => value * 10 }
+function detached = (pool: Pool<Item>) => {
+	for item in pool {
+		let count = item.count
+		start do {
+			console.log("pool {count}")
+		}
+	}
+	for value in [7, 8] {
+		start do {
+			console.log("detached {value}")
+		}
+	}
+}
+function main = () throws IndexError => {
+	mutable values = [1, 2, 3]
+	let readers = loopInteger(values)
+	let second = try useInteger(values)
+	use head = values[0]
+	let tenfold = parameterInteger(values, head)
+	values.clear()
+	for index in 0..100 {
+		values.push(index * 1000)
+	}
+	for reader in readers {
+		console.log(reader.read())
+	}
+	console.log(second.read())
+	console.log(tenfold.read())
+	mutable pool: Pool<Item> = []
+	pool.add({ name = "a", count = 4 })
+	detached(pool)
+}
+try main()

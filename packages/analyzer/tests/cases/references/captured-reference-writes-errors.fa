@@ -1,0 +1,120 @@
+-- What outlives its creation (an escaping closure, a detached task) holds a copy of what it captures: writing a captured reference name (a loop item, a `use`, a reference parameter) is `REF021`, as writing a captured `mutable` local is (decided by Fable, 2026-12-02)
+type Reader = { read: () => Integer }
+type Point = { x: Integer, y: Integer }
+function loopAssign = (values: Array<Integer>): Array<Reader> mutates values => {
+	mutable readers: Array<Reader> = []
+	for value in values {
+		readers.push(Reader { read = () => {
+			value = 5 -- error: REF021
+			value
+		} })
+	}
+	readers
+}
+function loopCompound = (values: Array<Integer>): Array<Reader> mutates values => {
+	mutable readers: Array<Reader> = []
+	for value in values {
+		readers.push(Reader { read = () => {
+			value += 100 -- error: REF021
+			value
+		} })
+	}
+	readers
+}
+function useAssign = (values: Array<Integer>): Reader throws IndexError mutates values => {
+	use first = try values[0]
+	Reader { read = () => {
+		first = 9 -- error: REF021
+		first
+	} }
+}
+function useCompound = (values: Array<Integer>): Reader throws IndexError mutates values => {
+	use first = try values[0]
+	Reader { read = () => {
+		first += 9 -- error: REF021
+		first
+	} }
+}
+function parameterAssign = (values: Array<Integer>, value: Integer in values): Reader mutates values => Reader { read = () => {
+	value = 5 -- error: EFF006, REF021
+	value
+} }
+function parameterCompound = (values: Array<Integer>, value: Integer in values): Reader mutates values => Reader { read = () => {
+	value *= 2 -- error: REF021
+	value
+} }
+-- a closure nested in the escaping one writes the escaping one's copy
+function nested = (values: Array<Integer>): Array<Reader> mutates values => {
+	mutable readers: Array<Reader> = []
+	for value in values {
+		readers.push(Reader { read = () => {
+			function bump = () => {
+				value += 1 -- error: REF021
+			}
+			bump()
+			value
+		} })
+	}
+	readers
+}
+function detachedLoopAssign = (values: Array<Integer>) mutates values => {
+	for value in values {
+		start do {
+			value = 5 -- error: REF021
+			console.log("detached {value}")
+		}
+	}
+}
+function detachedLoopCompound = (values: Array<Integer>) mutates values => {
+	for value in values {
+		start do {
+			value += 100 -- error: REF021
+			console.log("detached {value}")
+		}
+	}
+}
+function detachedUseAssign = (values: Array<Integer>) throws IndexError mutates values => {
+	use first = try values[0]
+	start do {
+		first = 9 -- error: REF021
+		console.log("detached {first}")
+	}
+}
+function detachedUseCompound = (values: Array<Integer>) throws IndexError mutates values => {
+	use first = try values[0]
+	start do {
+		first -= 1 -- error: REF021
+		console.log("detached {first}")
+	}
+}
+function detachedParameterAssign = (values: Array<Integer>, value: Integer in values) mutates values => {
+	start do {
+		value = 5 -- error: EFF006, REF021
+		console.log("detached {value}")
+	}
+}
+function detachedParameterCompound = (values: Array<Integer>, value: Integer in values) mutates values => {
+	start do {
+		value += 5 -- error: REF021
+		console.log("detached {value}")
+	}
+}
+-- a capture already refused needs no second diagnostic
+function refusedLoop = (points: Array<Point>): Array<Reader> mutates points => {
+	mutable readers: Array<Reader> = []
+	for point in points {
+		readers.push(Reader { read = () => { -- error: MEM004, MEM004
+			point.x = 5
+			point.x
+		} })
+	}
+	readers
+}
+function refusedDetached = (points: Array<Point>) mutates points => {
+	for point in points {
+		start do { -- error: CONC017
+			point.x = 5
+			console.log("detached {point.x}")
+		}
+	}
+}

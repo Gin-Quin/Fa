@@ -1,0 +1,47 @@
+-- The accepted twins of `captured-reference-writes-errors.fa`: a closure that doesn't escape and a kept task write the collection through the reference they capture
+-- prints: 11 13 13
+-- prints: 101 121 13
+-- prints: 10 22 30
+function nonescaping = (values: Array<Integer>) throws IndexError mutates values => {
+	for value in values {
+		function bump = () => {
+			value += 10
+		}
+		bump()
+	}
+	use second = try values[1]
+	function grow = () => {
+		second += 1
+	}
+	grow()
+}
+async function kept = (values: Array<Integer>) throws IndexError mutates values => {
+	use first = try values[0]
+	let task = start do {
+		first += 90
+	}
+	await task
+	use second = try values[1]
+	let other = start do {
+		second = second * 9 + 4
+	}
+	await other
+}
+function parameter = (values: Array<Integer>, value: Integer in values) mutates values => {
+	function triple = () => {
+		value *= 3
+	}
+	triple()
+}
+async function main = () throws IndexError => {
+	mutable values = [1, 2, 3]
+	try nonescaping(values)
+	console.log(try values[0], try values[1], try values[2])
+	try await kept(values)
+	console.log(try values[0], try values[1], try values[2])
+	mutable others = [10, 22, 10]
+	use last = others[2]
+	parameter(others, last)
+	console.log(try others[0], try others[1], try others[2])
+}
+try await main()

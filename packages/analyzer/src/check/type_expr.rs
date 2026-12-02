@@ -733,6 +733,7 @@ impl Walker<'_> {
 					name,
 					crate::symbols::SymbolKind::Parameter {
 						index: params.len() as u16,
+						borrowed: false,
 					},
 				);
 				let entry = self.a.symbols.symbol_mut(symbol);
@@ -745,6 +746,7 @@ impl Walker<'_> {
 				ty,
 				variadic,
 				callback: false,
+				borrowed: false,
 			});
 		}
 		let ret = self.check_reference_type_expr(body);

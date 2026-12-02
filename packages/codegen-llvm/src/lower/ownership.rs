@@ -2006,12 +2006,13 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	}
 
 	/// Whether a parameter is moved in by its caller, so the function owns
-	/// it: a parameter (not `self`, which a method borrows) of a move-only
-	/// type (`TypeStore::owns_unique`).
+	/// it (`Symbol::is_consumed_parameter`; not `self`, which a method
+	/// borrows, nor an item a built-in lends to its callback).
 	pub(crate) fn is_moved_parameter(&self, symbol: SymbolId) -> bool {
-		let data = self.analysis.symbols.symbol(symbol);
-		matches!(data.kind, SymbolKind::Parameter { .. })
-			&& self.types().consumes_parameter(data.ty)
+		self.analysis
+			.symbols
+			.symbol(symbol)
+			.is_consumed_parameter(self.types())
 	}
 
 	/// Whether a function of type `ty` owns its parameter at `position`:
@@ -2021,7 +2022,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let types = self.types();
 		matches!(types.kind(ty), TypeKind::Function(sig)
 			if types.params(types.sig(sig).params).get(position)
-				.is_some_and(|param| types.consumes_parameter(param.ty)))
+				.is_some_and(|param| !param.borrowed && types.consumes_parameter(param.ty)))
 	}
 
 	/// Receives every argument before any default runs: each one the

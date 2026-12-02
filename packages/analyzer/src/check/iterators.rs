@@ -48,12 +48,7 @@ impl Walker<'_> {
 				self.method_with_callbacks(&[predicate], found)
 			}
 			"every" | "some" => self.method_with_callbacks(&[predicate], TypeId::BOOLEAN),
-			"reduce" => {
-				let accumulator =
-					self.builtin_param("Iterator.reduce", "Accumulator", TypeId::UNKNOWN);
-				let combine = self.callback_with(&[accumulator, item], accumulator, 0);
-				self.method_with_callbacks(&[combine, accumulator.into()], accumulator)
-			}
+			"reduce" => self.reduce_method("Iterator.reduce", &[item], 0),
 			"firstValues" => {
 				let natural = {
 					let storage = IntStorage::Default;

@@ -1056,6 +1056,7 @@ impl Walker<'_> {
 		let offset = params.len();
 		for (index, param) in syntaxes.iter().enumerate() {
 			let expected = expected_params.get(index).copied();
+			let borrowed = expected.is_some_and(|expected| expected.borrowed);
 			let declared = match (param.annotation, expected) {
 				(Some(annotation), _) => self.check_parameter_type(annotation),
 				(None, Some(expected)) if expected.variadic => self.array_item(expected.ty),
@@ -1086,7 +1087,7 @@ impl Walker<'_> {
 					);
 					w.report(diagnostic);
 				}
-				w.declare_param(*param, index + offset, declared, last)
+				w.declare_param(*param, index + offset, declared, last, borrowed)
 			});
 			let Some(symbol) = self.a.symbols.symbol_of_decl(param.node) else {
 				continue;
@@ -1115,11 +1116,15 @@ impl Walker<'_> {
 				}
 			}
 			let body_ty = self.a.symbols.symbol(symbol).ty;
+			let consumed = self
+				.a
+				.symbols
+				.symbol(symbol)
+				.is_consumed_parameter(&self.s.types);
 			// the pattern reads the parameter: its bindings are owned like a
 			// consumed parameter (`move_bodies`), or borrow, a rest copied (E3f)
 			if let Some(pattern) = param.pattern {
 				self.mark_used(symbol);
-				let consumed = self.s.types.consumes_parameter(body_ty);
 				let kind = if consumed {
 					SymbolKind::Let
 				} else {
@@ -1144,6 +1149,7 @@ impl Walker<'_> {
 					ty: if param.variadic { body_ty } else { ty },
 					variadic: param.variadic,
 					callback: false,
+					borrowed,
 				},
 			));
 		}
@@ -1237,6 +1243,7 @@ impl Walker<'_> {
 		index: usize,
 		declared: TypeId,
 		last: bool,
+		borrowed: bool,
 	) -> TypeId {
 		let text = self.tree.name(param.name).to_string();
 		let mut ty = declared;
@@ -1275,6 +1282,7 @@ impl Walker<'_> {
 			param.name,
 			SymbolKind::Parameter {
 				index: index as u16,
+				borrowed,
 			},
 		);
 		let body_ty = if param.variadic {

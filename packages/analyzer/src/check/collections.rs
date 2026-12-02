@@ -240,11 +240,7 @@ impl Walker<'_> {
 				let mapped = self.s.types.array(result);
 				self.method_with_callbacks(&[transform], mapped)
 			}
-			"reduce" => {
-				let accumulator = self.builtin_param("Set.reduce", "Accumulator", TypeId::UNKNOWN);
-				let combine = self.callback_with(&[accumulator, item], accumulator, 0);
-				self.method_with_callbacks(&[combine, accumulator.into()], accumulator)
-			}
+			"reduce" => self.reduce_method("Set.reduce", &[item], 0),
 			"sum" => {
 				let sum = self.array_method_type("sum", item)?;
 				let ret = self.signature_of(sum)?.ret;
@@ -302,11 +298,7 @@ impl Walker<'_> {
 				let mapped = self.s.types.collection(CollKind::Map, result, key);
 				self.method_with_callbacks(&[transform], mapped)
 			}
-			"reduce" => {
-				let accumulator = self.builtin_param("Map.reduce", "Accumulator", TypeId::UNKNOWN);
-				let combine = self.callback_with(&[accumulator, key, value], accumulator, 0);
-				self.method_with_callbacks(&[combine, accumulator.into()], accumulator)
-			}
+			"reduce" => self.reduce_method("Map.reduce", &[key, value], 0),
 			_ => return None,
 		})
 	}

@@ -26,8 +26,9 @@ pub enum SymbolKind {
 	MutableUse,
 	/// `static`
 	Static,
-	/// A function parameter.
-	Parameter { index: u16 },
+	/// A function parameter (`borrowed`: lent by a built-in to its callback,
+	/// `ParamSig::borrowed`).
+	Parameter { index: u16, borrowed: bool },
 	/// `self`
 	SelfParameter,
 	/// The variable of a `for` loop (`copy`: `for copy x in …`).
@@ -107,6 +108,19 @@ pub struct Symbol {
 }
 
 impl Symbol {
+	/// Whether a parameter is moved in by its caller, so its function owns
+	/// it: a parameter of a type a parameter consumes
+	/// (`TypeStore::consumes_parameter`), unless a built-in lends it.
+	pub fn is_consumed_parameter(&self, types: &crate::types::TypeStore) -> bool {
+		matches!(
+			self.kind,
+			SymbolKind::Parameter {
+				borrowed: false,
+				..
+			}
+		) && types.consumes_parameter(self.ty)
+	}
+
 	/// A sequential symbol with no type yet.
 	pub fn new(name: Sym, kind: SymbolKind, decl_node: NodeId, name_span: SourceSpan) -> Self {
 		Self {

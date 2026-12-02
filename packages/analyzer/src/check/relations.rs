@@ -1918,11 +1918,7 @@ impl Walker<'_> {
 				let mapped = self.s.types.array(result);
 				self.method_with_callbacks(&[transform], mapped)
 			}
-			"reduce" => {
-				let accumulator = self.builtin_param("Pool.reduce", "Accumulator", TypeId::UNKNOWN);
-				let combine = self.callback_with(&[accumulator, item], accumulator, 0);
-				self.method_with_callbacks(&[combine, accumulator.into()], accumulator)
-			}
+			"reduce" => self.reduce_method("Pool.reduce", &[item], 0),
 			"values" => self.values_method(item),
 			_ => {
 				self.no_member(member, receiver, text);

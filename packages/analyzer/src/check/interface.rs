@@ -626,10 +626,10 @@ impl Walker<'_> {
 		let View::Module { statements } = syntax::view(tree, root) else {
 			return names;
 		};
-		let own = self.s.own_name(self.file).unwrap_or_else(|| {
+		let own = export_identifier(&self.s.own_name(self.file).unwrap_or_else(|| {
 			let module = self.s.module(self.file);
 			module.rsplit('/').next().unwrap_or(module).to_string()
-		});
+		}));
 		for statement in statements.iter() {
 			match syntax::view(tree, statement) {
 				View::ExportValue { .. }
@@ -720,4 +720,20 @@ impl Walker<'_> {
 			names.insert(member, qualified);
 		}
 	}
+}
+
+/// The name of a file as an export name: itself when it is an identifier,
+/// else `$` followed by it, each character an identifier can't hold
+/// replaced by `$` (`async-tasks` is `$async$tasks`; no name of Fa code
+/// starts with `$`).
+fn export_identifier(name: &str) -> String {
+	let valid = |character: char| character.is_ascii_alphanumeric() || character == '_';
+	if name.chars().all(valid) && !name.starts_with(|first: char| first.is_ascii_digit()) {
+		return name.to_string();
+	}
+	let escaped: String = name
+		.chars()
+		.map(|character| if valid(character) { character } else { '$' })
+		.collect();
+	format!("${escaped}")
 }

@@ -188,6 +188,9 @@ pub(crate) struct Coroutine<'ctx> {
 	top: bool,
 	/// Its name, for the dev profile's messages.
 	name: String,
+	/// The environments of the callbacks it borrows its locals to
+	/// (`build_environment`): ended at `finish`, after every suspension.
+	environments: Vec<PointerValue<'ctx>>,
 }
 
 impl<'ctx> Lowering<'_, 'ctx> {
@@ -572,8 +575,20 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			coop,
 			top,
 			name,
+			environments: Vec::new(),
 		});
 		Ok(())
+	}
+
+	/// A borrowed environment (an alloca) whose address a function value
+	/// carries: in a coroutine it must stay in the frame while the call it
+	/// is given to is awaited. LLVM's frame building doesn't follow an
+	/// address into an aggregate (`insertvalue`), so the coroutine's end
+	/// ends its lifetime, a use after every suspension.
+	pub(crate) fn keep_in_frame(&mut self, environment: PointerValue<'ctx>) {
+		if let FrameTask::Coroutine(coroutine) = &mut self.frame_mut().task {
+			coroutine.environments.push(environment);
+		}
 	}
 
 	/// The end of the coroutine being lowered: the block every return goes
@@ -585,6 +600,14 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			return Ok(());
 		};
 		self.builder.position_at_end(coroutine.finish);
+		for environment in &coroutine.environments {
+			let unknown_size = self.context.i64_type().const_all_ones();
+			self.coro_intrinsic(
+				"llvm.lifetime.end",
+				&[self.pointer_type().into()],
+				&[unknown_size.as_value_ref(), environment.as_value_ref()],
+			)?;
+		}
 		self.record_site(&format!("{}, at its end", coroutine.name))?;
 		self.call_runtime("fa_task_finish", &[coroutine.handle.into()])?;
 		let state = self.coro_intrinsic(
@@ -1998,11 +2021,19 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		symbols.sort();
 		let mut captures = Vec::new();
 		for symbol in symbols {
-			if self.shared.contains_key(&symbol) || self.global_slots.contains_key(&symbol) {
+			let module_level = self
+				.owner_of_scope(self.analysis.symbols.symbol(symbol).scope)
+				.is_none();
+			if self.shared.contains_key(&symbol)
+				|| self.global_slots.contains_key(&symbol)
+				|| (self.is_derived(symbol) && module_level)
+			{
+				// read where it is: its observer's slot is a global
 				continue;
 			}
-			let slot = self.slot_of(symbol, node)?;
-			captures.push((symbol, slot));
+			let repr = self.repr_of(self.analysis.symbols.symbol(symbol).ty, node.index())?;
+			let pointer = self.captured_address(symbol, node)?;
+			captures.push((symbol, Slot { pointer, repr }));
 		}
 		Ok(captures)
 	}
@@ -2036,6 +2067,14 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		};
 		let lazy = |this: &mut Self| -> Result<Option<PointerValue<'ctx>>, Error> {
 			let captures = this.start_captures(block, node)?;
+			if detached && captures.iter().any(|&(symbol, _)| this.is_derived(symbol)) {
+				// its observer computes from the locals of a function that may
+				// have returned when the task runs
+				return Err(this.unsupported(
+					node.index(),
+					"a detached task that reads a `derived` value of its function",
+				));
+			}
 			let function = this.start_do_function(node, block, &captures, ret, throws, detached)?;
 			let mut arguments: Vec<BasicMetadataValueEnum<'ctx>> = Vec::new();
 			for (_, slot) in &captures {
@@ -2162,20 +2201,14 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			for (index, (symbol, slot)) in captures.iter().enumerate() {
 				let parameter = function.get_nth_param(index as u32).expect("a capture");
 				if detached {
-					let own = this.alloca(slot.repr, "captured")?;
+					let own = this.captured_copy_slot(*symbol, slot.repr)?;
 					this.builder.build_store(own.pointer, parameter)?;
 					this.slots.insert(*symbol, own);
 					if this.needs_drop(own.repr) {
 						this.cleanups.borrow_mut().push(Cleanup::Local(own));
 					}
 				} else {
-					this.slots.insert(
-						*symbol,
-						Slot {
-							pointer: parameter.into_pointer_value(),
-							repr: slot.repr,
-						},
-					);
+					this.bind_captured_address(*symbol, parameter.into_pointer_value(), slot.repr)?;
 				}
 			}
 			this.lazy_suspend(mode, |_| Ok(()))?;
@@ -2200,12 +2233,21 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let owner = outer.as_ref().and_then(|frame| frame.owner);
 		let saved_slots = std::mem::take(&mut self.slots);
 		let saved_owned = std::mem::take(&mut self.owned_locals);
+		// the reactive values of the outer function are captured, if read
+		let saved_derived = self.derived_nodes.clone();
+		let saved_sources = self.reactive_sources.clone();
+		self.derived_nodes
+			.retain(|_, slot| super::reactivity::is_global(*slot));
+		self.reactive_sources
+			.retain(|_, slot| super::reactivity::is_global(*slot));
 		self.begin_function(function, ret, owner);
 		let result = body(self);
 		let ended = self.end_function();
 		self.frame = outer;
 		self.slots = saved_slots;
 		self.owned_locals = saved_owned;
+		self.derived_nodes = saved_derived;
+		self.reactive_sources = saved_sources;
 		self.builder.position_at_end(resume);
 		result?;
 		ended

@@ -56,10 +56,19 @@ impl Generator<'_> {
 			value
 		} else {
 			let temp = self.temp();
-			self.out.line(format!("const {temp} = {};", value.text));
+			let keyword = if self.guard_binding(&temp) {
+				""
+			} else {
+				"const "
+			};
+			self.out.line(format!("{keyword}{temp} = {};", value.text));
 			Expr::name(temp, true)
 		};
 		let target = value.primary_text();
+		// where a consumed parameter's cleanup finds this value's parts (E3f)
+		if self.hoisted_bindings.is_some() {
+			self.hoisted_places.insert(pattern, target.clone());
+		}
 		let items = info
 			.elements
 			.iter()
@@ -245,7 +254,12 @@ impl Generator<'_> {
 					return;
 				}
 				let temp = self.temp();
-				self.out.line(format!("let {temp} = {};", read.text));
+				let keyword = if self.guard_binding(&temp) {
+					""
+				} else {
+					"let "
+				};
+				self.out.line(format!("{keyword}{temp} = {};", read.text));
 				self.out.open(format!("if ({temp} === undefined)"));
 				self.out.append(lines);
 				self.out.line(format!("{temp} = {};", fallback.text));

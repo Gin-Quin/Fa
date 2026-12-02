@@ -148,7 +148,12 @@ impl Generator<'_> {
 				collection,
 				negated,
 			} => {
-				let values = self.in_order(&[value, collection], |g, node| g.expr(node));
+				let mut values = self.in_order(&[value, collection], |g, node| g.expr(node));
+				// the collection is written first in JavaScript: the value is
+				// evaluated before it
+				if !values[0].commutes_with(&values[1]) {
+					values[0] = self.keep(values[0].clone());
+				}
 				let set_ty = self.type_of(collection);
 				if self.is_fields(set_ty) {
 					let test = self.fields_is_in(set_ty, &values[1], &values[0]);

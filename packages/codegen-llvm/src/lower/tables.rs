@@ -1169,7 +1169,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	}
 
 	/// The hash of a key.
-	fn hash_of(&mut self, key: Val<'ctx>) -> Result<IntValue<'ctx>, Error> {
+	pub(crate) fn hash_of(&mut self, key: Val<'ctx>) -> Result<IntValue<'ctx>, Error> {
 		let function = self.hash_function(key.repr)?;
 		let argument = self.helper_argument(&self.builder, key.value.expect("a key"))?;
 		Ok(self

@@ -111,6 +111,26 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	/// Whether evaluating an expression runs no code that could change a
 	/// place: no call, no assignment, only reads and operators.
 	fn is_inert(&self, node: NodeId) -> bool {
+		self.reads_or_operates(node)
+			&& fa_analyzer::syntax::children(self.tree, node).all(|child| self.is_inert(child))
+	}
+
+	/// Whether evaluating an expression runs no code at all and never
+	/// fails: an inert expression that reads no derived value (its
+	/// computation runs when it is read) and has no part that can fail
+	/// with an error (`CAN_FAIL`).
+	fn is_quiet(&self, node: NodeId) -> bool {
+		self.reads_or_operates(node)
+			&& !self
+				.flags(node)
+				.contains(fa_analyzer::analysis::NodeFlags::CAN_FAIL)
+			&& !matches!(self.analysis.resolution(node), Resolution::Local(symbol)
+				if self.analysis.symbols.symbol(symbol).kind == fa_analyzer::symbols::SymbolKind::Derived)
+			&& fa_analyzer::syntax::children(self.tree, node).all(|child| self.is_quiet(child))
+	}
+
+	/// Whether a node is a literal, a read or an operator (not its operands).
+	fn reads_or_operates(&self, node: NodeId) -> bool {
 		matches!(
 			self.view(node),
 			View::Integer(_)
@@ -128,11 +148,54 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				| View::Comparison { .. }
 				| View::Logic { .. }
 				| View::Not(_)
-		) && fa_analyzer::syntax::children(self.tree, node).all(|child| self.is_inert(child))
+		)
 	}
 
-	/// Common textual/scalar templates need no shared builder. Evaluate all
-	/// expressions first, then borrow their values for one exact-sized join.
+	/// The index of the last part of a template that may run code.
+	fn last_effect(&self, parts: TemplateParts<'_>) -> Option<usize> {
+		parts
+			.iter()
+			.enumerate()
+			.filter(
+				|(_, part)| matches!(part, TemplatePart::Expression(node) if !self.is_inert(*node)),
+			)
+			.map(|(index, _)| index)
+			.last()
+	}
+
+	/// A part of a template, evaluated, and converted to its text now when
+	/// a later part may run code (`later_effect`): each part is converted
+	/// when it is evaluated. A number, or a temporary nothing else reaches,
+	/// is left as it is.
+	fn template_part(&mut self, node: NodeId, later_effect: bool) -> Result<Val<'ctx>, Error> {
+		let value = self.expr(node)?;
+		if !later_effect
+			|| self.is_temporary(value)
+			|| matches!(
+				value.repr,
+				Repr::Never
+					| Repr::Int(_)
+					| Repr::Bool
+					| Repr::F64
+					| Repr::F32
+					| Repr::Percentage
+					| Repr::Enum(_)
+					| Repr::None
+			) {
+			return Ok(value);
+		}
+		if value.repr == Repr::Str {
+			return self.own(value, None);
+		}
+		self.call_runtime("fa_b_reset", &[])?;
+		self.append_value(value, node)?;
+		let text = self.call_with_pair("fa_b_take", &[], Repr::Str)?;
+		Ok(self.fresh(text))
+	}
+
+	/// Common textual/scalar templates need no shared builder. Evaluate the
+	/// parts in order ([`Self::template_part`]), then borrow their texts for
+	/// one exact-sized join.
 	pub(super) fn string_template(
 		&mut self,
 		parts: TemplateParts<'_>,
@@ -167,34 +230,22 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				}
 			}
 		}
-		// A borrowed string must outlive the evaluation of the later parts:
-		// copy it when one of them may run code that changes its place.
-		let last_effect = parts
-			.iter()
-			.enumerate()
-			.filter(
-				|(_, part)| matches!(part, TemplatePart::Expression(node) if !self.is_inert(*node)),
-			)
-			.map(|(index, _)| index)
-			.last();
+		let last_effect = self.last_effect(parts);
 		let mut values = Vec::new();
 		let mut simple = self.simple_flag();
 		for (index, part) in parts.iter().enumerate() {
 			let value = match part {
 				TemplatePart::Text("") => continue,
 				TemplatePart::Text(text) => self.string_constant(text),
-				TemplatePart::Expression(node) => self.expr(node)?,
+				TemplatePart::Expression(node) => {
+					self.template_part(node, last_effect.is_some_and(|last| index < last))?
+				}
 			};
 			if value.repr == Repr::Never {
 				return Ok(Some(value));
 			}
 			let value = if value.repr != Repr::Str {
 				self.integer_string(value)?.expect("a checked integer")
-			} else if last_effect.is_some_and(|last| index < last)
-				&& matches!(part, TemplatePart::Expression(_))
-				&& !self.is_temporary(value)
-			{
-				self.own(value, None)?
 			} else {
 				value
 			};
@@ -1485,7 +1536,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		Ok(())
 	}
 
-	/// `"text {value} text"`: every part is evaluated first, then the text is built.
+	/// `"text {value} text"`: each part is evaluated and converted in the
+	/// written order ([`Self::template_part`]), then the text is built.
 	pub(crate) fn template(&mut self, parts: TemplateParts<'_>) -> Result<Val<'ctx>, Error> {
 		if let Some(value) = self.single_integer_template(parts)? {
 			return Ok(value);
@@ -1517,7 +1569,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			return Ok(Val::void());
 		}
 		// Strings and integers that don't read the destination are evaluated
-		// first (the template's snapshot), then appended in place after one
+		// first (each converted in order), then appended in place after one
 		// reservation for them all: no global builder, rescan or copy.
 		let mut independent = true;
 		for part in parts.iter() {
@@ -1534,12 +1586,19 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			}
 		}
 		// a part whose function builds its result in the destination
-		// (`destination.rs`): the parts are appended one after the other
-		if independent
-			&& parts.iter().any(|part| {
-				matches!(part, TemplatePart::Expression(node)
-					if self.destination_call(node, place).is_some())
-			}) {
+		// (`destination.rs`, never throws): the parts are appended one after
+		// the other, when nothing else runs code or fails (an argument or
+		// another part could read the destination, or throw, after it grew)
+		let mut builds_in_destination = false;
+		let streams = parts.iter().all(|part| match part {
+			TemplatePart::Text(_) => true,
+			TemplatePart::Expression(node) if self.destination_call(node, place).is_some() => {
+				builds_in_destination = true;
+				fa_analyzer::syntax::children(self.tree, node).all(|child| self.is_quiet(child))
+			}
+			TemplatePart::Expression(node) => self.is_quiet(node),
+		});
+		if independent && streams && builds_in_destination {
 			for part in parts.iter() {
 				let appended = match part {
 					TemplatePart::Text("") => continue,
@@ -1557,13 +1616,15 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			return Ok(Val::void());
 		}
 		if independent {
+			let last_effect = self.last_effect(parts);
 			let mut values = Vec::new();
-			for part in parts.iter() {
+			for (index, part) in parts.iter().enumerate() {
 				let value = match part {
 					TemplatePart::Text("") => continue,
 					TemplatePart::Text(text) => self.string_constant(text),
 					TemplatePart::Expression(node) => {
-						let value = self.expr(node)?;
+						let value =
+							self.template_part(node, last_effect.is_some_and(|last| index < last))?;
 						if value.repr == Repr::Never {
 							return Ok(value);
 						}
@@ -1667,12 +1728,14 @@ impl<'ctx> Lowering<'_, 'ctx> {
 
 	/// Builds a template in the text builder; `false` when a part never ends.
 	fn build_template(&mut self, parts: TemplateParts<'_>) -> Result<bool, Error> {
+		let last_effect = self.last_effect(parts);
 		let mut values = Vec::new();
-		for part in parts.iter() {
+		for (index, part) in parts.iter().enumerate() {
 			match part {
 				TemplatePart::Text(text) => values.push((None, Some(text.to_string()))),
 				TemplatePart::Expression(node) => {
-					let value = self.expr(node)?;
+					let value =
+						self.template_part(node, last_effect.is_some_and(|last| index < last))?;
 					if value.repr == Repr::Never {
 						return Ok(false);
 					}

@@ -258,3 +258,54 @@ The owner asked for up to three Opus 5.5 engineers in parallel, each running its
 - **The integration found what each branch alone could not**: 45's `when` binding places hid two of E3e's `MEM002` (fixed by `27318beb`, reviewed); the landing validation found a native-only case of 45 (listed with its reason: the native backend's local closures) and a formatter that needs two passes on one fixture line (`todo.md`). Engineers validated without the LLVM programs, as the brief allows; the lead's validation is where those show.
 
 Validated once on `integrate/i` with LLVM (`FA_TEST_JOBS=6 just test`, full reference matrix, boundary, the check without LLVM, the website): 1,650 passed, the 4 failures above fixed and their binaries re-run green (formatter corpus, analyzer cases, the CLI programs of the fixture, the LLVM programs 6/6). `main` = `24ab6343`. Task 44 (native top-level loop items) is still running: its native backend trusts the analyzer's escape fact, which the architect made complete by one rule ("silence inherits", `reports/architect-wave-i-c9.md`).
+
+## 2026-12-02, noon — Template parts and `is in` in written order (E9, E10)
+
+- **E10**: Bun, Node and the web evaluated the collection of `is in` before the value; the generator now binds the value first when the two could affect each other (no golden changed), and compile time lost its own collection-first case for a set of flags.
+- **E9**: a template part is converted to its text when it is evaluated, on every engine: the analyzer treats a template as a sequence of stores (`Operation::Stores`), native converts a part as it is evaluated only when a later part can run code (one helper for the three template paths), JavaScript formats earlier parts before a part moved out into statements. The reviews found a pre-existing hole of `+=` on a string writing a call's result straight into its target (a later part could read the half-built target or leave it half-appended after a failure), closed: streaming needs the other parts to run no code, never fail and read no derived value.
+- Four Sol 6.1 rounds; IR of the 26 benchmarks identical. Follow-up found by the review: natively, a derived `String` passed to a function crashes (being fixed now).
+
+Validated alone-ish on `integrate/j` (`FA_TEST_JOBS=4`, three engineers building, load 12–15): 1,655 passed, 0 failed; boundary, no-LLVM check, website green. `main` = `8dee1c4a`. Running: the closure-escape rule decided by Fable (task 44's branch, CE1–CE3), E3f's second part (one owner per part of a taken pattern), the native derived `String` and the JIT's awaited sum.
+
+## 2026-12-02, afternoon — A derived value read as an argument, and two awaited tasks summed, natively (task 40)
+
+- **A `derived` value is always read through its observer natively**: the backend treated a `derived` name as a stored variable and read a slot never written (a `String` passed to a function crashed). Arguments, fields, items, callbacks and local functions reading a `derived` of their function, and a kept `start do`, all read the observer now.
+- **Task 40 was not the JIT's**: at -O0 the linked executable printed garbage too. A callback's environment reached the awaited function only inside the function value, so LLVM left it on a stack gone when the started tasks read it; its lifetime now ends with the coroutine.
+- Four Sol 6.1 rounds (one regression of the branch caught: module-level derived values refused in detached tasks). IR of the 26 benchmarks identical.
+- **Decided by the lead**: `use` of a `derived` value is an error (a `derived` value is computed when read, not a place; `language-reference.md`: `use` takes a place or a call that returns a reference); being implemented with the reactive captures task.
+
+Validated on `integrate/k` (`FA_TEST_JOBS=4`, load 20–25 from three engineers): 1,656 passed; three trivial CLI cases hit the 20-second limit under that load and passed alone; boundary, no-LLVM check, website green. `main` = `d2f36fd5`.
+
+## 2026-12-02, afternoon — A destructured parameter the callee consumes (E3f)
+
+- The bindings of a consumed parameter's pattern are owned by the function from its entry and move at their last use; a borrowed parameter's bindings borrow; defaults and rests are checked as copies; a default can't take a binding (`MEM002`); no spurious `W-DECL-2`. `({ tasks }: Holder) => tasks` prints `[2]` on every engine (native printed `[0]`).
+- **One owner per part at every failure point**: a taken pattern gives every incoming part its cleanup at its start, and a binding that takes a part takes its cleanup (compile-time bookkeeping only); bindings are made in source order for every pattern. The first cut's two-pass order (blocked after four rounds: failure paths in defaults, and `let` defaults out of source order natively) was replaced by a second engineer; net +71 non-test lines.
+- **Decided by the lead** (`decisions.md`, "The lead's answers to E3f"): the destruction order is the reverse order of declaration (bindings, then unbound parts); bindings under a resource borrow; a default may read the bindings written before it in its pattern, as in JavaScript (follow-up). Landed with its last round at `fix` on a pre-existing `E-DECL-1` only, recorded.
+
+Validated on `integrate/l` (`FA_TEST_JOBS=4`, two engineers building): 1,658 passed, 0 failed; boundary, no-LLVM check, website green. `main` = `0c87e6fe`.
+
+## 2026-12-02, evening — Reactive values captured natively; `use` of a `derived` value refused
+
+- **One cell per `state` value of a function, natively**: `{ value, source }`; a callback, a kept `start do` and an observer capture its address, so a write from any of them notifies (`Capture::Source` deleted). Before, a `start do` writing a `state` failed LLVM's verifier, and a callback's write ran no `watch` and left a `derived` stale. Copies (escaping function values, detached tasks) are cells with an empty source.
+- **`use`, `mutable use` and `reuse` of a `derived` value are `REF004`** (decided by the lead: a `derived` value is computed when read, not a place); each message proposes a `let` or `mutable` that compiles.
+- Review by Opus 5.5 (both Sol 6.1 reviewers stopped by their provider's filter before writing), two rounds. Found on the way and recorded: a write through a `use` alias of a `state` notifies nothing on every engine, `reactivity.fa` fails LLVM's verifier, the JavaScript entry function of a dashed file name, a cascading `REF014` (next task).
+
+Validated on `integrate/m`: 1,658 passed, 0 failed; boundary, no-LLVM check, website green. `main` = `76b0dfac`.
+
+## 2026-12-02, evening — The ownership of a call's arguments
+
+- **One owner given twice to one call is refused**: `both(tasks, tasks)` with consuming parameters (native crashed) is `MEM002`, through fields, aliases and variadic items; copyable values and disjoint fields stay accepted.
+- **The callee owns every consumed argument before any default runs**, natively and in JavaScript: a failing default drops each later argument exactly once (Bun never destroyed it, native leaked it).
+- **A default reads the bindings written before it in its pattern** (decided by the lead with E3f), and an unused binding of a borrowed parameter's pattern is `W-DECL-2` again.
+- Three Sol 6.1 rounds (round 2 found two regressions of round 1's fix: an optional method's receiver consumed, a nested receiver widened). Four pre-existing native defects recorded in `todo.md` (variadic task-holding values, a defaulted resource parameter moved out, an optional resource parameter destroyed late, a `try` in a pattern default).
+
+Validated on `integrate/n` (`FA_TEST_JOBS=4`, load 18–24): 1,657 passed; `js-million-copy.fa` on web hit its 20-second limit and passed alone in 6 s; boundary, no-LLVM check, website green. `main` = `eee12276`.
+
+## 2026-12-02, evening — Reactivity, second round
+
+- **A write through a `use` alias of a `state` value notifies**, on every engine: reads through an alias are tracked; a direct write, a callback, a field of a `state` record, `reuse`, and a callee writing its parameter through an alias (the caller runs the pending `watch` blocks after the call). A reference to an element still notifies nothing, as before (recorded).
+- **`reactivity.fa` runs natively** (a string key of a reactive map entry was passed by value to a hash taking a pointer; the program had been kept off the native targets by a `-- pending` inside a comment).
+- **The JavaScript entry function of a dashed file name** is an identifier (`$async$tasks`); **a refused reference cascades no more** (`REF014` after `REF004`).
+- Two Sol 6.1 rounds (round 1: an element reference notified its whole collection, reverted to the base behavior).
+
+Validated on `integrate/o`: 1,658 passed, 0 failed; boundary, no-LLVM check, website green. `main` = `d08b40e8`. The owner asked for a stop on 2026-12-03 at 10:00, repository clean and resumable.

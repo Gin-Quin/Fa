@@ -164,6 +164,24 @@ fn references_follow_the_flow() {
 	);
 	// `use` needs a place
 	assert_eq!(codes("use n = 5\n"), ["REF004"]);
+	// a derived value is computed when it is read: not a place
+	assert_eq!(
+		messages("state name = \"a\"\nderived text = name\nuse alias = text\nconsole.log(alias)\n"),
+		[
+			"REF004 `use` needs a place: `text` is a `derived` value, computed when it is read. Write `let alias = text` to keep its current value"
+		]
+	);
+	// its suggestion compiles for each keyword; a part of it names it
+	assert_eq!(
+		messages(
+			"type Pair = { name: String }\nstate name = \"a\"\nderived text = name\nderived pair = Pair { name = name }\nmutable use changing = text\nmutable use other = name\nreuse other = text\nuse part = pair.name\nconsole.log(\"{changing} {other} {part}\")\n"
+		),
+		[
+			"REF004 `mutable use` needs a place: `text` is a `derived` value, computed when it is read. Write `mutable changing = text` to keep its current value",
+			"REF004 `reuse` needs a place: `text` is a `derived` value, computed when it is read. Keep its current value in a `let` or `mutable` value instead",
+			"REF004 `use` needs a place: `pair.name` is a part of the `derived` value `pair`, computed when it is read. Write `let part = pair.name` to keep its current value",
+		]
+	);
 	// `reuse` moves a `mutable use` only
 	assert_eq!(
 		codes("mutable xs = [1, 2]\nuse a = xs[0]\nreuse a = xs[1]\n"),
@@ -452,6 +470,28 @@ fn a_parameter_moves_by_the_category_of_its_type() {
 			.iter()
 			.any(|diagnostic| diagnostic.code.id == "MEM002")
 	);
+}
+
+/// The bindings of a consumed parameter's pattern are owned like the
+/// parameter (E3f): defined at the entry of the body, each moves at its
+/// last use; a copyable holder's bindings are not consumed.
+#[test]
+fn a_consumed_parameter_pattern_binding_moves_at_its_last_use() {
+	let header = "type Holder = { tasks: Array<Task<Integer>>, count: Integer }\n";
+	let object = "function keep = ({ tasks }: Holder): Array<Task<Integer>> => tasks\n";
+	assert_eq!(moves_of(&format!("{header}{object}"), "tasks"), [true]);
+	let read = "function keep = ({ tasks, count }: Holder): Array<Task<Integer>> => {\n\tconsole.log(tasks.length + count)\n\ttasks\n}\n";
+	assert_eq!(moves_of(&format!("{header}{read}"), "tasks"), [false, true]);
+	let tuple = "function first = ((tasks, other): (Array<Task<Integer>>, Array<Task<Integer>>)): Array<Task<Integer>> => tasks\n";
+	assert_eq!(moves_of(tuple, "tasks"), [true]);
+	let nested = "type Outer = { holder: Holder }\nfunction keep = ({ holder { tasks } }: Outer): Array<Task<Integer>> => tasks\n";
+	assert_eq!(moves_of(&format!("{header}{nested}"), "tasks"), [true]);
+	let looped = "function keep = ({ tasks }: Holder, count: Integer): Array<Array<Task<Integer>>> => {\n\tmutable all: Array<Array<Task<Integer>>> = []\n\tfor index in 0..count {\n\t\tall.push(tasks)\n\t}\n\tall\n}\n";
+	let source = format!("{header}{looped}");
+	assert_eq!(moves_of(&source, "tasks"), [false]);
+	assert!(codes(&source).contains(&"MEM002"));
+	let copyable = "type Bag = { items: Array<Integer> }\nfunction keep = ({ items }: Bag): Array<Integer> => items\n";
+	assert_eq!(moves_of(copyable, "items"), [false]);
 }
 
 #[test]

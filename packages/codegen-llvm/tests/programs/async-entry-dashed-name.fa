@@ -1,0 +1,12 @@
+-- The entry function of a file whose name is not an identifier: JavaScript
+-- exports it under an identifier made from the file name.
+async function twice = (value: Integer): Integer => value * 2
+
+export async function = () => {
+	console.log(await twice(21))
+	let task = start twice(4)
+	console.log(await task)
+}
+
+-- prints: 42
+-- prints: 8

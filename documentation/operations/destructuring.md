@@ -30,7 +30,7 @@ let { nested { c } } = object  -- nested destructuring
 
 ### Default values
 
-A default value is used when the field is missing from the type of the value, or when it holds `none`; it is only evaluated in that case. The binding is then never optional. Defaults only exist in the object patterns of `let` and `mutable`: a `use` alias must designate a field, and an array item has no `none` to replace.
+A default value is used when the field is missing from the type of the value, or when it holds `none`; it is only evaluated in that case, in the order of the pattern, and may read the values bound before it (`let { values, count = values.length } = numbers`). The binding is then never optional. Defaults only exist in the object patterns of `let` and `mutable`: a `use` alias must designate a field, and an array item has no `none` to replace.
 
 ```fa
 type Options = { retries: Integer?, verbose: Boolean }
@@ -198,6 +198,13 @@ function greet = ({ name: String, greeting: String = "Hello" }) => {
 }
 ```
 
+A destructured parameter is owned or borrowed like the parameter it stands for. The bindings of a parameter that borrows (most parameters) borrow their parts: storing one where a copy is impossible is `MEM002`, as storing the parameter would be. A binding with a default and a rest are copies, `MEM003` for what can't be copied. The bindings of a parameter its function consumes (a value holding a task) own their parts, which move out at their last use; the function drops the parts the pattern doesn't bind, once. A resource inside stays whole for its `destroy`: the bindings of a pattern under it borrow, as a borrowed parameter's do. A default may read the bindings written before it in the same pattern, direct or nested, as in JavaScript (`{ values, count = values.length }`), but never take one (`MEM002`), as a parameter's default may read the parameters before it:
+
+```fa
+type Holder = { tasks: Array<Task<Integer>>, label: String }
+function keep = ({ tasks }: Holder): Array<Task<Integer>> => tasks -- the tasks move out; `label` is dropped
+```
+
 See [defining functions](/functions/defining-functions#destructuring-parameters).
 
 ## Picking fields of a type
@@ -212,7 +219,27 @@ type PublicUser = Omit<User, { password }>
 :::implementation
 LLVM binds the analyzer's `PatternInfo` in source order after evaluating the
 source once. Destructured function parameters bind their patterns from the
-received argument before later parameters and the body use those names. Object rest projects the fields of the analyzer's rest type in
+received argument before later parameters and the body use those names
+(`bind_parameter_pattern`, `PatternSource`): the bindings of a borrowed
+parameter hold their parts without a copy and own nothing; a consumed
+parameter's slot is not owned whole: at the start of its pattern, each part is
+a cleanup of its own, in the order of the fields (so the parts drop as the
+whole value would drop them), a nested pattern's or a default's value's in
+place of their part's. A binding or a rest that takes a part takes its cleanup
+(`forget_local`, then `own_local`): the bindings drop like locals, in the
+reverse order of their declarations, then the parts nothing took (a field the
+pattern doesn't name without a rest, an item bound to nothing, an array of
+which it binds no item). Every failure point (a default that fails) thus sees
+each part owned once. A resource stays whole for its `destroy`: a nested
+pattern under one borrows its fields (the analyzer declares those bindings as
+borrowed pattern bindings), and the resource drops whole. Nothing is zeroed,
+so a resource part needs no drop flag. The bindings are made in source order
+for every pattern. JavaScript builds the same list of drops
+(`own_pattern_parts`): each part dropped while the binding that takes it is
+unbound (`if (binding === undefined) drop(part)`), the bindings' own drops
+after, and the given value of a nested pattern's default as long as the default's place is unset. The analyzer declares a consumed parameter's bindings
+as `let`s defined at the entry of the body (`move_bodies`) and a borrowed one's
+as borrowed pattern bindings, whose rest is checked as a copy. Object rest projects the fields of the analyzer's rest type in
 their declared layout, using the existing value-copy helpers. Array rest uses
 the same owned slice operation as range indexing, after the pattern's single
 length check. Rest bindings participate in the ordinary local or module cleanup,

@@ -1,0 +1,9 @@
+-- `let` keeps the current value of a `derived` value: later writes of what
+-- it reads don't reach the copy.
+state name = "hello"
+derived text = "{name}!"
+let alias = text
+mutable use place = name
+name = "world"
+console.log("{alias} {text} {place}")
+-- prints: hello! world! world

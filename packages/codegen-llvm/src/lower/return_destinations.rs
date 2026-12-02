@@ -80,6 +80,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			.all(|node| self.analysis.resolution(*node) == Resolution::Local(symbol))
 			|| self.referenced_locals().contains(&symbol)
 			|| !self.collection_returned_binding(symbol)
+			// a `state` value lives in its cell (`state_cell`)
+			|| self.is_state(symbol)
 		{
 			return None;
 		}

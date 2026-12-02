@@ -233,9 +233,13 @@ impl Walker<'_> {
 		self.report_flow(diagnostic);
 	}
 
+	/// The places of the receiver of a method call: `a.b` in `a.b.method(…)`
+	/// and in `a?.b.method(…)`.
 	pub(crate) fn callee_receiver_places(&mut self, callee: NodeId) -> Vec<crate::ids::PlaceId> {
 		let callee = self.strip_groups(callee);
-		let View::Access { target, members } = self.view(callee) else {
+		let (View::Access { target, members } | View::OptionalAccess { target, members }) =
+			self.view(callee)
+		else {
 			return Vec::new();
 		};
 		let members: Vec<_> = members.iter().collect();

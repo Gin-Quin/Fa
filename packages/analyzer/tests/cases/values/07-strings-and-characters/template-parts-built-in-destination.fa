@@ -1,0 +1,65 @@
+-- brief: a part built in the destination of `+=` (native destination
+-- passing), then a later part, or an argument of a later such part, that
+-- reads the destination or throws: the destination is unchanged until the
+-- template is built (found by the review). Synchronous: destination
+-- passing is off in an asynchronous program.
+type Failure = Errors { Stopped }
+function built = (text: String): String => {
+	mutable result = text
+	result += "!"
+	result
+}
+function stop = (): String throws Failure => throw Failure.Stopped
+
+function readAfterBuilt = (): String => {
+	mutable out = "start"
+	function read = (): String => out
+	out += " {built("first")} {read()}"
+	out += " {built("second")} {built(read())}"
+	out
+}
+static computed = @readAfterBuilt()
+console.log(computed)
+-- prints: start first! start second! start first! start!
+console.log(readAfterBuilt() == computed) -- prints: true
+
+mutable streamed = "start"
+function readStreamed = (): String => streamed
+streamed += " {built("first")} {readStreamed()}"
+console.log(streamed) -- prints: start first! start
+do {
+	streamed += " {built("second")} {stop()}"
+} catch _ => console.log("caught")
+do {
+	streamed += " {built("third")} {built(stop())}"
+} catch _ => console.log("caught")
+console.log(streamed)
+-- prints: caught
+-- prints: caught
+-- prints: start first! start
+
+-- an index that throws, as a later part or as an argument of a later such
+-- part
+function indexed = (index: Integer): String => {
+	let words = ["word"]
+	mutable out = "start"
+	do {
+		out += " {built("first")} {built(words[index])}"
+	} catch _ => console.log("caught")
+	do {
+		out += " {built("second")} {words[index]}"
+	} catch _ => console.log("caught")
+	out
+}
+console.log(indexed(5))
+-- prints: caught
+-- prints: caught
+-- prints: start
+console.log(indexed(0)) -- prints: start first! word! second! word
+
+-- a derived value of the destination, read by a later part: reading it
+-- computes it
+state observed = "start"
+derived observedLength = observed.length
+observed += " {built("first")} {observedLength}"
+console.log(observed) -- prints: start first! 5

@@ -36,16 +36,33 @@ impl Generator<'_> {
 				TemplatePart::Text(_) => None,
 			})
 			.collect();
-		let values = self.in_order(&nodes, |g, node| g.expr(node));
-		let mut values = values.into_iter().zip(nodes);
+		// each part is converted to its text when it is evaluated: what a
+		// later part's statements wait for is the text of the earlier parts
+		let mut texts = Vec::with_capacity(nodes.len());
+		let values = self.in_order(&nodes, |g, node| {
+			let value = g.expr(node);
+			let ty = g.printed_type(node);
+			match g.printed_piece(node, value, ty) {
+				Piece::Text(text) => {
+					texts.push(Some(text));
+					Expr::constant("", Prec::Primary)
+				}
+				Piece::Value(value) => {
+					texts.push(None);
+					value
+				}
+			}
+		});
+		let mut values = values.into_iter().zip(texts);
 		let mut pieces = Vec::new();
 		for part in parts {
 			match part {
 				TemplatePart::Text(text) => pieces.push(Piece::Text(text.to_string())),
 				TemplatePart::Expression(_) => {
-					let (value, node) = values.next().expect("a value per expression");
-					let ty = self.printed_type(node);
-					pieces.push(self.printed_piece(node, value, ty));
+					pieces.push(match values.next().expect("a value per expression") {
+						(_, Some(text)) => Piece::Text(text),
+						(value, None) => Piece::Value(value),
+					})
 				}
 			}
 		}

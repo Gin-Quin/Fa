@@ -844,7 +844,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				self.bind_columns(info, object, chunk, slot, node)?;
 				if info.rest.is_some() {
 					let value = self.load(element_slot)?;
-					self.bind_rest(info, value, node)?;
+					self.bind_rest(info, value, node, &[])?;
 				}
 			}
 			_ if destructured.is_some() => {

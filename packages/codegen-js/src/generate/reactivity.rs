@@ -567,10 +567,16 @@ impl Generator<'_> {
 	}
 
 	/// A declaration initialized while holding a temporary guard must stay
-	/// visible after the statement's `try`/`finally` releases that guard.
+	/// visible after the statement's `try`/`finally` releases that guard, and
+	/// a binding of a consumed parameter's pattern after the function's
+	/// `try`, whose `finally` drops it (`hoisted_bindings`).
 	pub(crate) fn guard_binding(&mut self, name: &str) -> bool {
 		if self.guard_frames.last().is_none_or(Vec::is_empty) {
-			return false;
+			let Some(names) = self.hoisted_bindings.as_mut() else {
+				return false;
+			};
+			names.push(name.to_string());
+			return true;
 		}
 		if let Some(bindings) = self.guard_bindings.last_mut() {
 			bindings.push(name.to_string());
@@ -723,17 +729,18 @@ impl Generator<'_> {
 	/// that are declared outside of it.
 	fn closure_captures(&self, n: NodeId) -> Vec<SymbolId> {
 		let span = self.tree.spans[n.index()];
-		// the values whose reactive fields it reads: referred to, not copied
+		// the values whose reactive fields it reads, and the references to
+		// a reactive value it reads: referred to, not copied
 		let mut referred = Vec::new();
 		for (&read, place) in &self.analysis.reactive_reads {
-			let ReactiveRoot::Field { access, .. } = place.root else {
+			if matches!(place.root, ReactiveRoot::Param(_)) {
 				continue;
-			};
+			}
 			let at = self.tree.spans[read.index()];
 			if at.start < span.start || at.end > span.end {
 				continue;
 			}
-			if let Some(symbol) = self.base_symbol(access) {
+			if let Some(symbol) = self.base_symbol(read) {
 				referred.push(symbol);
 			}
 		}

@@ -4,6 +4,7 @@ analyzer/tests/cases/advanced/14-concurrency-without-async/adv-14.6-01.fa: line 
 analyzer/tests/cases/advanced/14-concurrency-without-async/adv-14.6-09.fa: line 5: error[CONC001]: `for parallel` is only available on `native`, not on `wasm`: branch with `@if target is "native"`, or write a plain `for`
 analyzer/tests/cases/comptime/for-per-item.fa: main.fa:19:14: a value of type `Void` is not supported by the native backend yet
 cli/tests/programs/builtin-methods.fa: line 34: `Integer#checkedPow` is not supported by the native backend yet
+cli/tests/programs/destructured-member-parameter.foreign.fa: line 9: destructuring this value is not supported by the native backend yet (a pattern of a union member's parameter)
 cli/tests/programs/js-deep-values.fa: runtime: recursive deep copy exhausts the wasm stack at 20000 nodes; use iterative native helpers
 cli/tests/programs/js-million-copy.fa: runtime: recursive deep copy/equality exhausts the stack at one million nodes; use iterative native helpers
 cli/tests/programs/number-api.fa: line 47: this name is not supported by the native backend yet

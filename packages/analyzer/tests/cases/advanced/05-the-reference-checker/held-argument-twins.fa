@@ -194,10 +194,13 @@ function optionalReceiverUnnamed = (): Integer => {
 	table.get(0)?.total(advance(table)) ?? 0 -- error: REF013
 }
 
--- a part of a template, until the string is built
+-- a part of a template is converted to its text when it is evaluated: it is
+-- stored, not held, and a later part may change or replace what it read
+-- (values/07-strings-and-characters/template-parts-written-order.fa); its
+-- `use` twin is refused, a known difference: its twin is a `let`
 function template = (): String => {
 	mutable rows = [[1, 2, 3], [4]]
-	"{rows[0]} {advance(rows)}" -- error: REF013
+	"{rows[0]} {advance(rows)}"
 }
 function templateTwin = (): String => {
 	mutable rows = [[1, 2, 3], [4]]
@@ -209,13 +212,10 @@ function templateLoaded = (): String => {
 	mutable counts = [1, 2, 3]
 	"{counts[0]} {advance(counts)}"
 }
--- a template copies a string when its part is evaluated: a later part may
--- replace a string variable (the native suite's textual-templates.fa); a
--- variable of another type is held like an argument
 function templateVariable = (): String => {
 	mutable items = [1, 2, 3]
 	"{items} {do {
-		items = [8, 9] -- error: REF013
+		items = [8, 9]
 		0
 	}}"
 }

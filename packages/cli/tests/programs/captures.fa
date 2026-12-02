@@ -1,0 +1,101 @@
+-- A `state` value of a function written by a kept `start do` block, a
+-- callback and a local function: the write reaches the value, notifies its
+-- source (the `watch` block runs again, the `derived` value is brought up to
+-- date), on every target.
+
+function echo = (text: String): String => text
+function apply = (action: () => Void) => action()
+
+-- an escaping function value keeps a copy of the value
+type Reader = () => Integer
+function make = (): Reader => {
+	state count = 1
+	() => count + 1
+}
+
+-- the started block writes, then reads the value of its function
+async function started = (): String => {
+	state name = "hello"
+	derived greeting = "{name}!"
+	let task = start do {
+		name = "inner"
+		echo(name)
+	}
+	let result = await task
+	"{result} {name} {greeting}"
+}
+
+-- a callback of an escaping function value, and of a detached task, read
+-- their copy of the value (a copy has no source)
+function makeCounting = (): Reader => {
+	state count = 1
+	() => {
+		mutable seen = 0
+		apply(() => { seen = count + 1 })
+		seen
+	}
+}
+let counting = makeCounting()
+state trigger = 0
+watch { console.log("trigger {trigger} {counting()}") }
+trigger = 1
+async function detached = (): String => {
+	state name = "kept"
+	start do {
+		apply(() => console.log("{name} copy"))
+	}
+	await Task.yield()
+	name = "changed"
+	name
+}
+
+-- the statements of the entry function are the outermost running code: a
+-- write is flushed after its statement
+export async function = () => {
+	console.log(await started())
+	console.log(await detached())
+	state count = 1
+	derived double = count * 2
+	watch { console.log("watched {count}") }
+	let task = start do {
+		count = 2
+		count + double
+	}
+	console.log("{await task} {count} {double}")
+	apply(() => { count += 10 })
+	console.log("{count} {double}")
+	function reset = () => { count = 0 }
+	reset()
+	console.log("{count} {double}")
+	console.log(make()())
+	-- a collection written through a callback of a callback
+	state items = [1, 2]
+	derived total = items.length
+	watch { console.log("items {items.length}") }
+	apply(() => { apply(() => { items.push(3) }) })
+	console.log("{items} {total}")
+	-- a derived value of the callback reads the value it writes
+	apply(() => {
+		derived exclaimed = "{count}!"
+		count = 7
+		console.log(exclaimed)
+	})
+}
+
+-- prints: trigger 0 2
+-- prints: trigger 1 2
+-- prints: inner inner inner!
+-- prints: kept copy
+-- prints: changed
+-- prints: watched 1
+-- prints: 6 2 4
+-- prints: watched 12
+-- prints: 12 24
+-- prints: watched 0
+-- prints: 0 0
+-- prints: 2
+-- prints: items 2
+-- prints: items 3
+-- prints: [1, 2, 3] 3
+-- prints: 7!
+-- prints: watched 7

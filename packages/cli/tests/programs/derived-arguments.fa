@@ -1,0 +1,105 @@
+-- A derived value passed as an argument is read (brought up to date and
+-- tracked) like any other read of it: the callee receives its current value,
+-- never the derived value's own storage.
+
+type Labelled = { name: String, tags: Array<String> }
+
+-- a callee that copies its parameter and changes the copy
+function exclaimed = (text: String): String => {
+	mutable result = text
+	result += "!"
+	result
+}
+function grown = (items: Array<String>): Array<String> => {
+	mutable result = items
+	result.push("more")
+	result
+}
+function renamed = (labelled: Labelled): Labelled => {
+	mutable result = labelled
+	result.name += "!"
+	result.tags.push("renamed")
+	result
+}
+-- a callee that only reads its parameter
+function measured = (text: String): Integer => text.length
+function counted = (items: Array<String>): Integer => items.length
+function described = (labelled: Labelled): String => "{labelled.name} {labelled.tags}"
+
+state observed = "start"
+derived observedText = observed
+console.log(exclaimed(observedText))
+console.log(exclaimed(observedText)) -- read twice: the derived value is unchanged
+console.log(measured(observedText))
+console.log(observedText)
+observed = "next"
+console.log(exclaimed(observedText)) -- brought up to date
+console.log(observed)
+
+state words = ["a", "b"]
+derived observedWords = words
+console.log(grown(observedWords))
+console.log(grown(observedWords))
+console.log(counted(observedWords))
+console.log(observedWords)
+
+state name = "first"
+derived observedLabelled = Labelled { name = name, tags = ["tag"] }
+console.log(renamed(observedLabelled).name)
+console.log(renamed(observedLabelled).tags)
+console.log(described(observedLabelled))
+console.log(exclaimed(observedLabelled.name)) -- a field of a derived value
+console.log(counted(observedLabelled.tags))
+name = "second"
+console.log(described(renamed(observedLabelled)))
+
+-- a watch block reading a derived value only as an argument depends on it
+state watchedName = "one"
+derived watchedText = "{watchedName}?"
+watch {
+	console.log("watched {exclaimed(watchedText)} {measured(watchedText)}")
+}
+watchedName = "three"
+
+-- a derived value local to a function
+function local = (start: String): String => {
+	state text = start
+	derived doubled = "{text}{text}"
+	let first = exclaimed(doubled)
+	text = "z"
+	"{first} {exclaimed(doubled)} {measured(doubled)}"
+}
+console.log(local("y"))
+
+-- a derived value of a function read by a callback and by a local function
+function apply = (handler: () => String): String => handler()
+function captured = (): String => {
+	state name = "hello"
+	derived text = name
+	function read = (): String => exclaimed(text)
+	let first = apply(() => exclaimed(text))
+	name = "world"
+	"{first} {apply(() => exclaimed(text))} {read()} {apply(() => "{measured(text)}")}"
+}
+console.log(captured())
+
+-- prints: start!
+-- prints: start!
+-- prints: 5
+-- prints: start
+-- prints: next!
+-- prints: next
+-- prints: ["a", "b", "more"]
+-- prints: ["a", "b", "more"]
+-- prints: 2
+-- prints: ["a", "b"]
+-- prints: first!
+-- prints: ["tag", "renamed"]
+-- prints: first ["tag"]
+-- prints: first!
+-- prints: 1
+-- prints: second! ["tag", "renamed"]
+-- prints: watched one?! 4
+-- prints: watched three?! 6
+-- prints: yy! zz! 2
+-- prints: hello! world! world! 5

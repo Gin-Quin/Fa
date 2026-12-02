@@ -274,6 +274,12 @@ pub(crate) struct Generator<'s> {
 	pub(crate) guard_frames: Vec<Vec<String>>,
 	/// Bindings kept outside a statement's cleanup `try` block.
 	guard_bindings: Vec<Vec<String>>,
+	/// The bindings of a consumed parameter's pattern, declared before the
+	/// function's `try` (`functions.rs`).
+	pub(crate) hoisted_bindings: Option<Vec<String>>,
+	/// Where each pattern of a consumed parameter finds its value, when a
+	/// default may have made it (`patterns.rs`, `resources.rs`).
+	pub(crate) hoisted_places: HashMap<NodeId, String>,
 	/// Whether the file calls `Mutex#tryLock` (computed at the first need).
 	has_try_lock: Option<bool>,
 	/// The index proofs and never-negative places of the analysis
@@ -374,6 +380,8 @@ pub(crate) fn generate_module(
 		parents: None,
 		guard_frames: Vec::new(),
 		guard_bindings: Vec::new(),
+		hoisted_bindings: None,
+		hoisted_places: HashMap::new(),
 		has_try_lock: None,
 		index_facts: std::cell::OnceCell::new(),
 		tasks: tasks::TasksCx {
@@ -830,6 +838,7 @@ impl<'s> Generator<'s> {
 		let references = self.references.clone();
 		let guards = std::mem::take(&mut self.guard_frames);
 		let guard_bindings = std::mem::take(&mut self.guard_bindings);
+		let hoisted_bindings = self.hoisted_bindings.take();
 		self.scopes.push();
 		let result = f(self);
 		self.scopes.pop();
@@ -839,6 +848,7 @@ impl<'s> Generator<'s> {
 		self.references = references;
 		self.guard_frames = guards;
 		self.guard_bindings = guard_bindings;
+		self.hoisted_bindings = hoisted_bindings;
 		if !saved.module_level {
 			saved.temps = self.fcx.temps;
 		}

@@ -49,7 +49,7 @@ function observe = (label: String) => {
 		console.log("{label} {local}")
 		() => console.log("{label} cleanup")
 	}
-	local = 2 -- pending until the statement of the caller ends: the block is gone by then
+	local = 2 -- would run when the statement of the caller ends: the block is gone by then
 	console.log("{label} end")
 }
 observe("first")

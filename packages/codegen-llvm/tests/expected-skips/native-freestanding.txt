@@ -45,6 +45,7 @@ cli/tests/programs/builtin-methods.fa: line 34: `Integer#checkedPow` is not supp
 cli/tests/programs/c-arrays.fa: target limit: formatting Float, Float32 or Percentage values needs libc snprintf; build for native
 cli/tests/programs/compound-assignments.fa: target limit: formatting Float, Float32 or Percentage values needs libc snprintf; build for native
 cli/tests/programs/conversions.fa: target limit: formatting Float, Float32 or Percentage values needs libc snprintf; build for native
+cli/tests/programs/destructured-member-parameter.foreign.fa: line 9: destructuring this value is not supported by the native backend yet (a pattern of a union member's parameter)
 cli/tests/programs/fast-paths.fa: target limit: formatting Float, Float32 or Percentage values needs libc snprintf; build for native
 cli/tests/programs/float32.fa: target limit: formatting Float, Float32 or Percentage values needs libc snprintf; build for native
 cli/tests/programs/floats.fa: target limit: formatting Float, Float32 or Percentage values needs libc snprintf; build for native

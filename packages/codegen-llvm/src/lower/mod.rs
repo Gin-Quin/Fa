@@ -2008,6 +2008,11 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 			self.frame_mut().collection_result_root = Some(info.body);
 		}
 		let mut saved = Vec::new();
+		// the reactive values of another function are not this one's
+		self.derived_nodes
+			.retain(|_, slot| reactivity::is_global(*slot));
+		self.reactive_sources
+			.retain(|_, slot| reactivity::is_global(*slot));
 		if lambda && !captures.is_empty() {
 			let environment = value
 				.get_nth_param(0)
@@ -2015,25 +2020,31 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 				.into_pointer_value();
 			saved = self.bind_captures(environment, &captures, by_reference)?;
 		}
-		// the parameters, then their defaults in order
-		let mut index = u32::from(lambda)
+		// the arguments first: the function owns each one it consumes from
+		// its entry, so a default that fails drops the later ones too; then
+		// the defaults and the patterns, in order
+		let by_pointer = function.by_pointer.clone();
+		let first = u32::from(lambda)
 			+ u32::from(function.return_slot)
 			+ 2 * u32::from(function.return_collection);
-		let by_pointer = function.by_pointer.clone();
+		let (received, mut index) =
+			self.receive_arguments(value, &info, &params, &by_pointer, first)?;
 		for (position, (param, (repr, has_default))) in info.params.iter().zip(params).enumerate() {
+			let index = received[position].index;
 			if by_pointer[position] {
 				// the caller's place itself
 				let pointer = value
 					.get_nth_param(index)
 					.expect("a parameter")
 					.into_pointer_value();
-				index += 1;
 				let pointer = match (has_default, param.default) {
 					(true, Some(default))
 						if self.explicit_reference_parameter(info.ty, position) =>
 					{
-						let flag = value.get_nth_param(index).expect("a flag").into_int_value();
-						index += 1;
+						let flag = value
+							.get_nth_param(index + 1)
+							.expect("a flag")
+							.into_int_value();
 						let given_block = self.builder.get_insert_block().expect("a block");
 						let use_default = self.append_block("default");
 						let join = self.append_block("given");
@@ -2053,8 +2064,10 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 					}
 					(true, Some(default)) => {
 						// not given: the default, in a slot the function owns
-						let flag = value.get_nth_param(index).expect("a flag").into_int_value();
-						index += 1;
+						let flag = value
+							.get_nth_param(index + 1)
+							.expect("a flag")
+							.into_int_value();
 						let own = self.alloca(repr, "default_parameter")?;
 						let owned = self
 							.needs_drop(repr)
@@ -2106,55 +2119,32 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 					self.frame_mut().readonly_strings.insert(pointer);
 				}
 				self.bind_parameter_pattern(param.node, param.symbol)?;
+				self.after_later_arguments(received[position]);
 				continue;
 			}
-			let slot = self.alloca(repr, "parameter")?;
-			self.slots.insert(param.symbol, slot);
-			let given = value.get_nth_param(index).expect("a parameter");
-			index += 1;
-			match (has_default, param.default) {
-				(true, Some(default)) => {
-					let flag = value.get_nth_param(index).expect("a flag").into_int_value();
-					index += 1;
-					let use_default = self.append_block("default");
-					let join = self.append_block("given");
-					self.builder.build_store(slot.pointer, given)?;
-					// the parameter owns its value when it is the default
-					let owned = self
-						.needs_drop(repr)
-						.then(|| self.alloca(Repr::Bool, "default"));
-					let owned = owned.transpose()?;
-					if let Some(owned) = owned {
-						self.builder
-							.build_store(owned.pointer, self.context.bool_type().const_zero())?;
-					}
+			if let (true, Some(default)) = (has_default, param.default) {
+				// not given: the default, owned by the function
+				let slot = self.slot_of(param.symbol, param.node)?;
+				let flag = value
+					.get_nth_param(index + 1)
+					.expect("a flag")
+					.into_int_value();
+				let use_default = self.append_block("default");
+				let join = self.append_block("given");
+				self.builder
+					.build_conditional_branch(flag, join, use_default)?;
+				self.builder.position_at_end(use_default);
+				let default_value = self.region(Some(repr), default, |this| this.expr(default))?;
+				self.store(slot, default_value, default)?;
+				if let Some(owned) = received[position].owned {
 					self.builder
-						.build_conditional_branch(flag, join, use_default)?;
-					self.builder.position_at_end(use_default);
-					let default_value =
-						self.region(Some(repr), default, |this| this.expr(default))?;
-					self.store(slot, default_value, default)?;
-					if let Some(owned) = owned {
-						self.builder.build_store(
-							owned.pointer,
-							self.context.bool_type().const_int(1, false),
-						)?;
-					}
-					self.branch_to(join)?;
-					self.builder.position_at_end(join);
-					if let Some(owned) = owned {
-						self.own_flagged(slot, owned.pointer);
-					}
+						.build_store(owned, self.context.bool_type().const_int(1, false))?;
 				}
-				_ => {
-					self.builder.build_store(slot.pointer, given)?;
-					// a move-only parameter is moved in: the function owns it
-					if self.is_moved_parameter(param.symbol) {
-						self.own_local(param.symbol, slot);
-					}
-				}
+				self.branch_to(join)?;
+				self.builder.position_at_end(join);
 			}
 			self.bind_parameter_pattern(param.node, param.symbol)?;
+			self.after_later_arguments(received[position]);
 		}
 		if let Some(sig) = info.sig {
 			let requires = self.types().sig(sig).requires;
@@ -2503,7 +2493,11 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 		{
 			// a local of this function, or of a function whose body is
 			// expanded into it (`destination.rs`)
-			self.alloca(repr, "local")?
+			if self.is_state(symbol) {
+				self.state_cell(symbol, repr)?
+			} else {
+				self.alloca(repr, "local")?
+			}
 		} else {
 			return Err(self.unsupported(
 				node.index(),

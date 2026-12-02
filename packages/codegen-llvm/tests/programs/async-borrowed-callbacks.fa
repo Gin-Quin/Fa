@@ -1,0 +1,104 @@
+-- A callback given directly to an async function borrows the locals it
+-- reads: its environment lives in the caller's coroutine frame until the
+-- call is awaited, and the tasks the callee starts read it after the caller
+-- suspended (natively, the environment is in the frame, not on the stack).
+
+async function show = (handler: () => Integer): Integer => handler()
+
+async function register = (handler: () => Integer): Integer => {
+	let task = start show(handler)
+	let other = start do {
+		handler() + 1
+	}
+	(await task) + (await other)
+}
+
+async function three = (handler: () => Integer): Integer => {
+	let first = start show(handler)
+	let second = start show(handler)
+	let third = start do {
+		handler() * 10
+	}
+	(await first) + (await second) + (await third)
+}
+
+async function setup = (): Integer => {
+	mutable numbers: Array<Integer> = [1, 2, 3]
+	let first = numbers[0]
+	await register(() => first)
+}
+console.log(await setup())
+
+async function summed = (): Integer => {
+	let value = 2
+	await three(() => value)
+}
+console.log(await summed())
+
+async function looped = (): Integer => {
+	mutable total = 0
+	for value in [1, 2, 3] {
+		total += await register(() => value)
+	}
+	total
+}
+console.log(await looped())
+
+async function exclaimed = (handler: () => String): String => {
+	let task = start do {
+		"{handler()}!"
+	}
+	await task
+}
+async function greeting = (): String => {
+	let name = "world"
+	await exclaimed(() => name)
+}
+console.log(await greeting())
+
+async function observed = (): String => {
+	state name = "derived"
+	derived text = "{name} value"
+	await exclaimed(() => text)
+}
+console.log(await observed())
+
+-- a kept task reads a derived value of its function as an argument
+function echo = (text: String): String => text
+async function started = (): String => {
+	state name = "hello"
+	derived text = "{name}!"
+	let task = start do {
+		echo(text)
+	}
+	let first = await task
+	name = "world"
+	let second = start do {
+		text
+	}
+	"{first} {await second}"
+}
+console.log(await started())
+
+-- a module-level derived value is read where it is, by a kept or a
+-- detached task
+state number = 7
+derived doubled = number * 2
+derived numberText = "{number}?"
+let kept = start do {
+	echo(numberText)
+}
+console.log(await kept)
+start do {
+	console.log(doubled)
+}
+await Task.yield()
+
+-- prints: 3
+-- prints: 24
+-- prints: 15
+-- prints: world!
+-- prints: derived value!
+-- prints: hello! world!
+-- prints: 7?
+-- prints: 14

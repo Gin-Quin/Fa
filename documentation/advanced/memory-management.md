@@ -239,7 +239,7 @@ function taken = (flag: Boolean): Integer => {
 }
 ```
 
-Resource parameters borrow. The callee never finalizes the caller's resource, even if it contains a Task. It may read it repeatedly or mutate it under a declared effect; it cannot return it as an owned result, store it in another owner or move one of its unique fields. Task parameters are the exception to the ordinary borrowed-parameter rule: a Task, or a plain composite owning one, is transferred to its callee and consumed there. That transfer stops at a resource or shared-handle boundary.
+Resource parameters borrow. The callee never finalizes the caller's resource, even if it contains a Task. It may read it repeatedly or mutate it under a declared effect; it cannot return it as an owned result, store it in another owner or move one of its unique fields. Task parameters are the exception to the ordinary borrowed-parameter rule: a Task, or a plain composite owning one, is transferred to its callee and consumed there. That transfer stops at a resource or shared-handle boundary. A destructured parameter is owned or borrowed as a whole: the bindings of a consumed parameter's pattern own their parts (each moves at its last use, and the function drops what the pattern doesn't bind), and the bindings of a borrowed parameter's pattern borrow theirs, like the parameter (its rest is a copy).
 
 ```fa
 -- Held.foreign.fa: only foreign files may declare destroy.

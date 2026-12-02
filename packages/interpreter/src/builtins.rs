@@ -164,6 +164,11 @@ pub fn includes(collection: &Value, value: &Value) -> Result<bool, Error> {
 			});
 			Ok(above && below)
 		}
+		// a set of flags (`Fields`): every flag of the value is in it
+		Value::Integer(set) => {
+			let value = integer(value)?;
+			Ok(*set & value == value)
+		}
 		other => Err(stop(format!("`{}` is not a collection", other.to_text()))),
 	}
 }
@@ -602,10 +607,6 @@ pub fn call(
 		"Fields#union" => Value::Integer(integer(&receiver)? | integer(arg(1)?)?),
 		"Fields#difference" => Value::Integer(integer(&receiver)? & !integer(arg(1)?)?),
 		// `value is in set`: the set first
-		"Fields#includes" => {
-			let (set, value) = (integer(&receiver)?, integer(arg(1)?)?);
-			Value::Boolean(set & value == value)
-		}
 		// the paths of the flags of the set (`names`: the path of each bit)
 		"Fields#toStringArray" => list(fields_flags(integer(&receiver)?, arg(1)?)),
 		// the set as a key set: `{ read, nested { a } }`

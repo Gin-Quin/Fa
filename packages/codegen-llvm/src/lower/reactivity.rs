@@ -45,15 +45,13 @@ use crate::lower::{Lowering, Slot};
 /// How a derived value or a watch block sees a local declared around it.
 #[derive(Copy, Clone)]
 enum Capture {
-	/// A pointer to the local's slot.
+	/// Its address (`captured_address`).
 	Reference(SymbolId, Repr),
 	/// A copy of its value made when the observer is declared (a `mutable`
 	/// local: later writes don't reach the observer).
 	Copy(SymbolId, Repr),
-	/// A pointer to the slot holding the local's source (a `state`
-	/// value), or its derived node.
-	Source(SymbolId),
-	Derived(SymbolId),
+	/// A pointer to the slot holding the source of a parameter given a
+	/// reactive place.
 	Param(SymbolId),
 }
 
@@ -86,28 +84,124 @@ impl<'ctx> Lowering<'_, 'ctx> {
 
 	// ── sources ─────────────────────────────────────────────────────────
 
-	/// The slot holding the source of a `state` value (a global at the
-	/// top level, created on first use).
+	/// The slot holding the source of a `state` value: a global at the top
+	/// level, created on first use; in a function, the second field of the
+	/// value's cell (`state_cell`), bound with its slot.
 	fn source_slot(&mut self, symbol: SymbolId) -> Result<PointerValue<'ctx>, Error> {
 		if let Some(&slot) = self.reactive_sources.get(&symbol) {
 			return Ok(slot);
 		}
 		let data = self.analysis.symbols.symbol(symbol);
-		let slot = if self.owner_of_scope(data.scope).is_none() {
-			let global = self
-				.module
-				.add_global(self.pointer_type(), None, "fa.source");
-			global.set_linkage(Linkage::Internal);
-			global.set_initializer(&self.pointer_type().const_null());
-			global.as_pointer_value()
-		} else {
-			let slot = self.alloca_type(self.pointer_type().into(), "source")?;
-			self.builder
-				.build_store(slot, self.pointer_type().const_null())?;
-			slot
-		};
+		if self.owner_of_scope(data.scope).is_some() {
+			// the cell of a local of this function, made on first use
+			let declaration = data.decl_node;
+			self.slot_of(symbol, declaration)?;
+			return self.reactive_sources.get(&symbol).copied().ok_or_else(|| {
+				self.unsupported(
+					declaration.index(),
+					"a `state` value seen without its source",
+				)
+			});
+		}
+		let global = self
+			.module
+			.add_global(self.pointer_type(), None, "fa.source");
+		global.set_linkage(Linkage::Internal);
+		global.set_initializer(&self.pointer_type().const_null());
+		let slot = global.as_pointer_value();
 		self.reactive_sources.insert(symbol, slot);
 		Ok(slot)
+	}
+
+	/// The `state` values whose sources node `n` tracks or notifies, named
+	/// or designated by a reference: a function containing `n` captures them.
+	pub(crate) fn reactive_values_at(&self, n: NodeId) -> Vec<SymbolId> {
+		let reads = self.analysis.reactive_reads.get(&n).into_iter();
+		let writes = self.analysis.reactive_writes.get(&n).into_iter().flatten();
+		reads
+			.chain(writes)
+			.filter_map(|place| match place.root {
+				ReactiveRoot::Value(symbol) => Some(symbol),
+				_ => None,
+			})
+			.collect()
+	}
+
+	/// The type of the cell of a local `state` value: its value, then its
+	/// source.
+	fn state_cell_type(&self, repr: Repr) -> inkwell::types::StructType<'ctx> {
+		self.context
+			.struct_type(&[self.llvm_type(repr), self.pointer_type().into()], false)
+	}
+
+	/// The slot of a local `state` value, in a cell holding its source after
+	/// it: the address of the value, which a borrowed environment, a kept
+	/// `start do` and an observer capture, designates its source too.
+	pub(crate) fn state_cell(&mut self, symbol: SymbolId, repr: Repr) -> Result<Slot<'ctx>, Error> {
+		let pointer = self.alloca_type(self.state_cell_type(repr).into(), "state")?;
+		// its source's address, next to it in the entry block
+		let builder = self.context.create_builder();
+		let alloca = pointer.as_instruction_value().expect("an alloca");
+		match alloca.get_next_instruction() {
+			Some(next) => builder.position_before(&next),
+			None => builder.position_at_end(alloca.get_parent().expect("a block")),
+		}
+		let source = builder.build_struct_gep(self.state_cell_type(repr), pointer, 1, "source")?;
+		self.reactive_sources.insert(symbol, source);
+		Ok(Slot { pointer, repr })
+	}
+
+	/// The slot of a copy of a captured local (an escaping function value's,
+	/// a detached task's): a `state` value's is a cell too, with no source,
+	/// so that a capture of its address designates a source.
+	pub(crate) fn captured_copy_slot(
+		&mut self,
+		symbol: SymbolId,
+		repr: Repr,
+	) -> Result<Slot<'ctx>, Error> {
+		if !self.is_state(symbol) {
+			return self.alloca(repr, "captured");
+		}
+		let slot = self.state_cell(symbol, repr)?;
+		let source = self.reactive_sources[&symbol];
+		self.builder
+			.build_store(source, self.pointer_type().const_null())?;
+		Ok(slot)
+	}
+
+	/// The address a borrowed environment, a kept `start do` or an observer
+	/// captures of a local: its slot, or its derived value's observer slot.
+	pub(crate) fn captured_address(
+		&mut self,
+		symbol: SymbolId,
+		node: NodeId,
+	) -> Result<PointerValue<'ctx>, Error> {
+		if self.is_derived(symbol) {
+			return self.derived_slot(symbol);
+		}
+		Ok(self.slot_of(symbol, node)?.pointer)
+	}
+
+	/// Binds a captured address (`captured_address`) in the function being
+	/// lowered: a `state` value's source with it. Returns the slot it
+	/// replaces.
+	pub(crate) fn bind_captured_address(
+		&mut self,
+		symbol: SymbolId,
+		pointer: PointerValue<'ctx>,
+		repr: Repr,
+	) -> Result<Option<Slot<'ctx>>, Error> {
+		if self.is_derived(symbol) {
+			self.derived_nodes.insert(symbol, pointer);
+			return Ok(None);
+		}
+		if self.is_state(symbol) {
+			let source =
+				self.builder
+					.build_struct_gep(self.state_cell_type(repr), pointer, 1, "source")?;
+			self.reactive_sources.insert(symbol, source);
+		}
+		Ok(self.slots.insert(symbol, Slot { pointer, repr }))
 	}
 
 	/// `state x = value`: a mutable value and its new source.
@@ -234,13 +328,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			Repr::Bool | Repr::Enum(_) => {
 				Some(self.builder.build_int_z_extend(value.int(), i64, "")?)
 			}
-			Repr::Str => {
-				let hash = self.hash_function(Repr::Str)?;
-				Some(
-					self.call_value(hash, &[value.value.expect("a key").into()])?
-						.into_int_value(),
-				)
-			}
+			Repr::Str => Some(self.hash_of(value)?),
 			_ => None,
 		})
 	}
@@ -455,8 +543,6 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	) -> Result<(), Error> {
 		// the slots of another function's locals are not this one's
 		self.param_sources.clear();
-		self.reactive_sources.retain(|_, slot| is_global(*slot));
-		self.derived_nodes.retain(|_, slot| is_global(*slot));
 		if !self.reactive_callee(declaration) {
 			return Ok(());
 		}
@@ -506,7 +592,12 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let mut found: Vec<SymbolId> = Vec::new();
 		let mut stack = vec![body.index()];
 		while let Some(index) = stack.pop() {
-			if let Resolution::Local(symbol) = self.analysis.resolution(NodeId::new(index)) {
+			let at = NodeId::new(index);
+			let named = match self.analysis.resolution(at) {
+				Resolution::Local(symbol) => Some(symbol),
+				_ => None,
+			};
+			for symbol in named.into_iter().chain(self.reactive_values_at(at)) {
 				let data = self.analysis.symbols.symbol(symbol);
 				let declared = self.tree.spans[data.decl_node.index()];
 				let outside = declared.end <= span.start || declared.start >= span.end;
@@ -532,17 +623,17 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			// module values in globals are read directly
 			let global =
 				self.global_slots.contains_key(&symbol) || self.shared.contains_key(&symbol);
+			let repr = self.repr_of(data.ty, data.decl_node.index())?;
 			if kind == SymbolKind::Derived {
 				if self
 					.derived_nodes
 					.get(&symbol)
 					.is_some_and(|slot| !is_global(*slot))
 				{
-					captures.push(Capture::Derived(symbol));
+					captures.push(Capture::Reference(symbol, repr));
 				}
 				continue;
 			}
-			let repr = self.repr_of(data.ty, data.decl_node.index())?;
 			if !repr.has_value() {
 				continue;
 			}
@@ -554,14 +645,6 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				} else {
 					Capture::Reference(symbol, repr)
 				});
-			}
-			if kind == SymbolKind::Reactive
-				&& self
-					.reactive_sources
-					.get(&symbol)
-					.is_some_and(|slot| !is_global(*slot))
-			{
-				captures.push(Capture::Source(symbol));
 			}
 			if self.param_sources.contains_key(&symbol) {
 				captures.push(Capture::Param(symbol));
@@ -598,14 +681,12 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				.builder
 				.build_struct_gep(structure, pointer, index as u32, "")?;
 			let value: inkwell::values::BasicValueEnum<'ctx> = match *capture {
-				Capture::Reference(symbol, _) => self.slot_of(symbol, node)?.pointer.into(),
+				Capture::Reference(symbol, _) => self.captured_address(symbol, node)?.into(),
 				Capture::Copy(symbol, _) => {
 					let slot = self.slot_of(symbol, node)?;
 					let value = self.load(slot)?;
 					self.emit_copy(value)?.value.expect("a value")
 				}
-				Capture::Source(symbol) => self.reactive_sources[&symbol].into(),
-				Capture::Derived(symbol) => self.derived_nodes[&symbol].into(),
 				Capture::Param(symbol) => self.param_sources[&symbol].into(),
 			};
 			self.builder.build_store(field, value)?;
@@ -667,7 +748,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					match *capture {
 						Capture::Reference(symbol, repr) => {
 							let pointer = load(self)?;
-							self.slots.insert(symbol, Slot { pointer, repr });
+							self.bind_captured_address(symbol, pointer, repr)?;
 						}
 						Capture::Copy(symbol, repr) => {
 							self.slots.insert(
@@ -677,14 +758,6 @@ impl<'ctx> Lowering<'_, 'ctx> {
 									repr,
 								},
 							);
-						}
-						Capture::Source(symbol) => {
-							let pointer = load(self)?;
-							self.reactive_sources.insert(symbol, pointer);
-						}
-						Capture::Derived(symbol) => {
-							let pointer = load(self)?;
-							self.derived_nodes.insert(symbol, pointer);
 						}
 						Capture::Param(symbol) => {
 							let pointer = load(self)?;
@@ -872,8 +945,20 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		Ok(Val::void())
 	}
 
+	/// Whether a local is a `state` value of a function: its slots are cells
+	/// (`state_cell`); a module-level one has a global source.
+	pub(crate) fn is_state(&mut self, symbol: SymbolId) -> bool {
+		let data = self.analysis.symbols.symbol(symbol);
+		data.kind == SymbolKind::Reactive && self.owner_of_scope(data.scope).is_some()
+	}
+
+	/// Whether a local is a derived value (read through its observer).
+	pub(crate) fn is_derived(&self, symbol: SymbolId) -> bool {
+		self.analysis.symbols.symbol(symbol).kind == SymbolKind::Derived
+	}
+
 	/// The slot holding the node of a derived value.
-	fn derived_slot(&mut self, symbol: SymbolId) -> Result<PointerValue<'ctx>, Error> {
+	pub(crate) fn derived_slot(&mut self, symbol: SymbolId) -> Result<PointerValue<'ctx>, Error> {
 		if let Some(&slot) = self.derived_nodes.get(&symbol) {
 			return Ok(slot);
 		}
@@ -1019,6 +1104,6 @@ impl<'ctx> Lowering<'_, 'ctx> {
 }
 
 /// Whether a pointer is a global (not an alloca of a function).
-fn is_global(pointer: PointerValue<'_>) -> bool {
+pub(super) fn is_global(pointer: PointerValue<'_>) -> bool {
 	pointer.as_instruction_value().is_none()
 }

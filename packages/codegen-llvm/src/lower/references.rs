@@ -482,12 +482,14 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		})
 	}
 
-	/// Whether a node designates a place (a local, a field, an item).
+	/// Whether a node designates a place (a local, a field, an item). A
+	/// derived value is not one: it is read through its observer.
 	pub(crate) fn is_place(&self, node: NodeId) -> bool {
 		let stored = |kind| {
 			!matches!(
 				kind,
 				SymbolKind::Static
+					| SymbolKind::Derived
 					| SymbolKind::Function
 					| SymbolKind::Type
 					| SymbolKind::TypeParameter

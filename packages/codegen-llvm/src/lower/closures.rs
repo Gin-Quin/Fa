@@ -77,10 +77,13 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let mut symbols = Vec::new();
 		let mut stack = vec![lambda.index()];
 		while let Some(node) = stack.pop() {
-			if let Resolution::Local(symbol) = self.analysis.resolution(NodeId::new(node)) {
+			let n = NodeId::new(node);
+			if let Resolution::Local(symbol) = self.analysis.resolution(n) {
 				symbols.push(symbol);
 			}
-			if let View::Call { callee, arguments } = self.view(NodeId::new(node)) {
+			// a reference to a `state` value: its source too
+			symbols.extend(self.reactive_values_at(n));
+			if let View::Call { callee, arguments } = self.view(n) {
 				stack.push(callee.index());
 				for argument in arguments.iter() {
 					let value = match self.view(argument) {
@@ -279,17 +282,17 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				// that place's layout (an entry, a row, a nullable address;
 				// `nullable_references` records the last, read by the body),
 				// or the copy of an escaping closure around
-				let repr = self.captured_repr(symbol)?;
 				let pointer = self
 					.builder
 					.build_load(self.pointer_type(), pointer, "")?
 					.into_pointer_value();
-				saved.push((symbol, self.slots.insert(symbol, Slot { pointer, repr })));
+				let repr = self.captured_repr(symbol)?;
+				saved.push((symbol, self.bind_captured_address(symbol, pointer, repr)?));
 				continue;
 			}
 			let repr = self.repr_of(data.ty, data.decl_node.index())?;
 			let value = self.builder.build_load(self.llvm_type(repr), pointer, "")?;
-			let slot = self.alloca(repr, "captured")?;
+			let slot = self.captured_copy_slot(symbol, repr)?;
 			self.builder.build_store(slot.pointer, value)?;
 			saved.push((symbol, self.slots.insert(symbol, slot)));
 		}
@@ -407,6 +410,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		} else if by_reference {
 			let structure = self.environment_type(captures, true)?;
 			let pointer = self.alloca_type(structure.into(), "environment")?;
+			self.keep_in_frame(pointer);
 			let (drop, copy) = self.shared_environment_functions();
 			for (index, function) in [drop, copy].into_iter().enumerate() {
 				let field = self
@@ -416,23 +420,37 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					.build_store(field, function.as_global_value().as_pointer_value())?;
 			}
 			for (index, &symbol) in captures.iter().enumerate() {
-				let mut slot = self.slot_of(symbol, node)?;
 				// a closure copies it: the function binds the copy's layout,
-				// and a frame holding the place lends it a copy
-				if let Some(copy) = self.copied_repr(symbol)?
-					&& copy != slot.repr
-				{
-					let value = self.captured_value(symbol, slot, node)?;
-					slot = self.alloca(copy, "lent")?;
-					self.builder
-						.build_store(slot.pointer, value.value.expect("a value"))?;
-				}
+				// and a frame holding the place lends it a copy (a derived
+				// value's observer slot otherwise, reactivity.rs)
+				let variable = match self.copied_repr(symbol)? {
+					Some(copy) if !self.is_derived(symbol) => {
+						let slot = self.slot_of(symbol, node)?;
+						if copy == slot.repr {
+							slot.pointer
+						} else {
+							let value = self.captured_value(symbol, slot, node)?;
+							let lent = self.alloca(copy, "lent")?;
+							self.builder
+								.build_store(lent.pointer, value.value.expect("a value"))?;
+							lent.pointer
+						}
+					}
+					_ => self.captured_address(symbol, node)?,
+				};
 				let field =
 					self.builder
 						.build_struct_gep(structure, pointer, index as u32 + 2, "")?;
-				self.builder.build_store(field, slot.pointer)?;
+				self.builder.build_store(field, variable)?;
 			}
 			pointer
+		} else if captures.iter().any(|&symbol| self.is_derived(symbol)) {
+			// its observer computes from the locals of a function that may
+			// have returned when the function value runs
+			return Err(self.unsupported(
+				node.index(),
+				"a function value that keeps a `derived` value of a function",
+			));
 		} else {
 			let structure = self.environment_type(captures, false)?;
 			let pointer = self.allocate(structure.size_of().expect("a sized environment"))?;

@@ -360,14 +360,29 @@ impl Generator<'_> {
 			if required {
 				g.requirement_scopes.push(requirements);
 			}
+			// a function that drops what it consumes evaluates its defaults
+			// in the `try` that drops it, so a default that fails drops it too
+			let drops_arguments = info.params.iter().any(|param| {
+				let ty = g.analysis.symbols.symbol(param.symbol).ty;
+				g.types.consumes_parameter(ty) && g.owns_resource(param.symbol)
+			});
 			for (position, param) in info.params.iter().enumerate() {
 				// a destructured parameter: a temporary, its pattern bound in the body
 				if let View::DestructuredParameter { pattern, .. } = g.view(param.node) {
 					let name = g.temp();
 					g.declare_as(param.symbol, &name);
+					// a consumed parameter's bindings outlive the `try` that drops them
+					let ty = g.analysis.symbols.symbol(param.symbol).ty;
+					if g.types.consumes_parameter(ty) && g.owns_resource(param.symbol) {
+						g.hoisted_bindings = Some(Vec::new());
+					}
 					let (lines, ()) = g.capture_at(indent + 1, |g| {
 						g.bind_pattern(pattern, Expr::name(name.clone(), true), false, false)
 					});
+					if let Some(names) = g.hoisted_bindings.take().filter(|names| !names.is_empty())
+					{
+						owner_declarations.line(format!("let {};", names.join(", ")));
+					}
 					prologue.append(lines);
 					parameters.push(name);
 					continue;
@@ -448,7 +463,7 @@ impl Generator<'_> {
 					prologue.line(format!("{name} = {};", value.text));
 					prologue.close("");
 					parameters.push(name);
-				} else if lines.is_empty() && prologue.is_empty() {
+				} else if lines.is_empty() && prologue.is_empty() && !drops_arguments {
 					parameters.push(format!("{name} = {}", value.at(Prec::Assign)));
 				} else {
 					// a default that needs statements: in the body
@@ -485,11 +500,15 @@ impl Generator<'_> {
 					.consumes_parameter(g.analysis.symbols.symbol(param.symbol).ty)
 					&& g.owns_resource(param.symbol)
 				{
-					let saved = std::mem::replace(&mut g.out, prologue);
-					if let Some(drop) = g.own_resource(param.symbol) {
+					// its drop flags are declared before the `try` their drops end
+					let saved = std::mem::replace(&mut g.out, owner_declarations);
+					if let View::DestructuredParameter { pattern, .. } = g.view(param.node) {
+						let name = g.name_of(param.symbol);
+						g.own_pattern_parts(pattern, Some(&name), &mut drops);
+					} else if let Some(drop) = g.own_resource(param.symbol) {
 						drops.push(drop);
 					}
-					prologue = std::mem::replace(&mut g.out, saved);
+					owner_declarations = std::mem::replace(&mut g.out, saved);
 				}
 			}
 			let mut expression = None;
@@ -524,16 +543,21 @@ impl Generator<'_> {
 			if required {
 				g.requirement_scopes.pop();
 			}
-			if !drops.is_empty() {
+			// the declarations stand even when nothing is dropped
+			if !drops.is_empty() || !owner_declarations.is_empty() {
 				if let Some(value) = expression.take() {
 					body.line(format!("return {};", value.text));
 				}
 				let mut wrapped = Writer::at(indent + 1);
 				wrapped.append(owner_declarations);
-				wrapped.open("try");
-				wrapped.append(indent_by_one(body));
-				drops.reverse();
-				wrapped.close(&format!("finally {{ {} }}", drops.join(" ")));
+				if drops.is_empty() {
+					wrapped.append(body);
+				} else {
+					wrapped.open("try");
+					wrapped.append(indent_by_one(body));
+					drops.reverse();
+					wrapped.close(&format!("finally {{ {} }}", drops.join(" ")));
+				}
 				body = wrapped;
 			}
 			if let Some((container, key, label)) = g.fcx.reference_result.clone() {

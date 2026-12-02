@@ -66,6 +66,7 @@ Being reactive is a property of a place, not of a type: `state count = 0` is an 
 
 - A copy is a plain value: `let snapshot = count` reads `count` once, and `snapshot` is not reactive.
 - A reference keeps the place reactive: a `use` alias of a reactive value, and a parameter that receives one, are tracked when they are read, and notify when they are written. A function declared with `mutates numbers` that pushes into a reactive array runs the `watch` blocks that read it.
+- A `derived` value is not a place: it is computed when it is read. A reference can't designate it nor a part of it (`use alias = doubled` is an error); `let alias = doubled` keeps its current value.
 
 ## State fields
 

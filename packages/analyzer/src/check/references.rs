@@ -1996,17 +1996,22 @@ impl Walker<'_> {
 			.and_then(|info| info.symbol)
 			.filter(|&declared| self.is_captured(declared));
 		for symbol in captures {
-			let through = outer.or_else(|| self.reached_through(function, symbol));
+			// every function outside the caller it goes through, the nearest
+			// and those the called function reached it through
+			let through: SmallVec<[SymbolId; 2]> = outer
+				.into_iter()
+				.chain(self.reached_through(function, symbol))
+				.collect();
 			if self.is_captured(symbol)
 				&& let Some(cx) = self.body.functions.last_mut()
 			{
 				if !cx.captures.contains(&symbol) {
 					cx.captures.push(symbol);
 				}
-				if let Some(through) = through
-					&& !cx.called_captures.contains(&(symbol, through))
-				{
-					cx.called_captures.push((symbol, through));
+				for through in through {
+					if !cx.called_captures.contains(&(symbol, through)) {
+						cx.called_captures.push((symbol, through));
+					}
 				}
 			}
 			// a captured task (worker's handle, resource) moved away since
@@ -2134,13 +2139,18 @@ impl Walker<'_> {
 			|| self.iterator_locals.contains_key(&symbol)
 	}
 
-	/// The local function declared outside the current function through which
-	/// `function` reaches its capture `symbol`, if any (`FnCx::called_captures`).
-	fn reached_through(&self, function: NodeId, symbol: SymbolId) -> Option<SymbolId> {
+	/// The local functions declared outside the current function through
+	/// which `function` reaches its capture `symbol` (`FnCx::called_captures`).
+	fn reached_through(
+		&self,
+		function: NodeId,
+		symbol: SymbolId,
+	) -> impl Iterator<Item = SymbolId> + '_ {
 		self.called_captures
-			.get(&function)?
-			.iter()
-			.find(|&&(captured, through)| captured == symbol && self.is_captured(through))
+			.get(&function)
+			.into_iter()
+			.flatten()
+			.filter(move |&&(captured, through)| captured == symbol && self.is_captured(through))
 			.map(|&(_, through)| through)
 	}
 

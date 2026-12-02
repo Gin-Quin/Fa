@@ -1,0 +1,20 @@
+-- The errors of a destructured parameter's defaults are its function's
+-- (`pattern-default-errors.fa`): declared, and caught by its callers.
+type Failure = Errors { Failed }
+function failing = (): Integer throws Failure => throw Failure.Failed
+type First = { count: Integer? }
+type Outer = { inner: First }
+
+function declared = ({ count = try failing() }: First): Integer throws Failure => count
+
+function nested = ({ inner { count = try failing() } }: Outer): Integer throws Failure => {
+	count
+}
+
+function inferred = ({ count = try failing() }: First): Integer => count
+
+console.log(declared(First { count = none }) catch _error => -1) -- prints: -1
+console.log(declared(First { count = 2 }) catch _error => -1) -- prints: 2
+console.log(nested(Outer { inner = First { count = none } }) catch _error => -2) -- prints: -2
+console.log(nested(Outer { inner = First { count = 3 } }) catch _error => -2) -- prints: 3
+console.log(inferred(First { count = none }) catch _error => -3) -- prints: -3

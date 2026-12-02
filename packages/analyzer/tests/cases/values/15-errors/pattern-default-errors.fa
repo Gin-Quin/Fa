@@ -1,0 +1,18 @@
+-- The errors of a destructured parameter's defaults are its function's, as
+-- the errors of a parameter's own default are (defining-functions.md).
+type Failure = Errors { Failed }
+function failing = (): Integer throws Failure => throw Failure.Failed
+type First = { count: Integer? }
+type Outer = { inner: First }
+
+function undeclared = ({ count = try failing() }: First): Integer => { -- error: E-ERR-4
+	count
+}
+
+function nestedUndeclared = ({ inner { count = try failing() } }: Outer): Integer => { -- error: E-ERR-4
+	count
+}
+
+-- an expression body infers them: its calls can fail
+function inferred = ({ count = try failing() }: First): Integer => count
+let value = inferred(First { count = none }) -- error: E-ERR-3

@@ -1,0 +1,17 @@
+-- file: main.foreign.fa
+-- A lambda in a parameter's default that captures another parameter keeps it, from the first walk of the file: a closure given to that parameter copies its captures (REF021, MEM003)
+type Callback = () => Integer
+type Resource = { value: Integer, function destroy = (self) => console.log("drop {self.value}") }
+function nested = (first: Callback, second: Callback = () => first()): Callback => second
+function counting = (start: Integer): Callback => {
+	mutable count = start
+	nested(first = () => {
+		count += 1 -- error: REF021
+		count
+	})
+}
+function owning = (value: Integer): Callback => {
+	let resource = Resource { value = value }
+	nested(first = () => resource.value) -- error: MEM003
+}
+console.log(counting(10)(), owning(3)())

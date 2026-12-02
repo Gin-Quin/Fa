@@ -459,27 +459,32 @@ impl Generator<'_> {
 		let fields = self.types.fields_of(object).to_vec();
 		let items = (info.elements.iter()).filter(|element| element.field.is_none());
 		// the parts: the fields, the items of a tuple, or a whole array or resource
-		if let Some(target) = target {
-			let parts: Vec<(String, TypeId)> = if !fields.is_empty() && !resource {
-				(fields.iter())
-					.map(|field| (read(self, target, Some(field.name), 0), field.ty))
-					.collect()
-			} else if items.clone().count() > 0 {
-				(items.enumerate())
-					.map(|(position, element)| (read(self, target, None, position), element.ty))
-					.collect()
-			} else {
-				vec![(target.to_string(), info.ty)]
-			};
-			let dropped = (parts.into_iter())
-				.filter_map(|(part, ty)| {
-					let drop = self.drop_function(ty)?;
-					let whole = part.trim_end_matches('?');
-					Some((Some(part.clone()), format!("{drop}({whole});")))
+		let parts: Vec<(String, TypeId, Option<Sym>)> = match target {
+			None => Vec::new(),
+			Some(target) if !fields.is_empty() && !resource => (fields.iter())
+				.map(|field| {
+					(
+						read(self, target, Some(field.name), 0),
+						field.ty,
+						Some(field.name),
+					)
 				})
-				.collect();
-			replace_owner(owners, Some(target), dropped);
-		}
+				.collect(),
+			Some(target) if items.clone().count() > 0 => (items.enumerate())
+				.map(|(position, element)| (read(self, target, None, position), element.ty, None))
+				.collect(),
+			Some(target) => vec![(target.to_string(), info.ty, None)],
+		};
+		let dropped = (parts.iter())
+			.filter_map(|(part, ty, _)| {
+				let drop = self.drop_function(*ty)?;
+				Some((
+					Some(part.clone()),
+					format!("{drop}({});", part.trim_end_matches('?')),
+				))
+			})
+			.collect();
+		replace_owner(owners, target, dropped);
 		if resource {
 			return;
 		}
@@ -493,19 +498,9 @@ impl Generator<'_> {
 		}
 		if let Some((symbol, _)) = info.rest {
 			// the parts it takes: the fields no element names, or the whole array
-			let taken: Vec<(String, TypeId)> = match target {
-				Some(target) if !fields.is_empty() => (fields.iter())
-					.filter(|field| {
-						info.elements
-							.iter()
-							.all(|element| element.field != Some(field.name))
-					})
-					.map(|field| (read(self, target, Some(field.name), 0), field.ty))
-					.collect(),
-				Some(target) => vec![(target.to_string(), info.ty)],
-				None => Vec::new(),
-			};
-			for (part, ty) in taken {
+			let named =
+				|field: &Option<Sym>| info.elements.iter().any(|element| element.field == *field);
+			for (part, ty, _) in parts.into_iter().filter(|(_, _, field)| !named(field)) {
 				self.own_part(symbol, part, ty, owners);
 			}
 			owners.extend(self.own_resource(symbol).map(|drop| (None, drop)));

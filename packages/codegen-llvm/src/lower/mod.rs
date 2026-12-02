@@ -390,10 +390,11 @@ pub(crate) struct Lowering<'a, 'ctx> {
 	/// The locals of the function being lowered that own their value.
 	owned_locals: FxHashMap<SymbolId, Slot<'ctx>>,
 	/// The captures of each lambda (`closures.rs`), by file; the lambdas
-	/// whose captures are being found, and the cycles of local functions met.
+	/// whose captures are being found, and the shallowest of them a cycle of
+	/// local functions led back to.
 	found_captures: FxHashMap<(FileId, NodeId), Vec<SymbolId>>,
 	visiting_captures: Vec<NodeId>,
-	capture_cycles: usize,
+	capture_cycle: usize,
 	/// The generated drops and copies, by shape.
 	drop_functions: std::cell::RefCell<FxHashMap<String, FunctionValue<'ctx>>>,
 	copy_functions: std::cell::RefCell<FxHashMap<String, FunctionValue<'ctx>>>,
@@ -616,7 +617,7 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 			owned_locals: FxHashMap::default(),
 			found_captures: FxHashMap::default(),
 			visiting_captures: Vec::new(),
-			capture_cycles: 0,
+			capture_cycle: usize::MAX,
 			drop_functions: std::cell::RefCell::new(FxHashMap::default()),
 			copy_functions: std::cell::RefCell::new(FxHashMap::default()),
 			local_uses: std::cell::RefCell::new(FxHashMap::default()),

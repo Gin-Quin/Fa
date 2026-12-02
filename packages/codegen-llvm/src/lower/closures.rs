@@ -36,12 +36,18 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		if let Some(found) = self.found_captures.get(&(self.file, lambda)) {
 			return found.clone();
 		}
-		// a cycle of local functions: what the outer walk finds is complete
-		if self.visiting_captures.contains(&lambda) {
-			self.capture_cycles += 1;
+		// a cycle of local functions: what the walk of its first function
+		// finds is complete; the functions after it are walked again
+		if let Some(depth) = self
+			.visiting_captures
+			.iter()
+			.position(|&other| other == lambda)
+		{
+			self.capture_cycle = self.capture_cycle.min(depth);
 			return Vec::new();
 		}
-		let cycles = self.capture_cycles;
+		let depth = self.visiting_captures.len();
+		let outer_cycle = std::mem::replace(&mut self.capture_cycle, usize::MAX);
 		self.visiting_captures.push(lambda);
 		let span = self.tree.spans[lambda.index()];
 		let outside = |declared: fa_parser::SourceSpan| {
@@ -119,9 +125,12 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		}
 		captures.sort();
 		self.visiting_captures.pop();
-		if self.capture_cycles == cycles {
+		if self.capture_cycle >= depth {
 			self.found_captures
 				.insert((self.file, lambda), captures.clone());
+			self.capture_cycle = outer_cycle;
+		} else {
+			self.capture_cycle = self.capture_cycle.min(outer_cycle);
 		}
 		captures
 	}
@@ -129,7 +138,9 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	/// The local function `symbol` names, through `function` aliases
 	/// (`function alias = read`): one with an analyzed body.
 	fn aliased_function(&self, mut symbol: SymbolId) -> Option<SymbolId> {
-		for _ in 0..64 {
+		let mut seen = Vec::new();
+		while !seen.contains(&symbol) {
+			seen.push(symbol);
 			let decl = self.analysis.symbols.symbol(symbol).decl_node;
 			if self.analysis.functions.contains_key(&decl) {
 				return Some(symbol);

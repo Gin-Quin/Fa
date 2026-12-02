@@ -1,4 +1,4 @@
--- A local function that copies what it captures takes its copies where it is declared (defining-functions.md, "Closures"), on every engine: its direct calls, its values (in a generic function too), the local functions calling it (through a chain of them, or an alias) and the callbacks calling it read the values of the declaration, even after the captured local is assigned again; in a loop each turn takes its own, and its copies and the resource beside it are dropped once (natively the direct calls rebuilt the environment from the current locals)
+-- A local function that copies what it captures takes its copies where it is declared (defining-functions.md, "Closures"), on every engine: its direct calls, its values (in a generic function too), the local functions calling it (through a chain of them, or aliases, however many) and the callbacks calling it read the values of the declaration, even after the captured local is assigned again; in a loop each turn takes its own, and its copies and the resource beside it are dropped once (natively the direct calls rebuilt the environment from the current locals)
 type Resource = { value: Integer, function destroy = (self) => console.log("drop {self.value}") }
 mutable readers: Array<() => Integer> = []
 function renamed = () => {
@@ -75,6 +75,84 @@ function throughAlias = () => {
 	console.log(read(), alias(), relay())
 }
 throughAlias()
+function longAlias = () => {
+	mutable count = 10
+	function read = (): Integer => count
+	function alias1 = read
+	function alias2 = alias1
+	function alias3 = alias2
+	function alias4 = alias3
+	function alias5 = alias4
+	function alias6 = alias5
+	function alias7 = alias6
+	function alias8 = alias7
+	function alias9 = alias8
+	function alias10 = alias9
+	function alias11 = alias10
+	function alias12 = alias11
+	function alias13 = alias12
+	function alias14 = alias13
+	function alias15 = alias14
+	function alias16 = alias15
+	function alias17 = alias16
+	function alias18 = alias17
+	function alias19 = alias18
+	function alias20 = alias19
+	function alias21 = alias20
+	function alias22 = alias21
+	function alias23 = alias22
+	function alias24 = alias23
+	function alias25 = alias24
+	function alias26 = alias25
+	function alias27 = alias26
+	function alias28 = alias27
+	function alias29 = alias28
+	function alias30 = alias29
+	function alias31 = alias30
+	function alias32 = alias31
+	function alias33 = alias32
+	function alias34 = alias33
+	function alias35 = alias34
+	function alias36 = alias35
+	function alias37 = alias36
+	function alias38 = alias37
+	function alias39 = alias38
+	function alias40 = alias39
+	function alias41 = alias40
+	function alias42 = alias41
+	function alias43 = alias42
+	function alias44 = alias43
+	function alias45 = alias44
+	function alias46 = alias45
+	function alias47 = alias46
+	function alias48 = alias47
+	function alias49 = alias48
+	function alias50 = alias49
+	function alias51 = alias50
+	function alias52 = alias51
+	function alias53 = alias52
+	function alias54 = alias53
+	function alias55 = alias54
+	function alias56 = alias55
+	function alias57 = alias56
+	function alias58 = alias57
+	function alias59 = alias58
+	function alias60 = alias59
+	function alias61 = alias60
+	function alias62 = alias61
+	function alias63 = alias62
+	function alias64 = alias63
+	function alias65 = alias64
+	function alias66 = alias65
+	function alias67 = alias66
+	function alias68 = alias67
+	function alias69 = alias68
+	function alias70 = alias69
+	function relay = (): Integer => alias70()
+	count = 20
+	console.log(read(), alias70(), relay())
+}
+longAlias()
 -- prints: 10 10
 -- prints: 10 20
 -- prints: first 1
@@ -89,4 +167,5 @@ throughAlias()
 -- prints: 22
 -- prints: 10 10 10
 -- prints: 10 10 11
+-- prints: 10 10 10
 -- prints: 10 10 10

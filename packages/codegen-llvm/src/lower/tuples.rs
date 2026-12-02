@@ -1002,12 +1002,14 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					let field_type = types.fields_of(object)[index].ty;
 					let repr = self.repr_of(field_type, pattern.index())?;
 					bound.push(index);
-					self.pattern_part(value, index, repr, source)?
+					let (read, part) = self.pattern_part(value, index, repr, source)?;
+					(Some(read), part)
 				}
 				(Repr::Tuple(ty), None) => {
 					let item_type = self.tuple_items(ty)[position];
 					let repr = self.repr_of(item_type, pattern.index())?;
-					self.pattern_part(value, position, repr, source)?
+					let (read, part) = self.pattern_part(value, position, repr, source)?;
+					(Some(read), part)
 				}
 				// a parameter's array pattern binds no item (it could fail)
 				(Repr::Array(_), None) if source.taken().is_some() => {
@@ -1027,11 +1029,11 @@ impl<'ctx> Lowering<'_, 'ctx> {
 							"",
 						)?
 					};
-					let part = Slot {
+					let item = self.load(Slot {
 						pointer,
 						repr: item,
-					};
-					(Some(self.load(part)?), None)
+					})?;
+					(Some(item), None)
 				}
 				_ => return Err(self.unsupported(pattern.index(), "destructuring this value")),
 			};
@@ -1146,7 +1148,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		index: usize,
 		repr: Repr,
 		source: PatternSource<'ctx>,
-	) -> Result<(Option<Val<'ctx>>, Option<Slot<'ctx>>), Error> {
+	) -> Result<(Val<'ctx>, Option<Slot<'ctx>>), Error> {
 		let structure = value
 			.value
 			.expect("an object or a tuple")
@@ -1164,7 +1166,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			}
 			None => None,
 		};
-		Ok((Some(Val::new(repr, raw)), part))
+		Ok((Val::new(repr, raw), part))
 	}
 
 	/// Rest bindings own a projection of the remaining fields or a slice:
@@ -1209,8 +1211,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 						.expect("a rest field belongs to the source");
 					let repr = self.field_repr(object, source_index, node.index())?;
 					let read = match self.pattern_part(value, source_index, repr, source)? {
-						(Some(read), Some(_)) => self.fresh(read),
-						(read, _) => read.expect("a field"),
+						(read, Some(_)) => self.fresh(read),
+						(read, None) => read,
 					};
 					let target_repr = self.field_repr(target, index, node.index())?;
 					let owned = self.owned_as(read, target_repr, None)?;

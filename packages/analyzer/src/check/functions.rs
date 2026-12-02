@@ -47,7 +47,8 @@ struct ParamSyntax {
 }
 
 /// A default value, checked in the function's context: the value, its
-/// expected type, and whether it is checked quietly (`FN020`).
+/// expected type, whether it is checked quietly (`FN020`), and the
+/// parameter's annotation.
 type DeferredDefault = (NodeId, Option<TypeId>, bool, Option<NodeId>);
 
 /// What is being analyzed: a `function` declaration or a lambda.
@@ -529,8 +530,10 @@ impl Walker<'_> {
 		};
 		// walked in a body of its own: what it captures from around the
 		// function it is in is captured by that function too
-		let captures = self.a.functions.get(&n).map(|info| info.captures.clone());
-		self.capture_in_enclosing_function(&captures.unwrap_or_default());
+		let captures = (self.a.functions.get(&n))
+			.map(|info| info.captures.clone())
+			.unwrap_or_default();
+		self.capture_in_enclosing_function(&captures);
 		// its writes of captured places happen where it is created: the facts
 		// of the written places go (effects.rs)
 		self.record_closure_changes(n);
@@ -548,8 +551,7 @@ impl Walker<'_> {
 		// copies keeps the parameters it captures, already on the first walk
 		// of the file (its value records its capture origins only later)
 		if self.a.escapes.contains(&n) || !self.is_direct_use(n) {
-			let captures = self.a.functions.get(&n).map(|info| info.captures.clone());
-			self.keep_captured_parameters(&captures.unwrap_or_default());
+			self.keep_captured_parameters(&captures);
 			self.escape_closure(n, n);
 		}
 		ty

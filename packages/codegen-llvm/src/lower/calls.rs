@@ -357,7 +357,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					let mut lowered = evaluated[&position];
 					// a task moves into a callee that owns it (not a generic
 					// instance's parameter of a type parameter, which borrows)
-					if self.is_moved_parameter(function.info.params[position].symbol) {
+					if self.callee_owns_parameter(function.info.ty, position) {
 						lowered = self.give_task(lowered, *argument)?;
 					}
 					let lowered =
@@ -377,7 +377,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					arguments.push(self.context.bool_type().const_zero().into());
 				}
 				Argument::Variadic(values) => {
-					let owned = self.is_moved_parameter(function.info.params[position].symbol);
+					let owned = self.callee_owns_parameter(function.info.ty, position);
 					let Some(array) = self.variadic_array(repr, values, node, owned)? else {
 						return Ok(Val::never());
 					};

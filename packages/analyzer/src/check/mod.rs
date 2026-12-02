@@ -170,10 +170,10 @@ pub struct FnCx {
 	/// The locals of enclosing functions it reads or writes (`FnInfo::captures`).
 	pub captures: Vec<SymbolId>,
 	/// Those of its captures that a local function declared outside it reads
-	/// when it calls it (directly, or through a function declared inside it):
-	/// that function reads them where they are, not a copy of this one
-	/// (`CONC017`, tasks.rs).
-	pub called_captures: Vec<SymbolId>,
+	/// when it calls it (directly, or through a function declared inside it),
+	/// with that function: it reads them where they are, not a copy of this
+	/// one (`CONC017`, tasks.rs).
+	pub called_captures: Vec<(SymbolId, SymbolId)>,
 	/// Its declared requirements, in signature order (`requirements.rs`).
 	pub requires: Vec<(crate::types::Requirement, SymbolId)>,
 	/// A single-expression named function infers the requirements of its calls.
@@ -601,7 +601,7 @@ pub struct Walker<'s> {
 	pub(crate) closure_writes: FxHashMap<NodeId, Vec<(SymbolId, NodeId)>>,
 	/// The captures each function reaches through a local function declared
 	/// outside it (`FnCx::called_captures`), by lambda and declaration node.
-	pub(crate) called_captures: FxHashMap<NodeId, Vec<SymbolId>>,
+	pub(crate) called_captures: FxHashMap<NodeId, Vec<(SymbolId, SymbolId)>>,
 	/// The locals each node reads (`moves.rs`): a name, a name through a
 	/// `use` alias or `when ... as` binding, a call of a local function that
 	/// captures them.

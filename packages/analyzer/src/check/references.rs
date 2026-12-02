@@ -1987,28 +1987,26 @@ impl Walker<'_> {
 			.functions
 			.get(&function)
 			.is_some_and(|info| self.a.escapes.contains(&info.lambda));
-		// what it reads where it is: everything when it is declared outside
-		// the function calling it, else what it reaches through such a function
+		// it reads where they are: everything when it is declared outside the
+		// function calling it, else what it reaches through such a function
 		let outer = self
 			.a
 			.functions
 			.get(&function)
 			.and_then(|info| info.symbol)
-			.is_some_and(|declared| self.is_captured(declared));
-		let through = self
-			.called_captures
-			.get(&function)
-			.cloned()
-			.unwrap_or_default();
+			.filter(|&declared| self.is_captured(declared));
 		for symbol in captures {
+			let through = outer.or_else(|| self.reached_through(function, symbol));
 			if self.is_captured(symbol)
 				&& let Some(cx) = self.body.functions.last_mut()
 			{
 				if !cx.captures.contains(&symbol) {
 					cx.captures.push(symbol);
 				}
-				if (outer || through.contains(&symbol)) && !cx.called_captures.contains(&symbol) {
-					cx.called_captures.push(symbol);
+				if let Some(through) = through
+					&& !cx.called_captures.contains(&(symbol, through))
+				{
+					cx.called_captures.push((symbol, through));
 				}
 			}
 			// a captured task (worker's handle, resource) moved away since
@@ -2134,6 +2132,16 @@ impl Walker<'_> {
 		);
 		self.is_reference_symbol(symbol) && !loop_variable
 			|| self.iterator_locals.contains_key(&symbol)
+	}
+
+	/// The local function declared outside the current function through which
+	/// `function` reaches its capture `symbol`, if any (`FnCx::called_captures`).
+	fn reached_through(&self, function: NodeId, symbol: SymbolId) -> Option<SymbolId> {
+		self.called_captures
+			.get(&function)?
+			.iter()
+			.find(|&&(captured, through)| captured == symbol && self.is_captured(through))
+			.map(|&(_, through)| through)
 	}
 
 	/// `REF001`/`REF002` when the reference `symbol`, read at `n` (or by the

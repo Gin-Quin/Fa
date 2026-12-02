@@ -1819,7 +1819,7 @@ impl Walker<'_> {
 				let lambda = self.a.functions.get(&closure).map(|info| info.lambda);
 				self.snapshot_closure(lambda.unwrap_or(closure), n);
 			}
-			self.check_detached_captures(n, &captures, &captures);
+			self.check_detached_captures(n, &captures, &|_| true);
 			if required {
 				self.report_detached_use(n, "a requirement".to_string(), GIVE_OWNED_VALUES);
 			}
@@ -1937,7 +1937,12 @@ impl Walker<'_> {
 			return;
 		}
 		if detached {
-			self.check_detached_captures(n, &cx.captures, &cx.called_captures);
+			let through = |symbol| {
+				cx.called_captures
+					.iter()
+					.any(|&(captured, _)| captured == symbol)
+			};
+			self.check_detached_captures(n, &cx.captures, &through);
 			if provided {
 				self.report_detached_use(n, "a requirement".to_string(), GIVE_OWNED_VALUES);
 			}
@@ -1988,7 +1993,7 @@ impl Walker<'_> {
 		&mut self,
 		n: NodeId,
 		captures: &[SymbolId],
-		through_functions: &[SymbolId],
+		through_functions: &dyn Fn(SymbolId) -> bool,
 	) {
 		// the callbacks it uses outlive the call of the function (callbacks.rs)
 		self.keep_captured_parameters(captures);
@@ -2002,7 +2007,7 @@ impl Walker<'_> {
 						"keep the task and await it, or copy what it needs from `{name}` with `let` before the `start`"
 					),
 				),
-				_ if through_functions.contains(&symbol) && self.is_reference_symbol(symbol) => (
+				_ if through_functions(symbol) && self.is_reference_symbol(symbol) => (
 					format!(
 						"`{name}`, a reference, through a function that doesn't copy it when it starts"
 					),

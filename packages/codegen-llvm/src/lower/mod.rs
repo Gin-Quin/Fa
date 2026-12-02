@@ -2509,7 +2509,7 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 		{
 			// a local of this function, or of a function whose body is
 			// expanded into it (`destination.rs`)
-			if data.kind == SymbolKind::Reactive {
+			if self.is_state(symbol) {
 				self.state_cell(symbol, repr)?
 			} else {
 				self.alloca(repr, "local")?

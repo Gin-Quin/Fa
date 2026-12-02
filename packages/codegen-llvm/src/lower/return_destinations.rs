@@ -1,7 +1,7 @@
 //! Caller-owned result slots. Coroutine promises keep their separate ABI.
 
 use fa_analyzer::ids::{NodeId, SymbolId};
-use fa_analyzer::symbols::{Resolution, SymbolKind};
+use fa_analyzer::symbols::Resolution;
 use fa_analyzer::syntax::View;
 use inkwell::attributes::{Attribute, AttributeLoc};
 use inkwell::builder::Builder;
@@ -81,7 +81,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			|| self.referenced_locals().contains(&symbol)
 			|| !self.collection_returned_binding(symbol)
 			// a `state` value lives in its cell (`state_cell`)
-			|| self.analysis.symbols.symbol(symbol).kind == SymbolKind::Reactive
+			|| self.is_state(symbol)
 		{
 			return None;
 		}

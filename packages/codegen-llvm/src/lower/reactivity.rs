@@ -86,31 +86,29 @@ impl<'ctx> Lowering<'_, 'ctx> {
 
 	/// The slot holding the source of a `state` value: a global at the top
 	/// level, created on first use; in a function, the second field of the
-	/// value's cell (`state_cell`), or a null source for a slot bound without
-	/// its source (a parallel loop's view of the locals around it).
+	/// value's cell (`state_cell`), bound with its slot.
 	fn source_slot(&mut self, symbol: SymbolId) -> Result<PointerValue<'ctx>, Error> {
 		if let Some(&slot) = self.reactive_sources.get(&symbol) {
 			return Ok(slot);
 		}
 		let data = self.analysis.symbols.symbol(symbol);
-		let slot = if self.owner_of_scope(data.scope).is_none() {
-			let global = self
-				.module
-				.add_global(self.pointer_type(), None, "fa.source");
-			global.set_linkage(Linkage::Internal);
-			global.set_initializer(&self.pointer_type().const_null());
-			global.as_pointer_value()
-		} else {
-			// its cell binds its source as it is made
-			self.slot_of(symbol, data.decl_node)?;
-			if let Some(&slot) = self.reactive_sources.get(&symbol) {
-				return Ok(slot);
-			}
-			let slot = self.alloca_type(self.pointer_type().into(), "source")?;
-			self.builder
-				.build_store(slot, self.pointer_type().const_null())?;
-			slot
-		};
+		if self.owner_of_scope(data.scope).is_some() {
+			// the cell of a local of this function, made on first use
+			let declaration = data.decl_node;
+			self.slot_of(symbol, declaration)?;
+			return self.reactive_sources.get(&symbol).copied().ok_or_else(|| {
+				self.unsupported(
+					declaration.index(),
+					"a `state` value seen without its source",
+				)
+			});
+		}
+		let global = self
+			.module
+			.add_global(self.pointer_type(), None, "fa.source");
+		global.set_linkage(Linkage::Internal);
+		global.set_initializer(&self.pointer_type().const_null());
+		let slot = global.as_pointer_value();
 		self.reactive_sources.insert(symbol, slot);
 		Ok(slot)
 	}
@@ -147,7 +145,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		symbol: SymbolId,
 		repr: Repr,
 	) -> Result<Slot<'ctx>, Error> {
-		if self.analysis.symbols.symbol(symbol).kind != SymbolKind::Reactive {
+		if !self.is_state(symbol) {
 			return self.alloca(repr, "captured");
 		}
 		let slot = self.state_cell(symbol, repr)?;
@@ -183,7 +181,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			self.derived_nodes.insert(symbol, pointer);
 			return Ok(None);
 		}
-		if self.analysis.symbols.symbol(symbol).kind == SymbolKind::Reactive {
+		if self.is_state(symbol) {
 			let source =
 				self.builder
 					.build_struct_gep(self.state_cell_type(repr), pointer, 1, "source")?;
@@ -932,6 +930,13 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let slot = self.derived_slot(symbol)?;
 		self.builder.build_store(slot, observer)?;
 		Ok(Val::void())
+	}
+
+	/// Whether a local is a `state` value of a function: its slots are cells
+	/// (`state_cell`); a module-level one has a global source.
+	pub(crate) fn is_state(&mut self, symbol: SymbolId) -> bool {
+		let data = self.analysis.symbols.symbol(symbol);
+		data.kind == SymbolKind::Reactive && self.owner_of_scope(data.scope).is_some()
 	}
 
 	/// Whether a local is a derived value (read through its observer).

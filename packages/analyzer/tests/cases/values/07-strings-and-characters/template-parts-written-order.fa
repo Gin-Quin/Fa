@@ -138,3 +138,29 @@ async function suspended = (): String => {
 }
 console.log(await suspended())
 -- prints: [1, 2, 3] 0 [1, 2, 3, 4] start [1, 2, 3, 4] 0 a string long enough to own a heap buffer 0 replaced
+
+-- a part built in the destination of `+=`, then a later part that reads the
+-- destination or throws: the destination is unchanged until the template
+-- is built (found by the review)
+function built = (): String => {
+	mutable result = "built"
+	result += "!"
+	result
+}
+function readAfterBuilt = (): String => {
+	mutable out = "start"
+	function read = (): String => out
+	out += " {built()} {read()}"
+	out
+}
+static readComputed = @readAfterBuilt()
+console.log(readComputed)                     -- prints: start built! start
+console.log(readAfterBuilt() == readComputed) -- prints: true
+function stop = (): String throws Failure => throw Failure.Stopped
+mutable streamed = "start"
+do {
+	streamed += " {built()} {stop()}"
+} catch _ => console.log("caught")
+console.log(streamed)
+-- prints: caught
+-- prints: start

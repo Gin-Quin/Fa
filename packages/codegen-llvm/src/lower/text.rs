@@ -1566,12 +1566,19 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			}
 		}
 		// a part whose function builds its result in the destination
-		// (`destination.rs`): the parts are appended one after the other
-		if independent
-			&& parts.iter().any(|part| {
-				matches!(part, TemplatePart::Expression(node)
-					if self.destination_call(node, place).is_some())
-			}) {
+		// (`destination.rs`): the parts are appended one after the other,
+		// when no other part runs code (it could read the destination, or
+		// throw, after it grew)
+		let mut builds_in_destination = false;
+		let streams = parts.iter().all(|part| match part {
+			TemplatePart::Text(_) => true,
+			TemplatePart::Expression(node) if self.destination_call(node, place).is_some() => {
+				builds_in_destination = true;
+				true
+			}
+			TemplatePart::Expression(node) => self.is_inert(node),
+		});
+		if independent && streams && builds_in_destination {
 			for part in parts.iter() {
 				let appended = match part {
 					TemplatePart::Text("") => continue,

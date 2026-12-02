@@ -14,7 +14,7 @@
 //!   leaves `undefined` in its object; a replaced value is dropped before
 //!   the assignment stores the new one.
 
-use fa_analyzer::analysis::PatternBinding;
+use fa_analyzer::analysis::{PatternBinding, PatternElement};
 use fa_analyzer::ids::{NodeId, Sym, SymbolId, TypeId};
 use fa_analyzer::symbols::{Resolution, SymbolKind};
 use fa_analyzer::syntax::View;
@@ -400,63 +400,75 @@ impl Generator<'_> {
 	/// function, and its drop flag (declared here) when it moves out
 	/// somewhere. The statement that drops it: `if (flag) drop(local);`.
 	pub(crate) fn own_resource(&mut self, symbol: SymbolId) -> Option<String> {
+		let name = self.name_of(symbol);
+		self.own_resource_at(symbol, &name)
+	}
+
+	/// [`Self::own_resource`], the value dropped read by `place`.
+	fn own_resource_at(&mut self, symbol: SymbolId, place: &str) -> Option<String> {
 		let ty = self.analysis.symbols.symbol(symbol).ty;
 		let drop = self.drop_function(ty)?;
 		let name = self.name_of(symbol);
 		if !self.moves_out(symbol) {
-			return Some(format!("{drop}({name});"));
+			return Some(format!("{drop}({place});"));
 		}
 		let flag = self.scopes.declare(&format!("{name}$owned"));
 		self.out.line(format!("let {flag} = true;"));
 		self.resource_flags.insert(symbol, flag.clone());
-		Some(format!("if ({flag}) {drop}({name});"))
+		Some(format!("if ({flag}) {drop}({place});"))
 	}
 
 	/// The pattern of a parameter its function consumes owns the parts it
 	/// binds, and the function drops what it doesn't bind, in the native
-	/// order (E3f): each binding and rest by its name (declared before the
-	/// function's `try`, `hoisted_bindings`), each part bound to nothing
-	/// read through the parameter (`target`), or under a default through
-	/// the place its nested pattern stored the value in (`hoisted_places`).
+	/// order (E3f: the parts without a default, then the defaults). Each
+	/// binding and rest is dropped by its name (declared before the
+	/// function's `try`, `hoisted_bindings`), or, when a failure came before
+	/// it was bound, through its part (`target`: the parameter, or the place
+	/// a nested pattern found a default's value in, `hoisted_places`, read
+	/// with `?.`); a part bound to nothing through its place.
 	pub(crate) fn own_pattern_parts(
 		&mut self,
 		pattern: NodeId,
 		target: Option<&str>,
 		drops: &mut Vec<String>,
 	) {
+		let mut pending = Vec::new();
+		self.own_parts_without_default(pattern, target, drops, &mut pending);
+		let mut next = 0;
+		while let Some((element, part)) = pending.get(next).cloned() {
+			next += 1;
+			self.own_element(&element, part, drops, &mut pending);
+		}
+	}
+
+	/// The drops of the parts of a pattern without a default (`pending`:
+	/// the others, with their parts).
+	fn own_parts_without_default(
+		&mut self,
+		pattern: NodeId,
+		target: Option<&str>,
+		drops: &mut Vec<String>,
+		pending: &mut Vec<(PatternElement, Option<String>)>,
+	) {
 		let Some(info) = self.analysis.pattern(pattern).cloned() else {
 			return;
 		};
+		// `$t1?` reads `$t1?.field`, `$t1?.[0]`
 		let read = |this: &Self, target: &str, field: Option<Sym>, position: usize| match field {
 			Some(field) => format!(
 				"{target}.{}",
 				Self::property(this.types.syms.resolve(field))
 			),
+			None if target.ends_with('?') => format!("{target}.[{position}]"),
 			None => format!("{target}[{position}]"),
 		};
 		let mut position = 0;
 		for element in &info.elements {
-			// under a default, the place the binding stored its value in
-			let part = match (element.default, element.binding) {
-				(None, _) => target.map(|target| read(self, target, element.field, position)),
-				(Some(_), PatternBinding::Nested(nested)) => {
-					self.hoisted_places.get(&nested).cloned()
-				}
-				(Some(_), _) => None,
-			};
+			let part = target.map(|target| read(self, target, element.field, position));
 			position += usize::from(element.field.is_none());
-			match element.binding {
-				PatternBinding::Symbol(symbol) if self.owns_resource(symbol) => {
-					drops.extend(self.own_resource(symbol));
-				}
-				PatternBinding::Nested(nested) => {
-					self.own_pattern_parts(nested, part.as_deref(), drops)
-				}
-				PatternBinding::None => drops.extend(
-					(part.zip(self.drop_function(element.ty)))
-						.map(|(part, drop)| format!("{drop}({part});")),
-				),
-				PatternBinding::Symbol(_) => {}
+			match element.default {
+				Some(_) => pending.push((element.clone(), part)),
+				None => self.own_element(element, part, drops, pending),
 			}
 		}
 		let object = match self.types.kind(info.ty) {
@@ -464,14 +476,22 @@ impl Generator<'_> {
 			_ => info.ty,
 		};
 		match (info.rest, target) {
-			(Some((symbol, _)), _) if self.owns_resource(symbol) => {
-				drops.extend(self.own_resource(symbol))
+			(Some((symbol, ty)), _) if self.owns_resource(symbol) => {
+				let name = self.name_of(symbol);
+				let place = match target {
+					Some(target) => {
+						format!("{name} ?? {}", self.object_rest(target, ty, info.ty).text)
+					}
+					None => name,
+				};
+				drops.extend(self.own_resource_at(symbol, &place));
 			}
 			// a pattern binding nothing (`[]`): the whole part
 			(None, Some(target)) if info.elements.is_empty() => {
+				let whole = target.trim_end_matches('?');
 				drops.extend(
 					self.drop_function(info.ty)
-						.map(|drop| format!("{drop}({target});")),
+						.map(|drop| format!("{drop}({whole});")),
 				);
 			}
 			// the fields an object pattern doesn't name
@@ -488,6 +508,39 @@ impl Generator<'_> {
 				}
 			}
 			_ => {}
+		}
+	}
+
+	/// The drop of one element of a consumed parameter's pattern.
+	fn own_element(
+		&mut self,
+		element: &PatternElement,
+		part: Option<String>,
+		drops: &mut Vec<String>,
+		pending: &mut Vec<(PatternElement, Option<String>)>,
+	) {
+		match element.binding {
+			PatternBinding::Symbol(symbol) if self.owns_resource(symbol) => {
+				let name = self.name_of(symbol);
+				let place = part.map_or(name.clone(), |part| format!("{name} ?? {part}"));
+				drops.extend(self.own_resource_at(symbol, &place));
+			}
+			// a default's value: in the place its nested pattern found it
+			PatternBinding::Nested(nested) if element.default.is_some() => {
+				let place = self
+					.hoisted_places
+					.get(&nested)
+					.map(|place| format!("{place}?"));
+				self.own_pattern_parts(nested, place.as_deref(), drops);
+			}
+			PatternBinding::Nested(nested) => {
+				self.own_parts_without_default(nested, part.as_deref(), drops, pending);
+			}
+			PatternBinding::None => drops.extend(
+				(part.zip(self.drop_function(element.ty)))
+					.map(|(part, drop)| format!("{drop}({part});")),
+			),
+			PatternBinding::Symbol(_) => {}
 		}
 	}
 

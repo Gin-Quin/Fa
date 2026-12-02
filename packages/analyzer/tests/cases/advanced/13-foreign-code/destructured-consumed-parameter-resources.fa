@@ -103,6 +103,33 @@ console.log(await partial(MaybeMixed { inner = none })) -- prints: closed 21
 -- prints: 141
 console.log(await partial(MaybeMixed { inner = mixed(150, 22) })) -- prints: closed 22
 -- prints: 151
+-- a default that fails: every part the pattern took or holds keeps an owner
+type Failure = Errors { Failed }
+function failing = (): Handle throws Failure => throw Failure.Failed
+type Anchored = { task: Task<Integer>, handle: Handle?, anchor: Handle }
+function anchored = (
+	{ task, handle = try failing(), anchor }: Anchored
+	fail: Boolean
+): Task<Integer> throws Failure => {
+	if fail { throw Failure.Failed }
+	console.log(handle.descriptor, anchor.descriptor)
+	task
+}
+let failed = anchored(
+	Anchored { task = start compute(160), handle = none, anchor = Handle { descriptor = 23 } }
+	false
+) catch _error => none      -- prints: closed 23
+console.log(failed is none) -- prints: true
+function failingMixed = (): Mixed throws Failure => throw Failure.Failed
+function nestedFailing = (
+	{ inner { task } = try failingMixed() }: MaybeMixed
+	fail: Boolean
+): Task<Integer> throws Failure => {
+	if fail { throw Failure.Failed }
+	task
+}
+let nestedFailed = nestedFailing(MaybeMixed { inner = none }, false) catch _error => none
+console.log(nestedFailed is none) -- prints: true
 -- prints: closed 20
 -- prints: closed 16
 -- prints: closed 9

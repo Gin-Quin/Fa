@@ -113,16 +113,15 @@ impl Walker<'_> {
 			let (node, ty, name) = match element.binding {
 				PatternBinding::Symbol(symbol) if copied => {
 					let data = self.a.symbols.symbol(symbol);
-					let name = self.s.types.syms.resolve(data.name).to_string();
-					(data.decl_node, data.ty, name)
+					(data.decl_node, data.ty, Ok(data.name))
 				}
 				// a default copies the whole element its nested pattern reads
+				// (the pattern's type when the field is absent), and the
+				// nested pattern's own defaults and rest
 				PatternBinding::Nested(nested) if element.default.is_some() => {
-					let field = element.field.map(|field| self.s.types.syms.resolve(field));
-					let name = field
-						.unwrap_or_else(|| self.tree.text(nested.index()))
-						.to_string();
-					(nested, element.ty, name)
+					self.copy_pattern_bindings(nested, value, true);
+					let ty = (self.a.patterns.get(&nested)).map_or(element.ty, |nested| nested.ty);
+					(nested, ty, element.field.ok_or(nested))
 				}
 				PatternBinding::Nested(nested) => {
 					self.copy_pattern_bindings(nested, value, rests_only);
@@ -133,6 +132,10 @@ impl Walker<'_> {
 			if !self.copies_unique(node, ty) || !self.body.flow.reachable {
 				continue;
 			}
+			let name = match name {
+				Ok(name) => self.s.types.syms.resolve(name).to_string(),
+				Err(nested) => self.tree.text(nested.index()).to_string(),
+			};
 			let way_out = match element.field {
 				Some(_) if element.absent => format!(
 					"the field doesn't exist, so the default always makes the value: create it in the body instead (`let {name} = …`)"

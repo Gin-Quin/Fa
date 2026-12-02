@@ -226,7 +226,9 @@ parameter's slot is not owned whole: its bindings take their parts without a
 copy, and each part they don't bind (a field the pattern doesn't name without a
 rest, an item bound to nothing, an array of which it binds no item) is a cleanup
 of its own, dropped at the end of the function. Nothing is zeroed, so a resource
-part needs no drop flag. The analyzer declares a consumed parameter's bindings
+part needs no drop flag. A pattern takes every part without a default, nested
+ones included, before it runs a default, so a default that fails leaves every
+part with an owner. The analyzer declares a consumed parameter's bindings
 as `let`s defined at the entry of the body (`move_bodies`) and a borrowed one's
 as borrowed pattern bindings, whose rest is checked as a copy. Object rest projects the fields of the analyzer's rest type in
 their declared layout, using the existing value-copy helpers. Array rest uses

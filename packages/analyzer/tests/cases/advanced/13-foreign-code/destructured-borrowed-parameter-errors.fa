@@ -31,6 +31,22 @@ function made = ({ label, handle = Handle { descriptor = 9 } }: Labeled): Int32 
 	console.log(label)
 	handle.descriptor
 }
+-- the defaults inside a defaulted nested pattern are checked too
+type Plain = { name: String }
+type MaybePlain = { plain: Plain? }
+function plainOf = (): Plain => Plain { name = "made" }
+function handleOf = (): Handle => Handle { descriptor = 10 }
+function inside = ({ plain { name, handle = handleOf() } = plainOf() }: MaybePlain): Int32 => { -- error: MEM003
+	console.log(name)
+	handle.descriptor
+}
+-- a defaulted nested pattern for a field the type lacks
+type Holding = { handle: Handle }
+function holdingOf = (): Holding => Holding { handle = Handle { descriptor = 11 } }
+function absentNested = ({ label, holding { handle } = holdingOf() }: Labeled): Int32 => { -- error: MEM003
+	console.log(label)
+	handle.descriptor
+}
 -- file: Handle.foreign.fa
 export type = {
 	descriptor: Int32

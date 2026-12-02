@@ -61,6 +61,17 @@ type Paired = { first: Task<Integer>, inner: Inner }
 function takeDefault = (
 	{ inner { task }, extra = task, first }: Paired -- error: MEM002
 ): Array<Task<Integer>> => [first, extra]
+-- a default under a resource neither: a call that consumes is a take
+type CountedHolder = { inner: Inner, counted: Counted }
+function consume = (_task: Task<Integer>): Integer => 1
+function consumeDefault = (
+	{ inner { task }, counted { count = consume(task) } }: CountedHolder -- error: MEM002
+): Integer => count
+-- file: Counted.foreign.fa
+export type = {
+	count: Integer?
+	function destroy = (self) => console.log("closed counted")
+}
 -- file: Wrapped.foreign.fa
 export type = {
 	task: Task<Integer>

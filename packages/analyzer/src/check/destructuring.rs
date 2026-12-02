@@ -243,19 +243,21 @@ impl Walker<'_> {
 		value: Option<NodeId>,
 		names: &mut PatternNames,
 	) {
-		// a consumed parameter's pattern borrows what is under a resource,
-		// which stays whole for its `destroy`; its rest and defaults are
-		// copies (E3f)
+		let tree = Arc::clone(&self.tree);
+		let view = syntax::view(&tree, pattern);
+		// a consumed parameter's pattern borrows the fields of a resource,
+		// which stays whole for its `destroy` (a name takes it whole); their
+		// rest and defaults are copies (E3f)
 		if names.consumed
 			&& matches!(kind, SymbolKind::Let)
+			&& !matches!(view, View::Name(_) | View::Group(_))
 			&& self.s.types.is_resource(self.s.types.unfold(ty))
 		{
 			self.destructure(pattern, ty, SymbolKind::PatternBinding, value, names);
 			self.copy_pattern_bindings(pattern, None, true);
 			return;
 		}
-		let tree = Arc::clone(&self.tree);
-		match syntax::view(&tree, pattern) {
+		match view {
 			View::Name(name) => self.bind_name(pattern, name, ty, kind, value, names),
 			View::Group(inner) => self.destructure(inner, ty, kind, value, names),
 			View::TuplePattern { items } | View::Tuple { items } => {
@@ -506,11 +508,10 @@ impl Walker<'_> {
 				.find(|entry| self.s.types.syms.resolve(entry.name) == text)
 				.copied();
 			let field_ty = found.map_or(TypeId::UNKNOWN, |entry| entry.ty);
-			// a consumed parameter's binding owns its default's value, which may
-			// read the bindings before it but never take one, as a parameter's (E3f)
-			let owned_default =
-				field.default.is_some() && names.consumed && matches!(kind, SymbolKind::Let);
-			let before = owned_default.then(|| self.body.flow.clone());
+			// a default of a consumed parameter's pattern may read the bindings
+			// before it but never take one, as a parameter's default (E3f)
+			let before =
+				(field.default.is_some() && names.consumed).then(|| self.body.flow.clone());
 			let bound_ty = match (found, field.default) {
 				(Some(_), Some(default)) => {
 					let expected = self.without_none(field_ty);
@@ -527,7 +528,10 @@ impl Walker<'_> {
 				(None, None) => TypeId::UNKNOWN,
 			};
 			if let (Some(default), Some(before)) = (field.default, before) {
-				self.consume_local(default, false);
+				// an owned binding stores its value (under a resource: a copy)
+				if matches!(kind, SymbolKind::Let) {
+					self.consume_local(default, false);
+				}
 				self.refuse_taken_parameters(before);
 			}
 			if let Some(nested) = field.nested {

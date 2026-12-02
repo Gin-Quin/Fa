@@ -272,6 +272,11 @@ let boxed = Boxed { handle = Handle { descriptor = 39 } }
 console.log(await reading(Reading { task = start compute(260), boxed })) -- prints: 40 39
 -- prints: closed 39
 -- prints: 261
+-- a whole resource bound by name is taken whole: the binding owns it
+function keepTuple = ((_task, handle): (Task<Integer>, Handle)): Handle => handle
+let keptFromTuple = keepTuple((start compute(270), Handle { descriptor = 40 }))
+console.log(keptFromTuple.descriptor) -- prints: 40
+-- prints: closed 40
 -- prints: closed 20
 -- prints: closed 16
 -- prints: closed 9

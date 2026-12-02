@@ -36,10 +36,12 @@ use crate::symbols::{DeclState, SymbolKind};
 use crate::syntax::{self, BindingKind, Name, View};
 use crate::types::{CollKind, FieldEntry, TypeKind};
 
-/// The names bound so far by the pattern being declared (`E-DST-7`).
+/// The names bound so far by the pattern being declared (`E-DST-7`), and
+/// whether it is the pattern of a parameter its function consumes.
 #[derive(Default)]
 pub(super) struct PatternNames {
 	seen: Vec<String>,
+	pub(super) consumed: bool,
 }
 
 impl Walker<'_> {
@@ -81,11 +83,12 @@ impl Walker<'_> {
 	}
 
 	/// The bindings of a `let`/`mutable` pattern copy the parts they bind, and
-	/// the rest of any pattern is a new value (`rests_only`: the other
-	/// bindings of a loop pattern borrow): no engine gives up part of a
-	/// destructured value, so a copy of a value that can't be copied is
-	/// `MEM003` (the message gives the direct form), and a generic body
-	/// copies its type parameters.
+	/// the rest of any pattern, and what a default may replace (the whole
+	/// element, a nested pattern's unbound parts included), is a new value
+	/// (`rests_only`: the other bindings of a loop pattern or of a borrowed
+	/// parameter's borrow): no engine gives up part of a destructured value,
+	/// so a copy of a value that can't be copied is `MEM003` (the message
+	/// gives the direct form), and a generic body copies its type parameters.
 	pub(super) fn copy_pattern_bindings(
 		&mut self,
 		pattern: NodeId,
@@ -95,25 +98,51 @@ impl Walker<'_> {
 		let Some(info) = self.a.patterns.get(&pattern).cloned() else {
 			return;
 		};
-		let rest = (info.rest).map(|(symbol, _)| (None, PatternBinding::Symbol(symbol), true));
-		let bindings =
-			(info.elements.iter()).map(|element| (element.field, element.binding, false));
-		for (field, binding, is_rest) in bindings.chain(rest) {
-			let symbol = match binding {
-				PatternBinding::Symbol(symbol) if is_rest || !rests_only => symbol,
+		let rest = (info.rest).map(|(symbol, ty)| PatternElement {
+			field: None,
+			binding: PatternBinding::Symbol(symbol),
+			ty,
+			default: None,
+			absent: false,
+		});
+		let elements = info
+			.elements
+			.iter()
+			.cloned()
+			.map(|element| (element, false));
+		for (element, is_rest) in elements.chain(rest.map(|rest| (rest, true))) {
+			let copied = is_rest || element.default.is_some() || !rests_only;
+			let (node, ty, name) = match element.binding {
+				PatternBinding::Symbol(symbol) if copied => {
+					let data = self.a.symbols.symbol(symbol);
+					(data.decl_node, data.ty, Ok(data.name))
+				}
+				// a default copies the whole element its nested pattern reads
+				// (the pattern's type when the field is absent), and the
+				// nested pattern's own defaults and rest
+				PatternBinding::Nested(nested) if element.default.is_some() => {
+					self.copy_pattern_bindings(nested, value, true);
+					let ty = (self.a.patterns.get(&nested)).map_or(element.ty, |nested| nested.ty);
+					(nested, ty, element.field.ok_or(nested))
+				}
 				PatternBinding::Nested(nested) => {
 					self.copy_pattern_bindings(nested, value, rests_only);
 					continue;
 				}
 				_ => continue,
 			};
-			let data = self.a.symbols.symbol(symbol);
-			let (node, ty, name) = (data.decl_node, data.ty, data.name);
 			if !self.copies_unique(node, ty) || !self.body.flow.reachable {
 				continue;
 			}
-			let name = self.s.types.syms.resolve(name).to_string();
-			let way_out = match field {
+			let name = match name {
+				Ok(name) => self.s.types.syms.resolve(name).to_string(),
+				Err(nested) => self.tree.text(nested.index()).to_string(),
+			};
+			let way_out = match element.field {
+				Some(_) if element.absent => format!(
+					"the field doesn't exist, so the default always makes the value: create it in the body instead (`let {name} = …`)"
+				),
+				Some(_) if element.default.is_some() => "a default makes a copy of the value given: bind the field without a default and handle `none` in the body".to_string(),
 				Some(field) => {
 					let source = match value {
 						Some(value) if matches!(self.view(self.strip_groups(value)), View::Name(_)) => {
@@ -215,7 +244,20 @@ impl Walker<'_> {
 		names: &mut PatternNames,
 	) {
 		let tree = Arc::clone(&self.tree);
-		match syntax::view(&tree, pattern) {
+		let view = syntax::view(&tree, pattern);
+		// a consumed parameter's pattern borrows the fields of a resource,
+		// which stays whole for its `destroy` (a name takes it whole); their
+		// rest and defaults are copies (E3f)
+		if names.consumed
+			&& matches!(kind, SymbolKind::Let)
+			&& !matches!(view, View::Name(_) | View::Group(_))
+			&& self.s.types.is_resource(self.s.types.unfold(ty))
+		{
+			self.destructure(pattern, ty, SymbolKind::PatternBinding, value, names);
+			self.copy_pattern_bindings(pattern, None, true);
+			return;
+		}
+		match view {
 			View::Name(name) => self.bind_name(pattern, name, ty, kind, value, names),
 			View::Group(inner) => self.destructure(inner, ty, kind, value, names),
 			View::TuplePattern { items } | View::Tuple { items } => {
@@ -466,6 +508,10 @@ impl Walker<'_> {
 				.find(|entry| self.s.types.syms.resolve(entry.name) == text)
 				.copied();
 			let field_ty = found.map_or(TypeId::UNKNOWN, |entry| entry.ty);
+			// a default of a consumed parameter's pattern may read the bindings
+			// before it but never take one, as a parameter's default (E3f)
+			let before =
+				(field.default.is_some() && names.consumed).then(|| self.body.flow.clone());
 			let bound_ty = match (found, field.default) {
 				(Some(_), Some(default)) => {
 					let expected = self.without_none(field_ty);
@@ -481,6 +527,13 @@ impl Walker<'_> {
 				(Some(_), None) => field_ty,
 				(None, None) => TypeId::UNKNOWN,
 			};
+			if let (Some(default), Some(before)) = (field.default, before) {
+				// an owned binding stores its value (under a resource: a copy)
+				if matches!(kind, SymbolKind::Let) {
+					self.consume_local(default, false);
+				}
+				self.refuse_taken_parameters(before);
+			}
 			if let Some(nested) = field.nested {
 				self.destructure(nested, bound_ty, kind, None, names);
 			}

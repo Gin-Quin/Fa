@@ -2153,7 +2153,10 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 				_ => {
 					self.builder.build_store(slot.pointer, given)?;
 					// a move-only parameter is moved in: the function owns it
-					if self.is_moved_parameter(param.symbol) {
+					// (or its pattern, which takes its parts: `bind_parameter_pattern`)
+					if self.is_moved_parameter(param.symbol)
+						&& !matches!(self.view(param.node), View::DestructuredParameter { .. })
+					{
 						self.own_local(param.symbol, slot);
 					}
 				}

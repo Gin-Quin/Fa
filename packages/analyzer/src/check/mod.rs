@@ -1771,22 +1771,22 @@ impl Walker<'_> {
 	/// Records what a name or member refers to.
 	pub fn set_resolution(&mut self, n: NodeId, resolution: Resolution) {
 		if let Resolution::Local(symbol) = resolution
-			&& !self
-				.used_symbols
-				.get(symbol.index())
-				.copied()
-				.unwrap_or(false)
 			&& matches!(self.view(n), View::Name(_))
 			&& self.span(n) != self.a.symbols.symbol(symbol).name_span
 		{
-			if self.used_symbols.len() <= symbol.index() {
-				self.used_symbols.resize(symbol.index() + 1, false);
-			}
-			self.used_symbols[symbol.index()] = true;
+			self.mark_used(symbol);
 		}
 		if let Some(slot) = self.a.resolutions.get_mut(n.index()) {
 			*slot = resolution;
 		}
+	}
+
+	/// Records a use of a local (`W-DECL-2`, `unused.rs`).
+	pub(crate) fn mark_used(&mut self, symbol: SymbolId) {
+		if self.used_symbols.len() <= symbol.index() {
+			self.used_symbols.resize(symbol.index() + 1, false);
+		}
+		self.used_symbols[symbol.index()] = true;
 	}
 
 	/// Sets flags on a node.

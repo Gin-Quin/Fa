@@ -1,0 +1,84 @@
+-- design/decisions.md, "E3f": the bindings of a borrowed parameter's
+-- pattern borrow: storing one is refused as storing the parameter is, and
+-- a rest is a copy, refused for what can't be copied
+-- file: main.fa
+type Holder = { handle: Handle, label: String }
+type Pair = { first: Handle, second: Handle }
+function keep = ({ handle }: Holder): Holder => Holder { handle, label = "kept" } -- error: MEM002
+function collect = ({ handle, label }: Holder): Array<Handle> => {
+	mutable handles: Array<Handle> = []
+	handles.push(handle) -- error: MEM002
+	console.log(label)
+	handles
+}
+function rest = ({ first, ...others }: Pair): Integer => others.second.descriptor -- error: MEM003
+-- a default makes its binding a copy of the given part, or the default's value
+type MaybeHandle = { handle: Handle? }
+function fallback = ({ handle = Handle { descriptor = 7 } }: MaybeHandle): Int32 => { -- error: MEM003
+	handle.descriptor
+}
+-- a later parameter's default reads a consumed parameter's binding, never takes it
+type Mixed = { task: Task<Integer>, handle: Handle }
+async function later = ({ task, handle }: Mixed, other: Handle = handle): Integer => await task -- error: MEM002
+-- a default copies the whole value a nested pattern reads, its unbound handle too
+type Named = { name: String, handle: Handle }
+type MaybeNamed = { named: Named? }
+function fallbackNamed = (): Named => Named { name = "made", handle = Handle { descriptor = 8 } }
+function named = ({ named { name } = fallbackNamed() }: MaybeNamed): String => name -- error: MEM003
+-- a default for a field the type doesn't have always makes the value
+type Labeled = { label: String }
+function made = ({ label, handle = Handle { descriptor = 9 } }: Labeled): Int32 => { -- error: MEM003
+	console.log(label)
+	handle.descriptor
+}
+-- the defaults inside a defaulted nested pattern are checked too
+type Plain = { name: String }
+type MaybePlain = { plain: Plain? }
+function plainOf = (): Plain => Plain { name = "made" }
+function handleOf = (): Handle => Handle { descriptor = 10 }
+function inside = ({ plain { name, handle = handleOf() } = plainOf() }: MaybePlain): Int32 => { -- error: MEM003
+	console.log(name)
+	handle.descriptor
+}
+-- a defaulted nested pattern for a field the type lacks
+type Holding = { handle: Handle }
+function holdingOf = (): Holding => Holding { handle = Handle { descriptor = 11 } }
+function absentNested = ({ label, holding { handle } = holdingOf() }: Labeled): Int32 => { -- error: MEM003
+	console.log(label)
+	handle.descriptor
+}
+-- a consumed parameter's pattern borrows what is under a resource, which
+-- stays whole for its `destroy`
+type Outer = { first: Task<Integer>, wrapped: Wrapped }
+function steal = ({ first, wrapped { task } }: Outer): Array<Task<Integer>> => [first, task] -- error: MEM002
+-- a later default of the pattern reads what is under a resource, never takes it
+function stealDefault = (
+	{ wrapped { task }, extra = task, first }: Outer -- error: MEM002
+): Array<Task<Integer>> => [first, extra]
+-- nor a binding the function owns
+type Inner = { task: Task<Integer> }
+type Paired = { first: Task<Integer>, inner: Inner }
+function takeDefault = (
+	{ inner { task }, extra = task, first }: Paired -- error: MEM002
+): Array<Task<Integer>> => [first, extra]
+-- a default under a resource neither: a call that consumes is a take
+type CountedHolder = { inner: Inner, counted: Counted }
+function consume = (_task: Task<Integer>): Integer => 1
+function consumeDefault = (
+	{ inner { task }, counted { count = consume(task) } }: CountedHolder -- error: MEM002
+): Integer => count
+-- file: Counted.foreign.fa
+export type = {
+	count: Integer?
+	function destroy = (self) => console.log("closed counted")
+}
+-- file: Wrapped.foreign.fa
+export type = {
+	task: Task<Integer>
+	function destroy = (self) => console.log("closed wrapped")
+}
+-- file: Handle.foreign.fa
+export type = {
+	descriptor: Int32
+	function destroy = (self) => console.log("closed {self.descriptor}")
+}

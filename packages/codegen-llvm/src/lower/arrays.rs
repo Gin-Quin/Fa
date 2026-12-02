@@ -2510,7 +2510,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		}
 		if info.rest.is_some() {
 			let value = self.load(item)?;
-			self.bind_rest(info, value, node)?;
+			self.bind_rest(info, value, node, &[])?;
 		}
 		Ok(())
 	}

@@ -567,10 +567,16 @@ impl Generator<'_> {
 	}
 
 	/// A declaration initialized while holding a temporary guard must stay
-	/// visible after the statement's `try`/`finally` releases that guard.
+	/// visible after the statement's `try`/`finally` releases that guard, and
+	/// a binding of a consumed parameter's pattern after the function's
+	/// `try`, whose `finally` drops it (`hoisted_bindings`).
 	pub(crate) fn guard_binding(&mut self, name: &str) -> bool {
 		if self.guard_frames.last().is_none_or(Vec::is_empty) {
-			return false;
+			let Some(names) = self.hoisted_bindings.as_mut() else {
+				return false;
+			};
+			names.push(name.to_string());
+			return true;
 		}
 		if let Some(bindings) = self.guard_bindings.last_mut() {
 			bindings.push(name.to_string());

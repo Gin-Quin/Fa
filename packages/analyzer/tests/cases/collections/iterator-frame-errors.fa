@@ -1,0 +1,58 @@
+-- file: main.foreign.fa
+-- An iterator, or a value holding one, never leaves the frame it is made in
+-- (CL030 of the inferred type): not stored where the frame's caller keeps
+-- it, not captured by an escaping closure, and not through a generic
+-- function that stores its parameter (the rule is carried into the instance).
+type Resource = { value: Integer, function destroy = (self) => console.log("drop {self.value}") }
+let numbers = [1, 2, 3]
+mutable stash = [numbers.values()]
+-- into a module-level collection
+function intoModuleList = () mutates stash => {
+	let resource = Resource { value = 1 }
+	stash.push(numbers.values().map((item) => item + resource.value)) -- error: CL030
+}
+-- a collection holding one, assigned to a module-level value
+function intoModuleValue = () mutates stash => {
+	let resource = Resource { value = 1 }
+	stash = [numbers.values().map((item) => item + resource.value)] -- error: CL030
+}
+-- through a generic mutable parameter
+function put = <Item>(list: Array<Item>, item: Item) mutates list => list.push(item)
+function forward = <Value>(list: Array<Value>, value: Value) mutates list => put(list, value)
+function viaGeneric = () mutates stash => {
+	let resource = Resource { value = 3 }
+	put(stash, numbers.values().map((item) => item + resource.value)) -- error: CL030
+	forward(stash, numbers.values()) -- error: CL030
+}
+-- through a mutable field of a generic parameter
+type Box<Item> = { item: Item }
+function intoField = <Item>(box: Box<Item>, item: Item) mutates box => {
+	box.item = item
+}
+mutable boxed = Box { item = numbers.values() }
+function viaField = () mutates boxed => {
+	let resource = Resource { value = 1 }
+	intoField(boxed, numbers.values().map((item) => item + resource.value)) -- error: CL030
+}
+-- captured by a closure that escapes
+mutable readers = [() => 0]
+function intoClosure = () mutates readers => {
+	mutable offset = 4
+	let mapped = numbers.values().map((item) => item + offset)
+	readers.push(() => mapped.toArray().length) -- error: CL030
+}
+-- a local function's iterator stored in the code around it
+function intoOuterLocal = () => {
+	mutable local = [numbers.values()]
+	function add = () => {
+		local.push(numbers.values()) -- error: CL030
+	}
+	add()
+	console.log(local.length)
+}
+intoModuleList()
+intoModuleValue()
+viaGeneric()
+viaField()
+intoClosure()
+intoOuterLocal()

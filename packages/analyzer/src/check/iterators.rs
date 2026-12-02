@@ -17,6 +17,7 @@
 use std::sync::Arc;
 
 use crate::check::Walker;
+use crate::check::copied_params::note_owned_params;
 use crate::check::objects::MemberKind;
 use crate::diagnostics::codes::types::CL030;
 use crate::ids::{NodeId, PlaceId, TypeId};
@@ -150,6 +151,29 @@ impl Walker<'_> {
 		if self.s.types.contains_iterator(ty) {
 			self.report_stored_iterator(n, how);
 		}
+	}
+
+	/// `CL030` for a value stored outside the function walked (in a
+	/// parameter, a module-level value, a local of the code around it), by
+	/// its inferred type: the frame it was made in ends first.
+	pub(crate) fn check_iterator_stored(&mut self, value: NodeId, places: &[PlaceId]) {
+		if (places.iter())
+			.filter_map(|&place| self.place_symbol(place))
+			.any(|root| !self.is_function_local(root))
+		{
+			let ty = self.a.type_of(value);
+			self.iterator_leaves_frame(value, ty, "stored outside the function it is made in");
+		}
+	}
+
+	/// A value of type `ty` leaves the frame of the function walked (stored
+	/// outside it, or captured by a closure that escapes): `CL030` if it
+	/// holds an iterator; in a generic body, the type parameters it holds
+	/// leave the frame of each instance (`framed_params`, copied_params.rs).
+	pub(crate) fn iterator_leaves_frame(&mut self, n: NodeId, ty: TypeId, how: &str) {
+		self.check_stored_iterator_type(n, ty, how);
+		let line = self.line_of(n) as u32;
+		note_owned_params(&self.s.types, &mut self.framed_params, ty, line);
 	}
 
 	/// Declares a local holding an iterator: a reference into its

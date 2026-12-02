@@ -1,0 +1,56 @@
+-- file: main.foreign.fa
+-- An iterator used and dropped in its frame, or collected before it is
+-- stored (the twins of iterator-frame-errors.foreign.fa).
+type Resource = { value: Integer, function destroy = (self) => console.log("drop {self.value}") }
+let numbers = [1, 2, 3]
+mutable stash = [numbers.values().toArray()]
+function intoModuleList = () mutates stash => {
+	let resource = Resource { value = 1 }
+	let mapped = numbers.values().map((item) => item + resource.value)
+	stash.push(mapped.toArray())
+}
+function put = <Item>(list: Array<Item>, item: Item) mutates list => list.push(item)
+function viaGeneric = () mutates stash => {
+	let resource = Resource { value = 3 }
+	put(stash, numbers.values().map((item) => item + resource.value).toArray())
+}
+type Box<Item> = { item: Item }
+function intoField = <Item>(box: Box<Item>, item: Item) mutates box => {
+	box.item = item
+}
+mutable boxed = Box { item = [0] }
+function viaField = () mutates boxed => {
+	let resource = Resource { value = 2 }
+	intoField(boxed, numbers.values().map((item) => item + resource.value).toArray())
+}
+mutable readers = [() => 0]
+function intoClosure = () mutates readers => {
+	let offset = 4
+	let mapped = numbers.values().map((item) => item + offset).toArray()
+	readers.push(() => mapped.length)
+}
+-- module-level code is one frame: an iterator stored there stays in it
+mutable local = [numbers.values()]
+local.push(numbers.values().filter((item) => item > 1))
+-- a local function keeps its iterator in its own frame
+function inOwnFrame = () => {
+	function add = () => {
+		mutable list = [numbers.values()]
+		list.push(numbers.values())
+		console.log(list.length)
+	}
+	add()
+}
+intoModuleList() -- prints: drop 1
+viaGeneric() -- prints: drop 3
+viaField() -- prints: drop 2
+intoClosure()
+console.log(stash) -- prints: [[1, 2, 3], [2, 3, 4], [4, 5, 6]]
+console.log(boxed.item) -- prints: [3, 4, 5]
+for reader in readers {
+	console.log(reader())
+}
+-- prints: 0
+-- prints: 3
+console.log(local.length, local[1].toArray()) -- prints: 2 [2, 3]
+inOwnFrame() -- prints: 2

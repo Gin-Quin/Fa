@@ -602,6 +602,7 @@ impl Walker<'_> {
 			let line = self.line_of(n) as u32;
 			for &param in &generics {
 				self.copied_params.entry(param).or_insert(line);
+				self.framed_params.entry(param).or_insert(line);
 			}
 			let ty = self.function_type_expr_with(n, signature, body, &generics);
 			self.body.scope = saved;

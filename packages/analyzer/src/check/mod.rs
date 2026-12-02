@@ -437,6 +437,10 @@ pub struct Walker<'s> {
 	/// file: each node, parameter and bound type (copied_params.rs). A
 	/// generic function type's parameters are copied: its body is unknown.
 	pub(crate) copied_params: FxHashMap<crate::ids::ParamId, u32>,
+	/// The type parameters whose values a generic body stores outside it or
+	/// captures in an escaping closure, with the line: a binding to a type
+	/// holding an iterator is `CL030` (iterators.rs).
+	pub(crate) framed_params: FxHashMap<crate::ids::ParamId, u32>,
 	pub(crate) param_bindings: Vec<(NodeId, crate::ids::ParamId, TypeId)>,
 	/// Key sets and `Fields` types (fields.rs).
 	pub(crate) key_sets: key_sets::KeySetState,
@@ -788,6 +792,7 @@ pub fn analyze(session: &mut Session, file: FileId) {
 		implicit_writes: FxHashMap::default(),
 		implicit_write_calls: Vec::new(),
 		copied_params: FxHashMap::default(),
+		framed_params: FxHashMap::default(),
 		param_bindings: Vec::new(),
 		key_sets: key_sets::KeySetState::default(),
 		aliases: FxHashMap::default(),

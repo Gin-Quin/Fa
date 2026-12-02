@@ -1,4 +1,4 @@
--- A default value that is a closure is stored in its parameter, which the function may return or keep: it copies what it captures (returned, kept by a callee, called inside)
+-- A default value that is a closure is stored in its parameter, which the function may return or keep: it copies what it captures (returned, kept by a callee, called inside). A parameter named in a default value is stored too (closed forms, decided by Fable, 2026-12-02): the callbacks given to it copy what they read, and can't write it (`callback-through-values-copies.fa`)
 type Callback = () => Integer
 function make = (value: Integer, read: Callback = () => value): Callback => read
 mutable kept: Array<Callback> = []
@@ -24,16 +24,14 @@ console.log(chosenFirst(), chosenSecond()) -- prints: 30 40
 function callBoth = (first: Callback, second: Callback = first): Integer => second()
 for index in 1..3 {
 	mutable written = index * 10
-	console.log(callBoth(first = () => {
-		written += 1
-		written
-	}))
+	console.log(callBoth(first = () => written + 1))
+	written += 5
 	console.log(written)
 }
 -- prints: 11
--- prints: 11
+-- prints: 15
 -- prints: 21
--- prints: 21
+-- prints: 25
 function fromPattern = (value: Integer): Callback => {
 	let holder: { read: Callback? } = { read = none }
 	let { read = () => value } = holder
@@ -54,10 +52,7 @@ let patternSecond = forwardPattern(first = () => 60)
 console.log(patternFirst(), patternSecond()) -- prints: 50 60
 for index in 1..3 {
 	mutable counted = index * 10
-	console.log(callPattern(first = () => {
-		counted += 1
-		counted
-	}), counted)
+	console.log(callPattern(first = () => counted + 1), counted)
 }
--- prints: 11 11
--- prints: 21 21
+-- prints: 11 10
+-- prints: 21 20

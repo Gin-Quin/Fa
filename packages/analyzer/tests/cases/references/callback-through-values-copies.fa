@@ -1,4 +1,5 @@
--- The borrowing twins of callback-escapes-through-values.fa: a callback that flows through a pattern, a default or a collection but is only called inside the function borrows (its writes reach the caller's variables, a captured resource is destroyed once)
+-- file: main.foreign.fa
+-- The borrowing controls of rounds 9 to 15, before the closed forms: a callback that flows through a pattern, a default, a local collection or a method's receiver inside the function is stored (decided by Fable, 2026-12-02), so the callbacks given to it escape: their writes are lost (REF021) and they can't own a resource (MEM003)
 type Callback = () => Integer
 type Resource = { value: Integer, function destroy = (self) => console.log("drop {self.value}") }
 type Holder = { read: Callback }
@@ -22,19 +23,19 @@ for index in 1..3 {
 	console.log(
 		nested(
 			first = () => {
-				value += 1
+				value += 1 -- error: REF021
 				value
 			}
 		)
 		rest(
 			first = () => {
-				value += 1
+				value += 1 -- error: REF021
 				value
 			}
 		)
 		tupleLoop(
 			first = () => {
-				value += 1
+				value += 1 -- error: REF021
 				value
 			}
 		)
@@ -42,9 +43,9 @@ for index in 1..3 {
 	)
 	let resource = Resource { value = index }
 	console.log(
-		nested(first = () => resource.value)
-		rest(first = () => resource.value)
-		tupleLoop(first = () => resource.value)
+		nested(first = () => resource.value) -- error: MEM003
+		rest(first = () => resource.value) -- error: MEM003
+		tupleLoop(first = () => resource.value) -- error: MEM003
 	)
 }
 function call = (
@@ -62,38 +63,24 @@ for index in 1..3 {
 	console.log(
 		call(
 			first = () => {
-				value += 1
+				value += 1 -- error: REF021
 				value
 			}
 		)
 		value
 	)
 	let resource = Resource { value = index }
-	console.log(call(first = () => resource.value))
+	console.log(call(first = () => resource.value)) -- error: MEM003
 	console.log(
 		local(
 			read = () => {
-				value += 2
+				value += 2 -- error: REF021
 				value
 			}
 		)
 		value
 	)
 }
--- prints: 11 12 13 13
--- prints: 1 1 1
--- prints: drop 1
--- prints: 21 22 23 23
--- prints: 2 2 2
--- prints: drop 2
--- prints: 11 11
--- prints: 1
--- prints: 13 13
--- prints: drop 1
--- prints: 21 21
--- prints: 2
--- prints: 23 23
--- prints: drop 2
 type Applier = {
 	read: Callback
 	function apply = (self): Callback => {
@@ -107,13 +94,10 @@ function chooseApplied = (first: Callback): Callback => {
 }
 function makeApplied = (): Callback => {
 	let resource = Resource { value = 10 }
-	chooseApplied(() => resource.value)
+	chooseApplied(() => resource.value) -- error: MEM003
 }
 let applied = makeApplied()
 console.log(applied())
--- prints: 10
--- prints: drop 10
--- prints: 99
 type Reader = { read: Callback, function get = (self): Callback => self.read }
 function chooseNested = (first: Callback): Callback => {
 	console.log(first())
@@ -122,10 +106,24 @@ function chooseNested = (first: Callback): Callback => {
 }
 function makeNested = (): Callback => {
 	let resource = Resource { value = 12 }
-	chooseNested(() => resource.value)
+	chooseNested(() => resource.value) -- error: MEM003
 }
 let nestedReader = makeNested()
 console.log(nestedReader())
--- prints: 12
--- prints: drop 12
--- prints: 98
+function callBoth = (first: Callback, second: Callback = first): Integer => second()
+function callPattern = (first: Callback): Integer => {
+	let holder: { read: Callback? } = { read = none }
+	let { read = first } = holder
+	read()
+}
+for index in 1..3 {
+	mutable written = index * 10
+	console.log(callBoth(first = () => {
+		written += 1 -- error: REF021
+		written
+	}))
+	console.log(callPattern(first = () => {
+		written += 1 -- error: REF021
+		written
+	}))
+}

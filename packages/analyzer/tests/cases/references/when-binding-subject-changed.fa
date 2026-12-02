@@ -1,0 +1,27 @@
+-- A `when … as` binding designates a part of its subject: a write or a move
+-- of the subject invalidates it (task 45; the programs of the E3e review)
+async function compute = (value: Integer): Integer => value + 1
+type Box = { values: Array<Integer> }
+type Empty = { count: Integer }
+type Either = Box | Empty
+function written = (start: Either): Integer => {
+	mutable either = start
+	when either is {
+		Box as present => {
+			either = Empty { count = 0 }
+			present.values.length -- error: REF001
+		}
+		Empty => 0
+	}
+}
+type Tasks = { tasks: Array<Task<Integer>> }
+type Held = Tasks | Empty
+function moved = (either: Held): Integer => {
+	when either is {
+		Tasks as present => {
+			let _other = either
+			present.tasks.length -- error: REF001
+		}
+		Empty => 0
+	}
+}

@@ -3,6 +3,6 @@ function make = (index: Integer): Callback throws IndexError => {
  mutable values: GrowingPool<Integer> = []
  use value = values.add(7)
  function read = (): Integer => value
- let callbacks: Array<Callback> = [read]
+ let callbacks: Array<Callback> = [read] -- error: MEM004
  try callbacks[index] -- error: MEM004
 }

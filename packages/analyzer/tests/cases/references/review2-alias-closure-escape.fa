@@ -5,7 +5,7 @@ function make = (): Callback => {
  mutable values: GrowingPool<Integer> = []
  use value = values.add(7)
  function read = (): Integer => value
- let callback = read
+ let callback = read -- error: MEM004
  callback
 }
 let read = make()

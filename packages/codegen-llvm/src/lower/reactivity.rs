@@ -328,13 +328,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			Repr::Bool | Repr::Enum(_) => {
 				Some(self.builder.build_int_z_extend(value.int(), i64, "")?)
 			}
-			Repr::Str => {
-				let hash = self.hash_function(Repr::Str)?;
-				Some(
-					self.call_value(hash, &[value.value.expect("a key").into()])?
-						.into_int_value(),
-				)
-			}
+			Repr::Str => Some(self.hash_of(value)?),
 			_ => None,
 		})
 	}

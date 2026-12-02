@@ -20,6 +20,7 @@
 use std::sync::Arc;
 
 use rustc_hash::FxHashSet;
+use smallvec::SmallVec;
 
 use crate::analysis::{ExternCall, ForeignArg};
 use crate::check::Walker;
@@ -1154,18 +1155,14 @@ impl Walker<'_> {
 		true
 	}
 
-	/// Whether a `watch` block or a `derived` value still lives here: the
-	/// scope it is declared in is open, or it was given to a subscription
-	/// (which may be kept elsewhere) that is not stopped.
+	/// Whether a `watch` block or a `derived` value may still run here: it
+	/// was given to a subscription (which may be kept elsewhere, and whose
+	/// stop on every path the flow doesn't know), or the scope it is
+	/// declared in is open.
 	fn reader_alive(&self, reader: NodeId) -> bool {
 		let watch = self.a.watches.get(&reader);
 		if watch.is_some_and(|watch| watch.subscription) {
-			return !self.body.flow.consumed.iter().any(|&(subscription, _)| {
-				matches!(
-					self.view(self.a.symbols.symbol(subscription).decl_node),
-					View::Declaration { value: Some(value), .. } if self.strip_groups(value) == reader
-				)
-			});
+			return true;
 		}
 		let body = watch.map_or(reader, |watch| watch.body);
 		let declared = (self.a.symbols.scope_of_owner(body))
@@ -1177,44 +1174,77 @@ impl Walker<'_> {
 		declared.is_none() || scope.is_some()
 	}
 
-	/// Whether the code of `reader` may read one of `places`, or a place of
-	/// `symbol` that overlaps them: a chain of fields of `symbol` reads its
-	/// place; `symbol` written alone, an alias or a function (which may
-	/// reach it) read the whole value.
+	/// Whether the code of `reader` may read one of `places` of `symbol`
+	/// (`Walker::reader_places`, found once per reader and owner).
 	fn reader_reads(&mut self, reader: NodeId, symbol: SymbolId, places: &[PlaceId]) -> bool {
+		let read = match self.reader_places.get(&(reader, symbol)) {
+			Some(read) => read.clone(),
+			None => {
+				let read = self.read_places(reader, symbol);
+				self.reader_places.insert((reader, symbol), read.clone());
+				read
+			}
+		};
+		read.is_none_or(|read| {
+			read.iter()
+				.any(|&read| places.iter().any(|&moved| self.may_overlap(read, moved)))
+		})
+	}
+
+	/// The places the code of `reader` reads of `symbol`: those of its
+	/// chains of fields; `None` (the whole value) when it reads `symbol`
+	/// alone, or a local that may reach it (`Walker::reaches`).
+	fn read_places(&mut self, reader: NodeId, symbol: SymbolId) -> Option<SmallVec<[PlaceId; 2]>> {
+		let mut read = SmallVec::new();
 		let mut pending = vec![reader];
 		while let Some(node) = pending.pop() {
 			if let Some(root) = self.field_chain_root(node)
 				&& self.a.resolution(root) == Resolution::Local(symbol)
 			{
-				let read = self.places_of(node);
-				if self.strip_groups(node) == root
-					|| read.is_empty()
-					|| read
-						.iter()
-						.any(|&read| places.iter().any(|&moved| self.may_overlap(read, moved)))
-				{
-					return true;
+				let places = self.places_of(node);
+				if self.strip_groups(node) == root || places.is_empty() {
+					return None;
+				}
+				for place in places {
+					if !read.contains(&place) {
+						read.push(place);
+					}
 				}
 				continue;
 			}
-			if let Resolution::Local(other) = self.a.resolution(node) {
-				let other = self.a.symbols.symbol(other);
-				if matches!(
-					other.kind,
-					SymbolKind::Use
-						| SymbolKind::MutableUse
-						| SymbolKind::LoopVariable { copy: false }
-						| SymbolKind::PatternBinding
-						| SymbolKind::Function
-				) || matches!(self.s.types.kind(other.ty), TypeKind::Function(_))
-				{
-					return true;
-				}
+			if let Resolution::Local(other) = self.a.resolution(node)
+				&& other != symbol
+				&& self.reaches(other, symbol)
+			{
+				return None;
 			}
 			self.tree.nodes[node.index()].for_each_child(|child| pending.push(NodeId::new(child)));
 		}
-		false
+		Some(read)
+	}
+
+	/// Whether reading the local `other` may read `symbol`: an alias of it
+	/// (`Walker::owner_roots`), a local function that captures it or such an
+	/// alias, a value of a function type (which function is not known).
+	fn reaches(&mut self, other: SymbolId, symbol: SymbolId) -> bool {
+		let data = self.a.symbols.symbol(other);
+		match data.kind {
+			SymbolKind::Use
+			| SymbolKind::MutableUse
+			| SymbolKind::LoopVariable { copy: false }
+			| SymbolKind::PatternBinding => self.owner_roots(other).contains(&symbol),
+			SymbolKind::Function => {
+				let captures = (self.direct_function(other))
+					.and_then(|declaration| self.a.functions.get(&declaration))
+					.map(|info| info.captures.clone());
+				captures.is_none_or(|captures| {
+					captures
+						.into_iter()
+						.any(|capture| self.owner_roots(capture).contains(&symbol))
+				})
+			}
+			_ => matches!(self.s.types.kind(data.ty), TypeKind::Function(_)),
+		}
 	}
 
 	/// The name at the root of a place a value that can't be copied is taken

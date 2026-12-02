@@ -115,6 +115,18 @@ function keptSubscription = (tasks: Array<Task<Integer>>): Integer => {
 	let other = tasks                    -- error: MEM002
 	other.length + kept.length
 }
+-- a `watch` given to a subscription may run until it is stopped on every
+-- path, which the flow doesn't know: it counts as alive (conservative)
+function subscriptionStopped = (tasks: Array<Task<Integer>>, flag: Boolean): Integer => {
+	let subscription = watch {
+		console.log(tasks.length)
+	}
+	if flag {
+		subscription.stop()
+	}
+	let other = tasks                    -- error: MEM002
+	other.length
+}
 async function startedCall = (tasks: Array<Task<Integer>>): Integer => {
 	async function count = (): Integer => tasks.length
 	let counter = start count()
@@ -130,4 +142,4 @@ console.log(aliasOfField(Holder { tasks = [start compute(1)] }), aliasOnOneBranc
 console.log(await startedBefore([start compute(1)]), watchBefore([]).tasks.length)
 console.log(derivedBefore([]).tasks.length, functionValueBefore([]))
 console.log(argumentBefore([]), loopItem([]), await combinator())
-console.log(watchReadsMovedField(Holder { tasks = [] }), secondWatchAlive([]), keptSubscription([]), await startedCall([]))
+console.log(watchReadsMovedField(Holder { tasks = [] }), secondWatchAlive([]), keptSubscription([]), subscriptionStopped([], true), await startedCall([]))

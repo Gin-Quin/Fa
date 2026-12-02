@@ -1,6 +1,7 @@
 -- the twins of moved-owner-still-read-errors.fa: a reference used only
 -- before the move, a started block or call awaited before it, a `watch`
--- block that reads another field, ended with its scope or stopped, a
+-- block that reads another field (itself or through a function), ended with
+-- its scope, a
 -- function value used in a scope that ended; and a value that can
 -- be copied, in every refused shape: it is copied where a later reader
 -- still reads it (the liveness's pin), with the same output on every engine
@@ -9,6 +10,7 @@ type Numbers = { values: Array<Integer> }
 async function compute = (value: Integer): Integer => value + 1
 function take = (tasks: Array<Task<Integer>>): Integer => tasks.length
 function run = (work: () => Integer): Integer => work()
+function show = (value: Integer) => console.log(value)
 function takeHolders = (holders: Array<Holder>): Integer => holders.length
 function loopBefore = (holders: Array<Holder>): Integer => {
 	mutable count = 0
@@ -38,13 +40,12 @@ function watchEnded = (tasks: Array<Task<Integer>>): Integer => {
 	let other = tasks
 	other.length
 }
-function watchStopped = (tasks: Array<Task<Integer>>): Integer => {
-	let subscription = watch {
-		console.log(tasks.length)
+function watchReadsOtherFieldThroughHelper = (counted: Counted): Integer => {
+	watch {
+		show(counted.count)
 	}
-	subscription.stop()
-	let other = tasks
-	other.length
+	let tasks = counted.tasks
+	tasks.length + counted.count
 }
 function functionValueEnded = (tasks: Array<Task<Integer>>): Integer => {
 	function count = (): Integer => tasks.length
@@ -114,8 +115,8 @@ console.log(watchReadsOtherField(Counted { tasks = [start compute(1)], count = 3
 -- prints: 4
 console.log(watchEnded([start compute(1)])) -- prints: 1
 -- prints: 1
-console.log(watchStopped([start compute(1)])) -- prints: 1
--- prints: 1
+console.log(watchReadsOtherFieldThroughHelper(Counted { tasks = [start compute(1)], count = 3 })) -- prints: 3
+-- prints: 4
 console.log(functionValueEnded([start compute(1)])) -- prints: 1
 -- prints: 1
 console.log(await startedCallAwaited([start compute(1)])) -- prints: 2

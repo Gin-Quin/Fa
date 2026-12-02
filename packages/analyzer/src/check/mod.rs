@@ -590,6 +590,10 @@ pub struct Walker<'s> {
 	/// and a value that can't be copied can't move while one of the readers
 	/// it lists may still read it (`Walker::pin`).
 	pub(crate) borrowing_read_later: FxHashMap<SymbolId, smallvec::SmallVec<[NodeId; 1]>>,
+	/// What such a reader reads of an owner, found once (`Walker::reader_reads`):
+	/// the places of its chains of fields, or `None` for the whole value.
+	pub(crate) reader_places:
+		FxHashMap<(NodeId, SymbolId), Option<smallvec::SmallVec<[PlaceId; 2]>>>,
 	/// The effects written in each function's signature, by lambda node.
 	pub(crate) declared_effect_sets: FxHashMap<NodeId, crate::ids::EffectSetId>,
 	/// The captured locals each closure writes, with the write (by lambda
@@ -819,6 +823,7 @@ pub fn analyze(session: &mut Session, file: FileId) {
 		callee_name_node: None,
 		read_later: rustc_hash::FxHashSet::default(),
 		borrowing_read_later: FxHashMap::default(),
+		reader_places: FxHashMap::default(),
 		parallel: Vec::new(),
 		parallel_callbacks: rustc_hash::FxHashSet::default(),
 		parallel_views: Vec::new(),

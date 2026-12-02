@@ -570,6 +570,24 @@ impl Walker<'_> {
 				self.bind_pattern_value(symbol, None);
 			}
 		}
+		// a default is stored in its binding, as a `let` would: its closures
+		// escape, and keeping the binding keeps the callbacks it may hold
+		let defaults: Vec<(SymbolId, NodeId)> = self
+			.a
+			.patterns
+			.get(&pattern)
+			.into_iter()
+			.flat_map(|info| &info.elements)
+			.filter_map(|element| match (element.binding, element.default) {
+				(PatternBinding::Symbol(symbol), Some(default)) => Some((symbol, default)),
+				_ => None,
+			})
+			.collect();
+		for (symbol, default) in defaults {
+			self.escape_closures(self.evaluated_origin_id(default), default);
+			let place = self.symbol_place(symbol);
+			self.store_value_origins(vec![place], default);
+		}
 	}
 
 	/// The object type an object pattern reads: an object, or a member of a

@@ -680,7 +680,7 @@ impl Walker<'_> {
 	}
 
 	/// The name of a symbol.
-	fn symbol_name(&self, symbol: SymbolId) -> String {
+	pub(super) fn symbol_name(&self, symbol: SymbolId) -> String {
 		self.s
 			.types
 			.syms

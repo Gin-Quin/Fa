@@ -1,0 +1,40 @@
+-- design/decisions.md, "E3l": a worker's call copies its arguments to the
+-- worker's thread, so they never limit where its task goes; it uses the
+-- handle until it ends
+-- analysis-target: native
+-- file: Counter.worker.fa
+export type = {
+	count: Integer
+
+	function add = (self, values: Array<Integer>): Integer => self.count + values.length
+}
+-- file: main.fa
+type Holder<Item> = { counter: Item }
+async function returnsHandle = (): Task<Integer> => {
+	let counter = Counter { count = 7 }
+	start counter.add([])                        -- error: CONC018
+}
+-- a handle reached through a field
+async function throughField = (): Array<Integer> => {
+	let counter = Counter { count = 2 }
+	let holder = Holder<Type<counter>> { counter }
+	mutable held: Array<Task<Integer>> = []
+	for index in 0..2 {
+		let values = [index, index]
+		held.push(start holder.counter.add(values))
+	}
+	await Task.all(held)
+}
+async function main = () => {
+	let counter = Counter { count = 1 }
+	mutable tasks: Array<Task<Integer>> = []
+	for index in 0..2 {
+		let values = [index]
+		tasks.push(start counter.add(values))
+	}
+	console.log(await Task.all(tasks))
+	console.log(await throughField())
+	let task = await returnsHandle()
+	console.log(await task)
+}
+await main()

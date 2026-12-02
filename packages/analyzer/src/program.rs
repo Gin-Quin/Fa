@@ -1061,6 +1061,42 @@ mod tests {
 	}
 
 	#[test]
+	fn an_edit_of_what_a_returned_task_borrows_reanalyzes_its_callers() {
+		// design/decisions.md, "E3l": the parameters a function's returned
+		// task borrows are in its interface, and so in its hash
+		let spawning = |task: &str| {
+			format!(
+				"export namespace = {{\n\
+				async function upload = (scores: Array<Integer>): Integer => scores.length\n\
+				function spawn = (scores: Array<Integer>): Task<Integer> => {task}\n\
+				}}\n"
+			)
+		};
+		let (mut session, _) = package(&[
+			("library/spawning.fa", &spawning("start upload([1, 2])")),
+			(
+				"application/main.fa",
+				"export async function = () => {\n\
+				let task = do {\n\
+				let scores = [1, 2, 3]\n\
+				library.spawning.spawn(scores)\n\
+				}\n\
+				console.log(await task)\n\
+				}\n",
+			),
+		]);
+		assert!(codes(&session, "application/main").is_empty());
+		// only the body changes: the task now borrows the parameter
+		let changed = session.update(
+			"library/spawning",
+			Arc::from(spawning("start upload(scores)")),
+		);
+		let modules: Vec<&str> = changed.iter().map(|&file| session.module(file)).collect();
+		assert!(modules.contains(&"application/main"), "{modules:?}");
+		assert_eq!(codes(&session, "application/main"), ["CONC018"]);
+	}
+
+	#[test]
 	fn changing_a_written_alias_reselects_methods_with_equal_structural_types() {
 		let (mut session, program) = package(&[
 			(

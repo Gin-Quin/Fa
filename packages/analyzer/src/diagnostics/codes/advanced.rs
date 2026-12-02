@@ -32,7 +32,7 @@ codes! {
 	CONC015 = "CONC015", Error, [], "await of a call of a non-async function, or of a value that is neither a call nor a Task";
 	CONC016 = "CONC016", Error, [], "a detached task whose function or block may throw";
 	CONC017 = "CONC017", Error, [], "a detached task uses a requirement or a borrowed local it can't copy";
-	CONC018 = "CONC018", Error, [], "a task outlives a value it uses (returned or stored while borrowing a local or a requirement)";
+	CONC018 = "CONC018", Error, [], "a task outlives a value it uses (a block's value, returned or stored while borrowing a value of a shorter scope, a temporary or a requirement)";
 	CONC019 = "CONC019", Error, [], "start of a mutates self worker method on a non-mutable handle, or a worker handle used while a started call is pending";
 	DEP001 = "DEP001", Error, [], "the content of weather changed since it was locked … help: run fa update weather to accept the new version";
 	DEP002 = "DEP002", Error, [], "for each group: chosen = max version satisfying every range; none → DEP002 naming the requesters of each range";

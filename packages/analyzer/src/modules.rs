@@ -540,6 +540,19 @@ pub struct Parameter {
 	/// A parameter that may carry a closure and that the function keeps:
 	/// its argument escapes (`check/callbacks.rs`).
 	pub kept: bool,
+	/// What the task the function returns does with the parameter: the
+	/// call's result then borrows the argument (`check/tasks.rs`).
+	pub borrowed: ResultBorrow,
+}
+
+/// What the task a function returns does with one of its parameters
+/// (decision E3l): a call's result borrows that argument as a `start` would.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ResultBorrow {
+	#[default]
+	None,
+	Reads,
+	Modifies,
 }
 
 /// A declaration of a file as the rest of the program sees it: the
@@ -929,7 +942,8 @@ impl Interface {
 					types.decl_hash(param.key),
 					u128::from(param.has_default)
 						| u128::from(param.only_called) << 1
-						| u128::from(param.kept) << 2,
+						| u128::from(param.kept) << 2
+						| (param.borrowed as u128) << 3,
 					types.stable_hash(param.ty),
 				));
 			}

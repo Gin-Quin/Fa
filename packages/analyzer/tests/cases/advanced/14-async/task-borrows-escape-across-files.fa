@@ -1,0 +1,22 @@
+-- design/decisions.md, "E3l": the twins of
+-- `task-borrows-escape-across-files-errors.fa`
+-- file: library/spawning.fa
+export namespace = {
+	async function upload = (scores: Array<Integer>): Integer => scores.length
+	function spawn = (scores: Array<Integer>): Task<Integer> => start upload(scores)
+	function relay = (scores: Array<Integer>): Task<Integer> => spawn(scores)
+}
+-- file: application/main.fa
+export async function = () => {
+	let count = do {
+		let scores = [1, 2, 3]
+		let task = library.spawning.relay(scores)
+		await task
+	}
+	console.log(count)                           -- prints: 3
+	mutable kept = [1, 2]
+	let pending = library.spawning.spawn(kept)
+	console.log(await pending)                   -- prints: 2
+	kept.push(3)
+	console.log(kept.length)                     -- prints: 3
+}

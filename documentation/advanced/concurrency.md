@@ -219,6 +219,34 @@ async function startUploadOwned = (): Task<Void> => start do {
 }
 ```
 
+The same holds wherever a task goes: the value of a block, a value returned, a value stored into something declared outside the block of what the task uses. A number given to a started function is copied when the task starts, so it never limits where the task goes:
+
+```fa
+async function main = () => {
+	let task = do {
+		let scores = [1, 2, 3]
+		start uploadScores(scores) -- error: the task uses `scores`, which is destroyed at the end of its block
+	}
+	mutable tasks: Array<Task<Void>> = []
+	for index in 0..3 {
+		tasks.push(start uploadPage(index)) -- valid: `index` is copied when the task starts
+	}
+}
+```
+
+A function that returns a task using its parameters lends that task its arguments: the result of the call uses them as a `start` written at the call would, until it ends.
+
+```fa
+function startUploading = (scores: Array<Integer>): Task<Void> => start uploadScores(scores)
+
+async function main = () => {
+	mutable scores: Array<Integer> = [1, 2, 3]
+	let task = startUploading(scores)
+	scores.push(4) -- error: `scores` is read by `task`: await it first
+	await task
+}
+```
+
 A task that uses no local value, because it only receives copies or owns its data, can be returned, stored and awaited anywhere.
 
 At each `await`, other tasks may run and modify the module-level values. So after an `await`, the references into module-level `mutable` values must be declared again, and what the compiler knew about them ([narrowing](/control-flow/conditionals#when-narrowing-ends), ranges) is forgotten. The same goes at each new iteration of a loop of an `async` function or of a `start do` block, which may let other tasks run (see [letting other tasks run](#letting-other-tasks-run)).
@@ -770,6 +798,7 @@ A generic function's blocking interface also records the constraint methods its 
 - Each thread runs one executor: a ready queue of tasks. `start` pushes the task on the queue; the queue runs when the current code suspends or returns to the event loop. The program's exit waits for the detached tasks of the main thread.
 - **Cancellation** destroys the frame at its current suspension point: the generated code runs the scope-exit destruction of every live value of the frame (the same code as a normal scope exit), then cancels the tasks the frame owns. Since only one task of a thread runs at a time, `cancel()` is synchronous.
 - `Task.all`, `Task.any`, `Task.settled` are runtime functions that take ownership of the frames and register a waker on each.
+- **What a task uses, and where it goes** (the analyzer, `check/tasks.rs`): each kept task (a `start`, or a call whose result is a task that uses its arguments) has the places it reads and changes, by the node that makes it. A task value that leaves a scope (a block's value, a function's value or `return`, a store) is checked once against what it uses (`CONC018`); a loaded argument (a number) is copied into the frame, so it never limits that. The parameters a function's returned task uses are a fact of the function, published in its interface with its parameters (`Parameter::borrowed`, part of the interface hash): a call applies it to its arguments. Through a cycle of calls the fact is the least one: a call into the cycle holds every argument until the cycle's walk ends, then the parameters grow until nothing changes.
 
 ### Native
 

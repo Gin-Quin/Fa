@@ -257,6 +257,8 @@ pub struct LoopCx {
 	pub value_used: bool,
 	/// `functions.len()` when the loop started: a deeper `break` crosses a function.
 	pub function_depth: usize,
+	/// The scope around the loop: a `break` value leaves the ones inside it.
+	pub scope: crate::ids::ScopeId,
 	/// The types of the `break` values of the current round.
 	pub break_types: Vec<(NodeId, TypeId)>,
 	pub break_origins: u32,
@@ -558,6 +560,9 @@ pub struct Walker<'s> {
 	/// outlives their function's call: kept (`callbacks.rs`), a fact of the
 	/// declaration, published with its parameters in the file's interface.
 	pub(crate) kept_parameters: rustc_hash::FxHashSet<SymbolId>,
+	/// The parameters the task a function returns borrows (`tasks.rs`), a
+	/// fact of the declaration published with its parameters.
+	pub(crate) result_borrows: FxHashMap<SymbolId, crate::modules::ResultBorrow>,
 	/// The module-level `mutable` values each function of the file uses,
 	/// directly or through the functions it calls, by declaration
 	/// (`Walker::file_module_values`): computed once, when first needed.
@@ -821,6 +826,7 @@ pub fn analyze(session: &mut Session, file: FileId) {
 		lambda_entry_writes: Vec::new(),
 		only_called: FxHashMap::default(),
 		kept_parameters: rustc_hash::FxHashSet::default(),
+		result_borrows: FxHashMap::default(),
 		module_values_used: None,
 		kept_by: None,
 		failure_fix: None,
@@ -1576,6 +1582,7 @@ impl Walker<'_> {
 	/// Starts buffering the flow diagnostics of a loop round or an SCC round.
 	pub fn push_flow_buffer(&mut self) {
 		self.body.flow_buffers.push(Vec::new());
+		self.start_conditionals();
 	}
 
 	/// Ends the current round: `keep` its diagnostics (the stable round: they go
@@ -1584,6 +1591,7 @@ impl Walker<'_> {
 		let Some(buffer) = self.body.flow_buffers.pop() else {
 			return;
 		};
+		self.end_conditionals(keep);
 		if keep {
 			for diagnostic in buffer {
 				self.report_flow(diagnostic);

@@ -35,7 +35,15 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let mut captures = Vec::new();
 		let mut stack = vec![lambda.index()];
 		while let Some(node) = stack.pop() {
-			if let Resolution::Local(symbol) = self.analysis.resolution(NodeId::new(node)) {
+			let named = match self.analysis.resolution(NodeId::new(node)) {
+				Resolution::Local(symbol) => Some(symbol),
+				_ => None,
+			};
+			// a reference to a `state` value: its source too
+			for symbol in named
+				.into_iter()
+				.chain(self.reactive_values_at(NodeId::new(node)))
+			{
 				let data = self.analysis.symbols.symbol(symbol);
 				let variable = !matches!(
 					data.kind,

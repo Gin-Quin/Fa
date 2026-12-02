@@ -1448,52 +1448,38 @@ impl Pass {
 					return None;
 				};
 				let data = w.a.symbols.symbol(symbol);
-				let place = match data.kind {
-					SymbolKind::Reactive => Some(ReactivePlace {
-						root: ReactiveRoot::Value(symbol),
-						steps: Vec::new(),
-					}),
-					SymbolKind::Parameter { .. } | SymbolKind::SelfParameter
-						if !self.objects_only
-							&& is_param_of(w, cx.function, symbol)
-							&& !is_flat(w, symbol) =>
-					{
-						Some(ReactivePlace {
-							root: ReactiveRoot::Param(symbol),
-							steps: Vec::new(),
-						})
-					}
+				if matches!(
+					data.kind,
 					SymbolKind::Function
-					| SymbolKind::Type
-					| SymbolKind::TypeParameter
-					| SymbolKind::Namespace
-					| SymbolKind::Test
-					| SymbolKind::NameAlias => return None,
-					_ => None,
-				};
-				// a `use` alias or a `for` variable: the place it designates
+						| SymbolKind::Type
+						| SymbolKind::TypeParameter
+						| SymbolKind::Namespace
+						| SymbolKind::Test
+						| SymbolKind::NameAlias
+				) {
+					return None;
+				}
+				// a `use` alias or a `for` variable: the place it designates,
+				// reactive when its owner is
 				if w.is_reference_symbol(symbol)
 					&& let [alias] = w.evaluated_origins(n).places.as_slice()
-					&& let Some(path) = w.flow_path(*alias)
+					&& let Some(mut path) = w.flow_path(*alias)
 				{
+					if let SRoot::Symbol(owner) = path.root {
+						path.root = root_of(w, owner, cx);
+					}
+					let place = self.designated_place(w, &path, cx);
 					return Some(Chain {
 						path,
-						place: None,
+						place,
 						outer: Vec::new(),
 						values: Vec::new(),
 					});
 				}
-				let root = match data.kind {
-					SymbolKind::Parameter { .. } | SymbolKind::SelfParameter
-						if is_param_of(w, cx.function, symbol) =>
-					{
-						SRoot::Param(symbol)
-					}
-					_ => SRoot::Symbol(symbol),
-				};
+				let place = self.root_place(w, symbol, cx);
 				Some(Chain {
 					path: SPath {
-						root,
+						root: root_of(w, symbol, cx),
 						steps: SmallVec::new(),
 					},
 					place,
@@ -1519,6 +1505,46 @@ impl Pass {
 			}
 			_ => None,
 		}
+	}
+
+	/// The reactive place of the local `symbol` named as a root: a `state`
+	/// value, or a parameter that may receive a reactive place.
+	fn root_place(&self, w: &Walker<'_>, symbol: SymbolId, cx: VisitCx) -> Option<ReactivePlace> {
+		let root = match w.a.symbols.symbol(symbol).kind {
+			SymbolKind::Reactive => ReactiveRoot::Value(symbol),
+			SymbolKind::Parameter { .. } | SymbolKind::SelfParameter
+				if !self.objects_only
+					&& is_param_of(w, cx.function, symbol)
+					&& !is_flat(w, symbol) =>
+			{
+				ReactiveRoot::Param(symbol)
+			}
+			_ => return None,
+		};
+		Some(ReactivePlace {
+			root,
+			steps: Vec::new(),
+		})
+	}
+
+	/// The reactive place of the static path a reference designates: its
+	/// root's, followed by the steps up to its first element (an index
+	/// evaluated when the reference was made can't be evaluated again: the
+	/// container's source, coarser, is still correct).
+	fn designated_place(&self, w: &Walker<'_>, path: &SPath, cx: VisitCx) -> Option<ReactivePlace> {
+		let (SRoot::Symbol(symbol) | SRoot::Param(symbol)) = path.root else {
+			return None;
+		};
+		let mut place = self.root_place(w, symbol, cx)?;
+		for step in &path.steps {
+			place.steps.push(match *step {
+				SStep::Field(name, _) => ReactiveStep::Field(name),
+				SStep::Length => ReactiveStep::Length,
+				SStep::Size => ReactiveStep::Size,
+				SStep::Index(_) => break,
+			});
+		}
+		Some(place)
 	}
 
 	/// The chain of `target` followed by the first `count` members of the
@@ -1658,6 +1684,19 @@ fn merge_outside(effects: &mut Effects, callee: &Effects) {
 	}
 	effects.writes_reactive |= callee.writes_reactive;
 	effects.creates_watch |= callee.creates_watch;
+}
+
+/// The root of a static path named by the local `symbol`: a parameter of
+/// the function being walked is its caller's argument.
+fn root_of(w: &Walker<'_>, symbol: SymbolId, cx: VisitCx) -> SRoot {
+	match w.a.symbols.symbol(symbol).kind {
+		SymbolKind::Parameter { .. } | SymbolKind::SelfParameter
+			if is_param_of(w, cx.function, symbol) =>
+		{
+			SRoot::Param(symbol)
+		}
+		_ => SRoot::Symbol(symbol),
+	}
 }
 
 /// Whether a parameter's type is flat: it receives a copy.

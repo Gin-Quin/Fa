@@ -1,0 +1,72 @@
+-- A write through a `use` alias of a reactive value notifies it, however the
+-- place is named (advanced/reactivity.md): directly, in a callback, a field of
+-- a `state` record, a `mutable use` moved with `reuse`; a read of the alias in
+-- a `watch` block is tracked, and a function writing through an alias of its
+-- parameter notifies its argument.
+
+type Point = { x: Integer, y: Integer }
+
+function apply = (action: () => Void) => action()
+
+function addOne = (numbers: Array<Integer>) mutates numbers => {
+	use all = numbers
+	all.push(1)
+}
+
+state total = 1
+derived tripled = total * 3
+use shared = total
+shared = 2
+console.log("module {total} {tripled}")
+
+export function = () => {
+	state count = 1
+	derived double = count * 2
+	watch { console.log("watched {count}") }
+	use alias = count
+	alias = 5
+	console.log("direct {count} {double}")
+	apply(() => { alias = 7 })
+	console.log("callback {count} {double}")
+	alias = 7 -- an equal flat value: nothing runs
+	watch { console.log("through the alias {alias}") }
+	count = 8
+
+	state point = Point { x = 1, y = 2 }
+	derived sum = point.x + point.y
+	watch { console.log("x {point.x}") }
+	use x = point.x
+	x = 10
+	console.log("field {point.x} {sum}")
+
+	state first = 1
+	state second = 2
+	derived both = first + second
+	mutable use chosen = first
+	chosen = 3
+	reuse chosen = second
+	chosen = 4
+	console.log("reuse {first} {second} {both}")
+
+	state numbers = [1]
+	watch { console.log("length {numbers.length}") }
+	addOne(numbers)
+	console.log("after the call")
+}
+
+-- prints: module 2 6
+-- prints: watched 1
+-- prints: watched 5
+-- prints: direct 5 10
+-- prints: watched 7
+-- prints: callback 7 14
+-- prints: through the alias 7
+-- prints: watched 8
+-- prints: through the alias 8
+-- prints: x 1
+-- prints: x 10
+-- prints: field 10 12
+-- prints: reuse 3 4 7
+-- prints: length 1
+-- prints: length 2
+-- prints: after the call

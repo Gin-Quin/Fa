@@ -950,10 +950,12 @@ impl Walker<'_> {
 	/// argument was read: another of its `arguments` (the receiver included)
 	/// that designates what one takes is a second move when it is consumed
 	/// too (`both(tasks, tasks)`: `MEM002`), else a reference the callee may
-	/// outlive (`read(holder.values, holder)`: `REF013`). A value loaded when
-	/// it is read (a number) is read before.
+	/// outlive (`read(holder.values, holder)`: `REF013`), unless the
+	/// signature relates them. A value loaded when it is read (a number) is
+	/// read before.
 	pub(crate) fn move_arguments(
 		&mut self,
+		call: NodeId,
 		given: &[NodeId],
 		arguments: &[Argument],
 		receiver: Option<NodeId>,
@@ -989,6 +991,8 @@ impl Walker<'_> {
 				if !places
 					.iter()
 					.any(|&place| taken.iter().any(|&taken| self.may_overlap(place, taken)))
+					// a reference parameter declared into the taken one (`item: Item in shelf.items`)
+					|| self.declared_reference_overlap(call, Some(value), other)
 				{
 					continue;
 				}

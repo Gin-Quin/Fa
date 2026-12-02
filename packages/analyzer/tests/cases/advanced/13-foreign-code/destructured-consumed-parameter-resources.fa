@@ -73,6 +73,29 @@ console.log(moved.handle.descriptor) -- prints: 16
 function maybe = (mixed: Mixed, flag: Boolean): Mixed? => if flag { mixed } else { none }
 let dropped = maybe(mixed(100, 17), false)   -- prints: closed 17
 console.log(dropped?.handle.descriptor ?? 0) -- prints: 0
+-- a nested tuple pattern under a default: the default's handle is destroyed once
+type MaybePair = { pair: (Task<Integer>, Handle)? }
+function paired = (
+	{ pair (task, handle) = (start compute(110), Handle { descriptor = 18 }) }: MaybePair
+): Task<Integer> => {
+	console.log(handle.descriptor)
+	task
+}
+console.log(await paired(MaybePair { pair = none })) -- prints: 18
+-- prints: closed 18
+-- prints: 111
+-- an array pattern that binds nothing: the function destroys the whole array
+function empty = ([]: Array<Mixed>): Integer => 1
+console.log(empty([mixed(120, 19)])) -- prints: closed 19
+-- prints: 1
+-- a field moved out of a rest: destroyed once, by its new owner
+async function restHandle = ({ task, ...others }: Mixed): Handle => {
+	console.log(await task)
+	others.handle
+}
+let fromRest = await restHandle(mixed(130, 20)) -- prints: 131
+console.log(fromRest.descriptor)                -- prints: 20
+-- prints: closed 20
 -- prints: closed 16
 -- prints: closed 9
 -- file: Handle.foreign.fa

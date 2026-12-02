@@ -12,6 +12,14 @@ function collect = ({ handle, label }: Holder): Array<Handle> => {
 	handles
 }
 function rest = ({ first, ...others }: Pair): Integer => others.second.descriptor -- error: MEM003
+-- a default makes its binding a copy of the given part, or the default's value
+type MaybeHandle = { handle: Handle? }
+function fallback = ({ handle = Handle { descriptor = 7 } }: MaybeHandle): Int32 => { -- error: MEM003
+	handle.descriptor
+}
+-- a later parameter's default reads a consumed parameter's binding, never takes it
+type Mixed = { task: Task<Integer>, handle: Handle }
+async function later = ({ task, handle }: Mixed, other: Handle = handle): Integer => await task -- error: MEM002
 -- file: Handle.foreign.fa
 export type = {
 	descriptor: Int32

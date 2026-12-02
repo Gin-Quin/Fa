@@ -15,7 +15,7 @@
 //!   the assignment stores the new one.
 
 use fa_analyzer::analysis::PatternBinding;
-use fa_analyzer::ids::{NodeId, SymbolId, TypeId};
+use fa_analyzer::ids::{NodeId, Sym, SymbolId, TypeId};
 use fa_analyzer::symbols::{Resolution, SymbolKind};
 use fa_analyzer::syntax::View;
 use fa_analyzer::types::{CollKind, TypeFlags, TypeKind};
@@ -400,84 +400,84 @@ impl Generator<'_> {
 	/// function, and its drop flag (declared here) when it moves out
 	/// somewhere. The statement that drops it: `if (flag) drop(local);`.
 	pub(crate) fn own_resource(&mut self, symbol: SymbolId) -> Option<String> {
-		let name = self.name_of(symbol);
-		self.own_resource_at(symbol, &name)
-	}
-
-	/// [`Self::own_resource`], the value dropped read at `place`.
-	fn own_resource_at(&mut self, symbol: SymbolId, place: &str) -> Option<String> {
 		let ty = self.analysis.symbols.symbol(symbol).ty;
 		let drop = self.drop_function(ty)?;
-		if !self.moves_out(symbol) {
-			return Some(format!("{drop}({place});"));
-		}
 		let name = self.name_of(symbol);
+		if !self.moves_out(symbol) {
+			return Some(format!("{drop}({name});"));
+		}
 		let flag = self.scopes.declare(&format!("{name}$owned"));
 		self.out.line(format!("let {flag} = true;"));
 		self.resource_flags.insert(symbol, flag.clone());
-		Some(format!("if ({flag}) {drop}({place});"))
+		Some(format!("if ({flag}) {drop}({name});"))
 	}
 
 	/// The pattern of a parameter its function consumes owns the parts it
 	/// binds, and the function drops what it doesn't bind, in the native
-	/// order (E3f): the drops, read through the parameter (`target`), as the
-	/// bindings are declared in the `try` these drops end. A part under a
-	/// default may be absent (`?.`; the drop skips `undefined`).
+	/// order (E3f): each binding and rest by its name (declared before the
+	/// function's `try`, `hoisted_bindings`), each part bound to nothing
+	/// read through the parameter (`target`). A part under a default may be
+	/// the default's value, out of reach: `target` is `None` there.
 	pub(crate) fn own_pattern_parts(
 		&mut self,
 		pattern: NodeId,
-		target: &str,
+		target: Option<&str>,
 		drops: &mut Vec<String>,
 	) {
 		let Some(info) = self.analysis.pattern(pattern).cloned() else {
 			return;
 		};
-		let mut position = 0;
-		let read = |this: &Self, field: Option<fa_analyzer::ids::Sym>, position: usize| match field
-		{
+		let read = |this: &Self, target: &str, field: Option<Sym>, position: usize| match field {
 			Some(field) => format!(
 				"{target}.{}",
 				Self::property(this.types.syms.resolve(field))
 			),
 			None => format!("{target}[{position}]"),
 		};
+		let mut position = 0;
 		for element in &info.elements {
-			let part = read(self, element.field, position);
+			let part = (target.filter(|_| element.default.is_none()))
+				.map(|target| read(self, target, element.field, position));
 			position += usize::from(element.field.is_none());
 			match element.binding {
 				PatternBinding::Symbol(symbol) if self.owns_resource(symbol) => {
-					drops.extend(self.own_resource_at(symbol, &part));
+					drops.extend(self.own_resource(symbol));
 				}
 				PatternBinding::Nested(nested) => {
-					let part = match element.default {
-						Some(_) => format!("{part}?"),
-						None => part,
-					};
-					self.own_pattern_parts(nested, &part, drops);
+					self.own_pattern_parts(nested, part.as_deref(), drops)
 				}
 				PatternBinding::None => drops.extend(
-					self.drop_function(element.ty)
-						.map(|drop| format!("{drop}({part});")),
+					(part.zip(self.drop_function(element.ty)))
+						.map(|(part, drop)| format!("{drop}({part});")),
 				),
 				PatternBinding::Symbol(_) => {}
 			}
 		}
-		let object = matches!(self.types.kind(info.ty), TypeKind::Object(_));
-		match info.rest {
-			// the rest's projection (an array rest is the whole array)
-			Some((symbol, ty)) if self.owns_resource(symbol) => {
-				let rest = match object {
-					true => self.object_rest(target, ty, info.ty).text,
-					false => target.to_string(),
-				};
-				drops.extend(self.own_resource_at(symbol, &rest));
+		let object = match self.types.kind(info.ty) {
+			TypeKind::Member(nominal, index) => self.types.payload(nominal, index),
+			_ => info.ty,
+		};
+		match (info.rest, target) {
+			(Some((symbol, _)), _) if self.owns_resource(symbol) => {
+				drops.extend(self.own_resource(symbol))
 			}
-			None if object => {
-				for field in self.types.fields_of(info.ty).to_vec() {
+			// a pattern binding nothing (`[]`): the whole part
+			(None, Some(target)) if info.elements.is_empty() => {
+				drops.extend(
+					self.drop_function(info.ty)
+						.map(|drop| format!("{drop}({target});")),
+				);
+			}
+			// the fields an object pattern doesn't name
+			(None, Some(target)) => {
+				for field in self.types.fields_of(object).to_vec() {
 					let named =
 						(info.elements.iter()).any(|element| element.field == Some(field.name));
 					if let (false, Some(drop)) = (named, self.drop_function(field.ty)) {
-						drops.push(format!("{drop}({});", read(self, Some(field.name), 0)));
+						drops.push(format!(
+							"{drop}({});",
+							read(self, target, Some(field.name), 0)
+						));
 					}
 				}
 			}

@@ -81,11 +81,11 @@ impl Walker<'_> {
 	}
 
 	/// The bindings of a `let`/`mutable` pattern copy the parts they bind, and
-	/// the rest of any pattern is a new value (`rests_only`: the other
-	/// bindings of a loop pattern borrow): no engine gives up part of a
-	/// destructured value, so a copy of a value that can't be copied is
-	/// `MEM003` (the message gives the direct form), and a generic body
-	/// copies its type parameters.
+	/// the rest of any pattern, and what a default may replace, is a new value
+	/// (`rests_only`: the other bindings of a loop pattern or of a borrowed
+	/// parameter's borrow): no engine gives up part of a destructured value,
+	/// so a copy of a value that can't be copied is `MEM003` (the message
+	/// gives the direct form), and a generic body copies its type parameters.
 	pub(super) fn copy_pattern_bindings(
 		&mut self,
 		pattern: NodeId,
@@ -96,13 +96,13 @@ impl Walker<'_> {
 			return;
 		};
 		let rest = (info.rest).map(|(symbol, _)| (None, PatternBinding::Symbol(symbol), true));
-		let bindings =
-			(info.elements.iter()).map(|element| (element.field, element.binding, false));
-		for (field, binding, is_rest) in bindings.chain(rest) {
+		let bindings = (info.elements.iter())
+			.map(|element| (element.field, element.binding, element.default.is_some()));
+		for (field, binding, copied) in bindings.chain(rest) {
 			let symbol = match binding {
-				PatternBinding::Symbol(symbol) if is_rest || !rests_only => symbol,
+				PatternBinding::Symbol(symbol) if copied || !rests_only => symbol,
 				PatternBinding::Nested(nested) => {
-					self.copy_pattern_bindings(nested, value, rests_only);
+					self.copy_pattern_bindings(nested, value, rests_only && !copied);
 					continue;
 				}
 				_ => continue,

@@ -1,0 +1,12 @@
+-- design/decisions.md, "E3f": the pattern of a consumed union member's
+-- parameter takes what it binds; the function destroys the field it doesn't name
+type Handle = {
+	descriptor: Int32
+	function destroy = (self) => console.log("closed {self.descriptor}")
+}
+async function compute = (): Integer => 42
+type Mixed = Union { Some = { task: Task<Integer>, handle: Handle }, Empty }
+function test = ({ task }: Mixed.Some): Task<Integer> => task
+console.log(await test(Mixed.Some { task = start compute(), handle = Handle { descriptor = 7 } }))
+-- prints: closed 7
+-- prints: 42

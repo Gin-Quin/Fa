@@ -30,7 +30,7 @@ use crate::diagnostics::codes::advanced::{
 use crate::diagnostics::codes::types::{TY003, TY007};
 use crate::flow::{Place, Step};
 use crate::ids::{NodeId, PlaceId, SymbolId, TypeId};
-use crate::symbols::{DeclState, Resolution, SymbolKind};
+use crate::symbols::{DeclState, Resolution, ScopeKind, SymbolKind};
 use crate::syntax::{self, Name, NodeList, View};
 use crate::types::{CollKind, FnSig, PathRoot, TypeFlags, TypeKind};
 
@@ -962,12 +962,13 @@ impl Walker<'_> {
 			.filter(|entry| !flow.moved_fields.contains(entry));
 		let taken: Vec<NodeId> = (consumed.map(|&(symbol, node)| (Some(symbol), node)))
 			.chain(fields.map(|&(place, node)| (self.place_symbol(place), node)))
+			// a parameter, or a binding of a parameter's pattern (E3f)
 			.filter(|&(symbol, _)| {
 				symbol.is_some_and(|symbol| {
-					matches!(
-						self.a.symbols.symbol(symbol).kind,
-						SymbolKind::Parameter { .. }
-					)
+					let data = self.a.symbols.symbol(symbol);
+					let function = self.a.symbols.scope(data.scope).kind == ScopeKind::Function;
+					matches!(data.kind, SymbolKind::Parameter { .. })
+						|| (data.kind == SymbolKind::Let && function)
 				})
 			})
 			.map(|(_, node)| node)

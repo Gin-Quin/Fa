@@ -92,14 +92,24 @@ impl Walker<'_> {
 			}
 		}
 		let bindings = std::mem::take(&mut self.param_bindings);
-		let mut copied = std::mem::take(&mut self.copied_params);
-		self.spread_along_bindings(&mut copied, &bindings);
-		self.copied_params = copied;
-		let mut framed = std::mem::take(&mut self.framed_params);
-		self.spread_along_bindings(&mut framed, &bindings);
-		self.framed_params = framed;
-		self.report_framed_bindings(&bindings);
+		// the facts along the generic calls: `outer<Value>` binding the
+		// copied `Item` of `same` to `Value` copies `Value` at the call
+		let mut changed = true;
+		while changed {
+			changed = false;
+			for &(n, param, ty) in &bindings {
+				let line = self.line_of(n) as u32;
+				for facts in [&mut self.copied_params, &mut self.framed_params] {
+					if facts.contains_key(&param) {
+						changed |= note_owned_params(&self.s.types, facts, ty, line);
+					}
+				}
+			}
+		}
 		for (n, param, ty) in bindings {
+			if let Some(&line) = self.framed_params.get(&param) {
+				self.report_framed_binding(n, param, ty, line);
+			}
 			let Some(&line) = self.copied_params.get(&param) else {
 				continue;
 			};
@@ -139,48 +149,23 @@ impl Walker<'_> {
 		interface.framed_params = framed;
 	}
 
-	/// A fact of type parameters (copied, or leaving the frame) along the
-	/// generic calls: `outer<Value>` binding the copied `Item` of `same` to
-	/// `Value` copies `Value` at the call.
-	fn spread_along_bindings(
-		&self,
-		facts: &mut FxHashMap<ParamId, u32>,
-		bindings: &[(NodeId, ParamId, TypeId)],
-	) {
-		let mut changed = true;
-		while changed {
-			changed = false;
-			for &(n, param, ty) in bindings {
-				if facts.contains_key(&param) {
-					let line = self.line_of(n) as u32;
-					changed |= note_owned_params(&self.s.types, facts, ty, line);
-				}
-			}
-		}
-	}
-
 	/// `CL030`: a type parameter whose values leave the frame of its
 	/// function (`framed_params`) bound to a type holding an iterator.
-	fn report_framed_bindings(&mut self, bindings: &[(NodeId, ParamId, TypeId)]) {
-		for &(n, param, ty) in bindings {
-			let Some(&line) = self.framed_params.get(&param) else {
-				continue;
-			};
-			if !self.s.types.contains_iterator(ty)
-				|| self.s.types.flags(ty).contains(TypeFlags::HAS_UNKNOWN)
-				|| !self.reported_once.insert((n, CL030.id))
-			{
-				continue;
-			}
-			let name = self.param_name(param);
-			let message = format!(
-				"an iterator reads its collection while it runs, but `{}` keeps its `{name}` outside the function ({}): consume the iterator before the call, ex: `.toArray()`",
-				self.param_owner(param),
-				self.copy_place(param, line)
-			);
-			let diagnostic = self.diagnostic(&CL030, n, message);
-			self.report(diagnostic);
+	fn report_framed_binding(&mut self, n: NodeId, param: ParamId, ty: TypeId, line: u32) {
+		if !self.s.types.contains_iterator(ty)
+			|| self.s.types.flags(ty).contains(TypeFlags::HAS_UNKNOWN)
+			|| !self.reported_once.insert((n, CL030.id))
+		{
+			return;
 		}
+		let message = format!(
+			"an iterator reads its collection while it runs, but `{}` keeps its `{}` outside the function ({}): consume the iterator before the call, ex: `.toArray()`",
+			self.param_owner(param),
+			self.param_name(param),
+			self.copy_place(param, line)
+		);
+		let diagnostic = self.diagnostic(&CL030, n, message);
+		self.report(diagnostic);
 	}
 
 	/// The declaration of a type parameter.

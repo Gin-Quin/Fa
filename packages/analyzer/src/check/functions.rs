@@ -777,7 +777,7 @@ impl Walker<'_> {
 		// are the function's (defining-functions.md); a pattern's sees what
 		// it saw where it is written, the parameters and bindings before it
 		for pattern in pattern_defaults {
-			self.a.symbols.hide(pattern.scope, pattern.visible);
+			self.a.symbols.hide(scope, pattern.visible);
 			self.check_field_default(pattern.default, Some(pattern.expected), pattern.consumed);
 			self.a.symbols.reveal();
 		}

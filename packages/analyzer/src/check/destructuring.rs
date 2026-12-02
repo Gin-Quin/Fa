@@ -31,7 +31,7 @@ use crate::check::Walker;
 use crate::diagnostics::codes::values::{
 	E_DST_1, E_DST_2, E_DST_3, E_DST_4, E_DST_5, E_DST_7, E_OPT_1,
 };
-use crate::ids::{NodeId, ScopeId, SymbolId, TypeId};
+use crate::ids::{NodeId, SymbolId, TypeId};
 use crate::symbols::{DeclState, SymbolKind};
 use crate::syntax::{self, BindingKind, Name, View};
 use crate::types::{CollKind, FieldEntry, TypeKind};
@@ -49,13 +49,12 @@ pub(super) struct PatternNames {
 
 /// A default of a parameter's pattern, checked after the signature: the
 /// value, the field's nonoptional type, whether the parameter is consumed,
-/// and the symbols of the scope it sees (the parameters and bindings before
-/// it).
+/// and how many symbols of the function's scope it sees (the parameters
+/// and bindings before it).
 pub(super) struct PatternDefault {
 	pub(super) default: NodeId,
 	pub(super) expected: TypeId,
 	pub(super) consumed: bool,
-	pub(super) scope: ScopeId,
 	pub(super) visible: usize,
 }
 
@@ -559,14 +558,12 @@ impl Walker<'_> {
 			let bound_ty = match (found, field.default) {
 				(Some(_), Some(default)) => {
 					let expected = self.without_none(field_ty);
-					let scope = self.body.scope;
-					let visible = self.a.symbols.scope(scope).symbols.len();
+					let visible = self.a.symbols.scope(self.body.scope).symbols.len();
 					match &mut names.deferred {
 						Some(deferred) => deferred.push(PatternDefault {
 							default,
 							expected,
 							consumed: names.consumed,
-							scope,
 							visible,
 						}),
 						None => {

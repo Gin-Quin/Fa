@@ -326,19 +326,20 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		}
 	}
 
-	/// The layout of the copy of `symbol` when a closure that copies its
-	/// captures (`captures_by_reference`) captures it and the copy's layout
-	/// isn't the place's (an object and its row): then every function binds
-	/// the copy. Such a place is read only: an element of a module-level
-	/// `let` or `static` (`MEM004` for any other owner) or of a temporary
-	/// collection (`REF014`), so a lent copy loses no write.
+	/// The layout of the copy of `symbol` when an escaping closure captures
+	/// it and the copy's layout isn't the place's (an object and its row):
+	/// then every function binds the copy. Such a place is read only: an
+	/// element of a module-level `let` or `static` (`MEM004` for any other
+	/// owner) or of a temporary collection (`REF014`), so a lent copy loses
+	/// no write. (A closure that copies without escaping, not given to a
+	/// call, gives no such guarantee.)
 	fn copied_repr(&mut self, symbol: SymbolId) -> Result<Option<Repr>, Error> {
 		if !self.copied_captures.contains_key(&self.file) {
 			let copied = self
 				.analysis
 				.functions
 				.values()
-				.filter(|info| !self.captures_by_reference(info))
+				.filter(|info| self.analysis.escapes.contains(&info.lambda))
 				.flat_map(|info| info.captures.iter().copied())
 				.collect();
 			self.copied_captures.insert(self.file, copied);

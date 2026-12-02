@@ -106,3 +106,28 @@ function generic = <Tag>(_tag: Tag): Array<Integer> => {
 	inner.map((read) => read())
 }
 console.log(generic(1), generic("x")) -- prints: [31, 32] [31, 32]
+mutable written: Columnar<{ count: Integer }> = [{ count = 30 }]
+for each in written {
+	console.log((() => each.count)()) -- prints: 30
+	console.log([1].map((other) => {
+		each.count += other
+		each.count
+	}).sum()) -- prints: 31
+}
+function writeInBody = () => {
+	mutable local: Columnar<{ count: Integer }> = [{ count = 50 }]
+	for each in local {
+		console.log((() => each.count)()) -- prints: 50
+		[1].map((other) => {
+			each.count += other
+			each.count
+		}).sum()
+	}
+	for each in local {
+		console.log(each.count) -- prints: 51
+	}
+}
+writeInBody()
+for each in written {
+	console.log(each.count) -- prints: 31
+}

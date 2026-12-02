@@ -554,15 +554,6 @@ impl Walker<'_> {
 		}
 	}
 
-	/// Whether a method of another file keeps `self` (its interface), `None`
-	/// when its declaration is unknown.
-	pub(super) fn external_self_kept(&mut self, symbol: SymbolId) -> Option<bool> {
-		let (module, decl) = self.proxy_decl(symbol)?;
-		let params = self.s.interface(module)?.parameters.get(&decl)?;
-		let first = params.first()?;
-		(first.kind == SymbolKind::SelfParameter).then_some(first.kept)
-	}
-
 	/// The parameters of a function of another file called directly: per
 	/// parameter, its name (a proxy of the parameter) and whether it has a
 	/// default, so that named arguments and defaults work across files.

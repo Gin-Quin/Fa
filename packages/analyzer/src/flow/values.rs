@@ -32,10 +32,11 @@ pub struct ClosureOrigin {
 
 impl ClosureOrigin {
 	/// The closure stored below `steps` of a value. A parameter's closures may
-	/// be anywhere in its value: below its projection, it matches every step
-	/// (`project_origins`).
+	/// be anywhere in its value: its projection stays empty.
 	pub fn prefix(&mut self, steps: &[Step]) {
-		self.projection.splice(0..0, steps.iter().copied());
+		if !matches!(self.callable, CallableOrigin::Parameter(_)) {
+			self.projection.splice(0..0, steps.iter().copied());
+		}
 	}
 }
 

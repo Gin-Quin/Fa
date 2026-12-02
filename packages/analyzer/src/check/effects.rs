@@ -2973,15 +2973,6 @@ impl Walker<'_> {
 
 	// ── aliases ───────────────────────────────────────────────────────────
 
-	/// Whether a symbol designates another place: a `use`, a `mutable use`,
-	/// a `for` variable over a collection.
-	pub(crate) fn is_alias(&self, symbol: SymbolId) -> bool {
-		matches!(
-			self.a.symbols.symbol(symbol).kind,
-			SymbolKind::Use | SymbolKind::MutableUse | SymbolKind::LoopVariable { copy: false }
-		)
-	}
-
 	/// Whether the place an alias designates may be written.
 	pub(crate) fn alias_writable(&self, symbol: SymbolId) -> bool {
 		// a set element or a map key is read-only (`CL031`, collections.rs)
@@ -3014,7 +3005,7 @@ impl Walker<'_> {
 		symbol: SymbolId,
 		below: bool,
 	) -> bool {
-		if !self.is_alias(symbol) {
+		if !self.writes_through(symbol) {
 			return false;
 		}
 		let entry = self.a.symbols.symbol(symbol);
@@ -3094,6 +3085,9 @@ impl Walker<'_> {
 			if let Some(info) = self.a.functions.get_mut(&key) {
 				info.captures = cx.captures.clone();
 			}
+			if !cx.called_captures.is_empty() {
+				self.called_captures.insert(key, cx.called_captures.clone());
+			}
 		}
 		self.note_lambda_captures(lambda, &cx.captures);
 		for &symbol in &cx.captures {
@@ -3102,6 +3096,12 @@ impl Walker<'_> {
 				&& !parent.captures.contains(&symbol)
 			{
 				parent.captures.push(symbol);
+			}
+		}
+		// a function it calls stays outside the parent only if declared there
+		for &(symbol, through) in &cx.called_captures {
+			if self.is_captured(symbol) && self.is_captured(through) {
+				self.note_called_capture(symbol, through);
 			}
 		}
 		let writes: Vec<(SymbolId, NodeId)> = cx

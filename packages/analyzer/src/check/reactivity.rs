@@ -1472,7 +1472,7 @@ impl Pass {
 					_ => None,
 				};
 				// a `use` alias or a `for` variable: the place it designates
-				if w.is_alias(symbol)
+				if w.is_reference_symbol(symbol)
 					&& let [alias] = w.evaluated_origins(n).places.as_slice()
 					&& let Some(path) = w.flow_path(*alias)
 				{

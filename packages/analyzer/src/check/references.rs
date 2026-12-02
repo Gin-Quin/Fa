@@ -1925,10 +1925,7 @@ impl Walker<'_> {
 		{
 			cx.captures.push(symbol);
 		}
-		if !matches!(kind, SymbolKind::Use | SymbolKind::MutableUse)
-			&& !self.reference_parameters.contains_key(&symbol)
-			&& !self.iterator_locals.contains_key(&symbol)
-		{
+		if !self.read_checks_validity(symbol) {
 			return;
 		}
 		// a module-level reference outside the top-level code of its file
@@ -1990,12 +1987,27 @@ impl Walker<'_> {
 			.functions
 			.get(&function)
 			.is_some_and(|info| self.a.escapes.contains(&info.lambda));
+		// it reads where they are: everything when it is declared outside the
+		// function calling it, else what it reaches through such a function
+		let outer = self
+			.a
+			.functions
+			.get(&function)
+			.and_then(|info| info.symbol)
+			.filter(|&declared| self.is_captured(declared));
 		for symbol in captures {
-			if self.is_captured(symbol)
-				&& let Some(cx) = self.body.functions.last_mut()
-				&& !cx.captures.contains(&symbol)
-			{
-				cx.captures.push(symbol);
+			if self.is_captured(symbol) {
+				if let Some(cx) = self.body.functions.last_mut()
+					&& !cx.captures.contains(&symbol)
+				{
+					cx.captures.push(symbol);
+				}
+				for through in outer
+					.into_iter()
+					.chain(self.reached_through(function, symbol))
+				{
+					self.note_called_capture(symbol, through);
+				}
 			}
 			// a captured task (worker's handle, resource) moved away since
 			if !(owns_captures && self.is_moved_handle(self.a.symbols.symbol(symbol).ty))
@@ -2023,13 +2035,154 @@ impl Walker<'_> {
 					self.diagnostic(&crate::diagnostics::codes::advanced::MEM002, n, message);
 				self.report_flow(diagnostic);
 			}
-			let kind = self.a.symbols.symbol(symbol).kind;
-			if matches!(kind, SymbolKind::Use | SymbolKind::MutableUse)
-				|| self.iterator_locals.contains_key(&symbol)
-			{
+			if self.read_checks_validity(symbol) {
 				self.check_reference_valid(n, symbol, Some(function));
 			}
 		}
+	}
+
+	/// Whether a name designates a reference: a `use` or `mutable use`, a loop
+	/// variable over a collection, a parameter typed `T in c`, a `when … as`
+	/// binding of a place. The one predicate of the checks that ask this of a
+	/// name.
+	pub(crate) fn is_reference_symbol(&self, symbol: SymbolId) -> bool {
+		match self.a.symbols.symbol(symbol).kind {
+			SymbolKind::Use | SymbolKind::MutableUse | SymbolKind::LoopVariable { copy: false } => {
+				true
+			}
+			SymbolKind::PatternBinding => self.aliases.contains_key(&symbol),
+			_ => self.reference_parameters.contains_key(&symbol),
+		}
+	}
+
+	/// Whether what outlives its creation (a detached task) holds a reference
+	/// when it captures `symbol`: a reference whose value is not loaded. A
+	/// loaded value (a number…) is copied when it is captured.
+	pub(crate) fn captures_reference(&self, symbol: SymbolId) -> bool {
+		self.is_reference_symbol(symbol) && !self.is_loaded(self.a.symbols.symbol(symbol).ty)
+	}
+
+	/// Whether a write to `symbol` (or below it) writes the place it
+	/// designates: a reference, except a `when … as` binding, which is
+	/// immutable.
+	pub(crate) fn writes_through(&self, symbol: SymbolId) -> bool {
+		self.is_reference_symbol(symbol)
+			&& self.a.symbols.symbol(symbol).kind != SymbolKind::PatternBinding
+	}
+
+	/// The bindings of a `when … as` arm whose subject is a place designate
+	/// it, as `use` names do: the whole binding the payload of the `matched`
+	/// member (replacing the subject ends it), a field binding its field. A
+	/// binding of a loaded value (a number…) is a copy, on every engine.
+	pub(crate) fn bind_arm_references(
+		&mut self,
+		binding: NodeId,
+		subject: NodeId,
+		matched: TypeId,
+	) {
+		let tree = Arc::clone(&self.tree);
+		let mut bindings = crate::lower::when::arm_bindings(&tree, &self.a, binding);
+		bindings.retain(|item| !self.is_loaded(self.a.symbols.symbol(item.symbol).ty));
+		if bindings.is_empty() {
+			return;
+		}
+		let Some(subject_place) = self.reference_place(subject) else {
+			return;
+		};
+		let origins = self.reference_origins(subject);
+		// the declared type of the place: a narrowed read is still a union's
+		let declared = self
+			.place_type(subject_place)
+			.unwrap_or_else(|| self.type_of(subject));
+		let union = matches!(
+			self.s.types.kind(declared),
+			TypeKind::Union(_) | TypeKind::NamedUnion(..)
+		);
+		for item in bindings {
+			let field = item
+				.field
+				.map(|field| self.s.types.syms.intern(tree.name(field)));
+			let mut below = |place| {
+				let place = match union {
+					true => self.places.child(place, Step::Payload(matched)),
+					false => place,
+				};
+				match field {
+					Some(field) => self.places.child(place, Step::Field(field)),
+					None => place,
+				}
+			};
+			let place = below(subject_place);
+			let places = origins.iter().map(|&origin| below(origin)).collect();
+			self.bind_reference(item.symbol, place, places, subject);
+			// a binding below the subject is not the subject itself
+			if union || field.is_some() {
+				self.body.flow.bind_reference_alias(item.symbol, None);
+			}
+		}
+	}
+
+	/// Whether a read of `symbol` (direct, or by a function that captures it)
+	/// checks that it is still valid: a reference, or an iterator. A loop
+	/// variable is not: what would invalidate it is refused (`REF012`).
+	fn read_checks_validity(&self, symbol: SymbolId) -> bool {
+		let loop_variable = matches!(
+			self.a.symbols.symbol(symbol).kind,
+			SymbolKind::LoopVariable { .. }
+		);
+		self.is_reference_symbol(symbol) && !loop_variable
+			|| self.iterator_locals.contains_key(&symbol)
+	}
+
+	/// The local function declared outside the current function through
+	/// which `function` reaches its capture `symbol`, if any
+	/// (`FnCx::called_captures`).
+	fn reached_through(&self, function: NodeId, symbol: SymbolId) -> Option<SymbolId> {
+		self.called_captures
+			.get(&function)?
+			.iter()
+			.find(|&&(captured, through)| captured == symbol && self.is_captured(through))
+			.map(|&(_, through)| through)
+	}
+
+	/// Notes that the current function reaches its capture `symbol` through
+	/// the local function `through`, declared outside it. One function is
+	/// kept per capture, the outermost: every function a call reaches is
+	/// declared in a scope around the caller, so the outermost one stays
+	/// outside every function the others are outside of.
+	pub(crate) fn note_called_capture(&mut self, symbol: SymbolId, through: SymbolId) {
+		let Some(cx) = self.body.functions.last() else {
+			return;
+		};
+		let index = cx
+			.called_captures
+			.iter()
+			.position(|&(captured, _)| captured == symbol);
+		let through = match index {
+			Some(index) => self.outermost(cx.called_captures[index].1, through),
+			None => through,
+		};
+		let Some(cx) = self.body.functions.last_mut() else {
+			return;
+		};
+		match index {
+			Some(index) => cx.called_captures[index].1 = through,
+			None => cx.called_captures.push((symbol, through)),
+		}
+	}
+
+	/// Of two symbols declared in scopes around the same code, the one
+	/// declared in the outer scope.
+	fn outermost(&self, first: SymbolId, second: SymbolId) -> SymbolId {
+		let outer = self.a.symbols.symbol(second).scope;
+		let mut current = Some(self.a.symbols.symbol(first).scope);
+		while let Some(scope) = current {
+			if scope == outer {
+				return second;
+			}
+			current = self.a.symbols.scope(scope).parent;
+		}
+		first
 	}
 
 	/// `REF001`/`REF002` when the reference `symbol`, read at `n` (or by the
@@ -2067,6 +2220,9 @@ impl Walker<'_> {
 			SymbolKind::MutableUse => format!("move it with `reuse {name} = …`"),
 			SymbolKind::Let | SymbolKind::Mutable => {
 				"an iterator reads its collection: ask for a new one with `values()`".to_string()
+			}
+			SymbolKind::PatternBinding => {
+				format!("read `{name}` before `{operation}`, or copy what you need with `let`")
 			}
 			// a call initializer would run again (`people.add(…)` adds another)
 			_ if self.initialized_by_call(entry.decl_node) => format!(
@@ -2537,7 +2693,7 @@ impl Walker<'_> {
 			}
 			_ => return None,
 		};
-		self.is_alias(symbol).then_some(symbol)
+		self.writes_through(symbol).then_some(symbol)
 	}
 
 	/// When a lookup finds nothing, for the message of `REF022`.

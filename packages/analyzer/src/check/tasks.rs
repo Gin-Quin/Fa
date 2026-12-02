@@ -1819,7 +1819,7 @@ impl Walker<'_> {
 				let lambda = self.a.functions.get(&closure).map(|info| info.lambda);
 				self.snapshot_closure(lambda.unwrap_or(closure), n);
 			}
-			self.check_detached_captures(n, &captures);
+			self.check_detached_captures(n, &captures, &|_| true);
 			if required {
 				self.report_detached_use(n, "a requirement".to_string(), GIVE_OWNED_VALUES);
 			}
@@ -1937,7 +1937,12 @@ impl Walker<'_> {
 			return;
 		}
 		if detached {
-			self.check_detached_captures(n, &cx.captures);
+			let through = |symbol| {
+				cx.called_captures
+					.iter()
+					.any(|&(captured, _)| captured == symbol)
+			};
+			self.check_detached_captures(n, &cx.captures, &through);
 			if provided {
 				self.report_detached_use(n, "a requirement".to_string(), GIVE_OWNED_VALUES);
 			}
@@ -1978,16 +1983,34 @@ impl Walker<'_> {
 	}
 
 	/// `CONC017` for what a detached task captures and can't copy: a
-	/// reference, a requirement, a value that can only be moved.
-	fn check_detached_captures(&mut self, n: NodeId, captures: &[SymbolId]) {
+	/// reference, a requirement, a value that can only be moved. A `start do`
+	/// block copies a loaded reference at the `start`, except one it reaches
+	/// through a local function declared outside it (`through_functions`),
+	/// which reads it where it is; a started local function copies its
+	/// captures where it is declared on JavaScript, so all of its captures
+	/// are reached that way (`todo.md`).
+	fn check_detached_captures(
+		&mut self,
+		n: NodeId,
+		captures: &[SymbolId],
+		through_functions: &dyn Fn(SymbolId) -> bool,
+	) {
 		// the callbacks it uses outlive the call of the function (callbacks.rs)
 		self.keep_captured_parameters(captures);
 		for &symbol in captures {
 			let data = self.a.symbols.symbol(symbol);
 			let name = self.s.types.syms.resolve(data.name).to_string();
 			let (what, fix) = match data.kind {
-				SymbolKind::Use | SymbolKind::MutableUse => (
-					format!("`{name}`, a reference (it can't be copied)"),
+				_ if self.captures_reference(symbol) => (
+					format!("`{name}`, a reference to a value it doesn't copy"),
+					format!(
+						"keep the task and await it, or copy what it needs from `{name}` with `let` before the `start`"
+					),
+				),
+				_ if through_functions(symbol) && self.is_reference_symbol(symbol) => (
+					format!(
+						"`{name}`, a reference, through a function that doesn't copy it when it starts"
+					),
 					format!(
 						"keep the task and await it, or copy what it needs from `{name}` with `let` before the `start`"
 					),

@@ -20,17 +20,17 @@ async function readsAfterAwait = (): Integer => {
 	await task
 }
 async function detached = (): Integer => {
-	mutable numbers: Array<Integer> = [1, 2, 3]
-	use first = numbers[0]
-	async function show = () => console.log(first)
+	mutable rows: Array<Array<Integer>> = [[1, 2], [3]]
+	use row = rows[0]
+	async function show = () => console.log(row.length)
 	start show() -- error: CONC017
-	numbers.length
+	rows.length
 }
 async function detachedBlock = (): Integer => {
-	mutable numbers: Array<Integer> = [1, 2, 3]
-	use first = numbers[0]
-	start do { console.log(first) } -- error: CONC017
-	numbers.length
+	mutable rows: Array<Array<Integer>> = [[1, 2], [3]]
+	use row = rows[0]
+	start do { console.log(row.length) } -- error: CONC017
+	rows.length
 }
 async function functionWrites = (): Integer => {
 	mutable count = 1

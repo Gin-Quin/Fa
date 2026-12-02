@@ -7,7 +7,7 @@ The checker runs on every target, before any code is generated. It has no runtim
 ## Vocabulary
 
 - A **place** is a memory location that holds a value: a local value, a parameter, a module-level value, a field of a place, an element of a collection, the characters of a string, the payload of a union.
-- A **local reference** is a name that designates a place without owning it: a `use` or `mutable use` alias, a parameter, a loop variable, an iterator. "Reference" means local reference on this page; a reference stored in a field is a relation or an explicit [link](/advanced/relations#links-without-a-reverse-side).
+- A **local reference** is a name that designates a place without owning it: a `use` or `mutable use` alias, a parameter, a loop variable, an iterator, a `when … as` binding of a place (unless its value is loaded: a number, a boolean, a member of an enumeration). "Reference" means local reference on this page; a reference stored in a field is a relation or an explicit [link](/advanced/relations#links-without-a-reverse-side).
 - A reference is **valid** or **invalidated**. Using an invalidated reference (reading it, writing through it, passing it, moving another reference from it) is a compile error that names the operation that invalidated it.
 - A **fact** is what the checker knows about a value at a point of the program: an exact literal, an integer range, a narrowed union member (see [range analysis](/values/numbers#range-analysis) and [narrowing](/control-flow/conditionals#narrowing)). The facts used here are listed in [may designate](#may-designate).
 
@@ -318,7 +318,7 @@ let position = advance(rows)
 show(rows[0], position) -- valid: the operation is computed first
 ```
 
-- A name that designates a reference (a `use`, a reference parameter, a narrowed optional reference, a loop item) is checked again where it is used, with the error of any read of it.
+- A name that designates a reference (a `use`, a reference parameter, a narrowed optional reference, a loop item, a `when … as` binding) is checked again where it is used, with the error of any read of it.
 - A value with nothing below it (a number, a boolean, a member of an enumeration, a union of number literals) is loaded when it is evaluated: `add(counts[0], counts.pop())` holds nothing. An optional is not (`show(maybes[0], maybes.pop())` is an error), nor is a function read from a collection: `actions[0](removeFirst(actions))` is an error, as `apply(actions[0], removeFirst(actions))` is. A field of a constructor, an item of an array, tuple or object literal and a `copy` are stored (copied) when they are evaluated, so they hold nothing either: `copy rows[0] == [advance(rows), 2, 3]` is valid; a value spread in a literal is read, and held. A part of a template is held like an argument, except a string variable, which the template copies when the part is evaluated.
 - The children of what is not one operation are not its operands: a block, a condition and its branches, a loop, a function body, the right side of `and`, `or` and `??` (which may not run), a `let` or `use` value.
 - Nothing is held when the code in between runs nothing: a name, a literal, arithmetic, a read of a field or of an element.

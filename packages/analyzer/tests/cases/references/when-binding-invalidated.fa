@@ -1,0 +1,83 @@
+-- A `when … as` binding of a place designates it, as a `use` does: read after the subject is invalidated, directly or by a function that captures it, it is `REF001` (task 45, review round 1)
+type Shape = Union { Circle = { label: String, radius: Integer }, Square = { side: Integer } }
+function cleared = (shapes: Array<Shape>): String throws IndexError mutates shapes => {
+	when try shapes[0] is {
+		Shape.Circle as circle => {
+			shapes.clear()
+			return circle.label -- error: REF001
+		}
+		else => "no"
+	}
+}
+function captured = (shapes: Array<Shape>): String throws IndexError mutates shapes => {
+	when try shapes[0] is {
+		Shape.Circle as circle => {
+			function read = (): String => circle.label
+			shapes.clear()
+			return read() -- error: REF001
+		}
+		else => "no"
+	}
+}
+function parameter = (shapes: Pool<Shape>, item: Shape in shapes): String mutates shapes => {
+	when item is {
+		Shape.Circle as circle => {
+			function read = (): String => circle.label
+			shapes.delete(item)
+			return read() -- error: REF001
+		}
+		else => "no"
+	}
+}
+function replaced = (shapes: Array<Shape>): String throws IndexError mutates shapes => {
+	when try shapes[0] is {
+		Shape.Circle as circle => {
+			try shapes[0] = Shape.Square { side = 1 }
+			return circle.label -- error: REF001
+		}
+		else => "no"
+	}
+}
+function field = (shapes: Array<Shape>): String throws IndexError mutates shapes => {
+	when try shapes[0] is {
+		Shape.Circle as { label } => {
+			try shapes[0] = Shape.Square { side = 1 }
+			return label -- error: REF001
+		}
+		else => "no"
+	}
+}
+function local = (): String => {
+	mutable shape = Shape.Circle { label = "a", radius = 1 }
+	when shape is {
+		Shape.Circle as circle => {
+			shape = Shape.Square { side = 1 }
+			return circle.label -- error: REF001
+		}
+		else => "no"
+	}
+}
+function looped = (shapes: Array<Shape>): String throws IndexError mutates shapes => {
+	for shape in shapes {
+		when shape is {
+			Shape.Circle as circle => {
+				function read = (): String => circle.label
+				try shapes[0] = Shape.Square { side = 1 }
+				return read() -- error: REF001
+			}
+			else => {}
+		}
+	}
+	"no"
+}
+function takeText = (): String => {
+	mutable pending: String? = "a text long enough to live on the heap"
+	when pending is {
+		String as text => {
+			pending = none
+			-- a `String` is not loaded when it is evaluated (reference-checking.md): the binding designates the variable
+			return text -- error: REF001
+		}
+		else => "none"
+	}
+}

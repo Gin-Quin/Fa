@@ -1,0 +1,17 @@
+-- A write through a `when … as` binding keeps the diagnostics it had before the binding designated its subject (`writes_through`, task 45 review round 2)
+type Shape = Union { Circle = { label: String, radius: Integer }, Square = { side: Integer } }
+function write = (shapes: Array<Shape>) throws IndexError => {
+	when try shapes[0] is {
+		Shape.Circle as circle => {
+			circle.radius = 3 -- error: E-DECL-4
+			circle = Shape.Circle { label = "b", radius = 4 } -- error: E-DECL-3
+		}
+		else => {}
+	}
+	when try shapes[0] is {
+		Shape.Circle as { radius } => {
+			radius = 5 -- error: E-DECL-3
+		}
+		else => {}
+	}
+}

@@ -1,0 +1,65 @@
+-- The accepted twins of `captured-reference-parameter-invalidated.fa`: the captured reference parameter is read before the invalidation, or the function captures a copied value (task 45)
+-- prints: 1
+-- prints: 1
+-- prints: 1
+-- prints: 2
+-- prints: 3
+-- prints: 5
+-- prints: 0
+type Item = { name: String, count: Integer }
+type Reader = { read: () => Integer }
+function before = (pool: Pool<Item>, item: Item in pool) mutates pool => {
+	function read = (): Integer => item.count
+	console.log(read())
+	pool.delete(item)
+}
+function copied = (pool: Pool<Item>, item: Item in pool) mutates pool => {
+	let count = item.count
+	function read = (): Integer => count
+	pool.delete(item)
+	console.log(read())
+}
+function storedCopy = (pool: Pool<Item>, item: Item in pool) mutates pool => {
+	let count = item.count
+	let reader = Reader { read = () => count }
+	pool.delete(item)
+	console.log(reader.read())
+}
+function apply = (read: () => Integer): Integer => read()
+function givenBefore = (pool: Pool<Item>, item: Item in pool) mutates pool => {
+	function read = (): Integer => item.count + 1
+	console.log(apply(read))
+	pool.delete(item)
+}
+function unrelated = (pool: Pool<Item>, item: Item in pool, other: Pool<Item>) mutates other => {
+	function read = (): Integer => item.count + 2
+	other.clear()
+	console.log(read())
+}
+function written = (values: Array<Integer>, value: Integer in values) throws IndexError mutates values => {
+	function read = (): Integer => value
+	try values[0] = 5
+	console.log(read())
+}
+function redeclared = (pool: Pool<Item>, item: Item in pool) mutates pool => {
+	pool.delete(item)
+	use fresh = pool.add({ name = "b", count = 0 })
+	function read = (): Integer => fresh.count
+	console.log(read())
+}
+mutable shared: Pool<Item> = []
+use first = shared.add({ name = "a", count = 1 })
+before(shared, first)
+use second = shared.add({ name = "a", count = 1 })
+copied(shared, second)
+use third = shared.add({ name = "a", count = 1 })
+storedCopy(shared, third)
+use fourth = shared.add({ name = "a", count = 1 })
+givenBefore(shared, fourth)
+mutable others: Pool<Item> = []
+use fifth = shared.add({ name = "a", count = 1 })
+unrelated(shared, fifth, others)
+mutable numbers = [1, 2, 3]
+use head = numbers[0]
+try written(numbers, head)
+redeclared(shared, fifth)

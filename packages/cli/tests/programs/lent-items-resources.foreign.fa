@@ -1,6 +1,8 @@
 -- design/decisions.md, "native-borrowed-arguments": a built-in lends its
 -- items to its callback, whose parameter borrows: the callback reads a
--- resource, the collection still owns it and destroys it once, at its end
+-- resource, the collection still owns it and destroys it once, at its end;
+-- an item holding a task and a resource is lent too (JavaScript destroyed its
+-- resource in the callback)
 type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
 function read = (resource: Resource): Integer => resource.value
 function lend = () => {
@@ -22,6 +24,14 @@ function lend = () => {
 	console.log("end")
 }
 lend()
+type Pair = { task: Task<Integer>, resource: Resource }
+async function compute = (value: Integer): Integer => value + 1
+async function pairs = (): Integer => {
+	let held = [Pair { task = start compute(1), resource = Resource { value = 5 } }]
+	console.log(held.some((pair) => pair.resource.value > 9), "after")
+	held.length
+}
+console.log(await pairs())
 -- prints: false true
 -- prints: true
 -- prints: [1, 3]
@@ -34,3 +44,6 @@ lend()
 -- prints: drop 3
 -- prints: drop 1
 -- prints: drop 2
+-- prints: false after
+-- prints: drop 5
+-- prints: 1

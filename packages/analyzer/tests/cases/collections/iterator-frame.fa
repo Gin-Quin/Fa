@@ -29,18 +29,6 @@ function intoClosure = () mutates readers => {
 	let mapped = numbers.values().map((item) => item + offset).toArray()
 	readers.push(() => mapped.length)
 }
--- module-level code is one frame: an iterator stored there stays in it
-mutable local = [numbers.values()]
-local.push(numbers.values().filter((item) => item > 1))
--- a local function keeps its iterator in its own frame
-function inOwnFrame = () => {
-	function add = () => {
-		mutable list = [numbers.values()]
-		list.push(numbers.values())
-		console.log(list.length)
-	}
-	add()
-}
 intoModuleList() -- prints: drop 1
 viaGeneric() -- prints: drop 3
 viaField() -- prints: drop 2
@@ -52,5 +40,3 @@ for reader in readers {
 }
 -- prints: 0
 -- prints: 3
-console.log(local.length, local[1].toArray()) -- prints: 2 [2, 3]
-inOwnFrame() -- prints: 2

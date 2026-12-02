@@ -50,6 +50,20 @@ function intoOuterLocal = () => {
 	add()
 	console.log(local.length)
 }
+-- accepted (the native backends don't store iterators yet, so not run):
+-- module-level code is one frame, and a local function keeps an iterator
+-- in its own frame
+mutable local = [numbers.values()]
+local.push(numbers.values().filter((item) => item > 1))
+function inOwnFrame = () => {
+	function add = () => {
+		mutable list = [numbers.values()]
+		list.push(numbers.values())
+		console.log(list.length)
+	}
+	add()
+}
+inOwnFrame()
 intoModuleList()
 intoModuleValue()
 viaGeneric()

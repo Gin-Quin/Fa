@@ -350,9 +350,12 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				Argument::Given(argument) => {
 					let mut lowered = evaluated[&position];
 					// a task moves into a callee that owns it (not a generic
-					// instance's parameter of a type parameter, which borrows)
+					// instance's parameter of a type parameter, which borrows);
+					// a value is lent to a union parameter that borrows it
 					if self.callee_owns_parameter(function.info.ty, position) {
 						lowered = self.give_task(lowered, *argument)?;
+					} else if let Some(lent) = self.lend_box(lowered, repr)? {
+						lowered = lent;
 					}
 					let lowered =
 						self.convert_argument(&function, lowered, repr, argument.index())?;
@@ -1621,8 +1624,11 @@ impl<'ctx> Lowering<'_, 'ctx> {
 						self.array_push(array_value, lowered, value, Some(value))?;
 						continue;
 					}
-					// converted as a borrowed argument is (`convert_argument`)
-					let lowered = self.convert(lowered, item, value.index())?;
+					// converted as a borrowed argument is (`lend_box`, `convert_argument`)
+					let lowered = match self.lend_box(lowered, item)? {
+						Some(lent) => lent,
+						None => self.convert(lowered, item, value.index())?,
+					};
 					self.push_item(array, (item_type, item), lowered, value, None)?;
 				}
 			}

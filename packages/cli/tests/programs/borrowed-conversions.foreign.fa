@@ -2,11 +2,13 @@
 -- a union or an optional parameter that borrows it is lent to the callee:
 -- its owner destroys it once, at its end; a temporary converted for a call
 -- is destroyed at the end of the call's statement; a value moved into a
--- union is owned by the union and destroyed with it, once
+-- union is owned by the union and destroyed with it, once; the same through
+-- a function value and for the items a built-in lends to its callback
 type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
 function one = (value: Resource | Integer): Integer => if value is Resource { value.value } else { value }
 function count = (...values: Resource | Integer): Integer => values.length
 function maybe = (value: Resource?): Integer => if value is none { 0 } else { value.value }
+function maybe2 = (value: Resource | Integer): Integer => one(value) * 2
 function label = (value: String | Integer): String => if value is String { value } else { "number" }
 let kept = Resource { value = 7 }
 console.log(one(kept))
@@ -23,6 +25,11 @@ function local = () => {
 	console.log(one(boxed))
 }
 local()
+type Reader = (value: Resource | Integer) => Integer
+function invoke = (read: Reader, resource: Resource): Integer => read(resource)
+console.log(invoke(if kept.value > 0 { one } else { maybe2 }, kept))
+let resources = [Resource { value = 12 }]
+console.log(resources.some((resource: Resource | Integer) => one(resource) > 20), resources.map((resource: Resource | String) => if resource is Resource { resource.value } else { 0 }))
 console.log(kept.value)
 -- prints: 7
 -- prints: 8
@@ -36,4 +43,7 @@ console.log(kept.value)
 -- prints: drop 11
 -- prints: drop 10
 -- prints: 7
+-- prints: false [12]
+-- prints: 7
+-- prints: drop 12
 -- prints: drop 7

@@ -1305,7 +1305,11 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			places.push(
 				(slot.repr == expected && self.borrows_parameter(expected)).then_some(slot.pointer),
 			);
-			arguments.push(self.collection_item_view(slot, expected, node.index())?);
+			// an item given to a union parameter: converted by the call, which lends it
+			arguments.push(match expected {
+				Repr::Union => self.load(slot)?,
+				_ => self.collection_item_view(slot, expected, node.index())?,
+			});
 		}
 		arguments.extend_from_slice(after);
 		let result = self.with_destination(node, destination, |this| {
@@ -1428,7 +1432,15 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				lowered.push(pointer.into());
 				continue;
 			}
-			let argument = self.convert(*argument, *repr, node.index())?;
+			// a value lent to a union parameter that borrows it, as a direct call does
+			let lent = match self.callee_owns_parameter(ty, position) {
+				true => None,
+				false => self.lend_box(*argument, *repr)?,
+			};
+			let argument = match lent {
+				Some(lent) => lent,
+				None => self.convert(*argument, *repr, node.index())?,
+			};
 			lowered.push(argument.value.expect("an argument").into());
 		}
 		let return_slot = if self.uses_return_slot(ret) {

@@ -1787,7 +1787,7 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 			)
 			.collect();
 		bodies.sort();
-		for (owner, lambda) in bodies {
+		for (_, lambda) in bodies {
 			let mut stack = vec![lambda.index()];
 			while let Some(node) = stack.pop() {
 				if let Resolution::Local(symbol) = self.analysis.resolution(NodeId::new(node)) {
@@ -1796,11 +1796,9 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 						data.kind,
 						SymbolKind::Function | SymbolKind::Type | SymbolKind::Namespace
 					);
-					if variable {
-						let symbol_owner = self.owner_of_scope(data.scope);
-						if symbol_owner.is_none() && symbol_owner != Some(owner) {
-							self.shared.insert(symbol, ());
-						}
+					// a local of a top-level block is captured (`find_captures`)
+					if variable && !self.is_block_local(symbol) {
+						self.shared.insert(symbol, ());
 					}
 				}
 				self.tree.nodes[node].for_each_child(|child| stack.push(child));

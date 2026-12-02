@@ -1,4 +1,5 @@
 -- error: MEM004
+-- error: MEM004
 -- Expected: MEM004; a lambda of a top-level loop body over a growing array, stored and called after the array grew, captures a reference into it.
 type Item = { count: Integer }
 mutable callbacks: Array<() => Integer> = []

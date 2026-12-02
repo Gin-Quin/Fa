@@ -29,7 +29,9 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			.struct_type(&[pointer.into(), pointer.into()], false)
 	}
 
-	/// The locals of enclosing functions that a lambda reads.
+	/// The locals of enclosing functions (or of top-level blocks) that a
+	/// lambda reads, itself or through the local functions it calls
+	/// (`FnInfo::captures`).
 	pub(crate) fn find_captures(&mut self, lambda: NodeId) -> Vec<SymbolId> {
 		let span = self.tree.spans[lambda.index()];
 		let mut captures = Vec::new();
@@ -41,12 +43,13 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					data.kind,
 					SymbolKind::Function | SymbolKind::Type | SymbolKind::Namespace
 				);
-				// declared outside the lambda, in a function (top-level locals are globals)
+				// declared outside the lambda, in a function or a top-level
+				// block (the file's own locals are globals)
 				let declared = self.tree.spans[data.decl_node.index()];
 				let outside = declared.start < span.start || declared.start >= span.end;
 				if variable
 					&& outside
-					&& self.owner_of_scope(data.scope).is_some()
+					&& self.is_block_local(symbol)
 					&& !captures.contains(&symbol)
 				{
 					captures.push(symbol);
@@ -69,8 +72,22 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				self.tree.nodes[node].for_each_child(|child| stack.push(child));
 			}
 		}
+		if let Some(info) = self.analysis.functions.get(&lambda) {
+			for &symbol in &info.captures {
+				if self.is_block_local(symbol) && !captures.contains(&symbol) {
+					captures.push(symbol);
+				}
+			}
+		}
 		captures.sort();
 		captures
+	}
+
+	/// A local of a function, or of a block of the top-level code: not a
+	/// global of the file.
+	pub(crate) fn is_block_local(&mut self, symbol: SymbolId) -> bool {
+		let scope = self.analysis.symbols.symbol(symbol).scope;
+		self.owner_of_scope(scope).is_some() || self.analysis.symbols.is_top_level_block_local(symbol)
 	}
 
 	/// The struct of an environment: its drop and its copy, then the

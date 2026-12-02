@@ -334,3 +334,11 @@ Validated on `integrate/q` (`FA_TEST_JOBS=4`, full reference matrix): 1,661 pass
 - Three Sol 6.1 rounds. The `Map` literal holding a task already ran natively (stale entry). Recorded: a borrowed resource converted to a union parameter destroyed twice, a callback lent a task dropping it natively (next task, with the lead's decision that a lending built-in gives its callback a borrowed parameter).
 
 Validated on `integrate/r` (`FA_TEST_JOBS=4`, full reference matrix): every failure was a 20-second (or 1-second) limit while the template was rebuilt beside it (load 18); each failed case passed alone; boundary, no-LLVM check, website green. `main` = `dfdd9d9e`.
+
+## 2026-12-03, just after midnight — A task cancelled by code that may run before its `await`
+
+- **A cancel by delayed code makes the `await` fallible**: a `watch` or `derived` body, a lambda, a local function or a started block that cancels a task it doesn't own counts wherever it may run (created, called, given or stored), module-level tasks included; `await task catch _error => -1` prints `-1` on every engine (native segfaulted, the analyzer said the expression couldn't fail). A function named only inside `Type<…>` cancels nothing.
+- Item 2 of that task (a `try` in a pattern's default) was reverted after four rounds (moving the pattern after the signature hid its bindings from later annotations) and is being redone with the decided design. Seven Sol 6.1 rounds in all.
+- **At the integration**, one shape of the branch's case (a local function capturing a task, stored as a value) had become `MEM003` under task 44's rule; it was dropped from the runnable case (the refusal is covered). The `fa test` 1-second timeout test failed under load and passed alone.
+
+Validated on `integrate/s` (`FA_TEST_JOBS=4`): the failures were that one case on every engine and the load timeout; the affected binaries re-run green (analyzer cases, CLI programs, LLVM programs, testing); boundary, no-LLVM check, website green. `main` = `39b8cdf9`.

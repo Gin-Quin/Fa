@@ -28,6 +28,9 @@ fn fixtures_print_the_same_at_both_levels() {
 		"tests/programs/unique-items-iterator-for.foreign.fa",
 		// generic instances over a resource and a task
 		"../cli/tests/programs/unique-items-generic-instances.foreign.fa",
+		// items a built-in lends to its callback, and borrowed arguments converted
+		"../cli/tests/programs/lent-items.fa",
+		"../cli/tests/programs/lent-items-resources.foreign.fa",
 	] {
 		let source = manifest.join(fixture);
 		let name = source.file_stem().unwrap().to_string_lossy().into_owned();

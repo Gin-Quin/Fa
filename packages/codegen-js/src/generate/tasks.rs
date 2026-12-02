@@ -590,11 +590,11 @@ impl Generator<'_> {
 		}
 		let async_name = instances.async_name.clone()?;
 		let symbol = self.analysis.symbols.symbol_of_decl(declaration)?;
-		let base = self
-			.types
-			.syms
-			.resolve(self.analysis.symbols.symbol(symbol).name)
-			.to_string();
+		let base = crate::names::identifier(
+			self.types
+				.syms
+				.resolve(self.analysis.symbols.symbol(symbol).name),
+		);
 		let helper = self.helper("faPromise");
 		if let Some(instances) = self.tasks.instances.get_mut(&declaration) {
 			instances.promise_name = Some(base.clone());

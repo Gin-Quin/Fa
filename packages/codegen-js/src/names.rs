@@ -223,7 +223,8 @@ impl Scopes {
 		name
 	}
 
-	/// Declares a name in the innermost scope: the Fa spelling, or a
+	/// Declares a name in the innermost scope: the Fa spelling (as an
+	/// identifier: the anonymous export is named after its file), or a
 	/// suffixed one when it is reserved or already visible.
 	pub fn declare(&mut self, wanted: &str) -> String {
 		let base = if wanted.is_empty() {
@@ -231,7 +232,7 @@ impl Scopes {
 		} else if is_reserved(wanted) {
 			format!("{wanted}$")
 		} else {
-			wanted.to_string()
+			identifier(wanted)
 		};
 		let mut name = base.clone();
 		let mut index = 1;

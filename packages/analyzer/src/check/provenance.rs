@@ -220,15 +220,11 @@ impl Walker<'_> {
 			View::Array { items } | View::Tuple { items } => {
 				let mut origins = ValueOrigins::owned();
 				let mut shifted = false;
-				// a map literal's pairs are its entries, by key
-				let map = self.map_key(self.type_of(node)).is_some();
 				for (index, value) in items.iter().enumerate() {
 					let spread = matches!(self.view(value), View::Spread(_));
 					for closure in &self.evaluated_origins(value).closures {
 						let mut closure = closure.clone();
-						if map {
-							closure = closure.anywhere();
-						} else if spread {
+						if spread {
 							if matches!(closure.projection.first(), Some(Step::Index(_))) {
 								closure.projection[0] = Step::Index(Identity::Unknown);
 							} else {
@@ -271,9 +267,7 @@ impl Walker<'_> {
 				if self.carries_closure(self.type_of(node)) {
 					for operand in self.operands(node) {
 						let closures = &self.evaluated_origins(operand).closures;
-						origins
-							.closures
-							.extend(closures.iter().map(|closure| closure.clone().anywhere()));
+						origins.closures.extend(closures.iter().cloned());
 					}
 				}
 				if origins == ValueOrigins::owned() {
@@ -410,9 +404,8 @@ impl Walker<'_> {
 		origins.closures.retain_mut(|closure| {
 			// the closures a parameter carries may be anywhere in its value,
 			// unless it was placed at a known projection
-			if closure.is_anywhere()
-				|| matches!(closure.callable, CallableOrigin::Parameter(_))
-					&& closure.projection.is_empty()
+			if matches!(closure.callable, CallableOrigin::Parameter(_))
+				&& closure.projection.is_empty()
 			{
 				return true;
 			}

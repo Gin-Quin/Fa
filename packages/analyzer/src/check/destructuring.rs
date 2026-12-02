@@ -144,7 +144,7 @@ impl Walker<'_> {
 	/// 2026-12-02: silence inherits): each binding that may carry a closure
 	/// stores those of its source, projected by its field or position and
 	/// joined with its default's (a default's closures escape, as a `let`'s
-	/// value), recursively; a rest holds the whole source, anywhere in it. A `when … as`
+	/// value), recursively; a rest holds the whole source. A `when … as`
 	/// binding without a pattern reads its field of the subject, or all of it.
 	pub(super) fn bind_pattern_closures(&mut self, pattern: NodeId, source: ValueOrigins) {
 		let Some(info) = self.a.patterns.get(&pattern).cloned() else {
@@ -177,11 +177,7 @@ impl Walker<'_> {
 			}
 		}
 		if let Some((rest, _)) = info.rest {
-			let mut rest_origins = source;
-			for closure in &mut rest_origins.closures {
-				*closure = closure.clone().anywhere();
-			}
-			self.store_binding_closures(rest, rest_origins);
+			self.store_binding_closures(rest, source);
 		}
 	}
 

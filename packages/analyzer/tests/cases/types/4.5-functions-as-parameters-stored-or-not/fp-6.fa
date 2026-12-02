@@ -1,0 +1,10 @@
+-- A built-in stores every function but its callbacks (closed forms, task 2,
+-- review round 1): a throwing function given to `push` is stored, so the
+-- element type must declare its errors; a `catch` around `push` can't adapt
+-- it, since `push` doesn't call it (the base accepted it: natively the stored
+-- function returned 0, wasm trapped, JavaScript threw at the call).
+type Failure = Errors { Bad }
+type Callback = () => Integer
+function fail = (): Integer throws Failure => throw Failure.Bad
+mutable handlers: Array<Callback> = []
+handlers.push(fail) catch _error => console.log("caught at push") -- error: E-TYPE-1, warning: W-ERR-2

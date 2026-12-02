@@ -361,15 +361,14 @@ impl Walker<'_> {
 					// throws its errors (design/decisions.md)
 					// (decision "Callbacks that throw, in user functions"): a
 					// parameter the callee only calls too
-					let passed = matches!(kind, Callee::Builtin(_))
-						|| binding
-							.arguments
-							.iter()
-							.position(
-								|argument| matches!(argument, Argument::Given(given) if *given == value),
-							)
-							.and_then(|index| params.get(index))
-							.is_some_and(|param| param.passed);
+					let passed = binding
+						.arguments
+						.iter()
+						.position(
+							|argument| matches!(argument, Argument::Given(given) if *given == value),
+						)
+						.and_then(|index| params.get(index))
+						.is_some_and(|param| param.passed);
 					let expected = match passed {
 						true => match self.callback_throws(expected, actual) {
 							Some((widened, errors)) => {
@@ -605,7 +604,8 @@ impl Walker<'_> {
 		let sigs = self.s.types.params(params).to_vec();
 		let sigs = sigs.as_slice();
 		// a function value may be any function: it may keep every argument; a
-		// built-in keeps every argument but its callbacks (`ParamSig::callback`)
+		// built-in only calls its callbacks (`ParamSig::callback`) and keeps
+		// every other argument
 		let plain = |kind| -> (Callee, Vec<BindParam>) {
 			let params = sigs
 				.iter()
@@ -614,7 +614,7 @@ impl Walker<'_> {
 					named: None,
 					builtin_name: None,
 					has_default: false,
-					passed: false,
+					passed: kind != Callee::Value && sig.callback,
 					kept: kind == Callee::Value || !sig.callback,
 				})
 				.collect();

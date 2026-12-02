@@ -585,9 +585,8 @@ fn captured_reference_owner_names_the_inner_function() {
 
 #[test]
 fn captured_reference_parameter_names_the_call_and_the_invalidation() {
-	let source = include_str!(
-		"../../tests/cases/references/captured-reference-parameter-invalidated.fa"
-	);
+	let source =
+		include_str!("../../tests/cases/references/captured-reference-parameter-invalidated.fa");
 	let (session, file) = analyze_source(source);
 	let messages: Vec<&str> = session
 		.diagnostics(file)

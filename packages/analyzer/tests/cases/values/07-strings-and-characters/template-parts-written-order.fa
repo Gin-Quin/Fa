@@ -37,26 +37,26 @@ function render = (): String => {
 	mutable counter = Counter { count = 1, step = 2 }
 	mutable pair = (1, 2)
 	let parts = [
-		"{items} {grow(items)} {items}",
-		"{table} {addKey(table)} {table}",
-		"{box} {bump(box)} {box}",
-		"{box.cells} {bump(box)} {box.cells}",
+		"{items} {grow(items)} {items}"
+		"{table} {addKey(table)} {table}"
+		"{box} {bump(box)} {box}"
+		"{box.cells} {bump(box)} {box.cells}"
 		"{text} {do {
 			text = "replaced"
 			0
-		}} {text}",
-		"{items} {"{grow(items)} {items}"} {items}",
+		}} {text}"
+		"{items} {"{grow(items)} {items}"} {items}"
 		"{box} {do {
 			box.count = 7
 			0
-		}} {box}",
+		}} {box}"
 		"{counter} {do {
 			counter.count = 2
 			0
 		}} {counter} {pair} {do {
 			pair = (3, 4)
 			0
-		}} {pair}",
+		}} {pair}"
 	]
 	parts.join("\n")
 }

@@ -37,13 +37,13 @@ function flag = (log: Array<String>, label: String): Permissions mutates log => 
 function membership = (): String => {
 	mutable log: Array<String> = []
 	let results = [
-		number(log, "value", 1) is in [number(log, "item", 1)],
-		number(log, "value", 3) is not in array(log, "array"),
-		text(log, "value", "a") is in [text(log, "item", "a")],
-		number(log, "value", 2) is in set(log, "set"),
-		number(log, "value", 2) is not in map(log, "map"),
-		number(log, "value", 2) is in range(log, "range"),
-		flag(log, "value") is in flags(log, "flags"),
+		number(log, "value", 1) is in [number(log, "item", 1)]
+		number(log, "value", 3) is not in array(log, "array")
+		text(log, "value", "a") is in [text(log, "item", "a")]
+		number(log, "value", 2) is in set(log, "set")
+		number(log, "value", 2) is not in map(log, "map")
+		number(log, "value", 2) is in range(log, "range")
+		flag(log, "value") is in flags(log, "flags")
 	]
 	"{results} {log}"
 }

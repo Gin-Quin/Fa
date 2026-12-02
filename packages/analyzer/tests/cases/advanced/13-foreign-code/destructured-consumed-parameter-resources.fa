@@ -130,6 +130,86 @@ function nestedFailing = (
 }
 let nestedFailed = nestedFailing(MaybeMixed { inner = none }, false) catch _error => none
 console.log(nestedFailed is none) -- prints: true
+-- two defaults, the first fails: a later given part is destroyed once,
+-- directly, nested, or in an array rest
+function failingCount = (): Integer throws Failure => throw Failure.Failed
+type Later = { task: Task<Integer>, count: Integer?, handle: Handle? }
+function laterGiven = (
+	{ task, count = try failingCount(), handle = Handle { descriptor = 0 } }: Later
+	fail: Boolean
+): Task<Integer> throws Failure => {
+	if fail { throw Failure.Failed }
+	console.log(count, handle.descriptor)
+	task
+}
+let laterFailed = laterGiven(
+	Later { task = start compute(170), count = none, handle = Handle { descriptor = 24 } }
+	false
+) catch _error => none         -- prints: closed 24
+console.log(laterFailed is none) -- prints: true
+let laterMade = laterGiven(
+	Later { task = start compute(170), count = 1, handle = none }
+	false
+) catch _error => none        -- prints: 1 0
+-- prints: closed 0
+console.log(laterMade is none) -- prints: false
+type Inner = { handle: Handle }
+type LaterInner = { task: Task<Integer>, count: Integer?, inner: Inner? }
+function laterNested = (
+	{ task, count = try failingCount(), inner { handle } = Inner { handle = Handle { descriptor = 0 } } }: LaterInner
+	fail: Boolean
+): Task<Integer> throws Failure => {
+	if fail { throw Failure.Failed }
+	console.log(count, handle.descriptor)
+	task
+}
+let nestedGiven = Inner { handle = Handle { descriptor = 25 } }
+let laterNestedFailed = laterNested(
+	LaterInner { task = start compute(180), count = none, inner = nestedGiven }
+	false
+) catch _error => none               -- prints: closed 25
+console.log(laterNestedFailed is none) -- prints: true
+type Listed = { task: Task<Integer>, count: Integer?, items: Array<Handle> }
+function listed = (
+	{ task, count = try failingCount(), items [...handles] }: Listed
+	fail: Boolean
+): Task<Integer> throws Failure => {
+	if fail { throw Failure.Failed }
+	console.log(count, handles.length)
+	task
+}
+let listedFailed = listed(
+	Listed { task = start compute(190), count = none, items = [Handle { descriptor = 26 }] }
+	false
+) catch _error => none          -- prints: closed 26
+console.log(listedFailed is none) -- prints: true
+-- the parts drop in the order of the whole value, whoever owns them, after
+-- the body or when a default fails
+type Ordered = { first: Handle, task: Task<Integer>, count: Integer?, second: Handle, third: Handle }
+function orderedOf = (count: Integer?, base: Int32): Ordered => Ordered {
+	first = Handle { descriptor = base }
+	task = start compute(200)
+	count
+	second = Handle { descriptor = base + 1 }
+	third = Handle { descriptor = base + 2 }
+}
+function ordered = (
+	{ third, count = try failingCount(), task, first }: Ordered
+	fail: Boolean
+): Task<Integer> throws Failure => {
+	if fail { throw Failure.Failed }
+	console.log(count, third.descriptor, first.descriptor)
+	task
+}
+let orderedMade = ordered(orderedOf(1, 27), false) catch _error => none -- prints: 1 29 27
+-- prints: closed 29
+-- prints: closed 28
+-- prints: closed 27
+console.log(orderedMade is none) -- prints: false
+let orderedFailed = ordered(orderedOf(none, 30), false) catch _error => none -- prints: closed 32
+-- prints: closed 31
+-- prints: closed 30
+console.log(orderedFailed is none) -- prints: true
 -- prints: closed 20
 -- prints: closed 16
 -- prints: closed 9

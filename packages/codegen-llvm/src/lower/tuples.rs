@@ -34,18 +34,8 @@ pub(crate) enum PatternSource<'ctx> {
 	/// The bindings hold the parts of a borrowed parameter, owning nothing.
 	Borrowed,
 	/// The bindings take the parts out of this place (a parameter the
-	/// function consumes), which keeps and drops what they don't take.
+	/// function consumes), whose parts drop what they don't take.
 	Taken(PointerValue<'ctx>),
-}
-
-/// An element of a pattern, read, waiting for its binding (`bind_pattern`).
-#[derive(Clone)]
-pub(crate) struct PendingElement<'ctx> {
-	pattern: NodeId,
-	element: PatternElement,
-	read: Option<Val<'ctx>>,
-	part: Option<Slot<'ctx>>,
-	source: PatternSource<'ctx>,
 }
 
 impl<'ctx> PatternSource<'ctx> {
@@ -967,32 +957,14 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	}
 
 	/// Binds the elements of a pattern ([`fa_analyzer::analysis::PatternInfo`])
-	/// to a value: every part without a default first, nested ones included,
-	/// then the defaults in order, so that a default that fails leaves every
-	/// part of a taken source with an owner (E3f).
+	/// to a value, in source order. A taken source first registers the
+	/// cleanup of each of its parts, and a binding that takes a part takes
+	/// its cleanup: every failure point sees each part owned once (E3f).
 	pub(crate) fn bind_pattern(
 		&mut self,
 		pattern: NodeId,
 		value: Val<'ctx>,
 		source: PatternSource<'ctx>,
-	) -> Result<(), Error> {
-		let mut pending = Vec::new();
-		self.take_pattern_parts(pattern, value, source, &mut pending)?;
-		let mut next = 0;
-		while let Some(element) = pending.get(next).cloned() {
-			next += 1;
-			self.bind_element(element, &mut pending)?;
-		}
-		Ok(())
-	}
-
-	/// The parts of a pattern without a default (`pending`: the others).
-	fn take_pattern_parts(
-		&mut self,
-		pattern: NodeId,
-		value: Val<'ctx>,
-		source: PatternSource<'ctx>,
-		pending: &mut Vec<PendingElement<'ctx>>,
 	) -> Result<(), Error> {
 		let Some(info) = self.analysis.pattern(pattern).cloned() else {
 			return Err(self.unsupported(pattern.index(), "this pattern"));
@@ -1018,10 +990,12 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				this.raise_runtime("fa_error_index", &[last.into(), length.into()])
 			})?;
 		}
-		let mut bound = Vec::new();
+		let parts = match source.taken() {
+			Some(place) => self.own_parts(value, place, pattern)?,
+			None => Vec::new(),
+		};
 		for (position, element) in info.elements.iter().enumerate() {
-			// the element, and in a taken source the place it leaves
-			let (read, part) = match (value.repr, element.field) {
+			let (read, index) = match (value.repr, element.field) {
 				_ if element.absent => (None, None),
 				(Repr::Object(object), Some(field)) => {
 					let types = self.types();
@@ -1032,15 +1006,15 @@ impl<'ctx> Lowering<'_, 'ctx> {
 						.ok_or_else(|| self.unsupported(pattern.index(), "this field"))?;
 					let field_type = types.fields_of(object)[index].ty;
 					let repr = self.repr_of(field_type, pattern.index())?;
-					bound.push(index);
-					let (read, part) = self.pattern_part(value, index, repr, source)?;
-					(Some(read), part)
+					(Some(self.pattern_item(value, index, repr)?), Some(index))
 				}
 				(Repr::Tuple(ty), None) => {
 					let item_type = self.tuple_items(ty)[position];
 					let repr = self.repr_of(item_type, pattern.index())?;
-					let (read, part) = self.pattern_part(value, position, repr, source)?;
-					(Some(read), part)
+					(
+						Some(self.pattern_item(value, position, repr)?),
+						Some(position),
+					)
 				}
 				// a parameter's array pattern binds no item (it could fail)
 				(Repr::Array(_), None) if source.taken().is_some() => {
@@ -1068,52 +1042,23 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				}
 				_ => return Err(self.unsupported(pattern.index(), "destructuring this value")),
 			};
-			let element = PendingElement {
-				pattern,
-				element: element.clone(),
-				read,
-				part,
-				source,
-			};
-			match element.element.default {
-				Some(_) => pending.push(element),
-				None => self.bind_element(element, pending)?,
-			}
+			let part = index.and_then(|index| parts.get(index).copied().flatten());
+			self.bind_element(pattern, element, read, part, source)?;
 		}
-		// what a taken pattern doesn't bind, without a rest: the fields it
-		// doesn't name, an array it binds no item of
-		match (value.repr, source.taken(), info.rest) {
-			(Repr::Object(object), Some(place), None) => {
-				let fields = self.types().fields_of(object).len();
-				for index in (0..fields).filter(|index| !bound.contains(index)) {
-					let repr = self.field_repr(object, index, pattern.index())?;
-					let place = PatternSource::Taken(place);
-					let (_, part) = self.pattern_part(value, index, repr, place)?;
-					self.drop_part_at_exit(part);
-				}
-			}
-			(Repr::Array(_), Some(pointer), None) => self.drop_part_at_exit(Some(Slot {
-				pointer,
-				repr: value.repr,
-			})),
-			_ => {}
-		}
-		self.bind_rest(&info, value, pattern, source)
+		self.bind_rest(&info, value, pattern, &parts)
 	}
 
-	/// Binds one element: its default first, when it has one.
+	/// Binds one element: its default first, when it has one. A taken
+	/// `part` moves to the binding, which takes its cleanup.
 	fn bind_element(
 		&mut self,
-		pending_element: PendingElement<'ctx>,
-		pending: &mut Vec<PendingElement<'ctx>>,
+		pattern: NodeId,
+		element: &PatternElement,
+		read: Option<Val<'ctx>>,
+		part: Option<Slot<'ctx>>,
+		source: PatternSource<'ctx>,
 	) -> Result<(), Error> {
-		let PendingElement {
-			pattern,
-			element,
-			read,
-			mut part,
-			source,
-		} = pending_element;
+		let taken = part.map(|part| part.pointer);
 		// the default: when the field is absent, or holds `none`
 		let read = match (read, element.default) {
 			(None, Some(default)) => self.expr(default)?,
@@ -1135,7 +1080,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					.build_conditional_branch(present, given, fallback)?;
 				self.builder.position_at_end(given);
 				// a taken value moves, a borrowed one is copied
-				let inner = match part.take() {
+				let inner = match part {
 					Some(_) => self.fresh(inner),
 					None => inner,
 				};
@@ -1158,51 +1103,125 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			PatternBinding::Symbol(symbol) => {
 				let slot = self.slot_of(symbol, pattern)?;
 				let read = match part {
-					Some(_) => self.fresh(read),
-					None if matches!(source, PatternSource::Borrowed)
-						&& !self.is_temporary(read) =>
-					{
+					Some(_) if element.default.is_none() => self.fresh(read),
+					_ if matches!(source, PatternSource::Borrowed) && !self.is_temporary(read) => {
 						return self.store(slot, read, pattern);
 					}
-					None => read,
+					_ => read,
 				};
 				let read = self.owned_as(read, slot.repr, None)?;
 				self.store(slot, read, pattern)?;
-				self.own_local(symbol, slot);
+				self.own_in_place_of(taken.as_slice(), |this| this.own_local(symbol, slot));
+				Ok(())
 			}
-			// a nested pattern takes from the part, or from the default's value
+			// a nested pattern takes from the part, or from a default's value
 			PatternBinding::Nested(nested) => {
-				// a default's value: a place of its own, bound in two passes too
-				if self.is_temporary(read) {
-					let slot = self.alloca(read.repr, "default_part")?;
-					self.unregister(read);
-					self.store(slot, read, pattern)?;
-					return self.bind_pattern(nested, read, PatternSource::Taken(slot.pointer));
-				}
-				let source = part.map_or(source, |part| PatternSource::Taken(part.pointer));
-				self.take_pattern_parts(nested, read, source, pending)?;
+				let source = match part {
+					_ if self.is_temporary(read) => {
+						PatternSource::Taken(self.own_default_value(read, taken, pattern)?)
+					}
+					Some(part) => PatternSource::Taken(part.pointer),
+					None => source,
+				};
+				self.bind_pattern(nested, read, source)
 			}
-			PatternBinding::None => self.drop_part_at_exit(part),
-		}
-		Ok(())
-	}
-
-	/// A part of a taken source that no binding takes: dropped at the end
-	/// of the function, like the source it belongs to.
-	fn drop_part_at_exit(&self, part: Option<Slot<'ctx>>) {
-		if let Some(part) = part.filter(|part| self.needs_drop(part.repr)) {
-			self.cleanups.borrow_mut().push(Cleanup::Local(part));
+			// a taken part's default bound to nothing: dropped with the part
+			PatternBinding::None if part.is_some() && self.is_temporary(read) => {
+				self.own_default_value(read, taken, pattern).map(|_| ())
+			}
+			PatternBinding::None => Ok(()),
 		}
 	}
 
-	/// An element of an object or a tuple, and in a taken source its place.
-	fn pattern_part(
-		&self,
+	/// The places of the parts of a taken value, each registered as a
+	/// cleanup in the order of its fields, in place of the value's own
+	/// cleanup (a nested pattern's part): a part drops where the whole value
+	/// would drop it, until a binding takes it (`own_in_place_of`).
+	fn own_parts(
+		&mut self,
 		value: Val<'ctx>,
-		index: usize,
-		repr: Repr,
-		source: PatternSource<'ctx>,
-	) -> Result<(Val<'ctx>, Option<Slot<'ctx>>), Error> {
+		place: PointerValue<'ctx>,
+		pattern: NodeId,
+	) -> Result<Vec<Option<Slot<'ctx>>>, Error> {
+		let reprs = match value.repr {
+			Repr::Object(object) => (0..self.types().fields_of(object).len())
+				.map(|index| self.field_repr(object, index, pattern.index()))
+				.collect::<Result<Vec<_>, _>>()?,
+			Repr::Tuple(ty) => (self.tuple_items(ty).to_vec().into_iter())
+				.map(|item| self.repr_of(item, pattern.index()))
+				.collect::<Result<Vec<_>, _>>()?,
+			// an array: taken whole (a parameter's array pattern binds no item)
+			Repr::Array(_) => vec![value.repr],
+			_ => return Err(self.unsupported(pattern.index(), "destructuring this value")),
+		};
+		let layout = self.llvm_type(value.repr);
+		let mut parts = Vec::new();
+		for (index, repr) in reprs.into_iter().enumerate() {
+			let part = match self.needs_drop(repr) {
+				true if matches!(value.repr, Repr::Array(_)) => Some(place),
+				true => Some(
+					self.builder
+						.build_struct_gep(layout, place, index as u32, "")?,
+				),
+				false => None,
+			};
+			parts.push(part.map(|pointer| Slot { pointer, repr }));
+		}
+		self.own_in_place_of(&[place], |this| {
+			for part in parts.iter().flatten() {
+				this.cleanups.borrow_mut().push(Cleanup::Local(*part));
+			}
+		});
+		Ok(parts)
+	}
+
+	/// A default's value, or the given part it moved: kept in a place of
+	/// its own, dropped at the end of the function unless a nested pattern
+	/// takes its parts; it takes the cleanup of the part (`taken`).
+	fn own_default_value(
+		&mut self,
+		value: Val<'ctx>,
+		taken: Option<PointerValue<'ctx>>,
+		node: NodeId,
+	) -> Result<PointerValue<'ctx>, Error> {
+		let slot = self.alloca(value.repr, "default_part")?;
+		self.unregister(value);
+		self.store(slot, value, node)?;
+		self.own_in_place_of(taken.as_slice(), |this| {
+			this.cleanups.borrow_mut().push(Cleanup::Local(slot));
+		});
+		Ok(slot.pointer)
+	}
+
+	/// Runs `own`, which registers the owners of the parts at `parts` (a
+	/// binding, a rest, the parts of a nested pattern): they replace the
+	/// parts' cleanups, at the place of the last one, so the parts of a
+	/// taken value drop in the whole value's order whoever owns them (E3f).
+	/// Compile-time bookkeeping: `own` emits no failure point.
+	fn own_in_place_of(&mut self, parts: &[PointerValue<'ctx>], own: impl FnOnce(&mut Self)) {
+		let mark = self.mark();
+		own(self);
+		let mut cleanups = self.cleanups.borrow_mut();
+		let owners: Vec<_> = cleanups.drain(mark..).collect();
+		let mut positions: Vec<usize> = (parts.iter())
+			.filter_map(|part| {
+				cleanups.iter().rposition(
+					|cleanup| matches!(cleanup, Cleanup::Local(local) if local.pointer == *part),
+				)
+			})
+			.collect();
+		positions.sort_unstable();
+		let place = positions
+			.last()
+			.map_or(cleanups.len(), |last| last + 1 - positions.len());
+		for position in positions.into_iter().rev() {
+			cleanups.remove(position);
+		}
+		cleanups.splice(place..place, owners);
+	}
+
+	/// An element of an object or a tuple.
+	fn pattern_item(&self, value: Val<'ctx>, index: usize, repr: Repr) -> Result<Val<'ctx>, Error> {
 		let structure = value
 			.value
 			.expect("an object or a tuple")
@@ -1210,17 +1229,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let raw = self
 			.builder
 			.build_extract_value(structure, index as u32, "")?;
-		let part = match source.taken() {
-			Some(place) => {
-				let layout = self.llvm_type(value.repr);
-				let pointer = self
-					.builder
-					.build_struct_gep(layout, place, index as u32, "")?;
-				Some(Slot { pointer, repr })
-			}
-			None => None,
-		};
-		Ok((Val::new(repr, raw), part))
+		Ok(Val::new(repr, raw))
 	}
 
 	/// Rest bindings own a projection of the remaining fields or a slice:
@@ -1230,15 +1239,20 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		info: &fa_analyzer::analysis::PatternInfo,
 		value: Val<'ctx>,
 		node: NodeId,
-		source: PatternSource<'ctx>,
+		parts: &[Option<Slot<'ctx>>],
 	) -> Result<(), Error> {
 		let Some((symbol, _)) = info.rest else {
 			return Ok(());
 		};
 		let slot = self.slot_of(symbol, node)?;
+		// the parts it takes out of a taken source (`parts`: none otherwise)
+		let mut taken = Vec::new();
 		let rest = match (value.repr, slot.repr) {
 			// a taken array: the rest of a pattern that binds no item
-			(Repr::Array(_), Repr::Array(_)) if source.taken().is_some() => self.fresh(value),
+			(Repr::Array(_), Repr::Array(_)) if !parts.is_empty() => {
+				taken.extend(parts.iter().flatten().map(|part| part.pointer));
+				self.fresh(value)
+			}
 			(Repr::Array(item), Repr::Array(_)) => {
 				let start = self
 					.context
@@ -1264,9 +1278,13 @@ impl<'ctx> Lowering<'_, 'ctx> {
 						.position(|entry| entry.name == field.name)
 						.expect("a rest field belongs to the source");
 					let repr = self.field_repr(object, source_index, node.index())?;
-					let read = match self.pattern_part(value, source_index, repr, source)? {
-						(read, Some(_)) => self.fresh(read),
-						(read, None) => read,
+					let read = self.pattern_item(value, source_index, repr)?;
+					let read = match parts.get(source_index).copied().flatten() {
+						Some(part) => {
+							taken.push(part.pointer);
+							self.fresh(read)
+						}
+						None => read,
 					};
 					let target_repr = self.field_repr(target, index, node.index())?;
 					let owned = self.owned_as(read, target_repr, None)?;
@@ -1283,7 +1301,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		};
 		let rest = self.owned_as(rest, slot.repr, None)?;
 		self.store(slot, rest, node)?;
-		self.own_local(symbol, slot);
+		self.own_in_place_of(&taken, |this| this.own_local(symbol, slot));
 		Ok(())
 	}
 }

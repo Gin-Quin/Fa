@@ -132,3 +132,19 @@ let labels = Labels { items = ["a", "b"], name = none, others = [1] }
 console.log(show(labels)) -- prints: anonymous [1]
 -- prints: 2
 console.log(labels.items, labels.others) -- prints: ["a", "b"] [1]
+
+-- a pattern binds in source order: an earlier default runs before a later
+-- item's length check fails
+type Counted = { count: Integer?, values: Array<Integer> }
+function made = (): Integer => {
+	console.log("default")
+	1
+}
+function counted = (counted: Counted): Integer throws IndexError => {
+	try let { count = made(), values [first] } = counted
+	count + first
+}
+console.log(counted(Counted { count = none, values = [] }) catch _error => 0) -- prints: default
+-- prints: 0
+console.log(counted(Counted { count = none, values = [2] }) catch _error => 0) -- prints: default
+-- prints: 3

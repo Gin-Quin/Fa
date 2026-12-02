@@ -222,13 +222,19 @@ source once. Destructured function parameters bind their patterns from the
 received argument before later parameters and the body use those names
 (`bind_parameter_pattern`, `PatternSource`): the bindings of a borrowed
 parameter hold their parts without a copy and own nothing; a consumed
-parameter's slot is not owned whole: its bindings take their parts without a
-copy, and each part they don't bind (a field the pattern doesn't name without a
-rest, an item bound to nothing, an array of which it binds no item) is a cleanup
-of its own, dropped at the end of the function. Nothing is zeroed, so a resource
-part needs no drop flag. A pattern takes every part without a default, nested
-ones included, before it runs a default, so a default that fails leaves every
-part with an owner. The analyzer declares a consumed parameter's bindings
+parameter's slot is not owned whole: at the start of its pattern, each part is
+a cleanup of its own, in the order of the fields (the order in which the whole
+value drops them), and a binding, a nested pattern or a rest that takes a part
+takes its place among the cleanups (`own_in_place_of`: bookkeeping of the
+compiler, no code). A part nothing binds (a field the pattern doesn't name
+without a rest, an item bound to nothing, an array of which it binds no item)
+is dropped at the end of the function. Every failure point (a default that
+fails) thus sees each part owned once, and the parts drop in the same order
+whoever owns them. Nothing is zeroed, so a resource part needs no drop flag. The
+bindings are made in source order for every pattern. JavaScript builds the same
+list of drops (`own_pattern_parts`), a binding dropped as `binding ?? part`, a
+rest as `rest ?? projection` (an array rest: `rest ?? array`), and the given
+value of a nested pattern's default as long as the default's place is unset. The analyzer declares a consumed parameter's bindings
 as `let`s defined at the entry of the body (`move_bodies`) and a borrowed one's
 as borrowed pattern bindings, whose rest is checked as a copy. Object rest projects the fields of the analyzer's rest type in
 their declared layout, using the existing value-copy helpers. Array rest uses

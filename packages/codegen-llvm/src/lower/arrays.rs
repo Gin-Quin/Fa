@@ -14,7 +14,6 @@ use inkwell::types::StructType;
 use inkwell::values::{BasicValue, InstructionOpcode, IntValue, PointerValue};
 
 use crate::error::Error;
-use crate::lower::tuples::PatternSource;
 use crate::lower::values::{IntRepr, Repr, Scalar, Val};
 use crate::lower::{LoopFrame, Lowering, Slot};
 
@@ -2511,7 +2510,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		}
 		if info.rest.is_some() {
 			let value = self.load(item)?;
-			self.bind_rest(info, value, node, PatternSource::Copied)?;
+			self.bind_rest(info, value, node, &[])?;
 		}
 		Ok(())
 	}

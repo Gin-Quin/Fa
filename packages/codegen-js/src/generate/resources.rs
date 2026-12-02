@@ -420,36 +420,30 @@ impl Generator<'_> {
 
 	/// The pattern of a parameter its function consumes owns the parts it
 	/// binds, and the function drops what it doesn't bind, in the native
-	/// order (E3f: the parts without a default, then the defaults). Each
-	/// binding and rest is dropped by its name (declared before the
-	/// function's `try`, `hoisted_bindings`), or, when a failure came before
-	/// it was bound, through its part (`target`: the parameter, or the place
-	/// a nested pattern found a default's value in, `hoisted_places`, read
-	/// with `?.`); a part bound to nothing through its place.
+	/// order (E3f, `bind_pattern` of `fa-codegen-llvm`): each part of the
+	/// value has its drop, in the order of its fields, and a binding, a
+	/// nested pattern or a rest takes the drops of the parts it takes, in
+	/// source order. A binding or a rest is dropped by its name (declared
+	/// before the function's `try`, `hoisted_bindings`), or through its part
+	/// when a failure came before it was bound (`target`: the parameter, or
+	/// the place a nested pattern found a default's value in,
+	/// `hoisted_places`, read with `?.`).
 	pub(crate) fn own_pattern_parts(
 		&mut self,
 		pattern: NodeId,
 		target: Option<&str>,
 		drops: &mut Vec<String>,
 	) {
-		let mut pending = Vec::new();
-		self.own_parts_without_default(pattern, target, drops, &mut pending);
-		let mut next = 0;
-		while let Some((element, part)) = pending.get(next).cloned() {
-			next += 1;
-			self.own_element(&element, part, drops, &mut pending);
-		}
+		let mut owners = Vec::new();
+		self.own_parts(pattern, target, &mut owners);
+		drops.extend(
+			(owners.into_iter()).filter_map(|(_, drop)| (!drop.is_empty()).then_some(drop)),
+		);
 	}
 
-	/// The drops of the parts of a pattern without a default (`pending`:
-	/// the others, with their parts).
-	fn own_parts_without_default(
-		&mut self,
-		pattern: NodeId,
-		target: Option<&str>,
-		drops: &mut Vec<String>,
-		pending: &mut Vec<(PatternElement, Option<String>)>,
-	) {
+	/// The drops of a pattern's parts (`owners`: each keyed by the part it
+	/// drops, `None` for an owner of its own).
+	fn own_parts(&mut self, pattern: NodeId, target: Option<&str>, owners: &mut Vec<PartOwner>) {
 		let Some(info) = self.analysis.pattern(pattern).cloned() else {
 			return;
 		};
@@ -462,85 +456,110 @@ impl Generator<'_> {
 			None if target.ends_with('?') => format!("{target}.[{position}]"),
 			None => format!("{target}[{position}]"),
 		};
-		let mut position = 0;
-		for element in &info.elements {
-			let part = target.map(|target| read(self, target, element.field, position));
-			position += usize::from(element.field.is_none());
-			match element.default {
-				Some(_) => pending.push((element.clone(), part)),
-				None => self.own_element(element, part, drops, pending),
-			}
-		}
 		let object = match self.types.kind(info.ty) {
 			TypeKind::Member(nominal, index) => self.types.payload(nominal, index),
 			_ => info.ty,
 		};
-		match (info.rest, target) {
-			(Some((symbol, ty)), _) if self.owns_resource(symbol) => {
-				let name = self.name_of(symbol);
-				let place = match target {
-					Some(target) => {
-						format!("{name} ?? {}", self.object_rest(target, ty, info.ty).text)
-					}
-					None => name,
-				};
-				drops.extend(self.own_resource_at(symbol, &place));
-			}
-			// a pattern binding nothing (`[]`): the whole part
-			(None, Some(target)) if info.elements.is_empty() => {
-				let whole = target.trim_end_matches('?');
-				drops.extend(
-					self.drop_function(info.ty)
-						.map(|drop| format!("{drop}({whole});")),
-				);
-			}
-			// the fields an object pattern doesn't name
-			(None, Some(target)) => {
-				for field in self.types.fields_of(object).to_vec() {
-					let named =
-						(info.elements.iter()).any(|element| element.field == Some(field.name));
-					if let (false, Some(drop)) = (named, self.drop_function(field.ty)) {
-						drops.push(format!(
-							"{drop}({});",
-							read(self, target, Some(field.name), 0)
-						));
-					}
+		let fields = self.types.fields_of(object).to_vec();
+		let items = (info.elements.iter()).filter(|element| element.field.is_none());
+		// the parts: the fields, the items of a tuple, or a whole array
+		if let Some(target) = target {
+			let parts: Vec<(String, TypeId)> = if !fields.is_empty() {
+				(fields.iter())
+					.map(|field| (read(self, target, Some(field.name), 0), field.ty))
+					.collect()
+			} else if items.clone().count() > 0 {
+				(items.enumerate())
+					.map(|(position, element)| (read(self, target, None, position), element.ty))
+					.collect()
+			} else {
+				vec![(target.to_string(), info.ty)]
+			};
+			let mut dropped = Vec::new();
+			for (part, ty) in parts {
+				if let Some(drop) = self.drop_function(ty) {
+					let whole = part.trim_end_matches('?');
+					dropped.push((Some(part.clone()), format!("{drop}({whole});")));
 				}
 			}
-			_ => {}
+			replace_owners(owners, &[target.to_string()], dropped);
+		}
+		let mut position = 0;
+		for element in &info.elements {
+			let part = target
+				.filter(|_| !element.absent)
+				.map(|target| read(self, target, element.field, position));
+			position += usize::from(element.field.is_none());
+			self.own_element(element, part, owners);
+		}
+		if let Some((symbol, ty)) = info.rest {
+			let name = self.name_of(symbol);
+			// what it takes: the fields no element names, or the whole array
+			let (taken, place) = match target {
+				Some(target) if !fields.is_empty() => {
+					let unnamed = (fields.iter())
+						.filter(|field| {
+							info.elements
+								.iter()
+								.all(|element| element.field != Some(field.name))
+						})
+						.map(|field| read(self, target, Some(field.name), 0))
+						.collect();
+					let projection = self.object_rest(target, ty, info.ty).text;
+					(unnamed, format!("{name} ?? {projection}"))
+				}
+				Some(target) => {
+					let whole = target.trim_end_matches('?');
+					(vec![target.to_string()], format!("{name} ?? {whole}"))
+				}
+				None => (Vec::new(), name),
+			};
+			let drop = self.own_resource_at(symbol, &place).unwrap_or_default();
+			replace_owners(owners, &taken, vec![(None, drop)]);
 		}
 	}
 
-	/// The drop of one element of a consumed parameter's pattern.
+	/// The drop of one element of a consumed parameter's pattern, which
+	/// takes the drop of its part.
 	fn own_element(
 		&mut self,
 		element: &PatternElement,
 		part: Option<String>,
-		drops: &mut Vec<String>,
-		pending: &mut Vec<(PatternElement, Option<String>)>,
+		owners: &mut Vec<PartOwner>,
 	) {
 		match element.binding {
-			PatternBinding::Symbol(symbol) if self.owns_resource(symbol) => {
+			PatternBinding::Symbol(symbol) => {
 				let name = self.name_of(symbol);
-				let place = part.map_or(name.clone(), |part| format!("{name} ?? {part}"));
-				drops.extend(self.own_resource_at(symbol, &place));
+				let place = part
+					.as_ref()
+					.map_or(name.clone(), |part| format!("{name} ?? {part}"));
+				let drop = self.own_resource_at(symbol, &place).unwrap_or_default();
+				replace_owners(owners, part.as_slice(), vec![(None, drop)]);
 			}
-			// a default's value: in the place its nested pattern found it
+			// a default's value, in the place its nested pattern found it;
+			// until the default ran, the part keeps its drop
 			PatternBinding::Nested(nested) if element.default.is_some() => {
 				let place = self
 					.hoisted_places
 					.get(&nested)
 					.map(|place| format!("{place}?"));
-				self.own_pattern_parts(nested, place.as_deref(), drops);
+				let given = match (&place, &part, self.drop_function(element.ty)) {
+					(Some(place), Some(part), Some(drop)) => format!(
+						"if ({} === undefined) {drop}({part});",
+						place.trim_end_matches('?')
+					),
+					_ => String::new(),
+				};
+				replace_owners(
+					owners,
+					part.as_slice(),
+					vec![(None, given), (place.clone(), String::new())],
+				);
+				self.own_parts(nested, place.as_deref(), owners);
 			}
-			PatternBinding::Nested(nested) => {
-				self.own_parts_without_default(nested, part.as_deref(), drops, pending);
-			}
-			PatternBinding::None => drops.extend(
-				(part.zip(self.drop_function(element.ty)))
-					.map(|(part, drop)| format!("{drop}({part});")),
-			),
-			PatternBinding::Symbol(_) => {}
+			PatternBinding::Nested(nested) => self.own_parts(nested, part.as_deref(), owners),
+			// a part bound to nothing keeps its drop
+			PatternBinding::None => {}
 		}
 	}
 
@@ -723,4 +742,29 @@ impl Generator<'_> {
 		};
 		Some((drop, flag))
 	}
+}
+
+/// The drop of a part of a consumed parameter's pattern, keyed by the part
+/// (`None`: an owner of its own, a binding or a rest).
+type PartOwner = (Option<String>, String);
+
+/// The owners that take the parts `taken` replace their drops, at the place
+/// of the last one (on top when none had a drop), as the native cleanups
+/// do (`own_in_place_of` of `fa-codegen-llvm`).
+fn replace_owners(owners: &mut Vec<PartOwner>, taken: &[String], new: Vec<PartOwner>) {
+	let mut positions: Vec<usize> = (taken.iter())
+		.filter_map(|part| {
+			owners
+				.iter()
+				.rposition(|(key, _)| key.as_ref() == Some(part))
+		})
+		.collect();
+	positions.sort_unstable();
+	let place = positions
+		.last()
+		.map_or(owners.len(), |last| last + 1 - positions.len());
+	for position in positions.into_iter().rev() {
+		owners.remove(position);
+	}
+	owners.splice(place..place, new);
 }

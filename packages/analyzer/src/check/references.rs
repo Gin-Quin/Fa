@@ -2040,6 +2040,13 @@ impl Walker<'_> {
 		}
 	}
 
+	/// Whether what outlives its creation (a detached task) holds a reference
+	/// when it captures `symbol`: a reference whose value is not loaded. A
+	/// loaded value (a number…) is copied when it is captured.
+	pub(crate) fn captures_reference(&self, symbol: SymbolId) -> bool {
+		self.is_reference_symbol(symbol) && !self.is_loaded(self.a.symbols.symbol(symbol).ty)
+	}
+
 	/// Whether a write to `symbol` (or below it) writes the place it
 	/// designates: a reference, except a `when … as` binding, which is
 	/// immutable.

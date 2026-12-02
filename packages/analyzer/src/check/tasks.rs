@@ -1986,8 +1986,8 @@ impl Walker<'_> {
 			let data = self.a.symbols.symbol(symbol);
 			let name = self.s.types.syms.resolve(data.name).to_string();
 			let (what, fix) = match data.kind {
-				_ if self.is_reference_symbol(symbol) => (
-					format!("`{name}`, a reference (it can't be copied)"),
+				_ if self.captures_reference(symbol) => (
+					format!("`{name}`, a reference to a value it doesn't copy"),
 					format!(
 						"keep the task and await it, or copy what it needs from `{name}` with `let` before the `start`"
 					),

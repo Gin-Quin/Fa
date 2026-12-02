@@ -354,9 +354,12 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					arguments.push(lowered.value.expect("a receiver").into());
 				}
 				Argument::Given(argument) => {
-					let lowered = evaluated[&position];
-					// a task moves into the callee, which owns it
-					let lowered = self.give_task(lowered, *argument)?;
+					let mut lowered = evaluated[&position];
+					// a task moves into a callee that owns it (not a generic
+					// instance's parameter of a type parameter, which borrows)
+					if self.is_moved_parameter(function.info.params[position].symbol) {
+						lowered = self.give_task(lowered, *argument)?;
+					}
 					let lowered =
 						self.convert_argument(&function, lowered, repr, argument.index())?;
 					arguments.push(lowered.value.expect("an argument").into());

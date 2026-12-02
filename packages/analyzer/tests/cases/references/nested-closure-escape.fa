@@ -15,7 +15,7 @@ for index in 0..2 {
 function run = () mutates readers => {
 	mutable owned = [4, 9]
 	for item in owned {
-		readers.push(() => [1].map((other) => other + item).sum()) -- error: MEM004, MEM004
+		readers.push(() => [1].map((other) => other + item).sum()) -- error: MEM004
 	}
 	owned = []
 }

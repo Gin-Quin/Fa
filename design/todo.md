@@ -51,6 +51,8 @@ The single list of open work, in the order of [the journal's Next roadmap](journ
 - **Review m3 refactoring.** Split the long `readonly_table`, `build_composition_body`, `lower_function_body`, `builtin_call` and `for_items` by responsibility, preserving their tested behavior. See the lead's `trunk-merge-review.md`.
 
 
+- **`fa format` is not idempotent on a long call whose argument is a record literal followed by a trailing comment (found by the lead while landing wave I, 2026-12-02).** `console.log(siblingThroughDestructuredBinding(Paired { either = Pair { item = Item { count = 3 }, weight = 1 }, tasks = [start compute(1)] })) -- prints: 3` is broken one way by the first pass (`console.log(\n\tf(Paired {…})\n) -- prints: 3`) and another by the second (`console.log(f(Paired {\n\t\t\t…\n\t\t})) -- prints: 3`), which is then a fixed point. The corpus test caught it on `advanced/14-async/moved-owner-still-read.fa`, landed in its formatted form. The formatter must reach its fixed point in one pass: a fixture with the original line, `fa format --check` twice.
+
 ## 2. Language semantics
 
 ### Strings first: UTF-16 semantics over UTF-8 storage

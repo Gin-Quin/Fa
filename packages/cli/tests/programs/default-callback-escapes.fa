@@ -34,3 +34,30 @@ for index in 1..3 {
 -- prints: 11
 -- prints: 21
 -- prints: 21
+function fromPattern = (value: Integer): Callback => {
+	let holder: { read: Callback? } = { read = none }
+	let { read = () => value } = holder
+	read
+}
+function forwardPattern = (first: Callback): Callback => {
+	let holder: { read: Callback? } = { read = none }
+	let { read = first } = holder
+	read
+}
+function callPattern = (first: Callback): Integer => {
+	let holder: { read: Callback? } = { read = none }
+	let { read = first } = holder
+	read()
+}
+let patternFirst = fromPattern(50)
+let patternSecond = forwardPattern(first = () => 60)
+console.log(patternFirst(), patternSecond()) -- prints: 50 60
+for index in 1..3 {
+	mutable counted = index * 10
+	console.log(callPattern(first = () => {
+		counted += 1
+		counted
+	}), counted)
+}
+-- prints: 11 11
+-- prints: 21 21

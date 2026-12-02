@@ -39,3 +39,10 @@ function later = (): Give => {
 }
 keep()
 let _kept = later()
+function fromPattern = (): Give => {
+	let task = start compute(5)
+	let holder: { give: Give? } = { give = none }
+	let { give = () => task } = holder -- error: MEM003
+	give
+}
+let _patterned = fromPattern()

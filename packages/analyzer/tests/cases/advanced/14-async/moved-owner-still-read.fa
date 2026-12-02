@@ -1,0 +1,66 @@
+-- the twins of moved-owner-still-read-errors.fa: a reference used only
+-- before the move, a started block awaited before it; and a value that can
+-- be copied, in every refused shape: it is copied where a later reader
+-- still reads it (the liveness's pin), with the same output on every engine
+type Holder = { tasks: Array<Task<Integer>> }
+type Numbers = { values: Array<Integer> }
+async function compute = (value: Integer): Integer => value + 1
+function take = (tasks: Array<Task<Integer>>): Integer => tasks.length
+function run = (work: () => Integer): Integer => work()
+function aliasBefore = (tasks: Array<Task<Integer>>): Integer => {
+	use view = tasks
+	console.log(view.length)
+	let other = tasks
+	other.length
+}
+async function startedAwaited = (tasks: Array<Task<Integer>>): Integer => {
+	let counter = start do { tasks.length }
+	let counted = await counter
+	let other = tasks
+	counted + other.length
+}
+function copiedAlias = (values: Array<Integer>): Integer => {
+	use view = values
+	let other = values
+	other.length + view.length
+}
+async function copiedStarted = (values: Array<Integer>): Integer => {
+	let counter = start do { values.length }
+	mutable other = values
+	other.push(4)
+	other.length + await counter
+}
+function copiedWatch = (values: Array<Integer>): Numbers => {
+	watch {
+		console.log(values.length)
+	}
+	Numbers { values }
+}
+function copiedDerived = (values: Array<Integer>): Numbers => {
+	derived count = values.length
+	let numbers = Numbers { values }
+	console.log(count)
+	numbers
+}
+function copiedFunctionValue = (values: Array<Integer>): Integer => {
+	function count = (): Integer => values.length
+	let counter = count
+	mutable other = values
+	other.push(4)
+	other.length + run(counter)
+}
+let moduleValues = [1, 2, 3]
+function countModuleValues = (): Integer => moduleValues.length
+mutable movedModuleValues = moduleValues
+movedModuleValues.push(4)
+console.log(movedModuleValues.length, countModuleValues()) -- prints: 4 3
+console.log(aliasBefore([start compute(1)])) -- prints: 1
+-- prints: 1
+console.log(await startedAwaited([start compute(1), start compute(2)])) -- prints: 4
+console.log(copiedAlias([1, 2, 3])) -- prints: 6
+console.log(await copiedStarted([1, 2, 3])) -- prints: 7
+console.log(copiedWatch([1, 2]).values.length) -- prints: 2
+-- prints: 2
+console.log(copiedDerived([1, 2, 3]).values.length) -- prints: 3
+-- prints: 3
+console.log(copiedFunctionValue([1, 2, 3])) -- prints: 7

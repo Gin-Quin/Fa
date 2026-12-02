@@ -1,0 +1,75 @@
+-- moving a value invalidates the references into it, like any other
+-- operation that invalidates (REF001), and a value that can't be copied
+-- can't move while a delayed reader still reads it: a started block not
+-- awaited yet (REF013), a `watch` or `derived` body, a function used as a
+-- value or a function reading a module-level value (MEM002)
+type Holder = { tasks: Array<Task<Integer>> }
+async function compute = (value: Integer): Integer => value + 1
+function take = (tasks: Array<Task<Integer>>): Integer => tasks.length
+function run = (work: () => Integer): Integer => work()
+function aliasBefore = (tasks: Array<Task<Integer>>): Integer => {
+	use view = tasks
+	let other = tasks
+	console.log(other.length)
+	view.length                          -- error: REF001
+}
+function aliasOfLocal = (): Integer => {
+	let tasks = [start compute(1)]
+	use view = tasks
+	let holder = Holder { tasks }
+	holder.tasks.length + view.length    -- error: REF001
+}
+function aliasOfArgument = (tasks: Array<Task<Integer>>): Integer => {
+	use view = tasks
+	console.log(take(tasks))
+	view.length                          -- error: REF001
+}
+function aliasOfField = (holder: Holder): Integer => {
+	use view = holder.tasks
+	let other = holder.tasks
+	other.length + view.length           -- error: REF001
+}
+function aliasOnOneBranch = (tasks: Array<Task<Integer>>, flag: Boolean): Integer => {
+	use view = tasks
+	if flag {
+		console.log(take(tasks))
+		return 0
+	}
+	if flag {
+		console.log(take(tasks))
+	}
+	view.length                          -- error: REF002
+}
+async function startedBefore = (tasks: Array<Task<Integer>>): Integer => {
+	let counter = start do { tasks.length }
+	let other = tasks                    -- error: REF013
+	console.log(other.length)
+	await counter
+}
+function watchBefore = (tasks: Array<Task<Integer>>): Holder => {
+	watch {
+		console.log(tasks.length)
+	}
+	Holder { tasks }                     -- error: MEM002
+}
+function derivedBefore = (tasks: Array<Task<Integer>>): Holder => {
+	derived count = tasks.length
+	let holder = Holder { tasks }        -- error: MEM002
+	console.log(count)
+	holder
+}
+function functionValueBefore = (tasks: Array<Task<Integer>>): Integer => {
+	function count = (): Integer => tasks.length
+	let counter = count
+	let other = tasks                    -- error: MEM002
+	console.log(other.length)
+	run(counter)
+}
+let moduleTasks = [start compute(1)]
+function countModuleTasks = (): Integer => moduleTasks.length
+let movedModuleTasks = moduleTasks       -- error: MEM002
+console.log(movedModuleTasks.length, countModuleTasks())
+console.log(aliasBefore([start compute(1)]), aliasOfLocal(), aliasOfArgument([start compute(1)]))
+console.log(aliasOfField(Holder { tasks = [start compute(1)] }), aliasOnOneBranch([start compute(1)], false))
+console.log(await startedBefore([start compute(1)]), watchBefore([]).tasks.length)
+console.log(derivedBefore([]).tasks.length, functionValueBefore([]))

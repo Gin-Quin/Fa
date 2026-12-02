@@ -97,7 +97,7 @@ impl Walker<'_> {
 	/// Whether `n` (a lambda or a name) is in a direct position (decided by
 	/// Fable, 2026-12-02): the callee or an argument of a call, through
 	/// parentheses, `try`, a named argument and the value of a `do` block; or
-	/// the value of a `function` declaration, which is not a use. A closure
+	/// the lambda of a `function` declaration, which is not a use. A closure
 	/// used anywhere else copies.
 	pub(crate) fn is_direct_use(&self, n: NodeId) -> bool {
 		let mut node = n;
@@ -121,12 +121,10 @@ impl Walker<'_> {
 				// `read<Integer>` is the function, not a call of it
 				View::Call { .. } if self.is_generic_application(parent) => {}
 				View::Call { .. } => return true,
-				// the value of a `function` declaration: its own lambda, or
-				// another function it renames (its uses are the alias's)
+				// the value of a `function` declaration is its own lambda; a
+				// function it renames is used as a value (it copies)
 				View::Function { .. } | View::ExportFunction { .. } => {
-					return matches!(self.view(n), View::Lambda { .. })
-						|| matches!(self.a.resolution(n), Resolution::Local(symbol)
-							if self.a.symbols.symbol(symbol).kind == SymbolKind::Function);
+					return matches!(self.view(n), View::Lambda { .. });
 				}
 				_ => return false,
 			}

@@ -1,5 +1,5 @@
 -- file: main.foreign.fa
--- A parameter named anywhere but as a callee or a direct argument is stored (closed forms, decided by Fable, 2026-12-02): a callback given to it escapes, and can't own a unique value (MEM003). The ways of naming it: a shorthand field, a template, a spread, a composition (`then`), another parameter's default value, a local alias, a `function` alias, an argument of a started call; a generic application (`read<Integer>`) is the function, not a call of it; a lambda given to a started call is borrowed by the task (CONC018)
+-- A parameter named anywhere but as a callee or a direct argument is stored (closed forms, decided by Fable, 2026-12-02): a callback given to it escapes, and can't own a unique value (MEM003). The ways of naming it: a shorthand field, a template, a spread, a composition (`then`), another parameter's default value, a local alias, a `function` alias, an argument of a started call; a block-level function renamed by `function alias = read` is used as a value, so it copies and is checked at the rename (MEM003, MEM004); a generic application (`read<Integer>`) is the function, not a call of it; a lambda given to a started call is borrowed by the task (CONC018)
 type Callback = () => Integer
 type Resource = { value: Integer, function destroy = (self) => console.log("drop {self.value}") }
 type Holder = { read: Callback }
@@ -78,4 +78,18 @@ function makeKeptApplied = (): Reader => {
 	let resource = Resource { value = 12 }
 	function read = <T>(_value: T): Integer => resource.value
 	keepReader(read<Integer>) -- error: MEM003
+}
+function applyRead = (read: Callback): Integer => read()
+function makeRenamedLocal = (): Callback => {
+	let resource = Resource { value = 13 }
+	function read = (): Integer => resource.value
+	function alias = read -- error: MEM003
+	() => applyRead(alias)
+}
+function makeRenamedReference = (): Callback => {
+	mutable values: Array<Integer> = [14]
+	use first = values[0]
+	function read = (): Integer => first
+	function alias = read -- error: MEM004
+	() => applyRead(alias)
 }

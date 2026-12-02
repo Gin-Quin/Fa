@@ -68,3 +68,51 @@ function throughInner = () => {
 	}
 	values.clear()
 }
+-- the function outside the block stays found behind helpers declared inside it, on every path (review round 7)
+function twoInside = () => {
+	mutable values = [10]
+	use value = values[0]
+	function outside = (): Integer => value
+	start do { -- error: CONC017
+		function first = (): Integer => outside()
+		function second = (): Integer => first()
+		console.log(second())
+	}
+	values.clear()
+}
+function threeInside = () => {
+	mutable values = [10]
+	use value = values[0]
+	function outside = (): Integer => value
+	start do { -- error: CONC017
+		function first = (): Integer => outside()
+		function second = (): Integer => first()
+		function third = (): Integer => second()
+		console.log(third())
+	}
+	values.clear()
+}
+function insideFirst = () => {
+	mutable values = [10]
+	use value = values[0]
+	function outside = (): Integer => value
+	start do { -- error: CONC017
+		function inside = (): Integer => value
+		function mixed = (): Integer => inside() + outside()
+		function last = (): Integer => mixed()
+		console.log(last())
+	}
+	values.clear()
+}
+function outsideFirst = () => {
+	mutable values = [10]
+	use value = values[0]
+	function outside = (): Integer => value
+	start do { -- error: CONC017
+		function inside = (): Integer => value
+		function mixed = (): Integer => outside() + inside()
+		function last = (): Integer => mixed()
+		console.log(last())
+	}
+	values.clear()
+}

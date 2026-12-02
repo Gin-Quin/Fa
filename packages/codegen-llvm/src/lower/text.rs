@@ -111,6 +111,26 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	/// Whether evaluating an expression runs no code that could change a
 	/// place: no call, no assignment, only reads and operators.
 	fn is_inert(&self, node: NodeId) -> bool {
+		self.reads_or_operates(node)
+			&& fa_analyzer::syntax::children(self.tree, node).all(|child| self.is_inert(child))
+	}
+
+	/// Whether evaluating an expression runs no code at all and never
+	/// fails: an inert expression that reads no derived value (its
+	/// computation runs when it is read) and has no part that can fail
+	/// with an error (`CAN_FAIL`).
+	fn is_quiet(&self, node: NodeId) -> bool {
+		self.reads_or_operates(node)
+			&& !self
+				.flags(node)
+				.contains(fa_analyzer::analysis::NodeFlags::CAN_FAIL)
+			&& !matches!(self.analysis.resolution(node), Resolution::Local(symbol)
+				if self.analysis.symbols.symbol(symbol).kind == fa_analyzer::symbols::SymbolKind::Derived)
+			&& fa_analyzer::syntax::children(self.tree, node).all(|child| self.is_quiet(child))
+	}
+
+	/// Whether a node is a literal, a read or an operator (not its operands).
+	fn reads_or_operates(&self, node: NodeId) -> bool {
 		matches!(
 			self.view(node),
 			View::Integer(_)
@@ -128,7 +148,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				| View::Comparison { .. }
 				| View::Logic { .. }
 				| View::Not(_)
-		) && fa_analyzer::syntax::children(self.tree, node).all(|child| self.is_inert(child))
+		)
 	}
 
 	/// The index of the last part of a template that may run code.
@@ -1567,16 +1587,16 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		}
 		// a part whose function builds its result in the destination
 		// (`destination.rs`, never throws): the parts are appended one after
-		// the other, when nothing else runs code (an argument or another
-		// part could read the destination, or throw, after it grew)
+		// the other, when nothing else runs code or fails (an argument or
+		// another part could read the destination, or throw, after it grew)
 		let mut builds_in_destination = false;
 		let streams = parts.iter().all(|part| match part {
 			TemplatePart::Text(_) => true,
 			TemplatePart::Expression(node) if self.destination_call(node, place).is_some() => {
 				builds_in_destination = true;
-				fa_analyzer::syntax::children(self.tree, node).all(|child| self.is_inert(child))
+				fa_analyzer::syntax::children(self.tree, node).all(|child| self.is_quiet(child))
 			}
-			TemplatePart::Expression(node) => self.is_inert(node),
+			TemplatePart::Expression(node) => self.is_quiet(node),
 		});
 		if independent && streams && builds_in_destination {
 			for part in parts.iter() {

@@ -37,3 +37,29 @@ console.log(streamed)
 -- prints: caught
 -- prints: caught
 -- prints: start first! start
+
+-- an index that throws, as a later part or as an argument of a later such
+-- part
+function indexed = (index: Integer): String => {
+	let words = ["word"]
+	mutable out = "start"
+	do {
+		out += " {built("first")} {built(words[index])}"
+	} catch _ => console.log("caught")
+	do {
+		out += " {built("second")} {words[index]}"
+	} catch _ => console.log("caught")
+	out
+}
+console.log(indexed(5))
+-- prints: caught
+-- prints: caught
+-- prints: start
+console.log(indexed(0)) -- prints: start first! word! second! word
+
+-- a derived value of the destination, read by a later part: reading it
+-- computes it
+state observed = "start"
+derived observedLength = observed.length
+observed += " {built("first")} {observedLength}"
+console.log(observed) -- prints: start first! 5

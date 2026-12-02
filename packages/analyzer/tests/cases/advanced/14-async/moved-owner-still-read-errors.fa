@@ -145,6 +145,20 @@ function derivedReadsThroughRenamedBinding = (either: Nested | Empty): Integer =
 		Empty => 0
 	}
 }
+type Shape = Union { Point, Segment = Tuple<Integer, Integer> }
+type Drawn = { shape: Shape, tasks: Array<Task<Integer>> }
+function watchReadsThroughTupleBinding = (drawn: Drawn): Integer => {
+	when drawn.shape is {
+		Shape.Segment as (first, last) => {
+			watch {
+				console.log(first + last)
+			}
+			let other = drawn                -- error: MEM002
+			0
+		}
+		Shape.Point => 0
+	}
+}
 function takeCounted = (counted: Array<Counted>): Integer => counted.length
 function watchReadsThroughLoopItem = (all: Array<Counted>): Integer => {
 	for counted in all {

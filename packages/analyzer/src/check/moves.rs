@@ -202,9 +202,16 @@ impl Walker<'_> {
 				self.pattern_binding_places.insert(item.symbol, places);
 			}
 		}
-		// Tuple pattern bindings (`Shape.Segment as (a, b)`) publish `PatternInfo`.
+		// Tuple pattern bindings (`Shape.Segment as (a, b)`) publish `PatternInfo`:
+		// each designates a part of the subject (the whole subject, here)
 		if bound.is_empty() {
 			self.collect_pattern_symbols(binding, &mut bound);
+			if !subject_places.is_empty() {
+				for &symbol in &bound {
+					self.pattern_binding_places
+						.insert(symbol, subject_places.clone());
+				}
+			}
 		}
 		for symbol in bound {
 			let entry = self.pattern_binding_roots.entry(symbol).or_default();

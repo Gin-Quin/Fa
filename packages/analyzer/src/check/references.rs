@@ -1996,22 +1996,17 @@ impl Walker<'_> {
 			.and_then(|info| info.symbol)
 			.filter(|&declared| self.is_captured(declared));
 		for symbol in captures {
-			// every function outside the caller it goes through, the nearest
-			// and those the called function reached it through
-			let through: SmallVec<[SymbolId; 2]> = outer
-				.into_iter()
-				.chain(self.reached_through(function, symbol))
-				.collect();
-			if self.is_captured(symbol)
-				&& let Some(cx) = self.body.functions.last_mut()
-			{
-				if !cx.captures.contains(&symbol) {
+			if self.is_captured(symbol) {
+				if let Some(cx) = self.body.functions.last_mut()
+					&& !cx.captures.contains(&symbol)
+				{
 					cx.captures.push(symbol);
 				}
-				for through in through {
-					if !cx.called_captures.contains(&(symbol, through)) {
-						cx.called_captures.push((symbol, through));
-					}
+				for through in outer
+					.into_iter()
+					.chain(self.reached_through(function, symbol))
+				{
+					self.note_called_capture(symbol, through);
 				}
 			}
 			// a captured task (worker's handle, resource) moved away since
@@ -2139,19 +2134,55 @@ impl Walker<'_> {
 			|| self.iterator_locals.contains_key(&symbol)
 	}
 
-	/// The local functions declared outside the current function through
-	/// which `function` reaches its capture `symbol` (`FnCx::called_captures`).
-	fn reached_through(
-		&self,
-		function: NodeId,
-		symbol: SymbolId,
-	) -> impl Iterator<Item = SymbolId> + '_ {
+	/// The local function declared outside the current function through
+	/// which `function` reaches its capture `symbol`, if any
+	/// (`FnCx::called_captures`).
+	fn reached_through(&self, function: NodeId, symbol: SymbolId) -> Option<SymbolId> {
 		self.called_captures
-			.get(&function)
-			.into_iter()
-			.flatten()
-			.filter(move |&&(captured, through)| captured == symbol && self.is_captured(through))
+			.get(&function)?
+			.iter()
+			.find(|&&(captured, through)| captured == symbol && self.is_captured(through))
 			.map(|&(_, through)| through)
+	}
+
+	/// Notes that the current function reaches its capture `symbol` through
+	/// the local function `through`, declared outside it. One function is
+	/// kept per capture, the outermost: every function a call reaches is
+	/// declared in a scope around the caller, so the outermost one stays
+	/// outside every function the others are outside of.
+	pub(crate) fn note_called_capture(&mut self, symbol: SymbolId, through: SymbolId) {
+		let Some(cx) = self.body.functions.last() else {
+			return;
+		};
+		let index = cx
+			.called_captures
+			.iter()
+			.position(|&(captured, _)| captured == symbol);
+		let through = match index {
+			Some(index) => self.outermost(cx.called_captures[index].1, through),
+			None => through,
+		};
+		let Some(cx) = self.body.functions.last_mut() else {
+			return;
+		};
+		match index {
+			Some(index) => cx.called_captures[index].1 = through,
+			None => cx.called_captures.push((symbol, through)),
+		}
+	}
+
+	/// Of two symbols declared in scopes around the same code, the one
+	/// declared in the outer scope.
+	fn outermost(&self, first: SymbolId, second: SymbolId) -> SymbolId {
+		let outer = self.a.symbols.symbol(second).scope;
+		let mut current = Some(self.a.symbols.symbol(first).scope);
+		while let Some(scope) = current {
+			if scope == outer {
+				return second;
+			}
+			current = self.a.symbols.scope(scope).parent;
+		}
+		first
 	}
 
 	/// `REF001`/`REF002` when the reference `symbol`, read at `n` (or by the

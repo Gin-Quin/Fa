@@ -3100,12 +3100,8 @@ impl Walker<'_> {
 		}
 		// a function it calls stays outside the parent only if declared there
 		for &(symbol, through) in &cx.called_captures {
-			if self.is_captured(symbol)
-				&& self.is_captured(through)
-				&& let Some(parent) = self.body.functions.last_mut()
-				&& !parent.called_captures.contains(&(symbol, through))
-			{
-				parent.called_captures.push((symbol, through));
+			if self.is_captured(symbol) && self.is_captured(through) {
+				self.note_called_capture(symbol, through);
 			}
 		}
 		let writes: Vec<(SymbolId, NodeId)> = cx

@@ -831,6 +831,19 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let item = self.item_repr(item_type, node)?;
 		let value = self.owned_as(value, item, source)?;
 		let array = array.value.expect("an array").into_pointer_value();
+		self.push_item(array, (item_type, item), value, node, receiver)
+	}
+
+	/// Stores `value` (of the item's representation) after the last item of
+	/// `array` as it is: the array owns it if it was owned.
+	pub(crate) fn push_item(
+		&mut self,
+		array: PointerValue<'ctx>,
+		(item_type, item): (TypeId, Repr),
+		value: Val<'ctx>,
+		node: NodeId,
+		receiver: Option<PointerValue<'ctx>>,
+	) -> Result<(), Error> {
 		if self.reserved_pushes.contains_key(&node) {
 			// room was reserved before the loop: no capacity check
 			let (items, length) = self.array_parts(array)?;

@@ -374,7 +374,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					arguments.push(self.context.bool_type().const_zero().into());
 				}
 				Argument::Variadic(values) => {
-					let Some(array) = self.variadic_array(repr, values, node)? else {
+					let owned = self.is_moved_parameter(function.info.params[position].symbol);
+					let Some(array) = self.variadic_array(repr, values, node, owned)? else {
 						return Ok(Val::never());
 					};
 					arguments.push(array.value.expect("an array").into());
@@ -1530,12 +1531,17 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	}
 
 	/// The array a variadic parameter collects: the values, and the items of
-	/// the spread collections (`...numbers`), in order.
+	/// the spread collections (`...numbers`), in order. A callee that owns
+	/// the parameter (`owned`, `is_moved_parameter`) owns the array and the
+	/// items, taken. One that borrows it reads the items where they are, as
+	/// for a parameter: the array holds them as they are, the temporaries
+	/// among them stay the statement's, and only its storage is freed.
 	fn variadic_array(
 		&mut self,
 		repr: Repr,
 		values: &[NodeId],
 		node: NodeId,
+		owned: bool,
 	) -> Result<Option<Val<'ctx>>, Error> {
 		let Repr::Array(item_type) = repr else {
 			return Err(self.unsupported(node.index(), "this variadic parameter"));
@@ -1545,6 +1551,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let count = i64.const_int(values.len() as u64, false);
 		let array = self.new_array(item, i64.const_zero(), count)?;
 		let array_value = Val::new(repr, array);
+		let size = self.item_size(item)?;
 		for &value in values {
 			match self.view(value) {
 				View::Spread(inner) => {
@@ -1557,10 +1564,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 						Repr::Set(_) | Repr::Map(_) => self.array_of_table(spread, repr, inner)?,
 						_ => spread,
 					};
-					let size = inkwell::types::BasicType::size_of(&self.llvm_type(item))
-						.expect("a sized item");
-					let size = self.builder.build_int_cast(size, i64, "")?;
-					if self.needs_drop(item) {
+					if owned && self.needs_drop(item) {
 						// each item copied
 						let source = spread.value.expect("an array").into_pointer_value();
 						let (_, length) = self.array_parts(source)?;
@@ -1583,11 +1587,26 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					if lowered.repr == Repr::Never {
 						return Ok(None);
 					}
-					self.array_push(array_value, lowered, value, Some(value))?;
+					if owned {
+						self.array_push(array_value, lowered, value, Some(value))?;
+						continue;
+					}
+					// a value converted to the item's representation is a
+					// temporary of the statement
+					let lowered = match lowered.repr == item {
+						true => lowered,
+						false => self.fresh(self.owned_as(lowered, item, Some(value))?),
+					};
+					self.push_item(array, (item_type, item), lowered, value, None)?;
 				}
 			}
 		}
-		Ok(Some(self.fresh(array_value)))
+		if !owned {
+			self.cleanups
+				.borrow_mut()
+				.push(super::ownership::Cleanup::Shallow(array, size));
+		}
+		Ok(Some(array_value))
 	}
 
 	/// A method of strings: the receiver, then the arguments, in order.

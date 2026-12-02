@@ -117,11 +117,16 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				// the variable itself, or the place a reference designates, in
 				// that place's layout (an entry, a row, a nullable address;
 				// `nullable_references` records the last, read by the body)
-				let repr = self.shared_reference_repr(symbol, data.decl_node)?;
 				let pointer = self
 					.builder
 					.build_load(self.pointer_type(), pointer, "")?
 					.into_pointer_value();
+				if self.is_derived(symbol) {
+					// the slot of its observer, read by `derived_read`
+					self.derived_nodes.insert(symbol, pointer);
+					continue;
+				}
+				let repr = self.shared_reference_repr(symbol, data.decl_node)?;
 				saved.push((symbol, self.slots.insert(symbol, Slot { pointer, repr })));
 				continue;
 			}
@@ -245,6 +250,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		} else if by_reference {
 			let structure = self.environment_type(captures, true)?;
 			let pointer = self.alloca_type(structure.into(), "environment")?;
+			self.keep_in_frame(pointer);
 			let (drop, copy) = self.shared_environment_functions();
 			for (index, function) in [drop, copy].into_iter().enumerate() {
 				let field = self
@@ -254,13 +260,24 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					.build_store(field, function.as_global_value().as_pointer_value())?;
 			}
 			for (index, &symbol) in captures.iter().enumerate() {
-				let slot = self.slot_of(symbol, node)?;
+				let variable = if self.is_derived(symbol) {
+					self.derived_slot(symbol)?
+				} else {
+					self.slot_of(symbol, node)?.pointer
+				};
 				let field =
 					self.builder
 						.build_struct_gep(structure, pointer, index as u32 + 2, "")?;
-				self.builder.build_store(field, slot.pointer)?;
+				self.builder.build_store(field, variable)?;
 			}
 			pointer
+		} else if captures.iter().any(|&symbol| self.is_derived(symbol)) {
+			// its observer computes from the locals of a function that may
+			// have returned when the function value runs
+			return Err(self.unsupported(
+				node.index(),
+				"a function value that keeps a `derived` value of a function",
+			));
 		} else {
 			let structure = self.environment_type(captures, false)?;
 			let pointer = self.allocate(structure.size_of().expect("a sized environment"))?;

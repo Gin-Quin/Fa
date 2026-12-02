@@ -453,10 +453,10 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		declaration: NodeId,
 		params: &[SymbolId],
 	) -> Result<(), Error> {
-		// the slots of another function's locals are not this one's
+		// the slots of another function's locals are not this one's (its
+		// captured derived values are bound before: `bind_captures`)
 		self.param_sources.clear();
 		self.reactive_sources.retain(|_, slot| is_global(*slot));
-		self.derived_nodes.retain(|_, slot| is_global(*slot));
 		if !self.reactive_callee(declaration) {
 			return Ok(());
 		}
@@ -872,8 +872,13 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		Ok(Val::void())
 	}
 
+	/// Whether a local is a derived value (read through its observer).
+	pub(crate) fn is_derived(&self, symbol: SymbolId) -> bool {
+		self.analysis.symbols.symbol(symbol).kind == SymbolKind::Derived
+	}
+
 	/// The slot holding the node of a derived value.
-	fn derived_slot(&mut self, symbol: SymbolId) -> Result<PointerValue<'ctx>, Error> {
+	pub(crate) fn derived_slot(&mut self, symbol: SymbolId) -> Result<PointerValue<'ctx>, Error> {
 		if let Some(&slot) = self.derived_nodes.get(&symbol) {
 			return Ok(slot);
 		}
@@ -1019,6 +1024,6 @@ impl<'ctx> Lowering<'_, 'ctx> {
 }
 
 /// Whether a pointer is a global (not an alloca of a function).
-fn is_global(pointer: PointerValue<'_>) -> bool {
+pub(super) fn is_global(pointer: PointerValue<'_>) -> bool {
 	pointer.as_instruction_value().is_none()
 }

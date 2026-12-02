@@ -359,7 +359,11 @@ impl Walker<'_> {
 							TypeId::UNKNOWN
 						}),
 					_ => {
+						// the operand is not evaluated: the flow after it is the
+						// flow before it (a function named there doesn't run)
+						let flow = self.body.flow.clone();
 						let ty = self.check(argument, None);
+						self.body.flow = flow;
 						// the declared type, without the facts known here
 						// (`if value is String`: still the union)
 						let declared = match self.a.resolution(argument) {

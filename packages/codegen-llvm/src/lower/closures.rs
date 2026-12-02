@@ -9,7 +9,6 @@
 //! environment. Calling a function value is an indirect call, with the
 //! signature of the value's own type.
 
-use fa_analyzer::analysis::FnInfo;
 use fa_analyzer::ids::{NodeId, SymbolId, TypeId};
 use fa_analyzer::symbols::{Resolution, SymbolKind};
 use fa_analyzer::syntax::View;
@@ -353,17 +352,24 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		Ok((place != copy).then_some(copy))
 	}
 
-	/// Whether a function sees the variables it captures themselves: given
-	/// directly to a call (a callback, or a local function) and not
-	/// escaping; else it copies them.
-	pub(crate) fn captures_by_reference(&self, info: &FnInfo) -> bool {
-		let given_to_call = info.declaration.is_some() || {
-			let parent = self.parents().get(info.lambda.index()).copied();
-			parent.is_some_and(|parent| {
+	/// Whether a function (its `lambda` node, `declared` with `function`)
+	/// sees the variables it captures themselves: a local function, or a
+	/// lambda given to a call (a callback, or called at once, through
+	/// parentheses), that doesn't escape; else it copies them.
+	pub(crate) fn captures_by_reference(&self, lambda: NodeId, declared: bool) -> bool {
+		let mut node = lambda.index();
+		let mut parent = self.parents().get(node).copied();
+		while let Some(group) = parent.filter(|&group| {
+			group != usize::MAX && matches!(self.view(NodeId::new(group)), View::Group(_))
+		}) {
+			node = group;
+			parent = self.parents().get(node).copied();
+		}
+		let given_to_call = declared
+			|| parent.is_some_and(|parent| {
 				parent != usize::MAX && matches!(self.view(NodeId::new(parent)), View::Call { .. })
-			})
-		};
-		!self.analysis.escapes.contains(&info.lambda) && given_to_call
+			});
+		!self.analysis.escapes.contains(&lambda) && given_to_call
 	}
 
 	/// The value of a captured local in the layout of its type: a reference

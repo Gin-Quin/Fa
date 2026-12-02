@@ -68,6 +68,11 @@ console.log(await nested(Outer { mixed = mixed(80, 15), count = 3 }))
 function same = (mixed: Mixed): Mixed => mixed
 let moved = same(Mixed { task = start compute(90), handle = Handle { descriptor = 16 } })
 console.log(moved.handle.descriptor) -- prints: 16
+-- a whole consumed parameter returned under a condition: its drop flag
+-- is declared where the drop at the end of the function sees it
+function maybe = (mixed: Mixed, flag: Boolean): Mixed? => if flag { mixed } else { none }
+let dropped = maybe(mixed(100, 17), false)   -- prints: closed 17
+console.log(dropped?.handle.descriptor ?? 0) -- prints: 0
 -- prints: closed 16
 -- prints: closed 9
 -- file: Handle.foreign.fa

@@ -275,3 +275,11 @@ Validated alone-ish on `integrate/j` (`FA_TEST_JOBS=4`, three engineers building
 - **Decided by the lead**: `use` of a `derived` value is an error (a `derived` value is computed when read, not a place; `language-reference.md`: `use` takes a place or a call that returns a reference); being implemented with the reactive captures task.
 
 Validated on `integrate/k` (`FA_TEST_JOBS=4`, load 20–25 from three engineers): 1,656 passed; three trivial CLI cases hit the 20-second limit under that load and passed alone; boundary, no-LLVM check, website green. `main` = `d2f36fd5`.
+
+## 2026-12-02, afternoon — A destructured parameter the callee consumes (E3f)
+
+- The bindings of a consumed parameter's pattern are owned by the function from its entry and move at their last use; a borrowed parameter's bindings borrow; defaults and rests are checked as copies; a default can't take a binding (`MEM002`); no spurious `W-DECL-2`. `({ tasks }: Holder) => tasks` prints `[2]` on every engine (native printed `[0]`).
+- **One owner per part at every failure point**: a taken pattern gives every incoming part its cleanup at its start, and a binding that takes a part takes its cleanup (compile-time bookkeeping only); bindings are made in source order for every pattern. The first cut's two-pass order (blocked after four rounds: failure paths in defaults, and `let` defaults out of source order natively) was replaced by a second engineer; net +71 non-test lines.
+- **Decided by the lead** (`decisions.md`, "The lead's answers to E3f"): the destruction order is the reverse order of declaration (bindings, then unbound parts); bindings under a resource borrow; a default may read the bindings written before it in its pattern, as in JavaScript (follow-up). Landed with its last round at `fix` on a pre-existing `E-DECL-1` only, recorded.
+
+Validated on `integrate/l` (`FA_TEST_JOBS=4`, two engineers building): 1,658 passed, 0 failed; boundary, no-LLVM check, website green. `main` = `0c87e6fe`.

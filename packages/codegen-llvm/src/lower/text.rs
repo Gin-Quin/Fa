@@ -136,7 +136,9 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		parts
 			.iter()
 			.enumerate()
-			.filter(|(_, part)| matches!(part, TemplatePart::Expression(node) if !self.is_inert(*node)))
+			.filter(
+				|(_, part)| matches!(part, TemplatePart::Expression(node) if !self.is_inert(*node)),
+			)
 			.map(|(index, _)| index)
 			.last()
 	}
@@ -152,10 +154,13 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			|| matches!(
 				value.repr,
 				Repr::Never
-					| Repr::Int(_) | Repr::Bool
-					| Repr::F64 | Repr::F32
+					| Repr::Int(_)
+					| Repr::Bool
+					| Repr::F64
+					| Repr::F32
 					| Repr::Percentage
-					| Repr::Enum(_) | Repr::None
+					| Repr::Enum(_)
+					| Repr::None
 			) {
 			return Ok(value);
 		}

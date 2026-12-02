@@ -194,7 +194,11 @@ impl Walker<'_> {
 		if bound.is_empty() {
 			self.collect_pattern_symbols(binding, &mut bound);
 		}
+		let places = self.places_of(subject);
 		for symbol in bound {
+			if !places.is_empty() {
+				self.pattern_binding_places.insert(symbol, places.clone());
+			}
 			let entry = self.pattern_binding_roots.entry(symbol).or_default();
 			for &root in &subject_roots {
 				if root != symbol && !entry.contains(&root) {

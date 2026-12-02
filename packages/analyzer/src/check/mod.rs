@@ -608,6 +608,8 @@ pub struct Walker<'s> {
 	pub(crate) storage_only_sites: rustc_hash::FxHashSet<NodeId>,
 	/// The subject root local(s) each `when ... as` `PatternBinding` aliases.
 	pub(crate) pattern_binding_roots: FxHashMap<SymbolId, smallvec::SmallVec<[SymbolId; 2]>>,
+	/// The places of the subject each such binding designates (`Walker::owner_places`).
+	pub(crate) pattern_binding_places: FxHashMap<SymbolId, Vec<PlaceId>>,
 	/// Point-of-use owner roots captured by each closure (`finish_captures`).
 	pub(crate) lambda_capture_roots: FxHashMap<NodeId, smallvec::SmallVec<[SymbolId; 2]>>,
 	/// Monotonic union of owner roots designated by each reference alias across
@@ -835,6 +837,7 @@ pub fn analyze(session: &mut Session, file: FileId) {
 		copy_sites: rustc_hash::FxHashSet::default(),
 		storage_only_sites: rustc_hash::FxHashSet::default(),
 		pattern_binding_roots: FxHashMap::default(),
+		pattern_binding_places: FxHashMap::default(),
 		lambda_capture_roots: FxHashMap::default(),
 		alias_all_roots: FxHashMap::default(),
 		let_bindings: Vec::new(),

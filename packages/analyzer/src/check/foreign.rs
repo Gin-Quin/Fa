@@ -1221,70 +1221,132 @@ impl Walker<'_> {
 		read
 	}
 
-	/// What the code of `reader` reads, in one walk: a chain of fields of an
-	/// owner reads its place; an owner alone reads the whole value, and so
-	/// does an alias read the owners it designates (`Walker::owner_roots`),
-	/// or a function (a local function, a value of a function type) the
-	/// owners its closures capture; a function value whose closures are not
-	/// known reads everything.
+	/// What the code of `reader` reads, in one walk: a name or a chain of
+	/// fields of one reads its places, as places of the owners they designate
+	/// (`Walker::owner_places`; the whole owners when they are not known); a
+	/// function (a local function, a value of a function type) reads the
+	/// owners its closures capture, whole; a function value whose closures
+	/// are not known reads everything.
 	fn reads_of(&mut self, reader: NodeId) -> ReaderReads {
 		let mut reads = ReaderReads::default();
 		let mut pending = vec![reader];
 		while let Some(node) = pending.pop() {
-			if let Some(root) = self.field_chain_root(node)
-				&& root != self.strip_groups(node)
-				&& let Resolution::Local(local) = self.a.resolution(root)
-			{
-				// through an alias: the owners it designates, whole unless the
-				// places are theirs (a `when … as` binding has its own)
-				let places = self.places_of(node);
-				for owner in self.owner_roots(local) {
-					let own = places
-						.iter()
-						.all(|&place| self.place_symbol(place) == Some(owner));
-					reads.add(owner, if own { &places } else { &[] });
-				}
+			let Some(root) = self.field_chain_root(node) else {
+				self.tree.nodes[node.index()]
+					.for_each_child(|child| pending.push(NodeId::new(child)));
 				continue;
-			}
-			if let Resolution::Local(symbol) = self.a.resolution(node) {
-				match self.read_through(node, symbol) {
-					Some(read) => {
-						for local in read {
-							for owner in self.owner_roots(local) {
-								reads.add(owner, &[]);
-							}
+			};
+			let Resolution::Local(local) = self.a.resolution(root) else {
+				continue;
+			};
+			match self.function_captures(node, local) {
+				Some(captures) => {
+					for capture in captures {
+						for owner in self.owner_roots(capture) {
+							reads.add(owner, &[]);
 						}
 					}
-					None => reads.everything = true,
+				}
+				None => reads.everything = true,
+			}
+			let places = self.places_of(node);
+			let mut owned: SmallVec<[PlaceId; 2]> = SmallVec::new();
+			for &place in &places {
+				let designated = self.owner_places(place);
+				if designated.is_empty() {
+					owned.clear();
+					break;
+				}
+				owned.extend(designated);
+			}
+			if owned.is_empty() {
+				for owner in self.owner_roots(local) {
+					reads.add(owner, &[]);
 				}
 			}
-			self.tree.nodes[node.index()].for_each_child(|child| pending.push(NodeId::new(child)));
+			for place in owned {
+				if let Some(owner) = self.place_symbol(place) {
+					reads.add(owner, &[place]);
+				}
+			}
 		}
 		reads
 	}
 
-	/// The locals that reading `symbol` at `node` reads whole: itself, and
-	/// what a local function or a function value's closures capture; `None`
-	/// when those closures are not known.
-	fn read_through(&mut self, node: NodeId, symbol: SymbolId) -> Option<Vec<SymbolId>> {
-		let data = self.a.symbols.symbol(symbol);
-		let captures = if data.kind == SymbolKind::Function {
-			let declaration = self.direct_function(symbol)?;
-			self.a.functions.get(&declaration)?.captures.clone()
-		} else if matches!(self.s.types.kind(data.ty), TypeKind::Function(_)) {
-			let origins = self.evaluated_origins(node);
-			if origins.opaque {
-				return None;
+	/// The places of owners `place` designates: a place rooted at an alias
+	/// (a `use`, a loop item, a `when … as` binding, a reference parameter)
+	/// is the place the alias designates with the same steps after it, until
+	/// the root is an owner. Empty when what an alias designates is not known.
+	fn owner_places(&mut self, place: PlaceId) -> SmallVec<[PlaceId; 2]> {
+		let mut owned = SmallVec::new();
+		let mut pending: SmallVec<[PlaceId; 2]> = smallvec::smallvec![place];
+		let mut visited: SmallVec<[SymbolId; 4]> = SmallVec::new();
+		while let Some(place) = pending.pop() {
+			// a reference parameter: its owner (references.rs)
+			let place = self.canonical_reference_place(place);
+			let Some(root) = self.place_symbol(place) else {
+				return SmallVec::new();
+			};
+			let targets = match self.a.symbols.symbol(root).kind {
+				SymbolKind::Use
+				| SymbolKind::MutableUse
+				| SymbolKind::LoopVariable { copy: false } => self.symbol_places(root),
+				SymbolKind::PatternBinding => self
+					.pattern_binding_places
+					.get(&root)
+					.cloned()
+					.unwrap_or_default(),
+				_ => {
+					owned.push(place);
+					continue;
+				}
+			};
+			if visited.contains(&root) {
+				return SmallVec::new();
 			}
-			(origins.closures.iter())
-				.filter_map(|closure| closure.callable.local())
-				.filter_map(|closure| self.a.functions.get(&closure))
-				.flat_map(|info| info.captures.iter().copied())
-				.collect()
-		} else {
-			Vec::new()
-		};
-		Some(captures.into_iter().chain([symbol]).collect())
+			visited.push(root);
+			let steps = self.place_steps(place);
+			let mut known = false;
+			for target in targets {
+				if self.place_symbol(target) == Some(root) {
+					continue;
+				}
+				known = true;
+				let mut target = target;
+				for &step in &steps {
+					target = self.places.child(target, step);
+				}
+				pending.push(target);
+			}
+			if !known {
+				return SmallVec::new();
+			}
+		}
+		owned
+	}
+
+	/// The locals reading `symbol` at `node` may run code over: what a local
+	/// function or a function value's closures capture (none for any other
+	/// value); `None` when those closures are not known.
+	fn function_captures(&mut self, node: NodeId, symbol: SymbolId) -> Option<Vec<SymbolId>> {
+		let data = self.a.symbols.symbol(symbol);
+		if data.kind == SymbolKind::Function {
+			let declaration = self.direct_function(symbol)?;
+			return Some(self.a.functions.get(&declaration)?.captures.clone());
+		}
+		if !matches!(self.s.types.kind(data.ty), TypeKind::Function(_)) {
+			return Some(Vec::new());
+		}
+		let origins = self.evaluated_origins(node);
+		if origins.opaque {
+			return None;
+		}
+		let captures = (origins.closures.iter())
+			.filter_map(|closure| closure.callable.local())
+			.filter_map(|closure| self.a.functions.get(&closure))
+			.flat_map(|info| info.captures.iter().copied())
+			.collect();
+		Some(captures)
 	}
 
 	/// The name at the root of a place a value that can't be copied is taken

@@ -48,6 +48,53 @@ function watchReadsOtherFieldThroughAlias = (counted: Counted): Integer => {
 	let tasks = counted.tasks
 	tasks.length + counted.count
 }
+-- a reader through an alias reads the alias's place plus its fields: a
+-- sibling field still moves (a `use` of a field, a `when … as` binding of a
+-- field, a reference parameter, a loop item)
+type Item = { count: Integer }
+type Shelf = { items: Array<Item>, tasks: Array<Task<Integer>> }
+type Sized = { size: Integer }
+type Boxed = { either: Counted | Sized, tasks: Array<Task<Integer>> }
+function siblingThroughFieldAlias = (counted: Counted): Integer => {
+	use view = counted.count
+	watch {
+		console.log(view)
+	}
+	let tasks = counted.tasks
+	tasks.length
+}
+function siblingThroughWhenBinding = (boxed: Boxed): Integer => {
+	when boxed.either is {
+		Counted as counted => {
+			watch {
+				console.log(counted.count)
+			}
+			let tasks = boxed.tasks
+			return tasks.length
+		}
+		Sized => 0
+	}
+}
+function siblingThroughReferenceParameter = (shelf: Shelf, item: Item in shelf.items): Integer => {
+	derived value = item.count
+	let tasks = shelf.tasks
+	console.log(value)
+	tasks.length
+}
+function shelved = (): Integer throws IndexError => {
+	let shelf = Shelf { items = [Item { count = 3 }], tasks = [start compute(1)] }
+	siblingThroughReferenceParameter(shelf, try shelf.items[0])
+}
+function siblingThroughLoopItem = (shelf: Shelf): Integer => {
+	for item in shelf.items {
+		watch {
+			console.log(item.count)
+		}
+		let tasks = shelf.tasks
+		return tasks.length
+	}
+	0
+}
 function watchEnded = (tasks: Array<Task<Integer>>): Integer => {
 	do {
 		watch {
@@ -134,6 +181,14 @@ console.log(watchReadsOtherFieldThroughValue(Counted { tasks = [start compute(1)
 -- prints: 4
 console.log(watchReadsOtherFieldThroughAlias(Counted { tasks = [start compute(1)], count = 3 })) -- prints: 3
 -- prints: 4
+console.log(siblingThroughFieldAlias(Counted { tasks = [start compute(1)], count = 3 })) -- prints: 3
+-- prints: 1
+console.log(siblingThroughWhenBinding(Boxed { either = Counted { tasks = [], count = 3 }, tasks = [start compute(1)] })) -- prints: 3
+-- prints: 1
+console.log(shelved() catch _error => -1) -- prints: 3
+-- prints: 1
+console.log(siblingThroughLoopItem(Shelf { items = [Item { count = 3 }], tasks = [start compute(1)] })) -- prints: 3
+-- prints: 1
 console.log(watchEnded([start compute(1)])) -- prints: 1
 -- prints: 1
 console.log(watchReadsOtherFieldThroughHelper(Counted { tasks = [start compute(1)], count = 3 })) -- prints: 3

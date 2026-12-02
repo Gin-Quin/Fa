@@ -1,0 +1,77 @@
+-- file: main.foreign.fa
+-- A built-in keeps every argument but the callbacks its signature marks
+-- (closed forms, task 2, decided by Fable, 2026-12-02): a lambda given
+-- directly to `push`, `insert`, `getOrInsert`, `add` or `send`/`trySend`
+-- escapes, and can't own a unique value (MEM003). So does one stored into a
+-- map with `map[key] =`, given in a list to `Array.from` or `Map.from`, or in
+-- a `Mutex`; and a parameter pushed into a local list is kept, even when only
+-- the length of the list is used.
+use { Mutex, Channel, ChannelClosed } = std.concurrency
+type Callback = () => Integer
+type Resource = { value: Integer, function destroy = (self) => console.log("drop {self.value}") }
+function pushed = (): Array<Callback> => {
+	let resource = Resource { value = 1 }
+	mutable list: Array<Callback> = []
+	list.push(() => resource.value) -- error: MEM003
+	list
+}
+function inserted = (): Array<Callback> => {
+	let resource = Resource { value = 2 }
+	mutable list: Array<Callback> = []
+	list.insert(0, () => resource.value) -- error: MEM003
+	list
+}
+function setByKey = (): Map<String, Callback> => {
+	let resource = Resource { value = 3 }
+	mutable map: Map<String, Callback> = []
+	map["a"] = () => resource.value -- error: MEM003
+	map
+}
+function gotOrInserted = (): Map<String, Callback> => {
+	let resource = Resource { value = 4 }
+	mutable map: Map<String, Callback> = []
+	map.getOrInsert("a", () => resource.value) -- error: MEM003
+	map
+}
+function added = (): Pool<Callback> => {
+	let resource = Resource { value = 5 }
+	mutable pool: Pool<Callback> = []
+	pool.add(() => resource.value) -- error: MEM003
+	pool
+}
+function fromArray = (): Array<Callback> => {
+	let resource = Resource { value = 6 }
+	let copied = Array.from([() => resource.value]) -- error: MEM003
+	copied
+}
+function fromMap = (): Map<String, Callback> => {
+	let resource = Resource { value = 7 }
+	let copied = Map.from([("a", () => resource.value)]) -- error: MEM003
+	copied
+}
+function locked = (): Mutex<Callback> => {
+	let resource = Resource { value = 8 }
+	Mutex<Callback> { value = () => resource.value } -- error: MEM003
+}
+async function sent = (): Channel<Callback> throws ChannelClosed => {
+	let resource = Resource { value = 9 }
+	mutable channel = Channel<Callback> { capacity = 2 }
+	try await channel.send(() => resource.value) -- error: MEM003
+	channel
+}
+function trySent = (): Channel<Callback> => {
+	let resource = Resource { value = 10 }
+	mutable channel = Channel<Callback> { capacity = 2 }
+	channel.trySend(() => resource.value) -- error: MEM003
+	channel
+}
+function keepLocal = (read: Callback): Integer => {
+	mutable list: Array<Callback> = []
+	list.push(read)
+	list.length
+}
+function makeKeepLocal = (): Integer => {
+	let resource = Resource { value = 11 }
+	keepLocal(() => resource.value) -- error: MEM003
+}
+console.log(pushed().length, makeKeepLocal())

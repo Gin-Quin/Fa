@@ -959,7 +959,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	/// Binds the elements of a pattern ([`fa_analyzer::analysis::PatternInfo`])
 	/// to a value, in source order. A taken source first registers the
 	/// cleanup of each of its parts, and a binding that takes a part takes
-	/// its cleanup: every failure point sees each part owned once (E3f).
+	/// its cleanup: every failure point sees each part owned once (E3f). A
+	/// resource stays whole for its `destroy`: its pattern borrows its fields.
 	pub(crate) fn bind_pattern(
 		&mut self,
 		pattern: NodeId,
@@ -990,9 +991,19 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				this.raise_runtime("fa_error_index", &[last.into(), length.into()])
 			})?;
 		}
-		let parts = match source.taken() {
-			Some(place) => self.own_parts(value, place, pattern)?,
-			None => Vec::new(),
+		let (parts, source) = match source.taken() {
+			Some(place) if self.types().is_resource(self.types().unfold(info.ty)) => {
+				self.replace_cleanup(
+					Some(place),
+					vec![Slot {
+						pointer: place,
+						repr: value.repr,
+					}],
+				);
+				(Vec::new(), PatternSource::Borrowed)
+			}
+			Some(place) => (self.own_parts(value, place, pattern)?, source),
+			None => (Vec::new(), source),
 		};
 		for (position, element) in info.elements.iter().enumerate() {
 			let (read, index) = match (value.repr, element.field) {
@@ -1049,7 +1060,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	}
 
 	/// Binds one element: its default first, when it has one. A taken
-	/// `part` moves to the binding, which takes its cleanup.
+	/// `part` moves to the binding, which takes its cleanup: it is dropped
+	/// with the other locals, in the reverse order of their declarations.
 	fn bind_element(
 		&mut self,
 		pattern: NodeId,
@@ -1111,7 +1123,10 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				};
 				let read = self.owned_as(read, slot.repr, None)?;
 				self.store(slot, read, pattern)?;
-				self.own_in_place_of(taken.as_slice(), |this| this.own_local(symbol, slot));
+				if let Some(part) = part {
+					self.forget_local(part);
+				}
+				self.own_local(symbol, slot);
 				Ok(())
 			}
 			// a nested pattern takes from the part, or from a default's value
@@ -1135,8 +1150,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 
 	/// The places of the parts of a taken value, each registered as a
 	/// cleanup in the order of its fields, in place of the value's own
-	/// cleanup (a nested pattern's part): a part drops where the whole value
-	/// would drop it, until a binding takes it (`own_in_place_of`).
+	/// cleanup (a nested pattern's part): the parts no binding takes drop
+	/// where the whole value would drop them.
 	fn own_parts(
 		&mut self,
 		value: Val<'ctx>,
@@ -1167,11 +1182,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			};
 			parts.push(part.map(|pointer| Slot { pointer, repr }));
 		}
-		self.own_in_place_of(&[place], |this| {
-			for part in parts.iter().flatten() {
-				this.cleanups.borrow_mut().push(Cleanup::Local(*part));
-			}
-		});
+		self.replace_cleanup(Some(place), parts.iter().flatten().copied().collect());
 		Ok(parts)
 	}
 
@@ -1187,37 +1198,30 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let slot = self.alloca(value.repr, "default_part")?;
 		self.unregister(value);
 		self.store(slot, value, node)?;
-		self.own_in_place_of(taken.as_slice(), |this| {
-			this.cleanups.borrow_mut().push(Cleanup::Local(slot));
-		});
+		self.replace_cleanup(taken, vec![slot]);
 		Ok(slot.pointer)
 	}
 
-	/// Runs `own`, which registers the owners of the parts at `parts` (a
-	/// binding, a rest, the parts of a nested pattern): they replace the
-	/// parts' cleanups, at the place of the last one, so the parts of a
-	/// taken value drop in the whole value's order whoever owns them (E3f).
-	/// Compile-time bookkeeping: `own` emits no failure point.
-	fn own_in_place_of(&mut self, parts: &[PointerValue<'ctx>], own: impl FnOnce(&mut Self)) {
-		let mark = self.mark();
-		own(self);
+	/// Replaces the cleanup of a part (`part`: the place of a value that
+	/// a nested pattern or a default's value takes) by those of `slots`, at
+	/// its place among the cleanups (on top without one): compile-time
+	/// bookkeeping, so a part drops where its whole would have dropped.
+	fn replace_cleanup(&self, part: Option<PointerValue<'ctx>>, slots: Vec<Slot<'ctx>>) {
 		let mut cleanups = self.cleanups.borrow_mut();
-		let owners: Vec<_> = cleanups.drain(mark..).collect();
-		let mut positions: Vec<usize> = (parts.iter())
-			.filter_map(|part| {
-				cleanups.iter().rposition(
-					|cleanup| matches!(cleanup, Cleanup::Local(local) if local.pointer == *part),
-				)
-			})
-			.collect();
-		positions.sort_unstable();
-		let place = positions
-			.last()
-			.map_or(cleanups.len(), |last| last + 1 - positions.len());
-		for position in positions.into_iter().rev() {
-			cleanups.remove(position);
-		}
-		cleanups.splice(place..place, owners);
+		let position = part.and_then(|part| {
+			cleanups.iter().rposition(
+				|cleanup| matches!(cleanup, Cleanup::Local(local) if local.pointer == part),
+			)
+		});
+		let place = match position {
+			Some(position) => {
+				cleanups.remove(position);
+				position
+			}
+			None => cleanups.len(),
+		};
+		let slots = slots.into_iter().filter(|slot| self.needs_drop(slot.repr));
+		cleanups.splice(place..place, slots.map(Cleanup::Local));
 	}
 
 	/// An element of an object or a tuple.
@@ -1250,7 +1254,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let rest = match (value.repr, slot.repr) {
 			// a taken array: the rest of a pattern that binds no item
 			(Repr::Array(_), Repr::Array(_)) if !parts.is_empty() => {
-				taken.extend(parts.iter().flatten().map(|part| part.pointer));
+				taken.extend(parts.iter().flatten().copied());
 				self.fresh(value)
 			}
 			(Repr::Array(item), Repr::Array(_)) => {
@@ -1281,7 +1285,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					let read = self.pattern_item(value, source_index, repr)?;
 					let read = match parts.get(source_index).copied().flatten() {
 						Some(part) => {
-							taken.push(part.pointer);
+							taken.push(part);
 							self.fresh(read)
 						}
 						None => read,
@@ -1301,7 +1305,10 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		};
 		let rest = self.owned_as(rest, slot.repr, None)?;
 		self.store(slot, rest, node)?;
-		self.own_in_place_of(&taken, |this| this.own_local(symbol, slot));
+		for part in taken {
+			self.forget_local(part);
+		}
+		self.own_local(symbol, slot);
 		Ok(())
 	}
 }

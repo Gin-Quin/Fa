@@ -959,7 +959,13 @@ impl Walker<'_> {
 				{
 					let mut bound = SmallVec::new();
 					self.collect_pattern_symbols(pattern, &mut bound);
-					parameters.entry(info.body).or_default().extend(bound);
+					let owned = |symbol: &SymbolId| {
+						matches!(self.a.symbols.symbol(*symbol).kind, SymbolKind::Let)
+					};
+					parameters
+						.entry(info.body)
+						.or_default()
+						.extend(bound.into_iter().filter(owned));
 				}
 			}
 		}

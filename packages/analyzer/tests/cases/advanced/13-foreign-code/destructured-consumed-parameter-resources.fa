@@ -33,7 +33,8 @@ async function later = ({ task, handle }: Mixed): Integer => {
 console.log(await later(mixed(50, 10))) -- prints: 10
 -- prints: closed 10
 -- prints: 51
--- two resources, one bound: destroyed once each, the unbound one by the function
+-- two resources, one bound: destroyed once each, the unbound one by the
+-- function, after the bindings (declared after the parameter)
 type Two = { task: Task<Integer>, first: Handle, second: Handle }
 function first = ({ task, first }: Two): Task<Integer> => {
 	console.log(first.descriptor)
@@ -41,8 +42,8 @@ function first = ({ task, first }: Two): Task<Integer> => {
 }
 console.log(await first(two(60, 11)))
 -- prints: 11
--- prints: closed 12
 -- prints: closed 11
+-- prints: closed 12
 -- prints: 61
 -- a rest holding a resource owns it
 function rest = ({ task, ...others }: Two): Task<Integer> => {
@@ -187,8 +188,9 @@ let listedFailed = listed(
 	false
 ) catch _error => none            -- prints: closed 26
 console.log(listedFailed is none) -- prints: true
--- the parts drop in the order of the whole value, whoever owns them, after
--- the body or when a default fails
+-- the bindings drop in the reverse order of their declarations, then the
+-- parts nothing took, in the order of the whole value; when a default
+-- fails, the parts not bound yet are among the latter
 type Ordered = {
 	first: Handle
 	task: Task<Integer>
@@ -212,23 +214,51 @@ function ordered = (
 	task
 }
 let orderedMade = ordered(orderedOf(1, 27), false) catch _error => none -- prints: 1 29 27
+-- prints: closed 27
 -- prints: closed 29
 -- prints: closed 28
--- prints: closed 27
 console.log(orderedMade is none)                                             -- prints: false
 let orderedFailed = ordered(orderedOf(none, 30), false) catch _error => none -- prints: closed 32
 -- prints: closed 31
 -- prints: closed 30
 console.log(orderedFailed is none) -- prints: true
--- the whole value drops its parts in the same order
+-- the whole value drops its parts in its order, bindings in reverse order
 function wholeTwo = (_value: Two): Integer => 1
 console.log(wholeTwo(two(210, 33))) -- prints: closed 34
 -- prints: closed 33
 -- prints: 1
 function bothHandles = ({ second, first }: Two): Integer => first.descriptor + second.descriptor
-console.log(bothHandles(two(220, 35))) -- prints: closed 36
--- prints: closed 35
+console.log(bothHandles(two(220, 35))) -- prints: closed 35
+-- prints: closed 36
 -- prints: 71
+-- a resource stays whole for its `destroy`: a nested pattern borrows its
+-- fields, and the function destroys it, given or made by a default
+type Held = { task: Task<Integer>, handle: Handle }
+function heldOf = (descriptor: Int32): Held => Held {
+	task = start compute(230)
+	handle = Handle { descriptor }
+}
+function inside = ({ task, handle { descriptor } }: Held): Task<Integer> => {
+	console.log(descriptor)
+	task
+}
+console.log(await inside(heldOf(37))) -- prints: 37
+-- prints: closed 37
+-- prints: 231
+type MaybeHeld = { task: Task<Integer>, handle: Handle? }
+function insideDefault = (
+	{ task, handle { descriptor } = Handle { descriptor = 0 } }: MaybeHeld
+): Task<Integer> => {
+	console.log(descriptor)
+	task
+}
+console.log(await insideDefault(MaybeHeld { task = start compute(240), handle = none })) -- prints: 0
+-- prints: closed 0
+-- prints: 241
+let givenHandle = Handle { descriptor = 38 }
+console.log(await insideDefault(MaybeHeld { task = start compute(250), handle = givenHandle })) -- prints: 38
+-- prints: closed 38
+-- prints: 251
 -- prints: closed 20
 -- prints: closed 16
 -- prints: closed 9

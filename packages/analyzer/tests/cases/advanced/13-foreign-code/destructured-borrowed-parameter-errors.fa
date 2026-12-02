@@ -47,6 +47,15 @@ function absentNested = ({ label, holding { handle } = holdingOf() }: Labeled): 
 	console.log(label)
 	handle.descriptor
 }
+-- a consumed parameter's pattern borrows what is under a resource, which
+-- stays whole for its `destroy`
+type Outer = { first: Task<Integer>, wrapped: Wrapped }
+function steal = ({ first, wrapped { task } }: Outer): Array<Task<Integer>> => [first, task] -- error: MEM002
+-- file: Wrapped.foreign.fa
+export type = {
+	task: Task<Integer>
+	function destroy = (self) => console.log("closed wrapped")
+}
 -- file: Handle.foreign.fa
 export type = {
 	descriptor: Int32

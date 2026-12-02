@@ -80,6 +80,33 @@ impl Walker<'_> {
 		self.memo(n, |_| TypeId::VOID)
 	}
 
+	/// The bindings of a consumed parameter's pattern under a resource
+	/// borrow their parts, like a borrowed parameter's: the transfer stops
+	/// at a resource, which stays whole for its `destroy` (E3f).
+	pub(super) fn borrow_resource_patterns(&mut self, pattern: NodeId) {
+		let Some(info) = self.a.patterns.get(&pattern).cloned() else {
+			return;
+		};
+		for element in &info.elements {
+			let PatternBinding::Nested(nested) = element.binding else {
+				continue;
+			};
+			let Some(ty) = self.a.patterns.get(&nested).map(|nested| nested.ty) else {
+				continue;
+			};
+			if !self.s.types.is_resource(self.s.types.unfold(ty)) {
+				self.borrow_resource_patterns(nested);
+				continue;
+			}
+			let mut symbols = smallvec::SmallVec::new();
+			self.collect_pattern_symbols(nested, &mut symbols);
+			for symbol in symbols {
+				self.a.symbols.symbol_mut(symbol).kind = SymbolKind::PatternBinding;
+			}
+			self.copy_pattern_bindings(nested, None, true);
+		}
+	}
+
 	/// The bindings of a `let`/`mutable` pattern copy the parts they bind, and
 	/// the rest of any pattern, and what a default may replace (the whole
 	/// element, a nested pattern's unbound parts included), is a new value

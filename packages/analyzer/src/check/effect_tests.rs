@@ -171,6 +171,17 @@ fn references_follow_the_flow() {
 			"REF004 `use` needs a place: `text` is a `derived` value, computed when it is read. Write `let alias = text` to keep its current value"
 		]
 	);
+	// its suggestion compiles for each keyword; a part of it names it
+	assert_eq!(
+		messages(
+			"type Pair = { name: String }\nstate name = \"a\"\nderived text = name\nderived pair = Pair { name = name }\nmutable use changing = text\nmutable use other = name\nreuse other = text\nuse part = pair.name\nconsole.log(\"{changing} {other} {part}\")\n"
+		),
+		[
+			"REF004 `mutable use` needs a place: `text` is a `derived` value, computed when it is read. Write `mutable changing = text` to keep its current value",
+			"REF004 `reuse` needs a place: `text` is a `derived` value, computed when it is read. Keep its current value in a `let` or `mutable` value instead",
+			"REF004 `use` needs a place: `pair.name` is a part of the `derived` value `pair`, computed when it is read. Write `let part = pair.name` to keep its current value",
+		]
+	);
 	// `reuse` moves a `mutable use` only
 	assert_eq!(
 		codes("mutable xs = [1, 2]\nuse a = xs[0]\nreuse a = xs[1]\n"),

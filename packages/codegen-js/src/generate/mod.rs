@@ -277,6 +277,9 @@ pub(crate) struct Generator<'s> {
 	/// The bindings of a consumed parameter's pattern, declared before the
 	/// function's `try` (`functions.rs`).
 	pub(crate) hoisted_bindings: Option<Vec<String>>,
+	/// Where each pattern of a consumed parameter finds its value, when a
+	/// default may have made it (`patterns.rs`, `resources.rs`).
+	pub(crate) hoisted_places: HashMap<NodeId, String>,
 	/// Whether the file calls `Mutex#tryLock` (computed at the first need).
 	has_try_lock: Option<bool>,
 	/// The index proofs and never-negative places of the analysis
@@ -378,6 +381,7 @@ pub(crate) fn generate_module(
 		guard_frames: Vec::new(),
 		guard_bindings: Vec::new(),
 		hoisted_bindings: None,
+		hoisted_places: HashMap::new(),
 		has_try_lock: None,
 		index_facts: std::cell::OnceCell::new(),
 		tasks: tasks::TasksCx {

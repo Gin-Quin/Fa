@@ -81,7 +81,8 @@ impl Walker<'_> {
 	}
 
 	/// The bindings of a `let`/`mutable` pattern copy the parts they bind, and
-	/// the rest of any pattern, and what a default may replace, is a new value
+	/// the rest of any pattern, and what a default may replace (the whole
+	/// element, a nested pattern's unbound parts included), is a new value
 	/// (`rests_only`: the other bindings of a loop pattern or of a borrowed
 	/// parameter's borrow): no engine gives up part of a destructured value,
 	/// so a copy of a value that can't be copied is `MEM003` (the message
@@ -95,25 +96,48 @@ impl Walker<'_> {
 		let Some(info) = self.a.patterns.get(&pattern).cloned() else {
 			return;
 		};
-		let rest = (info.rest).map(|(symbol, _)| (None, PatternBinding::Symbol(symbol), true));
-		let bindings = (info.elements.iter())
-			.map(|element| (element.field, element.binding, element.default.is_some()));
-		for (field, binding, copied) in bindings.chain(rest) {
-			let symbol = match binding {
-				PatternBinding::Symbol(symbol) if copied || !rests_only => symbol,
+		let rest = (info.rest).map(|(symbol, ty)| PatternElement {
+			field: None,
+			binding: PatternBinding::Symbol(symbol),
+			ty,
+			default: None,
+			absent: false,
+		});
+		let elements = info
+			.elements
+			.iter()
+			.cloned()
+			.map(|element| (element, false));
+		for (element, is_rest) in elements.chain(rest.map(|rest| (rest, true))) {
+			let copied = is_rest || element.default.is_some() || !rests_only;
+			let (node, ty, name) = match element.binding {
+				PatternBinding::Symbol(symbol) if copied => {
+					let data = self.a.symbols.symbol(symbol);
+					let name = self.s.types.syms.resolve(data.name).to_string();
+					(data.decl_node, data.ty, name)
+				}
+				// a default copies the whole element its nested pattern reads
+				PatternBinding::Nested(nested) if element.default.is_some() => {
+					let field = element.field.map(|field| self.s.types.syms.resolve(field));
+					let name = field
+						.unwrap_or_else(|| self.tree.text(nested.index()))
+						.to_string();
+					(nested, element.ty, name)
+				}
 				PatternBinding::Nested(nested) => {
-					self.copy_pattern_bindings(nested, value, rests_only && !copied);
+					self.copy_pattern_bindings(nested, value, rests_only);
 					continue;
 				}
 				_ => continue,
 			};
-			let data = self.a.symbols.symbol(symbol);
-			let (node, ty, name) = (data.decl_node, data.ty, data.name);
 			if !self.copies_unique(node, ty) || !self.body.flow.reachable {
 				continue;
 			}
-			let name = self.s.types.syms.resolve(name).to_string();
-			let way_out = match field {
+			let way_out = match element.field {
+				Some(_) if element.absent => format!(
+					"the field doesn't exist, so the default always makes the value: create it in the body instead (`let {name} = …`)"
+				),
+				Some(_) if element.default.is_some() => "a default makes a copy of the value given: bind the field without a default and handle `none` in the body".to_string(),
 				Some(field) => {
 					let source = match value {
 						Some(value) if matches!(self.view(self.strip_groups(value)), View::Name(_)) => {

@@ -416,8 +416,8 @@ impl Generator<'_> {
 	/// binds, and the function drops what it doesn't bind, in the native
 	/// order (E3f): each binding and rest by its name (declared before the
 	/// function's `try`, `hoisted_bindings`), each part bound to nothing
-	/// read through the parameter (`target`). A part under a default may be
-	/// the default's value, out of reach: `target` is `None` there.
+	/// read through the parameter (`target`), or under a default through
+	/// the place its nested pattern stored the value in (`hoisted_places`).
 	pub(crate) fn own_pattern_parts(
 		&mut self,
 		pattern: NodeId,
@@ -436,8 +436,14 @@ impl Generator<'_> {
 		};
 		let mut position = 0;
 		for element in &info.elements {
-			let part = (target.filter(|_| element.default.is_none()))
-				.map(|target| read(self, target, element.field, position));
+			// under a default, the place the binding stored its value in
+			let part = match (element.default, element.binding) {
+				(None, _) => target.map(|target| read(self, target, element.field, position)),
+				(Some(_), PatternBinding::Nested(nested)) => {
+					self.hoisted_places.get(&nested).cloned()
+				}
+				(Some(_), _) => None,
+			};
 			position += usize::from(element.field.is_none());
 			match element.binding {
 				PatternBinding::Symbol(symbol) if self.owns_resource(symbol) => {

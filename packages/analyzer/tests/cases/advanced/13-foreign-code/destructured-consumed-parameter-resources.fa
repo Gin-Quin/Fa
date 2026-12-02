@@ -95,6 +95,14 @@ async function restHandle = ({ task, ...others }: Mixed): Handle => {
 }
 let fromRest = await restHandle(mixed(130, 20)) -- prints: 131
 console.log(fromRest.descriptor)                -- prints: 20
+-- a nested pattern under a default binds part of the value: the function
+-- destroys the rest, given or made by the default
+type MaybeMixed = { inner: Mixed? }
+function partial = ({ inner { task } = mixed(140, 21) }: MaybeMixed): Task<Integer> => task
+console.log(await partial(MaybeMixed { inner = none })) -- prints: closed 21
+-- prints: 141
+console.log(await partial(MaybeMixed { inner = mixed(150, 22) })) -- prints: closed 22
+-- prints: 151
 -- prints: closed 20
 -- prints: closed 16
 -- prints: closed 9

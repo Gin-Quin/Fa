@@ -537,16 +537,21 @@ impl Generator<'_> {
 			if required {
 				g.requirement_scopes.pop();
 			}
-			if !drops.is_empty() {
+			// the declarations stand even when nothing is dropped
+			if !drops.is_empty() || !owner_declarations.is_empty() {
 				if let Some(value) = expression.take() {
 					body.line(format!("return {};", value.text));
 				}
 				let mut wrapped = Writer::at(indent + 1);
 				wrapped.append(owner_declarations);
-				wrapped.open("try");
-				wrapped.append(indent_by_one(body));
-				drops.reverse();
-				wrapped.close(&format!("finally {{ {} }}", drops.join(" ")));
+				if drops.is_empty() {
+					wrapped.append(body);
+				} else {
+					wrapped.open("try");
+					wrapped.append(indent_by_one(body));
+					drops.reverse();
+					wrapped.close(&format!("finally {{ {} }}", drops.join(" ")));
+				}
 				body = wrapped;
 			}
 			if let Some((container, key, label)) = g.fcx.reference_result.clone() {

@@ -1,0 +1,9 @@
+-- the twin of default-reads-earlier-bindings.fa: a default may read an
+-- earlier binding, never take it (MEM002), direct or nested
+async function compute = (value: Integer): Integer => value + 1
+type Holder = { tasks: Array<Task<Integer>>, kept: Array<Task<Integer>>? }
+type Inner = { tasks: Array<Task<Integer>> }
+type Nested = { inner: Inner, kept: Array<Task<Integer>>? }
+function direct = ({ tasks, kept = tasks }: Holder): Integer => kept.length -- error: MEM002
+function nested = ({ inner { tasks }, kept = tasks }: Nested): Integer => kept.length -- error: MEM002
+console.log(direct(Holder { tasks = [start compute(1)], kept = none }), nested(Nested { inner = Inner { tasks = [] }, kept = none }))

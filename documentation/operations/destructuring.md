@@ -30,7 +30,7 @@ let { nested { c } } = object  -- nested destructuring
 
 ### Default values
 
-A default value is used when the field is missing from the type of the value, or when it holds `none`; it is only evaluated in that case. The binding is then never optional. Defaults only exist in the object patterns of `let` and `mutable`: a `use` alias must designate a field, and an array item has no `none` to replace.
+A default value is used when the field is missing from the type of the value, or when it holds `none`; it is only evaluated in that case, in the order of the pattern, and may read the values bound before it (`let { values, count = values.length } = numbers`). The binding is then never optional. Defaults only exist in the object patterns of `let` and `mutable`: a `use` alias must designate a field, and an array item has no `none` to replace.
 
 ```fa
 type Options = { retries: Integer?, verbose: Boolean }
@@ -198,7 +198,7 @@ function greet = ({ name: String, greeting: String = "Hello" }) => {
 }
 ```
 
-A destructured parameter is owned or borrowed like the parameter it stands for. The bindings of a parameter that borrows (most parameters) borrow their parts: storing one where a copy is impossible is `MEM002`, as storing the parameter would be. A binding with a default and a rest are copies, `MEM003` for what can't be copied. The bindings of a parameter its function consumes (a value holding a task) own their parts, which move out at their last use; the function drops the parts the pattern doesn't bind, once. A resource inside stays whole for its `destroy`: the bindings of a pattern under it borrow, as a borrowed parameter's do. A default may read the bindings of a nested pattern before it but never take one (`MEM002`), as a parameter's default may read the parameters before it:
+A destructured parameter is owned or borrowed like the parameter it stands for. The bindings of a parameter that borrows (most parameters) borrow their parts: storing one where a copy is impossible is `MEM002`, as storing the parameter would be. A binding with a default and a rest are copies, `MEM003` for what can't be copied. The bindings of a parameter its function consumes (a value holding a task) own their parts, which move out at their last use; the function drops the parts the pattern doesn't bind, once. A resource inside stays whole for its `destroy`: the bindings of a pattern under it borrow, as a borrowed parameter's do. A default may read the bindings written before it in the same pattern, direct or nested, as in JavaScript (`{ values, count = values.length }`), but never take one (`MEM002`), as a parameter's default may read the parameters before it:
 
 ```fa
 type Holder = { tasks: Array<Task<Integer>>, label: String }

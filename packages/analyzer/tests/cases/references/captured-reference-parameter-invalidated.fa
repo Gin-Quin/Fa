@@ -1,0 +1,44 @@
+-- A reference parameter (`item: Item in pool`) read by a function that captures it, run after `item` is invalidated: `REF001`, as the direct read is (task 45, `n08`)
+type Item = { name: String, count: Integer }
+type Reader = { read: () => Integer }
+function direct = (pool: Pool<Item>, item: Item in pool) mutates pool => {
+	pool.delete(item)
+	console.log(item.count) -- error: REF001
+}
+function local = (pool: Pool<Item>, item: Item in pool) mutates pool => {
+	function read = (): Integer => item.count
+	pool.delete(item)
+	console.log(read()) -- error: REF001
+}
+function stored = (pool: Pool<Item>, item: Item in pool) mutates pool => {
+	let reader = Reader { read = () => item.count }
+	pool.delete(item)
+	console.log(reader.read()) -- error: REF001
+}
+function apply = (read: () => Integer): Integer => read()
+function given = (pool: Pool<Item>, item: Item in pool) mutates pool => {
+	function read = (): Integer => item.count
+	pool.delete(item)
+	console.log(apply(read)) -- error: REF001
+}
+function branch = (pool: Pool<Item>, item: Item in pool, drop: Boolean) mutates pool => {
+	function read = (): Integer => item.count
+	if drop {
+		pool.delete(item)
+	}
+	console.log(read()) -- error: REF002
+}
+function grown = (values: Array<Integer>, value: Integer in values) mutates values => {
+	function read = (): Integer => value
+	values.push(4)
+	console.log(read()) -- error: REF001
+}
+function nested = (pool: Pool<Item>, item: Item in pool) mutates pool => {
+	function read = (): Integer => item.count
+	function twice = (): Integer => read() + read()
+	pool.clear()
+	console.log(twice()) -- error: REF001
+}
+mutable shared: Pool<Item> = []
+use element = shared.add({ name = "a", count = 1 })
+direct(shared, element)

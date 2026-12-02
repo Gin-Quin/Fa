@@ -544,8 +544,12 @@ impl Walker<'_> {
 			}
 		}
 		self.lambda_entry_writes = entry_writes;
-		// a lambda borrows only in a direct position (callbacks.rs)
+		// a lambda borrows only in a direct position (callbacks.rs); one that
+		// copies keeps the parameters it captures, already on the first walk
+		// of the file (its value records its capture origins only later)
 		if self.a.escapes.contains(&n) || !self.is_direct_use(n) {
+			let captures = self.a.functions.get(&n).map(|info| info.captures.clone());
+			self.keep_captured_parameters(&captures.unwrap_or_default());
 			self.escape_closure(n, n);
 		}
 		ty

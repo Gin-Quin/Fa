@@ -261,7 +261,8 @@ const OPERATIONS: [Operation; 20] = [
 		array: Some("\"{{{0}}} {{{1}}}\""),
 		string: Some("\"{{{0}}} {{{1}}}\""),
 		function: None,
-		stores: false,
+		// a part is converted to its text when it is evaluated
+		stores: true,
 		later_first: false,
 	},
 	Operation {

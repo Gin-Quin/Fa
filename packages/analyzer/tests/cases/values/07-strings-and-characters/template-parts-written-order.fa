@@ -1,0 +1,88 @@
+-- brief: each part of a template is converted to its text when it is
+-- evaluated, in the written order: a later part that changes a value an
+-- earlier part printed does not change that earlier text
+type Box = { count: Integer, cells: Array<Integer> }
+type Failure = Errors { Stopped }
+function grow = (items: Array<Integer>): Integer mutates items => {
+	items.push(4)
+	0
+}
+function addKey = (table: Map<String, Integer>): Integer mutates table => {
+	table["b"] = 2
+	0
+}
+function bump = (box: Box): Integer mutates box => {
+	box.count = box.count + 1
+	box.cells.push(9)
+	0
+}
+mutable shared = "a string long enough to own a heap buffer"
+function extend = (): Integer mutates shared => {
+	shared += " and more"
+	0
+}
+function growThenStop = (items: Array<Integer>): Integer throws Failure mutates items => {
+	items.push(5)
+	throw Failure.Stopped
+}
+
+-- the same template in a function, compiled for every target and evaluated
+-- at compile time
+function render = (): String => {
+	mutable items = [1, 2, 3]
+	mutable table: Map<String, Integer> = [("a", 1)]
+	mutable box = Box { count = 1, cells = [7] }
+	mutable text = "a string long enough to own a heap buffer"
+	let parts = [
+		"{items} {grow(items)} {items}",
+		"{table} {addKey(table)} {table}",
+		"{box} {bump(box)} {box}",
+		"{box.cells} {bump(box)} {box.cells}",
+		"{text} {do {
+			text = "replaced"
+			0
+		}} {text}",
+		"{items} {"{grow(items)} {items}"} {items}",
+	]
+	parts.join("\n")
+}
+static rendered = @render()
+console.log(rendered)
+-- prints: [1, 2, 3] 0 [1, 2, 3, 4]
+-- prints: [("a", 1)] 0 [("a", 1), ("b", 2)]
+-- prints: { count = 1, cells = [7] } 0 { count = 2, cells = [7, 9] }
+-- prints: [7, 9] 0 [7, 9, 9]
+-- prints: a string long enough to own a heap buffer 0 replaced
+-- prints: [1, 2, 3, 4] 0 [1, 2, 3, 4, 4] [1, 2, 3, 4, 4]
+console.log(render() == rendered) -- prints: true
+
+-- the template that printed the grown array natively
+function run = (): Void => {
+	mutable items = [1, 2, 3]
+	console.log("{items} {grow(items)}")
+}
+run() -- prints: [1, 2, 3] 0
+
+-- an element read by an earlier part, deleted by a later one
+function shift = (rows: Array<Array<Integer>>): Integer mutates rows => {
+	rows.delete(0)
+	rows.push([8, 8, 8, 8])
+	0
+}
+function element = (): String => {
+	mutable rows = [[1, 2, 3], [4]]
+	"{rows[0]} {shift(rows)} {rows}"
+}
+console.log(element()) -- prints: [1, 2, 3] 0 [[4], [8, 8, 8, 8]]
+
+-- a part that throws after an earlier part had an effect: the effect stays
+function stopped = (): String => {
+	mutable items = [1]
+	let text = "{items} {grow(items)} {growThenStop(items)}" catch _error => "stopped"
+	"{text} {items}"
+}
+console.log(stopped()) -- prints: stopped [1, 4, 5]
+
+-- a module-level string a later part extends
+console.log("{shared} {extend()} {shared}")
+-- prints: a string long enough to own a heap buffer 0 a string long enough to own a heap buffer and more

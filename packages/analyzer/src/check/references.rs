@@ -22,7 +22,6 @@ use std::sync::Arc;
 use smallvec::SmallVec;
 
 use crate::analysis::NodeFlags;
-use crate::builtins::strings::is_string_like;
 use crate::check::Walker;
 use crate::check::effects::Assigns;
 use crate::diagnostics::codes::advanced::{
@@ -55,10 +54,9 @@ enum Operation {
 	/// Reads its operands when it runs.
 	Reads,
 	/// A literal: its items are stored when they are evaluated, but the
-	/// values spread in it (`Walker::spread_values`).
+	/// values spread in it (`Walker::spread_values`); a template: each part
+	/// is converted to its text when it is evaluated.
 	Stores,
-	/// A template: a string part is copied when it is evaluated.
-	Template,
 	/// A call of the callee: a member holds its receiver.
 	Call(NodeId),
 	/// Its operands are used: what is checked now is not one of them.
@@ -387,7 +385,7 @@ impl Walker<'_> {
 				}
 				Operation::Stores
 			}
-			View::Template { .. } => Operation::Template,
+			View::Template { .. } => Operation::Stores,
 			View::Call { callee, .. } => Operation::Call(callee),
 			_ => Operation::Reads,
 		};
@@ -420,11 +418,6 @@ impl Walker<'_> {
 			}
 			match operation {
 				Operation::Call(callee) if callee == operand => self.hold_receiver(callee),
-				// a string is copied when its part is evaluated
-				Operation::Template => {
-					let copied = is_string_like(&self.s.types, self.type_of(operand));
-					self.hold(operand, !copied);
-				}
 				_ => self.hold(operand, true),
 			}
 		}

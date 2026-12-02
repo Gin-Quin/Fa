@@ -1910,18 +1910,18 @@ impl Walker<'_> {
 			"isEmpty" => self.method(&[], TypeId::BOOLEAN),
 			"add" | "delete" | "includes" => self.method(&[item], TypeId::BOOLEAN),
 			"clear" => self.method(&[], TypeId::VOID),
-			"find" => self.method(&[predicate], optional_item),
-			"every" | "some" => self.method(&[predicate], TypeId::BOOLEAN),
+			"find" => self.method_with_callbacks(&[predicate], optional_item),
+			"every" | "some" => self.method_with_callbacks(&[predicate], TypeId::BOOLEAN),
 			"map" => {
 				let result = self.builtin_param("Pool.map", "Result", TypeId::UNKNOWN);
 				let transform = self.callback_with(&[item], result, 0);
 				let mapped = self.s.types.array(result);
-				self.method(&[transform], mapped)
+				self.method_with_callbacks(&[transform], mapped)
 			}
 			"reduce" => {
 				let accumulator = self.builtin_param("Pool.reduce", "Accumulator", TypeId::UNKNOWN);
 				let combine = self.callback_with(&[accumulator, item], accumulator, 0);
-				self.method(&[combine, accumulator], accumulator)
+				self.method_with_callbacks(&[combine, accumulator.into()], accumulator)
 			}
 			"values" => self.values_method(item),
 			_ => {

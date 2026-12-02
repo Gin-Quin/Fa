@@ -53,31 +53,31 @@ impl Walker<'_> {
 				let index = self.s.types.optional(natural);
 				self.method(&[item], index)
 			}
-			"find" => self.method(&[predicate], optional_item),
-			"filter" => self.method(&[predicate], array),
-			"every" | "some" => self.method(&[predicate], TypeId::BOOLEAN),
+			"find" => self.method_with_callbacks(&[predicate], optional_item),
+			"filter" => self.method_with_callbacks(&[predicate], array),
+			"every" | "some" => self.method_with_callbacks(&[predicate], TypeId::BOOLEAN),
 			"deleteWhere" => {
 				let predicate = self.callback(&[item], TypeId::BOOLEAN);
-				self.method(&[predicate], TypeId::VOID)
+				self.method_with_callbacks(&[predicate], TypeId::VOID)
 			}
 			"map" => {
 				let result = self.builtin_param("Array.map", "Result", TypeId::UNKNOWN);
 				let transform = self.callback(&[item, TypeId::INTEGER], result);
 				let mapped = self.s.types.array(result);
-				self.method(&[transform], mapped)
+				self.method_with_callbacks(&[transform], mapped)
 			}
 			"reduce" => {
 				let accumulator =
 					self.builtin_param("Array.reduce", "Accumulator", TypeId::UNKNOWN);
 				let combine = self.callback(&[accumulator, item, TypeId::INTEGER], accumulator);
-				self.method(&[combine, accumulator], accumulator)
+				self.method_with_callbacks(&[combine, accumulator.into()], accumulator)
 			}
 			"sort" | "sortInPlace" => {
 				let numbers = self.s.types.union(&[TypeId::INTEGER, TypeId::FLOAT]);
 				let order = self.builtin_param("Array.sort", "Order", numbers);
 				let compare = self.callback(&[item, item], order);
 				let ret = if name == "sort" { array } else { TypeId::VOID };
-				self.method(&[compare], ret)
+				self.method_with_callbacks(&[compare], ret)
 			}
 			"values" => self.values_method(item),
 			"join" => {
@@ -112,36 +112,48 @@ impl Walker<'_> {
 		self.s.types.function(sig)
 	}
 
-	/// A callback type of a positional collection: what a lambda argument is
-	/// checked against. A function given for it may leave out the trailing
-	/// `index` (D36).
-	pub(super) fn callback(&mut self, params: &[TypeId], ret: TypeId) -> TypeId {
-		let ignorable = u8::from(params.last() == Some(&TypeId::INTEGER) && params.len() > 1);
-		self.callback_with(params, ret, ignorable)
+	/// A method type `(params) => ret` taking callbacks
+	/// ([`Self::callback_with`]).
+	pub(super) fn method_with_callbacks(&mut self, params: &[ParamSig], ret: TypeId) -> TypeId {
+		self.function_of(params, ret, 0)
 	}
 
-	/// A callback type whose `ignorable` trailing parameters may be left out.
-	pub(super) fn callback_with(
-		&mut self,
-		params: &[TypeId],
-		ret: TypeId,
-		ignorable: u8,
-	) -> TypeId {
-		let params: Vec<ParamSig> = params
-			.iter()
-			.map(|&ty| ParamSig {
-				reference: None,
-				ty,
-				variadic: false,
-			})
-			.collect();
+	/// The function type `(params) => ret` whose `ignorable` trailing
+	/// parameters may be left out.
+	fn function_of(&mut self, params: &[ParamSig], ret: TypeId, ignorable: u8) -> TypeId {
 		let base = self.s.types.simple_sig(&[], ret, TypeId::NEVER);
-		let params = self.s.types.param_list(&params);
+		let params = self.s.types.param_list(params);
 		self.s.types.function(FnSig {
 			params,
 			ignorable,
 			..base
 		})
+	}
+
+	/// A callback parameter of a positional collection's method: what a
+	/// lambda argument is checked against. A function given for it may leave
+	/// out the trailing `index` (D36).
+	pub(super) fn callback(&mut self, params: &[TypeId], ret: TypeId) -> ParamSig {
+		let ignorable = u8::from(params.last() == Some(&TypeId::INTEGER) && params.len() > 1);
+		self.callback_with(params, ret, ignorable)
+	}
+
+	/// A callback parameter of a built-in method, whose `ignorable` trailing
+	/// parameters may be left out. The built-in only calls the function given
+	/// for it: it runs it before it returns, or returns an `Iterator` that
+	/// does, which `CL030` binds to the frame. Its argument is not kept
+	/// (`ParamSig::callback`).
+	pub(super) fn callback_with(
+		&mut self,
+		params: &[TypeId],
+		ret: TypeId,
+		ignorable: u8,
+	) -> ParamSig {
+		let params: Vec<ParamSig> = params.iter().map(|&ty| ParamSig::from(ty)).collect();
+		ParamSig {
+			callback: true,
+			..ParamSig::from(self.function_of(&params, ret, ignorable))
+		}
 	}
 
 	/// The type parameter of a generic built-in method (`Result` of `map`),

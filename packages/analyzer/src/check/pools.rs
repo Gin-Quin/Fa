@@ -145,20 +145,20 @@ impl Walker<'_> {
 			}
 			"deleteWhere" => {
 				let predicate = self.callback_with(&[item], TypeId::BOOLEAN, 0);
-				self.method(&[predicate], TypeId::VOID)
+				self.method_with_callbacks(&[predicate], TypeId::VOID)
 			}
 			"clear" => self.method(&[], TypeId::VOID),
 			"includes" => self.method(&[item], TypeId::BOOLEAN),
-			"find" => self.method(&[predicate], optional_item),
-			"filter" => self.method(&[predicate], same),
-			"every" | "some" => self.method(&[predicate], TypeId::BOOLEAN),
+			"find" => self.method_with_callbacks(&[predicate], optional_item),
+			"filter" => self.method_with_callbacks(&[predicate], same),
+			"every" | "some" => self.method_with_callbacks(&[predicate], TypeId::BOOLEAN),
 			"map" => {
 				let result = self.builtin_param("Pool.map", "Result", TypeId::UNKNOWN);
 				let mut params = callback_params.to_vec();
 				params[0] = item;
 				let transform = self.callback_with(&params, result, ignorable);
 				let mapped = self.s.types.array(result);
-				self.method(&[transform], mapped)
+				self.method_with_callbacks(&[transform], mapped)
 			}
 			"reduce" => {
 				let accumulator = self.builtin_param("Pool.reduce", "Accumulator", TypeId::UNKNOWN);
@@ -167,7 +167,7 @@ impl Walker<'_> {
 					params.push(TypeId::INTEGER);
 				}
 				let combine = self.callback_with(&params, accumulator, ignorable);
-				self.method(&[combine, accumulator], accumulator)
+				self.method_with_callbacks(&[combine, accumulator.into()], accumulator)
 			}
 			"sum" => {
 				let sum = self.array_method_type("sum", item)?;

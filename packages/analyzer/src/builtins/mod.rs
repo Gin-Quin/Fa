@@ -230,9 +230,8 @@ impl Signature {
 			.iter()
 			.enumerate()
 			.map(|(index, param)| ParamSig {
-				reference: None,
-				ty: param.ty.build_for(types, receiver),
 				variadic: self.variadic && index == last,
+				..ParamSig::from(param.ty.build_for(types, receiver))
 			})
 			.collect();
 		let ret = self.ret.build_for(types, receiver);

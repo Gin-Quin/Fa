@@ -36,23 +36,23 @@ impl Walker<'_> {
 		let iterator = self.s.types.iterator(item);
 		let predicate = self.callback_with(&[item], TypeId::BOOLEAN, 0);
 		let ty = match text {
-			"filter" => self.method(&[predicate], iterator),
+			"filter" => self.method_with_callbacks(&[predicate], iterator),
 			"map" => {
 				let result = self.builtin_param("Iterator.map", "Result", TypeId::UNKNOWN);
 				let transform = self.callback_with(&[item], result, 0);
 				let mapped = self.s.types.iterator(result);
-				self.method(&[transform], mapped)
+				self.method_with_callbacks(&[transform], mapped)
 			}
 			"find" => {
 				let found = self.s.types.optional(item);
-				self.method(&[predicate], found)
+				self.method_with_callbacks(&[predicate], found)
 			}
-			"every" | "some" => self.method(&[predicate], TypeId::BOOLEAN),
+			"every" | "some" => self.method_with_callbacks(&[predicate], TypeId::BOOLEAN),
 			"reduce" => {
 				let accumulator =
 					self.builtin_param("Iterator.reduce", "Accumulator", TypeId::UNKNOWN);
 				let combine = self.callback_with(&[accumulator, item], accumulator, 0);
-				self.method(&[combine, accumulator], accumulator)
+				self.method_with_callbacks(&[combine, accumulator.into()], accumulator)
 			}
 			"firstValues" => {
 				let natural = {

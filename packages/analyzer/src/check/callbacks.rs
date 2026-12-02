@@ -33,6 +33,7 @@ use std::sync::Arc;
 
 use fa_parser::TypedSyntaxTree;
 
+use crate::analysis::Callee;
 use crate::check::Walker;
 use crate::flow::values::{CallableOrigin, ValueOrigins};
 use crate::ids::{NodeId, PlaceId, Sym, SymbolId, TypeId};
@@ -278,16 +279,18 @@ impl Walker<'_> {
 		}
 	}
 
-	/// Why an argument escapes: the callee keeps its parameter `name`, or is
-	/// a function value (named by the diagnostics of escaping closures).
-	pub(crate) fn kept_reason(&self, callee: NodeId, name: Option<Sym>) -> String {
+	/// Why an argument escapes: the callee keeps its parameter `name`, is a
+	/// built-in keeping it, or is a function value (named by the diagnostics
+	/// of escaping closures).
+	pub(crate) fn kept_reason(&self, callee: NodeId, kind: Callee, name: Option<Sym>) -> String {
 		let text = self.tree.text(callee.index());
-		match name {
-			Some(name) => format!(
+		match (name, kind) {
+			(Some(name), _) => format!(
 				"`{text}` keeps its parameter `{}`",
 				self.s.types.syms.resolve(name)
 			),
-			None => format!("`{text}` is a function value, which may keep its arguments"),
+			(None, Callee::Builtin(_)) => format!("`{text}` keeps its argument"),
+			(None, _) => format!("`{text}` is a function value, which may keep its arguments"),
 		}
 	}
 
@@ -298,9 +301,10 @@ impl Walker<'_> {
 		value: NodeId,
 		call: NodeId,
 		callee: NodeId,
+		kind: Callee,
 		name: Option<Sym>,
 	) {
-		let why = self.kept_reason(callee, name);
+		let why = self.kept_reason(callee, kind, name);
 		let saved = self.kept_by.replace(why);
 		self.escape(value, call);
 		self.keep_direct(value, call);
@@ -340,7 +344,12 @@ impl Walker<'_> {
 					View::Call { callee, .. } => callee,
 					_ => argument.call,
 				};
-				self.escape_kept_argument(argument.value, argument.call, callee, Some(name));
+				let kind = self
+					.a
+					.calls
+					.get(&argument.call)
+					.map_or(Callee::Value, |info| info.callee);
+				self.escape_kept_argument(argument.value, argument.call, callee, kind, Some(name));
 			}
 		}
 	}

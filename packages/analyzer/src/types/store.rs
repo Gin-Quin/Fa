@@ -1085,14 +1085,8 @@ impl TypeStore {
 
 	/// The signature of a simple function: parameters, return type and errors, no effects.
 	pub fn simple_sig(&mut self, params: &[TypeId], ret: TypeId, throws: TypeId) -> FnSig {
-		let params: smallvec::SmallVec<[ParamSig; 4]> = params
-			.iter()
-			.map(|&ty| ParamSig {
-				reference: None,
-				ty,
-				variadic: false,
-			})
-			.collect();
+		let params: smallvec::SmallVec<[ParamSig; 4]> =
+			params.iter().map(|&ty| ParamSig::from(ty)).collect();
 		FnSig {
 			reference: None,
 			fresh: false,

@@ -345,7 +345,7 @@ impl Walker<'_> {
 					)
 					.and_then(|index| params.get(index))
 					.filter(|param| param.kept)
-					.map(|param| self.kept_reason(callee, param.named.map(|(name, _)| name)));
+					.map(|param| self.kept_reason(callee, kind, param.named.map(|(name, _)| name)));
 				let saved_kept_by = self.kept_by.clone();
 				if kept.is_some() {
 					self.kept_by = kept;
@@ -604,7 +604,8 @@ impl Walker<'_> {
 		let callee = self.strip_groups(callee);
 		let sigs = self.s.types.params(params).to_vec();
 		let sigs = sigs.as_slice();
-		// a function value may be any function: it may keep every argument
+		// a function value may be any function: it may keep every argument; a
+		// built-in keeps every argument but its callbacks (`ParamSig::callback`)
 		let plain = |kind| -> (Callee, Vec<BindParam>) {
 			let params = sigs
 				.iter()
@@ -614,7 +615,7 @@ impl Walker<'_> {
 					builtin_name: None,
 					has_default: false,
 					passed: false,
-					kept: kind == Callee::Value,
+					kept: kind == Callee::Value || !sig.callback,
 				})
 				.collect();
 			(kind, params)
@@ -790,7 +791,7 @@ impl Walker<'_> {
 				origins = self.project_origins(origins, crate::flow::Step::Field(field));
 			}
 		}
-		let why = self.kept_reason(callee, None);
+		let why = self.kept_reason(callee, kind, None);
 		let saved = self.kept_by.replace(why);
 		Self::keep_parameters_of(&mut self.kept_parameters, &origins);
 		let id = self.facts.origins.intern(origins);
@@ -825,7 +826,7 @@ impl Walker<'_> {
 			for &value in values {
 				if param.kept {
 					let name = param.named.map(|(name, _)| name);
-					self.escape_kept_argument(value, call, callee, name);
+					self.escape_kept_argument(value, call, callee, kind, name);
 				} else if recursive && let Some((_, parameter)) = param.named {
 					self.recursive_arguments
 						.push(super::callbacks::RecursiveArgument {

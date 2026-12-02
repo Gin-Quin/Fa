@@ -1766,7 +1766,8 @@ impl Walker<'_> {
 						self.note_copy_site(source);
 					}
 				}
-				// a value stored into a collection escapes (closures)
+				// a value stored into a collection (its closures escape where the
+				// built-in keeps its argument: `ParamSig::callback`)
 				if crate::builtins::effects::stores_arguments(path) {
 					// a collection that outlives the function (tasks.rs)
 					let outside = self
@@ -1780,7 +1781,6 @@ impl Walker<'_> {
 							if outside {
 								self.task_stored(*value);
 							}
-							self.escape_into(*value, &receivers, n);
 							self.store_item_closures(&receivers, *value);
 							// an item stored is a copy, maybe a move (moves.rs)
 							self.note_copy_site(*value);

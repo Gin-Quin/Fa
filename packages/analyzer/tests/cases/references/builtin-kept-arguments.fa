@@ -75,3 +75,22 @@ function makeKeepLocal = (): Integer => {
 	keepLocal(() => resource.value) -- error: MEM003
 }
 console.log(pushed().length, makeKeepLocal())
+-- the writing and the reference twins: a closure given to `push` copies, its
+-- write is lost (REF021) and it can't capture a reference into a local
+-- collection (MEM004), even when the list stays local
+function counters = (): Array<Callback> => {
+	mutable count = 0
+	mutable list: Array<Callback> = []
+	list.push(() => {
+		count += 1 -- error: REF021
+		count
+	})
+	list
+}
+function localReference = () => {
+	mutable numbers: Array<Integer> = [1, 2, 3]
+	use first = numbers[0]
+	mutable list: Array<Callback> = []
+	list.push(() => first) -- error: MEM004
+	console.log(list.length)
+}

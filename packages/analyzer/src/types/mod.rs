@@ -476,6 +476,22 @@ pub struct ParamSig {
 	pub ty: TypeId,
 	/// A variadic parameter (`...values: Array(T)`).
 	pub variadic: bool,
+	/// A callback of a built-in, which only calls the function given for it
+	/// (closed forms, task 2): set only by `Walker::callback_with`. A
+	/// built-in keeps the argument of every other parameter.
+	pub callback: bool,
+}
+
+impl From<TypeId> for ParamSig {
+	/// A plain parameter of type `ty`.
+	fn from(ty: TypeId) -> Self {
+		Self {
+			reference: None,
+			ty,
+			variadic: false,
+			callback: false,
+		}
+	}
 }
 
 /// A requirement of a signature: its name and type.

@@ -1138,6 +1138,7 @@ impl Walker<'_> {
 					reference,
 					ty: if param.variadic { body_ty } else { ty },
 					variadic: param.variadic,
+					callback: false,
 				},
 			));
 		}
@@ -1219,11 +1220,7 @@ impl Walker<'_> {
 				default: None,
 				variadic: false,
 			},
-			ParamSig {
-				reference: None,
-				ty,
-				variadic: false,
-			},
+			ParamSig::from(ty),
 		))
 	}
 

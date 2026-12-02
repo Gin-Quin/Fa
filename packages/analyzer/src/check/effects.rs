@@ -1765,6 +1765,7 @@ impl Walker<'_> {
 								self.task_stored(*value);
 							}
 							self.escape_into(*value, &receivers, n);
+							self.store_item_closures(&receivers, *value);
 							// an item stored is a copy, maybe a move (moves.rs)
 							self.note_copy_site(*value);
 						}

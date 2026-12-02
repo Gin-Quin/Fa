@@ -172,7 +172,7 @@ impl Walker<'_> {
 				origins.owned = origins.places.is_empty();
 				Computed::Owned(origins)
 			}
-			View::Access { target, members } => {
+			View::Access { target, members } | View::OptionalAccess { target, members } => {
 				Computed::Owned(self.projected_origins(node, target, |walker, mut origins| {
 					for member in members.iter() {
 						let View::Name(name) = walker.view(member) else {
@@ -248,21 +248,32 @@ impl Walker<'_> {
 			} => Computed::Id(self.evaluated_origin_id(value)),
 			_ => {
 				self.ensure_builtin_reference(node);
-				if let Some(result) = self.reference_results.get(&node) {
+				let mut origins = if let Some(result) = self.reference_results.get(&node) {
 					let mut origins = result.clone();
 					origins.owned = origins.places.is_empty();
 					origins.opaque = !origins.bounds.is_empty();
-					Computed::Owned(origins)
+					origins
 				} else {
 					let places = self.places_of(node);
-					if places.is_empty() {
-						Computed::Id(OriginStore::OWNED)
-					} else {
-						Computed::Owned(ValueOrigins {
-							places,
-							..ValueOrigins::default()
-						})
+					ValueOrigins {
+						owned: places.is_empty(),
+						places,
+						..ValueOrigins::default()
 					}
+				};
+				// silence inherits (decided by Fable, 2026-12-02): a value
+				// that may carry a closure and has no transfer of its own
+				// holds the closures of its operands
+				if self.carries_closure(self.type_of(node)) {
+					for operand in self.operands(node) {
+						let closures = &self.evaluated_origins(operand).closures;
+						origins.closures.extend(closures.iter().cloned());
+					}
+				}
+				if origins == ValueOrigins::owned() {
+					Computed::Id(OriginStore::OWNED)
+				} else {
+					Computed::Owned(origins)
 				}
 			}
 		};
@@ -341,7 +352,25 @@ impl Walker<'_> {
 		origins
 	}
 
-	fn project_origins(&self, mut origins: ValueOrigins, step: Step) -> ValueOrigins {
+	/// The operands whose closures a value without a transfer of its own
+	/// holds: a method call's receiver itself (its arguments are answered
+	/// by the callee's kept parameters), every child of anything else.
+	fn operands(&self, node: NodeId) -> Vec<NodeId> {
+		match self.view(node) {
+			View::Call { callee, .. } => match self.view(callee) {
+				View::Access { target, .. } | View::OptionalAccess { target, .. } => vec![target],
+				_ => Vec::new(),
+			},
+			_ => {
+				let mut children = Vec::new();
+				self.tree.nodes[node.index()]
+					.for_each_child(|child| children.push(NodeId::new(child)));
+				children
+			}
+		}
+	}
+
+	pub(super) fn project_origins(&self, mut origins: ValueOrigins, step: Step) -> ValueOrigins {
 		origins.closures.retain_mut(|closure| {
 			// the closures a parameter carries may be anywhere in its value
 			if matches!(closure.callable, CallableOrigin::Parameter(_)) {
@@ -390,10 +419,33 @@ impl Walker<'_> {
 	}
 
 	pub(super) fn store_value_origins(&mut self, places: Vec<PlaceId>, value: NodeId) {
+		let origins = self.evaluated_origins(value).copied();
+		self.store_origins(places, origins);
+	}
+
+	/// An item stored into the collections at `places` (`push`, `add`…):
+	/// they hold its closures too, as items.
+	pub(super) fn store_item_closures(&mut self, places: &[PlaceId], item: NodeId) {
+		let mut closures = self.evaluated_origins(item).copied();
+		if closures.closures.is_empty() {
+			return;
+		}
+		for closure in &mut closures.closures {
+			closure.prefix(&[Step::Index(Identity::Unknown)]);
+		}
+		for &place in places {
+			let mut held = self.stored_origins(place);
+			held.join(&closures);
+			self.store_origins(vec![place], held);
+		}
+	}
+
+	/// Store `origins` in `places` (`store_value_origins`), the closures
+	/// what they hold.
+	pub(super) fn store_origins(&mut self, places: Vec<PlaceId>, origins: ValueOrigins) {
 		if !self.body.flow.reachable {
 			return;
 		}
-		let origins = self.evaluated_origins(value).copied();
 		let strong = places.len() == 1
 			&& self.place_steps(places[0]).iter().all(|step| {
 				matches!(

@@ -1,0 +1,228 @@
+-- A callback flows through a value (a pattern, an operator, a built-in, a `when`) and out of the function that received it: the lambda its caller passed escapes and copies what it captures (decided by Fable, 2026-12-02: silence inherits); each form returned, and kept by a callee
+type Callback = () => Integer
+type Holder = { read: Callback }
+type Choice = Union { Some = { read: Callback }, Empty }
+mutable kept: Array<Callback> = []
+function keep = (callback: Callback) mutates kept => kept.push(callback)
+-- object-binding-forward
+function chooseObjectBindingForward = (first: Callback): Callback => {
+	let holder = { read = first }
+	let { read } = holder
+	read
+}
+function makeObjectBindingForward = (value: Integer): Callback =>
+	chooseObjectBindingForward(first = () => value)
+let firstObjectBindingForward = makeObjectBindingForward(10)
+keep(makeObjectBindingForward(11))
+console.log(firstObjectBindingForward(), makeObjectBindingForward(12)()) -- prints: 10 12
+-- present-field-default
+function choosePresentFieldDefault = (first: Callback): Callback => {
+	let holder: { read: Callback? } = { read = first }
+	let { read = () => 99 } = holder
+	read
+}
+function makePresentFieldDefault = (value: Integer): Callback =>
+	choosePresentFieldDefault(first = () => value)
+let firstPresentFieldDefault = makePresentFieldDefault(20)
+keep(makePresentFieldDefault(21))
+console.log(firstPresentFieldDefault(), makePresentFieldDefault(22)()) -- prints: 20 22
+-- nested-default-forward
+function chooseNestedDefaultForward = (first: Callback): Callback => {
+	let holder = { other = 0 }
+	let { nested { read } = { read = first } } = holder
+	read
+}
+function makeNestedDefaultForward = (value: Integer): Callback =>
+	chooseNestedDefaultForward(first = () => value)
+let firstNestedDefaultForward = makeNestedDefaultForward(30)
+keep(makeNestedDefaultForward(31))
+console.log(firstNestedDefaultForward(), makeNestedDefaultForward(32)()) -- prints: 30 32
+-- array-binding
+function chooseArrayBinding = (first: Callback): Callback => {
+	let values = [first]
+	let [read] = values
+	read
+}
+function makeArrayBinding = (value: Integer): Callback => chooseArrayBinding(first = () => value)
+let firstArrayBinding = makeArrayBinding(40)
+keep(makeArrayBinding(41))
+console.log(firstArrayBinding(), makeArrayBinding(42)()) -- prints: 40 42
+-- tuple-binding
+function chooseTupleBinding = (first: Callback): Callback => {
+	let values = (first, 0)
+	let (read, _tag) = values
+	read
+}
+function makeTupleBinding = (value: Integer): Callback => chooseTupleBinding(first = () => value)
+let firstTupleBinding = makeTupleBinding(50)
+keep(makeTupleBinding(51))
+console.log(firstTupleBinding(), makeTupleBinding(52)()) -- prints: 50 52
+-- nested-no-default
+function chooseNestedNoDefault = (first: Callback): Callback => {
+	let holder = { nested = { read = first } }
+	let { nested { read } } = holder
+	read
+}
+function makeNestedNoDefault = (value: Integer): Callback =>
+	chooseNestedNoDefault(first = () => value)
+let firstNestedNoDefault = makeNestedNoDefault(60)
+keep(makeNestedNoDefault(61))
+console.log(firstNestedNoDefault(), makeNestedNoDefault(62)()) -- prints: 60 62
+-- object-rest
+function chooseObjectRest = (first: Callback): Callback => {
+	let holder = { tag = 0, read = first }
+	let { tag as _tag, ...rest } = holder
+	rest.read
+}
+function makeObjectRest = (value: Integer): Callback => chooseObjectRest(first = () => value)
+let firstObjectRest = makeObjectRest(70)
+keep(makeObjectRest(71))
+console.log(firstObjectRest(), makeObjectRest(72)()) -- prints: 70 72
+-- array-rest
+function chooseArrayRest = (first: Callback): Callback => {
+	let values = [first, first]
+	let [_skip, ...rest] = values
+	rest[0] catch _ => () => 0
+}
+function makeArrayRest = (value: Integer): Callback => chooseArrayRest(first = () => value)
+let firstArrayRest = makeArrayRest(80)
+keep(makeArrayRest(81))
+console.log(firstArrayRest(), makeArrayRest(82)()) -- prints: 80 82
+-- loop-rest
+function chooseLoopRest = (first: Callback): Callback => {
+	let values = [{ tag = 0, read = first }]
+	for { tag as _tag, ...rest } in values { return rest.read }
+	() => 0
+}
+function makeLoopRest = (value: Integer): Callback => chooseLoopRest(first = () => value)
+let firstLoopRest = makeLoopRest(90)
+keep(makeLoopRest(91))
+console.log(firstLoopRest(), makeLoopRest(92)()) -- prints: 90 92
+-- loop-tuple
+function chooseLoopTuple = (first: Callback): Callback => {
+	let values = [(first, 0)]
+	for (read, _tag) in values { return read }
+	() => 0
+}
+function makeLoopTuple = (value: Integer): Callback => chooseLoopTuple(first = () => value)
+let firstLoopTuple = makeLoopTuple(100)
+keep(makeLoopTuple(101))
+console.log(firstLoopTuple(), makeLoopTuple(102)()) -- prints: 100 102
+-- parameter-pattern
+function chooseParameterPattern = ({ read }: Holder): Callback => read
+function forwardParameterPattern = (first: Callback): Callback =>
+	chooseParameterPattern({ read = first })
+function makeParameterPattern = (value: Integer): Callback =>
+	forwardParameterPattern(first = () => value)
+let firstParameterPattern = makeParameterPattern(110)
+keep(makeParameterPattern(111))
+console.log(firstParameterPattern(), makeParameterPattern(112)()) -- prints: 110 112
+-- coalesce
+function chooseCoalesce = (first: Callback): Callback => {
+	let maybe: Callback? = none
+	maybe ?? first
+}
+function makeCoalesce = (value: Integer): Callback => chooseCoalesce(first = () => value)
+let firstCoalesce = makeCoalesce(120)
+keep(makeCoalesce(121))
+console.log(firstCoalesce(), makeCoalesce(122)()) -- prints: 120 122
+-- optional
+function chooseOptional = (first: Callback): Callback => {
+	let holder: { read: Callback }? = { read = first }
+	holder?.read ?? (() => 0)
+}
+function makeOptional = (value: Integer): Callback => chooseOptional(first = () => value)
+let firstOptional = makeOptional(130)
+keep(makeOptional(131))
+console.log(firstOptional(), makeOptional(132)()) -- prints: 130 132
+-- pop-only
+function choosePopOnly = (first: Callback): Callback => {
+	mutable values = [first]
+	values.pop() ?? (() => 0)
+}
+function makePopOnly = (value: Integer): Callback => choosePopOnly(first = () => value)
+let firstPopOnly = makePopOnly(140)
+keep(makePopOnly(141))
+console.log(firstPopOnly(), makePopOnly(142)()) -- prints: 140 142
+-- find
+function chooseFind = (first: Callback): Callback => {
+	let values = [first]
+	values.find((_item) => true) ?? (() => 0)
+}
+function makeFind = (value: Integer): Callback => chooseFind(first = () => value)
+let firstFind = makeFind(150)
+keep(makeFind(151))
+console.log(firstFind(), makeFind(152)()) -- prints: 150 152
+-- filter
+function chooseFilter = (first: Callback): Callback => {
+	let values = [first]
+	let kept = values.filter((_item) => true)
+	kept[0] catch _error => () => 0
+}
+function makeFilter = (value: Integer): Callback => chooseFilter(first = () => value)
+let firstFilter = makeFilter(160)
+keep(makeFilter(161))
+console.log(firstFilter(), makeFilter(162)()) -- prints: 160 162
+-- reverse
+function chooseReverse = (first: Callback): Callback => {
+	let values = [first]
+	values.reverse()[0] catch _error => () => 0
+}
+function makeReverse = (value: Integer): Callback => chooseReverse(first = () => value)
+let firstReverse = makeReverse(170)
+keep(makeReverse(171))
+console.log(firstReverse(), makeReverse(172)()) -- prints: 170 172
+-- iterator
+function chooseIterator = (first: Callback): Callback => {
+	let values = [first]
+	values.values().toArray()[0] catch _error => () => 0
+}
+function makeIterator = (value: Integer): Callback => chooseIterator(first = () => value)
+let firstIterator = makeIterator(180)
+keep(makeIterator(181))
+console.log(firstIterator(), makeIterator(182)()) -- prints: 180 182
+-- when-value
+function chooseWhenValue = (first: Callback): Callback => {
+	let maybe: Callback? = first
+	when maybe is {
+		none => () => 0
+		Callback as read => read
+	}
+}
+function makeWhenValue = (value: Integer): Callback => chooseWhenValue(first = () => value)
+let firstWhenValue = makeWhenValue(190)
+keep(makeWhenValue(191))
+console.log(firstWhenValue(), makeWhenValue(192)()) -- prints: 190 192
+-- positional-forward
+function choosePositionalForward = (first: Callback): Callback => {
+	let holder = { read = first }
+	let { read } = holder
+	read
+}
+function makePositionalForward = (value: Integer): Callback => choosePositionalForward(() => value)
+let firstPositionalForward = makePositionalForward(200)
+keep(makePositionalForward(201))
+console.log(firstPositionalForward(), makePositionalForward(202)()) -- prints: 200 202
+for callback in kept {
+	console.log(callback())
+}
+-- prints: 11
+-- prints: 21
+-- prints: 31
+-- prints: 41
+-- prints: 51
+-- prints: 61
+-- prints: 71
+-- prints: 81
+-- prints: 91
+-- prints: 101
+-- prints: 111
+-- prints: 121
+-- prints: 131
+-- prints: 141
+-- prints: 151
+-- prints: 161
+-- prints: 171
+-- prints: 181
+-- prints: 191
+-- prints: 201

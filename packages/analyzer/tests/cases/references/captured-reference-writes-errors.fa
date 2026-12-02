@@ -43,15 +43,15 @@ function parameterCompound = (values: Array<Integer>, value: Integer in values):
 	value *= 2 -- error: REF021
 	value
 } }
--- a closure nested in the escaping one writes the escaping one's copy
+-- a local function nested in the escaping closure writes the escaping one's copy where it is called, as for a captured `mutable` local
 function nested = (values: Array<Integer>): Array<Reader> mutates values => {
 	mutable readers: Array<Reader> = []
 	for value in values {
 		readers.push(Reader { read = () => {
 			function bump = () => {
-				value += 1 -- error: REF021
+				value += 1
 			}
-			bump()
+			bump() -- error: REF021
 			value
 		} })
 	}
@@ -164,4 +164,26 @@ function throughFunction = (): Reader => {
 	let holder = { read = () => read() }
 	values[0] = 20
 	Reader { read = holder.read } -- error: MEM004
+}
+-- a write that may reach the copy, through a joined or a projected alias (review round 2)
+function joinedAlias = (values: Array<Integer>): Reader throws IndexError mutates values => {
+	use first = try values[0]
+	Reader { read = () => {
+		mutable local = 50
+		mutable use alias = first
+		if first < 0 {
+			reuse alias = local
+		}
+		alias += 1 -- error: REF021
+		alias
+	} }
+}
+function fieldAlias = (): Reader => {
+	mutable holder = { point = Point { x = 1, y = 2 } }
+	use point = holder.point
+	Reader { read = () => {
+		use field = point.x
+		field += 1 -- error: REF021
+		point.x
+	} }
 }

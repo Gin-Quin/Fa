@@ -632,11 +632,16 @@ impl Walker<'_> {
 		if matches!(owner, Owner::Local | Owner::Outside) {
 			return;
 		}
+		// a write of what it captures, or of the storage of a captured reference
+		let captured = symbol.filter(|&symbol| self.is_captured(symbol));
 		let Some(top) = self.body.functions.last_mut() else {
 			return;
 		};
 		if !top.effects.contains(&entry) {
 			top.effects.push(entry);
+		}
+		if let Some(symbol) = captured {
+			top.captured_writes.push((symbol, n));
 		}
 		if matches!(owner, Owner::Param | Owner::Module) {
 			self.check_coverage(entry);
@@ -3110,26 +3115,16 @@ impl Walker<'_> {
 				self.note_called_capture(symbol, through);
 			}
 		}
-		let writes: Vec<(SymbolId, NodeId)> = cx
-			.effects
-			.iter()
-			.filter_map(|entry| {
-				let symbol = self.place_symbol(entry.place)?;
-				cx.captures
-					.contains(&symbol)
-					.then_some((symbol, entry.node))
-			})
-			.chain(cx.reference_writes.iter().copied())
-			.collect();
-		if !writes.is_empty() {
-			self.closure_writes.insert(lambda, writes);
+		if !cx.captured_writes.is_empty() {
+			self.closure_writes
+				.insert(lambda, cx.captured_writes.clone());
 		}
-		self.pass_reference_writes(lambda);
 	}
 
-	/// A write at `n` of `target` (assigned, or mutated by a call): through
-	/// a captured reference, or a local alias of one, it writes the closure's
-	/// copy (`REF021` if it escapes).
+	/// A write at `n` of `target` (assigned, or mutated by a call) through a
+	/// captured reference, or a local alias of one: `REF021` names the
+	/// reference (`record` notes the write with the root of its place, the
+	/// collection, after this).
 	fn note_reference_write(&mut self, target: NodeId, n: NodeId) {
 		let Some(root) = self
 			.root_symbol(target)
@@ -3142,7 +3137,7 @@ impl Walker<'_> {
 		if let Some(symbol) = captured
 			&& let Some(cx) = self.body.functions.last_mut()
 		{
-			cx.reference_writes.push((symbol, n));
+			cx.captured_writes.push((symbol, n));
 		}
 	}
 
@@ -3151,22 +3146,6 @@ impl Walker<'_> {
 	/// creation holds a copy, never a reference (decided by Fable, 2026-12-02).
 	fn writes_captured_reference(&self, symbol: SymbolId) -> bool {
 		self.writes_through(symbol) && self.is_captured(symbol)
-	}
-
-	/// A closure walked inside the function being walked: its writes through
-	/// a reference that function captures too write that function's copy.
-	pub(crate) fn pass_reference_writes(&mut self, lambda: NodeId) {
-		let Some(writes) = self.closure_writes.get(&lambda) else {
-			return;
-		};
-		let passed: Vec<(SymbolId, NodeId)> = writes
-			.iter()
-			.copied()
-			.filter(|&(symbol, _)| self.writes_captured_reference(symbol))
-			.collect();
-		if let Some(parent) = self.body.functions.last_mut() {
-			parent.reference_writes.extend(passed);
-		}
 	}
 
 	/// What a nested function captures that is a local of the code around

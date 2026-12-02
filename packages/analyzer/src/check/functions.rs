@@ -306,7 +306,6 @@ impl Walker<'_> {
 			self.walked_functions.push(symbol);
 		}
 		self.record_capture_origins(lambda);
-		self.pass_reference_writes(lambda);
 		ty
 	}
 
@@ -535,7 +534,6 @@ impl Walker<'_> {
 			.map(|info| info.captures.clone())
 			.unwrap_or_default();
 		self.capture_in_enclosing_function(&captures);
-		self.pass_reference_writes(n);
 		// its writes of captured places happen where it is created: the facts
 		// of the written places go (effects.rs)
 		self.record_closure_changes(n);

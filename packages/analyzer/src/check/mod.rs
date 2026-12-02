@@ -174,10 +174,11 @@ pub struct FnCx {
 	/// with that function: it reads them where they are, not a copy of this
 	/// one (`CONC017`, tasks.rs).
 	pub called_captures: Vec<(SymbolId, SymbolId)>,
-	/// The writes through a captured reference (a loop item, a `use`, a
-	/// reference parameter), with the reference: writes of its copy (`REF021`
-	/// if it escapes).
-	pub reference_writes: Vec<(SymbolId, NodeId)>,
+	/// Its writes of the storage of enclosing functions (of a captured local,
+	/// or through a captured reference, directly, by a call or by a local
+	/// function it calls), with the name to report, the captured reference
+	/// when one is written: writes of its copies (`REF021` if it escapes).
+	pub captured_writes: Vec<(SymbolId, NodeId)>,
 	/// Its declared requirements, in signature order (`requirements.rs`).
 	pub requires: Vec<(crate::types::Requirement, SymbolId)>,
 	/// A single-expression named function infers the requirements of its calls.
@@ -227,7 +228,7 @@ impl FnCx {
 			uncovered: false,
 			captures: Vec::new(),
 			called_captures: Vec::new(),
-			reference_writes: Vec::new(),
+			captured_writes: Vec::new(),
 			requires: Vec::new(),
 			infers_requires: false,
 			inferred_requires: Vec::new(),

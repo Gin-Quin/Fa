@@ -53,11 +53,16 @@ export function = () => {
 	addOne(numbers)
 	console.log("after the call")
 
-	state points = [Point { x = 1, y = 2 }]
-	watch { console.log("points {points}") }
-	for point in points {
-		point.x += 10
-	}
+	-- a write through a reference to an element doesn't run the blocks reading
+	-- other parts of the collection, nor a read through it on their changes
+	state values = [1, 2]
+	watch { console.log("length {values.length}") }
+	watch { console.log("second {values[1]}") }
+	use head = values[0]
+	head = 5
+	watch { console.log("head {head}") }
+	values[1] = 9
+	console.log("values {values}")
 }
 
 -- prints: module 2 6
@@ -76,5 +81,8 @@ export function = () => {
 -- prints: length 1
 -- prints: length 2
 -- prints: after the call
--- prints: points [{ x = 1, y = 2 }]
--- prints: points [{ x = 11, y = 2 }]
+-- prints: length 2
+-- prints: second 2
+-- prints: head 5
+-- prints: second 9
+-- prints: values [5, 9]

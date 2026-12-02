@@ -35,14 +35,13 @@ impl ClosureOrigin {
 	/// be anywhere in its value: below its projection, it matches every step
 	/// (`project_origins`).
 	pub fn prefix(&mut self, steps: &[Step]) {
-		if !self.is_anywhere() {
-			self.projection.splice(0..0, steps.iter().copied());
-		}
+		self.projection.splice(0..0, steps.iter().copied());
 	}
 
 	/// The closure somewhere in a value whose shape a transfer changed (a
 	/// reversed or filtered collection, a popped item, a rest, a map's
-	/// values): every projection keeps it.
+	/// values): once the projections of what holds that value are used up,
+	/// every projection keeps it.
 	pub fn anywhere(mut self) -> Self {
 		self.projection = vec![Step::Child];
 		self

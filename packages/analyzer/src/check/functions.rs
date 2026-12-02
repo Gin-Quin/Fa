@@ -47,9 +47,8 @@ struct ParamSyntax {
 }
 
 /// A default value, checked in the function's context: the value, its
-/// expected type, whether it is checked quietly (`FN020`), the parameter's
-/// annotation and its declaration.
-type DeferredDefault = (NodeId, Option<TypeId>, bool, Option<NodeId>, NodeId);
+/// expected type, and whether it is checked quietly (`FN020`).
+type DeferredDefault = (NodeId, Option<TypeId>, bool, Option<NodeId>);
 
 /// What is being analyzed: a `function` declaration or a lambda.
 #[derive(Copy, Clone, Debug)]
@@ -759,7 +758,7 @@ impl Walker<'_> {
 		}
 		// a default value runs inside the function: its errors and effects
 		// are the function's (defining-functions.md)
-		for (default, expected, quiet, annotation, parameter) in defaults {
+		for (default, expected, quiet, annotation) in defaults {
 			self.quiet += u32::from(quiet);
 			let before = self.body.flow.clone();
 			let actual = self.check(default, expected);
@@ -767,14 +766,9 @@ impl Walker<'_> {
 				self.sink(default, actual, expected);
 			}
 			// the parameter stores the default's value, as a `let` would: its
-			// closures escape (the function may return or keep the parameter),
-			// and keeping the parameter keeps the callbacks it may hold
+			// closures escape (the function may return or keep the parameter)
 			self.note_copy_site(default);
 			self.escape_closures(self.evaluated_origin_id(default), default);
-			if let Some(symbol) = self.a.symbols.symbol_of_decl(parameter) {
-				let place = self.places.symbol(symbol);
-				self.store_value_origins(vec![place], default);
-			}
 			self.refuse_taken_parameters(before);
 			if let Some(owner) =
 				annotation.and_then(|annotation| self.reference_return_owner(annotation))
@@ -1072,13 +1066,7 @@ impl Walker<'_> {
 					.collect();
 				later_use = self.find_name_use(default, &later);
 				let expected = (!declared.is_unset()).then_some(declared);
-				defaults.push((
-					default,
-					expected,
-					later_use.is_some(),
-					param.annotation,
-					param.node,
-				));
+				defaults.push((default, expected, later_use.is_some(), param.annotation));
 			}
 			let last = index + 1 == syntaxes.len();
 			let ty = self.memo(param.node, |w| {

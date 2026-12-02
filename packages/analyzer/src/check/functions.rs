@@ -527,6 +527,10 @@ impl Walker<'_> {
 				break ty;
 			}
 		};
+		// walked in a body of its own: what it captures from around the
+		// function it is in is captured by that function too
+		let captures = self.a.functions.get(&n).map(|info| info.captures.clone());
+		self.capture_in_enclosing_function(&captures.unwrap_or_default());
 		// its writes of captured places happen where it is created: the facts
 		// of the written places go (effects.rs)
 		self.record_closure_changes(n);

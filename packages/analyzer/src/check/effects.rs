@@ -3096,14 +3096,7 @@ impl Walker<'_> {
 			}
 		}
 		self.note_lambda_captures(lambda, &cx.captures);
-		for &symbol in &cx.captures {
-			if self.is_captured(symbol)
-				&& let Some(parent) = self.body.functions.last_mut()
-				&& !parent.captures.contains(&symbol)
-			{
-				parent.captures.push(symbol);
-			}
-		}
+		self.capture_in_enclosing_function(&cx.captures);
 		let writes: Vec<(SymbolId, NodeId)> = cx
 			.effects
 			.iter()
@@ -3116,6 +3109,19 @@ impl Walker<'_> {
 			.collect();
 		if !writes.is_empty() {
 			self.closure_writes.insert(lambda, writes);
+		}
+	}
+
+	/// What a nested function captures that is a local of the code around
+	/// the enclosing function: a capture of the enclosing function too.
+	pub(crate) fn capture_in_enclosing_function(&mut self, captures: &[SymbolId]) {
+		for &symbol in captures {
+			if self.is_captured(symbol)
+				&& let Some(parent) = self.body.functions.last_mut()
+				&& !parent.captures.contains(&symbol)
+			{
+				parent.captures.push(symbol);
+			}
 		}
 	}
 
@@ -3174,15 +3180,35 @@ impl Walker<'_> {
 			.get(&lambda)
 			.map(|info| info.captures.clone())
 			.unwrap_or_default();
-		if matches!(self.view(lambda), View::Lambda { .. }) {
+		let closure = matches!(self.view(lambda), View::Lambda { .. });
+		if closure {
 			self.note_escaped_lambda_captures(&captured);
 		} else {
 			self.note_read_later(&captured);
 		}
 		for symbol in captured {
-			// the closure holds its own copy (copied_params.rs)
-			self.note_generic_copy(lambda, self.a.symbols.symbol(symbol).ty);
-			if !self.is_moved_handle(self.a.symbols.symbol(symbol).ty) {
+			// the closure holds its own copy (copied_params.rs), never of a
+			// resource, which would then have two owners (decisions.md,
+			// "Parameters/captures"; a task moves in, the local is consumed)
+			let ty = self.a.symbols.symbol(symbol).ty;
+			self.note_generic_copy(lambda, ty);
+			if closure
+				&& self.s.types.contains_resource(ty)
+				&& self.reported_once.insert((at, "MEM003"))
+			{
+				let name = self
+					.s
+					.types
+					.syms
+					.resolve(self.a.symbols.symbol(symbol).name);
+				let message = format!(
+					"this escaping closure captures `{name}`, which is or owns a resource (a type with `destroy`): a closure that escapes can't own it, even at its last use. Keep the closure nonescaping, or pass the value to it as an argument"
+				);
+				let diagnostic =
+					self.diagnostic(&crate::diagnostics::codes::advanced::MEM003, at, message);
+				self.report(diagnostic);
+			}
+			if !self.is_moved_handle(ty) {
 				continue;
 			}
 			if self.body.flow.reachable

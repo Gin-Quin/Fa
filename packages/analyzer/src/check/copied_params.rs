@@ -107,7 +107,12 @@ impl Walker<'_> {
 			}
 		}
 		for (n, param, ty) in bindings {
-			if let Some(&line) = self.framed_params.get(&param) {
+			// a copy is a store too (E3k): it may return the iterator
+			let kept = self
+				.framed_params
+				.get(&param)
+				.or(self.copied_params.get(&param));
+			if let Some(&line) = kept {
 				self.report_framed_binding(n, param, ty, line);
 			}
 			let Some(&line) = self.copied_params.get(&param) else {
@@ -149,8 +154,9 @@ impl Walker<'_> {
 		interface.framed_params = framed;
 	}
 
-	/// `CL030`: a type parameter whose values leave the frame of its
-	/// function (`framed_params`) bound to a type holding an iterator.
+	/// `CL030`: a type parameter whose values its function stores (copies,
+	/// or keeps outside its frame: `framed_params`) bound to a type holding
+	/// an iterator.
 	fn report_framed_binding(&mut self, n: NodeId, param: ParamId, ty: TypeId, line: u32) {
 		if !self.s.types.contains_iterator(ty)
 			|| self.s.types.flags(ty).contains(TypeFlags::HAS_UNKNOWN)
@@ -159,7 +165,7 @@ impl Walker<'_> {
 			return;
 		}
 		let message = format!(
-			"an iterator reads its collection while it runs, but `{}` keeps its `{}` outside the function ({}): consume the iterator before the call, ex: `.toArray()`",
+			"an iterator reads its collection while it runs, but `{}` stores or returns its `{}` ({}): consume the iterator before the call, ex: `.toArray()`",
 			self.param_owner(param),
 			self.param_name(param),
 			self.copy_place(param, line)

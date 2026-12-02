@@ -56,3 +56,12 @@ viaGeneric()
 viaField()
 intoClosure()
 intoOuterLocal()
+-- a generic body that copies its parameter stores it (E3k), returned or not
+function identity = <Item>(item: Item): Item => item
+function inLocalList = <Item>(item: Item): Integer => [item].length
+function throughGenerics = () => {
+	let same = identity(numbers.values()) -- error: CL030
+	console.log(inLocalList(numbers.values()), same.toArray()) -- error: CL030
+	console.log(identity(numbers.values().toArray()), inLocalList(1))
+}
+throughGenerics()

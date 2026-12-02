@@ -411,7 +411,7 @@ impl Walker<'_> {
 		if path == "Iterator#toArray"
 			&& let View::Call { callee, .. } = self.view(call)
 			&& let Some(receiver) = self.callee_receiver_node(callee)
-			&& let Some((_, false)) = self.iterator_source(receiver)
+			&& self.made_by_one_map(receiver)
 		{
 			return;
 		}
@@ -427,6 +427,29 @@ impl Walker<'_> {
 		let diagnostic =
 			self.diagnostic(&crate::diagnostics::codes::advanced::MEM003, call, message);
 		self.report_flow(diagnostic);
+	}
+
+	/// Whether the items of an iterator are the values its one `map` makes,
+	/// with only `firstValues` after it: no stage drops one of them before
+	/// `toArray` takes them (the JavaScript targets don't destroy what a
+	/// later `filter` or `map` drops, design/todo.md).
+	fn made_by_one_map(&mut self, iterator: NodeId) -> bool {
+		let View::Call { callee, .. } = self.view(iterator) else {
+			return false;
+		};
+		let Some(crate::analysis::Callee::Builtin(builtin)) =
+			self.a.calls.get(&iterator).map(|info| info.callee)
+		else {
+			return false;
+		};
+		let Some(receiver) = self.callee_receiver_node(callee) else {
+			return false;
+		};
+		match crate::builtins::get(builtin).path {
+			"Iterator#firstValues" => self.made_by_one_map(receiver),
+			"Iterator#map" => matches!(self.iterator_source(receiver), Some((_, true))),
+			_ => false,
+		}
 	}
 
 	/// The first node of `node` that uses one of `places`, a part of one or

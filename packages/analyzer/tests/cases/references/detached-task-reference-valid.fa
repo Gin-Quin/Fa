@@ -1,0 +1,23 @@
+-- The accepted twins of `detached-task-reference-errors.fa`: the task uses what was copied with `let` before the `start`
+-- prints: 1
+-- prints: 2
+type Item = { name: String, count: Integer }
+function parameter = (pool: Pool<Item>, item: Item in pool) mutates pool => {
+	let count = item.count
+	start do {
+		console.log(count)
+	}
+	pool.delete(item)
+}
+function looped = (values: Array<Item>) => {
+	for item in values {
+		let count = item.count
+		start do {
+			console.log(count)
+		}
+	}
+}
+mutable shared: Pool<Item> = []
+use element = shared.add({ name = "a", count = 1 })
+parameter(shared, element)
+looped([{ name = "b", count = 2 }])

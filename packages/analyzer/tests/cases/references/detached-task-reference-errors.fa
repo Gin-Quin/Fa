@@ -1,0 +1,20 @@
+-- A detached task copies what it uses, so it can't use a reference: a `use`, a reference parameter, a loop item (`CONC017`, reference-checking.md, task 45 review round 1)
+type Item = { name: String, count: Integer }
+function parameter = (pool: Pool<Item>, item: Item in pool) => {
+	start do { -- error: CONC017
+		console.log(item.count)
+	}
+}
+function local = (pool: Pool<Item>) mutates pool => {
+	use item = pool.add({ name = "a", count = 1 })
+	start do { -- error: CONC017
+		console.log(item.count)
+	}
+}
+function looped = (values: Array<Item>) => {
+	for item in values {
+		start do { -- error: CONC017
+			console.log(item.count)
+		}
+	}
+}

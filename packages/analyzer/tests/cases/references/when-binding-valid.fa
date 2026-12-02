@@ -1,0 +1,58 @@
+-- The accepted twins of `when-binding-invalidated.fa`: the binding is read before the invalidation, copied with `let` first, or binds a fresh value (task 45, review round 1)
+-- prints: long label 2
+-- prints: long label
+-- prints: long label
+-- prints: fresh
+-- prints: 7
+type Shape = Union { Circle = { label: String, radius: Integer }, Square = { side: Integer } }
+function before = (shapes: Array<Shape>): String throws IndexError mutates shapes => {
+	when try shapes[0] is {
+		Shape.Circle as circle => {
+			function read = (): String => "{circle.label} {circle.radius}"
+			let text = read()
+			shapes.clear()
+			return text
+		}
+		else => "no"
+	}
+}
+function copied = (shapes: Array<Shape>): String throws IndexError mutates shapes => {
+	when try shapes[0] is {
+		Shape.Circle as circle => {
+			let label = circle.label
+			function read = (): String => label
+			shapes.clear()
+			return read()
+		}
+		else => "no"
+	}
+}
+function make = (label: String): Shape => Shape.Circle { label, radius = 1 }
+function fresh = (shapes: Array<Shape>, label: String): String mutates shapes => {
+	when make(label) is {
+		Shape.Circle as circle => {
+			shapes.clear()
+			return circle.label
+		}
+		else => "no"
+	}
+}
+function grown = (sides: Array<Integer>, shape: Shape): Integer mutates sides => {
+	when shape is {
+		Shape.Square as square => {
+			function read = (): Integer => square.side
+			sides.push(1)
+			return read()
+		}
+		else => 0
+	}
+}
+mutable first: Array<Shape> = [Shape.Circle { label = "long label", radius = 2 }]
+console.log(try before(first))
+mutable second: Array<Shape> = [Shape.Circle { label = "long label", radius = 2 }]
+console.log(try copied(second))
+mutable third: Array<Shape> = [Shape.Circle { label = "long label", radius = 2 }]
+console.log(fresh(third, "long label"))
+console.log(fresh(third, "fresh"))
+mutable sides: Array<Integer> = []
+console.log(grown(sides, Shape.Square { side = 7 }))

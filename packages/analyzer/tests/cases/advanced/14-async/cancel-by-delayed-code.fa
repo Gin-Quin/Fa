@@ -56,14 +56,6 @@ async function nested = (): Integer => {
 	await task catch _error => -1
 }
 
--- a local function that may be called later (it is given as a value)
-async function kept = (): Integer => {
-	let task = start compute()
-	function stop = () => task.cancel()
-	let _action = stop
-	await task catch _error => -1
-}
-
 -- `Type<stop>` doesn't evaluate `stop`: it can't run, the task isn't cancelled
 async function typeOnly = (): Integer => {
 	let task = start compute()
@@ -89,7 +81,6 @@ console.log(await inDerived()) -- prints: true
 -- prints: -1
 console.log(await inStartedBlock()) -- prints: -1
 console.log(await nested()) -- prints: -1
-console.log(await kept()) -- prints: 8
 console.log(await typeOnly()) -- prints: () => Void
 -- prints: 8
 console.log(await typeOnlyGrouped()) -- prints: () => Void

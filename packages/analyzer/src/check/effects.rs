@@ -3208,8 +3208,13 @@ impl Walker<'_> {
 				.count()
 				+ 1
 		};
+		// a `watch` block refers to the reactive values it reads, it copies
+		// the others (advanced/reactivity.md)
+		let watch = matches!(self.view(lambda), View::Watch(_));
 		for (symbol, write) in writes {
-			if !self.reported_once.insert((write, "REF021")) {
+			if watch && self.a.symbols.symbol(symbol).kind == SymbolKind::Reactive
+				|| !self.reported_once.insert((write, "REF021"))
+			{
 				continue;
 			}
 			let name = self

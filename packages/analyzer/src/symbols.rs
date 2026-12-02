@@ -335,11 +335,14 @@ impl SymbolTable {
 
 	/// Whether a symbol is a run-time name of a block of the top-level code
 	/// (a loop item, a local of a loop body; not a name of the file itself,
-	/// nor a compile-time value): a closure created in the block captures it
-	/// as it captures a local of a function.
+	/// nor a compile-time one, like the generic parameters of a function):
+	/// a closure created in the block captures it as it captures a local of
+	/// a function.
 	pub fn is_top_level_block_local(&self, symbol: SymbolId) -> bool {
 		let data = self.symbol(symbol);
-		if data.kind == SymbolKind::Static || self.scope(data.scope).kind != ScopeKind::Block {
+		if matches!(data.kind, SymbolKind::Static | SymbolKind::TypeParameter)
+			|| self.scope(data.scope).kind != ScopeKind::Block
+		{
 			return false;
 		}
 		let mut current = Some(data.scope);

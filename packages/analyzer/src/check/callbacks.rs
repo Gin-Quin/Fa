@@ -96,9 +96,9 @@ impl Walker<'_> {
 
 	/// Whether `n` (a lambda or a name) is in a direct position (decided by
 	/// Fable, 2026-12-02): the callee or an argument of a call, through
-	/// parentheses, `try`, a named argument and the value of
-	/// a `do` block; or the value of a `function` declaration, which is not a
-	/// use. A closure used anywhere else copies.
+	/// parentheses, `try`, a named argument and the value of a `do` block; or
+	/// the value of a `function` declaration, which is not a use. A closure
+	/// used anywhere else copies.
 	pub(crate) fn is_direct_use(&self, n: NodeId) -> bool {
 		let mut node = n;
 		while let Some(parent) = self.parent(node) {
@@ -118,7 +118,9 @@ impl Walker<'_> {
 						.parent(parent)
 						.is_some_and(|call| matches!(self.view(call), View::Call { .. }));
 				}
-				View::Call { .. } | View::Function { .. } | View::ExportFunction { .. } => return true,
+				View::Call { .. } | View::Function { .. } | View::ExportFunction { .. } => {
+					return true;
+				}
 				_ => return false,
 			}
 			node = parent;
@@ -132,12 +134,15 @@ impl Walker<'_> {
 		loop {
 			n = match self.view(n) {
 				View::Group(inner) | View::Try(inner) => inner,
+				View::Assignment {
+					value: Some(value), ..
+				} => value,
 				View::Do(body) => match self.view(body) {
 					View::Block { statements } => match statements.last() {
 						Some(last) => last,
 						None => return n,
 					},
-					_ => body,
+					_ => return n,
 				},
 				_ => return n,
 			};
@@ -169,16 +174,12 @@ impl Walker<'_> {
 			return;
 		};
 		for value in std::iter::once(callee).chain(arguments.iter()) {
-			let value = match self.view(value) {
-				View::Assignment {
-					value: Some(value), ..
-				} => value,
-				_ => value,
-			};
 			let operand = self.direct_operand(value);
 			if let Resolution::Local(symbol) = self.a.resolution(operand)
-				&& matches!(self.a.symbols.symbol(symbol).kind, SymbolKind::Parameter { .. })
-			{
+				&& matches!(
+					self.a.symbols.symbol(symbol).kind,
+					SymbolKind::Parameter { .. }
+				) {
 				self.kept_parameters.insert(symbol);
 			}
 		}

@@ -126,8 +126,8 @@ pub(crate) struct TaskState {
 	cycle_edges: Vec<(SymbolId, SymbolId, usize)>,
 	/// The diagnostics that hold if a parameter of a cycle is used so much.
 	conditional: Vec<Conditional>,
-	/// The length of `conditional` when each open flow round started.
-	conditional_marks: Vec<usize>,
+	/// The last flow round numbered, and the open ones.
+	rounds: (u32, Vec<u32>),
 	/// The name each `start` node is declared with (`let task = start …`),
 	/// recorded when it is checked, for messages.
 	labels: FxHashMap<NodeId, crate::syntax::Name>,
@@ -1853,15 +1853,12 @@ impl Walker<'_> {
 		// a worker's call copies its arguments to the worker's thread, not
 		// its handle (the receiver)
 		let worker = match self.view(call) {
-			View::Call { callee, .. } => match self.view(self.strip_groups(callee)) {
-				View::Access { target, .. } => Some(self.strip_groups(target)).filter(|&target| {
-					matches!(
-						self.s.types.kind(self.type_of(target)),
-						TypeKind::Sync(SyncKind::Worker, _)
-					)
-				}),
-				_ => None,
-			},
+			View::Call { callee, .. } => Some(callee).filter(|&callee| {
+				let receiver = self.callee_receiver_type(callee);
+				receiver.is_some_and(|ty| {
+					matches!(self.s.types.kind(ty), TypeKind::Sync(SyncKind::Worker, _))
+				})
+			}),
 			_ => None,
 		};
 		let awaited = self.tasks.awaited_start == Some(n) || worker.is_some();
@@ -1872,9 +1869,10 @@ impl Walker<'_> {
 			..Borrow::default()
 		};
 		self.borrow_arguments(n, &arguments, (awaited, false, None), &mut borrow);
-		if let Some(handle) = worker {
-			let handle = self.places_of(handle);
-			let sent = borrow.reads.iter().filter(|place| !handle.contains(place));
+		if let Some(callee) = worker {
+			let handle = self.callee_receiver_places(callee);
+			let sent = (borrow.reads.iter())
+				.filter(|&&place| !handle.iter().any(|&used| self.may_overlap(used, place)));
 			borrow.copied = sent.copied().collect();
 		}
 		self.read_later(borrow.reads.iter().copied());
@@ -2118,6 +2116,7 @@ impl Walker<'_> {
 					parameter,
 					needed,
 					key,
+					round: self.current_round(),
 					diagnostic,
 				};
 				self.tasks.conditional.push(conditional);
@@ -2129,20 +2128,35 @@ impl Walker<'_> {
 		}
 	}
 
-	/// A flow round starts (`push_flow_buffer`): the conditions it makes
-	/// are its own.
-	pub(super) fn mark_conditionals(&mut self) {
-		self.tasks
-			.conditional_marks
-			.push(self.tasks.conditional.len());
+	/// A flow round starts (`push_flow_buffer`): the conditions its body
+	/// makes in it are its own.
+	pub(super) fn start_conditionals(&mut self) {
+		self.tasks.rounds.0 += 1;
+		let round = self.tasks.rounds.0;
+		self.tasks.rounds.1.push(round);
 	}
 
-	/// A flow round ends: a discarded one takes its conditions with it.
+	/// A flow round ends (its buffer popped): a discarded one takes its
+	/// conditions with it; a kept one gives them to the round around it in
+	/// the same body, or keeps them for good (a function's walk is done).
 	pub(super) fn end_conditionals(&mut self, keep: bool) {
-		if let Some(mark) = self.tasks.conditional_marks.pop()
-			&& !keep
-		{
-			self.tasks.conditional.truncate(mark);
+		let Some(round) = self.tasks.rounds.1.pop() else {
+			return;
+		};
+		let around = self.current_round();
+		match keep {
+			false => (self.tasks.conditional).retain(|waiting| waiting.round != Some(round)),
+			true => (self.tasks.conditional.iter_mut())
+				.filter(|waiting| waiting.round == Some(round))
+				.for_each(|waiting| waiting.round = around),
+		}
+	}
+
+	/// The open flow round of the current body, if any.
+	fn current_round(&self) -> Option<u32> {
+		match self.body.flow_buffers.is_empty() {
+			true => None,
+			false => self.tasks.rounds.1.last().copied(),
 		}
 	}
 
@@ -2834,6 +2848,8 @@ pub(crate) struct Conditional {
 	needed: ResultBorrow,
 	/// Reported once per key; a flow diagnostic has none.
 	key: Option<(NodeId, &'static str)>,
+	/// The open flow round of its body that made it (`None`: none).
+	round: Option<u32>,
 	diagnostic: crate::diagnostics::Diagnostic,
 }
 

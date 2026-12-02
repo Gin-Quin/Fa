@@ -1581,7 +1581,7 @@ impl Walker<'_> {
 	/// Starts buffering the flow diagnostics of a loop round or an SCC round.
 	pub fn push_flow_buffer(&mut self) {
 		self.body.flow_buffers.push(Vec::new());
-		self.mark_conditionals();
+		self.start_conditionals();
 	}
 
 	/// Ends the current round: `keep` its diagnostics (the stable round: they go

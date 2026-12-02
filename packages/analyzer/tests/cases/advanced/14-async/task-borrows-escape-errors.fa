@@ -216,3 +216,23 @@ console.log(await Task.all(stored))
 async function awaitedDefault = () => {
 	console.log(await spawnDefault())            -- error: CONC018
 }
+-- a local function checked once inside a loop keeps its conditions when
+-- a round of the loop around it is discarded
+function spawnLocal = (scores: Array<Integer>, depth: Integer): Task<Integer> mutates scores => {
+	if depth == 0 {
+		start upload(scores)
+	} else {
+		mutable index = 0
+		while index < 3 {
+			function local = (values: Array<Integer>, remaining: Integer): Task<Integer> mutates values => {
+				let task = spawnLocal(values, remaining)
+				values.push(4)                   -- error: REF013
+				task
+			}
+			let task = local(scores, depth - 1)
+			task.cancel()
+			index += 1
+		}
+		start upload(scores)
+	}
+}

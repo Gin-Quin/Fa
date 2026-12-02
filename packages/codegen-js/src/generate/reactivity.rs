@@ -729,17 +729,18 @@ impl Generator<'_> {
 	/// that are declared outside of it.
 	fn closure_captures(&self, n: NodeId) -> Vec<SymbolId> {
 		let span = self.tree.spans[n.index()];
-		// the values whose reactive fields it reads: referred to, not copied
+		// the values whose reactive fields it reads, and the references to
+		// a reactive value it reads: referred to, not copied
 		let mut referred = Vec::new();
 		for (&read, place) in &self.analysis.reactive_reads {
-			let ReactiveRoot::Field { access, .. } = place.root else {
+			if matches!(place.root, ReactiveRoot::Param(_)) {
 				continue;
-			};
+			}
 			let at = self.tree.spans[read.index()];
 			if at.start < span.start || at.end > span.end {
 				continue;
 			}
-			if let Some(symbol) = self.base_symbol(access) {
+			if let Some(symbol) = self.base_symbol(read) {
 				referred.push(symbol);
 			}
 		}

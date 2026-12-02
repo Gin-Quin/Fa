@@ -113,6 +113,20 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		Ok(slot)
 	}
 
+	/// The `state` values whose sources node `n` tracks or notifies, named
+	/// or designated by a reference: a function containing `n` captures them.
+	pub(crate) fn reactive_values_at(&self, n: NodeId) -> Vec<SymbolId> {
+		let reads = self.analysis.reactive_reads.get(&n).into_iter();
+		let writes = self.analysis.reactive_writes.get(&n).into_iter().flatten();
+		reads
+			.chain(writes)
+			.filter_map(|place| match place.root {
+				ReactiveRoot::Value(symbol) => Some(symbol),
+				_ => None,
+			})
+			.collect()
+	}
+
 	/// The type of the cell of a local `state` value: its value, then its
 	/// source.
 	fn state_cell_type(&self, repr: Repr) -> inkwell::types::StructType<'ctx> {
@@ -314,13 +328,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			Repr::Bool | Repr::Enum(_) => {
 				Some(self.builder.build_int_z_extend(value.int(), i64, "")?)
 			}
-			Repr::Str => {
-				let hash = self.hash_function(Repr::Str)?;
-				Some(
-					self.call_value(hash, &[value.value.expect("a key").into()])?
-						.into_int_value(),
-				)
-			}
+			Repr::Str => Some(self.hash_of(value)?),
 			_ => None,
 		})
 	}
@@ -584,7 +592,12 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let mut found: Vec<SymbolId> = Vec::new();
 		let mut stack = vec![body.index()];
 		while let Some(index) = stack.pop() {
-			if let Resolution::Local(symbol) = self.analysis.resolution(NodeId::new(index)) {
+			let at = NodeId::new(index);
+			let named = match self.analysis.resolution(at) {
+				Resolution::Local(symbol) => Some(symbol),
+				_ => None,
+			};
+			for symbol in named.into_iter().chain(self.reactive_values_at(at)) {
 				let data = self.analysis.symbols.symbol(symbol);
 				let declared = self.tree.spans[data.decl_node.index()];
 				let outside = declared.end <= span.start || declared.start >= span.end;

@@ -32,6 +32,7 @@
 use fa_analyzer::ids::{NodeId, SymbolId, TypeId};
 use fa_analyzer::symbols::{Resolution, SymbolKind};
 use fa_analyzer::syntax::View;
+use fa_analyzer::types::TypeKind;
 use inkwell::IntPredicate;
 use inkwell::builder::Builder;
 use inkwell::module::Linkage;
@@ -1708,7 +1709,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		// zero, so a moved one is known by its flag, never by its bytes
 		if self
 			.types()
-			.contains_resource(self.analysis.symbols.symbol(symbol).ty)
+			.contains_resource(self.concrete_type(self.analysis.symbols.symbol(symbol).ty))
 			&& let Ok(flag) = self.set_owner_flag(symbol, slot, "owns_resource")
 		{
 			self.cleanups
@@ -1779,7 +1780,10 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		nodes.sort_unstable_by_key(|node| node.index());
 		let mut paths: Vec<Vec<u32>> = Vec::new();
 		for node in nodes {
-			if !self.types().contains_resource(self.type_of(node)) {
+			if !self
+				.types()
+				.contains_resource(self.concrete_type(self.type_of(node)))
+			{
 				continue;
 			}
 			if let Some((root, path)) = self.field_path(node)
@@ -1860,7 +1864,10 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				.build_store(flag, self.context.bool_type().const_zero())?;
 			return Ok(());
 		}
-		if !self.types().contains_resource(self.type_of(node)) {
+		if !self
+			.types()
+			.contains_resource(self.concrete_type(self.type_of(node)))
+		{
 			return Ok(());
 		}
 		let flag = self.field_path(node).and_then(|(symbol, path)| {
@@ -2005,6 +2012,16 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let data = self.analysis.symbols.symbol(symbol);
 		matches!(data.kind, SymbolKind::Parameter { .. })
 			&& self.types().consumes_parameter(data.ty)
+	}
+
+	/// Whether a function of type `ty` owns its parameter at `position`:
+	/// [`Self::is_moved_parameter`]'s answer, read in its declared type, which
+	/// a function of another unit has too.
+	pub(crate) fn callee_owns_parameter(&self, ty: TypeId, position: usize) -> bool {
+		let types = self.types();
+		matches!(types.kind(ty), TypeKind::Function(sig)
+			if types.params(types.sig(sig).params).get(position)
+				.is_some_and(|param| types.consumes_parameter(param.ty)))
 	}
 
 	/// Receives every argument before any default runs: each one the

@@ -93,8 +93,13 @@ function whenTake = (choice: Choice) => {
 	}
 }
 function madeItems = (numbers: Array<Int32>): Integer => {
+	-- refused until the JavaScript targets destroy what an iterator chain drops (design/todo.md)
 	let made = numbers.values().map((number) => Handle { descriptor = number }).toArray() -- error: MEM003
 	made.length
+}
+function sourceItems = (handles: Array<Handle>): Integer => {
+	let kept = handles.values().filter((handle) => handle.descriptor > 0).toArray() -- error: MEM003
+	kept.length
 }
 async function main = () throws ChannelClosed => {
 	console.log(genericSpread([Handle { descriptor = 3 }]).length) -- error: MEM003

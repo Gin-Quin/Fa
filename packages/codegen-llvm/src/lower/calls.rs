@@ -348,9 +348,12 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					arguments.push(lowered.value.expect("a receiver").into());
 				}
 				Argument::Given(argument) => {
-					let lowered = evaluated[&position];
-					// a task moves into the callee, which owns it
-					let lowered = self.give_task(lowered, *argument)?;
+					let mut lowered = evaluated[&position];
+					// a task moves into a callee that owns it (not a generic
+					// instance's parameter of a type parameter, which borrows)
+					if self.callee_owns_parameter(function.info.ty, position) {
+						lowered = self.give_task(lowered, *argument)?;
+					}
 					let lowered =
 						self.convert_argument(&function, lowered, repr, argument.index())?;
 					arguments.push(lowered.value.expect("an argument").into());
@@ -368,7 +371,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					arguments.push(self.context.bool_type().const_zero().into());
 				}
 				Argument::Variadic(values) => {
-					let Some(array) = self.variadic_array(repr, values, node)? else {
+					let owned = self.callee_owns_parameter(function.info.ty, position);
+					let Some(array) = self.variadic_array(repr, values, node, owned)? else {
 						return Ok(Val::never());
 					};
 					arguments.push(array.value.expect("an array").into());
@@ -1548,12 +1552,18 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	}
 
 	/// The array a variadic parameter collects: the values, and the items of
-	/// the spread collections (`...numbers`), in order.
+	/// the spread collections (`...numbers`), in order. A callee that owns
+	/// the parameter (`owned`, `is_moved_parameter`) owns the array and the
+	/// items, taken. One that borrows it reads the items where they are, as
+	/// for a parameter: the array holds them as they are (converted as an
+	/// argument is), the temporaries among them stay the statement's, and
+	/// only its storage is freed.
 	fn variadic_array(
 		&mut self,
 		repr: Repr,
 		values: &[NodeId],
 		node: NodeId,
+		owned: bool,
 	) -> Result<Option<Val<'ctx>>, Error> {
 		let Repr::Array(item_type) = repr else {
 			return Err(self.unsupported(node.index(), "this variadic parameter"));
@@ -1562,7 +1572,16 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let i64 = self.context.i64_type();
 		let count = i64.const_int(values.len() as u64, false);
 		let array = self.new_array(item, i64.const_zero(), count)?;
-		let array_value = Val::new(repr, array);
+		let size = self.item_size(item)?;
+		// the caller's until the call, for an error raised by a later argument
+		let array_value = match owned {
+			true => self.fresh(Val::new(repr, array)),
+			false => {
+				let cleanup = super::ownership::Cleanup::Shallow(array, size);
+				self.cleanups.borrow_mut().push(cleanup);
+				Val::new(repr, array)
+			}
+		};
 		for &value in values {
 			match self.view(value) {
 				View::Spread(inner) => {
@@ -1575,10 +1594,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 						Repr::Set(_) | Repr::Map(_) => self.array_of_table(spread, repr, inner)?,
 						_ => spread,
 					};
-					let size = inkwell::types::BasicType::size_of(&self.llvm_type(item))
-						.expect("a sized item");
-					let size = self.builder.build_int_cast(size, i64, "")?;
-					if self.needs_drop(item) {
+					if owned && self.needs_drop(item) {
 						// each item copied
 						let source = spread.value.expect("an array").into_pointer_value();
 						let (_, length) = self.array_parts(source)?;
@@ -1601,11 +1617,20 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					if lowered.repr == Repr::Never {
 						return Ok(None);
 					}
-					self.array_push(array_value, lowered, value, Some(value))?;
+					if owned {
+						self.array_push(array_value, lowered, value, Some(value))?;
+						continue;
+					}
+					// converted as a borrowed argument is (`convert_argument`)
+					let lowered = self.convert(lowered, item, value.index())?;
+					self.push_item(array, (item_type, item), lowered, value, None)?;
 				}
 			}
 		}
-		Ok(Some(self.fresh(array_value)))
+		match owned {
+			true => Ok(Some(self.take(array_value, None)?)),
+			false => Ok(Some(array_value)),
+		}
 	}
 
 	/// A method of strings: the receiver, then the arguments, in order.

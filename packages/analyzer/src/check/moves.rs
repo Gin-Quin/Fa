@@ -408,7 +408,8 @@ impl Walker<'_> {
 			return;
 		}
 		let text = self.tree.text(call.index()).to_string();
-		// natively an iterator's items are copies, even those its `map` makes
+		// the items a `map` makes too: the JavaScript targets don't destroy
+		// what an iterator chain drops or leaves on an error (design/todo.md)
 		let way_out = if path == "Iterator#toArray" {
 			"map the collection directly (`items.map(…)` owns what its callback returns), or take the items out (`pop`, `take`)"
 		} else {

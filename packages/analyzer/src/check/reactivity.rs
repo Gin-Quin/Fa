@@ -848,6 +848,12 @@ struct Chain {
 	/// The outer reactive roots (a reactive field of a reactive value): a
 	/// write notifies them too.
 	outer: Vec<ReactivePlace>,
+	/// The place of a reference to an element, whose index was evaluated
+	/// when the reference was made: its container's (coarser, still
+	/// correct), never followed further. A write notifies it; a read tracks
+	/// it when there is no finer place, and when the flag says so (a `for`
+	/// loop reads the whole collection itself).
+	coarse: Option<(ReactivePlace, bool)>,
 	/// The nodes evaluated along the way: indices, a temporary target.
 	values: Vec<NodeId>,
 }
@@ -1030,8 +1036,9 @@ impl Pass {
 		if w.path_is_reactive(&chain.path) || matches!(chain.path.root, SRoot::Param(_)) {
 			effects.read(chain.path.clone());
 		}
+		let coarse = chain.coarse.as_ref().filter(|(_, tracked)| *tracked);
 		if cx.tracked
-			&& let Some(place) = &chain.place
+			&& let Some(place) = chain.place.as_ref().or(coarse.map(|(place, _)| place))
 		{
 			w.a.reactive_reads.insert(n, place.clone());
 		}
@@ -1070,6 +1077,7 @@ impl Pass {
 		effects.write(chain.path.clone(), n);
 		let mut places: Vec<ReactivePlace> = chain.outer.clone();
 		places.extend(chain.place.clone());
+		places.extend(chain.coarse.as_ref().map(|(place, _)| place.clone()));
 		if !places.is_empty() {
 			let entry = w.a.reactive_writes.entry(n).or_default();
 			for place in places {
@@ -1468,11 +1476,19 @@ impl Pass {
 					if let SRoot::Symbol(owner) = path.root {
 						path.root = root_of(w, owner, cx);
 					}
-					let place = self.designated_place(w, &path, cx);
+					let (place, coarse) = match self.designated_place(w, &path, cx) {
+						Some((place, true)) => (Some(place), None),
+						Some((place, false)) => {
+							let tracked = !matches!(data.kind, SymbolKind::LoopVariable { .. });
+							(None, Some((place, tracked)))
+						}
+						None => (None, None),
+					};
 					return Some(Chain {
 						path,
 						place,
 						outer: Vec::new(),
+						coarse,
 						values: Vec::new(),
 					});
 				}
@@ -1484,6 +1500,7 @@ impl Pass {
 					},
 					place,
 					outer: Vec::new(),
+					coarse: None,
 					values: Vec::new(),
 				})
 			}
@@ -1529,9 +1546,14 @@ impl Pass {
 
 	/// The reactive place of the static path a reference designates: its
 	/// root's, followed by the steps up to its first element (an index
-	/// evaluated when the reference was made can't be evaluated again: the
-	/// container's source, coarser, is still correct).
-	fn designated_place(&self, w: &Walker<'_>, path: &SPath, cx: VisitCx) -> Option<ReactivePlace> {
+	/// evaluated when the reference was made can't be evaluated again), and
+	/// whether it is the whole path.
+	fn designated_place(
+		&self,
+		w: &Walker<'_>,
+		path: &SPath,
+		cx: VisitCx,
+	) -> Option<(ReactivePlace, bool)> {
 		let (SRoot::Symbol(symbol) | SRoot::Param(symbol)) = path.root else {
 			return None;
 		};
@@ -1541,10 +1563,10 @@ impl Pass {
 				SStep::Field(name, _) => ReactiveStep::Field(name),
 				SStep::Length => ReactiveStep::Length,
 				SStep::Size => ReactiveStep::Size,
-				SStep::Index(_) => break,
+				SStep::Index(_) => return Some((place, false)),
 			});
 		}
-		Some(place)
+		Some((place, true))
 	}
 
 	/// The chain of `target` followed by the first `count` members of the
@@ -1653,6 +1675,7 @@ fn temporary(target: NodeId) -> Chain {
 		},
 		place: None,
 		outer: Vec::new(),
+		coarse: None,
 		values: vec![target],
 	}
 }

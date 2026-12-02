@@ -33,6 +33,7 @@ use smallvec::{SmallVec, smallvec};
 use self::graph::Graph;
 use crate::analysis::{NodeFlags, PatternBinding};
 use crate::check::Walker;
+use crate::flow::Step;
 use crate::ids::{NodeId, PlaceId, ScopeId, SymbolId, TypeId};
 use crate::lower::copies::{
 	PlaceRoot, element_view, is_mutable_root, result_inputs, root as place_root_of,
@@ -187,18 +188,25 @@ impl Walker<'_> {
 			return;
 		}
 		let mut bound: SmallVec<[SymbolId; 4]> = SmallVec::new();
+		let subject_places = self.places_of(subject);
 		for item in crate::lower::when::arm_bindings(&self.tree, &self.a, binding) {
 			bound.push(item.symbol);
+			// the place it designates: the subject, or the field it reads
+			let field = item
+				.field
+				.map(|name| Step::Field(self.s.types.syms.intern(self.tree.name(name))));
+			let places: Vec<PlaceId> = (subject_places.iter())
+				.map(|&place| field.map_or(place, |step| self.places.child(place, step)))
+				.collect();
+			if !places.is_empty() {
+				self.pattern_binding_places.insert(item.symbol, places);
+			}
 		}
 		// Tuple pattern bindings (`Shape.Segment as (a, b)`) publish `PatternInfo`.
 		if bound.is_empty() {
 			self.collect_pattern_symbols(binding, &mut bound);
 		}
-		let places = self.places_of(subject);
 		for symbol in bound {
-			if !places.is_empty() {
-				self.pattern_binding_places.insert(symbol, places.clone());
-			}
 			let entry = self.pattern_binding_roots.entry(symbol).or_default();
 			for &root in &subject_roots {
 				if root != symbol && !entry.contains(&root) {

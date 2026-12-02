@@ -50,7 +50,7 @@ function watchReadsOtherFieldThroughAlias = (counted: Counted): Integer => {
 }
 -- a reader through an alias reads the alias's place plus its fields: a
 -- sibling field still moves (a `use` of a field, a `when … as` binding of a
--- field, a loop item; a reference parameter in
+-- field, destructured too, a loop item; a reference parameter in
 -- moved-owner-still-read-reference-parameter.fa)
 type Item = { count: Integer }
 type Shelf = { items: Array<Item>, tasks: Array<Task<Integer>> }
@@ -71,6 +71,20 @@ function siblingThroughWhenBinding = (boxed: Boxed): Integer => {
 				console.log(item.count)
 			}
 			let tasks = boxed.tasks
+			return tasks.length
+		}
+		Sized => 0
+	}
+}
+type Pair = { item: Item, weight: Integer }
+type Paired = { either: Pair | Sized, tasks: Array<Task<Integer>> }
+function siblingThroughDestructuredBinding = (paired: Paired): Integer => {
+	when paired.either is {
+		Pair as { item } => {
+			watch {
+				console.log(item.count)
+			}
+			let tasks = paired.tasks
 			return tasks.length
 		}
 		Sized => 0
@@ -175,6 +189,8 @@ console.log(watchReadsOtherFieldThroughAlias(Counted { tasks = [start compute(1)
 console.log(siblingThroughFieldAlias(Counted { tasks = [start compute(1)], count = 3 })) -- prints: 3
 -- prints: 1
 console.log(siblingThroughWhenBinding(Boxed { either = Item { count = 3 }, tasks = [start compute(1)] })) -- prints: 3
+-- prints: 1
+console.log(siblingThroughDestructuredBinding(Paired { either = Pair { item = Item { count = 3 }, weight = 1 }, tasks = [start compute(1)] })) -- prints: 3
 -- prints: 1
 console.log(siblingThroughLoopItem(Shelf { items = [Item { count = 3 }], tasks = [start compute(1)] })) -- prints: 3
 -- prints: 1

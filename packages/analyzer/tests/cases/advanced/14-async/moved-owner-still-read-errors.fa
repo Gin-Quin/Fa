@@ -122,6 +122,29 @@ function watchReadsThroughWhenBinding = (either: Counted | Empty): Integer => {
 		Empty => 0
 	}
 }
+type Nested = { counted: Counted, weight: Integer }
+function watchReadsThroughDestructuredBinding = (either: Nested | Empty): Integer => {
+	when either is {
+		Nested as { counted } => {
+			watch {
+				console.log(counted.count)
+			}
+			let other = either.counted       -- error: MEM002
+			0
+		}
+		Empty => 0
+	}
+}
+function derivedReadsThroughRenamedBinding = (either: Nested | Empty): Integer => {
+	when either is {
+		Nested as { counted as inner } => {
+			derived count = inner.count
+			let other = either.counted       -- error: MEM002
+			count
+		}
+		Empty => 0
+	}
+}
 function takeCounted = (counted: Array<Counted>): Integer => counted.length
 function watchReadsThroughLoopItem = (all: Array<Counted>): Integer => {
 	for counted in all {
@@ -188,4 +211,4 @@ console.log(aliasOfField(Holder { tasks = [start compute(1)] }), aliasOnOneBranc
 console.log(await startedBefore([start compute(1)]), watchBefore([]).tasks.length)
 console.log(derivedBefore([]).tasks.length, functionValueBefore([]))
 console.log(argumentBefore([]), loopItem([]), await combinator())
-console.log(watchReadsMovedField(Holder { tasks = [] }), watchCallsCapturingValue(Holder { tasks = [] }), derivedReadsThroughAlias(Holder { tasks = [] }), watchReadsThroughWhenBinding(Empty { size = 0 }), watchReadsThroughLoopItem([]), secondWatchAlive([]), keptSubscription([]), subscriptionStopped([], true), await startedCall([]))
+console.log(watchReadsMovedField(Holder { tasks = [] }), watchCallsCapturingValue(Holder { tasks = [] }), derivedReadsThroughAlias(Holder { tasks = [] }), watchReadsThroughWhenBinding(Empty { size = 0 }), watchReadsThroughDestructuredBinding(Empty { size = 0 }), derivedReadsThroughRenamedBinding(Empty { size = 0 }), watchReadsThroughLoopItem([]), secondWatchAlive([]), keptSubscription([]), subscriptionStopped([], true), await startedCall([]))

@@ -1,4 +1,4 @@
--- A local function that copies what it captures takes its copies where it is declared (defining-functions.md, "Closures"), on every engine: its direct calls, its values and the callbacks calling it read the values of the declaration, even after the captured local is assigned again; in a loop each turn takes its own, and its copies and the resource beside it are dropped once (natively the direct calls rebuilt the environment from the current locals)
+-- A local function that copies what it captures takes its copies where it is declared (defining-functions.md, "Closures"), on every engine: its direct calls, its values (in a generic function too), the local functions calling it (through a chain of them) and the callbacks calling it read the values of the declaration, even after the captured local is assigned again; in a loop each turn takes its own, and its copies and the resource beside it are dropped once (natively the direct calls rebuilt the environment from the current locals)
 type Resource = { value: Integer, function destroy = (self) => console.log("drop {self.value}") }
 mutable readers: Array<() => Integer> = []
 function renamed = () => {
@@ -46,6 +46,25 @@ for index in 1..3 {
 for reader in readers {
 	console.log(reader())
 }
+function generic = <T>(_unused: T) => {
+	mutable count = 10
+	function read = (): Integer => count
+	function alias = read
+	count = 20
+	let later = read
+	console.log(alias(), read(), later())
+}
+generic(1)
+function chain = () => {
+	mutable count = 10
+	function read = (): Integer => count
+	function alias = read
+	function relay = (): Integer => read()
+	function relayAgain = (): Integer => relay()
+	count = 20
+	console.log(alias(), relayAgain(), [1].map((other) => other + relayAgain()).sum())
+}
+chain()
 -- prints: 10 10
 -- prints: 10 20
 -- prints: first 1
@@ -58,3 +77,5 @@ for reader in readers {
 -- prints: 10
 -- prints: 11
 -- prints: 22
+-- prints: 10 10 10
+-- prints: 10 10 11

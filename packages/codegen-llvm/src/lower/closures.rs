@@ -33,6 +33,13 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	/// lambda reads, itself or through the local functions it calls
 	/// (`FnInfo::captures`).
 	pub(crate) fn find_captures(&mut self, lambda: NodeId) -> Vec<SymbolId> {
+		self.captures_of(lambda, &mut Vec::new())
+	}
+
+	/// [`Self::find_captures`], `visiting` the lambdas whose captures are
+	/// being found (recursion through local functions).
+	fn captures_of(&mut self, lambda: NodeId, visiting: &mut Vec<NodeId>) -> Vec<SymbolId> {
+		visiting.push(lambda);
 		let span = self.tree.spans[lambda.index()];
 		let mut captures = Vec::new();
 		let mut stack = vec![lambda.index()];
@@ -43,19 +50,47 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				// block (the file's own locals are globals)
 				let declared = self.tree.spans[data.decl_node.index()];
 				let outside = declared.start < span.start || declared.start >= span.end;
-				// a local function that copies: its closure, unless the
-				// lambda is inside it
-				let variable = match data.kind {
-					SymbolKind::Function => {
-						let decl = data.decl_node;
-						let inside = declared.start <= span.start && declared.end >= span.end;
-						!inside && self.copies_at_declaration(decl)
+				// the lambda is inside it (its own declaration)
+				let around = declared.start <= span.start && declared.end >= span.end;
+				let other_function = outside && !around;
+				let mut found = Vec::new();
+				match data.kind {
+					// a local function that copies: its closure, unless the
+					// lambda is inside it
+					SymbolKind::Function
+						if other_function && self.copies_at_declaration(data.decl_node) =>
+					{
+						found.push(symbol);
 					}
-					kind => !matches!(kind, SymbolKind::Type | SymbolKind::Namespace),
-				};
-				if variable && outside && self.is_block_local(symbol) && !captures.contains(&symbol)
-				{
-					captures.push(symbol);
+					// another one: the closures of copying functions it reaches
+					SymbolKind::Function if other_function => {
+						if let Some(called) = self
+							.analysis
+							.functions
+							.get(&data.decl_node)
+							.map(|info| info.lambda)
+							&& !visiting.contains(&called)
+						{
+							for reached in self.captures_of(called, visiting) {
+								let place = self.tree.spans
+									[self.analysis.symbols.symbol(reached).decl_node.index()];
+								if self.analysis.symbols.symbol(reached).kind
+									== SymbolKind::Function
+									&& (place.start < span.start || place.start >= span.end)
+								{
+									found.push(reached);
+								}
+							}
+						}
+					}
+					SymbolKind::Function | SymbolKind::Type | SymbolKind::Namespace => {}
+					_ if outside => found.push(symbol),
+					_ => {}
+				}
+				for symbol in found {
+					if self.is_block_local(symbol) && !captures.contains(&symbol) {
+						captures.push(symbol);
+					}
 				}
 			}
 			if let View::Call { callee, arguments } = self.view(NodeId::new(node)) {
@@ -83,6 +118,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			}
 		}
 		captures.sort();
+		visiting.pop();
 		captures
 	}
 
@@ -687,7 +723,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				function.captures.clone(),
 				function.by_reference,
 			);
-			let environment = match self.copied_environment(key, true)? {
+			// looked up by the declaration: `key` may be a generic instance
+			let environment = match self.copied_environment(declaration, true)? {
 				Some(environment) => environment,
 				None => self.build_environment(&captures, by_reference, node)?,
 			};

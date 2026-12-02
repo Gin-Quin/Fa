@@ -93,8 +93,17 @@ function whenTake = (choice: Choice) => {
 	}
 }
 function madeItems = (numbers: Array<Int32>): Integer => {
-	let made = numbers.values().map((number) => Handle { descriptor = number }).toArray() -- error: MEM003
+	-- the items a `map` makes belong to the array (native-tasks-resources)
+	let made = numbers.values().map((number) => Handle { descriptor = number }).toArray()
 	made.length
+}
+function sourceItems = (handles: Array<Handle>): Integer => {
+	let kept = handles.values().filter((handle) => handle.descriptor > 0).toArray() -- error: MEM003
+	kept.length
+}
+function returnedItems = (handles: Array<Handle>): Integer => {
+	let same = handles.values().map((handle) => handle).toArray() -- error: MEM002
+	same.length
 }
 async function main = () throws ChannelClosed => {
 	console.log(genericSpread([Handle { descriptor = 3 }]).length) -- error: MEM003

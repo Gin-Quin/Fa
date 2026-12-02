@@ -23,6 +23,9 @@ fn fixtures_print_the_same_at_both_levels() {
 		"../cli/tests/programs/unique-items-map-literal.fa",
 		"../cli/tests/programs/unique-items-variadic.fa",
 		"../cli/tests/programs/unique-items-variadic-resources.foreign.fa",
+		// the values an iterator's `map` makes, taken by `toArray` or a `for` loop
+		"../cli/tests/programs/unique-items-iterator-map.foreign.fa",
+		"tests/programs/unique-items-iterator-for.foreign.fa",
 	] {
 		let source = manifest.join(fixture);
 		let name = source.file_stem().unwrap().to_string_lossy().into_owned();

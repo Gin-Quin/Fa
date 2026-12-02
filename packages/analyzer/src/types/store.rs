@@ -868,6 +868,10 @@ impl TypeStore {
 				.rec_target(ty)
 				.is_some_and(|target| self.holds_move_only(target, holds, seen)),
 			TypeKind::Task(..) => !matches!(holds, Holds::Resource | Holds::Closure),
+			// a mutex holds its value
+			TypeKind::Sync(_, item) if holds == Holds::Closure => {
+				self.holds_move_only(item, holds, seen)
+			}
 			TypeKind::Sync(crate::types::SyncKind::Worker, _) => holds == Holds::MoveOnly,
 			TypeKind::Function(_) | TypeKind::Param(_) | TypeKind::ImplicitParam(..) => {
 				holds == Holds::Closure

@@ -962,19 +962,11 @@ impl Walker<'_> {
 	) {
 		let mut reported = false;
 		for &value in given {
-			let (consumed, fields) = (
-				self.body.flow.consumed.len(),
-				self.body.flow.moved_fields.len(),
-			);
+			let mark = self.taken_mark();
 			self.consume_local(value, true);
-			if reported {
+			let taken = self.taken_since(mark);
+			if reported || taken.is_empty() {
 				continue;
-			}
-			let mut taken: SmallVec<[PlaceId; 2]> = (self.body.flow.moved_fields[fields..].iter())
-				.map(|&(place, _)| place)
-				.collect();
-			for index in consumed..self.body.flow.consumed.len() {
-				taken.push(self.places.symbol(self.body.flow.consumed[index].0));
 			}
 			let others = (arguments.iter())
 				.flat_map(|argument| match argument {
@@ -984,7 +976,7 @@ impl Walker<'_> {
 				})
 				.chain(&receiver);
 			for &other in others {
-				if other == value || taken.is_empty() || self.is_loaded(self.a.type_of(other)) {
+				if other == value || self.is_loaded(self.a.type_of(other)) {
 					continue;
 				}
 				let places = self.places_of(other);
@@ -996,23 +988,21 @@ impl Walker<'_> {
 				{
 					continue;
 				}
-				let text = self.tree.text(value.index()).to_string();
-				let other_text = self.tree.text(other.index()).to_string();
-				let (code, message) = if given.contains(&other) {
-					(
-						&MEM002,
-						format!(
-							"this call takes `{text}`, and its argument `{other_text}` overlaps it (the same value, a part of it, or a value holding it): a value that can't be copied has one owner, so it can't be given twice: give it once"
-						),
-					)
+				let (text, other_text) =
+					(self.tree.text(value.index()), self.tree.text(other.index()));
+				let (code, consequence) = if given.contains(&other) {
+					(&MEM002, "a value that can't be copied has one owner, so it can't be given twice: give it once".to_string())
 				} else {
 					(
 						&REF013,
 						format!(
-							"this call takes `{text}`, and its argument `{other_text}` overlaps it (the same value, a part of it, or a value holding it): the function it calls owns `{text}` and may move it while `{other_text}` is read: give a copy (`copy {other_text}`), or compute what the call needs from it first with `let`"
+							"the function it calls owns `{text}` and may move it while `{other_text}` is read: give a copy (`copy {other_text}`), or compute what the call needs from it first with `let`"
 						),
 					)
 				};
+				let message = format!(
+					"this call takes `{text}`, and its argument `{other_text}` overlaps it (the same value, a part of it, or a value holding it): {consequence}"
+				);
 				let diagnostic = self.diagnostic(code, other, message);
 				self.report_flow(diagnostic);
 				reported = true;

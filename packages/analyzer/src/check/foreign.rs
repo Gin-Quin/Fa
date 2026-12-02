@@ -1032,6 +1032,7 @@ impl Walker<'_> {
 			self.a.moved_reads.insert(value);
 		}
 		if root == value {
+			let whole = self.places.symbol(symbol);
 			if owned
 				&& !self
 					.body
@@ -1040,6 +1041,7 @@ impl Walker<'_> {
 					.iter()
 					.any(|&(other, _)| other == symbol)
 			{
+				self.move_out(&[whole], value);
 				self.body.flow.consumed.push((symbol, value));
 			}
 			return;
@@ -1068,6 +1070,7 @@ impl Walker<'_> {
 			self.report_flow(diagnostic);
 			return;
 		}
+		self.move_out(&places, value);
 		for place in places {
 			if !self
 				.body
@@ -1078,6 +1081,58 @@ impl Walker<'_> {
 			{
 				self.body.flow.moved_fields.push((place, value));
 			}
+		}
+	}
+
+	/// Moves an owned local's value, or fields of it (`places`), out at
+	/// `value`: like any operation that invalidates, the move invalidates the
+	/// references into it and is refused while a pending task reads it
+	/// (`REF013`).
+	fn move_out(&mut self, places: &[PlaceId], value: NodeId) {
+		for &place in places {
+			self.task_write(place, value);
+			self.invalidate_references(place, true, value);
+		}
+	}
+
+	/// `MEM002` for each value moved out of a local that code which may run
+	/// at any later point still reads (the liveness's pin, `Walker::pin`,
+	/// complete after the walk): the liveness can't make that store a move,
+	/// and a value that gives its place up (`moved_reads`) has no copy.
+	pub(crate) fn refuse_pinned_moves(&mut self) {
+		let mut moved: Vec<NodeId> = self.a.moved_reads.iter().copied().collect();
+		moved.sort_unstable();
+		for value in moved {
+			let Some(Resolution::Local(symbol)) = self
+				.field_chain_root(value)
+				.map(|root| self.a.resolution(root))
+			else {
+				continue;
+			};
+			let Some(&Some(reader)) = self.borrowing_read_later.get(&symbol) else {
+				continue;
+			};
+			let text = self.tree.text(value.index()).to_string();
+			let reader_text = match self.a.functions.get(&reader).map(|info| info.symbol) {
+				Some(Some(function)) => format!(
+					"the function `{}`",
+					self.s
+						.types
+						.syms
+						.resolve(self.a.symbols.symbol(function).name)
+				),
+				Some(None) => "a function".to_string(),
+				None if matches!(self.view(reader), View::Do(_)) => "the started block".to_string(),
+				None if self.a.watches.contains_key(&reader) => "the `watch` block".to_string(),
+				None => "the `derived` value".to_string(),
+			};
+			let message = format!(
+				"`{text}` can't be moved: {reader_text} (line {}) reads it and may run later, and it can't be copied: move it where nothing reads it afterwards",
+				self.line_of(reader)
+			);
+			let diagnostic =
+				self.diagnostic(&crate::diagnostics::codes::advanced::MEM002, value, message);
+			self.report(diagnostic);
 		}
 	}
 

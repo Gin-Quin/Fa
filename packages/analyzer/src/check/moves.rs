@@ -217,9 +217,10 @@ impl Walker<'_> {
 			return;
 		}
 		// a module-level value is not captured: the function reads it when it runs
-		if !self.body.functions.is_empty() && self.is_module_level(symbol) {
-			self.borrowing_read_later.insert(symbol);
-			self.read_later.insert(symbol);
+		if let Some(function) = self.body.functions.first()
+			&& self.is_module_level(symbol)
+		{
+			self.pin(symbol, Some(function.node));
 		}
 		let reads = self.move_reads.entry(n).or_default();
 		if !reads.contains(&symbol) {
@@ -445,8 +446,7 @@ impl Walker<'_> {
 						for root in self.owner_roots(capture) {
 							self.note_use(n, root);
 							if value {
-								self.borrowing_read_later.insert(root);
-								self.read_later.insert(root);
+								self.pin(root, Some(declaration));
 							}
 						}
 					}
@@ -458,14 +458,27 @@ impl Walker<'_> {
 
 	/// What later-running code that borrows storage captures (a started block
 	/// or call, a `watch` body, a `derived` value, a non-lambda closure):
-	/// pinned in both `borrowing_read_later` and `read_later`.
-	pub(crate) fn note_read_later(&mut self, captures: &[SymbolId]) {
+	/// pinned (`Walker::pin`; `reader` as there).
+	pub(crate) fn note_read_later(&mut self, captures: &[SymbolId], reader: Option<NodeId>) {
 		for &capture in captures {
 			for root in self.owner_roots(capture) {
-				self.borrowing_read_later.insert(root);
-				self.read_later.insert(root);
+				self.pin(root, reader);
 			}
 		}
+	}
+
+	/// Pins `root` in both `borrowing_read_later` and `read_later`: code that
+	/// runs later borrows its storage, so no store moves it, and a value that
+	/// can't be copied can't move at all (`Walker::refuse_pinned_moves`). `reader` is
+	/// that code when it may run at any later point (a function, a `watch`
+	/// block, a `derived` value); `None` for a started task, whose end the
+	/// flow knows (`Walker::task_write` until it is awaited).
+	fn pin(&mut self, root: SymbolId, reader: Option<NodeId>) {
+		let pinned = self.borrowing_read_later.entry(root).or_insert(reader);
+		if pinned.is_none() {
+			*pinned = reader;
+		}
+		self.read_later.insert(root);
 	}
 
 	/// What an escaping `View::Lambda` captures: pinned in `read_later`
@@ -508,6 +521,7 @@ impl Walker<'_> {
 	/// `shared_bindings` in O(V + E) time, and publish `NodeFlags::MOVE` and
 	/// `NodeFlags::STORAGE_MOVE`.
 	pub(crate) fn finish_moves(&mut self) {
+		self.refuse_pinned_moves();
 		let (mut bodies, parameters) = self.move_bodies();
 		let mut candidates: Vec<(NodeId, SymbolId, bool)> = Vec::new();
 		let mut live_free_copy_sites: FxHashSet<NodeId> = FxHashSet::default();
@@ -552,7 +566,7 @@ impl Walker<'_> {
 				self.set_flag(value, NodeFlags::MOVE);
 			}
 			if !unique
-				&& !self.borrowing_read_later.contains(&symbol)
+				&& !self.borrowing_read_later.contains_key(&symbol)
 				&& (!storage_only || !self.may_own_memory(ty))
 			{
 				self.set_flag(value, NodeFlags::STORAGE_MOVE);
@@ -914,7 +928,8 @@ impl Walker<'_> {
 		let Resolution::Local(symbol) = self.a.resolution(value) else {
 			return None;
 		};
-		(self.may_move(symbol) && !self.borrowing_read_later.contains(&symbol)).then_some(symbol)
+		(self.may_move(symbol) && !self.borrowing_read_later.contains_key(&symbol))
+			.then_some(symbol)
 	}
 
 	/// Whether a store may move a binding: its function owns it (a `let`, a

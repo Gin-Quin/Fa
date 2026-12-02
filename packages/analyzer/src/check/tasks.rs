@@ -669,7 +669,7 @@ impl Walker<'_> {
 		let throws = cx.throws;
 		let returned = cx.returned;
 		let captures = cx.captures.clone();
-		self.note_read_later(&captures);
+		self.note_read_later(&captures, None);
 		self.finish_function_async(&cx, node, None, Mode::Started);
 		if detached {
 			// it outlives the statement: it copies what it captures (A12)
@@ -1871,7 +1871,7 @@ impl Walker<'_> {
 			.iter()
 			.filter_map(|&place| self.place_symbol(place))
 			.collect();
-		self.note_read_later(&roots);
+		self.note_read_later(&roots, None);
 		self.add_task(
 			n,
 			Borrow {

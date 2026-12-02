@@ -2051,6 +2051,7 @@ impl Walker<'_> {
 		let entry = self.a.symbols.symbol(symbol);
 		let name = self.s.types.syms.resolve(entry.name).to_string();
 		let line = self.line_of(by);
+		let moved = self.a.moved_reads.contains(&by);
 		// a `start do` is named by its line, not quoted whole
 		let (operation, cause) = match self.view(by) {
 			View::Start(operand) if matches!(self.view(operand), View::Do(_)) => (
@@ -2059,11 +2060,13 @@ impl Walker<'_> {
 			),
 			_ => {
 				let operation = self.operation_text(by);
-				let cause = format!("`{operation}` (line {line})");
+				let moving = if moved { "the move of " } else { "" };
+				let cause = format!("{moving}`{operation}` (line {line})");
 				(operation, cause)
 			}
 		};
 		let fix = match kind {
+			_ if moved => format!("use `{name}` before the move"),
 			SymbolKind::MutableUse => format!("move it with `reuse {name} = …`"),
 			SymbolKind::Let | SymbolKind::Mutable => {
 				"an iterator reads its collection: ask for a new one with `values()`".to_string()

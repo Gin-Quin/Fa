@@ -63,7 +63,7 @@ function functionValueBefore = (tasks: Array<Task<Integer>>): Integer => {
 	let counter = count
 	let other = tasks                    -- error: MEM002
 	console.log(other.length)
-	run(counter)
+	run(counter)                         -- error: MEM002
 }
 let moduleTasks = [start compute(1)]
 function countModuleTasks = (): Integer => moduleTasks.length

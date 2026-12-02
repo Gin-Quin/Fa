@@ -1,0 +1,20 @@
+-- the twin of moved-owner-still-read.fa for a reference parameter: a
+-- `derived` value reads `item.count` through `item: Item in shelf.items`,
+-- so it reads `shelf.items[…].count`, and `shelf.tasks` still moves.
+-- Checked, not run: natively, a call that passes a reference into a value
+-- holding tasks with that value stops (segmentation fault, also without the
+-- move and on the base: design/todo.md)
+async function compute = (value: Integer): Integer => value + 1
+type Item = { count: Integer }
+type Shelf = { items: Array<Item>, tasks: Array<Task<Integer>> }
+function siblingThroughReferenceParameter = (shelf: Shelf, item: Item in shelf.items): Integer => {
+	derived value = item.count
+	let tasks = shelf.tasks
+	console.log(value)
+	tasks.length
+}
+function shelved = (): Integer throws IndexError => {
+	let shelf = Shelf { items = [Item { count = 3 }], tasks = [start compute(1)] }
+	siblingThroughReferenceParameter(shelf, try shelf.items[0])
+}
+console.log(shelved() catch _error => -1)

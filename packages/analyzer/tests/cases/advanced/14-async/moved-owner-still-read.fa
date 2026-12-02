@@ -50,11 +50,12 @@ function watchReadsOtherFieldThroughAlias = (counted: Counted): Integer => {
 }
 -- a reader through an alias reads the alias's place plus its fields: a
 -- sibling field still moves (a `use` of a field, a `when … as` binding of a
--- field, a reference parameter, a loop item)
+-- field, a loop item; a reference parameter in
+-- moved-owner-still-read-reference-parameter.fa)
 type Item = { count: Integer }
 type Shelf = { items: Array<Item>, tasks: Array<Task<Integer>> }
 type Sized = { size: Integer }
-type Boxed = { either: Counted | Sized, tasks: Array<Task<Integer>> }
+type Boxed = { either: Item | Sized, tasks: Array<Task<Integer>> }
 function siblingThroughFieldAlias = (counted: Counted): Integer => {
 	use view = counted.count
 	watch {
@@ -65,25 +66,15 @@ function siblingThroughFieldAlias = (counted: Counted): Integer => {
 }
 function siblingThroughWhenBinding = (boxed: Boxed): Integer => {
 	when boxed.either is {
-		Counted as counted => {
+		Item as item => {
 			watch {
-				console.log(counted.count)
+				console.log(item.count)
 			}
 			let tasks = boxed.tasks
 			return tasks.length
 		}
 		Sized => 0
 	}
-}
-function siblingThroughReferenceParameter = (shelf: Shelf, item: Item in shelf.items): Integer => {
-	derived value = item.count
-	let tasks = shelf.tasks
-	console.log(value)
-	tasks.length
-}
-function shelved = (): Integer throws IndexError => {
-	let shelf = Shelf { items = [Item { count = 3 }], tasks = [start compute(1)] }
-	siblingThroughReferenceParameter(shelf, try shelf.items[0])
 }
 function siblingThroughLoopItem = (shelf: Shelf): Integer => {
 	for item in shelf.items {
@@ -183,9 +174,7 @@ console.log(watchReadsOtherFieldThroughAlias(Counted { tasks = [start compute(1)
 -- prints: 4
 console.log(siblingThroughFieldAlias(Counted { tasks = [start compute(1)], count = 3 })) -- prints: 3
 -- prints: 1
-console.log(siblingThroughWhenBinding(Boxed { either = Counted { tasks = [], count = 3 }, tasks = [start compute(1)] })) -- prints: 3
--- prints: 1
-console.log(shelved() catch _error => -1) -- prints: 3
+console.log(siblingThroughWhenBinding(Boxed { either = Item { count = 3 }, tasks = [start compute(1)] })) -- prints: 3
 -- prints: 1
 console.log(siblingThroughLoopItem(Shelf { items = [Item { count = 3 }], tasks = [start compute(1)] })) -- prints: 3
 -- prints: 1

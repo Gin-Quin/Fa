@@ -60,6 +60,8 @@ The single list of open work, in the order of [the journal's Next roadmap](journ
 
 - **`fa format` is not idempotent on a long call whose argument is a record literal followed by a trailing comment (found by the lead while landing wave I, 2026-12-02).** `console.log(siblingThroughDestructuredBinding(Paired { either = Pair { item = Item { count = 3 }, weight = 1 }, tasks = [start compute(1)] })) -- prints: 3` is broken one way by the first pass (`console.log(\n\tf(Paired {…})\n) -- prints: 3`) and another by the second (`console.log(f(Paired {\n\t\t\t…\n\t\t})) -- prints: 3`), which is then a fixed point. The corpus test caught it on `advanced/14-async/moved-owner-still-read.fa`, landed in its formatted form. The formatter must reach its fixed point in one pass: a fixture with the original line, `fa format --check` twice.
 
+- **E3l's size (lead, 2026-12-02).** The task-borrow exits and the call fact landed at analyzer net +398 lines, above the estimate (`reports/task-borrows-escape.md`). A read-only simplification review (is there one scope-exit mechanism for references and task values? can the call fact share the kept-parameter worklist?) before the next change in `check/tasks.rs`.
+
 ## 2. Language semantics
 
 ### Strings first: UTF-16 semantics over UTF-8 storage

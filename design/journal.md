@@ -309,3 +309,11 @@ Validated on `integrate/n` (`FA_TEST_JOBS=4`, load 18–24): 1,657 passed; `js-m
 - Two Sol 6.1 rounds (round 1: an element reference notified its whole collection, reverted to the base behavior).
 
 Validated on `integrate/o`: 1,658 passed, 0 failed; boundary, no-LLVM check, website green. `main` = `d08b40e8`. The owner asked for a stop on 2026-12-03 at 10:00, repository clean and resumable.
+
+## 2026-12-02, evening — A kept task's borrows can't outlive their block (E3l)
+
+- **`CONC018`**: a task value can't leave the scope of what it uses: a block's value, a loop's `break` value, a `return`, or a store into something that lives longer (top-level code included). `let task = do { let owner = …; start measure(owner) }` is refused (the resource was destroyed before the task read it).
+- **The result of a call borrows what its returned task uses**: one fact per function (`Parameter::borrowed`), published in the interface and covered by its hash, settled as a least fixpoint over recursion; a call holds those arguments as a `start` written there would, so `spawn(scores)` then `scores.push(4)` is `REF013`. Numbers and values sent to a worker are copied at the start and never limit where the task goes.
+- Five Sol 6.1 rounds (one design, four implementation). Landed with one open major, a false refusal consistent with `main`'s rule for a function's value (a call's result is assumed to hold every task of its arguments: `replace(start upload(values))` as a block's value), recorded. Size: analyzer net +398, above the task's estimate (review fixes; no existing scope-exit check to reuse): a simplification review is in `todo.md`'s queue.
+
+Validated on `integrate/p`: 1,659 passed, 0 failed; boundary, no-LLVM check, website green. `main` = `df8da87d`.

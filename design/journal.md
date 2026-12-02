@@ -300,3 +300,12 @@ Validated on `integrate/m`: 1,658 passed, 0 failed; boundary, no-LLVM check, web
 - Three Sol 6.1 rounds (round 2 found two regressions of round 1's fix: an optional method's receiver consumed, a nested receiver widened). Four pre-existing native defects recorded in `todo.md` (variadic task-holding values, a defaulted resource parameter moved out, an optional resource parameter destroyed late, a `try` in a pattern default).
 
 Validated on `integrate/n` (`FA_TEST_JOBS=4`, load 18–24): 1,657 passed; `js-million-copy.fa` on web hit its 20-second limit and passed alone in 6 s; boundary, no-LLVM check, website green. `main` = `eee12276`.
+
+## 2026-12-02, evening — Reactivity, second round
+
+- **A write through a `use` alias of a `state` value notifies**, on every engine: reads through an alias are tracked; a direct write, a callback, a field of a `state` record, `reuse`, and a callee writing its parameter through an alias (the caller runs the pending `watch` blocks after the call). A reference to an element still notifies nothing, as before (recorded).
+- **`reactivity.fa` runs natively** (a string key of a reactive map entry was passed by value to a hash taking a pointer; the program had been kept off the native targets by a `-- pending` inside a comment).
+- **The JavaScript entry function of a dashed file name** is an identifier (`$async$tasks`); **a refused reference cascades no more** (`REF014` after `REF004`).
+- Two Sol 6.1 rounds (round 1: an element reference notified its whole collection, reverted to the base behavior).
+
+Validated on `integrate/o`: 1,658 passed, 0 failed; boundary, no-LLVM check, website green. `main` = `d08b40e8`. The owner asked for a stop on 2026-12-03 at 10:00, repository clean and resumable.

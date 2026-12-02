@@ -1120,12 +1120,13 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	}
 
 	/// After lowering a function: the reactive values of the function
-	/// around it again, with the globals made meanwhile.
+	/// around it again, with the globals made meanwhile (a global is a
+	/// constant; an argument of the function lowered is not).
 	pub(crate) fn leave_reactive_values(&mut self, (derived, sources): ReactiveValues<'ctx>) {
 		let inner = std::mem::replace(&mut self.derived_nodes, derived);
-		(self.derived_nodes).extend(inner.into_iter().filter(|(_, slot)| is_global(*slot)));
+		(self.derived_nodes).extend(inner.into_iter().filter(|(_, slot)| slot.is_const()));
 		let inner = std::mem::replace(&mut self.reactive_sources, sources);
-		(self.reactive_sources).extend(inner.into_iter().filter(|(_, slot)| is_global(*slot)));
+		(self.reactive_sources).extend(inner.into_iter().filter(|(_, slot)| slot.is_const()));
 	}
 }
 

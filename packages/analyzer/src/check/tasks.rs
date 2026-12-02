@@ -1902,7 +1902,7 @@ impl Walker<'_> {
 		&mut self,
 		task: NodeId,
 		values: &[NodeId],
-		(awaited, modifies, condition): (bool, bool, Option<(SymbolId, usize)>),
+		(awaited, modifies, condition): (bool, bool, Option<CycleParameter>),
 		borrow: &mut Borrow,
 	) {
 		for &value in values {
@@ -1952,7 +1952,7 @@ impl Walker<'_> {
 			return;
 		};
 		// each parameter: its cycle, what the task does with it, its type
-		type Used = (Option<(SymbolId, usize)>, ResultBorrow, TypeId);
+		type Used = (Option<CycleParameter>, ResultBorrow, TypeId);
 		let parameters: Vec<Used> = match (callee, target) {
 			(Callee::Function(declaration), _) => {
 				// a function being walked, or one that called one: a cycle
@@ -2054,7 +2054,7 @@ impl Walker<'_> {
 		&mut self,
 		start: NodeId,
 		value: NodeId,
-		condition: Option<(SymbolId, usize)>,
+		condition: Option<CycleParameter>,
 	) {
 		if matches!(
 			self.view(value),
@@ -2093,7 +2093,7 @@ impl Walker<'_> {
 		start: NodeId,
 		at: NodeId,
 		message: String,
-		condition: Option<(SymbolId, usize)>,
+		condition: Option<CycleParameter>,
 	) {
 		let diagnostic = self.diagnostic(&CONC018, at, message);
 		let condition = condition.map(|parameter| (parameter, ResultBorrow::Reads));
@@ -2108,7 +2108,7 @@ impl Walker<'_> {
 		&mut self,
 		key: Option<(NodeId, &'static str)>,
 		diagnostic: crate::diagnostics::Diagnostic,
-		condition: Option<((SymbolId, usize), ResultBorrow)>,
+		condition: Option<(CycleParameter, ResultBorrow)>,
 	) {
 		match (condition, key) {
 			(Some((parameter, needed)), _) if self.quiet == 0 => {
@@ -2491,7 +2491,7 @@ impl Walker<'_> {
 			let overlaps = |used: &PlaceId| self.may_overlap(*used, place);
 			let read = borrow.reads.iter().chain(&borrow.writes).any(overlaps);
 			let modified = borrow.writes.iter().any(overlaps);
-			let cycle: Vec<(SymbolId, usize)> = (borrow.cycle.iter())
+			let cycle: Vec<CycleParameter> = (borrow.cycle.iter())
 				.filter(|argument| overlaps(&argument.place))
 				.map(|argument| argument.parameter)
 				.collect();
@@ -2536,7 +2536,7 @@ impl Walker<'_> {
 			};
 			let designates = |place: &PlaceId| self.place_symbol(*place) == Some(symbol);
 			let modified = borrow.writes.iter().any(designates);
-			let cycle: Vec<(SymbolId, usize)> = (borrow.cycle.iter())
+			let cycle: Vec<CycleParameter> = (borrow.cycle.iter())
 				.filter(|argument| designates(&argument.place))
 				.map(|argument| argument.parameter)
 				.collect();
@@ -2614,7 +2614,7 @@ impl Walker<'_> {
 			};
 			// what it uses: through a call into a cycle, with the callee's parameter
 			let reads = (borrow.reads.iter()).filter(|place| !borrow.copied.contains(place));
-			let used: Vec<(PlaceId, ResultBorrow, Option<(SymbolId, usize)>)> = (reads)
+			let used: Vec<(PlaceId, ResultBorrow, Option<CycleParameter>)> = (reads)
 				.map(|&place| (place, ResultBorrow::Reads, None))
 				.chain(
 					borrow
@@ -2631,7 +2631,7 @@ impl Walker<'_> {
 				}))
 				.collect();
 			let provided = borrow.provided;
-			let mut dying: Vec<(SymbolId, Option<(SymbolId, usize)>)> = Vec::new();
+			let mut dying: Vec<(SymbolId, Option<CycleParameter>)> = Vec::new();
 			for (place, used, condition) in used {
 				let Some(symbol) = self.place_symbol(place) else {
 					continue;
@@ -2832,19 +2832,23 @@ const AWAIT_IN_BLOCK: &str =
 const AWAIT_BEFORE_STORE: &str =
 	"await the task before, or declare what it uses where the task is stored";
 
+/// A parameter of a function of a cycle not yet settled, and where the
+/// cycle settles (a position in `Walker::walking_functions`).
+type CycleParameter = (SymbolId, usize);
+
 /// An argument of a call into a cycle of functions not yet settled (E3l):
 /// the call's task uses it if the callee's parameter turns out used.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct CycleArgument {
 	place: PlaceId,
 	/// The callee's parameter, and where its cycle settles.
-	parameter: (SymbolId, usize),
+	parameter: CycleParameter,
 }
 
 /// A diagnostic that holds once a parameter of a cycle is used at least
 /// `needed` (`Walker::finish_result_borrows`), reported once per `key`.
 pub(crate) struct Conditional {
-	parameter: (SymbolId, usize),
+	parameter: CycleParameter,
 	needed: ResultBorrow,
 	/// Reported once per key; a flow diagnostic has none.
 	key: Option<(NodeId, &'static str)>,

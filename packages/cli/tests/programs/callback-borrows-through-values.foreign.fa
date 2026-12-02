@@ -94,3 +94,23 @@ for index in 1..3 {
 -- prints: 2
 -- prints: 23 23
 -- prints: drop 2
+type Applier = {
+	read: Callback
+	function apply = (self): Callback => {
+		console.log(self.read())
+		() => 99
+	}
+}
+function chooseApplied = (first: Callback): Callback => {
+	let applier = Applier { read = first }
+	applier.apply()
+}
+function makeApplied = (): Callback => {
+	let resource = Resource { value = 10 }
+	chooseApplied(() => resource.value)
+}
+let applied = makeApplied()
+console.log(applied())
+-- prints: 10
+-- prints: drop 10
+-- prints: 99

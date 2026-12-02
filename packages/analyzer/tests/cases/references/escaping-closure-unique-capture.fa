@@ -1,5 +1,5 @@
 -- file: main.foreign.fa
--- An escaping closure can't own a unique value, even at its last use (MEM003): a resource and a task, a record owning a task, a lambda, a stored local function, a nested callback, a returned closure, a callback kept through a pattern or a `when … as` binding, at module level and in a function body
+-- An escaping closure can't own a unique value, even at its last use (MEM003): a resource and a task, a record owning a task, a lambda, a stored local function, a nested callback, a returned closure, a callback kept through a pattern, a `when … as` binding, a loop, a conversion or a map literal, at module level and in a function body
 type Resource = { value: Integer, function destroy = (self) => console.log("drop {self.value}") }
 mutable readers: Array<() => Integer> = []
 for index in 1..3 {
@@ -70,3 +70,32 @@ function makeMember = (): Callback => {
 }
 let _bound = makeBound()
 let _member = makeMember()
+function chooseLooped = (first: Callback): Callback => {
+	for read in [first] {
+		return read
+	}
+	() => 0
+}
+function chooseConverted = (first: Callback): Callback => {
+	let values = Array.from([first])
+	values[0] catch _ => () => 0
+}
+function chooseMapped = (first: Callback): Callback => {
+	let values: Map<String, Callback> = [("key", first)]
+	values["key"] catch _ => () => 0
+}
+function makeLooped = (): Callback => {
+	let resource = Resource { value = 12 }
+	chooseLooped(first = () => resource.value) -- error: MEM003
+}
+function makeConverted = (): Callback => {
+	let resource = Resource { value = 13 }
+	chooseConverted(first = () => resource.value) -- error: MEM003
+}
+function makeMapped = (): Callback => {
+	let resource = Resource { value = 14 }
+	chooseMapped(first = () => resource.value) -- error: MEM003
+}
+let _looped = makeLooped()
+let _converted = makeConverted()
+let _mapped = makeMapped()

@@ -104,12 +104,15 @@ impl Walker<'_> {
 		answer
 	}
 
-	/// Whether `symbol` is a parameter that may carry a closure: the
-	/// closures its value holds are the caller's.
+	/// Whether `symbol` is a parameter (or a method's `self`) that may carry
+	/// a closure: the closures its value holds are the caller's.
 	pub(crate) fn is_closure_parameter(&mut self, symbol: SymbolId) -> bool {
 		let symbol = self.a.symbols.symbol(symbol);
 		let (kind, ty) = (symbol.kind, symbol.ty);
-		matches!(kind, SymbolKind::Parameter { .. }) && self.carries_closure(ty)
+		matches!(
+			kind,
+			SymbolKind::Parameter { .. } | SymbolKind::SelfParameter
+		) && self.carries_closure(ty)
 	}
 
 	/// Bit `i`: the parameter `i` may carry a closure.

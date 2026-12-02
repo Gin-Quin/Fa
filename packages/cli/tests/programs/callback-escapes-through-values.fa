@@ -1,4 +1,4 @@
--- A callback flows through a value (a pattern, an operator, a built-in, a `when`) and out of the function that received it: the lambda its caller passed escapes and copies what it captures (decided by Fable, 2026-12-02: silence inherits); each form returned, and kept by a callee
+-- A callback flows through a value (a pattern, an operator, a built-in, a `when`, a loop, a conversion, a map literal, a method that keeps `self`) and out of the function that received it: the lambda its caller passed escapes and copies what it captures (decided by Fable, 2026-12-02: silence inherits); each form returned, and kept by a callee
 type Callback = () => Integer
 type Holder = { read: Callback }
 type Choice = Union { Some = { read: Callback }, Empty }
@@ -203,6 +203,95 @@ function makePositionalForward = (value: Integer): Callback => choosePositionalF
 let firstPositionalForward = makePositionalForward(200)
 keep(makePositionalForward(201))
 console.log(firstPositionalForward(), makePositionalForward(202)()) -- prints: 200 202
+-- loop-temporary
+function chooseLoopTemporary = (first: Callback): Callback => {
+	for read in [first] { return read }
+	() => 0
+}
+function makeLoopTemporary = (value: Integer): Callback => chooseLoopTemporary(first = () => value)
+let firstLoopTemporary = makeLoopTemporary(210)
+keep(makeLoopTemporary(211))
+console.log(firstLoopTemporary(), makeLoopTemporary(212)()) -- prints: 210 212
+-- loop-filter
+function chooseLoopFilter = (first: Callback): Callback => {
+	let values = [first]
+	for read in values.filter((_item) => true) { return read }
+	() => 0
+}
+function makeLoopFilter = (value: Integer): Callback => chooseLoopFilter(first = () => value)
+let firstLoopFilter = makeLoopFilter(220)
+keep(makeLoopFilter(221))
+console.log(firstLoopFilter(), makeLoopFilter(222)()) -- prints: 220 222
+-- loop-reverse
+function chooseLoopReverse = (first: Callback): Callback => {
+	let values = [first]
+	for read in values.reverse() { return read }
+	() => 0
+}
+function makeLoopReverse = (value: Integer): Callback => chooseLoopReverse(first = () => value)
+let firstLoopReverse = makeLoopReverse(230)
+keep(makeLoopReverse(231))
+console.log(firstLoopReverse(), makeLoopReverse(232)()) -- prints: 230 232
+-- loop-conditional
+function chooseLoopConditional = (first: Callback): Callback => {
+	for read in (if true { [first] } else { [first] }) { return read }
+	() => 0
+}
+function makeLoopConditional = (value: Integer): Callback =>
+	chooseLoopConditional(first = () => value)
+let firstLoopConditional = makeLoopConditional(240)
+keep(makeLoopConditional(241))
+console.log(firstLoopConditional(), makeLoopConditional(242)()) -- prints: 240 242
+-- array-from
+function chooseArrayFrom = (first: Callback): Callback => {
+	let values = Array.from([first])
+	values[0] catch _ => () => 0
+}
+function makeArrayFrom = (value: Integer): Callback => chooseArrayFrom(first = () => value)
+let firstArrayFrom = makeArrayFrom(250)
+keep(makeArrayFrom(251))
+console.log(firstArrayFrom(), makeArrayFrom(252)()) -- prints: 250 252
+-- map-from
+function chooseMapFrom = (first: Callback): Callback => {
+	let values = Map.from([("key", first)])
+	values["key"] catch _ => () => 0
+}
+function makeMapFrom = (value: Integer): Callback => chooseMapFrom(first = () => value)
+let firstMapFrom = makeMapFrom(260)
+keep(makeMapFrom(261))
+console.log(firstMapFrom(), makeMapFrom(262)()) -- prints: 260 262
+-- map-literal
+function chooseMapLiteral = (first: Callback): Callback => {
+	let values: Map<String, Callback> = [("key", first)]
+	values["key"] catch _ => () => 0
+}
+function makeMapLiteral = (value: Integer): Callback => chooseMapLiteral(first = () => value)
+let firstMapLiteral = makeMapLiteral(270)
+keep(makeMapLiteral(271))
+console.log(firstMapLiteral(), makeMapLiteral(272)()) -- prints: 270 272
+-- map-loop
+function chooseMapLoop = (first: Callback): Callback => {
+	let values: Map<String, Callback> = [("key", first)]
+	for (_key, read) in values { return read }
+	() => 0
+}
+function makeMapLoop = (value: Integer): Callback => chooseMapLoop(first = () => value)
+let firstMapLoop = makeMapLoop(280)
+keep(makeMapLoop(281))
+console.log(firstMapLoop(), makeMapLoop(282)()) -- prints: 280 282
+-- method-returns-self-field
+type Getter = {
+	read: Callback
+	function get = (self): Callback => self.read
+}
+function chooseMethodField = (first: Callback): Callback => {
+	let getter = Getter { read = first }
+	getter.get()
+}
+function makeMethodField = (value: Integer): Callback => chooseMethodField(first = () => value)
+let firstMethodField = makeMethodField(290)
+keep(makeMethodField(291))
+console.log(firstMethodField(), makeMethodField(292)()) -- prints: 290 292
 for callback in kept {
 	console.log(callback())
 }
@@ -226,3 +315,12 @@ for callback in kept {
 -- prints: 181
 -- prints: 191
 -- prints: 201
+-- prints: 211
+-- prints: 221
+-- prints: 231
+-- prints: 241
+-- prints: 251
+-- prints: 261
+-- prints: 271
+-- prints: 281
+-- prints: 291

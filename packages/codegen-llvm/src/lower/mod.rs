@@ -1939,7 +1939,9 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 		let saved_values = self
 			.value_bindings
 			.replace(self.functions[&key].values.clone());
+		let reactive = self.enter_reactive_values();
 		let result = self.lower_function_body(key);
+		self.leave_reactive_values(reactive);
 		self.slots = saved_slots;
 		self.owned_locals = saved_owned;
 		self.bindings.replace(saved_bindings);
@@ -2008,11 +2010,6 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 			self.frame_mut().collection_result_root = Some(info.body);
 		}
 		let mut saved = Vec::new();
-		// the reactive values of another function are not this one's
-		self.derived_nodes
-			.retain(|_, slot| reactivity::is_global(*slot));
-		self.reactive_sources
-			.retain(|_, slot| reactivity::is_global(*slot));
 		if lambda && !captures.is_empty() {
 			let environment = value
 				.get_nth_param(0)

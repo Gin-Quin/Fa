@@ -727,33 +727,76 @@ impl Walker<'_> {
 		}
 	}
 
-	/// The receiver of a call of a method that keeps `self`: a method of
-	/// this file whose `self` is kept, or any method of another file when
-	/// the receiver may carry a closure.
-	fn kept_receiver(
+	/// The receiver of a call of a method that keeps `self` (a method of this
+	/// file whose `self` is kept, or will be once its walk ends; a method of
+	/// another file by its interface, or when unknown any one whose
+	/// receiver may carry a closure, as a function value may keep every
+	/// callback) escapes: the value the members before the method designate.
+	fn keep_receiver(
 		&mut self,
+		call: NodeId,
 		callee: NodeId,
 		kind: Callee,
 		arguments: &[Argument],
-	) -> Option<NodeId> {
+		recursive: bool,
+	) {
+		let tree = std::sync::Arc::clone(&self.tree);
 		let (View::Access { target, members } | View::OptionalAccess { target, members }) =
-			self.view(callee)
+			crate::syntax::view(&tree, callee)
 		else {
-			return None;
+			return;
 		};
 		let kept = match kind {
-			Callee::Function(declaration) => self.a.function(declaration).is_some_and(|info| {
-				info.params.len() == arguments.len() + 1
-					&& self.kept_parameters.contains(&info.params[0].symbol)
-			}),
+			Callee::Function(declaration) => {
+				let Some(this) = self.a.function(declaration).and_then(|info| {
+					(info.params.len() == arguments.len() + 1).then(|| info.params[0].symbol)
+				}) else {
+					return;
+				};
+				if !self.kept_parameters.contains(&this) {
+					if recursive {
+						self.recursive_arguments
+							.push(super::callbacks::RecursiveArgument {
+								parameter: this,
+								value: target,
+								call,
+							});
+					}
+					return;
+				}
+				true
+			}
 			Callee::Value => {
-				let method = members.last().map(|member| self.a.resolution(member));
-				matches!(method, Some(Resolution::Local(method)) if self.modules.methods.get(&method) == Some(&true))
-					&& self.carries_closure(self.type_of(target))
+				let Some(Resolution::Local(method)) =
+					members.last().map(|member| self.a.resolution(member))
+				else {
+					return;
+				};
+				self.modules.methods.get(&method) == Some(&true)
+					&& match self.external_self_kept(method) {
+						Some(kept) => kept,
+						None => self.carries_closure(self.type_of(target)),
+					}
 			}
 			_ => false,
 		};
-		kept.then_some(target)
+		if !kept {
+			return;
+		}
+		let mut origins = self.evaluated_origins(target).clone();
+		let prefix: Vec<NodeId> = members.iter().collect();
+		for &member in &prefix[..prefix.len().saturating_sub(1)] {
+			if let View::Name(name) = self.view(member) {
+				let field = self.s.types.syms.intern(self.tree.name(name));
+				origins = self.project_origins(origins, crate::flow::Step::Field(field));
+			}
+		}
+		let why = self.kept_reason(callee, kind, None);
+		let saved = self.kept_by.replace(why);
+		Self::keep_parameters_of(&mut self.kept_parameters, &origins);
+		let id = self.facts.origins.intern(origins);
+		self.escape_closures(id, call);
+		self.kept_by = saved;
 	}
 
 	/// The arguments given to parameters the callee keeps escape; those given
@@ -772,11 +815,8 @@ impl Walker<'_> {
 			_ => false,
 		};
 		// the receiver of a method that keeps `self` escapes as an argument
-		// does (a method of another file may keep it, as a function value
-		// may keep every callback)
-		if let Some(receiver) = self.kept_receiver(callee, kind, arguments) {
-			self.escape_kept_argument(receiver, call, callee, kind, None);
-		}
+		// does, or waits for its kept parameters as one does
+		self.keep_receiver(call, callee, kind, arguments, recursive);
 		for (param, argument) in params.iter().zip(arguments) {
 			let values = match argument {
 				Argument::Given(value) => std::slice::from_ref(value),

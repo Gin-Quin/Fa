@@ -13,8 +13,13 @@ function nested = ({ inner { count = try failing() } }: Outer): Integer throws F
 
 function inferred = ({ count = try failing() }: First): Integer => count
 
+-- a later default and a later pattern read an earlier pattern's bindings
+function earlier = ({ count = try failing() }: First, { count as second = count + 2 }: First, value: Integer = count + 1): Integer throws Failure => value + second
+
 console.log(declared(First { count = none }) catch _error => -1) -- prints: -1
 console.log(declared(First { count = 2 }) catch _error => -1) -- prints: 2
 console.log(nested(Outer { inner = First { count = none } }) catch _error => -2) -- prints: -2
 console.log(nested(Outer { inner = First { count = 3 } }) catch _error => -2) -- prints: 3
 console.log(inferred(First { count = none }) catch _error => -3) -- prints: -3
+console.log(earlier(First { count = 1 }, First { count = none }) catch _error => -4) -- prints: 5
+console.log(earlier(First { count = none }, First { count = none }) catch _error => -4) -- prints: -4

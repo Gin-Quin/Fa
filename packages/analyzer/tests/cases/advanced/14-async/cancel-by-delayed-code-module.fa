@@ -1,0 +1,31 @@
+-- Module-level tasks cancelled by code that may run before their `await`
+-- (`cancel-by-delayed-code.fa`): a `watch` body, a `derived` value, a
+-- function, a callback, a started block.
+async function compute = (): Integer => 8
+function runNow = (action: () => Void) => action()
+
+let inWatch = start compute()
+watch { inWatch.cancel() }
+console.log(await inWatch catch _error => -1) -- prints: -1
+
+let inDerived = start compute()
+derived stopped = do {
+	inDerived.cancel()
+	true
+}
+console.log(stopped) -- prints: true
+console.log(await inDerived catch _error => -1) -- prints: -1
+
+let inFunction = start compute()
+function stop = () => inFunction.cancel()
+stop()
+console.log(await inFunction catch _error => -1) -- prints: -1
+
+let inCallback = start compute()
+runNow(() => inCallback.cancel())
+console.log(await inCallback catch _error => -1) -- prints: -1
+
+let inStartedBlock = start compute()
+let other = start do { inStartedBlock.cancel() }
+await other
+console.log(await inStartedBlock catch _error => -1) -- prints: -1

@@ -12,20 +12,22 @@
 //! call (`action()`), outside of any nested function. A local of the same
 //! name only makes the answer `false`, never wrongly `true`.
 //!
-//! A parameter that may carry a closure is *kept* when its value reaches a place that
-//! outlives the call (decision "Kept parameters"): the value of the
-//! parameter is a closure origin of its own (`CallableOrigin::Parameter`,
-//! `provenance.rs`), carried through locals, objects, collections and
-//! captures like the closures, and [`Walker::escape`] keeps every
-//! parameter among the origins of a value that escapes (returned, stored
-//! outside the function's locals, captured by an escaping closure, given to
-//! a parameter that is kept). The fact belongs to the declaration, not to a
-//! function type: the set of kept parameter symbols, published with the
-//! parameters in the file's interface (`Parameter::kept`). At a call, the
-//! argument of a kept parameter escapes, and so does every function given to
-//! a function value, which may keep it. A call of a function whose kept
-//! parameters may still grow records its arguments: from "not kept", the
-//! parameters of a cycle only grow until nothing changes.
+//! A closure borrows only in a closed form (decided by Fable, 2026-12-02):
+//! every use of it is direct ([`Walker::is_direct_use`]), the callee of a
+//! call or an argument given to a parameter that is not *kept*. A lambda,
+//! the name of a function or of a parameter anywhere else escapes, or keeps
+//! the parameter ([`Walker::keep_named`]), at the end of the lambda's check
+//! or where the name resolves: no flow of values is followed, and no type is
+//! tested. A parameter used by an escaping closure is kept too, and the
+//! provenance of values (`CallableOrigin::Parameter`, `provenance.rs`) still
+//! keeps a parameter whose value reaches a place that outlives the call. The
+//! fact belongs to the declaration, not to a function type: the set of kept
+//! parameter symbols, published with the parameters in the file's interface
+//! (`Parameter::kept`). At a call, the argument of a kept parameter escapes
+//! by its kind ([`Walker::keep_direct`]), and so does every argument of a
+//! function value, a union member or a conversion. A call of a function
+//! whose kept parameters may still grow records its arguments: from "not
+//! kept", the parameters of a cycle only grow until nothing changes.
 
 use std::sync::Arc;
 

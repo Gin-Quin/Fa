@@ -24,7 +24,7 @@ fn fixtures_print_the_same_at_both_levels() {
 		"../cli/tests/programs/unique-items-variadic.fa",
 		"../cli/tests/programs/unique-items-variadic-resources.foreign.fa",
 		// the values an iterator's `map` makes, taken by `toArray` or a `for` loop
-		"../cli/tests/programs/unique-items-iterator-map.foreign.fa",
+		"../cli/tests/programs/iterator-map-taken.fa",
 		"tests/programs/unique-items-iterator-for.foreign.fa",
 		// generic instances over a resource and a task
 		"../cli/tests/programs/unique-items-generic-instances.foreign.fa",

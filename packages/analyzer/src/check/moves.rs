@@ -407,15 +407,9 @@ impl Walker<'_> {
 		{
 			return;
 		}
-		// the items a `map` makes belong to the array: taken, not copied
-		if path == "Iterator#toArray"
-			&& let View::Call { callee, .. } = self.view(call)
-			&& let Some(receiver) = self.callee_receiver_node(callee)
-			&& self.made_by_one_map(receiver)
-		{
-			return;
-		}
 		let text = self.tree.text(call.index()).to_string();
+		// the items a `map` makes too: the JavaScript targets don't destroy
+		// what an iterator chain drops or leaves on an error (design/todo.md)
 		let way_out = if path == "Iterator#toArray" {
 			"map the collection directly (`items.map(…)` owns what its callback returns), or take the items out (`pop`, `take`)"
 		} else {
@@ -427,29 +421,6 @@ impl Walker<'_> {
 		let diagnostic =
 			self.diagnostic(&crate::diagnostics::codes::advanced::MEM003, call, message);
 		self.report_flow(diagnostic);
-	}
-
-	/// Whether the items of an iterator are the values its one `map` makes,
-	/// with only `firstValues` after it: no stage drops one of them before
-	/// `toArray` takes them (the JavaScript targets don't destroy what a
-	/// later `filter` or `map` drops, design/todo.md).
-	fn made_by_one_map(&mut self, iterator: NodeId) -> bool {
-		let View::Call { callee, .. } = self.view(iterator) else {
-			return false;
-		};
-		let Some(crate::analysis::Callee::Builtin(builtin)) =
-			self.a.calls.get(&iterator).map(|info| info.callee)
-		else {
-			return false;
-		};
-		let Some(receiver) = self.callee_receiver_node(callee) else {
-			return false;
-		};
-		match crate::builtins::get(builtin).path {
-			"Iterator#firstValues" => self.made_by_one_map(receiver),
-			"Iterator#map" => matches!(self.iterator_source(receiver), Some((_, true))),
-			_ => false,
-		}
 	}
 
 	/// The first node of `node` that uses one of `places`, a part of one or

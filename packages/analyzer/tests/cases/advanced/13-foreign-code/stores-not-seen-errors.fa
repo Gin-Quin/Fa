@@ -93,22 +93,13 @@ function whenTake = (choice: Choice) => {
 	}
 }
 function madeItems = (numbers: Array<Int32>): Integer => {
-	-- the items a `map` makes belong to the array (native-tasks-resources)
-	let made = numbers.values().map((number) => Handle { descriptor = number }).toArray()
+	-- refused until the JavaScript targets destroy what an iterator chain drops (design/todo.md)
+	let made = numbers.values().map((number) => Handle { descriptor = number }).toArray() -- error: MEM003
 	made.length
-}
-function droppedMade = (numbers: Array<Int32>): Integer => {
-	-- a stage after the `map` drops made values, which JavaScript doesn't destroy (design/todo.md)
-	let kept = numbers.values().map((number) => Handle { descriptor = number }).filter((handle) => handle.descriptor > 0).toArray() -- error: MEM003
-	kept.length
 }
 function sourceItems = (handles: Array<Handle>): Integer => {
 	let kept = handles.values().filter((handle) => handle.descriptor > 0).toArray() -- error: MEM003
 	kept.length
-}
-function returnedItems = (handles: Array<Handle>): Integer => {
-	let same = handles.values().map((handle) => handle).toArray() -- error: MEM002
-	same.length
 }
 async function main = () throws ChannelClosed => {
 	console.log(genericSpread([Handle { descriptor = 3 }]).length) -- error: MEM003

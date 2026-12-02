@@ -1,6 +1,8 @@
--- The accepted twins of `detached-task-reference-errors.fa`: the task uses what was copied with `let` before the `start`
+-- The accepted twins of `detached-task-reference-errors.fa`: the task uses what was copied with `let` before the `start`, or a reference to a value it copies (an Integer loop item: decided by Fable, 2026-12-02)
 -- prints: 1
 -- prints: 2
+-- prints: 7
+-- prints: 8
 type Item = { name: String, count: Integer }
 function parameter = (pool: Pool<Item>, item: Item in pool) mutates pool => {
 	let count = item.count
@@ -17,7 +19,15 @@ function looped = (values: Array<Item>) => {
 		}
 	}
 }
+function loopedIntegers = (values: Array<Integer>) => {
+	for value in values {
+		start do {
+			console.log(value)
+		}
+	}
+}
 mutable shared: Pool<Item> = []
 use element = shared.add({ name = "a", count = 1 })
 parameter(shared, element)
 looped([{ name = "b", count = 2 }])
+loopedIntegers([7, 8])

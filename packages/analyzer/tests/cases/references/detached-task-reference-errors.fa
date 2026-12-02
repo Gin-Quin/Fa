@@ -1,4 +1,4 @@
--- A detached task copies what it uses, so it can't use a reference: a `use`, a reference parameter, a loop item (`CONC017`, reference-checking.md, task 45 review round 1)
+-- A detached task copies what it uses, so it can't use a reference to a value it doesn't copy: a `use`, a reference parameter, a loop item (`CONC017`, reference-checking.md, task 45 review round 1)
 type Item = { name: String, count: Integer }
 function parameter = (pool: Pool<Item>, item: Item in pool) => {
 	start do { -- error: CONC017

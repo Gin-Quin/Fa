@@ -25,10 +25,11 @@ async function main = () => {
 	start do { -- error CONC017
 		announce("detached block")
 	}
-	-- nor a reference
-	use first = scores[0]
+	-- nor a reference to a value it doesn't copy (a structure element)
+	mutable rows: Array<Array<Integer>> = [[1, 2], [3]]
+	use row = rows[0]
 	start do { -- error CONC017
-		console.log("{first}")
+		console.log("{row.length}")
 	}
 }
 

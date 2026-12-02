@@ -474,6 +474,7 @@ impl Walker<'_> {
 				inside_loop: self.body.inside_loop || !self.body.loops.is_empty(),
 				provides: self.body.provides.clone(),
 				value_changes: Vec::new(),
+				unevaluated: false,
 			};
 			let saved = std::mem::replace(&mut self.body, inner);
 			let entry = self.body.flow.clone();
@@ -535,8 +536,10 @@ impl Walker<'_> {
 			.unwrap_or_default();
 		self.capture_in_enclosing_function(&captures);
 		// its writes of captured places happen where it is created: the facts
-		// of the written places go (effects.rs)
+		// of the written places go (effects.rs), the tasks it cancels may be
+		// cancelled (tasks.rs)
 		self.record_closure_changes(n);
+		self.apply_closure_cancels(n);
 		if let Some(entries) = self.closure_effects.remove(&n) {
 			for entry in entries {
 				self.drop_place_facts(entry.place);

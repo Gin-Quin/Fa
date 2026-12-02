@@ -2024,8 +2024,9 @@ impl Walker<'_> {
 
 	/// The effects of a closure (a local function by declaration, a
 	/// `start do` block) on the places it captures and on module-level
-	/// values, where it runs: at `n`.
+	/// values, and the tasks it may cancel, where it runs: at `n`.
 	pub(crate) fn apply_closure_effects(&mut self, closure: NodeId, n: NodeId) {
+		self.apply_closure_cancels(closure);
 		if let Some(entries) = self.closure_effects.get(&closure).cloned() {
 			for entry in entries {
 				self.record(EffectEntry {
@@ -3096,6 +3097,9 @@ impl Walker<'_> {
 			}
 			if !cx.called_captures.is_empty() {
 				self.called_captures.insert(key, cx.called_captures.clone());
+			}
+			if !cx.cancels.is_empty() {
+				self.closure_cancels.insert(key, cx.cancels.clone());
 			}
 		}
 		self.note_lambda_captures(lambda, &cx.captures);

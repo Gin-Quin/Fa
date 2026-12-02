@@ -496,7 +496,11 @@ impl Walker<'_> {
 				{
 					// used as a value: it may run at any later point
 					let value = self.callee_name_node != Some(n);
-					for capture in info.captures.clone() {
+					let captures = info.captures.clone();
+					if value {
+						self.apply_closure_cancels(declaration);
+					}
+					for capture in captures {
 						for root in self.owner_roots(capture) {
 							self.note_use(n, root);
 							if value {

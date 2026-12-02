@@ -318,6 +318,15 @@ impl Walker<'_> {
 		self.s.types.intern(TypeKind::Param(param))
 	}
 
+	/// The operand of `Type<…>`, checked but not evaluated: a function it
+	/// names or calls doesn't run there (`BodyCx::unevaluated`).
+	fn check_unevaluated(&mut self, operand: NodeId) -> TypeId {
+		let outer = std::mem::replace(&mut self.body.unevaluated, true);
+		let ty = self.check(operand, None);
+		self.body.unevaluated = outer;
+		ty
+	}
+
 	/// `Type(value)` in a type: the type of a value without its facts; for
 	/// a parameter, the type of its argument (an implicit generic, see
 	/// [`Walker::implicit_generics`]). `TF020` on a type. Type part.
@@ -359,7 +368,7 @@ impl Walker<'_> {
 							TypeId::UNKNOWN
 						}),
 					_ => {
-						let ty = self.check(argument, None);
+						let ty = self.check_unevaluated(argument);
 						// the declared type, without the facts known here
 						// (`if value is String`: still the union)
 						let declared = match self.a.resolution(argument) {
@@ -374,7 +383,7 @@ impl Walker<'_> {
 				}
 			}
 			Some((argument, _)) => {
-				let ty = self.check(argument, None);
+				let ty = self.check_unevaluated(argument);
 				self.s.types.widen(ty)
 			}
 			None => TypeId::UNKNOWN,

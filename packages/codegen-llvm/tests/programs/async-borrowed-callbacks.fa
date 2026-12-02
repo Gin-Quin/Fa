@@ -63,8 +63,26 @@ async function observed = (): String => {
 }
 console.log(await observed())
 
+-- a kept task reads a derived value of its function as an argument
+function echo = (text: String): String => text
+async function started = (): String => {
+	state name = "hello"
+	derived text = "{name}!"
+	let task = start do {
+		echo(text)
+	}
+	let first = await task
+	name = "world"
+	let second = start do {
+		text
+	}
+	"{first} {await second}"
+}
+console.log(await started())
+
 -- prints: 3
 -- prints: 24
 -- prints: 15
 -- prints: world!
 -- prints: derived value!
+-- prints: hello! world!

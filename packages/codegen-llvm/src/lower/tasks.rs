@@ -2016,7 +2016,16 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			if self.shared.contains_key(&symbol) || self.global_slots.contains_key(&symbol) {
 				continue;
 			}
-			let slot = self.slot_of(symbol, node)?;
+			let slot = if self.is_derived(symbol) {
+				// the slot of its observer, bound by `start_do_function`
+				let repr = self.repr_of(self.analysis.symbols.symbol(symbol).ty, node.index())?;
+				Slot {
+					pointer: self.derived_slot(symbol)?,
+					repr,
+				}
+			} else {
+				self.slot_of(symbol, node)?
+			};
 			captures.push((symbol, slot));
 		}
 		Ok(captures)
@@ -2051,6 +2060,14 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		};
 		let lazy = |this: &mut Self| -> Result<Option<PointerValue<'ctx>>, Error> {
 			let captures = this.start_captures(block, node)?;
+			if detached && captures.iter().any(|&(symbol, _)| this.is_derived(symbol)) {
+				// its observer computes from the locals of a function that may
+				// have returned when the task runs
+				return Err(this.unsupported(
+					node.index(),
+					"a detached task that reads a `derived` value of its function",
+				));
+			}
 			let function = this.start_do_function(node, block, &captures, ret, throws, detached)?;
 			let mut arguments: Vec<BasicMetadataValueEnum<'ctx>> = Vec::new();
 			for (_, slot) in &captures {
@@ -2176,7 +2193,10 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			this.begin_coroutine(ret, throws, mode, true, false, name)?;
 			for (index, (symbol, slot)) in captures.iter().enumerate() {
 				let parameter = function.get_nth_param(index as u32).expect("a capture");
-				if detached {
+				if this.is_derived(*symbol) {
+					this.derived_nodes
+						.insert(*symbol, parameter.into_pointer_value());
+				} else if detached {
 					let own = this.alloca(slot.repr, "captured")?;
 					this.builder.build_store(own.pointer, parameter)?;
 					this.slots.insert(*symbol, own);
@@ -2215,12 +2235,17 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let owner = outer.as_ref().and_then(|frame| frame.owner);
 		let saved_slots = std::mem::take(&mut self.slots);
 		let saved_owned = std::mem::take(&mut self.owned_locals);
+		// the derived values of the outer function are captured, if read
+		let saved_derived = self.derived_nodes.clone();
+		self.derived_nodes
+			.retain(|_, slot| super::reactivity::is_global(*slot));
 		self.begin_function(function, ret, owner);
 		let result = body(self);
 		let ended = self.end_function();
 		self.frame = outer;
 		self.slots = saved_slots;
 		self.owned_locals = saved_owned;
+		self.derived_nodes = saved_derived;
 		self.builder.position_at_end(resume);
 		result?;
 		ended

@@ -121,7 +121,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					.builder
 					.build_load(self.pointer_type(), pointer, "")?
 					.into_pointer_value();
-				if data.kind == SymbolKind::Derived {
+				if self.is_derived(symbol) {
 					// the slot of its observer, read by `derived_read`
 					self.derived_nodes.insert(symbol, pointer);
 					continue;
@@ -260,7 +260,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					.build_store(field, function.as_global_value().as_pointer_value())?;
 			}
 			for (index, &symbol) in captures.iter().enumerate() {
-				let variable = if self.analysis.symbols.symbol(symbol).kind == SymbolKind::Derived {
+				let variable = if self.is_derived(symbol) {
 					self.derived_slot(symbol)?
 				} else {
 					self.slot_of(symbol, node)?.pointer
@@ -271,10 +271,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				self.builder.build_store(field, variable)?;
 			}
 			pointer
-		} else if captures
-			.iter()
-			.any(|&symbol| self.analysis.symbols.symbol(symbol).kind == SymbolKind::Derived)
-		{
+		} else if captures.iter().any(|&symbol| self.is_derived(symbol)) {
 			// its observer computes from the locals of a function that may
 			// have returned when the function value runs
 			return Err(self.unsupported(

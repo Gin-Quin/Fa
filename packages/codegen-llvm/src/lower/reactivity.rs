@@ -872,6 +872,11 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		Ok(Val::void())
 	}
 
+	/// Whether a local is a derived value (read through its observer).
+	pub(crate) fn is_derived(&self, symbol: SymbolId) -> bool {
+		self.analysis.symbols.symbol(symbol).kind == SymbolKind::Derived
+	}
+
 	/// The slot holding the node of a derived value.
 	pub(crate) fn derived_slot(&mut self, symbol: SymbolId) -> Result<PointerValue<'ctx>, Error> {
 		if let Some(&slot) = self.derived_nodes.get(&symbol) {

@@ -485,11 +485,15 @@ impl Generator<'_> {
 					.consumes_parameter(g.analysis.symbols.symbol(param.symbol).ty)
 					&& g.owns_resource(param.symbol)
 				{
-					let saved = std::mem::replace(&mut g.out, prologue);
-					if let Some(drop) = g.own_resource(param.symbol) {
+					// its drop flags are declared before the `try` their drops end
+					let saved = std::mem::replace(&mut g.out, owner_declarations);
+					if let View::DestructuredParameter { pattern, .. } = g.view(param.node) {
+						let name = g.name_of(param.symbol);
+						g.own_pattern_parts(pattern, &name, &mut drops);
+					} else if let Some(drop) = g.own_resource(param.symbol) {
 						drops.push(drop);
 					}
-					prologue = std::mem::replace(&mut g.out, saved);
+					owner_declarations = std::mem::replace(&mut g.out, saved);
 				}
 			}
 			let mut expression = None;

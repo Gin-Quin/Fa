@@ -198,6 +198,13 @@ function greet = ({ name: String, greeting: String = "Hello" }) => {
 }
 ```
 
+A destructured parameter is owned or borrowed like the parameter it stands for. The bindings of a parameter that borrows (most parameters) borrow their parts: storing one where a copy is impossible is `MEM002`, as storing the parameter would be. The bindings of a parameter its function consumes (a value holding a task) own their parts, which move out at their last use; the function drops the parts the pattern doesn't bind, once:
+
+```fa
+type Holder = { tasks: Array<Task<Integer>>, label: String }
+function keep = ({ tasks }: Holder): Array<Task<Integer>> => tasks -- the tasks move out; `label` is dropped
+```
+
 See [defining functions](/functions/defining-functions#destructuring-parameters).
 
 ## Picking fields of a type
@@ -212,7 +219,16 @@ type PublicUser = Omit<User, { password }>
 :::implementation
 LLVM binds the analyzer's `PatternInfo` in source order after evaluating the
 source once. Destructured function parameters bind their patterns from the
-received argument before later parameters and the body use those names. Object rest projects the fields of the analyzer's rest type in
+received argument before later parameters and the body use those names
+(`bind_parameter_pattern`, `PatternSource`): the bindings of a borrowed
+parameter hold their parts without a copy and own nothing; a consumed
+parameter's slot is not owned whole: its bindings take their parts without a
+copy, and each part they don't bind (a field the pattern doesn't name without a
+rest, an item bound to nothing, an array of which it binds no item) is a cleanup
+of its own, dropped at the end of the function. Nothing is zeroed, so a resource
+part needs no drop flag. The analyzer declares a consumed parameter's bindings
+as `let`s defined at the entry of the body (`move_bodies`) and a borrowed one's
+as borrowed pattern bindings, whose rest is checked as a copy. Object rest projects the fields of the analyzer's rest type in
 their declared layout, using the existing value-copy helpers. Array rest uses
 the same owned slice operation as range indexing, after the pattern's single
 length check. Rest bindings participate in the ordinary local or module cleanup,

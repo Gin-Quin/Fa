@@ -22,6 +22,7 @@ use inkwell::builder::Builder;
 use inkwell::values::{FunctionValue, IntValue, PointerValue};
 
 use crate::error::Error;
+use crate::lower::tuples::PatternSource;
 use crate::lower::values::{IntRepr, Repr, Val};
 use crate::lower::{LoopFrame, Lowering, Slot};
 
@@ -844,7 +845,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				self.bind_columns(info, object, chunk, slot, node)?;
 				if info.rest.is_some() {
 					let value = self.load(element_slot)?;
-					self.bind_rest(info, value, node)?;
+					self.bind_rest(info, value, node, PatternSource::Copied)?;
 				}
 			}
 			_ if destructured.is_some() => {

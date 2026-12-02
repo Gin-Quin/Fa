@@ -1,0 +1,68 @@
+-- design/decisions.md, "E3f": a parameter holding a task and a resource is
+-- consumed: its pattern's bindings own their parts, a resource included,
+-- and the function destroys what the pattern doesn't bind, once
+-- file: main.fa
+async function compute = (value: Integer): Integer => value + 1
+type Mixed = { task: Task<Integer>, handle: Handle }
+function both = ({ task, handle }: Mixed): Task<Integer> => {
+	console.log(handle.descriptor)
+	task
+}
+console.log(await both(Mixed { task = start compute(1), handle = Handle { descriptor = 7 } })) -- prints: 7
+-- prints: closed 7
+-- prints: 2
+function onlyTask = ({ task }: Mixed): Task<Integer> => task
+console.log(await onlyTask(Mixed { task = start compute(2), handle = Handle { descriptor = 8 } })) -- prints: closed 8
+-- prints: 3
+function keepHandle = ({ handle }: Mixed): Handle => handle
+let kept = keepHandle(Mixed { task = start compute(3), handle = Handle { descriptor = 9 } })
+console.log(kept.descriptor) -- prints: 9
+async function later = ({ task, handle }: Mixed): Integer => {
+	console.log(handle.descriptor)
+	await task
+}
+console.log(await later(Mixed { task = start compute(50), handle = Handle { descriptor = 10 } })) -- prints: 10
+-- prints: closed 10
+-- prints: 51
+-- two resources, one bound: destroyed once each, the unbound one by the function
+type Two = { task: Task<Integer>, first: Handle, second: Handle }
+function first = ({ task, first }: Two): Task<Integer> => {
+	console.log(first.descriptor)
+	task
+}
+console.log(await first(Two { task = start compute(60), first = Handle { descriptor = 11 }, second = Handle { descriptor = 12 } }))
+-- prints: 11
+-- prints: closed 12
+-- prints: closed 11
+-- prints: 61
+-- a rest holding a resource owns it
+function rest = ({ task, ...others }: Two): Task<Integer> => {
+	console.log(others.second.descriptor)
+	task
+}
+console.log(await rest(Two { task = start compute(70), first = Handle { descriptor = 13 }, second = Handle { descriptor = 14 } }))
+-- prints: 14
+-- prints: closed 14
+-- prints: closed 13
+-- prints: 71
+-- a nested pattern: the resource it doesn't bind is destroyed by the function
+type Outer = { mixed: Mixed, count: Integer }
+function nested = ({ mixed { task }, count }: Outer): Task<Integer> => {
+	console.log(count)
+	task
+}
+console.log(await nested(Outer { mixed = Mixed { task = start compute(80), handle = Handle { descriptor = 15 } }, count = 3 }))
+-- prints: 3
+-- prints: closed 15
+-- prints: 81
+-- a whole consumed parameter moved out: destroyed once, by its new owner
+function same = (mixed: Mixed): Mixed => mixed
+let moved = same(Mixed { task = start compute(90), handle = Handle { descriptor = 16 } })
+console.log(moved.handle.descriptor) -- prints: 16
+-- prints: closed 16
+-- prints: closed 9
+-- file: Handle.foreign.fa
+export type = {
+	descriptor: Int32
+	function destroy = (self) => console.log("closed {self.descriptor}")
+}

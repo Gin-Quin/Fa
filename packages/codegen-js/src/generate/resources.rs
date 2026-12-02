@@ -14,6 +14,7 @@
 //!   leaves `undefined` in its object; a replaced value is dropped before
 //!   the assignment stores the new one.
 
+use fa_analyzer::analysis::PatternBinding;
 use fa_analyzer::ids::{NodeId, SymbolId, TypeId};
 use fa_analyzer::symbols::{Resolution, SymbolKind};
 use fa_analyzer::syntax::View;
@@ -399,16 +400,89 @@ impl Generator<'_> {
 	/// function, and its drop flag (declared here) when it moves out
 	/// somewhere. The statement that drops it: `if (flag) drop(local);`.
 	pub(crate) fn own_resource(&mut self, symbol: SymbolId) -> Option<String> {
+		let name = self.name_of(symbol);
+		self.own_resource_at(symbol, &name)
+	}
+
+	/// [`Self::own_resource`], the value dropped read at `place`.
+	fn own_resource_at(&mut self, symbol: SymbolId, place: &str) -> Option<String> {
 		let ty = self.analysis.symbols.symbol(symbol).ty;
 		let drop = self.drop_function(ty)?;
-		let name = self.name_of(symbol);
 		if !self.moves_out(symbol) {
-			return Some(format!("{drop}({name});"));
+			return Some(format!("{drop}({place});"));
 		}
+		let name = self.name_of(symbol);
 		let flag = self.scopes.declare(&format!("{name}$owned"));
 		self.out.line(format!("let {flag} = true;"));
 		self.resource_flags.insert(symbol, flag.clone());
-		Some(format!("if ({flag}) {drop}({name});"))
+		Some(format!("if ({flag}) {drop}({place});"))
+	}
+
+	/// The pattern of a parameter its function consumes owns the parts it
+	/// binds, and the function drops what it doesn't bind, in the native
+	/// order (E3f): the drops, read through the parameter (`target`), as the
+	/// bindings are declared in the `try` these drops end. A part under a
+	/// default may be absent (`?.`; the drop skips `undefined`).
+	pub(crate) fn own_pattern_parts(
+		&mut self,
+		pattern: NodeId,
+		target: &str,
+		drops: &mut Vec<String>,
+	) {
+		let Some(info) = self.analysis.pattern(pattern).cloned() else {
+			return;
+		};
+		let mut position = 0;
+		let read = |this: &Self, field: Option<fa_analyzer::ids::Sym>, position: usize| match field
+		{
+			Some(field) => format!(
+				"{target}.{}",
+				Self::property(this.types.syms.resolve(field))
+			),
+			None => format!("{target}[{position}]"),
+		};
+		for element in &info.elements {
+			let part = read(self, element.field, position);
+			position += usize::from(element.field.is_none());
+			match element.binding {
+				PatternBinding::Symbol(symbol) if self.owns_resource(symbol) => {
+					drops.extend(self.own_resource_at(symbol, &part));
+				}
+				PatternBinding::Nested(nested) => {
+					let part = match element.default {
+						Some(_) => format!("{part}?"),
+						None => part,
+					};
+					self.own_pattern_parts(nested, &part, drops);
+				}
+				PatternBinding::None => drops.extend(
+					self.drop_function(element.ty)
+						.map(|drop| format!("{drop}({part});")),
+				),
+				PatternBinding::Symbol(_) => {}
+			}
+		}
+		let object = matches!(self.types.kind(info.ty), TypeKind::Object(_));
+		match info.rest {
+			// the rest's projection (an array rest is the whole array)
+			Some((symbol, ty)) if self.owns_resource(symbol) => {
+				let rest = match object {
+					true => self.object_rest(target, ty, info.ty).text,
+					false => target.to_string(),
+				};
+				drops.extend(self.own_resource_at(symbol, &rest));
+			}
+			None if object => {
+				for field in self.types.fields_of(info.ty).to_vec() {
+					let named =
+						(info.elements.iter()).any(|element| element.field == Some(field.name));
+					if let (false, Some(drop)) = (named, self.drop_function(field.ty)) {
+						drops.push(format!("{drop}({});", read(self, Some(field.name), 0)));
+					}
+				}
+			}
+			_ => {}
+		}
 	}
 
 	/// The read of a local that moves it out: its drop flag cleared.

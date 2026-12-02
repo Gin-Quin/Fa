@@ -262,7 +262,7 @@ impl Generator<'_> {
 
 	/// `...rest` of an object pattern: a new object with the other fields,
 	/// in the order of the value's type.
-	fn object_rest(&mut self, target: &str, rest: TypeId, value: TypeId) -> Expr {
+	pub(crate) fn object_rest(&mut self, target: &str, rest: TypeId, value: TypeId) -> Expr {
 		let wanted: Vec<String> = self
 			.types
 			.fields_of(rest)

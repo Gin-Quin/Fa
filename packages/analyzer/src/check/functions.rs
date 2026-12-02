@@ -769,15 +769,16 @@ impl Walker<'_> {
 		// a default value runs inside the function: its errors and effects
 		// are the function's (defining-functions.md), as a pattern's are; a
 		// pattern sees the parameters before it only, as when declared
-		let symbols: Vec<SymbolId> = params.iter().map(|(param, _)| param.symbol).collect();
-		let outer_later = std::mem::take(&mut self.later_parameters);
 		for (pattern, symbol) in patterns {
-			let position = symbols.iter().position(|&other| other == symbol);
-			self.later_parameters =
-				position.map_or(Vec::new(), |position| symbols[position + 1..].to_vec());
+			let later = params
+				.iter()
+				.skip_while(|(param, _)| param.symbol != symbol)
+				.skip(1)
+				.map(|(param, _)| param.symbol);
+			let depth = self.a.symbols.hide(later);
 			self.destructure_parameter(pattern, symbol);
+			self.a.symbols.reveal(depth);
 		}
-		self.later_parameters = outer_later;
 		for (default, expected, quiet, annotation) in defaults {
 			self.quiet += u32::from(quiet);
 			let before = self.body.flow.clone();

@@ -195,6 +195,9 @@ pub struct SymbolTable {
 	scopes: Vec<Scope>,
 	by_decl: FxHashMap<NodeId, SymbolId>,
 	by_owner: FxHashMap<NodeId, ScopeId>,
+	/// Symbols declared but not visible yet, skipped by the lookups: the
+	/// parameters after the pattern being destructured (`check/functions.rs`).
+	hidden: Vec<SymbolId>,
 }
 
 impl SymbolTable {
@@ -230,7 +233,7 @@ impl SymbolTable {
 	/// name already declared in that scope, if any (`E-DECL-2` for the caller).
 	/// The new symbol shadows the old one either way.
 	pub fn declare(&mut self, scope: ScopeId, mut symbol: Symbol) -> (SymbolId, Option<SymbolId>) {
-		let previous = self.lookup_in(scope, symbol.name);
+		let previous = self.declared_in(scope, symbol.name);
 		let id = SymbolId::new(self.symbols.len());
 		symbol.scope = scope;
 		self.by_decl.entry(symbol.decl_node).or_insert(id);
@@ -274,6 +277,33 @@ impl SymbolTable {
 
 	/// The symbol named `name` in `scope` only.
 	pub fn lookup_in(&self, scope: ScopeId, name: Sym) -> Option<SymbolId> {
+		let found = self.declared_in(scope, name)?;
+		if !self.hidden.contains(&found) {
+			return Some(found);
+		}
+		self.scopes[scope.index()]
+			.symbols
+			.iter()
+			.rev()
+			.copied()
+			.find(|&id| self.symbols[id.index()].name == name && !self.hidden.contains(&id))
+	}
+
+	/// Hides `symbols` from the lookups until [`SymbolTable::reveal`]
+	/// with the depth it returns.
+	pub fn hide(&mut self, symbols: impl IntoIterator<Item = SymbolId>) -> usize {
+		let depth = self.hidden.len();
+		self.hidden.extend(symbols);
+		depth
+	}
+
+	/// Shows again the symbols hidden since `depth`.
+	pub fn reveal(&mut self, depth: usize) {
+		self.hidden.truncate(depth);
+	}
+
+	/// The last symbol named `name` declared in `scope`, visible or not.
+	fn declared_in(&self, scope: ScopeId, name: Sym) -> Option<SymbolId> {
 		let scope = &self.scopes[scope.index()];
 		if let Some(index) = &scope.index {
 			return index.get(&name).copied();

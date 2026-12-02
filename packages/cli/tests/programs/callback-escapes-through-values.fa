@@ -1,4 +1,4 @@
--- A callback flows through a value (a pattern, an operator, a built-in, a `when`, a loop, a conversion, a map literal, a method that keeps `self`) and out of the function that received it: the lambda its caller passed escapes and copies what it captures (decided by Fable, 2026-12-02: silence inherits); each form returned, and kept by a callee
+-- A callback flows through a value (a pattern, an operator, a built-in, a `when`, a loop, a conversion, a map literal, a method that keeps `self`, a transfer that reshapes the value) and out of the function that received it: the lambda its caller passed escapes and copies what it captures (decided by Fable, 2026-12-02: silence inherits); each form returned, and kept by a callee
 type Callback = () => Integer
 type Holder = { read: Callback }
 type Choice = Union { Some = { read: Callback }, Empty }
@@ -328,6 +328,73 @@ function makeRelay = (value: Integer): Callback => chooseRelay(first = () => val
 let firstRelay = makeRelay(320)
 keep(makeRelay(321))
 console.log(firstRelay(), makeRelay(322)()) -- prints: 320 322
+-- reverse-index
+function chooseReverseIndex = (first: Callback): Callback => {
+	let values: Array<Callback> = [() => 0, first]
+	values.reverse()[0] catch _ => () => 0
+}
+function makeReverseIndex = (value: Integer): Callback => chooseReverseIndex(first = () => value)
+let firstReverseIndex = makeReverseIndex(330)
+keep(makeReverseIndex(331))
+console.log(firstReverseIndex(), makeReverseIndex(332)()) -- prints: 330 332
+-- filter-shift
+function chooseFilterShift = (first: Callback): Callback => {
+	let values: Array<Callback> = [() => 0, first]
+	values.filter((_read, index) => index > 0)[0] catch _ => () => 0
+}
+function makeFilterShift = (value: Integer): Callback => chooseFilterShift(first = () => value)
+let firstFilterShift = makeFilterShift(340)
+keep(makeFilterShift(341))
+console.log(firstFilterShift(), makeFilterShift(342)()) -- prints: 340 342
+-- array-rest-shift
+function chooseArrayRestShift = (first: Callback): Callback => {
+	let values: Array<Callback> = [() => 0, first]
+	let [_skip, ...rest] = values
+	rest[0] catch _ => () => 0
+}
+function makeArrayRestShift = (value: Integer): Callback =>
+	chooseArrayRestShift(first = () => value)
+let firstArrayRestShift = makeArrayRestShift(350)
+keep(makeArrayRestShift(351))
+console.log(firstArrayRestShift(), makeArrayRestShift(352)()) -- prints: 350 352
+-- pop-field
+function choosePopField = (first: Callback): Callback => {
+	mutable values = [{ read = first }]
+	let item = values.pop()
+	item?.read ?? (() => 0)
+}
+function makePopField = (value: Integer): Callback => choosePopField(first = () => value)
+let firstPopField = makePopField(360)
+keep(makePopField(361))
+console.log(firstPopField(), makePopField(362)()) -- prints: 360 362
+-- find-field
+function chooseFindField = (first: Callback): Callback => {
+	let values = [{ read = first }]
+	let item = values.find((_item) => true)
+	item?.read ?? (() => 0)
+}
+function makeFindField = (value: Integer): Callback => chooseFindField(first = () => value)
+let firstFindField = makeFindField(370)
+keep(makeFindField(371))
+console.log(firstFindField(), makeFindField(372)()) -- prints: 370 372
+-- map-record
+function chooseMapRecord = (first: Callback): Callback => {
+	let values: Map<String, { read: Callback }> = [("key", { read = first })]
+	values["key"].read catch _ => () => 0
+}
+function makeMapRecord = (value: Integer): Callback => chooseMapRecord(first = () => value)
+let firstMapRecord = makeMapRecord(380)
+keep(makeMapRecord(381))
+console.log(firstMapRecord(), makeMapRecord(382)()) -- prints: 380 382
+-- map-numeric
+function chooseMapNumeric = (first: Callback): Callback => {
+	let values: Map<Integer, Callback> = [(7, first)]
+	values[7] catch _ => () => 0
+}
+function makeMapNumeric = (value: Integer): Callback => chooseMapNumeric(first = () => value)
+let firstMapNumeric = makeMapNumeric(390)
+keep(makeMapNumeric(391))
+console.log(firstMapNumeric(), makeMapNumeric(392)()) -- prints: 390 392
 for callback in kept {
 	console.log(callback())
 }
@@ -363,3 +430,10 @@ for callback in kept {
 -- prints: 301
 -- prints: 311
 -- prints: 321
+-- prints: 331
+-- prints: 341
+-- prints: 351
+-- prints: 361
+-- prints: 371
+-- prints: 381
+-- prints: 391

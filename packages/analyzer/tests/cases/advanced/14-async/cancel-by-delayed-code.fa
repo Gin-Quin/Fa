@@ -64,6 +64,14 @@ async function kept = (): Integer => {
 	await task catch _error => -1
 }
 
+-- `Type<stop>` doesn't evaluate `stop`: it can't run, the task isn't cancelled
+async function typeOnly = (): Integer => {
+	let task = start compute()
+	function stop = () => task.cancel()
+	console.log(@typeToString(Type<stop>))
+	await task
+}
+
 console.log(await inWatch()) -- prints: -1
 console.log(await inLocalFunction()) -- prints: -1
 console.log(await inCallback()) -- prints: -1
@@ -73,3 +81,5 @@ console.log(await inDerived()) -- prints: true
 console.log(await inStartedBlock()) -- prints: -1
 console.log(await nested()) -- prints: -1
 console.log(await kept()) -- prints: 8
+console.log(await typeOnly()) -- prints: () => Void
+-- prints: 8

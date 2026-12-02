@@ -570,7 +570,7 @@ let subscription = watch { ... }
 subscription.stop()
 ```
 
-Dependencies are tracked automatically, at runtime. A `derived` expression must be pure; it is computed when it is read, and is always up to date. `watch` blocks run after the current statement of the running code and before each `await`, each at most once per change; a watch can't throw, and can't write a value it reads. Reactiveness belongs to places, not types: a copy of a reactive value is a plain value. `state` is part of a field, like `readonly`. `state` and `derived` values can't be exported.
+Dependencies are tracked automatically, at runtime. A `derived` expression must be pure; it is computed when it is read, and is always up to date. `watch` blocks run after the current statement of the running code and before each `await`, each at most once per change; a watch can't throw, and can't write a value it reads. Reactiveness belongs to places, not types: a copy of a reactive value is a plain value, and a `derived` value is not a place (`use alias = doubled` is an error, `let alias = doubled` keeps its current value). `state` is part of a field, like `readonly`. `state` and `derived` values can't be exported.
 
 See [reactivity](/advanced/reactivity).
 

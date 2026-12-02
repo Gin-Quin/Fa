@@ -164,6 +164,13 @@ fn references_follow_the_flow() {
 	);
 	// `use` needs a place
 	assert_eq!(codes("use n = 5\n"), ["REF004"]);
+	// a derived value is computed when it is read: not a place
+	assert_eq!(
+		messages("state name = \"a\"\nderived text = name\nuse alias = text\nconsole.log(alias)\n"),
+		[
+			"REF004 `use` needs a place: `text` is a `derived` value, computed when it is read. Write `let alias = text` to keep its current value"
+		]
+	);
 	// `reuse` moves a `mutable use` only
 	assert_eq!(
 		codes("mutable xs = [1, 2]\nuse a = xs[0]\nreuse a = xs[1]\n"),

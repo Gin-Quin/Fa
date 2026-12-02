@@ -113,7 +113,8 @@ impl Walker<'_> {
 		};
 		self.memo(n, |w| {
 			if place.is_none() && !w.s.types.is_recovering(actual) {
-				w.report_not_a_place(value, "use");
+				let tree = Arc::clone(&w.tree);
+				w.report_not_a_place(value, "use", tree.name(name));
 			}
 			// a collection that owner fields point into (REL016, relations.rs)
 			w.check_owned_collection_alias(value);
@@ -1502,10 +1503,22 @@ impl Walker<'_> {
 		if !matches!(
 			self.view(node),
 			View::Name(_) | View::Access { .. } | View::Index { .. } | View::Call { .. }
-		) {
+		) || self.in_derived_value(node)
+		{
 			return None;
 		}
 		self.reference_origins(value).first().copied()
+	}
+
+	/// Whether a reference operand designates a `derived` value or a part of
+	/// it: computed when it is read, it is not a place.
+	fn in_derived_value(&self, node: NodeId) -> bool {
+		let node = match self.view(node) {
+			View::Call { callee, .. } => callee,
+			_ => node,
+		};
+		self.root_symbol(node)
+			.is_some_and(|symbol| self.a.symbols.symbol(symbol).kind == SymbolKind::Derived)
 	}
 
 	pub(super) fn ensure_builtin_reference(&mut self, value: NodeId) {
@@ -1598,12 +1611,19 @@ impl Walker<'_> {
 		(places, may_find_nothing)
 	}
 
-	/// `REF004`: `use`/`reuse` of something that is not a place.
-	fn report_not_a_place(&mut self, value: NodeId, keyword: &str) {
+	/// `REF004`: `use`/`reuse` (declaring `name`) of something that is not a
+	/// place.
+	fn report_not_a_place(&mut self, value: NodeId, keyword: &str, name: &str) {
 		let text = self.tree.text(value.index()).to_string();
-		let message = format!(
-			"`{keyword}` needs a place: `{text}` has no place to designate. Use `let` to keep a value, or `mutable use` and `reuse` to choose between places"
-		);
+		let message = if self.in_derived_value(self.reference_operand(value)) {
+			format!(
+				"`{keyword}` needs a place: `{text}` is a `derived` value, computed when it is read. Write `let {name} = {text}` to keep its current value"
+			)
+		} else {
+			format!(
+				"`{keyword}` needs a place: `{text}` has no place to designate. Use `let` to keep a value, or `mutable use` and `reuse` to choose between places"
+			)
+		};
 		let diagnostic = self.diagnostic(&REF004, value, message);
 		self.report(diagnostic);
 	}
@@ -1707,7 +1727,7 @@ impl Walker<'_> {
 				return TypeId::VOID;
 			}
 			if place.is_none() && !is_none && !w.s.types.is_recovering(actual) {
-				w.report_not_a_place(value, "reuse");
+				w.report_not_a_place(value, "reuse", &text);
 				return TypeId::VOID;
 			}
 			if let Some(expected) = expected

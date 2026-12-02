@@ -1995,6 +1995,63 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			&& self.types().consumes_parameter(data.ty)
 	}
 
+	/// Receives the arguments not given a default, before any default runs:
+	/// each consumed one is owned from here (a pattern takes its parts in
+	/// place of the whole: `bind_parameter_pattern`). For each parameter,
+	/// the index of its first LLVM parameter and the slot whose cleanup it
+	/// registered; and the index after the last.
+	pub(super) fn receive_arguments(
+		&mut self,
+		function: FunctionValue<'ctx>,
+		info: &fa_analyzer::analysis::FnInfo,
+		params: &[(Repr, bool)],
+		by_pointer: &[bool],
+		mut index: u32,
+	) -> Result<(Vec<(u32, Option<PointerValue<'ctx>>)>, u32), Error> {
+		let mut received = Vec::with_capacity(params.len());
+		for (position, (param, &(repr, has_default))) in info.params.iter().zip(params).enumerate()
+		{
+			let defaulted = has_default && param.default.is_some();
+			received.push((index, None));
+			let given = function.get_nth_param(index).expect("a parameter");
+			index += 1 + u32::from(defaulted);
+			if by_pointer[position] || defaulted {
+				continue;
+			}
+			let slot = self.alloca(repr, "parameter")?;
+			self.slots.insert(param.symbol, slot);
+			self.builder.build_store(slot.pointer, given)?;
+			if !self.is_moved_parameter(param.symbol) || !self.needs_drop(repr) {
+				continue;
+			}
+			if matches!(self.view(param.node), View::DestructuredParameter { .. }) {
+				self.cleanups.borrow_mut().push(Cleanup::Local(slot));
+			} else {
+				self.own_local(param.symbol, slot);
+			}
+			received[position].1 = Some(slot.pointer);
+		}
+		Ok((received, index))
+	}
+
+	/// After a parameter's default and pattern: the cleanups of the later
+	/// arguments (`later`, received first) move after what it added, so the
+	/// values drop in the reverse order of their declarations.
+	pub(super) fn after_later_arguments(&self, later: &[(u32, Option<PointerValue<'ctx>>)]) {
+		let mut slots = later.iter().filter_map(|&(_, slot)| slot);
+		let Some(first) = slots.next() else {
+			return;
+		};
+		let count = 1 + slots.count();
+		let mut cleanups = self.cleanups.borrow_mut();
+		let position = cleanups.iter().position(|cleanup| {
+			matches!(cleanup, Cleanup::Local(slot) | Cleanup::Flagged(slot, _) if slot.pointer == first)
+		});
+		if let Some(position) = position {
+			cleanups[position..].rotate_left(count);
+		}
+	}
+
 	/// Stops dropping a slot registered with `Cleanup::Local` (a value built
 	/// by a loop whose callbacks may throw, owned by its result now).
 	pub(crate) fn forget_local(&self, slot: Slot<'ctx>) {

@@ -1,0 +1,58 @@
+-- design/decisions.md, "Call argument ownership": the callee owns every
+-- argument it consumes from its entry, so a default (of a parameter, of a
+-- pattern, of a nested pattern) that fails before a later consumed argument
+-- is bound still destroys that argument, once; and when nothing fails, the
+-- values drop in the reverse order of their declarations
+-- file: main.fa
+type Failure = Errors { Failed }
+async function compute = (): Integer => 42
+function failing = (fail: Boolean): Integer throws Failure => {
+	if fail {
+		throw Failure.Failed
+	}
+	1
+}
+type Second = { task: Task<Integer>, handle: Handle }
+type First = { task: Task<Integer>, count: Integer? }
+type Inner = { count: Integer? }
+type Nested = { task: Task<Integer>, inner: Inner }
+function second = (descriptor: Int32): Second => Second { task = start compute(), handle = Handle { descriptor } }
+function direct = (count: Integer = try failing(true), later: Second): Integer throws Failure => count + later.handle.descriptor
+console.log(direct(later = second(1)) catch _error => -1)
+-- prints: closed 1
+-- prints: -1
+function pattern = ({ task as _task, count = try failing(true) }: First, { handle }: Second, fail: Boolean): Integer throws Failure => {
+	if fail {
+		throw Failure.Failed
+	}
+	count + handle.descriptor
+}
+console.log(pattern(First { task = start compute(), count = none }, second(2), false) catch _error => -2)
+-- prints: closed 2
+-- prints: -2
+function nested = ({ task as _task, inner { count = try failing(true) } }: Nested, later: Second, fail: Boolean): Integer throws Failure => {
+	if fail {
+		throw Failure.Failed
+	}
+	count + later.handle.descriptor
+}
+console.log(nested(Nested { task = start compute(), inner = Inner { count = none } }, second(3), false) catch _error => -3)
+-- prints: closed 3
+-- prints: -3
+-- the defaults succeed: each value drops once, in the reverse order of the
+-- declarations (the later argument before the bindings of an earlier pattern)
+function succeeds = ({ task as _task, handle as first, count = try failing(false) }: Second, later: Second, fail: Boolean): Integer throws Failure => {
+	if fail {
+		throw Failure.Failed
+	}
+	count + first.descriptor + later.handle.descriptor
+}
+console.log(succeeds(second(4), second(5), false) catch _error => -4)
+-- prints: closed 5
+-- prints: closed 4
+-- prints: 10
+-- file: Handle.foreign.fa
+export type = {
+	descriptor: Int32
+	function destroy = (self) => console.log("closed {self.descriptor}")
+}

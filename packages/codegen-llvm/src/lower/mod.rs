@@ -2019,25 +2019,31 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 				.into_pointer_value();
 			saved = self.bind_captures(environment, &captures, by_reference)?;
 		}
-		// the parameters, then their defaults in order
-		let mut index = u32::from(lambda)
+		// the arguments first: the function owns each one it consumes from
+		// its entry, so a default that fails drops the later ones too; then
+		// the defaults and the patterns, in order
+		let by_pointer = function.by_pointer.clone();
+		let first = u32::from(lambda)
 			+ u32::from(function.return_slot)
 			+ 2 * u32::from(function.return_collection);
-		let by_pointer = function.by_pointer.clone();
+		let (received, mut index) =
+			self.receive_arguments(value, &info, &params, &by_pointer, first)?;
 		for (position, (param, (repr, has_default))) in info.params.iter().zip(params).enumerate() {
+			let index = received[position].0;
 			if by_pointer[position] {
 				// the caller's place itself
 				let pointer = value
 					.get_nth_param(index)
 					.expect("a parameter")
 					.into_pointer_value();
-				index += 1;
 				let pointer = match (has_default, param.default) {
 					(true, Some(default))
 						if self.explicit_reference_parameter(info.ty, position) =>
 					{
-						let flag = value.get_nth_param(index).expect("a flag").into_int_value();
-						index += 1;
+						let flag = value
+							.get_nth_param(index + 1)
+							.expect("a flag")
+							.into_int_value();
 						let given_block = self.builder.get_insert_block().expect("a block");
 						let use_default = self.append_block("default");
 						let join = self.append_block("given");
@@ -2057,8 +2063,10 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 					}
 					(true, Some(default)) => {
 						// not given: the default, in a slot the function owns
-						let flag = value.get_nth_param(index).expect("a flag").into_int_value();
-						index += 1;
+						let flag = value
+							.get_nth_param(index + 1)
+							.expect("a flag")
+							.into_int_value();
 						let own = self.alloca(repr, "default_parameter")?;
 						let owned = self
 							.needs_drop(repr)
@@ -2110,16 +2118,18 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 					self.frame_mut().readonly_strings.insert(pointer);
 				}
 				self.bind_parameter_pattern(param.node, param.symbol)?;
+				self.after_later_arguments(&received[position + 1..]);
 				continue;
 			}
-			let slot = self.alloca(repr, "parameter")?;
-			self.slots.insert(param.symbol, slot);
-			let given = value.get_nth_param(index).expect("a parameter");
-			index += 1;
 			match (has_default, param.default) {
 				(true, Some(default)) => {
-					let flag = value.get_nth_param(index).expect("a flag").into_int_value();
-					index += 1;
+					let slot = self.alloca(repr, "parameter")?;
+					self.slots.insert(param.symbol, slot);
+					let given = value.get_nth_param(index).expect("a parameter");
+					let flag = value
+						.get_nth_param(index + 1)
+						.expect("a flag")
+						.into_int_value();
 					let use_default = self.append_block("default");
 					let join = self.append_block("given");
 					self.builder.build_store(slot.pointer, given)?;
@@ -2150,18 +2160,10 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 						self.own_flagged(slot, owned.pointer);
 					}
 				}
-				_ => {
-					self.builder.build_store(slot.pointer, given)?;
-					// a move-only parameter is moved in: the function owns it
-					// (or its pattern, which takes its parts: `bind_parameter_pattern`)
-					if self.is_moved_parameter(param.symbol)
-						&& !matches!(self.view(param.node), View::DestructuredParameter { .. })
-					{
-						self.own_local(param.symbol, slot);
-					}
-				}
+				_ => {}
 			}
 			self.bind_parameter_pattern(param.node, param.symbol)?;
+			self.after_later_arguments(&received[position + 1..]);
 		}
 		if let Some(sig) = info.sig {
 			let requires = self.types().sig(sig).requires;

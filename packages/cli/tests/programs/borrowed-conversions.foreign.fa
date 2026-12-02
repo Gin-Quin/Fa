@@ -1,0 +1,39 @@
+-- design/decisions.md, "native-borrowed-arguments": an argument converted to
+-- a union or an optional parameter that borrows it is lent to the callee:
+-- its owner destroys it once, at its end; a temporary converted for a call
+-- is destroyed at the end of the call's statement; a value moved into a
+-- union is owned by the union and destroyed with it, once
+type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+function one = (value: Resource | Integer): Integer => if value is Resource { value.value } else { value }
+function count = (...values: Resource | Integer): Integer => values.length
+function maybe = (value: Resource?): Integer => if value is none { 0 } else { value.value }
+function label = (value: String | Integer): String => if value is String { value } else { "number" }
+let kept = Resource { value = 7 }
+console.log(one(kept))
+console.log(one(Resource { value = 8 }))
+console.log(count(kept, 3, Resource { value = 9 }))
+console.log(maybe(kept))
+function local = () => {
+	let held = Resource { value = 10 }
+	console.log(one(held) + count(held, held))
+	let name = "a" + held.value.toString()
+	console.log(label(name), name)
+	let moved = Resource { value = 11 }
+	let boxed: Resource | Integer = moved
+	console.log(one(boxed))
+}
+local()
+console.log(kept.value)
+-- prints: 7
+-- prints: 8
+-- prints: drop 8
+-- prints: 3
+-- prints: drop 9
+-- prints: 7
+-- prints: 12
+-- prints: a10 a10
+-- prints: 11
+-- prints: drop 11
+-- prints: drop 10
+-- prints: 7
+-- prints: drop 7

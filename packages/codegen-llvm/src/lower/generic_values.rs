@@ -702,7 +702,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let table = self.generic_table_of(ty, node, ProducerKind::Lambda, context)?;
 		let captures = self.find_captures(node);
 		// the environment of every instance (`declare_function` decides the same)
-		let by_reference = self.captures_by_reference(node, false);
+		let by_reference = self.captures_by_reference(node);
 		let environment = self.build_environment(&captures, by_reference, node)?;
 		let closure = self.closure_pair(table, environment, self.type_of(node))?;
 		Ok(if by_reference {

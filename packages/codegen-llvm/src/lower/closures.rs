@@ -352,24 +352,11 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		Ok((place != copy).then_some(copy))
 	}
 
-	/// Whether a function (its `lambda` node, `declared` with `function`)
-	/// sees the variables it captures themselves: a local function, or a
-	/// lambda given to a call (a callback, or called at once, through
-	/// parentheses), that doesn't escape; else it copies them.
-	pub(crate) fn captures_by_reference(&self, lambda: NodeId, declared: bool) -> bool {
-		let mut node = lambda.index();
-		let mut parent = self.parents().get(node).copied();
-		while let Some(group) = parent.filter(|&group| {
-			group != usize::MAX && matches!(self.view(NodeId::new(group)), View::Group(_))
-		}) {
-			node = group;
-			parent = self.parents().get(node).copied();
-		}
-		let given_to_call = declared
-			|| parent.is_some_and(|parent| {
-				parent != usize::MAX && matches!(self.view(NodeId::new(parent)), View::Call { .. })
-			});
-		!self.analysis.escapes.contains(&lambda) && given_to_call
+	/// Whether a function sees the variables it captures themselves: it
+	/// doesn't escape (the analyzer's fact: not stored, returned or kept by
+	/// a callee), so it runs while they live; else it copies them.
+	pub(crate) fn captures_by_reference(&self, lambda: NodeId) -> bool {
+		!self.analysis.escapes.contains(&lambda)
 	}
 
 	/// The value of a captured local in the layout of its type: a reference

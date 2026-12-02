@@ -1556,7 +1556,7 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 			let is_lambda = info.declaration.is_none();
 			let captures = self.find_captures(info.lambda);
 			let lambda = is_lambda || !captures.is_empty();
-			let by_reference = self.captures_by_reference(info.lambda, info.declaration.is_some());
+			let by_reference = self.captures_by_reference(info.lambda);
 			let Some(sig) = info.sig else {
 				return Err(self.unsupported(node.index(), "a function without a signature"));
 			};

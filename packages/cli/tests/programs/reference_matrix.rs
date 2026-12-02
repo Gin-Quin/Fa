@@ -55,12 +55,19 @@ impl Row {
 			.flat_map(|a| ((a + 1)..6).map(move |b| (a, self.0[a], b, self.0[b])))
 			.collect()
 	}
+	/// The result is a copy of the referent taken before the action: a `let`
+	/// snapshot, or an escaping closure capturing an Integer referent, which
+	/// copies it where it is created (decided by Fable, 2026-12-02).
+	fn copies(self) -> bool {
+		self.0[2] == 1 || (self.0[2] >= 9 && !self.object())
+	}
 	fn rejected(self) -> Vec<&'static str> {
 		let mut codes = Vec::new();
 		if self.growing() && matches!(self.0[3], 2 | 5 | 6 | 8) {
 			codes.extend(["CL040", "EFF011"]);
 		}
-		if self.0[2] >= 9 {
+		// an escaping closure holds no reference to a value it doesn't copy
+		if self.0[2] >= 9 && self.object() {
 			codes.push("MEM004");
 		}
 		if self.set() && self.0[5] == 1 {
@@ -69,6 +76,8 @@ impl Row {
 		let unstable_growth = matches!(self.0[0], 0 | 8 | 9);
 		let invalidates = matches!(self.0[3], 2 | 4 | 5 | 6 | 7 | 8)
 			|| (matches!(self.0[3], 3 | 7) && unstable_growth);
+		// a call of an escaping local function still checks the reference it
+		// copied (`todo.md`, a false refusal): only the `let` snapshot is exempt
 		if invalidates && (self.0[2] != 1 || self.0[5] == 1) {
 			codes.extend(["REF001", "REF002"]);
 		}
@@ -130,6 +139,15 @@ fn rows(full: bool) -> Vec<Row> {
 
 fn source(row: Row, id: usize) -> (String, i32) {
 	let [kind, obtain, travel, action, _, write] = row.0;
+	let errors = if obtain == 0 && !matches!(travel, 5 | 6) {
+		if row.map() {
+			"Missing | KeyNotFound"
+		} else {
+			"Missing | IndexError"
+		}
+	} else {
+		"Missing"
+	};
 	let referent = if row.object() { "Node" } else { "Integer" };
 	let element = if row.wrapped() { "Item" } else { referent };
 	let collection_of = |item: &str| {
@@ -197,22 +215,14 @@ type Outer = {{
  }}
 }}
 function asParameter = (values: {collection}, item: {referent} in values): Integer => {parameter_read}
-function exercise = (flag: Boolean): {result_type} throws {errors} => {{
+function {function} = (flag: Boolean): {result_type} throws {errors} => {{
  mutable owner: Owner = {{ items = {initial}, other = {other} }}
  let initialCheck = try at(owner.items)
  function inner = (values: {collection}): {element} in values throws Missing => try at(values)
 "#,
 		generic_collection = collection_of("T"),
 		result_type = if travel >= 9 { "Callback" } else { "Integer" },
-		errors = if obtain == 0 && !matches!(travel, 5 | 6) {
-			if row.map() {
-				"Missing | KeyNotFound"
-			} else {
-				"Missing | IndexError"
-			}
-		} else {
-			"Missing"
-		},
+		function = if travel >= 9 { "escape" } else { "exercise" },
 		parameter_read = read("item"),
 		initial = literal(7),
 		other = literal(11)
@@ -337,6 +347,12 @@ function exercise = (flag: Boolean): {result_type} throws {errors} => {{
 		read("r")
 	};
 	text.push_str(&format!(" {result}\n}}\n"));
+	// the escaping closure is called after the function that made it returned
+	if travel >= 9 {
+		text.push_str(&format!(
+			"function exercise = (flag: Boolean): Integer throws {errors} => (try escape(flag))()\n"
+		));
+	}
 	// Unique top-level declarations allow bounded batches without namespace
 	// capture changing the semantics tested above.
 	for name in [
@@ -352,6 +368,7 @@ function exercise = (flag: Boolean): {result_type} throws {errors} => {{
 		"defaulted",
 		"asParameter",
 		"exercise",
+		"escape",
 	] {
 		let mut replaced = String::new();
 		let mut word = String::new();
@@ -378,7 +395,7 @@ function exercise = (flag: Boolean): {result_type} throws {errors} => {{
 	} else {
 		7
 	};
-	let expected = if travel == 1 {
+	let expected = if row.copies() {
 		snapshot
 	} else {
 		current + i32::from(write)

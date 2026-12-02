@@ -2012,7 +2012,7 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 				.get_nth_param(0)
 				.expect("an environment")
 				.into_pointer_value();
-			saved = self.bind_captures(environment, &captures, by_reference)?;
+			saved = self.bind_captures(environment, &captures, by_reference, info.scope)?;
 		}
 		// the parameters, then their defaults in order
 		let mut index = u32::from(lambda)

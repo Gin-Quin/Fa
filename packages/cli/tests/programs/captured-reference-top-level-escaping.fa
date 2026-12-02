@@ -43,3 +43,20 @@ for label in labels {
 	console.log(label()) -- prints: <ab>
 }
 -- prints: <cde>
+let counts: Columnar<{ count: Integer }> = [{ count = 30 }, { count = 31 }]
+mutable sums: Array<() => Integer> = []
+for each in counts {
+	sums.push(() => [1, 2].map((other) => other + each.count).sum())
+}
+function collect = (): Array<Integer> => {
+	mutable inner: Array<() => Integer> = []
+	for each in counts {
+		inner.push(() => [1].map((other) => other + each.count).sum())
+	}
+	inner.map((read) => read())
+}
+for sum in sums {
+	console.log(sum()) -- prints: 63
+}
+-- prints: 65
+console.log(collect()) -- prints: [31, 32]

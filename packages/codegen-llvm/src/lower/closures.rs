@@ -9,7 +9,7 @@
 //! environment. Calling a function value is an indirect call, with the
 //! signature of the value's own type.
 
-use fa_analyzer::ids::{NodeId, SymbolId, TypeId};
+use fa_analyzer::ids::{NodeId, ScopeId, SymbolId, TypeId};
 use fa_analyzer::symbols::{Resolution, SymbolKind};
 use fa_analyzer::syntax::View;
 use fa_analyzer::types::TypeKind;
@@ -120,6 +120,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		environment: PointerValue<'ctx>,
 		captures: &[SymbolId],
 		by_reference: bool,
+		scope: ScopeId,
 	) -> Result<Vec<(SymbolId, Option<Slot<'ctx>>)>, Error> {
 		let structure = self.environment_type(captures, by_reference)?;
 		let mut saved = Vec::new();
@@ -131,8 +132,10 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			if by_reference {
 				// the variable itself, or the place a reference designates, in
 				// that place's layout (an entry, a row, a nullable address;
-				// `nullable_references` records the last, read by the body)
-				let repr = self.shared_reference_repr(symbol, data.decl_node)?;
+				// `nullable_references` records the last, read by the body),
+				// or the copy of an escaping closure around
+				let copied = self.copied_around(scope, symbol);
+				let repr = self.captured_repr(symbol, copied)?;
 				let pointer = self
 					.builder
 					.build_load(self.pointer_type(), pointer, "")?
@@ -233,7 +236,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		};
 		let (value, captures) = (function.value, function.captures.clone());
 		let by_reference = function.by_reference;
-		let environment = self.build_environment(&captures, by_reference, node)?;
+		let scope = Some(function.info.scope);
+		let environment = self.build_environment(&captures, by_reference, scope, node)?;
 		// an async lambda: its async instance too (tasks.rs)
 		let entry =
 			self.async_value_entry(&function, value.as_global_value().as_pointer_value(), false)?;
@@ -253,6 +257,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		&mut self,
 		captures: &[SymbolId],
 		by_reference: bool,
+		scope: Option<ScopeId>,
 		node: NodeId,
 	) -> Result<PointerValue<'ctx>, Error> {
 		Ok(if captures.is_empty() {
@@ -270,6 +275,20 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			}
 			for (index, &symbol) in captures.iter().enumerate() {
 				let slot = self.slot_of(symbol, node)?;
+				// the function binds it in the layout of the function around
+				// it, which may not be this one's copy
+				let copied = scope.map(|scope| self.copied_around(scope, symbol));
+				if let Some(copied) = copied
+					&& copied != self.copies_capture(self.frame().owner, symbol)
+				{
+					let bound = self.captured_repr(symbol, copied)?;
+					if bound != slot.repr && !self.same_layout(slot.repr, bound) {
+						return Err(self.unsupported(
+							node.index(),
+							"a function reading a value that the escaping closure calling it copied",
+						));
+					}
+				}
 				let field =
 					self.builder
 						.build_struct_gep(structure, pointer, index as u32 + 2, "")?;
@@ -301,6 +320,31 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			}
 			pointer
 		})
+	}
+
+	/// The layout of a capture by reference: the place the name designates,
+	/// or the copy of an escaping closure (`copied`).
+	fn captured_repr(&mut self, symbol: SymbolId, copied: bool) -> Result<Repr, Error> {
+		let data = self.analysis.symbols.symbol(symbol);
+		if copied {
+			return self.repr_of(data.ty, data.decl_node.index());
+		}
+		self.shared_reference_repr(symbol, data.decl_node)
+	}
+
+	/// Whether the function around the function of `scope` (its own scope)
+	/// holds a copy of `symbol`: it escapes, and captures it.
+	fn copied_around(&mut self, scope: ScopeId, symbol: SymbolId) -> bool {
+		let around = self.analysis.symbols.scope(scope).parent;
+		let owner = around.and_then(|scope| self.owner_of_scope(scope));
+		self.copies_capture(owner, symbol)
+	}
+
+	/// Whether `function` (`None`: the top-level code) holds a copy of `symbol`.
+	fn copies_capture(&self, function: Option<NodeId>, symbol: SymbolId) -> bool {
+		function
+			.and_then(|function| self.functions.get(&function))
+			.is_some_and(|function| !function.by_reference && function.captures.contains(&symbol))
 	}
 
 	/// The value of a captured local in the layout of its type: a reference
@@ -535,7 +579,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				function.captures.clone(),
 				function.by_reference,
 			);
-			let environment = self.build_environment(&captures, by_reference, node)?;
+			let scope = Some(function.info.scope);
+			let environment = self.build_environment(&captures, by_reference, scope, node)?;
 			let entry = self.async_value_entry(
 				&function,
 				target.as_global_value().as_pointer_value(),

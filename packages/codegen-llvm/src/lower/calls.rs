@@ -331,7 +331,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		if function.lambda {
 			// a local function using locals around it: its environment
 			let (captures, by_reference) = (function.captures.clone(), function.by_reference);
-			let environment = self.build_environment(&captures, by_reference, node)?;
+			let scope = Some(function.info.scope);
+			let environment = self.build_environment(&captures, by_reference, scope, node)?;
 			arguments.push(environment.into());
 		}
 		for (position, ((repr, has_default), argument)) in

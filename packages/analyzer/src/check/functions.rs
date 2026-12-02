@@ -764,8 +764,10 @@ impl Walker<'_> {
 			if let Some(expected) = expected {
 				self.sink(default, actual, expected);
 			}
-			// the parameter stores the default's value, as a `let` would
+			// the parameter stores the default's value, as a `let` would: its
+			// closures escape (the function may return or keep the parameter)
 			self.note_copy_site(default);
+			self.escape_closures(self.evaluated_origin_id(default), default);
 			self.refuse_taken_parameters(before);
 			if let Some(owner) =
 				annotation.and_then(|annotation| self.reference_return_owner(annotation))

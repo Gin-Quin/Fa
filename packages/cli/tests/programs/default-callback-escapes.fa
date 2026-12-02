@@ -1,0 +1,18 @@
+-- A default value that is a closure is stored in its parameter, which the function may return or keep: it copies what it captures (returned, kept by a callee, called inside)
+type Callback = () => Integer
+function make = (value: Integer, read: Callback = () => value): Callback => read
+mutable kept: Array<Callback> = []
+function keep = (callback: Callback) mutates kept => kept.push(callback)
+function store = (value: Integer, read: Callback = () => value * 2) mutates kept => keep(read)
+function apply = (value: Integer, read: Callback = () => value + 1): Integer => read()
+let first = make(10)
+let second = make(20)
+console.log(first(), second()) -- prints: 10 20
+console.log(apply(5), apply(6)) -- prints: 6 7
+store(3)
+store(4)
+for callback in kept {
+	console.log(callback())
+}
+-- prints: 6
+-- prints: 8

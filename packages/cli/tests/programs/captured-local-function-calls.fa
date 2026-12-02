@@ -1,0 +1,33 @@
+-- A function or lambda calls a local function that captures: it captures what the callee reads (in a function body, and in a top-level block)
+function secondFunction = (): Integer => {
+	mutable numbers: Array<Integer> = [1, 2, 3]
+	use first = numbers[0]
+	function read = (): Integer => first
+	function both = (): Integer => read() + numbers.length
+	both()
+}
+function nested = (): Integer => {
+	let numbers: Array<Integer> = [1, 2, 3]
+	use first = numbers[1]
+	function outer = (): Integer => {
+		function inner = (): Integer => first
+		inner() * 10
+	}
+	outer()
+}
+console.log(secondFunction(), nested()) -- prints: 4 20
+let items = [4, 9]
+mutable readers: Array<() => Integer> = []
+for item in items {
+	function helper = (): Integer => item
+	readers.push(() => helper() + 1)
+	function twice = (): Integer => helper() * 2
+	console.log(twice())
+}
+-- prints: 8
+-- prints: 18
+for read in readers {
+	console.log(read())
+}
+-- prints: 5
+-- prints: 10

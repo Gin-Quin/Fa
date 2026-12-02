@@ -47,10 +47,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				// block (the file's own locals are globals)
 				let declared = self.tree.spans[data.decl_node.index()];
 				let outside = declared.start < span.start || declared.start >= span.end;
-				if variable
-					&& outside
-					&& self.is_block_local(symbol)
-					&& !captures.contains(&symbol)
+				if variable && outside && self.is_block_local(symbol) && !captures.contains(&symbol)
 				{
 					captures.push(symbol);
 				}
@@ -87,7 +84,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	/// global of the file.
 	pub(crate) fn is_block_local(&mut self, symbol: SymbolId) -> bool {
 		let scope = self.analysis.symbols.symbol(symbol).scope;
-		self.owner_of_scope(scope).is_some() || self.analysis.symbols.is_top_level_block_local(symbol)
+		self.owner_of_scope(scope).is_some()
+			|| self.analysis.symbols.is_top_level_block_local(symbol)
 	}
 
 	/// The struct of an environment: its drop and its copy, then the

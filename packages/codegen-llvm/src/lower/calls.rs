@@ -1537,8 +1537,9 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	/// the spread collections (`...numbers`), in order. A callee that owns
 	/// the parameter (`owned`, `is_moved_parameter`) owns the array and the
 	/// items, taken. One that borrows it reads the items where they are, as
-	/// for a parameter: the array holds them as they are, the temporaries
-	/// among them stay the statement's, and only its storage is freed.
+	/// for a parameter: the array holds them as they are (converted as an
+	/// argument is), the temporaries among them stay the statement's, and
+	/// only its storage is freed.
 	fn variadic_array(
 		&mut self,
 		repr: Repr,
@@ -1553,8 +1554,16 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let i64 = self.context.i64_type();
 		let count = i64.const_int(values.len() as u64, false);
 		let array = self.new_array(item, i64.const_zero(), count)?;
-		let array_value = Val::new(repr, array);
 		let size = self.item_size(item)?;
+		// the caller's until the call, for an error raised by a later argument
+		let array_value = match owned {
+			true => self.fresh(Val::new(repr, array)),
+			false => {
+				let cleanup = super::ownership::Cleanup::Shallow(array, size);
+				self.cleanups.borrow_mut().push(cleanup);
+				Val::new(repr, array)
+			}
+		};
 		for &value in values {
 			match self.view(value) {
 				View::Spread(inner) => {
@@ -1594,22 +1603,16 @@ impl<'ctx> Lowering<'_, 'ctx> {
 						self.array_push(array_value, lowered, value, Some(value))?;
 						continue;
 					}
-					// a value converted to the item's representation is a
-					// temporary of the statement
-					let lowered = match lowered.repr == item {
-						true => lowered,
-						false => self.fresh(self.owned_as(lowered, item, Some(value))?),
-					};
+					// converted as a borrowed argument is (`convert_argument`)
+					let lowered = self.convert(lowered, item, value.index())?;
 					self.push_item(array, (item_type, item), lowered, value, None)?;
 				}
 			}
 		}
-		if !owned {
-			self.cleanups
-				.borrow_mut()
-				.push(super::ownership::Cleanup::Shallow(array, size));
+		match owned {
+			true => Ok(Some(self.take(array_value, None)?)),
+			false => Ok(Some(array_value)),
 		}
-		Ok(Some(array_value))
 	}
 
 	/// A method of strings: the receiver, then the arguments, in order.

@@ -2,6 +2,7 @@
 -- evaluated, in the written order: a later part that changes a value an
 -- earlier part printed does not change that earlier text
 type Box = { count: Integer, cells: Array<Integer> }
+type Counter = { count: Integer, step: Integer }
 type Failure = Errors { Stopped }
 function grow = (items: Array<Integer>): Integer mutates items => {
 	items.push(4)
@@ -33,6 +34,8 @@ function render = (): String => {
 	mutable table: Map<String, Integer> = [("a", 1)]
 	mutable box = Box { count = 1, cells = [7] }
 	mutable text = "a string long enough to own a heap buffer"
+	mutable counter = Counter { count = 1, step = 2 }
+	mutable pair = (1, 2)
 	let parts = [
 		"{items} {grow(items)} {items}",
 		"{table} {addKey(table)} {table}",
@@ -43,6 +46,17 @@ function render = (): String => {
 			0
 		}} {text}",
 		"{items} {"{grow(items)} {items}"} {items}",
+		"{box} {do {
+			box.count = 7
+			0
+		}} {box}",
+		"{counter} {do {
+			counter.count = 2
+			0
+		}} {counter} {pair} {do {
+			pair = (3, 4)
+			0
+		}} {pair}",
 	]
 	parts.join("\n")
 }
@@ -54,7 +68,26 @@ console.log(rendered)
 -- prints: [7, 9] 0 [7, 9, 9]
 -- prints: a string long enough to own a heap buffer 0 replaced
 -- prints: [1, 2, 3, 4] 0 [1, 2, 3, 4, 4] [1, 2, 3, 4, 4]
+-- prints: { count = 3, cells = [7, 9, 9] } 0 { count = 7, cells = [7, 9, 9] }
+-- prints: { count = 1, step = 2 } 0 { count = 2, step = 2 } (1, 2) 0 (3, 4)
 console.log(render() == rendered) -- prints: true
+
+-- appended to a string: the same order
+function appended = (): String => {
+	mutable items = [1, 2, 3]
+	mutable text = "a string long enough to own a heap buffer"
+	mutable out = "start"
+	out += " {items} {grow(items)} {items}"
+	out += " {text} {do {
+		text = "replaced"
+		0
+	}} {text}"
+	out
+}
+static appendedText = @appended()
+console.log(appendedText)
+-- prints: start [1, 2, 3] 0 [1, 2, 3, 4] a string long enough to own a heap buffer 0 replaced
+console.log(appended() == appendedText) -- prints: true
 
 -- the template that printed the grown array natively
 function run = (): Void => {

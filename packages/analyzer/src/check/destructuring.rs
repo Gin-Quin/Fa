@@ -623,16 +623,12 @@ impl Walker<'_> {
 				let text = w.tree.name(field.name).to_string();
 				// a parameter's default of a missing field would always apply
 				if found.is_none() && (field.default.is_none() || parameter) && object.is_some() {
-					let message = match field.default {
-						None => format!(
-							"`{text}` is not a field of `{}`: give it a default, ex: `{text} = …`",
-							w.display(ty)
-						),
-						Some(_) => format!(
-							"`{text}` is not a field of `{}`, so its default would always make the value: create it in the body instead (`let {text} = …`)",
-							w.display(ty)
-						),
+					let fix = if parameter {
+						format!("a parameter's pattern binds its type's fields: create it in the body instead (`let {text} = …`)")
+					} else {
+						format!("give it a default, ex: `{text} = …`")
 					};
+					let message = format!("`{text}` is not a field of `{}`: {fix}", w.display(ty));
 					let diagnostic =
 						w.diagnostic_at(&E_DST_3, syntax::name_span(field.name), message);
 					w.report(diagnostic);

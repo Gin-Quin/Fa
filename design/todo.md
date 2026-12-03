@@ -330,18 +330,20 @@ One entry per work package of [the dated inventory §4](reviews/inventory-2026-1
 
 - **Cross-unit composition coverage.** Cover another unit’s function in a composition.
 
-## Components (decided 2026-12-02, not started)
+## Components (decided 2026-12-03, not started)
 
-The five base decisions are in [decisions.md](decisions.md#components-the-five-base-decisions-owner-2026-12-02). In order:
+The design is [components.md](components.md), the specification [`documentation/advanced/components.md`](../documentation/advanced/components.md), the decisions the two "Components" entries of [decisions.md](decisions.md). In order:
 
-1. **Prototype** the lowering by hand in plain Fa (an instance scope, a test renderer that gives a string) to settle the type of what `render` gives and the grain of the `provide`.
-2. **Documentation page** of components (the source of truth), listed in `navigation.ts`.
-3. **Parser**: `component`, `property`, `mount`, `render`, the `- item` of a tree, and the warning for a doubled dash.
-4. **Analyzer**: lower a component to the existing forms; validated by the test renderer on every target.
+1. **Settle the open questions that block the parser and the lowering** (`components.md` §8): the type that accepts any element and how a component places the children it receives, what `render` gives, the rest of a primitive's contract. An architect's task, answered in the documentation.
+2. **Prototype** the lowering by hand in plain Fa (an instance scope, a dynamic region as a `watch` block) to check the direction before the analyzer.
+3. **Parser**: `component`, `property`, `mount`, `render`, the `- item` of a tree, and the warning for a doubled dash; then change the ` ```fa planned ` blocks of the documentation to ` ```fa `, and color the four keywords in the website's grammar (they are plain text today).
+4. **Analyzer**: lower a component to the existing forms; a test renderer that gives a text tree, on every target.
 5. **Dynamic regions**: `if`, `for` and `when` of a tree.
-6. **DOM renderer**, as a library. Blocked by the missing binding of JavaScript code: `@extern` declares C functions only, and is refused on `web` and `node`.
+6. **Platform files**: find `Name.<target>.js` then `Name.js` next to a primitive, check the functions of its contract, include them in the module output and in the standalone `main.js`.
+7. **The DOM renderer and a first vocabulary.**
+8. Later, in the order of `components.md` §6: the webview hosts, then the drawn renderer. And the ideas taken from Exact (§7): the test driver, the first frame at compile time.
 
-Before step 4: a write through a `use` alias of a `state` value notifies nothing on every engine (journal, 2026-12-02). Not decided: two-way binding of a property.
+Before step 4: a write through a `use` alias of a `state` value notifies nothing on every engine (journal, 2026-12-02). Not decided: two-way binding of a property; a reference to an element; the choice of a renderer at run time.
 
 ## Contained links (adopted, 2026-11-16)
 

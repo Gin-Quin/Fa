@@ -208,7 +208,7 @@ derived loggedTotal = do { -- error: a derived value must be pure
 
 ## Where to use it
 
-The obvious place is a user interface, where reactivity replaces the virtual DOM, hooks and signals that JavaScript frameworks had to invent because the language did not provide them.
+The obvious place is a user interface, where reactivity replaces the virtual DOM, hooks and signals that JavaScript frameworks had to invent because the language did not provide them. [Components](/advanced/components) are built on it.
 
 But nothing about it is specific to the frontend:
 

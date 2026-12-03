@@ -19,12 +19,13 @@ Each list lives in one file; don't copy one into another, link to it.
 
 | File | What it holds | Status |
 |---|---|---|
-| `documentation/` | The specification of the language (rendered by the website); `:::implementation` sections hold the implementation notes; `documentation/reference/language-reference.md` is the condensed reference | living, the source of truth |
+| `documentation/` | The specification of the language (rendered by the website); `:::implementation` sections hold the implementation notes; `documentation/reference/language-reference.md` is the condensed reference; a ` ```fa planned ` block is the code of a feature specified but not implemented yet (skipped by the tests) | living, the source of truth |
 | `design/decisions.md` | Every arbitration (implementation and language), by heading | living |
 | `design/todo.md` | The single list of open work; its section 0 is the queue, in order | living |
 | `design/journal.md` | History: one entry per landing or milestone | living, append only |
 | `design/compiler-architecture.md` | The crates and the pipeline, with links to the component designs | living |
 | `design/analyzer-design.md`, `design/resolved-forms.md`, `design/analyzer-data-model.md`, `design/parallel-pipeline.md`, `design/compilation-with-llvm.md`, `design/async.md`, `design/pool-links.md` | Component designs | living (update with the code) |
+| `design/components.md` | Components and renderers: the decisions with their reasons, the renderers planned, the open questions (nothing implemented) | living |
 | `design/pending-documentation.md` | Specification notes whose wording still needs resolution | living, short |
 | `design/agents/` | Instructions per agent role (above) | living |
 | `design/reviews/` | Audits, reviews, readings, the first lead's handover, and their programs (`repros/`) | historical, dated |

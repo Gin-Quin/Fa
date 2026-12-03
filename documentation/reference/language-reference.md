@@ -574,6 +574,35 @@ Dependencies are tracked automatically, at runtime. A `derived` expression must 
 
 See [reactivity](/advanced/reactivity).
 
+## Components
+
+Specified, not implemented yet.
+
+```fa planned
+component Counter = {
+	property initial: Integer = 0
+
+	state count = initial
+
+	function increment = () => count += 1
+
+	mount {
+		console.log("Mounted")
+	}
+
+	render {
+		Column {
+			- Text { value = "Count: {count}" }
+			- Button { text = "+1", onClick = increment }
+		}
+	}
+}
+```
+
+The body of a component follows the rules of the top of a module, without `self`: its functions are closures. An element (`Counter { initial = 5 }`) creates an instance, which is not a value: it is never copied, moved nor compared, and belongs to its parent in the tree. A `property` is a read-only input, alive like a `derived` value given by the parent. In a tree, `- item` appends a child, also inside `if`, `for` and `when`; the children fill the `children` property. A `mount` block runs when the component is displayed, and can end with a cleanup function. A component without `render` is a primitive, implemented for each target by a file in the language of the platform (`Text.web.js`); the renderer is chosen at build time.
+
+See [components](/advanced/components).
+
 ## Concurrency
 
 ```fa
@@ -793,4 +822,4 @@ try          type         use          watch        when         while
 with
 ```
 
-`copy` is a reserved prefix, like `await`: `copy items` copies a value. Contextual keywords include `skip` and `only` (after `test`), `start`, and `state` (a keyword only before a name: `let state = …` and `pool.state` stay valid). Special names: `self` (the receiver of a method) and `Self` (the type being declared).
+`copy` is a reserved prefix, like `await`: `copy items` copies a value. Contextual keywords include `skip` and `only` (after `test`), `start`, and `state` (a keyword only before a name: `let state = …` and `pool.state` stay valid). Special names: `self` (the receiver of a method) and `Self` (the type being declared). [Components](/advanced/components), not implemented yet, add the contextual keywords `component`, `property`, `mount` and `render`.

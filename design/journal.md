@@ -397,3 +397,10 @@ Validated on `integrate/y` (full reference matrix): 1,663 passed, 0 failed; boun
 - Three Sol 6.1 rounds (a JavaScript regression on mixed Number/BigInt unions caught and fixed); the last round's only finding was pre-existing (`0.0` covering `-0.0` in exhaustiveness), recorded.
 
 **Wave I in numbers** (2026-12-02 03:30 → 2026-12-03 06:00, at the owner's request: up to three Opus 5.5 engineers, each with its own GPT Sol 6.1 reviewer until it passes; a Fable 5.2 architect for the questions the lead was not sure of): twenty landings, each validated once; three architect decisions (captured references are copies; an escaping closure owns no unique value; a closure borrows only by a positive proof over closed forms); about 120 review rounds. The final validation of `integrate/z`, alone on the machine with every tier (full reference matrix, full string differential): 1,664 passed, 0 failed; boundary, no-LLVM check, website green. The resume point and the next tasks are at the top of `/home/castor/fa-lead/STATE.md` and `TASKS.md`.
+
+## 2026-12-03, afternoon — Components and renderers: the design record and the specification
+
+- **The design of user interfaces is written down** (`design/components.md`), from two days of discussion with the owner: a component is an instantiable scope without `self`, `property`, `mount`, `- item`; typed primitives implemented in the platform's language by a file next to them; no binding of JavaScript code in the language; the renderers in order (the DOM, the system's webview on the five platforms, then a drawn renderer on SDL3, Impeller, Taffy and AccessKit); what Exact does and what to take from it; the open questions.
+- **The specification** is `documentation/advanced/components.md`, with a section of the reference; nothing is implemented, and the page marks what is still open.
+- **` ```fa planned `** marks the code of a feature that is specified but not implemented yet (decided by the lead): the tests skip it, the website colors it.
+- The fifth base decision of 2026-12-02 (primitives written in Fa, connected with `provide`) is revised; `todo.md` has the new order of the work.

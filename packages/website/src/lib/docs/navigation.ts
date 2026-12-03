@@ -100,6 +100,7 @@ export const books: Array<{ label: string; sections: NavigationGroup[] }> = [
 					"advanced/reference-checking",
 					"advanced/requirements",
 					"advanced/reactivity",
+					"advanced/components",
 					"advanced/concurrency",
 					"advanced/metaprogramming",
 					"advanced/structural-typing",

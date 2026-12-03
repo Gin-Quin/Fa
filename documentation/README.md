@@ -58,6 +58,8 @@ The near future is JavaScript and the one after is WebAssembly: those are the tw
 
 A graphics framework may come later, once WebAssembly is mature: Fa → WebAssembly → view API, possibly reusing a Rust framework.
 
+User interfaces are written with [components](/advanced/components), which are not tied to one of these views: a component describes elements, and a renderer displays them. The renderers planned, in order, are the DOM, the system's webview on desktop and mobile, then a renderer that draws by itself (see `design/components.md`).
+
 ## For contributors
 
 See `AGENTS.md` at the repository root for build commands, code style and the parser architecture.
@@ -68,7 +70,8 @@ Writing rules for the documentation:
 
 - every code example uses the canonical syntax described in [syntax basics](/getting-started/syntax-basics): `--` and `---` comments, double-quoted strings, tabs for indentation,
 - internal links are absolute site paths without the `.md` extension, like `[errors](/values/errors)`,
-- a page lives at `documentation/<folder>/<name>.md` and must be listed in `packages/website/src/lib/docs/navigation.ts`.
+- a page lives at `documentation/<folder>/<name>.md` and must be listed in `packages/website/src/lib/docs/navigation.ts`,
+- a code block opened with ` ```fa planned ` shows the code of a feature that is specified but not implemented yet, which the parser may not accept: the website colors it as Fa, and the tests that read the ` ```fa ` blocks skip it. Change it to ` ```fa ` when the feature is implemented.
 
 ### Implementation details
 

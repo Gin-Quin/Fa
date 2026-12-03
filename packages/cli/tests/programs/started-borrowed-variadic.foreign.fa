@@ -1,0 +1,74 @@
+-- design/decisions.md, "native-started-variadic": a started task reads the
+-- variadic argument it borrows after its starter's statement ended (its
+-- starter returned, or wrote other values on its stack): the items stay
+-- their owners', destroyed once; unions, resources and tasks, from a
+-- module-level and from a local owner, awaited at once or later (a call
+-- through a function value with a variadic parameter is refused natively)
+type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+async function read = (...values: Resource | Integer): Integer => {
+	await Task.yield()
+	mutable total = 0
+	for value in values {
+		if value is Resource { total += value.value } else { total += value }
+	}
+	total
+}
+async function sum = (...values: Resource): Integer => {
+	await Task.yield()
+	mutable total = 0
+	for value in values {
+		total += value.value
+	}
+	total
+}
+async function gather = (...tasks: Task<Integer>): Integer => {
+	await Task.yield()
+	mutable total = 0
+	for value in await Task.all(tasks) {
+		total += value
+	}
+	total
+}
+async function twice = (number: Integer): Integer => {
+	await Task.yield()
+	number * 2
+}
+let kept = Resource { value = 7 }
+let other = Resource { value = 10 }
+function begin = (): Task<Integer> => start read(kept)
+function beginMany = (): Task<Integer> => start read(kept, 3, other)
+function beginResources = (): Task<Integer> => start sum(kept, other)
+function clobber = (seed: Integer): Integer => {
+	let numbers = [seed, seed + 1, seed + 2, seed + 3]
+	let tuple = (seed * 3, seed * 5, seed * 7, seed * 11)
+	numbers[0] + tuple[0]
+}
+let one = begin()
+let many = beginMany()
+let resources = beginResources()
+let empty = start read()
+console.log(clobber(99999))
+console.log(await one, await many)
+console.log(await resources, await empty)
+async function local = (): Integer => {
+	let held = Resource { value = 8 }
+	let direct = start read(held, 1)
+	let indirect = start read(2, held)
+	let owned = start sum(held)
+	let doubled = start twice(1)
+	let tripled = start twice(2)
+	let tasks = start gather(doubled, tripled)
+	console.log(clobber(5))
+	(await direct) + (await indirect) + (await owned) + (await start read(held, 4)) + (await tasks)
+}
+console.log(await local())
+console.log("end", kept.value, other.value)
+-- prints: 399996
+-- prints: 7 20
+-- prints: 17 0
+-- prints: 20
+-- prints: drop 8
+-- prints: 45
+-- prints: end 7 10
+-- prints: drop 10
+-- prints: drop 7

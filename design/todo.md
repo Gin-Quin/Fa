@@ -6,6 +6,11 @@ The single list of open work. Section 0 is the queue, in the order to take it (t
 
 Soundness first; each item is one or two tasks of one to two hours, each engineer with its own reviewer. The entries below hold the programs.
 
+**Branch triage (wave J, 2026-12-03).** Every unmerged branch was analyzed before new development; the reports are `/home/castor/fa-lead/reports/triage-<branch>.md`. Two soundness defects found on `main` come first:
+
+- **A unique value read through a pointer is copied.** `Pointer.read()` and `toArray()` of a type with `destroy` (and of a `Task`) are accepted, `fa check` reports nothing: natively `let pointer = Pointer.allocate(Held { id = 7 }); let copied = pointer.read(); …; pointer.free()` runs `destroy` twice. Refuse with `MEM003` through the current copy capability rules, erased generic calls included (foreign-code §Pointers: `read`/`toArray` copy). Programs: `git show origin/wip/generic-pointers:packages/analyzer/tests/cases/advanced/13-foreign-code/pointer-copy-errors.fa` and the minimal case in the triage report of `wip/generic-pointers`.
+- **WorkerPool state holding a unique value is accepted.** A pool whose state holds a type with `destroy` (or a `Resource`/`Task`) gets no `MEM003`, although concurrency §Worker pools copies the state for every worker (O16a). Program: `git show origin/wip/analyzer-partial:packages/analyzer/tests/cases/modules/worker-pool-unique-state.fa` (and the probe in the triage report of `wip/analyzer-partial`). Positive twins: scalar state, copyable handle state.
+
 1. Native: a copied environment owns the observer of the `derived` values it keeps (lifts the narrowing accepted at task 44's landing and task 40's refusal of escaping function values/detached tasks keeping a `derived`).
 2. `MEM004` covers captured references into a record's fields, not only collection elements (a wrong result: JavaScript and LLVM print differently).
 3. JavaScript destroys resources exactly once like native: iterator chains, `for` loops over them, a failed `Array#map`, `Columnar`, `deleteWhere`, `reduce`'s replaced accumulator; then lift E3k's `MEM003` on `toArray` of a map's unique items.

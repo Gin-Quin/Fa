@@ -1776,6 +1776,7 @@ impl Walker<'_> {
 						if let Argument::Given(value) = argument {
 							// what a task stored borrows outlives the receiver (tasks.rs)
 							self.task_stored(*value, &receivers);
+							self.check_iterator_stored(*value, &receivers);
 							// an item stored is a copy, maybe a move (moves.rs)
 							self.note_copy_site(*value);
 						}
@@ -3208,6 +3209,7 @@ impl Walker<'_> {
 			// 2026-12-02): it doesn't move in
 			let ty = self.a.symbols.symbol(symbol).ty;
 			self.note_generic_copy(lambda, ty);
+			self.iterator_leaves_frame(lambda, ty, "captured by a closure that escapes");
 			if closure && self.s.types.is_unique(ty) {
 				if self.reported_once.insert((lambda, "MEM003")) {
 					let name = self

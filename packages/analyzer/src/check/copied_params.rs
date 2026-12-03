@@ -12,11 +12,28 @@
 //! function given is not known where the type's value is called. The fact is
 //! published in the interface (`Interface::copied_params`).
 
+use rustc_hash::FxHashMap;
+
 use crate::check::Walker;
 use crate::diagnostics::codes::advanced::MEM003;
+use crate::diagnostics::codes::types::CL030;
 use crate::ids::{NodeId, ParamId};
 use crate::lower::copies::{Transfer, transfer};
 use crate::types::{Bindings, TypeFlags, TypeId};
+
+/// Notes `params` at `line` (the earliest line kept); whether one is new.
+pub(crate) fn note_params(
+	facts: &mut FxHashMap<ParamId, u32>,
+	params: Vec<ParamId>,
+	line: u32,
+) -> bool {
+	let before = facts.len();
+	for param in params {
+		let earliest = facts.entry(param).or_insert(line);
+		*earliest = (*earliest).min(line);
+	}
+	facts.len() != before
+}
 
 impl Walker<'_> {
 	/// A copy of a value of type `ty` at a node: each type parameter it
@@ -26,10 +43,7 @@ impl Walker<'_> {
 			return;
 		}
 		let line = self.line_of(n) as u32;
-		for param in self.s.types.owned_params(ty) {
-			let earliest = self.copied_params.entry(param).or_insert(line);
-			*earliest = (*earliest).min(line);
-		}
+		note_params(&mut self.copied_params, self.s.types.owned_params(ty), line);
 	}
 
 	/// A copy of a value of type `ty` at a node: an explicit `copy`, a spread,
@@ -76,18 +90,37 @@ impl Walker<'_> {
 			}
 		}
 		let bindings = std::mem::take(&mut self.param_bindings);
+		// the facts along the generic calls: `outer<Value>` binding the
+		// copied `Item` of `same` to `Value` copies `Value` at the call
 		let mut changed = true;
 		while changed {
 			changed = false;
 			for &(n, param, ty) in &bindings {
-				if self.copied_params.contains_key(&param) {
-					let before = self.copied_params.len();
-					self.note_generic_copy(n, ty);
-					changed |= self.copied_params.len() != before;
+				let copied = self.copied_params.contains_key(&param);
+				let framed = self.framed_params.contains_key(&param);
+				if !(copied || framed) || !self.s.types.flags(ty).contains(TypeFlags::HAS_PARAM) {
+					continue;
+				}
+				let line = self.line_of(n) as u32;
+				if copied {
+					let params = self.s.types.owned_params(ty);
+					changed |= note_params(&mut self.copied_params, params, line);
+				}
+				if framed {
+					let params = self.s.types.held_params(ty);
+					changed |= note_params(&mut self.framed_params, params, line);
 				}
 			}
 		}
 		for (n, param, ty) in bindings {
+			// a copy is a store too (E3k): it may return the iterator
+			let kept = self
+				.framed_params
+				.get(&param)
+				.or(self.copied_params.get(&param));
+			if let Some(&line) = kept {
+				self.report_framed_binding(n, param, ty, line);
+			}
 			let Some(&line) = self.copied_params.get(&param) else {
 				continue;
 			};
@@ -109,23 +142,42 @@ impl Walker<'_> {
 			let diagnostic = self.diagnostic(&MEM003, n, message);
 			self.report_once_on(n, diagnostic);
 		}
-		if self.copied_params.is_empty() {
-			// what an earlier analysis of the file published
-			self.s
-				.source_file_mut(self.file)
-				.interface
-				.copied_params
-				.clear();
+		// what an earlier analysis of the file published is replaced
+		let reachable = match self.copied_params.is_empty() && self.framed_params.is_empty() {
+			true => Default::default(),
+			false => self.published_params(),
+		};
+		let publish = |facts: &FxHashMap<ParamId, u32>| -> FxHashMap<ParamId, u32> {
+			(facts.iter())
+				.filter(|(param, _)| reachable.contains(param))
+				.map(|(&param, &line)| (param, line))
+				.collect()
+		};
+		let copied = publish(&self.copied_params);
+		let framed = publish(&self.framed_params);
+		let interface = &mut self.s.source_file_mut(self.file).interface;
+		interface.copied_params = copied;
+		interface.framed_params = framed;
+	}
+
+	/// `CL030`: a type parameter whose values its function stores (copies,
+	/// or keeps outside its frame: `framed_params`) bound to a type holding
+	/// an iterator.
+	fn report_framed_binding(&mut self, n: NodeId, param: ParamId, ty: TypeId, line: u32) {
+		if !self.s.types.contains_iterator(ty)
+			|| self.s.types.flags(ty).contains(TypeFlags::HAS_UNKNOWN)
+			|| !self.reported_once.insert((n, CL030.id))
+		{
 			return;
 		}
-		let reachable = self.published_params();
-		let published = self
-			.copied_params
-			.iter()
-			.filter(|(param, _)| reachable.contains(param))
-			.map(|(&param, &line)| (param, line))
-			.collect();
-		self.s.source_file_mut(self.file).interface.copied_params = published;
+		let message = format!(
+			"an iterator reads its collection while it runs, but `{}` stores or returns its `{}` ({}): consume the iterator before the call, ex: `.toArray()`",
+			self.param_owner(param),
+			self.param_name(param),
+			self.copy_place(param, line)
+		);
+		let diagnostic = self.diagnostic(&CL030, n, message);
+		self.report(diagnostic);
 	}
 
 	/// The declaration of a type parameter.

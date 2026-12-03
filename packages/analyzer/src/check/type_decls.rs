@@ -285,6 +285,9 @@ impl Walker<'_> {
 					if !self.spread_type_fields(item, inner, &mut parts.fields) {
 						parts.incomplete = true;
 					}
+					// its fields are fields too (`CL030`)
+					let spread = self.a.type_of(item);
+					self.check_stored_iterator_type(item, spread, "stored in a field");
 					spread_names.extend(parts.fields[before..].iter().map(|field| field.name));
 					continue;
 				}
@@ -640,6 +643,16 @@ impl Walker<'_> {
 							.map(|name| self.s.types.syms.intern(name))
 							.collect();
 						self.a.inline_field_orders.entry(payload).or_insert(names);
+					} else {
+						// checked as a field (an inline object's fields are, spread
+						// ones included): a named
+						// type holds an iterator only through its arguments
+						// (`TypeFlags::HAS_ITERATOR`)
+						self.check_stored_iterator_type(
+							definition,
+							payload,
+							"the payload of a member",
+						);
 					}
 					payload
 				}

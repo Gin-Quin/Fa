@@ -1,0 +1,14 @@
+-- note: a generic function of another file that keeps its parameter
+-- outside its frame carries CL030 to the instance (`framed_params` of the
+-- interface)
+-- file: application/main.fa
+let numbers = [1, 2, 3]
+mutable stash = [numbers.values()]
+export function = () mutates stash => {
+	keep(stash, numbers.values()) -- error: CL030
+	mutable kept = [0]
+	keep(kept, 1)
+	console.log(kept) -- prints: [0, 1]
+}
+-- file: application/keep.fa
+export function = <Item>(list: Array<Item>, item: Item) mutates list => list.push(item)

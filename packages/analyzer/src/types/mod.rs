@@ -368,6 +368,10 @@ bitflags! {
 		/// Contains `Pointer` or `CString` in its public shape: only foreign
 		/// files can use it (`FFI002`, decision D29).
 		const HAS_FOREIGN = 1 << 10;
+		/// May hold an iterator (through fields, items, a shared handle's
+		/// contents, the arguments of a named type): `CL030` asks
+		/// `TypeStore::contains_iterator` only then.
+		const HAS_ITERATOR = 1 << 11;
 		/// The 4 bits of the [`RuntimeKind`].
 		const KIND = 0b1111 << 16;
 	}

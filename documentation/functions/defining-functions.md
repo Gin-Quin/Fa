@@ -682,6 +682,8 @@ function someFunction = (prefix: String, { foo, bar }: SomeObject) => {
 someFunction("Values:", { foo = "Hello", bar = 42, baz = true })
 ```
 
+A destructured field can have a default, used when the field holds `none`: `({ count = 1 }: Options)`. It runs like a [default value](#parameters) of a parameter, inside the call: it sees the parameters and fields before it, and its errors are the function's, declared with `throws` when the body is a block.
+
 ### Anonymous structure parameter
 
 When the type of the object is not declared elsewhere, write its fields and their types directly in the parameter. Each field becomes a local value, and fields can have default values:

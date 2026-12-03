@@ -10,6 +10,8 @@ for item in items.values() {
 -- an iterator is consumed where it is written (CL030)
 function evens = (values: Array<Integer>) => values.values().filter((value) => value %% 2 == 0) -- error: CL030
 type Holder = { current: Iterator<Integer> } -- error: CL030
+type Held = Union { Stored = Iterator<Integer>, Empty } -- error: CL030
+type Node<Item> = Union { Leaf = { item: Item }, Mapped = (Iterator<Integer>, Node<Item>?) } -- error: CL030
 -- only positional collections have an index (CL032)
 let scores: Map<String, Integer> = [("ana", 12)]
 for score, index in scores.values() { -- error: CL032

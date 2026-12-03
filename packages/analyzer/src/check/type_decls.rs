@@ -640,6 +640,15 @@ impl Walker<'_> {
 							.map(|name| self.s.types.syms.intern(name))
 							.collect();
 						self.a.inline_field_orders.entry(payload).or_insert(names);
+					} else {
+						// checked as a field (an inline object's fields are): a named
+						// type holds an iterator only through its arguments
+						// (`TypeFlags::HAS_ITERATOR`)
+						self.check_stored_iterator_type(
+							definition,
+							payload,
+							"the payload of a member",
+						);
 					}
 					payload
 				}

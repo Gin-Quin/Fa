@@ -366,3 +366,11 @@ Validated on `integrate/u`: 1,660 passed, 0 failed; boundary, no-LLVM check, web
 - Six Sol 6.1 rounds, then a merge of `main` whose code conflicts (closure effects: replay of writes beside the cancels of the effects task) were resolved by a second engineer and reviewed.
 
 Validated on `integrate/v` (full reference matrix): 1,661 passed, 0 failed; boundary, no-LLVM check, website green.
+
+## 2026-12-03, night — A started call's union box and `reduce`'s task accumulator, natively
+
+- **A started call lends a union argument as an awaited call does**: before its first pause the task copies the box (never the value inside) into memory it owns and frees it when it ends; the owner still destroys the value once (native read a freed box and destroyed the resource once more). Direct starts and starts through a function value; parameters with a default too.
+- **`reduce` hands its accumulator to a callback that owns it** (arrays, sets, maps, iterators), including when the callback fails; a throwing callback no longer destroys an unset result (`drop 0`, pre-existing).
+- Three Sol 6.1 rounds. Size 183 net non-test lines, above the estimate (a soundness fix). At the landing, the new fixture was written in the formatter's fixed point (the known two-pass bug). Recorded: a started task reading a variadic argument (being fixed), a task inside a union argument refused natively, JavaScript `reduce` resource cleanup.
+
+Validated on `integrate/w` (full reference matrix): every step green but the formatter corpus (the fixture, fixed) and four CLI programs at their 20-second limit under load (each passed alone).

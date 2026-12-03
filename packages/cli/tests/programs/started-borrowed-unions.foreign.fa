@@ -1,0 +1,54 @@
+-- design/decisions.md, "native-started-union-and-reduce": a started task
+-- reads a union argument it borrows after its starter's statement ended
+-- (its starter returned, or wrote other values on its stack): the value
+-- stays its owner's, destroyed once; directly and through a function value,
+-- from a module-level and from a local owner, awaited at once or later;
+-- a parameter with a default borrows an argument given and owns its default
+type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+type Reader = async (Resource | Integer) => Integer
+async function first = (value: Resource | Integer): Integer => {
+	await Task.yield()
+	if value is Resource { value.value } else { value }
+}
+let kept = Resource { value = 7 }
+function begin = (read: Reader): Task<Integer> => start read(kept)
+function beginDirect = (): Task<Integer> => start first(kept)
+function clobber = (seed: Integer): Integer => {
+	let numbers = [seed, seed + 1, seed + 2, seed + 3]
+	let tuple = (seed * 3, seed * 5, seed * 7, seed * 11)
+	numbers[0] + tuple[0]
+}
+async function local = (read: Reader): Integer => {
+	let held = Resource { value = 8 }
+	let direct = start first(held)
+	let through = start read(held)
+	let number = start first(9)
+	console.log(clobber(5))
+	(await direct) + (await through) + (await number) + (await start first(held)) - 8
+}
+let task = begin(first)
+let other = beginDirect()
+console.log(clobber(99999))
+console.log(await task, await other)
+console.log(await local(first))
+async function optional = (item: Resource | Integer = Resource { value = 3 }): Integer => {
+	await Task.yield()
+	if item is Resource { item.value } else { item }
+}
+function beginGiven = (): Task<Integer> => start optional(kept)
+function beginDefault = (): Task<Integer> => start optional()
+let given = beginGiven()
+let defaulted = beginDefault()
+console.log(clobber(1))
+console.log(await given, await defaulted)
+console.log("end", kept.value)
+-- prints: 399996
+-- prints: 7 7
+-- prints: 20
+-- prints: drop 8
+-- prints: 25
+-- prints: 4
+-- prints: drop 3
+-- prints: 7 3
+-- prints: end 7
+-- prints: drop 7

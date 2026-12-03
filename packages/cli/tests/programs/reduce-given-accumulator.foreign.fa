@@ -1,0 +1,53 @@
+-- design/decisions.md, "native-started-union-and-reduce": `reduce` gives
+-- its accumulator to a callback that owns it (a task, an object holding a
+-- task and a resource): the callback returns it or drops it, and it is
+-- destroyed once; over an array, a set, a map's values, an iterator, from a
+-- module-level and from a local reduction, and when the callback fails in
+-- the middle
+type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+type Failure = Errors { Stop }
+type Pair = { task: Task<Integer>, resource: Resource }
+async function compute = (value: Integer): Integer => value + 1
+let numbers = [1, 2, 3]
+let unique: Set<Integer> = [1, 2]
+let named: Map<String, Integer> = [("a", 1), ("b", 2)]
+let fromArray = numbers.reduce((accumulator, _item) => accumulator, start compute(4))
+let fromSet = unique.reduce((accumulator, _item) => accumulator, start compute(5))
+let fromValues = named.values().reduce((accumulator, _item) => accumulator, start compute(6))
+let fromIterator = numbers.values().map((item) => item * 2).reduce((accumulator, _item) => accumulator, start compute(7))
+console.log(await fromArray, await fromSet, await fromValues, await fromIterator)
+function local = () => {
+	let kept = unique.reduce((accumulator, _item) => accumulator, Pair { task = start compute(20), resource = Resource { value = 21 } })
+	let replaced = named.values().reduce((accumulator, item) => Pair { task = start compute(item), resource = Resource { value = accumulator.resource.value * 10 + item } }, Pair { task = start compute(30), resource = Resource { value = 3 } })
+	console.log("local", kept.resource.value, replaced.resource.value)
+}
+local()
+function step = (accumulator: Pair, item: Integer): Pair throws Failure => {
+	if item == 2 { throw Failure.Stop }
+	Pair { task = start compute(item), resource = Resource { value = accumulator.resource.value + item } }
+}
+function pair = (value: Integer): Pair => Pair { task = start compute(value), resource = Resource { value = value } }
+numbers.reduce(step, pair(40)) catch _error => console.log("failed array")
+unique.reduce(step, pair(50)) catch _error => console.log("failed set")
+named.values().reduce(step, pair(60)) catch _error => console.log("failed values")
+numbers.values().map((item) => item).reduce(step, pair(70)) catch _error => console.log("failed iterator")
+console.log("end")
+-- prints: 5 6 7 8
+-- prints: drop 3
+-- prints: drop 31
+-- prints: local 21 312
+-- prints: drop 312
+-- prints: drop 21
+-- prints: drop 40
+-- prints: drop 41
+-- prints: failed array
+-- prints: drop 50
+-- prints: drop 51
+-- prints: failed set
+-- prints: drop 60
+-- prints: drop 61
+-- prints: failed values
+-- prints: drop 70
+-- prints: drop 71
+-- prints: failed iterator
+-- prints: end

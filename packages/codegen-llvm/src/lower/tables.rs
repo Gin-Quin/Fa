@@ -2453,18 +2453,9 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				let initial = self.owned_as(*initial, repr, Some(nodes[1]))?;
 				self.store(accumulator, initial, node)?;
 				self.for_each_entry(pointer, table, |this, entry, _| {
-					let current = this.load(accumulator)?;
-					let next = this.callback_with_fixup(
-						callback_node,
-						|this| {
-							this.entry_callback(*callback, callback_node, entry, table, &[current])
-						},
-						|this| this.emit_drop(current),
-					)?;
-					let next = this.owned_as(next, repr, None)?;
-					this.emit_drop(current)?;
-					this.store(accumulator, next, node)?;
-					Ok(())
+					this.reduce_step(node, callback_node, accumulator, |this, current| {
+						this.entry_callback(*callback, callback_node, entry, table, &[current])
+					})
 				})?;
 				Ok(self.fresh(self.load(accumulator)?))
 			}

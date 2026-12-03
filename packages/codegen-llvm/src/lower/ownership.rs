@@ -66,6 +66,9 @@ pub(crate) enum Cleanup<'ctx> {
 	Shallow(PointerValue<'ctx>, IntValue<'ctx>),
 	/// A `watch` block, disposed at the end of its scope.
 	Dispose(PointerValue<'ctx>),
+	/// The box of a union parameter a started task borrows, copied for it
+	/// when its flag is set (`initial_suspend`): freed, its data not owned.
+	BoxBlock(Slot<'ctx>, PointerValue<'ctx>),
 }
 
 /// A parameter as the prologue received it (`receive_arguments`).
@@ -1386,6 +1389,79 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		})
 	}
 
+	/// Defines `fa.box_block(ptr box, i1 owned, i1 copy) -> ptr`, when
+	/// declared ([`Self::box_block`]): unless `owned` (or a null box), the box;
+	/// else a new block holding its bits when `copy`, its block freed
+	/// otherwise, its data untouched. The size of the block comes from its
+	/// id, as `fa.drop_box` frees it; a constant box is given back.
+	fn define_box_block(
+		&self,
+		cases: &[(u64, Option<inkwell::types::StructType<'ctx>>, Vec<Repr>)],
+	) -> Result<(), Error> {
+		let Some(function) = self
+			.module
+			.get_function("fa.box_block")
+			.filter(|function| function.count_basic_blocks() == 0)
+		else {
+			return Ok(());
+		};
+		let builder = self.context.create_builder();
+		builder.position_at_end(self.context.append_basic_block(function, "entry"));
+		let parameter = |index| function.get_nth_param(index).expect("a parameter");
+		let (pointer, owned) = (
+			parameter(0).into_pointer_value(),
+			parameter(1).into_int_value(),
+		);
+		let null = builder.build_is_null(pointer, "")?;
+		let keep = builder.build_or(builder.build_not(owned, "")?, null, "")?;
+		let [given, known, sized] =
+			["given", "known", "sized"].map(|name| self.context.append_basic_block(function, name));
+		builder.build_conditional_branch(keep, given, known)?;
+		builder.position_at_end(sized);
+		let size = builder.build_phi(self.context.i64_type(), "size")?;
+		let mut blocks = Vec::new();
+		for (id, layout, _) in cases {
+			if let Some(layout) = layout.filter(|_| !self.arena_box(*id)) {
+				let block = self.context.append_basic_block(function, "box_size");
+				builder.position_at_end(block);
+				builder.build_unconditional_branch(sized)?;
+				size.add_incoming(&[(&layout.size_of().expect("a sized box"), block)]);
+				blocks.push((self.context.i64_type().const_int(*id, false), block));
+			}
+		}
+		builder.position_at_end(known);
+		builder.build_switch(self.union_id(&builder, pointer)?, given, &blocks)?;
+		builder.position_at_end(given);
+		builder.build_return(Some(&pointer))?;
+		builder.position_at_end(sized);
+		let size =
+			builder.build_int_cast(size.as_basic_value().into_int_value(), self.usize, "")?;
+		let align = self.usize.const_int(16, false);
+		self.helper_when(
+			&builder,
+			function,
+			parameter(2).into_int_value(),
+			|builder| {
+				builder.build_call(
+					self.runtime.free()?,
+					&[pointer.into(), size.into(), align.into()],
+					"",
+				)?;
+				builder.build_return(Some(&pointer))?;
+				Ok(())
+			},
+		)?;
+		let copy = builder.build_call(self.runtime.alloc()?, &[size.into(), align.into()], "")?;
+		let copy = copy
+			.try_as_basic_value()
+			.basic()
+			.expect("a block")
+			.into_pointer_value();
+		builder.build_memcpy(copy, 16, pointer, 8, size)?;
+		builder.build_return(Some(&copy))?;
+		Ok(())
+	}
+
 	/// Defines `fa.drop_box` and `fa.copy_box`: a switch on the id of the
 	/// box, a case per member with data (and per member type of an anonymous
 	/// union) that drops or copies the data and frees or allocates the box.
@@ -1394,6 +1470,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		&self,
 		cases: &[(u64, Option<inkwell::types::StructType<'ctx>>, Vec<Repr>)],
 	) -> Result<(), Error> {
+		self.define_box_block(cases)?;
 		let i64 = self.context.i64_type();
 		let drop = self.box_drop_function();
 		if drop.count_basic_blocks() == 0 {
@@ -2112,7 +2189,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	pub(crate) fn forget_local(&self, slot: Slot<'ctx>) {
 		let mut cleanups = self.cleanups.borrow_mut();
 		if let Some(position) = cleanups.iter().rposition(
-			|cleanup| matches!(cleanup, Cleanup::Local(local) if local.pointer == slot.pointer),
+			|cleanup| matches!(cleanup, Cleanup::Local(local) | Cleanup::Flagged(local, _) if local.pointer == slot.pointer),
 		) {
 			cleanups.remove(position);
 		}
@@ -2125,6 +2202,33 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				.borrow_mut()
 				.push(Cleanup::Flagged(slot, flag));
 		}
+	}
+
+	/// The box of a union parameter that a started task borrows, in `slot`
+	/// (the flag set: `initial_suspend`): its block copied for the task
+	/// (`copy`), or that copy freed (`fa.box_block`).
+	pub(crate) fn box_block(
+		&self,
+		slot: Slot<'ctx>,
+		flag: PointerValue<'ctx>,
+		copy: bool,
+	) -> Result<(), Error> {
+		let function = self.module.get_function("fa.box_block").unwrap_or_else(|| {
+			let (pointer, bool) = (self.pointer_type(), self.context.bool_type());
+			let r#type = pointer.fn_type(&[pointer.into(), bool.into(), bool.into()], false);
+			self.module
+				.add_function("fa.box_block", r#type, Some(Linkage::Internal))
+		});
+		let owned = self
+			.builder
+			.build_load(self.context.bool_type(), flag, "")?;
+		let pointer = self
+			.builder
+			.build_load(self.pointer_type(), slot.pointer, "")?;
+		let copy = self.context.bool_type().const_int(u64::from(copy), false);
+		let block = self.call_value(function, &[pointer.into(), owned.into(), copy.into()])?;
+		self.builder.build_store(slot.pointer, block)?;
+		Ok(())
 	}
 
 	/// Emits the drop of a cleanup entry.
@@ -2155,6 +2259,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				)?;
 				Ok(())
 			}
+			Cleanup::BoxBlock(slot, flag) => self.box_block(slot, flag, false),
 			Cleanup::Flagged(slot, flag) => {
 				// the whole flag, then the flags of its fields
 				let mut flags = vec![FieldFlag {

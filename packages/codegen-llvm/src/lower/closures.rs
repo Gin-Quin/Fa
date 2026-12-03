@@ -1349,12 +1349,15 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let result = result?;
 		let resume = self.builder.get_insert_block();
 		self.builder.position_at_end(handler);
+		// what the call registered (its result) doesn't exist on this path
+		let registered = self.cleanups.borrow_mut().split_off(mark);
 		fixup(self)?;
 		let error = self
 			.builder
 			.build_load(self.pointer_type(), error_slot.pointer, "")?
 			.into_pointer_value();
 		self.raise(error)?;
+		self.cleanups.borrow_mut().extend(registered);
 		if let Some(resume) = resume {
 			self.builder.position_at_end(resume);
 		}
@@ -1373,10 +1376,32 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		self.call_closure_lending(closure, ty, arguments, &[], node)
 	}
 
+	/// One step of a collection's `reduce`: `call` calls the callback with
+	/// the accumulator's value, and its result becomes the accumulator. A
+	/// callback that owns its accumulator (a task) is given it; else it is
+	/// lent, and dropped after the call or when the callback fails.
+	pub(crate) fn reduce_step(
+		&mut self,
+		node: NodeId,
+		callback: NodeId,
+		accumulator: Slot<'ctx>,
+		call: impl FnOnce(&mut Self, Val<'ctx>) -> Result<Val<'ctx>, Error>,
+	) -> Result<(), Error> {
+		let given = self.callee_owns_parameter(self.type_of(callback), 0);
+		let current = self.load(accumulator)?;
+		let drop = |this: &mut Self| match given {
+			true => Ok(()),
+			false => this.emit_drop(current),
+		};
+		let next = self.callback_with_fixup(callback, |this| call(this, current), drop)?;
+		let next = self.owned_as(next, accumulator.repr, None)?;
+		drop(self)?;
+		self.store(accumulator, next, node)
+	}
+
 	/// An argument of a call through a value of the function type `ty`,
 	/// converted to its parameter's representation: lent to a union
-	/// parameter that borrows it (`lend_box`), as a direct call does, unless
-	/// a started call outlives this frame.
+	/// parameter that borrows it (`lend_box`), as a direct call does.
 	pub(crate) fn function_value_argument(
 		&self,
 		ty: TypeId,
@@ -1385,7 +1410,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		repr: Repr,
 		node: NodeId,
 	) -> Result<Val<'ctx>, Error> {
-		let lent = match self.callee_owns_parameter(ty, position) || self.is_started_call(node) {
+		let lent = match self.callee_owns_parameter(ty, position) {
 			true => None,
 			false => self.lend_box(argument, repr)?,
 		};

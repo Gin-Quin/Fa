@@ -1904,26 +1904,17 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				let callback_node = arguments[0];
 				self.for_each_index(length, |this, index| {
 					let slot = this.array_item_slot(array, item, index)?;
-					let current = this.load(accumulator)?;
 					// `(total, value, index) => …`: the index too
 					let index_value = Val::new(Repr::Int(IntRepr::I64), index);
-					let next = this.callback_with_fixup(
-						callback_node,
-						|this| {
-							this.call_collection_callback(
-								*callback,
-								callback_node,
-								&[current],
-								&[slot],
-								&[index_value],
-							)
-						},
-						|this| this.emit_drop(current),
-					)?;
-					let next = this.owned_as(next, repr, None)?;
-					this.emit_drop(current)?;
-					this.store(accumulator, next, node)?;
-					Ok(())
+					this.reduce_step(node, callback_node, accumulator, |this, current| {
+						this.call_collection_callback(
+							*callback,
+							callback_node,
+							&[current],
+							&[slot],
+							&[index_value],
+						)
+					})
 				})?;
 				Ok(self.fresh(self.load(accumulator)?))
 			}

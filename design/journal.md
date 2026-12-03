@@ -342,3 +342,11 @@ Validated on `integrate/r` (`FA_TEST_JOBS=4`, full reference matrix): every fail
 - **At the integration**, one shape of the branch's case (a local function capturing a task, stored as a value) had become `MEM003` under task 44's rule; it was dropped from the runnable case (the refusal is covered). The `fa test` 1-second timeout test failed under load and passed alone.
 
 Validated on `integrate/s` (`FA_TEST_JOBS=4`): the failures were that one case on every engine and the load timeout; the affected binaries re-run green (analyzer cases, CLI programs, LLVM programs, testing); boundary, no-LLVM check, website green. `main` = `39b8cdf9`.
+
+## 2026-12-03, night — Borrowed arguments stay borrowed, natively
+
+- **A built-in lends its items to a callback** (decided by the lead): the callback's parameter borrows, so a lent task or resource is no longer dropped natively (a segmentation fault after `tasks.some(…)`, a deadlock in `map(…).filter(…)`); storing, returning or giving away a lent item is `MEM002`, a named function that takes ownership of its parameter there `E-TYPE-1`. No existing program consumed a lent item.
+- **A borrowed argument converted to a union is boxed on the caller's stack without a copy** (direct calls, variadics, function values sync and async, callback items), so its owner destroys it once (it was destroyed twice natively). Started calls are excluded and keep a known defect (next task).
+- Four rounds over three Sol 6.1 reviewers (the filter stopped two); the last round's only finding was pre-existing (JavaScript `deleteWhere` never destroys removed resources), recorded.
+
+Validated on `integrate/t` (`FA_TEST_JOBS=4`, full reference matrix): every step green. `main` = `5ab58d99`.

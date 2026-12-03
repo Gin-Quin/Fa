@@ -12,7 +12,7 @@ Fa is developed by agents with distinct roles. Your launch prompt names your rol
 | Performance engineer (run, compile and check time, memory; copy-versus-move) | Gemini 4 Neon, thinking high | `design/agents/performance-engineer.md` |
 | Cleanup architect (every 20 merges: architecture, development environment, cleanup) | Claude Fable 5.2, thinking high | `design/agents/cleanup-architect.md` |
 
-An agent launched without a role (a one-off question) follows this file only.
+The owner starts an orchestrator by naming the role in the prompt (for example "Tu es l'orchestrateur de Fa : reprends le développement"); the orchestrator names the role in every launch prompt it writes. An agent whose prompt names no role (a one-off question, a design discussion) follows this file only.
 
 ## Project records
 Each list lives in one file; don't copy one into another, link to it.

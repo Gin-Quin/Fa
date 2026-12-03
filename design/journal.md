@@ -374,3 +374,12 @@ Validated on `integrate/v` (full reference matrix): 1,661 passed, 0 failed; boun
 - Three Sol 6.1 rounds. Size 183 net non-test lines, above the estimate (a soundness fix). At the landing, the new fixture was written in the formatter's fixed point (the known two-pass bug). Recorded: a started task reading a variadic argument (being fixed), a task inside a union argument refused natively, JavaScript `reduce` resource cleanup.
 
 Validated on `integrate/w` (full reference matrix): every step green but the formatter corpus (the fixture, fixed) and four CLI programs at their 20-second limit under load (each passed alone).
+
+## 2026-12-03, night — The iterator flag over every type; a missing field's default refused; the formatter's fixed point
+
+- **"This type holds an iterator" reads one list of what a type holds** (`TypeStore::held_parts`): task results, pointer targets and `CArray` items included; a `Task<T>` holds what `T` holds; an iterator is never C-representable, so a `Pointer`, `CArray` or generic `CStruct` holding one is `FFI009` (decided by the lead); a `start do` returning an iterator is `CL030`.
+- **A default for a field the parameter's type doesn't have is `E-DST-3`** in a parameter's pattern (decided by the lead: the default would always apply; TypeScript refuses destructuring a missing property): it closes every effect of such a default, not only a `try`. Three fixtures used the form and were corrected to test the same rule.
+- **`fa format` reaches its fixed point in one pass** on the long chained calls and record arguments that needed two (the two fixtures written in the fixed point by the lead stay valid).
+- Three Sol 6.1 rounds (a started block returning an iterator, generic C types, a 720-pointer chain checked in 15 s, now linear).
+
+Validated on `integrate/x`: 1,662 passed, 0 failed; boundary, no-LLVM check, website green.

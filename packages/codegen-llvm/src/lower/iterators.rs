@@ -526,20 +526,40 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 				let start = self.owned_as(start, repr, Some(*initial))?;
 				let accumulator = self.alloca(repr, "accumulator")?;
 				self.store(accumulator, start, node)?;
-				// owned while it is computed: dropped by an error of a callback
-				if self.needs_drop(repr) {
-					self.cleanups
-						.borrow_mut()
-						.push(super::ownership::Cleanup::Local(accumulator));
-				}
+				// owned while it is computed (dropped by an error of a
+				// callback), but by a callback it is given to while it runs
 				let ty = self.type_of(*callback);
-				let callback = *callback;
+				let (callback, given) = (*callback, self.callee_owns_parameter(ty, 0));
+				let owned = if given {
+					let owned = self.alloca(Repr::Bool, "accumulator_owned")?;
+					self.own_flagged(accumulator, owned.pointer);
+					Some(owned.pointer)
+				} else {
+					if self.needs_drop(repr) {
+						self.cleanups
+							.borrow_mut()
+							.push(super::ownership::Cleanup::Local(accumulator));
+					}
+					None
+				};
+				let own = |this: &Self, set: bool| -> Result<(), Error> {
+					if let Some(flag) = owned {
+						let set = this.context.bool_type().const_int(u64::from(set), false);
+						this.builder.build_store(flag, set)?;
+					}
+					Ok(())
+				};
+				own(self, true)?;
 				self.run_iterator(receiver, |this, value, _, _, _, _| {
 					let current = this.load(accumulator)?;
+					own(this, false)?;
 					let next = this.call_closure(reducer, ty, &[current, value], callback)?;
 					let next = this.owned_as(next, repr, None)?;
-					this.emit_drop(current)?;
-					this.store(accumulator, next, node)
+					if !given {
+						this.emit_drop(current)?;
+					}
+					this.store(accumulator, next, node)?;
+					own(this, true)
 				})?;
 				self.forget_local(accumulator);
 				let result = self.load(accumulator)?;

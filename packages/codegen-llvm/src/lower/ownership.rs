@@ -2189,7 +2189,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	pub(crate) fn forget_local(&self, slot: Slot<'ctx>) {
 		let mut cleanups = self.cleanups.borrow_mut();
 		if let Some(position) = cleanups.iter().rposition(
-			|cleanup| matches!(cleanup, Cleanup::Local(local) if local.pointer == slot.pointer),
+			|cleanup| matches!(cleanup, Cleanup::Local(local) | Cleanup::Flagged(local, _) if local.pointer == slot.pointer),
 		) {
 			cleanups.remove(position);
 		}

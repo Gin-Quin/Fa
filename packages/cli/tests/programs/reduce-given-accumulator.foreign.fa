@@ -1,9 +1,9 @@
 -- design/decisions.md, "native-started-union-and-reduce": `reduce` gives
 -- its accumulator to a callback that owns it (a task, an object holding a
 -- task and a resource): the callback returns it or drops it, and it is
--- destroyed once; over
--- an array, a set, a map's values, an iterator, from a module-level and from
--- a local reduction, and when the callback fails in the middle
+-- destroyed once; over an array, a set, a map's values, an iterator, from a
+-- module-level and from a local reduction, and when the callback fails in
+-- the middle
 type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
 type Failure = Errors { Stop }
 type Pair = { task: Task<Integer>, resource: Resource }

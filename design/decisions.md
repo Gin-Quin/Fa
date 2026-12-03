@@ -4239,6 +4239,18 @@ Decided with the owner on 2026-12-03, on the lead's recommendations; the reasons
 - **The renderers, in order**: the DOM; Windows, macOS, Linux, iOS and Android through the system's webview with that same renderer; then a renderer that draws by itself (SDL3, Impeller, Taffy rather than Yoga, AccessKit, each behind a C interface). Not first: the widgets of each system (five renderers). The risks are in `components.md` §6.
 - **From Exact** (Expo's framework, its README read on 2026-12-03): one test driver for every host with a clock that only the test moves; "author, then platform, then default" for the look of a primitive; the first frame computed at compile time. Recorded as ideas, not decided.
 
+## Components: elements, children, mutable properties, the contract of a primitive (decided by the lead, 2026-12-03)
+
+The owner asked for the open points of the page to be specified ("Il faut spécifier ça. Fais-le"). The reasons and the alternatives are in [components.md](components.md) §3.6 to §3.11; the specification is `documentation/advanced/components.md`.
+
+- **An element is a value.** Its type is the name of its component, or `Element` for any element. It is placed with `- item`, given to a property, bound with `let` or returned by a function; placing it twice creates two instances; the properties of an element of a known component can be read. It can't be stored in a `mutable`, `state` or module-level value, nor compared.
+- **`children` is an `Array` of an element type, filled by the items only.** A component places what it received with `- item` and `- ...list`; the list is alive and followed by element.
+- **A `for` of a tree follows the identity its collection gives its items**: position for an `Array`, key for a `Map`, value for a `Set`, item for a `Pool`. No key written in the loop.
+- **`mutable property`** designates a mutable place of the parent, as `use` does, without a mark in the element; with a default it can be left out.
+- **`render` holds one expression**: an element, or an `if` or a `when` of elements.
+- **The contract of a primitive**: `create()`, one function per property called once then at each change (a third argument `set` for a mutable property), `insert` (which also moves) and `remove` for children, an optional `destroy`; a closed list of types that cross; functions given to the platform are not `async` and declare no `throws` nor `requires`; `fa develop` checks what the platform gives, `fa build` trusts it. On `wasm` the same JavaScript files with a conversion by the loader; on `native` one C function per function, called like an `@extern` function.
+- **Still open**, first of all how an application starts (what displays the root of a tree): `components.md` §8.
+
 ## Planned syntax in the documentation: ` ```fa planned ` (decided by the lead, 2026-12-03)
 
 The owner asked for components in the documentation before the parser accepts them, and every ` ```fa ` block of the documentation must parse (`doc_snippets`), be formatted, analyzed and served by the language server. A block opened with ` ```fa planned ` is the code of a feature that is specified but not implemented yet, which the parser may not accept: the collectors of the four tests match the line ` ```fa ` exactly and skip it, and the website still reads its language as `fa` (the rest of the line is the block's metadata) and colors it. No code changes. Rejected: listing the blocks in `EXPECTED_ERRORS`, which holds the examples of syntax errors; writing them as plain text, which loses the colors. The task that implements the feature changes its blocks back to ` ```fa ` (`todo.md`, Components, step 3).

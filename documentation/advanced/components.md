@@ -29,7 +29,7 @@ component Counter = {
 A component is not tied to an environment. It describes elements, and a [renderer](#primitives-and-renderers) displays them: the same component runs in a browser, in a native application or in a test.
 
 :::caution
-Components are specified, but not implemented yet, and some parts are still open: they are marked on this page. Its code blocks are not checked by the compiler.
+Components are specified, but not implemented yet. The code blocks of this page are not checked by the compiler.
 :::
 
 ## The body of a component
@@ -38,7 +38,7 @@ A component is declared with the `component` keyword, following the same shape a
 
 | Declaration | Declares |
 | --- | --- |
-| `property` | an input, given by the parent |
+| `property`, `mutable property` | an input, given by the parent |
 | `state`, `derived`, `watch` | [reactive](/advanced/reactivity) values and blocks |
 | `let`, `mutable`, `function`, `type` | values, functions and types, as in a module |
 | `mount` | a block that runs when the component is displayed |
@@ -124,13 +124,46 @@ component Toggle = {
 }
 ```
 
-:::note
-A property that the component can write, to change a value of its parent, is not specified yet.
-:::
+### Mutable properties
+
+A property declared with `mutable` can be written by the component. It designates a place of the parent: reading it reads that place, and writing it changes that place.
+
+```fa planned
+component Field = {
+	mutable property value: String
+
+	function clear = () => value = ""
+
+	render {
+		Row {
+			- TextInput { text = value }
+			- Button { text = "Clear", onClick = clear }
+		}
+	}
+}
+
+component Form = {
+	state name = ""
+
+	render {
+		Column {
+			- Field { value = name } -- typing in the field changes `name`
+			- Text { value = "Hello, {name}" }
+		}
+	}
+}
+```
+
+- The element must give a mutable **place**, as [`use`](/values/declaring-values#references-with-use) accepts: a `state` or `mutable` value, a field or an element of one, or a mutable property of the component that writes the element. A `let` value, a `derived` value, a read-only property or any other expression is an error.
+- There is no mark in the element, as there is none in the call of a function that [`mutates`](/values/declaring-values#function-parameters) its argument: the declaration of the component says it.
+- A mutable property is reactive when its place is: the `watch` blocks and `derived` values that read the place follow a write made by the component.
+- A mutable property with a default can be left out: the instance then has a value of its own, initialized with the default.
+
+Use a mutable property when the component edits a value of its parent, and a function when it reports an event.
 
 ## The tree
 
-The `render` block gives the element of the component. An element is the name of a component followed by braces, written like an object literal: its properties are given with `name = value`.
+The `render` block holds one expression, which gives the element of the component. An element is the name of a component followed by braces, written like an object literal: its properties are given with `name = value`.
 
 Inside the braces, a line that starts with `-` adds a **child**:
 
@@ -159,19 +192,163 @@ Column {
 }
 ```
 
-The children fill the `children` property of the element, which its component declares with the type of the elements it accepts: with `property children: Array<Tab>`, a child that is not a `Tab` is an error.
+The expression of a `render` block can itself be an `if` or a `when` whose branches are elements:
 
-There is no slot: a component that needs a part of its tree from its parent, with parameters, takes a property that holds a function.
+```fa planned
+component Content = {
+	property loading: Boolean
+
+	render {
+		if loading {
+			Spinner {}
+		} else {
+			Article {}
+		}
+	}
+}
+```
 
 :::caution
 `--` starts a comment: a doubled dash turns a child into a comment. The compiler warns about a comment of a tree that reads like an element.
 :::
 
-The tree is reactive without being built again. When a reactive value changes, only the properties whose expression reads it change; a part of the tree inside an `if`, a `for` or a `when` is created and destroyed when its condition or its list changes. There is no virtual tree to compare.
+### How the tree changes
 
-:::note
-The type that accepts any element, and the way a component places the children it receives in its own tree, are not specified yet.
-:::
+The tree is reactive without being built again, and there is no virtual tree to compare:
+
+- When a reactive value changes, only the properties whose expression reads it change.
+- The part of a tree inside an `if` or a `when` is created when its branch is chosen, and destroyed when another one is.
+- A `for` follows its collection the way the collection identifies its items:
+
+| Collection | An instance stays with |
+| --- | --- |
+| `Array`, a range | its position: when the item at a position changes, the instance there gets the new item; the instances at the end are created and destroyed as the length changes |
+| `Map` | its key |
+| `Set` | its value |
+| [`Pool`](/collections/pools) | its item, wherever the others go |
+
+So the rows of a list that keep a state of their own (a row being edited, an open panel), and whose items are removed or reordered, are kept in a `Pool` or in a `Map`: each row then keeps its instance.
+
+## Elements
+
+An element is a value. It describes an instance (a component, and the values of its properties), and creates one where it is placed in a tree.
+
+| Type | Accepts |
+| --- | --- |
+| the name of a component, like `Text` | an element of that component |
+| `Element` | an element of any component |
+| a union, like `Tab \| Divider` | an element of one of them |
+
+```fa planned
+let title = Text { value = "Animals" } -- a `Text`
+let anything: Element = title
+```
+
+- An element is placed with `- item`, given to a property, bound with `let`, or returned by a function. `- item` takes any expression of an element type: `- title`, `- row(animal)`.
+- The properties of an element whose component is known can be read, and are alive: `title.value`. An `Element` has none.
+- Placing an element twice creates two instances, which share nothing.
+- Like a [`derived`](/advanced/reactivity#derived-values) value, an element refers to the reactive values its properties read, and copies the other local values they use when it is written.
+- An element can't be stored in a `mutable` or a `state` value, nor in a module-level value: it lives in the trees and in the properties of the instance that wrote it. To show one element or another, choose with an `if` or a `when` in the tree.
+- Elements can't be compared: `==` on an element is an error, as on a function.
+
+## Children
+
+A component that takes children declares a `children` property, an `Array` of the elements it accepts. The children written in an element with `- item` fill it:
+
+```fa planned
+component Card = {
+	property title: String
+	property children: Array<Element>
+
+	render {
+		Column {
+			- Text { value = title }
+			- ...children
+		}
+	}
+}
+```
+
+```fa planned
+Card {
+	title = "Farm"
+
+	- Text { value = "Three cows" }
+	- Text { value = "Two pigs" }
+}
+```
+
+- `- ...list` appends every element of a list, as a spread does in a list literal. A `for` over `children` places them one by one.
+- `children` is given by the items only: writing `children = …` in an element is an error. An element without an item gives an empty list. An item in an element whose component has no `children` property is an error.
+- `children` is alive, like every property: when an `if` or a `for` among the items changes, the list changes. The component that placed the children follows it by element: the instance of a child lives as long as its element stays in the list, and a child that moves in the list moves on the display.
+- A child that the component doesn't place creates no instance.
+
+The type of `children` says which elements are accepted, and gives their properties:
+
+```fa planned
+component Tab = {
+	property title: String
+	property children: Array<Element>
+
+	render {
+		Column {
+			- ...children
+		}
+	}
+}
+
+component Tabs = {
+	property children: Array<Tab>
+
+	state selected = 0
+
+	render {
+		Column {
+			- Row {
+				for tab, index in children {
+					- Button { text = tab.title, onClick = () => selected = index }
+				}
+			}
+
+			for tab, index in children {
+				if index == selected {
+					- tab
+				}
+			}
+		}
+	}
+}
+```
+
+Here, a child of `Tabs` that is not a `Tab` is an error, and `Tabs` reads the `title` of each tab to draw its bar.
+
+There is no slot. A component that needs other parts from its parent takes them as properties: an element, or a function that returns one when the part depends on a value.
+
+```fa planned
+component AnimalList = {
+	property header: Element
+	property row: (animal: Animal) => Element
+	property animals: Array<Animal>
+
+	render {
+		Column {
+			- header
+
+			for animal in animals {
+				- row(animal)
+			}
+		}
+	}
+}
+```
+
+```fa planned
+AnimalList {
+	header = Text { value = "Animals" }
+	row = (animal) => Text { value = animal.name }
+	animals = farm.animals
+}
+```
 
 ## Mounting
 
@@ -197,6 +374,8 @@ component Player = {
 
 Use a `watch` block for what follows values, and a `mount` block for what needs the component on a display: a sound, a timer, a subscription to the platform. A `watch` block runs when the instance is created, so it also runs at build time.
 
+The `mount` blocks of a tree run once its elements are on the display, a child's before its parent's. Their cleanups run before the elements are removed.
+
 ## Primitives and renderers
 
 A component without a `render` block is a **primitive**: an element that the platform draws. Its properties are its contract.
@@ -208,7 +387,7 @@ component Text = {
 }
 ```
 
-A primitive is implemented for each [target](/architecture/packages) by a file next to it, written in the language of the platform. It exports `create`, which gives the element of the platform, and one function per property, named like it, which receives that element and the value:
+A primitive is implemented for each [target](/architecture/packages) by a file next to it, written in the language of the platform:
 
 ```js
 // Text.web.js
@@ -218,21 +397,104 @@ export const value = (node, value) => {
 };
 ```
 
-| Function | Called |
-| --- | --- |
-| `create` | when an instance is created |
-| one per property | with the value of the property, then each time it changes |
-| `insert`, `remove` | for a primitive that has children, when a child is added or removed |
-
-- The file of a primitive `Text` for the target `web` is `Text.web.js`; without it, `Text.js` is used by every JavaScript target. A primitive without an implementation for the target being built is an error where it is used.
+- The file of a primitive `Text` for the target `web` is `Text.web.js`; without it, `Text.js` is used by every target that runs JavaScript. A primitive without an implementation for the target being built is an error where it is used.
 - A **renderer** is the set of these implementations for one target. It is chosen when the program is built, by its target.
 - The element of the platform never becomes a Fa value. What a component needs from the platform goes through a property (`focused = true`) or through a function it gives (`onResize = …`).
 
 Components are written with a **vocabulary** of primitives that every renderer can implement (`Column`, `Text`, `Button`), not with the elements of one platform: this is what lets one program run on the web and natively.
 
-:::note
-The rest of the contract (destroying an element, the values an event gives, the functions of a native target) will be specified with the first renderer.
-:::
+### The functions of a primitive
+
+The file of a primitive exports these functions. Below, *element* is the element of the platform that `create` gave.
+
+| Function | Called |
+| --- | --- |
+| `create()` | when an instance is created; it returns the element |
+| `name(element, value)`, one per property, named like it | once after `create`, with the first value, then each time the value changes |
+| `name(element, value, set)`, for a mutable property | the same; the platform calls `set(newValue)` to write the place |
+| `insert(element, child, before)` | to add a child, or to move one that is already there; `before` is the child it goes before, or nothing to go last |
+| `remove(element, child)` | to take a child out |
+| `destroy(element)` | when the instance is destroyed |
+
+- `insert` and `remove` are required when the primitive declares `children`, and are not used otherwise. `children` has no function of its own.
+- `destroy` is optional: a file whose elements need no cleanup doesn't export it.
+- A property of a primitive can't be named `create`, `insert`, `remove` or `destroy`.
+- A `child` is always the element of another primitive of the same renderer: the components that have a `render` block leave nothing on the platform.
+
+The calls are made in this order:
+
+1. `create`, then the function of each property, in the order of their declarations.
+2. `insert` for each child, in order. Each child is complete (its own properties set, its own children inserted) before it is inserted.
+3. The element is inserted in its parent.
+
+When a part of a tree goes away, its root is taken out of its parent with `remove`, then `destroy` is called for each element of the part, a child before its parent.
+
+All these functions are called on the thread that owns the tree.
+
+### The values that cross
+
+A property of a primitive has one of these types. The file receives the value as the JavaScript target represents it:
+
+| Type | In JavaScript |
+| --- | --- |
+| `Boolean` | a boolean |
+| `Integer`, `Float`, and the other [numbers](/values/numbers) | a number; a `BigInt` for the sized integers of 64 bits and more |
+| `String` | a string |
+| a union of literals, like `"start" \| "center" \| "end"` | the literal |
+| an [enumeration](/types/enumerations) | the number of its member |
+| `T?` | the value, or `undefined` for `none` |
+| an object or a tuple of these types | an object with the same fields; an array |
+| an `Array` of these types | an array |
+| a function whose parameters and result have these types | a function |
+| `Array` of an element type | only for `children`, through `insert` and `remove` |
+
+Any other type is an error at the declaration of the primitive.
+
+- A value given to a function of the file is valid during the call: the file copies an array or an object it keeps.
+- A function given to the file stays valid until the function of its property is called again, or until `destroy`: the file replaces the previous one.
+- A function property of a primitive can't be `async`, and can't declare `throws` nor `requires`: the platform could neither wait for it, handle its errors, nor provide what it needs.
+- The platform calls a function with arguments of the types of its parameters; a `null` is read as `none`. The call is a [callback called by the platform](/advanced/reactivity#when-watch-blocks-run): the pending `watch` blocks run when it returns.
+- `fa develop` checks the values that the platform gives (the arguments of a function, the value given to `set`), and stops the program with the name of the primitive and of the property when one has the wrong type. `fa build` trusts them.
+
+A primitive with a mutable property receives the function that writes it:
+
+```fa planned
+-- TextInput.fa
+component TextInput = {
+	mutable property text: String
+	property onSubmit: () => Void = () => {}
+}
+```
+
+```js
+// TextInput.web.js
+export const create = () => document.createElement("input");
+export const text = (input, text, set) => {
+	if (input.value !== text) {
+		input.value = text;
+	}
+	input.oninput = () => set(input.value);
+};
+export const onSubmit = (input, onSubmit) => {
+	input.onchange = () => onSubmit();
+};
+```
+
+### Native targets
+
+The contract is the same on every target; only the language of the implementation changes.
+
+- **`wasm`**: the program is loaded by JavaScript, and a primitive is implemented by the same kind of file (`Text.wasm.js`, then `Text.js`). The loader converts the values between the memory of the program and JavaScript.
+- **`native`**: each function is a C function named after the primitive and the function (`Text_create`, `Text_value`, `Column_insert`), provided by a library of [`build.link`](/architecture/configuration#build), and called like an [`@extern`](/advanced/foreign-code#declaring-c-functions) function:
+
+| In the contract | In C |
+| --- | --- |
+| the element | `void *` |
+| a property | a parameter of its [C type](/advanced/foreign-code#c-types); a `String` is received as a `const char *`, valid during the call, and an enumeration as an `int32_t`, the position of its member in the declaration |
+| a function | two parameters: a C function pointer, and a `void *` context that the platform gives back as the first argument of each call |
+| `set`, for a mutable property | the same two parameters |
+
+A property whose type has no C type (an object that is not a [`CStruct`](/advanced/foreign-code#cstruct), an array, a union of literals) can't be implemented natively: declaring it is an error when the program is built for `native`.
 
 :::implementation
 ## Implementation details
@@ -242,9 +504,12 @@ Nothing is implemented yet. The design record is `design/components.md`; this se
 - **Lowering**: the analyzer lowers a component to the existing forms. An instance is a scope: its `state` values are cells, its `derived` values and `watch` blocks are the nodes of [reactivity](/advanced/reactivity), destroyed with the scope. The interpreter and the two backends learn no concept.
 - **Instances**: an instance is owned by its parent's instance, and never moves: the nodes of its `watch` blocks hold the addresses of its cells.
 - **Properties**: a property whose expression reads no reactive place (the analyzer knows it) is a plain value. Otherwise it is a derived value computed in the scope of the parent.
+- **Mutable properties**: an accessor over the place written in the element: a read and a write of that place, evaluated in the scope of the parent. On JavaScript it is the accessor object of an [`export mutable`](/architecture/modules#exporting-a-mutable-value) value; natively it is the address of the place when it can't move, else two functions.
+- **Elements**: an element is a function value: the code that creates the instance, and the scope that wrote the element. An element of a known component keeps its component, so its properties can be read and its creation inlined; `Element` erases it. A list of children written without `if` nor `for` is a constant.
 - **Composite components** disappear at compile time: only the primitives call the renderer, through static calls to the functions of their file.
-- **Dynamic regions**: an `if`, a `for` or a `when` of a tree is a `watch` block that creates and destroys instances.
+- **Dynamic regions**: an `if`, a `for` or a `when` of a tree, and a `- ...list`, are `watch` blocks that create and destroy instances. A `for` keeps its instances by position, by key or by item, from the sources the collection already has for its reactive reads.
 - **No virtual tree**, and no code for one platform generated by the compiler: a primitive's file is the only code that touches the platform.
-- **JavaScript**: the file of a primitive is a module, imported by the modules that use the primitive.
-- **Native and WebAssembly**: the same contract gives one typed C symbol per function. No dynamic value crosses the boundary.
+- **JavaScript**: the file of a primitive is a module, imported by the modules that use the primitive. In the standalone `main.js`, its text is wrapped in a function that returns its functions: their names are known from the contract, and the compiler reads no JavaScript. `destroy` is looked up when the program starts.
+- **WebAssembly**: the loader keeps a table of the elements of the platform, and the program holds their indices. It decodes the strings from the memory of the program, and wraps each function given to the platform so that it calls back into the program.
+- **Native**: one typed C symbol per function of the contract. No dynamic value crosses the boundary. A function given to the platform is a generated function without captures, and its context.
 :::

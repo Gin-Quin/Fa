@@ -80,7 +80,7 @@ The rule that remains: **a name is always resolved lexically, and `self` is a pa
 
 `value = "Count: {count}"` must stay up to date in the child, so a property is not a copy. The parent gives the expression, the component reads its current value; `state count = initial` copies it once, as every copy does. The analyzer knows whether the expression reads a reactive place: a constant property is a plain value.
 
-Not decided: two-way binding (the child writes the parent's place).
+A property the component can write is a `mutable property` (3.9).
 
 ### 3.3 `mount { … }` instead of `function onMount`
 
@@ -90,7 +90,7 @@ Rejected: a function with a magic name; a `watch` block that reads nothing (it r
 
 ### 3.4 `- item` appends to the list being built
 
-A bare name in a literal is already the field shorthand (`{ name }`), so a child needs a mark. `- item` means "append to the list being built", so it works inside the `if`, `for` and `when` of a tree. The items fill the `children` property, typed by the component (`children: Array<Tab>` is checked).
+A bare name in a literal is already the field shorthand (`{ name }`), so a child needs a mark. `- item` means "append to the list being built", so it works inside the `if`, `for` and `when` of a tree. The items fill the `children` property, typed by the component (`children: Array<Tab>` is checked). What an element is and how received children are placed: 3.6 and 3.7.
 
 - No slot concept: a slot with parameters is a property holding a function.
 - `--` opens a comment, so a doubled dash drops a child silently: the compiler must warn.
@@ -145,6 +145,65 @@ What it costs:
 - A vocabulary of every HTML tag would be a hundred files of the same shape: generate it, or don't offer it.
 - The renderer is chosen at build time only. `provide` at the mount point, which allowed a choice at run time, has no use in the first version.
 - No imperative call from Fa to the host: focusing or measuring an element goes through a property (`focused = …`) or an event (`onResize = …`).
+
+### 3.6 An element is a value
+
+Decided by the lead on 2026-12-03, as the four that follow: the owner asked for the open points of the page to be specified.
+
+An element describes an instance (a component and the values of its properties) and creates one where it is placed. Its type is the name of its component (`Tab`), or `Element` for any element; a union of components is a union type.
+
+- It is placed with `- item`, given to a property, bound with `let`, returned by a function. Placing it twice creates two instances.
+- The properties of an element of a known component can be read, alive (`tab.title`): this is what makes `children: Array<Tab>` useful, and replaces the contexts that compound components need in React.
+- It refers to the reactive values its properties read and copies the other locals, like a `derived` value. It can't be stored in a `mutable`, `state` or module-level value, nor compared: a rule by category, not a lifetime analysis.
+
+| Alternative | Why not |
+| --- | --- |
+| An opaque fragment placed as a whole (Svelte's snippet, Solid's children) | No typed children, no reading of a child's properties: against the decision of 3.4. |
+| An element placed at most once (a unique value) | More rules, for a guarantee nothing needs: an element is a description. |
+| `Element<Tab>` as the type of a `Tab` element | Longer, and the name of a component is free in a type position. |
+
+### 3.7 Children are placed with `- item` and `- ...list`
+
+`children` is a property like the others: an `Array` of an element type, filled by the items only. A component places what it received with `- item` (any expression of an element type) and `- ...list`.
+
+- `...` is already the spread of a list literal; in the braces of an element `...value` alone is the spread of fields, so the dash is required.
+- Rejected: `- children` that would append one element or a list according to its type (the same line would mean two things); a `for` as the only way (three lines for the most common case).
+- `children` is alive. The component that placed the list follows it **by element**: an element written at a place of a tree is the same element as long as its part of the tree exists (the branch of its `if`, the iteration of its `for`), so no tree is compared.
+
+### 3.8 A `for` of a tree follows its collection's own identity
+
+By position for an `Array` or a range, by key for a `Map`, by value for a `Set`, by item for a `Pool`. Rows that keep a state of their own and are removed or reordered go in a `Pool` or a `Map`.
+
+- It is the rule of reactivity already: a read depends on the path it reads, and a pool's references are stable.
+- Rejected for now: a key written in the loop (Exact's `key=t.id`, Svelte's `(item.id)`, React's `key`). It adds syntax for what the choice of the collection already says. To reconsider if arrays of records with an identifier prove too common to move to a `Map`.
+
+### 3.9 `mutable property`: a property the component can write
+
+It designates a mutable place of the parent, as `use` does; with a default it can be left out, and the instance owns the value.
+
+| Alternative | Why not |
+| --- | --- |
+| A mark in the element (Svelte's `bind:value`) | A call of a function that `mutates` its argument has no mark in Fa: the declaration says it. One rule for both. |
+| A value and a function only (React: `value` and `onChange`) | Still possible, and right for an event; for a field that edits a value it is two properties and a lambda at every use. |
+| A `state property` | The place doesn't have to be reactive: being reactive is a property of the place. |
+
+It is an accessor over the place written in the element (a read and a write, evaluated in the parent's scope), not a stored address: nothing dangles when a collection moves its items.
+
+### 3.10 `render` holds one expression
+
+One element, or an `if` or a `when` whose branches are elements. Several roots would make "the element of a component" a list everywhere (insertion, the contract of a primitive); a container is written instead.
+
+### 3.11 The rest of a primitive's contract
+
+- `create()` takes nothing; every property function is then called once, in the order of the declarations. One path for the first value and for a change. Rejected: `create(properties)`, which gives two paths to write and to test.
+- A mutable property's function receives `set` as a third argument at each call.
+- `insert(element, child, before)` also moves; `remove(element, child)`; a part of a tree is built bottom-up and inserted last, removed by its root and destroyed child first.
+- `destroy` is optional. The compiler reads no JavaScript, so it is looked up when the program starts.
+- The types that cross are a closed list (booleans, numbers, strings, unions of literals, enumerations, optionals, objects and tuples and arrays of these, functions over these). A function given to the platform is not `async` and declares no `throws` nor `requires`.
+- `fa develop` checks what the platform gives; `fa build` trusts it.
+- On `wasm` the same JavaScript files are used, and the loader converts the values (a table of elements, strings decoded from the memory): the conversion is derived from the contract, which is why the contract is declarative. On `native`, one C function per function of the contract (`Text_value`), called like an `@extern` function; a function crosses as a C function pointer and a context.
+
+Known limits: on `native`, a property needs a C type, so no object but a `CStruct`, no array and no union of literals (an enumeration crosses as its `int32_t` position); two primitives of the same name in one program give the same C symbols. Both wait for the first native renderer.
 
 ## 4. No binding of JavaScript code in the language
 
@@ -228,16 +287,15 @@ To take:
 
 | Question | Note |
 | --- | --- |
-| The type that accepts any element, and how a component places the children it receives | Needed to write a container as a component. |
-| What `render` gives: one element, or several | The draft has one. |
-| Two-way binding of a property | A `mutates` parameter was once proposed. |
-| The rest of a primitive's contract | Destruction, the values an event gives, the functions of a native target, text measurement. To settle with the first renderer. |
+| How an application starts | What displays the root of a tree, and what makes a tree "displayed" for its `mount` blocks: an entry point that is a component, or a function of the prelude. The next thing to specify: nothing runs without it. |
 | A reference to an element | For what a property or an event can't say. |
 | The choice of a renderer at run time | Left out of the first version. |
 | The vocabulary itself | Which primitives, which properties; "author, then platform, then default". |
 | The test renderer and the test driver | A renderer that gives a text tree, on every target; the operations of §7. |
 | Prerendering at build time | Which target runs it; whether the compile-time interpreter can. |
 | Hot reloading | The documentation says reactive state survives a reload; what happens to instances is not specified. |
+| A key written in a `for` | Set aside in 3.8. |
+| The native contract beyond C types | The limits of 3.11. |
 
 ## 9. Sources
 

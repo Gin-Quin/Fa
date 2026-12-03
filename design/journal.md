@@ -404,3 +404,9 @@ Validated on `integrate/y` (full reference matrix): 1,663 passed, 0 failed; boun
 - **The specification** is `documentation/advanced/components.md`, with a section of the reference; nothing is implemented, and the page marks what is still open.
 - **` ```fa planned `** marks the code of a feature that is specified but not implemented yet (decided by the lead): the tests skip it, the website colors it.
 - The fifth base decision of 2026-12-02 (primitives written in Fa, connected with `provide`) is revised; `todo.md` has the new order of the work.
+
+## 2026-12-03, evening — Components: the four open points of the page are specified
+
+- At the owner's request, decided by the lead and written in `documentation/advanced/components.md`: an element is a value (its component's name as its type, `Element` for any), children are an `Array` of elements placed with `- item` and `- ...list`, a `mutable property` writes a place of the parent, and the contract of a primitive is complete (`create`, one function per property, `insert`, `remove`, an optional `destroy`, the types that cross, `wasm` and `native`).
+- Two rules came with them: `render` holds one expression, and a `for` of a tree follows the identity its collection gives its items (no key in the loop).
+- Still open, first: how an application starts (`design/components.md` §8).

@@ -62,3 +62,9 @@ async function startedBlock = () => {
 	let iterator = await task
 	console.log(iterator.toArray())
 }
+-- a pointer to a member holding no iterator is a C value (its union's
+-- argument is one, the member's payload is not)
+type Choice<Item> = Union { Empty, Value = { item: Item } }
+type Nothing = Choice<Iterator<Integer>>.Empty
+type Once = Pointer<Nothing>
+type Twice = Pointer<Once>

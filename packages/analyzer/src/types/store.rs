@@ -908,8 +908,20 @@ impl TypeStore {
 
 	/// Whether a value of type `ty` holds an iterator (`CL030`).
 	pub fn contains_iterator(&self, ty: TypeId) -> bool {
-		self.holds(ty, TypeFlags::HAS_ITERATOR, &mut |part| {
-			matches!(self.kind(part), TypeKind::Iterator(..))
+		self.first_holding_iterator(&[ty]).is_some()
+	}
+
+	/// The first of `types` whose values hold an iterator, in one walk
+	/// (each type visited once over all of them).
+	pub fn first_holding_iterator(&self, types: &[TypeId]) -> Option<usize> {
+		let mut seen = FxHashSet::default();
+		types.iter().position(|&ty| {
+			self.holds_in(
+				ty,
+				TypeFlags::HAS_ITERATOR,
+				&mut |part| matches!(self.kind(part), TypeKind::Iterator(..)),
+				&mut seen,
+			)
 		})
 	}
 

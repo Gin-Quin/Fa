@@ -477,18 +477,23 @@ impl Walker<'_> {
 	/// alive. `ty`, or `Unknown` (no cascade) when one does.
 	pub(super) fn check_c_value(&mut self, n: NodeId, ty: TypeId) -> TypeId {
 		let types = &self.s.types;
-		let mut holder = None;
-		if types.is_recovering(ty)
-			|| !types.holds(ty, TypeFlags::HAS_ITERATOR, &mut |part| {
-				let (TypeKind::Pointer(item) | TypeKind::CArray(item, _)) = types.kind(part) else {
-					return false;
-				};
-				holder = Some(part);
-				types.contains_iterator(item)
-			}) {
+		if types.is_recovering(ty) {
 			return ty;
 		}
-		let holder = holder.expect("the C type found");
+		// the C types it holds, then their items: two walks, not one per C type
+		let mut holders = Vec::new();
+		let mut items = Vec::new();
+		types.holds(ty, TypeFlags::HAS_ITERATOR, &mut |part| {
+			if let TypeKind::Pointer(item) | TypeKind::CArray(item, _) = types.kind(part) {
+				holders.push(part);
+				items.push(item);
+			}
+			false
+		});
+		let Some(index) = types.first_holding_iterator(&items) else {
+			return ty;
+		};
+		let holder = holders[index];
 		let message = format!(
 			"an iterator is never a C value: a `{}` can't hold one. Consume the iterator first, ex: `.toArray()`",
 			self.display(holder)

@@ -2272,7 +2272,14 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			let (items, length) = self.helper_array_parts(&self.builder, array)?;
 			self.helper_loop(&self.builder, function, length, |_, index| {
 				let pointer = self.item_pointer(items, item, index)?;
-				self.box_block(Slot { pointer, repr: item }, flag, copy)
+				self.box_block(
+					Slot {
+						pointer,
+						repr: item,
+					},
+					flag,
+					copy,
+				)
 			})?;
 		}
 		if !copy {

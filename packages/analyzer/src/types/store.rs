@@ -931,19 +931,18 @@ impl TypeStore {
 	/// fields, items, payloads, a shared handle's contents, through
 	/// recursive types (each type visited once).
 	pub fn holds(&self, ty: TypeId, part: &mut dyn FnMut(TypeId) -> bool) -> bool {
-		self.holds_in(ty, part, &mut Vec::new())
+		self.holds_in(ty, part, &mut FxHashSet::default())
 	}
 
 	fn holds_in(
 		&self,
 		ty: TypeId,
 		part: &mut dyn FnMut(TypeId) -> bool,
-		seen: &mut Vec<TypeId>,
+		seen: &mut FxHashSet<TypeId>,
 	) -> bool {
-		if ty.is_unset() || seen.contains(&ty) {
+		if ty.is_unset() || !seen.insert(ty) {
 			return false;
 		}
-		seen.push(ty);
 		if part(ty) {
 			return true;
 		}
@@ -961,9 +960,14 @@ impl TypeStore {
 			TypeKind::Object(shape) => {
 				(self.shape_fields(shape).iter()).any(|field| self.holds_in(field.ty, part, seen))
 			}
-			TypeKind::NamedUnion(nominal, _) | TypeKind::Member(nominal, _) => {
+			TypeKind::Member(nominal, index) => {
+				self.holds_in(self.payload(nominal, index), part, seen)
+			}
+			TypeKind::NamedUnion(nominal, mask) => {
 				let count = self.sym_list(self.nominal(nominal).members).len() as u16;
-				(0..count).any(|index| self.holds_in(self.payload(nominal, index), part, seen))
+				(0..count)
+					.filter(|&index| self.mask_has(mask, index))
+					.any(|index| self.holds_in(self.payload(nominal, index), part, seen))
 			}
 			_ => false,
 		}

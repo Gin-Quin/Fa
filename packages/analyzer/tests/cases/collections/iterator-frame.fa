@@ -29,6 +29,11 @@ function intoClosure = () mutates readers => {
 	let mapped = numbers.values().map((item) => item + offset).toArray()
 	readers.push(() => mapped.length)
 }
+-- a union member holds its own payload only
+type Choice<Item> = Union { Empty, Held = { item: Item } }
+function makeEmpty = () => Choice<Iterator<Integer>>.Empty
+function makeNumber = (): Choice<Integer> => Choice<Integer>.Held { item = 1 }
+console.log(makeEmpty(), makeNumber()) -- prints: Choice.Empty Choice.Held { item = 1 }
 intoModuleList() -- prints: drop 1
 viaGeneric() -- prints: drop 3
 viaField() -- prints: drop 2

@@ -224,6 +224,20 @@ for first in moduleValues {
 		}
 		alias = 3 -- error: REF021
 	}
+	-- a local function nested in the closure writes the copy through an alias made from it (review round 5)
+	moduleReaders.push(Reader { read = () => {
+		mutable local = 20
+		mutable use alias = local
+		if first > 0 {
+			reuse alias = first
+		}
+		use final = alias
+		function bump = () mutates moduleValues[..] => {
+			final += 1
+		}
+		bump() -- error: REF021
+		final
+	} })
 }
 for index in 0..1 {
 	use point = moduleHolder.point

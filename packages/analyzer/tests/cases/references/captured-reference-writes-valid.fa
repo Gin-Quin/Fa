@@ -5,6 +5,7 @@
 -- prints: 2101 42
 -- prints: 11 12 12
 -- prints: 21 21 51
+-- prints: 21 21
 function nonescaping = (values: Array<Integer>) throws IndexError mutates values => {
 	for value in values {
 		function bump = () => {
@@ -98,6 +99,21 @@ function reseatedInLoop = (): Counter => {
 		local
 	} }
 }
+function reseatedNested = (): Counter => {
+	mutable holder = { first = 10 }
+	use first = holder.first
+	Counter { read = () => {
+		mutable local = 20
+		mutable use alias = first
+		reuse alias = local
+		use final = alias
+		function bump = () => {
+			final += 1
+		}
+		bump()
+		final
+	} }
+}
 -- a module-level value is not captured: an escaping closure writes it, not a copy
 mutable counter = 10
 let counting = { read = () => {
@@ -108,3 +124,5 @@ try await main()
 console.log(counting.read(), counting.read(), counter)
 let reseatedCounter = reseated()
 console.log(reseatedCounter.read(), reseatedCounter.read(), reseatedInLoop().read())
+let nestedCounter = reseatedNested()
+console.log(nestedCounter.read(), nestedCounter.read())

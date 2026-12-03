@@ -2035,6 +2035,8 @@ impl Walker<'_> {
 	/// `start do` block) on the places it captures and on module-level
 	/// values, where it runs: at `n`.
 	pub(crate) fn apply_closure_effects(&mut self, closure: NodeId, n: NodeId) {
+		let lambda = (self.a.functions.get(&closure)).map_or(closure, |info| info.lambda);
+		self.replay_reference_writes(lambda, Some(n));
 		if let Some(entries) = self.closure_effects.get(&closure).cloned() {
 			for entry in entries {
 				self.record(EffectEntry {
@@ -2043,6 +2045,25 @@ impl Walker<'_> {
 					..entry
 				});
 			}
+		}
+	}
+
+	/// The writes of a function walked in a body of its own (`lambda`)
+	/// through references, where it runs (`at`, a call) or is created: through
+	/// a reference the function being walked captures, or made from one, they
+	/// write its copy too, whatever storage the place's root is.
+	pub(crate) fn replay_reference_writes(&mut self, lambda: NodeId, at: Option<NodeId>) {
+		let Some(writes) = self.closure_writes.get(&lambda) else {
+			return;
+		};
+		let replayed: Vec<(SymbolId, NodeId)> = writes
+			.iter()
+			.filter_map(|&(symbol, write)| {
+				Some((self.captured_origin(symbol)?, at.unwrap_or(write)))
+			})
+			.collect();
+		if let Some(cx) = self.body.functions.last_mut() {
+			cx.captured_writes.extend(replayed);
 		}
 	}
 

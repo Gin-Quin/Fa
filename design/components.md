@@ -175,7 +175,8 @@ An element describes an instance (a component and the values of its properties) 
 By position for an `Array` or a range, by key for a `Map`, by value for a `Set`, by item for a `Pool`. Rows that keep a state of their own and are removed or reordered go in a `Pool` or a `Map`.
 
 - It is the rule of reactivity already: a read depends on the path it reads, and a pool's references are stable.
-- Rejected for now: a key written in the loop (Exact's `key=t.id`, Svelte's `(item.id)`, React's `key`). It adds syntax for what the choice of the collection already says. To reconsider if arrays of records with an identifier prove too common to move to a `Map`.
+- Rejected for now: a key written in the loop (Exact's `key=t.id`, Svelte's `(item.id)`, React's `key`). It adds syntax for what the choice of the collection already says.
+- Validated by the owner on 2026-12-03, with the way out if arrays of records with an identifier prove too common to move to a `Map`: **an iterator over an array that gives `(key, value)` pairs**, for instance `for (id, todo) in todos.keyedBy((todo) => todo.id)`. A `for` of a tree over it keeps its instances by key, as over a `Map`; elsewhere it is an ordinary iterator of pairs. A method, not syntax. Not specified: its name, what two items with the same key do.
 
 ### 3.9 `mutable property`: a property the component can write
 
@@ -294,7 +295,7 @@ To take:
 | The test renderer and the test driver | A renderer that gives a text tree, on every target; the operations of §7. |
 | Prerendering at build time | Which target runs it; whether the compile-time interpreter can. |
 | Hot reloading | The documentation says reactive state survives a reload; what happens to instances is not specified. |
-| A key written in a `for` | Set aside in 3.8. |
+| An iterator of `(key, value)` pairs over an array | The owner's way out for keyed rows in an `Array` (3.8); to specify when the need shows. |
 | The native contract beyond C types | The limits of 3.11. |
 
 ## 9. Sources

@@ -66,8 +66,9 @@ pub(crate) enum Cleanup<'ctx> {
 	Shallow(PointerValue<'ctx>, IntValue<'ctx>),
 	/// A `watch` block, disposed at the end of its scope.
 	Dispose(PointerValue<'ctx>),
-	/// The box of a union parameter a started task borrows, copied for it
-	/// when its flag is set (`initial_suspend`): freed, its data not owned.
+	/// The box of a union parameter (or the variadic array) a started task
+	/// borrows, copied for it when its flag is set (`initial_suspend`):
+	/// freed, its data not owned.
 	BoxBlock(Slot<'ctx>, PointerValue<'ctx>),
 }
 
@@ -2206,13 +2207,18 @@ impl<'ctx> Lowering<'_, 'ctx> {
 
 	/// The box of a union parameter that a started task borrows, in `slot`
 	/// (the flag set: `initial_suspend`): its block copied for the task
-	/// (`copy`), or that copy freed (`fa.box_block`).
+	/// (`copy`), or that copy freed (`fa.box_block`). A variadic array, its
+	/// starter's statement's, is copied likewise with its union items'
+	/// boxes.
 	pub(crate) fn box_block(
 		&self,
 		slot: Slot<'ctx>,
 		flag: PointerValue<'ctx>,
 		copy: bool,
 	) -> Result<(), Error> {
+		if let Repr::Array(item_type) = slot.repr {
+			return self.array_block(slot, item_type, flag, copy);
+		}
 		let function = self.module.get_function("fa.box_block").unwrap_or_else(|| {
 			let (pointer, bool) = (self.pointer_type(), self.context.bool_type());
 			let r#type = pointer.fn_type(&[pointer.into(), bool.into(), bool.into()], false);
@@ -2228,6 +2234,52 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let copy = self.context.bool_type().const_int(u64::from(copy), false);
 		let block = self.call_value(function, &[pointer.into(), owned.into(), copy.into()])?;
 		self.builder.build_store(slot.pointer, block)?;
+		Ok(())
+	}
+
+	/// The variadic array of [`Self::box_block`] when its flag is set: a
+	/// copy of its items' bits, each union item's block copied, or freed.
+	fn array_block(
+		&self,
+		slot: Slot<'ctx>,
+		item_type: TypeId,
+		flag: PointerValue<'ctx>,
+		copy: bool,
+	) -> Result<(), Error> {
+		let item = self.item_repr(item_type, NodeId::new(0))?;
+		let size = self.item_size_const(item);
+		let function = self.frame().function;
+		let join = self.append_block("array_block_end");
+		let owned = self
+			.builder
+			.build_load(self.context.bool_type(), flag, "")?;
+		self.helper_when(&self.builder, function, owned.into_int_value(), |builder| {
+			builder.build_unconditional_branch(join)?;
+			Ok(())
+		})?;
+		let mut array = self
+			.builder
+			.build_load(self.pointer_type(), slot.pointer, "")?;
+		if copy {
+			array = self.call_value(
+				self.runtime.function("fa_array_copy")?,
+				&[array.into(), size.into()],
+			)?;
+			self.builder.build_store(slot.pointer, array)?;
+		}
+		let array = array.into_pointer_value();
+		if item == Repr::Union {
+			let (items, length) = self.helper_array_parts(&self.builder, array)?;
+			self.helper_loop(&self.builder, function, length, |_, index| {
+				let pointer = self.item_pointer(items, item, index)?;
+				self.box_block(Slot { pointer, repr: item }, flag, copy)
+			})?;
+		}
+		if !copy {
+			self.call_runtime("fa_array_free", &[array.into(), size.into()])?;
+		}
+		self.builder.build_unconditional_branch(join)?;
+		self.builder.position_at_end(join);
 		Ok(())
 	}
 

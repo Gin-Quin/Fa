@@ -3,7 +3,8 @@
 -- its owner destroys it once, at its end; a temporary converted for a call
 -- is destroyed at the end of the call's statement; a value moved into a
 -- union is owned by the union and destroyed with it, once; the same through
--- a function value and for the items a built-in lends to its callback
+-- a function value (awaited across a suspension when `async`) and for the
+-- items a built-in lends to its callback
 type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
 function one = (value: Resource | Integer): Integer => if value is Resource { value.value } else { value }
 function count = (...values: Resource | Integer): Integer => values.length
@@ -28,6 +29,13 @@ local()
 type Reader = (value: Resource | Integer) => Integer
 function invoke = (read: Reader, resource: Resource): Integer => read(resource)
 console.log(invoke(if kept.value > 0 { one } else { maybe2 }, kept))
+type Waiter = async (value: Resource | Integer) => Integer
+async function waited = (value: Resource | Integer): Integer => {
+	await Task.yield()
+	one(value) + 1
+}
+async function wait = (read: Waiter, resource: Resource): Integer => await read(resource)
+console.log(await wait(waited, kept))
 let resources = [Resource { value = 12 }]
 console.log(resources.some((resource: Resource | Integer) => one(resource) > 20), resources.map((resource: Resource | String) => if resource is Resource { resource.value } else { 0 }))
 console.log(kept.value)
@@ -43,6 +51,7 @@ console.log(kept.value)
 -- prints: drop 11
 -- prints: drop 10
 -- prints: 7
+-- prints: 8
 -- prints: false [12]
 -- prints: 7
 -- prints: drop 12

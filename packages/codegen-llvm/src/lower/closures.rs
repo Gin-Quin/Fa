@@ -1373,6 +1373,28 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		self.call_closure_lending(closure, ty, arguments, &[], node)
 	}
 
+	/// An argument of a call through a value of the function type `ty`,
+	/// converted to its parameter's representation: lent to a union
+	/// parameter that borrows it (`lend_box`), as a direct call does, unless
+	/// a started call outlives this frame.
+	pub(crate) fn function_value_argument(
+		&self,
+		ty: TypeId,
+		position: usize,
+		argument: Val<'ctx>,
+		repr: Repr,
+		node: NodeId,
+	) -> Result<Val<'ctx>, Error> {
+		let lent = match self.callee_owns_parameter(ty, position) || self.is_started_call(node) {
+			true => None,
+			false => self.lend_box(argument, repr)?,
+		};
+		match lent {
+			Some(lent) => Ok(lent),
+			None => self.convert(argument, repr, node.index()),
+		}
+	}
+
 	/// `call_closure` where some arguments are places (`places`, by
 	/// position) that a borrowed parameter may see directly.
 	pub(crate) fn call_closure_lending(
@@ -1432,15 +1454,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				lowered.push(pointer.into());
 				continue;
 			}
-			// a value lent to a union parameter that borrows it, as a direct call does
-			let lent = match self.callee_owns_parameter(ty, position) {
-				true => None,
-				false => self.lend_box(*argument, *repr)?,
-			};
-			let argument = match lent {
-				Some(lent) => lent,
-				None => self.convert(*argument, *repr, node.index())?,
-			};
+			let argument = self.function_value_argument(ty, position, *argument, *repr, node)?;
 			lowered.push(argument.value.expect("an argument").into());
 		}
 		let return_slot = if self.uses_return_slot(ret) {

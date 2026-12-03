@@ -207,7 +207,13 @@ impl Walker<'_> {
 					arguments: vec![crate::analysis::Argument::Given(value)],
 				},
 			);
-			w.s.types.pointer(pointed)
+			let pointer = w.s.types.pointer(pointed);
+			// an expectation already refused: reported there
+			if expected.is_some_and(|ty| w.s.types.is_recovering(ty)) {
+				pointer
+			} else {
+				w.check_c_value(n, pointer)
+			}
 		});
 		Some(ty)
 	}
@@ -274,7 +280,10 @@ impl Walker<'_> {
 		if text == "Pointer" {
 			self.require_foreign_file(n, "Pointer");
 			return self.memo(n, |w| match (item, arguments.len()) {
-				(Some(item), 1) if !w.s.types.is_recovering(item) => w.s.types.pointer(item),
+				(Some(item), 1) if !w.s.types.is_recovering(item) => {
+					let pointer = w.s.types.pointer(item);
+					w.check_c_value(n, pointer)
+				}
 				(Some(_), 1) => TypeId::UNKNOWN,
 				_ => {
 					let diagnostic = w.diagnostic(
@@ -312,7 +321,8 @@ impl Walker<'_> {
 				w.report(diagnostic);
 				return TypeId::UNKNOWN;
 			};
-			w.s.types.c_array(item, count)
+			let array = w.s.types.c_array(item, count);
+			w.check_c_value(n, array)
 		})
 	}
 
@@ -460,6 +470,37 @@ impl Walker<'_> {
 			}
 			_ => (ty, false),
 		}
+	}
+
+	/// `FFI009`: a `Pointer` or a `CArray` in `ty` (and so a `CStruct`
+	/// field) never holds an iterator: C can't keep the collection it reads
+	/// alive. `ty`, or `Unknown` (no cascade) when one does.
+	pub(super) fn check_c_value(&mut self, n: NodeId, ty: TypeId) -> TypeId {
+		let types = &self.s.types;
+		if types.is_recovering(ty) {
+			return ty;
+		}
+		// the C types it holds, then their items: two walks, not one per C type
+		let mut holders = Vec::new();
+		let mut items = Vec::new();
+		types.holds(ty, TypeFlags::HAS_ITERATOR, &mut |part| {
+			if let TypeKind::Pointer(item) | TypeKind::CArray(item, _) = types.kind(part) {
+				holders.push(part);
+				items.push(item);
+			}
+			false
+		});
+		let Some(index) = types.first_holding_iterator(&items) else {
+			return ty;
+		};
+		let holder = holders[index];
+		let message = format!(
+			"an iterator is never a C value: a `{}` can't hold one. Consume the iterator first, ex: `.toArray()`",
+			self.display(holder)
+		);
+		let diagnostic = self.diagnostic(&FFI009, n, message);
+		self.report(diagnostic);
+		TypeId::UNKNOWN
 	}
 
 	/// `FFI009`: the fields of a `CStruct` have C types.

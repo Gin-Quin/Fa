@@ -1,0 +1,21 @@
+-- The twins of parameter-missing-field-default-errors.fa: the value made in
+-- the body, a `let` pattern's default of a missing field, and a parameter's
+-- default of an optional field.
+type Failure = Errors { Failed }
+function failing = (fail: Boolean): Integer throws Failure => {
+	if fail {
+		throw Failure.Failed
+	}
+	5
+}
+type First = { value: Integer }
+type Optional = { value: Integer? }
+function inBody = ({ value }: First): Integer throws Failure => {
+	let missing = try failing(false)
+	value + missing
+}
+function optional = ({ value = 7 }: Optional): Integer => value
+let { value, missing = 3 } = First { value = 1 }
+console.log(try inBody(First { value = 1 })) -- prints: 6
+console.log(optional(Optional { value = none }), optional(Optional { value = 2 })) -- prints: 7 2
+console.log(value, missing) -- prints: 1 3

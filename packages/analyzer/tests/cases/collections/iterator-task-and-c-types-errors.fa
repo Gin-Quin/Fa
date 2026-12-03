@@ -1,0 +1,70 @@
+-- analysis-target: native
+-- file: main.foreign.fa
+-- A task holds what its result holds, and an iterator is never a C value:
+-- `CArray`, `Pointer` (and so `CStruct` fields) refuse a type holding one
+-- (FFI009), and a generic `Pointer` or `CArray` holding one never leaves
+-- its frame (CL030).
+type Resource = { value: Integer, function destroy = (self) => console.log("drop {self.value}") }
+let numbers = [1, 2, 3]
+-- a task whose result is an iterator
+function begin = () => start numbers.values() -- error: CL030
+mutable tasks: Array<Task<Array<Integer>>> = []
+-- a fixed array of iterators
+mutable fixed: CArray<Iterator<Integer>, 1> = [numbers.values()] -- error: FFI009
+function intoFixed = () => {
+	let held: CArray<Array<Iterator<Integer>>, 1> = [[numbers.values()]] -- error: FFI009, CL030
+}
+-- a pointer to an iterator, written or inferred
+function pointTo = (): Pointer<Iterator<Integer>> => { -- error: FFI009
+	let resource = Resource { value = 10 }
+	Pointer.allocate(numbers.values().map((item) => item + resource.value))
+}
+function pointToInferred = () => {
+	let pointer = Pointer.allocate(numbers.values()) -- error: FFI009
+	pointer.free()
+}
+-- a C structure field pointing to one
+type Handle = CStruct { iterator: Pointer<Iterator<Integer>> } -- error: FFI009
+-- a generic pointer, array or task holding one, returned from its frame
+function box = <Item>(value: Item): Pointer<Item> => Pointer.allocate(value)
+function boxIterator = () => {
+	let pointer = box(numbers.values()) -- error: CL030
+	pointer.free()
+}
+function hold = <Item>(value: Item): CArray<Item, 1> => [value]
+function holdIterator = () => {
+	let fixed = hold(numbers.values()) -- error: CL030
+	console.log(fixed.length)
+}
+function startIterator = <Item>(value: Item): Task<Item> => start identity(value)
+function identity = <Item>(value: Item): Item => value
+function startedIterator = () => {
+	let iterator = numbers.values()
+	startIterator(iterator) -- error: CL030
+}
+-- a generic alias or C structure applied to an iterator is a C type holding one
+type Address<Item> = Pointer<Item>
+type Fixed<Item> = CArray<Item, 1>
+type Held<Item> = CStruct { pointer: Pointer<Item> }
+function throughAliases = () => {
+	let pointer: Address<Iterator<Integer>> = Pointer.allocate(numbers.values()) -- error: FFI009
+	pointer.free()
+	let fixed: Fixed<Iterator<Integer>> = [numbers.values()] -- error: FFI009
+	let held = Held<Iterator<Integer>> { pointer = Pointer.allocate(numbers.values()) } -- error: FFI009
+	held.pointer.free()
+}
+-- a started block's frame ends before its task gives the result
+async function startedBlock = () => {
+	let task = start do { -- error: CL030
+		let resource = Resource { value = 10 }
+		numbers.values().map((item) => item + resource.value)
+	}
+	let iterator = await task
+	console.log(iterator.toArray())
+}
+-- a pointer to a member holding no iterator is a C value (its union's
+-- argument is one, the member's payload is not)
+type Choice<Item> = Union { Empty, Value = { item: Item } }
+type Nothing = Choice<Iterator<Integer>>.Empty
+type Once = Pointer<Nothing>
+type Twice = Pointer<Once>

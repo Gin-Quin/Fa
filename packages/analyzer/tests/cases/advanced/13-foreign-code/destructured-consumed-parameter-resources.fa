@@ -261,7 +261,7 @@ console.log(await insideDefault(MaybeHeld { task = start compute(250), handle = 
 -- prints: 251
 -- a later default reads an earlier binding, never takes it
 type Boxed = { handle: Handle }
-type Reading = { task: Task<Integer>, boxed: Boxed }
+type Reading = { task: Task<Integer>, boxed: Boxed, descriptor: Int32? }
 function reading = (
 	{ boxed { handle }, descriptor = handle.descriptor + 1, task }: Reading
 ): Task<Integer> => {
@@ -269,7 +269,7 @@ function reading = (
 	task
 }
 let boxed = Boxed { handle = Handle { descriptor = 39 } }
-console.log(await reading(Reading { task = start compute(260), boxed })) -- prints: 40 39
+console.log(await reading(Reading { task = start compute(260), boxed, descriptor = none })) -- prints: 40 39
 -- prints: closed 39
 -- prints: 261
 -- a whole resource bound by name is taken whole: the binding owns it

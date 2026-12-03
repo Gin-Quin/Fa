@@ -12,11 +12,11 @@ function failing = (fail: Boolean): Integer throws Failure => {
 	}
 	1
 }
-type Second = { task: Task<Integer>, handle: Handle }
+type Second = { task: Task<Integer>, handle: Handle, count: Integer? }
 type First = { task: Task<Integer>, count: Integer? }
 type Inner = { count: Integer? }
 type Nested = { task: Task<Integer>, inner: Inner }
-function second = (descriptor: Int32): Second => Second { task = start compute(), handle = Handle { descriptor } }
+function second = (descriptor: Int32): Second => Second { task = start compute(), handle = Handle { descriptor }, count = none }
 function direct = (count: Integer = try failing(true), later: Second): Integer throws Failure => count + later.handle.descriptor
 console.log(direct(later = second(1)) catch _error => -1)
 -- prints: closed 1

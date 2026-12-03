@@ -291,10 +291,12 @@ impl Walker<'_> {
 				w.report(diagnostic);
 			}
 			w.record_instantiation(n, &bindings);
-			if let Some(logic) = logic {
-				return w.apply_type_logic(n, symbol, logic, &bindings);
-			}
-			w.instantiate(generic, &bindings)
+			let instance = match logic {
+				Some(logic) => w.apply_type_logic(n, symbol, logic, &bindings),
+				None => w.instantiate(generic, &bindings),
+			};
+			// `Address<Iterator<Integer>>`, `Address<Item>` being `Pointer<Item>`
+			w.check_c_value(n, instance)
 		})
 	}
 

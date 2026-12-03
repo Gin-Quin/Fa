@@ -715,6 +715,8 @@ impl Walker<'_> {
 			} else {
 				w.s.types.widen(result)
 			};
+			// the block's frame ends before its task gives the result
+			w.iterator_leaves_frame(n, result, "returned from a started block");
 			w.task_type(result, throws)
 		})
 	}

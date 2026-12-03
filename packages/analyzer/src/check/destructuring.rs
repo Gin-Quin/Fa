@@ -48,12 +48,12 @@ pub(super) struct PatternNames {
 }
 
 /// A default of a parameter's pattern, checked after the signature: the
-/// value, the field's nonoptional type, whether the parameter is consumed,
+/// value, the field's nonoptional type (`None`: a missing field), whether the parameter is consumed,
 /// and how many symbols of the function's scope it sees (the parameters
 /// and bindings before it).
 pub(super) struct PatternDefault {
 	pub(super) default: NodeId,
-	pub(super) expected: TypeId,
+	pub(super) expected: Option<TypeId>,
 	pub(super) consumed: bool,
 	pub(super) visible: usize,
 }
@@ -556,23 +556,23 @@ impl Walker<'_> {
 				.copied();
 			let field_ty = found.map_or(TypeId::UNKNOWN, |entry| entry.ty);
 			let bound_ty = match (found, field.default) {
-				(Some(_), Some(default)) => {
-					let expected = self.without_none(field_ty);
+				(found, Some(default)) => {
+					// a missing field's: refused in a parameter's pattern (below)
+					let expected = found.map(|_| self.without_none(field_ty));
 					let visible = self.a.symbols.scope(self.body.scope).symbols.len();
 					match &mut names.deferred {
-						Some(deferred) => deferred.push(PatternDefault {
-							default,
-							expected,
-							consumed: names.consumed,
-							visible,
-						}),
-						None => {
-							self.check_field_default(default, Some(expected), names.consumed);
+						Some(deferred) => {
+							deferred.push(PatternDefault {
+								default,
+								expected,
+								consumed: names.consumed,
+								visible,
+							});
+							expected.unwrap_or(TypeId::UNKNOWN)
 						}
+						None => self.check_field_default(default, expected, names.consumed),
 					}
-					expected
 				}
-				(None, Some(default)) => self.check_field_default(default, None, names.consumed),
 				(Some(_), None) => field_ty,
 				(None, None) => TypeId::UNKNOWN,
 			};
@@ -604,6 +604,7 @@ impl Walker<'_> {
 		if let Some(rest) = rest {
 			self.destructure(rest, rest_ty, kind, None, names);
 		}
+		let parameter = names.deferred.is_some();
 		self.memo(pattern, |w| {
 			if object.is_none() && !recovering {
 				if w.has_none(ty) {
@@ -620,11 +621,14 @@ impl Walker<'_> {
 			let mut infos = Vec::with_capacity(elements.len());
 			for &(field, found, field_ty, symbol) in &elements {
 				let text = w.tree.name(field.name).to_string();
-				if found.is_none() && field.default.is_none() && object.is_some() {
-					let message = format!(
-						"`{text}` is not a field of `{}`: give it a default, ex: `{text} = …`",
-						w.display(ty)
-					);
+				// a parameter's default of a missing field would always apply
+				if found.is_none() && (field.default.is_none() || parameter) && object.is_some() {
+					let fix = if parameter {
+						format!("a parameter's pattern binds its type's fields: create it in the body instead (`let {text} = …`)")
+					} else {
+						format!("give it a default, ex: `{text} = …`")
+					};
+					let message = format!("`{text}` is not a field of `{}`: {fix}", w.display(ty));
 					let diagnostic =
 						w.diagnostic_at(&E_DST_3, syntax::name_span(field.name), message);
 					w.report(diagnostic);

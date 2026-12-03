@@ -104,6 +104,7 @@ mutable vertices: Array<Vertex> = []
 
 - A `CStruct` type is nominal: two `CStruct` types with the same fields are different types, like two C `struct`s.
 - Its fields have C types: numbers, `std.c` types, `CStruct`, `CArray`, and `Pointer` (a `CStruct` with a `Pointer` field can only be used in foreign files).
+- An iterator is never a C value: a `CArray` or a `Pointer` of a type holding one is an error (`FFI009`), so no `CStruct` field holds one. Collect it first with `toArray()`.
 - An `Array` of a `CStruct` is a C array: it is passed to C, or to a GPU API, without any copy.
 
 ## Pointers

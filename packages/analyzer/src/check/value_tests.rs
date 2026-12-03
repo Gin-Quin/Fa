@@ -176,3 +176,21 @@ fn tuples_index_with_literals() {
 		"Tuple<Integer, String>"
 	);
 }
+
+#[test]
+fn a_parameter_pattern_makes_a_missing_field_in_the_body() {
+	let message = |source: &str| {
+		let (session, file) = analyze_source(source);
+		let diagnostics = session.diagnostics(file);
+		assert_eq!(diagnostics.len(), 1, "{source}\n{diagnostics:#?}");
+		diagnostics[0].message.clone()
+	};
+	let declaration = "type First = { value: Integer }\n";
+	let body_fix = "create it in the body instead (`let missing = …`)";
+	for pattern in ["{ missing }", "{ missing = 1 }"] {
+		let source = format!("{declaration}function read = ({pattern}: First): Integer => missing");
+		assert!(message(&source).contains(body_fix), "{source}");
+	}
+	let source = format!("{declaration}let {{ missing }} = First {{ value = 1 }}");
+	assert!(message(&source).contains("give it a default, ex: `missing = …`"));
+}

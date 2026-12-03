@@ -1,0 +1,28 @@
+-- In a parameter's pattern, a default of a field the parameter's type
+-- doesn't have would always apply, its effects outside the function:
+-- refused (E-DST-3), the value is made in the body. A `let` pattern keeps it
+-- (parameter-missing-field-default.fa).
+type Failure = Errors { Failed }
+function failing = (): Integer throws Failure => throw Failure.Failed
+type First = { value: Integer }
+type Outer = { inner: First }
+mutable stash = 0
+function bump = (): Integer mutates stash => {
+	stash += 1
+	stash
+}
+function absent = ({ missing = try failing() }: First): Integer => { -- error: E-DST-3
+	missing
+}
+function absentDeclared = ({ missing = try failing() }: First): Integer throws Failure => { -- error: E-DST-3
+	missing
+}
+function mutating = ({ missing = bump() }: First): Integer => missing -- error: E-DST-3
+function nested = ({ inner { missing = 1 } }: Outer): Integer => missing -- error: E-DST-3
+function lambdaParameter = (): Integer => {
+	function read = ({ missing = 2 }: First): Integer => missing -- error: E-DST-3
+	read(First { value = 1 })
+}
+function viaLambda = (): Array<Integer> => {
+	[First { value = 1 }].map(({ missing = 2 }: First) => missing) -- error: E-DST-3
+}

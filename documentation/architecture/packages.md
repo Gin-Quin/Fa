@@ -123,12 +123,42 @@ An application can be compiled for several targets at once:
 | `web` | JavaScript for the browser |
 | `bun` | JavaScript for the server, running on [Bun](https://bun.sh) (the default server runtime) |
 | `node` | JavaScript for the server, running on [Node.js](https://nodejs.org) |
-| `native` | a native binary |
+| `native` | a native binary for the machine running the compiler |
+| `native-linux`, `native-windows`, `native-macos` | a native binary for another operating system: see [cross-compilation](#cross-compilation) |
 | `wasm` | WebAssembly |
 
 On `web`, `arguments` is empty: a browser page has no command-line arguments. A page also cannot report a deadlock when its event loop becomes idle, because it has no process-exit hook. Tests that require command-line arguments or a deadlock report do not apply to this target.
 
 When the configuration doesn't list any target, the application is compiled for `web`, `bun` and `native`.
+
+### Cross-compilation
+
+Like Zig, Fa **cross-compiles out of the box**: from any machine, you can build native binaries for Windows, Linux and macOS. There is no extra toolchain, SDK or Docker image to install: the `fa` tool bundles everything it needs.
+
+A native target is named `native-<os>`, optionally followed by a CPU architecture, `x64` (the default) or `arm64`:
+
+| Target | Output |
+|---|---|
+| `native-linux` | a Linux binary (`x64`) |
+| `native-windows` | a Windows binary (`x64`), with the `.exe` extension |
+| `native-macos` | a macOS binary (`x64`) |
+| `native-linux-arm64`, `native-windows-arm64`, `native-macos-arm64` | the same, for ARM processors |
+
+```bash
+fa build --target=native-windows
+fa build --target=native-linux-arm64
+```
+
+```fa
+export = {
+	name = "scores"
+	targets = ["native-linux", "native-windows", "native-macos-arm64"]
+}
+```
+
+Each binary is written to `build/<target>/`, for example `build/native-windows/scores.exe`. `native` alone is an alias for the target matching the machine that runs the compiler.
+
+Inside the code, `target` is the name of the target being compiled, so a platform-specific branch is selected with [`@if`](/advanced/metaprogramming) and the other platforms are not compiled at all.
 
 :::tip
 Depending on the chosen targets, some features may or may not be available. Using a feature that a selected target doesn't support is a compile error.

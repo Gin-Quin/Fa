@@ -37,6 +37,9 @@ const LANGUAGE_NAMES: Record<string, string> = {
 	c: "C",
 	cpp: "C++",
 	csharp: "C#",
+	dart: "Dart",
+	dioxus: "Dioxus",
+	flutter: "Flutter",
 	go: "Go",
 	java: "Java",
 	js: "JavaScript",
@@ -45,8 +48,10 @@ const LANGUAGE_NAMES: Record<string, string> = {
 	python: "Python",
 	rs: "Rust",
 	rust: "Rust",
+	svelte: "Svelte",
 	toml: "TOML",
 	ts: "TypeScript",
+	tsx: "React",
 	typescript: "TypeScript",
 	yaml: "YAML",
 };
@@ -56,6 +61,9 @@ const LANGUAGE_ALIASES: Record<string, string> = {
 	ts: "typescript",
 	rs: "rust",
 	sh: "bash",
+	// a framework names its block, and is highlighted as its language
+	flutter: "dart",
+	dioxus: "rust",
 };
 
 /**
@@ -63,6 +71,12 @@ const LANGUAGE_ALIASES: Record<string, string> = {
  * for the contributors and the AI agents who read the Markdown files, not for the website.
  */
 const IMPLEMENTATION = "implementation";
+
+/** A `:::tabs` … `:::` container shows one of its code blocks at a time, with a tab per language. */
+const TABS = "tabs";
+const TABS_CLASS = "code-tabs";
+const FORMULA = "formula";
+const FRACTION = "fraction";
 
 /**
  * Removes the implementation details, turns `:::tip` … `:::` containers into callouts, and puts
@@ -77,6 +91,27 @@ function remarkCallouts(source: string) {
 					parent.children.splice(index, 1);
 					return [SKIP, index];
 				}
+				return;
+			}
+			if (node.type === "containerDirective" && (node.name === TABS || node.name === FORMULA)) {
+				node.data = {
+					hName: "div",
+					hProperties: { className: [node.name === TABS ? TABS_CLASS : FORMULA] },
+				};
+				return;
+			}
+			if (node.type === "textDirective" && node.name === FRACTION) {
+				// `:fraction[top / bottom]` is drawn as a stacked fraction
+				const label = node.children.map((child) => ("value" in child ? child.value : "")).join("");
+				node.data = {
+					hName: "span",
+					hProperties: { className: [FRACTION], role: "math", ariaLabel: label },
+				};
+				node.children = label.split(" / ").map((value) => ({
+					type: "emphasis",
+					data: { hName: "span" },
+					children: [{ type: "text", value }],
+				}));
 				return;
 			}
 			if (node.type === "containerDirective") {
@@ -166,7 +201,10 @@ function rehypeHeadings(result: { title: string; toc: TocEntry[]; sections: Page
 	};
 }
 
-/** Highlights the code blocks with Shiki, and wraps them in a frame with their language and a copy button. */
+/**
+ * Highlights the code blocks with Shiki, wraps them in a frame with their language and a copy button,
+ * and gives their tabs to the `:::tabs` containers.
+ */
 function rehypeCode() {
 	return async (tree: HastRoot) => {
 		const highlighter = await getHighlighter();
@@ -233,6 +271,69 @@ function rehypeCode() {
 				],
 			};
 		}
+
+		// the numbers and the operators of a formula get their own colors
+		visit(tree, "element", (node) => {
+			if (!(node.properties.className as string[] | undefined)?.includes(FORMULA)) {
+				return;
+			}
+			visit(node, "text", (text, index, parent) => {
+				if (!parent || index === undefined) {
+					return;
+				}
+				const parts = text.value.split(/(\d[\d,]*|[=+×])/).filter(Boolean);
+				parent.children.splice(
+					index,
+					1,
+					...parts.map((value): ElementContent => {
+						const kind = /^\d/.test(value) ? "number" : /^[=+×]$/.test(value) ? "operator" : "";
+						return kind
+							? {
+									type: "element",
+									tagName: "span",
+									properties: { className: [`${FORMULA}-${kind}`] },
+									children: [{ type: "text", value }],
+								}
+							: { type: "text", value };
+					}),
+				);
+				return [SKIP, index + parts.length];
+			});
+			return SKIP;
+		});
+
+		// the tabs are radio buttons followed by their labels, then the blocks: the styles show the checked one
+		let group = 0;
+		visit(tree, "element", (node) => {
+			if (!(node.properties.className as string[] | undefined)?.includes(TABS_CLASS)) {
+				return;
+			}
+			group += 1;
+			const name = `${TABS_CLASS}-${group}`;
+			const figures = node.children.filter(
+				(child): child is Element => child.type === "element" && child.tagName === "figure",
+			);
+			node.children = [
+				...figures.flatMap((figure, index): Element[] => [
+					{
+						type: "element",
+						tagName: "input",
+						properties: { type: "radio", name, id: `${name}-${index}`, checked: index === 0 },
+						children: [],
+					},
+					{
+						type: "element",
+						tagName: "label",
+						properties: { htmlFor: [`${name}-${index}`] },
+						// the name of the language, written in the header of the block
+						children: [
+							{ type: "text", value: hastToString((figure.children[0] as Element).children[0]) },
+						],
+					},
+				]),
+				...figures,
+			];
+		});
 	};
 }
 

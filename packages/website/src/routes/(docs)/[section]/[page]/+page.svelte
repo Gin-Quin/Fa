@@ -2,6 +2,7 @@
 	import "#lib/styles/prose.css";
 
 	import Icon from "#lib/components/Icon.svelte";
+	import { copyCode } from "#lib/docs/copyCode.ts";
 	import TableOfContents from "#lib/docs/TableOfContents.svelte";
 
 	import type { PageData } from "./$types";
@@ -9,26 +10,6 @@
 	let { data }: { data: PageData } = $props();
 
 	const page = $derived(data.page);
-
-	/** The copy buttons of the code blocks are rendered from Markdown: they are handled here. */
-	async function onclick(event: MouseEvent) {
-		const button = (event.target as HTMLElement).closest<HTMLButtonElement>(".code-block-copy");
-		const code = button?.closest(".code-block")?.querySelector("pre")?.textContent;
-		if (!button || code == null) {
-			return;
-		}
-		try {
-			await navigator.clipboard.writeText(code);
-			button.textContent = "Copied";
-			button.dataset.copied = "";
-		} catch {
-			button.textContent = "Failed";
-		}
-		setTimeout(() => {
-			button.textContent = "Copy";
-			delete button.dataset.copied;
-		}, 1600);
-	}
 </script>
 
 <svelte:head>
@@ -46,7 +27,7 @@
 		</header>
 
 		<!-- the HTML is rendered at build time from the Markdown files of the repository -->
-		<div class="prose" role="presentation" {onclick}>{@html page.html}</div>
+		<div class="prose" role="presentation" onclick={copyCode}>{@html page.html}</div>
 
 		<footer>
 			<a class="edit" href={page.editUrl} target="_blank" rel="noopener noreferrer">

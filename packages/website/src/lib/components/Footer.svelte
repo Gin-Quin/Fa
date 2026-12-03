@@ -10,6 +10,7 @@
 				{ label: "Syntax basics", href: "/getting-started/syntax-basics" },
 				{ label: "Language reference", href: "/reference/language-reference" },
 				{ label: "Hello World", href: "/guides/hello-world" },
+				{ label: "Articles", href: "/articles" },
 			],
 		},
 		{

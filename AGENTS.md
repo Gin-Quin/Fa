@@ -32,7 +32,7 @@ Each list lives in one file; don't copy one into another, link to it.
 | `/home/castor/fa-lead/STATE.md`, `TASKS.md` (outside the repository) | The orchestrator's resume point and the board of the current wave | the orchestrator's |
 
 ## Project Structure & Module Organization
-Fa is organized as a Rust workspace rooted in `Cargo.toml`, with active crates under `packages/` (`parser`, `codebase-parser`, `language-server`, `analyzer`, `interpreter` (compile-time evaluation, lowered from the analysis), `codegen-llvm`, `codegen-js`, `formatter` (`fa format`), `cli` (the `fa` command); see `design/compiler-architecture.md` for the planned crates). Built artifacts land in `target/`. The website is under `packages/website` (SvelteKit, without SveltePress): a landing page, and the documentation rendered at build time from the Markdown files of the top-level `documentation/` directory. Every Markdown page must be listed in `packages/website/src/lib/docs/navigation.ts` (the build fails otherwise), and the Fa snippets of the landing page live in `packages/website/src/lib/landing/snippets.ts`. A `:::implementation` … `:::` section of a page holds the implementation details (layouts, algorithms, native and JavaScript compilation): the website removes it, and you must read it before implementing the feature it describes (see `documentation/README.md`). The specs for the Fa language lives in `documentation/`. Design records that are not language pages live in `design/` (the list is under "Project records" above). If you find any ambiguity, indicate it to me before writing or editing code and ask a question how to resolve the ambiguity. Keep language assets grouped by package; avoid duplicating source across crates.
+Fa is organized as a Rust workspace rooted in `Cargo.toml`, with active crates under `packages/` (`parser`, `codebase-parser`, `language-server`, `analyzer`, `interpreter` (compile-time evaluation, lowered from the analysis), `codegen-llvm`, `codegen-js`, `formatter` (`fa format`), `cli` (the `fa` command); see `design/compiler-architecture.md` for the planned crates). Built artifacts land in `target/`. The website is under `packages/website` (SvelteKit, without SveltePress): a landing page, and the documentation rendered at build time from the Markdown files of the top-level `documentation/` directory. Every Markdown page must be listed in `packages/website/src/lib/docs/navigation.ts` (the build fails otherwise), and the Fa snippets of the landing page live in `packages/website/src/lib/landing/snippets.ts`. The articles of the website (`/articles`) are the Markdown files of `packages/website/articles/`, listed in `packages/website/src/lib/articles/articles.ts`, with their images in `packages/website/static/articles/<slug>/`. A `:::implementation` … `:::` section of a page holds the implementation details (layouts, algorithms, native and JavaScript compilation): the website removes it, and you must read it before implementing the feature it describes (see `documentation/README.md`). The specs for the Fa language lives in `documentation/`. Design records that are not language pages live in `design/` (the list is under "Project records" above). If you find any ambiguity, indicate it to me before writing or editing code and ask a question how to resolve the ambiguity. Keep language assets grouped by package; avoid duplicating source across crates.
 
 ## Build, Test, and Development Commands
 - `just install`: installs Bun or Cargo dependencies for all packages.
@@ -62,6 +62,7 @@ Fa is organized as a Rust workspace rooted in `Cargo.toml`, with active crates u
 - `bun run build` (same directory): prerenders the whole website into `build/`; it fails on a broken link or anchor. `bun run preview` serves it.
 - `bun run check` (same directory): type checks the TypeScript files with `bun check` and the Svelte components with `svelte-check`.
 - `bun run check:snippets` (same directory): checks that every Fa snippet of the landing page parses (needs `cargo build -p fa-parser`).
+- `bun run check:articles` (same directory): checks that the score tables of the article about the syntax match its code blocks (`scripts/syntaxScore.ts`; `--print` prints the tables).
 - `bun check` (from `packages/benchmark-typescript`): type checks the benchmark.
 - Async benchmarks (`benchmarks/async/`, see `design/archive/async-spike.md`): `cargo run --release -- [n] [current|multi]` from `benchmarks/async` runs the Tokio side (its own Cargo project, not in the workspace). Go is installed user-locally in `~/.local/go`: download the linux-amd64 tarball of the latest version from go.dev/dl (`curl -s 'https://go.dev/VERSION?m=text'` names it), check its SHA-256 against `https://go.dev/dl/?mode=json`, and extract it with `tar -C ~/.local -xzf go<version>.linux-amd64.tar.gz` (replacing `~/.local/go`). Run `~/.local/go/bin/go` (or add `~/.local/go/bin` to `PATH`) with `GOTOOLCHAIN=local`, e.g. `GOTOOLCHAIN=local ~/.local/go/bin/go -C benchmarks/async/go run . [n]` (`GOMAXPROCS=1` for one thread). `cargo run -p fa-codegen-llvm --release --example coroutines [-- switches]` runs the LLVM coroutine spike (`examples/coroutines/`, tested by `tests/coroutines.rs`).
 
@@ -139,6 +140,17 @@ let diagnostic = Diagnostic {
 - **Formatting**: `bun fmt` formats `.ts`, `.svelte`, JSON, YAML and CSS files with tabs and a 100-column width, and sorts the imports.
 - **Tooling**: Bun runs everything (scripts, Vite, route generation). TypeScript 7 is installed as `@typescript/native`; the `typescript` package is the TypeScript 6 API (`@typescript/typescript6`), which SvelteKit, `svelte-check` and the benchmark still need.
 
+### Code examples
+- The code blocks of the documentation, the guides and the articles fit in **80 columns**, a tab counting for 4: a wider line gets a horizontal scroll bar on the website. `bun run check:articles` (`packages/website/scripts/checkLineWidth.ts`) enforces it for the articles and `documentation/guides/`; blocks without a language (compiler output) are exempt.
+- Break a long signature after its return type, with its effects on their own indented line, then `=>` at the start of the next line:
+  ```fa
+  function columnType = (field: SchemaProperty): String
+  	throws OrmError
+  => when field.definition is {
+  ```
+  Break the parameters, one per line, when the parameters alone don't fit. Write an object literal that doesn't fit over several lines, one field per line, and give a long `catch` handler a block (`catch error => {` … `}`).
+- `fa format` uses 100 columns, and joins these lines again: don't run it on examples.
+
 ### Testing
 - Unit tests: colocate in `src/` as modules with `#[cfg(test)]`.
 - Integration tests: place in crate-level `tests/` directories.
@@ -200,7 +212,7 @@ cargo test --workspace
 For changes to the JavaScript, TypeScript or Svelte code, also run:
 ```bash
 bun fmt
-(cd packages/website && bun run check && bun run check:snippets && bun run build)
+(cd packages/website && bun run check && bun run check:snippets && bun run check:articles && bun run build)
 ```
 For changes to the JavaScript runtime (`packages/codegen-js/runtime`), also run `bun test packages/codegen-js/runtime`.
 For parser changes, ensure existing tests pass and add new tests for new behaviors.

@@ -65,6 +65,6 @@ These are the commands of the `fa` tool:
 | `fa test` | run the [tests](/architecture/testing) (`--watch`, `--coverage`, `--target=...`) |
 | `fa check` | type-check without producing output |
 | `fa format` | format every source file |
-| `fa build` | compile for the configured targets (`--target=...` to pick one), into `build/<target>/` |
+| `fa build` | compile for the configured targets (`--target=...` to pick one, including [another operating system](/architecture/packages#cross-compilation)), into `build/<target>/` |
 | `fa preview` | run the compiled application |
 | `fa update` | update the locked [dependencies](/architecture/dependencies) |

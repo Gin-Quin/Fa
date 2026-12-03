@@ -68,6 +68,18 @@
 					}
 				},
 				{
+					"match": "\\b(component)\\s+([A-Z][a-zA-Z0-9_]*)",
+					"captures": {
+						"1": { "name": "storage.type.fa" },
+						"2": { "name": "entity.name.type.fa" }
+					}
+				},
+				{
+					"name": "storage.type.fa",
+					"match": "\\b(property|state)(?=\\s+#?[A-Za-z_][A-Za-z0-9_]*\\s*[:=])"
+				},
+				{ "name": "keyword.control.fa", "match": "\\brender(?=\\s*\\{)" },
+				{
 					"match": "\\b(test)(?=\\s+(?:skip\\s+|only\\s+)?\")",
 					"name": "keyword.control.test.fa"
 				}

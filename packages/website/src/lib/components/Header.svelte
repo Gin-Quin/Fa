@@ -12,15 +12,21 @@
 
 	let { before }: { before?: Snippet } = $props();
 
-	// one link per part of the website, to its first page
-	const LINKS = books.map((book) => {
-		const pages = book.sections.flatMap((section) => section.pages);
-		return { label: book.label, href: `/${pages[0]}`, pages };
-	});
+	// one link per part of the website, to its first page, then the articles
+	const LINKS = [
+		...books.map((book) => {
+			const pages = book.sections.flatMap((section) => section.pages);
+			return { label: book.label, href: `/${pages[0]}`, pages };
+		}),
+		{ label: "Articles", href: "/articles", pages: [] as string[] },
+	];
 
 	let scrolled = $state(false);
 
-	const isDocumentation = $derived(page.url.pathname !== "/");
+	// the articles are centered like the landing page: they don't have the sidebar of the documentation
+	const isDocumentation = $derived(
+		page.url.pathname !== "/" && !page.url.pathname.startsWith("/articles"),
+	);
 
 	const current = $derived(page.url.pathname.slice(1));
 </script>
@@ -37,7 +43,11 @@
 
 		<nav aria-label="Main">
 			{#each LINKS as link (link.href)}
-				<a href={link.href} class:active={link.pages.includes(current)}>{link.label}</a>
+				<a
+					href={link.href}
+					class:active={link.pages.includes(current) ||
+						(link.href === "/articles" && current.startsWith("articles"))}>{link.label}</a
+				>
 			{/each}
 		</nav>
 

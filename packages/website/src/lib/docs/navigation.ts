@@ -140,6 +140,7 @@ export const books: Array<{ label: string; sections: NavigationGroup[] }> = [
 					"guides/build-your-application",
 					"guides/performance",
 					"guides/web-server",
+					"guides/build-an-orm",
 					"guides/deploy-a-library",
 				],
 			},

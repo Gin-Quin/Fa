@@ -143,7 +143,8 @@ impl<'a> Document<'a> {
 			Document::Group { breaks, .. } => *breaks,
 			Document::Indent(contents) | Document::IndentIfBreak(contents) => contents.is_broken(),
 			Document::Concat(parts) => parts.iter().any(Document::is_broken),
-			Document::Choice { standard, .. } => standard.is_broken(),
+			// a hugged argument broken on purpose is broken in both layouts
+			Document::Choice { standard, .. } => standard.has_broken_group(),
 			Document::Shared(contents) => contents.is_broken(),
 			Document::BreakLast(contents) => contents.is_broken() || contents.ends_with_group(),
 			document => document.breaks(),

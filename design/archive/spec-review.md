@@ -1,6 +1,6 @@
 # Fa specification review (2026-11-01)
 
-This is a design record, like [`compilation-with-llvm.md`](compilation-with-llvm.md): it is not a language page, and the pages of `documentation/` stay the source of truth. It records a full review of the documentation, made to answer one question: *is the specification clear and complete enough to start implementing the compiler?* (a checker shared by all targets, then the JavaScript backend, then native code through LLVM). It lists every problem found, how it was resolved, and what is still open.
+This is a design record, like [`compilation-with-llvm.md`](../compilation-with-llvm.md): it is not a language page, and the pages of `documentation/` stay the source of truth. It records a full review of the documentation, made to answer one question: *is the specification clear and complete enough to start implementing the compiler?* (a checker shared by all targets, then the JavaScript backend, then native code through LLVM). It lists every problem found, how it was resolved, and what is still open.
 
 ## Method
 
@@ -136,7 +136,7 @@ The reviewers decided these points where the approved recommendations were silen
 
 ## Still open
 
-- **Native backend questions**: all decided on 2026-11-01, for the best runtime performance and the fastest compilation (see [questions to decide](compilation-with-llvm.md#questions-to-decide)): canonical field order with an opt-in C layout once foreign code is specified (Q1); escaping closure environments inline up to 8 bytes, task frames from a per-thread size-class allocator, inline small `BigInt` (Q4); small-string optimization, cached grapheme count and breadcrumbs (Q5); stable map slots with a segmented entry arena and no index for small maps (Q6); collections in Fa on an `intrinsics` namespace, with precompiled common instances (Q7); a runtime of our own instead of Tokio and Rayon (Q9); design records in `design/` (Q10).
+- **Native backend questions**: all decided on 2026-11-01, for the best runtime performance and the fastest compilation (see [questions to decide](../compilation-with-llvm.md#questions-to-decide)): canonical field order with an opt-in C layout once foreign code is specified (Q1); escaping closure environments inline up to 8 bytes, task frames from a per-thread size-class allocator, inline small `BigInt` (Q4); small-string optimization, cached grapheme count and breadcrumbs (Q5); stable map slots with a segmented entry arena and no index for small maps (Q6); collections in Fa on an `intrinsics` namespace, with precompiled common instances (Q7); a runtime of our own instead of Tokio and Rayon (Q9); design records in `design/` (Q10).
 - **Stale package READMEs**: `packages/transpiler/README.md` and `packages/library/README.md` describe running through Bun and compiling through Rust or Zig.
 - **Stale analysis code**: `packages/parser/src/analysis/`, `types.rs` and `scope.rs` predate the specification (`Integer` as 32 bits, `Bag`); the checker should be a new crate, `fa-checker`, and `parse()` should stop calling the `analyze` stub.
 

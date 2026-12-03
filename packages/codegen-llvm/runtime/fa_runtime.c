@@ -5665,7 +5665,7 @@ FA_EXPORT FaSegmented *fa_segmented_from_array_capacity(FaArrayHeader *flat, int
 
 // ── the allocator of wasm and of the freestanding target ───────────────
 
-// Size classes over 64 KiB pages (`design/llvm-backend-plan.md`): a page
+// Size classes over 64 KiB pages (`design/archive/llvm-backend-plan.md`): a page
 // holds blocks of one class, and starts with a header naming it, so that
 // `fa_heap_free` finds the class of a block from its address alone. Freed
 // blocks go to the free list of their class. Larger blocks take whole runs

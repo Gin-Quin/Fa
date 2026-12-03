@@ -1,6 +1,6 @@
 # The LLVM backend: plan after the proof of concept
 
-This plan turns the strategy of [compiling Fa with LLVM](compilation-with-llvm.md) into the first concrete steps, with what the proof of concept in `packages/codegen-llvm` (crate `fa-codegen-llvm`) measured. It is not a language specification: `documentation/` stays the source of truth. Where this plan departs from the strategy, the [disagreements](#where-this-plan-departs-from-the-strategy) section says why.
+This plan turns the strategy of [compiling Fa with LLVM](../compilation-with-llvm.md) into the first concrete steps, with what the proof of concept in `packages/codegen-llvm` (crate `fa-codegen-llvm`) measured. It is not a language specification: `documentation/` stays the source of truth. Where this plan departs from the strategy, the [disagreements](#where-this-plan-departs-from-the-strategy) section says why.
 
 ## Toolchain
 
@@ -38,7 +38,7 @@ The runtime has two tiers.
 | startup | libc's `crt1.o` calls `main` | `_start` in module-level assembly | exported `_start` |
 | `memcpy`, `memset` | libc | `rep movsb` / `rep stosb` on x86-64, byte loops on AArch64 | `bulk-memory` instructions |
 
-**Tier 1, larger pieces** (Unicode tables, float printing and parsing, hashing, the executor and I/O): written **in Fa on the intrinsics layer** of [Q7](compilation-with-llvm.md#q7-the-internal-intrinsic-layer-for-the-standard-library) wherever possible, so that they go through the same monomorphizer, inliner and dead stripping. What must be C-shaped (system interfaces with structs, `io_uring` setup) is written in C and compiled by **clang 18 to LLVM 18 bitcode**, shipped with the toolchain and linked into the module (`Module::link_in_module`), which keeps whole-program optimization. clang 18 installs without root (`FA_LLVM_WITH_CLANG=1`, 76 MB, checked: it compiles to `wasm32` and native).
+**Tier 1, larger pieces** (Unicode tables, float printing and parsing, hashing, the executor and I/O): written **in Fa on the intrinsics layer** of [Q7](../compilation-with-llvm.md#q7-the-internal-intrinsic-layer-for-the-standard-library) wherever possible, so that they go through the same monomorphizer, inliner and dead stripping. What must be C-shaped (system interfaces with structs, `io_uring` setup) is written in C and compiled by **clang 18 to LLVM 18 bitcode**, shipped with the toolchain and linked into the module (`Module::link_in_module`), which keeps whole-program optimization. clang 18 installs without root (`FA_LLVM_WITH_CLANG=1`, 76 MB, checked: it compiles to `wasm32` and native).
 
 Measured on one program, `fibonacci(30)` with `print_i64` and the overflow panic, linked with glibc and lld and stripped (the C and Rust runtimes under the same program written in C):
 
@@ -114,7 +114,7 @@ The machine code of `fibonacci` is identical in both Fa native builds and as tig
 ## Where this plan departs from the strategy
 
 1. **inkwell instead of a wrapper over raw `llvm-sys`** (strategy, "a thin, in-process LLVM"). Inkwell's `'ctx` lifetime was no obstacle for building one module per context, and it covered everything the prototype needed. The strategy's other worries are handled: our own `build.rs` controls linking, and the `Backend` trait of `fa-native` keeps inkwell inside one crate. Attributes inkwell lacks (`range`, `allockind`) are one `llvm-sys` call on the raw handle (`as_value_ref`). Reconsider only if inkwell stops following LLVM releases.
-2. **Tier 0 of the runtime is IR, not the Rust `fa-runtime` staticlib** of [Q9](compilation-with-llvm.md#q9-the-native-runtime-and-the-documented-use-of-tokio-and-rayon). The numbers above: a Rust `no_std` staticlib doubled the size of a small program, and cannot be inlined into LLVM 18 code. Q9's executor, I/O and thread pool may stay in Rust, since a program that does not use them does not link them; the allocator, panics, printing and strings may not.
+2. **Tier 0 of the runtime is IR, not the Rust `fa-runtime` staticlib** of [Q9](../compilation-with-llvm.md#q9-the-native-runtime-and-the-documented-use-of-tokio-and-rayon). The numbers above: a Rust `no_std` staticlib doubled the size of a small program, and cannot be inlined into LLVM 18 code. Q9's executor, I/O and thread pool may stay in Rust, since a program that does not use them does not link them; the allocator, panics, printing and strings may not.
 3. **A freestanding Linux target** that the strategy does not have: no libc, static, a hello world of 736 bytes. Proposed as what the `size` profile uses on Linux when the program has no foreign code. It needs the runtime's own allocator, which the `wasm` target needs anyway, and Linux system call numbers per architecture (x86-64 now, AArch64 next).
 4. **Objects as byte offsets** rather than LLVM struct types: the strategy only says "a struct stored inline"; offsets fit views and keep the lowering simpler.
 5. **Strings are 12 bytes on wasm32**, where the strategy says 24: the layout follows the pointer width.

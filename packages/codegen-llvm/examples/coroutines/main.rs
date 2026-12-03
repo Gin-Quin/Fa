@@ -1,4 +1,4 @@
-//! The coroutine spike (`design/async-spike.md`): builds the LLVM coroutines
+//! The coroutine spike (`design/archive/async-spike.md`): builds the LLVM coroutines
 //! and state machines of `spike.rs` for native and wasm32, and prints their
 //! frame sizes, code sizes and cost per switch.
 //!

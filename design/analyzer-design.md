@@ -635,9 +635,9 @@ console.log(x)                   -- prints: 3                             (ignor
 
 ### Critical Files for Implementation
 - /home/claude-dev/projects/Fa/design/compiler-architecture.md
-- /home/claude-dev/projects/Fa/design/implementation/types-functions-collections.md (§2 type representation, §3.4 unions, §3.11 generics, §4.3 effects, dependency order)
-- /home/claude-dev/projects/Fa/design/implementation/values-and-control-flow.md (§2, §6.4–6.7 ranges/overflow, §14 narrowing, §15 errors, dependency order)
-- /home/claude-dev/projects/Fa/design/implementation/advanced-and-architecture.md (§2 single walk, §3–5 effects and reference checker, §15 modules, §21 incrementality)
+- /home/claude-dev/projects/Fa/design/archive/implementation/types-functions-collections.md (§2 type representation, §3.4 unions, §3.11 generics, §4.3 effects, dependency order)
+- /home/claude-dev/projects/Fa/design/archive/implementation/values-and-control-flow.md (§2, §6.4–6.7 ranges/overflow, §14 narrowing, §15 errors, dependency order)
+- /home/claude-dev/projects/Fa/design/archive/implementation/advanced-and-architecture.md (§2 single walk, §3–5 effects and reference checker, §15 modules, §21 incrementality)
 - /home/claude-dev/projects/Fa/packages/parser/src/nodes.rs and /home/claude-dev/projects/Fa/packages/parser/src/typed_syntax_tree.rs (the `Node` enum the view layer adapts)
 
 ## 8. How to add a handler

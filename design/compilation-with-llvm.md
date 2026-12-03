@@ -862,7 +862,7 @@ Each milestone ends with something that runs, and adds the timers and golden tes
 
 ## Questions to decide
 
-The documentation is the specification, so open questions are listed, not applied, each with one recommendation. Every question is decided: they stay here as a record, and point to the section or page that applies them. Q1 and Q4 to Q10 were decided on 2026-11-01 with one criterion, the best runtime performance and the fastest compilation. The [spec review](spec-review.md) of the same day settled many other points of the language; it lists them.
+The documentation is the specification, so open questions are listed, not applied, each with one recommendation. Every question is decided: they stay here as a record, and point to the section or page that applies them. Q1 and Q4 to Q10 were decided on 2026-11-01 with one criterion, the best runtime performance and the fastest compilation. The [spec review](archive/spec-review.md) of the same day settled many other points of the language; it lists them.
 
 ### Q1. Canonical field order and the C ABI
 
@@ -942,7 +942,7 @@ Decided (2026-11-01): **a runtime of our own**, in `fa-runtime` (Rust, no Tokio,
 
 ### Q10. Where this document should live
 
-Decided (2026-11-01): design records live in `design/`, at the repository root: this document and the [spec review](spec-review.md). Not in `documentation/`, whose pages are the language specification rendered by the website, and not in `idea/`, which holds unsorted notes.
+Decided (2026-11-01): design records live in `design/`, at the repository root: this document and the [spec review](archive/spec-review.md). Not in `documentation/`, whose pages are the language specification rendered by the website, and not in `idea/`, which holds unsorted notes.
 
 ### Q11. Writing through a wider view
 

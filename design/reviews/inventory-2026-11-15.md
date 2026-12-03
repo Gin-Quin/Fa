@@ -184,8 +184,8 @@ Format: `[area] description — evidence — size — depends on`.
 61. Docs: `fa test --coverage` and the per-test `timeout`/`include` (#55).
 62. After the perf merge: docs describe UTF-16 strings and `Bytes`; code implements graphemes and `Character` (#38). The design records still describing graphemes are listed in perf:design/todo.md:97.
 63. Docs: native case mapping uses full Unicode (decisions "after the backends review" (6)). `cli/tests/programs/case-conversion.fa` exists; whether it covers non-ASCII is unverified.
-64. Pending documentation notes (design/pending-documentation.md: root regions, frame strings, recursive payloads, split fusion): implementation sections only.
-65. `design/spec-review.md` "Still open" and "Parser follow-ups" are stale (packages/transpiler and packages/library no longer apply; the parser no longer panics). Historical.
+64. Pending documentation notes (design/archive/pending-documentation.md: root regions, frame strings, recursive payloads, split fusion): implementation sections only.
+65. `design/archive/spec-review.md` "Still open" and "Parser follow-ups" are stale (packages/transpiler and packages/library no longer apply; the parser no longer panics). Historical.
 
 ## 3. Known bugs still open
 

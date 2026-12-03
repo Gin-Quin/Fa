@@ -1,6 +1,6 @@
 //! The runtime of a program, emitted into its module.
 //!
-//! Two tiers (`design/llvm-backend-plan.md`):
+//! Two tiers (`design/archive/llvm-backend-plan.md`):
 //!
 //! - **Tier 0, the platform layer**, built here as LLVM IR per target, on
 //!   first use only, with `internal` linkage:

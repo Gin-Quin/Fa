@@ -1,6 +1,6 @@
 //! Generic function values (phase 2 of "Generic functions carry their list
 //! on the function value", `design/decisions.md`; the design is in
-//! `design/llvm-backend-plan.md`, "Generic function values").
+//! `design/archive/llvm-backend-plan.md`, "Generic function values").
 //!
 //! A value of a generic function type, `<T>(value: T) => T`, is a closure
 //! pair like any function value, `{ ptr table, ptr environment }`, with no

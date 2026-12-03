@@ -650,10 +650,6 @@ pub struct Walker<'s> {
 	pub(crate) effect_types: FxHashMap<PlaceId, TypeId>,
 	/// Each `use` declaring again the name of a `use` of its scope: that one.
 	pub(crate) previous_reference: FxHashMap<NodeId, SymbolId>,
-	/// The references a closure made (`use`, `reuse`) from a captured one, or
-	/// from one of these: the captured one, whose copy they may designate
-	/// (`REF021` on their writes, effects.rs).
-	pub(crate) copied_references: FxHashMap<SymbolId, SymbolId>,
 	/// The module-level values named by effect paths.
 	pub(crate) module_values: FxHashMap<crate::ids::DeclKey, SymbolId>,
 	/// The names whose writes are not reported again: the parameters a
@@ -857,7 +853,6 @@ pub fn analyze(session: &mut Session, file: FileId) {
 		declared_effect_sets: FxHashMap::default(),
 		module_values: FxHashMap::default(),
 		previous_reference: FxHashMap::default(),
-		copied_references: FxHashMap::default(),
 		effect_type: None,
 		call_providers: Vec::new(),
 		move_reads: FxHashMap::default(),

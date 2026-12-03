@@ -4,6 +4,7 @@
 -- prints: 10 22 30
 -- prints: 2101 42
 -- prints: 11 12 12
+-- prints: 21 21 51
 function nonescaping = (values: Array<Integer>) throws IndexError mutates values => {
 	for value in values {
 		function bump = () => {
@@ -71,6 +72,32 @@ async function main = () throws IndexError => {
 	try await aliased(values)
 	console.log(try values[0], helper())
 }
+-- an alias made from a captured reference, then moved to the closure's own state, writes that state (review rounds 4 and 5)
+type Counter = { read: () => Integer }
+function reseated = (): Counter => {
+	mutable holder = { first = 10 }
+	use first = holder.first
+	Counter { read = () => {
+		mutable local = 20
+		mutable use alias = first
+		reuse alias = local
+		alias += 1
+		alias
+	} }
+}
+function reseatedInLoop = (): Counter => {
+	mutable holder = { first = 10 }
+	use first = holder.first
+	Counter { read = () => {
+		mutable local = 50
+		mutable use alias = first
+		for index in 0..2 {
+			reuse alias = local
+			alias += index
+		}
+		local
+	} }
+}
 -- a module-level value is not captured: an escaping closure writes it, not a copy
 mutable counter = 10
 let counting = { read = () => {
@@ -79,3 +106,5 @@ let counting = { read = () => {
 } }
 try await main()
 console.log(counting.read(), counting.read(), counter)
+let reseatedCounter = reseated()
+console.log(reseatedCounter.read(), reseatedCounter.read(), reseatedInLoop().read())

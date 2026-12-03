@@ -187,6 +187,21 @@ function fieldAlias = (): Reader => {
 		point.x
 	} }
 }
+-- through a loop's back edge, an alias reseated to the copy is written again (review round 5)
+function backEdge = (values: Array<Integer>): Reader throws IndexError mutates values => {
+	use first = try values[0]
+	Reader { read = () => {
+		mutable local = 50
+		mutable use alias = local
+		for index in 0..2 {
+			alias += index -- error: REF021
+			if first > 0 {
+				reuse alias = first
+			}
+		}
+		local
+	} }
+}
 -- a captured reference into module storage, a top-level loop item, through a joined or a projected alias (review round 3)
 mutable moduleValues = [10]
 mutable moduleHolder = { point = Point { x = 1, y = 2 } }

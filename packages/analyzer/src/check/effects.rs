@@ -3143,7 +3143,7 @@ impl Walker<'_> {
 		if self.writes_through(symbol) && self.is_captured(symbol) {
 			return Some(symbol);
 		}
-		self.copied_references.get(&symbol).copied()
+		self.body.flow.copied_reference(symbol)
 	}
 
 	/// What a nested function captures that is a local of the code around

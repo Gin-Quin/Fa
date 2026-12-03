@@ -115,3 +115,11 @@ function tenth = (value: Float32): Boolean => when value is {
 function tenthIs = (value: Float32): Boolean => value is 0.1
 console.log(tenth(Float32(0.1)), tenthIs(Float32(0.1)), tenth(Float32(0.2)), @tenth(Float32(0.1)), @tenthIs(Float32(0.1)))
 -- prints: true true false true true
+type Special = notANumber | half
+function special = (value: Special): Integer => when value is {
+	half => 1
+	notANumber => 2
+	else => 3
+}
+console.log(special(half), special(notANumber), @special(notANumber))
+-- prints: 1 3 3

@@ -434,7 +434,7 @@ Add the missing branch, or an `else`. Without `else`, the branches must cover:
 | a literal union, like `"north" \| "south"` | every literal |
 | `Float`, `String` and the other types | an `else` is always needed |
 
-What the compiler knows about the subject counts: after `if count < 0 { return }`, the branches `0` and `1..` cover `count`. A literal or a [`static`](/values/declaring-values#compile-time-values) value used as a pattern matches the values `==` to it, at compile time as at run time: a float pattern `0.0` matches `-0.0`, and a `NaN` pattern (`static notANumber = 0.0 / 0.0`) never matches.
+What the compiler knows about the subject counts: after `if count < 0 { return }`, the branches `0` and `1..` cover `count`. A literal or a [`static`](/values/declaring-values#compile-time-values) value used as a pattern matches the values `==` to it, at compile time as at run time: a float pattern `0.0` matches `-0.0`, and a `NaN` pattern (`static notANumber = 0.0 / 0.0`) never matches: it covers no value, so a `when` over a type holding `NaN` still needs an `else` or a `Float` branch.
 
 A branch whose patterns are all matched by earlier branches can never run: it is a warning, and so is an `else` when the other branches already cover every value. A pattern that can never match the subject, like `"yes"` on an `Integer` or a type that is not one of its members, is an error.
 

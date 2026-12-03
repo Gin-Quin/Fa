@@ -1,6 +1,70 @@
 # Project lead's to-do list
 
-The single list of open work, in the order of [the journal's Next roadmap](journal.md#next). Decisions are in [decisions.md](decisions.md). Historical inventories are evidence, not additional task lists. Ownership changes land as focused slices on an integration branch; no WIP snapshot is merged wholesale.
+The single list of open work. Section 0 is the queue, in the order to take it (the orchestrator keeps it current: `design/agents/orchestrator.md`); the sections after it hold every entry with its programs. Decisions are in [decisions.md](decisions.md). Historical inventories are evidence, not additional task lists. Ownership changes land as focused slices on an integration branch; no WIP snapshot is merged wholesale.
+
+## 0. Next, in order (orchestrator, 2026-12-03)
+
+Soundness first; each item is one or two tasks of one to two hours, each engineer with its own reviewer. The entries below hold the programs.
+
+1. Native: a copied environment owns the observer of the `derived` values it keeps (lifts the narrowing accepted at task 44's landing and task 40's refusal of escaping function values/detached tasks keeping a `derived`).
+2. `MEM004` covers captured references into a record's fields, not only collection elements (a wrong result: JavaScript and LLVM print differently).
+3. JavaScript destroys resources exactly once like native: iterator chains, `for` loops over them, a failed `Array#map`, `Columnar`, `deleteWhere`, `reduce`'s replaced accumulator; then lift E3k's `MEM003` on `toArray` of a map's unique items.
+4. Native soundness leftovers: a detached task given a temporary resource in its variadic (destroyed twice), a `watch` that drops a resource twice (`r5-watch-resource`), a `derived` declared inside a kept started block (LLVM verifier), a capturing local generic function given as a callback (LLVM verifier), the in-place template append ordering, a `CArray` of arrays leaking.
+5. Reactivity gaps: a write through an element reference or a `state` field reached through a reference notifies nothing; pending `watch` blocks only run in the outermost running code (writes in other functions never flushed): check against `advanced/reactivity.md` first.
+6. wasm -O0 traps: nested callbacks in a generic instance; aliases in a generic function (signature mismatch).
+7. Compile time: a helper calling a copying local function reads its captures at the call; `Map.map` gives an empty map.
+8. Native completeness: a task inside a union argument; starting through a function value with a variadic parameter.
+9. False refusals (sound, lower priority): E3l `replace(start upload(values))`; `CONC018` on a copying twin; a call in an unevaluated `Type<…>` operand (`REF021`); an escaping local function re-checking the reference it copied; an immediately invoked lambda's write reported twice; `GN015` cascading with `FFI009`; a stopped subscription blocking a move (E3e).
+10. A read-only simplification review of E3l (analyzer +398) and of CE1b's capture graph; then the older queue below; performance items wait for the owner.
+
+### Older queue (the board of 2026-11-25; check each on `main` before cutting it into a task)
+
+| # | Task | Status then |
+|---|---|---|
+| E6 (was 23) | Iteration kinds as one form (`lower/iteration.rs`), adopted by compile time first (closes the lost write through the iteration variable of `Bytes`), then JavaScript, then LLVM | todo |
+| 37 | Compile time evaluates an operand twice in a chained comparison and in a compound assignment's index, and named arguments in parameter order instead of written order (confirmed by the review of the forms design: `reports/repros/design-resolved-forms/`) | todo |
+| 47 | `Map.take` of a map of task arrays deadlocks natively and prints `[0]` on wasm (Bun `[8]`): found by the E3i design round, on the trunk | todo — soundness |
+| E8 | Built-ins that take a callback: `every` and `some` of a map or a set stop at the first deciding entry on every engine (decided 2026-11-25; natively they visit every entry today); one probe per callback method counting the calls | todo |
+| F5–F12 | The forms' first tasks (`design/resolved-forms.md` §7.3): F1 to F4 landed (the boundary proof, the contract list, the IR oracle, the dump renderer); next: the dump in the command (F5), the built-in enum's identity (F6), then `Compare` and direct calls in written order, each adopted by the three engines in one batch (closes task 37) | todo — next |
+| T3–T18 | The analyzer audit's plan: the interface hash covers every field (T3), a node's kind without decoding (T4), one list of effects per built-in call (T5), unread facts leave (T6, keeping the facts the engines derive again), the differential dump with a forms section (T7), then T8–T18 | todo |
+| 22 | Type store: a generic union instance can keep stale or incomplete payloads (makes the category query answer `Unresolved` for them) | todo |
+| 20 (B2) | The key of a cached object is derived from the compiler that produced it, not from a tag bumped by hand (the reading of Blaze, proposal 2: the bytes of the backend executable, hashed once per process, under 5 ms) | todo |
+| 21 | Refuse `destroy` in a `CStruct` (accepted and never run today) | todo |
+| 19 | Reactivity: a `watch` or `derived` does not re-run for an element reached through an owner field or a `find` (un-pends `adv-8.10-22`) | todo |
+| 14 | Native: `async-worker-shared.fa` stopped once with "deadlock: every task waits" under heavy load | todo |
+| 17 | Native: a `static` `Set` or `Map` with `Float \| String` keys is rejected | todo |
+| 24 | Native local closures: a local function calling another that captures, a captured iterator (two fixtures listed in the LLVM skip files) | todo |
+| 25 | A reference into another file's `let` value is refused with a wrong message: publish the "can be invalidated" bit in interfaces | todo |
+| 28 | The diagnostic code tables no longer match `extract-codes.py` (about 30 entries edited by hand): make the script the only writer (with the diagnostics registry group) | todo |
+| 29 | Native: the printer of an error type that holds a `Mutex` payload cannot be built (found by M7) | todo |
+| E5 (with 31) | The optional chain as one form in `lower/chain.rs`: JavaScript adopts it (goldens byte-identical), then LLVM (E5b), then compile time (E5c). Was: native: a method called after a longer optional chain is refused (`maybe?.scores.push(2)`, `row?.map(…)`), Bun runs them (found by task 15) | todo |
+| 42 | Memory: `fa check` at 2,000 files with five workers peaks at 458 to 507 MB (measured by M1), above the data model's 448 MiB ceiling and at the edge of the 512 MB rule: attribute it first (the accounting the note calls A3: lists, live capacities, per-worker), then cut | todo — performance |
+| B1 | **Edit to run, measured** (from the reading of Blaze, `reports/reading-blaze.md` §6, proposal 1): a harness that edits a leaf function of a 100-file package 30 times and times save → detected → ready → first output, for native run and Bun develop, at the watcher's 150 ms and at 20 ms; phase and memory data reused | todo — performance, next |
+| B4 | **Incremental against clean, an oracle** (proposal 4): a sequence of edits (a private body, a signature, an exported static, a layout field, a generic body, a declaration that was absent, a change of compiler) whose output and diagnostics must equal a fresh analysis with an empty cache; cache hits and misses counted | todo |
+| B3 | **Reuse of the previous analysis between native builds**, bounded (proposal 3): experiment in a harness; gate: a private-body edit analyses only its unit, at least 70% less analysis time, under 512 MB after 200 edits | todo |
+| B5 | **Function grain or file grain: a census** (proposal 5): one 10,000-line file against 100 files of 100 lines, one body edited; a function cache is designed only if unchanged bodies cost more than 20 ms and 30% of an edit | todo |
+| 35 | Liveness: reuse the graph's buffers across bodies; target at most 1% on the chain inputs (today +3 to 5%, +8% on the smallest; measured by M3 on release builds) | todo — performance |
+| 26 | The one clippy warning of the trunk (`types/global.rs:138`) | todo |
+| M8 | `MEM004` as a hint for stores of whole bindings | todo |
+| M9–M11 | Fixture migration with `fa check --fix` | todo |
+| M12 | The hint becomes an error; negative cases on every target | todo |
+| 7 | Quiet rerun of the `fa check` against `bun check` measurement (nothing else running) | todo |
+| 8 | Goose, Valgrind, clang, cmake and ninja are missing on this machine: install without root, re-establish the benchmark baseline | todo |
+
+### Older backlog (the first lead's queue)
+
+- More read-only audits of the two places where a green suite means least (reference checker, moves): tasks and `await`, `watch` blocks, `for parallel`, iterators, `Columnar`.
+- Diagnostics audit: the harness first (cases check message text, column, notes), then seven groups.
+- Command line audit: silent successes first, then seven groups.
+- Analyzer pending cases, lot B (71 cases).
+- Native completeness: `do` blocks of `none`, integer powers, numeric constant receivers, `Schema`, relations, wasm ABI, Fa type names in "unsupported" messages.
+- Small decided rules: tuple bindings of `when` arms, lengths of nested literals, field enumeration order (O34c), defaults of a started function, lexical `throw`.
+- Links slices 3 to 6 and the seven pool ports.
+- After M12: stores of borrowed sources (`invalidates <parameter>`), path liveness and field moves, captures as stores, generic conditions, builtin constructions.
+- Other projects found on the ownership branch, under their own names: shared immutable function environments (performance), sort staging, failure semantics of callbacks.
+- Deep recursive values natively; final reviews.
+
+**Language questions still open:** writes through a `when … as` binding (refused today); L1 (growth through a field against assignment).
 
 ## 1. Trunk follow-ups
 

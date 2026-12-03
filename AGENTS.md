@@ -1,10 +1,38 @@
 # Repository Guidelines
 
-## Agent Model Selection
-Use Neon 4 to investigate and fix performance issues, including copy-versus-move optimization.
+## Agents: read your role's instructions first
+Fa is developed by agents with distinct roles. Your launch prompt names your role; before anything else, read its file (it overrides nothing here: this file stays the reference for commands and conventions).
+
+| Role | Model | Instructions |
+|---|---|---|
+| Orchestrator (the lead: cuts tasks, launches agents, integrates, keeps the records) | Claude Opus 5.5, thinking xhigh | `design/agents/orchestrator.md` |
+| Architect / advisor (decides questions, designs mechanisms; read-only) | Claude Fable 5.2, thinking high | `design/agents/architect.md` |
+| Engineer (implements one small task, runs its own reviewer) | Claude Opus 5.5, thinking high | `design/agents/engineer.md` |
+| Reviewer (bugs, performance degradations, code smells; changes nothing) | GPT Sol 6.1, thinking high | `design/agents/reviewer.md` |
+| Performance engineer (run, compile and check time, memory; copy-versus-move) | Gemini 4 Neon, thinking high | `design/agents/performance-engineer.md` |
+| Cleanup architect (every 20 merges: architecture, development environment, cleanup) | Claude Fable 5.2, thinking high | `design/agents/cleanup-architect.md` |
+
+An agent launched without a role (a one-off question) follows this file only.
+
+## Project records
+Each list lives in one file; don't copy one into another, link to it.
+
+| File | What it holds | Status |
+|---|---|---|
+| `documentation/` | The specification of the language (rendered by the website); `:::implementation` sections hold the implementation notes; `documentation/reference/language-reference.md` is the condensed reference | living, the source of truth |
+| `design/decisions.md` | Every arbitration (implementation and language), by heading | living |
+| `design/todo.md` | The single list of open work; its section 0 is the queue, in order | living |
+| `design/journal.md` | History: one entry per landing or milestone | living, append only |
+| `design/compiler-architecture.md` | The crates and the pipeline, with links to the component designs | living |
+| `design/analyzer-design.md`, `design/resolved-forms.md`, `design/analyzer-data-model.md`, `design/parallel-pipeline.md`, `design/compilation-with-llvm.md`, `design/async.md`, `design/pool-links.md` | Component designs | living (update with the code) |
+| `design/pending-documentation.md` | Specification notes whose wording still needs resolution | living, short |
+| `design/agents/` | Instructions per agent role (above) | living |
+| `design/reviews/` | Audits, reviews, readings, the first lead's handover, and their programs (`repros/`) | historical, dated |
+| `design/implementation/`, `design/spec-review.md`, `design/llvm-backend-plan.md`, `design/async-spike.md`, `design/minimalism-audit.md`, `design/native-goose-performance.md` and its `native-goose-*.json` | Briefs, plans and measurements of November 2026, kept for the references to them | historical |
+| `/home/castor/fa-lead/STATE.md`, `TASKS.md` (outside the repository) | The orchestrator's resume point and the board of the current wave | the orchestrator's |
 
 ## Project Structure & Module Organization
-Fa is organized as a Rust workspace rooted in `Cargo.toml`, with active crates under `packages/` (`parser`, `codebase-parser`, `language-server`, `analyzer`, `interpreter` (compile-time evaluation, lowered from the analysis), `codegen-llvm`, `codegen-js`, `formatter` (`fa format`), `cli` (the `fa` command); see `design/compiler-architecture.md` for the planned crates). Built artifacts land in `target/`. The website is under `packages/website` (SvelteKit, without SveltePress): a landing page, and the documentation rendered at build time from the Markdown files of the top-level `documentation/` directory. Every Markdown page must be listed in `packages/website/src/lib/docs/navigation.ts` (the build fails otherwise), and the Fa snippets of the landing page live in `packages/website/src/lib/landing/snippets.ts`. A `:::implementation` … `:::` section of a page holds the implementation details (layouts, algorithms, native and JavaScript compilation): the website removes it, and you must read it before implementing the feature it describes (see `documentation/README.md`). The specs for the Fa language lives in `documentation/`. Design records that are not language pages (the native compilation strategy, the spec review, the [journal](design/journal.md), decisions and the single open-work list `design/todo.md`) live in `design/`; the project lead's handover (how the work is cut and given to engineers) is `design/lead/README.md`. If you find any ambiguity, indicate it to me before writing or editing code and ask a question how to resolve the ambiguity. Keep language assets grouped by package; avoid duplicating source across crates.
+Fa is organized as a Rust workspace rooted in `Cargo.toml`, with active crates under `packages/` (`parser`, `codebase-parser`, `language-server`, `analyzer`, `interpreter` (compile-time evaluation, lowered from the analysis), `codegen-llvm`, `codegen-js`, `formatter` (`fa format`), `cli` (the `fa` command); see `design/compiler-architecture.md` for the planned crates). Built artifacts land in `target/`. The website is under `packages/website` (SvelteKit, without SveltePress): a landing page, and the documentation rendered at build time from the Markdown files of the top-level `documentation/` directory. Every Markdown page must be listed in `packages/website/src/lib/docs/navigation.ts` (the build fails otherwise), and the Fa snippets of the landing page live in `packages/website/src/lib/landing/snippets.ts`. A `:::implementation` … `:::` section of a page holds the implementation details (layouts, algorithms, native and JavaScript compilation): the website removes it, and you must read it before implementing the feature it describes (see `documentation/README.md`). The specs for the Fa language lives in `documentation/`. Design records that are not language pages live in `design/` (the list is under "Project records" above). If you find any ambiguity, indicate it to me before writing or editing code and ask a question how to resolve the ambiguity. Keep language assets grouped by package; avoid duplicating source across crates.
 
 ## Build, Test, and Development Commands
 - `just install`: installs Bun or Cargo dependencies for all packages.

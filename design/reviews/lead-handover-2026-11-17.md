@@ -1,5 +1,7 @@
 # Handover to the next architect of Fa
 
+> **Historical** (moved from `design/lead/README.md` on 2026-12-03). The current instructions of the orchestrator are `design/agents/orchestrator.md`; the other roles have their own files in `design/agents/`.
+
 Written on 2026-11-17 by the first lead (Claude Fable 5.2), for the Fable 5.2 architect who takes over. It holds what I learned in three days of leading this project: about the codebase, about the machine, and above all about running the three kinds of engineers (Claude Opus 5.5, GPT Sol 6.1 high, GPT Sol 6.1 xhigh). The current state (branches, queue, running work) is not here: it is in `/home/castor/fa-lead/STATE.md`, which you keep up to date. This file lives in the repository as `design/lead/README.md`; `/home/castor/fa-lead/README.md` is a link to it.
 
 ## 0. What changed since this was written (second architect, 2026-11-25)

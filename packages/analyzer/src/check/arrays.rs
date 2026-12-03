@@ -66,12 +66,7 @@ impl Walker<'_> {
 				let mapped = self.s.types.array(result);
 				self.method_with_callbacks(&[transform], mapped)
 			}
-			"reduce" => {
-				let accumulator =
-					self.builtin_param("Array.reduce", "Accumulator", TypeId::UNKNOWN);
-				let combine = self.callback(&[accumulator, item, TypeId::INTEGER], accumulator);
-				self.method_with_callbacks(&[combine, accumulator.into()], accumulator)
-			}
+			"reduce" => self.reduce_method("Array.reduce", &[item, TypeId::INTEGER], 1),
 			"sort" | "sortInPlace" => {
 				let numbers = self.s.types.union(&[TypeId::INTEGER, TypeId::FLOAT]);
 				let order = self.builtin_param("Array.sort", "Order", numbers);
@@ -142,14 +137,44 @@ impl Walker<'_> {
 	/// parameters may be left out. The built-in only calls the function given
 	/// for it: it runs it before it returns, or returns an `Iterator` that
 	/// does, which `CL030` binds to the frame. Its argument is not kept
-	/// (`ParamSig::callback`).
+	/// (`ParamSig::callback`). It lends the callback its arguments, items of
+	/// the receiver (`ParamSig::borrowed`).
 	pub(super) fn callback_with(
 		&mut self,
 		params: &[TypeId],
 		ret: TypeId,
 		ignorable: u8,
 	) -> ParamSig {
-		let params: Vec<ParamSig> = params.iter().map(|&ty| ParamSig::from(ty)).collect();
+		self.callback_of(None, params, ret, ignorable)
+	}
+
+	/// `reduce(combine, initial)` of a collection or an iterator of `items`:
+	/// the built-in gives its callback the accumulator, which the callback
+	/// returns, and lends it the items ([`Self::callback_with`]).
+	pub(super) fn reduce_method(
+		&mut self,
+		owner: &'static str,
+		items: &[TypeId],
+		ignorable: u8,
+	) -> TypeId {
+		let accumulator = self.builtin_param(owner, "Accumulator", TypeId::UNKNOWN);
+		let combine = self.callback_of(Some(accumulator), items, accumulator, ignorable);
+		self.method_with_callbacks(&[combine, accumulator.into()], accumulator)
+	}
+
+	/// A callback given `given` (owned) then lent `lent`.
+	fn callback_of(
+		&mut self,
+		given: Option<TypeId>,
+		lent: &[TypeId],
+		ret: TypeId,
+		ignorable: u8,
+	) -> ParamSig {
+		let lent = lent.iter().map(|&ty| ParamSig {
+			borrowed: true,
+			..ParamSig::from(ty)
+		});
+		let params: Vec<ParamSig> = given.map(ParamSig::from).into_iter().chain(lent).collect();
 		ParamSig {
 			callback: true,
 			..ParamSig::from(self.function_of(&params, ret, ignorable))

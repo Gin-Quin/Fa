@@ -480,6 +480,11 @@ pub struct ParamSig {
 	/// (closed forms, task 2): set only by `Walker::callback_with`. A
 	/// built-in keeps the argument of every other parameter.
 	pub callback: bool,
+	/// A parameter of a callback that a built-in lends an item to
+	/// (`tasks.some((task) => …)`): the function given for it borrows the
+	/// argument, even of a type a parameter consumes
+	/// (`TypeStore::consumes_parameter`). Set only by `Walker::callback_with`.
+	pub borrowed: bool,
 }
 
 impl From<TypeId> for ParamSig {
@@ -490,6 +495,7 @@ impl From<TypeId> for ParamSig {
 			ty,
 			variadic: false,
 			callback: false,
+			borrowed: false,
 		}
 	}
 }

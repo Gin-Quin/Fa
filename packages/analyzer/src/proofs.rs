@@ -521,7 +521,8 @@ impl<'p> Prover<'p> {
 					let data = file.analysis.symbols.symbol(symbol);
 					match data.kind {
 						SymbolKind::Let | SymbolKind::Mutable => self.claim(Claim::Local(symbol)),
-						SymbolKind::Parameter { index } => match file.function_of_param(symbol) {
+						SymbolKind::Parameter { index, .. } => match file.function_of_param(symbol)
+						{
 							Some(function) => self.claim(Claim::Param(function, index as usize)),
 							None => false,
 						},
@@ -2541,7 +2542,7 @@ fn array_family(
 		if per_unit && !file.private_function(function) {
 			return None;
 		}
-		let SymbolKind::Parameter { index } = analysis.symbols.symbol(symbol).kind else {
+		let SymbolKind::Parameter { index, .. } = analysis.symbols.symbol(symbol).kind else {
 			return None;
 		};
 		for at in 0..count {

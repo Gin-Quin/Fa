@@ -1451,6 +1451,15 @@ impl Walker<'_> {
 					(self.s.types.kind(actual), self.s.types.kind(target))
 				{
 					let (actual, target) = (self.s.types.sig(actual), self.s.types.sig(target));
+					let types = &self.s.types;
+					if types
+						.params(actual.params)
+						.iter()
+						.zip(types.params(target.params))
+						.any(|(&actual, &expected)| types.consumes_lent(actual, expected))
+					{
+						message.push_str(": this function owns its parameter, but the item is only lent to the callback; give a lambda that reads the item");
+					}
 					if actual.reference != target.reference {
 						message.push_str(if target.reference.is_none() {
 							": this function returns a reference; return an owned `copy` in a wrapper, or declare the same `in owner` result in the expected type"

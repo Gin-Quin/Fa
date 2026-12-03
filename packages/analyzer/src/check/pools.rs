@@ -160,15 +160,7 @@ impl Walker<'_> {
 				let mapped = self.s.types.array(result);
 				self.method_with_callbacks(&[transform], mapped)
 			}
-			"reduce" => {
-				let accumulator = self.builtin_param("Pool.reduce", "Accumulator", TypeId::UNKNOWN);
-				let mut params = vec![accumulator, item];
-				if positional {
-					params.push(TypeId::INTEGER);
-				}
-				let combine = self.callback_with(&params, accumulator, ignorable);
-				self.method_with_callbacks(&[combine, accumulator.into()], accumulator)
-			}
+			"reduce" => self.reduce_method("Pool.reduce", callback_params, ignorable),
 			"sum" => {
 				let sum = self.array_method_type("sum", item)?;
 				let ret = self.signature_of(sum)?.ret;

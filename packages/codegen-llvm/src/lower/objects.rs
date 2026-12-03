@@ -206,17 +206,11 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let Some(ty) = self.canonical_type(value.repr) else {
 			return Err(self.unsupported(node, "storing this value in a union"));
 		};
-		let id = self.context.i64_type().const_int(self.type_id(ty), false);
-		let box_type = self.box_type(Some(value.repr));
-		let pointer = self.allocate_for(box_type.into())?;
-		let id_pointer = self.builder.build_struct_gep(box_type, pointer, 0, "")?;
-		self.builder.build_store(id_pointer, id)?;
-		let data_pointer = self.builder.build_struct_gep(box_type, pointer, 1, "")?;
+		let pointer = self.allocate_for(self.box_type(Some(value.repr)).into())?;
 		// the box owns its data: a temporary moves into it
 		let owned = self.is_temporary(value);
 		let data = if owned { value } else { self.emit_copy(value)? };
-		self.builder
-			.build_store(data_pointer, data.value.expect("data"))?;
+		self.fill_box(pointer, ty, data)?;
 		let boxed = Val::new(Repr::Union, pointer);
 		if owned {
 			self.transfer(value, boxed);
@@ -224,6 +218,44 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		} else {
 			Ok(self.fresh(boxed))
 		}
+	}
+
+	/// A value lent where a union is expected (an argument its callee
+	/// borrows): a box on the stack holding the value as it is, which the
+	/// callee only reads. The value stays owned where it was, so nothing is
+	/// copied, allocated or dropped. `None` where [`Self::convert`] doesn't
+	/// box the value with [`Self::box_value`].
+	pub(crate) fn lend_box(&self, value: Val<'ctx>, to: Repr) -> Result<Option<Val<'ctx>>, Error> {
+		if to != Repr::Union
+			|| matches!(
+				value.repr,
+				Repr::Union | Repr::InlineUnion(_) | Repr::Rec(_) | Repr::Never
+			) {
+			return Ok(None);
+		}
+		let Some(ty) = self.canonical_type(value.repr) else {
+			return Ok(None);
+		};
+		let pointer = self.alloca_type(self.box_type(Some(value.repr)).into(), "lent")?;
+		self.fill_box(pointer, ty, value)?;
+		Ok(Some(Val::new(Repr::Union, pointer)))
+	}
+
+	/// Stores the id of `ty` and the data into a box.
+	fn fill_box(
+		&self,
+		pointer: PointerValue<'ctx>,
+		ty: TypeId,
+		data: Val<'ctx>,
+	) -> Result<(), Error> {
+		let box_type = self.box_type(Some(data.repr));
+		let id = self.context.i64_type().const_int(self.type_id(ty), false);
+		let id_pointer = self.builder.build_struct_gep(box_type, pointer, 0, "")?;
+		self.builder.build_store(id_pointer, id)?;
+		let data_pointer = self.builder.build_struct_gep(box_type, pointer, 1, "")?;
+		self.builder
+			.build_store(data_pointer, data.value.expect("data"))?;
+		Ok(())
 	}
 
 	/// The items of an anonymous union type (without `None`).

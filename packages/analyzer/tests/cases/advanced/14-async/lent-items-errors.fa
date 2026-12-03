@@ -1,0 +1,30 @@
+-- design/decisions.md, "native-borrowed-arguments": a built-in lends its items
+-- to its callback, whose parameter borrows: the callback can read a unique
+-- item, not store it, return it or give it to a function that owns it
+-- file: main.fa
+async function compute = (value: Integer): Integer => value + 1
+function owns = (_task: Task<Integer>): Boolean => false
+function count = (task: Task<Integer>): Integer => if owns(task) { 1 } else { 0 }
+function lend = () => {
+	let tasks = [start compute(1), start compute(2)]
+	mutable kept: Array<Task<Integer>> = []
+	let stored = tasks.some((task) => {
+		kept.push(task) -- error: MEM002
+		false
+	})
+	let returned = tasks.map((task) => task) -- error: MEM002
+	let given = tasks.every((task) => owns(task)) -- error: MEM002
+	let combined = tasks.values().some((task) => {
+		kept.push(task) -- error: MEM002
+		false
+	})
+	let named = tasks.some(owns) -- error: E-TYPE-1
+	let pairs: Map<String, Task<Integer>> = [("a", start compute(3))]
+	let taken = pairs.reduce((total, _key, task) => total + count(task), 0) -- error: MEM002
+	let resources = [Resource { value = 1 }]
+	let made = resources.map((resource) => resource) -- error: MEM002
+	console.log(stored, returned.length, given, combined, named, taken, made.length, kept.length)
+}
+lend()
+-- file: Resource.foreign.fa
+export type = { value: Integer, function destroy = (self) => console.log("drop", self.value) }

@@ -1,0 +1,53 @@
+-- design/decisions.md, "native-borrowed-arguments": a built-in lends its
+-- items to its callback, whose parameter borrows: the callback reads a task,
+-- the collection still owns it and awaits it later, once, on every target;
+-- a function that owns its task parameter awaits it, once
+async function compute = (value: Integer): Integer => value + 1
+async function finish = (task: Task<Integer>): Integer => (try await task) * 10
+mutable tasks = [start compute(1), start compute(2)]
+console.log(tasks.some((_task) => false), tasks.every((_task) => true))
+console.log(tasks.find((_task) => true) is not none)
+console.log(tasks.map((_task, index) => index))
+console.log(tasks.reduce((total, _task) => total + 1, 0))
+tasks.deleteWhere((_task) => false)
+console.log(tasks.values().some((_task) => false), tasks.values().every((_task) => true))
+console.log(tasks.values().map((_task) => 2).toArray())
+console.log(tasks.values().reduce((total, _task) => total + 1, 0))
+mutable kept = 0
+for _task in tasks.values().filter((_task) => true) {
+	kept += 1
+}
+console.log(kept)
+-- made by a `map`, lent to a `filter`: the round owns each task
+mutable made = 0
+for _task in [1, 2].values().map((number) => start compute(number)).filter((_task) => true) {
+	made += 1
+}
+console.log(made)
+let named: Map<String, Task<Integer>> = [("a", start compute(3))]
+console.log(named.some((_key, _task) => false), named.every((_key, _task) => true))
+console.log(named.reduce((total, _key, _task) => total + 1, 0))
+console.log(await Task.all(tasks))
+console.log(try await finish(start compute(4)))
+async function local = (): Array<Integer> => {
+	let owned = [start compute(5)]
+	let found = owned.some((_task) => false)
+	console.log(found)
+	await Task.all(owned)
+}
+console.log(await local())
+-- prints: false true
+-- prints: true
+-- prints: [0, 1]
+-- prints: 2
+-- prints: false true
+-- prints: [2, 2]
+-- prints: 2
+-- prints: 2
+-- prints: 2
+-- prints: false true
+-- prints: 1
+-- prints: [2, 3]
+-- prints: 50
+-- prints: false
+-- prints: [6]

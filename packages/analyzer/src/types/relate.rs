@@ -18,7 +18,7 @@ use ethnum::I256;
 
 use crate::ids::{PathListId, TypeId};
 use crate::types::store::TypeStore;
-use crate::types::{FieldFlags, FloatBits, NominalKind, TypeFlags, TypeKind};
+use crate::types::{FieldFlags, FloatBits, NominalKind, ParamSig, TypeFlags, TypeKind};
 
 /// How a value is used where a type is expected.
 #[derive(Copy, Clone, Eq, PartialEq, Hash, Debug)]
@@ -320,6 +320,13 @@ impl TypeStore {
 		Ok(())
 	}
 
+	/// Whether a function's parameter `actual` consumes its argument
+	/// (`TypeStore::consumes_parameter`) where the `expected` one is lent
+	/// (`ParamSig::borrowed`).
+	pub fn consumes_lent(&self, actual: ParamSig, expected: ParamSig) -> bool {
+		expected.borrowed && !actual.borrowed && self.consumes_parameter(actual.ty)
+	}
+
 	fn relate_functions(
 		&mut self,
 		source: crate::ids::SigId,
@@ -356,6 +363,10 @@ impl TypeStore {
 			}
 			if actual.variadic != expected.variadic {
 				return Err(Reason::Arity);
+			}
+			// a function that consumes its argument can't be lent one
+			if self.consumes_lent(*actual, *expected) {
+				return Err(Reason::Mismatch);
 			}
 			// parameters are contravariant
 			self.assignable(expected.ty, actual.ty, Mode::Read)?;

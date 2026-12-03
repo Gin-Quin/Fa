@@ -1011,8 +1011,8 @@ impl Walker<'_> {
 	}
 
 	/// Whether a store may move a binding: its function owns it (a `let`, a
-	/// `mutable`, or a parameter whose type the function consumes,
-	/// `TypeStore::consumes_parameter`: its caller moved it in), and its
+	/// `mutable`, or a parameter the function consumes,
+	/// `Symbol::is_consumed_parameter`: its caller moved it in), and its
 	/// type's copy copies memory, or it can't be copied at all
 	/// (`TypeStore::owns_unique`: the move is the only way the value leaves),
 	/// or it owns a type parameter's value, which may be either.
@@ -1020,7 +1020,7 @@ impl Walker<'_> {
 		let data = self.a.symbols.symbol(symbol);
 		let owned = match data.kind {
 			SymbolKind::Let | SymbolKind::Mutable => true,
-			SymbolKind::Parameter { .. } => self.s.types.consumes_parameter(data.ty),
+			SymbolKind::Parameter { .. } => data.is_consumed_parameter(&self.s.types),
 			_ => false,
 		};
 		owned

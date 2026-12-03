@@ -363,8 +363,11 @@ impl Generator<'_> {
 			// a function that drops what it consumes evaluates its defaults
 			// in the `try` that drops it, so a default that fails drops it too
 			let drops_arguments = info.params.iter().any(|param| {
-				let ty = g.analysis.symbols.symbol(param.symbol).ty;
-				g.types.consumes_parameter(ty) && g.owns_resource(param.symbol)
+				g.analysis
+					.symbols
+					.symbol(param.symbol)
+					.is_consumed_parameter(g.types)
+					&& g.owns_resource(param.symbol)
 			});
 			for (position, param) in info.params.iter().enumerate() {
 				// a destructured parameter: a temporary, its pattern bound in the body
@@ -372,8 +375,12 @@ impl Generator<'_> {
 					let name = g.temp();
 					g.declare_as(param.symbol, &name);
 					// a consumed parameter's bindings outlive the `try` that drops them
-					let ty = g.analysis.symbols.symbol(param.symbol).ty;
-					if g.types.consumes_parameter(ty) && g.owns_resource(param.symbol) {
+					if g.analysis
+						.symbols
+						.symbol(param.symbol)
+						.is_consumed_parameter(g.types)
+						&& g.owns_resource(param.symbol)
+					{
 						g.hoisted_bindings = Some(Vec::new());
 					}
 					let (lines, ()) = g.capture_at(indent + 1, |g| {
@@ -445,8 +452,10 @@ impl Generator<'_> {
 
 				if g.owns_resource(param.symbol)
 					&& !g
-						.types
-						.consumes_parameter(g.analysis.symbols.symbol(param.symbol).ty)
+						.analysis
+						.symbols
+						.symbol(param.symbol)
+						.is_consumed_parameter(g.types)
 				{
 					let flag = g.temp();
 					owner_declarations.line(format!("let {flag} = false;"));
@@ -496,8 +505,10 @@ impl Generator<'_> {
 						drops.push(format!("if ({flag}) {drop}({});", g.name_of(param.symbol)));
 					}
 				} else if g
-					.types
-					.consumes_parameter(g.analysis.symbols.symbol(param.symbol).ty)
+					.analysis
+					.symbols
+					.symbol(param.symbol)
+					.is_consumed_parameter(g.types)
 					&& g.owns_resource(param.symbol)
 				{
 					// its drop flags are declared before the `try` their drops end

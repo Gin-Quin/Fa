@@ -1133,9 +1133,10 @@ impl Walker<'_> {
 				| SymbolKind::PatternBinding
 		) || (matches!(kind, SymbolKind::Parameter { .. })
 			&& !self
-				.s
-				.types
-				.consumes_parameter(self.a.symbols.symbol(symbol).ty));
+				.a
+				.symbols
+				.symbol(symbol)
+				.is_consumed_parameter(&self.s.types));
 		if borrowed {
 			let text = tree.text(value.index());
 			let diagnostic = self.diagnostic(&crate::diagnostics::codes::advanced::MEM002, value,
@@ -1626,7 +1627,7 @@ impl Walker<'_> {
 		let symbol = self.a.symbols.symbol(symbol);
 		match symbol.kind {
 			SymbolKind::Let | SymbolKind::Mutable => true,
-			SymbolKind::Parameter { .. } => self.s.types.consumes_parameter(symbol.ty),
+			SymbolKind::Parameter { .. } => symbol.is_consumed_parameter(&self.s.types),
 			_ => false,
 		}
 	}

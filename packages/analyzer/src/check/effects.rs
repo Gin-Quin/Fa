@@ -779,7 +779,7 @@ impl Walker<'_> {
 		let entry = self.a.symbols.symbol(symbol);
 		let root = match entry.kind {
 			SymbolKind::SelfParameter => PathRoot::SelfParam,
-			SymbolKind::Parameter { index } => PathRoot::Param(index),
+			SymbolKind::Parameter { index, .. } => PathRoot::Param(index),
 			SymbolKind::Requirement { index } => PathRoot::Requirement(index),
 			SymbolKind::Let | SymbolKind::Mutable | SymbolKind::Reactive => {
 				PathRoot::ModuleValue(self.module_key(symbol))
@@ -798,7 +798,7 @@ impl Walker<'_> {
 				}
 				Step::Index(Identity::Symbol(index, 0) | Identity::NormalizedSymbol(index, 0)) => {
 					match self.a.symbols.symbol(index).kind {
-						SymbolKind::Parameter { index } => PathStep::IndexParam(index),
+						SymbolKind::Parameter { index, .. } => PathStep::IndexParam(index),
 						_ => PathStep::All,
 					}
 				}
@@ -845,7 +845,7 @@ impl Walker<'_> {
 			for &symbol in &data.symbols {
 				let entry = self.a.symbols.symbol(symbol);
 				let found = match entry.kind {
-					SymbolKind::Parameter { index: i } => i == index,
+					SymbolKind::Parameter { index: i, .. } => i == index,
 					SymbolKind::Requirement { index: i } => {
 						i.checked_add(crate::effects::REQUIREMENT_NAMES) == Some(index)
 					}
@@ -1274,7 +1274,7 @@ impl Walker<'_> {
 					let ty = entry.ty;
 					match entry.kind {
 						SymbolKind::SelfParameter => Some((PathRoot::SelfParam, ty)),
-						SymbolKind::Parameter { index } => Some((PathRoot::Param(index), ty)),
+						SymbolKind::Parameter { index, .. } => Some((PathRoot::Param(index), ty)),
 						SymbolKind::Requirement { index } => {
 							Some((PathRoot::Requirement(index), ty))
 						}
@@ -1496,7 +1496,9 @@ impl Walker<'_> {
 							.lookup(self.body.scope, sym)
 							.map(|symbol| self.a.symbols.symbol(symbol).kind)
 						{
-							Some(SymbolKind::Parameter { index }) => PathStep::IndexParam(index),
+							Some(SymbolKind::Parameter { index, .. }) => {
+								PathStep::IndexParam(index)
+							}
 							_ => PathStep::All,
 						}
 					}

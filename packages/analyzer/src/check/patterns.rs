@@ -12,6 +12,7 @@ use crate::diagnostics::codes::values::{
 };
 use crate::flow::FlowState;
 use crate::ids::{NodeId, TypeId};
+use crate::lower::when::{Literal, type_literal};
 use crate::symbols::{ScopeKind, SymbolKind};
 use crate::syntax::{self, BindingKind, Name, NodeList, PatternFields, View, WhenArms};
 use crate::types::TypeKind;
@@ -490,6 +491,12 @@ impl Walker<'_> {
 
 	/// Records a type a pattern matches.
 	fn note_covered(&mut self, coverage: &mut WhenCoverage, ty: TypeId) {
+		// a literal matches the values `==` to it: a `NaN` matches none
+		if let Some(Literal::Float(value)) = type_literal(&self.s.types, ty)
+			&& value.is_nan()
+		{
+			return;
+		}
 		coverage.covered.push(ty);
 		coverage.exact.insert(ty);
 		if let Some((nominal, mask, _)) = self.s.types.nominal_mask(ty) {

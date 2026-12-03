@@ -37,6 +37,8 @@ fn fixtures_print_the_same_at_both_levels() {
 		"../cli/tests/programs/reduce-given-accumulator.foreign.fa",
 		// the variadic argument a started task borrows
 		"../cli/tests/programs/started-borrowed-variadic.foreign.fa",
+		// literal and static patterns compared with `==` (a static `NaN` never matches)
+		"../cli/tests/programs/static-patterns.fa",
 	] {
 		let source = manifest.join(fixture);
 		let name = source.file_stem().unwrap().to_string_lossy().into_owned();

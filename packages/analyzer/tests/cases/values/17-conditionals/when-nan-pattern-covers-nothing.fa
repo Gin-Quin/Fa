@@ -1,0 +1,9 @@
+-- error: E-WHEN-1
+-- A `NaN` pattern matches no value (`==` is IEEE), so it covers nothing: an `else` is needed.
+static notANumber = 0.0 / 0.0
+static half = 0.5
+type Special = notANumber | half
+function classify = (value: Special): Integer => when value is {
+	half => 1
+	notANumber => 2
+}

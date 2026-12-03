@@ -573,21 +573,22 @@ impl<'a> Lowerer<'a> {
 	/// The test of a type (`is`, `when`).
 	pub fn type_test(&self, ty: TypeId) -> TypeTest {
 		let types = self.types();
+		// a literal or `static` pattern compares with `==`
+		if let Some(literal) = when::type_literal(types, ty) {
+			return TypeTest::Literal(literal_value(literal));
+		}
 		match types.kind(ty) {
 			TypeKind::None => TypeTest::None,
 			TypeKind::Boolean => TypeTest::Boolean,
-			TypeKind::BoolLit(value) => TypeTest::Literal(Value::Boolean(value)),
 			TypeKind::Int(_) => match types.as_int(ty) {
-				Some(int) if int.min == int.max => TypeTest::Literal(Value::Integer(int.min)),
 				Some(int) => TypeTest::Integer {
 					min: int.min,
 					max: int.max,
 				},
 				None => TypeTest::Any,
 			},
-			TypeKind::Float(_) | TypeKind::FloatLit(..) => TypeTest::Float,
+			TypeKind::Float(_) => TypeTest::Float,
 			TypeKind::String => TypeTest::String,
-			TypeKind::StringLit(text) => TypeTest::Literal(Value::string(types.syms.resolve(text))),
 			TypeKind::Bytes => TypeTest::Bytes,
 			TypeKind::Object(_) => TypeTest::Object,
 			TypeKind::Tuple(list) => TypeTest::Tuple(types.list_items(list).len()),
@@ -2638,7 +2639,7 @@ self.block(statements)
 
 	/// A `when`: its subject in a temporary, then its decisions in order.
 	fn when(&mut self, n: NodeId) -> Expr {
-		let Ok(list) = when::decision_list(self.tree, self.a, n) else {
+		let Ok(list) = when::decision_list(self.tree, self.a, &self.session.types, n) else {
 			return self.unsupported("this `when`");
 		};
 		let subject = self.temp();
@@ -2649,20 +2650,11 @@ self.block(statements)
 			let mut member_data = false;
 			for test in &decision.tests {
 				let expr = match test {
-					Test::Equals(literal) => {
-						let value = match literal {
-							Literal::Integer(value) => Value::Integer(*value),
-							Literal::Float(value) => Value::Float(*value),
-							Literal::String(text) => Value::string(text),
-							Literal::Boolean(value) => Value::Boolean(*value),
-							Literal::None => Value::None,
-						};
-						Expr::Equals(
-							self.push(Expr::Local(subject)),
-							self.push(Expr::Const(value)),
-							false,
-						)
-					}
+					Test::Equals(literal) => Expr::Equals(
+						self.push(Expr::Local(subject)),
+						self.push(Expr::Const(literal_value(*literal))),
+						false,
+					),
 					Test::InRange {
 						start,
 						end,
@@ -2847,4 +2839,15 @@ pub fn function_node(analysis: &Analysis, decl: NodeId) -> NodeId {
 		.iter()
 		.find(|(_, info)| info.declaration == Some(decl))
 		.map_or(decl, |(&node, _)| node)
+}
+
+/// The value of a pattern's literal.
+fn literal_value(literal: Literal<'_>) -> Value {
+	match literal {
+		Literal::Integer(value) => Value::Integer(value),
+		Literal::Float(value) => Value::Float(value),
+		Literal::String(text) => Value::string(text),
+		Literal::Boolean(value) => Value::Boolean(value),
+		Literal::None => Value::None,
+	}
 }

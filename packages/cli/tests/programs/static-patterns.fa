@@ -1,0 +1,125 @@
+-- A literal or static pattern compares like `==` (IEEE for floats): a `NaN` never matches, `-0.0` matches `0.0`, and a static String, Integer or Boolean matches its value only, at compile time and at run time.
+type Scalar = Float | String
+type Mixed = Integer | String | Boolean
+static greeting = "hi"
+static five = 5
+static yes = true
+static notANumber = 0.0 / 0.0
+static zero = 0.0
+static negativeZero = -0.0
+static half = 0.5
+function classify = (value: Scalar): Integer => when value is {
+	notANumber => 1
+	0.0 => 2
+	Float => 3
+	String => 4
+}
+function plain = (value: Float): Integer => when value is {
+	notANumber => 1
+	-0.0 => 2
+	half => 3
+	else => 4
+}
+function alternatives = (value: Scalar): Integer => when value is {
+	notANumber | half => 1
+	negativeZero => 2
+	else => 3
+}
+function optional = (value: Float?): Integer => when value is {
+	notANumber => 1
+	zero => 2
+	none => 3
+	else => 4
+}
+console.log(@classify(0.0 / 0.0), classify(0.0 / 0.0), @classify(-0.0), classify(-0.0))
+-- prints: 3 3 2 2
+console.log(plain(0.0 / 0.0), plain(0.0), plain(-0.0), plain(0.5), @plain(0.0 / 0.0), @plain(0.0))
+-- prints: 4 2 2 3 4 2
+console.log(alternatives(0.0 / 0.0), alternatives(0.5), alternatives(0.0), alternatives("a"), @alternatives(0.0 / 0.0), @alternatives(0.0))
+-- prints: 3 1 2 3 3 2
+console.log(optional(0.0 / 0.0), optional(-0.0), optional(none), optional(2.0), @optional(0.0 / 0.0), @optional(-0.0))
+-- prints: 4 2 3 4 4 2
+function matchesNotANumber = (value: Float): Boolean => value is notANumber | half
+function isZero = (value: Float): Boolean => value is zero | half
+let nan: Float = 0.0 / 0.0
+let union: Scalar = 0.0 / 0.0
+let maybe: Float? = 0.0 / 0.0
+let negative: Float = -0.0
+console.log(nan is notANumber | half, union is notANumber | half, maybe is notANumber | zero, @matchesNotANumber(0.0 / 0.0))
+-- prints: false false false false
+console.log(negative is zero | half, negative is 0.0, 0.0 is -0.0, negative is not zero | half, @isZero(-0.0), @isZero(0.0 / 0.0))
+-- prints: true true true false true false
+function name = (value: Mixed): String => when value is {
+	greeting => "greeting"
+	five => "five"
+	yes => "yes"
+	else => "other"
+}
+function text = (value: String): String => when value is {
+	greeting => "greeting"
+	else => "other"
+}
+function number = (value: Integer): String => when value is {
+	five => "five"
+	else => "other"
+}
+let fromLiteral = when 0.0 / 0.0 is {
+	notANumber => "matched"
+	else => "not matched"
+}
+console.log(fromLiteral)
+-- prints: not matched
+console.log(name("hi"), name("ho"), name(5), name(6), name(true), name(false), text("hi"), text("ho"), number(5), number(6))
+-- prints: greeting other five other yes other greeting other five other
+console.log(@name("hi"), @name("ho"), @name(5), @name(6), @name(true), @name(false), @text("ho"), @number(6))
+-- prints: greeting other five other yes other other other
+function literalName = (value: Mixed): String => when value is {
+	"hi" => "greeting"
+	5 => "five"
+	true => "yes"
+	else => "other"
+}
+console.log(literalName("hi"), literalName("ho"), literalName(5), literalName(6), literalName(true), literalName(false), @literalName(5), @literalName(false))
+-- prints: greeting other five other yes other five other
+function bound = (value: Scalar): Boolean => when value is {
+	half as matched => matched + 1.0 == 1.5
+	else => false
+}
+function boundInteger = (value: Mixed): Integer => when value is {
+	five as matched => matched + 1
+	else => 0
+}
+console.log(bound(0.5), bound(2.0), boundInteger(5), boundInteger(6), @bound(0.5), @boundInteger(5))
+-- prints: true false 6 0 true 6
+type Wide = Integer | Int64 | String
+static seven = 7
+function wideIs = (value: Wide): Boolean => value is five | seven
+function wideLiterals = (value: Wide): Boolean => value is 5 | 7
+function wideWhen = (value: Wide): Boolean => when value is {
+	five => true
+	else => false
+}
+console.log(wideIs(5), wideIs(6), wideLiterals(7), wideLiterals(6), wideWhen(5), wideWhen(6), @wideIs(5), @wideWhen(5))
+-- prints: true false true false true false true true
+type FloatPattern = notANumber | half
+function aliased = (value: Scalar): Boolean => when value is {
+	FloatPattern => true
+	else => false
+}
+console.log(aliased(0.5), aliased(0.0 / 0.0), aliased("x"), @aliased(0.5), @aliased(0.0 / 0.0))
+-- prints: true false false true false
+function tenth = (value: Float32): Boolean => when value is {
+	0.1 => true
+	else => false
+}
+function tenthIs = (value: Float32): Boolean => value is 0.1
+console.log(tenth(Float32(0.1)), tenthIs(Float32(0.1)), tenth(Float32(0.2)), @tenth(Float32(0.1)), @tenthIs(Float32(0.1)))
+-- prints: true true false true true
+type Special = notANumber | half
+function special = (value: Special): Integer => when value is {
+	half => 1
+	notANumber => 2
+	else => 3
+}
+console.log(special(half), special(notANumber), @special(notANumber))
+-- prints: 1 3 3

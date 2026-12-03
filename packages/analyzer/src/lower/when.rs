@@ -29,6 +29,7 @@ use fa_parser::TypedSyntaxTree;
 use crate::analysis::{Analysis, NodeFlags};
 use crate::ids::{NodeId, TypeId};
 use crate::syntax::{self, View};
+use crate::types::{ConstValue, TypeKind, TypeStore};
 
 /// A literal of a pattern.
 #[derive(Copy, Clone, Debug, PartialEq)]
@@ -43,6 +44,22 @@ pub enum Literal<'t> {
 	Boolean(bool),
 	/// `none`.
 	None,
+}
+
+/// The value of a literal type (the type of a literal or `static` pattern,
+/// `notANumber =>`): an engine tests a subject against it with its `==`,
+/// like a literal pattern (IEEE for floats: a `NaN` never matches).
+pub fn type_literal(types: &TypeStore, ty: TypeId) -> Option<Literal<'_>> {
+	match types.kind(ty) {
+		TypeKind::Int(_) => types.as_int(ty)?.literal().map(Literal::Integer),
+		TypeKind::FloatLit(_, constant) => match types.const_value(constant) {
+			ConstValue::Float(bits) => Some(Literal::Float(f64::from_bits(bits))),
+			_ => None,
+		},
+		TypeKind::StringLit(text) => Some(Literal::String(types.syms.resolve(text))),
+		TypeKind::BoolLit(value) => Some(Literal::Boolean(value)),
+		_ => None,
+	}
 }
 
 /// One way for the subject to match an arm.
@@ -114,6 +131,7 @@ pub enum LowerError {
 pub fn decision_list<'t>(
 	tree: &'t TypedSyntaxTree,
 	analysis: &Analysis,
+	types: &'t TypeStore,
 	n: NodeId,
 ) -> Result<DecisionList<'t>, LowerError> {
 	let View::When { subject, arms } = syntax::view(tree, n) else {
@@ -123,7 +141,7 @@ pub fn decision_list<'t>(
 	for arm in arms.iter() {
 		let mut tests = SmallVec::new();
 		if let Some(pattern) = arm.pattern {
-			add_tests(tree, analysis, pattern, &mut tests)?;
+			add_tests(tree, analysis, types, pattern, &mut tests)?;
 		}
 		decisions.push(Decision {
 			tests,
@@ -142,6 +160,7 @@ pub fn decision_list<'t>(
 fn add_tests<'t>(
 	tree: &'t TypedSyntaxTree,
 	analysis: &Analysis,
+	types: &'t TypeStore,
 	pattern: NodeId,
 	tests: &mut SmallVec<[Test<'t>; 2]>,
 ) -> Result<(), LowerError> {
@@ -150,6 +169,15 @@ fn add_tests<'t>(
 		&& analysis.fields_patterns.contains(&pattern)
 	{
 		tests.push(Test::Equals(Literal::Integer(*bits)));
+		return Ok(());
+	}
+	// a literal or `static` pattern: its checked value (a `Float32` literal
+	// rounded), compared with `==`
+	let ty = analysis.type_of(pattern);
+	if !ty.is_unset()
+		&& let Some(literal) = type_literal(types, ty)
+	{
+		tests.push(Test::Equals(literal));
 		return Ok(());
 	}
 	// a type pattern, as the analysis resolved it
@@ -164,11 +192,11 @@ fn add_tests<'t>(
 	let test = match syntax::view(tree, pattern) {
 		View::Union { operands } => {
 			for operand in operands.iter() {
-				add_tests(tree, analysis, operand, tests)?;
+				add_tests(tree, analysis, types, operand, tests)?;
 			}
 			return Ok(());
 		}
-		View::Group(inner) => return add_tests(tree, analysis, inner, tests),
+		View::Group(inner) => return add_tests(tree, analysis, types, inner, tests),
 		View::Integer(value) => Test::Equals(Literal::Integer(value)),
 		View::Float(value) => Test::Equals(Literal::Float(value)),
 		View::Negate(inner) => match syntax::view(tree, inner) {
@@ -268,7 +296,8 @@ mod tests {
 		let (tree, analysis, when) = when_of(
 			"when code is {\n\t1 | -2 => \"small\"\n\t3..=9 => \"digit\"\n\t10.. => \"big\"\n\telse => \"negative\"\n}\n",
 		);
-		let list = decision_list(&tree, &analysis, when).unwrap();
+		let types = TypeStore::new();
+		let list = decision_list(&tree, &analysis, &types, when).unwrap();
 		assert_eq!(tree.text(list.subject.index()), "code");
 		assert_eq!(list.decisions.len(), 4);
 		assert_eq!(
@@ -307,7 +336,8 @@ mod tests {
 	fn strings_booleans_none_and_floats() {
 		let (tree, analysis, when) =
 			when_of("when x is {\n\t\"a\" | \"b\" => 1\n\ttrue => 2\n\tnone => 3\n\t1.5 => 4\n}\n");
-		let list = decision_list(&tree, &analysis, when).unwrap();
+		let types = TypeStore::new();
+		let list = decision_list(&tree, &analysis, &types, when).unwrap();
 		assert_eq!(
 			list.decisions[0].tests.as_slice(),
 			[
@@ -336,8 +366,9 @@ mod tests {
 			.find(|&node| tree.text(node.index()) == "Integer")
 			.unwrap();
 		// unanalyzed: a name is not a pattern by itself
+		let types = TypeStore::new();
 		assert_eq!(
-			decision_list(&tree, &analysis, when),
+			decision_list(&tree, &analysis, &types, when),
 			Err(LowerError::InvalidPattern(integer))
 		);
 		for (name, ty) in [("Integer", TypeId::INTEGER), ("String", TypeId::STRING)] {
@@ -348,7 +379,7 @@ mod tests {
 			analysis.flags[node.index()] |= NodeFlags::TYPE_EXPR;
 			analysis.types[node.index()] = ty;
 		}
-		let list = decision_list(&tree, &analysis, when).unwrap();
+		let list = decision_list(&tree, &analysis, &types, when).unwrap();
 		assert_eq!(list.decisions[0].tests[0], Test::IsType(TypeId::INTEGER));
 		assert_eq!(tree.text(list.decisions[0].binding.unwrap().index()), "n");
 		assert_eq!(
@@ -361,8 +392,9 @@ mod tests {
 	fn not_a_when() {
 		let tree = fa_parser::parse("let a = 1\n");
 		let analysis = Analysis::new(FileId(0), tree.nodes.len());
+		let types = TypeStore::new();
 		assert_eq!(
-			decision_list(&tree, &analysis, NodeId::new(tree.root)),
+			decision_list(&tree, &analysis, &types, NodeId::new(tree.root)),
 			Err(LowerError::NotAWhen)
 		);
 	}
@@ -383,7 +415,7 @@ mod tests {
 			.map(NodeId::new)
 			.find(|&node| matches!(syntax::view(tree, node), View::When { .. }))
 			.expect("a `when`");
-		let list = decision_list(tree, analysis, when).unwrap();
+		let list = decision_list(tree, analysis, session.types(), when).unwrap();
 		let circle = arm_bindings(tree, analysis, list.decisions[0].binding.unwrap());
 		let pairs: Vec<(String, String)> = circle
 			.iter()

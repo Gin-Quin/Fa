@@ -22,7 +22,7 @@ fn test_dump(source: &str) -> String {
 	let analysis = session.analysis(file);
 	let mut out = String::new();
 	for node in (0..tree.nodes.len()).map(NodeId::new) {
-		if let Ok(list) = when::decision_list(tree, analysis, node) {
+		if let Ok(list) = when::decision_list(tree, analysis, session.types(), node) {
 			dump::when(&mut out, session.types(), node, &list);
 		}
 	}

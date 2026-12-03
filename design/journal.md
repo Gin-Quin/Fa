@@ -358,3 +358,11 @@ Validated on `integrate/t` (`FA_TEST_JOBS=4`, full reference matrix): every step
 - Six Sol 6.1 rounds (performance and coverage findings: quadratic walks, union payloads, spreads in payloads), all fixed or recorded.
 
 Validated on `integrate/u`: 1,660 passed, 0 failed; boundary, no-LLVM check, website green.
+
+## 2026-12-03, night — Writing a captured name is `REF021`; `MEM004` asks the capture question of `CONC017` (E11)
+
+- **Decided by Fable** (2026-12-02): what outlives its creation (an escaping closure, a detached task) holds a copy taken at its creation, never a reference. Inside such code, every write of storage declared outside it is `REF021`: a direct write, through a captured loop item, `use` or reference parameter, through a reference made from one (joined, projected, into module storage; the mark follows the flow: `reuse` replaces it, joins merge it), a mutating call, a local function called from the closure. Before, `start do { value += 100 }` over a loop item was accepted and the write lost on Bun and native.
+- **`MEM004` asks `captures_reference`** (reference and not `is_loaded`), as `CONC017` does: an escaping closure capturing an Integer loop item, `use` or reference parameter copies it and is accepted. 24 analyzer cases and 5 repros moved to an `Array<Integer>` element, counts per file unchanged; the reference matrix's oracle was corrected to the decision.
+- Six Sol 6.1 rounds, then a merge of `main` whose code conflicts (closure effects: replay of writes beside the cancels of the effects task) were resolved by a second engineer and reviewed.
+
+Validated on `integrate/v` (full reference matrix): 1,661 passed, 0 failed; boundary, no-LLVM check, website green.

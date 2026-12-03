@@ -296,6 +296,9 @@ fn breaks_the_brackets_around_a_call_whose_hugged_argument_breaks() {
 		"let nested = [f(Point {\n\tx = 1\n})]\n",
 		"let nested = [\n\tf(Point {\n\t\tx = 1\n\t})\n]\n",
 	);
+	// a hugged last argument keeps the layout of the arguments before it
+	let hugged = "let total = sum(same(Point {\n\tx = 1\n}), Point {\n\tx = 2\n})\n";
+	assert_formats(hugged, hugged);
 }
 
 /* ------------------------------- Rewrites ------------------------------- */

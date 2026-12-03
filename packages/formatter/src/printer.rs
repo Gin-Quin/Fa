@@ -466,8 +466,9 @@ impl<'a> Printer<'a> {
 		if !sequence.has_body {
 			return empty_sequence(opening, sequence, closing);
 		}
-		// an item written over several lines puts every item on its own line
-		let keep_broken = keep_broken || sequence.body.is_broken();
+		// an item written over several lines (a group inside it, ex: a hugged record) puts
+		// every item on its own line
+		let keep_broken = keep_broken || sequence.body.has_broken_group();
 		let line = if spaced { Line } else { SoftLine };
 		Document::group_breaking(
 			concat![

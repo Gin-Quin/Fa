@@ -325,3 +325,36 @@ Validated on `integrate/p`: 1,659 passed, 0 failed; boundary, no-LLVM check, web
 - Seventeen review rounds over five engineers; two Fable architect decisions. One narrowing accepted at the landing (a renamed function keeping a `derived` value is refused natively; the general fix is queued).
 
 Validated on `integrate/q` (`FA_TEST_JOBS=4`, full reference matrix): 1,661 passed, 0 failed; boundary, no-LLVM check, website green. `main` = `d131acc5`.
+
+## 2026-12-02, night — Tasks and resources in variadics, iterators and generic instances, natively
+
+- **A variadic parameter owns or borrows its items as its parameter does** (the array was dropped by the caller and by the callee: tasks segfaulted, resources were destroyed twice); a later argument that throws no longer leaks the half-built array.
+- **`toArray` takes what an iterator's `map` made** instead of copying it; a `for` loop over such a chain no longer prints `drop 0` or destroys twice. Lifting E3k's `MEM003` there was withdrawn: the JavaScript targets never destroy resources made by iterator chains (recorded).
+- **A generic instance's drop flags follow the instance's type**, and a caller gives an argument away only when the callee owns the parameter. Six native skip entries pass now and left the lists.
+- Three Sol 6.1 rounds. The `Map` literal holding a task already ran natively (stale entry). Recorded: a borrowed resource converted to a union parameter destroyed twice, a callback lent a task dropping it natively (next task, with the lead's decision that a lending built-in gives its callback a borrowed parameter).
+
+Validated on `integrate/r` (`FA_TEST_JOBS=4`, full reference matrix): every failure was a 20-second (or 1-second) limit while the template was rebuilt beside it (load 18); each failed case passed alone; boundary, no-LLVM check, website green. `main` = `dfdd9d9e`.
+
+## 2026-12-03, just after midnight — A task cancelled by code that may run before its `await`
+
+- **A cancel by delayed code makes the `await` fallible**: a `watch` or `derived` body, a lambda, a local function or a started block that cancels a task it doesn't own counts wherever it may run (created, called, given or stored), module-level tasks included; `await task catch _error => -1` prints `-1` on every engine (native segfaulted, the analyzer said the expression couldn't fail). A function named only inside `Type<…>` cancels nothing.
+- Item 2 of that task (a `try` in a pattern's default) was reverted after four rounds (moving the pattern after the signature hid its bindings from later annotations) and is being redone with the decided design. Seven Sol 6.1 rounds in all.
+- **At the integration**, one shape of the branch's case (a local function capturing a task, stored as a value) had become `MEM003` under task 44's rule; it was dropped from the runnable case (the refusal is covered). The `fa test` 1-second timeout test failed under load and passed alone.
+
+Validated on `integrate/s` (`FA_TEST_JOBS=4`): the failures were that one case on every engine and the load timeout; the affected binaries re-run green (analyzer cases, CLI programs, LLVM programs, testing); boundary, no-LLVM check, website green. `main` = `39b8cdf9`.
+
+## 2026-12-03, night — Borrowed arguments stay borrowed, natively
+
+- **A built-in lends its items to a callback** (decided by the lead): the callback's parameter borrows, so a lent task or resource is no longer dropped natively (a segmentation fault after `tasks.some(…)`, a deadlock in `map(…).filter(…)`); storing, returning or giving away a lent item is `MEM002`, a named function that takes ownership of its parameter there `E-TYPE-1`. No existing program consumed a lent item.
+- **A borrowed argument converted to a union is boxed on the caller's stack without a copy** (direct calls, variadics, function values sync and async, callback items), so its owner destroys it once (it was destroyed twice natively). Started calls are excluded and keep a known defect (next task).
+- Four rounds over three Sol 6.1 reviewers (the filter stopped two); the last round's only finding was pre-existing (JavaScript `deleteWhere` never destroys removed resources), recorded.
+
+Validated on `integrate/t` (`FA_TEST_JOBS=4`, full reference matrix): every step green. `main` = `5ab58d99`.
+
+## 2026-12-03, night — An iterator never leaves its frame (`CL030`); a `try` in a pattern's default is its function's
+
+- **`CL030` is a fact of the inferred type at every store, capture and generic instantiation**: an iterator (or a value holding one) stored outside the function that made it, captured by an escaping closure, or given to a generic parameter whose body stores or copies it (across files too) is refused; it was accepted when the written type didn't say "iterator", and Bun read a resource after its `drop`. "This type holds an iterator" is one walk and one flag computed once; four constructors it misses (`CArray`, `Task` results, `Pointer`, `CStruct`) are the next task.
+- **A `try` in a parameter pattern's default is the function's effect**, with the pattern kept where it was (only its defaults are checked later, names declared after them hidden), as decided after the first attempt was reverted.
+- Six Sol 6.1 rounds (performance and coverage findings: quadratic walks, union payloads, spreads in payloads), all fixed or recorded.
+
+Validated on `integrate/u`: 1,660 passed, 0 failed; boundary, no-LLVM check, website green.

@@ -178,7 +178,7 @@ if userCancelled {
 
 - Cancellation is cooperative: a task stops at a suspension point (an `await`). The values it owns are destroyed as at the end of a scope, and the tasks it owns are cancelled in turn.
 - `cancel()` waits for the task to stop. Since tasks share one thread, a task that is cancelled is never running at that moment: it stops at the `await` where it is suspended, immediately.
-- Awaiting a cancelled task throws `Cancelled`. The compiler adds `Cancelled` to the errors of an `await` only when `cancel()` may have been called on that task.
+- Awaiting a cancelled task throws `Cancelled`. The compiler adds `Cancelled` to the errors of an `await` only when `cancel()` may have been called on that task: directly, or by code that may run before the `await`, such as a `watch` block, a `derived` value, a started block, or a function that cancels it and may have been called or given as a value.
 
 ### Tasks and references
 

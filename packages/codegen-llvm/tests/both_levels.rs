@@ -19,6 +19,19 @@ fn fixtures_print_the_same_at_both_levels() {
 		"tests/programs/async-borrowed-callbacks.fa",
 		// a `state` value written by a started block, a callback and a local function
 		"../cli/tests/programs/captures.fa",
+		// tasks and resources held by collection literals and variadic parameters
+		"../cli/tests/programs/unique-items-map-literal.fa",
+		"../cli/tests/programs/unique-items-variadic.fa",
+		"../cli/tests/programs/unique-items-variadic-resources.foreign.fa",
+		// the values an iterator's `map` makes, taken by `toArray` or a `for` loop
+		"../cli/tests/programs/iterator-map-taken.fa",
+		"tests/programs/unique-items-iterator-for.foreign.fa",
+		// generic instances over a resource and a task
+		"../cli/tests/programs/unique-items-generic-instances.foreign.fa",
+		// items a built-in lends to its callback, and borrowed arguments converted
+		"../cli/tests/programs/lent-items.fa",
+		"../cli/tests/programs/lent-items-resources.foreign.fa",
+		"../cli/tests/programs/borrowed-conversions.foreign.fa",
 	] {
 		let source = manifest.join(fixture);
 		let name = source.file_stem().unwrap().to_string_lossy().into_owned();

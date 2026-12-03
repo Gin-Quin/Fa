@@ -1140,7 +1140,7 @@ impl Walker<'_> {
 		self.reference_parameters.keys().copied().find(|&symbol| {
 			let data = self.a.symbols.symbol(symbol);
 			data.scope == self.body.scope
-				&& matches!(data.kind, SymbolKind::Parameter { index: position } if position == index)
+				&& matches!(data.kind, SymbolKind::Parameter { index: position, .. } if position == index)
 		})
 	}
 

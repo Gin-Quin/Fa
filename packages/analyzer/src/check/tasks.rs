@@ -642,6 +642,7 @@ impl Walker<'_> {
 			inside_loop: self.body.inside_loop || !self.body.loops.is_empty(),
 			provides: self.body.provides.clone(),
 			value_changes: Vec::new(),
+			unevaluated: false,
 		};
 		let saved = std::mem::replace(&mut self.body, inner);
 		self.body.functions.push(FnCx {
@@ -748,9 +749,7 @@ impl Walker<'_> {
 			&& self.builtin_path(n, callee) == Some("Task#cancel")
 			&& let Some(symbol) = self.read_local(receiver)
 		{
-			if !self.body.flow.cancelled.contains(&symbol) {
-				self.body.flow.cancelled.push(symbol);
-			}
+			self.note_cancelled(symbol);
 			self.end_task_borrow(symbol);
 		}
 		// Only the Task-consuming parameter contract transfers ownership.
@@ -2346,6 +2345,34 @@ impl Walker<'_> {
 			format!("this task is detached, so it copies what it uses, and it uses {what}: {fix}");
 		let diagnostic = self.diagnostic(&CONC017, n, message);
 		self.report(diagnostic);
+	}
+
+	/// The task `symbol` may be cancelled from here on (A11). A task the
+	/// function doesn't own (of the code around a closure, or module-level):
+	/// it is cancelled wherever the function may run (`apply_closure_cancels`).
+	pub(crate) fn note_cancelled(&mut self, symbol: SymbolId) {
+		if self.body.unevaluated {
+			return;
+		}
+		if !self.body.flow.cancelled.contains(&symbol) {
+			self.body.flow.cancelled.push(symbol);
+		}
+		if self.is_outer_value(symbol)
+			&& let Some(cx) = self.body.functions.last_mut()
+			&& !cx.cancels.contains(&symbol)
+		{
+			cx.cancels.push(symbol);
+		}
+	}
+
+	/// The closure `closure` (by lambda or declaration node) may run here:
+	/// the tasks it may cancel may be cancelled from here on.
+	pub(crate) fn apply_closure_cancels(&mut self, closure: NodeId) {
+		if let Some(cancels) = self.closure_cancels.get(&closure).cloned() {
+			for symbol in cancels {
+				self.note_cancelled(symbol);
+			}
+		}
 	}
 
 	/// A kept task starts: it is pending until awaited, cancelled or dropped.

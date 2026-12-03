@@ -408,7 +408,8 @@ impl Walker<'_> {
 			return;
 		}
 		let text = self.tree.text(call.index()).to_string();
-		// natively an iterator's items are copies, even those its `map` makes
+		// the items a `map` makes too: the JavaScript targets don't destroy
+		// what an iterator chain drops or leaves on an error (design/todo.md)
 		let way_out = if path == "Iterator#toArray" {
 			"map the collection directly (`items.map(…)` owns what its callback returns), or take the items out (`pop`, `take`)"
 		} else {
@@ -495,7 +496,11 @@ impl Walker<'_> {
 				{
 					// used as a value: it may run at any later point
 					let value = self.callee_name_node != Some(n);
-					for capture in info.captures.clone() {
+					let captures = info.captures.clone();
+					if value {
+						self.apply_closure_cancels(declaration);
+					}
+					for capture in captures {
 						for root in self.owner_roots(capture) {
 							self.note_use(n, root);
 							if value {
@@ -1006,8 +1011,8 @@ impl Walker<'_> {
 	}
 
 	/// Whether a store may move a binding: its function owns it (a `let`, a
-	/// `mutable`, or a parameter whose type the function consumes,
-	/// `TypeStore::consumes_parameter`: its caller moved it in), and its
+	/// `mutable`, or a parameter the function consumes,
+	/// `Symbol::is_consumed_parameter`: its caller moved it in), and its
 	/// type's copy copies memory, or it can't be copied at all
 	/// (`TypeStore::owns_unique`: the move is the only way the value leaves),
 	/// or it owns a type parameter's value, which may be either.
@@ -1015,7 +1020,7 @@ impl Walker<'_> {
 		let data = self.a.symbols.symbol(symbol);
 		let owned = match data.kind {
 			SymbolKind::Let | SymbolKind::Mutable => true,
-			SymbolKind::Parameter { .. } => self.s.types.consumes_parameter(data.ty),
+			SymbolKind::Parameter { .. } => data.is_consumed_parameter(&self.s.types),
 			_ => false,
 		};
 		owned

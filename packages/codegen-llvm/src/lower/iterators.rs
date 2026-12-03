@@ -15,6 +15,7 @@ use fa_analyzer::syntax::View;
 use fa_analyzer::types::TypeKind;
 use inkwell::IntPredicate;
 use inkwell::basic_block::BasicBlock;
+use inkwell::values::PointerValue;
 
 use crate::error::Error;
 use crate::lower::values::{IntRepr, Repr, Scalar, Val};
@@ -24,18 +25,34 @@ use crate::lower::{LoopFrame, Lowering, Slot};
 #[derive(Clone, Copy)]
 enum Stage<'ctx> {
 	Filter(Val<'ctx>, NodeId),
-	/// The callback, the representation of its results, and the slot
-	/// owning the result of the round when it needs a drop (zeroed at the
-	/// start of each round, dropped at its end: a `filter` after the `map`
-	/// may skip the code that would take it).
-	Map(Val<'ctx>, NodeId, Repr, Option<Slot<'ctx>>),
+	/// The callback, the representation of its results, and the holder of
+	/// the result of the round when it needs a drop.
+	Map(Val<'ctx>, NodeId, Repr, Option<Holder<'ctx>>),
 	/// `firstValues(count)`: the count and the slot counting the values.
 	First(Val<'ctx>, Slot<'ctx>),
 }
 
+/// The slot owning the value a `map` made in a round while its flag is
+/// set: cleared at the start of each round (a `filter` after the `map` may
+/// skip the code that would take the value) and by a consumer that takes
+/// the value; dropped at the end of the round.
+#[derive(Clone, Copy)]
+struct Holder<'ctx> {
+	slot: Slot<'ctx>,
+	flag: PointerValue<'ctx>,
+}
+
+/// Where a value that comes out of the stages is: an element of the
+/// source, or the holder of the value a `map` made.
+#[derive(Clone, Copy)]
+enum Held<'ctx> {
+	Element(Slot<'ctx>),
+	Mapped(Holder<'ctx>),
+}
+
 /// What consumes the values that come out of the stages of a chain.
 type Consume<'a, 'b, 'ctx> =
-	dyn FnMut(&mut Lowering<'a, 'ctx>, Val<'ctx>, Option<Slot<'ctx>>) -> Result<(), Error> + 'b;
+	dyn FnMut(&mut Lowering<'a, 'ctx>, Val<'ctx>, Option<Held<'ctx>>) -> Result<(), Error> + 'b;
 
 /// An iterator chain: its source collection and its stages.
 struct Plan<'ctx> {
@@ -141,10 +158,12 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 					"Iterator#filter" => Stage::Filter(value, *argument),
 					"Iterator#map" => {
 						let repr = self.iterator_element(inner)?;
-						let holder = if self.needs_drop(repr) {
-							Some(self.alloca(repr, "mapped")?)
-						} else {
-							None
+						let holder = match self.needs_drop(repr) {
+							true => Some(Holder {
+								slot: self.alloca(repr, "mapped")?,
+								flag: self.alloca(Repr::Bool, "mapped_owned")?.pointer,
+							}),
+							false => None,
 						};
 						Stage::Map(value, *argument, repr, holder)
 					}
@@ -260,13 +279,13 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 	}
 
 	/// Runs the stages on an element, then `consume` on what comes out:
-	/// the value, and its slot while no `map` replaced it.
+	/// the value, and where it is.
 	#[allow(clippy::too_many_arguments)]
 	fn run_stages(
 		&mut self,
 		stages: &[Stage<'ctx>],
 		value: Val<'ctx>,
-		place: Option<Slot<'ctx>>,
+		place: Option<Held<'ctx>>,
 		exit: BasicBlock<'ctx>,
 		mark: usize,
 		consume: &mut Consume<'a, '_, 'ctx>,
@@ -296,15 +315,17 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 			Stage::Map(callback, callback_node, repr, holder) => {
 				let ty = self.type_of(callback_node);
 				let mapped = self.call_closure(callback, ty, &[value], callback_node)?;
-				let mapped = match holder {
-					Some(holder) => {
-						let owned = self.owned_as(mapped, repr, Some(callback_node))?;
-						self.store(holder, owned, callback_node)?;
-						self.load(holder)?
-					}
-					None => self.convert(mapped, repr, callback_node.index())?,
+				let Some(holder) = holder else {
+					let mapped = self.convert(mapped, repr, callback_node.index())?;
+					return self.run_stages(rest, mapped, None, exit, mark, consume);
 				};
-				self.run_stages(rest, mapped, None, exit, mark, consume)
+				let owned = self.owned_as(mapped, repr, Some(callback_node))?;
+				self.store(holder.slot, owned, callback_node)?;
+				self.builder
+					.build_store(holder.flag, self.context.bool_type().const_int(1, false))?;
+				let mapped = self.load(holder.slot)?;
+				let place = Some(Held::Mapped(holder));
+				self.run_stages(rest, mapped, place, exit, mark, consume)
 			}
 			Stage::First(count, taken) => {
 				let count = count.int();
@@ -348,15 +369,15 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 		}
 	}
 
-	/// Runs an iterator chain: `consume` gets each value that comes out, its
-	/// slot while no `map` replaced it, and the exit (to stop early).
+	/// Runs an iterator chain: `consume` gets each value that comes out,
+	/// where it is, and the exit (to stop early).
 	fn run_iterator(
 		&mut self,
 		node: NodeId,
 		mut consume: impl FnMut(
 			&mut Self,
 			Val<'ctx>,
-			Option<Slot<'ctx>>,
+			Option<Held<'ctx>>,
 			BasicBlock<'ctx>,
 			BasicBlock<'ctx>,
 			usize,
@@ -376,20 +397,21 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 			node,
 			|this, slot, next, exit, mark| {
 				for stage in &stages {
-					if let Stage::Map(_, _, repr, Some(holder)) = *stage {
+					if let Stage::Map(_, _, _, Some(holder)) = *stage {
 						this.builder
-							.build_store(holder.pointer, super::zero_of(this.llvm_type(repr)))?;
+							.build_store(holder.flag, this.context.bool_type().const_zero())?;
 						this.cleanups
 							.borrow_mut()
-							.push(super::ownership::Cleanup::Local(holder));
+							.push(super::ownership::Cleanup::Flagged(holder.slot, holder.flag));
 					}
 				}
 				let value = this.load(slot)?;
 				let mut consume_here =
-					|this: &mut Self, value: Val<'ctx>, place: Option<Slot<'ctx>>| {
+					|this: &mut Self, value: Val<'ctx>, place: Option<Held<'ctx>>| {
 						consume(this, value, place, next, exit, mark)
 					};
-				this.run_stages(&stages, value, Some(slot), exit, mark, &mut consume_here)
+				let place = Some(Held::Element(slot));
+				this.run_stages(&stages, value, place, exit, mark, &mut consume_here)
 			},
 		)
 	}
@@ -423,8 +445,16 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 				let array = self.new_array(item, zero, zero)?;
 				// owned while it is built: dropped by an error of a callback
 				let result = self.fresh(Val::new(Repr::Array(item_type), array));
-				self.run_iterator(receiver, |this, value, _, _, _, _| {
-					this.array_push(result, value, node, None)
+				self.run_iterator(receiver, |this, value, place, _, _, _| {
+					let Some(Held::Mapped(holder)) = place else {
+						return this.array_push(result, value, node, None);
+					};
+					// the array takes what the `map` made: the round no longer drops it
+					let value = this.convert(value, item, node.index())?;
+					this.push_item(array, (item_type, item), value, node, None)?;
+					this.builder
+						.build_store(holder.flag, this.context.bool_type().const_zero())?;
+					Ok(())
 				})?;
 				Ok(result)
 			}
@@ -519,8 +549,8 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 		}
 	}
 
-	/// `for value in iterator`: the variable designates the element while
-	/// no `map` replaced it, else holds the mapped value.
+	/// `for value in iterator`: the variable designates the element, or the
+	/// holder of the value a `map` made, which the round drops.
 	pub(crate) fn for_iterator(
 		&mut self,
 		node: NodeId,
@@ -533,7 +563,7 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 			let inner = this.mark();
 			if let Some(symbol) = variable {
 				match place {
-					Some(slot) => {
+					Some(Held::Element(slot) | Held::Mapped(Holder { slot, .. })) => {
 						this.slots.insert(symbol, slot);
 					}
 					None => {

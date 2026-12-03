@@ -87,7 +87,3 @@ analyzer/tests/cases/types/3.11-generics/gn-union-parameter-nested-result-built.
 analyzer/tests/cases/types/3.11-generics/gn-union-parameter-top-level.fa: line 6: a generic type outside an instance is not supported by the native backend yet (a generic union built in generic code, design/todo.md)
 analyzer/tests/cases/types/3.11-generics/gn-callback-sibling-inference-order.fa: target limit: formatting Float, Float32 or Percentage values needs libc snprintf; build for native
 analyzer/tests/cases/types/3.11-generics/gn-constraint-function-value-runs.fa: target limit: formatting Float, Float32 or Percentage values needs libc snprintf; build for native
-
-# E3g (generic copies, 2026-11-26): natively, a generic instance over a value that cannot be copied misbehaves (design/todo.md)
-analyzer/tests/cases/advanced/14-async/generic-copies.fa: runtime: a generic function instantiated with a task crashes natively (segmentation fault) and leaks on wasm
-analyzer/tests/cases/advanced/14-async/generic-copies-resources-twins.fa: runtime: the empty value of a moved generic local is destroyed (an extra `drop 0`)

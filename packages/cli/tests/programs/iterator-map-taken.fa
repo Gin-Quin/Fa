@@ -1,0 +1,15 @@
+-- design/decisions.md, "native-tasks-resources": `toArray` takes the values
+-- an iterator's `map` makes (natively, no copy: the round's holder gives
+-- them up), with a `filter` before or after the `map` and `firstValues`
+let rows = [1, 2, 3]
+let names = rows.values().filter((number) => number > 1).map((number) => "n" + number.toString()).toArray()
+console.log(names)
+do {
+	let first = rows.values().map((number) => [number, number * 10]).firstValues(2).toArray()
+	console.log(first)
+	let lists = rows.values().map((number) => [number]).filter((list) => list.length > 0).toArray()
+	console.log(lists.length, names.length)
+}
+-- prints: ["n2", "n3"]
+-- prints: [[1, 10], [2, 20]]
+-- prints: 3 2

@@ -108,6 +108,7 @@ mod walk_tests;
 use std::sync::Arc;
 
 use rustc_hash::FxHashMap;
+use smallvec::SmallVec;
 
 use fa_parser::TypedSyntaxTree;
 
@@ -179,6 +180,9 @@ pub struct FnCx {
 	/// function it calls), with the name to report, the captured reference
 	/// when one is written: writes of its copies (`REF021` if it escapes).
 	pub captured_writes: Vec<(SymbolId, NodeId)>,
+	/// The tasks of enclosing functions it may cancel: cancelled where it
+	/// may run (`Walker::apply_closure_cancels`, A11).
+	pub cancels: SmallVec<[SymbolId; 1]>,
 	/// Its declared requirements, in signature order (`requirements.rs`).
 	pub requires: Vec<(crate::types::Requirement, SymbolId)>,
 	/// A single-expression named function infers the requirements of its calls.
@@ -229,6 +233,7 @@ impl FnCx {
 			captures: Vec::new(),
 			called_captures: Vec::new(),
 			captured_writes: Vec::new(),
+			cancels: SmallVec::new(),
 			requires: Vec::new(),
 			infers_requires: false,
 			inferred_requires: Vec::new(),
@@ -311,6 +316,9 @@ pub struct BodyCx {
 	/// The places changed by the calls walked, in order (`effects.rs`): an
 	/// assignment checks those of its own calls against its target.
 	pub value_changes: Vec<effects::ValueChange>,
+	/// Inside an operand that is not evaluated (`Type<…>`, `structural.rs`):
+	/// nothing it names runs, so no task is cancelled (`tasks.rs`).
+	pub unevaluated: bool,
 }
 
 impl BodyCx {
@@ -327,6 +335,7 @@ impl BodyCx {
 			inside_loop: false,
 			provides: Vec::new(),
 			value_changes: Vec::new(),
+			unevaluated: false,
 		}
 	}
 }
@@ -443,6 +452,10 @@ pub struct Walker<'s> {
 	/// file: each node, parameter and bound type (copied_params.rs). A
 	/// generic function type's parameters are copied: its body is unknown.
 	pub(crate) copied_params: FxHashMap<crate::ids::ParamId, u32>,
+	/// The type parameters whose values a generic body stores outside it or
+	/// captures in an escaping closure, with the line: a binding to a type
+	/// holding an iterator is `CL030` (iterators.rs).
+	pub(crate) framed_params: FxHashMap<crate::ids::ParamId, u32>,
 	pub(crate) param_bindings: Vec<(NodeId, crate::ids::ParamId, TypeId)>,
 	/// Key sets and `Fields` types (fields.rs).
 	pub(crate) key_sets: key_sets::KeySetState,
@@ -547,6 +560,9 @@ pub struct Walker<'s> {
 	/// The effects of each local function on the places it captures, applied
 	/// at its calls (`effects.rs`), by declaration node.
 	pub(crate) closure_effects: WalkerMap<Vec<effects::EffectEntry>>,
+	/// The tasks each closure may cancel (`FnCx::cancels`), by lambda and
+	/// declaration node.
+	pub(crate) closure_cancels: FxHashMap<NodeId, SmallVec<[SymbolId; 1]>>,
 	/// The local functions (by declaration) whose body calls them while its
 	/// captured effects are being collected: walked again (`functions.rs`).
 	pub(crate) recursive_closures: rustc_hash::FxHashSet<NodeId>,
@@ -794,6 +810,7 @@ pub fn analyze(session: &mut Session, file: FileId) {
 		implicit_writes: FxHashMap::default(),
 		implicit_write_calls: Vec::new(),
 		copied_params: FxHashMap::default(),
+		framed_params: FxHashMap::default(),
 		param_bindings: Vec::new(),
 		key_sets: key_sets::KeySetState::default(),
 		aliases: FxHashMap::default(),
@@ -826,6 +843,7 @@ pub fn analyze(session: &mut Session, file: FileId) {
 		relations: relations::RelationState::default(),
 		relation_pool_places: rustc_hash::FxHashSet::default(),
 		closure_effects: WalkerMap::default(),
+		closure_cancels: FxHashMap::default(),
 		recursive_closures: rustc_hash::FxHashSet::default(),
 		walking_functions: Vec::new(),
 		walked_functions: Vec::new(),
@@ -1444,6 +1462,15 @@ impl Walker<'_> {
 					(self.s.types.kind(actual), self.s.types.kind(target))
 				{
 					let (actual, target) = (self.s.types.sig(actual), self.s.types.sig(target));
+					let types = &self.s.types;
+					if types
+						.params(actual.params)
+						.iter()
+						.zip(types.params(target.params))
+						.any(|(&actual, &expected)| types.consumes_lent(actual, expected))
+					{
+						message.push_str(": this function owns its parameter, but the item is only lent to the callback; give a lambda that reads the item");
+					}
 					if actual.reference != target.reference {
 						message.push_str(if target.reference.is_none() {
 							": this function returns a reference; return an owned `copy` in a wrapper, or declare the same `in owner` result in the expected type"

@@ -36,12 +36,26 @@ use crate::symbols::{DeclState, SymbolKind};
 use crate::syntax::{self, BindingKind, Name, View};
 use crate::types::{CollKind, FieldEntry, TypeKind};
 
-/// The names bound so far by the pattern being declared (`E-DST-7`), and
-/// whether it is the pattern of a parameter its function consumes.
+/// The names bound so far by the pattern being declared (`E-DST-7`),
+/// whether it is the pattern of a parameter its function consumes, and,
+/// for a parameter's pattern, its defaults: checked in the function's
+/// context, where their errors and effects are the function's.
 #[derive(Default)]
 pub(super) struct PatternNames {
 	seen: Vec<String>,
 	pub(super) consumed: bool,
+	pub(super) deferred: Option<Vec<PatternDefault>>,
+}
+
+/// A default of a parameter's pattern, checked after the signature: the
+/// value, the field's nonoptional type, whether the parameter is consumed,
+/// and how many symbols of the function's scope it sees (the parameters
+/// and bindings before it).
+pub(super) struct PatternDefault {
+	pub(super) default: NodeId,
+	pub(super) expected: TypeId,
+	pub(super) consumed: bool,
+	pub(super) visible: usize,
 }
 
 impl Walker<'_> {
@@ -482,6 +496,36 @@ impl Walker<'_> {
 		}
 	}
 
+	/// The default of a pattern's field, against the field's nonoptional
+	/// type (`None`: the field doesn't exist): the binding's type. A default
+	/// of a consumed parameter's pattern may read the bindings before it but
+	/// never take one, as a parameter's default (E3f); its owned binding
+	/// stores its value (under a resource: a copy).
+	pub(super) fn check_field_default(
+		&mut self,
+		default: NodeId,
+		expected: Option<TypeId>,
+		consumed: bool,
+	) -> TypeId {
+		let before = consumed.then(|| self.body.flow.clone());
+		let actual = self.check(default, expected);
+		let bound = match expected {
+			Some(expected) => {
+				self.sink(default, actual, expected);
+				expected
+			}
+			None => {
+				self.sink_unannotated(default, actual);
+				self.s.types.widen(actual)
+			}
+		};
+		if let Some(before) = before {
+			self.consume_local(default, false);
+			self.refuse_taken_parameters(before);
+		}
+		bound
+	}
+
 	/// `{ a, b as c, d = 4, nested { e }, ...rest }`: an object.
 	fn bind_object_pattern(
 		&mut self,
@@ -511,32 +555,27 @@ impl Walker<'_> {
 				.find(|entry| self.s.types.syms.resolve(entry.name) == text)
 				.copied();
 			let field_ty = found.map_or(TypeId::UNKNOWN, |entry| entry.ty);
-			// a default of a consumed parameter's pattern may read the bindings
-			// before it but never take one, as a parameter's default (E3f)
-			let before =
-				(field.default.is_some() && names.consumed).then(|| self.body.flow.clone());
 			let bound_ty = match (found, field.default) {
 				(Some(_), Some(default)) => {
 					let expected = self.without_none(field_ty);
-					let actual = self.check(default, Some(expected));
-					self.sink(default, actual, expected);
+					let visible = self.a.symbols.scope(self.body.scope).symbols.len();
+					match &mut names.deferred {
+						Some(deferred) => deferred.push(PatternDefault {
+							default,
+							expected,
+							consumed: names.consumed,
+							visible,
+						}),
+						None => {
+							self.check_field_default(default, Some(expected), names.consumed);
+						}
+					}
 					expected
 				}
-				(None, Some(default)) => {
-					let actual = self.check(default, None);
-					self.sink_unannotated(default, actual);
-					self.s.types.widen(actual)
-				}
+				(None, Some(default)) => self.check_field_default(default, None, names.consumed),
 				(Some(_), None) => field_ty,
 				(None, None) => TypeId::UNKNOWN,
 			};
-			if let (Some(default), Some(before)) = (field.default, before) {
-				// an owned binding stores its value (under a resource: a copy)
-				if matches!(kind, SymbolKind::Let) {
-					self.consume_local(default, false);
-				}
-				self.refuse_taken_parameters(before);
-			}
 			let symbol = match field.nested {
 				Some(nested) => {
 					self.destructure(nested, bound_ty, kind, None, names);

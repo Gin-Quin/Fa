@@ -214,6 +214,8 @@ impl Generator<'_> {
 					| CollKind::GrowingSet
 					| CollKind::Pool
 					| CollKind::GrowingPool
+					| CollKind::Columnar
+					| CollKind::GrowingColumnar
 					| CollKind::OrderedColumnar => {
 						let drop = item_drop?;
 						format!("for (const $item of $value) {drop}($item);")

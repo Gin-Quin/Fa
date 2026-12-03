@@ -105,7 +105,13 @@ fn fn_info_describes_the_function_for_the_backends() {
 	assert!(info.params[1].default.is_some() && !info.params[1].variadic);
 	assert!(info.params[2].variadic);
 	let rest = analysis.symbols.symbol(info.params[2].symbol);
-	assert_eq!(rest.kind, SymbolKind::Parameter { index: 2 });
+	assert_eq!(
+		rest.kind,
+		SymbolKind::Parameter {
+			index: 2,
+			borrowed: false
+		}
+	);
 	assert_eq!(session.display_type(rest.ty), "Array<Integer>");
 	// the body resolves `a` to the parameter
 	let body = info.body;

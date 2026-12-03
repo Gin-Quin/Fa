@@ -683,6 +683,9 @@ pub struct Interface {
 	/// The type parameters whose values a generic body copies, with the
 	/// line of the copy: a binding to a type that can't be copied is `MEM003`.
 	pub copied_params: FxHashMap<ParamId, u32>,
+	/// The type parameters whose values a generic body keeps outside it,
+	/// with the line: a binding to a type holding an iterator is `CL030`.
+	pub framed_params: FxHashMap<ParamId, u32>,
 	/// Generic parameter order and capabilities of externally callable functions.
 	pub generic_functions: FxHashMap<NodeId, GenericFunction>,
 	/// Key sets and derived types reached by the exported signatures.
@@ -961,10 +964,12 @@ impl Interface {
 				));
 			}
 		}
-		for (&param, &line) in &self.copied_params {
-			let info = types.param(param);
-			let owner = types.decl_hash(info.owner) ^ u128::from(info.index);
-			parts.push((19, owner, u128::from(line), 0));
+		for (part, facts) in [(19, &self.copied_params), (20, &self.framed_params)] {
+			for (&param, &line) in facts {
+				let info = types.param(param);
+				let owner = types.decl_hash(info.owner) ^ u128::from(info.index);
+				parts.push((part, owner, u128::from(line), 0));
+			}
 		}
 		let param_hash = |param| {
 			let info = types.param(param);

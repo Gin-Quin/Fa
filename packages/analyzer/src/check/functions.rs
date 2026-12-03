@@ -15,6 +15,7 @@ use std::sync::Arc;
 use rustc_hash::FxHashSet;
 
 use crate::analysis::{FnInfo, FnParam};
+use crate::check::destructuring::PatternDefault;
 use crate::check::{BodyCx, FnCx, Walker};
 use crate::diagnostics::SourceSpan;
 use crate::diagnostics::codes::types::{
@@ -50,6 +51,16 @@ struct ParamSyntax {
 /// expected type, whether it is checked quietly (`FN020`), and the
 /// parameter's annotation.
 type DeferredDefault = (NodeId, Option<TypeId>, bool, Option<NodeId>);
+
+/// The parameters of a signature, whether it is incomplete, and the
+/// defaults checked in the function's context: the parameters' and their
+/// patterns' (`Walker::check_params`).
+type CheckedParams = (
+	Vec<(FnParam, ParamSig)>,
+	bool,
+	Vec<DeferredDefault>,
+	Vec<PatternDefault>,
+);
 
 /// What is being analyzed: a `function` declaration or a lambda.
 #[derive(Copy, Clone, Debug)]
@@ -474,6 +485,7 @@ impl Walker<'_> {
 				inside_loop: self.body.inside_loop || !self.body.loops.is_empty(),
 				provides: self.body.provides.clone(),
 				value_changes: Vec::new(),
+				unevaluated: false,
 			};
 			let saved = std::mem::replace(&mut self.body, inner);
 			let entry = self.body.flow.clone();
@@ -535,9 +547,11 @@ impl Walker<'_> {
 			.unwrap_or_default();
 		self.capture_in_enclosing_function(&captures);
 		// its writes of captured places happen where it is created: the facts
-		// of the written places go (effects.rs)
+		// of the written places go (effects.rs), the tasks it cancels may be
+		// cancelled (tasks.rs)
 		self.record_closure_changes(n);
 		self.replay_reference_writes(n, None);
+		self.apply_closure_cancels(n);
 		if let Some(entries) = self.closure_effects.remove(&n) {
 			for entry in entries {
 				self.drop_place_facts(entry.place);
@@ -596,7 +610,7 @@ impl Walker<'_> {
 		}
 
 		// 1. the signature
-		let (params, incomplete, defaults) =
+		let (params, incomplete, defaults, pattern_defaults) =
 			self.check_params(lambda, signature.parameters, expected, owner.lenient);
 		// the parameters named by `Type(…)` are declared: the body's lambdas are not
 		self.pending_implicit.clear();
@@ -764,7 +778,13 @@ impl Walker<'_> {
 			cx.ref_owner = ref_owner;
 		}
 		// a default value runs inside the function: its errors and effects
-		// are the function's (defining-functions.md)
+		// are the function's (defining-functions.md); a pattern's sees what
+		// it saw where it is written, the parameters and bindings before it
+		for pattern in pattern_defaults {
+			self.a.symbols.hide(scope, pattern.visible);
+			self.check_field_default(pattern.default, Some(pattern.expected), pattern.consumed);
+			self.a.symbols.reveal();
+		}
 		for (default, expected, quiet, annotation) in defaults {
 			self.quiet += u32::from(quiet);
 			let before = self.body.flow.clone();
@@ -1012,7 +1032,7 @@ impl Walker<'_> {
 		parameters: NodeList<'_>,
 		expected: Option<FnSig>,
 		lenient: bool,
-	) -> (Vec<(FnParam, ParamSig)>, bool, Vec<DeferredDefault>) {
+	) -> CheckedParams {
 		let expected_params: Vec<ParamSig> = expected
 			.map(|sig| self.s.types.params(sig.params).to_vec())
 			.unwrap_or_default();
@@ -1035,6 +1055,7 @@ impl Walker<'_> {
 		let mut params = Vec::with_capacity(parameters.len());
 		// the default values, checked in the function's context
 		let mut defaults = Vec::new();
+		let mut pattern_defaults = Vec::new();
 		for (position, parameter) in parameters.iter().enumerate() {
 			if let Some(name) = self.self_parameter(parameter) {
 				match self.declare_self(parameter, name, position == 0) {
@@ -1057,6 +1078,7 @@ impl Walker<'_> {
 		let offset = params.len();
 		for (index, param) in syntaxes.iter().enumerate() {
 			let expected = expected_params.get(index).copied();
+			let borrowed = expected.is_some_and(|expected| expected.borrowed);
 			let declared = match (param.annotation, expected) {
 				(Some(annotation), _) => self.check_parameter_type(annotation),
 				(None, Some(expected)) if expected.variadic => self.array_item(expected.ty),
@@ -1087,7 +1109,7 @@ impl Walker<'_> {
 					);
 					w.report(diagnostic);
 				}
-				w.declare_param(*param, index + offset, declared, last)
+				w.declare_param(*param, index + offset, declared, last, borrowed)
 			});
 			let Some(symbol) = self.a.symbols.symbol_of_decl(param.node) else {
 				continue;
@@ -1120,7 +1142,11 @@ impl Walker<'_> {
 			// consumed parameter (`move_bodies`), or borrow, a rest copied (E3f)
 			if let Some(pattern) = param.pattern {
 				self.mark_used(symbol);
-				let consumed = self.s.types.consumes_parameter(body_ty);
+				let consumed = self
+					.a
+					.symbols
+					.symbol(symbol)
+					.is_consumed_parameter(&self.s.types);
 				let kind = if consumed {
 					SymbolKind::Let
 				} else {
@@ -1128,7 +1154,9 @@ impl Walker<'_> {
 				};
 				let mut names = super::destructuring::PatternNames::default();
 				names.consumed = consumed;
+				names.deferred = Some(std::mem::take(&mut pattern_defaults));
 				self.destructure(pattern, body_ty, kind, None, &mut names);
+				pattern_defaults = names.deferred.unwrap_or_default();
 				if !consumed {
 					self.copy_pattern_bindings(pattern, None, true);
 				}
@@ -1145,10 +1173,11 @@ impl Walker<'_> {
 					ty: if param.variadic { body_ty } else { ty },
 					variadic: param.variadic,
 					callback: false,
+					borrowed,
 				},
 			));
 		}
-		(params, incomplete, defaults)
+		(params, incomplete, defaults, pattern_defaults)
 	}
 
 	/// The name of a `self` parameter (`self`, or `self: T`, which is `FN041`).
@@ -1238,6 +1267,7 @@ impl Walker<'_> {
 		index: usize,
 		declared: TypeId,
 		last: bool,
+		borrowed: bool,
 	) -> TypeId {
 		let text = self.tree.name(param.name).to_string();
 		let mut ty = declared;
@@ -1276,6 +1306,7 @@ impl Walker<'_> {
 			param.name,
 			SymbolKind::Parameter {
 				index: index as u16,
+				borrowed,
 			},
 		);
 		let body_ty = if param.variadic {

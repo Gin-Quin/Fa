@@ -26,8 +26,9 @@ pub enum SymbolKind {
 	MutableUse,
 	/// `static`
 	Static,
-	/// A function parameter.
-	Parameter { index: u16 },
+	/// A function parameter (`borrowed`: lent by a built-in to its callback,
+	/// `ParamSig::borrowed`).
+	Parameter { index: u16, borrowed: bool },
 	/// `self`
 	SelfParameter,
 	/// The variable of a `for` loop (`copy`: `for copy x in …`).
@@ -107,6 +108,19 @@ pub struct Symbol {
 }
 
 impl Symbol {
+	/// Whether a parameter is moved in by its caller, so its function owns
+	/// it: a parameter of a type a parameter consumes
+	/// (`TypeStore::consumes_parameter`), unless a built-in lends it.
+	pub fn is_consumed_parameter(&self, types: &crate::types::TypeStore) -> bool {
+		matches!(
+			self.kind,
+			SymbolKind::Parameter {
+				borrowed: false,
+				..
+			}
+		) && types.consumes_parameter(self.ty)
+	}
+
 	/// A sequential symbol with no type yet.
 	pub fn new(name: Sym, kind: SymbolKind, decl_node: NodeId, name_span: SourceSpan) -> Self {
 		Self {
@@ -195,6 +209,10 @@ pub struct SymbolTable {
 	scopes: Vec<Scope>,
 	by_decl: FxHashMap<NodeId, SymbolId>,
 	by_owner: FxHashMap<NodeId, ScopeId>,
+	/// The symbols of a scope not visible yet, from a position of its list
+	/// on: those declared after a parameter's pattern default, checked in
+	/// the function's context (`check/functions.rs`).
+	hidden: Vec<(ScopeId, usize)>,
 }
 
 impl SymbolTable {
@@ -273,17 +291,31 @@ impl SymbolTable {
 	}
 
 	/// The symbol named `name` in `scope` only.
-	pub fn lookup_in(&self, scope: ScopeId, name: Sym) -> Option<SymbolId> {
-		let scope = &self.scopes[scope.index()];
-		if let Some(index) = &scope.index {
+	pub fn lookup_in(&self, id: ScopeId, name: Sym) -> Option<SymbolId> {
+		let scope = &self.scopes[id.index()];
+		let visible = (self.hidden.iter())
+			.filter(|&&(hidden, _)| hidden == id)
+			.map(|&(_, visible)| visible)
+			.min();
+		if let (None, Some(index)) = (visible, &scope.index) {
 			return index.get(&name).copied();
 		}
-		scope
-			.symbols
+		scope.symbols[..visible.unwrap_or(scope.symbols.len())]
 			.iter()
 			.rev()
 			.copied()
 			.find(|&id| self.symbols[id.index()].name == name)
+	}
+
+	/// Hides the symbols of `scope` from position `visible` of its list on,
+	/// until [`SymbolTable::reveal`].
+	pub fn hide(&mut self, scope: ScopeId, visible: usize) {
+		self.hidden.push((scope, visible));
+	}
+
+	/// Shows again the symbols hidden last.
+	pub fn reveal(&mut self) {
+		self.hidden.pop();
 	}
 
 	/// The symbol named `name` in `scope` or an enclosing scope.

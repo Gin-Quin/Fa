@@ -785,7 +785,7 @@ impl Walker<'_> {
 		let entry = self.a.symbols.symbol(symbol);
 		let root = match entry.kind {
 			SymbolKind::SelfParameter => PathRoot::SelfParam,
-			SymbolKind::Parameter { index } => PathRoot::Param(index),
+			SymbolKind::Parameter { index, .. } => PathRoot::Param(index),
 			SymbolKind::Requirement { index } => PathRoot::Requirement(index),
 			SymbolKind::Let | SymbolKind::Mutable | SymbolKind::Reactive => {
 				PathRoot::ModuleValue(self.module_key(symbol))
@@ -804,7 +804,7 @@ impl Walker<'_> {
 				}
 				Step::Index(Identity::Symbol(index, 0) | Identity::NormalizedSymbol(index, 0)) => {
 					match self.a.symbols.symbol(index).kind {
-						SymbolKind::Parameter { index } => PathStep::IndexParam(index),
+						SymbolKind::Parameter { index, .. } => PathStep::IndexParam(index),
 						_ => PathStep::All,
 					}
 				}
@@ -851,7 +851,7 @@ impl Walker<'_> {
 			for &symbol in &data.symbols {
 				let entry = self.a.symbols.symbol(symbol);
 				let found = match entry.kind {
-					SymbolKind::Parameter { index: i } => i == index,
+					SymbolKind::Parameter { index: i, .. } => i == index,
 					SymbolKind::Requirement { index: i } => {
 						i.checked_add(crate::effects::REQUIREMENT_NAMES) == Some(index)
 					}
@@ -1280,7 +1280,7 @@ impl Walker<'_> {
 					let ty = entry.ty;
 					match entry.kind {
 						SymbolKind::SelfParameter => Some((PathRoot::SelfParam, ty)),
-						SymbolKind::Parameter { index } => Some((PathRoot::Param(index), ty)),
+						SymbolKind::Parameter { index, .. } => Some((PathRoot::Param(index), ty)),
 						SymbolKind::Requirement { index } => {
 							Some((PathRoot::Requirement(index), ty))
 						}
@@ -1502,7 +1502,9 @@ impl Walker<'_> {
 							.lookup(self.body.scope, sym)
 							.map(|symbol| self.a.symbols.symbol(symbol).kind)
 						{
-							Some(SymbolKind::Parameter { index }) => PathStep::IndexParam(index),
+							Some(SymbolKind::Parameter { index, .. }) => {
+								PathStep::IndexParam(index)
+							}
 							_ => PathStep::All,
 						}
 					}
@@ -1780,6 +1782,7 @@ impl Walker<'_> {
 						if let Argument::Given(value) = argument {
 							// what a task stored borrows outlives the receiver (tasks.rs)
 							self.task_stored(*value, &receivers);
+							self.check_iterator_stored(*value, &receivers);
 							// an item stored is a copy, maybe a move (moves.rs)
 							self.note_copy_site(*value);
 						}
@@ -2033,10 +2036,11 @@ impl Walker<'_> {
 
 	/// The effects of a closure (a local function by declaration, a
 	/// `start do` block) on the places it captures and on module-level
-	/// values, where it runs: at `n`.
+	/// values, and the tasks it may cancel, where it runs: at `n`.
 	pub(crate) fn apply_closure_effects(&mut self, closure: NodeId, n: NodeId) {
 		let lambda = (self.a.functions.get(&closure)).map_or(closure, |info| info.lambda);
 		self.replay_reference_writes(lambda, Some(n));
+		self.apply_closure_cancels(closure);
 		if let Some(entries) = self.closure_effects.get(&closure).cloned() {
 			for entry in entries {
 				self.record(EffectEntry {
@@ -3127,6 +3131,9 @@ impl Walker<'_> {
 			if !cx.called_captures.is_empty() {
 				self.called_captures.insert(key, cx.called_captures.clone());
 			}
+			if !cx.cancels.is_empty() {
+				self.closure_cancels.insert(key, cx.cancels.clone());
+			}
 		}
 		self.note_lambda_captures(lambda, &cx.captures);
 		self.capture_in_enclosing_function(&cx.captures);
@@ -3248,6 +3255,7 @@ impl Walker<'_> {
 			// 2026-12-02): it doesn't move in
 			let ty = self.a.symbols.symbol(symbol).ty;
 			self.note_generic_copy(lambda, ty);
+			self.iterator_leaves_frame(lambda, ty, "captured by a closure that escapes");
 			if closure && self.s.types.is_unique(ty) {
 				if self.reported_once.insert((lambda, "MEM003")) {
 					let name = self

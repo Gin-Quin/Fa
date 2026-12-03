@@ -3617,7 +3617,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				lowered.push(pointer.into());
 				continue;
 			}
-			let argument = self.convert(*argument, *repr, node.index())?;
+			let argument = self.function_value_argument(ty, position, *argument, *repr, node)?;
 			lowered.push(argument.value.expect("an argument").into());
 		}
 		let pointer = self.pointer_type();

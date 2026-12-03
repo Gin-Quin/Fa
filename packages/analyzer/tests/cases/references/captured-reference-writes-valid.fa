@@ -3,6 +3,7 @@
 -- prints: 101 121 13
 -- prints: 10 22 30
 -- prints: 2101 42
+-- prints: 11 12 12
 function nonescaping = (values: Array<Integer>) throws IndexError mutates values => {
 	for value in values {
 		function bump = () => {
@@ -70,4 +71,11 @@ async function main = () throws IndexError => {
 	try await aliased(values)
 	console.log(try values[0], helper())
 }
+-- a module-level value is not captured: an escaping closure writes it, not a copy
+mutable counter = 10
+let counting = { read = () => {
+	counter += 1
+	counter
+} }
 try await main()
+console.log(counting.read(), counting.read(), counter)

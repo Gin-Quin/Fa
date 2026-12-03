@@ -3122,30 +3122,28 @@ impl Walker<'_> {
 	}
 
 	/// A write at `n` of `target` (assigned, or mutated by a call) through a
-	/// captured reference, or a local alias of one: `REF021` names the
-	/// reference (`record` notes the write with the root of its place, the
-	/// collection, after this).
+	/// captured reference, or a reference made from one: `REF021` names the
+	/// captured one (`record` notes the write with the root of its place,
+	/// the collection, after this).
 	fn note_reference_write(&mut self, target: NodeId, n: NodeId) {
-		let Some(root) = self
+		if let Some(captured) = self
 			.root_symbol(target)
-			.filter(|&root| self.writes_through(root))
-		else {
-			return;
-		};
-		let captured = (self.body.flow.reference_equivalents(root).into_iter())
-			.find(|&symbol| self.writes_captured_reference(symbol));
-		if let Some(symbol) = captured
+			.and_then(|root| self.captured_origin(root))
 			&& let Some(cx) = self.body.functions.last_mut()
 		{
-			cx.captured_writes.push((symbol, n));
+			cx.captured_writes.push((captured, n));
 		}
 	}
 
-	/// Whether a write to `symbol` (or below it), in the function being
-	/// walked, writes its copy of a reference it captures: what outlives its
-	/// creation holds a copy, never a reference (decided by Fable, 2026-12-02).
-	fn writes_captured_reference(&self, symbol: SymbolId) -> bool {
-		self.writes_through(symbol) && self.is_captured(symbol)
+	/// The captured reference whose copy `symbol` may designate in the
+	/// function being walked: itself, or the one it was made from (what
+	/// outlives its creation holds a copy, never a reference: decided by
+	/// Fable, 2026-12-02).
+	pub(crate) fn captured_origin(&self, symbol: SymbolId) -> Option<SymbolId> {
+		if self.writes_through(symbol) && self.is_captured(symbol) {
+			return Some(symbol);
+		}
+		self.copied_references.get(&symbol).copied()
 	}
 
 	/// What a nested function captures that is a local of the code around

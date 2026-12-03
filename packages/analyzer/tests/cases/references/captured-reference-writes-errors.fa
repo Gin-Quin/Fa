@@ -187,3 +187,34 @@ function fieldAlias = (): Reader => {
 		point.x
 	} }
 }
+-- a captured reference into module storage, a top-level loop item, through a joined or a projected alias (review round 3)
+mutable moduleValues = [10]
+mutable moduleHolder = { point = Point { x = 1, y = 2 } }
+mutable moduleReaders: Array<Reader> = []
+for first in moduleValues {
+	moduleReaders.push(Reader { read = () => {
+		mutable local = 50
+		mutable use alias = first
+		if first < 0 {
+			reuse alias = local
+		}
+		alias += 1 -- error: REF021
+		alias
+	} })
+	start do {
+		mutable local = 50
+		mutable use alias = first
+		if first < 0 {
+			reuse alias = local
+		}
+		alias = 3 -- error: REF021
+	}
+}
+for index in 0..1 {
+	use point = moduleHolder.point
+	moduleReaders.push(Reader { read = () => {
+		use field = point.x
+		field += index -- error: REF021
+		point.x
+	} })
+}

@@ -834,6 +834,12 @@ impl Walker<'_> {
 		while let View::Try(inner) = self.view(value) {
 			value = self.strip_groups(inner);
 		}
+		if let Some(captured) = self
+			.root_symbol(value)
+			.and_then(|root| self.captured_origin(root))
+		{
+			self.copied_references.insert(symbol, captured);
+		}
 		let source = match self.view(value) {
 			View::Name(_) => match self.a.resolution(value) {
 				Resolution::Local(source) if self.body.flow.ref_state(source).is_some() => {

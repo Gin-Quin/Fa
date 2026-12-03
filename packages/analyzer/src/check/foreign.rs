@@ -208,11 +208,11 @@ impl Walker<'_> {
 				},
 			);
 			let pointer = w.s.types.pointer(pointed);
-			// a written target, or an expectation already refused: checked there
-			if expected_target.is_some() || expected.is_some_and(|ty| w.s.types.is_recovering(ty)) {
+			// an expectation already refused: reported there
+			if expected.is_some_and(|ty| w.s.types.is_recovering(ty)) {
 				pointer
 			} else {
-				w.check_c_item(n, pointer, pointed)
+				w.check_c_value(n, pointer)
 			}
 		});
 		Some(ty)
@@ -282,7 +282,7 @@ impl Walker<'_> {
 			return self.memo(n, |w| match (item, arguments.len()) {
 				(Some(item), 1) if !w.s.types.is_recovering(item) => {
 					let pointer = w.s.types.pointer(item);
-					w.check_c_item(n, pointer, item)
+					w.check_c_value(n, pointer)
 				}
 				(Some(_), 1) => TypeId::UNKNOWN,
 				_ => {
@@ -322,7 +322,7 @@ impl Walker<'_> {
 				return TypeId::UNKNOWN;
 			};
 			let array = w.s.types.c_array(item, count);
-			w.check_c_item(n, array, item)
+			w.check_c_value(n, array)
 		})
 	}
 
@@ -472,19 +472,26 @@ impl Walker<'_> {
 		}
 	}
 
-	/// `FFI009`: a `Pointer` or a `CArray` (and so a `CStruct` field) never
-	/// holds an iterator: C can't keep the collection it reads alive. `ty`,
-	/// or `Unknown` (no cascade) when `item` holds one.
-	fn check_c_item(&mut self, n: NodeId, ty: TypeId, item: TypeId) -> TypeId {
-		if self.s.types.flags(item).contains(TypeFlags::HAS_UNKNOWN)
-			|| !self.s.types.contains_iterator(item)
-		{
+	/// `FFI009`: a `Pointer` or a `CArray` in `ty` (and so a `CStruct`
+	/// field) never holds an iterator: C can't keep the collection it reads
+	/// alive. `ty`, or `Unknown` (no cascade) when one does.
+	pub(super) fn check_c_value(&mut self, n: NodeId, ty: TypeId) -> TypeId {
+		let types = &self.s.types;
+		let mut holder = None;
+		if types.is_recovering(ty)
+			|| !types.holds(ty, TypeFlags::HAS_ITERATOR, &mut |part| {
+				let (TypeKind::Pointer(item) | TypeKind::CArray(item, _)) = types.kind(part) else {
+					return false;
+				};
+				holder = Some(part);
+				types.contains_iterator(item)
+			}) {
 			return ty;
 		}
+		let holder = holder.expect("the C type found");
 		let message = format!(
-			"an iterator is never a C value: a `{}` can't hold `{}`. Consume the iterator first, ex: `.toArray()`",
-			self.display(ty),
-			self.display(item)
+			"an iterator is never a C value: a `{}` can't hold one. Consume the iterator first, ex: `.toArray()`",
+			self.display(holder)
 		);
 		let diagnostic = self.diagnostic(&FFI009, n, message);
 		self.report(diagnostic);

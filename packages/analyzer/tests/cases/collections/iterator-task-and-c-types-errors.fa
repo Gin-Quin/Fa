@@ -42,3 +42,23 @@ function startedIterator = () => {
 	let iterator = numbers.values()
 	startIterator(iterator) -- error: CL030
 }
+-- a generic alias or C structure applied to an iterator is a C type holding one
+type Address<Item> = Pointer<Item>
+type Fixed<Item> = CArray<Item, 1>
+type Held<Item> = CStruct { pointer: Pointer<Item> }
+function throughAliases = () => {
+	let pointer: Address<Iterator<Integer>> = Pointer.allocate(numbers.values()) -- error: FFI009
+	pointer.free()
+	let fixed: Fixed<Iterator<Integer>> = [numbers.values()] -- error: FFI009
+	let held = Held<Iterator<Integer>> { pointer = Pointer.allocate(numbers.values()) } -- error: FFI009
+	held.pointer.free()
+}
+-- a started block's frame ends before its task gives the result
+async function startedBlock = () => {
+	let task = start do { -- error: CL030
+		let resource = Resource { value = 10 }
+		numbers.values().map((item) => item + resource.value)
+	}
+	let iterator = await task
+	console.log(iterator.toArray())
+}

@@ -12,4 +12,8 @@ function begin = () => start total()
 let fixed: CArray<Integer, 3> = [total(), numbers.values().toArray().length, 0]
 let task = begin()
 console.log(await task) -- prints: 6
+let collected = start do {
+	numbers.values().map((item) => item * 2).toArray()
+}
+console.log(await collected) -- prints: [2, 4, 6]
 console.log(fixed) -- prints: [6, 3, 0]

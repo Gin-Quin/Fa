@@ -722,18 +722,18 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				_ if *ty == fa_analyzer::ids::TypeId::NONE => {
 					Ok(self.context.bool_type().const_zero())
 				}
-				_ => self.value_in_type(subject, *ty, node),
+				_ => self.value_in_type(subject, *ty),
 			}
 		}
 	}
 
 	/// Whether a value that isn't boxed belongs to a type of its own kind:
-	/// the alternatives of `1 | 2 | 10..`, a literal, a range of integers.
+	/// a range of integers, or alternatives of them (literals are compared
+	/// by `type_test`).
 	fn value_in_type(
 		&mut self,
 		subject: Val<'ctx>,
 		ty: fa_analyzer::ids::TypeId,
-		node: NodeId,
 	) -> Result<IntValue<'ctx>, Error> {
 		use fa_analyzer::types::TypeKind;
 		let types = self.types();
@@ -742,7 +742,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				let items: Vec<_> = types.list_items(list).to_vec();
 				let mut result = self.context.bool_type().const_zero();
 				for item in items {
-					let holds = self.value_in_type(subject, item, node)?;
+					let holds = self.value_in_type(subject, item)?;
 					result = self.builder.build_or(result, holds, "")?;
 				}
 				Ok(result)

@@ -927,10 +927,10 @@ impl TypeStore {
 		params
 	}
 
-	/// Whether `ty`, or a part a value of it holds, is one `part` accepts:
-	/// fields, items, payloads, a shared handle's contents, through
-	/// recursive types (each type visited once), entering only the types
-	/// with `flag` (computed at interning: a type without it holds none).
+	/// Whether `ty`, or a part a value of it holds, is one `part` accepts
+	/// (the parts of `held_parts`, through recursive types, each type
+	/// visited once), entering only the types with `flag` (computed at
+	/// interning: a type without it holds none).
 	pub fn holds(&self, ty: TypeId, flag: TypeFlags, part: &mut dyn FnMut(TypeId) -> bool) -> bool {
 		self.holds_in(ty, flag, part, &mut FxHashSet::default())
 	}
@@ -945,30 +945,48 @@ impl TypeStore {
 		if ty.is_unset() || !self.flags(ty).intersects(flag) || !seen.insert(ty) {
 			return false;
 		}
-		if part(ty) {
-			return true;
-		}
-		match self.kind(ty) {
-			TypeKind::Rec(_) => {
-				(self.rec_target(ty)).is_some_and(|target| self.holds_in(target, flag, part, seen))
-			}
-			TypeKind::Collection(_, item, key) => {
-				self.holds_in(item, flag, part, seen) || self.holds_in(key, flag, part, seen)
-			}
-			TypeKind::Sync(_, inner) => self.holds_in(inner, flag, part, seen),
-			TypeKind::Tuple(list) | TypeKind::Union(list) => {
-				(self.list_items(list).iter()).any(|&item| self.holds_in(item, flag, part, seen))
-			}
-			TypeKind::Object(shape) => (self.shape_fields(shape).iter())
-				.any(|field| self.holds_in(field.ty, flag, part, seen)),
-			TypeKind::Member(nominal, index) => {
-				self.holds_in(self.payload(nominal, index), flag, part, seen)
-			}
-			TypeKind::NamedUnion(nominal, mask) => {
+		part(ty)
+			|| self.held_parts(self.kind(ty), true, &mut |inner| {
+				self.holds_in(inner, flag, part, seen)
+			})
+	}
+
+	/// Whether `part` accepts one of the types a value of `kind` holds:
+	/// its fields, items, payloads, a shared handle's contents, a task's
+	/// result, a pointer's target (`holds` walks them, `HAS_ITERATOR` is
+	/// computed from them). A named union's or a recursive type's parts are
+	/// its payloads and target once declared (`declared`); at interning
+	/// they may not be, and its arguments stand for them: a declaration
+	/// refuses an iterator it writes (`check_stored_iterator_type`), so its
+	/// parts hold one only through its arguments.
+	fn held_parts(
+		&self,
+		kind: TypeKind,
+		declared: bool,
+		part: &mut dyn FnMut(TypeId) -> bool,
+	) -> bool {
+		let mut any = |types: &[TypeId]| types.iter().any(|&ty| part(ty));
+		match kind {
+			TypeKind::Rec(rec) if declared => any(&[self.recs.get(rec.0).target]),
+			TypeKind::Member(nominal, index) if declared => any(&[self.payload(nominal, index)]),
+			TypeKind::NamedUnion(nominal, mask) if declared => {
 				let count = self.sym_list(self.nominal(nominal).members).len() as u16;
 				(0..count)
 					.filter(|&index| self.mask_has(mask, index))
-					.any(|index| self.holds_in(self.payload(nominal, index), flag, part, seen))
+					.any(|index| part(self.payload(nominal, index)))
+			}
+			TypeKind::Rec(rec) => any(self.list_items(self.recs.get(rec.0).args)),
+			TypeKind::Member(nominal, _) | TypeKind::NamedUnion(nominal, _) => {
+				any(self.list_items(self.nominal(nominal).args))
+			}
+			TypeKind::Collection(_, item, key) => any(&[item, key]),
+			TypeKind::Sync(_, inner)
+			| TypeKind::Task(inner, _)
+			| TypeKind::Pointer(inner)
+			| TypeKind::CArray(inner, _) => any(&[inner]),
+			TypeKind::Tuple(list) | TypeKind::Union(list) => any(self.list_items(list)),
+			TypeKind::Object(shape) => {
+				(self.shape_fields(shape).iter()).any(|field| part(field.ty))
 			}
 			_ => false,
 		}
@@ -1708,6 +1726,20 @@ impl TypeStore {
 	// ── flags and stable hashes ──────────────────────────────────────────
 
 	fn compute_flags(&self, kind: TypeKind) -> TypeFlags {
+		let flags = self.kind_flags(kind);
+		let holds_iterator = matches!(kind, TypeKind::Iterator(..))
+			|| self.held_parts(kind, false, &mut |part| {
+				self.flags(part).contains(TypeFlags::HAS_ITERATOR)
+			});
+		if holds_iterator {
+			flags | TypeFlags::HAS_ITERATOR
+		} else {
+			flags
+		}
+	}
+
+	/// The flags of `kind` but `HAS_ITERATOR`.
+	fn kind_flags(&self, kind: TypeKind) -> TypeFlags {
 		use TypeFlags as F;
 		let scalar = F::FLAT | F::TRIVIALLY_COPYABLE | F::COMPARABLE;
 		let ordered_scalar = scalar | F::ORDERED;
@@ -1745,8 +1777,7 @@ impl TypeStore {
 			TypeKind::Range => scalar.with_runtime_kind(RuntimeKind::Range),
 			TypeKind::Subscription => F::MOVE_ONLY.with_runtime_kind(RuntimeKind::Object),
 			TypeKind::Sync(kind, item) => {
-				let inherited =
-					self.flags(item) & (F::HAS_PARAM | F::HAS_UNKNOWN | F::HAS_ITERATOR);
+				let inherited = self.flags(item) & (F::HAS_PARAM | F::HAS_UNKNOWN);
 				match kind {
 					crate::types::SyncKind::Ordering => {
 						scalar.with_runtime_kind(RuntimeKind::Number)
@@ -1767,8 +1798,8 @@ impl TypeStore {
 			// the payloads are not walked: the arguments say what they hold
 			TypeKind::NamedUnion(nominal, _) | TypeKind::Member(nominal, _) => {
 				let arguments = self.list_items(self.nominal(nominal).args).iter().copied();
-				let inherited = self.aggregate(arguments, F::empty())
-					& (F::HAS_PARAM | F::HAS_UNKNOWN | F::HAS_ITERATOR);
+				let inherited =
+					self.aggregate(arguments, F::empty()) & (F::HAS_PARAM | F::HAS_UNKNOWN);
 				(inherited | F::COMPARABLE).with_runtime_kind(RuntimeKind::Object)
 			}
 			// a JavaScript number up to 32 flags, a `bigint` above (D14)
@@ -1804,7 +1835,7 @@ impl TypeStore {
 					flags |= self.aggregate(
 						self.list_items(self.nominal(nominal).args).iter().copied(),
 						F::empty(),
-					) & (F::HAS_PARAM | F::HAS_UNKNOWN | F::HAS_ITERATOR);
+					) & (F::HAS_PARAM | F::HAS_UNKNOWN);
 				}
 				// a pointer in a private field stays inside its foreign file (D29)
 				if flags.contains(F::HAS_FOREIGN)
@@ -1871,9 +1902,7 @@ impl TypeStore {
 				}
 				flags
 			}
-			TypeKind::Iterator(item, _) => {
-				(self.flags(item) & (F::HAS_PARAM | F::HAS_UNKNOWN)) | F::HAS_ITERATOR
-			}
+			TypeKind::Iterator(item, _) => self.flags(item) & (F::HAS_PARAM | F::HAS_UNKNOWN),
 			TypeKind::Ref(target, _) => {
 				(self.flags(target)
 					& (F::HAS_PARAM | F::HAS_UNKNOWN | F::COMPARABLE | F::ORDERED | F::KIND))
@@ -1889,7 +1918,7 @@ impl TypeStore {
 				let info = *self.recs.get(rec.0);
 				let mut flags = F::RECURSIVE | F::COMPARABLE;
 				for &arg in self.list_items(info.args) {
-					flags |= self.flags(arg) & (F::HAS_PARAM | F::HAS_UNKNOWN | F::HAS_ITERATOR);
+					flags |= self.flags(arg) & (F::HAS_PARAM | F::HAS_UNKNOWN);
 				}
 				if info.object {
 					flags = flags.with_runtime_kind(RuntimeKind::Object);
@@ -1913,8 +1942,7 @@ impl TypeStore {
 					| F::MOVE_ONLY
 					| F::HAS_VOID
 					| F::RECURSIVE
-					| F::HAS_FOREIGN
-					| F::HAS_ITERATOR);
+					| F::HAS_FOREIGN);
 			if child == TypeId::VOID {
 				flags |= F::HAS_VOID;
 			}

@@ -207,7 +207,13 @@ impl Walker<'_> {
 					arguments: vec![crate::analysis::Argument::Given(value)],
 				},
 			);
-			w.s.types.pointer(pointed)
+			let pointer = w.s.types.pointer(pointed);
+			// a written target, or an expectation already refused: checked there
+			if expected_target.is_some() || expected.is_some_and(|ty| w.s.types.is_recovering(ty)) {
+				pointer
+			} else {
+				w.check_c_item(n, pointer, pointed)
+			}
 		});
 		Some(ty)
 	}
@@ -274,7 +280,10 @@ impl Walker<'_> {
 		if text == "Pointer" {
 			self.require_foreign_file(n, "Pointer");
 			return self.memo(n, |w| match (item, arguments.len()) {
-				(Some(item), 1) if !w.s.types.is_recovering(item) => w.s.types.pointer(item),
+				(Some(item), 1) if !w.s.types.is_recovering(item) => {
+					let pointer = w.s.types.pointer(item);
+					w.check_c_item(n, pointer, item)
+				}
 				(Some(_), 1) => TypeId::UNKNOWN,
 				_ => {
 					let diagnostic = w.diagnostic(
@@ -312,7 +321,8 @@ impl Walker<'_> {
 				w.report(diagnostic);
 				return TypeId::UNKNOWN;
 			};
-			w.s.types.c_array(item, count)
+			let array = w.s.types.c_array(item, count);
+			w.check_c_item(n, array, item)
 		})
 	}
 
@@ -460,6 +470,25 @@ impl Walker<'_> {
 			}
 			_ => (ty, false),
 		}
+	}
+
+	/// `FFI009`: a `Pointer` or a `CArray` (and so a `CStruct` field) never
+	/// holds an iterator: C can't keep the collection it reads alive. `ty`,
+	/// or `Unknown` (no cascade) when `item` holds one.
+	fn check_c_item(&mut self, n: NodeId, ty: TypeId, item: TypeId) -> TypeId {
+		if self.s.types.flags(item).contains(TypeFlags::HAS_UNKNOWN)
+			|| !self.s.types.contains_iterator(item)
+		{
+			return ty;
+		}
+		let message = format!(
+			"an iterator is never a C value: a `{}` can't hold `{}`. Consume the iterator first, ex: `.toArray()`",
+			self.display(ty),
+			self.display(item)
+		);
+		let diagnostic = self.diagnostic(&FFI009, n, message);
+		self.report(diagnostic);
+		TypeId::UNKNOWN
 	}
 
 	/// `FFI009`: the fields of a `CStruct` have C types.

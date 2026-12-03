@@ -779,10 +779,14 @@ impl Walker<'_> {
 		// a default value runs inside the function: its errors and effects
 		// are the function's (defining-functions.md); a pattern's sees what
 		// it saw where it is written, the parameters and bindings before it
+		// (a missing field's, refused by `E-DST-3`, quietly: no cascade)
 		for pattern in pattern_defaults {
+			let quiet = u32::from(pattern.expected.is_none());
+			self.quiet += quiet;
 			self.a.symbols.hide(scope, pattern.visible);
-			self.check_field_default(pattern.default, Some(pattern.expected), pattern.consumed);
+			self.check_field_default(pattern.default, pattern.expected, pattern.consumed);
 			self.a.symbols.reveal();
+			self.quiet -= quiet;
 		}
 		for (default, expected, quiet, annotation) in defaults {
 			self.quiet += u32::from(quiet);

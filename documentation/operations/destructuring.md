@@ -30,7 +30,7 @@ let { nested { c } } = object  -- nested destructuring
 
 ### Default values
 
-A default value is used when the field is missing from the type of the value, or when it holds `none`; it is only evaluated in that case, in the order of the pattern, and may read the values bound before it (`let { values, count = values.length } = numbers`). The binding is then never optional. Defaults only exist in the object patterns of `let` and `mutable`: a `use` alias must designate a field, and an array item has no `none` to replace.
+A default value is used when the field is missing from the type of the value, or when it holds `none`; it is only evaluated in that case, in the order of the pattern, and may read the values bound before it (`let { values, count = values.length } = numbers`). The binding is then never optional. Defaults only exist in the object patterns of `let`, `mutable` and parameters: a `use` alias must designate a field, and an array item has no `none` to replace. In a parameter's pattern, a default is only for a field the type has (`E-DST-3` otherwise): a missing field's default would always make the value, so make it in the body (`let timeout = 30`).
 
 ```fa
 type Options = { retries: Integer?, verbose: Boolean }

@@ -1,6 +1,6 @@
 # Compiler architecture
 
-The decisions that every crate of the Fa toolchain follows. The language itself is specified in `documentation/`; the implementation briefs derived from it are in `design/implementation/`.
+The decisions that every crate of the Fa toolchain follows. The language itself is specified in `documentation/`; the implementation briefs derived from it are in `design/archive/implementation/`.
 
 ## Pipeline
 

@@ -1213,9 +1213,9 @@ ASan/UBSan, documentation et site ; 12 exécutions supplémentaires avec contrô
 des fuites à `-O0`/`-O3` sur native, freestanding et wasm, toutes conformes.
 Les destinations de retour générales (fonctions utilisateur, objets, tuples),
 `map`/`filter`/`from`, les colonnes compactes sur pile et les autres limites sont
-listées précisément dans [les tâches restantes](todo.md#performance). Les deux
+listées précisément dans [les tâches restantes](../todo.md#performance). Les deux
 règles de destination et d’échappement sont des
-[décisions utilisateur](decisions.md#local-immutable-collections-on-the-stack-user-decision-2026-11-15),
+[décisions utilisateur](../decisions.md#local-immutable-collections-on-the-stack-user-decision-2026-11-15),
 la réalisation de l’ABI générale reste à faire.
 
 

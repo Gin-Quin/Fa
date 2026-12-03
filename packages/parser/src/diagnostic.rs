@@ -18,7 +18,7 @@ pub struct Diagnostic {
 	// other places that explain the problem, like where an unclosed bracket was opened
 	pub related: Vec<(SourceSpan, String)>,
 	/// The code of the rule of the language that the code breaks, when the specification names
-	/// one (`E-STR-1`, `E-DST-9`, see `design/implementation/values-and-control-flow.md`); `None`
+	/// one (`E-STR-1`, `E-DST-9`, see `design/archive/implementation/values-and-control-flow.md`); `None`
 	/// for a plain syntax error. Tools show it and match on it, never on the message.
 	pub code: Option<&'static str>,
 }

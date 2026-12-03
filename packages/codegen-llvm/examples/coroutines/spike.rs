@@ -1,4 +1,4 @@
-//! The coroutine spike of `design/async-spike.md`: LLVM 18 switched-resume
+//! The coroutine spike of `design/archive/async-spike.md`: LLVM 18 switched-resume
 //! coroutines built by hand with the IR builder (inkwell, plus `llvm-sys` for
 //! the intrinsics that take a `token`, which inkwell cannot represent),
 //! lowered by the `coro-*` passes of the new pass manager, and compared with

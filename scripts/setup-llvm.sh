@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Installs LLVM 18 and lld into a user directory, without root, for the
-# `fa-codegen-llvm` crate (see design/llvm-backend-plan.md).
+# `fa-codegen-llvm` crate (see design/archive/llvm-backend-plan.md).
 #
 # Debian and Ubuntu only: the packages are fetched with `apt-get download` and
 # unpacked with `dpkg -x`, so nothing is installed system-wide.

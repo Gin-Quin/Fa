@@ -1,5 +1,5 @@
 //! The syntax decided in the documentation that the parser didn't support (see the parser
-//! follow-ups of `design/spec-review.md`).
+//! follow-ups of `design/archive/spec-review.md`).
 
 use super::helpers::{assert_has_error, assert_module, assert_statement};
 

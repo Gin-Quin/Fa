@@ -9,7 +9,7 @@
 //!
 //! The LLVM code only exists when `LLVM_SYS_181_PREFIX` was set at build time
 //! (see `scripts/setup-llvm.sh` and `build.rs`): check [`llvm_available`].
-//! See `design/llvm-backend-plan.md`.
+//! See `design/archive/llvm-backend-plan.md`.
 
 // The boundary of the engines (design/resolved-forms.md §5.1): no raw read of the analysis
 // outside a function marked `#[expect(deprecated, reason = "raw: <family>")]`, and no stale mark.

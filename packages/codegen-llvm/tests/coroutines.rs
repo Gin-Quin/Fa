@@ -1,4 +1,4 @@
-//! The coroutine spike (`examples/coroutines/`, `design/async-spike.md`):
+//! The coroutine spike (`examples/coroutines/`, `design/archive/async-spike.md`):
 //! LLVM coroutines built by hand are lowered by the `coro-*` passes of the
 //! `default<O0>` and `default<O3>` pipelines, run natively and on wasm
 //! (when clang and node are available), and `coro-elide` removes the frames

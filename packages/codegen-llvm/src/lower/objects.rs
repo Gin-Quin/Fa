@@ -7,7 +7,7 @@
 //!   is a constant box. The built-in errors have the fixed ids of the
 //!   runtime (`fa_runtime.c`, "errors"); the other members get theirs on
 //!   first use, and `fa_format_union`, generated last, prints any box.
-//! - Errors are returned (design/llvm-backend-plan.md): a function that
+//! - Errors are returned (design/archive/llvm-backend-plan.md): a function that
 //!   throws returns `{ result, ptr error }` (or the error alone), null when
 //!   it succeeded. A raised error goes to the innermost `catch` of the
 //!   function, else to the caller, else (top level) ends the program.

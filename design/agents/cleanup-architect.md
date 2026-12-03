@@ -24,7 +24,7 @@ Propose the two or three changes that would save the most engineer time, with th
 
 - Records: `design/todo.md` entries already fixed (check their programs on `main`), stale or redundant entries, `design/decisions.md` sections contradicted by later ones, the list of project records in `AGENTS.md` (each file listed, each listed file current, no two files holding the same list), `design/agents/*.md` still matching how the work is done.
 - The ratchet files (`packages/*/tests/expected-skips/*.txt`), `-- pending:` cases, `#[ignore]` tests: still needed?
-- Files and folders nobody uses (scripts, examples, result files, design notes superseded), branches in the lead's repository, finished benches, `/tmp` scratch.
+- Files and folders nobody uses (scripts, examples, result files, design notes superseded), branches in the lead's repository, finished benches, `/tmp` scratch. A superseded record moves to `design/archive/` (and its `README.md`) when something still points to it; otherwise it is deleted (git keeps it).
 
 ## What you change, and what you hand over
 

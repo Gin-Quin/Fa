@@ -22,7 +22,7 @@ const DENSE_WHEN_ARMS: usize = 16;
 impl Generator<'_> {
 	/// A `when` whose arms' values go to `dest`.
 	pub(crate) fn when_into(&mut self, n: NodeId, dest: Dest) {
-		let Ok(list) = decision_list(self.tree, self.analysis, n) else {
+		let Ok(list) = decision_list(self.tree, self.analysis, self.types, n) else {
 			self.internal_error(n, "the checked when has an invalid decision list");
 			return;
 		};
@@ -270,6 +270,8 @@ impl Generator<'_> {
 	/// for a `case` of a `switch`; `None` for another test.
 	fn case_constant(&mut self, subject_type: TypeId, test: &Test<'_>) -> Option<Expr> {
 		match *test {
+			// a union of `Number` and `BigInt` integers needs two constants
+			Test::Equals(Literal::Integer(_)) if self.mixed_integers(subject_type) => None,
 			Test::Equals(literal) => Some(self.literal_constant(subject_type, literal)),
 			Test::IsType(ty) => match self.types.kind(ty) {
 				TypeKind::EnumMember(nominal, index) => Some(self.enum_value(nominal, index)),
@@ -297,14 +299,38 @@ impl Generator<'_> {
 		}
 	}
 
+	/// `subject == literal`. A union of `Number` and `BigInt` integers holds
+	/// an integer as either: both are tested, the subject evaluated once.
+	fn literal_test(&mut self, subject: &Expr, subject_type: TypeId, literal: Literal<'_>) -> Expr {
+		let value = self.literal_constant(subject_type, literal);
+		let Literal::Integer(number) = literal else {
+			return js::binary(subject, "===", &value, Prec::Equality);
+		};
+		if !self.mixed_integers(subject_type) {
+			return js::binary(subject, "===", &value, Prec::Equality);
+		}
+		let (first, later) = self.twice(subject.clone());
+		let number = Expr::constant(number.to_string(), Prec::Primary);
+		js::binary(
+			&js::binary(&first, "===", &value, Prec::Equality),
+			"||",
+			&js::binary(&later, "===", &number, Prec::Equality),
+			Prec::Or,
+		)
+	}
+
+	/// Whether a union has integers of both representations.
+	fn mixed_integers(&self, ty: TypeId) -> bool {
+		self.union_has_bigint(ty)
+			&& self.types.union_members(&ty).iter().any(|&member| {
+				self.repr(member) == Repr::Number && self.types.as_int(member).is_some()
+			})
+	}
+
 	/// The JavaScript test of one way to match an arm.
 	fn when_test(&mut self, subject: &Expr, subject_type: TypeId, test: &Test<'_>) -> Expr {
-		let equals = |value: Expr| js::binary(subject, "===", &value, Prec::Equality);
 		match *test {
-			Test::Equals(literal) => {
-				let value = self.literal_constant(subject_type, literal);
-				equals(value)
-			}
+			Test::Equals(literal) => self.literal_test(subject, subject_type, literal),
 			Test::InRange {
 				start,
 				end,
@@ -447,8 +473,23 @@ impl Generator<'_> {
 		}
 		// a literal or `static` pattern compares with `==`
 		if let Some(literal) = type_literal(self.types, ty) {
-			let value = self.literal_constant(subject_type, literal);
-			return js::binary(subject, "===", &value, Prec::Equality);
+			return self.literal_test(subject, subject_type, literal);
+		}
+		// alternatives of literals (`type Pattern = notANumber | half`): each one
+		if matches!(self.types.kind(ty), TypeKind::Union(_))
+			&& let items = self.types.union_members(&ty)
+			&& items
+				.iter()
+				.any(|&item| type_literal(self.types, item).is_some())
+		{
+			let items = items.to_vec();
+			let (first, later) = self.twice(subject.clone());
+			let mut test = self.type_test(&first, subject_type, items[0]);
+			for &item in &items[1..] {
+				let holds = self.type_test(&later, subject_type, item);
+				test = js::binary(&test, "||", &holds, Prec::Or);
+			}
+			return test;
 		}
 		let may_be_none = self
 			.types

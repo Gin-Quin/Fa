@@ -326,7 +326,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	}
 
 	pub(crate) fn when_expression(&mut self, node: NodeId) -> Result<Val<'ctx>, Error> {
-		let list = decision_list(self.tree, self.analysis, node)
+		let list = decision_list(self.tree, self.analysis, self.types(), node)
 			.map_err(|_| self.unsupported(node.index(), "this `when`"))?;
 		let repr = if self.type_of(node) == fa_analyzer::ids::TypeId::UNKNOWN {
 			// the analysis leaves a `when` printed by `console.log` without a

@@ -2639,7 +2639,7 @@ self.block(statements)
 
 	/// A `when`: its subject in a temporary, then its decisions in order.
 	fn when(&mut self, n: NodeId) -> Expr {
-		let Ok(list) = when::decision_list(self.tree, self.a, n) else {
+		let Ok(list) = when::decision_list(self.tree, self.a, &self.session.types, n) else {
 			return self.unsupported("this `when`");
 		};
 		let subject = self.temp();

@@ -91,3 +91,27 @@ function boundInteger = (value: Mixed): Integer => when value is {
 }
 console.log(bound(0.5), bound(2.0), boundInteger(5), boundInteger(6), @bound(0.5), @boundInteger(5))
 -- prints: true false 6 0 true 6
+type Wide = Integer | Int64 | String
+static seven = 7
+function wideIs = (value: Wide): Boolean => value is five | seven
+function wideLiterals = (value: Wide): Boolean => value is 5 | 7
+function wideWhen = (value: Wide): Boolean => when value is {
+	five => true
+	else => false
+}
+console.log(wideIs(5), wideIs(6), wideLiterals(7), wideLiterals(6), wideWhen(5), wideWhen(6), @wideIs(5), @wideWhen(5))
+-- prints: true false true false true false true true
+type FloatPattern = notANumber | half
+function aliased = (value: Scalar): Boolean => when value is {
+	FloatPattern => true
+	else => false
+}
+console.log(aliased(0.5), aliased(0.0 / 0.0), aliased("x"), @aliased(0.5), @aliased(0.0 / 0.0))
+-- prints: true false false true false
+function tenth = (value: Float32): Boolean => when value is {
+	0.1 => true
+	else => false
+}
+function tenthIs = (value: Float32): Boolean => value is 0.1
+console.log(tenth(Float32(0.1)), tenthIs(Float32(0.1)), tenth(Float32(0.2)), @tenth(Float32(0.1)), @tenthIs(Float32(0.1)))
+-- prints: true true false true true

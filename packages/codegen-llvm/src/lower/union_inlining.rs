@@ -195,7 +195,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let Some(body) = self.base_expression(function.info.body) else {
 			return Ok(None);
 		};
-		let Ok(list) = decision_list(self.tree, self.analysis, body) else {
+		let Ok(list) = decision_list(self.tree, self.analysis, self.types(), body) else {
 			return Ok(None);
 		};
 		if !matches!(self.view(list.subject), View::Name(_)) {

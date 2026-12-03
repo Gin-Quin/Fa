@@ -81,3 +81,13 @@ function literalName = (value: Mixed): String => when value is {
 }
 console.log(literalName("hi"), literalName("ho"), literalName(5), literalName(6), literalName(true), literalName(false), @literalName(5), @literalName(false))
 -- prints: greeting other five other yes other five other
+function bound = (value: Scalar): Float => when value is {
+	half as matched => matched + 1.0
+	else => 0.0
+}
+function boundInteger = (value: Mixed): Integer => when value is {
+	five as matched => matched + 1
+	else => 0
+}
+console.log(bound(0.5), bound(2.0), boundInteger(5), boundInteger(6), @bound(0.5), @boundInteger(5))
+-- prints: 1.5 0 6 0 1.5 6

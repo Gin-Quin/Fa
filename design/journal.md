@@ -383,3 +383,10 @@ Validated on `integrate/w` (full reference matrix): every step green but the for
 - Three Sol 6.1 rounds (a started block returning an iterator, generic C types, a 720-pointer chain checked in 15 s, now linear).
 
 Validated on `integrate/x`: 1,662 passed, 0 failed; boundary, no-LLVM check, website green.
+
+## 2026-12-03, early morning — A started task owns its borrowed variadic array, natively
+
+- A task started natively keeps its own copy of a variadic argument it borrows: at its start it copies the array (the items' bits only) and the box block of each union item, and frees both when it ends; the values stay with their owners and are destroyed once (it read the array after the starting statement freed it: a crash natively, garbage on wasm). The previous task's mechanism, extended; a variadic the callee owns, an awaited call and a detached start are unchanged.
+- Two Sol 6.1 rounds. Recorded: starting through a function value with a variadic parameter is refused natively; a kept start refuses a spread of a named array (`CONC018`); a detached task given a temporary resource in its variadic is destroyed twice natively.
+
+Validated on `integrate/y` (full reference matrix): 1,663 passed, 0 failed; boundary, no-LLVM check, website green.

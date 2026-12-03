@@ -474,7 +474,7 @@ let grade = when score is {
 :::implementation
 ## Implementation details
 
-A `static` pattern carries the literal type of its value. `fa_analyzer::lower::when::type_literal` gives the literal of such a type, and every engine tests it the way it tests a literal pattern, with its own `==` (compile time: `TypeTest::Literal`; JavaScript: `===`; native: the `Equals` test of the decision list), in its type test: `when` and `is` share it.
+A literal or `static` pattern is checked to a literal type (a `Float32` literal rounded to `Float32`). `fa_analyzer::lower::when::type_literal` gives the literal of such a type: the shared decision list of a `when` turns the pattern into an `Equals` test, and every engine's type test (`is`, alternatives) starts with it; each engine lowers the comparison with its own `==` (compile time: `value::equals`; JavaScript: `===`, both constants for a union of `Number` and `BigInt` integers; native: the comparison of `==`).
 
 ### JavaScript
 

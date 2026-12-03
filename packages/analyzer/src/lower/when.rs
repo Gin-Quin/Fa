@@ -296,7 +296,8 @@ mod tests {
 		let (tree, analysis, when) = when_of(
 			"when code is {\n\t1 | -2 => \"small\"\n\t3..=9 => \"digit\"\n\t10.. => \"big\"\n\telse => \"negative\"\n}\n",
 		);
-		let list = decision_list(&tree, &analysis, &TypeStore::new(), when).unwrap();
+		let types = TypeStore::new();
+		let list = decision_list(&tree, &analysis, &types, when).unwrap();
 		assert_eq!(tree.text(list.subject.index()), "code");
 		assert_eq!(list.decisions.len(), 4);
 		assert_eq!(
@@ -335,7 +336,8 @@ mod tests {
 	fn strings_booleans_none_and_floats() {
 		let (tree, analysis, when) =
 			when_of("when x is {\n\t\"a\" | \"b\" => 1\n\ttrue => 2\n\tnone => 3\n\t1.5 => 4\n}\n");
-		let list = decision_list(&tree, &analysis, &TypeStore::new(), when).unwrap();
+		let types = TypeStore::new();
+		let list = decision_list(&tree, &analysis, &types, when).unwrap();
 		assert_eq!(
 			list.decisions[0].tests.as_slice(),
 			[
@@ -364,8 +366,9 @@ mod tests {
 			.find(|&node| tree.text(node.index()) == "Integer")
 			.unwrap();
 		// unanalyzed: a name is not a pattern by itself
+		let types = TypeStore::new();
 		assert_eq!(
-			decision_list(&tree, &analysis, &TypeStore::new(), when),
+			decision_list(&tree, &analysis, &types, when),
 			Err(LowerError::InvalidPattern(integer))
 		);
 		for (name, ty) in [("Integer", TypeId::INTEGER), ("String", TypeId::STRING)] {
@@ -376,7 +379,7 @@ mod tests {
 			analysis.flags[node.index()] |= NodeFlags::TYPE_EXPR;
 			analysis.types[node.index()] = ty;
 		}
-		let list = decision_list(&tree, &analysis, &TypeStore::new(), when).unwrap();
+		let list = decision_list(&tree, &analysis, &types, when).unwrap();
 		assert_eq!(list.decisions[0].tests[0], Test::IsType(TypeId::INTEGER));
 		assert_eq!(tree.text(list.decisions[0].binding.unwrap().index()), "n");
 		assert_eq!(
@@ -389,8 +392,9 @@ mod tests {
 	fn not_a_when() {
 		let tree = fa_parser::parse("let a = 1\n");
 		let analysis = Analysis::new(FileId(0), tree.nodes.len());
+		let types = TypeStore::new();
 		assert_eq!(
-			decision_list(&tree, &analysis, &TypeStore::new(), NodeId::new(tree.root)),
+			decision_list(&tree, &analysis, &types, NodeId::new(tree.root)),
 			Err(LowerError::NotAWhen)
 		);
 	}

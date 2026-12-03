@@ -906,30 +906,65 @@ impl TypeStore {
 		self.intern(TypeKind::Iterator(item, path))
 	}
 
-	/// Whether a value of type `ty` holds an iterator: an iterator, or a
-	/// collection, an object, a tuple or a union holding one (`CL030`).
+	/// Whether a value of type `ty` holds an iterator (`CL030`).
 	pub fn contains_iterator(&self, ty: TypeId) -> bool {
-		self.contains_iterator_depth(ty, 0)
+		self.holds(ty, &mut |part| {
+			matches!(self.kind(part), TypeKind::Iterator(..))
+		})
 	}
 
-	fn contains_iterator_depth(&self, ty: TypeId, depth: u32) -> bool {
-		if depth > 16 {
+	/// The type parameters a value of type `ty` holds (what it keeps alive,
+	/// a shared handle's contents included; `owned_params` is what a copy
+	/// copies).
+	pub fn held_params(&self, ty: TypeId) -> Vec<ParamId> {
+		let mut params = Vec::new();
+		self.holds(ty, &mut |part| {
+			if let TypeKind::Param(param) = self.kind(part) {
+				params.push(param);
+			}
+			false
+		});
+		params
+	}
+
+	/// Whether `ty`, or a part a value of it holds, is one `part` accepts:
+	/// fields, items, payloads, a shared handle's contents, through
+	/// recursive types (each type visited once).
+	pub fn holds(&self, ty: TypeId, part: &mut dyn FnMut(TypeId) -> bool) -> bool {
+		self.holds_in(ty, part, &mut Vec::new())
+	}
+
+	fn holds_in(
+		&self,
+		ty: TypeId,
+		part: &mut dyn FnMut(TypeId) -> bool,
+		seen: &mut Vec<TypeId>,
+	) -> bool {
+		if ty.is_unset() || seen.contains(&ty) {
 			return false;
 		}
+		seen.push(ty);
+		if part(ty) {
+			return true;
+		}
 		match self.kind(ty) {
-			TypeKind::Iterator(..) => true,
-			TypeKind::Collection(_, item, key) => {
-				self.contains_iterator_depth(item, depth + 1)
-					|| self.contains_iterator_depth(key, depth + 1)
+			TypeKind::Rec(_) => {
+				(self.rec_target(ty)).is_some_and(|target| self.holds_in(target, part, seen))
 			}
-			TypeKind::Tuple(list) | TypeKind::Union(list) => self
-				.list_items(list)
-				.iter()
-				.any(|&item| self.contains_iterator_depth(item, depth + 1)),
-			TypeKind::Object(shape) => self
-				.shape_fields(shape)
-				.iter()
-				.any(|field| self.contains_iterator_depth(field.ty, depth + 1)),
+			TypeKind::Collection(_, item, key) => {
+				self.holds_in(item, part, seen) || self.holds_in(key, part, seen)
+			}
+			TypeKind::Sync(_, inner) => self.holds_in(inner, part, seen),
+			TypeKind::Tuple(list) | TypeKind::Union(list) => {
+				(self.list_items(list).iter()).any(|&item| self.holds_in(item, part, seen))
+			}
+			TypeKind::Object(shape) => {
+				(self.shape_fields(shape).iter()).any(|field| self.holds_in(field.ty, part, seen))
+			}
+			TypeKind::NamedUnion(nominal, _) | TypeKind::Member(nominal, _) => {
+				let count = self.sym_list(self.nominal(nominal).members).len() as u16;
+				(0..count).any(|index| self.holds_in(self.payload(nominal, index), part, seen))
+			}
 			_ => false,
 		}
 	}

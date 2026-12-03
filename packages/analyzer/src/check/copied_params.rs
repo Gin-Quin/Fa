@@ -19,21 +19,16 @@ use crate::diagnostics::codes::advanced::MEM003;
 use crate::diagnostics::codes::types::CL030;
 use crate::ids::{NodeId, ParamId};
 use crate::lower::copies::{Transfer, transfer};
-use crate::types::{Bindings, TypeFlags, TypeId, TypeStore};
+use crate::types::{Bindings, TypeFlags, TypeId};
 
-/// Notes at `line` each type parameter a value of type `ty` owns (the
-/// earliest line kept); whether one is new.
-pub(crate) fn note_owned_params(
-	types: &TypeStore,
+/// Notes `params` at `line` (the earliest line kept); whether one is new.
+pub(crate) fn note_params(
 	facts: &mut FxHashMap<ParamId, u32>,
-	ty: TypeId,
+	params: Vec<ParamId>,
 	line: u32,
 ) -> bool {
-	if !types.flags(ty).contains(TypeFlags::HAS_PARAM) {
-		return false;
-	}
 	let before = facts.len();
-	for param in types.owned_params(ty) {
+	for param in params {
 		let earliest = facts.entry(param).or_insert(line);
 		*earliest = (*earliest).min(line);
 	}
@@ -44,8 +39,11 @@ impl Walker<'_> {
 	/// A copy of a value of type `ty` at a node: each type parameter it
 	/// owns is copied by its body (the earliest line kept).
 	pub(crate) fn note_generic_copy(&mut self, n: NodeId, ty: TypeId) {
+		if !self.s.types.flags(ty).contains(TypeFlags::HAS_PARAM) {
+			return;
+		}
 		let line = self.line_of(n) as u32;
-		note_owned_params(&self.s.types, &mut self.copied_params, ty, line);
+		note_params(&mut self.copied_params, self.s.types.owned_params(ty), line);
 	}
 
 	/// A copy of a value of type `ty` at a node: an explicit `copy`, a spread,
@@ -98,11 +96,19 @@ impl Walker<'_> {
 		while changed {
 			changed = false;
 			for &(n, param, ty) in &bindings {
+				let copied = self.copied_params.contains_key(&param);
+				let framed = self.framed_params.contains_key(&param);
+				if !(copied || framed) || !self.s.types.flags(ty).contains(TypeFlags::HAS_PARAM) {
+					continue;
+				}
 				let line = self.line_of(n) as u32;
-				for facts in [&mut self.copied_params, &mut self.framed_params] {
-					if facts.contains_key(&param) {
-						changed |= note_owned_params(&self.s.types, facts, ty, line);
-					}
+				if copied {
+					let params = self.s.types.owned_params(ty);
+					changed |= note_params(&mut self.copied_params, params, line);
+				}
+				if framed {
+					let params = self.s.types.held_params(ty);
+					changed |= note_params(&mut self.framed_params, params, line);
 				}
 			}
 		}

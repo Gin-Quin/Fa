@@ -1,4 +1,5 @@
 -- file: main.foreign.fa
+use { Mutex } = std.concurrency
 -- An iterator, or a value holding one, never leaves the frame it is made in
 -- (CL030 of the inferred type): not stored where the frame's caller keeps
 -- it, not captured by an escaping closure, and not through a generic
@@ -49,6 +50,23 @@ function intoOuterLocal = () => {
 	}
 	add()
 	console.log(local.length)
+}
+-- whatever holds it: a named union's payload, a shared handle, a deep value
+type Wrapper<Item> = Union { Held = { item: Item } }
+mutable wrapped = [Wrapper.Held { item = numbers.values() }]
+mutable deep = [{ item = { item = { item = { item = { item = { item = { item = { item = { item = { item = { item = { item = { item = { item = { item = { item = { item = { item = numbers.values() } } } } } } } } } } } } } } } } } }]
+function intoHolders = () mutates wrapped, deep => {
+	let resource = Resource { value = 5 }
+	wrapped.push(Wrapper.Held { item = numbers.values().map((item) => item + resource.value) }) -- error: CL030
+	deep.push({ item = { item = { item = { item = { item = { item = { item = { item = { item = { item = { item = { item = { item = { item = { item = { item = { item = { item = numbers.values().map((item) => item + resource.value) } } } } } } } } } } } } } } } } } }) -- error: CL030
+}
+function makeLocked = (resource: Resource) => Mutex<Iterator<Integer>> { value = numbers.values().map((item) => item + resource.value) } -- error: CL030
+-- a generic body keeping a shared handle keeps what it holds
+mutable locked = [Mutex<Iterator<Integer>> { value = numbers.values() }]
+function storeLocked = <Item>(destination: Array<Mutex<Item>>, value: Mutex<Item>) mutates destination => destination.push(value)
+function intoLocked = () mutates locked => {
+	let resource = Resource { value = 6 }
+	storeLocked<Iterator<Integer>>(locked, Mutex<Iterator<Integer>> { value = numbers.values().map((item) => item + resource.value) }) -- error: CL030
 }
 -- accepted (the native backends don't store iterators yet, so not run):
 -- module-level code is one frame, and a local function keeps an iterator

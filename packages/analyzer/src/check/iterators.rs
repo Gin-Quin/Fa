@@ -17,7 +17,7 @@
 use std::sync::Arc;
 
 use crate::check::Walker;
-use crate::check::copied_params::note_owned_params;
+use crate::check::copied_params::note_params;
 use crate::check::objects::MemberKind;
 use crate::diagnostics::codes::types::CL030;
 use crate::ids::{NodeId, PlaceId, TypeId};
@@ -172,8 +172,10 @@ impl Walker<'_> {
 	/// leave the frame of each instance (`framed_params`, copied_params.rs).
 	pub(crate) fn iterator_leaves_frame(&mut self, n: NodeId, ty: TypeId, how: &str) {
 		self.check_stored_iterator_type(n, ty, how);
-		let line = self.line_of(n) as u32;
-		note_owned_params(&self.s.types, &mut self.framed_params, ty, line);
+		if self.s.types.flags(ty).contains(TypeFlags::HAS_PARAM) {
+			let line = self.line_of(n) as u32;
+			note_params(&mut self.framed_params, self.s.types.held_params(ty), line);
+		}
 	}
 
 	/// Declares a local holding an iterator: a reference into its

@@ -81,6 +81,9 @@ const WAIT_DONE: u64 = 1;
 /// The bits of the `mode` of an async instance.
 const MODE_LAZY: u64 = 1;
 const MODE_OWNS: u64 = 2;
+/// A started task its starter doesn't await at once: the boxes of the
+/// union arguments it borrows are copied for it (`initial_suspend`).
+const MODE_STARTED: u64 = 4;
 
 /// The async state of a lowering.
 #[derive(Default)]
@@ -903,6 +906,29 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			.build_int_compare(IntPredicate::NE, owns, i32.const_zero(), "")?;
 		let flag = self.alloca(Repr::Bool, "owns_parameters")?;
 		self.builder.build_store(flag.pointer, owns)?;
+		// the box of a union argument it borrows may be its starter's
+		// (`lend_box`): a started task reads its own copy of the block
+		let boxes: Vec<Slot<'ctx>> = params
+			.iter()
+			.filter(|param| param.default.is_none() && !self.is_moved_parameter(param.symbol))
+			.filter_map(|param| self.slots.get(&param.symbol).copied())
+			.filter(|slot| slot.repr == Repr::Union)
+			.collect();
+		if !boxes.is_empty() {
+			let started = i32.const_int(MODE_STARTED, false);
+			let started = self.builder.build_and(coroutine.mode, started, "")?;
+			let started =
+				self.builder
+					.build_int_compare(IntPredicate::NE, started, i32.const_zero(), "")?;
+			let flag = self.alloca(Repr::Bool, "started_task")?;
+			self.builder.build_store(flag.pointer, started)?;
+			for slot in boxes {
+				self.box_block(slot, flag.pointer, true)?;
+				self.cleanups
+					.borrow_mut()
+					.push(Cleanup::BoxBlock(slot, flag.pointer));
+			}
+		}
 		for (index, param) in params.iter().enumerate() {
 			if by_pointer.get(index) == Some(&true)
 				&& let Some(&source) = self.slots.get(&param.symbol)
@@ -1732,12 +1758,13 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				};
 				let lazy = |this: &mut Self| -> Result<Option<PointerValue<'ctx>>, Error> {
 					let instance = this.async_instance(function)?;
+					// awaited at once (A15), it reads its starter's boxes
 					let mode = if immediate {
 						0
 					} else if detached {
 						MODE_LAZY | MODE_OWNS
 					} else {
-						MODE_LAZY
+						MODE_LAZY | MODE_STARTED
 					};
 					let arguments = if detached { &owned } else { arguments };
 					let frame = this.call_async(instance, arguments, mode)?;
@@ -3692,8 +3719,12 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				self.builder.position_at_end(with_async);
 				let function = self.load_entry(table, 1)?;
 				let mut arguments = lowered.clone();
-				let lazy = if immediate { 0 } else { MODE_LAZY };
-				arguments.push(self.context.i32_type().const_int(lazy, false).into());
+				let mode = if immediate {
+					0
+				} else {
+					MODE_LAZY | MODE_STARTED
+				};
+				arguments.push(self.context.i32_type().const_int(mode, false).into());
 				let call = self
 					.builder
 					.build_indirect_call(async_type, function, &arguments, "task")?;

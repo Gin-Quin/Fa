@@ -1375,8 +1375,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 
 	/// An argument of a call through a value of the function type `ty`,
 	/// converted to its parameter's representation: lent to a union
-	/// parameter that borrows it (`lend_box`), as a direct call does, unless
-	/// a started call outlives this frame.
+	/// parameter that borrows it (`lend_box`), as a direct call does.
 	pub(crate) fn function_value_argument(
 		&self,
 		ty: TypeId,
@@ -1385,7 +1384,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		repr: Repr,
 		node: NodeId,
 	) -> Result<Val<'ctx>, Error> {
-		let lent = match self.callee_owns_parameter(ty, position) || self.is_started_call(node) {
+		let lent = match self.callee_owns_parameter(ty, position) {
 			true => None,
 			false => self.lend_box(argument, repr)?,
 		};

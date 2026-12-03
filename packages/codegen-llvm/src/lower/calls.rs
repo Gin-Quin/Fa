@@ -351,13 +351,11 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					let mut lowered = evaluated[&position];
 					// a task moves into a callee that owns it (not a generic
 					// instance's parameter of a type parameter, which borrows);
-					// a value is lent to a union parameter that borrows it,
-					// unless a started call outlives this frame
+					// a value is lent to a union parameter that borrows it (a
+					// started task copies the box: `initial_suspend`)
 					if self.callee_owns_parameter(function.info.ty, position) {
 						lowered = self.give_task(lowered, *argument)?;
-					} else if !self.is_started_call(node)
-						&& let Some(lent) = self.lend_box(lowered, repr)?
-					{
+					} else if let Some(lent) = self.lend_box(lowered, repr)? {
 						lowered = lent;
 					}
 					let lowered =

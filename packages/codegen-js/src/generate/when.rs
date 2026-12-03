@@ -4,7 +4,7 @@
 
 use fa_analyzer::analysis::NodeFlags;
 use fa_analyzer::ids::{NodeId, TypeId};
-use fa_analyzer::lower::when::{Decision, Literal, Test, decision_list};
+use fa_analyzer::lower::when::{Decision, Literal, Test, decision_list, type_literal};
 use fa_analyzer::syntax::View;
 use fa_analyzer::types::{NominalKind, TypeKind};
 
@@ -426,20 +426,6 @@ impl Generator<'_> {
 			}
 			_ => {
 				let ty = self.type_of(pattern);
-				let literal = !matches!(
-					self.types.kind(ty),
-					TypeKind::Member(..) | TypeKind::EnumMember(..) | TypeKind::None
-				) && self.types.is_literal(ty);
-				if literal && let Some(value) = self.literal_of(ty) {
-					let value = if self.repr(subject_type) == Repr::BigInt
-						&& self.repr(ty) == Repr::Number
-					{
-						Expr::constant(format!("{}n", value.text), Prec::Primary)
-					} else {
-						value
-					};
-					return js::binary(subject, "===", &value, Prec::Equality);
-				}
 				self.type_test(subject, subject_type, ty)
 			}
 		}
@@ -458,6 +444,11 @@ impl Generator<'_> {
 	fn type_test(&mut self, subject: &Expr, subject_type: TypeId, ty: TypeId) -> Expr {
 		if let Some(test) = self.error_test(subject, ty) {
 			return test;
+		}
+		// a literal or `static` pattern compares with `==`
+		if let Some(literal) = type_literal(self.types, ty) {
+			let value = self.literal_constant(subject_type, literal);
+			return js::binary(subject, "===", &value, Prec::Equality);
 		}
 		let may_be_none = self
 			.types

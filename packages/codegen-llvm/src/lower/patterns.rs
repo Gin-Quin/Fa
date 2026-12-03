@@ -3,7 +3,7 @@
 //! and `for` over the characters of a string.
 
 use fa_analyzer::ids::NodeId;
-use fa_analyzer::lower::when::{Literal, Test, decision_list};
+use fa_analyzer::lower::when::{Literal, Test, decision_list, type_literal};
 use fa_analyzer::syntax::{NodeList, View};
 use inkwell::IntPredicate;
 use inkwell::values::IntValue;
@@ -554,6 +554,10 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				let constant = match *literal {
 					Literal::Integer(value) => match inner.repr {
 						Repr::Int(int) => Val::new(inner.repr, self.const_int(int.bits, value)),
+						// an `Integer` of a union, as `==` compares it
+						Repr::Union | Repr::InlineUnion(_) => {
+							Val::new(Repr::Int(IntRepr::I64), self.const_int(64, value))
+						}
 						_ => Val::new(
 							Repr::F64,
 							self.context.f64_type().const_float(value.as_f64()),
@@ -569,7 +573,10 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					),
 					Literal::None => unreachable!("handled above"),
 				};
+				// the comparison's temporaries (a boxed constant) end with the test
+				let mark = self.mark();
 				let equal = self.values_equal(inner, constant, node)?;
+				self.end_scope(mark, None)?;
 				Ok(self.builder.build_and(present, equal, "")?)
 			}
 			Test::InRange {
@@ -621,6 +628,23 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		ty: fa_analyzer::ids::TypeId,
 		node: NodeId,
 	) -> Result<IntValue<'ctx>, Error> {
+		// a literal or `static` pattern compares with `==`, alternatives included
+		if let Some(literal) = type_literal(self.types(), ty) {
+			return self.when_test(subject, &Test::Equals(literal), node);
+		}
+		if let fa_analyzer::types::TypeKind::Union(list) = self.types().kind(ty)
+			&& let items = self.types().list_items(list)
+			&& items
+				.iter()
+				.any(|&item| type_literal(self.types(), item).is_some())
+		{
+			let mut result = self.context.bool_type().const_zero();
+			for &item in items {
+				let holds = self.type_test(subject, item, node)?;
+				result = self.builder.build_or(result, holds, "")?;
+			}
+			return Ok(result);
+		}
 		let subject_node = match self.view(node) {
 			View::When { subject, .. } => subject,
 			View::Is { value, .. } => value,
@@ -722,31 +746,6 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					result = self.builder.build_or(result, holds, "")?;
 				}
 				Ok(result)
-			}
-			TypeKind::StringLit(_) | TypeKind::BoolLit(_) | TypeKind::FloatLit(..)
-				if subject.repr != Repr::Union =>
-			{
-				let text = self.session.display_type(ty);
-				let constant = match types.kind(ty) {
-					TypeKind::BoolLit(value) => Val::new(
-						Repr::Bool,
-						self.context.bool_type().const_int(value as u64, false),
-					),
-					TypeKind::StringLit(sym) => {
-						let text = types.syms.resolve(sym).to_string();
-						self.string_constant(&text)
-					}
-					_ => {
-						let value: f64 = text.parse().unwrap_or(f64::NAN);
-						Val::new(Repr::F64, self.context.f64_type().const_float(value))
-					}
-				};
-				let subject = if matches!(subject.repr, Repr::F32) {
-					self.convert(subject, Repr::F64, node.index())?
-				} else {
-					subject
-				};
-				self.values_equal(subject, constant, node)
 			}
 			TypeKind::Int(_) => {
 				let (Some(range), Repr::Int(int)) = (types.as_int(ty).copied(), subject.repr)

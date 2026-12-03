@@ -29,6 +29,7 @@ use fa_parser::TypedSyntaxTree;
 use crate::analysis::{Analysis, NodeFlags};
 use crate::ids::{NodeId, TypeId};
 use crate::syntax::{self, View};
+use crate::types::{ConstValue, TypeKind, TypeStore};
 
 /// A literal of a pattern.
 #[derive(Copy, Clone, Debug, PartialEq)]
@@ -43,6 +44,22 @@ pub enum Literal<'t> {
 	Boolean(bool),
 	/// `none`.
 	None,
+}
+
+/// The value of a literal type (the type of a literal or `static` pattern,
+/// `notANumber =>`): an engine tests a subject against it with its `==`,
+/// like a literal pattern (IEEE for floats: a `NaN` never matches).
+pub fn type_literal(types: &TypeStore, ty: TypeId) -> Option<Literal<'_>> {
+	match types.kind(ty) {
+		TypeKind::Int(_) => types.as_int(ty)?.literal().map(Literal::Integer),
+		TypeKind::FloatLit(_, constant) => match types.const_value(constant) {
+			ConstValue::Float(bits) => Some(Literal::Float(f64::from_bits(bits))),
+			_ => None,
+		},
+		TypeKind::StringLit(text) => Some(Literal::String(types.syms.resolve(text))),
+		TypeKind::BoolLit(value) => Some(Literal::Boolean(value)),
+		_ => None,
+	}
 }
 
 /// One way for the subject to match an arm.

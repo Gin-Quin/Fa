@@ -910,7 +910,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		// (`lend_box`): a started task reads its own copy of the block
 		let boxes: Vec<Slot<'ctx>> = params
 			.iter()
-			.filter(|param| param.default.is_none() && !self.is_moved_parameter(param.symbol))
+			.filter(|param| !self.is_moved_parameter(param.symbol))
 			.filter_map(|param| self.slots.get(&param.symbol).copied())
 			.filter(|slot| slot.repr == Repr::Union)
 			.collect();
@@ -920,9 +920,28 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			let started =
 				self.builder
 					.build_int_compare(IntPredicate::NE, started, i32.const_zero(), "")?;
-			let flag = self.alloca(Repr::Bool, "started_task")?;
-			self.builder.build_store(flag.pointer, started)?;
 			for slot in boxes {
+				// a parameter whose default ran owns its value (`receive_arguments`)
+				let default_ran = self
+					.cleanups
+					.borrow()
+					.iter()
+					.find_map(|cleanup| match cleanup {
+						Cleanup::Flagged(owned, flag) if owned.pointer == slot.pointer => {
+							Some(*flag)
+						}
+						_ => None,
+					});
+				let copy = match default_ran {
+					Some(ran) => {
+						let ran = self.builder.build_load(self.context.bool_type(), ran, "")?;
+						let given = self.builder.build_not(ran.into_int_value(), "")?;
+						self.builder.build_and(started, given, "")?
+					}
+					None => started,
+				};
+				let flag = self.alloca(Repr::Bool, "started_task")?;
+				self.builder.build_store(flag.pointer, copy)?;
 				self.box_block(slot, flag.pointer, true)?;
 				self.cleanups
 					.borrow_mut()

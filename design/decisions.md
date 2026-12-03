@@ -4265,3 +4265,7 @@ One rule behind the four items: **a container takes a unique item only when it o
 ## A parameter's pattern has no default for a missing field (iterator-flag-and-small-checks, 2026-12-03)
 
 - **Refused, `E-DST-3`** (the lead, 2026-12-03): in a parameter's pattern (nested patterns and lambdas included), a default for a field the parameter's type doesn't have is an error: it would always apply, so it is not a default; TypeScript refuses destructuring a property the type doesn't have; and it closes every effect of such a default (its `try`, a `mutates` call), which ran in the signature, outside the function. `let` and `mutable` patterns keep their documented behavior. The refused default is still checked in the function's context (`PatternDefault::expected` is `None`), with the binding typed `Unknown`, so it adds no `E-ERR-10` or other cascade.
+
+## `fa format` reaches its fixed point in one pass (iterator-flag-and-small-checks, 2026-12-03)
+
+- A call whose hugged argument is broken on purpose (a record literal written over several lines) is broken in both of its layouts (`Document::is_broken` of a `Choice` is its standard layout's `has_broken_group`), so the brackets around it break as for a directly broken item: the first pass's `console.log(\n\tf(Paired {…})\n)` is kept by the second instead of becoming `console.log(f(Paired {` with the flat bracket's indent.

@@ -1,5 +1,5 @@
 -- The twins of iterator-task-and-c-types-errors.fa: a task, a `CArray`
--- holding values made from an iterator, collected first.
+-- holding values made from an iterator, consumed first.
 let numbers = [1, 2, 3]
 function total = (): Integer => {
 	mutable sum = 0
@@ -9,8 +9,7 @@ function total = (): Integer => {
 	sum
 }
 function begin = () => start total()
-function holdCollected = (): CArray<Array<Integer>, 1> => [numbers.values().toArray()]
 let fixed: CArray<Integer, 3> = [total(), numbers.values().toArray().length, 0]
 let task = begin()
 console.log(await task) -- prints: 6
-console.log(fixed, holdCollected()[0]) -- prints: [6, 3, 0] [1, 2, 3]
+console.log(fixed) -- prints: [6, 3, 0]

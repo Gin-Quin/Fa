@@ -550,6 +550,7 @@ impl Walker<'_> {
 		// of the written places go (effects.rs), the tasks it cancels may be
 		// cancelled (tasks.rs)
 		self.record_closure_changes(n);
+		self.replay_reference_writes(n, None);
 		self.apply_closure_cancels(n);
 		if let Some(entries) = self.closure_effects.remove(&n) {
 			for entry in entries {

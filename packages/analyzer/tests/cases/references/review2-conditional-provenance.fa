@@ -8,12 +8,12 @@ function wrong = (
 }
 type Reader = () => Integer
 function escaped = (flag: Boolean): Reader => {
-	mutable first = [7]
-	mutable second = [9]
+	mutable first = [[7]]
+	mutable second = [[9]]
 	use one = first[0]
 	use two = second[0]
-	function readOne = (): Integer => one
-	function readTwo = (): Integer => two
+	function readOne = (): Integer => one.length
+	function readTwo = (): Integer => two.length
 	let selected = if flag { readOne } else { readTwo } -- error: MEM004, MEM004
 	selected -- error: MEM004
 }

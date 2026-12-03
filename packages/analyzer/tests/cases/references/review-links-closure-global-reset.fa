@@ -1,9 +1,9 @@
 -- Module storage can also be replaced before an escaping closure is called.
 type Callback = () => Integer
-mutable values: GrowingPool<Integer> = []
+mutable values: GrowingPool<Array<Integer>> = []
 function escaped = (): Callback mutates values.size => {
- use value = values.add(7)
- () => value -- error: MEM004
+ use value = values.add([7])
+ () => value.length -- error: MEM004
 }
 let read = escaped()
 values = []

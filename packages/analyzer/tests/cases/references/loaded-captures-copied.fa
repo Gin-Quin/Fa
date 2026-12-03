@@ -1,0 +1,79 @@
+-- An escaping closure and a detached task copy a reference to a value the engines copy (an Integer loop item, `use` or reference parameter): the copy is taken at the creation, the collection can change after it (decided by Fable, 2026-12-02)
+-- prints: 1
+-- prints: 2
+-- prints: 3
+-- prints: 2
+-- prints: 10
+-- prints: 101
+-- prints: 3
+-- prints: 3
+-- prints: pool 4
+-- prints: detached 7
+-- prints: detached 8
+type Reader = { read: () => Integer }
+type Item = { name: String, count: Integer }
+function loopInteger = (values: Array<Integer>): Array<Reader> => {
+	mutable readers: Array<Reader> = []
+	for value in values {
+		readers.push(Reader { read = () => value })
+	}
+	readers
+}
+function useInteger = (values: Array<Integer>): Reader throws IndexError => {
+	use first = try values[1]
+	Reader { read = () => first }
+}
+function parameterInteger = (values: Array<Integer>, value: Integer in values): Reader => Reader { read = () => value * 10 }
+function detached = (pool: Pool<Item>) => {
+	for item in pool {
+		let count = item.count
+		start do {
+			console.log("pool {count}")
+		}
+	}
+	for value in [7, 8] {
+		start do {
+			console.log("detached {value}")
+		}
+	}
+}
+-- a local function that escapes copies where it is declared, also when an escaping closure calls it (review round 1)
+function throughEscaping = (values: Array<Integer>): Reader throws IndexError mutates values => {
+	use first = try values[0]
+	function read = (): Integer => first
+	let stored = Reader { read = read }
+	try values[0] = 20
+	Reader { read = () => stored.read() * 100 + read() }
+}
+function laterEscape = (values: Array<Integer>): Array<Reader> throws IndexError mutates values => {
+	use first = try values[1]
+	function read = (): Integer => first
+	let caller = Reader { read = () => read() }
+	try values[1] = 40
+	[caller, Reader { read = read }]
+}
+function main = () throws IndexError => {
+	mutable values = [1, 2, 3]
+	let readers = loopInteger(values)
+	let second = try useInteger(values)
+	use head = values[0]
+	let tenfold = parameterInteger(values, head)
+	values.clear()
+	for index in 0..100 {
+		values.push(index * 1000)
+	}
+	for reader in readers {
+		console.log(reader.read())
+	}
+	console.log(second.read())
+	console.log(tenfold.read())
+	mutable pool: Pool<Item> = []
+	pool.add({ name = "a", count = 4 })
+	detached(pool)
+	mutable others = [1, 3]
+	console.log((try throughEscaping(others)).read())
+	for each in try laterEscape(others) {
+		console.log(each.read())
+	}
+}
+try main()

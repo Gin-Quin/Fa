@@ -7,8 +7,8 @@ function probe = (options: Options): Integer => {
 	options.limit
 }
 function run = () => {
-	mutable numbers: Array<Integer> = [1, 2, 3]
-	use first = numbers[0]
-	console.log(probe(Options { limit = 3, name = "a", onValue = (value) => value + first })) -- error: MEM004
+	mutable rows: Array<Array<Integer>> = [[1], [2], [3]]
+	use first = rows[0]
+	console.log(probe(Options { limit = 3, name = "a", onValue = (value) => value + first.length })) -- error: MEM004
 }
 run()

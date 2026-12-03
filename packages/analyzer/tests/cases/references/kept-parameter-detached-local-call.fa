@@ -4,9 +4,9 @@ async function show = (handler: () => Integer) => {
 	console.log(handler())
 }
 function setup = () => {
-	mutable numbers: Array<Integer> = [1, 2, 3]
-	use first = numbers[0]
-	start show(() => first) -- error: MEM004
+	mutable rows: Array<Array<Integer>> = [[1], [2], [3]]
+	use first = rows[0]
+	start show(() => first.length) -- error: MEM004
 }
 setup()
 mutable more: Array<Integer> = [8, 8, 8]

@@ -1,0 +1,128 @@
+-- The accepted twins of `captured-reference-writes-errors.fa`: a closure that doesn't escape and a kept task write the collection through the reference they capture
+-- prints: 11 13 13
+-- prints: 101 121 13
+-- prints: 10 22 30
+-- prints: 2101 42
+-- prints: 11 12 12
+-- prints: 21 21 51
+-- prints: 21 21
+function nonescaping = (values: Array<Integer>) throws IndexError mutates values => {
+	for value in values {
+		function bump = () => {
+			value += 10
+		}
+		bump()
+	}
+	use second = try values[1]
+	function grow = () => {
+		second += 1
+	}
+	grow()
+}
+async function kept = (values: Array<Integer>) throws IndexError mutates values => {
+	use first = try values[0]
+	let task = start do {
+		first += 90
+	}
+	await task
+	use second = try values[1]
+	let other = start do {
+		second = second * 9 + 4
+	}
+	await other
+}
+async function aliased = (values: Array<Integer>) throws IndexError mutates values => {
+	use first = try values[0]
+	function bump = () => {
+		use alias = first
+		alias += 1000
+	}
+	bump()
+	let task = start do {
+		use alias = first
+		alias += 1000
+	}
+	await task
+}
+function twice = (point: { x: Integer }) mutates point.x => {
+	point.x *= 2
+}
+function helper = (): Integer => {
+	mutable holder = { point = { x = 21 } }
+	use inner = holder.point
+	function double = () => twice(inner)
+	double()
+	holder.point.x
+}
+function parameter = (values: Array<Integer>, value: Integer in values) mutates values => {
+	function triple = () => {
+		value *= 3
+	}
+	triple()
+}
+async function main = () throws IndexError => {
+	mutable values = [1, 2, 3]
+	try nonescaping(values)
+	console.log(try values[0], try values[1], try values[2])
+	try await kept(values)
+	console.log(try values[0], try values[1], try values[2])
+	mutable others = [10, 22, 10]
+	use last = others[2]
+	parameter(others, last)
+	console.log(try others[0], try others[1], try others[2])
+	try await aliased(values)
+	console.log(try values[0], helper())
+}
+-- an alias made from a captured reference, then moved to the closure's own state, writes that state (review rounds 4 and 5)
+type Counter = { read: () => Integer }
+function reseated = (): Counter => {
+	mutable holder = { first = 10 }
+	use first = holder.first
+	Counter { read = () => {
+		mutable local = 20
+		mutable use alias = first
+		reuse alias = local
+		alias += 1
+		alias
+	} }
+}
+function reseatedInLoop = (): Counter => {
+	mutable holder = { first = 10 }
+	use first = holder.first
+	Counter { read = () => {
+		mutable local = 50
+		mutable use alias = first
+		for index in 0..2 {
+			reuse alias = local
+			alias += index
+		}
+		local
+	} }
+}
+function reseatedNested = (): Counter => {
+	mutable holder = { first = 10 }
+	use first = holder.first
+	Counter { read = () => {
+		mutable local = 20
+		mutable use alias = first
+		reuse alias = local
+		use final = alias
+		function bump = () => {
+			final += 1
+		}
+		bump()
+		final
+	} }
+}
+-- a module-level value is not captured: an escaping closure writes it, not a copy
+mutable counter = 10
+let counting = { read = () => {
+	counter += 1
+	counter
+} }
+try await main()
+console.log(counting.read(), counting.read(), counter)
+let reseatedCounter = reseated()
+console.log(reseatedCounter.read(), reseatedCounter.read(), reseatedInLoop().read())
+let nestedCounter = reseatedNested()
+console.log(nestedCounter.read(), nestedCounter.read())

@@ -519,6 +519,7 @@ impl Walker<'_> {
 		if !self.body.flow.reachable || self.report_absent_designation(target) {
 			return;
 		}
+		self.note_reference_write(target, n);
 		let bounds = self.evaluated_origins(target).bounds.clone();
 		for bound in bounds {
 			if bound.formal.is_none() {
@@ -631,11 +632,16 @@ impl Walker<'_> {
 		if matches!(owner, Owner::Local | Owner::Outside) {
 			return;
 		}
+		// a write of what it captures, or of the storage of a captured reference
+		let captured = symbol.filter(|&symbol| self.is_captured(symbol));
 		let Some(top) = self.body.functions.last_mut() else {
 			return;
 		};
 		if !top.effects.contains(&entry) {
 			top.effects.push(entry);
+		}
+		if let Some(symbol) = captured {
+			top.captured_writes.push((symbol, n));
 		}
 		if matches!(owner, Owner::Param | Owner::Module) {
 			self.check_coverage(entry);
@@ -1899,6 +1905,9 @@ impl Walker<'_> {
 			}
 			_ => {}
 		}
+		for argument in changed.iter().filter_map(|entry| entry.2) {
+			self.note_reference_write(argument, n);
+		}
 		// the alias rule (advanced brief §5.9): a changed place can't overlap
 		// another argument, and neither can one a function argument changes
 		if !changed.is_empty() || self.has_function_argument(&info) {
@@ -2029,6 +2038,8 @@ impl Walker<'_> {
 	/// `start do` block) on the places it captures and on module-level
 	/// values, and the tasks it may cancel, where it runs: at `n`.
 	pub(crate) fn apply_closure_effects(&mut self, closure: NodeId, n: NodeId) {
+		let lambda = (self.a.functions.get(&closure)).map_or(closure, |info| info.lambda);
+		self.replay_reference_writes(lambda, Some(n));
 		self.apply_closure_cancels(closure);
 		if let Some(entries) = self.closure_effects.get(&closure).cloned() {
 			for entry in entries {
@@ -2038,6 +2049,25 @@ impl Walker<'_> {
 					..entry
 				});
 			}
+		}
+	}
+
+	/// The writes of a function walked in a body of its own (`lambda`)
+	/// through references, where it runs (`at`, a call) or is created: through
+	/// a reference the function being walked captures, or made from one, they
+	/// write its copy too, whatever storage the place's root is.
+	pub(crate) fn replay_reference_writes(&mut self, lambda: NodeId, at: Option<NodeId>) {
+		let Some(writes) = self.closure_writes.get(&lambda) else {
+			return;
+		};
+		let replayed: Vec<(SymbolId, NodeId)> = writes
+			.iter()
+			.filter_map(|&(symbol, write)| {
+				Some((self.captured_origin(symbol)?, at.unwrap_or(write)))
+			})
+			.collect();
+		if let Some(cx) = self.body.functions.last_mut() {
+			cx.captured_writes.extend(replayed);
 		}
 	}
 
@@ -3113,19 +3143,35 @@ impl Walker<'_> {
 				self.note_called_capture(symbol, through);
 			}
 		}
-		let writes: Vec<(SymbolId, NodeId)> = cx
-			.effects
-			.iter()
-			.filter_map(|entry| {
-				let symbol = self.place_symbol(entry.place)?;
-				cx.captures
-					.contains(&symbol)
-					.then_some((symbol, entry.node))
-			})
-			.collect();
-		if !writes.is_empty() {
-			self.closure_writes.insert(lambda, writes);
+		if !cx.captured_writes.is_empty() {
+			self.closure_writes
+				.insert(lambda, cx.captured_writes.clone());
 		}
+	}
+
+	/// A write at `n` of `target` (assigned, or mutated by a call) through a
+	/// captured reference, or a reference made from one: `REF021` names the
+	/// captured one (`record` notes the write with the root of its place,
+	/// the collection, after this).
+	fn note_reference_write(&mut self, target: NodeId, n: NodeId) {
+		if let Some(captured) = self
+			.root_symbol(target)
+			.and_then(|root| self.captured_origin(root))
+			&& let Some(cx) = self.body.functions.last_mut()
+		{
+			cx.captured_writes.push((captured, n));
+		}
+	}
+
+	/// The captured reference whose copy `symbol` may designate in the
+	/// function being walked: itself, or the one it was made from (what
+	/// outlives its creation holds a copy, never a reference: decided by
+	/// Fable, 2026-12-02).
+	pub(crate) fn captured_origin(&self, symbol: SymbolId) -> Option<SymbolId> {
+		if self.writes_through(symbol) && self.is_captured(symbol) {
+			return Some(symbol);
+		}
+		self.body.flow.copied_reference(symbol)
 	}
 
 	/// What a nested function captures that is a local of the code around

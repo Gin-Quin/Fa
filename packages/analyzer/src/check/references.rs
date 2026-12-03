@@ -834,6 +834,10 @@ impl Walker<'_> {
 		while let View::Try(inner) = self.view(value) {
 			value = self.strip_groups(inner);
 		}
+		let captured = self
+			.root_symbol(value)
+			.and_then(|root| self.captured_origin(root));
+		self.body.flow.bind_copied_reference(symbol, captured);
 		let source = match self.view(value) {
 			View::Name(_) => match self.a.resolution(value) {
 				Resolution::Local(source) if self.body.flow.ref_state(source).is_some() => {
@@ -1858,6 +1862,21 @@ impl Walker<'_> {
 			if !visited.insert(lambda) {
 				continue;
 			}
+			// a capture it reaches through a local function declared outside
+			// it that doesn't escape (an escaping one copies where it is
+			// declared) is read where it is, on JavaScript: it copies no
+			// reference then (as for `CONC017`)
+			let copies = |walker: &Self, symbol| {
+				let through = (walker.called_captures.get(&lambda)).is_some_and(|called| {
+					called.iter().any(|&(captured, function)| {
+						captured == symbol && !walker.function_escapes(function)
+					})
+				});
+				match through {
+					true => !walker.is_reference_symbol(symbol),
+					false => !walker.captures_reference(symbol),
+				}
+			};
 			let captures = self
 				.capture_origins
 				.get(&lambda)
@@ -1873,6 +1892,10 @@ impl Walker<'_> {
 				pending.extend(closures);
 				// what an escaping closure captures outlives the call (callbacks.rs)
 				self.kept_parameters.extend(parameters);
+				// a reference the closure copies outlives nothing
+				if copies(self, symbol) {
+					continue;
+				}
 				for place in origins {
 					let place = self.canonical_reference_place(place);
 					let Some(owner) = self.owner_place(place) else {
@@ -2075,6 +2098,13 @@ impl Walker<'_> {
 		}
 	}
 
+	/// Whether a local function escapes (`Analysis::escapes`) so far.
+	fn function_escapes(&self, function: SymbolId) -> bool {
+		let declaration = self.a.symbols.symbol(function).decl_node;
+		(self.a.functions.get(&declaration))
+			.is_some_and(|info| self.a.escapes.contains(&info.lambda))
+	}
+
 	/// Whether a name designates a reference: a `use` or `mutable use`, a loop
 	/// variable over a collection, a parameter typed `T in c`, a `when … as`
 	/// binding of a place. The one predicate of the checks that ask this of a
@@ -2089,9 +2119,10 @@ impl Walker<'_> {
 		}
 	}
 
-	/// Whether what outlives its creation (a detached task) holds a reference
-	/// when it captures `symbol`: a reference whose value is not loaded. A
-	/// loaded value (a number…) is copied when it is captured.
+	/// Whether what outlives its creation (an escaping closure, a detached
+	/// task) holds a reference when it captures `symbol`: a reference whose
+	/// value is not loaded. A loaded value (a number…) is copied when it is
+	/// captured.
 	pub(crate) fn captures_reference(&self, symbol: SymbolId) -> bool {
 		self.is_reference_symbol(symbol) && !self.is_loaded(self.a.symbols.symbol(symbol).ty)
 	}

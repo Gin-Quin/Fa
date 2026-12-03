@@ -9,9 +9,9 @@ function chain = (registry: Registry, count: Integer, read: () => Integer): Void
 		registry.handlers.push(read)
 		return
 	}
-	mutable numbers: Array<Integer> = [count]
-	use first = numbers[0]
-	chain(registry, count - 1, () => first) -- error: MEM004
+	mutable rows: Array<Array<Integer>> = [[count]]
+	use first = rows[0]
+	chain(registry, count - 1, () => first.length) -- error: MEM004
 }
 function ping = (registry: Registry, count: Integer, read: () => Integer): Integer mutates registry.handlers => {
 	if count == 0 {
@@ -21,9 +21,9 @@ function ping = (registry: Registry, count: Integer, read: () => Integer): Integ
 	pong(registry, count - 1, read)
 }
 function pong = (registry: Registry, count: Integer, read: () => Integer): Integer mutates registry.handlers => {
-	mutable numbers: Array<Integer> = [count]
-	use first = numbers[0]
-	ping(registry, count, () => first + read()) -- error: MEM004
+	mutable rows: Array<Array<Integer>> = [[count]]
+	use first = rows[0]
+	ping(registry, count, () => first.length + read()) -- error: MEM004
 }
 function outer = (registry: Registry, count: Integer, read: () => Integer): Integer mutates registry.handlers => {
 	let result = inner(registry, count, read)
@@ -37,9 +37,9 @@ function inner = (registry: Registry, count: Integer, read: () => Integer): Inte
 	outer(registry, count - 1, read)
 }
 function run = () mutates registry.handlers => {
-	mutable numbers: Array<Integer> = [1, 2, 3]
-	use first = numbers[0]
-	console.log(inner(registry, 2, () => first)) -- error: MEM004
+	mutable rows: Array<Array<Integer>> = [[1], [2], [3]]
+	use first = rows[0]
+	console.log(inner(registry, 2, () => first.length)) -- error: MEM004
 }
 mutable registry = Registry { handlers = [] }
 chain(registry, 2, () => 0)

@@ -19,9 +19,9 @@ function viaPush = (read: () => Integer): Integer => {
 	readers[0]() + box.read()
 }
 function run = (): Integer => {
-	mutable numbers: Array<Integer> = [1, 2, 3]
-	use first = numbers[0]
-	viaList(() => first) + viaObject(() => first) + viaPush(() => first) -- error: MEM004, MEM004, MEM004
+	mutable rows: Array<Array<Integer>> = [[1], [2], [3]]
+	use first = rows[0]
+	viaList(() => first.length) + viaObject(() => first.length) + viaPush(() => first.length) -- error: MEM004, MEM004, MEM004
 }
 console.log(run())
 mutable values: Array<Integer> = [1, 2, 3]

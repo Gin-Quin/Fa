@@ -7,8 +7,8 @@ function probe = (value: () => Integer): Integer => {
 	list.length
 }
 function run = () => {
-	mutable numbers: Array<Integer> = [1, 2, 3]
-	use first = numbers[0]
-	console.log(probe(() => first)) -- error: MEM004
+	mutable rows: Array<Array<Integer>> = [[1], [2], [3]]
+	use first = rows[0]
+	console.log(probe(() => first.length)) -- error: MEM004
 }
 run()

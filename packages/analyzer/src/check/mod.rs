@@ -175,6 +175,11 @@ pub struct FnCx {
 	/// with that function: it reads them where they are, not a copy of this
 	/// one (`CONC017`, tasks.rs).
 	pub called_captures: Vec<(SymbolId, SymbolId)>,
+	/// Its writes of the storage of enclosing functions (of a captured local,
+	/// or through a captured reference, directly, by a call or by a local
+	/// function it calls), with the name to report, the captured reference
+	/// when one is written: writes of its copies (`REF021` if it escapes).
+	pub captured_writes: Vec<(SymbolId, NodeId)>,
 	/// The tasks of enclosing functions it may cancel: cancelled where it
 	/// may run (`Walker::apply_closure_cancels`, A11).
 	pub cancels: SmallVec<[SymbolId; 1]>,
@@ -227,6 +232,7 @@ impl FnCx {
 			uncovered: false,
 			captures: Vec::new(),
 			called_captures: Vec::new(),
+			captured_writes: Vec::new(),
 			cancels: SmallVec::new(),
 			requires: Vec::new(),
 			infers_requires: false,

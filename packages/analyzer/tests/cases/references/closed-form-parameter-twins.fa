@@ -87,9 +87,9 @@ function makeRenamedLocal = (): Callback => {
 	() => applyRead(alias)
 }
 function makeRenamedReference = (): Callback => {
-	mutable values: Array<Integer> = [14]
+	mutable values: Array<Array<Integer>> = [[14]]
 	use first = values[0]
-	function read = (): Integer => first
+	function read = (): Integer => first.length
 	function alias = read -- error: MEM004
 	() => applyRead(alias)
 }

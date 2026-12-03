@@ -88,9 +88,9 @@ function counters = (): Array<Callback> => {
 	list
 }
 function localReference = () => {
-	mutable numbers: Array<Integer> = [1, 2, 3]
-	use first = numbers[0]
+	mutable rows: Array<Array<Integer>> = [[1], [2], [3]]
+	use first = rows[0]
 	mutable list: Array<Callback> = []
-	list.push(() => first) -- error: MEM004
+	list.push(() => first.length) -- error: MEM004
 	console.log(list.length)
 }

@@ -1,8 +1,8 @@
 -- A lambda nested in an escaping closure captures through it: the escaping closure is checked for what the nested one captures (MEM004, REF021), at module level and in a function body
-mutable items = [4, 9]
+mutable items = [[4], [9]]
 mutable readers: Array<() => Integer> = []
 for item in items {
-	readers.push(() => [1].map((other) => other + item).sum()) -- error: MEM004, MEM004
+	readers.push(() => [1].map((other) => other + item.length).sum()) -- error: MEM004, MEM004
 }
 items = []
 for index in 0..2 {
@@ -13,9 +13,9 @@ for index in 0..2 {
 	}).sum())
 }
 function run = () mutates readers => {
-	mutable owned = [4, 9]
+	mutable owned = [[4], [9]]
 	for item in owned {
-		readers.push(() => [1].map((other) => other + item).sum()) -- error: MEM004
+		readers.push(() => [1].map((other) => other + item.length).sum()) -- error: MEM004
 	}
 	owned = []
 }

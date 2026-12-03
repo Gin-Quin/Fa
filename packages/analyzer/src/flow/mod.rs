@@ -233,6 +233,10 @@ pub struct FlowState {
 	/// Definite reference equivalence classes; equal may-origin sets are not
 	/// evidence of equivalence. Joins intersect these partitions.
 	pub same_references: SmallVec<[(SymbolId, SymbolId); 4]>,
+	/// The references made (`use`, `reuse`) from a captured reference, or
+	/// from one of these, with the captured one: they may designate a
+	/// closure's copy of it (`REF021`, `check/effects.rs`). Joins unite them.
+	pub copied_references: SmallVec<[(SymbolId, SymbolId); 1]>,
 	/// Function values contained in local storage, including field projections.
 	pub values: SmallVec<[(PlaceId, u32); 4]>,
 	/// The places being iterated (M2, advanced brief §5.8).
@@ -273,6 +277,7 @@ impl FlowState {
 			facts: FactMap::new(),
 			refs: SmallVec::new(),
 			same_references: SmallVec::new(),
+			copied_references: SmallVec::new(),
 			values: SmallVec::new(),
 			iterating: SmallVec::new(),
 			time: 0,
@@ -415,6 +420,21 @@ impl FlowState {
 		members
 	}
 
+	/// `symbol` is bound to a new place: made from the captured reference
+	/// `origin`, or from none.
+	pub fn bind_copied_reference(&mut self, symbol: SymbolId, origin: Option<SymbolId>) {
+		self.copied_references.retain(|entry| entry.0 != symbol);
+		self.copied_references
+			.extend(origin.map(|origin| (symbol, origin)));
+	}
+
+	/// A captured reference `symbol` may have been made from.
+	pub fn copied_reference(&self, symbol: SymbolId) -> Option<SymbolId> {
+		(self.copied_references.iter())
+			.find(|entry| entry.0 == symbol)
+			.map(|entry| entry.1)
+	}
+
 	/// Rebinding separates the destination from its former class. A `use` of
 	/// a reference snapshots the selected location, preserving definite aliasing.
 	pub fn bind_reference_alias(&mut self, symbol: SymbolId, source: Option<SymbolId>) {
@@ -535,6 +555,12 @@ impl FlowState {
 		}
 		joined.refs = refs::join_refs(&mut facts.refs, &self.refs, &other.refs);
 		joined.same_references = self.joined_reference_aliases(other, &joined.refs);
+		joined.copied_references = self.copied_references.clone();
+		for entry in &other.copied_references {
+			if !joined.copied_references.contains(entry) {
+				joined.copied_references.push(*entry);
+			}
+		}
 		joined.reference_epochs = self.reference_epochs.clone();
 		for &(place, _) in &other.reference_epochs {
 			if !joined.reference_epochs.iter().any(|entry| entry.0 == place) {

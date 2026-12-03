@@ -6,9 +6,9 @@ function register = (handler: () => Integer) => {
 	}
 }
 function setup = () => {
-	mutable numbers: Array<Integer> = [1, 2, 3]
-	use first = numbers[0]
-	register(() => first) -- error: MEM004
+	mutable rows: Array<Array<Integer>> = [[1], [2], [3]]
+	use first = rows[0]
+	register(() => first.length) -- error: MEM004
 }
 setup()
 mutable more: Array<Integer> = [8, 8, 8]

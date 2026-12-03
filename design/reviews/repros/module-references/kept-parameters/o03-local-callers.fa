@@ -7,8 +7,8 @@ function viaObject = (read: () => Integer): Integer => {
 	box.read()
 }
 function run = (): Integer => {
-	mutable numbers: Array<Integer> = [1, 2, 3]
-	use first = numbers[0]
-	viaList(() => first) + viaObject(() => first)
+	mutable rows: Array<Array<Integer>> = [[1], [2], [3]]
+	use first = rows[0]
+	viaList(() => first.length) + viaObject(() => first.length)
 }
 console.log(run())

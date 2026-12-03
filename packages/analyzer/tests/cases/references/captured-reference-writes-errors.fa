@@ -1,0 +1,249 @@
+-- What outlives its creation (an escaping closure, a detached task) holds a copy of what it captures: writing a captured reference name (a loop item, a `use`, a reference parameter) is `REF021`, as writing a captured `mutable` local is (decided by Fable, 2026-12-02)
+type Reader = { read: () => Integer }
+type Point = { x: Integer, y: Integer }
+function loopAssign = (values: Array<Integer>): Array<Reader> mutates values => {
+	mutable readers: Array<Reader> = []
+	for value in values {
+		readers.push(Reader { read = () => {
+			value = 5 -- error: REF021
+			value
+		} })
+	}
+	readers
+}
+function loopCompound = (values: Array<Integer>): Array<Reader> mutates values => {
+	mutable readers: Array<Reader> = []
+	for value in values {
+		readers.push(Reader { read = () => {
+			value += 100 -- error: REF021
+			value
+		} })
+	}
+	readers
+}
+function useAssign = (values: Array<Integer>): Reader throws IndexError mutates values => {
+	use first = try values[0]
+	Reader { read = () => {
+		first = 9 -- error: REF021
+		first
+	} }
+}
+function useCompound = (values: Array<Integer>): Reader throws IndexError mutates values => {
+	use first = try values[0]
+	Reader { read = () => {
+		first += 9 -- error: REF021
+		first
+	} }
+}
+function parameterAssign = (values: Array<Integer>, value: Integer in values): Reader mutates values => Reader { read = () => {
+	value = 5 -- error: EFF006, REF021
+	value
+} }
+function parameterCompound = (values: Array<Integer>, value: Integer in values): Reader mutates values => Reader { read = () => {
+	value *= 2 -- error: REF021
+	value
+} }
+-- a local function nested in the escaping closure writes the escaping one's copy where it is called, as for a captured `mutable` local
+function nested = (values: Array<Integer>): Array<Reader> mutates values => {
+	mutable readers: Array<Reader> = []
+	for value in values {
+		readers.push(Reader { read = () => {
+			function bump = () => {
+				value += 1
+			}
+			bump() -- error: REF021
+			value
+		} })
+	}
+	readers
+}
+function detachedLoopAssign = (values: Array<Integer>) mutates values => {
+	for value in values {
+		start do {
+			value = 5 -- error: REF021
+			console.log("detached {value}")
+		}
+	}
+}
+function detachedLoopCompound = (values: Array<Integer>) mutates values => {
+	for value in values {
+		start do {
+			value += 100 -- error: REF021
+			console.log("detached {value}")
+		}
+	}
+}
+function detachedUseAssign = (values: Array<Integer>) throws IndexError mutates values => {
+	use first = try values[0]
+	start do {
+		first = 9 -- error: REF021
+		console.log("detached {first}")
+	}
+}
+function detachedUseCompound = (values: Array<Integer>) throws IndexError mutates values => {
+	use first = try values[0]
+	start do {
+		first -= 1 -- error: REF021
+		console.log("detached {first}")
+	}
+}
+function detachedParameterAssign = (values: Array<Integer>, value: Integer in values) mutates values => {
+	start do {
+		value = 5 -- error: EFF006, REF021
+		console.log("detached {value}")
+	}
+}
+function detachedParameterCompound = (values: Array<Integer>, value: Integer in values) mutates values => {
+	start do {
+		value += 5 -- error: REF021
+		console.log("detached {value}")
+	}
+}
+-- a capture refused because it isn't copied: its write is refused too, as the fix of the capture (a `let` copy of the data) would still lose it
+function refusedLoop = (points: Array<Point>): Array<Reader> mutates points => {
+	mutable readers: Array<Reader> = []
+	for point in points {
+		readers.push(Reader { read = () => { -- error: MEM004, MEM004
+			point.x = 5 -- error: REF021
+			point.x
+		} })
+	}
+	readers
+}
+function refusedDetached = (points: Array<Point>) mutates points => {
+	for point in points {
+		start do { -- error: CONC017
+			point.x = 5 -- error: REF021
+			console.log("detached {point.x}")
+		}
+	}
+}
+-- a field reference into a local is copied by the escaping closure: its write is lost
+function fieldWrite = (): Reader => {
+	mutable holder = { point = Point { x = 1, y = 2 } }
+	use point = holder.point
+	Reader { read = () => {
+		point.x += 5 -- error: REF021
+		point.x
+	} }
+}
+-- a local alias of a captured reference designates the same copy (review round 1)
+function aliasWrite = (values: Array<Integer>): Reader throws IndexError mutates values => {
+	use first = try values[0]
+	Reader { read = () => {
+		use alias = first
+		alias += 1 -- error: REF021
+		alias
+	} }
+}
+function detachedAliasWrite = (values: Array<Integer>) throws IndexError mutates values => {
+	use first = try values[0]
+	start do {
+		use alias = first
+		alias = 3 -- error: REF021
+		console.log("detached {alias}")
+	}
+}
+-- a call that mutates a captured reference writes the copy (review round 1)
+function bump = (point: Point) mutates point.x => {
+	point.x += 1
+}
+function helperWrite = (): Reader => {
+	mutable holder = { point = Point { x = 1, y = 2 } }
+	use point = holder.point
+	Reader { read = () => {
+		bump(point) -- error: REF021
+		point.x
+	} }
+}
+-- a local function declared outside the closure reads the reference where it is: the closure doesn't copy it (review round 1)
+function throughFunction = (): Reader => {
+	mutable values = [10]
+	use first = values[0]
+	function read = (): Integer => first
+	let holder = { read = () => read() }
+	values[0] = 20
+	Reader { read = holder.read } -- error: MEM004
+}
+-- a write that may reach the copy, through a joined or a projected alias (review round 2)
+function joinedAlias = (values: Array<Integer>): Reader throws IndexError mutates values => {
+	use first = try values[0]
+	Reader { read = () => {
+		mutable local = 50
+		mutable use alias = first
+		if first < 0 {
+			reuse alias = local
+		}
+		alias += 1 -- error: REF021
+		alias
+	} }
+}
+function fieldAlias = (): Reader => {
+	mutable holder = { point = Point { x = 1, y = 2 } }
+	use point = holder.point
+	Reader { read = () => {
+		use field = point.x
+		field += 1 -- error: REF021
+		point.x
+	} }
+}
+-- through a loop's back edge, an alias reseated to the copy is written again (review round 5)
+function backEdge = (values: Array<Integer>): Reader throws IndexError mutates values => {
+	use first = try values[0]
+	Reader { read = () => {
+		mutable local = 50
+		mutable use alias = local
+		for index in 0..2 {
+			alias += index -- error: REF021
+			if first > 0 {
+				reuse alias = first
+			}
+		}
+		local
+	} }
+}
+-- a captured reference into module storage, a top-level loop item, through a joined or a projected alias (review round 3)
+mutable moduleValues = [10]
+mutable moduleHolder = { point = Point { x = 1, y = 2 } }
+mutable moduleReaders: Array<Reader> = []
+for first in moduleValues {
+	moduleReaders.push(Reader { read = () => {
+		mutable local = 50
+		mutable use alias = first
+		if first < 0 {
+			reuse alias = local
+		}
+		alias += 1 -- error: REF021
+		alias
+	} })
+	start do {
+		mutable local = 50
+		mutable use alias = first
+		if first < 0 {
+			reuse alias = local
+		}
+		alias = 3 -- error: REF021
+	}
+	-- a local function nested in the closure writes the copy through an alias made from it (review round 5)
+	moduleReaders.push(Reader { read = () => {
+		mutable local = 20
+		mutable use alias = local
+		if first > 0 {
+			reuse alias = first
+		}
+		use final = alias
+		function bump = () mutates moduleValues[..] => {
+			final += 1
+		}
+		bump() -- error: REF021
+		final
+	} })
+}
+for index in 0..1 {
+	use point = moduleHolder.point
+	moduleReaders.push(Reader { read = () => {
+		use field = point.x
+		field += index -- error: REF021
+		point.x
+	} })
+}

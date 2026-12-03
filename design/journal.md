@@ -408,5 +408,5 @@ Validated on `integrate/y` (full reference matrix): 1,663 passed, 0 failed; boun
 ## 2026-12-03, evening — Components: the four open points of the page are specified
 
 - At the owner's request, decided by the lead and written in `documentation/advanced/components.md`: an element is a value (its component's name as its type, `Element` for any), children are an `Array` of elements placed with `- item` and `- ...list`, a `mutable property` writes a place of the parent, and the contract of a primitive is complete (`create`, one function per property, `insert`, `remove`, an optional `destroy`, the types that cross, `wasm` and `native`).
-- Two rules came with them: `render` holds one expression, and a `for` of a tree follows the identity its collection gives its items (no key in the loop).
+- Two rules came with them, both validated by the owner: `render` holds one expression, and a `for` of a tree follows the identity its collection gives its items (no key in the loop; `keyedBy` gives the `(key, value)` pairs that keep the rows of an `Array` by key, the owner's idea).
 - Still open, first: how an application starts (`design/components.md` §8).

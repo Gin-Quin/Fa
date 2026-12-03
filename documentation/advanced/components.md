@@ -163,7 +163,7 @@ Use a mutable property when the component edits a value of its parent, and a fun
 
 ## The tree
 
-The `render` block holds one expression, which gives the element of the component. An element is the name of a component followed by braces, written like an object literal: its properties are given with `name = value`.
+The `render` block holds one expression, which gives the element of the component: a component has one root, so its parent places it, moves it and lays it out as one element. An element is the name of a component followed by braces, written like an object literal: its properties are given with `name = value`.
 
 Inside the braces, a line that starts with `-` adds a **child**:
 
@@ -223,11 +223,37 @@ The tree is reactive without being built again, and there is no virtual tree to 
 | Collection | An instance stays with |
 | --- | --- |
 | `Array`, a range | its position: when the item at a position changes, the instance there gets the new item; the instances at the end are created and destroyed as the length changes |
-| `Map` | its key |
+| `Map`, the pairs of `keyedBy` | its key |
 | `Set` | its value |
 | [`Pool`](/collections/pools) | its item, wherever the others go |
 
 So the rows of a list that keep a state of their own (a row being edited, an open panel), and whose items are removed or reordered, are kept in a `Pool` or in a `Map`: each row then keeps its instance.
+
+The rows of an `Array` are kept by key with `keyedBy`, a method of the collections that have positions. It gives an iterator of `(key, value)` pairs, as the iteration of a `Map` does: the key that its function computes, and the item.
+
+```fa planned
+type Todo = { id: Integer, title: String, done: Boolean }
+
+component TodoList = {
+	state todos: Array<Todo> = []
+
+	function remove = (id: Integer) => {
+		todos = todos.filter((todo) => todo.id != id)
+	}
+
+	render {
+		Column {
+			for (id, todo) in todos.keyedBy((todo) => todo.id) {
+				- TodoRow { todo = todo, onRemove = () => remove(id) }
+			}
+		}
+	}
+}
+```
+
+When the first todo is removed, its row goes away and the others keep their instance. With `for todo in todos`, by position, the last instance would be destroyed and every other one would get the next todo.
+
+There is no key to write in the loop itself: `keyedBy` is a method, and outside a tree it is an ordinary iterator of pairs. Two items with the same key stop the program.
 
 ## Elements
 

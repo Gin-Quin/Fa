@@ -176,7 +176,7 @@ By position for an `Array` or a range, by key for a `Map`, by value for a `Set`,
 
 - It is the rule of reactivity already: a read depends on the path it reads, and a pool's references are stable.
 - Rejected for now: a key written in the loop (Exact's `key=t.id`, Svelte's `(item.id)`, React's `key`). It adds syntax for what the choice of the collection already says.
-- Validated by the owner on 2026-12-03, with the way out if arrays of records with an identifier prove too common to move to a `Map`: **an iterator over an array that gives `(key, value)` pairs**, for instance `for (id, todo) in todos.keyedBy((todo) => todo.id)`. A `for` of a tree over it keeps its instances by key, as over a `Map`; elsewhere it is an ordinary iterator of pairs. A method, not syntax. Not specified: its name, what two items with the same key do.
+- **Validated by the owner on 2026-12-03, with an iterator of pairs for the rows of an `Array`** (the owner's idea): `for (id, todo) in todos.keyedBy((todo) => todo.id)`. `keyedBy` is a method of the collections that have positions; it gives `(key, value)` pairs, as the iteration of a `Map` does, so a `for` of a tree keeps its instances by key. Outside a tree it is an ordinary iterator of pairs: a method, not syntax. Decided by the lead: its name, and that two items with the same key stop the program.
 
 ### 3.9 `mutable property`: a property the component can write
 
@@ -192,7 +192,12 @@ It is an accessor over the place written in the element (a read and a write, eva
 
 ### 3.10 `render` holds one expression
 
-One element, or an `if` or a `when` whose branches are elements. Several roots would make "the element of a component" a list everywhere (insertion, the contract of a primitive); a container is written instead.
+One element, or an `if` or a `when` whose branches are elements. Validated by the owner on 2026-12-03 ("ça fait sens pour un component").
+
+- An instance is always exactly one element of the platform: placing, moving or removing a component is one call. With several roots an instance is a range of elements of varying length, sometimes empty, and the generated code keeps track of nested ranges.
+- A component stays one unit for its parent: in a `Column` with a `gap`, a component with two roots would count for two children.
+- It can be relaxed later without breaking a program; the reverse can't.
+- The cost: a component can't give two neighbouring cells to a grid. A function that returns an `Array<Element>`, placed with `- ...`, does (it has no state of its own).
 
 ### 3.11 The rest of a primitive's contract
 
@@ -295,7 +300,6 @@ To take:
 | The test renderer and the test driver | A renderer that gives a text tree, on every target; the operations of §7. |
 | Prerendering at build time | Which target runs it; whether the compile-time interpreter can. |
 | Hot reloading | The documentation says reactive state survives a reload; what happens to instances is not specified. |
-| An iterator of `(key, value)` pairs over an array | The owner's way out for keyed rows in an `Array` (3.8); to specify when the need shows. |
 | The native contract beyond C types | The limits of 3.11. |
 
 ## 9. Sources

@@ -338,7 +338,7 @@ The design is [components.md](components.md), the specification [`documentation/
 2. **Prototype** the lowering by hand in plain Fa (an instance scope, a dynamic region as a `watch` block) to check the direction before the analyzer.
 3. **Parser**: `component`, `property` and `mutable property`, `mount`, `render`, the `- item` and `- ...list` of a tree, and the warning for a doubled dash; then change the ` ```fa planned ` blocks of the documentation to ` ```fa `, and color the four keywords in the website's grammar (they are plain text today).
 4. **Analyzer**: lower a component to the existing forms; a test renderer that gives a text tree, on every target.
-5. **Dynamic regions**: `if`, `for` (by the identity of its collection) and `when` of a tree, and the placed lists of children.
+5. **Dynamic regions**: `if`, `for` (by the identity of its collection, and by key over `keyedBy`, a method to add to the collections that have positions) and `when` of a tree, and the placed lists of children.
 6. **Platform files**: find `Name.<target>.js` then `Name.js` next to a primitive, check the functions of its contract, include them in the module output and in the standalone `main.js`.
 7. **The DOM renderer and a first vocabulary.**
 8. Later, in the order of `components.md` §6: the webview hosts, then the drawn renderer. And the ideas taken from Exact (§7): the test driver, the first frame at compile time.

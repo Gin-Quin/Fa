@@ -350,3 +350,11 @@ Validated on `integrate/s` (`FA_TEST_JOBS=4`): the failures were that one case o
 - Four rounds over three Sol 6.1 reviewers (the filter stopped two); the last round's only finding was pre-existing (JavaScript `deleteWhere` never destroys removed resources), recorded.
 
 Validated on `integrate/t` (`FA_TEST_JOBS=4`, full reference matrix): every step green. `main` = `5ab58d99`.
+
+## 2026-12-03, night — An iterator never leaves its frame (`CL030`); a `try` in a pattern's default is its function's
+
+- **`CL030` is a fact of the inferred type at every store, capture and generic instantiation**: an iterator (or a value holding one) stored outside the function that made it, captured by an escaping closure, or given to a generic parameter whose body stores or copies it (across files too) is refused; it was accepted when the written type didn't say "iterator", and Bun read a resource after its `drop`. "This type holds an iterator" is one walk and one flag computed once; four constructors it misses (`CArray`, `Task` results, `Pointer`, `CStruct`) are the next task.
+- **A `try` in a parameter pattern's default is the function's effect**, with the pattern kept where it was (only its defaults are checked later, names declared after them hidden), as decided after the first attempt was reverted.
+- Six Sol 6.1 rounds (performance and coverage findings: quadratic walks, union payloads, spreads in payloads), all fixed or recorded.
+
+Validated on `integrate/u`: 1,660 passed, 0 failed; boundary, no-LLVM check, website green.

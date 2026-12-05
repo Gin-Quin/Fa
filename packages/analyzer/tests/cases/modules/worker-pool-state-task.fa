@@ -1,0 +1,8 @@
+-- analysis-target: native
+-- file: main.foreign.fa
+use { WorkerPool } = std.concurrency
+async function answer = (): Integer => 42
+mutable pool = WorkerPool<Holder> { count = 2, state = Holder { task = start answer() } } -- error MEM003
+pool.shutdown()
+-- file: Holder.worker.fa
+export type = { task: Task<Integer> }

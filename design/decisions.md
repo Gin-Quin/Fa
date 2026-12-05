@@ -4320,3 +4320,17 @@ One rule behind the four items: **a container takes a unique item only when it o
 ## A started task's variadic argument, natively (native-started-variadic, 2026-12-03)
 
 - **A started task owns a copy of the variadic array it borrows**, by the mechanism of a union parameter (`box_block`, `lower/ownership.rs`; `initial_suspend`, `lower/tasks.rs`): the starter's statement frees the array (its shallow cleanup), so under `MODE_STARTED` the task copies the array's items bitwise (`fa_array_copy`) and the block of each union item's box (`fa.box_block`: the starter lends them on its stack), and frees both when it ends (`Cleanup::BoxBlock`). The items' data stays its owners' (`CONC018` makes them outlive the task), destroyed once. A variadic the callee owns (`is_moved_parameter`: the array is given), an awaited call, an `await start` and a detached task (which owns copies) are unchanged. The array is copied rather than handed over by the starter so that the starter's cleanup and the error path of a later argument stay as they are, and one mechanism serves both parameters.
+
+## Written fingerprint API (O3, 2026-12-06)
+
+`WrittenType::semantic_fingerprint` and `GenericMethod::semantic_fingerprint`
+canonicalize method selections recursively before using the existing stable hash.
+Method order is insignificant; declaration identity, phantom arguments, nested
+written origins and their positions remain significant. Identities survive type
+store remapping. Arguments must be substituted before fingerprinting.
+
+This ports only the fingerprint delta from `5259a8b8`. The existing `stable_hash`
+and all cache keys remain unchanged. The first consumers are planned in O14
+(written generic Resource finalizers) and O19 (Bun pointer descriptors). No
+consumer lands here; lexical finalizer capabilities and persistent compiler-cache
+identity remain separate work (O14 and B2).

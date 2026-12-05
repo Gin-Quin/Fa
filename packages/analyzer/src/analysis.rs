@@ -1535,6 +1535,26 @@ pub enum WrittenReturn {
 }
 
 impl WrittenType {
+	/// Canonical identity for descriptors and destructor caches. Every type
+	/// argument must first be substituted; JavaScript's generic descriptors
+	/// combine the same declaration/method keys with their actual type keys.
+	pub fn semantic_fingerprint(&self, types: &crate::types::TypeStore) -> u128 {
+		self.canonicalized(types).stable_hash(types)
+	}
+
+	fn canonicalized(&self, types: &crate::types::TypeStore) -> Self {
+		Self {
+			origins: std::sync::Arc::new(
+				self.origins
+					.iter()
+					.map(|origin| origin.as_ref().map(|origin| origin.canonicalized(types)))
+					.collect(),
+			),
+			methods: canonical_methods(&self.methods, types),
+			..self.clone()
+		}
+	}
+
 	/// A name without generic arguments.
 	pub fn named(declaration: crate::ids::DeclKey) -> Self {
 		Self {
@@ -1585,6 +1605,15 @@ impl WrittenType {
 }
 
 impl GenericMethod {
+	/// The same semantic method identity after canonicalizing nested selections.
+	pub fn semantic_fingerprint(&self, types: &crate::types::TypeStore) -> u128 {
+		let method = Self {
+			methods: canonical_methods(&self.methods, types),
+			..self.clone()
+		};
+		method.stable_hash(types)
+	}
+
 	/// Copies a selection and its dependencies into a shared type store.
 	pub fn merged(&self, merger: &mut crate::types::merge::Merger<'_>) -> Self {
 		Self {
@@ -1615,6 +1644,31 @@ impl GenericMethod {
 		}
 		hash
 	}
+}
+
+fn canonical_methods(
+	methods: &[GenericMethod],
+	types: &crate::types::TypeStore,
+) -> std::sync::Arc<Vec<GenericMethod>> {
+	let mut methods: Vec<_> = methods
+		.iter()
+		.map(|method| GenericMethod {
+			methods: canonical_methods(&method.methods, types),
+			..method.clone()
+		})
+		.collect();
+	methods.sort_by(|left, right| {
+		left.parameter
+			.cmp(&right.parameter)
+			.then_with(|| {
+				types
+					.syms
+					.resolve(left.name)
+					.cmp(types.syms.resolve(right.name))
+			})
+			.then_with(|| left.stable_hash(types).cmp(&right.stable_hash(types)))
+	});
+	std::sync::Arc::new(methods)
 }
 
 /// A parameter of a function or lambda.
@@ -2060,6 +2114,186 @@ impl Analysis {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn written_fingerprints_preserve_phantoms_and_canonicalize_methods() {
+		let mut types = crate::types::TypeStore::new();
+		let module = types.module("library");
+		let declaration = types.decl_key(module, &["Wrapper"], 0);
+		let destroy = types.decl_key(module, &["Wrapper", "destroy"], 0);
+		let display = types.decl_key(module, &["Label", "describe"], 0);
+		let first = GenericMethod {
+			parameter: 0,
+			name: types.syms.intern("destroy"),
+			function: destroy,
+			arguments: types.list(&[TypeId::INTEGER]),
+			methods: Default::default(),
+		};
+		let second = GenericMethod {
+			parameter: 1,
+			name: types.syms.intern("describe"),
+			function: display,
+			arguments: ListId::EMPTY,
+			methods: Default::default(),
+		};
+		let original = WrittenType {
+			declaration,
+			arguments: types.list(&[TypeId::INTEGER]),
+			origins: Default::default(),
+			methods: std::sync::Arc::new(vec![first.clone(), second.clone()]),
+		};
+		let permuted = WrittenType {
+			methods: std::sync::Arc::new(vec![second, first.clone()]),
+			..original.clone()
+		};
+		assert_eq!(
+			original.semantic_fingerprint(&types),
+			permuted.semantic_fingerprint(&types)
+		);
+		let phantom = WrittenType {
+			arguments: types.list(&[TypeId::STRING]),
+			..original.clone()
+		};
+		assert_ne!(
+			original.semantic_fingerprint(&types),
+			phantom.semantic_fingerprint(&types)
+		);
+		let other_method = GenericMethod {
+			arguments: types.list(&[TypeId::STRING]),
+			..first.clone()
+		};
+		assert_ne!(
+			first.semantic_fingerprint(&types),
+			other_method.semantic_fingerprint(&types)
+		);
+		let nested = WrittenType {
+			origins: std::sync::Arc::new(vec![Some(phantom)]),
+			..original.clone()
+		};
+		assert_ne!(
+			original.semantic_fingerprint(&types),
+			nested.semantic_fingerprint(&types)
+		);
+	}
+
+	fn test_written_identity(types: &mut crate::types::TypeStore) -> WrittenType {
+		let module = types.module("library");
+		let declaration = types.decl_key(module, &["Wrapper"], 0);
+		let destroy = types.decl_key(module, &["Wrapper", "destroy"], 0);
+		let describe = types.decl_key(module, &["Wrapper", "describe"], 0);
+		let argument = types.array(TypeId::INTEGER);
+		let arguments = types.list(&[argument]);
+		let first = GenericMethod {
+			parameter: 0,
+			name: types.syms.intern("destroy"),
+			function: destroy,
+			arguments,
+			methods: Default::default(),
+		};
+		let second = GenericMethod {
+			parameter: 0,
+			name: types.syms.intern("describe"),
+			function: describe,
+			..first.clone()
+		};
+		let nested = GenericMethod {
+			methods: std::sync::Arc::new(vec![first.clone(), second.clone()]),
+			..first.clone()
+		};
+		WrittenType {
+			declaration,
+			arguments,
+			origins: std::sync::Arc::new(vec![
+				Some(WrittenType {
+					methods: std::sync::Arc::new(vec![first, second.clone()]),
+					..WrittenType::named(declaration)
+				}),
+				None,
+			]),
+			methods: std::sync::Arc::new(vec![nested, second]),
+		}
+	}
+
+	#[test]
+	fn written_fingerprints_canonicalize_recursive_selections() {
+		let mut types = crate::types::TypeStore::new();
+		let original = test_written_identity(&mut types);
+		let mut permuted = original.clone();
+		let methods = std::sync::Arc::make_mut(&mut permuted.methods);
+		std::sync::Arc::make_mut(&mut methods[0].methods).reverse();
+		assert_eq!(
+			original.methods[0].semantic_fingerprint(&types),
+			methods[0].semantic_fingerprint(&types)
+		);
+		methods.reverse();
+		let origin = std::sync::Arc::make_mut(&mut permuted.origins)[0]
+			.as_mut()
+			.unwrap();
+		std::sync::Arc::make_mut(&mut origin.methods).reverse();
+		assert_ne!(original.stable_hash(&types), permuted.stable_hash(&types));
+		assert_eq!(
+			original.semantic_fingerprint(&types),
+			permuted.semantic_fingerprint(&types)
+		);
+	}
+
+	#[test]
+	fn written_fingerprints_distinguish_destroy_and_origin_positions() {
+		let mut types = crate::types::TypeStore::new();
+		let original = test_written_identity(&mut types);
+		let module = types.module("library");
+		let other_destroy = types.decl_key(module, &["Other", "destroy"], 0);
+		let mut changed = original.clone();
+		std::sync::Arc::make_mut(&mut changed.methods)[0].function = other_destroy;
+		assert_ne!(
+			original.methods[0].semantic_fingerprint(&types),
+			changed.methods[0].semantic_fingerprint(&types)
+		);
+		assert_ne!(
+			original.semantic_fingerprint(&types),
+			changed.semantic_fingerprint(&types)
+		);
+		let mut changed = original.clone();
+		let origin = std::sync::Arc::make_mut(&mut changed.origins)[0]
+			.as_mut()
+			.unwrap();
+		origin.declaration = types.decl_key(module, &["Other"], 0);
+		assert_ne!(
+			original.semantic_fingerprint(&types),
+			changed.semantic_fingerprint(&types)
+		);
+		let mut changed = original.clone();
+		std::sync::Arc::make_mut(&mut changed.origins).reverse();
+		assert_ne!(
+			original.semantic_fingerprint(&types),
+			changed.semantic_fingerprint(&types)
+		);
+	}
+
+	#[test]
+	fn written_fingerprints_survive_merging_different_allocation_orders() {
+		let global = crate::types::store::GlobalStore::new();
+		let mut first_store = crate::types::TypeStore::view(&global);
+		let mut second_store = crate::types::TypeStore::view(&global);
+		let unrelated_module = second_store.module("unrelated");
+		second_store.decl_key(unrelated_module, &["Unrelated"], 0);
+		second_store.syms.intern("unrelated");
+		let unrelated_type = second_store.array(TypeId::STRING);
+		second_store.list(&[unrelated_type]);
+		let first = test_written_identity(&mut first_store);
+		let second = test_written_identity(&mut second_store);
+		assert_ne!(first.declaration, second.declaration);
+		assert_ne!(first.arguments, second.arguments);
+		assert_ne!(first.methods[0].name, second.methods[0].name);
+		let expected = first.semantic_fingerprint(&first_store);
+		assert_eq!(expected, second.semantic_fingerprint(&second_store));
+		let first = first.merged(&mut first_store.merger(None));
+		let second = second.merged(&mut second_store.merger(None));
+		let merged_store = crate::types::TypeStore::view(&global);
+		assert_eq!(first, second);
+		assert_eq!(expected, first.semantic_fingerprint(&merged_store));
+		assert_eq!(expected, second.semantic_fingerprint(&merged_store));
+	}
 
 	#[test]
 	fn flags_by_name() {

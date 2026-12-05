@@ -1,0 +1,37 @@
+-- Pointer reads copy their referent, even when the result is discarded.
+-- file: main.foreign.fa
+type Held = {
+	id: Int32
+	function destroy = (self) => console.log(self.id)
+}
+type Holder = { held: Held }
+type TaskHolder = { task: Task<Integer> }
+function direct = (held: Pointer<Held>, task: Pointer<Task<Integer>>, holder: Pointer<Holder>, tasks: Pointer<TaskHolder>) => {
+	held.read() -- error: MEM003
+	held.toArray(1) -- error: MEM003
+	task.read() -- error: MEM003
+	task.toArray(1) -- error: MEM003
+	holder.read() -- error: MEM003
+	holder.toArray(1) -- error: MEM003
+	tasks.read() -- error: MEM003
+	tasks.toArray(1) -- error: MEM003
+}
+function read = <Item>(pointer: Pointer<Item>): Integer => {
+	pointer.read()
+	0
+}
+function collect = <Item>(pointer: Pointer<Item>): Integer => {
+	pointer.toArray(1)
+	0
+}
+function generic = (held: Pointer<Held>, task: Pointer<Task<Integer>>, holder: Pointer<Holder>) => {
+	read<Held>(held) -- error: MEM003
+	collect<Held>(held) -- error: MEM003
+	read<Task<Integer>>(task) -- error: MEM003
+	collect<Task<Integer>>(task) -- error: MEM003
+	read<Holder>(holder) -- error: MEM003
+	collect<Holder>(holder) -- error: MEM003
+}
+function erased = (operation: <Item>(pointer: Pointer<Item>) => Integer, held: Pointer<Held>) => {
+	operation<Held>(held) -- error: MEM003
+}

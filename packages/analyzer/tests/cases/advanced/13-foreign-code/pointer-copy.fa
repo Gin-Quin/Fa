@@ -1,0 +1,30 @@
+-- Copyable referents stay readable; unique referents can be borrowed.
+-- file: main.foreign.fa
+type Held = { id: Int32, function destroy = (self) => console.log(self.id) }
+type Text = { name: String }
+type Point = CStruct { x: Int32 }
+function positive = (number: Pointer<Int32>, text: Pointer<Text>, point: Pointer<Point>, held: Pointer<Held>) => {
+	console.log(number.read(), number.toArray(1))
+	console.log(text.read(), text.toArray(1))
+	console.log(point.read(), point.toArray(1))
+	console.log(held.value.id)
+}
+function read = <Item>(pointer: Pointer<Item>): Integer => {
+	pointer.read()
+	0
+}
+function collect = <Item>(pointer: Pointer<Item>): Integer => {
+	pointer.toArray(1)
+	0
+}
+function generic = (number: Pointer<Int32>, text: Pointer<Text>, point: Pointer<Point>) => {
+	read<Int32>(number)
+	collect<Int32>(number)
+	read<Text>(text)
+	collect<Text>(text)
+	read<Point>(point)
+	collect<Point>(point)
+}
+function erased = (operation: <Item>(pointer: Pointer<Item>) => Integer, number: Pointer<Int32>) => {
+	operation<Int32>(number)
+}

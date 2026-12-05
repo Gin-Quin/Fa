@@ -410,3 +410,8 @@ Validated on `integrate/y` (full reference matrix): 1,663 passed, 0 failed; boun
 - At the owner's request, decided by the lead and written in `documentation/advanced/components.md`: an element is a value (its component's name as its type, `Element` for any), children are an `Array` of elements placed with `- item` and `- ...list`, a `mutable property` writes a place of the parent, and the contract of a primitive is complete (`create`, one function per property, `insert`, `remove`, an optional `destroy`, the types that cross, `wasm` and `native`).
 - Two rules came with them, both validated by the owner: `render` holds one expression, and a `for` of a tree follows the identity its collection gives its items (no key in the loop; `keyedBy` gives the `(key, value)` pairs that keep the rows of an `Array` by key, the owner's idea).
 - Still open, first: how an application starts (`design/components.md` §8).
+
+## 2026-12-06 — Written fingerprint API (O3)
+
+- Ported the isolated `5259a8b8` fingerprint API: recursive method selections are canonicalized, while written origins retain their positions. Existing stable hashes and cache keys are unchanged; O14/O19 remain the first planned consumers.
+- Four unit tests cover permutations, phantom arguments, selected destructors, nested origins and remapping across type stores. The LLVM-enabled workspace suite passes (1,665 tests); all 26 IR oracle outputs are byte-identical to the base.

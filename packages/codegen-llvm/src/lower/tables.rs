@@ -1482,6 +1482,23 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		table: Table<'ctx>,
 		mut body: impl FnMut(&mut Self, PointerValue<'ctx>, IntValue<'ctx>) -> Result<(), Error>,
 	) -> Result<(), Error> {
+		self.entries_until(pointer, table, |this, entry, position| {
+			body(this, entry, position).map(|()| None)
+		})
+	}
+
+	/// Visits the live entries in order until `body` returns a stop flag that
+	/// is true: the traversal ends after that entry's statement.
+	fn entries_until(
+		&mut self,
+		pointer: PointerValue<'ctx>,
+		table: Table<'ctx>,
+		mut body: impl FnMut(
+			&mut Self,
+			PointerValue<'ctx>,
+			IntValue<'ctx>,
+		) -> Result<Option<IntValue<'ctx>>, Error>,
+	) -> Result<(), Error> {
 		let i64 = self.context.i64_type();
 		let counter = self.alloca(Repr::Int(IntRepr::I64), "entry_position")?;
 		self.builder
@@ -1505,8 +1522,13 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		self.builder.position_at_end(block);
 		let entry = self.entry_at(pointer, table, position)?;
 		let mark = self.mark();
-		body(self, entry, position)?;
+		let stop = body(self, entry, position)?;
 		self.end_statement(mark, None)?;
+		if let Some(stop) = stop {
+			let next = self.append_block("entry_undecided");
+			self.builder.build_conditional_branch(stop, end, next)?;
+			self.builder.position_at_end(next);
+		}
 		self.branch_to(step)?;
 		self.builder.position_at_end(step);
 		let position = self.load(counter)?.int();
@@ -2324,16 +2346,15 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				let result = self.alloca(Repr::Bool, "holds")?;
 				self.builder
 					.build_store(result.pointer, bool_type.const_int(every as u64, false))?;
-				self.for_each_entry(pointer, table, |this, entry, _| {
+				// `every` stops at the first entry that fails, `some` at the first that holds
+				self.entries_until(pointer, table, |this, entry, _| {
 					let holds = this.entry_callback(*callback, callback_node, entry, table, &[])?;
-					let previous = this.load(result)?.int();
-					let combined = if every {
-						this.builder.build_and(previous, holds.int(), "")?
+					this.builder.build_store(result.pointer, holds.int())?;
+					Ok(Some(if every {
+						this.builder.build_not(holds.int(), "")?
 					} else {
-						this.builder.build_or(previous, holds.int(), "")?
-					};
-					this.builder.build_store(result.pointer, combined)?;
-					Ok(())
+						holds.int()
+					}))
 				})?;
 				self.load(result)
 			}

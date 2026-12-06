@@ -152,9 +152,11 @@ impl Generator<'_> {
 
 	/// The arguments of `faReduce` that destroy the accumulators the
 	/// `reduce` call `n` lends to its callback and replaces by its results:
-	/// the drop function, and whether the initial value is lent (a place:
-	/// its owner destroys it; a fresh value is the call's). `None` when the
-	/// callback owns its accumulator (a task: it drops it or returns it).
+	/// the drop function, and whether the initial value is lent (read from
+	/// a place, whose owner destroys it; another value is the call's).
+	/// `None` when the callback owns its accumulator (a task: it drops it
+	/// or returns it), or may own it: a generic accumulator's instance is
+	/// erased here, so its replaced values are left (design/todo.md).
 	pub(crate) fn accumulator_drop_arguments(&mut self, n: NodeId) -> Option<[String; 2]> {
 		let given = |argument: Option<&Argument>| match argument {
 			Some(Argument::Given(node)) => Some(*node),
@@ -162,15 +164,23 @@ impl Generator<'_> {
 		};
 		let arguments = &self.analysis.call(n)?.arguments;
 		let (callback, initial) = (given(arguments.first())?, given(arguments.get(1))?);
-		if let TypeKind::Function(signature) = self.types.kind(self.type_of(callback))
-			&& let Some(parameter) = self.types.params(self.types.sig(signature).params).first()
-			&& !parameter.borrowed
-			&& self.types.consumes_parameter(parameter.ty)
+		let TypeKind::Function(signature) = self.types.kind(self.type_of(callback)) else {
+			return None;
+		};
+		let accumulator = self
+			.types
+			.params(self.types.sig(signature).params)
+			.first()?;
+		if (!accumulator.borrowed && self.types.consumes_parameter(accumulator.ty))
+			|| self
+				.types
+				.flags(accumulator.ty)
+				.contains(TypeFlags::HAS_PARAM)
 		{
 			return None;
 		}
 		let drop = self.drop_function(self.type_of(n))?;
-		let lent = self.temporary_resource_drop(initial).is_none();
+		let lent = self.value_place_root(initial).is_some();
 		Some([drop, lent.to_string()])
 	}
 

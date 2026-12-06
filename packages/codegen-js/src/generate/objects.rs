@@ -1410,7 +1410,7 @@ impl Generator<'_> {
 
 	/// The root of a place a value may be read from, conditional values
 	/// included (`fa_analyzer::lower::copies`).
-	fn value_place_root(&self, n: NodeId) -> Option<PlaceRoot> {
+	pub(crate) fn value_place_root(&self, n: NodeId) -> Option<PlaceRoot> {
 		fa_analyzer::lower::copies::value_place_root(self.tree, self.analysis, n)
 	}
 

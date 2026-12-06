@@ -2,7 +2,8 @@
 -- to a callback that borrows it (a resource): the accumulator the callback
 -- replaces is destroyed after each call, and the current one when the
 -- callback fails; over an array, a set, a map and a pool, from a lambda and a
--- declared function, and over an empty array (the initial value is the result)
+-- declared function, from an initial value made by an `if` and by another
+-- `reduce`, and over an empty array (the initial value is the result)
 type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
 type Failure = Errors { Stop }
 let total = [1, 2, 3].reduce((accumulator, item) => Resource { value = accumulator.value + item }, Resource { value = 10 })
@@ -23,6 +24,17 @@ console.log(fromPool.value)
 let empty: Array<Integer> = []
 let kept = empty.reduce((accumulator, item) => Resource { value = accumulator.value + item }, Resource { value = 70 })
 console.log(kept.value)
+function choose = (flag: Boolean): Resource => {
+	let chosen = [1, 2].reduce(
+		(accumulator, item) => Resource { value = accumulator.value + item },
+		if flag { Resource { value = 90 } } else { Resource { value = 95 } }
+	)
+	chosen
+}
+console.log(choose(true).value)
+function add = (accumulator: Resource, item: Integer): Resource => Resource { value = accumulator.value + item }
+let nested = [1].reduce(add, [2].reduce(add, Resource { value = 100 }))
+console.log(nested.value)
 console.log("end")
 -- prints: drop 10
 -- prints: drop 11
@@ -41,7 +53,15 @@ console.log("end")
 -- prints: drop 81
 -- prints: 83
 -- prints: 70
+-- prints: drop 90
+-- prints: drop 91
+-- prints: 93
+-- prints: drop 93
+-- prints: drop 100
+-- prints: drop 102
+-- prints: 103
 -- prints: end
+-- prints: drop 103
 -- prints: drop 70
 -- prints: drop 83
 -- prints: drop 612

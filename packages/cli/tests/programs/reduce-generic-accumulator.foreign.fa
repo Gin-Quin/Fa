@@ -1,0 +1,33 @@
+-- design/decisions.md, "js-destroy-replaced": a generic function's `reduce`
+-- whose accumulator is a type parameter: an instance's callback may own it
+-- (a task-holding value, here), which JavaScript can't tell in erased
+-- generic code, so `reduce` destroys none of them there and each is
+-- destroyed once, by the callback that owns it; on success and when the
+-- callback fails. A `runtime:` entry of the LLVM targets' expected skips
+-- (design/todo.md, "a generic `reduce` accumulator natively")
+type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+type Pair = { task: Task<Integer>, resource: Resource }
+type Failure = Errors { Stop }
+async function compute = (): Integer => 1
+function combine = <Item>(
+	items: Array<Integer>,
+	initial: Item,
+	step: (Item, Integer) => Item throws Failure
+): Item throws Failure => try items.reduce(step, initial)
+function next = (accumulator: Pair, item: Integer): Pair throws Failure => {
+	if item == 3 { throw Failure.Stop }
+	Pair { task = start compute(), resource = Resource { value = accumulator.resource.value + item } }
+}
+function pair = (value: Integer): Pair => Pair { task = start compute(), resource = Resource { value } }
+let result = try combine([1, 2], pair(10), next)
+console.log(result.resource.value)
+combine([1, 3], pair(20), next) catch _error => console.log("caught")
+console.log("end")
+-- prints: drop 10
+-- prints: drop 11
+-- prints: 13
+-- prints: drop 20
+-- prints: drop 21
+-- prints: caught
+-- prints: end
+-- prints: drop 13

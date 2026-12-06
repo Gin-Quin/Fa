@@ -34,18 +34,6 @@ async function declaredInLoop = (): Integer => {
 	scores.length
 }
 console.log(await declaredInLoop())                    -- prints: 4
--- stored into a collection of the same block: it ends with the block
-async function storedInBlock = (): Integer => {
-	mutable scores = [1, 2, 3]
-	do {
-		mutable tasks: Array<Task<Integer>> = []
-		let task = start upload(scores)
-		tasks.push(task)
-	}
-	scores.push(4)
-	scores.length
-}
-console.log(await storedInBlock())                     -- prints: 4
 -- moved out of an inner block, then the outer one ends
 async function movedOutThenEnded = (): Integer => {
 	mutable scores = [1, 2, 3]

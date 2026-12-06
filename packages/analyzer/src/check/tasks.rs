@@ -2758,13 +2758,15 @@ impl Walker<'_> {
 		self.hold_stored(value, symbol);
 	}
 
-	/// The tasks of `value` stored into a place of `root`: held by its
-	/// scope, or outside the function for a parameter or a module value.
+	/// The tasks of `value` stored into a place of `root`: held by its scope
+	/// if it is a `Task` local (whose tasks `tasks_from` follows), outside
+	/// the function otherwise (a parameter, a module value, or a value whose
+	/// later moves aren't followed: a collection, an optional…).
 	fn hold_stored(&mut self, value: NodeId, root: SymbolId) {
 		let declared = self.a.symbols.symbol(root);
-		let holder = self.is_function_local(root).then_some(declared.scope);
-		let place = matches!(self.s.types.kind(declared.ty), TypeKind::Task(..));
-		self.hold_tasks(value, holder, place);
+		let followed = matches!(self.s.types.kind(declared.ty), TypeKind::Task(..))
+			&& self.is_function_local(root);
+		self.hold_tasks(value, followed.then_some(declared.scope), true);
 	}
 
 	/// The name of the task started at `start`, for messages.

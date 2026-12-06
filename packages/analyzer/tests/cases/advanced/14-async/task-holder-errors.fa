@@ -85,3 +85,57 @@ async function branchStored = (flag: Boolean) => {
 	scores.push(4)                                     -- error: REF013
 	console.log(tasks.length)
 }
+-- held by a local of another type than `Task` (review 1): its later
+-- moves aren't followed, so the task is held outside the function
+async function optionalBlockStored = () => {
+	mutable scores = [1, 2, 3]
+	mutable tasks: Array<Task<Integer>?> = []
+	do {
+		let held: Task<Integer>? = do {
+			let task = start upload(scores)
+			task
+		}
+		tasks.push(held)
+	}
+	scores.push(4)                                     -- error: REF013
+	console.log(tasks.length)
+}
+async function optionalBranchStored = () => {
+	mutable scores = [1, 2, 3]
+	mutable tasks: Array<Task<Integer>?> = []
+	do {
+		let held: Task<Integer>? = if scores.length > 0 {
+			let task = start upload(scores)
+			task
+		} else {
+			start upload(scores)
+		}
+		tasks.push(held)
+	}
+	scores.push(4)                                     -- error: REF013
+	console.log(tasks.length)
+}
+async function optionalBreakStored = () => {
+	mutable scores = [1, 2, 3]
+	mutable tasks: Array<Task<Integer>?> = []
+	do {
+		let held: Task<Integer>? = loop {
+			let task = start upload(scores)
+			break task
+		}
+		tasks.push(held)
+	}
+	scores.push(4)                                     -- error: REF013
+	console.log(tasks.length)
+}
+-- a false refusal until the every-holder task follows collections: the
+-- collection of the same block holds the task outside the function
+async function storedInBlock = () => {
+	mutable scores = [1, 2, 3]
+	do {
+		mutable tasks: Array<Task<Integer>> = []
+		let task = start upload(scores)
+		tasks.push(task)
+	}
+	scores.push(4)                                     -- error: REF013
+}

@@ -1,0 +1,71 @@
+-- A reference keeps a `state` field reactive (advanced/reactivity.md, "Being
+-- reactive is a property of a place"): a write through a `use` of the field,
+-- of a field of a field, through a reference to a reference, in a callback,
+-- or by a function given the reference, notifies the blocks reading the
+-- field; a read through the reference is tracked. A plain field written
+-- through a reference and a copy of a `state` field notify nothing.
+
+type Counter = {
+	label: String
+	state count: Integer
+}
+type Inner = { state value: Integer }
+type Outer = { inner: Inner }
+type Holder = { state items: Array<Integer> }
+
+function apply = (action: () => Void) => action()
+
+function addFour = (items: Array<Integer>) mutates items => {
+	items.push(4)
+}
+
+mutable counter = Counter { label = "a", count = 1 }
+watch { console.log("count {counter.count} {counter.label}") }
+use count = counter.count
+count = 5
+use whole = counter
+whole.count = 6
+watch { console.log("through {count}") }
+counter.count = 7
+count += 1
+apply(() => { count = 9 })
+use label = counter.label
+label = "b"
+mutable snapshot = counter.count
+snapshot = 99
+counter.count = 10
+console.log("snapshot {snapshot}")
+
+mutable outer = Outer { inner = Inner { value = 1 } }
+watch { console.log("inner {outer.inner.value}") }
+use value = outer.inner.value
+value = 2
+use inner = outer.inner
+use deep = inner.value
+deep = 3
+
+mutable holder = Holder { items = [1] }
+watch { console.log("items {holder.items.length}") }
+use items = holder.items
+addFour(items)
+items.push(5)
+
+-- prints: count 1 a
+-- prints: count 5 a
+-- prints: count 6 a
+-- prints: through 6
+-- prints: count 7 a
+-- prints: through 7
+-- prints: count 8 a
+-- prints: through 8
+-- prints: count 9 a
+-- prints: through 9
+-- prints: count 10 b
+-- prints: through 10
+-- prints: snapshot 99
+-- prints: inner 1
+-- prints: inner 2
+-- prints: inner 3
+-- prints: items 1
+-- prints: items 2
+-- prints: items 3

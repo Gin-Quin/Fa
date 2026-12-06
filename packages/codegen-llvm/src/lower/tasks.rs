@@ -946,18 +946,30 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				&& let Some(&source) = self.slots.get(&param.symbol)
 				&& self.borrows_parameter(source.repr)
 			{
-				// An awaited/kept task borrows the caller's place. Only a
-				// detached task owns a snapshot, made before its first suspend.
+				// An awaited/kept task borrows the caller's place. A detached
+				// task moves what its call gave it (`give_place`, calls.rs)
+				// into a snapshot before its first suspend; a default that ran
+				// is its own already (`receive_arguments`).
+				let given = match self.default_flag(source.pointer) {
+					Some(ran) => {
+						let bool = self.context.bool_type();
+						let ran = self.builder.build_load(bool, ran, "")?.into_int_value();
+						let given = self.builder.build_not(ran, "")?;
+						self.builder.build_and(owns, given, "")?
+					}
+					None => owns,
+				};
+				let owned = self.alloca(Repr::Bool, "given_parameter")?;
+				self.builder.build_store(owned.pointer, given)?;
 				let snapshot = self.alloca(source.repr, "detached_parameter")?;
 				let borrowed = self.builder.get_insert_block().expect("a block");
 				let copy = self.append_block("snapshot_parameter");
 				let join = self.append_block("parameter_ready");
-				self.builder.build_conditional_branch(owns, copy, join)?;
+				self.builder.build_conditional_branch(given, copy, join)?;
 				self.builder.position_at_end(copy);
 				let value = self.load(source)?;
-				let value = self.emit_copy(value)?;
 				self.builder
-					.build_store(snapshot.pointer, value.value.expect("a copy"))?;
+					.build_store(snapshot.pointer, value.value.expect("a value"))?;
 				let copied = self.builder.get_insert_block().expect("a block");
 				self.builder.build_unconditional_branch(join)?;
 				self.builder.position_at_end(join);
@@ -970,9 +982,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 						repr: source.repr,
 					},
 				);
-				if self.needs_drop(source.repr) {
-					self.own_flagged(snapshot, flag.pointer);
-				}
+				self.own_flagged(snapshot, owned.pointer);
 				continue;
 			}
 			if by_pointer.get(index).copied().unwrap_or(false) {
@@ -1773,7 +1783,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 							this.drop_raw(raw, ret, throws)?;
 						}
 						// run at once, it borrowed the arguments its task would own
-						for value in owned {
+						// (dropped as a statement drops its temporaries)
+						for value in owned.iter().rev() {
 							this.emit_drop(*value)?;
 						}
 						return Ok(None);

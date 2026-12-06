@@ -2097,10 +2097,19 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 						let chosen = self.builder.build_phi(self.pointer_type(), "parameter")?;
 						chosen
 							.add_incoming(&[(&pointer, given_block), (&own.pointer, default_end)]);
+						let chosen = chosen.as_basic_value().into_pointer_value();
+						// set when the default ran: the parameter's place is its slot
+						// (a detached task finds the flag there: `initial_suspend`)
 						if let Some(owned) = owned {
-							self.own_flagged(own, owned.pointer);
+							self.own_flagged(
+								Slot {
+									pointer: chosen,
+									..own
+								},
+								owned.pointer,
+							);
 						}
-						chosen.as_basic_value().into_pointer_value()
+						chosen
 					}
 					_ => pointer,
 				};

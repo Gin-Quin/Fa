@@ -328,6 +328,11 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			evaluated.insert(position, lowered);
 		}
 		let mut arguments: Vec<BasicMetadataValueEnum<'ctx>> = Vec::new();
+		// a detached task owns the arguments it doesn't consume (`MODE_OWNS`):
+		// they move into it or are copied once every argument is evaluated
+		let detached = self.is_detached_start(node);
+		let mut to_take: Vec<(usize, Val<'ctx>, NodeId)> = Vec::new();
+		let mut owned_arguments = Vec::new();
 		for (position, ((repr, has_default), argument)) in
 			params.into_iter().zip(&info.arguments).enumerate()
 		{
@@ -338,13 +343,18 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				}
 				continue;
 			}
+			let consumed = self.callee_owns_parameter(function.info.ty, position);
+			let taken = detached && !has_default && !consumed;
 			match argument {
-				Argument::Receiver(_) => {
+				Argument::Receiver(receiver) => {
 					let lowered = match receiver_value.take() {
 						Some(value) => value,
 						None => self.receiver(node)?,
 					};
 					let lowered = self.convert_argument(&function, lowered, repr, node.index())?;
+					if taken {
+						to_take.push((arguments.len(), lowered, *receiver));
+					}
 					arguments.push(lowered.value.expect("a receiver").into());
 				}
 				Argument::Given(argument) => {
@@ -353,13 +363,16 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					// instance's parameter of a type parameter, which borrows);
 					// a value is lent to a union parameter that borrows it (a
 					// started task copies the box: `initial_suspend`)
-					if self.callee_owns_parameter(function.info.ty, position) {
+					if consumed {
 						lowered = self.give_task(lowered, *argument)?;
 					} else if let Some(lent) = self.lend_box(lowered, repr)? {
 						lowered = lent;
 					}
 					let lowered =
 						self.convert_argument(&function, lowered, repr, argument.index())?;
+					if taken {
+						to_take.push((arguments.len(), lowered, *argument));
+					}
 					arguments.push(lowered.value.expect("an argument").into());
 					if has_default {
 						arguments.push(self.context.bool_type().const_int(1, false).into());
@@ -375,14 +388,25 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					arguments.push(self.context.bool_type().const_zero().into());
 				}
 				Argument::Variadic(values) => {
-					let owned = self.callee_owns_parameter(function.info.ty, position);
-					let Some(array) = self.variadic_array(repr, values, node, owned)? else {
+					let Some(array) =
+						self.variadic_array(repr, values, node, consumed || detached)?
+					else {
 						return Ok(Val::never());
 					};
+					if taken {
+						owned_arguments.push(array);
+					}
 					arguments.push(array.value.expect("an array").into());
 				}
 				_ => return Err(self.unsupported(node.index(), "these arguments")),
 			}
+		}
+		for (index, value, argument) in to_take {
+			let value = self.take(value, Some(argument))?;
+			if let Some(raw) = value.value {
+				arguments[index] = raw.into();
+			}
+			owned_arguments.push(value);
 		}
 		// a local function using locals around it: its environment, once
 		// every argument is evaluated (an argument may throw). A copying one
@@ -439,7 +463,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		self.pass_argument_sources(node, function.declaration, function.info.params.len())?;
 		self.invalidate_named_map_probes(&function, node, info)?;
 		// an awaited or started call: its async instance (tasks.rs)
-		let raw = match self.task_call(node, &function, &arguments)? {
+		let raw = match self.task_call(node, &function, &arguments, &owned_arguments)? {
 			Some(super::tasks::TaskCall::Task(task)) => {
 				for write_back in write_backs {
 					self.write_back(write_back)?;

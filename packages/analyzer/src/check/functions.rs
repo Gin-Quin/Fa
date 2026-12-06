@@ -463,7 +463,10 @@ impl Walker<'_> {
 		expected: Option<TypeId>,
 	) -> TypeId {
 		let lenient = expected.is_some_and(|expected| self.s.types.is_recovering(expected));
-		let expected = expected.and_then(|expected| self.signature_of(expected));
+		// a lambda expected as `F?` is an `F`
+		let expected = expected
+			.map(|expected| self.strip_none(expected).0)
+			.and_then(|expected| self.signature_of(expected));
 		// it sees the facts of its creation (values brief D-102) that stay
 		// valid at each of its calls: the ones of the places it (or a sibling
 		// lambda of the call) writes go, as at a loop head (decision "After
@@ -886,8 +889,11 @@ impl Walker<'_> {
 			None => declared_effects,
 		};
 		// a lambda's type doesn't carry the effects it infers: they happen
-		// where it is created (the callee it is given to runs it)
+		// where it is created (the callee it is given to runs it); its
+		// expected type must declare them if it is stored (effects.rs)
 		let effects = if owner.declaration.is_none() && !written_effects {
+			let declared = expected.map_or(crate::ids::EffectSetId::EMPTY, |sig| sig.effects);
+			self.lambda_effects.insert(lambda, (effects, declared));
 			crate::ids::EffectSetId::EMPTY
 		} else {
 			effects

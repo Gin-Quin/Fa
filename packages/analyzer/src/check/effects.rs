@@ -1299,7 +1299,10 @@ impl Walker<'_> {
 					self.function_parameter_names(function, skipped),
 				)
 			}
-			_ => ("this function".to_string(), Vec::new()),
+			_ => (
+				"this function".to_string(),
+				self.parameter_names_of(self.strip_groups(n), 0),
+			),
 		};
 		self.effect_hint(&function, &names, actual, target)
 	}
@@ -1319,11 +1322,19 @@ impl Walker<'_> {
 			return String::new();
 		};
 		let (actual, target) = (self.s.types.sig(actual), self.s.types.sig(target));
-		let Some((path, invalidates)) = self
-			.s
-			.types
-			.uncovered_effect(actual.effects, target.effects)
-		else {
+		self.effects_hint(function, names, actual.effects, target.effects)
+	}
+
+	/// The hint of [`Walker::effect_hint`] for the effects of a function and
+	/// those of a function type.
+	fn effects_hint(
+		&self,
+		function: &str,
+		names: &[Option<String>],
+		actual: EffectSetId,
+		target: EffectSetId,
+	) -> String {
+		let Some((path, invalidates)) = self.s.types.uncovered_effect(actual, target) else {
 			return String::new();
 		};
 		let text = path_text(&self.s.types, path, &|index| {
@@ -1335,6 +1346,35 @@ impl Walker<'_> {
 			"mutates"
 		};
 		format!(": {function} {effect} `{text}`, but the function type doesn't declare it")
+	}
+
+	/// `E-TYPE-1`: a stored lambda is called later, from anywhere: its
+	/// function type must declare every effect of its body, as a named
+	/// function's ("Functions as parameters" in defining-functions.md).
+	pub(crate) fn check_stored_lambda_effects(&mut self, lambda: NodeId) {
+		let Some(&(inferred, declared)) = self.lambda_effects.get(&lambda) else {
+			return;
+		};
+		// one that writes what it copies is refused already (`REF021`)
+		if self.s.types.uncovered_effect(inferred, declared).is_none()
+			|| self.closure_writes.contains_key(&lambda)
+			|| !self.reported_once.insert((lambda, "stored lambda effects"))
+		{
+			return;
+		}
+		let names = self.parameter_names_of(lambda, 0);
+		let hint = self.effects_hint("this function", &names, inferred, declared);
+		let why = (self.kept_by.as_ref()).map_or(String::new(), |why| format!(" ({why})"));
+		let ty = self.display(self.type_of(lambda));
+		let message = format!(
+			"this function is stored{why}, so its type `{ty}` must declare its effects{hint}"
+		);
+		let diagnostic = self.diagnostic(
+			&crate::diagnostics::codes::values::E_TYPE_1,
+			lambda,
+			message,
+		);
+		self.report(diagnostic);
 	}
 
 	/// A path of a signature and the declared type it designates.
@@ -1657,12 +1697,17 @@ impl Walker<'_> {
 						own.push((path, entry.invalidates));
 					}
 				}
-				Owner::Module if cx.symbol.is_some() => {
+				// a lambda's happen where it is created too, and are checked
+				// against its type if it is stored (`check_stored_lambda`)
+				Owner::Module => {
 					if let Some(path) = self.effect_path(entry.place) {
 						own.push((path, entry.invalidates));
 					}
+					if cx.symbol.is_none() {
+						captured.push(*entry);
+					}
 				}
-				Owner::Module | Owner::Captured => captured.push(*entry),
+				Owner::Captured => captured.push(*entry),
 				Owner::Local | Owner::Outside => {}
 			}
 		}

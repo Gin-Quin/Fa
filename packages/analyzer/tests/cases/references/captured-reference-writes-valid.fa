@@ -114,9 +114,9 @@ function reseatedNested = (): Counter => {
 		final
 	} }
 }
--- a module-level value is not captured: an escaping closure writes it, not a copy
+-- a module-level value is not captured: an escaping closure writes it, not a copy; its type declares the write (a stored function must declare its effects)
 mutable counter = 10
-let counting = { read = () => {
+let counting = { read = () mutates counter => {
 	counter += 1
 	counter
 } }

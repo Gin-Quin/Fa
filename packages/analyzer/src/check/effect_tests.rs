@@ -724,6 +724,28 @@ fn a_function_type_missing_an_effect_names_it() {
 }
 
 #[test]
+fn a_stored_lambda_missing_an_effect_names_it_and_where_it_is_stored() {
+	let source = "type Lists = { text: Array<Integer>, other: Array<Integer> }\n\
+		type Plain = (lists: Lists) => Void\n\
+		function keep = (action: Plain): Plain => action\n\
+		let kept = keep((items) => { items.other.push(1) })\n\
+		mutable counter = 0\n\
+		type Holder = { action: Plain }\n\
+		let holder = Holder { action = (_items) => { counter += 1 } }\n\
+		let written = keep((items) mutates items.text => { items.text.push(1) })\n";
+	let messages = messages(source);
+	let expected = [
+		"this function is stored (`keep` keeps its parameter `action`), so its type `(Lists) => Void` must declare its effects: this function mutates `items.other`, but the function type doesn't declare it",
+		"this function is stored, so its type `(Lists) => Void` must declare its effects: this function mutates `counter`, but the function type doesn't declare it",
+		"this function mutates `items.text`, but the function type doesn't declare it",
+	];
+	assert_eq!(messages.len(), expected.len(), "{messages:#?}");
+	for (message, expected) in messages.iter().zip(expected) {
+		assert!(message.contains(expected), "{message}");
+	}
+}
+
+#[test]
 fn a_method_missing_an_effect_names_it_without_its_receiver() {
 	let source = "type Leaf = { text: Array<Integer> }\n\
 		type Tool = {\n\

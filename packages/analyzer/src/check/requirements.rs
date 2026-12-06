@@ -236,6 +236,7 @@ impl Walker<'_> {
 		if !matches!(self.view(lambda), View::Lambda { .. }) {
 			return;
 		}
+		self.check_stored_lambda_effects(lambda);
 		let Some(&(key, call, _)) = self
 			.lambda_requirements
 			.get(&lambda)

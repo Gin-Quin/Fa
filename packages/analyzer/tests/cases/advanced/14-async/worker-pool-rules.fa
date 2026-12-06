@@ -36,7 +36,7 @@ async function main = () mutates total => {
 		let guard = await shared.lock()
 		await worker.scale(base)
 	})
-	let counted = await scalers.submit((worker) => {
+	let counted = await scalers.submit((worker) => { -- error: E-TYPE-1
 		total += 1 -- error: CONC008
 		await worker.scale(1)
 	})

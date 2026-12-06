@@ -1,0 +1,40 @@
+-- A lambda whose effects its function type declares may be stored; one
+-- given to a parameter that only calls it may have any effect
+type Lists = { text: Array<Integer>, other: Array<Integer> }
+type Plain = (lists: Lists) => Void
+type PushOther = (lists: Lists) => Void mutates lists.other
+type PushAll = (lists: Lists) => Void mutates lists
+function keepOther = (action: PushOther): PushOther => action
+function keepAll = (action: PushAll): PushAll => action
+function apply = (lists: Lists, action: Plain) => action(lists)
+let pushOther = keepOther((lists) => { lists.other.push(1) })
+let pushAll = keepAll((lists) => {
+	lists.other.push(2)
+	lists.text.push(3)
+})
+-- an optional function type declares the effects of its function
+type OptionalHolder = { action: PushOther? }
+let holder = OptionalHolder { action = (lists: Lists) => { lists.other.push(5) } }
+function keepOptional = (action: PushOther?): PushOther? => action
+let keptOptional = keepOptional((lists) => { lists.other.push(6) })
+mutable counter = 0
+function run = () throws IndexError mutates counter => {
+	mutable lists = Lists { text = [1], other = [2] }
+	pushOther(lists)
+	pushAll(lists)
+	apply(lists, (lists) => { lists.other.push(4) })
+	apply(lists, (_lists) => { counter += 1 })
+	if holder.action is not none { holder.action(lists) }
+	if keptOptional is not none { keptOptional(lists) }
+	use first = try lists.text[0]
+	pushOther(lists)
+	console.log(first)
+	console.log(lists.other.length)
+	console.log(lists.text.length)
+	console.log(counter)
+}
+run() catch _error => console.log("error")
+-- prints: 1
+-- prints: 7
+-- prints: 2
+-- prints: 1

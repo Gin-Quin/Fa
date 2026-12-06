@@ -1,0 +1,70 @@
+-- A lambda given to a parameter that stores it, stored in a field or
+-- returned is called later: its function type must declare every effect of
+-- its body, as for a named function
+type Lists = { text: Array<Integer>, other: Array<Integer> }
+type Plain = (lists: Lists) => Void
+type PushOther = (lists: Lists) => Void mutates lists.other
+function keep = (action: Plain): Plain => action
+let kept = keep((lists) => { lists.other.push(1) }) -- error: E-TYPE-1
+
+-- a narrower path than the one mutated
+type PushText = (lists: Lists) => Void mutates lists.text
+function keepText = (action: PushText): PushText => action
+let wider = keepText((lists) => { lists.other.push(1) }) -- error: E-TYPE-1
+
+-- a module-level value, which a function type can't declare
+mutable counter = 0
+let counted = keep((_lists) => { counter += 1 }) -- error: E-TYPE-1
+
+-- stored in a field, returned
+type Holder = { action: Plain }
+let holder = Holder { action = (lists) => { lists.text.push(2) } } -- error: E-TYPE-1
+function make = (): Plain => (lists) => { lists.text.push(3) } -- error: E-TYPE-1
+
+-- a captured local, written by a closure that escapes
+function local = () => {
+	mutable count = 0
+	let action = keep((_lists) => {
+		count += 1 -- error: REF021
+	})
+	action(Lists { text = [], other = [] })
+	console.log(count)
+}
+
+-- an error the function type doesn't declare
+function parse = (lists: Lists): Integer throws IndexError => try lists.text[0]
+let failing = keep((lists) => { console.log(try parse(lists)) }) -- error: E-TYPE-1
+
+-- declared by the type: accepted, and a call through the kept value
+-- invalidates a reference held across it
+function keepOther = (action: PushOther): PushOther => action
+let pushOther = keepOther((lists) => { lists.other.push(1) })
+function run = () throws IndexError => {
+	mutable lists = Lists { text = [1], other = [2] }
+	use first = try lists.other[0]
+	pushOther(lists)
+	console.log(first) -- error: REF001
+}
+
+-- given to a function value, which may keep it; pushed to a collection;
+-- kept in a local list
+function register = (store: (action: Plain) => Void) => {
+	store((lists) => { lists.other.push(1) }) -- error: E-TYPE-1
+}
+mutable actions: Array<Plain> = []
+function add = () mutates actions => {
+	actions.push((lists) => { lists.text.push(1) }) -- error: E-TYPE-1
+}
+function pending = (lists: Lists) => {
+	let actions = [(inner: Lists) => { inner.text.push(1) }] -- error: E-TYPE-1
+	actions[0](lists)
+}
+
+-- written effects the expected type doesn't declare
+let written = keep((lists) mutates lists.other => { lists.other.push(1) }) -- error: E-TYPE-1
+
+-- an optional function type declares the effects of its function
+type OptionalHolder = { action: Plain? }
+let optional = OptionalHolder { action = (lists: Lists) => { lists.other.push(1) } } -- error: E-TYPE-1
+function keepOptional = (action: Plain?): Plain? => action
+let keptOptional = keepOptional((lists) => { lists.other.push(1) }) -- error: E-TYPE-1

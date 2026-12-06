@@ -1,0 +1,9 @@
+-- A `watch` block writing a `state` field through a reference writes what it
+-- reads: it would run forever (REA003), as when it names the field.
+type Counter = {
+	label: String
+	state count: Integer
+}
+mutable counter = Counter { label = "a", count = 1 }
+use count = counter.count
+watch { count = count + 1 } -- error REA003

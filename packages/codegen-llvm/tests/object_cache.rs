@@ -609,6 +609,66 @@ fn remote_array_and_opaque_uses_invalidate_exact_extents() {
 	}
 }
 
+#[path = "../fingerprint.rs"]
+mod fingerprint;
+
+/// Copies the files of a fingerprint into `root`, laid out as in the
+/// repository.
+fn copy_backend(root: &Path) {
+	fn copy(from: &Path, to: &Path) {
+		if from.is_dir() {
+			for entry in std::fs::read_dir(from).unwrap() {
+				let entry = entry.unwrap();
+				copy(&entry.path(), &to.join(entry.file_name()));
+			}
+		} else {
+			std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+			std::fs::copy(from, to).unwrap();
+		}
+	}
+	let _ = std::fs::remove_dir_all(root.join("../.."));
+	for path in fingerprint::BACKEND {
+		copy(
+			&Path::new(env!("CARGO_MANIFEST_DIR")).join(path),
+			&root.join(path),
+		);
+	}
+}
+
+/// The cache of whole modules is keyed by the code that turns a module into
+/// an object (`build.rs`): an edit of the lowering keeps its objects (the
+/// module's bitcode is in its key), an edit of the optimizer doesn't; the
+/// caches of units and of the runtime miss after any edit of the backend.
+#[test]
+fn only_an_edit_of_the_emission_changes_whole_module_keys() {
+	let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("fingerprint/packages/codegen-llvm");
+	copy_backend(&root);
+	let fingerprints = || {
+		(
+			fingerprint::fingerprint(&root, fingerprint::BACKEND),
+			fingerprint::fingerprint(&root, fingerprint::EMISSION),
+		)
+	};
+	let (backend, emission) = fingerprints();
+	assert_eq!(format!("{backend:016x}"), env!("FA_BACKEND_FINGERPRINT"));
+	assert_eq!(format!("{emission:016x}"), env!("FA_EMISSION_FINGERPRINT"));
+	let append = |file: &str| {
+		let path = root.join(file);
+		let mut text = std::fs::read_to_string(&path).unwrap();
+		text.push_str("// an edit\n");
+		std::fs::write(&path, text).unwrap();
+	};
+	append("src/lower/arrays.rs");
+	let (lowered, same_emission) = fingerprints();
+	assert_ne!(lowered, backend);
+	assert_eq!(same_emission, emission);
+	append("src/optimize.rs");
+	let (optimized, edited_emission) = fingerprints();
+	assert_ne!(optimized, lowered);
+	assert_ne!(edited_emission, emission);
+	std::fs::remove_dir_all(root.join("../..")).unwrap();
+}
+
 /// The object cache of whole modules (`compile.rs`, `Options::object_cache`):
 /// a module handed to LLVM as in an earlier compilation takes its object
 /// from the cache instead of being optimized and emitted again.

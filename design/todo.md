@@ -31,7 +31,7 @@ Soundness first; each item is one or two tasks of one to two hours, each enginee
 | 20 (B2) | The key of a cached object is derived from the compiler that produced it, not from a tag bumped by hand (the reading of Blaze, proposal 2: the bytes of the backend executable, hashed once per process, under 5 ms) | partly done: `f717de60` keys the object caches by `FA_BACKEND_FINGERPRINT` (the backend's sources); remaining: the identity of the LLVM library actually loaded (its version alone is hashed), for the whole-module, unit and runtime caches (`/home/castor/fa-lead/reports/triage-tooling-dev-loop.md`, reference `refs/archive/tooling/dev-loop:packages/codegen-llvm/src/cache.rs`) | todo |
 | 21 | Refuse `destroy` in a `CStruct` (accepted and never run today) | todo |
 | 19 | Reactivity: a `watch` or `derived` does not re-run for an element reached through an owner field or a `find` (un-pends `adv-8.10-22`) | todo |
-| 14 | Native: `async-worker-shared.fa` stopped once with "deadlock: every task waits" under heavy load | todo |
+| 14 | Native: `async-worker-shared.fa` stopped once with "deadlock: every task waits" under heavy load; `analyzer/tests/cases/review/optional-worker-calls.fa` (multi-file, native) once in a full suite on 2026-12-06, then 3 passes alone | todo |
 | 17 | Native: a `static` `Set` or `Map` with `Float \| String` keys is rejected | todo |
 | 24 | Native local closures: a local function calling another that captures, a captured iterator (two fixtures listed in the LLVM skip files) | todo |
 | 25 | A reference into another file's `let` value is refused with a wrong message: publish the "can be invalidated" bit in interfaces | todo |

@@ -72,6 +72,27 @@ async function eitherTask = () => {
 	stopNow(if values.length > 5 { first } else { second })
 	values.push(4)                                     -- error: REF013
 }
+-- so does a name that may hold either task
+async function eitherName = () => {
+	mutable values = [1, 2, 3]
+	let other = [1]
+	let first = start upload(values)
+	let second = start upload(other)
+	let either = if values.length > 5 { first } else { second }
+	stopNow(either)
+	values.push(4)                                     -- error: REF013
+}
+async function reassignedInBranch = () => {
+	mutable values = [1, 2, 3]
+	let other = [1]
+	let first = start upload(values)
+	mutable current = start upload(other)
+	if values.length > 5 {
+		current = first
+	}
+	stopNow(current)
+	values.push(4)                                     -- error: REF013
+}
 async function optionalArgument = () => {
 	mutable values = [1, 2, 3]
 	let task = start upload(values)

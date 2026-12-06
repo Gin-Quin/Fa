@@ -2069,19 +2069,38 @@ impl Walker<'_> {
 				None => return Vec::new(),
 			},
 		};
-		// only a value that certainly designates its task: a name or a `start`
-		// (`if flag { first } else { second }` may give either)
-		let certain = |value: &NodeId| {
-			matches!(
-				self.view(self.strip_groups(*value)),
-				View::Name(_) | View::Start(_)
-			)
-		};
 		(ending.into_iter().zip(arguments))
 			.filter(|(ends, _)| *ends)
 			.flat_map(|(_, argument)| self.argument_values(argument))
-			.filter(certain)
+			.filter(|&value| self.gives_one_task(value))
 			.collect()
+	}
+
+	/// Whether `value` certainly gives the task it designates: a `start`, or
+	/// a local never assigned again whose declaration's value does (not an
+	/// `if` that may give either of two tasks).
+	fn gives_one_task(&self, value: NodeId) -> bool {
+		let value = self.strip_groups(value);
+		match self.view(value) {
+			View::Start(_) => true,
+			View::Name(_) => {
+				let Resolution::Local(symbol) = self.a.resolution(value) else {
+					return false;
+				};
+				let data = self.a.symbols.symbol(symbol);
+				let declared = match self.view(data.decl_node) {
+					View::Declaration {
+						value: Some(declared),
+						..
+					} => Some(declared),
+					_ => None,
+				};
+				matches!(data.kind, SymbolKind::Let | SymbolKind::Mutable)
+					&& !self.tasks.assigned.contains_key(&symbol)
+					&& declared.is_some_and(|declared| self.gives_one_task(declared))
+			}
+			_ => false,
+		}
 	}
 
 	/// The `Task` parameters of a declared function that its body and its

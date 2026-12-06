@@ -106,6 +106,21 @@ mutable vertices: Array<Vertex> = []
 - Its fields have C types: numbers, `std.c` types, `CStruct`, `CArray`, and `Pointer` (a `CStruct` with a `Pointer` field can only be used in foreign files).
 - An iterator is never a C value: a `CArray` or a `Pointer` of a type holding one is an error (`FFI009`), so no `CStruct` field holds one. Collect it first with `toArray()`.
 - An `Array` of a `CStruct` is a C array: it is passed to C, or to a GPU API, without any copy.
+- A `CStruct` is a C value that C code copies freely, so it can't own anything: declaring [`destroy`](#releasing-c-resources) in it is an error (`FFI015`). A resource is a Fa type owning the C value:
+
+```fa
+function releaseHandle: (handle: Handle) => Void = @extern("release_handle")
+
+type Handle = CStruct {
+	id: Int32
+	function destroy = (self) => releaseHandle(self) -- error: FFI015
+}
+
+type HandleOwner = {
+	value: Handle
+	function destroy = (self) => releaseHandle(self.value)
+}
+```
 
 ## Pointers
 
@@ -167,7 +182,7 @@ function sort: (base: Pointer<Void>, count: c.SizeT, size: c.SizeT, compare: (a:
 
 ## Releasing C resources
 
-In a foreign file, a type can declare a `destroy` function. It runs when a value of the type is destroyed: at the end of its scope, when it is replaced, or when the collection holding it removes it.
+In a foreign file, a type other than a [`CStruct`](#cstruct) can declare a `destroy` function. It runs when a value of the type is destroyed: at the end of its scope, when it is replaced, or when the collection holding it removes it.
 
 - A type with `destroy`, and every type that contains one, is **move-only**, like a [`Task`](/advanced/concurrency#tasks): assigning it moves it, and using the source afterwards is a compile error. A C resource is therefore released exactly once.
 - `destroy` takes `self`, and can't throw or be `async`.

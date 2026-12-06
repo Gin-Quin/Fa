@@ -1,0 +1,7 @@
+type Vertex = CStruct { x: Int32 }
+type Mesh = CStruct { vertices: Pointer<Vertex> }
+let pointer = Pointer.allocate(Vertex { x = 1 })
+pointer.free()
+let mesh = Mesh { vertices = Pointer.allocate(Vertex { x = 2 }) }
+console.log(mesh.vertices.read().x)
+mesh.vertices.free()

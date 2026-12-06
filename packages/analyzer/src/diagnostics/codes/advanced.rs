@@ -70,6 +70,7 @@ codes! {
 	FFI012 = "FFI012", Error, [], "an API function that uses a module-level mutable value not thread-safe; module-level values initialized at load time";
 	FFI013 = "FFI013", Error, [], "cLibrary with a JavaScript target";
 	FFI014 = "FFI014", Error, [], "a cLibrary API that isn't a namespace of functions with C types, throwing one Errors type";
+	FFI015 = "FFI015", Error, [], "a CStruct declares destroy: a C value can't own anything; a Fa type owns it";
 	MEM002 = "MEM002", Error, ["CONC009"], "on a later use). Without a binding, the watch lives to the end of its scope; at module level, for the program";
 	MEM003 = "MEM003", Error, [], "a Database can't be copied";
 	MEM004 = "MEM004", Error, [], "an escaping closure can't retain a reference into a shorter-lived collection";

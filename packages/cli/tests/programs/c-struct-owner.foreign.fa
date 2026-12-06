@@ -1,0 +1,16 @@
+-- A resource holding a C value is a Fa type owning a `CStruct`: its `destroy`
+-- runs once, when its owner ends; a `CStruct` without `destroy` is copied
+-- freely
+type Vertex = CStruct { x: Int32 }
+type Owner = {
+	value: Vertex
+	function destroy = (self) => console.log("destroyed {self.value.x}")
+}
+do {
+	let vertex = Vertex { x = 1 }
+	let duplicate = vertex
+	let owner = Owner { value = vertex }
+	let moved = owner
+	console.log(duplicate.x, moved.value.x) -- prints: 1 1
+} -- prints: destroyed 1
+console.log("end") -- prints: end

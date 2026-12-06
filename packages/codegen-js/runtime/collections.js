@@ -1248,6 +1248,28 @@ export function* faHeld(values, drop) {
 	}
 }
 
+// @fa-helper faFilterMade
+/**
+ * `filter` of the values a `map` made: those `keep` refuses (or fails on)
+ * are destroyed (`drop`), the others given to the rest of the chain.
+ * @template T
+ * @param {Iterable<T>} values
+ * @param {(value: T) => boolean} keep
+ * @param {(value: T) => void} drop
+ * @returns {Generator<T>}
+ */
+export function* faFilterMade(values, keep, drop) {
+	for (const value of values) {
+		let kept = false;
+		try {
+			kept = keep(value);
+		} finally {
+			if (!kept) drop(value);
+		}
+		if (kept) yield value;
+	}
+}
+
 // @fa-helper faMapEmptyLike deps: FaHashMap
 /**
  * An empty map of the same kind (and key equality) as `map`.

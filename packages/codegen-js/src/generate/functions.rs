@@ -1528,6 +1528,14 @@ impl Generator<'_> {
 		}
 	}
 
+	/// The receiver node of a method call whose callee is `receiver.method`.
+	pub(crate) fn receiver_node(&self, callee: NodeId) -> Option<NodeId> {
+		match self.view(self.strip_groups(callee)) {
+			View::Access { target, members } if members.len() == 1 => Some(target),
+			_ => None,
+		}
+	}
+
 	/// The type of the receiver of a method call.
 	pub(crate) fn receiver_type(&self, callee: NodeId) -> TypeId {
 		if let Some(call) = self
@@ -1633,6 +1641,23 @@ impl Generator<'_> {
 				},
 				arguments,
 			);
+		}
+		// the values a `map` made: destroyed where the chain drops them
+		let made = match path {
+			"Iterator#filter" | "Iterator#map" => self
+				.receiver_node(callee)
+				.and_then(|receiver| self.made_items_drop(receiver)),
+			_ => None,
+		};
+		if let Some(drop) = made {
+			return match path {
+				"Iterator#filter" => helper(self, "faFilterMade", vec![callback(self, 0, 1), drop]),
+				_ => {
+					let held = self.helper("faHeld");
+					let function = callback(self, 0, 1);
+					Expr::primary(format!("{held}({}, {drop}).map({function})", receiver.text))
+				}
+			};
 		}
 		match path {
 			"Array#get" => helper(self, "faArrayGet", texts),

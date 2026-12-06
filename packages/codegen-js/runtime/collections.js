@@ -1270,6 +1270,26 @@ export function* faFilterMade(values, keep, drop) {
 	}
 }
 
+// @fa-helper faToArray
+/**
+ * The values of an iterator that makes them, in a new array: when reading
+ * one fails, those already read are destroyed (`drop`).
+ * @template T
+ * @param {Iterable<T>} values
+ * @param {(value: T) => void} drop
+ * @returns {T[]}
+ */
+export function faToArray(values, drop) {
+	const items = [];
+	try {
+		for (const value of values) items.push(value);
+	} catch (error) {
+		for (const item of items) drop(item);
+		throw error;
+	}
+	return items;
+}
+
 // @fa-helper faMapEmptyLike deps: FaHashMap
 /**
  * An empty map of the same kind (and key equality) as `map`.

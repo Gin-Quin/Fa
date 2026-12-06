@@ -1644,18 +1644,29 @@ impl Generator<'_> {
 		}
 		// the values a `map` made: destroyed where the chain drops them
 		let made = match path {
-			"Iterator#filter" | "Iterator#map" => self
+			"Iterator#filter" | "Iterator#map" | "Iterator#toArray" => self
 				.receiver_node(callee)
 				.and_then(|receiver| self.made_items_drop(receiver)),
+			"Array#map" => match self.types.kind(self.type_of(n)) {
+				fa_analyzer::types::TypeKind::Collection(_, item, _) => self.drop_function(item),
+				_ => None,
+			},
 			_ => None,
 		};
 		if let Some(drop) = made {
 			return match path {
 				"Iterator#filter" => helper(self, "faFilterMade", vec![callback(self, 0, 1), drop]),
-				_ => {
+				"Iterator#map" => {
 					let held = self.helper("faHeld");
 					let function = callback(self, 0, 1);
 					Expr::primary(format!("{held}({}, {drop}).map({function})", receiver.text))
+				}
+				"Iterator#toArray" => helper(self, "faToArray", vec![drop]),
+				// a failing callback: the values made before it are destroyed
+				_ => {
+					let to_array = self.helper("faToArray");
+					let function = callback(self, 0, 2);
+					Expr::primary(format!("{to_array}({target}.values().map({function}), {drop})"))
 				}
 			};
 		}

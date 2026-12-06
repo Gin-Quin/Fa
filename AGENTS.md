@@ -203,11 +203,11 @@ assert_eq!(tree.to_string(), "function add = (a, b) => (a + b)");
 - Every recursion of the parser, and every link of a chain like `f()()`, counts in `context.depth` (see `parse_expression` and `parse_pattern`): deeper code is reported with `Context::skip_too_deep_code` instead of overflowing the stack, and the tree stays shallow enough for a recursive walk.
 
 ## Before Committing
-Always run these commands:
+Always run these commands (an agent with a role runs them before it hands over, as its role file says; its commits in between need the focused tests only):
 ```bash
 cargo fmt --all
 cargo clippy --workspace --all-targets
-cargo test --workspace
+just test    # what `cargo test --workspace` runs, the test binaries concurrently
 ```
 For changes to the JavaScript, TypeScript or Svelte code, also run:
 ```bash

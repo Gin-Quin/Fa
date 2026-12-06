@@ -627,7 +627,7 @@ fn copy_backend(root: &Path) {
 		}
 	}
 	let _ = std::fs::remove_dir_all(root.join("../.."));
-	for path in fingerprint::BACKEND {
+	for path in fingerprint::BACKEND.split_whitespace() {
 		copy(
 			&Path::new(env!("CARGO_MANIFEST_DIR")).join(path),
 			&root.join(path),

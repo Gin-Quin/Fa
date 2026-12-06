@@ -8,37 +8,20 @@ use std::path::{Path, PathBuf};
 /// `Cargo.lock` (the versions of inkwell and llvm-sys): the caches of units
 /// and of the runtime are keyed by facts, not by bitcode, so any edit of the
 /// backend invalidates them.
-pub const BACKEND: &[&str] = &[
-	"src",
-	"shim",
-	"runtime",
-	"build.rs",
-	"fingerprint.rs",
-	"../../Cargo.lock",
-];
+pub const BACKEND: &str = "src shim runtime build.rs fingerprint.rs ../../Cargo.lock";
 
-/// The code that turns a verified module into an object: the pre- and
+/// The code that turns a verified module into an object (the pre- and
 /// post-passes, the pipelines, the target machines, the object writer, the
-/// shim and the keys themselves. The cache of whole modules hashes the
-/// module's bitcode, which holds what the lowering and the runtime made.
-pub const EMISSION: &[&str] = &[
-	"src/compile.rs",
-	"src/optimize.rs",
-	"src/options.rs",
-	"src/target.rs",
-	"src/split.rs",
-	"src/units.rs",
-	"shim",
-	"build.rs",
-	"fingerprint.rs",
-	"../../Cargo.lock",
-];
+/// shim) and the keys: the cache of whole modules hashes the module's
+/// bitcode, which holds what the lowering and the runtime made.
+pub const EMISSION: &str = "src/compile.rs src/optimize.rs src/options.rs src/target.rs \
+	src/split.rs src/units.rs shim build.rs fingerprint.rs ../../Cargo.lock";
 
-/// A hash of the files under `paths` (files or folders relative to `root`)
-/// with their relative paths.
-pub fn fingerprint(root: &Path, paths: &[&str]) -> u64 {
+/// A hash of the files under `paths` (files or folders relative to `root`,
+/// separated by white space) with their relative paths.
+pub fn fingerprint(root: &Path, paths: &str) -> u64 {
 	let mut files = Vec::new();
-	for path in paths {
+	for path in paths.split_whitespace() {
 		collect_files(&root.join(path), &mut files);
 	}
 	files.sort();

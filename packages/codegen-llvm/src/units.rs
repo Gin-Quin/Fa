@@ -70,78 +70,73 @@ pub(crate) const EMISSION_VERSION: &str = concat!(
 );
 
 /// The identity of the LLVM this process runs: the GNU build identifier (a
-/// hash of the contents, computed by the linker) of the loaded object that
-/// holds LLVM's code, the shared library the loader selected or, linked
-/// statically, the executable. Read in memory once per process. None when
-/// that object has none, or off Linux: no cached object is then reused.
+/// hash of the contents, written by the linker) of the loaded object that
+/// defines LLVM, the shared library the loader selected or, linked
+/// statically, the executable; read in memory once per process. None
+/// without one, or off Linux: no object is then cached.
 pub(crate) fn loaded_llvm() -> Option<&'static [u8]> {
 	static IDENTITY: std::sync::OnceLock<Option<Vec<u8>>> = std::sync::OnceLock::new();
+	let fallback = llvm_sys::core::LLVMContextCreate as *const () as usize;
 	IDENTITY
-		.get_or_init(|| {
-			let fallback = llvm_sys::core::LLVMContextCreate as *const () as usize;
-			build_identifier(c"LLVMContextCreate", fallback)
-		})
+		.get_or_init(|| build_identifier(c"LLVMContextCreate", fallback))
 		.as_deref()
 }
 
 /// The GNU build identifier of the loaded object that defines `symbol`
-/// (where the loader bound it; at `fallback` when not exported).
+/// (where the loader bound it, else at `fallback`: not exported).
 #[cfg(target_os = "linux")]
 pub(crate) fn build_identifier(symbol: &std::ffi::CStr, fallback: usize) -> Option<Vec<u8>> {
-	struct Search {
-		address: usize,
-		identifier: Option<Vec<u8>>,
-	}
+	type Search = (usize, Option<Vec<u8>>);
 	unsafe extern "C" fn visit(
 		info: *mut libc::dl_phdr_info,
-		_: libc::size_t,
-		data: *mut libc::c_void,
+		_: usize,
+		search: *mut libc::c_void,
 	) -> libc::c_int {
-		// SAFETY: the loader gives the headers of a loaded object, and `data`
-		// is the search
-		let (info, search) = unsafe { (&*info, &mut *data.cast::<Search>()) };
+		// SAFETY: the loader gives a loaded object's headers; `search` is ours
+		let (info, (address, identifier)) = unsafe { (&*info, &mut *search.cast::<Search>()) };
 		let headers = unsafe { std::slice::from_raw_parts(info.dlpi_phdr, info.dlpi_phnum.into()) };
-		let offset = search.address.wrapping_sub(info.dlpi_addr as usize);
-		let segments = |kind| headers.iter().filter(move |header| header.p_type == kind);
-		if !segments(libc::PT_LOAD)
-			.any(|header| offset.wrapping_sub(header.p_vaddr as usize) < header.p_memsz as usize)
-		{
+		let at = |offset: usize| info.dlpi_addr as usize + offset;
+		if !headers.iter().any(|header| {
+			header.p_type == libc::PT_LOAD
+				&& address.wrapping_sub(at(header.p_vaddr as usize)) < header.p_memsz as usize
+		}) {
 			return 0;
 		}
-		for header in segments(libc::PT_NOTE) {
-			let start = info.dlpi_addr as usize + header.p_vaddr as usize;
+		for header in headers
+			.iter()
+			.filter(|header| header.p_type == libc::PT_NOTE)
+		{
+			let start = at(header.p_vaddr as usize) as *const u8;
 			// SAFETY: a note segment is mapped
-			let mut notes =
-				unsafe { std::slice::from_raw_parts(start as *const u8, header.p_memsz as usize) };
-			let padded = |size: usize| size.next_multiple_of(header.p_align.max(4) as usize);
-			while let [n0, n1, n2, n3, s0, s1, s2, s3, k0, k1, k2, k3, rest @ ..] = notes {
-				let name = u32::from_ne_bytes([*n0, *n1, *n2, *n3]) as usize;
-				let size = u32::from_ne_bytes([*s0, *s1, *s2, *s3]) as usize;
-				let description = rest.get(padded(name)..).unwrap_or_default();
-				// NT_GNU_BUILD_ID
-				if u32::from_ne_bytes([*k0, *k1, *k2, *k3]) == 3
-					&& rest.get(..name) == Some(b"GNU\0")
-				{
-					search.identifier = description.get(..size).map(<[u8]>::to_vec);
+			let mut notes = unsafe { std::slice::from_raw_parts(start, header.p_memsz as usize) };
+			let padded =
+				|size: u32| (size as usize).next_multiple_of(header.p_align.max(4) as usize);
+			while let Some((fields, rest)) = notes.split_first_chunk::<12>() {
+				let word =
+					|index: usize| u32::from_ne_bytes(fields[index * 4..][..4].try_into().unwrap());
+				let description = rest.get(padded(word(0))..).unwrap_or_default();
+				// NT_GNU_BUILD_ID, named `GNU`
+				if word(2) == 3 && rest.get(..word(0) as usize) == Some(b"GNU\0") {
+					*identifier = description.get(..word(1) as usize).map(<[u8]>::to_vec);
 				}
-				notes = description.get(padded(size)..).unwrap_or_default();
+				notes = description.get(padded(word(1))..).unwrap_or_default();
 			}
 		}
 		1
 	}
 	// SAFETY: a lookup by a null-terminated name
 	let bound = unsafe { libc::dlsym(libc::RTLD_DEFAULT, symbol.as_ptr()) };
-	let mut search = Search {
-		address: if bound.is_null() {
+	let mut search: Search = (
+		if bound.is_null() {
 			fallback
 		} else {
 			bound as usize
 		},
-		identifier: None,
-	};
-	// SAFETY: `visit` reads only the headers and notes the loader gives it
+		None,
+	);
+	// SAFETY: `visit` reads only the headers and the notes the loader gives it
 	unsafe { libc::dl_iterate_phdr(Some(visit), (&raw mut search).cast()) };
-	search.identifier
+	search.1
 }
 
 #[cfg(not(target_os = "linux"))]

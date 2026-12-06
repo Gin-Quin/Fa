@@ -17,9 +17,13 @@ fn fixture() -> PathBuf {
 	Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/c-library")
 }
 
-/// A scratch folder of this test binary.
+/// A scratch folder of this test binary, apart from those of
+/// `packages/codegen-llvm/tests/c_library.rs` (same names, same
+/// `CARGO_TARGET_TMPDIR`), which may run at the same time.
 fn scratch(name: &str) -> PathBuf {
-	let directory = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+	let directory = Path::new(env!("CARGO_TARGET_TMPDIR"))
+		.join("fa-c-library")
+		.join(name);
 	let _ = fs::remove_dir_all(&directory);
 	fs::create_dir_all(&directory).unwrap();
 	directory

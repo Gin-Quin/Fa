@@ -2592,7 +2592,11 @@ impl Walker<'_> {
 	}
 
 	/// A kept task starts: it is pending until awaited, cancelled or dropped.
-	fn add_task(&mut self, n: NodeId, borrow: Borrow) {
+	/// Walked again (a loop's round), it keeps its holder.
+	fn add_task(&mut self, n: NodeId, mut borrow: Borrow) {
+		if let Some(walked) = self.tasks.borrows.get(&n) {
+			borrow.holder = walked.holder;
+		}
 		self.tasks.borrows.insert(n, borrow);
 		if self.body.flow.reachable && !self.body.flow.tasks.contains(&n) {
 			self.body.flow.tasks.push(n);
@@ -2605,13 +2609,6 @@ impl Walker<'_> {
 	/// followed once.
 	fn task_starts(&self, n: NodeId) -> Vec<NodeId> {
 		self.tasks_from(vec![n], Vec::new())
-	}
-
-	/// The `start` nodes of the tasks a local holds: those of its
-	/// declaration's value (a `start`, a call, another task, a block…) and
-	/// of the values assigned to it.
-	fn starts_of_symbol(&self, symbol: SymbolId) -> Vec<NodeId> {
-		self.tasks_from(Vec::new(), vec![symbol])
 	}
 
 	fn tasks_from(&self, mut stack: Vec<NodeId>, mut symbols: Vec<SymbolId>) -> Vec<NodeId> {
@@ -2678,36 +2675,101 @@ impl Walker<'_> {
 	}
 
 	/// The end of a block (decision of the second analyzer review): the
-	/// tasks bound in it are cancelled and waited for, so their borrows end
-	/// (structured tasks). A task that is the block's value leaves it.
+	/// tasks whose holder is in it are cancelled and waited for, so their
+	/// borrows end (structured tasks). A task that is the block's value
+	/// leaves it first.
 	pub(super) fn end_block_tasks(&mut self, scope: ScopeId, value: Option<NodeId>) {
 		// what it borrows must outlive the block (E3l); a function's body is
 		// left by its function's exit (`task_returned`)
 		let body = self.body.functions.last().map(|cx| cx.scope);
 		if let Some(value) = value.filter(|_| Some(scope) != body) {
+			let around = self.a.symbols.scope(scope).parent;
+			self.hold_tasks(value, self.arrival(value, around), false);
 			self.task_leaves(self.strip_groups(value), scope, Exit::Block);
 		}
-		if self.body.flow.tasks.is_empty() {
+		let ended: Vec<NodeId> = (self.body.flow.tasks.iter().copied())
+			.filter(
+				|start| match self.tasks.borrows.get(start).map(|borrow| borrow.holder) {
+					Some(Holder::Scope(holder)) => self.scope_chain(holder).any(|id| id == scope),
+					_ => false,
+				},
+			)
+			.collect();
+		self.end_tasks(&ended);
+	}
+
+	/// A scope and the scopes around it, innermost first.
+	fn scope_chain(&self, scope: ScopeId) -> impl Iterator<Item = ScopeId> + '_ {
+		std::iter::successors(Some(scope), |&id| self.a.symbols.scope(id).parent)
+	}
+
+	/// The holder of the tasks `value` designates goes to the scope `holder`
+	/// (`None`: outside the function) if it lives longer: the innermost scope
+	/// holding both. Only a store into a `Task` local, whose tasks are
+	/// followed wherever they go, places an unplaced task (a temporary given
+	/// to a call never ends by scope).
+	fn hold_tasks(&mut self, value: NodeId, holder: Option<ScopeId>, place: bool) {
+		if !(self.s.types).may_carry_task(self.type_of(self.strip_groups(value))) {
 			return;
 		}
-		let kept = value
-			.map(|value| self.strip_groups(value))
-			.and_then(|value| match self.a.resolution(value) {
-				Resolution::Local(symbol) => Some(symbol),
-				_ => None,
-			});
-		let symbols = self.a.symbols.scope(scope).symbols.clone();
-		for symbol in symbols {
-			if Some(symbol) != kept {
-				self.end_task_borrow(symbol);
+		for start in self.task_starts(value) {
+			let Some(current) = self.tasks.borrows.get(&start).map(|borrow| borrow.holder) else {
+				continue;
+			};
+			let raised = match (current, holder) {
+				(Holder::Outside, _) | (_, None) => Holder::Outside,
+				(Holder::Unplaced, Some(_)) if !place => continue,
+				(Holder::Unplaced, Some(scope)) => Holder::Scope(scope),
+				(Holder::Scope(current), Some(scope)) => {
+					let around: Vec<ScopeId> = self.scope_chain(current).collect();
+					Holder::Scope(
+						self.scope_chain(scope)
+							.find(|id| around.contains(id))
+							.unwrap_or(current),
+					)
+				}
+			};
+			if let Some(borrow) = self.tasks.borrows.get_mut(&start) {
+				borrow.holder = raised;
 			}
 		}
 	}
 
-	/// A task that ends (awaited, cancelled): its borrows end.
-	fn end_task_borrow(&mut self, task: SymbolId) {
-		let starts = self.starts_of_symbol(task);
-		self.body.flow.tasks.retain(|start| !starts.contains(start));
+	/// Where the value of `node` (a block's last statement, a loop) goes:
+	/// held by `scope`, the scope around, when the code there stores it (a
+	/// declaration, an assignment), maybe through a group, a `do`, a branch
+	/// or a block's value; outside otherwise (a call's argument, an operand:
+	/// not followed).
+	fn arrival(&self, mut node: NodeId, scope: Option<ScopeId>) -> Option<ScopeId> {
+		while let Some(parent) = self.parent(node) {
+			match self.view(parent) {
+				View::Declaration { .. } => return scope,
+				View::Assignment { value, .. } if value == Some(node) => return scope,
+				View::Group(_) | View::Do(_) | View::Loop(_) => {}
+				View::If { condition, .. } if condition != node => {}
+				View::When { subject, .. } if subject != node => {}
+				View::Block { statements } if statements.last() == Some(node) => {}
+				_ => return None,
+			}
+			node = parent;
+		}
+		None
+	}
+
+	/// A local declared with a value: a store into its root.
+	pub(crate) fn task_declared(&mut self, symbol: SymbolId, value: NodeId) {
+		self.hold_stored(value, symbol);
+	}
+
+	/// The tasks of `value` stored into a place of `root`: held by its scope
+	/// if it is a `Task` local (whose tasks `tasks_from` follows), outside
+	/// the function otherwise (a parameter, a module value, or a value whose
+	/// later moves aren't followed: a collection, an optional…).
+	fn hold_stored(&mut self, value: NodeId, root: SymbolId) {
+		let declared = self.a.symbols.symbol(root);
+		let followed = matches!(self.s.types.kind(declared.ty), TypeKind::Task(..))
+			&& self.is_function_local(root);
+		self.hold_tasks(value, followed.then_some(declared.scope), true);
 	}
 
 	/// The name of the task started at `start`, for messages.
@@ -2811,6 +2873,7 @@ impl Walker<'_> {
 	/// parameters it borrows are the function's fact (`result_borrows`).
 	pub(super) fn task_returned(&mut self, value: NodeId) {
 		if let Some(scope) = self.body.functions.last().map(|cx| cx.scope) {
+			self.hold_tasks(value, None, false);
 			self.task_leaves(value, scope, Exit::Function);
 		}
 	}
@@ -2827,6 +2890,7 @@ impl Walker<'_> {
 			.filter_map(|&place| self.place_symbol(place))
 			.collect();
 		for root in roots {
+			self.hold_stored(value, root);
 			let declared = self.a.symbols.symbol(root);
 			if matches!(self.s.types.kind(declared.ty), TypeKind::Task(..)) {
 				let starts = self.task_starts(value);
@@ -2932,8 +2996,11 @@ impl Walker<'_> {
 
 	/// `break value` of a task: it leaves the scopes inside the loop's.
 	pub(super) fn task_breaks(&mut self, value: NodeId) {
-		let outer = self.body.loops.last().map(|cx| cx.scope);
-		if let Some(inside) = outer.and_then(|outer| self.scope_inside(outer)) {
+		let Some((outer, node)) = self.body.loops.last().map(|cx| (cx.scope, cx.node)) else {
+			return;
+		};
+		self.hold_tasks(value, self.arrival(node, Some(outer)), false);
+		if let Some(inside) = self.scope_inside(outer) {
 			self.task_leaves(self.strip_groups(value), inside, Exit::Block);
 		}
 	}
@@ -3067,6 +3134,21 @@ pub(crate) struct Borrow {
 	copied: Vec<PlaceId>,
 	/// A call into a cycle not yet settled: the arguments it may use.
 	cycle: Vec<CycleArgument>,
+	/// The longest-lived value that may hold it: its borrows end with it.
+	holder: Holder,
+}
+
+/// What holds a kept task (`Walker::hold_tasks`); it only rises.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Holder {
+	/// Nothing yet (a temporary given to a call): it never ends by scope.
+	#[default]
+	Unplaced,
+	/// A value declared in this scope: it ends with the scope.
+	Scope(ScopeId),
+	/// A value outside the function (a parameter, a module value, the
+	/// function's result).
+	Outside,
 }
 
 /// The fixes of `CONC018` at each exit (`Walker::task_leaves`).

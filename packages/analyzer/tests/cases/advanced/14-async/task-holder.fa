@@ -1,0 +1,63 @@
+-- design/decisions.md, "Task holders": a task's borrows end with the
+-- longest-lived value that may hold it (twins in `task-holder-errors.fa`)
+async function upload = (scores: Array<Integer>): Integer => {
+	await Task.yield()
+	scores.length
+}
+-- awaited in its block
+async function awaitedInBlock = (): Integer => {
+	mutable scores = [1, 2, 3]
+	let count = do {
+		let task = start upload(scores)
+		await task
+	}
+	scores.push(4)
+	count + scores.length
+}
+console.log(await awaitedInBlock())                    -- prints: 7
+-- the value of a block, declared outside it, awaited before the write
+async function blockValue = (): Integer => {
+	mutable scores = [1, 2, 3]
+	let task = do { start upload(scores) }
+	let count = await task
+	scores.push(4)
+	count + scores.length
+}
+console.log(await blockValue())                        -- prints: 7
+-- declared in a loop's body: it ends with each round
+async function declaredInLoop = (): Integer => {
+	mutable scores = [1, 2, 3]
+	for _index in 0..2 {
+		let _task = start upload(scores)
+	}
+	scores.push(4)
+	scores.length
+}
+console.log(await declaredInLoop())                    -- prints: 4
+-- moved out of an inner block, then the outer one ends
+async function movedOutThenEnded = (): Integer => {
+	mutable scores = [1, 2, 3]
+	do {
+		let _outer = do {
+			let task = start upload(scores)
+			task
+		}
+	}
+	scores.push(4)
+	scores.length
+}
+console.log(await movedOutThenEnded())                 -- prints: 4
+-- a loop's `break` value, awaited before the write
+async function breakAwaited = (): Integer => {
+	mutable scores = [1, 2, 3]
+	let count = do {
+		let task = loop {
+			let inner = start upload(scores)
+			break inner
+		}
+		await task
+	}
+	scores.push(4)
+	count + scores.length
+}
+console.log(await breakAwaited())                      -- prints: 7

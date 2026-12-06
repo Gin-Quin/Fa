@@ -178,7 +178,7 @@ pub enum ChainAction {
 
 `Domain` = `Integer(ComputeType)`, `Float`, `BigInteger`, `Text`, `Fields` (the union and difference of field sets, which the native engine and the compile-time lowering both special-case: `arith.rs:141`, `comptime/lower.rs:1071`), `OfParameter(ParamId)` (§2.2).
 
-**`Compare`, said once**: `first` is evaluated; then, for each pair in order, its operand is evaluated **exactly once**, compared with the value before it, and the chain stops at the first comparison that is false. A middle operand is one evaluation with two uses. The compile-time lowering evaluates it twice today (`comptime/lower.rs:1159`–1176; the review's `evaluation-once.test.fa` fails: 2 calls for 1).
+**`Compare`, said once**: `first` is evaluated; then, for each pair in order, its operand is evaluated **exactly once**, compared with the value before it, and the chain stops at the first comparison that is false. A middle operand is one evaluation with two uses: `lower/compare.rs`, read by the three engines (tasks 7 to 9; the compile-time lowering evaluated it twice before them).
 
 ### 1.6 Calls (2 forms)
 
@@ -707,10 +707,13 @@ Last pass (second review, then the lead's closing instruction): this section lis
 - *Lines.* `lower/` +50; compile time +15, −20.
 - *Red before.* `compare-once.test.fa` (the comparison half of the review's `evaluation-once.test.fa`: 2 calls for 1 on the trunk), and a false-prefix probe (`3 < middle() < 1 < never()`: `never` is not called).
 - *Gate.* `fa check` exits 0 on both; the hand-written dump of a three-operand comparison. *Depends on.* Task 4.
+- *Done* (forms-compare, 2026-12-06): `lower/compare.rs`; `tests/cases/comptime/compare-once.fa`, `tests/forms/compare-three-operands.forms`.
 
 **8. The JavaScript generator reads `Compare`.** `comparison_chain` (`generate/expressions.rs:461`). Lines +15, −20. Red before: the twin case with `-- prints:` fails when the middle operand is duplicated by hand. Gate: goldens identical; the function is unmarked if task 1 marked it. Depends on 7.
+- *Done* (forms-compare, 2026-12-06): goldens identical; the twin is `tests/cases/flow/comparison-chain-once.fa`.
 
 **9. The LLVM generator reads `Compare`.** `arith.rs:1435`. Lines +15, −20. Red before: the same twin on the native target. Gate: the IR oracle identical. Depends on 3 and 7. **Tasks 7 to 9 land as one batch**, and record `slice 9a` for the three engines.
+- *Done* (forms-compare, 2026-12-06): IR byte-identical on the 26 inputs; `slice 9a` recorded for the three engines.
 
 **10. A direct call of a function of the program evaluates its arguments in written order, at compile time** (first task of the batch `Call`, direct calls).
 - *Scope.* `Call::evaluations` and `parameters` for a `Callee::Function` whose arguments are `Given` or `Receiver`, synchronous. Out of scope, and still routed by the code that exists (the form answers "not this slice" for them): a value callee, variadic arguments, reference arguments, omitted parameters, `start`. `arguments` (`comptime/lower.rs:2482`–2525) evaluates the first list into slots and passes the second.

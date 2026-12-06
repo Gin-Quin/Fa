@@ -65,7 +65,7 @@ Answer at once when the specification or a decision settles it (quote it). Other
 1. `bench-land.sh <task> <branch>` (fetches the branch into `/home/castor/projects/fa`).
 2. `git switch -c integrate/<letter> main`, `git merge --no-ff <branch>`.
 3. Conflicts in `design/*.md` records: `python3 /home/castor/fa-lead/bin/keep-both.py design/decisions.md design/todo.md` (records only; read the result). **A conflict in code goes back to an engineer** (the later branch's, or a fresh one) who resolves it by understanding both sides, with one review round. A list conflict (two fixtures added to one list) is resolved by hand.
-4. Never start the validation before the merge commit exists (`git status` clean). Then `bin/validate-integration.sh <letter>` (`FA_TEST_JOBS=4` while engineers build, 6 when alone; `FULL_TIERS="reference strings"` for ownership, native or string changes). Rerun any 20-second timeout alone before believing it; a real failure from the interaction of two branches is fixed (test data by you, code by an engineer).
+4. Never start the validation before the merge commit exists (`git status` clean). Then `bin/validate-integration.sh <letter>` (`FA_TEST_JOBS=4` while engineers build, 6 when alone; `FULL_TIERS="reference strings"` for ownership, native or string changes). A timeout is a real failure until shown otherwise (the limits follow the load since 2026-12-06): rerun it alone to tell a hang from a slow machine; a real failure from the interaction of two branches is fixed (test data by you, code by an engineer).
 5. `git merge --ff-only integrate/<letter>` on `main`, a journal entry, delete the branches, `bench-drop.sh`, increment the merge counter in `STATE.md`.
 
 ## The cleanup architect, every 20 merges
@@ -99,4 +99,4 @@ When the owner sets a stop time: no new task within about 4 hours of it (a task 
 - Integrations find what branches alone can't: validate each landing, and give engineers the LLVM programs and the formatter corpus in their gate.
 - Give a reviewer the code and the specification, not your opinion.
 - Read the result of a command, not its tail (conflict markers were once committed).
-- Validations under load fail on 20-second limits: rerun the failing case alone before believing or dismissing it.
+- Validations under load used to fail on constant 20-second limits (wave J measured 5 of 26); the limits now follow the load, so a timeout deserves a look: rerun it alone before believing or dismissing it.

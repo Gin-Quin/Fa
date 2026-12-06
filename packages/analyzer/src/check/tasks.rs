@@ -1855,20 +1855,21 @@ impl Walker<'_> {
 			if required {
 				self.report_detached_use(n, "a requirement".to_string(), GIVE_OWNED_VALUES);
 			}
-			let mut copies = Vec::new();
-			for value in arguments {
-				let value = self.strip_groups(value);
+			let mut values: Vec<NodeId> = arguments
+				.into_iter()
+				.map(|value| self.strip_groups(value))
+				.collect();
+			values.sort_by_key(|value| self.tree.spans[value.index()].start);
+			for &value in &values {
 				// the functions given outlive the statement: they escape, and
 				// keep the callbacks of the function they come from (callbacks.rs)
 				self.escape(value, n);
-				if self.read_local(value).is_some() {
-					// copied, moved at its last use (moves.rs, foreign.rs)
-					self.note_copy_site(value);
-					copies.push((value, false));
-				}
 			}
+			// copied, or moved by the store's rule (moves.rs, foreign.rs)
+			let rule = "the arguments of a detached `start` are taken";
+			self.note_ordered_stores(&values, ("argument", rule));
 			if let Some(info) = self.a.starts.get_mut(&n) {
-				info.copies = copies;
+				info.copies = values.into_iter().map(|value| (value, false)).collect();
 			}
 			return;
 		}

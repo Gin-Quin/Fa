@@ -308,11 +308,21 @@ impl Walker<'_> {
 				_ => Some(item),
 			})
 			.collect();
+		self.note_ordered_stores(&values, ("item", "the items of a literal are stored"));
+	}
+
+	/// Values stored in the order they are written (the items of a literal,
+	/// the arguments of a detached `start`): each takes what it holds that
+	/// can't be copied, and a later one can't use what an earlier one took.
+	/// `(value, rule)` name them in the diagnostic.
+	pub(crate) fn note_ordered_stores(
+		&mut self,
+		values: &[NodeId],
+		(value_name, rule): (&str, &str),
+	) {
 		for (index, &value) in values.iter().enumerate() {
 			let mark = self.taken_mark();
 			self.note_copy_site(value);
-			// the items are stored in the order they are written: a later
-			// one can't use what this one took
 			let taken = self.taken_since(mark);
 			if taken.is_empty() {
 				continue;
@@ -321,7 +331,7 @@ impl Walker<'_> {
 				if let Some(read) = self.use_of_places(later, &taken) {
 					let text = self.tree.text(read.index()).to_string();
 					let message = format!(
-						"`{text}` is used after the item on line {} took it: the items of a literal are stored in the order they are written, and its value can't be copied; use it before that item",
+						"`{text}` is used after the {value_name} on line {} took it: {rule} in the order they are written, and its value can't be copied; use it before that {value_name}",
 						self.line_of(value)
 					);
 					let diagnostic = self.diagnostic(
@@ -575,8 +585,12 @@ impl Walker<'_> {
 	}
 
 	/// The first node of `node` that uses one of `places`, a part of one or
-	/// a whole holding one; a field access designating another place is not.
+	/// a whole holding one (a local function, what it captures); a field
+	/// access designating another place is not.
 	pub(crate) fn use_of_places(&mut self, node: NodeId, places: &[PlaceId]) -> Option<NodeId> {
+		if self.captures_places(node, places) {
+			return Some(node);
+		}
 		match self.designates_places(node, places) {
 			Some(true) => Some(node),
 			Some(false) => None,
@@ -605,6 +619,34 @@ impl Walker<'_> {
 			})
 		});
 		(overlaps || !designated.is_empty()).then_some(overlaps)
+	}
+
+	/// Whether `node` names a local function capturing one of `places` or
+	/// what holds one (it reads them when it runs).
+	fn captures_places(&mut self, node: NodeId, places: &[PlaceId]) -> bool {
+		let Some(symbol) = self.read_local(node) else {
+			return false;
+		};
+		if self.a.symbols.symbol(symbol).kind != SymbolKind::Function {
+			return false;
+		}
+		let Some(info) =
+			(self.direct_function(symbol)).and_then(|function| self.a.functions.get(&function))
+		else {
+			return false;
+		};
+		for capture in info.captures.clone() {
+			for root in self.owner_roots(capture) {
+				let place = self.places.symbol(root);
+				if places
+					.iter()
+					.any(|&taken| self.places.is_at_or_below(taken, place))
+				{
+					return true;
+				}
+			}
+		}
+		false
 	}
 
 	/// Visits the values a stored value may result in, each stored as if

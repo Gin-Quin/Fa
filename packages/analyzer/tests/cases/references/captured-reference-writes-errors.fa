@@ -118,11 +118,11 @@ function refusedDetached = (points: Array<Point>) mutates points => {
 		}
 	}
 }
--- a field reference into a local is copied by the escaping closure: its write is lost
+-- a field reference into a local is a reference the escaping closure doesn't copy (`MEM004`, `captured-field-reference-errors.fa`), and its write is lost
 function fieldWrite = (): Reader => {
 	mutable holder = { point = Point { x = 1, y = 2 } }
 	use point = holder.point
-	Reader { read = () => {
+	Reader { read = () => { -- error: MEM004
 		point.x += 5 -- error: REF021
 		point.x
 	} }
@@ -151,7 +151,7 @@ function bump = (point: Point) mutates point.x => {
 function helperWrite = (): Reader => {
 	mutable holder = { point = Point { x = 1, y = 2 } }
 	use point = holder.point
-	Reader { read = () => {
+	Reader { read = () => { -- error: MEM004
 		bump(point) -- error: REF021
 		point.x
 	} }
@@ -181,7 +181,7 @@ function joinedAlias = (values: Array<Integer>): Reader throws IndexError mutate
 function fieldAlias = (): Reader => {
 	mutable holder = { point = Point { x = 1, y = 2 } }
 	use point = holder.point
-	Reader { read = () => {
+	Reader { read = () => { -- error: MEM004
 		use field = point.x
 		field += 1 -- error: REF021
 		point.x
@@ -241,7 +241,7 @@ for first in moduleValues {
 }
 for index in 0..1 {
 	use point = moduleHolder.point
-	moduleReaders.push(Reader { read = () => {
+	moduleReaders.push(Reader { read = () => { -- error: MEM004
 		use field = point.x
 		field += index -- error: REF021
 		point.x

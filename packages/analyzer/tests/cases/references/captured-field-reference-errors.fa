@@ -1,0 +1,55 @@
+-- An escaping closure can't keep a reference into a field of a local record it doesn't copy (`MEM004`), as for a collection element: a reference whose value isn't loaded, or any reference it reads through a local function declared outside it
+type Callback = () => Integer
+type TextReader = { read: () => String }
+type Point = { x: Integer, y: Integer }
+type Reader = { read: () => Integer }
+-- read through a local function declared outside the closure: JavaScript read 20 there, LLVM 10
+function transitive = (): Callback => {
+	mutable values = { first = 10 }
+	use first = values.first
+	function read = (): Integer => first
+	let holder = { read = () => read() }
+	values.first = 20
+	holder.read -- error: MEM004
+}
+function deeper = (): Callback => {
+	let holder = { first = 10 }
+	use first = holder.first
+	function read = (): Integer => first
+	function twice = (): Integer => read() * 2
+	() => twice() -- error: MEM004
+}
+-- a `String` field
+function text = (): TextReader => {
+	mutable holder = { name = "a name built at run time", count = 1 }
+	holder.name = "{holder.name} {holder.count}"
+	use name = holder.name
+	TextReader { read = () => name } -- error: MEM004
+}
+-- a record field: the write is lost too
+function written = (): Reader => {
+	mutable holder = { point = Point { x = 1, y = 2 } }
+	use point = holder.point
+	Reader { read = () => { -- error: MEM004
+		point.x += 5 -- error: REF021
+		point.x
+	} }
+}
+-- a field of a field, and a `use` of a `use`
+function nested = (): TextReader => {
+	mutable holder = { inner = { name = "inner", count = 2 } }
+	use name = holder.inner.name
+	TextReader { read = () => name } -- error: MEM004
+}
+function chained = (): TextReader => {
+	mutable holder = { inner = { name = "inner", count = 2 } }
+	use inner = holder.inner
+	use name = inner.name
+	TextReader { read = () => name } -- error: MEM004
+}
+-- a field holding a collection
+function structure = (): Reader => {
+	mutable holder = { items = [1, 2, 3] }
+	use items = holder.items
+	Reader { read = () => items.length } -- error: MEM004
+}

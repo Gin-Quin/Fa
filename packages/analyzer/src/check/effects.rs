@@ -35,7 +35,7 @@ use crate::flow::{Identity, PlaceRoot, Step};
 use crate::ids::{EffectSetId, NodeId, PathId, PlaceId, SymbolId, TypeId};
 use crate::symbols::{Resolution, ScopeKind, SymbolKind};
 use crate::syntax::{self, ArithOp, View};
-use crate::types::{CollKind, ConstValue, PathRoot, PathStep, TypeKind};
+use crate::types::{CollKind, ConstValue, PathRoot, PathStep, TypeFlags, TypeKind};
 
 /// A captured place changed by a function literal, recorded where it is
 /// created (`BodyCx::value_changes`).
@@ -1898,6 +1898,19 @@ impl Walker<'_> {
 						self.note_copy_site(source);
 					}
 				}
+				// a lambda's changes of its items, the receiver's (`lambda_argument_effects`)
+				let mut arguments = info.arguments.clone();
+				arguments.extend(receiver.map(|_| Argument::Receiver(callee)));
+				for (path, invalidates) in self.lambda_argument_effects(&arguments) {
+					let call = (n, name.as_str());
+					for (place, base, argument) in
+						self.substitute_effect_places(path, &arguments, receiver, call)
+					{
+						if self.check_mutable_argument(base, argument, &name, true) {
+							changed.push((place, invalidates, Some(argument)));
+						}
+					}
+				}
 				// a value stored into a collection (its closures escape where the
 				// built-in keeps its argument: `ParamSig::callback`)
 				if crate::builtins::effects::stores_arguments(path) {
@@ -1918,11 +1931,13 @@ impl Walker<'_> {
 					let (m, i) = self.s.types.effects(sig_effects);
 					(m.to_vec(), i.to_vec())
 				};
-				let paths: Vec<(PathId, bool)> = mutates
+				let mut paths: Vec<(PathId, bool)> = mutates
 					.into_iter()
 					.map(|path| (path, false))
 					.chain(invalidates.into_iter().map(|path| (path, true)))
 					.collect();
+				let declared = paths.len();
+				paths.extend(self.lambda_argument_effects(&info.arguments));
 				// the declared type of each path, in the callee
 				let callee_params: Vec<TypeId> = match info.callee {
 					Callee::Function(declaration) => self
@@ -1957,7 +1972,8 @@ impl Walker<'_> {
 				for (position, (path, invalidates)) in paths.into_iter().enumerate() {
 					let places =
 						self.substitute_effect_places(path, &info.arguments, receiver, (n, &name));
-					if places.is_empty() {
+					// a lambda's change of a temporary is seen by the lambda
+					if places.is_empty() && position < declared {
 						self.temporary_mutated(path, &info.arguments, &name);
 					}
 					for (place, base, argument) in places {
@@ -2156,6 +2172,65 @@ impl Walker<'_> {
 		for declaration in closures {
 			self.apply_closure_effects(declaration, n);
 		}
+	}
+
+	/// The effects of the lambdas given to a call on their own parameters,
+	/// as paths of the callee ("Functions as parameters": they become effects
+	/// of the call): on every argument whose type is the parameter's, the
+	/// same path; on one that may hold a value of it, the whole argument.
+	fn lambda_argument_effects(&mut self, arguments: &[Argument]) -> Vec<(PathId, bool)> {
+		let types: Vec<Option<TypeId>> = (arguments.iter())
+			.map(|argument| match argument {
+				Argument::Given(node) => Some(self.type_of(*node)),
+				Argument::Receiver(callee) => self.callee_receiver_type(*callee),
+				_ => None,
+			})
+			.collect();
+		let mut paths = Vec::new();
+		for argument in arguments {
+			let Argument::Given(value) = argument else {
+				continue;
+			};
+			let lambda = self.strip_groups(*value);
+			let (Some(&(inferred, _)), Some(function)) =
+				(self.lambda_effects.get(&lambda), self.a.function(lambda))
+			else {
+				continue;
+			};
+			let params: Vec<TypeId> = (function.params.iter())
+				.map(|param| self.a.symbols.symbol(param.symbol).ty)
+				.collect();
+			let (mutates, invalidates) = self.s.types.effects(inferred);
+			let effects: Vec<(PathId, bool)> = (mutates.iter().map(|&path| (path, false)))
+				.chain(invalidates.iter().map(|&path| (path, true)))
+				.collect();
+			for (path, invalidates) in effects {
+				let (data, steps) = self.s.types.path_data(path);
+				let steps = steps.to_vec();
+				let PathRoot::Param(index) = data.root else {
+					continue;
+				};
+				let Some(&param) = params.get(index as usize) else {
+					continue;
+				};
+				for (position, &ty) in types.iter().enumerate() {
+					let Some(ty) = ty else {
+						continue;
+					};
+					let types = &self.s.types;
+					let steps = if ty == param && !types.flags(ty).contains(TypeFlags::RECURSIVE) {
+						&steps[..]
+					} else if types.holds(ty, TypeFlags::empty(), &mut |part| part == param) {
+						&[]
+					} else {
+						continue;
+					};
+					let root = PathRoot::Param(position as u16);
+					paths.push((self.s.types.path(root, steps), invalidates));
+				}
+			}
+		}
+		paths
 	}
 
 	/// The effects of a closure (a local function by declaration, a

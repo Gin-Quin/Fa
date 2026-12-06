@@ -36,11 +36,18 @@ function throwing = () throws IndexError => {
 	try apply(lists, (lists) => { lists.other.push(try lists.text[5]) })
 	console.log(lists.other.length)
 }
+function builtinReads = () throws IndexError => {
+	mutable all = [Lists { text = [1], other = [2] }]
+	use first = try all[0].other[0]
+	let sizes = all.map((lists) => lists.other.length)
+	console.log(first + try sizes[0])
+}
 reads() catch _error => console.log("error")
 otherField() catch _error => console.log("error")
 unrelatedArgument() catch _error => console.log("error")
 namedFunction() catch _error => console.log("error")
 throwing() catch _error => console.log("error")
+builtinReads() catch _error => console.log("error")
 -- prints: 1
 -- prints: 2
 -- prints: 1
@@ -49,3 +56,4 @@ throwing() catch _error => console.log("error")
 -- prints: 1
 -- prints: 2
 -- prints: error
+-- prints: 3

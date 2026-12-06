@@ -52,9 +52,20 @@ function immutableArgument = () => {
 	let lists = Lists { text = [1], other = [2] }
 	apply(lists, (lists) => { lists.other.clear() }) -- error: EFF007
 }
+function builtinCallback = () throws IndexError => {
+	mutable all = [Lists { text = [1], other = [2] }]
+	use first = try all[0].other[0]
+	let sizes = all.map((lists) => {
+		lists.other.clear()
+		lists.other.length
+	})
+	console.log(first) -- error: REF001
+	console.log(sizes.length)
+}
 direct() catch _error => console.log("error")
 bothArguments() catch _error => console.log("error")
 containing() catch _error => console.log("error")
 nested() catch _error => console.log("error")
 receiver() catch _error => console.log("error")
 immutableArgument()
+builtinCallback() catch _error => console.log("error")

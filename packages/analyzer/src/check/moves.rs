@@ -31,7 +31,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::{SmallVec, smallvec};
 
 use self::graph::Graph;
-use crate::analysis::{Argument, NodeFlags, PatternBinding};
+use crate::analysis::{Argument, Callee, NodeFlags, PatternBinding};
 use crate::check::Walker;
 use crate::flow::Step;
 use crate::ids::{NodeId, PlaceId, ScopeId, SymbolId, TypeId};
@@ -335,20 +335,34 @@ impl Walker<'_> {
 		}
 	}
 
-	/// A function a call runs (its callee, a function given to it, a lambda
-	/// written as an argument) runs inside it, after the call took its
-	/// arguments (`value` took the places `taken`): what it reads of them, or
-	/// what a local function it calls captures of them, is a read after a
-	/// move (`MEM002`), whatever the positions of the arguments.
-	pub(crate) fn refuse_reads_after_taking(
-		&mut self,
-		call: NodeId,
-		value: NodeId,
-		taken: &[PlaceId],
-	) {
-		let (Some(info), View::Call { callee, .. }) =
-			(self.a.calls.get(&call).cloned(), self.view(call))
-		else {
+	/// After a call: a function it runs (its callee, a function given to
+	/// it, a lambda written as an argument) runs inside it, after the call
+	/// evaluated and took its arguments, so what it reads of a value taken in
+	/// the call (an argument it consumes, `reduce`'s initial value, what an
+	/// argument's evaluation took) is a read after a move (`MEM002`),
+	/// whatever the positions of the arguments; so is a local it reaches
+	/// through a local function it calls, by the locals they capture.
+	pub(crate) fn refuse_reads_after_taking(&mut self, call: NodeId) {
+		let span = self.span(call);
+		let within = |walker: &Self, node: NodeId| {
+			let inner = walker.span(node);
+			span.start <= inner.start && inner.end <= span.end
+		};
+		let mut taken: SmallVec<[(PlaceId, NodeId); 2]> = (self.body.flow.moved_fields.iter())
+			.filter(|&&(_, node)| within(self, node))
+			.copied()
+			.collect();
+		for index in 0..self.body.flow.consumed.len() {
+			let (symbol, node) = self.body.flow.consumed[index];
+			if within(self, node) {
+				taken.push((self.places.symbol(symbol), node));
+			}
+		}
+		let (false, Some(info), View::Call { callee, .. }) = (
+			taken.is_empty() || !self.body.flow.reachable,
+			self.a.calls.get(&call).cloned(),
+			self.view(call),
+		) else {
 			return;
 		};
 		let mut functions = self.called_closures(callee, &info);
@@ -362,33 +376,100 @@ impl Walker<'_> {
 				.filter(|&value| matches!(self.view(value), View::Lambda { .. }));
 			functions.extend(lambdas.collect::<SmallVec<[NodeId; 2]>>());
 		}
-		for function in functions {
-			// what it reads itself, by place; what the local functions it
-			// calls read, by the locals they capture
-			let read = self.use_of_places(function, taken).or_else(|| {
-				let reached = self.called_captures.get(&function)?;
-				reached.iter().find_map(|&(symbol, _)| {
-					let place = self.places.symbol(symbol);
-					(taken.iter())
-						.any(|&taken| self.places.is_at_or_below(taken, place))
-						.then_some(function)
-				})
-			});
-			let Some(read) = read.filter(|_| self.reported_once.insert((call, "MEM002"))) else {
-				continue;
-			};
-			let text = match read == function {
-				true => "a local function it calls".to_string(),
-				false => format!("`{}`", self.tree.text(read.index())),
-			};
-			let message = format!(
-				"{text} reads what this call took (`{}`): a function the call runs (a lambda given to it, a local function) runs after the call took its arguments, and that value can't be copied; read what you need before the call (`let`), or give the call another value",
-				self.tree.text(value.index())
-			);
-			let diagnostic =
-				self.diagnostic(&crate::diagnostics::codes::advanced::MEM002, read, message);
-			self.report_flow(diagnostic);
-			return;
+		for (place, value) in taken {
+			for &function in &functions {
+				// the callee evaluates only the defaults its call doesn't give
+				let arguments = match info.callee {
+					Callee::Function(declaration) if declaration == function => &info.arguments[..],
+					_ => &[],
+				};
+				let read = self.read_when_run(function, place, arguments).or_else(|| {
+					let reached = self.called_captures.get(&function)?;
+					reached.iter().find_map(|&(symbol, _)| {
+						let captured = self.places.symbol_place(symbol)?;
+						self.places
+							.is_at_or_below(place, captured)
+							.then_some(function)
+					})
+				});
+				let Some(read) = read else {
+					continue;
+				};
+				if !self.reported_once.insert((call, "MEM002")) {
+					return;
+				}
+				let text = match read == function {
+					true => "a local function it calls".to_string(),
+					false => format!("`{}`", self.tree.text(read.index())),
+				};
+				let message = format!(
+					"{text} reads `{}`, which this call took: a function the call runs (a lambda given to it, a local function) runs after the call took its arguments, and that value can't be copied; read what you need before the call (`let`), or give the call another value",
+					self.tree.text(value.index())
+				);
+				let diagnostic =
+					self.diagnostic(&crate::diagnostics::codes::advanced::MEM002, read, message);
+				self.report_flow(diagnostic);
+				return;
+			}
+		}
+	}
+
+	/// The first read of `place` (as [`Self::use_of_places`]) in what a run
+	/// of `function` (a lambda or a local function's declaration) executes:
+	/// its body, the defaults of the parameters `arguments` doesn't give
+	/// (every default when they are unknown), and a local function declared
+	/// in it only once that code names it.
+	fn read_when_run(
+		&mut self,
+		function: NodeId,
+		place: PlaceId,
+		arguments: &[Argument],
+	) -> Option<NodeId> {
+		let lambda = match self.view(function) {
+			View::Function { value, .. } => value,
+			_ => function,
+		};
+		let View::Lambda { signature, body } = self.view(lambda) else {
+			return self.use_of_places(function, &[place]);
+		};
+		let known = arguments.len() == signature.parameters.len();
+		let mut pending: SmallVec<[NodeId; 8]> = smallvec![body];
+		for (index, parameter) in signature.parameters.iter().enumerate() {
+			if !(known && matches!(arguments[index], Argument::Given(_) | Argument::Receiver(_))) {
+				pending.push(parameter);
+			}
+		}
+		let tree = std::sync::Arc::clone(&self.tree);
+		let mut declared: SmallVec<[NodeId; 2]> = SmallVec::new();
+		let mut named: SmallVec<[SymbolId; 4]> = SmallVec::new();
+		loop {
+			while let Some(node) = pending.pop() {
+				match self.view(node) {
+					View::Function { .. } => declared.push(node),
+					View::Name(_) | View::Access { .. } | View::OptionalAccess { .. } => {
+						if let Resolution::Local(symbol) = self.a.resolution(node) {
+							named.push(symbol);
+						}
+						match self.designates_places(node, &[place]) {
+							Some(true) => return Some(node),
+							Some(false) => {}
+							None => pending.extend(crate::syntax::children(&tree, node)),
+						}
+					}
+					_ => pending.extend(crate::syntax::children(&tree, node)),
+				}
+			}
+			let index = declared.iter().position(|&declaration| {
+				let View::Function { value, .. } = self.view(declaration) else {
+					return false;
+				};
+				(self.a.functions.get(&value))
+					.and_then(|info| info.symbol)
+					.is_some_and(|symbol| named.contains(&symbol))
+			})?;
+			if let View::Function { value, .. } = self.view(declared.swap_remove(index)) {
+				pending.push(value);
+			}
 		}
 	}
 
@@ -485,26 +566,34 @@ impl Walker<'_> {
 	/// The first node of `node` that uses one of `places`, a part of one or
 	/// a whole holding one; a field access designating another place is not.
 	pub(crate) fn use_of_places(&mut self, node: NodeId, places: &[PlaceId]) -> Option<NodeId> {
-		if matches!(
+		match self.designates_places(node, places) {
+			Some(true) => Some(node),
+			Some(false) => None,
+			None => {
+				let tree = std::sync::Arc::clone(&self.tree);
+				crate::syntax::children(&tree, node)
+					.find_map(|child| self.use_of_places(child, places))
+			}
+		}
+	}
+
+	/// Whether `node`, a name or a field access designating storage, uses
+	/// one of `places` (a part of one or a whole holding one); `None` when it
+	/// designates none: its children tell.
+	fn designates_places(&mut self, node: NodeId, places: &[PlaceId]) -> Option<bool> {
+		if !matches!(
 			self.view(node),
 			View::Name(_) | View::Access { .. } | View::OptionalAccess { .. }
 		) {
-			let designated = self.places_of(node);
-			let overlaps = designated.iter().any(|&place| {
-				places.iter().any(|&taken| {
-					self.places.is_at_or_below(place, taken)
-						|| self.places.is_at_or_below(taken, place)
-				})
-			});
-			if overlaps {
-				return Some(node);
-			}
-			if !designated.is_empty() {
-				return None;
-			}
+			return None;
 		}
-		let tree = std::sync::Arc::clone(&self.tree);
-		crate::syntax::children(&tree, node).find_map(|child| self.use_of_places(child, places))
+		let designated = self.places_of(node);
+		let overlaps = designated.iter().any(|&place| {
+			places.iter().any(|&taken| {
+				self.places.is_at_or_below(place, taken) || self.places.is_at_or_below(taken, place)
+			})
+		});
+		(overlaps || !designated.is_empty()).then_some(overlaps)
 	}
 
 	/// Visits the values a stored value may result in, each stored as if

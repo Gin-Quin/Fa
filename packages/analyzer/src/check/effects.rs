@@ -1773,12 +1773,7 @@ impl Walker<'_> {
 			&& crate::builtins::get(builtin).path.ends_with("#reduce")
 			&& let [_, Argument::Given(initial), ..] = info.arguments[..]
 		{
-			let mark = self.taken_mark();
 			self.note_copy_site(initial);
-			let taken = self.taken_since(mark);
-			if !taken.is_empty() {
-				self.refuse_reads_after_taking(n, initial, &taken);
-			}
 		}
 		// a local function called while its body is walked (directly, or from
 		// a lambda or a function inside it): its effects are known after it

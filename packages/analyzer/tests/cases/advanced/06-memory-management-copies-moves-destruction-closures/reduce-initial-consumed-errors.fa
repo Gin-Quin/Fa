@@ -40,8 +40,8 @@ function capturedByLambda = (): Integer => {
 }
 function capturedByFunction = (): Integer => {
 	let initial = Resource { value = 5 }
-	function step = (accumulator: Resource, item: Integer): Resource => add(accumulator, item + initial.value) -- error: MEM002
-	[1, 2].reduce(step, initial).value
+	function step = (accumulator: Resource, item: Integer): Resource => add(accumulator, item + initial.value)
+	[1, 2].reduce(step, initial).value -- error: MEM002
 }
 function fieldByLambda = (): Integer => {
 	let box = Box { resource = Resource { value = 6 } }

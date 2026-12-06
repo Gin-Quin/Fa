@@ -1,6 +1,8 @@
 -- design/decisions.md, "call-argument-captures": a lambda written as an
 -- argument runs inside the call, after the call took its arguments; it may
--- read a field next to the one taken, and what a borrowed argument holds
+-- read a field next to the one taken, and what a borrowed argument holds;
+-- a default the call gives, a local function the lambda declares but
+-- doesn't name, and a local the lambda takes itself are not read after it
 type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
 async function compute = (): Integer => 1
 type Pair = { task: Task<Integer>, resource: Resource }
@@ -15,6 +17,20 @@ function main = () => {
 	let pair = Pair { task = start compute(), resource = Resource { value = 3 } }
 	let before = pair.resource.value
 	console.log(run(() => before, pair))
+	let given = Pair { task = start compute(), resource = Resource { value = 4 } }
+	function take = (pair: Pair, offset: Integer = given.resource.value): Integer => pair.resource.value + offset
+	console.log(take(given, 40))
+	let unused = Pair { task = start compute(), resource = Resource { value = 5 } }
+	console.log(run(() => {
+		function read = (): Integer => unused.resource.value
+		50
+	}, unused))
+	let outer = Pair { task = start compute(), resource = Resource { value = 6 } }
+	console.log(run(() => {
+		let local = Pair { task = start compute(), resource = Resource { value = 7 } }
+		let value = local.resource.value
+		value + run(() => 0, local)
+	}, outer))
 }
 main()
 -- prints: drop 1
@@ -22,5 +38,12 @@ main()
 -- prints: 4
 -- prints: drop 3
 -- prints: 6
+-- prints: drop 4
+-- prints: 44
+-- prints: drop 5
+-- prints: 55
+-- prints: drop 7
+-- prints: drop 6
+-- prints: 20
 -- prints: drop 2
 -- prints: drop 10

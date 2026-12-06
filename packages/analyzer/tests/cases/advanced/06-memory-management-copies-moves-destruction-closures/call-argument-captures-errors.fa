@@ -53,3 +53,31 @@ async function started = (): Integer => {
 	function read = (): Integer => pair.resource.value -- error: MEM002
 	await start runLater(read, pair)
 }
+-- what an argument's evaluation takes, before the call runs the function
+function identity = (pair: Pair): Pair => pair
+type Box = { pair: Pair }
+function wrap = (read: () => Integer, box: Box): Integer => read() + box.pair.resource.value
+function nestedCall = (): Integer => {
+	let pair = make(10)
+	run(() => pair.resource.value, identity(pair)) -- error: MEM002
+}
+function inLiteral = (): Integer => {
+	let pair = make(11)
+	wrap(() => pair.resource.value, Box { pair }) -- error: MEM002
+}
+function fieldInNestedCall = (): Integer => {
+	let holder = Holder { pair = make(12), other = Resource { value = 120 } }
+	run(() => holder.pair.resource.value, identity(holder.pair)) -- error: MEM002
+}
+function conditional = (flag: Boolean): Integer => {
+	let pair = make(13)
+	run(() => pair.resource.value, if flag { pair } else { make(14) }) -- error: MEM002
+}
+-- a local function declared in the lambda reads when the lambda names it
+function nestedCalled = (): Integer => {
+	let pair = make(15)
+	run(() => {
+		function read = (): Integer => pair.resource.value -- error: MEM002
+		read()
+	}, pair)
+}

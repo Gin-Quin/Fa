@@ -29,6 +29,7 @@ fn fixtures_print_the_same_at_both_levels() {
 		// what an iterator chain drops, and what a failed `map` or `toArray` made
 		"../cli/tests/programs/iterator-chain-drops.foreign.fa",
 		"../cli/tests/programs/map-failure-drops.foreign.fa",
+		"../cli/tests/programs/temporary-loop-results.foreign.fa",
 		// generic instances over a resource and a task
 		"../cli/tests/programs/unique-items-generic-instances.foreign.fa",
 		// items a built-in lends to its callback, and borrowed arguments converted

@@ -27,26 +27,46 @@ use crate::js::{Expr, Prec};
 
 impl Generator<'_> {
 	/// A fresh resource result remains the caller's temporary when printed,
-	/// borrowed by a parameter or looped over. Pop/take transfer, an array's
-	/// `map` and `toArray` make; get/find and a call returning a reference
-	/// still borrow.
-	pub(crate) fn temporary_resource_drop(&mut self, mut node: NodeId) -> Option<String> {
-		while let View::Group(inner) | View::Try(inner) | View::Await(inner) = self.view(node) {
-			node = inner;
+	/// borrowed by a parameter or looped over.
+	pub(crate) fn temporary_resource_drop(&mut self, node: NodeId) -> Option<String> {
+		if self.is_temporary(node) {
+			self.drop_function(self.type_of(node))
+		} else {
+			None
 		}
-		let owned = match self.view(node) {
+	}
+
+	/// Whether a value is new: a literal or a call's result. Pop/take
+	/// transfer, an array's `map` and `toArray` make; get/find and a call
+	/// returning a reference still borrow. A conditional, a `catch` or a
+	/// block is new when each of its results is (`result_inputs`), a branch
+	/// that leaves aside.
+	fn is_temporary(&self, node: NodeId) -> bool {
+		if let View::Await(inner) = self.view(node) {
+			return self.is_temporary(inner);
+		}
+		if let Some(inputs) =
+			fa_analyzer::lower::copies::result_inputs(self.tree, self.analysis, node)
+		{
+			// a branch that leaves (`return`, `throw`) results in nothing
+			let mut results =
+				(inputs.into_iter()).filter(|&input| self.type_of(input) != TypeId::NEVER);
+			return results.next().is_some_and(|first| self.is_temporary(first))
+				&& results.all(|input| self.is_temporary(input));
+		}
+		match self.view(node) {
 			View::Call { .. } if self.call_returns_reference(node) => false,
 			View::Call { .. } => self
 				.analysis
 				.call(node)
 				.is_some_and(|call| match call.callee {
-					fa_analyzer::analysis::Callee::Builtin(id) => {
+					Callee::Builtin(id) => {
 						let path = fa_analyzer::builtins::get(id).path;
 						path.ends_with("#pop")
 							|| path.ends_with("#take")
 							|| matches!(path, "Array#map" | "Iterator#toArray")
 					}
-					fa_analyzer::analysis::Callee::Conversion(_) => false,
+					Callee::Conversion(_) => false,
 					_ => true,
 				}),
 			View::TypedObject { .. }
@@ -54,11 +74,6 @@ impl Generator<'_> {
 			| View::Tuple { .. }
 			| View::Array { .. } => true,
 			_ => false,
-		};
-		if owned {
-			self.drop_function(self.type_of(node))
-		} else {
-			None
 		}
 	}
 

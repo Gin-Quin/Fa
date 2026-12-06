@@ -1,0 +1,71 @@
+-- A named local function with type parameters of its own, inside a generic
+-- function: it keeps the bindings of the instance around it
+type Item = { name: String, count: Integer }
+
+-- a reference parameter of the instance, read by the local function
+function rowCount = <T>(_tag: T, rows: Columnar<Item>, row: Item in rows): Integer => {
+	function local = <U>(_unused: U): Integer => row.count
+	local(1) + local("s")
+}
+
+-- the same, read by a function local to the local function
+function nestedCount = <T>(rows: Columnar<Item>, row: Item in rows, _tag: T): Integer => {
+	function local = <U>(_tag: U): Integer => {
+		function read = (): Integer => row.count
+		read()
+	}
+	local(1) + local("s")
+}
+
+-- the parameter of the outer type, read by the local function: two
+-- instances of `describe`, each with its own `local`
+function describe = <T>(tag: T): String => {
+	function local = <U>(other: U): String => "{tag}:{other}"
+	"{local(1)} {local(true)} {local(tag)}"
+}
+
+-- a local value of the outer type, returned by the local function
+function keep = <T>(value: T): T => {
+	let kept = value
+	function local = <U>(_unused: U): T => kept
+	local(1)
+}
+
+-- three levels of type parameters
+function levels = <T>(tag: T): String => {
+	function middle = <U>(other: U): String => {
+		function inner = <V>(last: V): String => "{tag} {other} {last}"
+		inner(0.5)
+	}
+	"{middle(1)} / {middle("b")}"
+}
+
+-- a local function without type parameters of its own (unchanged)
+function plain = <T>(tag: T): String => {
+	function local = (count: Integer): String => "{tag}/{count}"
+	local(1)
+}
+
+function main = () => {
+	mutable rows: Columnar<Item> = []
+	use row = rows.add({name = "a", count = 17})
+	console.log(rowCount(1, rows, row), rowCount("s", rows, row))
+	console.log(nestedCount(rows, row, 1), nestedCount(rows, row, "s"))
+	console.log(describe(5))
+	console.log(describe("s"))
+	console.log(keep("text"), keep(42))
+	console.log(levels(7))
+	console.log(levels("x"))
+	console.log(plain(3), plain("t"))
+}
+main()
+
+-- prints:
+-- 34 34
+-- 34 34
+-- 5:1 5:true 5:5
+-- s:1 s:true s:s
+-- text 42
+-- 7 1 0.5 / 7 b 0.5
+-- x 1 0.5 / x b 0.5
+-- 3/1 t/1

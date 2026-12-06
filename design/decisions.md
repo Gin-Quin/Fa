@@ -4459,3 +4459,14 @@ Report: `/home/castor/fa-lead/reports/architect-task-borrows.md` (probes kept in
 6. A detached `start` consumes each argument by the store's rule (as `push` does), so a unique field moves out of its owner.
 
 Tasks in order: certain-ends, holder, every-holder, call-outputs, module-effects; detached-arguments-move beside the first. Each never accepts more than `main`; new false refusals are sound and listed (follow-ups in the report).
+
+## Task certain ends (task-borrows-certain-ends, 2026-12-06)
+
+Part 4 of "The borrows of tasks follow the task" (the architect's task 1).
+
+- **`may_carry_task`** (`types/store.rs`) is one more `Holds` of `holds_move_only`: a `Task`, a type parameter (explicit or implicit), or an object, tuple, union, optional or collection holding one; a resource's own `destroy` doesn't count (unlike `is_move_only`). This task uses it at the ends only; the other `TypeKind::Task` tests of `check/tasks.rs` move to it with the every-holder task.
+- **`certain_tasks(value)`** replaces `gives_one_task` and the may-set at the ends: a `start`; a call whose result borrows its arguments (`groups[call] == [call]`); a combinator over an array literal, the certain tasks of its items (an item that isn't certain adds nothing: the others still end); a `Task`-typed `let`, or `mutable` never assigned again, declared from a certain form; groups and `try`; a `do` block's last statement; an `await` whose value may carry a task, the certain tasks of its operand (`let task = await outer`, then `await task`, ends `outer`'s borrow, which is the one covering the inner task). The "call that moves its task arguments in" form of the architect's part 4 is left out: no fixture needs it, and it needs the places the call writes.
+- **An `await` ends nothing when its value may carry a task** (`check_await`), and excuses no temporary: for `await start f(…)` the start's value is the call's type (`start_task_borrows`); for an awaited call whose result is a borrowing `Task` (`borrow_call_result`), the value is that `Task` when the callee is `async`, else the task's value.
+- **`task.cancel()` ends the certain tasks of its receiver**, whatever their value: the cancelled task's value, a task included, is dropped with it.
+- **An argument given to a parameter that ends in the call** ends its certain tasks, and leaves the call's result only when it has some (`tasks.ending`), as `gives_one_task` did for a `start` or a local.
+- `end_task_borrow` stays for the end of a block (the holder task removes it).

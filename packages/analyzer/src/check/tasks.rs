@@ -1985,7 +1985,8 @@ impl Walker<'_> {
 		let is_async = match self.view(n) {
 			View::Call { callee, .. } => {
 				let callee = self.optional_callable_type(callee);
-				self.signature_of(callee).is_some_and(|signature| signature.is_async)
+				self.signature_of(callee)
+					.is_some_and(|signature| signature.is_async)
 			}
 			_ => false,
 		};
@@ -2105,19 +2106,28 @@ impl Walker<'_> {
 		let value = self.strip_groups(value);
 		match self.view(value) {
 			View::Start(_) => vec![value],
-			View::Call { .. } => match self.tasks.groups.get(&value) {
-				Some(group) if group == &[value] => vec![value],
-				Some(_) => match self.a.calls.get(&value).map(|call| call.arguments.as_slice()) {
-					Some([Argument::Given(items)]) => match self.view(self.strip_groups(*items)) {
-						View::Array { items } => {
-							items.iter().flat_map(|item| self.certain_tasks(item)).collect()
+			View::Call { .. } => {
+				let group = self.tasks.groups.get(&value);
+				let arguments = self
+					.a
+					.calls
+					.get(&value)
+					.map(|call| call.arguments.as_slice());
+				match (group, arguments) {
+					(Some(group), _) if group == &[value] => vec![value],
+					// a combinator: the certain tasks of an array literal's items
+					(Some(_), Some([Argument::Given(items)])) => {
+						match self.view(self.strip_groups(*items)) {
+							View::Array { items } => items
+								.iter()
+								.flat_map(|item| self.certain_tasks(item))
+								.collect(),
+							_ => Vec::new(),
 						}
-						_ => Vec::new(),
-					},
+					}
 					_ => Vec::new(),
-				},
-				None => Vec::new(),
-			},
+				}
+			}
 			View::Name(_) => {
 				let Resolution::Local(symbol) = self.a.resolution(value) else {
 					return Vec::new();

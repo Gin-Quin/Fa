@@ -14,7 +14,9 @@ import {
 	faArrayView,
 	faComparator,
 	faDeleteWhere,
+	faFilterMade,
 	FaHashMap,
+	faHeld,
 	faIndex,
 	faIndexSet,
 	faInlineClear,
@@ -40,6 +42,7 @@ import {
 	faSortIntegers,
 	faSortStrings,
 	faSumIntegers,
+	faToArray,
 	FaValuePool,
 } from "./collections.js";
 import { faCopy } from "./copy.js";
@@ -230,6 +233,30 @@ describe("insert, delete, take, deleteWhere", () => {
 		expect(() => faReduce(new Set([1, 2]), failing, { n: 10 }, false, drop)).toThrow();
 		expect(dropped).toEqual([10, 11]);
 		expect(faReduce([5], (accumulator, item, index) => accumulator + item * index, 1)).toBe(1);
+	});
+
+	test("an iterator chain destroys the values a map made where it drops them", () => {
+		const events = [];
+		const drop = (value) => events.push(`drop ${value}`);
+		// held: destroyed when the next value is read, or when the consumer stops
+		for (const value of faHeld([1, 2, 3].values(), drop)) {
+			events.push(`round ${value}`);
+			if (value === 2) break;
+		}
+		expect(events).toEqual(["round 1", "drop 1", "round 2", "drop 2"]);
+		events.length = 0;
+		// filtered: the refused ones destroyed, also when the predicate fails
+		const kept = [...faFilterMade([1, 2, 3, 4].values(), (value) => value % 2 === 0, drop)];
+		expect(kept).toEqual([2, 4]);
+		expect(events).toEqual(["drop 1", "drop 3"]);
+		events.length = 0;
+		const failing = (value) => {
+			if (value === 2) throw new Error("stop");
+			return true;
+		};
+		expect(() => faToArray(faFilterMade([1, 2, 3].values(), failing, drop), drop)).toThrow();
+		expect(events).toEqual(["drop 2", "drop 1"]);
+		expect(faToArray([5, 6].values(), drop)).toEqual([5, 6]);
 	});
 });
 

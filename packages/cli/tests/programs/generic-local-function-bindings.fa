@@ -35,7 +35,7 @@ function keep = <T>(value: T): T => {
 function levels = <T>(tag: T): String => {
 	function middle = <U>(other: U): String => {
 		function inner = <V>(last: V): String => "{tag} {other} {last}"
-		inner(0.5)
+		inner(false)
 	}
 	"{middle(1)} / {middle("b")}"
 }
@@ -43,6 +43,26 @@ function levels = <T>(tag: T): String => {
 -- a local function without type parameters of its own (unchanged)
 function plain = <T>(tag: T): String => {
 	function local = (count: Integer): String => "{tag}/{count}"
+	local(1)
+}
+
+-- a method required by the outer constraint: two types of the same fields
+type Cat = { name: String, function describe = (self): String => "cat {self.name}" }
+type Dog = { name: String, function describe = (self): String => "dog {self.name}" }
+function introduce = <Pet: { describe: (self) => String }>(pet: Pet): String => {
+	function local = <U>(other: U): String => "{pet.describe()} {other}"
+	local(1)
+}
+
+-- a compile-time value parameter of the outer function
+function repeatTag = <times: Integer<min = 0>>(tag: String): String => {
+	function local = <U>(other: U): String => {
+		mutable result = "{other}"
+		for 0..times {
+			result += tag
+		}
+		result
+	}
 	local(1)
 }
 
@@ -57,6 +77,8 @@ function main = () => {
 	console.log(levels(7))
 	console.log(levels("x"))
 	console.log(plain(3), plain("t"))
+	console.log(introduce(Cat { name = "Tom" }), introduce(Dog { name = "Rex" }))
+	console.log(repeatTag<2>("ab"), repeatTag<3>("x"))
 }
 main()
 
@@ -66,6 +88,8 @@ main()
 -- 5:1 5:true 5:5
 -- s:1 s:true s:s
 -- text 42
--- 7 1 0.5 / 7 b 0.5
--- x 1 0.5 / x b 0.5
+-- 7 1 false / 7 b false
+-- x 1 false / x b false
 -- 3/1 t/1
+-- cat Tom 1 dog Rex 1
+-- 1abab 1xxx

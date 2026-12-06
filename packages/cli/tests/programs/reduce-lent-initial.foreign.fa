@@ -2,9 +2,9 @@
 -- value read from a place (a local, a parameter): its owner destroys it,
 -- once, and `reduce` destroys only the accumulators its callback made; from
 -- a local, a borrowed parameter and a generic one, and when the callback
--- fails at the first item. Not in `both_levels.rs` yet: the LLVM targets
--- destroy the lent initial value in `reduce` too (design/todo.md, "`reduce`
--- destroys a lent initial value")
+-- fails at the first item. A `runtime:` entry of the LLVM targets'
+-- expected skips: they destroy the lent initial value in `reduce` too
+-- (design/todo.md, "`reduce` destroys a lent initial value natively")
 type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
 type Failure = Errors { Stop }
 function add = (accumulator: Resource, item: Integer): Resource =>

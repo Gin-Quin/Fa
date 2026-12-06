@@ -68,7 +68,7 @@ message for impossible repetition, both padding directions and byte buffers.
 
 A literal beyond 2000 characters gets its own shard: debug compile-time
 analysis can take several seconds, and every program must finish within the
-shared runner's 20-second budget.
+shared runner's 20-second budget (on an idle machine; it grows with the load).
 
 The lead explicitly defers static-type field enumeration to
 [O34c](../../../../design/todo.md#o34c-static-type-field-enumeration).

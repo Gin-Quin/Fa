@@ -10,6 +10,19 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
+#[path = "../../analyzer/tests/support/time_limit.rs"]
+mod time_limit;
+
+/// The `FA_TEST_TIMEOUT` of the tests of a file that never ends: generous
+/// (5 seconds scaled by the load), since only the other files' tests race
+/// against it; and the time `fa test` may take with such a file in it.
+fn hang_limits() -> (String, Duration) {
+	let seconds = time_limit::time_limit(Duration::from_secs(5))
+		.as_secs_f64()
+		.ceil();
+	(seconds.to_string(), Duration::from_secs_f64(seconds * 12.0))
+}
+
 /// A scratch folder of this test binary, with files.
 fn scratch(name: &str, files: &[(&str, &str)]) -> PathBuf {
 	let directory = Path::new(env!("CARGO_TARGET_TMPDIR"))
@@ -58,6 +71,52 @@ fn fa(arguments: &[&str], directory: &Path, variables: &[(&str, &str)]) -> (Stri
 		String::from_utf8_lossy(&output.stderr).to_string(),
 		output.status.code().unwrap_or(-1),
 	)
+}
+
+unsafe extern "C" {
+	fn kill(pid: std::ffi::c_int, signal: std::ffi::c_int) -> std::ffi::c_int;
+}
+
+/// [`fa`] for a run that may hang: its process group is killed after
+/// `bound`, which fails the test, so that a timeout that no longer stops a
+/// test file can't hang the suite.
+fn fa_within(
+	arguments: &[&str],
+	directory: &Path,
+	variables: &[(&str, &str)],
+	bound: Duration,
+) -> (String, String, i32) {
+	use std::os::unix::process::CommandExt;
+	let (stdout, stderr) = (directory.join("fa.stdout"), directory.join("fa.stderr"));
+	let mut child = command(env!("CARGO_BIN_EXE_fa"), arguments, directory)
+		.envs(variables.iter().copied())
+		.process_group(0)
+		.stdout(fs::File::create(&stdout).unwrap())
+		.stderr(fs::File::create(&stderr).unwrap())
+		.spawn()
+		.expect("`fa` runs");
+	let start = Instant::now();
+	let status = loop {
+		match child.try_wait().unwrap() {
+			None if start.elapsed() < bound => std::thread::sleep(Duration::from_millis(50)),
+			status => break status,
+		}
+	};
+	let read = |path: &Path| fs::read_to_string(path).unwrap_or_default();
+	let Some(status) = status else {
+		let group = i32::try_from(child.id()).expect("a POSIX process id fits i32");
+		// SAFETY: the child leads its own process group and is not reaped
+		// yet, so its id names no other group.
+		unsafe { kill(-group, 9) };
+		let _ = child.kill();
+		let _ = child.wait();
+		panic!(
+			"`fa` didn't end in {bound:?}: {}{}",
+			read(&stdout),
+			read(&stderr)
+		);
+	};
+	(read(&stdout), read(&stderr), status.code().unwrap_or(-1))
 }
 
 /// Runs `git` in a folder: whether it succeeded.
@@ -139,7 +198,8 @@ fn a_test_file_that_never_ends_is_stopped() {
 	if !has_bun() {
 		return;
 	}
-	let hangs = "use { sleep } = std.time\n\ntest \"waits forever\" {\n\tawait sleep(600000)\n}\n";
+	let hangs =
+		"use { sleep } = std.time\n\ntest \"waits forever\" {\n\tloop { await sleep(60000) }\n}\n";
 	let folder = scratch(
 		"timeout",
 		&[
@@ -154,21 +214,18 @@ fn a_test_file_that_never_ends_is_stopped() {
 		],
 	);
 	for (package, sequential) in [("both", "1"), ("both", "0"), ("alone", "1")] {
-		let start = Instant::now();
-		let (stdout, stderr, code) = fa(
+		let (seconds, bound) = hang_limits();
+		let (stdout, stderr, code) = fa_within(
 			&["test"],
 			&folder.join(package),
-			&[("FA_TEST_TIMEOUT", "2"), ("FA_PIPELINE", sequential)],
-		);
-		assert!(
-			start.elapsed() < Duration::from_secs(60),
-			"{stdout}{stderr}"
+			&[("FA_TEST_TIMEOUT", &seconds), ("FA_PIPELINE", sequential)],
+			bound,
 		);
 		assert_eq!(code, 1, "{stdout}{stderr}");
 		assert!(
-			stdout.contains(
-				"✗ library/hangs.test.fa: its tests didn't finish in 2 s, so they were stopped (set `FA_TEST_TIMEOUT` to give them more seconds)"
-			),
+			stdout.contains(&format!(
+				"✗ library/hangs.test.fa: its tests didn't finish in {seconds} s, so they were stopped (set `FA_TEST_TIMEOUT` to give them more seconds)"
+			)),
 			"{package}: {stdout}{stderr}"
 		);
 		if package == "both" {
@@ -241,7 +298,7 @@ fn llvm_tests_time_out_and_continue_with_the_other_files() {
 				("package.fa", "export = { name = \"tests\" }\n"),
 				(
 					"library/slow.test.fa",
-					"test \"waits\" { await std.time.sleep(600000) }\n",
+					"test \"waits\" { loop { await std.time.sleep(60000) } }\n",
 				),
 				(
 					"library/quick.test.fa",
@@ -249,19 +306,17 @@ fn llvm_tests_time_out_and_continue_with_the_other_files() {
 				),
 			],
 		);
-		let start = Instant::now();
-		let (stdout, stderr, code) = fa(
+		let (seconds, bound) = hang_limits();
+		let (stdout, stderr, code) = fa_within(
 			&["test", &format!("--target={target}")],
 			&package,
-			&[("FA_TEST_TIMEOUT", "1")],
-		);
-		assert!(
-			start.elapsed() < Duration::from_secs(60),
-			"{stdout}{stderr}"
+			&[("FA_TEST_TIMEOUT", &seconds)],
+			bound,
 		);
 		assert_eq!(code, 1, "{stdout}{stderr}");
 		assert!(
-			stdout.contains("its test didn't finish in 1 s") && stdout.contains("✓ continues"),
+			stdout.contains(&format!("its test didn't finish in {seconds} s"))
+				&& stdout.contains("✓ continues"),
 			"{stdout}{stderr}"
 		);
 		assert!(stdout.contains("1 passed, 1 failed"), "{stdout}{stderr}");

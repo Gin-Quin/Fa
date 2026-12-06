@@ -9,6 +9,13 @@ description = "The single-pass semantic analyzer of Fa: names, types, effects, f
 default = []
 walker-counts = []
 
+# The features the whole workspace resolves for these dependencies, so
+# that `-p <crate>` and `--workspace` builds share every artifact (cleanup
+# audit D2, "One feature set for every build" in `design/decisions.md`;
+# `cargo tree -e features` shows them): `once_cell` and `bitflags` for every
+# build, `serde`, `memchr` and the build-dependencies (which resolve the
+# features of procedural macros; `build.rs` builds nothing) for trybuild's
+# tests.
 [dependencies]
 fa-parser = { path = "../parser" }
 fa-codebase-parser = { path = "../codebase-parser" }
@@ -18,7 +25,15 @@ rayon = "1.10"
 hashbrown = "0.14"
 smallvec = { version = "1.13", features = ["union", "const_generics"] }
 ethnum = "1.5"
-bitflags = "2"
+bitflags = { version = "2", features = ["std"] }
+once_cell = "1"
 
 [dev-dependencies]
 trybuild = "1"
+serde = { version = "1", features = ["derive"] }
+memchr = "2"
+
+[build-dependencies]
+syn = { version = "2", features = ["extra-traits", "fold", "full", "visit", "visit-mut"] }
+proc-macro2 = "1"
+quote = "1"

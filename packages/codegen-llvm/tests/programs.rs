@@ -41,6 +41,9 @@ fn llvm_tests_are_skipped_without_llvm() {
 #[cfg(fa_llvm)]
 #[path = "../../analyzer/tests/support/fixture_notation.rs"]
 mod fixture_notation;
+#[cfg(fa_llvm)]
+#[path = "../../analyzer/tests/support/time_limit.rs"]
+mod time_limit;
 
 #[cfg(fa_llvm)]
 mod with_llvm {
@@ -360,12 +363,7 @@ mod with_llvm {
 			.ok()
 			.and_then(|value| value.parse().ok())
 			.unwrap_or(120.0);
-		let cores = std::thread::available_parallelism().map_or(1, usize::from) as f64;
-		let load = std::fs::read_to_string("/proc/loadavg")
-			.ok()
-			.and_then(|text| text.split_whitespace().next()?.parse::<f64>().ok())
-			.unwrap_or(0.0);
-		std::time::Duration::from_secs_f64(base * (load / cores).max(1.0))
+		super::time_limit::time_limit(std::time::Duration::from_secs_f64(base))
 	}
 
 	/// Runs a compiled program like `fa_codegen_llvm::run`, killed when it

@@ -220,9 +220,15 @@ dependencies = [
  "fa-interpreter",
  "fa-parser",
  "hashbrown 0.14.5",
+ "memchr",
+ "once_cell",
+ "proc-macro2",
+ "quote",
  "rayon",
  "rustc-hash",
+ "serde",
  "smallvec",
+ "syn 2.0.98",
  "trybuild",
 ]
 

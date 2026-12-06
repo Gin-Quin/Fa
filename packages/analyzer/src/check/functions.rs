@@ -885,8 +885,11 @@ impl Walker<'_> {
 			None => declared_effects,
 		};
 		// a lambda's type doesn't carry the effects it infers: they happen
-		// where it is created (the callee it is given to runs it)
+		// where it is created (the callee it is given to runs it); its
+		// expected type must declare them if it is stored (effects.rs)
 		let effects = if owner.declaration.is_none() && !written_effects {
+			let declared = expected.map_or(crate::ids::EffectSetId::EMPTY, |sig| sig.effects);
+			self.lambda_effects.insert(lambda, (effects, declared));
 			crate::ids::EffectSetId::EMPTY
 		} else {
 			effects

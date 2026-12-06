@@ -45,3 +45,20 @@ function run = () throws IndexError => {
 	pushOther(lists)
 	console.log(first) -- error: REF001
 }
+
+-- given to a function value, which may keep it; pushed to a collection;
+-- kept in a local list
+function register = (store: (action: Plain) => Void) => {
+	store((lists) => { lists.other.push(1) }) -- error: E-TYPE-1
+}
+mutable actions: Array<Plain> = []
+function add = () mutates actions => {
+	actions.push((lists) => { lists.text.push(1) }) -- error: E-TYPE-1
+}
+function pending = (lists: Lists) => {
+	let actions = [(inner: Lists) => { inner.text.push(1) }] -- error: E-TYPE-1
+	actions[0](lists)
+}
+
+-- written effects the expected type doesn't declare
+let written = keep((lists) mutates lists.other => { lists.other.push(1) }) -- error: E-TYPE-1

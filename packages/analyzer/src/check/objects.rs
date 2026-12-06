@@ -1488,7 +1488,16 @@ impl Walker<'_> {
 		function: SymbolId,
 		skipped: usize,
 	) -> Vec<Option<String>> {
-		let declaration = self.a.symbols.symbol(function).decl_node;
+		self.parameter_names_of(self.a.symbols.symbol(function).decl_node, skipped)
+	}
+
+	/// The names of the parameters of a declaration or a lambda, after the
+	/// first `skipped`.
+	pub(super) fn parameter_names_of(
+		&self,
+		declaration: NodeId,
+		skipped: usize,
+	) -> Vec<Option<String>> {
 		let Some(info) = self.a.function(declaration) else {
 			return Vec::new();
 		};

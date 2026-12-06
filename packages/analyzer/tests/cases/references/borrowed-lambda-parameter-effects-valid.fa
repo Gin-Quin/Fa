@@ -1,0 +1,51 @@
+-- The twins of borrowed-lambda-parameter-effects-errors.fa: what the lambda's effects on its parameters can't reach stays valid
+type Lists = { text: Array<Integer>, other: Array<Integer> }
+type Plain = (lists: Lists) => Void
+type Unrelated = { names: Array<String> }
+function apply = (lists: Lists, action: Plain) => action(lists)
+function applyBeside = (lists: Lists, _unrelated: Unrelated, action: Plain) => action(lists)
+function show = (lists: Lists) => console.log(lists.other.length)
+function reads = () throws IndexError => {
+	mutable lists = Lists { text = [1], other = [2] }
+	use first = try lists.other[0]
+	apply(lists, (lists) => { console.log(lists.other.length) })
+	console.log(first)
+}
+function otherField = () throws IndexError => {
+	mutable lists = Lists { text = [1], other = [2] }
+	use first = try lists.text[0]
+	apply(lists, (lists) => { lists.other.clear() })
+	console.log(first)
+}
+function unrelatedArgument = () throws IndexError => {
+	mutable lists = Lists { text = [1], other = [2] }
+	mutable unrelated = Unrelated { names = ["a"] }
+	use name = try unrelated.names[0]
+	applyBeside(lists, unrelated, (lists) => { lists.other.clear() })
+	console.log(name)
+	console.log(lists.other.length)
+}
+function namedFunction = () throws IndexError => {
+	mutable lists = Lists { text = [1], other = [2] }
+	use first = try lists.other[0]
+	apply(lists, show)
+	console.log(first)
+}
+function throwing = () throws IndexError => {
+	mutable lists = Lists { text = [1], other = [2] }
+	try apply(lists, (lists) => { lists.other.push(try lists.text[5]) })
+	console.log(lists.other.length)
+}
+reads() catch _error => console.log("error")
+otherField() catch _error => console.log("error")
+unrelatedArgument() catch _error => console.log("error")
+namedFunction() catch _error => console.log("error")
+throwing() catch _error => console.log("error")
+-- prints: 1
+-- prints: 2
+-- prints: 1
+-- prints: a
+-- prints: 0
+-- prints: 1
+-- prints: 2
+-- prints: error

@@ -1,0 +1,60 @@
+-- A lambda given to a parameter that only calls it may change what its own parameters designate: those effects become effects of the call, on every argument the parameter could designate (decided by the lead, 2026-12-06)
+type Lists = { text: Array<Integer>, other: Array<Integer> }
+type Plain = (lists: Lists) => Void
+type Unrelated = { names: Array<String> }
+function apply = (lists: Lists, action: Plain) => action(lists)
+function applyBoth = (first: Lists, _second: Lists, action: Plain) => action(first)
+function applyAll = (all: Array<Lists>, action: Plain) => {
+	for lists in all {
+		action(lists)
+	}
+}
+function direct = () throws IndexError => {
+	mutable lists = Lists { text = [1], other = [2] }
+	use first = try lists.other[0]
+	apply(lists, (lists) => { lists.other.clear() })
+	console.log(first) -- error: REF001
+}
+function bothArguments = () throws IndexError => {
+	mutable one = Lists { text = [1], other = [2] }
+	mutable two = Lists { text = [3], other = [4] }
+	use first = try one.other[0]
+	use second = try two.other[0]
+	applyBoth(one, two, (lists) => { lists.other.clear() })
+	console.log(first) -- error: REF001
+	console.log(second) -- error: REF001
+}
+function containing = () throws IndexError => {
+	mutable all = [Lists { text = [1], other = [2] }]
+	use first = try all[0].other[0]
+	applyAll(all, (lists) => { lists.other.clear() })
+	console.log(first) -- error: REF001
+}
+function nested = () throws IndexError => {
+	mutable lists = Lists { text = [1], other = [2] }
+	use first = try lists.other[0]
+	apply(lists, (outer) => {
+		apply(outer, (inner) => { inner.other.clear() })
+	})
+	console.log(first) -- error: REF001
+}
+type Box = {
+	lists: Lists
+	function each = (self, action: Plain) => action(self.lists)
+}
+function receiver = () throws IndexError => {
+	mutable box = Box { lists = Lists { text = [1], other = [2] } }
+	use first = try box.lists.other[0]
+	box.each((lists) => { lists.other.clear() })
+	console.log(first) -- error: REF001
+}
+function immutableArgument = () => {
+	let lists = Lists { text = [1], other = [2] }
+	apply(lists, (lists) => { lists.other.clear() }) -- error: EFF007
+}
+direct() catch _error => console.log("error")
+bothArguments() catch _error => console.log("error")
+containing() catch _error => console.log("error")
+nested() catch _error => console.log("error")
+receiver() catch _error => console.log("error")
+immutableArgument()

@@ -1,0 +1,55 @@
+-- design/decisions.md, "native-detached-arguments": a detached task owns
+-- every argument it is given: one given to a parameter with a default (its
+-- statement freed it before the task ran), a record (passed by pointer)
+-- moved at its last use or copied, a union given a plain integer; a
+-- parameter left to its default; the same calls started and awaited
+type Pair = { name: String, values: Array<Integer> }
+async function count = (values: Array<Integer> = [1], label: String = "none"): Void => {
+	await Task.yield()
+	console.log(label, values)
+}
+async function pair = (given: Pair, suffix: String = "!"): Void => {
+	await Task.yield()
+	console.log(given.name, given.values, suffix)
+}
+async function either = (value: Pair | Integer = 0): Void => {
+	await Task.yield()
+	if value is Pair { console.log("either", value.name) } else { console.log("either", value) }
+}
+function begin = () => {
+	start count([4, 5, 6], "given {6}")
+	start count()
+	let moved = Pair { name = "moved", values = [7] }
+	start pair(moved)
+	let copied = Pair { name = "copied", values = [8] }
+	start pair(copied, "?")
+	start either(9)
+	start either(Pair { name = "boxed", values = [] })
+	start either()
+	console.log("kept", copied.name, copied.values)
+}
+async function awaited = (): Void => {
+	let numbers = [1, 2]
+	let label = "kept {2}"
+	let task = start count(numbers, label)
+	await task
+	await start pair(Pair { name = "awaited", values = [3] }, "?")
+	await start either(4)
+}
+begin()
+await Task.yield()
+await Task.yield()
+await awaited()
+console.log("end")
+-- prints: kept copied [8]
+-- prints: given 6 [4, 5, 6]
+-- prints: none [1]
+-- prints: moved [7] !
+-- prints: copied [8] ?
+-- prints: either 9
+-- prints: either boxed
+-- prints: either 0
+-- prints: kept 2 [1, 2]
+-- prints: awaited [3] ?
+-- prints: either 4
+-- prints: end

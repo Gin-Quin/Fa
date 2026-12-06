@@ -20,6 +20,13 @@ function replace = (task: Task<Integer>): Task<Integer> => {
 -- it waits for the task it is given
 async function finish = (task: Task<Integer>): Integer => await task catch _error => -1
 function spawn = (values: Array<Integer>): Task<Integer> => replace(start upload(values))
+type Box = {
+	count: Integer
+	function stop = (self, first: Task<Integer>, second: Task<Integer>): Task<Integer> => {
+		first.cancel()
+		second
+	}
+}
 
 async function main = () => {
 	let replaced = do {
@@ -27,6 +34,13 @@ async function main = () => {
 		replace(start upload(values))
 	}
 	console.log(await replaced)                        -- prints: 7
+	let box = Box { count = 1 }
+	let outer = [1]
+	let stopped = do {
+		let values = [1, 2, 3]
+		box.stop(start upload(values), start upload(outer))
+	}
+	console.log(await stopped)                         -- prints: 1
 	mutable values = [1, 2, 3]
 	let spawned = spawn(values)
 	values.push(4)

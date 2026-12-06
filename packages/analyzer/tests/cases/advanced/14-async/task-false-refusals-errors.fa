@@ -19,8 +19,28 @@ function unwrap = (task: Task<Integer>): Task<Integer> => {
 	let holder = hold(task)
 	holder.task
 }
+-- the fact of each parameter applies to its own argument
+type Box = {
+	count: Integer
+	function stop = (self, first: Task<Integer>, second: Task<Integer>): Task<Integer> => {
+		first.cancel()
+		second
+	}
+}
 
 async function main = () => {
+	let box = Box { count = 1 }
+	let outer = [1]
+	let second = do {
+		let values = [1, 2, 3]
+		box.stop(start upload(outer), start upload(values)) -- error: CONC018
+	}
+	console.log(await second)
+	let named = do {
+		let values = [1, 2, 3]
+		box.stop(second = start upload(values), first = start upload(outer)) -- error: CONC018
+	}
+	console.log(await named)
 	let kept = do {
 		let values = [1, 2, 3]
 		keep(start upload(values))                     -- error: CONC018

@@ -1,8 +1,9 @@
 -- design/decisions.md, "native-tasks-resources" and "js-iterator-drops": a
 -- `for` loop over an iterator whose `map` makes resources designates the
 -- round's value, which the round destroys once (a round the `filter` skips
--- destroys nothing more); a `for` loop over an array a `map` makes destroys
--- the array at the end of the statement; every engine
+-- destroys nothing more); a `for` loop over a new array (made by a `map`, a
+-- call or a literal) destroys it at the end of the statement, as an argument
+-- a parameter borrows; every engine
 type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
 type Failure = Errors { Failed }
 function stopAt = (rows: Array<Integer>, last: Integer): Integer throws Failure => {
@@ -12,6 +13,8 @@ function stopAt = (rows: Array<Integer>, last: Integer): Integer throws Failure 
 	}
 	0
 }
+function total = (resources: Array<Resource>): Integer => resources.reduce((sum, resource) => sum + resource.value, 0)
+function made = (): Array<Resource> => [Resource { value = 7 }]
 do {
 	let rows = [1, 2, 3]
 	for resource in rows.values().filter((number) => number > 1).map((number) => Resource { value = number }) {
@@ -22,6 +25,13 @@ do {
 	}
 	for resource in rows.map((number) => Resource { value = number * 100 }) {
 		console.log("array", resource.value)
+	}
+	console.log("total", total(rows.map((number) => Resource { value = number })))
+	for resource in made() {
+		console.log("made", resource.value)
+	}
+	for resource in [Resource { value = 8 }] {
+		console.log("literal", resource.value)
 	}
 	for double in rows.values().map((number) => Resource { value = number }).map((resource) => resource.value * 2) {
 		console.log("double", double)
@@ -49,6 +59,14 @@ do {
 -- prints: drop 100
 -- prints: drop 200
 -- prints: drop 300
+-- prints: total 6
+-- prints: drop 1
+-- prints: drop 2
+-- prints: drop 3
+-- prints: made 7
+-- prints: drop 7
+-- prints: literal 8
+-- prints: drop 8
 -- prints: double 2
 -- prints: drop 1
 -- prints: double 4

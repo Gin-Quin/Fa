@@ -8,11 +8,16 @@ type Color = CStruct {
 }
 let color = Color { red = 1 }
 console.log(color.red)
--- file: vertex.foreign.fa
-type Vertex = CStruct {
-	x: Float32
-	function destroy = (self) => console.log("destroyed") -- error: FFI015
+console.log(geometry.middle().x)
+-- file: geometry.foreign.fa
+export namespace = {
+	type Vertex = CStruct {
+		x: Float32
+		function destroy = (self) => console.log("destroyed") -- error: FFI015
+	}
+	function middle = (): Vertex => {
+		let vertex = Vertex { x = 1 }
+		let duplicate = vertex
+		duplicate
+	}
 }
-let vertex = Vertex { x = 1 }
-let duplicate = vertex
-console.log(vertex.x, duplicate.x)

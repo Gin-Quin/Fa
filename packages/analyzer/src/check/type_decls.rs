@@ -152,7 +152,14 @@ impl Walker<'_> {
 		let destroy = parts.functions.iter().copied().find(|&function| {
 			matches!(syntax::view(&tree, function), View::Function { name, .. } if tree.name(name) == "destroy")
 		});
-		let resource = destroy.is_some_and(|function| self.check_destroy_declaration(function));
+		let resource = match destroy {
+			Some(function) if c_struct => {
+				self.refuse_c_struct_destroy(function, name);
+				false
+			}
+			Some(function) => self.check_destroy_declaration(function),
+			None => false,
+		};
 		let kind = if c_struct {
 			Some(NominalKind::CStruct)
 		} else if resource {

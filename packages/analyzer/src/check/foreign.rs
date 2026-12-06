@@ -15,7 +15,8 @@
 //!   `Analysis::foreign_args` (§13.3, D50).
 //! - `use c = std.c`: `c.Int`, `c.SizeT`… are the integer types of the
 //!   target's C (LP64 on native and JavaScript hosts, ILP32 on wasm).
-//! - A type with `destroy` is a [`NominalKind::Resource`]: move-only.
+//! - A type with `destroy` is a [`NominalKind::Resource`]: move-only. A
+//!   `CStruct` can't declare it (`FFI015`): C code copies it freely.
 
 use std::sync::Arc;
 
@@ -25,7 +26,7 @@ use smallvec::SmallVec;
 use crate::analysis::{Argument, ExternCall, ForeignArg};
 use crate::check::Walker;
 use crate::diagnostics::codes::advanced::{
-	FFI001, FFI002, FFI003, FFI005, FFI006, FFI008, FFI009, FFI010, FFI011, MEM002, REF013,
+	FFI001, FFI002, FFI003, FFI005, FFI006, FFI008, FFI009, FFI010, FFI011, FFI015, MEM002, REF013,
 };
 use crate::diagnostics::codes::types::{TY003, TY007};
 use crate::flow::{Place, Step};
@@ -930,6 +931,16 @@ impl Walker<'_> {
 	}
 
 	// ── destroy ───────────────────────────────────────────────────────────
+
+	/// `FFI015`: a `CStruct` declaring `destroy`. C code copies a C value
+	/// freely, so it can't own anything: a Fa type owns it instead.
+	pub(super) fn refuse_c_struct_destroy(&mut self, function: NodeId, name: &str) {
+		let message = format!(
+			"a `CStruct` is a C value that C code copies freely, so it can't declare `destroy`: make the resource a Fa type owning the C value, ex: `type {name}Owner = {{ value: {name}, function destroy = (self) => … }}`"
+		);
+		let diagnostic = self.diagnostic(&FFI015, function, message);
+		self.report(diagnostic);
+	}
 
 	/// A type declaring `destroy`: `FFI003` outside foreign files, `FFI011`
 	/// for a `destroy` that isn't `(self) => …` or that throws.

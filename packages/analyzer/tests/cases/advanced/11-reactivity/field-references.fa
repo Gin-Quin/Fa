@@ -1,9 +1,10 @@
 -- A reference keeps a `state` field reactive (advanced/reactivity.md, "Being
 -- reactive is a property of a place"): a write through a `use` of the field,
 -- of a field of a field, through a reference to a reference, in a callback,
--- or by a function given the reference, notifies the blocks reading the
--- field; a read through the reference is tracked. A plain field written
--- through a reference and a copy of a `state` field notify nothing.
+-- by a function given the reference or by a function writing it, notifies
+-- the blocks reading the field; a read through the reference (in a `watch`,
+-- in a `derived` value) is tracked. A plain field written through a
+-- reference and a copy of a `state` field notify nothing.
 
 type Counter = {
 	label: String
@@ -14,6 +15,10 @@ type Outer = { inner: Inner }
 type Holder = { state items: Array<Integer> }
 
 function apply = (action: () => Void) => action()
+
+function setCount = (value: Integer) mutates counter => {
+	count = value
+}
 
 function addFour = (items: Array<Integer>) mutates items => {
 	items.push(4)
@@ -50,6 +55,10 @@ use items = holder.items
 addFour(items)
 items.push(5)
 
+derived doubled = count * 2
+watch { console.log("doubled {doubled}") }
+setCount(11)
+
 -- prints: count 1 a
 -- prints: count 5 a
 -- prints: count 6 a
@@ -69,3 +78,7 @@ items.push(5)
 -- prints: items 1
 -- prints: items 2
 -- prints: items 3
+-- prints: doubled 20
+-- prints: count 11 b
+-- prints: through 11
+-- prints: doubled 22

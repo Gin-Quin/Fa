@@ -286,9 +286,16 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			.collect();
 		given.sort_by_key(|(_, value)| self.tree.spans[value.index()].start);
 		let mut evaluated: rustc_hash::FxHashMap<usize, Val<'ctx>> = Default::default();
+		// a detached task takes the values passed by pointer as the others,
+		// into a slot it moves them out of (`given_place`)
+		let detached = self.is_detached_start(node);
+		let taken_value = |this: &Self, repr| detached && this.borrows_parameter(repr);
 		let receiver_first = matches!(info.arguments.first(), Some(Argument::Receiver(_)));
 		let mut receiver_value = None;
-		if receiver_first && by_pointer.first() == Some(&true) {
+		if receiver_first
+			&& by_pointer.first() == Some(&true)
+			&& !taken_value(self, self.concrete_call_repr(&function, params[0].0, false))
+		{
 			let repr = self.concrete_call_repr(&function, params[0].0, false);
 			let (pointer, write_back) =
 				self.argument_place(node, None, repr, function.borrowed[0])?;
@@ -313,8 +320,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				);
 				continue;
 			}
-			if by_pointer.get(position) == Some(&true) {
-				let repr = self.concrete_call_repr(&function, params[position].0, false);
+			let repr = self.concrete_call_repr(&function, params[position].0, false);
+			if by_pointer.get(position) == Some(&true) && !taken_value(self, repr) {
 				let (pointer, write_back) =
 					self.argument_place(node, Some(value), repr, function.borrowed[position])?;
 				places.insert(position, pointer);
@@ -330,12 +337,15 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let mut arguments: Vec<BasicMetadataValueEnum<'ctx>> = Vec::new();
 		// a detached task owns the arguments it doesn't consume (`MODE_OWNS`):
 		// they move into it or are copied once every argument is evaluated
-		let detached = self.is_detached_start(node);
-		let mut to_take: Vec<(usize, Val<'ctx>, NodeId)> = Vec::new();
+		let mut to_take: Vec<(usize, Val<'ctx>, NodeId, bool)> = Vec::new();
 		let mut owned_arguments = Vec::new();
 		for (position, ((repr, has_default), argument)) in
 			params.into_iter().zip(&info.arguments).enumerate()
 		{
+			let consumed = self.callee_owns_parameter(function.info.ty, position);
+			let taken = detached && !consumed;
+			let given = by_pointer.get(position) == Some(&true)
+				&& taken_value(self, self.concrete_call_repr(&function, repr, false));
 			if let Some(pointer) = places.get(&position) {
 				arguments.push((*pointer).into());
 				if has_default {
@@ -343,17 +353,17 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				}
 				continue;
 			}
-			let consumed = self.callee_owns_parameter(function.info.ty, position);
-			let taken = detached && !has_default && !consumed;
 			match argument {
-				Argument::Receiver(receiver) => {
+				Argument::Receiver(access) => {
 					let lowered = match receiver_value.take() {
 						Some(value) => value,
 						None => self.receiver(node)?,
 					};
 					let lowered = self.convert_argument(&function, lowered, repr, node.index())?;
 					if taken {
-						to_take.push((arguments.len(), lowered, *receiver));
+						// what the analyzer moves: the receiver
+						let receiver = self.method_receiver(node).unwrap_or(*access);
+						to_take.push((arguments.len(), lowered, receiver, given));
 					}
 					arguments.push(lowered.value.expect("a receiver").into());
 				}
@@ -362,16 +372,19 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					// a task moves into a callee that owns it (not a generic
 					// instance's parameter of a type parameter, which borrows);
 					// a value is lent to a union parameter that borrows it (a
-					// started task copies the box: `initial_suspend`)
+					// started task copies the box: `initial_suspend`), or moves
+					// into the box a detached task owns
 					if consumed {
 						lowered = self.give_task(lowered, *argument)?;
+					} else if taken && repr == Repr::Union {
+						lowered = self.fresh(self.take(lowered, Some(*argument))?);
 					} else if let Some(lent) = self.lend_box(lowered, repr)? {
 						lowered = lent;
 					}
 					let lowered =
 						self.convert_argument(&function, lowered, repr, argument.index())?;
 					if taken {
-						to_take.push((arguments.len(), lowered, *argument));
+						to_take.push((arguments.len(), lowered, *argument, given));
 					}
 					arguments.push(lowered.value.expect("an argument").into());
 					if has_default {
@@ -401,9 +414,11 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				_ => return Err(self.unsupported(node.index(), "these arguments")),
 			}
 		}
-		for (index, value, argument) in to_take {
+		for (index, value, argument, given) in to_take {
 			let value = self.take(value, Some(argument))?;
-			if let Some(raw) = value.value {
+			if given {
+				arguments[index] = self.given_place(value)?.into();
+			} else if let Some(raw) = value.value {
 				arguments[index] = raw.into();
 			}
 			owned_arguments.push(value);
@@ -737,6 +752,15 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			0 | 1 => Some(target),
 			count => members.get(count - 2),
 		}
+	}
+
+	/// The slot of a value given by pointer to a detached task, which moves
+	/// it out before its first suspend (`initial_suspend`).
+	fn given_place(&self, value: Val<'ctx>) -> Result<PointerValue<'ctx>, Error> {
+		let slot = self.alloca(value.repr, "given")?;
+		self.builder
+			.build_store(slot.pointer, value.value.expect("a value"))?;
+		Ok(slot.pointer)
 	}
 
 	fn convert_argument(

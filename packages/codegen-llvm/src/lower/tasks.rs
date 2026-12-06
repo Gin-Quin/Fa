@@ -924,19 +924,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					.build_int_compare(IntPredicate::NE, started, i32.const_zero(), "")?;
 			for (slot, defaulted) in boxes {
 				// a parameter whose default ran owns its value (`receive_arguments`)
-				let default_ran = defaulted
-					.then(|| {
-						self.cleanups
-							.borrow()
-							.iter()
-							.find_map(|cleanup| match cleanup {
-								Cleanup::Flagged(owned, flag) if owned.pointer == slot.pointer => {
-									Some(*flag)
-								}
-								_ => None,
-							})
-					})
-					.flatten();
+				let default_ran = defaulted.then(|| self.default_flag(slot.pointer)).flatten();
 				let copy = match default_ran {
 					Some(ran) => {
 						let ran = self.builder.build_load(self.context.bool_type(), ran, "")?;
@@ -958,18 +946,30 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				&& let Some(&source) = self.slots.get(&param.symbol)
 				&& self.borrows_parameter(source.repr)
 			{
-				// An awaited/kept task borrows the caller's place. Only a
-				// detached task owns a snapshot, made before its first suspend.
+				// An awaited/kept task borrows the caller's place. A detached
+				// task moves what its call gave it (`give_place`, calls.rs)
+				// into a snapshot before its first suspend; a default that ran
+				// is its own already (`receive_arguments`).
+				let given = match self.default_flag(source.pointer) {
+					Some(ran) => {
+						let bool = self.context.bool_type();
+						let ran = self.builder.build_load(bool, ran, "")?.into_int_value();
+						let given = self.builder.build_not(ran, "")?;
+						self.builder.build_and(owns, given, "")?
+					}
+					None => owns,
+				};
+				let owned = self.alloca(Repr::Bool, "given_parameter")?;
+				self.builder.build_store(owned.pointer, given)?;
 				let snapshot = self.alloca(source.repr, "detached_parameter")?;
 				let borrowed = self.builder.get_insert_block().expect("a block");
 				let copy = self.append_block("snapshot_parameter");
 				let join = self.append_block("parameter_ready");
-				self.builder.build_conditional_branch(owns, copy, join)?;
+				self.builder.build_conditional_branch(given, copy, join)?;
 				self.builder.position_at_end(copy);
 				let value = self.load(source)?;
-				let value = self.emit_copy(value)?;
 				self.builder
-					.build_store(snapshot.pointer, value.value.expect("a copy"))?;
+					.build_store(snapshot.pointer, value.value.expect("a value"))?;
 				let copied = self.builder.get_insert_block().expect("a block");
 				self.builder.build_unconditional_branch(join)?;
 				self.builder.position_at_end(join);
@@ -982,12 +982,22 @@ impl<'ctx> Lowering<'_, 'ctx> {
 						repr: source.repr,
 					},
 				);
-				if self.needs_drop(source.repr) {
-					self.own_flagged(snapshot, flag.pointer);
-				}
+				self.own_flagged(snapshot, owned.pointer);
 				continue;
 			}
-			if param.default.is_some() || by_pointer.get(index).copied().unwrap_or(false) {
+			if by_pointer.get(index).copied().unwrap_or(false) {
+				continue;
+			}
+			if param.default.is_some() {
+				// it owns its default's value, and what a detached start gave
+				if let Some(&slot) = self.slots.get(&param.symbol)
+					&& let Some(flag) = self.default_flag(slot.pointer)
+				{
+					let bool = self.context.bool_type();
+					let ran = self.builder.build_load(bool, flag, "")?.into_int_value();
+					let owned = self.builder.build_or(ran, owns, "")?;
+					self.builder.build_store(flag, owned)?;
+				}
 				continue;
 			}
 			if let Some(&slot) = self.slots.get(&param.symbol)
@@ -999,6 +1009,18 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			}
 		}
 		self.lazy_suspend(coroutine.mode, |_| Ok(()))
+	}
+
+	/// The flag of the value a parameter with a default owns at `pointer`
+	/// (`Cleanup::Flagged`: set when its default ran, `receive_arguments`).
+	fn default_flag(&self, pointer: PointerValue<'ctx>) -> Option<PointerValue<'ctx>> {
+		self.cleanups
+			.borrow()
+			.iter()
+			.find_map(|cleanup| match cleanup {
+				Cleanup::Flagged(owned, flag) if owned.pointer == pointer => Some(*flag),
+				_ => None,
+			})
 	}
 
 	/// Suspends when `mode` says the task is started (lazy).
@@ -1761,7 +1783,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 							this.drop_raw(raw, ret, throws)?;
 						}
 						// run at once, it borrowed the arguments its task would own
-						for value in owned {
+						// (dropped as a statement drops its temporaries)
+						for value in owned.iter().rev() {
 							this.emit_drop(*value)?;
 						}
 						return Ok(None);

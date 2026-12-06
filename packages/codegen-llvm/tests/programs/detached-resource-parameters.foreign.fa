@@ -1,0 +1,84 @@
+-- design/decisions.md, "native-detached-arguments": a detached task owns a
+-- resource it is given through a record parameter (passed by pointer), a
+-- union parameter, a parameter with a default, or as the receiver of a
+-- method, and destroys it once when it ends; a parameter left to its default owns its default's value once;
+-- started from a blocking call, the task runs at once and the statement
+-- destroys what it was given. Native only: JavaScript never destroys a
+-- detached task's resource arguments (design/todo.md)
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+	async function show = (self): Void => {
+		await Task.yield()
+		console.log("show", self.value)
+	}
+}
+async function one = (resource: Resource): Void => {
+	await Task.yield()
+	console.log("one", resource.value)
+}
+async function either = (value: Resource | Integer): Void => {
+	await Task.yield()
+	if value is Resource { console.log("either", value.value) } else {
+		console.log("either", value)
+	}
+}
+async function defaulted = (
+	given: Resource | Integer = Resource { value = 9 }
+	resource: Resource = { value = 8 }
+): Void => {
+	await Task.yield()
+	if given is Resource { console.log("defaulted", given.value, resource.value) }
+}
+async function quick = (resource: Resource, value: Resource | Integer): Void => {
+	if value is Resource { console.log("quick", resource.value, value.value) }
+}
+function begin = () => {
+	start one(Resource { value = 1 })
+	let moved = Resource { value = 2 }
+	start one(moved)
+	start either(Resource { value = 3 })
+	let boxed = Resource { value = 4 }
+	start either(boxed)
+	start either(5)
+	start defaulted(Resource { value = 6 }, Resource { value = 7 })
+	start defaulted()
+	start Resource { value = 12 }.show()
+	let shown = Resource { value = 13 }
+	start shown.show()
+	console.log("begun")
+}
+async function blocking = (): Void => {
+	start quick(Resource { value = 10 }, Resource { value = 11 })
+	console.log("started")
+}
+begin()
+blocking()
+await Task.yield()
+await Task.yield()
+console.log("end")
+-- prints: begun
+-- prints: quick 10 11
+-- prints: drop 11
+-- prints: drop 10
+-- prints: started
+-- prints: one 1
+-- prints: drop 1
+-- prints: one 2
+-- prints: drop 2
+-- prints: either 3
+-- prints: drop 3
+-- prints: either 4
+-- prints: drop 4
+-- prints: either 5
+-- prints: defaulted 6 7
+-- prints: drop 7
+-- prints: drop 6
+-- prints: defaulted 9 8
+-- prints: drop 8
+-- prints: drop 9
+-- prints: show 12
+-- prints: drop 12
+-- prints: show 13
+-- prints: drop 13
+-- prints: end

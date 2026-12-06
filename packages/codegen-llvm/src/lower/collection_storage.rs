@@ -220,8 +220,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			|| self
 				.frame()
 				.owner
-				.and_then(|owner| self.functions.get(&owner))
-				.and_then(|function| function.info.sig)
+				.and_then(|owner| self.analysis.functions.get(&owner))
+				.and_then(|info| info.sig)
 				.is_some_and(|sig| self.types().sig(sig).is_async)
 			|| !self.analysis.foreign_args.is_empty()
 			|| !self.collection_borrowed_only(symbol, false)

@@ -308,11 +308,21 @@ impl Walker<'_> {
 				_ => Some(item),
 			})
 			.collect();
+		self.note_ordered_stores(&values, ("item", "the items of a literal are stored"));
+	}
+
+	/// Values stored in the order they are written (the items of a literal,
+	/// the arguments of a detached `start`): each takes what it holds that
+	/// can't be copied, and a later one can't use what an earlier one took.
+	/// `(value, rule)` name them in the diagnostic.
+	pub(crate) fn note_ordered_stores(
+		&mut self,
+		values: &[NodeId],
+		(value_name, rule): (&str, &str),
+	) {
 		for (index, &value) in values.iter().enumerate() {
 			let mark = self.taken_mark();
 			self.note_copy_site(value);
-			// the items are stored in the order they are written: a later
-			// one can't use what this one took
 			let taken = self.taken_since(mark);
 			if taken.is_empty() {
 				continue;
@@ -321,7 +331,7 @@ impl Walker<'_> {
 				if let Some(read) = self.use_of_places(later, &taken) {
 					let text = self.tree.text(read.index()).to_string();
 					let message = format!(
-						"`{text}` is used after the item on line {} took it: the items of a literal are stored in the order they are written, and its value can't be copied; use it before that item",
+						"`{text}` is used after the {value_name} on line {} took it: {rule} in the order they are written, and its value can't be copied; use it before that {value_name}",
 						self.line_of(value)
 					);
 					let diagnostic = self.diagnostic(

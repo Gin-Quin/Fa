@@ -15,6 +15,14 @@ async function one = (resource: Resource): Void => {
 	await Task.yield()
 	console.log("one", resource.value)
 }
+async function two = (first: Resource, second: Resource): Void => {
+	await Task.yield()
+	console.log("two", first.value, second.value)
+}
+async function show = (resource: Resource, value: Integer): Void => {
+	await Task.yield()
+	console.log("show", resource.value, value)
+}
 
 -- a field of an owned local moves out of it
 function laterRead = () => {
@@ -32,4 +40,15 @@ function fromCollection = () => {
 -- a field of a borrowed parameter
 function fromParameter = (holder: Holder) => {
 	start one(holder.resource)                   -- error: MEM002
+}
+
+-- the arguments are taken in the order they are written: a later one can't
+-- use what an earlier one took
+function laterArgument = () => {
+	let other = Holder { resource = Resource { value = 5 }, name = "o" }
+	start show(other.resource, other.resource.value) -- error: MEM002
+}
+function sameFieldTwice = () => {
+	let other = Holder { resource = Resource { value = 6 }, name = "o" }
+	start two(other.resource, other.resource)       -- error: MEM002
 }

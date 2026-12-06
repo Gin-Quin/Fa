@@ -73,6 +73,10 @@ fn fa(arguments: &[&str], directory: &Path, variables: &[(&str, &str)]) -> (Stri
 	)
 }
 
+unsafe extern "C" {
+	fn kill(pid: std::ffi::c_int, signal: std::ffi::c_int) -> std::ffi::c_int;
+}
+
 /// [`fa`] for a run that may hang: its process group is killed after
 /// `bound`, which fails the test, so that a timeout that no longer stops a
 /// test file can't hang the suite.
@@ -100,8 +104,11 @@ fn fa_within(
 	};
 	let read = |path: &Path| fs::read_to_string(path).unwrap_or_default();
 	let Some(status) = status else {
-		let group = format!("-{}", child.id());
-		let _ = Command::new("kill").args(["-9", "--", &group]).status();
+		let group = i32::try_from(child.id()).expect("a POSIX process id fits i32");
+		// SAFETY: the child leads its own process group and is not reaped
+		// yet, so its id names no other group.
+		unsafe { kill(-group, 9) };
+		let _ = child.kill();
 		let _ = child.wait();
 		panic!(
 			"`fa` didn't end in {bound:?}: {}{}",

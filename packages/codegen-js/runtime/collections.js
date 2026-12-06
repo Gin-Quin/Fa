@@ -1228,6 +1228,26 @@ export function faReduce(values, combine, initial, entries = false, drop = undef
 	return accumulator;
 }
 
+// @fa-helper faHeld
+/**
+ * The values a `map` made, lent to the rest of an iterator chain: each one
+ * is destroyed (`drop`) at the end of its round, when the next one is read
+ * or when the consumer stops or fails.
+ * @template T
+ * @param {Iterable<T>} values
+ * @param {(value: T) => void} drop
+ * @returns {Generator<T>}
+ */
+export function* faHeld(values, drop) {
+	for (const value of values) {
+		try {
+			yield value;
+		} finally {
+			drop(value);
+		}
+	}
+}
+
 // @fa-helper faMapEmptyLike deps: FaHashMap
 /**
  * An empty map of the same kind (and key equality) as `map`.

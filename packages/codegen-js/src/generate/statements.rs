@@ -693,9 +693,20 @@ impl Generator<'_> {
 				body,
 			);
 		} else {
+			// what the loop owns: each value a `map` made (until the end of
+			// its round), or a new array (until the end of the statement)
+			let collection = match self.made_items_drop(iterable) {
+				Some(drop) => {
+					let held = self.helper("faHeld");
+					Expr::primary(format!("{held}({}, {drop})", collection.text))
+				}
+				None => collection,
+			};
+			let temporary = self.temporary_resource_drop(iterable);
 			// a loop doesn't change the structure of its array (E-LOOP-4): a name is read again
 			let name = matches!(self.view(iterable), View::Name(_));
-			let items = if collection.stable || name || !(written || has_index) {
+			let kept = temporary.is_none() && (collection.stable || name || !(written || has_index));
+			let items = if kept {
 				collection
 			} else {
 				let temp = self.temp();
@@ -703,6 +714,10 @@ impl Generator<'_> {
 					.line(format!("const {temp} = {};", collection.text));
 				Expr::name(temp, true)
 			};
+			if temporary.is_some() {
+				self.out.open("try");
+			}
+			let array = items.text.clone();
 			self.loop_over(
 				items,
 				variable_symbol,
@@ -711,6 +726,9 @@ impl Generator<'_> {
 				written || has_index,
 				body,
 			);
+			if let Some(drop) = temporary {
+				self.out.close(&format!("finally {{ {drop}({array}); }}"));
+			}
 		}
 		self.pop_scope();
 	}

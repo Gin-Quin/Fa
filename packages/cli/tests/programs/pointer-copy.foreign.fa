@@ -1,0 +1,29 @@
+-- Copyable reads own their copies after free; a unique referent is borrowed.
+type Text = { name: String }
+type Point = CStruct { x: Int32 }
+type Held = {
+	id: Int32
+	function destroy = (self) => console.log("closed {self.id}")
+}
+function run = () => {
+	let number = Pointer.allocate(Int32(42))
+	console.log(number.read())
+	number.free()
+	let point = Pointer.allocate(Point { x = 7 })
+	let copiedPoint = point.read()
+	point.free()
+	console.log(copiedPoint.x)
+	let text = Pointer.allocate(Text { name = "hello" })
+	let copiedText = text.read()
+	text.free()
+	console.log(copiedText.name)
+	let held = Pointer.allocate(Held { id = 9 })
+	console.log(held.value.id)
+	held.free()
+}
+run()
+-- prints: 42
+-- prints: 7
+-- prints: hello
+-- prints: 9
+-- prints: closed 9

@@ -381,6 +381,7 @@ impl Walker<'_> {
 				// the callee evaluates only the defaults its call doesn't give
 				let arguments = match info.callee {
 					Callee::Function(declaration) if declaration == function => &info.arguments[..],
+					Callee::Value if self.strip_groups(callee) == function => &info.arguments[..],
 					_ => &[],
 				};
 				let read = self.read_when_run(function, place, arguments).or_else(|| {
@@ -418,7 +419,8 @@ impl Walker<'_> {
 	/// of `function` (a lambda or a local function's declaration) executes:
 	/// its body, the defaults of the parameters `arguments` doesn't give
 	/// (every default when they are unknown), and a local function declared
-	/// in it only once that code names it.
+	/// in it only once that code names it; never what the checker found
+	/// unreachable (`UNREACHABLE`).
 	fn read_when_run(
 		&mut self,
 		function: NodeId,
@@ -444,6 +446,9 @@ impl Walker<'_> {
 		let mut named: SmallVec<[SymbolId; 4]> = SmallVec::new();
 		loop {
 			while let Some(node) = pending.pop() {
+				if self.a.has_flags(node, NodeFlags::UNREACHABLE) {
+					continue;
+				}
 				match self.view(node) {
 					View::Function { .. } => declared.push(node),
 					View::Name(_) | View::Access { .. } | View::OptionalAccess { .. } => {

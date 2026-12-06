@@ -2,7 +2,8 @@
 -- argument runs inside the call, after the call took its arguments; it may
 -- read a field next to the one taken, and what a borrowed argument holds;
 -- a default the call gives, a local function the lambda declares but
--- doesn't name, and a local the lambda takes itself are not read after it
+-- doesn't name, a dead branch, and a local the lambda takes itself are
+-- not read after it
 type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
 async function compute = (): Integer => 1
 type Pair = { task: Task<Integer>, resource: Resource }
@@ -31,6 +32,11 @@ function main = () => {
 		let value = local.resource.value
 		value + run(() => 0, local)
 	}, outer))
+	let written = Pair { task = start compute(), resource = Resource { value = 8 } }
+	console.log(((pair: Pair, offset: Integer = written.resource.value): Integer => pair.resource.value + offset)(written, 80))
+	let dead = Pair { task = start compute(), resource = Resource { value = 9 } }
+	function takeDead = (pair: Pair): Integer => if false { dead.resource.value } else { pair.resource.value + 90 }
+	console.log(takeDead(dead))
 }
 main()
 -- prints: drop 1
@@ -45,5 +51,9 @@ main()
 -- prints: drop 7
 -- prints: drop 6
 -- prints: 20
+-- prints: drop 8
+-- prints: 88
+-- prints: drop 9
+-- prints: 99
 -- prints: drop 2
 -- prints: drop 10

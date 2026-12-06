@@ -77,6 +77,22 @@ function structural = () throws IndexError => {
 	apply(bigger, (lists) => { lists.other.clear() })
 	console.log(first) -- error: REF001
 }
+type Nesting = {
+	text: Array<Integer>
+	other: Array<Integer>
+	child: Lists
+}
+function applyChild = (box: Nesting, action: Plain) => action(box.child)
+function heldInside = () throws IndexError => {
+	mutable box = Nesting {
+		text = [1]
+		other = [2]
+		child = Lists { text = [3], other = [4] }
+	}
+	use first = try box.child.other[0]
+	applyChild(box, (lists) => { lists.other.clear() })
+	console.log(first) -- error: REF001
+}
 direct() catch _error => console.log("error")
 bothArguments() catch _error => console.log("error")
 containing() catch _error => console.log("error")
@@ -86,3 +102,4 @@ immutableArgument()
 builtinCallback() catch _error => console.log("error")
 declaredType() catch _error => console.log("error")
 structural() catch _error => console.log("error")
+heldInside() catch _error => console.log("error")

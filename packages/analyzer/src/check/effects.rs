@@ -2211,15 +2211,16 @@ impl Walker<'_> {
 						parts.push(part);
 						false
 					});
+					// the same path unless a value it holds may be the one passed
 					let recursive = self.s.types.flags(ty).contains(TypeFlags::RECURSIVE);
 					let types = &mut self.s.types;
 					let mut accepts = |part| types.assignable(part, param, Mode::Read).is_ok();
-					let steps = if !recursive && accepts(ty) {
-						&steps[..]
-					} else if parts.into_iter().any(accepts) {
-						&[]
-					} else {
-						continue;
+					let itself = accepts(ty);
+					let holds = itself && recursive || parts.into_iter().skip(1).any(accepts);
+					let steps = match (itself, holds) {
+						(true, false) => &steps[..],
+						(_, true) => &[],
+						(false, false) => continue,
 					};
 					let root = PathRoot::Param(position as u16);
 					paths.push((self.s.types.path(root, steps), invalidates));

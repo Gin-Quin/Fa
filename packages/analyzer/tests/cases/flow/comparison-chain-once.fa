@@ -1,0 +1,19 @@
+-- A comparison chain evaluates each operand once, in written order, and stops
+-- at the first false comparison (design/resolved-forms.md §1.5).
+function value = (label: String, result: Integer): Integer => {
+	console.log(label)
+	result
+}
+console.log(value("a", 1) <= value("b", 2) < value("c", 3) <= value("d", 3))
+-- prints: a
+-- prints: b
+-- prints: c
+-- prints: d
+-- prints: true
+console.log(3 < value("middle", 2) < 1 < value("never", 0))
+-- prints: middle
+-- prints: false
+console.log(1 < value("first", 2) < value("second", 1) < value("never", 5))
+-- prints: first
+-- prints: second
+-- prints: false

@@ -3,7 +3,8 @@
 -- "js-destroy-replaced"): a value that can't be copied moves into the call,
 -- so a local used afterwards, a borrowed parameter, an element of a
 -- collection, a part of what a call returns `in items`, and a callback (a
--- lambda, a local function) capturing it, which runs after the call took it,
+-- lambda, a local function) capturing it or the field moved, which runs after
+-- the call took it,
 -- are refused, on an array, a set, a map and a pool
 type Resource = { value: Integer, function destroy = (self) => console.log("drop {self.value}") }
 type Box = { resource: Resource }
@@ -41,4 +42,13 @@ function capturedByFunction = (): Integer => {
 	let initial = Resource { value = 5 }
 	function step = (accumulator: Resource, item: Integer): Resource => add(accumulator, item + initial.value)
 	[1, 2].reduce(step, initial).value -- error: MEM002
+}
+function fieldByLambda = (): Integer => {
+	let box = Box { resource = Resource { value = 6 } }
+	[1, 2].reduce((accumulator, item) => add(accumulator, item + box.resource.value), box.resource).value -- error: MEM002
+}
+function fieldByFunction = (): Integer => {
+	let box = Box { resource = Resource { value = 7 } }
+	function step = (accumulator: Resource, item: Integer): Resource => add(accumulator, item + box.resource.value) -- error: MEM002
+	[1, 2].reduce(step, box.resource).value
 }

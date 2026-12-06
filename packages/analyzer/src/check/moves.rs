@@ -427,7 +427,7 @@ impl Walker<'_> {
 
 	/// The first node of `node` that uses one of `places`, a part of one or
 	/// a whole holding one; a field access designating another place is not.
-	fn use_of_places(&mut self, node: NodeId, places: &[PlaceId]) -> Option<NodeId> {
+	pub(crate) fn use_of_places(&mut self, node: NodeId, places: &[PlaceId]) -> Option<NodeId> {
 		if matches!(
 			self.view(node),
 			View::Name(_) | View::Access { .. } | View::OptionalAccess { .. }

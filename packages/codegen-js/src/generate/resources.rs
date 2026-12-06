@@ -14,7 +14,7 @@
 //!   leaves `undefined` in its object; a replaced value is dropped before
 //!   the assignment stores the new one.
 
-use fa_analyzer::analysis::{PatternBinding, PatternElement};
+use fa_analyzer::analysis::{Argument, PatternBinding, PatternElement};
 use fa_analyzer::ids::{NodeId, Sym, SymbolId, TypeId};
 use fa_analyzer::symbols::{Resolution, SymbolKind};
 use fa_analyzer::syntax::View;
@@ -135,6 +135,49 @@ impl Generator<'_> {
 			),
 		));
 		Some(name)
+	}
+
+	/// The drop function of the entries the receiver of the call `n` holds
+	/// (a map's values; a key never holds a resource): `deleteWhere`
+	/// destroys each entry it removes.
+	pub(crate) fn removed_entry_drop(&mut self, n: NodeId) -> Option<String> {
+		let View::Call { callee, .. } = self.view(n) else {
+			return None;
+		};
+		match self.types.kind(self.receiver_type(callee)) {
+			TypeKind::Collection(_, item, _) => self.drop_function(item),
+			_ => None,
+		}
+	}
+
+	/// The drop function of the accumulators the `reduce` call `n` owns
+	/// (its initial value is consumed, then each result of its callback):
+	/// each one lent to the callback is destroyed once replaced or when the
+	/// callback fails. `None` when the callback owns its accumulator (a
+	/// task: it drops it or returns it), or may own it: a generic
+	/// accumulator's instance is erased here, so its replaced values are left
+	/// (design/todo.md).
+	pub(crate) fn replaced_accumulator_drop(&mut self, n: NodeId) -> Option<String> {
+		let callback = match self.analysis.call(n)?.arguments.first()? {
+			Argument::Given(callback) => *callback,
+			_ => return None,
+		};
+		let TypeKind::Function(signature) = self.types.kind(self.type_of(callback)) else {
+			return None;
+		};
+		let accumulator = self
+			.types
+			.params(self.types.sig(signature).params)
+			.first()?;
+		if (!accumulator.borrowed && self.types.consumes_parameter(accumulator.ty))
+			|| self
+				.types
+				.flags(accumulator.ty)
+				.contains(TypeFlags::HAS_PARAM)
+		{
+			return None;
+		}
+		self.drop_function(self.type_of(n))
 	}
 
 	fn may_hold_resource(&self, ty: TypeId) -> bool {

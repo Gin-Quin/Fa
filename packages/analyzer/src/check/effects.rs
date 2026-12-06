@@ -27,8 +27,8 @@ use crate::analysis::{Argument, Callee};
 use crate::builtins::effects::BuiltinEffect;
 use crate::check::{FnCx, Walker};
 use crate::diagnostics::codes::advanced::{
-	EFF001, EFF002, EFF003, EFF004, EFF005, EFF007, EFF008, EFF009, EFF011, EFF014, REF012, REF014,
-	REF015,
+	EFF001, EFF002, EFF003, EFF004, EFF005, EFF007, EFF008, EFF009, EFF011, EFF014, MEM002, REF012,
+	REF014, REF015,
 };
 use crate::effects::{covers_any, normalized_set, path_text, set_covers};
 use crate::flow::{Identity, PlaceRoot, Step};
@@ -1766,7 +1766,13 @@ impl Walker<'_> {
 		let name = self.callee_name(callee);
 		// the local functions it calls or is given: the references they
 		// capture are read here
-		let closures = self.called_closures(callee, &info);
+		let mut closures = self.called_closures(callee, &info);
+		if let Callee::Builtin(builtin) = info.callee
+			&& crate::builtins::get(builtin).path.ends_with("#reduce")
+			&& let [Argument::Given(callback), Argument::Given(initial), ..] = info.arguments[..]
+		{
+			self.consume_reduce_initial(callback, initial, &mut closures);
+		}
 		// a local function called while its body is walked (directly, or from
 		// a lambda or a function inside it): its effects are known after it
 		for &function in &closures {
@@ -2159,6 +2165,59 @@ impl Walker<'_> {
 
 	/// The local functions a call (its callee `callee`) runs or is given,
 	/// by declaration.
+	/// `reduce` owns its accumulator, which it may give back over no item:
+	/// its initial value is consumed (memory-management) before its
+	/// callback runs. The callback, a lambda written in the call included,
+	/// joins the `closures` whose captures are checked against what was
+	/// consumed whole; a field moved out (`box.resource`) is checked here
+	/// against what the callback reads, and what the local functions it
+	/// calls capture (`MEM002`).
+	fn consume_reduce_initial(
+		&mut self,
+		callback: NodeId,
+		initial: NodeId,
+		closures: &mut Vec<NodeId>,
+	) {
+		let moved_fields = self.body.flow.moved_fields.len();
+		self.note_copy_site(initial);
+		let callback = self.strip_groups(callback);
+		if matches!(self.view(callback), View::Lambda { .. }) {
+			closures.push(callback);
+		}
+		let taken: Vec<PlaceId> = (self.body.flow.moved_fields[moved_fields..].iter())
+			.map(|&(place, _)| place)
+			.collect();
+		if taken.is_empty() {
+			return;
+		}
+		for &function in closures.iter() {
+			// what it reads itself, by place; what the local functions it
+			// calls read, by the locals they capture
+			let reached = (self.called_captures.get(&function).cloned()).unwrap_or_default();
+			let read = self.use_of_places(function, &taken).or_else(|| {
+				reached.iter().find_map(|&(symbol, _)| {
+					let place = self.places.symbol(symbol);
+					let overlaps = taken
+						.iter()
+						.any(|&taken| self.places.is_at_or_below(taken, place));
+					overlaps.then_some(function)
+				})
+			});
+			if let Some(read) = read {
+				let text = match read == function {
+					true => "a local function this callback calls".to_string(),
+					false => format!("`{}`", self.tree.text(read.index())),
+				};
+				let message = format!(
+					"{text} reads what `reduce` took as its initial value, but the callback runs after the call took it: its value can't be copied; give the callback what it needs another way, or move another value"
+				);
+				let diagnostic = self.diagnostic(&MEM002, read, message);
+				self.report_flow(diagnostic);
+				return;
+			}
+		}
+	}
+
 	pub(crate) fn called_closures(
 		&self,
 		callee: NodeId,

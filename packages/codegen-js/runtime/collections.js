@@ -277,13 +277,15 @@ export function faArrayTake(array, index) {
 // @fa-helper faArrayDeleteWhere
 /**
  * `array.deleteWhere(predicate)`: removes the matching items in place, in one
- * pass (no new array).
+ * pass (no new array), destroying each one as it is removed (`drop`, for
+ * items holding a resource).
  * @template T
  * @param {T[]} array
  * @param {(item: T) => boolean} predicate
+ * @param {(item: T) => void} [drop]
  * @returns {void}
  */
-export function faArrayDeleteWhere(array, predicate) {
+export function faArrayDeleteWhere(array, predicate, drop) {
 	let kept = 0;
 	let index = 0;
 	try {
@@ -292,6 +294,8 @@ export function faArrayDeleteWhere(array, predicate) {
 			if (!predicate(item)) {
 				array[kept] = item;
 				kept += 1;
+			} else {
+				drop?.(item);
 			}
 		}
 	} finally {
@@ -1014,31 +1018,22 @@ export function faSetIsSubsetOf(a, b) {
 // @fa-helper faDeleteWhere deps: FaHashMap
 /**
  * `deleteWhere(predicate)` on a `Map` (`predicate(key, value)`) or a `Set`
- * (`predicate(value)`), of any kind.
+ * (`predicate(value)`), of any kind: removes each matching entry as the
+ * predicate accepts it, destroying its value (`drop`, for values holding a
+ * resource; a key never holds one).
  * @param {Map<any, any> | FaHashMap<any, any> | Set<any> | FaSet<any>} collection
  * @param {(a: any, b: any) => boolean} predicate
+ * @param {(value: any) => void} [drop]
  * @returns {void}
  */
-export function faDeleteWhere(collection, predicate) {
-	const removed = [];
-	try {
-		if (collection instanceof Map || collection instanceof FaHashMap) {
-			for (const [key, value] of collection) {
-				if (predicate(key, value)) {
-					removed.push(key);
-				}
-			}
-		} else {
-			for (const value of collection) {
-				if (predicate(value, undefined)) {
-					removed.push(value);
-				}
-			}
-		}
-	} finally {
-		// an error of the predicate: the entries it matched before are deleted
-		for (const item of removed) {
-			collection.delete(item);
+export function faDeleteWhere(collection, predicate, drop) {
+	const map = collection instanceof Map || collection instanceof FaHashMap;
+	for (const entry of collection) {
+		const key = map ? entry[0] : entry;
+		const value = map ? entry[1] : entry;
+		if (map ? predicate(key, value) : predicate(value, undefined)) {
+			collection.delete(key);
+			drop?.(value);
 		}
 	}
 }
@@ -1201,19 +1196,34 @@ export function faEvery(values, predicate, entries = false) {
 
 // @fa-helper faReduce
 /**
- * `collection.reduce(combine, initial)` on a set, or on a map
- * (`(accumulator, key, value)`).
+ * `collection.reduce(combine, initial)` on an array (`(accumulator, item,
+ * index)`), a set, or a map (`(accumulator, key, value)`). `drop` destroys
+ * each accumulator lent to `combine` (the initial value included, which
+ * the call consumes) once `combine` replaced it or failed.
  * @template A
  * @param {Iterable<any>} values
  * @param {(accumulator: A, ...values: any[]) => A} combine
  * @param {A} initial
  * @param {boolean} [entries] whether the values are `[key, value]` pairs
+ * @param {(accumulator: A) => void} [drop]
  * @returns {A}
  */
-export function faReduce(values, combine, initial, entries = false) {
+export function faReduce(values, combine, initial, entries = false, drop = undefined) {
+	const indexed = Array.isArray(values);
 	let accumulator = initial;
+	let index = 0;
 	for (const value of values) {
-		accumulator = entries ? combine(accumulator, value[0], value[1]) : combine(accumulator, value);
+		const current = accumulator;
+		try {
+			accumulator = entries
+				? combine(current, value[0], value[1])
+				: indexed
+					? combine(current, value, index)
+					: combine(current, value);
+		} finally {
+			drop?.(current);
+		}
+		index += 1;
 	}
 	return accumulator;
 }
@@ -1411,14 +1421,18 @@ export class FaValuePool {
 	}
 
 	/**
+	 * Removes the values the predicate accepts, destroying each one as it is
+	 * removed (`drop`, for values holding a resource).
 	 * @param {(value: T) => boolean} predicate
+	 * @param {(value: T) => void} [drop]
 	 * @returns {void}
 	 */
-	deleteWhere(predicate) {
+	deleteWhere(predicate, drop) {
 		for (const slot of this.#live) {
 			const value = /** @type {T} */ (this.$slots[slot]);
 			if (predicate(value)) {
 				this.delete(slot);
+				drop?.(value);
 			}
 		}
 	}

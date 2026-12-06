@@ -307,7 +307,9 @@ impl Generator<'_> {
 			}
 			"Set#deleteWhere" | "Map#deleteWhere" => {
 				let helper = self.helper("faDeleteWhere");
-				js::call(helper, &all(&values))
+				let mut all = all(&values);
+				all.extend(self.removed_entry_drop(n));
+				js::call(helper, &all)
 			}
 			"Set#find" => {
 				let helper = self.helper("faFind");
@@ -349,11 +351,13 @@ impl Generator<'_> {
 			}
 			"Set#reduce" | "Map#reduce" => {
 				let helper = self.helper("faReduce");
-				let mut rest = values.clone();
-				if path.starts_with("Map") {
-					rest.push(entries);
+				let mut all = all(&values);
+				let drop = self.replaced_accumulator_drop(n);
+				if path.starts_with("Map") || drop.is_some() {
+					all.push(path.starts_with("Map").to_string());
 				}
-				js::call(helper, &all(&rest))
+				all.extend(drop);
+				js::call(helper, &all)
 			}
 			"Set#sum" => {
 				let item = match self.types.kind(self.type_of(n)) {
@@ -511,7 +515,10 @@ impl Generator<'_> {
 		let (lines, values) = self.capture(|g| g.in_order(&nodes, |g, node| g.expr(node)));
 		let receiver = self.keep_before(receiver, &lines);
 		self.out.append(lines);
-		let texts: Vec<String> = values.iter().map(|value| value.text.clone()).collect();
+		let mut texts: Vec<String> = values.iter().map(|value| value.text.clone()).collect();
+		if name == "deleteWhere" {
+			texts.extend(self.removed_entry_drop(n));
+		}
 		let method = |method: &str| {
 			Expr::primary(format!(
 				"{}.{method}({})",

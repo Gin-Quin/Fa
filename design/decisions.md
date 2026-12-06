@@ -4446,3 +4446,16 @@ backend rule or extra pass is needed.
 
 - **A new code, `FFI015`, the next free number of the foreign-code family**, reported at the `destroy` function of the `CStruct`, in every file (foreign or not). It replaces the other checks of that `destroy` (`FFI003` outside foreign files, `FFI011` for its signature): one diagnostic per declaration, and the type stays a `CStruct` (never a `Resource`), so nothing after it is refused because of the declaration.
 - **The message names the type** and shows the documented fix with it: `type VertexOwner = { value: Vertex, function destroy = (self) => … }`.
+
+## The borrows of tasks follow the task (decided by Fable, 2026-12-06)
+
+Report: `/home/castor/fa-lead/reports/architect-task-borrows.md` (probes kept in `/home/castor/fa-lead/reports/repros/architect-task-borrows/`). **A borrow belongs to the task, not to the name that holds it. It lives until the longest-lived value that may hold the task dies, and ends earlier only where the operand certainly gives that task. Which values may hold a task is a question about their type.**
+
+1. `may_carry_task(type)` (a `Task`, a type parameter, or any object, tuple, union, optional or collection holding one) replaces every `TypeKind::Task` test of `check/tasks.rs`; it is not an ownership category.
+2. May designation inherits: `tasks_from` follows every local whose type may carry a task; an unknown name of such a type designates every pending task; an unknown call borrows as a `start` of it would.
+3. Each borrow has a holder (unplaced, a scope, outside), raised monotonically by stores and exits; the end of a scope ends the tasks it holds.
+4. Ends are certain forms only (`certain_tasks`): an `await` whose value may carry a task ends nothing, the borrow passes to the awaited value.
+5. A task given to a call goes where the call's outputs go (its result, the places it writes); a call without facts keeps every task-carrying argument; module-level effects of a factory's task are the callee's effects (no new interface fact).
+6. A detached `start` consumes each argument by the store's rule (as `push` does), so a unique field moves out of its owner.
+
+Tasks in order: certain-ends, holder, every-holder, call-outputs, module-effects; detached-arguments-move beside the first. Each never accepts more than `main`; new false refusals are sound and listed (follow-ups in the report).

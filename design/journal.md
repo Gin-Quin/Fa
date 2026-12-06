@@ -436,3 +436,13 @@ Validated on `integrate/j` with five engineers running (full reference matrix): 
 - Reviews and tasks found more pre-existing defects, all recorded; the task-borrow checker has several critical acceptances with one root (it follows only `Task`-typed values), queued for a design.
 
 Validated on `integrate/k` with five engineers running (full reference matrix): 1,669 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green.
+
+## 2026-12-06, morning — Wave J: four more landings (`integrate/l`) and the task-borrow design
+
+- **False refusals of task borrows**: a spread given to a kept task is judged by its source; a call's result no longer holds every task among its arguments, a `Task` parameter that its function only awaits or cancels ends in the call (`Parameter::ends_in_call`). Four review rounds (two Sol reviewers stopped by the provider's filter, Opus reviewers took over).
+- **A stored lambda's effects are checked against its function type** (a parameter that keeps it, a field, a collection, a return): an undeclared mutation is `E-TYPE-1`, and a call through the stored value invalidates references held across it.
+- **Natively, a reference captured in a generic instance finds its owner** (`enclosing_function`): a `Columnar` row read as `0` is gone.
+- **`FFI015`**: a `CStruct` can't declare `destroy` (C copies it freely); a Fa type owning the C value is the resource.
+- **The task-borrow checker gets one design** (decided by Fable, `design/decisions.md`): six critical acceptances and eight more forms share two errors (ends taken from a may-set; sources filtered by the `Task` type); a borrow now belongs to the task and lives as long as the value holding it. Six ordered tasks; the first two run.
+
+Validated on `integrate/l` (full reference matrix): 1,670 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green.

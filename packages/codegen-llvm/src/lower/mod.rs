@@ -89,6 +89,7 @@ mod views;
 
 use fa_analyzer::analysis::{Analysis, FnInfo, NodeFlags};
 use fa_analyzer::ids::{FileId, NodeId, ScopeId, SymbolId, TypeId};
+use fa_analyzer::lower::compare::Compare;
 use fa_analyzer::session::Session;
 use fa_analyzer::symbols::{Resolution, ScopeKind, SymbolKind};
 use fa_analyzer::syntax::{self, View};
@@ -2768,7 +2769,7 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 			View::Comparison {
 				operands,
 				operators,
-			} => self.comparison(operands, operators),
+			} => self.comparison(&Compare::new(operands, operators)),
 			View::Logic { op, operands } => self.logic(op, operands),
 			View::Not(operand) => {
 				let value = self.expr(operand)?;

@@ -11,7 +11,8 @@
 use ethnum::I256;
 use fa_analyzer::analysis::NodeFlags;
 use fa_analyzer::ids::{NodeId, TypeId};
-use fa_analyzer::syntax::{ArithOp, CompareOp, CompareOps, LogicOp, NodeList, View};
+use fa_analyzer::lower::compare::Compare;
+use fa_analyzer::syntax::{ArithOp, CompareOp, LogicOp, NodeList, View};
 use fa_analyzer::types::{ComputeType, IntStorage};
 use inkwell::values::{BasicMetadataValueEnum, FloatValue, IntValue};
 use inkwell::{FloatPredicate, IntPredicate};
@@ -1430,32 +1431,26 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		Ok(result.as_basic_value().into_int_value())
 	}
 
-	/// `a < b <= c`: `a < b and b <= c`, each operand evaluated once, from
-	/// left to right, stopping at the first false comparison.
-	pub(crate) fn comparison(
-		&mut self,
-		operands: NodeList<'_>,
-		operators: CompareOps<'_>,
-	) -> Result<Val<'ctx>, Error> {
+	/// `a < b <= c` (the form `Compare`): `a < b and b <= c`, each operand
+	/// evaluated once, from left to right, stopping at the first false
+	/// comparison.
+	pub(crate) fn comparison(&mut self, form: &Compare) -> Result<Val<'ctx>, Error> {
 		let result = self.alloca(Repr::Bool, "comparison")?;
 		let bool_type = self.context.bool_type();
 		self.builder
 			.build_store(result.pointer, bool_type.const_zero())?;
 		let end = self.append_block("end_comparison");
-		let first = operands.first().expect("an operand");
-		let mut left = self.expr(first)?;
-		let mut left_node = first;
+		let mut left = self.expr(form.first)?;
 		// the operands after the second are evaluated conditionally: their
 		// temporaries are dropped on each way to the end
 		let mark = self.mark();
-		for (index, op) in operators.iter().enumerate() {
-			let right_node = operands.get(index + 1).expect("an operand");
+		for (index, (left_node, op, right_node)) in form.pairs().enumerate() {
 			let right = self.expr(right_node)?;
 			if left.repr == Repr::Never || right.repr == Repr::Never {
 				return Ok(Val::never());
 			}
 			let holds = self.compare(left, right, Some(op), left_node)?;
-			if index + 1 == operators.len() {
+			if index + 1 == form.rest.len() {
 				self.builder.build_store(result.pointer, holds)?;
 				self.drop_to(mark)?;
 				self.builder.build_unconditional_branch(end)?;
@@ -1469,7 +1464,6 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				self.builder.position_at_end(next);
 			}
 			left = right;
-			left_node = right_node;
 		}
 		self.cleanups.borrow_mut().truncate(mark);
 		self.builder.position_at_end(end);

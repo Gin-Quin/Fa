@@ -30,12 +30,11 @@ use fa_parser::TypedSyntaxTree;
 use crate::analysis::{Analysis, Argument, Callee, FieldValue, FnInfo, NodeFlags, PatternBinding};
 use crate::builtins;
 use crate::ids::{FileId, NodeId, ParamId, SymbolId, TypeId};
+use crate::lower::compare::Compare;
 use crate::lower::when::{self, Literal, Test};
 use crate::session::Session;
 use crate::symbols::{Resolution, ScopeKind, SymbolKind};
-use crate::syntax::{
-	self, ArithOp, BindingKind, CompareOp, CompareOps, LogicOp, NodeList, TemplatePart, View,
-};
+use crate::syntax::{self, ArithOp, BindingKind, CompareOp, LogicOp, NodeList, TemplatePart, View};
 use crate::types::{CollKind, FloatBits, IntStorage, NominalKind, TypeKind, TypeStore};
 
 thread_local! {
@@ -917,7 +916,7 @@ impl<'a> Lowerer<'a> {
 			View::Comparison {
 				operands,
 				operators,
-			} => self.comparison(operands, operators),
+			} => self.comparison(&Compare::new(operands, operators)),
 			View::Logic { op, operands } => {
 				let values: Vec<Expr> = operands.iter().map(|operand| self.expr(operand)).collect();
 				let mut values = values.into_iter();
@@ -1209,22 +1208,34 @@ impl<'a> Lowerer<'a> {
 		Expr::Assign(place, result)
 	}
 
-	/// A chain of comparisons: `a < b <= c` is `a < b and b <= c`.
-	fn comparison(&mut self, operands: NodeList<'_>, operators: CompareOps<'_>) -> Expr {
-		let values: Vec<Node> = operands.iter().map(|operand| self.node(operand)).collect();
+	/// A chain of comparisons: `a < b() <= c` is `a < b() and b() <= c`,
+	/// with `b()` evaluated once: a middle operand goes to a slot on its
+	/// first use, which the next comparison reads.
+	fn comparison(&mut self, form: &Compare) -> Expr {
+		let mut before = self.node(form.first);
 		let mut result: Option<Expr> = None;
-		for (index, op) in operators.iter().enumerate() {
+		for (index, &(op, operand)) in form.rest.iter().enumerate() {
+			let mut after = self.node(operand);
+			let mut next = after;
+			if index + 1 < form.rest.len() {
+				let slot = self.temp();
+				let bind = self.push(Expr::Let(slot, after));
+				let read = self.push(Expr::Local(slot));
+				after = self.push(Expr::Block(vec![bind, read]));
+				next = self.push(Expr::Local(slot));
+			}
 			let op = match op {
 				CompareOp::Less => IrCompare::Less,
 				CompareOp::LessOrEqual => IrCompare::LessOrEqual,
 				CompareOp::Greater => IrCompare::Greater,
 				CompareOp::GreaterOrEqual => IrCompare::GreaterOrEqual,
 			};
-			let test = Expr::Compare(op, values[index], values[index + 1]);
+			let test = Expr::Compare(op, before, after);
 			result = Some(match result {
 				Some(previous) => Expr::And(self.push(previous), self.push(test)),
 				None => test,
 			});
+			before = next;
 		}
 		result.unwrap_or(Expr::Const(Value::Boolean(true)))
 	}

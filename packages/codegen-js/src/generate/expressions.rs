@@ -4,8 +4,9 @@
 use fa_analyzer::analysis::NodeFlags;
 use fa_analyzer::builtins;
 use fa_analyzer::ids::{NodeId, TypeId};
+use fa_analyzer::lower::compare::Compare;
 use fa_analyzer::symbols::{Resolution, SymbolKind};
-use fa_analyzer::syntax::{CompareOp, LogicOp, View};
+use fa_analyzer::syntax::{LogicOp, View};
 use fa_analyzer::types::TypeKind;
 
 use crate::generate::{Dest, Generator, Repr};
@@ -133,11 +134,7 @@ impl Generator<'_> {
 			View::Comparison {
 				operands,
 				operators,
-			} => {
-				let operands: Vec<NodeId> = operands.iter().collect();
-				let operators: Vec<CompareOp> = operators.iter().collect();
-				self.comparison_chain(&operands, &operators)
-			}
+			} => self.comparison_chain(&Compare::new(operands, operators)),
 			View::Logic { op, operands } => {
 				let operands: Vec<NodeId> = operands.iter().collect();
 				self.logic(op, &operands)
@@ -455,38 +452,23 @@ impl Generator<'_> {
 		}
 	}
 
-	/// One ordering `a < b` between two values of a node's operands.
-	fn order(&mut self, _left: NodeId, op: CompareOp, a: &Expr, b: &Expr) -> Expr {
-		let symbol = op.symbol();
-
-		js::binary(a, symbol, b, Prec::Relational)
-	}
-
-	/// `a < b <= c`: `a < b && b <= c`, each operand evaluated once and only
-	/// when the comparisons before it are true.
-	fn comparison_chain(&mut self, operands: &[NodeId], operators: &[CompareOp]) -> Expr {
-		let Some((&first, _)) = operands.split_first() else {
-			return Expr::constant("undefined", Prec::Primary);
-		};
-		let mut previous = self.expr(first);
+	/// `a < b <= c` (the form `Compare`): `a < b && b <= c`, each operand
+	/// evaluated once and only when the comparisons before it are true.
+	fn comparison_chain(&mut self, form: &Compare) -> Expr {
+		let mut previous = self.expr(form.first);
 		let mut result: Option<Expr> = None;
-		for (index, &op) in operators.iter().enumerate() {
-			let operand = operands[index + 1];
-			let last = index + 2 == operands.len();
+		for (index, &(op, operand)) in form.rest.iter().enumerate() {
+			let last = index + 1 == form.rest.len();
 			let indent = self.out.indentation() + usize::from(result.is_some());
 			let (lines, value) = self.capture_at(indent, |g| g.expr(operand));
 			if lines.is_empty() {
-				let (first_use, later) = if last {
-					(value.clone(), value)
-				} else {
-					self.twice(value)
-				};
-				let pair = self.order(operands[index], op, &previous, &first_use);
+				let (use_here, use_next) = self.uses(value, last);
+				let pair = js::binary(&previous, op.symbol(), &use_here, Prec::Relational);
 				result = Some(match result {
 					Some(result) => js::binary(&result, "&&", &pair, Prec::And),
 					None => pair,
 				});
-				previous = later;
+				previous = use_next;
 				continue;
 			}
 			match result.take() {
@@ -498,33 +480,40 @@ impl Generator<'_> {
 						previous = Expr::name(temp, true);
 					}
 					self.out.append(lines);
-					let (first_use, later) = if last {
-						(value.clone(), value)
-					} else {
-						self.twice(value)
-					};
-					result = Some(self.order(operands[index], op, &previous, &first_use));
-					previous = later;
+					let (use_here, use_next) = self.uses(value, last);
+					result = Some(js::binary(
+						&previous,
+						op.symbol(),
+						&use_here,
+						Prec::Relational,
+					));
+					previous = use_next;
 				}
 				Some(so_far) => {
 					let temp = self.temp();
 					self.out.line(format!("let {temp} = {};", so_far.text));
 					self.out.open(format!("if ({temp})"));
 					self.out.append(lines);
-					let (first_use, later) = if last {
-						(value.clone(), value)
-					} else {
-						self.twice(value)
-					};
-					let pair = self.order(operands[index], op, &previous, &first_use);
+					let (use_here, use_next) = self.uses(value, last);
+					let pair = js::binary(&previous, op.symbol(), &use_here, Prec::Relational);
 					self.out.line(format!("{temp} = {};", pair.text));
 					self.out.close("");
 					result = Some(Expr::name(temp, true));
-					previous = later;
+					previous = use_next;
 				}
 			}
 		}
 		result.unwrap_or(previous)
+	}
+
+	/// The two uses of an operand of a comparison chain: the last operand
+	/// has one, a middle operand is kept for the next comparison.
+	fn uses(&mut self, value: Expr, last: bool) -> (Expr, Expr) {
+		if last {
+			(value.clone(), value)
+		} else {
+			self.twice(value)
+		}
 	}
 
 	/// The test of an `assert` comparison over operand values computed already.
@@ -535,13 +524,9 @@ impl Generator<'_> {
 				right,
 				negated,
 			} => self.equality(left, right, &values[0], &values[1], negated),
-			View::Comparison {
-				operands,
-				operators,
-			} => {
-				let left = operands.first().expect("an operand");
+			View::Comparison { operators, .. } => {
 				let op = operators.get(0).expect("an operator");
-				self.order(left, op, &values[0], &values[1])
+				js::binary(&values[0], op.symbol(), &values[1], Prec::Relational)
 			}
 			_ => values[0].clone(),
 		}

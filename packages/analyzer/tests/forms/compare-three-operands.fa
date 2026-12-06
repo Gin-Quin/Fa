@@ -1,0 +1,3 @@
+function inside = (low: Integer, value: Integer, high: Integer): Boolean => low <= value < high
+
+console.log(inside(1, 2, 3))

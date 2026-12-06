@@ -1,6 +1,7 @@
 -- A reference parameter captured by a local function, in generic instances:
 -- the place it designates (a row of a columnar, an element of an array)
 type Item = { name: String, count: Integer }
+type Other = { count: Integer, weight: Integer, label: String }
 
 function direct = (people: Columnar<Item>, item: Item in people): Integer => {
 	function read = (): Integer => item.count
@@ -29,12 +30,32 @@ function nested = <T>(_tag: T, people: Columnar<Item>, item: Item in people): In
 	inner(people, item)
 }
 
+-- a row of a columnar of the type parameter, and a `use` of a row in an instance
+function generic = <T>(rows: Columnar<T>, item: T in rows): T => {
+	function read = (): T => item
+	read()
+}
+
+function local = <T>(_tag: T, count: Integer): Integer => {
+	mutable people: Columnar<Item> = []
+	use row = people.add({ name = "a", count })
+	function read = (): Integer => row.count
+	read()
+}
+
 function main = (): String => {
 	mutable people: Columnar<Item> = []
 	use ana = people.add({ name = "a", count = 9 })
 	use bob = people.add({ name = "b", count = 4 })
 	mutable items: Array<Item> = [{ name = "c", count = 7 }]
 	use first = items[0]
-	"{direct(people, ana)} {row(1, people, ana)} {row("x", people, bob)} {element(1, items, first)} {element("x", items, first)} {nested(1, people, ana)} {nested("x", people, bob)}"
+	mutable others: Columnar<Other> = []
+	use heavy = others.add({ count = 6, weight = 15, label = "o" })
+	console.log("{direct(people, ana)} {row(1, people, ana)} {row("x", people, bob)} {element(1, items, first)} {element("x", items, first)} {nested(1, people, ana)} {nested("x", people, bob)}")
+	console.log("{generic(people, ana).count} {generic(others, heavy).weight}")
+	"{local(1, 3)} {local("x", 5)}"
 }
-console.log(main()) -- prints: 9 9 4 7 7 9 4
+console.log(main())
+-- prints: 9 9 4 7 7 9 4
+-- prints: 9 15
+-- prints: 3 5

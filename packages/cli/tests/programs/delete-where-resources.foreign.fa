@@ -1,8 +1,9 @@
 -- design/decisions.md, "js-destroy-replaced": `deleteWhere` destroys each
--- entry it removes, once, when its predicate matches it: in an array, a
--- pool, a columnar, an ordered columnar and a map's values; when it removes
--- nothing or everything, and when the predicate fails in the middle (the
--- entries it matched before are removed and destroyed, the others stay)
+-- entry it removes, once, when its predicate matches it: in an array, a pool
+-- of objects and one of values, a columnar, an ordered columnar and a map's
+-- values; when it removes nothing or everything, and when the predicate fails
+-- in the middle (the entries it matched before are removed and destroyed,
+-- the others stay)
 type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
 type Failure = Errors { Stop }
 function failing = (item: Resource): Boolean throws Failure => {
@@ -25,6 +26,12 @@ function pools = () => {
 	console.log("pool", values.size)
 }
 pools()
+function mixed = () => {
+	mutable values: Pool<Resource | Integer> = [Resource { value = 14 }, 15, Resource { value = 16 }]
+	values.deleteWhere((item) => item is Resource)
+	console.log("mixed pool", values.size)
+}
+mixed()
 function columnars = () => {
 	mutable values: Columnar<Resource> = [Resource { value = 21 }, Resource { value = 22 }]
 	values.deleteWhere((item) => item.value == 21)
@@ -82,6 +89,9 @@ console.log("end")
 -- prints: drop 13
 -- prints: pool 1
 -- prints: drop 12
+-- prints: drop 14
+-- prints: drop 16
+-- prints: mixed pool 1
 -- prints: drop 21
 -- prints: columnar 1
 -- prints: columnar none 1

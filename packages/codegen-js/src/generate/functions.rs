@@ -1673,8 +1673,9 @@ impl Generator<'_> {
 				method(name, &[function])
 			}
 			"Array#deleteWhere" => {
-				let function = callback(self, 0, 1);
-				helper(self, "faArrayDeleteWhere", vec![function])
+				let mut rest = vec![callback(self, 0, 1)];
+				rest.extend(self.removed_entry_drop(n));
+				helper(self, "faArrayDeleteWhere", rest)
 			}
 			"Array#reduce" => {
 				let function = callback(self, 0, 3);

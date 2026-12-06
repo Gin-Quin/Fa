@@ -137,6 +137,19 @@ impl Generator<'_> {
 		Some(name)
 	}
 
+	/// The drop function of the entries the receiver of the call `n` holds
+	/// (a map's values; a key never holds a resource): `deleteWhere`
+	/// destroys each entry it removes.
+	pub(crate) fn removed_entry_drop(&mut self, n: NodeId) -> Option<String> {
+		let View::Call { callee, .. } = self.view(n) else {
+			return None;
+		};
+		match self.types.kind(self.receiver_type(callee)) {
+			TypeKind::Collection(_, item, _) => self.drop_function(item),
+			_ => None,
+		}
+	}
+
 	fn may_hold_resource(&self, ty: TypeId) -> bool {
 		self.types.contains_resource(ty) || self.types.flags(ty).contains(TypeFlags::HAS_PARAM)
 	}

@@ -1197,6 +1197,15 @@ impl TypeStore {
 		)
 	}
 
+	/// The paths of an effect set, each with whether it invalidates.
+	pub fn effect_paths(&self, set: EffectSetId) -> Vec<(PathId, bool)> {
+		let (mutates, invalidates) = self.effects(set);
+		let mutates = mutates.iter().map(|&path| (path, false));
+		mutates
+			.chain(invalidates.iter().map(|&path| (path, true)))
+			.collect()
+	}
+
 	/// Interns a member bitset (trailing zero words are dropped).
 	pub fn mask(&mut self, words: &[u64]) -> MaskId {
 		let used = words

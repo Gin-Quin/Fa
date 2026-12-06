@@ -407,10 +407,8 @@ impl TypeStore {
 		if source == target {
 			return None;
 		}
-		let (mutates, invalidates) = self.effects(source);
-		let mutates = mutates.iter().map(|&path| (path, false));
-		mutates
-			.chain(invalidates.iter().map(|&path| (path, true)))
+		self.effect_paths(source)
+			.into_iter()
 			.find(|&(path, invalidates)| {
 				!crate::effects::set_covers(self, target, path, invalidates)
 			})

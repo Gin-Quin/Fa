@@ -392,7 +392,7 @@ The compiler rejects any other write to a shared value, including `results.push(
 
 `parallel()` works on every collection, on the targets that support `for parallel`. Its callbacks follow the rules of a parallel body. `map` and `filter` keep the order of the elements. `reduce` groups the elements in an unspecified way, so its function should be associative: the compiler can't check it, and with a function that isn't, the result depends on the grouping.
 
-`parallel()` creates a view for one operation called immediately: `map`, `filter`, `reduce`, `some`, `every` or `sum`. It cannot be saved in a variable. `filter` keeps the collection kind. A `reduce` callback combines two items, so its accumulator has the item type. On a map, the view visits `(key, value)` entries and provides `map`, `filter`, `some` and `every`; `map` and `filter` keep the keys. Convert `map.values()` to an array for a parallel `reduce`.
+`parallel()` creates a view for one operation called immediately: `map`, `filter`, `reduce`, `some`, `every` or `sum`. It cannot be saved in a variable. `filter` keeps the collection kind. A `reduce` callback combines two items, so its accumulator has the item type. Its `some` and `every` may call their callback on every element, after the one that decides the result. On a map, the view visits `(key, value)` entries and provides `map`, `filter`, `some` and `every`; `map` and `filter` keep the keys. Convert `map.values()` to an array for a parallel `reduce`.
 
 ### 2. Workers
 

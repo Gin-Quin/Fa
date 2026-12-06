@@ -681,7 +681,9 @@ impl Walker<'_> {
 		let annotation_effects = owner.declaration.and(expected).map(|sig| sig.effects);
 		let has_effect_contract = written_effects || annotation_effects.is_some();
 		let declared_effects = if written_effects {
-			self.declared_effects(lambda, signature.mutates, signature.invalidates)
+			let mutates: Vec<NodeId> = signature.mutates.iter().collect();
+			let invalidates: Vec<NodeId> = signature.invalidates.iter().collect();
+			self.declared_effects(lambda, &mutates, &invalidates)
 		} else {
 			annotation_effects.unwrap_or(crate::ids::EffectSetId::EMPTY)
 		};

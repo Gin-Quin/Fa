@@ -647,7 +647,7 @@ impl Walker<'_> {
 		// `(…) => R throws E mutates p`: the clauses wrap the return type
 		let mut body = body;
 		let mut written_throws = signature.throws;
-		let mut mutated_names: Vec<NodeId> = Vec::new();
+		let mut mutated_paths: Vec<NodeId> = Vec::new();
 		let mut unsupported_clause = false;
 		loop {
 			match syntax::view(&tree, body) {
@@ -660,12 +660,7 @@ impl Walker<'_> {
 					kind: fa_parser::nodes::EffectKind::Mutates,
 					paths,
 				} => {
-					for path in paths.iter() {
-						match syntax::view(&tree, path) {
-							View::Name(_) => mutated_names.push(path),
-							_ => unsupported_clause = true,
-						}
-					}
+					mutated_paths.extend(paths.iter());
 					body = signature;
 				}
 				View::Effect { signature, .. } | View::Requires { signature, .. } => {
@@ -760,19 +755,14 @@ impl Walker<'_> {
 		if unsupported {
 			return self.unsupported(n, "these effects in function types");
 		}
-		// `mutates p`: a whole parameter, by name (the writes of C functions)
-		let mut mutated = Vec::with_capacity(mutated_names.len());
-		for path in mutated_names {
-			let text = tree.text(path.index());
-			match param_names.iter().position(|name| *name == Some(text)) {
-				Some(index) => mutated.push(
-					self.s
-						.types
-						.path(crate::types::PathRoot::Param(index as u16), &[]),
-				),
-				None => return self.unsupported(path, "this path in a function type"),
+		// `mutates out.text`: the paths of a declaration, from the type's own
+		// parameters, matched by position
+		for &path in &mutated_paths {
+			if !path_root_name(&tree, path).is_some_and(|root| param_names.contains(&Some(root))) {
+				return self.unsupported(path, "this path in a function type");
 			}
 		}
+		let effects = self.declared_effects(n, &mutated_paths, &[]);
 		let generics: Vec<TypeId> = generics
 			.iter()
 			.map(|&param| self.s.types.intern(TypeKind::Param(param)))
@@ -780,7 +770,6 @@ impl Walker<'_> {
 		self.memo(n, |w| {
 			let base = w.s.types.simple_sig(&[], ret, throws);
 			let params = w.s.types.param_list(&params);
-			let effects = w.s.types.effect_set(&mutated, &[]);
 			let generics = w.s.types.list(&generics);
 			w.s.types.function(FnSig {
 				reference,
@@ -1045,4 +1034,17 @@ pub(super) fn is_later_prelude_name(text: &str) -> bool {
 				| "target"
 				| "configuration"
 		)
+}
+
+/// The name an effect path starts from: `out` in `out.text[..]`.
+fn path_root_name(tree: &fa_parser::TypedSyntaxTree, mut node: NodeId) -> Option<&str> {
+	loop {
+		match syntax::view(tree, node) {
+			View::Name(name) => return Some(tree.name(name)),
+			View::Access { target, .. } | View::Index { target, .. } | View::Group(target) => {
+				node = target;
+			}
+			_ => return None,
+		}
+	}
 }

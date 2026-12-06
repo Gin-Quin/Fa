@@ -34,7 +34,7 @@ use crate::effects::{covers_any, normalized_set, path_text, set_covers};
 use crate::flow::{Identity, PlaceRoot, Step};
 use crate::ids::{EffectSetId, NodeId, PathId, PlaceId, SymbolId, TypeId};
 use crate::symbols::{Resolution, ScopeKind, SymbolKind};
-use crate::syntax::{self, ArithOp, NodeList, View};
+use crate::syntax::{self, ArithOp, View};
 use crate::types::{CollKind, ConstValue, PathRoot, PathStep, TypeKind};
 
 /// A captured place changed by a function literal, recorded where it is
@@ -1172,8 +1172,8 @@ impl Walker<'_> {
 	pub(crate) fn declared_effects(
 		&mut self,
 		lambda: NodeId,
-		mutates: NodeList<'_>,
-		invalidates: NodeList<'_>,
+		mutates: &[NodeId],
+		invalidates: &[NodeId],
 	) -> EffectSetId {
 		if let Some(&set) = self.declared_effect_sets.get(&lambda) {
 			return set;
@@ -1181,7 +1181,7 @@ impl Walker<'_> {
 		let mut mutated = Vec::new();
 		let mut invalidated = Vec::new();
 		for (paths, kind) in [(mutates, false), (invalidates, true)] {
-			for node in paths.iter() {
+			for &node in paths {
 				let Some((path, ty)) = self.signature_path(node) else {
 					continue;
 				};
@@ -1264,6 +1264,44 @@ impl Walker<'_> {
 		let set = normalized_set(&mut self.s.types, &mutated, &invalidated);
 		self.declared_effect_sets.insert(lambda, set);
 		set
+	}
+
+	/// `: `addBonus` mutates `player`, but the function type doesn't declare
+	/// it` when a function isn't accepted for a function type because of an
+	/// effect (a function type's display has no effects).
+	pub(super) fn missing_effect_hint(
+		&mut self,
+		n: NodeId,
+		actual: TypeId,
+		target: TypeId,
+	) -> String {
+		let (TypeKind::Function(actual), TypeKind::Function(target)) =
+			(self.s.types.kind(actual), self.s.types.kind(target))
+		else {
+			return String::new();
+		};
+		let (actual, target) = (self.s.types.sig(actual), self.s.types.sig(target));
+		let Some((path, invalidates)) = self
+			.s
+			.types
+			.uncovered_effect(actual.effects, target.effects)
+		else {
+			return String::new();
+		};
+		let names = self.value_parameter_names(n, 0).unwrap_or_default();
+		let text = path_text(&self.s.types, path, &|index| {
+			names.get(index as usize).cloned().flatten()
+		});
+		let function = match self.view(self.strip_groups(n)) {
+			View::Name(name) => format!("`{}`", self.tree.name(name)),
+			_ => "this function".to_string(),
+		};
+		let effect = if invalidates {
+			"invalidates"
+		} else {
+			"mutates"
+		};
+		format!(": {function} {effect} `{text}`, but the function type doesn't declare it")
 	}
 
 	/// A path of a signature and the declared type it designates.

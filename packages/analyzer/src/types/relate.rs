@@ -387,10 +387,33 @@ impl TypeStore {
 		{
 			return Err(Reason::Mismatch);
 		}
-		if source.effects != target.effects && source.effects != crate::ids::EffectSetId::EMPTY {
+		if self
+			.uncovered_effect(source.effects, target.effects)
+			.is_some()
+		{
 			return Err(Reason::Mismatch);
 		}
 		Ok(())
+	}
+
+	/// The first effect of `source` that `target` doesn't declare (a
+	/// declared path covers the paths below it), and whether it is
+	/// `invalidates`: a function with it can't be stored in the type.
+	pub fn uncovered_effect(
+		&self,
+		source: crate::ids::EffectSetId,
+		target: crate::ids::EffectSetId,
+	) -> Option<(crate::ids::PathId, bool)> {
+		if source == target {
+			return None;
+		}
+		let (mutates, invalidates) = self.effects(source);
+		let mutates = mutates.iter().map(|&path| (path, false));
+		mutates
+			.chain(invalidates.iter().map(|&path| (path, true)))
+			.find(|&(path, invalidates)| {
+				!crate::effects::set_covers(self, target, path, invalidates)
+			})
 	}
 
 	/// The bindings that read a generic function's parameters as a generic

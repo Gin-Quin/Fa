@@ -1453,10 +1453,11 @@ impl Walker<'_> {
 			Err(_) if self.number_literal_sink(n, actual, target) => {}
 			Err(_) => {
 				let mut message = format!(
-					"a `{}` is not accepted where a `{}` is expected{}",
+					"a `{}` is not accepted where a `{}` is expected{}{}",
 					self.display(actual),
 					self.display(target),
-					self.text_bytes_hint(n, actual, target)
+					self.text_bytes_hint(n, actual, target),
+					self.missing_effect_hint(n, actual, target)
 				);
 				if let (TypeKind::Function(actual), TypeKind::Function(target)) =
 					(self.s.types.kind(actual), self.s.types.kind(target))

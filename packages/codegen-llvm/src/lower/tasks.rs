@@ -924,19 +924,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					.build_int_compare(IntPredicate::NE, started, i32.const_zero(), "")?;
 			for (slot, defaulted) in boxes {
 				// a parameter whose default ran owns its value (`receive_arguments`)
-				let default_ran = defaulted
-					.then(|| {
-						self.cleanups
-							.borrow()
-							.iter()
-							.find_map(|cleanup| match cleanup {
-								Cleanup::Flagged(owned, flag) if owned.pointer == slot.pointer => {
-									Some(*flag)
-								}
-								_ => None,
-							})
-					})
-					.flatten();
+				let default_ran = defaulted.then(|| self.default_flag(slot.pointer)).flatten();
 				let copy = match default_ran {
 					Some(ran) => {
 						let ran = self.builder.build_load(self.context.bool_type(), ran, "")?;
@@ -987,7 +975,19 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				}
 				continue;
 			}
-			if param.default.is_some() || by_pointer.get(index).copied().unwrap_or(false) {
+			if by_pointer.get(index).copied().unwrap_or(false) {
+				continue;
+			}
+			if param.default.is_some() {
+				// it owns its default's value, and what a detached start gave
+				if let Some(&slot) = self.slots.get(&param.symbol)
+					&& let Some(flag) = self.default_flag(slot.pointer)
+				{
+					let bool = self.context.bool_type();
+					let ran = self.builder.build_load(bool, flag, "")?.into_int_value();
+					let owned = self.builder.build_or(ran, owns, "")?;
+					self.builder.build_store(flag, owned)?;
+				}
 				continue;
 			}
 			if let Some(&slot) = self.slots.get(&param.symbol)
@@ -999,6 +999,18 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			}
 		}
 		self.lazy_suspend(coroutine.mode, |_| Ok(()))
+	}
+
+	/// The flag of the value a parameter with a default owns at `pointer`
+	/// (`Cleanup::Flagged`: set when its default ran, `receive_arguments`).
+	fn default_flag(&self, pointer: PointerValue<'ctx>) -> Option<PointerValue<'ctx>> {
+		self.cleanups
+			.borrow()
+			.iter()
+			.find_map(|cleanup| match cleanup {
+				Cleanup::Flagged(owned, flag) if owned.pointer == pointer => Some(*flag),
+				_ => None,
+			})
 	}
 
 	/// Suspends when `mode` says the task is started (lazy).

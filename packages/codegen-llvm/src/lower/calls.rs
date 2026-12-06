@@ -344,7 +344,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				continue;
 			}
 			let consumed = self.callee_owns_parameter(function.info.ty, position);
-			let taken = detached && !has_default && !consumed;
+			let taken = detached && !consumed;
 			match argument {
 				Argument::Receiver(receiver) => {
 					let lowered = match receiver_value.take() {

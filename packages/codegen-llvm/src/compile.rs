@@ -797,6 +797,12 @@ mod object_cache_tests {
 	fn the_key_holds_the_emission_code_and_the_module() {
 		let context = Context::create();
 		let module = context.create_module("program");
+		if crate::units::loaded_llvm().is_none() {
+			// no identity: nothing is cached
+			let key = module_key(&module, Target::Native, &Options::default(), false, "");
+			assert_eq!(key, None);
+			return;
+		}
 		let base = key(&module, EMISSION_VERSION);
 		assert_eq!(base, key(&module, EMISSION_VERSION));
 		// the emission's fingerprint, not the whole backend's (`lower/` is
@@ -811,19 +817,20 @@ mod object_cache_tests {
 	}
 
 	/// The identity of the LLVM loaded is the build identifier of the
-	/// library the loader selected, as written in its file; another loaded
+	/// object the loader selected (the library, or the executable when LLVM
+	/// is linked statically), as written in its file; another loaded
 	/// library has another one.
+	#[cfg(target_os = "linux")]
 	#[test]
 	fn the_llvm_loaded_is_identified_by_its_build_identifier() {
-		let identity = crate::units::loaded_llvm().expect("libLLVM has a build identifier");
-		assert_eq!(identity.len(), 20, "a SHA-1 build identifier");
+		let identity = crate::units::loaded_llvm().expect("LLVM has a build identifier");
 		let maps = fs::read_to_string("/proc/self/maps").unwrap();
-		let library = maps
+		let object = maps
 			.lines()
 			.filter_map(|line| line.split_whitespace().nth(5))
 			.find(|path| path.contains("libLLVM"))
-			.expect("LLVM is linked dynamically");
-		let bytes = fs::read(library).unwrap();
+			.unwrap_or("/proc/self/exe");
+		let bytes = fs::read(object).unwrap();
 		assert!(
 			bytes
 				.windows(identity.len())

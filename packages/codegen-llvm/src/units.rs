@@ -95,52 +95,69 @@ pub(crate) fn build_identifier(symbol: &std::ffi::CStr, fallback: usize) -> Opti
 		// SAFETY: the loader gives a loaded object's headers; `search` is ours
 		let (info, (address, identifier)) = unsafe { (&*info, &mut *search.cast::<Search>()) };
 		let headers = unsafe { std::slice::from_raw_parts(info.dlpi_phdr, info.dlpi_phnum.into()) };
-		let at = |offset: usize| info.dlpi_addr as usize + offset;
-		if !headers.iter().any(|header| {
-			header.p_type == libc::PT_LOAD
-				&& address.wrapping_sub(at(header.p_vaddr as usize)) < header.p_memsz as usize
-		}) {
+		// whether `start..start + length` (relative) is in a readable loaded segment
+		let loaded = |start: usize, length: usize| {
+			headers.iter().any(|header| {
+				let (base, size) = (header.p_vaddr as usize, header.p_memsz as usize);
+				header.p_type == libc::PT_LOAD
+					&& header.p_flags & libc::PF_R != 0
+					&& start.checked_sub(base).is_some_and(|offset| offset < size)
+					&& start
+						.checked_add(length)
+						.is_some_and(|end| end <= base + size)
+			})
+		};
+		if !loaded(address.wrapping_sub(info.dlpi_addr as usize), 1) {
 			return 0;
 		}
 		for header in headers
 			.iter()
 			.filter(|header| header.p_type == libc::PT_NOTE)
 		{
-			let start = at(header.p_vaddr as usize) as *const u8;
-			// SAFETY: a note segment is mapped
-			let mut notes = unsafe { std::slice::from_raw_parts(start, header.p_memsz as usize) };
-			let padded =
-				|size: u32| (size as usize).next_multiple_of(header.p_align.max(4) as usize);
-			while let Some((fields, rest)) = notes.split_first_chunk::<12>() {
-				let word =
-					|index: usize| u32::from_ne_bytes(fields[index * 4..][..4].try_into().unwrap());
-				let description = rest.get(padded(word(0))..).unwrap_or_default();
-				// NT_GNU_BUILD_ID, named `GNU`
-				if word(2) == 3 && rest.get(..word(0) as usize) == Some(b"GNU\0") {
-					*identifier = description.get(..word(1) as usize).map(<[u8]>::to_vec);
-				}
-				notes = description.get(padded(word(1))..).unwrap_or_default();
+			let (start, length) = (header.p_vaddr as usize, header.p_memsz as usize);
+			if identifier.is_none() && loaded(start, length) {
+				let start = (info.dlpi_addr as usize + start) as *const u8;
+				// SAFETY: in a readable loaded segment
+				let notes = unsafe { std::slice::from_raw_parts(start, length) };
+				let align = (header.p_align as usize).max(4);
+				*identifier = gnu_build_identifier(notes, align).map(<[u8]>::to_vec);
 			}
 		}
 		1
 	}
 	// SAFETY: a lookup by a null-terminated name
 	let bound = unsafe { libc::dlsym(libc::RTLD_DEFAULT, symbol.as_ptr()) };
-	let mut search: Search = (
-		if bound.is_null() {
-			fallback
-		} else {
-			bound as usize
-		},
-		None,
-	);
+	let address = if bound.is_null() {
+		fallback
+	} else {
+		bound as usize
+	};
+	let mut search: Search = (address, None);
 	// SAFETY: `visit` reads only the headers and the notes the loader gives it
 	unsafe { libc::dl_iterate_phdr(Some(visit), (&raw mut search).cast()) };
 	search.1
 }
 
 #[cfg(not(target_os = "linux"))]
-fn build_identifier(_: &std::ffi::CStr, _: usize) -> Option<Vec<u8>> {
+pub(crate) fn build_identifier(_: &std::ffi::CStr, _: usize) -> Option<Vec<u8>> {
+	None
+}
+
+/// The description of the GNU build identifier note (`NT_GNU_BUILD_ID`,
+/// named `GNU`) of a note segment aligned to `align`: each name and
+/// description starts at a multiple of `align` from the note's start.
+fn gnu_build_identifier(mut notes: &[u8], align: usize) -> Option<&[u8]> {
+	while let Some((fields, _)) = notes.split_first_chunk::<12>() {
+		let word = |index: usize| {
+			u32::from_ne_bytes(fields[index * 4..][..4].try_into().unwrap()) as usize
+		};
+		let start = (12 + word(0)).checked_next_multiple_of(align)?;
+		let end = start.checked_add(word(1))?;
+		if word(2) == 3 && notes.get(12..12 + word(0)) == Some(b"GNU\0") {
+			return notes.get(start..end);
+		}
+		notes = notes.get(end.checked_next_multiple_of(align)?..)?;
+	}
 	None
 }
 
@@ -606,7 +623,8 @@ fn runtime_object(
 	"runtime".hash(&mut hasher);
 	crate::runtime::tier1_text(target).hash(&mut hasher);
 	let extension = object_extension(split);
-	let path = match split.runtime_cache.as_ref().filter(|_| keyed.is_some()) {
+	let cache = split.runtime_cache.as_ref().filter(|_| keyed.is_some());
+	let path = match cache {
 		Some(cache) => {
 			fs::create_dir_all(cache)?;
 			cache.join(format!(
@@ -617,7 +635,8 @@ fn runtime_object(
 		}
 		None => directory.join(format!("$runtime.{extension}")),
 	};
-	if path.is_file() {
+	// only a persistent entry is reused: a folder of objects may be kept
+	if cache.is_some() && path.is_file() {
 		return Ok(path);
 	}
 	let machine = unit_machine(target, options, split)?;
@@ -2270,6 +2289,40 @@ fn entry_is_asynchronous(
 }
 
 #[cfg(test)]
+mod build_identifier_tests {
+	use super::gnu_build_identifier;
+
+	/// A note: its header, its name and its description, each padded to `align`
+	/// from the note's start.
+	fn note(kind: u32, name: &[u8], description: &[u8], align: usize) -> Vec<u8> {
+		let mut bytes = Vec::new();
+		for word in [name.len() as u32, description.len() as u32, kind] {
+			bytes.extend(word.to_ne_bytes());
+		}
+		for part in [name, description] {
+			bytes.extend(part);
+			bytes.resize(bytes.len().next_multiple_of(align), 0);
+		}
+		bytes
+	}
+
+	#[test]
+	fn the_build_identifier_is_read_at_the_alignment_of_its_segment() {
+		let identifier: Vec<u8> = (1..=20).collect();
+		for align in [4, 8] {
+			let property = note(5, b"GNU\0", &[9; 12], align);
+			let build = note(3, b"GNU\0", &identifier, align);
+			let notes = [property, note(3, b"Go\0", &[7; 8], align), build].concat();
+			assert_eq!(gnu_build_identifier(&notes, align), Some(&identifier[..]));
+		}
+		// truncated: no identifier rather than other bytes
+		let build = note(3, b"GNU\0", &identifier, 8);
+		assert_eq!(gnu_build_identifier(&build[..30], 8), None);
+		assert_eq!(gnu_build_identifier(&[], 4), None);
+	}
+}
+
+#[cfg(test)]
 mod frozen_cache_tests {
 	use super::*;
 
@@ -2285,6 +2338,8 @@ mod frozen_cache_tests {
 		hash.finish()
 	}
 
+	// off Linux, nothing is keyed (`loaded_llvm`)
+	#[cfg(target_os = "linux")]
 	#[test]
 	fn written_fields_and_new_shapes_change_cached_object_keys() {
 		let base = "type Cursor = { text: String, position: Integer }\nmutable cursor = Cursor { text = \"ab\", position = 0 }\ncursor.position += 1\n";

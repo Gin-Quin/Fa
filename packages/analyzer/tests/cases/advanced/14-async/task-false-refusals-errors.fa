@@ -8,9 +8,20 @@ async function read = (...values: Integer): Integer => {
 }
 function make = (): Array<Integer> => [1, 2, 3]
 let early = start read(...make())                      -- error: CONC018
+-- a field or an item of a temporary is a temporary too
+type Numbers = {
+	values: Array<Integer>
+}
+function numbers = (): Numbers => Numbers { values = [1, 2, 3] }
+async function count = (values: Array<Integer>): Integer => values.length
+let field = start read(...numbers().values)            -- error: CONC018
+let plain = start count(numbers().values)              -- error: CONC018
+let item = start count([numbers().values][0])          -- error: CONC018
 
 async function upload = (values: Array<Integer>): Integer => values.length
 function keep = (task: Task<Integer>): Task<Integer> => task
+-- a default keeps the task
+function keepDefault = (task: Task<Integer>, result: Task<Integer> = task): Task<Integer> => result -- error: MEM002
 type Holder = {
 	task: Task<Integer>
 }
@@ -55,5 +66,8 @@ async function main = () => {
 	let pending = keep(start upload(values))
 	values.push(4)                                     -- error: REF013
 	console.log(await pending)
+	let defaulted = keepDefault(start upload(values))
+	values.push(5)                                     -- error: REF013
+	console.log(await defaulted)
 }
 await main()

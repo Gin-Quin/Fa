@@ -2065,11 +2065,12 @@ impl Walker<'_> {
 			.collect()
 	}
 
-	/// The `Task` parameters of a declared function that its body only
-	/// awaits or cancels (`await task`, `task.cancel()`), outside the
-	/// functions and `start`s it creates: the task given to one ends in the
-	/// call (a task left in its scope is cancelled when the scope ends), so
-	/// the call's result doesn't hold it (`ending_arguments`).
+	/// The `Task` parameters of a declared function that its body and its
+	/// defaults only cancel or await (`task.cancel()`, `await task` when the
+	/// task's value can't hold a task), outside the functions and `start`s it
+	/// creates: the task given to one ends in the call (a task left in its
+	/// scope is cancelled when the scope ends), so the call's result doesn't
+	/// hold it (`ending_arguments`).
 	pub(crate) fn finish_ending_parameters(&mut self, declaration: Option<NodeId>) {
 		let Some(info) = declaration.and_then(|declaration| self.a.functions.get(&declaration))
 		else {
@@ -2083,15 +2084,30 @@ impl Walker<'_> {
 			})
 			.collect();
 		// each node, and whether a function or a `start` it is in runs later
-		let mut stack = vec![(info.body, false)];
+		let defaults = info.params.iter().filter_map(|param| param.default);
+		let mut stack: Vec<(NodeId, bool)> = (defaults.chain([info.body]))
+			.map(|node| (node, false))
+			.collect();
 		let named =
 			|w: &Self, value: NodeId| matches!(w.view(w.strip_groups(value)), View::Name(_));
+		// what awaiting it gives may be (or hold) a task, which can be kept
+		let gives_task = |w: &Self, value: NodeId| match w.s.types.kind(w.type_of(value)) {
+			TypeKind::Task(result, _) => {
+				w.s.types.is_move_only(result)
+					|| w.s.types.flags(result).contains(TypeFlags::HAS_PARAM)
+			}
+			_ => true,
+		};
 		while let Some((node, later)) = stack.pop() {
 			if ending.is_empty() {
 				return;
 			}
 			match self.view(node) {
-				View::Await(operand) if !later && named(self, operand) => continue,
+				View::Await(operand)
+					if !later && named(self, operand) && !gives_task(self, operand) =>
+				{
+					continue;
+				}
 				View::Call { callee, .. }
 					if !later && self.builtin_path(node, callee) == Some("Task#cancel") =>
 				{
@@ -2148,11 +2164,17 @@ impl Walker<'_> {
 		value: NodeId,
 		condition: Option<CycleParameter>,
 	) {
+		// a field or an item is a temporary when what it is read from is one
+		let mut root = value;
+		while let View::Access { target, .. }
+		| View::OptionalAccess { target, .. }
+		| View::Index { target, .. } = self.view(root)
+		{
+			root = self.strip_groups(target);
+		}
 		if matches!(
-			self.view(value),
+			self.view(root),
 			View::Name(_)
-				| View::Access { .. }
-				| View::Index { .. }
 				| View::String(_)
 				| View::Integer(_)
 				| View::Float(_)

@@ -1556,7 +1556,9 @@ impl Pass {
 	/// The chain of the value of the `use` declaring `symbol`, when it
 	/// designates `path` (no `reuse` moved it) without an index: its
 	/// `state` fields are reactive roots (their sources belong to their
-	/// objects, which the engines reach again from this value).
+	/// objects, which the engines reach again from this value). Not when the
+	/// value starts at a `mutable use`: evaluated again, it may designate
+	/// another object since (`design/todo.md`, item 5).
 	fn declared_chain(
 		&mut self,
 		w: &mut Walker<'_>,
@@ -1567,6 +1569,15 @@ impl Pass {
 		let View::Use { value, .. } = w.view(w.a.symbols.symbol(symbol).decl_node) else {
 			return None;
 		};
+		let mut root = w.strip_groups(value);
+		while let View::Access { target, .. } = w.view(root) {
+			root = w.strip_groups(target);
+		}
+		if let Resolution::Local(owner) = w.a.resolution(root)
+			&& w.a.symbols.symbol(owner).kind == SymbolKind::MutableUse
+		{
+			return None;
+		}
 		let chain = self.chain(w, value, cx)?;
 		let same = |(a, b): (&SStep, &SStep)| match (*a, *b) {
 			(SStep::Field(a, _), SStep::Field(b, _)) => a == b,

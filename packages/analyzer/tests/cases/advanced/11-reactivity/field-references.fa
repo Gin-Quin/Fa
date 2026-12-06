@@ -4,7 +4,9 @@
 -- by a function given the reference or by a function writing it, notifies
 -- the blocks reading the field; a read through the reference (in a `watch`,
 -- in a `derived` value) is tracked. A plain field written through a
--- reference and a copy of a `state` field notify nothing.
+-- reference and a copy of a `state` field notify nothing, and a reference
+-- made through a `mutable use` never notifies the object `reuse` moved that
+-- `mutable use` to.
 
 type Counter = {
 	label: String
@@ -59,6 +61,15 @@ derived doubled = count * 2
 watch { console.log("doubled {doubled}") }
 setCount(11)
 
+mutable first = Counter { label = "first", count = 1 }
+mutable second = Counter { label = "second", count = 10 }
+mutable use chosen = first
+use chosenCount = chosen.count
+watch { console.log("second {second.count}") }
+reuse chosen = second
+chosenCount = 2
+console.log("end {first.count} {second.count}")
+
 -- prints: count 1 a
 -- prints: count 5 a
 -- prints: count 6 a
@@ -82,3 +93,5 @@ setCount(11)
 -- prints: count 11 b
 -- prints: through 11
 -- prints: doubled 22
+-- prints: second 10
+-- prints: end 2 10

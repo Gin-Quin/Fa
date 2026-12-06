@@ -180,18 +180,42 @@ impl Generator<'_> {
 			return None;
 		}
 		let drop = self.drop_function(self.type_of(n))?;
-		let lent = self.borrows_value(initial);
+		let lent = !self.is_new_value(initial);
 		Some([drop, lent.to_string()])
 	}
 
-	/// Whether the value of `node` may be another owner's: read from a
-	/// place (`value_place_root`), or returned by reference (`Resource in
-	/// items`), directly or as a branch of a conditional value.
-	fn borrows_value(&self, node: NodeId) -> bool {
-		self.value_place_root(node).is_some()
-			|| self.call_returns_reference(node)
-			|| fa_analyzer::lower::copies::result_inputs(self.tree, self.analysis, node)
-				.is_some_and(|inputs| inputs.into_iter().any(|input| self.borrows_value(input)))
+	/// Whether the value of `node` is new, owned by the expression using it:
+	/// a literal, a call returning neither a reference (`Resource in items`)
+	/// nor a built-in's element (only `pop`, `take` and `reduce` give theirs
+	/// away), or a conditional value all of whose branches are new. Any
+	/// other value (a place, a part of one) may be another owner's.
+	fn is_new_value(&self, node: NodeId) -> bool {
+		if let Some(inputs) =
+			fa_analyzer::lower::copies::result_inputs(self.tree, self.analysis, node)
+		{
+			return !inputs.is_empty() && inputs.into_iter().all(|input| self.is_new_value(input));
+		}
+		match self.view(node) {
+			View::Await(inner) => self.is_new_value(inner),
+			View::Call { .. } if !self.call_returns_reference(node) => self
+				.analysis
+				.call(node)
+				.is_some_and(|call| match call.callee {
+					fa_analyzer::analysis::Callee::Builtin(id) => {
+						let path = fa_analyzer::builtins::get(id).path;
+						["#pop", "#take", "#reduce"]
+							.iter()
+							.any(|name| path.ends_with(name))
+					}
+					fa_analyzer::analysis::Callee::Conversion(_) => false,
+					_ => true,
+				}),
+			View::TypedObject { .. }
+			| View::Object { .. }
+			| View::Tuple { .. }
+			| View::Array { .. } => true,
+			_ => false,
+		}
 	}
 
 	fn may_hold_resource(&self, ty: TypeId) -> bool {

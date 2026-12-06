@@ -1762,6 +1762,24 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 		}
 	}
 
+	/// The function of the declaration `owner` around the code being
+	/// lowered: its own, or, for a generic function or a local function of
+	/// one (keyed by instance), its instance for the bindings in effect,
+	/// which the local functions of an instance inherit (`lambda_instance`).
+	pub(crate) fn enclosing_function(&self, owner: NodeId) -> Option<&Function<'ctx>> {
+		if let Some(function) = self.functions.get(&owner) {
+			return Some(function);
+		}
+		let bindings = self.bindings.borrow();
+		self.functions.values().find(|function| {
+			function.declaration == owner
+				&& function
+					.bindings
+					.iter()
+					.all(|(param, repr)| bindings.get(param) == Some(repr))
+		})
+	}
+
 	/// The function declaration owning a scope (`None`: the top level).
 	fn owner_of_scope(&mut self, scope: ScopeId) -> Option<NodeId> {
 		if let Some(owner) = self.scope_owners.get(&scope) {

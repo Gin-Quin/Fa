@@ -1899,7 +1899,7 @@ impl Walker<'_> {
 	/// that are places (`copied` when loaded: bound by value), `modifies`
 	/// them too; through a call into a cycle, those it may use (`condition`).
 	/// A temporary given dies at the end of the statement (`CONC018`),
-	/// unless the task is `awaited` there.
+	/// unless the task is `awaited` there. A spread counts as its source.
 	fn borrow_arguments(
 		&mut self,
 		task: NodeId,
@@ -1908,7 +1908,11 @@ impl Walker<'_> {
 		borrow: &mut Borrow,
 	) {
 		for &value in values {
-			let value = self.strip_groups(value);
+			// a spread is judged by what it spreads (`...values` borrows `values`)
+			let value = match self.view(self.strip_groups(value)) {
+				View::Spread(source) => self.strip_groups(source),
+				_ => self.strip_groups(value),
+			};
 			if !awaited {
 				self.check_temporary_argument(task, value, condition);
 			}

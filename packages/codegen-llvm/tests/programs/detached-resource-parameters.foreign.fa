@@ -1,11 +1,18 @@
 -- design/decisions.md, "native-detached-arguments": a detached task owns a
 -- resource it is given through a record parameter (passed by pointer), a
--- union parameter, or a parameter with a default, and destroys it once when
--- it ends; a parameter left to its default owns its default's value once;
+-- union parameter, a parameter with a default, or as the receiver of a
+-- method, and destroys it once when it ends; a parameter left to its default owns its default's value once;
 -- started from a blocking call, the task runs at once and the statement
 -- destroys what it was given. Native only: JavaScript never destroys a
 -- detached task's resource arguments (design/todo.md)
-type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+	async function show = (self): Void => {
+		await Task.yield()
+		console.log("show", self.value)
+	}
+}
 async function one = (resource: Resource): Void => {
 	await Task.yield()
 	console.log("one", resource.value)
@@ -36,6 +43,9 @@ function begin = () => {
 	start either(5)
 	start defaulted(Resource { value = 6 }, Resource { value = 7 })
 	start defaulted()
+	start Resource { value = 12 }.show()
+	let shown = Resource { value = 13 }
+	start shown.show()
 	console.log("begun")
 }
 async function blocking = (): Void => {
@@ -67,4 +77,8 @@ console.log("end")
 -- prints: defaulted 9 8
 -- prints: drop 8
 -- prints: drop 9
+-- prints: show 12
+-- prints: drop 12
+-- prints: show 13
+-- prints: drop 13
 -- prints: end

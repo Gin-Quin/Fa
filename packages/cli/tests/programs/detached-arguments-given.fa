@@ -1,9 +1,23 @@
 -- design/decisions.md, "native-detached-arguments": a detached task owns
 -- every argument it is given: one given to a parameter with a default (its
 -- statement freed it before the task ran), a record (passed by pointer)
--- moved at its last use or copied, a union given a plain integer; a
--- parameter left to its default; the same calls started and awaited
-type Pair = { name: String, values: Array<Integer> }
+-- moved at its last use or copied, a record of another type (a view), a
+-- field, a receiver, a union given a plain integer; a parameter left to its
+-- default; the same calls started and awaited
+type Pair = {
+	name: String
+	values: Array<Integer>
+	async function show = (self): Void => {
+		await Task.yield()
+		console.log("show", self.name)
+	}
+}
+type Named = { name: String }
+type Holder = { inner: Pair, tags: Array<String> }
+async function greet = (who: Named): Void => {
+	await Task.yield()
+	console.log("greet", who.name)
+}
 async function count = (values: Array<Integer> = [1], label: String = "none"): Void => {
 	await Task.yield()
 	console.log(label, values)
@@ -26,7 +40,12 @@ function begin = () => {
 	start either(9)
 	start either(Pair { name = "boxed", values = [] })
 	start either()
-	console.log("kept", copied.name, copied.values)
+	start greet(copied)
+	let holder = Holder { inner = { name = "inner", values = [] }, tags = ["a"] }
+	start greet(holder.inner)
+	start Pair { name = "temporary", values = [] }.show()
+	start copied.show()
+	console.log("kept", copied.name, copied.values, holder.tags)
 }
 async function awaited = (): Void => {
 	let numbers = [1, 2]
@@ -41,7 +60,7 @@ await Task.yield()
 await Task.yield()
 await awaited()
 console.log("end")
--- prints: kept copied [8]
+-- prints: kept copied [8] ["a"]
 -- prints: given 6 [4, 5, 6]
 -- prints: none [1]
 -- prints: moved [7] !
@@ -49,6 +68,10 @@ console.log("end")
 -- prints: either 9
 -- prints: either boxed
 -- prints: either 0
+-- prints: greet copied
+-- prints: greet inner
+-- prints: show temporary
+-- prints: show copied
 -- prints: kept 2 [1, 2]
 -- prints: awaited [3] ?
 -- prints: either 4

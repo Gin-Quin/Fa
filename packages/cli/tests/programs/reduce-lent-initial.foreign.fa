@@ -1,8 +1,8 @@
 -- design/decisions.md, "js-destroy-replaced": `reduce` borrows an initial
 -- value read from a place (a local, a parameter): its owner destroys it,
 -- once, and `reduce` destroys only the accumulators its callback made; from
--- a local and a borrowed parameter, and when the callback fails at the first
--- item. A `runtime:` entry of the LLVM targets'
+-- a local, a borrowed parameter and a function returning a reference into
+-- an array, and when the callback fails at the first item. A `runtime:` entry of the LLVM targets'
 -- expected skips: they destroy the lent initial value in `reduce` too
 -- (design/todo.md, "`reduce` destroys a lent initial value natively")
 type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
@@ -27,6 +27,15 @@ function main = () => {
 	console.log(kept.value)
 }
 main()
+function first = (items: Array<Resource>): Resource in items throws IndexError => try items[0]
+function referenced = () throws IndexError => {
+	let items = [Resource { value = 50 }]
+	let result = [1, 2].reduce(add, try first(items))
+	console.log(result.value, items[0].value)
+	[1, 2].reduce(fail, first(items)) catch _error => console.log("failed reference")
+	console.log(items[0].value)
+}
+try referenced()
 console.log("end")
 -- prints: drop 6
 -- prints: 8 5
@@ -38,4 +47,10 @@ console.log("end")
 -- prints: drop 20
 -- prints: drop 8
 -- prints: drop 5
+-- prints: drop 51
+-- prints: 53 50
+-- prints: failed reference
+-- prints: 50
+-- prints: drop 53
+-- prints: drop 50
 -- prints: end

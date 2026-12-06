@@ -180,8 +180,18 @@ impl Generator<'_> {
 			return None;
 		}
 		let drop = self.drop_function(self.type_of(n))?;
-		let lent = self.value_place_root(initial).is_some();
+		let lent = self.borrows_value(initial);
 		Some([drop, lent.to_string()])
+	}
+
+	/// Whether the value of `node` may be another owner's: read from a
+	/// place (`value_place_root`), or returned by reference (`Resource in
+	/// items`), directly or as a branch of a conditional value.
+	fn borrows_value(&self, node: NodeId) -> bool {
+		self.value_place_root(node).is_some()
+			|| self.call_returns_reference(node)
+			|| fa_analyzer::lower::copies::result_inputs(self.tree, self.analysis, node)
+				.is_some_and(|inputs| inputs.into_iter().any(|input| self.borrows_value(input)))
 	}
 
 	fn may_hold_resource(&self, ty: TypeId) -> bool {

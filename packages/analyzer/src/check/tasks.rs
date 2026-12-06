@@ -1853,11 +1853,9 @@ impl Walker<'_> {
 				// the functions given outlive the statement: they escape, and
 				// keep the callbacks of the function they come from (callbacks.rs)
 				self.escape(value, n);
-				if self.read_local(value).is_some() {
-					// copied, moved at its last use (moves.rs, foreign.rs)
-					self.note_copy_site(value);
-					copies.push((value, false));
-				}
+				// copied, or moved by the store's rule (moves.rs, foreign.rs)
+				self.note_copy_site(value);
+				copies.push((value, false));
 			}
 			if let Some(info) = self.a.starts.get_mut(&n) {
 				info.copies = copies;

@@ -1,0 +1,24 @@
+-- design/decisions.md, "task-borrows-detached-move": a unique field given to
+-- a detached task moves out of the owned local that holds it: the task
+-- destroys it once, the local's other fields are destroyed with it. Native
+-- only: JavaScript never destroys a detached task's resource arguments
+-- (design/todo.md)
+type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+type Holder = { resource: Resource, name: String }
+async function one = (resource: Resource): Void => {
+	await Task.yield()
+	console.log("one", resource.value)
+}
+function begin = () => {
+	let other = Holder { resource = Resource { value = 4 }, name = "o" }
+	start one(other.resource)
+	console.log("after", other.name)
+}
+begin()
+await Task.yield()
+await Task.yield()
+console.log("end")
+-- prints: after o
+-- prints: one 4
+-- prints: drop 4
+-- prints: end

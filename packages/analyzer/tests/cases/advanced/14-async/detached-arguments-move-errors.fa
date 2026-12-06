@@ -1,0 +1,35 @@
+-- design/decisions.md, "task-borrows-detached-move": a detached `start` is a
+-- consuming site for each argument, by the store's rule: a unique field
+-- moves out of the owned local that holds it (a later read is `MEM002`),
+-- and can't move out of a collection or a borrowed value
+-- file: main.foreign.fa
+type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+type Holder = {
+	resource: Resource
+	name: String
+	function begin = (self) => {
+		start one(self.resource)                 -- error: MEM002
+	}
+}
+async function one = (resource: Resource): Void => {
+	await Task.yield()
+	console.log("one", resource.value)
+}
+
+-- a field of an owned local moves out of it
+function laterRead = () => {
+	let other = Holder { resource = Resource { value = 4 }, name = "o" }
+	start one(other.resource)
+	console.log("after", other.resource.value)   -- error: MEM002
+}
+
+-- an item of a collection
+function fromCollection = () => {
+	let resources = [Resource { value = 1 }, Resource { value = 2 }]
+	start one(resources[0])                      -- error: MEM002
+}
+
+-- a field of a borrowed parameter
+function fromParameter = (holder: Holder) => {
+	start one(holder.resource)                   -- error: MEM002
+}

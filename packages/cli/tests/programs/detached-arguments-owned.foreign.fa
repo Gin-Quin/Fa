@@ -1,0 +1,51 @@
+-- design/decisions.md, "native-double-destroy": a detached task owns its
+-- arguments: a temporary or a value used for the last time moves into it,
+-- another value is copied, each destroyed once; a variadic of integers,
+-- and an awaited start given a temporary resource (which its statement
+-- destroys)
+type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+async function show = (...values: Resource | Integer): Void => {
+	await Task.yield()
+	mutable total = 0
+	for value in values {
+		if value is Resource { total += value.value } else { total += value }
+	}
+	console.log("shown", total)
+}
+async function add = (...values: Integer): Void => {
+	await Task.yield()
+	mutable total = 0
+	for value in values {
+		total += value
+	}
+	console.log("added", total)
+}
+async function count = (values: Array<Integer>, label: String): Void => {
+	await Task.yield()
+	console.log(label, values.length)
+}
+async function kept = (): Void => {
+	await start show(Resource { value = 1 }, 2)
+	console.log("kept")
+}
+await kept()
+function begin = () => {
+	start add(1, 2, 3)
+	let numbers = [1, 2, 3]
+	start count(numbers, "moved {numbers.length}")
+	let shared = [4, 5]
+	start count(shared, "copied")
+	console.log("shared", shared.length)
+}
+begin()
+await Task.yield()
+await Task.yield()
+console.log("end")
+-- prints: shown 3
+-- prints: drop 1
+-- prints: kept
+-- prints: shared 2
+-- prints: added 6
+-- prints: moved 3 3
+-- prints: copied 2
+-- prints: end

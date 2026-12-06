@@ -49,7 +49,7 @@ enum Capture {
 	/// Its address (`captured_address`).
 	Reference(SymbolId, Repr),
 	/// A copy of its value made when the observer is declared (a `mutable`
-	/// local: later writes don't reach the observer).
+	/// local that can be copied: later writes don't reach the observer).
 	Copy(SymbolId, Repr),
 	/// A pointer to the slot holding the source of a parameter given a
 	/// reactive place.
@@ -639,8 +639,11 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				continue;
 			}
 			if !global {
+				// a unique value can't be copied: the observer refers to it,
+				// a reader the analyzer keeps its owner alive and unmoved for
 				let copy = matches!(kind, SymbolKind::Mutable | SymbolKind::MutableUse)
-					&& !referred.contains(&symbol);
+					&& !referred.contains(&symbol)
+					&& !self.types().is_unique(self.concrete_type(data.ty));
 				captures.push(if copy {
 					Capture::Copy(symbol, repr)
 				} else {

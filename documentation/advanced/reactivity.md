@@ -121,7 +121,7 @@ A `watch` block can write `state` values: the blocks that depend on them become 
 
 A `watch` block is not an async context, and can't throw: handle errors with `catch` inside it. To wait for something, `start` a task inside the block: the task belongs to this run of the block, and is cancelled when the block runs again or is destroyed.
 
-Like a `derived` value, a `watch` block refers to the reactive values it reads, and copies the other local values it uses when it is declared. A function it calls with [requirements](/advanced/requirements) receives the values provided where the block is declared, and the block can't outlive the block of code that provides them.
+Like a `derived` value, a `watch` block refers to the reactive values it reads, and copies the other local values it uses when it is declared. A [unique value](/advanced/memory-management#unique-values) can't be copied: the block refers to it, and it can't be moved while the block may run. A function it calls with [requirements](/advanced/requirements) receives the values provided where the block is declared, and the block can't outlive the block of code that provides them.
 
 ### Cleanup
 

@@ -1705,11 +1705,21 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		)
 	}
 
+	/// Whether the call `node` is started detached: its task owns its
+	/// arguments (`MODE_OWNS`), taken at the call (`calls.rs`).
+	pub(crate) fn is_detached_start(&self, node: NodeId) -> bool {
+		matches!(
+			self.tasks.call_modes.get(&node),
+			Some(CallMode::Start { detached: true, .. })
+		)
+	}
+
 	pub(crate) fn task_call(
 		&mut self,
 		node: NodeId,
 		function: &Function<'ctx>,
 		arguments: &[BasicMetadataValueEnum<'ctx>],
+		owned: &[Val<'ctx>],
 	) -> Result<Option<TaskCall<'ctx>>, Error> {
 		let Some(mode) = self.tasks.call_modes.remove(&node) else {
 			return Ok(None);
@@ -1728,32 +1738,6 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				task,
 			} => {
 				let (ret, throws) = (function.ret, function.throws);
-				// a detached task owns copies of its arguments
-				let mut owned = arguments.to_vec();
-				if detached {
-					let mut position = usize::from(function.lambda)
-						+ usize::from(function.return_slot)
-						+ 2 * usize::from(function.return_collection);
-					for (index, (repr, has_default)) in function.params.iter().enumerate() {
-						let by_pointer = function.by_pointer.get(index).copied().unwrap_or(false);
-						if !by_pointer && !has_default && self.needs_drop(*repr) {
-							let value: Option<BasicValueEnum<'ctx>> = match owned.get(position) {
-								Some(BasicMetadataValueEnum::PointerValue(value)) => {
-									Some((*value).into())
-								}
-								Some(BasicMetadataValueEnum::StructValue(value)) => {
-									Some((*value).into())
-								}
-								_ => None,
-							};
-							if let Some(value) = value {
-								let copy = self.emit_copy(Val::new(*repr, value))?;
-								owned[position] = copy.value.expect("a copy").into();
-							}
-						}
-						position += 1 + usize::from(*has_default);
-					}
-				}
 				let eager = |this: &mut Self| -> Result<Option<PointerValue<'ctx>>, Error> {
 					let call = this.builder.build_call(function.value, arguments, "")?;
 					call.set_call_convention(FAST_CALLING_CONVENTION);
@@ -1776,6 +1760,10 @@ impl<'ctx> Lowering<'_, 'ctx> {
 						if let Some(raw) = raw {
 							this.drop_raw(raw, ret, throws)?;
 						}
+						// run at once, it borrowed the arguments its task would own
+						for value in owned {
+							this.emit_drop(*value)?;
+						}
 						return Ok(None);
 					}
 					Ok(Some(this.finished_block(raw, ret, throws)?))
@@ -1790,7 +1778,6 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					} else {
 						MODE_LAZY | MODE_STARTED
 					};
-					let arguments = if detached { &owned } else { arguments };
 					let frame = this.call_async(instance, arguments, mode)?;
 					if !immediate {
 						let detached = this

@@ -1,0 +1,46 @@
+-- design/decisions.md, "native-double-destroy": a detached task given a
+-- temporary resource in its variadic, or a named one moved into it, owns
+-- it, and destroys it once when it ends (natively the statement destroyed
+-- the temporary and the task a copy of it); started from a blocking call,
+-- it runs at once and the statement destroys it. Native only: JavaScript
+-- never destroys them (design/todo.md)
+type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+async function show = (...values: Resource | Integer): Void => {
+	await Task.yield()
+	mutable total = 0
+	for value in values {
+		if value is Resource { total += value.value } else { total += value }
+	}
+	console.log("shown", total)
+}
+async function quick = (...values: Resource | Integer): Void => {
+	mutable total = 0
+	for value in values {
+		if value is Resource { total += value.value } else { total += value }
+	}
+	console.log("quick", total)
+}
+let kept = Resource { value = 7 }
+function begin = () => {
+	start show(Resource { value = 5 }, 3)
+	let named = Resource { value = 6 }
+	start show(named, 3)
+}
+async function blocking = (): Void => {
+	start quick(Resource { value = 2 }, 1)
+	console.log("started")
+}
+begin()
+blocking()
+await Task.yield()
+await Task.yield()
+console.log("end")
+-- prints: quick 3
+-- prints: drop 2
+-- prints: started
+-- prints: shown 8
+-- prints: drop 5
+-- prints: shown 9
+-- prints: drop 6
+-- prints: end
+-- prints: drop 7

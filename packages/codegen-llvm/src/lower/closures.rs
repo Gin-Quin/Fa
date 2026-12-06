@@ -356,7 +356,9 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		self.bindings.replace(saved);
 		let function = function?;
 		// a key that is no node of the tree
-		let key = NodeId::new(self.tree.nodes.len() + self.instances.len() + 1);
+		let key = NodeId::new(
+			self.tree.nodes.len() + self.instances.len() + self.callback_instances.len() + 1,
+		);
 		self.functions.insert(key, function);
 		self.instances.insert((node, reprs, values, methods), key);
 		self.pending_instances.push((self.file, key));

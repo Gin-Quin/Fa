@@ -1009,7 +1009,11 @@ impl Walker<'_> {
 			let mark = self.taken_mark();
 			self.consume_local(value, true);
 			let taken = self.taken_since(mark);
-			if reported || taken.is_empty() {
+			if taken.is_empty() {
+				continue;
+			}
+			self.refuse_reads_after_taking(call, value, &taken);
+			if reported {
 				continue;
 			}
 			for (other, places, receiver) in &designated {

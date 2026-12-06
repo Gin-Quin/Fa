@@ -31,7 +31,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::{SmallVec, smallvec};
 
 use self::graph::Graph;
-use crate::analysis::{NodeFlags, PatternBinding};
+use crate::analysis::{Argument, NodeFlags, PatternBinding};
 use crate::check::Walker;
 use crate::flow::Step;
 use crate::ids::{NodeId, PlaceId, ScopeId, SymbolId, TypeId};
@@ -332,6 +332,63 @@ impl Walker<'_> {
 					self.report_flow(diagnostic);
 				}
 			}
+		}
+	}
+
+	/// A function a call runs (its callee, a function given to it, a lambda
+	/// written as an argument) runs inside it, after the call took its
+	/// arguments (`value` took the places `taken`): what it reads of them, or
+	/// what a local function it calls captures of them, is a read after a
+	/// move (`MEM002`), whatever the positions of the arguments.
+	pub(crate) fn refuse_reads_after_taking(
+		&mut self,
+		call: NodeId,
+		value: NodeId,
+		taken: &[PlaceId],
+	) {
+		let (Some(info), View::Call { callee, .. }) =
+			(self.a.calls.get(&call).cloned(), self.view(call))
+		else {
+			return;
+		};
+		let mut functions = self.called_closures(callee, &info);
+		for argument in &info.arguments {
+			let values = match argument {
+				Argument::Given(value) => std::slice::from_ref(value),
+				Argument::Variadic(values) => values.as_slice(),
+				_ => &[],
+			};
+			let lambdas = (values.iter().map(|&value| self.strip_groups(value)))
+				.filter(|&value| matches!(self.view(value), View::Lambda { .. }));
+			functions.extend(lambdas.collect::<SmallVec<[NodeId; 2]>>());
+		}
+		for function in functions {
+			// what it reads itself, by place; what the local functions it
+			// calls read, by the locals they capture
+			let read = self.use_of_places(function, taken).or_else(|| {
+				let reached = self.called_captures.get(&function)?;
+				reached.iter().find_map(|&(symbol, _)| {
+					let place = self.places.symbol(symbol);
+					(taken.iter())
+						.any(|&taken| self.places.is_at_or_below(taken, place))
+						.then_some(function)
+				})
+			});
+			let Some(read) = read.filter(|_| self.reported_once.insert((call, "MEM002"))) else {
+				continue;
+			};
+			let text = match read == function {
+				true => "a local function it calls".to_string(),
+				false => format!("`{}`", self.tree.text(read.index())),
+			};
+			let message = format!(
+				"{text} reads what this call took (`{}`): a function the call runs (a lambda given to it, a local function) runs after the call took its arguments, and that value can't be copied; read what you need before the call (`let`), or give the call another value",
+				self.tree.text(value.index())
+			);
+			let diagnostic =
+				self.diagnostic(&crate::diagnostics::codes::advanced::MEM002, read, message);
+			self.report_flow(diagnostic);
+			return;
 		}
 	}
 

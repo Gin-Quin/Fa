@@ -1,0 +1,180 @@
+-- `every` and `some` of a set, a map, a pool and a columnar stop at the first entry that decides the result
+type Item = { count: Integer }
+
+function setCalls = (target: Integer): String => {
+	let numbers: Set<Integer> = [1, 2, 3, 4]
+	mutable someCalls = 0
+	let some = numbers.some((number) => {
+		someCalls += 1
+		number == target
+	})
+	mutable everyCalls = 0
+	let every = numbers.every((number) => {
+		everyCalls += 1
+		number != target
+	})
+	"{some} {someCalls} {every} {everyCalls}"
+}
+
+function growingSetCalls = (target: Integer): String => {
+	let numbers: GrowingSet<Integer> = [1, 2, 3, 4]
+	mutable someCalls = 0
+	let some = numbers.some((number) => {
+		someCalls += 1
+		number == target
+	})
+	mutable everyCalls = 0
+	let every = numbers.every((number) => {
+		everyCalls += 1
+		number != target
+	})
+	"{some} {someCalls} {every} {everyCalls}"
+}
+
+function mapCalls = (target: Integer): String => {
+	-- a deleted entry before the others
+	mutable table: Map<String, Integer> = [("x", 0), ("a", 1), ("b", 2), ("c", 3), ("d", 4)]
+	table.delete("x")
+	mutable someCalls = 0
+	let some = table.some((_key, value) => {
+		someCalls += 1
+		value == target
+	})
+	mutable everyCalls = 0
+	let every = table.every((_key, value) => {
+		everyCalls += 1
+		value != target
+	})
+	"{some} {someCalls} {every} {everyCalls}"
+}
+
+function growingMapCalls = (target: Integer): String => {
+	-- strings made by the callbacks, dropped at each entry
+	let table: GrowingMap<String, String> = [("a", "1"), ("b", "2"), ("c", "3"), ("d", "4")]
+	mutable someCalls = 0
+	let some = table.some((key, value) => {
+		someCalls += 1
+		"{key}{value}".endsWith("{target}")
+	})
+	mutable everyCalls = 0
+	let every = table.every((key, value) => {
+		everyCalls += 1
+		not "{key}{value}".endsWith("{target}")
+	})
+	"{some} {someCalls} {every} {everyCalls}"
+}
+
+function poolCalls = (target: Integer): String => {
+	let items: Pool<Item> = [{ count = 1 }, { count = 2 }, { count = 3 }, { count = 4 }]
+	mutable someCalls = 0
+	let some = items.some((item) => {
+		someCalls += 1
+		item.count == target
+	})
+	mutable everyCalls = 0
+	let every = items.every((item) => {
+		everyCalls += 1
+		item.count != target
+	})
+	"{some} {someCalls} {every} {everyCalls}"
+}
+
+function growingPoolCalls = (target: Integer): String => {
+	let items: GrowingPool<Item> = [{ count = 1 }, { count = 2 }, { count = 3 }, { count = 4 }]
+	mutable someCalls = 0
+	let some = items.some((item) => {
+		someCalls += 1
+		item.count == target
+	})
+	mutable everyCalls = 0
+	let every = items.every((item) => {
+		everyCalls += 1
+		item.count != target
+	})
+	"{some} {someCalls} {every} {everyCalls}"
+}
+
+function columnarCalls = (target: Integer): String => {
+	let items: Columnar<Item> = [{ count = 1 }, { count = 2 }, { count = 3 }, { count = 4 }]
+	mutable someCalls = 0
+	let some = items.some((item) => {
+		someCalls += 1
+		item.count == target
+	})
+	mutable everyCalls = 0
+	let every = items.every((item) => {
+		everyCalls += 1
+		item.count != target
+	})
+	"{some} {someCalls} {every} {everyCalls}"
+}
+
+function iteratorCalls = (target: Integer): String => {
+	let numbers: Set<Integer> = [1, 2, 3, 4]
+	mutable someCalls = 0
+	let some = numbers
+		.values()
+		.some((number) => {
+			someCalls += 1
+			number == target
+		})
+	mutable everyCalls = 0
+	let every = numbers
+		.values()
+		.every((number) => {
+			everyCalls += 1
+			number != target
+		})
+	"{some} {someCalls} {every} {everyCalls}"
+}
+
+function report = (): Array<String> => {
+	mutable lines: Array<String> = []
+	for target in [1, 4, 9] {
+		lines.push("{target}: set {setCalls(target)}, growing set {growingSetCalls(target)}")
+		lines.push("{target}: map {mapCalls(target)}, growing map {growingMapCalls(target)}")
+		lines.push("{target}: pool {poolCalls(target)}, growing pool {growingPoolCalls(target)}")
+		lines.push("{target}: columnar {columnarCalls(target)}")
+	}
+	lines
+}
+
+static atCompileTime = @report()
+
+for line in atCompileTime {
+	console.log(line)
+}
+-- prints: 1: set true 1 false 1, growing set true 1 false 1
+-- prints: 1: map true 1 false 1, growing map true 1 false 1
+-- prints: 1: pool true 1 false 1, growing pool true 1 false 1
+-- prints: 1: columnar true 1 false 1
+-- prints: 4: set true 4 false 4, growing set true 4 false 4
+-- prints: 4: map true 4 false 4, growing map true 4 false 4
+-- prints: 4: pool true 4 false 4, growing pool true 4 false 4
+-- prints: 4: columnar true 4 false 4
+-- prints: 9: set false 4 true 4, growing set false 4 true 4
+-- prints: 9: map false 4 true 4, growing map false 4 true 4
+-- prints: 9: pool false 4 true 4, growing pool false 4 true 4
+-- prints: 9: columnar false 4 true 4
+for line in report() {
+	console.log(line)
+}
+-- prints: 1: set true 1 false 1, growing set true 1 false 1
+-- prints: 1: map true 1 false 1, growing map true 1 false 1
+-- prints: 1: pool true 1 false 1, growing pool true 1 false 1
+-- prints: 1: columnar true 1 false 1
+-- prints: 4: set true 4 false 4, growing set true 4 false 4
+-- prints: 4: map true 4 false 4, growing map true 4 false 4
+-- prints: 4: pool true 4 false 4, growing pool true 4 false 4
+-- prints: 4: columnar true 4 false 4
+-- prints: 9: set false 4 true 4, growing set false 4 true 4
+-- prints: 9: map false 4 true 4, growing map false 4 true 4
+-- prints: 9: pool false 4 true 4, growing pool false 4 true 4
+-- prints: 9: columnar false 4 true 4
+-- an iterator's `every` and `some` (not evaluated at compile time)
+for target in [1, 4, 9] {
+	console.log("{target}: iterator {iteratorCalls(target)}")
+}
+-- prints: 1: iterator true 1 false 1
+-- prints: 4: iterator true 4 false 4
+-- prints: 9: iterator false 4 true 4

@@ -47,3 +47,9 @@ function method = (): Integer => {
 type Runner = {
 	function run = (self, read: () => Integer, pair: Pair): Integer => read() + pair.resource.value
 }
+async function runLater = (read: () => Integer, pair: Pair): Integer => read() + pair.resource.value
+async function started = (): Integer => {
+	let pair = make(9)
+	function read = (): Integer => pair.resource.value -- error: MEM002
+	await start runLater(read, pair)
+}

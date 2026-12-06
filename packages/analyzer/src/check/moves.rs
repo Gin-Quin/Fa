@@ -436,8 +436,12 @@ impl Walker<'_> {
 	}
 
 	/// The first node of `node` that uses one of `places`, a part of one or
-	/// a whole holding one; a field access designating another place is not.
+	/// a whole holding one (a local function, what it captures); a field
+	/// access designating another place is not.
 	pub(crate) fn use_of_places(&mut self, node: NodeId, places: &[PlaceId]) -> Option<NodeId> {
+		if self.captures_places(node, places) {
+			return Some(node);
+		}
 		if matches!(
 			self.view(node),
 			View::Name(_) | View::Access { .. } | View::OptionalAccess { .. }
@@ -458,6 +462,34 @@ impl Walker<'_> {
 		}
 		let tree = std::sync::Arc::clone(&self.tree);
 		crate::syntax::children(&tree, node).find_map(|child| self.use_of_places(child, places))
+	}
+
+	/// Whether `node` names a local function capturing one of `places` or
+	/// what holds one (it reads them when it runs).
+	fn captures_places(&mut self, node: NodeId, places: &[PlaceId]) -> bool {
+		let Some(symbol) = self.read_local(node) else {
+			return false;
+		};
+		if self.a.symbols.symbol(symbol).kind != SymbolKind::Function {
+			return false;
+		}
+		let Some(info) =
+			(self.direct_function(symbol)).and_then(|function| self.a.functions.get(&function))
+		else {
+			return false;
+		};
+		for capture in info.captures.clone() {
+			for root in self.owner_roots(capture) {
+				let place = self.places.symbol(root);
+				if places
+					.iter()
+					.any(|&taken| self.places.is_at_or_below(taken, place))
+				{
+					return true;
+				}
+			}
+		}
+		false
 	}
 
 	/// Visits the values a stored value may result in, each stored as if

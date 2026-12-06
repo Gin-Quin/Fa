@@ -52,3 +52,8 @@ function sameFieldTwice = () => {
 	let other = Holder { resource = Resource { value = 6 }, name = "o" }
 	start two(other.resource, other.resource)       -- error: MEM002
 }
+function throughLocalFunction = () => {
+	let other = Holder { resource = Resource { value = 7 }, name = "o" }
+	function read = () => other.resource.value
+	start show(other.resource, read())               -- error: MEM002
+}

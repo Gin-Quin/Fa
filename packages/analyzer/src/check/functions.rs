@@ -486,6 +486,7 @@ impl Walker<'_> {
 				provides: self.body.provides.clone(),
 				value_changes: Vec::new(),
 				unevaluated: false,
+				optional_arguments: self.body.optional_arguments,
 			};
 			let saved = std::mem::replace(&mut self.body, inner);
 			let entry = self.body.flow.clone();
@@ -955,9 +956,10 @@ impl Walker<'_> {
 			}
 		});
 		// the parameters it keeps (callbacks.rs), those its returned task
-		// borrows (tasks.rs)
+		// borrows and those whose task ends in its call (tasks.rs)
 		self.finish_kept_parameters(owner.declaration);
 		self.finish_result_borrows(owner.declaration);
+		self.finish_ending_parameters(owner.declaration);
 		if let TypeKind::Function(sig) = self.s.types.kind(ty) {
 			let mut sig = self.s.types.sig(sig);
 			let fresh = reference.is_some() && cx.as_ref().is_some_and(|cx| cx.ref_fresh);

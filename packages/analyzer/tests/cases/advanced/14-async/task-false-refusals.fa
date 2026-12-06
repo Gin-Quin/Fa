@@ -1,0 +1,86 @@
+-- design/decisions.md, "Task false refusals": a kept start given a spread
+-- of a named array borrows that array, and a call's result holds only
+-- the tasks given to the parameters its callee may keep (twins in
+-- `task-false-refusals-errors.fa`)
+async function read = (...values: Integer): Integer => {
+	await Task.yield()
+	values.sum()
+}
+let numbers = [1, 2, 3]
+let spread = start read(...numbers)
+console.log(await spread)                              -- prints: 6
+
+async function upload = (values: Array<Integer>): Integer => values.length
+async function work = (): Integer => 7
+-- it cancels the task it is given and starts another
+function replace = (task: Task<Integer>): Task<Integer> => {
+	task.cancel()
+	start work()
+}
+-- it waits for the task it is given
+async function finish = (task: Task<Integer>): Integer => await task catch _error => -1
+function spawn = (values: Array<Integer>): Task<Integer> => replace(start upload(values))
+type Holder = {
+	values: Array<Integer>
+}
+function pick = (holders: Array<Holder>): Holder in holders throws IndexError => try holders[0]
+async function pickedLength = (holders: Array<Holder>): Integer throws IndexError => {
+	let task = start upload((try pick(holders)).values)
+	await task
+}
+type Box = {
+	count: Integer
+	function stop = (self, first: Task<Integer>, second: Task<Integer>): Task<Integer> => {
+		first.cancel()
+		second
+	}
+}
+
+-- a function first reached from the arguments of a `?.` call is checked
+-- as it is anywhere else
+function stopNow = (task: Task<Integer>): Integer => {
+	task.cancel()
+	0
+}
+type Runner = {
+	count: Integer
+	function run = (self, count: Integer): Integer => count
+}
+function absent = (): Runner? => none
+function cancelThenGrow = (): Integer => {
+	mutable values = [1, 2, 3]
+	let task = start upload(values)
+	stopNow(task)
+	values.push(4)
+	values.length
+}
+async function main = () => {
+	let replaced = do {
+		let values = [1, 2, 3]
+		replace(start upload(values))
+	}
+	console.log(await replaced)                        -- prints: 7
+	let box = Box { count = 1 }
+	let outer = [1]
+	let stopped = do {
+		let values = [1, 2, 3]
+		box.stop(start upload(values), start upload(outer))
+	}
+	console.log(await stopped)                         -- prints: 1
+	mutable values = [1, 2, 3]
+	let spawned = spawn(values)
+	values.push(4)
+	console.log(await spawned)                         -- prints: 7
+	-- the task given to `replace` ends in the call
+	let next = replace(start upload(values))
+	values.push(5)
+	console.log(await next)                            -- prints: 7
+	console.log(await finish(start upload(values)))    -- prints: 5
+	values.push(6)
+	console.log(values.length)                         -- prints: 6
+	console.log(absent()?.run(cancelThenGrow()) ?? cancelThenGrow()) -- prints: 4
+	-- a field of a call's reference result is not a temporary
+	let holders = [Holder { values = [1, 2, 3] }]
+	console.log(await pickedLength(holders) catch _error => -1) -- prints: 3
+}
+await main()

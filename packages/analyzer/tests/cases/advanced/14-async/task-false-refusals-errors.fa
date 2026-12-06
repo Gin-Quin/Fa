@@ -1,0 +1,134 @@
+-- design/decisions.md, "Task false refusals": a spread of a temporary is
+-- still a temporary, and a call's result still holds a task given to a
+-- parameter its callee returns or keeps in a value it returns (twins in
+-- `task-false-refusals.fa`)
+async function read = (...values: Integer): Integer => {
+	await Task.yield()
+	values.sum()
+}
+function make = (): Array<Integer> => [1, 2, 3]
+let early = start read(...make())                      -- error: CONC018
+-- a field or an item of a temporary is a temporary too
+type Numbers = {
+	values: Array<Integer>
+}
+function numbers = (): Numbers => Numbers { values = [1, 2, 3] }
+async function count = (values: Array<Integer>): Integer => values.length
+let field = start read(...numbers().values)            -- error: CONC018
+let plain = start count(numbers().values)              -- error: CONC018
+let item = start count([numbers().values][0])          -- error: CONC018
+-- a field read through `?.` is borrowed like any field
+async function countSome = (values: Array<Integer>?): Integer => values?.length ?? 0
+async function optionalField = () => {
+	mutable holder: Numbers? = Numbers { values = [1, 2, 3] }
+	let task = start countSome(holder?.values)
+	holder = none                                      -- error: REF013
+	console.log(await task)
+}
+
+async function upload = (values: Array<Integer>): Integer => values.length
+function keep = (task: Task<Integer>): Task<Integer> => task
+-- a default keeps the task
+function keepDefault = (task: Task<Integer>, result: Task<Integer> = task): Task<Integer> => result -- error: MEM002
+type Holder = {
+	task: Task<Integer>
+}
+function hold = (task: Task<Integer>): Holder => Holder { task }
+function unwrap = (task: Task<Integer>): Task<Integer> => {
+	let holder = hold(task)
+	holder.task
+}
+-- the fact of each parameter applies to its own argument
+type Box = {
+	count: Integer
+	function stop = (self, first: Task<Integer>, second: Task<Integer>): Task<Integer> => {
+		first.cancel()
+		second
+	}
+}
+-- a `?.` call may not run: the task it would end keeps running
+function stopNow = (task: Task<Integer>): Integer => {
+	task.cancel()
+	0
+}
+type Stopper = {
+	count: Integer
+	function finish = (self, task: Task<Integer>) => task.cancel()
+	function run = (self, done: Integer) => {}
+}
+function absent = (): Stopper? => none
+async function optionalCall = () => {
+	mutable values = [1, 2, 3]
+	let task = start upload(values)
+	absent()?.finish(task)
+	values.push(4)                                     -- error: REF013
+}
+-- an argument that may give either task ends neither
+async function eitherTask = () => {
+	mutable values = [1, 2, 3]
+	let other = [1]
+	let first = start upload(values)
+	let second = start upload(other)
+	stopNow(if values.length > 5 { first } else { second })
+	values.push(4)                                     -- error: REF013
+}
+-- so does a name that may hold either task
+async function eitherName = () => {
+	mutable values = [1, 2, 3]
+	let other = [1]
+	let first = start upload(values)
+	let second = start upload(other)
+	let either = if values.length > 5 { first } else { second }
+	stopNow(either)
+	values.push(4)                                     -- error: REF013
+}
+async function reassignedInBranch = () => {
+	mutable values = [1, 2, 3]
+	let other = [1]
+	let first = start upload(values)
+	mutable current = start upload(other)
+	if values.length > 5 {
+		current = first
+	}
+	stopNow(current)
+	values.push(4)                                     -- error: REF013
+}
+async function optionalArgument = () => {
+	mutable values = [1, 2, 3]
+	let task = start upload(values)
+	absent()?.run(stopNow(task))
+	values.push(4)                                     -- error: REF013
+}
+
+async function main = () => {
+	let box = Box { count = 1 }
+	let outer = [1]
+	let second = do {
+		let values = [1, 2, 3]
+		box.stop(start upload(outer), start upload(values)) -- error: CONC018
+	}
+	console.log(await second)
+	let named = do {
+		let values = [1, 2, 3]
+		box.stop(second = start upload(values), first = start upload(outer)) -- error: CONC018
+	}
+	console.log(await named)
+	let kept = do {
+		let values = [1, 2, 3]
+		keep(start upload(values))                     -- error: CONC018
+	}
+	console.log(await kept)
+	let unwrapped = do {
+		let values = [1, 2, 3]
+		unwrap(start upload(values))                   -- error: CONC018
+	}
+	console.log(await unwrapped)
+	mutable values = [1, 2, 3]
+	let pending = keep(start upload(values))
+	values.push(4)                                     -- error: REF013
+	console.log(await pending)
+	let defaulted = keepDefault(start upload(values))
+	values.push(5)                                     -- error: REF013
+	console.log(await defaulted)
+}
+await main()

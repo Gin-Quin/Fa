@@ -319,6 +319,10 @@ pub struct BodyCx {
 	/// Inside an operand that is not evaluated (`Type<…>`, `structural.rs`):
 	/// nothing it names runs, so no task is cancelled (`tasks.rs`).
 	pub unevaluated: bool,
+	/// The arguments of `?.` calls being checked: a call among them may not
+	/// run, so the tasks it would end don't end (`tasks.rs`, `after_call`).
+	/// A function walked from there starts again from zero.
+	pub optional_arguments: u32,
 }
 
 impl BodyCx {
@@ -336,6 +340,7 @@ impl BodyCx {
 			provides: Vec::new(),
 			value_changes: Vec::new(),
 			unevaluated: false,
+			optional_arguments: 0,
 		}
 	}
 }
@@ -585,6 +590,9 @@ pub struct Walker<'s> {
 	/// The parameters the task a function returns borrows (`tasks.rs`), a
 	/// fact of the declaration published with its parameters.
 	pub(crate) result_borrows: FxHashMap<SymbolId, crate::modules::ResultBorrow>,
+	/// The `Task` parameters whose task ends in the call (`tasks.rs`), a
+	/// fact of the declaration published with its parameters.
+	pub(crate) ending_parameters: rustc_hash::FxHashSet<SymbolId>,
 	/// The module-level `mutable` values each function of the file uses,
 	/// directly or through the functions it calls, by declaration
 	/// (`Walker::file_module_values`): computed once, when first needed.
@@ -851,6 +859,7 @@ pub fn analyze(session: &mut Session, file: FileId) {
 		only_called: FxHashMap::default(),
 		kept_parameters: rustc_hash::FxHashSet::default(),
 		result_borrows: FxHashMap::default(),
+		ending_parameters: rustc_hash::FxHashSet::default(),
 		module_values_used: None,
 		kept_by: None,
 		failure_fix: None,

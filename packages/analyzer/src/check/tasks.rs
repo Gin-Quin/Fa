@@ -116,6 +116,9 @@ pub(crate) struct TaskState {
 	groups: FxHashMap<NodeId, Vec<NodeId>>,
 	/// The tasks assigned to each local task (`task = start …`).
 	assigned: FxHashMap<SymbolId, Vec<NodeId>>,
+	/// The arguments given to parameters whose task ends in the call
+	/// (`ending_arguments`): the call's result doesn't hold their tasks.
+	ending: rustc_hash::FxHashSet<NodeId>,
 	/// The functions walked that call one being walked, directly or not,
 	/// with the lowest position in `walking_functions` they reach: their
 	/// facts may grow until the function there ends (a cycle's low link).
@@ -643,6 +646,7 @@ impl Walker<'_> {
 			provides: self.body.provides.clone(),
 			value_changes: Vec::new(),
 			unevaluated: false,
+			optional_arguments: self.body.optional_arguments,
 		};
 		let saved = std::mem::replace(&mut self.body, inner);
 		self.body.functions.push(FnCx {
@@ -743,6 +747,16 @@ impl Walker<'_> {
 		let target = self.call_target(n, callee);
 		if mode != Mode::Started {
 			self.borrow_call_result(n, &target, mode == Mode::Awaited);
+			// (a call that may not run ends nothing: `stopper?.finish(task)`)
+			let skipped = self.body.optional_arguments > 0 || self.is_optional_chain(callee);
+			let ending = match skipped {
+				true => Vec::new(),
+				false => self.ending_arguments(n, &target),
+			};
+			for value in ending {
+				self.end_tasks_of(value);
+				self.tasks.ending.insert(value);
+			}
 		}
 		// `task.cancel()` (A11)
 		if let View::Access {
@@ -1899,7 +1913,7 @@ impl Walker<'_> {
 	/// that are places (`copied` when loaded: bound by value), `modifies`
 	/// them too; through a call into a cycle, those it may use (`condition`).
 	/// A temporary given dies at the end of the statement (`CONC018`),
-	/// unless the task is `awaited` there.
+	/// unless the task is `awaited` there. A spread counts as its source.
 	fn borrow_arguments(
 		&mut self,
 		task: NodeId,
@@ -1908,13 +1922,20 @@ impl Walker<'_> {
 		borrow: &mut Borrow,
 	) {
 		for &value in values {
-			let value = self.strip_groups(value);
+			// a spread is judged by what it spreads (`...values` borrows `values`)
+			let value = match self.view(self.strip_groups(value)) {
+				View::Spread(source) => self.strip_groups(source),
+				_ => self.strip_groups(value),
+			};
 			if !awaited {
 				self.check_temporary_argument(task, value, condition);
 			}
 			if !matches!(
 				self.view(value),
-				View::Name(_) | View::Access { .. } | View::Index { .. }
+				View::Name(_)
+					| View::Access { .. }
+					| View::OptionalAccess { .. }
+					| View::Index { .. }
 			) {
 				continue;
 			}
@@ -1983,16 +2004,12 @@ impl Walker<'_> {
 					})
 					.collect()
 			}
-			(_, Target::External(_, _, _, Some((module, declaration)))) => {
-				let interface = self.s.interface(*module);
-				match interface.and_then(|interface| interface.parameters.get(declaration)) {
-					Some(parameters) => (parameters.iter())
-						.map(|param| (None, param.borrowed, param.ty))
-						.collect(),
-					None => return,
-				}
-			}
-			_ => return,
+			_ => match self.interface_parameters(target) {
+				Some(parameters) => (parameters.iter())
+					.map(|param| (None, param.borrowed, param.ty))
+					.collect(),
+				None => return,
+			},
 		};
 		let mut borrow = Borrow::default();
 		for ((condition, used, ty), argument) in parameters.into_iter().zip(&arguments) {
@@ -2023,6 +2040,133 @@ impl Walker<'_> {
 		self.read_later(borrow.reads.iter().copied().chain(cycle));
 		self.tasks.groups.insert(n, vec![n]);
 		self.add_task(n, borrow);
+	}
+
+	/// The parameters of another file's function, as its interface publishes them.
+	fn interface_parameters(&self, target: &Target) -> Option<&[crate::modules::Parameter]> {
+		let Target::External(_, _, _, Some((module, declaration))) = target else {
+			return None;
+		};
+		let interface = self.s.interface(*module)?;
+		interface.parameters.get(declaration).map(Vec::as_slice)
+	}
+
+	/// The values a call gives to the parameters whose task ends in it
+	/// (`finish_ending_parameters`, `Parameter::ends_in_call`).
+	fn ending_arguments(&self, n: NodeId, target: &Target) -> Vec<NodeId> {
+		let Some(CallInfo { callee, arguments }) = self.a.calls.get(&n) else {
+			return Vec::new();
+		};
+		let ending: Vec<bool> = match callee {
+			Callee::Function(declaration) => match self.a.functions.get(declaration) {
+				Some(info) => (info.params.iter())
+					.map(|param| self.ending_parameters.contains(&param.symbol))
+					.collect(),
+				None => return Vec::new(),
+			},
+			_ => match self.interface_parameters(target) {
+				Some(parameters) => parameters.iter().map(|param| param.ends_in_call).collect(),
+				None => return Vec::new(),
+			},
+		};
+		(ending.into_iter().zip(arguments))
+			.filter(|(ends, _)| *ends)
+			.flat_map(|(_, argument)| self.argument_values(argument))
+			.filter(|&value| self.gives_one_task(value))
+			.collect()
+	}
+
+	/// Whether `value` certainly gives the task it designates: a `start`, or
+	/// a local never assigned again whose declaration's value does (not an
+	/// `if` that may give either of two tasks).
+	fn gives_one_task(&self, value: NodeId) -> bool {
+		let value = self.strip_groups(value);
+		match self.view(value) {
+			View::Start(_) => true,
+			View::Name(_) => {
+				let Resolution::Local(symbol) = self.a.resolution(value) else {
+					return false;
+				};
+				let data = self.a.symbols.symbol(symbol);
+				let declared = match self.view(data.decl_node) {
+					View::Declaration {
+						value: Some(declared),
+						..
+					} => Some(declared),
+					_ => None,
+				};
+				matches!(data.kind, SymbolKind::Let | SymbolKind::Mutable)
+					&& !self.tasks.assigned.contains_key(&symbol)
+					&& declared.is_some_and(|declared| self.gives_one_task(declared))
+			}
+			_ => false,
+		}
+	}
+
+	/// The `Task` parameters of a declared function that its body and its
+	/// defaults only cancel or await (`task.cancel()`, `await task` when the
+	/// task's value can't hold a task), outside the functions and `start`s it
+	/// creates: the task given to one ends in the call (a task left in its
+	/// scope is cancelled when the scope ends), so the call's result doesn't
+	/// hold it (`ending_arguments`).
+	pub(crate) fn finish_ending_parameters(&mut self, declaration: Option<NodeId>) {
+		let Some(info) = declaration.and_then(|declaration| self.a.functions.get(&declaration))
+		else {
+			return;
+		};
+		let mut ending: Vec<SymbolId> = (info.params.iter())
+			.map(|param| param.symbol)
+			.filter(|&symbol| {
+				let ty = self.a.symbols.symbol(symbol).ty;
+				matches!(self.s.types.kind(ty), TypeKind::Task(..))
+			})
+			.collect();
+		// each node, and whether a function or a `start` it is in runs later
+		let defaults = info.params.iter().filter_map(|param| param.default);
+		let mut stack: Vec<(NodeId, bool)> = (defaults.chain([info.body]))
+			.map(|node| (node, false))
+			.collect();
+		let named =
+			|w: &Self, value: NodeId| matches!(w.view(w.strip_groups(value)), View::Name(_));
+		// what awaiting it gives may be (or hold) a task, which can be kept
+		let gives_task = |w: &Self, value: NodeId| match w.s.types.kind(w.type_of(value)) {
+			TypeKind::Task(result, _) => {
+				w.s.types.is_move_only(result)
+					|| w.s.types.flags(result).contains(TypeFlags::HAS_PARAM)
+			}
+			_ => true,
+		};
+		while let Some((node, later)) = stack.pop() {
+			if ending.is_empty() {
+				return;
+			}
+			match self.view(node) {
+				View::Await(operand)
+					if !later && named(self, operand) && !gives_task(self, operand) =>
+				{
+					continue;
+				}
+				View::Call { callee, .. }
+					if !later && self.builtin_path(node, callee) == Some("Task#cancel") =>
+				{
+					if let View::Access { target, .. } = self.view(self.strip_groups(callee))
+						&& named(self, target)
+					{
+						continue;
+					}
+				}
+				View::Name(_) => {
+					if let Resolution::Local(symbol) = self.a.resolution(node) {
+						ending.retain(|&parameter| parameter != symbol);
+					}
+				}
+				_ => {}
+			}
+			let later = later || matches!(self.view(node), View::Lambda { .. } | View::Start(_));
+			let children = crate::syntax::children(&self.tree, node);
+			stack.extend(children.map(|child| (child, later)));
+		}
+		self.ending_parameters.extend(ending);
 	}
 
 	/// The places a task reads when it runs: they are never moved (moves.rs).
@@ -2058,17 +2202,28 @@ impl Walker<'_> {
 		value: NodeId,
 		condition: Option<CycleParameter>,
 	) {
-		if matches!(
-			self.view(value),
-			View::Name(_)
-				| View::Access { .. }
-				| View::Index { .. }
-				| View::String(_)
-				| View::Integer(_)
-				| View::Float(_)
-				| View::Boolean(_)
-				| View::None
-		) {
+		// a field or an item is a temporary when what it is read from is one,
+		// unless that is a call's reference result (`pick(holders).values`)
+		let mut root = value;
+		while let View::Access { target, .. }
+		| View::OptionalAccess { target, .. }
+		| View::Index { target, .. }
+		| View::Try(target) = self.view(root)
+		{
+			root = self.strip_groups(target);
+		}
+		let refers =
+			(self.reference_results.get(&root)).is_some_and(|result| !result.places.is_empty());
+		if (refers && root != value)
+			|| matches!(
+				self.view(root),
+				View::Name(_)
+					| View::String(_)
+					| View::Integer(_)
+					| View::Float(_)
+					| View::Boolean(_)
+					| View::None
+			) {
 			return;
 		}
 		let ty = self.type_of(value);
@@ -2449,7 +2604,9 @@ impl Walker<'_> {
 				stack.extend(breaks.iter().copied());
 				continue;
 			}
-			stack.extend(crate::syntax::children(&self.tree, node));
+			// a call's arguments whose task ends in it are not its result
+			let children = crate::syntax::children(&self.tree, node);
+			stack.extend(children.filter(|child| !self.tasks.ending.contains(child)));
 		}
 		found.sort_unstable();
 		found.dedup();

@@ -1,7 +1,6 @@
 -- A resource holding a C value is a Fa type owning a `CStruct`: its `destroy`
 -- runs once, when its owner ends; a `CStruct` without `destroy` is copied
 -- freely
--- file: main.foreign.fa
 type Vertex = CStruct { x: Int32 }
 type Owner = {
 	value: Vertex

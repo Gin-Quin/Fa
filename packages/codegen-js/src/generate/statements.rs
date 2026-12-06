@@ -705,7 +705,8 @@ impl Generator<'_> {
 			let temporary = self.temporary_resource_drop(iterable);
 			// a loop doesn't change the structure of its array (E-LOOP-4): a name is read again
 			let name = matches!(self.view(iterable), View::Name(_));
-			let kept = temporary.is_none() && (collection.stable || name || !(written || has_index));
+			let kept =
+				temporary.is_none() && (collection.stable || name || !(written || has_index));
 			let items = if kept {
 				collection
 			} else {

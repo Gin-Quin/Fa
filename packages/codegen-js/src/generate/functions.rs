@@ -1666,7 +1666,9 @@ impl Generator<'_> {
 				_ => {
 					let to_array = self.helper("faToArray");
 					let function = callback(self, 0, 2);
-					Expr::primary(format!("{to_array}({target}.values().map({function}), {drop})"))
+					Expr::primary(format!(
+						"{to_array}({target}.values().map({function}), {drop})"
+					))
 				}
 			};
 		}

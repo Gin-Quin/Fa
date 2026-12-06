@@ -10,11 +10,16 @@
 //!      arm range start=11 end=12 inclusive=yes as 14 => 15
 //!      arm equals "y" | is Integer => 17
 //!      arm else => 19
+//!   40 Compare
+//!      first 34
+//!      then < 37
+//!      then <= 39
 //! ```
 
 use std::fmt::Write;
 
 use crate::ids::NodeId;
+use crate::lower::compare::Compare;
 use crate::lower::when::{Decision, DecisionList, Literal, Test};
 use crate::types::TypeStore;
 
@@ -73,4 +78,15 @@ fn write_test(out: &mut String, types: &TypeStore, test: &Test) {
 		),
 		Test::IsType(ty) => write!(out, "is {}", types.display(*ty)),
 	};
+}
+
+/// Writes the entry of the comparison chain `node`: its first operand, then
+/// each operator with the operand after it, in evaluation order.
+pub fn compare(out: &mut String, node: NodeId, form: &Compare) {
+	let Compare { first, rest } = form;
+	let _ = writeln!(out, "  {} Compare", node.index());
+	let _ = writeln!(out, "     first {}", first.index());
+	for (operator, operand) in rest {
+		let _ = writeln!(out, "     then {} {}", operator.symbol(), operand.index());
+	}
 }

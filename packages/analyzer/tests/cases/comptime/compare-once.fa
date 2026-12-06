@@ -1,0 +1,45 @@
+-- kind: test
+-- A comparison chain evaluates each operand once, at compile time too, and
+-- stops at the first false comparison (design/resolved-forms.md §1.5).
+function middleCalls = (): String => {
+	mutable calls = 0
+	function middle = (): Integer => {
+		calls += 1
+		2
+	}
+	let matched = 1 < middle() < 3
+	"{calls} {matched}"
+}
+
+function chainCalls = (): String => {
+	mutable calls = ""
+	function operand = (label: String, value: Integer): Integer => {
+		calls += label
+		value
+	}
+	let matched = operand("a", 1) <= operand("b", 2) < operand("c", 3) <= operand("d", 3)
+	"{calls} {matched}"
+}
+
+function falsePrefixCalls = (): String => {
+	mutable calls = ""
+	function middle = (): Integer => {
+		calls += "middle"
+		2
+	}
+	function never = (): Integer => {
+		calls += " never"
+		0
+	}
+	let matched = 3 < middle() < 1 < never()
+	"{calls} {matched}"
+}
+
+static middle = middleCalls()
+static chain = chainCalls()
+static falsePrefix = falsePrefixCalls()
+@test "a middle operand is evaluated once" { assert middle == "1 true" }
+@test "every operand is evaluated once, in order" { assert chain == "abcd true" }
+@test "the chain stops at the first false comparison" {
+	assert falsePrefix == "middle false"
+}

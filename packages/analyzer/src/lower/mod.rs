@@ -8,9 +8,11 @@
 //! - [`index`]: how `items[index]` is checked and normalized.
 //! - [`copies`]: when a stored value is copied (D15, moves).
 //! - [`calls`]: the order in which the arguments of a call are evaluated.
+//! - [`compare`]: a comparison chain, each operand evaluated once.
 //! - [`dump`]: the text dump of the forms (design/resolved-forms.md §5.2).
 
 pub mod calls;
+pub mod compare;
 pub mod copies;
 pub mod dump;
 pub mod index;

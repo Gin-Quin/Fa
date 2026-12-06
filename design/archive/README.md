@@ -10,7 +10,6 @@ Historical design records, kept because code comments and older records refer to
 | `async-spike.md` | The LLVM coroutine spike (`benchmarks/async/`, `packages/codegen-llvm/examples/coroutines/`) |
 | `minimalism-audit.md` | Fa against Goose on Goose's suite, 2026-11-15 |
 | `native-goose-performance.md`, `native-goose-*.json` | The native performance report against Goose and its measurement series (November 2026, partly in French) |
-| `pending-documentation.md` | Specification notes of 2026-11-07, to check against the code (`design/todo.md`) |
 | `lead-handover-2026-11-17.md` | The first lead's handover; the current instructions are `design/agents/` |
 
 A record moves here when a newer one supersedes it and something still points to it; a record nothing points to is deleted (git keeps it).

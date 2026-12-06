@@ -66,9 +66,21 @@ function invoke = <T: { change: (self, first: Leaf, second: Leaf) => Void mutate
 mutable leaf = Leaf { text = [1], other = [2] }
 invoke(Tool {}, leaf, Leaf { text = [3], other = [4] })
 console.log(leaf.text.length)
+-- a whole dependent reference parameter, mutated
+function setItem = (items: Array<Integer>, item: Integer in items) mutates item => {
+	use writable = item
+	writable += 8
+}
+type SetItem = (items: Array<Integer>, item: Integer in items) => Void mutates item
+let storedSet: SetItem = setItem
+mutable numbers = [1]
+use firstNumber = numbers[0]
+storedSet(numbers, firstNumber)
+console.log(firstNumber)
 -- prints: aa
 -- prints: h2
 -- prints: b
 -- prints: 0
 -- prints: aa!
 -- prints: 2
+-- prints: 9

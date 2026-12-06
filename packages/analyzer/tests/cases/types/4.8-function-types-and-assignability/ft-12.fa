@@ -52,3 +52,10 @@ function invoke = <T: { change: (self, first: Lists, second: Lists) => Void muta
 mutable firstLists = Lists { text = [1], other = [2] }
 mutable secondLists = Lists { text = [3], other = [4] }
 invoke(tool, firstLists, secondLists) -- error: GN013
+
+-- a dependent reference parameter mutated, not declared by the type
+function setItem = (items: Array<Integer>, item: Integer in items) mutates item => {
+	use writable = item
+	writable += 8
+}
+let plainSet: (items: Array<Integer>, item: Integer in items) => Void = setItem -- error: E-TYPE-1

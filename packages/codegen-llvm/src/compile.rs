@@ -25,7 +25,7 @@ use crate::lower::Lowering;
 use crate::options::Libraries;
 use crate::split::SplitOptions;
 use crate::target::{Options, Target};
-use crate::units::{StableHasher, options_key};
+use crate::units::{EMISSION_VERSION, StableHasher, options_key};
 
 /// The number of instructions above which a function is not optimized: the
 /// passes of LLVM take a time and a memory that grow faster than the size of
@@ -422,40 +422,38 @@ fn object_cache_entry(
 	let cache = options
 		.object_cache
 		.filter(|_| !options.emit_ir && !emulated_tls)?;
+	let key = module_key(module, target, options, asynchronous, EMISSION_VERSION)?;
 	prune_object_cache(cache);
-	let key = module_key(
-		module,
-		target,
-		options,
-		asynchronous,
-		&SplitOptions::default(),
-	);
 	Some(cache.join(format!("{}-{key:016x}.o", target.name())))
 }
 
 /// The key of a module's object: the module (the program and the runtime
-/// linked in, as bitcode), `options_key` (the compiler's `VERSION`, which
-/// holds the fingerprint of the backend's code: the pipelines, the passes,
-/// the target machines and the shim that interpret the options; the
-/// runtime's IR, the target and the options' values), the asynchronous
-/// mode, the LLVM version and [`OBJECT_CACHE_FORMAT`].
+/// linked in, as bitcode), `options_key` with `version` ([`EMISSION_VERSION`]:
+/// the fingerprint of the code that turns a module into an object, the
+/// pre-passes, the pipelines, the target machines and the shim that
+/// interpret the options; the LLVM loaded, the runtime's IR, the target and
+/// the options' values), the asynchronous mode and [`OBJECT_CACHE_FORMAT`].
+/// None when the LLVM loaded has no identity.
 fn module_key(
 	module: &Module<'_>,
 	target: Target,
 	options: &Options,
 	asynchronous: bool,
-	split: &SplitOptions,
-) -> u64 {
+	version: &'static str,
+) -> Option<u64> {
+	let split = SplitOptions {
+		cache_version: Some(version),
+		..SplitOptions::default()
+	};
 	let mut hasher = StableHasher::default();
-	options_key(target, options, split, &mut hasher);
+	options_key(target, options, &split, &mut hasher)?;
 	OBJECT_CACHE_FORMAT.hash(&mut hasher);
-	inkwell::support::get_llvm_version().hash(&mut hasher);
 	asynchronous.hash(&mut hasher);
 	module
 		.write_bitcode_to_memory()
 		.as_slice()
 		.hash(&mut hasher);
-	hasher.finish()
+	Some(hasher.finish())
 }
 
 /// The checksum that ends an entry of the object cache.
@@ -790,26 +788,56 @@ pub fn run(artifact: &Artifact, arguments: &[&str]) -> Result<Output, Error> {
 mod object_cache_tests {
 	use super::*;
 
-	fn key(module: &Module<'_>, split: &SplitOptions) -> u64 {
-		module_key(module, Target::Native, &Options::default(), false, split)
+	fn key(module: &Module<'_>, version: &'static str) -> u64 {
+		module_key(module, Target::Native, &Options::default(), false, version)
+			.expect("the LLVM loaded has an identity")
 	}
 
 	#[test]
-	fn the_key_holds_the_backend_and_the_module() {
+	fn the_key_holds_the_emission_code_and_the_module() {
 		let context = Context::create();
 		let module = context.create_module("program");
-		let base = key(&module, &SplitOptions::default());
-		assert_eq!(base, key(&module, &SplitOptions::default()));
-		// the same bitcode and options from an edited backend
-		assert!(crate::units::VERSION.contains(env!("FA_BACKEND_FINGERPRINT")));
-		let edited_backend = SplitOptions {
-			cache_version: Some("another backend fingerprint"),
-			..SplitOptions::default()
-		};
-		assert_ne!(base, key(&module, &edited_backend));
-		// a function added to the module, as by an edit of the runtime
+		if crate::units::loaded_llvm().is_none() {
+			// no identity: nothing is cached
+			let key = module_key(&module, Target::Native, &Options::default(), false, "");
+			assert_eq!(key, None);
+			return;
+		}
+		let base = key(&module, EMISSION_VERSION);
+		assert_eq!(base, key(&module, EMISSION_VERSION));
+		// the emission's fingerprint, not the whole backend's (`lower/` is
+		// in the bitcode)
+		assert!(EMISSION_VERSION.contains(env!("FA_EMISSION_FINGERPRINT")));
+		assert!(!EMISSION_VERSION.contains(env!("FA_BACKEND_FINGERPRINT")));
+		// the same bitcode and options from an edited emission
+		assert_ne!(base, key(&module, "another emission fingerprint"));
+		// a function added to the module, as by an edit of the lowering
 		module.add_function("fa_helper", context.void_type().fn_type(&[], false), None);
-		assert_ne!(base, key(&module, &SplitOptions::default()));
+		assert_ne!(base, key(&module, EMISSION_VERSION));
+	}
+
+	/// The identity of the LLVM loaded is the build identifier of the
+	/// object the loader selected (the library, or the executable when LLVM
+	/// is linked statically), as written in its file; another loaded
+	/// library has another one.
+	#[cfg(target_os = "linux")]
+	#[test]
+	fn the_llvm_loaded_is_identified_by_its_build_identifier() {
+		let identity = crate::units::loaded_llvm().expect("LLVM has a build identifier");
+		let maps = fs::read_to_string("/proc/self/maps").unwrap();
+		let object = maps
+			.lines()
+			.filter_map(|line| line.split_whitespace().nth(5))
+			.find(|path| path.contains("libLLVM"))
+			.unwrap_or("/proc/self/exe");
+		let bytes = fs::read(object).unwrap();
+		assert!(
+			bytes
+				.windows(identity.len())
+				.any(|window| window == identity)
+		);
+		let libc = crate::units::build_identifier(c"malloc", 0).expect("libc has one");
+		assert_ne!(libc, identity);
 	}
 
 	#[test]

@@ -4012,7 +4012,8 @@ Follow-up to M4 (`5b23d439`), keeping the analyzer as the single authority for e
   always runs (the object does not depend on it). The LLVM test harnesses (`codegen-llvm`
   `programs`, `division_boundaries`, `inline_array_matrix`; `cli` `string_differential`,
   `reference_matrix`) set it to `$CARGO_TARGET_TMPDIR/fa-objects`; `fa build` and `fa run` don't.
-- **Key**: `units::options_key` (the compiler's `VERSION`, the runtime's IR, the target, the
+- **Key** (revised: the emission's fingerprint and the LLVM loaded, see "The object caches are
+  keyed by the emission code and the LLVM loaded"): `units::options_key` (the compiler's `VERSION`, the runtime's IR, the target, the
   optimization level, size, overflow and leak checks) with `SplitOptions::default()`, the format
   constant `OBJECT_CACHE_FORMAT` (bump it when an entry changes meaning), the LLVM version, the
   resolved asynchronous mode, and the module's bitcode (the program and the runtime linked in).
@@ -4509,3 +4510,34 @@ Cleanup audit D3 and D2 (`/home/castor/fa-lead/reports/cleanup-2026-12-06.md`).
 
 - **A harness's time limit follows the load.** `time_limit(base)` (`packages/analyzer/tests/support/time_limit.rs`, included with `#[path]`) is `base` times the load per core when it is above one. It gives the LLVM programs their limit (`FA_PROGRAM_TIMEOUT`, else 120 s), every program run of the CLI programs harness its 20 seconds (`fa run`, Bun, Node, web, the string differential), and the `fa develop` waits of the workspaces tests theirs. A limit that only bounds a program which never ends can be generous: the `fa test` timeout tests hang on `loop { await sleep(60000) }` with `FA_TEST_TIMEOUT` = 5 s scaled by the load, and still check that the hung file is reported stopped and that the other file's test passes.
 - **`-p <crate>` and `--workspace` resolve the same features.** Cargo's feature unification follows the selected packages (`resolver.feature-unification = "workspace"` is still unstable in cargo 1.100: ignored), so `fa-analyzer`'s manifest names the features the workspace resolves for the dependencies whose features differed: `once_cell` (default: the language server's `dashmap` and `tracing-core` ask for `std`) and `bitflags` with `std` in every build; for its tests, `serde` with `derive` and `memchr` (trybuild's), and as build-dependencies `syn` (`extra-traits`, `fold`, `full`, `visit`, `visit-mut`), `proc-macro2` and `quote`, which resolve the features of the procedural macros (host dependencies unify only with build-dependencies); an empty `build.rs` keeps cargo from warning about unused build-dependencies. The analyzer is the lowest crate whose selection differed, so every crate above it inherits the fix. Check after a dependency change: `cargo tree -e all -f '{p} [{f}]' --prefix none` for `--workspace` and for `-p fa`, `-p fa-analyzer`, `-p fa-codegen-llvm`, `-p fa-codegen-js` list the same packages with the same features.
+
+## The object caches are keyed by the emission code and the LLVM loaded (object-cache-key, 2026-12-06)
+
+- **Two fingerprints** (`packages/codegen-llvm/fingerprint.rs`, shared by `build.rs` and its test):
+  `FA_BACKEND_FINGERPRINT` (every file of `src/`, `shim/`, `runtime/`, the build script and
+  `Cargo.lock`) keeps keying the caches of units and of the runtime, which are keyed by facts,
+  not by bitcode; `FA_EMISSION_FINGERPRINT` (`compile.rs`, `optimize.rs`, `options.rs`,
+  `target.rs`, `split.rs`, `units.rs`, `shim/`, the build script, `Cargo.lock`: the files that
+  name the target machine, the pass builder, the pipelines or the object writer, and the keys
+  themselves) keys the cache of whole modules (`units::EMISSION_VERSION`), whose key already
+  holds the module's bitcode: an edit of `lower/`, the facts or the runtime changes the bitcode
+  of the modules it affects and keeps the others' objects. A file whose code runs between the
+  verified module and its object must be in `EMISSION`.
+- **The audit of the inputs of the optimization and the emission** (`compile.rs::with_module`
+  after `verify`, `emit_and_link`): the module and the pass markers (the `fa.aggregate.snapshot`
+  metadata, the frozen-ASCII function attribute) are in the bitcode; `options.size` and
+  `opt_level` (the pipeline, `codegen_level`, the ASCII and tail-recursion passes), the target
+  (CPU, features, relocation model) and its triple (`FA_NATIVE_TRIPLE`), the asynchronous mode
+  (the coroutine pipeline) are in the key; `emit_ir`, the JIT (emulated thread-local variables)
+  are not cached; a C library changes the bitcode (dynamic thread-local variables) and forces
+  the synchronous mode.
+- **The LLVM loaded** (B2): `units::loaded_llvm` is the GNU build identifier (the hash of the
+  contents the linker writes in a note) of the loaded object that defines `LLVMContextCreate`,
+  found with `dlsym` (where the loader bound it) and `dl_iterate_phdr` (the notes of that
+  object, in memory): the shared library the loader selected, or the executable when LLVM is
+  linked statically (every rebuild then misses: conservative). `options_key` hashes it, so all
+  three caches do, and returns `None` without one (no build identifier, or not Linux): no
+  object is then stored or reused across processes, never a weaker key. It replaces the hashed
+  LLVM version, which it subsumes. Measured (debug build, load 21): 34 µs the first time in a
+  process, 10 ns after; hashing the 123 MB library instead took 70 to 230 ms.
+

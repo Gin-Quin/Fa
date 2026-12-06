@@ -6,6 +6,8 @@
 //! - `FA_LLVM_LINK=static`: links the static component libraries; it needs the
 //!   development symlinks of zlib, zstd, libxml2 and tinfo (`LIBRARY_PATH`).
 
+mod fingerprint;
+
 use std::env;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
@@ -79,44 +81,21 @@ fn main() {
 	println!("cargo::rustc-env=FA_LLVM_PREFIX={}", prefix.display());
 }
 
-/// Exposes `FA_BACKEND_FINGERPRINT`, a hash of every file of the backend
-/// (`src/`, `shim/`, `runtime/`), of this script (how the shim is compiled)
-/// and of the workspace's `Cargo.lock` (the versions of inkwell and
-/// llvm-sys): the object caches hash it, so that any edit of the code that
-/// turns a module into an object invalidates them.
+/// Exposes `FA_BACKEND_FINGERPRINT` (every file of the backend), which keys
+/// the caches of units and of the runtime, and `FA_EMISSION_FINGERPRINT`
+/// (the code that turns a module into an object), which keys the cache of
+/// whole modules (`fingerprint.rs`).
 fn backend_fingerprint() {
-	let mut files = Vec::new();
-	for folder in ["src", "shim", "runtime"] {
+	for folder in ["src", "shim", "runtime", "../../Cargo.lock"] {
 		println!("cargo::rerun-if-changed={folder}");
-		collect_files(Path::new(folder), &mut files);
 	}
-	println!("cargo::rerun-if-changed=../../Cargo.lock");
-	files.push(PathBuf::from("../../Cargo.lock"));
-	files.push(PathBuf::from("build.rs"));
-	files.sort();
-	let mut hasher = std::hash::DefaultHasher::new();
-	for file in files {
-		file.hash(&mut hasher);
-		std::fs::read(&file)
-			.unwrap_or_else(|error| panic!("cannot read {}: {error}", file.display()))
-			.hash(&mut hasher);
-	}
-	println!(
-		"cargo::rustc-env=FA_BACKEND_FINGERPRINT={:016x}",
-		hasher.finish()
-	);
-}
-
-fn collect_files(folder: &Path, files: &mut Vec<PathBuf>) {
-	let entries = std::fs::read_dir(folder)
-		.unwrap_or_else(|error| panic!("cannot read {}: {error}", folder.display()));
-	for entry in entries {
-		let path = entry.expect("a folder entry").path();
-		if path.is_dir() {
-			collect_files(&path, files);
-		} else {
-			files.push(path);
-		}
+	let root = Path::new(".");
+	for (name, paths) in [
+		("BACKEND", fingerprint::BACKEND),
+		("EMISSION", fingerprint::EMISSION),
+	] {
+		let hash = fingerprint::fingerprint(root, paths);
+		println!("cargo::rustc-env=FA_{name}_FINGERPRINT={hash:016x}");
 	}
 }
 

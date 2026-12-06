@@ -60,6 +60,107 @@ pub(crate) const VERSION: &str = concat!(
 	"-split-7-platform-1-effects-1-errors-1-regions-1-packed-capacity-1-frame-1-sync-payload-1-region-string-view-1-region-edges-1-inline-length-4-template-size-1-coroutine-decimal-1-frozen-ascii-2-array-capacities-1-strings-review-6-map-probes-3-key32-sentinel-3-map-headers-3-map-positive-probes-1-map-scalar64-1-map-generic-layout-2-unique-sections-1-reference-results-8-links-inline-merge-2-links-strings-merge-1-reference-views-1-array-extents-1-growing-bulk-cache-1-arithmetic-width-1-union-key-equality-1"
 );
 
+/// The version of the objects of whole modules (`compile.rs`): keyed by
+/// their bitcode, they depend only on the code that turns a module into an
+/// object (`build.rs`), so an edit of the lowering keeps them.
+pub(crate) const EMISSION_VERSION: &str = concat!(
+	env!("CARGO_PKG_VERSION"),
+	"-emission-",
+	env!("FA_EMISSION_FINGERPRINT")
+);
+
+/// The identity of the LLVM this process runs: the GNU build identifier (a
+/// hash of the contents, written by the linker) of the loaded object that
+/// defines LLVM, the shared library the loader selected or, linked
+/// statically, the executable; read in memory once per process. None
+/// without one, or off Linux: no object is then cached.
+pub(crate) fn loaded_llvm() -> Option<&'static [u8]> {
+	static IDENTITY: std::sync::OnceLock<Option<Vec<u8>>> = std::sync::OnceLock::new();
+	let fallback = llvm_sys::core::LLVMContextCreate as *const () as usize;
+	IDENTITY
+		.get_or_init(|| build_identifier(c"LLVMContextCreate", fallback))
+		.as_deref()
+}
+
+/// The GNU build identifier of the loaded object that defines `symbol`
+/// (where the loader bound it, else at `fallback`: not exported).
+#[cfg(target_os = "linux")]
+pub(crate) fn build_identifier(symbol: &std::ffi::CStr, fallback: usize) -> Option<Vec<u8>> {
+	type Search = (usize, Option<Vec<u8>>);
+	unsafe extern "C" fn visit(
+		info: *mut libc::dl_phdr_info,
+		_: usize,
+		search: *mut libc::c_void,
+	) -> libc::c_int {
+		// SAFETY: the loader gives a loaded object's headers; `search` is ours
+		let (info, (address, identifier)) = unsafe { (&*info, &mut *search.cast::<Search>()) };
+		let headers = unsafe { std::slice::from_raw_parts(info.dlpi_phdr, info.dlpi_phnum.into()) };
+		// whether `start..start + length` (relative) is in a readable loaded segment
+		let loaded = |start: usize, length: usize| {
+			headers.iter().any(|header| {
+				let (base, size) = (header.p_vaddr as usize, header.p_memsz as usize);
+				header.p_type == libc::PT_LOAD
+					&& header.p_flags & libc::PF_R != 0
+					&& start.checked_sub(base).is_some_and(|offset| offset < size)
+					&& start
+						.checked_add(length)
+						.is_some_and(|end| end <= base + size)
+			})
+		};
+		if !loaded(address.wrapping_sub(info.dlpi_addr as usize), 1) {
+			return 0;
+		}
+		for header in headers
+			.iter()
+			.filter(|header| header.p_type == libc::PT_NOTE)
+		{
+			let (start, length) = (header.p_vaddr as usize, header.p_memsz as usize);
+			if identifier.is_none() && loaded(start, length) {
+				let start = (info.dlpi_addr as usize + start) as *const u8;
+				// SAFETY: in a readable loaded segment
+				let notes = unsafe { std::slice::from_raw_parts(start, length) };
+				let align = (header.p_align as usize).max(4);
+				*identifier = gnu_build_identifier(notes, align).map(<[u8]>::to_vec);
+			}
+		}
+		1
+	}
+	// SAFETY: a lookup by a null-terminated name
+	let bound = unsafe { libc::dlsym(libc::RTLD_DEFAULT, symbol.as_ptr()) };
+	let address = if bound.is_null() {
+		fallback
+	} else {
+		bound as usize
+	};
+	let mut search: Search = (address, None);
+	// SAFETY: `visit` reads only the headers and the notes the loader gives it
+	unsafe { libc::dl_iterate_phdr(Some(visit), (&raw mut search).cast()) };
+	search.1
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn build_identifier(_: &std::ffi::CStr, _: usize) -> Option<Vec<u8>> {
+	None
+}
+
+/// The description of the GNU build identifier note (`NT_GNU_BUILD_ID`,
+/// named `GNU`) of a note segment aligned to `align`: each name and
+/// description starts at a multiple of `align` from the note's start.
+fn gnu_build_identifier(mut notes: &[u8], align: usize) -> Option<&[u8]> {
+	while let Some((fields, _)) = notes.split_first_chunk::<12>() {
+		let word = |index: usize| {
+			u32::from_ne_bytes(fields[index * 4..][..4].try_into().unwrap()) as usize
+		};
+		let start = (12 + word(0)).checked_next_multiple_of(align)?;
+		let end = start.checked_add(word(1))?;
+		if word(2) == 3 && notes.get(12..12 + word(0)) == Some(b"GNU\0") {
+			return notes.get(start..end);
+		}
+		notes = notes.get(end.checked_next_multiple_of(align)?..)?;
+	}
+	None
+}
+
 /// A file name made of a module path.
 fn file_name(module: &str) -> String {
 	module
@@ -92,15 +193,18 @@ impl Hasher for StableHasher {
 	}
 }
 
-/// The options that change an object. Not the whole-program facts: a
-/// unit's object depends on the facts its lowering consulted only (checked
-/// by `cached_unit` against its `.facts` file), the runtime on none.
+/// The options that change an object, and the LLVM that compiles it. Not
+/// the whole-program facts: a unit's object depends on the facts its
+/// lowering consulted only (checked by `cached_unit` against its `.facts`
+/// file), the runtime on none. None when the LLVM loaded has no identity
+/// ([`loaded_llvm`]): no object is then cached.
 pub(crate) fn options_key(
 	target: Target,
 	options: &Options,
 	split: &SplitOptions,
 	hasher: &mut StableHasher,
-) {
+) -> Option<()> {
+	loaded_llvm()?.hash(hasher);
 	split.cache_version.unwrap_or(VERSION).hash(hasher);
 	// the runtime's IR, so that editing `fa_runtime.c` invalidates the objects
 	crate::runtime::tier1_text(target).hash(hasher);
@@ -128,6 +232,7 @@ pub(crate) fn options_key(
 		.hash(hasher);
 	// emulated thread-local variables (`jit.rs`)
 	split.in_memory.hash(hasher);
+	Some(())
 }
 
 /// The target machine of an object of the program: with emulated
@@ -514,11 +619,12 @@ fn runtime_object(
 ) -> Result<PathBuf, Error> {
 	let mut hasher = StableHasher::default();
 	// the runtime reads no fact of the program: compiled once per target and options
-	options_key(target, options, split, &mut hasher);
+	let keyed = options_key(target, options, split, &mut hasher);
 	"runtime".hash(&mut hasher);
 	crate::runtime::tier1_text(target).hash(&mut hasher);
 	let extension = object_extension(split);
-	let path = match &split.runtime_cache {
+	let cache = split.runtime_cache.as_ref().filter(|_| keyed.is_some());
+	let path = match cache {
 		Some(cache) => {
 			fs::create_dir_all(cache)?;
 			cache.join(format!(
@@ -529,7 +635,8 @@ fn runtime_object(
 		}
 		None => directory.join(format!("$runtime.{extension}")),
 	};
-	if path.is_file() {
+	// only a persistent entry is reused: a folder of objects may be kept
+	if cache.is_some() && path.is_file() {
 		return Ok(path);
 	}
 	let machine = unit_machine(target, options, split)?;
@@ -1466,9 +1573,9 @@ fn unit_cache_key(
 	target: Target,
 	options: &Options,
 	split: &SplitOptions,
-) -> PathBuf {
+) -> Option<PathBuf> {
 	let mut hasher = StableHasher::default();
-	options_key(target, options, split, &mut hasher);
+	options_key(target, options, split, &mut hasher)?;
 	let mut read = std::collections::BTreeSet::new();
 	for module in modules {
 		module.hash(&mut hasher);
@@ -1497,11 +1604,11 @@ fn unit_cache_key(
 			interface.hash(root.types()).hash(&mut hasher);
 		}
 	}
-	cache.join(format!(
+	Some(cache.join(format!(
 		"{}-{:016x}",
 		file_name(&modules[0]),
 		hasher.finish()
-	))
+	)))
 }
 
 /// What the units are compiled with.
@@ -1531,7 +1638,7 @@ fn compile_units(
 				.cache
 				.as_ref()
 				.filter(|_| !settings.split.lto)?;
-			Some(unit_cache_key(
+			unit_cache_key(
 				root,
 				cache,
 				modules,
@@ -1540,7 +1647,7 @@ fn compile_units(
 				settings.target,
 				&settings.options,
 				settings.split,
-			))
+			)
 		})
 		.collect();
 	let reanalyzer = report.reanalyzer(root);
@@ -2182,6 +2289,40 @@ fn entry_is_asynchronous(
 }
 
 #[cfg(test)]
+mod build_identifier_tests {
+	use super::gnu_build_identifier;
+
+	/// A note: its header, its name and its description, each padded to `align`
+	/// from the note's start.
+	fn note(kind: u32, name: &[u8], description: &[u8], align: usize) -> Vec<u8> {
+		let mut bytes = Vec::new();
+		for word in [name.len() as u32, description.len() as u32, kind] {
+			bytes.extend(word.to_ne_bytes());
+		}
+		for part in [name, description] {
+			bytes.extend(part);
+			bytes.resize(bytes.len().next_multiple_of(align), 0);
+		}
+		bytes
+	}
+
+	#[test]
+	fn the_build_identifier_is_read_at_the_alignment_of_its_segment() {
+		let identifier: Vec<u8> = (1..=20).collect();
+		for align in [4, 8] {
+			let property = note(5, b"GNU\0", &[9; 12], align);
+			let build = note(3, b"GNU\0", &identifier, align);
+			let notes = [property, note(3, b"Go\0", &[7; 8], align), build].concat();
+			assert_eq!(gnu_build_identifier(&notes, align), Some(&identifier[..]));
+		}
+		// truncated: no identifier rather than other bytes
+		let build = note(3, b"GNU\0", &identifier, 8);
+		assert_eq!(gnu_build_identifier(&build[..30], 8), None);
+		assert_eq!(gnu_build_identifier(&[], 4), None);
+	}
+}
+
+#[cfg(test)]
 mod frozen_cache_tests {
 	use super::*;
 
@@ -2193,10 +2334,12 @@ mod frozen_cache_tests {
 			..SplitOptions::default()
 		};
 		let mut hash = StableHasher::default();
-		options_key(Target::Native, &Options::default(), &split, &mut hash);
+		options_key(Target::Native, &Options::default(), &split, &mut hash).unwrap();
 		hash.finish()
 	}
 
+	// off Linux, nothing is keyed (`loaded_llvm`)
+	#[cfg(target_os = "linux")]
 	#[test]
 	fn written_fields_and_new_shapes_change_cached_object_keys() {
 		let base = "type Cursor = { text: String, position: Integer }\nmutable cursor = Cursor { text = \"ab\", position = 0 }\ncursor.position += 1\n";

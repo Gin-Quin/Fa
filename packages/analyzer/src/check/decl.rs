@@ -541,6 +541,8 @@ impl Walker<'_> {
 				}
 			}
 
+			// a task declared is held by its scope (tasks.rs)
+			self.task_declared(symbol, value);
 			// a copy of its value, maybe a move (moves.rs)
 			self.note_copy_site(value);
 			if kind == BindingKind::Let {

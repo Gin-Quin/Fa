@@ -1,0 +1,87 @@
+-- design/decisions.md, "Task holders": a task's borrows end with the
+-- longest-lived value that may hold it, not with the name that first
+-- held it (twins in `task-holder.fa`)
+async function upload = (scores: Array<Integer>): Integer => {
+	await Task.yield()
+	scores.length
+}
+-- stored into a collection declared outside the block
+async function storeOuter = () => {
+	mutable scores = [1, 2, 3]
+	mutable tasks: Array<Task<Integer>> = []
+	do {
+		let task = start upload(scores)
+		tasks.push(task)
+	}
+	scores.push(4)                                     -- error: REF013
+	console.log(tasks.length)
+}
+-- assigned to a local declared outside the block
+async function assignOuter = () => {
+	mutable scores = [1, 2, 3]
+	let other = [1]
+	mutable kept = start upload(other)
+	do {
+		let task = start upload(scores)
+		kept = task
+	}
+	scores.push(4)                                     -- error: REF013
+	console.log(await kept)
+}
+-- moved into a local of an outer block, then out of the inner one
+async function movedOut = () => {
+	mutable scores = [1, 2, 3]
+	do {
+		let outer = do {
+			let task = start upload(scores)
+			let moved = task
+			moved
+		}
+		do {
+			scores.push(4)                             -- error: REF013
+		}
+		console.log(await outer)
+	}
+}
+-- stored outside the block from a loop
+async function storeFromLoop = () => {
+	mutable scores = [1, 2, 3]
+	mutable tasks: Array<Task<Integer>> = []
+	for index in 0..2 {
+		let task = start upload(scores)
+		tasks.push(task)
+	}
+	scores.push(4)                                     -- error: REF013
+	console.log(tasks.length)
+}
+-- a loop's `break` value stored outside the block
+async function breakStored = () => {
+	mutable scores = [1, 2, 3]
+	mutable tasks: Array<Task<Integer>> = []
+	do {
+		let task = loop {
+			let inner = start upload(scores)
+			break inner
+		}
+		tasks.push(task)
+	}
+	scores.push(4)                                     -- error: REF013
+	console.log(tasks.length)
+}
+-- a branch's value stored outside the block
+async function branchStored = (flag: Boolean) => {
+	mutable scores = [1, 2, 3]
+	let other = [1]
+	mutable tasks: Array<Task<Integer>> = []
+	do {
+		let task = if flag {
+			let inner = start upload(scores)
+			inner
+		} else {
+			start upload(other)
+		}
+		tasks.push(task)
+	}
+	scores.push(4)                                     -- error: REF013
+	console.log(tasks.length)
+}

@@ -1,0 +1,12 @@
+-- analysis-target: native
+-- file: main.foreign.fa
+use { WorkerPool } = std.concurrency
+mutable pool = WorkerPool<Holder<Ticket>> { count = 2, state = Holder<Ticket> { value = Ticket { id = 1 } } } -- error MEM003, error E-TYPE-1
+pool.shutdown()
+-- file: Holder.worker.fa
+export type<Item> = { value: Item }
+-- file: Ticket.foreign.fa
+export type = {
+	id: Integer
+	function destroy = (self) => {}
+}

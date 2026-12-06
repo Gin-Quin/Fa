@@ -4343,3 +4343,12 @@ referent (or referents), so the same uniqueness query and generic copy
 facts apply without another check or a change to the engines. `MEM003`
 suggests borrowing through `pointer.value`. Allocation, writes and freeing
 retain their existing ownership behavior.
+
+## worker-pool-unique-state
+
+A WorkerPool literal always copies its worker state, including implicit default
+state and replacements after a restart. The checker records the worker type with
+the existing generic-copy facts and rejects its canonical Unique ownership
+category with MEM003. This is independent of expression freshness, last use, and
+worker count. Shared handles stop the ownership traversal as elsewhere; no
+backend rule or extra pass is needed.

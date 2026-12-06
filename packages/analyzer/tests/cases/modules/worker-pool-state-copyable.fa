@@ -1,0 +1,22 @@
+-- skip-target: native-freestanding
+-- Worker pools require threads, as in async-worker-pool.fa.
+-- analysis-target: native
+-- prints: 42
+-- file: main.fa
+use { WorkerPool, Mutex, Channel } = std.concurrency
+mutable scalar = WorkerPool<Scalar> { count = 2, state = Scalar { value = 42 } }
+mutable structure = WorkerPool<Structure> { count = 2, state = Structure { values = [1, 2] } }
+mutable mutex = Mutex<Integer> { value = 0 }
+mutable channel = Channel<Integer> { capacity = 1 }
+mutable handles = WorkerPool<Handles> { count = 2, state = Handles { mutex, channel } }
+scalar.shutdown()
+structure.shutdown()
+handles.shutdown()
+console.log(42)
+-- file: Scalar.worker.fa
+export type = { value: Integer }
+-- file: Structure.worker.fa
+export type = { values: Array<Integer> }
+-- file: Handles.worker.fa
+use { Mutex, Channel } = std.concurrency
+export type = { mutex: Mutex<Integer>, channel: Channel<Integer> }

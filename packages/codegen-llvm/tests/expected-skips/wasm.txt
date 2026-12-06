@@ -27,3 +27,4 @@ analyzer/tests/cases/value-semantics/ownership-union-moves.fa: line 8: storing t
 # generic-constraints-everywhere (T2): a generic union built in generic code (design/todo.md)
 analyzer/tests/cases/types/3.11-generics/gn-union-parameter-nested-result-built.fa: line 6: a generic type outside an instance is not supported by the native backend yet (a generic union built in generic code, design/todo.md)
 analyzer/tests/cases/types/3.11-generics/gn-union-parameter-top-level.fa: line 6: a generic type outside an instance is not supported by the native backend yet (a generic union built in generic code, design/todo.md)
+analyzer/tests/cases/modules/worker-pool-state-copyable.fa: worker pools are unavailable on wasm (CONC010); copyable state runs on native and JavaScript

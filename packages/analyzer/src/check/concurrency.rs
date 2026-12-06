@@ -25,6 +25,7 @@ use crate::builtins;
 use crate::check::Walker;
 use crate::diagnostics::codes::advanced::{
 	CONC001, CONC002, CONC003, CONC005, CONC006, CONC007, CONC008, CONC010, CONC012, CONC013,
+	MEM003,
 };
 use crate::diagnostics::codes::values::{E_OBJ_1, E_OBJ_2, E_TYPE_1};
 use crate::flow::{Identity, Step};
@@ -445,6 +446,17 @@ impl Walker<'_> {
 		members: NodeList<'_>,
 	) -> TypeId {
 		let built = self.check_sync_literal(n, ty, SyncKind::WorkerPool, item, members);
+		// Every worker, including a replacement, copies the initial state.
+		// Freshness and last use cannot turn this repeated copy into a move.
+		self.note_generic_copy(n, item);
+		if self.s.types.is_unique(item) {
+			let message = format!(
+				"a worker pool copies its state for every worker and restart, but `{}` can't be copied: use state that contains only copyable values or shared handles",
+				self.display(item)
+			);
+			let diagnostic = self.diagnostic(&MEM003, n, message);
+			self.report_once_on(n, diagnostic);
+		}
 		let given_state = members.iter().any(|member| {
 			let name = match self.view(member) {
 				View::Assignment { target, .. } => match self.view(target) {

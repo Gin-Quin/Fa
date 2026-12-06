@@ -114,18 +114,41 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		Ok(slot)
 	}
 
-	/// The `state` values whose sources node `n` tracks or notifies, named
-	/// or designated by a reference: a function containing `n` captures them.
+	/// The `state` values and the objects of the `state` fields whose sources
+	/// node `n` tracks or notifies, named or designated by a reference: a
+	/// function containing `n` captures them.
 	pub(crate) fn reactive_values_at(&self, n: NodeId) -> Vec<SymbolId> {
 		let reads = self.analysis.reactive_reads.get(&n).into_iter();
 		let writes = self.analysis.reactive_writes.get(&n).into_iter().flatten();
 		reads
 			.chain(writes)
-			.filter_map(|place| match place.root {
-				ReactiveRoot::Value(symbol) => Some(symbol),
-				_ => None,
-			})
+			.filter_map(|place| self.root_symbol(place))
 			.collect()
+	}
+
+	/// The local holding the source of a place: a `state` value, or the
+	/// root of the object of a `state` field (`counter` for
+	/// `counter.inner.count`, also when `use count = counter.inner.count`
+	/// designates it).
+	fn root_symbol(&self, place: &ReactivePlace) -> Option<SymbolId> {
+		let mut current = match place.root {
+			ReactiveRoot::Value(symbol) => return Some(symbol),
+			ReactiveRoot::Param(_) => return None,
+			ReactiveRoot::Field { access, .. } => access,
+		};
+		loop {
+			match self.view(current) {
+				View::Access { target, .. }
+				| View::OptionalAccess { target, .. }
+				| View::Index { target, .. } => current = target,
+				View::Group(inner) => current = inner,
+				_ => break,
+			}
+		}
+		match self.analysis.resolution(current) {
+			Resolution::Local(symbol) => Some(symbol),
+			_ => None,
+		}
 	}
 
 	/// The type of the cell of a local `state` value: its value, then its
@@ -569,26 +592,14 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		// the values whose reactive fields it reads: referred to, not copied
 		let mut referred = Vec::new();
 		for (&read, place) in &self.analysis.reactive_reads {
-			let ReactiveRoot::Field { access, .. } = place.root else {
-				continue;
-			};
 			let at = self.tree.spans[read.index()];
-			if at.start < span.start || at.end > span.end {
+			if !matches!(place.root, ReactiveRoot::Field { .. })
+				|| at.start < span.start
+				|| at.end > span.end
+			{
 				continue;
 			}
-			let mut current = access;
-			loop {
-				match self.view(current) {
-					View::Access { target, .. }
-					| View::OptionalAccess { target, .. }
-					| View::Index { target, .. } => current = target,
-					View::Group(inner) => current = inner,
-					_ => break,
-				}
-			}
-			if let Resolution::Local(symbol) = self.analysis.resolution(current) {
-				referred.push(symbol);
-			}
+			referred.extend(self.root_symbol(place));
 		}
 		let mut found: Vec<SymbolId> = Vec::new();
 		let mut stack = vec![body.index()];
@@ -727,6 +738,9 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			.filter(|(_, slot)| is_global(slot.pointer))
 			.map(|(symbol, slot)| (*symbol, *slot))
 			.collect();
+		// the holders of the top-level references that functions read are
+		// globals: kept, and those made inside kept after
+		self.references = global_references(&saved_references);
 		self.begin_function(function, Repr::Void, owner);
 		let observer = function
 			.get_nth_param(0)
@@ -779,7 +793,9 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		self.frame = saved_frame;
 		self.slots = saved_slots;
 		self.owned_locals = saved_owned;
+		let made = global_references(&self.references);
 		self.references = saved_references;
+		self.references.extend(made);
 		self.leave_reactive_values(reactive);
 		self.param_sources = saved_params;
 		if let Some(block) = saved_block {
@@ -1136,4 +1152,15 @@ impl<'ctx> Lowering<'_, 'ctx> {
 /// Whether a pointer is a global (not an alloca of a function).
 pub(super) fn is_global(pointer: PointerValue<'_>) -> bool {
 	pointer.as_instruction_value().is_none()
+}
+
+/// The references whose addresses are held by globals.
+fn global_references<'ctx>(
+	references: &FxHashMap<SymbolId, (PointerValue<'ctx>, Repr)>,
+) -> FxHashMap<SymbolId, (PointerValue<'ctx>, Repr)> {
+	references
+		.iter()
+		.filter(|(_, (holder, _))| is_global(*holder))
+		.map(|(symbol, reference)| (*symbol, *reference))
+		.collect()
 }

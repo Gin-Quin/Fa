@@ -1791,7 +1791,13 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 		for (_, lambda) in bodies {
 			let mut stack = vec![lambda.index()];
 			while let Some(node) = stack.pop() {
-				if let Resolution::Local(symbol) = self.analysis.resolution(NodeId::new(node)) {
+				let at = NodeId::new(node);
+				let named = match self.analysis.resolution(at) {
+					Resolution::Local(symbol) => Some(symbol),
+					_ => None,
+				};
+				// and the objects of the `state` fields a reference designates
+				for symbol in named.into_iter().chain(self.reactive_values_at(at)) {
 					let data = self.analysis.symbols.symbol(symbol);
 					let variable = !matches!(
 						data.kind,

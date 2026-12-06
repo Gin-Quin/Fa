@@ -1471,6 +1471,9 @@ impl Pass {
 					if let SRoot::Symbol(owner) = path.root {
 						path.root = root_of(w, owner, cx);
 					}
+					if let Some(chain) = self.declared_chain(w, symbol, &path, cx) {
+						return Some(chain);
+					}
 					let place = self.designated_place(w, &path, cx);
 					return Some(Chain {
 						path,
@@ -1548,6 +1551,44 @@ impl Pass {
 			});
 		}
 		Some(place)
+	}
+
+	/// The chain of the value of the `use` declaring `symbol`, when it
+	/// designates `path` (no `reuse` moved it) without an index: its
+	/// `state` fields are reactive roots (their sources belong to their
+	/// objects, which the engines reach again from this value). Not when the
+	/// value starts at a `mutable use`: evaluated again, it may designate
+	/// another object since (`design/todo.md`, item 5).
+	fn declared_chain(
+		&mut self,
+		w: &mut Walker<'_>,
+		symbol: SymbolId,
+		path: &SPath,
+		cx: VisitCx,
+	) -> Option<Chain> {
+		let View::Use { value, .. } = w.view(w.a.symbols.symbol(symbol).decl_node) else {
+			return None;
+		};
+		let mut root = w.strip_groups(value);
+		while let View::Access { target, .. } = w.view(root) {
+			root = w.strip_groups(target);
+		}
+		if let Resolution::Local(owner) = w.a.resolution(root)
+			&& w.a.symbols.symbol(owner).kind == SymbolKind::MutableUse
+		{
+			return None;
+		}
+		let chain = self.chain(w, value, cx)?;
+		let same = |(a, b): (&SStep, &SStep)| match (*a, *b) {
+			(SStep::Field(a, _), SStep::Field(b, _)) => a == b,
+			(SStep::Index(_), _) | (_, SStep::Index(_)) => false,
+			(a, b) => a == b,
+		};
+		(chain.values.is_empty()
+			&& chain.path.root == path.root
+			&& chain.path.steps.len() == path.steps.len()
+			&& chain.path.steps.iter().zip(&path.steps).all(same))
+		.then_some(chain)
 	}
 
 	/// The chain of `target` followed by the first `count` members of the

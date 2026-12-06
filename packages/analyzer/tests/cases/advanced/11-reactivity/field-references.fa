@@ -1,0 +1,97 @@
+-- A reference keeps a `state` field reactive (advanced/reactivity.md, "Being
+-- reactive is a property of a place"): a write through a `use` of the field,
+-- of a field of a field, through a reference to a reference, in a callback,
+-- by a function given the reference or by a function writing it, notifies
+-- the blocks reading the field; a read through the reference (in a `watch`,
+-- in a `derived` value) is tracked. A plain field written through a
+-- reference and a copy of a `state` field notify nothing, and a reference
+-- made through a `mutable use` never notifies the object `reuse` moved that
+-- `mutable use` to.
+
+type Counter = {
+	label: String
+	state count: Integer
+}
+type Inner = { state value: Integer }
+type Outer = { inner: Inner }
+type Holder = { state items: Array<Integer> }
+
+function apply = (action: () => Void) => action()
+
+function setCount = (value: Integer) mutates counter => {
+	count = value
+}
+
+function addFour = (items: Array<Integer>) mutates items => {
+	items.push(4)
+}
+
+mutable counter = Counter { label = "a", count = 1 }
+watch { console.log("count {counter.count} {counter.label}") }
+use count = counter.count
+count = 5
+use whole = counter
+whole.count = 6
+watch { console.log("through {count}") }
+counter.count = 7
+count += 1
+apply(() => { count = 9 })
+use label = counter.label
+label = "b"
+mutable snapshot = counter.count
+snapshot = 99
+counter.count = 10
+console.log("snapshot {snapshot}")
+
+mutable outer = Outer { inner = Inner { value = 1 } }
+watch { console.log("inner {outer.inner.value}") }
+use value = outer.inner.value
+value = 2
+use inner = outer.inner
+use deep = inner.value
+deep = 3
+
+mutable holder = Holder { items = [1] }
+watch { console.log("items {holder.items.length}") }
+use items = holder.items
+addFour(items)
+items.push(5)
+
+derived doubled = count * 2
+watch { console.log("doubled {doubled}") }
+setCount(11)
+
+mutable first = Counter { label = "first", count = 1 }
+mutable second = Counter { label = "second", count = 10 }
+mutable use chosen = first
+use chosenCount = chosen.count
+watch { console.log("second {second.count}") }
+reuse chosen = second
+chosenCount = 2
+console.log("end {first.count} {second.count}")
+
+-- prints: count 1 a
+-- prints: count 5 a
+-- prints: count 6 a
+-- prints: through 6
+-- prints: count 7 a
+-- prints: through 7
+-- prints: count 8 a
+-- prints: through 8
+-- prints: count 9 a
+-- prints: through 9
+-- prints: count 10 b
+-- prints: through 10
+-- prints: snapshot 99
+-- prints: inner 1
+-- prints: inner 2
+-- prints: inner 3
+-- prints: items 1
+-- prints: items 2
+-- prints: items 3
+-- prints: doubled 20
+-- prints: count 11 b
+-- prints: through 11
+-- prints: doubled 22
+-- prints: second 10
+-- prints: end 2 10

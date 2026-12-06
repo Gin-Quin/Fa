@@ -1,0 +1,53 @@
+-- A reference keeps a `state` field of a local value reactive
+-- (advanced/reactivity.md, "Being reactive is a property of a place"): in the
+-- entry function, a write through a `use` of the field or of a field of a
+-- field, directly or in a callback, notifies the blocks reading the field,
+-- and a read through it (in a `watch`, in a `derived` value) is tracked.
+
+type Counter = {
+	label: String
+	state count: Integer
+}
+type Box = { state counter: Counter }
+
+function apply = (action: () => Void) => action()
+
+export function = () => {
+	mutable local = Counter { label = "l", count = 1 }
+	watch { console.log("local {local.count}") }
+	use field = local.count
+	field = 2
+	watch { console.log("local through {field}") }
+	local.count = 3
+	apply(() => { field = 4 })
+	field += 1
+
+	derived doubled = field * 2
+	watch { console.log("doubled {doubled}") }
+	local.count = 6
+	mutable box = Box { counter = Counter { label = "b", count = 1 } }
+	watch { console.log("box {box.counter.count}") }
+	use inner = box.counter
+	inner.count = 2
+	use deep = box.counter.count
+	deep = 3
+	apply(() => { deep = 4 })
+}
+
+-- prints: local 1
+-- prints: local 2
+-- prints: local through 2
+-- prints: local 3
+-- prints: local through 3
+-- prints: local 4
+-- prints: local through 4
+-- prints: local 5
+-- prints: local through 5
+-- prints: doubled 10
+-- prints: local 6
+-- prints: local through 6
+-- prints: doubled 12
+-- prints: box 1
+-- prints: box 2
+-- prints: box 3
+-- prints: box 4

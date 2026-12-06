@@ -423,3 +423,16 @@ Validated on `integrate/y` (full reference matrix): 1,663 passed, 0 failed; boun
 - The reviews found pre-existing defects, all recorded with programs: a detached start reading freed storage through a defaulted parameter (critical), detached by-pointer and union arguments destroyed twice, a generic `Columnar` reference parameter read as `0` natively, a returned `when`-arm closure losing its capture, the compile-time alias case.
 
 Validated on `integrate/j` with five engineers running (full reference matrix): 1,667 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green.
+
+## 2026-12-06, early morning — Wave J continues: seven more landings (`integrate/k`)
+
+- **Reactivity**: a `state` field written through a `use` notifies its readers on every engine (`declared_chain`), and a `watch` writing a field it reads through a reference is `REA003`; natively a top-level `watch` reading a top-level `use` no longer reads `-0`.
+- **Natively, a detached task owns every argument it is given** (defaulted, by-pointer, union and receiver parameters, by one mechanism with the variadic case): a read of freed storage (crash at -O0) and three double destructions gone; 78 leak-checked configurations in review.
+- **Effects of function types**: field paths (`mutates out.text`), coverage by prefix, matched by position; a failed fit names the missing effect.
+- **JavaScript destroys** what `deleteWhere` removes and each accumulator `reduce` replaces; **`reduce` consumes its initial value** (decided by the lead: a borrowed resource can't be returned as owned). Landed after eight review rounds with one sound false refusal recorded; the general rule (a lambda argument's captures checked after the call's consumed arguments) is its own task.
+- **`every` and `some`** of a set or a map stop at the deciding entry natively (`entries_until`; `find` too).
+- **The `Compare` form** (resolved forms §7.3, tasks 7–9, slice 9a): a comparison chain evaluates each operand once at compile time; JavaScript and LLVM read the form, IR byte-identical.
+- **Documentation**: the five native implementation notes of November are in the `:::implementation` sections, checked against today's code; the archived file is gone.
+- Reviews and tasks found more pre-existing defects, all recorded; the task-borrow checker has several critical acceptances with one root (it follows only `Task`-typed values), queued for a design.
+
+Validated on `integrate/k` with five engineers running (full reference matrix): 1,669 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green.

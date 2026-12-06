@@ -1695,7 +1695,20 @@ impl Walker<'_> {
 		let name = self.callee_name(callee);
 		// the local functions it calls or is given: the references they
 		// capture are read here
-		let closures = self.called_closures(callee, &info);
+		let mut closures = self.called_closures(callee, &info);
+		// `reduce` owns its accumulator, which it may give back over no item:
+		// its initial value is consumed (memory-management) before its
+		// callback, even a lambda written here, runs and reads its captures
+		if let Callee::Builtin(builtin) = info.callee
+			&& crate::builtins::get(builtin).path.ends_with("#reduce")
+			&& let [Argument::Given(callback), Argument::Given(initial), ..] = info.arguments[..]
+		{
+			self.note_copy_site(initial);
+			let callback = self.strip_groups(callback);
+			if matches!(self.view(callback), View::Lambda { .. }) {
+				closures.push(callback);
+			}
+		}
 		// a local function called while its body is walked (directly, or from
 		// a lambda or a function inside it): its effects are known after it
 		for &function in &closures {
@@ -1773,13 +1786,6 @@ impl Walker<'_> {
 					if let Some(source) = source {
 						self.note_copy_site(source);
 					}
-				}
-				// `reduce` owns its accumulator, which it may give back over no
-				// item: its initial value is consumed (memory-management)
-				if path.ends_with("#reduce")
-					&& let Some(Argument::Given(initial)) = info.arguments.get(1)
-				{
-					self.note_copy_site(*initial);
 				}
 				// a value stored into a collection (its closures escape where the
 				// built-in keeps its argument: `ParamSig::callback`)

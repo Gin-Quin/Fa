@@ -2,7 +2,8 @@
 -- value (over no item, it gives it back): a local given at its last use
 -- moves into the call, which destroys it once its callback replaced it or
 -- failed, and its owner no longer does; given to a `reduce` over no item, it
--- becomes the result, owned by the binding; nested in another `reduce`
+-- becomes the result, owned by the binding; nested in another `reduce`;
+-- with a callback capturing another local
 type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
 type Failure = Errors { Stop }
 function add = (accumulator: Resource, item: Integer): Resource =>
@@ -24,6 +25,9 @@ function main = () => {
 	console.log(nested.value)
 	let failing = Resource { value = 50 }
 	[1, 2].reduce(fail, failing) catch _error => console.log("failed")
+	let step = Resource { value = 100 }
+	let captured = [1].reduce((accumulator, item) => add(accumulator, item + step.value), Resource { value = 70 })
+	console.log(captured.value, step.value)
 	console.log("main end")
 }
 main()
@@ -39,7 +43,11 @@ console.log("end")
 -- prints: 41
 -- prints: drop 50
 -- prints: failed
+-- prints: drop 70
+-- prints: 171 100
 -- prints: main end
+-- prints: drop 171
+-- prints: drop 100
 -- prints: drop 41
 -- prints: drop 30
 -- prints: drop 23

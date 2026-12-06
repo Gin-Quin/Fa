@@ -2,8 +2,9 @@
 -- `reduce` consumes its initial value (design/decisions.md,
 -- "js-destroy-replaced"): a value that can't be copied moves into the call,
 -- so a local used afterwards, a borrowed parameter, an element of a
--- collection and a part of what a call returns `in items` are refused, on an
--- array, a set and a map
+-- collection, a part of what a call returns `in items`, and a callback (a
+-- lambda, a local function) capturing it, which runs after the call took it,
+-- are refused, on an array, a set, a map and a pool
 type Resource = { value: Integer, function destroy = (self) => console.log("drop {self.value}") }
 type Box = { resource: Resource }
 function add = (accumulator: Resource, item: Integer): Resource =>
@@ -31,3 +32,13 @@ function element = (items: Array<Box>): Integer throws IndexError =>
 function first = (items: Array<Box>): Box in items throws IndexError => try items[0]
 function projected = (items: Array<Box>): Integer throws IndexError =>
 	[1].reduce(add, (try first(items)).resource).value -- error: MEM002
+function capturedByLambda = (): Integer => {
+	let initial = Resource { value = 4 }
+	let values: Pool<Integer> = [1, 2]
+	values.reduce((accumulator, item) => add(accumulator, item + initial.value), initial).value -- error: MEM002
+}
+function capturedByFunction = (): Integer => {
+	let initial = Resource { value = 5 }
+	function step = (accumulator: Resource, item: Integer): Resource => add(accumulator, item + initial.value)
+	[1, 2].reduce(step, initial).value -- error: MEM002
+}

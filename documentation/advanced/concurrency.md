@@ -238,6 +238,8 @@ A function that returns a task using its parameters lends that task its argument
 
 A task given to a function that only awaits or cancels it ends in the call: the result of the call doesn't hold it, nor what it uses. A task given otherwise (returned, stored, given on) may be held by the result.
 
+An `await` or a `cancel()` ends the task its operand certainly gives: a name that may hold either of two tasks (`let either = if flag { first } else { second }`, or a task assigned again in a branch) ends neither. Awaiting a task whose value may be a task (a `Task<Task<Integer>>`, or a `Task<Item>` in a generic function) ends nothing: the task it gives still uses what the first one was given, until it ends in turn.
+
 ```fa
 function startUploading = (scores: Array<Integer>): Task<Void> => start uploadScores(scores)
 

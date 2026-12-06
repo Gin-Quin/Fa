@@ -315,8 +315,11 @@ impl Walker<'_> {
 			};
 			self.report(diagnostic);
 		}
-		// the awaited tasks end, and their borrows with them
-		self.end_tasks_of(operand);
+		// the tasks it certainly awaits end, and their borrows with them,
+		// unless its value may hold a task: the borrows pass to that value
+		if !self.s.types.may_carry_task(ty) {
+			self.end_tasks(&self.certain_tasks(operand));
+		}
 		// other tasks may run here: what is known of module-level values goes (A2)
 		if in_context {
 			self.forget_module_facts(n);
@@ -754,8 +757,11 @@ impl Walker<'_> {
 				false => self.ending_arguments(n, &target),
 			};
 			for value in ending {
-				self.end_tasks_of(value);
-				self.tasks.ending.insert(value);
+				let certain = self.certain_tasks(value);
+				if !certain.is_empty() {
+					self.end_tasks(&certain);
+					self.tasks.ending.insert(value);
+				}
 			}
 		}
 		// `task.cancel()` (A11)
@@ -766,7 +772,7 @@ impl Walker<'_> {
 			&& let Some(symbol) = self.read_local(receiver)
 		{
 			self.note_cancelled(symbol);
-			self.end_task_borrow(symbol);
+			self.end_tasks(&self.certain_tasks(receiver));
 		}
 		// Only the Task-consuming parameter contract transfers ownership.
 		// Resource and aggregate parameters borrow, including unique owners.
@@ -1879,7 +1885,10 @@ impl Walker<'_> {
 			}),
 			_ => None,
 		};
-		let awaited = self.tasks.awaited_start == Some(n) || worker.is_some();
+		// (an `await` whose value may be a task leaves it running: no excuse)
+		let awaited = (self.tasks.awaited_start == Some(n)
+			&& !self.s.types.may_carry_task(self.type_of(call)))
+			|| worker.is_some();
 		let mut borrow = Borrow {
 			reads,
 			writes,
@@ -1970,9 +1979,20 @@ impl Walker<'_> {
 	/// An omitted default is a temporary of the call.
 	fn borrow_call_result(&mut self, n: NodeId, target: &Target, awaited: bool) {
 		let result = self.strip_none(self.type_of(n)).0;
-		if !matches!(self.s.types.kind(result), TypeKind::Task(..)) {
+		let TypeKind::Task(value, _) = self.s.types.kind(result) else {
 			return;
-		}
+		};
+		// awaiting the call gives its task (`async`) or the task's value: one
+		// that may be a task leaves it running, excusing no temporary
+		let is_async = match self.view(n) {
+			View::Call { callee, .. } => {
+				let callee = self.optional_callable_type(callee);
+				self.signature_of(callee)
+					.is_some_and(|signature| signature.is_async)
+			}
+			_ => false,
+		};
+		let awaited = awaited && !is_async && !self.s.types.may_carry_task(value);
 		let Some(CallInfo { callee, arguments }) = self.a.calls.get(&n).cloned() else {
 			return;
 		};
@@ -2074,34 +2094,70 @@ impl Walker<'_> {
 		(ending.into_iter().zip(arguments))
 			.filter(|(ends, _)| *ends)
 			.flat_map(|(_, argument)| self.argument_values(argument))
-			.filter(|&value| self.gives_one_task(value))
 			.collect()
 	}
 
-	/// Whether `value` certainly gives the task it designates: a `start`, or
-	/// a local never assigned again whose declaration's value does (not an
-	/// `if` that may give either of two tasks).
-	fn gives_one_task(&self, value: NodeId) -> bool {
+	/// The tasks `value` certainly gives (decision "Task certain ends"): a
+	/// `start`; a call whose result borrows its arguments; a combinator
+	/// over an array literal, the certain tasks of its items; a `Task`
+	/// local never assigned again, those of its declaration's value; a
+	/// `do` block's value; an `await` whose value may be a task, those of
+	/// its operand. Anything else (an `if` giving either of two tasks)
+	/// gives none for certain.
+	fn certain_tasks(&self, value: NodeId) -> Vec<NodeId> {
 		let value = self.strip_groups(value);
 		match self.view(value) {
-			View::Start(_) => true,
+			View::Start(_) => vec![value],
+			View::Call { .. } => {
+				let group = self.tasks.groups.get(&value);
+				let arguments = self
+					.a
+					.calls
+					.get(&value)
+					.map(|call| call.arguments.as_slice());
+				match (group, arguments) {
+					(Some(group), _) if group == &[value] => vec![value],
+					// a combinator: the certain tasks of an array literal's items
+					(Some(_), Some([Argument::Given(items)])) => {
+						match self.view(self.strip_groups(*items)) {
+							View::Array { items } => items
+								.iter()
+								.flat_map(|item| self.certain_tasks(item))
+								.collect(),
+							_ => Vec::new(),
+						}
+					}
+					_ => Vec::new(),
+				}
+			}
 			View::Name(_) => {
 				let Resolution::Local(symbol) = self.a.resolution(value) else {
-					return false;
+					return Vec::new();
 				};
 				let data = self.a.symbols.symbol(symbol);
-				let declared = match self.view(data.decl_node) {
+				match self.view(data.decl_node) {
 					View::Declaration {
 						value: Some(declared),
 						..
-					} => Some(declared),
-					_ => None,
-				};
-				matches!(data.kind, SymbolKind::Let | SymbolKind::Mutable)
-					&& !self.tasks.assigned.contains_key(&symbol)
-					&& declared.is_some_and(|declared| self.gives_one_task(declared))
+					} if matches!(data.kind, SymbolKind::Let | SymbolKind::Mutable)
+						&& matches!(self.s.types.kind(data.ty), TypeKind::Task(..))
+						&& !self.tasks.assigned.contains_key(&symbol) =>
+					{
+						self.certain_tasks(declared)
+					}
+					_ => Vec::new(),
+				}
 			}
-			_ => false,
+			View::Do(body) => match self.view(body) {
+				View::Block { statements } => statements
+					.last()
+					.map_or_else(Vec::new, |last| self.certain_tasks(last)),
+				_ => Vec::new(),
+			},
+			View::Await(operand) if self.s.types.may_carry_task(self.type_of(value)) => {
+				self.certain_tasks(operand)
+			}
+			_ => Vec::new(),
 		}
 	}
 
@@ -2615,9 +2671,8 @@ impl Walker<'_> {
 		found
 	}
 
-	/// The tasks an awaited expression designates end: their borrows too.
-	fn end_tasks_of(&mut self, operand: NodeId) {
-		let starts = self.task_starts(operand);
+	/// Tasks that end (awaited, cancelled): their borrows too.
+	fn end_tasks(&mut self, starts: &[NodeId]) {
 		self.body.flow.tasks.retain(|task| !starts.contains(task));
 	}
 

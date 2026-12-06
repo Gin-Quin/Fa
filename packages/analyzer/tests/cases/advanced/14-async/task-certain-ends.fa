@@ -1,0 +1,56 @@
+-- design/decisions.md, "Task certain ends": `await` and `cancel()` end
+-- the tasks their operand certainly gives (twins in
+-- `task-certain-ends-errors.fa`)
+async function read = (values: Array<Integer>): Integer => {
+	await Task.yield()
+	values.length
+}
+async function make = (values: Array<Integer>): Task<Integer> => start read(values)
+async function awaitTask = (): Integer => {
+	mutable values = [1, 2, 3]
+	let task = start read(values)
+	let count = await task
+	values.push(4)
+	count + values.length
+}
+console.log(await awaitTask())                         -- prints: 7
+async function cancelTask = (): Integer => {
+	mutable values = [1, 2, 3]
+	let task = start read(values)
+	task.cancel()
+	values.push(4)
+	values.length
+}
+console.log(await cancelTask())                        -- prints: 4
+async function awaitAll = (): Integer => {
+	mutable values = [1, 2, 3]
+	let other = [1]
+	let counts = await Task.all([start read(values), start read(other)])
+	values.push(4)
+	counts.sum() + values.length
+}
+console.log(await awaitAll())                          -- prints: 8
+-- the task an awaited task gives ends when it is awaited in turn
+async function awaitOuter = (): Integer => {
+	mutable values = [1, 2, 3]
+	let outer = start make(values)
+	let task = await outer
+	let count = await task
+	values.push(4)
+	count + values.length
+}
+console.log(await awaitOuter())                        -- prints: 7
+async function awaitCall = (): Integer => {
+	mutable values = [1, 2, 3]
+	let count = await (await make(values)) catch _error => -1
+	values.push(4)
+	count + values.length
+}
+console.log(await awaitCall())                         -- prints: 7
+async function awaitParenthesized = (): Integer => {
+	mutable values = [1, 2, 3]
+	let count = await (start read(values))
+	values.push(4)
+	count + values.length
+}
+console.log(await awaitParenthesized())                -- prints: 7

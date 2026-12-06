@@ -1,0 +1,92 @@
+-- design/decisions.md, "Task certain ends": `await` and `cancel()` end
+-- only the tasks their operand certainly gives, and an `await` whose
+-- value may hold a task ends nothing: the borrow passes to that value
+-- (twins in `task-certain-ends.fa`)
+use { Mutex } = std.concurrency
+async function read = (values: Array<Integer>): Integer => {
+	await Task.yield()
+	values.length
+}
+async function make = (values: Array<Integer>): Task<Integer> => start read(values)
+async function unwrap = (task: Task<Task<Integer>>): Task<Integer> throws Cancelled => try await task
+-- a local that may hold either of two tasks
+async function cancelEither = (flag: Boolean) => {
+	mutable values = [1, 2, 3]
+	let other = [1]
+	let first = start read(values)
+	let second = start read(other)
+	let either = if flag { first } else { second }
+	either.cancel()
+	values.push(4)                                     -- error: REF013
+}
+async function cancelReassigned = (flag: Boolean) => {
+	mutable values = [1, 2, 3]
+	let other = [1]
+	let first = start read(values)
+	mutable current = start read(other)
+	if flag {
+		current = first
+	}
+	current.cancel()
+	values.push(4)                                     -- error: REF013
+}
+async function awaitEither = (flag: Boolean) => {
+	mutable values = [1, 2, 3]
+	let other = [1]
+	let first = start read(values)
+	let second = start read(other)
+	let either = if flag { first } else { second }
+	console.log(await either)
+	values.push(4)                                     -- error: REF013
+}
+async function awaitReassigned = (flag: Boolean) => {
+	mutable values = [1, 2, 3]
+	let other = [1]
+	let first = start read(values)
+	mutable current = start read(other)
+	if flag {
+		current = first
+	}
+	console.log(await current)
+	values.push(4)                                     -- error: REF013
+}
+-- the task an awaited task gives still reads `values`
+async function awaitOuter = () => {
+	mutable values = [1, 2, 3]
+	let outer = start make(values)
+	let task = await outer
+	values.push(4)                                     -- error: REF013
+	console.log(await task)
+}
+async function awaitStarted = () => {
+	mutable values = [1, 2, 3]
+	let task = await start make(values)
+	values.push(4)                                     -- error: REF013
+	console.log(await task)
+}
+async function awaitCall = () => {
+	mutable values = [1, 2, 3]
+	let task = await make(values)
+	values.push(4)                                     -- error: REF013
+	console.log(await task)
+}
+async function nestedResult = () throws Cancelled => {
+	mutable values = [1, 2, 3]
+	let task = try await unwrap(start make(values))
+	values.push(4)                                     -- error: REF013
+	console.log(await task)
+}
+-- an `await` whose value is a task excuses no temporary
+async function awaitTemporary = () => {
+	let task = await make([1, 2, 3])                   -- error: CONC018
+	console.log(await task)
+}
+-- a mutex holds the task it is given
+async function lock = (values: Array<Integer>): Mutex<Task<Integer>> =>
+	Mutex<Task<Integer>> { value = start read(values) }
+async function awaitMutex = () => {
+	mutable values = [1, 2, 3]
+	let outer = start lock(values)
+	let _holder = await outer
+	values.push(4)                                     -- error: REF013
+}

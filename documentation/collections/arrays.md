@@ -242,6 +242,7 @@ numbers.sort((a, b) => b - a)            -- a copy sorted with a custom order: [
 `length` is a property, not a method. `sort()` and `reverse()` never modify the array: they return a new one.
 
 - Like `get`, `find` returns an optional reference to the item it finds, on every collection: `let` copies it, `use` keeps the reference.
+- `find`, `every` and `some` stop at the first element that decides their result, on every collection and every target: their callback is not called on the elements after it.
 - The callbacks of a collection whose elements have positions (`Array`, `GrowingArray`, `OrderedColumnar`) receive the item and its index, `(item, index)`; the other collections pass the item only, and maps pass `(key, value)`. A callback can declare fewer parameters.
 - `filter` returns a collection of the same kind (a `Set` for a `Set`; a growing collection gives its standard counterpart). `map` returns an `Array`, except on a map, where it maps the values and returns a `Map` with the same keys: mapping a set to a set is `Set.from(set.map(transform))`, since equal results merge.
 - `sum()` works on a collection of numbers, returns their base type, and is `0` when the collection is empty. An overflow stops the program, like any [arithmetic](/operations/arithmetic) overflow.

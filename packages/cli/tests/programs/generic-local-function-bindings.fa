@@ -54,6 +54,18 @@ function introduce = <Pet: { describe: (self) => String }>(pet: Pet): String => 
 	local(1)
 }
 
+-- a recursive local function with a constraint of its own, for two types
+-- of the same fields
+function walk = <T>(tag: T): String => {
+	function local = <Pet: { describe: (self) => String }>(pet: Pet, count: Integer): String => {
+		if count == 0 {
+			return "{tag} {pet.describe()}"
+		}
+		local(pet, count - 1)
+	}
+	"{local(Cat { name = "Tom" }, 3)} / {local(Dog { name = "Rex" }, 2)}"
+}
+
 -- a compile-time value parameter of the outer function
 function repeatTag = <times: Integer<min = 0>>(tag: String): String => {
 	function local = <U>(other: U): String => {
@@ -88,6 +100,7 @@ function main = () => {
 	console.log(plain(3), plain("t"))
 	console.log(introduce(Cat { name = "Tom" }), introduce(Dog { name = "Rex" }))
 	console.log(repeatTag<2>("ab"), repeatTag<3>("x"))
+	console.log(walk(1))
 	console.log(Box<Integer> { value = 4 }.show(), Box<String> { value = "w" }.show())
 }
 main()
@@ -101,4 +114,5 @@ main()
 -- prints: 3/1 t/1
 -- prints: cat Tom 1 dog Rex 1
 -- prints: 1abab 1xxx
+-- prints: 1 cat Tom / 1 dog Rex
 -- prints: 4 1 w 1

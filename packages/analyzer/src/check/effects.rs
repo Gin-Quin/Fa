@@ -35,6 +35,7 @@ use crate::flow::{Identity, PlaceRoot, Step};
 use crate::ids::{EffectSetId, NodeId, PathId, PlaceId, SymbolId, TypeId};
 use crate::symbols::{Resolution, ScopeKind, SymbolKind};
 use crate::syntax::{self, ArithOp, View};
+use crate::types::relate::Mode;
 use crate::types::{CollKind, ConstValue, PathRoot, PathStep, TypeFlags, TypeKind};
 
 /// A captured place changed by a function literal, recorded where it is
@@ -2162,8 +2163,8 @@ impl Walker<'_> {
 
 	/// The effects of the lambdas given to a call on their own parameters,
 	/// as paths of the callee ("Functions as parameters": they become effects
-	/// of the call): on every argument whose type is the parameter's, the
-	/// same path; on one that may hold a value of it, the whole argument.
+	/// of the call): on every argument accepted as the parameter, the same
+	/// path; on one that may hold a value accepted as it, the whole argument.
 	/// Those its function type declares are effects of the callee's calls.
 	fn lambda_argument_effects(&mut self, arguments: &[Argument]) -> Vec<(PathId, bool)> {
 		let types: Vec<Option<TypeId>> = (arguments.iter())
@@ -2204,10 +2205,18 @@ impl Walker<'_> {
 					let Some(ty) = ty else {
 						continue;
 					};
-					let types = &self.s.types;
-					let steps = if ty == param && !types.flags(ty).contains(TypeFlags::RECURSIVE) {
+					// the argument itself first, then what it holds
+					let mut parts = Vec::new();
+					self.s.types.holds(ty, TypeFlags::empty(), &mut |part| {
+						parts.push(part);
+						false
+					});
+					let recursive = self.s.types.flags(ty).contains(TypeFlags::RECURSIVE);
+					let types = &mut self.s.types;
+					let mut accepts = |part| types.assignable(part, param, Mode::Read).is_ok();
+					let steps = if !recursive && accepts(ty) {
 						&steps[..]
-					} else if types.holds(ty, TypeFlags::empty(), &mut |part| part == param) {
+					} else if parts.into_iter().any(accepts) {
 						&[]
 					} else {
 						continue;

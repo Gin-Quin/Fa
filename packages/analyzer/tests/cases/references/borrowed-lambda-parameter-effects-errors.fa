@@ -70,6 +70,13 @@ function declaredType = () throws IndexError => {
 	applyClearing(lists, (lists) => { lists.other.clear() })
 	console.log(first) -- error: REF001
 }
+type Bigger = { text: Array<Integer>, other: Array<Integer>, extra: Integer }
+function structural = () throws IndexError => {
+	mutable bigger = Bigger { text = [1], other = [2], extra = 3 }
+	use first = try bigger.other[0]
+	apply(bigger, (lists) => { lists.other.clear() })
+	console.log(first) -- error: REF001
+}
 direct() catch _error => console.log("error")
 bothArguments() catch _error => console.log("error")
 containing() catch _error => console.log("error")
@@ -78,3 +85,4 @@ receiver() catch _error => console.log("error")
 immutableArgument()
 builtinCallback() catch _error => console.log("error")
 declaredType() catch _error => console.log("error")
+structural() catch _error => console.log("error")

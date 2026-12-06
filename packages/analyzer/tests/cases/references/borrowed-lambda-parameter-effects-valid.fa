@@ -53,6 +53,13 @@ function storedDeclared = () throws IndexError => {
 	holder.action(lists)
 	console.log(lists.other.length)
 }
+type Bigger = { text: Array<Integer>, other: Array<Integer>, extra: Integer }
+function structuralOtherField = () throws IndexError => {
+	mutable bigger = Bigger { text = [1], other = [2], extra = 3 }
+	use first = try bigger.text[0]
+	apply(bigger, (lists) => { lists.other.clear() })
+	console.log(first + bigger.extra)
+}
 reads() catch _error => console.log("error")
 otherField() catch _error => console.log("error")
 unrelatedArgument() catch _error => console.log("error")
@@ -60,6 +67,7 @@ namedFunction() catch _error => console.log("error")
 throwing() catch _error => console.log("error")
 builtinReads() catch _error => console.log("error")
 storedDeclared() catch _error => console.log("error")
+structuralOtherField() catch _error => console.log("error")
 -- prints: 1
 -- prints: 2
 -- prints: 1
@@ -71,3 +79,4 @@ storedDeclared() catch _error => console.log("error")
 -- prints: 3
 -- prints: 2
 -- prints: 0
+-- prints: 4

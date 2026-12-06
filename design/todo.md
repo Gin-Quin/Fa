@@ -344,6 +344,8 @@ One entry per work package of [the dated inventory §4](reviews/inventory-2026-1
 - **TcpStream buffers.** Coordinate the prelude, asynchronous runtime, both backends and fixtures to migrate read/write buffers from `Array<Byte>` to `Bytes`. Preserve byte counts, partial reads/writes and ownership; ordinary file I/O already uses Bytes.
 
 ### Exact Node/web ratchets and JavaScript follow-ups
+- **"A new temporary or a borrowed value" as an analyzer fact (js-destroy-replaced and js-iterator-drops, 2026-12-06).** Twice in one day the JavaScript generator classified a value itself (the initial value of `reduce`: eight review rounds; an iterated array or a `map`'s chain: five rounds, `is_temporary`, `made_items_drop` with `made_by_map`), and each review round found a new form. Design rule 2: the analyzer decides who owns a value at each use (the native backend reads it through `lower::copies::transfer`); publish "this operand is owned by its statement (a fresh temporary) or borrowed" once, have both generators read it, delete the syntactic checks, and lift the two recorded leaks (a conditional with one result not provably new; a `map`'s values in an iterator passed as an argument).
+
 
 - **The multi-file analyzer cases run only on Bun and native (E2 review, 2026-11-25).** `packages/cli/tests/packages.rs` `multi_file_cases` runs the `-- file:` cases with `fa run --target=bun` and, with LLVM, natively; not on Node, web, nor at compile time (`packages/analyzer/tests/cases.rs` checks single files only). E2's four two-file `value-semantics/transfer-*.fa` cases were checked by hand on Node and web. Acceptance: the same cases built with `fa build --target=node|web` and run, with the Node/web ratchets, and at compile time.
 

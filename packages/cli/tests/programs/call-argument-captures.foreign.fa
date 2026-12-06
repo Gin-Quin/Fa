@@ -17,11 +17,10 @@ function main = () => {
 	console.log(run(() => before, pair))
 }
 main()
--- prints:
--- drop 1
--- 11
--- 4
--- drop 3
--- 6
--- drop 2
--- drop 10
+-- prints: drop 1
+-- prints: 11
+-- prints: 4
+-- prints: drop 3
+-- prints: 6
+-- prints: drop 2
+-- prints: drop 10

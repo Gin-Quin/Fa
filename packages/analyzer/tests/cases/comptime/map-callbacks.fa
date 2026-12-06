@@ -1,0 +1,32 @@
+-- `Map.map` keeps the keys and maps the values into a new map
+function sizes = (): String => {
+	let items: Map<Integer, Integer> = [(1, 3), (2, 1), (3, 2)]
+	let mapped = items.map((key, value) => key + value)
+	"{mapped.size} {mapped.get(1) ?? -1} {mapped.get(3) ?? -1}"
+}
+static sizesValue = @sizes()
+console.log(sizesValue, sizes()) -- prints: 3 4 5 3 4 5
+
+function empty = (): Integer => {
+	let items: Map<String, Integer> = []
+	items.map((_key, value) => value * 2).size
+}
+static emptyValue = @empty()
+console.log(emptyValue, empty()) -- prints: 0 0
+
+type Labeled = { name: String, double: Integer }
+function structures = (): String => {
+	let items: Map<String, Integer> = [("a", 1), ("b", 2)]
+	let mapped = items.map((key, value) => Labeled { name = key, double = value * 2 })
+	"{mapped.size} {mapped.get("b")?.name ?? "-"} {mapped.get("b")?.double ?? -1}"
+}
+static structuresValue = @structures()
+console.log(structuresValue, structures()) -- prints: 2 b 4 2 b 4
+
+-- `Set.map` gives an array: equal results are all kept
+function setMapped = (): Integer => {
+	let items: Set<Integer> = [1, 2, 3, 4]
+	items.map((item) => item > 2).length
+}
+static setMappedValue = @setMapped()
+console.log(setMappedValue, setMapped()) -- prints: 4 4

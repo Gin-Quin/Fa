@@ -1,0 +1,86 @@
+-- A local function that escapes copies its captures where it is declared;
+-- a function calling it calls that closure, at compile time as at run time.
+function copied = (): Integer => {
+	mutable count = 10
+	function read = (): Integer => count
+	let kept = [read]
+	function helper = (): Integer => read()
+	count = 20
+	helper() + kept[0]()
+}
+static copiedValue = @copied()
+console.log(copiedValue, copied()) -- prints: 20 20
+
+-- through a chain of helpers that don't escape
+function chained = (): Integer => {
+	mutable count = 1
+	function read = (): Integer => count
+	let kept = [read]
+	function inner = (): Integer => read() + count
+	function outer = (): Integer => inner() * 10
+	count = 2
+	outer() + kept[0]()
+}
+static chainedValue = @chained()
+console.log(chainedValue, chained()) -- prints: 31 31
+
+-- a helper that escapes too keeps the closure it copied
+function bothCopy = (): Integer => {
+	mutable count = 3
+	function read = (): Integer => count
+	let kept = [read]
+	function helper = (): Integer => read() * 100
+	let helpers = [helper]
+	count = 4
+	helpers[0]() + kept[0]() + count
+}
+static bothCopyValue = @bothCopy()
+console.log(bothCopyValue, bothCopy()) -- prints: 307 307
+
+-- a local function that doesn't escape reads its captures at the call
+function borrowed = (): Integer => {
+	mutable count = 10
+	function read = (): Integer => count
+	function helper = (): Integer => read()
+	count = 20
+	helper() + read()
+}
+static borrowedValue = @borrowed()
+console.log(borrowedValue, borrowed()) -- prints: 40 40
+
+-- a copying function calling itself, and called directly
+function recursive = (): Integer => {
+	mutable count = 2
+	function down = (n: Integer): Integer => if n == 0 { count } else { down(n - 1) + 1 }
+	let kept = [down]
+	count = 7
+	kept[0](3) + down(1)
+}
+static recursiveValue = @recursive()
+console.log(recursiveValue, recursive()) -- prints: 8 8
+
+-- a lambda reaching a copying local function
+function lambdaReach = (): Integer => {
+	mutable count = 1
+	function read = (): Integer => count
+	let kept = [read]
+	count = 9
+	let doubled = [1, 2].map((item) => item * read())
+	doubled.reduce((sum, item) => sum + item, 0) + kept[0]()
+}
+static lambdaValue = @lambdaReach()
+console.log(lambdaValue, lambdaReach()) -- prints: 4 4
+
+-- a copying local function declared in a loop: one closure per turn
+function inLoop = (): Integer => {
+	mutable total = 0
+	for index in 0..3 {
+		function read = (): Integer => index
+		let kept = [read]
+		function helper = (): Integer => read() * 10
+		total += helper() + kept[0]()
+	}
+	total
+}
+static loopValue = @inLoop()
+console.log(loopValue, inLoop()) -- prints: 33 33

@@ -9,7 +9,7 @@ use ethnum::I256;
 use crate::builtins;
 use crate::eval::{self, Error};
 use crate::ir::CompareOp;
-use crate::value::{Pool, Value, contains};
+use crate::value::{Pool, Value};
 
 enum Container {
 	Array,
@@ -22,7 +22,7 @@ enum Kind {
 	Find,
 	FindIndex,
 	Filter(Container, bool),
-	Map(bool),
+	Map(Container),
 	Quantifier(bool),
 	Reduce,
 	Sort,
@@ -127,7 +127,7 @@ impl Callback {
 		} else if path.ends_with("#deleteWhere") {
 			Kind::Filter(container, true)
 		} else if path.ends_with("#map") {
-			Kind::Map(matches!(receiver, Value::Set(_)))
+			Kind::Map(container)
 		} else if path.ends_with("#every") {
 			Kind::Quantifier(true)
 		} else if path.ends_with("#some") {
@@ -207,6 +207,11 @@ impl Callback {
 						self.output.push(item.clone());
 					}
 				}
+				// a map keeps its keys
+				Kind::Map(Container::Map) => {
+					let (key, _) = builtins::pair(item.clone())?;
+					self.output.push(Value::Tuple(Arc::new(vec![key, value])));
+				}
 				Kind::Map(_) => self.output.push(value),
 				Kind::Quantifier(every) => {
 					if boolean(value)? != *every {
@@ -256,16 +261,7 @@ impl Callback {
 			Kind::Reduce => self.total,
 			Kind::Filter(Container::Set, _) => Value::Set(Arc::new(self.output)),
 			Kind::Filter(Container::Pool, _) => Value::Pool(Arc::new(Pool::new(self.output))),
-			Kind::Map(true) => {
-				let mut set = Vec::new();
-				for value in self.output {
-					if !contains(&set, &value) {
-						set.push(value);
-					}
-				}
-				Value::Set(Arc::new(set))
-			}
-			Kind::Filter(Container::Map, _) => {
+			Kind::Filter(Container::Map, _) | Kind::Map(Container::Map) => {
 				let entries = self
 					.output
 					.into_iter()

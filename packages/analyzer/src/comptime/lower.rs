@@ -27,7 +27,7 @@ use fa_interpreter::ir::{
 use fa_interpreter::value::MemberKind;
 use fa_parser::TypedSyntaxTree;
 
-use crate::analysis::{Analysis, Argument, Callee, FieldValue, NodeFlags, PatternBinding};
+use crate::analysis::{Analysis, Argument, Callee, FieldValue, FnInfo, NodeFlags, PatternBinding};
 use crate::builtins;
 use crate::ids::{FileId, NodeId, ParamId, SymbolId, TypeId};
 use crate::lower::when::{self, Literal, Test};
@@ -288,10 +288,10 @@ impl<'a> Lowerer<'a> {
 				default: None,
 			});
 		}
-		let captures: Vec<Slot> = info
-			.captures
-			.iter()
-			.map(|&symbol| self.bind(symbol))
+		let captures: Vec<Slot> = self
+			.closure_captures(&info)
+			.into_iter()
+			.map(|symbol| self.bind(symbol))
 			.collect();
 		// the defaults, then the patterns of destructured parameters
 		for (index, param) in info.params.iter().enumerate() {
@@ -662,27 +662,10 @@ impl<'a> Lowerer<'a> {
 				Some(value) => Expr::Const(value.clone()),
 				None => self.not_known(n, &name),
 			},
-			SymbolKind::Function => {
-				let info = self.a.function(data.decl_node);
-				let captures = info.map(|info| info.captures.clone()).unwrap_or_default();
-				let key = fn_key(self.file, data.decl_node);
-				if captures.is_empty() {
-					Expr::Function(key)
-				} else {
-					let mut slots = Vec::with_capacity(captures.len());
-					for capture in captures {
-						match self.slots.get(&capture) {
-							Some(&slot) => slots.push(slot),
-							None => return self.not_known(n, &name),
-						}
-					}
-					Expr::Closure {
-						function: key,
-						captures: slots,
-						borrowed: !info.is_some_and(|info| self.a.escapes.contains(&info.lambda)),
-					}
-				}
-			}
+			SymbolKind::Function => match self.a.function(data.decl_node) {
+				Some(info) if !info.captures.is_empty() => self.closure(n, data.decl_node, info),
+				_ => Expr::Function(fn_key(self.file, data.decl_node)),
+			},
 			SymbolKind::Let if self.is_module_level(symbol) && self.globals => {
 				Expr::Global(global_key(self.file, data.decl_node))
 			}
@@ -1576,13 +1559,21 @@ impl<'a> Lowerer<'a> {
 
 	/// A function literal: a closure over the slots of its captures.
 	fn lambda(&mut self, n: NodeId) -> Expr {
-		let captures = self
-			.a
-			.function(n)
-			.map(|info| info.captures.clone())
-			.unwrap_or_default();
-		let mut slots = Vec::with_capacity(captures.len());
-		for capture in captures {
+		match self.a.function(n) {
+			Some(info) => self.closure(n, n, info),
+			None => Expr::Closure {
+				function: fn_key(self.file, n),
+				captures: Vec::new(),
+				borrowed: !self.a.escapes.contains(&n),
+			},
+		}
+	}
+
+	/// The closure of the function declared at `declaration`, made at `n`:
+	/// over the slots of its captures, copied when it escapes.
+	fn closure(&mut self, n: NodeId, declaration: NodeId, info: &FnInfo) -> Expr {
+		let mut slots = Vec::with_capacity(info.captures.len());
+		for capture in self.closure_captures(info) {
 			match self.slots.get(&capture) {
 				Some(&slot) => slots.push(slot),
 				None => {
@@ -1597,10 +1588,68 @@ impl<'a> Lowerer<'a> {
 			}
 		}
 		Expr::Closure {
-			function: fn_key(self.file, n),
+			function: fn_key(self.file, declaration),
 			captures: slots,
-			borrowed: !self.a.escapes.contains(&n),
+			borrowed: !self.a.escapes.contains(&info.lambda),
 		}
+	}
+
+	/// What a closure of `info` captures: the analysis's captures, then the
+	/// closures made where the copying local functions it reaches are
+	/// declared (the page's rule).
+	fn closure_captures(&self, info: &FnInfo) -> Vec<SymbolId> {
+		let mut captures = info.captures.clone();
+		let reached = self.reached_closures(info.lambda);
+		captures.extend(
+			reached
+				.iter()
+				.filter(|symbol| !info.captures.contains(symbol)),
+		);
+		captures
+	}
+
+	/// The copying local functions (with captures, escaping) `lambda`
+	/// reaches: those it names, declared outside it, and those the other
+	/// local functions it names reach (natively `reached_closures`). Once per
+	/// session; `FN015` leaves no cycle but a function naming itself.
+	fn reached_closures(&self, lambda: NodeId) -> Arc<[SymbolId]> {
+		let key = fn_key(self.file, lambda);
+		let cache = &self.session.comptime.reached_closures;
+		if let Some(reached) = cache.lock().expect("not poisoned").get(&key) {
+			return Arc::clone(reached);
+		}
+		let mut reached = Vec::new();
+		let mut pending = vec![lambda];
+		while let Some(node) = pending.pop() {
+			if let Resolution::Local(symbol) = self.a.resolution(node)
+				&& self.a.symbols.symbol(symbol).kind == SymbolKind::Function
+				&& let Some(callee) = self.a.function(self.a.symbols.symbol(symbol).decl_node)
+				&& !callee.captures.is_empty()
+				&& self.declared_outside(callee.lambda, lambda)
+			{
+				if self.a.escapes.contains(&callee.lambda) {
+					reached.push(symbol);
+				} else {
+					reached.extend(self.reached_closures(callee.lambda).iter());
+				}
+			}
+			pending.extend(syntax::children(self.tree, node));
+		}
+		reached.sort_unstable_by_key(|symbol| symbol.0);
+		reached.dedup();
+		let reached: Arc<[SymbolId]> = reached.into();
+		cache
+			.lock()
+			.expect("not poisoned")
+			.insert(key, Arc::clone(&reached));
+		reached
+	}
+
+	/// Whether the lambda `inner` is declared neither in `outer` nor around it.
+	fn declared_outside(&self, inner: NodeId, outer: NodeId) -> bool {
+		let inner = self.tree.spans[inner.index()];
+		let outer = self.tree.spans[outer.index()];
+		inner.end <= outer.start || inner.start >= outer.end
 	}
 
 	/// `if`, or the branch an `@if` took.

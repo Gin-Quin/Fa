@@ -767,6 +767,11 @@ impl Session {
 		comptime.functions.retain(|key, _| key.0 != file.0);
 		comptime.globals.retain(|key, _| key.0 != file.0);
 		comptime.purity.retain(|key, _| key.0 != file.0);
+		comptime
+			.reached_closures
+			.get_mut()
+			.expect("not poisoned")
+			.retain(|key, _| key.0 != file.0);
 	}
 
 	/// The number of lowered functions and computed values kept for

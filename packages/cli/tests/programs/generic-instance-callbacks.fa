@@ -1,0 +1,64 @@
+-- Capturing callbacks declaring fewer parameters than their type (`map`
+-- gives the index too) inside the instances of a generic function: each
+-- call through the closure gets the parameters the callback declares (wasm
+-- checks the signature of an indirect call).
+let numbers = [30, 31]
+
+-- two nested callbacks, in two instances
+function nested = <T>(_value: T) => {
+	mutable readers: Array<() => Integer> = []
+	for item in numbers {
+		readers.push(
+			() => [1, 2].map((other) => [10].map((last) => last + other + item).sum()).sum()
+		)
+	}
+	for read in readers { console.log(read()) }
+}
+nested(1)
+nested("x")
+
+-- aliases of a copying local function
+function aliases = <T>(_unused: T): Integer => {
+	mutable count = 10
+	function read = (): Integer => count
+	let kept = [read]
+	function first = read
+	function second = first
+	function helper = (): Integer => first() + second() + read()
+	function relay = (remaining: Integer): Integer =>
+		if remaining == 0 { helper() + helper() } else { relay(remaining - 1) }
+	count = 20
+	[1, 2].map((number) => number + relay(1)).sum() + kept[0]()
+}
+console.log(aliases(1))
+
+-- one instance only
+function once = <T>(_value: T): Integer => {
+	let factor = 2
+	[1, 2, 3].map((item) => item * factor).sum()
+}
+console.log(once(true))
+
+-- three instances, a named local function given as the callback
+function three = <T>(_value: T): Integer => {
+	let factor = 2
+	function double = (item: Integer): Integer => item * factor
+	[4, 5].map(double).sum() + [1].map((item) => item + factor - 2).sum()
+}
+console.log(three(1), three("y"), three(2.5))
+
+-- a callback capturing a value of the type parameter
+function capture = <T>(value: T): Array<String> => [1, 2].map((item) => "{value}{item}")
+console.log(capture(7), capture("z"))
+static captured = @capture("s")
+console.log(captured)
+
+-- prints: 83
+-- prints: 85
+-- prints: 83
+-- prints: 85
+-- prints: 133
+-- prints: 12
+-- prints: 19 19 19
+-- prints: ["71", "72"] ["z1", "z2"]
+-- prints: ["s1", "s2"]

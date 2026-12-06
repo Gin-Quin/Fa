@@ -1551,23 +1551,17 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		})
 	}
 
-	/// The number of parameters a lambda or a named function declares.
+	/// The number of parameters a lambda or a named function declares: the
+	/// analysis's, which every instance of a generic function shares.
 	pub(crate) fn declared_arity(&self, node: NodeId) -> Option<usize> {
 		let mut node = node;
 		while let fa_analyzer::syntax::View::Group(inner) = self.view(node) {
 			node = inner;
 		}
-		if let Some(function) = self.functions.get(&node) {
-			return Some(function.info.params.len());
-		}
 		if let Resolution::Local(symbol) = self.analysis.resolution(node) {
-			let declaration = self.analysis.symbols.symbol(symbol).decl_node;
-			return self
-				.functions
-				.get(&declaration)
-				.map(|function| function.info.params.len());
+			node = self.analysis.symbols.symbol(symbol).decl_node;
 		}
-		None
+		self.analysis.function(node).map(|info| info.params.len())
 	}
 
 	/// Contextual specialization can belong to the parentheses around a name.

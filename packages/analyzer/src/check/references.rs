@@ -1899,8 +1899,7 @@ impl Walker<'_> {
 				}
 				for place in origins {
 					let place = self.canonical_reference_place(place);
-					let Some(owner) =
-						(self.owner_place(place)).or(self.places.get(place).parent)
+					let Some(owner) = self.owner_place(place).or(self.places.get(place).parent)
 					else {
 						continue;
 					};

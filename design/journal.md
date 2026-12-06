@@ -446,3 +446,12 @@ Validated on `integrate/k` with five engineers running (full reference matrix): 
 - **The task-borrow checker gets one design** (decided by Fable, `design/decisions.md`): six critical acceptances and eight more forms share two errors (ends taken from a may-set; sources filtered by the `Task` type); a borrow now belongs to the task and lives as long as the value holding it. Six ordered tasks; the first two run.
 
 Validated on `integrate/l` (full reference matrix): 1,670 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green.
+
+## 2026-12-06, morning — Wave J: `integrate/m` and the first cleanup audit
+
+- **A lambda argument's captures are checked after the call's consumed arguments** (one mechanism for functions, methods, function values, `start` and `reduce`; the `reduce`-specific check is deleted): a lambda reading what another argument took is `MEM002`.
+- **JavaScript destroys what iterator chains, `for` loops and a failed `map` leave**, at native's moments; `toArray` of a `map`'s values is no longer refused. Landed after a bounded fifth review round; the classification "new temporary or borrowed" it and js-destroy-replaced do in the generator is queued as an analyzer fact.
+- **Natively, a named local generic function keeps the bindings of the instance around it** (bound and keyed as lambdas are): wrong rows and refusals gone, IR byte-identical.
+- **The first cleanup audit** (Fable): 15 stale todo entries removed after running their programs, living records pointed at today's paths, base builds and review outputs moved from `/tmp` to the disk. Its measurements: the disk is the bottleneck (a bench copy took 13–22 minutes), the LLVM programs binary is 60–70% of a validation because any backend edit empties the object cache, and most validation failures of the night were constant time limits under load. Proposals D1–D3 are running as tasks; D0 (one copy at a time, test scratch dropped from the template) is in the lead's scripts.
+
+Validated on `integrate/m` (full reference matrix): 1,670 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green.

@@ -1,0 +1,49 @@
+-- file: main.foreign.fa
+-- design/decisions.md, "call-argument-captures": a call takes its
+-- arguments in written order, and a function it runs (a lambda written as
+-- an argument, a local function given to it or called) runs inside it,
+-- after every argument was taken: reading what another argument consumed,
+-- whole or a field of it, directly or through a local function it calls,
+-- is a read after a move (`MEM002`), whatever the positions
+type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+async function compute = (): Integer => 1
+type Pair = { task: Task<Integer>, resource: Resource }
+type Holder = { pair: Pair, other: Resource }
+function run = (read: () => Integer, pair: Pair): Integer => read() + pair.resource.value
+function runAfter = (pair: Pair, read: () => Integer): Integer => read() + pair.resource.value
+function make = (value: Integer): Pair => Pair { task = start compute(), resource = Resource { value } }
+function lambdaBefore = (): Integer => {
+	let pair = make(1)
+	run(() => pair.resource.value, pair) -- error: MEM002
+}
+function lambdaAfter = (): Integer => {
+	let pair = make(2)
+	runAfter(pair, () => pair.resource.value) -- error: MEM002
+}
+function fieldTaken = (): Integer => {
+	let holder = Holder { pair = make(4), other = Resource { value = 40 } }
+	run(() => holder.pair.resource.value, holder.pair) -- error: MEM002
+}
+function throughCall = (): Integer => {
+	let pair = make(5)
+	function read = (): Integer => pair.resource.value
+	run(() => read(), pair) -- error: MEM002
+}
+function givenByName = (): Integer => {
+	let pair = make(6)
+	function read = (): Integer => pair.resource.value -- error: MEM002
+	run(read, pair)
+}
+function calledCapturing = (): Integer => {
+	let pair = make(7)
+	function take = (given: Pair): Integer => given.resource.value + pair.resource.value -- error: MEM002
+	take(pair)
+}
+function method = (): Integer => {
+	let pair = make(8)
+	let runner = Runner {}
+	runner.run(() => pair.resource.value, pair) -- error: MEM002
+}
+type Runner = {
+	function run = (self, read: () => Integer, pair: Pair): Integer => read() + pair.resource.value
+}

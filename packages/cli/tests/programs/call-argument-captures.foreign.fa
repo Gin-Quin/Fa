@@ -1,0 +1,27 @@
+-- design/decisions.md, "call-argument-captures": a lambda written as an
+-- argument runs inside the call, after the call took its arguments; it may
+-- read a field next to the one taken, and what a borrowed argument holds
+type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+async function compute = (): Integer => 1
+type Pair = { task: Task<Integer>, resource: Resource }
+type Holder = { pair: Pair, other: Resource }
+function run = (read: () => Integer, pair: Pair): Integer => read() + pair.resource.value
+function borrow = (read: () => Integer, resource: Resource): Integer => read() + resource.value
+function main = () => {
+	let holder = Holder { pair = Pair { task = start compute(), resource = Resource { value = 1 } }, other = Resource { value = 10 } }
+	console.log(run(() => holder.other.value, holder.pair))
+	let resource = Resource { value = 2 }
+	console.log(borrow(() => resource.value, resource))
+	let pair = Pair { task = start compute(), resource = Resource { value = 3 } }
+	let before = pair.resource.value
+	console.log(run(() => before, pair))
+}
+main()
+-- prints:
+-- drop 1
+-- 11
+-- 4
+-- drop 3
+-- 6
+-- drop 2
+-- drop 10

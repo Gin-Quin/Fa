@@ -4320,3 +4320,12 @@ One rule behind the four items: **a container takes a unique item only when it o
 ## A started task's variadic argument, natively (native-started-variadic, 2026-12-03)
 
 - **A started task owns a copy of the variadic array it borrows**, by the mechanism of a union parameter (`box_block`, `lower/ownership.rs`; `initial_suspend`, `lower/tasks.rs`): the starter's statement frees the array (its shallow cleanup), so under `MODE_STARTED` the task copies the array's items bitwise (`fa_array_copy`) and the block of each union item's box (`fa.box_block`: the starter lends them on its stack), and frees both when it ends (`Cleanup::BoxBlock`). The items' data stays its owners' (`CONC018` makes them outlive the task), destroyed once. A variadic the callee owns (`is_moved_parameter`: the array is given), an awaited call, an `await start` and a detached task (which owns copies) are unchanged. The array is copied rather than handed over by the starter so that the starter's cleanup and the error path of a later argument stay as they are, and one mechanism serves both parameters.
+
+## pointer-read-unique (2026-12-06)
+
+`Pointer#read` and `Pointer#toArray` use the existing `copies_items` effect
+and `copy_built_items` check: the result type owns exactly the copied
+referent (or referents), so the same uniqueness query and generic copy
+facts apply without another check or a change to the engines. `MEM003`
+suggests borrowing through `pointer.value`. Allocation, writes and freeing
+retain their existing ownership behavior.

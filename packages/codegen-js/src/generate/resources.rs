@@ -186,9 +186,10 @@ impl Generator<'_> {
 
 	/// Whether the value of `node` is new, owned by the expression using it:
 	/// a literal, a call returning neither a reference (`Resource in items`)
-	/// nor a built-in's element (only `pop`, `take` and `reduce` give theirs
-	/// away), or a conditional value all of whose branches are new. Any
-	/// other value (a place, a part of one) may be another owner's.
+	/// nor a built-in's element (only `pop`, `take`, and `reduce` of a new
+	/// initial value, give theirs away), or a conditional value all of
+	/// whose branches are new. Any other value (a place, a part of one) may
+	/// be another owner's.
 	fn is_new_value(&self, node: NodeId) -> bool {
 		if let Some(inputs) =
 			fa_analyzer::lower::copies::result_inputs(self.tree, self.analysis, node)
@@ -201,12 +202,13 @@ impl Generator<'_> {
 				.analysis
 				.call(node)
 				.is_some_and(|call| match call.callee {
-					fa_analyzer::analysis::Callee::Builtin(id) => {
-						let path = fa_analyzer::builtins::get(id).path;
-						["#pop", "#take", "#reduce"]
-							.iter()
-							.any(|name| path.ends_with(name))
-					}
+					// `reduce` gives back its initial value over no item
+					fa_analyzer::analysis::Callee::Builtin(id) => match fa_analyzer::builtins::get(id).path {
+						path if path.ends_with("#reduce") => {
+							matches!(call.arguments.get(1), Some(Argument::Given(initial)) if self.is_new_value(*initial))
+						}
+						path => path.ends_with("#pop") || path.ends_with("#take"),
+					},
 					fa_analyzer::analysis::Callee::Conversion(_) => false,
 					_ => true,
 				}),

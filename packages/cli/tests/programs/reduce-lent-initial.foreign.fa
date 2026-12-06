@@ -2,8 +2,9 @@
 -- value read from a place (a local, a parameter): its owner destroys it,
 -- once, and `reduce` destroys only the accumulators its callback made; from
 -- a local, a borrowed parameter, a function returning a reference into an
--- array and a field of one (directly, and through `?.` and `??`), and when
--- the callback fails at the first item. A `runtime:` entry of the LLVM targets'
+-- array and a field of one (directly, and through `?.` and `??`), the result
+-- of a `reduce` over no item of a lent value, and when the callback fails at
+-- the first item. A `runtime:` entry of the LLVM targets'
 -- expected skips: they destroy the lent initial value in `reduce` too
 -- (design/todo.md, "`reduce` destroys a lent initial value natively")
 type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
@@ -53,6 +54,15 @@ function failProjected = () throws IndexError | Failure => {
 	try [1, 2].reduce(fail, (try firstBox(boxes)).resource)
 }
 failProjected() catch _error => console.log("failed projection")
+function nestedEmpty = () => {
+	let initial = Resource { value = 90 }
+	let empty: Array<Integer> = []
+	let result = [1, 2].reduce(add, empty.reduce(add, initial))
+	console.log(result.value, initial.value)
+	[1].reduce(fail, empty.reduce(add, initial)) catch _error => console.log("failed nested")
+	console.log(initial.value)
+}
+nestedEmpty()
 console.log("end")
 -- prints: drop 6
 -- prints: 8 5
@@ -78,4 +88,10 @@ console.log("end")
 -- prints: drop 60
 -- prints: drop 80
 -- prints: failed projection
+-- prints: drop 91
+-- prints: 93 90
+-- prints: failed nested
+-- prints: 90
+-- prints: drop 93
+-- prints: drop 90
 -- prints: end

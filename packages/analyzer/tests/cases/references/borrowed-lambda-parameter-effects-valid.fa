@@ -1,0 +1,82 @@
+-- The twins of borrowed-lambda-parameter-effects-errors.fa: what the lambda's effects on its parameters can't reach stays valid
+type Lists = { text: Array<Integer>, other: Array<Integer> }
+type Plain = (lists: Lists) => Void
+type Unrelated = { names: Array<String> }
+function apply = (lists: Lists, action: Plain) => action(lists)
+function applyBeside = (lists: Lists, _unrelated: Unrelated, action: Plain) => action(lists)
+function show = (lists: Lists) => console.log(lists.other.length)
+function reads = () throws IndexError => {
+	mutable lists = Lists { text = [1], other = [2] }
+	use first = try lists.other[0]
+	apply(lists, (lists) => { console.log(lists.other.length) })
+	console.log(first)
+}
+function otherField = () throws IndexError => {
+	mutable lists = Lists { text = [1], other = [2] }
+	use first = try lists.text[0]
+	apply(lists, (lists) => { lists.other.clear() })
+	console.log(first)
+}
+function unrelatedArgument = () throws IndexError => {
+	mutable lists = Lists { text = [1], other = [2] }
+	mutable unrelated = Unrelated { names = ["a"] }
+	use name = try unrelated.names[0]
+	applyBeside(lists, unrelated, (lists) => { lists.other.clear() })
+	console.log(name)
+	console.log(lists.other.length)
+}
+function namedFunction = () throws IndexError => {
+	mutable lists = Lists { text = [1], other = [2] }
+	use first = try lists.other[0]
+	apply(lists, show)
+	console.log(first)
+}
+function throwing = () throws IndexError => {
+	mutable lists = Lists { text = [1], other = [2] }
+	try apply(lists, (lists) => { lists.other.push(try lists.text[5]) })
+	console.log(lists.other.length)
+}
+function builtinReads = () throws IndexError => {
+	mutable all = [Lists { text = [1], other = [2] }]
+	use first = try all[0].other[0]
+	let sizes = all.map((lists) => lists.other.length)
+	console.log(first + try sizes[0])
+}
+type Clearing = (lists: Lists) => Void mutates lists.other
+type Holder = { action: Clearing }
+function keep = (_lists: Lists, action: Clearing): Holder => Holder { action }
+function storedDeclared = () throws IndexError => {
+	mutable lists = Lists { text = [1], other = [2] }
+	use first = try lists.other[0]
+	let holder = keep(lists, (lists) => { lists.other.clear() })
+	console.log(first)
+	holder.action(lists)
+	console.log(lists.other.length)
+}
+type Bigger = { text: Array<Integer>, other: Array<Integer>, extra: Integer }
+function structuralOtherField = () throws IndexError => {
+	mutable bigger = Bigger { text = [1], other = [2], extra = 3 }
+	use first = try bigger.text[0]
+	apply(bigger, (lists) => { lists.other.clear() })
+	console.log(first + bigger.extra)
+}
+reads() catch _error => console.log("error")
+otherField() catch _error => console.log("error")
+unrelatedArgument() catch _error => console.log("error")
+namedFunction() catch _error => console.log("error")
+throwing() catch _error => console.log("error")
+builtinReads() catch _error => console.log("error")
+storedDeclared() catch _error => console.log("error")
+structuralOtherField() catch _error => console.log("error")
+-- prints: 1
+-- prints: 2
+-- prints: 1
+-- prints: a
+-- prints: 0
+-- prints: 1
+-- prints: 2
+-- prints: error
+-- prints: 3
+-- prints: 2
+-- prints: 0
+-- prints: 4

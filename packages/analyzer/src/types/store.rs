@@ -955,7 +955,7 @@ impl TypeStore {
 	/// Whether `ty`, or a part a value of it holds, is one `part` accepts
 	/// (the parts of `held_parts`, through recursive types, each type
 	/// visited once), entering only the types with `flag` (computed at
-	/// interning: a type without it holds none).
+	/// interning: a type without it holds none; an empty `flag` enters all).
 	pub fn holds(&self, ty: TypeId, flag: TypeFlags, part: &mut dyn FnMut(TypeId) -> bool) -> bool {
 		self.holds_in(ty, flag, part, &mut FxHashSet::default())
 	}
@@ -967,7 +967,10 @@ impl TypeStore {
 		part: &mut dyn FnMut(TypeId) -> bool,
 		seen: &mut FxHashSet<TypeId>,
 	) -> bool {
-		if ty.is_unset() || !self.flags(ty).intersects(flag) || !seen.insert(ty) {
+		if ty.is_unset()
+			|| !(flag.is_empty() || self.flags(ty).intersects(flag))
+			|| !seen.insert(ty)
+		{
 			return false;
 		}
 		part(ty)
@@ -1205,6 +1208,15 @@ impl TypeStore {
 			self.path_lists.resolve(data.mutates.0),
 			self.path_lists.resolve(data.invalidates.0),
 		)
+	}
+
+	/// The paths of an effect set, each with whether it invalidates.
+	pub fn effect_paths(&self, set: EffectSetId) -> Vec<(PathId, bool)> {
+		let (mutates, invalidates) = self.effects(set);
+		let mutates = mutates.iter().map(|&path| (path, false));
+		mutates
+			.chain(invalidates.iter().map(|&path| (path, true)))
+			.collect()
 	}
 
 	/// Interns a member bitset (trailing zero words are dropped).

@@ -163,7 +163,7 @@ Soundness first; each item is one or two tasks of one to two hours, each enginee
 
 ## 2. Language semantics
 
-- **Field paths in the effects of a function type (found 2026-11-17, still open 2026-12-06).** `type Append = (out: Output) => Void mutates out.text` is refused with `AN001` ("these effects in function types is not supported yet"), although function types carry signature effects; a function declaring `mutates out.text` also fails assignment to a callback type declaring `mutates out`. Support field paths and the documented effect coverage in function types (check `documentation/` for the exact rule first). Found by `perf/strings` (`80e8191a`); triage report `/home/castor/fa-lead/reports/triage-perf-strings.md`.
+- **`invalidates`, `requires` and paths from a module-level value or `self` in a function type (found by `function-type-effect-paths`, 2026-12-06).** `type Drop = (items: Array<Item>) => Void invalidates items[..]` and `(…) => Void mutates registry` are `AN001`, so a function declaring them can't be stored in any function type (`adversarial/req-06.fa` is pending on `requires`). The page settles their meaning (effects of a function type have the grammar of a declaration): read them with `declared_effects` as the `mutates` paths are (`function_type_expr_in_scope`, `check/type_expr.rs`); the fit (`uncovered_effect`) already handles `invalidates`.
 
 ### Strings first: UTF-16 semantics over UTF-8 storage
 

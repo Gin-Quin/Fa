@@ -1,0 +1,40 @@
+-- A reference parameter captured by a local function, in generic instances:
+-- the place it designates (a row of a columnar, an element of an array)
+type Item = { name: String, count: Integer }
+
+function direct = (people: Columnar<Item>, item: Item in people): Integer => {
+	function read = (): Integer => item.count
+	read()
+}
+
+function row = <T>(_tag: T, people: Columnar<Item>, item: Item in people): Integer => {
+	function read = (): Integer => item.count
+	read()
+}
+
+function element = <T>(_tag: T, items: Array<Item>, item: Item in items): Integer => {
+	function read = (): Integer => item.count
+	read()
+}
+
+-- a local function of an instance owns the parameter, captured two levels down
+function nested = <T>(_tag: T, people: Columnar<Item>, item: Item in people): Integer => {
+	function inner = (rows: Columnar<Item>, row: Item in rows): Integer => {
+		function outer = (): Integer => {
+			function read = (): Integer => row.count
+			read()
+		}
+		outer()
+	}
+	inner(people, item)
+}
+
+function main = (): String => {
+	mutable people: Columnar<Item> = []
+	use ana = people.add({ name = "a", count = 9 })
+	use bob = people.add({ name = "b", count = 4 })
+	mutable items: Array<Item> = [{ name = "c", count = 7 }]
+	use first = items[0]
+	"{direct(people, ana)} {row(1, people, ana)} {row("x", people, bob)} {element(1, items, first)} {element("x", items, first)} {nested(1, people, ana)} {nested("x", people, bob)}"
+}
+console.log(main()) -- prints: 9 9 4 7 7 9 4

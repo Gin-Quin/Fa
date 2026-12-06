@@ -1,3 +1,5 @@
+-- skip-target: native-freestanding
+-- Worker pools require threads, as in async-worker-pool.fa.
 -- analysis-target: native
 -- prints: 42
 -- file: main.fa

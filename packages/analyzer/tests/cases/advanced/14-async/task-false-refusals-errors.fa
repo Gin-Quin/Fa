@@ -38,6 +38,29 @@ type Box = {
 		second
 	}
 }
+-- a `?.` call may not run: the task it would end keeps running
+function stopNow = (task: Task<Integer>): Integer => {
+	task.cancel()
+	0
+}
+type Stopper = {
+	count: Integer
+	function finish = (self, task: Task<Integer>) => task.cancel()
+	function run = (self, done: Integer) => {}
+}
+function absent = (): Stopper? => none
+async function optionalCall = () => {
+	mutable values = [1, 2, 3]
+	let task = start upload(values)
+	absent()?.finish(task)
+	values.push(4)                                     -- error: REF013
+}
+async function optionalArgument = () => {
+	mutable values = [1, 2, 3]
+	let task = start upload(values)
+	absent()?.run(stopNow(task))
+	values.push(4)                                     -- error: REF013
+}
 
 async function main = () => {
 	let box = Box { count = 1 }

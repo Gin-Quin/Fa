@@ -119,6 +119,9 @@ pub(crate) struct TaskState {
 	/// The arguments given to parameters whose task ends in the call
 	/// (`ending_arguments`): the call's result doesn't hold their tasks.
 	ending: rustc_hash::FxHashSet<NodeId>,
+	/// The arguments of `?.` calls being checked: a call among them may not
+	/// run, so the tasks it would end don't end (`after_call`).
+	pub(super) optional_arguments: u32,
 	/// The functions walked that call one being walked, directly or not,
 	/// with the lowest position in `walking_functions` they reach: their
 	/// facts may grow until the function there ends (a cycle's low link).
@@ -746,7 +749,13 @@ impl Walker<'_> {
 		let target = self.call_target(n, callee);
 		if mode != Mode::Started {
 			self.borrow_call_result(n, &target, mode == Mode::Awaited);
-			for value in self.ending_arguments(n, &target) {
+			// (a call that may not run ends nothing: `stopper?.finish(task)`)
+			let skipped = self.tasks.optional_arguments > 0 || self.is_optional_chain(callee);
+			let ending = match skipped {
+				true => Vec::new(),
+				false => self.ending_arguments(n, &target),
+			};
+			for value in ending {
 				self.end_tasks_of(value);
 				self.tasks.ending.insert(value);
 			}
@@ -2164,23 +2173,28 @@ impl Walker<'_> {
 		value: NodeId,
 		condition: Option<CycleParameter>,
 	) {
-		// a field or an item is a temporary when what it is read from is one
+		// a field or an item is a temporary when what it is read from is one,
+		// unless that is a call's reference result (`pick(holders).values`)
 		let mut root = value;
 		while let View::Access { target, .. }
 		| View::OptionalAccess { target, .. }
-		| View::Index { target, .. } = self.view(root)
+		| View::Index { target, .. }
+		| View::Try(target) = self.view(root)
 		{
 			root = self.strip_groups(target);
 		}
-		if matches!(
-			self.view(root),
-			View::Name(_)
-				| View::String(_)
-				| View::Integer(_)
-				| View::Float(_)
-				| View::Boolean(_)
-				| View::None
-		) {
+		let refers =
+			(self.reference_results.get(&root)).is_some_and(|result| !result.places.is_empty());
+		if (refers && root != value)
+			|| matches!(
+				self.view(root),
+				View::Name(_)
+					| View::String(_)
+					| View::Integer(_)
+					| View::Float(_)
+					| View::Boolean(_)
+					| View::None
+			) {
 			return;
 		}
 		let ty = self.type_of(value);

@@ -83,7 +83,11 @@ impl Walker<'_> {
 			return ty;
 		}
 		let comptime = self.is_at_callee(callee);
+		// the arguments of a `?.` call may not run (tasks.rs)
+		let optional = u32::from(self.is_optional_chain(callee));
+		self.tasks.optional_arguments += optional;
 		let ty = self.check_runtime_call(n, callee, arguments, expected, comptime);
+		self.tasks.optional_arguments -= optional;
 		// a call that binds no parameter it knows (a union member, a
 		// conversion, a callee checked alone) keeps every argument;
 		// `keep_arguments` decides for the others

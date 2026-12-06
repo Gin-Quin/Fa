@@ -20,6 +20,14 @@ function replace = (task: Task<Integer>): Task<Integer> => {
 -- it waits for the task it is given
 async function finish = (task: Task<Integer>): Integer => await task catch _error => -1
 function spawn = (values: Array<Integer>): Task<Integer> => replace(start upload(values))
+type Holder = {
+	values: Array<Integer>
+}
+function pick = (holders: Array<Holder>): Holder in holders throws IndexError => try holders[0]
+async function pickedLength = (holders: Array<Holder>): Integer throws IndexError => {
+	let task = start upload((try pick(holders)).values)
+	await task
+}
 type Box = {
 	count: Integer
 	function stop = (self, first: Task<Integer>, second: Task<Integer>): Task<Integer> => {
@@ -52,5 +60,8 @@ async function main = () => {
 	console.log(await finish(start upload(values)))    -- prints: 5
 	values.push(6)
 	console.log(values.length)                         -- prints: 6
+	-- a field of a call's reference result is not a temporary
+	let holders = [Holder { values = [1, 2, 3] }]
+	console.log(await pickedLength(holders) catch _error => -1) -- prints: 3
 }
 await main()

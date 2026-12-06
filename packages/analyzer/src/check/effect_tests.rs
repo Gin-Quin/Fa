@@ -697,3 +697,49 @@ fn a_store_takes_each_result_of_its_value() {
 		[false, false]
 	);
 }
+
+#[test]
+fn a_function_type_missing_an_effect_names_it() {
+	let source = "type Player = { score: Integer, name: String }\n\
+		function addBonus = (player: Player) mutates player => {\n\
+		\tplayer.score += 10\n\
+		}\n\
+		let callback: (player: Player) => Void = addBonus\n\
+		type Score = (someone: Player) => Void mutates someone.score\n\
+		let score: Score = addBonus\n\
+		function rename = (first: Player, second: Player) mutates second.name => {\n\
+		\tsecond.name = first.name\n\
+		}\n\
+		let renamed: (one: Player, two: Player) => Void mutates one.name = rename\n";
+	let messages = messages(source);
+	let expected = [
+		"`addBonus` mutates `player`, but the function type doesn't declare it",
+		"`addBonus` mutates `player`, but the function type doesn't declare it",
+		"`rename` mutates `second.name`, but the function type doesn't declare it",
+	];
+	assert_eq!(messages.len(), expected.len(), "{messages:#?}");
+	for (message, expected) in messages.iter().zip(expected) {
+		assert!(message.contains(expected), "{message}");
+	}
+}
+
+#[test]
+fn a_method_missing_an_effect_names_it_without_its_receiver() {
+	let source = "type Leaf = { text: Array<Integer> }\n\
+		type Tool = {\n\
+		\tfunction change = (self, first: Leaf, second: Leaf) mutates first.text => {\n\
+		\t\tfirst.text = second.text\n\
+		\t}\n\
+		}\n\
+		let tool = Tool {}\n\
+		let wrong: (one: Leaf, two: Leaf) => Void mutates two = tool.change\n\
+		let right: (one: Leaf, two: Leaf) => Void mutates one = tool.change\n";
+	let messages = messages(source);
+	assert_eq!(messages.len(), 1, "{messages:#?}");
+	assert!(
+		messages[0]
+			.contains("`change` mutates `first.text`, but the function type doesn't declare it"),
+		"{}",
+		messages[0]
+	);
+}

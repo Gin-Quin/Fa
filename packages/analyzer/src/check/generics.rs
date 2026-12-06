@@ -725,14 +725,17 @@ impl Walker<'_> {
 				None => declared,
 			};
 			let bound = self.bound_method_type(function, declared);
+			let bound = crate::effects::without_receiver(&mut self.s.types, bound);
 			if !self.s.types.is_recovering(bound) && !self.s.types.satisfies(bound, method.ty) {
+				let names = self.function_parameter_names(function, 1);
 				return Some((
 					&GN013,
 					format!(
-						"the method `{text}` of `{}` is a `{}`, but `{name}` requires a `{}`",
+						"the method `{text}` of `{}` is a `{}`, but `{name}` requires a `{}`{}",
 						self.display(ty),
 						self.display(bound),
-						self.display(method.ty)
+						self.display(method.ty),
+						self.effect_hint(&format!("`{text}`"), &names, bound, method.ty)
 					),
 				));
 			}

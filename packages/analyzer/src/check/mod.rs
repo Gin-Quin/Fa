@@ -1405,6 +1405,12 @@ impl Walker<'_> {
 			Some(instance) => instance,
 			None => actual,
 		};
+		// a method given as a value: its effects without its receiver
+		let actual = if self.method_value(n, actual).is_some() {
+			crate::effects::without_receiver(&mut self.s.types, actual)
+		} else {
+			actual
+		};
 		match self.s.types.assignable(actual, target, Mode::Copy) {
 			Ok(()) => {
 				self.sink_union_member(n, actual, target);
@@ -1453,10 +1459,11 @@ impl Walker<'_> {
 			Err(_) if self.number_literal_sink(n, actual, target) => {}
 			Err(_) => {
 				let mut message = format!(
-					"a `{}` is not accepted where a `{}` is expected{}",
+					"a `{}` is not accepted where a `{}` is expected{}{}",
 					self.display(actual),
 					self.display(target),
-					self.text_bytes_hint(n, actual, target)
+					self.text_bytes_hint(n, actual, target),
+					self.missing_effect_hint(n, actual, target)
 				);
 				if let (TypeKind::Function(actual), TypeKind::Function(target)) =
 					(self.s.types.kind(actual), self.s.types.kind(target))

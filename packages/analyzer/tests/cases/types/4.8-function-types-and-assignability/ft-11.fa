@@ -1,0 +1,86 @@
+-- Field paths in the effects of a function type: a declared path covers the
+-- paths below it, and paths are matched by position
+type Output = { text: String }
+type Append = (out: Output) => Void mutates out.text
+type Whole = (out: Output) => Void mutates out
+function appendA = (out: Output) mutates out.text => {
+	out.text += "a"
+}
+mutable output = Output { text = "" }
+let append: Append = appendA
+append(output)
+let whole: Whole = appendA
+whole(output)
+console.log(output.text)
+
+-- the second parameter, named differently in the function and the type, and
+-- a field of a field
+type Page = { header: Output, body: Output }
+type Stamp = (count: Integer, target: Page) => Void mutates target.header.text
+function stampHeader = (times: Integer, page: Page) mutates page.header.text => {
+	page.header.text += "{times}"
+}
+mutable page = Page { header = Output { text = "h" }, body = Output { text = "b" } }
+let stamp: Stamp = stampHeader
+stamp(2, page)
+console.log(page.header.text)
+console.log(page.body.text)
+
+-- `[..]`, given as an argument
+type Player = { name: String, score: Integer }
+function resetAll = (players: Array<Player>) mutates players[..].score => {
+	for player in players {
+		player.score = 0
+	}
+}
+function apply = (
+	players: Array<Player>
+	action: (list: Array<Player>) => Void mutates list[..]
+) mutates players[..] => action(players)
+mutable players = [Player { name = "A", score = 3 }]
+apply(players, resetAll)
+for player in players {
+	console.log(player.score)
+}
+
+-- the type declaring the effect of a function written in its annotation
+function annotated: (out: Output) => Void mutates out.text = (out) => {
+	out.text += "!"
+}
+annotated(output)
+console.log(output.text)
+
+-- a method a structural type requires: its parameters are matched by
+-- position without `self`
+type Leaf = { text: Array<Integer>, other: Array<Integer> }
+type Tool = {
+	function change = (self, first: Leaf, second: Leaf) mutates first.text => {
+		first.text.push(second.other.length)
+	}
+}
+function invoke = <T: { change: (self, first: Leaf, second: Leaf) => Void mutates first }>(
+	tool: T
+	first: Leaf
+	second: Leaf
+) mutates first => tool.change(first, second)
+mutable leaf = Leaf { text = [1], other = [2] }
+invoke(Tool {}, leaf, Leaf { text = [3], other = [4] })
+console.log(leaf.text.length)
+-- a whole dependent reference parameter, mutated
+function setItem = (items: Array<Integer>, item: Integer in items) mutates item => {
+	use writable = item
+	writable += 8
+}
+type SetItem = (items: Array<Integer>, item: Integer in items) => Void mutates item
+let storedSet: SetItem = setItem
+mutable numbers = [1]
+use firstNumber = numbers[0]
+storedSet(numbers, firstNumber)
+console.log(firstNumber)
+-- prints: aa
+-- prints: h2
+-- prints: b
+-- prints: 0
+-- prints: aa!
+-- prints: 2
+-- prints: 9

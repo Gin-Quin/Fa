@@ -1137,10 +1137,16 @@ impl Walker<'_> {
 		let crate::types::PathRoot::Param(index) = data.root else {
 			return None;
 		};
-		self.reference_parameters.keys().copied().find(|&symbol| {
+		// a function type's parameter has no flow state: its `in owner`
+		let scope = self.a.symbols.scope(self.body.scope);
+		scope.symbols.iter().copied().find(|&symbol| {
 			let data = self.a.symbols.symbol(symbol);
-			data.scope == self.body.scope
-				&& matches!(data.kind, SymbolKind::Parameter { index: position, .. } if position == index)
+			matches!(data.kind, SymbolKind::Parameter { index: position, .. } if position == index)
+				&& (self.reference_parameters.contains_key(&symbol)
+					|| matches!(self.view(data.decl_node), View::Assignment {
+						annotation: Some(annotation),
+						..
+					} if self.reference_annotation(annotation).is_some()))
 		})
 	}
 

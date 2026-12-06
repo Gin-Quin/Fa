@@ -7,8 +7,8 @@
 //! holds `mutates` and `invalidates` paths, normalized: a path covered by
 //! another of the same kind is dropped, and they are sorted.
 
-use crate::ids::{EffectSetId, PathId};
-use crate::types::{ConstValue, PathRoot, PathStep, TypeStore};
+use crate::ids::{EffectSetId, PathId, TypeId};
+use crate::types::{ConstValue, FnSig, PathRoot, PathStep, TypeKind, TypeStore};
 
 /// Whether `declared` covers `actual` (advanced brief §3.6): same root, and
 /// each step of `declared` matches the step of `actual` at its position
@@ -152,6 +152,41 @@ pub fn normalized_set(
 		return EffectSetId::EMPTY;
 	}
 	types.effect_set(&mutated, &invalidated)
+}
+
+/// A method's function type with its effects read as those of the method
+/// without its receiver (a method value, a method a structural type
+/// requires): its parameter `i` is the type's `i - 1`, in roots and in index
+/// steps; `self` stays `self`. A direct method call keeps the positions of
+/// the declaration, its receiver being the argument 0.
+pub fn without_receiver(types: &mut TypeStore, ty: TypeId) -> TypeId {
+	let TypeKind::Function(sig) = types.kind(ty) else {
+		return ty;
+	};
+	let sig = types.sig(sig);
+	let shift = |types: &mut TypeStore, path: PathId| -> PathId {
+		let (data, steps) = types.path_data(path);
+		let earlier = |index: u16| index.saturating_sub(1);
+		let root = match data.root {
+			PathRoot::Param(index) => PathRoot::Param(earlier(index)),
+			root => root,
+		};
+		let steps: Vec<PathStep> = steps
+			.iter()
+			.map(|&step| match step {
+				PathStep::IndexParam(index) => PathStep::IndexParam(earlier(index)),
+				PathStep::IndexFrom(index) => PathStep::IndexFrom(earlier(index)),
+				step => step,
+			})
+			.collect();
+		types.path(root, &steps)
+	};
+	let (mutates, invalidates) = types.effects(sig.effects);
+	let (mutates, invalidates) = (mutates.to_vec(), invalidates.to_vec());
+	let mutates: Vec<PathId> = mutates.iter().map(|&path| shift(types, path)).collect();
+	let invalidates: Vec<PathId> = invalidates.iter().map(|&path| shift(types, path)).collect();
+	let effects = normalized_set(types, &mutates, &invalidates);
+	types.function(FnSig { effects, ..sig })
 }
 
 /// `path_text` asks the name of the requirement `i` as the parameter

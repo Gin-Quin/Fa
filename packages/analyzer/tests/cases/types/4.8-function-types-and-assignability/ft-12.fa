@@ -1,0 +1,65 @@
+-- A function stored in a function type that doesn't declare one of its
+-- effects is refused, the field paths included
+type Output = { text: String, other: String }
+type Append = (out: Output) => Void mutates out.text
+function appendWhole = (out: Output) mutates out => {
+	out.text += "a"
+}
+function appendOther = (out: Output) mutates out.other => {
+	out.other += "b"
+}
+let whole: Append = appendWhole -- error: E-TYPE-1
+let other: Append = appendOther -- error: E-TYPE-1
+
+-- by position: the type declares the first parameter, the function mutates
+-- its second
+type First = (left: Output, right: Output) => Void mutates left.text
+function mutateSecond = (left: Output, right: Output) mutates right.text => {
+	right.text += left.text
+}
+let first: First = mutateSecond -- error: E-TYPE-1
+
+-- a call through the value invalidates a reference into the declared path,
+-- as a direct call does, and only there
+type Lists = { text: Array<Integer>, other: Array<Integer> }
+type Push = (lists: Lists) => Void mutates lists.text
+function pushText = (lists: Lists) mutates lists.text => {
+	lists.text.push(1)
+}
+function throughValue = (push: Push) throws IndexError => {
+	mutable lists = Lists { text = [1], other = [2] }
+	use first = try lists.text[0]
+	use kept = try lists.other[0]
+	push(lists)
+	console.log(first) -- error: REF001
+	console.log(kept)
+}
+
+-- a method keeps the positions of its parameters without `self`, as a
+-- value and for a structural type
+type Tool = {
+	function change = (self, first: Lists, second: Lists) mutates first.text => {
+		first.text.push(second.other.length)
+	}
+}
+let tool = Tool {}
+let wrong: (first: Lists, second: Lists) => Void mutates second = tool.change -- error: E-TYPE-1
+function invoke = <T: { change: (self, first: Lists, second: Lists) => Void mutates second }>(
+	tool: T
+	first: Lists
+	second: Lists
+) mutates second => tool.change(first, second)
+mutable firstLists = Lists { text = [1], other = [2] }
+mutable secondLists = Lists { text = [3], other = [4] }
+invoke(tool, firstLists, secondLists) -- error: GN013
+
+-- a dependent reference parameter mutated, not declared by the type
+function setItem = (items: Array<Integer>, item: Integer in items) mutates item => {
+	use writable = item
+	writable += 8
+}
+let plainSet: (items: Array<Integer>, item: Integer in items) => Void = setItem -- error: E-TYPE-1
+
+-- a method read through its type takes the receiver as its first argument
+let unbound: (tool: Tool, first: Lists, second: Lists) => Void mutates tool = Tool.change -- error: E-TYPE-1
+let unboundRight: (tool: Tool, first: Lists, second: Lists) => Void mutates first.text = Tool.change

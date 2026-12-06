@@ -1461,25 +1461,38 @@ impl Walker<'_> {
 		})
 	}
 
-	/// The method `n` reads as a value: `tool.change` (not called).
-	pub(super) fn method_value(&self, n: NodeId) -> Option<SymbolId> {
+	/// The method `n` reads as a value bound to its receiver: `tool.change`,
+	/// whose type `ty` has one parameter fewer than the method (not
+	/// `Tool.change`, which takes the receiver as its first argument).
+	pub(super) fn method_value(&self, n: NodeId, ty: TypeId) -> Option<SymbolId> {
 		let View::Access { members, .. } = self.view(self.strip_groups(n)) else {
 			return None;
 		};
-		match self.a.resolution(members.last()?) {
-			Resolution::Local(function) if self.is_method(function) => Some(function),
+		let Resolution::Local(function) = self.a.resolution(members.last()?) else {
+			return None;
+		};
+		let count = |ty: TypeId| match self.s.types.kind(ty) {
+			TypeKind::Function(sig) => {
+				Some(self.s.types.params(self.s.types.sig(sig).params).len())
+			}
 			_ => None,
-		}
+		};
+		let declared = count(self.a.symbols.symbol(function).ty)?;
+		(self.is_method(function) && count(ty)? + 1 == declared).then_some(function)
 	}
 
-	/// The names of a method's parameters after `self` (empty when its
-	/// declaration isn't in this file).
-	pub(super) fn method_parameter_names(&self, function: SymbolId) -> Vec<Option<String>> {
+	/// The names of a function's parameters after the first `skipped` ones
+	/// (empty when its declaration isn't in this file).
+	pub(super) fn function_parameter_names(
+		&self,
+		function: SymbolId,
+		skipped: usize,
+	) -> Vec<Option<String>> {
 		let declaration = self.a.symbols.symbol(function).decl_node;
 		let Some(info) = self.a.function(declaration) else {
 			return Vec::new();
 		};
-		let names = info.params.iter().skip(1);
+		let names = info.params.iter().skip(skipped);
 		let names = names.map(|param| self.a.symbols.symbol(param.symbol).name);
 		names
 			.map(|name| Some(self.s.types.syms.resolve(name).to_string()))

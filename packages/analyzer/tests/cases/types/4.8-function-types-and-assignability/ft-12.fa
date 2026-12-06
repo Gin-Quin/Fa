@@ -59,3 +59,7 @@ function setItem = (items: Array<Integer>, item: Integer in items) mutates item 
 	writable += 8
 }
 let plainSet: (items: Array<Integer>, item: Integer in items) => Void = setItem -- error: E-TYPE-1
+
+-- a method read through its type takes the receiver as its first argument
+let unbound: (tool: Tool, first: Lists, second: Lists) => Void mutates tool = Tool.change -- error: E-TYPE-1
+let unboundRight: (tool: Tool, first: Lists, second: Lists) => Void mutates first.text = Tool.change

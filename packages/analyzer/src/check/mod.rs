@@ -1406,7 +1406,7 @@ impl Walker<'_> {
 			None => actual,
 		};
 		// a method given as a value: its effects without its receiver
-		let actual = if self.method_value(n).is_some() {
+		let actual = if self.method_value(n, actual).is_some() {
 			crate::effects::without_receiver(&mut self.s.types, actual)
 		} else {
 			actual

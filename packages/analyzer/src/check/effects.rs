@@ -1275,18 +1275,29 @@ impl Walker<'_> {
 		actual: TypeId,
 		target: TypeId,
 	) -> String {
-		let (function, names) = match (self.view(self.strip_groups(n)), self.method_value(n)) {
+		let function = match self.view(self.strip_groups(n)) {
+			View::Access { members, .. } => {
+				match members.last().map(|member| self.a.resolution(member)) {
+					Some(Resolution::Local(function)) => Some(function),
+					_ => None,
+				}
+			}
+			_ => None,
+		};
+		let (function, names) = match (self.view(self.strip_groups(n)), function) {
 			(View::Name(name), _) => (
 				format!("`{}`", self.tree.name(name)),
 				self.value_parameter_names(n, 0).unwrap_or_default(),
 			),
-			(_, Some(method)) => {
-				let name = self
-					.s
-					.types
-					.syms
-					.resolve(self.a.symbols.symbol(method).name);
-				(format!("`{name}`"), self.method_parameter_names(method))
+			// `tool.change` without its receiver, `Tool.change` with it
+			(_, Some(function)) => {
+				let skipped = usize::from(self.method_value(n, actual).is_some());
+				let name = self.a.symbols.symbol(function).name;
+				let name = self.s.types.syms.resolve(name).to_string();
+				(
+					format!("`{name}`"),
+					self.function_parameter_names(function, skipped),
+				)
 			}
 			_ => ("this function".to_string(), Vec::new()),
 		};

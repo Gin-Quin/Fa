@@ -27,6 +27,7 @@ import {
 	FaRange,
 	faRangeIncludes,
 	faRangeValues,
+	faReduce,
 	FaSet,
 	faSetDifference,
 	faSetEmptyLike,
@@ -194,6 +195,48 @@ describe("insert, delete, take, deleteWhere", () => {
 		expect(items).toEqual([1, 3, 5]);
 		faArrayDeleteWhere(items, () => true);
 		expect(items).toEqual([]);
+	});
+
+	test("deleteWhere destroys each item as it removes it", () => {
+		const events = [];
+		const items = [1, 2, 3, 4];
+		const failing = (item) => {
+			events.push(`test ${item}`);
+			if (item === 3) {
+				throw new Error("stop");
+			}
+			return item === 1;
+		};
+		expect(() =>
+			faArrayDeleteWhere(items, failing, (item) => events.push(`drop ${item}`)),
+		).toThrow();
+		expect(events).toEqual(["test 1", "drop 1", "test 2", "test 3"]);
+		expect(items).toEqual([2, 3, 4]);
+	});
+
+	test("reduce destroys the accumulators it replaces, not a lent initial value", () => {
+		const dropped = [];
+		const drop = (value) => dropped.push(value.n);
+		const add = (accumulator, item) => ({ n: accumulator.n + item });
+		const initial = { n: 10 };
+		expect(faReduce([1, 2], add, initial, false, drop, false).n).toBe(13);
+		expect(dropped).toEqual([10, 11]);
+		dropped.length = 0;
+		expect(faReduce([1, 2], add, initial, false, drop, true).n).toBe(13);
+		expect(dropped).toEqual([11]);
+		dropped.length = 0;
+		const failing = (accumulator, item) => {
+			if (item === 2) {
+				throw new Error("stop");
+			}
+			return add(accumulator, item);
+		};
+		expect(() => faReduce(new Set([1, 2]), failing, initial, false, drop, false)).toThrow();
+		expect(dropped).toEqual([10, 11]);
+		dropped.length = 0;
+		expect(() => faReduce([2], failing, initial, false, drop, true)).toThrow();
+		expect(dropped).toEqual([]);
+		expect(faReduce([5], (accumulator, item, index) => accumulator + item * index, 1)).toBe(1);
 	});
 });
 
@@ -500,6 +543,18 @@ describe("map helpers", () => {
 		const plain = new Set([1, 2, 3]);
 		faDeleteWhere(plain, (value) => value > 1);
 		expect([...plain]).toEqual([1]);
+		const dropped = [];
+		const owners = new Map([
+			["a", { n: 1 }],
+			["b", { n: 2 }],
+		]);
+		faDeleteWhere(
+			owners,
+			(key) => key === "a",
+			(value) => dropped.push(value.n),
+		);
+		expect([...owners.keys()]).toEqual(["b"]);
+		expect(dropped).toEqual([1]);
 	});
 });
 

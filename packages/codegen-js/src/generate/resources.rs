@@ -14,7 +14,7 @@
 //!   leaves `undefined` in its object; a replaced value is dropped before
 //!   the assignment stores the new one.
 
-use fa_analyzer::analysis::{PatternBinding, PatternElement};
+use fa_analyzer::analysis::{Argument, PatternBinding, PatternElement};
 use fa_analyzer::ids::{NodeId, Sym, SymbolId, TypeId};
 use fa_analyzer::symbols::{Resolution, SymbolKind};
 use fa_analyzer::syntax::View;
@@ -148,6 +148,30 @@ impl Generator<'_> {
 			TypeKind::Collection(_, item, _) => self.drop_function(item),
 			_ => None,
 		}
+	}
+
+	/// The arguments of `faReduce` that destroy the accumulators the
+	/// `reduce` call `n` lends to its callback and replaces by its results:
+	/// the drop function, and whether the initial value is lent (a place:
+	/// its owner destroys it; a fresh value is the call's). `None` when the
+	/// callback owns its accumulator (a task: it drops it or returns it).
+	pub(crate) fn accumulator_drop_arguments(&mut self, n: NodeId) -> Option<[String; 2]> {
+		let given = |argument: Option<&Argument>| match argument {
+			Some(Argument::Given(node)) => Some(*node),
+			_ => None,
+		};
+		let arguments = &self.analysis.call(n)?.arguments;
+		let (callback, initial) = (given(arguments.first())?, given(arguments.get(1))?);
+		if let TypeKind::Function(signature) = self.types.kind(self.type_of(callback))
+			&& let Some(parameter) = self.types.params(self.types.sig(signature).params).first()
+			&& !parameter.borrowed
+			&& self.types.consumes_parameter(parameter.ty)
+		{
+			return None;
+		}
+		let drop = self.drop_function(self.type_of(n))?;
+		let lent = self.temporary_resource_drop(initial).is_none();
+		Some([drop, lent.to_string()])
 	}
 
 	fn may_hold_resource(&self, ty: TypeId) -> bool {

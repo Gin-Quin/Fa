@@ -1,0 +1,50 @@
+-- design/decisions.md, "js-destroy-replaced": `reduce` borrows an initial
+-- value read from a place (a local, a parameter): its owner destroys it,
+-- once, and `reduce` destroys only the accumulators its callback made; from
+-- a local, a borrowed parameter and a generic one, and when the callback
+-- fails at the first item. Not in `both_levels.rs` yet: the LLVM targets
+-- destroy the lent initial value in `reduce` too (design/todo.md, "`reduce`
+-- destroys a lent initial value")
+type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+type Failure = Errors { Stop }
+function add = (accumulator: Resource, item: Integer): Resource =>
+	Resource { value = accumulator.value + item }
+function fail = (accumulator: Resource, item: Integer): Resource throws Failure => {
+	if item == 1 { throw Failure.Stop }
+	Resource { value = accumulator.value + item }
+}
+function fromParameter = (items: Array<Integer>, initial: Resource): Resource =>
+	items.reduce(add, initial)
+function generic = <Item>(items: Array<Integer>, initial: Item, combine: (Item, Integer) => Item): Item =>
+	items.reduce(combine, initial)
+function main = () => {
+	let given = Resource { value = 5 }
+	let result = fromParameter([1, 2], given)
+	console.log(result.value, given.value)
+	let local = Resource { value = 20 }
+	let other = [1].reduce(add, local)
+	console.log(other.value, local.value)
+	let shared = Resource { value = 30 }
+	let made = generic([1, 2], shared, add)
+	console.log(made.value, shared.value)
+	let kept = Resource { value = 40 }
+	[1, 2].reduce(fail, kept) catch _error => console.log("failed")
+	console.log(kept.value)
+}
+main()
+console.log("end")
+-- prints: drop 6
+-- prints: 8 5
+-- prints: 21 20
+-- prints: drop 31
+-- prints: 33 30
+-- prints: failed
+-- prints: 40
+-- prints: drop 40
+-- prints: drop 33
+-- prints: drop 30
+-- prints: drop 21
+-- prints: drop 20
+-- prints: drop 8
+-- prints: drop 5
+-- prints: end

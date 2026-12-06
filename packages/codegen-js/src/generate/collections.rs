@@ -351,11 +351,13 @@ impl Generator<'_> {
 			}
 			"Set#reduce" | "Map#reduce" => {
 				let helper = self.helper("faReduce");
-				let mut rest = values.clone();
-				if path.starts_with("Map") {
-					rest.push(entries);
+				let mut all = all(&values);
+				let drop = self.accumulator_drop_arguments(n);
+				if path.starts_with("Map") || drop.is_some() {
+					all.push(path.starts_with("Map").to_string());
 				}
-				js::call(helper, &all(&rest))
+				all.extend(drop.into_iter().flatten());
+				js::call(helper, &all)
 			}
 			"Set#sum" => {
 				let item = match self.types.kind(self.type_of(n)) {

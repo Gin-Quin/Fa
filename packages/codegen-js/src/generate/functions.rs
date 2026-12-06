@@ -1680,7 +1680,13 @@ impl Generator<'_> {
 			"Array#reduce" => {
 				let function = callback(self, 0, 3);
 				let initial = texts.get(1).cloned().unwrap_or_default();
-				method("reduce", &[function, initial])
+				match self.accumulator_drop_arguments(n) {
+					Some([drop, lent]) => {
+						let rest = vec![function, initial, "false".into(), drop, lent];
+						helper(self, "faReduce", rest)
+					}
+					None => method("reduce", &[function, initial]),
+				}
 			}
 			"Array#sort" | "Array#sortInPlace"
 				if values.is_empty() && self.natural_sort(callee).is_some() =>

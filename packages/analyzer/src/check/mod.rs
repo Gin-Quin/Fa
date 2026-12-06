@@ -1405,6 +1405,12 @@ impl Walker<'_> {
 			Some(instance) => instance,
 			None => actual,
 		};
+		// a method given as a value: its effects without its receiver
+		let actual = if self.method_value(n).is_some() {
+			crate::effects::without_receiver(&mut self.s.types, actual)
+		} else {
+			actual
+		};
 		match self.s.types.assignable(actual, target, Mode::Copy) {
 			Ok(()) => {
 				self.sink_union_member(n, actual, target);

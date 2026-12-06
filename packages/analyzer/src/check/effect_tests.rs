@@ -722,3 +722,24 @@ fn a_function_type_missing_an_effect_names_it() {
 		assert!(message.contains(expected), "{message}");
 	}
 }
+
+#[test]
+fn a_method_missing_an_effect_names_it_without_its_receiver() {
+	let source = "type Leaf = { text: Array<Integer> }\n\
+		type Tool = {\n\
+		\tfunction change = (self, first: Leaf, second: Leaf) mutates first.text => {\n\
+		\t\tfirst.text = second.text\n\
+		\t}\n\
+		}\n\
+		let tool = Tool {}\n\
+		let wrong: (one: Leaf, two: Leaf) => Void mutates two = tool.change\n\
+		let right: (one: Leaf, two: Leaf) => Void mutates one = tool.change\n";
+	let messages = messages(source);
+	assert_eq!(messages.len(), 1, "{messages:#?}");
+	assert!(
+		messages[0]
+			.contains("`change` mutates `first.text`, but the function type doesn't declare it"),
+		"{}",
+		messages[0]
+	);
+}

@@ -49,8 +49,26 @@ function annotated: (out: Output) => Void mutates out.text = (out) => {
 }
 annotated(output)
 console.log(output.text)
+
+-- a method a structural type requires: its parameters are matched by
+-- position without `self`
+type Leaf = { text: Array<Integer>, other: Array<Integer> }
+type Tool = {
+	function change = (self, first: Leaf, second: Leaf) mutates first.text => {
+		first.text.push(second.other.length)
+	}
+}
+function invoke = <T: { change: (self, first: Leaf, second: Leaf) => Void mutates first }>(
+	tool: T
+	first: Leaf
+	second: Leaf
+) mutates first => tool.change(first, second)
+mutable leaf = Leaf { text = [1], other = [2] }
+invoke(Tool {}, leaf, Leaf { text = [3], other = [4] })
+console.log(leaf.text.length)
 -- prints: aa
 -- prints: h2
 -- prints: b
 -- prints: 0
 -- prints: aa!
+-- prints: 2

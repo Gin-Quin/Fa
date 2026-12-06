@@ -1461,6 +1461,31 @@ impl Walker<'_> {
 		})
 	}
 
+	/// The method `n` reads as a value: `tool.change` (not called).
+	pub(super) fn method_value(&self, n: NodeId) -> Option<SymbolId> {
+		let View::Access { members, .. } = self.view(self.strip_groups(n)) else {
+			return None;
+		};
+		match self.a.resolution(members.last()?) {
+			Resolution::Local(function) if self.is_method(function) => Some(function),
+			_ => None,
+		}
+	}
+
+	/// The names of a method's parameters after `self` (empty when its
+	/// declaration isn't in this file).
+	pub(super) fn method_parameter_names(&self, function: SymbolId) -> Vec<Option<String>> {
+		let declaration = self.a.symbols.symbol(function).decl_node;
+		let Some(info) = self.a.function(declaration) else {
+			return Vec::new();
+		};
+		let names = info.params.iter().skip(1);
+		let names = names.map(|param| self.a.symbols.symbol(param.symbol).name);
+		names
+			.map(|name| Some(self.s.types.syms.resolve(name).to_string()))
+			.collect()
+	}
+
 	/// Whether a function declared in a type takes `self`.
 	pub(super) fn is_method(&self, function: SymbolId) -> bool {
 		// a function of a type of another file (modules.rs)

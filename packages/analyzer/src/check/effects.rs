@@ -1275,6 +1275,33 @@ impl Walker<'_> {
 		actual: TypeId,
 		target: TypeId,
 	) -> String {
+		let (function, names) = match (self.view(self.strip_groups(n)), self.method_value(n)) {
+			(View::Name(name), _) => (
+				format!("`{}`", self.tree.name(name)),
+				self.value_parameter_names(n, 0).unwrap_or_default(),
+			),
+			(_, Some(method)) => {
+				let name = self
+					.s
+					.types
+					.syms
+					.resolve(self.a.symbols.symbol(method).name);
+				(format!("`{name}`"), self.method_parameter_names(method))
+			}
+			_ => ("this function".to_string(), Vec::new()),
+		};
+		self.effect_hint(&function, &names, actual, target)
+	}
+
+	/// The hint of [`Walker::missing_effect_hint`] for a function described
+	/// by `function`, whose parameters are named `names`.
+	pub(super) fn effect_hint(
+		&self,
+		function: &str,
+		names: &[Option<String>],
+		actual: TypeId,
+		target: TypeId,
+	) -> String {
 		let (TypeKind::Function(actual), TypeKind::Function(target)) =
 			(self.s.types.kind(actual), self.s.types.kind(target))
 		else {
@@ -1288,14 +1315,9 @@ impl Walker<'_> {
 		else {
 			return String::new();
 		};
-		let names = self.value_parameter_names(n, 0).unwrap_or_default();
 		let text = path_text(&self.s.types, path, &|index| {
 			names.get(index as usize).cloned().flatten()
 		});
-		let function = match self.view(self.strip_groups(n)) {
-			View::Name(name) => format!("`{}`", self.tree.name(name)),
-			_ => "this function".to_string(),
-		};
 		let effect = if invalidates {
 			"invalidates"
 		} else {

@@ -34,3 +34,21 @@ function throughValue = (push: Push) throws IndexError => {
 	console.log(first) -- error: REF001
 	console.log(kept)
 }
+
+-- a method keeps the positions of its parameters without `self`, as a
+-- value and for a structural type
+type Tool = {
+	function change = (self, first: Lists, second: Lists) mutates first.text => {
+		first.text.push(second.other.length)
+	}
+}
+let tool = Tool {}
+let wrong: (first: Lists, second: Lists) => Void mutates second = tool.change -- error: E-TYPE-1
+function invoke = <T: { change: (self, first: Lists, second: Lists) => Void mutates second }>(
+	tool: T
+	first: Lists
+	second: Lists
+) mutates second => tool.change(first, second)
+mutable firstLists = Lists { text = [1], other = [2] }
+mutable secondLists = Lists { text = [3], other = [4] }
+invoke(tool, firstLists, secondLists) -- error: GN013

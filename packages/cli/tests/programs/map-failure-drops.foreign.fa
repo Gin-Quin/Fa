@@ -1,0 +1,57 @@
+-- design/decisions.md, "js-iterator-drops": when a callback fails, `map`
+-- of an array and `toArray` of an iterator destroy the values they made,
+-- and a stage destroys the value it held; every engine
+type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+type Failure = Errors { Failed }
+function make = (number: Integer, failing: Integer): Resource throws Failure => {
+	if number == failing { throw Failure.Failed }
+	Resource { value = number }
+}
+function keep = (number: Integer, failing: Integer): Boolean throws Failure => {
+	if number == failing { throw Failure.Failed }
+	true
+}
+function arrayMap = (): Integer throws Failure => {
+	let made = try [1, 2, 3].map((number) => try make(number, 3))
+	made.length
+}
+function iteratorMap = (): Integer throws Failure => {
+	let made = try [1, 2, 3].values().map((number) => try make(number, 3)).toArray()
+	made.length
+}
+function sourceFilter = (): Integer throws Failure => {
+	let made = try [1, 2, 3].values().filter((number) => try keep(number, 3)).map((number) => Resource { value = number * 10 }).toArray()
+	made.length
+}
+function laterFilter = (): Integer throws Failure => {
+	let made = try [1, 2, 3].values().map((number) => Resource { value = number * 100 }).filter((resource) => try keep(resource.value, 300)).toArray()
+	made.length
+}
+function laterMap = (): Integer throws Failure => {
+	let made = try [1, 2, 3].values().map((number) => Resource { value = number * 1000 }).map((resource) => try make(resource.value + 1, 3001)).toArray()
+	made.length
+}
+console.log("array", arrayMap() catch _error => -1)
+console.log("iterator", iteratorMap() catch _error => -1)
+console.log("source", sourceFilter() catch _error => -1)
+console.log("filter", laterFilter() catch _error => -1)
+console.log("map", laterMap() catch _error => -1)
+-- prints: drop 1
+-- prints: drop 2
+-- prints: array -1
+-- prints: drop 1
+-- prints: drop 2
+-- prints: iterator -1
+-- prints: drop 10
+-- prints: drop 20
+-- prints: source -1
+-- prints: drop 300
+-- prints: drop 100
+-- prints: drop 200
+-- prints: filter -1
+-- prints: drop 1000
+-- prints: drop 2000
+-- prints: drop 3000
+-- prints: drop 1001
+-- prints: drop 2001
+-- prints: map -1

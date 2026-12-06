@@ -697,3 +697,28 @@ fn a_store_takes_each_result_of_its_value() {
 		[false, false]
 	);
 }
+
+#[test]
+fn a_function_type_missing_an_effect_names_it() {
+	let source = "type Player = { score: Integer, name: String }\n\
+		function addBonus = (player: Player) mutates player => {\n\
+		\tplayer.score += 10\n\
+		}\n\
+		let callback: (player: Player) => Void = addBonus\n\
+		type Score = (someone: Player) => Void mutates someone.score\n\
+		let score: Score = addBonus\n\
+		function rename = (first: Player, second: Player) mutates second.name => {\n\
+		\tsecond.name = first.name\n\
+		}\n\
+		let renamed: (one: Player, two: Player) => Void mutates one.name = rename\n";
+	let messages = messages(source);
+	let expected = [
+		"`addBonus` mutates `player`, but the function type doesn't declare it",
+		"`addBonus` mutates `player`, but the function type doesn't declare it",
+		"`rename` mutates `second.name`, but the function type doesn't declare it",
+	];
+	assert_eq!(messages.len(), expected.len(), "{messages:#?}");
+	for (message, expected) in messages.iter().zip(expected) {
+		assert!(message.contains(expected), "{message}");
+	}
+}

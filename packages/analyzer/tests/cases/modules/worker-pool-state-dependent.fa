@@ -1,12 +1,12 @@
 -- analysis-target: native
 -- file: main.foreign.fa
 use { WorkerPool } = std.concurrency
-function make = <Item>(value: Item) => {
-	mutable pool = WorkerPool<Holder<Item>> { count = 2, state = Holder<Item> { value } } -- error E-TYPE-1
+function make = <Item>(build: () => Holder<Item>) => {
+	mutable pool = WorkerPool<Holder<Item>> { count = 2, state = build() } -- error E-TYPE-1
 	pool.shutdown()
 }
-make(Ticket { id = 1 }) -- error MEM003
-make(42)
+make(() => Holder<Ticket> { value = Ticket { id = 1 } }) -- error MEM003
+make(() => Holder<Integer> { value = 42 })
 -- file: Holder.worker.fa
 export type<Item> = { value: Item }
 -- file: Ticket.foreign.fa

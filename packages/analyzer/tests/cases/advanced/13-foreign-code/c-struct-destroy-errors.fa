@@ -1,0 +1,18 @@
+-- FFI015: a `CStruct` is a C value that C code copies freely, so it can't own
+-- anything: declaring `destroy` is refused at the declaration, in a foreign
+-- file and in any other file, with one diagnostic
+-- file: main.fa
+type Color = CStruct {
+	red: UInt8
+	function destroy = (self) => console.log("destroyed") -- error: FFI015
+}
+let color = Color { red = 1 }
+console.log(color.red)
+-- file: vertex.foreign.fa
+type Vertex = CStruct {
+	x: Float32
+	function destroy = (self) => console.log("destroyed") -- error: FFI015
+}
+let vertex = Vertex { x = 1 }
+let duplicate = vertex
+console.log(vertex.x, duplicate.x)

@@ -856,6 +856,13 @@ impl TypeStore {
 		self.holds_move_only(ty, Holds::Closure, &mut Vec::new())
 	}
 
+	/// Whether a value of a type may carry a task: a `Task`, a type
+	/// parameter (its argument may be one), or an object, tuple, union,
+	/// optional or collection that contains one (`check/tasks.rs`).
+	pub fn may_carry_task(&self, ty: TypeId) -> bool {
+		self.holds_move_only(ty, Holds::Task, &mut Vec::new())
+	}
+
 	/// Visits each type reachable from `ty` once (`seen`): linear in the
 	/// types, recursive ones included.
 	fn holds_move_only(&self, ty: TypeId, holds: Holds, seen: &mut Vec<TypeId>) -> bool {
@@ -869,14 +876,15 @@ impl TypeStore {
 				.is_some_and(|target| self.holds_move_only(target, holds, seen)),
 			TypeKind::Task(..) => !matches!(holds, Holds::Resource | Holds::Closure),
 			TypeKind::Sync(crate::types::SyncKind::Worker, _) => holds == Holds::MoveOnly,
-			TypeKind::Function(_) | TypeKind::Param(_) | TypeKind::ImplicitParam(..) => {
-				holds == Holds::Closure
+			TypeKind::Function(_) => holds == Holds::Closure,
+			TypeKind::Param(_) | TypeKind::ImplicitParam(..) => {
+				matches!(holds, Holds::Closure | Holds::Task)
 			}
 			TypeKind::Object(shape) => {
 				if self.is_resource(ty) && holds == Holds::TaskParameter {
 					return false;
 				}
-				(holds != Holds::Closure && self.is_resource(ty))
+				(!matches!(holds, Holds::Closure | Holds::Task) && self.is_resource(ty))
 					|| self
 						.shape_fields(shape)
 						.iter()
@@ -2585,4 +2593,6 @@ enum Holds {
 	Resource,
 	/// Functions, and type parameters, whose values may be functions.
 	Closure,
+	/// Tasks, and type parameters, whose values may be tasks.
+	Task,
 }

@@ -865,7 +865,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	fn parameter_place(&self, symbol: SymbolId) -> Option<(Repr, bool)> {
 		let data = self.analysis.symbols.symbol(symbol);
 		let owner = (*self.scope_owners.get(&data.scope)?)?;
-		let function = self.functions.get(&owner)?;
+		let function = self.enclosing_function(owner)?;
 		let position = function
 			.info
 			.params

@@ -66,6 +66,15 @@ function repeatTag = <times: Integer<min = 0>>(tag: String): String => {
 	local(1)
 }
 
+-- a method of a generic type
+type Box<T> = {
+	value: T,
+	function show = (self): String => {
+		function local = <U>(other: U): String => "{self.value} {other}"
+		local(1)
+	}
+}
+
 function main = () => {
 	mutable rows: Columnar<Item> = []
 	use row = rows.add({name = "a", count = 17})
@@ -79,17 +88,17 @@ function main = () => {
 	console.log(plain(3), plain("t"))
 	console.log(introduce(Cat { name = "Tom" }), introduce(Dog { name = "Rex" }))
 	console.log(repeatTag<2>("ab"), repeatTag<3>("x"))
+	console.log(Box<Integer> { value = 4 }.show(), Box<String> { value = "w" }.show())
 }
 main()
-
--- prints:
--- 34 34
--- 34 34
--- 5:1 5:true 5:5
--- s:1 s:true s:s
--- text 42
--- 7 1 false / 7 b false
--- x 1 false / x b false
--- 3/1 t/1
--- cat Tom 1 dog Rex 1
--- 1abab 1xxx
+-- prints: 34 34
+-- prints: 34 34
+-- prints: 5:1 5:true 5:5
+-- prints: s:1 s:true s:s
+-- prints: text 42
+-- prints: 7 1 false / 7 b false
+-- prints: x 1 false / x b false
+-- prints: 3/1 t/1
+-- prints: cat Tom 1 dog Rex 1
+-- prints: 1abab 1xxx
+-- prints: 4 1 w 1

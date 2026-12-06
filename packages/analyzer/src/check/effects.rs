@@ -1717,13 +1717,7 @@ impl Walker<'_> {
 				if cx.coverage.is_some() && !cx.uncovered && self.body_complete(cx) {
 					let unused: Vec<(PathId, bool)> = std::iter::once(declared)
 						.chain(cx.extra_effect_contract)
-						.flat_map(|contract| {
-							let (mutates, invalidated) = self.s.types.effects(contract);
-							mutates
-								.iter()
-								.map(|&path| (path, false))
-								.chain(invalidated.iter().map(|&path| (path, true)))
-						})
+						.flat_map(|contract| self.s.types.effect_paths(contract))
 						.filter(|&(path, invalidates)| {
 							!covers_any(&self.s.types, path, invalidates, &own)
 								&& !covers_any(&self.s.types, path, invalidates, &coverage_own)
@@ -1927,15 +1921,7 @@ impl Walker<'_> {
 				}
 			}
 			Callee::Function(_) | Callee::Value => {
-				let (mutates, invalidates) = {
-					let (m, i) = self.s.types.effects(sig_effects);
-					(m.to_vec(), i.to_vec())
-				};
-				let mut paths: Vec<(PathId, bool)> = mutates
-					.into_iter()
-					.map(|path| (path, false))
-					.chain(invalidates.into_iter().map(|path| (path, true)))
-					.collect();
+				let mut paths = self.s.types.effect_paths(sig_effects);
 				let declared = paths.len();
 				paths.extend(self.lambda_argument_effects(&info.arguments));
 				// the declared type of each path, in the callee
@@ -2178,6 +2164,7 @@ impl Walker<'_> {
 	/// as paths of the callee ("Functions as parameters": they become effects
 	/// of the call): on every argument whose type is the parameter's, the
 	/// same path; on one that may hold a value of it, the whole argument.
+	/// Those its function type declares are effects of the callee's calls.
 	fn lambda_argument_effects(&mut self, arguments: &[Argument]) -> Vec<(PathId, bool)> {
 		let types: Vec<Option<TypeId>> = (arguments.iter())
 			.map(|argument| match argument {
@@ -2192,7 +2179,7 @@ impl Walker<'_> {
 				continue;
 			};
 			let lambda = self.strip_groups(*value);
-			let (Some(&(inferred, _)), Some(function)) =
+			let (Some(&(inferred, declared)), Some(function)) =
 				(self.lambda_effects.get(&lambda), self.a.function(lambda))
 			else {
 				continue;
@@ -2200,11 +2187,11 @@ impl Walker<'_> {
 			let params: Vec<TypeId> = (function.params.iter())
 				.map(|param| self.a.symbols.symbol(param.symbol).ty)
 				.collect();
-			let (mutates, invalidates) = self.s.types.effects(inferred);
-			let effects: Vec<(PathId, bool)> = (mutates.iter().map(|&path| (path, false)))
-				.chain(invalidates.iter().map(|&path| (path, true)))
-				.collect();
-			for (path, invalidates) in effects {
+			for (path, invalidates) in self.s.types.effect_paths(inferred) {
+				// what its type declares, the callee's calls of it have
+				if set_covers(&self.s.types, declared, path, invalidates) {
+					continue;
+				}
 				let (data, steps) = self.s.types.path_data(path);
 				let steps = steps.to_vec();
 				let PathRoot::Param(index) = data.root else {
@@ -3026,14 +3013,7 @@ impl Walker<'_> {
 		effects: EffectSetId,
 		arguments: &[Argument],
 	) -> Vec<(PlaceId, bool, NodeId)> {
-		let paths: Vec<(PathId, bool)> = {
-			let (mutates, invalidates) = self.s.types.effects(effects);
-			mutates
-				.iter()
-				.map(|&path| (path, false))
-				.chain(invalidates.iter().map(|&path| (path, true)))
-				.collect()
-		};
+		let paths = self.s.types.effect_paths(effects);
 		if paths.is_empty() {
 			return Vec::new();
 		}

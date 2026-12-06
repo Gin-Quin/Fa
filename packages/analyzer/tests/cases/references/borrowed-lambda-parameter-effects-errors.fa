@@ -62,6 +62,14 @@ function builtinCallback = () throws IndexError => {
 	console.log(first) -- error: REF001
 	console.log(sizes.length)
 }
+type Clearing = (lists: Lists) => Void mutates lists.other
+function applyClearing = (lists: Lists, action: Clearing) mutates lists.other => action(lists)
+function declaredType = () throws IndexError => {
+	mutable lists = Lists { text = [1], other = [2] }
+	use first = try lists.other[0]
+	applyClearing(lists, (lists) => { lists.other.clear() })
+	console.log(first) -- error: REF001
+}
 direct() catch _error => console.log("error")
 bothArguments() catch _error => console.log("error")
 containing() catch _error => console.log("error")
@@ -69,3 +77,4 @@ nested() catch _error => console.log("error")
 receiver() catch _error => console.log("error")
 immutableArgument()
 builtinCallback() catch _error => console.log("error")
+declaredType() catch _error => console.log("error")

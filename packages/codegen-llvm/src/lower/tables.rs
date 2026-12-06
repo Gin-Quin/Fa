@@ -2088,26 +2088,12 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let found = self.alloca_type(self.pointer_type().into(), "found_entry")?;
 		self.builder
 			.build_store(found, self.pointer_type().const_null())?;
-		self.for_each_entry(pointer, table, |this, entry, _| {
-			let previous = this
-				.builder
-				.build_load(this.pointer_type(), found, "")?
-				.into_pointer_value();
-			let search = this.append_block("find_entry");
-			let skip = this.append_block("found_entry");
-			let missing = this.builder.build_is_null(previous, "")?;
-			this.builder
-				.build_conditional_branch(missing, search, skip)?;
-			this.builder.position_at_end(search);
+		self.entries_until(pointer, table, |this, entry, _| {
 			let holds = this.entry_callback(callback, callback_node, entry, table, &[])?;
-			let take = this.append_block("find_take");
-			this.builder
-				.build_conditional_branch(holds.int(), take, skip)?;
-			this.builder.position_at_end(take);
-			this.builder.build_store(found, entry)?;
-			this.builder.build_unconditional_branch(skip)?;
-			this.builder.position_at_end(skip);
-			Ok(())
+			let null = this.pointer_type().const_null();
+			let chosen = this.builder.build_select(holds.int(), entry, null, "")?;
+			this.builder.build_store(found, chosen)?;
+			Ok(Some(holds.int()))
 		})?;
 		Ok(self
 			.builder

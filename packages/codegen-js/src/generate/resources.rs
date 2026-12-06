@@ -203,7 +203,8 @@ impl Generator<'_> {
 	/// The drop function of the values an iterator gives when a `map` of its
 	/// chain made them: the chain owns them (as natively, `lower/iterators.rs`
 	/// of `codegen-llvm`), a later `filter` or `firstValues` passes them on,
-	/// and a local names its chain. `None` for a collection's elements.
+	/// and a local that is never reassigned names its chain (the analyzer's
+	/// `made_by_map`). `None` for a collection's elements.
 	pub(crate) fn made_items_drop(&mut self, mut iterator: NodeId) -> Option<String> {
 		while let View::Group(inner) | View::Try(inner) = self.view(iterator) {
 			iterator = inner;
@@ -211,6 +212,10 @@ impl Generator<'_> {
 		if let Resolution::Local(symbol) = self.analysis.resolution(iterator)
 			&& let View::Name(_) = self.view(iterator)
 		{
+			// a local that can be reassigned may hold another chain
+			if fa_analyzer::lower::copies::is_reassignable(self.analysis, symbol) {
+				return None;
+			}
 			let declaration = self.analysis.symbols.symbol(symbol).decl_node;
 			let View::Declaration {
 				value: Some(value), ..

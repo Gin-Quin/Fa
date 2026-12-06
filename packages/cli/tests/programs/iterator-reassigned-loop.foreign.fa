@@ -1,0 +1,23 @@
+-- skip-target: native wasm native-freestanding (assigning an iterator is not supported natively yet)
+-- design/decisions.md, "js-iterator-drops": a local that can be reassigned
+-- may name another chain, so a `for` loop over it borrows its values, even
+-- when it was declared with a `map` (the native targets don't support
+-- assigning an iterator yet)
+type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+do {
+	let numbers = [1, 2]
+	let owned = [Resource { value = 10 }, Resource { value = 20 }]
+	mutable chain = numbers.values().map((number) => Resource { value = number })
+	chain = owned.values()
+	for resource in chain {
+		console.log("seen", resource.value)
+	}
+	console.log("after", owned.length)
+	console.log("end")
+}
+-- prints: seen 10
+-- prints: seen 20
+-- prints: after 2
+-- prints: end
+-- prints: drop 10
+-- prints: drop 20

@@ -100,6 +100,13 @@ function madeItems = (numbers: Array<Int32>): Integer => {
 	let first = chain.firstValues(2).toArray()
 	made.length + kept.length + first.length
 }
+function reassignedItems = (handles: Array<Handle>, numbers: Array<Int32>): Integer => {
+	-- a local that can be reassigned may name another chain: its items are not known to be made
+	mutable chain = numbers.values().map((number) => Handle { descriptor = number })
+	chain = handles.values()
+	let copied = chain.toArray() -- error: MEM003
+	copied.length
+}
 function returnedItems = (handles: Array<Handle>): Integer => {
 	let same = handles.values().map((handle) => handle).toArray() -- error: MEM002
 	same.length

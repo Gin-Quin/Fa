@@ -405,7 +405,7 @@ impl Walker<'_> {
 		if path == "Iterator#toArray"
 			&& let View::Call { callee, .. } = self.view(call)
 			&& let Some(receiver) = self.callee_receiver_node(callee)
-			&& matches!(self.iterator_source(receiver), Some((_, false)))
+			&& self.made_by_map(receiver)
 		{
 			return;
 		}

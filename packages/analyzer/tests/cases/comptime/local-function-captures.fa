@@ -1,0 +1,49 @@
+-- A local function that escapes copies its captures where it is declared;
+-- a function calling it calls that closure, at compile time as at run time.
+function copied = (): Integer => {
+	mutable count = 10
+	function read = (): Integer => count
+	let kept = [read]
+	function helper = (): Integer => read()
+	count = 20
+	helper() + kept[0]()
+}
+static copiedValue = @copied()
+console.log(copiedValue, copied()) -- prints: 20 20
+
+-- through a chain of helpers that don't escape
+function chained = (): Integer => {
+	mutable count = 1
+	function read = (): Integer => count
+	let kept = [read]
+	function inner = (): Integer => read() + count
+	function outer = (): Integer => inner() * 10
+	count = 2
+	outer() + kept[0]()
+}
+static chainedValue = @chained()
+console.log(chainedValue, chained()) -- prints: 31 31
+
+-- a helper that escapes too keeps the closure it copied
+function bothCopy = (): Integer => {
+	mutable count = 3
+	function read = (): Integer => count
+	let kept = [read]
+	function helper = (): Integer => read() * 100
+	let helpers = [helper]
+	count = 4
+	helpers[0]() + kept[0]() + count
+}
+static bothCopyValue = @bothCopy()
+console.log(bothCopyValue, bothCopy()) -- prints: 307 307
+
+-- a local function that doesn't escape reads its captures at the call
+function borrowed = (): Integer => {
+	mutable count = 10
+	function read = (): Integer => count
+	function helper = (): Integer => read()
+	count = 20
+	helper() + read()
+}
+static borrowedValue = @borrowed()
+console.log(borrowedValue, borrowed()) -- prints: 40 40

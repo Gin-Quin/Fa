@@ -1191,10 +1191,12 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let mut types = self.type_bindings.borrow().clone();
 		types.extend(generics.iter().copied().zip(arguments.iter().copied()));
 		let saved_types = self.type_bindings.replace(types);
+		// the methods of the outer parameters (a recursive call replaces its own)
 		let mut selected = match local {
 			true => self.method_bindings.borrow().clone(),
 			false => Vec::new(),
 		};
+		selected.retain(|(param, _)| !generics.contains(param));
 		selected.extend(methods.iter().filter_map(|method| {
 			generics
 				.get(method.parameter as usize)

@@ -15,6 +15,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+#[path = "../../analyzer/tests/support/time_limit.rs"]
+mod time_limit;
+
 /// The environment of a test: its scratch folder and its caches.
 struct Scratch {
 	directory: PathBuf,
@@ -1224,10 +1227,12 @@ fn bad_versions_unreachable_repositories_and_targets_are_reported() {
 	);
 }
 
-/// Reads the output of a child until a text appears, or the time runs out.
+/// Reads the output of a child until a text appears, or the time (scaled by
+/// the load) runs out.
 fn wait_for(output: &std::sync::Arc<std::sync::Mutex<String>>, text: &str, seconds: u64) -> bool {
+	let limit = time_limit::time_limit(Duration::from_secs(seconds));
 	let start = Instant::now();
-	while start.elapsed() < Duration::from_secs(seconds) {
+	while start.elapsed() < limit {
 		if output.lock().unwrap().contains(text) {
 			return true;
 		}
@@ -1291,10 +1296,11 @@ fn spawn_with(
 	(child, output)
 }
 
-/// Waits for a child, killing it after a while.
+/// Waits for a child, killing it after a while (scaled by the load).
 fn finish(mut child: std::process::Child, seconds: u64) -> Option<i32> {
+	let limit = time_limit::time_limit(Duration::from_secs(seconds));
 	let start = Instant::now();
-	while start.elapsed() < Duration::from_secs(seconds) {
+	while start.elapsed() < limit {
 		if let Ok(Some(status)) = child.try_wait() {
 			return status.code();
 		}

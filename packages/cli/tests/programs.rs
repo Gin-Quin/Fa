@@ -53,6 +53,9 @@ mod string_differential;
 #[path = "../../analyzer/tests/support/fixture_notation.rs"]
 mod fixture_notation;
 
+#[path = "../../analyzer/tests/support/time_limit.rs"]
+mod time_limit;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -134,9 +137,6 @@ impl Drop for ProgramPermit {
 		ACTIVE_PATHS.1.notify_all();
 	}
 }
-
-/// The longest a program may run.
-const TIMEOUT: Duration = Duration::from_secs(20);
 
 /// What a program is expected to do.
 #[derive(Debug, Default, Clone)]
@@ -278,10 +278,15 @@ fn execute(command: &mut Command, scratch: &Path, name: &str) -> Outcome {
 		.stderr(fs::File::create(&stderr_path).unwrap())
 		.spawn()
 		.expect("`fa` runs");
-	let exit = wait_for_exit(&mut child, TIMEOUT);
+	// The longest a program may run: 20 seconds on an idle machine.
+	let limit = time_limit::time_limit(Duration::from_secs(20));
+	let exit = wait_for_exit(&mut child, limit);
 	let mut stderr = fs::read_to_string(&stderr_path).unwrap_or_default();
 	match exit {
-		-2 => stderr.push_str("\nharness: timed out after 20 seconds\n"),
+		-2 => stderr.push_str(&format!(
+			"\nharness: timed out after {:.0} seconds (20 scaled by the load)\n",
+			limit.as_secs_f64()
+		)),
 		-4 => stderr.push_str("\nharness: resident memory exceeded 512 MiB\n"),
 		_ => {}
 	}

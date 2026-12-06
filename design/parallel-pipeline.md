@@ -441,8 +441,8 @@ Some layouts depend on what the whole program does with a type (dense maps: noth
 | Churn in the `Session` API for the language server and tests | The `Session` facade keeps the query API. Step 3 changes types, not behavior |
 
 ### Critical Files for Implementation
-- `/home/claude-dev/projects/Fa/packages/analyzer/src/types/store.rs`
-- `/home/claude-dev/projects/Fa/packages/analyzer/src/session.rs`
-- `/home/claude-dev/projects/Fa/packages/analyzer/src/check/modules.rs`
-- `/home/claude-dev/projects/Fa/packages/analyzer/src/program.rs`
-- `/home/claude-dev/projects/Fa/packages/codegen-js/src/lib.rs`
+- `packages/analyzer/src/types/store.rs`
+- `packages/analyzer/src/session.rs`
+- `packages/analyzer/src/check/modules.rs`
+- `packages/analyzer/src/program.rs`
+- `packages/codegen-js/src/lib.rs`

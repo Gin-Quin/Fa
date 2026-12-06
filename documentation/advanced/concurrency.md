@@ -182,7 +182,7 @@ if userCancelled {
 
 ### Tasks and references
 
-Parameters are references, also for a started function: while a task runs, it uses the values passed to it. The effects of the started function apply to the caller's references at the `start`: the references they invalidate are invalidated there, as for a call. Then, until the task ends (it is awaited, cancelled, or its scope ends), a value can't be modified if the task reads it, and can't be used at all if the task modifies it (see [reference checking](/advanced/reference-checking#tasks)):
+Parameters are references, also for a started function: while a task runs, it uses the values passed to it. The effects of the started function apply to the caller's references at the `start`: the references they invalidate are invalidated there, as for a call. Then, until the task ends (it is awaited, cancelled, or the value holding it is destroyed), a value can't be modified if the task reads it, and can't be used at all if the task modifies it (see [reference checking](/advanced/reference-checking#tasks)):
 
 ```fa
 async function main = () => {
@@ -231,6 +231,20 @@ async function main = () => {
 	for index in 0..3 {
 		tasks.push(start uploadPage(index)) -- valid: `index` is copied when the task starts
 	}
+}
+```
+
+A task ends with the longest-lived value that may hold it, not with the name it was first given: a task stored into a collection declared outside its block keeps using its values after the block, until the collection is destroyed or the task is awaited:
+
+```fa
+async function main = () => {
+	mutable scores = [1, 2, 3]
+	mutable tasks: Array<Task<Void>> = []
+	do {
+		let task = start uploadScores(scores)
+		tasks.push(task)
+	}
+	scores.push(4) -- error: `scores` is read by `task`, still held by `tasks`
 }
 ```
 

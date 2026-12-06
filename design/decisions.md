@@ -4470,3 +4470,14 @@ Part 4 of "The borrows of tasks follow the task" (the architect's task 1).
 - **`task.cancel()` ends the certain tasks of its receiver**, whatever their value: the cancelled task's value, a task included, is dropped with it.
 - **An argument given to a parameter that ends in the call** ends its certain tasks, and leaves the call's result only when it has some (`tasks.ending`), as `gives_one_task` did for a `start` or a local.
 - `end_task_borrow` stays for the end of a block (the holder task removes it).
+
+## Task holders (task-borrows-holder, 2026-12-06)
+
+Part 3 of "The borrows of tasks follow the task" (the architect's task 2).
+
+- **`Borrow::holder`**: unplaced, a scope, or outside the function. It only rises (`hold_tasks`: the innermost scope holding both; outside holds everything), and a `start` walked again (a loop's round) keeps it (`add_task`).
+- **Placed** only by a store into a `Task`-typed local (a declaration included, `task_declared`; an assignment): those are the values whose tasks `tasks_from` follows wherever they go. A store into any other root (`tasks.push(task)`) only **raises** a placed task to the destination root's scope, or outside for a parameter, a capture or a module value; an unplaced task (a temporary given to a call, pushed straight into a collection) never ends by scope, as before. The every-holder task widens placement with `may_carry_task`.
+- **Exits raise**: a returned task goes outside (`task_returned`); a block's value or a `break` value goes to the scope around only when the code there stores it (`arrival`: through groups, `do`, branches, a block's value, a loop, up to a declaration or an assignment's value), and outside otherwise (a call's argument, an operand: `keep(do { let task = start …; task })` would otherwise end the task at the end of the scope around while `keep` holds it, which `main` refused by accident).
+- A value whose type can't carry a task holds none (`do { let task = start …; await task }`: the block's `Integer` value doesn't raise the task, which the block's end ends).
+- **`end_block_tasks` ends the pending tasks whose holder is the block's scope or a scope inside it**; the `kept` symbol, `end_task_borrow` and `starts_of_symbol` are gone.
+- New refusals, all accepted on `main` and unsound: a task stored or assigned outside its block, moved out of an inner block into an outer local, a loop's `break` value or a branch's value stored outside the block (`task-holder-errors.fa`). New false refusals: a task moved into a shorter-lived local without being awaited keeps its first holder; no fixture of `packages/` changes its diagnostics.

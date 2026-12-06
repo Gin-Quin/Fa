@@ -22,3 +22,13 @@ async function startUploadOwned = (): Task<Void> => start do {
 	let scores = [1, 2, 3] -- owned by the task
 	await uploadScores(scores)
 }
+
+async function storeOutside = () => {
+	mutable scores = [1, 2, 3]
+	mutable tasks: Array<Task<Void>> = []
+	do {
+		let task = start uploadScores(scores)
+		tasks.push(task)
+	}
+	scores.push(4) -- error REF013 (`scores` is read by `task`, still held by `tasks`)
+}

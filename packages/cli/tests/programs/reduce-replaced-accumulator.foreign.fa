@@ -1,0 +1,48 @@
+-- design/decisions.md, "js-destroy-replaced": `reduce` lends its accumulator
+-- to a callback that borrows it (a resource): the accumulator the callback
+-- replaces is destroyed after each call, and the current one when the
+-- callback fails; over an array, a set, a map and a pool, from a lambda and a
+-- declared function, and over an empty array (the initial value is the result)
+type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+type Failure = Errors { Stop }
+let total = [1, 2, 3].reduce((accumulator, item) => Resource { value = accumulator.value + item }, Resource { value = 10 })
+console.log(total.value)
+function step = (accumulator: Resource, item: Integer): Resource throws Failure => {
+	if item == 2 { throw Failure.Stop }
+	Resource { value = accumulator.value + item }
+}
+[1, 2, 3].reduce(step, Resource { value = 40 }) catch _error => console.log("failed array")
+let unique: Set<Integer> = [1, 2, 3]
+unique.reduce(step, Resource { value = 50 }) catch _error => console.log("failed set")
+let named: Map<String, Integer> = [("a", 1), ("b", 2)]
+let fromMap = named.reduce((accumulator, _key, item) => Resource { value = accumulator.value * 10 + item }, Resource { value = 6 })
+console.log(fromMap.value)
+let pooled: Pool<Integer> = [1, 2]
+let fromPool = pooled.reduce((accumulator, item) => Resource { value = accumulator.value + item }, Resource { value = 80 })
+console.log(fromPool.value)
+let empty: Array<Integer> = []
+let kept = empty.reduce((accumulator, item) => Resource { value = accumulator.value + item }, Resource { value = 70 })
+console.log(kept.value)
+console.log("end")
+-- prints: drop 10
+-- prints: drop 11
+-- prints: drop 13
+-- prints: 16
+-- prints: drop 40
+-- prints: drop 41
+-- prints: failed array
+-- prints: drop 50
+-- prints: drop 51
+-- prints: failed set
+-- prints: drop 6
+-- prints: drop 61
+-- prints: 612
+-- prints: drop 80
+-- prints: drop 81
+-- prints: 83
+-- prints: 70
+-- prints: end
+-- prints: drop 70
+-- prints: drop 83
+-- prints: drop 612
+-- prints: drop 16

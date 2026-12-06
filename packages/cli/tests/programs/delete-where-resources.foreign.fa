@@ -1,0 +1,122 @@
+-- design/decisions.md, "js-destroy-replaced": `deleteWhere` destroys each
+-- entry it removes, once, when its predicate matches it: in an array, a
+-- pool, a columnar, an ordered columnar and a map's values; when it removes
+-- nothing or everything, and when the predicate fails in the middle (the
+-- entries it matched before are removed and destroyed, the others stay)
+type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+type Failure = Errors { Stop }
+function failing = (item: Resource): Boolean throws Failure => {
+	if item.value == 3 { throw Failure.Stop }
+	item.value == 1
+}
+function arrays = () => {
+	mutable values: Array<Resource> = [Resource { value = 1 }, Resource { value = 2 }, Resource { value = 3 }]
+	values.deleteWhere((item) => item.value != 2 and item.value != 12)
+	console.log("array", values.length)
+	values.deleteWhere((item) => item.value > 5)
+	console.log("array none", values.length)
+	values.deleteWhere((item) => item.value > 0)
+	console.log("array all", values.length)
+}
+arrays()
+function pools = () => {
+	mutable values: Pool<Resource> = [Resource { value = 11 }, Resource { value = 12 }, Resource { value = 13 }]
+	values.deleteWhere((item) => item.value != 2 and item.value != 12)
+	console.log("pool", values.size)
+}
+pools()
+function columnars = () => {
+	mutable values: Columnar<Resource> = [Resource { value = 21 }, Resource { value = 22 }]
+	values.deleteWhere((item) => item.value == 21)
+	console.log("columnar", values.size)
+	values.deleteWhere((item) => item.value == 0)
+	console.log("columnar none", values.size)
+	values.deleteWhere((_item) => true)
+	console.log("columnar all", values.size)
+}
+columnars()
+function ordered = () => {
+	mutable values: OrderedColumnar<Resource> = [Resource { value = 31 }, Resource { value = 32 }]
+	values.deleteWhere((item) => item.value == 31)
+	console.log("ordered", values.length)
+}
+ordered()
+function maps = () => {
+	mutable values: Map<String, Resource> = [("a", Resource { value = 41 }), ("b", Resource { value = 42 })]
+	values.deleteWhere((key, _item) => key == "a")
+	console.log("map", values.size)
+}
+maps()
+function fails = () => {
+	mutable values: Array<Resource> = [Resource { value = 1 }, Resource { value = 2 }, Resource { value = 3 }, Resource { value = 4 }]
+	values.deleteWhere(failing) catch _error => console.log("failed array")
+	console.log("array after", values.length)
+	mutable pooled: Columnar<Resource> = [Resource { value = 1 }, Resource { value = 2 }, Resource { value = 3 }, Resource { value = 4 }]
+	pooled.deleteWhere(failing) catch _error => console.log("failed columnar")
+	console.log("columnar after", pooled.size)
+}
+fails()
+function printing = () => {
+	mutable values: Columnar<Resource> = [Resource { value = 61 }, Resource { value = 62 }, Resource { value = 63 }]
+	values.deleteWhere((item) => {
+		console.log("test", item.value)
+		item.value != 62
+	})
+	console.log("printing", values.size)
+	mutable listed: Array<Resource> = [Resource { value = 71 }, Resource { value = 72 }, Resource { value = 73 }]
+	listed.deleteWhere((item) => {
+		console.log("test", item.value)
+		item.value != 72
+	})
+	console.log("printing", listed.length)
+}
+printing()
+console.log("end")
+-- prints: drop 1
+-- prints: drop 3
+-- prints: array 1
+-- prints: array none 1
+-- prints: drop 2
+-- prints: array all 0
+-- prints: drop 11
+-- prints: drop 13
+-- prints: pool 1
+-- prints: drop 12
+-- prints: drop 21
+-- prints: columnar 1
+-- prints: columnar none 1
+-- prints: drop 22
+-- prints: columnar all 0
+-- prints: drop 31
+-- prints: ordered 1
+-- prints: drop 32
+-- prints: drop 41
+-- prints: map 1
+-- prints: drop 42
+-- prints: drop 1
+-- prints: failed array
+-- prints: array after 3
+-- prints: drop 1
+-- prints: failed columnar
+-- prints: columnar after 3
+-- prints: drop 2
+-- prints: drop 3
+-- prints: drop 4
+-- prints: drop 2
+-- prints: drop 3
+-- prints: drop 4
+-- prints: test 61
+-- prints: drop 61
+-- prints: test 62
+-- prints: test 63
+-- prints: drop 63
+-- prints: printing 1
+-- prints: test 71
+-- prints: drop 71
+-- prints: test 72
+-- prints: test 73
+-- prints: drop 73
+-- prints: printing 1
+-- prints: drop 72
+-- prints: drop 62
+-- prints: end

@@ -319,6 +319,10 @@ pub struct BodyCx {
 	/// Inside an operand that is not evaluated (`Type<…>`, `structural.rs`):
 	/// nothing it names runs, so no task is cancelled (`tasks.rs`).
 	pub unevaluated: bool,
+	/// The arguments of `?.` calls being checked: a call among them may not
+	/// run, so the tasks it would end don't end (`tasks.rs`, `after_call`).
+	/// A function walked from there starts again from zero.
+	pub optional_arguments: u32,
 }
 
 impl BodyCx {
@@ -336,6 +340,7 @@ impl BodyCx {
 			provides: Vec::new(),
 			value_changes: Vec::new(),
 			unevaluated: false,
+			optional_arguments: 0,
 		}
 	}
 }

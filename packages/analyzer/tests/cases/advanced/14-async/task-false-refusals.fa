@@ -36,6 +36,24 @@ type Box = {
 	}
 }
 
+-- a function first reached from the arguments of a `?.` call is checked
+-- as it is anywhere else
+function stopNow = (task: Task<Integer>): Integer => {
+	task.cancel()
+	0
+}
+type Runner = {
+	count: Integer
+	function run = (self, count: Integer): Integer => count
+}
+function absent = (): Runner? => none
+function cancelThenGrow = (): Integer => {
+	mutable values = [1, 2, 3]
+	let task = start upload(values)
+	stopNow(task)
+	values.push(4)
+	values.length
+}
 async function main = () => {
 	let replaced = do {
 		let values = [1, 2, 3]
@@ -60,6 +78,7 @@ async function main = () => {
 	console.log(await finish(start upload(values)))    -- prints: 5
 	values.push(6)
 	console.log(values.length)                         -- prints: 6
+	console.log(absent()?.run(cancelThenGrow()) ?? cancelThenGrow()) -- prints: 4
 	-- a field of a call's reference result is not a temporary
 	let holders = [Holder { values = [1, 2, 3] }]
 	console.log(await pickedLength(holders) catch _error => -1) -- prints: 3

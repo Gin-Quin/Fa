@@ -486,6 +486,7 @@ impl Walker<'_> {
 				provides: self.body.provides.clone(),
 				value_changes: Vec::new(),
 				unevaluated: false,
+				optional_arguments: self.body.optional_arguments,
 			};
 			let saved = std::mem::replace(&mut self.body, inner);
 			let entry = self.body.flow.clone();

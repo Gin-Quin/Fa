@@ -119,9 +119,6 @@ pub(crate) struct TaskState {
 	/// The arguments given to parameters whose task ends in the call
 	/// (`ending_arguments`): the call's result doesn't hold their tasks.
 	ending: rustc_hash::FxHashSet<NodeId>,
-	/// The arguments of `?.` calls being checked: a call among them may not
-	/// run, so the tasks it would end don't end (`after_call`).
-	pub(super) optional_arguments: u32,
 	/// The functions walked that call one being walked, directly or not,
 	/// with the lowest position in `walking_functions` they reach: their
 	/// facts may grow until the function there ends (a cycle's low link).
@@ -649,6 +646,7 @@ impl Walker<'_> {
 			provides: self.body.provides.clone(),
 			value_changes: Vec::new(),
 			unevaluated: false,
+			optional_arguments: self.body.optional_arguments,
 		};
 		let saved = std::mem::replace(&mut self.body, inner);
 		self.body.functions.push(FnCx {
@@ -750,7 +748,7 @@ impl Walker<'_> {
 		if mode != Mode::Started {
 			self.borrow_call_result(n, &target, mode == Mode::Awaited);
 			// (a call that may not run ends nothing: `stopper?.finish(task)`)
-			let skipped = self.tasks.optional_arguments > 0 || self.is_optional_chain(callee);
+			let skipped = self.body.optional_arguments > 0 || self.is_optional_chain(callee);
 			let ending = match skipped {
 				true => Vec::new(),
 				false => self.ending_arguments(n, &target),
@@ -2071,9 +2069,18 @@ impl Walker<'_> {
 				None => return Vec::new(),
 			},
 		};
+		// only a value that certainly designates its task: a name or a `start`
+		// (`if flag { first } else { second }` may give either)
+		let certain = |value: &NodeId| {
+			matches!(
+				self.view(self.strip_groups(*value)),
+				View::Name(_) | View::Start(_)
+			)
+		};
 		(ending.into_iter().zip(arguments))
 			.filter(|(ends, _)| *ends)
 			.flat_map(|(_, argument)| self.argument_values(argument))
+			.filter(certain)
 			.collect()
 	}
 

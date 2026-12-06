@@ -63,6 +63,15 @@ async function optionalCall = () => {
 	absent()?.finish(task)
 	values.push(4)                                     -- error: REF013
 }
+-- an argument that may give either task ends neither
+async function eitherTask = () => {
+	mutable values = [1, 2, 3]
+	let other = [1]
+	let first = start upload(values)
+	let second = start upload(other)
+	stopNow(if values.length > 5 { first } else { second })
+	values.push(4)                                     -- error: REF013
+}
 async function optionalArgument = () => {
 	mutable values = [1, 2, 3]
 	let task = start upload(values)

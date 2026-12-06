@@ -543,6 +543,9 @@ pub struct Parameter {
 	/// What the task the function returns does with the parameter: the
 	/// call's result then borrows the argument (`check/tasks.rs`).
 	pub borrowed: ResultBorrow,
+	/// A `Task` parameter the function only awaits or cancels: the task
+	/// given to it ends in the call, which doesn't return it (`check/tasks.rs`).
+	pub ends_in_call: bool,
 }
 
 /// What the task a function returns does with one of its parameters
@@ -946,7 +949,8 @@ impl Interface {
 					u128::from(param.has_default)
 						| u128::from(param.only_called) << 1
 						| u128::from(param.kept) << 2
-						| (param.borrowed as u128) << 3,
+						| (param.borrowed as u128) << 3
+						| u128::from(param.ends_in_call) << 5,
 					types.stable_hash(param.ty),
 				));
 			}

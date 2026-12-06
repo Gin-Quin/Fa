@@ -249,6 +249,7 @@ impl Walker<'_> {
 					only_called: index < 32 && only_called & (1 << index) != 0,
 					kept: self.kept_parameters.contains(&param),
 					borrowed: self.result_borrows.get(&param).copied().unwrap_or_default(),
+					ends_in_call: self.ending_parameters.contains(&param),
 				});
 			}
 			parameters.insert(decl, published);

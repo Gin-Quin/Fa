@@ -25,7 +25,11 @@ fn fixtures_print_the_same_at_both_levels() {
 		"../cli/tests/programs/unique-items-variadic-resources.foreign.fa",
 		// the values an iterator's `map` makes, taken by `toArray` or a `for` loop
 		"../cli/tests/programs/iterator-map-taken.fa",
-		"tests/programs/unique-items-iterator-for.foreign.fa",
+		"../cli/tests/programs/iterator-for-resources.foreign.fa",
+		// what an iterator chain drops, and what a failed `map` or `toArray` made
+		"../cli/tests/programs/iterator-chain-drops.foreign.fa",
+		"../cli/tests/programs/map-failure-drops.foreign.fa",
+		"../cli/tests/programs/temporary-loop-results.foreign.fa",
 		// generic instances over a resource and a task
 		"../cli/tests/programs/unique-items-generic-instances.foreign.fa",
 		// items a built-in lends to its callback, and borrowed arguments converted

@@ -1228,6 +1228,68 @@ export function faReduce(values, combine, initial, entries = false, drop = undef
 	return accumulator;
 }
 
+// @fa-helper faHeld
+/**
+ * The values a `map` made, lent to the rest of an iterator chain: each one
+ * is destroyed (`drop`) at the end of its round, when the next one is read
+ * or when the consumer stops or fails.
+ * @template T
+ * @param {Iterable<T>} values
+ * @param {(value: T) => void} drop
+ * @returns {Generator<T>}
+ */
+export function* faHeld(values, drop) {
+	for (const value of values) {
+		try {
+			yield value;
+		} finally {
+			drop(value);
+		}
+	}
+}
+
+// @fa-helper faFilterMade
+/**
+ * `filter` of the values a `map` made: those `keep` refuses (or fails on)
+ * are destroyed (`drop`), the others given to the rest of the chain.
+ * @template T
+ * @param {Iterable<T>} values
+ * @param {(value: T) => boolean} keep
+ * @param {(value: T) => void} drop
+ * @returns {Generator<T>}
+ */
+export function* faFilterMade(values, keep, drop) {
+	for (const value of values) {
+		let kept = false;
+		try {
+			kept = keep(value);
+		} finally {
+			if (!kept) drop(value);
+		}
+		if (kept) yield value;
+	}
+}
+
+// @fa-helper faToArray
+/**
+ * The values of an iterator that makes them, in a new array: when reading
+ * one fails, those already read are destroyed (`drop`).
+ * @template T
+ * @param {Iterable<T>} values
+ * @param {(value: T) => void} drop
+ * @returns {T[]}
+ */
+export function faToArray(values, drop) {
+	const items = [];
+	try {
+		for (const value of values) items.push(value);
+	} catch (error) {
+		for (const item of items) drop(item);
+		throw error;
+	}
+	return items;
+}
+
 // @fa-helper faMapEmptyLike deps: FaHashMap
 /**
  * An empty map of the same kind (and key equality) as `map`.

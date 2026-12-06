@@ -1528,6 +1528,14 @@ impl Generator<'_> {
 		}
 	}
 
+	/// The receiver node of a method call whose callee is `receiver.method`.
+	pub(crate) fn receiver_node(&self, callee: NodeId) -> Option<NodeId> {
+		match self.view(self.strip_groups(callee)) {
+			View::Access { target, members } if members.len() == 1 => Some(target),
+			_ => None,
+		}
+	}
+
 	/// The type of the receiver of a method call.
 	pub(crate) fn receiver_type(&self, callee: NodeId) -> TypeId {
 		if let Some(call) = self
@@ -1633,6 +1641,41 @@ impl Generator<'_> {
 				},
 				arguments,
 			);
+		}
+		// the values a `map` made: destroyed where the chain drops them
+		let made = match path {
+			"Iterator#filter" | "Iterator#map" | "Iterator#some" | "Iterator#every"
+			| "Iterator#reduce" | "Iterator#toArray" => self
+				.receiver_node(callee)
+				.and_then(|receiver| self.made_items_drop(receiver)),
+			"Array#map" => match self.types.kind(self.type_of(n)) {
+				fa_analyzer::types::TypeKind::Collection(_, item, _) => self.drop_function(item),
+				_ => None,
+			},
+			_ => None,
+		};
+		if let Some(drop) = made {
+			return match path {
+				"Iterator#filter" => helper(self, "faFilterMade", vec![callback(self, 0, 1), drop]),
+				// each value lent to the callback, destroyed at the end of its round
+				"Iterator#map" | "Iterator#some" | "Iterator#every" | "Iterator#reduce" => {
+					let held = self.helper("faHeld");
+					let name = path.trim_start_matches("Iterator#");
+					let mut rest = vec![callback(self, 0, if name == "reduce" { 2 } else { 1 })];
+					rest.extend(texts.get(1).cloned());
+					let rest = rest.join(", ");
+					Expr::primary(format!("{held}({}, {drop}).{name}({rest})", receiver.text))
+				}
+				"Iterator#toArray" => helper(self, "faToArray", vec![drop]),
+				// a failing callback: the values made before it are destroyed
+				_ => {
+					let to_array = self.helper("faToArray");
+					let function = callback(self, 0, 2);
+					Expr::primary(format!(
+						"{to_array}({target}.values().map({function}), {drop})"
+					))
+				}
+			};
 		}
 		match path {
 			"Array#get" => helper(self, "faArrayGet", texts),

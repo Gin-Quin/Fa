@@ -1,0 +1,43 @@
+-- design/decisions.md, "js-iterator-drops": a `for` loop over a `catch`, an
+-- `if` or a block whose every result is a new array destroys it at the end
+-- of the statement (a branch that leaves aside); every engine
+type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+type Failure = Errors { Failed }
+function make = (value: Integer): Resource throws Failure => {
+	if value == 9 { throw Failure.Failed }
+	Resource { value }
+}
+function collect = (numbers: Array<Integer>): Integer => {
+	for resource in numbers.values().map((number) => try make(number)).toArray() catch _error => return -1 {
+		console.log("returned", resource.value)
+	}
+	0
+}
+do {
+	let flag = [1].length > 0
+	for resource in [1, 2].values().map((number) => try make(number)).toArray() catch _error => [] {
+		console.log("seen", resource.value)
+	}
+	for resource in [1, 9].values().map((number) => try make(number)).toArray() catch _error => [Resource { value = 7 }] {
+		console.log("fallback", resource.value)
+	}
+	for resource in if flag { [Resource { value = 3 }] } else { [1].map((number) => Resource { value = number }) } {
+		console.log("if", resource.value)
+	}
+	console.log(collect([1, 9]), collect([4]))
+	console.log("end")
+}
+-- prints: seen 1
+-- prints: seen 2
+-- prints: drop 1
+-- prints: drop 2
+-- prints: drop 1
+-- prints: fallback 7
+-- prints: drop 7
+-- prints: if 3
+-- prints: drop 3
+-- prints: drop 1
+-- prints: returned 4
+-- prints: drop 4
+-- prints: -1 0
+-- prints: end

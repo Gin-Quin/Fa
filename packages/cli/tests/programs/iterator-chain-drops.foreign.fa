@@ -1,0 +1,76 @@
+-- design/decisions.md, "js-iterator-drops": the values a `map` makes that a
+-- later `filter` drops are destroyed in their round, those a later `map`
+-- reads (or a `some`, an `every`, a `reduce`) at the end of their round;
+-- `toArray` takes the others (its array a temporary when looped over or
+-- borrowed); every engine
+type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+function count = (resources: Array<Resource>): Integer => resources.length
+do {
+	let rows = [1, 2, 3]
+	let kept = rows.values().map((number) => Resource { value = number }).filter((resource) => resource.value == 2).toArray()
+	console.log("kept", kept.length)
+	let values = rows.values().map((number) => Resource { value = number * 10 }).map((resource) => resource.value + 1).toArray()
+	console.log(values)
+	let remade = rows.values().map((number) => Resource { value = number * 100 }).map((resource) => Resource { value = resource.value + 1 }).toArray()
+	console.log("remade", remade.length)
+	let first = rows.values().map((number) => Resource { value = number * 1000 }).filter((resource) => resource.value > 1000).firstValues(1).toArray()
+	for resource in first {
+		console.log("first", resource.value)
+	}
+	let found = rows.values().map((number) => Resource { value = number + 4 }).filter((resource) => resource.value > 5)
+	for resource in found {
+		console.log("found", resource.value)
+	}
+	console.log("some", rows.values().map((number) => Resource { value = number + 10 }).some((resource) => resource.value == 12))
+	console.log("every", rows.values().map((number) => Resource { value = number + 20 }).every((resource) => resource.value < 22))
+	console.log("sum", rows.values().map((number) => Resource { value = number + 30 }).reduce((sum, resource) => sum + resource.value, 0))
+	for resource in rows.values().map((number) => Resource { value = number + 40 }).toArray() {
+		console.log("collected", resource.value)
+	}
+	console.log("count", count(rows.values().map((number) => Resource { value = number + 50 }).toArray()))
+	console.log("end")
+}
+-- prints: drop 1
+-- prints: drop 3
+-- prints: kept 1
+-- prints: drop 10
+-- prints: drop 20
+-- prints: drop 30
+-- prints: [11, 21, 31]
+-- prints: drop 100
+-- prints: drop 200
+-- prints: drop 300
+-- prints: remade 3
+-- prints: drop 1000
+-- prints: first 2000
+-- prints: drop 5
+-- prints: found 6
+-- prints: drop 6
+-- prints: found 7
+-- prints: drop 7
+-- prints: drop 11
+-- prints: drop 12
+-- prints: some true
+-- prints: drop 21
+-- prints: drop 22
+-- prints: every false
+-- prints: drop 31
+-- prints: drop 32
+-- prints: drop 33
+-- prints: sum 96
+-- prints: collected 41
+-- prints: collected 42
+-- prints: collected 43
+-- prints: drop 41
+-- prints: drop 42
+-- prints: drop 43
+-- prints: count 3
+-- prints: drop 51
+-- prints: drop 52
+-- prints: drop 53
+-- prints: end
+-- prints: drop 2000
+-- prints: drop 101
+-- prints: drop 201
+-- prints: drop 301
+-- prints: drop 2

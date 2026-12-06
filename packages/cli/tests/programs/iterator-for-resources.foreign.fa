@@ -1,0 +1,95 @@
+-- design/decisions.md, "native-tasks-resources" and "js-iterator-drops": a
+-- `for` loop over an iterator whose `map` makes resources designates the
+-- round's value, which the round destroys once (a round the `filter` skips
+-- destroys nothing more); a `for` loop over a new array (made by a `map`, a
+-- call or a literal) destroys it at the end of the statement, as an argument
+-- a parameter borrows, but not an array a call returns by reference; every engine
+type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+type Failure = Errors { Failed }
+function stopAt = (rows: Array<Integer>, last: Integer): Integer throws Failure => {
+	for resource in rows.values().map((number) => Resource { value = number }) {
+		if resource.value == last { throw Failure.Failed }
+		console.log("seen", resource.value)
+	}
+	0
+}
+function total = (resources: Array<Resource>): Integer => resources.reduce((sum, resource) => sum + resource.value, 0)
+function made = (): Array<Resource> => [Resource { value = 7 }]
+function first = (lists: Array<Array<Resource>>): Array<Resource> in lists throws IndexError => try lists[0]
+do {
+	let rows = [1, 2, 3]
+	for resource in rows.values().filter((number) => number > 1).map((number) => Resource { value = number }) {
+		console.log("got", resource.value)
+	}
+	for resource in rows.values().map((number) => Resource { value = number * 10 }).filter((number) => number.value < 30) {
+		console.log("kept", resource.value)
+	}
+	for resource in rows.map((number) => Resource { value = number * 100 }) {
+		console.log("array", resource.value)
+	}
+	console.log("total", total(rows.map((number) => Resource { value = number })))
+	for resource in made() {
+		console.log("made", resource.value)
+	}
+	for resource in [Resource { value = 8 }] {
+		console.log("literal", resource.value)
+	}
+	for double in rows.values().map((number) => Resource { value = number }).map((resource) => resource.value * 2) {
+		console.log("double", double)
+	}
+	for resource in rows.values().map((number) => Resource { value = number + 4 }) {
+		if resource.value == 5 { continue }
+		if resource.value == 7 { break }
+		console.log("round", resource.value)
+	}
+	console.log(stopAt(rows, 2) catch _error => -1)
+	let lists = [[Resource { value = 40 }, Resource { value = 41 }]]
+	for resource in try first(lists) {
+		console.log("borrowed", resource.value)
+	}
+	console.log("still", (try lists[0][0]).value)
+	console.log("end")
+}
+-- prints: got 2
+-- prints: drop 2
+-- prints: got 3
+-- prints: drop 3
+-- prints: kept 10
+-- prints: drop 10
+-- prints: kept 20
+-- prints: drop 20
+-- prints: drop 30
+-- prints: array 100
+-- prints: array 200
+-- prints: array 300
+-- prints: drop 100
+-- prints: drop 200
+-- prints: drop 300
+-- prints: total 6
+-- prints: drop 1
+-- prints: drop 2
+-- prints: drop 3
+-- prints: made 7
+-- prints: drop 7
+-- prints: literal 8
+-- prints: drop 8
+-- prints: double 2
+-- prints: drop 1
+-- prints: double 4
+-- prints: drop 2
+-- prints: double 6
+-- prints: drop 3
+-- prints: drop 5
+-- prints: round 6
+-- prints: drop 6
+-- prints: drop 7
+-- prints: seen 1
+-- prints: drop 1
+-- prints: drop 2
+-- prints: -1
+-- prints: borrowed 40
+-- prints: borrowed 41
+-- prints: still 40
+-- prints: end
+-- prints: drop 40
+-- prints: drop 41

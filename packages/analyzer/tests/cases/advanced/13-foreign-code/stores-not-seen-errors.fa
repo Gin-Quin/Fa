@@ -93,9 +93,25 @@ function whenTake = (choice: Choice) => {
 	}
 }
 function madeItems = (numbers: Array<Int32>): Integer => {
-	-- refused until the JavaScript targets destroy what an iterator chain drops (design/todo.md)
-	let made = numbers.values().map((number) => Handle { descriptor = number }).toArray() -- error: MEM003
-	made.length
+	-- the items a `map` makes belong to the array, after a `filter` or another `map` too
+	let made = numbers.values().map((number) => Handle { descriptor = number }).toArray()
+	let kept = numbers.values().map((number) => Handle { descriptor = number }).filter((handle) => handle.descriptor > 0).toArray()
+	let chain = numbers.values().filter((number) => number > 0).map((number) => Handle { descriptor = number })
+	let first = chain.firstValues(2).toArray()
+	made.length + kept.length + first.length
+}
+function reassignedItems = (): Integer => {
+	-- a local that can be reassigned may name another chain: its items are not known to be made
+	let numbers: Array<Int32> = [1, 2]
+	let handles = [Handle { descriptor = 3 }]
+	mutable chain = numbers.values().map((number) => Handle { descriptor = number })
+	chain = handles.values()
+	let copied = chain.toArray() -- error: MEM003
+	copied.length
+}
+function returnedItems = (handles: Array<Handle>): Integer => {
+	let same = handles.values().map((handle) => handle).toArray() -- error: MEM002
+	same.length
 }
 function sourceItems = (handles: Array<Handle>): Integer => {
 	let kept = handles.values().filter((handle) => handle.descriptor > 0).toArray() -- error: MEM003

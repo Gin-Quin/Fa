@@ -14,7 +14,7 @@
 //!   leaves `undefined` in its object; a replaced value is dropped before
 //!   the assignment stores the new one.
 
-use fa_analyzer::analysis::{Argument, PatternBinding, PatternElement};
+use fa_analyzer::analysis::{Argument, Callee, PatternBinding, PatternElement};
 use fa_analyzer::ids::{NodeId, Sym, SymbolId, TypeId};
 use fa_analyzer::symbols::{Resolution, SymbolKind};
 use fa_analyzer::syntax::View;
@@ -26,22 +26,47 @@ use crate::generate::Generator;
 use crate::js::{Expr, Prec};
 
 impl Generator<'_> {
-	/// A fresh resource result remains the caller's temporary when printed
-	/// or borrowed by a parameter. Pop/take transfer; get/find still borrow.
-	pub(crate) fn temporary_resource_drop(&mut self, mut node: NodeId) -> Option<String> {
-		while let View::Group(inner) | View::Try(inner) | View::Await(inner) = self.view(node) {
-			node = inner;
+	/// A fresh resource result remains the caller's temporary when printed,
+	/// borrowed by a parameter or looped over.
+	pub(crate) fn temporary_resource_drop(&mut self, node: NodeId) -> Option<String> {
+		if self.is_temporary(node) {
+			self.drop_function(self.type_of(node))
+		} else {
+			None
 		}
-		let owned = match self.view(node) {
+	}
+
+	/// Whether a value is new: a literal or a call's result. Pop/take
+	/// transfer, an array's `map` and `toArray` make; get/find and a call
+	/// returning a reference still borrow. A conditional, a `catch` or a
+	/// block is new when each of its results is (`result_inputs`), a branch
+	/// that leaves aside.
+	fn is_temporary(&self, node: NodeId) -> bool {
+		if let View::Await(inner) = self.view(node) {
+			return self.is_temporary(inner);
+		}
+		if let Some(inputs) =
+			fa_analyzer::lower::copies::result_inputs(self.tree, self.analysis, node)
+		{
+			// a branch that leaves (`return`, `throw`) results in nothing
+			let mut results =
+				(inputs.into_iter()).filter(|&input| self.type_of(input) != TypeId::NEVER);
+			return results.next().is_some_and(|first| self.is_temporary(first))
+				&& results.all(|input| self.is_temporary(input));
+		}
+		match self.view(node) {
+			View::Call { .. } if self.call_returns_reference(node) => false,
 			View::Call { .. } => self
 				.analysis
 				.call(node)
 				.is_some_and(|call| match call.callee {
-					fa_analyzer::analysis::Callee::Builtin(id) => {
+					Callee::Builtin(id) => {
 						let path = fa_analyzer::builtins::get(id).path;
-						path.ends_with("#pop") || path.ends_with("#take")
+						path.ends_with("#pop")
+							|| path.ends_with("#take")
+							|| matches!(path, "Array#map" | "Iterator#toArray")
 					}
-					fa_analyzer::analysis::Callee::Conversion(_) => false,
+					Callee::Conversion(_) => false,
 					_ => true,
 				}),
 			View::TypedObject { .. }
@@ -49,11 +74,6 @@ impl Generator<'_> {
 			| View::Tuple { .. }
 			| View::Array { .. } => true,
 			_ => false,
-		};
-		if owned {
-			self.drop_function(self.type_of(node))
-		} else {
-			None
 		}
 	}
 
@@ -178,6 +198,52 @@ impl Generator<'_> {
 			return None;
 		}
 		self.drop_function(self.type_of(n))
+	}
+
+	/// The drop function of the values an iterator gives when a `map` of its
+	/// chain made them: the chain owns them (as natively, `lower/iterators.rs`
+	/// of `codegen-llvm`), a later `filter` or `firstValues` passes them on,
+	/// and a local that is never reassigned names its chain (the analyzer's
+	/// `made_by_map`). `None` for a collection's elements.
+	pub(crate) fn made_items_drop(&mut self, mut iterator: NodeId) -> Option<String> {
+		while let View::Group(inner) | View::Try(inner) = self.view(iterator) {
+			iterator = inner;
+		}
+		if let Resolution::Local(symbol) = self.analysis.resolution(iterator)
+			&& let View::Name(_) = self.view(iterator)
+		{
+			// a local that can be reassigned may hold another chain
+			if fa_analyzer::lower::copies::is_reassignable(self.analysis, symbol) {
+				return None;
+			}
+			let declaration = self.analysis.symbols.symbol(symbol).decl_node;
+			let View::Declaration {
+				value: Some(value), ..
+			} = self.view(declaration)
+			else {
+				return None;
+			};
+			return self.made_items_drop(value);
+		}
+		let View::Call { callee, .. } = self.view(iterator) else {
+			return None;
+		};
+		let Callee::Builtin(builtin) = self.analysis.call(iterator)?.callee else {
+			return None;
+		};
+		let View::Access { target, members } = self.view(self.strip_groups(callee)) else {
+			return None;
+		};
+		match fa_analyzer::builtins::get(builtin).path {
+			"Iterator#map" => match self.types.kind(self.type_of(iterator)) {
+				TypeKind::Iterator(item, _) => self.drop_function(item),
+				_ => None,
+			},
+			"Iterator#filter" | "Iterator#firstValues" if members.len() == 1 => {
+				self.made_items_drop(target)
+			}
+			_ => None,
+		}
 	}
 
 	fn may_hold_resource(&self, ty: TypeId) -> bool {

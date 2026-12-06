@@ -32,8 +32,8 @@ function nested = (): Integer => count() + 1
 async function main = () mutates total => {
 	mutable scalers = WorkerPool<Scaler> { count = 2, state = Scaler { factor = 3 } }
 	let fine = await scalers.submit((worker) => await worker.scale(twice(2)))
-	let direct = await scalers.submit((worker) => await worker.scale(count())) -- error: CONC008
-	let deeper = await scalers.submit((worker) => await worker.scale(nested())) -- error: CONC008
+	let direct = await scalers.submit((worker) => await worker.scale(count())) -- error: CONC008, E-TYPE-1
+	let deeper = await scalers.submit((worker) => await worker.scale(nested())) -- error: CONC008, E-TYPE-1
 	let other = await scalers.submit((worker) => await worker.scale(bump())) -- error: CONC008
 	scalers.shutdown()
 }

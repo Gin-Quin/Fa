@@ -288,11 +288,15 @@ impl Walker<'_> {
 					self.builtin_param("WorkerPool.submit.errors", "Errors", TypeId::UNKNOWN);
 				let worker =
 					builtins::concurrency::sync(&mut self.s.types, SyncKind::Worker, state);
-				// the task is `async`: it awaits the worker's methods. It runs
-				// after the call returns: not a callback, `submit` keeps it
+				// the task is `async`: it awaits the worker's methods, which
+				// may change its state (`mutates worker`). It runs after the
+				// call returns: not a callback, `submit` keeps it
 				let sig = self.s.types.simple_sig(&[worker], result, errors);
+				let worker = self.s.types.path(crate::types::PathRoot::Param(0), &[]);
+				let effects = self.s.types.effect_set(&[worker], &[]);
 				let work = self.s.types.function(crate::types::FnSig {
 					is_async: true,
+					effects,
 					..sig
 				});
 				// `WorkerTimeout` when the pool may have a `timeout`: the call

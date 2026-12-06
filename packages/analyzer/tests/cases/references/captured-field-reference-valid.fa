@@ -1,0 +1,54 @@
+-- The accepted twins of `captured-field-reference-errors.fa`: a closure that doesn't escape reads the field where it is, an escaping closure keeps a copy, and a loaded field is copied at the capture
+-- prints: borrowed 1
+-- prints: 20 40
+-- prints: 1 6
+-- prints: a name 1
+-- prints: 10 10
+-- prints: 1
+type Callback = () => Integer
+type TextReader = { read: () => String }
+type Point = { x: Integer, y: Integer }
+type Reader = { read: () => Integer }
+function apply = (read: () => String): String => read()
+function borrowed = (): String => {
+	mutable holder = { name = "borrowed", count = 1 }
+	holder.name = "{holder.name} {holder.count}"
+	use name = holder.name
+	apply(() => name)
+}
+function throughLocal = (): Integer => {
+	mutable values = { first = 10 }
+	use first = values.first
+	function read = (): Integer => first
+	function twice = (): Integer => read() * 2
+	values.first = 20
+	console.log(read(), twice())
+	read()
+}
+function copied = (): Reader => {
+	mutable holder = { point = Point { x = 1, y = 2 } }
+	let point = copy holder.point
+	holder.point.x = 6
+	console.log(point.x, holder.point.x)
+	Reader { read = () => point.x }
+}
+function plain = (): TextReader => {
+	mutable holder = { name = "a name", count = 1 }
+	let name = holder.name
+	holder.name = "replaced"
+	TextReader { read = () => "{name} {holder.count}" }
+}
+function loaded = (): Callback => {
+	mutable holder = { first = 10 }
+	use first = holder.first
+	function read = (): Integer => first
+	holder.first = 20
+	read
+}
+console.log(borrowed())
+throughLocal()
+let reader = copied()
+console.log(plain().read())
+let callback = loaded()
+console.log(callback(), callback())
+console.log(reader.read())

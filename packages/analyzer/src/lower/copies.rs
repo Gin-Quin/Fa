@@ -552,10 +552,20 @@ mod tests {
 			Some((true, true, false))
 		);
 
-		let when_escaping = "type Box = { items: Array<Integer> }\nfunction f = () => {\n\tlet box = Box { items = [1, 2] }\n\tmutable readers: GrowingArray<() => Integer> = []\n\twhen box is { Box as { items } => {\n\t\treaders.push(() => items.length)\n\t\tmutable changed = box\n\t\tchanged.items.push(3)\n\t\tconsole.log(readers[0](), changed.items.length)\n\t} }\n}\nf()\n";
+		let when_escaping = "type Box = { items: Array<Integer> }\nfunction f = () => {\n\tlet box = Box { items = [1, 2] }\n\tmutable readers: GrowingArray<() => Integer> = []\n\twhen box is { Box as whole => {\n\t\treaders.push(() => whole.items.length)\n\t\tmutable changed = box\n\t\tchanged.items.push(3)\n\t\tconsole.log(readers[0](), changed.items.length)\n\t} }\n}\nf()\n";
 		assert_eq!(
 			name_flags(when_escaping, "box").last().copied(),
 			Some((false, true, true))
 		);
+		// a binding of the field `box.items` is a reference into the local
+		// `box` the escaping closure doesn't copy (`MEM004`)
+		let field_escaping = when_escaping
+			.replace("Box as whole", "Box as { items }")
+			.replace("whole.items", "items");
+		let (session, file) = crate::analyze_source(&field_escaping);
+		let codes: Vec<_> = (session.diagnostics(file).iter())
+			.map(|diagnostic| diagnostic.code.id)
+			.collect();
+		assert_eq!(codes, ["MEM004"]);
 	}
 }

@@ -1853,8 +1853,9 @@ impl Walker<'_> {
 		}
 	}
 
-	/// Capturing an alias cannot extend its collection's lifetime. Check the
-	/// same collection origins as returned references, including joined aliases.
+	/// Capturing an alias cannot extend the lifetime of what owns its place:
+	/// a collection for an element, the record above it for a field. Check
+	/// the same origins as returned references, including joined aliases.
 	pub(super) fn check_escaping_references(&mut self, lambda: NodeId, at: NodeId) {
 		let mut pending = vec![lambda];
 		let mut visited = rustc_hash::FxHashSet::default();
@@ -1898,7 +1899,8 @@ impl Walker<'_> {
 				}
 				for place in origins {
 					let place = self.canonical_reference_place(place);
-					let Some(owner) = self.owner_place(place) else {
+					let Some(owner) = self.owner_place(place).or(self.places.get(place).parent)
+					else {
 						continue;
 					};
 					if self.place_symbol(owner).is_some_and(|root| {
@@ -1924,7 +1926,7 @@ impl Walker<'_> {
 						None => "this escaping closure".to_string(),
 					};
 					let diagnostic = self.diagnostic(&crate::diagnostics::codes::advanced::MEM004, at,
-					format!("{closure} captures `{name}`, a reference into `{owner}`, whose elements may not outlive the closure: capture the value's data instead, or keep `{owner}` in an owner that outlives the closure"));
+					format!("{closure} captures `{name}`, a reference into `{owner}`, which may not outlive the closure: capture the value's data instead, or keep `{owner}` in an owner that outlives the closure"));
 					self.report(diagnostic);
 				}
 			}

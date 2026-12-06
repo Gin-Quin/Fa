@@ -124,16 +124,18 @@ pub fn stores_arguments(path: &str) -> bool {
 	}
 }
 
-/// Whether the built-in at `path` builds a new collection out of the items
-/// of its source (the receiver, else the first argument), which it copies:
+/// Whether the built-in at `path` copies values held by its source
+/// (the receiver, else the first argument):
 /// a conversion between collections (`Set.from`), a filtered, sorted or
-/// reversed copy, set algebra, an iterator collected into an array.
+/// reversed copy, set algebra, an iterator collected into an array, or
+/// values read through a pointer.
 pub fn copies_items(path: &str) -> bool {
 	let Some((owner, member)) = path.split_once(['#', '.']) else {
 		return false;
 	};
 	match member {
-		"toArray" => owner == "Iterator",
+		"toArray" => matches!(owner, "Iterator" | "Pointer"),
+		"read" => owner == "Pointer",
 		"from"
 		| "filter"
 		| "sort"

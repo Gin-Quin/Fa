@@ -122,6 +122,11 @@ mutable vertices: Array<Vertex> = []
 | `Pointer.allocate(value)` | moves `value` into a new block of memory, and returns a pointer to it |
 | `pointer.free()` | destroys the value of a block made by `Pointer.allocate`, and frees it |
 
+`read()` and `toArray(count)` cannot copy a unique value (a `Task`, a
+resource with `destroy`, or a value holding one): this is `MEM003`. Read
+through `pointer.value` to borrow it instead. The same rule applies in
+generic code when its type parameter is instantiated with a unique type.
+
 `CString.toString()` decodes the bytes before the first zero as UTF-8, replacing each maximal invalid subpart with one `U+FFFD`, following WHATWG, like `String.fromUtf8Lossy`. Invalid text never stops the program. For exact bytes, a C binding returning `Pointer<Byte>` can use `toArray(count)` with a known byte count; `CString` itself has no byte accessor.
 
 What a pointer designates is not checked: reading a pointer that C freed, or reading past the end of a C array, is the error the compiler can't catch. This is why pointers stay in foreign files.
@@ -342,7 +347,7 @@ A fixed inline `CArray` propagates the structure or unique category of its items
 
 - AAPCS64 puts homogeneous aggregates of one to four floats or doubles in floating registers, other structs of at most 16 bytes in integer registers, and larger structs behind a pointer to a copy or `sret`. Under wasm32, a single scalar struct uses that scalar; other structs use `byval`/`sret`.
 - C libraries use general-dynamic thread-local storage so `dlopen` works. A version script limits shared exports; static output is one relocatable object (`ld.lld -r`, then `llvm-objcopy --keep-global-symbol`). Error messages use a thread-local 1024-byte buffer. Load/unload functions use `.init_array`/`.fini_array` on ELF.
-- `Pointer.allocate(value)`, `read`, `write`, `value` and `free` work natively, on wasm and on Bun. Reads copy Fa values; replacing a value destroys the old one.
+- `Pointer.allocate(value)`, `read`, `write`, `value` and `free` work natively, on wasm and on Bun. Reads copy Fa values; replacing a value destroys the old one. The analyzer checks `Pointer#read` and `Pointer#toArray` through `builtins::effects::copies_items` and `copy_built_items`, including the generic copy facts, just like collection copies.
 
 ### WebAssembly
 

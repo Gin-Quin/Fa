@@ -4334,3 +4334,12 @@ and all cache keys remain unchanged. The first consumers are planned in O14
 (written generic Resource finalizers) and O19 (Bun pointer descriptors). No
 consumer lands here; lexical finalizer capabilities and persistent compiler-cache
 identity remain separate work (O14 and B2).
+
+## pointer-read-unique (2026-12-06)
+
+`Pointer#read` and `Pointer#toArray` use the existing `copies_items` effect
+and `copy_built_items` check: the result type owns exactly the copied
+referent (or referents), so the same uniqueness query and generic copy
+facts apply without another check or a change to the engines. `MEM003`
+suggests borrowing through `pointer.value`. Allocation, writes and freeing
+retain their existing ownership behavior.

@@ -390,7 +390,7 @@ impl Walker<'_> {
 		self.report_flow(diagnostic);
 	}
 
-	/// A built-in that builds a new collection out of the items of its
+	/// A built-in that copies values held by its
 	/// source (`builtins::effects::copies_items`: `Array.from`, `filter`,
 	/// `sort`, …) copies them, as `copy` does: `MEM003` for items that can't
 	/// be copied, and a generic body copies its type parameters.
@@ -410,13 +410,15 @@ impl Walker<'_> {
 		let text = self.tree.text(call.index()).to_string();
 		// the items a `map` makes too: the JavaScript targets don't destroy
 		// what an iterator chain drops or leaves on an error (design/todo.md)
-		let way_out = if path == "Iterator#toArray" {
+		let way_out = if path.starts_with("Pointer#") {
+			"borrow the value through `pointer.value` instead"
+		} else if path == "Iterator#toArray" {
 			"map the collection directly (`items.map(…)` owns what its callback returns), or take the items out (`pop`, `take`)"
 		} else {
 			"move the whole collection instead, change it in place (`deleteWhere`, `sortInPlace`, `reverseInPlace`), or take the items out (`pop`, `take`)"
 		};
 		let message = format!(
-			"`{text}` builds a new collection with copies of the items of its source, which own a Task or a resource and can't be copied: {way_out}"
+			"`{text}` copies values held by its source, which own a Task or a resource and can't be copied: {way_out}"
 		);
 		let diagnostic =
 			self.diagnostic(&crate::diagnostics::codes::advanced::MEM003, call, message);

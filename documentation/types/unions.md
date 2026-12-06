@@ -307,4 +307,19 @@ Anonymous alternatives use concrete types interned in the shared type store for
 their runtime tags. A local analyzed type and its substituted generic instance
 must retain the same identity; separately compiled units use the stable hash of
 that concrete identity.
+
+## Compact payloads of recursive unions
+
+A recursive union whose nodes live in a [root region](/advanced/memory-management#implementation-details) can store some member payloads inside the node, beside the member's id, instead of in a separate object (`src/lower/tree_payloads.rs`, `tree_strings.rs`, `tree_headers.rs`, `tree_edges.rs`). These members are immutable: the region proof refuses every mutation of a node, a capture, a reference and an escaping projection, so a missing proof keeps the ordinary representation. The shapes are:
+
+- **One `String` field** (`compact_string_payload`): the bytes follow the header, with their length and the ASCII flag.
+- **One `Array` field whose items are the same root** (`compact_array_payload`): the length, the capacity, then the child links. The capacity is the array's length when the program never reads the capacity of that array type (the `capacity-unobserved` fact of the region proof, which a `capacity` read in any file removes) or when the payload is a copy; otherwise the original capacity is kept.
+- **One scalar field of at most 4 bytes and alignment** (`compact_scalar_payload`), with compact headers only.
+- **Direct fields of the same root**, possibly with scalar fields (`compact_edge_payload`), with compact headers only: see [links between nodes](#links-between-nodes).
+
+A payload that doesn't fit in a chunk keeps an ordinary owner outside the node: a long string keeps its own heap block, freed by one cleanup record of the region (`register_external_text`); a long array becomes a region array (`fa_array_into_region`) whose heap buffer is released by a cleanup record registered once (`ARRAY_REGION_CLEANUP`). Constructing a member moves the source into the node; copying a node copies the payload into the destination's region, at its exact length.
+
+Reading a payload never exposes the node's layout. A `String` is rebuilt as a borrowed view of the node's bytes (`string_payload_value`, `fa_string_read_arena_view`): a view, never a static literal, so keeping it copies the bytes before the region can die. An `Array` is rebuilt as an ordinary header in the reader's frame (`compact_payload_value`), never registered as an owner. Patterns, equality, formatting and JSON read the payload through the same functions (`member_payload_value`, `unbox_compact_data`).
+
+**Compact headers.** In a whole-module build with compressed links (64-bit Linux and the freestanding target), when the type store has fewer than 32,752 member ids and fewer than 32,768 types and at least one member has a compact payload, a compact payload starts with a 16-bit id whose bit 15 marks it (`store_compact_id`); every other id skips that bit (`unmarked_id` in `src/lower/objects.rs`), so the two forms are told apart. Without compact headers, the String and Array payloads keep a 64-bit id. A type test may load a single byte of the id when every member of that root has a distinct low byte (`byte_root_tags`). Per-unit builds and wasm keep 64-bit ids and pointer links, with compact String and Array payloads behind those ids; programs with tasks and C libraries have no root regions; every union outside a root region keeps its 64-bit id.
 :::

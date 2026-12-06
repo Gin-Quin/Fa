@@ -1774,6 +1774,13 @@ impl Walker<'_> {
 						self.note_copy_site(source);
 					}
 				}
+				// `reduce` owns its accumulator, which it may give back over no
+				// item: its initial value is consumed (memory-management)
+				if path.ends_with("#reduce")
+					&& let Some(Argument::Given(initial)) = info.arguments.get(1)
+				{
+					self.note_copy_site(*initial);
+				}
 				// a value stored into a collection (its closures escape where the
 				// built-in keeps its argument: `ParamSig::callback`)
 				if crate::builtins::effects::stores_arguments(path) {

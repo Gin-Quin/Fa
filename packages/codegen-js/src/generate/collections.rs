@@ -352,11 +352,11 @@ impl Generator<'_> {
 			"Set#reduce" | "Map#reduce" => {
 				let helper = self.helper("faReduce");
 				let mut all = all(&values);
-				let drop = self.accumulator_drop_arguments(n);
+				let drop = self.replaced_accumulator_drop(n);
 				if path.starts_with("Map") || drop.is_some() {
 					all.push(path.starts_with("Map").to_string());
 				}
-				all.extend(drop.into_iter().flatten());
+				all.extend(drop);
 				js::call(helper, &all)
 			}
 			"Set#sum" => {

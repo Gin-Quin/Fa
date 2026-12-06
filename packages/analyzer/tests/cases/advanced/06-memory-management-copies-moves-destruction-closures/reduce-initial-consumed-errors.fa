@@ -1,0 +1,33 @@
+-- file: main.foreign.fa
+-- `reduce` consumes its initial value (design/decisions.md,
+-- "js-destroy-replaced"): a value that can't be copied moves into the call,
+-- so a local used afterwards, a borrowed parameter, an element of a
+-- collection and a part of what a call returns `in items` are refused, on an
+-- array, a set and a map
+type Resource = { value: Integer, function destroy = (self) => console.log("drop {self.value}") }
+type Box = { resource: Resource }
+function add = (accumulator: Resource, item: Integer): Resource =>
+	Resource { value = accumulator.value + item }
+function usedAfter = (): Integer => {
+	let local = Resource { value = 1 }
+	let total = [1].reduce(add, local)
+	total.value + local.value -- error: MEM002
+}
+function fromSet = (): Integer => {
+	let local = Resource { value = 2 }
+	let unique: Set<Integer> = [1]
+	let total = unique.reduce(add, local)
+	total.value + local.value -- error: MEM002
+}
+function fromMap = (): Integer => {
+	let local = Resource { value = 3 }
+	let named: Map<String, Integer> = [("a", 1)]
+	let total = named.reduce((accumulator, _key, item) => add(accumulator, item), local)
+	total.value + local.value -- error: MEM002
+}
+function borrowed = (initial: Resource): Resource => [1].reduce(add, initial) -- error: MEM002
+function element = (items: Array<Box>): Integer throws IndexError =>
+	[1].reduce(add, try items[0].resource).value -- error: MEM002
+function first = (items: Array<Box>): Box in items throws IndexError => try items[0]
+function projected = (items: Array<Box>): Integer throws IndexError =>
+	[1].reduce(add, (try first(items)).resource).value -- error: MEM002

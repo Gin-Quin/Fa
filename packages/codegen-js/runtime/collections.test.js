@@ -214,16 +214,12 @@ describe("insert, delete, take, deleteWhere", () => {
 		expect(items).toEqual([2, 3, 4]);
 	});
 
-	test("reduce destroys the accumulators it replaces, not a lent initial value", () => {
+	test("reduce destroys the accumulators it replaces", () => {
 		const dropped = [];
 		const drop = (value) => dropped.push(value.n);
 		const add = (accumulator, item) => ({ n: accumulator.n + item });
-		const initial = { n: 10 };
-		expect(faReduce([1, 2], add, initial, false, drop, false).n).toBe(13);
+		expect(faReduce([1, 2], add, { n: 10 }, false, drop).n).toBe(13);
 		expect(dropped).toEqual([10, 11]);
-		dropped.length = 0;
-		expect(faReduce([1, 2], add, initial, false, drop, true).n).toBe(13);
-		expect(dropped).toEqual([11]);
 		dropped.length = 0;
 		const failing = (accumulator, item) => {
 			if (item === 2) {
@@ -231,11 +227,8 @@ describe("insert, delete, take, deleteWhere", () => {
 			}
 			return add(accumulator, item);
 		};
-		expect(() => faReduce(new Set([1, 2]), failing, initial, false, drop, false)).toThrow();
+		expect(() => faReduce(new Set([1, 2]), failing, { n: 10 }, false, drop)).toThrow();
 		expect(dropped).toEqual([10, 11]);
-		dropped.length = 0;
-		expect(() => faReduce([2], failing, initial, false, drop, true)).toThrow();
-		expect(dropped).toEqual([]);
 		expect(faReduce([5], (accumulator, item, index) => accumulator + item * index, 1)).toBe(1);
 	});
 });

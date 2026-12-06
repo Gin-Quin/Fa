@@ -1198,25 +1198,17 @@ export function faEvery(values, predicate, entries = false) {
 /**
  * `collection.reduce(combine, initial)` on an array (`(accumulator, item,
  * index)`), a set, or a map (`(accumulator, key, value)`). `drop` destroys
- * each accumulator lent to `combine` once `combine` replaced it or failed,
- * except a `lent` initial value, which its owner destroys.
+ * each accumulator lent to `combine` (the initial value included, which
+ * the call consumes) once `combine` replaced it or failed.
  * @template A
  * @param {Iterable<any>} values
  * @param {(accumulator: A, ...values: any[]) => A} combine
  * @param {A} initial
  * @param {boolean} [entries] whether the values are `[key, value]` pairs
  * @param {(accumulator: A) => void} [drop]
- * @param {boolean} [lent]
  * @returns {A}
  */
-export function faReduce(
-	values,
-	combine,
-	initial,
-	entries = false,
-	drop = undefined,
-	lent = false,
-) {
+export function faReduce(values, combine, initial, entries = false, drop = undefined) {
 	const indexed = Array.isArray(values);
 	let accumulator = initial;
 	let index = 0;
@@ -1229,9 +1221,7 @@ export function faReduce(
 					? combine(current, value, index)
 					: combine(current, value);
 		} finally {
-			if (drop !== undefined && !(lent && current === initial)) {
-				drop(current);
-			}
+			drop?.(current);
 		}
 		index += 1;
 	}

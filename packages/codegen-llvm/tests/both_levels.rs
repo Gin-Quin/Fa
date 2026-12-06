@@ -38,6 +38,7 @@ fn fixtures_print_the_same_at_both_levels() {
 		// the entries `deleteWhere` removes, and the accumulators `reduce` replaces
 		"../cli/tests/programs/delete-where-resources.foreign.fa",
 		"../cli/tests/programs/reduce-replaced-accumulator.foreign.fa",
+		"../cli/tests/programs/reduce-consumed-initial.foreign.fa",
 		// the variadic argument a started task borrows
 		"../cli/tests/programs/started-borrowed-variadic.foreign.fa",
 		// literal and static patterns compared with `==` (a static `NaN` never matches)

@@ -150,20 +150,18 @@ impl Generator<'_> {
 		}
 	}
 
-	/// The arguments of `faReduce` that destroy the accumulators the
-	/// `reduce` call `n` lends to its callback and replaces by its results:
-	/// the drop function, and whether the initial value is lent (read from
-	/// a place, whose owner destroys it; another value is the call's).
-	/// `None` when the callback owns its accumulator (a task: it drops it
-	/// or returns it), or may own it: a generic accumulator's instance is
-	/// erased here, so its replaced values are left (design/todo.md).
-	pub(crate) fn accumulator_drop_arguments(&mut self, n: NodeId) -> Option<[String; 2]> {
-		let given = |argument: Option<&Argument>| match argument {
-			Some(Argument::Given(node)) => Some(*node),
-			_ => None,
+	/// The drop function of the accumulators the `reduce` call `n` owns
+	/// (its initial value is consumed, then each result of its callback):
+	/// each one lent to the callback is destroyed once replaced or when the
+	/// callback fails. `None` when the callback owns its accumulator (a
+	/// task: it drops it or returns it), or may own it: a generic
+	/// accumulator's instance is erased here, so its replaced values are left
+	/// (design/todo.md).
+	pub(crate) fn replaced_accumulator_drop(&mut self, n: NodeId) -> Option<String> {
+		let callback = match self.analysis.call(n)?.arguments.first()? {
+			Argument::Given(callback) => *callback,
+			_ => return None,
 		};
-		let arguments = &self.analysis.call(n)?.arguments;
-		let (callback, initial) = (given(arguments.first())?, given(arguments.get(1))?);
 		let TypeKind::Function(signature) = self.types.kind(self.type_of(callback)) else {
 			return None;
 		};
@@ -179,45 +177,7 @@ impl Generator<'_> {
 		{
 			return None;
 		}
-		let drop = self.drop_function(self.type_of(n))?;
-		let lent = !self.is_new_value(initial);
-		Some([drop, lent.to_string()])
-	}
-
-	/// Whether the value of `node` is new, owned by the expression using it:
-	/// a literal, a call returning neither a reference (`Resource in items`)
-	/// nor a built-in's element (only `pop`, `take`, and `reduce` of a new
-	/// initial value, give theirs away), or a conditional value all of
-	/// whose branches are new. Any other value (a place, a part of one) may
-	/// be another owner's.
-	fn is_new_value(&self, node: NodeId) -> bool {
-		if let Some(inputs) =
-			fa_analyzer::lower::copies::result_inputs(self.tree, self.analysis, node)
-		{
-			return !inputs.is_empty() && inputs.into_iter().all(|input| self.is_new_value(input));
-		}
-		match self.view(node) {
-			View::Await(inner) => self.is_new_value(inner),
-			View::Call { .. } if !self.call_returns_reference(node) => self
-				.analysis
-				.call(node)
-				.is_some_and(|call| match call.callee {
-					// `reduce` gives back its initial value over no item
-					fa_analyzer::analysis::Callee::Builtin(id) => match fa_analyzer::builtins::get(id).path {
-						path if path.ends_with("#reduce") => {
-							matches!(call.arguments.get(1), Some(Argument::Given(initial)) if self.is_new_value(*initial))
-						}
-						path => path.ends_with("#pop") || path.ends_with("#take"),
-					},
-					fa_analyzer::analysis::Callee::Conversion(_) => false,
-					_ => true,
-				}),
-			View::TypedObject { .. }
-			| View::Object { .. }
-			| View::Tuple { .. }
-			| View::Array { .. } => true,
-			_ => false,
-		}
+		self.drop_function(self.type_of(n))
 	}
 
 	fn may_hold_resource(&self, ty: TypeId) -> bool {

@@ -1680,9 +1680,9 @@ impl Generator<'_> {
 			"Array#reduce" => {
 				let function = callback(self, 0, 3);
 				let initial = texts.get(1).cloned().unwrap_or_default();
-				match self.accumulator_drop_arguments(n) {
-					Some([drop, lent]) => {
-						let rest = vec![function, initial, "false".into(), drop, lent];
+				match self.replaced_accumulator_drop(n) {
+					Some(drop) => {
+						let rest = vec![function, initial, "false".into(), drop];
 						helper(self, "faReduce", rest)
 					}
 					None => method("reduce", &[function, initial]),

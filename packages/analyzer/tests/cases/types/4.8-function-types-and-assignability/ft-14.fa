@@ -12,6 +12,11 @@ let pushAll = keepAll((lists) => {
 	lists.other.push(2)
 	lists.text.push(3)
 })
+-- an optional function type declares the effects of its function
+type OptionalHolder = { action: PushOther? }
+let holder = OptionalHolder { action = (lists: Lists) => { lists.other.push(5) } }
+function keepOptional = (action: PushOther?): PushOther? => action
+let keptOptional = keepOptional((lists) => { lists.other.push(6) })
 mutable counter = 0
 function run = () throws IndexError mutates counter => {
 	mutable lists = Lists { text = [1], other = [2] }
@@ -19,6 +24,8 @@ function run = () throws IndexError mutates counter => {
 	pushAll(lists)
 	apply(lists, (lists) => { lists.other.push(4) })
 	apply(lists, (_lists) => { counter += 1 })
+	if holder.action is not none { holder.action(lists) }
+	if keptOptional is not none { keptOptional(lists) }
 	use first = try lists.text[0]
 	pushOther(lists)
 	console.log(first)
@@ -28,6 +35,6 @@ function run = () throws IndexError mutates counter => {
 }
 run() catch _error => console.log("error")
 -- prints: 1
--- prints: 5
+-- prints: 7
 -- prints: 2
 -- prints: 1

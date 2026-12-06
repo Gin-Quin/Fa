@@ -62,3 +62,9 @@ function pending = (lists: Lists) => {
 
 -- written effects the expected type doesn't declare
 let written = keep((lists) mutates lists.other => { lists.other.push(1) }) -- error: E-TYPE-1
+
+-- an optional function type declares the effects of its function
+type OptionalHolder = { action: Plain? }
+let optional = OptionalHolder { action = (lists: Lists) => { lists.other.push(1) } } -- error: E-TYPE-1
+function keepOptional = (action: Plain?): Plain? => action
+let keptOptional = keepOptional((lists) => { lists.other.push(1) }) -- error: E-TYPE-1

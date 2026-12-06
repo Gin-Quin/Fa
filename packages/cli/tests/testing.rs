@@ -73,6 +73,45 @@ fn fa(arguments: &[&str], directory: &Path, variables: &[(&str, &str)]) -> (Stri
 	)
 }
 
+/// [`fa`] for a run that may hang: its process group is killed after
+/// `bound`, which fails the test, so that a timeout that no longer stops a
+/// test file can't hang the suite.
+fn fa_within(
+	arguments: &[&str],
+	directory: &Path,
+	variables: &[(&str, &str)],
+	bound: Duration,
+) -> (String, String, i32) {
+	use std::os::unix::process::CommandExt;
+	let (stdout, stderr) = (directory.join("fa.stdout"), directory.join("fa.stderr"));
+	let mut child = command(env!("CARGO_BIN_EXE_fa"), arguments, directory)
+		.envs(variables.iter().copied())
+		.process_group(0)
+		.stdout(fs::File::create(&stdout).unwrap())
+		.stderr(fs::File::create(&stderr).unwrap())
+		.spawn()
+		.expect("`fa` runs");
+	let start = Instant::now();
+	let status = loop {
+		match child.try_wait().unwrap() {
+			None if start.elapsed() < bound => std::thread::sleep(Duration::from_millis(50)),
+			status => break status,
+		}
+	};
+	let read = |path: &Path| fs::read_to_string(path).unwrap_or_default();
+	let Some(status) = status else {
+		let group = format!("-{}", child.id());
+		let _ = Command::new("kill").args(["-9", "--", &group]).status();
+		let _ = child.wait();
+		panic!(
+			"`fa` didn't end in {bound:?}: {}{}",
+			read(&stdout),
+			read(&stderr)
+		);
+	};
+	(read(&stdout), read(&stderr), status.code().unwrap_or(-1))
+}
+
 /// Runs `git` in a folder: whether it succeeded.
 fn git(arguments: &[&str], directory: &Path) -> bool {
 	command("git", arguments, directory)
@@ -169,13 +208,12 @@ fn a_test_file_that_never_ends_is_stopped() {
 	);
 	for (package, sequential) in [("both", "1"), ("both", "0"), ("alone", "1")] {
 		let (seconds, bound) = hang_limits();
-		let start = Instant::now();
-		let (stdout, stderr, code) = fa(
+		let (stdout, stderr, code) = fa_within(
 			&["test"],
 			&folder.join(package),
 			&[("FA_TEST_TIMEOUT", &seconds), ("FA_PIPELINE", sequential)],
+			bound,
 		);
-		assert!(start.elapsed() < bound, "{stdout}{stderr}");
 		assert_eq!(code, 1, "{stdout}{stderr}");
 		assert!(
 			stdout.contains(&format!(
@@ -262,13 +300,12 @@ fn llvm_tests_time_out_and_continue_with_the_other_files() {
 			],
 		);
 		let (seconds, bound) = hang_limits();
-		let start = Instant::now();
-		let (stdout, stderr, code) = fa(
+		let (stdout, stderr, code) = fa_within(
 			&["test", &format!("--target={target}")],
 			&package,
 			&[("FA_TEST_TIMEOUT", &seconds)],
+			bound,
 		);
-		assert!(start.elapsed() < bound, "{stdout}{stderr}");
 		assert_eq!(code, 1, "{stdout}{stderr}");
 		assert!(
 			stdout.contains(&format!("its test didn't finish in {seconds} s"))

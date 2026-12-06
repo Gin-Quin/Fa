@@ -2,6 +2,7 @@
 -- only the tasks their operand certainly gives, and an `await` whose
 -- value may hold a task ends nothing: the borrow passes to that value
 -- (twins in `task-certain-ends.fa`)
+use { Mutex } = std.concurrency
 async function read = (values: Array<Integer>): Integer => {
 	await Task.yield()
 	values.length
@@ -79,4 +80,13 @@ async function nestedResult = () throws Cancelled => {
 async function awaitTemporary = () => {
 	let task = await make([1, 2, 3])                   -- error: CONC018
 	console.log(await task)
+}
+-- a mutex holds the task it is given
+async function lock = (values: Array<Integer>): Mutex<Task<Integer>> =>
+	Mutex<Task<Integer>> { value = start read(values) }
+async function awaitMutex = () => {
+	mutable values = [1, 2, 3]
+	let outer = start lock(values)
+	let _holder = await outer
+	values.push(4)                                     -- error: REF013
 }

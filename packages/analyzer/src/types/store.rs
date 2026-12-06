@@ -858,7 +858,8 @@ impl TypeStore {
 
 	/// Whether a value of a type may carry a task: a `Task`, a type
 	/// parameter (its argument may be one), or an object, tuple, union,
-	/// optional or collection that contains one (`check/tasks.rs`).
+	/// optional, collection or synchronization handle (`Mutex<Task<T>>`)
+	/// that contains one (`check/tasks.rs`).
 	pub fn may_carry_task(&self, ty: TypeId) -> bool {
 		self.holds_move_only(ty, Holds::Task, &mut Vec::new())
 	}
@@ -875,6 +876,10 @@ impl TypeStore {
 				.rec_target(ty)
 				.is_some_and(|target| self.holds_move_only(target, holds, seen)),
 			TypeKind::Task(..) => !matches!(holds, Holds::Resource | Holds::Closure),
+			// a mutex, a channel or a guard holds the task it is given
+			TypeKind::Sync(_, inner) if holds == Holds::Task => {
+				self.holds_move_only(inner, holds, seen)
+			}
 			TypeKind::Sync(crate::types::SyncKind::Worker, _) => holds == Holds::MoveOnly,
 			TypeKind::Function(_) => holds == Holds::Closure,
 			TypeKind::Param(_) | TypeKind::ImplicitParam(..) => {

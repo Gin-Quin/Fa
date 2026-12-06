@@ -38,7 +38,7 @@ Fa is a new programming language for humans and agents. The specification is the
 
 ## Comparing with the base
 
-Never build the base in your own `target/` (the template's build hashes don't depend on the folder: a base build silently replaces your binaries). Build it in a separate folder with its own target directory (`git archive <base> | tar -x -C /tmp/<task>/base`, then `CARGO_TARGET_DIR=/tmp/<task>/base-target cargo build …` there), and say which binary each comparison used. `cargo build -p fa-codegen-llvm --example build` does not relink `target/debug/fa`: build `-p fa` too. The IR oracle: `scripts/ir-oracle.sh <empty directory>` on the base and on your head, then `--compare`; a task that must not change native code says "IR byte-identical".
+Never build the base in your own `target/` (the template's build hashes don't depend on the folder: a base build silently replaces your binaries). Build it in a separate folder with its own target directory, on the disk and inside your folder (`mkdir -p target/base/source && git archive <base> | tar -x -C target/base/source`, then `CARGO_TARGET_DIR="$PWD/../target" cargo build …` from `target/base/source`: the build lands in `target/base/target` and is deleted with your folder), and say which binary each comparison used. Never under `/tmp`: it is memory, and a base build is one to several gigabytes. `cargo build -p fa-codegen-llvm --example build` does not relink `target/debug/fa`: build `-p fa` too. The IR oracle: `scripts/ir-oracle.sh <empty directory>` on the base and on your head, then `--compare`; a task that must not change native code says "IR byte-identical".
 
 ## Before you hand over
 

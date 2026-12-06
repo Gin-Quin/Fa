@@ -361,9 +361,9 @@ Tokio: `cargo build --release --manifest-path benchmarks/async/rust/Cargo.toml`.
 - Workers moving to real threads in asynchronous mode only. Covered by the D31 equivalence tests.
 
 ### Critical files for implementation
-- /home/claude-dev/projects/Fa/packages/analyzer/src/check/concurrency.rs
-- /home/claude-dev/projects/Fa/packages/analyzer/src/analysis.rs
-- /home/claude-dev/projects/Fa/packages/codegen-llvm/src/lower/parallel.rs (and a new `src/lower/tasks.rs`)
-- /home/claude-dev/projects/Fa/packages/codegen-llvm/runtime/fa_runtime.c
-- /home/claude-dev/projects/Fa/packages/codegen-js/runtime/concurrency.js
-- /home/claude-dev/projects/Fa/documentation/advanced/concurrency.md
+- packages/analyzer/src/check/concurrency.rs
+- packages/analyzer/src/analysis.rs
+- packages/codegen-llvm/src/lower/parallel.rs (and a new `src/lower/tasks.rs`)
+- packages/codegen-llvm/runtime/fa_runtime.c
+- packages/codegen-js/runtime/concurrency.js
+- documentation/advanced/concurrency.md

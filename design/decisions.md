@@ -756,7 +756,7 @@ against Goose and 0.555 / 0.539 [0.518, 0.599] against the original Fa. Its
 control also fails (0.9328/0.9111), so CPU remains not resolved. Both are retained
 in the generated aggregate JSON. The remaining layout/traversal work and measurements
 are in `benchmarks/results/2026-11-16-aggregates.json` and
-`/home/claude-dev/fa-lead/reports/perf-aggregates.md`.
+`/home/castor/fa-lead/reports/perf-aggregates.md`.
 
 ## Compact payloads in proven root regions (2026-11-07)
 
@@ -1372,7 +1372,7 @@ The decimal fallback of `append_integer` brackets `integer_string` and its appen
 - The web target is tested without a browser: the `web` build runs in a sandbox exposing only web-standard globals (no `process`, `Buffer`, `require`, `Bun`, `node:` imports). Ratchet files per target (`expected-skips/<target>.txt`), like the LLVM harness.
 - CPU thresholds: Fable's rule of 2026-11-15 stays (a result within ±0.05 of its threshold only counts with a same-binary control within 3%).
 
-### Ownership landing (lead, 2026-11-15, from `/home/claude-dev/fa-lead/reports/wip-assessment.md` §4.2)
+### Ownership landing (lead, 2026-11-15, from `/home/castor/fa-lead/reports/wip-assessment.md` §4.2)
 
 The final ownership policy is the user's (2026-11-07): `Task` and every type declaring `destroy` (and composites owning one) are unique/noncopyable; resource parameters are borrowed; collections and objects owning collections need `copy value` to keep both values usable, a proven last-use move is implicit and invalidates the source and its aliases; other ordinary objects keep value semantics; Mutex/Channel handles share identity; an escaping capture cannot own a unique value. The counted-Resource paragraph of "Explicit copies, shared resources and written type unions" is superseded. `Set` uses standard hashing and equality (no `key` option; use `Map`). No WIP snapshot is merged wholesale: focused slices (report §3.4).
 

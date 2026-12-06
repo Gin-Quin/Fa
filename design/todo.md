@@ -2,7 +2,7 @@
 
 The single list of open work. Section 0 is the queue, in the order to take it (the orchestrator keeps it current: `design/agents/orchestrator.md`); the sections after it hold every entry with its programs. Decisions are in [decisions.md](decisions.md). Historical inventories are evidence, not additional task lists. Ownership changes land as focused slices on an integration branch; no WIP snapshot is merged wholesale.
 
-## 0. Next, in order (orchestrator, 2026-12-03)
+## 0. Next, in order (orchestrator, 2026-12-06)
 
 Soundness first; each item is one or two tasks of one to two hours, each engineer with its own reviewer. The entries below hold the programs.
 

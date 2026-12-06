@@ -27,20 +27,24 @@ use crate::js::{Expr, Prec};
 
 impl Generator<'_> {
 	/// A fresh resource result remains the caller's temporary when printed,
-	/// borrowed by a parameter or looped over. Pop/take transfer and an
-	/// array's `map` makes; get/find still borrow.
+	/// borrowed by a parameter or looped over. Pop/take transfer, an array's
+	/// `map` and `toArray` make; get/find and a call returning a reference
+	/// still borrow.
 	pub(crate) fn temporary_resource_drop(&mut self, mut node: NodeId) -> Option<String> {
 		while let View::Group(inner) | View::Try(inner) | View::Await(inner) = self.view(node) {
 			node = inner;
 		}
 		let owned = match self.view(node) {
+			View::Call { .. } if self.call_returns_reference(node) => false,
 			View::Call { .. } => self
 				.analysis
 				.call(node)
 				.is_some_and(|call| match call.callee {
 					fa_analyzer::analysis::Callee::Builtin(id) => {
 						let path = fa_analyzer::builtins::get(id).path;
-						path.ends_with("#pop") || path.ends_with("#take") || path == "Array#map"
+						path.ends_with("#pop")
+							|| path.ends_with("#take")
+							|| matches!(path, "Array#map" | "Iterator#toArray")
 					}
 					fa_analyzer::analysis::Callee::Conversion(_) => false,
 					_ => true,

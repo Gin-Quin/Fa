@@ -22,14 +22,14 @@ mod json;
 pub mod lower;
 pub mod schema;
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use rustc_hash::FxHashMap;
 
 use fa_interpreter::ir::{Arg, Expr, FnKey, Function, GlobalKey, Item, Node, Part, Place, Step};
 use fa_interpreter::{Error, Value};
 
-use crate::ids::TypeId;
+use crate::ids::{SymbolId, TypeId};
 use crate::types::{FieldEntry, FieldFlags, FloatBits, TypeStore};
 
 /// The targets of `architecture/packages`.
@@ -67,6 +67,9 @@ pub struct State {
 	pub globals: FxHashMap<GlobalKey, GlobalState>,
 	/// The impure primitive each function may reach (`None`: pure).
 	pub purity: FxHashMap<FnKey, Option<String>>,
+	/// The copying local functions each function reaches, by the key of its
+	/// lambda (`Lowerer::reached_closures`): filled while lowering.
+	pub reached_closures: Mutex<FxHashMap<FnKey, Arc<[SymbolId]>>>,
 }
 
 impl Default for State {
@@ -78,6 +81,7 @@ impl Default for State {
 			functions: FxHashMap::default(),
 			globals: FxHashMap::default(),
 			purity: FxHashMap::default(),
+			reached_closures: Mutex::default(),
 		}
 	}
 }

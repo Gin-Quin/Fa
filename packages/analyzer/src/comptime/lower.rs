@@ -1596,39 +1596,53 @@ impl<'a> Lowerer<'a> {
 
 	/// What a closure of `info` captures: the analysis's captures, then the
 	/// closures made where the copying local functions it reaches are
-	/// declared (the page's rule; natively `reached_closures`).
+	/// declared (the page's rule).
 	fn closure_captures(&self, info: &FnInfo) -> Vec<SymbolId> {
 		let mut captures = info.captures.clone();
-		let mut seen = FxHashSet::default();
-		// each node with the function whose body it is in
-		let mut pending = vec![(info.lambda, info.lambda)];
-		while let Some((node, function)) = pending.pop() {
+		let reached = self.reached_closures(info.lambda);
+		captures.extend(
+			reached
+				.iter()
+				.filter(|symbol| !info.captures.contains(symbol)),
+		);
+		captures
+	}
+
+	/// The copying local functions (with captures, escaping) `lambda`
+	/// reaches: those it names, declared outside it, and those the other
+	/// local functions it names reach (natively `reached_closures`). Once per
+	/// session; `FN015` leaves no cycle but a function naming itself.
+	fn reached_closures(&self, lambda: NodeId) -> Arc<[SymbolId]> {
+		let key = fn_key(self.file, lambda);
+		let cache = &self.session.comptime.reached_closures;
+		if let Some(reached) = cache.lock().expect("not poisoned").get(&key) {
+			return Arc::clone(reached);
+		}
+		let mut reached = Vec::new();
+		let mut pending = vec![lambda];
+		while let Some(node) = pending.pop() {
 			if let Resolution::Local(symbol) = self.a.resolution(node)
 				&& self.a.symbols.symbol(symbol).kind == SymbolKind::Function
 				&& let Some(callee) = self.a.function(self.a.symbols.symbol(symbol).decl_node)
 				&& !callee.captures.is_empty()
-				&& self.declared_outside(callee.lambda, function)
-				&& seen.insert(symbol)
+				&& self.declared_outside(callee.lambda, lambda)
 			{
-				if self.copies_at_declaration(symbol) {
-					captures.push(symbol);
+				if self.a.escapes.contains(&callee.lambda) {
+					reached.push(symbol);
 				} else {
-					pending.push((callee.lambda, callee.lambda));
+					reached.extend(self.reached_closures(callee.lambda).iter());
 				}
 			}
-			for child in syntax::children(self.tree, node) {
-				pending.push((child, function));
-			}
+			pending.extend(syntax::children(self.tree, node));
 		}
-		captures
-	}
-
-	/// Whether the function `symbol` is a local function with captures that
-	/// escapes: its closure is made, with its copies, where it is declared.
-	fn copies_at_declaration(&self, symbol: SymbolId) -> bool {
-		self.a
-			.function(self.a.symbols.symbol(symbol).decl_node)
-			.is_some_and(|info| !info.captures.is_empty() && self.a.escapes.contains(&info.lambda))
+		reached.sort_unstable_by_key(|symbol| symbol.0);
+		reached.dedup();
+		let reached: Arc<[SymbolId]> = reached.into();
+		cache
+			.lock()
+			.expect("not poisoned")
+			.insert(key, Arc::clone(&reached));
+		reached
 	}
 
 	/// Whether the lambda `inner` is declared neither in `outer` nor around it.

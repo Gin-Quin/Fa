@@ -1934,7 +1934,10 @@ impl Walker<'_> {
 			}
 			if !matches!(
 				self.view(value),
-				View::Name(_) | View::Access { .. } | View::Index { .. }
+				View::Name(_)
+					| View::Access { .. }
+					| View::OptionalAccess { .. }
+					| View::Index { .. }
 			) {
 				continue;
 			}

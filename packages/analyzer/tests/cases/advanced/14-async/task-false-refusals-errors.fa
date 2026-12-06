@@ -17,6 +17,14 @@ async function count = (values: Array<Integer>): Integer => values.length
 let field = start read(...numbers().values)            -- error: CONC018
 let plain = start count(numbers().values)              -- error: CONC018
 let item = start count([numbers().values][0])          -- error: CONC018
+-- a field read through `?.` is borrowed like any field
+async function countSome = (values: Array<Integer>?): Integer => values?.length ?? 0
+async function optionalField = () => {
+	mutable holder: Numbers? = Numbers { values = [1, 2, 3] }
+	let task = start countSome(holder?.values)
+	holder = none                                      -- error: REF013
+	console.log(await task)
+}
 
 async function upload = (values: Array<Integer>): Integer => values.length
 function keep = (task: Task<Integer>): Task<Integer> => task

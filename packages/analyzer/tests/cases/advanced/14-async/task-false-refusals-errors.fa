@@ -1,0 +1,39 @@
+-- design/decisions.md, "Task false refusals": a spread of a temporary is
+-- still a temporary, and a call's result still holds a task given to a
+-- parameter its callee returns or keeps in a value it returns (twins in
+-- `task-false-refusals.fa`)
+async function read = (...values: Integer): Integer => {
+	await Task.yield()
+	values.sum()
+}
+function make = (): Array<Integer> => [1, 2, 3]
+let early = start read(...make())                      -- error: CONC018
+
+async function upload = (values: Array<Integer>): Integer => values.length
+function keep = (task: Task<Integer>): Task<Integer> => task
+type Holder = {
+	task: Task<Integer>
+}
+function hold = (task: Task<Integer>): Holder => Holder { task }
+function unwrap = (task: Task<Integer>): Task<Integer> => {
+	let holder = hold(task)
+	holder.task
+}
+
+async function main = () => {
+	let kept = do {
+		let values = [1, 2, 3]
+		keep(start upload(values))                     -- error: CONC018
+	}
+	console.log(await kept)
+	let unwrapped = do {
+		let values = [1, 2, 3]
+		unwrap(start upload(values))                   -- error: CONC018
+	}
+	console.log(await unwrapped)
+	mutable values = [1, 2, 3]
+	let pending = keep(start upload(values))
+	values.push(4)                                     -- error: REF013
+	console.log(await pending)
+}
+await main()

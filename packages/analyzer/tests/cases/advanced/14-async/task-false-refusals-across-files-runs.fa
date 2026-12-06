@@ -1,0 +1,25 @@
+-- design/decisions.md, "Task false refusals": the twin of
+-- `task-false-refusals-across-files.fa` that runs
+-- file: library/tasks.fa
+export namespace = {
+	async function upload = (values: Array<Integer>): Integer => values.length
+	async function work = (): Integer => 7
+	function replace = (task: Task<Integer>): Task<Integer> => {
+		task.cancel()
+		start work()
+	}
+}
+-- file: application/main.fa
+use { upload, replace } = library.tasks
+export async function = () => {
+	let replaced = do {
+		let values = [1, 2, 3]
+		replace(start upload(values))
+	}
+	console.log(await replaced)                        -- prints: 7
+	mutable values = [1, 2]
+	let next = replace(start upload(values))
+	values.push(3)
+	console.log(await next)                            -- prints: 7
+	console.log(values.length)                         -- prints: 3
+}

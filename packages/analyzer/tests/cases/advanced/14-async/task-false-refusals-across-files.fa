@@ -1,0 +1,33 @@
+-- design/decisions.md, "Task false refusals": whether a function may keep
+-- the task given to a parameter comes to other files through the interface
+-- file: library/tasks.fa
+export namespace = {
+	async function upload = (values: Array<Integer>): Integer => values.length
+	async function work = (): Integer => 7
+	function replace = (task: Task<Integer>): Task<Integer> => {
+		task.cancel()
+		start work()
+	}
+	function keep = (task: Task<Integer>): Task<Integer> => task
+}
+-- file: application/main.fa
+use { upload, replace, keep } = library.tasks
+export async function = () => {
+	let replaced = do {
+		let values = [1, 2, 3]
+		replace(start upload(values))
+	}
+	console.log(await replaced)
+	let kept = do {
+		let values = [1, 2, 3]
+		keep(start upload(values))                     -- error: CONC018
+	}
+	console.log(await kept)
+	mutable values = [1, 2]
+	let next = replace(start upload(values))
+	values.push(3)
+	console.log(await next)
+	let pending = keep(start upload(values))
+	values.push(4)                                     -- error: REF013
+	console.log(await pending)
+}

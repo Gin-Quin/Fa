@@ -1,0 +1,42 @@
+-- design/decisions.md, "Task false refusals": a kept start given a spread
+-- of a named array borrows that array, and a call's result holds only
+-- the tasks given to the parameters its callee may keep (twins in
+-- `task-false-refusals-errors.fa`)
+async function read = (...values: Integer): Integer => {
+	await Task.yield()
+	values.sum()
+}
+let numbers = [1, 2, 3]
+let spread = start read(...numbers)
+console.log(await spread)                              -- prints: 6
+
+async function upload = (values: Array<Integer>): Integer => values.length
+async function work = (): Integer => 7
+-- it cancels the task it is given and starts another
+function replace = (task: Task<Integer>): Task<Integer> => {
+	task.cancel()
+	start work()
+}
+-- it waits for the task it is given
+async function finish = (task: Task<Integer>): Integer => await task catch _error => -1
+function spawn = (values: Array<Integer>): Task<Integer> => replace(start upload(values))
+
+async function main = () => {
+	let replaced = do {
+		let values = [1, 2, 3]
+		replace(start upload(values))
+	}
+	console.log(await replaced)                        -- prints: 7
+	mutable values = [1, 2, 3]
+	let spawned = spawn(values)
+	values.push(4)
+	console.log(await spawned)                         -- prints: 7
+	-- the task given to `replace` ends in the call
+	let next = replace(start upload(values))
+	values.push(5)
+	console.log(await next)                            -- prints: 7
+	console.log(await finish(start upload(values)))    -- prints: 5
+	values.push(6)
+	console.log(values.length)                         -- prints: 6
+}
+await main()

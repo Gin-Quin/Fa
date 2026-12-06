@@ -1,7 +1,7 @@
--- Callbacks declaring fewer parameters than their type (`map` gives the
--- index too) inside the instances of a generic function: each call gets the
--- parameters the callback declares (wasm checks the signature of an
--- indirect call).
+-- Capturing callbacks declaring fewer parameters than their type (`map`
+-- gives the index too) inside the instances of a generic function: each
+-- call through the closure gets the parameters the callback declares (wasm
+-- checks the signature of an indirect call).
 let numbers = [30, 31]
 
 -- two nested callbacks, in two instances
@@ -30,13 +30,17 @@ function aliases = <T>(_unused: T): Integer => {
 console.log(aliases(1))
 
 -- one instance only
-function once = <T>(_value: T): Integer => [1, 2, 3].map((item) => item * 2).sum()
+function once = <T>(_value: T): Integer => {
+	let factor = 2
+	[1, 2, 3].map((item) => item * factor).sum()
+}
 console.log(once(true))
 
 -- three instances, a named local function given as the callback
 function three = <T>(_value: T): Integer => {
-	function double = (item: Integer): Integer => item * 2
-	[4, 5].map(double).sum() + [1].map((item) => item).sum()
+	let factor = 2
+	function double = (item: Integer): Integer => item * factor
+	[4, 5].map(double).sum() + [1].map((item) => item + factor - 2).sum()
 }
 console.log(three(1), three("y"), three(2.5))
 

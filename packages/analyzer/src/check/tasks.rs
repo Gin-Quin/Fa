@@ -796,6 +796,8 @@ impl Walker<'_> {
 				.collect();
 			self.move_arguments(n, &given, &arguments);
 		}
+		// the functions it runs read after it took its arguments (moves.rs)
+		self.refuse_reads_after_taking(n);
 		// `pool.submit(task)`: the task is stored until a worker is free, so it
 		// escapes, and its captures are copies (concurrency.md)
 		if self.builtin_path(n, callee) == Some("WorkerPool#submit")

@@ -1174,26 +1174,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		values: Vec<(fa_analyzer::ids::ParamId, TypeId)>,
 		methods: Vec<GenericMethod>,
 	) -> Result<NodeId, Error> {
-		self.note_instance_types(generics, arguments, &reprs);
-		let mut types = self.type_bindings.borrow().clone();
-		types.extend(generics.iter().copied().zip(arguments.iter().copied()));
-		let saved_types = self.type_bindings.replace(types);
-		let saved_methods = self.method_bindings.replace(
-			methods
-				.iter()
-				.filter_map(|method| {
-					generics
-						.get(method.parameter as usize)
-						.map(|&param| (param, method.clone()))
-				})
-				.collect(),
-		);
-		if values.is_empty() {
-			let result = self.instance_with_values(declaration, reprs, arguments.to_vec(), methods);
-			self.method_bindings.replace(saved_methods);
-			self.type_bindings.replace(saved_types);
-			return result;
-		}
+		// the compile-time value parameters, bound to their literals
 		let mut value_bindings = rustc_hash::FxHashMap::default();
 		for &(param, literal) in &values {
 			let Some(symbol) = self.value_parameter_symbol(declaration, param) else {
@@ -1203,9 +1184,40 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			};
 			value_bindings.insert(symbol, literal);
 		}
-		let saved = self.value_bindings.replace(value_bindings);
-		let instance = self.instance_with_values(declaration, reprs, arguments.to_vec(), methods);
-		self.value_bindings.replace(saved);
+		self.note_instance_types(generics, arguments, &reprs);
+		// A local function of an instance keeps the bindings around it and is
+		// keyed with them, as a lambda is (`lambda_instance`).
+		let local = self.inside_generic_function(declaration);
+		let mut types = self.type_bindings.borrow().clone();
+		types.extend(generics.iter().copied().zip(arguments.iter().copied()));
+		let saved_types = self.type_bindings.replace(types);
+		// the methods of the outer parameters (a recursive call replaces its own)
+		let mut selected = match local {
+			true => self.method_bindings.borrow().clone(),
+			false => Vec::new(),
+		};
+		selected.retain(|(param, _)| !generics.contains(param));
+		selected.extend(methods.iter().filter_map(|method| {
+			generics
+				.get(method.parameter as usize)
+				.map(|&param| (param, method.clone()))
+		}));
+		let saved_methods = self.method_bindings.replace(selected);
+		let saved_values = (local || !values.is_empty()).then(|| {
+			let mut bindings = match local {
+				true => self.value_bindings.borrow().clone(),
+				false => rustc_hash::FxHashMap::default(),
+			};
+			bindings.extend(value_bindings);
+			self.value_bindings.replace(bindings)
+		});
+		let instance = match local {
+			true => self.lambda_instance(declaration, &reprs),
+			false => self.instance_with_values(declaration, reprs, arguments.to_vec(), methods),
+		};
+		if let Some(saved) = saved_values {
+			self.value_bindings.replace(saved);
+		}
 		self.method_bindings.replace(saved_methods);
 		self.type_bindings.replace(saved_types);
 		instance

@@ -2099,7 +2099,8 @@ impl Walker<'_> {
 	/// callback runs. The callback, a lambda written in the call included,
 	/// joins the `closures` whose captures are checked against what was
 	/// consumed whole; a field moved out (`box.resource`) is checked here
-	/// against what the callback reads (`MEM002`).
+	/// against what the callback reads, and what the local functions it
+	/// calls capture (`MEM002`).
 	fn consume_reduce_initial(
 		&mut self,
 		callback: NodeId,
@@ -2119,10 +2120,25 @@ impl Walker<'_> {
 			return;
 		}
 		for &function in closures.iter() {
-			if let Some(read) = self.use_of_places(function, &taken) {
-				let text = self.tree.text(read.index()).to_string();
+			// what it reads itself, by place; what the local functions it
+			// calls read, by the locals they capture
+			let reached = (self.called_captures.get(&function).cloned()).unwrap_or_default();
+			let read = self.use_of_places(function, &taken).or_else(|| {
+				reached.iter().find_map(|&(symbol, _)| {
+					let place = self.places.symbol(symbol);
+					let overlaps = taken
+						.iter()
+						.any(|&taken| self.places.is_at_or_below(taken, place));
+					overlaps.then_some(function)
+				})
+			});
+			if let Some(read) = read {
+				let text = match read == function {
+					true => "a local function this callback calls".to_string(),
+					false => format!("`{}`", self.tree.text(read.index())),
+				};
 				let message = format!(
-					"`{text}` is read by the callback of `reduce`, which runs after the call took it as its initial value: its value can't be copied; give the callback what it needs another way, or move another value"
+					"{text} reads what `reduce` took as its initial value, but the callback runs after the call took it: its value can't be copied; give the callback what it needs another way, or move another value"
 				);
 				let diagnostic = self.diagnostic(&MEM002, read, message);
 				self.report_flow(diagnostic);

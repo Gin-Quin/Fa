@@ -401,6 +401,14 @@ impl Walker<'_> {
 			return;
 		};
 		let path = crate::builtins::get(builtin).path;
+		// `toArray` takes the items a `map` makes: they are not copied
+		if path == "Iterator#toArray"
+			&& let View::Call { callee, .. } = self.view(call)
+			&& let Some(receiver) = self.callee_receiver_node(callee)
+			&& matches!(self.iterator_source(receiver), Some((_, false)))
+		{
+			return;
+		}
 		if !crate::builtins::effects::copies_items(path)
 			|| !self.copies_unique(call, ty)
 			|| !self.body.flow.reachable
@@ -408,12 +416,10 @@ impl Walker<'_> {
 			return;
 		}
 		let text = self.tree.text(call.index()).to_string();
-		// the items a `map` makes too: the JavaScript targets don't destroy
-		// what an iterator chain drops or leaves on an error (design/todo.md)
 		let way_out = if path.starts_with("Pointer#") {
 			"borrow the value through `pointer.value` instead"
 		} else if path == "Iterator#toArray" {
-			"map the collection directly (`items.map(…)` owns what its callback returns), or take the items out (`pop`, `take`)"
+			"map the items (`.map(…)` owns what its callback returns), or take them out (`pop`, `take`)"
 		} else {
 			"move the whole collection instead, change it in place (`deleteWhere`, `sortInPlace`, `reverseInPlace`), or take the items out (`pop`, `take`)"
 		};

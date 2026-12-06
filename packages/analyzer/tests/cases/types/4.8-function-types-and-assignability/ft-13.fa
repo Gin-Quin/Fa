@@ -1,0 +1,47 @@
+-- A lambda given to a parameter that stores it, stored in a field or
+-- returned is called later: its function type must declare every effect of
+-- its body, as for a named function
+type Lists = { text: Array<Integer>, other: Array<Integer> }
+type Plain = (lists: Lists) => Void
+type PushOther = (lists: Lists) => Void mutates lists.other
+function keep = (action: Plain): Plain => action
+let kept = keep((lists) => { lists.other.push(1) }) -- error: E-TYPE-1
+
+-- a narrower path than the one mutated
+type PushText = (lists: Lists) => Void mutates lists.text
+function keepText = (action: PushText): PushText => action
+let wider = keepText((lists) => { lists.other.push(1) }) -- error: E-TYPE-1
+
+-- a module-level value, which a function type can't declare
+mutable counter = 0
+let counted = keep((_lists) => { counter += 1 }) -- error: E-TYPE-1
+
+-- stored in a field, returned
+type Holder = { action: Plain }
+let holder = Holder { action = (lists) => { lists.text.push(2) } } -- error: E-TYPE-1
+function make = (): Plain => (lists) => { lists.text.push(3) } -- error: E-TYPE-1
+
+-- a captured local, written by a closure that escapes
+function local = () => {
+	mutable count = 0
+	let action = keep((_lists) => {
+		count += 1 -- error: REF021
+	})
+	action(Lists { text = [], other = [] })
+	console.log(count)
+}
+
+-- an error the function type doesn't declare
+function parse = (lists: Lists): Integer throws IndexError => try lists.text[0]
+let failing = keep((lists) => { console.log(try parse(lists)) }) -- error: E-TYPE-1
+
+-- declared by the type: accepted, and a call through the kept value
+-- invalidates a reference held across it
+function keepOther = (action: PushOther): PushOther => action
+let pushOther = keepOther((lists) => { lists.other.push(1) })
+function run = () throws IndexError => {
+	mutable lists = Lists { text = [1], other = [2] }
+	use first = try lists.other[0]
+	pushOther(lists)
+	console.log(first) -- error: REF001
+}

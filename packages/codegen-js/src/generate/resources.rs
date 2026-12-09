@@ -37,8 +37,9 @@ impl Generator<'_> {
 	}
 
 	/// Whether a value is new: a literal or a call's result. Pop/take
-	/// transfer, an array's `map` and `toArray` make; get/find and a call
-	/// returning a reference still borrow. A conditional, a `catch` or a
+	/// transfer, an array's `map`, `toArray` and an iterator's `find` make
+	/// (or copy); get, a collection's `find` and a call returning a
+	/// reference still borrow. A conditional, a `catch` or a
 	/// block is new when each of its results is (`result_inputs`), a branch
 	/// that leaves aside.
 	fn is_temporary(&self, node: NodeId) -> bool {
@@ -64,7 +65,7 @@ impl Generator<'_> {
 						let path = fa_analyzer::builtins::get(id).path;
 						path.ends_with("#pop")
 							|| path.ends_with("#take")
-							|| matches!(path, "Array#map" | "Iterator#toArray")
+							|| matches!(path, "Array#map" | "Iterator#toArray" | "Iterator#find")
 					}
 					Callee::Conversion(_) => false,
 					_ => true,

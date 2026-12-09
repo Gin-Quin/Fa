@@ -15,6 +15,7 @@ import {
 	faComparator,
 	faDeleteWhere,
 	faFilterMade,
+	faFindMade,
 	FaHashMap,
 	faHeld,
 	faIndex,
@@ -257,6 +258,20 @@ describe("insert, delete, take, deleteWhere", () => {
 		expect(() => faToArray(faFilterMade([1, 2, 3].values(), failing, drop), drop)).toThrow();
 		expect(events).toEqual(["drop 2", "drop 1"]);
 		expect(faToArray([5, 6].values(), drop)).toEqual([5, 6]);
+		events.length = 0;
+		// found: the refused ones destroyed, the found one handed over
+		expect(faFindMade([1, 2, 3].values(), (value) => value === 2, drop)).toBe(2);
+		expect(events).toEqual(["drop 1"]);
+		events.length = 0;
+		expect(faFindMade([1, 2].values(), () => false, drop)).toBeUndefined();
+		expect(events).toEqual(["drop 1", "drop 2"]);
+		events.length = 0;
+		const refusing = (value) => {
+			if (value === 2) throw new Error("stop");
+			return false;
+		};
+		expect(() => faFindMade([1, 2, 3].values(), refusing, drop)).toThrow();
+		expect(events).toEqual(["drop 1", "drop 2"]);
 	});
 });
 

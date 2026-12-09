@@ -449,12 +449,8 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 					let Some(Held::Mapped(holder)) = place else {
 						return this.array_push(result, value, node, None);
 					};
-					// the array takes what the `map` made: the round no longer drops it
-					let value = this.convert(value, item, node.index())?;
-					this.push_item(array, (item_type, item), value, node, None)?;
-					this.builder
-						.build_store(holder.flag, this.context.bool_type().const_zero())?;
-					Ok(())
+					let value = this.take_made(holder, value, item, node)?;
+					this.push_item(array, (item_type, item), value, node, None)
 				})?;
 				Ok(result)
 			}
@@ -469,14 +465,17 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 					.build_store(result.pointer, super::zero_of(self.llvm_type(repr)))?;
 				let ty = self.type_of(*callback);
 				let callback = *callback;
-				self.run_iterator(receiver, |this, value, _, _, exit, mark| {
+				self.run_iterator(receiver, |this, value, place, _, exit, mark| {
 					let holds = this.call_closure(predicate, ty, &[value], callback)?;
 					let holds = this.convert(holds, Repr::Bool, callback.index())?.int();
 					let found = this.append_block("iterator_found");
 					let next = this.append_block("iterator_find_next");
 					this.builder.build_conditional_branch(holds, found, next)?;
 					this.builder.position_at_end(found);
-					let owned = this.owned_as(value, repr, None)?;
+					let owned = match place {
+						Some(Held::Mapped(holder)) => this.take_made(holder, value, repr, node)?,
+						_ => this.owned_as(value, repr, None)?,
+					};
 					this.store(result, owned, node)?;
 					this.drop_to(mark)?;
 					this.builder.build_unconditional_branch(exit)?;
@@ -567,6 +566,20 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 			}
 			_ => Err(self.unsupported(node.index(), &format!("`{path}`"))),
 		}
+	}
+
+	/// The value a `map` made, taken by the consumer as `repr`: the round
+	/// no longer drops it.
+	fn take_made(
+		&self,
+		holder: Holder<'ctx>,
+		value: Val<'ctx>,
+		repr: Repr,
+		node: NodeId,
+	) -> Result<Val<'ctx>, Error> {
+		self.builder
+			.build_store(holder.flag, self.context.bool_type().const_zero())?;
+		self.convert(value, repr, node.index())
 	}
 
 	/// `for value in iterator`: the variable designates the element, or the

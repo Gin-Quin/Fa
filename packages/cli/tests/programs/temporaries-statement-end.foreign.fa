@@ -27,6 +27,7 @@ console.log("optional", give(6)?.value)
 console.log("when", when give(9) is { Resource as resource => resource.value, else => 0 })
 let fallback = give(0)?.value ?? make(3).value
 console.log("fallback", fallback)
+console.log("reduce", [1, 2].reduce((last, number) => make(last.value + number), make(10)).value)
 console.log("end")
 -- prints: drop 50
 -- prints: generic 7
@@ -49,4 +50,8 @@ console.log("end")
 -- prints: drop 9
 -- prints: drop 3
 -- prints: fallback 3
+-- prints: drop 10
+-- prints: drop 11
+-- prints: reduce 13
+-- prints: drop 13
 -- prints: end

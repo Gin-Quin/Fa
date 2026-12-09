@@ -135,8 +135,8 @@ impl<T> AppendVec<T> {
 impl<T> Drop for AppendVec<T> {
 	fn drop(&mut self) {
 		let len = *self.len.get_mut();
-		for bucket in 0..BUCKETS {
-			let items = *self.buckets[bucket].get_mut();
+		for (bucket, items) in self.buckets.iter_mut().enumerate() {
+			let items = *items.get_mut();
 			if items.is_null() {
 				continue;
 			}

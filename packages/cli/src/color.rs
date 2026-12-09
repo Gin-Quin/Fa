@@ -146,10 +146,10 @@ mod tests {
 
 	#[test]
 	fn colors_a_rendered_error() {
-		let text = "main.fa:2:15: error[NUM010]: 200 doesn't fit\n  2 | let e: Int8 = 100 + 100\n    | \t^^^\n  note: declared here (main.fa:1:5)\n1 error\n";
+		let text = "main.fa:2:15: error[E-NUM-10]: 200 doesn't fit\n  2 | let e: Int8 = 100 + 100\n    | \t^^^\n  note: declared here (main.fa:1:5)\n1 error\n";
 		assert_eq!(
 			tagged(text),
-			"<b>main.fa:2:15: </><red>error[NUM010]:</><b> 200 doesn't fit</>\n\
+			"<b>main.fa:2:15: </><red>error[E-NUM-10]:</><b> 200 doesn't fit</>\n\
 			 <blue>  2 | </>let e: Int8 = 100 + 100\n\
 			 <blue>    | </>\t<red>^^^</>\n\
 			 \x20 <cyan>note:</> declared here (main.fa:1:5)\n\

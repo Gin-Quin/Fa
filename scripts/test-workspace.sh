@@ -5,7 +5,8 @@
 # Each binary runs alone, from its package's folder, as cargo runs it; its output is printed in one
 # block when it ends. Usage, as cargo test's: `scripts/test-workspace.sh [cargo options] [-- test arguments]`
 # (e.g. `--exclude fa-codegen-llvm`, `-- --ignored`): the options select the binaries, the test arguments are
-# given to every binary; with a target selector (`--lib`, `--test <name>`…) the doc tests run only if cargo
+# given to every binary; `-p <package>` (repeatable) runs those packages' binaries and doc tests instead of
+# the workspace's; with a target selector (`--lib`, `--test <name>`…) the doc tests run only if cargo
 # would run them. Exits with 1 if the build, any test, or any job failed or did not finish.
 set -uo pipefail
 
@@ -17,11 +18,18 @@ scratch=$(mktemp -d "${TMPDIR:-/tmp}/fa-test-workspace.XXXXXX")
 trap 'rm -rf "$scratch"' EXIT
 
 options=()
+selection=()
+workspace=
 doc=1
 while [ $# -gt 0 ] && [ "$1" != -- ]; do
 	case $1 in
-	--doc) echo 'error: run the doc tests alone with `cargo test --workspace --doc`' >&2 && exit 1 ;;
+	--doc) echo 'error: run the doc tests alone with `cargo test --doc` (and `--workspace` or `-p <package>`)' >&2 && exit 1 ;;
 	--lib | --bin* | --test* | --example* | --bench* | --all-targets) doc= ;;
+	--workspace | --all) workspace=1 && shift && continue ;;
+	-p | --package) [ $# -ge 2 ] || { echo "error: $1 needs a package name" >&2 && exit 1; }
+		selection+=(-p "$2") && shift 2 && continue ;;
+	--package=*) selection+=(-p "${1#*=}") && shift && continue ;;
+	-p*) selection+=(-p "${1#-p}") && shift && continue ;;
 	--target-dir) export CARGO_TARGET_DIR=$2 && shift 2 && continue ;;
 	--target-dir=*) export CARGO_TARGET_DIR=${1#*=} && shift && continue ;;
 	esac
@@ -29,8 +37,10 @@ while [ $# -gt 0 ] && [ "$1" != -- ]; do
 	shift
 done
 [ $# -gt 0 ] && shift
+# `--workspace` wins over `-p`, as for cargo.
+[ ${#selection[@]} -gt 0 ] && [ -z "$workspace" ] || selection=(--workspace)
 
-cargo test --workspace "${options[@]}" --no-run --message-format=json-render-diagnostics >"$scratch/build.json" || exit 1
+cargo test "${selection[@]}" "${options[@]}" --no-run --message-format=json-render-diagnostics >"$scratch/build.json" || exit 1
 target=$(cargo metadata --format-version=1 --no-deps | jq -r .target_directory)
 times="$target/test-workspace-times.tsv"
 touch "$times" "$scratch/results" "$scratch/finished"
@@ -55,7 +65,7 @@ jq -r 'select(.reason == "compiler-artifact" and .executable != null and .profil
 	  else ["--lib", "unittests " + $source] end
 	| ["-p " + $package + " " + .[0], .[1], $folder, $executable] | @tsv' "$scratch/build.json" \
 	>"$scratch/binaries.tsv" && [ -s "$scratch/binaries.tsv" ] || exit 1
-[ -z "$doc" ] || printf -- '--workspace --doc\tdoc tests\t%s\tdoc\n' "$root" >>"$scratch/binaries.tsv"
+[ -z "$doc" ] || printf -- '%s --doc\tdoc tests\t%s\tdoc\n' "${selection[*]}" "$root" >>"$scratch/binaries.tsv"
 
 # Longest recorded first, unknown ones before every known one, so a new binary never starts last.
 awk -F '\t' 'FILENAME == ARGV[1] { seconds[$1] = $2; next } { print (($1 in seconds) ? seconds[$1] : 1e9) "\t" $0 }' \
@@ -65,7 +75,7 @@ run_binary() {
 	local identity=$1 key=$2 display=$3 folder=$4 executable=$5 output="$scratch/$1.log" status start=$SECONDS
 	shift 5
 	if [ "$executable" = doc ]; then
-		cargo test --workspace "${options[@]}" --doc -- "$@" >"$output" 2>&1 </dev/null
+		cargo test "${selection[@]}" "${options[@]}" --doc -- "$@" >"$output" 2>&1 </dev/null
 	else
 		(cd "$folder" && CARGO_MANIFEST_DIR="$folder" LD_LIBRARY_PATH="$libraries" "$executable" "$@") \
 			>"$output" 2>&1 </dev/null

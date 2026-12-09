@@ -558,7 +558,7 @@ impl Generator<'_> {
 	fn object_test(&mut self, subject: &Expr, subject_type: TypeId, shape: ShapeId) -> Expr {
 		let (first, later) = self.twice(subject.clone());
 		let kind = format!("typeof {} === \"object\"", first.at(Prec::Unary));
-		let mut test = Expr::new(kind, Prec::Equality);
+		let (mut test, mut tested) = (Expr::new(kind, Prec::Equality), Vec::new());
 		for other in self.types.union_members(&subject_type).to_vec() {
 			let holds = match self.types.kind(other) {
 				TypeKind::Object(other) => {
@@ -579,7 +579,10 @@ impl Generator<'_> {
 				}
 				_ => continue,
 			};
-			test = js::binary(&test, "&&", &holds, Prec::And);
+			if !tested.contains(&holds.text) {
+				test = js::binary(&test, "&&", &holds, Prec::And);
+				tested.push(holds.text);
+			}
 		}
 		test
 	}

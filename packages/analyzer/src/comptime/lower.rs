@@ -596,12 +596,12 @@ impl<'a> Lowerer<'a> {
 					.iter()
 					.filter(|field| !types.union_members(&field.ty).contains(&TypeId::NONE))
 					.map(|field| {
-						let literal = types.is_literal_union(field.ty);
-						let test = literal.then(|| self.type_test(field.ty));
-						(
-							Arc::from(types.syms.resolve(field.name)),
-							test.unwrap_or(TypeTest::Any),
-						)
+						let test = if types.is_literal_union(field.ty) {
+							self.type_test(field.ty)
+						} else {
+							TypeTest::Any
+						};
+						(Arc::from(types.syms.resolve(field.name)), test)
 					})
 					.collect(),
 			),

@@ -10,7 +10,7 @@ watch {
 }
 watch { console.log("count {count} {names.length}") }
 export async function = () => {
-	for name in names {
+	for name in names { -- error: REF012 (also at the back-edge: design/todo.md)
 		console.log("name {name.length}")
 		stop = true
 		await std.time.sleep(1) -- error: REF012

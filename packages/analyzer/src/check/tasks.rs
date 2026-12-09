@@ -32,6 +32,7 @@ use crate::analysis::{
 	TargetSet,
 };
 use crate::builtins;
+use crate::check::reactivity::{FLUSHED, PARAMETER, REACTIVE};
 use crate::check::task_methods::{AsyncCall, AsyncCallee};
 use crate::check::{BodyCx, FnCx, Walker};
 use crate::diagnostics::codes::advanced::{
@@ -327,7 +328,8 @@ impl Walker<'_> {
 		if in_context {
 			self.forget_module_facts(n);
 			// and the pending `watch` blocks may run (reactivity.rs)
-			self.forget_reactive_facts(super::reactivity::FLUSHED);
+			// at any depth, also below the parameters, maybe bound to them
+			self.forget_reactive_facts(FLUSHED | PARAMETER);
 			self.mark_flushed_references(n);
 		}
 		ty
@@ -1762,7 +1764,7 @@ impl Walker<'_> {
 	/// The names used in the bodies of the functions, lambdas, `start do`
 	/// blocks and tests of the file (by text: a local of the same name
 	/// counts too, which only makes the analysis forget more). Empty when
-	/// the file starts no task (no `start`, no `submit`): then no other
+	/// the file has no `start`, `submit` or `watch` block: then no other
 	/// task runs its code (the other modules can't see its top level).
 	fn other_code_names(&self) -> std::collections::HashSet<String> {
 		let mut names = std::collections::HashSet::new();
@@ -1772,12 +1774,12 @@ impl Walker<'_> {
 			let view = self.view(node);
 			let inside = inside
 				|| match view {
-					View::Lambda { .. } | View::Test { .. } => true,
+					View::Lambda { .. } | View::Test { .. } | View::Watch(_) => true,
 					View::Start(operand) => matches!(self.view(operand), View::Do(_)),
 					_ => false,
 				};
 			match view {
-				View::Start(_) => starts = true,
+				View::Start(_) | View::Watch(_) => starts = true,
 				View::Access { members, .. }
 					if members
 						.last()
@@ -1824,6 +1826,11 @@ impl Walker<'_> {
 			return;
 		};
 		self.forget_facts(node, top_level);
+		// other tasks' flush points may run the `watch` blocks
+		self.mark_flushed_references(node);
+		if !top_level {
+			self.forget_reactive_facts(REACTIVE);
+		}
 	}
 
 	// ── tasks and references (A2) ─────────────────────────────────────────

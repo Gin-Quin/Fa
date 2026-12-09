@@ -1,0 +1,38 @@
+-- asynchronous: false
+-- In a blocking program (`design/async.md` A7), `start` runs the task to
+-- its end at once, as a call, and no other task runs during an `await`:
+-- neither flushes; the statements of the outermost running code do.
+state count = 0
+watch { console.log("count {count}") }
+
+async function work = () mutates count => {
+	count += 1
+	console.log("work {count}")
+}
+
+async function nested = () mutates count => {
+	let task = start work()
+	console.log("started")
+	await task
+	console.log("awaited")
+	let other = start work()
+	console.log("started again")
+	other.cancel()
+	console.log("cancelled")
+	let all = await Task.all([start work()])
+	console.log("joined {all.length}")
+}
+
+await nested()
+console.log("end")
+-- prints: count 0
+-- prints: work 1
+-- prints: started
+-- prints: awaited
+-- prints: work 2
+-- prints: started again
+-- prints: cancelled
+-- prints: work 3
+-- prints: joined 1
+-- prints: count 3
+-- prints: end

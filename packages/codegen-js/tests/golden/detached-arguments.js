@@ -1,4 +1,4 @@
-// helpers: faFormatArray, faFormatObject, FaTask, faIsError, faCancelSignal, faSched, faCancel, faEnd, faExit, FaStop, faStopMessage, faIsStackOverflow, faWriteError, faReport, faFatal, faSettle, faRunTask, faStartCall, faDetach, faLater, faMacrotask, faReady, faAlive, faYield, faWhenDone, faRunAsync
+// helpers: faFormatArray, faFormatObject, faReactive, faFlushed, FaTask, faIsError, faCancelSignal, faSched, faCancel, faEnd, faExit, FaStop, faStopMessage, faIsStackOverflow, faWriteError, faReport, faFatal, faSettle, faRunTask, faStartCall, faDetach, faLater, faMacrotask, faReady, faAlive, faYield, faWhenDone, faRunAsync
 
 const format = ($value) => faFormatObject($value, [["value", String]]);
 const format$1 = ($value) => faFormatArray($value, format);
@@ -19,7 +19,7 @@ async function main($task) {
 	faDetach(faStartCall($task, collect, ...copy$Box$array(values)));
 	const $t0 = values[0];
 	$t0.value = 2;
-	await faYield($task);
+	await faYield(faFlushed($task));
 }
 
 faRunAsync(main);

@@ -38,7 +38,7 @@
 //!   spent and the turn lasted more than 2 ms, the task goes to the tail of
 //!   the ready queue.
 
-use fa_analyzer::analysis::{Argument, AwaitKind, CallInfo, FnParam, StartInfo};
+use fa_analyzer::analysis::{Argument, AwaitKind, CallInfo, Callee, FnParam, StartInfo};
 use fa_analyzer::ids::{FileId, NodeId, SymbolId, TypeId};
 use fa_analyzer::syntax::View;
 use fa_analyzer::types::TypeKind;
@@ -84,6 +84,8 @@ const MODE_OWNS: u64 = 2;
 /// A started task its starter doesn't await at once: the boxes of the
 /// union arguments it borrows are copied for it (`initial_suspend`).
 const MODE_STARTED: u64 = 4;
+/// A task awaited at once (A15) that is not a direct call: its end flushes.
+const MODE_TASK: u64 = 8;
 
 /// The async state of a lowering.
 #[derive(Default)]
@@ -615,6 +617,22 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			)?;
 		}
 		self.record_site(&format!("{}, at its end", coroutine.name))?;
+		// a task that ends flushes, by a return or an error (a call doesn't)
+		if self.tasks.asynchronous {
+			let i32 = self.context.i32_type();
+			let task = i32.const_int(MODE_LAZY | MODE_TASK, false);
+			let task = self.builder.build_and(coroutine.mode, task, "")?;
+			let task =
+				self.builder
+					.build_int_compare(IntPredicate::NE, task, i32.const_zero(), "")?;
+			let flush = self.append_block("task_flush");
+			let finish = self.append_block("task_finish");
+			self.builder.build_conditional_branch(task, flush, finish)?;
+			self.builder.position_at_end(flush);
+			self.call_runtime("fa_reactive_flush", &[])?;
+			self.builder.build_unconditional_branch(finish)?;
+			self.builder.position_at_end(finish);
+		}
 		self.call_runtime("fa_task_finish", &[coroutine.handle.into()])?;
 		let state = self.coro_intrinsic(
 			"llvm.coro.suspend",
@@ -1908,7 +1926,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		node
 	}
 
-	/// `await operand`.
+	/// `await operand`. In an async instance, the pending `watch` blocks run
+	/// (`fa_reactive_flush`) before each wait: of a task, or of a primitive.
 	pub(crate) fn await_expression(
 		&mut self,
 		node: NodeId,
@@ -1954,6 +1973,9 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				if value.repr == Repr::Never {
 					return Ok(value);
 				}
+				if waits && !self.is_direct_start(operand) {
+					self.call_runtime("fa_reactive_flush", &[])?;
+				}
 				let (frame, owned) = self.take_task(value, operand)?;
 				if info.cancelled {
 					self.raise_if_cancelled(frame)?;
@@ -1979,6 +2001,19 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				self.raw_to_value(raw, ret, throws)
 			}
 		}
+	}
+
+	/// Whether `start f()` awaited is a direct call (A15): no flush point.
+	fn is_direct_start(&self, operand: NodeId) -> bool {
+		let View::Start(call) = self.view(operand) else {
+			return false;
+		};
+		self.analysis
+			.call(self.ungrouped(call))
+			.is_some_and(|call| {
+				matches!(call.callee, Callee::Function(declaration)
+				if self.analysis.async_summaries.get(&declaration).is_some_and(|summary| summary.suspends))
+			})
 	}
 
 	/// The task-returning operand of an `await` (A15): `start f()` runs at
@@ -2226,7 +2261,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					arguments.push(slot.pointer.into());
 				}
 			}
-			let mode = if immediate { 0 } else { MODE_LAZY };
+			let mode = if immediate { MODE_TASK } else { MODE_LAZY };
 			let frame = this.call_async(function, &arguments, mode)?;
 			if !immediate {
 				let flag = this
@@ -2453,6 +2488,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let handle = coroutine.handle;
 		match name {
 			"Task.yield" => {
+				self.call_runtime("fa_reactive_flush", &[])?;
 				self.call_runtime("fa_task_yield", &[handle.into()])?;
 				self.suspend(Some(node), |_| Ok(()))?;
 				Ok(Val::void())
@@ -2471,6 +2507,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				let milliseconds =
 					self.convert(milliseconds, Repr::Int(IntRepr::I64), argument.index())?;
 				let wait = self.words(WAIT_WORDS, "wait")?;
+				self.call_runtime("fa_reactive_flush", &[])?;
 				self.call_runtime(
 					"fa_sleep_async",
 					&[wait.into(), handle.into(), milliseconds.int().into()],
@@ -2488,7 +2525,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				let Some(info) = self.analysis.call(call).cloned() else {
 					return Err(self.unsupported(node.index(), "this `submit`"));
 				};
-				self.pool_submit(call, &info, true)
+				let value = self.pool_submit(call, &info, true);
+				self.flushed(value)
 			}
 			// std.fs, std.net (io.rs)
 			"File.readText" | "File.read" | "File.writeText" | "File.write"
@@ -2500,10 +2538,22 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				self.tasks.call_modes.insert(call, CallMode::Await);
 				let value = self.expr(call);
 				self.tasks.call_modes.remove(&call);
-				value
+				self.flushed(value)
 			}
-			_ => self.expr(call),
+			_ => {
+				let value = self.expr(call);
+				self.flushed(value)
+			}
 		}
+	}
+
+	/// The value of a worker's call, after the pending `watch` blocks run.
+	fn flushed(&mut self, value: Result<Val<'ctx>, Error>) -> Result<Val<'ctx>, Error> {
+		let value = value?;
+		if value.repr != Repr::Never {
+			self.call_runtime("fa_reactive_flush", &[])?;
+		}
+		Ok(value)
 	}
 
 	/// Branches on the result of an `fa_*_async`: `ready` at once, the
@@ -2567,6 +2617,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let Some((block, _)) = self.sync_receiver(call)? else {
 			return Ok(Val::never());
 		};
+		self.call_runtime("fa_reactive_flush", &[])?;
 		let handle = self.coroutine().expect("a coroutine").handle;
 		let wait = self.words(WAIT_WORDS, "wait")?;
 		let site = format!("Mutex.lock at {}", self.location(call.index()));
@@ -2616,6 +2667,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		if let Some(raw) = value.value {
 			self.builder.build_store(slot.pointer, raw)?;
 		}
+		self.call_runtime("fa_reactive_flush", &[])?;
 		let handle = self.coroutine().expect("a coroutine").handle;
 		let wait = self.words(WAIT_WORDS, "wait")?;
 		let site = format!("Channel.send at {}", self.location(call.index()));
@@ -2685,6 +2737,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			return Err(self.unsupported(call.index(), "this `receive`"));
 		};
 		let slot = self.alloca(item_repr, "received")?;
+		self.call_runtime("fa_reactive_flush", &[])?;
 		let handle = self.coroutine().expect("a coroutine").handle;
 		let wait = self.words(WAIT_WORDS, "wait")?;
 		let site = format!("Channel.receive at {}", self.location(call.index()));
@@ -2830,7 +2883,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			self.tasks.asynchronous && !matches!(self.frame().task, FrameTask::Blocking { .. });
 		let frame = if lazy {
 			let function = self.join_function(node, kind, item, task, ret, throws)?;
-			let mode = if immediate { 0 } else { MODE_LAZY };
+			let mode = if immediate { MODE_TASK } else { MODE_LAZY };
 			let frame = self.call_async(function, &[array.into()], mode)?;
 			if !immediate {
 				let flag = self.context.i32_type().const_zero();
@@ -3830,7 +3883,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				let function = self.load_entry(table, 1)?;
 				let mut arguments = lowered.clone();
 				let mode = if immediate {
-					0
+					MODE_TASK
 				} else {
 					MODE_LAZY | MODE_STARTED
 				};

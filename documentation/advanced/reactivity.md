@@ -123,6 +123,17 @@ A `watch` block is not an async context, and can't throw: handle errors with `ca
 
 Like a `derived` value, a `watch` block refers to the reactive values it reads, and copies the other local values it uses when it is declared. A [unique value](/advanced/memory-management#unique-values) can't be copied: the block refers to it, and it can't be moved while the block may run. A function it calls with [requirements](/advanced/requirements) receives the values provided where the block is declared, and the block can't outlive the block of code that provides them.
 
+What the compiler knows about a reactive value (its length, the member a check narrowed it to) lasts until the pending `watch` blocks may run: after a statement that writes a reactive value or declares a `watch` block, and at an `await`, check it again. A `watch` block or a `derived` value runs again after later changes, so it knows nothing about the reactive values and the unique values it refers to, only about the values it copies:
+
+```fa
+state names = ["first", "second"]
+
+watch {
+	console.log(names[0] catch _ => "no name")
+}
+names.clear()
+```
+
 ### Cleanup
 
 A `watch` block can end with a cleanup function: when its last expression is a lambda, that lambda is the cleanup. The cleanup function runs before the next execution of the block, and when the block is destroyed:
@@ -256,4 +267,6 @@ At the end of the scope of a `watch` block, or on `stop()`, the generated code c
 ### Compile-time checks
 
 The cycle check on `derived` values and the check that a `watch` block doesn't write what it reads use the static "may read" and "may write" sets of each expression, over every branch and every function it may call.
+
+The facts of the flow analysis follow the flush points without the depth rule: after any statement that may write a reactive place (a `state` value or a place below a `state` field, directly or through the effects of a call) or declares a `watch` block, and at each `await`, the facts of every reactive place are forgotten, at any depth. The body of a `watch` block or of a `derived` value starts without the facts of the reactive places and of the unique locals it refers to.
 :::

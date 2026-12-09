@@ -4,12 +4,15 @@
 //!
 //! In the walk:
 //!
-//! - a `state` value is a mutable place with no flow facts (a `watch`
-//!   block may change it between two statements); a `derived` value is
-//!   read-only (`REA010`) and hoisted, so that a cycle is reported as such;
+//! - the facts of a reactive place (a `state` value, below a `state` field)
+//!   end at each flush point: after a statement that writes one or
+//!   declares a `watch` block, and at an `await`, at any depth
+//!   ([`Walker::after_statement`]); a `derived` value is read-only
+//!   (`REA010`) and hoisted, so that a cycle is reported as such;
 //! - the value of a `derived` declaration and the body of a `watch` block
 //!   are walked as closures ([`ReactiveBody`]): they copy the locals they
-//!   capture (`REF021` on a write), and can't throw (`REA002`, `REA004`);
+//!   capture (`REF021` on a write), start without the facts of what they
+//!   refer to (they run again later), and can't throw (`REA002`, `REA004`);
 //! - `watch { … }` used as a value is a `Subscription`, move-only:
 //!   `stop()` consumes it (`MEM002` on a later use).
 //!

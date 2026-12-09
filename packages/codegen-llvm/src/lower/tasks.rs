@@ -86,6 +86,9 @@ const MODE_OWNS: u64 = 2;
 const MODE_STARTED: u64 = 4;
 /// A task awaited at once (A15) that is not a direct call: its end flushes.
 const MODE_TASK: u64 = 8;
+/// A started task lent a view its starter converted (`argument_place`): it
+/// copies the parameters it reads before its first turn (`initial_suspend`).
+const MODE_VIEWS: u64 = 16;
 
 /// The async state of a lowering.
 #[derive(Default)]
@@ -103,6 +106,8 @@ pub(crate) struct Tasks<'ctx> {
 	lowering: Option<AsyncInstance<'ctx>>,
 	/// The calls to lower as awaited or started calls.
 	call_modes: FxHashMap<NodeId, CallMode>,
+	/// The started calls that lent a view (`MODE_VIEWS`).
+	pub(crate) views: rustc_hash::FxHashSet<NodeId>,
 	/// The `Task.all`, `Task.any` and `Task.settled` coroutines made.
 	joins: FxHashMap<String, FunctionValue<'ctx>>,
 	/// The destroy functions of finished blocks, by result shape.
@@ -919,6 +924,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		&mut self,
 		params: &[FnParam],
 		by_pointer: &[bool],
+		read: &[bool],
 	) -> Result<(), Error> {
 		let Some(coroutine) = self.coroutine() else {
 			return Ok(());
@@ -930,6 +936,10 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let owns = self
 			.builder
 			.build_int_compare(IntPredicate::NE, owns, i32.const_zero(), "")?;
+		let views = i32.const_int(MODE_OWNS | MODE_VIEWS, false);
+		let views = self.builder.build_and(coroutine.mode, views, "")?;
+		let views =
+			(self.builder).build_int_compare(IntPredicate::NE, views, i32.const_zero(), "")?;
 		let flag = self.alloca(Repr::Bool, "owns_parameters")?;
 		self.builder.build_store(flag.pointer, owns)?;
 		// the box of a union argument it borrows may be its starter's
@@ -974,8 +984,9 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			{
 				// An awaited/kept task borrows the caller's place. A detached
 				// task moves what its call gave it (`give_place`, calls.rs)
-				// into a snapshot before its first suspend; a default that ran
-				// is its own already (`receive_arguments`).
+				// into a snapshot before its first suspend, and one lent a view
+				// copies what it reads; a default that ran is its own already
+				// (`receive_arguments`).
 				let given = match self.default_flag(source.pointer) {
 					Some(ran) => {
 						let bool = self.context.bool_type();
@@ -985,13 +996,14 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					}
 					None => owns,
 				};
+				let copied = if read[index] { views } else { given };
 				let owned = self.alloca(Repr::Bool, "given_parameter")?;
 				self.builder.build_store(owned.pointer, given)?;
 				let snapshot = self.alloca(source.repr, "detached_parameter")?;
 				let borrowed = self.builder.get_insert_block().expect("a block");
 				let copy = self.append_block("snapshot_parameter");
 				let join = self.append_block("parameter_ready");
-				self.builder.build_conditional_branch(given, copy, join)?;
+				self.builder.build_conditional_branch(copied, copy, join)?;
 				self.builder.position_at_end(copy);
 				let value = self.load(source)?;
 				self.builder
@@ -1819,6 +1831,11 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		)
 	}
 
+	/// The mode of a call started lazily: `MODE_VIEWS` when it lent a view.
+	fn started_mode(&mut self, node: NodeId) -> u64 {
+		MODE_LAZY | MODE_STARTED | (MODE_VIEWS * u64::from(self.tasks.views.remove(&node)))
+	}
+
 	/// Whether the call `node` is started detached: its task owns its
 	/// arguments (`MODE_OWNS`), taken at the call (`calls.rs`).
 	pub(crate) fn is_detached_start(&self, node: NodeId) -> bool {
@@ -1891,7 +1908,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					} else if detached {
 						MODE_LAZY | MODE_OWNS
 					} else {
-						MODE_LAZY | MODE_STARTED
+						this.started_mode(node)
 					};
 					let frame = this.call_async(instance, arguments, mode)?;
 					if !immediate {
@@ -3885,7 +3902,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				let mode = if immediate {
 					MODE_TASK
 				} else {
-					MODE_LAZY | MODE_STARTED
+					self.started_mode(node)
 				};
 				arguments.push(self.context.i32_type().const_int(mode, false).into());
 				let call = self

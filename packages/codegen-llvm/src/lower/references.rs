@@ -611,6 +611,9 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		if place.repr == repr || self.same_layout(place.repr, repr) {
 			return Ok((place.pointer, None));
 		}
+		if self.is_started_call(call) {
+			self.tasks.views.insert(call);
+		}
 		// an element of a columnar: gathered, then scattered back
 		if let Repr::Row(_) = place.repr {
 			let view = self.alloca(repr, "view")?;

@@ -1,0 +1,141 @@
+-- A started task given a place converted to its parameter's type (a
+-- `String` given to `String?`) reads its own view of it, at its first turn
+
+async function describe = (text: String?): String => {
+	await Task.yield()
+	"{text ?? "none"}"
+}
+
+-- started in a loop from one call site, directly
+async function direct = (): String => {
+	let texts = ["t0", "t1", "t2"]
+	mutable tasks: Array<Task<String>> = []
+	for index in 0..3 {
+		tasks.push(start describe(texts[index]))
+	}
+	"{await tasks.take(0)} {await tasks.take(0)} {await tasks.take(0)}"
+}
+console.log(await direct())
+
+-- and through a function value
+async function through = (callback: async (text: String?) => String): String => {
+	let texts = ["v0", "v1", "v2"]
+	mutable tasks: Array<Task<String>> = []
+	for index in 0..3 {
+		tasks.push(start callback(texts[index]))
+	}
+	"{await tasks.take(0)} {await tasks.take(0)} {await tasks.take(0)}"
+}
+console.log(await through(describe))
+
+-- handed back to the caller of the starter
+async function launch = (text: String): Task<String> => {
+	await Task.yield()
+	start describe(text)
+}
+async function escaping = (): String => {
+	let text = "e{1}"
+	let task = await launch(text)
+	let seed = 7
+	let noise = [
+		"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa{seed}",
+		"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb{seed}",
+		"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee{seed}",
+	]
+	"launched {noise.length} {await task}"
+}
+console.log(await escaping())
+
+-- a record given to an optional parameter
+type Point = { x: Integer, label: String }
+async function measure = (point: Point?): String => {
+	await Task.yield()
+	"{point?.label ?? "none"}"
+}
+async function points = (): String => {
+	let all = [Point { x = 1, label = "p{1}" }, Point { x = 2, label = "p{2}" }]
+	mutable tasks: Array<Task<String>> = []
+	for index in 0..2 {
+		tasks.push(start measure(all[index]))
+	}
+	"{await tasks.take(0)} {await tasks.take(0)}"
+}
+console.log(await points())
+
+-- a string given to a union parameter
+async function shown = (value: String | Integer): String => {
+	await Task.yield()
+	"{value}"
+}
+async function unions = (): String => {
+	let texts = ["u0", "u1", "u2"]
+	mutable tasks: Array<Task<String>> = []
+	for index in 0..3 {
+		tasks.push(start shown(texts[index]))
+	}
+	"{await tasks.take(0)} {await tasks.take(0)} {await tasks.take(0)}"
+}
+console.log(await unions())
+
+-- beside a parameter whose default runs in the task
+async function labeled = (text: String?, label: String = "l{9}"): String => {
+	await Task.yield()
+	"{text ?? "none"} {label}"
+}
+async function defaults = (): String => {
+	let texts = ["d0", "d1"]
+	mutable tasks: Array<Task<String>> = []
+	for index in 0..2 {
+		tasks.push(start labeled(texts[index]))
+		tasks.push(start labeled(texts[index], texts[index]))
+	}
+	"{await tasks.take(0)} {await tasks.take(0)} {await tasks.take(0)} {await tasks.take(0)}"
+}
+console.log(await defaults())
+
+-- a started task still changes the place it is given
+type Counter = { label: String, count: Integer }
+async function bump = (counter: Counter): Void mutates counter => {
+	await Task.yield()
+	counter.count += 1
+}
+async function changed = (): Integer => {
+	mutable counter = Counter { label = "c{1}", count = 1 }
+	let task = start bump(counter)
+	await task
+	counter.count
+}
+console.log(await changed())
+
+-- and async lambdas that change a parameter, lent a view for another, their
+-- effect written or inferred
+type Callback = async (counter: Counter, text: String?) => Void mutates counter
+async function counted = (callback: Callback): String => {
+	mutable counter = Counter { label = "c{1}", count = 1 }
+	let texts = ["a{1}", "bb{2}"]
+	mutable result = ""
+	for index in 0..2 {
+		let task = start callback(counter, texts[index])
+		await task
+		result += "{counter.count};"
+	}
+	result
+}
+console.log(await counted(async (counter: Counter, text: String?): Void mutates counter => {
+	await Task.yield()
+	counter.count += (text ?? "").length
+}))
+console.log(await counted(async (counter, text) => {
+	await Task.yield()
+	counter.count += (text ?? "").length
+}))
+
+-- prints: t0 t1 t2
+-- prints: v0 v1 v2
+-- prints: launched 3 e1
+-- prints: p1 p2
+-- prints: u0 u1 u2
+-- prints: d0 l9 d0 d0 d1 l9 d1 d1
+-- prints: 2
+-- prints: 3;6;
+-- prints: 3;6;

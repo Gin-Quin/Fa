@@ -33,7 +33,7 @@ use crate::diagnostics::codes::advanced::{
 use crate::effects::{covers_any, normalized_set, path_text, set_covers};
 use crate::flow::{Identity, PlaceRoot, Step};
 use crate::ids::{EffectSetId, NodeId, PathId, PlaceId, SymbolId, TypeId};
-use crate::symbols::{Resolution, ScopeKind, SymbolKind};
+use crate::symbols::{DeclState, Resolution, ScopeKind, SymbolKind};
 use crate::syntax::{self, ArithOp, View};
 use crate::types::relate::Mode;
 use crate::types::{CollKind, ConstValue, PathRoot, PathStep, TypeFlags, TypeKind};
@@ -61,6 +61,38 @@ pub struct EffectEntry {
 	/// What the effect may assign, wherever a call replays it: what was
 	/// loaded from there before is stale (`Walker::assign_held`).
 	pub assigns: Assigns,
+}
+
+/// What a function names that a call of it may use besides its arguments
+/// (`Walker::function_module_uses`).
+#[derive(Clone, Debug, Default)]
+pub struct ModuleUses {
+	/// The module-level `mutable` values it names.
+	pub values: Vec<SymbolId>,
+	/// The functions of this file it names.
+	pub callees: Vec<NodeId>,
+}
+
+/// The module-level values a function reaches (`Walker::module_values_used`).
+#[derive(Clone, Debug, Default)]
+pub struct ReachedValues {
+	/// Those of the analyzed functions it reaches.
+	pub values: Vec<SymbolId>,
+	/// The lowest function being analyzed it reaches, as its position on
+	/// `Walker::decl_stack` and its symbol: what it and the functions above
+	/// it have named so far (`Walker::module_names`) is reached too, while
+	/// it is still analyzed.
+	pub analyzing: Option<(usize, SymbolId)>,
+}
+
+/// The names of a function while it is analyzed (`Walker::record_module_name`).
+#[derive(Clone, Debug, Default)]
+pub struct NamesWhileAnalyzed {
+	/// The resolutions that may designate a module-level value or a function.
+	pub resolutions: rustc_hash::FxHashSet<Resolution>,
+	/// The module-level values they reach, with those of the functions
+	/// analyzed from it (`Walker::module_function_analyzed`).
+	pub values: rustc_hash::FxHashSet<SymbolId>,
 }
 
 /// What an effect may assign, for the references held across it.
@@ -1896,7 +1928,7 @@ impl Walker<'_> {
 				// a lambda's changes of its items, the receiver's (`lambda_argument_effects`)
 				let mut arguments = info.arguments.clone();
 				arguments.extend(receiver.map(|_| Argument::Receiver(callee)));
-				for (path, invalidates) in self.lambda_argument_effects(&arguments) {
+				for (path, invalidates) in self.lambda_argument_effects(&arguments, &[]) {
 					let call = (n, name.as_str());
 					for (place, base, argument) in
 						self.substitute_effect_places(path, &arguments, receiver, call)
@@ -1924,9 +1956,19 @@ impl Walker<'_> {
 			Callee::Function(_) | Callee::Value => {
 				let mut paths = self.s.types.effect_paths(sig_effects);
 				let declared = paths.len();
-				paths.extend(self.lambda_argument_effects(&info.arguments));
+				// the module-level values the callee may pass a lambda argument
+				let lambda_given = info.arguments.iter().any(|argument| {
+					matches!(argument, Argument::Given(value)
+						if self.lambda_effects.contains_key(&self.strip_groups(*value)))
+				});
+				let used = match info.callee {
+					_ if !lambda_given => Vec::new(),
+					Callee::Function(declaration) => self.module_values_used(declaration),
+					_ => self.external_module_values(callee),
+				};
+				paths.extend(self.lambda_argument_effects(&info.arguments, &used));
 				// the declared type of each path, in the callee
-				let callee_params: Vec<TypeId> = match info.callee {
+				let mut callee_params: Vec<TypeId> = match info.callee {
 					Callee::Function(declaration) => self
 						.a
 						.functions
@@ -1950,9 +1992,19 @@ impl Walker<'_> {
 						_ => Vec::new(),
 					},
 				};
+				// a variadic parameter's paths, seen from each value given
+				for (argument, param) in info.arguments.iter().zip(&mut callee_params) {
+					if let Argument::Variadic(_) = argument {
+						*param = self.array_item(*param);
+					}
+				}
 				let mut path_types: Vec<Option<TypeId>> = Vec::new();
+				let mut value_paths: Vec<PathId> = Vec::new();
 				for &(path, _) in &paths {
-					path_types.push(self.path_type(path, &callee_params));
+					let value_path =
+						(self.variadic_value_path(path, &info.arguments)).unwrap_or(path);
+					path_types.push(self.path_type(value_path, &callee_params));
+					value_paths.push(value_path);
 				}
 				let mut refused: Vec<PlaceId> = Vec::new();
 				let mut checked: Vec<PlaceId> = Vec::new();
@@ -1970,8 +2022,8 @@ impl Walker<'_> {
 							.iter()
 							.any(|bound| bound.formal.is_none() && bound.place == place)
 						{
-							let keeps_root =
-								!invalidates || !self.s.types.path_data(path).1.is_empty();
+							let keeps_root = !invalidates
+								|| !self.s.types.path_data(value_paths[position]).1.is_empty();
 							bound_protections
 								.entry((place, argument))
 								.and_modify(|old| *old &= keeps_root)
@@ -2010,10 +2062,15 @@ impl Walker<'_> {
 						}
 						// a `readonly` field the callee writes (structural.rs)
 						if let Some(declared) = path_types[position] {
-							self.check_readonly_written(argument, path, declared, &name);
+							self.check_readonly_written(
+								argument,
+								value_paths[position],
+								declared,
+								&name,
+							);
 						}
 						// a collection that owner fields point into (relations.rs)
-						let (data, steps) = self.s.types.path_data(path);
+						let (data, steps) = self.s.types.path_data(value_paths[position]);
 						// a callee may assign what it mutates, and any place below
 						// it; a parameter itself is never replaced (`EFF006`)
 						let bare =
@@ -2166,14 +2223,40 @@ impl Walker<'_> {
 	/// of the call): on every argument accepted as the parameter, the same
 	/// path; on one that may hold a value accepted as it, the whole argument.
 	/// Those its function type declares are effects of the callee's calls.
-	fn lambda_argument_effects(&mut self, arguments: &[Argument]) -> Vec<(PathId, bool)> {
-		let types: Vec<Option<TypeId>> = (arguments.iter())
-			.map(|argument| match argument {
-				Argument::Given(node) => Some(self.type_of(*node)),
-				Argument::Receiver(callee) => self.callee_receiver_type(*callee),
-				_ => None,
-			})
-			.collect();
+	/// The module-level values the callee uses (`used`) may be passed too.
+	fn lambda_argument_effects(
+		&mut self,
+		arguments: &[Argument],
+		used: &[SymbolId],
+	) -> Vec<(PathId, bool)> {
+		// each value the callee may pass: its root, its type, and whether
+		// it is an item of the parameter (a variadic one's)
+		let mut types: Vec<(PathRoot, TypeId, bool)> = Vec::new();
+		for (position, argument) in (0..).zip(arguments) {
+			let root = PathRoot::Param(position);
+			match argument {
+				Argument::Given(node) => types.push((root, self.type_of(*node), false)),
+				Argument::Receiver(callee) => {
+					types.extend((self.callee_receiver_type(*callee)).map(|ty| (root, ty, false)))
+				}
+				// a spread passes the items of its collection
+				Argument::Variadic(values) => types.extend(values.iter().map(|&value| {
+					let ty = match self.view(value) {
+						View::Spread(source) => match self.s.types.kind(self.type_of(source)) {
+							TypeKind::Collection(_, item, _) => item,
+							_ => self.type_of(source),
+						},
+						_ => self.type_of(value),
+					};
+					(root, ty, true)
+				})),
+				_ => {}
+			}
+		}
+		for &symbol in used {
+			let root = PathRoot::ModuleValue(self.module_key(symbol));
+			types.push((root, self.a.symbols.symbol(symbol).ty, false));
+		}
 		let mut paths = Vec::new();
 		for argument in arguments {
 			let Argument::Given(value) = argument else {
@@ -2201,10 +2284,7 @@ impl Walker<'_> {
 				let Some(&param) = params.get(index as usize) else {
 					continue;
 				};
-				for (position, &ty) in types.iter().enumerate() {
-					let Some(ty) = ty else {
-						continue;
-					};
+				for &(root, ty, item) in &types {
 					// the argument itself first, then what it holds
 					let mut parts = Vec::new();
 					self.s.types.holds(ty, TypeFlags::empty(), &mut |part| {
@@ -2216,18 +2296,54 @@ impl Walker<'_> {
 					let types = &mut self.s.types;
 					let mut accepts = |part| types.assignable(part, param, Mode::Read).is_ok();
 					let itself = accepts(ty);
-					let holds = itself && recursive || parts.into_iter().skip(1).any(accepts);
-					let steps = match (itself, holds) {
-						(true, false) => &steps[..],
-						(_, true) => &[],
+					let mut holds = itself && recursive || parts.into_iter().skip(1).any(accepts);
+					// a variadic value the parameter may hold (the callee's array)
+					if item && !itself && !holds {
+						let mut inner = Vec::new();
+						types.holds(param, TypeFlags::empty(), &mut |part| {
+							inner.push(part);
+							false
+						});
+						holds = (inner.into_iter().skip(1))
+							.any(|part| types.assignable(ty, part, Mode::Read).is_ok());
+					}
+					let mut steps = match (itself, holds) {
+						(true, false) => steps.clone(),
+						(_, true) => Vec::new(),
 						(false, false) => continue,
 					};
-					let root = PathRoot::Param(position as u16);
-					paths.push((self.s.types.path(root, steps), invalidates));
+					if item {
+						steps.insert(0, PathStep::All);
+					}
+					paths.push((self.s.types.path(root, &steps), invalidates));
 				}
 			}
 		}
+		// the values of a variadic argument share their parameter's paths
+		paths.sort_unstable();
+		paths.dedup();
 		paths
+	}
+
+	/// A callee's path on its variadic parameter as the path of each value
+	/// given (`all[..].other` is the value's `other`, `all` the whole value),
+	/// `None` for the array's own length (it is the callee's); any other
+	/// path unchanged.
+	fn variadic_value_path(&mut self, path: PathId, arguments: &[Argument]) -> Option<PathId> {
+		let (data, steps) = self.s.types.path_data(path);
+		match data.root {
+			PathRoot::Param(index)
+				if matches!(arguments.get(index as usize), Some(Argument::Variadic(_))) =>
+			{
+				if let Some(PathStep::Length | PathStep::Size | PathStep::Capacity) = steps.first()
+				{
+					return None;
+				}
+				let steps = steps.get(1..).unwrap_or_default().to_vec();
+				Some(self.s.types.path(data.root, &steps))
+			}
+			_ => Some(path),
+		}
 	}
 
 	/// The effects of a closure (a local function by declaration, a
@@ -2531,84 +2647,180 @@ impl Walker<'_> {
 	}
 
 	/// The module-level `mutable` values the function declared at
-	/// `declaration` uses, directly or through the functions it calls.
-	fn module_values_used(&mut self, declaration: NodeId) -> Vec<SymbolId> {
-		self.file_module_values()
-			.get(&declaration)
-			.cloned()
-			.unwrap_or_default()
+	/// `declaration` uses, directly or through the functions it calls (a
+	/// fact published in the file's interface): the union of what each
+	/// function it reaches names (`function_module_uses`), kept once every
+	/// one of them is analyzed.
+	pub(crate) fn module_values_used(&mut self, declaration: NodeId) -> Vec<SymbolId> {
+		let mut values = Vec::new();
+		let mut analyzing: Option<(usize, SymbolId)> = None;
+		let mut lowest = |found: Option<(usize, SymbolId)>| {
+			if found.is_some_and(|(level, _)| analyzing.is_none_or(|(lowest, _)| level < lowest)) {
+				analyzing = found;
+			}
+		};
+		let mut seen = rustc_hash::FxHashSet::from_iter([declaration]);
+		let mut work = vec![declaration];
+		while let Some(function) = work.pop() {
+			if let Some(reached) = self.module_values_reached.get(&function)
+				&& reached
+					.analyzing
+					.is_none_or(|(level, symbol)| self.decl_stack.get(level) == Some(&symbol))
+			{
+				values.extend_from_slice(&reached.values);
+				lowest(reached.analyzing);
+				continue;
+			}
+			// a function being analyzed (a recursive call): what it and the
+			// functions analyzed from it have named so far
+			if !self.function_module_uses(function) {
+				let symbol = self.a.symbols.symbol_of_decl(function);
+				let level = (self.decl_stack.iter()).position(|&entry| Some(entry) == symbol);
+				lowest(level.zip(symbol));
+				continue;
+			}
+			let uses = &self.module_uses[&function];
+			values.extend_from_slice(&uses.values);
+			work.extend(
+				uses.callees
+					.iter()
+					.copied()
+					.filter(|&callee| seen.insert(callee)),
+			);
+		}
+		values.sort_unstable();
+		values.dedup();
+		let reached = ReachedValues {
+			values: values.clone(),
+			analyzing,
+		};
+		self.module_values_reached.insert(declaration, reached);
+		if let Some((level, _)) = analyzing {
+			for &symbol in &self.decl_stack[level..] {
+				let function = self.a.symbols.symbol(symbol).decl_node;
+				values.extend(
+					self.module_names
+						.get(&function)
+						.into_iter()
+						.flat_map(|names| &names.values),
+				);
+			}
+			values.sort_unstable();
+			values.dedup();
+		}
+		values
 	}
 
-	/// The module-level `mutable` values each function of the file uses,
-	/// directly or through the functions it calls, by declaration: one fact
-	/// per function, computed once for the file (and published in its
-	/// interface). One pass over the tree gives each function its direct
-	/// uses and the functions it names (a nested function's are its
-	/// enclosing functions' too); a worklist then carries the uses of each
-	/// function to its callers until nothing changes (sets only grow, so
-	/// recursion needs no special case).
-	pub(crate) fn file_module_values(&mut self) -> &rustc_hash::FxHashMap<NodeId, Vec<SymbolId>> {
-		if self.module_values_used.is_none() {
-			let mut uses: rustc_hash::FxHashMap<NodeId, Vec<SymbolId>> =
-				rustc_hash::FxHashMap::default();
-			let mut callees: Vec<(NodeId, NodeId)> = Vec::new();
-			let mut external: Vec<(NodeId, crate::ids::DeclKey)> = Vec::new();
-			let mut enclosing: Vec<(NodeId, usize)> = Vec::new();
-			let mut stack = vec![NodeId::new(self.tree.root)];
-			while let Some(node) = stack.pop() {
-				while enclosing
-					.last()
-					.is_some_and(|&(_, depth)| stack.len() < depth)
-				{
-					enclosing.pop();
-				}
-				if let Some(symbol) = self.a.symbols.symbol_of_decl(node)
-					&& self.a.symbols.symbol(symbol).kind == SymbolKind::Function
-				{
-					uses.entry(node).or_default();
-					enclosing.push((node, stack.len()));
-				}
-				if let Resolution::Local(symbol) = self.a.resolution(node)
-					&& !self
-						.a
-						.has_flags(node, crate::analysis::NodeFlags::TYPE_EXPR)
-				{
+	/// What the function declared at `function` names, its nested functions
+	/// included (`Walker::module_uses`), from a walk of its tree once it is
+	/// analyzed: the module-level `mutable` values (those another file's
+	/// functions it calls use, from their interface), and the functions of
+	/// this file it calls. `false` while it isn't analyzed yet.
+	fn function_module_uses(&mut self, function: NodeId) -> bool {
+		if self.module_uses.contains_key(&function) {
+			return true;
+		}
+		let analyzed = (self.a.symbols.symbol_of_decl(function))
+			.is_some_and(|symbol| self.a.symbols.symbol(symbol).state == DeclState::Done);
+		if !analyzed {
+			return false;
+		}
+		let mut resolutions = Vec::new();
+		let mut stack = vec![function];
+		while let Some(node) = stack.pop() {
+			stack.extend(syntax::children(&self.tree, node));
+			if !self
+				.a
+				.has_flags(node, crate::analysis::NodeFlags::TYPE_EXPR)
+			{
+				resolutions.push(self.a.resolution(node));
+			}
+		}
+		let (values, callees) = self.module_uses_of(resolutions);
+		self.module_uses
+			.insert(function, ModuleUses { values, callees });
+		true
+	}
+
+	/// Records a name resolved in the function being analyzed (the innermost
+	/// on `decl_stack`), when it may designate a module-level value or a
+	/// function, with the values it reaches: what a call of a function being
+	/// analyzed may use (`module_values_used`).
+	pub(crate) fn record_module_name(&mut self, resolution: Resolution) {
+		let named = match resolution {
+			Resolution::Local(symbol) => matches!(
+				self.a.symbols.symbol(symbol).kind,
+				SymbolKind::Mutable | SymbolKind::Function
+			),
+			Resolution::External(_) => true,
+			_ => false,
+		};
+		let Some(function) = named.then(|| self.analyzed_function()).flatten() else {
+			return;
+		};
+		let names = self.module_names.entry(function).or_default();
+		if !names.resolutions.insert(resolution) {
+			return;
+		}
+		let (mut values, callees) = self.module_uses_of(vec![resolution]);
+		for callee in callees {
+			if self.function_module_uses(callee) {
+				values.extend(self.module_values_used(callee));
+			}
+		}
+		let names = self.module_names.entry(function).or_default();
+		names.values.extend(values);
+	}
+
+	/// The innermost function being analyzed, by declaration.
+	fn analyzed_function(&self) -> Option<NodeId> {
+		(self.decl_stack.iter().rev())
+			.find(|&&symbol| self.a.symbols.symbol(symbol).kind == SymbolKind::Function)
+			.map(|&symbol| self.a.symbols.symbol(symbol).decl_node)
+	}
+
+	/// A function analyzed: what it reached stays reached by the function
+	/// whose analysis led to it (it names it), while that one is analyzed.
+	pub(crate) fn module_function_analyzed(&mut self, function: NodeId) {
+		let Some(names) = self.module_names.remove(&function) else {
+			return;
+		};
+		if let Some(parent) = self.analyzed_function() {
+			let parent = self.module_names.entry(parent).or_default();
+			parent.values.extend(names.values);
+		}
+	}
+
+	/// The module-level `mutable` values and the functions of this file
+	/// these resolutions name (a function of another file: the values its
+	/// interface says it uses).
+	fn module_uses_of(&mut self, resolutions: Vec<Resolution>) -> (Vec<SymbolId>, Vec<NodeId>) {
+		let (mut values, mut callees) = (Vec::new(), Vec::new());
+		let mut external: Vec<crate::ids::DeclKey> = Vec::new();
+		for resolution in resolutions {
+			match resolution {
+				Resolution::Local(symbol) => {
 					let data = self.a.symbols.symbol(symbol);
-					// a declaration of another file: a `mutable` value, or a
-					// function, with what its interface says it uses
-					let named = matches!(data.kind, SymbolKind::Mutable | SymbolKind::Function);
-					if !named {
-						stack.extend(syntax::children(&self.tree, node));
+					if !matches!(data.kind, SymbolKind::Mutable | SymbolKind::Function) {
 						continue;
 					}
+					let (kind, decl_node) = (data.kind, data.decl_node);
 					let other_file = self.proxy_decl(symbol).and_then(|(module, decl)| {
 						let declared = self.s.interface(module)?.declared.get(&decl)?;
 						Some((declared.kind, declared.values_used.clone()))
 					});
-					let value = match &other_file {
-						Some((kind, _)) => *kind == SymbolKind::Mutable,
-						None => data.kind == SymbolKind::Mutable && self.is_module_level(symbol),
-					};
-					let other_file = other_file
-						.filter(|(kind, _)| *kind == SymbolKind::Function)
-						.map(|(_, keys)| keys);
-					for &(function, _) in &enclosing {
-						if value {
-							uses.entry(function).or_default().push(symbol);
-						} else if let Some(keys) = &other_file {
-							external.extend(keys.iter().map(|&key| (function, key)));
-						} else if data.kind == SymbolKind::Function && data.decl_node != function {
-							callees.push((function, data.decl_node));
+					match other_file {
+						Some((SymbolKind::Mutable, _)) => values.push(symbol),
+						Some((SymbolKind::Function, keys)) => external.extend(keys),
+						Some(_) => {}
+						None if kind == SymbolKind::Mutable && self.is_module_level(symbol) => {
+							values.push(symbol);
 						}
+						None if kind == SymbolKind::Function => callees.push(decl_node),
+						None => {}
 					}
 				}
-				// a name of another file of the package: a `mutable` value, or a
-				// function, with what its interface says it uses
-				if let Resolution::External(key) = self.a.resolution(node)
-					&& !self
-						.a
-						.has_flags(node, crate::analysis::NodeFlags::TYPE_EXPR)
-				{
+				Resolution::External(key) => {
 					let module = self.s.types.decl_key_data(key).module;
 					let found = self.s.interface(module).and_then(|interface| {
 						let declared = interface.declared.get(&interface.keys.get(&key)?.node)?;
@@ -2618,47 +2830,19 @@ impl Walker<'_> {
 							_ => None,
 						}
 					});
-					for &(function, _) in &enclosing {
-						external.extend(found.iter().flatten().map(|&key| (function, key)));
-					}
+					external.extend(found.into_iter().flatten());
 				}
-				stack.extend(syntax::children(&self.tree, node));
+				_ => {}
 			}
-			for (function, key) in external {
-				let value = match self.module_values.get(&key) {
-					Some(&symbol) => Some(symbol),
-					None => self.module_value_proxy(key),
-				};
-				uses.entry(function).or_default().extend(value);
-			}
-			let mut callers: rustc_hash::FxHashMap<NodeId, Vec<NodeId>> =
-				rustc_hash::FxHashMap::default();
-			for (caller, callee) in callees {
-				callers.entry(callee).or_default().push(caller);
-			}
-			for list in uses.values_mut() {
-				list.sort_unstable();
-				list.dedup();
-			}
-			let mut work: Vec<NodeId> = uses.keys().copied().collect();
-			while let Some(callee) = work.pop() {
-				let Some(added) = uses.get(&callee).filter(|list| !list.is_empty()).cloned() else {
-					continue;
-				};
-				for &caller in callers.get(&callee).into_iter().flatten() {
-					let list = uses.entry(caller).or_default();
-					let before = list.len();
-					list.extend(added.iter().copied());
-					list.sort_unstable();
-					list.dedup();
-					if list.len() != before {
-						work.push(caller);
-					}
-				}
-			}
-			self.module_values_used = Some(uses);
 		}
-		self.module_values_used.as_ref().expect("computed above")
+		for key in external {
+			let value = match self.module_values.get(&key) {
+				Some(&symbol) => Some(symbol),
+				None => self.module_value_proxy(key),
+			};
+			values.extend(value);
+		}
+		(values, callees)
 	}
 
 	/// What a callee uses besides its arguments: the places the call changes,
@@ -2895,7 +3079,7 @@ impl Walker<'_> {
 		call: (NodeId, &str),
 	) -> Vec<(PlaceId, PlaceId, NodeId)> {
 		let (data, steps) = self.s.types.path_data(path);
-		let steps = steps.to_vec();
+		let mut steps = steps.to_vec();
 		let tree = Arc::clone(&self.tree);
 		let argument_node = |index: usize| -> Option<NodeId> {
 			match arguments.get(index)? {
@@ -2907,27 +3091,58 @@ impl Walker<'_> {
 				_ => None,
 			}
 		};
-		let (bases, node) = match data.root {
-			PathRoot::Param(index) => {
-				let Some(node) = argument_node(index as usize) else {
-					return Vec::new();
-				};
-				let place = match arguments.get(index as usize) {
-					Some(Argument::Receiver(callee)) => self.callee_receiver_places(*callee),
-					_ => self.evaluated_origins(node).places.clone(),
-				};
-				(place, node)
-			}
+		let with = |places: Vec<PlaceId>, node| places.into_iter().map(move |place| (place, node));
+		let bases: Vec<(PlaceId, NodeId)> = match data.root {
+			PathRoot::Param(index) => match arguments.get(index as usize) {
+				// the array the callee receives is its own: its items are the
+				// values given, a spread's the items of its collection
+				Some(Argument::Variadic(values)) => {
+					let Some(value_path) = self.variadic_value_path(path, arguments) else {
+						return Vec::new();
+					};
+					steps = self.s.types.path_data(value_path).1.to_vec();
+					let mut bases = Vec::new();
+					for &value in values {
+						match self.view(value) {
+							View::Spread(source) => {
+								let items = Step::Index(Identity::Unknown);
+								for place in self.evaluated_origins(source).places.clone() {
+									bases.push((self.places.child(place, items), source));
+								}
+							}
+							_ => bases
+								.extend(with(self.evaluated_origins(value).places.clone(), value)),
+						}
+					}
+					// the array changed whole changes no value that can't change
+					if steps.is_empty() {
+						bases.retain(|&(base, _)| {
+							!(self.place_type(base)).is_some_and(|ty| self.is_primitive(ty))
+						});
+					}
+					bases
+				}
+				Some(Argument::Receiver(callee)) => {
+					let Some(node) = argument_node(index as usize) else {
+						return Vec::new();
+					};
+					with(self.callee_receiver_places(*callee), node).collect()
+				}
+				Some(Argument::Given(node)) => {
+					with(self.evaluated_origins(*node).places.clone(), *node).collect()
+				}
+				_ => return Vec::new(),
+			},
 			PathRoot::SelfParam => {
 				let Some(node) = argument_node(0).or(receiver) else {
 					return Vec::new();
 				};
 				// `a.b.method()`: the receiver is `a.b`, not `a`
-				let place = match arguments.first() {
+				let places = match arguments.first() {
 					Some(Argument::Receiver(callee)) => self.callee_receiver_places(*callee),
 					_ => self.evaluated_origins(node).places.clone(),
 				};
-				(place, node)
+				with(places, node).collect()
 			}
 			PathRoot::ModuleValue(key) => {
 				let symbol = match self.module_values.get(&key) {
@@ -2938,17 +3153,17 @@ impl Walker<'_> {
 						None => return Vec::new(),
 					},
 				};
-				(self.symbol_places(symbol), receiver.unwrap_or(NodeId(0)))
+				with(self.symbol_places(symbol), receiver.unwrap_or(NodeId(0))).collect()
 			}
 			PathRoot::Requirement(index) => {
 				let provider = self.call_providers.get(index as usize).copied().flatten();
 				let places = self.mutated_requirement_places(call.0, call.1, provider);
-				(places, call.0)
+				with(places, call.0).collect()
 			}
 		};
 		bases
 			.into_iter()
-			.map(|base| {
+			.map(|(base, node)| {
 				let mut place = base;
 				for &step in &steps {
 					let step = match step {

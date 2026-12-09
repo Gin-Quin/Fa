@@ -1,0 +1,15 @@
+-- The module-level values a function uses are known whatever the order the functions are analyzed in: `early()`, called first, analyzes `early` and `clearOne` before `readsShared` (variadic-module-effects, 2026-12-09)
+type Lists = { text: Array<Integer>, other: Array<Integer> }
+function clearOne = (lists: Lists) mutates lists => lists.other.clear()
+function early = () => {
+	mutable lists = Lists { text = [1], other = [2] }
+	clearOne(lists)
+}
+mutable shared = Lists { text = [1], other = [2] }
+function readsShared = (lists: Lists) mutates lists => {
+	lists.other.clear()
+	console.log(shared.other.length)
+}
+function aliasing = () mutates shared => readsShared(shared) -- error: REF013
+early()
+aliasing()

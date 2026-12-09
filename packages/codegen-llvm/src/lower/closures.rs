@@ -373,7 +373,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			.get(&node)
 			.is_some_and(|info| !info.generics.is_empty() && info.declaration.is_none())
 		{
-			return self.generic_lambda_value(node);
+			return self.generic_lambda_value(node, node);
 		}
 		let key = if self.functions.contains_key(&node) {
 			node
@@ -803,43 +803,41 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		{
 			return self.composition_value(value);
 		}
+		// the type of an instance given where one is expected (`names.map(identity)`)
+		let mut instance = None;
 		let key = if self
 			.generic_functions
 			.get(&declaration)
 			.is_some_and(|info| info.generics.is_empty())
 		{
 			self.lambda_instance(declaration, &[])?
+		} else if !self.functions.contains_key(&declaration)
+			&& self.generic_functions.contains_key(&declaration)
+		{
+			if (self.analysis.instantiation(node).is_none()
+				&& self.call_method_owner(node).is_none())
+				|| self.is_generic_function_type(self.type_of(node))
+			{
+				// a generic function value (`generic_values.rs`)
+				return self.generic_declaration_value(declaration, node);
+			}
+			let key = self.instance(declaration, node)?;
+			let (params, arguments): (Vec<_>, Vec<_>) = self.functions[&key]
+				.types
+				.iter()
+				.map(|(&param, &ty)| (param, ty))
+				.unzip();
+			instance = Some(self.substitute_params(self.type_of(node), &params, &arguments));
+			key
 		} else {
 			declaration
 		};
 		let Some(function) = self.functions.get(&key).cloned() else {
-			// a generic function used as a generic function value (`generic_values.rs`)
-			if self.generic_functions.contains_key(&declaration) {
-				// given where an instance is expected (`names.map(identity)`)
-				if (self.analysis.instantiation(node).is_some()
-					|| self.call_method_owner(node).is_some())
-					&& !self.is_generic_function_type(self.type_of(node))
-				{
-					let key = self.instance(declaration, node)?;
-					let function = self.functions[&key].clone();
-					let thunk = self.thunk_of(&function)?;
-					let entry = self.async_value_entry(
-						&function,
-						thunk.as_global_value().as_pointer_value(),
-						true,
-					)?;
-					let (params, arguments): (Vec<_>, Vec<_>) = function
-						.types
-						.iter()
-						.map(|(&param, &ty)| (param, ty))
-						.unzip();
-					let ty = self.substitute_params(self.type_of(node), &params, &arguments);
-					return self.make_closure_of(entry, self.pointer_type().const_null(), ty);
-				}
-				return self.generic_declaration_value(declaration, node);
-			}
 			return Err(self.unsupported(node.index(), "this function value"));
 		};
+		let ty = instance.unwrap_or_else(|| self.own_function_type(&function, node));
+		// given where more errors are allowed: adapted (`adapt_function_errors`)
+		let expected = Repr::Function(instance.unwrap_or_else(|| self.type_of(node)));
 		if function.lambda {
 			// a local function using locals around it: its own environment
 			let (target, captures, by_reference) = (
@@ -857,24 +855,20 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				target.as_global_value().as_pointer_value(),
 				false,
 			)?;
-			let ty = self.own_function_type(&function, node);
 			let closure = self.make_closure_of(entry, environment, ty)?;
 			let closure = if by_reference {
 				closure
 			} else {
 				self.fresh(closure)
 			};
-			// given where more errors are allowed: adapted (`adapt_function_errors`)
-			return self.convert(closure, Repr::Function(self.type_of(node)), node.index());
+			return self.convert(closure, expected, node.index());
 		}
 		let thunk = self.thunk_of(&function)?;
 		// an async function: its async instance too (tasks.rs)
 		let entry =
 			self.async_value_entry(&function, thunk.as_global_value().as_pointer_value(), true)?;
-		let ty = self.own_function_type(&function, node);
 		let closure = self.make_closure_of(entry, self.pointer_type().const_null(), ty)?;
-		// given where more errors are allowed: adapted (`adapt_function_errors`)
-		self.convert(closure, Repr::Function(self.type_of(node)), node.index())
+		self.convert(closure, expected, node.index())
 	}
 
 	/// An explicitly applied function from another unit, with a concrete

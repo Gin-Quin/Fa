@@ -690,19 +690,26 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		Ok(())
 	}
 
-	/// A generic lambda evaluated, `<T>(value: T) => value`: its table and
+	/// A generic lambda evaluated, `<T>(value: T) => value`, or a local
+	/// generic function whose instances are lambdas used as a value at
+	/// `node`: its table, under the bindings of the instance around it, and
 	/// a new environment.
-	pub(crate) fn generic_lambda_value(&mut self, node: NodeId) -> Result<Val<'ctx>, Error> {
+	pub(crate) fn generic_lambda_value(
+		&mut self,
+		producer: NodeId,
+		node: NodeId,
+	) -> Result<Val<'ctx>, Error> {
 		let ty = self.concrete_type(self.type_of(node));
 		let context = (
 			self.bindings.borrow().clone(),
 			self.type_bindings.borrow().clone(),
 			self.method_bindings.borrow().clone(),
 		);
-		let table = self.generic_table_of(ty, node, ProducerKind::Lambda, context)?;
-		let captures = self.find_captures(node);
+		let table = self.generic_table_of(ty, producer, ProducerKind::Lambda, context)?;
+		let lambda = self.generic_functions[&producer].lambda;
+		let captures = self.find_captures(lambda);
 		// the environment of every instance (`declare_function` decides the same)
-		let by_reference = self.captures_by_reference(node);
+		let by_reference = self.captures_by_reference(lambda);
 		let environment = self.build_environment(&captures, by_reference, node)?;
 		let closure = self.closure_pair(table, environment, self.type_of(node))?;
 		Ok(if by_reference {
@@ -731,6 +738,9 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let ty = self.concrete_type(self.type_of(node));
 		if !self.is_generic_function_type(ty) {
 			return Err(self.unsupported(node.index(), "this generic function value"));
+		}
+		if file == self.file && self.instances_are_lambdas(declaration) {
+			return self.generic_lambda_value(declaration, node);
 		}
 		let params = self
 			.generic_type_methods
@@ -1075,8 +1085,9 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			return Ok(self.never_called_entry());
 		}
 		self.note_instance_types(&generics, types, reprs);
+		let declared = self.generic_functions[&node].declaration.is_some();
 		let key = match kind {
-			ProducerKind::Lambda => {
+			ProducerKind::Lambda if !declared => {
 				let mut type_bindings = self.type_bindings.borrow().clone();
 				type_bindings.extend(generics.iter().copied().zip(types.iter().copied()));
 				let saved_types = self.type_bindings.replace(type_bindings);
@@ -1092,7 +1103,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				self.type_bindings.replace(saved_types);
 				result?
 			}
-			ProducerKind::Declaration => {
+			_ => {
 				let values = generics
 					.iter()
 					.zip(types)
@@ -1111,13 +1122,28 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			}
 		};
 		let function = self.functions[&key].clone();
-		let thunk = matches!(kind, ProducerKind::Declaration);
+		// a lambda reads its environment, a declaration's thunk ignores it
+		let thunk = !function.lambda;
 		let entry = if thunk {
 			self.thunk_of(&function)?
 		} else {
 			function.value
 		};
 		self.async_value_entry(&function, entry.as_global_value().as_pointer_value(), thunk)
+	}
+
+	/// Whether the instances of a generic function declaration are lambdas
+	/// (`instance_here`, `declare_function`): it captures locals, or it is
+	/// local to a generic function and keeps the bindings of its instance.
+	pub(crate) fn instances_are_lambdas(&mut self, declaration: NodeId) -> bool {
+		let Some(lambda) = self
+			.generic_functions
+			.get(&declaration)
+			.map(|info| info.lambda)
+		else {
+			return false;
+		};
+		!self.find_captures(lambda).is_empty() || self.inside_generic_function(declaration)
 	}
 
 	/// Whether type arguments satisfy the constraints of parameters.

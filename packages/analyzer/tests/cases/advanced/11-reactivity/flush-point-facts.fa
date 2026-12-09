@@ -30,3 +30,25 @@ async function acrossLoop = () => {
 		console.log("{round} {values[0]}") -- error: E-ERR-3
 	}
 }
+
+-- a reference and an iteration across a back-edge of async code: another
+-- task's flush may run the block that clears or grows the values
+async function referenceAcrossLoop = () => {
+	state values = ["a long enough name to live on the heap", "second"]
+	watch { if trigger > 1 { values.clear() } }
+	if values.length < 2 {
+		return
+	}
+	use first = values[0]
+	for round in 0..3 {
+		console.log("{round} {first.length}") -- error: REF001
+	}
+}
+
+async function iterationAcrossLoop = () => {
+	state values = ["a long enough name to live on the heap", "second"]
+	watch { if trigger > 1 { values.push("more") } }
+	for value in values { -- error: REF012
+		console.log("{value.length}")
+	}
+}

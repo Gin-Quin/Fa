@@ -1823,8 +1823,8 @@ impl Walker<'_> {
 			return;
 		};
 		self.forget_facts(node, top_level);
-		// and the other tasks' flush points may run the `watch` blocks (at the
-		// top level, `forget_facts` counts them as other tasks' code)
+		// other tasks' flush points may run the `watch` blocks
+		self.mark_flushed_references(node);
 		if !top_level {
 			self.forget_reactive_facts(REACTIVE);
 		}

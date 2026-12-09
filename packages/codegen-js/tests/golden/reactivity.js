@@ -1,4 +1,4 @@
-// helpers: FaSource, faSource, faFieldSource, faReactive, faTrack, faMark, faNotify, faChanged, FaDerivedNode, faDerived, FaStop, faStop, faUnsubscribe, faOutdated, faRefresh, faRead, FaWatchNode, faRunWatch, faWatch, faDispose, faFlush, faExit, faStopMessage, faIsStackOverflow, faWriteError, faIsError, faReport, faRun
+// helpers: FaStop, faStop, faOverflow, faCheckInteger, FaSource, faSource, faFieldSource, faReactive, faTrack, faMark, faNotify, faChanged, FaDerivedNode, faDerived, faUnsubscribe, faOutdated, faRefresh, faRead, FaWatchNode, faRunWatch, faWatch, faDispose, faFlush, faExit, faStopMessage, faIsStackOverflow, faWriteError, faIsError, faReport, faRun
 
 const number$s = faSource();
 const values$s = faSource();
@@ -20,7 +20,7 @@ function main() {
 	const multiplier = 2;
 	let number = 3;
 	const multiplied = faDerived(() => {
-		return (faTrack(number$s), number) * multiplier;
+		return faCheckInteger((faTrack(number$s), number) * multiplier, "reactivity.fa:12:22");
 	});
 	faWatch(() => {
 		console.log(`Multiplied is ${faRead(multiplied)}`);
@@ -37,8 +37,10 @@ function main() {
 		console.log(`Length ${(faTrack(values$s.length()), values.length)}`);
 	});
 	faFlush();
-	values[0] = 10;
-	faNotify(values$s.index(0));
+	if (values.length > 0) {
+		values[0] = 10;
+		faNotify(values$s.index(0));
+	}
 	faFlush();
 	addAll$r(values, [4], values$s, null);
 	faFlush();

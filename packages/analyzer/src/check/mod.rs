@@ -698,6 +698,11 @@ pub struct Walker<'s> {
 	/// The statement being walked writes a reactive place or declares a
 	/// `watch` block: a flush point follows it (`reactivity.rs`).
 	pub(crate) reactive_written: bool,
+	/// Per place, what a run of the `watch` blocks may change there, plus
+	/// one (0: not computed; `reactivity.rs`, `static_place_changes`).
+	pub(crate) reactive_places: Vec<u8>,
+	/// A `derived` value was declared: a write of a reactive place changes it.
+	pub(crate) derived_declared: bool,
 	/// Foreign code: the aliases of `std.c` (`foreign.rs`).
 	pub(crate) foreign: foreign::ForeignState,
 	/// The `for parallel` loops whose body is being walked (`concurrency.rs`).
@@ -907,6 +912,8 @@ pub fn analyze(session: &mut Session, file: FileId) {
 		comptime_values: 0,
 		type_function_depth: 0,
 		reactive_written: false,
+		reactive_places: Vec::new(),
+		derived_declared: false,
 		output: Vec::new(),
 		parse_errors,
 	};
@@ -1255,6 +1262,14 @@ impl Walker<'_> {
 	pub fn check_stmt(&mut self, n: NodeId) {
 		let broken = self.is_broken(n);
 		self.unsupported_seen += u32::from(broken);
+		// inside another statement of the same body (not of a closure in it)
+		let nested = self.statement.is_some_and(|around| {
+			let around = self.span(around);
+			self.body.functions.last().is_none_or(|cx| {
+				let body = self.span(cx.node);
+				around != body && body.start <= around.start && around.end <= body.end
+			})
+		});
 		let saved = self.statement.replace(n);
 		let outer = std::mem::take(&mut self.reactive_written);
 		self.quiet += u32::from(broken);
@@ -1265,7 +1280,7 @@ impl Walker<'_> {
 			self.warn_pure_statement(n);
 		}
 		// the `watch` blocks may run after it (reactivity.rs)
-		self.after_statement(outer);
+		self.after_statement(outer, nested);
 	}
 
 	/// `W-DO-1`: a statement whose value is dropped and whose computation

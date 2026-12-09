@@ -59,8 +59,8 @@ state items = [10, 20, 30]
 watch {
 	console.log("second item {items[1] catch _ => 0}")
 }
-items[0] = 11
 if items.length > 1 {
+	items[0] = 11
 	items[1] = 21
 }
 

@@ -1,0 +1,30 @@
+-- A `derived` value is a reactive value: a write of what it reads changes it
+-- at once (no flush point needed, even in one statement), and a `derived`
+-- body starts without the facts of another one.
+state names = ["a long enough name to live on the heap", "second"]
+derived long = names.filter((name) => name.length > 3)
+function empty = (): Integer mutates names => {
+	names.clear()
+	return 0
+}
+export function = () => {
+	if long.length > 0 {
+		console.log("emptied {empty()} first {long[0].length}") -- error: E-ERR-3
+	}
+}
+function narrowed = () => {
+	state values = ["a long enough name to live on the heap", "second"]
+	derived first: String? = values[0] catch _ => none
+	if first != none {
+		values.clear()
+		console.log("first {first.length}") -- error: E-OPT-1
+	}
+}
+function nested = () => {
+	state values = ["a long enough name to live on the heap", "second"]
+	derived kept = values.filter((name) => name.length > 3)
+	if kept.length > 0 {
+		derived size = kept[0].length -- error: E-ERR-3
+		console.log("size {size}")
+	}
+}

@@ -56,9 +56,9 @@ export function = () => {
 	-- a write through a reference to an element doesn't run the blocks reading
 	-- other parts of the collection, nor a read through it on their changes
 	state values = [1, 2]
+	use head = values[0]
 	watch { console.log("length {values.length}") }
 	watch { console.log("second {values[1] catch _ => 0}") }
-	use head = values[0]
 	head = 5
 	watch { console.log("head {head}") }
 	if values.length > 1 {

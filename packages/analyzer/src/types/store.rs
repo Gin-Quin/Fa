@@ -887,8 +887,9 @@ impl TypeStore {
 				!matches!(holds, Holds::Resource | Holds::Closure | Holds::Shared)
 			}
 			TypeKind::Ref(..) | TypeKind::Sync(..) if holds == Holds::Shared => true,
-			// a mutex, a channel or a guard holds the task it is given
-			TypeKind::Sync(_, inner) if holds == Holds::Task => {
+			// a mutex, a channel or a guard holds the task it is given, an
+			// iterator those of its items
+			TypeKind::Sync(_, inner) | TypeKind::Iterator(inner, _) if holds == Holds::Task => {
 				self.holds_move_only(inner, holds, seen)
 			}
 			TypeKind::Sync(crate::types::SyncKind::Worker, _) => holds == Holds::MoveOnly,

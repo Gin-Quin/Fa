@@ -75,3 +75,20 @@ async function temporaryThroughValue = () => {
 	let task = make([1, 2])                            -- error: CONC018
 	console.log(await task)
 }
+-- a task given to a function value is stored in it (review 1)
+function giveValue = (store: (task: Task<Integer>) => Void): Void => {
+	let local = [1]
+	store(start upload(local))                         -- error: CONC018
+}
+type Sink = { store: (task: Task<Integer>) => Void, name: String }
+function giveField = (sink: Sink, values: Array<Integer>): Void => {
+	sink.store(start upload(values))                   -- error: CONC018
+}
+-- a lazy iterator's callback borrows the iterator's items (review 1)
+async function iteratorTasks = () => {
+	mutable rows = [[1], [2]]
+	let iterator = rows.values()
+	let tasks = iterator.map(spawn).toArray()
+	rows[0].push(7)                                    -- error: REF013
+	console.log((await Task.all(tasks)).length)
+}

@@ -1990,14 +1990,15 @@ impl Walker<'_> {
 		}
 		// awaiting the call gives its task (`async`) or the task's value: one
 		// that may be a task leaves it running, excusing no temporary
-		let is_async = match self.view(n) {
-			View::Call { callee, .. } => {
-				let callee = self.optional_callable_type(callee);
-				self.signature_of(callee)
-					.is_some_and(|signature| signature.is_async)
-			}
-			_ => false,
+		let called = match self.view(n) {
+			View::Call { callee, .. } => Some(self.strip_groups(callee)),
+			_ => None,
 		};
+		let signature =
+			called.and_then(|callee| self.signature_of(self.optional_callable_type(callee)));
+		let is_async = signature
+			.as_ref()
+			.is_some_and(|signature| signature.is_async);
 		// (a value that isn't a task can't be awaited: it keeps its tasks)
 		let task = self.strip_none(result).0;
 		let awaited = awaited
@@ -2050,7 +2051,9 @@ impl Walker<'_> {
 				// value moved in; a generic one returning its own type
 				// parameter returns what it is given
 				None if callee == Callee::Value => {
-					if self.returns_own_parameter(n) {
+					if signature.is_some_and(|signature| {
+						(self.s.types.list_items(signature.generics)).contains(&signature.ret)
+					}) {
 						return;
 					}
 					arguments = (arguments.iter())
@@ -2069,11 +2072,8 @@ impl Walker<'_> {
 				// unless the callbacks get copies (the other arguments, an
 				// accumulator, are moved in)
 				None if self.gives_task_function(&arguments) => {
-					let View::Call { callee, .. } = self.view(n) else {
-						return;
-					};
-					arguments = match self.view(self.strip_groups(callee)) {
-						View::Access { target, .. } | View::OptionalAccess { target, .. }
+					arguments = match called.map(|callee| self.view(callee)) {
+						Some(View::Access { target, .. } | View::OptionalAccess { target, .. })
 							if self.lends_items(self.type_of(target)) =>
 						{
 							vec![Argument::Given(target)]
@@ -2114,18 +2114,6 @@ impl Walker<'_> {
 		self.read_later(borrow.reads.iter().copied().chain(cycle));
 		self.tasks.groups.insert(n, vec![n]);
 		self.add_task(n, borrow);
-	}
-
-	/// Whether a call's callee is a generic function value returning one of
-	/// its own type parameters (`<Value>(value: Value) => Value`).
-	fn returns_own_parameter(&self, n: NodeId) -> bool {
-		let View::Call { callee, .. } = self.view(n) else {
-			return false;
-		};
-		self.signature_of(self.optional_callable_type(callee))
-			.is_some_and(|signature| {
-				(self.s.types.list_items(signature.generics)).contains(&signature.ret)
-			})
 	}
 
 	/// Whether a value of type `ty` gives its callbacks items they may
@@ -2860,7 +2848,7 @@ impl Walker<'_> {
 	/// The result's tasks are followed by `borrow_call_result`.
 	fn hold_given_tasks(&mut self, n: NodeId, written: &[(NodeId, PlaceId)]) {
 		let Some(CallInfo {
-			callee: Callee::Function(_) | Callee::Value,
+			callee: callee @ (Callee::Function(_) | Callee::Value),
 			arguments,
 		}) = self.a.calls.get(&n)
 		else {
@@ -2874,13 +2862,17 @@ impl Walker<'_> {
 			.filter(|value| !self.tasks.ending.contains(value))
 			.filter(|&value| self.s.types.may_carry_task(self.type_of(value)))
 			.collect();
-		let places: Vec<PlaceId> = (written.iter())
+		let mut places: Vec<PlaceId> = (written.iter())
 			.filter(|&&(node, place)| {
 				node == n
 					&& (self.place_type(place)).is_none_or(|ty| self.s.types.may_carry_task(ty))
 			})
 			.map(|&(_, place)| place)
 			.collect();
+		// a function value may store them where its effects don't say: in it
+		if let (Callee::Value, View::Call { callee, .. }) = (*callee, self.view(n)) {
+			places.extend(self.places_of(self.strip_groups(callee)));
+		}
 		for &value in values.iter().filter(|_| !places.is_empty()) {
 			self.task_stored(value, &places);
 		}
@@ -2968,10 +2960,10 @@ impl Walker<'_> {
 		if let Some(collected) = &mut self.tasks.collected {
 			collected.push(place);
 		}
-		self.tasks.written.push((n, place));
 		if self.body.flow.tasks.is_empty() {
 			return;
 		}
+		self.tasks.written.push((n, place));
 		let pending = self.body.flow.tasks.clone();
 		for start in pending {
 			let Some(borrow) = self.tasks.borrows.get(&start) else {
@@ -3162,7 +3154,7 @@ impl Walker<'_> {
 				let (destroyed, fix) = match exit {
 					_ if self.is_capture(symbol) => (
 						"with the code around this function (a capture)".into(),
-						"give it to the function as a parameter",
+						"give it to the function as a parameter, or start the task where it is declared",
 					),
 					Exit::Function => ("when the function returns".into(), OWNED_TASK_VALUES),
 					Exit::Block => ("at the end of its block".into(), AWAIT_IN_BLOCK),

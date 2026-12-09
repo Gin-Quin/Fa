@@ -34,7 +34,7 @@ derived label = if showFull { "{firstName} {lastName}" } else { firstName }
 
 When `showFull` is `false`, the last computation of `label` did not read `lastName`, so changing `lastName` recomputes nothing.
 
-`state` and `derived` values are declared in a function body or at the top of a module. They can't be exported in this version.
+`state` and `derived` values are declared in a function body or at the top of a module. They can't be exported in this version, nor declared in an exported namespace, whose members another file reaches.
 
 :::note
 A `watch` block is code that reacts to changes. Not to be confused with the effects of a [function signature](/functions/defining-functions) (`throws`, `requires`, `mutates`, `invalidates`).
@@ -113,7 +113,8 @@ watch {
 Changing a `state` value doesn't run the `watch` blocks right away: they become pending, and run:
 
 - when the current statement of the outermost running code ends: a statement of the entry function, of a task, of a test, of a `watch` block, of a callback called by the platform, or a top-level statement of a standalone file,
-- and before the current task suspends at an `await`.
+- before the current task suspends at an `await`: before each wait (of a task, `sleep`, `Task.yield`, a lock, a channel, a file…); an awaited call that returns is not a wait,
+- and when a task ends, by returning or by an error.
 
 Each pending `watch` block runs once, however many of its dependencies changed, in the order the blocks were declared. When it runs, every `derived` value it reads is up to date: a `watch` block never sees a mix of old and new values.
 
@@ -123,7 +124,7 @@ A `watch` block is not an async context, and can't throw: handle errors with `ca
 
 Like a `derived` value, a `watch` block refers to the reactive values it reads, and copies the other local values it uses when it is declared. A [unique value](/advanced/memory-management#unique-values) can't be copied: the block refers to it, and it can't be moved while the block may run. A function it calls with [requirements](/advanced/requirements) receives the values provided where the block is declared, and the block can't outlive the block of code that provides them.
 
-What the compiler knows about a reactive value (its length, the member a check narrowed it to) lasts until the pending `watch` blocks may run: after a statement that writes a reactive value or declares a `watch` block, after a call of a function that may declare one, and at an `await`, check it again; the same holds for a module-level `mutable` value, which a `watch` block may change. A [reference](/advanced/owned-references) below a value that a `watch` block of the file changes ends at those points too: declare it again after them. A loop can't go on over a collection that a `watch` block of the file changes across those points, as across a call that changes it. A `derived` value changes as soon as a value it reads is written: check it again after the write. A `watch` block or a `derived` value runs again after later changes, so it knows nothing about the reactive values, the module-level values and the unique values it refers to, only about the values it copies:
+What the compiler knows about a reactive value (its length, the member a check narrowed it to) lasts until the pending `watch` blocks may run: after a statement that writes a reactive value or declares a `watch` block, after a call of a function that may declare one (in a file where a function declares one, any call through a function value or of a function of another file), and at an `await`, check it again; the same holds for a module-level `mutable` value, which a `watch` block may change. A [reference](/advanced/owned-references) below a value that a `watch` block of the file changes ends at those points too: declare it again after them. A loop can't go on over a collection that a `watch` block of the file changes across those points, as across a call that changes it, nor over a `derived` value that reads what such a block changes. A `derived` value changes as soon as a value it reads is written: check it again after the write. A `watch` block or a `derived` value runs again after later changes, so it knows nothing about the reactive values, the module-level values and the unique values it refers to, only about the values it copies:
 
 ```fa
 state names = ["first", "second"]
@@ -258,7 +259,9 @@ Reactivity is push-pull signals, implemented by a small runtime library, the sam
 
 ### When the flush happens
 
-The compiler emits a `flush()` after each statement that may write a reactive place (known from the effects of the instances it calls), and before each `await`. A thread-local depth counter, incremented around the calls of instances that may write reactive places, makes `flush()` do nothing unless the current statement belongs to the outermost running code. The entry points of a run (entry function, task resumption, platform callback, test, watch run) start at depth zero.
+The compiler emits a `flush()` after each statement that may write a reactive place (known from the effects of the instances it calls). A thread-local depth counter, incremented around the calls of instances that may write reactive places, makes this `flush()` do nothing unless the current statement belongs to the outermost running code. The entry points of a run (entry function, task resumption, platform callback, test, watch run) start at depth zero. The depth applies to statement ends only.
+
+The other flush points are lexical, at any depth: before each wait of an async instance (an awaited task once evaluated, except a task awaited at once, whose first wait or end flushes, a primitive's wait after its arguments, before the runtime attempts it; a worker call and `WorkerPool.submit` when they return), and when a task's body ends, by returning or by an error (native: before `fa_task_finish`, when the coroutine's `mode` says it is a task; JavaScript: `faRunTask`, a microtask after the body ends). An awaited call, and a task awaited at once as a direct call (`await start f()`), are not flush points. A blocking instance doesn't flush at its `await`s, `cancel()` and the drop of a task don't flush. On JavaScript, a program without `watch` blocks doesn't carry `faFlush`: these points call `faFlushed()`, which calls `faReactive.flush`, set by `faWatch`.
 
 ### Scope cleanup
 
@@ -268,5 +271,5 @@ At the end of the scope of a `watch` block, or on `stop()`, the generated code c
 
 The cycle check on `derived` values and the check that a `watch` block doesn't write what it reads use the static "may read" and "may write" sets of each expression, over every branch and every function it may call.
 
-The facts of the flow analysis follow the flush points without the depth rule: after a statement of a body (not one nested in an `if` or a loop of the same body) that may write a reactive place (below a `state` value or a `state` field, directly, through a reference or through the effects of a call), at the declaration of a `watch` block, after a call of a function that may declare one (directly or through its calls), and at each `await`, the facts of every reactive place (`state` and `derived` values) and of every module-level `mutable` value (which a `watch` block may write) are forgotten, whatever the depth. A write of a reactive place forgets the facts of the `derived` values at once. The body of a `watch` block or of a `derived` value starts without the facts of the reactive places, the module-level values and the unique locals it refers to.
+The facts of the flow analysis follow the flush points without the depth rule: after a statement of a body (not one nested in an `if` or a loop of the same body) that may write a reactive place (below a `state` value or a `state` field, directly, through a reference or through the effects of a call), at the declaration of a `watch` block, after a call of a function that may declare one (directly or through its calls) and, in a file that writes a `watch` block inside a function, after a call through a function value, a call of a function of another file or of a C function, and a call of a built-in given a function value, and at each `await`, the facts of every reactive place (`state` and `derived` values) and of every module-level `mutable` value (which a `watch` block may write) are forgotten, whatever the depth. A write of a reactive place forgets the facts of the `derived` values at once. The body of a `watch` block or of a `derived` value starts without the facts of the reactive places, the module-level values and the unique locals it refers to.
 :::

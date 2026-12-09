@@ -1,0 +1,18 @@
+-- A loop over a `derived` value across a flush point whose `watch` blocks
+-- write something the value doesn't read: the loop goes on.
+state names = ["a long enough name to live on the heap", "second", "third"]
+state count = 0
+state seen = 0
+derived long = names.filter((name) => name.length > 5)
+watch { seen = count }
+export async function = () => {
+	for name in long {
+		count = count + name.length
+		await std.time.sleep(1)
+		console.log("name {name.length}")
+	}
+	console.log("seen {seen}")
+}
+-- prints: name 38
+-- prints: name 6
+-- prints: seen 44

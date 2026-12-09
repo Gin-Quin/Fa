@@ -57,6 +57,7 @@ codes! {
 	EFF011 = "EFF011", Error, ["WEF001"], "A defined function declares an effect that its body never has";
 	EFF013 = "EFF013", Error, [], "writing a mutable member of a namespace from another file";
 	EFF014 = "EFF014", Error, [], "writing a reverse relation side, length or size outside the collection implementation";
+	EFF016 = "EFF016", Error, [], "changing the array of a variadic parameter itself (all.push(...), all.pop(), all[0] = ...): only its items can change";
 	EFF020 = "EFF020", Error, ["FN010"], "f is recursive: declare its return type";
 	EFF021 = "EFF021", Error, [], "f is recursive and uses a module-level value the function given to it may change: declare that function's effects in its type";
 	FFI001 = "FFI001", Error, [], "declare and call @extern functions";

@@ -1,0 +1,69 @@
+-- design/decisions.md, "native-optional-union-places": the place of an
+-- optional union narrowed to an optional member (`Resource?` of `Thing?`:
+-- the `else` arm after `String`) holds the member or `none`, given to a
+-- function that borrows it or changes it, or read through a narrowed field
+type Resource = {
+	value: Integer
+	name: String
+	function destroy = (self) => console.log("drop", self.value, self.name)
+}
+type Thing = Resource | String
+type Holder = { thing: Thing? }
+function make = (number: Integer): Thing => if number > 0 { Resource { value = number, name = "n{number}" } } else { "other" }
+function maybe = (number: Integer): Thing? => if number > 10 { none } else { make(number) }
+function show = (resource: Resource?) => console.log("show", resource?.value)
+function grow = (resource: Resource?) mutates resource => {
+	when resource is {
+		none => console.log("grow none")
+		else => {
+			resource.value += 50
+			resource.name = "grown {resource.value}"
+		}
+	}
+}
+function look = (thing: Thing?) => {
+	when thing is {
+		String => console.log("look other")
+		else => console.log("look", thing?.value, thing?.name)
+	}
+}
+do {
+	for number in [6, 16, 0] {
+		mutable thing = maybe(number)
+		when thing is {
+			String => console.log("other")
+			else => show(thing)
+		}
+		when thing is {
+			String => console.log("other")
+			else => grow(thing)
+		}
+		look(thing)
+	}
+	for number in [1, 11, 0] {
+		mutable holder = Holder { thing = maybe(number) }
+		if holder.thing is String { console.log("field other") } else { console.log("field", holder.thing?.value) }
+		if holder.thing is String { console.log("field other") } else { grow(holder.thing) }
+		look(holder.thing)
+	}
+	console.log("end")
+}
+-- prints: show 6
+-- prints: look 56 grown 56
+-- prints: drop 56 grown 56
+-- prints: show none
+-- prints: grow none
+-- prints: look none none
+-- prints: other
+-- prints: other
+-- prints: look other
+-- prints: field 1
+-- prints: look 51 grown 51
+-- prints: drop 51 grown 51
+-- prints: field none
+-- prints: grow none
+-- prints: look none none
+-- prints: field other
+-- prints: field other
+-- prints: look other
+-- prints: end

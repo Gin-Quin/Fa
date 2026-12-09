@@ -32,13 +32,13 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::check::{PlaceInfo, Walker};
 use crate::diagnostics::SourceSpan;
-use crate::diagnostics::codes::advanced::{EFF013, MOD005, MOD006, MOD008, MOD009, MOD014};
+use crate::diagnostics::codes::advanced::{EFF013, MOD005, MOD006, MOD008, MOD009, MOD014, REA005};
 use crate::diagnostics::codes::types::TY008;
 use crate::diagnostics::codes::values::E_DECL_1;
 use crate::ids::{DeclKey, ModuleId, NodeId, ScopeId, Sym, SymbolId, TypeId};
 use crate::modules::{Exported, FileRole, ModuleEntry};
 use crate::symbols::{DeclState, Resolution, ScopeKind, Symbol, SymbolKind};
-use crate::syntax::{self, Name, NodeList, View};
+use crate::syntax::{self, BindingKind, Name, NodeList, View};
 
 /// What a proxy symbol stands for.
 #[derive(Clone, Debug)]
@@ -1681,6 +1681,18 @@ impl Walker<'_> {
 					"a namespace holds declarations: move this statement into a function",
 				);
 				self.report(diagnostic);
+			} else if let View::Declaration {
+				kind: kind @ (BindingKind::Reactive | BindingKind::Derived),
+				..
+			} = syntax::view(&tree, statement)
+				&& self.is_exported_scope(scope)
+			{
+				let message = format!(
+					"a `{}` value can't be declared in an exported namespace: declare it at the top of the file, and export a function that reads it",
+					kind.keyword()
+				);
+				let diagnostic = self.diagnostic(&REA005, statement, message);
+				self.report(diagnostic);
 			}
 		}
 		self.walk_declarations(statements);
@@ -1690,6 +1702,23 @@ impl Walker<'_> {
 			symbol.ty = TypeId::UNKNOWN;
 		}
 		TypeId::VOID
+	}
+
+	/// Whether another file reaches the members of a namespace scope.
+	fn is_exported_scope(&self, scope: ScopeId) -> bool {
+		let export = self.modules.export.map(|(node, _)| self.view(node));
+		let Some(View::ExportNamespace(exported)) = export else {
+			return false;
+		};
+		let mut current = Some(scope);
+		while let Some(scope) = current {
+			let data = self.a.symbols.scope(scope);
+			if data.owner == exported {
+				return true;
+			}
+			current = data.parent.filter(|_| data.kind == ScopeKind::Namespace);
+		}
+		false
 	}
 
 	/// Walks the statements of a module or a namespace: the ones not

@@ -32,6 +32,7 @@ use crate::analysis::{
 	TargetSet,
 };
 use crate::builtins;
+use crate::check::reactivity::{FLUSHED, PARAMETER, REACTIVE};
 use crate::check::task_methods::{AsyncCall, AsyncCallee};
 use crate::check::{BodyCx, FnCx, Walker};
 use crate::diagnostics::codes::advanced::{
@@ -327,7 +328,8 @@ impl Walker<'_> {
 		if in_context {
 			self.forget_module_facts(n);
 			// and the pending `watch` blocks may run (reactivity.rs)
-			self.forget_reactive_facts(super::reactivity::FLUSHED);
+			// at any depth, also below the parameters, maybe bound to them
+			self.forget_reactive_facts(FLUSHED | PARAMETER);
 			self.mark_flushed_references(n);
 		}
 		ty
@@ -448,7 +450,7 @@ impl Walker<'_> {
 		// A11: a local task when `cancel()` may have been called on it; a
 		// task received (a parameter, a field, an element): always
 		let cancelled = match local {
-			Some(symbol) => self.body.flow.cancelled.contains(&symbol),
+			Some(symbol) => self.may_be_cancelled(symbol),
 			None => !immediate,
 		};
 		let errors = if cancelled {
@@ -783,14 +785,18 @@ impl Walker<'_> {
 		self.keep_module_task(n, callee, &written);
 		let kept = self.interface_parameters(&target).is_none();
 		self.hold_given_tasks(n, if mode == Mode::Started { &[] } else { &written }, kept);
-		// `task.cancel()` (A11)
+		// `task.cancel()` (A11): the roots of the places it reaches (`worker`'s)
 		if let View::Access {
 			target: receiver, ..
 		} = self.view(self.strip_groups(callee))
 			&& self.builtin_path(n, callee) == Some("Task#cancel")
-			&& let Some(symbol) = self.read_local(receiver)
+			&& self.root_symbol(receiver).is_some()
 		{
-			self.note_cancelled(symbol);
+			for place in self.places_of(receiver) {
+				if let Some(root) = self.place_symbol(place) {
+					self.note_cancelled(root);
+				}
+			}
 			self.end_tasks(&self.certain_tasks(receiver));
 		}
 		// Only the Task-consuming parameter contract transfers ownership.
@@ -1758,7 +1764,7 @@ impl Walker<'_> {
 	/// The names used in the bodies of the functions, lambdas, `start do`
 	/// blocks and tests of the file (by text: a local of the same name
 	/// counts too, which only makes the analysis forget more). Empty when
-	/// the file starts no task (no `start`, no `submit`): then no other
+	/// the file has no `start`, `submit` or `watch` block: then no other
 	/// task runs its code (the other modules can't see its top level).
 	fn other_code_names(&self) -> std::collections::HashSet<String> {
 		let mut names = std::collections::HashSet::new();
@@ -1768,12 +1774,12 @@ impl Walker<'_> {
 			let view = self.view(node);
 			let inside = inside
 				|| match view {
-					View::Lambda { .. } | View::Test { .. } => true,
+					View::Lambda { .. } | View::Test { .. } | View::Watch(_) => true,
 					View::Start(operand) => matches!(self.view(operand), View::Do(_)),
 					_ => false,
 				};
 			match view {
-				View::Start(_) => starts = true,
+				View::Start(_) | View::Watch(_) => starts = true,
 				View::Access { members, .. }
 					if members
 						.last()
@@ -1820,6 +1826,11 @@ impl Walker<'_> {
 			return;
 		};
 		self.forget_facts(node, top_level);
+		// other tasks' flush points may run the `watch` blocks
+		self.mark_flushed_references(node);
+		if !top_level {
+			self.forget_reactive_facts(REACTIVE);
+		}
 	}
 
 	// ── tasks and references (A2) ─────────────────────────────────────────
@@ -2730,6 +2741,27 @@ impl Walker<'_> {
 			&& !cx.cancels.contains(&symbol)
 		{
 			cx.cancels.push(symbol);
+		}
+	}
+
+	/// Whether a `cancel()` may have reached the local `symbol` or what its `let`
+	/// reads (any place, if not known: `workers.pop()`); a parameter: always.
+	fn may_be_cancelled(&self, symbol: SymbolId) -> bool {
+		let cancelled = &self.body.flow.cancelled;
+		let data = self.a.symbols.symbol(symbol);
+		let value = match (data.kind, self.view(data.decl_node)) {
+			_ if cancelled.contains(&symbol) => return true,
+			(SymbolKind::Let, View::Declaration { value, .. }) => value,
+			(SymbolKind::Let | SymbolKind::Mutable, _) => None,
+			_ => return true,
+		};
+		match value.map(|value| self.strip_groups(value)) {
+			Some(value) if matches!(self.view(value), View::Start(_)) => false,
+			Some(value) if let Some(root) = self.root_symbol(value) => self.may_be_cancelled(root),
+			_ => cancelled.iter().any(|&place| {
+				let ty = self.a.symbols.symbol(place).ty;
+				!matches!(self.s.types.kind(ty), TypeKind::Task(..))
+			}),
 		}
 	}
 

@@ -575,8 +575,8 @@ pub struct Declared {
 	/// The module-level declarations (and functions called directly) its
 	/// declaration uses, by key, sorted.
 	pub uses: Vec<DeclKey>,
-	/// For a function: the module-level `mutable` values it uses, directly
-	/// or through the functions of its file it calls, by key, sorted
+	/// For a function: the module-level `mutable` and `state` values it uses
+	/// (a `derived` value: those it reads), through its file's callees too, by key, sorted
 	/// (`Walker::module_values_used`). `uses` stays direct: the worker check
 	/// names the functions a chain goes through.
 	pub values_used: Vec<DeclKey>,

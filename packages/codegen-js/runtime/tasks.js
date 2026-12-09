@@ -31,6 +31,7 @@
 import { FaGuard } from "./concurrency.js";
 import { FaError } from "./errors.js";
 import { faExit, faIsError, faReport, faWriteError } from "./main.js";
+import { faReactive } from "./reactive.js";
 import { faStop } from "./stops.js";
 
 // @fa-helper faSched
@@ -346,9 +347,10 @@ export function faSettle(task, outcome, thrown) {
 	faEnd(task);
 }
 
-// @fa-helper faRunTask deps: faSettle
+// @fa-helper faRunTask deps: faSettle faReactive faIsError
 /**
- * Runs the body of a task, unless it was cancelled before its first turn.
+ * Runs the body of a task, unless it was cancelled before its first turn;
+ * the end of the body flushes the pending watch blocks.
  * @param {FaTask} task
  * @param {Function} body
  * @param {any[]} args
@@ -359,20 +361,27 @@ export function faRunTask(task, body, args, withTask) {
 	if (task.state !== 0) {
 		return;
 	}
+	/** @type {(outcome: any, thrown: boolean) => void} */
+	const ended = (outcome, thrown) => {
+		if (!thrown || faIsError(outcome)) {
+			faReactive.flush?.();
+		}
+		faSettle(task, outcome, thrown);
+	};
 	let result;
 	try {
 		result = withTask ? body(task, ...args) : body(...args);
 	} catch (exception) {
-		faSettle(task, exception, true);
+		ended(exception, true);
 		return;
 	}
 	if (result instanceof Promise) {
 		result.then(
-			(value) => faSettle(task, value, false),
-			(exception) => faSettle(task, exception, true),
+			(value) => ended(value, false),
+			(exception) => ended(exception, true),
 		);
 	} else {
-		faSettle(task, result, false);
+		ended(result, false);
 	}
 }
 

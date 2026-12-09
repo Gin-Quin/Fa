@@ -1,0 +1,96 @@
+-- A task cancelled through the place that holds it (an element, a field),
+-- by a function or by the task itself: the task read from that place may
+-- be cancelled, its `await` can fail with `Cancelled` (A11)
+use { sleep } = std.time
+
+mutable workers: Array<Task<Integer>> = []
+
+async function work = (): Integer => {
+	await sleep(1)
+	1
+}
+
+function stop = () => {
+	if workers.length > 0 {
+		workers[0].cancel()
+	}
+}
+
+async function selfCancelling = (): Integer => {
+	await sleep(1)
+	if workers.length > 0 {
+		workers[0].cancel()
+	}
+	await sleep(1)
+	1
+}
+
+type Holder = { task: Task<Integer> }
+
+async function inField = (): Integer => {
+	let holder = Holder { task = start work() }
+	holder.task.cancel()
+	let task = holder.task
+	await task catch _error => -1
+}
+
+async function inLocalArray = (): Integer => {
+	mutable tasks: Array<Task<Integer>> = [start work()]
+	function stopFirst = () => {
+		if tasks.length > 0 {
+			tasks[0].cancel()
+		}
+	}
+	stopFirst()
+	let task = tasks.pop()
+	if task is not none {
+		return await task catch _error => -1
+	}
+	0
+}
+
+-- through a `for` variable, a `use` reference
+function stopAll = () => {
+	for worker in workers {
+		worker.cancel()
+	}
+}
+
+async function throughReference = (): Integer => {
+	mutable tasks: Array<Task<Integer>> = [start work()]
+	if tasks.length > 0 {
+		use first = tasks[0]
+		first.cancel()
+	}
+	let task = tasks.pop()
+	if task is not none {
+		return await task catch _error => -1
+	}
+	0
+}
+
+workers.push(start work())
+stop()
+let stopped = workers.pop()
+if stopped is not none {
+	console.log(await stopped catch error => "{error}") -- prints: Cancelled
+}
+
+workers.push(start selfCancelling())
+await sleep(10)
+let ended = workers.pop()
+if ended is not none {
+	console.log(await ended catch error => "{error}") -- prints: Cancelled
+}
+
+console.log(await inField()) -- prints: -1
+console.log(await inLocalArray()) -- prints: -1
+
+workers.push(start work())
+stopAll()
+let all = workers.pop()
+if all is not none {
+	console.log(await all catch error => "{error}") -- prints: Cancelled
+}
+
+console.log(await throughReference()) -- prints: -1

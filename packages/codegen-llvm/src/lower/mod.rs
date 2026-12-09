@@ -3453,7 +3453,7 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 	}
 
 	/// `while let name = value { … }`: the value read before each round, the
-	/// loop left at the first `none`. Optional scalars for now.
+	/// loop left at the first `none`.
 	fn while_let_loop(
 		&mut self,
 		node: NodeId,
@@ -3477,6 +3477,11 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 		if let Some(symbol) = self.analysis.symbols.symbol_of_decl(pattern) {
 			let slot = self.slot_of(symbol, node)?;
 			self.store(slot, present, node)?;
+			// the name owns a temporary (`pop()`): a task moved out by `await`
+			// is not dropped again with the optional; a place stays a view
+			if self.unregister(current) {
+				self.own_local(symbol, slot);
+			}
 		}
 		self.frame_mut().loops.push(LoopFrame {
 			exit,

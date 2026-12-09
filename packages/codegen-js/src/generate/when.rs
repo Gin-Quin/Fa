@@ -3,10 +3,10 @@
 //! evaluated once. The last arm of an exhaustive `when` needs no test.
 
 use fa_analyzer::analysis::NodeFlags;
-use fa_analyzer::ids::{NodeId, TypeId};
+use fa_analyzer::ids::{NodeId, ShapeId, TypeId};
 use fa_analyzer::lower::when::{Decision, Literal, Test, decision_list, type_literal};
 use fa_analyzer::syntax::View;
-use fa_analyzer::types::{NominalKind, TypeKind};
+use fa_analyzer::types::{CollKind, NominalKind, TypeKind};
 
 use crate::generate::{Dest, Generator, Repr};
 use crate::js::{self, Expr, Prec};
@@ -476,14 +476,9 @@ impl Generator<'_> {
 		if let Some(literal) = type_literal(self.types, ty) {
 			return self.literal_test(subject, subject_type, literal);
 		}
-		// alternatives of literals (`type Pattern = notANumber | half`): each one
-		if matches!(self.types.kind(ty), TypeKind::Union(_))
-			&& let items = self.types.union_members(&ty)
-			&& items
-				.iter()
-				.any(|&item| type_literal(self.types, item).is_some())
-		{
-			let items = items.to_vec();
+		// an alias of a union (`type Either = Integer | String`): each member
+		if matches!(self.types.kind(ty), TypeKind::Union(_)) {
+			let items = self.types.union_members(&ty).to_vec();
 			let (first, later) = self.twice(subject.clone());
 			let mut test = self.type_test(&first, subject_type, items[0]);
 			for &item in &items[1..] {
@@ -513,11 +508,12 @@ impl Generator<'_> {
 				let value = self.enum_value(nominal, index);
 				js::binary(subject, "===", &value, Prec::Equality)
 			}
+			TypeKind::Object(shape) => self.object_test(subject, subject_type, shape),
 			TypeKind::Bytes => {
 				let helper = self.helper("faIsBytes");
 				js::call(helper, std::slice::from_ref(&subject.text))
 			}
-			TypeKind::Collection(fa_analyzer::types::CollKind::Array, ..) | TypeKind::Tuple(_) => {
+			TypeKind::Collection(CollKind::Array, ..) | TypeKind::Tuple(_) => {
 				js::call("Array.isArray", std::slice::from_ref(&subject.text))
 			}
 			TypeKind::None => js::binary(
@@ -545,6 +541,8 @@ impl Generator<'_> {
 					Repr::BigInt => "bigint",
 					Repr::String => "string",
 					Repr::Boolean => "boolean",
+					// an enumeration is the only kind of number in its union
+					_ if matches!(self.types.kind(ty), TypeKind::Enum(..)) => "number",
 					_ => "object",
 				};
 				Expr::new(
@@ -553,6 +551,39 @@ impl Generator<'_> {
 				)
 			}
 		}
+	}
+
+	/// `subject is ty` for an object type: an object that is none of the
+	/// other members of the union, told apart by a field or as an array.
+	fn object_test(&mut self, subject: &Expr, subject_type: TypeId, shape: ShapeId) -> Expr {
+		let (first, later) = self.twice(subject.clone());
+		let kind = format!("typeof {} === \"object\"", first.at(Prec::Unary));
+		let (mut test, mut tested) = (Expr::new(kind, Prec::Equality), Vec::new());
+		for other in self.types.union_members(&subject_type).to_vec() {
+			let holds = match self.types.kind(other) {
+				TypeKind::Object(other) => {
+					let field = self.types.distinguishing_field(shape, other).copied();
+					let Some(field) = field.filter(|field| !tested.contains(&field.name)) else {
+						continue;
+					};
+					tested.push(field.name);
+					let name = self.types.syms.resolve(field.name).to_string();
+					if self.types.is_literal_union(field.ty) {
+						let value = format!("{}.{}", later.primary_text(), Self::property(&name));
+						self.type_test(&Expr::new(value, Prec::Primary), field.ty, field.ty)
+					} else {
+						let name = Expr::constant(js::string_literal(&name), Prec::Primary);
+						js::binary(&name, "in", &later, Prec::Relational)
+					}
+				}
+				TypeKind::Collection(CollKind::Array, ..) | TypeKind::Tuple(_) => {
+					Expr::new(format!("!Array.isArray({})", later.text), Prec::Unary)
+				}
+				_ => continue,
+			};
+			test = js::binary(&test, "&&", &holds, Prec::And);
+		}
+		test
 	}
 
 	/// The names an arm binds with `as`: the subject (or the data of a

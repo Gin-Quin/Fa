@@ -1,0 +1,24 @@
+-- The positive twin of state-read-aliasing-local-errors.fa, through recursion:
+-- a function's local `state` value is not in the set of another function
+-- that calls it (review 1 of reactive-aliasing-leftovers).
+type Node = { label: String, children: Array<Node> }
+function children = (node: Node, onDone: () => Void): Void => {
+	for child in node.children {
+		treeNode(child)
+	}
+	onDone()
+}
+function treeNode = (node: Node): Void => {
+	state visited = 0
+	state labels = [node.label]
+	children(node, () => {
+		visited += 1
+		labels.push("done")
+	})
+	console.log("{node.label} {visited} {labels.length}")
+}
+export function = () => {
+	treeNode(Node { label = "root", children = [Node { label = "leaf", children = [] }] })
+}
+-- prints: leaf 1 2
+-- prints: root 1 2

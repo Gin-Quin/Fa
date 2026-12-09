@@ -28,8 +28,8 @@ use crate::builtins::effects::BuiltinEffect;
 use crate::check::{FnCx, Walker};
 use crate::diagnostics::Diagnostic;
 use crate::diagnostics::codes::advanced::{
-	EFF001, EFF002, EFF003, EFF004, EFF005, EFF007, EFF008, EFF009, EFF011, EFF014, EFF021, REF012,
-	REF014, REF015,
+	EFF001, EFF002, EFF003, EFF004, EFF005, EFF007, EFF008, EFF009, EFF011, EFF014, EFF016, EFF021,
+	REF012, REF014, REF015,
 };
 use crate::effects::{covers_any, normalized_set, path_text, set_covers};
 use crate::flow::{Identity, PlaceRoot, Step};
@@ -136,7 +136,7 @@ impl Walker<'_> {
 		let n = self.strip_groups(n);
 		let tree = Arc::clone(&self.tree);
 		match syntax::view(&tree, n) {
-			View::Try(inner) => self.places_of(inner),
+			View::Try(inner) | View::Spread(inner) => self.places_of(inner),
 			View::Call { .. } => self
 				.reference_results
 				.get(&n)
@@ -673,8 +673,36 @@ impl Walker<'_> {
 		if let Some(symbol) = captured {
 			top.captured_writes.push((symbol, n));
 		}
+		if owner == Owner::Param
+			&& let Some(symbol) = symbol
+		{
+			self.check_variadic_array(symbol, place, n, assigns == Assigns::Place || invalidates);
+		}
 		if matches!(owner, Owner::Param | Owner::Module) {
 			self.check_coverage(entry);
+		}
+	}
+
+	/// `EFF016`: through a variadic parameter only the items change (each is
+	/// the caller's argument), not its array: its length, its order, an item.
+	fn check_variadic_array(&mut self, symbol: SymbolId, place: PlaceId, n: NodeId, item: bool) {
+		let entry = self.a.symbols.symbol(symbol);
+		let SymbolKind::Parameter { index, .. } = entry.kind else {
+			return;
+		};
+		let info = (self.body.functions.last()).and_then(|cx| self.a.functions.get(&cx.node));
+		let parameter = info.and_then(|info| info.params.get(usize::from(index)));
+		let steps = match parameter {
+			Some(parameter) if parameter.variadic => self.place_steps(place),
+			_ => return,
+		};
+		if steps.len() < 2 && (item || !matches!(steps[..], [Step::Index(_)])) {
+			let name = self.s.types.syms.resolve(entry.name);
+			let message = format!(
+				"`{name}` is a variadic parameter: only what its items hold can change, not the array (its length, its order, an item replaced); take an `Array` parameter to change the array"
+			);
+			let diagnostic = self.diagnostic(&EFF016, n, message);
+			self.report_flow(diagnostic);
 		}
 	}
 
@@ -2570,7 +2598,7 @@ impl Walker<'_> {
 				{
 					let text = self.tree.text(other.index()).to_string();
 					others.extend(
-						self.places_of(other)
+						self.argument_places(other)
 							.into_iter()
 							.map(|place| (place, text.clone())),
 					);
@@ -2650,7 +2678,7 @@ impl Walker<'_> {
 				if Some(self.strip_groups(argument)) == from.map(|from| self.strip_groups(from)) {
 					continue;
 				}
-				for other in self.places_of(argument) {
+				for other in self.argument_places(argument) {
 					if matches!(
 						self.places.get(other).step,
 						Some(Step::Length | Step::Size | Step::Capacity)
@@ -2679,6 +2707,26 @@ impl Walker<'_> {
 				}
 			}
 		}
+	}
+
+	/// The places an argument designates: a `derived` value designates the
+	/// values it reads too (`module_values_used`).
+	fn argument_places(&mut self, argument: NodeId) -> Vec<PlaceId> {
+		let mut places = self.places_of(argument);
+		if let Some(symbol) = self.root_symbol(argument)
+			&& self.a.symbols.symbol(symbol).kind == SymbolKind::Derived
+			&& !places.iter().any(|&place| {
+				matches!(
+					self.places.get(place).step,
+					Some(Step::Length | Step::Size | Step::Capacity)
+				)
+			}) {
+			let read = self.module_values_used(self.a.symbols.symbol(symbol).decl_node);
+			for &value in read.as_deref().unwrap_or_default() {
+				places.extend(self.symbol_places(value));
+			}
+		}
+		places
 	}
 
 	/// `REF013` for a function given to `callee` that changes what the callee
@@ -2726,12 +2774,13 @@ impl Walker<'_> {
 		}
 	}
 
-	/// The module-level `mutable` values the function declared at
-	/// `declaration` uses, directly or through the functions it calls (a
-	/// fact published in the file's interface), once final: `None` while a
-	/// function it reaches is still analyzed (a call into the caller's own
-	/// recursion group), whose names are not all resolved yet; that one is
-	/// kept as a mark, valid while it is analyzed.
+	/// The module-level `mutable` and `state` values, and the local `state`
+	/// values it captures (a `derived` value: those it reads), the function
+	/// at `declaration` uses, directly or through its callees (a fact of the
+	/// file's interface), once final: `None` while a function it reaches is
+	/// still analyzed (a call into the caller's own recursion group), whose
+	/// names are not all resolved yet; that one is kept as a mark, valid
+	/// while it is analyzed.
 	pub(crate) fn module_values_used(&mut self, declaration: NodeId) -> Option<Arc<[SymbolId]>> {
 		if let Some(values) = self.module_values_final.get(&declaration) {
 			return Some(Arc::clone(values));
@@ -2770,6 +2819,14 @@ impl Walker<'_> {
 					.filter(|&callee| seen.insert(callee)),
 			);
 		}
+		// a local value only when its scope encloses the declaration (a capture)
+		let span = self.span(declaration);
+		values.retain(|&value| {
+			let scope = self.a.symbols.symbol(value).scope;
+			let owner = self.span(self.a.symbols.scope(scope).owner);
+			self.is_module_level(value)
+				|| (owner != span && owner.start <= span.start && span.end <= owner.end)
+		});
 		values.sort_unstable();
 		values.dedup();
 		let values: Arc<[SymbolId]> = values.into();
@@ -2929,19 +2986,31 @@ impl Walker<'_> {
 			match resolution {
 				Resolution::Local(symbol) => {
 					let data = self.a.symbols.symbol(symbol);
-					if !matches!(data.kind, SymbolKind::Mutable | SymbolKind::Function) {
-						continue;
-					}
-					let (kind, decl_node) = (data.kind, data.decl_node);
+					// a `state` value is changed like a `mutable` one; a `derived`
+					// value is read through what it reads: its declaration is walked
+					let kind = match data.kind {
+						SymbolKind::Reactive => SymbolKind::Mutable,
+						SymbolKind::Derived => SymbolKind::Function,
+						kind @ (SymbolKind::Mutable | SymbolKind::Function) => kind,
+						_ => continue,
+					};
+					let decl_node = data.decl_node;
 					let other_file = self.proxy_decl(symbol).and_then(|(module, decl)| {
 						let declared = self.s.interface(module)?.declared.get(&decl)?;
 						Some((declared.kind, declared.values_used.clone()))
 					});
 					match other_file {
-						Some((SymbolKind::Mutable, _)) => values.push(symbol),
+						Some((SymbolKind::Mutable | SymbolKind::Reactive, _)) => {
+							values.push(symbol)
+						}
 						Some((SymbolKind::Function, keys)) => external.extend(keys),
 						Some(_) => {}
-						None if kind == SymbolKind::Mutable && self.is_module_level(symbol) => {
+						// a local `state` value too: what a local function or
+						// `derived` value reads from outside (`module_values_used`)
+						None if kind == SymbolKind::Mutable
+							&& (self.is_module_level(symbol)
+								|| self.a.symbols.symbol(symbol).kind == SymbolKind::Reactive) =>
+						{
 							values.push(symbol);
 						}
 						None if kind == SymbolKind::Function => callees.push(decl_node),
@@ -2953,7 +3022,7 @@ impl Walker<'_> {
 					let found = self.s.interface(module).and_then(|interface| {
 						let declared = interface.declared.get(&interface.keys.get(&key)?.node)?;
 						match declared.kind {
-							SymbolKind::Mutable => Some(vec![key]),
+							SymbolKind::Mutable | SymbolKind::Reactive => Some(vec![key]),
 							SymbolKind::Function => Some(declared.values_used.clone()),
 							_ => None,
 						}
@@ -3041,10 +3110,12 @@ impl Walker<'_> {
 	) -> Option<Vec<(PlaceId, bool, Option<NodeId>)>> {
 		let given: Vec<NodeId> = arguments
 			.iter()
-			.filter_map(|argument| match argument {
-				Argument::Given(node) => Some(*node),
-				_ => None,
+			.flat_map(|argument| match argument {
+				Argument::Given(node) => std::slice::from_ref(node),
+				Argument::Variadic(nodes) => nodes,
+				_ => &[],
 			})
+			.copied()
 			.collect();
 		let changed: Vec<(PlaceId, bool, Option<NodeId>)> = changed
 			.iter()
@@ -3106,7 +3177,9 @@ impl Walker<'_> {
 					.keys
 					.get(&key)
 					.and_then(|keyed| interface.declared.get(&keyed.node))
-					.is_some_and(|declared| declared.kind == SymbolKind::Mutable)
+					.is_some_and(|declared| {
+						matches!(declared.kind, SymbolKind::Mutable | SymbolKind::Reactive)
+					})
 			});
 			if !mutable {
 				continue;
@@ -3246,7 +3319,7 @@ impl Walker<'_> {
 							View::Spread(source) => {
 								let items = Step::Index(Identity::Unknown);
 								for place in self.evaluated_origins(source).places.clone() {
-									bases.push((self.places.child(place, items), source));
+									bases.push((self.places.child(place, items), value));
 								}
 							}
 							_ => bases

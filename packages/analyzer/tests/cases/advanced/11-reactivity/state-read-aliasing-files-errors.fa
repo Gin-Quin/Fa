@@ -1,0 +1,19 @@
+-- A `state` or `derived` value of an exported namespace would be reachable
+-- from another file, which could change it while a function of its file
+-- reads it: it can't be exported (REA005).
+-- file: store.fa
+export namespace = {
+	state names = ["a long enough name to live on the heap", "second"] -- error: REA005
+	derived long = names.filter((name) => name.length > 3) -- error: REA005
+	function run = (action: () => Void) => {
+		if names.length > 0 {
+			action()
+			console.log("first {names[0].length}")
+		}
+	}
+}
+-- file: main.fa
+export function = () => {
+	store.run(() => { store.names.clear() }) -- error: REF013
+	console.log(store.long.length)
+}

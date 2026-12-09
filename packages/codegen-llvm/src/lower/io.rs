@@ -434,6 +434,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					return Ok(Val::never());
 				};
 				let wait = self.words(WAIT_WORDS, "wait")?;
+				self.call_runtime("fa_reactive_flush", &[])?;
 				let status = self
 					.runtime_value("fa_file_submit", &[job.into(), wait.into(), handle.into()])?
 					.into_int_value();
@@ -580,6 +581,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		) -> Result<inkwell::values::BasicValueEnum<'ctx>, Error>,
 	) -> Result<(), Error> {
 		let wait = self.words(WAIT_WORDS, "wait")?;
+		self.call_runtime("fa_reactive_flush", &[])?;
 		let again = self.append_block("io_again");
 		let waiting = self.append_block("io_waiting");
 		let yielding = self.append_block("io_yielding");

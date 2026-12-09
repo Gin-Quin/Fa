@@ -124,8 +124,8 @@ pub enum TypeTest {
 	Set,
 	/// A tuple of this many items.
 	Tuple(usize),
-	/// An object.
-	Object,
+	/// An object with these fields, each passing its test.
+	Object(Vec<(Arc<str>, TypeTest)>),
 	/// A function.
 	Function,
 	/// A range.

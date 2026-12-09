@@ -1,0 +1,26 @@
+-- `is` on the object members of an anonymous union: each distinguishing field is tested once.
+type Point = { x: Integer, label: String }
+type Circle = { radius: Integer, label: String }
+type Square = { side: Integer, label: String }
+type Up = { kind: "up", count: Integer }
+type Down = { kind: "down", count: Integer }
+type Left = { kind: "left", count: Integer }
+type Either = { kind: "east" | "west", count: Integer }
+
+function shape = (step: Integer): Point | Circle | Square | Array<Integer> => if step == 0 { Point { x = 1, label = "p" } } else if step == 1 {
+	Circle { radius = 2, label = "c" }
+} else if step == 2 {
+	Square { side = 3, label = "s" }
+} else {
+	[step]
+}
+
+function move = (step: Integer): Up | Down | Left | Either => if step == 0 { Up { kind = "up", count = 0 } } else if step == 1 {
+	Down { kind = "down", count = 1 }
+} else if step == 2 {
+	Left { kind = "left", count = 2 }
+} else {
+	Either { kind = "east", count = 3 }
+}
+
+console.log(shape(0) is Point, move(1) is Down, move(3) is Either)

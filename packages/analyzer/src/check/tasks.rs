@@ -3124,14 +3124,26 @@ impl Walker<'_> {
 				let starts = self.task_starts(value);
 				self.tasks.assigned.entry(root).or_default().extend(starts);
 			}
-			let inside = match self.is_function_local(root) {
-				true => self.scope_inside(declared.scope),
-				false => function,
+			let inside = match self.stores_outside(root) {
+				false => self.scope_inside(declared.scope),
+				true if function.is_some() => function,
+				// at the top level, a shared handle may reach a module value
+				true => (self.scope_chain(declared.scope).last())
+					.and_then(|module| self.scope_inside(module)),
 			};
 			if let Some(inside) = inside {
 				self.task_leaves(value, inside, Exit::Store(root));
 			}
 		}
+	}
+
+	/// Whether a store into `root` reaches a value outside the function: a
+	/// module value, a parameter, a capture, or through a reference or a
+	/// shared handle (a guard stores into its mutex, a channel's copies
+	/// share it), whose designated value isn't followed.
+	fn stores_outside(&self, root: SymbolId) -> bool {
+		!self.is_function_local(root)
+			|| (self.s.types).may_share_storage(self.a.symbols.symbol(root).ty)
 	}
 
 	/// A value that may carry a task leaves `scope` (decision E3l): a value
@@ -3190,7 +3202,7 @@ impl Walker<'_> {
 				} else if self.is_local_of(symbol, scope)
 					|| (parameter
 						&& match exit {
-							Exit::Store(root) => !self.is_function_local(root),
+							Exit::Store(root) => self.stores_outside(root),
 							exit => exit == Exit::Kept,
 						})
 					// out of the function, over a capture: the facts speak of
@@ -3221,7 +3233,7 @@ impl Walker<'_> {
 					Exit::Block => ("at the end of its block".into(), AWAIT_IN_BLOCK),
 					Exit::Store(root) => (
 						format!(
-							"before `{}`, where the task is stored",
+							"before the task stored through `{}`",
 							self.symbol_name(root)
 						),
 						AWAIT_BEFORE_STORE,

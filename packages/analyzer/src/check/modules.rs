@@ -1673,7 +1673,6 @@ impl Walker<'_> {
 		self.body.scope = scope;
 		self.declare_hoisted(value);
 		let test_file = self.s.role(self.file) == FileRole::Test;
-		let exported = self.is_exported_scope(scope);
 		for statement in statements.iter() {
 			if !self.is_declaration_statement(statement, test_file) {
 				let diagnostic = self.diagnostic(
@@ -1686,7 +1685,7 @@ impl Walker<'_> {
 				kind: kind @ (BindingKind::Reactive | BindingKind::Derived),
 				..
 			} = syntax::view(&tree, statement)
-				&& exported
+				&& self.is_exported_scope(scope)
 			{
 				let message = format!(
 					"a `{}` value can't be exported: declare it outside the exported namespace, and export a function that reads it",
@@ -1705,13 +1704,9 @@ impl Walker<'_> {
 		TypeId::VOID
 	}
 
-	/// Whether a namespace scope is the file's exported namespace or one
-	/// inside it: another file reaches its members.
+	/// Whether another file reaches the members of a namespace scope.
 	fn is_exported_scope(&self, scope: ScopeId) -> bool {
-		let export = self
-			.modules
-			.export
-			.map(|(export, _)| syntax::view(&self.tree, export));
+		let export = self.modules.export.map(|(node, _)| self.view(node));
 		let Some(View::ExportNamespace(exported)) = export else {
 			return false;
 		};

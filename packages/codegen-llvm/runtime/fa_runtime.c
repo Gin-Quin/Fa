@@ -10091,6 +10091,11 @@ static int depends(void *task, void *from) {
 	return found * 2;
 }
 
+/// Whether the running task was dropped (only its chain runs in a resume).
+FA_EXPORT _Bool fa_task_dropped(void) {
+	return frame_to_drop != 0;
+}
+
 /// The drop of a task (the end of its scope, `cancel()`): a task not done
 /// is cancelled at its suspension point (its cleanups run), and its frame
 /// freed; a running one is marked and runs on to its next suspension or its
@@ -10562,6 +10567,11 @@ static void turn(FaExecutor *e, void *frame) {
 				frame = 0;
 			}
 			fa_task_drop(dropped);
+		}
+		// a lender to destroy may own the next frame: it waits for the turn
+		if (frame != 0 && lenders_to_drop != 0) {
+			ready_push(e, task_of(frame));
+			frame = 0;
 		}
 	}
 	while (lenders_to_drop != 0) {

@@ -1450,7 +1450,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		}
 		let instance = self.async_instance(function)?;
 		let frame = self.call_async(instance, arguments, 0)?;
-		self.await_frame(frame, None)?;
+		self.await_frame(frame, None, false)?;
 		self.take_result(frame, function.ret, function.throws)
 	}
 
@@ -1485,13 +1485,23 @@ impl<'ctx> Lowering<'_, 'ctx> {
 
 	/// Waits until a task is done, in the coroutine being lowered: at once
 	/// when it is, else at a suspension point whose destroy edge drops it.
+	/// The `await` of a task (`checked`) suspends when the running task was
+	/// dropped, even if the task is done: `turn` destroys it (as on JavaScript).
 	fn await_frame(
 		&mut self,
 		frame: PointerValue<'ctx>,
 		node: Option<NodeId>,
+		checked: bool,
 	) -> Result<(), Error> {
 		let coroutine = self.coroutine().expect("a coroutine");
-		let done = self.frame_done(frame)?;
+		let mut done = self.frame_done(frame)?;
+		if checked {
+			let dropped = self.runtime.function("fa_task_dropped")?;
+			let dropped = self.call_value(dropped, &[])?.into_int_value();
+			done = self
+				.builder
+				.build_and(done, self.builder.build_not(dropped, "")?, "")?;
+		}
 		let wait = self.append_block("await");
 		let ready = self.append_block("awaited");
 		self.builder.build_conditional_branch(done, ready, wait)?;
@@ -1814,7 +1824,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			CallMode::Await => {
 				let instance = self.async_instance(function)?;
 				let frame = self.call_async(instance, arguments, 0)?;
-				self.await_frame(frame, Some(node))?;
+				self.await_frame(frame, Some(node), false)?;
 				let raw = self.take_result(frame, function.ret, function.throws)?;
 				Ok(Some(TaskCall::Result(raw)))
 			}
@@ -1949,7 +1959,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					self.raise_if_cancelled(frame)?;
 				}
 				if waits {
-					self.await_frame(frame, Some(node))?;
+					self.await_frame(frame, Some(node), true)?;
 				} else {
 					// a blocking call: a finished block (A13)
 					let done = self.frame_done(frame)?;
@@ -3391,7 +3401,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			}
 			_ => {
 				if call_mode == 1 {
-					self.await_frame(frame, Some(node))?;
+					self.await_frame(frame, Some(node), false)?;
 				}
 				let raw = self.take_result(frame, ret, throws)?;
 				Ok(Some(self.raw_to_value(raw, ret, throws)?))
@@ -3784,7 +3794,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					.basic()
 					.expect("a frame")
 					.into_pointer_value();
-				self.await_frame(frame, Some(node))?;
+				self.await_frame(frame, Some(node), false)?;
 				let raw = self.take_result(frame, ret, throws)?;
 				if let (Some(slot), Some(raw)) = (slot, raw) {
 					self.builder.build_store(slot, raw)?;

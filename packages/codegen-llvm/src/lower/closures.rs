@@ -311,6 +311,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			let value = self.builder.build_load(self.llvm_type(repr), pointer, "")?;
 			let slot = self.captured_copy_slot(symbol, repr)?;
 			self.builder.build_store(slot.pointer, value)?;
+			self.started_copy(slot)?;
 			saved.push((symbol, self.slots.insert(symbol, slot)));
 		}
 		Ok(saved)
@@ -1158,7 +1159,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				.into();
 		}
 		if asynchronous {
-			self.begin_adapter_task(ret, throws, from, node)?;
+			closure = self.begin_adapter_task(closure, ret, throws, from, node)?;
 		}
 		if self.reference_buffer_repr(to).is_some() {
 			let buffer = function.get_last_param().expect("reference result storage");

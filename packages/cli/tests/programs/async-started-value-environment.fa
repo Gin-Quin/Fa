@@ -51,5 +51,18 @@ async function nested = (): String => {
 }
 console.log(await nested())
 
+-- dropped before its first turn, and run in a loop
+async function dropped = (callback: async (count: Integer) => Integer): String => {
+	let _never = start callback(6)
+	mutable total = 0
+	for index in 0..3 {
+		let task = start callback(index)
+		total = total + (await task)
+	}
+	"dropped {total}"
+}
+console.log(await dropped(make("g{4}")))
+
 -- prints: launched 3 8
 -- prints: launched 3 5
+-- prints: dropped 6

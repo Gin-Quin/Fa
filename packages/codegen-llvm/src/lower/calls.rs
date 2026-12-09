@@ -172,7 +172,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					if let Some(&repr) = started.get(position)
 						&& self.borrows_parameter(repr)
 					{
-						let (pointer, _) = self.argument_place(node, Some(*argument), repr, true)?;
+						let (pointer, _) =
+							self.argument_place(node, Some(*argument), repr, true)?;
 						arguments.push(Val::new(repr, self.zero_value(repr)));
 						places.push(Some(pointer));
 						continue;

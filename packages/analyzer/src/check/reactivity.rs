@@ -256,11 +256,11 @@ impl Walker<'_> {
 					Some(SymbolKind::Parameter { .. } | SymbolKind::SelfParameter) => PARAMETER,
 					_ => 0,
 				};
-				let unique = data.is_some_and(|data| self.s.types.is_unique(data.ty));
+				let unique =
+					UNIQUE * u8::from(data.is_some_and(|data| self.s.types.is_unique(data.ty)));
 				let field = REACTIVE * u8::from(self.below_state_field(place));
 				let shared = SHARED * u8::from(self.is_shared_place(place));
-				self.reactive_places[index] =
-					(kind | field | shared | UNIQUE * u8::from(unique)) + 1;
+				self.reactive_places[index] = (kind | unique | field | shared) + 1;
 			}
 			kinds |= (self.reactive_places[index] - 1) & !((DERIVED | UNIQUE) * u8::from(next > 1));
 			if let Some(state) = symbol.and_then(|symbol| self.body.flow.ref_state(symbol)) {

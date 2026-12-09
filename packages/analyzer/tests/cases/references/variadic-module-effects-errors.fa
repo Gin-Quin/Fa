@@ -134,10 +134,9 @@ function moduleValueUnrelated = () throws IndexError => {
 	applyBeside((lists) => { lists.other.clear() })
 	console.log(name)
 }
--- a callee that changes only its own array changes no value given
--- (checked only: natively it crashes, design/todo.md)
+-- a callee can't change its variadic array itself (variadic-items-only)
 function largest = (...values: Integer): Integer mutates values => {
-	values.push(0)
+	values.push(0) -- error: EFF016
 	mutable found = 0
 	for value in values {
 		if value > found {
@@ -147,7 +146,7 @@ function largest = (...values: Integer): Integer mutates values => {
 	found
 }
 function count = (...parts: String): Integer mutates parts => {
-	parts.push("end")
+	parts.push("end") -- error: EFF016
 	parts.length
 }
 function ownArray = () => {

@@ -1,0 +1,40 @@
+-- Through a `mutates` variadic parameter only the items' contents change: changing the array itself (its length, its order, an item replaced) is refused (design/decisions.md, "variadic-items-only")
+type Lists = { text: Array<Integer>, other: Array<Integer> }
+function grow = (...all: Lists) mutates all => {
+	all.push(Lists { text = [], other = [] }) -- error: EFF016
+}
+function shrink = (...all: Lists) mutates all => {
+	all.pop() -- error: EFF016
+}
+function order = (...numbers: Array<Integer>) mutates numbers => {
+	numbers.sortInPlace((left, right) => left.length - right.length) -- error: EFF016
+}
+function replace = (...all: Lists) throws IndexError mutates all => {
+	try all[0] = Lists { text = [], other = [] } -- error: EFF016
+}
+function inferred = (...all: Lists) => all.pop() -- error: EFF016
+function wholeArray = (items: Array<Lists>) mutates items => {
+	items.push(Lists { text = [], other = [] })
+}
+function passed = (...all: Lists) mutates all => {
+	wholeArray(all) -- error: EFF016
+}
+-- the twins, accepted: an item's field changed, an item's array pushed
+function changeField = (...all: Lists) mutates all => {
+	for lists in all {
+		lists.text = [7]
+		lists.other.push(5)
+	}
+}
+function pushItem = (...numbers: Array<Integer>) throws IndexError mutates numbers => {
+	for items in numbers {
+		items.push(1)
+	}
+	try numbers[0].push(2)
+}
+mutable lists = Lists { text = [1], other = [2] }
+mutable numbers = [1]
+changeField(lists)
+pushItem(numbers) catch _error => console.log("error")
+console.log(lists.other.length, numbers.length)
+-- prints: 2 3

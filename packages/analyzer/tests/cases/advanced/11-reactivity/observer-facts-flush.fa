@@ -16,3 +16,10 @@ function afterWatch = () => {
 	watch { if limit > 0 { values.clear() } }
 	console.log("first {values[0]}") -- error: E-ERR-3
 }
+
+-- An `await` is a flush point too.
+async function afterAwait = () => {
+	state values = [1, 2]
+	await std.time.sleep(1)
+	console.log("first {values[0]}") -- error: E-ERR-3
+}

@@ -70,6 +70,23 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		captures
 	}
 
+	/// What the local functions a node names (a `start do` block) need of
+	/// the locals around them: their captures, or their closure when they
+	/// copy where declared.
+	pub(crate) fn named_functions_captures(&mut self, node: NodeId) -> Vec<SymbolId> {
+		let symbols = self.named_symbols(node);
+		let mut captures = Vec::new();
+		for function in self.named_local_functions(node, &symbols) {
+			let declaration = self.analysis.symbols.symbol(function).decl_node;
+			if self.copies_at_declaration(declaration) {
+				captures.push(function);
+			} else {
+				captures.extend(self.find_captures(self.analysis.functions[&declaration].lambda));
+			}
+		}
+		captures
+	}
+
 	/// The names a lambda's body resolves to locals, nested functions
 	/// included (a named argument's label names the callee's parameter: it
 	/// reads nothing).

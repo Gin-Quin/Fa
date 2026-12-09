@@ -2079,6 +2079,11 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			}
 			self.tree.nodes[current].for_each_child(|child| stack.push(child));
 		}
+		for symbol in self.named_functions_captures(block) {
+			if !symbols.contains(&symbol) {
+				symbols.push(symbol);
+			}
+		}
 		symbols.sort();
 		let mut captures = Vec::new();
 		for symbol in symbols {

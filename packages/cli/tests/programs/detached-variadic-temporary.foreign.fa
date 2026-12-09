@@ -2,8 +2,8 @@
 -- temporary resource in its variadic, or a named one moved into it, owns
 -- it, and destroys it once when it ends (natively the statement destroyed
 -- the temporary and the task a copy of it); started from a blocking call,
--- it runs at once and the statement destroys it. Native only: JavaScript
--- never destroys them (design/todo.md)
+-- it runs at once and the statement destroys it. On every engine
+-- (js-detached-arguments)
 type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
 async function show = (...values: Resource | Integer): Void => {
 	await Task.yield()

@@ -1,0 +1,40 @@
+-- design/decisions.md, "js-detached-arguments": a detached task takes a
+-- temporary receiver (the statement no longer destroys it before the task
+-- reads it), the argument of a function that can't suspend and the argument
+-- of a function value, and destroys each once when it ends
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+	async function show = (self): Void => {
+		await Task.yield()
+		console.log("show", self.value)
+	}
+}
+async function shown = (resource: Resource): Void => {
+	await Task.yield()
+	console.log("value", resource.value)
+}
+function plain = (resource: Resource): Void => console.log("plain", resource.value)
+function launch = (run: async (Resource) => Void) => {
+	start run(Resource { value = 4 })
+}
+function begin = () => {
+	start Resource { value = 1 }.show()
+	start plain(Resource { value = 3 })
+	console.log("begun")
+}
+begin()
+await Task.yield()
+await Task.yield()
+launch(shown)
+await Task.yield()
+await Task.yield()
+console.log("end")
+-- prints: begun
+-- prints: plain 3
+-- prints: drop 3
+-- prints: show 1
+-- prints: drop 1
+-- prints: value 4
+-- prints: drop 4
+-- prints: end

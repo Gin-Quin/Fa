@@ -449,12 +449,8 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 					let Some(Held::Mapped(holder)) = place else {
 						return this.array_push(result, value, node, None);
 					};
-					// the array takes what the `map` made: the round no longer drops it
-					let value = this.convert(value, item, node.index())?;
-					this.push_item(array, (item_type, item), value, node, None)?;
-					this.builder
-						.build_store(holder.flag, this.context.bool_type().const_zero())?;
-					Ok(())
+					let value = this.take_made(holder, value, item, node)?;
+					this.push_item(array, (item_type, item), value, node, None)
 				})?;
 				Ok(result)
 			}
@@ -476,13 +472,9 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 					let next = this.append_block("iterator_find_next");
 					this.builder.build_conditional_branch(holds, found, next)?;
 					this.builder.position_at_end(found);
-					// the result takes what the `map` made: the round no longer drops it
-					let owned = if let Some(Held::Mapped(holder)) = place {
-						this.builder
-							.build_store(holder.flag, this.context.bool_type().const_zero())?;
-						this.convert(value, repr, node.index())?
-					} else {
-						this.owned_as(value, repr, None)?
+					let owned = match place {
+						Some(Held::Mapped(holder)) => this.take_made(holder, value, repr, node)?,
+						_ => this.owned_as(value, repr, None)?,
 					};
 					this.store(result, owned, node)?;
 					this.drop_to(mark)?;
@@ -574,6 +566,20 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 			}
 			_ => Err(self.unsupported(node.index(), &format!("`{path}`"))),
 		}
+	}
+
+	/// The value a `map` made, taken by the consumer as `repr`: the round
+	/// no longer drops it.
+	fn take_made(
+		&self,
+		holder: Holder<'ctx>,
+		value: Val<'ctx>,
+		repr: Repr,
+		node: NodeId,
+	) -> Result<Val<'ctx>, Error> {
+		self.builder
+			.build_store(holder.flag, self.context.bool_type().const_zero())?;
+		self.convert(value, repr, node.index())
 	}
 
 	/// `for value in iterator`: the variable designates the element, or the

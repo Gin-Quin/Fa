@@ -1036,11 +1036,12 @@ impl Walker<'_> {
 		// a change of what a `derived` value reads changes it: what it reads
 		// is known after the walk (`finish_reactivity`)
 		for collection in iterating {
-			let derived = (self.place_symbol(collection))
-				.filter(|&symbol| self.a.symbols.symbol(symbol).kind == SymbolKind::Derived);
-			if let (Some(derived), Some(written)) = (derived, self.place_symbol(place)) {
+			if let Some(derived) = self.place_symbol(collection)
+				&& self.a.symbols.symbol(derived).kind == SymbolKind::Derived
+				&& let Some(written) = self.place_symbol(place)
+			{
 				let write = (derived, written, n, call, self.place_text(collection));
-				if self.quiet == 0 && !self.derived_loop_writes.contains(&write) {
+				if !self.derived_loop_writes.contains(&write) {
 					self.derived_loop_writes.push(write);
 				}
 			}

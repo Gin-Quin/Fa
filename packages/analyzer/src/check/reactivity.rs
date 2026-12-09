@@ -32,9 +32,8 @@ use crate::analysis::{Argument, Callee, ReactivePlace, ReactiveRoot, ReactiveSte
 use crate::builtins;
 use crate::builtins::array::EffectStep;
 use crate::check::{BodyCx, FnCx, Walker};
-use crate::diagnostics::codes::advanced::{
-	MEM002, REA001, REA002, REA003, REA004, REA010, REF012, REQ005,
-};
+use crate::diagnostics::codes::advanced::REF012;
+use crate::diagnostics::codes::advanced::{MEM002, REA001, REA002, REA003, REA004, REA010, REQ005};
 use crate::flow::{PlaceRoot, Step as FlowStep};
 use crate::ids::{NodeId, PlaceId, ScopeId, Sym, SymbolId, TypeId};
 use crate::symbols::{Resolution, ScopeKind, SymbolKind};
@@ -496,23 +495,21 @@ impl Walker<'_> {
 				watches += 1;
 			}
 		}
-		let edges: FxHashMap<SymbolId, &Vec<SymbolId>> = (pass.edges.iter())
-			.map(|(symbol, _, reads)| (*symbol, reads))
-			.collect();
-		self.report_derived_cycles(&pass, &edges);
-		self.report_derived_loop_writes(&edges);
+		self.report_derived_cycles(&pass);
+		self.report_derived_loop_writes(&pass);
 	}
 
 	/// `REF012`: a write, during a loop over a `derived` value, of what the
 	/// value reads (through other `derived` values too), or through a
 	/// parameter (the caller may give what it reads).
-	fn report_derived_loop_writes(&mut self, edges: &FxHashMap<SymbolId, &Vec<SymbolId>>) {
+	fn report_derived_loop_writes(&mut self, pass: &Pass) {
 		for (derived, written, n, call, collection) in std::mem::take(&mut self.derived_loop_writes)
 		{
 			let (mut sources, mut next) = (vec![derived], 0);
 			while let Some(&source) = sources.get(next) {
 				next += 1;
-				for &read in edges.get(&source).into_iter().copied().flatten() {
+				let edge = pass.edges.iter().find(|edge| edge.0 == source);
+				for &read in edge.into_iter().flat_map(|edge| &edge.2) {
 					if !sources.contains(&read) {
 						sources.push(read);
 					}
@@ -522,21 +519,14 @@ impl Walker<'_> {
 				self.a.symbols.symbol(written).kind,
 				SymbolKind::Parameter { .. } | SymbolKind::SelfParameter
 			);
-			if !parameter && !sources[1..].contains(&written) {
-				continue;
+			if parameter || sources.contains(&written) {
+				let this = if call { "this call" } else { "this" };
+				let (value, through) = (self.symbol_name(derived), self.symbol_name(written));
+				let message = format!(
+					"{this} changes `{value}` (through `{through}`, which it may read) while the loop iterates over `{collection}`: collect the changes, and apply them after the loop"
+				);
+				self.report(self.diagnostic(&REF012, n, message));
 			}
-			let this = if call { "this call" } else { "this" };
-			let which = if parameter {
-				"which may be a value it reads"
-			} else {
-				"which it reads"
-			};
-			let (value, through) = (self.symbol_name(derived), self.symbol_name(written));
-			let message = format!(
-				"{this} changes `{value}` (through `{through}`, {which}) while the loop iterates over `{collection}`: collect the changes, and apply them after the loop"
-			);
-			let diagnostic = self.diagnostic(&REF012, n, message);
-			self.report(diagnostic);
 		}
 	}
 
@@ -669,7 +659,12 @@ impl Walker<'_> {
 
 	/// `REA001`: a cycle between derived values, reported once, on its first
 	/// declaration.
-	fn report_derived_cycles(&mut self, pass: &Pass, edges: &FxHashMap<SymbolId, &Vec<SymbolId>>) {
+	fn report_derived_cycles(&mut self, pass: &Pass) {
+		let edges: FxHashMap<SymbolId, &Vec<SymbolId>> = pass
+			.edges
+			.iter()
+			.map(|(symbol, _, reads)| (*symbol, reads))
+			.collect();
 		let mut reported: FxHashSet<SymbolId> = FxHashSet::default();
 		let mut ordered: Vec<(NodeId, SymbolId)> = pass
 			.edges
@@ -682,7 +677,7 @@ impl Walker<'_> {
 				continue;
 			}
 			// a path from `symbol` back to itself
-			let Some(cycle) = find_cycle(symbol, edges) else {
+			let Some(cycle) = find_cycle(symbol, &edges) else {
 				continue;
 			};
 			reported.extend(cycle.iter().copied());

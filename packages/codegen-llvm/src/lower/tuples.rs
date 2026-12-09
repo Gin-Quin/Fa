@@ -246,8 +246,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		}))
 	}
 
-	/// `for item, index in values` over a `CArray`: over an array of its
-	/// items, written back to its place after the loop (what the loop
+	/// `for item, index in values` over a `CArray`: over a view of its
+	/// items (an array freed alone), written back to its place after the loop (what the loop
 	/// variable wrote).
 	pub(crate) fn for_c_array(
 		&mut self,
@@ -281,7 +281,10 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			let slot = self.item_pointer(items, item, position)?;
 			self.builder.build_store(slot, raw)?;
 		}
-		let array_value = self.fresh(Val::new(Repr::Array(item_type), array));
+		// a view: the items stay the `CArray`'s
+		let size = self.item_size_const(item);
+		(self.cleanups.borrow_mut()).push(super::ownership::Cleanup::Shallow(array, size));
+		let array_value = Val::new(Repr::Array(item_type), array);
 		let result = self.for_items(node, pattern, has_index, iterable, array_value, body)?;
 		// what the loop variable wrote, back into the place
 		if self.is_place(iterable) {

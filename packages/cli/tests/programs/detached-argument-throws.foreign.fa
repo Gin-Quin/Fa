@@ -1,0 +1,47 @@
+-- design/todo.md, js-detached-leftovers: an argument of a detached start
+-- that throws destroys what the call took before it (the receiver, an
+-- earlier argument), as the error leaves, and nothing taken by an earlier
+-- start of a loop
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+	async function join = (self, other: Resource): Void => {
+		await Task.yield()
+		console.log("join", self.value, other.value)
+	}
+}
+type Failed = Errors { No }
+function make = (value: Integer): Resource throws Failed => {
+	if value <= 0 { throw Failed.No }
+	Resource { value }
+}
+async function pair = (first: Resource, second: Resource): Void => {
+	await Task.yield()
+	console.log("pair", first.value, second.value)
+}
+function receiver = (): Void throws Failed => {
+	start Resource { value = 1 }.join(try make(0))
+}
+function argument = (): Void throws Failed => {
+	start pair(Resource { value = 2 }, try make(0))
+}
+function repeated = (): Void throws Failed => {
+	for value in [3, 0] {
+		start pair(try make(value), Resource { value = 4 })
+	}
+}
+receiver() catch _error => console.log("receiver failed")
+argument() catch _error => console.log("argument failed")
+repeated() catch _error => console.log("repeated failed")
+await Task.yield()
+await Task.yield()
+console.log("end")
+-- prints: drop 1
+-- prints: receiver failed
+-- prints: drop 2
+-- prints: argument failed
+-- prints: repeated failed
+-- prints: pair 3 4
+-- prints: drop 4
+-- prints: drop 3
+-- prints: end

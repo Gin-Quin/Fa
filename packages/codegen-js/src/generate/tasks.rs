@@ -26,6 +26,7 @@ use fa_analyzer::symbols::Resolution;
 use fa_analyzer::syntax::View;
 use fa_analyzer::types::{TypeFlags, TypeKind};
 
+use crate::generate::functions::indent_by_one;
 use crate::generate::{Dest, Generator};
 use crate::js::{self, Expr, Prec, Writer};
 
@@ -74,9 +75,9 @@ pub(crate) struct TasksCx {
 	/// The detached call whose arguments are being evaluated. Nested calls
 	/// evaluating those arguments retain their ordinary borrowing semantics.
 	pub(crate) detached_call: Option<NodeId>,
-	/// The arguments the detached call took, `[destroy, value]`, by the
-	/// position of their parameter (`None`: the receiver).
-	pub(crate) detached_drops: Vec<(Option<usize>, String)>,
+	/// The arguments the detached call took, their destroy and variable, by
+	/// the position of their parameter (`None`: the receiver).
+	pub(crate) detached_drops: Vec<(Option<usize>, String, String)>,
 }
 
 impl Generator<'_> {
@@ -1070,7 +1071,7 @@ impl Generator<'_> {
 		let info = self.analysis.starts.get(&n).cloned();
 		let detached = info.as_ref().is_some_and(|info| info.detached);
 		let taken = self.tasks.detached_drops.len();
-		let task = match info.as_ref().and_then(|info| info.block) {
+		let (lines, task) = self.capture(|g| match info.as_ref().and_then(|info| info.block) {
 			Some(block) => {
 				// the module-level values (the top level's too) are read, not
 				// copied: they are not captured (`concurrency.md`, tasks)
@@ -1080,28 +1081,30 @@ impl Generator<'_> {
 					.into_iter()
 					.flat_map(|info| &info.copies)
 					.filter(|(_, moved)| !moved)
-					.filter_map(|&(node, _)| self.analysis.symbols.symbol_of_decl(node))
+					.filter_map(|&(node, _)| g.analysis.symbols.symbol_of_decl(node))
 					.collect();
-				let saved = self.copy_values(&symbols, true);
-				let task = self.start_block(n, block);
-				self.restore_captures(saved);
+				let saved = g.copy_values(&symbols, true);
+				let task = g.start_block(n, block);
+				g.restore_captures(saved);
 				task
 			}
 			None => {
-				let call = self.strip_groups(operand);
-				let saved =
-					std::mem::replace(&mut self.tasks.detached_call, detached.then_some(call));
-				let task = self.start_call(operand);
-				self.tasks.detached_call = saved;
+				let call = g.strip_groups(operand);
+				let saved = std::mem::replace(&mut g.tasks.detached_call, detached.then_some(call));
+				let task = g.start_call(operand);
+				g.tasks.detached_call = saved;
 				task
 			}
-		};
+		});
 		// the task destroys what it took when it ends (a blocking start's has
 		// ended: at once), in the reverse order of the parameters (a
 		// variadic's elements in order), the receiver last
 		let mut drops = self.tasks.detached_drops.split_off(taken);
-		drops.sort_by(|(a, _), (b, _)| b.cmp(a));
-		let drops: Vec<String> = drops.into_iter().map(|(_, drop)| drop).collect();
+		drops.sort_by(|(a, ..), (b, ..)| b.cmp(a));
+		let task = self.destroy_taken_on_error(lines, task, &drops);
+		let drops: Vec<String> = (drops.iter())
+			.map(|(_, drop, temp)| format!("[{drop}, {temp}]"))
+			.collect();
 		if detached
 			&& (matches!(self.mode(), Mode::Async { .. } | Mode::Dynamic) || !drops.is_empty())
 		{
@@ -1110,6 +1113,33 @@ impl Generator<'_> {
 			return js::call(self.helper("faDetach"), &arguments);
 		}
 		task
+	}
+
+	/// The detached call's `lines`: an argument that throws destroys what
+	/// the call took before it (cleared first, for a loop), as natively.
+	fn destroy_taken_on_error(
+		&mut self,
+		lines: Writer,
+		task: Expr,
+		drops: &[(Option<usize>, String, String)],
+	) -> Expr {
+		if drops.is_empty() {
+			self.out.append(lines);
+			return task;
+		}
+		let temps: Vec<&str> = drops.iter().map(|(_, _, temp)| temp.as_str()).collect();
+		self.out.line(format!("{} = undefined;", temps.join(" = ")));
+		let (result, error) = (self.inline_temp(), self.temp());
+		self.out.open("try");
+		self.out.append(indent_by_one(lines));
+		self.out.line(format!("{result} = {};", task.text));
+		self.out.reopen(&format!("catch ({error})"));
+		let destroy: String = (drops.iter())
+			.map(|(_, drop, temp)| format!("{drop}({temp}); "))
+			.collect();
+		self.out.line(format!("{destroy}throw {error};"));
+		self.out.close("");
+		Expr::name(result, false)
 	}
 
 	/// `start f(…)`: the task of a call.

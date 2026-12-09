@@ -1234,8 +1234,9 @@ impl Generator<'_> {
 		};
 		let temp = self.inline_temp();
 		if self.may_hold_resource(parameter) {
-			let taken = format!("[{drop}, {temp}]");
-			self.tasks.detached_drops.push((position, taken));
+			self.tasks
+				.detached_drops
+				.push((position, drop, temp.clone()));
 		} else {
 			let frame = self.guard_frames.last_mut().expect("a call");
 			frame.push(format!("{drop}({temp});"));

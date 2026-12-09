@@ -3,9 +3,13 @@
 -- `mutable` one (REF013), and a `derived` value is read through the `state`
 -- values it reads. A function given that changes one, a parameter bound
 -- to one that the callee changes, or a `derived` value given to a callee
--- that changes what it reads (or is given a function that does), is refused.
+-- that changes what it reads (or is given a function that does), is refused, a `derived` value over
+-- another and a part of a `derived` value too.
 state names = ["a long enough name to live on the heap", "second"]
 derived long = names.filter((name) => name.length > 3)
+derived longer = long.filter((name) => name.length > 10)
+type View = { items: Array<String> }
+derived view = View { items = names.filter((name) => name.length > 3) }
 function run = (action: () => Void) => {
 	if names.length > 0 {
 		action()
@@ -54,6 +58,12 @@ function derivedParameter = () mutates names => {
 }
 function derivedArgument = () mutates names => {
 	walk(long) -- error: REF013
+}
+function derivedOverDerived = () mutates names => {
+	walk(longer) -- error: REF013
+}
+function derivedField = () mutates names => {
+	walk(view.items) -- error: REF013
 }
 function derivedArgumentChanged = () mutates names => {
 	each(long, () => { names.clear() }) -- error: REF013

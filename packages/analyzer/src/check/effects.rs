@@ -2680,9 +2680,14 @@ impl Walker<'_> {
 	/// module-level values it reads too (`module_values_used`).
 	fn argument_places(&mut self, argument: NodeId) -> Vec<PlaceId> {
 		let mut places = self.places_of(argument);
-		if let Resolution::Local(symbol) = self.a.resolution(self.strip_groups(argument))
+		if let Some(symbol) = self.root_symbol(argument)
 			&& self.a.symbols.symbol(symbol).kind == SymbolKind::Derived
-		{
+			&& !places.iter().any(|&place| {
+				matches!(
+					self.places.get(place).step,
+					Some(Step::Length | Step::Size | Step::Capacity)
+				)
+			}) {
 			let read = self.module_values_used(self.a.symbols.symbol(symbol).decl_node);
 			for &value in read.as_deref().unwrap_or_default() {
 				places.extend(self.symbol_places(value));
@@ -2736,8 +2741,8 @@ impl Walker<'_> {
 		}
 	}
 
-	/// The module-level `mutable` values the function declared at
-	/// `declaration` uses, directly or through the functions it calls (a
+	/// The module-level `mutable` and `state` values (and those a `derived`
+	/// value reads) the function declared at `declaration` uses, directly or through the functions it calls (a
 	/// fact published in the file's interface), once final: `None` while a
 	/// function it reaches is still analyzed (a call into the caller's own
 	/// recursion group), whose names are not all resolved yet; that one is
@@ -3123,7 +3128,9 @@ impl Walker<'_> {
 					.keys
 					.get(&key)
 					.and_then(|keyed| interface.declared.get(&keyed.node))
-					.is_some_and(|declared| declared.kind == SymbolKind::Mutable)
+					.is_some_and(|declared| {
+						matches!(declared.kind, SymbolKind::Mutable | SymbolKind::Reactive)
+					})
 			});
 			if !mutable {
 				continue;

@@ -2101,7 +2101,9 @@ impl Walker<'_> {
 		// its task changes the module values the effects of the call and its
 		// arguments change (over-approximated: the callee's own writes count)
 		let mut borrow = Borrow::default();
-		borrow.writes = self.module_writes(n, &self.tasks.written);
+		borrow
+			.writes
+			.extend(self.module_writes(n, &self.tasks.written));
 		for ((condition, used, ty), argument) in parameters.into_iter().zip(&arguments) {
 			if used == ResultBorrow::None {
 				continue;
@@ -2949,15 +2951,15 @@ impl Walker<'_> {
 		else {
 			return;
 		};
-		let mut borrow = Borrow::default();
-		borrow.writes = self.module_writes(n, written);
+		let writes = self.module_writes(n, written);
 		// (a place's type isn't always known: `pair[1]` of an optional tuple)
 		let root = |place| Some(self.a.symbols.symbol(self.place_symbol(place)?).ty);
-		if (borrow.writes.iter())
+		if (writes.iter())
 			.filter_map(|&place| self.place_type(place).or_else(|| root(place)))
 			.any(|ty| self.s.types.may_carry_task(ty))
 		{
-			borrow.holder = Holder::Outside;
+			let mut borrow = Borrow::default();
+			(borrow.writes, borrow.holder) = (writes, Holder::Outside);
 			self.add_task(self.strip_groups(callee), borrow);
 		}
 	}

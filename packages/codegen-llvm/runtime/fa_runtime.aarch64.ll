@@ -35455,79 +35455,12 @@ define internal fastcc void @release(ptr nocapture noundef %0) unnamed_addr #31 
   ret void
 }
 
-; Function Attrs: nofree norecurse nosync nounwind optsize memory(read, inaccessiblemem: none)
-define i1 @fa_task_dropped(ptr noundef readonly %0) local_unnamed_addr #21 {
-  %2 = tail call align 8 ptr @llvm.threadlocal.address.p0(ptr align 8 @frame_to_drop)
-  %3 = load ptr, ptr %2, align 8, !tbaa !10
-  %4 = icmp eq ptr %3, null
-  br i1 %4, label %8, label %5
-
-5:                                                ; preds = %1
-  %6 = tail call fastcc i32 @depends(ptr noundef nonnull %3, ptr noundef %0) #64, !range !450
-  %7 = icmp eq i32 %6, 1
-  br label %8
-
-8:                                                ; preds = %5, %1
-  %9 = phi i1 [ false, %1 ], [ %7, %5 ]
-  ret i1 %9
-}
-
-; Function Attrs: nofree norecurse nosync nounwind optsize memory(read, inaccessiblemem: none)
-define internal fastcc i32 @depends(ptr noundef readonly %0, ptr noundef readonly %1) unnamed_addr #21 {
-  %3 = getelementptr inbounds i8, ptr %0, i64 56
-  %4 = load ptr, ptr %3, align 8, !tbaa !448
-  %5 = icmp eq ptr %4, null
-  %6 = icmp eq ptr %1, null
-  %7 = icmp eq ptr %1, %0
-  %8 = or i1 %6, %7
-  br i1 %8, label %38, label %9
-
-9:                                                ; preds = %2, %31
-  %10 = phi ptr [ %32, %31 ], [ %1, %2 ]
-  %11 = phi i1 [ %21, %31 ], [ false, %2 ]
-  %12 = select i1 %11, i1 true, i1 %5
-  br i1 %12, label %20, label %13
-
-13:                                               ; preds = %9, %13
-  %14 = phi ptr [ %16, %13 ], [ %10, %9 ]
-  %15 = getelementptr inbounds i8, ptr %14, i64 48
-  %16 = load ptr, ptr %15, align 8, !tbaa !436
-  %17 = icmp ne ptr %16, null
-  %18 = icmp ne ptr %16, %0
-  %19 = and i1 %17, %18
-  br i1 %19, label %13, label %20, !llvm.loop !451
-
-20:                                               ; preds = %13, %9
-  %21 = phi i1 [ %11, %9 ], [ %17, %13 ]
-  %22 = getelementptr inbounds i8, ptr %10, i64 16
-  %23 = load ptr, ptr %22, align 8, !tbaa !432
-  %24 = ptrtoint ptr %23 to i64
-  %25 = and i64 %24, 1
-  %26 = icmp eq i64 %25, 0
-  br i1 %26, label %31, label %27
-
-27:                                               ; preds = %20
-  %28 = and i64 %24, -2
-  %29 = inttoptr i64 %28 to ptr
-  %30 = load ptr, ptr %29, align 8, !tbaa !433
-  br label %31
-
-31:                                               ; preds = %20, %27
-  %32 = phi ptr [ %30, %27 ], [ %23, %20 ]
-  %33 = icmp eq ptr %32, null
-  %34 = icmp eq ptr %32, %0
-  %35 = or i1 %33, %34
-  br i1 %35, label %36, label %9, !llvm.loop !452
-
-36:                                               ; preds = %31
-  %37 = select i1 %21, i32 2, i32 0
-  br label %38
-
-38:                                               ; preds = %36, %2
-  %39 = phi i32 [ 0, %2 ], [ %37, %36 ]
-  %40 = phi i1 [ %6, %2 ], [ %33, %36 ]
-  %41 = select i1 %40, i32 %39, i32 1
-  ret i32 %41
+; Function Attrs: mustprogress nofree norecurse nosync nounwind optsize willreturn memory(read, inaccessiblemem: none)
+define i1 @fa_task_dropped() local_unnamed_addr #24 {
+  %1 = tail call align 8 ptr @llvm.threadlocal.address.p0(ptr align 8 @frame_to_drop)
+  %2 = load ptr, ptr %1, align 8, !tbaa !10
+  %3 = icmp ne ptr %2, null
+  ret i1 %3
 }
 
 ; Function Attrs: nounwind optsize
@@ -35577,7 +35510,7 @@ define void @fa_task_drop(ptr noundef %0) local_unnamed_addr #14 {
   %26 = getelementptr inbounds i8, ptr %15, i64 16
   %27 = load ptr, ptr %26, align 8, !tbaa !10
   %28 = icmp eq ptr %27, null
-  br i1 %28, label %29, label %14, !llvm.loop !453
+  br i1 %28, label %29, label %14, !llvm.loop !452
 
 29:                                               ; preds = %24, %25, %10
   %30 = phi ptr [ %11, %10 ], [ %26, %25 ], [ %16, %24 ]
@@ -35618,6 +35551,64 @@ define void @fa_task_drop(ptr noundef %0) local_unnamed_addr #14 {
 
 46:                                               ; preds = %8, %29, %45, %1
   ret void
+}
+
+; Function Attrs: nofree norecurse nosync nounwind optsize memory(read, inaccessiblemem: none)
+define internal fastcc i32 @depends(ptr noundef readonly %0, ptr noundef readonly %1) unnamed_addr #21 {
+  %3 = getelementptr inbounds i8, ptr %0, i64 56
+  %4 = load ptr, ptr %3, align 8, !tbaa !448
+  %5 = icmp eq ptr %4, null
+  %6 = icmp eq ptr %1, null
+  %7 = icmp eq ptr %1, %0
+  %8 = or i1 %6, %7
+  br i1 %8, label %38, label %9
+
+9:                                                ; preds = %2, %31
+  %10 = phi ptr [ %32, %31 ], [ %1, %2 ]
+  %11 = phi i1 [ %21, %31 ], [ false, %2 ]
+  %12 = select i1 %11, i1 true, i1 %5
+  br i1 %12, label %20, label %13
+
+13:                                               ; preds = %9, %13
+  %14 = phi ptr [ %16, %13 ], [ %10, %9 ]
+  %15 = getelementptr inbounds i8, ptr %14, i64 48
+  %16 = load ptr, ptr %15, align 8, !tbaa !436
+  %17 = icmp ne ptr %16, null
+  %18 = icmp ne ptr %16, %0
+  %19 = and i1 %17, %18
+  br i1 %19, label %13, label %20, !llvm.loop !451
+
+20:                                               ; preds = %13, %9
+  %21 = phi i1 [ %11, %9 ], [ %17, %13 ]
+  %22 = getelementptr inbounds i8, ptr %10, i64 16
+  %23 = load ptr, ptr %22, align 8, !tbaa !432
+  %24 = ptrtoint ptr %23 to i64
+  %25 = and i64 %24, 1
+  %26 = icmp eq i64 %25, 0
+  br i1 %26, label %31, label %27
+
+27:                                               ; preds = %20
+  %28 = and i64 %24, -2
+  %29 = inttoptr i64 %28 to ptr
+  %30 = load ptr, ptr %29, align 8, !tbaa !433
+  br label %31
+
+31:                                               ; preds = %20, %27
+  %32 = phi ptr [ %30, %27 ], [ %23, %20 ]
+  %33 = icmp eq ptr %32, null
+  %34 = icmp eq ptr %32, %0
+  %35 = or i1 %33, %34
+  br i1 %35, label %36, label %9, !llvm.loop !453
+
+36:                                               ; preds = %31
+  %37 = select i1 %21, i32 2, i32 0
+  br label %38
+
+38:                                               ; preds = %36, %2
+  %39 = phi i32 [ 0, %2 ], [ %37, %36 ]
+  %40 = phi i1 [ %6, %2 ], [ %33, %36 ]
+  %41 = select i1 %40, i32 %39, i32 1
+  ret i32 %41
 }
 
 ; Function Attrs: nofree norecurse nounwind optsize memory(readwrite, inaccessiblemem: none)

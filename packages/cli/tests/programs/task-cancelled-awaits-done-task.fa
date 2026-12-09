@@ -1,6 +1,7 @@
 -- A task cancelled while it runs stops at its next `await` of a task, even
--- one already done, as on Bun; an awaited call that doesn't wait doesn't
--- stop it (native-cancel-order)
+-- one already done, as on Bun, also inside a call it awaits (one that has
+-- waited before, or is in its first run); an awaited call that doesn't wait
+-- doesn't stop it (native-cancel-order)
 use { sleep } = std.time
 
 mutable workers: Array<Task<Void>> = []
@@ -52,6 +53,19 @@ async function outer = () => {
 	console.log("outer after inner")
 }
 
+async function first = (task: Task<Void>) => {
+	stop()
+	await task catch _ => console.log("first caught")
+	console.log("first after a done task")
+}
+
+async function calls = () => {
+	let task = start nothing()
+	await sleep(1)
+	await first(task)
+	console.log("calls after first")
+}
+
 workers.push(start caller())
 await sleep(100)
 console.log("slept")
@@ -63,9 +77,15 @@ workers.clear()
 workers.push(start outer())
 await sleep(100)
 console.log("slept")
+workers.clear()
+workers.push(start calls())
+await sleep(100)
+console.log("slept")
 -- prints: cancelled
 -- prints: quick ends
 -- prints: caller after quick
+-- prints: slept
+-- prints: cancelled
 -- prints: slept
 -- prints: cancelled
 -- prints: slept

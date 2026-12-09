@@ -10091,9 +10091,9 @@ static int depends(void *task, void *from) {
 	return found * 2;
 }
 
-/// Whether the task of `frame` (it or a task awaiting it) was dropped.
-FA_EXPORT _Bool fa_task_dropped(void *frame) {
-	return frame_to_drop != 0 && depends(frame_to_drop, frame) == 1;
+/// Whether the running task was dropped (only its chain runs in a resume).
+FA_EXPORT _Bool fa_task_dropped(void) {
+	return frame_to_drop != 0;
 }
 
 /// The drop of a task (the end of its scope, `cancel()`): a task not done

@@ -15,7 +15,7 @@
 //!   `mutable use x` keeps that address in a slot of its own, which
 //!   `reuse x = place` changes.
 
-use fa_analyzer::analysis::{Argument, FnInfo, NodeFlags};
+use fa_analyzer::analysis::{Argument, FnInfo};
 use fa_analyzer::ids::{NodeId, PathId, SymbolId, TypeId};
 use fa_analyzer::symbols::{Resolution, SymbolKind};
 use fa_analyzer::syntax::View;
@@ -640,29 +640,6 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		))
 	}
 
-	/// The value of an argument: a local narrowed to a member, given to a
-	/// parameter of its slot's representation (`Thing?` narrowed to `Resource`,
-	/// given as `Thing?`), gives the slot's value, not the member converted
-	/// into a temporary the call drops.
-	pub(crate) fn argument_value(&mut self, node: NodeId, repr: Repr) -> Result<Val<'ctx>, Error> {
-		let Resolution::Local(symbol) = self.analysis.resolution(node) else {
-			return self.expr(node);
-		};
-		let kind = self.analysis.symbols.symbol(symbol).kind;
-		if !self.flags(node).contains(NodeFlags::NARROWED)
-			|| self.analysis.moved_reads.contains(&node)
-			|| matches!(kind, SymbolKind::Use | SymbolKind::MutableUse)
-			|| self.frame().nrvo_local == Some((self.file, symbol))
-		{
-			return self.expr(node);
-		}
-		let slot = self.slot_of(symbol, node)?;
-		if slot.repr != repr {
-			return self.expr(node);
-		}
-		self.load(slot)
-	}
-
 	/// After a call: the changes of a view written back into its place.
 	pub(crate) fn write_back(&mut self, write_back: WriteBack<'ctx>) -> Result<(), Error> {
 		match write_back {
@@ -746,7 +723,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let View::Call { callee, .. } = self.view(call) else {
 			return Ok(None);
 		};
-		// `place?.a.method()`: the place of each present payload and member
+		// `place?.a?.method()`, `place.a?.method()`: the place of each present
+		// payload and member
 		// (the call runs when each is present); the target is evaluated
 		// again, so only a pure one
 		if let View::OptionalAccess { target, members } = self.view(callee)

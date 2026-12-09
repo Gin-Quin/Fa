@@ -345,7 +345,10 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				write_backs.extend(write_back);
 				continue;
 			}
-			let lowered = self.argument_value(value, repr)?;
+			self.argument_repr = Some((value, repr));
+			let lowered = self.expr(value);
+			self.argument_repr = None;
+			let lowered = lowered?;
 			if lowered.repr == Repr::Never {
 				return Ok(Val::never());
 			}

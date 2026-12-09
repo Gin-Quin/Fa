@@ -58,6 +58,27 @@ do {
 	}
 	console.log("after twice")
 }
+type Point = { x: Integer, label: String }
+type Shape = Point | String
+function describe = (shape: Shape?): String => when shape is {
+	Point => "point {shape.x} {shape.label}"
+	String => "text {shape}"
+	none => "nothing"
+}
+function main = (count: Integer) => {
+	derived shape: Shape? = if count > 2 { none } else if count > 1 { "a text {count}" } else { Point { x = count, label = "label {count}" } }
+	console.log("whole", describe(shape))
+	when shape is {
+		String => console.log("text", describe(shape))
+		none => console.log("none", describe(shape))
+		else => console.log("else", describe(shape))
+	}
+	if shape is Point { console.log("point", describe(shape)) }
+	if shape is not none { console.log("present", describe(shape)) }
+}
+main(1)
+main(2)
+main(3)
 -- prints: plain 1
 -- prints: after a member given as its union
 -- prints: look 2 n2
@@ -73,3 +94,12 @@ do {
 -- prints: drop 3 n3
 -- prints: drop 2 n2
 -- prints: drop 1 n1
+-- prints: whole point 1 label 1
+-- prints: else point 1 label 1
+-- prints: point point 1 label 1
+-- prints: present point 1 label 1
+-- prints: whole text a text 2
+-- prints: text text a text 2
+-- prints: present text a text 2
+-- prints: whole nothing
+-- prints: none nothing

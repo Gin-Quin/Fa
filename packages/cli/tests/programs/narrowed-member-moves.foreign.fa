@@ -1,7 +1,8 @@
 -- design/decisions.md, "native-moves-leftovers": a local narrowed to a
 -- member of a union, or holding a recursive edge, and given to a consuming
 -- site (`push`, `return`, a store into a field) moves its value: its
--- `destroy` runs once, when its new owner ends
+-- `destroy` runs once, when its new owner ends; an optional union moved
+-- whole keeps its box
 type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
 type Other = { name: String, function destroy = (self) => console.log("drop other", self.name) }
 type Thing = Resource | Other
@@ -14,6 +15,10 @@ function member = (number: Integer): Resource? => {
 	let made = make(number)
 	if made is Resource { return made }
 	return none
+}
+function whole = (number: Integer): Thing? => {
+	let made = maybe(number)
+	return made
 }
 function tailOf = (number: Integer): Chain? => {
 	let head = chain(number)
@@ -45,6 +50,11 @@ do {
 	console.log("held", holder.held?.value)
 	let sixth = make(6)
 	if sixth is Resource { console.log("read", sixth.value) }
+	mutable optionals: Array<Thing?> = []
+	let seventh = maybe(7)
+	optionals.push(seventh)
+	let eighth = whole(8)
+	console.log("whole", optionals.length, eighth is Resource)
 	mutable chains: Array<Chain> = []
 	let head = chain(10)
 	let tail = head.next
@@ -62,6 +72,7 @@ do {
 -- prints: returned 4
 -- prints: held 5
 -- prints: read 6
+-- prints: whole 1 true
 -- prints: chains 1
 -- prints: drop 20
 -- prints: tail 21
@@ -74,6 +85,8 @@ do {
 -- prints: drop 21
 -- prints: drop 10
 -- prints: drop 11
+-- prints: drop 8
+-- prints: drop 7
 -- prints: drop 6
 -- prints: drop 5
 -- prints: drop 4

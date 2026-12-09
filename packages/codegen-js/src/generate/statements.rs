@@ -930,10 +930,11 @@ impl Generator<'_> {
 			return;
 		};
 		if self.is_control(value) && self.needs_statements(value) {
-			if !module_value {
+			let (lines, ()) = self.capture(|g| g.into(value, Dest::Assign(name.clone())));
+			if !module_value && !self.guard_binding(&name) {
 				self.out.line(format!("let {name};"));
 			}
-			self.into(value, Dest::Assign(name.clone()));
+			self.out.append(lines);
 			self.copy_assigned(value, &name, kind == BindingKind::Mutable);
 			return;
 		}

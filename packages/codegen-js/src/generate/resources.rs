@@ -708,7 +708,7 @@ impl Generator<'_> {
 		// dropped at the end of the statement, like natively
 		let drop = match self.guard_frames.last_mut() {
 			Some(frame) => {
-				frame.push(format!("{drop}({temp});"));
+				frame.push(format!("{drop}({temp}); {temp} = undefined;"));
 				String::new()
 			}
 			None => format!("{drop}({temp}), "),
@@ -758,7 +758,7 @@ impl Generator<'_> {
 		);
 		// dropped at the end of the statement, like natively
 		if let Some(frame) = self.guard_frames.last_mut() {
-			frame.push(format!("{drop}({temp});"));
+			frame.push(format!("{drop}({temp}); {temp} = undefined;"));
 			return (receiver, None);
 		}
 		(receiver, Some(format!("{drop}({temp})")))

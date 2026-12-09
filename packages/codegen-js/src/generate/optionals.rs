@@ -74,7 +74,12 @@ impl<'s> Generator<'s> {
 				let optional = matches!(syntax::view(self.tree, node), View::OptionalAccess { .. });
 				let members: Vec<_> = members.iter().collect();
 				self.chain_value(target, raw, &mut |g, value, ty| {
-					let value = g.statement_temporary(target, value);
+					// a resource moved out of the base leaves the rest to its owner (design/todo.md)
+					let value = if g.may_hold_resource(g.type_of(node)) {
+						value
+					} else {
+						g.statement_temporary(target, value)
+					};
 					g.chain_members(value, ty, &members, optional, &mut |g, value, ty| {
 						let ty = g
 							.analysis

@@ -194,8 +194,8 @@ pub fn element_view(
 /// dropped at the end of its statement unless an owner takes it), rather
 /// than borrowed from a place: a literal; a call of a function of the
 /// program not returning a reference; a built-in that makes or hands over its
-/// result (`pop`, `take`, `reduce`, an array's `map`, an iterator's `toArray`
-/// and `find`); the read of a local that moves out; `await`, a group or a `try`
+/// result (`pop`, `take`, `reduce`, a collection's `map`, an iterator's
+/// `toArray` and `find`); `await`, a group or a `try`
 /// of a temporary; a conditional, a block or a loop each of whose results is
 /// one (a branch that leaves has none).
 pub fn is_temporary(
@@ -214,14 +214,14 @@ pub fn is_temporary(
 	}
 	match syntax::view(tree, n) {
 		View::Await(inner) => is_temporary(tree, analysis, types, inner),
-		View::Name(_) => analysis.moved_reads.contains(&n) || is_move(tree, analysis, n),
 		View::Call { callee, .. } => match analysis.call(n).map(|call| call.callee) {
 			Some(Callee::Builtin(id)) => {
 				let path = crate::builtins::get(id).path;
 				path.ends_with("#pop")
 					|| path.ends_with("#take")
 					|| path.ends_with("#reduce")
-					|| matches!(path, "Array#map" | "Iterator#toArray" | "Iterator#find")
+					|| (path.ends_with("#map") && path != "Iterator#map")
+					|| matches!(path, "Iterator#toArray" | "Iterator#find")
 			}
 			Some(Callee::Conversion(_)) | None => false,
 			Some(_) => !matches!(types.kind(analysis.type_of(callee)),

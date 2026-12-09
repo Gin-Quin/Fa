@@ -13,7 +13,7 @@ async function readWhilePending = () mutates total => {
 async function throughValue = () mutates total => {
 	let make = spawn
 	let task = make()
-	total += 1                                         -- error: REF013
+	console.log(total)                                 -- error: REF013
 	await task
 }
 await readWhilePending()

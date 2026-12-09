@@ -2088,7 +2088,21 @@ impl Walker<'_> {
 				None => return,
 			},
 		};
-		let mut borrow = Borrow::default();
+		// its task changes the module values the call's effects change (it
+		// over-approximates: the callee's own writes count)
+		let writes = (self.tasks.written.iter())
+			.filter(|&&(node, place)| {
+				node == n
+					&& self
+						.place_symbol(place)
+						.is_some_and(|root| self.is_module_level(root))
+			})
+			.map(|&(_, place)| place)
+			.collect();
+		let mut borrow = Borrow {
+			writes,
+			..Borrow::default()
+		};
 		for ((condition, used, ty), argument) in parameters.into_iter().zip(&arguments) {
 			if used == ResultBorrow::None {
 				continue;
@@ -2109,7 +2123,7 @@ impl Walker<'_> {
 			let modifies = used == ResultBorrow::Modifies;
 			self.borrow_arguments(n, &values, (awaited, modifies, condition), &mut borrow);
 		}
-		if borrow.reads.is_empty() && borrow.cycle.is_empty() {
+		if borrow.reads.is_empty() && borrow.writes.is_empty() && borrow.cycle.is_empty() {
 			return;
 		}
 		self.label_task(n);
@@ -2967,10 +2981,10 @@ impl Walker<'_> {
 		if let Some(collected) = &mut self.tasks.collected {
 			collected.push(place);
 		}
+		self.tasks.written.push((n, place));
 		if self.body.flow.tasks.is_empty() {
 			return;
 		}
-		self.tasks.written.push((n, place));
 		let pending = self.body.flow.tasks.clone();
 		for start in pending {
 			let Some(borrow) = self.tasks.borrows.get(&start) else {

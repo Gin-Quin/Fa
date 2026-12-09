@@ -138,7 +138,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				let changed = self.changed_parameters(ty);
 				// a started task reads its borrowed arguments at its first
 				// turn: their places, as a direct started call lends them
-				let started = match self.is_started_call(node) {
+				let signature = match self.is_started_call(node) {
 					true => self.value_signature(ty, node)?.0,
 					false => Vec::new(),
 				};
@@ -169,7 +169,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 							continue;
 						}
 					}
-					if let Some(&repr) = started.get(position)
+					if let Some(&repr) = signature.get(position)
 						&& self.borrows_parameter(repr)
 					{
 						let (pointer, _) =

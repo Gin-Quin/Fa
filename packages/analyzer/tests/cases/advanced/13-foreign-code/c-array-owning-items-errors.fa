@@ -1,0 +1,42 @@
+-- docs: foreign-code.md, "C types": C copies what it sees freely, so nothing C
+-- sees may own storage: a `CArray` whose items own storage (arrays, strings,
+-- records holding them, resources) is refused as a `CStruct` field, an
+-- `@extern` parameter or result, a callback's parameter, and nested; a
+-- `CStruct` field that is a `CStruct` holding one is refused at the inner
+-- field. Inside Fa (a local, a Fa function's parameter) it stays accepted
+-- (c-array-owning-boundary)
+-- file: main.fa
+type Box = { values: Array<Integer>, name: String }
+type Holder = CStruct {
+	values: CArray<Array<Integer>, 1> -- error FFI009
+}
+type Named = CStruct {
+	names: CArray<String, 2> -- error FFI009
+}
+type Boxes = CStruct {
+	boxes: CArray<Box, 2> -- error FFI009
+}
+type Nested = CStruct {
+	grid: CArray<CArray<String, 2>, 2> -- error FFI009
+}
+type Outer = CStruct {
+	inner: Named
+	count: Int32
+}
+type Plain = CStruct {
+	values: CArray<Integer, 4>
+	grid: CArray<CArray<Float32, 2>, 2>
+}
+function total = (values: CArray<Array<Integer>, 1>): Integer => values[0].length
+let local: CArray<Array<Integer>, 1> = [[1, 2]]
+console.log(total(local))
+let plain = Plain { values = [1, 2, 3, 4], grid = [[1.0, 2.0], [3.0, 4.0]] }
+console.log(plain.values[3])
+-- file: library.foreign.fa
+export namespace = {
+	function take: (values: CArray<String, 2>) => Void = @extern("take") -- error FFI009
+	function give: () => CArray<Array<Integer>, 1> = @extern("give") -- error FFI009
+	function nested: (grid: CArray<CArray<String, 2>, 2>) => Void = @extern("nested") -- error FFI009
+	function visit: (callback: (values: CArray<String, 2>) => Void) => Void = @extern("visit") -- error FFI009
+	function plain: (values: CArray<Integer, 4>) => CArray<Int32, 2> = @extern("plain")
+}

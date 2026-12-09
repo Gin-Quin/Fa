@@ -369,6 +369,17 @@ fn the_api_of_a_c_library_is_checked() {
 	);
 	assert_eq!(code, 1, "{text}");
 	assert!(text.contains("FFI013"), "{text}");
+	// C copies a `CStruct` freely: its `CArray` holds no item owning storage
+	let (text, code) = check_api(
+		"c-library-owning-c-array",
+		"\"native\"",
+		"type Named = CStruct {\n\tnames: CArray<String, 2>\n}\n\nexport namespace = {\n\tfunction first = (named: Named): Int32 => 1\n}\n",
+	);
+	assert_eq!(code, 1, "{text}");
+	assert!(
+		text.contains("FFI009") && text.contains("CArray<String, 2>"),
+		"{text}"
+	);
 	// a valid API
 	let (text, code) = check_api(
 		"c-library-valid",

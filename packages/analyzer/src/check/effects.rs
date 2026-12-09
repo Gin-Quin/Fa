@@ -2682,7 +2682,7 @@ impl Walker<'_> {
 	}
 
 	/// The places an argument designates: a `derived` value designates the
-	/// module-level values it reads too (`module_values_used`).
+	/// values it reads too (`module_values_used`).
 	fn argument_places(&mut self, argument: NodeId) -> Vec<PlaceId> {
 		let mut places = self.places_of(argument);
 		if let Some(symbol) = self.root_symbol(argument)
@@ -2748,11 +2748,11 @@ impl Walker<'_> {
 
 	/// The module-level `mutable` and `state` values, and the local `state`
 	/// values it captures (a `derived` value: those it reads), the function
-	/// at `declaration` uses, directly or
-	/// through its callees (a fact of the file's interface), once final: `None` while a
-	/// function it reaches is still analyzed (a call into the caller's own
-	/// recursion group), whose names are not all resolved yet; that one is
-	/// kept as a mark, valid while it is analyzed.
+	/// at `declaration` uses, directly or through its callees (a fact of the
+	/// file's interface), once final: `None` while a function it reaches is
+	/// still analyzed (a call into the caller's own recursion group), whose
+	/// names are not all resolved yet; that one is kept as a mark, valid
+	/// while it is analyzed.
 	pub(crate) fn module_values_used(&mut self, declaration: NodeId) -> Option<Arc<[SymbolId]>> {
 		if let Some(values) = self.module_values_final.get(&declaration) {
 			return Some(Arc::clone(values));

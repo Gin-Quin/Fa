@@ -2,7 +2,7 @@
 //! package's tests. One run of the executable runs one test: `main` reads
 //! the test's index from its first argument (`fa.test_index`, 0 without
 //! one), initializes the module-level values (fresh for every test, D33),
-//! then the module-level values of the test's file, and runs the test's
+//! the test file's among them, and runs the test's
 //! body as the top level would (in the coroutine of the top level, run by
 //! the event loop, in an asynchronous program: a test that awaits is a
 //! task). A test passes when its run exits with 0; a failed `assert` or
@@ -126,31 +126,10 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 		for ((file, test), block) in tests.into_iter().zip(blocks) {
 			self.builder.position_at_end(block);
 			self.cleanups.borrow_mut().clear();
-			// the module-level values, fresh for this test (D33)
+			// the module-level values, fresh for this test (D33), the test
+			// file's among them
 			self.initialize_modules()?;
 			self.switch_file(file);
-			let root = NodeId::new(self.tree.root);
-			let statements: Vec<NodeId> = match self.view(root) {
-				View::Module { statements } => statements.iter().collect(),
-				_ => Vec::new(),
-			};
-			// the test file's own values
-			for statement in statements {
-				if matches!(
-					self.view(statement),
-					View::Function { .. }
-						| View::ExportFunction { .. }
-						| View::TypeDecl { .. }
-						| View::ExportType { .. }
-						| View::Test { .. }
-				) || self.is_name_alias(statement)
-				{
-					continue;
-				}
-				let mark = self.mark();
-				self.statement(statement)?;
-				self.end_statement(mark, None)?;
-			}
 			let View::Test { body, .. } = self.view(test) else {
 				self.switch_file(entry);
 				continue;

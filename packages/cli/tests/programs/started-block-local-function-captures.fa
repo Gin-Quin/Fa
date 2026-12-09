@@ -1,0 +1,55 @@
+-- A kept started block calling a capturing local function, directly or
+-- given as a callback, reads the values the function captures
+
+async function eachLater = (callback: (Integer) => String): String => {
+	let task = start do { callback(1) }
+	"{await task}{callback(2)}"
+}
+
+function each = (callback: (Integer) => String): String => "{callback(1)}{callback(2)}"
+
+function both = (show: <U>(other: U) => String): String => "{show(1)} {show(true)}"
+
+-- a direct call
+async function direct = (count: Integer<min = 0>): String => {
+	let text = "b".repeat(count)
+	function read = (item: Integer): String => "{text}{item}"
+	let third = start do { read(5) }
+	await third
+}
+console.log(await direct(2))
+
+-- given to an async function inside the block
+async function given = (count: Integer<min = 0>): String => {
+	let text = "c".repeat(count)
+	function read = (item: Integer): String => "{text}{item}"
+	let task = start do { await eachLater(read) }
+	await task
+}
+console.log(await given(2))
+
+-- an instance of a capturing local generic function
+async function instance = (count: Integer<min = 0>): String => {
+	let text = "d".repeat(count)
+	function read = <U>(item: U): String => "{text}{item}"
+	let task = start do { await eachLater(read) }
+	await task
+}
+console.log(await instance(2))
+
+-- a synchronous callee, a generic function value and a direct call
+async function synchronous = (count: Integer<min = 0>): String => {
+	let text = "e".repeat(count)
+	function read = <U>(item: U): String => "{text}{item}"
+	let task = start do { each(read) }
+	let other = start do { both(read) }
+	let third = start do { read(5) }
+	"{await task} {await other} {await third}"
+}
+console.log(await synchronous(2))
+
+-- prints:
+-- bb5
+-- cc1cc2
+-- dd1dd2
+-- ee1ee2 ee1 eetrue ee5

@@ -4778,3 +4778,7 @@ Implementation: what a `derived` value reads is known only after the walk (the r
 ## A narrowed read of a `derived` value is narrowed natively (native-derived-optional-text, 2026-12-09)
 
 Natively, the read of a `derived` value (`derived_read`, `lower/reactivity.rs`) ends as the read of a local does, with `narrow_to` to the representation of the read node: a read the analysis narrowed (`if first != none`, `is`) is its payload, borrowed from the observer's block.
+
+## `value is A | B` tests its alternatives one by one natively (native-union-is-alternatives, 2026-12-09)
+
+The analyzer types the pattern `A | B` of an `is` as its test (`Boolean`, `pattern_test` in `check/ops.rs`), not as a union type: natively, `is_test` (`lower/mod.rs`) is the disjunction of the tests of the alternatives for every subject, a union value included, as `when` arms of alternatives already were.

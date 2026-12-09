@@ -445,10 +445,15 @@ impl Walker<'_> {
 				SymbolKind::Let | SymbolKind::Mutable
 			)
 		});
-		// A11: a local task when `cancel()` may have been called on it; a
-		// task received (a parameter, a field, an element): always
+		// A11: a local task when `cancel()` may have been called on it or on
+		// the place its value was read from (`workers[0].cancel()`, then
+		// `let task = workers.pop()`); a task received (a parameter, a field,
+		// an element): always
 		let cancelled = match local {
-			Some(symbol) => self.body.flow.cancelled.contains(&symbol),
+			Some(symbol) => [Some(symbol), self.declared_root(symbol)]
+				.into_iter()
+				.flatten()
+				.any(|symbol| self.body.flow.cancelled.contains(&symbol)),
 			None => !immediate,
 		};
 		let errors = if cancelled {
@@ -788,7 +793,7 @@ impl Walker<'_> {
 			target: receiver, ..
 		} = self.view(self.strip_groups(callee))
 			&& self.builtin_path(n, callee) == Some("Task#cancel")
-			&& let Some(symbol) = self.read_local(receiver)
+			&& let Some(symbol) = self.root_symbol(receiver)
 		{
 			self.note_cancelled(symbol);
 			self.end_tasks(&self.certain_tasks(receiver));
@@ -2725,6 +2730,21 @@ impl Walker<'_> {
 			&& !cx.cancels.contains(&symbol)
 		{
 			cx.cancels.push(symbol);
+		}
+	}
+
+	/// The local the value of a declaration is read from: `workers` in
+	/// `let task = workers.pop()` or `let task = holder.task`.
+	fn declared_root(&self, symbol: SymbolId) -> Option<SymbolId> {
+		let View::Declaration {
+			value: Some(value), ..
+		} = self.view(self.a.symbols.symbol(symbol).decl_node)
+		else {
+			return None;
+		};
+		match self.view(self.strip_groups(value)) {
+			View::Call { callee, .. } => self.root_symbol(callee),
+			_ => self.root_symbol(value),
 		}
 	}
 

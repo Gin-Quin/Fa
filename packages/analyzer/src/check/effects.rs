@@ -2794,12 +2794,8 @@ impl Walker<'_> {
 		// a local value only when its scope encloses the declaration (a capture)
 		let span = self.span(declaration);
 		values.retain(|&value| {
-			let owner = self
-				.a
-				.symbols
-				.scope(self.a.symbols.symbol(value).scope)
-				.owner;
-			let owner = self.span(owner);
+			let scope = self.a.symbols.symbol(value).scope;
+			let owner = self.span(self.a.symbols.scope(scope).owner);
 			self.is_module_level(value)
 				|| (owner != span && owner.start <= span.start && span.end <= owner.end)
 		});

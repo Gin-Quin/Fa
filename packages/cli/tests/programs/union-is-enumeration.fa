@@ -1,0 +1,33 @@
+-- An enumeration in an anonymous union: `is` compares the enumeration's values.
+type Color = Enum { red, green, blue }
+
+function colors = (step: Integer): Color | Boolean | String => if step == 0 { true } else if step == 1 {
+	"text"
+} else if step == 2 {
+	Color.red
+} else {
+	Color.blue
+}
+
+for step in 0..4 {
+	let member = colors(step)
+	if member is Color | Boolean { console.log("color or boolean") } else { console.log("string {member.length}") }
+	if member is Color.red | String { console.log("red or string") }
+	if member is Color.red | Color.blue { console.log("red or blue") }
+}
+
+for step in 0..4 {
+	let member = colors(step)
+	if member is Color { console.log("color alone") }
+}
+
+-- prints: color or boolean
+-- prints: string 4
+-- prints: red or string
+-- prints: color or boolean
+-- prints: red or string
+-- prints: red or blue
+-- prints: color or boolean
+-- prints: red or blue
+-- prints: color alone
+-- prints: color alone

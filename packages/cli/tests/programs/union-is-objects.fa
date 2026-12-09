@@ -1,0 +1,53 @@
+-- `is` tells apart the object members of an anonymous union by their fields, and tests
+-- an alias of a union by its members (types-at-runtime page, JavaScript).
+type Point = { x: Integer, label: String }
+type Circle = { radius: Integer, label: String }
+type Either = Integer | String
+
+function objects = (step: Integer): Integer | String | Point | Circle => if step == 0 { 7 } else if step == 1 {
+	"text"
+} else if step == 2 {
+	Point { x = step, label = "point" }
+} else {
+	Circle { radius = step, label = "circle" }
+}
+
+for step in 0..4 {
+	let member = objects(step)
+	console.log(step, member is Point, member is Circle, member is Either, member is Integer, member is String, member is Point | Circle, member is Integer | Circle, member is Either | Circle)
+}
+
+function tests = (step: Integer): String => {
+	let member = objects(step)
+	"{member is Point} {member is Circle} {member is Either}"
+}
+console.log("static", @tests(0), @tests(1), @tests(2), @tests(3))
+console.log("run", tests(0), tests(1), tests(2), tests(3))
+
+type Up = { kind: "up", count: Integer }
+type Down = { kind: "down", count: Integer }
+function moves = (step: Integer): Up | Down | String => if step == 0 { Up { kind = "up", count = 1 } } else if step == 1 {
+	Down { kind = "down", count = 2 }
+} else {
+	"still"
+}
+for step in 0..3 {
+	let move = moves(step)
+	console.log(move is Up, move is Down, move is Up | String)
+}
+function moveTests = (step: Integer): String => {
+	let move = moves(step)
+	"{move is Up} {move is Down}"
+}
+console.log("static", @moveTests(0), @moveTests(1), @moveTests(2))
+
+-- prints: 0 false false true true false false true true
+-- prints: 1 false false true false true false false true
+-- prints: 2 true false false false false true false false
+-- prints: 3 false true false false false true true true
+-- prints: static false false true false false true true false false false true false
+-- prints: run false false true false false true true false false false true false
+-- prints: true false true
+-- prints: false true false
+-- prints: false false true
+-- prints: static true false false true false false

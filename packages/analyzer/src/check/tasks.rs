@@ -2101,14 +2101,7 @@ impl Walker<'_> {
 		// its task changes the module values the effects of the call and its
 		// arguments change (over-approximated: the callee's own writes count)
 		let mut borrow = Borrow::default();
-		borrow.writes.extend(
-			(self.tasks.written.iter())
-				.filter(|&&(node, place)| {
-					self.within(node, n)
-						&& (self.place_symbol(place)).is_some_and(|root| self.is_module_level(root))
-				})
-				.map(|&(_, place)| place),
-		);
+		borrow.writes = self.module_writes(n, &self.tasks.written);
 		for ((condition, used, ty), argument) in parameters.into_iter().zip(&arguments) {
 			if used == ResultBorrow::None {
 				continue;
@@ -2137,6 +2130,17 @@ impl Walker<'_> {
 		self.read_later(borrow.reads.iter().copied().chain(cycle));
 		self.tasks.groups.insert(n, vec![n]);
 		self.add_task(n, borrow);
+	}
+
+	/// The module values the effects of call `n` and of its arguments change.
+	fn module_writes(&self, n: NodeId, written: &[(NodeId, PlaceId)]) -> Vec<PlaceId> {
+		(written.iter())
+			.filter(|&&(node, place)| {
+				self.within(node, n)
+					&& (self.place_symbol(place)).is_some_and(|root| self.is_module_level(root))
+			})
+			.map(|&(_, place)| place)
+			.collect()
 	}
 
 	/// Whether `node` is in the source of `outer`.
@@ -2946,15 +2950,11 @@ impl Walker<'_> {
 			return;
 		};
 		let mut borrow = Borrow::default();
-		borrow.writes = (written.iter())
-			.filter(|&&(node, place)| {
-				node == n
-					&& (self.place_symbol(place)).is_some_and(|root| self.is_module_level(root))
-			})
-			.map(|&(_, place)| place)
-			.collect();
-		let roots = (borrow.writes.iter()).filter_map(|&place| self.place_symbol(place));
-		if (roots.map(|root| self.a.symbols.symbol(root).ty))
+		borrow.writes = self.module_writes(n, written);
+		// (a place's type isn't always known: `pair[1]` of an optional tuple)
+		let root = |place| Some(self.a.symbols.symbol(self.place_symbol(place)?).ty);
+		if (borrow.writes.iter())
+			.filter_map(|&place| self.place_type(place).or_else(|| root(place)))
 			.any(|ty| self.s.types.may_carry_task(ty))
 		{
 			borrow.holder = Holder::Outside;
@@ -3142,10 +3142,19 @@ impl Walker<'_> {
 	/// before; a destination outside the function outlives its locals and
 	/// its parameters. A local holds the tasks stored into it.
 	pub(crate) fn task_stored(&mut self, value: NodeId, places: &[PlaceId]) {
-		let function = self.body.functions.last().map(|cx| cx.scope);
+		if !self.s.types.may_carry_task(self.type_of(value)) {
+			return;
+		}
 		let roots: Vec<SymbolId> = (places.iter())
 			.filter_map(|&place| self.place_symbol(place))
 			.collect();
+		// without a root (a temporary guard, a channel a call returns), kept anywhere
+		if roots.is_empty()
+			&& let Some(outside) = self.outside_scope()
+		{
+			self.hold_tasks(value, None, false);
+			self.task_leaves(value, outside, Exit::Kept);
+		}
 		for root in roots {
 			self.hold_stored(value, root);
 			let declared = self.a.symbols.symbol(root);
@@ -3155,10 +3164,7 @@ impl Walker<'_> {
 			}
 			let inside = match self.stores_outside(root) {
 				false => self.scope_inside(declared.scope),
-				true if function.is_some() => function,
-				// at the top level, a shared handle may reach a module value
-				true => (self.scope_chain(declared.scope).last())
-					.and_then(|module| self.scope_inside(module)),
+				true => self.outside_scope(),
 			};
 			if let Some(inside) = inside {
 				self.task_leaves(value, inside, Exit::Store(root));
@@ -3166,10 +3172,16 @@ impl Walker<'_> {
 		}
 	}
 
-	/// Whether a store into `root` reaches a value outside the function: a
-	/// module value, a parameter, a capture, or through a reference or a
-	/// shared handle (a guard stores into its mutex, a channel's copies
-	/// share it), whose designated value isn't followed.
+	/// The scope a task stored outside the function leaves: the function's;
+	/// at the top level, the one inside the module's.
+	fn outside_scope(&self) -> Option<ScopeId> {
+		let module = |id: &ScopeId| self.a.symbols.scope(*id).kind == ScopeKind::Module;
+		(self.body.functions.last().map(|cx| cx.scope))
+			.or_else(|| self.scope_inside(self.scope_chain(self.body.scope).find(module)?))
+	}
+
+	/// Whether a store into `root` reaches a value outside the function: not a local's, or through a
+	/// reference or a shared handle (a guard, a channel's copy), whose copies aren't followed.
 	fn stores_outside(&self, root: SymbolId) -> bool {
 		!self.is_function_local(root)
 			|| (self.s.types).may_share_storage(self.a.symbols.symbol(root).ty)
@@ -3256,7 +3268,7 @@ impl Walker<'_> {
 					),
 					Exit::Function => ("when the function returns".into(), OWNED_TASK_VALUES),
 					Exit::Kept => (
-						"when the function returns, while the function value it is given to may keep it".into(),
+						"while what the task is given to may keep it anywhere".into(),
 						OWNED_TASK_VALUES,
 					),
 					Exit::Block => ("at the end of its block".into(), AWAIT_IN_BLOCK),
@@ -3488,7 +3500,8 @@ enum Exit {
 	Block,
 	/// A store into a place of this root.
 	Store(SymbolId),
-	/// An argument of a function value, which may keep it anywhere.
+	/// Given to what may keep it anywhere: an argument of a function value,
+	/// a store into a destination without a root.
 	Kept,
 }
 

@@ -15,6 +15,17 @@ async function guarded = (): Integer => {
 	local.length
 }
 console.log(await guarded())                           -- prints: 2
+-- at the top level, a module-level value (review 1)
+async function upload = (scores: Array<Integer>): Integer => {
+	await Task.yield()
+	scores.length
+}
+let lasting = [1, 2]
+mutable topSlot = Mutex<Task<Integer>> { value = start upload(lasting) }
+do {
+	mutable inner = await topSlot.lock()
+	inner.value = start upload(lasting)
+}
 -- a callee storing a task in a module value that can't hold one
 mutable total = 0
 mutable counts: Array<Integer> = []
@@ -28,3 +39,14 @@ async function readAfter = (): Integer mutates total, counts => {
 	total + counts.length
 }
 console.log(await readAfter())                         -- prints: 2
+-- a callee changing a field that can't hold a task (review 1; `mutates state`
+-- may store a task into `state.worker`)
+type State = { count: Integer, worker: Task<Void>? }
+mutable state = State { count = 0, worker = none }
+function bump = (): Void mutates state.count => { state.count += 1 }
+async function bumped = (): Integer mutates state => {
+	bump()
+	bump()
+	state.count
+}
+console.log(await bumped())                            -- prints: 2

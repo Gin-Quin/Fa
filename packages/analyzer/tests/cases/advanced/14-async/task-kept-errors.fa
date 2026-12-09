@@ -51,3 +51,29 @@ async function keptThroughValue = () mutates total, kept => {
 	keep()
 	console.log(total)                                 -- error: REF013
 }
+-- through a callback given to a declared function (review 1)
+function callIt = (run: () => Void): Void => run()
+async function keptByCallback = () mutates total, kept => {
+	callIt(() => spawnKept())
+	console.log(total)                                 -- error: REF013
+}
+-- through a guard or a channel without a root (review 1)
+function pick = (channel: Channel<Task<Integer>>): Channel<Task<Integer>> => channel
+async function rootless = (): Void throws ChannelClosed => {
+	let other = [1]
+	mutable slot = Mutex<Task<Integer>> { value = start upload(other) }
+	mutable channel = Channel<Task<Integer>> {}
+	do {
+		let local = [1, 2, 3]
+		(await slot.lock()).value = start upload(local)  -- error: CONC018
+		try await pick(channel).send(start upload(local)) -- error: CONC018
+	}
+}
+-- at the top level, a local of a block (review 1)
+let lasting = [1, 2]
+mutable topSlot = Mutex<Task<Integer>> { value = start upload(lasting) }
+do {
+	let local = [1]
+	mutable guard = await topSlot.lock()
+	guard.value = start upload(local)                  -- error: CONC018
+}

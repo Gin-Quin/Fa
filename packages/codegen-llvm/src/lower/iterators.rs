@@ -18,7 +18,7 @@ use inkwell::basic_block::BasicBlock;
 use inkwell::values::PointerValue;
 
 use crate::error::Error;
-use crate::lower::values::{IntRepr, Repr, Scalar, Val};
+use crate::lower::values::{IntRepr, Repr, Val};
 use crate::lower::{LoopFrame, Lowering, Slot};
 
 /// A stage of an iterator chain, its callback evaluated.
@@ -425,7 +425,6 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 				_ => None,
 			})
 			.collect();
-		let element = self.iterator_element(receiver)?;
 		match (path, arguments.as_slice()) {
 			("Iterator#toArray", []) => {
 				let Repr::Array(item_type) = self.node_repr(node)? else {
@@ -447,10 +446,11 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 			}
 			("Iterator#find", [callback]) => {
 				let predicate = self.expr(*callback)?;
-				let Some(scalar) = Scalar::of(element) else {
+				// the element's type made optional: an optional element as is
+				let repr = self.node_repr(node)?;
+				if !matches!(repr, Repr::Optional(_)) {
 					return Err(self.unsupported(node.index(), path));
-				};
-				let repr = Repr::Optional(scalar);
+				}
 				let result = self.alloca(repr, "found")?;
 				self.builder
 					.build_store(result.pointer, super::zero_of(self.llvm_type(repr)))?;

@@ -149,11 +149,6 @@ pub fn scan(
 	let (mut watches, mut functions) = (Vec::new(), Vec::new());
 	for index in 0..tree.nodes.len() {
 		let node = NodeId::new(index);
-		match syntax::view(tree, node) {
-			View::Watch(_) => watches.push(tree.spans[index].start),
-			View::Lambda { .. } => functions.push(tree.spans[index]),
-			_ => {}
-		}
 		if syntax::is_reactive(tree, node) {
 			out.has_reactivity = true;
 		}
@@ -166,6 +161,8 @@ pub fn scan(
 				pattern,
 				value,
 			} => std_uses(tree, pattern, value, &mut out.std_uses),
+			View::Watch(_) => watches.push(tree.spans[index].start),
+			View::Lambda { .. } => functions.push(tree.spans[index]),
 			View::Name(_) | View::Access { .. } if !resolving => {}
 			// `@import("source")`: its source, used whole
 			View::Call { .. } if resolving && import_source(tree, node).is_some() => {

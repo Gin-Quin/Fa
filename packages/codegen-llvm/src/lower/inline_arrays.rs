@@ -167,28 +167,39 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		Ok(self.fresh(self.load(slot)?))
 	}
 
-	/// A non-owning stack header for existing read-only array algorithms.
+	/// A non-owning stack header over the storage of an inline array or a
+	/// `CArray`: array algorithms read it, a loop writes its items in place.
 	pub(super) fn inline_view_at(&self, slot: Slot<'ctx>, ty: TypeId) -> Result<Val<'ctx>, Error> {
-		let (item, capacity) = self.inline_info(ty).expect("an inline array");
-		let length_pointer = self.inline_length_pointer(&self.builder, slot, ty)?;
-		let length = self
-			.builder
-			.build_load(self.inline_length_type(capacity), length_pointer, "")?
-			.into_int_value();
-		let length = self
-			.builder
-			.build_int_z_extend(length, self.context.i64_type(), "")?;
-		let slots =
-			self.builder
-				.build_struct_gep(self.inline_type(ty), slot.pointer, 0, "inline.slots")?;
+		let i64 = self.context.i64_type();
+		let (item, capacity, length, slots) =
+			if let fa_analyzer::types::TypeKind::CArray(item, count) = self.types().kind(ty) {
+				(
+					item,
+					count,
+					i64.const_int(count as u64, false),
+					slot.pointer,
+				)
+			} else {
+				let (item, capacity) = self.inline_info(ty).expect("an inline array");
+				let length_pointer = self.inline_length_pointer(&self.builder, slot, ty)?;
+				let length = self
+					.builder
+					.build_load(self.inline_length_type(capacity), length_pointer, "")?
+					.into_int_value();
+				let length = self.builder.build_int_z_extend(length, i64, "")?;
+				let slots = self.builder.build_struct_gep(
+					self.inline_type(ty),
+					slot.pointer,
+					0,
+					"inline.slots",
+				)?;
+				(item, capacity, length, slots)
+			};
 		let header = self.alloca_type(self.header_type().into(), "inline.view")?;
 		for (index, value) in [
 			BasicValueEnum::from(slots),
 			length.into(),
-			self.context
-				.i64_type()
-				.const_int(capacity as u64, false)
-				.into(),
+			i64.const_int(capacity as u64, false).into(),
 		]
 		.into_iter()
 		.enumerate()

@@ -1,0 +1,89 @@
+-- A `CArray` whose items own storage (arrays, strings, records holding arrays) drops them with it: made by a literal, returned, held, passed to a function and returned, its items replaced, copied, iterated in place (a write through the loop variable, then `return` or a read of the `CArray`; an item replaced by index during the loop) (native-leftovers)
+type Box = { values: Array<Integer>, name: String }
+
+function hold = (): CArray<Array<Integer>, 1> => [[1, 2, 3]]
+
+function names = (prefix: String): CArray<String, 2> => [prefix + "a", prefix + "b"]
+
+function boxes = (): CArray<Box, 2> => [
+	{ values = [1], name = "one" },
+	{ values = [2, 3], name = "two" },
+]
+
+function through = (values: CArray<Array<Integer>, 2>): CArray<Array<Integer>, 2> => values
+
+function total = (values: CArray<Box, 2>): Integer => {
+	mutable sum = 0
+	for item in values {
+		sum += item.values.length
+	}
+	return sum
+}
+
+console.log(hold()[0])
+let held = hold()
+console.log(held[0], held.length)
+console.log(names("x")[1])
+let pair = through([[4], [5, 6]])
+console.log(pair[1])
+mutable replaced = boxes()
+replaced[0] = { values = [7, 8, 9], name = "three" }
+console.log(replaced[0].name, total(replaced))
+let duplicate = copy replaced
+console.log(duplicate[1].values)
+for item in boxes() {
+	console.log(item.name)
+}
+mutable moved: Array<Array<Integer>> = []
+for item in hold() {
+	moved.push(item)
+}
+for item, index in replaced {
+	item.name = item.name + "!"
+	moved.push(item.values)
+}
+console.log(moved, replaced[1].name)
+let holder = { grid = through([[1], [2]]), labels = names("y") }
+let rows: Array<CArray<String, 2>> = [names("p"), names("q")]
+console.log(holder.grid[0], holder.labels[0], rows[1][1])
+
+function writeThenReturn = (): Integer => {
+	mutable local = boxes()
+	for item in local {
+		item.values = [7, 8, 9, 10]
+		return item.values.length + local[0].values.length
+	}
+	return 0
+}
+
+function writeThenRead = (): String => {
+	mutable local = boxes()
+	mutable seen = ""
+	for item in local {
+		item.name = item.name + "!"
+		seen = seen + local[0].name
+	}
+	return seen
+}
+
+mutable grid = through([[1], [1, 2]])
+for item, index in grid {
+	if index == 0 {
+		grid[1] = [5, 6, 7]
+	}
+	console.log(item)
+}
+console.log(writeThenReturn(), writeThenRead(), grid)
+-- prints: [1, 2, 3]
+-- prints: [1, 2, 3] 1
+-- prints: xb
+-- prints: [5, 6]
+-- prints: three 5
+-- prints: [2, 3]
+-- prints: one
+-- prints: two
+-- prints: [[1, 2, 3], [7, 8, 9], [2, 3]] two!
+-- prints: [1] ya qb
+-- prints: [1]
+-- prints: [5, 6, 7]
+-- prints: 8 one!one! [[1], [5, 6, 7]]

@@ -1,0 +1,36 @@
+-- A started block that its function keeps declares a `derived` value over derived values of the function and of the module: its observer captures the slots of the started function, whose arguments are not globals (native-leftovers)
+state global = 10
+derived plus = global + 2
+async function run = (seed: Integer) => {
+	state count = seed
+	derived double = count * 2
+	let task = start do {
+		console.log(double, plus)
+		derived inner = double + plus
+		console.log(inner)
+	}
+	await task
+	count = seed + 1
+	console.log(double, plus)
+}
+await run(3)
+global = 20
+await run(5)
+for seed in 1..3 {
+	state count = seed
+	derived double = count * 2
+	let task = start do { console.log(double, plus) }
+	await task
+	count = seed + 1
+	console.log(double, plus)
+}
+-- prints: 6 12
+-- prints: 18
+-- prints: 8 12
+-- prints: 10 22
+-- prints: 32
+-- prints: 12 22
+-- prints: 2 22
+-- prints: 4 22
+-- prints: 4 22
+-- prints: 6 22

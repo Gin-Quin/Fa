@@ -246,66 +246,6 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		}))
 	}
 
-	/// `for item, index in values` over a `CArray`: over an array of its
-	/// items, written back to its place after the loop (what the loop
-	/// variable wrote).
-	pub(crate) fn for_c_array(
-		&mut self,
-		node: NodeId,
-		pattern: Option<NodeId>,
-		has_index: bool,
-		iterable: NodeId,
-		value: Val<'ctx>,
-		body: NodeId,
-	) -> Result<Val<'ctx>, Error> {
-		let Repr::Tuple(ty) = value.repr else {
-			return Err(self.unsupported(iterable.index(), "`for` over this value"));
-		};
-		let item_types = self.tuple_items(ty);
-		let Some(&item_type) = item_types.first() else {
-			return Ok(Val::void());
-		};
-		let item = self.repr_of(item_type, node.index())?;
-		let count = self
-			.context
-			.i64_type()
-			.const_int(item_types.len() as u64, false);
-		let array = self.new_array(item, count, count)?;
-		let (items, _) = self.array_parts(array)?;
-		let structure = value.value.expect("a CArray").into_struct_value();
-		for index in 0..item_types.len() {
-			let raw = self
-				.builder
-				.build_extract_value(structure, index as u32, "")?;
-			let position = self.context.i64_type().const_int(index as u64, false);
-			let slot = self.item_pointer(items, item, position)?;
-			self.builder.build_store(slot, raw)?;
-		}
-		let array_value = self.fresh(Val::new(Repr::Array(item_type), array));
-		let result = self.for_items(node, pattern, has_index, iterable, array_value, body)?;
-		// what the loop variable wrote, back into the place
-		if self.is_place(iterable) {
-			let place = self.place(iterable)?;
-			let array_type = self.llvm_type(item).array_type(item_types.len() as u32);
-			let i64 = self.context.i64_type();
-			for index in 0..item_types.len() {
-				let position = i64.const_int(index as u64, false);
-				let source = self.item_pointer(items, item, position)?;
-				let loaded = self.builder.build_load(self.llvm_type(item), source, "")?;
-				let target = unsafe {
-					self.builder.build_in_bounds_gep(
-						array_type,
-						place.pointer,
-						&[i64.const_zero(), position],
-						"",
-					)?
-				};
-				self.builder.build_store(target, loaded)?;
-			}
-		}
-		Ok(result)
-	}
-
 	/// The constant index of a tuple item (`pair[0]`).
 	pub(super) fn tuple_index(&self, index: NodeId) -> Option<u32> {
 		match self.view(index) {

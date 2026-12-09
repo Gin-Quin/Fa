@@ -183,9 +183,9 @@ export class FaTask {
 		this.children = null;
 		/** @type {boolean} */
 		this.detached = false;
-		/** @type {(() => void) | null} destroys the arguments a detached task took */
+		/** @type {(() => void) | null} destroys what a detached task took (`faDetach`) */
 		this.drop = null;
-		/** @type {boolean} whether its body takes `drop` (`faTakeDrop`): it is marked `faTakes` */
+		/** @type {boolean} its body takes `drop` (`faTakeDrop`) */
 		this.bodyDrops = false;
 		/** @type {string} what it waits on (for the deadlock message) */
 		this.where = "";
@@ -220,10 +220,8 @@ export function faWhenDone(task, callback) {
 export function faEnd(task) {
 	task.wake = null;
 	const drop = task.drop;
-	if (drop !== null) {
-		task.drop = null;
-		drop();
-	}
+	task.drop = null;
+	drop?.();
 	if (task.children !== null) {
 		const children = task.children;
 		task.children = null;
@@ -564,28 +562,19 @@ export function faStartValueDynamic(f, ...args) {
 // @fa-helper faDetach deps: faSched
 /**
  * A detached task (a `start` statement): no scope owns it, and the program
- * waits for it before exiting. It owns the arguments it took, destroyed
- * when it ends (at once if it has): by its body when `bodyDrops` (the first
- * call of the task, `faTakeDrop`), else in `faEnd`.
+ * waits for it before exiting. It destroys what it took when it ends.
  * @param {FaTask} task
- * @param {Array<[(value: any) => void, any]>} [taken] each destroy and its value, in order
+ * @param {Array<[(value: any) => void, any]>} [taken] each destroy and its value
  * @returns {void}
  */
-export function faDetach(task, taken) {
+export function faDetach(task, taken = []) {
 	task.parent?.children?.delete(task);
 	task.parent = null;
 	if (task.state === 0 && !task.detached) {
 		task.detached = true;
 		faSched.live += 1;
 	}
-	if (taken === undefined) {
-		return;
-	}
-	const drop = () => {
-		for (const [destroy, value] of taken) {
-			destroy(value);
-		}
-	};
+	const drop = () => taken.forEach(([destroy, value]) => destroy(value));
 	if (task.state === 0) {
 		task.drop = drop;
 	} else {
@@ -595,10 +584,8 @@ export function faDetach(task, taken) {
 
 // @fa-helper faTakeDrop
 /**
- * The destroys of the arguments a detached task took (`faDetach`), taken by
- * the first call of its body when that body is marked `faTakes` (`faStart`
- * sets `bodyDrops`): it runs them when it ends, as natively. `null` for
- * every other call, so an awaited call never takes them.
+ * What a detached task took (`faDetach`), for its body marked `faTakes`
+ * (`faStart`) to destroy when it ends, as natively; `null` for any other call.
  * @param {FaTask} task
  * @returns {(() => void) | null}
  */

@@ -1,0 +1,59 @@
+-- An async function value given as an async function type of another
+-- representation (more errors, a wider result) is awaited as a direct call
+-- of the value: it waits for the task it is given
+
+type Failure = Errors { Failed }
+async function work = (count: Integer): Integer => {
+	await Task.yield()
+	count * 2
+}
+async function wait = (task: Task<Integer>, more: Integer): Integer =>
+	((await task) catch _error => 0) + more
+
+-- more errors
+async function throwing = (
+	callback: async (task: Task<Integer>, more: Integer) => Integer throws Failure,
+): String => {
+	let first = (await callback(start work(2), 10)) catch _error => 0
+	"{first}"
+}
+console.log(await throwing(wait))
+
+-- a wider result
+async function wider = (
+	callback: async (task: Task<Integer>, more: Integer) => Integer?,
+): String => {
+	let first = await callback(start work(3), 10)
+	"{first}"
+}
+console.log(await wider(wait))
+
+-- started, then awaited
+async function started = (
+	callback: async (task: Task<Integer>, more: Integer) => Integer?,
+): String => {
+	let given = start work(4)
+	let task = start callback(given, 10)
+	console.log("started")
+	"{await task}"
+}
+console.log(await started(wait))
+
+-- a wider parameter, started
+async function describe = (value: String | Integer): String => {
+	await Task.yield()
+	"value {value}"
+}
+async function narrower = (callback: async (value: Integer) => String?): String => {
+	let task = start callback(5)
+	console.log("narrower")
+	"{await task}"
+}
+console.log(await narrower(describe))
+
+-- prints: 14
+-- prints: 16
+-- prints: started
+-- prints: 18
+-- prints: narrower
+-- prints: value 5

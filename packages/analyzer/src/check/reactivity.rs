@@ -245,14 +245,26 @@ impl Walker<'_> {
 				let walking = self.walking_functions.contains(&declaration);
 				(lambda, declares || walking && in_function)
 			}
-			Callee::Value => (None, in_function),
-			Callee::Builtin(_) => (None, in_function && info.arguments.iter().any(given_value)),
+			Callee::Value if !self.declared_elsewhere(n) => (None, in_function),
+			Callee::Value | Callee::Builtin(_) => {
+				(None, in_function && info.arguments.iter().any(given_value))
+			}
 			_ => return,
 		};
 		if self.body.flow.reachable && flushes {
 			let itself = (self.body.functions.last()).is_some_and(|cx| Some(cx.node) == lambda);
 			self.flush_point(n, !itself);
 		}
+	}
+
+	/// Whether call `n` calls a function declared in another file or in C,
+	/// which runs this file's blocks only through the function values it is given.
+	fn declared_elsewhere(&self, n: NodeId) -> bool {
+		let View::Call { callee, .. } = self.view(n) else {
+			return false;
+		};
+		let elsewhere = |symbol| self.proxy_decl(symbol).is_some();
+		self.a.extern_calls.contains_key(&n) || self.root_symbol(callee).is_some_and(elsewhere)
 	}
 
 	/// The `watch` blocks may run at `n`: the facts they may change end, the
@@ -551,7 +563,7 @@ impl Walker<'_> {
 		let written: Vec<SymbolId> = (self.watch_effects.iter())
 			.filter_map(|effect| self.place_symbol(effect.place))
 			.collect();
-		for &(derived, node, _) in &pass.edges {
+		for &(derived, node, _) in pass.edges.iter().filter(|_| !written.is_empty()) {
 			if (pass.sources(derived).iter()).any(|source| written.contains(source)) {
 				self.watch_effects.push(EffectEntry {
 					place: self.places.symbol(derived),

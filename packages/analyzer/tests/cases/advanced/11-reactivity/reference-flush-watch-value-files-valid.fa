@@ -1,0 +1,23 @@
+-- A function of another file given no function value can't run this file's
+-- `watch` blocks: the references and the facts stay.
+-- prints: names 2
+-- prints: double 4
+-- prints: second 6
+-- prints: first 38
+-- file: main.fa
+state names = ["a long enough name to live on the heap", "second"]
+function install = () => {
+	watch { console.log("names {names.length}") }
+}
+export function = () => {
+	install()
+	if names.length < 2 {
+		return
+	}
+	use first = names[0]
+	console.log("double {double(2)}")
+	console.log("second {names[1].length}")
+	console.log("first {first.length}")
+}
+-- file: double.fa
+export function = (value: Integer): Integer => value * 2

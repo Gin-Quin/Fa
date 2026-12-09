@@ -1,0 +1,18 @@
+-- A function of another file given a function value of this file, in a file
+-- that writes a `watch` block inside a function, is a flush point: it may
+-- call a function that declares one.
+-- file: main.fa
+state names = ["a long enough name to live on the heap", "second"]
+function install = () => {
+	watch { names.clear() }
+}
+export function = () => {
+	if names.length < 2 {
+		return
+	}
+	use first = names[0]
+	run(install)
+	console.log("first {first.length}") -- error: REF001
+}
+-- file: run.fa
+export function = (action: () => Void) => action()

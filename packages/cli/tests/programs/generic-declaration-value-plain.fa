@@ -1,0 +1,10 @@
+-- A local generic function that captures nothing, used as a value: a
+-- thunk without an environment
+function both = (show: <U>(other: U) => String): String => "{show(1)} {show(true)}"
+function apply = (callback: (Integer) => String): String => callback(9)
+function plain = (): String => {
+	function local = <U>(other: U): String => "<{other}>"
+	"{both(local)} {apply(local)}"
+}
+console.log(plain())
+-- prints: <1> <true> <9>

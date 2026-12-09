@@ -1,0 +1,45 @@
+-- A local generic function that captures, used as a value: the value
+-- carries the environment of its captures, as a generic lambda's does
+
+-- given as a generic function value inside an async function, and called
+-- from two started blocks
+async function register = (handler: <T>(value: T) => Integer): Integer => {
+	let task = start do { handler("hi") }
+	let other = start do { handler(7) + 1 }
+	(await task) + (await other)
+}
+async function setup = (): Integer => {
+	let value = 7
+	function read = <T>(_item: T): Integer => value
+	await register(read)
+}
+console.log(await setup())
+-- prints: 15
+
+-- given where an instance is expected, inside a generic function, the
+-- local function reading the outer parameter
+function apply = (callback: (Integer) => String): String => callback(9)
+function asValue = <T>(tag: T): String => {
+	function local = <U>(other: U): String => "{tag}-{other}"
+	apply(local)
+}
+console.log(asValue(1), asValue("v"))
+-- prints: 1-9 v-9
+
+-- given as a generic function value inside a generic function
+function both = (show: <U>(other: U) => String): String => "{show(1)} {show(true)}"
+function asGenericValue = <T>(tag: T): String => {
+	function local = <U>(other: U): String => "{tag}/{other}"
+	both(local)
+}
+console.log(asGenericValue("a"), asGenericValue(2))
+-- prints: a/1 a/true 2/1 2/true
+
+-- an owned capture (a string built at run time), read by every instance
+function owned = (count: Integer<min = 0>): String => {
+	let text = "x".repeat(count)
+	function local = <U>(other: U): String => "{text}{other}"
+	both(local)
+}
+console.log(owned(3))
+-- prints: xxx1 xxxtrue

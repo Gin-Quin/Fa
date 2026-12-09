@@ -1,0 +1,38 @@
+-- A local generic function that captures, given as an instance that
+-- outlives its function (returned or stored): it copies its captures
+
+type Shower = { show: (other: String) => String }
+type Show = (Integer) => String
+
+-- returned
+function returned = (count: Integer<min = 0>): Show => {
+	let text = "r".repeat(count)
+	function local = <U>(other: U): String => "{text}{other}"
+	local
+}
+
+-- stored in an object
+function stored = (count: Integer<min = 0>): Shower => {
+	let text = "s".repeat(count)
+	function local = <U>(other: U): String => "{text}{other}"
+	Shower { show = local }
+}
+
+-- pushed into an array, inside a generic function
+function instances = <T>(tag: T): Array<Show> => {
+	let text = "{tag}".repeat(2)
+	function local = <U>(other: U): String => "{text}:{other}"
+	mutable result: Array<Show> = []
+	result.push(local)
+	result
+}
+
+let show = returned(2)
+console.log(show(1), show(5))
+-- prints: rr1 rr5
+let shower = stored(3)
+console.log(shower.show("t"))
+-- prints: ssst
+let callbacks = instances("ab")
+console.log((try callbacks[0])(5))
+-- prints: abab:5

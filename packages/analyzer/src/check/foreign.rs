@@ -461,7 +461,7 @@ impl Walker<'_> {
 	}
 
 	/// `T?` without its `none`.
-	fn strip_none_type(&self, ty: TypeId) -> (TypeId, bool) {
+	pub(super) fn strip_none_type(&self, ty: TypeId) -> (TypeId, bool) {
 		match self.s.types.kind(ty) {
 			TypeKind::Union(list) => {
 				let items = self.s.types.list_items(list);

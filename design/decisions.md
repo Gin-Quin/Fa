@@ -4778,3 +4778,8 @@ Implementation: what a `derived` value reads is known only after the walk (the r
 ## A narrowed read of a `derived` value is narrowed natively (native-derived-optional-text, 2026-12-09)
 
 Natively, the read of a `derived` value (`derived_read`, `lower/reactivity.rs`) ends as the read of a local does, with `narrow_to` to the representation of the read node: a read the analysis narrowed (`if first != none`, `is`) is its payload, borrowed from the observer's block.
+
+## A method called through `?.`; a type parameter in its own body (effects-optional-receiver, 2026-12-09)
+
+- **The receiver of `a?.method(…)` is read as that of `a.method(…)`** (`callee_access`, `check/pools.rs`): its places, its `EFF007` and its effects, for a method of the program and a built-in one. Its type is the payload's for any method of a `?.` chain (`Box`, not `Box?`, for `a?.method` and `a?.b.method`), so a method of another file reads `mutates self` on the same type as in one file. A receiver of `?.` may designate nothing (`REF022` is not reported for it): the call doesn't run then.
+- **Inside a generic body, its own type parameters stand for themselves** in the check of written types (`check_written_types`, `check/structural.rs`): only a free parameter (`free_params`, one the call left unbound) leaves a type unsettled. `replace<Item?>(cell, none)` on a `Cell<Item>` is `STR004`, as `replace<Point?>` on a `Cell<Point>`.

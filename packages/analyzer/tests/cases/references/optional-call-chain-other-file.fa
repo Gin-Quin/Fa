@@ -1,0 +1,39 @@
+-- `a?.b.method()` of another file: the method runs on the chain's payload
+-- (`Box`, not `Box?`), so references into flat fields survive it, as in one
+-- file and as `a?.method()`; an immutable receiver is still `EFF007`.
+-- file: main.fa
+function bump = (target: { count: Integer }) mutates target => { target.count += 1 }
+function main = () => {
+	mutable holder = Holder { middle = Outer { box = Box { value = Point { x = 1, y = 2 }, count = 3 }, maybe = Box { value = Point { x = 1, y = 2 }, count = 3 }, count = 1 }, count = 1 }
+	if holder.middle != none {
+		use count = holder.middle.box.count
+		use x = holder.middle.box.value.x
+		bump(holder)
+		holder.middle?.box.set(Point { x = 5, y = 6 })
+		console.log(count, x)
+	}
+	if holder.middle != none {
+		if holder.middle.maybe != none {
+			use count = holder.middle.maybe.count
+			use x = holder.middle.maybe.value.x
+			bump(holder)
+			holder.middle?.maybe?.set(Point { x = 5, y = 6 })
+			console.log(count, x)
+		}
+	}
+	let fixed: Outer? = holder.middle
+	fixed?.box.set(Point { x = 7, y = 8 }) -- error: EFF007
+}
+main()
+-- file: Box.fa
+export type = {
+	value: Point
+	count: Integer
+	function set = (self, value: Point) mutates self => { self.value = value }
+}
+-- file: Holder.fa
+export type = { middle: Outer?, count: Integer }
+-- file: Outer.fa
+export type = { box: Box, maybe: Box?, count: Integer }
+-- file: Point.fa
+export type = { x: Integer, y: Integer }

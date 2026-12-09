@@ -1,0 +1,51 @@
+-- A `mutates self` method called through `?.` applies its effects as through
+-- `.`: an immutable receiver is refused (`EFF007`), and the references into
+-- the receiver are invalidated (design/todo.md, "A method called through
+-- `?.` applies no effect"). The valid twin is `optional-call-changed-valid.fa`,
+-- the multi-file twin `optional-call-changed-other-file.fa`.
+type Lists = { text: Array<Integer>, other: Array<Integer> }
+type Box = {
+	value: Lists
+	items: Array<Integer>
+	function set = (self, value: Lists) mutates self => { self.value = value }
+	function clear = (self) mutates self => { self.items.clear() }
+	function each = (self, action: (item: Integer) => Void) => {
+		for item in self.items {
+			action(item)
+		}
+	}
+}
+type Holder = { maybe: Box?, rows: Array<Array<Integer>>?, count: Integer }
+function build = (): Box => Box { value = Lists { text = [3], other = [4] }, items = [5] }
+function bump = (target: { count: Integer }) mutates target => { target.count += 1 }
+function main = () throws IndexError => {
+	let fixed: Box? = build()
+	fixed?.set(Lists { text = [], other = [] }) -- error: EFF007
+	let numbers: Array<Integer>? = [1]
+	numbers?.push(2) -- error: EFF007
+	mutable holder = Holder { maybe = build(), rows = [[1], [2]], count = 1 }
+	if holder.maybe != none {
+		use first = try holder.maybe.value.other[0]
+		bump(holder)
+		holder.maybe?.set(Lists { text = [], other = [] })
+		console.log(first) -- error: REF001
+	}
+	if holder.maybe != none {
+		use second = try holder.maybe.items[0]
+		bump(holder)
+		holder.maybe?.clear()
+		console.log(second) -- error: REF001
+	}
+	if holder.rows != none {
+		use row = try holder.rows[0]
+		bump(holder)
+		holder.rows?.clear()
+		console.log(row) -- error: REF001
+	}
+	holder.maybe?.each((_item) => { holder.maybe = none }) -- error: REF013
+}
+-- a built-in that can fail keeps its error through `?.`
+function codeUnit = (text: String?, index: Integer): Integer => {
+	text?.codeUnitAt(index) ?? 0 -- error: E-ERR-3
+}
+try main()

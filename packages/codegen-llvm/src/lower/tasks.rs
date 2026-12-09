@@ -1078,17 +1078,13 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			.build_load(self.closure_type(), slot.pointer, "")?)
 	}
 
-	/// What a started task read from its environment before its first turn
-	/// (a capture of a closure owning its environment, the value an adapter
-	/// converts): its own copy, dropped when it ends, since the environment
-	/// may be a temporary of its starter's statement.
+	/// What a started task read from its environment, maybe its starter's
+	/// temporary, before its first turn (a capture of a closure owning it, an
+	/// adapter's value): its own copy, dropped when it ends.
 	pub(crate) fn started_copy(&mut self, slot: Slot<'ctx>) -> Result<(), Error> {
-		let Some(coroutine) = self.coroutine() else {
+		let Some(coroutine) = self.coroutine().filter(|_| self.needs_drop(slot.repr)) else {
 			return Ok(());
 		};
-		if !self.needs_drop(slot.repr) {
-			return Ok(());
-		}
 		let i32 = self.context.i32_type();
 		let started = i32.const_int(MODE_STARTED, false);
 		let started = self.builder.build_and(coroutine.mode, started, "")?;

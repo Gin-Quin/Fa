@@ -18,3 +18,18 @@ clear(cell) -- error: STR004
 replace<Point?>(cell, none) -- error: STR004
 mutable two = Two<Point, Point?> { left = Point { x = 1, y = 2 }, right = none }
 same(two, none) -- error: STR004
+-- valid: `Kind` is named by the body only, so the call's list holds `Left`
+-- and `Right` in the order they were inferred, and isn't read
+type Lists = { text: Array<Integer>, other: Array<Integer> }
+function fill = <Kind, Left, Right>(
+	left: Cell<Left>,
+	right: Cell<Right>,
+	first: Left,
+	second: Right,
+) mutates left, right => {
+	let empty: Array<Kind> = []
+	left.value = first
+	right.value = second
+}
+mutable lists = Cell<Lists> { value = Lists { text = [1], other = [2] } }
+fill(cell, lists, Point { x = 3, y = 4 }, Lists { text = [7], other = [8] })

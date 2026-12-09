@@ -2003,22 +2003,22 @@ impl Walker<'_> {
 				{
 					callee_params.insert(0, ty);
 				}
-				// the call's type arguments (`replace<Point?>(cell, none)`)
-				if let Some(list) = self
-					.a
-					.instantiation(self.a.generic_application_site(&self.tree, n))
-				{
-					let types = self.s.types.list_items(list).to_vec();
+				// the call's type arguments (`replace<Point?>(cell, none)`); a list
+				// shorter than the parameters is in inference order: not read
+				let site = self.a.generic_application_site(&self.tree, n);
+				if let Some(list) = self.a.instantiation(site) {
 					let params = self.callee_generics(callee, info.callee);
-					let offset = types.len().saturating_sub(params.len());
-					let types = types[offset..].to_vec();
-					let bindings = crate::types::Bindings {
-						params,
-						types,
-						..Default::default()
-					};
-					for param in &mut callee_params {
-						*param = self.s.types.substitute(*param, &bindings);
+					let types = self.s.types.list_items(list);
+					if let Some(offset) = types.len().checked_sub(params.len()) {
+						let types = types[offset..].to_vec();
+						let bindings = crate::types::Bindings {
+							params,
+							types,
+							..Default::default()
+						};
+						for param in &mut callee_params {
+							*param = self.s.types.substitute(*param, &bindings);
+						}
 					}
 				}
 				// a variadic parameter's paths, seen from each value given

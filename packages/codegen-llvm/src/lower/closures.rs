@@ -981,9 +981,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	/// becomes a closure of an adapter, whose environment holds a copy of it,
 	/// and which returns its result with no error. A value whose type throws
 	/// too keeps its convention: the same pair. A generic function value
-	/// given where a generic function type of another class is expected
-	/// gets a table of that class, of adapters calling its own entries
-	/// (`generic_values.rs`, `errors_adapter_table`).
+	/// given as a type of another class gets a table of adapters of its
+	/// entries (`errors_adapter_table`).
 	pub(crate) fn adapt_function_errors(
 		&self,
 		value: Val<'ctx>,
@@ -1056,9 +1055,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	}
 
 	/// The adapter of [`Lowering::adapt_function_errors`]: calls the closure
-	/// its environment holds (its synchronous entry, or that of its table's
-	/// entry at `index`), returns `{ value, null }`, or its result when it
-	/// `throws` too.
+	/// its environment holds (its table's entry at `index` for a generic
+	/// one), returns `{ value, null }`, or its result when it `throws` too.
 	pub(crate) fn function_errors_adapter(
 		&self,
 		key: &str,

@@ -78,8 +78,7 @@ enum ProducerKind {
 	Lambda,
 	/// A generic function declaration used as a value.
 	Declaration,
-	/// A generic function value of this type given where a type of the
-	/// class is expected (`adapt_function_errors`).
+	/// A generic function value of this type given as one of the class.
 	ErrorsAdapter(TypeId),
 }
 
@@ -103,9 +102,7 @@ pub(crate) struct GenericValues<'ctx> {
 	classes: Vec<GenericClass>,
 	producers: Vec<Producer<'ctx>>,
 	keys: FxHashMap<ProducerKey, usize>,
-	/// The tables of `errors_adapter_table`, made producers by
-	/// `fill_generic_tables`: the placeholder, the file, the value's type
-	/// and the type it is given as.
+	/// The tables of `errors_adapter_table`, not yet producers.
 	adapters: std::cell::RefCell<Vec<(GlobalValue<'ctx>, FileId, TypeId, TypeId, NodeId)>>,
 }
 
@@ -305,17 +302,15 @@ impl<'ctx> Lowering<'_, 'ctx> {
 
 	/// Whether two generic function types are of the same class.
 	pub(crate) fn same_generic_class(&self, left: TypeId, right: TypeId) -> bool {
-		let module = self.session.module_id(self.file);
-		let mut merger = self.types().merger(Some(module));
+		let mut merger = self.types().merger(Some(self.session.module_id(self.file)));
 		let (left, right) = (merger.ty(left), merger.ty(right));
 		drop(merger);
 		let mut scratch = TypeStore::view(self.types().global());
 		left == right || crate::map_facts::same_function_class(&mut scratch, left, right)
 	}
 
-	/// The table of a generic function value of type `from` given as `to`,
-	/// of another class (wider errors): an entry per instance of `to`'s class,
-	/// adapting the value's entry for the same instance.
+	/// The table of a generic function value of type `from` given as `to`, of
+	/// another class: a producer made and filled by `fill_generic_tables`.
 	pub(crate) fn errors_adapter_table(
 		&self,
 		from: TypeId,
@@ -323,20 +318,16 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		node: NodeId,
 	) -> Result<PointerValue<'ctx>, Error> {
 		if self.is_split() {
-			return Err(self.unsupported(
-				node.index(),
-				"a generic function value given where more errors are allowed (split build)",
-			));
+			let what = "a generic function value given where more errors are allowed (split build)";
+			return Err(self.unsupported(node.index(), what));
 		}
+		let table = self
+			.module
+			.add_global(self.context.i8_type(), None, "fa.generic_table");
 		let (from, to) = (self.concrete_type(from), self.concrete_type(to));
-		let placeholder =
-			self.module
-				.add_global(self.context.i8_type(), None, "fa.generic_table.adapter");
-		self.generic_values
-			.adapters
-			.borrow_mut()
-			.push((placeholder, self.file, from, to, node));
-		Ok(placeholder.as_pointer_value())
+		let request = (table, self.file, from, to, node);
+		self.generic_values.adapters.borrow_mut().push(request);
+		Ok(table.as_pointer_value())
 	}
 
 	/// A type of this unit's view in the global store (shared by the units of
@@ -1111,8 +1102,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			let key = format!("generic.{from:?}.{index}");
 			let adapter =
 				self.function_errors_adapter(&key, instance, &params, ret, throws, Some(index))?;
-			let pointer = adapter.as_global_value().as_pointer_value();
-			return Ok(self.value_entries(pointer, self.pointer_type().const_null()));
+			let entry = adapter.as_global_value().as_pointer_value();
+			return Ok(self.value_entries(entry, self.pointer_type().const_null()));
 		}
 		let generics = match self.generic_functions.get(&node) {
 			Some(info) => info.generics.clone(),

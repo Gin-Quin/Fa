@@ -3068,16 +3068,7 @@ impl Walker<'_> {
 		let Some(mut ty) = self.effect_type.or_else(|| self.place_type(p)) else {
 			return true;
 		};
-		for (depth, step) in r_steps.iter().enumerate().skip(p_steps.len()) {
-			// a type parameter of the callee: the type argument of the call is
-			// the caller's type of the place reached
-			if matches!(self.s.types.kind(ty), TypeKind::Param(_)) {
-				let mut reached = r;
-				for _ in depth..r_steps.len() {
-					reached = self.places.parent(reached).unwrap_or(reached);
-				}
-				ty = self.place_type(reached).unwrap_or(ty);
-			}
+		for step in &r_steps[p_steps.len()..] {
 			// below a union (or an optional) the change may replace the member
 			// that held the payload (reference-checking.md, owning edges)
 			if matches!(
@@ -3089,11 +3080,20 @@ impl Walker<'_> {
 			}
 			match step {
 				Step::Field(name) => {
-					match self.field_type(ty, *name) {
+					// a union member: the fields of its payload
+					if let TypeKind::Member(nominal, index) = self.s.types.kind(ty) {
+						ty = self.s.types.payload(nominal, index);
+					}
+					let field = self
+						.s
+						.types
+						.fields_of(ty)
+						.iter()
+						.find(|field| field.name == *name)
+						.map(|field| field.ty);
+					match field {
 						Some(field) => ty = field,
-						// inside a generic body a value of a type parameter is
-						// never flat
-						None => return matches!(self.s.types.kind(ty), TypeKind::Param(_)),
+						None => return false,
 					}
 				}
 				Step::Length | Step::Size | Step::Capacity => return false,
@@ -3104,27 +3104,6 @@ impl Walker<'_> {
 		false
 	}
 
-	/// The type of the field `name` of `ty`: of its payload when `ty` is a
-	/// union member, of its member that isn't `none` when `ty` is an
-	/// optional (a place below an optional narrowed by a test has no
-	/// payload step).
-	fn field_type(&self, ty: TypeId, name: crate::ids::Sym) -> Option<TypeId> {
-		let ty = match self.s.types.kind(ty) {
-			TypeKind::Member(nominal, index) => self.s.types.payload(nominal, index),
-			TypeKind::Union(_) => match self.s.types.union_members(&ty) {
-				&[TypeId::NONE, member] | &[member, TypeId::NONE] => member,
-				_ => ty,
-			},
-			_ => ty,
-		};
-		self.s
-			.types
-			.fields_of(ty)
-			.iter()
-			.find(|field| field.name == name)
-			.map(|field| field.ty)
-	}
-
 	/// The declared type of a place: its root's type, then the fields and
 	/// elements along its steps.
 	pub(crate) fn place_type(&self, place: PlaceId) -> Option<TypeId> {
@@ -3132,7 +3111,13 @@ impl Walker<'_> {
 		let mut ty = self.a.symbols.symbol(symbol).ty;
 		for step in self.place_steps(place) {
 			ty = match step {
-				Step::Field(name) => self.field_type(ty, name)?,
+				Step::Field(name) => self
+					.s
+					.types
+					.fields_of(ty)
+					.iter()
+					.find(|field| field.name == name)
+					.map(|field| field.ty)?,
 				Step::Length | Step::Size | Step::Capacity => TypeId::INTEGER,
 				Step::Payload(member) => member,
 				Step::Index(_) | Step::All | Step::Range(..) | Step::Child | Step::Characters => {

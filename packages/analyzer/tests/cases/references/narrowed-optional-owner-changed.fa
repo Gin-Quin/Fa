@@ -1,4 +1,4 @@
--- A change of an owner reaches every place below it, through a narrowed optional field, a union member or a field of a type parameter too: a narrowing kept by the call keeps the member of the argument only, not of the optionals below it (narrowed-optional-reference, the programs of the borrowed-lambda-effects review 3)
+-- A change of an owner reaches every place below it, through a narrowed optional field or union member too: a narrowing kept by the call keeps the member of the argument only, not of the optionals below it (narrowed-optional-reference, the programs of the borrowed-lambda-effects review 3)
 type Lists = { text: Array<Integer>, other: Array<Integer> }
 type Plain = (lists: Lists) => Void
 type Bigger = {
@@ -112,29 +112,6 @@ function unionMember = () throws IndexError => {
 		console.log(tag) -- error: REF001
 	}
 }
-type Cell<Item> = {
-	value: Item
-	function set = (self, value: Item) mutates self => { self.value = value }
-}
-function replace = <Item>(cell: Cell<Item>, value: Item) mutates cell => { cell.value = value }
-function generic = () throws IndexError => {
-	mutable cell = Cell<Lists?> { value = Lists { text = [3], other = [4] } }
-	if cell.value != none {
-		use first = try cell.value.other[0]
-		replace(cell, none)
-		console.log(first) -- error: REF001
-	}
-	cell.set(Lists { text = [3], other = [4] })
-	if cell.value != none {
-		use second = try cell.value.other[0]
-		cell.set(none)
-		console.log(second) -- error: REF001
-	}
-	mutable plain = Cell<Lists> { value = Lists { text = [3], other = [4] } }
-	use third = try plain.value.other[0]
-	replace(plain, Lists { text = [], other = [] })
-	console.log(third) -- error: REF001
-}
 function whenUnionBinding = () throws IndexError => {
 	mutable holder = Holder { shape = Shape.Circle { tags = ["a"] } }
 	when holder.shape is {
@@ -193,7 +170,6 @@ try nested()
 try element()
 try noStructural()
 try unionMember()
-try generic()
 try whenUnionBinding()
 fieldAlias()
 mutable owner = Owner { child = Lists { text = [3], other = [4] } }

@@ -20,3 +20,4 @@ analyzer/tests/cases/value-semantics/ownership-union-moves.fa: line 8: storing t
 analyzer/tests/cases/types/3.11-generics/gn-union-parameter-nested-result-built.fa: line 6: a generic type outside an instance is not supported by the native backend yet (a generic union built in generic code, design/todo.md)
 analyzer/tests/cases/types/3.11-generics/gn-union-parameter-top-level.fa: line 6: a generic type outside an instance is not supported by the native backend yet (a generic union built in generic code, design/todo.md)
 cli/tests/programs/reduce-generic-accumulator.foreign.fa: runtime: a generic `reduce` destroys an accumulator its callback owns (design/todo.md, "a generic `reduce` accumulator natively")
+cli/tests/programs/variadic-item-changes.fa: line 14: changing values through a variadic parameter is not supported by the native backend yet

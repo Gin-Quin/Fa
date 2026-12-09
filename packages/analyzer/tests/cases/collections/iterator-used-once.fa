@@ -1,0 +1,25 @@
+-- control-flow/loops.md, "Element by element": a local naming an iterator
+-- is used once; `values()` called again gives a new iterator, and a chain
+-- read twice is collected with `toArray()` first
+let numbers = [1, 2, 3]
+let labels = numbers.values().map((number) => "n{number}")
+console.log(labels.find((label) => label == "n1") ?? "none") -- prints: n1
+let again = numbers.values().map((number) => "n{number}")
+console.log(again.filter((label) => label != "n1").find((label) => label == "n3") ?? "none") -- prints: n3
+let collected = numbers.values().map((number) => number * 10).toArray()
+console.log(collected.values().find((value) => value == 10) ?? 0) -- prints: 10
+console.log(collected.values().find((value) => value == 30) ?? 0) -- prints: 30
+-- a new iterator in each round of a loop, and on each branch
+for number in numbers {
+	let doubled = numbers.values().map((value) => value * 2)
+	console.log(doubled.find((value) => value == number * 2) ?? 0)
+}
+-- prints: 2
+-- prints: 4
+-- prints: 6
+let branch = numbers.values()
+if numbers.length > 5 {
+	console.log(branch.toArray())
+} else {
+	console.log(branch.some((number) => number == 2)) -- prints: true
+}

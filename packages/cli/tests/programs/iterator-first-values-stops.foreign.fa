@@ -1,0 +1,40 @@
+-- control-flow/loops.md, "Element by element": `firstValues(count)` stops
+-- reading the collection once it has its values, so a `map` before it makes
+-- no value it would not hand over: none for `firstValues(0)`, one for
+-- `firstValues(1)`, also after a `filter` and in a `for` loop that
+-- `continue`s; every engine
+type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+function make = (number: Integer): Resource => {
+	console.log("made", number)
+	Resource { value = number + 600 }
+}
+do {
+	let rows = [1, 2, 3]
+	let nothing = rows.values().map(make).firstValues(0).toArray()
+	console.log("zero", nothing.length)
+	let filtered = rows.values().filter((number) => number > 1).map(make).firstValues(0).toArray()
+	console.log("filtered zero", filtered.length)
+	let one = rows.values().map(make).firstValues(1).toArray()
+	console.log("one", one.length)
+	let after = rows.values().map(make).filter((resource) => resource.value > 601).firstValues(1).toArray()
+	console.log("after filter", after.length)
+	for resource in rows.values().map(make).firstValues(1) {
+		console.log("seen", resource.value)
+		continue
+	}
+	console.log("end")
+}
+-- prints: zero 0
+-- prints: filtered zero 0
+-- prints: made 1
+-- prints: one 1
+-- prints: made 1
+-- prints: drop 601
+-- prints: made 2
+-- prints: after filter 1
+-- prints: made 1
+-- prints: seen 601
+-- prints: drop 601
+-- prints: end
+-- prints: drop 602
+-- prints: drop 601

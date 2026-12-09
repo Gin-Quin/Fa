@@ -1,0 +1,25 @@
+-- design/decisions.md, "iterator-chains-agree": `find` over optional values
+-- a `map` makes destroys those it refuses in their round and hands the
+-- found one to its caller, which destroys it once; every engine
+type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+function maybe = (number: Integer): Resource? => if number > 1 { Resource { value = number } } else { none }
+do {
+	let rows = [1, 2, 3]
+	let found = rows.values().map(maybe).find((resource) => (resource?.value ?? 0) == 2)
+	console.log("found", found?.value ?? 0)
+	let missing = rows.values().map(maybe).find((resource) => (resource?.value ?? 0) == 9)
+	console.log("missing", missing?.value ?? 0)
+	let absent = rows.values().map(maybe).find((resource) => resource?.value == none)
+	console.log("absent", absent?.value ?? 0)
+	let numbers = rows.values().map((number) => if number > 1 { number * 10 } else { none }).find((number) => number == 30)
+	console.log("numbers", numbers ?? 0)
+	console.log("end")
+}
+-- prints: found 2
+-- prints: drop 2
+-- prints: drop 3
+-- prints: missing 0
+-- prints: absent 0
+-- prints: numbers 30
+-- prints: end
+-- prints: drop 2

@@ -673,40 +673,31 @@ impl Walker<'_> {
 		if let Some(symbol) = captured {
 			top.captured_writes.push((symbol, n));
 		}
-		if owner == Owner::Param {
-			self.check_variadic_array(place, n, assigns == Assigns::Place || invalidates);
+		if owner == Owner::Param
+			&& let Some(symbol) = symbol
+		{
+			self.check_variadic_array(symbol, place, n, assigns == Assigns::Place || invalidates);
 		}
 		if matches!(owner, Owner::Param | Owner::Module) {
 			self.check_coverage(entry);
 		}
 	}
 
-	/// `EFF016`: through a variadic parameter only the items' contents
-	/// change, each item being the caller's argument; its array (its length,
-	/// its order, an item replaced) is a fresh one the caller never sees.
-	fn check_variadic_array(&mut self, place: PlaceId, n: NodeId, replaces: bool) {
-		let Some(symbol) = self.place_symbol(place) else {
+	/// `EFF016`: through a variadic parameter only the items change (each is
+	/// the caller's argument), not its array: its length, its order, an item.
+	fn check_variadic_array(&mut self, symbol: SymbolId, place: PlaceId, n: NodeId, item: bool) {
+		let entry = self.a.symbols.symbol(symbol);
+		let SymbolKind::Parameter { index, .. } = entry.kind else {
 			return;
 		};
-		let SymbolKind::Parameter { index, .. } = self.a.symbols.symbol(symbol).kind else {
-			return;
+		let info = (self.body.functions.last()).and_then(|cx| self.a.functions.get(&cx.node));
+		let parameter = info.and_then(|info| info.params.get(usize::from(index)));
+		let steps = match parameter {
+			Some(parameter) if parameter.variadic => self.place_steps(place),
+			_ => return,
 		};
-		let function = self
-			.body
-			.functions
-			.last()
-			.and_then(|cx| self.a.functions.get(&cx.node));
-		let parameter = function.and_then(|info| info.params.get(usize::from(index)));
-		if !parameter.is_some_and(|parameter| parameter.variadic) {
-			return;
-		}
-		let steps = self.place_steps(place);
-		if steps.is_empty() || (replaces && matches!(steps[..], [Step::Index(_)])) {
-			let name = self
-				.s
-				.types
-				.syms
-				.resolve(self.a.symbols.symbol(symbol).name);
+		if steps.is_empty() || (item && matches!(steps[..], [Step::Index(_)])) {
+			let name = self.s.types.syms.resolve(entry.name);
 			let message = format!(
 				"`{name}` is a variadic parameter: only its items can change, not its length or order; take an `Array` parameter to change the array"
 			);

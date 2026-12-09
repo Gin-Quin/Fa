@@ -10091,6 +10091,12 @@ static int depends(void *task, void *from) {
 	return found * 2;
 }
 
+/// Whether the task of `frame` (it or a task awaiting it) was dropped while
+/// it runs: its `await` of a task, even a done one, stops it there.
+FA_EXPORT int32_t fa_task_dropped(void *frame) {
+	return frame_to_drop != 0 && depends(frame_to_drop, frame) == 1;
+}
+
 /// The drop of a task (the end of its scope, `cancel()`): a task not done
 /// is cancelled at its suspension point (its cleanups run), and its frame
 /// freed; a running one is marked and runs on to its next suspension or its

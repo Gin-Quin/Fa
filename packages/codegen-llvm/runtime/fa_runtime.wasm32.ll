@@ -33792,90 +33792,21 @@ define internal fastcc void @release(ptr nocapture noundef %0) unnamed_addr #31 
   ret void
 }
 
-; Function Attrs: nounwind optsize
-define hidden void @fa_task_drop(ptr noundef %0) local_unnamed_addr #17 {
-  %2 = icmp ult ptr %0, inttoptr (i32 2 to ptr)
-  br i1 %2, label %42, label %3
+; Function Attrs: nofree norecurse nosync nounwind optsize memory(read, inaccessiblemem: none)
+define hidden i32 @fa_task_dropped(ptr noundef readonly %0) local_unnamed_addr #24 {
+  %2 = load ptr, ptr @frame_to_drop, align 4, !tbaa !8
+  %3 = icmp eq ptr %2, null
+  br i1 %3, label %8, label %4
 
-3:                                                ; preds = %1
-  %4 = getelementptr inbounds i8, ptr %0, i32 16
-  %5 = load ptr, ptr @running_frame, align 4, !tbaa !8
-  %6 = tail call fastcc i32 @depends(ptr noundef %0, ptr noundef %5) #74, !range !479
-  switch i32 %6, label %29 [
-    i32 1, label %10
-    i32 2, label %7
-  ]
+4:                                                ; preds = %1
+  %5 = tail call fastcc i32 @depends(ptr noundef nonnull %2, ptr noundef %0) #74, !range !479
+  %6 = icmp eq i32 %5, 1
+  %7 = zext i1 %6 to i32
+  br label %8
 
-7:                                                ; preds = %3
-  %8 = load ptr, ptr @lenders_to_drop, align 4, !tbaa !8
-  %9 = icmp eq ptr %8, null
-  br i1 %9, label %26, label %11
-
-10:                                               ; preds = %3
-  store ptr %0, ptr @frame_to_drop, align 4, !tbaa !8
-  br label %42
-
-11:                                               ; preds = %7, %22
-  %12 = phi ptr [ %24, %22 ], [ %8, %7 ]
-  %13 = phi ptr [ %23, %22 ], [ @lenders_to_drop, %7 ]
-  br label %14
-
-14:                                               ; preds = %11, %14
-  %15 = phi ptr [ %17, %14 ], [ %0, %11 ]
-  %16 = getelementptr inbounds i8, ptr %15, i32 36
-  %17 = load ptr, ptr %16, align 4, !tbaa !461
-  %18 = icmp ne ptr %17, null
-  %19 = icmp ne ptr %17, %12
-  %20 = and i1 %18, %19
-  br i1 %20, label %14, label %21, !llvm.loop !480
-
-21:                                               ; preds = %14
-  br i1 %18, label %26, label %22
-
-22:                                               ; preds = %21
-  %23 = getelementptr inbounds i8, ptr %12, i32 16
-  %24 = load ptr, ptr %23, align 4, !tbaa !8
-  %25 = icmp eq ptr %24, null
-  br i1 %25, label %26, label %11, !llvm.loop !481
-
-26:                                               ; preds = %21, %22, %7
-  %27 = phi ptr [ @lenders_to_drop, %7 ], [ %23, %22 ], [ %13, %21 ]
-  %28 = phi ptr [ null, %7 ], [ null, %22 ], [ %12, %21 ]
-  store ptr %28, ptr %4, align 4, !tbaa !457
-  store ptr %0, ptr %27, align 4, !tbaa !8
-  br label %42
-
-29:                                               ; preds = %3
-  tail call fastcc void @release(ptr noundef nonnull %4) #74
-  %30 = load ptr, ptr @current_executor, align 4, !tbaa !8
-  %31 = icmp eq ptr %30, null
-  br i1 %31, label %41, label %32
-
-32:                                               ; preds = %29
-  %33 = getelementptr inbounds i8, ptr %0, i32 28
-  %34 = load atomic i32, ptr %33 acquire, align 4
-  %35 = icmp eq i32 %34, 5
-  br i1 %35, label %36, label %37
-
-36:                                               ; preds = %32
-  tail call fastcc void @drain_remote(ptr noundef nonnull %30) #74
-  br label %37
-
-37:                                               ; preds = %36, %32
-  %38 = load atomic i32, ptr %33 acquire, align 4
-  %39 = icmp eq i32 %38, 1
-  br i1 %39, label %40, label %41
-
-40:                                               ; preds = %37
-  tail call fastcc void @ready_unlink(ptr noundef nonnull %30, ptr noundef nonnull %4) #74
-  br label %41
-
-41:                                               ; preds = %37, %40, %29
-  tail call void @fa_destroy(ptr noundef %0) #76
-  br label %42
-
-42:                                               ; preds = %10, %26, %41, %1
-  ret void
+8:                                                ; preds = %4, %1
+  %9 = phi i32 [ 0, %1 ], [ %7, %4 ]
+  ret i32 %9
 }
 
 ; Function Attrs: nofree norecurse nosync nounwind optsize memory(read, inaccessiblemem: none)
@@ -33923,7 +33854,7 @@ define internal fastcc i32 @depends(ptr noundef readonly %0, ptr noundef readonl
   %33 = icmp eq ptr %32, null
   %34 = icmp eq ptr %32, %0
   %35 = or i1 %33, %34
-  br i1 %35, label %36, label %9, !llvm.loop !482
+  br i1 %35, label %36, label %9, !llvm.loop !481
 
 36:                                               ; preds = %31
   %37 = select i1 %21, i32 2, i32 0
@@ -33934,6 +33865,92 @@ define internal fastcc i32 @depends(ptr noundef readonly %0, ptr noundef readonl
   %40 = phi i1 [ %6, %2 ], [ %33, %36 ]
   %41 = select i1 %40, i32 %39, i32 1
   ret i32 %41
+}
+
+; Function Attrs: nounwind optsize
+define hidden void @fa_task_drop(ptr noundef %0) local_unnamed_addr #17 {
+  %2 = icmp ult ptr %0, inttoptr (i32 2 to ptr)
+  br i1 %2, label %42, label %3
+
+3:                                                ; preds = %1
+  %4 = getelementptr inbounds i8, ptr %0, i32 16
+  %5 = load ptr, ptr @running_frame, align 4, !tbaa !8
+  %6 = tail call fastcc i32 @depends(ptr noundef %0, ptr noundef %5) #74, !range !479
+  switch i32 %6, label %29 [
+    i32 1, label %10
+    i32 2, label %7
+  ]
+
+7:                                                ; preds = %3
+  %8 = load ptr, ptr @lenders_to_drop, align 4, !tbaa !8
+  %9 = icmp eq ptr %8, null
+  br i1 %9, label %26, label %11
+
+10:                                               ; preds = %3
+  store ptr %0, ptr @frame_to_drop, align 4, !tbaa !8
+  br label %42
+
+11:                                               ; preds = %7, %22
+  %12 = phi ptr [ %24, %22 ], [ %8, %7 ]
+  %13 = phi ptr [ %23, %22 ], [ @lenders_to_drop, %7 ]
+  br label %14
+
+14:                                               ; preds = %11, %14
+  %15 = phi ptr [ %17, %14 ], [ %0, %11 ]
+  %16 = getelementptr inbounds i8, ptr %15, i32 36
+  %17 = load ptr, ptr %16, align 4, !tbaa !461
+  %18 = icmp ne ptr %17, null
+  %19 = icmp ne ptr %17, %12
+  %20 = and i1 %18, %19
+  br i1 %20, label %14, label %21, !llvm.loop !480
+
+21:                                               ; preds = %14
+  br i1 %18, label %26, label %22
+
+22:                                               ; preds = %21
+  %23 = getelementptr inbounds i8, ptr %12, i32 16
+  %24 = load ptr, ptr %23, align 4, !tbaa !8
+  %25 = icmp eq ptr %24, null
+  br i1 %25, label %26, label %11, !llvm.loop !482
+
+26:                                               ; preds = %21, %22, %7
+  %27 = phi ptr [ @lenders_to_drop, %7 ], [ %23, %22 ], [ %13, %21 ]
+  %28 = phi ptr [ null, %7 ], [ null, %22 ], [ %12, %21 ]
+  store ptr %28, ptr %4, align 4, !tbaa !457
+  store ptr %0, ptr %27, align 4, !tbaa !8
+  br label %42
+
+29:                                               ; preds = %3
+  tail call fastcc void @release(ptr noundef nonnull %4) #74
+  %30 = load ptr, ptr @current_executor, align 4, !tbaa !8
+  %31 = icmp eq ptr %30, null
+  br i1 %31, label %41, label %32
+
+32:                                               ; preds = %29
+  %33 = getelementptr inbounds i8, ptr %0, i32 28
+  %34 = load atomic i32, ptr %33 acquire, align 4
+  %35 = icmp eq i32 %34, 5
+  br i1 %35, label %36, label %37
+
+36:                                               ; preds = %32
+  tail call fastcc void @drain_remote(ptr noundef nonnull %30) #74
+  br label %37
+
+37:                                               ; preds = %36, %32
+  %38 = load atomic i32, ptr %33 acquire, align 4
+  %39 = icmp eq i32 %38, 1
+  br i1 %39, label %40, label %41
+
+40:                                               ; preds = %37
+  tail call fastcc void @ready_unlink(ptr noundef nonnull %30, ptr noundef nonnull %4) #74
+  br label %41
+
+41:                                               ; preds = %37, %40, %29
+  tail call void @fa_destroy(ptr noundef %0) #76
+  br label %42
+
+42:                                               ; preds = %10, %26, %41, %1
+  ret void
 }
 
 ; Function Attrs: nofree norecurse nounwind optsize memory(readwrite, inaccessiblemem: none)

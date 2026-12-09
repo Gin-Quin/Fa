@@ -1,0 +1,73 @@
+-- A task cancelled while it runs stops at its next `await` of a task, even
+-- one already done, as on Bun; an awaited call that doesn't wait doesn't
+-- stop it (native-cancel-order)
+use { sleep } = std.time
+
+mutable workers: Array<Task<Void>> = []
+
+function stop = () => {
+	if workers.length > 0 {
+		workers[0].cancel()
+		console.log("cancelled")
+	}
+}
+
+async function quick = () => {
+	stop()
+	console.log("quick ends")
+}
+
+async function caller = () => {
+	await sleep(1)
+	await quick()
+	console.log("caller after quick")
+	await sleep(1)
+	console.log("caller ends")
+}
+
+async function nothing = () => {}
+
+async function done = () => {
+	await sleep(1)
+	let task = start nothing()
+	await sleep(1)
+	stop()
+	await task
+	console.log("after a done task")
+	await sleep(1)
+	console.log("done ends")
+}
+
+async function inner = () => {
+	let task = start nothing()
+	await sleep(1)
+	stop()
+	await task
+	console.log("inner after a done task")
+}
+
+async function outer = () => {
+	await sleep(1)
+	await inner()
+	console.log("outer after inner")
+}
+
+workers.push(start caller())
+await sleep(100)
+console.log("slept")
+workers.clear()
+workers.push(start done())
+await sleep(100)
+console.log("slept")
+workers.clear()
+workers.push(start outer())
+await sleep(100)
+console.log("slept")
+-- prints: cancelled
+-- prints: quick ends
+-- prints: caller after quick
+-- prints: slept
+-- prints: cancelled
+-- prints: slept
+-- prints: cancelled
+-- prints: slept

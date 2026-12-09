@@ -167,8 +167,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		Ok(self.fresh(self.load(slot)?))
 	}
 
-	/// A non-owning stack header for existing read-only array algorithms,
-	/// over an inline array or a `CArray` (its items are its storage).
+	/// A non-owning stack header over the storage of an inline array or a
+	/// `CArray`: array algorithms read it, a loop writes its items in place.
 	pub(super) fn inline_view_at(&self, slot: Slot<'ctx>, ty: TypeId) -> Result<Val<'ctx>, Error> {
 		let i64 = self.context.i64_type();
 		let (item, capacity, length, slots) =

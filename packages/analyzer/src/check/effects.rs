@@ -620,6 +620,8 @@ impl Walker<'_> {
 		if call || !whole {
 			self.drop_place_facts(place);
 		}
+		// the `watch` blocks that read it become pending (reactivity.rs)
+		self.reactive_written |= self.is_reactive_place(place);
 		// a closure's effect on a captured place is checked where it runs; the
 		// captured references it invalidates are invalid in its body too
 		let module_in_closure = owner == Owner::Module && self.in_closure();

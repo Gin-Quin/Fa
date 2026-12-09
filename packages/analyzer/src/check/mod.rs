@@ -695,9 +695,9 @@ pub struct Walker<'s> {
 	pub(crate) comptime_values: u32,
 	/// The nesting of type-function applications being computed (`META004`).
 	pub(crate) type_function_depth: u32,
-	/// The reactive values a `watch` block may write: their facts end with
-	/// each statement of the outermost code (`reactivity.rs`).
-	pub(crate) watch_writes: rustc_hash::FxHashSet<SymbolId>,
+	/// The statement being walked writes a reactive place or declares a
+	/// `watch` block: a flush point follows it (`reactivity.rs`).
+	pub(crate) reactive_written: bool,
 	/// Foreign code: the aliases of `std.c` (`foreign.rs`).
 	pub(crate) foreign: foreign::ForeignState,
 	/// The `for parallel` loops whose body is being walked (`concurrency.rs`).
@@ -906,7 +906,7 @@ pub fn analyze(session: &mut Session, file: FileId) {
 		comptime_evaluated: rustc_hash::FxHashSet::default(),
 		comptime_values: 0,
 		type_function_depth: 0,
-		watch_writes: rustc_hash::FxHashSet::default(),
+		reactive_written: false,
 		output: Vec::new(),
 		parse_errors,
 	};
@@ -1256,6 +1256,7 @@ impl Walker<'_> {
 		let broken = self.is_broken(n);
 		self.unsupported_seen += u32::from(broken);
 		let saved = self.statement.replace(n);
+		let outer = std::mem::take(&mut self.reactive_written);
 		self.quiet += u32::from(broken);
 		self.check(n, None);
 		self.quiet -= u32::from(broken);
@@ -1264,7 +1265,7 @@ impl Walker<'_> {
 			self.warn_pure_statement(n);
 		}
 		// the `watch` blocks may run after it (reactivity.rs)
-		self.after_outer_statement();
+		self.after_statement(outer);
 	}
 
 	/// `W-DO-1`: a statement whose value is dropped and whose computation

@@ -151,17 +151,9 @@ impl Walker<'_> {
 			// is never moved (moves.rs), the tasks it cancels may be cancelled
 			self.note_read_later(&cx.captures, Some(node));
 			self.apply_closure_cancels(node);
-			// the reactive values it may write lose their facts between statements
-			if kind == ReactiveBody::Watch {
-				for entry in &cx.effects {
-					if let Some(symbol) = self.place_symbol(entry.place)
-						&& self.a.symbols.symbol(symbol).kind == SymbolKind::Reactive
-					{
-						self.watch_writes.insert(symbol);
-					}
-				}
-			}
 		}
+		// a declared `watch` block is pending: a flush point follows
+		self.reactive_written |= kind == ReactiveBody::Watch;
 		// it outlives the statement that creates it: it copies what it captures
 		self.escape_closure(node, node);
 		ty
@@ -194,22 +186,18 @@ impl Walker<'_> {
 		true
 	}
 
-	/// After a statement of the outermost running code (the top level, a
-	/// test): the pending `watch` blocks may run, so the reactive values
-	/// they may write lose their facts.
-	pub(crate) fn after_outer_statement(&mut self) {
-		if self.watch_writes.is_empty() || !self.body.functions.iter().all(|cx| cx.test) {
-			return;
+	/// After a statement (`outer`: whether the statement around it writes a
+	/// reactive place so far): when it writes a reactive place or declares
+	/// a `watch` block, the pending blocks may run and change every
+	/// reactive place, at any depth (`advanced/reactivity.md`).
+	pub(crate) fn after_statement(&mut self, outer: bool) {
+		if self.reactive_written {
+			self.forget_reactive_facts(false);
 		}
-		let mut symbols: Vec<SymbolId> = self.watch_writes.iter().copied().collect();
-		symbols.sort();
-		for symbol in symbols {
-			let place = self.places.symbol(symbol);
-			self.drop_place_facts(place);
-		}
+		self.reactive_written |= outer;
 	}
 
-	/// The start of an observer body (`unique`: also the
+	/// A flush point, or the start of an observer body (`unique`: also the
 	/// unique locals, which it refers to): no fact about a `state` value or
 	/// below a `state` field survives.
 	pub(crate) fn forget_reactive_facts(&mut self, unique: bool) {

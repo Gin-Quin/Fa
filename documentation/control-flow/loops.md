@@ -346,6 +346,6 @@ let doubled = numbers
 -- prints "filter 1", "filter 2", "map 2", "filter 3"...
 ```
 
-Every collection has `values()`. An iterator is a reference into its collection: modifying the collection invalidates it, like a reference declared with `use`. While an iterator is used, the collection follows the same rules as during a `for` loop: its structure can't be modified, and its elements can be written in place.
+Every collection has `values()`. An iterator is used once: the first use that reads it (a method, a `for` loop, giving it to another local) consumes it, and a second use is refused; call `values()` again, or collect it with `toArray()` to read it twice. An iterator is a reference into its collection: modifying the collection invalidates it, like a reference declared with `use`. While an iterator is used, the collection follows the same rules as during a `for` loop: its structure can't be modified, and its elements can be written in place.
 
 An iterator is consumed in the function that makes it, since its callbacks may borrow that function's values: it can't be returned, stored where the function's caller keeps it (a module-level value, a parameter, a local of the code around a local function), nor captured by a closure that escapes (`CL030`). This holds for any value holding one (a task holds what its result holds), and through a generic function: giving an iterator to a parameter its body stores is `CL030` at the call. Collect it first with `toArray()`.

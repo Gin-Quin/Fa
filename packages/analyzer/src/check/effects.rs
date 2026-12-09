@@ -2041,7 +2041,16 @@ impl Walker<'_> {
 						{
 							kept.push(base);
 						}
-						if let Some(ty) = path_types[position] {
+						if let Some(mut ty) = path_types[position] {
+							if self.s.types.flags(ty).contains(TypeFlags::HAS_PARAM) {
+								// the receiver of `a.b.method()` is `a.b`, not `a`
+								let given = (receiver == Some(argument))
+									.then(|| self.callee_receiver_type(callee))
+									.flatten()
+									.unwrap_or_else(|| self.type_of(argument));
+								let path = value_paths[position];
+								ty = self.type_arguments_given(ty, path, &callee_params, given);
+							}
 							self.effect_types.insert(place, ty);
 						}
 						if refused.contains(&base) {
@@ -3785,6 +3794,31 @@ impl Walker<'_> {
 		fact.length = self.facts.interval(after);
 		let id = self.facts.fact(fact);
 		self.body.flow.set_fact(place, id);
+	}
+
+	/// `ty`, the type of `path` in the callee, with the call's type arguments
+	/// that the argument's type (`given`, narrowed) gives the parameter of
+	/// its root (reference-checking.md: the owning edges of a generic callee).
+	fn type_arguments_given(
+		&mut self,
+		ty: TypeId,
+		path: PathId,
+		params: &[TypeId],
+		given: TypeId,
+	) -> TypeId {
+		let declared = match self.s.types.path_data(path).0.root {
+			PathRoot::Param(index) => params.get(index as usize),
+			PathRoot::SelfParam => params.first(),
+			_ => None,
+		};
+		let Some(&declared) = declared else {
+			return ty;
+		};
+		let mut bindings = crate::types::Bindings::new(&self.free_params(declared));
+		let mut candidates = crate::types::Candidates::default();
+		(self.s.types).unify(declared, given, &bindings, &mut candidates);
+		self.resolve_candidates(&mut bindings, &candidates, &mut Vec::new());
+		self.s.types.substitute(ty, &bindings)
 	}
 
 	/// The declared type a callee's effect path designates: its parameter's

@@ -1,0 +1,47 @@
+-- A generic callee's change is read with the call's type arguments: below
+-- `.value` of a `Cell<Lists?>` lies an optional, of a `Cell<Lists>` an
+-- array, and the references below them don't survive `replace` or `set`
+-- (design/todo.md, "A reference below a field typed by a type parameter
+-- survives a generic callee's change"). The valid twins are in
+-- `narrowed-optional-owner-changed-generic-valid.fa`.
+type Lists = { text: Array<Integer>, other: Array<Integer> }
+type Cell<Item> = {
+	value: Item
+	function set = (self, value: Item) mutates self => { self.value = value }
+}
+function replace = <Item>(cell: Cell<Item>, value: Item) mutates cell => {
+	cell.value = value
+}
+function narrowed = () throws IndexError => {
+	mutable cell = Cell<Lists?> { value = Lists { text = [3], other = [4] } }
+	if cell.value != none {
+		use first = try cell.value.other[0]
+		replace(cell, none)
+		console.log(first) -- error: REF001
+	}
+}
+function plain = () throws IndexError => {
+	mutable cell = Cell<Lists> { value = Lists { text = [3], other = [4] } }
+	use first = try cell.value.other[0]
+	replace(cell, Lists { text = [], other = [] })
+	console.log(first) -- error: REF001
+}
+function method = () throws IndexError => {
+	mutable cell = Cell<Lists?> { value = Lists { text = [3], other = [4] } }
+	if cell.value != none {
+		use first = try cell.value.other[0]
+		cell.set(none)
+		console.log(first) -- error: REF001
+	}
+	mutable other = Cell<Lists> { value = Lists { text = [3], other = [4] } }
+	use second = try other.value.other[0]
+	other.set(Lists { text = [], other = [] })
+	console.log(second) -- error: REF001
+}
+-- Inside a generic body the type parameter stays unknown: never flat.
+type Named = { name: String }
+function inside = <Item: Named>(cell: Cell<Item>, value: Item) mutates cell => {
+	use name = cell.value.name
+	replace(cell, value)
+	console.log(name) -- error: REF001
+}

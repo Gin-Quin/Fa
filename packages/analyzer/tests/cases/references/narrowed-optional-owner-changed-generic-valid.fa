@@ -1,4 +1,4 @@
--- A generic callee's change leaves valid a reference whose path from the changed place crosses no owning edge once the call's type arguments are substituted: the programs a fix of design/todo.md "A reference below a field typed by a type parameter survives a generic callee's change" must keep valid (narrowed-optional-reference, review rounds 2 to 4)
+-- A generic callee's change leaves valid a reference whose path from the changed place crosses no owning edge once the call's type arguments are substituted: the programs of the reviews of narrowed-optional-reference (rounds 2 to 4) that the substitution of the call's type arguments keeps valid (design/decisions.md, "A generic callee's change is read with the call's type arguments")
 -- skip-target: bun node web (JavaScript reads the replaced value through `point` and `text`: design/todo.md, "A `use` of an owned optional or recursive field keeps the old value on JavaScript")
 -- prints: 3
 -- prints: 4

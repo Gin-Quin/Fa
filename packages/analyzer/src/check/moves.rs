@@ -571,7 +571,9 @@ impl Walker<'_> {
 		let text = self.tree.text(call.index()).to_string();
 		let way_out = if path.starts_with("Pointer#") {
 			"borrow the value through `pointer.value` instead"
-		} else if path.starts_with("Iterator#") {
+		} else if path == "Iterator#find" {
+			"read the item where it is (a `for` loop over the collection, with `break`), or take it out (`pop`, `take`)"
+		} else if path == "Iterator#toArray" {
 			"map the items (`.map(…)` owns what its callback returns), or take them out (`pop`, `take`)"
 		} else {
 			"move the whole collection instead, change it in place (`deleteWhere`, `sortInPlace`, `reverseInPlace`), or take the items out (`pop`, `take`)"

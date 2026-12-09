@@ -21,7 +21,9 @@ pub fn test(test: &TypeTest, value: &Value) -> bool {
 		TypeTest::Map => matches!(value, Value::Map(_)),
 		TypeTest::Set => matches!(value, Value::Set(_)),
 		TypeTest::Tuple(length) => matches!(value, Value::Tuple(items) if items.len() == *length),
-		TypeTest::Object => matches!(value, Value::Object(_)),
+		TypeTest::Object(fields) => matches!(value, Value::Object(object) if fields
+			.iter()
+			.all(|(name, field)| object.get(name).is_some_and(|value| self::test(field, value)))),
 		TypeTest::Function => matches!(value, Value::Function(_)),
 		TypeTest::Range => matches!(value, Value::Range { .. }),
 		TypeTest::Literal(literal) => equals(literal, value),

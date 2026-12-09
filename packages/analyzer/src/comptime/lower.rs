@@ -589,7 +589,22 @@ impl<'a> Lowerer<'a> {
 			TypeKind::Float(_) => TypeTest::Float,
 			TypeKind::String => TypeTest::String,
 			TypeKind::Bytes => TypeTest::Bytes,
-			TypeKind::Object(_) => TypeTest::Object,
+			// its required fields, a discriminant by its value: they tell it apart
+			TypeKind::Object(shape) => TypeTest::Object(
+				types
+					.shape_fields(shape)
+					.iter()
+					.filter(|field| !types.union_members(&field.ty).contains(&TypeId::NONE))
+					.map(|field| {
+						let test = if types.is_literal_union(field.ty) {
+							self.type_test(field.ty)
+						} else {
+							TypeTest::Any
+						};
+						(Arc::from(types.syms.resolve(field.name)), test)
+					})
+					.collect(),
+			),
 			TypeKind::Tuple(list) => TypeTest::Tuple(types.list_items(list).len()),
 			TypeKind::Union(list) => TypeTest::Union(
 				types

@@ -73,20 +73,25 @@ impl Walker<'_> {
 		Some((ty, MemberKind::Builtin))
 	}
 
-	/// The read of a local naming an iterator uses the iterator up (decided
-	/// by the lead, 2026-12-09, `control-flow/loops.md`): a later read is
-	/// `MEM002` (`check_consumed`). The target of an assignment is written,
-	/// not read; a local of an enclosing function is not this body's.
-	pub(crate) fn consume_iterator(&mut self, n: NodeId) {
+	/// The read of a local: `MEM002` when it was consumed (`check_consumed`),
+	/// and a local naming an iterator is used up by its read (decided by the
+	/// lead, 2026-12-09, `control-flow/loops.md`). Assigned as a whole, a
+	/// local naming an iterator is written, not read; a local of an
+	/// enclosing function is not this body's.
+	pub(crate) fn check_consumed_read(&mut self, n: NodeId) {
 		let Resolution::Local(symbol) = self.a.resolution(n) else {
 			return;
 		};
-		let assigned = self.parent(n).is_some_and(
-			|parent| matches!(self.view(parent), View::Assignment { target, .. } if target == n),
-		);
+		let iterator = self.is_iterator_local(symbol);
+		if iterator
+			&& self.parent(n).is_some_and(
+				|parent| matches!(self.view(parent), View::Assignment { target, .. } if target == n),
+			) {
+			return;
+		}
+		self.check_consumed(n);
 		if !self.body.flow.reachable
-			|| assigned
-			|| !self.is_iterator_local(symbol)
+			|| !iterator
 			|| self.is_outer_value(symbol)
 			|| (self.body.flow.consumed.iter()).any(|&(other, _)| other == symbol)
 		{

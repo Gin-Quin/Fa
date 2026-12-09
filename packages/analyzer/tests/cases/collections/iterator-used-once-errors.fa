@@ -32,3 +32,22 @@ mutable chain = numbers.values()
 chain = chain.filter((number) => number > 1)
 console.log(chain.toArray())
 console.log(chain.toArray()) -- error: MEM002
+-- accepted: a name declared in a loop names a new iterator in each round, and
+-- an assignment after a read gives a `mutable` local a new one (native
+-- refuses these values as unsupported, so they are checked here only)
+let chains = [numbers.values().map((number) => number + 1), numbers.values()]
+for each in chains {
+	console.log(each.toArray())
+}
+for number in numbers {
+	let (left, right) = (numbers.values(), numbers.values().map((value) => value + number))
+	console.log(left.toArray().length, right.toArray())
+}
+mutable current = numbers.values()
+console.log(current.toArray())
+current = numbers.values().map((number) => number * 2)
+console.log(current.toArray())
+-- refused: read twice in one round
+for each in chains {
+	console.log(each.toArray(), each.toArray()) -- error: MEM002
+}

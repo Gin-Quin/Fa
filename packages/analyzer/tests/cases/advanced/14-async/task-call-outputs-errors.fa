@@ -1,0 +1,64 @@
+-- design/decisions.md, "Task borrows: call outputs": a task given to a call,
+-- or made by it, goes where the call's outputs go (twins in
+-- `task-call-outputs.fa`)
+async function upload = (scores: Array<Integer>): Integer => {
+	await Task.yield()
+	scores.length
+}
+function spawn = (values: Array<Integer>): Task<Integer> => start upload(values)
+-- a task made through a function value borrows every argument
+async function throughValue = () => {
+	mutable scores = [1, 2, 3]
+	let make = spawn
+	let task = make(scores)
+	scores.push(4)                                     -- error: REF013
+	console.log(await task)
+}
+-- and through a function given as a parameter
+function apply = (
+	make: (values: Array<Integer>) => Task<Integer>,
+	values: Array<Integer>,
+): Task<Integer> => make(values)
+async function throughParameter = () => {
+	mutable scores = [1, 2, 3]
+	let task = apply(spawn, scores)
+	scores.push(4)                                     -- error: REF013
+	console.log(await task)
+}
+-- a local function's task over a capture leaves the function
+async function capturedOwner = () => {
+	mutable owner = [1, 2]
+	function spawnOwner = (): Task<Integer> => start upload(owner) -- error: CONC018
+	let task = spawnOwner()
+	owner.push(3)
+	console.log(await task)
+}
+-- and as a block's value
+async function capturedInBlock = () => {
+	let held = do {
+		let inner = [1]
+		function make = (): Task<Integer> => start upload(inner) -- error: CONC018
+		make()
+	}
+	console.log(await held)
+}
+-- a callback making tasks: the result borrows the receiver
+async function callbackTasks = () => {
+	mutable rows = [[1], [2]]
+	let tasks = rows.map((row) => start upload(row))
+	rows.push([3])                                     -- error: REF013
+	console.log((await Task.all(tasks)).length)
+}
+-- a temporary given to a call that stores it in a module value
+mutable kept: Array<Task<Integer>> = []
+function keep = (task: Task<Integer>): Void
+	mutates kept
+=> kept.push(task)
+async function keptTemporary = ()
+	mutates kept
+=> {
+	do {
+		let local = [1]
+		keep(start upload(local))                      -- error: CONC018
+	}
+}

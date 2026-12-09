@@ -1,0 +1,108 @@
+-- A change of an owner reaches every place below it, through a narrowed optional field too: a narrowing kept by the call keeps the member of the argument only, not of the optionals below it (narrowed-optional-reference, the programs of the borrowed-lambda-effects review 3)
+type Lists = { text: Array<Integer>, other: Array<Integer> }
+type Plain = (lists: Lists) => Void
+type Bigger = {
+	text: Array<Integer>
+	other: Array<Integer>
+	child: Lists?
+	function reset = (self) mutates self => { self.child = none }
+}
+type Middle = { child: Lists? }
+type Outer = { inner: Middle? }
+function applyChild = (box: Bigger) mutates box => {
+	if box.child != none {
+		box.child.other.clear()
+	}
+}
+function applyLambda = (box: Bigger, action: Plain) => {
+	if box.child != none {
+		action(box.child)
+	}
+}
+function emptyMiddle = (middle: Middle) mutates middle => { middle.child = none }
+function declared = () throws IndexError => {
+	mutable box = Bigger { text = [1], other = [2], child = Lists { text = [3], other = [4] } }
+	if box.child != none {
+		use first = try box.child.other[0]
+		applyChild(box)
+		console.log(first) -- error: REF001
+	}
+}
+function isMember = () throws IndexError => {
+	mutable box = Bigger { text = [1], other = [2], child = Lists { text = [3], other = [4] } }
+	if box.child is Lists {
+		use first = try box.child.other[0]
+		applyChild(box)
+		console.log(first) -- error: REF001
+	}
+}
+function lambda = () throws IndexError => {
+	mutable box = Bigger { text = [1], other = [2], child = Lists { text = [3], other = [4] } }
+	if box.child != none {
+		use first = try box.child.other[0]
+		applyLambda(box, (lists) => { lists.other.clear() })
+		console.log(first) -- error: REF001
+	}
+}
+function method = () throws IndexError => {
+	mutable box = Bigger { text = [1], other = [2], child = Lists { text = [3], other = [4] } }
+	if box.child != none {
+		use first = try box.child.text[0]
+		box.reset()
+		console.log(first) -- error: REF001
+	}
+}
+function whenArm = () throws IndexError => {
+	mutable box = Bigger { text = [1], other = [2], child = Lists { text = [3], other = [4] } }
+	when box.child is {
+		Lists as present => {
+			use first = try present.other[0]
+			applyChild(box)
+			console.log(first) -- error: REF001
+		}
+		none => console.log("none")
+	}
+}
+function nested = () throws IndexError => {
+	mutable outer = Outer { inner = Middle { child = Lists { text = [3], other = [4] } } }
+	if outer.inner != none {
+		if outer.inner.child != none {
+			use first = try outer.inner.child.text[0]
+			emptyMiddle(outer.inner)
+			console.log(first) -- error: REF001
+		}
+	}
+}
+function element = () throws IndexError => {
+	mutable all: Array<Lists?> = [Lists { text = [3], other = [4] }]
+	when all[0] is {
+		Lists as present => {
+			use first = try present.text[0]
+			emptyAll(all)
+			console.log(first) -- error: REF001
+		}
+		none => console.log("none")
+	}
+}
+function emptyAll = (all: Array<Lists?>) mutates all => { all.clear() }
+function noStructural = () throws IndexError => {
+	mutable holder = Middle { child = Lists { text = [3], other = [4] } }
+	if holder.child != none {
+		use first = try holder.child.other[0]
+		applyMiddle(holder, (lists) => { lists.other.clear() })
+		console.log(first) -- error: REF001
+	}
+}
+function applyMiddle = (middle: Middle, action: Plain) => {
+	if middle.child != none {
+		action(middle.child)
+	}
+}
+try declared()
+try isMember()
+try lambda()
+try method()
+try whenArm()
+try nested()
+try element()
+try noStructural()

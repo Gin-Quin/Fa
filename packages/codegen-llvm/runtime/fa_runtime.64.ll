@@ -35109,21 +35109,20 @@ define internal fastcc void @release(ptr nocapture noundef %0) unnamed_addr #32 
 }
 
 ; Function Attrs: nofree norecurse nosync nounwind optsize memory(read, inaccessiblemem: none)
-define i32 @fa_task_dropped(ptr noundef readonly %0) local_unnamed_addr #22 {
+define zeroext i1 @fa_task_dropped(ptr noundef readonly %0) local_unnamed_addr #22 {
   %2 = tail call align 8 ptr @llvm.threadlocal.address.p0(ptr align 8 @frame_to_drop)
   %3 = load ptr, ptr %2, align 8, !tbaa !9
   %4 = icmp eq ptr %3, null
-  br i1 %4, label %9, label %5
+  br i1 %4, label %8, label %5
 
 5:                                                ; preds = %1
   %6 = tail call fastcc i32 @depends(ptr noundef nonnull %3, ptr noundef %0) #65, !range !449
   %7 = icmp eq i32 %6, 1
-  %8 = zext i1 %7 to i32
-  br label %9
+  br label %8
 
-9:                                                ; preds = %5, %1
-  %10 = phi i32 [ 0, %1 ], [ %8, %5 ]
-  ret i32 %10
+8:                                                ; preds = %5, %1
+  %9 = phi i1 [ false, %1 ], [ %7, %5 ]
+  ret i1 %9
 }
 
 ; Function Attrs: nofree norecurse nosync nounwind optsize memory(read, inaccessiblemem: none)

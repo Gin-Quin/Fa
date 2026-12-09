@@ -1470,30 +1470,6 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		Ok(())
 	}
 
-	/// The `await` of a task is a suspension point even when the task is
-	/// done: a running task dropped stops there (`turn` destroys it, never
-	/// resuming it), as on JavaScript.
-	fn stop_if_dropped(&mut self, frame: PointerValue<'ctx>, node: NodeId) -> Result<(), Error> {
-		let handle = self.coroutine().expect("a coroutine").handle;
-		let function = self.runtime.function("fa_task_dropped")?;
-		let dropped = self
-			.call_value(function, &[handle.into()])?
-			.into_int_value();
-		let dropped = self.builder.build_int_compare(
-			IntPredicate::NE,
-			dropped,
-			dropped.get_type().const_zero(),
-			"",
-		)?;
-		self.guard(dropped, |this| {
-			this.suspend(Some(node), |this| {
-				this.call_runtime("fa_task_drop", &[frame.into()])
-			})?;
-			this.builder.build_unreachable()?;
-			Ok(())
-		})
-	}
-
 	/// Takes the result out of a done task (as its function returns it),
 	/// then frees the task.
 	fn take_result(
@@ -1938,7 +1914,18 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					self.raise_if_cancelled(frame)?;
 				}
 				if waits {
-					self.stop_if_dropped(frame, node)?;
+					// a dropped task stops here even when the task is done (as on
+					// JavaScript): `turn` destroys it, never resuming it
+					let handle = self.coroutine().expect("a coroutine").handle;
+					let dropped = self.runtime.function("fa_task_dropped")?;
+					let dropped = self.call_value(dropped, &[handle.into()])?;
+					self.guard(dropped.into_int_value(), |this| {
+						this.suspend(Some(node), |this| {
+							this.call_runtime("fa_task_drop", &[frame.into()])
+						})?;
+						this.builder.build_unreachable()?;
+						Ok(())
+					})?;
 					self.await_frame(frame, Some(node))?;
 				} else {
 					// a blocking call: a finished block (A13)

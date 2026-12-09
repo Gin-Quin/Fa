@@ -764,6 +764,7 @@ impl Walker<'_> {
 				}
 			}
 		}
+		self.hold_given_tasks(n);
 		// `task.cancel()` (A11)
 		if let View::Access {
 			target: receiver, ..
@@ -1979,10 +1980,10 @@ impl Walker<'_> {
 	/// their parameter: what they make wrong holds if it turns out used.
 	/// An omitted default is a temporary of the call.
 	fn borrow_call_result(&mut self, n: NodeId, target: &Target, awaited: bool) {
-		let result = self.strip_none(self.type_of(n)).0;
-		let TypeKind::Task(value, _) = self.s.types.kind(result) else {
+		let result = self.type_of(n);
+		if !self.s.types.may_carry_task(result) {
 			return;
-		};
+		}
 		// awaiting the call gives its task (`async`) or the task's value: one
 		// that may be a task leaves it running, excusing no temporary
 		let is_async = match self.view(n) {
@@ -1993,7 +1994,12 @@ impl Walker<'_> {
 			}
 			_ => false,
 		};
-		let awaited = awaited && !is_async && !self.s.types.may_carry_task(value);
+		// (a value that isn't a task can't be awaited: it keeps its tasks)
+		let task = self.strip_none(result).0;
+		let awaited = awaited
+			&& !is_async
+			&& matches!(self.s.types.kind(task),
+				TypeKind::Task(value, _) if !self.s.types.may_carry_task(value));
 		let Some(CallInfo { callee, arguments }) = self.a.calls.get(&n).cloned() else {
 			return;
 		};
@@ -2100,8 +2106,9 @@ impl Walker<'_> {
 
 	/// The tasks `value` certainly gives (decision "Task certain ends"): a
 	/// `start`; a call whose result borrows its arguments; a combinator
-	/// over an array literal, the certain tasks of its items; a `Task`
-	/// local never assigned again, those of its declaration's value; a
+	/// over an array literal, the certain tasks of its items, or over a
+	/// certain collection; a `let` local, or a `Task` local never assigned
+	/// again, those of its declaration's value; a
 	/// `do` block's value; an `await` whose value may be a task, those of
 	/// its operand. Anything else (an `if` giving either of two tasks)
 	/// gives none for certain.
@@ -2118,14 +2125,15 @@ impl Walker<'_> {
 					.map(|call| call.arguments.as_slice());
 				match (group, arguments) {
 					(Some(group), _) if group == &[value] => vec![value],
-					// a combinator: the certain tasks of an array literal's items
+					// a combinator: the certain tasks of an array literal's items,
+					// or of a collection given whole (`Task.all(spawn(values))`)
 					(Some(_), Some([Argument::Given(items)])) => {
 						match self.view(self.strip_groups(*items)) {
 							View::Array { items } => items
 								.iter()
 								.flat_map(|item| self.certain_tasks(item))
 								.collect(),
-							_ => Vec::new(),
+							_ => self.certain_tasks(*items),
 						}
 					}
 					_ => Vec::new(),
@@ -2140,9 +2148,15 @@ impl Walker<'_> {
 					View::Declaration {
 						value: Some(declared),
 						..
-					} if matches!(data.kind, SymbolKind::Let | SymbolKind::Mutable)
-						&& matches!(self.s.types.kind(data.ty), TypeKind::Task(..))
-						&& !self.tasks.assigned.contains_key(&symbol) =>
+					} if !self.tasks.assigned.contains_key(&symbol)
+						&& match data.kind {
+							// nothing leaves a `let` collection: given whole
+							SymbolKind::Let => self.s.types.may_carry_task(data.ty),
+							SymbolKind::Mutable => {
+								matches!(self.s.types.kind(data.ty), TypeKind::Task(..))
+							}
+							_ => false,
+						} =>
 					{
 						self.certain_tasks(declared)
 					}
@@ -2617,10 +2631,7 @@ impl Walker<'_> {
 		loop {
 			while let Some(symbol) = symbols.pop() {
 				let data = self.a.symbols.symbol(symbol);
-				if !seen.insert(symbol)
-					|| !matches!(data.kind, SymbolKind::Let | SymbolKind::Mutable)
-					|| !matches!(self.s.types.kind(data.ty), TypeKind::Task(..))
-				{
+				if !seen.insert(symbol) || !self.s.types.may_carry_task(data.ty) {
 					continue;
 				}
 				found.extend(self.tasks.assigned.get(&symbol).into_iter().flatten());
@@ -2639,9 +2650,25 @@ impl Walker<'_> {
 					found.push(node);
 					continue;
 				}
+				// a `let` or `mutable` local is followed; any other name that
+				// may carry a task but a parameter (a pattern, loop or `catch`
+				// binding, a module value) designates every pending task
 				View::Name(_) => {
-					if let Resolution::Local(symbol) = self.a.resolution(node) {
-						symbols.push(symbol);
+					let kind = match self.a.resolution(node) {
+						Resolution::Local(symbol) => {
+							Some((symbol, self.a.symbols.symbol(symbol).kind))
+						}
+						_ => None,
+					};
+					match kind {
+						Some((symbol, SymbolKind::Let | SymbolKind::Mutable)) => {
+							symbols.push(symbol)
+						}
+						Some((_, SymbolKind::Parameter { .. } | SymbolKind::SelfParameter)) => {}
+						_ if self.s.types.may_carry_task(self.type_of(node)) => {
+							found.extend(self.body.flow.tasks.iter().copied());
+						}
+						_ => {}
 					}
 					continue;
 				}
@@ -2735,6 +2762,33 @@ impl Walker<'_> {
 		}
 	}
 
+	/// A call of a declared function or a function value may keep what it is
+	/// given (`kept.push(tasks)` in its body): the tasks a local placed them
+	/// in, given to it but not ending in it, are held outside the function.
+	/// A temporary task stays unplaced (`borrow_call_result` follows the
+	/// result).
+	fn hold_given_tasks(&mut self, n: NodeId) {
+		let Some(CallInfo {
+			callee: Callee::Function(_) | Callee::Value,
+			arguments,
+		}) = self.a.calls.get(&n)
+		else {
+			return;
+		};
+		let values: Vec<NodeId> = (arguments.iter())
+			.flat_map(|argument| self.argument_values(argument))
+			.filter(|value| !self.tasks.ending.contains(value))
+			.filter(|&value| self.s.types.may_carry_task(self.type_of(value)))
+			.collect();
+		for start in self.tasks_from(values, Vec::new()) {
+			if let Some(borrow) = self.tasks.borrows.get_mut(&start)
+				&& matches!(borrow.holder, Holder::Scope(_))
+			{
+				borrow.holder = Holder::Outside;
+			}
+		}
+	}
+
 	/// Where the value of `node` (a block's last statement, a loop) goes:
 	/// held by `scope`, the scope around, when the code there stores it (a
 	/// declaration, an assignment), maybe through a group, a `do`, a branch
@@ -2767,8 +2821,7 @@ impl Walker<'_> {
 	/// later moves aren't followed: a collection, an optional…).
 	fn hold_stored(&mut self, value: NodeId, root: SymbolId) {
 		let declared = self.a.symbols.symbol(root);
-		let followed = matches!(self.s.types.kind(declared.ty), TypeKind::Task(..))
-			&& self.is_function_local(root);
+		let followed = self.s.types.may_carry_task(declared.ty) && self.is_function_local(root);
 		self.hold_tasks(value, followed.then_some(declared.scope), true);
 	}
 
@@ -2892,7 +2945,7 @@ impl Walker<'_> {
 		for root in roots {
 			self.hold_stored(value, root);
 			let declared = self.a.symbols.symbol(root);
-			if matches!(self.s.types.kind(declared.ty), TypeKind::Task(..)) {
+			if self.s.types.may_carry_task(declared.ty) {
 				let starts = self.task_starts(value);
 				self.tasks.assigned.entry(root).or_default().extend(starts);
 			}
@@ -2913,7 +2966,7 @@ impl Walker<'_> {
 	/// edge from the callee's parameter); stored outside the function, it may
 	/// be destroyed before the destination.
 	fn task_leaves(&mut self, value: NodeId, scope: ScopeId, exit: Exit) {
-		if !matches!(self.s.types.kind(self.type_of(value)), TypeKind::Task(..)) {
+		if !self.s.types.may_carry_task(self.type_of(value)) {
 			return;
 		}
 		let function = self.body.functions.last().map(|cx| cx.scope);

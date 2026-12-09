@@ -606,13 +606,8 @@ pub struct Walker<'s> {
 	/// resolved in each function while it is analyzed, by declaration
 	/// (`Walker::record_module_name`).
 	pub(crate) module_names: FxHashMap<NodeId, effects::NamesWhileAnalyzed>,
-	/// The module-level values the functions being analyzed reach, with how
-	/// many of them do (`Walker::module_function_analyzed`).
-	pub(crate) analyzed_values: FxHashMap<SymbolId, u32>,
-	/// `Walker::module_values_used` of each function, and the chain of
-	/// analyses (`module_chain`, counted) whose end makes it stale.
+	/// `Walker::module_values_used` of each function.
 	pub(crate) module_values_reached: FxHashMap<NodeId, effects::ReachedValues>,
-	pub(crate) module_chain: u32,
 	/// The callee and its parameter that keep the argument being escaped,
 	/// named by the diagnostics of escaping closures (`callbacks.rs`).
 	pub(crate) kept_by: Option<String>,
@@ -879,9 +874,7 @@ pub fn analyze(session: &mut Session, file: FileId) {
 		ending_parameters: rustc_hash::FxHashSet::default(),
 		module_uses: FxHashMap::default(),
 		module_names: FxHashMap::default(),
-		analyzed_values: FxHashMap::default(),
 		module_values_reached: FxHashMap::default(),
-		module_chain: 0,
 		kept_by: None,
 		failure_fix: None,
 		recursive_arguments: Vec::new(),

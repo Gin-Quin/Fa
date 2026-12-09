@@ -78,20 +78,21 @@ pub struct ModuleUses {
 pub struct ReachedValues {
 	/// Those of the analyzed functions it reaches.
 	pub values: Vec<SymbolId>,
-	/// Whether it reaches a function being analyzed, whose names are in
-	/// `Walker::analyzed_values` until the chain of analyses `chain` ends.
-	pub analyzing: bool,
-	/// The chain of analyses it was computed in (`Walker::module_chain`).
-	pub chain: u32,
+	/// The lowest function being analyzed it reaches, as its position on
+	/// `Walker::decl_stack` and its symbol: what it and the functions above
+	/// it have named so far (`Walker::module_names`) is reached too, while
+	/// it is still analyzed.
+	pub analyzing: Option<(usize, SymbolId)>,
 }
 
 /// The names of a function while it is analyzed (`Walker::record_module_name`).
 #[derive(Clone, Debug, Default)]
 pub struct NamesWhileAnalyzed {
 	/// The resolutions that may designate a module-level value or a function.
-	pub resolutions: Vec<Resolution>,
-	/// The module-level values they reach, counted in `Walker::analyzed_values`.
-	pub values: Vec<SymbolId>,
+	pub resolutions: rustc_hash::FxHashSet<Resolution>,
+	/// The module-level values they reach, with those of the functions
+	/// analyzed from it (`Walker::module_function_analyzed`).
+	pub values: rustc_hash::FxHashSet<SymbolId>,
 }
 
 /// What an effect may assign, for the references held across it.
@@ -2652,21 +2653,30 @@ impl Walker<'_> {
 	/// one of them is analyzed.
 	pub(crate) fn module_values_used(&mut self, declaration: NodeId) -> Vec<SymbolId> {
 		let mut values = Vec::new();
-		let mut analyzing = false;
+		let mut analyzing: Option<(usize, SymbolId)> = None;
+		let mut lowest = |found: Option<(usize, SymbolId)>| {
+			if found.is_some_and(|(level, _)| analyzing.is_none_or(|(lowest, _)| level < lowest)) {
+				analyzing = found;
+			}
+		};
 		let mut seen = rustc_hash::FxHashSet::from_iter([declaration]);
 		let mut work = vec![declaration];
 		while let Some(function) = work.pop() {
 			if let Some(reached) = self.module_values_reached.get(&function)
-				&& (!reached.analyzing || reached.chain == self.module_chain)
+				&& reached
+					.analyzing
+					.is_none_or(|(level, symbol)| self.decl_stack.get(level) == Some(&symbol))
 			{
 				values.extend_from_slice(&reached.values);
-				analyzing |= reached.analyzing;
+				lowest(reached.analyzing);
 				continue;
 			}
-			// a function being analyzed (a recursive call): what the functions
-			// being analyzed have named so far
+			// a function being analyzed (a recursive call): what it and the
+			// functions analyzed from it have named so far
 			if !self.function_module_uses(function) {
-				analyzing = true;
+				let symbol = self.a.symbols.symbol_of_decl(function);
+				let level = (self.decl_stack.iter()).position(|&entry| Some(entry) == symbol);
+				lowest(level.zip(symbol));
 				continue;
 			}
 			let uses = &self.module_uses[&function];
@@ -2680,16 +2690,21 @@ impl Walker<'_> {
 		}
 		values.sort_unstable();
 		values.dedup();
-		// what reaches a function being analyzed holds until its chain of
-		// analyses ends: what it names stays in `analyzed_values` until then
 		let reached = ReachedValues {
 			values: values.clone(),
 			analyzing,
-			chain: self.module_chain,
 		};
 		self.module_values_reached.insert(declaration, reached);
-		if analyzing {
-			values.extend(self.analyzed_values.keys().copied());
+		if let Some((level, _)) = analyzing {
+			for &symbol in &self.decl_stack[level..] {
+				let function = self.a.symbols.symbol(symbol).decl_node;
+				values.extend(
+					self.module_names
+						.get(&function)
+						.into_iter()
+						.flat_map(|names| &names.values),
+				);
+			}
 			values.sort_unstable();
 			values.dedup();
 		}
@@ -2729,8 +2744,8 @@ impl Walker<'_> {
 
 	/// Records a name resolved in the function being analyzed (the innermost
 	/// on `decl_stack`), when it may designate a module-level value or a
-	/// function: the values it reaches count in `analyzed_values`, what a
-	/// call of a function being analyzed may use (`module_values_used`).
+	/// function, with the values it reaches: what a call of a function being
+	/// analyzed may use (`module_values_used`).
 	pub(crate) fn record_module_name(&mut self, resolution: Resolution) {
 		let named = match resolution {
 			Resolution::Local(symbol) => matches!(
@@ -2744,17 +2759,17 @@ impl Walker<'_> {
 			return;
 		};
 		let names = self.module_names.entry(function).or_default();
-		if names.resolutions.contains(&resolution) {
+		if !names.resolutions.insert(resolution) {
 			return;
 		}
-		names.resolutions.push(resolution);
 		let (mut values, callees) = self.module_uses_of(vec![resolution]);
 		for callee in callees {
 			if self.function_module_uses(callee) {
 				values.extend(self.module_values_used(callee));
 			}
 		}
-		self.count_analyzed_values(function, values);
+		let names = self.module_names.entry(function).or_default();
+		names.values.extend(values);
 	}
 
 	/// The innermost function being analyzed, by declaration.
@@ -2764,34 +2779,15 @@ impl Walker<'_> {
 			.map(|&symbol| self.a.symbols.symbol(symbol).decl_node)
 	}
 
-	/// Adds values to what `function`, being analyzed, reaches.
-	fn count_analyzed_values(&mut self, function: NodeId, values: Vec<SymbolId>) {
-		let names = self.module_names.entry(function).or_default();
-		for value in values {
-			if !names.values.contains(&value) {
-				names.values.push(value);
-				*self.analyzed_values.entry(value).or_default() += 1;
-			}
-		}
-	}
-
 	/// A function analyzed: what it reached stays reached by the function
-	/// whose analysis led to it (it names it), until that one is analyzed.
+	/// whose analysis led to it (it names it), while that one is analyzed.
 	pub(crate) fn module_function_analyzed(&mut self, function: NodeId) {
 		let Some(names) = self.module_names.remove(&function) else {
 			return;
 		};
-		for &value in &names.values {
-			if let Some(count) = self.analyzed_values.get_mut(&value) {
-				*count -= 1;
-				if *count == 0 {
-					self.analyzed_values.remove(&value);
-				}
-			}
-		}
-		match self.analyzed_function() {
-			Some(parent) => self.count_analyzed_values(parent, names.values),
-			None => self.module_chain += 1,
+		if let Some(parent) = self.analyzed_function() {
+			let parent = self.module_names.entry(parent).or_default();
+			parent.values.extend(names.values);
 		}
 	}
 

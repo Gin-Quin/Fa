@@ -19,10 +19,11 @@
 
 use fa_parser::TypedSyntaxTree;
 
-use crate::analysis::{Analysis, NodeFlags};
-use crate::ids::{DeclKey, NodeId, SymbolId};
+use crate::analysis::{Analysis, Callee, NodeFlags};
+use crate::ids::{DeclKey, NodeId, SymbolId, TypeId};
 use crate::symbols::{Resolution, SymbolKind};
 use crate::syntax::{self, View};
+use crate::types::{TypeKind, TypeStore};
 
 /// How a value reaches the destination it is stored into.
 #[derive(Copy, Clone, Eq, PartialEq, Debug)]
@@ -186,6 +187,82 @@ pub fn element_view(
 		"filter" | "values" | "keys" | "sort" | "reverse" | "union" | "intersection"
 		| "difference" | "firstValues" | "toArray" => Some((target, true)),
 		_ => None,
+	}
+}
+
+/// Whether an operand is owned by the statement computing it (a temporary:
+/// dropped at the end of its statement unless an owner takes it), rather
+/// than borrowed from a place: a literal; a call of a function of the
+/// program not returning a reference; a built-in that makes or hands over its
+/// result (`pop`, `take`, `reduce`, a collection's `map`, an iterator's
+/// `toArray` and `find`); `await`, a group or a `try`
+/// of a temporary; a conditional, a block or a loop each of whose results is
+/// one (a branch that leaves has none).
+pub fn is_temporary(
+	tree: &TypedSyntaxTree,
+	analysis: &Analysis,
+	types: &TypeStore,
+	n: NodeId,
+) -> bool {
+	if let Some(inputs) = result_inputs(tree, analysis, n) {
+		let mut results =
+			(inputs.into_iter()).filter(|&input| analysis.type_of(input) != TypeId::NEVER);
+		return results
+			.next()
+			.is_some_and(|first| is_temporary(tree, analysis, types, first))
+			&& results.all(|input| is_temporary(tree, analysis, types, input));
+	}
+	match syntax::view(tree, n) {
+		View::Await(inner) => is_temporary(tree, analysis, types, inner),
+		View::Call { callee, .. } => match analysis.call(n).map(|call| call.callee) {
+			Some(Callee::Builtin(id)) => {
+				let path = crate::builtins::get(id).path;
+				path.ends_with("#pop")
+					|| path.ends_with("#take")
+					|| path.ends_with("#reduce")
+					|| (path.ends_with("#map") && path != "Iterator#map")
+					|| matches!(path, "Iterator#toArray" | "Iterator#find")
+			}
+			Some(Callee::Conversion(_)) | None => false,
+			Some(_) => !matches!(types.kind(analysis.type_of(callee)),
+				TypeKind::Function(signature) if types.sig(signature).reference.is_some()),
+		},
+		View::TypedObject { .. }
+		| View::Object { .. }
+		| View::Tuple { .. }
+		| View::Array { .. } => true,
+		_ => false,
+	}
+}
+
+/// Whether the values of an iterator are those a `map` of its chain makes,
+/// through `filter`, `firstValues` and the locals naming a chain (a local
+/// that can be reassigned may hold another chain: not known).
+pub fn made_by_map(tree: &TypedSyntaxTree, analysis: &Analysis, n: NodeId) -> bool {
+	match syntax::view(tree, n) {
+		View::Group(inner) | View::Try(inner) => made_by_map(tree, analysis, inner),
+		View::Name(_) => match analysis.resolution(n) {
+			Resolution::Local(symbol) if !is_reassignable(analysis, symbol) => matches!(
+				syntax::view(tree, analysis.symbols.symbol(symbol).decl_node),
+				View::Declaration { value: Some(value), .. } if made_by_map(tree, analysis, value)
+			),
+			_ => false,
+		},
+		View::Call { callee, .. } => {
+			let Some(Callee::Builtin(id)) = analysis.call(n).map(|call| call.callee) else {
+				return false;
+			};
+			match (crate::builtins::get(id).path, syntax::view(tree, callee)) {
+				("Iterator#map", _) => true,
+				("Iterator#filter" | "Iterator#firstValues", View::Access { target, members })
+					if members.len() == 1 =>
+				{
+					made_by_map(tree, analysis, target)
+				}
+				_ => false,
+			}
+		}
+		_ => false,
 	}
 }
 
@@ -567,5 +644,50 @@ mod tests {
 			.map(|diagnostic| diagnostic.code.id)
 			.collect();
 		assert_eq!(codes, ["MEM004"]);
+	}
+
+	/// Whether the value of the last declaration of a source is a temporary.
+	fn last_declaration_is_temporary(source: &str) -> bool {
+		let (session, file) = crate::analyze_source(source);
+		let tree = session.tree(file);
+		let analysis = session.analysis(file);
+		let value = (0..tree.nodes.len())
+			.rev()
+			.map(NodeId::new)
+			.find_map(|n| match syntax::view(tree, n) {
+				View::Declaration {
+					value: Some(value), ..
+				} => Some(value),
+				_ => None,
+			})
+			.expect("a declaration");
+		is_temporary(tree, analysis, session.types(), value)
+	}
+
+	#[test]
+	fn an_operand_is_a_temporary_or_borrowed() {
+		let prelude = "type Item = { value: Integer }\nfunction make = (value: Integer): Item => Item { value }\nlet items = [make(1)]\n";
+		for (value, temporary) in [
+			("make(2)", true),
+			("Item { value = 3 }", true),
+			("[make(4)]", true),
+			("(make(5))", true),
+			("items.map((item) => make(item.value))", true),
+			("items.get(0)", false),
+			("items", false),
+			("if items.length > 0 { make(6) } else { make(7) }", true),
+			(
+				"if items.length > 0 { make(6) } else { items.get(0) ?? make(7) }",
+				false,
+			),
+			("items.get(0) ?? make(8)", false),
+			(
+				"items.reduce((last, item) => make(last.value + item.value), make(0))",
+				true,
+			),
+		] {
+			let source = format!("{prelude}let value = {value}\nconsole.log(value, items)\n");
+			assert_eq!(last_declaration_is_temporary(&source), temporary, "{value}");
+		}
 	}
 }

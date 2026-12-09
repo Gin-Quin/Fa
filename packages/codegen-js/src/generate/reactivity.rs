@@ -530,13 +530,7 @@ impl Generator<'_> {
 								fa_analyzer::builtins::get(builtin).path,
 								"Mutex#tryLock" | "Mutex#lock"
 							)
-					) || matches!(
-						self.view(node),
-						View::Call { .. }
-							| View::TypedObject { .. }
-							| View::Object { .. }
-							| View::Tuple { .. }
-					) && self.types.contains_resource(self.type_of(node))
+					) || self.types.contains_resource(self.type_of(node)) && self.is_temporary(node)
 				});
 				self.has_try_lock = Some(known);
 				known
@@ -596,7 +590,7 @@ impl Generator<'_> {
 				name
 			}
 			_ => {
-				self.statement(n);
+				self.guarded(|g| g.statement(n));
 				let symbol = self.analysis.symbols.symbol_of_decl(n);
 				match symbol {
 					Some(symbol) => self.name_of(symbol),

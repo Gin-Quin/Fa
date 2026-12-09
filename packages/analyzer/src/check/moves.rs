@@ -558,7 +558,7 @@ impl Walker<'_> {
 		if matches!(path, "Iterator#toArray" | "Iterator#find")
 			&& let View::Call { callee, .. } = self.view(call)
 			&& let Some(receiver) = self.callee_receiver_node(callee)
-			&& self.made_by_map(receiver)
+			&& crate::lower::copies::made_by_map(&self.tree, &self.a, receiver)
 		{
 			return;
 		}

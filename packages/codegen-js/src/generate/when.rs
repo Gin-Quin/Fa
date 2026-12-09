@@ -37,7 +37,8 @@ impl Generator<'_> {
 		let subject_value = if units {
 			self.indexed_code_unit(list.subject)
 		} else {
-			self.expr(list.subject)
+			let value = self.expr(list.subject);
+			self.statement_temporary(list.subject, value)
 		};
 		let subject = if subject_value.stable {
 			subject_value

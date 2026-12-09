@@ -1,0 +1,20 @@
+-- design/decisions.md, "One fact: a new temporary or a borrowed value
+-- (js-temporary-fact)": a call returning a reference is borrowed, not a
+-- temporary of its statement, also when a `catch` handles the statement
+type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+type Failure = Errors { Stop }
+type Box = { resource: Resource }
+function firstBox = (boxes: Array<Box>): Box in boxes throws IndexError => try boxes[0]
+function show = (resource: Resource): Integer throws Failure => {
+	if resource.value > 0 { throw Failure.Stop }
+	resource.value
+}
+function projected = () => {
+	let boxes = [Box { resource = Resource { value = 60 } }]
+	show(firstBox(boxes).resource) catch _error => console.log("failed projection")
+	console.log(boxes[0].resource.value)
+}
+projected()
+-- prints: failed projection
+-- prints: 60
+-- prints: drop 60

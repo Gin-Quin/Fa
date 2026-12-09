@@ -824,7 +824,7 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 				continue;
 			}
 			// the async instances, requested by the code lowered so far
-			if self.lower_next_async_instance()? {
+			if self.lower_next_async_instance()? || self.lower_next_adapter()? {
 				continue;
 			}
 			// the entries of the tables of generic function values, which may

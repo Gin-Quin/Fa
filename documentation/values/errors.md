@@ -284,7 +284,7 @@ function loadUser = (id: Integer): User throws ApiError => ... -- may fail, with
 - A function that `throws` returns its error through a separate return slot (a tagged result: the error tag and payload next to the return value), never by unwinding. `try` is a branch on the tag; `catch` is a branch to the handler.
 - A stop calls a runtime routine that prints the message and the source location to stderr, then exits with code 101, without unwinding or running destructors.
 
-- Every task promise has an error slot, null for a task that cannot fail, so widening its error type keeps its frame. A function value widened to a throwing type uses an adapter holding a copy of the function.
+- Every task promise has an error slot, null for a task that cannot fail, so widening its error type keeps its frame. A function value widened to a throwing type, or to a function type whose parameters or result have another representation (`String` returned as `String?`), uses an adapter holding a copy of the function: it converts the arguments and the result as any call and any return do.
 
 ### JavaScript
 

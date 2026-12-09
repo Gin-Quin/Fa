@@ -1336,7 +1336,7 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 				self.lower_function(instance)?;
 			}
 			let mut lowered = false;
-			while self.lower_next_async_instance()? {
+			while self.lower_next_async_instance()? || self.lower_next_adapter()? {
 				lowered = true;
 			}
 			for &file in files {

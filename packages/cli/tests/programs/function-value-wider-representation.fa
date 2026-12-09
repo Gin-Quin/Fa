@@ -1,0 +1,112 @@
+-- A function value given as a function type whose result or parameters
+-- have another representation: a call through that type receives and
+-- returns values in the representation of the type it is given as
+
+type Failure = Errors { Failed }
+type Point = { x: Integer, y: Integer }
+
+-- not generic: a wider result, a wider parameter
+function never = (other: Integer): String => "n{other}"
+function optional = (callback: (other: Integer) => String?): String =>
+	"{callback(3)}{callback(4)}"
+console.log(optional(never))
+function union = (callback: (other: Integer) => String | Integer): String =>
+	"{callback(3)}{callback(4)}"
+console.log(union(never))
+function loose = (other: Integer, more: String | Integer): String => "n{other}{more}"
+function narrower = (callback: (other: Integer, more: Integer) => String): String =>
+	"{callback(3, 1)}{callback(4, 2)}"
+console.log(narrower(loose))
+
+-- an optional parameter
+function maybe = (other: Integer?): String => "m{other ?? 0}"
+function given = (callback: (other: Integer) => String): String => "{callback(5)}{callback(6)}"
+console.log(given(maybe))
+
+-- a returned record, given as an optional one, and with errors
+function point = (other: Integer): Point => Point { x = other, y = other + 1 }
+function points = (callback: (other: Integer) => Point?): String =>
+	"{callback(1)?.x ?? 0}{callback(2)?.y ?? 0}"
+console.log(points(point))
+function failing = (callback: (other: Integer) => Point? throws Failure): String =>
+	"{(callback(3) catch _error => none)?.y ?? 0}"
+console.log(failing(point))
+
+-- a capturing lambda, a wider result and a wider parameter at once
+function captured = (prefix: String): String => {
+	function both = (callback: (other: Integer) => String | Integer): String =>
+		"{callback(7)}"
+	both((other: String | Integer): String => "{prefix}{other}")
+}
+console.log(captured("c"))
+
+-- a string made at run time, given to a union parameter, returned as a union
+function shout = (text: String | Integer): String => "{text}".repeat(2)
+function heard = (callback: (text: String) => String | Integer): String =>
+	"{callback("a".repeat(3))}"
+console.log(heard(shout))
+
+-- a reference result, given as a type that throws: the view the value
+-- writes is in the caller's storage
+function whole = (text: String): String in text => text[..]
+type Read = (text: String) => String in text throws Failure
+function measured = (read: Read): Integer throws Failure => {
+	let text = "a😀z".repeat(2)
+	use part = try read(text)
+	part.length
+}
+console.log(measured(whole) catch _error => 0)
+
+-- a lambda declaring fewer parameters, then a function given as the same
+-- type: each is called with the arguments it declares
+function two = (count: Integer, more: Integer): String => "d{count}{more}"
+function pair = (callback: (count: Integer, more: Integer) => String?): String =>
+	"{callback(1, 2)}"
+console.log(pair((count: Integer): String => "l{count}"))
+console.log(pair(two))
+function genericTwo = <U>(other: U, more: Integer): String => "d{other}{more}"
+function genericPair = (callback: <U>(other: U, more: Integer) => String?): String =>
+	"{callback(1, 2)}{callback("s", 3)}"
+console.log(genericPair(<U>(other: U): String => "l{other}"))
+console.log(genericPair(genericTwo))
+function attemptPair = (callback: (count: Integer, more: Integer) => String throws Failure): String =>
+	callback(1, 2) catch _error => "failed"
+console.log(attemptPair(two))
+console.log(attemptPair((count: Integer): String => "l{count}"))
+
+-- generic: a wider result, a wider parameter
+function genericNever = <U>(other: U): String => "n{other}"
+function genericOptional = (callback: <U>(other: U) => String?): String =>
+	"{callback(3)}{callback("s")}"
+console.log(genericOptional(genericNever))
+function genericUnion = (callback: <U>(other: U) => String | Integer): String =>
+	"{callback(3)}{callback("s")}"
+console.log(genericUnion(genericNever))
+function genericLoose = <U>(other: U, more: String | Integer): String => "n{other}{more}"
+function genericNarrower = (callback: <U>(other: U, more: Integer) => String): String =>
+	"{callback(3, 1)}{callback("s", 2)}"
+console.log(genericNarrower(genericLoose))
+function genericPoint = <U>(_other: U): Point => Point { x = 1, y = 2 }
+function genericPoints = (callback: <U>(other: U) => Point? throws Failure): String =>
+	"{(callback(3) catch _error => none)?.x ?? 0}{(callback("s") catch _error => none)?.y ?? 0}"
+console.log(genericPoints(genericPoint))
+
+-- prints: n3n4
+-- prints: n3n4
+-- prints: n31n42
+-- prints: m5m6
+-- prints: 13
+-- prints: 4
+-- prints: c7
+-- prints: aaaaaa
+-- prints: 8
+-- prints: l1
+-- prints: d12
+-- prints: l1ls
+-- prints: d12ds3
+-- prints: d12
+-- prints: l1
+-- prints: n3ns
+-- prints: n3ns
+-- prints: n31ns2
+-- prints: 12

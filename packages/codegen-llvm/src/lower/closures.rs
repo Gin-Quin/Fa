@@ -794,7 +794,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 
 	/// A closure of a function of type `ty`: the type its entry is called
 	/// with (a value given where more errors are allowed is converted:
-	/// `adapt_function_errors`).
+	/// `adapt_function_value`).
 	fn make_closure_of(
 		&self,
 		function: PointerValue<'ctx>,
@@ -866,7 +866,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			return Err(self.unsupported(node.index(), "this function value"));
 		};
 		let ty = instance_type.unwrap_or_else(|| self.own_function_type(&function, node));
-		// given where more errors are allowed: adapted (`adapt_function_errors`)
+		// given where more errors are allowed: adapted (`adapt_function_value`)
 		let expected = Repr::Function(instance_type.unwrap_or_else(|| self.type_of(node)));
 		if function.lambda {
 			// a local function using locals around it: its own environment
@@ -992,15 +992,14 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		Ok(thunk)
 	}
 
-	/// A function value given where its type throws errors and its own
-	/// doesn't (`(x) => T` stored as a `(x) => T throws E`): the call
-	/// conventions differ (a value, or a value and an error), so the value
-	/// becomes a closure of an adapter, whose environment holds a copy of it,
-	/// and which returns its result with no error. A value whose type throws
-	/// too keeps its convention: the same pair. A generic function value
-	/// given as a type of another class gets a table of adapters of its
-	/// entries (`class_adapter_table`).
-	pub(crate) fn adapt_function_errors(
+	/// A function value given as a function type of another convention: the
+	/// errors (`(x) => T` stored as a `(x) => T throws E`), the
+	/// representation of a parameter or of the result (`(x: Integer) =>
+	/// String` given as `(x: Integer) => String?`). The value becomes a
+	/// closure of an adapter (`function_adapter`), whose environment holds a
+	/// copy of it. A generic function value given as a type of another class
+	/// gets a table of adapters of its entries (`class_adapter_table`).
+	pub(crate) fn adapt_function_value(
 		&self,
 		value: Val<'ctx>,
 		from: TypeId,
@@ -1013,40 +1012,40 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			repr: Repr::Function(to),
 			value: value.value,
 		};
-		let signature = if self.is_generic_function_type(from) && self.is_generic_function_type(to)
-		{
-			if self.same_generic_class(from, to) {
-				return Ok(retagged);
-			}
-			None
-		} else {
+		let generic = self.is_generic_function_type(from) && self.is_generic_function_type(to);
+		if generic && self.same_generic_class(from, to) {
+			return Ok(retagged);
+		}
+		if !generic {
 			let (Ok((from_params, from_ret, from_throws)), Ok((to_params, to_ret, to_throws))) =
 				(self.value_signature(from, at), self.value_signature(to, at))
 			else {
 				return Ok(retagged);
 			};
-			if from_throws || !to_throws || from_params != to_params || from_ret != to_ret {
+			let same_params = from_params.iter().zip(&to_params).all(|(a, b)| a == b);
+			if from_throws == to_throws
+				&& same_params
+				&& (from_ret == to_ret || !to_ret.has_value())
+			{
 				return Ok(retagged);
 			}
-			Some((from_params, from_ret))
-		};
+		}
 		let Some(raw) = value.value else {
 			return Ok(retagged);
 		};
 		let closure_type = self.closure_type();
 		let environment_type = self.adapter_environment_type();
 		let size = environment_type.size_of().expect("a sized environment");
+		let (from, to) = (self.concrete_type(from), self.concrete_type(to));
 		let key = format!("{from:?}.{to:?}");
-		let entry = match signature {
-			Some((params, ret)) => {
-				let adapter =
-					self.function_errors_adapter(&key, from, &params, ret, (false, true), None)?;
-				self.value_entries(
-					adapter.as_global_value().as_pointer_value(),
-					self.pointer_type().const_null(),
-				)
-			}
-			None => self.class_adapter_table(from, to, at)?,
+		let entry = if generic {
+			self.class_adapter_table(from, to, at)?
+		} else {
+			let adapter = self.function_adapter(&key, from, to, None, at)?;
+			self.value_entries(
+				adapter.as_global_value().as_pointer_value(),
+				self.pointer_type().const_null(),
+			)
 		};
 		let (drop, copy) = self.adapter_environment_functions(&key, from, environment_type)?;
 		// the environment: its drop, its copy, a copy of the value
@@ -1071,88 +1070,112 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		Ok(self.fresh(Val::new(Repr::Function(to), pair.into_struct_value())))
 	}
 
-	/// The adapter of [`Lowering::adapt_function_errors`]: calls the closure
-	/// its environment holds (its table's entry at `index` for a generic
-	/// one), returns `{ value, null }`, or its result when the closure and
-	/// the type it is given as (`throws`: theirs) have the same convention.
-	pub(crate) fn function_errors_adapter(
+	/// The adapter of [`Lowering::adapt_function_value`], declared now and
+	/// lowered later (`lower_next_adapter`): called as a value of type `to`,
+	/// it calls the closure its environment holds (its table's entry at
+	/// `index` for a generic one), of type `from`.
+	pub(crate) fn function_adapter(
 		&self,
 		key: &str,
-		ty: TypeId,
-		params: &[Repr],
-		ret: Repr,
-		(throws, given_throws): (bool, bool),
+		from: TypeId,
+		to: TypeId,
 		index: Option<usize>,
+		node: NodeId,
 	) -> Result<FunctionValue<'ctx>, Error> {
-		let name = format!("fa.adapt_errors.{key}");
+		// a lambda declaring fewer parameters is called with fewer arguments
+		let name = format!("fa.adapt.{key}.{:?}", self.declared_arity(node));
 		if let Some(function) = self.module.get_function(&name) {
 			return Ok(function);
 		}
-		let pointer = self.pointer_type();
-		let environment_type = self.adapter_environment_type();
-		let inner_type = self.indirect_reference_type(ty, params, ret, throws);
+		let (params, ret, throws) = self.value_signature(to, node)?;
 		let function = self.module.add_function(
 			&name,
-			self.indirect_reference_type(ty, params, ret, given_throws),
+			self.indirect_reference_type(to, &params, ret, throws),
 			Some(Linkage::Internal),
 		);
 		function.set_call_conventions(FAST_CALLING_CONVENTION);
 		self.runtime.add_attributes(function, &["nounwind"]);
-		let builder = self.context.create_builder();
-		let entry_block = self.context.append_basic_block(function, "entry");
-		builder.position_at_end(entry_block);
-		let environment = function
-			.get_nth_param(0)
-			.expect("an environment")
-			.into_pointer_value();
-		let field = builder.build_struct_gep(environment_type, environment, 2, "")?;
-		let closure = builder
-			.build_load(self.closure_type(), field, "")?
-			.into_struct_value();
-		let mut entry = builder
-			.build_extract_value(closure, 0, "")?
-			.into_pointer_value();
-		if let Some(index) = index {
-			let index = self.usize.const_int(index as u64, false);
-			let slot = unsafe { builder.build_in_bounds_gep(pointer, entry, &[index], "")? };
-			entry = builder.build_load(pointer, slot, "")?.into_pointer_value();
+		if self.uses_return_slot(ret) {
+			self.add_return_slot_attribute(function, ret, throws, 1);
 		}
-		let inner_environment = builder.build_extract_value(closure, 1, "")?;
-		let target = self.synchronous_entry(&builder, entry)?;
-		let mut arguments: Vec<BasicMetadataValueEnum<'ctx>> = vec![inner_environment.into()];
-		for index in 1..function.count_params() {
-			arguments.push(function.get_nth_param(index).expect("a parameter").into());
-		}
-		let call = builder.build_indirect_call(inner_type, target, &arguments, "")?;
-		call.set_call_convention(FAST_CALLING_CONVENTION);
-		// a result built in the caller's slot: the same slot for both, and
-		// only the error is returned (`return_destinations.rs`)
-		let return_slot = self.uses_return_slot(ret);
-		if return_slot {
-			self.add_return_slot_attribute(function, ret, given_throws, 1);
-			self.add_return_slot_call_attribute(call, ret, throws, 1);
-		}
-		let null = pointer.const_null();
-		if throws == given_throws {
-			let result = call.try_as_basic_value().basic();
-			builder.build_return(result.as_ref().map(|result| result as _))?;
-		} else if ret.has_value() && !return_slot {
-			let pair_type = self
-				.context
-				.struct_type(&[self.llvm_type(ret), pointer.into()], false);
-			let value = call
-				.try_as_basic_value()
-				.basic()
-				.unwrap_or_else(|| super::zero_of(self.llvm_type(ret)));
-			let pair = builder.build_insert_value(pair_type.get_undef(), value, 0, "")?;
-			let pair = builder.build_insert_value(pair, null, 1, "")?;
-			builder.build_return(Some(&inkwell::values::BasicValue::as_basic_value_enum(
-				&pair,
-			)))?;
-		} else {
-			builder.build_return(Some(&null))?;
-		}
+		let body = (function, self.file, from, to, index, node);
+		self.generic_values.adapter_bodies.borrow_mut().push(body);
 		Ok(function)
+	}
+
+	/// Lowers the body of an adapter of `function_adapter`, if one is left:
+	/// a call of the closure with the adapter's arguments, converted as at
+	/// any call, and a return of its result, converted as any result.
+	pub(crate) fn lower_next_adapter(&mut self) -> Result<bool, Error> {
+		let Some((function, file, from, to, index, node)) =
+			self.generic_values.adapter_bodies.borrow_mut().pop()
+		else {
+			return Ok(false);
+		};
+		self.switch_file(file);
+		let (params, ret, throws) = self.value_signature(to, node)?;
+		let from_params = self.value_signature(from, node)?.0;
+		self.begin_function(function, ret, Some(node));
+		self.frame_mut().throws = throws;
+		if self.reference_buffer_repr(to).is_some() {
+			let buffer = function.get_last_param().expect("reference result storage");
+			self.frame_mut().reference_buffer = Some(buffer.into_pointer_value());
+		}
+		let mut given = function.get_param_iter().skip(1);
+		if self.uses_return_slot(ret) {
+			let pointer = given.next().expect("a return slot").into_pointer_value();
+			self.frame_mut().return_slot = Some(Slot { pointer, repr: ret });
+		}
+		let given = given.skip(2 * usize::from(self.uses_collection_return(ret)));
+		let mut arguments = Vec::new();
+		let mut places = Vec::new();
+		for (position, (repr, raw)) in params.iter().zip(given).enumerate() {
+			if !self.signature_borrows(to, position, *repr) {
+				arguments.push(Val::new(*repr, raw));
+				places.push(None);
+				continue;
+			}
+			let pointer = raw.into_pointer_value();
+			arguments.push(self.load(Slot {
+				pointer,
+				repr: *repr,
+			})?);
+			places.push((from_params.get(position) == Some(repr)).then_some(pointer));
+		}
+		let environment = function.get_nth_param(0).expect("an environment");
+		let field = self.builder.build_struct_gep(
+			self.adapter_environment_type(),
+			environment.into_pointer_value(),
+			2,
+			"",
+		)?;
+		let mut closure = self.builder.build_load(self.closure_type(), field, "")?;
+		if let Some(index) = index {
+			let pair = closure.into_struct_value();
+			let table = self.builder.build_extract_value(pair, 0, "")?;
+			let index = self.usize.const_int(index as u64, false);
+			// SAFETY: the table has an entry for every instance of its class
+			let slot = unsafe {
+				self.builder.build_in_bounds_gep(
+					self.pointer_type(),
+					table.into_pointer_value(),
+					&[index],
+					"",
+				)?
+			};
+			let entry = self.builder.build_load(self.pointer_type(), slot, "")?;
+			closure = self
+				.builder
+				.build_insert_value(pair, entry, 0, "")?
+				.into_struct_value()
+				.into();
+		}
+		let closure = Val::new(Repr::Function(from), closure);
+		let result = self.call_closure_lending(closure, from, &arguments, &places, node)?;
+		self.build_return(result, node)?;
+		self.cleanups.borrow_mut().clear();
+		self.end_function()?;
+		Ok(true)
 	}
 
 	/// The environment of an adapter: its drop, its copy, the closure it calls.
@@ -1172,8 +1195,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		from: TypeId,
 		environment_type: StructType<'ctx>,
 	) -> Result<(FunctionValue<'ctx>, FunctionValue<'ctx>), Error> {
-		let drop_name = format!("fa.adapt_errors.drop.{key}");
-		let copy_name = format!("fa.adapt_errors.copy.{key}");
+		let drop_name = format!("fa.adapt.drop.{key}");
+		let copy_name = format!("fa.adapt.copy.{key}");
 		if let (Some(drop), Some(copy)) = (
 			self.module.get_function(&drop_name),
 			self.module.get_function(&copy_name),
@@ -1553,7 +1576,12 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			lowered.insert(2, bytes.into());
 		}
 		if let Some(repr) = self.reference_buffer_repr(ty) {
-			lowered.push(self.allocate_reference_buffer(repr)?.into());
+			// an adapter's call: its caller's storage (`lower_next_adapter`)
+			let buffer = match self.frame().reference_buffer {
+				Some(buffer) if self.frame().owner == Some(node) => buffer,
+				_ => self.allocate_reference_buffer(repr)?,
+			};
+			lowered.push(buffer.into());
 		}
 		let fn_type = self.indirect_reference_type(ty, &params, ret, throws);
 		let call = self

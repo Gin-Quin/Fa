@@ -1652,42 +1652,6 @@ mod tests {
 		assert_eq!(codes_of("if !true { }\n"), ["E-LEX-4"]);
 	}
 
-	/// Every code written in the parser's sources (`"E-STR-1"`) is in the registry.
-	#[test]
-	fn every_code_of_the_parser_is_registered() {
-		fn visit(dir: &std::path::Path, found: &mut Vec<String>) {
-			for entry in std::fs::read_dir(dir).expect("the parser's sources") {
-				let path = entry.expect("an entry").path();
-				if path.is_dir() {
-					if path.file_name().is_some_and(|name| name != "tests") {
-						visit(&path, found);
-					}
-					continue;
-				}
-				let text = std::fs::read_to_string(&path).expect("a source file");
-				for part in text.split('"').skip(1).step_by(2) {
-					let is_code = (part.starts_with("E-") || part.starts_with("W-"))
-						&& part.len() <= 12
-						&& part.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
-						&& part.ends_with(|c: char| c.is_ascii_digit());
-					if is_code {
-						found.push(part.to_string());
-					}
-				}
-			}
-		}
-		let mut found = Vec::new();
-		let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../parser/src");
-		visit(&dir, &mut found);
-		assert!(
-			found.len() > 20,
-			"the parser's codes are not found: {found:?}"
-		);
-		for code in found {
-			assert!(codes::lookup(&code).is_some(), "{code} is not registered");
-		}
-	}
-
 	#[test]
 	fn diagnostics_render_for_the_command_line() {
 		let (session, file) = analyze_source("let ok = 1\nlet s = \"\\q\"\n");

@@ -1,28 +1,54 @@
 -- design/decisions.md, "native-optional-union-places": a method that
--- mutates its receiver, called through `?.` on an optional local, changes
--- the local's value (dropped once, at the end), not a copy
+-- mutates its receiver, called through `?.` on an optional local (narrowed
+-- or not), changes the local's value (dropped once, at the end), not a copy
 type Resource = {
 	value: Integer
-	function bump = (self) mutates self => { self.value += 1 }
-	function destroy = (self) => console.log("drop", self.value)
+	name: String
+	function bump = (self) mutates self => {
+		self.value += 1
+		self.name = "bumped {self.value}"
+	}
+	function destroy = (self) => console.log("drop", self.value, self.name)
 }
 type Plain = { value: Integer, function bump = (self) mutates self => { self.value += 1 } }
-function resource = (number: Integer): Resource? => if number > 10 { none } else { Resource { value = number } }
+type Node = { value: Integer, next: Node?, function bump = (self) mutates self => { self.value += 10 } }
+type Thing = Resource | String
+function resource = (number: Integer): Resource? => if number > 10 { none } else { Resource { value = number, name = "n{number}" } }
 function plain = (number: Integer): Plain? => if number > 10 { none } else { Plain { value = number } }
+function maybe = (number: Integer): Thing? => if number > 10 { none } else if number > 0 { resource(number) ?? "none" } else { "other" }
 do {
 	mutable optional = resource(1)
 	optional?.bump()
-	console.log("resource", optional?.value)
+	optional?.bump()
+	console.log("resource", optional?.value, optional?.name)
 	mutable absent = resource(11)
 	absent?.bump()
 	console.log("absent", absent?.value)
 	mutable copied = plain(1)
 	copied?.bump()
 	console.log("plain", copied?.value)
+	mutable node: Node? = Node { value = 1, next = Node { value = 2, next = none } }
+	node?.bump()
+	console.log("node", node?.value, node?.next?.value)
+	for number in [6, 16, 0] {
+		mutable thing = maybe(number)
+		when thing is {
+			String => console.log("other")
+			else => {
+				thing?.bump()
+				console.log("thing", thing?.value, thing?.name)
+			}
+		}
+	}
 	console.log("end")
 }
--- prints: resource 2
+-- prints: resource 3 bumped 3
 -- prints: absent none
 -- prints: plain 2
+-- prints: node 11 2
+-- prints: thing 7 bumped 7
+-- prints: drop 7 bumped 7
+-- prints: thing none none
+-- prints: other
 -- prints: end
--- prints: drop 2
+-- prints: drop 3 bumped 3

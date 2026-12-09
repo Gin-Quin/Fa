@@ -723,6 +723,18 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let View::Call { callee, .. } = self.view(call) else {
 			return Ok(None);
 		};
+		// `local?.method()`: the payload's place (the call runs when present)
+		if let View::OptionalAccess { target, members } = self.view(callee)
+			&& members.len() == 1
+			&& matches!(self.view(target), View::Name(_))
+			&& self.is_place(target)
+		{
+			let slot = self.place(target)?;
+			let Repr::Optional(present) = self.node_repr(target)? else {
+				return Ok(Some(slot));
+			};
+			return Ok(Some(self.payload_place(slot, present.repr(), target)?));
+		}
 		let View::Access { target, members } = self.view(callee) else {
 			return Ok(None);
 		};

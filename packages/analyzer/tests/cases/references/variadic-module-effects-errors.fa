@@ -86,6 +86,20 @@ function readsShared = (lists: Lists) mutates lists => {
 function aliasingModuleValue = () mutates shared => {
 	readsShared(shared) -- error: REF013
 }
+type Many = (all: Array<Lists>) => Void
+function withAll = (action: Many, ...all: Lists) => action(all)
+function lambdaGivenTheArray = () throws IndexError => {
+	mutable lists = Lists { text = [1], other = [2] }
+	use first = try lists.other[0]
+	withAll((all) => { for lists in all { lists.other.clear() } }, lists)
+	console.log(first) -- error: REF001
+}
+function lambdaGivenTheArraySpread = () throws IndexError => {
+	mutable all = [Lists { text = [1], other = [2] }]
+	use first = try all[0].other[0]
+	withAll((all) => { for lists in all { lists.other.clear() } }, ...all)
+	console.log(first) -- error: REF001
+}
 -- the twins, accepted: nothing held across the call, another field held,
 -- a lambda without effects, a module-level value of an unrelated type
 function declaredNothingHeld = () => {
@@ -120,6 +134,32 @@ function moduleValueUnrelated = () throws IndexError => {
 	applyBeside((lists) => { lists.other.clear() })
 	console.log(name)
 }
+-- a callee that changes only its own array changes no value given
+-- (checked only: natively it crashes, design/todo.md)
+function largest = (...values: Integer): Integer mutates values => {
+	values.push(0)
+	mutable found = 0
+	for value in values {
+		if value > found {
+			found = value
+		}
+	}
+	found
+}
+function count = (...parts: String): Integer mutates parts => {
+	parts.push("end")
+	parts.length
+}
+function ownArray = () => {
+	let low = 3
+	let high = 7
+	let name = "Ada"
+	console.log(largest(high, low))
+	console.log(count(name, "Grace"))
+	let numbers = [5, 2, 9]
+	console.log(largest(...numbers))
+	console.log(numbers.length)
+}
 declared() catch _error => console.log("error")
 declaredSecondValue() catch _error => console.log("error")
 declaredSpread() catch _error => console.log("error")
@@ -129,6 +169,8 @@ declaredSameValueTwice()
 lambdaVariadic() catch _error => console.log("error")
 lambdaVariadicSpread() catch _error => console.log("error")
 lambdaVariadicImmutable()
+lambdaGivenTheArray() catch _error => console.log("error")
+lambdaGivenTheArraySpread() catch _error => console.log("error")
 moduleValue() catch _error => console.log("error")
 moduleValueThroughCallee() catch _error => console.log("error")
 aliasingModuleValue()
@@ -138,3 +180,4 @@ lambdaVariadicOtherField() catch _error => console.log("error")
 lambdaVariadicReads() catch _error => console.log("error")
 moduleValueOtherField() catch _error => console.log("error")
 moduleValueUnrelated() catch _error => console.log("error")
+ownArray()

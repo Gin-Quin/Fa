@@ -63,6 +63,37 @@ pub struct EffectEntry {
 	pub assigns: Assigns,
 }
 
+/// What a function names that a call of it may use besides its arguments
+/// (`Walker::function_module_uses`).
+#[derive(Clone, Debug, Default)]
+pub struct ModuleUses {
+	/// The module-level `mutable` values it names.
+	pub values: Vec<SymbolId>,
+	/// The functions of this file it names.
+	pub callees: Vec<NodeId>,
+}
+
+/// The module-level values a function reaches (`Walker::module_values_used`).
+#[derive(Clone, Debug, Default)]
+pub struct ReachedValues {
+	/// Those of the analyzed functions it reaches.
+	pub values: Vec<SymbolId>,
+	/// Whether it reaches a function being analyzed, whose names are in
+	/// `Walker::analyzed_values` until the chain of analyses `chain` ends.
+	pub analyzing: bool,
+	/// The chain of analyses it was computed in (`Walker::module_chain`).
+	pub chain: u32,
+}
+
+/// The names of a function while it is analyzed (`Walker::record_module_name`).
+#[derive(Clone, Debug, Default)]
+pub struct NamesWhileAnalyzed {
+	/// The resolutions that may designate a module-level value or a function.
+	pub resolutions: Vec<Resolution>,
+	/// The module-level values they reach, counted in `Walker::analyzed_values`.
+	pub values: Vec<SymbolId>,
+}
+
 /// What an effect may assign, for the references held across it.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Assigns {
@@ -1969,7 +2000,8 @@ impl Walker<'_> {
 				let mut path_types: Vec<Option<TypeId>> = Vec::new();
 				let mut value_paths: Vec<PathId> = Vec::new();
 				for &(path, _) in &paths {
-					let value_path = self.variadic_value_path(path, &info.arguments);
+					let value_path =
+						(self.variadic_value_path(path, &info.arguments)).unwrap_or(path);
 					path_types.push(self.path_type(value_path, &callee_params));
 					value_paths.push(value_path);
 				}
@@ -2206,13 +2238,16 @@ impl Walker<'_> {
 				Argument::Receiver(callee) => {
 					types.extend((self.callee_receiver_type(*callee)).map(|ty| (root, ty, false)))
 				}
-				// a spread's collection holds the values passed
+				// a spread passes the items of its collection
 				Argument::Variadic(values) => types.extend(values.iter().map(|&value| {
-					let value = match self.view(value) {
-						View::Spread(source) => source,
-						_ => value,
+					let ty = match self.view(value) {
+						View::Spread(source) => match self.s.types.kind(self.type_of(source)) {
+							TypeKind::Collection(_, item, _) => item,
+							_ => self.type_of(source),
+						},
+						_ => self.type_of(value),
 					};
-					(root, self.type_of(value), true)
+					(root, ty, true)
 				})),
 				_ => {}
 			}
@@ -2260,7 +2295,17 @@ impl Walker<'_> {
 					let types = &mut self.s.types;
 					let mut accepts = |part| types.assignable(part, param, Mode::Read).is_ok();
 					let itself = accepts(ty);
-					let holds = itself && recursive || parts.into_iter().skip(1).any(accepts);
+					let mut holds = itself && recursive || parts.into_iter().skip(1).any(accepts);
+					// a variadic value the parameter may hold (the callee's array)
+					if item && !itself && !holds {
+						let mut inner = Vec::new();
+						types.holds(param, TypeFlags::empty(), &mut |part| {
+							inner.push(part);
+							false
+						});
+						holds = (inner.into_iter().skip(1))
+							.any(|part| types.assignable(ty, part, Mode::Read).is_ok());
+					}
 					let mut steps = match (itself, holds) {
 						(true, false) => steps.clone(),
 						(_, true) => Vec::new(),
@@ -2280,18 +2325,23 @@ impl Walker<'_> {
 	}
 
 	/// A callee's path on its variadic parameter as the path of each value
-	/// given (`all[..].other` is the value's `other`, `all` the whole value);
-	/// any other path unchanged.
-	fn variadic_value_path(&mut self, path: PathId, arguments: &[Argument]) -> PathId {
+	/// given (`all[..].other` is the value's `other`, `all` the whole value),
+	/// `None` for the array's own length (it is the callee's); any other
+	/// path unchanged.
+	fn variadic_value_path(&mut self, path: PathId, arguments: &[Argument]) -> Option<PathId> {
 		let (data, steps) = self.s.types.path_data(path);
 		match data.root {
 			PathRoot::Param(index)
 				if matches!(arguments.get(index as usize), Some(Argument::Variadic(_))) =>
 			{
+				if let Some(PathStep::Length | PathStep::Size | PathStep::Capacity) = steps.first()
+				{
+					return None;
+				}
 				let steps = steps.get(1..).unwrap_or_default().to_vec();
-				self.s.types.path(data.root, &steps)
+				Some(self.s.types.path(data.root, &steps))
 			}
-			_ => path,
+			_ => Some(path),
 		}
 	}
 
@@ -2598,44 +2648,161 @@ impl Walker<'_> {
 	/// The module-level `mutable` values the function declared at
 	/// `declaration` uses, directly or through the functions it calls (a
 	/// fact published in the file's interface): the union of what each
-	/// function it reaches names (`function_module_uses`).
+	/// function it reaches names (`function_module_uses`), kept once every
+	/// one of them is analyzed.
 	pub(crate) fn module_values_used(&mut self, declaration: NodeId) -> Vec<SymbolId> {
 		let mut values = Vec::new();
+		let mut analyzing = false;
 		let mut seen = rustc_hash::FxHashSet::from_iter([declaration]);
 		let mut work = vec![declaration];
 		while let Some(function) = work.pop() {
-			let (used, callees) = self.function_module_uses(function);
-			values.extend(used);
-			work.extend(callees.into_iter().filter(|&callee| seen.insert(callee)));
+			if let Some(reached) = self.module_values_reached.get(&function)
+				&& (!reached.analyzing || reached.chain == self.module_chain)
+			{
+				values.extend_from_slice(&reached.values);
+				analyzing |= reached.analyzing;
+				continue;
+			}
+			// a function being analyzed (a recursive call): what the functions
+			// being analyzed have named so far
+			if !self.function_module_uses(function) {
+				analyzing = true;
+				continue;
+			}
+			let uses = &self.module_uses[&function];
+			values.extend_from_slice(&uses.values);
+			work.extend(
+				uses.callees
+					.iter()
+					.copied()
+					.filter(|&callee| seen.insert(callee)),
+			);
 		}
 		values.sort_unstable();
 		values.dedup();
+		// what reaches a function being analyzed holds until its chain of
+		// analyses ends: what it names stays in `analyzed_values` until then
+		let reached = ReachedValues {
+			values: values.clone(),
+			analyzing,
+			chain: self.module_chain,
+		};
+		self.module_values_reached.insert(declaration, reached);
+		if analyzing {
+			values.extend(self.analyzed_values.keys().copied());
+			values.sort_unstable();
+			values.dedup();
+		}
 		values
 	}
 
 	/// What the function declared at `function` names, its nested functions
-	/// included: the module-level `mutable` values (those another file's
+	/// included (`Walker::module_uses`), from a walk of its tree once it is
+	/// analyzed: the module-level `mutable` values (those another file's
 	/// functions it calls use, from their interface), and the functions of
-	/// this file it calls. Its names are resolved when it is analyzed (on
-	/// demand, maybe after the code that calls it): kept from then on.
-	fn function_module_uses(&mut self, function: NodeId) -> (Vec<SymbolId>, Vec<NodeId>) {
-		if let Some(found) = self.module_uses.get(&function) {
-			return found.clone();
+	/// this file it calls. `false` while it isn't analyzed yet.
+	fn function_module_uses(&mut self, function: NodeId) -> bool {
+		if self.module_uses.contains_key(&function) {
+			return true;
 		}
-		let (mut values, mut callees) = (Vec::new(), Vec::new());
-		let mut external: Vec<crate::ids::DeclKey> = Vec::new();
+		let analyzed = (self.a.symbols.symbol_of_decl(function))
+			.is_some_and(|symbol| self.a.symbols.symbol(symbol).state == DeclState::Done);
+		if !analyzed {
+			return false;
+		}
+		let mut resolutions = Vec::new();
 		let mut stack = vec![function];
 		while let Some(node) = stack.pop() {
 			stack.extend(syntax::children(&self.tree, node));
-			if self
+			if !self
 				.a
 				.has_flags(node, crate::analysis::NodeFlags::TYPE_EXPR)
 			{
-				continue;
+				resolutions.push(self.a.resolution(node));
 			}
-			match self.a.resolution(node) {
-				// a declaration of another file: a `mutable` value, or a
-				// function, with what its interface says it uses
+		}
+		let (values, callees) = self.module_uses_of(resolutions);
+		self.module_uses
+			.insert(function, ModuleUses { values, callees });
+		true
+	}
+
+	/// Records a name resolved in the function being analyzed (the innermost
+	/// on `decl_stack`), when it may designate a module-level value or a
+	/// function: the values it reaches count in `analyzed_values`, what a
+	/// call of a function being analyzed may use (`module_values_used`).
+	pub(crate) fn record_module_name(&mut self, resolution: Resolution) {
+		let named = match resolution {
+			Resolution::Local(symbol) => matches!(
+				self.a.symbols.symbol(symbol).kind,
+				SymbolKind::Mutable | SymbolKind::Function
+			),
+			Resolution::External(_) => true,
+			_ => false,
+		};
+		let Some(function) = named.then(|| self.analyzed_function()).flatten() else {
+			return;
+		};
+		let names = self.module_names.entry(function).or_default();
+		if names.resolutions.contains(&resolution) {
+			return;
+		}
+		names.resolutions.push(resolution);
+		let (mut values, callees) = self.module_uses_of(vec![resolution]);
+		for callee in callees {
+			if self.function_module_uses(callee) {
+				values.extend(self.module_values_used(callee));
+			}
+		}
+		self.count_analyzed_values(function, values);
+	}
+
+	/// The innermost function being analyzed, by declaration.
+	fn analyzed_function(&self) -> Option<NodeId> {
+		(self.decl_stack.iter().rev())
+			.find(|&&symbol| self.a.symbols.symbol(symbol).kind == SymbolKind::Function)
+			.map(|&symbol| self.a.symbols.symbol(symbol).decl_node)
+	}
+
+	/// Adds values to what `function`, being analyzed, reaches.
+	fn count_analyzed_values(&mut self, function: NodeId, values: Vec<SymbolId>) {
+		let names = self.module_names.entry(function).or_default();
+		for value in values {
+			if !names.values.contains(&value) {
+				names.values.push(value);
+				*self.analyzed_values.entry(value).or_default() += 1;
+			}
+		}
+	}
+
+	/// A function analyzed: what it reached stays reached by the function
+	/// whose analysis led to it (it names it), until that one is analyzed.
+	pub(crate) fn module_function_analyzed(&mut self, function: NodeId) {
+		let Some(names) = self.module_names.remove(&function) else {
+			return;
+		};
+		for &value in &names.values {
+			if let Some(count) = self.analyzed_values.get_mut(&value) {
+				*count -= 1;
+				if *count == 0 {
+					self.analyzed_values.remove(&value);
+				}
+			}
+		}
+		match self.analyzed_function() {
+			Some(parent) => self.count_analyzed_values(parent, names.values),
+			None => self.module_chain += 1,
+		}
+	}
+
+	/// The module-level `mutable` values and the functions of this file
+	/// these resolutions name (a function of another file: the values its
+	/// interface says it uses).
+	fn module_uses_of(&mut self, resolutions: Vec<Resolution>) -> (Vec<SymbolId>, Vec<NodeId>) {
+		let (mut values, mut callees) = (Vec::new(), Vec::new());
+		let mut external: Vec<crate::ids::DeclKey> = Vec::new();
+		for resolution in resolutions {
+			match resolution {
 				Resolution::Local(symbol) => {
 					let data = self.a.symbols.symbol(symbol);
 					if !matches!(data.kind, SymbolKind::Mutable | SymbolKind::Function) {
@@ -2657,8 +2824,6 @@ impl Walker<'_> {
 						None => {}
 					}
 				}
-				// a name of another file of the package: a `mutable` value, or a
-				// function, with what its interface says it uses
 				Resolution::External(key) => {
 					let module = self.s.types.decl_key_data(key).module;
 					let found = self.s.interface(module).and_then(|interface| {
@@ -2681,13 +2846,7 @@ impl Walker<'_> {
 			};
 			values.extend(value);
 		}
-		let found = (values, callees);
-		let analyzed = (self.a.symbols.symbol_of_decl(function))
-			.is_some_and(|symbol| self.a.symbols.symbol(symbol).state == DeclState::Done);
-		if analyzed {
-			self.module_uses.insert(function, found.clone());
-		}
-		found
+		(values, callees)
 	}
 
 	/// What a callee uses besides its arguments: the places the call changes,
@@ -2942,13 +3101,10 @@ impl Walker<'_> {
 				// the array the callee receives is its own: its items are the
 				// values given, a spread's the items of its collection
 				Some(Argument::Variadic(values)) => {
-					match steps.first() {
-						Some(PathStep::Length | PathStep::Size | PathStep::Capacity) => {
-							return Vec::new();
-						}
-						Some(_) => drop(steps.remove(0)),
-						None => {}
-					}
+					let Some(value_path) = self.variadic_value_path(path, arguments) else {
+						return Vec::new();
+					};
+					steps = self.s.types.path_data(value_path).1.to_vec();
 					let mut bases = Vec::new();
 					for &value in values {
 						match self.view(value) {
@@ -2961,6 +3117,12 @@ impl Walker<'_> {
 							_ => bases
 								.extend(with(self.evaluated_origins(value).places.clone(), value)),
 						}
+					}
+					// the array changed whole changes no value that can't change
+					if steps.is_empty() {
+						bases.retain(|&(base, _)| {
+							!(self.place_type(base)).is_some_and(|ty| self.is_primitive(ty))
+						});
 					}
 					bases
 				}

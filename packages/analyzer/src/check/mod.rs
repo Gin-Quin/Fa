@@ -601,7 +601,18 @@ pub struct Walker<'s> {
 	/// What each analyzed function of the file names: the module-level
 	/// `mutable` values and the functions of the file it calls, by
 	/// declaration (`Walker::function_module_uses`).
-	pub(crate) module_uses: FxHashMap<NodeId, (Vec<SymbolId>, Vec<NodeId>)>,
+	pub(crate) module_uses: FxHashMap<NodeId, effects::ModuleUses>,
+	/// The names that may designate a module-level value or a function,
+	/// resolved in each function while it is analyzed, by declaration
+	/// (`Walker::record_module_name`).
+	pub(crate) module_names: FxHashMap<NodeId, effects::NamesWhileAnalyzed>,
+	/// The module-level values the functions being analyzed reach, with how
+	/// many of them do (`Walker::module_function_analyzed`).
+	pub(crate) analyzed_values: FxHashMap<SymbolId, u32>,
+	/// `Walker::module_values_used` of each function, and the chain of
+	/// analyses (`module_chain`, counted) whose end makes it stale.
+	pub(crate) module_values_reached: FxHashMap<NodeId, effects::ReachedValues>,
+	pub(crate) module_chain: u32,
 	/// The callee and its parameter that keep the argument being escaped,
 	/// named by the diagnostics of escaping closures (`callbacks.rs`).
 	pub(crate) kept_by: Option<String>,
@@ -867,6 +878,10 @@ pub fn analyze(session: &mut Session, file: FileId) {
 		result_borrows: FxHashMap::default(),
 		ending_parameters: rustc_hash::FxHashSet::default(),
 		module_uses: FxHashMap::default(),
+		module_names: FxHashMap::default(),
+		analyzed_values: FxHashMap::default(),
+		module_values_reached: FxHashMap::default(),
+		module_chain: 0,
 		kept_by: None,
 		failure_fix: None,
 		recursive_arguments: Vec::new(),
@@ -1732,8 +1747,13 @@ impl Walker<'_> {
 		self.decl_stack.pop();
 		let symbol_data = self.a.symbols.symbol_mut(symbol);
 		symbol_data.state = DeclState::Done;
+		let function = symbol_data.kind == crate::symbols::SymbolKind::Function;
 		if symbol_data.ty.is_unset() {
 			symbol_data.ty = TypeId::UNKNOWN;
+		}
+		// what it reaches stays reached by the function being analyzed
+		if function {
+			self.module_function_analyzed(n);
 		}
 		// other files may read it while this one is analyzed (modules.rs)
 		self.publish(symbol);
@@ -1843,6 +1863,7 @@ impl Walker<'_> {
 		if let Some(slot) = self.a.resolutions.get_mut(n.index()) {
 			*slot = resolution;
 		}
+		self.record_module_name(resolution);
 	}
 
 	/// Records a use of a local (`W-DECL-2`, `unused.rs`).

@@ -1116,6 +1116,10 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let from_params = self.value_signature(from, node)?.0;
 		self.begin_function(function, ret, Some(node));
 		self.frame_mut().throws = throws;
+		if self.reference_buffer_repr(to).is_some() {
+			let buffer = function.get_last_param().expect("reference result storage");
+			self.frame_mut().reference_buffer = Some(buffer.into_pointer_value());
+		}
 		let mut given = function.get_param_iter().skip(1);
 		if self.uses_return_slot(ret) {
 			let pointer = given.next().expect("a return slot").into_pointer_value();
@@ -1571,7 +1575,12 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			lowered.insert(2, bytes.into());
 		}
 		if let Some(repr) = self.reference_buffer_repr(ty) {
-			lowered.push(self.allocate_reference_buffer(repr)?.into());
+			// an adapter's call: its caller's storage (`lower_next_adapter`)
+			let buffer = match self.frame().reference_buffer {
+				Some(buffer) if self.frame().owner == Some(node) => buffer,
+				_ => self.allocate_reference_buffer(repr)?,
+			};
+			lowered.push(buffer.into());
 		}
 		let fn_type = self.indirect_reference_type(ty, &params, ret, throws);
 		let call = self

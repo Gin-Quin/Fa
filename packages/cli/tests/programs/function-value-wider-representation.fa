@@ -46,6 +46,17 @@ function heard = (callback: (text: String) => String | Integer): String =>
 	"{callback("a".repeat(3))}"
 console.log(heard(shout))
 
+-- a reference result, given as a type that throws: the view the value
+-- writes is in the caller's storage
+function whole = (text: String): String in text => text[..]
+type Read = (text: String) => String in text throws Failure
+function measured = (read: Read): Integer throws Failure => {
+	let text = "a😀z".repeat(2)
+	use part = try read(text)
+	part.length
+}
+console.log(measured(whole) catch _error => 0)
+
 -- generic: a wider result, a wider parameter
 function genericNever = <U>(other: U): String => "n{other}"
 function genericOptional = (callback: <U>(other: U) => String?): String =>
@@ -71,6 +82,7 @@ console.log(genericPoints(genericPoint))
 -- prints: 4
 -- prints: c7
 -- prints: aaaaaa
+-- prints: 8
 -- prints: n3ns
 -- prints: n3ns
 -- prints: n31ns2

@@ -1,0 +1,20 @@
+-- design/decisions.md, "Task borrows: module effects": the task a call
+-- returns changes the module-level values the callee's effects change
+-- (twins in `task-module-effects.fa`)
+mutable total = 0
+async function increment = () mutates total => { total += 1 }
+function spawn = (): Task<Void> mutates total => start increment()
+async function readWhilePending = () mutates total => {
+	let task = spawn()
+	console.log(total)                                 -- error: REF013
+	await task
+}
+-- through a function value too
+async function throughValue = () mutates total => {
+	let make = spawn
+	let task = make()
+	total += 1                                         -- error: REF013
+	await task
+}
+await readWhilePending()
+await throughValue()

@@ -1,0 +1,25 @@
+-- design/decisions.md, "Task borrows: module effects": twins of
+-- `task-module-effects-errors.fa`
+mutable total = 0
+async function increment = () mutates total => { total += 1 }
+function spawn = (): Task<Void> mutates total => start increment()
+-- the module value is read once the task is awaited
+async function readAfter = (): Integer mutates total => {
+	let task = spawn()
+	await task
+	total
+}
+console.log(await readAfter())                         -- prints: 1
+-- a factory without module effects borrows nothing of them
+async function wait = (): Integer => {
+	await Task.yield()
+	7
+}
+function spawnQuiet = (): Task<Integer> => start wait()
+async function readQuiet = (): Integer mutates total => {
+	let task = spawnQuiet()
+	total += 1
+	let value = await task
+	value + total
+}
+console.log(await readQuiet())                         -- prints: 9

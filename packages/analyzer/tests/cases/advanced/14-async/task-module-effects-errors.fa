@@ -18,3 +18,10 @@ async function throughValue = () mutates total => {
 }
 await readWhilePending()
 await throughValue()
+-- through a callback given copies
+async function throughCallback = () mutates total => {
+	let tasks = [1, 2].map((_index) => spawn())
+	console.log(total)                                 -- error: REF013
+	await Task.all(tasks)
+}
+await throughCallback()

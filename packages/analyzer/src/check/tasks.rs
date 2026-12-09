@@ -2081,18 +2081,21 @@ impl Walker<'_> {
 						{
 							vec![Argument::Given(target)]
 						}
-						_ => return,
+						_ => Vec::new(),
 					};
 					vec![(None, ResultBorrow::Reads, TypeId::NEVER)]
 				}
 				None => return,
 			},
 		};
-		// its task changes the module values the call's effects change (it
+		// its task changes the module values the effects of the call and of
+		// its arguments (a callback, at its creation) change (it
 		// over-approximates: the callee's own writes count)
+		let span = self.tree.spans[n.index()];
 		let writes = (self.tasks.written.iter())
 			.filter(|&&(node, place)| {
-				node == n
+				let inner = self.tree.spans[node.index()];
+				(span.start <= inner.start && inner.end <= span.end)
 					&& self
 						.place_symbol(place)
 						.is_some_and(|root| self.is_module_level(root))

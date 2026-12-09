@@ -29,6 +29,9 @@ pub struct RefState {
 	/// The invalidation was reported at a use on this path: the later uses
 	/// are not reported again (a join forgets it: each path reports).
 	pub reported: bool,
+	/// Valid, but a flush point ran the `watch` blocks since it was made:
+	/// a read is a conditional `REF001` (`check/references.rs`).
+	pub flushed: Option<NodeId>,
 }
 
 impl RefState {
@@ -42,6 +45,7 @@ impl RefState {
 			absent: None,
 			invalidated: None,
 			reported: false,
+			flushed: None,
 		}
 	}
 }
@@ -100,6 +104,7 @@ impl RefStore {
 			absent: left.absent.or(right.absent),
 			invalidated,
 			reported: false,
+			flushed: left.flushed.or(right.flushed),
 		})
 	}
 }

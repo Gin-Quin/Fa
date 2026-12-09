@@ -159,6 +159,12 @@ impl Walker<'_> {
 		self.body.flow_buffers = inner.flow_buffers;
 		self.body.requirements = inner.requirements;
 		if let Some(cx) = &cx {
+			// what a flush point may change (`finish_flushed_references`)
+			for &effect in cx.effects.iter().filter(|_| kind == ReactiveBody::Watch) {
+				if !self.watch_effects.contains(&effect) {
+					self.watch_effects.push(effect);
+				}
+			}
 			self.finish_captures(cx, node, None);
 			// it runs before the next `await` and again later: what it reads
 			// is never moved (moves.rs), the tasks it cancels may be cancelled
@@ -168,6 +174,7 @@ impl Walker<'_> {
 		// a declared `watch` block runs at once, with the blocks pending
 		if kind == ReactiveBody::Watch {
 			self.forget_reactive_facts(false);
+			self.mark_flushed_references(node);
 			self.reactive_written = true;
 		}
 		// it outlives the statement that creates it: it copies what it captures
@@ -207,9 +214,10 @@ impl Walker<'_> {
 	/// body, which the engines never flush after): when it writes a reactive
 	/// place, the pending blocks may run and change every reactive place
 	/// (`advanced/reactivity.md`).
-	pub(crate) fn after_statement(&mut self, outer: bool, nested: bool) {
+	pub(crate) fn after_statement(&mut self, n: NodeId, outer: bool, nested: bool) {
 		if self.reactive_written && !nested {
 			self.forget_reactive_facts(false);
+			self.mark_flushed_references(n);
 		}
 		self.reactive_written |= outer;
 	}

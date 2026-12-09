@@ -130,7 +130,7 @@ pub(crate) struct TaskState {
 	/// argument it receives in a returned task (used as much when it is),
 	/// and where the cycle settles.
 	cycle_edges: Vec<(SymbolId, SymbolId, usize)>,
-	/// The diagnostics that hold if a parameter of a cycle is used so much.
+	/// The diagnostics that hold if their condition does.
 	conditional: Vec<Conditional>,
 	/// The last flow round numbered, and the open ones.
 	rounds: (u32, Vec<u32>),
@@ -328,6 +328,7 @@ impl Walker<'_> {
 			self.forget_module_facts(n);
 			// and the pending `watch` blocks may run (reactivity.rs)
 			self.forget_reactive_facts(false);
+			self.mark_flushed_references(n);
 		}
 		ty
 	}
@@ -2398,25 +2399,23 @@ impl Walker<'_> {
 		condition: Option<CycleParameter>,
 	) {
 		let diagnostic = self.diagnostic(&CONC018, at, message);
-		let condition = condition.map(|parameter| (parameter, ResultBorrow::Reads));
+		let condition = condition.map(|parameter| Condition::Cycle(parameter, ResultBorrow::Reads));
 		self.report_when(Some((start, CONC018.id)), diagnostic, condition);
 	}
 
 	/// Reports a diagnostic once per `key`, or as a flow diagnostic without
-	/// one; with a condition, once the cycle of the parameter is settled, if
-	/// it is used at least so much. A condition belongs to the flow round
-	/// that made it (`end_conditionals`).
-	fn report_when(
+	/// one; with a condition, once it is settled, if it holds. A condition
+	/// belongs to the flow round that made it (`end_conditionals`).
+	pub(crate) fn report_when(
 		&mut self,
 		key: Option<(NodeId, &'static str)>,
 		diagnostic: crate::diagnostics::Diagnostic,
-		condition: Option<(CycleParameter, ResultBorrow)>,
+		condition: Option<Condition>,
 	) {
 		match (condition, key) {
-			(Some((parameter, needed)), _) if self.quiet == 0 => {
+			(Some(condition), _) if self.quiet == 0 => {
 				let conditional = Conditional {
-					parameter,
-					needed,
+					condition,
 					key,
 					round: self.current_round(),
 					diagnostic,
@@ -2488,7 +2487,11 @@ impl Walker<'_> {
 				.cycle_edges
 				.iter_mut()
 				.for_each(|edge| lower(&mut edge.2));
-			(self.tasks.conditional.iter_mut()).for_each(|waiting| lower(&mut waiting.parameter.1));
+			for waiting in &mut self.tasks.conditional {
+				if let Condition::Cycle(parameter, _) = &mut waiting.condition {
+					lower(&mut parameter.1);
+				}
+			}
 			self.tasks.cycle_low.values_mut().for_each(lower);
 			return;
 		}
@@ -2515,15 +2518,47 @@ impl Walker<'_> {
 		}
 		let (ready, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut self.tasks.conditional)
 			.into_iter()
-			.partition(|conditional| conditional.parameter.1 >= index);
+			.partition(|conditional| {
+				matches!(conditional.condition, Condition::Cycle((_, position), _) if position >= index)
+			});
 		self.tasks.conditional = waiting;
 		for conditional in ready {
-			let used = self.result_borrows.get(&conditional.parameter.0).copied();
-			if used.unwrap_or_default() >= conditional.needed {
+			let Condition::Cycle((parameter, _), needed) = conditional.condition else {
+				continue;
+			};
+			let used = self.result_borrows.get(&parameter).copied();
+			if used.unwrap_or_default() >= needed {
 				self.report_when(conditional.key, conditional.diagnostic, None);
 			}
 		}
 		self.tasks.cycle_low.retain(|_, position| *position < index);
+	}
+
+	/// The end of the file's walk: a read after a flush point is reported if
+	/// an effect of a `watch` block of the file reaches the reference, as a
+	/// call with that effect would (`invalidate_references`).
+	pub(crate) fn finish_flushed_references(&mut self) {
+		let effects = self.watch_effects.clone();
+		// the cycles are settled: only the flushed reads are left
+		for conditional in std::mem::take(&mut self.tasks.conditional) {
+			let Condition::Flushed(symbol, state) = &conditional.condition else {
+				continue;
+			};
+			let reached = (effects.iter()).find(|effect| {
+				self.change_reaches(*symbol, state, effect.place, effect.invalidates)
+					.1
+			});
+			if let Some(effect) = reached {
+				let span = self.span(effect.node);
+				let location = crate::diagnostics::Location {
+					file: self.file,
+					span,
+				};
+				let note = "a `watch` block changes it here";
+				let diagnostic = conditional.diagnostic.with_related(location, note);
+				self.report_when(conditional.key, diagnostic, None);
+			}
+		}
 	}
 
 	/// A `start do`: a kept task borrows the locals it uses and the places
@@ -2994,7 +3029,7 @@ impl Walker<'_> {
 					"`{text}` is read by {task}, which may still run: await it (or cancel it) first"
 				);
 				let diagnostic = self.diagnostic(&REF013, n, message);
-				let condition = Some((parameter, ResultBorrow::Reads));
+				let condition = Some(Condition::Cycle(parameter, ResultBorrow::Reads));
 				self.report_when(None, diagnostic, condition);
 			}
 			if !read {
@@ -3038,7 +3073,7 @@ impl Walker<'_> {
 			);
 			for parameter in cycle {
 				let diagnostic = self.diagnostic(&REF013, n, message.clone());
-				let condition = Some((parameter, ResultBorrow::Modifies));
+				let condition = Some(Condition::Cycle(parameter, ResultBorrow::Modifies));
 				self.report_when(None, diagnostic, condition);
 			}
 			if modified {
@@ -3379,11 +3414,19 @@ pub(crate) struct CycleArgument {
 	parameter: CycleParameter,
 }
 
-/// A diagnostic that holds once a parameter of a cycle is used at least
-/// `needed` (`Walker::finish_result_borrows`), reported once per `key`.
+/// What a conditional diagnostic waits for.
+pub(crate) enum Condition {
+	/// A parameter of a cycle used at least so much
+	/// (`Walker::finish_result_borrows`).
+	Cycle(CycleParameter, ResultBorrow),
+	/// A reference read after a flush point: an effect of a `watch` block
+	/// of the file reaches it (`Walker::finish_flushed_references`).
+	Flushed(SymbolId, crate::flow::refs::RefState),
+}
+
+/// A diagnostic that holds once its condition does, reported once per `key`.
 pub(crate) struct Conditional {
-	parameter: CycleParameter,
-	needed: ResultBorrow,
+	condition: Condition,
 	/// Reported once per key; a flow diagnostic has none.
 	key: Option<(NodeId, &'static str)>,
 	/// The open flow round of its body that made it (`None`: none).

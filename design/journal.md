@@ -486,3 +486,14 @@ Validated on `integrate/o` in a spare bench while merges continued (full referen
 - Three architects' answers recorded: module values read only when final (obligations per recursion group, rule `EFF021`), a flush point as a call of the file's `watch` blocks for references (conditional `REF001` at the end of the walk), and the F1 question.
 
 Validated on `integrate/p` in the spare bench (full reference matrix): 1,672 passed, 2 failed under load 54 and passed alone on CPU 7 (`capture_graphs` 1.08 s against a constant 1 s; `both_levels` wasm, a "task kept the thread" warning), 9 ignored; boundary, no-LLVM check, website green.
+
+## 2026-12-09, late afternoon — Wave K: `integrate/q` (six landings)
+
+- **JavaScript reads one analyzer fact for temporaries** (net −8 lines): whether an operand is a temporary of its statement is published once; the generator's syntactic lists are gone and Bun destroys temporaries at native's moments (`?.` bases, `when` subjects, `reduce`, a `map` of every collection).
+- **Task borrows, call outputs** (Fable's task 4): a task given to a call goes where the call's outputs go (function values, callbacks that start tasks, iterators, captures leaving a function are `CONC018`).
+- **Module values read only when final** (the architect's design): a recursion group gets one set when every function it reaches is analyzed; a call into the caller's own unfinished group is checked at the end of the walk; a lambda with undeclared effects inside a recursion group that uses a module value is `EFF021`. Sent back once under the size rule: net +194 → +91, and faster than before on large files.
+- **References**: a generic callee's change invalidates a reference below a field typed by a type parameter (the sound default).
+- **Native**: a generic function value given as a generic type of another class gets adapters; a started block carries what its local functions capture; the program's end no longer disposes `watch` blocks it already freed (`subscriptions[0].stop()` crashed).
+- Lead: todo entries are merged as lists against their base (`merge-list.py`), after a "HEAD plus branch" resolution brought back two fixed entries.
+
+Validated on `integrate/q` in the spare bench (full reference matrix): 1,674 passed, 1 failed under load and passed alone (`async-tasks.fa` timer order on Bun, the third time today), 9 ignored; boundary, no-LLVM check, website green.

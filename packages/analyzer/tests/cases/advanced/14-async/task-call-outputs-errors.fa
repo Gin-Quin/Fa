@@ -69,3 +69,9 @@ async function callbackOptional = (flag: Boolean) => {
 	rows = none                                        -- error: REF013
 	console.log(tasks?.length)
 }
+-- a temporary given to a function value making a task
+async function temporaryThroughValue = () => {
+	let make = spawn
+	let task = make([1, 2])                            -- error: CONC018
+	console.log(await task)
+}

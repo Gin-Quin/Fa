@@ -2051,18 +2051,33 @@ impl Walker<'_> {
 				Some(parameters) => (parameters.iter())
 					.map(|param| (None, param.borrowed, Some(param.ty)))
 					.collect(),
-				// no fact: a function value, or a built-in given a function
-				// making tasks (`rows.map((row) => start upload(row))`), whose
-				// tasks may use every argument and the receiver
-				None if callee == Callee::Value || self.gives_task_function(&arguments) => {
-					if let View::Call { callee, .. } = self.view(n)
-						&& let View::Access { target, .. } | View::OptionalAccess { target, .. } =
-							self.view(self.strip_groups(callee))
-						&& !(arguments.iter())
-							.any(|argument| matches!(argument, Argument::Receiver(_)))
-					{
-						arguments.push(Argument::Given(target));
+				// no fact: a function value, whose tasks may use every argument
+				// (a generic one returning its own type parameter returns what
+				// it is given: nothing borrowed)
+				None if callee == Callee::Value => {
+					if self.returns_own_parameter(n) {
+						return;
 					}
+					vec![(None, ResultBorrow::Reads, None); arguments.len()]
+				}
+				// a built-in given a function making tasks (`rows.map((row) =>
+				// start upload(row))`): they may use the receiver's items,
+				// unless the callbacks get copies (the other arguments, an
+				// accumulator, are moved in)
+				None if self.gives_task_function(&arguments) => {
+					let receiver = match self.view(n) {
+						View::Call { callee, .. } => match self.view(self.strip_groups(callee)) {
+							View::Access { target, .. } | View::OptionalAccess { target, .. } => {
+								Some(target)
+							}
+							_ => None,
+						},
+						_ => None,
+					};
+					arguments = (receiver.into_iter())
+						.filter(|&target| self.lends_items(self.type_of(target)))
+						.map(Argument::Given)
+						.collect();
 					vec![(None, ResultBorrow::Reads, None); arguments.len()]
 				}
 				None => return,
@@ -2104,6 +2119,32 @@ impl Walker<'_> {
 		self.read_later(borrow.reads.iter().copied().chain(cycle));
 		self.tasks.groups.insert(n, vec![n]);
 		self.add_task(n, borrow);
+	}
+
+	/// Whether a call's callee is a generic function value returning one of
+	/// its own type parameters (`<Value>(value: Value) => Value`).
+	fn returns_own_parameter(&self, n: NodeId) -> bool {
+		let View::Call { callee, .. } = self.view(n) else {
+			return false;
+		};
+		self.signature_of(self.optional_callable_type(callee))
+			.is_some_and(|signature| {
+				(self.s.types.list_items(signature.generics)).contains(&signature.ret)
+			})
+	}
+
+	/// Whether a value of type `ty` gives its callbacks items they may
+	/// borrow: not copies (`is_loaded`).
+	fn lends_items(&self, ty: TypeId) -> bool {
+		match self.s.types.kind(ty) {
+			TypeKind::Collection(kind, item, key) => {
+				!self.is_loaded(item) || (kind == CollKind::Map && !self.is_loaded(key))
+			}
+			TypeKind::Iterator(item, _) => !self.is_loaded(item),
+			TypeKind::Union(list) => (self.s.types.list_items(list).iter())
+				.any(|&member| member != TypeId::NONE && self.lends_items(member)),
+			_ => !self.is_loaded(ty),
+		}
 	}
 
 	/// Whether a call is given a function whose result may carry a task.
@@ -3203,24 +3244,25 @@ impl Walker<'_> {
 	}
 
 	/// Whether a symbol is a value of a function around the one being
-	/// walked (a local or a parameter it captures), or of the top level's
-	/// blocks.
+	/// walked (a local or a parameter it captures), or of a block of the top
+	/// level around it.
 	fn is_capture(&self, symbol: SymbolId) -> bool {
 		let data = self.a.symbols.symbol(symbol);
 		let function = self.body.functions.last().map(|cx| cx.scope);
-		function.is_some_and(|function| function != data.scope)
-			&& !self.is_function_local(symbol)
-			&& !matches!(
-				self.a.symbols.scope(data.scope).kind,
-				ScopeKind::Module | ScopeKind::Namespace | ScopeKind::Imports
-			)
-			&& !matches!(
-				data.kind,
-				SymbolKind::Requirement { .. }
-					| SymbolKind::Function
-					| SymbolKind::Type
-					| SymbolKind::Namespace
-			)
+		function.is_some_and(|function| {
+			self.scope_chain(function)
+				.skip(1)
+				.any(|id| id == data.scope)
+		}) && !matches!(
+			self.a.symbols.scope(data.scope).kind,
+			ScopeKind::Module | ScopeKind::Namespace | ScopeKind::Imports
+		) && !matches!(
+			data.kind,
+			SymbolKind::Requirement { .. }
+				| SymbolKind::Function
+				| SymbolKind::Type
+				| SymbolKind::Namespace
+		)
 	}
 
 	/// Whether a symbol is a local of the function whose scope is `scope`

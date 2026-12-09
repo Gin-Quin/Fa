@@ -54,3 +54,14 @@ async function localParameter = (): Integer => {
 	length + owner.length
 }
 console.log(await localParameter())                    -- prints: 5
+-- a callback given copies (numbers) borrows nothing of its receiver
+async function uploadPage = (index: Integer): Integer => {
+	await Task.yield()
+	index * 10
+}
+async function callbackCopies = (): Integer => {
+	let tasks = [1, 2].map((index) => start uploadPage(index))
+	let pages = await Task.all(tasks)
+	pages.sum()
+}
+console.log(await callbackCopies())                    -- prints: 30

@@ -1005,7 +1005,7 @@ impl Generator<'_> {
 			&& receiver.is_none_or(|node| !self.is_worker(node));
 		let taken = self.tasks.detached_drops.len();
 		let first = if let Some(receiver) = receiver.filter(|_| detached) {
-			let copied = self.detached_argument(receiver, first);
+			let copied = self.detached_argument(receiver, receiver, first);
 			self.keep_value(copied)
 		} else {
 			first
@@ -1169,13 +1169,38 @@ impl Generator<'_> {
 			})
 	}
 
+	/// Whether the parameter of the detached call that `argument` is given
+	/// to may hold a resource (the receiver's does).
+	fn parameter_may_hold_resource(&self, argument: NodeId) -> bool {
+		let Some(call) = self.tasks.detached_call else {
+			return true;
+		};
+		let (View::Call { callee, .. }, Some(info)) = (self.view(call), self.analysis.call(call))
+		else {
+			return true;
+		};
+		let TypeKind::Function(sig) = self.types.kind(self.type_of(callee)) else {
+			return true;
+		};
+		let params = self.types.params(self.types.sig(sig).params);
+		let skip = info.arguments.len().saturating_sub(params.len());
+		let mut given = params.iter().zip(info.arguments.iter().skip(skip));
+		given
+			.find(|(_, given)| match given {
+				Argument::Given(node) => *node == argument,
+				Argument::Variadic(values) => values.contains(&argument),
+				_ => false,
+			})
+			.is_none_or(|(param, _)| self.may_hold_resource(param.ty))
+	}
+
 	/// One argument value: `...collection` for a spread.
 	fn argument(&mut self, node: NodeId, detached: bool) -> Expr {
 		match self.view(node) {
 			View::Spread(source) => {
 				let value = self.expr(source);
 				let value = if detached {
-					self.detached_argument(source, value)
+					self.detached_argument(node, source, value)
 				} else {
 					value
 				};
@@ -1183,7 +1208,7 @@ impl Generator<'_> {
 			}
 			_ if detached => {
 				let value = self.expr(node);
-				self.detached_argument(node, value)
+				self.detached_argument(node, node, value)
 			}
 			_ => {
 				let value = self.expr(node);
@@ -1206,8 +1231,9 @@ impl Generator<'_> {
 	/// A detached call owns its arguments, including projected values and
 	/// spread elements. Ordinary copy facts preserve fresh values, last-use
 	/// moves and shared handles; resource expressions perform their own moves.
-	fn detached_argument(&mut self, argument: NodeId, value: Expr) -> Expr {
-		let mut node = argument;
+	/// `argument` is the argument as written, `node` its value.
+	fn detached_argument(&mut self, argument: NodeId, node: NodeId, value: Expr) -> Expr {
+		let mut node = node;
 		while let View::Group(inner) | View::Try(inner) = self.view(node) {
 			node = inner;
 		}
@@ -1229,6 +1255,14 @@ impl Generator<'_> {
 		let Some(drop) = self.drop_function(ty) else {
 			return value;
 		};
+		// a parameter that can't hold a resource (a view) is given a
+		// converted copy: the statement destroys the value, as natively
+		if !self.parameter_may_hold_resource(argument) {
+			let temp = self.inline_temp();
+			let frame = self.guard_frames.last_mut().expect("a call");
+			frame.push(format!("{drop}({temp});"));
+			return Expr::primary(format!("({temp} = {})", value.at(Prec::Assign)));
+		}
 		let temp = self.temp();
 		self.out.line(format!("const {temp} = {};", value.text));
 		self.tasks

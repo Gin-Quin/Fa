@@ -1987,7 +1987,14 @@ impl Walker<'_> {
 						{
 							kept.push(base);
 						}
-						if let Some(ty) = path_types[position] {
+						if let Some(mut ty) = path_types[position] {
+							// a parameter typed by a type parameter stands for the
+							// type of its argument, narrowed (`mutation_invalidates`)
+							if self.s.types.path_data(path).1.is_empty()
+								&& matches!(self.s.types.kind(ty), TypeKind::Param(_))
+							{
+								ty = self.type_of(argument);
+							}
 							self.effect_types.insert(place, ty);
 						}
 						if refused.contains(&base) {

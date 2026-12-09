@@ -1,4 +1,17 @@
--- A generic callee's change is read with the type arguments of the call: a reference whose path from the changed place crosses no owning edge stays valid (narrowed-optional-reference, review round 2). No `-- prints:`: Bun reads the replaced value through `point` and `text` (design/todo.md, "A `use` of an owned optional or recursive field keeps the old value on JavaScript")
+-- A generic callee's change is read with the type arguments of the call (a narrowed argument's type for a parameter typed by a type parameter): a reference whose path from the changed place crosses no owning edge stays valid (narrowed-optional-reference, review rounds 2 and 3)
+-- skip-target: bun node web (JavaScript reads the replaced value through `point` and `text`: design/todo.md, "A `use` of an owned optional or recursive field keeps the old value on JavaScript")
+-- prints: 3
+-- prints: 4
+-- prints: 2
+-- prints: 1
+-- prints: 1
+-- prints: 1
+-- prints: 1
+-- prints: 1
+-- prints: a
+-- prints: 1
+-- prints: 1
+-- prints: 2
 type Point = { x: Integer, y: Integer }
 type Cell<Item> = {
 	value: Item
@@ -39,6 +52,32 @@ function constrained = () => {
 	console.log(text.length)
 	console.log(count)
 }
+type Holder = { inner: Bigger? }
+function narrowedField = () => {
+	mutable holder = Holder { inner = Bigger { count = 0, text = [1], name = "a" } }
+	if holder.inner != none {
+		use text = holder.inner.text
+		use count = holder.inner.count
+		bump(holder.inner)
+		console.log(text.length)
+		console.log(count)
+		console.log(holder.inner.name)
+	}
+}
+function bumpPlain = (item: Bigger) mutates item => { item.count += 1 }
+function narrowedLocal = () => {
+	mutable maybe: Bigger? = Bigger { count = 0, text = [1], name = "a" }
+	if maybe != none {
+		use text = maybe.text
+		bumpPlain(maybe)
+		console.log(text.length)
+		bump(maybe)
+		console.log(text.length)
+		console.log(maybe.count)
+	}
+}
 flatField()
 arrayField()
 constrained()
+narrowedField()
+narrowedLocal()

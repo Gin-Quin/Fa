@@ -12,6 +12,8 @@
 //! default applies when the argument is left out (`arguments.length`) or is
 //! `faOmitted`, which a call passes for it when a later argument is given.
 
+use std::cmp::Reverse;
+
 use fa_analyzer::analysis::{Argument, Callee, FnInfo, NodeFlags};
 use fa_analyzer::builtins;
 use fa_analyzer::ids::{NodeId, SymbolId, TypeId};
@@ -522,6 +524,20 @@ impl Generator<'_> {
 					owner_declarations = std::mem::replace(&mut g.out, saved);
 				}
 			}
+			// the first call of a detached task destroys what the task took
+			// when it ends, as natively (`faDetach`): any instance that may be
+			// given a resource takes them, so no later call of the task can
+			if matches!(mode, Mode::Async { .. })
+				&& info
+					.params
+					.iter()
+					.any(|param| g.may_hold_resource(g.analysis.symbols.symbol(param.symbol).ty))
+			{
+				let take = g.helper("faTakeDrop");
+				let drop = g.temp();
+				owner_declarations.line(format!("const {drop} = {take}($task);"));
+				drops.insert(0, format!("{drop}?.();"));
+			}
 			let mut expression = None;
 			let mut body = prologue;
 			if arrow && !info.block_body && body.is_empty() && !g.returns_reference() {
@@ -983,28 +999,11 @@ impl Generator<'_> {
 		written: NodeList<'_>,
 		omitted: &[bool],
 	) -> (Expr, Vec<String>) {
-		let receiver = (self.tasks.detached_call == Some(call))
-			.then(|| {
-				self.analysis
-					.call(call)?
-					.arguments
-					.iter()
-					.find_map(|argument| {
-						let Argument::Receiver(callee) = argument else {
-							return None;
-						};
-						match self.view(self.strip_groups(*callee)) {
-							View::Access { target, .. } | View::OptionalAccess { target, .. } => {
-								Some(target)
-							}
-							_ => None,
-						}
-					})
-			})
-			.flatten();
+		let receiver = self.detached_receiver(call);
 		// A worker's transport already snapshots its arguments at send time.
 		let detached = self.tasks.detached_call == Some(call)
 			&& receiver.is_none_or(|node| !self.is_worker(node));
+		let taken = self.tasks.detached_drops.len();
 		let first = if let Some(receiver) = receiver.filter(|_| detached) {
 			let copied = self.detached_argument(receiver, first);
 			self.keep_value(copied)
@@ -1068,6 +1067,13 @@ impl Generator<'_> {
 				}
 			})
 		});
+		// destroyed in the reverse order of the parameters, the receiver last
+		let position = |node: &NodeId| {
+			slots
+				.iter()
+				.position(|slot| matches!(slot, Slot::Value(value) if value == node))
+		};
+		self.tasks.detached_drops[taken..].sort_by_key(|(node, _)| Reverse(position(node)));
 		let mut first = first;
 		if !lines.is_empty() && !first.stable {
 			let temp = self.temp();
@@ -1141,6 +1147,28 @@ impl Generator<'_> {
 		(first, values)
 	}
 
+	/// The receiver of the detached call `call`, if it is a method's.
+	pub(crate) fn detached_receiver(&self, call: NodeId) -> Option<NodeId> {
+		if self.tasks.detached_call != Some(call) {
+			return None;
+		}
+		self.analysis
+			.call(call)?
+			.arguments
+			.iter()
+			.find_map(|argument| {
+				let Argument::Receiver(callee) = argument else {
+					return None;
+				};
+				match self.view(self.strip_groups(*callee)) {
+					View::Access { target, .. } | View::OptionalAccess { target, .. } => {
+						Some(target)
+					}
+					_ => None,
+				}
+			})
+	}
+
 	/// One argument value: `...collection` for a spread.
 	fn argument(&mut self, node: NodeId, detached: bool) -> Expr {
 		match self.view(node) {
@@ -1178,20 +1206,35 @@ impl Generator<'_> {
 	/// A detached call owns its arguments, including projected values and
 	/// spread elements. Ordinary copy facts preserve fresh values, last-use
 	/// moves and shared handles; resource expressions perform their own moves.
-	fn detached_argument(&mut self, node: NodeId, value: Expr) -> Expr {
-		let mut node = node;
+	fn detached_argument(&mut self, argument: NodeId, value: Expr) -> Expr {
+		let mut node = argument;
 		while let View::Group(inner) | View::Try(inner) = self.view(node) {
 			node = inner;
 		}
-		if self
+		let ty = self.type_of(node);
+		let value = if self
 			.types
-			.flags(self.type_of(node))
+			.flags(ty)
 			.contains(fa_analyzer::types::TypeFlags::MOVE_ONLY)
 		{
 			value
 		} else {
 			self.copy_stored(node, value)
+		};
+		// the task destroys what it took when it ends (`faDetach`), unless
+		// the callee consumes it
+		if self.types.consumes_parameter(ty) {
+			return value;
 		}
+		let Some(drop) = self.drop_function(ty) else {
+			return value;
+		};
+		let temp = self.temp();
+		self.out.line(format!("const {temp} = {};", value.text));
+		self.tasks
+			.detached_drops
+			.push((argument, format!("{drop}({temp});")));
+		Expr::name(temp, true)
 	}
 
 	/// A call of a built-in function or method.

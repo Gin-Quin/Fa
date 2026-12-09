@@ -183,6 +183,8 @@ export class FaTask {
 		this.children = null;
 		/** @type {boolean} */
 		this.detached = false;
+		/** @type {(() => void) | null} destroys the arguments a detached task took */
+		this.drop = null;
 		/** @type {string} what it waits on (for the deadlock message) */
 		this.where = "";
 		if (parent !== null) {
@@ -215,6 +217,11 @@ export function faWhenDone(task, callback) {
  */
 export function faEnd(task) {
 	task.wake = null;
+	const drop = task.drop;
+	if (drop !== null) {
+		task.drop = null;
+		drop();
+	}
 	if (task.children !== null) {
 		const children = task.children;
 		task.children = null;
@@ -546,17 +553,41 @@ export function faStartValueDynamic(f, ...args) {
 // @fa-helper faDetach deps: faSched
 /**
  * A detached task (a `start` statement): no scope owns it, and the program
- * waits for it before exiting.
+ * waits for it before exiting. It owns the arguments it took: `drop`
+ * destroys them when it ends (at once if it has).
  * @param {FaTask} task
+ * @param {(() => void)} [drop]
  * @returns {void}
  */
-export function faDetach(task) {
+export function faDetach(task, drop) {
 	task.parent?.children?.delete(task);
 	task.parent = null;
 	if (task.state === 0 && !task.detached) {
 		task.detached = true;
 		faSched.live += 1;
 	}
+	if (drop === undefined) {
+		return;
+	}
+	if (task.state === 0) {
+		task.drop = drop;
+	} else {
+		drop();
+	}
+}
+
+// @fa-helper faTakeDrop
+/**
+ * The destroys of the arguments a detached task took (`faDetach`), taken by
+ * the first call of its body that may be given one: it runs them when it
+ * ends, as natively. `null` for every other call.
+ * @param {FaTask} task
+ * @returns {(() => void) | null}
+ */
+export function faTakeDrop(task) {
+	const drop = task.drop;
+	task.drop = null;
+	return drop;
 }
 
 // @fa-helper faResult deps: Cancelled

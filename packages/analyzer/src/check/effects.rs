@@ -26,9 +26,10 @@ use ethnum::I256;
 use crate::analysis::{Argument, Callee};
 use crate::builtins::effects::BuiltinEffect;
 use crate::check::{FnCx, Walker};
+use crate::diagnostics::Diagnostic;
 use crate::diagnostics::codes::advanced::{
-	EFF001, EFF002, EFF003, EFF004, EFF005, EFF007, EFF008, EFF009, EFF011, EFF014, REF012, REF014,
-	REF015,
+	EFF001, EFF002, EFF003, EFF004, EFF005, EFF007, EFF008, EFF009, EFF011, EFF014, EFF021, REF012,
+	REF014, REF015,
 };
 use crate::effects::{covers_any, normalized_set, path_text, set_covers};
 use crate::flow::{Identity, PlaceRoot, Step};
@@ -73,26 +74,20 @@ pub struct ModuleUses {
 	pub callees: Vec<NodeId>,
 }
 
-/// The module-level values a function reaches (`Walker::module_values_used`).
-#[derive(Clone, Debug, Default)]
-pub struct ReachedValues {
-	/// Those of the analyzed functions it reaches.
-	pub values: Vec<SymbolId>,
-	/// The lowest function being analyzed it reaches, as its position on
-	/// `Walker::decl_stack` and its symbol: what it and the functions above
-	/// it have named so far (`Walker::module_names`) is reached too, while
-	/// it is still analyzed.
-	pub analyzing: Option<(usize, SymbolId)>,
-}
-
-/// The names of a function while it is analyzed (`Walker::record_module_name`).
-#[derive(Clone, Debug, Default)]
-pub struct NamesWhileAnalyzed {
-	/// The resolutions that may designate a module-level value or a function.
-	pub resolutions: rustc_hash::FxHashSet<Resolution>,
-	/// The module-level values they reach, with those of the functions
-	/// analyzed from it (`Walker::module_function_analyzed`).
-	pub values: rustc_hash::FxHashSet<SymbolId>,
+/// A check of a call into the caller's own recursion group, which needs the
+/// final `Walker::module_values_used` of its callee: made when the walk of
+/// the file ends (`Walker::finish_module_values`).
+#[derive(Clone, Debug)]
+pub enum ModuleValuesSite {
+	/// `REF013`: the arguments the callee changes, which a module-level
+	/// value it uses may designate.
+	Read(Vec<(PlaceId, bool, Option<NodeId>)>),
+	/// `REF013`: what a function given to the callee (named for the
+	/// message) changes, which a module-level value it uses may designate.
+	Changes(String, Vec<PlaceId>),
+	/// `EFF021`: the arguments, functions given with undeclared effects on
+	/// their parameters among them.
+	Given(Vec<Argument>),
 }
 
 /// What an effect may assign, for the references held across it.
@@ -1965,7 +1960,14 @@ impl Walker<'_> {
 				});
 				let used = match info.callee {
 					_ if !lambda_given => Vec::new(),
-					Callee::Function(declaration) => self.module_values_used(declaration),
+					Callee::Function(declaration) => match self.module_values_used(declaration) {
+						Some(used) => used.to_vec(),
+						None => {
+							let site = ModuleValuesSite::Given(info.arguments.clone());
+							self.defer_module_values_check(n, &name, declaration, site);
+							Vec::new()
+						}
+					},
 					_ => self.external_module_values(callee),
 				};
 				paths.extend(self.lambda_argument_effects(&info.arguments, &used));
@@ -2472,7 +2474,7 @@ impl Walker<'_> {
 		// po-12: `ps.deleteWhere((person) => person.age < ana.age)`)
 		// what the callee uses besides its arguments, once a function given
 		// to it changes something
-		let mut callee_uses: Option<Vec<PlaceId>> = None;
+		let mut callee_uses: Option<(Vec<PlaceId>, Option<NodeId>)> = None;
 		for &argument in &used {
 			let mut lambda = self.strip_groups(argument);
 			let named = matches!(self.view(lambda), View::Name(_));
@@ -2504,7 +2506,7 @@ impl Walker<'_> {
 			// arguments, the places the call changes, what the callee captures
 			// and the module-level values it uses
 			if !changes.is_empty() {
-				let uses = match &callee_uses {
+				let (uses, open) = match &callee_uses {
 					Some(uses) => uses.clone(),
 					None => {
 						let uses = self.callee_uses(kind, callee_node, changed);
@@ -2531,26 +2533,21 @@ impl Walker<'_> {
 				for place in uses {
 					others.push((place, self.place_text(place)));
 				}
-				let overlap = changes.iter().find_map(|&change| {
-					others
-						.iter()
-						.find(|(place, _)| self.may_overlap(change, *place))
-						.map(|(_, text)| (change, text.clone()))
-				});
-				if let Some((change, other)) = overlap {
-					let function = if named {
-						format!("`{}`", self.tree.text(argument.index()))
-					} else {
-						"the function written here".to_string()
-					};
-					let changed_text = self.place_text(change);
-					let message = format!(
-						"{function}, given to `{callee}`, changes `{changed_text}`, and `{callee}` also uses `{other}`: change `{changed_text}` after the call instead"
-					);
-					let diagnostic =
-						self.diagnostic(&crate::diagnostics::codes::advanced::REF013, n, message);
+				let function = if named {
+					format!("`{}`", self.tree.text(argument.index()))
+				} else {
+					"the function written here".to_string()
+				};
+				if let Some(diagnostic) =
+					self.given_function_overlap(n, callee, &function, &changes, &others)
+				{
 					self.report_flow(diagnostic);
 					return;
+				}
+				// the module-level values of a callee in this recursion group
+				if let Some(declaration) = open {
+					let site = ModuleValuesSite::Changes(function, changes.clone());
+					self.defer_module_values_check(n, callee, declaration, site);
 				}
 			}
 			if changed.is_empty() {
@@ -2639,6 +2636,28 @@ impl Walker<'_> {
 		}
 	}
 
+	/// `REF013` for a function given to `callee` that changes what the callee
+	/// also uses (`others`, with their text).
+	fn given_function_overlap(
+		&self,
+		n: NodeId,
+		callee: &str,
+		function: &str,
+		changes: &[PlaceId],
+		others: &[(PlaceId, String)],
+	) -> Option<Diagnostic> {
+		let (change, other) = changes.iter().find_map(|&change| {
+			(others.iter())
+				.find(|(place, _)| self.may_overlap(change, *place))
+				.map(|(_, text)| (change, text))
+		})?;
+		let changed_text = self.place_text(change);
+		let message = format!(
+			"{function}, given to `{callee}`, changes `{changed_text}`, and `{callee}` also uses `{other}`: change `{changed_text}` after the call instead"
+		);
+		Some(self.diagnostic(&crate::diagnostics::codes::advanced::REF013, n, message))
+	}
+
 	/// `REF013` for an argument that a callee of this file changes, while
 	/// the callee also reads a module-level value it may designate
 	/// (reference-checking.md, "Arguments that alias").
@@ -2653,43 +2672,50 @@ impl Walker<'_> {
 		let Some(changed) = self.changed_arguments(changed, arguments) else {
 			return;
 		};
-		let read = self.module_values_used(declaration);
-		self.report_read_aliasing(n, callee, &changed, read);
+		let Some(read) = self.module_values_used(declaration) else {
+			let site = ModuleValuesSite::Read(changed);
+			return self.defer_module_values_check(n, callee, declaration, site);
+		};
+		if let Some(diagnostic) = self.read_aliasing(n, callee, &changed, &read) {
+			self.report_flow(diagnostic);
+		}
 	}
 
 	/// The module-level `mutable` values the function declared at
 	/// `declaration` uses, directly or through the functions it calls (a
-	/// fact published in the file's interface): the union of what each
-	/// function it reaches names (`function_module_uses`), kept once every
-	/// one of them is analyzed.
-	pub(crate) fn module_values_used(&mut self, declaration: NodeId) -> Vec<SymbolId> {
-		let mut values = Vec::new();
-		let mut analyzing: Option<(usize, SymbolId)> = None;
-		let mut lowest = |found: Option<(usize, SymbolId)>| {
-			if found.is_some_and(|(level, _)| analyzing.is_none_or(|(lowest, _)| level < lowest)) {
-				analyzing = found;
-			}
+	/// fact published in the file's interface), once final: `None` while a
+	/// function it reaches is still analyzed (a call into the caller's own
+	/// recursion group), whose names are not all resolved yet; that one is
+	/// kept as a mark, valid while it is analyzed.
+	pub(crate) fn module_values_used(&mut self, declaration: NodeId) -> Option<Arc<[SymbolId]>> {
+		if let Some(values) = self.module_values_final.get(&declaration) {
+			return Some(Arc::clone(values));
+		}
+		let analyzing = |w: &Self, &(level, symbol): &(usize, SymbolId)| {
+			!w.module_values_ended && w.decl_stack.get(level) == Some(&symbol)
 		};
+		if (self.module_values_open.get(&declaration)).is_some_and(|mark| analyzing(self, mark)) {
+			return None;
+		}
+		let mut values = Vec::new();
 		let mut seen = rustc_hash::FxHashSet::from_iter([declaration]);
 		let mut work = vec![declaration];
 		while let Some(function) = work.pop() {
-			if let Some(reached) = self.module_values_reached.get(&function)
-				&& reached
-					.analyzing
-					.is_none_or(|(level, symbol)| self.decl_stack.get(level) == Some(&symbol))
-			{
-				values.extend_from_slice(&reached.values);
-				lowest(reached.analyzing);
+			if let Some(reached) = self.module_values_final.get(&function) {
+				values.extend_from_slice(reached);
 				continue;
 			}
-			// a function being analyzed (a recursive call): what it and the
-			// functions analyzed from it have named so far
-			if !self.function_module_uses(function) {
-				let symbol = self.a.symbols.symbol_of_decl(function);
-				let level = (self.decl_stack.iter()).position(|&entry| Some(entry) == symbol);
-				lowest(level.zip(symbol));
-				continue;
+			let symbol = self.a.symbols.symbol_of_decl(function);
+			let done =
+				symbol.is_some_and(|symbol| self.a.symbols.symbol(symbol).state == DeclState::Done);
+			if let Some(symbol) = symbol.filter(|_| !done && !self.module_values_ended) {
+				// a function never analyzed has no position: never final
+				let level = (self.decl_stack.iter()).position(|&entry| entry == symbol);
+				self.module_values_open
+					.insert(declaration, (level.unwrap_or(usize::MAX), symbol));
+				return None;
 			}
+			self.function_module_uses(function);
 			let uses = &self.module_uses[&function];
 			values.extend_from_slice(&uses.values);
 			work.extend(
@@ -2701,40 +2727,20 @@ impl Walker<'_> {
 		}
 		values.sort_unstable();
 		values.dedup();
-		let reached = ReachedValues {
-			values: values.clone(),
-			analyzing,
-		};
-		self.module_values_reached.insert(declaration, reached);
-		if let Some((level, _)) = analyzing {
-			for &symbol in &self.decl_stack[level..] {
-				let function = self.a.symbols.symbol(symbol).decl_node;
-				values.extend(
-					self.module_names
-						.get(&function)
-						.into_iter()
-						.flat_map(|names| &names.values),
-				);
-			}
-			values.sort_unstable();
-			values.dedup();
-		}
-		values
+		let values: Arc<[SymbolId]> = values.into();
+		self.module_values_final
+			.insert(declaration, Arc::clone(&values));
+		Some(values)
 	}
 
 	/// What the function declared at `function` names, its nested functions
-	/// included (`Walker::module_uses`), from a walk of its tree once it is
-	/// analyzed: the module-level `mutable` values (those another file's
-	/// functions it calls use, from their interface), and the functions of
-	/// this file it calls. `false` while it isn't analyzed yet.
-	fn function_module_uses(&mut self, function: NodeId) -> bool {
+	/// included (`Walker::module_uses`), from a walk of its tree: the
+	/// module-level `mutable` values (those another file's functions it
+	/// calls use, from their interface), and the functions of this file it
+	/// calls. Kept once it is analyzed.
+	fn function_module_uses(&mut self, function: NodeId) {
 		if self.module_uses.contains_key(&function) {
-			return true;
-		}
-		let analyzed = (self.a.symbols.symbol_of_decl(function))
-			.is_some_and(|symbol| self.a.symbols.symbol(symbol).state == DeclState::Done);
-		if !analyzed {
-			return false;
+			return;
 		}
 		let mut resolutions = Vec::new();
 		let mut stack = vec![function];
@@ -2750,56 +2756,122 @@ impl Walker<'_> {
 		let (values, callees) = self.module_uses_of(resolutions);
 		self.module_uses
 			.insert(function, ModuleUses { values, callees });
-		true
 	}
 
-	/// Records a name resolved in the function being analyzed (the innermost
-	/// on `decl_stack`), when it may designate a module-level value or a
-	/// function, with the values it reaches: what a call of a function being
-	/// analyzed may use (`module_values_used`).
-	pub(crate) fn record_module_name(&mut self, resolution: Resolution) {
-		let named = match resolution {
-			Resolution::Local(symbol) => matches!(
-				self.a.symbols.symbol(symbol).kind,
-				SymbolKind::Mutable | SymbolKind::Function
-			),
-			Resolution::External(_) => true,
-			_ => false,
-		};
-		let Some(function) = named.then(|| self.analyzed_function()).flatten() else {
-			return;
-		};
-		let names = self.module_names.entry(function).or_default();
-		if !names.resolutions.insert(resolution) {
-			return;
-		}
-		let (mut values, callees) = self.module_uses_of(vec![resolution]);
-		for callee in callees {
-			if self.function_module_uses(callee) {
-				values.extend(self.module_values_used(callee));
+	/// Checks the calls into a recursion group with the final sets, once
+	/// every function of the file is analyzed (`ModuleValuesSite`).
+	pub(crate) fn finish_module_values(&mut self) {
+		self.module_values_ended = true;
+		for ((call, _), (callee, declaration, site)) in std::mem::take(&mut self.module_obligations)
+		{
+			let used = self.module_values_used(declaration).unwrap_or_default();
+			let diagnostic = match site {
+				ModuleValuesSite::Read(changed) => {
+					self.read_aliasing(call, &callee, &changed, &used)
+				}
+				ModuleValuesSite::Changes(function, changes) => {
+					let places: Vec<PlaceId> = used
+						.iter()
+						.flat_map(|&value| self.symbol_places(value))
+						.collect();
+					let uses: Vec<(PlaceId, String)> = places
+						.into_iter()
+						.map(|place| (place, self.place_text(place)))
+						.collect();
+					self.given_function_overlap(call, &callee, &function, &changes, &uses)
+				}
+				ModuleValuesSite::Given(arguments) => {
+					self.recursive_given_effects(call, &callee, &arguments, &used)
+				}
+			};
+			// what the call already broke there is reported once
+			let reported = |old: &Diagnostic, new: &Diagnostic| {
+				std::ptr::eq(old.code, new.code) && old.location == new.location
+			};
+			if let Some(diagnostic) = diagnostic
+				&& !self.output.iter().any(|old| reported(old, &diagnostic))
+			{
+				self.report(diagnostic);
 			}
 		}
-		let names = self.module_names.entry(function).or_default();
-		names.values.extend(values);
 	}
 
-	/// The innermost function being analyzed, by declaration.
-	fn analyzed_function(&self) -> Option<NodeId> {
-		(self.decl_stack.iter().rev())
-			.find(|&&symbol| self.a.symbols.symbol(symbol).kind == SymbolKind::Function)
-			.map(|&symbol| self.a.symbols.symbol(symbol).decl_node)
-	}
-
-	/// A function analyzed: what it reached stays reached by the function
-	/// whose analysis led to it (it names it), while that one is analyzed.
-	pub(crate) fn module_function_analyzed(&mut self, function: NodeId) {
-		let Some(names) = self.module_names.remove(&function) else {
-			return;
-		};
-		if let Some(parent) = self.analyzed_function() {
-			let parent = self.module_names.entry(parent).or_default();
-			parent.values.extend(names.values);
+	/// Records a check for when the walk of the file ends: one per call
+	/// and kind of check, from the last walk of the call (a loop body is
+	/// walked again with its joined state); none from a quiet walk.
+	fn defer_module_values_check(
+		&mut self,
+		call: NodeId,
+		callee: &str,
+		declaration: NodeId,
+		site: ModuleValuesSite,
+	) {
+		if self.quiet == 0 {
+			let key = (call, std::mem::discriminant(&site));
+			(self.module_obligations).insert(key, (callee.to_string(), declaration, site));
 		}
+	}
+
+	/// `EFF021`: a function given to a call into a recursion group that uses
+	/// a module-level value the function may receive and change, which its
+	/// type doesn't declare (decided by Fable, 2026-12-09).
+	fn recursive_given_effects(
+		&mut self,
+		call: NodeId,
+		callee: &str,
+		arguments: &[Argument],
+		used: &[SymbolId],
+	) -> Option<Diagnostic> {
+		for argument in arguments {
+			let paths = self.lambda_argument_effects(std::slice::from_ref(argument), used);
+			let reached =
+				paths
+					.iter()
+					.find_map(|&(path, _)| match self.s.types.path_data(path).0.root {
+						PathRoot::ModuleValue(key) => self.module_values.get(&key).copied(),
+						_ => None,
+					});
+			let (Some(value), Argument::Given(given)) = (reached, argument) else {
+				continue;
+			};
+			let lambda = self.strip_groups(*given);
+			let name = self
+				.s
+				.types
+				.syms
+				.resolve(self.a.symbols.symbol(value).name)
+				.to_string();
+			let example = self.lambda_changes_text(lambda);
+			let message = format!(
+				"`{callee}` is recursive and uses `{name}`, which the function given to it may change: declare what that function changes in its type, ex: `mutates {example}`"
+			);
+			return Some(self.diagnostic(&EFF021, call, message));
+		}
+		None
+	}
+
+	/// What a function literal changes of its parameters, for a message:
+	/// `lists.other`.
+	fn lambda_changes_text(&self, lambda: NodeId) -> String {
+		let names: Vec<String> = (self.a.function(lambda).into_iter())
+			.flat_map(|function| &function.params)
+			.map(|param| {
+				self.s
+					.types
+					.syms
+					.resolve(self.a.symbols.symbol(param.symbol).name)
+					.to_string()
+			})
+			.collect();
+		let Some(&(inferred, _)) = self.lambda_effects.get(&lambda) else {
+			return String::new();
+		};
+		let paths = self.s.types.effect_paths(inferred).into_iter();
+		let name = |index: u16| names.get(index as usize).cloned();
+		let texts: Vec<String> = paths
+			.map(|(path, _)| path_text(&self.s.types, path, &name))
+			.collect();
+		texts.join(", ")
 	}
 
 	/// The module-level `mutable` values and the functions of this file
@@ -2859,16 +2931,21 @@ impl Walker<'_> {
 	/// What a callee uses besides its arguments: the places the call changes,
 	/// what a local callee captures, and the module-level values it uses
 	/// (through the interface for a function of another file).
+	/// The declaration of a callee whose module-level values aren't final
+	/// yet comes back too (`module_values_used`).
 	fn callee_uses(
 		&mut self,
 		kind: Callee,
 		callee: NodeId,
 		changed: &[(PlaceId, bool, Option<NodeId>)],
-	) -> Vec<PlaceId> {
+	) -> (Vec<PlaceId>, Option<NodeId>) {
 		let mut places: Vec<PlaceId> = changed.iter().map(|&(place, _, _)| place).collect();
+		let mut open = None;
 		let symbols = match kind {
 			Callee::Function(declaration) => {
-				let mut symbols = self.module_values_used(declaration);
+				let used = self.module_values_used(declaration);
+				open = used.is_none().then_some(declaration);
+				let mut symbols = used.as_deref().unwrap_or_default().to_vec();
 				if let Some(info) = self.a.functions.get(&declaration) {
 					symbols.extend(info.captures.iter().copied());
 				}
@@ -2880,7 +2957,7 @@ impl Walker<'_> {
 		for symbol in symbols {
 			places.extend(self.symbol_places(symbol));
 		}
-		places
+		(places, open)
 	}
 
 	/// The captured places a function literal given to the call `n` changes,
@@ -2947,7 +3024,9 @@ impl Walker<'_> {
 			return;
 		};
 		let read = self.external_module_values(callee);
-		self.report_read_aliasing(n, name, &changed, read);
+		if let Some(diagnostic) = self.read_aliasing(n, name, &changed, &read) {
+			self.report_flow(diagnostic);
+		}
 	}
 
 	/// The module-level `mutable` values a function of another file uses,
@@ -3002,14 +3081,14 @@ impl Walker<'_> {
 
 	/// `REF013` when a changed argument may overlap a module-level value
 	/// the callee reads.
-	fn report_read_aliasing(
+	fn read_aliasing(
 		&mut self,
 		n: NodeId,
 		callee: &str,
 		changed: &[(PlaceId, bool, Option<NodeId>)],
-		read: Vec<SymbolId>,
-	) {
-		for symbol in read {
+		read: &[SymbolId],
+	) -> Option<Diagnostic> {
+		for &symbol in read {
 			let module_places = self.symbol_places(symbol);
 			for &(place, _, _) in changed {
 				if !module_places
@@ -3028,12 +3107,14 @@ impl Walker<'_> {
 					"`{callee}` changes `{}`, and also reads `{name}`, which it may designate: pass a copy, or let `{callee}` use `{name}` directly",
 					self.place_text(place)
 				);
-				let diagnostic =
-					self.diagnostic(&crate::diagnostics::codes::advanced::REF013, n, message);
-				self.report_flow(diagnostic);
-				return;
+				return Some(self.diagnostic(
+					&crate::diagnostics::codes::advanced::REF013,
+					n,
+					message,
+				));
 			}
 		}
+		None
 	}
 
 	/// Whether a symbol is declared outside every function of the file.

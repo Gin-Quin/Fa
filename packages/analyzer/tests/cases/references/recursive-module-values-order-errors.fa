@@ -1,0 +1,73 @@
+-- recursive-module-values-errors.fa with its top-level calls in the other order, so its functions are analyzed in another order: the same diagnostics. The module-level values a recursion group uses are read only once the group is analyzed: a call into the caller's own group is checked with them when the file ends, whatever the order the functions are analyzed in, and a function given to it with undeclared effects on its parameters is refused when the group uses a value it may receive (EFF021, decided by Fable, 2026-12-09)
+type Lists = { text: Array<Integer>, other: Array<Integer> }
+type Plain = (lists: Lists) => Void
+mutable shared = Lists { text = [1], other = [2] }
+-- `shared` is named after the recursive call
+function passes = (action: Plain, depth: Integer): Void => {
+	if depth > 0 {
+		passes((lists) => { lists.other.clear() }, depth - 1) -- error: EFF021
+	}
+	action(shared)
+}
+-- through a second function of the group, analyzed from a lower one
+mutable second = Lists { text = [1], other = [2] }
+function lowest = (action: Plain, depth: Integer): Void => {
+	action(second)
+	if depth > 0 {
+		middle(action, depth)
+	}
+}
+function middle = (action: Plain, depth: Integer): Void => {
+	lowest(action, depth - 1)
+	if depth > 1 {
+		finished((lists) => { lists.other.clear() }, depth - 1) -- error: EFF021
+	}
+}
+function finished = (action: Plain, depth: Integer): Void => {
+	if depth > 0 {
+		middle(action, depth)
+	}
+}
+-- a recursive call that changes a module-level value the group reads,
+-- inside a loop
+mutable cache: Array<Integer> = [1]
+function reads = (items: Array<Integer>, count: Integer): Void mutates items => {
+	for _index in 0..count {
+		reads(cache, 0) -- error: EFF001 REF013
+	}
+	items.push(cache.length)
+}
+-- the twins, accepted: the effects declared in the function type, a group
+-- that uses no module-level value, a forwarded parameter
+type Clearing = (lists: Lists) => Void mutates lists
+mutable third = Lists { text = [1], other = [2] }
+function declaredPasses = (action: Clearing, depth: Integer): Void mutates third => {
+	if depth > 0 {
+		declaredPasses((lists) => { lists.other.clear() }, depth - 1)
+	}
+	action(third)
+}
+function walk = (action: Plain, depth: Integer): Void => {
+	if depth > 0 {
+		step(depth)
+	}
+	action(Lists { text = [3], other = [4] })
+}
+function step = (depth: Integer): Void => {
+	walk((lists) => { lists.other.clear() }, depth - 1)
+}
+function fill = (items: Array<Integer>, count: Integer): Void mutates items => {
+	if count > 0 {
+		items.push(count)
+		fill(items, count - 1)
+	}
+	items.push(cache.length)
+}
+mutable local: Array<Integer> = []
+console.log(local.length)
+fill(local, 2)
+walk((lists) => { console.log(lists.text.length) }, 1)
+declaredPasses((lists) => { console.log(lists.other.length) }, 1)
+reads(local, 1)
+lowest((lists) => { console.log(lists.other.length) }, 0)
+passes((lists) => { console.log(lists.other.length) }, 0)

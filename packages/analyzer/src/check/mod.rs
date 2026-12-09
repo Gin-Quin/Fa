@@ -605,12 +605,19 @@ pub struct Walker<'s> {
 	/// `mutable` values and the functions of the file it calls, by
 	/// declaration (`Walker::function_module_uses`).
 	pub(crate) module_uses: FxHashMap<NodeId, effects::ModuleUses>,
-	/// The names that may designate a module-level value or a function,
-	/// resolved in each function while it is analyzed, by declaration
-	/// (`Walker::record_module_name`).
-	pub(crate) module_names: FxHashMap<NodeId, effects::NamesWhileAnalyzed>,
-	/// `Walker::module_values_used` of each function.
-	pub(crate) module_values_reached: FxHashMap<NodeId, effects::ReachedValues>,
+	/// `Walker::module_values_used` of each function whose set is final.
+	pub(crate) module_values_final: FxHashMap<NodeId, std::sync::Arc<[SymbolId]>>,
+	/// The functions known to reach one still analyzed: its position on
+	/// `decl_stack` and its symbol (`Walker::module_values_used`).
+	pub(crate) module_values_open: FxHashMap<NodeId, (usize, SymbolId)>,
+	/// The calls into a recursion group checked when the walk of the file
+	/// ends (`Walker::finish_module_values`), by call and kind (the callee's
+	/// name and declaration, the site), which sets `module_values_ended`.
+	pub(crate) module_obligations: FxHashMap<
+		(NodeId, std::mem::Discriminant<effects::ModuleValuesSite>),
+		(String, NodeId, effects::ModuleValuesSite),
+	>,
+	pub(crate) module_values_ended: bool,
 	/// The callee and its parameter that keep the argument being escaped,
 	/// named by the diagnostics of escaping closures (`callbacks.rs`).
 	pub(crate) kept_by: Option<String>,
@@ -882,8 +889,10 @@ pub fn analyze(session: &mut Session, file: FileId) {
 		result_borrows: FxHashMap::default(),
 		ending_parameters: rustc_hash::FxHashSet::default(),
 		module_uses: FxHashMap::default(),
-		module_names: FxHashMap::default(),
-		module_values_reached: FxHashMap::default(),
+		module_values_final: FxHashMap::default(),
+		module_values_open: FxHashMap::default(),
+		module_obligations: FxHashMap::default(),
+		module_values_ended: false,
 		kept_by: None,
 		failure_fix: None,
 		recursive_arguments: Vec::new(),
@@ -932,6 +941,8 @@ pub fn analyze(session: &mut Session, file: FileId) {
 	if root.index() < walker.tree.nodes.len() {
 		walker.start_modules(root);
 		walker.check_stmt(root);
+		// the calls into recursion groups, with the final sets (effects.rs)
+		walker.finish_module_values();
 		walker.finish_modules(root);
 		// the async summaries, settled (tasks.rs)
 		walker.finish_tasks(root);
@@ -1755,13 +1766,8 @@ impl Walker<'_> {
 		self.decl_stack.pop();
 		let symbol_data = self.a.symbols.symbol_mut(symbol);
 		symbol_data.state = DeclState::Done;
-		let function = symbol_data.kind == crate::symbols::SymbolKind::Function;
 		if symbol_data.ty.is_unset() {
 			symbol_data.ty = TypeId::UNKNOWN;
-		}
-		// what it reaches stays reached by the function being analyzed
-		if function {
-			self.module_function_analyzed(n);
 		}
 		// other files may read it while this one is analyzed (modules.rs)
 		self.publish(symbol);
@@ -1871,7 +1877,6 @@ impl Walker<'_> {
 		if let Some(slot) = self.a.resolutions.get_mut(n.index()) {
 			*slot = resolution;
 		}
-		self.record_module_name(resolution);
 	}
 
 	/// Records a use of a local (`W-DECL-2`, `unused.rs`).

@@ -1,0 +1,30 @@
+-- A task cancelled through the place that holds it: the error of its
+-- `await` must be handled (`cancel-through-element.fa`)
+async function work = (): Integer => 1
+
+mutable workers: Array<Task<Integer>> = []
+
+function stop = () => {
+	if workers.length > 0 {
+		workers[0].cancel()
+	}
+}
+
+type Holder = { task: Task<Integer> }
+
+async function fromElement = (): Integer mutates workers => {
+	workers.push(start work())
+	stop()
+	let task = workers.pop()
+	if task is not none {
+		return await task -- error: E-ERR-3
+	}
+	0
+}
+
+async function fromField = (): Integer => {
+	let holder = Holder { task = start work() }
+	holder.task.cancel()
+	let task = holder.task
+	await task -- error: E-ERR-3
+}

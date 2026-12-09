@@ -59,6 +59,21 @@ async function maybe = (waits: Boolean) mutates count => {
 	console.log("maybe wrote")
 }
 
+-- an `async` function that loops and never waits, awaited at once
+async function looping = () mutates count => {
+	for round in 0..2 {
+		count += 100000
+	}
+	console.log("looping wrote")
+}
+
+async function direct = () mutates count => {
+	await start maybe(false)
+	console.log("after maybe")
+	await start looping()
+	console.log("after looping")
+}
+
 -- a function that never waits: its `await` doesn't flush, its end does
 -- when it is started
 async function inner = () mutates count => {
@@ -85,8 +100,7 @@ export async function = () => {
 	await outer()
 	let started = start outer()
 	await started
-	await start maybe(false)
-	console.log("after maybe")
+	await direct()
 	await maybe(true)
 	console.log("end")
 }
@@ -117,8 +131,10 @@ export async function = () => {
 -- prints: outer after inner
 -- prints: count 4114
 -- prints: maybe wrote
--- prints: count 14114
 -- prints: after maybe
--- prints: count 24114
+-- prints: looping wrote
+-- prints: count 214114
+-- prints: after looping
+-- prints: count 224114
 -- prints: maybe wrote
 -- prints: end

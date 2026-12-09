@@ -4783,3 +4783,7 @@ Natively, the read of a `derived` value (`derived_read`, `lower/reactivity.rs`) 
 
 - **The receiver of `a?.method(…)` is read as that of `a.method(…)`** (`callee_access`, `check/pools.rs`): its places, its `EFF007` and its effects, for a method of the program and a built-in one. Its type is the payload's for any method of a `?.` chain (`Box`, not `Box?`, for `a?.method` and `a?.b.method`), so a method of another file reads `mutates self` on the same type as in one file. A receiver of `?.` may designate nothing (`REF022` is not reported for it): the call doesn't run then.
 - **Inside a generic body, its own type parameters stand for themselves** in the check of written types (`check_written_types`, `check/structural.rs`): only a free parameter (`free_params`, one the call left unbound) leaves a type unsettled. `replace<Item?>(cell, none)` on a `Cell<Item>` is `STR004`, as `replace<Point?>` on a `Cell<Point>`.
+
+## `value is A | B` tests its alternatives one by one natively (native-union-is-alternatives, 2026-12-09)
+
+The analyzer types the pattern `A | B` of an `is` as its test (`Boolean`, `pattern_test` in `check/ops.rs`), not as a union type: natively, `is_test` (`lower/mod.rs`) is the disjunction of the tests of the alternatives for every subject, a union value included, as `when` arms of alternatives already were.

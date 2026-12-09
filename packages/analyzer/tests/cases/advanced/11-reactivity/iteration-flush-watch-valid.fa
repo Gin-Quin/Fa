@@ -1,0 +1,17 @@
+-- A flush point inside a loop whose `watch` blocks don't change the
+-- collection iterated: the loop goes on.
+state count = 0
+state seen = 0
+watch { seen = count }
+export async function = () => {
+	state words = ["first", "second"]
+	for word in words {
+		count = count + word.length
+		await std.time.sleep(1)
+		console.log("word {word.length}")
+	}
+	console.log("seen {seen}")
+}
+-- prints: word 5
+-- prints: word 6
+-- prints: seen 11

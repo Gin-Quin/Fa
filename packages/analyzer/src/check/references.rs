@@ -26,7 +26,7 @@ use crate::check::Walker;
 use crate::check::effects::Assigns;
 use crate::check::tasks::Condition;
 use crate::diagnostics::codes::advanced::{
-	REF001, REF002, REF003, REF004, REF005, REF006, REF007, REF011, REF022, REF023,
+	REF001, REF002, REF003, REF004, REF005, REF006, REF007, REF011, REF012, REF022, REF023,
 };
 use crate::flow::Step;
 use crate::flow::refs::RefState;
@@ -2928,8 +2928,17 @@ impl Walker<'_> {
 	}
 
 	/// A flush point `n` runs the `watch` blocks: the valid references are
-	/// marked, and a read of one is a conditional `REF001`.
+	/// marked, and a read of one is a conditional `REF001`; a loop over a
+	/// collection they may change is a conditional `REF012`.
 	pub(crate) fn mark_flushed_references(&mut self, n: NodeId) {
+		for collection in self.body.flow.iterating.clone() {
+			let what = self.place_text(collection);
+			let message = format!(
+				"the `watch` blocks that may run here change `{what}` while the loop iterates over it: apply the change after the loop"
+			);
+			let diagnostic = self.diagnostic(&REF012, n, message);
+			self.report_when(None, diagnostic, Some(Condition::Iterated(collection)));
+		}
 		for (symbol, state) in self.body.flow.refs.clone() {
 			let current = self.facts.refs.get(state).clone();
 			if current.invalidated.is_none() && current.flushed.is_none() {

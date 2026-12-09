@@ -1796,6 +1796,11 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	/// An awaited or started call of a function (`calls.rs`), with its
 	/// arguments: its async instance, or `None` for a plain call.
 	/// Whether the call `node` is started (its task may outlive the frame).
+	/// The mode of a call started lazily: `MODE_VIEWS` when it lent a view.
+	fn started_mode(&mut self, node: NodeId) -> u64 {
+		MODE_LAZY | MODE_STARTED | (MODE_VIEWS * u64::from(self.tasks.views.remove(&node)))
+	}
+
 	pub(crate) fn is_started_call(&self, node: NodeId) -> bool {
 		matches!(
 			self.tasks.call_modes.get(&node),
@@ -1875,9 +1880,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					} else if detached {
 						MODE_LAZY | MODE_OWNS
 					} else {
-						MODE_LAZY
-							| MODE_STARTED
-							| MODE_VIEWS * u64::from(this.tasks.views.remove(&node))
+						this.started_mode(node)
 					};
 					let frame = this.call_async(instance, arguments, mode)?;
 					if !immediate {
@@ -3836,9 +3839,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				let mode = if immediate {
 					0
 				} else {
-					MODE_LAZY
-						| MODE_STARTED
-						| MODE_VIEWS * u64::from(self.tasks.views.remove(&node))
+					self.started_mode(node)
 				};
 				arguments.push(self.context.i32_type().const_int(mode, false).into());
 				let call = self

@@ -30,10 +30,18 @@ import { faStop } from "./stops.js";
 /**
  * The reactive state of the thread: the observer being computed, the
  * pending watch blocks, whether they are running, the sequence of the
- * watch blocks (their declaration order).
- * @type {{ observer: FaObserver | null, pending: FaWatchNode[], flushing: boolean, sequence: number }}
+ * watch blocks (their declaration order), and `faFlush` once a watch block
+ * exists (for the flush of an `await` and of a task's end, which programs
+ * without watch blocks don't carry).
+ * @type {{ observer: FaObserver | null, pending: FaWatchNode[], flushing: boolean, sequence: number, flush: (() => void) | null }}
  */
-export const faReactive = { observer: null, pending: [], flushing: false, sequence: 0 };
+export const faReactive = {
+	observer: null,
+	pending: [],
+	flushing: false,
+	sequence: 0,
+	flush: null,
+};
 
 /**
  * @typedef {FaDerivedNode | FaWatchNode} FaObserver
@@ -456,13 +464,14 @@ export function faRunWatch(node) {
 	}
 }
 
-// @fa-helper faWatch deps: faReactive FaWatchNode faRunWatch
+// @fa-helper faWatch deps: faReactive FaWatchNode faRunWatch faFlush
 /**
  * A `watch` block: runs at once, and again after a value it read changed.
  * @param {() => unknown} run the body; it may return its cleanup
  * @returns {FaWatchNode}
  */
 export function faWatch(run) {
+	faReactive.flush = faFlush;
 	faReactive.sequence += 1;
 	const node = new FaWatchNode(run, faReactive.sequence);
 	faRunWatch(node);
@@ -527,4 +536,18 @@ export function faFlush() {
 	} finally {
 		faReactive.flushing = false;
 	}
+}
+
+// @fa-helper faFlushed deps: faReactive
+/**
+ * Runs the pending watch blocks, when the program has watch blocks, and
+ * gives `value` back: an `await` in an async instance, at any depth (the
+ * value of an awaited call, the task awaited, the last argument of a wait).
+ * @template T
+ * @param {T} [value]
+ * @returns {T | undefined}
+ */
+export function faFlushed(value) {
+	faReactive.flush?.();
+	return value;
 }

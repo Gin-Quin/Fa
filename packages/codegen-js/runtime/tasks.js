@@ -31,6 +31,7 @@
 import { FaGuard } from "./concurrency.js";
 import { FaError } from "./errors.js";
 import { faExit, faIsError, faReport, faWriteError } from "./main.js";
+import { faReactive } from "./reactive.js";
 import { faStop } from "./stops.js";
 
 // @fa-helper faSched
@@ -315,9 +316,10 @@ export function faFatal(exception) {
 	faExit(faReport(exception));
 }
 
-// @fa-helper faSettle deps: faCancelSignal faIsError faFatal faEnd
+// @fa-helper faSettle deps: faCancelSignal faIsError faFatal faEnd faReactive
 /**
- * The body of a task ended, with a value or an exception.
+ * The body of a task ended, with a value or an exception: the pending
+ * watch blocks run (a task that ends flushes), then its end.
  * @param {FaTask} task
  * @param {any} outcome
  * @param {boolean} thrown
@@ -336,6 +338,7 @@ export function faSettle(task, outcome, thrown) {
 	if (task.state !== 0) {
 		return;
 	}
+	faReactive.flush?.();
 	task.state = 1;
 	if (thrown) {
 		task.failed = true;

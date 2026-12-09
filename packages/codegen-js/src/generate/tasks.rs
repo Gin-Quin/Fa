@@ -822,7 +822,8 @@ impl Generator<'_> {
 
 	// ── await ────────────────────────────────────────────────────────────
 
-	/// `await operand`.
+	/// `await operand`. In an async instance, the pending `watch` blocks run
+	/// (`faFlushed`) before each wait: of a task, or of a primitive.
 	pub(crate) fn await_expr(&mut self, n: NodeId, operand: NodeId) -> Expr {
 		let Some(info) = self.analysis.awaits.get(&n).cloned() else {
 			return self.expr(operand);
@@ -851,7 +852,8 @@ impl Generator<'_> {
 				let task = self.expr(operand);
 				if asynchronous {
 					let helper = self.helper("faJoin");
-					let call = js::call(helper, &["$task".to_string(), task.text]);
+					let flushed = js::call(self.helper("faFlushed"), &[task.text]);
+					let call = js::call(helper, &["$task".to_string(), flushed.text]);
 					Expr::new(format!("await {}", call.text), Prec::Unary)
 				} else {
 					let helper = self.helper("faResult");
@@ -872,7 +874,16 @@ impl Generator<'_> {
 			.call(call)
 			.map(|info| info.arguments.clone())
 			.unwrap_or_default();
-		let awaited = |helper: &str, values: Vec<String>| {
+		// the pending `watch` blocks run after the arguments, before the wait
+		let flush = asynchronous.then(|| self.helper("faFlushed"));
+		let flushed = |value: String| match flush {
+			Some(flush) => js::call(flush, &[value]).text,
+			None => value,
+		};
+		let awaited = |helper: &str, mut values: Vec<String>| {
+			if let Some(last) = values.pop() {
+				values.push(flushed(last));
+			}
 			let call = js::call(helper, &values);
 			Expr::new(format!("await {}", call.text), Prec::Unary)
 		};
@@ -935,11 +946,16 @@ impl Generator<'_> {
 				};
 				let mut quick = vec![receiver.text.clone()];
 				quick.extend(values.iter().cloned());
+				let last = quick.pop().map(flushed);
+				quick.extend(last);
 				let quick = js::call(now, &quick);
 				let mut all = vec!["$task".to_string(), receiver.text];
 				all.extend(values);
 				all.push(location);
-				let slow = awaited(helper, all);
+				let slow = Expr::new(
+					format!("await {}", js::call(helper, &all).text),
+					Prec::Unary,
+				);
 				let result = if name == "Channel.send" {
 					// `faSendNow` gives whether it was sent
 					Expr::new(format!("{} || {}", quick.text, slow.at(Prec::Or)), Prec::Or)
@@ -978,7 +994,12 @@ impl Generator<'_> {
 				}
 				awaited(helper, all)
 			}
-			// a worker's calls run on the caller's thread (D31)
+			// a worker's calls run on the caller's thread (D31): flushed
+			// when they return
+			_ if asynchronous => {
+				let value = self.expr(call);
+				js::call(self.helper("faFlushed"), &[value.text])
+			}
 			_ => self.expr(call),
 		}
 	}

@@ -238,8 +238,8 @@ impl Walker<'_> {
 		}
 	}
 
-	/// The kinds of `place` and of what it may designate, each place
-	/// classified once (`reactive_places`).
+	/// The kinds of `place`, and the changes (not `DERIVED`, `UNIQUE`) of what
+	/// it may designate, each place classified once (`reactive_places`).
 	fn place_kinds(&mut self, place: PlaceId) -> u8 {
 		let mut places: SmallVec<[PlaceId; 2]> = SmallVec::from_slice(&[place]);
 		let (mut next, mut kinds) = (0, 0);
@@ -262,7 +262,7 @@ impl Walker<'_> {
 				self.reactive_places[index] =
 					(kind | field | shared | UNIQUE * u8::from(unique)) + 1;
 			}
-			kinds |= self.reactive_places[index] - 1;
+			kinds |= (self.reactive_places[index] - 1) & !((DERIVED | UNIQUE) * u8::from(next > 1));
 			if let Some(state) = symbol.and_then(|symbol| self.body.flow.ref_state(symbol)) {
 				for &target in &self.facts.refs.get(state).places {
 					if !places.contains(&target) {

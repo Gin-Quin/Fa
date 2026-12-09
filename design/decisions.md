@@ -4649,7 +4649,7 @@ Decision C of "The reactivity gaps" above, in `check/reactivity.rs`.
 
 ## The reactive facts in one classification (slim-reactive-observer-facts, 2026-12-09)
 
-The section above, rewritten with the same verdicts in 100 non-test lines instead of 167: one cached bit set per place (`place_kinds`: `REACTIVE`, `SHARED`, `PARAMETER`, `DERIVED`, `UNIQUE`), one drop (`forget_reactive_facts(kinds)`) for the flush points, the observer bodies and the writes that change `derived` values, and one nesting test (`Walker::outer_statement`). `DERIVED` and `UNIQUE` are read through references like the other bits, so a reference to a `derived` value or a unique value loses its facts with it: this can only refuse more, and no fixture, documentation block or reviewer program of X1 changes its diagnostics.
+The section above, rewritten with the same verdicts in 100 non-test lines instead of 167: one cached bit set per place (`place_kinds`: `REACTIVE`, `SHARED`, `PARAMETER`, `DERIVED`, `UNIQUE`), one drop (`forget_reactive_facts(kinds)`) for the flush points, the observer bodies and the writes that change `derived` values, and one nesting test (`Walker::outer_statement`). Through a reference, `place_kinds` takes only the changes of what it designates (`FLUSHED`, `PARAMETER`), not `DERIVED` nor `UNIQUE`, as before: taking those too refused correct programs (a loop variable over a `derived` value narrowed, then a write; review 1 of the task). No fixture, documentation block or reviewer program changes its diagnostics.
 
 ## A narrowed optional local moved out owns its payload (native-narrowed-move, 2026-12-09)
 

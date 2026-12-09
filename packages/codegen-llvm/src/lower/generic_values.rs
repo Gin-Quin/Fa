@@ -691,9 +691,9 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	}
 
 	/// A generic lambda evaluated, `<T>(value: T) => value`, or a local
-	/// generic function whose instances are lambdas used as a value at
-	/// `node`: its table, under the bindings of the instance around it, and
-	/// a new environment.
+	/// generic function that produces like one, used as a value at `node`
+	/// ([`Self::produces_like_a_lambda`]): its table, under the bindings of
+	/// the instance around it, and a new environment.
 	pub(crate) fn generic_lambda_value(
 		&mut self,
 		producer: NodeId,
@@ -739,7 +739,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		if !self.is_generic_function_type(ty) {
 			return Err(self.unsupported(node.index(), "this generic function value"));
 		}
-		if file == self.file && self.instances_are_lambdas(declaration) {
+		if file == self.file && self.produces_like_a_lambda(declaration) {
 			return self.generic_lambda_value(declaration, node);
 		}
 		let params = self
@@ -1132,10 +1132,11 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		self.async_value_entry(&function, entry.as_global_value().as_pointer_value(), thunk)
 	}
 
-	/// Whether the instances of a generic function declaration are lambdas
-	/// (`instance_here`, `declare_function`): it captures locals, or it is
-	/// local to a generic function and keeps the bindings of its instance.
-	pub(crate) fn instances_are_lambdas(&mut self, declaration: NodeId) -> bool {
+	/// Whether a generic function declaration produces values like a generic
+	/// lambda: its instances read an environment (it captures locals,
+	/// `declare_function`), or keep the bindings of the instance around it
+	/// (it is local to a generic function, `instance_here`).
+	fn produces_like_a_lambda(&mut self, declaration: NodeId) -> bool {
 		let Some(lambda) = self
 			.generic_functions
 			.get(&declaration)

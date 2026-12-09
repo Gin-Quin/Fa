@@ -1,0 +1,68 @@
+-- A task that ends flushes (`advanced/reactivity.md`): by returning or by
+-- an error, the `watch` blocks its writes made pending run. A cancelled
+-- task's writes ran at the wait it is cancelled at; `cancel()` is no flush
+-- point: the canceller's writes run at its next one.
+use { sleep } = std.time
+
+type Failure = Errors { Failure = { code: Integer } }
+
+state count = 0
+watch { console.log("count {count}") }
+
+-- returns: its writes are not statements of the outermost running code
+async function work = () mutates count => {
+	count += 1
+	console.log("work wrote {count}")
+	count += 1
+	console.log("work wrote {count}")
+}
+
+-- ends by an error
+async function failing = (): Integer throws Failure mutates count => {
+	count += 1
+	console.log("failing wrote {count}")
+	throw Failure.Failure { code = count }
+}
+
+async function awaitFailing = () mutates count => {
+	let failure = start failing()
+	console.log("waiting")
+	let value = await failure catch _ => -1
+	console.log("failed {value}")
+}
+
+async function napping = () mutates count => {
+	count += 100
+	await sleep(1000)
+	console.log("unreachable")
+}
+
+async function cancelling = () mutates count => {
+	let sleeper = start napping()
+	await Task.yield()
+	sleeper.cancel()
+	count += 10
+	console.log("cancelled")
+}
+
+export async function = () => {
+	let task = start work()
+	await task
+	console.log("after the task")
+	await awaitFailing()
+	await cancelling()
+	console.log("end")
+}
+-- prints: count 0
+-- prints: work wrote 1
+-- prints: work wrote 2
+-- prints: count 2
+-- prints: after the task
+-- prints: waiting
+-- prints: failing wrote 3
+-- prints: count 3
+-- prints: failed -1
+-- prints: count 103
+-- prints: cancelled
+-- prints: count 113
+-- prints: end

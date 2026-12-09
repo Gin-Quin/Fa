@@ -1,0 +1,106 @@
+-- A wait is a flush point at any depth (`advanced/reactivity.md`): the
+-- pending `watch` blocks run before a task waits, so no other task runs
+-- while a block is pending; an awaited call that returns is not a wait.
+use { sleep } = std.time
+
+state count = 0
+watch { console.log("count {count}") }
+
+-- a called function writes, then waits: the block runs before the wait
+async function step = () mutates count => {
+	count += 1
+	console.log("before sleep")
+	await sleep(200)
+	console.log("after sleep")
+	count += 1
+	console.log("step ends")
+}
+
+async function other = () => {
+	await sleep(1)
+	console.log("other sees {count}")
+}
+
+-- a write two calls up, then a wait in a nested call
+function bump = () mutates count => {
+	count += 10
+}
+
+async function pause = () => {
+	await sleep(1)
+}
+
+async function nested = () mutates count => {
+	bump()
+	console.log("bumped")
+	await pause()
+	console.log("resumed")
+}
+
+-- a write after the callee's last wait: not flushed when the call returns
+async function late = () mutates count => {
+	await sleep(1)
+	count += 100
+	console.log("late wrote")
+}
+
+async function middle = () mutates count => {
+	await late()
+	console.log("after late")
+}
+
+-- a function that never waits: its `await` doesn't flush, its end does
+-- when it is started
+async function inner = () mutates count => {
+	count += 1000
+	console.log("inner wrote")
+}
+
+async function outer = () mutates count => {
+	await inner()
+	console.log("outer after inner")
+	count += 1000
+}
+
+export async function = () => {
+	let observer = start other()
+	await step()
+	console.log("after step")
+	await observer
+	let task = start step()
+	console.log("started")
+	await task
+	await nested()
+	await middle()
+	await outer()
+	let started = start outer()
+	await started
+	console.log("end")
+}
+-- prints: count 0
+-- prints: before sleep
+-- prints: count 1
+-- prints: other sees 1
+-- prints: after sleep
+-- prints: step ends
+-- prints: count 2
+-- prints: after step
+-- prints: started
+-- prints: before sleep
+-- prints: count 3
+-- prints: after sleep
+-- prints: step ends
+-- prints: count 4
+-- prints: bumped
+-- prints: count 14
+-- prints: resumed
+-- prints: late wrote
+-- prints: count 114
+-- prints: after late
+-- prints: inner wrote
+-- prints: outer after inner
+-- prints: count 2114
+-- prints: inner wrote
+-- prints: outer after inner
+-- prints: count 4114
+-- prints: end

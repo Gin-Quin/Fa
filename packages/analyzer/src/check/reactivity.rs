@@ -219,12 +219,17 @@ impl Walker<'_> {
 		}
 	}
 
-	/// Whether `place` is a `state` value or below a `state` field.
+	/// Whether `place` is a `state` value or below a `state` field, or below
+	/// a reference that may designate one.
 	pub(crate) fn is_reactive_place(&self, place: PlaceId) -> bool {
 		let Some(symbol) = self.place_symbol(place) else {
 			return false;
 		};
-		if self.a.symbols.symbol(symbol).kind == SymbolKind::Reactive {
+		if self.a.symbols.symbol(symbol).kind == SymbolKind::Reactive
+			|| self.body.flow.ref_state(symbol).is_some_and(|state| {
+				(self.facts.refs.get(state).places.iter())
+					.any(|&designated| self.is_reactive_place(designated))
+			}) {
 			return true;
 		}
 		let mut current = place;

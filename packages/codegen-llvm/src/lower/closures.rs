@@ -1082,7 +1082,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		index: Option<usize>,
 		node: NodeId,
 	) -> Result<FunctionValue<'ctx>, Error> {
-		let name = format!("fa.adapt.{key}");
+		// a lambda declaring fewer parameters is called with fewer arguments
+		let name = format!("fa.adapt.{key}.{:?}", self.declared_arity(node));
 		if let Some(function) = self.module.get_function(&name) {
 			return Ok(function);
 		}
@@ -1194,8 +1195,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		from: TypeId,
 		environment_type: StructType<'ctx>,
 	) -> Result<(FunctionValue<'ctx>, FunctionValue<'ctx>), Error> {
-		let drop_name = format!("fa.adapt_errors.drop.{key}");
-		let copy_name = format!("fa.adapt_errors.copy.{key}");
+		let drop_name = format!("fa.adapt.drop.{key}");
+		let copy_name = format!("fa.adapt.copy.{key}");
 		if let (Some(drop), Some(copy)) = (
 			self.module.get_function(&drop_name),
 			self.module.get_function(&copy_name),

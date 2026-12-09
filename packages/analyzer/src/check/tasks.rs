@@ -445,8 +445,8 @@ impl Walker<'_> {
 				SymbolKind::Let | SymbolKind::Mutable
 			)
 		});
-		// A11: a local task when `cancel()` may have reached it; a task
-		// received (a parameter, a field, an element): always
+		// A11: a local task when `cancel()` may have been called on it; a
+		// task received (a parameter, a field, an element): always
 		let cancelled = match local {
 			Some(symbol) => self.may_be_cancelled(symbol),
 			None => !immediate,

@@ -768,10 +768,7 @@ impl Walker<'_> {
 			}
 		}
 		let written = std::mem::take(&mut self.tasks.written);
-		if mode != Mode::Started {
-			self.store_given_tasks(n, &written);
-		}
-		self.hold_given_tasks(n);
+		self.hold_given_tasks(n, if mode == Mode::Started { &[] } else { &written });
 		// `task.cancel()` (A11)
 		if let View::Access {
 			target: receiver, ..
@@ -2015,8 +2012,7 @@ impl Walker<'_> {
 			return;
 		};
 		// each parameter: its cycle, what the task does with it, its type
-		// (`None`: no fact)
-		type Used = (Option<CycleParameter>, ResultBorrow, Option<TypeId>);
+		type Used = (Option<CycleParameter>, ResultBorrow, TypeId);
 		let parameters: Vec<Used> = match (callee, target) {
 			(Callee::Function(declaration), _) => {
 				// a function being walked, or one that called one: a cycle
@@ -2036,12 +2032,10 @@ impl Walker<'_> {
 					.map(|param| {
 						let ty = self.a.symbols.symbol(param.symbol).ty;
 						match reached {
-							Some(low) => {
-								(Some((param.symbol, low)), ResultBorrow::Modifies, Some(ty))
-							}
+							Some(low) => (Some((param.symbol, low)), ResultBorrow::Modifies, ty),
 							None => {
 								let fact = self.result_borrows.get(&param.symbol).copied();
-								(None, fact.unwrap_or_default(), Some(ty))
+								(None, fact.unwrap_or_default(), ty)
 							}
 						}
 					})
@@ -2049,36 +2043,44 @@ impl Walker<'_> {
 			}
 			_ => match self.interface_parameters(target) {
 				Some(parameters) => (parameters.iter())
-					.map(|param| (None, param.borrowed, Some(param.ty)))
+					.map(|param| (None, param.borrowed, param.ty))
 					.collect(),
 				// no fact: a function value, whose tasks may use every argument
-				// (a generic one returning its own type parameter returns what
-				// it is given: nothing borrowed)
+				// but a function (its tasks use its own parameters only) and a
+				// value moved in; a generic one returning its own type
+				// parameter returns what it is given
 				None if callee == Callee::Value => {
 					if self.returns_own_parameter(n) {
 						return;
 					}
-					vec![(None, ResultBorrow::Reads, None); arguments.len()]
+					arguments = (arguments.iter())
+						.flat_map(|argument| self.argument_values(argument))
+						.filter(|&value| {
+							let ty = self.type_of(value);
+							!matches!(self.s.types.kind(ty), TypeKind::Function(_))
+								&& !self.s.types.consumes_parameter(ty)
+						})
+						.map(Argument::Given)
+						.collect();
+					vec![(None, ResultBorrow::Reads, TypeId::NEVER); arguments.len()]
 				}
 				// a built-in given a function making tasks (`rows.map((row) =>
 				// start upload(row))`): they may use the receiver's items,
 				// unless the callbacks get copies (the other arguments, an
 				// accumulator, are moved in)
 				None if self.gives_task_function(&arguments) => {
-					let receiver = match self.view(n) {
-						View::Call { callee, .. } => match self.view(self.strip_groups(callee)) {
-							View::Access { target, .. } | View::OptionalAccess { target, .. } => {
-								Some(target)
-							}
-							_ => None,
-						},
-						_ => None,
+					let View::Call { callee, .. } = self.view(n) else {
+						return;
 					};
-					arguments = (receiver.into_iter())
-						.filter(|&target| self.lends_items(self.type_of(target)))
-						.map(Argument::Given)
-						.collect();
-					vec![(None, ResultBorrow::Reads, None); arguments.len()]
+					arguments = match self.view(self.strip_groups(callee)) {
+						View::Access { target, .. } | View::OptionalAccess { target, .. }
+							if self.lends_items(self.type_of(target)) =>
+						{
+							vec![Argument::Given(target)]
+						}
+						_ => return,
+					};
+					vec![(None, ResultBorrow::Reads, TypeId::NEVER)]
 				}
 				None => return,
 			},
@@ -2091,23 +2093,16 @@ impl Walker<'_> {
 			// the callee owns an omitted default: destroyed when it returns,
 			// even when its task is awaited in the statement
 			if matches!(argument, Argument::Default)
-				&& ty.is_some_and(|ty| {
-					!(self.s.types.flags(ty)).contains(TypeFlags::TRIVIALLY_COPYABLE)
-				}) {
+				&& !self
+					.s
+					.types
+					.flags(ty)
+					.contains(TypeFlags::TRIVIALLY_COPYABLE)
+			{
 				let message = "this task uses the default value of a parameter, which the function destroys when it returns, while the task still runs: declare the value first (`let value = …`) and give it to the call";
 				self.refuse_escape(n, n, message.to_string(), condition);
 			}
-			// (without a fact, a function given makes tasks over its own
-			// parameters only, a capture can't leave it; a value moved in is
-			// the callee's)
-			let values: Vec<NodeId> = (self.argument_values(argument).into_iter())
-				.filter(|&value| {
-					let given = self.type_of(value);
-					ty.is_some()
-						|| !(matches!(self.s.types.kind(given), TypeKind::Function(_))
-							|| self.s.types.consumes_parameter(given))
-				})
-				.collect();
+			let values = self.argument_values(argument);
 			let modifies = used == ResultBorrow::Modifies;
 			self.borrow_arguments(n, &values, (awaited, modifies, condition), &mut borrow);
 		}
@@ -2859,10 +2854,11 @@ impl Walker<'_> {
 
 	/// A call of a declared function or a function value may keep what it is
 	/// given (`kept.push(tasks)` in its body): the tasks a local placed them
-	/// in, given to it but not ending in it, are held outside the function.
-	/// A temporary task stays unplaced (`borrow_call_result` follows the
-	/// result).
-	fn hold_given_tasks(&mut self, n: NodeId) {
+	/// in, given to it but not ending in it, are held outside the function,
+	/// and stored into the places that may carry a task its effects write
+	/// (`written`, by node: `keep(start upload(local))` into a module value).
+	/// The result's tasks are followed by `borrow_call_result`.
+	fn hold_given_tasks(&mut self, n: NodeId, written: &[(NodeId, PlaceId)]) {
 		let Some(CallInfo {
 			callee: Callee::Function(_) | Callee::Value,
 			arguments,
@@ -2878,21 +2874,6 @@ impl Walker<'_> {
 			.filter(|value| !self.tasks.ending.contains(value))
 			.filter(|&value| self.s.types.may_carry_task(self.type_of(value)))
 			.collect();
-		self.hold_outside(self.tasks_from(values, Vec::new()));
-	}
-
-	/// A call of a declared function or a function value stores what it is
-	/// given, not ending in it, into the places its effects write that may
-	/// carry a task (`keep(start upload(local))`, `keep` pushing into a
-	/// module value).
-	fn store_given_tasks(&mut self, n: NodeId, written: &[(NodeId, PlaceId)]) {
-		let Some(CallInfo {
-			callee: Callee::Function(_) | Callee::Value,
-			arguments,
-		}) = self.a.calls.get(&n)
-		else {
-			return;
-		};
 		let places: Vec<PlaceId> = (written.iter())
 			.filter(|&&(node, place)| {
 				node == n
@@ -2900,18 +2881,10 @@ impl Walker<'_> {
 			})
 			.map(|&(_, place)| place)
 			.collect();
-		if places.is_empty() {
-			return;
-		}
-		let values: Vec<NodeId> = (arguments.iter())
-			.filter(|argument| !matches!(argument, Argument::Receiver(_)))
-			.flat_map(|argument| self.argument_values(argument))
-			.filter(|value| !self.tasks.ending.contains(value))
-			.filter(|&value| self.s.types.may_carry_task(self.type_of(value)))
-			.collect();
-		for value in values {
+		for &value in values.iter().filter(|_| !places.is_empty()) {
 			self.task_stored(value, &places);
 		}
+		self.hold_outside(self.tasks_from(values, Vec::new()));
 	}
 
 	/// A function created over locals may move their tasks out when it is
@@ -3243,26 +3216,16 @@ impl Walker<'_> {
 		}
 	}
 
-	/// Whether a symbol is a value of a function around the one being
-	/// walked (a local or a parameter it captures), or of a block of the top
-	/// level around it.
+	/// Whether a symbol is a value of a scope around the function being
+	/// walked (a local or a parameter it captures, a local of a block of the
+	/// top level): not a module value.
 	fn is_capture(&self, symbol: SymbolId) -> bool {
-		let data = self.a.symbols.symbol(symbol);
-		let function = self.body.functions.last().map(|cx| cx.scope);
-		function.is_some_and(|function| {
-			self.scope_chain(function)
-				.skip(1)
-				.any(|id| id == data.scope)
-		}) && !matches!(
-			self.a.symbols.scope(data.scope).kind,
-			ScopeKind::Module | ScopeKind::Namespace | ScopeKind::Imports
-		) && !matches!(
-			data.kind,
-			SymbolKind::Requirement { .. }
-				| SymbolKind::Function
-				| SymbolKind::Type
-				| SymbolKind::Namespace
-		)
+		let scope = self.a.symbols.symbol(symbol).scope;
+		matches!(
+			self.a.symbols.scope(scope).kind,
+			ScopeKind::Block | ScopeKind::Function
+		) && (self.body.functions.last())
+			.is_some_and(|cx| self.scope_chain(cx.scope).skip(1).any(|id| id == scope))
 	}
 
 	/// Whether a symbol is a local of the function whose scope is `scope`

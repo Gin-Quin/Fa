@@ -58,6 +58,7 @@ codes! {
 	EFF013 = "EFF013", Error, [], "writing a mutable member of a namespace from another file";
 	EFF014 = "EFF014", Error, [], "writing a reverse relation side, length or size outside the collection implementation";
 	EFF020 = "EFF020", Error, ["FN010"], "f is recursive: declare its return type";
+	EFF021 = "EFF021", Error, [], "f is recursive and uses a module-level value the function given to it may change: declare that function's effects in its type";
 	FFI001 = "FFI001", Error, [], "declare and call @extern functions";
 	FFI002 = "FFI002", Error, [], "use Pointer<T> and CString";
 	FFI003 = "FFI003", Error, [], "declare destroy in a type";

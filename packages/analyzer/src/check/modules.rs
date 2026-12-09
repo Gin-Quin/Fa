@@ -1688,7 +1688,7 @@ impl Walker<'_> {
 				&& self.is_exported_scope(scope)
 			{
 				let message = format!(
-					"a `{}` value can't be exported: declare it outside the exported namespace, and export a function that reads it",
+					"a `{}` value can't be declared in an exported namespace: declare it at the top of the file, and export a function that reads it",
 					kind.keyword()
 				);
 				let diagnostic = self.diagnostic(&REA005, statement, message);

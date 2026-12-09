@@ -2746,8 +2746,9 @@ impl Walker<'_> {
 		}
 	}
 
-	/// The module-level `mutable` and `state` values (a `derived` value:
-	/// those it reads) the function at `declaration` uses, directly or
+	/// The module-level `mutable` and `state` values, and the local `state`
+	/// values it captures (a `derived` value: those it reads), the function
+	/// at `declaration` uses, directly or
 	/// through its callees (a fact of the file's interface), once final: `None` while a
 	/// function it reaches is still analyzed (a call into the caller's own
 	/// recursion group), whose names are not all resolved yet; that one is
@@ -2790,11 +2791,17 @@ impl Walker<'_> {
 					.filter(|&callee| seen.insert(callee)),
 			);
 		}
-		// a local value declared inside it is its own
+		// a local value only when its scope encloses the declaration (a capture)
 		let span = self.span(declaration);
 		values.retain(|&value| {
-			let declared = self.span(self.a.symbols.symbol(value).decl_node);
-			self.is_module_level(value) || declared.start < span.start || declared.end > span.end
+			let owner = self
+				.a
+				.symbols
+				.scope(self.a.symbols.symbol(value).scope)
+				.owner;
+			let owner = self.span(owner);
+			self.is_module_level(value)
+				|| (owner != span && owner.start <= span.start && span.end <= owner.end)
 		});
 		values.sort_unstable();
 		values.dedup();

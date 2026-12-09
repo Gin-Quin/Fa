@@ -17,14 +17,16 @@ function move(step) {
 		return { kind: "up", count: 0 };
 	} else if (step === 1) {
 		return { kind: "down", count: 1 };
-	} else {
+	} else if (step === 2) {
 		return { kind: "left", count: 2 };
+	} else {
+		return { kind: "east", count: 3 };
 	}
 }
 
 function main() {
-	let $t0, $t1;
-	console.log(`${typeof ($t0 = shape(0)) === "object" && "x" in $t0 && !Array.isArray($t0)} ${typeof ($t1 = move(1)) === "object" && $t1.kind === "down"}`);
+	let $t0, $t1, $t2, $t3;
+	console.log(`${typeof ($t0 = shape(0)) === "object" && "x" in $t0 && !Array.isArray($t0)} ${typeof ($t1 = move(1)) === "object" && $t1.kind === "down"} ${typeof ($t2 = move(3)) === "object" && (($t3 = $t2.kind) === "east" || $t3 === "west")}`);
 }
 
 faRun(main);

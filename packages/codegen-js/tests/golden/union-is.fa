@@ -5,6 +5,7 @@ type Square = { side: Integer, label: String }
 type Up = { kind: "up", count: Integer }
 type Down = { kind: "down", count: Integer }
 type Left = { kind: "left", count: Integer }
+type Either = { kind: "east" | "west", count: Integer }
 
 function shape = (step: Integer): Point | Circle | Square | Array<Integer> => if step == 0 { Point { x = 1, label = "p" } } else if step == 1 {
 	Circle { radius = 2, label = "c" }
@@ -14,10 +15,12 @@ function shape = (step: Integer): Point | Circle | Square | Array<Integer> => if
 	[step]
 }
 
-function move = (step: Integer): Up | Down | Left => if step == 0 { Up { kind = "up", count = 0 } } else if step == 1 {
+function move = (step: Integer): Up | Down | Left | Either => if step == 0 { Up { kind = "up", count = 0 } } else if step == 1 {
 	Down { kind = "down", count = 1 }
-} else {
+} else if step == 2 {
 	Left { kind = "left", count = 2 }
+} else {
+	Either { kind = "east", count = 3 }
 }
 
-console.log(shape(0) is Point, move(1) is Down)
+console.log(shape(0) is Point, move(1) is Down, move(3) is Either)

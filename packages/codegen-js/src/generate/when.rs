@@ -562,9 +562,11 @@ impl Generator<'_> {
 		for other in self.types.union_members(&subject_type).to_vec() {
 			let holds = match self.types.kind(other) {
 				TypeKind::Object(other) => {
-					let Some(field) = self.types.distinguishing_field(shape, other).copied() else {
+					let field = self.types.distinguishing_field(shape, other).copied();
+					let Some(field) = field.filter(|field| !tested.contains(&field.name)) else {
 						continue;
 					};
+					tested.push(field.name);
 					let name = self.types.syms.resolve(field.name).to_string();
 					if self.types.is_literal_union(field.ty) {
 						let value = format!("{}.{}", later.primary_text(), Self::property(&name));
@@ -579,10 +581,7 @@ impl Generator<'_> {
 				}
 				_ => continue,
 			};
-			if !tested.contains(&holds.text) {
-				test = js::binary(&test, "&&", &holds, Prec::And);
-				tested.push(holds.text);
-			}
+			test = js::binary(&test, "&&", &holds, Prec::And);
 		}
 		test
 	}

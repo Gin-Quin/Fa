@@ -786,9 +786,6 @@ impl Walker<'_> {
 		// `task.cancel()` (A11): the roots of the places it reaches (`worker`'s)
 		if let View::Access {
 			target: receiver, ..
-		}
-		| View::OptionalAccess {
-			target: receiver, ..
 		} = self.view(self.strip_groups(callee))
 			&& self.builtin_path(n, callee) == Some("Task#cancel")
 			&& self.root_symbol(receiver).is_some()
@@ -2736,7 +2733,7 @@ impl Walker<'_> {
 	}
 
 	/// Whether a `cancel()` may have reached the local `symbol` or what its `let`
-	/// reads (any, when not known: `workers.pop()`, a `mutable`); a parameter: always.
+	/// reads (any place, if not known: `workers.pop()`); a parameter: always.
 	fn may_be_cancelled(&self, symbol: SymbolId) -> bool {
 		let cancelled = &self.body.flow.cancelled;
 		let data = self.a.symbols.symbol(symbol);
@@ -2749,7 +2746,10 @@ impl Walker<'_> {
 		match value.map(|value| self.strip_groups(value)) {
 			Some(value) if matches!(self.view(value), View::Start(_)) => false,
 			Some(value) if let Some(root) = self.root_symbol(value) => self.may_be_cancelled(root),
-			_ => !cancelled.is_empty(),
+			_ => cancelled.iter().any(|&place| {
+				let ty = self.a.symbols.symbol(place).ty;
+				!matches!(self.s.types.kind(ty), TypeKind::Task(..))
+			}),
 		}
 	}
 

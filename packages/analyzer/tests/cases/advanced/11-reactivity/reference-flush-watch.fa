@@ -1,0 +1,66 @@
+-- A flush point runs the file's `watch` blocks: a reference below what
+-- their bodies change doesn't survive it, as if they were called there
+-- (`trigger = 1` makes the block below clear `names` and `labels`).
+state names = ["a long enough name to live on the heap", "second"]
+mutable labels = ["a long enough label to live on the heap"]
+state trigger = 0
+watch {
+	if trigger > 0 {
+		names.clear()
+		labels.clear()
+	}
+}
+export function = () => {
+	if names.length < 2 {
+		return
+	}
+	use first = names[0]
+	trigger = 1
+	console.log("first {first.length}") -- error: REF001
+}
+
+function moduleValue = () mutates trigger => {
+	if labels.length < 1 {
+		return
+	}
+	use label = labels[0]
+	trigger = 2
+	console.log("label {label.length}") -- error: REF001
+}
+
+-- A local `state` value, cleared through a function the block calls.
+function local = () => {
+	state values = ["a long enough name to live on the heap"]
+	state limit = 0
+	function wipe = () => values.clear()
+	watch { if limit > 0 { wipe() } }
+	if values.length < 1 {
+		return
+	}
+	use first = values[0]
+	limit = 1
+	console.log("first {first.length}") -- error: REF001
+}
+
+-- The declaration of a `watch` block runs it at once.
+function declared = () => {
+	state values = ["a long enough name to live on the heap"]
+	use first = values[0]
+	watch { values.clear() }
+	console.log("first {first.length}") -- error: REF001
+}
+
+-- An `await` is a flush point: one report for the read in the loop.
+async function afterAwait = (rounds: Integer) => {
+	state values = ["a long enough name to live on the heap"]
+	state stop = false
+	watch { if stop { values.clear() } }
+	if values.length < 1 {
+		return
+	}
+	use first = values[0]
+	for round in 0..rounds {
+		await std.time.sleep(1)
+		console.log("first {first.length} {round}") -- error: REF001
+	}
+}

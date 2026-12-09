@@ -2249,7 +2249,10 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	pub(crate) fn free_holder(&self, value: Val<'ctx>, narrowed: Repr) -> Result<(), Error> {
 		use super::values::Scalar;
 		let boxed = matches!(value.repr, Repr::Union | Repr::Optional(Scalar::Union));
-		if boxed && narrowed.has_value() && !matches!(narrowed, Repr::Union | Repr::Optional(Scalar::Union)) {
+		if boxed
+			&& narrowed.has_value()
+			&& !matches!(narrowed, Repr::Union | Repr::Optional(Scalar::Union))
+		{
 			let holder = match value.repr {
 				Repr::Optional(_) => self.optional_split(value)?.1.expect("a box"),
 				_ => value,

@@ -362,7 +362,8 @@ test "second" { assert plain.length == 2 }
 			),
 		],
 	);
-	let expected = "initialized\ndirect 0\ndirect 1\n✓ first\ninitialized\n✓ second\n\n2 passed, 0 failed\n";
+	let expected =
+		"initialized\ndirect 0\ndirect 1\n✓ first\ninitialized\n✓ second\n\n2 passed, 0 failed\n";
 	if has_bun() {
 		let (stdout, stderr, code) = fa(&["test"], &package, &[]);
 		assert_eq!((stdout.as_str(), code), (expected, 0), "{stderr}");

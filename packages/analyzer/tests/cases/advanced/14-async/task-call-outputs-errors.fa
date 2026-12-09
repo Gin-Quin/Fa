@@ -62,3 +62,10 @@ async function keptTemporary = ()
 		keep(start upload(local))                      -- error: CONC018
 	}
 }
+-- and its receiver read through an optional chain
+async function callbackOptional = (flag: Boolean) => {
+	mutable rows: Array<Array<Integer>>? = if flag { [[1]] } else { none }
+	let tasks = rows?.map((row) => start upload(row))
+	rows = none                                        -- error: REF013
+	console.log(tasks?.length)
+}

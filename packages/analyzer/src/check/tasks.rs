@@ -2056,11 +2056,12 @@ impl Walker<'_> {
 				// tasks may use every argument and the receiver
 				None if callee == Callee::Value || self.gives_task_function(&arguments) => {
 					if let View::Call { callee, .. } = self.view(n)
-						&& let View::Access { .. } = self.view(self.strip_groups(callee))
+						&& let View::Access { target, .. } | View::OptionalAccess { target, .. } =
+							self.view(self.strip_groups(callee))
 						&& !(arguments.iter())
 							.any(|argument| matches!(argument, Argument::Receiver(_)))
 					{
-						arguments.push(Argument::Receiver(callee));
+						arguments.push(Argument::Given(target));
 					}
 					vec![(None, ResultBorrow::Reads, None); arguments.len()]
 				}

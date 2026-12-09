@@ -1828,10 +1828,7 @@ impl Walker<'_> {
 		let Some(info) = self.a.calls.get(&n).cloned() else {
 			return;
 		};
-		let receiver = match self.view(self.strip_groups(callee)) {
-			View::Access { target, .. } => Some(target),
-			_ => None,
-		};
+		let receiver = self.callee_access(callee).map(|(target, _)| target);
 		let name = self.callee_name(callee);
 		// the local functions it calls or is given: the references they
 		// capture are read here
@@ -1895,7 +1892,7 @@ impl Walker<'_> {
 						{
 							self.check_element_of(callee, *element, &method);
 						}
-						if self.check_mutable_argument(base, receiver, &method, true) {
+						if self.check_mutable_argument(base, receiver, &method, Some(callee)) {
 							receiver_places.push(base);
 							changed.push((base, false, Some(receiver)));
 						}
@@ -1906,7 +1903,7 @@ impl Walker<'_> {
 					&& let Some(Argument::Given(buffer)) = info.arguments.first()
 				{
 					for place in self.places_of(*buffer) {
-						if self.check_mutable_argument(place, *buffer, "read", false) {
+						if self.check_mutable_argument(place, *buffer, "read", None) {
 							changed.push((place, false, Some(*buffer)));
 						}
 					}
@@ -1930,7 +1927,7 @@ impl Walker<'_> {
 					for (place, base, argument) in
 						self.substitute_effect_places(path, &arguments, receiver, call)
 					{
-						if self.check_mutable_argument(base, argument, &name, true) {
+						if self.check_mutable_argument(base, argument, &name, Some(callee)) {
 							changed.push((place, invalidates, Some(argument)));
 						}
 					}
@@ -2092,8 +2089,12 @@ impl Walker<'_> {
 							let foreign = self.a.extern_calls.contains_key(&n);
 							if foreign && self.place_writable(base) != Writable::Yes
 								|| !foreign
-									&& !self.check_mutable_argument(base, argument, &name, method)
-							{
+									&& !self.check_mutable_argument(
+										base,
+										argument,
+										&name,
+										method.then_some(callee),
+									) {
 								refused.push(base);
 								continue;
 							}
@@ -3198,14 +3199,14 @@ impl Walker<'_> {
 	) -> Vec<(PlaceId, PlaceId, NodeId)> {
 		let (data, steps) = self.s.types.path_data(path);
 		let mut steps = steps.to_vec();
-		let tree = Arc::clone(&self.tree);
+		let receiver_target = arguments.iter().find_map(|argument| match argument {
+			Argument::Receiver(callee) => self.callee_access(*callee).map(|(target, _)| target),
+			_ => None,
+		});
 		let argument_node = |index: usize| -> Option<NodeId> {
 			match arguments.get(index)? {
 				Argument::Given(node) => Some(*node),
-				Argument::Receiver(callee) => match syntax::view(&tree, *callee) {
-					View::Access { target, .. } => Some(target),
-					_ => None,
-				},
+				Argument::Receiver(_) => receiver_target,
 				_ => None,
 			}
 		};
@@ -3360,10 +3361,7 @@ impl Walker<'_> {
 		if paths.is_empty() {
 			return Vec::new();
 		}
-		let receiver = match self.view(self.strip_groups(callee)) {
-			View::Access { target, .. } => Some(target),
-			_ => None,
-		};
+		let receiver = self.callee_access(callee).map(|(target, _)| target);
 		let name = self.callee_name(callee);
 		paths
 			.into_iter()
@@ -3401,15 +3399,19 @@ impl Walker<'_> {
 		self.report_flow(diagnostic);
 	}
 
-	/// `EFF007`: a mutated argument must be a writable place. Returns whether it is.
+	/// `EFF007`: a mutated argument must be a writable place. Returns whether
+	/// it is. `method`: the callee whose receiver `node` is; a receiver of
+	/// `?.` may designate nothing (the call doesn't run then).
 	fn check_mutable_argument(
 		&mut self,
 		base: PlaceId,
 		node: NodeId,
 		callee: &str,
-		method: bool,
+		method: Option<NodeId>,
 	) -> bool {
-		if self.report_absent_designation(node) {
+		if !method.is_some_and(|callee| self.is_optional_chain(callee))
+			&& self.report_absent_designation(node)
+		{
 			return false;
 		}
 		// a set element or a map key is read-only (`CL031`, collections.rs)
@@ -3448,7 +3450,7 @@ impl Walker<'_> {
 			SymbolKind::LoopVariable { .. } => "a copy made by the loop",
 			_ => "immutable",
 		};
-		let message = if method {
+		let message = if method.is_some() {
 			format!(
 				"`{callee}` changes `{}`, but `{name}` is {how}",
 				self.place_text(base)

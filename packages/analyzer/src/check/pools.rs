@@ -228,24 +228,27 @@ impl Walker<'_> {
 	/// The places of the receiver of a method call: `a.b` in `a.b.method(…)`
 	/// and in `a?.b.method(…)`.
 	pub(crate) fn callee_receiver_places(&mut self, callee: NodeId) -> Vec<crate::ids::PlaceId> {
-		let callee = self.strip_groups(callee);
-		let (View::Access { target, members } | View::OptionalAccess { target, members }) =
-			self.view(callee)
-		else {
+		let Some((target, members)) = self.callee_access(callee) else {
 			return Vec::new();
 		};
-		let members: Vec<_> = members.iter().collect();
 		self.access_places(target, &members[..members.len().saturating_sub(1)])
+	}
+
+	/// The target and members of a method call's callee: `a.b.method` or
+	/// `a?.b.method`.
+	pub(crate) fn callee_access(&self, callee: NodeId) -> Option<(NodeId, Vec<NodeId>)> {
+		match self.view(self.strip_groups(callee)) {
+			View::Access { target, members } | View::OptionalAccess { target, members } => {
+				Some((target, members.iter().collect()))
+			}
+			_ => None,
+		}
 	}
 
 	/// The receiver's last node (`text` in `self.text.method()`), whose type
 	/// is the receiver type even when the parser flattens the member chain.
 	pub(crate) fn callee_receiver_node(&self, callee: NodeId) -> Option<NodeId> {
-		let callee = self.strip_groups(callee);
-		let View::Access { target, members } = self.view(callee) else {
-			return None;
-		};
-		let members: Vec<NodeId> = members.iter().collect();
+		let (target, members) = self.callee_access(callee)?;
 		match members.len() {
 			0 => None,
 			1 => Some(target),

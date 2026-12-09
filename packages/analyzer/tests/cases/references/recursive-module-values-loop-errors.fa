@@ -1,0 +1,18 @@
+-- A call into a recursion group inside a loop: its check is the one of the last walk of the loop body, with the joined state (review of module-values-final)
+type Lists = { text: Array<Integer>, other: Array<Integer> }
+mutable shared = Lists { text = [1], other = [2] }
+function reads = (items: Array<Integer>): Void throws IndexError mutates items => {
+	let _again = outer
+	use first = try shared.other[0]
+	items.clear()
+	console.log(first)
+}
+function outer = (count: Integer): Void throws IndexError mutates shared => {
+	mutable local: Array<Integer> = [1]
+	mutable use alias = local
+	for _turn in 0..count {
+		try reads(alias) -- error: REF013
+		reuse alias = shared.other
+	}
+}
+outer(2) catch _error => console.log("error")

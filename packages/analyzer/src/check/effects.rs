@@ -2803,9 +2803,7 @@ impl Walker<'_> {
 				}
 			}
 			// what the group gives the function that called into it
-			if let Some(&(parent, _, _)) = frames.last()
-				&& !members.contains(&parent)
-			{
+			if let Some(&(parent, _, _)) = frames.last() {
 				let entry = found.get_mut(&parent).expect("entered");
 				match mark {
 					Some(_) => lower(&mut entry.1, mark),
@@ -2844,7 +2842,7 @@ impl Walker<'_> {
 	/// every function of the file is analyzed (`ModuleValuesCheck`).
 	pub(crate) fn finish_module_values(&mut self) {
 		self.module_values_ended = true;
-		for check in std::mem::take(&mut self.module_obligations) {
+		for (_, check) in std::mem::take(&mut self.module_obligations) {
 			let ModuleValuesCheck {
 				call,
 				callee,
@@ -2871,14 +2869,21 @@ impl Walker<'_> {
 					self.recursive_given_effects(call, &callee, &arguments, &used)
 				}
 			};
-			if let Some(diagnostic) = diagnostic {
+			// what the call already broke there is reported once
+			let reported = |old: &Diagnostic, new: &Diagnostic| {
+				std::ptr::eq(old.code, new.code) && old.location == new.location
+			};
+			if let Some(diagnostic) = diagnostic
+				&& !self.output.iter().any(|old| reported(old, &diagnostic))
+			{
 				self.report(diagnostic);
 			}
 		}
 	}
 
-	/// Records a check for when the walk of the file ends, once per call
-	/// (a body walked twice records it once; a quiet walk, never).
+	/// Records a check for when the walk of the file ends: one per call
+	/// and kind of check, from the last walk of the call (a loop body is
+	/// walked again with its joined state); none from a quiet walk.
 	fn defer_module_values_check(
 		&mut self,
 		call: NodeId,
@@ -2886,7 +2891,8 @@ impl Walker<'_> {
 		declaration: NodeId,
 		site: ModuleValuesSite,
 	) {
-		if self.quiet == 0 && !self.module_obligations.iter().any(|old| old.call == call) {
+		if self.quiet == 0 {
+			let key = (call, std::mem::discriminant(&site));
 			let callee = callee.to_string();
 			let check = ModuleValuesCheck {
 				call,
@@ -2894,7 +2900,7 @@ impl Walker<'_> {
 				declaration,
 				site,
 			};
-			self.module_obligations.push(check);
+			self.module_obligations.insert(key, check);
 		}
 	}
 
@@ -2927,48 +2933,37 @@ impl Walker<'_> {
 				.syms
 				.resolve(self.a.symbols.symbol(value).name)
 				.to_string();
-			let example = self.lambda_type_with_effects(lambda);
+			let example = self.lambda_changes_text(lambda);
 			let message = format!(
-				"`{callee}` is recursive and uses `{name}`, which the function given to it may change: declare what that function changes in its type, ex: `{example}`"
+				"`{callee}` is recursive and uses `{name}`, which the function given to it may change: declare what that function changes in its type, ex: `mutates {example}`"
 			);
 			return Some(self.diagnostic(&EFF021, call, message));
 		}
 		None
 	}
 
-	/// The type of a function literal with what it changes of its
-	/// parameters, for a message: `(lists: Lists) => Void mutates lists.other`.
-	fn lambda_type_with_effects(&self, lambda: NodeId) -> String {
-		let params: Vec<(String, TypeId)> = (self.a.function(lambda).into_iter())
+	/// What a function literal changes of its parameters, for a message:
+	/// `lists.other`.
+	fn lambda_changes_text(&self, lambda: NodeId) -> String {
+		let names: Vec<String> = (self.a.function(lambda).into_iter())
 			.flat_map(|function| &function.params)
 			.map(|param| {
-				let symbol = self.a.symbols.symbol(param.symbol);
-				(
-					self.s.types.syms.resolve(symbol.name).to_string(),
-					symbol.ty,
-				)
+				self.s
+					.types
+					.syms
+					.resolve(self.a.symbols.symbol(param.symbol).name)
+					.to_string()
 			})
 			.collect();
-		let ret = match self.s.types.kind(self.type_of(lambda)) {
-			TypeKind::Function(sig) => self.display(self.s.types.sig(sig).ret),
-			_ => "Void".to_string(),
+		let Some(&(inferred, _)) = self.lambda_effects.get(&lambda) else {
+			return String::new();
 		};
-		let list: Vec<String> = params
-			.iter()
-			.map(|(name, ty)| format!("{name}: {}", self.display(*ty)))
+		let paths = self.s.types.effect_paths(inferred).into_iter();
+		let name = |index: u16| names.get(index as usize).cloned();
+		let texts: Vec<String> = paths
+			.map(|(path, _)| path_text(&self.s.types, path, &name))
 			.collect();
-		let mut text = format!("({}) => {ret}", list.join(", "));
-		if let Some(&(inferred, _)) = self.lambda_effects.get(&lambda) {
-			let paths: Vec<String> = (self.s.types.effect_paths(inferred).into_iter())
-				.map(|(path, _)| {
-					path_text(&self.s.types, path, &|index| {
-						params.get(index as usize).map(|(name, _)| name.clone())
-					})
-				})
-				.collect();
-			text = format!("{text} mutates {}", paths.join(", "));
-		}
-		text
+		texts.join(", ")
 	}
 
 	/// The module-level `mutable` values and the functions of this file

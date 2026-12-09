@@ -610,7 +610,10 @@ pub struct Walker<'s> {
 	pub(crate) module_values_open: FxHashMap<NodeId, (usize, SymbolId)>,
 	/// The calls into a recursion group checked when the walk of the file
 	/// ends (`Walker::finish_module_values`), which sets `module_values_ended`.
-	pub(crate) module_obligations: Vec<effects::ModuleValuesCheck>,
+	pub(crate) module_obligations: FxHashMap<
+		(NodeId, std::mem::Discriminant<effects::ModuleValuesSite>),
+		effects::ModuleValuesCheck,
+	>,
 	pub(crate) module_values_ended: bool,
 	/// The callee and its parameter that keep the argument being escaped,
 	/// named by the diagnostics of escaping closures (`callbacks.rs`).
@@ -879,7 +882,7 @@ pub fn analyze(session: &mut Session, file: FileId) {
 		module_uses: FxHashMap::default(),
 		module_values_final: FxHashMap::default(),
 		module_values_open: FxHashMap::default(),
-		module_obligations: Vec::new(),
+		module_obligations: FxHashMap::default(),
 		module_values_ended: false,
 		kept_by: None,
 		failure_fix: None,

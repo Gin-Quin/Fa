@@ -1,0 +1,16 @@
+-- A call into a recursion group with two deferred checks (a function literal given, and an argument changed that a module-level value it reads may designate): both are made when the file ends (review of module-values-final)
+mutable cache: Array<Integer> = [1]
+function reads = (items: Array<Integer>, action: () => Void): Void
+	throws IndexError
+	mutates items
+=> {
+	let _again = outer
+	action()
+	use first = try cache[0]
+	items.clear()
+	console.log(first)
+}
+function outer = (): Void throws IndexError mutates cache => {
+	try reads(cache, () => { console.log("called") }) -- error: REF013
+}
+outer() catch _error => console.log("error")

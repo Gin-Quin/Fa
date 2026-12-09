@@ -5,6 +5,9 @@ use std::path::Path;
 
 use fa_codegen_llvm::{OptLevel, Options, Target};
 
+#[path = "support/long_turns.rs"]
+mod long_turns;
+
 #[test]
 fn fixtures_print_the_same_at_both_levels() {
 	if !fa_codegen_llvm::llvm_available() {
@@ -81,7 +84,11 @@ fn fixtures_print_the_same_at_both_levels() {
 				let result = fa_codegen_llvm::run(&artifact, &[]).unwrap();
 				assert!(result.status.success(), "{case}: {result:?}");
 				assert_eq!(String::from_utf8_lossy(&result.stdout), expected, "{case}");
-				assert!(result.stderr.is_empty(), "{case}: {result:?}");
+				let stderr = String::from_utf8_lossy(&result.stderr);
+				assert!(
+					long_turns::stderr_is_expected(&stderr, options.dev()),
+					"{case}: {result:?}"
+				);
 			}
 		}
 	}

@@ -29,10 +29,11 @@ await b
 -- prints: a 3
 -- prints: b 3
 
--- sleeps end in deadline order
-let slow = start greet("slow", 30)
+-- sleeps end in deadline order (gaps of 200 ms: a loaded machine can pause
+-- between two starts for longer than a few milliseconds)
+let slow = start greet("slow", 400)
 let fast = start greet("fast", 10)
-let middle = start greet("middle", 20)
+let middle = start greet("middle", 200)
 console.log(await slow)
 console.log(await fast)
 console.log(await middle)

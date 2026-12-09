@@ -2645,7 +2645,17 @@ impl Walker<'_> {
 				if Some(self.strip_groups(argument)) == from.map(|from| self.strip_groups(from)) {
 					continue;
 				}
-				for other in self.places_of(argument) {
+				let mut places = self.places_of(argument);
+				// a `derived` value given designates the values it reads
+				if let Resolution::Local(symbol) = self.a.resolution(self.strip_groups(argument))
+					&& self.a.symbols.symbol(symbol).kind == SymbolKind::Derived
+				{
+					let read = self.module_values_used(self.a.symbols.symbol(symbol).decl_node);
+					for &value in read.as_deref().unwrap_or_default() {
+						places.extend(self.symbol_places(value));
+					}
+				}
+				for other in places {
 					if matches!(
 						self.places.get(other).step,
 						Some(Step::Length | Step::Size | Step::Capacity)
@@ -2924,16 +2934,23 @@ impl Walker<'_> {
 			match resolution {
 				Resolution::Local(symbol) => {
 					let data = self.a.symbols.symbol(symbol);
-					if !matches!(data.kind, SymbolKind::Mutable | SymbolKind::Function) {
-						continue;
-					}
-					let (kind, decl_node) = (data.kind, data.decl_node);
+					// a `state` value is changed like a `mutable` one; a `derived`
+					// value is read through what it reads: its declaration is walked
+					let kind = match data.kind {
+						SymbolKind::Reactive => SymbolKind::Mutable,
+						SymbolKind::Derived => SymbolKind::Function,
+						kind @ (SymbolKind::Mutable | SymbolKind::Function) => kind,
+						_ => continue,
+					};
+					let decl_node = data.decl_node;
 					let other_file = self.proxy_decl(symbol).and_then(|(module, decl)| {
 						let declared = self.s.interface(module)?.declared.get(&decl)?;
 						Some((declared.kind, declared.values_used.clone()))
 					});
 					match other_file {
-						Some((SymbolKind::Mutable, _)) => values.push(symbol),
+						Some((SymbolKind::Mutable | SymbolKind::Reactive, _)) => {
+							values.push(symbol)
+						}
 						Some((SymbolKind::Function, keys)) => external.extend(keys),
 						Some(_) => {}
 						None if kind == SymbolKind::Mutable && self.is_module_level(symbol) => {
@@ -2948,7 +2965,7 @@ impl Walker<'_> {
 					let found = self.s.interface(module).and_then(|interface| {
 						let declared = interface.declared.get(&interface.keys.get(&key)?.node)?;
 						match declared.kind {
-							SymbolKind::Mutable => Some(vec![key]),
+							SymbolKind::Mutable | SymbolKind::Reactive => Some(vec![key]),
 							SymbolKind::Function => Some(declared.values_used.clone()),
 							_ => None,
 						}

@@ -4774,3 +4774,7 @@ Implementation: what a `derived` value reads is known only after the walk (the r
 ## The async entry of an adapter (native-async-adapter, 2026-12-09)
 
 - **An adapter of a value given as an `async` function type has an async entry, lowered by the adapter's own body** (`function_adapter` declares `<adapter>.async` next to it in an asynchronous program, `lower_next_adapter` lowers both): the async entry is a coroutine (`begin_adapter_task`) that waits for its first turn when started and awaits its call of the value, which runs the value's async entry (or its synchronous one when it has none, a non-async value). Without it, an `await` through the adapter ran the value's synchronous entry, a blocking call that stopped with a deadlock when the value awaited a task it was given. The adapter's arguments are read at its first turn, as a direct async instance reads its borrowed parameters; a value reached through a function value is never started detached (`async_value_call`), so the adapter never owns its arguments.
+
+## A narrowed read of a `derived` value is narrowed natively (native-derived-optional-text, 2026-12-09)
+
+Natively, the read of a `derived` value (`derived_read`, `lower/reactivity.rs`) ends as the read of a local does, with `narrow_to` to the representation of the read node: a read the analysis narrowed (`if first != none`, `is`) is its payload, borrowed from the observer's block.

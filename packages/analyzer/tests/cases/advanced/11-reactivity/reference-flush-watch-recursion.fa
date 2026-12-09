@@ -1,0 +1,35 @@
+-- A mutual recursion in a file whose `watch` blocks are all at the top:
+-- no function declares one, so its calls are no flush points (the
+-- reference, the fact and the loop stay).
+state names = ["a long enough name to live on the heap", "second"]
+state stop = false
+watch {
+	if stop {
+		names.clear()
+	}
+}
+function even = (count: Integer): Boolean => {
+	if count == 0 {
+		return true
+	}
+	odd(count - 1)
+}
+function odd = (count: Integer): Boolean => {
+	if count == 0 {
+		return false
+	}
+	even(count - 1)
+}
+export function = () => {
+	if names.length >= 2 {
+		use first = names[0]
+		let parity = even(4)
+		console.log("first {first.length} {parity} {names[1].length}")
+	}
+	for name in names {
+		console.log("name {name.length} {even(2)}")
+	}
+}
+-- prints: first 38 true 6
+-- prints: name 38 true
+-- prints: name 6 true

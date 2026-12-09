@@ -221,7 +221,7 @@ impl Walker<'_> {
 	}
 
 	/// A call `n` of a function that may declare a `watch` block (or whose
-	/// walk hasn't ended, in a file with reactivity): the block runs at once,
+	/// walk hasn't ended, in a file with a block inside a function): the block runs at once,
 	/// a flush point. A call of itself doesn't make a function a declarer.
 	pub(crate) fn flush_at_call(&mut self, n: NodeId) {
 		let Some(Callee::Function(declaration)) = self.a.calls.get(&n).map(|info| info.callee)
@@ -232,7 +232,7 @@ impl Walker<'_> {
 		if self.body.flow.reachable
 			&& (lambda.is_some_and(|lambda| self.watch_declarers.contains(&lambda))
 				|| self.walking_functions.contains(&declaration)
-					&& self.s.source_file(self.file).scan.has_reactivity)
+					&& self.s.source_file(self.file).scan.watch_in_function)
 		{
 			let itself = (self.body.functions.last()).is_some_and(|cx| Some(cx.node) == lambda);
 			self.flush_point(n, !itself);

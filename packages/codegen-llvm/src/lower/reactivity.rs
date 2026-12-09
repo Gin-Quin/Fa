@@ -640,7 +640,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				if self
 					.derived_nodes
 					.get(&symbol)
-					.is_some_and(|slot| !is_global(*slot))
+					.is_some_and(|slot| !slot.is_const())
 				{
 					captures.push(Capture::Reference(symbol, repr));
 				}
@@ -735,7 +735,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let saved_params = std::mem::take(&mut self.param_sources);
 		self.slots = saved_slots
 			.iter()
-			.filter(|(_, slot)| is_global(slot.pointer))
+			.filter(|(_, slot)| slot.pointer.is_const())
 			.map(|(symbol, slot)| (*symbol, *slot))
 			.collect();
 		// the holders of the top-level references that functions read are
@@ -1133,8 +1133,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	/// `bind_captured_address`). Returns them for `leave_reactive_values`.
 	pub(crate) fn enter_reactive_values(&mut self) -> ReactiveValues<'ctx> {
 		let saved = (self.derived_nodes.clone(), self.reactive_sources.clone());
-		self.derived_nodes.retain(|_, slot| is_global(*slot));
-		self.reactive_sources.retain(|_, slot| is_global(*slot));
+		self.derived_nodes.retain(|_, slot| slot.is_const());
+		self.reactive_sources.retain(|_, slot| slot.is_const());
 		saved
 	}
 
@@ -1149,18 +1149,13 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	}
 }
 
-/// Whether a pointer is a global (not an alloca of a function).
-pub(super) fn is_global(pointer: PointerValue<'_>) -> bool {
-	pointer.as_instruction_value().is_none()
-}
-
 /// The references whose addresses are held by globals.
 fn global_references<'ctx>(
 	references: &FxHashMap<SymbolId, (PointerValue<'ctx>, Repr)>,
 ) -> FxHashMap<SymbolId, (PointerValue<'ctx>, Repr)> {
 	references
 		.iter()
-		.filter(|(_, (holder, _))| is_global(*holder))
+		.filter(|(_, (holder, _))| holder.is_const())
 		.map(|(symbol, reference)| (*symbol, *reference))
 		.collect()
 }

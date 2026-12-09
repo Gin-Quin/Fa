@@ -2935,9 +2935,8 @@ impl Walker<'_> {
 	}
 
 	/// A call whose effects store a task into a module value (`kept.push(start
-	/// increment())` in the callee) leaves it running: a task of the caller,
-	/// held outside, changes the module values the call changes until the
-	/// end (nothing in the caller ends it).
+	/// increment())` in the callee) leaves a task pending to the end, held
+	/// outside: it changes the module values the call changes.
 	fn keep_module_task(&mut self, n: NodeId, callee: NodeId, written: &[(NodeId, PlaceId)]) {
 		let Some(CallInfo {
 			callee: Callee::Function(_) | Callee::Value,
@@ -2946,25 +2945,20 @@ impl Walker<'_> {
 		else {
 			return;
 		};
-		let writes: Vec<PlaceId> = (written.iter())
+		let mut borrow = Borrow::default();
+		borrow.writes = (written.iter())
 			.filter(|&&(node, place)| {
 				node == n
 					&& (self.place_symbol(place)).is_some_and(|root| self.is_module_level(root))
 			})
 			.map(|&(_, place)| place)
 			.collect();
-		if (writes.iter().filter_map(|&place| self.place_symbol(place)))
-			.any(|root| self.s.types.may_carry_task(self.a.symbols.symbol(root).ty))
+		let roots = (borrow.writes.iter()).filter_map(|&place| self.place_symbol(place));
+		if (roots.map(|root| self.a.symbols.symbol(root).ty))
+			.any(|ty| self.s.types.may_carry_task(ty))
 		{
-			let holder = Holder::Outside;
-			self.add_task(
-				self.strip_groups(callee),
-				Borrow {
-					writes,
-					holder,
-					..Borrow::default()
-				},
-			);
+			borrow.holder = Holder::Outside;
+			self.add_task(self.strip_groups(callee), borrow);
 		}
 	}
 

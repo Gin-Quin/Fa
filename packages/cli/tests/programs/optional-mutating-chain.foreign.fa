@@ -21,6 +21,9 @@ type Node = {
 	function destroy = (self) => console.log("drop node", self.value)
 }
 type Pair = { left: Node?, right: Node }
+function bumpAt = (items: Array<Resource?>, index: Integer) throws IndexError mutates items => {
+	(try items[index])?.bump()
+}
 do {
 	mutable holder = Holder { item = resource(1) }
 	holder.item?.bump()
@@ -43,6 +46,8 @@ do {
 		items[index]?.bump()
 		index += 1
 	}
+	bumpAt(items, 2) catch _error => console.log("out of range")
+	bumpAt(items, 3) catch _error => console.log("out of range")
 	for item in items { console.log("item", item?.describe()) }
 	mutable list: Node? = Node { value = 1, next = Node { value = 2, next = Node { value = 3, next = none } } }
 	list?.next?.bump()
@@ -59,9 +64,10 @@ do {
 -- prints: chain resource 4 bumped 4
 -- prints: longer resource 4 bumped 4
 -- prints: absent none none
+-- prints: out of range
 -- prints: item resource 5 bumped 5
 -- prints: item none
--- prints: item resource 6 bumped 6
+-- prints: item resource 7 bumped 7
 -- prints: list 1 3 4
 -- prints: pair 11 31
 -- prints: end
@@ -72,7 +78,7 @@ do {
 -- prints: drop node 3
 -- prints: drop node 4
 -- prints: drop 5 bumped 5
--- prints: drop 6 bumped 6
+-- prints: drop 7 bumped 7
 -- prints: drop 4 bumped 4
 -- prints: drop 4 bumped 4
 -- prints: drop 2 bumped 2

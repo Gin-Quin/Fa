@@ -282,7 +282,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	pub(crate) fn pure(&self, node: NodeId) -> bool {
 		match self.view(node) {
 			View::Integer(_) | View::String(_) => true,
-			View::Group(inner) => self.pure(inner),
+			View::Group(inner) | View::Try(inner) => self.pure(inner),
 			View::Index { target, index } => self.pure(target) && self.pure(index),
 			View::Name(_) => matches!(self.analysis.resolution(node), Resolution::Local(_)),
 			View::Arithmetic { op, operands } => {

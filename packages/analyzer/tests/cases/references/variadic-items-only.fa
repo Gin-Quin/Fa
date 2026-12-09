@@ -19,6 +19,27 @@ function wholeArray = (items: Array<Lists>) mutates items => {
 function passed = (...all: Lists) mutates all => {
 	wholeArray(all) -- error: EFF016
 }
+function takeFirst = (...all: Lists) mutates all => {
+	let taken = all.take(0) -- error: EFF016
+	console.log(taken.text.length)
+}
+function deleteFirst = (...all: Lists) mutates all => {
+	all.delete(0) -- error: EFF016
+}
+-- the callee reads the module-level value an item designates: the item is
+-- the caller's value, changed during the call (REF013, as for a parameter)
+mutable shared = Lists { text = [1], other = [2] }
+mutable sharedMany = [Lists { text = [1], other = [2] }]
+function changeThenRead = (...all: Lists) throws IndexError mutates all => {
+	for lists in all {
+		lists.text = [7, 8]
+	}
+	console.log(shared.text.length, try sharedMany[0].text.length)
+}
+function readsShared = () throws IndexError mutates shared, sharedMany => {
+	try changeThenRead(shared) -- error: REF013
+	try changeThenRead(...sharedMany) -- error: REF013
+}
 -- the twins, accepted: an item's field changed, an item's array pushed
 function changeField = (...all: Lists) mutates all => {
 	for lists in all {

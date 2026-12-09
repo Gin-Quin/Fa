@@ -696,10 +696,10 @@ impl Walker<'_> {
 			Some(parameter) if parameter.variadic => self.place_steps(place),
 			_ => return,
 		};
-		if steps.is_empty() || (item && matches!(steps[..], [Step::Index(_)])) {
+		if steps.len() < 2 && (item || !matches!(steps[..], [Step::Index(_)])) {
 			let name = self.s.types.syms.resolve(entry.name);
 			let message = format!(
-				"`{name}` is a variadic parameter: only its items can change, not its length or order; take an `Array` parameter to change the array"
+				"`{name}` is a variadic parameter: only what its items hold can change, not the array (its length, its order, an item replaced); take an `Array` parameter to change the array"
 			);
 			let diagnostic = self.diagnostic(&EFF016, n, message);
 			self.report_flow(diagnostic);
@@ -3069,10 +3069,12 @@ impl Walker<'_> {
 	) -> Option<Vec<(PlaceId, bool, Option<NodeId>)>> {
 		let given: Vec<NodeId> = arguments
 			.iter()
-			.filter_map(|argument| match argument {
-				Argument::Given(node) => Some(*node),
-				_ => None,
+			.flat_map(|argument| match argument {
+				Argument::Given(node) => std::slice::from_ref(node),
+				Argument::Variadic(nodes) => nodes,
+				_ => &[],
 			})
+			.copied()
 			.collect();
 		let changed: Vec<(PlaceId, bool, Option<NodeId>)> = changed
 			.iter()
@@ -3274,7 +3276,7 @@ impl Walker<'_> {
 							View::Spread(source) => {
 								let items = Step::Index(Identity::Unknown);
 								for place in self.evaluated_origins(source).places.clone() {
-									bases.push((self.places.child(place, items), source));
+									bases.push((self.places.child(place, items), value));
 								}
 							}
 							_ => bases

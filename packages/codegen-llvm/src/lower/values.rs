@@ -1040,7 +1040,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			}
 			// a function that throws fewer errors (closures.rs)
 			(Repr::Function(from), Repr::Function(to_type)) => {
-				self.adapt_function_errors(value, from, to_type, node)?
+				self.adapt_function_value(value, from, to_type, node)?
 			}
 			// a task that throws fewer errors: the same frame, its promise
 			// has room for an error either way (tasks.rs, `promise_type`)

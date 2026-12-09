@@ -40,6 +40,12 @@ function captured = (prefix: String): String => {
 }
 console.log(captured("c"))
 
+-- a string made at run time, given to a union parameter, returned as a union
+function shout = (text: String | Integer): String => "{text}".repeat(2)
+function heard = (callback: (text: String) => String | Integer): String =>
+	"{callback("a".repeat(3))}"
+console.log(heard(shout))
+
 -- generic: a wider result, a wider parameter
 function genericNever = <U>(other: U): String => "n{other}"
 function genericOptional = (callback: <U>(other: U) => String?): String =>
@@ -64,6 +70,7 @@ console.log(genericPoints(genericPoint))
 -- prints: 13
 -- prints: 4
 -- prints: c7
+-- prints: aaaaaa
 -- prints: n3ns
 -- prints: n3ns
 -- prints: n31ns2

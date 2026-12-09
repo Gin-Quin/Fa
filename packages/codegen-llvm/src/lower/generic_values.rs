@@ -37,7 +37,7 @@ use fa_analyzer::analysis::GenericMethod;
 use fa_analyzer::ids::{FileId, NodeId, ParamId, TypeId};
 use fa_analyzer::types::{Bindings, TypeKind, TypeStore};
 use inkwell::module::Linkage;
-use inkwell::values::{GlobalValue, PointerValue};
+use inkwell::values::{FunctionValue, GlobalValue, PointerValue};
 use rustc_hash::FxHashMap;
 
 use crate::error::Error;
@@ -59,6 +59,18 @@ type ProducerKey = (
 /// A table of `class_adapter_table`: its placeholder, the file, the value's
 /// type and the type it is given as, the node.
 type AdapterRequest<'ctx> = (GlobalValue<'ctx>, FileId, TypeId, TypeId, NodeId);
+
+/// An adapter of `function_adapter` to lower: the adapter, the file, the
+/// value's type and the type it is given as, the index of the value's
+/// instance in its table (a generic value), the node.
+type AdapterBody<'ctx> = (
+	FunctionValue<'ctx>,
+	FileId,
+	TypeId,
+	TypeId,
+	Option<usize>,
+	NodeId,
+);
 
 type ProducerBindings = (
 	FxHashMap<ParamId, Repr>,
@@ -111,6 +123,8 @@ pub(crate) struct GenericValues<'ctx> {
 	keys: FxHashMap<ProducerKey, usize>,
 	/// The tables of `class_adapter_table`, not yet producers.
 	adapters: RefCell<Vec<AdapterRequest<'ctx>>>,
+	/// The adapters of `function_adapter`, not yet lowered.
+	pub(crate) adapter_bodies: RefCell<Vec<AdapterBody<'ctx>>>,
 }
 
 impl<'ctx> Lowering<'_, 'ctx> {
@@ -1105,18 +1119,9 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				node,
 			)?;
 			let instance = self.instantiate_generic(from, types);
-			let (params, ret, throws) = self.value_signature(instance, node)?;
 			let given = self.instantiate_generic(to, types);
-			let conventions = (throws, self.value_signature(given, node)?.2);
-			let key = format!("generic.{class}.{index}.{}", conventions.1);
-			let adapter = self.function_errors_adapter(
-				&key,
-				instance,
-				&params,
-				ret,
-				conventions,
-				Some(index),
-			)?;
+			let key = format!("generic.{class}.{index}.{}", self.generic_class(to));
+			let adapter = self.function_adapter(&key, instance, given, Some(index), node)?;
 			let entry = adapter.as_global_value().as_pointer_value();
 			return Ok(self.value_entries(entry, self.pointer_type().const_null()));
 		}

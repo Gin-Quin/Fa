@@ -1,0 +1,74 @@
+-- Tasks started through a function value read their own borrowed arguments
+-- at their first turn: the places they were given, as a direct started call
+
+async function describe = (value: String | Integer, text: String): String => {
+	await Task.yield()
+	"{value} {text}"
+}
+
+-- started in a loop from one call site, the value of its own type
+async function same = (callback: async (value: String | Integer, text: String) => String): String => {
+	let texts = ["t0", "t1", "t2"]
+	mutable tasks: Array<Task<String>> = []
+	for index in 0..3 {
+		tasks.push(start callback(index, texts[index]))
+	}
+	mutable result = ""
+	for _index in 0..3 {
+		result = result + (await tasks.take(0)) + ";"
+	}
+	result
+}
+console.log(await same(describe))
+
+-- the same through an adapter
+async function adapted = (callback: async (value: Integer, text: String) => String?): String => {
+	let texts = ["a0", "a1", "a2"]
+	mutable tasks: Array<Task<String?>> = []
+	for index in 0..3 {
+		tasks.push(start callback(index, texts[index]))
+	}
+	mutable result = ""
+	for _index in 0..3 {
+		result = result + "{await tasks.take(0)};"
+	}
+	result
+}
+console.log(await adapted(describe))
+
+-- a string local given to a union parameter, and a field
+type Labeled = { label: String }
+async function locals = (callback: async (value: String | Integer, text: String) => String): String => {
+	let word = "w{1}"
+	let labeled = Labeled { label = "l{2}" }
+	let first = start callback(word, labeled.label)
+	let second = start callback(3, word)
+	"{await first} {await second}"
+}
+console.log(await locals(describe))
+
+-- handed back to the caller of the starter
+async function launch = (
+	callback: async (value: String | Integer, text: String) => String,
+	text: String,
+): Task<String> => {
+	await Task.yield()
+	start callback(4, text)
+}
+async function escaping = (): String => {
+	let text = "e{1}"
+	let task = await launch(describe, text)
+	let seed = 7
+	let noise = [
+		"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa{seed}",
+		"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb{seed}",
+		"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee{seed}",
+	]
+	"launched {noise.length} {await task}"
+}
+console.log(await escaping())
+
+-- prints: 0 t0;1 t1;2 t2;
+-- prints: 0 a0;1 a1;2 a2;
+-- prints: w1 l2 3 w1
+-- prints: launched 3 4 e1

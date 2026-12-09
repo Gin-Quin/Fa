@@ -305,6 +305,8 @@ impl Walker<'_> {
 				&& self.closure_effects.get(&n) != known.as_ref();
 			self.pop_flow_buffer(!again);
 			self.body = saved;
+			// calling it may move out the tasks of what it captures (tasks.rs)
+			self.hold_captured_tasks(lambda);
 			if !again {
 				break ty;
 			}
@@ -556,6 +558,7 @@ impl Walker<'_> {
 		self.record_closure_changes(n);
 		self.replay_reference_writes(n, None);
 		self.apply_closure_cancels(n);
+		self.hold_captured_tasks(n);
 		if let Some(entries) = self.closure_effects.remove(&n) {
 			for entry in entries {
 				self.drop_place_facts(entry.place);

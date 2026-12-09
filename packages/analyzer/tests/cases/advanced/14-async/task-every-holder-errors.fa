@@ -212,3 +212,19 @@ async function temporaryKept = ()
 	}
 	scores.push(4)                                     -- error: REF013
 }
+-- taken out by a local function declared after the collection (review 2)
+async function takenByLaterFunction = () => {
+	mutable scores = [1, 2, 3]
+	mutable outer: Array<Task<Integer>> = []
+	do {
+		mutable inner: Array<Task<Integer>> = [start upload(scores)]
+		function stash = () => {
+			while let task = inner.pop() {
+				outer.push(task)
+				break
+			}
+		}
+		stash()
+	}
+	scores.push(4)                                     -- error: REF013
+}

@@ -2792,7 +2792,24 @@ impl Walker<'_> {
 			.filter(|value| !self.tasks.ending.contains(value))
 			.filter(|&value| self.s.types.may_carry_task(self.type_of(value)))
 			.collect();
-		for start in self.tasks_from(values, Vec::new()) {
+		self.hold_outside(self.tasks_from(values, Vec::new()));
+	}
+
+	/// A function created over locals may move their tasks out when it is
+	/// called: the placed tasks of the captured locals are held outside (a
+	/// store into one made later is too: `hold_stored`).
+	pub(crate) fn hold_captured_tasks(&mut self, closure: NodeId) {
+		let Some(info) = self.a.functions.get(&closure) else {
+			return;
+		};
+		if !self.body.flow.tasks.is_empty() {
+			self.hold_outside(self.tasks_from(Vec::new(), info.captures.clone()));
+		}
+	}
+
+	/// The placed tasks among `starts` are held outside the function.
+	fn hold_outside(&mut self, starts: Vec<NodeId>) {
+		for start in starts {
 			if let Some(borrow) = self.tasks.borrows.get_mut(&start)
 				&& matches!(borrow.holder, Holder::Scope(_))
 			{
@@ -2980,8 +2997,8 @@ impl Walker<'_> {
 
 	/// A value that may carry a task leaves `scope` (decision E3l): a value
 	/// its tasks borrow that is declared in `scope` is destroyed while they
-	/// may still run (`CONC018`). At a function's exit, a parameter of the function it
-	/// borrows is recorded (`result_borrows`; through a call of a cycle, an
+	/// may still run (`CONC018`). At a function's exit, a parameter of the
+	/// function it borrows is recorded (`result_borrows`; through a call of a cycle, an
 	/// edge from the callee's parameter); stored outside the function, it may
 	/// be destroyed before the destination.
 	fn task_leaves(&mut self, value: NodeId, scope: ScopeId, exit: Exit) {

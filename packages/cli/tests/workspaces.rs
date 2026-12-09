@@ -1594,7 +1594,8 @@ fn develop_rebuilds_the_native_program_after_a_change() {
 /// `fa develop` swaps the edited module in the running program (D43): the
 /// module-level values of the other modules are kept, a `state` value
 /// of the swapped module too (by declaration path), the tests covering the
-/// edit run again; a change of a type restarts it.
+/// edit run again; a change of a type restarts it. The program runs until
+/// that restart, whatever the machine's load, and the restarted one ends.
 #[test]
 fn develop_swaps_the_edited_modules_in_the_running_program() {
 	if !has_tool("bun") {
@@ -1621,7 +1622,7 @@ fn develop_swaps_the_edited_modules_in_the_running_program() {
 			),
 			(
 				"application/main.fa",
-				"use { sleep } = std.time\n\nmutable ticks = 0\n\nexport async function = () mutates ticks => {\n\twhile ticks < 60 {\n\t\tticks += 1\n\t\tconsole.log(\"{library.greet()} {ticks}\")\n\t\tawait sleep(50)\n\t}\n}\n",
+				"use { sleep } = std.time\n\nmutable ticks = 0\n\nexport async function = () mutates ticks => {\n\tmutable greeting = \"\"\n\twhile not greeting.startsWith(\"three\") {\n\t\tticks += 1\n\t\tgreeting = library.greet()\n\t\tconsole.log(\"{greeting} {ticks}\")\n\t\tawait sleep(50)\n\t}\n}\n",
 			),
 		],
 	);

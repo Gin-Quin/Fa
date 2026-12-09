@@ -469,14 +469,21 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 					.build_store(result.pointer, super::zero_of(self.llvm_type(repr)))?;
 				let ty = self.type_of(*callback);
 				let callback = *callback;
-				self.run_iterator(receiver, |this, value, _, _, exit, mark| {
+				self.run_iterator(receiver, |this, value, place, _, exit, mark| {
 					let holds = this.call_closure(predicate, ty, &[value], callback)?;
 					let holds = this.convert(holds, Repr::Bool, callback.index())?.int();
 					let found = this.append_block("iterator_found");
 					let next = this.append_block("iterator_find_next");
 					this.builder.build_conditional_branch(holds, found, next)?;
 					this.builder.position_at_end(found);
-					let owned = this.owned_as(value, repr, None)?;
+					// the result takes what the `map` made: the round no longer drops it
+					let owned = if let Some(Held::Mapped(holder)) = place {
+						this.builder
+							.build_store(holder.flag, this.context.bool_type().const_zero())?;
+						this.convert(value, repr, node.index())?
+					} else {
+						this.owned_as(value, repr, None)?
+					};
 					this.store(result, owned, node)?;
 					this.drop_to(mark)?;
 					this.builder.build_unconditional_branch(exit)?;

@@ -817,7 +817,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			return self.composition_value(value);
 		}
 		// the type of an instance given where one is expected (`names.map(identity)`)
-		let mut instance = None;
+		let mut instance_type = None;
 		let key = if self
 			.generic_functions
 			.get(&declaration)
@@ -840,7 +840,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				.iter()
 				.map(|(&param, &ty)| (param, ty))
 				.unzip();
-			instance = Some(self.substitute_params(self.type_of(node), &params, &arguments));
+			instance_type = Some(self.substitute_params(self.type_of(node), &params, &arguments));
 			key
 		} else {
 			declaration
@@ -848,9 +848,9 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let Some(function) = self.functions.get(&key).cloned() else {
 			return Err(self.unsupported(node.index(), "this function value"));
 		};
-		let ty = instance.unwrap_or_else(|| self.own_function_type(&function, node));
+		let ty = instance_type.unwrap_or_else(|| self.own_function_type(&function, node));
 		// given where more errors are allowed: adapted (`adapt_function_errors`)
-		let expected = Repr::Function(instance.unwrap_or_else(|| self.type_of(node)));
+		let expected = Repr::Function(instance_type.unwrap_or_else(|| self.type_of(node)));
 		if function.lambda {
 			// a local function using locals around it: its own environment
 			let (target, captures, by_reference) = (

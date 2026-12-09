@@ -113,7 +113,8 @@ watch {
 Changing a `state` value doesn't run the `watch` blocks right away: they become pending, and run:
 
 - when the current statement of the outermost running code ends: a statement of the entry function, of a task, of a test, of a `watch` block, of a callback called by the platform, or a top-level statement of a standalone file,
-- and before the current task suspends at an `await`.
+- before the current task suspends at an `await`: before each wait (of a task, `sleep`, `Task.yield`, a lock, a channel, a file…); an awaited call that returns is not a wait,
+- and when a task ends, by returning or by an error.
 
 Each pending `watch` block runs once, however many of its dependencies changed, in the order the blocks were declared. When it runs, every `derived` value it reads is up to date: a `watch` block never sees a mix of old and new values.
 
@@ -258,7 +259,9 @@ Reactivity is push-pull signals, implemented by a small runtime library, the sam
 
 ### When the flush happens
 
-The compiler emits a `flush()` after each statement that may write a reactive place (known from the effects of the instances it calls), and before each `await`. A thread-local depth counter, incremented around the calls of instances that may write reactive places, makes `flush()` do nothing unless the current statement belongs to the outermost running code. The entry points of a run (entry function, task resumption, platform callback, test, watch run) start at depth zero.
+The compiler emits a `flush()` after each statement that may write a reactive place (known from the effects of the instances it calls). A thread-local depth counter, incremented around the calls of instances that may write reactive places, makes this `flush()` do nothing unless the current statement belongs to the outermost running code. The entry points of a run (entry function, task resumption, platform callback, test, watch run) start at depth zero. The depth applies to statement ends only.
+
+The other flush points are lexical, at any depth: before each wait of an async instance (an awaited task once evaluated, a primitive's wait after its arguments, before the runtime attempts it; a worker call and `WorkerPool.submit` when they return), and when a task's body ends, by returning or by an error (native: before `fa_task_finish`, when the coroutine's `mode` says it is a task; JavaScript: `faSettle`). An awaited call, and a task awaited at once as a direct call (`await start f()`), are not flush points. A blocking instance doesn't flush at its `await`s, `cancel()` and the drop of a task don't flush. On JavaScript, a program without `watch` blocks doesn't carry `faFlush`: these points call `faFlushed()`, which calls `faReactive.flush`, set by `faWatch`.
 
 ### Scope cleanup
 

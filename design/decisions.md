@@ -4706,6 +4706,14 @@ Decided by Fable (`/home/castor/fa-lead/reports/architect-await-flush.md`) after
 - **A parameter keeps its facts; the lender answers for the blocks**: a place lent to a call that may suspend, or to a started task, must not be written by a `watch` block of the file: the lending call reports it (`REF013`), with the `watch` effects set of the write-sets decision, read when final. The callee forgets nothing about its parameters at an `await` or a back-edge.
 - Tasks, in order: N (native runtime, the deferred drop), F1′ (the parked branch without the call flushes and `suspends`), P (the lender rule, after the write-sets task). Q1 changes nothing here.
 
+## The waits and a task's end flush (reactive-wait-flush, 2026-12-09)
+
+The first point of "An `await` flush, corrected", implemented from the parked `fix/reactive-await-flush` without its awaited-call flushes and the native `suspends` field.
+
+- **Where**, in an async instance only (a blocking instance runs no other task): an awaited task once evaluated, before the join (native: before `take_task`; JavaScript: `faFlushed` around the task given to `faJoin`); a primitive's wait after its arguments, before the runtime attempts it (`fa_reactive_flush` in each wait of `await_primitive` and `io.rs`; JavaScript: `faFlushed` around the last argument, of the immediate attempt for a lock or a channel); a worker call and `WorkerPool.submit` when they return; a task's end, by a return or an error (native: before `fa_task_finish` when the coroutine's mode has `MODE_LAZY` or `MODE_TASK`, the bit of a `start do`, a function value or `Task.all` awaited at once; JavaScript: `faSettle`). An awaited call and `await start f()` run as a direct call (A15) don't flush, on both engines.
+- **The analyzer** forgets below the parameters at every `await` (`FLUSHED | PARAMETER`, until P, the lender rule), the reactive values at an async back-edge (other tasks' waits run the blocks), and treats a `watch` block as code other tasks run (`View::Watch` in the scan of `tasks.rs`): the parked branch's three hunks on `check/tasks.rs`, on the base's `forget_reactive_facts(kinds)`.
+- **JavaScript without `watch` blocks** carries no `faFlush`: the flush points call `faFlushed()`, which calls `faReactive.flush`, set by `faWatch`.
+
 ## A running task dropped is destroyed by the scheduler (native-deferred-task-drop, 2026-12-09)
 
 - **The rule** (second point of "An `await` flush, corrected"): natively, `fa_task_drop` of a task that is running (the frame `turn` resumed, or a task that awaits it through the `parent` links and the waiters of join nodes) only marks it; it runs on to its next suspension or to its end, and `turn` destroys it with `fa_task_drop` when `fa_resume` returns. If the frame the trampoline would resume next is the marked task or is awaited by it, the trampoline stops there: the marked task owns it.

@@ -76,8 +76,8 @@ async function check($task, box) {
 }
 
 async function main($task) {
-	faFlushed(await check($task, undefined));
-	faFlushed(await check($task, { name: "Ada" }));
+	await check($task, undefined);
+	await check($task, { name: "Ada" });
 }
 
 faRunAsync(main);

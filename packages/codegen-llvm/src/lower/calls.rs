@@ -345,7 +345,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				write_backs.extend(write_back);
 				continue;
 			}
-			self.argument_repr = Some((value, repr));
+			self.argument_repr = matches!(self.view(value), View::Name(_)).then_some((value, repr));
 			let lowered = self.expr(value);
 			self.argument_repr = None;
 			let lowered = lowered?;

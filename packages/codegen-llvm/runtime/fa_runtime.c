@@ -9536,8 +9536,8 @@ typedef struct FaTask {
 	struct FaTask *borrowers;
 	struct FaTask *lent_next;
 	struct FaTask **lent_link;
-	void *dropped_next;
 } FaTask;
+_Static_assert(sizeof(void *) != 8 || sizeof(FaTask) % 16 == 0, "the result follows the header");
 
 #define TASK_AT 16
 
@@ -9692,8 +9692,7 @@ static FA_THREAD_LOCAL void *frame_to_free;
 /// can be reached): destroyed when the resume returns.
 static FA_THREAD_LOCAL void *running_frame;
 static FA_THREAD_LOCAL void *frame_to_drop;
-/// The lenders of the running chain dropped in the turn, nearest first, and
-/// the top of the running chain (climbed to at a `start`).
+/// Lenders dropped in the turn (nearest first, through `parent`); the top.
 static FA_THREAD_LOCAL void *lenders_to_drop;
 static FA_THREAD_LOCAL void *running_top;
 /// The coop budget of the current turn (read by the generated code).
@@ -10082,14 +10081,14 @@ static int lent(void *frame, void *lender) {
 /// 1: `task` is `from` or awaits it; 2: it lent to a frame of that chain.
 static int depends(void *task, void *from) {
 	int lends = task_of(task)->borrowers != 0;
-	int lender = 0;
+	int found = 0;
 	for (void *at = from; at != 0; at = awaiting_frame(at)) {
 		if (at == task) {
 			return 1;
 		}
-		lender = lender || (lends && lent(at, task));
+		found = found || (lends && lent(at, task));
 	}
-	return lender * 2;
+	return found * 2;
 }
 
 /// The drop of a task (the end of its scope, `cancel()`): a task not done
@@ -10110,9 +10109,9 @@ FA_EXPORT void fa_task_drop(void *frame) {
 	if (dependency == 2) {
 		void **at = &lenders_to_drop;
 		while (*at != 0 && !lent(frame, *at)) {
-			at = &task_of(*at)->dropped_next;
+			at = &task_of(*at)->parent;
 		}
-		task->dropped_next = *at;
+		task->parent = *at;
 		*at = frame;
 		return;
 	}
@@ -10567,7 +10566,7 @@ static void turn(FaExecutor *e, void *frame) {
 	}
 	while (lenders_to_drop != 0) {
 		void *dropped = lenders_to_drop;
-		lenders_to_drop = task_of(dropped)->dropped_next;
+		lenders_to_drop = task_of(dropped)->parent;
 		fa_task_drop(dropped);
 	}
 	if (e->dev) {

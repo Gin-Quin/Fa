@@ -104,6 +104,13 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			return Ok(slot);
 		}
 		match slot.repr {
+			// an optional member of an optional union: no place has its layout,
+			// its readers convert the optional union (`argument_place`)
+			Repr::Optional(Scalar::Union | Scalar::InlineUnion(_))
+				if matches!(narrowed, Repr::Optional(_)) =>
+			{
+				Ok(slot)
+			}
 			Repr::Optional(scalar) => {
 				let inner = if scalar.nullable() {
 					Slot {

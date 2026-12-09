@@ -1,0 +1,28 @@
+-- design/decisions.md, "native-optional-union-places": a method that
+-- mutates its receiver, called through `?.` on an optional local, changes
+-- the local's value (dropped once, at the end), not a copy
+type Resource = {
+	value: Integer
+	function bump = (self) mutates self => { self.value += 1 }
+	function destroy = (self) => console.log("drop", self.value)
+}
+type Plain = { value: Integer, function bump = (self) mutates self => { self.value += 1 } }
+function resource = (number: Integer): Resource? => if number > 10 { none } else { Resource { value = number } }
+function plain = (number: Integer): Plain? => if number > 10 { none } else { Plain { value = number } }
+do {
+	mutable optional = resource(1)
+	optional?.bump()
+	console.log("resource", optional?.value)
+	mutable absent = resource(11)
+	absent?.bump()
+	console.log("absent", absent?.value)
+	mutable copied = plain(1)
+	copied?.bump()
+	console.log("plain", copied?.value)
+	console.log("end")
+}
+-- prints: resource 2
+-- prints: absent none
+-- prints: plain 2
+-- prints: end
+-- prints: drop 2

@@ -23,7 +23,7 @@ use fa_analyzer::types::{CollKind, PathRoot, PathStep, TypeKind};
 use inkwell::values::PointerValue;
 
 use crate::error::Error;
-use crate::lower::values::{Repr, Val};
+use crate::lower::values::{Repr, Scalar, Val};
 use crate::lower::{Lowering, Slot};
 
 /// What a call with a parameter passed by pointer does after the call.
@@ -650,6 +650,22 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			WriteBack::Fields { place, view } if matches!(place.repr, Repr::Row(_)) => {
 				let value = self.load(view)?;
 				self.store(place, value, NodeId::new(0))?;
+			}
+			// an optional union narrowed to an optional member (`payload_place`):
+			// the changed member stored back into the box, when present
+			WriteBack::Fields { place, view } if place.repr == Repr::Optional(Scalar::Union) => {
+				let (present, member) = self.optional_split(self.load(view)?)?;
+				let member = member.expect("a member");
+				let write = self.append_block("write_back");
+				let done = self.append_block("written");
+				self.builder
+					.build_conditional_branch(present, write, done)?;
+				self.builder.position_at_end(write);
+				let data = self.payload_place(place, member.repr, NodeId::new(0))?;
+				self.builder
+					.build_store(data.pointer, member.value.expect("a member"))?;
+				self.builder.build_unconditional_branch(done)?;
+				self.builder.position_at_end(done);
 			}
 			WriteBack::Fields { place, view } => {
 				let (Repr::Object(place_type), Repr::Object(view_type)) = (place.repr, view.repr)

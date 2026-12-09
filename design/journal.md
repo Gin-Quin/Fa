@@ -476,3 +476,13 @@ Validated on `integrate/n` alone on the machine (full reference matrix): 1,673 p
 - **Lessons**: a test binary built in the template kept the template's `CARGO_MANIFEST_DIR` (fixtures read from the template; `bench-new.sh` now touches those files); the owner's rule that review rounds must not grow a branch (three landings were 2–3× their limit) is in `AGENTS.md` and the role files.
 
 Validated on `integrate/o` in a spare bench while merges continued (full reference matrix): 1,672 passed, 2 failed under load 46 and passed alone (`async-tasks.fa` timer order on web; `capture_graphs` 1.08 s against a constant 1 s), 9 ignored; boundary, no-LLVM check, website green.
+
+## 2026-12-09, afternoon — Wave K: `integrate/p` (five landings)
+
+- **Reactivity (X1, decision C of the architect)**: a `watch` or `derived` body starts with the facts of the values it copies only, and a flush point (a statement writing a reactive place or declaring a `watch`, an `await`) drops the facts of reactive places in any code: an index accepted from a stale fact read a cleared slot natively. F1 (an `await` flushes at any depth, a task's end flushes) went through four review rounds, each finding a new interaction of a block running inside a task (a block cancelling its own task crashes natively): parked, architect asked.
+- **References**: a change of an owner invalidates the references below a narrowed optional field, and a parameter typed by a union member no longer hides its fields; the owner's new rule on review size took the branch from +44/−19 back to +4/−1.
+- **Native**: a narrowed optional local moved out is destroyed once; the engines agree on iterators (`firstValues(0)` reads nothing, a second use of an iterator local is `MEM002`, `find` over optional made values runs).
+- **C never sees a `CArray` whose items own storage** (`FFI009`, decided by the lead).
+- Three architects' answers recorded: module values read only when final (obligations per recursion group, rule `EFF021`), a flush point as a call of the file's `watch` blocks for references (conditional `REF001` at the end of the walk), and the F1 question.
+
+Validated on `integrate/p` in the spare bench (full reference matrix): 1,672 passed, 2 failed under load 54 and passed alone on CPU 7 (`capture_graphs` 1.08 s against a constant 1 s; `both_levels` wasm, a "task kept the thread" warning), 9 ignored; boundary, no-LLVM check, website green.

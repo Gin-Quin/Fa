@@ -1,0 +1,9 @@
+-- A `watch` block runs again after later writes: it starts without the
+-- facts of the reactive values it refers to (here the length of `names`
+-- from its declaration), so the index is not proven.
+export function = () => {
+	state names = ["a long enough name to live on the heap", "second"]
+	watch { console.log("first {names[0].length}") } -- error: E-ERR-3
+	names.clear()
+	console.log("done {names.length}")
+}

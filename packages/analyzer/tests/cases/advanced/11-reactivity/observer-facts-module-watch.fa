@@ -1,0 +1,6 @@
+-- At the top level too: the block runs again after `shrink()` clears it.
+state values = [1, 2]
+function shrink = () mutates values => { values.clear() }
+watch { console.log("first {values[0]}") } -- error: E-ERR-3
+shrink()
+console.log("done {values}")

@@ -849,11 +849,14 @@ impl Generator<'_> {
 						return self.expr(call);
 					}
 				}
-				let task = self.expr(operand);
+				let mut task = self.expr(operand);
 				if asynchronous {
+					// a task awaited at once runs before the flush, as natively
+					if !matches!(self.view(stripped), View::Start(_)) {
+						task = js::call(self.helper("faFlushed"), &[task.text]);
+					}
 					let helper = self.helper("faJoin");
-					let flushed = js::call(self.helper("faFlushed"), &[task.text]);
-					let call = js::call(helper, &["$task".to_string(), flushed.text]);
+					let call = js::call(helper, &["$task".to_string(), task.text]);
 					Expr::new(format!("await {}", call.text), Prec::Unary)
 				} else {
 					let helper = self.helper("faResult");

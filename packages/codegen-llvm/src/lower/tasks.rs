@@ -1418,10 +1418,6 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		arguments: &[BasicMetadataValueEnum<'ctx>],
 		mode: u64,
 	) -> Result<PointerValue<'ctx>, Error> {
-		// a task awaited at once starts after the flush, as on JavaScript
-		if mode == MODE_TASK {
-			self.call_runtime("fa_reactive_flush", &[])?;
-		}
 		let mut arguments = arguments.to_vec();
 		arguments.push(self.context.i32_type().const_int(mode, false).into());
 		let call = self.builder.build_call(instance, &arguments, "task")?;

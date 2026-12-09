@@ -9681,8 +9681,9 @@ static FA_THREAD_LOCAL FaExecutor *current_executor;
 static FA_THREAD_LOCAL void *next_frame;
 /// A detached task that ended: its frame is freed after it suspends.
 static FA_THREAD_LOCAL void *frame_to_free;
-/// The frame `turn` resumes, and the outermost task dropped while it runs
-/// (it or a task awaiting it): destroyed when the resume returns.
+/// The frame `turn` resumes, and the task dropped while it runs (it or a
+/// task awaiting it; only the top of the chain, which no other task owns,
+/// can be reached): destroyed when the resume returns.
 static FA_THREAD_LOCAL void *running_frame;
 static FA_THREAD_LOCAL void *frame_to_drop;
 /// The coop budget of the current turn (read by the generated code).
@@ -10036,9 +10037,7 @@ FA_EXPORT void fa_task_drop(void *frame) {
 		return;
 	}
 	if (awaits(frame, running_frame)) {
-		if (frame_to_drop == 0 || awaits(frame, frame_to_drop)) {
-			frame_to_drop = frame;
-		}
+		frame_to_drop = frame;
 		return;
 	}
 	FaTask *task = task_of(frame);

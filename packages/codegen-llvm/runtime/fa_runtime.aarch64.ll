@@ -35324,7 +35324,7 @@ define void @fa_task_finish(ptr noundef %0) local_unnamed_addr #55 {
 ; Function Attrs: nounwind optsize
 define void @fa_task_drop(ptr noundef %0) local_unnamed_addr #14 {
   %2 = icmp ult ptr %0, inttoptr (i64 2 to ptr)
-  br i1 %2, label %66, label %3
+  br i1 %2, label %44, label %3
 
 3:                                                ; preds = %1
   %4 = tail call align 8 ptr @llvm.threadlocal.address.p0(ptr align 8 @running_frame)
@@ -35358,76 +35358,44 @@ define void @fa_task_drop(ptr noundef %0) local_unnamed_addr #14 {
 
 25:                                               ; preds = %20, %3
   %26 = phi i1 [ %6, %3 ], [ %22, %20 ]
-  br i1 %26, label %27, label %51
+  br i1 %26, label %27, label %29
 
 27:                                               ; preds = %25
   %28 = tail call align 8 ptr @llvm.threadlocal.address.p0(ptr align 8 @frame_to_drop)
-  %29 = load ptr, ptr %28, align 8, !tbaa !10
-  %30 = icmp ne ptr %29, null
-  %31 = icmp ne ptr %29, %0
-  %32 = and i1 %30, %31
-  br i1 %32, label %33, label %50
-
-33:                                               ; preds = %27, %44
-  %34 = phi ptr [ %45, %44 ], [ %29, %27 ]
-  %35 = getelementptr inbounds i8, ptr %34, i64 16
-  %36 = load ptr, ptr %35, align 8, !tbaa !437
-  %37 = ptrtoint ptr %36 to i64
-  %38 = and i64 %37, 1
-  %39 = icmp eq i64 %38, 0
-  br i1 %39, label %44, label %40
-
-40:                                               ; preds = %33
-  %41 = and i64 %37, -2
-  %42 = inttoptr i64 %41 to ptr
-  %43 = load ptr, ptr %42, align 8, !tbaa !443
+  store ptr %0, ptr %28, align 8, !tbaa !10
   br label %44
 
-44:                                               ; preds = %40, %33
-  %45 = phi ptr [ %43, %40 ], [ %36, %33 ]
-  %46 = icmp ne ptr %45, null
-  %47 = icmp ne ptr %45, %0
-  %48 = and i1 %46, %47
-  br i1 %48, label %33, label %49, !llvm.loop !444
+29:                                               ; preds = %25
+  %30 = getelementptr inbounds i8, ptr %0, i64 16
+  %31 = tail call align 8 ptr @llvm.threadlocal.address.p0(ptr align 8 @current_executor)
+  %32 = load ptr, ptr %31, align 8, !tbaa !10
+  %33 = icmp eq ptr %32, null
+  br i1 %33, label %43, label %34
 
-49:                                               ; preds = %44
-  br i1 %46, label %50, label %66
+34:                                               ; preds = %29
+  %35 = getelementptr inbounds i8, ptr %0, i64 40
+  %36 = load atomic i32, ptr %35 acquire, align 8
+  %37 = icmp eq i32 %36, 5
+  br i1 %37, label %38, label %39
 
-50:                                               ; preds = %49, %27
-  store ptr %0, ptr %28, align 8, !tbaa !10
-  br label %66
+38:                                               ; preds = %34
+  tail call fastcc void @drain_remote(ptr noundef nonnull %32) #64
+  br label %39
 
-51:                                               ; preds = %25
-  %52 = getelementptr inbounds i8, ptr %0, i64 16
-  %53 = tail call align 8 ptr @llvm.threadlocal.address.p0(ptr align 8 @current_executor)
-  %54 = load ptr, ptr %53, align 8, !tbaa !10
-  %55 = icmp eq ptr %54, null
-  br i1 %55, label %65, label %56
+39:                                               ; preds = %38, %34
+  %40 = load atomic i32, ptr %35 acquire, align 8
+  %41 = icmp eq i32 %40, 1
+  br i1 %41, label %42, label %43
 
-56:                                               ; preds = %51
-  %57 = getelementptr inbounds i8, ptr %0, i64 40
-  %58 = load atomic i32, ptr %57 acquire, align 8
-  %59 = icmp eq i32 %58, 5
-  br i1 %59, label %60, label %61
+42:                                               ; preds = %39
+  tail call fastcc void @ready_unlink(ptr noundef nonnull %32, ptr noundef nonnull %30) #64
+  br label %43
 
-60:                                               ; preds = %56
-  tail call fastcc void @drain_remote(ptr noundef nonnull %54) #64
-  br label %61
-
-61:                                               ; preds = %60, %56
-  %62 = load atomic i32, ptr %57 acquire, align 8
-  %63 = icmp eq i32 %62, 1
-  br i1 %63, label %64, label %65
-
-64:                                               ; preds = %61
-  tail call fastcc void @ready_unlink(ptr noundef nonnull %54, ptr noundef nonnull %52) #64
-  br label %65
-
-65:                                               ; preds = %61, %64, %51
+43:                                               ; preds = %39, %42, %29
   tail call void @fa_destroy(ptr noundef %0) #66
-  br label %66
+  br label %44
 
-66:                                               ; preds = %49, %50, %1, %65
+44:                                               ; preds = %1, %43, %27
   ret void
 }
 

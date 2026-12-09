@@ -1,0 +1,52 @@
+-- design/decisions.md, "One fact: a new temporary or a borrowed value
+-- (js-temporary-fact)": a new value no owner takes is destroyed at the end
+-- of its statement, or of the `??` operand computing it, on every engine
+type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+function generic = <Item>(items: Array<Item>, wanted: Integer): Resource? =>
+	if items.length > 0 { Resource { value = wanted } } else { none }
+function plain = (items: Array<Resource>, wanted: Integer): Resource? =>
+	if items.length > 0 { Resource { value = wanted } } else { none }
+function show = (resource: Resource?): Integer => resource?.value ?? 0
+function give = (number: Integer): Resource? => if number > 0 { Resource { value = number } } else { none }
+function make = (number: Integer): Resource => Resource { value = number }
+do {
+	let first = generic([Resource { value = 50 }], 7)
+	console.log("generic", first?.value ?? 0)
+	let second = plain([Resource { value = 60 }], 8)
+	console.log("plain", second?.value ?? 0)
+	console.log("end of block")
+}
+console.log("printed", give(2)?.value ?? 0)
+console.log("argument", show(give(12)))
+when give(52) is {
+	Resource as resource => console.log("narrowed", resource.value)
+	else => console.log("nothing")
+}
+console.log("access", make(5).value)
+console.log("optional", give(6)?.value)
+console.log("when", when give(9) is { Resource as resource => resource.value, else => 0 })
+let fallback = give(0)?.value ?? make(3).value
+console.log("fallback", fallback)
+console.log("end")
+-- prints: drop 50
+-- prints: generic 7
+-- prints: drop 60
+-- prints: plain 8
+-- prints: end of block
+-- prints: drop 8
+-- prints: drop 7
+-- prints: drop 2
+-- prints: printed 2
+-- prints: argument 12
+-- prints: drop 12
+-- prints: narrowed 52
+-- prints: drop 52
+-- prints: access 5
+-- prints: drop 5
+-- prints: optional 6
+-- prints: drop 6
+-- prints: when 9
+-- prints: drop 9
+-- prints: drop 3
+-- prints: fallback 3
+-- prints: end

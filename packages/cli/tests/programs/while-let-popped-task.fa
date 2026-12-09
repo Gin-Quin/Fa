@@ -88,6 +88,11 @@ function texts = () => {
 		kept.push(text)
 	}
 	console.log("kept {kept.join("").length}")
+	mutable maybe: String? = "z".repeat(40)
+	while let text = maybe {
+		console.log("viewed {text.length}")
+		maybe = none
+	}
 }
 
 await popped()
@@ -115,4 +120,5 @@ console.log("end")
 -- taken 50
 -- taken 50
 -- kept 80
+-- viewed 40
 -- end

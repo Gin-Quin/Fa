@@ -3461,16 +3461,15 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 		if !matches!(current.repr, Repr::Optional(_)) {
 			return Err(self.unsupported(node.index(), "`while let` over this value"));
 		}
-		// the name owns the value: a task moved out by `await` is not dropped
-		// again with the optional
-		let current = self.take(current, Some(value))?;
 		let present = self.present_or_exit(current, exit)?;
 		if let Some(symbol) = self.analysis.symbols.symbol_of_decl(pattern) {
 			let slot = self.slot_of(symbol, node)?;
 			self.store(slot, present, node)?;
-			self.own_local(symbol, slot);
-		} else {
-			self.fresh(present);
+			// the name owns a temporary (`pop()`): a task moved out by `await`
+			// is not dropped again with the optional; a place stays a view
+			if self.unregister(current) {
+				self.own_local(symbol, slot);
+			}
 		}
 		self.frame_mut().loops.push(LoopFrame {
 			exit,

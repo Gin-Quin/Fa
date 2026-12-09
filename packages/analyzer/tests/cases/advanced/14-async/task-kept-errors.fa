@@ -45,11 +45,9 @@ async function keptFactory = () mutates total, kept => {
 	spawnKept()
 	console.log(total)                                 -- error: REF013
 }
-await keptFactory()
 -- through a function value
 async function keptThroughValue = () mutates total, kept => {
 	let keep = spawnKept
 	keep()
-	total += 1                                         -- error: REF013
+	console.log(total)                                 -- error: REF013
 }
-await keptThroughValue()

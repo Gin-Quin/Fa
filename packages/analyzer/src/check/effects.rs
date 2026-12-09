@@ -1924,7 +1924,13 @@ impl Walker<'_> {
 			Callee::Function(_) | Callee::Value => {
 				let mut paths = self.s.types.effect_paths(sig_effects);
 				let declared = paths.len();
+				// the module-level values the callee may pass a lambda argument
+				let lambda_given = info.arguments.iter().any(|argument| {
+					matches!(argument, Argument::Given(value)
+						if self.lambda_effects.contains_key(&self.strip_groups(*value)))
+				});
 				let used = match info.callee {
+					_ if !lambda_given => Vec::new(),
 					Callee::Function(declaration) => self.module_values_used(declaration),
 					_ => self.external_module_values(callee),
 				};

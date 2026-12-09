@@ -1935,15 +1935,12 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let View::Start(call) = self.view(operand) else {
 			return false;
 		};
-		let start = self.analysis.starts.get(&operand);
-		start.is_some_and(|start| start.block.is_none())
-			&& self
-				.analysis
-				.call(self.ungrouped(call))
-				.is_some_and(|call| {
-					matches!(call.callee, Callee::Function(declaration)
-					if self.analysis.async_summaries.get(&declaration).is_some_and(|summary| summary.suspends))
-				})
+		self.analysis
+			.call(self.ungrouped(call))
+			.is_some_and(|call| {
+				matches!(call.callee, Callee::Function(declaration)
+				if self.analysis.async_summaries.get(&declaration).is_some_and(|summary| summary.suspends))
+			})
 	}
 
 	/// The task-returning operand of an `await` (A15): `start f()` runs at

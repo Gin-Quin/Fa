@@ -844,7 +844,9 @@ impl Generator<'_> {
 							.is_some_and(|start| start.block.is_none())
 						&& let Some(callee) = self.analysis.call(call)
 						&& let Callee::Function(declaration) = callee.callee
-						&& self.suspends(declaration)
+						&& self
+							.summary(declaration)
+							.is_some_and(|summary| summary.suspends)
 					{
 						return self.expr(call);
 					}

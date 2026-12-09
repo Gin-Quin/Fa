@@ -500,30 +500,30 @@ impl Walker<'_> {
 	}
 
 	/// `REF012`: a write, during a loop over a `derived` value, of what the
-	/// value reads (through other `derived` values too), or through a
-	/// parameter (the caller may give what it reads).
+	/// value reads (through other `derived` values too).
 	fn report_derived_loop_writes(&mut self, pass: &Pass) {
+		let mut sources: Vec<SymbolId> = Vec::new();
 		for (derived, written, n, call, collection) in std::mem::take(&mut self.derived_loop_writes)
 		{
-			let (mut sources, mut next) = (vec![derived], 0);
-			while let Some(&source) = sources.get(next) {
-				next += 1;
-				let edge = pass.edges.iter().find(|edge| edge.0 == source);
-				for &read in edge.into_iter().flat_map(|edge| &edge.2) {
-					if !sources.contains(&read) {
-						sources.push(read);
+			// the writes of one loop are consecutive: its sources once
+			if sources.first() != Some(&derived) {
+				sources = vec![derived];
+				let mut next = 0;
+				while let Some(&source) = sources.get(next) {
+					next += 1;
+					let edge = pass.edges.iter().find(|edge| edge.0 == source);
+					for &read in edge.into_iter().flat_map(|edge| &edge.2) {
+						if !sources.contains(&read) {
+							sources.push(read);
+						}
 					}
 				}
 			}
-			let parameter = matches!(
-				self.a.symbols.symbol(written).kind,
-				SymbolKind::Parameter { .. } | SymbolKind::SelfParameter
-			);
-			if parameter || sources.contains(&written) {
+			if sources.contains(&written) {
 				let this = if call { "this call" } else { "this" };
 				let (value, through) = (self.symbol_name(derived), self.symbol_name(written));
 				let message = format!(
-					"{this} changes `{value}` (through `{through}`, which it may read) while the loop iterates over `{collection}`: collect the changes, and apply them after the loop"
+					"{this} changes `{value}` (through `{through}`, which it reads) while the loop iterates over `{collection}`: collect the changes, and apply them after the loop"
 				);
 				self.report(self.diagnostic(&REF012, n, message));
 			}

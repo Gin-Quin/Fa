@@ -5,6 +5,8 @@
 -- prints: 4
 -- prints: 3
 -- prints: 0
+-- prints: 4
+-- prints: 0
 type Lists = { text: Array<Integer>, other: Array<Integer> }
 type Bigger = {
 	text: Array<Integer>
@@ -50,6 +52,18 @@ function after = () => {
 		console.log(other.length)
 	}
 }
+type Cell<Item> = { value: Item, other: Array<Integer> }
+function replace = <Item>(cell: Cell<Item>, value: Item) mutates cell.value => {
+	cell.value = value
+}
+function generic = () throws IndexError => {
+	mutable cell = Cell<Lists?> { value = Lists { text = [3], other = [4] }, other = [4] }
+	use beside = try cell.other[0]
+	replace(cell, none)
+	console.log(beside)
+	console.log(cell.value?.other.length ?? 0)
+}
 try beside()
 try kept()
 after()
+try generic()

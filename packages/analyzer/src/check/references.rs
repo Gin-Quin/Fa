@@ -3068,15 +3068,13 @@ impl Walker<'_> {
 		let Some(mut ty) = self.effect_type.or_else(|| self.place_type(p)) else {
 			return true;
 		};
-		for (index, step) in r_steps[p_steps.len()..].iter().enumerate() {
+		for step in &r_steps[p_steps.len()..] {
 			// below a union (or an optional) the change may replace the member
-			// that held the payload (reference-checking.md, owning edges); a
-			// kept narrowing keeps the member of `p` only, not of those below it
+			// that held the payload (reference-checking.md, owning edges)
 			if matches!(
 				self.s.types.kind(ty),
 				TypeKind::Union(_) | TypeKind::NamedUnion(..)
 			) && !matches!(step, Step::Length | Step::Size | Step::Capacity)
-				&& (index > 0 || !self.kept_narrowings.contains(&p))
 			{
 				return true;
 			}
@@ -3091,7 +3089,8 @@ impl Walker<'_> {
 						.map(|field| field.ty);
 					match field {
 						Some(field) => ty = field,
-						None => return false,
+						// a value of a type parameter is never flat
+						None => return matches!(self.s.types.kind(ty), TypeKind::Param(_)),
 					}
 				}
 				Step::Length | Step::Size | Step::Capacity => return false,

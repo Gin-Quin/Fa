@@ -28,3 +28,53 @@ async function fromField = (): Integer => {
 	let task = holder.task
 	await task -- error: E-ERR-3
 }
+
+-- taken out by a function, a `while let`, into a `mutable` local
+function take = (): Task<Integer>? mutates workers => workers.pop()
+
+async function fromFunction = (): Integer mutates workers => {
+	stop()
+	let task = take()
+	if task is not none {
+		return await task -- error: E-ERR-3
+	}
+	0
+}
+
+async function fromWhileLet = (): Integer mutates workers => {
+	stop()
+	while let task = workers.pop() {
+		return await task -- error: E-ERR-3
+	}
+	0
+}
+
+async function reassigned = (): Integer mutates workers => {
+	mutable task: Task<Integer>? = none
+	stop()
+	task = workers.pop()
+	if task is not none {
+		return await task -- error: E-ERR-3
+	}
+	0
+}
+
+-- what a local was read from: a cancelled local, a parameter
+async function aliased = (): Integer => {
+	let other = start work()
+	other.cancel()
+	let task = other
+	await task -- error: E-ERR-3
+}
+
+async function fromParameter = (given: Task<Integer>): Integer => {
+	let task = given
+	await task -- error: E-ERR-3
+}
+
+-- a task started there is not one a `cancel()` reached
+async function fresh = (): Integer => {
+	stop()
+	let task = start work()
+	await task
+}

@@ -445,15 +445,10 @@ impl Walker<'_> {
 				SymbolKind::Let | SymbolKind::Mutable
 			)
 		});
-		// A11: a local task when `cancel()` may have been called on it or on
-		// the place its value was read from (`workers[0].cancel()`, then
-		// `let task = workers.pop()`); a task received (a parameter, a field,
-		// an element): always
+		// A11: a local task when `cancel()` may have reached it; a task
+		// received (a parameter, a field, an element): always
 		let cancelled = match local {
-			Some(symbol) => [Some(symbol), self.declared_root(symbol)]
-				.into_iter()
-				.flatten()
-				.any(|symbol| self.body.flow.cancelled.contains(&symbol)),
+			Some(symbol) => self.may_be_cancelled(symbol),
 			None => !immediate,
 		};
 		let errors = if cancelled {
@@ -2733,18 +2728,29 @@ impl Walker<'_> {
 		}
 	}
 
-	/// The local the value of a declaration is read from: `workers` in
-	/// `let task = workers.pop()` or `let task = holder.task`.
-	fn declared_root(&self, symbol: SymbolId) -> Option<SymbolId> {
-		let View::Declaration {
-			value: Some(value), ..
-		} = self.view(self.a.symbols.symbol(symbol).decl_node)
-		else {
-			return None;
+	/// Whether `cancel()` may have been called on the local `symbol`, or on
+	/// what its value was read from (`other` in `let task = other`, `holder`
+	/// in `let task = holder.task`), or on any place when that is not known
+	/// (`let task = workers.pop()` after `workers[0].cancel()`, a `mutable`
+	/// local). A parameter or a pattern's binding is received: always.
+	fn may_be_cancelled(&self, symbol: SymbolId) -> bool {
+		let cancelled = &self.body.flow.cancelled;
+		let data = self.a.symbols.symbol(symbol);
+		let value = match (data.kind, self.view(data.decl_node)) {
+			_ if cancelled.contains(&symbol) => return true,
+			(SymbolKind::Let, View::Declaration { value, .. }) => value,
+			(SymbolKind::Mutable, _) => None,
+			_ => return true,
 		};
-		match self.view(self.strip_groups(value)) {
-			View::Call { callee, .. } => self.root_symbol(callee),
-			_ => self.root_symbol(value),
+		match value.map(|value| self.strip_groups(value)) {
+			Some(value) if matches!(self.view(value), View::Start(_)) => false,
+			Some(value) if let Some(root) = self.root_symbol(value) => self.may_be_cancelled(root),
+			_ => cancelled.iter().any(|&place| {
+				!matches!(
+					self.s.types.kind(self.a.symbols.symbol(place).ty),
+					TypeKind::Task(..)
+				)
+			}),
 		}
 	}
 

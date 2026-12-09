@@ -3100,8 +3100,16 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 					&& value.repr == slot.repr
 				{
 					self.give_up_place(node, slot)?;
-					let value = self.fresh(value);
 					let narrowed = self.node_repr(node).unwrap_or(value.repr);
+					// the payload of an optional, in its own representation, is all
+					// the local held: the read owns it, so the site that takes it
+					// takes everything (a member unboxed from a union is not)
+					if matches!(value.repr, Repr::Optional(scalar)
+						if scalar.repr() == narrowed || self.same_layout(scalar.repr(), narrowed))
+					{
+						return Ok(self.fresh(self.narrow_to(value, narrowed, node)?));
+					}
+					let value = self.fresh(value);
 					return self.narrow_to(value, narrowed, node);
 				}
 				let narrowed = self.node_repr(node).unwrap_or(value.repr);

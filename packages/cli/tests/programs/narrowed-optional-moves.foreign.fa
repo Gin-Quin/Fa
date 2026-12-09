@@ -1,0 +1,83 @@
+-- design/decisions.md, "native-narrowed-move": a narrowed optional local
+-- given to a consuming site (`push`, a store into a field, an object literal
+-- or a `mutable` local, a `return`) moves its value, whatever narrowed it
+-- (`is not none`, a `when` arm, a `none` case that leaves): its `destroy`
+-- runs once, when its new owner ends; a narrowed local only read is
+-- destroyed once, at the end of its scope. An optional union narrowed to
+-- the union moves the same way
+type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+type Holder = { held: Resource? }
+type Other = { name: String, function destroy = (self) => console.log("drop other", self.name) }
+type Thing = Resource | Other
+function thing = (number: Integer): Thing? => if number > 0 { Resource { value = number } } else { Other { name = "other" } }
+function give = (number: Integer): Resource? => if number > 0 { Resource { value = number } } else { none }
+function returned = (number: Integer): Resource? => {
+	let given = give(number)
+	if given is not none { return given }
+	return none
+}
+function early = (number: Integer, all: Array<Resource>) mutates all => {
+	let given = give(number)
+	if given is none { return }
+	all.push(given)
+}
+do {
+	mutable all: Array<Resource> = []
+	let first = give(1)
+	if first is not none { all.push(first) }
+	console.log("pushed", all.length)
+	let second = give(2)
+	when second is {
+		none => console.log("none")
+		Resource => all.push(second)
+	}
+	console.log("pushed", all.length)
+	early(3, all)
+	console.log("pushed", all.length)
+	let fourth = returned(4)
+	console.log("returned", fourth?.value)
+	mutable holder = Holder { held = none }
+	let fifth = give(5)
+	if fifth is not none { holder.held = fifth }
+	console.log("stored", holder.held?.value)
+	let sixth = give(6)
+	if sixth is not none {
+		let literal = Holder { held = sixth }
+		console.log("literal", literal.held?.value)
+	}
+	console.log("after literal")
+	let seventh = give(7)
+	mutable local: Resource? = none
+	if seventh is not none { local = seventh }
+	console.log("assigned", local?.value)
+	let eighth = give(8)
+	if eighth is not none { console.log("read", eighth.value) }
+	mutable things: Array<Thing> = []
+	let ninth = thing(9)
+	if ninth is not none { things.push(ninth) }
+	let tenth = thing(0)
+	if tenth is not none { things.push(tenth) }
+	console.log("things", things.length)
+	console.log("end")
+}
+-- prints: pushed 1
+-- prints: pushed 2
+-- prints: pushed 3
+-- prints: returned 4
+-- prints: stored 5
+-- prints: literal 6
+-- prints: drop 6
+-- prints: after literal
+-- prints: assigned 7
+-- prints: read 8
+-- prints: things 2
+-- prints: end
+-- prints: drop 9
+-- prints: drop other other
+-- prints: drop 8
+-- prints: drop 7
+-- prints: drop 5
+-- prints: drop 4
+-- prints: drop 1
+-- prints: drop 2
+-- prints: drop 3

@@ -4639,3 +4639,7 @@ Decision C of "The reactivity gaps" above, in `check/reactivity.rs`.
   
   Narrowing the flush to what some `watch` may write needs the `watch` blocks of other files (the architect's follow-up, only if the counts ask for it).
 - **Cost.** One pass over the facts of the flow per flush point, with the classification of each place cached: about 1.6 times base on 1000 facts and 1000 flushes (debug build), against 5.5 times when it was computed per fact.
+
+## A narrowed optional local moved out owns its payload (native-narrowed-move, 2026-12-09)
+
+A read that moves an optional local narrowed to its value (`if given is not none { all.push(given) }`, a `when` arm, a `none` case that leaves) registers the payload, not the whole optional, as the statement's temporary when the payload is the optional's value in its own representation (`{ i1, T }`'s `T`, a nullable pointer's pointer, a union's box): the site that takes it then takes everything the local held, and nothing is left to destroy. A member `unbox`ed from a union, and the value of a recursive edge (`unfold_rec`'s view of its block), keep the old registration (the whole union or edge): taking them would leave the block to free, a mechanism of its own (`design/todo.md`, "Native destroys twice a local narrowed from a union to one of its members, or from a recursive edge…"). The analyzer's move facts were right (`moved_reads`, `MOVE`); only native's name read was wrong.

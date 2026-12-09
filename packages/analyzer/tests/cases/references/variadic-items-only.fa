@@ -40,6 +40,12 @@ function readsShared = () throws IndexError mutates shared, sharedMany => {
 	try changeThenRead(shared) -- error: REF013
 	try changeThenRead(...sharedMany) -- error: REF013
 }
+-- the same array spread twice: each item would be given twice (REF013)
+function changeTwice = () => {
+	mutable many = [Lists { text = [1], other = [2] }]
+	changeField(...many, ...many) -- error: REF013
+	changeField(...many)
+}
 -- the twins, accepted: an item's field changed, an item's array pushed
 function changeField = (...all: Lists) mutates all => {
 	for lists in all {

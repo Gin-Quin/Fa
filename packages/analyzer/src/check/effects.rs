@@ -136,7 +136,7 @@ impl Walker<'_> {
 		let n = self.strip_groups(n);
 		let tree = Arc::clone(&self.tree);
 		match syntax::view(&tree, n) {
-			View::Try(inner) => self.places_of(inner),
+			View::Try(inner) | View::Spread(inner) => self.places_of(inner),
 			View::Call { .. } => self
 				.reference_results
 				.get(&n)

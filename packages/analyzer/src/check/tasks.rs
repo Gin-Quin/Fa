@@ -32,7 +32,7 @@ use crate::analysis::{
 	TargetSet,
 };
 use crate::builtins;
-use crate::check::reactivity::{FLUSHED, PARAMETER, REACTIVE};
+use crate::check::reactivity::{FLUSHED, REACTIVE};
 use crate::check::task_methods::{AsyncCall, AsyncCallee};
 use crate::check::{BodyCx, FnCx, Walker};
 use crate::diagnostics::codes::advanced::{
@@ -328,8 +328,7 @@ impl Walker<'_> {
 		if in_context {
 			self.forget_module_facts(n);
 			// and the pending `watch` blocks may run (reactivity.rs)
-			// at any depth, also below the parameters, maybe bound to them
-			self.forget_reactive_facts(FLUSHED | PARAMETER);
+			self.forget_reactive_facts(FLUSHED);
 			self.mark_flushed_references(n);
 		}
 		ty
@@ -404,6 +403,9 @@ impl Walker<'_> {
 			_ => None,
 		};
 		if let Some(info) = info {
+			if !matches!(info.kind, AwaitKind::Primitive(_)) {
+				self.lend_across_waits(n, call);
+			}
 			self.a.awaits.insert(n, info);
 			return self.memo(n, |_| ty);
 		}
@@ -1926,6 +1928,7 @@ impl Walker<'_> {
 			..Borrow::default()
 		};
 		self.borrow_arguments(n, &arguments, (awaited, false, None), &mut borrow);
+		self.lend_across_waits(n, call);
 		if let Some(callee) = worker {
 			let handle = self.callee_receiver_places(callee);
 			let sent = (borrow.reads.iter())
@@ -1934,6 +1937,37 @@ impl Walker<'_> {
 		}
 		self.read_later(borrow.reads.iter().copied());
 		self.add_task(n, borrow);
+	}
+
+	/// The lender rule: the callee of `call`, which may wait, keeps its facts
+	/// about its parameters, so a `watch` block of the file, which may run
+	/// while it waits, must not change a place lent to it (`REF013`).
+	fn lend_across_waits(&mut self, n: NodeId, call: NodeId) {
+		let (Some(info), View::Call { callee, .. }) = (self.a.calls.get(&call), self.view(call))
+		else {
+			return;
+		};
+		let arguments: Vec<NodeId> = (info.arguments.iter())
+			.flat_map(|argument| self.argument_values(argument))
+			.collect();
+		let callee = self.tree.text(callee.index()).to_string();
+		for value in arguments {
+			if self.is_loaded(self.type_of(self.strip_groups(value))) {
+				continue;
+			}
+			for place in self.places_of(value) {
+				let message = format!(
+					"`{}` may be changed by a `watch` block, which may run while `{callee}` waits: pass a copy",
+					self.place_text(place)
+				);
+				let diagnostic = self.diagnostic(&REF013, n, message);
+				self.report_when(
+					Some((n, REF013.id)),
+					diagnostic,
+					Some(Condition::Lent(place)),
+				);
+			}
+		}
 	}
 
 	/// The values an argument gives (a receiver: its target).
@@ -2576,12 +2610,12 @@ impl Walker<'_> {
 		self.tasks.cycle_low.retain(|_, position| *position < index);
 	}
 
-	/// The end of the file's walk: a read after a flush point is reported if
-	/// an effect of a `watch` block of the file reaches the reference, as a
-	/// call with that effect would (`invalidate_references`).
+	/// The end of the file's walk: a read after a flush point, or a place
+	/// lent across a wait, is reported if an effect of a `watch` block of
+	/// the file reaches it, as a call with that effect would.
 	pub(crate) fn finish_flushed_references(&mut self) {
 		let effects = self.watch_effects.clone();
-		// the cycles are settled: only the flushed reads are left
+		// the cycles are settled: only the flushed reads and the lent places are left
 		for conditional in std::mem::take(&mut self.tasks.conditional) {
 			let reached = match conditional.condition {
 				Condition::Flushed(symbol, state) => {
@@ -2594,6 +2628,9 @@ impl Walker<'_> {
 				Condition::Iterated(collection) => (effects.iter()).any(|effect| {
 					self.iteration_breaks(collection, effect.place, effect.invalidates)
 				}),
+				Condition::Lent(place) => {
+					(effects.iter()).any(|effect| self.may_overlap(effect.place, place))
+				}
 				Condition::Cycle(..) => false,
 			};
 			if reached {
@@ -3600,6 +3637,9 @@ pub(crate) enum Condition {
 	/// A flush point in a loop over a collection: an effect of a `watch`
 	/// block of the file changes it (`REF012`, the same).
 	Iterated(PlaceId),
+	/// A place lent to a call that may wait: an effect of a `watch` block
+	/// of the file changes it (`REF013`, the lender rule).
+	Lent(PlaceId),
 }
 
 /// A diagnostic that holds once its condition does, reported once per `key`.

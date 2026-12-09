@@ -1,6 +1,7 @@
--- An `await` flushes at any depth: the `watch` blocks may run there and
--- change what a parameter is bound to, so no fact about a value below a
--- parameter survives it.
+-- A function's facts about its parameters stay true while it waits: the
+-- call that lends it a place a `watch` block changes is refused (`REF013`,
+-- the lender rule), a call or a task, while the twins that lend a place no
+-- block changes, or a copied value, run.
 -- Another task's flush may run at a loop back-edge of async code: the
 -- reactive values lose their facts there too.
 use { sleep } = std.time
@@ -15,7 +16,22 @@ async function afterAwait = (list: Array<String>) mutates trigger => {
 	}
 	trigger = 1
 	await sleep(1)
-	console.log("first {list[0].length}") -- error: E-ERR-3
+	console.log("first {list[0].length}")
+}
+
+state others = ["a long enough name to live on the heap", "second"]
+
+async function count = (value: Integer): Integer => {
+	await sleep(1)
+	value
+}
+
+async function lender = () mutates trigger => {
+	await afterAwait(names) -- error: REF013
+	let task = start afterAwait(names) -- error: REF013
+	await task
+	await afterAwait(others)
+	console.log("{await count(trigger)}")
 }
 
 -- a `state` value checked before a loop of async code: another task's

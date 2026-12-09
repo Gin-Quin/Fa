@@ -3,6 +3,16 @@
 -- one to its caller, which destroys it once (over borrowed values that
 -- can't be copied it is `MEM003`); every engine
 type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+type Failure = Errors { Failed }
+function show = (resource: Resource?): Integer => resource?.value ?? 0
+function check = (resource: Resource, wanted: Integer): Boolean throws Failure => {
+	if resource.value == 3 { throw Failure.Failed }
+	resource.value == wanted
+}
+function pick = (rows: Array<Integer>, wanted: Integer): Integer throws Failure => {
+	let found = try rows.values().map((number) => Resource { value = number }).filter((resource) => resource.value > 1).find((resource) => try check(resource, wanted))
+	found?.value ?? 0
+}
 do {
 	let rows = [1, 2, 3]
 	let found = rows.values().map((number) => Resource { value = number }).find((resource) => resource.value == 2)
@@ -11,6 +21,17 @@ do {
 	console.log("missing", missing?.value ?? 0)
 	let filtered = rows.values().map((number) => Resource { value = number + 20 }).filter((resource) => resource.value > 21).find((resource) => resource.value == 23)
 	console.log("filtered", filtered?.value ?? 0)
+	console.log("argument", show(rows.values().map((number) => Resource { value = number + 30 }).find((resource) => resource.value == 32)))
+	console.log("pick", pick(rows, 2) catch _error => -1)
+	console.log("pick", pick(rows, 4) catch _error => -1)
+	let twice = rows.values().map((number) => Resource { value = number * 10 }).map((resource) => Resource { value = resource.value + 1 }).find((resource) => resource.value == 21)
+	console.log("twice", twice?.value ?? 0)
+	let limited = rows.values().map((number) => Resource { value = number * 100 }).firstValues(2).find((resource) => resource.value == 300)
+	console.log("limited", limited?.value ?? 0)
+	for row in rows.values().firstValues(2) {
+		let text = rows.values().map((number) => "n{number + row}").find((value) => value == "n3")
+		console.log(text ?? "none")
+	}
 	console.log("end")
 }
 -- prints: drop 1
@@ -22,6 +43,26 @@ do {
 -- prints: drop 21
 -- prints: drop 22
 -- prints: filtered 23
+-- prints: drop 31
+-- prints: argument 32
+-- prints: drop 32
+-- prints: drop 1
+-- prints: drop 2
+-- prints: pick 2
+-- prints: drop 1
+-- prints: drop 2
+-- prints: drop 3
+-- prints: pick -1
+-- prints: drop 11
+-- prints: drop 10
+-- prints: drop 20
+-- prints: twice 21
+-- prints: drop 100
+-- prints: drop 200
+-- prints: limited 0
+-- prints: n3
+-- prints: n3
 -- prints: end
+-- prints: drop 21
 -- prints: drop 23
 -- prints: drop 2

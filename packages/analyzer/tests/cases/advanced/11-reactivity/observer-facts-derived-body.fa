@@ -1,0 +1,9 @@
+-- A `derived` value is computed again after later writes: it starts
+-- without the facts of the reactive values it refers to.
+export function = () => {
+	state values = [1, 2]
+	derived first = values[0] -- error: E-ERR-3
+	console.log("first {first}")
+	values.clear()
+	console.log("first {first}")
+}

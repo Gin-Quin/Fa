@@ -19,7 +19,9 @@ state values = [1, 2, 3]
 watch {
 	console.log("Length {values.length}")
 }
-values[0] = 10
+if values.length > 0 {
+	values[0] = 10
+}
 addAll(values, [4])
 mutable plain = [1]
 addAll(plain, [2])

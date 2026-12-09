@@ -1,0 +1,25 @@
+-- After a statement that writes a reactive place, the pending `watch`
+-- blocks may run and change every reactive place: no fact about a `state`
+-- value survives it, in any code (here the entry function).
+export function = () => {
+	state names = ["a long enough name to live on the heap", "second"]
+	state trigger = 0
+	watch { if trigger > 0 { names.clear() } }
+	trigger = 1
+	console.log("first {names[0].length}") -- error: E-ERR-3
+}
+
+-- Declaring a `watch` makes it pending: the facts of `values` don't survive.
+function afterWatch = () => {
+	state values = [1, 2]
+	state limit = 1
+	watch { if limit > 0 { values.clear() } }
+	console.log("first {values[0]}") -- error: E-ERR-3
+}
+
+-- An `await` is a flush point too.
+async function afterAwait = () => {
+	state values = [1, 2]
+	await std.time.sleep(1)
+	console.log("first {values[0]}") -- error: E-ERR-3
+}

@@ -2,7 +2,10 @@ state numbers = [1, 2, 3]
 watch {
 	console.log("Length {numbers.length}")
 }
-numbers[0] = 10 -- the length doesn't change: the watch doesn't run
+-- declaring a `watch` block is a flush point: the length is checked again
+if numbers.length > 0 {
+	numbers[0] = 10 -- the length doesn't change: the watch doesn't run
+}
 numbers.push(4)
 -- prints: Length 3
 -- prints: Length 4

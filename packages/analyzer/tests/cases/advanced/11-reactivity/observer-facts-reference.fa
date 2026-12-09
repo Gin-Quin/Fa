@@ -1,0 +1,14 @@
+-- A reference to a `state` value loses its facts at a flush point too:
+-- the `watch` block clears `names` after `trigger = 1`.
+state names = ["a long enough name to live on the heap", "second"]
+state trigger = 0
+watch { if trigger > 0 { names.clear() } }
+export function = () => {
+	use list = names
+	if list.length < 2 {
+		return
+	}
+	console.log("second {list[1]}")
+	trigger = 1
+	console.log("first {list[0].length}") -- error: E-ERR-3
+}

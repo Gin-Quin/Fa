@@ -402,6 +402,9 @@ pub struct Walker<'s> {
 	pub decl_stack: Vec<SymbolId>,
 	/// The node checked by [`Walker::check_stmt`], while its handler runs.
 	statement: Option<NodeId>,
+	/// The statement around [`Walker::statement`] (`reactivity.rs`,
+	/// `is_nested_statement`).
+	pub(crate) statement_around: Option<NodeId>,
 	/// Inside an unsupported construct: diagnostics are dropped (its `AN001` stands for them).
 	pub(crate) quiet: u32,
 	/// The number of `AN001` met so far, reported or not, and of statements
@@ -701,9 +704,14 @@ pub struct Walker<'s> {
 	pub(crate) comptime_values: u32,
 	/// The nesting of type-function applications being computed (`META004`).
 	pub(crate) type_function_depth: u32,
-	/// The reactive values a `watch` block may write: their facts end with
-	/// each statement of the outermost code (`reactivity.rs`).
-	pub(crate) watch_writes: rustc_hash::FxHashSet<SymbolId>,
+	/// The statement being walked writes a reactive place or declares a
+	/// `watch` block: a flush point follows it (`reactivity.rs`).
+	pub(crate) reactive_written: bool,
+	/// Per place, what a run of the `watch` blocks may change there, plus
+	/// one (0: not computed; `reactivity.rs`, `static_place_changes`).
+	pub(crate) reactive_places: Vec<u8>,
+	/// A `derived` value was declared: a write of a reactive place changes it.
+	pub(crate) derived_declared: bool,
 	/// Foreign code: the aliases of `std.c` (`foreign.rs`).
 	pub(crate) foreign: foreign::ForeignState,
 	/// The `for parallel` loops whose body is being walked (`concurrency.rs`).
@@ -792,6 +800,7 @@ pub fn analyze(session: &mut Session, file: FileId) {
 		facts: FactStore::new(),
 		decl_stack: Vec::new(),
 		statement: None,
+		statement_around: None,
 		quiet: 0,
 		unsupported_seen: 0,
 		type_scopes: FxHashMap::default(),
@@ -914,7 +923,9 @@ pub fn analyze(session: &mut Session, file: FileId) {
 		comptime_evaluated: rustc_hash::FxHashSet::default(),
 		comptime_values: 0,
 		type_function_depth: 0,
-		watch_writes: rustc_hash::FxHashSet::default(),
+		reactive_written: false,
+		reactive_places: Vec::new(),
+		derived_declared: false,
 		output: Vec::new(),
 		parse_errors,
 	};
@@ -1263,16 +1274,20 @@ impl Walker<'_> {
 	pub fn check_stmt(&mut self, n: NodeId) {
 		let broken = self.is_broken(n);
 		self.unsupported_seen += u32::from(broken);
+		let nested = self.is_nested_statement();
 		let saved = self.statement.replace(n);
+		let saved_around = std::mem::replace(&mut self.statement_around, saved);
+		let outer = std::mem::take(&mut self.reactive_written);
 		self.quiet += u32::from(broken);
 		self.check(n, None);
 		self.quiet -= u32::from(broken);
 		self.statement = saved;
+		self.statement_around = saved_around;
 		if !broken {
 			self.warn_pure_statement(n);
 		}
 		// the `watch` blocks may run after it (reactivity.rs)
-		self.after_outer_statement();
+		self.after_statement(outer, nested);
 	}
 
 	/// `W-DO-1`: a statement whose value is dropped and whose computation

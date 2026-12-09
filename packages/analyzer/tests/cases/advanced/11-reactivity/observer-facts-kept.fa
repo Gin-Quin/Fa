@@ -1,0 +1,30 @@
+-- A `watch` block keeps the facts of what it copies (`labels`, copied
+-- when it is declared: clearing the local doesn't change the copy), checks
+-- what it refers to (`names`), and a statement that writes no reactive
+-- place keeps the facts of the reactive values.
+export function = () => {
+	mutable labels = ["first label", "second label"]
+	state names = ["a long enough name to live on the heap", "second"]
+	watch {
+		if names.length > 0 {
+			console.log("first {names[0].length}")
+		} else {
+			console.log("empty")
+		}
+		console.log("label {labels[0]}")
+	}
+	if names.length > 1 {
+		labels.clear()
+		console.log("labels {labels.length}")
+		console.log("second {names[1]}")
+	}
+	names.clear()
+	console.log("done {names.length}")
+}
+-- prints: first 38
+-- prints: label first label
+-- prints: labels 0
+-- prints: second second
+-- prints: empty
+-- prints: label first label
+-- prints: done 0

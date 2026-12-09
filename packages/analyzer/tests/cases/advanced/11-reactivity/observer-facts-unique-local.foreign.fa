@@ -1,0 +1,20 @@
+-- file: main.foreign.fa
+-- A `watch` block refers to a unique local (it can't be copied): it runs
+-- again after `held.label = none`, so it starts without the narrowing made
+-- where it is declared.
+type Held = {
+	label: String?
+	function destroy = (self) => {}
+}
+export function = () => {
+	state trigger = 0
+	mutable held = Held { label = "a label" }
+	if held.label != none {
+		watch {
+			console.log("trigger {trigger}")
+			console.log("label {held.label.length}") -- error: E-OPT-1
+		}
+		held.label = none
+		trigger = 1
+	}
+}

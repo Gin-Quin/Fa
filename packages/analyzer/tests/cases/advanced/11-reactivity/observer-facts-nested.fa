@@ -1,0 +1,29 @@
+-- The engines flush when the outermost statement of a body (the `if`, the
+-- `for`) ends: nothing runs between the two writes, nor between the rounds of
+-- the loop, so the facts last until then.
+export function = () => {
+	state items = [10, 20, 30]
+	state trigger = 0
+	watch { if trigger > 1 { items.clear() } }
+	if items.length > 1 {
+		items[0] = 11
+		items[1] = 21
+		trigger = 2
+		console.log("second {items[1]}")
+	}
+	console.log("after the if {items.length}")
+	items.push(1)
+	if items.length > 0 {
+		for round in 0..3 {
+			trigger = 2 + round
+			console.log("round {round} first {items[0]}")
+		}
+	}
+	console.log("after the for {items.length}")
+}
+-- prints: second 21
+-- prints: after the if 0
+-- prints: round 0 first 1
+-- prints: round 1 first 1
+-- prints: round 2 first 1
+-- prints: after the for 0

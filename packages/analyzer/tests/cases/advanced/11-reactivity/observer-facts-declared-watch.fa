@@ -1,0 +1,21 @@
+-- Declaring a `watch` block is a flush point, also one that writes nothing:
+-- a block made pending by a task (no flush when a task writes) runs there.
+state trigger = 0
+state count = 0
+async function work = () mutates trigger => {
+	await std.time.sleep(1)
+	trigger = 1
+}
+export async function = () => {
+	state names = ["a long enough name to live on the heap", "second"]
+	watch { if trigger > 0 { names.clear() } }
+	let task = start work()
+	await std.time.sleep(20)
+	if names.length == 0 {
+		return
+	}
+	watch { console.log("count {count}") }
+	console.log("first {names[0].length}") -- error: E-ERR-3
+	console.log("length {names.length}")
+	await task
+}

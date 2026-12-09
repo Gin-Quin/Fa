@@ -323,6 +323,8 @@ impl Walker<'_> {
 		// other tasks may run here: what is known of module-level values goes (A2)
 		if in_context {
 			self.forget_module_facts(n);
+			// and the pending `watch` blocks may run (reactivity.rs)
+			self.forget_reactive_facts(false);
 		}
 		ty
 	}
@@ -1704,7 +1706,7 @@ impl Walker<'_> {
 
 	/// Whether a place is (below) a module-level `mutable` value: other
 	/// tasks may change it while this one waits.
-	fn is_shared_place(&self, place: PlaceId) -> bool {
+	pub(crate) fn is_shared_place(&self, place: PlaceId) -> bool {
 		let Some(symbol) = self.place_symbol(place) else {
 			return false;
 		};

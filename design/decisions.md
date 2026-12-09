@@ -4753,3 +4753,8 @@ Decided by the lead: through a `mutates` variadic parameter only the items' cont
 ## The long-turn warning keeps elapsed time; the strict tests share one filter (dev-loop-g2-g3, 2026-12-09)
 
 The dev profile's warning "a task kept the thread for N ms" keeps measuring elapsed time (`fa_clock` around a turn). Thread processor time (`CLOCK_THREAD_CPUTIME_ID`) would spare a descheduled process on native, but wasm has no such clock (its host's `performance.now()` also counts its compiler's latency), so the tests that want an empty standard error would still need a filter there; and the change needs the C runtime regenerated with clang. So `both_levels.rs` and `inline_array_matrix.rs` share the one filter (`packages/codegen-llvm/tests/support/long_turns.rs`): at `O0` only, lines of that warning are accepted, every other line (a leak, another warning) stays fatal.
+
+## A method called through `?.`; a type parameter in its own body (effects-optional-receiver, 2026-12-09)
+
+- **The receiver of `a?.method(…)` is read as that of `a.method(…)`** (`callee_access`, `check/pools.rs`): its places, its `EFF007` and its effects, for a method of the program and a built-in one. Its type is the payload's (`Box`, not `Box?`), so a method of another file reads `mutates self` on the same type as in one file. A receiver of `?.` may designate nothing (`REF022` is not reported for it): the call doesn't run then.
+- **Inside a generic body, its own type parameters stand for themselves** in the check of written types (`check_written_types`, `check/structural.rs`): only a free parameter (`free_params`, one the call left unbound) leaves a type unsettled. `replace<Item?>(cell, none)` on a `Cell<Item>` is `STR004`, as `replace<Point?>` on a `Cell<Point>`.

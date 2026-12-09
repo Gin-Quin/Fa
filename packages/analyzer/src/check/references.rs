@@ -3068,7 +3068,16 @@ impl Walker<'_> {
 		let Some(mut ty) = self.effect_type.or_else(|| self.place_type(p)) else {
 			return true;
 		};
-		for step in &r_steps[p_steps.len()..] {
+		for (depth, step) in r_steps.iter().enumerate().skip(p_steps.len()) {
+			// a type parameter of the callee: the type argument of the call is
+			// the caller's type of the place reached
+			if matches!(self.s.types.kind(ty), TypeKind::Param(_)) {
+				let mut reached = r;
+				for _ in depth..r_steps.len() {
+					reached = self.places.parent(reached).unwrap_or(reached);
+				}
+				ty = self.place_type(reached).unwrap_or(ty);
+			}
 			// below a union (or an optional) the change may replace the member
 			// that held the payload (reference-checking.md, owning edges)
 			if matches!(
@@ -3089,7 +3098,8 @@ impl Walker<'_> {
 						.map(|field| field.ty);
 					match field {
 						Some(field) => ty = field,
-						// a value of a type parameter is never flat
+						// inside a generic body a value of a type parameter is
+						// never flat
 						None => return matches!(self.s.types.kind(ty), TypeKind::Param(_)),
 					}
 				}

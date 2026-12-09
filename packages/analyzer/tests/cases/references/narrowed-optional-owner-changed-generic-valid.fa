@@ -1,0 +1,44 @@
+-- A generic callee's change is read with the type arguments of the call: a reference whose path from the changed place crosses no owning edge stays valid (narrowed-optional-reference, review round 2). No `-- prints:`: Bun reads the replaced value through `point` and `text` (design/todo.md, "A `use` of an owned optional or recursive field keeps the old value on JavaScript")
+type Point = { x: Integer, y: Integer }
+type Cell<Item> = {
+	value: Item
+	function set = (self, value: Item) mutates self => { self.value = value }
+}
+function flatField = () => {
+	mutable cell = Cell<Point> { value = Point { x = 1, y = 2 } }
+	use x = cell.value.x
+	use point = cell.value
+	cell.set(Point { x = 3, y = 4 })
+	console.log(x)
+	console.log(point.y)
+}
+type Lists = { text: Array<Integer>, other: Array<Integer> }
+type Pair<Item> = { first: Item, second: Item }
+function setFirst = <Item>(pair: Pair<Item>, value: Item) mutates pair.first => {
+	pair.first = value
+}
+function arrayField = () => {
+	mutable pair = Pair<Lists> {
+		first = Lists { text = [1], other = [2] }
+		second = Lists { text = [3], other = [4] }
+	}
+	use text = pair.first.text
+	use second = pair.second.text
+	setFirst(pair, Lists { text = [5, 6], other = [] })
+	console.log(text.length)
+	console.log(second.length)
+}
+type Counted = { count: Integer }
+type Bigger = { count: Integer, text: Array<Integer>, name: String }
+function bump = <Item: Counted>(item: Item) mutates item => { item.count += 1 }
+function constrained = () => {
+	mutable box = Bigger { count = 0, text = [1], name = "a" }
+	use text = box.text
+	use count = box.count
+	bump(box)
+	console.log(text.length)
+	console.log(count)
+}
+flatField()
+arrayField()
+constrained()

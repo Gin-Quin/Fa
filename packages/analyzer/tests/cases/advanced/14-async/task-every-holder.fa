@@ -1,0 +1,79 @@
+-- design/decisions.md, "Task borrows: every holder": every value whose
+-- type may carry a task holds its tasks (refusals in
+-- `task-every-holder-errors.fa`)
+async function upload = (scores: Array<Integer>): Integer => {
+	await Task.yield()
+	scores.length
+}
+async function uploadPage = (index: Integer): Integer => {
+	await Task.yield()
+	index * 10
+}
+function spawn = (values: Array<Integer>): Array<Task<Integer>> => [start upload(values)]
+-- a collection of the block holds its tasks until the block ends
+async function storedInBlock = (): Integer => {
+	mutable scores = [1, 2, 3]
+	do {
+		mutable tasks: Array<Task<Integer>> = []
+		let task = start upload(scores)
+		tasks.push(task)
+	}
+	scores.push(4)
+	scores.length
+}
+console.log(await storedInBlock())                     -- prints: 4
+-- a task over a copied number borrows nothing
+async function copiedIndex = (): Integer => {
+	mutable tasks: Array<Task<Integer>> = []
+	for index in 0..3 {
+		tasks.push(start uploadPage(index))
+	}
+	let pages = await Task.all(tasks)
+	pages.length
+}
+console.log(await copiedIndex())                       -- prints: 3
+-- a returned collection over a parameter, awaited before the write
+async function awaitedDirectly = (): Integer => {
+	mutable values = [1, 2, 3]
+	let results = await Task.all(spawn(values))
+	values.push(4)
+	results.length + values.length
+}
+console.log(await awaitedDirectly())                   -- prints: 5
+async function awaitedNamed = (): Integer => {
+	mutable values = [1, 2, 3]
+	let tasks = spawn(values)
+	let results = await Task.all(tasks)
+	values.push(4)
+	results.length + values.length
+}
+console.log(await awaitedNamed())                      -- prints: 5
+-- a collection declared in a loop's body ends with each round
+async function collectedInLoop = (): Integer => {
+	mutable scores = [1]
+	mutable total = 0
+	for _round in 0..3 {
+		mutable tasks: Array<Task<Integer>> = []
+		tasks.push(start upload(scores))
+		let results = await Task.all(tasks)
+		total += results.length
+	}
+	scores.push(3)
+	total + scores.length
+}
+console.log(await collectedInLoop())                   -- prints: 5
+-- a type's name designates no task (review 1)
+type Holder = { task: Task<Integer> }
+async function report = (values: Array<Integer>): Void => {
+	await Task.yield()
+	console.log(values.length)
+}
+async function constructorName = (): Integer => {
+	let held = do {
+		let local = [1]
+		let _progress = start report(local)
+		Holder { task = start uploadPage(2) }
+	}
+	await held.task catch _error => 0
+}
+console.log(await constructorName())                   -- prints: 20

@@ -864,6 +864,14 @@ impl TypeStore {
 		self.holds_move_only(ty, Holds::Task, &mut Vec::new())
 	}
 
+	/// Whether a value of a type may give access to a value it doesn't own:
+	/// a reference, or a synchronization handle (the copies of a mutex or a
+	/// channel share one value, a guard writes into its mutex's), anywhere
+	/// in it (`check/tasks.rs`).
+	pub fn may_share_storage(&self, ty: TypeId) -> bool {
+		self.holds_move_only(ty, Holds::Shared, &mut Vec::new())
+	}
+
 	/// Visits each type reachable from `ty` once (`seen`): linear in the
 	/// types, recursive ones included.
 	fn holds_move_only(&self, ty: TypeId, holds: Holds, seen: &mut Vec<TypeId>) -> bool {
@@ -875,7 +883,10 @@ impl TypeStore {
 			TypeKind::Rec(_) => self
 				.rec_target(ty)
 				.is_some_and(|target| self.holds_move_only(target, holds, seen)),
-			TypeKind::Task(..) => !matches!(holds, Holds::Resource | Holds::Closure),
+			TypeKind::Task(..) => {
+				!matches!(holds, Holds::Resource | Holds::Closure | Holds::Shared)
+			}
+			TypeKind::Ref(..) | TypeKind::Sync(..) if holds == Holds::Shared => true,
 			// a mutex, a channel or a guard holds the task it is given
 			TypeKind::Sync(_, inner) if holds == Holds::Task => {
 				self.holds_move_only(inner, holds, seen)
@@ -889,7 +900,8 @@ impl TypeStore {
 				if self.is_resource(ty) && holds == Holds::TaskParameter {
 					return false;
 				}
-				(!matches!(holds, Holds::Closure | Holds::Task) && self.is_resource(ty))
+				(!matches!(holds, Holds::Closure | Holds::Task | Holds::Shared)
+					&& self.is_resource(ty))
 					|| self
 						.shape_fields(shape)
 						.iter()
@@ -2612,4 +2624,6 @@ enum Holds {
 	Closure,
 	/// Tasks, and type parameters, whose values may be tasks.
 	Task,
+	/// References and synchronization handles.
+	Shared,
 }

@@ -1,0 +1,55 @@
+-- A task started through a function value that owns its environment (a
+-- closure of copied captures, an adapter of an adapter) keeps what it reads
+-- from it: the value may be a temporary of its starter's caller
+
+type Handler = async (count: Integer) => Integer
+function make = (factor: String): Handler =>
+	async (count) => {
+		await Task.yield()
+		count * factor.length
+	}
+async function launch = (callback: async (count: Integer) => Integer): Task<Integer> => {
+	await Task.yield()
+	start callback(4)
+}
+async function closure = (): String => {
+	let task = await launch(make("f{3}"))
+	let seed = 7
+	let noise = [
+		"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa{seed}",
+		"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb{seed}",
+		"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee{seed}",
+	]
+	"launched {noise.length} {await task}"
+}
+console.log(await closure())
+
+-- an adapter of an adapter, made of a declared function
+async function work = (count: String | Integer): String | Integer => {
+	await Task.yield()
+	count
+}
+async function inner = (
+	callback: async (count: Integer) => (String | Integer)?,
+): Task<(String | Integer)?> => {
+	await Task.yield()
+	start callback(5)
+}
+async function outer = (
+	callback: async (count: Integer) => String | Integer,
+): Task<(String | Integer)?> =>
+	await inner(callback)
+async function nested = (): String => {
+	let task = await outer(work)
+	let seed = 7
+	let noise = [
+		"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa{seed}",
+		"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb{seed}",
+		"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee{seed}",
+	]
+	"launched {noise.length} {await task}"
+}
+console.log(await nested())
+
+-- prints: launched 3 8
+-- prints: launched 3 5

@@ -1,0 +1,55 @@
+-- design/decisions.md, "Task borrows: kept": a task stored through a guard
+-- or a copy of a shared handle is held by what it designates, and a call
+-- keeping a task in a module value leaves it pending (twins in
+-- `task-kept.fa`)
+use { Mutex, Channel, ChannelClosed } = std.concurrency
+async function upload = (scores: Array<Integer>): Integer => {
+	await Task.yield()
+	scores.length
+}
+-- through a guard, into a mutex declared outside the block
+async function guarded = () => {
+	let other = [1]
+	mutable slot = Mutex<Task<Integer>> { value = start upload(other) }
+	do {
+		let local = [1]
+		mutable guard = await slot.lock()
+		guard.value = start upload(local)              -- error: CONC018
+	}
+	console.log("done")
+}
+await guarded()
+-- into a mutex given as a parameter, which outlives the function
+async function guardedParameter = (slot: Mutex<Task<Integer>>) => {
+	let local = [1]
+	mutable guard = await slot.lock()
+	guard.value = start upload(local)                  -- error: CONC018
+}
+-- sent into a copy of a channel's handle declared outside the block
+async function sent = (): Void throws ChannelClosed => {
+	mutable channel = Channel<Task<Integer>> {}
+	do {
+		let local = [1]
+		let shared = channel
+		try await shared.send(start upload(local))     -- error: CONC018
+	}
+	console.log("done")
+}
+-- a callee keeping a task in a module value: the caller's task changes
+-- what the call's effects change until the end
+mutable total = 0
+mutable kept: Array<Task<Void>> = []
+async function increment = () mutates total => { total += 1 }
+function spawnKept = (): Void mutates total, kept => { kept.push(start increment()) }
+async function keptFactory = () mutates total, kept => {
+	spawnKept()
+	console.log(total)                                 -- error: REF013
+}
+await keptFactory()
+-- through a function value
+async function keptThroughValue = () mutates total, kept => {
+	let keep = spawnKept
+	keep()
+	total += 1                                         -- error: REF013
+}
+await keptThroughValue()

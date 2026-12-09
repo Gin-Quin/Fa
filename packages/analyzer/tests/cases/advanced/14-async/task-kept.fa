@@ -1,0 +1,30 @@
+-- design/decisions.md, "Task borrows: kept": twins of `task-kept-errors.fa`
+use { Mutex } = std.concurrency
+-- the task stored through the guard borrows nothing of the function
+async function wait = (): Integer => {
+	await Task.yield()
+	2
+}
+async function guarded = (): Integer => {
+	let local = [1, 2]
+	mutable slot = Mutex<Task<Integer>> { value = start wait() }
+	do {
+		mutable guard = await slot.lock()
+		guard.value = start wait()
+	}
+	local.length
+}
+console.log(await guarded())                           -- prints: 2
+-- a callee storing a task in a module value that can't hold one
+mutable total = 0
+mutable counts: Array<Integer> = []
+async function increment = () mutates total => { total += 1 }
+function spawnAwaited = (): Task<Void> mutates total, counts => {
+	counts.push(1)
+	start increment()
+}
+async function readAfter = (): Integer mutates total, counts => {
+	await spawnAwaited()
+	total + counts.length
+}
+console.log(await readAfter())                         -- prints: 2

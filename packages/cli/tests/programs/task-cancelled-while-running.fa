@@ -43,6 +43,18 @@ async function caller = () => {
 	console.log("caller after callee")
 }
 
+-- cancelled by a task it awaits, which ends: it stops at that `await`
+async function inner = () => {
+	await sleep(1)
+	stop()
+	console.log("inner ends")
+}
+async function outer = () => {
+	let task = start inner()
+	await task
+	console.log("outer after inner")
+}
+
 workers.push(start work())
 await sleep(10)
 console.log("slept")
@@ -69,4 +81,13 @@ console.log("slept")
 -- prints: stop cancels
 -- prints: cancelled
 -- prints: callee after stop
+-- prints: slept
+
+workers.clear()
+workers.push(start outer())
+await sleep(10)
+console.log("slept")
+-- prints: stop cancels
+-- prints: cancelled
+-- prints: inner ends
 -- prints: slept

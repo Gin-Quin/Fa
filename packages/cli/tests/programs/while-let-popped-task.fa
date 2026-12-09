@@ -1,0 +1,118 @@
+-- The name of a `while let` owns the value it takes: a task popped from a
+-- collection is awaited, cancelled, or left at a `continue`, and dropped once
+-- (native-popped-task-await)
+use { sleep } = std.time
+
+mutable workers: Array<Task<Void>> = []
+
+function stop = () => {
+	if workers.length > 0 {
+		workers[0].cancel()
+		console.log("cancelled")
+	}
+}
+
+async function text = (): String => "x".repeat(50)
+
+async function slow = (): String => {
+	await sleep(50)
+	"y".repeat(50)
+}
+
+async function popped = () => {
+	mutable tasks: Array<Task<String>> = []
+	tasks.push(start slow())
+	tasks.push(start text())
+	await sleep(1)
+	while let task = tasks.pop() {
+		let value = await task
+		console.log("popped {value.length}")
+	}
+}
+
+async function poppedThenCancelled = () => {
+	mutable tasks: Array<Task<String>> = []
+	tasks.push(start text())
+	await sleep(1)
+	while let task = tasks.pop() {
+		stop()
+		let value = await task
+		console.log("never {value.length}")
+	}
+}
+
+async function poppedWhileWaiting = () => {
+	mutable tasks: Array<Task<String>> = []
+	tasks.push(start slow())
+	await sleep(1)
+	while let task = tasks.pop() {
+		let value = await task
+		console.log("never {value.length}")
+	}
+}
+
+async function leftOrBroken = () => {
+	mutable tasks: Array<Task<String>> = []
+	tasks.push(start slow())
+	tasks.push(start text())
+	tasks.push(start text())
+	while let task = tasks.pop() {
+		if tasks.length == 2 {
+			console.log("left")
+			continue
+		}
+		let value = await task
+		console.log("broken after {value.length}")
+		break
+	}
+	console.log("{tasks.length} left")
+}
+
+async function taken = () => {
+	mutable tasks: Array<Task<String>> = []
+	tasks.push(start text())
+	tasks.push(start slow())
+	while tasks.length > 0 {
+		let task = tasks.take(0)
+		let value = await task
+		console.log("taken {value.length}")
+	}
+}
+
+function texts = () => {
+	mutable texts: Array<String> = []
+	texts.push("x".repeat(40))
+	texts.push("y".repeat(40))
+	mutable kept: Array<String> = []
+	while let text = texts.pop() {
+		kept.push(text)
+	}
+	console.log("kept {kept.join("").length}")
+}
+
+await popped()
+workers.push(start poppedThenCancelled())
+await sleep(100)
+workers.clear()
+workers.push(start poppedWhileWaiting())
+await sleep(20)
+stop()
+await sleep(100)
+workers.clear()
+await leftOrBroken()
+await taken()
+texts()
+console.log("end")
+
+-- prints:
+-- popped 50
+-- popped 50
+-- cancelled
+-- cancelled
+-- left
+-- broken after 50
+-- 1 left
+-- taken 50
+-- taken 50
+-- kept 80
+-- end

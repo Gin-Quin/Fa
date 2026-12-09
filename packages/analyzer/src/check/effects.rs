@@ -36,7 +36,9 @@ use crate::ids::{EffectSetId, NodeId, PathId, PlaceId, SymbolId, TypeId};
 use crate::symbols::{DeclState, Resolution, ScopeKind, SymbolKind};
 use crate::syntax::{self, ArithOp, View};
 use crate::types::relate::Mode;
-use crate::types::{CollKind, ConstValue, PathRoot, PathStep, TypeFlags, TypeKind};
+use crate::types::{
+	Bindings, Candidates, CollKind, ConstValue, PathRoot, PathStep, TypeFlags, TypeKind,
+};
 
 /// A captured place changed by a function literal, recorded where it is
 /// created (`BodyCx::value_changes`).
@@ -2042,6 +2044,13 @@ impl Walker<'_> {
 							kept.push(base);
 						}
 						if let Some(ty) = path_types[position] {
+							// the receiver of `a.b.method()` is `a.b`, not `a`
+							let given = (receiver == Some(argument))
+								.then(|| self.callee_receiver_type(callee))
+								.flatten()
+								.unwrap_or_else(|| self.type_of(argument));
+							let path = value_paths[position];
+							let ty = self.type_arguments_given(ty, path, &callee_params, given);
 							self.effect_types.insert(place, ty);
 						}
 						if refused.contains(&base) {
@@ -3790,6 +3799,33 @@ impl Walker<'_> {
 	/// The declared type a callee's effect path designates: its parameter's
 	/// type, then the fields and elements of its steps (`None`: not known,
 	/// the caller's types are used).
+	/// `ty`, the type of `path` in the callee, with the call's type arguments
+	/// that the argument's type (`given`, narrowed) gives the parameter of
+	/// its root (reference-checking.md: the owning edges of a generic callee).
+	fn type_arguments_given(
+		&mut self,
+		ty: TypeId,
+		path: PathId,
+		params: &[TypeId],
+		given: TypeId,
+	) -> TypeId {
+		let declared = match self.s.types.path_data(path).0.root {
+			PathRoot::Param(index) => params.get(index as usize),
+			PathRoot::SelfParam => params.first(),
+			_ => None,
+		};
+		let Some(&declared) =
+			declared.filter(|_| self.s.types.flags(ty).contains(TypeFlags::HAS_PARAM))
+		else {
+			return ty;
+		};
+		let mut bindings = Bindings::new(&self.free_params(declared));
+		let mut candidates = Candidates::default();
+		(self.s.types).unify(declared, given, &bindings, &mut candidates);
+		self.resolve_candidates(&mut bindings, &candidates, &mut Vec::new());
+		self.s.types.substitute(ty, &bindings)
+	}
+
 	fn path_type(&self, path: PathId, params: &[TypeId]) -> Option<TypeId> {
 		let (data, steps) = self.s.types.path_data(path);
 		let mut ty = match data.root {

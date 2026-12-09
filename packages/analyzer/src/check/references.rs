@@ -3070,10 +3070,11 @@ impl Walker<'_> {
 		};
 		for step in &r_steps[p_steps.len()..] {
 			// below a union (or an optional) the change may replace the member
-			// that held the payload (reference-checking.md, owning edges)
+			// that held the payload (reference-checking.md, owning edges); a
+			// type parameter left by the call's substitution is never flat
 			if matches!(
 				self.s.types.kind(ty),
-				TypeKind::Union(_) | TypeKind::NamedUnion(..)
+				TypeKind::Union(_) | TypeKind::NamedUnion(..) | TypeKind::Param(_)
 			) && !matches!(step, Step::Length | Step::Size | Step::Capacity)
 			{
 				return true;

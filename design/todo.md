@@ -40,7 +40,6 @@ Soundness first; each item is one or two tasks of one to two hours, each enginee
 | B3 | **Reuse of the previous analysis between native builds**, bounded (proposal 3): experiment in a harness; gate: a private-body edit analyses only its unit, at least 70% less analysis time, under 512 MB after 200 edits | todo |
 | B5 | **Function grain or file grain: a census** (proposal 5): one 10,000-line file against 100 files of 100 lines, one body edited; a function cache is designed only if unchanged bodies cost more than 20 ms and 30% of an edit | todo |
 | 35 | Liveness: reuse the graph's buffers across bodies; target at most 1% on the chain inputs (today +3 to 5%, +8% on the smallest; measured by M3 on release builds) | todo — performance |
-| 26 | The one clippy warning of the trunk (`types/global.rs:138`) | todo |
 | M8 | `MEM004` as a hint for stores of whole bindings | todo |
 | M9–M11 | Fixture migration with `fa check --fix` | todo |
 | M12 | The hint becomes an error; negative cases on every target | todo |

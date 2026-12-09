@@ -1,0 +1,95 @@
+-- design/decisions.md, "native-moves-leftovers": a local narrowed to a
+-- member of a union, or holding a recursive edge, and given to a consuming
+-- site (`push`, `return`, a store into a field) moves its value: its
+-- `destroy` runs once, when its new owner ends; an optional union moved
+-- whole keeps its box
+type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+type Other = { name: String, function destroy = (self) => console.log("drop other", self.name) }
+type Thing = Resource | Other
+type Holder = { held: Resource? }
+type Chain = { item: Resource, next: Chain? }
+function make = (number: Integer): Thing => if number > 0 { Resource { value = number } } else { Other { name = "other" } }
+function maybe = (number: Integer): Thing? => if number > 10 { none } else { make(number) }
+function chain = (number: Integer): Chain => Chain { item = Resource { value = number }, next = Chain { item = Resource { value = number + 1 }, next = none } }
+function member = (number: Integer): Resource? => {
+	let made = make(number)
+	if made is Resource { return made }
+	return none
+}
+function whole = (number: Integer): Thing? => {
+	let made = maybe(number)
+	return made
+}
+function tailOf = (number: Integer): Chain? => {
+	let head = chain(number)
+	let tail = head.next
+	if tail is not none { return tail }
+	return none
+}
+do {
+	mutable all: Array<Resource> = []
+	let first = make(1)
+	when first is {
+		Resource => all.push(first)
+		Other => console.log("other")
+	}
+	let second = maybe(2)
+	when second is {
+		none => console.log("none")
+		Resource => all.push(second)
+		Other => console.log("other")
+	}
+	let third = maybe(3)
+	if third is Resource { all.push(third) }
+	console.log("all", all.length)
+	let fourth = member(4)
+	console.log("returned", fourth?.value)
+	mutable holder = Holder { held = none }
+	let fifth = make(5)
+	if fifth is Resource { holder.held = fifth }
+	console.log("held", holder.held?.value)
+	let sixth = make(6)
+	if sixth is Resource { console.log("read", sixth.value) }
+	mutable optionals: Array<Thing?> = []
+	let seventh = maybe(7)
+	optionals.push(seventh)
+	let eighth = whole(8)
+	console.log("whole", optionals.length, eighth is Resource)
+	mutable chains: Array<Chain> = []
+	let head = chain(10)
+	let tail = head.next
+	if tail is not none { chains.push(tail) }
+	console.log("chains", chains.length)
+	let secondTail = tailOf(20)
+	console.log("tail", secondTail?.item.value)
+	mutable owner = chain(30)
+	let edge = tailOf(40)
+	if edge is not none { owner.next = edge }
+	console.log("edge", owner.next?.item.value)
+	console.log("end")
+}
+-- prints: all 3
+-- prints: returned 4
+-- prints: held 5
+-- prints: read 6
+-- prints: whole 1 true
+-- prints: chains 1
+-- prints: drop 20
+-- prints: tail 21
+-- prints: drop 40
+-- prints: drop 31
+-- prints: edge 41
+-- prints: end
+-- prints: drop 41
+-- prints: drop 30
+-- prints: drop 21
+-- prints: drop 10
+-- prints: drop 11
+-- prints: drop 8
+-- prints: drop 7
+-- prints: drop 6
+-- prints: drop 5
+-- prints: drop 4
+-- prints: drop 1
+-- prints: drop 2
+-- prints: drop 3

@@ -940,8 +940,9 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		Ok(Val::new(Repr::Pointer, block))
 	}
 
-	/// Frees a block of `Pointer.allocate` holding a value of `repr`.
-	fn free_block(&mut self, pointer: PointerValue<'ctx>, repr: Repr) -> Result<(), Error> {
+	/// Frees a block of `Pointer.allocate` (or of a recursive edge) holding a
+	/// value of `repr`.
+	pub(crate) fn free_block(&self, pointer: PointerValue<'ctx>, repr: Repr) -> Result<(), Error> {
 		let ty = self.llvm_type(repr);
 		let size = BasicType::size_of(&ty).expect("a sized value");
 		let size = self.builder.build_int_cast(size, self.usize, "")?;

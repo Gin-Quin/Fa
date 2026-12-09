@@ -113,6 +113,12 @@ impl Generator<'_> {
 									.line(format!("{keyword} {name}{} {{", parts.parameters));
 								self.out.append(parts.body);
 								self.out.line("}");
+								// its task's body takes what the task took (`faStart`)
+								if matches!(mode, Mode::Async { .. })
+									&& self.takes_task_arguments(&info)
+								{
+									self.out.line(format!("{name}.faTakes = true;"));
+								}
 							}
 						}
 					}
@@ -252,11 +258,7 @@ impl Generator<'_> {
 					self.tasks.next_mode = Some(Mode::Async { coop: true });
 					let parts = self.function_parts(&info, indent, true);
 					let asynchronous = Self::arrow(parts, indent);
-					let helper = self.helper("faAsyncValue");
-					js::call(
-						helper,
-						&[arrow.text, format!("async {}", asynchronous.text)],
-					)
+					self.async_lambda_value(&info, arrow, asynchronous)
 				} else {
 					arrow
 				};
@@ -278,15 +280,20 @@ impl Generator<'_> {
 		self.restore_captures(saved);
 		let blocking = Self::arrow(parts, indent);
 		match asynchronous {
-			Some(asynchronous) => {
-				let helper = self.helper("faAsyncValue");
-				js::call(
-					helper,
-					&[blocking.text, format!("async {}", asynchronous.text)],
-				)
-			}
+			Some(asynchronous) => self.async_lambda_value(&info, blocking, asynchronous),
 			None => blocking,
 		}
+	}
+
+	/// The value of an async lambda: its blocking instance carrying its
+	/// async one, marked when its task's body takes what the task took.
+	fn async_lambda_value(&mut self, info: &FnInfo, blocking: Expr, asynchronous: Expr) -> Expr {
+		let helper = self.helper("faAsyncValue");
+		let mut arguments = vec![blocking.text, format!("async {}", asynchronous.text)];
+		if self.takes_task_arguments(info) {
+			arguments.push("true".into());
+		}
+		js::call(helper, &arguments)
 	}
 
 	/// An arrow function of generated parts.

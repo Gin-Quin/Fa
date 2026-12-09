@@ -1107,26 +1107,10 @@ impl Generator<'_> {
 			if !drops.is_empty() {
 				let drops: Vec<String> = drops.into_iter().map(|(_, drop)| drop).collect();
 				arguments.push(format!("[{}]", drops.join(", ")));
-				arguments.push(self.root_takes(operand).to_string());
 			}
 			return js::call(helper, &arguments);
 		}
 		task
-	}
-
-	/// Whether the body of a started call takes the arguments its task took
-	/// (`faTakeDrop`): a function declaration whose async instance does.
-	/// Otherwise (a function value, whose instance may have other parameter
-	/// types) the task destroys them when it ends.
-	fn root_takes(&self, operand: NodeId) -> bool {
-		let call = self.strip_groups(operand);
-		let Some(Callee::Function(declaration)) = self.analysis.call(call).map(|info| &info.callee)
-		else {
-			return false;
-		};
-		self.suspends(*declaration)
-			&& (self.analysis.function(*declaration))
-				.is_some_and(|info| self.takes_task_arguments(info))
 	}
 
 	/// `start f(…)`: the task of a call.

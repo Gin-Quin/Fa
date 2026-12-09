@@ -36,9 +36,7 @@ use crate::ids::{EffectSetId, NodeId, PathId, PlaceId, SymbolId, TypeId};
 use crate::symbols::{DeclState, Resolution, ScopeKind, SymbolKind};
 use crate::syntax::{self, ArithOp, View};
 use crate::types::relate::Mode;
-use crate::types::{
-	Bindings, Candidates, CollKind, ConstValue, PathRoot, PathStep, TypeFlags, TypeKind,
-};
+use crate::types::{CollKind, ConstValue, PathRoot, PathStep, TypeFlags, TypeKind};
 
 /// A captured place changed by a function literal, recorded where it is
 /// created (`BodyCx::value_changes`).
@@ -3819,8 +3817,8 @@ impl Walker<'_> {
 		else {
 			return ty;
 		};
-		let mut bindings = Bindings::new(&self.free_params(declared));
-		let mut candidates = Candidates::default();
+		let mut bindings = crate::types::Bindings::new(&self.free_params(declared));
+		let mut candidates = crate::types::Candidates::default();
 		(self.s.types).unify(declared, given, &bindings, &mut candidates);
 		self.resolve_candidates(&mut bindings, &candidates, &mut Vec::new());
 		self.s.types.substitute(ty, &bindings)

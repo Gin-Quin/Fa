@@ -28,8 +28,8 @@ use crate::builtins::effects::BuiltinEffect;
 use crate::check::{FnCx, Walker};
 use crate::diagnostics::Diagnostic;
 use crate::diagnostics::codes::advanced::{
-	EFF001, EFF002, EFF003, EFF004, EFF005, EFF007, EFF008, EFF009, EFF011, EFF014, EFF021, REF012,
-	REF014, REF015,
+	EFF001, EFF002, EFF003, EFF004, EFF005, EFF007, EFF008, EFF009, EFF011, EFF014, EFF016, EFF021,
+	REF012, REF014, REF015,
 };
 use crate::effects::{covers_any, normalized_set, path_text, set_covers};
 use crate::flow::{Identity, PlaceRoot, Step};
@@ -673,8 +673,45 @@ impl Walker<'_> {
 		if let Some(symbol) = captured {
 			top.captured_writes.push((symbol, n));
 		}
+		if owner == Owner::Param {
+			self.check_variadic_array(place, n, assigns == Assigns::Place || invalidates);
+		}
 		if matches!(owner, Owner::Param | Owner::Module) {
 			self.check_coverage(entry);
+		}
+	}
+
+	/// `EFF016`: through a variadic parameter only the items' contents
+	/// change, each item being the caller's argument; its array (its length,
+	/// its order, an item replaced) is a fresh one the caller never sees.
+	fn check_variadic_array(&mut self, place: PlaceId, n: NodeId, replaces: bool) {
+		let Some(symbol) = self.place_symbol(place) else {
+			return;
+		};
+		let SymbolKind::Parameter { index, .. } = self.a.symbols.symbol(symbol).kind else {
+			return;
+		};
+		let function = self
+			.body
+			.functions
+			.last()
+			.and_then(|cx| self.a.functions.get(&cx.node));
+		let parameter = function.and_then(|info| info.params.get(usize::from(index)));
+		if !parameter.is_some_and(|parameter| parameter.variadic) {
+			return;
+		}
+		let steps = self.place_steps(place);
+		if steps.is_empty() || (replaces && matches!(steps[..], [Step::Index(_)])) {
+			let name = self
+				.s
+				.types
+				.syms
+				.resolve(self.a.symbols.symbol(symbol).name);
+			let message = format!(
+				"`{name}` is a variadic parameter: only its items can change, not its length or order; take an `Array` parameter to change the array"
+			);
+			let diagnostic = self.diagnostic(&EFF016, n, message);
+			self.report_flow(diagnostic);
 		}
 	}
 

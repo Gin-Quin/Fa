@@ -464,3 +464,15 @@ Validated on `integrate/m` (full reference matrix): 1,670 passed, 0 failed, 9 ig
 - **Wave J in numbers** (2026-12-03 22:30 → 2026-12-06 09:45): nine branches triaged (one kept as O3, the rest archived under `refs/archive/`), 28 landings in five validated integrations (`j` 7, `k` 7, `l` 4, `m` 4, `n` 6), three architects' rounds (task borrows; the first cleanup audit), one owner's decision per question asked. The reviews and tasks found and recorded dozens of pre-existing defects; the unsound acceptances left are at the head of `design/todo.md` §0.
 
 Validated on `integrate/n` alone on the machine (full reference matrix): 1,673 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green; 13 minutes (41–44 before the object-cache key).
+
+## 2026-12-09, afternoon — Wave K: `integrate/o` (seven landings)
+
+- The owner allowed up to nine agents at once, Opus and Fable in fast mode, for fourteen hours (a `claudefast` Paseo provider); Codex at 79% of its quota, so this wave's reviewers are Fable 5.2. Eight engineers started at 10:05 in disjoint areas, a ninth at 10:35, each finished bench reused for the next task.
+- **Task borrows, every holder** (Fable's design, task 3 of 6): every value whose type may carry a task holds its borrows; a task returned in a collection over a parameter, a block's value holding a task over a dying local, a `Mutex<Task>` result are refused; `storedInBlock` accepted.
+- **Effects** reach every value given to a variadic parameter, and a borrowed lambda's undeclared effects reach the module values its callee uses; on the way, `module_values_used` no longer misses the functions checked after its first use (a call at the top of a file could hide `REF013`). Its recursion holes and cost went to an architect (final sets per recursion group, obligations, one new rule), running as module-values-final.
+- **Native**: `find` takes the value it found (destroyed once; JavaScript destroys the refused ones at their round; `find` over an array of resources is `MEM003`); a `derived` in a kept started block verifies; a `CArray` of owning items is dropped once and its loops run over its storage; a capturing local generic function used as a value carries its environment.
+- **JavaScript** destroys what a detached task took when the task ends, once.
+- **Tooling**: the diagnostic registry is the Rust tables (the script read archived briefs; a test checks every documented code), `just test -p` selects, zero clippy warnings (validations now deny them), the dependency tests clean their folders.
+- **Lessons**: a test binary built in the template kept the template's `CARGO_MANIFEST_DIR` (fixtures read from the template; `bench-new.sh` now touches those files); the owner's rule that review rounds must not grow a branch (three landings were 2–3× their limit) is in `AGENTS.md` and the role files.
+
+Validated on `integrate/o` in a spare bench while merges continued (full reference matrix): 1,672 passed, 2 failed under load 46 and passed alone (`async-tasks.fa` timer order on web; `capture_graphs` 1.08 s against a constant 1 s), 9 ignored; boundary, no-LLVM check, website green.

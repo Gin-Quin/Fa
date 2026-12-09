@@ -554,8 +554,8 @@ impl Walker<'_> {
 			return;
 		};
 		let path = crate::builtins::get(builtin).path;
-		// `toArray` takes the items a `map` makes: they are not copied
-		if path == "Iterator#toArray"
+		// `toArray` and `find` take the items a `map` makes: they are not copied
+		if matches!(path, "Iterator#toArray" | "Iterator#find")
 			&& let View::Call { callee, .. } = self.view(call)
 			&& let Some(receiver) = self.callee_receiver_node(callee)
 			&& self.made_by_map(receiver)
@@ -571,7 +571,7 @@ impl Walker<'_> {
 		let text = self.tree.text(call.index()).to_string();
 		let way_out = if path.starts_with("Pointer#") {
 			"borrow the value through `pointer.value` instead"
-		} else if path == "Iterator#toArray" {
+		} else if path.starts_with("Iterator#") {
 			"map the items (`.map(…)` owns what its callback returns), or take them out (`pop`, `take`)"
 		} else {
 			"move the whole collection instead, change it in place (`deleteWhere`, `sortInPlace`, `reverseInPlace`), or take the items out (`pop`, `take`)"

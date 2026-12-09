@@ -8,6 +8,12 @@ function install = () => {
 function setup = () => {
 	install()
 }
+function inLambda = () => {
+	[1].map((item) => {
+		watch { names.clear() }
+		item
+	})
+}
 function log = () => {
 	console.log("log")
 }
@@ -41,6 +47,13 @@ function fact = () => {
 	if names.length >= 2 {
 		setup()
 		console.log("first {names[0].length}") -- error: E-ERR-3
+	}
+}
+function lambda = () => {
+	if names.length >= 2 {
+		use first = names[0]
+		inLambda()
+		console.log("first {first.length}") -- error: REF001
 	}
 }
 -- a function that declares no block: the reference and the fact stay

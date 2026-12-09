@@ -240,7 +240,7 @@ impl Walker<'_> {
 
 	/// The `watch` blocks may run at `n`: the facts they may change end, the
 	/// references are marked, and the body walked may declare a block.
-	fn flush_point(&mut self, n: NodeId) {
+	pub(crate) fn flush_point(&mut self, n: NodeId) {
 		if let Some(cx) = self.body.functions.last() {
 			self.watch_declarers.insert(cx.node);
 		}

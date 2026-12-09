@@ -19,6 +19,8 @@ async function nested = () mutates count => {
 	console.log("started again")
 	other.cancel()
 	console.log("cancelled")
+	let all = await Task.all([start work()])
+	console.log("joined {all.length}")
 }
 
 await nested()
@@ -30,5 +32,7 @@ console.log("end")
 -- prints: work 2
 -- prints: started again
 -- prints: cancelled
--- prints: count 2
+-- prints: work 3
+-- prints: joined 1
+-- prints: count 3
 -- prints: end

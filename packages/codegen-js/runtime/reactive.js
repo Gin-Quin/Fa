@@ -541,8 +541,8 @@ export function faFlush() {
 // @fa-helper faFlushed deps: faReactive
 /**
  * Runs the pending watch blocks, when the program has watch blocks, and
- * gives `value` back: an `await` in an async instance, at any depth (the
- * value of an awaited call, the task awaited, the last argument of a wait).
+ * gives `value` back: before a wait of an async instance, at any depth
+ * (the task awaited, the last argument of a wait, a worker's call).
  * @template T
  * @param {T} [value]
  * @returns {T | undefined}

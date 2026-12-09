@@ -316,10 +316,9 @@ export function faFatal(exception) {
 	faExit(faReport(exception));
 }
 
-// @fa-helper faSettle deps: faCancelSignal faIsError faFatal faEnd faReactive
+// @fa-helper faSettle deps: faCancelSignal faIsError faFatal faEnd
 /**
- * The body of a task ended, with a value or an exception: the pending
- * watch blocks run (a task that ends flushes), then its end.
+ * The body of a task ended, with a value or an exception.
  * @param {FaTask} task
  * @param {any} outcome
  * @param {boolean} thrown
@@ -338,7 +337,6 @@ export function faSettle(task, outcome, thrown) {
 	if (task.state !== 0) {
 		return;
 	}
-	faReactive.flush?.();
 	task.state = 1;
 	if (thrown) {
 		task.failed = true;
@@ -349,9 +347,10 @@ export function faSettle(task, outcome, thrown) {
 	faEnd(task);
 }
 
-// @fa-helper faRunTask deps: faSettle
+// @fa-helper faRunTask deps: faSettle faReactive faIsError
 /**
- * Runs the body of a task, unless it was cancelled before its first turn.
+ * Runs the body of a task, unless it was cancelled before its first turn;
+ * the end of the body flushes the pending watch blocks.
  * @param {FaTask} task
  * @param {Function} body
  * @param {any[]} args
@@ -362,20 +361,27 @@ export function faRunTask(task, body, args, withTask) {
 	if (task.state !== 0) {
 		return;
 	}
+	/** @type {(outcome: any, thrown: boolean) => void} */
+	const ended = (outcome, thrown) => {
+		if (task.state === 0 && (!thrown || faIsError(outcome))) {
+			faReactive.flush?.();
+		}
+		faSettle(task, outcome, thrown);
+	};
 	let result;
 	try {
 		result = withTask ? body(task, ...args) : body(...args);
 	} catch (exception) {
-		faSettle(task, exception, true);
+		ended(exception, true);
 		return;
 	}
 	if (result instanceof Promise) {
 		result.then(
-			(value) => faSettle(task, value, false),
-			(exception) => faSettle(task, exception, true),
+			(value) => ended(value, false),
+			(exception) => ended(exception, true),
 		);
 	} else {
-		faSettle(task, result, false);
+		ended(result, false);
 	}
 }
 

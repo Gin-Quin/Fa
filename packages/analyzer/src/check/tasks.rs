@@ -2522,22 +2522,13 @@ impl Walker<'_> {
 				matches!(conditional.condition, Condition::Cycle((_, position), _) if position >= index)
 			})
 			.collect();
-		for Conditional {
-			condition,
-			key,
-			diagnostic,
-			..
-		} in ready
-		{
-			if let Condition::Cycle((parameter, _), needed) = condition
-				&& self
-					.result_borrows
-					.get(&parameter)
-					.copied()
-					.unwrap_or_default()
-					>= needed
-			{
-				self.report_when(key, diagnostic, None);
+		for conditional in ready {
+			let Condition::Cycle((parameter, _), needed) = conditional.condition else {
+				continue;
+			};
+			let used = self.result_borrows.get(&parameter).copied();
+			if used.unwrap_or_default() >= needed {
+				self.report_when(conditional.key, conditional.diagnostic, None);
 			}
 		}
 		self.tasks.cycle_low.retain(|_, position| *position < index);

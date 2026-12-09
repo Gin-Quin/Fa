@@ -152,10 +152,17 @@ mod tests {
 		let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
 		let mut found = Vec::new();
 		collect_codes(&root.join("documentation"), &mut found);
+		assert!(
+			found.len() > 100,
+			"only {} codes in the documentation",
+			found.len()
+		);
+		let documented = found.len();
 		for package in std::fs::read_dir(root.join("packages")).expect("the packages") {
 			collect_codes(&package.expect("a package").path().join("src"), &mut found);
 		}
-		assert!(found.len() > 1000, "only {} codes found", found.len());
+		let named = found.len() - documented;
+		assert!(named > 1000, "only {named} codes in the sources");
 		let missing: Vec<_> = found
 			.iter()
 			.filter(|(code, _)| lookup(code).is_none())

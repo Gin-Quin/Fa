@@ -19,12 +19,15 @@ trap 'rm -rf "$scratch"' EXIT
 
 options=()
 selection=()
+workspace=
 doc=1
 while [ $# -gt 0 ] && [ "$1" != -- ]; do
 	case $1 in
-	--doc) echo 'error: run the doc tests alone with `cargo test --workspace --doc`' >&2 && exit 1 ;;
+	--doc) echo 'error: run the doc tests alone with `cargo test --doc` (and `--workspace` or `-p <package>`)' >&2 && exit 1 ;;
 	--lib | --bin* | --test* | --example* | --bench* | --all-targets) doc= ;;
-	-p | --package) selection+=(-p "$2") && shift 2 && continue ;;
+	--workspace | --all) workspace=1 && shift && continue ;;
+	-p | --package) [ $# -ge 2 ] || { echo "error: $1 needs a package name" >&2 && exit 1; }
+		selection+=(-p "$2") && shift 2 && continue ;;
 	--package=*) selection+=(-p "${1#*=}") && shift && continue ;;
 	-p*) selection+=(-p "${1#-p}") && shift && continue ;;
 	--target-dir) export CARGO_TARGET_DIR=$2 && shift 2 && continue ;;
@@ -34,7 +37,8 @@ while [ $# -gt 0 ] && [ "$1" != -- ]; do
 	shift
 done
 [ $# -gt 0 ] && shift
-[ ${#selection[@]} -gt 0 ] || selection=(--workspace)
+# `--workspace` wins over `-p`, as for cargo.
+[ ${#selection[@]} -gt 0 ] && [ -z "$workspace" ] || selection=(--workspace)
 
 cargo test "${selection[@]}" "${options[@]}" --no-run --message-format=json-render-diagnostics >"$scratch/build.json" || exit 1
 target=$(cargo metadata --format-version=1 --no-deps | jq -r .target_directory)

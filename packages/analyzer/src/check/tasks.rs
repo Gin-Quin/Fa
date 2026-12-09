@@ -779,6 +779,7 @@ impl Walker<'_> {
 			(written, self.tasks.written) =
 				(written.into_iter()).partition(|&(node, _)| self.within(node, n));
 		}
+		self.keep_module_task(n, callee, &written);
 		let kept = self.interface_parameters(&target).is_none();
 		self.hold_given_tasks(n, if mode == Mode::Started { &[] } else { &written }, kept);
 		// `task.cancel()` (A11)
@@ -2931,6 +2932,32 @@ impl Walker<'_> {
 			}
 		}
 		self.hold_outside(self.tasks_from(values, Vec::new()));
+	}
+
+	/// A call whose effects store a task into a module value (`kept.push(start
+	/// increment())` in the callee) leaves it running: a task of the caller,
+	/// held outside, changes the module values the call changes until the
+	/// end (nothing in the caller ends it).
+	fn keep_module_task(&mut self, n: NodeId, callee: NodeId, written: &[(NodeId, PlaceId)]) {
+		let Some(CallInfo {
+			callee: Callee::Function(_) | Callee::Value,
+			..
+		}) = self.a.calls.get(&n)
+		else {
+			return;
+		};
+		let writes: Vec<PlaceId> = (written.iter())
+			.filter(|&&(node, place)| {
+				node == n && (self.place_symbol(place)).is_some_and(|root| self.is_module_level(root))
+			})
+			.map(|&(_, place)| place)
+			.collect();
+		if (writes.iter().filter_map(|&place| self.place_symbol(place)))
+			.any(|root| self.s.types.may_carry_task(self.a.symbols.symbol(root).ty))
+		{
+			let holder = Holder::Outside;
+			self.add_task(self.strip_groups(callee), Borrow { writes, holder, ..Borrow::default() });
+		}
 	}
 
 	/// A function created over locals may move their tasks out when it is

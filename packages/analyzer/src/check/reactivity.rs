@@ -33,7 +33,7 @@ use crate::builtins::array::EffectStep;
 use crate::check::{BodyCx, FnCx, Walker};
 use crate::diagnostics::codes::advanced::{MEM002, REA001, REA002, REA003, REA004, REA010, REQ005};
 use crate::flow::{PlaceRoot, Step as FlowStep};
-use crate::ids::{NodeId, ScopeId, Sym, SymbolId, TypeId};
+use crate::ids::{NodeId, PlaceId, ScopeId, Sym, SymbolId, TypeId};
 use crate::symbols::{Resolution, ScopeKind, SymbolKind};
 use crate::syntax::{self, BindingKind, View};
 use crate::types::{FieldFlags, TypeFlags, TypeKind};
@@ -138,6 +138,8 @@ impl Walker<'_> {
 			unsupported_at_start: self.unsupported_seen,
 			..FnCx::new(node, None, TypeId::UNSET, scope)
 		});
+		// it runs again after later writes: only what it copies keeps its facts
+		self.forget_reactive_facts(true);
 		let ty = f(self);
 		let cx = self.body.functions.pop();
 		let inner = std::mem::replace(&mut self.body, saved);
@@ -205,6 +207,48 @@ impl Walker<'_> {
 			let place = self.places.symbol(symbol);
 			self.drop_place_facts(place);
 		}
+	}
+
+	/// The start of an observer body (`unique`: also the
+	/// unique locals, which it refers to): no fact about a `state` value or
+	/// below a `state` field survives.
+	pub(crate) fn forget_reactive_facts(&mut self, unique: bool) {
+		let places: Vec<PlaceId> = (self.body.flow.facts.iter())
+			.map(|(place, _)| place)
+			.filter(|&place| {
+				self.is_reactive_place(place)
+					|| unique
+						&& self.place_symbol(place).is_some_and(|symbol| {
+							self.s.types.is_unique(self.a.symbols.symbol(symbol).ty)
+						})
+			})
+			.collect();
+		for place in places {
+			self.drop_place_facts(place);
+		}
+	}
+
+	/// Whether `place` is a `state` value or below a `state` field.
+	pub(crate) fn is_reactive_place(&self, place: PlaceId) -> bool {
+		let Some(symbol) = self.place_symbol(place) else {
+			return false;
+		};
+		if self.a.symbols.symbol(symbol).kind == SymbolKind::Reactive {
+			return true;
+		}
+		let mut current = place;
+		while let Some(parent) = self.places.parent(current) {
+			if let Some(FlowStep::Field(name)) = self.places.get(current).step
+				&& self.place_type(parent).is_some_and(|ty| {
+					(self.s.types.fields_of(ty).iter()).any(|field| {
+						field.name == name && field.flags.contains(FieldFlags::REACTIVE)
+					})
+				}) {
+				return true;
+			}
+			current = parent;
+		}
+		false
 	}
 
 	/// `REA010` when `symbol` is a `derived` value being written. Type part.

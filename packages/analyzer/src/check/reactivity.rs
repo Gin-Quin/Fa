@@ -226,7 +226,8 @@ impl Walker<'_> {
 	/// walk hasn't ended, in a file with a block inside a function): the block runs at once,
 	/// a flush point. A call of itself doesn't make a function a declarer.
 	/// In a file with a block inside a function, a call through a function
-	/// value, or of a built-in given one, is a flush point too: the value may
+	/// value (a function of another file or of C too: it may call one it was
+	/// given), or of a built-in given one, is a flush point too: the value may
 	/// be a declarer, which the walk may not have met yet.
 	pub(crate) fn flush_at_call(&mut self, n: NodeId) {
 		let in_function = self.s.source_file(self.file).scan.watch_in_function;
@@ -238,14 +239,6 @@ impl Walker<'_> {
 				if self.a.function(self.strip_groups(*value)).is_none()
 					&& matches!(self.s.types.kind(self.type_of(*value)), TypeKind::Function(_)))
 		};
-		// a function of another file or of C runs this file's blocks only
-		// through the function values it is given
-		let View::Call { callee, .. } = self.view(n) else {
-			return;
-		};
-		let proxy = |symbol| self.proxy_decl(symbol).is_some();
-		let elsewhere =
-			self.a.extern_calls.contains_key(&n) || self.root_symbol(callee).is_some_and(proxy);
 		let (lambda, flushes) = match info.callee {
 			Callee::Function(declaration) => {
 				let lambda = self.a.functions.get(&declaration).map(|info| info.lambda);
@@ -253,10 +246,8 @@ impl Walker<'_> {
 				let walking = self.walking_functions.contains(&declaration);
 				(lambda, declares || walking && in_function)
 			}
-			Callee::Value if !elsewhere => (None, in_function),
-			Callee::Value | Callee::Builtin(_) => {
-				(None, in_function && info.arguments.iter().any(given_value))
-			}
+			Callee::Value => (None, in_function),
+			Callee::Builtin(_) => (None, in_function && info.arguments.iter().any(given_value)),
 			_ => return,
 		};
 		if self.body.flow.reachable && flushes {

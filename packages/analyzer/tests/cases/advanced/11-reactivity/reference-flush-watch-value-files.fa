@@ -1,12 +1,13 @@
--- A function of another file given a function value of this file, in a file
--- that writes a `watch` block inside a function, is a flush point: it may
--- call a function that declares one.
+-- A call of a function of another file, in a file that writes a `watch`
+-- block inside a function, is a flush point: it may call a function that
+-- declares one, given now or kept from an earlier call.
 -- file: main.fa
 state names = ["a long enough name to live on the heap", "second"]
 function install = () => {
 	watch { names.clear() }
 }
 export function = () => {
+	hooks.register(install)
 	if names.length < 2 {
 		return
 	}
@@ -14,5 +15,39 @@ export function = () => {
 	run(install)
 	console.log("first {first.length}") -- error: REF001
 }
+function variadic = () => {
+	if names.length >= 2 {
+		use first = names[0]
+		runAll(install, install)
+		console.log("first {first.length}") -- error: REF001
+	}
+}
+function kept = () => {
+	if names.length >= 2 {
+		use first = names[0]
+		hooks.runRegistered()
+		console.log("first {first.length}") -- error: REF001
+	}
+	if names.length >= 2 {
+		use first = names[0]
+		hooks.registered()
+		console.log("first {first.length}") -- error: REF001
+	}
+}
 -- file: run.fa
 export function = (action: () => Void) => action()
+-- file: runAll.fa
+export function = (...actions: () => Void) => {
+	for action in actions {
+		action()
+	}
+}
+-- file: hooks.fa
+export namespace = {
+	function nothing = () => {}
+	mutable registered: () => Void = nothing
+	function register = (action: () => Void) mutates registered => {
+		registered = action
+	}
+	function runRegistered = () => registered()
+}

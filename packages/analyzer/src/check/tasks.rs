@@ -2516,19 +2516,28 @@ impl Walker<'_> {
 				}
 			}
 		}
-		let (ready, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut self.tasks.conditional)
-			.into_iter()
-			.partition(|conditional| {
+		// in place: the flushed reads waiting for the end of the walk stay
+		let ready: Vec<_> = (self.tasks.conditional)
+			.extract_if(.., |conditional| {
 				matches!(conditional.condition, Condition::Cycle((_, position), _) if position >= index)
-			});
-		self.tasks.conditional = waiting;
-		for conditional in ready {
-			let Condition::Cycle((parameter, _), needed) = conditional.condition else {
-				continue;
-			};
-			let used = self.result_borrows.get(&parameter).copied();
-			if used.unwrap_or_default() >= needed {
-				self.report_when(conditional.key, conditional.diagnostic, None);
+			})
+			.collect();
+		for Conditional {
+			condition,
+			key,
+			diagnostic,
+			..
+		} in ready
+		{
+			if let Condition::Cycle((parameter, _), needed) = condition
+				&& self
+					.result_borrows
+					.get(&parameter)
+					.copied()
+					.unwrap_or_default()
+					>= needed
+			{
+				self.report_when(key, diagnostic, None);
 			}
 		}
 		self.tasks.cycle_low.retain(|_, position| *position < index);
@@ -2541,11 +2550,12 @@ impl Walker<'_> {
 		let effects = self.watch_effects.clone();
 		// the cycles are settled: only the flushed reads are left
 		for conditional in std::mem::take(&mut self.tasks.conditional) {
-			let Condition::Flushed(symbol, state) = &conditional.condition else {
+			let Condition::Flushed(symbol, state) = conditional.condition else {
 				continue;
 			};
+			let state = self.facts.refs.get(state).clone();
 			let reached = (effects.iter()).find(|effect| {
-				self.change_reaches(*symbol, state, effect.place, effect.invalidates)
+				self.change_reaches(symbol, &state, effect.place, effect.invalidates)
 					.1
 			});
 			if let Some(effect) = reached {
@@ -3421,7 +3431,7 @@ pub(crate) enum Condition {
 	Cycle(CycleParameter, ResultBorrow),
 	/// A reference read after a flush point: an effect of a `watch` block
 	/// of the file reaches it (`Walker::finish_flushed_references`).
-	Flushed(SymbolId, crate::flow::refs::RefState),
+	Flushed(SymbolId, crate::ids::RefStateId),
 }
 
 /// A diagnostic that holds once its condition does, reported once per `key`.

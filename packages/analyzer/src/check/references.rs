@@ -272,6 +272,9 @@ impl Walker<'_> {
 				.and_then(|state| self.facts.refs.get(state).invalidated);
 			if unnamed {
 				self.body.flow.refs.retain(|entry| entry.0 != held.symbol);
+			} else if invalidated.is_none() {
+				// flushed while held: a read, conditional on the `watch` blocks
+				self.check_reference_valid(held.node, held.symbol, None);
 			}
 			let stale = match (invalidated, held.replaced) {
 				(Some((by, true)), _) => Some((by, "may invalidate")),
@@ -2268,7 +2271,7 @@ impl Walker<'_> {
 		let Some(state) = self.body.flow.ref_state(symbol) else {
 			return;
 		};
-		let current = self.facts.refs.get(state).clone();
+		let current = self.facts.refs.get(state);
 		// valid but flushed since: the `watch` blocks the flush point ran
 		let flushed = current.invalidated.is_none();
 		let Some((by, maybe)) = current
@@ -2332,15 +2335,11 @@ impl Walker<'_> {
 			)
 		};
 		let diagnostic = self.diagnostic(code, n, message);
-		match flushed {
-			// kept if a `watch` block's effect reaches it (tasks.rs)
-			true => {
-				let condition = Condition::Flushed(symbol, current.clone());
-				self.report_when(None, diagnostic, Some(condition));
-			}
-			false => self.report_flow(diagnostic),
-		}
+		// flushed: kept if a `watch` block's effect reaches it (tasks.rs)
+		let condition = flushed.then_some(Condition::Flushed(symbol, state));
+		self.report_when(None, diagnostic, condition);
 		// reported once: its later uses on this path are not reported again
+		let current = self.facts.refs.get(state).clone();
 		let quiet = self.facts.refs.state(RefState {
 			reported: !flushed,
 			flushed: None,
@@ -2826,10 +2825,9 @@ impl Walker<'_> {
 	/// The line of a node.
 	pub(crate) fn line_of(&self, n: NodeId) -> usize {
 		let start = self.span(n).start as usize;
-		self.tree.source[..start.min(self.tree.source.len())]
-			.matches('\n')
-			.count()
-			+ 1
+		// the lines that start at or before it (a binary search: every
+		// flushed read builds its message)
+		(self.tree.source_map.line_starts).partition_point(|&line| line <= start)
 	}
 
 	/// Whether a `use` declaration's value is a call (through `try`).

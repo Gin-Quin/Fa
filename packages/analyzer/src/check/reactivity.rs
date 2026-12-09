@@ -160,9 +160,11 @@ impl Walker<'_> {
 		self.body.requirements = inner.requirements;
 		if let Some(cx) = &cx {
 			// what a flush point may change (`finish_flushed_references`)
-			for &effect in cx.effects.iter().filter(|_| kind == ReactiveBody::Watch) {
-				if !self.watch_effects.contains(&effect) {
-					self.watch_effects.push(effect);
+			if kind == ReactiveBody::Watch {
+				for &effect in &cx.effects {
+					if !self.watch_effects.contains(&effect) {
+						self.watch_effects.push(effect);
+					}
 				}
 			}
 			self.finish_captures(cx, node, None);

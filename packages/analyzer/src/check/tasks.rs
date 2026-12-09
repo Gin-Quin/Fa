@@ -2817,12 +2817,17 @@ impl Walker<'_> {
 	}
 
 	/// The tasks of `value` stored into a place of `root`: held by its scope
-	/// if it is a local that may carry a task (whose tasks `tasks_from`
-	/// follows), outside the function otherwise (a parameter, a capture, a
-	/// module value).
+	/// if it is a `let` or `mutable` local that may carry a task (whose
+	/// tasks `tasks_from` follows) and owns what it holds, outside the
+	/// function otherwise (a parameter, a capture, a module value, a value
+	/// holding a reference or a synchronization handle: a guard stores into
+	/// its mutex, a channel's copies share it).
 	fn hold_stored(&mut self, value: NodeId, root: SymbolId) {
 		let declared = self.a.symbols.symbol(root);
-		let followed = self.s.types.may_carry_task(declared.ty) && self.is_function_local(root);
+		let followed = matches!(declared.kind, SymbolKind::Let | SymbolKind::Mutable)
+			&& self.s.types.may_carry_task(declared.ty)
+			&& !self.s.types.may_share_storage(declared.ty)
+			&& self.is_function_local(root);
 		self.hold_tasks(value, followed.then_some(declared.scope), true);
 	}
 

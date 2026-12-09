@@ -640,33 +640,27 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		))
 	}
 
-	/// A local narrowed to a member, given to a parameter of its slot's
-	/// representation (`Thing?` narrowed to `Resource`, given as `Thing?`): the
-	/// slot's value, not the member converted into a temporary the call drops.
-	pub(crate) fn unnarrowed_argument(
-		&mut self,
-		node: NodeId,
-		repr: Repr,
-	) -> Result<Option<Val<'ctx>>, Error> {
+	/// The value of an argument: a local narrowed to a member, given to a
+	/// parameter of its slot's representation (`Thing?` narrowed to `Resource`,
+	/// given as `Thing?`), gives the slot's value, not the member converted
+	/// into a temporary the call drops.
+	pub(crate) fn argument_value(&mut self, node: NodeId, repr: Repr) -> Result<Val<'ctx>, Error> {
 		let Resolution::Local(symbol) = self.analysis.resolution(node) else {
-			return Ok(None);
+			return self.expr(node);
 		};
+		let kind = self.analysis.symbols.symbol(symbol).kind;
 		if !self.flags(node).contains(NodeFlags::NARROWED)
 			|| self.analysis.moved_reads.contains(&node)
-			|| matches!(
-				self.analysis.symbols.symbol(symbol).kind,
-				SymbolKind::Use | SymbolKind::MutableUse
-			)
+			|| matches!(kind, SymbolKind::Use | SymbolKind::MutableUse)
 			|| self.frame().nrvo_local == Some((self.file, symbol))
 		{
-			return Ok(None);
+			return self.expr(node);
 		}
 		let slot = self.slot_of(symbol, node)?;
-		Ok(if slot.repr == repr {
-			Some(self.load(slot)?)
-		} else {
-			None
-		})
+		if slot.repr != repr {
+			return self.expr(node);
+		}
+		self.load(slot)
 	}
 
 	/// After a call: the changes of a view written back into its place.

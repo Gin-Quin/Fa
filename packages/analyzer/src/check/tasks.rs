@@ -2618,7 +2618,8 @@ impl Walker<'_> {
 	}
 
 	/// The `start` nodes of the tasks an expression designates: `start`s in
-	/// it, the tasks of the locals it names, of the combinators it calls,
+	/// it, the tasks of the locals it names whose type may carry one (their
+	/// value and what was stored into them), of the combinators it calls,
 	/// a block's value, a loop's `break` values. One walk: a local is
 	/// followed once.
 	fn task_starts(&self, n: NodeId) -> Vec<NodeId> {
@@ -2732,9 +2733,9 @@ impl Walker<'_> {
 
 	/// The holder of the tasks `value` designates goes to the scope `holder`
 	/// (`None`: outside the function) if it lives longer: the innermost scope
-	/// holding both. Only a store into a `Task` local, whose tasks are
-	/// followed wherever they go, places an unplaced task (a temporary given
-	/// to a call never ends by scope).
+	/// holding both. Only a store into a local, whose tasks are followed
+	/// wherever they go, places an unplaced task (a temporary given to a
+	/// call never ends by scope).
 	fn hold_tasks(&mut self, value: NodeId, holder: Option<ScopeId>, place: bool) {
 		if !(self.s.types).may_carry_task(self.type_of(self.strip_groups(value))) {
 			return;
@@ -2816,9 +2817,9 @@ impl Walker<'_> {
 	}
 
 	/// The tasks of `value` stored into a place of `root`: held by its scope
-	/// if it is a `Task` local (whose tasks `tasks_from` follows), outside
-	/// the function otherwise (a parameter, a module value, or a value whose
-	/// later moves aren't followed: a collection, an optional…).
+	/// if it is a local that may carry a task (whose tasks `tasks_from`
+	/// follows), outside the function otherwise (a parameter, a capture, a
+	/// module value).
 	fn hold_stored(&mut self, value: NodeId, root: SymbolId) {
 		let declared = self.a.symbols.symbol(root);
 		let followed = self.s.types.may_carry_task(declared.ty) && self.is_function_local(root);
@@ -2936,7 +2937,7 @@ impl Walker<'_> {
 	/// declared in the destination's own scope is destroyed after it (in the
 	/// reverse order, while no task runs), one declared in a scope inside it
 	/// before; a destination outside the function outlives its locals and
-	/// its parameters. A local task holds the tasks assigned to it.
+	/// its parameters. A local holds the tasks stored into it.
 	pub(crate) fn task_stored(&mut self, value: NodeId, places: &[PlaceId]) {
 		let function = self.body.functions.last().map(|cx| cx.scope);
 		let roots: Vec<SymbolId> = (places.iter())
@@ -2959,9 +2960,9 @@ impl Walker<'_> {
 		}
 	}
 
-	/// A task value leaves `scope` (decision E3l): a value it borrows that
-	/// is declared in `scope` is destroyed while the task may still run
-	/// (`CONC018`). At a function's exit, a parameter of the function it
+	/// A value that may carry a task leaves `scope` (decision E3l): a value
+	/// its tasks borrow that is declared in `scope` is destroyed while they
+	/// may still run (`CONC018`). At a function's exit, a parameter of the function it
 	/// borrows is recorded (`result_borrows`; through a call of a cycle, an
 	/// edge from the callee's parameter); stored outside the function, it may
 	/// be destroyed before the destination.

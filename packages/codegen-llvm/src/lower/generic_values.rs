@@ -710,7 +710,11 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let captures = self.find_captures(lambda);
 		// the environment of every instance (`declare_function` decides the same)
 		let by_reference = self.captures_by_reference(lambda);
-		let environment = self.build_environment(&captures, by_reference, node)?;
+		// a copying local function's copies, taken where it is declared
+		let environment = match self.copied_environment(producer, true)? {
+			Some(environment) => environment,
+			None => self.build_environment(&captures, by_reference, node)?,
+		};
 		let closure = self.closure_pair(table, environment, self.type_of(node))?;
 		Ok(if by_reference {
 			closure

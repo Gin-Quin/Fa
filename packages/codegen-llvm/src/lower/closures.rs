@@ -489,9 +489,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		self.analysis
 			.functions
 			.get(&declaration)
-			.is_some_and(|info| {
-				info.generics.is_empty() && self.analysis.escapes.contains(&info.lambda)
-			})
+			.is_some_and(|info| self.analysis.escapes.contains(&info.lambda))
 			&& self
 				.analysis
 				.symbols
@@ -512,7 +510,22 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		if self.frame.is_none() || !self.copies_at_declaration(declaration) {
 			return Ok(Val::void());
 		}
-		let closure = self.function_value(declaration, declaration)?;
+		// a generic one: only its environment is read (its values and
+		// calls take their own table or instance), so no table
+		let closure = match self.generic_functions.get(&declaration) {
+			Some(info) if !info.generics.is_empty() => {
+				let lambda = info.lambda;
+				let captures = self.find_captures(lambda);
+				let environment = self.build_environment(&captures, false, declaration)?;
+				let closure = self.make_closure_of(
+					self.pointer_type().const_null(),
+					environment,
+					self.type_of(lambda),
+				)?;
+				self.fresh(closure)
+			}
+			_ => self.function_value(declaration, declaration)?,
+		};
 		let closure = self.take(closure, None)?;
 		// dropped at the end of its scope (each turn of a loop)
 		let slot = self.alloca(closure.repr, "copied_function")?;

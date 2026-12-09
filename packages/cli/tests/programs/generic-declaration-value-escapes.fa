@@ -36,3 +36,16 @@ console.log(shower.show("t"))
 let callbacks = instances("ab")
 console.log((try callbacks[0])(5))
 -- prints: abab:5
+
+-- it takes its copies where it is declared, as a local function without
+-- type parameters does: a later write of the local is not seen
+function copiedAtDeclaration = (): Show => {
+	mutable count = 1
+	function local = <U>(other: U): String => "{count}:{other}"
+	count = 5
+	console.log(local(0))
+	local
+}
+console.log(copiedAtDeclaration()(2))
+-- prints: 1:0
+-- prints: 1:2

@@ -1,3 +1,4 @@
+-- file: main.foreign.fa
 -- A `watch` block refers to a unique local (it can't be copied): it runs
 -- again after `held.label = none`, so it starts without the narrowing made
 -- where it is declared.

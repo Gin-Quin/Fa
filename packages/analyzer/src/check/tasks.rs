@@ -1705,7 +1705,7 @@ impl Walker<'_> {
 
 	/// Whether a place is (below) a module-level `mutable` value: other
 	/// tasks may change it while this one waits.
-	fn is_shared_place(&self, place: PlaceId) -> bool {
+	pub(crate) fn is_shared_place(&self, place: PlaceId) -> bool {
 		let Some(symbol) = self.place_symbol(place) else {
 			return false;
 		};

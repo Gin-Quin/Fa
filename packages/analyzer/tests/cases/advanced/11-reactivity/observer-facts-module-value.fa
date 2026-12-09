@@ -1,0 +1,32 @@
+-- A `watch` block may write a module-level value: a flush point forgets its
+-- facts, a `watch` block refers to it (it doesn't copy it), and declaring a
+-- block that writes it is a flush point (the block runs at once).
+mutable label: String? = "a label"
+state trigger = 0
+watch {
+	if trigger > 0 {
+		label = none
+	}
+}
+export function = () => {
+	if label == none {
+		return
+	}
+	console.log("label {label.length}")
+	trigger = 1
+	console.log("label {label.length}") -- error: E-OPT-1
+}
+function observe = () => {
+	if label == none {
+		return
+	}
+	watch { console.log("label {trigger} {label.length}") } -- error: E-OPT-1
+}
+mutable other: String? = "other"
+function declare = () => {
+	if other == none {
+		return
+	}
+	watch { other = none }
+	console.log("other {other.length}") -- error: E-OPT-1
+}

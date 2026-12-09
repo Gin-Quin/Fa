@@ -154,9 +154,9 @@ impl Walker<'_> {
 			// is never moved (moves.rs), the tasks it cancels may be cancelled
 			self.note_read_later(&cx.captures, Some(node));
 			self.apply_closure_cancels(node);
+			// a `watch` block that writes outside itself: a flush point follows
+			self.reactive_written |= kind == ReactiveBody::Watch && !cx.effects.is_empty();
 		}
-		// a declared `watch` block is pending: a flush point follows
-		self.reactive_written |= kind == ReactiveBody::Watch;
 		// it outlives the statement that creates it: it copies what it captures
 		self.escape_closure(node, node);
 		ty
@@ -201,13 +201,15 @@ impl Walker<'_> {
 	}
 
 	/// A flush point, or the start of an observer body (`unique`: also the
-	/// unique locals, which it refers to): no fact about a `state` value or
-	/// below a `state` field survives.
+	/// unique locals, which it refers to): no fact about a `state` value,
+	/// below a `state` field or a module-level value survives, since the
+	/// `watch` blocks may change them.
 	pub(crate) fn forget_reactive_facts(&mut self, unique: bool) {
 		let places: Vec<PlaceId> = (self.body.flow.facts.iter())
 			.map(|(place, _)| place)
 			.filter(|&place| {
 				self.is_reactive_place(place)
+					|| self.is_shared_place(place)
 					|| unique
 						&& self.place_symbol(place).is_some_and(|symbol| {
 							self.s.types.is_unique(self.a.symbols.symbol(symbol).ty)

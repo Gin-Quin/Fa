@@ -32,6 +32,7 @@ use crate::analysis::{Argument, Callee, ReactivePlace, ReactiveRoot, ReactiveSte
 use crate::builtins;
 use crate::builtins::array::EffectStep;
 use crate::check::{BodyCx, FnCx, Walker};
+use crate::diagnostics::codes::advanced::REF012;
 use crate::diagnostics::codes::advanced::{MEM002, REA001, REA002, REA003, REA004, REA010, REQ005};
 use crate::flow::{PlaceRoot, Step as FlowStep};
 use crate::ids::{NodeId, PlaceId, ScopeId, Sym, SymbolId, TypeId};
@@ -501,6 +502,38 @@ impl Walker<'_> {
 			}
 		}
 		self.report_derived_cycles(&pass);
+		self.report_derived_loop_writes(&pass);
+	}
+
+	/// `REF012`: a write, during a loop over a `derived` value, of what the
+	/// value reads (through other `derived` values too).
+	fn report_derived_loop_writes(&mut self, pass: &Pass) {
+		let mut sources: Vec<SymbolId> = Vec::new();
+		for (derived, written, n, call, collection) in std::mem::take(&mut self.derived_loop_writes)
+		{
+			// the writes of one loop are consecutive: its sources once
+			if sources.first() != Some(&derived) {
+				sources = vec![derived];
+				let mut next = 0;
+				while let Some(&source) = sources.get(next) {
+					next += 1;
+					let edge = pass.edges.iter().find(|edge| edge.0 == source);
+					for &read in edge.into_iter().flat_map(|edge| &edge.2) {
+						if !sources.contains(&read) {
+							sources.push(read);
+						}
+					}
+				}
+			}
+			if sources.contains(&written) {
+				let this = if call { "this call" } else { "this" };
+				let (value, through) = (self.symbol_name(derived), self.symbol_name(written));
+				let message = format!(
+					"{this} changes `{value}` (through `{through}`, which it reads) while the loop iterates over `{collection}`: collect the changes, and apply them after the loop"
+				);
+				self.report(self.diagnostic(&REF012, n, message));
+			}
+		}
 	}
 
 	/// The entry function of a program file or of the package's entry
@@ -615,19 +648,15 @@ impl Walker<'_> {
 				self.report(diagnostic);
 			}
 		}
-		// the derived values it reads (REA001)
+		// the values it reads: its cycles (REA001), the loops over it (REF012)
 		let symbol = self.a.symbols.symbol_of_decl(declaration);
 		if let Some(symbol) = symbol {
 			let reads: Vec<SymbolId> = effects
 				.reads
 				.iter()
 				.filter_map(|path| match path.root {
-					SRoot::Symbol(read)
-						if self.a.symbols.symbol(read).kind == SymbolKind::Derived =>
-					{
-						Some(read)
-					}
-					_ => None,
+					SRoot::Symbol(read) | SRoot::Param(read) => Some(read),
+					SRoot::Temp => None,
 				})
 				.collect();
 			pass.edges_push(symbol, declaration, reads);
@@ -961,7 +990,8 @@ struct Pass {
 	derived: Vec<(NodeId, NodeId, Option<NodeId>)>,
 	/// The watch blocks met, with the function they are declared in.
 	watches: Vec<(NodeId, Option<NodeId>)>,
-	/// The derived values each derived value reads: `(symbol, declaration, reads)`.
+	/// The values each derived value reads (`derived`, `state` values, parameters):
+	/// `(symbol, declaration, reads)`.
 	edges: Vec<(SymbolId, NodeId, Vec<SymbolId>)>,
 }
 

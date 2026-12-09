@@ -719,6 +719,10 @@ pub struct Walker<'s> {
 	pub(crate) reactive_places: Vec<u8>,
 	/// A `derived` value was declared: a write of a reactive place changes it.
 	pub(crate) derived_declared: bool,
+	/// The writes during a loop over a `derived` value: the value, the root
+	/// written, the write, whether a call, the collection walked; refused
+	/// after the walk if the value reads the root (`finish_reactivity`).
+	pub(crate) derived_loop_writes: Vec<(SymbolId, SymbolId, NodeId, bool, String)>,
 	/// Foreign code: the aliases of `std.c` (`foreign.rs`).
 	pub(crate) foreign: foreign::ForeignState,
 	/// The `for parallel` loops whose body is being walked (`concurrency.rs`).
@@ -936,6 +940,7 @@ pub fn analyze(session: &mut Session, file: FileId) {
 		watch_effects: Vec::new(),
 		reactive_places: Vec::new(),
 		derived_declared: false,
+		derived_loop_writes: Vec::new(),
 		output: Vec::new(),
 		parse_errors,
 	};

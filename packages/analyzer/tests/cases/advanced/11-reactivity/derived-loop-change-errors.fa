@@ -1,0 +1,35 @@
+-- A change of a value a `derived` value reads is a change of that `derived`
+-- value: during a `for` loop over it, it is refused like any change of the
+-- collection walked (REF012), whether the write is direct, a method call, a
+-- call of a function that mutates the value, through another `derived`
+-- value, or of a local `state` value.
+state names = ["a long enough name to live on the heap", "another long enough name"]
+derived kept = names.filter((name) => name.length > 3)
+derived longest = kept.filter((name) => name.length > 30)
+function empty = () mutates names => names.clear()
+export function = () => {
+	for name in kept {
+		names.clear() -- error: REF012
+		console.log(name)
+	}
+	for name in kept {
+		names = ["a replacement"] -- error: REF012
+		console.log(name)
+	}
+	for name in kept {
+		empty() -- error: REF012
+		console.log(name)
+	}
+	for name in longest {
+		names.push("one more name") -- error: REF012
+		console.log(name)
+	}
+}
+function local = () => {
+	state values = ["a long enough name to live on the heap", "another long enough name"]
+	derived short = values.filter((value) => value.length < 30)
+	for value in short {
+		values.clear() -- error: REF012
+		console.log(value)
+	}
+}

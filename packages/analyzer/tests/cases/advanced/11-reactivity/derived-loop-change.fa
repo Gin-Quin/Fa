@@ -1,0 +1,42 @@
+-- A loop over a `derived` value may change what the value doesn't read,
+-- walk a copy of it while changing what it reads, change what it reads
+-- after the loop, and write a parameter or `self`.
+state names = ["a long enough name to live on the heap", "another long enough name"]
+state count = 0
+derived kept = names.filter((name) => name.length > 3)
+type Registry = {
+	items: Array<String>
+	function fill = (self) mutates self => {
+		for name in kept {
+			self.items.push(name)
+		}
+	}
+}
+function collect = (target: Array<String>) mutates target => {
+	for name in kept {
+		target.push(name)
+	}
+}
+export function = () => {
+	for name in kept {
+		count += name.length
+	}
+	let snapshot = kept
+	for name in snapshot {
+		names.push("{name}!")
+	}
+	for name in kept {
+		console.log(name)
+	}
+	mutable collected: Array<String> = []
+	collect(collected)
+	mutable registry = Registry { items = [] }
+	registry.fill()
+	names.clear()
+	console.log("{count} {kept.length} {snapshot.length} {collected.length} {registry.items.length}")
+}
+-- prints: a long enough name to live on the heap
+-- prints: another long enough name
+-- prints: a long enough name to live on the heap!
+-- prints: another long enough name!
+-- prints: 62 0 2 4 4

@@ -322,3 +322,53 @@ fn llvm_tests_time_out_and_continue_with_the_other_files() {
 		assert!(stdout.contains("1 passed, 1 failed"), "{stdout}{stderr}");
 	}
 }
+
+/// A test file's own values are initialized once per test, as the other
+/// modules' values, and only those the program reaches (as on Bun): a
+/// value the tests don't read isn't initialized.
+#[test]
+fn a_test_files_values_are_initialized_once() {
+	let package = scratch(
+		"test-file-values",
+		&[
+			(
+				"package.fa",
+				"export = { name = \"values\", targets = [\"bun\", \"native\"] }\n",
+			),
+			(
+				"library/next.fa",
+				"export function = (value: Integer): Integer => value + 1\n",
+			),
+			(
+				"library/next.test.fa",
+				r#"function announce = (): Array<String> => {
+	console.log("initialized")
+	["a{next(1)}", "b"]
+}
+let plain = announce()
+function shout = (): Integer => {
+	console.log("unused initialized")
+	1
+}
+let unused = shout()
+test "first" {
+	state inner = 0
+	let direct = watch { console.log("direct", inner) }
+	inner = next(inner)
+	assert plain.length == 2
+}
+test "second" { assert plain.length == 2 }
+"#,
+			),
+		],
+	);
+	let expected = "initialized\ndirect 0\ndirect 1\n✓ first\ninitialized\n✓ second\n\n2 passed, 0 failed\n";
+	if has_bun() {
+		let (stdout, stderr, code) = fa(&["test"], &package, &[]);
+		assert_eq!((stdout.as_str(), code), (expected, 0), "{stderr}");
+	}
+	if fa_codegen_llvm::llvm_available() {
+		let (stdout, stderr, code) = fa(&["test", "--target=native"], &package, &[]);
+		assert_eq!((stdout.as_str(), code), (expected, 0), "{stderr}");
+	}
+}

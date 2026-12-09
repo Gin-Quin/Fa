@@ -3068,14 +3068,15 @@ impl Walker<'_> {
 		let Some(mut ty) = self.effect_type.or_else(|| self.place_type(p)) else {
 			return true;
 		};
-		for step in &r_steps[p_steps.len()..] {
+		for (index, step) in r_steps[p_steps.len()..].iter().enumerate() {
 			// below a union (or an optional) the change may replace the member
-			// that held the payload (reference-checking.md, owning edges)
+			// that held the payload (reference-checking.md, owning edges); a
+			// kept narrowing keeps the member of `p` only, not of those below it
 			if matches!(
 				self.s.types.kind(ty),
 				TypeKind::Union(_) | TypeKind::NamedUnion(..)
 			) && !matches!(step, Step::Length | Step::Size | Step::Capacity)
-				&& !self.kept_narrowings.contains(&p)
+				&& (index > 0 || !self.kept_narrowings.contains(&p))
 			{
 				return true;
 			}

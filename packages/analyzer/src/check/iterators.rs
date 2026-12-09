@@ -124,50 +124,6 @@ impl Walker<'_> {
 		}
 	}
 
-	/// Whether the values of an iterator are those a `map` of its chain
-	/// makes, through `filter`, `firstValues` and the locals naming a chain
-	/// (a local that can be reassigned may hold another chain: not known).
-	/// The JavaScript generator reads the chain the same way
-	/// (`made_items_drop`).
-	pub(crate) fn made_by_map(&self, n: NodeId) -> bool {
-		let n = self.strip_groups(n);
-		match self.view(n) {
-			View::Name(_) => {
-				let Resolution::Local(symbol) = self.a.resolution(n) else {
-					return false;
-				};
-				if crate::lower::copies::is_reassignable(&self.a, symbol) {
-					return false;
-				}
-				let declaration = self.a.symbols.symbol(symbol).decl_node;
-				match self.view(declaration) {
-					View::Declaration {
-						value: Some(value), ..
-					} => self.made_by_map(value),
-					_ => false,
-				}
-			}
-			View::Call { callee, .. } => {
-				let Some(receiver) = self.callee_receiver_node(callee) else {
-					return false;
-				};
-				match self.a.calls.get(&n).map(|info| info.callee) {
-					Some(crate::analysis::Callee::Builtin(builtin)) => {
-						match crate::builtins::get(builtin).path {
-							"Iterator#map" => true,
-							"Iterator#filter" | "Iterator#firstValues" => {
-								self.made_by_map(receiver)
-							}
-							_ => false,
-						}
-					}
-					_ => false,
-				}
-			}
-			_ => false,
-		}
-	}
-
 	/// `CL030`: an iterator stored in a field or a collection, returned, or
 	/// captured by an escaping closure. Type part.
 	fn report_stored_iterator(&mut self, n: NodeId, how: &str) {

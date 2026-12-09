@@ -769,7 +769,16 @@ impl Walker<'_> {
 				}
 			}
 		}
-		let written = std::mem::take(&mut self.tasks.written);
+		// the writes of this call and of its arguments (a callback's, at its
+		// creation); a call around it keeps the others for its own task
+		let mut written = std::mem::take(&mut self.tasks.written);
+		if written.iter().any(|&(node, _)| !self.within(node, n))
+			&& std::iter::successors(self.parent(n), |&node| self.parent(node))
+				.any(|node| matches!(self.view(node), View::Call { .. }))
+		{
+			(written, self.tasks.written) =
+				(written.into_iter()).partition(|&(node, _)| self.within(node, n));
+		}
 		let kept = self.interface_parameters(&target).is_none();
 		self.hold_given_tasks(n, if mode == Mode::Started { &[] } else { &written }, kept);
 		// `task.cancel()` (A11)
@@ -2088,24 +2097,17 @@ impl Walker<'_> {
 				None => return,
 			},
 		};
-		// its task changes the module values the effects of the call and of
-		// its arguments (a callback, at its creation) change (it
-		// over-approximates: the callee's own writes count)
-		let span = self.tree.spans[n.index()];
-		let writes = (self.tasks.written.iter())
-			.filter(|&&(node, place)| {
-				let inner = self.tree.spans[node.index()];
-				(span.start <= inner.start && inner.end <= span.end)
-					&& self
-						.place_symbol(place)
-						.is_some_and(|root| self.is_module_level(root))
-			})
-			.map(|&(_, place)| place)
-			.collect();
-		let mut borrow = Borrow {
-			writes,
-			..Borrow::default()
-		};
+		// its task changes the module values the effects of the call and its
+		// arguments change (over-approximated: the callee's own writes count)
+		let mut borrow = Borrow::default();
+		borrow.writes.extend(
+			(self.tasks.written.iter())
+				.filter(|&&(node, place)| {
+					self.within(node, n)
+						&& (self.place_symbol(place)).is_some_and(|root| self.is_module_level(root))
+				})
+				.map(|&(_, place)| place),
+		);
 		for ((condition, used, ty), argument) in parameters.into_iter().zip(&arguments) {
 			if used == ResultBorrow::None {
 				continue;
@@ -2134,6 +2136,12 @@ impl Walker<'_> {
 		self.read_later(borrow.reads.iter().copied().chain(cycle));
 		self.tasks.groups.insert(n, vec![n]);
 		self.add_task(n, borrow);
+	}
+
+	/// Whether `node` is in the source of `outer`.
+	fn within(&self, node: NodeId, outer: NodeId) -> bool {
+		let span = |node: NodeId| &self.tree.spans[node.index()];
+		span(outer).start <= span(node).start && span(node).end <= span(outer).end
 	}
 
 	/// Whether a value of type `ty` gives its callbacks items they may
@@ -2748,22 +2756,23 @@ impl Walker<'_> {
 				View::Name(_) => {
 					if let Resolution::Local(symbol) = self.a.resolution(node) {
 						let data = self.a.symbols.symbol(symbol);
+						let carries = self.s.types.may_carry_task(self.type_of(node));
 						match data.kind {
 							SymbolKind::Let | SymbolKind::Mutable => symbols.push(symbol),
-							kind @ (SymbolKind::LoopVariable { .. }
+							SymbolKind::LoopVariable { .. }
+								if carries
+									&& let Some(iterable) = self.loop_iterable(data.decl_node) =>
+							{
+								stack.push(iterable);
+							}
+							SymbolKind::LoopVariable { .. }
 							| SymbolKind::PatternBinding
 							| SymbolKind::CatchBinding
 							| SymbolKind::Use
-							| SymbolKind::MutableUse)
-								if self.s.types.may_carry_task(self.type_of(node)) =>
+							| SymbolKind::MutableUse
+								if carries =>
 							{
-								match matches!(kind, SymbolKind::LoopVariable { .. })
-									.then(|| self.loop_iterable(data.decl_node))
-									.flatten()
-								{
-									Some(iterable) => stack.push(iterable),
-									None => found.extend(self.placed_pending_tasks()),
-								}
+								found.extend(self.placed_pending_tasks());
 							}
 							_ => {}
 						}

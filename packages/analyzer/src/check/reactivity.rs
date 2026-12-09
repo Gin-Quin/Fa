@@ -161,11 +161,7 @@ impl Walker<'_> {
 		if let Some(cx) = &cx {
 			// what a flush point may change (`finish_flushed_references`)
 			if kind == ReactiveBody::Watch {
-				for &effect in &cx.effects {
-					if !self.watch_effects.contains(&effect) {
-						self.watch_effects.push(effect);
-					}
-				}
+				self.watch_effects.extend_from_slice(&cx.effects);
 			}
 			self.finish_captures(cx, node, None);
 			// it runs before the next `await` and again later: what it reads

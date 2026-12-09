@@ -707,7 +707,7 @@ pub struct Walker<'s> {
 	/// The statement being walked writes a reactive place or declares a
 	/// `watch` block: a flush point follows it (`reactivity.rs`).
 	pub(crate) reactive_written: bool,
-	/// The effects of the file's `watch` blocks, deduplicated: what a flush
+	/// The effects of the file's `watch` blocks: what a flush
 	/// point may change, read when the walk ends (`reactivity.rs`).
 	pub(crate) watch_effects: Vec<effects::EffectEntry>,
 	/// Per place, what a run of the `watch` blocks may change there, plus

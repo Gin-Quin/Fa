@@ -2545,19 +2545,12 @@ impl Walker<'_> {
 				continue;
 			};
 			let state = self.facts.refs.get(state).clone();
-			let reached = (effects.iter()).find(|effect| {
+			let reached = (effects.iter()).any(|effect| {
 				self.change_reaches(symbol, &state, effect.place, effect.invalidates)
 					.1
 			});
-			if let Some(effect) = reached {
-				let span = self.span(effect.node);
-				let location = crate::diagnostics::Location {
-					file: self.file,
-					span,
-				};
-				let note = "a `watch` block changes it here";
-				let diagnostic = conditional.diagnostic.with_related(location, note);
-				self.report_when(conditional.key, diagnostic, None);
+			if reached {
+				self.report_when(conditional.key, conditional.diagnostic, None);
 			}
 		}
 	}

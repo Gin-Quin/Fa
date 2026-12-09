@@ -127,6 +127,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				if closure.repr == Repr::Never {
 					return Ok(closure);
 				}
+				// a value of a generic function type: its instance's signature
+				let closure = self.generic_instance_value(closure, node)?;
 				let ty = match closure.repr {
 					Repr::Function(ty) => ty,
 					_ => self.type_of(callee),
@@ -134,6 +136,12 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				// the parameters the function type says it changes: the
 				// caller's places, not copies (ft-1)
 				let changed = self.changed_parameters(ty);
+				// a started task reads its borrowed arguments at its first
+				// turn: their places, as a direct started call lends them
+				let started = match self.is_started_call(node) {
+					true => self.value_signature(ty, node)?.0,
+					false => Vec::new(),
+				};
 				let mut arguments = Vec::new();
 				let mut places = Vec::new();
 				for (position, argument) in info.arguments.iter().enumerate() {
@@ -160,6 +168,14 @@ impl<'ctx> Lowering<'_, 'ctx> {
 							places.push(Some(place.pointer));
 							continue;
 						}
+					}
+					if let Some(&repr) = started.get(position)
+						&& self.borrows_parameter(repr)
+					{
+						let (pointer, _) = self.argument_place(node, Some(*argument), repr, true)?;
+						arguments.push(Val::new(repr, self.zero_value(repr)));
+						places.push(Some(pointer));
+						continue;
 					}
 					let value = self.expr(*argument)?;
 					if value.repr == Repr::Never {

@@ -68,7 +68,39 @@ async function escaping = (): String => {
 }
 console.log(await escaping())
 
+-- a generic value, and a record argument
+async function shown = <T>(_value: T, text: String): String => {
+	await Task.yield()
+	text
+}
+async function generic = (callback: async <T>(value: T, text: String) => String): String => {
+	let texts = ["g0", "g1"]
+	mutable tasks: Array<Task<String>> = []
+	for index in 0..2 {
+		tasks.push(start callback(index, texts[index]))
+	}
+	"{await tasks.take(0)} {await tasks.take(0)}"
+}
+console.log(await generic(shown))
+type Point = { x: Integer, y: Integer }
+async function measure = (point: Point, text: String): String => {
+	await Task.yield()
+	"{point.x} {text}"
+}
+async function points = (callback: async (point: Point, text: String) => String): String => {
+	let all = [Point { x = 1, y = 2 }, Point { x = 3, y = 4 }]
+	let texts = ["p0", "p1"]
+	mutable tasks: Array<Task<String>> = []
+	for index in 0..2 {
+		tasks.push(start callback(all[index], texts[index]))
+	}
+	"{await tasks.take(0)} {await tasks.take(0)}"
+}
+console.log(await points(measure))
+
 -- prints: 0 t0;1 t1;2 t2;
 -- prints: 0 a0;1 a1;2 a2;
 -- prints: w1 l2 3 w1
 -- prints: launched 3 4 e1
+-- prints: g0 g1
+-- prints: 1 p0 3 p1

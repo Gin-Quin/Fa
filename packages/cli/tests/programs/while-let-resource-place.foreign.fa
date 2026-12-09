@@ -1,0 +1,32 @@
+-- A `while let` over a place holding a value with `destroy`: the name is a
+-- view, so the value is destroyed once, by its place (native-popped-task-await)
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+}
+
+function local = () => {
+	let held: Resource? = Resource { value = 1 }
+	while let item = held {
+		console.log("local", item.value)
+		break
+	}
+}
+
+function reassigned = () => {
+	mutable held: Resource? = Resource { value = 2 }
+	while let item = held {
+		console.log("reassigned", item.value)
+		held = none
+	}
+}
+
+local()
+reassigned()
+console.log("end")
+
+-- prints: local 1
+-- prints: drop 1
+-- prints: reassigned 2
+-- prints: drop 2
+-- prints: end

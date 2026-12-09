@@ -49,6 +49,16 @@ async function middle = () mutates count => {
 	console.log("after late")
 }
 
+-- a function that may wait, awaited at once as a direct call (A15) while
+-- it doesn't wait: not a flush point
+async function maybe = (waits: Boolean) mutates count => {
+	count += 10000
+	if waits {
+		await sleep(1)
+	}
+	console.log("maybe wrote")
+}
+
 -- a function that never waits: its `await` doesn't flush, its end does
 -- when it is started
 async function inner = () mutates count => {
@@ -75,6 +85,9 @@ export async function = () => {
 	await outer()
 	let started = start outer()
 	await started
+	await start maybe(false)
+	console.log("after maybe")
+	await maybe(true)
 	console.log("end")
 }
 -- prints: count 0
@@ -103,4 +116,9 @@ export async function = () => {
 -- prints: inner wrote
 -- prints: outer after inner
 -- prints: count 4114
+-- prints: maybe wrote
+-- prints: count 14114
+-- prints: after maybe
+-- prints: count 24114
+-- prints: maybe wrote
 -- prints: end

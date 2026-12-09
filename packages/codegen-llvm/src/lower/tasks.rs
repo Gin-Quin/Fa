@@ -38,7 +38,7 @@
 //!   spent and the turn lasted more than 2 ms, the task goes to the tail of
 //!   the ready queue.
 
-use fa_analyzer::analysis::{Argument, AwaitKind, CallInfo, FnParam, StartInfo};
+use fa_analyzer::analysis::{Argument, AwaitKind, CallInfo, Callee, FnParam, StartInfo};
 use fa_analyzer::ids::{FileId, NodeId, SymbolId, TypeId};
 use fa_analyzer::syntax::View;
 use fa_analyzer::types::TypeKind;
@@ -1899,7 +1899,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				if value.repr == Repr::Never {
 					return Ok(value);
 				}
-				if waits {
+				if waits && !self.is_direct_start(operand) {
 					self.call_runtime("fa_reactive_flush", &[])?;
 				}
 				let (frame, owned) = self.take_task(value, operand)?;
@@ -1927,6 +1927,23 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				self.raw_to_value(raw, ret, throws)
 			}
 		}
+	}
+
+	/// Whether `start f()` of a function that may wait is awaited as a
+	/// direct call (A15), which is not a flush point, as on JavaScript.
+	fn is_direct_start(&self, operand: NodeId) -> bool {
+		let View::Start(call) = self.view(operand) else {
+			return false;
+		};
+		let start = self.analysis.starts.get(&operand);
+		start.is_some_and(|start| start.block.is_none())
+			&& self
+				.analysis
+				.call(self.ungrouped(call))
+				.is_some_and(|call| {
+					matches!(call.callee, Callee::Function(declaration)
+					if self.analysis.async_summaries.get(&declaration).is_some_and(|summary| summary.suspends))
+				})
 	}
 
 	/// The task-returning operand of an `await` (A15): `start f()` runs at

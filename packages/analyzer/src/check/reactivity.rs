@@ -291,7 +291,7 @@ impl Walker<'_> {
 
 	/// The kinds of `place`, and the changes (not `DERIVED`, `UNIQUE`) of what
 	/// it may designate, each place classified once (`reactive_places`).
-	fn place_kinds(&mut self, place: PlaceId) -> u8 {
+	pub(crate) fn place_kinds(&mut self, place: PlaceId) -> u8 {
 		let mut places: SmallVec<[PlaceId; 2]> = SmallVec::from_slice(&[place]);
 		let (mut next, mut kinds) = (0, 0);
 		while let Some(&place) = places.get(next) {

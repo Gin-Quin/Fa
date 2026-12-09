@@ -133,6 +133,9 @@ pub(crate) struct TaskState {
 	cycle_edges: Vec<(SymbolId, SymbolId, usize)>,
 	/// The diagnostics that hold if their condition does.
 	conditional: Vec<Conditional>,
+	/// The places lent to code that may wait, and whether another file's
+	/// `watch` blocks may change them (`Walker::finish_flushed_references`).
+	lent: Vec<(NodeId, PlaceId, bool)>,
 	/// The last flow round numbered, and the open ones.
 	rounds: (u32, Vec<u32>),
 	/// The name each `start` node is declared with (`let task = start …`),
@@ -404,7 +407,8 @@ impl Walker<'_> {
 		};
 		if let Some(info) = info {
 			if !matches!(info.kind, AwaitKind::Primitive(_)) {
-				self.lend_across_waits(n, call);
+				let arguments = self.call_arguments(call);
+				self.borrow_arguments(n, &arguments, (true, false, None), &mut Borrow::default());
 			}
 			self.a.awaits.insert(n, info);
 			return self.memo(n, |_| ty);
@@ -1847,14 +1851,7 @@ impl Walker<'_> {
 		detached: bool,
 		writes: Vec<PlaceId>,
 	) {
-		let arguments: Vec<NodeId> = match self.a.calls.get(&call) {
-			Some(info) => info
-				.arguments
-				.iter()
-				.flat_map(|argument| self.argument_values(argument))
-				.collect(),
-			None => Vec::new(),
-		};
+		let arguments = self.call_arguments(call);
 		let provided = self.a.requirement_args.get(&call).is_some_and(|args| {
 			args.iter()
 				.any(|arg| matches!(arg, crate::analysis::RequirementArg::Provided(_)))
@@ -1928,7 +1925,6 @@ impl Walker<'_> {
 			..Borrow::default()
 		};
 		self.borrow_arguments(n, &arguments, (awaited, false, None), &mut borrow);
-		self.lend_across_waits(n, call);
 		if let Some(callee) = worker {
 			let handle = self.callee_receiver_places(callee);
 			let sent = (borrow.reads.iter())
@@ -1939,42 +1935,31 @@ impl Walker<'_> {
 		self.add_task(n, borrow);
 	}
 
-	/// The lender rule: the callee of `call` keeps its facts about its parameters
-	/// while it waits, so the `watch` blocks must not change a place lent to it.
-	fn lend_across_waits(&mut self, n: NodeId, call: NodeId) {
-		let (Some(info), View::Call { callee, .. }) = (self.a.calls.get(&call), self.view(call))
-		else {
-			return;
-		};
-		let arguments: Vec<NodeId> = (info.arguments.iter())
+	/// The values the arguments of `call` give.
+	fn call_arguments(&self, call: NodeId) -> Vec<NodeId> {
+		let arguments = self.a.calls.get(&call).map(|info| info.arguments.iter());
+		(arguments.into_iter().flatten())
 			.flat_map(|argument| self.argument_values(argument))
-			.collect();
-		let callee = self.tree.text(callee.index()).to_string();
-		for value in arguments {
-			// a place lends itself, a spread its source (`borrow_arguments`)
-			let value = match self.view(self.strip_groups(value)) {
-				View::Spread(source) => self.strip_groups(source),
-				_ => self.strip_groups(value),
-			};
-			let place = matches!(
-				self.view(value),
-				View::Name(_)
-					| View::Access { .. }
-					| View::OptionalAccess { .. }
-					| View::Index { .. }
-			);
-			if !place || self.is_loaded(self.type_of(value)) {
-				continue;
-			}
-			for place in self.places_of(value) {
-				let text = self.place_text(place);
-				let message = format!(
-					"`{text}` may be changed by a `watch` block, which may run while `{callee}` waits: pass `copy {text}`"
-				);
-				let (diagnostic, key) =
-					(self.diagnostic(&REF013, n, message), Some((n, REF013.id)));
-				self.report_when(key, diagnostic, Some(Condition::Lent(place)));
-			}
+			.collect()
+	}
+
+	/// The lender rule: code that may wait keeps its facts about its
+	/// parameters, so a `watch` block must not change a place lent to it
+	/// (`REF013`, once the blocks' effects are known): a place they may
+	/// change, of this file or another one, which may write it anyway.
+	fn lend(&mut self, n: NodeId, place: PlaceId) {
+		// a value of another file (its proxy, `module_key`) or an export
+		let elsewhere = self.place_symbol(place).is_some_and(|symbol| {
+			let modules = &self.modules;
+			modules.proxies.contains_key(&symbol)
+				|| modules.aliases.contains_key(&symbol)
+				|| matches!(
+					self.view(self.a.symbols.symbol(symbol).decl_node),
+					View::ExportValue { .. }
+				)
+		});
+		if self.quiet == 0 && (elsewhere || self.place_kinds(place) & FLUSHED != 0) {
+			self.tasks.lent.push((n, place, elsewhere));
 		}
 	}
 
@@ -2024,6 +2009,9 @@ impl Walker<'_> {
 			}
 			let places = self.places_of(value);
 			let loaded = self.is_loaded(self.type_of(value));
+			for &place in places.iter().filter(|_| !loaded) {
+				self.lend(task, place);
+			}
 			if let Some(parameter) = condition {
 				let arguments = places
 					.iter()
@@ -2623,7 +2611,17 @@ impl Walker<'_> {
 	/// the file reaches it, as a call with that effect would.
 	pub(crate) fn finish_flushed_references(&mut self) {
 		let effects = self.watch_effects.clone();
-		// the cycles are settled: only the flushed reads and the lent places are left
+		for (n, place, elsewhere) in std::mem::take(&mut self.tasks.lent) {
+			if elsewhere || (effects.iter()).any(|effect| self.may_overlap(effect.place, place)) {
+				let text = self.place_text(place);
+				let message = format!(
+					"`{text}` may be changed by a `watch` block while the code it is lent to waits: give it a copy"
+				);
+				let diagnostic = self.diagnostic(&REF013, n, message);
+				self.report_when(Some((n, REF013.id)), diagnostic, None);
+			}
+		}
+		// the cycles are settled: only the flushed reads are left
 		for conditional in std::mem::take(&mut self.tasks.conditional) {
 			let reached = match conditional.condition {
 				Condition::Flushed(symbol, state) => {
@@ -2636,9 +2634,6 @@ impl Walker<'_> {
 				Condition::Iterated(collection) => (effects.iter()).any(|effect| {
 					self.iteration_breaks(collection, effect.place, effect.invalidates)
 				}),
-				Condition::Lent(place) => {
-					(effects.iter()).any(|effect| self.may_overlap(effect.place, place))
-				}
 				Condition::Cycle(..) => false,
 			};
 			if reached {
@@ -3645,9 +3640,6 @@ pub(crate) enum Condition {
 	/// A flush point in a loop over a collection: an effect of a `watch`
 	/// block of the file changes it (`REF012`, the same).
 	Iterated(PlaceId),
-	/// A place lent to a call that may wait: an effect of a `watch` block
-	/// of the file changes it (`REF013`, the lender rule).
-	Lent(PlaceId),
 }
 
 /// A diagnostic that holds once its condition does, reported once per `key`.

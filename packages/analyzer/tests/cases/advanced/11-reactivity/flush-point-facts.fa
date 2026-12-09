@@ -26,10 +26,17 @@ async function count = (value: Integer): Integer => {
 	value
 }
 
+-- a task a function that isn't `async` returns borrows what it is given
+function relay = (list: Array<String>): Task<Void> => start afterAwait(list)
+
 async function lender = () mutates trigger => {
 	await afterAwait(names) -- error: REF013
 	let task = start afterAwait(names) -- error: REF013
 	await task
+	await relay(names) -- error: REF013
+	await start afterAwait(names) -- error: REF013
+	let value = afterAwait
+	await value(names) -- error: REF013
 	await afterAwait(others)
 	await afterAwait(copy names)
 	console.log("{await count(trigger)}")

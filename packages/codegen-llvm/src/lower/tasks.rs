@@ -901,6 +901,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		&mut self,
 		params: &[FnParam],
 		by_pointer: &[bool],
+		read: &[bool],
 	) -> Result<(), Error> {
 		let Some(coroutine) = self.coroutine() else {
 			return Ok(());
@@ -954,26 +955,39 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				&& let Some(&source) = self.slots.get(&param.symbol)
 				&& self.borrows_parameter(source.repr)
 			{
-				// An awaited/kept task borrows the caller's place. A detached
-				// task moves what its call gave it (`give_place`, calls.rs)
-				// into a snapshot before its first suspend; a default that ran
-				// is its own already (`receive_arguments`).
-				let given = match self.default_flag(source.pointer) {
-					Some(ran) => {
-						let bool = self.context.bool_type();
-						let ran = self.builder.build_load(bool, ran, "")?.into_int_value();
-						let given = self.builder.build_not(ran, "")?;
-						self.builder.build_and(owns, given, "")?
-					}
-					None => owns,
+				// An awaited task borrows the caller's place. A detached task
+				// moves what its call gave it (`give_place`, calls.rs) into a
+				// snapshot before its first suspend, and a started one copies
+				// the bits of what it reads; a default that ran is its own
+				// already (`receive_arguments`).
+				let copied = match read.get(index) {
+					Some(true) => MODE_OWNS | MODE_STARTED,
+					_ => MODE_OWNS,
 				};
+				let copied =
+					self.builder
+						.build_and(coroutine.mode, i32.const_int(copied, false), "")?;
+				let mut copied = self.builder.build_int_compare(
+					IntPredicate::NE,
+					copied,
+					i32.const_zero(),
+					"",
+				)?;
+				let mut given = owns;
+				if let Some(ran) = self.default_flag(source.pointer) {
+					let bool = self.context.bool_type();
+					let ran = self.builder.build_load(bool, ran, "")?.into_int_value();
+					let not_ran = self.builder.build_not(ran, "")?;
+					given = self.builder.build_and(given, not_ran, "")?;
+					copied = self.builder.build_and(copied, not_ran, "")?;
+				}
 				let owned = self.alloca(Repr::Bool, "given_parameter")?;
 				self.builder.build_store(owned.pointer, given)?;
 				let snapshot = self.alloca(source.repr, "detached_parameter")?;
 				let borrowed = self.builder.get_insert_block().expect("a block");
 				let copy = self.append_block("snapshot_parameter");
 				let join = self.append_block("parameter_ready");
-				self.builder.build_conditional_branch(given, copy, join)?;
+				self.builder.build_conditional_branch(copied, copy, join)?;
 				self.builder.position_at_end(copy);
 				let value = self.load(source)?;
 				self.builder

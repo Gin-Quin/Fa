@@ -28,8 +28,8 @@ use crate::builtins::effects::BuiltinEffect;
 use crate::check::{FnCx, Walker};
 use crate::diagnostics::Diagnostic;
 use crate::diagnostics::codes::advanced::{
-	EFF001, EFF002, EFF003, EFF004, EFF005, EFF007, EFF008, EFF009, EFF011, EFF014, EFF021, REF012,
-	REF014, REF015,
+	EFF001, EFF002, EFF003, EFF004, EFF005, EFF007, EFF008, EFF009, EFF011, EFF014, EFF016, EFF021,
+	REF012, REF014, REF015,
 };
 use crate::effects::{covers_any, normalized_set, path_text, set_covers};
 use crate::flow::{Identity, PlaceRoot, Step};
@@ -136,7 +136,7 @@ impl Walker<'_> {
 		let n = self.strip_groups(n);
 		let tree = Arc::clone(&self.tree);
 		match syntax::view(&tree, n) {
-			View::Try(inner) => self.places_of(inner),
+			View::Try(inner) | View::Spread(inner) => self.places_of(inner),
 			View::Call { .. } => self
 				.reference_results
 				.get(&n)
@@ -673,8 +673,36 @@ impl Walker<'_> {
 		if let Some(symbol) = captured {
 			top.captured_writes.push((symbol, n));
 		}
+		if owner == Owner::Param
+			&& let Some(symbol) = symbol
+		{
+			self.check_variadic_array(symbol, place, n, assigns == Assigns::Place || invalidates);
+		}
 		if matches!(owner, Owner::Param | Owner::Module) {
 			self.check_coverage(entry);
+		}
+	}
+
+	/// `EFF016`: through a variadic parameter only the items change (each is
+	/// the caller's argument), not its array: its length, its order, an item.
+	fn check_variadic_array(&mut self, symbol: SymbolId, place: PlaceId, n: NodeId, item: bool) {
+		let entry = self.a.symbols.symbol(symbol);
+		let SymbolKind::Parameter { index, .. } = entry.kind else {
+			return;
+		};
+		let info = (self.body.functions.last()).and_then(|cx| self.a.functions.get(&cx.node));
+		let parameter = info.and_then(|info| info.params.get(usize::from(index)));
+		let steps = match parameter {
+			Some(parameter) if parameter.variadic => self.place_steps(place),
+			_ => return,
+		};
+		if steps.len() < 2 && (item || !matches!(steps[..], [Step::Index(_)])) {
+			let name = self.s.types.syms.resolve(entry.name);
+			let message = format!(
+				"`{name}` is a variadic parameter: only what its items hold can change, not the array (its length, its order, an item replaced); take an `Array` parameter to change the array"
+			);
+			let diagnostic = self.diagnostic(&EFF016, n, message);
+			self.report_flow(diagnostic);
 		}
 	}
 
@@ -3082,10 +3110,12 @@ impl Walker<'_> {
 	) -> Option<Vec<(PlaceId, bool, Option<NodeId>)>> {
 		let given: Vec<NodeId> = arguments
 			.iter()
-			.filter_map(|argument| match argument {
-				Argument::Given(node) => Some(*node),
-				_ => None,
+			.flat_map(|argument| match argument {
+				Argument::Given(node) => std::slice::from_ref(node),
+				Argument::Variadic(nodes) => nodes,
+				_ => &[],
 			})
+			.copied()
 			.collect();
 		let changed: Vec<(PlaceId, bool, Option<NodeId>)> = changed
 			.iter()
@@ -3289,7 +3319,7 @@ impl Walker<'_> {
 							View::Spread(source) => {
 								let items = Step::Index(Identity::Unknown);
 								for place in self.evaluated_origins(source).places.clone() {
-									bases.push((self.places.child(place, items), source));
+									bases.push((self.places.child(place, items), value));
 								}
 							}
 							_ => bases

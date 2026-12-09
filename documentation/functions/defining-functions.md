@@ -167,6 +167,26 @@ sum(0, ...numbers, 4)
 
 Any collection whose elements have the type of the variadic parameter can be spread, in the positional arguments that fill the variadic parameter only. A variadic parameter is never passed by name.
 
+A function that [mutates](#mutating-parameters) its variadic parameter changes its items, each one being the caller's argument. It can't change the array itself: its length, its order, or an item replaced (`EFF016`), since the array is a new one the caller never sees. To change an array, take an `Array` parameter:
+
+```fa
+type Counter = { count: Integer }
+
+function resetAll = (...counters: Counter) mutates counters => {
+	for counter in counters {
+		counter.count = 0 -- the caller's counters are reset
+	}
+}
+
+function dropLast = (...counters: Counter) mutates counters => {
+	counters.pop() -- error: only the items of a variadic parameter can change
+}
+
+function removeLast = (counters: Array<Counter>) mutates counters => {
+	counters.pop()
+}
+```
+
 ### Mutating parameters
 
 Parameters are immutable references: they are never copied when passed to a function, whatever their size and whether the function modifies them or not, and by default the function can't modify them. A copy only happens when the function stores the value somewhere that outlives the call (a field, a collection, a returned value), exactly as an assignment would. See [declaring values](/values/declaring-values#function-parameters).

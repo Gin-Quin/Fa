@@ -9,10 +9,11 @@ mutable holder = Holder { label = "x", current = "current" }
 state trigger = 0
 watch { if trigger > 0 { holder.current = none } }
 export function = () => {
-	if holder.current != none {
-		holder.label = "y"
-		console.log("current {holder.current.length}")
-		trigger = 1
-		console.log("current {holder.current.length}") -- error: E-OPT-1
+	if holder.current == none {
+		return
 	}
+	holder.label = "y"
+	console.log("current {holder.current.length}")
+	trigger = 1
+	console.log("current {holder.current.length}") -- error: E-OPT-1
 }

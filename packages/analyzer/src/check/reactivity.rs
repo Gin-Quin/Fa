@@ -46,6 +46,9 @@ use crate::types::{FieldFlags, TypeFlags, TypeKind};
 const REACTIVE: u8 = 1;
 /// [`Walker::place_changes`]: below a module-level value.
 const SHARED: u8 = 2;
+/// [`Walker::place_changes`]: below a parameter, which the caller may have
+/// bound to a reactive place.
+const PARAMETER: u8 = 4;
 
 /// What a closure-like reactive body is.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -211,14 +214,37 @@ impl Walker<'_> {
 		self.reactive_written |= outer;
 	}
 
+	/// Whether the statement about to be walked is inside another statement
+	/// of the same body (an `if`, a loop, their blocks), which the engines
+	/// never flush after: not one of the body itself (of the module, a test,
+	/// a function), nor of a closure inside a statement.
+	pub(crate) fn is_nested_statement(&self) -> bool {
+		self.in_current_body(self.statement)
+			&& (!matches!(
+				self.statement.map(|around| self.view(around)),
+				Some(View::Module { .. } | View::Block { .. })
+			) || self.in_current_body(self.statement_around))
+	}
+
+	/// Whether `statement` is code of the innermost function (strictly
+	/// inside it), or any statement at the top level.
+	fn in_current_body(&self, statement: Option<NodeId>) -> bool {
+		statement.is_some_and(|statement| {
+			let around = self.span(statement);
+			self.body.functions.last().is_none_or(|cx| {
+				let body = self.span(cx.node);
+				around != body && body.start <= around.start && around.end <= body.end
+			})
+		})
+	}
+
 	/// A write of `place` (`record`): a write of a reactive place makes the
-	/// blocks that read it pending, and changes the `derived` values at once.
+	/// blocks that read it pending, and changes the `derived` values at once,
+	/// as a write through a parameter may.
 	pub(crate) fn note_reactive_write(&mut self, place: PlaceId) {
-		if self.place_changes(place) & REACTIVE == 0 {
-			return;
-		}
-		self.reactive_written = true;
-		if self.derived_declared {
+		let changes = self.place_changes(place);
+		self.reactive_written |= changes & REACTIVE != 0;
+		if self.derived_declared && changes & (REACTIVE | PARAMETER) != 0 {
 			let places: Vec<PlaceId> = (self.body.flow.facts.iter())
 				.map(|(place, _)| place)
 				.filter(|&place| {
@@ -249,7 +275,7 @@ impl Walker<'_> {
 				&& self
 					.place_symbol(place)
 					.is_some_and(|symbol| self.s.types.is_unique(self.a.symbols.symbol(symbol).ty));
-			if unique || self.place_changes(place) != 0 {
+			if unique || self.place_changes(place) & (REACTIVE | SHARED) != 0 {
 				self.drop_place_facts(place);
 			}
 		}
@@ -258,7 +284,7 @@ impl Walker<'_> {
 	/// What a run of the `watch` blocks may change at `place`, through the
 	/// references it may designate: [`REACTIVE`] (below a `state` or
 	/// `derived` value or a `state` field), [`SHARED`] (below a module-level
-	/// value), or 0.
+	/// value), [`PARAMETER`], or 0.
 	fn place_changes(&mut self, place: PlaceId) -> u8 {
 		let mut pending: SmallVec<[PlaceId; 2]> = SmallVec::from_slice(&[place]);
 		let mut seen: SmallVec<[PlaceId; 2]> = SmallVec::new();
@@ -292,7 +318,14 @@ impl Walker<'_> {
 				SymbolKind::Reactive | SymbolKind::Derived
 			)
 		}) || self.below_state_field(place);
+		let parameter = self.place_symbol(place).is_some_and(|symbol| {
+			matches!(
+				self.a.symbols.symbol(symbol).kind,
+				SymbolKind::Parameter { .. } | SymbolKind::SelfParameter
+			)
+		});
 		let changes = if reactive { REACTIVE } else { 0 }
+			| if parameter { PARAMETER } else { 0 }
 			| if self.is_shared_place(place) {
 				SHARED
 			} else {

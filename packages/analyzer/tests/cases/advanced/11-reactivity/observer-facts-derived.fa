@@ -28,3 +28,11 @@ function nested = () => {
 		console.log("size {size}")
 	}
 }
+-- A write through a parameter may write what a `derived` value reads: the
+-- caller may bind it to the `state` value.
+function throughParameter = (list: Array<String>) mutates list => {
+	if long.length > 0 {
+		list.clear()
+		console.log("first {long[0].length}") -- error: E-ERR-3
+	}
+}

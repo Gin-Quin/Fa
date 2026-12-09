@@ -402,6 +402,9 @@ pub struct Walker<'s> {
 	pub decl_stack: Vec<SymbolId>,
 	/// The node checked by [`Walker::check_stmt`], while its handler runs.
 	statement: Option<NodeId>,
+	/// The statement around [`Walker::statement`] (`reactivity.rs`,
+	/// `is_nested_statement`).
+	pub(crate) statement_around: Option<NodeId>,
 	/// Inside an unsupported construct: diagnostics are dropped (its `AN001` stands for them).
 	pub(crate) quiet: u32,
 	/// The number of `AN001` met so far, reported or not, and of statements
@@ -791,6 +794,7 @@ pub fn analyze(session: &mut Session, file: FileId) {
 		facts: FactStore::new(),
 		decl_stack: Vec::new(),
 		statement: None,
+		statement_around: None,
 		quiet: 0,
 		unsupported_seen: 0,
 		type_scopes: FxHashMap::default(),
@@ -1262,20 +1266,15 @@ impl Walker<'_> {
 	pub fn check_stmt(&mut self, n: NodeId) {
 		let broken = self.is_broken(n);
 		self.unsupported_seen += u32::from(broken);
-		// inside another statement of the same body (not of a closure in it)
-		let nested = self.statement.is_some_and(|around| {
-			let around = self.span(around);
-			self.body.functions.last().is_none_or(|cx| {
-				let body = self.span(cx.node);
-				around != body && body.start <= around.start && around.end <= body.end
-			})
-		});
+		let nested = self.is_nested_statement();
 		let saved = self.statement.replace(n);
+		let saved_around = std::mem::replace(&mut self.statement_around, saved);
 		let outer = std::mem::take(&mut self.reactive_written);
 		self.quiet += u32::from(broken);
 		self.check(n, None);
 		self.quiet -= u32::from(broken);
 		self.statement = saved;
+		self.statement_around = saved_around;
 		if !broken {
 			self.warn_pure_statement(n);
 		}

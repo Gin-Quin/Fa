@@ -444,14 +444,13 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					if taken {
 						owned_arguments.push(array);
 					}
-					let mut argument = array.value.expect("an array");
+					let raw = array.value.expect("an array");
 					if let Some(places) = places {
-						let slot = self.alloca(repr, "variadic")?;
-						self.builder.build_store(slot.pointer, argument)?;
-						item_places = Some((argument.into_pointer_value(), repr, places));
-						argument = slot.pointer.into();
+						arguments.push(self.given_place(array)?.into());
+						item_places = Some((raw.into_pointer_value(), repr, places));
+					} else {
+						arguments.push(raw.into());
 					}
-					arguments.push(argument.into());
 				}
 				_ => return Err(self.unsupported(node.index(), "these arguments")),
 			}

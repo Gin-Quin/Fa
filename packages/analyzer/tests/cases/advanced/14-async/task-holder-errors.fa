@@ -128,14 +128,3 @@ async function optionalBreakStored = () => {
 	scores.push(4)                                     -- error: REF013
 	console.log(tasks.length)
 }
--- a false refusal until the every-holder task follows collections: the
--- collection of the same block holds the task outside the function
-async function storedInBlock = () => {
-	mutable scores = [1, 2, 3]
-	do {
-		mutable tasks: Array<Task<Integer>> = []
-		let task = start upload(scores)
-		tasks.push(task)
-	}
-	scores.push(4)                                     -- error: REF013
-}

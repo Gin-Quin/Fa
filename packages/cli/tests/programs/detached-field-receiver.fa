@@ -1,0 +1,34 @@
+-- design/todo.md, js-detached-leftovers: a detached method start on a field
+-- receiver takes a copy of the field (of its own type), and leaves the
+-- holder whole for later uses
+type Person = {
+	name: String
+	age: Integer
+	async function show = (self): Void => {
+		await Task.yield()
+		console.log("show", self.name, self.age)
+	}
+}
+type Holder = { inner: Person, tags: Array<String> }
+async function tagged = (holder: Holder): Void => {
+	await Task.yield()
+	console.log("tagged", holder.tags, holder.inner.name)
+}
+function hold = (name: String): Holder => Holder { inner = { name, age = 6 }, tags = ["c"] }
+function begin = () => {
+	mutable holder = Holder { inner = { name = "Bo", age = 4 }, tags = ["a", "b"] }
+	start holder.inner.show()
+	holder.inner.age = 5
+	console.log("changed", holder.inner.age)
+	start tagged(holder)
+	start hold("Al").inner.show()
+}
+begin()
+await Task.yield()
+await Task.yield()
+console.log("end")
+-- prints: changed 5
+-- prints: show Bo 4
+-- prints: tagged ["a", "b"] Bo
+-- prints: show Al 6
+-- prints: end

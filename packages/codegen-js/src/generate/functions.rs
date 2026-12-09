@@ -16,7 +16,7 @@ use fa_analyzer::analysis::{Argument, Callee, FnInfo, NodeFlags};
 use fa_analyzer::builtins;
 use fa_analyzer::ids::{NodeId, SymbolId, TypeId};
 use fa_analyzer::syntax::{NodeList, View};
-use fa_analyzer::types::TypeKind;
+use fa_analyzer::types::{TypeFlags, TypeKind};
 
 use crate::generate::tasks::Mode;
 use crate::generate::{Dest, Generator};
@@ -998,12 +998,13 @@ impl Generator<'_> {
 		// A worker's transport already snapshots its arguments at send time.
 		let detached = self.tasks.detached_call == Some(call)
 			&& receiver.is_none_or(|(node, _)| !self.is_worker(node));
-		let first = if let Some((receiver, whole)) = receiver.filter(|_| detached) {
-			// the task takes a whole receiver (`value.method()`), destroyed last
-			let copied = if whole {
-				self.take_argument(None, receiver, first)
-			} else {
-				self.detached_argument(receiver, first)
+		let first = if let Some((receiver, field)) = receiver.filter(|_| detached) {
+			// the task takes a whole receiver (`value.method()`), destroyed
+			// last, and a copy of a field one (`value.field.method()`)
+			let copied = match field {
+				None => self.take_argument(None, receiver, first),
+				Some(ty) if self.types.flags(ty).contains(TypeFlags::MOVE_ONLY) => first,
+				Some(ty) => self.copy_of(first, ty),
 			};
 			self.keep_value(copied)
 		} else {
@@ -1148,9 +1149,9 @@ impl Generator<'_> {
 	}
 
 	/// The receiver of the detached call `call`, if it is a method's: the
-	/// target of its access, and whether it is the whole receiver (not a
-	/// field of the target).
-	pub(crate) fn detached_receiver(&self, call: NodeId) -> Option<(NodeId, bool)> {
+	/// target of its access, and the type of the field of the target it is
+	/// (`None`: the whole target).
+	pub(crate) fn detached_receiver(&self, call: NodeId) -> Option<(NodeId, Option<TypeId>)> {
 		if self.tasks.detached_call != Some(call) {
 			return None;
 		}
@@ -1164,7 +1165,10 @@ impl Generator<'_> {
 				};
 				match self.view(self.strip_groups(*callee)) {
 					View::Access { target, members } | View::OptionalAccess { target, members } => {
-						Some((target, members.len() == 1))
+						Some((
+							target,
+							(members.len() > 1).then(|| self.receiver_type(*callee)),
+						))
 					}
 					_ => None,
 				}
@@ -1206,7 +1210,7 @@ impl Generator<'_> {
 		if self
 			.types
 			.flags(self.type_of(node))
-			.contains(fa_analyzer::types::TypeFlags::MOVE_ONLY)
+			.contains(TypeFlags::MOVE_ONLY)
 		{
 			value
 		} else {

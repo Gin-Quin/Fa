@@ -1939,9 +1939,8 @@ impl Walker<'_> {
 		self.add_task(n, borrow);
 	}
 
-	/// The lender rule: the callee of `call`, which may wait, keeps its facts
-	/// about its parameters, so a `watch` block of the file, which may run
-	/// while it waits, must not change a place lent to it (`REF013`).
+	/// The lender rule: the callee of `call` keeps its facts about its parameters
+	/// while it waits, so the `watch` blocks must not change a place lent to it.
 	fn lend_across_waits(&mut self, n: NodeId, call: NodeId) {
 		let (Some(info), View::Call { callee, .. }) = (self.a.calls.get(&call), self.view(call))
 		else {
@@ -1972,12 +1971,9 @@ impl Walker<'_> {
 				let message = format!(
 					"`{text}` may be changed by a `watch` block, which may run while `{callee}` waits: pass `copy {text}`"
 				);
-				let diagnostic = self.diagnostic(&REF013, n, message);
-				self.report_when(
-					Some((n, REF013.id)),
-					diagnostic,
-					Some(Condition::Lent(place)),
-				);
+				let (diagnostic, key) =
+					(self.diagnostic(&REF013, n, message), Some((n, REF013.id)));
+				self.report_when(key, diagnostic, Some(Condition::Lent(place)));
 			}
 		}
 	}

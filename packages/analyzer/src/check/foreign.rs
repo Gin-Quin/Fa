@@ -426,6 +426,7 @@ impl Walker<'_> {
 	}
 
 	/// Whether a type is a C type: what a `CStruct` field or a C parameter can be.
+	/// A `CArray` is one when its items own nothing (c-array-owning-boundary).
 	fn is_c_type(&self, ty: TypeId) -> bool {
 		let types = &self.s.types;
 		match types.kind(ty) {
@@ -437,7 +438,9 @@ impl Walker<'_> {
 					&& ty != TypeId::UINT128
 			}
 			TypeKind::Float(_) | TypeKind::Boolean | TypeKind::Void => true,
-			TypeKind::Pointer(_) | TypeKind::CString | TypeKind::CArray(..) => true,
+			TypeKind::Pointer(_) | TypeKind::CString => true,
+			// C copies what it sees freely: no item owns storage
+			TypeKind::CArray(item, _) => types.flags(item).contains(TypeFlags::TRIVIALLY_COPYABLE),
 			TypeKind::Object(shape) => types.shape(shape).nominal.is_some_and(|nominal| {
 				types.nominal(nominal).kind == crate::types::NominalKind::CStruct
 			}),
@@ -517,7 +520,7 @@ impl Walker<'_> {
 				.contains(TypeFlags::HAS_FOREIGN);
 			if !self.is_c_type(field.ty) || (pointer && !self.in_foreign_file()) {
 				let message = format!(
-					"a `CStruct` field has a C type (numbers, `std.c` types, `CStruct`, `CArray`, and `Pointer` in foreign files), not `{}`",
+					"a `CStruct` field has a C type (numbers, `std.c` types, `CStruct`, `CArray` of items owning no storage, and `Pointer` in foreign files), not `{}`: C copies a `CStruct` freely",
 					self.display(field.ty)
 				);
 				let diagnostic = self.diagnostic(&FFI009, field.node, message);
@@ -641,7 +644,7 @@ impl Walker<'_> {
 			};
 			if !ok {
 				let message = format!(
-					"a C function takes and returns C types (numbers, `std.c` types, `Pointer`, `CString`, `CStruct`, functions of C types), not `{}`",
+					"a C function takes and returns C types (numbers, `std.c` types, `Pointer`, `CString`, `CStruct`, `CArray` of items owning no storage, functions of C types), not `{}`",
 					self.display(ty)
 				);
 				let diagnostic = self.diagnostic(&FFI009, at, message);

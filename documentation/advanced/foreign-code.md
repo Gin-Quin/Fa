@@ -104,6 +104,7 @@ mutable vertices: Array<Vertex> = []
 
 - A `CStruct` type is nominal: two `CStruct` types with the same fields are different types, like two C `struct`s.
 - Its fields have C types: numbers, `std.c` types, `CStruct`, `CArray`, and `Pointer` (a `CStruct` with a `Pointer` field can only be used in foreign files).
+- C copies what it sees freely, so nothing C sees owns storage: a `CArray` whose items own storage (`CArray<String, 2>`, a `CArray` of arrays, of records holding them, of resources) is an error (`FFI009`) as a `CStruct` field or a C function's parameter or result. Inside Fa, a local or a Fa function's parameter, it is a plain value.
 - An iterator is never a C value: a `CArray` or a `Pointer` of a type holding one is an error (`FFI009`), so no `CStruct` field holds one. Collect it first with `toArray()`.
 - An `Array` of a `CStruct` is a C array: it is passed to C, or to a GPU API, without any copy.
 - A `CStruct` is a C value that C code copies freely, so it can't own anything: declaring [`destroy`](#releasing-c-resources) in it is an error (`FFI015`). A resource is a Fa type owning the C value:

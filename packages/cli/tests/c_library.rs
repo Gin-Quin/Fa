@@ -373,7 +373,7 @@ fn the_api_of_a_c_library_is_checked() {
 	let (text, code) = check_api(
 		"c-library-owning-c-array",
 		"\"native\"",
-		"type Named = CStruct {\n\tnames: CArray<String, 2>\n}\n\nexport namespace = {\n\tfunction first = (named: Named): Int32 => 1\n}\n",
+		"type Named = CStruct {\n\tnames: CArray<String, 2>\n}\n\nexport namespace = {\n\tfunction first = (_named: Named): Int32 => 1\n}\n",
 	);
 	assert_eq!(code, 1, "{text}");
 	assert!(

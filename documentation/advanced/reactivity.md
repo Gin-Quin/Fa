@@ -34,7 +34,7 @@ derived label = if showFull { "{firstName} {lastName}" } else { firstName }
 
 When `showFull` is `false`, the last computation of `label` did not read `lastName`, so changing `lastName` recomputes nothing.
 
-`state` and `derived` values are declared in a function body or at the top of a module. They can't be exported in this version.
+`state` and `derived` values are declared in a function body or at the top of a module. They can't be exported in this version, nor declared in an exported namespace, whose members another file reaches.
 
 :::note
 A `watch` block is code that reacts to changes. Not to be confused with the effects of a [function signature](/functions/defining-functions) (`throws`, `requires`, `mutates`, `invalidates`).

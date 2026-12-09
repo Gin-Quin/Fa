@@ -1,0 +1,15 @@
+-- A `state` or `derived` value can't be exported (REA005): neither as a
+-- member of an exported namespace nor of a namespace inside one, which
+-- another file reaches. A namespace that isn't exported keeps them.
+export namespace = {
+	state names = ["first", "second"] -- error: REA005
+	derived long = names.filter((name) => name.length > 5) -- error: REA005
+	namespace inner = {
+		state count = 0 -- error: REA005
+	}
+	function size = (): Integer => 0
+}
+namespace kept = {
+	state total = 0
+	derived double = total * 2
+}

@@ -1,0 +1,46 @@
+-- design/todo.md, js-detached-leftovers: a `start` inside an argument of a
+-- detached start (directly, or in a lambda argument's body) starts its own
+-- task, and the outer call still starts one
+type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+async function compute = (first: Integer, second: Integer): Integer => {
+	await Task.yield()
+	first + second
+}
+async function waits = (before: Resource, task: Task<Integer>, after: Resource): Void => {
+	let value = await task catch _error => 0
+	console.log("waits", before.value, value, after.value)
+}
+async function runs = (resource: Resource, body: async () => Void): Void => {
+	await body()
+	console.log("runs", resource.value)
+}
+async function begin = (): Void => {
+	start waits(Resource { value = 1 }, start compute(2, 3), Resource { value = 4 })
+	console.log("begun")
+}
+async function inside = (): Void => {
+	start runs(Resource { value = 6 }, async () => {
+		await Task.yield()
+		start waits(Resource { value = 7 }, start compute(8, 9), Resource { value = 10 })
+		for _ in 0..3 { await Task.yield() }
+		console.log("body")
+	})
+	console.log("inside")
+}
+await begin()
+for _ in 0..4 { await Task.yield() }
+await inside()
+for _ in 0..10 { await Task.yield() }
+console.log("end")
+-- prints: begun
+-- prints: waits 1 5 4
+-- prints: drop 4
+-- prints: drop 1
+-- prints: inside
+-- prints: waits 7 17 10
+-- prints: drop 10
+-- prints: drop 7
+-- prints: body
+-- prints: runs 6
+-- prints: drop 6
+-- prints: end

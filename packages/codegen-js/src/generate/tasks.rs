@@ -1123,9 +1123,10 @@ impl Generator<'_> {
 				)
 			});
 		if direct {
-			self.tasks.pending_start = Some(call);
+			// a `start` in an argument keeps the outer call's
+			let saved = self.tasks.pending_start.replace(call);
 			let task = self.expr(call);
-			self.tasks.pending_start = None;
+			self.tasks.pending_start = saved;
 			return task;
 		}
 		if let Some(task) = self.start_primitive(call) {

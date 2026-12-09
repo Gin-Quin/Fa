@@ -8,11 +8,11 @@ type Holder = { subscription: Subscription }
 
 state count = 0
 let subscriptions = [
-	watch { console.log("first {count}") },
+	watch { console.log("first {count}") }
 	watch {
 		console.log("second {count}")
 		() => console.log("second cleanup")
-	},
+	}
 ]
 subscriptions[0].stop()
 let holder = Holder { subscription = watch { console.log("held {count}") } }

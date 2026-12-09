@@ -32,7 +32,9 @@ use crate::analysis::{Argument, Callee, ReactivePlace, ReactiveRoot, ReactiveSte
 use crate::builtins;
 use crate::builtins::array::EffectStep;
 use crate::check::{BodyCx, FnCx, Walker};
-use crate::diagnostics::codes::advanced::{MEM002, REA001, REA002, REA003, REA004, REA010, REQ005};
+use crate::diagnostics::codes::advanced::{
+	MEM002, REA001, REA002, REA003, REA004, REA010, REF012, REQ005,
+};
 use crate::flow::{PlaceRoot, Step as FlowStep};
 use crate::ids::{NodeId, PlaceId, ScopeId, Sym, SymbolId, TypeId};
 use crate::symbols::{Resolution, ScopeKind, SymbolKind};
@@ -494,7 +496,48 @@ impl Walker<'_> {
 				watches += 1;
 			}
 		}
-		self.report_derived_cycles(&pass);
+		let edges: FxHashMap<SymbolId, &Vec<SymbolId>> = (pass.edges.iter())
+			.map(|(symbol, _, reads)| (*symbol, reads))
+			.collect();
+		self.report_derived_cycles(&pass, &edges);
+		self.report_derived_loop_writes(&edges);
+	}
+
+	/// `REF012`: a write, during a loop over a `derived` value, of what the
+	/// value reads (through other `derived` values too), or through a
+	/// parameter (the caller may give what it reads).
+	fn report_derived_loop_writes(&mut self, edges: &FxHashMap<SymbolId, &Vec<SymbolId>>) {
+		for (derived, written, n, call, collection) in std::mem::take(&mut self.derived_loop_writes)
+		{
+			let (mut sources, mut next) = (vec![derived], 0);
+			while let Some(&source) = sources.get(next) {
+				next += 1;
+				for &read in edges.get(&source).into_iter().copied().flatten() {
+					if !sources.contains(&read) {
+						sources.push(read);
+					}
+				}
+			}
+			let parameter = matches!(
+				self.a.symbols.symbol(written).kind,
+				SymbolKind::Parameter { .. } | SymbolKind::SelfParameter
+			);
+			if !parameter && !sources[1..].contains(&written) {
+				continue;
+			}
+			let this = if call { "this call" } else { "this" };
+			let which = if parameter {
+				"which may be a value it reads"
+			} else {
+				"which it reads"
+			};
+			let (value, through) = (self.symbol_name(derived), self.symbol_name(written));
+			let message = format!(
+				"{this} changes `{value}` (through `{through}`, {which}) while the loop iterates over `{collection}`: collect the changes, and apply them after the loop"
+			);
+			let diagnostic = self.diagnostic(&REF012, n, message);
+			self.report(diagnostic);
+		}
 	}
 
 	/// The entry function of a program file or of the package's entry
@@ -609,19 +652,15 @@ impl Walker<'_> {
 				self.report(diagnostic);
 			}
 		}
-		// the derived values it reads (REA001)
+		// the values it reads: its cycles (REA001), the loops over it (REF012)
 		let symbol = self.a.symbols.symbol_of_decl(declaration);
 		if let Some(symbol) = symbol {
 			let reads: Vec<SymbolId> = effects
 				.reads
 				.iter()
 				.filter_map(|path| match path.root {
-					SRoot::Symbol(read)
-						if self.a.symbols.symbol(read).kind == SymbolKind::Derived =>
-					{
-						Some(read)
-					}
-					_ => None,
+					SRoot::Symbol(read) | SRoot::Param(read) => Some(read),
+					SRoot::Temp => None,
 				})
 				.collect();
 			pass.edges_push(symbol, declaration, reads);
@@ -630,12 +669,7 @@ impl Walker<'_> {
 
 	/// `REA001`: a cycle between derived values, reported once, on its first
 	/// declaration.
-	fn report_derived_cycles(&mut self, pass: &Pass) {
-		let edges: FxHashMap<SymbolId, &Vec<SymbolId>> = pass
-			.edges
-			.iter()
-			.map(|(symbol, _, reads)| (*symbol, reads))
-			.collect();
+	fn report_derived_cycles(&mut self, pass: &Pass, edges: &FxHashMap<SymbolId, &Vec<SymbolId>>) {
 		let mut reported: FxHashSet<SymbolId> = FxHashSet::default();
 		let mut ordered: Vec<(NodeId, SymbolId)> = pass
 			.edges
@@ -648,7 +682,7 @@ impl Walker<'_> {
 				continue;
 			}
 			// a path from `symbol` back to itself
-			let Some(cycle) = find_cycle(symbol, &edges) else {
+			let Some(cycle) = find_cycle(symbol, edges) else {
 				continue;
 			};
 			reported.extend(cycle.iter().copied());
@@ -955,7 +989,8 @@ struct Pass {
 	derived: Vec<(NodeId, NodeId, Option<NodeId>)>,
 	/// The watch blocks met, with the function they are declared in.
 	watches: Vec<(NodeId, Option<NodeId>)>,
-	/// The derived values each derived value reads: `(symbol, declaration, reads)`.
+	/// The values each derived value reads (`derived`, `state` values, parameters):
+	/// `(symbol, declaration, reads)`.
 	edges: Vec<(SymbolId, NodeId, Vec<SymbolId>)>,
 }
 

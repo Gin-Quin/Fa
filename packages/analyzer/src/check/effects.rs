@@ -1001,7 +1001,7 @@ impl Walker<'_> {
 			(Some(Step::Length | Step::Size | Step::Capacity), Some(parent)) => Some(parent),
 			_ => None,
 		};
-		for collection in iterating {
+		for &collection in &iterating {
 			let breaks = if let Some(parent) = measured {
 				self.may_be_at_or_below(collection, parent)
 					&& self.may_be_at_or_below(parent, collection)
@@ -1032,6 +1032,18 @@ impl Walker<'_> {
 			let diagnostic = self.diagnostic(&REF012, n, message);
 			self.report_flow(diagnostic);
 			return;
+		}
+		// a change of what a `derived` value reads changes it: what it reads
+		// is known after the walk (`finish_reactivity`)
+		for collection in iterating {
+			let derived = (self.place_symbol(collection))
+				.filter(|&symbol| self.a.symbols.symbol(symbol).kind == SymbolKind::Derived);
+			if let (Some(derived), Some(written)) = (derived, self.place_symbol(place)) {
+				let write = (derived, written, n, call, self.place_text(collection));
+				if self.quiet == 0 && !self.derived_loop_writes.contains(&write) {
+					self.derived_loop_writes.push(write);
+				}
+			}
 		}
 	}
 

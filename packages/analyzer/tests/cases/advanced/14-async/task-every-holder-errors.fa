@@ -170,3 +170,45 @@ async function sent = (): Void throws ChannelClosed => {
 	}
 	scores.push(4)                                     -- error: REF013
 }
+-- taken out of a collection of the block by a `while let` (review 1)
+async function whileLetTaken = () => {
+	mutable scores = [1, 2, 3]
+	mutable outer: Array<Task<Integer>> = []
+	do {
+		mutable inner: Array<Task<Integer>> = [start upload(scores)]
+		while let task = inner.pop() {
+			outer.push(task)
+			break
+		}
+	}
+	scores.push(4)                                     -- error: REF013
+}
+-- taken out by a local function declared before the store (review 1)
+async function takenByFunction = () => {
+	mutable scores = [1, 2, 3]
+	mutable outer: Array<Task<Integer>> = []
+	do {
+		mutable inner: Array<Task<Integer>> = []
+		function take = (): Task<Integer>? => inner.pop()
+		inner.push(start upload(scores))
+		let task = take()
+		if task is Task<Integer> {
+			outer.push(task)
+		}
+	}
+	scores.push(4)                                     -- error: REF013
+}
+-- a temporary given to a keeping call is not placed by a later name
+-- (review 1)
+async function temporaryKept = ()
+	mutates keptTasks
+=> {
+	mutable scores = [1, 2, 3]
+	keepTask(start upload(scores))
+	let other = [1]
+	do {
+		let holder = Holder { task = start upload(other) }
+		holder.task.cancel()
+	}
+	scores.push(4)                                     -- error: REF013
+}

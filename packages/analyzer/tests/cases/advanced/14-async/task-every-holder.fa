@@ -62,3 +62,18 @@ async function collectedInLoop = (): Integer => {
 	total + scores.length
 }
 console.log(await collectedInLoop())                   -- prints: 5
+-- a type's name designates no task (review 1)
+type Holder = { task: Task<Integer> }
+async function report = (values: Array<Integer>): Void => {
+	await Task.yield()
+	console.log(values.length)
+}
+async function constructorName = (): Integer => {
+	let held = do {
+		let local = [1]
+		let _progress = start report(local)
+		Holder { task = start uploadPage(2) }
+	}
+	await held.task catch _error => 0
+}
+console.log(await constructorName())                   -- prints: 20

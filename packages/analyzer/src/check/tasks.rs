@@ -2636,11 +2636,12 @@ impl Walker<'_> {
 					continue;
 				}
 				found.extend(self.tasks.assigned.get(&symbol).into_iter().flatten());
-				if let View::Declaration {
-					value: Some(value), ..
-				} = self.view(data.decl_node)
-				{
-					stack.push(value);
+				match self.view(data.decl_node) {
+					View::Declaration {
+						value: Some(value), ..
+					} => stack.push(value),
+					// bound by a pattern (`while let task = inner.pop()`)
+					_ => found.extend(self.placed_pending_tasks()),
 				}
 			}
 			let Some(node) = stack.pop() else {
@@ -2651,25 +2652,24 @@ impl Walker<'_> {
 					found.push(node);
 					continue;
 				}
-				// a `let` or `mutable` local is followed; any other name that
-				// may carry a task but a parameter (a pattern, loop or `catch`
-				// binding, a module value) designates every pending task
+				// a `let` or `mutable` local (of the file) is followed; a
+				// pattern, loop, `catch` or `use` binding that may carry a task
+				// designates every pending task placed in a scope
 				View::Name(_) => {
-					let kind = match self.a.resolution(node) {
-						Resolution::Local(symbol) => {
-							Some((symbol, self.a.symbols.symbol(symbol).kind))
+					if let Resolution::Local(symbol) = self.a.resolution(node) {
+						match self.a.symbols.symbol(symbol).kind {
+							SymbolKind::Let | SymbolKind::Mutable => symbols.push(symbol),
+							SymbolKind::LoopVariable { .. }
+							| SymbolKind::PatternBinding
+							| SymbolKind::CatchBinding
+							| SymbolKind::Use
+							| SymbolKind::MutableUse
+								if self.s.types.may_carry_task(self.type_of(node)) =>
+							{
+								found.extend(self.placed_pending_tasks());
+							}
+							_ => {}
 						}
-						_ => None,
-					};
-					match kind {
-						Some((symbol, SymbolKind::Let | SymbolKind::Mutable)) => {
-							symbols.push(symbol)
-						}
-						Some((_, SymbolKind::Parameter { .. } | SymbolKind::SelfParameter)) => {}
-						_ if self.s.types.may_carry_task(self.type_of(node)) => {
-							found.extend(self.body.flow.tasks.iter().copied());
-						}
-						_ => {}
 					}
 					continue;
 				}
@@ -2695,6 +2695,14 @@ impl Walker<'_> {
 		found.sort_unstable();
 		found.dedup();
 		found
+	}
+
+	/// The pending tasks a binding may hold: not an unplaced temporary, which
+	/// a store into a local would place and end by scope.
+	fn placed_pending_tasks(&self) -> impl Iterator<Item = NodeId> + '_ {
+		(self.body.flow.tasks.iter().copied()).filter(|start| {
+			self.tasks.borrows.get(start).map(|borrow| borrow.holder) != Some(Holder::Unplaced)
+		})
 	}
 
 	/// Tasks that end (awaited, cancelled): their borrows too.
@@ -2776,6 +2784,9 @@ impl Walker<'_> {
 		else {
 			return;
 		};
+		if self.body.flow.tasks.is_empty() {
+			return;
+		}
 		let values: Vec<NodeId> = (arguments.iter())
 			.flat_map(|argument| self.argument_values(argument))
 			.filter(|value| !self.tasks.ending.contains(value))
@@ -2827,7 +2838,9 @@ impl Walker<'_> {
 		let followed = matches!(declared.kind, SymbolKind::Let | SymbolKind::Mutable)
 			&& self.s.types.may_carry_task(declared.ty)
 			&& !self.s.types.may_share_storage(declared.ty)
-			&& self.is_function_local(root);
+			&& self.is_function_local(root)
+			// a function capturing it may move its tasks out when called
+			&& !(self.a.functions.values()).any(|info| info.captures.contains(&root));
 		self.hold_tasks(value, followed.then_some(declared.scope), true);
 	}
 

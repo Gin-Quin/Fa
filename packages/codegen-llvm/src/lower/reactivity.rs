@@ -1110,8 +1110,12 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		Ok(Val::void())
 	}
 
-	/// The sources and observers of the program, released at its end.
+	/// The sources and observers of the program, released at its end. The
+	/// `watch` blocks its outermost scope still holds (in an array, a field)
+	/// live as long as the program, as a module-level `watch` statement does.
 	pub(crate) fn release_reactivity(&mut self) -> Result<(), Error> {
+		(self.cleanups.borrow_mut())
+			.retain(|entry| !matches!(entry, super::ownership::Cleanup::Dispose(_)));
 		if self.program_uses_reactivity() && !self.terminated_block() {
 			self.call_runtime("fa_reactive_release", &[])?;
 		}

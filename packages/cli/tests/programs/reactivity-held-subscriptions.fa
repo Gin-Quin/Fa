@@ -1,0 +1,35 @@
+-- `watch` blocks whose subscriptions a module-level value holds (an array
+-- element, a field, a map value) live as long as the program, as a `watch`
+-- statement does, and can be stopped through their holder
+-- (advanced/reactivity.md, Lifetime): natively, the end of the program
+-- disposed them after it had released them.
+
+type Holder = { subscription: Subscription }
+
+state count = 0
+let subscriptions = [
+	watch { console.log("first {count}") }
+	watch {
+		console.log("second {count}")
+		() => console.log("second cleanup")
+	}
+]
+subscriptions[0].stop()
+let holder = Holder { subscription = watch { console.log("held {count}") } }
+holder.subscription.stop()
+let table: Map<String, Subscription> = [("a", watch { console.log("mapped {count}") })]
+table["a"].stop()
+let twice = [watch { console.log("twice {count}") }]
+twice[0].stop()
+twice[0].stop() -- stopping a stopped subscription does nothing
+count = 1
+console.log("end")
+
+-- prints: first 0
+-- prints: second 0
+-- prints: held 0
+-- prints: mapped 0
+-- prints: twice 0
+-- prints: second cleanup
+-- prints: second 1
+-- prints: end

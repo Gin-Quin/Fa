@@ -2948,7 +2948,8 @@ impl Walker<'_> {
 		};
 		let writes: Vec<PlaceId> = (written.iter())
 			.filter(|&&(node, place)| {
-				node == n && (self.place_symbol(place)).is_some_and(|root| self.is_module_level(root))
+				node == n
+					&& (self.place_symbol(place)).is_some_and(|root| self.is_module_level(root))
 			})
 			.map(|&(_, place)| place)
 			.collect();
@@ -2956,7 +2957,14 @@ impl Walker<'_> {
 			.any(|root| self.s.types.may_carry_task(self.a.symbols.symbol(root).ty))
 		{
 			let holder = Holder::Outside;
-			self.add_task(self.strip_groups(callee), Borrow { writes, holder, ..Borrow::default() });
+			self.add_task(
+				self.strip_groups(callee),
+				Borrow {
+					writes,
+					holder,
+					..Borrow::default()
+				},
+			);
 		}
 	}
 

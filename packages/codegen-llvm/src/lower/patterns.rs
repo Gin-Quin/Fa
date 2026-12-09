@@ -686,8 +686,6 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					let (present, inner) = self.optional_split(subject)?;
 					if *ty == fa_analyzer::ids::TypeId::NONE {
 						Ok(self.builder.build_not(present, "")?)
-					} else if self.repr_of(*ty, node.index())? == scalar.repr() {
-						Ok(present)
 					} else if matches!(scalar, Scalar::InlineUnion(_)) {
 						let member =
 							self.box_is_typed(inner.expect("a union"), *ty, subject_type)?;
@@ -714,6 +712,9 @@ impl<'ctx> Lowering<'_, 'ctx> {
 						self.builder.build_unconditional_branch(join)?;
 						self.builder.position_at_end(join);
 						Ok(self.load(result)?.int())
+					} else if self.repr_of(*ty, node.index())? == scalar.repr() {
+						// a union's member has the union's representation: tested above
+						Ok(present)
 					} else {
 						Err(self.unsupported(node.index(), "this type pattern"))
 					}

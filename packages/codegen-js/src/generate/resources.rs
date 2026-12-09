@@ -735,17 +735,13 @@ impl Generator<'_> {
 			View::Access { target, members } if members.len() == 1 => self.strip_groups(target),
 			_ => return (receiver, None),
 		};
-		// a detached task takes its receiver (`detached_argument`)
-		let detached = self
+		// a detached task takes its receiver (`take_argument`)
+		let taken = (self
 			.tasks
 			.detached_call
-			.and_then(|call| self.detached_receiver(call));
-		if detached.is_some_and(|(node, whole)| {
-			whole && self.strip_groups(node) == target && !self.is_worker(node)
-		}) {
-			return (receiver, None);
-		}
-		if !self.is_temporary(target) {
+			.and_then(|call| self.detached_receiver(call)))
+		.is_some_and(|(node, _)| self.strip_groups(node) == target && !self.is_worker(node));
+		if taken || !self.is_temporary(target) {
 			return (receiver, None);
 		}
 		let Some(drop) = self.drop_function(self.type_of(target)) else {

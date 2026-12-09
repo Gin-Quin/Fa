@@ -2741,9 +2741,9 @@ impl Walker<'_> {
 		}
 	}
 
-	/// The module-level `mutable` and `state` values (and those a `derived`
-	/// value reads) the function declared at `declaration` uses, directly or through the functions it calls (a
-	/// fact published in the file's interface), once final: `None` while a
+	/// The module-level `mutable` and `state` values (a `derived` value:
+	/// those it reads) the function at `declaration` uses, directly or
+	/// through its callees (a fact of the file's interface), once final: `None` while a
 	/// function it reaches is still analyzed (a call into the caller's own
 	/// recursion group), whose names are not all resolved yet; that one is
 	/// kept as a mark, valid while it is analyzed.

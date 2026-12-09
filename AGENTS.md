@@ -12,6 +12,8 @@ Fa is developed by agents with distinct roles. Your launch prompt names your rol
 | Performance engineer (run, compile and check time, memory; copy-versus-move) | Gemini 4 Neon, thinking high | `design/agents/performance-engineer.md` |
 | Cleanup architect (every 20 merges: architecture, development environment, cleanup) | Claude Fable 5.2, thinking high | `design/agents/cleanup-architect.md` |
 
+**Minimal code, also through the reviews** (owner, 2026-12-09): a branch holds the least code that solves the problem its task states; review rounds must not make it grow. A reviewer that finds a fix of one of its findings oversized (a new mechanism, a list of cases, a branch over its size limit) asks for it to be reverted and solved in a cleaner, smaller way; the engineer does so (`design/agents/reviewer.md`, `design/agents/engineer.md`).
+
 The owner starts an orchestrator by naming the role in the prompt (for example "Tu es l'orchestrateur de Fa : reprends le développement"); the orchestrator names the role in every launch prompt it writes. An agent whose prompt names no role (a one-off question, a design discussion) follows this file only.
 
 ## Project records

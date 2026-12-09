@@ -55,6 +55,7 @@ No silent model substitution. GPT Sol is sometimes stopped by its provider's fil
 - Every engineer runs **its own reviewer** until `VERDICT: pass` (`design/agents/engineer.md`); fixes are reviewed too. You read the verdicts, not the code. A round whose only remaining findings are pre-existing (not caused by the branch) and recorded in `design/todo.md` counts as closed.
 - **After 8 review rounds without a pass, stop the task and ask the architect for a resolution of the problem**: eight rounds is enough to show that the problem is more central than the patches. Give the architect the task file, the report, every review, the programs, and the question "what is the mechanism, and what is the smallest sound landing". (Wave I: fifteen rounds of provenance patches on closure escape, ended by one sentence from the architect: a positive proof over closed forms.) Earlier signs worth the same move: two consecutive rounds each finding a new case outside the rule; a rule growing a list of forms.
 - Grant a bounded extra round only for a finding the branch itself introduced with a small fix; otherwise land what is sound and record the rest.
+- **Size after the reviews** (owner, 2026-12-09): read the non-test lines of a passing branch against its task's limit. A branch that review fixes took well over its limit doesn't land as is: send it back (to the engineer, or to a fresh one with the reviewer's findings) to revert the oversized fixes and find the smaller way, or ask the architect when no smaller way is in sight.
 
 ## Questions from agents
 

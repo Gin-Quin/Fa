@@ -768,7 +768,8 @@ impl Walker<'_> {
 			}
 		}
 		let written = std::mem::take(&mut self.tasks.written);
-		self.hold_given_tasks(n, if mode == Mode::Started { &[] } else { &written });
+		let kept = self.interface_parameters(&target).is_none();
+		self.hold_given_tasks(n, if mode == Mode::Started { &[] } else { &written }, kept);
 		// `task.cancel()` (A11)
 		if let View::Access {
 			target: receiver, ..
@@ -2845,11 +2846,12 @@ impl Walker<'_> {
 	/// in, given to it but not ending in it, are held outside the function,
 	/// and stored into the places that may carry a task its effects write
 	/// (`written`, by node: `keep(start upload(local))` into a module value).
+	/// A function value without an interface (`kept`) may keep them anywhere.
 	/// The result's tasks are followed by `borrow_call_result`.
-	fn hold_given_tasks(&mut self, n: NodeId, written: &[(NodeId, PlaceId)]) {
-		let Some(CallInfo {
+	fn hold_given_tasks(&mut self, n: NodeId, written: &[(NodeId, PlaceId)], kept: bool) {
+		let Some(&CallInfo {
 			callee: callee @ (Callee::Function(_) | Callee::Value),
-			arguments,
+			ref arguments,
 		}) = self.a.calls.get(&n)
 		else {
 			return;
@@ -2862,19 +2864,22 @@ impl Walker<'_> {
 			.filter(|value| !self.tasks.ending.contains(value))
 			.filter(|&value| self.s.types.may_carry_task(self.type_of(value)))
 			.collect();
-		let mut places: Vec<PlaceId> = (written.iter())
+		let places: Vec<PlaceId> = (written.iter())
 			.filter(|&&(node, place)| {
 				node == n
 					&& (self.place_type(place)).is_none_or(|ty| self.s.types.may_carry_task(ty))
 			})
 			.map(|&(_, place)| place)
 			.collect();
-		// a function value may store them where its effects don't say: in it
-		if let (Callee::Value, View::Call { callee, .. }) = (*callee, self.view(n)) {
-			places.extend(self.places_of(self.strip_groups(callee)));
-		}
-		for &value in values.iter().filter(|_| !places.is_empty()) {
-			self.task_stored(value, &places);
+		let function = self.body.functions.last().map(|cx| cx.scope);
+		for &value in &values {
+			if !places.is_empty() {
+				self.task_stored(value, &places);
+			}
+			// a function value may keep them where its effects don't say
+			if let (Callee::Value, Some(scope), true) = (callee, function, kept) {
+				self.task_leaves(value, scope, Exit::Kept);
+			}
 		}
 		self.hold_outside(self.tasks_from(values, Vec::new()));
 	}
@@ -3070,9 +3075,9 @@ impl Walker<'_> {
 				let starts = self.task_starts(value);
 				self.tasks.assigned.entry(root).or_default().extend(starts);
 			}
-			let inside = match self.stores_outside(root) {
-				false => self.scope_inside(declared.scope),
-				true => function,
+			let inside = match self.is_function_local(root) {
+				true => self.scope_inside(declared.scope),
+				false => function,
 			};
 			if let Some(inside) = inside {
 				self.task_leaves(value, inside, Exit::Store(root));
@@ -3135,7 +3140,10 @@ impl Walker<'_> {
 					}
 				} else if self.is_local_of(symbol, scope)
 					|| (parameter
-						&& matches!(exit, Exit::Store(root) if self.stores_outside(root)))
+						&& match exit {
+							Exit::Store(root) => !self.is_function_local(root),
+							exit => exit == Exit::Kept,
+						})
 					// out of the function, over a capture: the facts speak of
 					// parameters only
 					|| (Some(scope) == function && self.is_capture(symbol))
@@ -3157,6 +3165,10 @@ impl Walker<'_> {
 						"give it to the function as a parameter, or start the task where it is declared",
 					),
 					Exit::Function => ("when the function returns".into(), OWNED_TASK_VALUES),
+					Exit::Kept => (
+						"when the function returns, while the function value it is given to may keep it".into(),
+						OWNED_TASK_VALUES,
+					),
 					Exit::Block => ("at the end of its block".into(), AWAIT_IN_BLOCK),
 					Exit::Store(root) => (
 						format!(
@@ -3206,14 +3218,6 @@ impl Walker<'_> {
 			Some(cx) => self.is_local_of(symbol, cx.scope),
 			None => true,
 		}
-	}
-
-	/// Whether what is stored into `root` may leave the function: a value
-	/// outside it, or one that may hold a function, which keeps what it is
-	/// given where it likes (`let store = first; store(start …)`).
-	fn stores_outside(&self, root: SymbolId) -> bool {
-		!self.is_function_local(root)
-			|| (self.s.types).may_carry_closure(self.a.symbols.symbol(root).ty)
 	}
 
 	/// Whether a symbol is a value of a scope around the function being
@@ -3394,6 +3398,8 @@ enum Exit {
 	Block,
 	/// A store into a place of this root.
 	Store(SymbolId),
+	/// An argument of a function value, which may keep it anywhere.
+	Kept,
 }
 
 impl Walker<'_> {

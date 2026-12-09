@@ -49,6 +49,46 @@ async function inLocalArray = (): Integer => {
 	0
 }
 
+-- through a `for` variable, a `use` reference; a cancelled task placed again
+function stopAll = () => {
+	for worker in workers {
+		worker.cancel()
+	}
+}
+
+async function throughReference = (): Integer => {
+	mutable tasks: Array<Task<Integer>> = [start work()]
+	if tasks.length > 0 {
+		use first = tasks[0]
+		first.cancel()
+	}
+	let task = tasks.pop()
+	if task is not none {
+		return await task catch _error => -1
+	}
+	0
+}
+
+async function placedAgain = (): Integer => {
+	mutable tasks: Array<Task<Integer>> = []
+	let first = start work()
+	first.cancel()
+	tasks.push(first)
+	let task = tasks.pop()
+	if task is not none {
+		return await task catch _error => -1
+	}
+	0
+}
+
+async function reassigned = (): Integer => {
+	let other = start work()
+	other.cancel()
+	mutable task = start work()
+	task = other
+	await task catch _error => -1
+}
+
 workers.push(start work())
 stop()
 let stopped = workers.pop()
@@ -65,3 +105,14 @@ if ended is not none {
 
 console.log(await inField()) -- prints: -1
 console.log(await inLocalArray()) -- prints: -1
+
+workers.push(start work())
+stopAll()
+let all = workers.pop()
+if all is not none {
+	console.log(await all catch error => "{error}") -- prints: Cancelled
+}
+
+console.log(await throughReference()) -- prints: -1
+console.log(await placedAgain()) -- prints: -1
+console.log(await reassigned()) -- prints: -1

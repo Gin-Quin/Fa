@@ -72,6 +72,17 @@ async function fromParameter = (given: Task<Integer>): Integer => {
 	await task -- error: E-ERR-3
 }
 
+-- through `?.`
+async function optionalLocal = (): Integer => {
+	mutable current: Task<Integer>? = start work()
+	current?.cancel()
+	let task = current
+	if task is not none {
+		return await task -- error: E-ERR-3
+	}
+	0
+}
+
 -- a task started there is not one a `cancel()` reached
 async function fresh = (): Integer => {
 	stop()

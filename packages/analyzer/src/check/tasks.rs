@@ -783,14 +783,21 @@ impl Walker<'_> {
 		self.keep_module_task(n, callee, &written);
 		let kept = self.interface_parameters(&target).is_none();
 		self.hold_given_tasks(n, if mode == Mode::Started { &[] } else { &written }, kept);
-		// `task.cancel()` (A11)
+		// `task.cancel()` (A11): the roots of the places it reaches (`worker`'s)
 		if let View::Access {
+			target: receiver, ..
+		}
+		| View::OptionalAccess {
 			target: receiver, ..
 		} = self.view(self.strip_groups(callee))
 			&& self.builtin_path(n, callee) == Some("Task#cancel")
-			&& let Some(symbol) = self.root_symbol(receiver)
+			&& self.root_symbol(receiver).is_some()
 		{
-			self.note_cancelled(symbol);
+			for place in self.places_of(receiver) {
+				if let Some(root) = self.place_symbol(place) {
+					self.note_cancelled(root);
+				}
+			}
 			self.end_tasks(&self.certain_tasks(receiver));
 		}
 		// Only the Task-consuming parameter contract transfers ownership.
@@ -2728,11 +2735,8 @@ impl Walker<'_> {
 		}
 	}
 
-	/// Whether `cancel()` may have been called on the local `symbol`, or on
-	/// what its value was read from (`other` in `let task = other`, `holder`
-	/// in `let task = holder.task`), or on any place when that is not known
-	/// (`let task = workers.pop()` after `workers[0].cancel()`, a pattern's
-	/// binding, a `mutable` local). A parameter is received: always.
+	/// Whether a `cancel()` may have reached the local `symbol` or what its `let`
+	/// reads (any, when not known: `workers.pop()`, a `mutable`); a parameter: always.
 	fn may_be_cancelled(&self, symbol: SymbolId) -> bool {
 		let cancelled = &self.body.flow.cancelled;
 		let data = self.a.symbols.symbol(symbol);
@@ -2745,12 +2749,7 @@ impl Walker<'_> {
 		match value.map(|value| self.strip_groups(value)) {
 			Some(value) if matches!(self.view(value), View::Start(_)) => false,
 			Some(value) if let Some(root) = self.root_symbol(value) => self.may_be_cancelled(root),
-			_ => cancelled.iter().any(|&place| {
-				!matches!(
-					self.s.types.kind(self.a.symbols.symbol(place).ty),
-					TypeKind::Task(..)
-				)
-			}),
+			_ => !cancelled.is_empty(),
 		}
 	}
 

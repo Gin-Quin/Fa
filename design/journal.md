@@ -506,3 +506,12 @@ Validated on `integrate/q` in the spare bench (full reference matrix): 1,674 pas
 - **The second cleanup audit** (Fable, records and two dead files): the engineers' gate leaves the LLVM programs to the batch's validation above four agents (G1, adopted); a new bench compiles nothing and the last load-dependent tests got load-proof limits (G2, G3, landed on `integrate/s`); the disk is the bottleneck (G4, for the owner).
 
 Validated on `integrate/r` in the spare bench (full reference matrix): 1,674 passed, 1 failed under load and passed alone twice (`test_watch_runs_the_tests_again_after_a_change`), 9 ignored; boundary, no-LLVM check, website green.
+
+## 2026-12-09, evening — Wave K: `integrate/s` (seven landings)
+
+- **Tasks natively**: a task cancelled or dropped while it runs is marked and destroyed by the scheduler when its resume returns, as JavaScript does (the self-cancel crash on `main`); a task that cancels its lender is the next task (Fable: lender links and borrower lists in the runtime).
+- **References and reactivity**: a reference across a flush point is checked against the effects of the file's `watch` blocks, read when final (a conditional `REF001`), so the documented relation and alias idioms stay valid; a loop over a `derived` value refuses a change of what the value reads (`REF012`); another file's `mutates self` method and a widened type argument map onto the call.
+- **JavaScript**: a nested `start` no longer stops `faDetach`; a detached start destroys what it took when a later argument throws; a field receiver is copied with its own type.
+- **Development loop** (cleanup audit G2, G3): a new bench compiles nothing (the test modules naming `CARGO_MANIFEST_DIR` moved out of library sources); `capture_graphs`, the long-turn warning filter, `fa develop` and `async-tasks.fa` hold under load — the first validation of the day with no failure.
+
+Validated on `integrate/s` in the spare bench (full reference matrix): 1,675 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green.

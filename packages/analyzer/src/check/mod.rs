@@ -1287,7 +1287,7 @@ impl Walker<'_> {
 			self.warn_pure_statement(n);
 		}
 		// the `watch` blocks may run after it (reactivity.rs)
-		self.after_statement(n, outer, nested);
+		self.after_statement(outer, nested);
 	}
 
 	/// `W-DO-1`: a statement whose value is dropped and whose computation

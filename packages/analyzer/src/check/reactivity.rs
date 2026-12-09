@@ -152,7 +152,7 @@ impl Walker<'_> {
 			..FnCx::new(node, None, TypeId::UNSET, scope)
 		});
 		// it runs again after later writes: only what it copies keeps its facts
-		self.forget_reactive_facts(None);
+		self.forget_reactive_facts(true);
 		let ty = f(self);
 		let cx = self.body.functions.pop();
 		let inner = std::mem::replace(&mut self.body, saved);
@@ -167,7 +167,7 @@ impl Walker<'_> {
 		}
 		// a declared `watch` block runs at once, with the blocks pending
 		if kind == ReactiveBody::Watch {
-			self.forget_reactive_facts(Some(node));
+			self.forget_reactive_facts(false);
 			self.reactive_written = true;
 		}
 		// it outlives the statement that creates it: it copies what it captures
@@ -207,9 +207,9 @@ impl Walker<'_> {
 	/// body, which the engines never flush after): when it writes a reactive
 	/// place, the pending blocks may run and change every reactive place
 	/// (`advanced/reactivity.md`).
-	pub(crate) fn after_statement(&mut self, n: NodeId, outer: bool, nested: bool) {
+	pub(crate) fn after_statement(&mut self, outer: bool, nested: bool) {
 		if self.reactive_written && !nested {
-			self.forget_reactive_facts(Some(n));
+			self.forget_reactive_facts(false);
 		}
 		self.reactive_written |= outer;
 	}
@@ -259,12 +259,10 @@ impl Walker<'_> {
 		}
 	}
 
-	/// A flush point `n`, or the start of an observer body (`None`: also the
+	/// A flush point, or the start of an observer body (`unique`: also the
 	/// unique locals, which it refers to): no fact about a reactive place or
-	/// a module-level value survives, since the `watch` blocks may change them;
-	/// at a flush point, as a call changing each of them, the references
-	/// below them are invalidated (`mutation_invalidates`).
-	pub(crate) fn forget_reactive_facts(&mut self, flush: Option<NodeId>) {
+	/// a module-level value survives, since the `watch` blocks may change them.
+	pub(crate) fn forget_reactive_facts(&mut self, unique: bool) {
 		let facts: Vec<PlaceId> = self
 			.body
 			.flow
@@ -273,29 +271,12 @@ impl Walker<'_> {
 			.map(|(place, _)| place)
 			.collect();
 		for place in facts {
-			let unique = flush.is_none()
+			let unique = unique
 				&& self
 					.place_symbol(place)
 					.is_some_and(|symbol| self.s.types.is_unique(self.a.symbols.symbol(symbol).ty));
 			if unique || self.place_changes(place) & (REACTIVE | SHARED) != 0 {
 				self.drop_place_facts(place);
-			}
-		}
-		let Some(n) = flush else { return };
-		for (symbol, state) in self.body.flow.refs.clone() {
-			let current = self.facts.refs.get(state).clone();
-			let changed = current.places.iter().any(|&place| {
-				let root = self.places.root(self.places.get(place).root);
-				self.place_changes(place) & (REACTIVE | SHARED) != 0
-					&& self.mutation_invalidates(place, root)
-			});
-			if changed && current.invalidated.is_none_or(|(_, maybe)| maybe) {
-				let next = self.facts.refs.state(crate::flow::refs::RefState {
-					invalidated: Some((n, false)),
-					reported: false,
-					..current
-				});
-				self.body.flow.set_ref_state(symbol, next);
 			}
 		}
 	}

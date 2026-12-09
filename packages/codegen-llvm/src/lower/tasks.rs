@@ -847,6 +847,11 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			.is_some_and(|sig| self.types().sig(sig).is_async)
 	}
 
+	/// Whether a type is an `async` function type.
+	pub(crate) fn is_async_function_type(&self, ty: TypeId) -> bool {
+		matches!(self.types().kind(ty), TypeKind::Function(sig) if self.types().sig(sig).is_async)
+	}
+
 	/// At the start of a function's body: an async instance becomes a
 	/// coroutine; the synchronous instance of an `async` function is a
 	/// blocking call (it raises the blocking depth when it may start tasks
@@ -1044,6 +1049,26 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		self.builder.build_unconditional_branch(run)?;
 		self.builder.position_at_end(run);
 		Ok(())
+	}
+
+	/// The start of the async entry of an adapter (`lower_next_adapter`): a
+	/// coroutine, which waits for its first turn when started, and awaits
+	/// its call at `node` of a value of type `from` when it is `async`.
+	pub(crate) fn begin_adapter_task(
+		&mut self,
+		ret: Repr,
+		throws: bool,
+		from: TypeId,
+		node: NodeId,
+	) -> Result<(), Error> {
+		let function = self.frame().function;
+		let mode = function.get_last_param().expect("a mode").into_int_value();
+		let name = format!("a function value given at {}", self.location(node.index()));
+		self.begin_coroutine(ret, throws, mode, true, false, name)?;
+		if self.is_async_function_type(from) {
+			self.tasks.call_modes.insert(node, CallMode::Await);
+		}
+		self.lazy_suspend(mode, |_| Ok(()))
 	}
 
 	/// At the end of a function's body: the end of a coroutine.
@@ -3650,10 +3675,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		if !self.tasks.asynchronous {
 			return Ok(None);
 		}
-		let TypeKind::Function(sig) = self.types().kind(ty) else {
-			return Ok(None);
-		};
-		if !self.types().sig(sig).is_async {
+		if !self.is_async_function_type(ty) {
 			return Ok(None);
 		}
 		let mode = self.tasks.call_modes.remove(&node);

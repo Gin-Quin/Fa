@@ -51,9 +51,32 @@ async function narrower = (callback: async (value: Integer) => String?): String 
 }
 console.log(await narrower(describe))
 
+-- a union parameter, started with a value of one of its members
+async function union = (callback: async (value: String | Integer) => String?): String => {
+	let number = 6
+	let task = start callback(number)
+	let other = start callback(7)
+	"{await task} {await other}"
+}
+console.log(await union(describe))
+
+-- a generic value, given as a type with more errors
+async function same = <Item>(item: Item): Item => {
+	await Task.yield()
+	item
+}
+async function generic = (callback: async <Item>(item: Item) => Item throws Failure): String => {
+	let first = (await callback(3)) catch _error => 0
+	let second = (await callback("s")) catch _error => "e"
+	"{first}{second}"
+}
+console.log(await generic(same))
+
 -- prints: 14
 -- prints: 16
 -- prints: started
 -- prints: 18
 -- prints: narrower
 -- prints: value 5
+-- prints: value 6 value 7
+-- prints: 3s

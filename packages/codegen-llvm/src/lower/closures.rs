@@ -1041,11 +1041,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let entry = if generic {
 			self.class_adapter_table(from, to, at)?
 		} else {
-			let adapter = self.function_adapter(&key, from, to, None, at)?;
-			self.value_entries(
-				adapter.as_global_value().as_pointer_value(),
-				self.pointer_type().const_null(),
-			)
+			self.function_adapter(&key, from, to, None, at)?
 		};
 		let (drop, copy) = self.adapter_environment_functions(&key, from, environment_type)?;
 		// the environment: its drop, its copy, a copy of the value
@@ -1073,7 +1069,9 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	/// The adapter of [`Lowering::adapt_function_value`], declared now and
 	/// lowered later (`lower_next_adapter`): called as a value of type `to`,
 	/// it calls the closure its environment holds (its table's entry at
-	/// `index` for a generic one), of type `from`.
+	/// `index` for a generic one), of type `from`. Its entries: the adapter,
+	/// and for an `async` type in an asynchronous program, its async entry,
+	/// which awaits the call.
 	pub(crate) fn function_adapter(
 		&self,
 		key: &str,
@@ -1081,33 +1079,44 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		to: TypeId,
 		index: Option<usize>,
 		node: NodeId,
-	) -> Result<FunctionValue<'ctx>, Error> {
+	) -> Result<PointerValue<'ctx>, Error> {
 		// a lambda declaring fewer parameters is called with fewer arguments
 		let name = format!("fa.adapt.{key}.{:?}", self.declared_arity(node));
-		if let Some(function) = self.module.get_function(&name) {
-			return Ok(function);
-		}
 		let (params, ret, throws) = self.value_signature(to, node)?;
-		let function = self.module.add_function(
-			&name,
-			self.indirect_reference_type(to, &params, ret, throws),
-			Some(Linkage::Internal),
-		);
-		function.set_call_conventions(FAST_CALLING_CONVENTION);
-		self.runtime.add_attributes(function, &["nounwind"]);
-		if self.uses_return_slot(ret) {
-			self.add_return_slot_attribute(function, ret, throws, 1);
-		}
-		let body = (function, self.file, from, to, index, node);
-		self.generic_values.adapter_bodies.borrow_mut().push(body);
-		Ok(function)
+		let declare = |name: String, ty: FunctionType<'ctx>, asynchronous: bool| {
+			if let Some(function) = self.module.get_function(&name) {
+				return function;
+			}
+			let function = self.module.add_function(&name, ty, Some(Linkage::Internal));
+			function.set_call_conventions(FAST_CALLING_CONVENTION);
+			self.runtime.add_attributes(function, &["nounwind"]);
+			if self.uses_return_slot(ret) {
+				self.add_return_slot_attribute(function, ret, throws, 1);
+			}
+			let body = (function, self.file, from, to, index, node, asynchronous);
+			self.generic_values.adapter_bodies.borrow_mut().push(body);
+			function
+		};
+		let sync_type = self.indirect_reference_type(to, &params, ret, throws);
+		let sync = declare(name.clone(), sync_type, false);
+		let asynchronous = if self.tasks.asynchronous && self.is_async_function_type(to) {
+			let mut types = sync_type.get_param_types();
+			types.push(self.context.i32_type().into());
+			let ty = self.pointer_type().fn_type(&types, false);
+			declare(format!("{name}.async"), ty, true)
+				.as_global_value()
+				.as_pointer_value()
+		} else {
+			self.pointer_type().const_null()
+		};
+		Ok(self.value_entries(sync.as_global_value().as_pointer_value(), asynchronous))
 	}
 
 	/// Lowers the body of an adapter of `function_adapter`, if one is left:
 	/// a call of the closure with the adapter's arguments, converted as at
 	/// any call, and a return of its result, converted as any result.
 	pub(crate) fn lower_next_adapter(&mut self) -> Result<bool, Error> {
-		let Some((function, file, from, to, index, node)) =
+		let Some((function, file, from, to, index, node, asynchronous)) =
 			self.generic_values.adapter_bodies.borrow_mut().pop()
 		else {
 			return Ok(false);
@@ -1117,6 +1126,9 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let from_params = self.value_signature(from, node)?.0;
 		self.begin_function(function, ret, Some(node));
 		self.frame_mut().throws = throws;
+		if asynchronous {
+			self.begin_adapter_task(ret, throws, from, node)?;
+		}
 		if self.reference_buffer_repr(to).is_some() {
 			let buffer = function.get_last_param().expect("reference result storage");
 			self.frame_mut().reference_buffer = Some(buffer.into_pointer_value());
@@ -1174,6 +1186,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let result = self.call_closure_lending(closure, from, &arguments, &places, node)?;
 		self.build_return(result, node)?;
 		self.cleanups.borrow_mut().clear();
+		self.end_coroutine()?;
 		self.end_function()?;
 		Ok(true)
 	}

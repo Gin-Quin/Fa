@@ -62,7 +62,8 @@ type AdapterRequest<'ctx> = (GlobalValue<'ctx>, FileId, TypeId, TypeId, NodeId);
 
 /// An adapter of `function_adapter` to lower: the adapter, the file, the
 /// value's type and the type it is given as, the index of the value's
-/// instance in its table (a generic value), the node.
+/// instance in its table (a generic value), the node, whether it is the
+/// adapter's async entry.
 type AdapterBody<'ctx> = (
 	FunctionValue<'ctx>,
 	FileId,
@@ -70,6 +71,7 @@ type AdapterBody<'ctx> = (
 	TypeId,
 	Option<usize>,
 	NodeId,
+	bool,
 );
 
 type ProducerBindings = (
@@ -1121,9 +1123,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			let instance = self.instantiate_generic(from, types);
 			let given = self.instantiate_generic(to, types);
 			let key = format!("generic.{class}.{index}.{}", self.generic_class(to));
-			let adapter = self.function_adapter(&key, instance, given, Some(index), node)?;
-			let entry = adapter.as_global_value().as_pointer_value();
-			return Ok(self.value_entries(entry, self.pointer_type().const_null()));
+			return self.function_adapter(&key, instance, given, Some(index), node);
 		}
 		let generics = match self.generic_functions.get(&node) {
 			Some(info) => info.generics.clone(),

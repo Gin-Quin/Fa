@@ -1796,16 +1796,16 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	/// An awaited or started call of a function (`calls.rs`), with its
 	/// arguments: its async instance, or `None` for a plain call.
 	/// Whether the call `node` is started (its task may outlive the frame).
-	/// The mode of a call started lazily: `MODE_VIEWS` when it lent a view.
-	fn started_mode(&mut self, node: NodeId) -> u64 {
-		MODE_LAZY | MODE_STARTED | (MODE_VIEWS * u64::from(self.tasks.views.remove(&node)))
-	}
-
 	pub(crate) fn is_started_call(&self, node: NodeId) -> bool {
 		matches!(
 			self.tasks.call_modes.get(&node),
 			Some(CallMode::Start { .. })
 		)
+	}
+
+	/// The mode of a call started lazily: `MODE_VIEWS` when it lent a view.
+	fn started_mode(&mut self, node: NodeId) -> u64 {
+		MODE_LAZY | MODE_STARTED | (MODE_VIEWS * u64::from(self.tasks.views.remove(&node)))
 	}
 
 	/// Whether the call `node` is started detached: its task owns its

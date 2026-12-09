@@ -107,16 +107,27 @@ async function changed = (): Integer => {
 }
 console.log(await changed())
 
--- and an async lambda that changes its parameter, started through a value
-async function bumped = (callback: async (counter: Counter) => Void mutates counter): Integer => {
+-- and async lambdas that change a parameter, lent a view for another, their
+-- effect written or inferred
+type Callback = async (counter: Counter, text: String?) => Void mutates counter
+async function counted = (callback: Callback): String => {
 	mutable counter = Counter { label = "c{1}", count = 1 }
-	let task = start callback(counter)
-	await task
-	counter.count
+	let texts = ["a{1}", "bb{2}"]
+	mutable result = ""
+	for index in 0..2 {
+		let task = start callback(counter, texts[index])
+		await task
+		result += "{counter.count};"
+	}
+	result
 }
-console.log(await bumped(async (counter: Counter): Void mutates counter => {
+console.log(await counted(async (counter: Counter, text: String?): Void mutates counter => {
 	await Task.yield()
-	counter.count += 1
+	counter.count += (text ?? "").length
+}))
+console.log(await counted(async (counter, text) => {
+	await Task.yield()
+	counter.count += (text ?? "").length
 }))
 
 -- prints: t0 t1 t2
@@ -126,4 +137,5 @@ console.log(await bumped(async (counter: Counter): Void mutates counter => {
 -- prints: u0 u1 u2
 -- prints: d0 l9 d0 d0 d1 l9 d1 d1
 -- prints: 2
--- prints: 2
+-- prints: 3;6;
+-- prints: 3;6;

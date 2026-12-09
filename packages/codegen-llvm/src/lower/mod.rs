@@ -2198,12 +2198,12 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 		let params: Vec<SymbolId> = info.params.iter().map(|param| param.symbol).collect();
 		self.receive_argument_sources(declaration, &params)?;
 		// a started task waits here until its first turn; what it only reads
-		// (not changed, not a reference it may give back) it may copy
-		let changed = self.changed_parameters(info.ty);
+		// it may copy: not a lambda's parameter (its changes may be inferred),
+		// nor a reference it may give back
 		let read: Vec<bool> = (0..info.params.len())
 			.map(|at| {
 				function.borrowed[at]
-					&& !changed.contains(&at)
+					&& info.declaration.is_some()
 					&& !self.explicit_reference_parameter(info.ty, at)
 			})
 			.collect();

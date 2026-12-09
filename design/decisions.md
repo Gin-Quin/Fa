@@ -4043,6 +4043,10 @@ Follow-up to M4 (`5b23d439`), keeping the analyzer as the single authority for e
   cargo-nextest: nothing to install, and since every binary stays one process the limits a harness shares
   between its tests (`RUNNING`, `RUNNING_PROGRAMS`) keep bounding it; nextest runs each test in its own
   process and would need the same limits stated a second time as test groups.
+- **`-p <package>` selects, as for cargo** (tooling-leftovers, 2026-12-09): the packages named by `-p`,
+  `-p<package>`, `--package <package>` or `--package=<package>` replace `--workspace`, for the build and
+  the doc tests (`-p fa --doc`, its key); without one the script passes `--workspace`, and `--exclude`
+  keeps its meaning there.
 - **The longest first, from measured durations** (`target/test-workspace-times.tsv`, written by every run
   without test arguments), not from a list kept in the script: it follows the harnesses as they change. A
   binary without a recorded time starts first, so a new long binary is never started last. With three jobs the

@@ -1,4 +1,4 @@
--- A change of an owner reaches every place below it, through a narrowed optional field too: a narrowing kept by the call keeps the member of the argument only, not of the optionals below it (narrowed-optional-reference, the programs of the borrowed-lambda-effects review 3)
+-- A change of an owner reaches every place below it, through a narrowed optional field or union member too: a narrowing kept by the call keeps the member of the argument only, not of the optionals below it (narrowed-optional-reference, the programs of the borrowed-lambda-effects review 3)
 type Lists = { text: Array<Integer>, other: Array<Integer> }
 type Plain = (lists: Lists) => Void
 type Bigger = {
@@ -98,6 +98,20 @@ function applyMiddle = (middle: Middle, action: Plain) => {
 		action(middle.child)
 	}
 }
+type Shape = Union {
+	Circle = { tags: Array<String> }
+	Square = { side: Integer }
+}
+type Holder = { shape: Shape }
+function square = (holder: Holder) mutates holder => { holder.shape = Shape.Square { side = 1 } }
+function unionMember = () throws IndexError => {
+	mutable holder = Holder { shape = Shape.Circle { tags = ["a"] } }
+	if holder.shape is Shape.Circle {
+		use tag = try holder.shape.tags[0]
+		square(holder)
+		console.log(tag) -- error: REF001
+	}
+}
 try declared()
 try isMember()
 try lambda()
@@ -106,3 +120,4 @@ try whenArm()
 try nested()
 try element()
 try noStructural()
+try unionMember()

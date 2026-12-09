@@ -1,0 +1,84 @@
+-- design/decisions.md, "native-optional-union-arguments": a method that
+-- mutates its receiver, called through a longer optional chain or on a
+-- target that is not a local, changes the value in its place, not a copy
+type Resource = {
+	value: Integer
+	name: String
+	function bump = (self) mutates self => {
+		self.value += 1
+		self.name = "bumped {self.value}"
+	}
+	function describe = (self): String => "resource {self.value} {self.name}"
+	function destroy = (self) => console.log("drop", self.value, self.name)
+}
+type Holder = { item: Resource? }
+type Outer = { holder: Holder? }
+function resource = (number: Integer): Resource? => if number > 10 { none } else { Resource { value = number, name = "n{number}" } }
+type Node = {
+	value: Integer
+	next: Node?
+	function bump = (self) mutates self => { self.value += 1 }
+	function destroy = (self) => console.log("drop node", self.value)
+}
+type Pair = { left: Node?, right: Node }
+function bumpAt = (items: Array<Resource?>, index: Integer) throws IndexError mutates items => {
+	(try items[index])?.bump()
+}
+do {
+	mutable holder = Holder { item = resource(1) }
+	holder.item?.bump()
+	console.log("field", holder.item?.describe())
+	mutable maybe: Holder? = Holder { item = resource(2) }
+	maybe?.item?.bump()
+	maybe?.item?.bump()
+	console.log("chain", maybe?.item?.describe())
+	mutable outer = Outer { holder = Holder { item = resource(3) } }
+	outer.holder?.item?.bump()
+	console.log("longer", outer.holder?.item?.describe())
+	mutable absent: Holder? = none
+	absent?.item?.bump()
+	mutable empty = Holder { item = resource(12) }
+	empty.item?.bump()
+	console.log("absent", absent?.item?.describe(), empty.item?.describe())
+	mutable items = [resource(4), resource(14), resource(5)]
+	mutable index = 0
+	while index < items.length {
+		items[index]?.bump()
+		index += 1
+	}
+	bumpAt(items, 2) catch _error => console.log("out of range")
+	bumpAt(items, 3) catch _error => console.log("out of range")
+	for item in items { console.log("item", item?.describe()) }
+	mutable list: Node? = Node { value = 1, next = Node { value = 2, next = Node { value = 3, next = none } } }
+	list?.next?.bump()
+	list?.next?.next?.bump()
+	list?.next?.next?.next?.bump()
+	console.log("list", list?.value, list?.next?.value, list?.next?.next?.value)
+	mutable pair = Pair { left = Node { value = 10, next = none }, right = Node { value = 20, next = Node { value = 30, next = none } } }
+	pair.left?.bump()
+	pair.right.next?.bump()
+	console.log("pair", pair.left?.value, pair.right.next?.value)
+	console.log("end")
+}
+-- prints: field resource 2 bumped 2
+-- prints: chain resource 4 bumped 4
+-- prints: longer resource 4 bumped 4
+-- prints: absent none none
+-- prints: out of range
+-- prints: item resource 5 bumped 5
+-- prints: item none
+-- prints: item resource 7 bumped 7
+-- prints: list 1 3 4
+-- prints: pair 11 31
+-- prints: end
+-- prints: drop node 20
+-- prints: drop node 31
+-- prints: drop node 11
+-- prints: drop node 1
+-- prints: drop node 3
+-- prints: drop node 4
+-- prints: drop 5 bumped 5
+-- prints: drop 7 bumped 7
+-- prints: drop 4 bumped 4
+-- prints: drop 4 bumped 4
+-- prints: drop 2 bumped 2

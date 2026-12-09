@@ -278,12 +278,17 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	}
 
 	/// Whether evaluating a node twice is the same as once: literals,
-	/// locals, fields, lengths, and arithmetic of them.
-	fn pure(&self, node: NodeId) -> bool {
+	/// locals, values of other files, fields, lengths, indexing, and
+	/// arithmetic of them.
+	pub(crate) fn pure(&self, node: NodeId) -> bool {
 		match self.view(node) {
 			View::Integer(_) | View::String(_) => true,
-			View::Group(inner) => self.pure(inner),
-			View::Name(_) => matches!(self.analysis.resolution(node), Resolution::Local(_)),
+			View::Group(inner) | View::Try(inner) => self.pure(inner),
+			View::Index { target, index } => self.pure(target) && self.pure(index),
+			View::Name(_) => matches!(
+				self.analysis.resolution(node),
+				Resolution::Local(_) | Resolution::External(..)
+			),
 			View::Arithmetic { op, operands } => {
 				matches!(
 					op,

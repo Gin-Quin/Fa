@@ -723,18 +723,28 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let View::Call { callee, .. } = self.view(call) else {
 			return Ok(None);
 		};
-		// `local?.method()`: the payload's place (the call runs when present)
+		// `place?.a?.method()`, `place.a?.method()`: the place of each present
+		// payload and member
+		// (the call runs when each is present); the target is evaluated
+		// again, so only a pure one
 		if let View::OptionalAccess { target, members } = self.view(callee)
-			&& members.len() == 1
-			&& matches!(self.view(target), View::Name(_))
+			&& self.pure(target)
 			&& self.is_place(target)
 		{
 			self.pending_receiver = None;
-			let slot = self.place(target)?;
-			let Repr::Optional(present) = self.node_repr(target)? else {
-				return Ok(Some(slot));
-			};
-			return Ok(Some(self.payload_place(slot, present.repr(), target)?));
+			let mut slot = self.place(target)?;
+			let mut current = self.type_of(target);
+			for (index, member) in members.iter().enumerate() {
+				if let Repr::Optional(present) = self.repr_of(current, target.index())? {
+					slot = self.payload_place(slot, present.repr(), target)?;
+					current = self.without_none(current);
+				}
+				if index + 1 < members.len() {
+					slot = self.place_members(slot, current, std::iter::once(member))?;
+					current = self.type_of(member);
+				}
+			}
+			return Ok(Some(slot));
 		}
 		let View::Access { target, members } = self.view(callee) else {
 			return Ok(None);

@@ -377,6 +377,9 @@ pub(crate) struct Lowering<'a, 'ctx> {
 	/// The receiver of the method call being lowered when it is already
 	/// evaluated (`value?.method()`).
 	pending_receiver: Option<Val<'ctx>>,
+	/// A narrowed local given to a parameter of its slot's representation:
+	/// read as the slot's value, not as the member boxed again (`name`).
+	argument_repr: Option<(NodeId, Repr)>,
 	/// The owned locals and the temporaries of the function being lowered
 	/// (`ownership.rs`).
 	cleanups: std::cell::RefCell<Vec<ownership::Cleanup<'ctx>>>,
@@ -609,6 +612,7 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 			item_results: Vec::new(),
 			current_keys: FxHashMap::default(),
 			pending_receiver: None,
+			argument_repr: None,
 			provided: FxHashMap::default(),
 			references: FxHashMap::default(),
 			content_view_slots: FxHashMap::default(),
@@ -3100,6 +3104,9 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 					let member = self.narrow_to(value, narrowed, node)?;
 					self.free_holder(value, narrowed)?;
 					return Ok(self.fresh(member));
+				}
+				if self.argument_repr == Some((node, value.repr)) {
+					return Ok(value);
 				}
 				let narrowed = self.node_repr(node).unwrap_or(value.repr);
 				self.narrow_to(value, narrowed, node)

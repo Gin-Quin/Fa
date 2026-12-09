@@ -1,0 +1,22 @@
+-- a mutating method called through `?.` on a module-level value of another
+-- file changes the value, not a copy (native-optional-union-arguments)
+-- prints: shared 3
+-- prints: end 4 6
+-- file: main.fa
+mutable local: Counter? = Counter { value = 5 }
+function work = () mutates shared => {
+	shared?.bump()
+	shared?.bump()
+	console.log("shared", shared?.value)
+}
+work()
+shared?.bump()
+local?.bump()
+console.log("end", shared?.value, local?.value)
+-- file: shared.fa
+export mutable: Counter? = Counter { value = 1 }
+-- file: Counter.fa
+export type = {
+	value: Integer
+	function bump = (self) mutates self => { self.value += 1 }
+}

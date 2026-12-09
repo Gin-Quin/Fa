@@ -1056,10 +1056,10 @@ impl Generator<'_> {
 		let Some((&first, rest)) = operands.split_first() else {
 			return Expr::constant("undefined", Prec::Primary);
 		};
-		let mut result = self.expr(first);
+		let mut result = self.region(first);
 		for &operand in rest {
 			let indent = self.out.indentation() + 1;
-			let (lines, value) = self.capture_at(indent, |g| g.expr(operand));
+			let (lines, value) = self.capture_at(indent, |g| g.region(operand));
 			if lines.is_empty() {
 				result = js::binary(&result, "??", &value, Prec::Nullish);
 				continue;
@@ -1073,6 +1073,29 @@ impl Generator<'_> {
 			result = Expr::name(temp, true);
 		}
 		result
+	}
+
+	/// An operand whose temporaries are dropped when it ends, as natively
+	/// (an operand of `??` is a region of its own).
+	fn region(&mut self, operand: NodeId) -> Expr {
+		if self.guard_frames.is_empty() {
+			return self.expr(operand);
+		}
+		self.guard_frames.push(Vec::new());
+		let (lines, value) = self.capture(|g| g.expr(operand));
+		let mut release = self.guard_frames.pop().unwrap_or_default();
+		if release.is_empty() {
+			self.out.append(lines);
+			return value;
+		}
+		release.reverse();
+		let result = self.inline_temp();
+		self.out.open("try");
+		self.out.append(super::functions::indent_by_one(lines));
+		self.out.line(format!("{result} = {};", value.text));
+		self.out
+			.close(&format!("finally {{ {} }}", release.join(" ")));
+		Expr::name(result, false)
 	}
 
 	// ── types ────────────────────────────────────────────────────────────

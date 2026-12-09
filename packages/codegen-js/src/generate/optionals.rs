@@ -74,6 +74,7 @@ impl<'s> Generator<'s> {
 				let optional = matches!(syntax::view(self.tree, node), View::OptionalAccess { .. });
 				let members: Vec<_> = members.iter().collect();
 				self.chain_value(target, raw, &mut |g, value, ty| {
+					let value = g.statement_temporary(target, value);
 					g.chain_members(value, ty, &members, optional, &mut |g, value, ty| {
 						let ty = g
 							.analysis

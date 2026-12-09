@@ -1225,17 +1225,10 @@ impl Generator<'_> {
 			}
 			_ => {
 				let value = self.expr(node);
-				if !self.types.consumes_parameter(self.type_of(node))
-					&& let Some(drop) = self.temporary_resource_drop(node)
-				{
-					let temp = self.inline_temp();
-					self.guard_frames
-						.last_mut()
-						.expect("a call")
-						.push(format!("{drop}({temp});"));
-					Expr::primary(format!("({temp} = {})", value.at(Prec::Assign)))
-				} else {
+				if self.types.consumes_parameter(self.type_of(node)) {
 					value
+				} else {
+					self.statement_temporary(node, value)
 				}
 			}
 		}

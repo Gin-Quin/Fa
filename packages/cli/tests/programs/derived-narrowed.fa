@@ -1,0 +1,52 @@
+-- A read of a `derived` value the analysis narrowed (`if first != none`,
+-- `is`) reads its payload, as a read of any other value does.
+
+type Point = { x: Integer, label: String }
+
+export function = () => {
+	state names = ["a long enough name to live on the heap", "second"]
+	state numbers = [4, 5]
+	derived first: String? = names[0] catch _ => none
+	derived count: Integer? = numbers[0] catch _ => none
+	derived point: Point? = if numbers.length > 1 {
+		Point { x = numbers.length, label = "{names.length} names" }
+	} else {
+		none
+	}
+	derived member: Integer | String = if names.length > 2 { names.length } else { "two" }
+	if first != none {
+		console.log("first {first.length}")
+	}
+	if count != none {
+		console.log("count {count + 1}")
+	}
+	if point != none {
+		console.log("point {point.x} {point.label}")
+	}
+	if member is String {
+		console.log("member {member.length}")
+	}
+	names.push("third")
+	numbers.push(6)
+	if first != none {
+		console.log("first {first}")
+	}
+	if count != none {
+		console.log("count {count + 1}")
+	}
+	if point != none {
+		console.log("point {point.x} {point.label.length}")
+	}
+	if member is Integer {
+		console.log("member {member + 1}")
+	}
+}
+
+-- prints: first 38
+-- prints: count 5
+-- prints: point 2 2 names
+-- prints: member 3
+-- prints: first a long enough name to live on the heap
+-- prints: count 5
+-- prints: point 3 7
+-- prints: member 4

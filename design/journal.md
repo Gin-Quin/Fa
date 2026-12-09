@@ -515,3 +515,12 @@ Validated on `integrate/r` in the spare bench (full reference matrix): 1,674 pas
 - **Development loop** (cleanup audit G2, G3): a new bench compiles nothing (the test modules naming `CARGO_MANIFEST_DIR` moved out of library sources); `capture_graphs`, the long-turn warning filter, `fa develop` and `async-tasks.fa` hold under load — the first validation of the day with no failure.
 
 Validated on `integrate/s` in the spare bench (full reference matrix): 1,675 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green.
+
+## 2026-12-09, night — Wave K: `integrate/t` (six landings)
+
+- **Native tasks**: a lender dropped while a task it lent to runs is destroyed at the end of the turn (the runtime keeps lender links and borrower lists, decided by Fable; `deep.fa` +27% time and +16% memory accepted for soundness, recorded in §4); an adapter of an async function value has an asynchronous entry (a deadlock gone).
+- **Native values**: a test file's values are initialized once per test natively; an optional union narrowed to an optional member and moved no longer crashes; a narrowed `derived` read is narrowed like every name read (a compiler panic gone).
+- **Task borrows, kept**: a task stored through a guard or a shared handle is held outside the function; a callee keeping a task in a module value leaves a pending task in its caller.
+- **Effects**: a `mutates self` method called through `?.` applies its effects (one helper reads the receiver of both views); a widened type argument inside a generic body is `STR004`.
+
+Validated on `integrate/t` in the spare bench (full reference matrix): 1,676 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green.

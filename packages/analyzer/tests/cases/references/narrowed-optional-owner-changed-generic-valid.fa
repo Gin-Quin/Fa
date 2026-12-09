@@ -1,4 +1,4 @@
--- A generic callee's change is read with the type arguments of the call (a narrowed argument's type for a parameter typed by a type parameter): a reference whose path from the changed place crosses no owning edge stays valid (narrowed-optional-reference, review rounds 2 and 3)
+-- A generic callee's change is read with the type arguments of the call (a narrowed argument's type for a parameter typed by a type parameter): a reference whose path from the changed place crosses no owning edge stays valid (narrowed-optional-reference, review rounds 2 to 4)
 -- skip-target: bun node web (JavaScript reads the replaced value through `point` and `text`: design/todo.md, "A `use` of an owned optional or recursive field keeps the old value on JavaScript")
 -- prints: 3
 -- prints: 4
@@ -12,6 +12,8 @@
 -- prints: 1
 -- prints: 1
 -- prints: 2
+-- prints: 2
+-- prints: 3
 type Point = { x: Integer, y: Integer }
 type Cell<Item> = {
 	value: Item
@@ -76,8 +78,33 @@ function narrowedLocal = () => {
 		console.log(maybe.count)
 	}
 }
+type PairHolder = { inner: Pair<Lists>? }
+function narrowedRoot = () => {
+	mutable holder = PairHolder {
+		inner = Pair<Lists> {
+			first = Lists { text = [1], other = [2] }
+			second = Lists { text = [3], other = [4] }
+		}
+	}
+	if holder.inner != none {
+		use text = holder.inner.first.text
+		setFirst(holder.inner, Lists { text = [5, 6], other = [] })
+		console.log(text.length)
+	}
+}
+type CellHolder = { cell: Cell<Point>? }
+function narrowedReceiver = () => {
+	mutable holder = CellHolder { cell = Cell<Point> { value = Point { x = 1, y = 2 } } }
+	if holder.cell != none {
+		use x = holder.cell.value.x
+		holder.cell.set(Point { x = 3, y = 4 })
+		console.log(x)
+	}
+}
 flatField()
 arrayField()
 constrained()
 narrowedField()
 narrowedLocal()
+narrowedRoot()
+narrowedReceiver()

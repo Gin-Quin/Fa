@@ -175,6 +175,15 @@ function recursive = () throws IndexError => {
 		console.log(first) -- error: REF001
 	}
 }
+function clearTags = (item: Shape.Circle) mutates item => { item.tags.clear() }
+function memberParameter = () throws IndexError => {
+	mutable holder = Holder { shape = Shape.Circle { tags = ["a"] } }
+	if holder.shape is Shape.Circle {
+		use tag = try holder.shape.tags[0]
+		clearTags(holder.shape)
+		console.log(tag) -- error: REF001
+	}
+}
 try declared()
 try isMember()
 try lambda()
@@ -190,3 +199,4 @@ fieldAlias()
 mutable owner = Owner { child = Lists { text = [3], other = [4] } }
 try owner.run()
 try recursive()
+try memberParameter()

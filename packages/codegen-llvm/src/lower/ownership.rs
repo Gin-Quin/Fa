@@ -2246,12 +2246,9 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	/// The block of a union's box that held the member a moved read
 	/// narrowed to (`narrow_to`) and now owns: freed without its data.
 	pub(crate) fn free_holder(&self, value: Val<'ctx>, narrowed: Repr) -> Result<(), Error> {
-		let unboxed = narrowed.has_value() && !matches!(narrowed, Repr::Union | Repr::Optional(_));
-		if unboxed
-			&& matches!(
-				value.repr,
-				Repr::Union | Repr::Optional(super::values::Scalar::Union)
-			) {
+		use super::values::Scalar;
+		let boxed = matches!(value.repr, Repr::Union | Repr::Optional(Scalar::Union));
+		if boxed && narrowed.has_value() && !matches!(narrowed, Repr::Union | Repr::Optional(_)) {
 			let holder = match value.repr {
 				Repr::Optional(_) => self.optional_split(value)?.1.expect("a box"),
 				_ => value,

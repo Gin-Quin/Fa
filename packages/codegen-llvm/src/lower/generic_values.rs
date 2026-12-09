@@ -54,6 +54,10 @@ type ProducerKey = (
 	Vec<(ParamId, GenericMethod)>,
 );
 
+/// A table of `errors_adapter_table`: its placeholder, the file, the value's
+/// type and the type it is given as, the node.
+type AdapterRequest<'ctx> = (GlobalValue<'ctx>, FileId, TypeId, TypeId, NodeId);
+
 type ProducerBindings = (
 	FxHashMap<ParamId, Repr>,
 	FxHashMap<ParamId, TypeId>,
@@ -103,7 +107,7 @@ pub(crate) struct GenericValues<'ctx> {
 	producers: Vec<Producer<'ctx>>,
 	keys: FxHashMap<ProducerKey, usize>,
 	/// The tables of `errors_adapter_table`, not yet producers.
-	adapters: std::cell::RefCell<Vec<(GlobalValue<'ctx>, FileId, TypeId, TypeId, NodeId)>>,
+	adapters: std::cell::RefCell<Vec<AdapterRequest<'ctx>>>,
 }
 
 impl<'ctx> Lowering<'_, 'ctx> {
@@ -1099,7 +1103,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			)?;
 			let instance = self.instantiate_generic(from, types);
 			let (params, ret, throws) = self.value_signature(instance, node)?;
-			let key = format!("generic.{from:?}.{index}");
+			let key = format!("generic.{class}.{index}");
 			let adapter =
 				self.function_errors_adapter(&key, instance, &params, ret, throws, Some(index))?;
 			let entry = adapter.as_global_value().as_pointer_value();

@@ -2682,7 +2682,7 @@ impl Walker<'_> {
 	}
 
 	/// The places an argument designates: a `derived` value designates the
-	/// module-level values it reads too (`module_values_used`).
+	/// values it reads too (`module_values_used`).
 	fn argument_places(&mut self, argument: NodeId) -> Vec<PlaceId> {
 		let mut places = self.places_of(argument);
 		if let Some(symbol) = self.root_symbol(argument)
@@ -2746,12 +2746,13 @@ impl Walker<'_> {
 		}
 	}
 
-	/// The module-level `mutable` and `state` values (a `derived` value:
-	/// those it reads) the function at `declaration` uses, directly or
-	/// through its callees (a fact of the file's interface), once final: `None` while a
-	/// function it reaches is still analyzed (a call into the caller's own
-	/// recursion group), whose names are not all resolved yet; that one is
-	/// kept as a mark, valid while it is analyzed.
+	/// The module-level `mutable` and `state` values, and the local `state`
+	/// values it captures (a `derived` value: those it reads), the function
+	/// at `declaration` uses, directly or through its callees (a fact of the
+	/// file's interface), once final: `None` while a function it reaches is
+	/// still analyzed (a call into the caller's own recursion group), whose
+	/// names are not all resolved yet; that one is kept as a mark, valid
+	/// while it is analyzed.
 	pub(crate) fn module_values_used(&mut self, declaration: NodeId) -> Option<Arc<[SymbolId]>> {
 		if let Some(values) = self.module_values_final.get(&declaration) {
 			return Some(Arc::clone(values));
@@ -2790,6 +2791,14 @@ impl Walker<'_> {
 					.filter(|&callee| seen.insert(callee)),
 			);
 		}
+		// a local value only when its scope encloses the declaration (a capture)
+		let span = self.span(declaration);
+		values.retain(|&value| {
+			let scope = self.a.symbols.symbol(value).scope;
+			let owner = self.span(self.a.symbols.scope(scope).owner);
+			self.is_module_level(value)
+				|| (owner != span && owner.start <= span.start && span.end <= owner.end)
+		});
 		values.sort_unstable();
 		values.dedup();
 		let values: Arc<[SymbolId]> = values.into();
@@ -2968,7 +2977,12 @@ impl Walker<'_> {
 						}
 						Some((SymbolKind::Function, keys)) => external.extend(keys),
 						Some(_) => {}
-						None if kind == SymbolKind::Mutable && self.is_module_level(symbol) => {
+						// a local `state` value too: what a local function or
+						// `derived` value reads from outside (`module_values_used`)
+						None if kind == SymbolKind::Mutable
+							&& (self.is_module_level(symbol)
+								|| self.a.symbols.symbol(symbol).kind == SymbolKind::Reactive) =>
+						{
 							values.push(symbol);
 						}
 						None if kind == SymbolKind::Function => callees.push(decl_node),

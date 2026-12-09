@@ -1,0 +1,31 @@
+-- A local `derived` value designates the local `state` values it reads, as a
+-- module-level one designates its module-level values (REF013): given with
+-- one of them to a callee that changes it, or with a function that changes
+-- it, or read by a local function given such a function, it is refused.
+function walk = (list: Array<String>, target: Array<String>) mutates target => {
+	for name in list {
+		target.clear()
+		console.log(name)
+	}
+}
+function each = (list: Array<String>, action: () => Void) => {
+	for name in list {
+		action()
+		console.log(name)
+	}
+}
+export function = () => {
+	state values = ["a long enough name to live on the heap", "another long enough name"]
+	derived short = values.filter((value) => value.length > 0)
+	derived shorter = short.filter((value) => value.length > 1)
+	walk(short, values) -- error: REF013
+	walk(shorter, values) -- error: REF013
+	each(short, () => { values.clear() }) -- error: REF013
+	function runShort = (action: () => Void) => {
+		for name in short {
+			action()
+			console.log(name)
+		}
+	}
+	runShort(() => { values.clear() }) -- error: REF013
+}

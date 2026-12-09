@@ -224,17 +224,30 @@ impl Walker<'_> {
 	/// A call `n` of a function that may declare a `watch` block (or whose
 	/// walk hasn't ended, in a file with a block inside a function): the block runs at once,
 	/// a flush point. A call of itself doesn't make a function a declarer.
+	/// In a file with a block inside a function, a call through a function
+	/// value, or of a built-in given one, is a flush point too: the value may
+	/// be a declarer, which the walk may not have met yet.
 	pub(crate) fn flush_at_call(&mut self, n: NodeId) {
-		let Some(Callee::Function(declaration)) = self.a.calls.get(&n).map(|info| info.callee)
-		else {
+		let in_function = self.s.source_file(self.file).scan.watch_in_function;
+		let Some(info) = self.a.calls.get(&n) else {
 			return;
 		};
-		let lambda = self.a.functions.get(&declaration).map(|info| info.lambda);
-		if self.body.flow.reachable
-			&& (lambda.is_some_and(|lambda| self.watch_declarers.contains(&lambda))
-				|| self.walking_functions.contains(&declaration)
-					&& self.s.source_file(self.file).scan.watch_in_function)
-		{
+		let given_value = |argument: &Argument| {
+			matches!(argument, Argument::Given(value)
+				if self.a.function(self.strip_groups(*value)).is_none()
+					&& matches!(self.s.types.kind(self.type_of(*value)), TypeKind::Function(_)))
+		};
+		let (lambda, flushes) = match info.callee {
+			Callee::Function(declaration) => {
+				let lambda = self.a.functions.get(&declaration).map(|info| info.lambda);
+				let declares = lambda.is_some_and(|lambda| self.watch_declarers.contains(&lambda));
+				(lambda, declares || self.walking_functions.contains(&declaration) && in_function)
+			}
+			Callee::Value => (None, in_function),
+			Callee::Builtin(_) => (None, in_function && info.arguments.iter().any(given_value)),
+			_ => return,
+		};
+		if self.body.flow.reachable && flushes {
 			let itself = (self.body.functions.last()).is_some_and(|cx| Some(cx.node) == lambda);
 			self.flush_point(n, !itself);
 		}

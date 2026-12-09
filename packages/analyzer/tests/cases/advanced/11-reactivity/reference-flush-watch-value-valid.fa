@@ -1,0 +1,25 @@
+-- A file that writes no `watch` block inside a function: a call through a
+-- function value can't run one, the references and the facts stay.
+state names = ["a long enough name to live on the heap", "second"]
+watch { console.log("names {names.length}") }
+function log = () => {
+	console.log("log")
+}
+function run = (action: () => Void) => action()
+export function = () => {
+	if names.length < 2 {
+		return
+	}
+	use first = names[0]
+	run(log)
+	let action: () => Void = log
+	action()
+	[1].map((item) => item + 1)
+	console.log("second {names[1].length}")
+	console.log("first {first.length}")
+}
+-- prints: names 2
+-- prints: log
+-- prints: log
+-- prints: second 6
+-- prints: first 38

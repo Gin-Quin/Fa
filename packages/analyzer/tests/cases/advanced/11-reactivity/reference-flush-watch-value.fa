@@ -1,0 +1,61 @@
+-- A call through a function value, in a file that writes a `watch` block
+-- inside a function, is a flush point: the value may be a function that
+-- declares one.
+state names = ["a long enough name to live on the heap", "second"]
+function install = () => {
+	watch { names.clear() }
+}
+function installFor = (item: Integer): Integer => {
+	watch { names.clear() }
+	item
+}
+function run = (action: () => Void) => action()
+type Holder = { action: () => Void }
+export function = () => {
+	if names.length < 2 {
+		return
+	}
+	use first = names[0]
+	run(install)
+	console.log("first {first.length}") -- error: REF001
+}
+function local = () => {
+	function setup = () => {
+		watch { names.clear() }
+	}
+	if names.length >= 2 {
+		use first = names[0]
+		run(setup)
+		console.log("first {first.length}") -- error: REF001
+	}
+}
+function stored = () => {
+	let action: () => Void = install
+	if names.length >= 2 {
+		use first = names[0]
+		action()
+		console.log("first {first.length}") -- error: REF001
+	}
+}
+function field = () => {
+	let holder = Holder { action = install }
+	if names.length >= 2 {
+		use first = names[0]
+		holder.action()
+		console.log("first {first.length}") -- error: REF001
+	}
+}
+function given = () => {
+	if names.length >= 2 {
+		use first = names[0]
+		[1].map(installFor)
+		console.log("first {first.length}") -- error: REF001
+	}
+}
+function fact = () => {
+	let action: () => Void = install
+	if names.length >= 2 {
+		action()
+		console.log("first {names[0].length}") -- error: E-ERR-3
+	}
+}

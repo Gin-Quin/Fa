@@ -1,0 +1,20 @@
+-- A generic callee's write is checked with the call's type arguments, not
+-- the argument's: `replace<Point?>` writes a `Point?` into a `Cell<Point>`,
+-- as the non-generic `clear` does (design/todo.md, "A widened type argument
+-- writes `none` into a `Cell<Point>`"). The valid twin is
+-- `widened-type-argument-written-valid.fa`.
+type Point = { x: Integer, y: Integer }
+type Cell<Item> = { value: Item }
+type Two<Left, Right> = { left: Left, right: Right }
+function clear = (cell: Cell<Point?>) mutates cell => { cell.value = none }
+function replace = <Item>(cell: Cell<Item>, value: Item) mutates cell => {
+	cell.value = value
+}
+function same = <Item>(two: Two<Item, Item>, value: Item) mutates two => {
+	two.left = value
+}
+mutable cell = Cell<Point> { value = Point { x = 1, y = 2 } }
+clear(cell) -- error: STR004
+replace<Point?>(cell, none) -- error: STR004
+mutable two = Two<Point, Point?> { left = Point { x = 1, y = 2 }, right = none }
+same(two, none) -- error: STR004

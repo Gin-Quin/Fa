@@ -1,0 +1,15 @@
+-- The valid twin of `widened-type-argument-written.fa`: the call's type
+-- argument is the argument's own.
+-- prints: 3 true 5
+type Point = { x: Integer, y: Integer }
+type Cell<Item> = { value: Item }
+function replace = <Item>(cell: Cell<Item>, value: Item) mutates cell => {
+	cell.value = value
+}
+mutable cell = Cell<Point> { value = Point { x = 1, y = 2 } }
+replace<Point>(cell, Point { x = 3, y = 4 })
+mutable optional = Cell<Point?> { value = Point { x = 1, y = 2 } }
+replace<Point?>(optional, none)
+let cleared = optional.value == none
+replace(optional, Point { x = 5, y = 6 })
+console.log(cell.value.x, cleared, optional.value?.x ?? 0)

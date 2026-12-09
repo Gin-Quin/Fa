@@ -2565,7 +2565,7 @@ impl Walker<'_> {
 				{
 					let text = self.tree.text(other.index()).to_string();
 					others.extend(
-						self.places_of(other)
+						self.argument_places(other)
 							.into_iter()
 							.map(|place| (place, text.clone())),
 					);
@@ -2645,17 +2645,7 @@ impl Walker<'_> {
 				if Some(self.strip_groups(argument)) == from.map(|from| self.strip_groups(from)) {
 					continue;
 				}
-				let mut places = self.places_of(argument);
-				// a `derived` value given designates the values it reads
-				if let Resolution::Local(symbol) = self.a.resolution(self.strip_groups(argument))
-					&& self.a.symbols.symbol(symbol).kind == SymbolKind::Derived
-				{
-					let read = self.module_values_used(self.a.symbols.symbol(symbol).decl_node);
-					for &value in read.as_deref().unwrap_or_default() {
-						places.extend(self.symbol_places(value));
-					}
-				}
-				for other in places {
+				for other in self.argument_places(argument) {
 					if matches!(
 						self.places.get(other).step,
 						Some(Step::Length | Step::Size | Step::Capacity)
@@ -2684,6 +2674,21 @@ impl Walker<'_> {
 				}
 			}
 		}
+	}
+
+	/// The places an argument designates: a `derived` value designates the
+	/// module-level values it reads too (`module_values_used`).
+	fn argument_places(&mut self, argument: NodeId) -> Vec<PlaceId> {
+		let mut places = self.places_of(argument);
+		if let Resolution::Local(symbol) = self.a.resolution(self.strip_groups(argument))
+			&& self.a.symbols.symbol(symbol).kind == SymbolKind::Derived
+		{
+			let read = self.module_values_used(self.a.symbols.symbol(symbol).decl_node);
+			for &value in read.as_deref().unwrap_or_default() {
+				places.extend(self.symbol_places(value));
+			}
+		}
+		places
 	}
 
 	/// `REF013` for a function given to `callee` that changes what the callee

@@ -16,6 +16,11 @@ function collect = (target: Array<String>) mutates target => {
 		target.push(name)
 	}
 }
+function each = (list: Array<String>, action: () => Void) => {
+	for name in list {
+		action()
+	}
+}
 function walk = (list: Array<String>) mutates others => {
 	for name in list {
 		others.push(name)
@@ -25,8 +30,9 @@ export function = () => {
 	runLong(() => { others.clear() })
 	collect(others)
 	walk(long)
+	each(long, () => { others.push("one more") })
 	console.log("{names.length} {others.length}")
 }
 -- prints:
 -- first 38
--- 2 4
+-- 2 6

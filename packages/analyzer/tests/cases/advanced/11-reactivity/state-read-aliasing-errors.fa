@@ -3,7 +3,7 @@
 -- `mutable` one (REF013), and a `derived` value is read through the `state`
 -- values it reads. A function given that changes one, a parameter bound
 -- to one that the callee changes, or a `derived` value given to a callee
--- that changes what it reads, is refused.
+-- that changes what it reads (or is given a function that does), is refused.
 state names = ["a long enough name to live on the heap", "second"]
 derived long = names.filter((name) => name.length > 3)
 function run = (action: () => Void) => {
@@ -30,6 +30,12 @@ function collectLong = (target: Array<String>) mutates target => {
 		console.log(name)
 	}
 }
+function each = (list: Array<String>, action: () => Void) => {
+	for name in list {
+		action()
+		console.log(name)
+	}
+}
 function walk = (list: Array<String>) mutates names => {
 	for name in list {
 		names.clear()
@@ -48,4 +54,7 @@ function derivedParameter = () mutates names => {
 }
 function derivedArgument = () mutates names => {
 	walk(long) -- error: REF013
+}
+function derivedArgumentChanged = () mutates names => {
+	each(long, () => { names.clear() }) -- error: REF013
 }

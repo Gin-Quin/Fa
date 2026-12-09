@@ -1,0 +1,84 @@
+-- A running task cancels the task that lent it a value (through the array
+-- that holds it): the lender's values outlive the running task, which runs
+-- on to its next wait with them, then both stop (native-lender-cancel)
+use { sleep } = std.time
+
+mutable workers: Array<Task<Void>> = []
+
+function stop = () => {
+	if workers.length > 0 {
+		workers[0].cancel()
+		console.log("cancelled")
+	}
+}
+
+-- a started call borrows its starter's local
+async function child = (values: Array<String>) => {
+	await sleep(1)
+	stop()
+	console.log("child reads {values.length} {values.join(",")}")
+	await sleep(1)
+	console.log("child ends")
+}
+
+async function owner = () => {
+	let values = ["a".repeat(40), "b".repeat(40)]
+	let task = start child(values)
+	await sleep(5)
+	console.log("owner ends {values.length}")
+	await task
+}
+
+-- a started block reads its starter's local
+async function blockOwner = () => {
+	let values = ["c".repeat(40), "d".repeat(40)]
+	let task = start do {
+		await sleep(1)
+		stop()
+		console.log("block reads {values.join(",")}")
+		await sleep(1)
+		console.log("block ends")
+	}
+	await sleep(5)
+	console.log("block owner ends {values.length}")
+	await task
+}
+
+-- a chain of three: the running grandchild borrows from the grandparent
+async function parent = (values: Array<String>) => {
+	let task = start child(values)
+	await sleep(5)
+	console.log("parent ends")
+	await task
+}
+
+async function grandparent = () => {
+	let values = ["e".repeat(40), "f".repeat(40)]
+	let task = start parent(values)
+	await sleep(5)
+	console.log("grandparent ends {values.length}")
+	await task
+}
+
+workers.push(start owner())
+await sleep(20)
+console.log("slept")
+-- prints: cancelled
+-- prints: child reads 2 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+-- prints: slept
+
+workers.clear()
+workers.push(start blockOwner())
+await sleep(20)
+console.log("slept")
+-- prints: cancelled
+-- prints: block reads cccccccccccccccccccccccccccccccccccccccc,dddddddddddddddddddddddddddddddddddddddd
+-- prints: slept
+
+workers.clear()
+workers.push(start grandparent())
+await sleep(20)
+console.log("slept")
+-- prints: cancelled
+-- prints: child reads 2 eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee,ffffffffffffffffffffffffffffffffffffffff
+-- prints: slept

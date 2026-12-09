@@ -256,10 +256,14 @@ impl Walker<'_> {
 		}
 	}
 
-	/// The type of the receiver of a method call `a.b.method(…)`: `a.b`'s.
+	/// The type of the receiver of a method call `a.b.method(…)`: `a.b`'s;
+	/// `a?.method(…)` runs on `a`'s payload.
 	pub(crate) fn callee_receiver_type(&self, callee: NodeId) -> Option<TypeId> {
-		self.callee_receiver_node(callee)
-			.map(|node| self.type_of(node))
+		let ty = self.type_of(self.callee_receiver_node(callee)?);
+		Some(match self.view(self.strip_groups(callee)) {
+			View::OptionalAccess { .. } => self.strip_none_type(ty).0,
+			_ => ty,
+		})
 	}
 
 	/// `WCL002`: `let duplicate = pool.add(…)` copies the stored element; the

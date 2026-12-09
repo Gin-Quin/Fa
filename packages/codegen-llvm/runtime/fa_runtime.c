@@ -9681,6 +9681,11 @@ static FA_THREAD_LOCAL FaExecutor *current_executor;
 static FA_THREAD_LOCAL void *next_frame;
 /// A detached task that ended: its frame is freed after it suspends.
 static FA_THREAD_LOCAL void *frame_to_free;
+/// The frame `turn` resumes, and the task dropped while it runs (it or a
+/// task awaiting it; only the top of the chain, which no other task owns,
+/// can be reached): destroyed when the resume returns.
+static FA_THREAD_LOCAL void *running_frame;
+static FA_THREAD_LOCAL void *frame_to_drop;
 /// The coop budget of the current turn (read by the generated code).
 FA_THREAD_LOCAL int32_t fa_coop_budget;
 /// Above 0 inside a blocking call of an async function: `start` runs the
@@ -10010,11 +10015,29 @@ FA_EXPORT void fa_task_finish(void *frame) {
 	next_frame = parent;
 }
 
+/// Whether `task` is `from` or awaits it, through the parents (and the
+/// waiters of join nodes).
+static int awaits(void *task, void *from) {
+	void *at = from;
+	while (at != 0 && at != task) {
+		at = task_of(at)->parent;
+		if ((uintptr_t)at & 1) {
+			at = ((FaJoin *)((uintptr_t)at & ~(uintptr_t)1))->waiter;
+		}
+	}
+	return at != 0;
+}
+
 /// The drop of a task (the end of its scope, `cancel()`): a task not done
 /// is cancelled at its suspension point (its cleanups run), and its frame
-/// freed. Null and 1 (a cancelled task) are no tasks.
+/// freed; a running one is marked and runs on to its next suspension or its
+/// end, and `turn` destroys it. Null and 1 (a cancelled task) are no tasks.
 FA_EXPORT void fa_task_drop(void *frame) {
 	if ((uintptr_t)frame <= 1) {
+		return;
+	}
+	if (awaits(frame, running_frame)) {
+		frame_to_drop = frame;
 		return;
 	}
 	FaTask *task = task_of(frame);
@@ -10446,7 +10469,9 @@ static void turn(FaExecutor *e, void *frame) {
 	int64_t start = e->dev ? fa_clock() : 0;
 	while (frame != 0) {
 		set_task_state(task_of(frame), TASK_RUNNING);
+		running_frame = frame;
 		fa_resume(frame);
+		running_frame = 0;
 		if (frame_to_free != 0) {
 			void *ended = frame_to_free;
 			frame_to_free = 0;
@@ -10454,6 +10479,14 @@ static void turn(FaExecutor *e, void *frame) {
 		}
 		frame = next_frame;
 		next_frame = 0;
+		if (frame_to_drop != 0) {
+			void *dropped = frame_to_drop;
+			frame_to_drop = 0;
+			if (awaits(dropped, frame)) {
+				frame = 0;
+			}
+			fa_task_drop(dropped);
+		}
 	}
 	if (e->dev) {
 		int64_t elapsed = fa_clock() - start;

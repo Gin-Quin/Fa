@@ -534,3 +534,16 @@ Validated on `integrate/t` in the spare bench (full reference matrix): 1,676 pas
 - The validation found the G1 risk once: two JavaScript fixtures the native backend refuses were not in the native skip lists (one commit of test data).
 
 Validated on `integrate/u` in the spare bench (full reference matrix): 1,673 passed, 3 failed (the two fixtures above on native, wasm and native-freestanding), then the LLVM programs binary passed with the skip lists fixed (6/6); boundary, no-LLVM check, website green.
+
+## 2026-12-09, night — Wave K: `integrate/v` (thirteen landings) and the end of the wave
+
+- **Reactivity, F1′**: pending `watch` blocks run before each wait of an async instance and when a task ends, on both engines (an awaited call is not a flush point; the parked F1 reduced as Fable decided). A call through a function value may flush in a file that writes a `watch` block inside a function; a loop over a `derived` value across a flush point that changes what it reads is refused. `state` and `derived` values can't be declared in an exported namespace (`REA005`); a local `derived` argument aliases the local `state` values it reads.
+- **Tasks**: an `await` of a task a `cancel()` may have reached through a place may throw `Cancelled`; natively a cancelled task stops at the `await` of a done task as on Bun, and a task that cancelled its lender lets its awaiter run only after the lender is destroyed; a `while let` name owns a popped task (a crash of `while let task = tasks.pop()` / `await task`).
+- **Native values**: a `when` over an optional union takes the right arm, a narrowed optional-union local is passed and changed in place, a mutating `?.` call through a longer chain changes the value, a started task given a converted place reads its own view.
+- **`EFF016`**: changing the array of a `mutates` variadic parameter itself is refused; the native write-back is kept on `fix/variadic-items-only` with its stale-copy hole.
+- **Parked**: P (the lender answers for the `watch` blocks), on a language question for the owner (`fix/lender-watch-rule`).
+- The final validation found three interactions inside the batch, all test data: a fixture the new `Cancelled` rule refuses (a `catch` that returns, same output on the seven engines), the known back-edge `REF012` in a new case, and the `await` golden IR composing three branches' changes.
+
+Validated on `integrate/v` in the spare bench, alone on the machine (full reference matrix): 1,668 passed, 8 failed (the three interactions above), then the four failing binaries passed with the fixes; boundary, no-LLVM check, website green.
+
+**Wave K in numbers** (2026-12-09 10:05 → 22:35, the owner's fourteen-hour window, up to nine agents, Opus and Fable in fast mode): 57 landings in eight validated integrations (`o` to `v`), one cleanup audit, seven architects' decisions (reactivity gaps, `module_values_used`, watch write sets, the await flush, the lender cancel, `Cancelled` outside the flow), three slimming passes after the owner's rule on review size (36–53% less code, verdicts unchanged), two branches parked with their reasons. The open language questions and the decided next tasks head `design/todo.md` §0.

@@ -2197,10 +2197,15 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 		// the sources of the reactive places its caller gave (D24)
 		let params: Vec<SymbolId> = info.params.iter().map(|param| param.symbol).collect();
 		self.receive_argument_sources(declaration, &params)?;
-		// a started task waits here until its first turn, with its own copy
-		// of the places it reads (a view its starter converted, `argument_place`)
-		let read: Vec<bool> = (function.borrowed.iter().enumerate())
-			.map(|(position, read)| *read && !self.explicit_reference_parameter(info.ty, position))
+		// a started task waits here until its first turn; what it only reads
+		// (not changed, not a reference it may give back) it may copy
+		let changed = self.changed_parameters(info.ty);
+		let read: Vec<bool> = (0..info.params.len())
+			.map(|at| {
+				function.borrowed[at]
+					&& !changed.contains(&at)
+					&& !self.explicit_reference_parameter(info.ty, at)
+			})
 			.collect();
 		self.initial_suspend(&info.params, &by_pointer, &read)?;
 		// the fields of `self` never written after construction (`frozen.rs`)

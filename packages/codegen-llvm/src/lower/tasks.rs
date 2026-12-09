@@ -84,6 +84,9 @@ const MODE_OWNS: u64 = 2;
 /// A started task its starter doesn't await at once: the boxes of the
 /// union arguments it borrows are copied for it (`initial_suspend`).
 const MODE_STARTED: u64 = 4;
+/// A started task lent a view its starter converted (`argument_place`): it
+/// copies the parameters it reads before its first turn (`initial_suspend`).
+const MODE_VIEWS: u64 = 8;
 
 /// The async state of a lowering.
 #[derive(Default)]
@@ -101,6 +104,8 @@ pub(crate) struct Tasks<'ctx> {
 	lowering: Option<AsyncInstance<'ctx>>,
 	/// The calls to lower as awaited or started calls.
 	call_modes: FxHashMap<NodeId, CallMode>,
+	/// The started calls that lent a view (`MODE_VIEWS`).
+	pub(crate) views: rustc_hash::FxHashSet<NodeId>,
 	/// The `Task.all`, `Task.any` and `Task.settled` coroutines made.
 	joins: FxHashMap<String, FunctionValue<'ctx>>,
 	/// The destroy functions of finished blocks, by result shape.
@@ -913,6 +918,10 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let owns = self
 			.builder
 			.build_int_compare(IntPredicate::NE, owns, i32.const_zero(), "")?;
+		let views = i32.const_int(MODE_OWNS | MODE_VIEWS, false);
+		let views = self.builder.build_and(coroutine.mode, views, "")?;
+		let views =
+			(self.builder).build_int_compare(IntPredicate::NE, views, i32.const_zero(), "")?;
 		let flag = self.alloca(Repr::Bool, "owns_parameters")?;
 		self.builder.build_store(flag.pointer, owns)?;
 		// the box of a union argument it borrows may be its starter's
@@ -955,32 +964,21 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				&& let Some(&source) = self.slots.get(&param.symbol)
 				&& self.borrows_parameter(source.repr)
 			{
-				// An awaited task borrows the caller's place. A detached task
-				// moves what its call gave it (`give_place`, calls.rs) into a
-				// snapshot before its first suspend, and a started one copies
-				// the bits of what it reads; a default that ran is its own
-				// already (`receive_arguments`).
-				let copied = match read.get(index) {
-					Some(true) => MODE_OWNS | MODE_STARTED,
-					_ => MODE_OWNS,
+				// An awaited/kept task borrows the caller's place. A detached
+				// task moves what its call gave it (`give_place`, calls.rs)
+				// into a snapshot before its first suspend, and one lent a view
+				// copies what it reads; a default that ran is its own already
+				// (`receive_arguments`).
+				let given = match self.default_flag(source.pointer) {
+					Some(ran) => {
+						let bool = self.context.bool_type();
+						let ran = self.builder.build_load(bool, ran, "")?.into_int_value();
+						let given = self.builder.build_not(ran, "")?;
+						self.builder.build_and(owns, given, "")?
+					}
+					None => owns,
 				};
-				let copied =
-					self.builder
-						.build_and(coroutine.mode, i32.const_int(copied, false), "")?;
-				let mut copied = self.builder.build_int_compare(
-					IntPredicate::NE,
-					copied,
-					i32.const_zero(),
-					"",
-				)?;
-				let mut given = owns;
-				if let Some(ran) = self.default_flag(source.pointer) {
-					let bool = self.context.bool_type();
-					let ran = self.builder.build_load(bool, ran, "")?.into_int_value();
-					let not_ran = self.builder.build_not(ran, "")?;
-					given = self.builder.build_and(given, not_ran, "")?;
-					copied = self.builder.build_and(copied, not_ran, "")?;
-				}
+				let copied = if read[index] { views } else { given };
 				let owned = self.alloca(Repr::Bool, "given_parameter")?;
 				self.builder.build_store(owned.pointer, given)?;
 				let snapshot = self.alloca(source.repr, "detached_parameter")?;
@@ -1877,7 +1875,9 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					} else if detached {
 						MODE_LAZY | MODE_OWNS
 					} else {
-						MODE_LAZY | MODE_STARTED
+						MODE_LAZY
+							| MODE_STARTED
+							| MODE_VIEWS * u64::from(this.tasks.views.remove(&node))
 					};
 					let frame = this.call_async(instance, arguments, mode)?;
 					if !immediate {
@@ -3836,7 +3836,9 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				let mode = if immediate {
 					0
 				} else {
-					MODE_LAZY | MODE_STARTED
+					MODE_LAZY
+						| MODE_STARTED
+						| MODE_VIEWS * u64::from(self.tasks.views.remove(&node))
 				};
 				arguments.push(self.context.i32_type().const_int(mode, false).into());
 				let call = self

@@ -107,10 +107,23 @@ async function changed = (): Integer => {
 }
 console.log(await changed())
 
+-- and an async lambda that changes its parameter, started through a value
+async function bumped = (callback: async (counter: Counter) => Void mutates counter): Integer => {
+	mutable counter = Counter { label = "c{1}", count = 1 }
+	let task = start callback(counter)
+	await task
+	counter.count
+}
+console.log(await bumped(async (counter: Counter): Void mutates counter => {
+	await Task.yield()
+	counter.count += 1
+}))
+
 -- prints: t0 t1 t2
 -- prints: v0 v1 v2
 -- prints: launched 3 e1
 -- prints: p1 p2
 -- prints: u0 u1 u2
 -- prints: d0 l9 d0 d0 d1 l9 d1 d1
+-- prints: 2
 -- prints: 2

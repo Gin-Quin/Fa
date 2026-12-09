@@ -7,6 +7,8 @@
 -- prints: 0
 -- prints: 4
 -- prints: 0
+-- prints: 2
+-- prints: 3
 type Lists = { text: Array<Integer>, other: Array<Integer> }
 type Bigger = {
 	text: Array<Integer>
@@ -67,3 +69,23 @@ try beside()
 try kept()
 after()
 try generic()
+type Pair = { first: Lists, second: Lists, count: Integer }
+type PairHolder = { inner: Pair? }
+function directWrite = () throws IndexError => {
+	mutable holder = PairHolder {
+		inner = Pair {
+			first = Lists { text = [1], other = [2] }
+			second = Lists { text = [3], other = [4] }
+			count = 0
+		}
+	}
+	if holder.inner != none {
+		use text = holder.inner.first.text
+		use second = try holder.inner.second.text[0]
+		holder.inner.count += 1
+		holder.inner.first = Lists { text = [5, 6], other = [] }
+		console.log(text.length)
+		console.log(second)
+	}
+}
+try directWrite()

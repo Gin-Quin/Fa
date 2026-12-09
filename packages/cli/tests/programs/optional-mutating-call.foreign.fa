@@ -8,9 +8,11 @@ type Resource = {
 		self.value += 1
 		self.name = "bumped {self.value}"
 	}
+	function add = (self, amount: Integer) mutates self => { self.value += amount }
+	function get = (self): Integer => self.value
 	function destroy = (self) => console.log("drop", self.value, self.name)
 }
-type Plain = { value: Integer, function bump = (self) mutates self => { self.value += 1 } }
+type Plain = { value: Integer, function bump = (self) mutates self => { self.value += 1 }, function get = (self): Integer => self.value }
 type Node = { value: Integer, next: Node?, function bump = (self) mutates self => { self.value += 10 } }
 type Thing = Resource | String
 function resource = (number: Integer): Resource? => if number > 10 { none } else { Resource { value = number, name = "n{number}" } }
@@ -23,6 +25,10 @@ do {
 	console.log("resource", optional?.value, optional?.name)
 	mutable absent = resource(11)
 	absent?.bump()
+	-- the arguments' own method calls keep their receivers
+	optional?.add(absent?.get() ?? 5)
+	optional?.add(Plain { value = 100 }.get())
+	console.log("added", optional?.value)
 	console.log("absent", absent?.value)
 	mutable copied = plain(1)
 	copied?.bump()
@@ -43,6 +49,7 @@ do {
 	console.log("end")
 }
 -- prints: resource 3 bumped 3
+-- prints: added 108
 -- prints: absent none
 -- prints: plain 2
 -- prints: node 11 2
@@ -51,4 +58,4 @@ do {
 -- prints: thing none none
 -- prints: other
 -- prints: end
--- prints: drop 3 bumped 3
+-- prints: drop 108 bumped 3

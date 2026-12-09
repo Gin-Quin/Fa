@@ -729,6 +729,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			&& matches!(self.view(target), View::Name(_))
 			&& self.is_place(target)
 		{
+			self.pending_receiver = None;
 			let slot = self.place(target)?;
 			let Repr::Optional(present) = self.node_repr(target)? else {
 				return Ok(Some(slot));

@@ -1,0 +1,57 @@
+-- A generic function value that throws nothing, given where a generic
+-- function type that throws is expected: called through the wider type,
+-- it returns its result with no error
+
+type Failure = Errors { Failed }
+
+function attemptBoth = (callback: <U>(other: U) => String throws Failure): String =>
+	(callback(3) catch _error => "caught") + (callback("s") catch _error => "caught")
+
+-- a top-level generic function
+function never = <U>(other: U): String => "n{other}"
+console.log(attemptBoth(never))
+
+-- a capturing generic lambda
+function lambda = (count: Integer<min = 0>): String => {
+	let text = "f".repeat(count)
+	attemptBoth(<U>(other: U): String => "{text}{other}")
+}
+console.log(lambda(2))
+
+-- a capturing local generic function
+function local = (count: Integer<min = 0>): String => {
+	let text = "l".repeat(count)
+	function read = <U>(other: U): String => "{text}{other}"
+	attemptBoth(read)
+}
+console.log(local(2))
+
+-- a generic function value received, given on to the wider type
+function pass = (callback: <U>(other: U) => String): String => attemptBoth(callback)
+console.log(pass(never))
+
+-- a generic function value that throws, given where more errors are allowed
+type Other = Errors { Missing }
+function attemptEither = (
+	callback: <U>(other: U, fail: Boolean) => String throws Failure | Other
+): String =>
+	(callback(3, false) catch _error => "caught") + (callback("s", true) catch _error => "caught")
+function sometimes = <U>(other: U, fail: Boolean): String throws Failure => {
+	if fail { throw Failure.Failed }
+	"s{other}"
+}
+console.log(attemptEither(sometimes))
+
+-- given as a type of another class adding no error: a parameter of the same
+-- representation and another type
+function loose = <U>(other: U, more: Integer): String => "n{other}{more}"
+function narrower = (callback: <U>(other: U, more: Integer<min = 0>) => String): String =>
+	"{callback(3, 1)}{callback("s", 2)}"
+console.log(narrower(loose))
+
+-- prints: n3ns
+-- prints: ff3ffs
+-- prints: ll3lls
+-- prints: n3ns
+-- prints: s3caught
+-- prints: n31ns2

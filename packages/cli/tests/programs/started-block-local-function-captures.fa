@@ -1,0 +1,111 @@
+-- A kept started block calling a capturing local function, directly or
+-- given as a callback, reads the values the function captures
+
+async function eachLater = (callback: (Integer) => String): String => {
+	let task = start do { callback(1) }
+	"{await task}{callback(2)}"
+}
+
+function each = (callback: (Integer) => String): String => "{callback(1)}{callback(2)}"
+
+function both = (show: <U>(other: U) => String): String => "{show(1)} {show(true)}"
+
+-- a direct call
+async function direct = (count: Integer<min = 0>): String => {
+	let text = "b".repeat(count)
+	function read = (item: Integer): String => "{text}{item}"
+	let third = start do { read(5) }
+	await third
+}
+console.log(await direct(2))
+
+-- given to an async function inside the block
+async function given = (count: Integer<min = 0>): String => {
+	let text = "c".repeat(count)
+	function read = (item: Integer): String => "{text}{item}"
+	let task = start do { await eachLater(read) }
+	await task
+}
+console.log(await given(2))
+
+-- an instance of a capturing local generic function
+async function instance = (count: Integer<min = 0>): String => {
+	let text = "d".repeat(count)
+	function read = <U>(item: U): String => "{text}{item}"
+	let task = start do { await eachLater(read) }
+	await task
+}
+console.log(await instance(2))
+
+-- a synchronous callee, a generic function value and a direct call
+async function synchronous = (count: Integer<min = 0>): String => {
+	let text = "e".repeat(count)
+	function read = <U>(item: U): String => "{text}{item}"
+	let task = start do { each(read) }
+	let other = start do { both(read) }
+	let third = start do { read(5) }
+	"{await task} {await other} {await third}"
+}
+console.log(await synchronous(2))
+
+-- a detached started block calling a capturing local function
+async function detachedCall = (count: Integer<min = 0>): String => {
+	let text = "d".repeat(count)
+	function read = (item: Integer): String => "{text}{item}"
+	start do { console.log(read(1)) }
+	"after"
+}
+console.log(await detachedCall(2))
+-- a local function calling another capturing one
+async function nested = (count: Integer<min = 0>): String => {
+	let text = "n".repeat(count)
+	function inner = (item: Integer): String => "{text}{item}"
+	function outer = (item: Integer): String => "<{inner(item)}>"
+	let task = start do { outer(3) }
+	await task
+}
+console.log(await nested(2))
+-- a mutable capture written after the start, read by the kept block
+async function mutated = (): String => {
+	mutable total = 1
+	function read = (): String => "t{total}"
+	total = 5
+	let task = start do { read() }
+	await task
+}
+console.log(await mutated())
+-- an escaping local function (copies where declared) called in a kept block
+type Reader = (item: Integer) => String
+async function escaping = (count: Integer<min = 0>): Reader => {
+	let text = "e".repeat(count)
+	function read = (item: Integer): String => "{text}{item}"
+	let task = start do { read(4) }
+	console.log(await task)
+	read
+}
+let kept = await escaping(2)
+console.log(kept(6))
+-- in a loop
+async function looped = (): String => {
+	mutable result = ""
+	for index in 0..3 {
+		let text = "x{index}"
+		function read = (): String => text
+		let task = start do { read() }
+		result = result + (await task)
+	}
+	result
+}
+console.log(await looped())
+
+-- prints: bb5
+-- prints: cc1cc2
+-- prints: dd1dd2
+-- prints: ee1ee2 ee1 eetrue ee5
+-- prints: after
+-- prints: dd1
+-- prints: <nn3>
+-- prints: t5
+-- prints: ee4
+-- prints: ee6
+-- prints: x0x1x2

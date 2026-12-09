@@ -31,6 +31,8 @@
 //! modules define their entries (`fa.gv.entry.…`), and the entry object
 //! defines the tables and the indices (`units.rs`).
 
+use std::cell::RefCell;
+
 use fa_analyzer::analysis::GenericMethod;
 use fa_analyzer::ids::{FileId, NodeId, ParamId, TypeId};
 use fa_analyzer::types::{Bindings, TypeKind, TypeStore};
@@ -53,6 +55,10 @@ type ProducerKey = (
 	Vec<(Repr, TypeId)>,
 	Vec<(ParamId, GenericMethod)>,
 );
+
+/// A table of `class_adapter_table`: its placeholder, the file, the value's
+/// type and the type it is given as, the node.
+type AdapterRequest<'ctx> = (GlobalValue<'ctx>, FileId, TypeId, TypeId, NodeId);
 
 type ProducerBindings = (
 	FxHashMap<ParamId, Repr>,
@@ -78,6 +84,9 @@ enum ProducerKind {
 	Lambda,
 	/// A generic function declaration used as a value.
 	Declaration,
+	/// A generic function value of the first type given as the second, of
+	/// the class.
+	ClassAdapter(TypeId, TypeId),
 }
 
 /// A maker of values of a class, and its table.
@@ -100,6 +109,8 @@ pub(crate) struct GenericValues<'ctx> {
 	classes: Vec<GenericClass>,
 	producers: Vec<Producer<'ctx>>,
 	keys: FxHashMap<ProducerKey, usize>,
+	/// The tables of `class_adapter_table`, not yet producers.
+	adapters: RefCell<Vec<AdapterRequest<'ctx>>>,
 }
 
 impl<'ctx> Lowering<'_, 'ctx> {
@@ -294,6 +305,36 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		});
 		self.generic_values.keys.insert(key, index);
 		index
+	}
+
+	/// Whether two generic function types are of the same class.
+	pub(crate) fn same_generic_class(&self, left: TypeId, right: TypeId) -> bool {
+		let mut merger = self.types().merger(Some(self.session.module_id(self.file)));
+		let (left, right) = (merger.ty(left), merger.ty(right));
+		drop(merger);
+		let mut scratch = TypeStore::view(self.types().global());
+		left == right || crate::map_facts::same_function_class(&mut scratch, left, right)
+	}
+
+	/// The table of a generic function value of type `from` given as `to`, of
+	/// another class: a producer made and filled by `fill_generic_tables`.
+	pub(crate) fn class_adapter_table(
+		&self,
+		from: TypeId,
+		to: TypeId,
+		node: NodeId,
+	) -> Result<PointerValue<'ctx>, Error> {
+		if self.is_split() {
+			let what = "a generic function value given as a generic function type of another class (split build)";
+			return Err(self.unsupported(node.index(), what));
+		}
+		let table = self
+			.module
+			.add_global(self.context.i8_type(), None, "fa.generic_table");
+		let (from, to) = (self.concrete_type(from), self.concrete_type(to));
+		let request = (table, self.file, from, to, node);
+		self.generic_values.adapters.borrow_mut().push(request);
+		Ok(table.as_pointer_value())
 	}
 
 	/// A type of this unit's view in the global store (shared by the units of
@@ -976,6 +1017,23 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	/// was made (it may need instances to lower, and other entries).
 	pub(crate) fn fill_generic_tables(&mut self) -> Result<bool, Error> {
 		let mut made = false;
+		for (placeholder, file, from, to, node) in self.generic_values.adapters.take() {
+			let current = self.file;
+			self.switch_file(file);
+			let class = self.generic_class(to);
+			self.switch_file(current);
+			self.generic_values.producers.push(Producer {
+				class,
+				file,
+				node,
+				kind: ProducerKind::ClassAdapter(from, to),
+				bindings: FxHashMap::default(),
+				types: FxHashMap::default(),
+				methods: Vec::new(),
+				placeholder,
+				entries: Vec::new(),
+			});
+		}
 		for producer in 0..self.generic_values.producers.len() {
 			loop {
 				let (class, done) = {
@@ -1037,6 +1095,31 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		types: &[TypeId],
 		methods: &[GenericMethod],
 	) -> Result<PointerValue<'ctx>, Error> {
+		if let ProducerKind::ClassAdapter(from, to) = kind {
+			let class = self.generic_class(from);
+			let index = self.class_instance(
+				class,
+				reprs.to_vec(),
+				types.to_vec(),
+				methods.to_vec(),
+				node,
+			)?;
+			let instance = self.instantiate_generic(from, types);
+			let (params, ret, throws) = self.value_signature(instance, node)?;
+			let given = self.instantiate_generic(to, types);
+			let conventions = (throws, self.value_signature(given, node)?.2);
+			let key = format!("generic.{class}.{index}.{}", conventions.1);
+			let adapter = self.function_errors_adapter(
+				&key,
+				instance,
+				&params,
+				ret,
+				conventions,
+				Some(index),
+			)?;
+			let entry = adapter.as_global_value().as_pointer_value();
+			return Ok(self.value_entries(entry, self.pointer_type().const_null()));
+		}
 		let generics = match self.generic_functions.get(&node) {
 			Some(info) => info.generics.clone(),
 			None => return Err(self.unsupported(node.index(), "this generic function value")),

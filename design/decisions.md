@@ -4762,4 +4762,4 @@ Implementation: what a `derived` value reads is known only after the walk (the r
 
 ## A narrowed read of a `derived` value is narrowed natively (native-derived-optional-text, 2026-12-09)
 
-Natively, `derived_read` (`lower/reactivity.rs`) loaded the value of the observer with the representation of the `derived` value's declared type, and stopped there: a read the analysis narrowed (`if first != none`, `if member is String`) handed the optional or the union to the site, which expects the payload (a compiler panic in `lower/text.rs` for `first.length`). It now ends as the read of a local does, with `narrow_to` to the representation of the read node, for every optional payload and union member (`packages/cli/tests/programs/derived-narrowed.fa`). The value stays borrowed from the observer's block, as before.
+Natively, the read of a `derived` value (`derived_read`, `lower/reactivity.rs`) ends as the read of a local does, with `narrow_to` to the representation of the read node: a read the analysis narrowed (`if first != none`, `is`) is its payload, borrowed from the observer's block.

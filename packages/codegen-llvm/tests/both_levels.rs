@@ -50,6 +50,8 @@ fn fixtures_print_the_same_at_both_levels() {
 		"../cli/tests/programs/call-argument-captures.foreign.fa",
 		// the variadic argument a started task borrows
 		"../cli/tests/programs/started-borrowed-variadic.foreign.fa",
+		// the items a callee changes through a variadic parameter, written back
+		"../cli/tests/programs/variadic-item-changes.fa",
 		// literal and static patterns compared with `==` (a static `NaN` never matches)
 		"../cli/tests/programs/static-patterns.fa",
 		// callbacks declaring fewer parameters than their type, in generic instances (wasm -O0)

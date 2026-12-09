@@ -15,7 +15,7 @@
 //!   `mutable use x` keeps that address in a slot of its own, which
 //!   `reuse x = place` changes.
 
-use fa_analyzer::analysis::{Argument, FnInfo};
+use fa_analyzer::analysis::{Argument, FnInfo, NodeFlags};
 use fa_analyzer::ids::{NodeId, PathId, SymbolId, TypeId};
 use fa_analyzer::symbols::{Resolution, SymbolKind};
 use fa_analyzer::syntax::View;
@@ -638,6 +638,35 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			view.pointer,
 			(!borrowed).then_some(WriteBack::Fields { place, view }),
 		))
+	}
+
+	/// A local narrowed to a member, given to a parameter of its slot's
+	/// representation (`Thing?` narrowed to `Resource`, given as `Thing?`): the
+	/// slot's value, not the member converted into a temporary the call drops.
+	pub(crate) fn unnarrowed_argument(
+		&mut self,
+		node: NodeId,
+		repr: Repr,
+	) -> Result<Option<Val<'ctx>>, Error> {
+		let Resolution::Local(symbol) = self.analysis.resolution(node) else {
+			return Ok(None);
+		};
+		if !self.flags(node).contains(NodeFlags::NARROWED)
+			|| self.analysis.moved_reads.contains(&node)
+			|| matches!(
+				self.analysis.symbols.symbol(symbol).kind,
+				SymbolKind::Use | SymbolKind::MutableUse
+			)
+			|| self.frame().nrvo_local == Some((self.file, symbol))
+		{
+			return Ok(None);
+		}
+		let slot = self.slot_of(symbol, node)?;
+		Ok(if slot.repr == repr {
+			Some(self.load(slot)?)
+		} else {
+			None
+		})
 	}
 
 	/// After a call: the changes of a view written back into its place.

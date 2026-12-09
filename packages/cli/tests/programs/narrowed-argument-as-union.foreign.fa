@@ -1,0 +1,75 @@
+-- design/decisions.md, "native-optional-union-arguments": a local narrowed
+-- to a member, given to a parameter of its whole (optional) union, is given
+-- as the union it holds, and dropped once, at the end
+type Resource = {
+	value: Integer
+	name: String
+	function describe = (self): String => "resource {self.value} {self.name}"
+	function bump = (self) mutates self => {
+		self.value += 1
+		self.name = "bumped {self.value}"
+	}
+	function destroy = (self) => console.log("drop", self.value, self.name)
+}
+type Thing = Resource | String
+type Holder = { thing: Thing? }
+function make = (number: Integer): Thing => if number > 0 { Resource { value = number, name = "n{number}" } } else { "other" }
+function maybe = (number: Integer): Thing? => if number > 10 { none } else { make(number) }
+function look = (thing: Thing?) => {
+	when thing is {
+		String => console.log("look other")
+		else => console.log("look", thing?.value, thing?.name)
+	}
+}
+function lookPlain = (thing: Thing) => {
+	when thing is {
+		String => console.log("plain other")
+		else => console.log("plain", thing.value)
+	}
+}
+function keep = (thing: Thing?): Integer => if thing is Resource { thing.value } else { 0 }
+do {
+	let plain = make(1)
+	when plain is {
+		String => console.log("other")
+		else => lookPlain(plain)
+	}
+	console.log("after a member given as its union")
+	let present = maybe(2)
+	if present is not none { look(present) }
+	console.log("after a present optional given as the optional")
+	let member = maybe(3)
+	when member is {
+		String => console.log("other")
+		none => console.log("none")
+		else => look(member)
+	}
+	console.log("after a member given as the optional union")
+	let optional = maybe(4)
+	when optional is {
+		String => console.log("other")
+		else => look(optional)
+	}
+	console.log("after an optional member given as the optional union")
+	let kept = maybe(5)
+	when kept is {
+		String => console.log("other")
+		else => console.log("kept", keep(kept), keep(kept))
+	}
+	console.log("after twice")
+}
+-- prints: plain 1
+-- prints: after a member given as its union
+-- prints: look 2 n2
+-- prints: after a present optional given as the optional
+-- prints: look 3 n3
+-- prints: after a member given as the optional union
+-- prints: look 4 n4
+-- prints: after an optional member given as the optional union
+-- prints: kept 5 5
+-- prints: after twice
+-- prints: drop 5 n5
+-- prints: drop 4 n4
+-- prints: drop 3 n3
+-- prints: drop 2 n2
+-- prints: drop 1 n1

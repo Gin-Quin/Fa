@@ -1,0 +1,37 @@
+-- An array among objects in an anonymous union: an array is not a `Point`.
+type Point = { x: Integer, label: String }
+
+function numbers = (step: Integer): Float | String | Boolean | Array<Integer> | Point => if step == 0 { Point { x = 1, label = "l" } } else if step == 1 {
+	"text"
+} else if step == 2 {
+	1.5
+} else if step == 3 {
+	false
+} else {
+	[1, 2, 3]
+}
+
+for step in 0..5 {
+	let member = numbers(step)
+	if member is Float | Point { console.log("float or point") }
+	if member is Boolean | Array<Integer> { console.log("boolean or array") }
+	if member is Point | Boolean | String { console.log("point, boolean or string") } else { console.log("float or array") }
+	if member is not Float | Array<Integer> | String { console.log("point or boolean") }
+}
+for step in 0..5 {
+	let member = numbers(step)
+	if member is Point { console.log("point alone {step}") }
+}
+
+-- prints: float or point
+-- prints: point, boolean or string
+-- prints: point or boolean
+-- prints: point, boolean or string
+-- prints: float or point
+-- prints: float or array
+-- prints: boolean or array
+-- prints: point, boolean or string
+-- prints: point or boolean
+-- prints: boolean or array
+-- prints: float or array
+-- prints: point alone 0

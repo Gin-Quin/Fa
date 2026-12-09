@@ -363,7 +363,7 @@ export function faRunTask(task, body, args, withTask) {
 	}
 	/** @type {(outcome: any, thrown: boolean) => void} */
 	const ended = (outcome, thrown) => {
-		if (task.state === 0 && (!thrown || faIsError(outcome))) {
+		if (!thrown || faIsError(outcome)) {
 			faReactive.flush?.();
 		}
 		faSettle(task, outcome, thrown);

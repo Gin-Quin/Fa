@@ -1,4 +1,4 @@
--- A `CArray` whose items own storage (arrays, strings, records holding arrays) drops them with it: made by a literal, returned, held, passed to a function and returned, its items replaced, copied, iterated (native-leftovers)
+-- A `CArray` whose items own storage (arrays, strings, records holding arrays) drops them with it: made by a literal, returned, held, passed to a function and returned, its items replaced, copied, iterated in place (a write through the loop variable, then `return` or a read of the `CArray`; an item replaced by index during the loop) (native-leftovers)
 type Box = { values: Array<Integer>, name: String }
 
 function hold = (): CArray<Array<Integer>, 1> => [[1, 2, 3]]
@@ -46,6 +46,34 @@ console.log(moved, replaced[1].name)
 let holder = { grid = through([[1], [2]]), labels = names("y") }
 let rows: Array<CArray<String, 2>> = [names("p"), names("q")]
 console.log(holder.grid[0], holder.labels[0], rows[1][1])
+
+function writeThenReturn = (): Integer => {
+	mutable local = boxes()
+	for item in local {
+		item.values = [7, 8, 9, 10]
+		return item.values.length + local[0].values.length
+	}
+	return 0
+}
+
+function writeThenRead = (): String => {
+	mutable local = boxes()
+	mutable seen = ""
+	for item in local {
+		item.name = item.name + "!"
+		seen = seen + local[0].name
+	}
+	return seen
+}
+
+mutable grid = through([[1], [1, 2]])
+for item, index in grid {
+	if index == 0 {
+		grid[1] = [5, 6, 7]
+	}
+	console.log(item)
+}
+console.log(writeThenReturn(), writeThenRead(), grid)
 -- prints: [1, 2, 3]
 -- prints: [1, 2, 3] 1
 -- prints: xb
@@ -56,3 +84,6 @@ console.log(holder.grid[0], holder.labels[0], rows[1][1])
 -- prints: two
 -- prints: [[1, 2, 3], [7, 8, 9], [2, 3]] two!
 -- prints: [1] ya qb
+-- prints: [1]
+-- prints: [5, 6, 7]
+-- prints: 8 one!one! [[1], [5, 6, 7]]

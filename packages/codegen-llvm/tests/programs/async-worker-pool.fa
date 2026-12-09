@@ -18,6 +18,9 @@ export type = {
 
 	function count = (self): Integer => self.calls
 
+	-- a result aligned on 16 bytes, after the task's header
+	function wide = (self, value: UInt128): UInt128 => value * 3
+
 	-- a busy loop of `milliseconds`
 	function spin = (self, milliseconds: Integer): Integer => {
 		let until = monotonic() + milliseconds * 1000000
@@ -42,6 +45,9 @@ async function main = () => {
 	}
 	let results = await Task.all(pending) catch error => []
 	console.log("All results: {results}")
+	let big: UInt128 = 100000000000000000000000000000
+	let wide = await workers.submit((worker) => await worker.wide(big))
+	console.log(await wide)
 	workers.shutdown()
 
 	-- A work longer than the timeout: cancelled, its worker restarted.
@@ -89,6 +95,7 @@ async function main = () => {
 
 await main()
 -- prints: All results: [[2, 4, 6], [8, 10, 12], [14, 16, 18], [20, 22, 24], [26], [28], [30], [32]]
+-- prints: 300000000000000000000000000000
 -- prints: -1
 -- prints: 3
 -- prints: 0

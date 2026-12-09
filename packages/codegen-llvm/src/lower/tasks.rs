@@ -274,7 +274,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			.as_value_ref()
 	}
 
-	/// `{ ptr parent, ptr next, ptr prev, i32 state, i32 flags }` (`FaTask`).
+	/// `{ ptr parent, ptr next, ptr prev, i32 state, i32 flags, [4 x ptr]
+	/// lending }` (`FaTask`; the lending links are the runtime's, null here).
 	fn task_header_type(&self) -> StructType<'ctx> {
 		let pointer = self.pointer_type();
 		let i32 = self.context.i32_type();
@@ -285,6 +286,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				pointer.into(),
 				i32.into(),
 				i32.into(),
+				pointer.array_type(4).into(),
 			],
 			false,
 		)
@@ -525,6 +527,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			null.into(),
 			i32.const_int(STATE_RUNNING, false).into(),
 			i32.const_zero().into(),
+			pointer.array_type(4).const_zero().into(),
 		]);
 		let header_pointer = self
 			.builder
@@ -1611,6 +1614,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			pointer.const_null().into(),
 			i32.const_int(STATE_DONE, false).into(),
 			i32.const_int(FLAG_RESULT, false).into(),
+			pointer.array_type(4).const_zero().into(),
 		]);
 		let header_pointer = self
 			.builder

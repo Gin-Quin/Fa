@@ -3,7 +3,7 @@ allocas:
   %local = alloca i64, align 8
   %owns_parameters = alloca i1, align 1
   %parameter = alloca i64, align 8
-  %promise = alloca { { ptr, ptr, ptr, i32, i32 }, { i64, ptr } }, align 16
+  %promise = alloca { { ptr, ptr, ptr, i32, i32, [4 x ptr] }, { i64, ptr } }, align 16
   br label %start
 
 start:                                            ; preds = %allocas
@@ -19,8 +19,8 @@ coro_allocate:                                    ; preds = %start
 coro_begin:                                       ; preds = %coro_allocate, %start
   %memory = phi ptr [ null, %start ], [ %5, %coro_allocate ]
   %6 = call ptr @llvm.coro.begin(token %2, ptr %memory)
-  %7 = getelementptr inbounds { { ptr, ptr, ptr, i32, i32 }, { i64, ptr } }, ptr %promise, i32 0, i32 0
-  store { ptr, ptr, ptr, i32, i32 } { ptr null, ptr null, ptr null, i32 4, i32 0 }, ptr %7, align 8
+  %7 = getelementptr inbounds { { ptr, ptr, ptr, i32, i32, [4 x ptr] }, { i64, ptr } }, ptr %promise, i32 0, i32 0
+  store { ptr, ptr, ptr, i32, i32, [4 x ptr] } { ptr null, ptr null, ptr null, i32 4, i32 0, [4 x ptr] zeroinitializer }, ptr %7, align 8
   store i64 %0, ptr %parameter, align 8
   %8 = and i32 %1, 2
   %9 = icmp ne i32 %8, 0
@@ -81,10 +81,10 @@ await:                                            ; preds = %first_turn
 
 awaited:                                          ; preds = %resumed1, %first_turn
   %promise3 = getelementptr inbounds i8, ptr %task, i64 16
-  %20 = getelementptr inbounds { { ptr, ptr, ptr, i32, i32 }, { i64, ptr } }, ptr %promise3, i32 0, i32 1
+  %20 = getelementptr inbounds { { ptr, ptr, ptr, i32, i32, [4 x ptr] }, { i64, ptr } }, ptr %promise3, i32 0, i32 1
   %21 = getelementptr inbounds { i64, ptr }, ptr %20, i32 0, i32 0
   %result = load i64, ptr %21, align 8
-  %22 = getelementptr inbounds { ptr, ptr, ptr, i32, i32 }, ptr %promise3, i32 0, i32 4
+  %22 = getelementptr inbounds { ptr, ptr, ptr, i32, i32, [4 x ptr] }, ptr %promise3, i32 0, i32 4
   %23 = load i32, ptr %22, align 4
   %24 = and i32 %23, -3
   store i32 %24, ptr %22, align 4
@@ -117,7 +117,7 @@ check_failed:                                     ; preds = %awaited
 check_passed:                                     ; preds = %awaited
   %36 = insertvalue { i64, ptr } undef, i64 %29, 0
   %37 = insertvalue { i64, ptr } %36, ptr null, 1
-  %38 = getelementptr inbounds { { ptr, ptr, ptr, i32, i32 }, { i64, ptr } }, ptr %promise, i32 0, i32 1
+  %38 = getelementptr inbounds { { ptr, ptr, ptr, i32, i32, [4 x ptr] }, { i64, ptr } }, ptr %promise, i32 0, i32 1
   store { i64, ptr } %37, ptr %38, align 8
   br label %coro_finish
 
@@ -132,7 +132,7 @@ define internal fastcc ptr @fa.fetch.async(i64 %0, i32 %1) {
 allocas:
   %owns_parameters = alloca i1, align 1
   %parameter = alloca i64, align 8
-  %promise = alloca { { ptr, ptr, ptr, i32, i32 }, { i64, ptr } }, align 16
+  %promise = alloca { { ptr, ptr, ptr, i32, i32, [4 x ptr] }, { i64, ptr } }, align 16
   br label %start
 
 start:                                            ; preds = %allocas
@@ -148,8 +148,8 @@ coro_allocate:                                    ; preds = %start
 coro_begin:                                       ; preds = %coro_allocate, %start
   %memory = phi ptr [ null, %start ], [ %5, %coro_allocate ]
   %6 = call ptr @llvm.coro.begin(token %2, ptr %memory)
-  %7 = getelementptr inbounds { { ptr, ptr, ptr, i32, i32 }, { i64, ptr } }, ptr %promise, i32 0, i32 0
-  store { ptr, ptr, ptr, i32, i32 } { ptr null, ptr null, ptr null, i32 4, i32 0 }, ptr %7, align 8
+  %7 = getelementptr inbounds { { ptr, ptr, ptr, i32, i32, [4 x ptr] }, { i64, ptr } }, ptr %promise, i32 0, i32 0
+  store { ptr, ptr, ptr, i32, i32, [4 x ptr] } { ptr null, ptr null, ptr null, i32 4, i32 0, [4 x ptr] zeroinitializer }, ptr %7, align 8
   store i64 %0, ptr %parameter, align 8
   %8 = and i32 %1, 2
   %9 = icmp ne i32 %8, 0
@@ -223,7 +223,7 @@ check_failed:                                     ; preds = %resumed1
 check_passed:                                     ; preds = %resumed1
   %28 = insertvalue { i64, ptr } undef, i64 %21, 0
   %29 = insertvalue { i64, ptr } %28, ptr null, 1
-  %30 = getelementptr inbounds { { ptr, ptr, ptr, i32, i32 }, { i64, ptr } }, ptr %promise, i32 0, i32 1
+  %30 = getelementptr inbounds { { ptr, ptr, ptr, i32, i32, [4 x ptr] }, { i64, ptr } }, ptr %promise, i32 0, i32 1
   store { i64, ptr } %29, ptr %30, align 8
   br label %coro_finish
 

@@ -1,0 +1,33 @@
+-- A loop over a `derived` value across a flush point whose `watch` blocks
+-- change what the value reads: the value is computed again, refused.
+state names = ["a long enough name to live on the heap", "second", "another long enough name"]
+state stop = false
+derived long = names.filter((name) => name.length > 5)
+watch {
+	if stop {
+		names.clear()
+	}
+}
+function install = () => {
+	watch { names.clear() }
+}
+export async function = () => {
+	for name in long {
+		stop = true
+		await std.time.sleep(1) -- error: REF012
+		console.log("name {name.length}")
+	}
+}
+-- a block declared inside the loop, a call of a function that declares one
+function declared = () => {
+	for name in long {
+		watch { names.clear() } -- error: REF012
+		console.log("name {name.length}")
+	}
+}
+function called = () => {
+	for name in long {
+		install() -- error: REF012
+		console.log("name {name.length}")
+	}
+}

@@ -31,6 +31,7 @@ use smallvec::SmallVec;
 use crate::analysis::{Argument, Callee, ReactivePlace, ReactiveRoot, ReactiveStep, WatchInfo};
 use crate::builtins;
 use crate::builtins::array::EffectStep;
+use crate::check::effects::{Assigns, EffectEntry};
 use crate::check::{BodyCx, FnCx, Walker};
 use crate::diagnostics::codes::advanced::REF012;
 use crate::diagnostics::codes::advanced::{MEM002, REA001, REA002, REA003, REA004, REA010, REQ005};
@@ -241,7 +242,8 @@ impl Walker<'_> {
 			Callee::Function(declaration) => {
 				let lambda = self.a.functions.get(&declaration).map(|info| info.lambda);
 				let declares = lambda.is_some_and(|lambda| self.watch_declarers.contains(&lambda));
-				(lambda, declares || self.walking_functions.contains(&declaration) && in_function)
+				let walking = self.walking_functions.contains(&declaration);
+				(lambda, declares || walking && in_function)
 			}
 			Callee::Value => (None, in_function),
 			Callee::Builtin(_) => (None, in_function && info.arguments.iter().any(given_value)),
@@ -544,6 +546,22 @@ impl Walker<'_> {
 		}
 		self.report_derived_cycles(&pass);
 		self.report_derived_loop_writes(&pass);
+		// a `derived` value reading what the blocks write is changed by them
+		// (what a flush point may change: `finish_flushed_references`)
+		let written: Vec<SymbolId> = (self.watch_effects.iter())
+			.filter_map(|effect| self.place_symbol(effect.place))
+			.collect();
+		for &(derived, node, _) in &pass.edges {
+			if (pass.sources(derived).iter()).any(|source| written.contains(source)) {
+				self.watch_effects.push(EffectEntry {
+					place: self.places.symbol(derived),
+					invalidates: true,
+					node,
+					call: false,
+					assigns: Assigns::Nothing,
+				});
+			}
+		}
 	}
 
 	/// `REF012`: a write, during a loop over a `derived` value, of what the
@@ -554,17 +572,7 @@ impl Walker<'_> {
 		{
 			// the writes of one loop are consecutive: its sources once
 			if sources.first() != Some(&derived) {
-				sources = vec![derived];
-				let mut next = 0;
-				while let Some(&source) = sources.get(next) {
-					next += 1;
-					let edge = pass.edges.iter().find(|edge| edge.0 == source);
-					for &read in edge.into_iter().flat_map(|edge| &edge.2) {
-						if !sources.contains(&read) {
-							sources.push(read);
-						}
-					}
-				}
+				sources = pass.sources(derived);
 			}
 			if sources.contains(&written) {
 				let this = if call { "this call" } else { "this" };
@@ -1037,6 +1045,22 @@ struct Pass {
 }
 
 impl Pass {
+	/// `derived` and what it reads, through other `derived` values too.
+	fn sources(&self, derived: SymbolId) -> Vec<SymbolId> {
+		let mut sources = vec![derived];
+		let mut next = 0;
+		while let Some(&source) = sources.get(next) {
+			next += 1;
+			let edge = self.edges.iter().find(|edge| edge.0 == source);
+			for &read in edge.into_iter().flat_map(|edge| &edge.2) {
+				if !sources.contains(&read) {
+					sources.push(read);
+				}
+			}
+		}
+		sources
+	}
+
 	fn edges_push(&mut self, symbol: SymbolId, declaration: NodeId, reads: Vec<SymbolId>) {
 		self.edges.push((symbol, declaration, reads));
 	}

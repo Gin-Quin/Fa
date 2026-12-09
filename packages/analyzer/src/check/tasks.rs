@@ -3070,9 +3070,9 @@ impl Walker<'_> {
 				let starts = self.task_starts(value);
 				self.tasks.assigned.entry(root).or_default().extend(starts);
 			}
-			let inside = match self.is_function_local(root) {
-				true => self.scope_inside(declared.scope),
-				false => function,
+			let inside = match self.stores_outside(root) {
+				false => self.scope_inside(declared.scope),
+				true => function,
 			};
 			if let Some(inside) = inside {
 				self.task_leaves(value, inside, Exit::Store(root));
@@ -3135,7 +3135,7 @@ impl Walker<'_> {
 					}
 				} else if self.is_local_of(symbol, scope)
 					|| (parameter
-						&& matches!(exit, Exit::Store(root) if !self.is_function_local(root)))
+						&& matches!(exit, Exit::Store(root) if self.stores_outside(root)))
 					// out of the function, over a capture: the facts speak of
 					// parameters only
 					|| (Some(scope) == function && self.is_capture(symbol))
@@ -3206,6 +3206,14 @@ impl Walker<'_> {
 			Some(cx) => self.is_local_of(symbol, cx.scope),
 			None => true,
 		}
+	}
+
+	/// Whether what is stored into `root` may leave the function: a value
+	/// outside it, or one that may hold a function, which keeps what it is
+	/// given where it likes (`let store = first; store(start …)`).
+	fn stores_outside(&self, root: SymbolId) -> bool {
+		!self.is_function_local(root)
+			|| (self.s.types).may_carry_closure(self.a.symbols.symbol(root).ty)
 	}
 
 	/// Whether a symbol is a value of a scope around the function being

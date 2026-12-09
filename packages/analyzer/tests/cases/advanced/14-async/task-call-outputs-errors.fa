@@ -92,3 +92,8 @@ async function iteratorTasks = () => {
 	rows[0].push(7)                                    -- error: REF013
 	console.log((await Task.all(tasks)).length)
 }
+-- and through a local copy of the function value (review 2)
+function giveCopy = (first: (task: Task<Integer>) => Void, values: Array<Integer>): Void => {
+	let store = first
+	store(start upload(values))                        -- error: CONC018
+}

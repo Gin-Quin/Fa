@@ -604,7 +604,7 @@ console.log(x)                   -- prints: 3                             (ignor
   - `-- target: js`: backend-only expectations.
 - **Formats**: the colon is optional (`-- error REF001` from the advanced brief is accepted). Codes in a list are separated by commas.
 - **Imported cases** keep their brief id in the file name (`T-NUM-70.fa`, `ty-decl-4.fa`, `adv-5.13-07.fa`), so a failure points back at the brief.
-  - The import script maps codes through `tests/code-map.txt`. Exact duplicates are already aliases. Non-identical overlaps (for example `TY002` where the values brief says `E-NUM-14`) are settled once there, by a reviewer.
+  - They were imported once (2026-11-01, `3b4e3cc5`; the import script and its code map are in the history) and are edited where they are since. Two codes for one condition are aliases in the registry (`src/diagnostics/codes/`).
 - **Corpus tests**:
   - every ```fa block of `documentation/` must analyze without panicking;
   - complete programs must check clean (`#[ignore]` until M1b, then on);

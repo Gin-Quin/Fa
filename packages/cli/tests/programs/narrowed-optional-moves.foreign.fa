@@ -3,9 +3,13 @@
 -- or a `mutable` local, a `return`) moves its value, whatever narrowed it
 -- (`is not none`, a `when` arm, a `none` case that leaves): its `destroy`
 -- runs once, when its new owner ends; a narrowed local only read is
--- destroyed once, at the end of its scope
+-- destroyed once, at the end of its scope. An optional union narrowed to
+-- the union moves the same way
 type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
 type Holder = { held: Resource? }
+type Other = { name: String, function destroy = (self) => console.log("drop other", self.name) }
+type Thing = Resource | Other
+function thing = (number: Integer): Thing? => if number > 0 { Resource { value = number } } else { Other { name = "other" } }
 function give = (number: Integer): Resource? => if number > 0 { Resource { value = number } } else { none }
 function returned = (number: Integer): Resource? => {
 	let given = give(number)
@@ -48,6 +52,12 @@ do {
 	console.log("assigned", local?.value)
 	let eighth = give(8)
 	if eighth is not none { console.log("read", eighth.value) }
+	mutable things: Array<Thing> = []
+	let ninth = thing(9)
+	if ninth is not none { things.push(ninth) }
+	let tenth = thing(0)
+	if tenth is not none { things.push(tenth) }
+	console.log("things", things.length)
 	console.log("end")
 }
 -- prints: pushed 1
@@ -60,7 +70,10 @@ do {
 -- prints: after literal
 -- prints: assigned 7
 -- prints: read 8
+-- prints: things 2
 -- prints: end
+-- prints: drop 9
+-- prints: drop other other
 -- prints: drop 8
 -- prints: drop 7
 -- prints: drop 5

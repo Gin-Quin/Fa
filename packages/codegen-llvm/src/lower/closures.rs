@@ -1114,7 +1114,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 
 	/// Lowers the body of an adapter of `function_adapter`, if one is left:
 	/// a call of the closure with the adapter's arguments, converted as at
-	/// any call, and a return of its result, converted as any result.
+	/// any call, and a return of its result, converted as any result (in a
+	/// coroutine that awaits the call, for an async entry).
 	pub(crate) fn lower_next_adapter(&mut self) -> Result<bool, Error> {
 		let Some((function, file, from, to, index, node, asynchronous)) =
 			self.generic_values.adapter_bodies.borrow_mut().pop()
@@ -1126,34 +1127,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let from_params = self.value_signature(from, node)?.0;
 		self.begin_function(function, ret, Some(node));
 		self.frame_mut().throws = throws;
-		if asynchronous {
-			self.begin_adapter_task(ret, throws, from, node)?;
-		}
-		if self.reference_buffer_repr(to).is_some() {
-			let buffer = function.get_last_param().expect("reference result storage");
-			self.frame_mut().reference_buffer = Some(buffer.into_pointer_value());
-		}
-		let mut given = function.get_param_iter().skip(1);
-		if self.uses_return_slot(ret) {
-			let pointer = given.next().expect("a return slot").into_pointer_value();
-			self.frame_mut().return_slot = Some(Slot { pointer, repr: ret });
-		}
-		let given = given.skip(2 * usize::from(self.uses_collection_return(ret)));
-		let mut arguments = Vec::new();
-		let mut places = Vec::new();
-		for (position, (repr, raw)) in params.iter().zip(given).enumerate() {
-			if !self.signature_borrows(to, position, *repr) {
-				arguments.push(Val::new(*repr, raw));
-				places.push(None);
-				continue;
-			}
-			let pointer = raw.into_pointer_value();
-			arguments.push(self.load(Slot {
-				pointer,
-				repr: *repr,
-			})?);
-			places.push((from_params.get(position) == Some(repr)).then_some(pointer));
-		}
+		// read before a started task's first turn: the environment is its
+		// starter's temporary
 		let environment = function.get_nth_param(0).expect("an environment");
 		let field = self.builder.build_struct_gep(
 			self.adapter_environment_type(),
@@ -1181,6 +1156,34 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				.build_insert_value(pair, entry, 0, "")?
 				.into_struct_value()
 				.into();
+		}
+		if asynchronous {
+			self.begin_adapter_task(ret, throws, from, node)?;
+		}
+		if self.reference_buffer_repr(to).is_some() {
+			let buffer = function.get_last_param().expect("reference result storage");
+			self.frame_mut().reference_buffer = Some(buffer.into_pointer_value());
+		}
+		let mut given = function.get_param_iter().skip(1);
+		if self.uses_return_slot(ret) {
+			let pointer = given.next().expect("a return slot").into_pointer_value();
+			self.frame_mut().return_slot = Some(Slot { pointer, repr: ret });
+		}
+		let given = given.skip(2 * usize::from(self.uses_collection_return(ret)));
+		let mut arguments = Vec::new();
+		let mut places = Vec::new();
+		for (position, (repr, raw)) in params.iter().zip(given).enumerate() {
+			if !self.signature_borrows(to, position, *repr) {
+				arguments.push(Val::new(*repr, raw));
+				places.push(None);
+				continue;
+			}
+			let pointer = raw.into_pointer_value();
+			arguments.push(self.load(Slot {
+				pointer,
+				repr: *repr,
+			})?);
+			places.push((from_params.get(position) == Some(repr)).then_some(pointer));
 		}
 		let closure = Val::new(Repr::Function(from), closure);
 		let result = self.call_closure_lending(closure, from, &arguments, &places, node)?;

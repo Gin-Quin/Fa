@@ -1071,7 +1071,10 @@ impl Generator<'_> {
 		let info = self.analysis.starts.get(&n).cloned();
 		let detached = info.as_ref().is_some_and(|info| info.detached);
 		let taken = self.tasks.detached_drops.len();
-		let (lines, task) = self.capture(|g| match info.as_ref().and_then(|info| info.block) {
+		// captured: an argument that throws must destroy what was taken
+		let indent = self.out.indentation();
+		let outer = std::mem::replace(&mut self.out, Writer::at(indent));
+		let task = match info.as_ref().and_then(|info| info.block) {
 			Some(block) => {
 				// the module-level values (the top level's too) are read, not
 				// copied: they are not captured (`concurrency.md`, tasks)
@@ -1081,21 +1084,23 @@ impl Generator<'_> {
 					.into_iter()
 					.flat_map(|info| &info.copies)
 					.filter(|(_, moved)| !moved)
-					.filter_map(|&(node, _)| g.analysis.symbols.symbol_of_decl(node))
+					.filter_map(|&(node, _)| self.analysis.symbols.symbol_of_decl(node))
 					.collect();
-				let saved = g.copy_values(&symbols, true);
-				let task = g.start_block(n, block);
-				g.restore_captures(saved);
+				let saved = self.copy_values(&symbols, true);
+				let task = self.start_block(n, block);
+				self.restore_captures(saved);
 				task
 			}
 			None => {
-				let call = g.strip_groups(operand);
-				let saved = std::mem::replace(&mut g.tasks.detached_call, detached.then_some(call));
-				let task = g.start_call(operand);
-				g.tasks.detached_call = saved;
+				let call = self.strip_groups(operand);
+				let saved =
+					std::mem::replace(&mut self.tasks.detached_call, detached.then_some(call));
+				let task = self.start_call(operand);
+				self.tasks.detached_call = saved;
 				task
 			}
-		});
+		};
+		let lines = std::mem::replace(&mut self.out, outer);
 		// the task destroys what it took when it ends (a blocking start's has
 		// ended: at once), in the reverse order of the parameters (a
 		// variadic's elements in order), the receiver last

@@ -1996,6 +1996,31 @@ impl Walker<'_> {
 						_ => Vec::new(),
 					},
 				};
+				// a method of another file: its type leaves `self` out (calls.rs)
+				if info.callee == Callee::Value
+					&& let Some(Argument::Receiver(_)) = info.arguments.first()
+					&& let Some(ty) = self.callee_receiver_type(callee)
+				{
+					callee_params.insert(0, ty);
+				}
+				// the call's type arguments (`replace<Point?>(cell, none)`); a list
+				// shorter than the parameters is in inference order: not read
+				let site = self.a.generic_application_site(&self.tree, n);
+				if let Some(list) = self.a.instantiation(site) {
+					let params = self.callee_generics(callee, info.callee);
+					let types = self.s.types.list_items(list);
+					if let Some(offset) = types.len().checked_sub(params.len()) {
+						let types = types[offset..].to_vec();
+						let bindings = crate::types::Bindings {
+							params,
+							types,
+							..Default::default()
+						};
+						for param in &mut callee_params {
+							*param = self.s.types.substitute(*param, &bindings);
+						}
+					}
+				}
 				// a variadic parameter's paths, seen from each value given
 				for (argument, param) in info.arguments.iter().zip(&mut callee_params) {
 					if let Argument::Variadic(_) = argument {
@@ -2225,6 +2250,7 @@ impl Walker<'_> {
 			}
 		}
 		self.kept_narrowings.clear();
+		self.effect_types.clear();
 		// a local function called or given: its effects on captured places
 		for declaration in closures {
 			self.apply_closure_effects(declaration, n);

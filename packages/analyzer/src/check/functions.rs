@@ -283,7 +283,6 @@ impl Walker<'_> {
 		let ty = loop {
 			rounds += 1;
 			let saved = std::mem::replace(&mut self.body, BodyCx::new(scope));
-			let written = std::mem::take(&mut self.tasks.written); // the caller's (tasks.rs)
 			self.body.inside_loop = inside_loop;
 			self.body.flow.refs = saved.flow.refs.clone();
 			self.body.flow.values = saved.flow.values.clone();
@@ -306,7 +305,6 @@ impl Walker<'_> {
 				&& self.closure_effects.get(&n) != known.as_ref();
 			self.pop_flow_buffer(!again);
 			self.body = saved;
-			self.tasks.written = written;
 			// calling it may move out the tasks of what it captures (tasks.rs)
 			self.hold_captured_tasks(lambda);
 			if !again {

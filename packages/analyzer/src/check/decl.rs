@@ -296,7 +296,9 @@ impl Walker<'_> {
 				let saved_comptime = std::mem::take(&mut self.comptime_values);
 				// its expressions are not operands of the one reading it
 				let saved_operands = std::mem::take(&mut self.operands);
+				let saved_written = std::mem::take(&mut self.tasks.written); // (tasks.rs)
 				self.check_stmt(node);
+				self.tasks.written = saved_written;
 				self.operands = saved_operands;
 				self.comptime_values = saved_comptime;
 				self.pending_implicit = saved_implicit;

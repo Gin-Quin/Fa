@@ -45,3 +45,11 @@ async function lambdaAfter = () mutates total => {
 }
 await callAfter()
 await lambdaAfter()
+-- before a type whose field default calls, analyzed at its first use
+type Limits = { size: Integer = one(), name: String }
+async function fieldDefault = () mutates total => {
+	let task = runCount(() => spawn(), Limits { name = "a" }.size)
+	console.log(total)                                 -- error: REF013
+	await task
+}
+await fieldDefault()

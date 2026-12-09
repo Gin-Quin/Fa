@@ -1,0 +1,53 @@
+-- control-flow/loops.md, "Element by element": the first use that reads an
+-- iterator consumes it (a terminal method, an adapter that wraps it, a `for`
+-- loop, a copy into another local): a local naming one is used once
+let numbers = [1, 2, 3]
+let labels = numbers.values().map((number) => "n{number}")
+let first = labels.find((label) => label == "n1")
+let third = labels.filter((label) => label != "n1").find((label) => label == "n3") -- error: MEM002
+let evens = numbers.values().filter((number) => number %% 2 == 0)
+let limited = evens.firstValues(1)
+console.log(evens.toArray()) -- error: MEM002
+let odds = numbers.values().filter((number) => number %% 2 == 1)
+for odd in odds {
+	console.log(odd)
+}
+console.log(odds.some((odd) => odd > 2)) -- error: MEM002
+let squares = numbers.values().map((number) => number * number)
+let copied = squares
+console.log(squares.toArray(), copied.toArray()) -- error: MEM002
+-- in a loop, the second round reads it again
+let doubled = numbers.values().map((number) => number * 2)
+for number in numbers {
+	console.log(doubled.find((value) => value == number)) -- error: MEM002
+}
+-- consumed on one branch only: refused after the branch
+let halves = numbers.values().map((number) => number / 2)
+if numbers.length > 2 {
+	console.log(halves.toArray())
+}
+console.log(halves.toArray()) -- error: MEM002
+-- an assignment gives a `mutable` local a new iterator, not yet read
+mutable chain = numbers.values()
+chain = chain.filter((number) => number > 1)
+console.log(chain.toArray())
+console.log(chain.toArray()) -- error: MEM002
+-- accepted: a name declared in a loop names a new iterator in each round, and
+-- an assignment after a read gives a `mutable` local a new one (native
+-- refuses these values as unsupported, so they are checked here only)
+let chains = [numbers.values().map((number) => number + 1), numbers.values()]
+for each in chains {
+	console.log(each.toArray())
+}
+for number in numbers {
+	let (left, right) = (numbers.values(), numbers.values().map((value) => value + number))
+	console.log(left.toArray().length, right.toArray())
+}
+mutable current = numbers.values()
+console.log(current.toArray())
+current = numbers.values().map((number) => number * 2)
+console.log(current.toArray())
+-- refused: read twice in one round
+for each in chains {
+	console.log(each.toArray(), each.toArray()) -- error: MEM002
+}

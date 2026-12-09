@@ -699,6 +699,10 @@ impl Walker<'_> {
 		// flow: the value's facts replace the place's (numbers.rs)
 		if let Some(symbol) = place.symbol.filter(|_| place.assignable && !place.below) {
 			self.assign_value(symbol, value);
+			// a new iterator, not yet read (iterators.rs)
+			if self.is_iterator_local(symbol) {
+				self.reset_consumed(symbol);
+			}
 		}
 		// a field path narrowed by its value (`user.address = home`, narrowing.rs)
 		if place.assignable

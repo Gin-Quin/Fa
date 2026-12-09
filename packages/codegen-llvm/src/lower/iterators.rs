@@ -18,7 +18,7 @@ use inkwell::basic_block::BasicBlock;
 use inkwell::values::PointerValue;
 
 use crate::error::Error;
-use crate::lower::values::{IntRepr, Repr, Scalar, Val};
+use crate::lower::values::{IntRepr, Repr, Val};
 use crate::lower::{LoopFrame, Lowering, Slot};
 
 /// A stage of an iterator chain, its callback evaluated.
@@ -280,14 +280,11 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 
 	/// Runs the stages on an element, then `consume` on what comes out:
 	/// the value, and where it is.
-	#[allow(clippy::too_many_arguments)]
 	fn run_stages(
 		&mut self,
 		stages: &[Stage<'ctx>],
 		value: Val<'ctx>,
 		place: Option<Held<'ctx>>,
-		exit: BasicBlock<'ctx>,
-		mark: usize,
 		consume: &mut Consume<'a, '_, 'ctx>,
 	) -> Result<(), Error> {
 		let Some((stage, rest)) = stages.split_first() else {
@@ -305,7 +302,7 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 				self.builder.build_conditional_branch(holds, then, join)?;
 				self.builder.position_at_end(then);
 				self.region(None, callback_node, |this| {
-					this.run_stages(rest, value, place, exit, mark, consume)?;
+					this.run_stages(rest, value, place, consume)?;
 					Ok(Val::void())
 				})?;
 				self.branch_to(join)?;
@@ -317,7 +314,7 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 				let mapped = self.call_closure(callback, ty, &[value], callback_node)?;
 				let Some(holder) = holder else {
 					let mapped = self.convert(mapped, repr, callback_node.index())?;
-					return self.run_stages(rest, mapped, None, exit, mark, consume);
+					return self.run_stages(rest, mapped, None, consume);
 				};
 				let owned = self.owned_as(mapped, repr, Some(callback_node))?;
 				self.store(holder.slot, owned, callback_node)?;
@@ -325,48 +322,41 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 					.build_store(holder.flag, self.context.bool_type().const_int(1, false))?;
 				let mapped = self.load(holder.slot)?;
 				let place = Some(Held::Mapped(holder));
-				self.run_stages(rest, mapped, place, exit, mark, consume)
+				self.run_stages(rest, mapped, place, consume)
 			}
-			Stage::First(count, taken) => {
-				let count = count.int();
+			Stage::First(_, taken) => {
 				let current = self.load(taken)?.int();
-				let full = self
-					.builder
-					.build_int_compare(IntPredicate::SGE, current, count, "")?;
-				let stop = self.append_block("iterator_full");
-				let go = self.append_block("iterator_take");
-				self.builder.build_conditional_branch(full, stop, go)?;
-				self.builder.position_at_end(stop);
-				self.drop_to(mark)?;
-				self.builder.build_unconditional_branch(exit)?;
-				self.builder.position_at_end(go);
-				let next = self.builder.build_int_nsw_add(
+				let next = (self.builder).build_int_nsw_add(
 					current,
 					current.get_type().const_int(1, false),
 					"",
 				)?;
 				self.builder.build_store(taken.pointer, next)?;
-				self.run_stages(rest, value, place, exit, mark, consume)?;
-				// the last value taken: the source is not read again
-				if self
-					.builder
-					.get_insert_block()
-					.is_some_and(|block| block.get_terminator().is_none())
-				{
-					let done =
-						self.builder
-							.build_int_compare(IntPredicate::SGE, next, count, "")?;
-					let leave = self.append_block("iterator_done");
-					let more = self.append_block("iterator_more");
-					self.builder.build_conditional_branch(done, leave, more)?;
-					self.builder.position_at_end(leave);
-					self.drop_to(mark)?;
-					self.builder.build_unconditional_branch(exit)?;
-					self.builder.position_at_end(more);
-				}
-				Ok(())
+				self.run_stages(rest, value, place, consume)
 			}
 		}
+	}
+
+	/// Stops the chain before a round reads an element when a `firstValues`
+	/// of it has all its values (`firstValues(0)` reads nothing, and no
+	/// stage before it runs once more: `control-flow/loops.md`).
+	fn stop_when_full(
+		&mut self,
+		stages: &[Stage<'ctx>],
+		exit: BasicBlock<'ctx>,
+	) -> Result<(), Error> {
+		for stage in stages {
+			let Stage::First(count, taken) = *stage else {
+				continue;
+			};
+			let current = self.load(taken)?.int();
+			let full =
+				(self.builder).build_int_compare(IntPredicate::SGE, current, count.int(), "")?;
+			let go = self.append_block("iterator_take");
+			self.builder.build_conditional_branch(full, exit, go)?;
+			self.builder.position_at_end(go);
+		}
+		Ok(())
 	}
 
 	/// Runs an iterator chain: `consume` gets each value that comes out,
@@ -396,6 +386,7 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 			plan.keys,
 			node,
 			|this, slot, next, exit, mark| {
+				this.stop_when_full(&stages, exit)?;
 				for stage in &stages {
 					if let Stage::Map(_, _, _, Some(holder)) = *stage {
 						this.builder
@@ -411,7 +402,7 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 						consume(this, value, place, next, exit, mark)
 					};
 				let place = Some(Held::Element(slot));
-				this.run_stages(&stages, value, place, exit, mark, &mut consume_here)
+				this.run_stages(&stages, value, place, &mut consume_here)
 			},
 		)
 	}
@@ -434,7 +425,6 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 				_ => None,
 			})
 			.collect();
-		let element = self.iterator_element(receiver)?;
 		match (path, arguments.as_slice()) {
 			("Iterator#toArray", []) => {
 				let Repr::Array(item_type) = self.node_repr(node)? else {
@@ -456,10 +446,11 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 			}
 			("Iterator#find", [callback]) => {
 				let predicate = self.expr(*callback)?;
-				let Some(scalar) = Scalar::of(element) else {
+				// the element's type made optional: an optional element as is
+				let repr = self.node_repr(node)?;
+				if !matches!(repr, Repr::Optional(_)) {
 					return Err(self.unsupported(node.index(), path));
-				};
-				let repr = Repr::Optional(scalar);
+				}
 				let result = self.alloca(repr, "found")?;
 				self.builder
 					.build_store(result.pointer, super::zero_of(self.llvm_type(repr)))?;

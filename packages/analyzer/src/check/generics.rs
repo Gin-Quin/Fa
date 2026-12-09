@@ -1019,10 +1019,12 @@ impl Walker<'_> {
 		// `library.firstOf<Integer>`: a generic function of another file
 		let tree = Arc::clone(&self.tree);
 		if let View::Access { members, .. } = syntax::view(&tree, callee) {
+			// `values.toArray()`: no list of type arguments, not walked here
 			if !syntax::is_angle_application(&tree, n)
-				&& !arguments
-					.iter()
-					.all(|argument| self.is_type_argument(argument))
+				&& (arguments.is_empty()
+					|| !arguments
+						.iter()
+						.all(|argument| self.is_type_argument(argument)))
 			{
 				return None;
 			}

@@ -477,6 +477,10 @@ impl Walker<'_> {
 			format!(
 				"`{name}` was moved on line {line}: a task can't be copied, and the moved task can't be used afterwards"
 			)
+		} else if self.is_iterator_local(symbol) {
+			format!(
+				"`{name}` was consumed on line {line}: an iterator is read once; call `values()` again, or collect it with `toArray()` first"
+			)
 		} else if matches!(self.view(at), View::Call { .. }) {
 			format!(
 				"`{name}` was stopped on line {line}, which consumed it: it can't be used afterwards"

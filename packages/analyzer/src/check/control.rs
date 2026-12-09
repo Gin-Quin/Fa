@@ -407,6 +407,15 @@ impl Walker<'_> {
 		loop {
 			self.push_flow_buffer();
 			self.body.flow = head.fork();
+			// a name declared in the loop is a new one in each round (MEM002)
+			if let Some(node) = node {
+				let within = self.span(node);
+				let (symbols, tree) = (&self.a.symbols, &self.tree);
+				self.body.flow.consumed.retain(|&mut (symbol, _)| {
+					let declared = syntax::span(tree, symbols.symbol(symbol).decl_node);
+					declared.start < within.start || within.end < declared.end
+				});
+			}
 			// the back-edge of a loop of async code lets other tasks run (tasks.rs)
 			self.loop_back_edge();
 			if let Some(cx) = self.body.loops.last_mut() {

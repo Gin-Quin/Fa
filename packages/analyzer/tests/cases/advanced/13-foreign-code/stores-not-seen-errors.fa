@@ -98,7 +98,8 @@ function madeItems = (numbers: Array<Int32>): Integer => {
 	let kept = numbers.values().map((number) => Handle { descriptor = number }).filter((handle) => handle.descriptor > 0).toArray()
 	let chain = numbers.values().filter((number) => number > 0).map((number) => Handle { descriptor = number })
 	let first = chain.firstValues(2).toArray()
-	made.length + kept.length + first.length
+	let found = numbers.values().map((number) => Handle { descriptor = number }).find((handle) => handle.descriptor > 0)
+	made.length + kept.length + first.length + (found?.descriptor ?? 0)
 }
 function reassignedItems = (): Integer => {
 	-- a local that can be reassigned may name another chain: its items are not known to be made
@@ -115,7 +116,8 @@ function returnedItems = (handles: Array<Handle>): Integer => {
 }
 function sourceItems = (handles: Array<Handle>): Integer => {
 	let kept = handles.values().filter((handle) => handle.descriptor > 0).toArray() -- error: MEM003
-	kept.length
+	let found = handles.values().find((handle) => handle.descriptor > 0) -- error: MEM003
+	kept.length + (found?.descriptor ?? 0)
 }
 async function main = () throws ChannelClosed => {
 	console.log(genericSpread([Handle { descriptor = 3 }]).length) -- error: MEM003

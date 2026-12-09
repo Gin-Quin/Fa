@@ -1,0 +1,27 @@
+-- design/decisions.md, "native-find-map-drop": `find` over the values a
+-- `map` makes destroys those it refuses in their round and hands the found
+-- one to its caller, which destroys it once (over borrowed values that
+-- can't be copied it is `MEM003`); every engine
+type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+do {
+	let rows = [1, 2, 3]
+	let found = rows.values().map((number) => Resource { value = number }).find((resource) => resource.value == 2)
+	console.log("found", found?.value ?? 0)
+	let missing = rows.values().map((number) => Resource { value = number + 10 }).find((resource) => resource.value == 0)
+	console.log("missing", missing?.value ?? 0)
+	let filtered = rows.values().map((number) => Resource { value = number + 20 }).filter((resource) => resource.value > 21).find((resource) => resource.value == 23)
+	console.log("filtered", filtered?.value ?? 0)
+	console.log("end")
+}
+-- prints: drop 1
+-- prints: found 2
+-- prints: drop 11
+-- prints: drop 12
+-- prints: drop 13
+-- prints: missing 0
+-- prints: drop 21
+-- prints: drop 22
+-- prints: filtered 23
+-- prints: end
+-- prints: drop 23
+-- prints: drop 2

@@ -1996,6 +1996,13 @@ impl Walker<'_> {
 						_ => Vec::new(),
 					},
 				};
+				// a method of another file: its type leaves `self` out (calls.rs)
+				if info.callee == Callee::Value
+					&& let Some(Argument::Receiver(_)) = info.arguments.first()
+					&& let Some(ty) = self.callee_receiver_type(callee)
+				{
+					callee_params.insert(0, ty);
+				}
 				// a variadic parameter's paths, seen from each value given
 				for (argument, param) in info.arguments.iter().zip(&mut callee_params) {
 					if let Argument::Variadic(_) = argument {
@@ -2225,6 +2232,7 @@ impl Walker<'_> {
 			}
 		}
 		self.kept_narrowings.clear();
+		self.effect_types.clear();
 		// a local function called or given: its effects on captured places
 		for declaration in closures {
 			self.apply_closure_effects(declaration, n);

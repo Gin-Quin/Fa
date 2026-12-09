@@ -1926,7 +1926,7 @@ impl Walker<'_> {
 				let declared = paths.len();
 				paths.extend(self.lambda_argument_effects(&info.arguments));
 				// the declared type of each path, in the callee
-				let callee_params: Vec<TypeId> = match info.callee {
+				let mut callee_params: Vec<TypeId> = match info.callee {
 					Callee::Function(declaration) => self
 						.a
 						.functions
@@ -1950,9 +1950,18 @@ impl Walker<'_> {
 						_ => Vec::new(),
 					},
 				};
+				// a variadic parameter's paths, seen from each value given
+				for (argument, param) in info.arguments.iter().zip(&mut callee_params) {
+					if let Argument::Variadic(_) = argument {
+						*param = self.array_item(*param);
+					}
+				}
 				let mut path_types: Vec<Option<TypeId>> = Vec::new();
+				let mut value_paths: Vec<PathId> = Vec::new();
 				for &(path, _) in &paths {
-					path_types.push(self.path_type(path, &callee_params));
+					let value_path = self.variadic_value_path(path, &info.arguments);
+					path_types.push(self.path_type(value_path, &callee_params));
+					value_paths.push(value_path);
 				}
 				let mut refused: Vec<PlaceId> = Vec::new();
 				let mut checked: Vec<PlaceId> = Vec::new();
@@ -1970,8 +1979,8 @@ impl Walker<'_> {
 							.iter()
 							.any(|bound| bound.formal.is_none() && bound.place == place)
 						{
-							let keeps_root =
-								!invalidates || !self.s.types.path_data(path).1.is_empty();
+							let keeps_root = !invalidates
+								|| !self.s.types.path_data(value_paths[position]).1.is_empty();
 							bound_protections
 								.entry((place, argument))
 								.and_modify(|old| *old &= keeps_root)
@@ -2010,10 +2019,15 @@ impl Walker<'_> {
 						}
 						// a `readonly` field the callee writes (structural.rs)
 						if let Some(declared) = path_types[position] {
-							self.check_readonly_written(argument, path, declared, &name);
+							self.check_readonly_written(
+								argument,
+								value_paths[position],
+								declared,
+								&name,
+							);
 						}
 						// a collection that owner fields point into (relations.rs)
-						let (data, steps) = self.s.types.path_data(path);
+						let (data, steps) = self.s.types.path_data(value_paths[position]);
 						// a callee may assign what it mutates, and any place below
 						// it; a parameter itself is never replaced (`EFF006`)
 						let bare =
@@ -2167,13 +2181,25 @@ impl Walker<'_> {
 	/// path; on one that may hold a value accepted as it, the whole argument.
 	/// Those its function type declares are effects of the callee's calls.
 	fn lambda_argument_effects(&mut self, arguments: &[Argument]) -> Vec<(PathId, bool)> {
-		let types: Vec<Option<TypeId>> = (arguments.iter())
-			.map(|argument| match argument {
-				Argument::Given(node) => Some(self.type_of(*node)),
-				Argument::Receiver(callee) => self.callee_receiver_type(*callee),
-				_ => None,
-			})
-			.collect();
+		// each value the callee may pass: its parameter, its type, and
+		// whether it is an item of the parameter (a variadic one's)
+		let mut types: Vec<(u16, TypeId, bool)> = Vec::new();
+		for (position, argument) in (0..).zip(arguments) {
+			match argument {
+				Argument::Given(node) => types.push((position, self.type_of(*node), false)),
+				Argument::Receiver(callee) => types
+					.extend((self.callee_receiver_type(*callee)).map(|ty| (position, ty, false))),
+				// a spread's collection holds the values passed
+				Argument::Variadic(values) => types.extend(values.iter().map(|&value| {
+					let value = match self.view(value) {
+						View::Spread(source) => source,
+						_ => value,
+					};
+					(position, self.type_of(value), true)
+				})),
+				_ => {}
+			}
+		}
 		let mut paths = Vec::new();
 		for argument in arguments {
 			let Argument::Given(value) = argument else {
@@ -2201,10 +2227,7 @@ impl Walker<'_> {
 				let Some(&param) = params.get(index as usize) else {
 					continue;
 				};
-				for (position, &ty) in types.iter().enumerate() {
-					let Some(ty) = ty else {
-						continue;
-					};
+				for &(position, ty, item) in &types {
 					// the argument itself first, then what it holds
 					let mut parts = Vec::new();
 					self.s.types.holds(ty, TypeFlags::empty(), &mut |part| {
@@ -2217,17 +2240,39 @@ impl Walker<'_> {
 					let mut accepts = |part| types.assignable(part, param, Mode::Read).is_ok();
 					let itself = accepts(ty);
 					let holds = itself && recursive || parts.into_iter().skip(1).any(accepts);
-					let steps = match (itself, holds) {
-						(true, false) => &steps[..],
-						(_, true) => &[],
+					let mut steps = match (itself, holds) {
+						(true, false) => steps.clone(),
+						(_, true) => Vec::new(),
 						(false, false) => continue,
 					};
-					let root = PathRoot::Param(position as u16);
-					paths.push((self.s.types.path(root, steps), invalidates));
+					if item {
+						steps.insert(0, PathStep::All);
+					}
+					let root = PathRoot::Param(position);
+					paths.push((self.s.types.path(root, &steps), invalidates));
 				}
 			}
 		}
+		// the values of a variadic argument share their parameter's paths
+		paths.sort_unstable();
+		paths.dedup();
 		paths
+	}
+
+	/// A callee's path on its variadic parameter as the path of each value
+	/// given (`all[..].other` is the value's `other`, `all` the whole value);
+	/// any other path unchanged.
+	fn variadic_value_path(&mut self, path: PathId, arguments: &[Argument]) -> PathId {
+		let (data, steps) = self.s.types.path_data(path);
+		match data.root {
+			PathRoot::Param(index)
+				if matches!(arguments.get(index as usize), Some(Argument::Variadic(_))) =>
+			{
+				let steps = steps.get(1..).unwrap_or_default().to_vec();
+				self.s.types.path(data.root, &steps)
+			}
+			_ => path,
+		}
 	}
 
 	/// The effects of a closure (a local function by declaration, a
@@ -2895,7 +2940,7 @@ impl Walker<'_> {
 		call: (NodeId, &str),
 	) -> Vec<(PlaceId, PlaceId, NodeId)> {
 		let (data, steps) = self.s.types.path_data(path);
-		let steps = steps.to_vec();
+		let mut steps = steps.to_vec();
 		let tree = Arc::clone(&self.tree);
 		let argument_node = |index: usize| -> Option<NodeId> {
 			match arguments.get(index)? {
@@ -2907,27 +2952,55 @@ impl Walker<'_> {
 				_ => None,
 			}
 		};
-		let (bases, node) = match data.root {
-			PathRoot::Param(index) => {
-				let Some(node) = argument_node(index as usize) else {
-					return Vec::new();
-				};
-				let place = match arguments.get(index as usize) {
-					Some(Argument::Receiver(callee)) => self.callee_receiver_places(*callee),
-					_ => self.evaluated_origins(node).places.clone(),
-				};
-				(place, node)
-			}
+		let with = |places: Vec<PlaceId>, node| places.into_iter().map(move |place| (place, node));
+		let bases: Vec<(PlaceId, NodeId)> = match data.root {
+			PathRoot::Param(index) => match arguments.get(index as usize) {
+				// the array the callee receives is its own: its items are the
+				// values given, a spread's the items of its collection
+				Some(Argument::Variadic(values)) => {
+					match steps.first() {
+						Some(PathStep::Length | PathStep::Size | PathStep::Capacity) => {
+							return Vec::new();
+						}
+						Some(_) => drop(steps.remove(0)),
+						None => {}
+					}
+					let mut bases = Vec::new();
+					for &value in values {
+						match self.view(value) {
+							View::Spread(source) => {
+								let items = Step::Index(Identity::Unknown);
+								for place in self.evaluated_origins(source).places.clone() {
+									bases.push((self.places.child(place, items), source));
+								}
+							}
+							_ => bases
+								.extend(with(self.evaluated_origins(value).places.clone(), value)),
+						}
+					}
+					bases
+				}
+				Some(Argument::Receiver(callee)) => {
+					let Some(node) = argument_node(index as usize) else {
+						return Vec::new();
+					};
+					with(self.callee_receiver_places(*callee), node).collect()
+				}
+				Some(Argument::Given(node)) => {
+					with(self.evaluated_origins(*node).places.clone(), *node).collect()
+				}
+				_ => return Vec::new(),
+			},
 			PathRoot::SelfParam => {
 				let Some(node) = argument_node(0).or(receiver) else {
 					return Vec::new();
 				};
 				// `a.b.method()`: the receiver is `a.b`, not `a`
-				let place = match arguments.first() {
+				let places = match arguments.first() {
 					Some(Argument::Receiver(callee)) => self.callee_receiver_places(*callee),
 					_ => self.evaluated_origins(node).places.clone(),
 				};
-				(place, node)
+				with(places, node).collect()
 			}
 			PathRoot::ModuleValue(key) => {
 				let symbol = match self.module_values.get(&key) {
@@ -2938,17 +3011,17 @@ impl Walker<'_> {
 						None => return Vec::new(),
 					},
 				};
-				(self.symbol_places(symbol), receiver.unwrap_or(NodeId(0)))
+				with(self.symbol_places(symbol), receiver.unwrap_or(NodeId(0))).collect()
 			}
 			PathRoot::Requirement(index) => {
 				let provider = self.call_providers.get(index as usize).copied().flatten();
 				let places = self.mutated_requirement_places(call.0, call.1, provider);
-				(places, call.0)
+				with(places, call.0).collect()
 			}
 		};
 		bases
 			.into_iter()
-			.map(|base| {
+			.map(|(base, node)| {
 				let mut place = base;
 				for &step in &steps {
 					let step = match step {

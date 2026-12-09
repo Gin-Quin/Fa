@@ -49,6 +49,10 @@ function declaredImmutableSpread = () => {
 	let all = [Lists { text = [1], other = [2] }]
 	clearAll(...all) -- error: EFF007
 }
+function declaredSameValueTwice = () => {
+	mutable lists = Lists { text = [1], other = [2] }
+	clearAll(lists, lists) -- error: REF013
+}
 function lambdaVariadic = () throws IndexError => {
 	mutable lists = Lists { text = [1], other = [2] }
 	use first = try lists.other[0]
@@ -117,6 +121,7 @@ declaredSecondValue() catch _error => console.log("error")
 declaredSpread() catch _error => console.log("error")
 declaredImmutable()
 declaredImmutableSpread()
+declaredSameValueTwice()
 lambdaVariadic() catch _error => console.log("error")
 lambdaVariadicSpread() catch _error => console.log("error")
 lambdaVariadicImmutable()

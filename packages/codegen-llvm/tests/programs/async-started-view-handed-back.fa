@@ -22,3 +22,4 @@ async function escaping = (): String => {
 }
 console.log(await escaping())
 -- prints: launched 3 e1eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee!
+-- opt-level: 0

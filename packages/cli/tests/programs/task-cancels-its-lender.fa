@@ -71,7 +71,7 @@ async function factoryOwner = () => {
 	let task = await made
 	await sleep(100)
 	console.log("factory owner ends {values.length}")
-	await task
+	await task catch _ => console.log("factory task cancelled")
 }
 
 -- the borrower ends in the resume that cancels its lender

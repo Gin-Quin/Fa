@@ -1,0 +1,37 @@
+-- design/decisions.md, "variadic-items-only": the resources of items a callee
+-- replaces through a variadic parameter are destroyed once, the replaced
+-- ones at once, the new ones by the caller's owners; a callee that throws
+-- after changing an item leaves the change
+type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+type Holder = { resource: Resource, values: Array<Integer> }
+type Failure = Errors { Failed }
+function changeAll = (...all: Holder) mutates all => {
+	for holder in all {
+		holder.values.push(holder.resource.value)
+		holder.resource = Resource { value = holder.resource.value + 100 }
+	}
+}
+function changeThenFail = (...all: Holder) throws Failure mutates all => {
+	for holder in all {
+		holder.values.push(1)
+	}
+	throw Failure.Failed
+}
+function make = (value: Integer): Holder => Holder { resource = Resource { value = value }, values = [] }
+mutable first = make(1)
+mutable many = [make(2), make(3)]
+changeAll(first, many[0], many[1], make(4))
+console.log(first.resource.value, first.values.length, many[1].resource.value, many[1].values.length)
+changeThenFail(first, many[0]) catch _error => console.log("failed")
+console.log(first.values.length, many[0].values.length)
+-- prints: drop 1
+-- prints: drop 2
+-- prints: drop 3
+-- prints: drop 4
+-- prints: drop 104
+-- prints: 101 1 103 1
+-- prints: failed
+-- prints: 2 2
+-- prints: drop 102
+-- prints: drop 103
+-- prints: drop 101

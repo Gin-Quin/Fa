@@ -30,8 +30,21 @@ console.log(local(2))
 function pass = (callback: <U>(other: U) => String): String => attemptBoth(callback)
 console.log(pass(never))
 
+-- a generic function value that throws, given where more errors are allowed
+type Other = Errors { Missing }
+function attemptEither = (
+	callback: <U>(other: U, fail: Boolean) => String throws Failure | Other
+): String =>
+	(callback(3, false) catch _error => "caught") + (callback("s", true) catch _error => "caught")
+function sometimes = <U>(other: U, fail: Boolean): String throws Failure => {
+	if fail { throw Failure.Failed }
+	"s{other}"
+}
+console.log(attemptEither(sometimes))
+
 -- prints:
 -- n3ns
 -- ff3ffs
 -- ll3lls
 -- n3ns
+-- s3caught

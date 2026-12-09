@@ -78,6 +78,9 @@ enum ProducerKind {
 	Lambda,
 	/// A generic function declaration used as a value.
 	Declaration,
+	/// A generic function value of this type given where a type of the
+	/// class is expected (`adapt_function_errors`).
+	ErrorsAdapter(TypeId),
 }
 
 /// A maker of values of a class, and its table.
@@ -100,6 +103,10 @@ pub(crate) struct GenericValues<'ctx> {
 	classes: Vec<GenericClass>,
 	producers: Vec<Producer<'ctx>>,
 	keys: FxHashMap<ProducerKey, usize>,
+	/// The tables of `errors_adapter_table`, made producers by
+	/// `fill_generic_tables`: the placeholder, the file, the value's type
+	/// and the type it is given as.
+	adapters: std::cell::RefCell<Vec<(GlobalValue<'ctx>, FileId, TypeId, TypeId, NodeId)>>,
 }
 
 impl<'ctx> Lowering<'_, 'ctx> {
@@ -294,6 +301,42 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		});
 		self.generic_values.keys.insert(key, index);
 		index
+	}
+
+	/// Whether two generic function types are of the same class.
+	pub(crate) fn same_generic_class(&self, left: TypeId, right: TypeId) -> bool {
+		let module = self.session.module_id(self.file);
+		let mut merger = self.types().merger(Some(module));
+		let (left, right) = (merger.ty(left), merger.ty(right));
+		drop(merger);
+		let mut scratch = TypeStore::view(self.types().global());
+		left == right || crate::map_facts::same_function_class(&mut scratch, left, right)
+	}
+
+	/// The table of a generic function value of type `from` given as `to`,
+	/// of another class (wider errors): an entry per instance of `to`'s class,
+	/// adapting the value's entry for the same instance.
+	pub(crate) fn errors_adapter_table(
+		&self,
+		from: TypeId,
+		to: TypeId,
+		node: NodeId,
+	) -> Result<PointerValue<'ctx>, Error> {
+		if self.is_split() {
+			return Err(self.unsupported(
+				node.index(),
+				"a generic function value given where more errors are allowed (split build)",
+			));
+		}
+		let (from, to) = (self.concrete_type(from), self.concrete_type(to));
+		let placeholder =
+			self.module
+				.add_global(self.context.i8_type(), None, "fa.generic_table.adapter");
+		self.generic_values
+			.adapters
+			.borrow_mut()
+			.push((placeholder, self.file, from, to, node));
+		Ok(placeholder.as_pointer_value())
 	}
 
 	/// A type of this unit's view in the global store (shared by the units of
@@ -976,6 +1019,23 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	/// was made (it may need instances to lower, and other entries).
 	pub(crate) fn fill_generic_tables(&mut self) -> Result<bool, Error> {
 		let mut made = false;
+		for (placeholder, file, from, to, node) in self.generic_values.adapters.take() {
+			let current = self.file;
+			self.switch_file(file);
+			let class = self.generic_class(to);
+			self.switch_file(current);
+			self.generic_values.producers.push(Producer {
+				class,
+				file,
+				node,
+				kind: ProducerKind::ErrorsAdapter(from),
+				bindings: FxHashMap::default(),
+				types: FxHashMap::default(),
+				methods: Vec::new(),
+				placeholder,
+				entries: Vec::new(),
+			});
+		}
 		for producer in 0..self.generic_values.producers.len() {
 			loop {
 				let (class, done) = {
@@ -1037,6 +1097,23 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		types: &[TypeId],
 		methods: &[GenericMethod],
 	) -> Result<PointerValue<'ctx>, Error> {
+		if let ProducerKind::ErrorsAdapter(from) = kind {
+			let class = self.generic_class(from);
+			let index = self.class_instance(
+				class,
+				reprs.to_vec(),
+				types.to_vec(),
+				methods.to_vec(),
+				node,
+			)?;
+			let instance = self.instantiate_generic(from, types);
+			let (params, ret, throws) = self.value_signature(instance, node)?;
+			let key = format!("generic.{from:?}.{index}");
+			let adapter =
+				self.function_errors_adapter(&key, instance, &params, ret, throws, Some(index))?;
+			let pointer = adapter.as_global_value().as_pointer_value();
+			return Ok(self.value_entries(pointer, self.pointer_type().const_null()));
+		}
 		let generics = match self.generic_functions.get(&node) {
 			Some(info) => info.generics.clone(),
 			None => return Err(self.unsupported(node.index(), "this generic function value")),

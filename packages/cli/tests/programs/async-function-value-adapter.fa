@@ -1,0 +1,100 @@
+-- An async function value given as an async function type of another
+-- representation (more errors, a wider result) is awaited as a direct call
+-- of the value: it waits for the task it is given
+
+type Failure = Errors { Failed }
+async function work = (count: Integer): Integer => {
+	await Task.yield()
+	count * 2
+}
+async function wait = (task: Task<Integer>, more: Integer): Integer =>
+	((await task) catch _error => 0) + more
+
+-- more errors
+async function throwing = (
+	callback: async (task: Task<Integer>, more: Integer) => Integer throws Failure,
+): String => {
+	let first = (await callback(start work(2), 10)) catch _error => 0
+	"{first}"
+}
+console.log(await throwing(wait))
+
+-- a wider result
+async function wider = (
+	callback: async (task: Task<Integer>, more: Integer) => Integer?,
+): String => {
+	let first = await callback(start work(3), 10)
+	"{first}"
+}
+console.log(await wider(wait))
+
+-- started, then awaited
+async function started = (
+	callback: async (task: Task<Integer>, more: Integer) => Integer?,
+): String => {
+	let given = start work(4)
+	let task = start callback(given, 10)
+	console.log("started")
+	"{await task}"
+}
+console.log(await started(wait))
+
+-- a wider parameter, started
+async function describe = (value: String | Integer): String => {
+	await Task.yield()
+	"value {value}"
+}
+async function narrower = (callback: async (value: Integer) => String?): String => {
+	let task = start callback(5)
+	console.log("narrower")
+	"{await task}"
+}
+console.log(await narrower(describe))
+
+-- a union parameter, started with a value of one of its members
+async function union = (callback: async (value: String | Integer) => String?): String => {
+	let number = 6
+	let task = start callback(number)
+	let other = start callback(7)
+	"{await task} {await other}"
+}
+console.log(await union(describe))
+
+-- a generic value, given as a type with more errors
+async function same = <Item>(item: Item): Item => {
+	await Task.yield()
+	item
+}
+async function generic = (callback: async <Item>(item: Item) => Item throws Failure): String => {
+	let first = (await callback(3)) catch _error => 0
+	let second = (await callback("s")) catch _error => "e"
+	"{first}{second}"
+}
+console.log(await generic(same))
+
+-- started through an adapter, the task outlives the converted value
+async function launch = (callback: async (count: Integer) => Integer?): Task<Integer?> => {
+	await Task.yield()
+	start callback(4)
+}
+async function escaping = (): String => {
+	let task = await launch(work)
+	let seed = 7
+	let noise = [
+		"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa{seed}",
+		"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb{seed}",
+		"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee{seed}",
+	]
+	"launched {noise.length} {await task}"
+}
+console.log(await escaping())
+
+-- prints: 14
+-- prints: 16
+-- prints: started
+-- prints: 18
+-- prints: narrower
+-- prints: value 5
+-- prints: value 6 value 7
+-- prints: 3s
+-- prints: launched 3 8

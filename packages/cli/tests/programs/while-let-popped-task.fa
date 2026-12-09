@@ -109,16 +109,15 @@ await taken()
 texts()
 console.log("end")
 
--- prints:
--- popped 50
--- popped 50
--- cancelled
--- cancelled
--- left
--- broken after 50
--- 1 left
--- taken 50
--- taken 50
--- kept 80
--- viewed 40
--- end
+-- prints: popped 50
+-- prints: popped 50
+-- prints: cancelled
+-- prints: cancelled
+-- prints: left
+-- prints: broken after 50
+-- prints: 1 left
+-- prints: taken 50
+-- prints: taken 50
+-- prints: kept 80
+-- prints: viewed 40
+-- prints: end

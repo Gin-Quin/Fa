@@ -20,7 +20,7 @@ use crate::check::Walker;
 use crate::check::copied_params::note_params;
 use crate::check::objects::MemberKind;
 use crate::diagnostics::codes::types::CL030;
-use crate::ids::{NodeId, PlaceId, TypeId};
+use crate::ids::{NodeId, PlaceId, SymbolId, TypeId};
 use crate::symbols::Resolution;
 use crate::syntax::{self, View};
 use crate::types::{IntStorage, TypeFlags, TypeKind};
@@ -71,6 +71,34 @@ impl Walker<'_> {
 		let builtin = crate::builtins::by_path(&format!("Iterator#{text}"))?;
 		self.set_resolution(member, Resolution::Builtin(builtin));
 		Some((ty, MemberKind::Builtin))
+	}
+
+	/// The read of a local naming an iterator uses the iterator up (decided
+	/// by the lead, 2026-12-09, `control-flow/loops.md`): a later read is
+	/// `MEM002` (`check_consumed`). The target of an assignment is written,
+	/// not read; a local of an enclosing function is not this body's.
+	pub(crate) fn consume_iterator(&mut self, n: NodeId) {
+		let Resolution::Local(symbol) = self.a.resolution(n) else {
+			return;
+		};
+		let assigned = self.parent(n).is_some_and(
+			|parent| matches!(self.view(parent), View::Assignment { target, .. } if target == n),
+		);
+		if !self.body.flow.reachable
+			|| assigned
+			|| !self.is_iterator_local(symbol)
+			|| self.is_outer_value(symbol)
+			|| (self.body.flow.consumed.iter()).any(|&(other, _)| other == symbol)
+		{
+			return;
+		}
+		self.body.flow.consumed.push((symbol, n));
+	}
+
+	/// Whether a local holds an iterator.
+	pub(crate) fn is_iterator_local(&self, symbol: SymbolId) -> bool {
+		let ty = self.a.symbols.symbol(symbol).ty;
+		matches!(self.s.types.kind(ty), TypeKind::Iterator(..))
 	}
 
 	/// `values()` (and `keys()` of a map): `() => Iterator(item)`.

@@ -1,0 +1,27 @@
+-- A flush point keeps the references that no `watch` block can change: one
+-- below a plain local, one to a whole `state` value (its facts go, not the
+-- reference), and one declared after the flush.
+state names = ["a long enough name to live on the heap", "second"]
+state trigger = 0
+watch {
+	if trigger > 0 {
+		names.clear()
+	}
+}
+export function = () => {
+	mutable words = ["a word", "another word"]
+	use word = words[1]
+	use list = names
+	trigger = 1
+	console.log("word {word.length}")
+	console.log("list {list.length}")
+	names.push("a name pushed after the flush")
+	if names.length < 1 {
+		return
+	}
+	use first = names[0]
+	console.log("first {first.length}")
+}
+-- prints: word 12
+-- prints: list 0
+-- prints: first 29

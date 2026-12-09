@@ -1,0 +1,59 @@
+-- A flush point is a call that may change every reactive place: a
+-- reference below a `state` value, or below a module-level value a `watch`
+-- block may write, doesn't survive it (the `watch` block clears `names`
+-- after `trigger = 1`).
+state names = ["a long enough name to live on the heap", "second"]
+mutable labels = ["a long enough label to live on the heap"]
+state trigger = 0
+watch {
+	if trigger > 0 {
+		names.clear()
+		labels.clear()
+	}
+}
+export function = () => {
+	if names.length < 2 {
+		return
+	}
+	use first = names[0]
+	trigger = 1
+	console.log("first {first.length}") -- error: REF001
+}
+
+function moduleValue = () mutates trigger => {
+	if labels.length < 1 {
+		return
+	}
+	use label = labels[0]
+	trigger = 2
+	console.log("label {label.length}") -- error: REF001
+}
+
+-- A local `state` value, across a statement that writes it.
+function local = () => {
+	state values = ["a long enough name to live on the heap"]
+	state limit = 0
+	watch { if limit > 0 { values.clear() } }
+	if values.length < 1 {
+		return
+	}
+	use first = values[0]
+	limit = 1
+	console.log("first {first.length}") -- error: REF001
+}
+
+-- The declaration of a `watch` block runs it at once.
+function declared = () => {
+	state values = ["a long enough name to live on the heap"]
+	use first = values[0]
+	watch { values.clear() }
+	console.log("first {first.length}") -- error: REF001
+}
+
+-- An `await` is a flush point too.
+async function afterAwait = () => {
+	state values = ["a long enough name to live on the heap"]
+	use first = values[0]
+	await std.time.sleep(1)
+	console.log("first {first.length}") -- error: REF001
+}

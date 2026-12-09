@@ -1270,6 +1270,29 @@ export function* faFilterMade(values, keep, drop) {
 	}
 }
 
+// @fa-helper faFindMade
+/**
+ * `find` of the values a `map` made: those `holds` refuses (or fails on)
+ * are destroyed (`drop`), the first it accepts is returned to its caller.
+ * @template T
+ * @param {Iterable<T>} values
+ * @param {(value: T) => boolean} holds
+ * @param {(value: T) => void} drop
+ * @returns {T | undefined}
+ */
+export function faFindMade(values, holds, drop) {
+	for (const value of values) {
+		let found = false;
+		try {
+			found = holds(value);
+		} finally {
+			if (!found) drop(value);
+		}
+		if (found) return value;
+	}
+	return undefined;
+}
+
 // @fa-helper faToArray
 /**
  * The values of an iterator that makes them, in a new array: when reading

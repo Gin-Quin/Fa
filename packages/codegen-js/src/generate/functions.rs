@@ -1644,8 +1644,8 @@ impl Generator<'_> {
 		}
 		// the values a `map` made: destroyed where the chain drops them
 		let made = match path {
-			"Iterator#filter" | "Iterator#map" | "Iterator#some" | "Iterator#every"
-			| "Iterator#reduce" | "Iterator#toArray" => self
+			"Iterator#filter" | "Iterator#map" | "Iterator#find" | "Iterator#some"
+			| "Iterator#every" | "Iterator#reduce" | "Iterator#toArray" => self
 				.receiver_node(callee)
 				.and_then(|receiver| self.made_items_drop(receiver)),
 			"Array#map" => match self.types.kind(self.type_of(n)) {
@@ -1657,6 +1657,7 @@ impl Generator<'_> {
 		if let Some(drop) = made {
 			return match path {
 				"Iterator#filter" => helper(self, "faFilterMade", vec![callback(self, 0, 1), drop]),
+				"Iterator#find" => helper(self, "faFindMade", vec![callback(self, 0, 1), drop]),
 				// each value lent to the callback, destroyed at the end of its round
 				"Iterator#map" | "Iterator#some" | "Iterator#every" | "Iterator#reduce" => {
 					let held = self.helper("faHeld");

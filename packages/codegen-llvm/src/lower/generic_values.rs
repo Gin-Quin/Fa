@@ -31,6 +31,8 @@
 //! modules define their entries (`fa.gv.entry.…`), and the entry object
 //! defines the tables and the indices (`units.rs`).
 
+use std::cell::RefCell;
+
 use fa_analyzer::analysis::GenericMethod;
 use fa_analyzer::ids::{FileId, NodeId, ParamId, TypeId};
 use fa_analyzer::types::{Bindings, TypeKind, TypeStore};
@@ -54,7 +56,7 @@ type ProducerKey = (
 	Vec<(ParamId, GenericMethod)>,
 );
 
-/// A table of `errors_adapter_table`: its placeholder, the file, the value's
+/// A table of `class_adapter_table`: its placeholder, the file, the value's
 /// type and the type it is given as, the node.
 type AdapterRequest<'ctx> = (GlobalValue<'ctx>, FileId, TypeId, TypeId, NodeId);
 
@@ -82,8 +84,9 @@ enum ProducerKind {
 	Lambda,
 	/// A generic function declaration used as a value.
 	Declaration,
-	/// A generic function value of this type given as one of the class.
-	ErrorsAdapter(TypeId),
+	/// A generic function value of the first type given as the second, of
+	/// the class.
+	ClassAdapter(TypeId, TypeId),
 }
 
 /// A maker of values of a class, and its table.
@@ -106,8 +109,8 @@ pub(crate) struct GenericValues<'ctx> {
 	classes: Vec<GenericClass>,
 	producers: Vec<Producer<'ctx>>,
 	keys: FxHashMap<ProducerKey, usize>,
-	/// The tables of `errors_adapter_table`, not yet producers.
-	adapters: std::cell::RefCell<Vec<AdapterRequest<'ctx>>>,
+	/// The tables of `class_adapter_table`, not yet producers.
+	adapters: RefCell<Vec<AdapterRequest<'ctx>>>,
 }
 
 impl<'ctx> Lowering<'_, 'ctx> {
@@ -315,14 +318,14 @@ impl<'ctx> Lowering<'_, 'ctx> {
 
 	/// The table of a generic function value of type `from` given as `to`, of
 	/// another class: a producer made and filled by `fill_generic_tables`.
-	pub(crate) fn errors_adapter_table(
+	pub(crate) fn class_adapter_table(
 		&self,
 		from: TypeId,
 		to: TypeId,
 		node: NodeId,
 	) -> Result<PointerValue<'ctx>, Error> {
 		if self.is_split() {
-			let what = "a generic function value given where more errors are allowed (split build)";
+			let what = "a generic function value given as a generic function type of another class (split build)";
 			return Err(self.unsupported(node.index(), what));
 		}
 		let table = self
@@ -1023,7 +1026,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				class,
 				file,
 				node,
-				kind: ProducerKind::ErrorsAdapter(from),
+				kind: ProducerKind::ClassAdapter(from, to),
 				bindings: FxHashMap::default(),
 				types: FxHashMap::default(),
 				methods: Vec::new(),
@@ -1092,7 +1095,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		types: &[TypeId],
 		methods: &[GenericMethod],
 	) -> Result<PointerValue<'ctx>, Error> {
-		if let ProducerKind::ErrorsAdapter(from) = kind {
+		if let ProducerKind::ClassAdapter(from, to) = kind {
 			let class = self.generic_class(from);
 			let index = self.class_instance(
 				class,
@@ -1103,9 +1106,17 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			)?;
 			let instance = self.instantiate_generic(from, types);
 			let (params, ret, throws) = self.value_signature(instance, node)?;
-			let key = format!("generic.{class}.{index}");
-			let adapter =
-				self.function_errors_adapter(&key, instance, &params, ret, throws, Some(index))?;
+			let given = self.instantiate_generic(to, types);
+			let conventions = (throws, self.value_signature(given, node)?.2);
+			let key = format!("generic.{class}.{index}.{}", conventions.1);
+			let adapter = self.function_errors_adapter(
+				&key,
+				instance,
+				&params,
+				ret,
+				conventions,
+				Some(index),
+			)?;
 			let entry = adapter.as_global_value().as_pointer_value();
 			return Ok(self.value_entries(entry, self.pointer_type().const_null()));
 		}

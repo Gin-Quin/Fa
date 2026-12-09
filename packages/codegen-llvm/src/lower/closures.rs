@@ -999,7 +999,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	/// and which returns its result with no error. A value whose type throws
 	/// too keeps its convention: the same pair. A generic function value
 	/// given as a type of another class gets a table of adapters of its
-	/// entries (`errors_adapter_table`).
+	/// entries (`class_adapter_table`).
 	pub(crate) fn adapt_function_errors(
 		&self,
 		value: Val<'ctx>,
@@ -1040,13 +1040,13 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let entry = match signature {
 			Some((params, ret)) => {
 				let adapter =
-					self.function_errors_adapter(&key, from, &params, ret, false, None)?;
+					self.function_errors_adapter(&key, from, &params, ret, (false, true), None)?;
 				self.value_entries(
 					adapter.as_global_value().as_pointer_value(),
 					self.pointer_type().const_null(),
 				)
 			}
-			None => self.errors_adapter_table(from, to, at)?,
+			None => self.class_adapter_table(from, to, at)?,
 		};
 		let (drop, copy) = self.adapter_environment_functions(&key, from, environment_type)?;
 		// the environment: its drop, its copy, a copy of the value
@@ -1073,14 +1073,15 @@ impl<'ctx> Lowering<'_, 'ctx> {
 
 	/// The adapter of [`Lowering::adapt_function_errors`]: calls the closure
 	/// its environment holds (its table's entry at `index` for a generic
-	/// one), returns `{ value, null }`, or its result when it `throws` too.
+	/// one), returns `{ value, null }`, or its result when the closure and
+	/// the type it is given as (`throws`: theirs) have the same convention.
 	pub(crate) fn function_errors_adapter(
 		&self,
 		key: &str,
 		ty: TypeId,
 		params: &[Repr],
 		ret: Repr,
-		throws: bool,
+		(throws, given_throws): (bool, bool),
 		index: Option<usize>,
 	) -> Result<FunctionValue<'ctx>, Error> {
 		let name = format!("fa.adapt_errors.{key}");
@@ -1092,7 +1093,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let inner_type = self.indirect_reference_type(ty, params, ret, throws);
 		let function = self.module.add_function(
 			&name,
-			self.indirect_reference_type(ty, params, ret, true),
+			self.indirect_reference_type(ty, params, ret, given_throws),
 			Some(Linkage::Internal),
 		);
 		function.set_call_conventions(FAST_CALLING_CONVENTION);
@@ -1128,13 +1129,13 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		// only the error is returned (`return_destinations.rs`)
 		let return_slot = self.uses_return_slot(ret);
 		if return_slot {
-			self.add_return_slot_attribute(function, ret, true, 1);
+			self.add_return_slot_attribute(function, ret, given_throws, 1);
 			self.add_return_slot_call_attribute(call, ret, throws, 1);
 		}
 		let null = pointer.const_null();
-		if throws {
-			let result = call.try_as_basic_value().basic().expect("an error");
-			builder.build_return(Some(&result))?;
+		if throws == given_throws {
+			let result = call.try_as_basic_value().basic();
+			builder.build_return(result.as_ref().map(|result| result as _))?;
 		} else if ret.has_value() && !return_slot {
 			let pair_type = self
 				.context

@@ -42,9 +42,17 @@ function sometimes = <U>(other: U, fail: Boolean): String throws Failure => {
 }
 console.log(attemptEither(sometimes))
 
+-- given as a type of another class adding no error: a parameter of the same
+-- representation and another type
+function loose = <U>(other: U, more: Integer): String => "n{other}{more}"
+function narrower = (callback: <U>(other: U, more: Integer<min = 0>) => String): String =>
+	"{callback(3, 1)}{callback("s", 2)}"
+console.log(narrower(loose))
+
 -- prints:
 -- n3ns
 -- ff3ffs
 -- ll3lls
 -- n3ns
 -- s3caught
+-- n31ns2

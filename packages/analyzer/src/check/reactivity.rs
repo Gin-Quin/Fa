@@ -238,6 +238,14 @@ impl Walker<'_> {
 				if self.a.function(self.strip_groups(*value)).is_none()
 					&& matches!(self.s.types.kind(self.type_of(*value)), TypeKind::Function(_)))
 		};
+		// a function of another file or of C runs this file's blocks only
+		// through the function values it is given
+		let View::Call { callee, .. } = self.view(n) else {
+			return;
+		};
+		let proxy = |symbol| self.proxy_decl(symbol).is_some();
+		let elsewhere =
+			self.a.extern_calls.contains_key(&n) || self.root_symbol(callee).is_some_and(proxy);
 		let (lambda, flushes) = match info.callee {
 			Callee::Function(declaration) => {
 				let lambda = self.a.functions.get(&declaration).map(|info| info.lambda);
@@ -245,7 +253,7 @@ impl Walker<'_> {
 				let walking = self.walking_functions.contains(&declaration);
 				(lambda, declares || walking && in_function)
 			}
-			Callee::Value if !self.declared_elsewhere(n) => (None, in_function),
+			Callee::Value if !elsewhere => (None, in_function),
 			Callee::Value | Callee::Builtin(_) => {
 				(None, in_function && info.arguments.iter().any(given_value))
 			}
@@ -255,16 +263,6 @@ impl Walker<'_> {
 			let itself = (self.body.functions.last()).is_some_and(|cx| Some(cx.node) == lambda);
 			self.flush_point(n, !itself);
 		}
-	}
-
-	/// Whether call `n` calls a function declared in another file or in C,
-	/// which runs this file's blocks only through the function values it is given.
-	fn declared_elsewhere(&self, n: NodeId) -> bool {
-		let View::Call { callee, .. } = self.view(n) else {
-			return false;
-		};
-		let elsewhere = |symbol| self.proxy_decl(symbol).is_some();
-		self.a.extern_calls.contains_key(&n) || self.root_symbol(callee).is_some_and(elsewhere)
 	}
 
 	/// The `watch` blocks may run at `n`: the facts they may change end, the

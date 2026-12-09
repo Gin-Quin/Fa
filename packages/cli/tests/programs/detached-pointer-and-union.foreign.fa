@@ -1,0 +1,29 @@
+-- design/decisions.md, "js-detached-arguments": a detached task given a
+-- temporary or moved resource through a by-value or union parameter
+-- destroys it once when it ends, on every engine at the same moment
+type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+async function one = (resource: Resource): Void => {
+	await Task.yield()
+	console.log("one", resource.value)
+}
+async function either = (value: Resource | Integer): Void => {
+	await Task.yield()
+	if value is Resource { console.log("either", value.value) }
+}
+function begin = () => {
+	start one(Resource { value = 1 })
+	let moved = Resource { value = 2 }
+	start one(moved)
+	start either(Resource { value = 3 })
+}
+begin()
+await Task.yield()
+await Task.yield()
+console.log("end")
+-- prints: one 1
+-- prints: drop 1
+-- prints: one 2
+-- prints: drop 2
+-- prints: either 3
+-- prints: drop 3
+-- prints: end

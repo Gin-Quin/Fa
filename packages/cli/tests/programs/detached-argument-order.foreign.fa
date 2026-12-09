@@ -1,0 +1,57 @@
+-- design/decisions.md, "js-detached-arguments" (review 1): a detached task
+-- destroys what it took in the reverse order of the parameters, a
+-- variadic's elements in order, the receiver last, as natively
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+	async function among = (self, first: Resource, second: Resource): Void => {
+		await Task.yield()
+		console.log("with", self.value, first.value, second.value)
+	}
+}
+async function three = (first: Resource, second: Resource, third: Resource): Void => {
+	await Task.yield()
+	console.log("three", first.value, second.value, third.value)
+}
+async function rest = (first: Resource, ...others: Resource): Void => {
+	await Task.yield()
+	console.log("rest", first.value, others.length)
+}
+function make = (value: Integer): Resource => Resource { value }
+function begin = () => {
+	start three(third = Resource { value = 3 }, first = Resource { value = 1 }, second = Resource { value = 2 })
+	start Resource { value = 10 }.among(Resource { value = 11 }, Resource { value = 12 })
+	start Resource { value = 20 }.among(second = Resource { value = 22 }, first = Resource { value = 21 })
+	start rest(Resource { value = 30 }, Resource { value = 31 }, Resource { value = 32 })
+
+	start rest(make(50), make(51))
+	start make(60).among(make(61), make(62))
+}
+begin()
+await Task.yield()
+await Task.yield()
+console.log("end")
+-- prints: three 1 2 3
+-- prints: drop 3
+-- prints: drop 2
+-- prints: drop 1
+-- prints: with 10 11 12
+-- prints: drop 12
+-- prints: drop 11
+-- prints: drop 10
+-- prints: with 20 21 22
+-- prints: drop 22
+-- prints: drop 21
+-- prints: drop 20
+-- prints: rest 30 2
+-- prints: drop 31
+-- prints: drop 32
+-- prints: drop 30
+-- prints: rest 50 1
+-- prints: drop 51
+-- prints: drop 50
+-- prints: with 60 61 62
+-- prints: drop 62
+-- prints: drop 61
+-- prints: drop 60
+-- prints: end

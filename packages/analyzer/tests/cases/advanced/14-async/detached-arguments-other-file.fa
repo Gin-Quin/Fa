@@ -1,0 +1,45 @@
+-- design/decisions.md, "js-detached-arguments" (review 2): a detached task
+-- started on a function or a method of another file destroys what it took
+-- when it ends, at the same moment as natively (the task's body takes them)
+-- file: main.fa
+async function local = (resource: Resource): Void => {
+	await Task.yield()
+	console.log("local", resource.value)
+}
+async function launch = (): Void => {
+	start shown(Resource { value = 1 })
+	start local(Resource { value = 2 })
+	start Resource { value = 3 }.show()
+	start shown(Resource { value = 4 })
+	await Task.yield()
+	await Task.yield()
+	console.log("launched")
+}
+await launch()
+console.log("end")
+-- prints: shown 1
+-- prints: drop 1
+-- prints: local 2
+-- prints: drop 2
+-- prints: show 3
+-- prints: drop 3
+-- prints: shown 4
+-- prints: drop 4
+-- prints: launched
+-- prints: end
+
+-- file: shown.fa
+export async function = (resource: Resource): Void => {
+	await Task.yield()
+	console.log("shown", resource.value)
+}
+
+-- file: Resource.foreign.fa
+export type = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+	async function show = (self): Void => {
+		await Task.yield()
+		console.log("show", self.value)
+	}
+}

@@ -1,0 +1,37 @@
+-- design/decisions.md, "js-detached-arguments" (review 2): tasks started
+-- through a function value (a declaration's, a lambda's) destroy what they
+-- took when each ends, interleaved with the other tasks as natively
+type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+async function shown = (resource: Resource): Void => {
+	await Task.yield()
+	console.log("value", resource.value)
+}
+async function launch = (run: async (Resource) => Void): Void => {
+	start run(Resource { value = 1 })
+	start run(Resource { value = 2 })
+	start run(Resource { value = 4 })
+	await Task.yield()
+	await Task.yield()
+	console.log("launched")
+}
+await launch(shown)
+await launch(async (resource: Resource) => {
+	await Task.yield()
+	console.log("lambda", resource.value)
+})
+console.log("end")
+-- prints: value 1
+-- prints: drop 1
+-- prints: value 2
+-- prints: drop 2
+-- prints: value 4
+-- prints: drop 4
+-- prints: launched
+-- prints: lambda 1
+-- prints: drop 1
+-- prints: lambda 2
+-- prints: drop 2
+-- prints: lambda 4
+-- prints: drop 4
+-- prints: launched
+-- prints: end

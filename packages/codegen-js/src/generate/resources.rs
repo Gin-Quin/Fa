@@ -247,7 +247,7 @@ impl Generator<'_> {
 		}
 	}
 
-	fn may_hold_resource(&self, ty: TypeId) -> bool {
+	pub(crate) fn may_hold_resource(&self, ty: TypeId) -> bool {
 		self.types.contains_resource(ty) || self.types.flags(ty).contains(TypeFlags::HAS_PARAM)
 	}
 
@@ -786,6 +786,16 @@ impl Generator<'_> {
 			View::Access { target, members } if members.len() == 1 => self.strip_groups(target),
 			_ => return (receiver, None),
 		};
+		// a detached task takes its receiver (`detached_argument`)
+		let detached = self
+			.tasks
+			.detached_call
+			.and_then(|call| self.detached_receiver(call));
+		if detached.is_some_and(|(node, whole)| {
+			whole && self.strip_groups(node) == target && !self.is_worker(node)
+		}) {
+			return (receiver, None);
+		}
 		if !matches!(
 			self.view(target),
 			View::Call { .. } | View::TypedObject { .. } | View::Object { .. } | View::Tuple { .. }

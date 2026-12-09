@@ -1,0 +1,55 @@
+-- design/decisions.md, "js-detached-arguments": a resource given to a
+-- detached task through a parameter that can't hold one (a structural
+-- view) is converted: the statement destroys it, as natively, and a call
+-- the task awaits never destroys it; a type parameter takes it
+type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+type Plain = { value: Integer }
+async function inner = (resource: Resource): Void => {
+	await Task.yield()
+	console.log("inner", resource.value)
+}
+async function nested = (plain: Plain): Void => {
+	await inner(Resource { value = 9 })
+	await Task.yield()
+	console.log("nested", plain.value)
+}
+async function outer = (plain: Plain): Void => {
+	await Task.yield()
+	console.log("outer", plain.value)
+}
+async function generic = <Item>(_item: Item): Void => {
+	await Task.yield()
+	console.log("generic")
+}
+function temporary = () => {
+	start nested(Resource { value = 1 })
+	console.log("begun")
+}
+function named = () => {
+	let named = Resource { value = 2 }
+	start outer(named)
+	start generic(Resource { value = 3 })
+	console.log("named")
+}
+temporary()
+await Task.yield()
+await Task.yield()
+await Task.yield()
+await Task.yield()
+named()
+await Task.yield()
+await Task.yield()
+await Task.yield()
+await Task.yield()
+console.log("end")
+-- prints: drop 1
+-- prints: begun
+-- prints: inner 9
+-- prints: drop 9
+-- prints: nested 1
+-- prints: drop 2
+-- prints: named
+-- prints: outer 2
+-- prints: generic
+-- prints: drop 3
+-- prints: end

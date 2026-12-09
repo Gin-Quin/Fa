@@ -183,6 +183,10 @@ export class FaTask {
 		this.children = null;
 		/** @type {boolean} */
 		this.detached = false;
+		/** @type {(() => void) | null} destroys the arguments a detached task took */
+		this.drop = null;
+		/** @type {boolean} whether its body takes `drop` (`faTakeDrop`): it is marked `faTakes` */
+		this.bodyDrops = false;
 		/** @type {string} what it waits on (for the deadlock message) */
 		this.where = "";
 		if (parent !== null) {
@@ -215,6 +219,11 @@ export function faWhenDone(task, callback) {
  */
 export function faEnd(task) {
 	task.wake = null;
+	const drop = task.drop;
+	if (drop !== null) {
+		task.drop = null;
+		drop();
+	}
 	if (task.children !== null) {
 		const children = task.children;
 		task.children = null;
@@ -380,6 +389,7 @@ export function faRunTask(task, body, args, withTask) {
  */
 export function faStart(parent, body, ...args) {
 	const task = new FaTask(parent);
+	task.bodyDrops = /** @type {any} */ (body).faTakes === true;
 	queueMicrotask(() => faRunTask(task, body, args, true));
 	return task;
 }
@@ -466,11 +476,15 @@ export function faStartDynamic(asyncBody, syncBody, ...args) {
  * @template {Function} F
  * @param {F} sync
  * @param {Function} instance the async instance, taking the task first
+ * @param {boolean} [takes] whether, started detached, it takes what its task took (`faStart`)
  * @returns {F}
  */
-export function faAsyncValue(sync, instance) {
+export function faAsyncValue(sync, instance, takes = false) {
 	const value = /** @type {any} */ (sync);
 	value.$async = instance;
+	if (takes) {
+		/** @type {any} */ (instance).faTakes = true;
+	}
 	return sync;
 }
 
@@ -497,7 +511,11 @@ export function faAsyncOnlyValue(instance) {
 export function faBindGenerics(functionValue, ...capabilities) {
 	const bound = functionValue.bind(undefined, ...capabilities);
 	return functionValue.$async
-		? faAsyncValue(bound, (task, ...args) => functionValue.$async(task, ...capabilities, ...args))
+		? faAsyncValue(
+				bound,
+				(task, ...args) => functionValue.$async(task, ...capabilities, ...args),
+				functionValue.$async.faTakes,
+			)
 		: bound;
 }
 
@@ -546,17 +564,52 @@ export function faStartValueDynamic(f, ...args) {
 // @fa-helper faDetach deps: faSched
 /**
  * A detached task (a `start` statement): no scope owns it, and the program
- * waits for it before exiting.
+ * waits for it before exiting. It owns the arguments it took, destroyed
+ * when it ends (at once if it has): by its body when `bodyDrops` (the first
+ * call of the task, `faTakeDrop`), else in `faEnd`.
  * @param {FaTask} task
+ * @param {Array<[(value: any) => void, any]>} [taken] each destroy and its value, in order
  * @returns {void}
  */
-export function faDetach(task) {
+export function faDetach(task, taken) {
 	task.parent?.children?.delete(task);
 	task.parent = null;
 	if (task.state === 0 && !task.detached) {
 		task.detached = true;
 		faSched.live += 1;
 	}
+	if (taken === undefined) {
+		return;
+	}
+	const drop = () => {
+		for (const [destroy, value] of taken) {
+			destroy(value);
+		}
+	};
+	if (task.state === 0) {
+		task.drop = drop;
+	} else {
+		drop();
+	}
+}
+
+// @fa-helper faTakeDrop
+/**
+ * The destroys of the arguments a detached task took (`faDetach`), taken by
+ * the first call of its body when that body is marked `faTakes` (`faStart`
+ * sets `bodyDrops`): it runs them when it ends, as natively. `null` for
+ * every other call, so an awaited call never takes them.
+ * @param {FaTask} task
+ * @returns {(() => void) | null}
+ */
+export function faTakeDrop(task) {
+	if (!task.bodyDrops) {
+		return null;
+	}
+	const drop = task.drop;
+	task.drop = null;
+	task.bodyDrops = false;
+	return drop;
 }
 
 // @fa-helper faResult deps: Cancelled

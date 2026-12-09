@@ -401,6 +401,13 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					arguments.push(self.context.bool_type().const_zero().into());
 				}
 				Argument::Variadic(values) => {
+					// a variadic parameter the callee changes takes its array by
+					// pointer: refused until the items are written back
+					// (design/todo.md)
+					if by_pointer.get(position) == Some(&true) {
+						let what = "changing values through a variadic parameter";
+						return Err(self.unsupported(node.index(), what));
+					}
 					let Some(array) =
 						self.variadic_array(repr, values, node, consumed || detached)?
 					else {

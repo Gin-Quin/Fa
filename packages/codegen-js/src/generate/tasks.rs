@@ -1069,7 +1069,7 @@ impl Generator<'_> {
 		}
 		let info = self.analysis.starts.get(&n).cloned();
 		let detached = info.as_ref().is_some_and(|info| info.detached);
-		let mut drops = Vec::new();
+		let taken = self.tasks.detached_drops.len();
 		let task = match info.as_ref().and_then(|info| info.block) {
 			Some(block) => {
 				// the module-level values (the top level's too) are read, not
@@ -1091,24 +1091,23 @@ impl Generator<'_> {
 				let call = self.strip_groups(operand);
 				let saved =
 					std::mem::replace(&mut self.tasks.detached_call, detached.then_some(call));
-				let saved_drops = std::mem::take(&mut self.tasks.detached_drops);
 				let task = self.start_call(operand);
 				self.tasks.detached_call = saved;
-				drops = std::mem::replace(&mut self.tasks.detached_drops, saved_drops);
 				task
 			}
 		};
-		// the task destroys what it took when it ends (a blocking start's
-		// task has ended: at once)
-		let async_mode = matches!(self.mode(), Mode::Async { .. } | Mode::Dynamic);
-		if detached && (async_mode || !drops.is_empty()) {
-			let helper = self.helper("faDetach");
+		// the task destroys what it took when it ends (a blocking start's has
+		// ended: at once), in the reverse order of the parameters (a
+		// variadic's elements in order), the receiver last
+		let mut drops = self.tasks.detached_drops.split_off(taken);
+		drops.sort_by(|(a, _), (b, _)| b.cmp(a));
+		let drops: Vec<String> = drops.into_iter().map(|(_, drop)| drop).collect();
+		if detached
+			&& (matches!(self.mode(), Mode::Async { .. } | Mode::Dynamic) || !drops.is_empty())
+		{
 			let mut arguments = vec![task.text];
-			if !drops.is_empty() {
-				let drops: Vec<String> = drops.into_iter().map(|(_, drop)| drop).collect();
-				arguments.push(format!("[{}]", drops.join(", ")));
-			}
-			return js::call(helper, &arguments);
+			arguments.extend((!drops.is_empty()).then(|| format!("[{}]", drops.join(", "))));
+			return js::call(self.helper("faDetach"), &arguments);
 		}
 		task
 	}

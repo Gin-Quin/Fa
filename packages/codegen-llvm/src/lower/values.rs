@@ -930,8 +930,19 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		if let Repr::Rec(target) = value.repr
 			&& !matches!(to, Repr::Optional(_))
 		{
-			// the value the edge holds (a view of it)
+			// the value the edge holds: a view of it, or the value of a
+			// temporary edge, its block freed without it
 			let unfolded = self.unfold_rec(value, target, node)?;
+			if self.is_temporary(value)
+				&& self.compressed_union_link(value.repr).is_none()
+				&& !self.arena_repr(value.repr)
+			{
+				self.free_block(
+					value.value.expect("an edge").into_pointer_value(),
+					unfolded.repr,
+				)?;
+				self.transfer(value, unfolded);
+			}
 			return self.convert(unfolded, to, node);
 		}
 		if let Repr::Rec(target) = to {
@@ -1040,7 +1051,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			}
 			// a function that throws fewer errors (closures.rs)
 			(Repr::Function(from), Repr::Function(to_type)) => {
-				self.adapt_function_errors(value, from, to_type, node)?
+				self.adapt_function_value(value, from, to_type, node)?
 			}
 			// a task that throws fewer errors: the same frame, its promise
 			// has room for an error either way (tasks.rs, `promise_type`)

@@ -113,7 +113,7 @@ pub(crate) struct TaskState {
 	collected: Option<Vec<PlaceId>>,
 	/// The places written since the last call ended, with the node writing
 	/// each (a call: its effects).
-	written: Vec<(NodeId, PlaceId)>,
+	pub(super) written: Vec<(NodeId, PlaceId)>,
 	/// The tasks moved into each combinator call (`Task.all(…)`), and the
 	/// task each call whose result borrows its arguments makes (`[call]`).
 	groups: FxHashMap<NodeId, Vec<NodeId>>,
@@ -327,7 +327,7 @@ impl Walker<'_> {
 		if in_context {
 			self.forget_module_facts(n);
 			// and the pending `watch` blocks may run (reactivity.rs)
-			self.forget_reactive_facts(false);
+			self.forget_reactive_facts(super::reactivity::FLUSHED);
 			self.mark_flushed_references(n);
 		}
 		ty
@@ -770,7 +770,16 @@ impl Walker<'_> {
 				}
 			}
 		}
-		let written = std::mem::take(&mut self.tasks.written);
+		// the writes of this call and of its arguments (a callback's, at its
+		// creation); a call around it keeps the others for its own task
+		let mut written = std::mem::take(&mut self.tasks.written);
+		if written.iter().any(|&(node, _)| !self.within(node, n))
+			&& std::iter::successors(self.parent(n), |&node| self.parent(node))
+				.any(|node| matches!(self.view(node), View::Call { .. }))
+		{
+			(written, self.tasks.written) =
+				(written.into_iter()).partition(|&(node, _)| self.within(node, n));
+		}
 		let kept = self.interface_parameters(&target).is_none();
 		self.hold_given_tasks(n, if mode == Mode::Started { &[] } else { &written }, kept);
 		// `task.cancel()` (A11)
@@ -2082,14 +2091,24 @@ impl Walker<'_> {
 						{
 							vec![Argument::Given(target)]
 						}
-						_ => return,
+						_ => Vec::new(),
 					};
 					vec![(None, ResultBorrow::Reads, TypeId::NEVER)]
 				}
 				None => return,
 			},
 		};
+		// its task changes the module values the effects of the call and its
+		// arguments change (over-approximated: the callee's own writes count)
 		let mut borrow = Borrow::default();
+		borrow.writes.extend(
+			(self.tasks.written.iter())
+				.filter(|&&(node, place)| {
+					self.within(node, n)
+						&& (self.place_symbol(place)).is_some_and(|root| self.is_module_level(root))
+				})
+				.map(|&(_, place)| place),
+		);
 		for ((condition, used, ty), argument) in parameters.into_iter().zip(&arguments) {
 			if used == ResultBorrow::None {
 				continue;
@@ -2110,7 +2129,7 @@ impl Walker<'_> {
 			let modifies = used == ResultBorrow::Modifies;
 			self.borrow_arguments(n, &values, (awaited, modifies, condition), &mut borrow);
 		}
-		if borrow.reads.is_empty() && borrow.cycle.is_empty() {
+		if borrow.reads.is_empty() && borrow.writes.is_empty() && borrow.cycle.is_empty() {
 			return;
 		}
 		self.label_task(n);
@@ -2118,6 +2137,12 @@ impl Walker<'_> {
 		self.read_later(borrow.reads.iter().copied().chain(cycle));
 		self.tasks.groups.insert(n, vec![n]);
 		self.add_task(n, borrow);
+	}
+
+	/// Whether `node` is in the source of `outer`.
+	fn within(&self, node: NodeId, outer: NodeId) -> bool {
+		let span = |node: NodeId| &self.tree.spans[node.index()];
+		span(outer).start <= span(node).start && span(node).end <= span(outer).end
 	}
 
 	/// Whether a value of type `ty` gives its callbacks items they may
@@ -2753,19 +2778,27 @@ impl Walker<'_> {
 					found.push(node);
 					continue;
 				}
-				// a `let` or `mutable` local (of the file) is followed; a
-				// pattern, loop, `catch` or `use` binding that may carry a task
-				// designates every pending task placed in a scope
+				// a `let` or `mutable` local (of the file) is followed, a `for`
+				// variable designates its iterable's tasks; a pattern, `catch` or
+				// `use` binding that may carry a task, every placed pending task
 				View::Name(_) => {
 					if let Resolution::Local(symbol) = self.a.resolution(node) {
-						match self.a.symbols.symbol(symbol).kind {
+						let data = self.a.symbols.symbol(symbol);
+						let carries = self.s.types.may_carry_task(self.type_of(node));
+						match data.kind {
 							SymbolKind::Let | SymbolKind::Mutable => symbols.push(symbol),
+							SymbolKind::LoopVariable { .. }
+								if carries
+									&& let Some(iterable) = self.loop_iterable(data.decl_node) =>
+							{
+								stack.push(iterable);
+							}
 							SymbolKind::LoopVariable { .. }
 							| SymbolKind::PatternBinding
 							| SymbolKind::CatchBinding
 							| SymbolKind::Use
 							| SymbolKind::MutableUse
-								if self.s.types.may_carry_task(self.type_of(node)) =>
+								if carries =>
 							{
 								found.extend(self.placed_pending_tasks());
 							}
@@ -2796,6 +2829,20 @@ impl Walker<'_> {
 		found.sort_unstable();
 		found.dedup();
 		found
+	}
+
+	/// The iterable of the `for` whose pattern declares `node`.
+	fn loop_iterable(&self, mut node: NodeId) -> Option<NodeId> {
+		while let Some(parent) = self.parent(node) {
+			if let View::For {
+				pattern, iterable, ..
+			} = self.view(parent)
+			{
+				return (pattern == Some(node)).then_some(iterable);
+			}
+			node = parent;
+		}
+		None
 	}
 
 	/// The pending tasks a binding may hold: not an unplaced temporary, which
@@ -2996,10 +3043,10 @@ impl Walker<'_> {
 		if let Some(collected) = &mut self.tasks.collected {
 			collected.push(place);
 		}
+		self.tasks.written.push((n, place));
 		if self.body.flow.tasks.is_empty() {
 			return;
 		}
-		self.tasks.written.push((n, place));
 		let pending = self.body.flow.tasks.clone();
 		for start in pending {
 			let Some(borrow) = self.tasks.borrows.get(&start) else {

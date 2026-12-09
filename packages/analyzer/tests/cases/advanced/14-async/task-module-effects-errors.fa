@@ -1,0 +1,55 @@
+-- design/decisions.md, "Task borrows: module effects": the task a call
+-- returns changes the module-level values the callee's effects change
+-- (twins in `task-module-effects.fa`)
+mutable total = 0
+async function increment = () mutates total => { total += 1 }
+function spawn = (): Task<Void> mutates total => start increment()
+async function readWhilePending = () mutates total => {
+	let task = spawn()
+	console.log(total)                                 -- error: REF013
+	await task
+}
+-- through a function value too
+async function throughValue = () mutates total => {
+	let make = spawn
+	let task = make()
+	console.log(total)                                 -- error: REF013
+	await task
+}
+await readWhilePending()
+await throughValue()
+-- through a callback given copies
+async function throughCallback = () mutates total => {
+	let tasks = [1, 2].map((_index) => spawn())
+	console.log(total)                                 -- error: REF013
+	await Task.all(tasks)
+}
+await throughCallback()
+-- a callback given to a declared function, before another call or callback
+function number = (): Integer => one()
+function one = (): Integer => 1
+function runCount = (make: () => Task<Void>, _count: Integer): Task<Void> => make()
+function runBoth = (make: () => Task<Void>, count: () => Integer): Task<Void> => {
+	console.log(count())
+	make()
+}
+async function callAfter = () mutates total => {
+	let task = runCount(() => spawn(), number())
+	console.log(total)                                 -- error: REF013
+	await task
+}
+async function lambdaAfter = () mutates total => {
+	let task = runBoth(() => spawn(), () => number())
+	console.log(total)                                 -- error: REF013
+	await task
+}
+await callAfter()
+await lambdaAfter()
+-- before a type whose field default calls, analyzed at its first use
+type Limits = { size: Integer = one(), name: String }
+async function fieldDefault = () mutates total => {
+	let task = runCount(() => spawn(), Limits { name = "a" }.size)
+	console.log(total)                                 -- error: REF013
+	await task
+}
+await fieldDefault()

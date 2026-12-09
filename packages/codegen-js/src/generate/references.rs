@@ -6,7 +6,7 @@ use fa_analyzer::builtins;
 use fa_analyzer::ids::{NodeId, SymbolId, TypeId};
 use fa_analyzer::symbols::{Resolution, SymbolKind};
 use fa_analyzer::syntax::View;
-use fa_analyzer::types::{CollKind, PathRoot, PathStep, TypeKind};
+use fa_analyzer::types::{CollKind, ParamSig, PathRoot, PathStep, TypeKind};
 
 use crate::generate::objects::{LocalChoice, Place};
 use crate::generate::{Dest, Generator, Kind};
@@ -101,24 +101,28 @@ impl Generator<'_> {
 	}
 
 	pub(crate) fn reference_parameter(&self, call: NodeId, value: NodeId) -> bool {
+		self.parameter_of(call, value)
+			.is_some_and(|(_, param)| param.reference.is_some() && !param.variadic)
+	}
+
+	/// The parameter of `call` given the argument `value` (a variadic's
+	/// element too), and the argument's position among the call's.
+	pub(crate) fn parameter_of(&self, call: NodeId, value: NodeId) -> Option<(usize, &ParamSig)> {
 		let View::Call { callee, .. } = self.view(call) else {
-			return false;
+			return None;
 		};
 		let TypeKind::Function(sig) = self.types.kind(self.type_of(callee)) else {
-			return false;
+			return None;
 		};
-		let Some(info) = self.analysis.call(call) else {
-			return false;
-		};
+		let arguments = &self.analysis.call(call)?.arguments;
 		let params = self.types.params(self.types.sig(sig).params);
-		let skip = info.arguments.len().saturating_sub(params.len());
-		params
-			.iter()
-			.zip(info.arguments.iter().skip(skip))
-			.any(|(param, argument)| {
-				param.reference.is_some()
-					&& matches!(argument, Argument::Given(node) if *node == value)
-			})
+		let position = arguments.iter().position(|argument| match argument {
+			Argument::Given(node) => *node == value,
+			Argument::Variadic(values) => values.contains(&value),
+			_ => false,
+		})?;
+		let skip = arguments.len().saturating_sub(params.len());
+		Some((position, params.get(position.checked_sub(skip)?)?))
 	}
 
 	pub(crate) fn bind_reference_parameter(
@@ -1592,7 +1596,7 @@ impl Generator<'_> {
 	}
 
 	/// The node of a place without its parentheses and `try`.
-	fn strip_reference(&self, n: NodeId) -> NodeId {
+	pub(crate) fn strip_reference(&self, n: NodeId) -> NodeId {
 		let mut current = n;
 		while let View::Group(inner) | View::Try(inner) = self.view(current) {
 			current = inner;

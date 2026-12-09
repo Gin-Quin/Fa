@@ -405,7 +405,11 @@ impl Walker<'_> {
 			.map(|(&function, _)| function)
 			.collect();
 		for function in functions {
-			let values = self.module_values_used(function);
+			let values = self
+				.module_values_used(function)
+				.as_deref()
+				.unwrap_or_default()
+				.to_vec();
 			// a value of another file: its own key
 			let keys: Vec<DeclKey> = values
 				.into_iter()

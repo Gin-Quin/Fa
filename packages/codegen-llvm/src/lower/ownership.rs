@@ -2219,12 +2219,6 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		if let Repr::Array(item_type) = slot.repr {
 			return self.array_block(slot, item_type, flag, copy);
 		}
-		let function = self.module.get_function("fa.box_block").unwrap_or_else(|| {
-			let (pointer, bool) = (self.pointer_type(), self.context.bool_type());
-			let r#type = pointer.fn_type(&[pointer.into(), bool.into(), bool.into()], false);
-			self.module
-				.add_function("fa.box_block", r#type, Some(Linkage::Internal))
-		});
 		let owned = self
 			.builder
 			.build_load(self.context.bool_type(), flag, "")?;
@@ -2232,8 +2226,43 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			.builder
 			.build_load(self.pointer_type(), slot.pointer, "")?;
 		let copy = self.context.bool_type().const_int(u64::from(copy), false);
-		let block = self.call_value(function, &[pointer.into(), owned.into(), copy.into()])?;
+		let block = self.call_value(
+			self.box_block_function(),
+			&[pointer.into(), owned.into(), copy.into()],
+		)?;
 		self.builder.build_store(slot.pointer, block)?;
+		Ok(())
+	}
+
+	fn box_block_function(&self) -> FunctionValue<'ctx> {
+		self.module.get_function("fa.box_block").unwrap_or_else(|| {
+			let (pointer, bool) = (self.pointer_type(), self.context.bool_type());
+			let r#type = pointer.fn_type(&[pointer.into(), bool.into(), bool.into()], false);
+			self.module
+				.add_function("fa.box_block", r#type, Some(Linkage::Internal))
+		})
+	}
+
+	/// The block of a union's box that held the member a moved read
+	/// narrowed to (`narrow_to`) and now owns: freed without its data.
+	pub(crate) fn free_holder(&self, value: Val<'ctx>, narrowed: Repr) -> Result<(), Error> {
+		use super::values::Scalar;
+		let boxed = matches!(value.repr, Repr::Union | Repr::Optional(Scalar::Union));
+		if boxed && narrowed.has_value() && !matches!(narrowed, Repr::Union | Repr::Optional(_)) {
+			let holder = match value.repr {
+				Repr::Optional(_) => self.optional_split(value)?.1.expect("a box"),
+				_ => value,
+			};
+			let (yes, no) = (
+				self.context.bool_type().const_all_ones(),
+				self.context.bool_type().const_zero(),
+			);
+			let function = self.box_block_function();
+			self.call_value(
+				function,
+				&[holder.value.expect("a box").into(), yes.into(), no.into()],
+			)?;
+		}
 		Ok(())
 	}
 

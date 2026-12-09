@@ -1,0 +1,18 @@
+-- A function literal given to a call into a recursion group changes a module-level value the group uses: REF013 when the file ends (review of module-values-final)
+mutable cache: Array<Integer> = [1]
+function each = (action: () => Void): Void => {
+	let _again = caller
+	for _item in cache {
+		action()
+		console.log("turn")
+	}
+}
+function caller = (): Void mutates cache => {
+	each(() => { -- error: REF013
+		if cache.length < 3 {
+			cache.push(1)
+		}
+	})
+}
+caller()
+console.log(cache.length)

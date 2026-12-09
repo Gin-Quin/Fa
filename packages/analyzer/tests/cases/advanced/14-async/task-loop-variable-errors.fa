@@ -1,0 +1,34 @@
+-- design/decisions.md, "Task borrows: module effects": a `for` loop's
+-- variable designates the tasks of the loop's iterable (twins in
+-- `task-loop-variable.fa`)
+async function upload = (scores: Array<Integer>): Integer => {
+	await Task.yield()
+	scores.length
+}
+function spawn = (values: Array<Integer>): Task<Integer> => start upload(values)
+function mapAll = <Item, Result>(
+	items: Array<Item>,
+	transform: (item: Item) => Result,
+): Array<Result> => {
+	mutable results: Array<Result> = []
+	for item in items {
+		results.push(transform(item))
+	}
+	results
+}
+-- the helper instantiated with tasks: they borrow the rows
+async function caller = () => {
+	mutable rows = [[1], [2]]
+	let tasks = mapAll(rows, spawn)
+	rows[0].push(7)                                    -- error: REF013
+	console.log(await Task.all(tasks))
+}
+-- the tasks of a local collection, given away in a loop
+async function giveAll = (keep: (task: Task<Integer>) => Void) => {
+	let local = [1]
+	let tasks = [start upload(local)]                  -- error: CONC018
+	for task in tasks {
+		keep(task)                                     -- error: MEM002
+	}
+}
+await caller()

@@ -1007,10 +1007,12 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			.build_load(self.pointer_type(), slot, "")?
 			.into_pointer_value();
 		let block = self.reactive_call("fa_derived_read", &[observer.into()])?;
-		self.load(Slot {
+		let value = self.load(Slot {
 			pointer: block,
 			repr,
-		})
+		})?;
+		// a read the analysis narrowed (`if first != none`): its payload
+		self.narrow_to(value, self.node_repr(node).unwrap_or(repr), node)
 	}
 
 	/// `watch { … }`: an observer running its body now and after a value it

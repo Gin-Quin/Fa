@@ -1,0 +1,19 @@
+-- Inside a generic body a type parameter stands for itself: `Item?` is
+-- wider than `Item` whatever `Item` is, so writing it into a `Cell<Item>`
+-- is refused as for the non-generic twin (design/todo.md, "A widened type
+-- argument inside a generic body"). The valid twin is
+-- `widened-type-argument-in-generic-body-valid.fa`.
+type Point = { x: Integer, y: Integer }
+type Cell<Item> = { value: Item }
+function replace = <Item>(cell: Cell<Item>, value: Item) mutates cell => {
+	cell.value = value
+}
+function widen = <Item>(cell: Cell<Item>) mutates cell => {
+	replace<Item?>(cell, none) -- error: STR004
+}
+function nest = <Item>(cell: Cell<Item>, value: Item) mutates cell => {
+	replace<Item?>(cell, value) -- error: STR004
+}
+mutable cell = Cell<Point> { value = Point { x = 1, y = 2 } }
+widen(cell)
+nest(cell, Point { x = 3, y = 4 })

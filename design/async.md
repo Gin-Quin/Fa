@@ -154,7 +154,7 @@ Flow: at each `await` (A1), facts on module-level `mutable` places are killed an
 - Its body is the same lowering as the synchronous instance.
 - Each suspending `await` becomes a suspend point with a resume edge (continue) and a destroy edge (cleanups, then `coro.free`).
 - `lazy` adds an initial suspend for `start`. Awaited calls pass `false`, which folds away after inlining, so they run eagerly until their first real wait.
-- **Promise**: `{ FaTaskHeader (32 B), result: T | E }` at the fixed offset `coro.promise` gives (16 B on 64-bit).
+- **Promise**: `{ FaTaskHeader (64 B on 64-bit), result: T | E }` at the fixed offset `coro.promise` gives (16 B on 64-bit).
 - **Allocation**: `coro.alloc` → `fa_heap_alloc(coro.size.i64)`, and `coro.free` → `fa_heap_free`. That allocator already has thread-local size-class free lists, which are exactly Q4's per-thread frame allocator. Tasks never migrate.
 - **Done-ness**: `coro.done` (LLVM nulls the resume pointer at the final suspend).
 - **Calling convention**: resume and destroy are `internal fastcc`. The C runtime must never call them directly. Tier-0 IR adds `fa_resume(ptr)` and `fa_destroy(ptr)` (C convention, wrapping `llvm.coro.resume` and `llvm.coro.destroy`), inlined by LTO into the bitcode runtime.
@@ -166,7 +166,7 @@ h = g.async(x, lazy=false)               ; runs g eagerly
 if coro.done(h) goto ready               ; fast path: no executor involved
 fa_task_await(h, self)                   ; h.header.parent = self
 switch coro.suspend(): 0 → ready, 1 → cancel: fa_destroy(h); <caller cleanups>; free
-ready: move result out of coro.promise(h)+32; fa_destroy(h)   ; frees the child frame
+ready: move result out of coro.promise(h)+64; fa_destroy(h)   ; frees the child frame
 ```
 
 **Continuations use a trampoline, not musttail.**
@@ -182,7 +182,7 @@ ready: move result out of coro.promise(h)+32; fa_destroy(h)   ; frees the child 
 ### 3.2 Task representation
 
 - A `Task` value is one word: a pointer to a frame, or to a *finished block* (synchronous instances, A13) with the same header. The sentinel `1` means cancelled.
-- `FaTaskHeader { void *parent; FaTaskHeader *next, *prev; uint32_t state; uint32_t flags; }`. The states are `CREATED/QUEUED/WAITING/DONE`; the flags are `DETACHED` and `JOIN`. The queue links are intrusive, so queueing never allocates.
+- `FaTaskHeader { void *parent; FaTaskHeader *next, *prev; uint32_t state; uint32_t flags; void *lender; FaTaskHeader *borrowers, *lent_next, **lent_link; }` (a multiple of 16 bytes on 64-bit: pool jobs copy their result right after it; the lending links: `design/decisions.md`, native-lender-cancel). The states are `CREATED/QUEUED/WAITING/DONE`; the flags are `DETACHED` and `JOIN`. The queue links are intrusive, so queueing never allocates.
 - **Drop of a task** (`fa_task_drop`):
   - `DONE`: destroy it, which frees it.
   - `QUEUED`: unlink it, then destroy it at the initial suspend.

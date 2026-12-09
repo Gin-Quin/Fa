@@ -1,0 +1,28 @@
+-- skip-target: native wasm native-freestanding (a `mutates self` method called through `?.` changes a copy there: design/todo.md, "A `mutates self` method called through `?.` changes a copy natively")
+-- The valid twin of `optional-call-changed-other-file.fa`: through `?.`, a
+-- method of another file runs on the receiver's payload (`Box`, not `Box?`),
+-- so a reference into a flat field survives it, as in one file.
+-- prints: 3 5
+-- file: main.fa
+function bump = (target: { count: Integer }) mutates target => { target.count += 1 }
+function main = () => {
+	mutable holder = Holder { maybe = Box { value = Point { x = 1, y = 2 }, count = 3 }, count = 1 }
+	if holder.maybe != none {
+		use count = holder.maybe.count
+		use x = holder.maybe.value.x
+		bump(holder)
+		holder.maybe?.set(Point { x = 5, y = 6 })
+		console.log(count, x)
+	}
+}
+main()
+-- file: Box.fa
+export type = {
+	value: Point
+	count: Integer
+	function set = (self, value: Point) mutates self => { self.value = value }
+}
+-- file: Point.fa
+export type = { x: Integer, y: Integer }
+-- file: Holder.fa
+export type = { maybe: Box?, count: Integer }

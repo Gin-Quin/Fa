@@ -63,6 +63,10 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			&& narrowed != Repr::Union
 			&& narrowed != scalar.repr()
 		{
+			// an optional member: its member when present, `none` otherwise
+			if let Repr::Optional(_) = narrowed {
+				return self.convert(value, narrowed, node.index());
+			}
 			let (_, inner) = self.optional_split(value)?;
 			return self.unbox(inner.expect("a box"), narrowed);
 		}

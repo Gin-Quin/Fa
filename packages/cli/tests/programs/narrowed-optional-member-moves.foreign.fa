@@ -1,0 +1,50 @@
+-- design/decisions.md, "native-crash-leftovers": an optional union local
+-- narrowed to an optional member (`Resource?` of `Thing?`: the `else` arm
+-- after `String`) is its member or `none`; moved, its `destroy` runs once,
+-- when its new owner ends
+type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+type Thing = Resource | String
+type Holder = { held: Resource? }
+function make = (number: Integer): Thing => if number > 0 { Resource { value = number } } else { "other" }
+function maybe = (number: Integer): Thing? => if number > 10 { none } else { make(number) }
+do {
+	mutable all: Array<Resource?> = []
+	let first = maybe(1)
+	when first is {
+		String => console.log("other")
+		else => all.push(first)
+	}
+	let second = maybe(11)
+	when second is {
+		String => console.log("other")
+		else => all.push(second)
+	}
+	let third = maybe(0)
+	when third is {
+		String => console.log("other")
+		else => all.push(third)
+	}
+	let fourth = maybe(4)
+	when fourth is {
+		String => console.log("other")
+		else => console.log("read", fourth?.value)
+	}
+	mutable holder = Holder { held = none }
+	let fifth = maybe(5)
+	when fifth is {
+		String => console.log("other")
+		else => { holder.held = fifth }
+	}
+	console.log("all", all.length, "held", holder.held?.value)
+	for item in all { console.log("item", item?.value) }
+	console.log("end")
+}
+-- prints: other
+-- prints: read 4
+-- prints: all 2 held 5
+-- prints: item 1
+-- prints: item none
+-- prints: end
+-- prints: drop 5
+-- prints: drop 4
+-- prints: drop 1

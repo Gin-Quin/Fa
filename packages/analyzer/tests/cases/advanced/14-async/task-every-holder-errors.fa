@@ -149,14 +149,16 @@ async function keptTask = ()
 	}
 	scores.push(4)                                     -- error: REF013
 }
--- written through a guard: the task is held by the mutex, not the guard
+-- written through a guard: the task is held by the mutex, not the guard,
+-- and judged as stored outside the function (the copies of a mutex may be
+-- anywhere: design/decisions.md, "Task borrows: kept")
 async function guarded = () => {
 	mutable scores = [1, 2, 3]
 	let other = [1]
 	mutable slot = Mutex<Task<Integer>> { value = start upload(other) }
 	do {
 		mutable guard = await slot.lock()
-		guard.value = start upload(scores)
+		guard.value = start upload(scores)             -- error: CONC018
 	}
 	scores.push(4)                                     -- error: REF013
 }
@@ -166,7 +168,7 @@ async function sent = (): Void throws ChannelClosed => {
 	mutable channel = Channel<Task<Integer>> {}
 	do {
 		let shared = channel
-		try await shared.send(start upload(scores))
+		try await shared.send(start upload(scores))    -- error: CONC018
 	}
 	scores.push(4)                                     -- error: REF013
 }

@@ -1,0 +1,35 @@
+-- A method of a type declared in another file is called through its type,
+-- which leaves `self` out: its `mutates self` is read with the receiver's
+-- type, as in one file, and invalidates the references into the receiver
+-- (design/todo.md, "A `mutates self` method of a type declared in another
+-- file invalidates nothing"). The valid twin is
+-- `method-other-file-changed-valid.fa`.
+-- file: main.fa
+function main = () throws IndexError => {
+	mutable box = Box { value = Lists { text = [3], other = [4] }, items = [5] }
+	use first = try box.value.other[0]
+	box.set(Lists { text = [], other = [] })
+	console.log(first) -- error: REF001
+	use second = try box.items[0]
+	box.clear()
+	console.log(second) -- error: REF001
+	mutable cell = Cell<Lists> { value = Lists { text = [3], other = [4] } }
+	use third = try cell.value.other[0]
+	cell.set(Lists { text = [], other = [] })
+	console.log(third) -- error: REF001
+}
+try main()
+-- file: Box.fa
+export type = {
+	value: Lists
+	items: Array<Integer>
+	function set = (self, value: Lists) mutates self => { self.value = value }
+	function clear = (self) mutates self => { self.items.clear() }
+}
+-- file: Cell.fa
+export type<Item> = {
+	value: Item
+	function set = (self, value: Item) mutates self => { self.value = value }
+}
+-- file: Lists.fa
+export type = { text: Array<Integer>, other: Array<Integer> }

@@ -1,0 +1,19 @@
+-- The declared type of a call's change is the callee's for that call only:
+-- `clearItems` sees `shared` as `{ items }`, and `reset`, whose change of a
+-- module-level value has no declared type, reads `shared` as a `Box` again.
+type Lists = { text: Array<Integer>, other: Array<Integer> }
+type Box = { value: Lists, items: Array<Integer> }
+mutable shared = Box { value = Lists { text = [3], other = [4] }, items = [5] }
+function clearItems = (holder: { items: Array<Integer> }) mutates holder => {
+	holder.items.clear()
+}
+function reset = () mutates shared => {
+	shared.value = Lists { text = [], other = [] }
+}
+function main = () throws IndexError mutates shared => {
+	clearItems(shared)
+	use first = try shared.value.other[0]
+	reset()
+	console.log(first) -- error: REF001
+}
+try main()

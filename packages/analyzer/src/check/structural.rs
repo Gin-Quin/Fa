@@ -1053,7 +1053,8 @@ impl Walker<'_> {
 	/// Writing is invariant (advanced brief §10.5): a field the callee
 	/// writes has exactly its type in the argument (`STR004`), a mutated
 	/// collection has exactly its element type (`STR005`). `actual` is the
-	/// argument's type at the path, `declared` the callee's.
+	/// argument's type at the path, `declared` the callee's. A parameter of
+	/// the generic body being walked stands for itself.
 	fn check_written_types(
 		&mut self,
 		argument: NodeId,
@@ -1064,9 +1065,11 @@ impl Walker<'_> {
 	) {
 		let unsettled = |w: &Self, ty: TypeId| {
 			w.s.types.is_recovering(ty)
-				|| w.s.types.flags(ty).intersects(
-					crate::types::TypeFlags::HAS_PARAM | crate::types::TypeFlags::HAS_UNKNOWN,
-				)
+				|| w.s
+					.types
+					.flags(ty)
+					.contains(crate::types::TypeFlags::HAS_UNKNOWN)
+				|| !w.free_params(ty).is_empty()
 		};
 		if unsettled(self, actual) || unsettled(self, declared) || actual == declared {
 			return;

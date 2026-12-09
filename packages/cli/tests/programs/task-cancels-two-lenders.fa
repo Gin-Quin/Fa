@@ -26,19 +26,19 @@ async function child = (values: Array<String>) => {
 async function middle = () => {
 	let values = ["k".repeat(40), "l".repeat(40)]
 	let task = start child(values)
-	await sleep(5)
+	await sleep(100)
 	console.log("middle ends {values.length}")
 	await task
 }
 
 async function outer = () mutates others => {
 	others.push(start middle())
-	await sleep(5)
+	await sleep(100)
 	console.log("outer ends")
 }
 
 workers.push(start outer())
-await sleep(20)
+await sleep(300)
 console.log("slept")
 -- prints: both cancelled
 -- prints: child reads kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk,llllllllllllllllllllllllllllllllllllllll

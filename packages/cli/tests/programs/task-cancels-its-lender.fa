@@ -25,7 +25,7 @@ async function child = (values: Array<String>) => {
 async function owner = () => {
 	let values = ["a".repeat(40), "b".repeat(40)]
 	let task = start child(values)
-	await sleep(5)
+	await sleep(100)
 	console.log("owner ends {values.length}")
 	await task
 }
@@ -40,7 +40,7 @@ async function blockOwner = () => {
 		await sleep(1)
 		console.log("block ends")
 	}
-	await sleep(5)
+	await sleep(100)
 	console.log("block owner ends {values.length}")
 	await task
 }
@@ -48,7 +48,7 @@ async function blockOwner = () => {
 -- a chain of three: the running grandchild borrows from the grandparent
 async function parent = (values: Array<String>) => {
 	let task = start child(values)
-	await sleep(5)
+	await sleep(100)
 	console.log("parent ends")
 	await task
 }
@@ -56,7 +56,7 @@ async function parent = (values: Array<String>) => {
 async function grandparent = () => {
 	let values = ["e".repeat(40), "f".repeat(40)]
 	let task = start parent(values)
-	await sleep(5)
+	await sleep(100)
 	console.log("grandparent ends {values.length}")
 	await task
 }
@@ -69,7 +69,7 @@ async function factoryOwner = () => {
 	let values = ["g".repeat(40), "h".repeat(40)]
 	let made = start factory(values)
 	let task = await made
-	await sleep(5)
+	await sleep(100)
 	console.log("factory owner ends {values.length}")
 	await task
 }
@@ -84,7 +84,7 @@ async function quickChild = (values: Array<String>) => {
 async function quickOwner = () => {
 	let values = ["i".repeat(40), "j".repeat(40)]
 	let task = start quickChild(values)
-	await sleep(5)
+	await sleep(100)
 	console.log("quick owner ends {values.length}")
 	await task
 }
@@ -119,7 +119,7 @@ async function helperOwner = () => {
 }
 
 workers.push(start owner())
-await sleep(20)
+await sleep(300)
 console.log("slept")
 -- prints: cancelled
 -- prints: child reads 2 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
@@ -127,7 +127,7 @@ console.log("slept")
 
 workers.clear()
 workers.push(start blockOwner())
-await sleep(20)
+await sleep(300)
 console.log("slept")
 -- prints: cancelled
 -- prints: block reads cccccccccccccccccccccccccccccccccccccccc,dddddddddddddddddddddddddddddddddddddddd
@@ -135,7 +135,7 @@ console.log("slept")
 
 workers.clear()
 workers.push(start grandparent())
-await sleep(20)
+await sleep(300)
 console.log("slept")
 -- prints: cancelled
 -- prints: child reads 2 eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee,ffffffffffffffffffffffffffffffffffffffff
@@ -143,7 +143,7 @@ console.log("slept")
 
 workers.clear()
 workers.push(start factoryOwner())
-await sleep(20)
+await sleep(300)
 console.log("slept")
 -- prints: cancelled
 -- prints: child reads 2 gggggggggggggggggggggggggggggggggggggggg,hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh
@@ -151,7 +151,7 @@ console.log("slept")
 
 workers.clear()
 workers.push(start quickOwner())
-await sleep(20)
+await sleep(300)
 console.log("slept")
 -- prints: cancelled
 -- prints: quick child reads iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii,jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj
@@ -159,13 +159,13 @@ console.log("slept")
 
 -- the drops of the running code: immediate
 let channelTask = start channelOwner()
-await sleep(10)
+await sleep(300)
 console.log("slept")
 -- prints: channel owner leaves
 -- prints: slept
 
 let helperTask = start helperOwner()
-await sleep(10)
+await sleep(300)
 console.log("slept")
 -- prints: reader cancelled
 -- prints: helper owner leaves

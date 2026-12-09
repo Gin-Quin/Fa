@@ -3441,7 +3441,7 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 	}
 
 	/// `while let name = value { … }`: the value read before each round, the
-	/// loop left at the first `none`. Optional scalars for now.
+	/// loop left at the first `none`.
 	fn while_let_loop(
 		&mut self,
 		node: NodeId,

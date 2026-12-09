@@ -64,3 +64,21 @@ function plain = () => {
 		console.log("first {first.length} {names[1].length}")
 	}
 }
+-- a recursive function that declares no block: the reference and the
+-- facts stay, also in a loop
+function depth = (count: Integer): Integer => {
+	if count > 0 {
+		return depth(count - 1) + 1
+	}
+	0
+}
+function recursive = () => {
+	if names.length >= 2 {
+		use first = names[0]
+		let count = depth(2)
+		console.log("first {first.length} {count} {names[1].length}")
+	}
+	for name in names {
+		console.log("name {name.length} {depth(2)}")
+	}
+}

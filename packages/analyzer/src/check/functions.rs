@@ -560,7 +560,7 @@ impl Walker<'_> {
 		self.apply_closure_cancels(n);
 		// so do the `watch` blocks it declares (reactivity.rs)
 		if self.watch_declarers.contains(&n) {
-			self.flush_point(n);
+			self.flush_point(n, true);
 		}
 		self.hold_captured_tasks(n);
 		if let Some(entries) = self.closure_effects.remove(&n) {

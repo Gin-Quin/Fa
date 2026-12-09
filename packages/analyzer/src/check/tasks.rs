@@ -1760,7 +1760,7 @@ impl Walker<'_> {
 	/// The names used in the bodies of the functions, lambdas, `start do`
 	/// blocks and tests of the file (by text: a local of the same name
 	/// counts too, which only makes the analysis forget more). Empty when
-	/// the file starts no task (no `start`, no `submit`): then no other
+	/// the file has no `start`, `submit` or `watch` block: then no other
 	/// task runs its code (the other modules can't see its top level).
 	fn other_code_names(&self) -> std::collections::HashSet<String> {
 		let mut names = std::collections::HashSet::new();
@@ -1770,7 +1770,6 @@ impl Walker<'_> {
 			let view = self.view(node);
 			let inside = inside
 				|| match view {
-					// a `watch` block runs at the flush points of other tasks too
 					View::Lambda { .. } | View::Test { .. } | View::Watch(_) => true,
 					View::Start(operand) => matches!(self.view(operand), View::Do(_)),
 					_ => false,

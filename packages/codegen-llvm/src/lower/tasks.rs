@@ -1958,8 +1958,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		}
 	}
 
-	/// Whether `start f()` of a function that may wait is awaited as a
-	/// direct call (A15), which is not a flush point, as on JavaScript.
+	/// Whether `start f()` awaited is a direct call (A15): no flush point.
 	fn is_direct_start(&self, operand: NodeId) -> bool {
 		let View::Start(call) = self.view(operand) else {
 			return false;

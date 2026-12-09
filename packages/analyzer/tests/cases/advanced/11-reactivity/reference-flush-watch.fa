@@ -64,3 +64,24 @@ async function afterAwait = (rounds: Integer) => {
 		console.log("first {first.length} {round}") -- error: REF001
 	}
 }
+
+-- A reference held across an `await` of its own expression.
+async function sleepThenTwo = (): Integer => {
+	await std.time.sleep(1)
+	2
+}
+function show = (text: String, extra: Integer) => console.log("{text} {extra}")
+async function held = () => {
+	state values = ["a long enough name to live on the heap"]
+	state stop = false
+	watch { if stop { values.clear() } }
+	function arm = (): Integer => {
+		stop = true
+		0
+	}
+	if values.length < 1 {
+		return
+	}
+	use first = values[0]
+	show(first, arm() + await sleepThenTwo()) -- error: REF001
+}

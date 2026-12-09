@@ -324,7 +324,7 @@ impl Walker<'_> {
 		if in_context {
 			self.forget_module_facts(n);
 			// and the pending `watch` blocks may run (reactivity.rs)
-			self.forget_reactive_facts(false);
+			self.forget_reactive_facts(Some(n));
 		}
 		ty
 	}

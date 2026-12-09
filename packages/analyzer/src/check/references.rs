@@ -3056,7 +3056,7 @@ impl Walker<'_> {
 	/// `mutates p` invalidates `r` when `r` is strictly below `p` and the
 	/// route from `p` to `r` crosses an element of a collection or a string
 	/// (advanced brief §5.5, `mutation_invalidates`).
-	fn mutation_invalidates(&mut self, r: PlaceId, p: PlaceId) -> bool {
+	pub(crate) fn mutation_invalidates(&mut self, r: PlaceId, p: PlaceId) -> bool {
 		if !self.may_be_at_or_below(r, p) {
 			return false;
 		}

@@ -1,0 +1,35 @@
+-- The positive twin of state-read-aliasing-local-errors.fa: a local
+-- `derived` value given with, or read by a local function given a function
+-- that changes, a local `state` value it doesn't read.
+function walk = (list: Array<String>, target: Array<String>) mutates target => {
+	for name in list {
+		target.clear()
+		console.log(name)
+	}
+}
+function each = (list: Array<String>, action: () => Void) => {
+	for name in list {
+		action()
+		console.log(name)
+	}
+}
+export function = () => {
+	state values = ["first", "second"]
+	state others = ["other"]
+	derived short = values.filter((value) => value.length > 5)
+	walk(short, others)
+	each(short, () => { others.clear() })
+	function runShort = (action: () => Void) => {
+		for name in short {
+			action()
+			console.log(name)
+		}
+	}
+	others.push("again")
+	runShort(() => { others.clear() })
+	console.log("{values.length} {others.length}")
+}
+-- prints: second
+-- prints: second
+-- prints: second
+-- prints: 2 0

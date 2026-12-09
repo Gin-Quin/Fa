@@ -2790,6 +2790,12 @@ impl Walker<'_> {
 					.filter(|&callee| seen.insert(callee)),
 			);
 		}
+		// a local value declared inside it is its own
+		let span = self.span(declaration);
+		values.retain(|&value| {
+			let declared = self.span(self.a.symbols.symbol(value).decl_node);
+			self.is_module_level(value) || declared.start < span.start || declared.end > span.end
+		});
 		values.sort_unstable();
 		values.dedup();
 		let values: Arc<[SymbolId]> = values.into();
@@ -2968,7 +2974,12 @@ impl Walker<'_> {
 						}
 						Some((SymbolKind::Function, keys)) => external.extend(keys),
 						Some(_) => {}
-						None if kind == SymbolKind::Mutable && self.is_module_level(symbol) => {
+						// a local `state` value too: what a local function or
+						// `derived` value reads from outside (`module_values_used`)
+						None if kind == SymbolKind::Mutable
+							&& (self.is_module_level(symbol)
+								|| self.a.symbols.symbol(symbol).kind == SymbolKind::Reactive) =>
+						{
 							values.push(symbol);
 						}
 						None if kind == SymbolKind::Function => callees.push(decl_node),

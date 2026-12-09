@@ -33,6 +33,5 @@ export function = () => {
 	each(long, () => { others.push("one more") })
 	console.log("{names.length} {others.length}")
 }
--- prints:
--- first 38
--- 2 6
+-- prints: first 38
+-- prints: 2 6

@@ -1059,11 +1059,12 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	/// its call at `node` of a value of type `from` when it is `async`.
 	pub(crate) fn begin_adapter_task(
 		&mut self,
+		closure: BasicValueEnum<'ctx>,
 		ret: Repr,
 		throws: bool,
 		from: TypeId,
 		node: NodeId,
-	) -> Result<(), Error> {
+	) -> Result<BasicValueEnum<'ctx>, Error> {
 		let function = self.frame().function;
 		let mode = function.get_last_param().expect("a mode").into_int_value();
 		let name = format!("a function value given at {}", self.location(node.index()));
@@ -1071,7 +1072,41 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		if self.is_async_function_type(from) {
 			self.tasks.call_modes.insert(node, CallMode::Await);
 		}
-		self.lazy_suspend(mode, |_| Ok(()))
+		let slot = self.alloca(Repr::Function(from), "converted")?;
+		self.builder.build_store(slot.pointer, closure)?;
+		self.started_copy(slot)?;
+		self.lazy_suspend(mode, |_| Ok(()))?;
+		Ok(self
+			.builder
+			.build_load(self.closure_type(), slot.pointer, "")?)
+	}
+
+	/// What a started task read from its environment, maybe its starter's
+	/// temporary, before its first turn (a capture of a closure owning it, an
+	/// adapter's value): its own copy, dropped when it ends.
+	pub(crate) fn started_copy(&mut self, slot: Slot<'ctx>) -> Result<(), Error> {
+		let Some(coroutine) = self.coroutine().filter(|_| self.needs_drop(slot.repr)) else {
+			return Ok(());
+		};
+		let i32 = self.context.i32_type();
+		let started = i32.const_int(MODE_STARTED, false);
+		let started = self.builder.build_and(coroutine.mode, started, "")?;
+		let started =
+			self.builder
+				.build_int_compare(IntPredicate::NE, started, i32.const_zero(), "")?;
+		let flag = self.alloca(Repr::Bool, "started_task")?;
+		self.builder.build_store(flag.pointer, started)?;
+		let copy = self.append_block("copy_environment_value");
+		let join = self.append_block("environment_value_ready");
+		self.builder.build_conditional_branch(started, copy, join)?;
+		self.builder.position_at_end(copy);
+		let value = self.emit_copy(self.load(slot)?)?;
+		self.builder
+			.build_store(slot.pointer, value.value.expect("a value"))?;
+		self.builder.build_unconditional_branch(join)?;
+		self.builder.position_at_end(join);
+		self.own_flagged(slot, flag.pointer);
+		Ok(())
 	}
 
 	/// At the end of a function's body: the end of a coroutine.

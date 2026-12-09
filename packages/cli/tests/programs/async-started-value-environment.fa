@@ -1,0 +1,69 @@
+-- A task started through a function value that owns its environment (a
+-- closure of copied captures, an adapter of an adapter) keeps what it reads
+-- from it: the value may be a temporary of its starter's caller
+
+type Handler = async (count: Integer) => String
+function make = (label: String): Handler =>
+	async (count) => {
+		await Task.yield()
+		"{label} {count}"
+	}
+async function launch = (callback: Handler): Task<String> => {
+	await Task.yield()
+	start callback(4)
+}
+async function closure = (): String => {
+	let seed = 7
+	let task = await launch(make("captured-label-captured-label-captured{seed}"))
+	let noise = [
+		"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa{seed}",
+		"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb{seed}",
+		"ccccccccccccccccccccccccccccccccccccccc{seed}",
+		"ddddddddddddddddddddddddddddddddddddddd{seed}",
+	]
+	"launched {noise.length} {await task}"
+}
+console.log(await closure())
+
+-- an adapter of an adapter, made of a declared function
+async function work = (count: String | Integer): String | Integer => {
+	await Task.yield()
+	count
+}
+async function inner = (
+	callback: async (count: Integer) => (String | Integer)?,
+): Task<(String | Integer)?> => {
+	await Task.yield()
+	start callback(5)
+}
+async function outer = (
+	callback: async (count: Integer) => String | Integer,
+): Task<(String | Integer)?> =>
+	await inner(callback)
+async function nested = (): String => {
+	let task = await outer(work)
+	let seed = 7
+	let noise = [
+		"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa{seed}",
+		"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb{seed}",
+		"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee{seed}",
+	]
+	"launched {noise.length} {await task}"
+}
+console.log(await nested())
+
+-- dropped before its first turn, and run in a loop
+async function dropped = (callback: Handler): String => {
+	let _never = start callback(6)
+	mutable all = ""
+	for index in 0..3 {
+		let task = start callback(index)
+		all = all + (await task) + ";"
+	}
+	all
+}
+console.log(await dropped(make("g{4}")))
+
+-- prints: launched 4 captured-label-captured-label-captured7 4
+-- prints: launched 3 5
+-- prints: g4 0;g4 1;g4 2;

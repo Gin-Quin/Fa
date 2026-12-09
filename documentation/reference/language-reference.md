@@ -686,7 +686,7 @@ export namespace = {
 ```
 
 - Only `*.foreign.fa` files can declare C functions (`@extern("symbol")`), call them, use `Pointer<T>` and `CString`, and declare `destroy` in a type. A value whose type contains `Pointer` or `CString` can't be used outside foreign files. They are the only code the compiler trusts instead of proving.
-- C types: the numbers, `Boolean`, `c.Int`, `c.Long`, `c.SizeT`... (`std.c`), `Pointer<T>` (never `NULL`) and `Pointer<T>?` (`none` is `NULL`), `CString`, `CStruct { ... }` (nominal, C layout; usable in every file; copied freely by C, so it can't declare `destroy`: `FFI015`, a Fa type owns it instead), `CArray<T, n>`.
+- C types: the numbers, `Boolean`, `c.Int`, `c.Long`, `c.SizeT`... (`std.c`), `Pointer<T>` (never `NULL`) and `Pointer<T>?` (`none` is `NULL`), `CString`, `CStruct { ... }` (nominal, C layout; usable in every file; copied freely by C, so it can't declare `destroy`: `FFI015`, a Fa type owns it instead), `CArray<T, n>` (its items own no storage: `FFI009`).
 - For the duration of a call, an `Array<T>` is passed as a `Pointer<T>`, a `mutable` value as its address (declared with `mutates`), a `String` as a `CString`. C must not keep these pointers.
 - A type with `destroy` (and every composite owning one) is unique: assignment moves, `copy` is `MEM003`, resource parameters borrow, and `destroy` runs once on the exact written owner. A second resource requires a new instance. No field moves out from under its destructor, and no function adapter inserts a hidden copy of its result.
 - A C function pointer parameter accepts a function known at compile time that captures nothing and can't throw.

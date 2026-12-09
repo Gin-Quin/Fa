@@ -9979,7 +9979,7 @@ static int coop_spent(void) {
 }
 
 /// The frame awaiting `frame` (the waiter of its join node), or null.
-static void *awaiter(void *frame) {
+static void *awaiting_frame(void *frame) {
 	void *at = task_of(frame)->parent;
 	if ((uintptr_t)at & 1) {
 		at = ((FaJoin *)((uintptr_t)at & ~(uintptr_t)1))->waiter;
@@ -10025,8 +10025,8 @@ FA_EXPORT void fa_task_spawn(void *frame, int32_t detached) {
 		task->flags |= TASK_DETACHED;
 		e->detached += 1;
 	} else if (running_frame != 0) {
-		while (awaiter(running_top) != 0) {
-			running_top = awaiter(running_top);
+		while (awaiting_frame(running_top) != 0) {
+			running_top = awaiting_frame(running_top);
 		}
 		lend(task, running_top);
 	}
@@ -10083,7 +10083,7 @@ static int lent(void *frame, void *lender) {
 static int depends(void *task, void *from) {
 	int lends = task_of(task)->borrowers != 0;
 	int lender = 0;
-	for (void *at = from; at != 0; at = awaiter(at)) {
+	for (void *at = from; at != 0; at = awaiting_frame(at)) {
 		if (at == task) {
 			return 1;
 		}

@@ -470,6 +470,6 @@ Generic types, generic functions, structural constraints, compile-time value par
 ### Native
 
 - Every use is monomorphized for its actual parameters.
-- A generic function value is the ordinary function pair: a pointer to a constant table of its required instances and its closure environment. Whole-program compilation fills the table from the types at which the value is called; no box is allocated. An instance set that keeps growing is polymorphic recursion, reported with its first types.
+- A generic function value is the ordinary function pair: a pointer to a constant table of its required instances and its closure environment. Whole-program compilation fills the table from the types at which the value is called; no box is allocated. A generic lambda, or a local generic function that captures locals or sits inside a generic function, makes its table under the bindings of the instance around it, and its entries read the environment built where the value is made (in the frame, or copied when the function escapes, as for its calls); a declaration that captures nothing has thunks that ignore a null environment. An instance set that keeps growing is polymorphic recursion, reported with its first types.
 - Tokenizer: a stack of the open brackets. `<` followed by a non-whitespace character pushes a generic list; `>` pops it when the top of the stack is a generic list, and is a comparison otherwise; `(`, `[` and `{` push, and their closing tokens pop. `<=`, `>=`, `=>` and `->` are matched first, as longer tokens.
 :::

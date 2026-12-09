@@ -10563,6 +10563,11 @@ static void turn(FaExecutor *e, void *frame) {
 			}
 			fa_task_drop(dropped);
 		}
+		// a lender to destroy may own the next frame: it waits for the turn
+		if (frame != 0 && lenders_to_drop != 0) {
+			ready_push(e, task_of(frame));
+			frame = 0;
+		}
 	}
 	while (lenders_to_drop != 0) {
 		void *dropped = lenders_to_drop;

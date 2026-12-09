@@ -129,7 +129,7 @@ async function keptCollection = ()
 	mutable scores = [1, 2, 3]
 	do {
 		mutable inner: Array<Task<Integer>> = []
-		inner.push(start upload(scores))
+		inner.push(start upload(scores))               -- error: CONC018
 		keep(inner)
 	}
 	scores.push(4)                                     -- error: REF013
@@ -144,7 +144,7 @@ async function keptTask = ()
 => {
 	mutable scores = [1, 2, 3]
 	do {
-		let task = start upload(scores)
+		let task = start upload(scores)                -- error: CONC018
 		keepTask(task)
 	}
 	scores.push(4)                                     -- error: REF013
@@ -204,7 +204,7 @@ async function temporaryKept = ()
 	mutates keptTasks
 => {
 	mutable scores = [1, 2, 3]
-	keepTask(start upload(scores))
+	keepTask(start upload(scores))                     -- error: CONC018
 	let other = [1]
 	do {
 		let holder = Holder { task = start upload(other) }

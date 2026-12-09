@@ -1,0 +1,51 @@
+-- design/decisions.md, "native-optional-union-places": `when` over an
+-- optional union tests the member of a present value (a boxed union with a
+-- bare member, an inline union), and the `else` arm narrows it to the other
+-- member or `none`
+type Choice = Union {
+	Empty
+	Number = { value: Int32 }
+	Text = { text: String }
+}
+type Pair = Union {
+	Number = { value: Int32 }
+	Text = { text: String }
+}
+function choose = (number: Integer): Choice? => if number > 10 { none } else if number > 5 { Choice.Empty } else if number > 0 { Choice.Number { value = Int32(number) } } else { Choice.Text { text = "text {number}" } }
+function pair = (number: Integer): Pair? => if number > 10 { none } else if number > 0 { Pair.Number { value = Int32(number) } } else { Pair.Text { text = "text {number}" } }
+do {
+	for number in [1, 11, 0, 7] {
+		let choice = choose(number)
+		when choice is {
+			Choice.Empty => console.log("empty")
+			Choice.Number => console.log("number", choice.value)
+			Choice.Text => console.log("text", choice.text)
+			none => console.log("none")
+		}
+	}
+	mutable texts: Array<Pair.Text?> = []
+	for number in [1, 11, 0, -2] {
+		let pair = pair(number)
+		when pair is {
+			Pair.Number => console.log("pair number", pair.value)
+			else => {
+				texts.push(pair)
+				console.log("pair text", pair?.text)
+			}
+		}
+	}
+	for text in texts { console.log("kept", text?.text) }
+	console.log("end")
+}
+-- prints: number 1
+-- prints: none
+-- prints: text text 0
+-- prints: empty
+-- prints: pair number 1
+-- prints: pair text none
+-- prints: pair text text 0
+-- prints: pair text text -2
+-- prints: kept none
+-- prints: kept text 0
+-- prints: kept text -2
+-- prints: end

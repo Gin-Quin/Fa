@@ -23,7 +23,7 @@ use fa_analyzer::types::{CollKind, PathRoot, PathStep, TypeKind};
 use inkwell::values::PointerValue;
 
 use crate::error::Error;
-use crate::lower::values::{Repr, Val};
+use crate::lower::values::{Repr, Scalar, Val};
 use crate::lower::{Lowering, Slot};
 
 /// What a call with a parameter passed by pointer does after the call.
@@ -651,6 +651,22 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				let value = self.load(view)?;
 				self.store(place, value, NodeId::new(0))?;
 			}
+			// an optional union narrowed to an optional member (`payload_place`):
+			// the changed member stored back into the box, when present
+			WriteBack::Fields { place, view } if place.repr == Repr::Optional(Scalar::Union) => {
+				let (present, member) = self.optional_split(self.load(view)?)?;
+				let member = member.expect("a member");
+				let write = self.append_block("write_back");
+				let done = self.append_block("written");
+				self.builder
+					.build_conditional_branch(present, write, done)?;
+				self.builder.position_at_end(write);
+				let data = self.payload_place(place, member.repr, NodeId::new(0))?;
+				self.builder
+					.build_store(data.pointer, member.value.expect("a member"))?;
+				self.builder.build_unconditional_branch(done)?;
+				self.builder.position_at_end(done);
+			}
 			WriteBack::Fields { place, view } => {
 				let (Repr::Object(place_type), Repr::Object(view_type)) = (place.repr, view.repr)
 				else {
@@ -707,6 +723,19 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let View::Call { callee, .. } = self.view(call) else {
 			return Ok(None);
 		};
+		// `local?.method()`: the payload's place (the call runs when present)
+		if let View::OptionalAccess { target, members } = self.view(callee)
+			&& members.len() == 1
+			&& matches!(self.view(target), View::Name(_))
+			&& self.is_place(target)
+		{
+			self.pending_receiver = None;
+			let slot = self.place(target)?;
+			let Repr::Optional(present) = self.node_repr(target)? else {
+				return Ok(Some(slot));
+			};
+			return Ok(Some(self.payload_place(slot, present.repr(), target)?));
+		}
 		let View::Access { target, members } = self.view(callee) else {
 			return Ok(None);
 		};

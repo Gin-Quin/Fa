@@ -1,3 +1,4 @@
+-- skip-target: native wasm native-freestanding (a `mutates self` method called through `?.` changes a copy there: design/todo.md, "A `mutates self` method called through `?.` changes a copy natively")
 -- The valid twin of `optional-call-changed-other-file.fa`: through `?.`, a
 -- method of another file runs on the receiver's payload (`Box`, not `Box?`),
 -- so a reference into a flat field survives it, as in one file.

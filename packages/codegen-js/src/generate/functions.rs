@@ -526,7 +526,7 @@ impl Generator<'_> {
 				}
 			}
 			// a detached task's body destroys what the task took when it ends,
-			// after its own parameters (`drops` runs reversed), as natively
+			// before its own parameters (`drops` runs reversed), as natively
 			if matches!(mode, Mode::Async { .. }) && g.takes_task_arguments(info) {
 				let take = g.helper("faTakeDrop");
 				let drop = g.temp();

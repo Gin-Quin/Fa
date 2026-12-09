@@ -567,18 +567,18 @@ export function faStartValueDynamic(f, ...args) {
  * @param {Array<[(value: any) => void, any]>} [taken] each destroy and its value
  * @returns {void}
  */
-export function faDetach(task, taken = []) {
+export function faDetach(task, taken) {
 	task.parent?.children?.delete(task);
 	task.parent = null;
 	if (task.state === 0 && !task.detached) {
 		task.detached = true;
 		faSched.live += 1;
 	}
-	const drop = () => taken.forEach(([destroy, value]) => destroy(value));
+	const drop = taken ? () => taken.forEach(([destroy, value]) => destroy(value)) : null;
 	if (task.state === 0) {
 		task.drop = drop;
 	} else {
-		drop();
+		drop?.();
 	}
 }
 

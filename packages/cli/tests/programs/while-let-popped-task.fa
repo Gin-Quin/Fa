@@ -36,7 +36,7 @@ async function poppedThenCancelled = () => {
 	await sleep(1)
 	while let task = tasks.pop() {
 		stop()
-		let value = await task
+		let value = await task catch _ => return
 		console.log("never {value.length}")
 	}
 }

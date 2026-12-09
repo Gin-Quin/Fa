@@ -12,7 +12,7 @@ function install = () => {
 	watch { names.clear() }
 }
 export async function = () => {
-	for name in long {
+	for name in long { -- error: REF012 (also at the back-edge: design/todo.md)
 		stop = true
 		await std.time.sleep(1) -- error: REF012
 		console.log("name {name.length}")

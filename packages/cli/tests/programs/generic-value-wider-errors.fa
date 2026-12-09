@@ -49,10 +49,9 @@ function narrower = (callback: <U>(other: U, more: Integer<min = 0>) => String):
 	"{callback(3, 1)}{callback("s", 2)}"
 console.log(narrower(loose))
 
--- prints:
--- n3ns
--- ff3ffs
--- ll3lls
--- n3ns
--- s3caught
--- n31ns2
+-- prints: n3ns
+-- prints: ff3ffs
+-- prints: ll3lls
+-- prints: n3ns
+-- prints: s3caught
+-- prints: n31ns2

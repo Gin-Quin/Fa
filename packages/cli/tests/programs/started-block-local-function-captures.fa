@@ -98,15 +98,14 @@ async function looped = (): String => {
 }
 console.log(await looped())
 
--- prints:
--- bb5
--- cc1cc2
--- dd1dd2
--- ee1ee2 ee1 eetrue ee5
--- after
--- dd1
--- <nn3>
--- t5
--- ee4
--- ee6
--- x0x1x2
+-- prints: bb5
+-- prints: cc1cc2
+-- prints: dd1dd2
+-- prints: ee1ee2 ee1 eetrue ee5
+-- prints: after
+-- prints: dd1
+-- prints: <nn3>
+-- prints: t5
+-- prints: ee4
+-- prints: ee6
+-- prints: x0x1x2

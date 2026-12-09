@@ -2570,7 +2570,7 @@ impl Walker<'_> {
 				{
 					let text = self.tree.text(other.index()).to_string();
 					others.extend(
-						self.places_of(other)
+						self.argument_places(other)
 							.into_iter()
 							.map(|place| (place, text.clone())),
 					);
@@ -2650,7 +2650,7 @@ impl Walker<'_> {
 				if Some(self.strip_groups(argument)) == from.map(|from| self.strip_groups(from)) {
 					continue;
 				}
-				for other in self.places_of(argument) {
+				for other in self.argument_places(argument) {
 					if matches!(
 						self.places.get(other).step,
 						Some(Step::Length | Step::Size | Step::Capacity)
@@ -2679,6 +2679,26 @@ impl Walker<'_> {
 				}
 			}
 		}
+	}
+
+	/// The places an argument designates: a `derived` value designates the
+	/// module-level values it reads too (`module_values_used`).
+	fn argument_places(&mut self, argument: NodeId) -> Vec<PlaceId> {
+		let mut places = self.places_of(argument);
+		if let Some(symbol) = self.root_symbol(argument)
+			&& self.a.symbols.symbol(symbol).kind == SymbolKind::Derived
+			&& !places.iter().any(|&place| {
+				matches!(
+					self.places.get(place).step,
+					Some(Step::Length | Step::Size | Step::Capacity)
+				)
+			}) {
+			let read = self.module_values_used(self.a.symbols.symbol(symbol).decl_node);
+			for &value in read.as_deref().unwrap_or_default() {
+				places.extend(self.symbol_places(value));
+			}
+		}
+		places
 	}
 
 	/// `REF013` for a function given to `callee` that changes what the callee
@@ -2726,9 +2746,9 @@ impl Walker<'_> {
 		}
 	}
 
-	/// The module-level `mutable` values the function declared at
-	/// `declaration` uses, directly or through the functions it calls (a
-	/// fact published in the file's interface), once final: `None` while a
+	/// The module-level `mutable` and `state` values (a `derived` value:
+	/// those it reads) the function at `declaration` uses, directly or
+	/// through its callees (a fact of the file's interface), once final: `None` while a
 	/// function it reaches is still analyzed (a call into the caller's own
 	/// recursion group), whose names are not all resolved yet; that one is
 	/// kept as a mark, valid while it is analyzed.
@@ -2929,16 +2949,23 @@ impl Walker<'_> {
 			match resolution {
 				Resolution::Local(symbol) => {
 					let data = self.a.symbols.symbol(symbol);
-					if !matches!(data.kind, SymbolKind::Mutable | SymbolKind::Function) {
-						continue;
-					}
-					let (kind, decl_node) = (data.kind, data.decl_node);
+					// a `state` value is changed like a `mutable` one; a `derived`
+					// value is read through what it reads: its declaration is walked
+					let kind = match data.kind {
+						SymbolKind::Reactive => SymbolKind::Mutable,
+						SymbolKind::Derived => SymbolKind::Function,
+						kind @ (SymbolKind::Mutable | SymbolKind::Function) => kind,
+						_ => continue,
+					};
+					let decl_node = data.decl_node;
 					let other_file = self.proxy_decl(symbol).and_then(|(module, decl)| {
 						let declared = self.s.interface(module)?.declared.get(&decl)?;
 						Some((declared.kind, declared.values_used.clone()))
 					});
 					match other_file {
-						Some((SymbolKind::Mutable, _)) => values.push(symbol),
+						Some((SymbolKind::Mutable | SymbolKind::Reactive, _)) => {
+							values.push(symbol)
+						}
 						Some((SymbolKind::Function, keys)) => external.extend(keys),
 						Some(_) => {}
 						None if kind == SymbolKind::Mutable && self.is_module_level(symbol) => {
@@ -2953,7 +2980,7 @@ impl Walker<'_> {
 					let found = self.s.interface(module).and_then(|interface| {
 						let declared = interface.declared.get(&interface.keys.get(&key)?.node)?;
 						match declared.kind {
-							SymbolKind::Mutable => Some(vec![key]),
+							SymbolKind::Mutable | SymbolKind::Reactive => Some(vec![key]),
 							SymbolKind::Function => Some(declared.values_used.clone()),
 							_ => None,
 						}
@@ -3106,7 +3133,9 @@ impl Walker<'_> {
 					.keys
 					.get(&key)
 					.and_then(|keyed| interface.declared.get(&keyed.node))
-					.is_some_and(|declared| declared.kind == SymbolKind::Mutable)
+					.is_some_and(|declared| {
+						matches!(declared.kind, SymbolKind::Mutable | SymbolKind::Reactive)
+					})
 			});
 			if !mutable {
 				continue;

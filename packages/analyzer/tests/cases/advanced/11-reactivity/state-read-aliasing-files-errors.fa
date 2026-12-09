@@ -1,0 +1,23 @@
+-- A `state` value of another file read by a function of that file counts as
+-- a module-level value of it (REF013), as a `mutable` one does.
+-- file: store.fa
+export namespace = {
+	state names = ["a long enough name to live on the heap", "second"]
+	function run = (action: () => Void) => {
+		if names.length > 0 {
+			action()
+			console.log("first {names[0].length}")
+		}
+	}
+	function collect = (target: Array<String>) mutates target => {
+		for name in names {
+			target.clear()
+			console.log(name)
+		}
+	}
+}
+-- file: main.fa
+export function = () => {
+	store.run(() => { store.names.clear() }) -- error: REF013
+	store.collect(store.names) -- error: REF013
+}

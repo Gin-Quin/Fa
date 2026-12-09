@@ -222,18 +222,29 @@ impl Walker<'_> {
 	}
 
 	/// Whether `place` is a `state` value or below a `state` field, or below
-	/// a reference that may designate one.
+	/// a reference that may designate one (through other references).
 	pub(crate) fn is_reactive_place(&self, place: PlaceId) -> bool {
-		let Some(symbol) = self.place_symbol(place) else {
-			return false;
-		};
-		if self.a.symbols.symbol(symbol).kind == SymbolKind::Reactive
-			|| self.body.flow.ref_state(symbol).is_some_and(|state| {
-				(self.facts.refs.get(state).places.iter())
-					.any(|&designated| self.is_reactive_place(designated))
-			}) {
-			return true;
+		let mut pending: SmallVec<[PlaceId; 2]> = SmallVec::from_slice(&[place]);
+		let mut seen: SmallVec<[PlaceId; 2]> = SmallVec::new();
+		while let Some(place) = pending.pop() {
+			let Some(symbol) = self.place_symbol(place).filter(|_| !seen.contains(&place)) else {
+				continue;
+			};
+			seen.push(place);
+			if self.a.symbols.symbol(symbol).kind == SymbolKind::Reactive
+				|| self.below_state_field(place)
+			{
+				return true;
+			}
+			if let Some(state) = self.body.flow.ref_state(symbol) {
+				pending.extend_from_slice(&self.facts.refs.get(state).places);
+			}
 		}
+		false
+	}
+
+	/// Whether `place` is below a field declared `state`.
+	fn below_state_field(&self, place: PlaceId) -> bool {
 		let mut current = place;
 		while let Some(parent) = self.places.parent(current) {
 			if let Some(FlowStep::Field(name)) = self.places.get(current).step

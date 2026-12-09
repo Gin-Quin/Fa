@@ -87,7 +87,7 @@ async function popped = () => {
 	}
 	console.log(outer.length)
 }
--- a loop's variable designates every pending task
+-- a loop's variable designates the tasks of its iterable
 async function loopItem = () => {
 	mutable outer: Array<Task<Integer>> = []
 	do {

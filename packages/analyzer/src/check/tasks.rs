@@ -2738,21 +2738,29 @@ impl Walker<'_> {
 					found.push(node);
 					continue;
 				}
-				// a `let` or `mutable` local (of the file) is followed; a
-				// pattern, loop, `catch` or `use` binding that may carry a task
-				// designates every pending task placed in a scope
+				// a `let` or `mutable` local (of the file) is followed, a `for`
+				// variable designates the tasks of its iterable; a pattern,
+				// `catch` or `use` binding that may carry a task designates
+				// every pending task placed in a scope
 				View::Name(_) => {
 					if let Resolution::Local(symbol) = self.a.resolution(node) {
-						match self.a.symbols.symbol(symbol).kind {
+						let data = self.a.symbols.symbol(symbol);
+						match data.kind {
 							SymbolKind::Let | SymbolKind::Mutable => symbols.push(symbol),
-							SymbolKind::LoopVariable { .. }
+							kind @ (SymbolKind::LoopVariable { .. }
 							| SymbolKind::PatternBinding
 							| SymbolKind::CatchBinding
 							| SymbolKind::Use
-							| SymbolKind::MutableUse
+							| SymbolKind::MutableUse)
 								if self.s.types.may_carry_task(self.type_of(node)) =>
 							{
-								found.extend(self.placed_pending_tasks());
+								match matches!(kind, SymbolKind::LoopVariable { .. })
+									.then(|| self.loop_iterable(data.decl_node))
+									.flatten()
+								{
+									Some(iterable) => stack.push(iterable),
+									None => found.extend(self.placed_pending_tasks()),
+								}
 							}
 							_ => {}
 						}
@@ -2781,6 +2789,20 @@ impl Walker<'_> {
 		found.sort_unstable();
 		found.dedup();
 		found
+	}
+
+	/// The iterable of the `for` whose pattern declares `node`.
+	fn loop_iterable(&self, mut node: NodeId) -> Option<NodeId> {
+		while let Some(parent) = self.parent(node) {
+			if let View::For {
+				pattern, iterable, ..
+			} = self.view(parent)
+			{
+				return (pattern == Some(node)).then_some(iterable);
+			}
+			node = parent;
+		}
+		None
 	}
 
 	/// The pending tasks a binding may hold: not an unplaced temporary, which

@@ -159,6 +159,10 @@ impl Walker<'_> {
 		self.body.flow_buffers = inner.flow_buffers;
 		self.body.requirements = inner.requirements;
 		if let Some(cx) = &cx {
+			// what a flush point may change (`finish_flushed_references`)
+			if kind == ReactiveBody::Watch {
+				self.watch_effects.extend_from_slice(&cx.effects);
+			}
 			self.finish_captures(cx, node, None);
 			// it runs before the next `await` and again later: what it reads
 			// is never moved (moves.rs), the tasks it cancels may be cancelled
@@ -168,6 +172,7 @@ impl Walker<'_> {
 		// a declared `watch` block runs at once, with the blocks pending
 		if kind == ReactiveBody::Watch {
 			self.forget_reactive_facts(FLUSHED);
+			self.mark_flushed_references(node);
 			self.reactive_written = true;
 		}
 		// it outlives the statement that creates it: it copies what it captures
@@ -205,13 +210,14 @@ impl Walker<'_> {
 	/// After a statement (`outer`: whether those around it write a reactive
 	/// place so far) that writes one, unless inside an `if` or a loop of its
 	/// body (the engines don't flush there): the pending blocks may run.
-	pub(crate) fn after_statement(&mut self, outer: bool) {
+	pub(crate) fn after_statement(&mut self, n: NodeId, outer: bool) {
 		let body = self.body.functions.last().map(|cx| self.span(cx.node));
 		let nested = (self.outer_statement.map(|around| self.span(around))).is_some_and(|around| {
 			body.is_none_or(|body| body.start < around.start && around.end <= body.end)
 		});
 		if self.reactive_written && !nested {
 			self.forget_reactive_facts(FLUSHED);
+			self.mark_flushed_references(n);
 		}
 		self.reactive_written |= outer;
 	}

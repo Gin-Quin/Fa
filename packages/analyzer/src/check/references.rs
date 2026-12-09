@@ -24,6 +24,7 @@ use smallvec::SmallVec;
 use crate::analysis::NodeFlags;
 use crate::check::Walker;
 use crate::check::effects::Assigns;
+use crate::check::tasks::Condition;
 use crate::diagnostics::codes::advanced::{
 	REF001, REF002, REF003, REF004, REF005, REF006, REF007, REF011, REF022, REF023,
 };
@@ -271,6 +272,9 @@ impl Walker<'_> {
 				.and_then(|state| self.facts.refs.get(state).invalidated);
 			if unnamed {
 				self.body.flow.refs.retain(|entry| entry.0 != held.symbol);
+			} else if invalidated.is_none() {
+				// flushed while held: a read, conditional on the `watch` blocks
+				self.check_reference_valid(held.node, held.symbol, None);
 			}
 			let stale = match (invalidated, held.replaced) {
 				(Some((by, true)), _) => Some((by, "may invalidate")),
@@ -2267,10 +2271,16 @@ impl Walker<'_> {
 		let Some(state) = self.body.flow.ref_state(symbol) else {
 			return;
 		};
-		let Some((by, maybe)) = self.facts.refs.get(state).invalidated else {
+		let current = self.facts.refs.get(state);
+		// valid but flushed since: the `watch` blocks the flush point ran
+		let flushed = current.invalidated.is_none();
+		let Some((by, maybe)) = current
+			.invalidated
+			.or(current.flushed.map(|by| (by, false)))
+		else {
 			return;
 		};
-		if self.facts.refs.get(state).reported {
+		if current.reported {
 			return;
 		}
 		let kind = self.a.symbols.symbol(symbol).kind;
@@ -2325,11 +2335,14 @@ impl Walker<'_> {
 			)
 		};
 		let diagnostic = self.diagnostic(code, n, message);
-		self.report_flow(diagnostic);
+		// flushed: kept if a `watch` block's effect reaches it (tasks.rs)
+		let condition = flushed.then_some(Condition::Flushed(symbol, state));
+		self.report_when(None, diagnostic, condition);
 		// reported once: its later uses on this path are not reported again
 		let current = self.facts.refs.get(state).clone();
 		let quiet = self.facts.refs.state(RefState {
-			reported: true,
+			reported: !flushed,
+			flushed: None,
 			..current
 		});
 		self.body.flow.set_ref_state(symbol, quiet);
@@ -2812,10 +2825,9 @@ impl Walker<'_> {
 	/// The line of a node.
 	pub(crate) fn line_of(&self, n: NodeId) -> usize {
 		let start = self.span(n).start as usize;
-		self.tree.source[..start.min(self.tree.source.len())]
-			.matches('\n')
-			.count()
-			+ 1
+		// the lines that start at or before it (a binary search: every
+		// flushed read builds its message)
+		(self.tree.source_map.line_starts).partition_point(|&line| line <= start)
 	}
 
 	/// Whether a `use` declaration's value is a call (through `try`).
@@ -2872,47 +2884,7 @@ impl Walker<'_> {
 				.iter()
 				.map(|&place| self.canonical_reference_place(place))
 				.collect();
-			let link_write = !invalidates && self.reference_field_collection(raw_place).is_some();
-			let bounded = !link_write
-				&& current.bounds.iter().any(|bound| {
-					if bound
-						.formal
-						.is_some_and(|formal| self.place_symbol(raw_place) == Some(formal))
-					{
-						return false;
-					}
-					let owner = self.canonical_reference_place(bound.place);
-					self.may_overlap(owner, place)
-						&& (invalidates
-							|| self
-								.effect_type
-								.or_else(|| self.place_type(raw_place))
-								.is_none_or(|ty| {
-									self.type_reference_reaches(
-										ty,
-										self.a.symbols.symbol(symbol).ty,
-										ReferenceReach::Owned,
-									)
-								}))
-				});
-			// A descendant bound's representative is metadata, not an exact place.
-			// A formal root remains exact relative to effects through that same root.
-			let precise = current.bounds.is_empty()
-				|| current.bounds.iter().any(|bound| {
-					bound
-						.formal
-						.is_some_and(|formal| self.place_symbol(raw_place) == Some(formal))
-				});
-			let reached = !self.effect_protected_references.contains(&symbol)
-				&& (bounded
-					|| precise
-						&& designated_places.iter().any(|&designated| {
-							if invalidates {
-								self.may_be_at_or_below(designated, place)
-							} else {
-								self.mutation_invalidates(designated, place)
-							}
-						}));
+			let (bounded, reached) = self.change_reaches(symbol, &current, raw_place, invalidates);
 			let touched = bounded
 				|| reached
 				|| designated_places
@@ -2953,6 +2925,80 @@ impl Walker<'_> {
 			});
 			self.body.flow.set_ref_state(symbol, next);
 		}
+	}
+
+	/// A flush point `n` runs the `watch` blocks: the valid references are
+	/// marked, and a read of one is a conditional `REF001`.
+	pub(crate) fn mark_flushed_references(&mut self, n: NodeId) {
+		for (symbol, state) in self.body.flow.refs.clone() {
+			let current = self.facts.refs.get(state).clone();
+			if current.invalidated.is_none() && current.flushed.is_none() {
+				let next = self.facts.refs.state(RefState {
+					flushed: Some(n),
+					..current
+				});
+				self.body.flow.set_ref_state(symbol, next);
+			}
+		}
+	}
+
+	/// Whether a change of `raw_place` (`invalidates`: an `invalidates`
+	/// effect) reaches the reference `symbol` in `current` through its
+	/// bounds, and whether it invalidates it: through a bound, or below an
+	/// owning edge of a place it designates (reference-checking.md).
+	pub(crate) fn change_reaches(
+		&mut self,
+		symbol: SymbolId,
+		current: &RefState,
+		raw_place: PlaceId,
+		invalidates: bool,
+	) -> (bool, bool) {
+		let place = self.canonical_reference_place(raw_place);
+		let designated_places: Vec<_> = (current.places.iter())
+			.map(|&place| self.canonical_reference_place(place))
+			.collect();
+		let link_write = !invalidates && self.reference_field_collection(raw_place).is_some();
+		let bounded = !link_write
+			&& current.bounds.iter().any(|bound| {
+				if bound
+					.formal
+					.is_some_and(|formal| self.place_symbol(raw_place) == Some(formal))
+				{
+					return false;
+				}
+				let owner = self.canonical_reference_place(bound.place);
+				self.may_overlap(owner, place)
+					&& (invalidates
+						|| self
+							.effect_type
+							.or_else(|| self.place_type(raw_place))
+							.is_none_or(|ty| {
+								self.type_reference_reaches(
+									ty,
+									self.a.symbols.symbol(symbol).ty,
+									ReferenceReach::Owned,
+								)
+							}))
+			});
+		// A descendant bound's representative is metadata, not an exact place.
+		// A formal root remains exact relative to effects through that same root.
+		let precise = current.bounds.is_empty()
+			|| current.bounds.iter().any(|bound| {
+				bound
+					.formal
+					.is_some_and(|formal| self.place_symbol(raw_place) == Some(formal))
+			});
+		let reached = !self.effect_protected_references.contains(&symbol)
+			&& (bounded
+				|| precise
+					&& designated_places.iter().any(|&designated| {
+						if invalidates {
+							self.may_be_at_or_below(designated, place)
+						} else {
+							self.mutation_invalidates(designated, place)
+						}
+					}));
+		(bounded, reached)
 	}
 
 	/// Follow type projections, distinguishing owning edges from read-only

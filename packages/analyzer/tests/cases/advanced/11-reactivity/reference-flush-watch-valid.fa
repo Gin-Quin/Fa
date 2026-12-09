@@ -1,0 +1,37 @@
+-- A flush point keeps the references that no `watch` block of the file
+-- changes: below a plain local, below a `state` value the blocks only read
+-- (written through the reference, then read again), a whole `state` value,
+-- and one declared after the flush.
+state names = ["a long enough name to live on the heap", "second"]
+state trigger = 0
+watch {
+	if trigger > 0 {
+		console.log("names {names.length}")
+	}
+}
+export function = () => {
+	mutable words = ["a word", "another word"]
+	use word = words[1]
+	if names.length < 2 {
+		return
+	}
+	use first = names[0]
+	use list = names
+	trigger = 1
+	first = "a new first name"
+	console.log("word {word.length}")
+	console.log("first {first.length}")
+	console.log("list {list.length}")
+	names.push("a name pushed after the flush")
+	if names.length < 3 {
+		return
+	}
+	use last = names[2]
+	console.log("last {last.length}")
+}
+-- prints: names 2
+-- prints: word 12
+-- prints: first 16
+-- prints: list 2
+-- prints: names 3
+-- prints: last 29

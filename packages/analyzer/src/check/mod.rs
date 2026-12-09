@@ -712,6 +712,9 @@ pub struct Walker<'s> {
 	pub(crate) type_function_depth: u32,
 	/// A flush point follows the statement being walked (`reactivity.rs`).
 	pub(crate) reactive_written: bool,
+	/// The effects of the file's `watch` blocks: what a flush
+	/// point may change, read when the walk ends (`reactivity.rs`).
+	pub(crate) watch_effects: Vec<effects::EffectEntry>,
 	/// Per place, one more than its kinds without references, 0 if unknown (`reactivity.rs`).
 	pub(crate) reactive_places: Vec<u8>,
 	/// A `derived` value was declared: a write of a reactive place changes it.
@@ -930,6 +933,7 @@ pub fn analyze(session: &mut Session, file: FileId) {
 		comptime_values: 0,
 		type_function_depth: 0,
 		reactive_written: false,
+		watch_effects: Vec::new(),
 		reactive_places: Vec::new(),
 		derived_declared: false,
 		output: Vec::new(),
@@ -960,6 +964,8 @@ pub fn analyze(session: &mut Session, file: FileId) {
 	}
 	// the static sets of reactivity, and its tables (reactivity.rs)
 	walker.finish_reactivity();
+	// the reads after a flush point that its `watch` blocks reach (tasks.rs)
+	walker.finish_flushed_references();
 	// the values never used (unused.rs)
 	walker.report_unused();
 
@@ -1297,7 +1303,7 @@ impl Walker<'_> {
 			self.warn_pure_statement(n);
 		}
 		// the `watch` blocks may run after it (reactivity.rs)
-		self.after_statement(outer);
+		self.after_statement(n, outer);
 	}
 
 	/// `W-DO-1`: a statement whose value is dropped and whose computation

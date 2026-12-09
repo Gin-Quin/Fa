@@ -1,0 +1,25 @@
+-- The `watch` blocks of the file count wherever they are declared: below
+-- the function that reads, or by a function it calls first.
+state names = ["a long enough name to live on the heap", "second"]
+state trigger = 0
+export function = () => {
+	install()
+	if names.length < 2 {
+		return
+	}
+	use first = names[0]
+	trigger = 1
+	console.log("first {first.length}") -- error: REF001
+}
+function install = () => {
+	watch { if trigger > 1 { names.clear() } }
+}
+function below = () mutates trigger => {
+	if names.length < 2 {
+		return
+	}
+	use second = names[1]
+	trigger = 3
+	console.log("second {second.length}") -- error: REF001
+}
+watch { if trigger > 2 { names.clear() } }

@@ -77,34 +77,28 @@ pub struct ModuleUses {
 }
 
 /// A check of a call into the caller's own recursion group, which needs the
-/// final `Walker::module_values_used` of its callee: made when the walk of
-/// the file ends (`Walker::finish_module_values`).
+/// final `Walker::module_values_used` of its callee (`declaration`): made
+/// when the walk of the file ends (`Walker::finish_module_values`).
 #[derive(Clone, Debug)]
-pub enum ModuleValuesCheck {
-	/// `REF013`: an argument the callee changes, which a module-level value
-	/// it uses may designate.
-	Read {
-		call: NodeId,
-		callee: String,
-		declaration: NodeId,
-		changed: Vec<(PlaceId, bool, Option<NodeId>)>,
-	},
-	/// `REF013`: what a function given to the callee changes, which a
-	/// module-level value the callee uses may designate.
-	Changes {
-		call: NodeId,
-		callee: String,
-		declaration: NodeId,
-		function: String,
-		changes: Vec<PlaceId>,
-	},
-	/// `EFF021`: a function given with undeclared effects on its parameters.
-	Given {
-		call: NodeId,
-		callee: String,
-		declaration: NodeId,
-		arguments: Vec<Argument>,
-	},
+pub struct ModuleValuesCheck {
+	pub call: NodeId,
+	pub callee: String,
+	pub declaration: NodeId,
+	pub site: ModuleValuesSite,
+}
+
+/// What a `ModuleValuesCheck` checks.
+#[derive(Clone, Debug)]
+pub enum ModuleValuesSite {
+	/// `REF013`: the arguments the callee changes, which a module-level
+	/// value it uses may designate.
+	Read(Vec<(PlaceId, bool, Option<NodeId>)>),
+	/// `REF013`: what a function given to the callee (named for the
+	/// message) changes, which a module-level value it uses may designate.
+	Changes(String, Vec<PlaceId>),
+	/// `EFF021`: the arguments, functions given with undeclared effects on
+	/// their parameters among them.
+	Given(Vec<Argument>),
 }
 
 /// What an effect may assign, for the references held across it.
@@ -1978,13 +1972,8 @@ impl Walker<'_> {
 					Callee::Function(declaration) => match self.module_values_used(declaration) {
 						Some(used) => used.to_vec(),
 						None => {
-							let check = ModuleValuesCheck::Given {
-								call: n,
-								callee: name.clone(),
-								declaration,
-								arguments: info.arguments.clone(),
-							};
-							self.defer_module_values_check(check);
+							let site = ModuleValuesSite::Given(info.arguments.clone());
+							self.defer_module_values_check(n, &name, declaration, site);
 							Vec::new()
 						}
 					},
@@ -2557,14 +2546,8 @@ impl Walker<'_> {
 				}
 				// the module-level values of a callee in this recursion group
 				if let Some(declaration) = open {
-					let check = ModuleValuesCheck::Changes {
-						call: n,
-						callee: callee.to_string(),
-						declaration,
-						function,
-						changes: changes.clone(),
-					};
-					self.defer_module_values_check(check);
+					let site = ModuleValuesSite::Changes(function, changes.clone());
+					self.defer_module_values_check(n, callee, declaration, site);
 				}
 			}
 			if changed.is_empty() {
@@ -2690,14 +2673,8 @@ impl Walker<'_> {
 			return;
 		};
 		let Some(read) = self.module_values_used(declaration) else {
-			let callee = callee.to_string();
-			let check = ModuleValuesCheck::Read {
-				call: n,
-				callee,
-				declaration,
-				changed,
-			};
-			return self.defer_module_values_check(check);
+			let site = ModuleValuesSite::Read(changed);
+			return self.defer_module_values_check(n, callee, declaration, site);
 		};
 		if let Some(diagnostic) = self.read_aliasing(n, callee, &changed, &read) {
 			self.report_flow(diagnostic);
@@ -2868,24 +2845,18 @@ impl Walker<'_> {
 	pub(crate) fn finish_module_values(&mut self) {
 		self.module_values_ended = true;
 		for check in std::mem::take(&mut self.module_obligations) {
-			let diagnostic = match check {
-				ModuleValuesCheck::Read {
-					call,
-					callee,
-					declaration,
-					changed,
-				} => {
-					let read = self.module_values_used(declaration).unwrap_or_default();
-					self.read_aliasing(call, &callee, &changed, &read)
+			let ModuleValuesCheck {
+				call,
+				callee,
+				declaration,
+				site,
+			} = check;
+			let used = self.module_values_used(declaration).unwrap_or_default();
+			let diagnostic = match site {
+				ModuleValuesSite::Read(changed) => {
+					self.read_aliasing(call, &callee, &changed, &used)
 				}
-				ModuleValuesCheck::Changes {
-					call,
-					callee,
-					declaration,
-					function,
-					changes,
-				} => {
-					let used = self.module_values_used(declaration).unwrap_or_default();
+				ModuleValuesSite::Changes(function, changes) => {
 					let places: Vec<PlaceId> = used
 						.iter()
 						.flat_map(|&value| self.symbol_places(value))
@@ -2896,13 +2867,7 @@ impl Walker<'_> {
 						.collect();
 					self.given_function_overlap(call, &callee, &function, &changes, &uses)
 				}
-				ModuleValuesCheck::Given {
-					call,
-					callee,
-					declaration,
-					arguments,
-				} => {
-					let used = self.module_values_used(declaration).unwrap_or_default();
+				ModuleValuesSite::Given(arguments) => {
 					self.recursive_given_effects(call, &callee, &arguments, &used)
 				}
 			};
@@ -2914,18 +2879,21 @@ impl Walker<'_> {
 
 	/// Records a check for when the walk of the file ends, once per call
 	/// (a body walked twice records it once; a quiet walk, never).
-	fn defer_module_values_check(&mut self, check: ModuleValuesCheck) {
-		let call = |check: &ModuleValuesCheck| match check {
-			ModuleValuesCheck::Read { call, .. }
-			| ModuleValuesCheck::Changes { call, .. }
-			| ModuleValuesCheck::Given { call, .. } => *call,
-		};
-		if self.quiet == 0
-			&& !self
-				.module_obligations
-				.iter()
-				.any(|old| call(old) == call(&check))
-		{
+	fn defer_module_values_check(
+		&mut self,
+		call: NodeId,
+		callee: &str,
+		declaration: NodeId,
+		site: ModuleValuesSite,
+	) {
+		if self.quiet == 0 && !self.module_obligations.iter().any(|old| old.call == call) {
+			let callee = callee.to_string();
+			let check = ModuleValuesCheck {
+				call,
+				callee,
+				declaration,
+				site,
+			};
 			self.module_obligations.push(check);
 		}
 	}

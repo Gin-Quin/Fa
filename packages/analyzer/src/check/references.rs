@@ -3075,12 +3075,15 @@ impl Walker<'_> {
 				self.s.types.kind(ty),
 				TypeKind::Union(_) | TypeKind::NamedUnion(..)
 			) && !matches!(step, Step::Length | Step::Size | Step::Capacity)
-				&& !self.kept_narrowings.contains(&p)
 			{
 				return true;
 			}
 			match step {
 				Step::Field(name) => {
+					// a union member: the fields of its payload
+					if let TypeKind::Member(nominal, index) = self.s.types.kind(ty) {
+						ty = self.s.types.payload(nominal, index);
+					}
 					let field = self
 						.s
 						.types

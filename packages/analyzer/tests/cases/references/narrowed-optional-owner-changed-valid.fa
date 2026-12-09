@@ -1,0 +1,69 @@
+-- The accepted twins of `narrowed-optional-owner-changed.fa`: a change below the narrowed optional or beside the reference, a reference taken after the change, and the narrowing a call keeps on its argument (narrowed-optional-reference)
+-- prints: 1
+-- prints: 3
+-- prints: 0
+-- prints: 4
+-- prints: 3
+-- prints: 0
+-- prints: 4
+-- prints: 0
+type Lists = { text: Array<Integer>, other: Array<Integer> }
+type Bigger = {
+	text: Array<Integer>
+	other: Array<Integer>
+	child: Lists?
+	function clearText = (self) mutates self.text => { self.text.clear() }
+}
+function clearOther = (lists: Lists) mutates lists.other => { lists.other.clear() }
+function clearLists = (lists: Lists) mutates lists => { lists.other.clear() }
+function applyChild = (box: Bigger) mutates box => {
+	if box.child != none {
+		box.child.other.clear()
+	}
+}
+function beside = () throws IndexError => {
+	mutable box = Bigger { text = [1], other = [2], child = Lists { text = [3], other = [4] } }
+	if box.child != none {
+		use outside = try box.text[0]
+		use inside = try box.child.text[0]
+		clearOther(box.child)
+		console.log(outside)
+		console.log(inside)
+		console.log(box.child.other.length)
+	}
+}
+function kept = () throws IndexError => {
+	mutable box = Bigger { text = [1], other = [2], child = Lists { text = [3], other = [4] } }
+	if box.child != none {
+		use first = try box.child.other[0]
+		console.log(first)
+		clearLists(box.child)
+		box.child.other.push(5)
+		use child = try box.child.text[0]
+		box.clearText()
+		console.log(child)
+	}
+}
+function after = () => {
+	mutable box = Bigger { text = [1], other = [2], child = Lists { text = [3], other = [4] } }
+	applyChild(box)
+	if box.child != none {
+		use other = box.child.other
+		console.log(other.length)
+	}
+}
+type Cell<Item> = { value: Item, other: Array<Integer> }
+function replace = <Item>(cell: Cell<Item>, value: Item) mutates cell.value => {
+	cell.value = value
+}
+function generic = () throws IndexError => {
+	mutable cell = Cell<Lists?> { value = Lists { text = [3], other = [4] }, other = [4] }
+	use beside = try cell.other[0]
+	replace(cell, none)
+	console.log(beside)
+	console.log(cell.value?.other.length ?? 0)
+}
+try beside()
+try kept()
+after()
+try generic()

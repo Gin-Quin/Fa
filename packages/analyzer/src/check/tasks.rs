@@ -2731,15 +2731,15 @@ impl Walker<'_> {
 	/// Whether `cancel()` may have been called on the local `symbol`, or on
 	/// what its value was read from (`other` in `let task = other`, `holder`
 	/// in `let task = holder.task`), or on any place when that is not known
-	/// (`let task = workers.pop()` after `workers[0].cancel()`, a `mutable`
-	/// local). A parameter or a pattern's binding is received: always.
+	/// (`let task = workers.pop()` after `workers[0].cancel()`, a pattern's
+	/// binding, a `mutable` local). A parameter is received: always.
 	fn may_be_cancelled(&self, symbol: SymbolId) -> bool {
 		let cancelled = &self.body.flow.cancelled;
 		let data = self.a.symbols.symbol(symbol);
 		let value = match (data.kind, self.view(data.decl_node)) {
 			_ if cancelled.contains(&symbol) => return true,
 			(SymbolKind::Let, View::Declaration { value, .. }) => value,
-			(SymbolKind::Mutable, _) => None,
+			(SymbolKind::Let | SymbolKind::Mutable, _) => None,
 			_ => return true,
 		};
 		match value.map(|value| self.strip_groups(value)) {

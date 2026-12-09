@@ -2,23 +2,24 @@
 -- closure of copied captures, an adapter of an adapter) keeps what it reads
 -- from it: the value may be a temporary of its starter's caller
 
-type Handler = async (count: Integer) => Integer
-function make = (factor: String): Handler =>
+type Handler = async (count: Integer) => String
+function make = (label: String): Handler =>
 	async (count) => {
 		await Task.yield()
-		count * factor.length
+		"{label} {count}"
 	}
-async function launch = (callback: async (count: Integer) => Integer): Task<Integer> => {
+async function launch = (callback: Handler): Task<String> => {
 	await Task.yield()
 	start callback(4)
 }
 async function closure = (): String => {
-	let task = await launch(make("f{3}"))
 	let seed = 7
+	let task = await launch(make("captured-label-captured-label-captured{seed}"))
 	let noise = [
-		"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa{seed}",
-		"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb{seed}",
-		"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee{seed}",
+		"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa{seed}",
+		"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb{seed}",
+		"ccccccccccccccccccccccccccccccccccccccc{seed}",
+		"ddddddddddddddddddddddddddddddddddddddd{seed}",
 	]
 	"launched {noise.length} {await task}"
 }
@@ -52,17 +53,17 @@ async function nested = (): String => {
 console.log(await nested())
 
 -- dropped before its first turn, and run in a loop
-async function dropped = (callback: async (count: Integer) => Integer): String => {
+async function dropped = (callback: Handler): String => {
 	let _never = start callback(6)
-	mutable total = 0
+	mutable all = ""
 	for index in 0..3 {
 		let task = start callback(index)
-		total = total + (await task)
+		all = all + (await task) + ";"
 	}
-	"dropped {total}"
+	all
 }
 console.log(await dropped(make("g{4}")))
 
--- prints: launched 3 8
+-- prints: launched 4 captured-label-captured-label-captured7 4
 -- prints: launched 3 5
--- prints: dropped 6
+-- prints: g4 0;g4 1;g4 2;

@@ -13,11 +13,9 @@ function applyVariadic = (action: Plain, ...all: Lists) => {
 	}
 }
 mutable shared = Lists { text = [1], other = [2] }
-let fixed = Lists { text = [1], other = [2] }
 mutable unrelated = Unrelated { names = ["a"] }
 function applyShared = (action: Plain) => action(shared)
 function applySharedLater = (action: Plain) => applyShared(action)
-function applyFixed = (action: Plain) => action(fixed)
 function applyBeside = (action: Plain) => {
 	console.log(unrelated.names.length)
 	action(Lists { text = [5], other = [6] })
@@ -79,8 +77,14 @@ function moduleValueThroughCallee = () throws IndexError mutates shared => {
 	applySharedLater((lists) => { lists.other.clear() })
 	console.log(first) -- error: REF001
 }
-function immutableModuleValue = () => {
-	applyFixed((lists) => { lists.other.clear() }) -- error: EFF007
+-- what a callee uses is known whatever the order its functions are analyzed
+-- in (here on demand, from the calls below)
+function readsShared = (lists: Lists) mutates lists => {
+	lists.other.clear()
+	console.log(shared.other.length)
+}
+function aliasingModuleValue = () mutates shared => {
+	readsShared(shared) -- error: REF013
 }
 -- the twins, accepted: nothing held across the call, another field held,
 -- a lambda without effects, a module-level value of an unrelated type
@@ -127,7 +131,7 @@ lambdaVariadicSpread() catch _error => console.log("error")
 lambdaVariadicImmutable()
 moduleValue() catch _error => console.log("error")
 moduleValueThroughCallee() catch _error => console.log("error")
-immutableModuleValue()
+aliasingModuleValue()
 declaredNothingHeld()
 declaredSpreadNothingHeld()
 lambdaVariadicOtherField() catch _error => console.log("error")

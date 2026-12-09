@@ -598,10 +598,10 @@ pub struct Walker<'s> {
 	/// The `Task` parameters whose task ends in the call (`tasks.rs`), a
 	/// fact of the declaration published with its parameters.
 	pub(crate) ending_parameters: rustc_hash::FxHashSet<SymbolId>,
-	/// The module-level `mutable` values each function of the file uses,
-	/// directly or through the functions it calls, by declaration
-	/// (`Walker::file_module_values`): computed once, when first needed.
-	pub(crate) module_values_used: Option<FxHashMap<NodeId, Vec<SymbolId>>>,
+	/// What each analyzed function of the file names: the module-level
+	/// `mutable` values and the functions of the file it calls, by
+	/// declaration (`Walker::function_module_uses`).
+	pub(crate) module_uses: FxHashMap<NodeId, (Vec<SymbolId>, Vec<NodeId>)>,
 	/// The callee and its parameter that keep the argument being escaped,
 	/// named by the diagnostics of escaping closures (`callbacks.rs`).
 	pub(crate) kept_by: Option<String>,
@@ -866,7 +866,7 @@ pub fn analyze(session: &mut Session, file: FileId) {
 		kept_parameters: rustc_hash::FxHashSet::default(),
 		result_borrows: FxHashMap::default(),
 		ending_parameters: rustc_hash::FxHashSet::default(),
-		module_values_used: None,
+		module_uses: FxHashMap::default(),
 		kept_by: None,
 		failure_fix: None,
 		recursive_arguments: Vec::new(),

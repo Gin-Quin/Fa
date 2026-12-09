@@ -400,12 +400,12 @@ impl Walker<'_> {
 			entry.uses.dedup();
 		}
 		// the module-level values each function uses through its calls too
-		let values: Vec<(NodeId, Vec<SymbolId>)> = self
-			.file_module_values()
-			.iter()
-			.map(|(&function, values)| (function, values.clone()))
+		let functions: Vec<NodeId> = (declared.iter())
+			.filter(|(_, entry)| entry.kind == SymbolKind::Function)
+			.map(|(&function, _)| function)
 			.collect();
-		for (function, values) in values {
+		for function in functions {
+			let values = self.module_values_used(function);
 			// a value of another file: its own key
 			let keys: Vec<DeclKey> = values
 				.into_iter()

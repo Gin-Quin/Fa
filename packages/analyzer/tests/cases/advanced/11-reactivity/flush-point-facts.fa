@@ -1,0 +1,32 @@
+-- An `await` flushes at any depth: the `watch` blocks may run there and
+-- change what a parameter is bound to, so no fact about a value below a
+-- parameter survives it.
+-- Another task's flush may run at a loop back-edge of async code: the
+-- reactive values lose their facts there too.
+use { sleep } = std.time
+
+state names = ["a long enough name to live on the heap", "second"]
+state trigger = 0
+watch { if trigger > 0 { names.clear() } }
+
+async function afterAwait = (list: Array<String>) mutates trigger => {
+	if list.length < 2 {
+		return
+	}
+	trigger = 1
+	await sleep(1)
+	console.log("first {list[0].length}") -- error: E-ERR-3
+}
+
+-- a `state` value checked before a loop of async code: another task's
+-- flush may run the block while this one yields at the back-edge
+async function acrossLoop = () => {
+	state values = [1, 2]
+	watch { if trigger > 1 { values.clear() } }
+	if values.length < 2 {
+		return
+	}
+	for round in 0..3 {
+		console.log("{round} {values[0]}") -- error: E-ERR-3
+	}
+}

@@ -32,6 +32,7 @@ use crate::analysis::{
 	TargetSet,
 };
 use crate::builtins;
+use crate::check::reactivity::{FLUSHED, PARAMETER, REACTIVE};
 use crate::check::task_methods::{AsyncCall, AsyncCallee};
 use crate::check::{BodyCx, FnCx, Walker};
 use crate::diagnostics::codes::advanced::{
@@ -327,7 +328,8 @@ impl Walker<'_> {
 		if in_context {
 			self.forget_module_facts(n);
 			// and the pending `watch` blocks may run (reactivity.rs)
-			self.forget_reactive_facts(super::reactivity::FLUSHED);
+			// at any depth, also below the parameters, maybe bound to them
+			self.forget_reactive_facts(FLUSHED | PARAMETER);
 		}
 		ty
 	}
@@ -1766,7 +1768,8 @@ impl Walker<'_> {
 			let view = self.view(node);
 			let inside = inside
 				|| match view {
-					View::Lambda { .. } | View::Test { .. } => true,
+					// a `watch` block runs at the flush points of other tasks too
+					View::Lambda { .. } | View::Test { .. } | View::Watch(_) => true,
 					View::Start(operand) => matches!(self.view(operand), View::Do(_)),
 					_ => false,
 				};
@@ -1818,6 +1821,8 @@ impl Walker<'_> {
 			return;
 		};
 		self.forget_facts(node, top_level);
+		// and the other tasks' flush points may run the `watch` blocks
+		self.forget_reactive_facts(REACTIVE);
 	}
 
 	// ── tasks and references (A2) ─────────────────────────────────────────

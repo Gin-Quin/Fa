@@ -1,0 +1,25 @@
+-- The positive twin of `flush-point-facts.fa`: a parameter checked again
+-- after the `await`, where the pending `watch` block cleared what it is
+-- bound to, runs on every engine.
+use { sleep } = std.time
+
+state names = ["a long enough name to live on the heap", "second"]
+state trigger = 0
+watch { if trigger > 0 { names.clear() } }
+
+-- checked again after the flush point: accepted, and the block ran there
+async function checkedAgain = (list: Array<String>) mutates trigger => {
+	trigger = 1
+	await sleep(1)
+	console.log("length {list.length}")
+	if list.length > 0 {
+		console.log("first {list[0].length}")
+	}
+}
+
+export async function = () => {
+	await checkedAgain(names)
+	console.log("done")
+}
+-- prints: length 0
+-- prints: done

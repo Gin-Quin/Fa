@@ -88,6 +88,7 @@ export async function = () => {
 -- prints: kept copy
 -- prints: changed
 -- prints: watched 1
+-- prints: watched 2
 -- prints: 6 2 4
 -- prints: watched 12
 -- prints: 12 24

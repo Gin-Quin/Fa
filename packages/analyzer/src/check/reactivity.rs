@@ -42,9 +42,9 @@ use crate::types::{FieldFlags, TypeFlags, TypeKind};
 // The kinds of a place ([`Walker::place_kinds`]), below: a `state` or
 // `derived` value or field, a module-level value, a parameter (maybe bound
 // to a reactive place), a `derived` value, a value of a unique type.
-const REACTIVE: u8 = 1;
+pub(crate) const REACTIVE: u8 = 1;
 const SHARED: u8 = 2;
-const PARAMETER: u8 = 4;
+pub(crate) const PARAMETER: u8 = 4;
 const DERIVED: u8 = 8;
 const UNIQUE: u8 = 16;
 /// The kinds whose facts end at a flush point: the `watch` blocks may change them.

@@ -5,7 +5,9 @@ watch {
 	console.log(current?.count)
 }
 current = Counter { count = 1 }
-current.count = 2
+if current != none {
+	current.count = 2
+}
 current = none
 -- prints: none
 -- prints: 1

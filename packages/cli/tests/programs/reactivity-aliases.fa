@@ -57,11 +57,13 @@ export function = () => {
 	-- other parts of the collection, nor a read through it on their changes
 	state values = [1, 2]
 	watch { console.log("length {values.length}") }
-	watch { console.log("second {values[1]}") }
+	watch { console.log("second {values[1] catch _ => 0}") }
 	use head = values[0]
 	head = 5
 	watch { console.log("head {head}") }
-	values[1] = 9
+	if values.length > 1 {
+		values[1] = 9
+	}
 	console.log("values {values}")
 }
 

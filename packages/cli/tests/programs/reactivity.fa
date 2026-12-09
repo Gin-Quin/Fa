@@ -57,10 +57,12 @@ observe("first")
 -- fine-grained elements
 state items = [10, 20, 30]
 watch {
-	console.log("second item {items[1]}")
+	console.log("second item {items[1] catch _ => 0}")
 }
 items[0] = 11
-items[1] = 21
+if items.length > 1 {
+	items[1] = 21
+}
 
 -- the local values a derived value uses are copied when it is declared
 function copies = () => {

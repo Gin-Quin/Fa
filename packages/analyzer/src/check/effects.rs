@@ -3178,13 +3178,15 @@ impl Walker<'_> {
 
 	/// The name of a callee for messages: `push`, `addBonus`.
 	fn callee_name(&self, callee: NodeId) -> String {
-		let callee = self.strip_groups(callee);
-		match self.view(callee) {
-			View::Access { members, .. } => members
+		match self.callee_access(callee) {
+			Some((_, members)) => members
 				.last()
 				.map(|member| self.tree.text(member.index()).to_string())
 				.unwrap_or_default(),
-			_ => self.tree.text(callee.index()).to_string(),
+			None => self
+				.tree
+				.text(self.strip_groups(callee).index())
+				.to_string(),
 		}
 	}
 

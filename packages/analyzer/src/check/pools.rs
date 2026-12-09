@@ -257,12 +257,14 @@ impl Walker<'_> {
 	}
 
 	/// The type of the receiver of a method call `a.b.method(…)`: `a.b`'s;
-	/// `a?.method(…)` runs on `a`'s payload.
+	/// a method of a `?.` chain runs on the payload (`.` never on an optional).
 	pub(crate) fn callee_receiver_type(&self, callee: NodeId) -> Option<TypeId> {
 		let ty = self.type_of(self.callee_receiver_node(callee)?);
-		Some(match self.view(self.strip_groups(callee)) {
-			View::OptionalAccess { .. } => self.strip_none_type(ty).0,
-			_ => ty,
+		let chain = self.is_optional_chain(callee);
+		Some(if chain {
+			self.strip_none_type(ty).0
+		} else {
+			ty
 		})
 	}
 

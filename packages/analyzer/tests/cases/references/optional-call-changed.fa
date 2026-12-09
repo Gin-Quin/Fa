@@ -9,14 +9,21 @@ type Box = {
 	items: Array<Integer>
 	function set = (self, value: Lists) mutates self => { self.value = value }
 	function clear = (self) mutates self => { self.items.clear() }
+	function each = (self, action: (item: Integer) => Void) => {
+		for item in self.items {
+			action(item)
+		}
+	}
 }
-type Holder = { maybe: Box?, count: Integer }
+type Holder = { maybe: Box?, rows: Array<Array<Integer>>?, count: Integer }
 function build = (): Box => Box { value = Lists { text = [3], other = [4] }, items = [5] }
 function bump = (target: { count: Integer }) mutates target => { target.count += 1 }
 function main = () throws IndexError => {
 	let fixed: Box? = build()
 	fixed?.set(Lists { text = [], other = [] }) -- error: EFF007
-	mutable holder = Holder { maybe = build(), count = 1 }
+	let numbers: Array<Integer>? = [1]
+	numbers?.push(2) -- error: EFF007
+	mutable holder = Holder { maybe = build(), rows = [[1], [2]], count = 1 }
 	if holder.maybe != none {
 		use first = try holder.maybe.value.other[0]
 		bump(holder)
@@ -29,5 +36,16 @@ function main = () throws IndexError => {
 		holder.maybe?.clear()
 		console.log(second) -- error: REF001
 	}
+	if holder.rows != none {
+		use row = try holder.rows[0]
+		bump(holder)
+		holder.rows?.clear()
+		console.log(row) -- error: REF001
+	}
+	holder.maybe?.each((_item) => { holder.maybe = none }) -- error: REF013
+}
+-- a built-in that can fail keeps its error through `?.`
+function codeUnit = (text: String?, index: Integer): Integer => {
+	text?.codeUnitAt(index) ?? 0 -- error: E-ERR-3
 }
 try main()

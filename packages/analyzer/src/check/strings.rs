@@ -171,6 +171,7 @@ impl Walker<'_> {
 		comptime: bool,
 	) -> TypeId {
 		if matches!(kind, crate::analysis::Callee::Builtin(id) if builtins::get(id).path == "String#codeUnitAt")
+			&& !self.is_optional_chain(callee)
 			&& let Some(target) = self.callee_receiver_node(callee)
 			&& let Some(crate::analysis::Argument::Given(index)) = arguments.first()
 		{

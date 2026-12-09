@@ -1,0 +1,32 @@
+-- A flush point inside a loop runs the `watch` blocks: one that changes the
+-- collection iterated is refused, as a call that changes it would be.
+state names = ["a long enough name to live on the heap", "second", "third"]
+state stop = false
+state count = 0
+watch {
+	if stop {
+		names.clear()
+	}
+}
+watch { console.log("count {count} {names.length}") }
+export async function = () => {
+	for name in names {
+		console.log("name {name.length}")
+		stop = true
+		await std.time.sleep(1) -- error: REF012
+	}
+}
+-- the blocks write something else, or only read: the loop goes on
+async function counted = () mutates count => {
+	state words = ["first", "second"]
+	for word in words {
+		count = count + word.length
+		await std.time.sleep(1)
+	}
+}
+-- a block declared inside the loop is a flush point too
+function declared = () => {
+	for name in names {
+		watch { console.log("watched {name.length}") } -- error: REF012
+	}
+}

@@ -2566,14 +2566,19 @@ impl Walker<'_> {
 		let effects = self.watch_effects.clone();
 		// the cycles are settled: only the flushed reads are left
 		for conditional in std::mem::take(&mut self.tasks.conditional) {
-			let Condition::Flushed(symbol, state) = conditional.condition else {
-				continue;
+			let reached = match conditional.condition {
+				Condition::Flushed(symbol, state) => {
+					let state = self.facts.refs.get(state).clone();
+					(effects.iter()).any(|effect| {
+						self.change_reaches(symbol, &state, effect.place, effect.invalidates)
+							.1
+					})
+				}
+				Condition::Iterated(collection) => (effects.iter()).any(|effect| {
+					self.iteration_breaks(collection, effect.place, effect.invalidates)
+				}),
+				Condition::Cycle(..) => false,
 			};
-			let state = self.facts.refs.get(state).clone();
-			let reached = (effects.iter()).any(|effect| {
-				self.change_reaches(symbol, &state, effect.place, effect.invalidates)
-					.1
-			});
 			if reached {
 				self.report_when(conditional.key, conditional.diagnostic, None);
 			}
@@ -3463,6 +3468,9 @@ pub(crate) enum Condition {
 	/// A reference read after a flush point: an effect of a `watch` block
 	/// of the file reaches it (`Walker::finish_flushed_references`).
 	Flushed(SymbolId, crate::ids::RefStateId),
+	/// A flush point in a loop over a collection: an effect of a `watch`
+	/// block of the file changes it (`REF012`, the same).
+	Iterated(PlaceId),
 }
 
 /// A diagnostic that holds once its condition does, reported once per `key`.

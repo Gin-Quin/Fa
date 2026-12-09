@@ -995,23 +995,8 @@ impl Walker<'_> {
 		if self.body.flow.iterating.is_empty() {
 			return;
 		}
-		let iterating = self.body.flow.iterating.clone();
-		let entry = self.places.get(place);
-		let measured = match (entry.step, entry.parent) {
-			(Some(Step::Length | Step::Size | Step::Capacity), Some(parent)) => Some(parent),
-			_ => None,
-		};
-		for collection in iterating {
-			let breaks = if let Some(parent) = measured {
-				self.may_be_at_or_below(collection, parent)
-					&& self.may_be_at_or_below(parent, collection)
-			} else if invalidates {
-				// an element of the collection, or the collection or above
-				self.may_overlap(place, collection)
-			} else {
-				self.may_be_at_or_below(collection, place)
-			};
-			if !breaks {
+		for collection in self.body.flow.iterating.clone() {
+			if !self.iteration_breaks(collection, place, invalidates) {
 				continue;
 			}
 			let what = self.place_text(collection);
@@ -1032,6 +1017,25 @@ impl Walker<'_> {
 			let diagnostic = self.diagnostic(&REF012, n, message);
 			self.report_flow(diagnostic);
 			return;
+		}
+	}
+
+	/// Whether a change of `place` (`invalidates`) breaks an iteration of `collection`.
+	pub(crate) fn iteration_breaks(
+		&self,
+		collection: PlaceId,
+		place: PlaceId,
+		invalidates: bool,
+	) -> bool {
+		let entry = self.places.get(place);
+		match (entry.step, entry.parent) {
+			(Some(Step::Length | Step::Size | Step::Capacity), Some(parent)) => {
+				self.may_be_at_or_below(collection, parent)
+					&& self.may_be_at_or_below(parent, collection)
+			}
+			// an element of the collection, or the collection or above
+			_ if invalidates => self.may_overlap(place, collection),
+			_ => self.may_be_at_or_below(collection, place),
 		}
 	}
 

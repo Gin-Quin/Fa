@@ -4787,3 +4787,10 @@ Natively, the read of a `derived` value (`derived_read`, `lower/reactivity.rs`) 
 ## `value is A | B` tests its alternatives one by one natively (native-union-is-alternatives, 2026-12-09)
 
 The analyzer types the pattern `A | B` of an `is` as its test (`Boolean`, `pattern_test` in `check/ops.rs`), not as a union type: natively, `is_test` (`lower/mod.rs`) is the disjunction of the tests of the alternatives for every subject, a union value included, as `when` arms of alternatives already were.
+
+## `is` on the members of an anonymous union, on JavaScript and at compile time (js-union-is, 2026-12-09)
+
+- One fact, `TypeStore::distinguishing_field(member, other)`: the field of an object member that tells it apart from another object member, a **required** field the other lacks (its presence decides), else a discriminant (its value decides). The checker (`TY040`) requires it both ways, so a pair told apart by optional fields only is refused now, as the unions page states ("a required field"); before, every engine but native took the wrong branch there.
+- JavaScript tests an object member as `typeof value === "object"`, then, for each other object member of the subject's union, its distinguishing field (`"x" in value`, or `value.kind === "up"`), and `!Array.isArray(value)` when the union holds an array; an alias of a union tests each member; an enumeration is `typeof value === "number"` (the only kind of number its union may hold).
+- At compile time the subject's type is not at hand, so an object member is an object holding every required field of the type, a field of a literal type holding one of its values (`TypeTest::Object`).
+

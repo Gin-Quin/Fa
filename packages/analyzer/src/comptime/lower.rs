@@ -589,19 +589,19 @@ impl<'a> Lowerer<'a> {
 			TypeKind::Float(_) => TypeTest::Float,
 			TypeKind::String => TypeTest::String,
 			TypeKind::Bytes => TypeTest::Bytes,
-			// its required fields, a discriminant by its value: they tell it apart
+			// its required fields (a discriminant by its value) tell it apart
 			TypeKind::Object(shape) => TypeTest::Object(
 				types
 					.shape_fields(shape)
 					.iter()
 					.filter(|field| !types.union_members(&field.ty).contains(&TypeId::NONE))
 					.map(|field| {
-						let test = if types.is_literal_union(field.ty) {
-							self.type_test(field.ty)
-						} else {
-							TypeTest::Any
-						};
-						(Arc::from(types.syms.resolve(field.name)), test)
+						let literal = types.is_literal_union(field.ty);
+						let test = literal.then(|| self.type_test(field.ty));
+						(
+							Arc::from(types.syms.resolve(field.name)),
+							test.unwrap_or(TypeTest::Any),
+						)
 					})
 					.collect(),
 			),

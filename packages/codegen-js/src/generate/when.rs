@@ -508,11 +508,6 @@ impl Generator<'_> {
 				let value = self.enum_value(nominal, index);
 				js::binary(subject, "===", &value, Prec::Equality)
 			}
-			// an enumeration is the only kind of number in its union
-			TypeKind::Enum(..) => Expr::new(
-				format!("typeof {} === \"number\"", subject.at(Prec::Unary)),
-				Prec::Equality,
-			),
 			TypeKind::Object(shape) => self.object_test(subject, subject_type, shape),
 			TypeKind::Bytes => {
 				let helper = self.helper("faIsBytes");
@@ -546,6 +541,8 @@ impl Generator<'_> {
 					Repr::BigInt => "bigint",
 					Repr::String => "string",
 					Repr::Boolean => "boolean",
+					// an enumeration is the only kind of number in its union
+					_ if matches!(self.types.kind(ty), TypeKind::Enum(..)) => "number",
 					_ => "object",
 				};
 				Expr::new(
@@ -569,16 +566,9 @@ impl Generator<'_> {
 						continue;
 					};
 					let name = self.types.syms.resolve(field.name).to_string();
-					if self
-						.types
-						.shape_fields(other)
-						.iter()
-						.any(|o| o.name == field.name)
-					{
-						// a discriminant: its value
-						let property =
-							format!("{}.{}", later.primary_text(), Self::property(&name));
-						self.type_test(&Expr::new(property, Prec::Primary), field.ty, field.ty)
+					if self.types.is_literal_union(field.ty) {
+						let value = format!("{}.{}", later.primary_text(), Self::property(&name));
+						self.type_test(&Expr::new(value, Prec::Primary), field.ty, field.ty)
 					} else {
 						let name = Expr::constant(js::string_literal(&name), Prec::Primary);
 						js::binary(&name, "in", &later, Prec::Relational)

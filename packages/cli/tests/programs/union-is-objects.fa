@@ -35,6 +35,11 @@ for step in 0..3 {
 	let move = moves(step)
 	console.log(move is Up, move is Down, move is Up | String)
 }
+function moveTests = (step: Integer): String => {
+	let move = moves(step)
+	"{move is Up} {move is Down}"
+}
+console.log("static", @moveTests(0), @moveTests(1), @moveTests(2))
 
 -- prints: 0 false false true true false false true true
 -- prints: 1 false false true false true false false true
@@ -45,3 +50,4 @@ for step in 0..3 {
 -- prints: true false true
 -- prints: false true false
 -- prints: false false true
+-- prints: static true false false true false false

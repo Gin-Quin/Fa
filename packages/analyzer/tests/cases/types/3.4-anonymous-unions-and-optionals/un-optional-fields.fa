@@ -1,0 +1,3 @@
+-- error: TY040
+-- An optional field tells nothing apart: a value may lack it (unions page, "a required field").
+type Labelled = { name: String, label: String? } | { name: String, note: String? }

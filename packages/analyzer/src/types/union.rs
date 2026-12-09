@@ -3,10 +3,10 @@
 
 use smallvec::SmallVec;
 
-use crate::ids::{NominalId, TypeId};
+use crate::ids::{NominalId, ShapeId, TypeId};
 use crate::types::relate::Mode;
 use crate::types::store::TypeStore;
-use crate::types::{IntType, Interval, NominalKind, RuntimeKind, TypeKind};
+use crate::types::{FieldEntry, IntType, Interval, NominalKind, RuntimeKind, TypeKind};
 
 /// The predefined types end below this id (`TypeId::RANGE` is the last).
 const PREDEFINED_END: u32 = 32;
@@ -287,7 +287,8 @@ impl TypeStore {
 				}
 				match (ta, tb) {
 					(TypeKind::Object(x), TypeKind::Object(y)) => {
-						self.objects_distinguishable(x, y)
+						self.distinguishing_field(x, y).is_some()
+							&& self.distinguishing_field(y, x).is_some()
 					}
 					_ => false,
 				}
@@ -309,54 +310,27 @@ impl TypeStore {
 		}
 	}
 
-	/// Each has a field the other lacks, or both have a field whose types are
-	/// disjoint literal types (a discriminant).
-	fn objects_distinguishable(&self, a: crate::ids::ShapeId, b: crate::ids::ShapeId) -> bool {
-		let (fields_a, fields_b) = (self.shape_fields(a), self.shape_fields(b));
-		let lacks = |left: &[crate::types::FieldEntry], right: &[crate::types::FieldEntry]| {
-			left.iter()
-				.any(|field| !right.iter().any(|other| other.name == field.name))
-		};
-		if lacks(fields_a, fields_b) && lacks(fields_b, fields_a) {
-			return true;
-		}
-		fields_a.iter().any(|field| {
-			fields_b.iter().any(|other| {
-				other.name == field.name
-					&& field.ty != other.ty
-					&& self.is_literal_union(field.ty)
-					&& self.is_literal_union(other.ty)
-					&& self.literal_sets_disjoint(field.ty, other.ty)
-			})
-		})
-	}
-
 	/// The field of object `member` that tells it apart from object `other`
-	/// at runtime: a required field `other` lacks (its presence decides), else
-	/// a discriminant (its value decides).
-	pub fn distinguishing_field(
-		&self,
-		member: crate::ids::ShapeId,
-		other: crate::ids::ShapeId,
-	) -> Option<&crate::types::FieldEntry> {
+	/// at runtime: a required field `other` lacks, else a discriminant.
+	pub fn distinguishing_field(&self, member: ShapeId, other: ShapeId) -> Option<&FieldEntry> {
 		let (fields, others) = (self.shape_fields(member), self.shape_fields(other));
-		let shared =
-			|field: &crate::types::FieldEntry| others.iter().find(|o| o.name == field.name);
-		let required = |field: &&crate::types::FieldEntry| {
-			shared(field).is_none() && !self.union_members(&field.ty).contains(&TypeId::NONE)
-		};
-		fields.iter().find(required).or_else(|| {
+		let shared = |field: &FieldEntry| others.iter().find(|o| o.name == field.name);
+		let optional = |field: &FieldEntry| self.union_members(&field.ty).contains(&TypeId::NONE);
+		let lacked = fields
+			.iter()
+			.find(|field| shared(field).is_none() && !optional(field));
+		lacked.or_else(|| {
 			fields.iter().find(|field| {
-				shared(field).is_some_and(|other| {
+				shared(field).is_some_and(|o| {
 					self.is_literal_union(field.ty)
-						&& self.is_literal_union(other.ty)
-						&& self.literal_sets_disjoint(field.ty, other.ty)
+						&& self.is_literal_union(o.ty)
+						&& self.literal_sets_disjoint(field.ty, o.ty)
 				})
 			})
 		})
 	}
 
-	pub(crate) fn is_literal_union(&self, ty: TypeId) -> bool {
+	pub fn is_literal_union(&self, ty: TypeId) -> bool {
 		match self.kind(ty) {
 			TypeKind::Union(list) => self
 				.list_items(list)

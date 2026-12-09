@@ -26,7 +26,8 @@ async function throughCallback = () mutates total => {
 }
 await throughCallback()
 -- a callback given to a declared function, before another call or callback
-function number = (): Integer => 1
+function number = (): Integer => one()
+function one = (): Integer => 1
 function runCount = (make: () => Task<Void>, _count: Integer): Task<Void> => make()
 function runBoth = (make: () => Task<Void>, count: () => Integer): Task<Void> => {
 	console.log(count())

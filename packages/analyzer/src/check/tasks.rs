@@ -113,7 +113,7 @@ pub(crate) struct TaskState {
 	collected: Option<Vec<PlaceId>>,
 	/// The places written since the last call ended, with the node writing
 	/// each (a call: its effects).
-	written: Vec<(NodeId, PlaceId)>,
+	pub(super) written: Vec<(NodeId, PlaceId)>,
 	/// The tasks moved into each combinator call (`Task.all(…)`), and the
 	/// task each call whose result borrows its arguments makes (`[call]`).
 	groups: FxHashMap<NodeId, Vec<NodeId>>,
@@ -2750,9 +2750,8 @@ impl Walker<'_> {
 					continue;
 				}
 				// a `let` or `mutable` local (of the file) is followed, a `for`
-				// variable designates the tasks of its iterable; a pattern,
-				// `catch` or `use` binding that may carry a task designates
-				// every pending task placed in a scope
+				// variable designates its iterable's tasks; a pattern, `catch` or
+				// `use` binding that may carry a task, every placed pending task
 				View::Name(_) => {
 					if let Resolution::Local(symbol) = self.a.resolution(node) {
 						let data = self.a.symbols.symbol(symbol);

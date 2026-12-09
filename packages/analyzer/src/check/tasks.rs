@@ -1952,13 +1952,25 @@ impl Walker<'_> {
 			.collect();
 		let callee = self.tree.text(callee.index()).to_string();
 		for value in arguments {
-			if self.is_loaded(self.type_of(self.strip_groups(value))) {
+			// a place lends itself, a spread its source (`borrow_arguments`)
+			let value = match self.view(self.strip_groups(value)) {
+				View::Spread(source) => self.strip_groups(source),
+				_ => self.strip_groups(value),
+			};
+			let place = matches!(
+				self.view(value),
+				View::Name(_)
+					| View::Access { .. }
+					| View::OptionalAccess { .. }
+					| View::Index { .. }
+			);
+			if !place || self.is_loaded(self.type_of(value)) {
 				continue;
 			}
 			for place in self.places_of(value) {
+				let text = self.place_text(place);
 				let message = format!(
-					"`{}` may be changed by a `watch` block, which may run while `{callee}` waits: pass a copy",
-					self.place_text(place)
+					"`{text}` may be changed by a `watch` block, which may run while `{callee}` waits: pass `copy {text}`"
 				);
 				let diagnostic = self.diagnostic(&REF013, n, message);
 				self.report_when(

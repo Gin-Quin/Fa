@@ -31,6 +31,7 @@ async function lender = () mutates trigger => {
 	let task = start afterAwait(names) -- error: REF013
 	await task
 	await afterAwait(others)
+	await afterAwait(copy names)
 	console.log("{await count(trigger)}")
 }
 

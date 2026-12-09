@@ -21,8 +21,6 @@
 
 use std::sync::Arc;
 
-use rustc_hash::FxHashMap;
-
 use ethnum::I256;
 
 use crate::analysis::{Argument, Callee};
@@ -77,17 +75,8 @@ pub struct ModuleUses {
 }
 
 /// A check of a call into the caller's own recursion group, which needs the
-/// final `Walker::module_values_used` of its callee (`declaration`): made
-/// when the walk of the file ends (`Walker::finish_module_values`).
-#[derive(Clone, Debug)]
-pub struct ModuleValuesCheck {
-	pub call: NodeId,
-	pub callee: String,
-	pub declaration: NodeId,
-	pub site: ModuleValuesSite,
-}
-
-/// What a `ModuleValuesCheck` checks.
+/// final `Walker::module_values_used` of its callee: made when the walk of
+/// the file ends (`Walker::finish_module_values`).
 #[derive(Clone, Debug)]
 pub enum ModuleValuesSite {
 	/// `REF013`: the arguments the callee changes, which a module-level
@@ -2685,132 +2674,52 @@ impl Walker<'_> {
 	/// `declaration` uses, directly or through the functions it calls (a
 	/// fact published in the file's interface), once final: `None` while a
 	/// function it reaches is still analyzed (a call into the caller's own
-	/// recursion group), whose names are not all resolved yet.
+	/// recursion group), whose names are not all resolved yet; that one is
+	/// kept as a mark, valid while it is analyzed.
 	pub(crate) fn module_values_used(&mut self, declaration: NodeId) -> Option<Arc<[SymbolId]>> {
 		if let Some(values) = self.module_values_final.get(&declaration) {
 			return Some(Arc::clone(values));
 		}
-		if self.module_values_open(declaration).is_some() || !self.module_analyzed(declaration) {
+		let analyzing = |w: &Self, &(level, symbol): &(usize, SymbolId)| {
+			!w.module_values_ended && w.decl_stack.get(level) == Some(&symbol)
+		};
+		if (self.module_values_open.get(&declaration)).is_some_and(|mark| analyzing(self, mark)) {
 			return None;
 		}
-		self.close_module_values(declaration);
-		self.module_values_final.get(&declaration).cloned()
-	}
-
-	/// The mark of a function known to reach one still analyzed: its lowest
-	/// position on `decl_stack` and its symbol (`None` once that one is
-	/// analyzed, as the ones above it are by then).
-	fn module_values_open(&self, function: NodeId) -> Option<(usize, SymbolId)> {
-		let analyzing = |&(level, symbol): &(usize, SymbolId)| {
-			!self.module_values_ended && self.decl_stack.get(level) == Some(&symbol)
-		};
-		(self.module_values_open.get(&function).copied()).filter(analyzing)
-	}
-
-	/// Whether a function is analyzed, its names all resolved (every one,
-	/// once the walk of the file has ended).
-	fn module_analyzed(&self, function: NodeId) -> bool {
-		self.module_values_ended
-			|| (self.a.symbols.symbol_of_decl(function))
-				.is_some_and(|symbol| self.a.symbols.symbol(symbol).state == DeclState::Done)
-	}
-
-	/// The final sets of the functions `root` reaches, one per recursion
-	/// group (Tarjan's algorithm, iterative): a group gets the union of its
-	/// members' values and of the groups below; one that reaches a function
-	/// still analyzed gets the mark of the lowest such function instead.
-	fn close_module_values(&mut self, root: NodeId) {
-		type Mark = Option<(usize, SymbolId)>;
-		let lower = |mark: &mut Mark, other: Mark| {
-			if other.is_some_and(|(level, _)| mark.is_none_or(|(lowest, _)| level < lowest)) {
-				*mark = other;
-			}
-		};
-		// by function: its index, its low link, whether it is on the stack,
-		// and what its members found (values, mark)
-		let mut order: FxHashMap<NodeId, (usize, usize, bool)> = FxHashMap::default();
-		let mut found: FxHashMap<NodeId, (Vec<SymbolId>, Mark)> = FxHashMap::default();
-		let mut stack: Vec<NodeId> = Vec::new();
-		let mut frames: Vec<(NodeId, Vec<NodeId>, usize)> = Vec::new();
-		let mut entering = Some(root);
-		loop {
-			if let Some(function) = entering.take() {
-				let index = order.len();
-				order.insert(function, (index, index, true));
-				stack.push(function);
-				self.function_module_uses(function);
-				let uses = &self.module_uses[&function];
-				found.insert(function, (uses.values.clone(), None));
-				frames.push((function, uses.callees.clone(), 0));
-			}
-			let Some((function, callees, next)) = frames.last_mut() else {
-				break;
-			};
-			let function = *function;
-			if let Some(&callee) = callees.get(*next) {
-				*next += 1;
-				let entry = found.get_mut(&function).expect("entered");
-				if let Some(values) = self.module_values_final.get(&callee) {
-					entry.0.extend_from_slice(values);
-				} else if let Some(mark) = self.module_values_open(callee) {
-					lower(&mut entry.1, Some(mark));
-				} else if !self.module_analyzed(callee) {
-					let symbol = self.a.symbols.symbol_of_decl(callee);
-					let level = (self.decl_stack.iter()).position(|&entry| Some(entry) == symbol);
-					// a function never analyzed has no position: never final
-					let mark = symbol.map(|symbol| (level.unwrap_or(usize::MAX), symbol));
-					lower(&mut entry.1, mark);
-				} else if let Some(&(index, _, on_stack)) = order.get(&callee) {
-					if on_stack {
-						let low = &mut order.get_mut(&function).expect("entered").1;
-						*low = (*low).min(index);
-					}
-				} else {
-					entering = Some(callee);
-				}
+		let mut values = Vec::new();
+		let mut seen = rustc_hash::FxHashSet::from_iter([declaration]);
+		let mut work = vec![declaration];
+		while let Some(function) = work.pop() {
+			if let Some(reached) = self.module_values_final.get(&function) {
+				values.extend_from_slice(reached);
 				continue;
 			}
-			frames.pop();
-			let (index, low, _) = order[&function];
-			if let Some(&(parent, _, _)) = frames.last() {
-				let parent_low = &mut order.get_mut(&parent).expect("entered").1;
-				*parent_low = (*parent_low).min(low);
+			let symbol = self.a.symbols.symbol_of_decl(function);
+			let done =
+				symbol.is_some_and(|symbol| self.a.symbols.symbol(symbol).state == DeclState::Done);
+			if let Some(symbol) = symbol.filter(|_| !done && !self.module_values_ended) {
+				// a function never analyzed has no position: never final
+				let level = (self.decl_stack.iter()).position(|&entry| entry == symbol);
+				self.module_values_open
+					.insert(declaration, (level.unwrap_or(usize::MAX), symbol));
+				return None;
 			}
-			if low != index {
-				continue;
-			}
-			// a recursion group, complete
-			let mut values = Vec::new();
-			let mut mark: Mark = None;
-			let mut members = Vec::new();
-			while let Some(member) = stack.pop() {
-				order.get_mut(&member).expect("entered").2 = false;
-				let (member_values, member_mark) = found.remove(&member).expect("entered");
-				values.extend(member_values);
-				lower(&mut mark, member_mark);
-				members.push(member);
-				if member == function {
-					break;
-				}
-			}
-			values.sort_unstable();
-			values.dedup();
-			let values: Arc<[SymbolId]> = values.into();
-			for &member in &members {
-				match mark {
-					Some(mark) => drop(self.module_values_open.insert(member, mark)),
-					None => drop(self.module_values_final.insert(member, Arc::clone(&values))),
-				}
-			}
-			// what the group gives the function that called into it
-			if let Some(&(parent, _, _)) = frames.last() {
-				let entry = found.get_mut(&parent).expect("entered");
-				match mark {
-					Some(_) => lower(&mut entry.1, mark),
-					None => entry.0.extend_from_slice(&values),
-				}
-			}
+			self.function_module_uses(function);
+			let uses = &self.module_uses[&function];
+			values.extend_from_slice(&uses.values);
+			work.extend(
+				uses.callees
+					.iter()
+					.copied()
+					.filter(|&callee| seen.insert(callee)),
+			);
 		}
+		values.sort_unstable();
+		values.dedup();
+		let values: Arc<[SymbolId]> = values.into();
+		self.module_values_final
+			.insert(declaration, Arc::clone(&values));
+		Some(values)
 	}
 
 	/// What the function declared at `function` names, its nested functions
@@ -2839,16 +2748,11 @@ impl Walker<'_> {
 	}
 
 	/// Checks the calls into a recursion group with the final sets, once
-	/// every function of the file is analyzed (`ModuleValuesCheck`).
+	/// every function of the file is analyzed (`ModuleValuesSite`).
 	pub(crate) fn finish_module_values(&mut self) {
 		self.module_values_ended = true;
-		for (_, check) in std::mem::take(&mut self.module_obligations) {
-			let ModuleValuesCheck {
-				call,
-				callee,
-				declaration,
-				site,
-			} = check;
+		for ((call, _), (callee, declaration, site)) in std::mem::take(&mut self.module_obligations)
+		{
 			let used = self.module_values_used(declaration).unwrap_or_default();
 			let diagnostic = match site {
 				ModuleValuesSite::Read(changed) => {
@@ -2893,14 +2797,7 @@ impl Walker<'_> {
 	) {
 		if self.quiet == 0 {
 			let key = (call, std::mem::discriminant(&site));
-			let callee = callee.to_string();
-			let check = ModuleValuesCheck {
-				call,
-				callee,
-				declaration,
-				site,
-			};
-			self.module_obligations.insert(key, check);
+			(self.module_obligations).insert(key, (callee.to_string(), declaration, site));
 		}
 	}
 

@@ -602,17 +602,17 @@ pub struct Walker<'s> {
 	/// `mutable` values and the functions of the file it calls, by
 	/// declaration (`Walker::function_module_uses`).
 	pub(crate) module_uses: FxHashMap<NodeId, effects::ModuleUses>,
-	/// `Walker::module_values_used` of each function whose set is final, one
-	/// set shared by a recursion group.
+	/// `Walker::module_values_used` of each function whose set is final.
 	pub(crate) module_values_final: FxHashMap<NodeId, std::sync::Arc<[SymbolId]>>,
-	/// The functions known to reach one still analyzed: the lowest position
-	/// of those on `decl_stack`, and its symbol (`Walker::module_values_open`).
+	/// The functions known to reach one still analyzed: its position on
+	/// `decl_stack` and its symbol (`Walker::module_values_used`).
 	pub(crate) module_values_open: FxHashMap<NodeId, (usize, SymbolId)>,
 	/// The calls into a recursion group checked when the walk of the file
-	/// ends (`Walker::finish_module_values`), which sets `module_values_ended`.
+	/// ends (`Walker::finish_module_values`), by call and kind (the callee's
+	/// name and declaration, the site), which sets `module_values_ended`.
 	pub(crate) module_obligations: FxHashMap<
 		(NodeId, std::mem::Discriminant<effects::ModuleValuesSite>),
-		effects::ModuleValuesCheck,
+		(String, NodeId, effects::ModuleValuesSite),
 	>,
 	pub(crate) module_values_ended: bool,
 	/// The callee and its parameter that keep the argument being escaped,

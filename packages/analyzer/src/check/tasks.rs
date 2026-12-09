@@ -1945,19 +1945,20 @@ impl Walker<'_> {
 
 	/// The lender rule: code that may wait keeps its facts about its
 	/// parameters, so a `watch` block must not change a place lent to it
-	/// (`REF013`, once the blocks' effects are known): a place they may
-	/// change, of this file or another one, which may write it anyway.
+	/// (`REF013`, once the blocks' effects are known); another file's
+	/// blocks may change a value of another file or an export that can change.
 	fn lend(&mut self, n: NodeId, place: PlaceId) {
 		// a value of another file (its proxy, `module_key`) or an export
-		let elsewhere = self.place_symbol(place).is_some_and(|symbol| {
-			let modules = &self.modules;
-			modules.proxies.contains_key(&symbol)
-				|| modules.aliases.contains_key(&symbol)
-				|| matches!(
-					self.view(self.a.symbols.symbol(symbol).decl_node),
-					View::ExportValue { .. }
-				)
-		});
+		let elsewhere = self.is_shared_place(place)
+			&& self.place_symbol(place).is_some_and(|symbol| {
+				let modules = &self.modules;
+				modules.proxies.contains_key(&symbol)
+					|| modules.aliases.contains_key(&symbol)
+					|| matches!(
+						self.view(self.a.symbols.symbol(symbol).decl_node),
+						View::ExportValue { .. }
+					)
+			});
 		if self.quiet == 0 && (elsewhere || self.place_kinds(place) & FLUSHED != 0) {
 			self.tasks.lent.push((n, place, elsewhere));
 		}

@@ -1,0 +1,51 @@
+-- The twins of variadic-module-effects-errors.fa that run: what a borrowed lambda's effects can't reach stays valid (the runs that change a value through a variadic parameter are in the errors file: natively they crash, design/todo.md)
+type Lists = { text: Array<Integer>, other: Array<Integer> }
+type Plain = (lists: Lists) => Void
+type Unrelated = { names: Array<String> }
+function applyVariadic = (action: Plain, ...all: Lists) => {
+	for lists in all {
+		action(lists)
+	}
+}
+mutable shared = Lists { text = [1], other = [2] }
+mutable unrelated = Unrelated { names = ["a"] }
+function applyShared = (action: Plain) => action(shared)
+function applyBeside = (action: Plain) => {
+	console.log(unrelated.names.length)
+	action(Lists { text = [5], other = [6] })
+}
+function lambdaVariadicReads = () throws IndexError => {
+	let lists = Lists { text = [1], other = [2] }
+	use first = try lists.other[0]
+	applyVariadic((lists) => { console.log(lists.other.length) }, lists, lists)
+	console.log(first)
+}
+function moduleValueOtherField = () throws IndexError mutates shared => {
+	use first = try shared.text[0]
+	applyShared((lists) => { lists.other.clear() })
+	console.log(first)
+	console.log(shared.other.length)
+}
+function moduleValueUnrelated = () throws IndexError => {
+	use name = try unrelated.names[0]
+	applyBeside((lists) => { lists.other.clear() })
+	console.log(name)
+}
+function moduleValueReads = () throws IndexError => {
+	use first = try shared.other[0]
+	applyShared((lists) => { console.log(lists.other.length) })
+	console.log(first)
+}
+moduleValueReads() catch _error => console.log("error")
+lambdaVariadicReads() catch _error => console.log("error")
+moduleValueOtherField() catch _error => console.log("error")
+moduleValueUnrelated() catch _error => console.log("error")
+-- prints: 1
+-- prints: 2
+-- prints: 1
+-- prints: 1
+-- prints: 2
+-- prints: 1
+-- prints: 0
+-- prints: 1
+-- prints: a

@@ -1,0 +1,131 @@
+-- A callee's effects on its variadic parameter reach every value given to it (a spread: the items of its collection), and a borrowed lambda's effects on its parameters also reach the module-level values its callee uses (decided by the lead, 2026-12-09)
+type Lists = { text: Array<Integer>, other: Array<Integer> }
+type Plain = (lists: Lists) => Void
+type Unrelated = { names: Array<String> }
+function clearAll = (...all: Lists) mutates all => {
+	for lists in all {
+		lists.other.clear()
+	}
+}
+function applyVariadic = (action: Plain, ...all: Lists) => {
+	for lists in all {
+		action(lists)
+	}
+}
+mutable shared = Lists { text = [1], other = [2] }
+let fixed = Lists { text = [1], other = [2] }
+mutable unrelated = Unrelated { names = ["a"] }
+function applyShared = (action: Plain) => action(shared)
+function applySharedLater = (action: Plain) => applyShared(action)
+function applyFixed = (action: Plain) => action(fixed)
+function applyBeside = (action: Plain) => {
+	console.log(unrelated.names.length)
+	action(Lists { text = [5], other = [6] })
+}
+function declared = () throws IndexError => {
+	mutable lists = Lists { text = [1], other = [2] }
+	use first = try lists.other[0]
+	clearAll(lists)
+	console.log(first) -- error: REF001
+}
+function declaredSecondValue = () throws IndexError => {
+	mutable one = Lists { text = [1], other = [2] }
+	mutable two = Lists { text = [3], other = [4] }
+	use first = try two.other[0]
+	clearAll(one, two)
+	console.log(first) -- error: REF001
+}
+function declaredSpread = () throws IndexError => {
+	mutable all = [Lists { text = [1], other = [2] }]
+	use first = try all[0].other[0]
+	clearAll(...all)
+	console.log(first) -- error: REF001
+}
+function declaredImmutable = () => {
+	let lists = Lists { text = [1], other = [2] }
+	clearAll(lists) -- error: EFF007
+}
+function declaredImmutableSpread = () => {
+	let all = [Lists { text = [1], other = [2] }]
+	clearAll(...all) -- error: EFF007
+}
+function lambdaVariadic = () throws IndexError => {
+	mutable lists = Lists { text = [1], other = [2] }
+	use first = try lists.other[0]
+	applyVariadic((lists) => { lists.other.clear() }, lists)
+	console.log(first) -- error: REF001
+}
+function lambdaVariadicSpread = () throws IndexError => {
+	mutable all = [Lists { text = [1], other = [2] }]
+	use first = try all[0].other[0]
+	applyVariadic((lists) => { lists.other.clear() }, ...all)
+	console.log(first) -- error: REF001
+}
+function lambdaVariadicImmutable = () => {
+	let lists = Lists { text = [1], other = [2] }
+	applyVariadic((lists) => { lists.other.clear() }, lists) -- error: EFF007
+}
+function moduleValue = () throws IndexError mutates shared => {
+	use first = try shared.other[0]
+	applyShared((lists) => { lists.other.clear() })
+	console.log(first) -- error: REF001
+}
+function moduleValueThroughCallee = () throws IndexError mutates shared => {
+	use first = try shared.other[0]
+	applySharedLater((lists) => { lists.other.clear() })
+	console.log(first) -- error: REF001
+}
+function immutableModuleValue = () => {
+	applyFixed((lists) => { lists.other.clear() }) -- error: EFF007
+}
+-- the twins, accepted: nothing held across the call, another field held,
+-- a lambda without effects, a module-level value of an unrelated type
+function declaredNothingHeld = () => {
+	mutable lists = Lists { text = [1], other = [2] }
+	clearAll(lists)
+	console.log(lists.other.length)
+}
+function declaredSpreadNothingHeld = () => {
+	mutable all = [Lists { text = [1], other = [2] }]
+	clearAll(...all)
+	console.log(all.length)
+}
+function lambdaVariadicOtherField = () throws IndexError => {
+	mutable lists = Lists { text = [1], other = [2] }
+	use first = try lists.text[0]
+	applyVariadic((lists) => { lists.other.clear() }, lists)
+	console.log(first)
+}
+function lambdaVariadicReads = () throws IndexError => {
+	let lists = Lists { text = [1], other = [2] }
+	use first = try lists.other[0]
+	applyVariadic((lists) => { console.log(lists.other.length) }, lists)
+	console.log(first)
+}
+function moduleValueOtherField = () throws IndexError mutates shared => {
+	use first = try shared.text[0]
+	applyShared((lists) => { lists.other.clear() })
+	console.log(first)
+}
+function moduleValueUnrelated = () throws IndexError => {
+	use name = try unrelated.names[0]
+	applyBeside((lists) => { lists.other.clear() })
+	console.log(name)
+}
+declared() catch _error => console.log("error")
+declaredSecondValue() catch _error => console.log("error")
+declaredSpread() catch _error => console.log("error")
+declaredImmutable()
+declaredImmutableSpread()
+lambdaVariadic() catch _error => console.log("error")
+lambdaVariadicSpread() catch _error => console.log("error")
+lambdaVariadicImmutable()
+moduleValue() catch _error => console.log("error")
+moduleValueThroughCallee() catch _error => console.log("error")
+immutableModuleValue()
+declaredNothingHeld()
+declaredSpreadNothingHeld()
+lambdaVariadicOtherField() catch _error => console.log("error")
+lambdaVariadicReads() catch _error => console.log("error")
+moduleValueOtherField() catch _error => console.log("error")
+moduleValueUnrelated() catch _error => console.log("error")

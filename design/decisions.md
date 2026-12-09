@@ -4729,6 +4729,10 @@ Decided by Fable (`fa-lead/reports/architect-watch-write-sets.md`).
 - **The facts keep rule C (b)**, coarse: they type the code after them and can't wait for the final set.
 - A precise `invalidates self[key]` effect loses its key at a flush point (no arguments): a block that deletes one element invalidates every reference into the collection (false refusal only). Other files: `design/todo.md`.
 
+## Flush points: a callee's `watch` block, an iteration (flush-watch-leftovers, 2026-12-09)
+
+- **A call of a function that may declare a `watch` block is a flush point for its caller** (decided by the lead: the block runs at once where it is declared). `Walker::watch_declarers` holds the bodies that may declare one: the declaration of a block adds the body around it, a call of a declarer adds the caller's, as effects propagate. At such a call (`flush_at_call`, after the call's effects), the caller forgets its reactive facts and marks its references, as at the declaration of a block. A function whose walk hasn't ended (recursion) counts as a declarer: the order of the walk can't hide a block (false refusal only). A lambda that declares a block is already refused where its caller reads a reference after the call; a function of another file: with the other files' blocks (`design/todo.md`).
+
 ## A module's held `watch` blocks live as long as the program (native-element-subscription-stop, 2026-12-09)
 
 - **The defect was not `stop()`**: `let subscriptions = [watch { … }, watch { … }]` at the top level crashed natively at the end of the program with or without `subscriptions[0].stop()`, as did `{ subscription = watch { … } }`. A `watch` that is not itself a statement of the top level (`is_module_statement`) registers a `dispose` cleanup in its scope; the outermost scope's cleanups run after `fa_reactive_release` has freed every observer, so `fa_dispose` read freed memory.

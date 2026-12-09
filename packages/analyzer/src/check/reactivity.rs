@@ -171,9 +171,7 @@ impl Walker<'_> {
 		}
 		// a declared `watch` block runs at once, with the blocks pending
 		if kind == ReactiveBody::Watch {
-			self.forget_reactive_facts(FLUSHED);
-			self.mark_flushed_references(node);
-			self.reactive_written = true;
+			self.flush_point(node);
 		}
 		// it outlives the statement that creates it: it copies what it captures
 		self.escape_closure(node, node);
@@ -220,6 +218,33 @@ impl Walker<'_> {
 			self.mark_flushed_references(n);
 		}
 		self.reactive_written |= outer;
+	}
+
+	/// A call `n` of a function that may declare a `watch` block (or whose
+	/// walk hasn't ended): the block runs at once, a flush point.
+	pub(crate) fn flush_at_call(&mut self, n: NodeId) {
+		let Some(Callee::Function(declaration)) = self.a.calls.get(&n).map(|info| info.callee)
+		else {
+			return;
+		};
+		let lambda = self.a.functions.get(&declaration).map(|info| info.lambda);
+		if self.body.flow.reachable
+			&& (lambda.is_some_and(|lambda| self.watch_declarers.contains(&lambda))
+				|| self.walking_functions.contains(&declaration))
+		{
+			self.flush_point(n);
+		}
+	}
+
+	/// The `watch` blocks may run at `n`: the facts they may change end, the
+	/// references are marked, and the body walked may declare a block.
+	fn flush_point(&mut self, n: NodeId) {
+		if let Some(cx) = self.body.functions.last() {
+			self.watch_declarers.insert(cx.node);
+		}
+		self.forget_reactive_facts(FLUSHED);
+		self.mark_flushed_references(n);
+		self.reactive_written = true;
 	}
 
 	/// A write of `place` (`record`): of a reactive place, it makes blocks

@@ -1,0 +1,53 @@
+-- A call of a function that may declare a `watch` block (directly or
+-- through the functions it calls) is a flush point: the block runs at once.
+state names = ["a long enough name to live on the heap", "second"]
+state trigger = 1
+function install = () => {
+	watch { if trigger > 0 { names.clear() } }
+}
+function setup = () => {
+	install()
+}
+function log = () => {
+	console.log("log")
+}
+export function = () => {
+	if names.length < 2 {
+		return
+	}
+	use first = names[0]
+	install()
+	console.log("first {first.length}") -- error: REF001
+}
+function nested = () => {
+	if names.length >= 2 {
+		use first = names[0]
+		setup()
+		console.log("first {first.length}") -- error: REF001
+	}
+}
+function local = () => {
+	state values = ["a long enough name to live on the heap", "second"]
+	function wipe = () => {
+		watch { values.clear() }
+	}
+	if values.length >= 2 {
+		use first = values[0]
+		wipe()
+		console.log("first {first.length}") -- error: REF001
+	}
+}
+function fact = () => {
+	if names.length >= 2 {
+		setup()
+		console.log("first {names[0].length}") -- error: E-ERR-3
+	}
+}
+-- a function that declares no block: the reference and the fact stay
+function plain = () => {
+	if names.length >= 2 {
+		use first = names[0]
+		log()
+		console.log("first {first.length} {names[1].length}")
+	}
+}

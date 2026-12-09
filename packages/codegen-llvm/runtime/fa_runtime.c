@@ -9692,8 +9692,10 @@ static FA_THREAD_LOCAL void *frame_to_free;
 /// can be reached): destroyed when the resume returns.
 static FA_THREAD_LOCAL void *running_frame;
 static FA_THREAD_LOCAL void *frame_to_drop;
-/// The lenders of the running chain dropped in the turn, nearest first.
+/// The lenders of the running chain dropped in the turn, nearest first, and
+/// the top of the running chain (climbed to at a `start`).
 static FA_THREAD_LOCAL void *lenders_to_drop;
+static FA_THREAD_LOCAL void *running_top;
 /// The coop budget of the current turn (read by the generated code).
 FA_THREAD_LOCAL int32_t fa_coop_budget;
 /// Above 0 inside a blocking call of an async function: `start` runs the
@@ -10023,11 +10025,10 @@ FA_EXPORT void fa_task_spawn(void *frame, int32_t detached) {
 		task->flags |= TASK_DETACHED;
 		e->detached += 1;
 	} else if (running_frame != 0) {
-		void *top = running_frame;
-		while (awaiter(top) != 0) {
-			top = awaiter(top);
+		while (awaiter(running_top) != 0) {
+			running_top = awaiter(running_top);
 		}
-		lend(task, top);
+		lend(task, running_top);
 	}
 	ready_push(e, task);
 }
@@ -10078,15 +10079,15 @@ static int lent(void *frame, void *lender) {
 	return at != 0;
 }
 
-/// 1 when `task` is `from` or awaits it, else 2 when it is on the lender
-/// path of a frame of that chain, else 0.
+/// 1: `task` is `from` or awaits it; 2: it lent to a frame of that chain.
 static int depends(void *task, void *from) {
+	int lends = task_of(task)->borrowers != 0;
 	int lender = 0;
 	for (void *at = from; at != 0; at = awaiter(at)) {
 		if (at == task) {
 			return 1;
 		}
-		lender = lender || lent(at, task);
+		lender = lender || (lends && lent(at, task));
 	}
 	return lender * 2;
 }
@@ -10545,6 +10546,7 @@ static void turn(FaExecutor *e, void *frame) {
 	while (frame != 0) {
 		set_task_state(task_of(frame), TASK_RUNNING);
 		running_frame = frame;
+		running_top = frame;
 		fa_resume(frame);
 		running_frame = 0;
 		if (frame_to_free != 0) {

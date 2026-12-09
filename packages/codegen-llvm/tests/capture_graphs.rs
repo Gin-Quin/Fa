@@ -8,6 +8,9 @@ use std::time::{Duration, Instant};
 
 use fa_codegen_llvm::{OptLevel, Options, Target};
 
+#[path = "../../analyzer/tests/support/time_limit.rs"]
+mod time_limit;
+
 /// `f0` … `f23`, each calling the one below twice; `f0` calls `f23`.
 fn module_level_cycle() -> String {
 	let mut source = String::from(
@@ -76,7 +79,7 @@ fn capture_graphs_compile_in_linear_time() {
 			artifact = Some(built);
 		}
 		assert!(
-			fastest < Duration::from_secs(1),
+			fastest < time_limit::time_limit(Duration::from_secs(1)),
 			"{name}: compiled in {fastest:?}"
 		);
 		let result = fa_codegen_llvm::run(&artifact.expect("compiled"), &[]).unwrap();

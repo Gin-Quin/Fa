@@ -1776,7 +1776,7 @@ impl Walker<'_> {
 					_ => false,
 				};
 			match view {
-				View::Start(_) => starts = true,
+				View::Start(_) | View::Watch(_) => starts = true,
 				View::Access { members, .. }
 					if members
 						.last()

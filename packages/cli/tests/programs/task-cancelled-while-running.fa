@@ -1,0 +1,72 @@
+-- A task cancelled while it runs (here by itself, through the array that
+-- holds it) runs on to its next wait or to its end: natively the scheduler
+-- destroys it there (native-deferred-task-drop)
+use { sleep } = std.time
+
+mutable workers: Array<Task<Void>> = []
+
+function stop = () => {
+	if workers.length > 0 {
+		console.log("stop cancels")
+		workers[0].cancel()
+		console.log("cancelled")
+	}
+}
+
+-- cancelled, then a wait: it stops there
+async function work = () => {
+	await sleep(1)
+	console.log("work calls stop")
+	stop()
+	console.log("work after stop")
+	await sleep(1)
+	console.log("work ends")
+}
+
+-- cancelled, then its end without another wait
+async function short = () => {
+	await sleep(1)
+	stop()
+	console.log("short ends")
+}
+
+-- cancelled in an awaited callee that waited before
+async function callee = () => {
+	await sleep(1)
+	stop()
+	console.log("callee after stop")
+	await sleep(1)
+	console.log("callee ends")
+}
+async function caller = () => {
+	await callee()
+	console.log("caller after callee")
+}
+
+workers.push(start work())
+await sleep(10)
+console.log("slept")
+-- prints: work calls stop
+-- prints: stop cancels
+-- prints: cancelled
+-- prints: work after stop
+-- prints: slept
+
+workers.clear()
+workers.push(start short())
+await sleep(10)
+console.log("slept")
+-- prints: stop cancels
+-- prints: cancelled
+-- prints: short ends
+-- prints: slept
+
+-- the task is an ancestor of the running frame: it stops with the callee
+workers.clear()
+workers.push(start caller())
+await sleep(10)
+console.log("slept")
+-- prints: stop cancels
+-- prints: cancelled
+-- prints: callee after stop
+-- prints: slept

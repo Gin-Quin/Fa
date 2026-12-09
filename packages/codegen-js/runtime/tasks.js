@@ -185,6 +185,8 @@ export class FaTask {
 		this.detached = false;
 		/** @type {(() => void) | null} destroys the arguments a detached task took */
 		this.drop = null;
+		/** @type {boolean} whether its body takes `drop` (`faTakeDrop`) */
+		this.bodyDrops = false;
 		/** @type {string} what it waits on (for the deadlock message) */
 		this.where = "";
 		if (parent !== null) {
@@ -553,24 +555,32 @@ export function faStartValueDynamic(f, ...args) {
 // @fa-helper faDetach deps: faSched
 /**
  * A detached task (a `start` statement): no scope owns it, and the program
- * waits for it before exiting. It owns the arguments it took: `drop`
- * destroys them when it ends (at once if it has).
+ * waits for it before exiting. It owns the arguments it took, destroyed
+ * when it ends (at once if it has): by its body when `bodyDrops` (the first
+ * call of the task, `faTakeDrop`), else in `faEnd`.
  * @param {FaTask} task
- * @param {(() => void)} [drop]
+ * @param {Array<[(value: any) => void, any]>} [taken] each destroy and its value, in order
+ * @param {boolean} [bodyDrops]
  * @returns {void}
  */
-export function faDetach(task, drop) {
+export function faDetach(task, taken, bodyDrops = false) {
 	task.parent?.children?.delete(task);
 	task.parent = null;
 	if (task.state === 0 && !task.detached) {
 		task.detached = true;
 		faSched.live += 1;
 	}
-	if (drop === undefined) {
+	if (taken === undefined) {
 		return;
 	}
+	const drop = () => {
+		for (const [destroy, value] of taken) {
+			destroy(value);
+		}
+	};
 	if (task.state === 0) {
 		task.drop = drop;
+		task.bodyDrops = bodyDrops;
 	} else {
 		drop();
 	}
@@ -579,14 +589,18 @@ export function faDetach(task, drop) {
 // @fa-helper faTakeDrop
 /**
  * The destroys of the arguments a detached task took (`faDetach`), taken by
- * the first call of its body that may be given one: it runs them when it
- * ends, as natively. `null` for every other call.
+ * the first call of its body when the start says it does (`bodyDrops`): it
+ * runs them when it ends, as natively. `null` for every other call.
  * @param {FaTask} task
  * @returns {(() => void) | null}
  */
 export function faTakeDrop(task) {
+	if (!task.bodyDrops) {
+		return null;
+	}
 	const drop = task.drop;
 	task.drop = null;
+	task.bodyDrops = false;
 	return drop;
 }
 

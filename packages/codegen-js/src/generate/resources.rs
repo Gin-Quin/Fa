@@ -790,7 +790,9 @@ impl Generator<'_> {
 			.tasks
 			.detached_call
 			.and_then(|call| self.detached_receiver(call));
-		if detached.is_some_and(|node| self.strip_groups(node) == target && !self.is_worker(node)) {
+		if detached.is_some_and(|(node, whole)| {
+			whole && self.strip_groups(node) == target && !self.is_worker(node)
+		}) {
 			return (receiver, None);
 		}
 		if !matches!(

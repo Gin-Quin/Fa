@@ -524,19 +524,14 @@ impl Generator<'_> {
 					owner_declarations = std::mem::replace(&mut g.out, saved);
 				}
 			}
-			// the first call of a detached task destroys what the task took
-			// when it ends, as natively (`faDetach`): any instance that may be
-			// given a resource takes them, so no later call of the task can
-			if matches!(mode, Mode::Async { .. })
-				&& info
-					.params
-					.iter()
-					.any(|param| g.may_hold_resource(g.analysis.symbols.symbol(param.symbol).ty))
-			{
+			// the body of a detached task destroys what the task took when it
+			// ends, as natively, before its own parameters (`drops` runs
+			// reversed): `faDetach`, `root_takes`
+			if matches!(mode, Mode::Async { .. }) && g.takes_task_arguments(info) {
 				let take = g.helper("faTakeDrop");
 				let drop = g.temp();
 				owner_declarations.line(format!("const {drop} = {take}($task);"));
-				drops.insert(0, format!("{drop}?.();"));
+				drops.push(format!("{drop}?.();"));
 			}
 			let mut expression = None;
 			let mut body = prologue;
@@ -1002,10 +997,17 @@ impl Generator<'_> {
 		let receiver = self.detached_receiver(call);
 		// A worker's transport already snapshots its arguments at send time.
 		let detached = self.tasks.detached_call == Some(call)
-			&& receiver.is_none_or(|node| !self.is_worker(node));
+			&& receiver.is_none_or(|(node, _)| !self.is_worker(node));
 		let taken = self.tasks.detached_drops.len();
-		let first = if let Some(receiver) = receiver.filter(|_| detached) {
-			let copied = self.detached_argument(receiver, receiver, first);
+		let first = if let Some((receiver, whole)) = receiver.filter(|_| detached) {
+			let copied = self.detached_argument(receiver, first);
+			// the task takes a whole receiver (`value.method()`), destroyed last
+			let copied = if whole {
+				let ty = self.type_of(self.strip_groups(receiver));
+				self.take_argument(None, ty, ty, copied)
+			} else {
+				copied
+			};
 			self.keep_value(copied)
 		} else {
 			first
@@ -1067,13 +1069,9 @@ impl Generator<'_> {
 				}
 			})
 		});
-		// destroyed in the reverse order of the parameters, the receiver last
-		let position = |node: &NodeId| {
-			slots
-				.iter()
-				.position(|slot| matches!(slot, Slot::Value(value) if value == node))
-		};
-		self.tasks.detached_drops[taken..].sort_by_key(|(node, _)| Reverse(position(node)));
+		// destroyed in the reverse order of the parameters (a variadic's
+		// elements in order), the receiver last
+		self.tasks.detached_drops[taken..].sort_by_key(|(parameter, _)| Reverse(*parameter));
 		let mut first = first;
 		if !lines.is_empty() && !first.stable {
 			let temp = self.temp();
@@ -1147,8 +1145,18 @@ impl Generator<'_> {
 		(first, values)
 	}
 
-	/// The receiver of the detached call `call`, if it is a method's.
-	pub(crate) fn detached_receiver(&self, call: NodeId) -> Option<NodeId> {
+	/// Whether the async instance of a function takes the arguments its
+	/// detached task took (`faTakeDrop`): a parameter may hold a resource.
+	pub(crate) fn takes_task_arguments(&self, info: &FnInfo) -> bool {
+		info.params
+			.iter()
+			.any(|param| self.may_hold_resource(self.analysis.symbols.symbol(param.symbol).ty))
+	}
+
+	/// The receiver of the detached call `call`, if it is a method's: the
+	/// target of its access, and whether it is the whole receiver (not a
+	/// field of the target).
+	pub(crate) fn detached_receiver(&self, call: NodeId) -> Option<(NodeId, bool)> {
 		if self.tasks.detached_call != Some(call) {
 			return None;
 		}
@@ -1161,37 +1169,33 @@ impl Generator<'_> {
 					return None;
 				};
 				match self.view(self.strip_groups(*callee)) {
-					View::Access { target, .. } | View::OptionalAccess { target, .. } => {
-						Some(target)
+					View::Access { target, members } | View::OptionalAccess { target, members } => {
+						Some((target, members.len() == 1))
 					}
 					_ => None,
 				}
 			})
 	}
 
-	/// Whether the parameter of the detached call that `argument` is given
-	/// to may hold a resource (the receiver's does).
-	fn parameter_may_hold_resource(&self, argument: NodeId) -> bool {
-		let Some(call) = self.tasks.detached_call else {
-			return true;
-		};
-		let (View::Call { callee, .. }, Some(info)) = (self.view(call), self.analysis.call(call))
-		else {
-			return true;
+	/// The parameter of the detached call that `argument` is given to: its
+	/// position and its type.
+	fn detached_parameter(&self, argument: NodeId) -> Option<(usize, TypeId)> {
+		let call = self.tasks.detached_call?;
+		let View::Call { callee, .. } = self.view(call) else {
+			return None;
 		};
 		let TypeKind::Function(sig) = self.types.kind(self.type_of(callee)) else {
-			return true;
+			return None;
 		};
+		let arguments = &self.analysis.call(call)?.arguments;
 		let params = self.types.params(self.types.sig(sig).params);
-		let skip = info.arguments.len().saturating_sub(params.len());
-		let mut given = params.iter().zip(info.arguments.iter().skip(skip));
-		given
-			.find(|(_, given)| match given {
-				Argument::Given(node) => *node == argument,
-				Argument::Variadic(values) => values.contains(&argument),
-				_ => false,
-			})
-			.is_none_or(|(param, _)| self.may_hold_resource(param.ty))
+		let skip = arguments.len().saturating_sub(params.len());
+		let position = arguments.iter().position(|given| match given {
+			Argument::Given(node) => *node == argument,
+			Argument::Variadic(values) => values.contains(&argument),
+			_ => false,
+		})?;
+		Some((position, params.get(position.checked_sub(skip)?)?.ty))
 	}
 
 	/// One argument value: `...collection` for a spread.
@@ -1200,7 +1204,8 @@ impl Generator<'_> {
 			View::Spread(source) => {
 				let value = self.expr(source);
 				let value = if detached {
-					self.detached_argument(node, source, value)
+					let value = self.detached_argument(source, value);
+					self.take_parameter_argument(node, source, value)
 				} else {
 					value
 				};
@@ -1208,7 +1213,8 @@ impl Generator<'_> {
 			}
 			_ if detached => {
 				let value = self.expr(node);
-				self.detached_argument(node, node, value)
+				let value = self.detached_argument(node, value);
+				self.take_parameter_argument(node, node, value)
 			}
 			_ => {
 				let value = self.expr(node);
@@ -1231,44 +1237,64 @@ impl Generator<'_> {
 	/// A detached call owns its arguments, including projected values and
 	/// spread elements. Ordinary copy facts preserve fresh values, last-use
 	/// moves and shared handles; resource expressions perform their own moves.
-	/// `argument` is the argument as written, `node` its value.
-	fn detached_argument(&mut self, argument: NodeId, node: NodeId, value: Expr) -> Expr {
-		let mut node = node;
-		while let View::Group(inner) | View::Try(inner) = self.view(node) {
-			node = inner;
-		}
-		let ty = self.type_of(node);
-		let value = if self
+	fn detached_argument(&mut self, node: NodeId, value: Expr) -> Expr {
+		let node = self.value_node(node);
+		if self
 			.types
-			.flags(ty)
+			.flags(self.type_of(node))
 			.contains(fa_analyzer::types::TypeFlags::MOVE_ONLY)
 		{
 			value
 		} else {
 			self.copy_stored(node, value)
-		};
-		// the task destroys what it took when it ends (`faDetach`), unless
-		// the callee consumes it
-		if self.types.consumes_parameter(ty) {
+		}
+	}
+
+	/// The value of an argument, inside its groups and `try`.
+	fn value_node(&self, node: NodeId) -> NodeId {
+		let mut node = node;
+		while let View::Group(inner) | View::Try(inner) = self.view(node) {
+			node = inner;
+		}
+		node
+	}
+
+	/// [`Self::take_argument`] of the argument `argument` (its value `node`)
+	/// for the parameter it is given to.
+	fn take_parameter_argument(&mut self, argument: NodeId, node: NodeId, value: Expr) -> Expr {
+		let ty = self.type_of(self.value_node(node));
+		let (position, parameter) = self.detached_parameter(argument).unzip();
+		self.take_argument(position, parameter.unwrap_or(ty), ty, value)
+	}
+
+	/// A value of type `ty` the detached call gives its parameter (at
+	/// `position`; `None`: the receiver) of type `parameter`: the task
+	/// destroys it when it ends (`faDetach`), unless the callee consumes it;
+	/// a parameter that can't hold a resource (a view) is given a converted
+	/// value, and the statement destroys the argument, as natively.
+	fn take_argument(
+		&mut self,
+		position: Option<usize>,
+		parameter: TypeId,
+		ty: TypeId,
+		value: Expr,
+	) -> Expr {
+		if self.types.consumes_parameter(parameter) {
 			return value;
 		}
 		let Some(drop) = self.drop_function(ty) else {
 			return value;
 		};
-		// a parameter that can't hold a resource (a view) is given a
-		// converted copy: the statement destroys the value, as natively
-		if !self.parameter_may_hold_resource(argument) {
-			let temp = self.inline_temp();
+		let temp = self.inline_temp();
+		if self.may_hold_resource(parameter) {
+			self.tasks
+				.detached_drops
+				.push((position, format!("[{drop}, {temp}]")));
+		} else {
 			let frame = self.guard_frames.last_mut().expect("a call");
 			frame.push(format!("{drop}({temp});"));
-			return Expr::primary(format!("({temp} = {})", value.at(Prec::Assign)));
 		}
-		let temp = self.temp();
-		self.out.line(format!("const {temp} = {};", value.text));
-		self.tasks
-			.detached_drops
-			.push((argument, format!("{drop}({temp});")));
-		Expr::name(temp, true)
+		Expr::primary(format!("({temp} = {})", value.at(Prec::Assign)))
 	}
 
 	/// A call of a built-in function or method.

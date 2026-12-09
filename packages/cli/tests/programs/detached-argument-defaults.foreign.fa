@@ -1,0 +1,43 @@
+-- design/decisions.md, "js-detached-arguments" (review 1): a detached task
+-- destroys the arguments it took before its parameters' defaults, as natively
+type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+async function defaulted = (
+	first: Resource = { value = 9 }
+	second: Resource = { value = 8 }
+	third: Resource = { value = 7 }
+): Void => {
+	await Task.yield()
+	console.log("defaulted", first.value, second.value, third.value)
+}
+function begin = () => {
+	start defaulted(Resource { value = 1 })
+	start defaulted(second = Resource { value = 2 })
+	start defaulted(third = Resource { value = 3 })
+	start defaulted(third = Resource { value = 4 }, first = Resource { value = 5 })
+	start defaulted(third = Resource { value = 6 }, second = Resource { value = 10 }, first = Resource { value = 11 })
+}
+begin()
+await Task.yield()
+await Task.yield()
+console.log("end")
+-- prints: defaulted 1 8 7
+-- prints: drop 1
+-- prints: drop 7
+-- prints: drop 8
+-- prints: defaulted 9 2 7
+-- prints: drop 2
+-- prints: drop 7
+-- prints: drop 9
+-- prints: defaulted 9 8 3
+-- prints: drop 3
+-- prints: drop 8
+-- prints: drop 9
+-- prints: defaulted 5 8 4
+-- prints: drop 4
+-- prints: drop 5
+-- prints: drop 8
+-- prints: defaulted 11 10 6
+-- prints: drop 6
+-- prints: drop 10
+-- prints: drop 11
+-- prints: end

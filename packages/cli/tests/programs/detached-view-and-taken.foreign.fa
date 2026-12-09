@@ -1,0 +1,22 @@
+-- design/decisions.md, "js-detached-arguments" (review 1): a start giving a
+-- view parameter and a taken one: the statement destroys the first, the
+-- task the second
+type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+type Plain = { value: Integer }
+async function mixed = (resource: Resource, plain: Plain): Void => {
+	await Task.yield()
+	console.log("mixed", resource.value, plain.value)
+}
+function begin = () => {
+	start mixed(Resource { value = 1 }, Resource { value = 2 })
+	console.log("begun")
+}
+begin()
+await Task.yield()
+await Task.yield()
+console.log("end")
+-- prints: drop 2
+-- prints: begun
+-- prints: mixed 1 2
+-- prints: drop 1
+-- prints: end

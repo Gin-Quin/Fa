@@ -74,8 +74,9 @@ pub(crate) struct TasksCx {
 	/// The detached call whose arguments are being evaluated. Nested calls
 	/// evaluating those arguments retain their ordinary borrowing semantics.
 	pub(crate) detached_call: Option<NodeId>,
-	/// The destroys of the arguments the detached call took, by argument.
-	pub(crate) detached_drops: Vec<(NodeId, String)>,
+	/// The arguments the detached call took, `[destroy, value]`, by the
+	/// position of their parameter (`None`: the receiver).
+	pub(crate) detached_drops: Vec<(Option<usize>, String)>,
 }
 
 impl Generator<'_> {
@@ -1105,11 +1106,27 @@ impl Generator<'_> {
 			let mut arguments = vec![task.text];
 			if !drops.is_empty() {
 				let drops: Vec<String> = drops.into_iter().map(|(_, drop)| drop).collect();
-				arguments.push(format!("() => {{ {} }}", drops.join(" ")));
+				arguments.push(format!("[{}]", drops.join(", ")));
+				arguments.push(self.root_takes(operand).to_string());
 			}
 			return js::call(helper, &arguments);
 		}
 		task
+	}
+
+	/// Whether the body of a started call takes the arguments its task took
+	/// (`faTakeDrop`): a function declaration whose async instance does.
+	/// Otherwise (a function value, whose instance may have other parameter
+	/// types) the task destroys them when it ends.
+	fn root_takes(&self, operand: NodeId) -> bool {
+		let call = self.strip_groups(operand);
+		let Some(Callee::Function(declaration)) = self.analysis.call(call).map(|info| &info.callee)
+		else {
+			return false;
+		};
+		self.suspends(*declaration)
+			&& (self.analysis.function(*declaration))
+				.is_some_and(|info| self.takes_task_arguments(info))
 	}
 
 	/// `start f(…)`: the task of a call.

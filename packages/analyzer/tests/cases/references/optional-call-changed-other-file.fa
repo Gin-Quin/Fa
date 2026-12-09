@@ -1,0 +1,34 @@
+-- The multi-file twin of `optional-call-changed.fa`: a method of a type
+-- declared in another file, called through `?.`.
+-- file: main.fa
+function build = (): Box => Box { value = Lists { text = [3], other = [4] }, items = [5] }
+function bump = (target: { count: Integer }) mutates target => { target.count += 1 }
+function main = () throws IndexError => {
+	let fixed: Box? = build()
+	fixed?.set(Lists { text = [], other = [] }) -- error: EFF007
+	mutable holder = Holder { maybe = build(), count = 1 }
+	if holder.maybe != none {
+		use first = try holder.maybe.value.other[0]
+		bump(holder)
+		holder.maybe?.set(Lists { text = [], other = [] })
+		console.log(first) -- error: REF001
+	}
+	if holder.maybe != none {
+		use second = try holder.maybe.items[0]
+		bump(holder)
+		holder.maybe?.clear()
+		console.log(second) -- error: REF001
+	}
+}
+try main()
+-- file: Box.fa
+export type = {
+	value: Lists
+	items: Array<Integer>
+	function set = (self, value: Lists) mutates self => { self.value = value }
+	function clear = (self) mutates self => { self.items.clear() }
+}
+-- file: Holder.fa
+export type = { maybe: Box?, count: Integer }
+-- file: Lists.fa
+export type = { text: Array<Integer>, other: Array<Integer> }

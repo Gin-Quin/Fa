@@ -996,22 +996,8 @@ impl Walker<'_> {
 			return;
 		}
 		let iterating = self.body.flow.iterating.clone();
-		let entry = self.places.get(place);
-		let measured = match (entry.step, entry.parent) {
-			(Some(Step::Length | Step::Size | Step::Capacity), Some(parent)) => Some(parent),
-			_ => None,
-		};
-		for collection in iterating {
-			let breaks = if let Some(parent) = measured {
-				self.may_be_at_or_below(collection, parent)
-					&& self.may_be_at_or_below(parent, collection)
-			} else if invalidates {
-				// an element of the collection, or the collection or above
-				self.may_overlap(place, collection)
-			} else {
-				self.may_be_at_or_below(collection, place)
-			};
-			if !breaks {
+		for &collection in &iterating {
+			if !self.iteration_breaks(collection, place, invalidates) {
 				continue;
 			}
 			let what = self.place_text(collection);
@@ -1032,6 +1018,38 @@ impl Walker<'_> {
 			let diagnostic = self.diagnostic(&REF012, n, message);
 			self.report_flow(diagnostic);
 			return;
+		}
+		// a change of what a `derived` value reads changes it: what it reads
+		// is known after the walk (`finish_reactivity`)
+		for collection in iterating {
+			if let Some(derived) = self.place_symbol(collection)
+				&& self.a.symbols.symbol(derived).kind == SymbolKind::Derived
+				&& let Some(written) = self.place_symbol(place)
+			{
+				let write = (derived, written, n, call, self.place_text(collection));
+				if !self.derived_loop_writes.contains(&write) {
+					self.derived_loop_writes.push(write);
+				}
+			}
+		}
+	}
+
+	/// Whether a change of `place` (`invalidates`) breaks an iteration of `collection`.
+	pub(crate) fn iteration_breaks(
+		&self,
+		collection: PlaceId,
+		place: PlaceId,
+		invalidates: bool,
+	) -> bool {
+		let entry = self.places.get(place);
+		match (entry.step, entry.parent) {
+			(Some(Step::Length | Step::Size | Step::Capacity), Some(parent)) => {
+				self.may_be_at_or_below(collection, parent)
+					&& self.may_be_at_or_below(parent, collection)
+			}
+			// an element of the collection, or the collection or above
+			_ if invalidates => self.may_overlap(place, collection),
+			_ => self.may_be_at_or_below(collection, place),
 		}
 	}
 
@@ -1828,10 +1846,7 @@ impl Walker<'_> {
 		let Some(info) = self.a.calls.get(&n).cloned() else {
 			return;
 		};
-		let receiver = match self.view(self.strip_groups(callee)) {
-			View::Access { target, .. } => Some(target),
-			_ => None,
-		};
+		let receiver = self.callee_access(callee).map(|(target, _)| target);
 		let name = self.callee_name(callee);
 		// the local functions it calls or is given: the references they
 		// capture are read here
@@ -1895,7 +1910,7 @@ impl Walker<'_> {
 						{
 							self.check_element_of(callee, *element, &method);
 						}
-						if self.check_mutable_argument(base, receiver, &method, true) {
+						if self.check_mutable_argument(base, receiver, &method, Some(callee)) {
 							receiver_places.push(base);
 							changed.push((base, false, Some(receiver)));
 						}
@@ -1906,7 +1921,7 @@ impl Walker<'_> {
 					&& let Some(Argument::Given(buffer)) = info.arguments.first()
 				{
 					for place in self.places_of(*buffer) {
-						if self.check_mutable_argument(place, *buffer, "read", false) {
+						if self.check_mutable_argument(place, *buffer, "read", None) {
 							changed.push((place, false, Some(*buffer)));
 						}
 					}
@@ -1930,7 +1945,7 @@ impl Walker<'_> {
 					for (place, base, argument) in
 						self.substitute_effect_places(path, &arguments, receiver, call)
 					{
-						if self.check_mutable_argument(base, argument, &name, true) {
+						if self.check_mutable_argument(base, argument, &name, Some(callee)) {
 							changed.push((place, invalidates, Some(argument)));
 						}
 					}
@@ -1996,6 +2011,31 @@ impl Walker<'_> {
 						_ => Vec::new(),
 					},
 				};
+				// a method of another file: its type leaves `self` out (calls.rs)
+				if info.callee == Callee::Value
+					&& let Some(Argument::Receiver(_)) = info.arguments.first()
+					&& let Some(ty) = self.callee_receiver_type(callee)
+				{
+					callee_params.insert(0, ty);
+				}
+				// the call's type arguments (`replace<Point?>(cell, none)`); a list
+				// shorter than the parameters is in inference order: not read
+				let site = self.a.generic_application_site(&self.tree, n);
+				if let Some(list) = self.a.instantiation(site) {
+					let params = self.callee_generics(callee, info.callee);
+					let types = self.s.types.list_items(list);
+					if let Some(offset) = types.len().checked_sub(params.len()) {
+						let types = types[offset..].to_vec();
+						let bindings = crate::types::Bindings {
+							params,
+							types,
+							..Default::default()
+						};
+						for param in &mut callee_params {
+							*param = self.s.types.substitute(*param, &bindings);
+						}
+					}
+				}
 				// a variadic parameter's paths, seen from each value given
 				for (argument, param) in info.arguments.iter().zip(&mut callee_params) {
 					if let Argument::Variadic(_) = argument {
@@ -2067,8 +2107,12 @@ impl Walker<'_> {
 							let foreign = self.a.extern_calls.contains_key(&n);
 							if foreign && self.place_writable(base) != Writable::Yes
 								|| !foreign
-									&& !self.check_mutable_argument(base, argument, &name, method)
-							{
+									&& !self.check_mutable_argument(
+										base,
+										argument,
+										&name,
+										method.then_some(callee),
+									) {
 								refused.push(base);
 								continue;
 							}
@@ -2225,6 +2269,7 @@ impl Walker<'_> {
 			}
 		}
 		self.kept_narrowings.clear();
+		self.effect_types.clear();
 		// a local function called or given: its effects on captured places
 		for declaration in closures {
 			self.apply_closure_effects(declaration, n);
@@ -3151,13 +3196,15 @@ impl Walker<'_> {
 
 	/// The name of a callee for messages: `push`, `addBonus`.
 	fn callee_name(&self, callee: NodeId) -> String {
-		let callee = self.strip_groups(callee);
-		match self.view(callee) {
-			View::Access { members, .. } => members
+		match self.callee_access(callee) {
+			Some((_, members)) => members
 				.last()
 				.map(|member| self.tree.text(member.index()).to_string())
 				.unwrap_or_default(),
-			_ => self.tree.text(callee.index()).to_string(),
+			None => self
+				.tree
+				.text(self.strip_groups(callee).index())
+				.to_string(),
 		}
 	}
 
@@ -3172,14 +3219,14 @@ impl Walker<'_> {
 	) -> Vec<(PlaceId, PlaceId, NodeId)> {
 		let (data, steps) = self.s.types.path_data(path);
 		let mut steps = steps.to_vec();
-		let tree = Arc::clone(&self.tree);
+		let receiver_target = arguments.iter().find_map(|argument| match argument {
+			Argument::Receiver(callee) => self.callee_access(*callee).map(|(target, _)| target),
+			_ => None,
+		});
 		let argument_node = |index: usize| -> Option<NodeId> {
 			match arguments.get(index)? {
 				Argument::Given(node) => Some(*node),
-				Argument::Receiver(callee) => match syntax::view(&tree, *callee) {
-					View::Access { target, .. } => Some(target),
-					_ => None,
-				},
+				Argument::Receiver(_) => receiver_target,
 				_ => None,
 			}
 		};
@@ -3334,10 +3381,7 @@ impl Walker<'_> {
 		if paths.is_empty() {
 			return Vec::new();
 		}
-		let receiver = match self.view(self.strip_groups(callee)) {
-			View::Access { target, .. } => Some(target),
-			_ => None,
-		};
+		let receiver = self.callee_access(callee).map(|(target, _)| target);
 		let name = self.callee_name(callee);
 		paths
 			.into_iter()
@@ -3375,15 +3419,19 @@ impl Walker<'_> {
 		self.report_flow(diagnostic);
 	}
 
-	/// `EFF007`: a mutated argument must be a writable place. Returns whether it is.
+	/// `EFF007`: a mutated argument must be a writable place. Returns whether
+	/// it is. `method`: the callee whose receiver `node` is; a receiver of
+	/// `?.` may designate nothing (the call doesn't run then).
 	fn check_mutable_argument(
 		&mut self,
 		base: PlaceId,
 		node: NodeId,
 		callee: &str,
-		method: bool,
+		method: Option<NodeId>,
 	) -> bool {
-		if self.report_absent_designation(node) {
+		if !method.is_some_and(|callee| self.is_optional_chain(callee))
+			&& self.report_absent_designation(node)
+		{
 			return false;
 		}
 		// a set element or a map key is read-only (`CL031`, collections.rs)
@@ -3422,7 +3470,7 @@ impl Walker<'_> {
 			SymbolKind::LoopVariable { .. } => "a copy made by the loop",
 			_ => "immutable",
 		};
-		let message = if method {
+		let message = if method.is_some() {
 			format!(
 				"`{callee}` changes `{}`, but `{name}` is {how}",
 				self.place_text(base)

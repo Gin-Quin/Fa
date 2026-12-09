@@ -238,6 +238,7 @@ impl Walker<'_> {
 				absent: None,
 				invalidated: None,
 				reported: false,
+				flushed: None,
 			});
 			self.body.flow.set_ref_state(symbol, state);
 			self.body.flow.bind_reference_alias(symbol, None);

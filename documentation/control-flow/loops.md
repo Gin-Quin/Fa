@@ -99,7 +99,7 @@ console.log(scores) -- [2, 3, 4]
 
 However, the structure of a collection cannot be modified while iterating over it: mutating the whole collection or its length or size, adding or removing elements, inside a loop over the same collection is a compile error, since it would invalidate the references of the loop or change what it visits.
 
-The rule applies to every effect of the body: the direct operations, the operations through another alias of the collection, and the effects of the functions it calls, including the effects implied by [relations](/advanced/relations) (deleting an element also writes the relation fields that point at it). Writing to an element, through the loop variable or by its index, is allowed: the element stays in place. See [iteration](/advanced/reference-checking#iteration) for the exact rule.
+The rule applies to every effect of the body: the direct operations, the operations through another alias of the collection, and the effects of the functions it calls, including the effects implied by [relations](/advanced/relations) (deleting an element also writes the relation fields that point at it). A change of a value a [`derived` value](/advanced/reactivity#derived-values) reads is a change of that `derived` value: during a loop over it, it is refused like any other change of the collection (copy the `derived` value with `let` to walk the value it has when the loop starts). Writing to an element, through the loop variable or by its index, is allowed: the element stays in place. See [iteration](/advanced/reference-checking#iteration) for the exact rule.
 
 ```fa
 for player, index in players {

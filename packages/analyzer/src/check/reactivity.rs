@@ -32,6 +32,7 @@ use crate::analysis::{Argument, Callee, ReactivePlace, ReactiveRoot, ReactiveSte
 use crate::builtins;
 use crate::builtins::array::EffectStep;
 use crate::check::{BodyCx, FnCx, Walker};
+use crate::diagnostics::codes::advanced::REF012;
 use crate::diagnostics::codes::advanced::{MEM002, REA001, REA002, REA003, REA004, REA010, REQ005};
 use crate::flow::{PlaceRoot, Step as FlowStep};
 use crate::ids::{NodeId, PlaceId, ScopeId, Sym, SymbolId, TypeId};
@@ -159,6 +160,10 @@ impl Walker<'_> {
 		self.body.flow_buffers = inner.flow_buffers;
 		self.body.requirements = inner.requirements;
 		if let Some(cx) = &cx {
+			// what a flush point may change (`finish_flushed_references`)
+			if kind == ReactiveBody::Watch {
+				self.watch_effects.extend_from_slice(&cx.effects);
+			}
 			self.finish_captures(cx, node, None);
 			// it runs before the next `await` and again later: what it reads
 			// is never moved (moves.rs), the tasks it cancels may be cancelled
@@ -167,8 +172,7 @@ impl Walker<'_> {
 		}
 		// a declared `watch` block runs at once, with the blocks pending
 		if kind == ReactiveBody::Watch {
-			self.forget_reactive_facts(FLUSHED);
-			self.reactive_written = true;
+			self.flush_point(node, true);
 		}
 		// it outlives the statement that creates it: it copies what it captures
 		self.escape_closure(node, node);
@@ -205,15 +209,46 @@ impl Walker<'_> {
 	/// After a statement (`outer`: whether those around it write a reactive
 	/// place so far) that writes one, unless inside an `if` or a loop of its
 	/// body (the engines don't flush there): the pending blocks may run.
-	pub(crate) fn after_statement(&mut self, outer: bool) {
+	pub(crate) fn after_statement(&mut self, n: NodeId, outer: bool) {
 		let body = self.body.functions.last().map(|cx| self.span(cx.node));
 		let nested = (self.outer_statement.map(|around| self.span(around))).is_some_and(|around| {
 			body.is_none_or(|body| body.start < around.start && around.end <= body.end)
 		});
 		if self.reactive_written && !nested {
 			self.forget_reactive_facts(FLUSHED);
+			self.mark_flushed_references(n);
 		}
 		self.reactive_written |= outer;
+	}
+
+	/// A call `n` of a function that may declare a `watch` block (or whose
+	/// walk hasn't ended, in a file with a block inside a function): the block runs at once,
+	/// a flush point. A call of itself doesn't make a function a declarer.
+	pub(crate) fn flush_at_call(&mut self, n: NodeId) {
+		let Some(Callee::Function(declaration)) = self.a.calls.get(&n).map(|info| info.callee)
+		else {
+			return;
+		};
+		let lambda = self.a.functions.get(&declaration).map(|info| info.lambda);
+		if self.body.flow.reachable
+			&& (lambda.is_some_and(|lambda| self.watch_declarers.contains(&lambda))
+				|| self.walking_functions.contains(&declaration)
+					&& self.s.source_file(self.file).scan.watch_in_function)
+		{
+			let itself = (self.body.functions.last()).is_some_and(|cx| Some(cx.node) == lambda);
+			self.flush_point(n, !itself);
+		}
+	}
+
+	/// The `watch` blocks may run at `n`: the facts they may change end, the
+	/// references are marked, and the body walked may declare a block.
+	pub(crate) fn flush_point(&mut self, n: NodeId, declares: bool) {
+		if let Some(cx) = self.body.functions.last().filter(|_| declares) {
+			self.watch_declarers.insert(cx.node);
+		}
+		self.forget_reactive_facts(FLUSHED);
+		self.mark_flushed_references(n);
+		self.reactive_written = true;
 	}
 
 	/// A write of `place` (`record`): of a reactive place, it makes blocks
@@ -495,6 +530,38 @@ impl Walker<'_> {
 			}
 		}
 		self.report_derived_cycles(&pass);
+		self.report_derived_loop_writes(&pass);
+	}
+
+	/// `REF012`: a write, during a loop over a `derived` value, of what the
+	/// value reads (through other `derived` values too).
+	fn report_derived_loop_writes(&mut self, pass: &Pass) {
+		let mut sources: Vec<SymbolId> = Vec::new();
+		for (derived, written, n, call, collection) in std::mem::take(&mut self.derived_loop_writes)
+		{
+			// the writes of one loop are consecutive: its sources once
+			if sources.first() != Some(&derived) {
+				sources = vec![derived];
+				let mut next = 0;
+				while let Some(&source) = sources.get(next) {
+					next += 1;
+					let edge = pass.edges.iter().find(|edge| edge.0 == source);
+					for &read in edge.into_iter().flat_map(|edge| &edge.2) {
+						if !sources.contains(&read) {
+							sources.push(read);
+						}
+					}
+				}
+			}
+			if sources.contains(&written) {
+				let this = if call { "this call" } else { "this" };
+				let (value, through) = (self.symbol_name(derived), self.symbol_name(written));
+				let message = format!(
+					"{this} changes `{value}` (through `{through}`, which it reads) while the loop iterates over `{collection}`: collect the changes, and apply them after the loop"
+				);
+				self.report(self.diagnostic(&REF012, n, message));
+			}
+		}
 	}
 
 	/// The entry function of a program file or of the package's entry
@@ -609,19 +676,15 @@ impl Walker<'_> {
 				self.report(diagnostic);
 			}
 		}
-		// the derived values it reads (REA001)
+		// the values it reads: its cycles (REA001), the loops over it (REF012)
 		let symbol = self.a.symbols.symbol_of_decl(declaration);
 		if let Some(symbol) = symbol {
 			let reads: Vec<SymbolId> = effects
 				.reads
 				.iter()
 				.filter_map(|path| match path.root {
-					SRoot::Symbol(read)
-						if self.a.symbols.symbol(read).kind == SymbolKind::Derived =>
-					{
-						Some(read)
-					}
-					_ => None,
+					SRoot::Symbol(read) | SRoot::Param(read) => Some(read),
+					SRoot::Temp => None,
 				})
 				.collect();
 			pass.edges_push(symbol, declaration, reads);
@@ -955,7 +1018,8 @@ struct Pass {
 	derived: Vec<(NodeId, NodeId, Option<NodeId>)>,
 	/// The watch blocks met, with the function they are declared in.
 	watches: Vec<(NodeId, Option<NodeId>)>,
-	/// The derived values each derived value reads: `(symbol, declaration, reads)`.
+	/// The values each derived value reads (`derived`, `state` values, parameters):
+	/// `(symbol, declaration, reads)`.
 	edges: Vec<(SymbolId, NodeId, Vec<SymbolId>)>,
 }
 

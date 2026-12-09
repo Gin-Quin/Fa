@@ -1,0 +1,22 @@
+-- skip-target: native wasm native-freestanding (a `mutates self` method called through `?.` changes a copy there: design/todo.md, "A `mutates self` method called through `?.` changes a copy natively")
+-- The valid twin of `optional-call-changed.fa`: a `mutable` receiver is
+-- changed through `?.`, and a reference taken after the call is read.
+-- prints: 2 0 true
+type Box = {
+	items: Array<Integer>
+	function clear = (self) mutates self => { self.items.clear() }
+	function push = (self, item: Integer) mutates self.items => { self.items.push(item) }
+}
+function main = () throws IndexError => {
+	mutable box: Box? = Box { items = [5] }
+	box?.push(2)
+	box?.clear()
+	box?.push(2)
+	mutable empty: Box? = none
+	empty?.clear()
+	if box != none {
+		use first = try box.items[0]
+		console.log(first, box.items.length - 1, empty == none)
+	}
+}
+try main()

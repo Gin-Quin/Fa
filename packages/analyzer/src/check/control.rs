@@ -940,6 +940,7 @@ impl Walker<'_> {
 				absent: None,
 				invalidated: None,
 				reported: false,
+				flushed: None,
 			});
 			self.body.flow.set_ref_state(variable, state);
 			self.note_alias_places(variable, &places);

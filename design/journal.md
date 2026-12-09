@@ -497,3 +497,21 @@ Validated on `integrate/p` in the spare bench (full reference matrix): 1,672 pas
 - Lead: todo entries are merged as lists against their base (`merge-list.py`), after a "HEAD plus branch" resolution brought back two fixed entries.
 
 Validated on `integrate/q` in the spare bench (full reference matrix): 1,674 passed, 1 failed under load and passed alone (`async-tasks.fa` timer order on Bun, the third time today), 9 ignored; boundary, no-LLVM check, website green.
+
+## 2026-12-09, evening — Wave K: `integrate/r` (six landings and the second cleanup audit)
+
+- **Slimming after the owner's rule** (review rounds must not grow a branch): reactive-observer-facts rewritten from +167 to +100 net lines (one classification of places, one drop, one nesting test; byte-identical verdicts over 3,727 files) and js-detached-arguments from +187 to +119 (one take per argument, one parameter lookup; the generated JavaScript of 2,649 programs identical).
+- **Native**: a moved union member or recursive edge is destroyed once; changing values through a variadic parameter is refused natively (the checker rule that only the items' contents may change is decided and queued); a function value given as a function type of another representation goes through one adapter lowered as an ordinary function (net +33; the hand-written adapter deleted).
+- **Task borrows, module effects** (the last of Fable's six tasks): a returned task changes its factory's module values; a `for` variable holds only its iterable's tasks.
+- **The second cleanup audit** (Fable, records and two dead files): the engineers' gate leaves the LLVM programs to the batch's validation above four agents (G1, adopted); a new bench compiles nothing and the last load-dependent tests got load-proof limits (G2, G3, landed on `integrate/s`); the disk is the bottleneck (G4, for the owner).
+
+Validated on `integrate/r` in the spare bench (full reference matrix): 1,674 passed, 1 failed under load and passed alone twice (`test_watch_runs_the_tests_again_after_a_change`), 9 ignored; boundary, no-LLVM check, website green.
+
+## 2026-12-09, evening — Wave K: `integrate/s` (seven landings)
+
+- **Tasks natively**: a task cancelled or dropped while it runs is marked and destroyed by the scheduler when its resume returns, as JavaScript does (the self-cancel crash on `main`); a task that cancels its lender is the next task (Fable: lender links and borrower lists in the runtime).
+- **References and reactivity**: a reference across a flush point is checked against the effects of the file's `watch` blocks, read when final (a conditional `REF001`), so the documented relation and alias idioms stay valid; a loop over a `derived` value refuses a change of what the value reads (`REF012`); another file's `mutates self` method and a widened type argument map onto the call.
+- **JavaScript**: a nested `start` no longer stops `faDetach`; a detached start destroys what it took when a later argument throws; a field receiver is copied with its own type.
+- **Development loop** (cleanup audit G2, G3): a new bench compiles nothing (the test modules naming `CARGO_MANIFEST_DIR` moved out of library sources); `capture_graphs`, the long-turn warning filter, `fa develop` and `async-tasks.fa` hold under load — the first validation of the day with no failure.
+
+Validated on `integrate/s` in the spare bench (full reference matrix): 1,675 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green.

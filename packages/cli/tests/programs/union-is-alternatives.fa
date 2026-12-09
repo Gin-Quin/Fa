@@ -1,0 +1,113 @@
+-- `value is A | B` on a union of more members tests each alternative
+-- (design/todo.md, "Natively, `value is Integer | String` on a union of
+-- three members is always false"): a plain and a `derived` subject, `is not`,
+-- a union of four members against two and three, an optional union, and a
+-- `when` arm of alternatives; each branch reads the narrowed value.
+type Point = { x: Integer, label: String }
+
+function describe = (value: Integer | String): String => when value is {
+	Integer => "integer {value + 1}"
+	String => "string {value.length}"
+}
+
+function pick = (step: Integer): Integer | String | Point => if step == 0 { 7 } else if step == 1 {
+	"text"
+} else {
+	Point { x = step, label = "label" }
+}
+
+function pickFour = (step: Integer): Integer | String | Point | Boolean => if step == 0 { 7 } else if step == 1 {
+	"text"
+} else if step == 2 {
+	Point { x = step, label = "label" }
+} else {
+	true
+}
+
+function pickOptional = (step: Integer): (Integer | String | Point)? => if step == 3 { none } else {
+	pick(step)
+}
+
+function plain = () => {
+	for step in 0..3 {
+		let member = pick(step)
+		if member is Integer | String {
+			console.log("either {describe(member)}")
+		} else {
+			console.log("point {member.label.length}")
+		}
+		if member is not Integer | String {
+			console.log("not either {member.x}")
+		}
+	}
+}
+
+function derivedMember = () => {
+	state step = 0
+	derived member: Integer | String | Point = pick(step)
+	for 1..=3 {
+		if member is Integer | String {
+			console.log("derived either {describe(member)}")
+		} else {
+			console.log("derived point {member.label.length}")
+		}
+		step += 1
+	}
+}
+
+function four = () => {
+	for step in 0..4 {
+		let member = pickFour(step)
+		let two = if member is Integer | String { "two" } else { "other" }
+		let three = if member is Integer | String | Point { "three" } else { "other" }
+		console.log("four {step} {two} {three}")
+	}
+}
+
+function optional = () => {
+	for step in 0..4 {
+		let member = pickOptional(step)
+		if member is Integer | String {
+			console.log("optional either {describe(member)}")
+		} else if member is Point {
+			console.log("optional point {member.x}")
+		} else {
+			console.log("optional none")
+		}
+	}
+}
+
+function arms = () => {
+	for step in 0..3 {
+		let member = pick(step)
+		let text = when member is {
+			Integer | String => "arm either {describe(member)}"
+			Point => "arm point {member.x}"
+		}
+		console.log(text)
+	}
+}
+
+plain()
+derivedMember()
+four()
+optional()
+arms()
+-- prints: either integer 8
+-- prints: either string 4
+-- prints: point 5
+-- prints: not either 2
+-- prints: derived either integer 8
+-- prints: derived either string 4
+-- prints: derived point 5
+-- prints: four 0 two three
+-- prints: four 1 two three
+-- prints: four 2 other three
+-- prints: four 3 other other
+-- prints: optional either integer 8
+-- prints: optional either string 4
+-- prints: optional point 2
+-- prints: optional none
+-- prints: arm either integer 8
+-- prints: arm either string 4
+-- prints: arm point 2

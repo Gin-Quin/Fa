@@ -1,0 +1,172 @@
+-- A running task cancels the task that lent it a value (through the array
+-- that holds it): the lender's values outlive the running task, which runs
+-- on to its next wait with them, then both stop (native-lender-cancel)
+use { sleep } = std.time
+use { Channel } = std.concurrency
+
+mutable workers: Array<Task<Void>> = []
+
+function stop = () => {
+	if workers.length > 0 {
+		workers[0].cancel()
+		console.log("cancelled")
+	}
+}
+
+-- a started call borrows its starter's local
+async function child = (values: Array<String>) => {
+	await sleep(1)
+	stop()
+	console.log("child reads {values.length} {values.join(",")}")
+	await sleep(1)
+	console.log("child ends")
+}
+
+async function owner = () => {
+	let values = ["a".repeat(40), "b".repeat(40)]
+	let task = start child(values)
+	await sleep(100)
+	console.log("owner ends {values.length}")
+	await task
+}
+
+-- a started block reads its starter's local
+async function blockOwner = () => {
+	let values = ["c".repeat(40), "d".repeat(40)]
+	let task = start do {
+		await sleep(1)
+		stop()
+		console.log("block reads {values.join(",")}")
+		await sleep(1)
+		console.log("block ends")
+	}
+	await sleep(100)
+	console.log("block owner ends {values.length}")
+	await task
+}
+
+-- a chain of three: the running grandchild borrows from the grandparent
+async function parent = (values: Array<String>) => {
+	let task = start child(values)
+	await sleep(100)
+	console.log("parent ends")
+	await task
+}
+
+async function grandparent = () => {
+	let values = ["e".repeat(40), "f".repeat(40)]
+	let task = start parent(values)
+	await sleep(100)
+	console.log("grandparent ends {values.length}")
+	await task
+}
+
+-- the started task is returned by the task that started it: it borrows from
+-- that task's lender
+async function factory = (values: Array<String>): Task<Void> => start child(values)
+
+async function factoryOwner = () => {
+	let values = ["g".repeat(40), "h".repeat(40)]
+	let made = start factory(values)
+	let task = await made
+	await sleep(100)
+	console.log("factory owner ends {values.length}")
+	await task
+}
+
+-- the borrower ends in the resume that cancels its lender
+async function quickChild = (values: Array<String>) => {
+	await sleep(1)
+	stop()
+	console.log("quick child reads {values.join(",")}")
+}
+
+async function quickOwner = () => {
+	let values = ["i".repeat(40), "j".repeat(40)]
+	let task = start quickChild(values)
+	await sleep(100)
+	console.log("quick owner ends {values.length}")
+	await task
+}
+
+-- the drops of the running code stay immediate: a task waiting on a local
+-- channel is destroyed before the channel at its scope's end
+async function reader = (channel: Channel<Integer>) => {
+	let value = await channel.receive()
+	console.log("got {value}")
+}
+
+async function channelOwner = () => {
+	mutable channel = Channel<Integer> { capacity = 1 }
+	let _reading = start reader(channel)
+	await sleep(1)
+	console.log("channel owner leaves")
+}
+
+function stopAll = (tasks: Array<Task<Void>>) => {
+	if tasks.length > 0 {
+		tasks[0].cancel()
+		console.log("reader cancelled")
+	}
+}
+
+async function helperOwner = () => {
+	mutable channel = Channel<Integer> { capacity = 1 }
+	let tasks = [start reader(channel)]
+	await sleep(1)
+	stopAll(tasks)
+	console.log("helper owner leaves")
+}
+
+workers.push(start owner())
+await sleep(300)
+console.log("slept")
+-- prints: cancelled
+-- prints: child reads 2 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+-- prints: slept
+
+workers.clear()
+workers.push(start blockOwner())
+await sleep(300)
+console.log("slept")
+-- prints: cancelled
+-- prints: block reads cccccccccccccccccccccccccccccccccccccccc,dddddddddddddddddddddddddddddddddddddddd
+-- prints: slept
+
+workers.clear()
+workers.push(start grandparent())
+await sleep(300)
+console.log("slept")
+-- prints: cancelled
+-- prints: child reads 2 eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee,ffffffffffffffffffffffffffffffffffffffff
+-- prints: slept
+
+workers.clear()
+workers.push(start factoryOwner())
+await sleep(300)
+console.log("slept")
+-- prints: cancelled
+-- prints: child reads 2 gggggggggggggggggggggggggggggggggggggggg,hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh
+-- prints: slept
+
+workers.clear()
+workers.push(start quickOwner())
+await sleep(300)
+console.log("slept")
+-- prints: cancelled
+-- prints: quick child reads iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii,jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj
+-- prints: slept
+
+-- the drops of the running code: immediate
+let channelTask = start channelOwner()
+await sleep(300)
+console.log("slept")
+-- prints: channel owner leaves
+-- prints: slept
+
+let helperTask = start helperOwner()
+await sleep(300)
+console.log("slept")
+-- prints: reader cancelled
+-- prints: helper owner leaves
+-- prints: slept

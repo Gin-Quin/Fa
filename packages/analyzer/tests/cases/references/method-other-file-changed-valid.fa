@@ -1,0 +1,25 @@
+-- The valid twin of `method-other-file-changed.fa`: a reference into a flat
+-- field survives a method of another file that replaces it.
+-- prints: 5 4
+-- file: main.fa
+mutable cell = Cell<Point> { value = Point { x = 1, y = 2 } }
+use x = cell.value.x
+cell.set(Point { x = 5, y = 6 })
+mutable box = Box { value = Point { x = 1, y = 2 }, count = 3 }
+use count = box.count
+box.set(Point { x = 7, y = 8 })
+box.count = 4
+console.log(x, count)
+-- file: Cell.fa
+export type<Item> = {
+	value: Item
+	function set = (self, value: Item) mutates self => { self.value = value }
+}
+-- file: Box.fa
+export type = {
+	value: Point
+	count: Integer
+	function set = (self, value: Point) mutates self => { self.value = value }
+}
+-- file: Point.fa
+export type = { x: Integer, y: Integer }

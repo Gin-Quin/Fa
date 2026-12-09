@@ -1,0 +1,23 @@
+-- A call of a function that declares no `watch` block keeps the facts; one
+-- that declares a block that only reads keeps the references.
+state names = ["a long enough name to live on the heap", "second"]
+function show = () => {
+	watch { console.log("names {names.length}") }
+}
+function log = () => {
+	console.log("log")
+}
+export function = () => {
+	if names.length < 2 {
+		return
+	}
+	use first = names[0]
+	log()
+	console.log("second {names[1].length}")
+	show()
+	console.log("first {first.length}")
+}
+-- prints: log
+-- prints: second 6
+-- prints: names 2
+-- prints: first 38

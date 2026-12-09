@@ -13,6 +13,10 @@ fn llvm_tests_are_skipped_without_llvm() {
 mod workers;
 
 #[cfg(fa_llvm)]
+#[path = "support/long_turns.rs"]
+mod long_turns;
+
+#[cfg(fa_llvm)]
 mod with_llvm {
 	use std::fs;
 	use std::path::{Path, PathBuf};
@@ -23,6 +27,7 @@ mod with_llvm {
 	use fa_analyzer::Session;
 	use fa_codegen_llvm::{OptLevel, Options, Target, compile_file, run};
 
+	use super::long_turns::stderr_is_expected;
 	use super::workers;
 
 	fn directory() -> PathBuf {
@@ -307,39 +312,15 @@ mod with_llvm {
 			);
 		}
 		let stderr = String::from_utf8(result.stderr).unwrap();
-		assert!(
-			matrix_stderr_is_expected(&stderr, options.dev()),
-			"{stderr}"
-		);
-	}
-
-	/// O0's documented, nonfatal turn warning depends on host scheduling and
-	/// wasm JIT latency. It is not an InlineArray semantic or allocator failure.
-	fn matrix_stderr_is_expected(stderr: &str, dev: bool) -> bool {
-		stderr.is_empty()
-			|| dev
-				&& stderr.lines().all(|line| {
-					let Some(rest) = line.strip_prefix("warning: a task kept the thread for ")
-					else {
-						return false;
-					};
-					let Some((milliseconds, site)) = rest.split_once(" ms (") else {
-						return false;
-					};
-					milliseconds.bytes().all(|byte| byte.is_ascii_digit())
-						&& milliseconds.parse::<u64>().is_ok_and(|value| value >= 50)
-						&& site
-							.strip_suffix("): await Task.yield() or move the work to a worker")
-							.is_some_and(|site| !site.is_empty())
-				})
+		assert!(stderr_is_expected(&stderr, options.dev()), "{stderr}");
 	}
 
 	#[test]
 	fn matrix_diagnostics_keep_errors_and_leaks_fatal() {
 		let warning = "warning: a task kept the thread for 57 ms (main, at its end): await Task.yield() or move the work to a worker\n";
-		assert!(matrix_stderr_is_expected("", false));
-		assert!(matrix_stderr_is_expected(warning, true));
-		assert!(!matrix_stderr_is_expected(warning, false));
+		assert!(stderr_is_expected("", false));
+		assert!(stderr_is_expected(warning, true));
+		assert!(!stderr_is_expected(warning, false));
 		for stderr in [
 			"leak: 1 blocks\n".to_string(),
 			"warning: unexpected diagnostic\n".to_string(),
@@ -347,7 +328,7 @@ mod with_llvm {
 			warning.replace("57 ms", "not-a-number ms"),
 			warning.replace("57 ms", "0 ms"),
 		] {
-			assert!(!matrix_stderr_is_expected(&stderr, true), "{stderr}");
+			assert!(!stderr_is_expected(&stderr, true), "{stderr}");
 		}
 	}
 }

@@ -9531,7 +9531,13 @@ typedef struct FaTask {
 	struct FaTask *prev;
 	uint32_t state;
 	uint32_t flags;
+	/// The tasks a kept task may borrow from, and borrowing from it (`lend`).
+	void *lender;
+	struct FaTask *borrowers;
+	struct FaTask *lent_next;
+	struct FaTask **lent_link;
 } FaTask;
+_Static_assert(sizeof(void *) != 8 || sizeof(FaTask) % 16 == 0, "the result follows the header");
 
 #define TASK_AT 16
 
@@ -9686,6 +9692,9 @@ static FA_THREAD_LOCAL void *frame_to_free;
 /// can be reached): destroyed when the resume returns.
 static FA_THREAD_LOCAL void *running_frame;
 static FA_THREAD_LOCAL void *frame_to_drop;
+/// Lenders dropped in the turn (nearest first, through `parent`); the top.
+static FA_THREAD_LOCAL void *lenders_to_drop;
+static FA_THREAD_LOCAL void *running_top;
 /// The coop budget of the current turn (read by the generated code).
 FA_THREAD_LOCAL int32_t fa_coop_budget;
 /// Above 0 inside a blocking call of an async function: `start` runs the
@@ -9968,6 +9977,45 @@ static int coop_spent(void) {
 	return 1;
 }
 
+/// The frame awaiting `frame` (the waiter of its join node), or null.
+static void *awaiting_frame(void *frame) {
+	void *at = task_of(frame)->parent;
+	if ((uintptr_t)at & 1) {
+		at = ((FaJoin *)((uintptr_t)at & ~(uintptr_t)1))->waiter;
+	}
+	return at;
+}
+
+/// A kept task borrows from the top of the running chain at its `start`.
+static void lend(FaTask *task, void *lender) {
+	task->lender = lender;
+	if (lender != 0) {
+		FaTask **head = &task_of(lender)->borrowers;
+		if (*head != 0) {
+			(*head)->lent_link = &task->lent_next;
+		}
+		task->lent_next = *head;
+		task->lent_link = head;
+		*head = task;
+	}
+}
+
+/// The end of a task: its borrowers borrow from its lender.
+static void release(FaTask *task) {
+	if (task->lender != 0) {
+		*task->lent_link = task->lent_next;
+		if (task->lent_next != 0) {
+			task->lent_next->lent_link = task->lent_link;
+		}
+	}
+	while (task->borrowers != 0) {
+		FaTask *borrower = task->borrowers;
+		task->borrowers = borrower->lent_next;
+		lend(borrower, task->lender);
+	}
+	task->lender = 0;
+}
+
 /// Queues a task created by `start` (its frame is at its initial suspension).
 FA_EXPORT void fa_task_spawn(void *frame, int32_t detached) {
 	FaExecutor *e = executor();
@@ -9975,6 +10023,11 @@ FA_EXPORT void fa_task_spawn(void *frame, int32_t detached) {
 	if (detached) {
 		task->flags |= TASK_DETACHED;
 		e->detached += 1;
+	} else if (running_frame != 0) {
+		while (awaiting_frame(running_top) != 0) {
+			running_top = awaiting_frame(running_top);
+		}
+		lend(task, running_top);
 	}
 	ready_push(e, task);
 }
@@ -9996,6 +10049,7 @@ static void join_finished(FaJoin *join, FaTask *task);
 /// final suspension: wakes what awaits it.
 FA_EXPORT void fa_task_finish(void *frame) {
 	FaTask *task = task_of(frame);
+	release(task);
 	task->flags |= TASK_RESULT;
 	set_task_state(task, TASK_DONE);
 	if (task->flags & TASK_DETACHED) {
@@ -10015,32 +10069,53 @@ FA_EXPORT void fa_task_finish(void *frame) {
 	next_frame = parent;
 }
 
-/// Whether `task` is `from` or awaits it, through the parents (and the
-/// waiters of join nodes).
-static int awaits(void *task, void *from) {
-	void *at = from;
-	while (at != 0 && at != task) {
-		at = task_of(at)->parent;
-		if ((uintptr_t)at & 1) {
-			at = ((FaJoin *)((uintptr_t)at & ~(uintptr_t)1))->waiter;
-		}
+/// Whether `lender` is on the lender path of `frame`.
+static int lent(void *frame, void *lender) {
+	void *at = task_of(frame)->lender;
+	while (at != 0 && at != lender) {
+		at = task_of(at)->lender;
 	}
 	return at != 0;
+}
+
+/// 1: `task` is `from` or awaits it; 2: it lent to a frame of that chain.
+static int depends(void *task, void *from) {
+	int lends = task_of(task)->borrowers != 0;
+	int found = 0;
+	for (void *at = from; at != 0; at = awaiting_frame(at)) {
+		if (at == task) {
+			return 1;
+		}
+		found = found || (lends && lent(at, task));
+	}
+	return found * 2;
 }
 
 /// The drop of a task (the end of its scope, `cancel()`): a task not done
 /// is cancelled at its suspension point (its cleanups run), and its frame
 /// freed; a running one is marked and runs on to its next suspension or its
-/// end, and `turn` destroys it. Null and 1 (a cancelled task) are no tasks.
+/// end, and `turn` destroys it; a lender of the running chain is listed and
+/// destroyed when the turn ends. Null and 1 (a cancelled task) are no tasks.
 FA_EXPORT void fa_task_drop(void *frame) {
 	if ((uintptr_t)frame <= 1) {
 		return;
 	}
-	if (awaits(frame, running_frame)) {
+	FaTask *task = task_of(frame);
+	int dependency = depends(frame, running_frame);
+	if (dependency == 1) {
 		frame_to_drop = frame;
 		return;
 	}
-	FaTask *task = task_of(frame);
+	if (dependency == 2) {
+		void **at = &lenders_to_drop;
+		while (*at != 0 && !lent(frame, *at)) {
+			at = &task_of(*at)->parent;
+		}
+		task->parent = *at;
+		*at = frame;
+		return;
+	}
+	release(task);
 	FaExecutor *e = current_executor;
 	if (e != 0) {
 		if (task_state(task) == TASK_REMOTE) {
@@ -10470,6 +10545,7 @@ static void turn(FaExecutor *e, void *frame) {
 	while (frame != 0) {
 		set_task_state(task_of(frame), TASK_RUNNING);
 		running_frame = frame;
+		running_top = frame;
 		fa_resume(frame);
 		running_frame = 0;
 		if (frame_to_free != 0) {
@@ -10482,11 +10558,16 @@ static void turn(FaExecutor *e, void *frame) {
 		if (frame_to_drop != 0) {
 			void *dropped = frame_to_drop;
 			frame_to_drop = 0;
-			if (awaits(dropped, frame)) {
+			if (depends(dropped, frame) == 1) {
 				frame = 0;
 			}
 			fa_task_drop(dropped);
 		}
+	}
+	while (lenders_to_drop != 0) {
+		void *dropped = lenders_to_drop;
+		lenders_to_drop = task_of(dropped)->parent;
+		fa_task_drop(dropped);
 	}
 	if (e->dev) {
 		int64_t elapsed = fa_clock() - start;

@@ -3033,15 +3033,9 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 				inclusive,
 			} => self.range_test(subject, start, end, inclusive, node),
 			View::Group(inner) => self.is_test(subject, inner, node),
-			// a union value tests a whole union type at once, but literals
-			// (whose union may be a range, `5 | 7`) one by one
-			View::Union { operands }
-				if subject.repr != Repr::Union
-					|| operands.iter().any(|operand| {
-						fa_analyzer::lower::when::type_literal(self.types(), self.type_of(operand))
-							.is_some()
-					}) =>
-			{
+			// alternatives one by one: the analyzer types the pattern `A | B`
+			// as its test (`Boolean`), not as a union type
+			View::Union { operands } => {
 				let mut result = self.context.bool_type().const_zero();
 				for operand in operands.iter() {
 					let holds = self.is_test(subject, operand, node)?;

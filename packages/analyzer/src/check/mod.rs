@@ -712,10 +712,20 @@ pub struct Walker<'s> {
 	pub(crate) type_function_depth: u32,
 	/// A flush point follows the statement being walked (`reactivity.rs`).
 	pub(crate) reactive_written: bool,
+	/// The effects of the file's `watch` blocks: what a flush
+	/// point may change, read when the walk ends (`reactivity.rs`).
+	pub(crate) watch_effects: Vec<effects::EffectEntry>,
+	/// The bodies (lambda nodes) that may declare a `watch` block, directly
+	/// or by a call: a call of one is a flush point (`reactivity.rs`).
+	pub(crate) watch_declarers: rustc_hash::FxHashSet<NodeId>,
 	/// Per place, one more than its kinds without references, 0 if unknown (`reactivity.rs`).
 	pub(crate) reactive_places: Vec<u8>,
 	/// A `derived` value was declared: a write of a reactive place changes it.
 	pub(crate) derived_declared: bool,
+	/// The writes during a loop over a `derived` value: the value, the root
+	/// written, the write, whether a call, the collection walked; refused
+	/// after the walk if the value reads the root (`finish_reactivity`).
+	pub(crate) derived_loop_writes: Vec<(SymbolId, SymbolId, NodeId, bool, String)>,
 	/// Foreign code: the aliases of `std.c` (`foreign.rs`).
 	pub(crate) foreign: foreign::ForeignState,
 	/// The `for parallel` loops whose body is being walked (`concurrency.rs`).
@@ -930,8 +940,11 @@ pub fn analyze(session: &mut Session, file: FileId) {
 		comptime_values: 0,
 		type_function_depth: 0,
 		reactive_written: false,
+		watch_effects: Vec::new(),
+		watch_declarers: rustc_hash::FxHashSet::default(),
 		reactive_places: Vec::new(),
 		derived_declared: false,
+		derived_loop_writes: Vec::new(),
 		output: Vec::new(),
 		parse_errors,
 	};
@@ -960,6 +973,8 @@ pub fn analyze(session: &mut Session, file: FileId) {
 	}
 	// the static sets of reactivity, and its tables (reactivity.rs)
 	walker.finish_reactivity();
+	// the reads after a flush point that its `watch` blocks reach (tasks.rs)
+	walker.finish_flushed_references();
 	// the values never used (unused.rs)
 	walker.report_unused();
 
@@ -1297,7 +1312,7 @@ impl Walker<'_> {
 			self.warn_pure_statement(n);
 		}
 		// the `watch` blocks may run after it (reactivity.rs)
-		self.after_statement(outer);
+		self.after_statement(n, outer);
 	}
 
 	/// `W-DO-1`: a statement whose value is dropped and whose computation

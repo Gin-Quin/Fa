@@ -4639,3 +4639,9 @@ Decision C of "The reactivity gaps" above, in `check/reactivity.rs`.
   
   Narrowing the flush to what some `watch` may write needs the `watch` blocks of other files (the architect's follow-up, only if the counts ask for it).
 - **Cost.** One pass over the facts of the flow per flush point, with the classification of each place cached: about 1.6 times base on 1000 facts and 1000 flushes (debug build), against 5.5 times when it was computed per fact.
+
+## A generic callee's change is read with the call's type arguments (references-flush-and-generic, 2026-12-09)
+
+- **One substitution, where the effect's type is recorded** (`type_arguments_given`, `check/effects.rs`): the declared type of the effect's path keeps its shape (a structural parameter `{ value: Item }` stays that shape), and its type parameters are bound by unifying the declared type of the path's root parameter with the type of the argument given to it, resolved as the call's inference does (`resolve_candidates`). The argument's type is the narrowed one (`bump(holder.inner)` under `holder.inner != none` binds `Item` to `Bigger`), and a method's receiver is `a.b` in `a.b.method()` (`callee_receiver_type`). `mutation_invalidates` then walks the substituted type: below `.value` of a `Cell<Lists?>` an optional, of a `Cell<Lists>` an array (`generic-field-owner-changed.fa`); below a `Cell<Point>` a flat field (`narrowed-optional-owner-changed-generic-valid.fa`).
+- **A type parameter left in the walk is never flat** (the page: "Inside a generic body, a value of a type parameter is never flat"): one not bound by the substitution (a rigid parameter of the generic body being checked, or one the argument doesn't determine) invalidates every reference below it, as a union does. Refuses `use number = cell.value.count` across `replace(cell, value)` inside `<Item: Counted>` (`review-3/g05`), which the page asks for.
+

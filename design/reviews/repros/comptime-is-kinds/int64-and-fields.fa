@@ -1,0 +1,20 @@
+-- A `Fields` type of at most 32 flags (a JavaScript number) beside an `Int64`
+-- (a `bigint`): two runtime kinds, so the union is accepted; `is` must tell
+-- them apart at compile time as on Bun.
+type Permissions = Fields { read, write }
+
+function pick = (flag: Boolean): Int64 | Permissions => if flag {
+	let big: Int64 = 3
+	big
+} else {
+	Permissions { read }
+}
+function tests = (flag: Boolean): String => {
+	let value = pick(flag)
+	"{value is Int64} {value is Permissions}"
+}
+
+static whenInt = tests(true)
+static whenFields = tests(false)
+console.log(tests(true), "/", whenInt)
+console.log(tests(false), "/", whenFields)

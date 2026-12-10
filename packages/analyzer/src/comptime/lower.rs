@@ -637,7 +637,8 @@ impl<'a> Lowerer<'a> {
 				..,
 			) => TypeTest::Pool,
 			TypeKind::Collection(..) => TypeTest::Array,
-			// its flags are an integer, the only number of its union (one member per runtime kind)
+			// its flags are an integer: told apart from every member but an integer of the other
+			// JavaScript kind (`Number` or `BigInt`), which is a `Value::Integer` too
 			TypeKind::Fields(_) => TypeTest::Integer {
 				min: I256::ZERO,
 				max: I256::MAX,

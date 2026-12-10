@@ -126,6 +126,38 @@ function aroundValue = (): Maker => {
 	total = 5
 	made
 }
+-- an escaping named function calling the function around it, also with a
+-- local changed after its creation (named-function-captures)
+function aroundNamed = (): Maker => {
+	mutable total = 1
+	function around = (steps: Integer): Maker => {
+		function read = (): String => "s{steps} t{total}"
+		function made = (): String => when steps is {
+			0 => "end {read()}"
+			else => "{read()} " + around(steps - 1)()
+		}
+		made
+	}
+	let made = around(2)
+	total = 5
+	made
+}
+function aroundChanged = (): Maker => {
+	mutable total = 1
+	function around = (steps: Integer): Maker => {
+		mutable label = "s{steps}"
+		function read = (): String => "{label} t{total}"
+		function made = (): String => when steps is {
+			0 => "end {read()}"
+			else => "{read()} " + around(steps - 1)()
+		}
+		label = "changed"
+		made
+	}
+	let made = around(2)
+	total = 5
+	made
+}
 await escaping()
 lambda()
 shapes()
@@ -136,6 +168,8 @@ nested()
 composite()
 levels()
 console.log(aroundValue()())
+console.log(aroundNamed()())
+console.log(aroundChanged()())
 -- prints: holder e1 1
 -- prints: through lambda 20
 -- prints: through lambda 30
@@ -149,4 +183,6 @@ console.log(aroundValue()())
 -- prints: nested 100 3
 -- prints: size 1 1
 -- prints: levels 112 16
+-- prints: s2 t1 s1 t1 end s0 t1
+-- prints: s2 t1 s1 t1 end s0 t1
 -- prints: s2 t1 s1 t1 end s0 t1

@@ -50,6 +50,14 @@ async function optionalCancel = (): Integer => {
 	0
 }
 
+-- the result of a local function: a task of the code around, cancelled there
+async function fromCaptured = (): Integer => {
+	let task = start work()
+	function give = (): Task<Integer> => task
+	task.cancel()
+	await give() -- error: E-ERR-3
+}
+
 -- fresh: the `catch` can't run
 function spawn = (): Task<Integer> => start work()
 

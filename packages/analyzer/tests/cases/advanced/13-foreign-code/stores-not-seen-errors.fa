@@ -68,7 +68,7 @@ function capturedTake = () => {
 }
 async function startedTake = (): Integer => {
 	let task = start compute(3)
-	let waiting = start do { await task } -- error: MEM002
+	let waiting = start do { await task catch _ => 0 } -- error: MEM002
 	await waiting
 }
 function consume = (...handles: Handle) => console.log(handles.length)

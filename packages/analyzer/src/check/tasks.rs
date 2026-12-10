@@ -3180,7 +3180,11 @@ impl Walker<'_> {
 		match self.view(n) {
 			View::Start(_) => true,
 			View::Name(_) => match self.a.resolution(n) {
-				Resolution::Local(symbol) if !self.body.flow.cancelled.contains(&symbol) => {
+				// a local of the code around: its flow's cancels are not this one's
+				Resolution::Local(symbol)
+					if !self.body.flow.cancelled.contains(&symbol)
+						&& !self.is_outer_value(symbol) =>
+				{
 					let data = self.a.symbols.symbol(symbol);
 					match (data.kind, self.view(data.decl_node)) {
 						(

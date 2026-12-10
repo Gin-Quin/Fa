@@ -1416,6 +1416,39 @@ impl Walker<'_> {
 
 	// ── the end of the file ───────────────────────────────────────────────
 
+	/// `Analysis::reached_functions` of `root`, which captures `captures`.
+	fn reached_functions(&self, root: NodeId, captures: &[SymbolId]) -> Vec<NodeId> {
+		let escapes = |node| {
+			(self.a.function(node)).is_some_and(|info| self.a.escapes.contains(&info.lambda))
+		};
+		let (mut found, mut pending) = (Vec::new(), vec![root]);
+		while let Some(node) = pending.pop() {
+			// an escaping function nested in it reaches its own
+			if node == root || !escapes(node) {
+				pending.extend(crate::syntax::children(&self.tree, node));
+			}
+			let Resolution::Local(symbol) = self.a.resolution(node) else {
+				continue;
+			};
+			let declaration = self.a.symbols.symbol(symbol).decl_node;
+			let span = self.span(declaration);
+			if (self.a.function(declaration)).is_some_and(|info| {
+				!escapes(declaration)
+					&& info
+						.captures
+						.iter()
+						.any(|capture| captures.contains(capture))
+			}) && [root].iter().chain(&found).all(|&outer| {
+				let outer = self.span(outer);
+				outer.end <= span.start || span.end <= outer.start
+			}) {
+				found.push(declaration);
+				pending.push(declaration);
+			}
+		}
+		found
+	}
+
 	/// Settles the summaries of the file's functions (a fixpoint over the
 	/// calls between them, for recursive cycles), records them, reports
 	/// the blocking calls they make impossible (`CONC010`) and publishes
@@ -1519,6 +1552,21 @@ impl Walker<'_> {
 		for (start, copies) in flags {
 			if let Some(info) = self.a.starts.get_mut(&start) {
 				info.copies = copies;
+			}
+		}
+		// the local functions reading what they copy (`Analysis::reached_functions`)
+		let blocks = (self.a.starts.values()).filter(|info| info.detached);
+		let blocks = blocks.filter_map(|info| Some((info.block?, info.captures.clone())));
+		let bodies = (self.a.escapes.iter()).filter_map(|lambda| self.a.function(*lambda));
+		let bodies = bodies.map(|info| (info.body, info.captures.clone()));
+		let roots: Vec<_> = blocks
+			.chain(bodies)
+			.filter(|(_, captures)| !captures.is_empty())
+			.collect();
+		for (root, captures) in roots {
+			let functions = self.reached_functions(root, &captures);
+			if !functions.is_empty() {
+				self.a.reached_functions.insert(root, functions);
 			}
 		}
 		// the awaits of this file's functions: whether they suspend

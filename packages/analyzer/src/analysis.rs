@@ -868,6 +868,11 @@ pub struct Analysis {
 	pub awaits: FxHashMap<NodeId, AwaitInfo>,
 	/// Per `start` node: the task it creates.
 	pub starts: FxHashMap<NodeId, StartInfo>,
+	/// Per detached `start do` block and escaping function's body: the local
+	/// functions declared beside it (neither in it nor around it), not
+	/// escaping, it calls directly or through one another, that capture one
+	/// of its captures (which it copies: JavaScript declares them again in it).
+	pub reached_functions: FxHashMap<NodeId, Vec<NodeId>>,
 }
 
 bitflags! {
@@ -1859,6 +1864,7 @@ impl Analysis {
 			async_summaries: FxHashMap::default(),
 			awaits: FxHashMap::default(),
 			starts: FxHashMap::default(),
+			reached_functions: FxHashMap::default(),
 		}
 	}
 

@@ -1207,37 +1207,23 @@ impl Generator<'_> {
 		js::call(helper, &[body])
 	}
 
-	/// The local functions a detached block (or an escaping function's body) calls,
-	/// through one another too, declared beside it (neither in it nor around it), that
-	/// read its copies `copied`: declared again in it, they read the copies.
-	pub(crate) fn functions_reading(&self, block: NodeId, copied: &[SymbolId]) -> Vec<NodeId> {
-		let mut found = Vec::new();
-		let mut pending = vec![block];
-		while let Some(node) = pending.pop() {
-			// an escaping function nested in it declares again for its own copies
-			if node == block
-				|| !(self.analysis.function(node))
-					.is_some_and(|info| self.analysis.escapes.contains(&info.lambda))
-			{
-				pending.extend(fa_analyzer::syntax::children(self.tree, node));
-			}
-			let Resolution::Local(symbol) = self.analysis.resolution(node) else {
-				continue;
-			};
-			let declaration = self.analysis.symbols.symbol(symbol).decl_node;
-			let span = self.tree.span(declaration.index());
-			if let Some(info) = self.analysis.function(declaration)
-				&& !self.analysis.escapes.contains(&info.lambda)
-				&& info.captures.iter().any(|capture| copied.contains(capture))
-				&& [block].iter().chain(&found).all(|outer| {
-					let outer = self.tree.span(outer.index());
-					outer.end <= span.start || span.end <= outer.start
-				}) {
-				found.push(declaration);
-				pending.push(declaration);
-			}
-		}
-		found
+	/// The local functions `root` (a detached block, an escaping function's body)
+	/// reaches that read its copies `copied` (`Analysis::reached_functions`):
+	/// declared again in it, they read the copies.
+	pub(crate) fn functions_reading(&self, root: NodeId, copied: &[SymbolId]) -> Vec<NodeId> {
+		let reached = self
+			.analysis
+			.reached_functions
+			.get(&root)
+			.into_iter()
+			.flatten();
+		(reached.copied())
+			.filter(|&function| {
+				(self.analysis.function(function)).is_some_and(|info| {
+					info.captures.iter().any(|capture| copied.contains(capture))
+				})
+			})
+			.collect()
 	}
 
 	/// `start do { … }`.

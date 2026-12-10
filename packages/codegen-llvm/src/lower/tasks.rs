@@ -86,8 +86,9 @@ const MODE_OWNS: u64 = 2;
 const MODE_STARTED: u64 = 4;
 /// A task awaited at once (A15) that is not a direct call: its end flushes.
 const MODE_TASK: u64 = 8;
-/// A started task lent a view its starter converted (`argument_place`): it
-/// copies the parameters it reads before its first turn (`initial_suspend`).
+/// A started task lent a view its starter converted (`argument_place`), or
+/// a function value converted for it (`calls.rs`): it copies the parameters
+/// it reads before its first turn (`initial_suspend`).
 const MODE_VIEWS: u64 = 16;
 
 /// The async state of a lowering.
@@ -1014,6 +1015,12 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				// a move-only parameter is owned already (moved in by the caller)
 				&& !self.is_moved_parameter(param.symbol)
 			{
+				if matches!(slot.repr, Repr::Function(_)) {
+					// one its starter lent (`MODE_VIEWS`, not owned): a copy
+					let lent = self.builder.build_xor(views, owns, "")?;
+					self.owned_copy(slot, lent, views)?;
+					continue;
+				}
 				self.own_flagged(slot, flag.pointer);
 			}
 		}
@@ -1152,12 +1159,23 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			return Ok(());
 		};
 		let started = self.mode_has(coroutine.mode, MODE_STARTED)?;
+		self.owned_copy(slot, started, started)
+	}
+
+	/// The value at `slot` replaced by its copy when `copy`, and dropped
+	/// when the task ends if `owned`.
+	fn owned_copy(
+		&mut self,
+		slot: Slot<'ctx>,
+		copy: IntValue<'ctx>,
+		owned: IntValue<'ctx>,
+	) -> Result<(), Error> {
 		let flag = self.alloca(Repr::Bool, "started_task")?;
-		self.builder.build_store(flag.pointer, started)?;
-		let copy = self.append_block("copy_environment_value");
+		self.builder.build_store(flag.pointer, owned)?;
+		let copied = self.append_block("copy_environment_value");
 		let join = self.append_block("environment_value_ready");
-		self.builder.build_conditional_branch(started, copy, join)?;
-		self.builder.position_at_end(copy);
+		self.builder.build_conditional_branch(copy, copied, join)?;
+		self.builder.position_at_end(copied);
 		let value = self.emit_copy(self.load(slot)?)?;
 		self.builder
 			.build_store(slot.pointer, value.value.expect("a value"))?;

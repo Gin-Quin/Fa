@@ -4943,3 +4943,7 @@ A detached `start do` block copies at the `start` what it captures, the captures
 
 A local function using locals around it, given as a function value, has the same entry as a declaration: its thunk (`thunk_of`, and the async thunk of `async_value_entry`), which gives it its environment first and then the arguments as `thunk_arguments` makes them (a changed array in a slot of its own, the default flags). Its own entry types a changed parameter as a place, which the indirect convention gives by value: the crash of the entry recorded in `design/todo.md`. One convention for every function value, at the cost of a call the optimizer inlines (the IR oracle's benchmarks have none: byte-identical).
 
+## A function value converted for a started call is the task's copy (native-function-value-crashes, 2026-12-10)
+
+A function value converted for a parameter of a started (not detached) call, an adapter or a local function's fresh closure, is a temporary of the starter's statement the analyzer doesn't see (it sees a function's name, so `CONC018` doesn't apply). The starter sets `MODE_VIEWS` on that call, as `argument_place` does for a converted view, and the task's `initial_suspend` replaces such a parameter by its own copy before the first suspend, dropped when the task ends (`owned_copy`, the body `started_copy` already had). A constant adapter for a function without environment was the other direction: it would fix declarations only, not a local function's closure.
+

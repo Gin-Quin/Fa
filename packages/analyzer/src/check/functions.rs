@@ -264,10 +264,10 @@ impl Walker<'_> {
 
 	/// The body of a `function` declaration (`n`, its value `lambda`). It sees
 	/// no facts of its surroundings (decision A11), only the references it
-	/// captures. A local function that calls itself is walked again once its
-	/// effects on what it captures are known, as many times as they grow (at
-	/// most three walks, as a lambda's, `check_lambda`); the flow diagnostics
-	/// of a walk done again are dropped.
+	/// captures. A function that calls itself is walked again once its
+	/// effects (on what it captures, or inferred: `cycle_effects`) are known,
+	/// as many times as they grow (at most three walks, as a lambda's,
+	/// `check_lambda`); the flow diagnostics of a walk done again are dropped.
 	fn check_named_function(
 		&mut self,
 		n: NodeId,
@@ -300,9 +300,11 @@ impl Walker<'_> {
 			// places. The second walk applies them at those calls; the third
 			// one only sees the entries noted at the recursive calls, with the
 			// same places and so the same invalidations.
+			let own = (self.signature_of(self.a.type_of(lambda))).map(|sig| sig.effects);
+			let stale = (self.cycle_effects.remove(&n)).is_some_and(|applied| Some(applied) != own);
 			let again = rounds < 3
 				&& self.recursive_closures.contains(&n)
-				&& self.closure_effects.get(&n) != known.as_ref();
+				&& (self.closure_effects.get(&n) != known.as_ref() || stale);
 			self.pop_flow_buffer(!again);
 			self.body = saved;
 			// calling it may move out the tasks of what it captures (tasks.rs)
@@ -709,6 +711,11 @@ impl Walker<'_> {
 				param_sigs.extend_from_slice(&expected_params[param_sigs.len()..]);
 			}
 		}
+		// inferred effects: those of its previous walk (`check_named_function`)
+		let known_effects = match self.signature_of(self.a.type_of(lambda)) {
+			Some(sig) if !has_effect_contract => sig.effects,
+			_ => declared_effects,
+		};
 		if let Some(symbol) = owner.symbol {
 			let frame = self.decl_stack.len().saturating_sub(1) as u32;
 			let fn_ty = if incomplete {
@@ -719,7 +726,7 @@ impl Walker<'_> {
 						&param_sigs,
 						(ret, reference),
 						throws,
-						declared_effects,
+						known_effects,
 						&declared_requires,
 						owner.is_async,
 					)
@@ -989,9 +996,10 @@ impl Walker<'_> {
 			let mut sig = self.s.types.sig(sig);
 			let task = matches!(self.s.types.kind(sig.ret), TypeKind::Task(..));
 			let fresh = (reference.is_some() || task) && cx.as_ref().is_some_and(|cx| cx.ref_fresh);
-			if sig.throws != throws || sig.fresh != fresh {
+			if sig.throws != throws || sig.fresh != fresh || sig.effects != effects {
 				sig.fresh = fresh;
 				sig.throws = throws;
+				sig.effects = effects;
 				ty = self.s.types.function(sig);
 				self.set_type(lambda, ty);
 			}

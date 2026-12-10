@@ -76,13 +76,17 @@ function returnCapturedCopy = (readers: GrowingArray<() => Integer>): Array<Inte
 	xs
 }
 
-mutable readers: GrowingArray<() => Integer> = []
+-- a local: a module-level value holding functions would be unknown code
+function capturedCopy = () => {
+	mutable readers: GrowingArray<() => Integer> = []
+	console.log(returnCapturedCopy(readers))
+}
 shareThenMove()
 unsharedMove()
 defaultPresentCopy()
 nestedDefaultCopy()
 whenAsCopy()
-console.log(returnCapturedCopy(readers))
+capturedCopy()
 "#,
 	);
 

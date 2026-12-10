@@ -334,14 +334,11 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		}
 		for (position, value) in given {
 			if self.explicit_reference_parameter(function.info.ty, position) {
-				let address = self.borrowed_result(value)?;
-				places.insert(
-					position,
-					address
-						.value
-						.expect("a reference address")
-						.into_pointer_value(),
-				);
+				let address = self
+					.borrowed_result(value)?
+					.value
+					.expect("a reference address");
+				places.insert(position, address.into_pointer_value());
 				continue;
 			}
 			let repr = self.concrete_call_repr(&function, params[position].0, false);

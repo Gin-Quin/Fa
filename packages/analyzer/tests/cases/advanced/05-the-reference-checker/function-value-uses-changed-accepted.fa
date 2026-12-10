@@ -1,0 +1,26 @@
+-- The valid twin of `function-value-uses-changed.fa`: function values
+-- through a `let` or a call that use nothing the call changes.
+type Lists = { text: Array<Integer>, other: Array<Integer> }
+type Action = () => Void
+mutable lists = Lists { text = [1], other = [2] }
+mutable other = Lists { text = [3, 4, 5], other = [] }
+function change = (item: Lists) mutates item => {
+	item.text = [7, 8]
+}
+function changeWith = (action: Action, item: Lists) mutates item => {
+	item.text = [7, 8, 9]
+	action()
+}
+function report = () => {
+	console.log(other.text.length)
+}
+function make = (): Action => {
+	return () => { console.log(other.other.length) }
+}
+let changeIt = change
+changeIt(lists)
+console.log(lists.text.length) -- prints: 2
+let stored = report
+changeWith(stored, lists) -- prints: 3
+changeWith(make(), lists) -- prints: 0
+console.log(lists.text.length) -- prints: 3

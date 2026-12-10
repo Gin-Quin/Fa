@@ -1,7 +1,7 @@
 -- a local function writing its enclosing function's parameter given a
 -- `state` value notifies: directly, through another local function, from a
 -- `start do` block in it, from a lambda, and a flat parameter's field; given
--- a plain value it notifies nothing
+-- a plain value it notifies nothing; an escaping one copies the parameter
 type Counter = { count: Integer }
 
 function run = (action: () => Void): Void => action()
@@ -34,6 +34,14 @@ function raise = (counter: Counter): Void mutates counter => {
 	add(10)
 }
 
+type Reader = () => Integer
+
+function keep = (value: Array<Integer>): Reader mutates value => {
+	value.push(3)
+	function count = (): Integer => value.length
+	count
+}
+
 async function exercise = (): String => {
 	state input = [1]
 	state counter = Counter { count = 1 }
@@ -45,7 +53,9 @@ async function exercise = (): String => {
 	await Task.yield()
 	mutable plain = [1]
 	let other = await local(plain)
-	"{total} {other} {input.length} {counter.count}"
+	let reader = keep(input)
+	await Task.yield()
+	"{total} {other} {input.length} {counter.count} {reader()}"
 }
 
 console.log(await exercise())
@@ -55,4 +65,5 @@ console.log(await exercise())
 -- prints: watch 3
 -- prints: watch 4
 -- prints: counter 11
--- prints: 5 5 4 11
+-- prints: watch 5
+-- prints: 5 5 5 11 5

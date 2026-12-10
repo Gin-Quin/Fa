@@ -1872,11 +1872,12 @@ fn param_function(w: &Walker<'_>, function: NodeId, symbol: SymbolId) -> Option<
 	if w.a.escapes.contains(&info.lambda) || !info.captures.contains(&symbol) {
 		return None;
 	}
-	let scope = w.a.symbols.symbol(symbol).scope;
-	w.a.functions
-		.iter()
-		.find(|(_, info)| info.scope == scope)
-		.map(|(&owner, _)| owner)
+	// the scope of its parameters opens at its lambda, or at its block body
+	let owner = w.a.symbols.scope(w.a.symbols.symbol(symbol).scope).owner;
+	[Some(owner), w.parent(owner)]
+		.into_iter()
+		.flatten()
+		.find(|&node| w.a.function(node).is_some())
 }
 
 /// Whether `symbol` is a parameter of `function`.

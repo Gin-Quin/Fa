@@ -1,0 +1,20 @@
+-- an escaping local function reading the parameter of a function that
+-- receives a `state` value
+type Counter = () => Integer
+
+function make = (value: Array<Integer>): Counter mutates value => {
+	function count = (): Integer => value.length
+	value.push(2)
+	count
+}
+
+async function exercise = (): String => {
+	state input = [1]
+	watch { console.log("watch {input.length}") }
+	let counter = make(input)
+	await Task.yield()
+	"{counter()} {input.length}"
+}
+
+console.log(await exercise())
+-- expected: watch 1 / watch 2 / 2 2

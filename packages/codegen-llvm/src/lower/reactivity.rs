@@ -544,23 +544,19 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	/// The captures whose sources a borrowed environment holds after them:
 	/// the parameters of a function that may receive reactive places.
 	pub(crate) fn captured_sources(&mut self, captures: &[SymbolId]) -> Vec<SymbolId> {
-		let mut sources = Vec::new();
-		for &symbol in captures {
-			let data = self.analysis.symbols.symbol(symbol);
+		let filter = |symbol: &SymbolId| {
+			let data = self.analysis.symbols.symbol(*symbol);
 			let parameter = matches!(
 				data.kind,
 				SymbolKind::Parameter { .. } | SymbolKind::SelfParameter
 			);
 			let scope = data.scope;
-			if parameter
+			parameter
 				&& self
 					.owner_of_scope(scope)
 					.is_some_and(|owner| self.reactive_callee(owner))
-			{
-				sources.push(symbol);
-			}
-		}
-		sources
+		};
+		captures.iter().copied().filter(filter).collect()
 	}
 
 	/// A slot holding no source, for a captured parameter whose source this

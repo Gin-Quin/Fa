@@ -1,0 +1,21 @@
+-- a `mutates self` method declared in another file, a generic type's
+-- method, and a function of another file, given `state` values
+
+async function exercise = (): String => {
+	state bag = Bag { items = [1] }
+	state box = Box<String> { items = [] }
+	state list = [1]
+	watch { console.log("bag {bag.size()}") }
+	watch { console.log("box {box.items.length}") }
+	watch { console.log("list {list.length}") }
+	bag.add(5)
+	await Task.yield()
+	box.put("a")
+	await Task.yield()
+	grow(list)
+	await Task.yield()
+	"{bag.size()} {box.items.length} {list.length}"
+}
+
+console.log(await exercise())
+-- expected: bag 1 / box 0 / list 1 / bag 2 / box 1 / list 2 / 2 1 2

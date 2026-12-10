@@ -316,7 +316,11 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			saved.push((symbol, self.slots.insert(symbol, slot)));
 		}
 		let first = captures.len() as u32 + 2;
-		for (index, symbol) in self.captured_sources(captures).into_iter().enumerate() {
+		let sources = match by_reference {
+			true => self.captured_sources(captures),
+			false => Vec::new(),
+		};
+		for (index, symbol) in sources.into_iter().enumerate() {
 			let field =
 				self.builder
 					.build_struct_gep(structure, environment, first + index as u32, "")?;

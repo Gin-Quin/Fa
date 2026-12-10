@@ -21,6 +21,11 @@ function rename = (values: Map<String, String?>, item: String? in values, value:
 	use destination = item
 	destination = value
 }
+function forward = (values: Array<Integer?>, target: Integer? in values) mutates target => {
+	if target is not none {
+		replace(values, target, target + 1)
+	}
+}
 type Item = Integer | String
 function either = (values: Array<Item>, item: Item in values) => {
 	console.log("either {item}")
@@ -78,6 +83,11 @@ if direct != none {
 	count(counts, direct) -- prints: count 9
 }
 console.log(counts) -- prints: [none, 9]
+use last = counts.get(1)
+if last is not none {
+	forward(counts, last)
+}
+console.log(counts) -- prints: [none, 10]
 use named = names.get("a")
 if named is not none {
 	lookup(names, named) -- prints: map n2nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn

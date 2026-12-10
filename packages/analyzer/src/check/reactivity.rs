@@ -41,7 +41,7 @@ use crate::ids::{ModuleId, NodeId, PlaceId, ScopeId, Sym, SymbolId, TypeId};
 use crate::lower::copies;
 use crate::symbols::{Resolution, ScopeKind, SymbolKind};
 use crate::syntax::{self, BindingKind, View};
-use crate::types::{FieldFlags, TypeFlags, TypeKind};
+use crate::types::{FieldFlags, PathRoot, TypeFlags, TypeKind};
 
 // The kinds of a place ([`Walker::place_kinds`]), below: a `state` or
 // `derived` value or field, a module-level value, a parameter (maybe bound
@@ -541,17 +541,12 @@ impl Walker<'_> {
 	/// the least set the edges reach from them and from the `state` places;
 	/// then the places of the functions that don't receive are dropped.
 	fn finish_receivers(&mut self) {
-		let module = self.s.module_id(self.file);
+		let (module, types) = (self.s.module_id(self.file), &self.s.types);
 		let interface = &self.s.source_file(self.file).interface;
 		let mut receivers: FxHashSet<NodeId> = (self.a.functions.iter())
+			.filter(|&(&node, info)| info.declaration == Some(node))
 			.filter(|&(&node, info)| {
-				info.declaration == Some(node)
-					&& info.sig.is_some_and(|sig| {
-						let sig = self.s.types.sig(sig);
-						given_by_other_files(interface, node, &self.s.types, sig)
-							&& (0..info.params.len())
-								.any(|index| self.s.types.param_mutated(sig, index))
-					})
+				(info.sig).is_some_and(|sig| given_by_other_files(interface, node, types, sig))
 			})
 			.map(|(&node, _)| node)
 			.collect();
@@ -570,12 +565,7 @@ impl Walker<'_> {
 		let mut args = std::mem::take(&mut self.a.reactive_args);
 		args.retain(|_, places| {
 			for place in places.iter_mut() {
-				if place
-					.as_ref()
-					.is_some_and(|place| !receives(&receivers, self.place_function(place)))
-				{
-					*place = None;
-				}
+				place.take_if(|place| !receives(&receivers, self.place_function(place)));
 			}
 			places.iter().any(Option::is_some)
 		});
@@ -1520,10 +1510,10 @@ impl Pass {
 		let TypeKind::Function(sig) = w.s.types.kind(w.type_of(callee)) else {
 			return None;
 		};
-		let sig = w.s.types.sig(sig);
 		if !given_by_other_files(w.s.interface(module)?, declaration, &w.s.types, sig) {
 			return None;
 		}
+		let sig = w.s.types.sig(sig);
 		let mut places = Vec::with_capacity(arguments.len());
 		for (index, argument) in arguments.iter().enumerate() {
 			let passed = w.s.types.param_mutated(sig, index);
@@ -2039,15 +2029,23 @@ impl Walker<'_> {
 }
 
 /// Whether calls of other files may give a function sources (D24): they may
-/// call it (its file's interface lists its parameters) and it isn't
-/// variadic. The callers' side (`external_places`) and the receivers'
-/// entries (`finish_receivers`) both ask it.
+/// call it (its file's interface lists its parameters), it `mutates` a
+/// parameter and none is variadic. Asked by the callers (`external_places`)
+/// and for the receivers (`finish_receivers`).
 fn given_by_other_files(
 	interface: &crate::modules::Interface,
 	declaration: NodeId,
 	types: &crate::types::TypeStore,
-	sig: crate::types::FnSig,
+	sig: crate::ids::SigId,
 ) -> bool {
+	let sig = types.sig(sig);
+	let parameter = |&path: &crate::ids::PathId| {
+		matches!(
+			types.path_data(path).0.root,
+			PathRoot::Param(_) | PathRoot::SelfParam
+		)
+	};
 	interface.parameters.contains_key(&declaration)
+		&& types.effects(sig.effects).0.iter().any(parameter)
 		&& !types.params(sig.params).iter().any(|param| param.variadic)
 }

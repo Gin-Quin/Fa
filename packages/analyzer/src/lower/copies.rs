@@ -293,6 +293,29 @@ pub fn is_mutable_place(analysis: &Analysis, root: SymbolId) -> bool {
 		)
 }
 
+/// Whether `symbol` is a parameter its function declares `mutates`: the
+/// place it was given may change while the function runs.
+pub fn is_mutated_param(analysis: &Analysis, types: &TypeStore, symbol: SymbolId) -> bool {
+	let data = analysis.symbols.symbol(symbol);
+	if !matches!(
+		data.kind,
+		SymbolKind::Parameter { .. } | SymbolKind::SelfParameter
+	) {
+		return false;
+	}
+	let function = analysis
+		.functions
+		.values()
+		.find(|info| info.scope == data.scope);
+	function.is_some_and(|info| {
+		let index = info.params.iter().position(|param| param.symbol == symbol);
+		match (index, info.sig) {
+			(Some(index), Some(sig)) => types.param_mutated(types.sig(sig), index),
+			_ => false,
+		}
+	})
+}
+
 /// Whether the place at a root may change later: [`is_mutable_place`], or
 /// an `export mutable` value of another file.
 pub fn is_mutable_root(analysis: &Analysis, root: PlaceRoot) -> bool {

@@ -1892,29 +1892,33 @@ impl Generator<'_> {
 			return Vec::new();
 		}
 		let captures = info.captures.clone();
-		self.copy_captured(&captures)
+		self.copy_values(&captures, false, false)
+	}
+
+	/// Copies of the local values `symbols` that may change later, which an
+	/// observer being generated reads instead (see
+	/// [`Generator::copy_values`]).
+	pub(crate) fn copy_captured(
+		&mut self,
+		symbols: &[SymbolId],
+	) -> Vec<(SymbolId, Option<String>)> {
+		self.copy_values(symbols, false, true)
 	}
 
 	/// Copies of the local values `symbols` that may change later, which a
 	/// closure being generated reads instead (see
 	/// [`Generator::copy_captures`]). A `state` value is always copied,
 	/// even a module-level one: it is captured by the closures that don't
-	/// track it (the cleanup of a `watch` block). Returns the aliases to
-	/// restore.
-	pub(crate) fn copy_captured(
-		&mut self,
-		symbols: &[SymbolId],
-	) -> Vec<(SymbolId, Option<String>)> {
-		self.copy_values(symbols, false)
-	}
-
-	/// [`Generator::copy_captured`]; `module_values`: the module-level ones
-	/// too (a detached `start do` copies the top-level values it uses, on
-	/// every target: `design/decisions.md`).
+	/// track it (the cleanup of a `watch` block). `module_values`: the
+	/// module-level ones too (a detached `start do` copies the top-level
+	/// values it uses, on every target: `design/decisions.md`);
+	/// `observer`: an observer follows a `mutates` parameter given a reactive
+	/// place (it has a source). Returns the aliases to restore.
 	pub(crate) fn copy_values(
 		&mut self,
 		symbols: &[SymbolId],
 		module_values: bool,
+		observer: bool,
 	) -> Vec<(SymbolId, Option<String>)> {
 		let mut saved = Vec::new();
 		for &symbol in symbols {
@@ -1924,18 +1928,23 @@ impl Generator<'_> {
 			}
 			let changes = self.is_mutable_place(symbol)
 				|| self.aliases.contains_key(&symbol)
-				|| kind == SymbolKind::Use;
+				|| kind == SymbolKind::Use
+				|| fa_analyzer::lower::copies::is_mutated_param(self.analysis, self.types, symbol);
 			let reactive = kind == SymbolKind::Reactive;
 			if !changes || (self.is_module_value(symbol) && !reactive && !module_values) {
 				continue;
 			}
 			let ty = self.analysis.symbols.symbol(symbol).ty;
 			let current = Expr::name(self.name_of(symbol), true);
-			let value = if self.is_composite(ty) {
-				self.copy_value(current, ty)
+			let mut value = if self.is_composite(ty) {
+				self.copy_value(current.clone(), ty)
 			} else {
-				current
+				current.clone()
 			};
+			if let Some(source) = self.param_sources.get(&symbol).filter(|_| observer) {
+				let text = format!("{source} ? {} : {}", current.text, value.text);
+				value = Expr::new(text, js::Prec::Conditional);
+			}
 			let wanted = self
 				.types
 				.syms

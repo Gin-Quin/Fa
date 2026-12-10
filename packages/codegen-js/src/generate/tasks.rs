@@ -1121,7 +1121,7 @@ impl Generator<'_> {
 					.filter(|(_, moved)| !moved)
 					.filter_map(|&(node, _)| self.analysis.symbols.symbol_of_decl(node))
 					.collect();
-				let saved = self.copy_values(&symbols, true);
+				let saved = self.copy_values(&symbols, true, false);
 				let task = self.start_block(n, block, &symbols);
 				self.restore_captures(saved);
 				task

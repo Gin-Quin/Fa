@@ -68,8 +68,9 @@ function spreadAndItem = () throws IndexError => {
 function generic = () => {
 	mutable arrays = [[1], [2]]
 	mutable texts = [["a"]]
+	mutable more = ["c"]
 	fill(3, ...arrays)
-	fill("b", ...texts, ["c"])
+	fill("b", ...texts, more)
 	console.log(arrays, texts)
 }
 function loopSpread = () => {

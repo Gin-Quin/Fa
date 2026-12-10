@@ -16,7 +16,8 @@ export function = () => {
 	use first = try names[0]
 	fill((list) => { list.push("x") })
 	console.log(first)
-	declared(["z"])
+	mutable data = ["z"]
+	declared(data)
 }
 -- prints: 2 1
 -- prints: a long enough name to live on the heap

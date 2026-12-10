@@ -365,7 +365,9 @@ an absent lookup and `reuse reference = none` both use a null address. Parenthes
 and `try` preserve this designation without evaluating a lookup again.
 Functions that access module references determine the referent layout and
 nullable-address convention from the declaration before module initializers are
-lowered; optional collection items retain their complete stored representation.
+lowered; optional collection items retain their complete stored representation,
+also when a reference narrowed to the item's value is given to a parameter
+whose place has that representation.
 Optional reference reads use the flattened optional loader even when the first
 designation was an ordinary optional-valued slot: a later reseating may supply a
 null address instead. An immutable alias snapshots that address in the same way.

@@ -105,7 +105,8 @@ impl Generator<'_> {
 		self.tasks.async_functions.contains(&declaration)
 	}
 
-	/// Whether a body has a loop of its own (not in a nested function).
+	/// Whether a body has a loop of its own (not in a nested function) that
+	/// may yield (`YIELDS`).
 	fn has_loop(&self, body: NodeId) -> bool {
 		let mut stack = vec![body];
 		while let Some(node) = stack.pop() {
@@ -113,7 +114,9 @@ impl Generator<'_> {
 				View::Function { .. } | View::ExportFunction { .. } | View::Lambda { .. } => {
 					continue;
 				}
-				View::Loop(_) | View::While { .. } | View::WhileLet { .. } | View::For { .. } => {
+				View::Loop(_) | View::While { .. } | View::WhileLet { .. } | View::For { .. }
+					if self.analysis.has_flags(node, NodeFlags::YIELDS) =>
+				{
 					return true;
 				}
 				_ => {}

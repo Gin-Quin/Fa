@@ -1692,7 +1692,9 @@ impl Walker<'_> {
 	pub(crate) fn forget_module_facts(&mut self, n: NodeId) {
 		// the iteration rule: no loop over what other tasks may change waits
 		let iterating = self.body.flow.iterating.clone();
-		if let Some(&collection) = (iterating.iter()).find(|&&place| self.other_tasks_change(place))
+		if let Some(&collection) = iterating
+			.iter()
+			.find(|&&place| self.other_tasks_change(place))
 		{
 			let what = self.place_text(collection);
 			let message = format!(
@@ -1834,8 +1836,8 @@ impl Walker<'_> {
 	/// `YIELDS`), unless the loop is inside one over a place other tasks may
 	/// change: such a loop keeps the thread (`design/decisions.md`, "A loop
 	/// over a shared module-level value keeps the thread"), and nothing is
-	/// forgotten there. In the body of an async
-	/// function, an async lambda or a `start do`, the module-level values
+	/// forgotten there. In the body of an async function, an async lambda or
+	/// a `start do`, the module-level values
 	/// are forgotten; at the top level of a program and in a test (async
 	/// contexts too, `design/decisions.md`), only those that the code of
 	/// other tasks may change: the top level's own variables keep their

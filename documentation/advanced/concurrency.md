@@ -285,7 +285,7 @@ async function handleReport = (rows: Array<Row>): Report => {
 }
 ```
 
-A loop of a function that isn't `async`, and every loop of a blocking call, never lets other tasks run: synchronous code runs at full speed, and keeps the thread until it ends. So does a loop over a module-level `mutable` or `state` value that other tasks may change, with the loops inside it: nothing changes the collection while it iterates (loop over a copy, `for name in copy names`, to let the other tasks run). To let other tasks run from such code, `await Task.yield()` from an `async` function, or move the work to a [worker](#2-workers) or a [parallel iteration](#1-parallel-iterations).
+A loop of a function that isn't `async`, and every loop of a blocking call, never lets other tasks run: synchronous code runs at full speed, and keeps the thread until it ends. To let other tasks run from such code, `await Task.yield()` from an `async` function, or move the work to a [worker](#2-workers) or a [parallel iteration](#1-parallel-iterations). A loop over a module-level `mutable` or `state` value that other tasks may change keeps the thread too, with the loops inside it: nothing changes the collection while it iterates (loop over a copy, `for name in copy names`, to let the other tasks run).
 
 | Member | |
 | --- | --- |

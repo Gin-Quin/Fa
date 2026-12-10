@@ -1,0 +1,58 @@
+-- design/decisions.md, "native-variadic-value-calls": a call through a
+-- function value whose type has a variadic parameter collects its values
+-- (and spreads) into an array as a direct call does; through a `mutates` variadic
+-- parameter the items are written back, also when the callee throws or is
+-- awaited, the replaced resources destroyed once
+type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+type Holder = { resource: Resource, values: Array<Integer> }
+type Failure = Errors { Failed }
+type Reader = (...values: Integer) => Integer
+type Changer = (...all: Holder) => Void mutates all
+type Failing = (...all: Holder) => Void throws Failure mutates all
+type Waiting = async (...all: Holder) => Integer mutates all
+function count = (...values: Integer): Integer => values.length
+function changeAll = (...all: Holder) mutates all => {
+	for holder in all {
+		holder.values.push(holder.resource.value)
+		holder.resource = Resource { value = holder.resource.value + 100 }
+	}
+}
+function changeThenFail = (...all: Holder) throws Failure mutates all => {
+	for holder in all {
+		holder.values.push(1)
+	}
+	throw Failure.Failed
+}
+async function changeLater = (...all: Holder): Integer mutates all => {
+	await Task.yield()
+	for holder in all {
+		holder.values.push(2)
+	}
+	all.length
+}
+function make = (value: Integer): Holder => Holder { resource = Resource { value = value }, values = [] }
+let reader: Reader = count
+let numbers = [3, 4, 5]
+console.log(reader(1, 2), reader(), reader(...numbers, 6))
+let changer: Changer = changeAll
+mutable first = make(1)
+mutable many = [make(2), make(3)]
+changer(first, many[0], many[1])
+console.log(first.resource.value, first.values.length, many[1].resource.value, many[1].values.length)
+let failing: Failing = changeThenFail
+failing(first, many[0]) catch _error => console.log("failed")
+console.log(first.values.length, many[0].values.length)
+let waiting: Waiting = changeLater
+let waited = await waiting(many[1], first)
+console.log(waited, first.values.length, many.map((holder) => holder.values.length))
+-- prints: 2 0 4
+-- prints: drop 1
+-- prints: drop 2
+-- prints: drop 3
+-- prints: 101 1 103 1
+-- prints: failed
+-- prints: 2 2
+-- prints: 2 3 [2, 2]
+-- prints: drop 102
+-- prints: drop 103
+-- prints: drop 101

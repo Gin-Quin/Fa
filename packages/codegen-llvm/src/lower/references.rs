@@ -20,7 +20,7 @@ use fa_analyzer::ids::{NodeId, PathId, SymbolId, TypeId};
 use fa_analyzer::symbols::{Resolution, SymbolKind};
 use fa_analyzer::syntax::View;
 use fa_analyzer::types::{CollKind, PathRoot, PathStep, TypeKind};
-use inkwell::values::PointerValue;
+use inkwell::values::{IntValue, PointerValue};
 
 use crate::error::Error;
 use crate::lower::values::{Repr, Scalar, Val};
@@ -34,6 +34,15 @@ pub(crate) enum WriteBack<'ctx> {
 	/// The argument wasn't a place: the changed value is a temporary of the
 	/// statement.
 	Temporary(Slot<'ctx>),
+	/// The items of a changed variadic parameter's `array` from `offset`
+	/// back into a value's place, or into a spread array (`spread`).
+	Item {
+		array: PointerValue<'ctx>,
+		item: Repr,
+		offset: IntValue<'ctx>,
+		place: PointerValue<'ctx>,
+		spread: bool,
+	},
 }
 
 impl<'ctx> Lowering<'_, 'ctx> {
@@ -677,6 +686,23 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			WriteBack::Temporary(slot) => {
 				let value = self.load(slot)?;
 				self.fresh(value);
+			}
+			WriteBack::Item {
+				array,
+				item,
+				offset,
+				place,
+				spread,
+			} => {
+				let (to, count) = match spread {
+					true => self.array_parts(place)?,
+					false => (place, self.context.i64_type().const_int(1, false)),
+				};
+				let bytes = self
+					.builder
+					.build_int_mul(count, self.item_size(item)?, "")?;
+				let from = self.item_pointer(self.array_parts(array)?.0, item, offset)?;
+				self.builder.build_memcpy(to, 1, from, 1, bytes)?;
 			}
 			WriteBack::Fields { place, view } if matches!(place.repr, Repr::Row(_)) => {
 				let value = self.load(view)?;

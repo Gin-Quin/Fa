@@ -53,6 +53,8 @@ fn fixtures_print_the_same_at_both_levels() {
 		// the items a callee changes through a variadic parameter, written back
 		"../cli/tests/programs/variadic-item-changes.fa",
 		"../cli/tests/programs/variadic-item-changes-resources.foreign.fa",
+		// a call through a function value with a variadic parameter
+		"../cli/tests/programs/variadic-value-calls.foreign.fa",
 		// literal and static patterns compared with `==` (a static `NaN` never matches)
 		"../cli/tests/programs/static-patterns.fa",
 		// callbacks declaring fewer parameters than their type, in generic instances (wasm -O0)

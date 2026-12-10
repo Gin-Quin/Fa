@@ -1,0 +1,58 @@
+-- Every literal given to a `mutates` parameter is `EF012`, as an object
+-- literal: an array, a set, a map, and a spread of one into a variadic
+-- parameter; directly or started (design/decisions.md,
+-- "literal-temporaries-ef012")
+type Counter = { count: Integer }
+function grow = (list: Array<Counter>) mutates list => {
+	list.push(Counter { count = 0 })
+}
+function addTo = (set: Set<Integer>) mutates set => {
+	set.add(0)
+}
+function put = (map: Map<String, Integer>) mutates map => {
+	map["zero"] = 0
+}
+function bumpAll = (...values: Counter) mutates values => {
+	for value in values {
+		value.count += 1
+	}
+}
+function growAll = (...lists: Array<Integer>) mutates lists => {
+	for list in lists {
+		list.push(0)
+	}
+}
+function addToAll = (...sets: Set<Integer>) mutates sets => {
+	for set in sets {
+		set.add(0)
+	}
+}
+function putAll = (...maps: Map<String, Integer>) mutates maps => {
+	for map in maps {
+		map["zero"] = 0
+	}
+}
+async function later = (list: Array<Counter>) mutates list => {
+	await Task.yield()
+	list.push(Counter { count = 0 })
+}
+async function laterAll = (...values: Counter) mutates values => {
+	await Task.yield()
+	for value in values {
+		value.count += 1
+	}
+}
+function exercise = (): Void => {
+	grow([Counter { count = 1 }]) -- error: EF012
+	grow(([])) -- error: EF012
+	addTo([1, 2]) -- error: EF012
+	put([("one", 1)]) -- error: EF012
+	mutable first = Counter { count = 1 }
+	bumpAll(first, ...[Counter { count = 2 }]) -- error: EF012
+	growAll([1]) -- error: EF012
+	addToAll([1]) -- error: EF012
+	putAll([("one", 1)]) -- error: EF012
+	start later([Counter { count = 1 }]) -- error: EF012
+	start laterAll(...[Counter { count = 1 }]) -- error: EF012
+}
+exercise()

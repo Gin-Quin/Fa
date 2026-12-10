@@ -1,0 +1,20 @@
+-- a local function writing its enclosing function's parameter given a
+-- state value (no start do): does the write notify?
+async function local = (value: Array<Integer>): Integer mutates value => {
+	function inner = (): Integer => {
+		value.push(7)
+		value.length
+	}
+	inner()
+}
+
+async function exercise = (): String => {
+	state input = [1]
+	watch { console.log("watch {input.length}") }
+	let b = await local(input)
+	await Task.yield()
+	"{b} {input.length}"
+}
+
+console.log(await exercise())
+-- expected: watch 1, watch 2, 2 2

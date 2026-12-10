@@ -637,3 +637,10 @@ Validated on `integrate/ae` in the spare bench under the lock: 1,676 passed, 0 f
 - **A named function hands its captures to the function around it** (named-function-captures), as a lambda does: JavaScript reads its copies as natively; a returned named function reading an invalidated reference is now `REF001`, as its lambda form.
 
 Validated on `integrate/af` in the spare bench under the lock: 1,676 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green (10 minutes).
+
+## 2026-12-10, evening — Wave L: `integrate/ag` (two landings)
+
+- **Variadic `mutates` changes never lost** (variadic-mutates-leftovers): compile-time evaluation writes the items back after the call (a spread, a callee that throws, `?.` and a borrowed result included; about +100 lines in `comptime/lower.rs`, above its estimate, flagged for the next cleanup audit); a temporary given to a variadic `mutates` parameter is `EF012`.
+- **Natively, a `start do` block doesn't read its starter's parameter sources** (native-start-do-state-value): the block is a function of its own; LLVM's verifier refused a block calling a function value given a changed `state` value. Its review found three writes through a parameter given a `state` value that run no `watch` block (one task running).
+
+Validated on `integrate/ag` in the spare bench under the lock: 1,676 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green (10 minutes).

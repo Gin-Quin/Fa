@@ -1,0 +1,14 @@
+-- pre-existing: a derived value of a function reading its array parameter
+-- given a plain value, read before a write through the parameter, then after
+function observe = (value: Array<Integer>): String mutates value => {
+	derived size = value.length
+	let before = size
+	value.push(1)
+	"{before} {size}"
+}
+
+mutable plain = [0]
+state reactive = [0]
+console.log(observe(plain))
+console.log(observe(reactive))
+-- expected: 1 2, then 1 2 (a derived value is always fresh)

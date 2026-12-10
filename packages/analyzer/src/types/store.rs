@@ -1223,12 +1223,17 @@ impl TypeStore {
 		)
 	}
 
-	/// Whether parameter `index` of a signature is declared `mutates`.
+	/// Whether parameter `index` of a signature is declared `mutates`
+	/// (`self` is a method's first).
 	pub fn param_mutated(&self, sig: FnSig, index: usize) -> bool {
 		let (mutates, _) = self.effects(sig.effects);
-		mutates.iter().any(
-			|&path| matches!(self.path_data(path).0.root, PathRoot::Param(i) if i as usize == index),
-		)
+		mutates
+			.iter()
+			.any(|&path| match self.path_data(path).0.root {
+				PathRoot::Param(i) => i as usize == index,
+				PathRoot::SelfParam => index == 0,
+				_ => false,
+			})
 	}
 
 	/// The paths of an effect set, each with whether it invalidates.

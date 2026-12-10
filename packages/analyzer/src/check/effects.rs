@@ -3524,9 +3524,10 @@ impl Walker<'_> {
 			.collect()
 	}
 
-	/// `EF012`: an object literal given to a parameter the callee mutates:
-	/// the mutation would be lost (defining-functions.md, "Mutating
-	/// parameters"). An array literal stays allowed (`add([name])`).
+	/// `EF012`: a literal (an object, an array, a set or a map, or a spread
+	/// of one into a variadic parameter) given to a parameter the callee
+	/// mutates: the mutation would be lost (defining-functions.md, "Mutating
+	/// parameters"). A call's result is not judged.
 	fn temporary_mutated(&mut self, path: PathId, arguments: &[Argument], callee: &str) {
 		let PathRoot::Param(index) = self.s.types.path_data(path).0.root else {
 			return;
@@ -3538,10 +3539,13 @@ impl Walker<'_> {
 			_ => return,
 		};
 		for &argument in items {
-			let argument = self.strip_groups(argument);
+			let mut argument = self.strip_groups(argument);
+			if let View::Spread(operand) = self.view(argument) {
+				argument = self.strip_groups(operand);
+			}
 			let temporary = matches!(
 				self.view(argument),
-				View::Object { .. } | View::TypedObject { .. }
+				View::Object { .. } | View::TypedObject { .. } | View::Array { .. }
 			);
 			if !temporary || !self.places_of(argument).is_empty() {
 				continue;

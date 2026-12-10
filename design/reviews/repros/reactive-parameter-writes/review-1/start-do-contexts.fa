@@ -1,0 +1,48 @@
+-- a start do block writing its starter's parameter given a state value:
+-- inside a watch block of the starter, inside a local function, and a block
+-- that only reads it
+async function insideWatch = (value: Array<Integer>): Integer mutates value => {
+	state trigger = [0]
+	watch {
+		if trigger.length > 1 {
+			start do { console.log("block sees {value.length}") }
+		}
+	}
+	trigger.push(1)
+	await Task.yield()
+	value.push(6)
+	value.length
+}
+
+async function local = (value: Array<Integer>): Integer mutates value => {
+	async function inner = (): Integer => {
+		let task = start do {
+			value.push(7)
+			value.length
+		}
+		await task
+	}
+	await inner()
+}
+
+async function reads = (value: Array<Integer>): Integer mutates value => {
+	let task = start do { value.length }
+	let length = await task
+	value.push(8)
+	length
+}
+
+async function exercise = (): String => {
+	state input = [1]
+	watch { console.log("watch {input.length}") }
+	let a = await insideWatch(input)
+	await Task.yield()
+	let b = await local(input)
+	await Task.yield()
+	let c = await reads(input)
+	await Task.yield()
+	"{a} {b} {c} {input.length}"
+}
+
+console.log(await exercise())
+-- expected: watch 1, block sees 1, watch 2, watch 3, watch 4, 2 3 3 4

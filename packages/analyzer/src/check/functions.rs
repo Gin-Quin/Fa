@@ -266,7 +266,7 @@ impl Walker<'_> {
 	/// no facts of its surroundings (decision A11), only the references it
 	/// captures. A function that calls itself is walked again once its
 	/// captured or inferred effects are known, as many times as they grow (at
-	/// most three walks, as a lambda's, `check_lambda`); the flow diagnostics
+	/// most three, or one per function walked in a cycle); the flow diagnostics
 	/// of a walk done again are dropped.
 	fn check_named_function(
 		&mut self,
@@ -306,7 +306,7 @@ impl Walker<'_> {
 			let mut walking = self.walking_functions.iter().copied();
 			let lowest = walking.find(|f| stale && self.cycle_effects.contains_key(f));
 			lowest.map(|lowest| self.cycle_effects.insert(lowest, None));
-			let again = rounds < 3
+			let again = rounds < 3.max(self.walked_functions.len() - nested + 1) as u32
 				&& self.recursive_closures.contains(&n)
 				&& (self.closure_effects.get(&n) != known.as_ref() || stale && lowest.is_none());
 			self.pop_flow_buffer(!again);
@@ -715,7 +715,6 @@ impl Walker<'_> {
 				param_sigs.extend_from_slice(&expected_params[param_sigs.len()..]);
 			}
 		}
-		// inferred effects: those of its previous walk (`check_named_function`)
 		let known_effects = match self.signature_of(self.a.type_of(lambda)) {
 			Some(sig) if !has_effect_contract => sig.effects,
 			_ => declared_effects,

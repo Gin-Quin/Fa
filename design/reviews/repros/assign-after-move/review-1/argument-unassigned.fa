@@ -1,0 +1,21 @@
+-- a `mutable` task local given to a function that consumes it, never assigned
+-- again: the callee owns the task and cancels it when it returns (natively)
+async function work = (label: String): String => {
+	console.log("ran {label}")
+	label
+}
+
+async function optionalArgument = (task: Task<String>?): String => {
+	if task is none {
+		return "none"
+	}
+	"given"
+}
+
+async function argumentTask = () => {
+	mutable waiting: Task<String>? = start work("arg")
+	let result = await optionalArgument(waiting)
+	console.log(result)
+}
+
+await argumentTask()

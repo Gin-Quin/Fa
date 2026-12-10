@@ -644,3 +644,17 @@ Validated on `integrate/af` in the spare bench under the lock: 1,676 passed, 0 f
 - **Natively, a `start do` block doesn't read its starter's parameter sources** (native-start-do-state-value): the block is a function of its own; LLVM's verifier refused a block calling a function value given a changed `state` value. Its review found three writes through a parameter given a `state` value that run no `watch` block (one task running).
 
 Validated on `integrate/ag` in the spare bench under the lock: 1,676 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green (10 minutes).
+
+## 2026-12-10, evening — Wave L: `integrate/ah` (nine landings)
+
+- **The reproductions the records cite are in the repository and checked** (cited-reproductions, R7 task 1): the programs `design/todo.md` cites moved under `design/reviews/repros/`; `cargo test -p fa --test cited_reproductions` checks each with `fa check`, a program refused on purpose saying `-- refused: <code>` on its first line.
+- **The last fixtures ordered by events** (stall-fixtures-last, G7 task 3): every single-file fixture that calls `sleep` passes the stall script at 1 % on Bun and natively (`FA_STALL_TARGET=native`); the ones it can't run are listed in §1.
+- **Natively, calls through a function value with a variadic parameter** (native-variadic-value-calls): the variadic argument collected as for a direct call, its item write-backs included; eight rows of the call matrix's ratchet removed.
+- **Writes through a parameter given a `state` value notify** (reactive-parameter-writes): a field write, after an `await`, in a started block; a native `start do` block reads its starter's parameter sources.
+- **Every literal given to a `mutates` parameter is `EF012`** (literal-temporaries-ef012): arrays, sets and maps too.
+- **The native started variadic write-back deferred** (a sound refusal; its design recorded in §1).
+- **The cleanup audit 2026-12-10c** (records): the mirror runs on one drive (told to the owner), the gate lock saturated; G10, G11, G12 and D5 adopted.
+- **A structural type that requires a method** (structural-method-conversion): blocked on a language question, its reproduction landed; decided by Fable since (a constraint only, `GN019`; a task running).
+- **The gate through `fa-lead/bin/gate.sh`**: the lock names its holder and stops a suite after 25 minutes; the validation takes it for its test steps only and prints its step times (G11, G12).
+
+Validated on `integrate/ah` (`f8db4261`) in the spare bench, the test steps under the lock: 1,677 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green (fmt 19:06 to website 19:35, including 13 minutes queued for the lock behind an engineer's suite).

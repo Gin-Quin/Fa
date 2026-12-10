@@ -1173,18 +1173,28 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let given = given.skip(2 * usize::from(self.uses_collection_return(ret)));
 		let mut arguments = Vec::new();
 		let mut places = Vec::new();
+		let changed = self.changed_parameters(to);
 		for (position, (repr, raw)) in params.iter().zip(given).enumerate() {
 			if !self.signature_borrows(to, position, *repr) {
 				arguments.push(Val::new(*repr, raw));
 				places.push(None);
 				continue;
 			}
-			let pointer = raw.into_pointer_value();
-			arguments.push(self.load(Slot {
-				pointer,
+			let mut slot = Slot {
+				pointer: raw.into_pointer_value(),
 				repr: *repr,
-			})?);
-			places.push((from_params.get(position) == Some(repr)).then_some(pointer));
+			};
+			if asynchronous
+				&& !changed.contains(&position)
+				&& !self.explicit_reference_parameter(to, position)
+			{
+				slot = self.adapter_parameter(slot)?;
+			}
+			arguments.push(self.load(slot)?);
+			places.push((from_params.get(position) == Some(repr)).then_some(slot.pointer));
+		}
+		if asynchronous {
+			self.adapter_first_turn()?;
 		}
 		let closure = Val::new(Repr::Function(from), closure);
 		let result = self.call_closure_lending(closure, from, &arguments, &places, node)?;

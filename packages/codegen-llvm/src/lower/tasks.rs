@@ -1001,27 +1001,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				let copied = if read[index] { views } else { given };
 				let owned = self.alloca(Repr::Bool, "given_parameter")?;
 				self.builder.build_store(owned.pointer, given)?;
-				let snapshot = self.alloca(source.repr, "detached_parameter")?;
-				let borrowed = self.builder.get_insert_block().expect("a block");
-				let copy = self.append_block("snapshot_parameter");
-				let join = self.append_block("parameter_ready");
-				self.builder.build_conditional_branch(copied, copy, join)?;
-				self.builder.position_at_end(copy);
-				let value = self.load(source)?;
-				self.builder
-					.build_store(snapshot.pointer, value.value.expect("a value"))?;
-				let copied = self.builder.get_insert_block().expect("a block");
-				self.builder.build_unconditional_branch(join)?;
-				self.builder.position_at_end(join);
-				let parameter = self.builder.build_phi(self.pointer_type(), "parameter")?;
-				parameter.add_incoming(&[(&source.pointer, borrowed), (&snapshot.pointer, copied)]);
-				self.slots.insert(
-					param.symbol,
-					Slot {
-						pointer: parameter.as_basic_value().into_pointer_value(),
-						repr: source.repr,
-					},
-				);
+				let (parameter, snapshot) = self.snapshot_parameter(source, copied)?;
+				self.slots.insert(param.symbol, parameter);
 				self.own_flagged(snapshot, owned.pointer);
 				continue;
 			}
@@ -1049,6 +1030,42 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			}
 		}
 		self.lazy_suspend(coroutine.mode, |_| Ok(()))
+	}
+
+	/// The parameter at `source`, or when `copied` its bits copied into the
+	/// frame (the second slot): what a started task reads.
+	fn snapshot_parameter(
+		&mut self,
+		source: Slot<'ctx>,
+		copied: IntValue<'ctx>,
+	) -> Result<(Slot<'ctx>, Slot<'ctx>), Error> {
+		let snapshot = self.alloca(source.repr, "detached_parameter")?;
+		let borrowed = self.builder.get_insert_block().expect("a block");
+		let copy = self.append_block("snapshot_parameter");
+		let join = self.append_block("parameter_ready");
+		self.builder.build_conditional_branch(copied, copy, join)?;
+		self.builder.position_at_end(copy);
+		let value = self.load(source)?;
+		self.builder
+			.build_store(snapshot.pointer, value.value.expect("a value"))?;
+		let copied = self.builder.get_insert_block().expect("a block");
+		self.builder.build_unconditional_branch(join)?;
+		self.builder.position_at_end(join);
+		let parameter = self.builder.build_phi(self.pointer_type(), "parameter")?;
+		parameter.add_incoming(&[(&source.pointer, borrowed), (&snapshot.pointer, copied)]);
+		let pointer = parameter.as_basic_value().into_pointer_value();
+		Ok((Slot { pointer, ..source }, snapshot))
+	}
+
+	/// A parameter an adapter's task only reads: its own copy when its
+	/// started call lent a view (`MODE_VIEWS`), as `initial_suspend` makes.
+	pub(crate) fn adapter_parameter(&mut self, source: Slot<'ctx>) -> Result<Slot<'ctx>, Error> {
+		let mode = self.coroutine().expect("an adapter's task").mode;
+		let i32 = self.context.i32_type();
+		let views = self.builder.build_and(mode, i32.const_int(MODE_VIEWS, false), "")?;
+		let views =
+			(self.builder).build_int_compare(IntPredicate::NE, views, i32.const_zero(), "")?;
+		Ok(self.snapshot_parameter(source, views)?.0)
 	}
 
 	/// The flag of the value a parameter with a default owns at `pointer`
@@ -1087,8 +1104,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	}
 
 	/// The start of the async entry of an adapter (`lower_next_adapter`): a
-	/// coroutine, which waits for its first turn when started, and awaits
-	/// its call at `node` of a value of type `from` when it is `async`.
+	/// coroutine, which awaits its call at `node` of a value of type `from`
+	/// when it is `async` (`adapter_first_turn` waits for its first turn).
 	pub(crate) fn begin_adapter_task(
 		&mut self,
 		closure: BasicValueEnum<'ctx>,
@@ -1107,10 +1124,16 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let slot = self.alloca(Repr::Function(from), "converted")?;
 		self.builder.build_store(slot.pointer, closure)?;
 		self.started_copy(slot)?;
-		self.lazy_suspend(mode, |_| Ok(()))?;
 		Ok(self
 			.builder
 			.build_load(self.closure_type(), slot.pointer, "")?)
+	}
+
+	/// An adapter's task, its parameters read: waits for its first turn
+	/// when started.
+	pub(crate) fn adapter_first_turn(&mut self) -> Result<(), Error> {
+		let mode = self.coroutine().expect("an adapter's task").mode;
+		self.lazy_suspend(mode, |_| Ok(()))
 	}
 
 	/// What a started task read from its environment, maybe its starter's

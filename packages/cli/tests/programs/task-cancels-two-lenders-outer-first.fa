@@ -43,6 +43,8 @@ async function outer = () mutates others => {
 workers.push(start outer())
 await stopped.receive()
 console.log("slept")
+await workers.take(0) catch _ => console.log("outer stopped")
 -- prints: both cancelled
 -- prints: child reads kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk,llllllllllllllllllllllllllllllllllllllll
 -- prints: slept
+-- prints: outer stopped

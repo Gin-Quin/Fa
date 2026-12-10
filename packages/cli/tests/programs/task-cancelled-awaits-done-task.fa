@@ -72,15 +72,15 @@ async function calls = () => {
 workers.push(start caller())
 await stopped.receive()
 console.log("slept")
-workers.clear()
+await workers.take(0) catch _ => {}
 workers.push(start done())
 await stopped.receive()
 console.log("slept")
-workers.clear()
+await workers.take(0) catch _ => {}
 workers.push(start outer())
 await stopped.receive()
 console.log("slept")
-workers.clear()
+await workers.take(0) catch _ => {}
 workers.push(start calls())
 await stopped.receive()
 console.log("slept")

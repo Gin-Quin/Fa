@@ -2155,13 +2155,6 @@ impl Walker<'_> {
 						if refused.contains(&base) {
 							continue;
 						}
-						// reported once, and the change still counts for the caller
-						if parameter
-							&& !checked.contains(&base)
-							&& self.lost_by_detached_start(n, argument, &name)
-						{
-							checked.push(base);
-						}
 						if !checked.contains(&base) {
 							checked.push(base);
 							let method = receiver.is_some_and(|receiver| {
@@ -2169,14 +2162,17 @@ impl Walker<'_> {
 							});
 							// a C function's immutable argument is `FFI010` (foreign.rs)
 							let foreign = self.a.extern_calls.contains_key(&n);
-							if foreign && self.place_writable(base) != Writable::Yes
-								|| !foreign
-									&& !self.check_mutable_argument(
-										base,
-										argument,
-										&name,
-										method.then_some(callee),
-									) {
+							// a lost change is reported once, and still counts for the caller
+							let lost = parameter && self.lost_by_detached_start(n, argument, &name);
+							if !lost
+								&& (foreign && self.place_writable(base) != Writable::Yes
+									|| !foreign
+										&& !self.check_mutable_argument(
+											base,
+											argument,
+											&name,
+											method.then_some(callee),
+										)) {
 								refused.push(base);
 								continue;
 							}

@@ -59,7 +59,7 @@ use rustc_hash::FxHashMap;
 
 use crate::error::Error;
 use crate::lower::ownership::Cleanup;
-use crate::lower::values::{IntRepr, Repr, Val};
+use crate::lower::values::{IntRepr, Repr, Scalar, Val};
 use crate::lower::{FAST_CALLING_CONVENTION, Function, Lowering, Slot};
 use crate::target::Target;
 
@@ -949,7 +949,9 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			.iter()
 			.filter(|param| !self.is_moved_parameter(param.symbol))
 			.filter_map(|param| Some((param, *self.slots.get(&param.symbol)?)))
-			.filter(|(param, slot)| param.variadic || slot.repr == Repr::Union)
+			.filter(|(param, slot)| {
+				param.variadic || matches!(slot.repr, Repr::Union | Repr::Optional(Scalar::Union))
+			})
 			.map(|(param, slot)| (slot, param.default.is_some()))
 			.collect();
 		if !boxes.is_empty() {

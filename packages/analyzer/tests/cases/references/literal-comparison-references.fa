@@ -1,0 +1,44 @@
+-- an optional compared with a literal (or a `static` value) is that literal
+-- where they are equal: a reference so narrowed designates an item
+function replace = (values: Array<Integer?>, target: Integer? in values, value: Integer?) mutates target => {
+	use destination = target
+	destination = value
+}
+function rename = (values: Array<String?>, target: String? in values, value: String?) mutates target => {
+	use destination = target
+	destination = value
+}
+function next = (maybe: Integer?): Integer => {
+	if maybe == 42 {
+		let known: Integer = maybe
+		return known + 1
+	}
+	0
+}
+static expected = 8
+mutable counts: Array<Integer?> = [41, none, 8]
+use slot = counts.get(0)
+if slot == 41 {
+	replace(counts, slot, 7)
+}
+console.log(counts) -- prints: [7, none, 8]
+use last = counts.get(2)
+if expected == last {
+	replace(counts, last, 9)
+}
+console.log(counts) -- prints: [7, none, 9]
+use first = counts.get(0)
+if first != 7 {
+	console.log("different")
+} else {
+	replace(counts, first, 5)
+}
+console.log(counts) -- prints: [5, none, 9]
+mutable names: Array<String?> = ["a", none]
+use name = names.get(0)
+if name == "a" {
+	rename(names, name, "b1bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
+}
+console.log(names) -- prints: ["b1bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", none]
+console.log(next(42)) -- prints: 43
+console.log(next(none)) -- prints: 0

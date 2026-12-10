@@ -1,6 +1,4 @@
--- refused: REF022
--- `slot == 41` narrows `slot` to `41`, so it designates an item, but REF022
--- still says it may designate nothing (Bun, once accepted, prints [7, none])
+-- `slot == 41` narrows `slot` to `41`, so it designates an item (prints [7, none])
 function replace = (values: Array<Integer?>, target: Integer? in values, value: Integer?) mutates target => {
 	use destination = target
 	destination = value

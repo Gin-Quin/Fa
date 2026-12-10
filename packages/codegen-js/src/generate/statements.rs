@@ -413,10 +413,10 @@ impl Generator<'_> {
 		self.fcx.loops.push(LoopCx {
 			dest: Dest::Discard,
 		});
-		self.coop_point();
 		if drop.is_some() {
 			self.out.open("try");
 		}
+		self.coop_point();
 		self.block_into(body, Dest::Discard);
 		if let Some(drop) = drop {
 			self.out.close(&format!("finally {{ {drop} }}"));

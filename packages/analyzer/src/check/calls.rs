@@ -327,7 +327,7 @@ impl Walker<'_> {
 						.iter()
 						.position(|&given| given == Some(value.index()))
 						.unwrap_or(usize::MAX);
-					let mutated = self.param_mutated(sig, index);
+					let mutated = self.s.types.param_mutated(sig, index);
 					self.check_c_argument(value, expected, mutated);
 					continue;
 				}

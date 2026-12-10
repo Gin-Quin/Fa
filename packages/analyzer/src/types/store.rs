@@ -16,8 +16,8 @@ use crate::types::relate::{Mode, Reason};
 use crate::types::subst::Bindings;
 use crate::types::{
 	CollKind, ConstValue, DeclKeyData, EffectSet, FieldEntry, FieldFlags, FloatBits, FnSig,
-	IntStorage, IntType, Interval, NominalInfo, NominalKind, ParamInfo, ParamSig, Path, PathStep,
-	RecInfo, Requirement, RuntimeKind, Shape, Spelling, TypeFlags, TypeKind,
+	IntStorage, IntType, Interval, NominalInfo, NominalKind, ParamInfo, ParamSig, Path, PathRoot,
+	PathStep, RecInfo, Requirement, RuntimeKind, Shape, Spelling, TypeFlags, TypeKind,
 };
 
 /// The predefined types, interned first at fixed indices: hot checks are integer compares.
@@ -1220,6 +1220,14 @@ impl TypeStore {
 		(
 			self.path_lists.resolve(data.mutates.0),
 			self.path_lists.resolve(data.invalidates.0),
+		)
+	}
+
+	/// Whether parameter `index` of a signature is declared `mutates`.
+	pub fn param_mutated(&self, sig: FnSig, index: usize) -> bool {
+		let (mutates, _) = self.effects(sig.effects);
+		mutates.iter().any(
+			|&path| matches!(self.path_data(path).0.root, PathRoot::Param(i) if i as usize == index),
 		)
 	}
 

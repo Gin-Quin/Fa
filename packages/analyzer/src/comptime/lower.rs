@@ -2200,14 +2200,15 @@ impl<'a> Lowerer<'a> {
 		match info.callee {
 			Callee::Function(declaration) => {
 				let mut args = self.generic_arguments(n, application, self.file, declaration);
-				args.extend(self.arguments(&info.arguments, Some(callee)));
+				let (given, writes) = self.arguments(&info.arguments, Some(callee));
+				args.extend(given);
 				let symbol = self.a.symbols.symbol_of_decl(declaration);
 				let captures = self
 					.a
 					.function(declaration)
 					.map(|info| info.captures.clone())
 					.unwrap_or_default();
-				if captures.is_empty() {
+				let call = if captures.is_empty() {
 					Expr::CallFunction(fn_key(self.file, declaration), args)
 				} else {
 					let read = match symbol {
@@ -2215,7 +2216,8 @@ impl<'a> Lowerer<'a> {
 						None => return self.unsupported("this call"),
 					};
 					Expr::Call(self.push(read), args)
-				}
+				};
+				self.written_back(call, writes)
 			}
 			Callee::Builtin(id) => {
 				let path = builtins::get(id).path;
@@ -2371,15 +2373,17 @@ impl<'a> Lowerer<'a> {
 				}
 			}
 			Callee::Value => {
-				let mut args = self.arguments(&info.arguments, Some(callee));
-				if let Some((file, node)) = self.callee_function(callee) {
+				let (mut args, writes) = self.arguments(&info.arguments, Some(callee));
+				let call = if let Some((file, node)) = self.callee_function(callee) {
 					let mut hidden = self.generic_arguments(n, application, file, node);
 					hidden.append(&mut args);
-					return Expr::CallFunction(fn_key(file, node), hidden);
-				}
-				let _ = arguments;
-				let callee = self.expr(callee);
-				Expr::Call(self.push(callee), args)
+					Expr::CallFunction(fn_key(file, node), hidden)
+				} else {
+					let _ = arguments;
+					let callee = self.expr(callee);
+					Expr::Call(self.push(callee), args)
+				};
+				self.written_back(call, writes)
 			}
 		}
 	}
@@ -2662,19 +2666,26 @@ impl<'a> Lowerer<'a> {
 		}
 	}
 
-	fn arguments(&mut self, arguments: &[Argument], callee: Option<NodeId>) -> Vec<Arg> {
-		let references: Vec<_> = callee
-			.and_then(|callee| match self.types().kind(self.a.type_of(callee)) {
-				TypeKind::Function(sig) => Some(
-					self.types()
-						.params(self.types().sig(sig).params)
-						.iter()
-						.map(|param| param.reference.is_some())
-						.collect(),
-				),
-				_ => None,
+	/// The arguments, and what to write back after the call (`written_back`).
+	fn arguments(
+		&mut self,
+		arguments: &[Argument],
+		callee: Option<NodeId>,
+	) -> (Vec<Arg>, Vec<Expr>) {
+		let sig = callee.and_then(|callee| match self.types().kind(self.a.type_of(callee)) {
+			TypeKind::Function(sig) => Some(self.types().sig(sig)),
+			_ => None,
+		});
+		let references: Vec<bool> = sig
+			.map(|sig| {
+				let params = self.types().params(sig.params);
+				params
+					.iter()
+					.map(|param| param.reference.is_some())
+					.collect()
 			})
 			.unwrap_or_default();
+		let mut writes = Vec::new();
 		let skip = arguments.len().saturating_sub(references.len());
 		let mut args = Vec::with_capacity(arguments.len());
 		for (position, argument) in arguments.iter().enumerate() {
@@ -2697,6 +2708,11 @@ self.block(statements)
 					Arg::Value(self.push(value))
 				}
 				Argument::Default | Argument::Missing => Arg::Default,
+				Argument::Variadic(items)
+					if sig.is_some_and(|sig| self.types().param_mutated(sig, position)) =>
+				{
+					self.changed_items(items, &mut writes)
+				}
 				Argument::Variadic(items) => Arg::Variadic(self.items(items.iter().copied())),
 				Argument::Receiver(_) => {
 					if let Some(place) = callee.and_then(|callee| self.receiver_place(callee)) {
@@ -2709,7 +2725,74 @@ self.block(statements)
 				}
 			});
 		}
-		args
+		(args, writes)
+	}
+
+	/// The items given to a variadic `mutates` parameter, each in a slot (a
+	/// place borrowed), their array passed by reference; `writes` takes them
+	/// back in order after the call, a spread's into its array (as natively,
+	/// `write_back_items`: the length and order can't change, `EFF016`).
+	fn changed_items(&mut self, items: &[NodeId], writes: &mut Vec<Expr>) -> Arg {
+		let whole = |slot| Place {
+			slot,
+			steps: Vec::new(),
+		};
+		let array = self.temp();
+		let mut statements = Vec::new();
+		let mut values = Vec::new();
+		for &item in items {
+			let (spread, value) = match syntax::view(self.tree, item) {
+				View::Spread(value) => (true, value),
+				_ => (false, item),
+			};
+			let slot = self.temp();
+			let value = match self.place(value) {
+				Some(_) => self.borrow_value(value),
+				None => self.expr(value),
+			};
+			statements.push(Expr::Let(slot, self.push(value)));
+			let local = self.push(Expr::Local(slot));
+			values.push((if spread { Item::Spread } else { Item::One })(local));
+			let first = vec![self.push(Expr::Const(Value::int(0)))];
+			let taken = self.push(Expr::Mutate("Array#take", whole(array), first));
+			writes.push(if spread {
+				let index = self.temp();
+				let at = vec![Step::Index(self.push(Expr::Local(index)))];
+				Expr::For {
+					utf8: false,
+					item: None,
+					index: Some(index),
+					iterable: local,
+					body: self.push(Expr::Assign(Place { slot, steps: at }, taken)),
+				}
+			} else {
+				Expr::Assign(whole(slot), taken)
+			});
+		}
+		statements.push(Expr::Let(array, self.push(Expr::Array(values))));
+		statements.push(Expr::Borrow(whole(array), false));
+		let block = self.block(statements);
+		Arg::Value(self.push(block))
+	}
+
+	/// `call`, then `writes` whether it returns or throws.
+	fn written_back(&mut self, call: Expr, writes: Vec<Expr>) -> Expr {
+		if writes.is_empty() {
+			return call;
+		}
+		let (result, error) = (self.temp(), self.temp());
+		let writes = self.block(writes);
+		let writes = self.push(writes);
+		let thrown = self.push(Expr::Local(error));
+		let handler = Expr::Block(vec![writes, self.push(Expr::Throw(thrown))]);
+		let caught = Expr::Catch {
+			body: self.push(call),
+			slot: Some(error),
+			handler: self.push(handler),
+		};
+		let caught = self.push(caught);
+		let kept = self.push(Expr::Let(result, caught));
+		Expr::Block(vec![kept, writes, self.push(Expr::Local(result))])
 	}
 
 	/// A `when`: its subject in a temporary, then its decisions in order.

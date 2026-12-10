@@ -1965,10 +1965,9 @@ impl Walker<'_> {
 		let params = self.s.types.params(self.s.types.sig(sig).params);
 		let arguments = &self.a.calls.get(&call)?.arguments;
 		let skip = arguments.len().saturating_sub(params.len());
-		(params.iter().zip(&arguments[skip..])).find_map(|(param, argument)| match argument {
-			Argument::Given(value) if param.reference.is_some() => Some(*value),
-			_ => None,
-		})
+		(params.iter().zip(&arguments[skip..]))
+			.filter(|(param, _)| param.reference.is_some())
+			.find_map(|(_, argument)| self.argument_values(argument).first().copied())
 	}
 
 	/// The values the arguments of `call` give.

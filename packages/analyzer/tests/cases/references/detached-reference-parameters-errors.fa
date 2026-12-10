@@ -45,6 +45,16 @@ async function number = () => {
 	use value = numbers.add(3)
 	start readNumber(numbers, value) -- error: CONC017
 }
+-- the arguments of a variadic reference parameter (review 1)
+async function showAll = (labels: GrowingPool<Label>, ...items: Label in labels) => {
+	await Task.yield()
+	for item in items { console.log("{item.name} {item.rank}") }
+}
+async function variadic = () => {
+	mutable labels: GrowingPool<Label> = []
+	use label = labels.add(Label { name = "a", rank = 2 })
+	start showAll(labels, label) -- error: CONC017
+}
 -- the kept twin borrows them until it is awaited
 async function kept = () => {
 	mutable labels: GrowingPool<Label> = []

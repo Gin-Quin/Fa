@@ -299,7 +299,7 @@ changeWith(() => { console.log(before) }, named) -- the value as it was
 changeWith((item) => { console.log(item.text.length) }, named) -- the changed value
 ```
 
-A function read from storage is code the checker can't see: a value whose type holds a function, other than a declared function, a function literal, or a `let` or `derived` value (which stand for what their initializer names), may use any place, whether it is a `mutable` value, a parameter, a loop item or a field. So a call that runs one, or is given one for a parameter whose type holds a function, can change through its arguments only places proved local, a value of the function or a parameter: change a local copy, then assign it back after the call.
+A function read from storage is code the checker can't see: a value whose type holds a function, other than a declared function, a function literal, or a `let` or `derived` value of the same file (which stand for what their initializer names), may use any place, whether it is a `mutable` value, a parameter, a loop item or a field. So a call that runs one, or is given one for a parameter whose type holds a function, can change through its arguments only places proved local, a value of the function or a parameter: change a local copy, then assign it back after the call.
 
 ```fa
 function runAll = () mutates named => {

@@ -56,3 +56,14 @@ mutable numbers = [3, 1, 2]
 for compare in compares {
 	numbers.sortInPlace(compare) -- error: REF013
 }
+-- a method that changes its receiver and runs a function the receiver holds
+type Counter = {
+	value: Array<Integer>
+	format: () => Void
+	function increment = (self) mutates self.value => {
+		self.value = [7, 8]
+		self.format()
+	}
+}
+mutable counter = Counter { value = [1], format = () => { console.log(0) } }
+counter.increment() -- error: REF013

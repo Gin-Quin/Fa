@@ -2577,7 +2577,7 @@ impl Walker<'_> {
 		// what the callee uses besides its arguments, once a function given
 		// to it changes something
 		let mut callee_uses: Option<(Vec<PlaceId>, Option<NodeId>)> = None;
-		let runs_given = self.runs_given(kind, callee_node);
+		let runs_given = self.runs_given(kind, callee_node, receiver);
 		for &argument in &used {
 			let mut lambda = self.strip_groups(argument);
 			let named = matches!(self.view(lambda), View::Name(_));
@@ -2995,10 +2995,9 @@ impl Walker<'_> {
 					// a local that can designate changed storage counts like a
 					// `mutable` value; a `derived` value, or a `let` function value,
 					// is read through what it reads: its declaration is walked
-					let function = self.holds_function(data.ty);
 					let kind = match data.kind {
 						SymbolKind::Derived | SymbolKind::Function => SymbolKind::Function,
-						SymbolKind::Let if function => SymbolKind::Function,
+						SymbolKind::Let if self.holds_function(data.ty) => SymbolKind::Function,
 						SymbolKind::Reactive
 						| SymbolKind::Mutable
 						| SymbolKind::Use
@@ -3262,12 +3261,17 @@ impl Walker<'_> {
 		})
 	}
 
-	/// Whether a callee declares a parameter holding a function (a built-in: a callback).
-	fn runs_given(&self, kind: Callee, callee: NodeId) -> bool {
+	/// Whether a callee declares a parameter holding a function, a method's
+	/// `self` too (a built-in: a callback).
+	fn runs_given(&self, kind: Callee, callee: NodeId, receiver: Option<NodeId>) -> bool {
+		let builtin = matches!(kind, Callee::Builtin(_));
+		if !builtin && receiver.is_some_and(|receiver| self.holds_function(self.type_of(receiver)))
+		{
+			return true;
+		}
 		let TypeKind::Function(sig) = self.s.types.kind(self.type_of(callee)) else {
 			return false;
 		};
-		let builtin = matches!(kind, Callee::Builtin(_));
 		let params = self.s.types.params(self.s.types.sig(sig).params);
 		(params.iter()).any(|param| param.callback || !builtin && self.holds_function(param.ty))
 	}

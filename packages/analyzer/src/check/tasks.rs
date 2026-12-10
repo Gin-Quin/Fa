@@ -133,8 +133,8 @@ pub(crate) struct TaskState {
 	cycle_edges: Vec<(SymbolId, SymbolId, usize)>,
 	/// The diagnostics that hold if their condition does.
 	conditional: Vec<Conditional>,
-	/// The places lent to code that may wait, and whether another file's
-	/// `watch` blocks may change them (`Walker::finish_flushed_references`).
+	/// The places lent to code that may wait, and whether another task may
+	/// change them (`Walker::finish_flushed_references`).
 	lent: Vec<(NodeId, PlaceId, bool)>,
 	/// The last flow round numbered, and the open ones.
 	rounds: (u32, Vec<u32>),
@@ -1958,19 +1958,12 @@ impl Walker<'_> {
 	/// (`REF013`, once the blocks' effects are known), nor another task: a
 	/// module-level value that can change, unless the top level lends its own.
 	fn lend(&mut self, n: NodeId, place: PlaceId) {
-		let shared = self.is_shared_place(place);
-		// a value of another file (its proxy, `module_key`) or an export
-		let elsewhere = shared
-			&& self.place_symbol(place).is_some_and(|symbol| {
-				let modules = &self.modules;
-				modules.proxies.contains_key(&symbol)
-					|| modules.aliases.contains_key(&symbol)
-					|| matches!(
-						self.view(self.a.symbols.symbol(symbol).decl_node),
-						View::ExportValue { .. }
-					)
-			});
-		let always = elsewhere || shared && !(self.top_level() && self.top_level_only(place));
+		// another file's value (its proxy, `module_key`) is never the top level's own
+		let imported = self.place_symbol(place).is_some_and(|symbol| {
+			self.modules.proxies.contains_key(&symbol) || self.modules.aliases.contains_key(&symbol)
+		});
+		let always = self.is_shared_place(place)
+			&& (imported || !(self.top_level() && self.top_level_only(place)));
 		if self.quiet == 0 && (always || self.place_kinds(place) & FLUSHED != 0) {
 			self.tasks.lent.push((n, place, always));
 		}
@@ -2627,8 +2620,8 @@ impl Walker<'_> {
 	/// the file reaches it, as a call with that effect would.
 	pub(crate) fn finish_flushed_references(&mut self) {
 		let effects = self.watch_effects.clone();
-		for (n, place, elsewhere) in std::mem::take(&mut self.tasks.lent) {
-			if elsewhere || (effects.iter()).any(|effect| self.may_overlap(effect.place, place)) {
+		for (n, place, always) in std::mem::take(&mut self.tasks.lent) {
+			if always || (effects.iter()).any(|effect| self.may_overlap(effect.place, place)) {
 				let text = self.place_text(place);
 				let message = format!(
 					"`{text}` may be changed by another task or a `watch` block while the code it is lent to waits: give it a copy"

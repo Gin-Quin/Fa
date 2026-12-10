@@ -16,6 +16,7 @@ bun=$(command -v bun || echo "$HOME/.bun/bin/bun")
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cd "$root"
+systemd-run --user --scope -q true || { echo 'needs systemd-run --user with the CPU controller'; exit 2; }
 found=0
 while read -r file; do
 	if grep -q -- '^-- file:' "$file"; then echo "skipped (several files): $file"; continue; fi

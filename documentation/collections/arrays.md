@@ -45,6 +45,8 @@ function total = (values: Set<Integer>): Integer => values.sum()
 total([1, 2, 3]) -- the literal is a `Set<Integer>`
 ```
 
+Where a union is expected, the literal is its array if it has one (`[1, 2]` given to an `Array<Integer> | Set<Integer>` is an array, as without context), otherwise its only collection (`Set<Integer>?`). A union of several collections without an array is refused (`CL026`): write `Set.from([…])`.
+
 When there is no context, use the `from` function of the collection type. The type of the elements is inferred from the list, or can be given explicitly:
 
 ```fa

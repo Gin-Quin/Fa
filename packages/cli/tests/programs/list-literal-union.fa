@@ -1,0 +1,18 @@
+-- A list literal where a union is expected builds the union's array member, else its only collection.
+function first = (): Array<Integer> | Set<Integer> => [1, 2, 2]
+let value = first()
+console.log(value is Array<Integer>, value)
+let fixed = @first()
+console.log(fixed is Array<Integer>, fixed)
+let only: Set<Integer>? = [1, 1]
+console.log(only)
+let set: Array<Integer> | Set<Integer> = Set.from([1, 2, 2])
+console.log(set)
+function growing = (): GrowingArray<Integer> | Set<Integer> => [1, 2, 2]
+console.log(growing() is Set<Integer>, growing())
+
+-- prints: true [1, 2, 2]
+-- prints: true [1, 2, 2]
+-- prints: [1]
+-- prints: [1, 2]
+-- prints: false [1, 2, 2]

@@ -5305,3 +5305,6 @@ A list literal builds the array member of the expected type when it has one (the
 ## A consumed task parameter is dropped at the end of its function on JavaScript (js-consumed-task-parameter, wave L, 2026-12-10)
 
 A parameter its function consumes (`is_consumed_parameter`) that holds tasks is cancelled in the function's `finally`, as natively, by the rule of a local's end of scope: `holds_task` on the parameter's declaration (a parameter never given to a call nor moved out, an `await` aside), `faDrop` for a `Task`, `faDropTasks` for a value holding tasks. A parameter returned, stored or given to another call keeps running (moved on), as a local does; a destructured parameter is left out: its bound parts are locals moved on their own, so dropping the whole value would cancel a part the body returned (its unbound task parts: `design/todo.md`).
+
+**Implementation (list-literal-union).** `expected_collection` reports `CL026` in the literal's memo and gives the literal the type `Unknown`, so the declaration it initializes reports nothing more; its items are still checked, without an expected type.
+

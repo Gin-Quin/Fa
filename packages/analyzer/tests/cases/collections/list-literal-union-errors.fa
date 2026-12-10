@@ -1,0 +1,2 @@
+let mixed: Map<String, Integer> | Set<Integer> = [1, 2] -- error: CL026
+let built: Map<String, Integer> | Set<Integer> = Set.from([1, 2])

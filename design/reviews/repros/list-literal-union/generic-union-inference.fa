@@ -1,0 +1,3 @@
+-- refused: GN015
+function generic = <Item>(values: Array<Item> | Set<Item>): Boolean => values is Array<Item>
+console.log(generic([5, 5]))

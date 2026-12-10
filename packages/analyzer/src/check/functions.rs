@@ -861,8 +861,12 @@ impl Walker<'_> {
 						cx.as_ref().and_then(|cx| cx.ref_owner),
 					);
 					let summary = self.reference_value_summary(value_node);
-					let fresh = self
-						.reference_is_fresh(value_node, cx.as_ref().and_then(|cx| cx.ref_owner));
+					// `ref_fresh` also proves a returned task fresh (tasks.rs)
+					let fresh = reference.is_none()
+						|| self.reference_is_fresh(
+							value_node,
+							cx.as_ref().and_then(|cx| cx.ref_owner),
+						);
 					let layout = cx
 						.as_ref()
 						.and_then(|cx| cx.ref_owner)
@@ -881,10 +885,15 @@ impl Walker<'_> {
 				}
 			}
 			// a task it returns can't use its locals (tasks.rs)
-			if let Some(cx) = &cx {
+			if let Some(cx) = &mut cx {
 				let saved = std::mem::take(&mut self.body.functions);
 				self.body.functions.push(cx.clone());
 				self.task_returned(self.strip_groups(value_node));
+				cx.ref_fresh &= self
+					.body
+					.functions
+					.last()
+					.is_some_and(|inner| inner.ref_fresh);
 				// a watch it returns can't outlive its providers (requirements.rs)
 				self.watch_returned(value_node);
 				self.body.functions = saved;
@@ -975,7 +984,8 @@ impl Walker<'_> {
 		self.finish_ending_parameters(owner.declaration);
 		if let TypeKind::Function(sig) = self.s.types.kind(ty) {
 			let mut sig = self.s.types.sig(sig);
-			let fresh = reference.is_some() && cx.as_ref().is_some_and(|cx| cx.ref_fresh);
+			let task = matches!(self.s.types.kind(sig.ret), TypeKind::Task(..));
+			let fresh = (reference.is_some() || task) && cx.as_ref().is_some_and(|cx| cx.ref_fresh);
 			if sig.throws != throws || sig.fresh != fresh {
 				sig.fresh = fresh;
 				sig.throws = throws;

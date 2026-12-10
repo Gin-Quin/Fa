@@ -1270,7 +1270,7 @@ impl Walker<'_> {
 		}
 	}
 
-	fn direct_reference_callee(&mut self, callee: NodeId) -> bool {
+	pub(super) fn direct_reference_callee(&mut self, callee: NodeId) -> bool {
 		match self.reference_callee_resolution(callee) {
 			Resolution::Local(symbol) => self.a.symbols.symbol(symbol).kind == SymbolKind::Function,
 			Resolution::External(key) => self

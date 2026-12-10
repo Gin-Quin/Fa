@@ -14,6 +14,7 @@ codes! {
 	CL023 = "CL023", Error, [], "impure key function";
 	CL024 = "CL024", Error, [], "sum on non-numbers";
 	CL025 = "CL025", Error, [], "natural order on non-ordered elements";
+	CL026 = "CL026", Error, [], "a list literal where several collections are expected";
 	CL030 = "CL030", Error, [], "iterator stored, returned or captured";
 	CL040 = "CL040", Error, [], "removal method on a growing collection";
 	CV002 = "CV002", Error, [], "no String(x)";

@@ -4,11 +4,12 @@
 
 use crate::builtins::array::effect_set;
 use crate::check::Walker;
+use crate::diagnostics::codes::types::CL026;
 use crate::diagnostics::codes::values::{E_DECL_9, E_IF_2};
 use crate::ids::ParamId;
 use crate::ids::{NodeId, TypeId};
 use crate::syntax::{NodeList, View};
-use crate::types::{CollKind, TypeKind};
+use crate::types::{CollKind, RuntimeKind, TypeKind};
 use crate::types::{FnSig, ParamInfo, ParamSig};
 
 impl Walker<'_> {
@@ -245,7 +246,7 @@ impl Walker<'_> {
 		{
 			return self.check_c_array_literal(n, items, expected, item, count);
 		}
-		let target = expected.and_then(|expected| self.expected_collection(expected));
+		let target = expected.and_then(|expected| self.expected_collection(n, expected));
 		if let Some((kind @ (CollKind::Map | CollKind::GrowingMap), value, key)) = target {
 			return self.check_map_literal(n, items, kind, key, value);
 		}
@@ -343,9 +344,14 @@ impl Walker<'_> {
 		}
 	}
 
-	/// The collection an expected type gives to a list literal: its kind,
-	/// item (value) type and key type.
-	fn expected_collection(&self, expected: TypeId) -> Option<(CollKind, TypeId, TypeId)> {
+	/// The collection an expected type gives to a list literal `n`: its kind,
+	/// item (value) type and key type. A union gives its array member, else
+	/// its only collection; several collections without an array are `CL026`.
+	fn expected_collection(
+		&mut self,
+		n: NodeId,
+		expected: TypeId,
+	) -> Option<(CollKind, TypeId, TypeId)> {
 		let literal_kind = |kind: CollKind| {
 			matches!(
 				kind,
@@ -366,14 +372,37 @@ impl Walker<'_> {
 		};
 		match self.s.types.kind(expected) {
 			TypeKind::Collection(kind, item, key) if literal_kind(kind) => Some((kind, item, key)),
-			TypeKind::Union(list) => self.s.types.list_items(list).iter().find_map(|&member| {
-				match self.s.types.kind(member) {
-					TypeKind::Collection(kind, item, key) if literal_kind(kind) => {
-						Some((kind, item, key))
+			TypeKind::Union(list) => {
+				let members: Vec<_> = (self.s.types.list_items(list).iter())
+					.filter_map(|&member| match self.s.types.kind(member) {
+						TypeKind::Collection(kind, item, key) if literal_kind(kind) => {
+							Some((member, (kind, item, key)))
+						}
+						_ => None,
+					})
+					.collect();
+				let array = (members.iter())
+					.find(|(_, (kind, ..))| kind.runtime_kind() == RuntimeKind::Array);
+				match (array, &members[..]) {
+					(Some(&(_, found)), _) | (None, &[(_, found)]) => Some(found),
+					(None, []) => None,
+					(None, _) => {
+						self.memo(n, |w| {
+							let names: Vec<String> = (members.iter())
+								.map(|&(member, _)| format!("a `{}`", w.display(member)))
+								.collect();
+							let message = format!(
+								"a list literal can be {} here: write `Set.from([…])` or `Map.from([…])`",
+								names.join(" or ")
+							);
+							let diagnostic = w.diagnostic(&CL026, n, message);
+							w.report(diagnostic);
+							TypeId::UNKNOWN
+						});
+						None
 					}
-					_ => None,
 				}
-			}),
+			}
 			_ => None,
 		}
 	}

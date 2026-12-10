@@ -32,6 +32,35 @@ fn list_literals_take_the_expected_collection() {
 		codes("let m: Map<String, Integer> = [(\"a\", \"b\")]\n"),
 		["E-TYPE-1"]
 	);
+	// where a union is expected: its array member, else its only collection
+	for (source, built) in [
+		(
+			"let a: Array<Integer> | Set<Integer> = [1, 2, 2]\n",
+			"Array<Integer>",
+		),
+		(
+			"let a: Set<Integer> | Array<Integer> = [1, 2, 2]\n",
+			"Array<Integer>",
+		),
+		(
+			"let a: GrowingArray<Integer> | Set<Integer> = [1, 2, 2]\n",
+			"GrowingArray<Integer>",
+		),
+		("let a: Set<Integer>? = [1, 2, 2]\n", "Set<Integer>"),
+	] {
+		let (session, file) = analyzed(source);
+		assert!(codes(source).is_empty(), "{source}");
+		let literal = node(&session, file, "[1, 2, 2]");
+		assert_eq!(
+			session.display_type(session.analysis(file).type_of(literal)),
+			built,
+			"{source}"
+		);
+	}
+	assert_eq!(
+		codes("let mixed: Map<String, Integer> | Set<Integer> = [1, 2]\n"),
+		["CL026"]
+	);
 }
 
 #[test]

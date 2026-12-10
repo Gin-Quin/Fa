@@ -5302,3 +5302,5 @@ A list literal builds the array member of the expected type when it has one (the
 
 **Why.** `arrays.md`: "A list literal is an array, unless the context expects another collection"; a union with an array member accepts the array, as a JavaScript developer expects (`[1, 2, 2]` given to `number[] | Set<number>` is the array: today Fa silently built a `Set` and lost an item). Today's choice was the first collection member in the union's canonical order, a sort by stable hash: nothing a reader can predict, and a union's written order can't decide (`A | B` is `B | A`). The items must not choose between two non-array members (pairs fit a `Map` and a `Set` of tuples). Report: `fa-lead/reports/architect-printing-and-literals.md`; task: list-literal-union (`expected_collection`, `check/arrays.rs`; `collections/arrays.md` and the condensed reference).
 
+**Implementation (list-literal-union).** `expected_collection` reports `CL026` in the literal's memo and gives the literal the type `Unknown`, so the declaration it initializes reports nothing more; its items are still checked, without an expected type.
+

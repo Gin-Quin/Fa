@@ -123,7 +123,7 @@ read_manifest() {
 		fail "Git cannot list the benchmarks of $repository"
 	while IFS= read -r path; do
 		[[ -n $path ]] || continue
-		printf '%s\n' "${inputs[@]}" "${refused[@]}" | grep -qxF "$path" ||
+		grep -qxF -- "$path" <<<"$(printf '%s\n' "${inputs[@]}" "${refused[@]}")" ||
 			fail "$path is not in $manifest: add it as an input, or as \`refused <path> <reason>\`"
 	done <<<"$listed"
 }

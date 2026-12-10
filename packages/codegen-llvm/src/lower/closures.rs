@@ -1224,6 +1224,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				let mut argument = Val::new(*repr, raw);
 				if asynchronous
 					&& holds_block(false, *repr)
+					&& !changed.contains(&position)
 					&& !self.callee_owns_parameter(to, position)
 				{
 					argument = self.adapter_block(argument)?;

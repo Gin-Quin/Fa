@@ -1,6 +1,7 @@
 -- design/decisions.md, "native-started-union-argument": a started call
 -- changing a union argument changes the starter's place, directly, through
--- a function value, kept, moved or dropped before its first turn
+-- a function value or an adapter, kept, moved or dropped before its first
+-- turn
 type Lists = { text: Array<Integer>, other: Array<Integer> }
 type Point = { x: Integer }
 type Bump = async (item: Lists | Point) => Integer mutates item
@@ -38,6 +39,11 @@ export async function = () => {
 	let callback: Bump = bump
 	let fromValue = start callback(called)
 	show("value", await fromValue, called)
+	mutable adapted: Lists | Point = Lists { text = [], other = [] }
+	let wider: async (item: Lists | Point) => Integer? mutates item = bump
+	let fromAdapter = start wider(adapted)
+	let adapterTotal = await fromAdapter
+	show("adapter", adapterTotal ?? -1, adapted)
 	mutable kept: Lists | Point = Lists { text = [], other = [] }
 	let later = start bump(kept)
 	console.log("started")
@@ -57,6 +63,7 @@ export async function = () => {
 -- prints: plain 3 2 3
 -- prints: optional 3 2 3
 -- prints: value 3 2 3
+-- prints: adapter 3 2 3
 -- prints: started
 -- prints: kept 3 2 3
 -- prints: moved 3 2 3

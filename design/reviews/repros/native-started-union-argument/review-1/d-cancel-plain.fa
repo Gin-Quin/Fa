@@ -1,0 +1,18 @@
+-- the same cancellation after one yield with a plain (non-union) changed parameter
+type Lists = { text: Array<Integer>, other: Array<Integer> }
+
+async function bump = (item: Lists): Integer mutates item => {
+	item.text = [1, 2]
+	await Task.yield()
+	item.other = [3, 4, 5]
+	3
+}
+
+export async function = () => {
+	mutable c2 = Lists { text = [], other = [] }
+	let c2t = start bump(c2)
+	await Task.yield()
+	c2t.cancel()
+	let total = await c2t catch _error => -1
+	console.log("cancelled later", total, c2.text.length, c2.other.length)
+}

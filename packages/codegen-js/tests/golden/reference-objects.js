@@ -1,4 +1,4 @@
-// helpers: FaStop, faStop, faOverflow, faCheckInteger, faQuote, faFormatError, FaError, IndexError, faNormalizeIndex, faIndex, faAdd, faReferenceKey, faReferenceResult, faReactive, faExit, faIsError, faStopMessage, faIsStackOverflow, faWriteError, faReport, faRun
+// helpers: FaStop, faStop, faOverflow, faCheckInteger, faQuote, faFormatError, FaError, IndexError, faNormalizeIndex, faIndex, faAdd, FaPool, faReferenceKey, faReferenceResult, faReactive, faExit, faIsError, faStopMessage, faIsStackOverflow, faWriteError, faReport, faRun
 
 function Model$add(self, value) {
 	return faAdd(self.nodes, { value: value });
@@ -26,7 +26,7 @@ function bump(model, node) {
 }
 
 function main() {
-	let model = { nodes: new Set(), values: [4] };
+	let model = { nodes: new FaPool(), values: [4] };
 	const n = Model$add(model, 3);
 	bump(model, n);
 	const $t0 = Model$firstValue$key(model);

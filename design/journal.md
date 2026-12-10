@@ -722,3 +722,11 @@ Validated on `integrate/an` (`e63b7cb5`) in the spare bench, the test steps unde
 - **An optional compared with a literal is narrowed to it** (literal-comparison-reference): `maybe == 42` narrows the optional local where the test holds, as `conditionals.md` says (it was implemented for `is` only), so a reference so narrowed designates an item (`REF022` no longer refuses `if slot == 41`); a sized optional (`Int32? == 7`) narrows to its payload for now (the native lowering has no conversion; `design/todo.md` §1).
 
 Validated on `integrate/ao` (`6c6a0cc3`) in the spare bench, the test steps under the lock: 1,677 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green (23:45 to 00:06).
+
+## 2026-12-11, night — Wave L: `integrate/ap` (three landings)
+
+- **A local a value was moved out of can be assigned again** (assign-after-move): the assignment's target was checked as a read, and only an iterator local's move was reset; the assignment destroys no moved value on any engine (natively a move zeroes the slot; on JavaScript a task moved out of a `mutable` local now leaves it `undefined`, where Bun cancelled the moved task).
+- **At compile time, `is` tells a pool, a columnar and a `Fields` value apart** (comptime-is-kinds): the interpreter tested a pool or a columnar as an array and accepted every value for a `Fields` type.
+- **On JavaScript, a collection crossing a worker keeps its class** (js-worker-collections): `faShare` sends an `FaSet`, `FaHashMap`, `FaValuePool` or `FaPool` (and a `Map` that may hold one) as its tag and its items, and `faRevive` rebuilds it, as it did for atomics and mutexes (a `Set<Point>` arrived empty, an `FaHashMap` could not be sent). Every message is now walked (1M integers received in about 36 ms instead of 17): js-worker-message-walk running.
+
+Validated on `integrate/ap` (`bb949464`) in the spare bench, the test steps under the lock: 1,677 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green (00:11 to 00:21).

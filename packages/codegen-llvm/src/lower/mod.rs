@@ -1784,6 +1784,33 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 		})
 	}
 
+	/// Whether a function only reads its parameter at `at`: neither changes
+	/// it (its type's effects, a lambda's inferred ones), nor owns it, nor
+	/// may give back a reference to it.
+	fn reads_only(&self, function: &Function<'ctx>, at: usize) -> bool {
+		let info = &function.info;
+		let mut changed = self.changed_parameters(info.ty);
+		if let Some(&effects) = self.analysis.lambda_effects.get(&info.lambda) {
+			changed.extend(self.changed_by(effects));
+		}
+		(function.borrowed[at] || !function.by_pointer[at])
+			&& !changed.contains(&at)
+			&& !self.is_moved_parameter(info.params[at].symbol)
+			&& !self.explicit_reference_parameter(info.ty, at)
+	}
+
+	/// Whether `symbol` is a parameter its function only reads (`reads_only`).
+	pub(crate) fn only_read_parameter(&self, symbol: SymbolId) -> bool {
+		let scope = self.analysis.symbols.symbol(symbol).scope;
+		let owner = self.scope_owners.get(&scope).copied().flatten();
+		let Some(function) = owner.and_then(|owner| self.enclosing_function(owner)) else {
+			return false;
+		};
+		let mut params = function.info.params.iter();
+		(params.position(|param| param.symbol == symbol))
+			.is_some_and(|at| self.reads_only(function, at))
+	}
+
 	/// The function declaration owning a scope (`None`: the top level).
 	fn owner_of_scope(&mut self, scope: ScopeId) -> Option<NodeId> {
 		if let Some(owner) = self.scope_owners.get(&scope) {
@@ -2223,17 +2250,8 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 			!given.chain([sig.ret]).any(carries)
 		});
 		drop(bound);
-		let mut changed = self.changed_parameters(info.ty);
-		if let Some(&effects) = self.analysis.lambda_effects.get(&info.lambda) {
-			changed.extend(self.changed_by(effects));
-		}
 		let read: Vec<bool> = (0..info.params.len())
-			.map(|at| {
-				function.borrowed[at]
-					&& copies
-					&& !changed.contains(&at)
-					&& !self.explicit_reference_parameter(info.ty, at)
-			})
+			.map(|at| copies && function.borrowed[at] && self.reads_only(&function, at))
 			.collect();
 		self.initial_suspend(&info.params, &by_pointer, &read)?;
 		// the fields of `self` never written after construction (`frozen.rs`)

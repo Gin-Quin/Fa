@@ -2400,7 +2400,17 @@ impl<'ctx> Lowering<'_, 'ctx> {
 						this.cleanups.borrow_mut().push(Cleanup::Local(own));
 					}
 				} else {
-					this.bind_captured_address(*symbol, parameter.into_pointer_value(), slot.repr)?;
+					let mut pointer = parameter.into_pointer_value();
+					// a parameter its function only reads: its place may be a
+					// view of the starter's, or that function's frame, which a
+					// block handed back outlives
+					if this.only_read_parameter(*symbol) {
+						let copy = this.alloca(slot.repr, "parameter_copy")?;
+						let value = this.load(Slot { pointer, ..*slot })?;
+						(this.builder).build_store(copy.pointer, value.value.expect("a value"))?;
+						pointer = copy.pointer;
+					}
+					this.bind_captured_address(*symbol, pointer, slot.repr)?;
 				}
 			}
 			this.lazy_suspend(mode, |_| Ok(()))?;

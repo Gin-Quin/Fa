@@ -327,18 +327,19 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			receiver_value = Some(lowered);
 		}
 		for (position, value) in given {
+			let repr = self.concrete_call_repr(&function, params[position].0, false);
 			if self.explicit_reference_parameter(function.info.ty, position) {
-				let address = self.borrowed_result(value)?;
-				places.insert(
-					position,
-					address
-						.value
-						.expect("a reference address")
-						.into_pointer_value(),
-				);
+				let address = self.borrowed_result(value)?.value.expect("a reference address");
+				let mut pointer = address.into_pointer_value();
+				// a detached task owns a copy of a referenced aggregate, which
+				// it moves in (`initial_suspend`); the place keeps its own
+				if detached && self.borrows_parameter(repr) {
+					let referenced = self.load(Slot { pointer, repr })?;
+					pointer = self.given_place(self.emit_copy(referenced)?)?;
+				}
+				places.insert(position, pointer);
 				continue;
 			}
-			let repr = self.concrete_call_repr(&function, params[position].0, false);
 			if by_pointer.get(position) == Some(&true) && !detached {
 				let (pointer, write_back) =
 					self.argument_place(node, Some(value), repr, function.borrowed[position])?;

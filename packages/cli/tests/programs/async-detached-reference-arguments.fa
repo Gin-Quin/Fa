@@ -1,0 +1,35 @@
+-- A detached `start` given references into a pool (a string, a record
+-- holding one, a number): the task owns its copies of what they refer to,
+-- and the pool still owns its own
+type Label = { name: String, rank: Integer }
+async function readText = (values: GrowingPool<String>, item: String in values) => {
+	await Task.yield()
+	console.log("text {item}")
+}
+async function readLabel = (labels: GrowingPool<Label>, label: Label in labels) => {
+	await Task.yield()
+	console.log("label {label.name} {label.rank}")
+}
+async function readNumber = (numbers: GrowingPool<Integer>, number: Integer in numbers) => {
+	await Task.yield()
+	console.log("number {number}")
+}
+export async function = () => {
+	mutable texts: GrowingPool<String> = []
+	use text = texts.add("t{1}tttttttttttttttttttttttttttttttttttt")
+	start readText(texts, text)
+	mutable labels: GrowingPool<Label> = []
+	use label = labels.add(Label { name = "l{2}llllllllllllllllllllllllllllll", rank = 2 })
+	start readLabel(labels, label)
+	mutable numbers: GrowingPool<Integer> = []
+	use number = numbers.add(3)
+	start readNumber(numbers, number)
+	await Task.yield()
+	await Task.yield()
+	console.log("end {texts.size} {labels.size} {numbers.size}")
+}
+
+-- prints: text t1tttttttttttttttttttttttttttttttttttt
+-- prints: label l2llllllllllllllllllllllllllllll 2
+-- prints: number 3
+-- prints: end 1 1 1

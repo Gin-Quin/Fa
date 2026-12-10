@@ -507,7 +507,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	}
 
 	/// `fa_reactive_flush()` where the entry code or a test ends, by
-	/// returning or by an error, when the program has `watch` blocks.
+	/// returning or by an error, when the program has `watch` blocks. The
+	/// blocks of the scopes an error leaves are destroyed first.
 	pub(crate) fn flush_watches(&mut self) -> Result<(), Error> {
 		let watches = |analysis: &fa_analyzer::analysis::Analysis| !analysis.watches.is_empty();
 		let any = watches(self.analysis)
@@ -515,9 +516,16 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				.other_files
 				.values()
 				.any(|state| watches(state.analysis));
-		if any && !self.terminated_block() {
-			self.call_runtime("fa_reactive_flush", &[])?;
+		if !any || self.terminated_block() {
+			return Ok(());
 		}
+		let cleanups = self.cleanups.borrow().clone();
+		for entry in cleanups.into_iter().rev() {
+			if let super::ownership::Cleanup::Dispose(observer) = entry {
+				self.call_runtime("fa_dispose", &[observer.into()])?;
+			}
+		}
+		self.call_runtime("fa_reactive_flush", &[])?;
 		Ok(())
 	}
 

@@ -52,7 +52,7 @@ Status: a working design, closed by the lead on 2026-11-25 after two reviews (`r
 | --- | ---: | --- |
 | Dense `Vec` indexed by node | 3 | `types` (4 bytes), `resolutions` (12), `flags` (4, 23 of 32 bits used): 20 bytes per node |
 | `FxHashMap<NodeId, _>` | 43 | `arith`, `coercions`, `intervals`, `calls`, `functions`, `constants`, `objects`, `patterns`… |
-| `FxHashSet<NodeId>` | 7 | `escapes`, `moved_reads`, `key_loops`, `key_reads`, `fields_patterns`, `flush_after`, `relation_notifies` |
+| `FxHashSet<NodeId>` | 6 | `escapes`, `moved_reads`, `key_loops`, `key_reads`, `fields_patterns`, `relation_notifies` |
 | Hash map or set keyed by `SymbolId` | 3 | `non_escaping`, `static_values`, `module_constants` |
 | Hash map keyed by a type, a parameter or a pair | 7 | `json_defaults`, `inline_field_orders`, `relation_sides`, `relation_fields`, `key_set_params`, `key_set_instances`, `derived_params` |
 | Other vectors, an interner, scalars | 10 | `diagnostics`, `relations`, `field_constants`, `interval_values`, `symbols`… |

@@ -1,6 +1,6 @@
 -- A `watch` block reads an element through a reference made inside it, or
--- made outside it into a `let` value, which nothing changes. Each step waits,
--- so that the block runs per step.
+-- made outside it into a `let` value, which nothing changes. The wait runs the
+-- block for the first step, the end of the code for the second.
 state names = ["first", "second"]
 state tick = 0
 let fixed = ["kept", "other"]

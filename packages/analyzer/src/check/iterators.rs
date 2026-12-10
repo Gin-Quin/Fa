@@ -76,19 +76,18 @@ impl Walker<'_> {
 	/// The read of a local: `MEM002` when it was consumed (`check_consumed`),
 	/// and a local naming an iterator is used up by its read (decided by the
 	/// lead, 2026-12-09, `control-flow/loops.md`). Assigned as a whole, a
-	/// local naming an iterator is written, not read; a local of an
+	/// local is written, not read (even moved out); a local of an
 	/// enclosing function is not this body's.
 	pub(crate) fn check_consumed_read(&mut self, n: NodeId) {
 		let Resolution::Local(symbol) = self.a.resolution(n) else {
 			return;
 		};
-		let iterator = self.is_iterator_local(symbol);
-		if iterator
-			&& self.parent(n).is_some_and(
-				|parent| matches!(self.view(parent), View::Assignment { target, .. } if target == n),
-			) {
+		if self.parent(n).is_some_and(
+			|parent| matches!(self.view(parent), View::Assignment { target, .. } if target == n),
+		) {
 			return;
 		}
+		let iterator = self.is_iterator_local(symbol);
 		self.check_consumed(n);
 		if !self.body.flow.reachable
 			|| !iterator

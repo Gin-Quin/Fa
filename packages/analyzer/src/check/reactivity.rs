@@ -346,7 +346,7 @@ impl Walker<'_> {
 		}
 	}
 
-	/// A declaration gives its symbol a new value: it is not consumed.
+	/// A declaration or an assignment gives its symbol a new value: it is not consumed.
 	pub(crate) fn reset_consumed(&mut self, symbol: SymbolId) {
 		self.body
 			.flow

@@ -1,5 +1,5 @@
--- refused: MEM002
--- a local a resource moved out of, assigned again: refused on the assignment
+-- a local a resource moved out of, assigned again: accepted since assign-after-move
+-- (refused with MEM002 on the assignment before)
 type Resource = {
 	value: Integer
 	function destroy = (self) => console.log("drop", self.value)

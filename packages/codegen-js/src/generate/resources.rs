@@ -640,13 +640,22 @@ impl Generator<'_> {
 		replace_owner(owners, Some(&part), vec![(None, drop)]);
 	}
 
-	/// The read of a local that moves it out: its drop flag cleared.
-	pub(crate) fn moving_read(&self, node: NodeId, symbol: SymbolId, read: Expr) -> Expr {
-		match self.resource_flags.get(&symbol) {
-			Some(flag) if self.moves_whole(node) => {
-				Expr::new(format!("({flag} = false, {})", read.text), Prec::Primary)
-			}
-			_ => read,
+	/// The read of a local that moves it out: its drop flag cleared; a
+	/// `mutable` local holding a task is left `undefined` (natively, its
+	/// slot is zeroed), which the drop of its replaced value skips.
+	pub(crate) fn moving_read(&mut self, node: NodeId, symbol: SymbolId, read: Expr) -> Expr {
+		if !self.moves_whole(node) {
+			return read;
+		}
+		let info = self.analysis.symbols.symbol(symbol);
+		if let Some(flag) = self.resource_flags.get(&symbol) {
+			Expr::new(format!("({flag} = false, {})", read.text), Prec::Primary)
+		} else if info.kind == SymbolKind::Mutable && self.contains_task(info.ty) {
+			let temp = self.inline_temp();
+			let text = format!("({temp} = {0}, {0} = undefined, {temp})", read.text);
+			Expr::new(text, Prec::Primary)
+		} else {
+			read
 		}
 	}
 

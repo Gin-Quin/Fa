@@ -1,0 +1,105 @@
+-- design/decisions.md, "assign-after-move": a local a value was moved out of
+-- can be assigned again; the assignment doesn't destroy the moved value
+-- (natively its slot is zeroed, a resource has a drop flag; on JavaScript a
+-- resource has a drop flag and a `mutable` local holding a task is left
+-- `undefined`), and destroys a value it still holds
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop {self.value}")
+}
+
+function straight = () => {
+	mutable held: Resource? = Resource { value = 1 }
+	let item = held
+	held = none
+	console.log("straight {item?.value ?? 0}")
+}
+
+function branch = (flag: Boolean) => {
+	mutable held: Resource? = Resource { value = 2 }
+	if flag {
+		let item = held
+		console.log("moved {item?.value ?? 0}")
+	}
+	held = Resource { value = 3 }
+	console.log("branch {flag}")
+}
+
+function looped = () => {
+	mutable waiting: Resource? = Resource { value = 4 }
+	while let item = waiting {
+		waiting = none
+		console.log("round {item.value}")
+	}
+}
+
+async function work = (label: String): String => {
+	console.log("ran {label}")
+	label
+}
+
+async function pending = () => {
+	mutable waiting: Task<String>? = start work("pending")
+	while let task = waiting {
+		waiting = none
+		console.log(await task catch _error => "cancelled")
+	}
+}
+
+async function pushed = () => {
+	mutable others: Array<Task<String>> = []
+	mutable waiting: Task<String> = start work("pushed")
+	others.push(waiting)
+	waiting = start work("next")
+	console.log(await waiting catch _error => "cancelled")
+	console.log(await others.take(0) catch _error => "cancelled")
+}
+
+async function replaced = () => {
+	mutable waiting: Task<String> = start work("replaced")
+	waiting = start work("kept")
+	let task = waiting
+	console.log(await task catch _error => "cancelled")
+}
+
+async function awaited = (first: String, second: String) => {
+	mutable waiting = start work(first)
+	mutable count = 0
+	while count < 2 {
+		console.log(await waiting catch _error => "cancelled")
+		waiting = start work(second)
+		count += 1
+	}
+}
+
+straight()
+-- prints: straight 1
+-- prints: drop 1
+branch(true)
+-- prints: moved 2
+-- prints: drop 2
+-- prints: branch true
+-- prints: drop 3
+branch(false)
+-- prints: drop 2
+-- prints: branch false
+-- prints: drop 3
+looped()
+-- prints: round 4
+-- prints: drop 4
+await pending()
+-- prints: ran pending
+-- prints: pending
+await pushed()
+-- prints: ran pushed
+-- prints: ran next
+-- prints: next
+-- prints: pushed
+await replaced()
+-- prints: ran kept
+-- prints: kept
+await awaited("first", "second")
+-- prints: ran first
+-- prints: first
+-- prints: ran second
+-- prints: second

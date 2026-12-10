@@ -2801,8 +2801,18 @@ impl Walker<'_> {
 				return None;
 			}
 			self.function_module_uses(function);
+			// a `let` holds a function value, which copied the locals it captures
+			let held = matches!(
+				self.view(function),
+				View::Declaration {
+					kind: syntax::BindingKind::Let,
+					..
+				}
+			);
 			let uses = &self.module_uses[&function];
-			values.extend_from_slice(&uses.values);
+			values.extend(
+				(uses.values.iter()).filter(|&&value| !held || self.is_module_level(value)),
+			);
 			work.extend(
 				uses.callees
 					.iter()

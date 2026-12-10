@@ -1,0 +1,24 @@
+-- file: main.foreign.fa
+-- A `derived` value can't read a `mutable` local that can't be copied
+-- (REA002): it would refer to it, and a reassignment of the local is not a
+-- reactive change, so the value would stay stale. Make the local `let` or
+-- `state`.
+type Resource = {
+	value: Integer
+	function destroy = (self) => {}
+}
+state step = 0
+export function = () => {
+	mutable resource = Resource { value = 1 }
+	derived total = resource.value + step -- error: REA002
+	resource = Resource { value = 10 }
+	console.log("read {total}")
+	for index in 1..3 {
+		mutable inner = Resource { value = index }
+		derived sum = do { -- error: REA002
+			let value = inner.value
+			value + step
+		}
+		console.log("sum {sum}")
+	}
+}

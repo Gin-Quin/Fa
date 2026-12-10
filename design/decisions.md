@@ -4881,3 +4881,7 @@ Decided by the owner, 2026-12-10, on the questions of wave K (`design/todo.md` Â
 - **An `await` may throw `Cancelled` unless its task is proven fresh**: confirms the architect's decision "`Cancelled` from outside the function's flow" (task cancelled-fresh-tasks).
 - Still open with the owner: Q1 (per statement or per wait/end; the owner leans to batching like Svelte and Vue and asked an architect), P (an explanation and an architect's view asked), G4 (the disk: an explanation asked).
 - **Working rules from the same message**: at most four agents at once (nine used too much processor time); no fast mode; the next decisions go to a Fable 5.2 architect.
+
+## Three reactive refusals (reactive-refusals, 2026-12-10)
+
+- **A `derived` value over a unique `mutable` local** (Q2 above): `finish_derived` walks the expression and refuses (`REA002`) a read of a `mutable` local declared outside it, not at the top of the file, whose type is unique (`TypeStore::is_unique`); a module-level one keeps the existing rule (a module-level `mutable` read is impure unless reactive). Every read is refused, a `state` field of it too: a reassignment gives the local a new object whose field has a new source, so the value would stay stale as well. A local declared inside the expression is the value's own. Nothing of the engines is deleted: native's `observer_captures` refers to a unique local for a `watch` block too, which keeps referring to it.

@@ -696,6 +696,13 @@ impl Walker<'_> {
 					),
 				);
 				self.report(diagnostic);
+			} else if let Some((node, local)) = self.unique_mutable_local(value) {
+				let (line, name) = (self.line_of(node), self.symbol_name(local));
+				let message = format!(
+					"a derived value can't read `{name}` (line {line}), a `mutable` local that can't be copied: a reassignment of it is not a change the value follows. Declare `{name}` with `let` or `state`"
+				);
+				let diagnostic = self.diagnostic_at(&REA002, at, message);
+				self.report(diagnostic);
 			}
 		}
 		// the values it reads: its cycles (REA001), the loops over it (REF012)
@@ -711,6 +718,28 @@ impl Walker<'_> {
 				.collect();
 			pass.edges_push(symbol, declaration, reads);
 		}
+	}
+
+	/// A read in the expression `value` of a `mutable` local declared outside
+	/// it whose type is unique (the observer would refer to it).
+	fn unique_mutable_local(&self, value: NodeId) -> Option<(NodeId, SymbolId)> {
+		let span = self.span(value);
+		let mut pending = vec![value];
+		while let Some(n) = pending.pop() {
+			if let Resolution::Local(symbol) = self.a.resolution(n) {
+				let data = self.a.symbols.symbol(symbol);
+				let declared = self.span(data.decl_node);
+				if data.kind == SymbolKind::Mutable
+					&& self.a.symbols.scope(data.scope).kind != ScopeKind::Module
+					&& (declared.end <= span.start || declared.start >= span.end)
+					&& self.s.types.is_unique(data.ty)
+				{
+					return Some((n, symbol));
+				}
+			}
+			self.tree.nodes[n.index()].for_each_child(|child| pending.push(NodeId::new(child)));
+		}
+		None
 	}
 
 	/// `REA001`: a cycle between derived values, reported once, on its first

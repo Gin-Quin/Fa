@@ -94,7 +94,7 @@ The object must be `mutable`: a `state` field is still a mutable field, and `let
 
 A `derived` value is computed when it is read, and is **always up to date**: reading it right after a change gives the new value. It is recomputed only when one of the values it read last time has changed since, and at most once per change, however many times it is read.
 
-A `derived` value refers to the reactive values it reads. The other local values it uses are copied when it is declared, like the values used by an [escaping closure](/functions/defining-functions#closures): a later change to them is never seen.
+A `derived` value refers to the reactive values it reads. The other local values it uses are copied when it is declared, like the values used by an [escaping closure](/functions/defining-functions#closures): a later change to them is never seen. A `mutable` local holding a [unique value](/advanced/memory-management#unique-values), which can't be copied, can't be read by a `derived` value: a reassignment of it is not a reactive change, so declare it with `let` or `state`.
 
 ## Watch blocks
 

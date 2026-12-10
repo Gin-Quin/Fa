@@ -74,7 +74,10 @@ console.log(variadicValue, variadic())
 
 async function started = (): Void => {
 	mutable kept = [Counter { count = 1 }]
-	await later(kept)
+	let task = start later(kept)
+	await task
+	-- a kept `start` of a variadic `mutates` parameter is refused natively
+	-- (design/todo.md, "a kept start changing variadic items")
 	mutable keptAll = [Counter { count = 2 }]
 	await laterAll(...keptAll)
 	console.log(kept.length, keptAll[0].count)

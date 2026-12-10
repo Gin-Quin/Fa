@@ -1,0 +1,85 @@
+-- The twin of literal-temporary-errors.fa: the same values in locals are
+-- changed (design/decisions.md, "literal-temporaries-ef012")
+-- prints: 2 1 3 2 2 1 3 2
+-- prints: 2 3 2 2 2 2 3 2 2 2
+-- prints: 2 3
+type Counter = { count: Integer }
+function grow = (list: Array<Counter>) mutates list => {
+	list.push(Counter { count = 0 })
+}
+function addTo = (set: Set<Integer>) mutates set => {
+	set.add(0)
+}
+function put = (map: Map<String, Integer>) mutates map => {
+	map["zero"] = 0
+}
+function bumpAll = (...values: Counter) mutates values => {
+	for value in values {
+		value.count += 1
+	}
+}
+function growAll = (...lists: Array<Integer>) mutates lists => {
+	for list in lists {
+		list.push(0)
+	}
+}
+function addToAll = (...sets: Set<Integer>) mutates sets => {
+	for set in sets {
+		set.add(0)
+	}
+}
+function putAll = (...maps: Map<String, Integer>) mutates maps => {
+	for map in maps {
+		map["zero"] = 0
+	}
+}
+async function later = (list: Array<Counter>) mutates list => {
+	await Task.yield()
+	list.push(Counter { count = 0 })
+}
+async function laterAll = (...values: Counter) mutates values => {
+	await Task.yield()
+	for value in values {
+		value.count += 1
+	}
+}
+function plain = (): String => {
+	mutable counters = [Counter { count = 1 }]
+	grow(counters)
+	mutable empty: Array<Counter> = []
+	grow(empty)
+	mutable set: Set<Integer> = [1, 2]
+	addTo(set)
+	mutable map: Map<String, Integer> = [("one", 1)]
+	put(map)
+	"{counters.length} {empty.length} {set.size} {map.size}"
+}
+static plainValue = @plain()
+console.log(plainValue, plain())
+
+function variadic = (): String => {
+	mutable first = Counter { count = 1 }
+	mutable spread = [Counter { count = 2 }]
+	bumpAll(first, ...spread)
+	mutable list = [1]
+	growAll(list)
+	mutable sets: Set<Integer> = [1]
+	addToAll(sets)
+	mutable maps: Map<String, Integer> = [("one", 1)]
+	putAll(maps)
+	"{first.count} {spread[0].count} {list.length} {sets.size} {maps.size}"
+}
+static variadicValue = @variadic()
+console.log(variadicValue, variadic())
+
+async function started = (): Void => {
+	mutable kept = [Counter { count = 1 }]
+	let task = start later(kept)
+	await task
+	-- a kept `start` of a variadic `mutates` parameter is refused natively
+	-- (design/todo.md, "a kept start changing variadic items")
+	mutable keptAll = [Counter { count = 2 }]
+	await laterAll(...keptAll)
+	console.log(kept.length, keptAll[0].count)
+}
+await started()

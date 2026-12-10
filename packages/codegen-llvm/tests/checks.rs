@@ -2831,7 +2831,7 @@ console.log(items, stable, words, maybe)
 				(" throws IndexError", "try ")
 			};
 			format!(
-				"type Body = {{ value: Integer }}\nfunction interact = (items: Array<Body>): Void{throws} mutates items => {{\nfor body, i in items {{\nfor j in i + {offset}..items.length {{\n{attempt}use other = items[j]\nbody.value += other.value\nother.value += body.value\n}}\n}}\n}}\n{attempt}interact([{{ value = 1 }}, {{ value = 2 }}, {{ value = 3 }}])\n"
+				"type Body = {{ value: Integer }}\nfunction interact = (items: Array<Body>): Void{throws} mutates items => {{\nfor body, i in items {{\nfor j in i + {offset}..items.length {{\n{attempt}use other = items[j]\nbody.value += other.value\nother.value += body.value\n}}\n}}\n}}\nmutable bodies: Array<Body> = [{{ value = 1 }}, {{ value = 2 }}, {{ value = 3 }}]\n{attempt}interact(bodies)\n"
 			)
 		};
 		let small = ir_with("disjoint-small-offset", &source("1"), false);

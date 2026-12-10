@@ -39,7 +39,8 @@ console.log(directValue, direct()) -- prints: 2: 2 11 2: 2 11
 function spread = (): String => {
 	mutable first = Counter { count = 1 }
 	mutable list = [Counter { count = 20 }, Counter { count = 30 }]
-	let bumped = bump(...list, first, ...[Counter { count = 40 }])
+	mutable more = [Counter { count = 40 }]
+	let bumped = bump(...list, first, ...more)
 	"{bumped}: {first.count} {list[0].count} {list[1].count}"
 }
 static spreadValue = @spread()

@@ -978,8 +978,17 @@ impl Generator<'_> {
 					..
 				)
 			) {
-			let values = self.in_order(&[container, index, value], |g, node| g.expr(node));
-			let stored = self.copy_stored(value, values[2].clone());
+			let mut values = self.in_order(&[container, index, value], |g, node| g.expr(node));
+			let mut stored = self.copy_stored(value, values[2].clone());
+			// a value holding a resource or a task: the one it replaces dropped
+			if let Some(drop) = self.owned_drop(self.type_of(target_node)) {
+				values[0] = self.keep(values[0].clone());
+				values[1] = self.keep(values[1].clone());
+				stored = self.keep(stored);
+				let (map, key) = (values[0].primary_text(), &values[1].text);
+				self.out
+					.line(format!("if ({map}.has({key})) {drop}({map}.get({key}));"));
+			}
 			if self.map_value_may_be_borrowed(target_node) {
 				let helper = self.helper("faMapAssign");
 				self.out.line(format!(

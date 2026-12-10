@@ -1,0 +1,14 @@
+-- design/decisions.md, "map-value-drops": assigning a key the map doesn't
+-- hold yet destroys nothing; every engine
+type Holder = {
+	name: String
+	function destroy = (self) => console.log("destroy {self.name}")
+}
+
+mutable holders: Map<String, Holder> = []
+holders["a"] = Holder { name = "first" }
+holders["b"] = Holder { name = "second" }
+console.log("inserted {holders.size}") -- prints: inserted 2
+holders.clear() -- prints: destroy first
+-- prints: destroy second
+console.log("cleared") -- prints: cleared

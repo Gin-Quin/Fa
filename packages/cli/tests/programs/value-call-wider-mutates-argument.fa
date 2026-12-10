@@ -1,0 +1,72 @@
+-- A call through a function value gives a wider object to a `mutates`
+-- parameter as a direct call does: a view of its fields, written back after
+-- the call (also when the call throws, and when it is awaited).
+type Lists = { text: Array<Integer>, other: Array<Integer> }
+type Named = { text: Array<Integer>, other: Array<Integer>, name: String }
+type Change = (item: Lists) => Void mutates item
+type Risky = (item: Lists) => Void throws Failure mutates item
+type Later = async (item: Lists) => Void mutates item
+type Failure = Errors { Broken }
+
+mutable named = Named { text = [1], other = [2, 3], name = "named" }
+
+function change = (item: Lists) mutates item => {
+	item.text = [7, 8]
+}
+
+function risky = (item: Lists) throws Failure mutates item => {
+	item.text = [4, 5, 6, 7]
+	throw Failure.Broken
+}
+
+async function later = (item: Lists) mutates item => {
+	item.other = [9]
+}
+
+function apply = (callback: Change, target: Named) mutates target => {
+	callback(target)
+}
+
+function tryIt = (callback: Risky, target: Named) mutates target => {
+	callback(target) catch _failure => console.log("caught")
+}
+
+async function awaitIt = (callback: Later, target: Named) mutates target => {
+	await callback(target)
+}
+
+let changeIt = change
+changeIt(named)
+console.log("let", named.text.length, named.name)
+
+function outer = () => {
+	mutable local = Named { text = [1], other = [2], name = "local" }
+	changeIt(local)
+	console.log("local", local.text.length, local.name)
+	function grow = (item: Lists) mutates item => {
+		item.other = [1, 2, 3, 4]
+	}
+	let growIt = grow
+	growIt(local)
+	console.log("local function", local.other.length)
+}
+outer()
+
+named.text = [1]
+apply(change, named)
+console.log("parameter", named.text.length)
+apply((item: Lists) mutates item => { item.other = [3, 4, 5] }, named)
+console.log("lambda", named.other.length)
+tryIt(risky, named)
+console.log("thrown", named.text.length)
+await awaitIt(later, named)
+console.log("awaited", named.other.length, named.name)
+
+-- prints: let 2 named
+-- prints: local 2 local
+-- prints: local function 4
+-- prints: parameter 2
+-- prints: lambda 3
+-- prints: caught
+-- prints: thrown 4
+-- prints: awaited 1 named

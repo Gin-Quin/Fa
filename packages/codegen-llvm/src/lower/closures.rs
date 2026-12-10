@@ -19,6 +19,7 @@ use inkwell::values::{BasicMetadataValueEnum, FunctionValue, PointerValue};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::error::Error;
+use crate::lower::references::WriteBack;
 use crate::lower::tasks::{MODE_STARTED, holds_block};
 use crate::lower::values::{Repr, Val};
 use crate::lower::{FAST_CALLING_CONVENTION, Lowering, Slot};
@@ -1225,7 +1226,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			self.lazy_suspend(mode, |_| Ok(()))?;
 		}
 		let closure = Val::new(Repr::Function(from), closure);
-		let result = self.call_closure_lending(closure, from, &arguments, &places, node)?;
+		let result = self.call_closure_lending(closure, from, &arguments, &places, &[], node)?;
 		self.build_return(result, node)?;
 		self.cleanups.borrow_mut().clear();
 		self.end_coroutine()?;
@@ -1446,7 +1447,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		}
 		arguments.extend_from_slice(after);
 		let result = self.with_destination(node, destination, |this| {
-			this.call_closure_lending(callback, ty, &arguments, &places, node)
+			this.call_closure_lending(callback, ty, &arguments, &places, &[], node)
 		})?;
 		self.end_scope(mark, Some(result))?;
 		Ok(result)
@@ -1506,7 +1507,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		arguments: &[Val<'ctx>],
 		node: NodeId,
 	) -> Result<Val<'ctx>, Error> {
-		self.call_closure_lending(closure, ty, arguments, &[], node)
+		self.call_closure_lending(closure, ty, arguments, &[], &[], node)
 	}
 
 	/// One step of a collection's `reduce`: `call` calls the callback with
@@ -1554,13 +1555,14 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	}
 
 	/// `call_closure` where some arguments are places (`places`, by
-	/// position) that a borrowed parameter may see directly.
+	/// position) that a borrowed parameter may see directly, and views to write back.
 	pub(crate) fn call_closure_lending(
 		&mut self,
 		closure: Val<'ctx>,
 		ty: TypeId,
 		arguments: &[Val<'ctx>],
 		places: &[Option<PointerValue<'ctx>>],
+		write_backs: &[WriteBack<'ctx>],
 		node: NodeId,
 	) -> Result<Val<'ctx>, Error> {
 		// a value of a generic function type: its instance for the call (`generic_values.rs`)
@@ -1574,7 +1576,9 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			(closure, ty)
 		};
 		// a value of an `async` function type (tasks.rs)
-		if let Some(value) = self.async_value_call(closure, ty, arguments, places, node)? {
+		if let Some(value) =
+			self.async_value_call(closure, ty, arguments, places, write_backs, node)?
+		{
 			return Ok(value);
 		}
 		let (mut params, ret, throws) = self.value_signature(ty, node)?;
@@ -1646,6 +1650,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		if return_slot.is_some() {
 			self.add_return_slot_call_attribute(call, ret, throws, 1);
 		}
+		self.write_backs(write_backs)?;
 		let result =
 			self.slot_call_result(call.try_as_basic_value().basic(), ret, throws, return_slot)?;
 		self.end_scope(mark, Some(result))?;

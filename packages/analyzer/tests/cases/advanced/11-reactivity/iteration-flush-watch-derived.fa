@@ -8,7 +8,7 @@ watch {
 		names.clear()
 	}
 }
-function install = () => {
+function install = () mutates names => {
 	watch { names.clear() }
 }
 export async function = () => {
@@ -19,13 +19,13 @@ export async function = () => {
 	}
 }
 -- a block declared inside the loop, a call of a function that declares one
-function declared = () => {
+function declared = () mutates names => {
 	for name in long {
 		watch { names.clear() } -- error: REF012
 		console.log("name {name.length}")
 	}
 }
-function called = () => {
+function called = () mutates names => {
 	for name in long {
 		install() -- error: REF012
 		console.log("name {name.length}")

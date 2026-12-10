@@ -1,11 +1,11 @@
--- A call through a function value, in a file that writes a `watch` block
--- inside a function, is a flush point: the value may be a function that
--- declares one.
+-- A function that declares a `watch` block has the block's effects, and a
+-- function type can't declare a change of a module-level value: such a
+-- function is not given as a value, so a call through a value runs none.
 state names = ["a long enough name to live on the heap", "second"]
-function install = () => {
+function install = () mutates names => {
 	watch { names.clear() }
 }
-function installFor = (item: Integer): Integer => {
+function installFor = (item: Integer): Integer mutates names => {
 	watch { names.clear() }
 	item
 }
@@ -16,46 +16,46 @@ export function = () => {
 		return
 	}
 	use first = names[0]
-	run(install)
-	console.log("first {first.length}") -- error: REF001
+	run(install) -- error: E-TYPE-1
+	console.log("first {first.length}")
 }
 function local = () => {
-	function setup = () => {
+	function setup = () mutates names => {
 		watch { names.clear() }
 	}
 	if names.length >= 2 {
 		use first = names[0]
-		run(setup)
-		console.log("first {first.length}") -- error: REF001
+		run(setup) -- error: E-TYPE-1
+		console.log("first {first.length}")
 	}
 }
 function stored = () => {
-	let action: () => Void = install
+	let action: () => Void = install -- error: E-TYPE-1
 	if names.length >= 2 {
 		use first = names[0]
 		action()
-		console.log("first {first.length}") -- error: REF001
+		console.log("first {first.length}")
 	}
 }
 function field = () => {
-	let holder = Holder { action = install }
+	let holder = Holder { action = install } -- error: E-TYPE-1
 	if names.length >= 2 {
 		use first = names[0]
 		holder.action()
-		console.log("first {first.length}") -- error: REF001
+		console.log("first {first.length}")
 	}
 }
 function given = () => {
 	if names.length >= 2 {
 		use first = names[0]
-		[1].map(installFor)
-		console.log("first {first.length}") -- error: REF001
+		[1].map(installFor) -- error: E-TYPE-1
+		console.log("first {first.length}")
 	}
 }
 function fact = () => {
-	let action: () => Void = install
+	let action: () => Void = install -- error: E-TYPE-1
 	if names.length >= 2 {
 		action()
-		console.log("first {names[0].length}") -- error: E-ERR-3
+		console.log("first {names[0].length}")
 	}
 }

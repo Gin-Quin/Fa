@@ -4,8 +4,9 @@
 //!
 //! In the walk:
 //!
-//! - the facts of a reactive place end at each flush point
-//!   ([`Walker::after_statement`]); a `derived` value is read-only
+//! - the facts of a reactive place end where the `watch` blocks may run:
+//!   at an `await` (`tasks.rs`), and at a block's declaration, by the
+//!   block's own effects; a `derived` value is read-only
 //!   (`REA010`) and hoisted, so that a cycle is reported as such;
 //! - the value of a `derived` declaration and the body of a `watch` block
 //!   are walked as closures ([`ReactiveBody`]): they copy the locals they
@@ -164,16 +165,20 @@ impl Walker<'_> {
 			// what a flush point may change (`finish_flushed_references`)
 			if kind == ReactiveBody::Watch {
 				self.watch_effects.extend_from_slice(&cx.effects);
+				// a declared block runs at once, and nothing else: as a call
+				for &entry in &cx.effects {
+					self.record(EffectEntry {
+						node,
+						call: true,
+						..entry
+					});
+				}
 			}
 			self.finish_captures(cx, node, None);
 			// it runs before the next `await` and again later: what it reads
 			// is never moved (moves.rs), the tasks it cancels may be cancelled
 			self.note_read_later(&cx.captures, Some(node));
 			self.apply_closure_cancels(node);
-		}
-		// a declared `watch` block runs at once, with the blocks pending
-		if kind == ReactiveBody::Watch {
-			self.flush_point(node, true);
 		}
 		// it outlives the statement that creates it: it copies what it captures
 		self.escape_closure(node, node);
@@ -207,72 +212,10 @@ impl Walker<'_> {
 		true
 	}
 
-	/// After a statement (`outer`: whether those around it write a reactive
-	/// place so far) that writes one, unless inside an `if` or a loop of its
-	/// body (the engines don't flush there): the pending blocks may run.
-	pub(crate) fn after_statement(&mut self, n: NodeId, outer: bool) {
-		let body = self.body.functions.last().map(|cx| self.span(cx.node));
-		let nested = (self.outer_statement.map(|around| self.span(around))).is_some_and(|around| {
-			body.is_none_or(|body| body.start < around.start && around.end <= body.end)
-		});
-		if self.reactive_written && !nested {
-			self.forget_reactive_facts(FLUSHED);
-			self.mark_flushed_references(n);
-		}
-		self.reactive_written |= outer;
-	}
-
-	/// A call `n` of a function that may declare a `watch` block (or whose
-	/// walk hasn't ended, in a file with a block inside a function): the block runs at once,
-	/// a flush point. A call of itself doesn't make a function a declarer.
-	/// In a file with a block inside a function, a call through a function
-	/// value (a function of another file or of C too: it may call one it was
-	/// given), or of a built-in given one, is a flush point too: the value may
-	/// be a declarer, which the walk may not have met yet.
-	pub(crate) fn flush_at_call(&mut self, n: NodeId) {
-		let in_function = self.s.source_file(self.file).scan.watch_in_function;
-		let Some(info) = self.a.calls.get(&n) else {
-			return;
-		};
-		let given_value = |argument: &Argument| {
-			matches!(argument, Argument::Given(value)
-				if self.a.function(self.strip_groups(*value)).is_none()
-					&& matches!(self.s.types.kind(self.type_of(*value)), TypeKind::Function(_)))
-		};
-		let (lambda, flushes) = match info.callee {
-			Callee::Function(declaration) => {
-				let lambda = self.a.functions.get(&declaration).map(|info| info.lambda);
-				let declares = lambda.is_some_and(|lambda| self.watch_declarers.contains(&lambda));
-				let walking = self.walking_functions.contains(&declaration);
-				(lambda, declares || walking && in_function)
-			}
-			Callee::Value => (None, in_function),
-			Callee::Builtin(_) => (None, in_function && info.arguments.iter().any(given_value)),
-			_ => return,
-		};
-		if self.body.flow.reachable && flushes {
-			let itself = (self.body.functions.last()).is_some_and(|cx| Some(cx.node) == lambda);
-			self.flush_point(n, !itself);
-		}
-	}
-
-	/// The `watch` blocks may run at `n`: the facts they may change end, the
-	/// references are marked, and the body walked may declare a block.
-	pub(crate) fn flush_point(&mut self, n: NodeId, declares: bool) {
-		if let Some(cx) = self.body.functions.last().filter(|_| declares) {
-			self.watch_declarers.insert(cx.node);
-		}
-		self.forget_reactive_facts(FLUSHED);
-		self.mark_flushed_references(n);
-		self.reactive_written = true;
-	}
-
-	/// A write of `place` (`record`): of a reactive place, it makes blocks
-	/// pending; through a parameter too, it changes the `derived` values.
+	/// A write of `place` (`record`) of a reactive place or through a
+	/// parameter changes the `derived` values.
 	pub(crate) fn note_reactive_write(&mut self, place: PlaceId) {
-		let kinds = self.place_kinds(place);
-		self.reactive_written |= kinds & REACTIVE != 0;
-		if self.derived_declared && kinds & (REACTIVE | PARAMETER) != 0 {
+		if self.derived_declared && self.place_kinds(place) & (REACTIVE | PARAMETER) != 0 {
 			self.forget_reactive_facts(DERIVED);
 		}
 	}
@@ -581,7 +524,11 @@ impl Walker<'_> {
 				sources = pass.sources(derived);
 			}
 			if sources.contains(&written) {
-				let this = if call { "this call" } else { "this" };
+				let this = if call {
+					format!("this {}", self.call_word(n))
+				} else {
+					"this".into()
+				};
 				let (value, through) = (self.symbol_name(derived), self.symbol_name(written));
 				let message = format!(
 					"{this} changes `{value}` (through `{through}`, which it reads) while the loop iterates over `{collection}`: collect the changes, and apply them after the loop"
@@ -1154,6 +1101,7 @@ impl Pass {
 			}
 			View::Watch(_) => {
 				// it runs at once, in a context of its own
+				effects.impure(n, "it declares a `watch` block");
 				if !self.watches.iter().any(|&(watch, _)| watch == n) {
 					self.watches.push((n, cx.function));
 				}

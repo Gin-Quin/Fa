@@ -1,5 +1,6 @@
--- Declaring a `watch` block is a flush point, also one that writes nothing:
--- a block made pending by a task (no flush when a task writes) runs there.
+-- Declaring a `watch` block runs that block only: one that writes nothing
+-- keeps the facts, and a block made pending by a task runs at a wait or at
+-- the task's end (here before the sleep ends: the entry returns).
 state trigger = 0
 state count = 0
 async function work = () mutates trigger => {
@@ -15,7 +16,7 @@ export async function = () => {
 		return
 	}
 	watch { console.log("count {count}") }
-	console.log("first {names[0].length}") -- error: E-ERR-3
+	console.log("first {names[0].length}")
 	console.log("length {names.length}")
 	await task
 }

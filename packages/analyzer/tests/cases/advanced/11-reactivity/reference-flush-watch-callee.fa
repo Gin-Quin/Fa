@@ -1,14 +1,14 @@
--- A call of a function that may declare a `watch` block (directly or
--- through the functions it calls) is a flush point: the block runs at once.
+-- A function that declares a `watch` block (directly or through the
+-- functions it calls) has the block's effects: the block runs at once.
 state names = ["a long enough name to live on the heap", "second"]
 state trigger = 1
-function install = () => {
+function install = () mutates names => {
 	watch { if trigger > 0 { names.clear() } }
 }
-function setup = () => {
+function setup = () mutates names => {
 	install()
 }
-function inLambda = () => {
+function inLambda = () mutates names => {
 	[1].map((item) => {
 		watch { names.clear() }
 		item
@@ -25,7 +25,7 @@ export function = () => {
 	install()
 	console.log("first {first.length}") -- error: REF001
 }
-function nested = () => {
+function nested = () mutates names => {
 	if names.length >= 2 {
 		use first = names[0]
 		setup()
@@ -43,13 +43,13 @@ function local = () => {
 		console.log("first {first.length}") -- error: REF001
 	}
 }
-function fact = () => {
+function fact = () mutates names => {
 	if names.length >= 2 {
 		setup()
 		console.log("first {names[0].length}") -- error: E-ERR-3
 	}
 }
-function lambda = () => {
+function lambda = () mutates names => {
 	if names.length >= 2 {
 		use first = names[0]
 		inLambda()

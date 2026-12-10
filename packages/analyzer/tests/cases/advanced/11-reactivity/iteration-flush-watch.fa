@@ -24,9 +24,9 @@ async function counted = () mutates count => {
 		await std.time.sleep(1)
 	}
 }
--- a block declared inside the loop is a flush point too
+-- a block declared inside the loop runs only itself: it changes nothing
 function declared = () => {
 	for name in names {
-		watch { console.log("watched {name.length}") } -- error: REF012
+		watch { console.log("watched {name.length}") }
 	}
 }

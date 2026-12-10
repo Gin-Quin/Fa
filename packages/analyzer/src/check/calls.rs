@@ -574,7 +574,6 @@ impl Walker<'_> {
 		self.release_operands();
 		self.check_reference_arguments(n, sig);
 		self.apply_call_effects(n, callee, sig.effects);
-		self.flush_at_call(n);
 		self.record_reference_result(n, callee, sig);
 		self.call_providers.clear();
 		// `subscription.stop()` consumes it (reactivity.rs)

@@ -1,0 +1,21 @@
+-- A function whose blocks change only its own `state` values has no effect:
+-- its caller keeps what it knows about `names`.
+state names = ["a", "b"]
+function component = (): Integer => {
+	state count = 0
+	state doubled = 0
+	watch { doubled = count * 2 }
+	count = 3
+	watch { console.log("names {names.length}") }
+	return doubled
+}
+function caller = (): String => {
+	if names.length < 2 { return "none" }
+	let value = component()
+	console.log("value {value}")
+	return names[1]
+}
+console.log(caller())
+-- prints: names 2
+-- prints: value 0
+-- prints: b

@@ -402,8 +402,6 @@ pub struct Walker<'s> {
 	pub decl_stack: Vec<SymbolId>,
 	/// The node checked by [`Walker::check_stmt`], while its handler runs.
 	statement: Option<NodeId>,
-	/// The innermost statement being walked that is not a block (`reactivity.rs`).
-	pub(crate) outer_statement: Option<NodeId>,
 	/// Inside an unsupported construct: diagnostics are dropped (its `AN001` stands for them).
 	pub(crate) quiet: u32,
 	/// The number of `AN001` met so far, reported or not, and of statements
@@ -705,14 +703,9 @@ pub struct Walker<'s> {
 	pub(crate) comptime_values: u32,
 	/// The nesting of type-function applications being computed (`META004`).
 	pub(crate) type_function_depth: u32,
-	/// A flush point follows the statement being walked (`reactivity.rs`).
-	pub(crate) reactive_written: bool,
 	/// The effects of the file's `watch` blocks: what a flush
 	/// point may change, read when the walk ends (`reactivity.rs`).
 	pub(crate) watch_effects: Vec<effects::EffectEntry>,
-	/// The bodies (lambda nodes) that may declare a `watch` block, directly
-	/// or by a call: a call of one is a flush point (`reactivity.rs`).
-	pub(crate) watch_declarers: rustc_hash::FxHashSet<NodeId>,
 	/// Per place, one more than its kinds without references, 0 if unknown (`reactivity.rs`).
 	pub(crate) reactive_places: Vec<u8>,
 	/// A `derived` value was declared: a write of a reactive place changes it.
@@ -809,7 +802,6 @@ pub fn analyze(session: &mut Session, file: FileId) {
 		facts: FactStore::new(),
 		decl_stack: Vec::new(),
 		statement: None,
-		outer_statement: None,
 		quiet: 0,
 		unsupported_seen: 0,
 		type_scopes: FxHashMap::default(),
@@ -933,9 +925,7 @@ pub fn analyze(session: &mut Session, file: FileId) {
 		comptime_evaluated: rustc_hash::FxHashSet::default(),
 		comptime_values: 0,
 		type_function_depth: 0,
-		reactive_written: false,
 		watch_effects: Vec::new(),
-		watch_declarers: rustc_hash::FxHashSet::default(),
 		reactive_places: Vec::new(),
 		derived_declared: false,
 		derived_loop_writes: Vec::new(),
@@ -1292,21 +1282,13 @@ impl Walker<'_> {
 		let broken = self.is_broken(n);
 		self.unsupported_seen += u32::from(broken);
 		let saved = self.statement.replace(n);
-		let saved_outer = self.outer_statement;
-		if !matches!(self.view(n), View::Module { .. } | View::Block { .. }) {
-			self.outer_statement = Some(n);
-		}
-		let outer = std::mem::take(&mut self.reactive_written);
 		self.quiet += u32::from(broken);
 		self.check(n, None);
 		self.quiet -= u32::from(broken);
 		self.statement = saved;
-		self.outer_statement = saved_outer;
 		if !broken {
 			self.warn_pure_statement(n);
 		}
-		// the `watch` blocks may run after it (reactivity.rs)
-		self.after_statement(n, outer);
 	}
 
 	/// `W-DO-1`: a statement whose value is dropped and whose computation

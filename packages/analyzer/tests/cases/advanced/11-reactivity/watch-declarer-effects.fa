@@ -1,0 +1,71 @@
+-- Declaring a `watch` block runs it at once: its effects are effects of the
+-- code that declares it, as for any closure it creates and runs. A function
+-- with a block body declares them (`mutates`), as for a direct write; a
+-- one-expression function, a lambda and the top level infer them.
+state names = ["a long enough name to live on the heap", "second"]
+state trigger = 0
+function direct = () => {
+	names.clear() -- error: EFF001
+}
+function local = () => {
+	function clear = () mutates names => { names.clear() }
+	clear() -- error: EFF001
+}
+function watching = () => {
+	watch { names.clear() } -- error: EFF001
+}
+function declared = () mutates names => {
+	watch { names.clear() }
+}
+function single = () => names.clear()
+function run = (action: () => Void) => {
+	action()
+}
+-- every caller loses what it knew, by the ordinary effect
+function caller = (): String => {
+	if names.length < 2 { return "none" }
+	declared() -- error: EFF001
+	return names[1] -- error: E-ERR-3
+}
+function callerLambda = (): String mutates names => {
+	if names.length < 2 { return "none" }
+	run(() => {
+		watch { names.clear() }
+	})
+	return names[1] -- error: E-ERR-3
+}
+-- a function type can't declare a change of a module-level value
+function givesDeclarer = () => {
+	run(declared) -- error: E-TYPE-1
+}
+-- a one-expression declarer called before its declaration
+function forward = (): String => {
+	if names.length < 2 { return "none" }
+	use first = names[0]
+	installLater() -- error: EFF001
+	return first -- error: REF001
+}
+function installLater = () => watch { names.clear() }
+-- a subscription outlives its function: the block runs again at a wait
+function subscribe = (): Subscription => {
+	let subscription = watch { -- error: EFF001
+		if trigger > 0 { names.clear() }
+	}
+	subscription
+}
+async function waiting = () mutates trigger => {
+	let kept = subscribe() -- error: EFF001
+	if names.length >= 2 {
+		use first = names[0]
+		trigger = 1
+		await Task.yield()
+		console.log("first {first.length}") -- error: REF001
+	}
+}
+-- a `derived` value is computed where it is read: it can't declare a block
+derived count = do { -- error: REA002
+	watch { names.clear() }
+	trigger + 1
+}
+watch { names.push("top") }
+console.log(caller())

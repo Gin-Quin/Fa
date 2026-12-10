@@ -2603,12 +2603,8 @@ impl Walker<'_> {
 			// the code the call runs reaches what the call changes through
 			// an argument only through the parameter: what the function given
 			// uses can't overlap it (a function of another file: from its
-			// interface); a built-in's receiver is an argument, a method's is
-			// not (its change of a module-level value comes from it too)
-			let call = (
-				arguments,
-				receiver.filter(|_| matches!(kind, Callee::Builtin(_))),
-			);
+			// interface); the receiver is an argument
+			let call = (arguments, receiver);
 			if !matches!(self.view(lambda), View::Lambda { .. }) {
 				self.check_external_read_aliasing(n, argument, callee, changed, call, true);
 				continue;
@@ -3096,10 +3092,11 @@ impl Walker<'_> {
 		})
 	}
 
-	/// The changes of a call to its parameters' arguments and a built-in's
-	/// receiver, not to its module values (`None`: none).
+	/// The changes of a call to its parameters' arguments and its receiver,
+	/// not to its module values (`None`: none). A method's change of a
+	/// module-level value comes from its receiver too: kept only below it.
 	fn changed_arguments(
-		&self,
+		&mut self,
 		changed: &[(PlaceId, bool, Option<NodeId>)],
 		(arguments, receiver): (&[Argument], Option<NodeId>),
 	) -> Option<Vec<(PlaceId, bool, Option<NodeId>)>> {
@@ -3111,12 +3108,17 @@ impl Walker<'_> {
 				_ => &[],
 			})
 			.copied()
-			.chain(receiver)
 			.collect();
+		let receiver_places = receiver.map(|node| self.places_of(node));
 		let changed: Vec<(PlaceId, bool, Option<NodeId>)> = changed
 			.iter()
 			.copied()
-			.filter(|&(_, _, from)| from.is_some_and(|from| given.contains(&from)))
+			.filter(|&(place, _, from)| {
+				from.is_some_and(|from| given.contains(&from))
+					|| (from.is_some() && from == receiver)
+						&& (receiver_places.iter().flatten())
+							.any(|&below| self.may_overlap(place, below))
+			})
 			.collect();
 		(!changed.is_empty()).then_some(changed)
 	}

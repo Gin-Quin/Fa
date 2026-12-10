@@ -48,3 +48,15 @@ function apply = (read: () => String): String mutates user => {
 console.log(apply(() => user.address.city)) -- prints: Paris
 user.address.city = "Nice"
 console.log(apply(() => address.city)) -- prints: Paris
+
+-- a method that changes a module-level value by its name, not its receiver
+mutable total = { count = 1 }
+type Counter = {
+	value: Integer
+	function addWith = (self, action: () => Void) mutates total => {
+		total.count += self.value
+		action()
+	}
+}
+let counter = Counter { value = 2 }
+counter.addWith(() => { console.log(total.count) }) -- prints: 3

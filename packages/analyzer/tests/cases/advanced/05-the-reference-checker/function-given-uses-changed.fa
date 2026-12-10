@@ -67,3 +67,21 @@ function count = (level: Integer): Integer => {
 	}
 	level
 }
+
+-- a method that changes its receiver: a columnar item is a view natively
+type Item = {
+	name: String
+	count: Integer
+	function bumpWith = (self, action: () => Void) mutates self => {
+		self.count += 1
+		action()
+	}
+}
+function methods = () => {
+	mutable values: Columnar<Item> = [{ name = "a", count = 13 }]
+	for item in values {
+		item.bumpWith(() => { console.log(item.count) }) -- error: REF013
+	}
+	mutable plain = Item { name = "b", count = 1 }
+	plain.bumpWith(() => { console.log(plain.count) }) -- error: REF013
+}

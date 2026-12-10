@@ -669,3 +669,12 @@ Validated on `integrate/ah` (`f8db4261`) in the spare bench, the test steps unde
 - **Decided by Fable**: an observer copies a `mutates` parameter given a plain value (`1 1`), and tracks it given a reactive place (a task running).
 
 Validated on `integrate/ai` (`5accebee`) in the spare bench, the test steps under the lock: 1,677 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green (19:51 to 20:01).
+
+## 2026-12-10, night — Wave L: `integrate/aj` (five landings)
+
+- **Natively, a reference parameter to an optional item keeps the stored layout** (pool-optional-reference): `item: T? in values` over a collection of optional items read the tag and value as a plain `T` (`stop: out of memory`, wrong values); a narrowed reference given to such a parameter now passes the stored place too (narrowed-optional-reference: the first fix had turned that case's native refusal into a wrong result; also generic callees and parenthesized arguments).
+- **`REF022` for a reference that may designate nothing given to a `mutates` reference parameter** (absent-reference-argument): `replace(counts, counts.get(5), 7)` was accepted and wrote through nothing; `points.get(3) .= …` too.
+- **Natively, a started call that lends a changed view of a wider object is refused** (native-started-wider-object): it read freed fields; the design that would accept it (a started task writes its views back when it ends or is cancelled) is kept, shared with the started variadic write-back.
+- **One test executable for the light tests of the analyzer, the JavaScript generator and the language server** (test-executables-rest, D5 part 2): a workspace relink after an analyzer edit writes 3.3 GB instead of 4.4.
+
+Validated on `integrate/aj` (`13e7b4c5`) in the spare bench, the test steps under the lock: 1,677 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green (20:44 to 21:17, 21 minutes of it queued for the lock behind the engineers' runs: the validation has priority since).

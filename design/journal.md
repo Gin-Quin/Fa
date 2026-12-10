@@ -715,3 +715,10 @@ Validated on `integrate/am` (`5e13595a`) in the spare bench, the test steps unde
 - The IR oracle's manifest check no longer fails at random (a pipe under `pipefail`).
 
 Validated on `integrate/an` (`e63b7cb5`) in the spare bench, the test steps under the lock: 1,677 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green (23:32 to 23:43: the test step 9 minutes, the boundary step 1 minute without the lock).
+
+## 2026-12-11, night — Wave L: `integrate/ao` (two landings)
+
+- **The fixed cost of one native program** (native-program-fixed-cost, the cleanup audit's D6, performance engineer): measured first (76–80% of an empty program's backend time was parsing the 2.1 MB textual runtime, linking it in, verifying and serializing it), then `build.rs` pre-links the runtime IR to bitcode with `llvm-link` and the compiler loads it lazily, materializing only what a program reaches: an empty program's native build 119 → 44 ms at `-O0` (176 → 55 ms at `-O3`; wasm and native-freestanding alike), the LLVM programs binary 73.5 s warm; the IR oracle byte-identical (+116 non-test lines, above its estimate, accepted for the gain).
+- **An optional compared with a literal is narrowed to it** (literal-comparison-reference): `maybe == 42` narrows the optional local where the test holds, as `conditionals.md` says (it was implemented for `is` only), so a reference so narrowed designates an item (`REF022` no longer refuses `if slot == 41`); a sized optional (`Int32? == 7`) narrows to its payload for now (the native lowering has no conversion; `design/todo.md` §1).
+
+Validated on `integrate/ao` (`6c6a0cc3`) in the spare bench, the test steps under the lock: 1,677 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green (23:45 to 00:06).

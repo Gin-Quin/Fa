@@ -27,6 +27,7 @@ await sleep(1)
 workers.get(0)
 workers.find((_worker) => true)
 named.get("a")
+named.getOrInsert("b", start work("inserted"))
 workers.take(1)
 workers.pop()
 named.take("a")
@@ -37,5 +38,6 @@ start work("detached")
 await sleep(60)
 console.log("slept {workers.length} {named.size}")
 -- prints: read ends
+-- prints: inserted ends
 -- prints: detached ends
--- prints: slept 1 0
+-- prints: slept 1 1

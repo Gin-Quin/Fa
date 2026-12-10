@@ -14,7 +14,7 @@
 //!   leaves `undefined` in its object; a replaced value is dropped before
 //!   the assignment stores the new one.
 
-use fa_analyzer::analysis::{Argument, PatternBinding, PatternElement};
+use fa_analyzer::analysis::{Argument, Callee, PatternBinding, PatternElement};
 use fa_analyzer::ids::{NodeId, Sym, SymbolId, TypeId};
 use fa_analyzer::symbols::{Resolution, SymbolKind};
 use fa_analyzer::syntax::View;
@@ -59,6 +59,21 @@ impl Generator<'_> {
 	/// analyzer's `lower::copies::is_temporary`).
 	pub(crate) fn is_temporary(&self, node: NodeId) -> bool {
 		fa_analyzer::lower::copies::is_temporary(self.tree, self.analysis, self.types, node)
+	}
+
+	/// A discarded value its statement owns: a temporary, or what
+	/// `is_temporary` misses (design/todo.md): an awaited value, a
+	/// channel's `tryReceive()`.
+	pub(crate) fn discarded_owned(&self, n: NodeId) -> bool {
+		self.is_temporary(n)
+			|| match self.view(n) {
+				View::Group(inner) | View::Try(inner) => self.discarded_owned(inner),
+				View::Await(_) => true,
+				_ => self.analysis.call(n).is_some_and(|call| {
+					matches!(call.callee, Callee::Builtin(id)
+						if fa_analyzer::builtins::get(id).path == "Channel#tryReceive")
+				}),
+			}
 	}
 
 	/// The JavaScript function of the `destroy` of a resource type: of this

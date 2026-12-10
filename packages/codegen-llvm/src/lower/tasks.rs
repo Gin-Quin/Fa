@@ -81,7 +81,7 @@ const AWAIT_CLOSED: u64 = 3;
 const WAIT_DONE: u64 = 1;
 /// The bits of the `mode` of an async instance.
 const MODE_LAZY: u64 = 1;
-const MODE_OWNS: u64 = 2;
+pub(super) const MODE_OWNS: u64 = 2;
 /// A started task its starter doesn't await at once: the boxes of the
 /// union arguments it borrows are copied for it (`initial_suspend`).
 pub(super) const MODE_STARTED: u64 = 4;
@@ -962,13 +962,15 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			}
 		}
 		for (index, param) in params.iter().enumerate() {
-			// a value it changes that isn't a borrowed aggregate (a handle): a
-			// detached call's slot, or a thunk's, which dies with its call
-			// (`async_value_entry`): the task copies it
+			// a value it changes that isn't a borrowed aggregate (a handle) or a
+			// reference: a detached call's slot, or a thunk's, which dies with
+			// its call (`async_value_entry`): the task copies it
 			let thunk_slot = self.thunk_slot(function, index);
 			if by_pointer.get(index) == Some(&true)
 				&& let Some(&source) = self.slots.get(&param.symbol)
-				&& (thunk_slot || self.borrows_parameter(source.repr))
+				&& (thunk_slot
+					|| self.borrows_parameter(source.repr)
+					|| self.explicit_reference_parameter(function.info.ty, index))
 			{
 				// An awaited/kept task borrows the caller's place. A detached
 				// task moves what its call gave it (`given_place`, calls.rs)

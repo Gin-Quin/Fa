@@ -20,7 +20,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::error::Error;
 use crate::lower::references::WriteBack;
-use crate::lower::tasks::{MODE_STARTED, holds_block};
+use crate::lower::tasks::{MODE_OWNS, MODE_STARTED, holds_block};
 use crate::lower::values::{Repr, Val};
 use crate::lower::{FAST_CALLING_CONVENTION, Lowering, Slot};
 
@@ -313,7 +313,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			let value = self.builder.build_load(self.llvm_type(repr), pointer, "")?;
 			let slot = self.captured_copy_slot(symbol, repr)?;
 			self.builder.build_store(slot.pointer, value)?;
-			self.started_copy(slot, MODE_STARTED)?;
+			// a started task's own copy: its starter drops the environment
+			self.started_copy(slot, MODE_STARTED | MODE_OWNS)?;
 			saved.push((symbol, self.slots.insert(symbol, slot)));
 		}
 		Ok(saved)
@@ -798,7 +799,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	/// A closure of a function of type `ty`: the type its entry is called
 	/// with (a value given where more errors are allowed is converted:
 	/// `adapt_function_value`).
-	fn make_closure_of(
+	pub(super) fn make_closure_of(
 		&self,
 		function: PointerValue<'ctx>,
 		environment: PointerValue<'ctx>,

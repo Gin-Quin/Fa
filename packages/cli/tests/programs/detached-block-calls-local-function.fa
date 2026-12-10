@@ -88,11 +88,23 @@ async function around = () => {
 	await spawn(1)
 	await sleep(10)
 }
+-- a started local function copies the `mutable` local it captures where
+-- it is declared, and releases its copy (natively too)
+function copies = () => {
+	mutable value = "v{1}vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv"
+	async function show = () => console.log("copied {value}")
+	value = "changed"
+	start show()
+	value = "again"
+	start show()
+}
 console.log(await later())
 blocking()
 await kinds()
 await nested()
 await around()
+copies()
+await Task.yield()
 -- prints: direct t5
 -- prints: block t2
 -- prints: nested t3 t3
@@ -104,3 +116,5 @@ await around()
 -- prints: block h1
 -- prints: step 1 t1
 -- prints: step 0 t1
+-- prints: copied v1vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv
+-- prints: copied v1vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv

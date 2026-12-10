@@ -80,8 +80,8 @@ pub struct ModuleUses {
 #[derive(Clone, Debug)]
 pub enum ModuleValuesSite {
 	/// `REF013`: the arguments the call changes, which a value the callee
-	/// (`false`) or a function given to it (`true`) uses may designate.
-	Read(Vec<(PlaceId, bool, Option<NodeId>)>, bool),
+	/// (`None`) or a function given to it (that argument) uses may designate.
+	Read(Vec<(PlaceId, bool, Option<NodeId>)>, Option<NodeId>),
 	/// `REF013`: what a function given to the callee (named for the
 	/// message) changes, which a module-level value it uses may designate.
 	Changes(String, Vec<PlaceId>),
@@ -2234,7 +2234,7 @@ impl Walker<'_> {
 			};
 			if let Some(declaration) = declaration {
 				let arguments = (&arguments[..], None);
-				self.check_module_read_aliasing(n, &name, declaration, &changed, arguments, false);
+				self.check_module_read_aliasing(n, &name, declaration, &changed, arguments, None);
 			}
 		}
 		// the relation sides the changes also write (relations.rs, §8.6, D47)
@@ -2577,6 +2577,7 @@ impl Walker<'_> {
 		// what the callee uses besides its arguments, once a function given
 		// to it changes something
 		let mut callee_uses: Option<(Vec<PlaceId>, Option<NodeId>)> = None;
+		let runs_given = self.runs_given(kind, callee_node);
 		for &argument in &used {
 			let mut lambda = self.strip_groups(argument);
 			let named = matches!(self.view(lambda), View::Name(_));
@@ -2607,8 +2608,15 @@ impl Walker<'_> {
 			// names); the receiver is an argument
 			let call = (arguments, receiver);
 			if !matches!(self.view(lambda), View::Lambda { .. }) {
-				if let TypeKind::Function(_) = self.s.types.kind(self.type_of(argument)) {
-					self.check_module_read_aliasing(n, callee, argument, changed, call, true);
+				if runs_given && self.holds_function(self.type_of(argument)) {
+					self.check_module_read_aliasing(
+						n,
+						callee,
+						argument,
+						changed,
+						call,
+						Some(argument),
+					);
 				}
 				continue;
 			}
@@ -2660,7 +2668,7 @@ impl Walker<'_> {
 					self.defer_module_values_check(n, callee, declaration, site);
 				}
 			}
-			self.check_module_read_aliasing(n, callee, argument, changed, call, true);
+			self.check_module_read_aliasing(n, callee, argument, changed, call, Some(argument));
 		}
 		for &(place, _, from) in changed {
 			for &argument in &used {
@@ -2751,7 +2759,7 @@ impl Walker<'_> {
 		declaration: NodeId,
 		changed: &[(PlaceId, bool, Option<NodeId>)],
 		arguments: (&[Argument], Option<NodeId>),
-		given: bool,
+		given: Option<NodeId>,
 	) {
 		let Some(changed) = self.changed_arguments(changed, arguments) else {
 			return;
@@ -2793,7 +2801,9 @@ impl Walker<'_> {
 			let held = held
 				|| matches!(self.view(function), View::Declaration { kind, .. }
 					if kind == syntax::BindingKind::Let);
-			let keep = |w: &Self, value: SymbolId| !held || w.is_module_level(value);
+			let keep = |w: &Self, value: SymbolId| {
+				!held || w.is_module_level(value) || w.holds_function(w.a.symbols.symbol(value).ty)
+			};
 			if let Some(reached) = self.module_values_final.get(&function) {
 				values.extend(reached.iter().copied().filter(|&value| keep(self, value)));
 				continue;
@@ -2993,7 +3003,7 @@ impl Walker<'_> {
 					// a local that can designate changed storage counts like a
 					// `mutable` value; a `derived` value, or a `let` function value,
 					// is read through what it reads: its declaration is walked
-					let function = matches!(self.s.types.kind(data.ty), TypeKind::Function(_));
+					let function = self.holds_function(data.ty);
 					let kind = match data.kind {
 						SymbolKind::Derived | SymbolKind::Function => SymbolKind::Function,
 						SymbolKind::Let if function => SymbolKind::Function,
@@ -3017,6 +3027,8 @@ impl Walker<'_> {
 							values.push(symbol)
 						}
 						Some((SymbolKind::Function, keys)) => external.extend(keys),
+						// unknown code (`read_aliasing`)
+						Some((SymbolKind::Let, _)) if function => values.push(symbol),
 						Some(_) => {}
 						// a local too: what a local function or `derived` value
 						// reads from outside (`module_values_used`)
@@ -3200,15 +3212,19 @@ impl Walker<'_> {
 		callee: &str,
 		changed: &[(PlaceId, bool, Option<NodeId>)],
 		read: &[SymbolId],
-		given: bool,
+		given: Option<NodeId>,
 	) -> Option<Diagnostic> {
 		for &symbol in read {
+			// a value holding a function is unknown code: it may use any
+			// place not proved local
+			let unknown = self.holds_function(self.a.symbols.symbol(symbol).ty);
 			let module_places = self.symbol_places(symbol);
-			for &(place, _, _) in changed {
-				if !module_places
-					.iter()
-					.any(|&module_place| self.may_overlap(place, module_place))
-				{
+			for &(place, _, from) in changed {
+				// the function given is itself the changed argument: only unknown
+				let overlaps = from != given
+					&& (module_places.iter())
+						.any(|&module_place| self.may_overlap(place, module_place));
+				if !overlaps && (!unknown || self.proved_local(place)) {
 					continue;
 				}
 				let name = self
@@ -3218,7 +3234,11 @@ impl Walker<'_> {
 					.resolve(self.a.symbols.symbol(symbol).name)
 					.to_string();
 				let changed = self.place_text(place);
-				let message = if given {
+				let message = if !overlaps {
+					format!(
+						"`{callee}` changes `{changed}` while it may run a function held by `{name}`, which could use `{changed}`: change a copy, then assign it back after the call"
+					)
+				} else if given.is_some() {
 					format!(
 						"`{callee}` changes `{changed}`, and the function given to it uses `{name}` too: copy what the function needs first with `let`, or let `{callee}` pass it to the function"
 					)
@@ -3235,6 +3255,62 @@ impl Walker<'_> {
 			}
 		}
 		None
+	}
+
+	/// Whether a value of `ty` may hold a function, in it or in what it
+	/// holds: a function type, or a type parameter whose constraint holds one.
+	pub(crate) fn holds_function(&self, ty: TypeId) -> bool {
+		let types = &self.s.types;
+		let function = |part| matches!(types.kind(part), TypeKind::Function(_));
+		types.holds(ty, TypeFlags::empty(), &mut |part| match types.kind(part) {
+			TypeKind::Param(param) => types.holds(
+				types.param_constraint(param),
+				TypeFlags::empty(),
+				&mut |inner| function(inner),
+			),
+			_ => function(part),
+		})
+	}
+
+	/// Whether a callee may run a function it is given: it declares a
+	/// parameter whose type holds one (before instantiation), or, for a
+	/// built-in, a callback parameter.
+	fn runs_given(&self, kind: Callee, callee: NodeId) -> bool {
+		let ty = match kind {
+			Callee::Function(declaration) => (self.a.symbols.symbol_of_decl(declaration))
+				.map_or(TypeId::UNKNOWN, |symbol| self.a.symbols.symbol(symbol).ty),
+			Callee::Builtin(_) | Callee::Value => self.type_of(callee),
+			_ => return false,
+		};
+		let TypeKind::Function(sig) = self.s.types.kind(ty) else {
+			return false;
+		};
+		let params = self.s.types.params(self.s.types.sig(sig).params);
+		let builtin = matches!(kind, Callee::Builtin(_));
+		(params.iter()).any(|param| {
+			if builtin {
+				param.callback
+			} else {
+				self.holds_function(param.ty)
+			}
+		})
+	}
+
+	/// Whether a place is proved local: its root is a temporary or a value
+	/// of a function that owns its storage (a parameter: its caller checks
+	/// what it gives), not a reference.
+	fn proved_local(&self, place: PlaceId) -> bool {
+		match self.places.get(place).root {
+			PlaceRoot::Temporary(_) => true,
+			PlaceRoot::Symbol(symbol) => {
+				!self.is_module_level(symbol)
+					&& !matches!(
+						self.a.symbols.symbol(symbol).kind,
+						SymbolKind::Use | SymbolKind::MutableUse
+					)
+			}
+			PlaceRoot::ModuleValue(_) => false,
+		}
 	}
 
 	/// Whether a symbol is declared outside every function of the file.

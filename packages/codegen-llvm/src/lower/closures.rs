@@ -1555,8 +1555,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	}
 
 	/// `call_closure` where some arguments are places (`places`, by
-	/// position) that a borrowed parameter may see directly, and views
-	/// written back right after the call (`argument_place`).
+	/// position) that a borrowed parameter may see directly, and views to write back.
 	pub(crate) fn call_closure_lending(
 		&mut self,
 		closure: Val<'ctx>,

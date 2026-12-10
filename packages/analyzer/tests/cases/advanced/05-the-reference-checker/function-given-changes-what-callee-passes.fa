@@ -1,0 +1,21 @@
+-- A function given that changes what its callee passes it: a module-level
+-- `use` the callee names, or a local the local callee captures. What the
+-- callee uses from outside holds them, so a reference held into the value is
+-- invalidated by the call.
+type Lists = { text: Array<Integer>, other: Array<Integer> }
+type Plain = (lists: Lists) => Void
+mutable shared = Lists { text = [1], other = [2] }
+use alias = shared
+function applyAlias = (action: Plain) => action(alias)
+function moduleAlias = () throws IndexError mutates shared => {
+	use first = try shared.other[0]
+	applyAlias((lists) => { lists.other.clear() })
+	console.log(first) -- error: REF001
+}
+function localCapture = () throws IndexError => {
+	mutable local = Lists { text = [1], other = [2] }
+	function applyLocal = (action: Plain) => action(local)
+	use first = try local.other[0]
+	applyLocal((lists) => { lists.other.clear() })
+	console.log(first) -- error: REF001
+}

@@ -1,0 +1,69 @@
+-- While a call changes a place through an argument, the code it runs reaches
+-- that place only through the parameter (reference-checking.md, "Arguments
+-- that alias"): a function given to the call, or the callee, that uses the
+-- place by another name is refused, whether or not an engine copies it.
+type Lists = { text: Array<Integer>, other: Array<Integer> }
+type Named = { text: Array<Integer>, other: Array<Integer>, name: String }
+function changeWith = (action: () => Void, item: Lists) mutates item => {
+	item.text = [7, 8]
+	action()
+}
+function runWith = (items: Array<Integer>, action: () => Integer): Integer throws IndexError mutates items => {
+	try items[0] += action()
+	(try items[0]) + items.length
+}
+function forward = (action: () => Void, param: Named) mutates param => {
+	changeWith(action, param)
+}
+
+function given = (): Integer throws IndexError => {
+	mutable named = Named { text = [1], other = [2], name = "named" }
+	changeWith(() => { console.log(named.text.length) }, named) -- error: REF013
+	function show = () => { console.log(named.text.length) }
+	changeWith(show, named) -- error: REF013
+	changeWith(() => { show() }, named) -- error: REF013
+	forward(() => { console.log(named.text.length) }, named) -- error: REF013
+	mutable items = [1, 2, 3]
+	try runWith(items, () => items.length) -- error: REF013
+}
+
+-- the callee uses the local it is given
+function callee = () => {
+	mutable named = Named { text = [1], other = [2], name = "named" }
+	function show = () => { console.log(named.text.length) }
+	function change = (item: Lists) mutates item => {
+		item.text = [7, 8]
+		show()
+	}
+	change(named) -- error: REF013
+}
+function capturedParameter = (named: Named) mutates named => {
+	function change = (item: Lists) mutates item => {
+		item.text = [7, 8]
+		console.log(named.text.length)
+	}
+	change(named) -- error: REF013
+}
+
+-- a module-level value, read by a function given
+mutable shared = Named { text = [1], other = [2], name = "shared" }
+function showShared = () => { console.log(shared.text.length) }
+changeWith(() => { console.log(shared.text.length) }, shared) -- error: REF013
+changeWith(showShared, shared) -- error: REF013
+
+-- a built-in that changes its receiver: reading its length is stale too
+function builtins = () => {
+	mutable numbers = [5, 3, 9, 1]
+	numbers.sortInPlace((a, b) => a - b + numbers.length - numbers.length) -- error: REF013
+	numbers.deleteWhere((number) => number > numbers.length) -- error: REF013
+}
+
+-- the function given calls the function being analyzed: its set is final, and
+-- compared, when the walk of the file ends
+function count = (level: Integer): Integer => {
+	mutable named = Named { text = [1], other = [2], name = "named" }
+	if level > 0 {
+		changeWith(() => { console.log(named.text.length + count(level - 1)) }, named) -- error: REF013
+	}
+	level
+}

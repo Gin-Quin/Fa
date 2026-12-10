@@ -16,7 +16,7 @@ function main = () mutates shared => {
 	}
 	mutable b = Box { value = 3 }
 	if b.value != none {
-		empty(b, () => console.log(b.value + 1)) -- error: E-OPT-1
+		empty(b, () => console.log(b.value + 1)) -- error: E-OPT-1 REF013
 	}
 	mutable c = Box { value = 4 }
 	if c.value != none {

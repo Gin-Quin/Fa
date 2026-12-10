@@ -1,5 +1,5 @@
--- Accepted: a function given to a call reads the other argument, or changes
--- a place no other argument designates.
+-- Accepted: a function given to a call changes a place no other argument
+-- designates (reading the other argument: function-given-uses-changed.fa).
 function runWith = (items: Array<Integer>, action: () => Integer): Integer throws IndexError mutates items => {
 	try items[0] += action()
 	(try items[0]) + items.length
@@ -7,7 +7,8 @@ function runWith = (items: Array<Integer>, action: () => Integer): Integer throw
 
 function accepted = (): String throws IndexError => {
 	mutable items = [1, 2, 3]
-	let read = try runWith(items, () => items.length)
+	let length = items.length
+	let read = try runWith(items, () => length)
 	mutable others = [1]
 	let other = try runWith(items, () => {
 		others.push(4)

@@ -3773,32 +3773,12 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					self.runtime.add_attributes(thunk, &["nounwind"]);
 					let builder = self.context.create_builder();
 					builder.position_at_end(self.context.append_basic_block(thunk, "entry"));
-					let mut given = thunk.get_param_iter().skip(1);
-					let returns = usize::from(function.return_slot)
-						+ 2 * usize::from(function.return_collection);
-					let mut arguments: Vec<BasicMetadataValueEnum<'ctx>> =
-						given.by_ref().take(returns).map(Into::into).collect();
-					let mut views = 0;
-					for (index, (repr, has_default)) in function.params.iter().enumerate() {
-						let argument = given.next().expect("an argument");
-						if self.thunk_slot(function, index) {
-							// as the synchronous thunk, a slot that dies with this
-							// call: the task copies the value (`initial_suspend`)
-							let slot = builder.build_alloca(self.llvm_type(*repr), "argument")?;
-							builder.build_store(slot, argument)?;
-							arguments.push(slot.into());
-							views = MODE_VIEWS;
-						} else {
-							arguments.push(argument.into());
-						}
-						if *has_default {
-							arguments.push(self.context.bool_type().const_int(1, false).into());
-						}
-					}
-					arguments.extend(given.map(BasicMetadataValueEnum::from));
-					if views != 0 {
+					let mut arguments = self.thunk_arguments(&builder, function, thunk)?;
+					// a slot that dies with this call: the task copies its value
+					// (`initial_suspend`)
+					if (0..function.params.len()).any(|at| self.thunk_slot(function, at)) {
 						let mode = thunk.get_last_param().expect("a mode").into_int_value();
-						let views = mode.get_type().const_int(views, false);
+						let views = mode.get_type().const_int(MODE_VIEWS, false);
 						*arguments.last_mut().expect("a mode") =
 							builder.build_or(mode, views, "")?.into();
 					}

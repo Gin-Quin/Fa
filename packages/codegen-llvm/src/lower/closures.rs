@@ -916,8 +916,6 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		self.make_closure_of(entry, self.pointer_type().const_null(), self.type_of(node))
 	}
 
-	/// The thunk of a function declaration used as a value: the indirect
-	/// call convention, whose environment it ignores.
 	/// A parameter `function` changes that a function value gives by value
 	/// (`indirect_type`): its thunks give it a slot of their own.
 	pub(crate) fn thunk_slot(&self, function: &super::Function<'ctx>, at: usize) -> bool {
@@ -925,6 +923,38 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			&& !self.signature_borrows(function.info.ty, at, function.params[at].0)
 	}
 
+	/// What a thunk gives its target: the result's storage, every argument
+	/// (a value the target changes in a slot of its own, `thunk_slot`, which
+	/// dies with the call) with its default's flag, then the other parameters.
+	pub(crate) fn thunk_arguments(
+		&self,
+		builder: &inkwell::builder::Builder<'ctx>,
+		function: &super::Function<'ctx>,
+		thunk: FunctionValue<'ctx>,
+	) -> Result<Vec<BasicMetadataValueEnum<'ctx>>, Error> {
+		let returns =
+			usize::from(function.return_slot) + 2 * usize::from(function.return_collection);
+		let mut given = thunk.get_param_iter().skip(1);
+		let mut arguments: Vec<_> = given.by_ref().take(returns).map(Into::into).collect();
+		for (index, (repr, has_default)) in function.params.iter().enumerate() {
+			let argument = given.next().expect("an argument");
+			if self.thunk_slot(function, index) {
+				let slot = builder.build_alloca(self.llvm_type(*repr), "argument")?;
+				builder.build_store(slot, argument)?;
+				arguments.push(slot.into());
+			} else {
+				arguments.push(argument.into());
+			}
+			if *has_default {
+				arguments.push(self.context.bool_type().const_int(1, false).into());
+			}
+		}
+		arguments.extend(given.map(BasicMetadataValueEnum::from));
+		Ok(arguments)
+	}
+
+	/// The thunk of a function declaration used as a value: the indirect
+	/// call convention, whose environment it ignores.
 	pub(crate) fn thunk_of(
 		&mut self,
 		function: &super::Function<'ctx>,
@@ -970,27 +1000,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		}
 		let builder = self.context.create_builder();
 		builder.position_at_end(self.context.append_basic_block(thunk, "entry"));
-		let mut given = thunk.get_param_iter().skip(1);
-		let mut arguments: Vec<BasicMetadataValueEnum<'ctx>> = given
-			.by_ref()
-			.take(return_parameters)
-			.map(BasicMetadataValueEnum::from)
-			.collect();
-		for (index, (repr, has_default)) in params.iter().enumerate() {
-			let argument = given.next().expect("an argument");
-			if self.thunk_slot(function, index) {
-				// a parameter the target changes: a copy of the value
-				let slot = builder.build_alloca(self.llvm_type(*repr), "argument")?;
-				builder.build_store(slot, argument)?;
-				arguments.push(slot.into());
-			} else {
-				arguments.push(argument.into());
-			}
-			if *has_default {
-				arguments.push(self.context.bool_type().const_int(1, false).into());
-			}
-		}
-		arguments.extend(given.map(BasicMetadataValueEnum::from));
+		let arguments = self.thunk_arguments(&builder, function, thunk)?;
 		let call = builder.build_call(target, &arguments, "")?;
 		call.set_call_convention(FAST_CALLING_CONVENTION);
 		match call.try_as_basic_value().basic() {

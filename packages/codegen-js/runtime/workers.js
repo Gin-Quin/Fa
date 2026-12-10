@@ -6,7 +6,8 @@
 //   `main.js`): it initializes the module-level values of the program, then
 //   imports the worker's module and keeps the state it was sent
 //   (`faWorkerServe`). The state, the arguments and the results cross by
-//   structured clone: they are copies, as natively.
+//   structured clone: they are copies, as natively; walked by `faShare` and
+//   `faRevive` when their types hold what a clone loses (`walk`).
 // - Its calls run one at a time, in the order they were sent (A9), with the
 //   synchronous instance of the method (`Type$method$sync` when it may
 //   suspend): an `await` in the worker's code waits there.
@@ -155,8 +156,9 @@ export class FaWorker {
 	/**
 	 * Starts the thread of a worker.
 	 * @param {any} state the worker's state (copied to its thread)
+	 * @param {boolean} walk its type holds what `faShare` sends
 	 */
-	constructor(state) {
+	constructor(state, walk) {
 		/** @type {Map<number, (answer: any) => void>} */
 		this.calls = new Map();
 		/** @type {number} */
@@ -187,7 +189,7 @@ export class FaWorker {
 			if (this.active === answer.id) this.active = null;
 			if (resolve !== undefined) {
 				this.calls.delete(answer.id);
-				resolve(faRevive(answer));
+				resolve(answer.walk ? faRevive(answer) : answer);
 			}
 			this.dispatch();
 			this.settled();
@@ -203,7 +205,7 @@ export class FaWorker {
 			this.thread = new host.Worker(url, { type: "module" });
 			this.thread.onmessage = (/** @type {any} */ event) => receive(event.data);
 		}
-		this.thread.postMessage({ kind: 0, state: faShare(state) });
+		this.thread.postMessage({ kind: 0, state: walk ? faShare(state) : state, walk });
 		this.thread.unref?.();
 	}
 
@@ -211,10 +213,11 @@ export class FaWorker {
 	 * Sends a call; `answer` receives `{ value }`, `{ error }` or `{ cancelled }`.
 	 * @param {string} method `<URL of the module>#<export of the method>`
 	 * @param {any[]} args
+	 * @param {boolean} walk its types hold what `faShare` sends
 	 * @param {(answer: any) => void} answer
 	 * @returns {number} the call's id
 	 */
-	send(method, args, answer) {
+	send(method, args, walk, answer) {
 		const id = this.next++;
 		if (this.dead) {
 			answer({ id, cancelled: true });
@@ -226,7 +229,7 @@ export class FaWorker {
 		this.calls.set(id, answer);
 		// Snapshot the arguments at the call, but commit execution only at
 		// the starter's next microtask and when the previous call has ended.
-		this.thread.postMessage({ kind: 1, id, method, args: faShare(args) });
+		this.thread.postMessage({ kind: 1, id, method, args: walk ? faShare(args) : args, walk });
 		this.waiting.push(id);
 		this.dispatch();
 		return id;
@@ -341,13 +344,14 @@ export function faWorkerAnswer(answer, classes) {
  * @param {string} method
  * @param {any[]} args
  * @param {Function[]} classes the errors the method may throw
+ * @param {boolean} walk its types hold what `faShare` sends
  * @returns {Promise<any>}
  */
-export async function faWorkerCall(task, worker, method, args, classes) {
+export async function faWorkerCall(task, worker, method, args, classes, walk) {
 	/** @type {any} */
 	let answer;
 	await new Promise((resolve) => {
-		const id = worker.send(method, args, (/** @type {any} */ received) => {
+		const id = worker.send(method, args, walk, (/** @type {any} */ received) => {
 			answer = received;
 			resolve(undefined);
 		});
@@ -371,11 +375,12 @@ export async function faWorkerCall(task, worker, method, args, classes) {
  * @param {string} method
  * @param {any[]} args
  * @param {Function[]} classes
+ * @param {boolean} walk
  * @returns {FaTask}
  */
-export function faWorkerStart(parent, worker, method, args, classes) {
+export function faWorkerStart(parent, worker, method, args, classes, walk) {
 	const task = new FaTask(parent);
-	const id = worker.send(method, args, (/** @type {any} */ answer) => {
+	const id = worker.send(method, args, walk, (/** @type {any} */ answer) => {
 		let value;
 		try {
 			value = faWorkerAnswer(answer, classes);
@@ -431,7 +436,7 @@ export function faWorkerServe(init) {
 	const run = async (message) => {
 		if (message.kind === 0) {
 			init();
-			state = faRevive(message.state);
+			state = message.walk ? faRevive(message.state) : message.state;
 			return;
 		}
 		const id = message.id;
@@ -453,20 +458,22 @@ export function faWorkerServe(init) {
 			return;
 		}
 		const method = module[`${name}$sync`] ?? module[name];
+		const walk = message.walk;
 		try {
 			// a method without a synchronous instance on this target (it awaits
 			// what only async code can): its Promise API, run on this thread
-			let value = method(state, ...faRevive(message.args));
+			let value = method(state, ...(walk ? faRevive(message.args) : message.args));
 			if (value instanceof Promise) {
 				value = await value;
 			}
-			port.postMessage({ id, value: faShare(value) });
+			port.postMessage({ id, value: walk ? faShare(value) : value, walk });
 		} catch (exception) {
 			if (faIsError(exception)) {
 				const error = /** @type {any} */ (exception);
-				const fields = faShare({ ...error });
+				const fields = walk ? faShare({ ...error }) : { ...error };
 				port.postMessage({
 					id,
+					walk,
 					error: {
 						name: error.constructor.faName,
 						id: error[Symbol.for("fa.error.type")],
@@ -526,10 +533,12 @@ export class FaWorkerPool {
 	 * @param {any} state copied into each worker
 	 * @param {number | undefined} maxQueueSize
 	 * @param {number | undefined} timeout milliseconds
+	 * @param {boolean} walk the state's type holds what `faShare` sends
 	 */
-	constructor(count, state, maxQueueSize, timeout) {
+	constructor(count, state, maxQueueSize, timeout, walk) {
 		/** @type {any} */
 		this.state = state;
+		this.walk = walk;
 		/** @type {number} */
 		this.maxQueueSize = maxQueueSize ?? Infinity;
 		/** @type {number | undefined} */
@@ -545,7 +554,7 @@ export class FaWorkerPool {
 		/** @type {boolean} */
 		this.closed = false;
 		for (let index = 0; index < count; index++) {
-			const worker = new FaWorker(state);
+			const worker = new FaWorker(state, walk);
 			this.workers.push(worker);
 			this.free.push(worker);
 		}
@@ -603,7 +612,7 @@ export async function faPoolSubmit(task, pool, work) {
 				}
 				// the work took too long: its worker is replaced
 				const index = pool.workers.indexOf(worker);
-				const fresh = new FaWorker(pool.state);
+				const fresh = new FaWorker(pool.state, pool.walk);
 				pool.workers[index] = fresh;
 				pool.free.push(fresh);
 				// its call waiting for the old thread ends (cancelled)

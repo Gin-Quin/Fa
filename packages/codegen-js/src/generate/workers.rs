@@ -2,16 +2,16 @@
 //! `workers.js`): a worker is a thread (`worker_threads` on Bun and Node, a
 //! Web Worker on the web) and its calls are messages.
 //!
-//! - `MathWorker { … }` is `new FaWorker(state)`: the thread receives a copy
-//!   of the state.
+//! - `MathWorker { … }` is `new FaWorker(state, walk)`: the thread receives a
+//!   copy of the state, walked by `faShare` when its type needs it (`walks`).
 //! - A call names its method as `"<URL of the worker's module>#<export>"`
 //!   (`new URL("./MathWorker.worker.js", import.meta.url)`): the thread
 //!   imports the module on its first call. Awaited, it is `await
-//!   faWorkerCall($task, worker, method, [arguments], [error classes])`;
+//!   faWorkerCall($task, worker, method, [arguments], [error classes], walk)`;
 //!   started, `faWorkerStart(…)` (the message leaves at once). The error
 //!   classes are the ones the method may throw, rebuilt on this thread.
 //! - `WorkerPool(T) { … }` is `new FaWorkerPool(count, state, maxQueueSize,
-//!   timeout)`; `await pool.submit(work)` is `await faPoolSubmit($task,
+//!   timeout, walk)`; `await pool.submit(work)` is `await faPoolSubmit($task,
 //!   pool, work)`.
 //! - A blocking call of a worker, or of `submit`, is `CONC010` there (the
 //!   analyzer reports it): only threads of `native` can wait.
@@ -19,9 +19,10 @@
 use fa_analyzer::analysis::{Argument, CallInfo, Callee, FieldValue, ObjectInfo};
 use fa_analyzer::ids::{NodeId, TypeId};
 use fa_analyzer::syntax::View;
-use fa_analyzer::types::{SyncKind, TypeKind};
+use fa_analyzer::types::{CollKind, SyncKind, TypeFlags, TypeKind};
 
 use crate::generate::Generator;
+use crate::generate::collections::is_pool;
 use crate::generate::tasks::Mode;
 use crate::js::{self, Expr, Prec};
 
@@ -35,9 +36,48 @@ impl Generator<'_> {
 	}
 
 	/// `MathWorker { … }`: the worker made from the state object built.
-	pub(crate) fn worker_literal(&mut self, state: Expr) -> Expr {
+	pub(crate) fn worker_literal(&mut self, n: NodeId, state: Expr) -> Expr {
 		let class = self.helper("FaWorker");
-		Expr::primary(format!("new {class}({})", state.text))
+		let walk = self.walks(self.type_of(n));
+		Expr::primary(format!("new {class}({}, {walk})", state.text))
+	}
+
+	/// Whether a message of type `ty` crosses through `faShare` and
+	/// `faRevive`: it holds what a structured clone may lose (a set or a map,
+	/// which generic code builds as an `FaSet` or an `FaHashMap` even of
+	/// primitive items, a pool, the value of a type parameter or of `Error`)
+	/// or a shared atomic, mutex or channel. A call's type: its parameters,
+	/// result and errors.
+	fn walks(&self, ty: TypeId) -> bool {
+		self.types
+			.holds(ty, TypeFlags::empty(), &mut |part| self.lost_by_clone(part))
+	}
+
+	fn lost_by_clone(&self, part: TypeId) -> bool {
+		match self.types.kind(part) {
+			TypeKind::Collection(kind, ..) => {
+				is_pool(kind)
+					|| matches!(
+						kind,
+						CollKind::Set | CollKind::GrowingSet | CollKind::Map | CollKind::GrowingMap
+					)
+			}
+			TypeKind::Function(sig) => {
+				let sig = self.types.sig(sig);
+				let params = self
+					.types
+					.params(sig.params)
+					.iter()
+					.map(|parameter| parameter.ty);
+				params.chain([sig.ret, sig.throws]).any(|ty| self.walks(ty))
+			}
+			// a worker or a pool: its state (`holds` enters it)
+			TypeKind::Sync(kind, _) => !matches!(kind, SyncKind::Worker | SyncKind::WorkerPool),
+			kind => matches!(
+				kind,
+				TypeKind::Param(_) | TypeKind::ImplicitParam(..) | TypeKind::ErrorTop
+			),
+		}
 	}
 
 	/// `WorkerPool(T) { count, state, maxQueueSize, timeout }`.
@@ -64,6 +104,7 @@ impl Generator<'_> {
 		}
 		// its workers: `$worker.js` is written (`fa_codegen_js::worker_module`)
 		self.helper("FaWorker");
+		values.push(self.walks(info.ty).to_string());
 		let class = self.helper("FaWorkerPool");
 		Expr::primary(format!("new {class}({})", values.join(", ")))
 	}
@@ -124,6 +165,7 @@ impl Generator<'_> {
 			method,
 			format!("[{}]", values.join(", ")),
 			format!("[{}]", classes.join(", ")),
+			self.walks(self.type_of(callee)).to_string(),
 		];
 		Some(if started {
 			let parent = if asynchronous { "$task" } else { "null" };

@@ -1,0 +1,29 @@
+-- refused: E-ERR-3
+-- no `while let`: an async function returns an array of the tasks it started,
+-- its caller awaits one (pre-existing: the base stops the same way)
+use { sleep } = std.time
+
+async function text = (label: String): String => label.repeat(40)
+
+async function slow = (label: String): String => {
+	await sleep(5)
+	label.repeat(40)
+}
+
+async function fill = (): Array<Task<String>> => {
+	mutable tasks: Array<Task<String>> = []
+	tasks.push(start slow("a"))
+	tasks.push(start text("b"))
+	tasks
+}
+
+async function taken = () => {
+	mutable tasks = await fill()
+	while tasks.length > 0 {
+		let task = tasks.take(0)
+		console.log("taken {(await task).length}")
+	}
+}
+
+await taken()
+console.log("end")

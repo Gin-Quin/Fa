@@ -1,0 +1,10 @@
+-- the twin of i02's second half without any optional: an alias of `.length` read after a `push`
+type Lists = { text: Array<Integer>, other: Array<Integer> }
+type Middle = { items: Array<Lists> }
+function main = () => {
+	mutable middle = Middle { items = [Lists { text = [1], other = [2] }] }
+	use length = middle.items.length
+	middle.items.push(Lists { text = [], other = [] })
+	console.log(length)
+}
+main()

@@ -1,0 +1,16 @@
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+}
+function run = () => {
+	mutable items: Array<Resource> = [Resource { value = 1 }, Resource { value = 2 }]
+	while items.length > 0 {
+		let item = items.take(0)
+		console.log("took", item.value)
+	}
+	mutable others: Array<Resource> = [Resource { value = 3 }, Resource { value = 4 }]
+	while let other = others.pop() {
+		console.log("popped", other.value)
+	}
+}
+run()

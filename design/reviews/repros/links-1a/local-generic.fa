@@ -1,3 +1,4 @@
+-- refused: REF009
 type Node = { value: Integer }
 function same = <T>(pool: GrowingPool<T>, node: T in pool): T in pool => node
 function wrong = (owner: GrowingPool<Node>): Node in owner => {

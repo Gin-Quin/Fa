@@ -1,0 +1,21 @@
+-- refused: REF013
+-- A function value made by a call given the value the outer call changes:
+-- the closure owns a copy (it escapes), so nothing overlaps.
+type Lists = { text: Array<Integer>, other: Array<Integer> }
+type Action = () => Void
+function changeWith = (action: Action, item: Lists) mutates item => {
+	item.text = [7, 8]
+	action()
+}
+function measure = (item: Lists): Action => {
+	let count = item.text.length
+	return () => { console.log(count) }
+}
+function main = () => {
+	mutable named = Lists { text = [1], other = [2] }
+	changeWith(measure(named), named)
+	console.log(named.text.length)
+}
+main()
+mutable lists = Lists { text = [1, 2, 3], other = [] }
+changeWith(measure(lists), lists)

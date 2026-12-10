@@ -1,3 +1,4 @@
+-- refused: AN001
 -- Map loop values are references, including inside a function returning a reference.
 type Node = { value: Integer }
 function first = (values: Map<String, Node>): (Node in values)? => values.get("a")

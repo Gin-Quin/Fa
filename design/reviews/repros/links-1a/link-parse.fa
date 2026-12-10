@@ -1,3 +1,4 @@
+-- refused: AN001
 type Expr = Union {
 	Num = { value: Int32 }
 	Neg = { link inner: Integer }

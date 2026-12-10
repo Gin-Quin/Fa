@@ -1,0 +1,32 @@
+-- the plain-parameter twins of item-optional.fa and item-union.fa
+type Lists = { text: Array<Integer>, other: Array<Integer> }
+type Other = { name: String }
+function make = (): Lists => Lists { text = [1], other = [2] }
+function changeOptional = (item: Lists?) mutates item => {
+	if item is Lists {
+		item.text = [7, 8]
+		item.other.push(5)
+	}
+}
+function changeUnion = (item: Lists | Other) mutates item => {
+	when item is {
+		Lists => {
+			item.text = [7, 8]
+			item.other.push(5)
+		}
+		Other => {
+			item.name = "changed"
+		}
+	}
+}
+mutable lists = make()
+mutable other = Other { name = "other" }
+mutable optional: Lists? = make()
+mutable union: Lists | Other = make()
+changeOptional(lists)
+changeOptional(optional)
+console.log(lists, optional)
+changeUnion(lists)
+changeUnion(other)
+changeUnion(union)
+console.log(lists, other, union)

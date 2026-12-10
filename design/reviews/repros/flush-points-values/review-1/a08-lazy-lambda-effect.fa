@@ -1,0 +1,14 @@
+-- the effect twin of a07: a lambda written there clears `names`, lazily
+mutable names = ["a long enough name to live on the heap", "second"]
+export function = () => {
+	let lazy = [1, 2].values().map((item) => {
+		names.clear()
+		item
+	})
+	if names.length < 2 {
+		return
+	}
+	use first = names[0]
+	let all = lazy.toArray()
+	console.log("first {first.length} {all.length}")
+}

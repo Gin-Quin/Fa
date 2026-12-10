@@ -1,3 +1,4 @@
+-- refused: REF001
 -- Expected: REF001; evaluating a later default invalidates the earlier borrowed default.
 function clear = (values: Array<Integer>): Integer mutates values => {
  values.clear()

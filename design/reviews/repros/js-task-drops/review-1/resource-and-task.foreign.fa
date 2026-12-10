@@ -1,0 +1,23 @@
+-- an item with destroy and a task field: clear() destroys it and cancels its task?
+use { sleep } = std.time
+
+async function work = (name: String) => {
+	await sleep(20)
+	console.log("{name} ends")
+}
+
+type Holder = {
+	name: String
+	task: Task<Void>
+	function destroy = (self) => console.log("destroy {self.name}")
+}
+
+mutable holders: Array<Holder> = [Holder { name = "first", task = start work("first task") }]
+await sleep(1)
+holders.clear()
+do {
+	let scoped = Holder { name = "scoped", task = start work("scoped task") }
+	await sleep(1)
+}
+await sleep(60)
+console.log("slept")

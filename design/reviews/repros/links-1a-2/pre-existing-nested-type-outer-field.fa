@@ -1,3 +1,4 @@
+-- refused: EFF008
 -- Pre-existing: a function of a type nested in World cannot see World fields (EFF008, AN001).
 type World = {
  nodes: GrowingPool<Node> = []

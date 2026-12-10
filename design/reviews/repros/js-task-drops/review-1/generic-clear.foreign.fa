@@ -1,0 +1,27 @@
+-- clear() inside a generic function, called with tasks and with resources
+use { sleep } = std.time
+
+type Holder = {
+	name: String
+	function destroy = (self) => console.log("destroy {self.name}")
+}
+
+async function work = (name: String) => {
+	await sleep(20)
+	console.log("{name} ends")
+}
+
+function clearAll = <Item>(items: Array<Item>) mutates items => items.clear()
+
+mutable holders: Array<Holder> = [Holder { name = "generic" }]
+clearAll(holders)
+console.log("cleared holders")
+async function local = () => {
+	mutable workers: Array<Task<Void>> = [start work("generic cleared")]
+	await sleep(1)
+	clearAll(workers)
+	console.log("cleared workers")
+	await sleep(60)
+}
+await local()
+console.log("slept")

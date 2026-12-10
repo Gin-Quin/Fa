@@ -1,2 +1,3 @@
+-- refused: REF009
 type Node = { value: Integer }
 function wrong = (a: GrowingPool<Node>, b: GrowingPool<Node>): Node in a mutates b.size => b.add({ value = 1 })

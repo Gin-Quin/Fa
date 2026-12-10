@@ -1,0 +1,22 @@
+-- items holding tasks: an object with a task field, an optional task, a tuple, an inline array
+use { sleep } = std.time
+
+type Job = { name: String, task: Task<Void> }
+
+async function work = (name: String) => {
+	await sleep(20)
+	console.log("{name} ends")
+}
+
+mutable jobs: Array<Job> = [Job { name = "a", task = start work("object cleared") }]
+mutable maybes: Array<Task<Void>?> = [start work("optional deleted"), none]
+mutable pairs: Array<Tuple<String, Task<Void>>> = [("p", start work("tuple matched"))]
+mutable inline: InlineArray<Task<Void>, 2> = [start work("inline cleared"), start work("inline deleted")]
+await sleep(1)
+jobs.clear()
+maybes.delete(0)
+pairs.deleteWhere((_pair) => true)
+inline.delete(1) catch _ => console.log("index")
+inline.clear()
+await sleep(60)
+console.log("slept {jobs.length} {maybes.length} {pairs.length} {inline.length}")

@@ -1,3 +1,4 @@
+-- refused: REF009
 type Node = { value: Integer }
 type Failure = Errors { Missing }
 function fail = (): Integer throws Failure.Missing => throw Failure.Missing

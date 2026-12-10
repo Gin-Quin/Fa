@@ -1,3 +1,4 @@
+-- refused: MEM004
 -- Expected: MEM004; the escaping closure leaves inside a record field.
 type Node = { value: Integer }
 type Callback = () => Integer

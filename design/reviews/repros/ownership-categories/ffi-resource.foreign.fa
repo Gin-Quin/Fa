@@ -1,3 +1,4 @@
+-- refused: FFI015
 type Held = CStruct {
 	value: Int32
 	function destroy = (self) => {}

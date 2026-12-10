@@ -1,0 +1,7 @@
+-- an integer instance: a local function declared in it computes on the instance's type
+function quadruple = <Value: Integer | Float>(value: Value): Value => {
+	function four = (): Value => value * 4
+	four()
+}
+console.log(quadruple(3), quadruple(0.5))
+console.log(quadruple(4_503_599_627_370_496))

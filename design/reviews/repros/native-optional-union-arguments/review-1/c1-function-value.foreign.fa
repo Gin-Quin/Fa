@@ -1,0 +1,56 @@
+-- item 1 through a function value: a narrowed local given to a parameter of its whole union
+type Resource = {
+	value: Integer
+	name: String
+	function destroy = (self) => console.log("drop", self.value, self.name)
+}
+type Thing = Resource | String
+function make = (number: Integer): Thing => if number > 0 { Resource { value = number, name = "n{number}" } } else { "other" }
+function maybe = (number: Integer): Thing? => if number > 10 { none } else { make(number) }
+function look = (thing: Thing?) => {
+	when thing is {
+		String => console.log("look other")
+		else => console.log("look", thing?.value, thing?.name)
+	}
+}
+function lookPlain = (thing: Thing) => {
+	when thing is {
+		String => console.log("plain other")
+		else => console.log("plain", thing.value)
+	}
+}
+function optionalAction = (number: Integer, action: (Thing?) => Void) => {
+	let local = maybe(number)
+	when local is {
+		String => console.log("other")
+		else => action(local)
+	}
+	console.log("after optional member", number)
+}
+function presentAction = (number: Integer, action: (Thing?) => Void) => {
+	let local = maybe(number)
+	if local is not none { action(local) }
+	console.log("after present", number)
+}
+function memberAction = (number: Integer, action: (Thing?) => Void) => {
+	let local = maybe(number)
+	if local is Resource { action(local) }
+	console.log("after member", number)
+}
+function plainAction = (number: Integer, action: (Thing) => Void) => {
+	let local = make(number)
+	if local is Resource { action(local) }
+	console.log("after plain member", number)
+}
+function resourceAction = (number: Integer, action: (Thing?) => Void) => {
+	let local = Resource { value = number, name = "r{number}" }
+	action(local)
+	look(local)
+	console.log("after resource", number)
+}
+optionalAction(1, look)
+presentAction(2, look)
+memberAction(3, look)
+plainAction(4, lookPlain)
+resourceAction(5, look)
+console.log("end")

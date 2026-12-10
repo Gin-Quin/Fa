@@ -1,0 +1,25 @@
+-- refused: E-IF-2
+-- a fresh and a received function of one type, nested in a value
+async function work = (): Integer => 1
+
+function spawn = (): Task<Integer> => start work()
+
+function stopped = (): Task<Integer> => {
+	let task = start work()
+	task.cancel()
+	task
+}
+
+type Maker = { make: () => Task<Integer> }
+
+async function run = (flag: Boolean): Integer => {
+	let pair = if flag { { make = spawn } } else { { make = stopped } }
+	let lists = [[spawn], [stopped]]
+	let options = if flag { [spawn] } else { [stopped] }
+	let first = await pair.make() catch _ => -1
+	let second = await lists[1][0]() catch _ => -1
+	let third = await options[0]() catch _ => -1
+	first + second + third
+}
+
+console.log(await run(false))

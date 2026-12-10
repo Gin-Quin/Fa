@@ -1,0 +1,8 @@
+-- refused: E-WHEN-1
+static zero = 0.0
+static negativeZero = -0.0
+type BothZeros = zero | negativeZero
+function classify = (value: BothZeros): Integer => when value is {
+ zero => 1
+}
+console.log(classify(zero), classify(negativeZero), @classify(negativeZero))

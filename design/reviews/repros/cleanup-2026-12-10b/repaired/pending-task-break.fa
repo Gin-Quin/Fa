@@ -1,0 +1,20 @@
+-- `while let` over an optional local holding a task, awaited then left by `break`:
+-- the local still holds the task the name awaited
+use { sleep } = std.time
+
+async function slow = (label: String): String => {
+	await sleep(30)
+	label.repeat(40)
+}
+
+async function pending = () => {
+	let waiting: Task<String>? = start slow("h")
+	while let task = waiting {
+		let value = await task catch _error => "cancelled"
+		console.log("pending {value.length}")
+		break
+	}
+}
+
+await pending()
+console.log("end")

@@ -1,0 +1,16 @@
+-- A reference taken through `?.` survives a `mutates self` method called
+-- through `?.` (one file; the same in two files, on the base and the head)
+type Lists = { text: Array<Integer>, other: Array<Integer> }
+type Box = {
+	value: Lists
+	function set = (self, value: Lists) mutates self => { self.value = value }
+}
+type Holder = { maybe: Box? }
+function main = () => {
+	mutable holder = Holder { maybe = Box { value = Lists { text = [3], other = [4, 5] } } }
+	use a = holder.maybe?.value.other
+	holder.maybe?.set(Lists { text = [], other = [] })
+	console.log(a?.length ?? 0) -- error: REF001 expected
+	console.log(holder.maybe?.value.other.length ?? 9)
+}
+main()

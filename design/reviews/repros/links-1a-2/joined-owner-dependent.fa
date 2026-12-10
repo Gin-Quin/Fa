@@ -1,3 +1,4 @@
+-- refused: REF009
 -- Expected: REF020; node is not necessarily in the collection passed as owner.
 type Node = { value: Integer }
 type Model = { a: GrowingPool<Node> = [], b: GrowingPool<Node> = [] }

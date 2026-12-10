@@ -1,0 +1,23 @@
+-- a temporary given as an item, then an argument that fails: the temporary is never destroyed natively
+-- (`plain` is the twin with a plain `mutates` parameter)
+type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+type Holder = { resource: Resource, values: Array<Integer> }
+type Failure = Errors { Failed }
+function make = (value: Integer): Holder => Holder { resource = Resource { value = value }, values = [] }
+function failing = (): Holder throws Failure => throw Failure.Failed
+function changeAll = (...all: Holder) mutates all => {
+	for holder in all {
+		holder.values.push(1)
+	}
+}
+function change = (holder: Holder, other: Holder) mutates holder => {
+	holder.values.push(other.values.length)
+}
+function variadic = () throws Failure => {
+	changeAll(make(60), try failing())
+}
+function plain = () throws Failure => {
+	change(make(70), try failing())
+}
+variadic() catch _error => console.log("failed")
+plain() catch _error => console.log("failed")

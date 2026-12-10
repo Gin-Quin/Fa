@@ -1,0 +1,15 @@
+-- No `watch` block, no wait: a default value that names a module-level
+-- value is that value on JavaScript, a copy natively.
+mutable names = ["a long enough name to live on the heap", "second"]
+
+function withDefault = (list: Array<String> = names): Integer mutates names => {
+	if list.length < 2 {
+		return 0
+	}
+	names.clear()
+	list[0].length
+}
+
+export function = () => {
+	console.log("{withDefault()}")
+}

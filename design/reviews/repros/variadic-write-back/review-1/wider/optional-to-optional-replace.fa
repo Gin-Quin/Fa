@@ -1,0 +1,11 @@
+type Small = { a: Array<Integer>, name: String }
+type Wide = { a: Array<Integer>, name: String, b: Integer = 0 }
+function change = (item: Small?) mutates item => {
+	if item is Small {
+		item.a = [7, 8]
+		item.name = "changed"
+	}
+}
+mutable wide: Wide? = Wide { a = [1], name = "first" }
+change(wide)
+console.log(wide)

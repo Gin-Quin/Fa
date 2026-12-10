@@ -1,3 +1,4 @@
+-- refused: META013
 function wide = (value: Int8): Int128 => {
 	let result: Int128 = value %% 65537
 	result

@@ -1,3 +1,4 @@
+-- refused: REF020
 type Node = { value: Integer }
 function get = (owner: GrowingPool<Node>, node: Node in owner = { value = 7 }): Node in owner =>
 	node

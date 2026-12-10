@@ -1,0 +1,26 @@
+-- a cancelled task starts two tasks and awaits Task.all of them
+use { sleep } = std.time
+
+mutable workers: Array<Task<Void>> = []
+
+async function tick = (name: String) => {
+	console.log("{name} starts")
+	await sleep(2)
+	console.log("{name} ticks")
+}
+
+async function work = () => {
+	await sleep(1)
+	for index in 0..workers.length {
+		workers[index].cancel()
+	}
+	console.log("all cancelled")
+	let first = start tick("first")
+	let second = start tick("second")
+	await Task.all([first, second])
+	console.log("work ends")
+}
+
+workers.push(start work())
+await sleep(20)
+console.log("slept")

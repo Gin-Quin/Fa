@@ -1,0 +1,18 @@
+-- refused: GN010
+-- an argument narrowed to a union member, given to a parameter typed by a type parameter: the callee clears an array of the payload, a held element must be invalidated (the non-generic twin is h01b)
+type Shape = Union {
+	Circle = { tags: Array<String> }
+	Square = { side: Integer }
+}
+type Tagged = { tags: Array<String> }
+type Holder = { shape: Shape }
+function clearTags = <Item: Tagged>(item: Item) mutates item => { item.tags.clear() }
+function main = () throws IndexError => {
+	mutable holder = Holder { shape = Shape.Circle { tags = ["a"] } }
+	if holder.shape is Shape.Circle {
+		use tag = try holder.shape.tags[0]
+		clearTags(holder.shape)
+		console.log(tag) -- error: REF001
+	}
+}
+try main()

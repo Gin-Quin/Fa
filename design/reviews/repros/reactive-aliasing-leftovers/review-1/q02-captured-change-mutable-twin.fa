@@ -1,0 +1,12 @@
+-- the `mutable` twin of q01's `wipeValues(short)`: a local function that
+-- changes a captured local while it loops over its parameter
+export function = () => {
+	mutable values = ["a long enough name to live on the heap", "another long enough name"]
+	function wipeValues = (list: Array<String>) => {
+		for name in list {
+			values.clear()
+			console.log(name)
+		}
+	}
+	wipeValues(values)
+}

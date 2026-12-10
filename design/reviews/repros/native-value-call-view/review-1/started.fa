@@ -1,0 +1,36 @@
+type Lists = { text: Array<Integer>, other: Array<Integer> }
+type Named = { text: Array<Integer>, other: Array<Integer>, name: String }
+type Later = async (item: Lists) => Integer mutates item
+
+async function later = (item: Lists): Integer mutates item => {
+	item.text = [1, 2]
+	await Task.yield()
+	item.other = [3, 4, 5]
+	item.text.length + item.other.length
+}
+
+async function direct = () => {
+	mutable named = Named { text = [], other = [], name = "direct" }
+	let task = start later(named)
+	let total = await task
+	console.log("direct", total, named.text.length, named.other.length, named.name)
+}
+
+async function throughValue = (callback: Later) => {
+	mutable named = Named { text = [], other = [], name = "value" }
+	let task = start callback(named)
+	let total = await task
+	console.log("value", total, named.text.length, named.other.length, named.name)
+}
+
+async function awaitedValue = (callback: Later) => {
+	mutable named = Named { text = [], other = [], name = "awaited" }
+	let total = await callback(named)
+	console.log("awaited", total, named.text.length, named.other.length, named.name)
+}
+
+export async function = () => {
+	await direct()
+	await throughValue(later)
+	await awaitedValue(later)
+}

@@ -1,3 +1,4 @@
+-- refused: REF008
 type Node = { value: Integer }
 async function add = (pool: GrowingPool<Node>): Node in pool mutates pool.size => pool.add({ value = 4 })
 async function main = () => {

@@ -1,0 +1,13 @@
+-- `try text?.codeUnitAt(index)`: the base requires the `try` and every
+-- engine reports the error; the head warns that the `try` is useless.
+function chained = (text: String?, index: Integer): Integer throws IndexError => {
+	(try text?.codeUnitAt(index)) ?? 0
+}
+function proven = (text: String?, index: Integer): Integer => {
+	if text is not none and index >= 0 and index < text.length {
+		return text.codeUnitAt(index)
+	}
+	0
+}
+console.log(try chained("ab", 1), proven("ab", 1), proven("ab", 9))
+console.log(chained("ab", 9) catch error => 7)

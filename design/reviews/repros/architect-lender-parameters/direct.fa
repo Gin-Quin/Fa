@@ -1,0 +1,24 @@
+-- refused: REF013
+-- The entry function itself lends: no `start` of the lender.
+use { sleep } = std.time
+
+mutable names = ["a long enough name to live on the heap", "second one, long enough for the heap too"]
+
+async function clearLater = () mutates names => {
+	await sleep(1)
+	names.clear()
+}
+
+async function each = (list: Array<String>) => {
+	for name in list {
+		await sleep(5)
+		console.log("name {name.length}")
+	}
+}
+
+export async function = () => {
+	let second = start clearLater()
+	await each(names)
+	await second
+	console.log("done")
+}

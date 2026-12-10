@@ -1,0 +1,39 @@
+-- temporary recursive edges converted to their value, and used after
+type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+type Chain = { item: Resource, next: Chain? }
+function chain = (number: Integer): Chain => Chain { item = Resource { value = number }, next = Chain { item = Resource { value = number + 1 }, next = none } }
+function tailOf = (number: Integer): Chain? => {
+	let head = chain(number)
+	let tail = head.next
+	if tail is not none { return tail }
+	return none
+}
+function show = (given: Chain): Integer => given.item.value
+function orElse = (number: Integer): Chain => tailOf(number) ?? chain(number + 100)
+do {
+	console.log("chained", tailOf(10)?.item.value)
+	console.log("shown", show(tailOf(20) ?? chain(25)))
+	let third = orElse(30)
+	console.log("or else", third.item.value)
+	let fourth = orElse(-40)
+	console.log("or else", fourth.item.value)
+	when tailOf(50) is {
+		none => console.log("none")
+		Chain as found => console.log("found", found.item.value)
+	}
+	console.log("field", chain(60).next?.item.value)
+	mutable chains: Array<Chain> = []
+	let head = chain(80)
+	let tail = head.next
+	if tail is not none {
+		console.log("before", tail.item.value)
+		chains.push(tail)
+	}
+	console.log("chains", chains.length)
+	mutable optionals: Array<Chain?> = []
+	let other = tailOf(90)
+	optionals.push(other)
+	optionals.push(tailOf(95))
+	console.log("optionals", optionals.length)
+	console.log("end")
+}

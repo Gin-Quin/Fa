@@ -1,0 +1,21 @@
+-- cancelling one field's task must not end the borrow of the other one
+type Pair = { first: Task<Integer>, second: Task<Integer> }
+
+async function count = (values: Array<Integer>): Integer => {
+	await Task.yield()
+	values.length
+}
+
+function spawnPair = (values: Array<Integer>): Pair =>
+	Pair { first = start count(values), second = start count(values) }
+
+async function main = (): Integer => {
+	mutable values = [1, 2, 3]
+	let pair = spawnPair(values)
+	pair.first.cancel()
+	values.push(4) -- expected: REF013, `pair.second` still reads `values`
+	let second = pair.second
+	await second catch _error => -1
+}
+
+console.log(await main())

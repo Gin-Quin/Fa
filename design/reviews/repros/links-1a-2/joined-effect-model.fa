@@ -1,3 +1,4 @@
+-- refused: REF001
 -- Expected: REF001 on `kept`: after the join, `owner` may designate `model.b`, so `clear(owner)` may clear it.
 type Model = { a: Array<Integer>, b: Array<Integer> }
 function clear = (values: Array<Integer>) mutates values => values.clear()

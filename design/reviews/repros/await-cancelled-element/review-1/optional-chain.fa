@@ -1,0 +1,28 @@
+-- cancelled through `?.` on an optional local, and through a reference to
+-- a plain local
+use { sleep } = std.time
+
+async function work = (): Integer => {
+	await sleep(1)
+	1
+}
+
+async function optionalLocal = (): Integer => {
+	mutable current: Task<Integer>? = start work()
+	current?.cancel()
+	let task = current
+	if task is not none {
+		return await task catch _error => -1
+	}
+	0
+}
+
+async function referenced = (): Integer => {
+	let task = start work()
+	use alias = task
+	alias.cancel()
+	await task catch _error => -1
+}
+
+console.log(await optionalLocal())
+console.log(await referenced())

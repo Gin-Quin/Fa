@@ -1,0 +1,38 @@
+-- refused: REF013
+use { sleep } = std.time
+
+async function upload = (values: Array<Integer>): Integer => {
+	await sleep(1)
+	values.length
+}
+
+async function plain = (): Integer => {
+	mutable values = [1, 2, 3]
+	let task = start upload(values)
+	let count = await task
+	values.push(4)
+	count + values.length
+}
+
+async function withCatch = (flag: Boolean): Integer => {
+	mutable values = [1, 2, 3]
+	let task = start upload(values)
+	if flag {
+		console.log("flag")
+	}
+	let count = await task catch _error => -1
+	values.push(4)
+	count + values.length
+}
+
+async function withTry = (flag: Boolean): Integer throws Cancelled => {
+	mutable values = [1, 2, 3]
+	let task = start upload(values)
+	let count = try await task
+	values.push(4)
+	count + values.length
+}
+
+console.log(await plain())
+console.log(await withCatch(false))
+console.log(await withTry(false) catch _error => -1)

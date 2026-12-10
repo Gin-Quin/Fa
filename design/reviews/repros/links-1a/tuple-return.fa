@@ -1,3 +1,4 @@
+-- refused: REF010
 type Node = { value: Integer }
 mutable nodes: GrowingPool<Node> = []
 function pair = (n: Node in nodes): (Node in nodes, Integer) => (n, 1)

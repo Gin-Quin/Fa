@@ -1,0 +1,8 @@
+type Reader = () => String
+type Counter = () => Integer
+type Box = { name: String }
+function make = (): Reader => {
+ let holder = Box { name = "local" }
+ when holder is { Box as { name } => () => name }
+}
+console.log(make()())

@@ -1,0 +1,33 @@
+-- the temporaries of the head of a `while let` when the loop ends at `none`
+function make = (count: Integer): Array<String> => {
+	mutable items: Array<String> = []
+	for index in 0..count {
+		items.push("item {index} ".repeat(6))
+	}
+	items
+}
+
+function label = (): String => "label ".repeat(8)
+
+function ended = () => {
+	mutable rounds = 0
+	while let text = make(2 - rounds).pop() {
+		rounds += text.length
+		if rounds > 200 { break }
+	}
+	console.log("ended {rounds}")
+}
+
+function lookedUp = () => {
+	mutable map: Map<String, String> = []
+	map["label label label label label label label label "] = "found ".repeat(8)
+	mutable rounds = 0
+	while let text = map.get(label() + "x".repeat(rounds)) {
+		rounds += 1
+		console.log("lookedUp {text.length}")
+	}
+	console.log("lookedUp {rounds}")
+}
+
+ended()
+lookedUp()

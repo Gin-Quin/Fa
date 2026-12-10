@@ -981,21 +981,29 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		position: usize,
 		repr: Repr,
 	) -> (Repr, bool) {
-		let (repr, nullable) = match repr {
+		let (place, nullable) = match repr {
 			Repr::Optional(element) if self.explicit_reference_parameter(info.ty, position) => {
 				(element.repr(), true)
 			}
 			repr => (repr, false),
 		};
 		let Some(sig) = info.sig else {
-			return (repr, nullable);
+			return (place, nullable);
 		};
 		let params = self.types().params(self.types().sig(sig).params);
 		let Some(path) = params.get(position).and_then(|param| param.reference) else {
-			return (repr, nullable);
+			return (place, nullable);
 		};
 		let roots: Vec<_> = params.iter().map(|param| param.ty).collect();
-		(self.reference_item_repr(path, &roots, repr), nullable)
+		// optional items keep their complete stored layout (a tag and a payload)
+		let optional_items = self
+			.reference_owner_type(path, &roots)
+			.is_some_and(|owner| {
+				matches!(self.types().kind(owner), TypeKind::Collection(_, item, _)
+				if matches!(self.repr_of(item, 0), Ok(Repr::Optional(_))))
+			});
+		let place = if optional_items { repr } else { place };
+		(self.reference_item_repr(path, &roots, place), nullable)
 	}
 
 	/// The layout of the place of an element of `collection`: its item, or

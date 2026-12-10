@@ -24,7 +24,6 @@ function isOdd = (count: Integer): Boolean => {
 console.log(even(3))
 console.log(oddFirst(2))
 console.log(isEven(4))
--- prints:
--- 1
--- 2
--- true
+-- prints: 1
+-- prints: 2
+-- prints: true

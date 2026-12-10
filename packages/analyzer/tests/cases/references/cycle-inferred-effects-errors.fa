@@ -38,3 +38,12 @@ function oddTaskFirst = (count: Integer): Task<Void> mutates total => {
 	task
 }
 function evenTaskAfter = (count: Integer): Task<Void> => if count == 0 { start increment() } else { oddTaskFirst(count - 1) }
+-- local functions: each diagnostic once, though `evenLocal` is walked again
+function outer = (): Integer mutates total => {
+	function evenLocal = (count: Integer): Integer => if count == 0 { bump() } else { oddLocal(count - 1) } -- error: FN015
+	function oddLocal = (count: Integer): Integer => {
+		let result = evenLocal(count) -- error: EFF001
+		result
+	}
+	evenLocal(3)
+}

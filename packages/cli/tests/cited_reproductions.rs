@@ -1,8 +1,9 @@
 //! Every program `design/todo.md` cites under `design/reviews/repros/` exists
 //! and passes `fa check`, unless its first line says `-- refused: <code>`:
 //! then `fa check` reports that code. A cited folder is checked as a package
-//! when it has `package.fa`, through its `main.fa`, else file by file; a cited
-//! file other than `.fa` (a generator) only has to exist.
+//! when it has `package.fa`, through its `main.fa`, else file by file and
+//! subfolder by subfolder; a cited file other than `.fa` (a generator) only
+//! has to exist.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -35,13 +36,18 @@ fn programs(path: &Path) -> Vec<PathBuf> {
 	if path.join("main.fa").exists() {
 		return vec![path.join("main.fa")];
 	}
-	let mut files: Vec<PathBuf> = fs::read_dir(path)
+	let mut entries: Vec<PathBuf> = fs::read_dir(path)
 		.unwrap()
 		.map(|entry| entry.unwrap().path())
-		.filter(|file| file.extension().is_some_and(|extension| extension == "fa"))
 		.collect();
-	files.sort();
-	files
+	entries.sort();
+	entries
+		.iter()
+		.filter(|entry| {
+			entry.is_dir() || entry.extension().is_some_and(|extension| extension == "fa")
+		})
+		.flat_map(|entry| programs(entry))
+		.collect()
 }
 
 /// What is wrong with one program, if anything.

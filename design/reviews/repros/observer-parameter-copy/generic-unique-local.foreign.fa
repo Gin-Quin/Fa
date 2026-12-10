@@ -1,0 +1,16 @@
+-- the same with a `mutable` local of a generic type instantiated with a
+-- unique type (to tell whether the divergence is the branch's)
+type Handle = {
+	value: Integer
+	function destroy = (self) => {}
+}
+function observe = <Item>(make: () => Item): String => {
+	mutable local: Array<Item> = [make()]
+	derived size = local.length
+	local.clear()
+	"{size}"
+}
+export function = () => {
+	console.log("unique generic local: {observe(() => Handle { value = 1 })}")
+	console.log("integer generic local: {observe(() => 1)}")
+}

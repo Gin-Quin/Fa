@@ -1,0 +1,9 @@
+-- a derived value over a `mutates` parameter in a function of another
+-- file, given a plain and a `state` value (decided: after `1 / 2`,
+-- before `1 1 / 1 2`)
+mutable a = [0]
+state ra = [0]
+mutable b = [0]
+state rb = [0]
+console.log("after: {readAfter(a)} / {readAfter(ra)}")
+

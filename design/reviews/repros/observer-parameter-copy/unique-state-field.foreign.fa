@@ -1,0 +1,22 @@
+-- refused: REA002
+-- a unique value read by a derived value only for its `state` field: the
+-- observer refers to it and tracks the field, no copy is needed
+type Handle = {
+	state value: Integer
+	function destroy = (self) => {}
+}
+function observe = (handle: Handle): String mutates handle => {
+	derived double = handle.value * 2
+	let before = double
+	handle.value = 5
+	"{before} {double}"
+}
+export function = () => {
+	mutable plain = Handle { value = 1 }
+	console.log(observe(plain))
+	mutable local = Handle { value = 1 }
+	derived double = local.value * 2
+	let before = double
+	local.value = 5
+	console.log("{before} {double}")
+}

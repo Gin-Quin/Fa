@@ -961,8 +961,9 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			}
 		}
 		for (index, param) in params.iter().enumerate() {
-			// a function value's thunk gives a value it changes in a slot that
-			// dies with its call (`async_value_entry`): the task copies it
+			// a value it changes that isn't a borrowed aggregate (a handle): a
+			// detached call's slot, or a thunk's, which dies with its call
+			// (`async_value_entry`): the task copies it
 			let thunk_slot = self.thunk_slot(function, index);
 			if by_pointer.get(index) == Some(&true)
 				&& let Some(&source) = self.slots.get(&param.symbol)

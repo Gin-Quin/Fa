@@ -1,0 +1,5 @@
+export type<Item> = {
+	items: Array<Item>
+
+	function put = (self, item: Item): Void mutates self => self.items.push(item)
+}

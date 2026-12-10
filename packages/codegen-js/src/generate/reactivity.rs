@@ -27,7 +27,7 @@
 
 use std::collections::HashSet;
 
-use fa_analyzer::analysis::{Argument, Callee, ReactivePlace, ReactiveRoot, ReactiveStep};
+use fa_analyzer::analysis::{Callee, ReactivePlace, ReactiveRoot, ReactiveStep};
 use fa_analyzer::ids::{NodeId, SymbolId};
 use fa_analyzer::symbols::{Resolution, SymbolKind};
 use fa_analyzer::syntax::{self, View};
@@ -50,13 +50,6 @@ impl Generator<'_> {
 			let Callee::Function(declaration) = info.callee else {
 				continue;
 			};
-			if info
-				.arguments
-				.iter()
-				.any(|argument| matches!(argument, Argument::Receiver(_)))
-			{
-				continue;
-			}
 			let plain = matches!(
 				self.view(declaration),
 				View::Function { .. } | View::ExportFunction { .. }

@@ -541,6 +541,33 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		})
 	}
 
+	/// The captures whose sources a borrowed environment holds after them:
+	/// the parameters of a function that may receive reactive places.
+	pub(crate) fn captured_sources(&mut self, captures: &[SymbolId]) -> Vec<SymbolId> {
+		let filter = |symbol: &SymbolId| {
+			let data = self.analysis.symbols.symbol(*symbol);
+			let parameter = matches!(
+				data.kind,
+				SymbolKind::Parameter { .. } | SymbolKind::SelfParameter
+			);
+			let scope = data.scope;
+			parameter
+				&& self
+					.owner_of_scope(scope)
+					.is_some_and(|owner| self.reactive_callee(owner))
+		};
+		captures.iter().copied().filter(filter).collect()
+	}
+
+	/// A slot holding no source, for a captured parameter whose source this
+	/// function doesn't have.
+	pub(crate) fn null_source_slot(&mut self) -> Result<PointerValue<'ctx>, Error> {
+		let slot = self.alloca_type(self.pointer_type().into(), "no_source")?;
+		self.builder
+			.build_store(slot, self.pointer_type().const_null())?;
+		Ok(slot)
+	}
+
 	/// Before a call of a function that may receive reactive places: the
 	/// source of each argument's place (null for a plain one).
 	pub(crate) fn pass_argument_sources(
@@ -580,8 +607,6 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		declaration: NodeId,
 		params: &[SymbolId],
 	) -> Result<(), Error> {
-		// the slots of another function's locals are not this one's
-		self.param_sources.clear();
 		if !self.reactive_callee(declaration) {
 			return Ok(());
 		}

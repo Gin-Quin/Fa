@@ -2064,6 +2064,8 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 			});
 			self.frame_mut().collection_result_root = Some(info.body);
 		}
+		// the slots of another function's locals are not this one's
+		self.param_sources.clear();
 		let mut saved = Vec::new();
 		if lambda && !captures.is_empty() {
 			let environment = value

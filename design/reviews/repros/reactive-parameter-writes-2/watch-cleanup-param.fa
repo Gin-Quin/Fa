@@ -1,0 +1,18 @@
+-- a watch block's cleanup (a copying closure) reading a parameter of a
+-- function that receives a `state` value
+async function observe = (value: Array<Integer>): Void mutates value => {
+	watch {
+		console.log("watch {value.length}")
+		() => console.log("cleanup {value.length}")
+	}
+	value.push(2)
+	await Task.yield()
+}
+
+async function exercise = (): String => {
+	state input = [1]
+	await observe(input)
+	"{input.length}"
+}
+
+console.log(await exercise())

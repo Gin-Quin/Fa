@@ -1,0 +1,7 @@
+export type = {
+	items: Array<Integer>
+
+	function add = (self, extra: Integer): Void mutates self => self.items.push(extra)
+
+	function size = (self): Integer => self.items.length
+}

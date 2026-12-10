@@ -413,7 +413,6 @@ mod with_llvm {
 		});
 		let limit = limit.unwrap_or_else(time_limit);
 		let started = std::time::Instant::now();
-		let mut poll = std::time::Duration::from_micros(200);
 		let status = loop {
 			match child.try_wait() {
 				Ok(Some(status)) => break status,
@@ -428,10 +427,7 @@ mod with_llvm {
 						printed.lines().collect::<Vec<_>>()
 					));
 				}
-				Ok(None) => {
-					std::thread::sleep(poll);
-					poll = (poll * 2).min(std::time::Duration::from_millis(5));
-				}
+				Ok(None) => std::thread::sleep(std::time::Duration::from_millis(5)),
 				Err(error) => return Err(format!("does not run: {error}")),
 			}
 		};

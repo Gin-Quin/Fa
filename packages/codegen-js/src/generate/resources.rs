@@ -152,8 +152,14 @@ impl Generator<'_> {
 		let TypeKind::Collection(_, item, _) = self.types.kind(self.receiver_type(callee)) else {
 			return None;
 		};
-		self.drop_function(item).or_else(|| {
-			self.contains_task(item)
+		self.owned_drop(item)
+	}
+
+	/// The drop of a value its owner lets go (removed, discarded, replaced):
+	/// its type's drop function, else `faDropTasks` when it holds a task.
+	pub(crate) fn owned_drop(&mut self, ty: TypeId) -> Option<String> {
+		self.drop_function(ty).or_else(|| {
+			self.contains_task(ty)
 				.then(|| self.helper("faDropTasks").to_string())
 		})
 	}

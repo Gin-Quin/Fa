@@ -56,9 +56,25 @@ async function kinds = () => {
 	await sleep(40)
 	console.log("after {after()} {pick(1)}")
 }
+-- a function declared in a called one stays there (review 1)
+async function nested = () => {
+	mutable total = 1
+	function outer = (label: String): String => {
+		function helper = (): String => "{label}{total}"
+		helper()
+	}
+	start do {
+		await sleep(2)
+		let helper = "block"
+		console.log("{helper} {outer("h")}")
+	}
+	total = 5
+	await sleep(6)
+}
 console.log(await later())
 blocking()
 await kinds()
+await nested()
 -- prints: direct t5
 -- prints: block t2
 -- prints: nested t3 t3
@@ -67,3 +83,4 @@ await kinds()
 -- prints: inside a1 ia1
 -- prints: kinds 7-10 x-10 10 12
 -- prints: after a30 1-20
+-- prints: block h1

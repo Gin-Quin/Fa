@@ -1207,13 +1207,12 @@ impl Generator<'_> {
 		js::call(helper, &[body])
 	}
 
-	/// The local functions declared outside a detached block that it calls (through one another
+	/// The local functions visible from a detached block that it calls (through one another
 	/// too) and that read its copies `copied`: declared again in its task, they read the copies.
 	fn functions_reading(&self, block: NodeId, copied: &[SymbolId]) -> Vec<NodeId> {
 		if copied.is_empty() {
 			return Vec::new();
 		}
-		let span = self.tree.span(block.index());
 		let mut found = Vec::new();
 		let mut pending = vec![block];
 		while let Some(node) = pending.pop() {
@@ -1225,9 +1224,10 @@ impl Generator<'_> {
 			if let Some(info) = self.analysis.function(declaration)
 				&& !self.analysis.escapes.contains(&info.lambda)
 				&& info.captures.iter().any(|capture| copied.contains(capture))
-				&& !(span.start..span.end).contains(&self.tree.span(declaration.index()).start)
-				&& !found.contains(&declaration)
-			{
+				&& [block].iter().chain(&found).all(|outer| {
+					let span = self.tree.span(outer.index());
+					!(span.start..span.end).contains(&self.tree.span(declaration.index()).start)
+				}) {
 				found.push(declaration);
 				pending.push(declaration);
 			}

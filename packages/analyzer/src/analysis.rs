@@ -2016,7 +2016,8 @@ impl Analysis {
 		call
 	}
 
-	fn ungroup(tree: &fa_parser::TypedSyntaxTree, mut node: NodeId) -> NodeId {
+	/// A node without its parentheses.
+	pub fn ungroup(tree: &fa_parser::TypedSyntaxTree, mut node: NodeId) -> NodeId {
 		while let crate::syntax::View::Group(inner) = crate::syntax::view(tree, node) {
 			node = inner;
 		}

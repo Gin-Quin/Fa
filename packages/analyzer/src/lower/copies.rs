@@ -214,7 +214,8 @@ pub fn is_temporary(
 			&& results.all(|input| is_temporary(tree, analysis, types, input));
 	}
 	match syntax::view(tree, n) {
-		View::Await(inner) => !returns_reference(tree, analysis, types, inner),
+		View::Await(inner) => !matches!(syntax::view(tree, Analysis::ungroup(tree, inner)),
+			View::Call { callee, .. } if returns_reference(analysis, types, callee)),
 		View::Call { callee, .. } => match analysis.call(n).map(|call| call.callee) {
 			Some(Callee::Builtin(id)) => {
 				let path = crate::builtins::get(id).path;
@@ -226,7 +227,7 @@ pub fn is_temporary(
 					|| matches!(path, "Iterator#toArray" | "Iterator#find")
 			}
 			Some(Callee::Conversion(_)) | None => false,
-			Some(_) => !returns_reference(tree, analysis, types, n),
+			Some(_) => !returns_reference(analysis, types, callee),
 		},
 		View::TypedObject { .. }
 		| View::Object { .. }
@@ -236,19 +237,10 @@ pub fn is_temporary(
 	}
 }
 
-/// Whether an operand, in parentheses or not, is a call returning a reference.
-fn returns_reference(
-	tree: &TypedSyntaxTree,
-	analysis: &Analysis,
-	types: &TypeStore,
-	n: NodeId,
-) -> bool {
-	match syntax::view(tree, n) {
-		View::Group(inner) => returns_reference(tree, analysis, types, inner),
-		View::Call { callee, .. } => matches!(types.kind(analysis.type_of(callee)),
-			TypeKind::Function(signature) if types.sig(signature).reference.is_some()),
-		_ => false,
-	}
+/// Whether a callee's function type returns a reference.
+fn returns_reference(analysis: &Analysis, types: &TypeStore, callee: NodeId) -> bool {
+	matches!(types.kind(analysis.type_of(callee)),
+		TypeKind::Function(signature) if types.sig(signature).reference.is_some())
 }
 
 /// Whether the values of an iterator are those a `map` of its chain makes,

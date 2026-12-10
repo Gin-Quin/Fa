@@ -1,6 +1,7 @@
--- A `watch` block may write a module-level value: a flush point forgets its
--- facts, a `watch` block refers to it (it doesn't copy it), and declaring a
--- block that writes it is a flush point (the block runs at once).
+-- A `watch` block may write a module-level value: a wait forgets its facts
+-- (the pending blocks run there, not after the write), a `watch` block
+-- refers to it (it doesn't copy it), and declaring a block that writes it is
+-- a flush point (the block runs at once).
 mutable label: String? = "a label"
 state trigger = 0
 watch {
@@ -8,12 +9,14 @@ watch {
 		label = none
 	}
 }
-export function = () => {
+export async function = () => {
 	if label == none {
 		return
 	}
 	console.log("label {label.length}")
 	trigger = 1
+	console.log("label {label.length}")
+	await Task.yield()
 	console.log("label {label.length}") -- error: E-OPT-1
 }
 function observe = () => {

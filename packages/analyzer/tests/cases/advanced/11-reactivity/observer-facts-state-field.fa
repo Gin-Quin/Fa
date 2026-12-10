@@ -1,5 +1,5 @@
 -- Below a `state` field, a flush point forgets the facts too (here the
--- narrowing of `holder.current`); a statement that writes no reactive place
+-- narrowing of `holder.current`, at the wait after `trigger = 1`); a write
 -- keeps them.
 type Holder = {
 	label: String
@@ -8,12 +8,14 @@ type Holder = {
 mutable holder = Holder { label = "x", current = "current" }
 state trigger = 0
 watch { if trigger > 0 { holder.current = none } }
-export function = () => {
+export async function = () => {
 	if holder.current == none {
 		return
 	}
 	holder.label = "y"
 	console.log("current {holder.current.length}")
 	trigger = 1
+	console.log("current {holder.current.length}")
+	await Task.yield()
 	console.log("current {holder.current.length}") -- error: E-OPT-1
 }

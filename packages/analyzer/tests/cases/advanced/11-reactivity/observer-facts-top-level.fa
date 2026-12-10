@@ -1,6 +1,5 @@
--- At the top level, each statement that writes a reactive place is a flush
--- point (the assignment of `names` too: a block may clear it); inside the
--- block of an `if`, only the `if` is.
+-- At the top level too, a statement that writes a reactive place is no
+-- flush point: the pending blocks run at the wait.
 state names = ["a long enough name to live on the heap", "second"]
 state trigger = 0
 watch {
@@ -15,4 +14,6 @@ if names.length > 1 {
 	console.log("second {names[1]}")
 }
 trigger = 2
+console.log("first {names[0].length}")
+await Task.yield()
 console.log("first {names[0].length}") -- error: E-ERR-3

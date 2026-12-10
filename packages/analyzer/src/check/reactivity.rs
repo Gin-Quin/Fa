@@ -5,7 +5,7 @@
 //! In the walk:
 //!
 //! - the facts of a reactive place end at each flush point
-//!   ([`Walker::after_statement`]); a `derived` value is read-only
+//!   ([`Walker::flush_point`]); a `derived` value is read-only
 //!   (`REA010`) and hoisted, so that a cycle is reported as such;
 //! - the value of a `derived` declaration and the body of a `watch` block
 //!   are walked as closures ([`ReactiveBody`]): they copy the locals they
@@ -207,21 +207,6 @@ impl Walker<'_> {
 		true
 	}
 
-	/// After a statement (`outer`: whether those around it write a reactive
-	/// place so far) that writes one, unless inside an `if` or a loop of its
-	/// body (the engines don't flush there): the pending blocks may run.
-	pub(crate) fn after_statement(&mut self, n: NodeId, outer: bool) {
-		let body = self.body.functions.last().map(|cx| self.span(cx.node));
-		let nested = (self.outer_statement.map(|around| self.span(around))).is_some_and(|around| {
-			body.is_none_or(|body| body.start < around.start && around.end <= body.end)
-		});
-		if self.reactive_written && !nested {
-			self.forget_reactive_facts(FLUSHED);
-			self.mark_flushed_references(n);
-		}
-		self.reactive_written |= outer;
-	}
-
 	/// A call `n` of a function that may declare a `watch` block (or whose
 	/// walk hasn't ended, in a file with a block inside a function): the block runs at once,
 	/// a flush point. A call of itself doesn't make a function a declarer.
@@ -264,15 +249,12 @@ impl Walker<'_> {
 		}
 		self.forget_reactive_facts(FLUSHED);
 		self.mark_flushed_references(n);
-		self.reactive_written = true;
 	}
 
-	/// A write of `place` (`record`): of a reactive place, it makes blocks
-	/// pending; through a parameter too, it changes the `derived` values.
+	/// A write of `place` (`record`) of a reactive place or through a
+	/// parameter changes the `derived` values.
 	pub(crate) fn note_reactive_write(&mut self, place: PlaceId) {
-		let kinds = self.place_kinds(place);
-		self.reactive_written |= kinds & REACTIVE != 0;
-		if self.derived_declared && kinds & (REACTIVE | PARAMETER) != 0 {
+		if self.derived_declared && self.place_kinds(place) & (REACTIVE | PARAMETER) != 0 {
 			self.forget_reactive_facts(DERIVED);
 		}
 	}

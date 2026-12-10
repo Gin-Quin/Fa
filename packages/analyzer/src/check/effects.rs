@@ -2227,12 +2227,14 @@ impl Walker<'_> {
 				&arguments,
 				receiver,
 			);
-			if let Callee::Function(declaration) = info.callee {
+			let declaration = match info.callee {
+				Callee::Function(declaration) => Some(declaration),
+				Callee::Value => Some(callee),
+				_ => None,
+			};
+			if let Some(declaration) = declaration {
 				let arguments = (&arguments[..], None);
 				self.check_module_read_aliasing(n, &name, declaration, &changed, arguments, false);
-			} else if info.callee == Callee::Value {
-				let arguments = (&arguments[..], None);
-				self.check_external_read_aliasing(n, callee, &name, &changed, arguments, false);
 			}
 		}
 		// the relation sides the changes also write (relations.rs, §8.6, D47)
@@ -2577,7 +2579,6 @@ impl Walker<'_> {
 		let mut callee_uses: Option<(Vec<PlaceId>, Option<NodeId>)> = None;
 		for &argument in &used {
 			let mut lambda = self.strip_groups(argument);
-			let mut given = lambda;
 			let named = matches!(self.view(lambda), View::Name(_));
 			// the captured places it changes: a literal's are recorded where
 			// it is created (`check_lambda`), a local function's by declaration
@@ -2591,7 +2592,7 @@ impl Walker<'_> {
 				&& let Some(function) = self.direct_function(symbol)
 				&& let Some(info) = self.a.functions.get(&function)
 			{
-				(lambda, given) = (info.lambda, function);
+				lambda = info.lambda;
 				changes = self
 					.closure_effects
 					.get(&function)
@@ -2602,11 +2603,13 @@ impl Walker<'_> {
 			}
 			// the code the call runs reaches what the call changes through
 			// an argument only through the parameter: what the function given
-			// uses can't overlap it (a function of another file: from its
-			// interface); the receiver is an argument
+			// uses can't overlap it (what the expression of a function value
+			// names); the receiver is an argument
 			let call = (arguments, receiver);
 			if !matches!(self.view(lambda), View::Lambda { .. }) {
-				self.check_external_read_aliasing(n, argument, callee, changed, call, true);
+				if let TypeKind::Function(_) = self.s.types.kind(self.type_of(argument)) {
+					self.check_module_read_aliasing(n, callee, argument, changed, call, true);
+				}
 				continue;
 			}
 			// what it changes can't overlap what the callee uses: the other
@@ -2657,7 +2660,7 @@ impl Walker<'_> {
 					self.defer_module_values_check(n, callee, declaration, site);
 				}
 			}
-			self.check_module_read_aliasing(n, callee, given, changed, call, true);
+			self.check_module_read_aliasing(n, callee, argument, changed, call, true);
 		}
 		for &(place, _, from) in changed {
 			for &argument in &used {
@@ -2976,10 +2979,17 @@ impl Walker<'_> {
 				Resolution::Local(symbol) => {
 					let data = self.a.symbols.symbol(symbol);
 					// a local that can designate changed storage counts like a
-					// `mutable` value; a `derived` value is read through what it
-					// reads: its declaration is walked
+					// `mutable` value; a `derived` value, or a `let` that holds a
+					// function, is read through what it reads: its declaration is walked
+					let holds_function = |ty| {
+						let kind = |part| matches!(self.s.types.kind(part), TypeKind::Function(_));
+						self.s
+							.types
+							.holds(ty, TypeFlags::empty(), &mut |part| kind(part))
+					};
 					let kind = match data.kind {
 						SymbolKind::Derived | SymbolKind::Function => SymbolKind::Function,
+						SymbolKind::Let if holds_function(data.ty) => SymbolKind::Function,
 						SymbolKind::Reactive
 						| SymbolKind::Mutable
 						| SymbolKind::Use
@@ -3121,27 +3131,6 @@ impl Walker<'_> {
 			})
 			.collect();
 		(!changed.is_empty()).then_some(changed)
-	}
-
-	/// [`Walker::check_module_read_aliasing`] for a function of another
-	/// file: the module-level `mutable` values its declaration uses, from
-	/// its file's interface (review finding 11).
-	fn check_external_read_aliasing(
-		&mut self,
-		n: NodeId,
-		callee: NodeId,
-		name: &str,
-		changed: &[(PlaceId, bool, Option<NodeId>)],
-		arguments: (&[Argument], Option<NodeId>),
-		given: bool,
-	) {
-		let Some(changed) = self.changed_arguments(changed, arguments) else {
-			return;
-		};
-		let read = self.external_module_values(callee);
-		if let Some(diagnostic) = self.read_aliasing(n, name, &changed, &read, given) {
-			self.report_flow(diagnostic);
-		}
 	}
 
 	/// The module-level `mutable` values a function of another file uses,

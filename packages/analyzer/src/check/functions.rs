@@ -552,6 +552,9 @@ impl Walker<'_> {
 			.map(|info| info.captures.clone())
 			.unwrap_or_default();
 		self.capture_in_enclosing_function(&captures);
+		for &symbol in &captures {
+			self.watch_reads_outer_reference(n, symbol);
+		}
 		// its writes of captured places happen where it is created: the facts
 		// of the written places go (effects.rs), the tasks it cancels may be
 		// cancelled (tasks.rs)

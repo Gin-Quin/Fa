@@ -2009,8 +2009,11 @@ impl Walker<'_> {
 
 	/// `REF023`: a `watch` block can't read a reference made outside it that
 	/// other code can invalidate before the block runs again. Whether it is one.
-	fn watch_reads_outer_reference(&mut self, n: NodeId, symbol: SymbolId) -> bool {
+	pub(super) fn watch_reads_outer_reference(&mut self, n: NodeId, symbol: SymbolId) -> bool {
 		let entry = self.a.symbols.symbol(symbol);
+		if entry.kind != SymbolKind::Use {
+			return false;
+		}
 		let declared = self.span(entry.decl_node);
 		let watch = self.body.functions.iter().find(|cx| {
 			let span = self.span(cx.node);
@@ -2020,7 +2023,7 @@ impl Walker<'_> {
 		let Some(watch) = watch.map(|cx| cx.node) else {
 			return false;
 		};
-		if entry.kind != SymbolKind::Use || !self.module_reference_invalidatable(symbol) {
+		if !self.module_reference_invalidatable(symbol) {
 			return false;
 		}
 		// a pool element: the block refers to it, and tracks its relation sides
@@ -2134,7 +2137,7 @@ impl Walker<'_> {
 					self.diagnostic(&crate::diagnostics::codes::advanced::MEM002, n, message);
 				self.report_flow(diagnostic);
 			}
-			if self.read_checks_validity(symbol) {
+			if self.read_checks_validity(symbol) && !self.watch_reads_outer_reference(n, symbol) {
 				self.check_reference_valid(n, symbol, Some(function));
 			}
 		}

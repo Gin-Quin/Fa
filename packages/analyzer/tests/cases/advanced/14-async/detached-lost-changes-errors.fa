@@ -63,6 +63,15 @@ async function letLocal = () => {
 	start bump(counter)                -- error: REF021
 	console.log(counter.value)
 }
+async function append = <T>(items: Array<T>, item: T) mutates items => {
+	await Task.yield()
+	items.push(item)
+}
+async function generic = <T>(item: T) => {
+	mutable items: Array<T> = [item]
+	start append(items, item)          -- error: REF021
+	console.log(items.length)
+}
 export async function = () => {
 	await local()
 }

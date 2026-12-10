@@ -3552,13 +3552,13 @@ impl Walker<'_> {
 
 	/// `REF021`: a detached `start` copies a place, losing changes (a unique value moves).
 	fn lost_by_detached_start(&mut self, call: NodeId, argument: NodeId, callee: &str) -> bool {
-		if matches!(self.view(self.strip_groups(argument)), View::Copy(_))
-			|| !matches!(
+		if !self.statement.is_some_and(|statement| {
+			matches!(self.view(statement), View::Start(operand) if self.strip_groups(operand) == call)
+		}) || matches!(self.view(self.strip_groups(argument)), View::Copy(_))
+			|| matches!(
 				self.s.types.ownership(self.type_of(argument)),
-				Ownership::Ordinary | Ownership::Structure
-			) || !self.statement.is_some_and(|statement| {
-				matches!(self.view(statement), View::Start(operand) if self.strip_groups(operand) == call)
-			}) {
+				Ownership::Unique | Ownership::SharedHandle | Ownership::Unresolved
+			) {
 			return false;
 		}
 		let text = self.tree.text(argument.index());

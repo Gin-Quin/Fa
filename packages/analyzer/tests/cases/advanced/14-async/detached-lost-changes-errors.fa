@@ -55,7 +55,7 @@ async function relay = (counter: Counter) mutates counter => {
 	start bump(counter)                -- error: REF021
 	await bump(counter)
 }
-async function moduleValue = () => {
+async function moduleValue = () mutates shared => {
 	start bump(shared)                 -- error: REF021
 }
 async function letLocal = () => {

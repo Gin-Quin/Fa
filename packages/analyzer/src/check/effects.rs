@@ -2155,9 +2155,12 @@ impl Walker<'_> {
 						if refused.contains(&base) {
 							continue;
 						}
-						if parameter && self.lost_by_detached_start(n, argument, &name) {
-							refused.push(base);
-							continue;
+						// reported once, and the change still counts for the caller
+						if parameter
+							&& !checked.contains(&base)
+							&& self.lost_by_detached_start(n, argument, &name)
+						{
+							checked.push(base);
 						}
 						if !checked.contains(&base) {
 							checked.push(base);
@@ -3554,7 +3557,8 @@ impl Walker<'_> {
 	fn lost_by_detached_start(&mut self, call: NodeId, argument: NodeId, callee: &str) -> bool {
 		if !self.statement.is_some_and(|statement| {
 			matches!(self.view(statement), View::Start(operand) if self.strip_groups(operand) == call)
-		}) || matches!(self.view(self.strip_groups(argument)), View::Copy(_))
+		}) || self.reference_argument(call).is_some() // `CONC017` alone
+			|| matches!(self.view(self.strip_groups(argument)), View::Copy(_))
 			|| matches!(
 				self.s.types.ownership(self.type_of(argument)),
 				Ownership::Unique | Ownership::SharedHandle | Ownership::Unresolved

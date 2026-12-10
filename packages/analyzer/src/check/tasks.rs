@@ -1744,7 +1744,8 @@ impl Walker<'_> {
 
 	/// Whether a place is below a module-level value of this file that only
 	/// the code of the top level changes: declared in the module's scope,
-	/// not exported, and named in no function, lambda, `start do` block or
+	/// not exported, not another file's (its proxy, `module_key`, or an
+	/// alias), and named in no function, lambda, `start do` block or
 	/// test of the file (`other_code_names`), so no other task can change it.
 	fn top_level_only(&self, place: PlaceId) -> bool {
 		let Some(symbol) = self.place_symbol(place) else {
@@ -1753,6 +1754,8 @@ impl Walker<'_> {
 		let data = self.a.symbols.symbol(symbol);
 		if self.a.symbols.scope(data.scope).kind != ScopeKind::Module
 			|| matches!(self.view(data.decl_node), View::ExportValue { .. })
+			|| self.modules.proxies.contains_key(&symbol)
+			|| self.modules.aliases.contains_key(&symbol)
 		{
 			return false;
 		}
@@ -1958,12 +1961,8 @@ impl Walker<'_> {
 	/// (`REF013`, once the blocks' effects are known), nor another task: a
 	/// module-level value that can change, unless the top level lends its own.
 	fn lend(&mut self, n: NodeId, place: PlaceId) {
-		// another file's value (its proxy, `module_key`) is never the top level's own
-		let imported = self.place_symbol(place).is_some_and(|symbol| {
-			self.modules.proxies.contains_key(&symbol) || self.modules.aliases.contains_key(&symbol)
-		});
-		let always = self.is_shared_place(place)
-			&& (imported || !(self.top_level() && self.top_level_only(place)));
+		let always =
+			self.is_shared_place(place) && !(self.top_level() && self.top_level_only(place));
 		if self.quiet == 0 && (always || self.place_kinds(place) & FLUSHED != 0) {
 			self.tasks.lent.push((n, place, always));
 		}

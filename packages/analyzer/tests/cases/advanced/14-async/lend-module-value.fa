@@ -54,6 +54,12 @@ start clearLater()
 await keep(local) -- error: REF013
 await keep(names) -- error: REF013
 await keep(store.names) -- error: REF013
+-- the back-edge of a loop of the top level lets another file's task run
+if names.length > 1 {
+	for round in 0..2 {
+		console.log("{round} {names[1].length}") -- error: E-ERR-3
+	}
+}
 -- file: store.fa
 use { sleep } = std.time
 export namespace = {

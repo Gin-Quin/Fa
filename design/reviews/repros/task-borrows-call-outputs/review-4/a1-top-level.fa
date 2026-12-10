@@ -1,3 +1,4 @@
+-- refused: E-ERR-3
 -- a task given to a function value from a block of the top level (no function
 -- around: `Exit::Kept` needs a function scope)
 use { Channel } = std.concurrency
@@ -15,5 +16,5 @@ do {
 let other = ["changed while the task runs ".repeat(4)]
 let task = await channel.receive()
 if task is not none {
-	console.log(await task catch _ => -1, other.length)
+	console.log(await task, other.length)
 }

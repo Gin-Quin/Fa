@@ -1,0 +1,41 @@
+# The rows of the call matrix that fail today: row, engine, the entry of design/todo.md.
+# Regenerate with FA_CALL_MATRIX_FULL=1 FA_UPDATE_CALL_MATRIX=1 (keeps the entries); review the diff.
+declared adapter detached-start variadic-mutates wider-object	check	todo: A function type whose `mutates` names its variadic parameter is `AN001`
+declared let detached-start mutates array	check	todo: A detached `start` given a place its function changes is not yet `REF021`
+declared let detached-start mutates object	check	todo: A detached `start` given a place its function changes is not yet `REF021`
+declared let kept-start variadic-mutates array	native	todo: Natively, a call through a function value whose type has a variadic parameter is refused
+declared let kept-start variadic-mutates array	native-freestanding	todo: Natively, a call through a function value whose type has a variadic parameter is refused
+declared let kept-start variadic-mutates array	wasm	todo: Natively, a call through a function value whose type has a variadic parameter is refused
+declared parameter await variadic-mutates optional	check	todo: A function type whose `mutates` names its variadic parameter is `AN001`
+declared parameter detached-start variadic-mutates state	check	todo: A function type whose `mutates` names its variadic parameter is `AN001`
+generic adapter detached-start mutates object	check	todo: A detached `start` given a place its function changes is not yet `REF021`
+generic adapter detached-start mutates state	check	todo: A detached `start` given a place its function changes is not yet `REF021`
+generic adapter start-do mutates state	native	todo: Natively, a `start do` block calling a function value given a changed `state` value fails LLVM's verifier
+generic adapter start-do mutates state	native-freestanding	todo: Natively, a `start do` block calling a function value given a changed `state` value fails LLVM's verifier
+generic adapter start-do mutates state	wasm	todo: Natively, a `start do` block calling a function value given a changed `state` value fails LLVM's verifier
+generic field kept-start variadic-mutates state	native	todo: Natively, a call through a function value whose type has a variadic parameter is refused
+generic field kept-start variadic-mutates state	native-freestanding	todo: Natively, a call through a function value whose type has a variadic parameter is refused
+generic field kept-start variadic-mutates state	wasm	todo: Natively, a call through a function value whose type has a variadic parameter is refused
+generic let detached-start variadic-mutates wider-object	check	todo: A detached `start` given a place its function changes is not yet `REF021`
+generic name detached-start variadic-mutates array	check	todo: A detached `start` given a place its function changes is not yet `REF021`
+generic parameter start-do variadic-mutates temporary	check	todo: A function type whose `mutates` names its variadic parameter is `AN001`
+lambda adapter detached-start variadic-mutates array	check	todo: A function type whose `mutates` names its variadic parameter is `AN001`
+lambda parameter await variadic-mutates state	check	todo: A function type whose `mutates` names its variadic parameter is `AN001`
+lambda parameter detached-start mutates wider-object	check	todo: A detached `start` given a place its function changes is not yet `REF021`
+lambda parameter detached-start variadic-mutates integer	check	todo: A function type whose `mutates` names its variadic parameter is `AN001`
+lambda parameter detached-start variadic-mutates object	check	todo: A function type whose `mutates` names its variadic parameter is `AN001`
+lambda parameter detached-start variadic-mutates state	check	todo: A function type whose `mutates` names its variadic parameter is `AN001`
+local adapter kept-start variadic-mutates integer	check	todo: A function type whose `mutates` names its variadic parameter is `AN001`
+local adapter plain variadic-mutates object	check	todo: A function type whose `mutates` names its variadic parameter is `AN001`
+local field detached-start mutates object	check	todo: A detached `start` given a place its function changes is not yet `REF021`
+local field detached-start mutates state	check	todo: A detached `start` given a place its function changes is not yet `REF021`
+local field detached-start variadic-mutates array	check	todo: A detached `start` given a place its function changes is not yet `REF021`
+local field detached-start variadic-mutates temporary	check	todo: A temporary given to a variadic `mutates` parameter is not `EF012`
+local field detached-start variadic-mutates wider-object	check	todo: A detached `start` given a place its function changes is not yet `REF021`
+local let detached-start mutates state	check	todo: A detached `start` given a place its function changes is not yet `REF021`
+local name plain read state	static	todo: Compile-time evaluation stops at a `state` local (`AN001`)
+local parameter detached-start variadic-mutates array	check	todo: A function type whose `mutates` names its variadic parameter is `AN001`
+method name detached-start mutates state	check	todo: A detached `start` given a place its function changes is not yet `REF021`
+method name detached-start variadic-mutates array	check	todo: A detached `start` given a place its function changes is not yet `REF021`
+method name detached-start variadic-mutates object	check	todo: A detached `start` given a place its function changes is not yet `REF021`
+method name detached-start variadic-mutates wider-object	check	todo: A detached `start` given a place its function changes is not yet `REF021`

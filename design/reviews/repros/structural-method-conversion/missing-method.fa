@@ -1,0 +1,4 @@
+type Named = { name: (self) => String }
+type Person = { first: String }
+function greet = (named: Named): String => named.name()
+console.log(greet(Person { first = "Ada" }))

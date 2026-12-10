@@ -1045,8 +1045,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		Ok(self.snapshot_parameter(source, views)?.0)
 	}
 
-	/// A union's box or a variadic array an adapter's task is given: its
-	/// own block when started (`own_block`).
+	/// A union's box an adapter's task is given: its own block when started
+	/// (`own_block`; a variadic call through a value isn't lowered).
 	pub(crate) fn adapter_block(&mut self, value: Val<'ctx>) -> Result<Val<'ctx>, Error> {
 		let mode = self.coroutine().expect("an adapter's task").mode;
 		let slot = self.alloca(value.repr, "given_block")?;

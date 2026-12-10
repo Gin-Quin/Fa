@@ -1,0 +1,59 @@
+-- An async lambda started through a function value and given a converted
+-- place reads its own view of it, at its first turn, and still changes the
+-- places it changes (its effects inferred)
+
+async function through = (callback: async (text: String?) => String): String => {
+	let texts = ["v0", "v1", "v2"]
+	mutable tasks: Array<Task<String>> = []
+	for index in 0..3 {
+		tasks.push(start callback(texts[index]))
+	}
+	"{await tasks.take(0)} {await tasks.take(0)} {await tasks.take(0)}"
+}
+let suffix = "s{1}"
+console.log(await through(async (text: String?): String => {
+	await Task.yield()
+	"{text ?? "none"}{suffix}"
+}))
+-- its parameter's type inferred
+console.log(await through(async (text) => {
+	await Task.yield()
+	"{text ?? "none"}"
+}))
+
+-- changing a parameter through a call or a method, lent a view for another
+type Counter = {
+	label: String,
+	count: Integer,
+	function grow = (self, by: Integer): Void mutates self => {
+		self.count += by
+	}
+}
+function add = (counter: Counter, by: Integer): Void mutates counter => {
+	counter.count += by
+}
+type Callback = async (counter: Counter, text: String?) => Void mutates counter
+async function counted = (callback: Callback): String => {
+	mutable counter = Counter { label = "c{1}", count = 1 }
+	let texts = ["a{1}", "bb{2}"]
+	mutable result = ""
+	for index in 0..2 {
+		let task = start callback(counter, texts[index])
+		await task
+		result += "{counter.count};"
+	}
+	result
+}
+console.log(await counted(async (counter, text) => {
+	await Task.yield()
+	add(counter, (text ?? "").length)
+}))
+console.log(await counted(async (counter, text) => {
+	await Task.yield()
+	counter.grow((text ?? "").length)
+}))
+
+-- prints: v0s1 v1s1 v2s1
+-- prints: v0 v1 v2
+-- prints: 3;6;
+-- prints: 3;6;

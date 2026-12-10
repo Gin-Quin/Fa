@@ -4,6 +4,8 @@
 -- changes to or from Bao, not when it changes between two others. The
 -- watches find their person themselves: a `watch` can't read a module-level
 -- reference into the pool (`REF023`), and deleting Cleo must not leave one.
+-- Each step waits, so that the blocks run per step; a reference into the
+-- pool doesn't live across a wait, so a step finds its elements.
 -- pending: a `watch` or `derived` does not subscribe to an element it reaches through a `find` (or an owner field of `town`): it doesn't run again when that element's reverse side changes (design/todo.md, "Reactivity through a found element")
 state town: Town = {}
 type Town = {
@@ -18,10 +20,33 @@ type Town = {
 		friendOf: Pool<in people->friends>
 	}
 }
+function link = (name: String, other: String, mentor: Boolean): Void mutates town => {
+	use person = town.people.find((found) => found.name == name)
+	use chosen = town.people.find((found) => found.name == other)
+	if person is none {
+		return
+	}
+	if chosen is none {
+		return
+	}
+	if mentor {
+		person.mentor = chosen
+	} else {
+		person.bestFriend = chosen
+	}
+}
+function leave = (): Void mutates town => {
+	use cleo = town.people.find((found) => found.name == "Cleo")
+	if cleo is not none {
+		town.people.delete(cleo) -- Dan's best friend becomes `none`, Ana's mentee too
+	}
+	console.log(town.people.find((found) => found.name == "Dan")?.bestFriend?.name ?? "none")
+}
 use ana = town.people.add({ name = "Ana" })
-use bao = town.people.add({ name = "Bao" })
-use cleo = town.people.add({ name = "Cleo" })
+town.people.add({ name = "Bao" })
+town.people.add({ name = "Cleo" })
 use dan = town.people.add({ name = "Dan" })
+dan.friends.add(ana)
 derived baoFans = town.people.find((person) => person.name == "Bao")?.bestFriendOf.size ?? 0
 watch {
 	console.log("bao {baoFans}")
@@ -41,18 +66,21 @@ watch {
 -- prints: cleo 0
 -- prints: ana mentors nobody
 -- prints: people 4
-dan.bestFriend = bao
+link("Dan", "Bao", false)
+await Task.yield()
 -- prints: bao 1
-dan.bestFriend = cleo
+link("Dan", "Cleo", false)
+await Task.yield()
 -- prints: bao 0
 -- prints: cleo 1
-bao.mentor = ana
+link("Bao", "Ana", true)
+await Task.yield()
 -- prints: ana mentors Bao
-cleo.mentor = ana -- one-to-one: `bao.mentor` becomes `none`
+link("Cleo", "Ana", true) -- one-to-one: Bao's mentor becomes `none`
+await Task.yield()
 -- prints: ana mentors Cleo
-dan.friends.add(ana)
-town.people.delete(cleo) -- `dan.bestFriend` becomes `none`, `ana.mentee` too
+leave()
+-- prints: none
 -- prints: cleo 0
 -- prints: ana mentors nobody
 -- prints: people 3
-console.log(dan.bestFriend?.name ?? "none") -- prints: none

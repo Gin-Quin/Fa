@@ -1,20 +1,36 @@
 -- A relation side read by a callback (the predicate of `find`) is tracked
 -- too: the derived value is computed again when a side it read changes.
+-- Each step waits, so that the `watch` block runs per step; a reference into
+-- the pool doesn't live across a wait, so a step finds its elements.
 state people: Pool<Person> = []
 type Person = {
 	name: String
 	bestFriend: (Person in people)?
 	bestFriendOf: Pool<people->bestFriend>
 }
-use ana = people.add({ name = "Ana" })
-use bao = people.add({ name = "Bao" })
+function befriend = (name: String, friend: String?): Void mutates people => {
+	use person = people.find((other) => other.name == name)
+	use chosen = people.find((other) => other.name == friend)
+	if person is none {
+		return
+	}
+	if chosen is none {
+		person.bestFriend = none
+	} else {
+		person.bestFriend = chosen
+	}
+}
+people.add({ name = "Ana" })
+people.add({ name = "Bao" })
 derived alone = people.find((person) => person.bestFriendOf.size == 0)?.name ?? "nobody"
 watch {
 	console.log("alone {alone}")
 }
 -- prints: alone Ana
-ana.bestFriend = bao -- Ana is still alone: the derived value is the same
-bao.bestFriend = ana
+befriend("Ana", "Bao") -- Ana is still alone: the derived value is the same
+await Task.yield()
+befriend("Bao", "Ana")
+await Task.yield()
 -- prints: alone nobody
-ana.bestFriend = none
+befriend("Ana", none)
 -- prints: alone Bao

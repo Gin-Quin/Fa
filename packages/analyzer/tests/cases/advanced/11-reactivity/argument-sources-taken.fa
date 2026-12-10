@@ -1,0 +1,48 @@
+-- a function given `state` values receives their sources from its caller
+-- and takes them as it starts: a call that gives it no source (a plain
+-- call from another file, a call through a function value) reads none an
+-- earlier call left, and notifies nobody (compiled per unit too)
+-- require-split: true
+-- file: application/main.fa
+function local = (bag: Bag): Void mutates bag => bag.items.push(1)
+
+function grow = (items: Array<Integer>): Void mutates items => items.push(1)
+
+export async function = () => {
+	state shown = Bag { items = [1] }
+	watch { console.log("watch {shown.items.length}") }
+	local(shown)
+	await Task.yield()
+	mutable plain = Bag { items = [] }
+	plain.add(2)
+	await Task.yield()
+	console.log("{plain.items.length} {Bag.selfTest()}")
+	state list = [1]
+	watch { console.log("list {list.length}") }
+	grow(list)
+	await Task.yield()
+	let through = grow
+	mutable other = [1]
+	through(other)
+	await Task.yield()
+	console.log("{list.length} {other.length}")
+}
+-- file: application/Bag.fa
+export type = {
+	items: Array<Integer>
+
+	function add = (self, extra: Integer): Void mutates self => self.items.push(extra)
+
+	-- gives `add` a `state` value: `add` takes its sources
+	function selfTest = (): Integer => {
+		state bag = Bag { items = [] }
+		bag.add(1)
+		bag.items.length
+	}
+}
+-- prints: watch 1
+-- prints: watch 2
+-- prints: 1 1
+-- prints: list 1
+-- prints: list 2
+-- prints: 2 2

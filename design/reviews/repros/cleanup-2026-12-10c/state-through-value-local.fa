@@ -1,0 +1,20 @@
+-- A `state` local given to a `mutates` parameter of a function called through a value
+-- (the module-level form is `REF013` since unknown-code-is-everything, 2026-12-10).
+type Callback = (items: Array<String>) => Integer mutates items
+function later = (items: Array<String>): Integer mutates items => {
+	items.push("b")
+	items.length
+}
+async function through = (callback: Callback, direct: Boolean) => {
+	state names = ["a"]
+	watch { console.log("names {names.length}") }
+	let length = if direct { later(names) } else { callback(names) }
+	console.log("after {length}")
+	await std.time.sleep(1)
+	console.log("waited")
+}
+export async function = () => {
+	await through(later, true)
+	await through(later, false)
+	console.log("end")
+}

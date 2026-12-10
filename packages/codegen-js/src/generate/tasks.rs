@@ -21,7 +21,7 @@
 use std::collections::{HashMap, HashSet};
 
 use fa_analyzer::analysis::{Argument, AsyncSummary, AwaitKind, Callee, NodeFlags, TargetSet};
-use fa_analyzer::ids::{NodeId, TypeId};
+use fa_analyzer::ids::{NodeId, SymbolId, TypeId};
 use fa_analyzer::symbols::Resolution;
 use fa_analyzer::syntax::View;
 use fa_analyzer::types::{TypeFlags, TypeKind};
@@ -1113,7 +1113,7 @@ impl Generator<'_> {
 					.filter_map(|&(node, _)| self.analysis.symbols.symbol_of_decl(node))
 					.collect();
 				let saved = self.copy_values(&symbols, true);
-				let task = self.start_block(n, block);
+				let task = self.start_block(n, block, &self.functions_reading(block, &symbols));
 				self.restore_captures(saved);
 				task
 			}
@@ -1207,22 +1207,49 @@ impl Generator<'_> {
 		js::call(helper, &[body])
 	}
 
+	/// The local functions a detached block calls, through one another too, declared
+	/// beside it (neither in it nor around it), that read its copies `copied`: declared
+	/// again in its task, they read the copies.
+	fn functions_reading(&self, block: NodeId, copied: &[SymbolId]) -> Vec<NodeId> {
+		let mut found = Vec::new();
+		let mut pending = vec![block];
+		while let Some(node) = pending.pop() {
+			pending.extend(fa_analyzer::syntax::children(self.tree, node));
+			let Resolution::Local(symbol) = self.analysis.resolution(node) else {
+				continue;
+			};
+			let declaration = self.analysis.symbols.symbol(symbol).decl_node;
+			let span = self.tree.span(declaration.index());
+			if let Some(info) = self.analysis.function(declaration)
+				&& !self.analysis.escapes.contains(&info.lambda)
+				&& info.captures.iter().any(|capture| copied.contains(capture))
+				&& [block].iter().chain(&found).all(|outer| {
+					let outer = self.tree.span(outer.index());
+					outer.end <= span.start || span.end <= outer.start
+				}) {
+				found.push(declaration);
+				pending.push(declaration);
+			}
+		}
+		found
+	}
+
 	/// `start do { … }`.
-	fn start_block(&mut self, n: NodeId, block: NodeId) -> Expr {
+	fn start_block(&mut self, n: NodeId, block: NodeId, functions: &[NodeId]) -> Expr {
 		match self.mode() {
 			Mode::Async { .. } => {
-				let body = self.task_body(n, block, Mode::Async { coop: true });
+				let body = self.task_body(n, block, functions, Mode::Async { coop: true });
 				let helper = self.helper("faStart");
 				js::call(helper, &["$task".to_string(), body])
 			}
 			Mode::Blocking => {
-				let body = self.task_body(n, block, Mode::Blocking);
+				let body = self.task_body(n, block, functions, Mode::Blocking);
 				let helper = self.helper("faFinished");
 				js::call(helper, &[body])
 			}
 			Mode::Dynamic => {
-				let asynchronous = self.task_body(n, block, Mode::Async { coop: true });
-				let blocking = self.task_body(n, block, Mode::Blocking);
+				let asynchronous = self.task_body(n, block, functions, Mode::Async { coop: true });
+				let blocking = self.task_body(n, block, functions, Mode::Blocking);
 				let helper = self.helper("faStartDynamic");
 				js::call(helper, &[asynchronous, blocking])
 			}
@@ -1230,7 +1257,7 @@ impl Generator<'_> {
 	}
 
 	/// The function running a `start do` block in a mode.
-	fn task_body(&mut self, n: NodeId, block: NodeId, mode: Mode) -> String {
+	fn task_body(&mut self, n: NodeId, block: NodeId, functions: &[NodeId], mode: Mode) -> String {
 		let indent = self.out.indentation();
 		let block = match self.view(block) {
 			View::Do(body) => body,
@@ -1245,6 +1272,9 @@ impl Generator<'_> {
 		let (lines, temps) = self.in_function(saved.unwrap_or(n), |g| {
 			g.fcx.mode = mode;
 			let saved = std::mem::replace(&mut g.out, Writer::at(indent + 1));
+			for &function in functions {
+				g.function_declaration(function);
+			}
 			match g.view(block) {
 				View::Block { statements } => {
 					let statements: Vec<NodeId> = statements.iter().collect();

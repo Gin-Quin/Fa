@@ -1,0 +1,29 @@
+-- A function of a recursion cycle that calls one whose effects are inferred declares them, whatever the order in which the functions are analyzed (cycle-effects, 2026-12-10)
+mutable total = 0
+function bump = (): Integer mutates total => {
+	total += 1
+	total
+}
+function even = (count: Integer): Integer => if count == 0 { bump() } else { odd(count - 1) }
+function odd = (count: Integer): Integer mutates total => {
+	let result = even(count)
+	result
+}
+function oddFirst = (count: Integer): Integer mutates total => {
+	let result = evenAfter(count)
+	result
+}
+function evenAfter = (count: Integer): Integer => if count == 0 { bump() } else { oddFirst(count - 1) }
+-- a cycle without effects
+function isEven = (count: Integer): Boolean => if count == 0 { true } else { isOdd(count - 1) }
+function isOdd = (count: Integer): Boolean => {
+	let result = if count == 0 { false } else { isEven(count - 1) }
+	result
+}
+-- `even` is analyzed first (called first), `oddFirst` before `evenAfter`
+console.log(even(3))
+console.log(oddFirst(2))
+console.log(isEven(4))
+-- prints: 1
+-- prints: 2
+-- prints: true

@@ -558,3 +558,12 @@ Wave L runs under the owner's answers of 2026-12-10: at most four agents, no fas
 - **Cleanup audit of 2026-12-10**: records, a fixture the formatter corpus refused on `main` (unseen because the benches' corpus test read the template's files: `bench-new.sh` now touches the test roots using `#[path]`), stale skips.
 
 Validated on `integrate/w` in the spare bench: 1,674 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green (13 minutes).
+
+## 2026-12-10, morning — Wave L: `integrate/x` (three landings and two decisions)
+
+- **Reactivity, per turn in the compiler (T2)**: the compiler forgets what it knows about reactive values only at an `await`; a function has the effects of the `watch` blocks it declares (decided by Fable: declaring a block is a call of its body, so a block-bodied `function` writes `mutates` for the module-level values its blocks change); the statement-end, call and declaration flush points are deleted (non-test sources +32 −105); a `derived` value declaring a block is `REA002`.
+- **Native tasks**: every started task given a converted place reads its own view (adapters, async lambdas, optional unions, generic instances, started blocks); an async function value gives a `mutates` parameter its own slot (a segmentation fault at 0x0 natively).
+- **Decided by Fable**: a call's changed places are reachable only through the parameter (`REF013` extended to the functions a call runs; closes the stale copy of written-back arguments; tasks exclusive-call-functions, then the variadic write-back, then exclusive-unknown-functions).
+- The merge brought one interaction: five fixtures of native-started-views-leftovers, written before the fresh-task rule, await tasks taken from an array (`E-ERR-3`): a `catch` added, the same output on Bun, native and wasm.
+
+Validated on `integrate/x` (at the native-state-through-value landing) in the spare bench: 1,675 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green.

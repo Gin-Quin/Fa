@@ -1894,6 +1894,12 @@ impl Walker<'_> {
 			if required {
 				self.report_detached_use(n, "a requirement".to_string(), GIVE_OWNED_VALUES);
 			}
+			// it owns values, never the starter's places (decisions.md)
+			if let Some(reference) = self.reference_argument(call) {
+				let what = format!("`{}` as a reference", self.tree.text(reference.index()));
+				let fix = "keep the task and await it, or declare the parameter without `in`";
+				self.report_detached_use(n, what, fix);
+			}
 			let mut values: Vec<NodeId> = arguments
 				.into_iter()
 				.map(|value| self.strip_groups(value))
@@ -1946,6 +1952,22 @@ impl Walker<'_> {
 		}
 		self.read_later(borrow.reads.iter().copied());
 		self.add_task(n, borrow);
+	}
+
+	/// The first argument of `call` given to a reference parameter (`in owner`).
+	fn reference_argument(&self, call: NodeId) -> Option<NodeId> {
+		let View::Call { callee, .. } = self.view(call) else {
+			return None;
+		};
+		let TypeKind::Function(sig) = self.s.types.kind(self.type_of(callee)) else {
+			return None;
+		};
+		let params = self.s.types.params(self.s.types.sig(sig).params);
+		let arguments = &self.a.calls.get(&call)?.arguments;
+		let skip = arguments.len().saturating_sub(params.len());
+		(params.iter().zip(&arguments[skip..]))
+			.filter(|(param, _)| param.reference.is_some())
+			.find_map(|(_, argument)| self.argument_values(argument).first().copied())
 	}
 
 	/// The values the arguments of `call` give.

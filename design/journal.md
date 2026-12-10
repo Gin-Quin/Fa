@@ -603,3 +603,11 @@ Validated on `integrate/aa` in the spare bench: 1,673 passed, 2 failed (the two 
 - A fixture's millisecond timers (`detached-block-calls-local-function.fa`) given a margin for a loaded machine.
 
 Validated on `integrate/ab` in the spare bench: 1,675 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green (13 minutes), the first validation with the script that fails on a failed step.
+
+## 2026-12-10, afternoon — Wave L: `integrate/ac` (two landings; the push and the machine's lock)
+
+- **Map values** (map-value-drops): an assignment to a key the map doesn't have drops nothing natively; an overwritten value is destroyed (or its task cancelled) on JavaScript as natively; the value `getOrInsert` doesn't keep is dropped on every engine.
+- **Detached starts, task 1 of Fable's rule** (detached-reference-parameters): a detached `start` giving an argument to a reference parameter (`x: T in owner`) is `CONC017`, variadic and function-value calls included; the native referent copy of native-detached-leftovers is deleted (a panic in its place never fired); no other tracked program refused.
+- **The owner, 2026-12-10**: `main` is pushed to GitHub after each landing (`design/agents/orchestrator.md`); one complete suite runs on the machine at a time (`flock fa-lead/tmp/gate.lock`, the engineers' gate and the validation), a drive having overheated under the processor load.
+
+Validated on `integrate/ac` in the spare bench under the lock: 1,675 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green (11 minutes).

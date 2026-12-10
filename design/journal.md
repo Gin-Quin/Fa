@@ -705,3 +705,13 @@ Validated on `integrate/al` (`5855b35d`) in the spare bench, the test steps unde
 - **Natively, integer members of two runtime kinds make a box** (native-integer-kinds-union): `repr_of` merged every integer member of a union into one integer, so `is Integer` against `is Large` (or `Int64 | String`) had nothing to compare; members of one kind still merge, and an `Int64` keeps its own box id (+39/−12: its review fixed a wrong answer the first form gave to `Int32 | Int64 | none`).
 
 Validated on `integrate/am` (`5e13595a`) in the spare bench, the test steps under the lock: 1,677 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green (22:29 to 23:06; the boundary step still asked for the lock and waited 12 minutes: it doesn't since G13).
+
+## 2026-12-10, night — Wave L: `integrate/an` (the cleanup audit 2026-12-10d, three landings, the gate)
+
+- **The cleanup audit 2026-12-10d** (records): D5 paid (a backend edit relinks the LLVM tests in 6.8 s instead of 157 s); the lock is saturated (a holder at each of 66 samples); the validation lost the lock between its steps; the reactive parameter grows by cases (A11). The lead did G13 (the validation's boundary step without the lock), G14 (one locked request for the heavy binaries, `engineer.md`) and G15 (`gate.sh` keeps a history in `fa-lead/logs/gate.log`).
+- **Natively, the temporaries of a `while let` head are dropped when the loop ends at `none`** (while-let-head-temporaries, +8 −1).
+- **A callee of another file given a reactive place notifies its observers** (reactive-other-file-callee, decided by Fable): the analyzer records the places of another file's callee's arguments, JavaScript exports the callee's reactive instance when the program has `state`, natively a program fact names the callees that take sources (+203 −76, above its +80 limit, accepted for three engines). It left a native cost in programs with `state` (a hot same-file call passing a parameter takes sources): the next design (A11, decided by Fable) removes it.
+- **The light suite leaves out the five heavy binaries by name** (light-suite-named, G16), and a complete run records the times of the binaries that ran only.
+- The IR oracle's manifest check no longer fails at random (a pipe under `pipefail`).
+
+Validated on `integrate/an` (`e63b7cb5`) in the spare bench, the test steps under the lock: 1,677 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green (23:32 to 23:43: the test step 9 minutes, the boundary step 1 minute without the lock).

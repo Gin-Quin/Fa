@@ -100,6 +100,13 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		// analyzed type or through a substituted shared type. Both must name
 		// the same runtime tag, including in a separately compiled unit.
 		let ty = self.shared_type(self.concrete_type(ty));
+		// A `Fields` value is boxed by its integer storage where its type
+		// isn't known (`canonical_type`): one id for both, which no union
+		// holds together (one member per runtime kind).
+		let ty = match self.is_fields(ty) {
+			true => self.canonical_type(self.fields_repr(ty)).expect("an integer"),
+			false => ty,
+		};
 		let mut ids = self.type_ids.borrow_mut();
 		let next = match self.is_split() {
 			true => self.stable_type_id(ty),

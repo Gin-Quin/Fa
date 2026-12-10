@@ -1,0 +1,37 @@
+-- `is` of a `Fields` member of an anonymous union (design/todo.md,
+-- "Natively, a `Fields` value in an anonymous union is not recognized by
+-- `is`"): a `Fields` value is boxed with the id of its integer storage, which
+-- the test compares; each branch reads the narrowed value.
+type Permissions = Fields { read, write, nested { admin, audit } }
+type Point = { x: Integer, label: String }
+
+function pick = (step: Integer): Permissions | String | Point => if step == 0 { Permissions.read } else if step == 1 {
+	"text"
+} else if step == 2 {
+	Point { x = step, label = "label" }
+} else {
+	Permissions { read, write }
+}
+
+function pickTwo = (step: Integer): Permissions | Point => if step == 0 { Permissions.write } else {
+	Point { x = step, label = "label" }
+}
+
+for step in 0..2 {
+	let member = pickTwo(step)
+	if member is Permissions {
+		console.log("permissions {Integer(member)}")
+	} else {
+		console.log("point {member.x} {member.label.length}")
+	}
+}
+for step in 0..4 {
+	let member = pick(step)
+	console.log(step, member is Permissions, member is Permissions | String, member is Permissions | Point, member is not Permissions | String)
+}
+-- prints: permissions 2
+-- prints: point 1 5
+-- prints: 0 true true true false
+-- prints: 1 false true false false
+-- prints: 2 false false true true
+-- prints: 3 true true true false

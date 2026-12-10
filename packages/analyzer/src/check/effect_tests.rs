@@ -116,7 +116,8 @@ fn block_bodies_declare_their_effects() {
 #[test]
 fn mutated_arguments_must_be_mutable() {
 	let source = "function add = (names: Array<String>) => names.push(\"x\")\nlet fixed = [\"a\"]\nadd(fixed)\nmutable open = [\"a\"]\nadd(open)\nfor name in [\"b\"] {\n\tadd([name])\n}\n";
-	assert_eq!(codes(source), ["EFF007"]);
+	// an array literal is a temporary: its change would be lost
+	assert_eq!(codes(source), ["EFF007", "EF012"]);
 }
 
 #[test]

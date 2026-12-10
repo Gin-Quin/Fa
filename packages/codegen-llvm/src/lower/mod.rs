@@ -3538,7 +3538,14 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 		if !matches!(current.repr, Repr::Optional(_)) {
 			return Err(self.unsupported(node.index(), "`while let` over this value"));
 		}
-		let present = self.present_or_exit(current, exit)?;
+		// at `none`, the loop ends after the drops of the head's temporaries
+		let ended = self.append_block("while_let_none");
+		let present = self.present_or_exit(current, ended)?;
+		let round = self.builder.get_insert_block().expect("a block");
+		self.builder.position_at_end(ended);
+		self.drop_to(mark)?;
+		self.branch_to(exit)?;
+		self.builder.position_at_end(round);
 		if let Some(symbol) = self.analysis.symbols.symbol_of_decl(pattern) {
 			let slot = self.slot_of(symbol, node)?;
 			// the name owns a temporary (`pop()`), else a copy of the place,

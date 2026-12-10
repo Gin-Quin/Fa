@@ -1214,7 +1214,13 @@ impl Generator<'_> {
 		let mut found = Vec::new();
 		let mut pending = vec![block];
 		while let Some(node) = pending.pop() {
-			pending.extend(fa_analyzer::syntax::children(self.tree, node));
+			// an escaping function nested in it declares again for its own copies
+			if node == block
+				|| !(self.analysis.function(node))
+					.is_some_and(|info| self.analysis.escapes.contains(&info.lambda))
+			{
+				pending.extend(fa_analyzer::syntax::children(self.tree, node));
+			}
 			let Resolution::Local(symbol) = self.analysis.resolution(node) else {
 				continue;
 			};

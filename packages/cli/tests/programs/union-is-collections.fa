@@ -1,0 +1,45 @@
+-- An object among other kinds whose `typeof` is "object" on JavaScript: a `Map`, a `Set`, `Bytes`, a tuple.
+type Point = { x: Integer, label: String }
+
+function withMap = (step: Integer): Point | Map<String, Integer> => if step == 0 { Point { x = 1, label = "p" } } else {
+	let empty: Map<String, Integer> = []
+	empty
+}
+function withPairs = (step: Integer): Point | Map<(Integer, Integer), String> => if step == 0 { Point { x = 1, label = "p" } } else {
+	let empty: Map<(Integer, Integer), String> = []
+	empty
+}
+function withBytes = (flag: Boolean): Point | Bytes => if flag { Point { x = 1, label = "p" } } else { Bytes.from([97, 98]) }
+function withTuple = (flag: Boolean): Point | (Integer, String) => if flag { Point { x = 1, label = "p" } } else { (1, "a") }
+function withSet = (flag: Boolean): Point | Set<Integer> => if flag { Point { x = 1, label = "p" } } else {
+	let empty: Set<Integer> = []
+	empty
+}
+function withPairSet = (flag: Boolean): Point | Set<(Integer, Integer)> => if flag { Point { x = 1, label = "p" } } else {
+	let pairs: Set<(Integer, Integer)> = [(1, 2)]
+	pairs
+}
+
+function tests = (flag: Boolean): String => {
+	let bytes = withBytes(flag)
+	let tuple = withTuple(flag)
+	let set = withSet(flag)
+	let pairSet = withPairSet(flag)
+	"{bytes is Point} {bytes is Bytes} {tuple is Point} {tuple is (Integer, String)} {set is Point} {set is Set<Integer>} {pairSet is Point} {pairSet is Set<(Integer, Integer)>}"
+}
+
+for step in 0..2 {
+	let value = withMap(step)
+	console.log(step, value is Point, value is Map<String, Integer>)
+	let pairs = withPairs(step)
+	console.log(step, pairs is Point, pairs is Map<(Integer, Integer), String>)
+}
+console.log("run", tests(true), "/", tests(false))
+console.log("static", @tests(true), "/", @tests(false))
+
+-- prints: 0 true false
+-- prints: 0 true false
+-- prints: 1 false true
+-- prints: 1 false true
+-- prints: run true false true false true false true false / false true false true false true false true
+-- prints: static true false true false true false true false / false true false true false true false true

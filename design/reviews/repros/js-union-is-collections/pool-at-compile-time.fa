@@ -1,0 +1,11 @@
+-- Follow-up of js-union-is-collections: at compile time, `is` of a pool tests for an array.
+type Point = { x: Integer }
+function values = (flag: Boolean): Point | Pool<Integer> => if flag { Point { x = 1 } } else {
+	let numbers: Pool<Integer> = [1]
+	numbers
+}
+function tests = (flag: Boolean): String => {
+	let value = values(flag)
+	"{value is Point} {value is Pool<Integer>}"
+}
+console.log("run", tests(false), "static", @tests(false))

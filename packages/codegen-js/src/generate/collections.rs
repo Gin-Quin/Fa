@@ -48,22 +48,15 @@ impl Generator<'_> {
 	/// A list literal whose type is a set or a map: `new Set([…])`,
 	/// `new Map([[key, value], …])`; `None` for an array.
 	pub(crate) fn collection_literal(&mut self, n: NodeId, items: NodeList<'_>) -> Option<Expr> {
-		let TypeKind::Collection(kind, item, key) = self.types.kind(self.type_of(n)) else {
-			return None;
-		};
-		let class = match kind {
-			CollKind::Set | CollKind::GrowingSet => self.set_class(item),
-			_ if is_pool(kind) && self.is_value_pool(self.type_of(n)) => {
-				self.helper("FaValuePool").to_string()
-			}
-			_ if is_pool(kind) => "Set".to_string(),
-			CollKind::Map | CollKind::GrowingMap => self.map_class(key),
-			_ => return None,
-		};
+		let ty = self.type_of(n);
+		let class = self.collection_class(ty)?;
 		if items.is_empty() {
 			return Some(Expr::primary(format!("new {class}()")));
 		}
-		let values = if matches!(kind, CollKind::RelationPool(_)) {
+		let values = if matches!(
+			self.types.kind(ty),
+			TypeKind::Collection(CollKind::RelationPool(_), ..)
+		) {
 			// a relation side holds references to the elements: never copies (D19)
 			let nodes: Vec<NodeId> = items.iter().collect();
 			let values = self.in_order(&nodes, |g, node| g.expr(node));
@@ -73,6 +66,20 @@ impl Generator<'_> {
 			self.array_literal(items)
 		};
 		Some(Expr::primary(format!("new {class}({})", values.text)))
+	}
+
+	/// The class of a set, a map or a pool type; `None` for an array.
+	pub(crate) fn collection_class(&mut self, ty: TypeId) -> Option<String> {
+		let TypeKind::Collection(kind, item, key) = self.types.kind(ty) else {
+			return None;
+		};
+		Some(match kind {
+			CollKind::Set | CollKind::GrowingSet => self.set_class(item),
+			_ if is_pool(kind) && self.is_value_pool(ty) => self.helper("FaValuePool").to_string(),
+			_ if is_pool(kind) => "Set".to_string(),
+			CollKind::Map | CollKind::GrowingMap => self.map_class(key),
+			_ => return None,
+		})
 	}
 
 	/// The class of the sets of an element type.

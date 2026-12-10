@@ -9,9 +9,12 @@ type Counter = {
 	}
 	function display = (self) => console.log(self.format(self.value))
 }
-mutable counter = Counter.create(12)
-console.log(counter.double())
-counter.increment()
-counter.display()
+function main = () => {
+	mutable counter = Counter.create(12)
+	console.log(counter.double())
+	counter.increment()
+	counter.display()
+}
+main()
 -- prints: 24
 -- prints: 13

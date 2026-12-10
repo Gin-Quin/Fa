@@ -36,11 +36,15 @@ function inner = (registry: Registry, count: Integer, read: () => Integer): Inte
 	}
 	outer(registry, count - 1, read)
 }
-function run = () mutates registry.handlers => {
+function run = (registry: Registry) mutates registry.handlers => {
 	mutable rows: Array<Array<Integer>> = [[1], [2], [3]]
 	use first = rows[0]
 	console.log(inner(registry, 2, () => first.length)) -- error: MEM004
 }
-mutable registry = Registry { handlers = [] }
-chain(registry, 2, () => 0)
-console.log(ping(registry, 2, () => 0))
+function main = () => {
+	mutable registry = Registry { handlers = [] }
+	chain(registry, 2, () => 0)
+	console.log(ping(registry, 2, () => 0))
+	run(registry)
+}
+main()

@@ -1,0 +1,52 @@
+-- The valid twin of `unknown-code-changed.fa`: a callee that runs nothing
+-- it is given, a function value given with a place proved local (a local
+-- value, a copy assigned back after the call, a parameter forwarded).
+type Lists = { text: Array<Integer>, other: Array<Integer> }
+type Action = () => Void
+mutable named = Lists { text = [1], other = [2] }
+function changeWith = (action: Action, item: Lists) mutates item => {
+	item.text = [7, 8]
+	action()
+}
+function report = () => {
+	console.log(named.text.length)
+}
+-- a built-in that runs nothing it is given
+mutable handlers: Array<Action> = []
+let kept = report
+handlers.push(kept)
+handlers.push(() => { console.log(named.other.length) })
+-- a copy changed, then assigned back after the call
+function changeCopy = () mutates named => {
+	mutable changed = named
+	for handler in handlers {
+		changeWith(handler, changed)
+	}
+	named = changed
+	console.log(named.text.length)
+}
+changeCopy()
+-- a parameter forwarded: the caller gives the place
+function forward = (action: Action, item: Lists) mutates item => {
+	changeWith(action, item)
+}
+function local = () => {
+	mutable values = Lists { text = [1, 2, 3], other = [] }
+	for handler in handlers {
+		forward(handler, values)
+	}
+	mutable use reference = values
+	for handler in handlers {
+		changeWith(handler, reference)
+	}
+	console.log(values.text.length)
+}
+local()
+-- prints: 1
+-- prints: 1
+-- prints: 2
+-- prints: 2
+-- prints: 1
+-- prints: 2
+-- prints: 1
+-- prints: 2

@@ -25,13 +25,19 @@ changeWith(stored, lists) -- prints: 3
 changeWith(make(), lists) -- prints: 0
 console.log(lists.text.length) -- prints: 3
 -- a function that reads the data of a `let` record holding a function
+-- (unknown code: `unknown-code-changed.fa`) changes a copy
 type Config = { action: Action, count: Integer }
 let config = Config { action = report, count = lists.text.length }
 function changeCounting = (item: Lists) mutates item => {
 	item.text = [7]
 	console.log(config.count)
 }
-changeCounting(lists) -- prints: 3
+function changeCopy = () mutates lists => {
+	mutable changed = lists
+	changeCounting(changed) -- prints: 3
+	lists = changed
+}
+changeCopy()
 -- a call's result made from the local the call changes holds a copy
 function measure = (item: Lists): Action => {
 	let count = item.text.length

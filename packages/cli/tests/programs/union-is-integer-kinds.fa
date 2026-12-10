@@ -1,0 +1,36 @@
+-- `Integer | Large` (`Large` a `Fields` type of 33 flags, a big integer on
+-- JavaScript): natively both are integers, so the union is a box that keeps
+-- each member's own id; `is` tells them apart and each branch reads its
+-- narrowed value (design/decisions.md, "native-integer-kinds-union").
+type Large = Fields { a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u, v, w, x, y, z, a2, b2, c2, d2, e2, f2, g2 }
+
+function pick = (step: Integer): Integer | Large => if step == 0 { 5 } else { Large.g2 }
+
+function wide = (step: Integer): Int32 | Large => if step == 0 { Int32(7) } else { Large { a, g2 } }
+
+for step in 0..2 {
+	let value = pick(step)
+	if value is Integer {
+		console.log("integer {value + 1}")
+	} else {
+		console.log("large", value == Large.g2, value)
+	}
+	let sized = wide(step)
+	console.log(step, sized is Int32, sized is Large)
+}
+let direct: Integer | Large = Large.b
+console.log(direct is Integer, direct is Large)
+let items: Array<Integer | Large> = [3, Large { a, g2 }]
+for item in items {
+	console.log(item is Integer, item is Large)
+}
+let digits: 0 | 1 | 2 = 1
+console.log(digits)
+-- prints: integer 6
+-- prints: 0 true false
+-- prints: large true { g2 }
+-- prints: 1 false true
+-- prints: false true
+-- prints: true false
+-- prints: false true
+-- prints: 1

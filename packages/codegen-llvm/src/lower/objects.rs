@@ -335,6 +335,13 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		if matches!(value.repr, Repr::InlineUnion(_)) {
 			return self.box_value(value, node.index());
 		}
+		// the item of the value's runtime kind first: integers of two kinds
+		// (`Integer | Large`) share a representation, not an id
+		let kind = self
+			.types()
+			.runtime_kind(self.concrete_type(self.type_of(node)));
+		let mut items = items;
+		items.sort_by_key(|&item| self.types().runtime_kind(item) != kind);
 		let mut chosen = None;
 		for item in items {
 			let repr = self.repr_of(item, node.index())?;

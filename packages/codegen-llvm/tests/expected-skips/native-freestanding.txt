@@ -7,6 +7,7 @@ analyzer/tests/cases/types/3.11-generics-angle-brackets/generic-function-value-e
 analyzer/tests/cases/types/3.11-generics-angle-brackets/gn-6.fa: target limit: formatting Float, Float32 or Percentage values needs libc snprintf; build for native
 analyzer/tests/cases/types/3.11-generics-angle-brackets/numeric-union-across-modules.fa: target limit: formatting Float, Float32 or Percentage values needs libc snprintf; build for native
 analyzer/tests/cases/types/3.11-generics-angle-brackets/numeric-union-integer-instances.fa: target limit: formatting Float, Float32 or Percentage values needs libc snprintf; build for native
+analyzer/tests/cases/types/3.11-generics-angle-brackets/numeric-union-nested-function.fa: target limit: formatting Float, Float32 or Percentage values needs libc snprintf; build for native
 analyzer/tests/cases/types/3.11-generics/gn-1.fa: target limit: formatting Float, Float32 or Percentage values needs libc snprintf; build for native
 analyzer/tests/cases/types/3.11-generics/gn-2.fa: target limit: formatting Float, Float32 or Percentage values needs libc snprintf; build for native
 analyzer/tests/cases/types/3.11-generics/gn-6.fa: target limit: formatting Float, Float32 or Percentage values needs libc snprintf; build for native
@@ -57,6 +58,7 @@ cli/tests/programs/percentages.fa: target limit: formatting Float, Float32 or Pe
 cli/tests/programs/printing.fa: target limit: formatting Float, Float32 or Percentage values needs libc snprintf; build for native
 cli/tests/programs/reduce-generic-accumulator.foreign.fa: runtime: a generic `reduce` destroys an accumulator its callback owns (design/todo.md, "a generic `reduce` accumulator natively")
 cli/tests/programs/special-names.fa: target limit: std.json requires libc (AN004); build for native
+cli/tests/programs/started-function-calls-local-function.fa: runtime: a started local function leaks its capture environment (design/todo.md, "Natively, a detached local function leaks its capture environment")
 cli/tests/programs/tuples-ranges-patterns.fa: floats (`snprintf` of the C library) on the freestanding target is not supported by the native backend yet
 cli/tests/programs/unions-and-enums.fa: target limit: formatting Float, Float32 or Percentage values needs libc snprintf; build for native
 codegen-llvm/tests/programs/big-integers-native.fa: target limit: formatting Float, Float32 or Percentage values needs libc snprintf; build for native

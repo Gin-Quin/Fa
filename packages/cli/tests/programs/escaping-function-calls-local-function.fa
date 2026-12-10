@@ -1,21 +1,6 @@
 -- an escaping function lends the copies it took where it was created to the
 -- local functions it calls (design/decisions.md, "js-escaping-copies")
 use { sleep } = std.time
--- a started local function calling a local function
-async function started = () => {
-	mutable value = 10
-	function read = (): String => "v{value}"
-	async function show = () => {
-		await sleep(1)
-		console.log("show {read()} {value}")
-	}
-	value = 20
-	start show()
-	value = 30
-	start show()
-	value = 40
-	await sleep(6)
-}
 -- an escaping lambda in a record, called from a detached block
 async function escaping = () => {
 	mutable value = 1
@@ -82,28 +67,11 @@ function looped = () => {
 	for callback in callbacks { console.log("loop {callback()}") }
 	console.log("loop {read()}")
 }
--- an async function called by a started one
-async function chain = () => {
-	mutable value = 1
-	async function read = (): String => {
-		await sleep(1)
-		"a{value}"
-	}
-	async function show = () => console.log("chain {await read()}")
-	value = 2
-	start show()
-	value = 3
-	await sleep(5)
-}
-await started()
 await escaping()
 lambda()
 shapes()
 console.log("make {make().call()}")
 looped()
-await chain()
--- prints: show v10 10
--- prints: show v10 10
 -- prints: holder e1 1
 -- prints: through lambda 20
 -- prints: through lambda 30
@@ -113,4 +81,3 @@ await chain()
 -- prints: loop 11
 -- prints: loop 22
 -- prints: loop 100
--- prints: chain a1

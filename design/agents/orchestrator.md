@@ -101,4 +101,5 @@ When the owner sets a stop time: no new task within about 4 hours of it (a task 
 - Integrations find what branches alone can't: validate each batch of landings (four to seven merges, in a spare bench while the merges continue; a failing batch is bisected by merge), and give engineers the LLVM programs and the formatter corpus in their gate.
 - Give a reviewer the code and the specification, not your opinion.
 - Read the result of a command, not its tail (conflict markers were once committed).
+- A step's status is its command's, not the last command's of its pipeline: the website step of the validation printed `tail`'s 0 over a failed check or build in 22 validations (2026-11-25 to 2026-12-10; cleanup audit of 2026-12-10, afternoon). Read the lines above each `exit` line, and run the website checks in a folder that has its dependencies (`bun install --frozen-lockfile` in `packages/website`: 0.8 s).
 - Validations under load used to fail on constant 20-second limits (wave J measured 5 of 26); the limits now follow the load, so a timeout deserves a look: rerun it alone before believing or dismissing it.

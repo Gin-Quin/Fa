@@ -1,0 +1,21 @@
+-- A function type's `mutates` names its variadic parameter: the items given through a value of that type are changed, as by a direct call (design/decisions.md, "variadic-function-type-mutates")
+-- skip-target: native wasm native-freestanding (design/todo.md, "Natively, a call through a function value whose type has a variadic parameter is refused")
+-- prints: 3: 2 11 21
+-- prints: 2: 3 12
+type Counter = { count: Integer }
+type Bump = (...values: Counter) => Integer mutates values
+function bumpAll = (...values: Counter): Integer mutates values => {
+	for value in values {
+		value.count += 1
+	}
+	values.length
+}
+function apply = (bump: Bump, first: Counter, second: Counter, third: Counter): Integer mutates first, second, third => bump(first, second, third)
+mutable first = Counter { count = 1 }
+mutable second = Counter { count = 10 }
+mutable third = Counter { count = 20 }
+let applied = apply(bumpAll, first, second, third)
+console.log("{applied}: {first.count} {second.count} {third.count}")
+let bump: Bump = bumpAll
+let bumped = bump(first, second)
+console.log("{bumped}: {first.count} {second.count}")

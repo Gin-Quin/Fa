@@ -1,0 +1,40 @@
+-- A function's effects are known to its callers whatever the order in which the functions are analyzed: a call into a function of a recursion cycle still being analyzed, whose effects are inferred, sees them once they are known (cycle-effects, 2026-12-10)
+mutable total = 0
+function bump = (): Integer mutates total => {
+	total += 1
+	total
+}
+-- `even` (one expression: its effects are inferred) is analyzed first, and
+-- analyzes `odd`, which calls it back
+function even = (count: Integer): Integer => if count == 0 { bump() } else { odd(count - 1) }
+function odd = (count: Integer): Integer => {
+	let result = even(count) -- error: EFF001
+	result
+}
+-- the other order
+function oddFirst = (count: Integer): Integer => {
+	let result = evenAfter(count) -- error: EFF001
+	result
+}
+function evenAfter = (count: Integer): Integer => if count == 0 { bump() } else { oddFirst(count - 1) }
+-- both inferred: what `oddBoth` publishes includes what `evenBoth` changes
+function evenBoth = (count: Integer): Integer => if count == 0 { bump() } else { oddBoth(count - 1) }
+function oddBoth = (count: Integer): Integer => evenBoth(count)
+function callsOddBoth = (): Integer => {
+	let result = oddBoth(3) -- error: EFF001
+	result
+}
+-- a task of the cycle modifies `total` while it may still run
+async function increment = () mutates total => { total += 1 }
+function evenTask = (count: Integer): Task<Void> => if count == 0 { start increment() } else { oddTask(count - 1) }
+function oddTask = (count: Integer): Task<Void> mutates total => {
+	let task = evenTask(count)
+	console.log(total) -- error: REF013
+	task
+}
+function oddTaskFirst = (count: Integer): Task<Void> mutates total => {
+	let task = evenTaskAfter(count)
+	console.log(total) -- error: REF013
+	task
+}
+function evenTaskAfter = (count: Integer): Task<Void> => if count == 0 { start increment() } else { oddTaskFirst(count - 1) }

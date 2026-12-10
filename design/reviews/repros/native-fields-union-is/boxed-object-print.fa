@@ -1,0 +1,10 @@
+-- Pre-existing: natively, an object printed through a union box prints its
+-- fields in another order than Bun (`{ label = "label", x = 1 }`).
+type Permissions = Fields { read, write }
+type Point = { x: Integer, label: String }
+
+function pick = (step: Integer): Permissions | Point => if step == 0 { Permissions.read } else {
+	Point { x = step, label = "label" }
+}
+
+console.log(pick(1))

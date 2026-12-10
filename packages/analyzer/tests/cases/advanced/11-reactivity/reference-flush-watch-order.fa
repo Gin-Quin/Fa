@@ -13,7 +13,7 @@ export async function = () => {
 	await Task.yield()
 	console.log("first {first.length}") -- error: REF001
 }
-function install = () => {
+function install = () mutates names => {
 	watch { if trigger > 1 { names.clear() } }
 }
 async function below = () mutates trigger => {

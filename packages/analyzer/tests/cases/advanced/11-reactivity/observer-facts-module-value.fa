@@ -1,7 +1,7 @@
 -- A `watch` block may write a module-level value: a wait forgets its facts
 -- (the pending blocks run there, not after the write), a `watch` block
--- refers to it (it doesn't copy it), and declaring a block that writes it is
--- a flush point (the block runs at once).
+-- refers to it (it doesn't copy it), and declaring a block that writes it
+-- changes it (the block runs at once).
 mutable label: String? = "a label"
 state trigger = 0
 watch {
@@ -26,7 +26,7 @@ function observe = () => {
 	watch { console.log("label {trigger} {label.length}") } -- error: E-OPT-1
 }
 mutable other: String? = "other"
-function declare = () => {
+function declare = () mutates other => {
 	if other == none {
 		return
 	}

@@ -1,37 +1,38 @@
--- A call of a function of another file, in a file that writes a `watch`
--- block inside a function, is a flush point: it may call a function that
--- declares one, given now or kept from an earlier call.
+-- A function of another file can't run a function that declares a `watch`
+-- block changing a module-level value: that function has the block's
+-- effect, which a function type can't declare, so it is not given as a
+-- value, and a call of another file keeps the references.
 -- file: main.fa
 state names = ["a long enough name to live on the heap", "second"]
-function install = () => {
+function install = () mutates names => {
 	watch { names.clear() }
 }
 export function = () => {
-	hooks.register(install)
+	hooks.register(install) -- error: E-TYPE-1
 	if names.length < 2 {
 		return
 	}
 	use first = names[0]
-	run(install)
-	console.log("first {first.length}") -- error: REF001
+	run(install) -- error: E-TYPE-1
+	console.log("first {first.length}")
 }
 function variadic = () => {
 	if names.length >= 2 {
 		use first = names[0]
-		runAll(install, install)
-		console.log("first {first.length}") -- error: REF001
+		runAll(install, install) -- error: E-TYPE-1, E-TYPE-1
+		console.log("first {first.length}")
 	}
 }
 function kept = () => {
 	if names.length >= 2 {
 		use first = names[0]
 		hooks.runRegistered()
-		console.log("first {first.length}") -- error: REF001
+		console.log("first {first.length}")
 	}
 	if names.length >= 2 {
 		use first = names[0]
 		hooks.registered()
-		console.log("first {first.length}") -- error: REF001
+		console.log("first {first.length}")
 	}
 }
 -- file: run.fa

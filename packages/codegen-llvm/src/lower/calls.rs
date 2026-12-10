@@ -308,16 +308,12 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			.collect();
 		given.sort_by_key(|(_, value)| self.tree.spans[value.index()].start);
 		let mut evaluated: rustc_hash::FxHashMap<usize, Val<'ctx>> = Default::default();
-		// a detached task takes the values passed by pointer as the others,
-		// into a slot it moves them out of (`given_place`)
+		// a detached task takes the values passed by pointer as the others
+		// (one it changes too), into a slot it moves them out of (`given_place`)
 		let detached = self.is_detached_start(node);
-		let taken_value = |this: &Self, repr| detached && this.borrows_parameter(repr);
 		let receiver_first = matches!(info.arguments.first(), Some(Argument::Receiver(_)));
 		let mut receiver_value = None;
-		if receiver_first
-			&& by_pointer.first() == Some(&true)
-			&& !taken_value(self, self.concrete_call_repr(&function, params[0].0, false))
-		{
+		if receiver_first && by_pointer.first() == Some(&true) && !detached {
 			let repr = self.concrete_call_repr(&function, params[0].0, false);
 			let (pointer, write_back) =
 				self.argument_place(node, None, repr, function.borrowed[0])?;
@@ -343,7 +339,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				continue;
 			}
 			let repr = self.concrete_call_repr(&function, params[position].0, false);
-			if by_pointer.get(position) == Some(&true) && !taken_value(self, repr) {
+			if by_pointer.get(position) == Some(&true) && !detached {
 				let (pointer, write_back) =
 					self.argument_place(node, Some(value), repr, function.borrowed[position])?;
 				places.insert(position, pointer);
@@ -370,8 +366,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		{
 			let consumed = self.callee_owns_parameter(function.info.ty, position);
 			let taken = detached && !consumed;
-			let given = by_pointer.get(position) == Some(&true)
-				&& taken_value(self, self.concrete_call_repr(&function, repr, false));
+			let given = by_pointer.get(position) == Some(&true) && detached;
 			if let Some(pointer) = places.get(&position) {
 				arguments.push((*pointer).into());
 				if has_default {

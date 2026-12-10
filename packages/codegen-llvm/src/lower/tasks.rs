@@ -961,12 +961,15 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			}
 		}
 		for (index, param) in params.iter().enumerate() {
+			// a function value's thunk gives a value it changes in a slot that
+			// dies with its call (`async_value_entry`): the task copies it
+			let thunk_slot = self.thunk_slot(function, index);
 			if by_pointer.get(index) == Some(&true)
 				&& let Some(&source) = self.slots.get(&param.symbol)
-				&& self.borrows_parameter(source.repr)
+				&& (thunk_slot || self.borrows_parameter(source.repr))
 			{
 				// An awaited/kept task borrows the caller's place. A detached
-				// task moves what its call gave it (`give_place`, calls.rs)
+				// task moves what its call gave it (`given_place`, calls.rs)
 				// into a snapshot before its first suspend, and one lent a view
 				// copies what it reads; a default that ran is its own already
 				// (`receive_arguments`).
@@ -979,7 +982,11 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					}
 					None => owns,
 				};
-				let copied = if read[index] { views } else { given };
+				let copied = if read[index] || thunk_slot {
+					views
+				} else {
+					given
+				};
 				let owned = self.alloca(Repr::Bool, "given_parameter")?;
 				self.builder.build_store(owned.pointer, given)?;
 				let (parameter, snapshot) = self.snapshot_parameter(source, copied)?;
@@ -988,14 +995,6 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				continue;
 			}
 			if by_pointer[index] {
-				// a function value's thunk gives the value in a slot that dies
-				// with its call (`async_value_entry`): the task copies it
-				if self.thunk_slot(function, index)
-					&& let Some(&source) = self.slots.get(&param.symbol)
-				{
-					let parameter = self.snapshot_parameter(source, views)?.0;
-					self.slots.insert(param.symbol, parameter);
-				}
 				continue;
 			}
 			if param.default.is_some() {

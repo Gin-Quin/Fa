@@ -1,0 +1,25 @@
+-- design/decisions.md, "js-task-drops-leftovers": the tasks a map's
+-- `clear()` and `delete(key)` drop are cancelled, as at the end of a scope;
+-- every engine
+use { sleep } = std.time
+
+mutable workers: Map<String, Task<Void>> = []
+
+async function work = (name: String) => {
+	await sleep(20)
+	console.log("{name} ends")
+}
+
+workers["a"] = start work("cleared")
+await sleep(1)
+workers.clear()
+workers["b"] = start work("deleted")
+workers["c"] = start work("kept")
+await sleep(1)
+workers.delete("b")
+workers.delete("absent")
+console.log(workers.size) -- prints: 1
+await sleep(60)
+console.log("slept")
+-- prints: kept ends
+-- prints: slept

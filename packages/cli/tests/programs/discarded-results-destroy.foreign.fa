@@ -1,0 +1,25 @@
+-- design/decisions.md, "js-task-drops-leftovers": a discarded awaited or
+-- received value is destroyed; review 1 of js-task-drops-leftovers; every
+-- engine
+use { sleep } = std.time
+use { Channel } = std.concurrency
+
+type Holder = {
+	name: String
+	function destroy = (self) => console.log("destroy {self.name}")
+}
+
+async function make = (name: String): Holder => {
+	await sleep(1)
+	Holder { name }
+}
+
+let task = start make("awaited task")
+await task -- prints: destroy awaited task
+await make("called") -- prints: destroy called
+mutable channel = Channel<Holder> { capacity = 2 }
+try await channel.send(Holder { name = "first" })
+try await channel.send(Holder { name = "second" })
+await channel.receive() -- prints: destroy first
+channel.tryReceive() -- prints: destroy second
+console.log("done") -- prints: done

@@ -1,0 +1,15 @@
+-- design/decisions.md, "js-task-drops-leftovers": a discarded removal
+-- destroys the item it gives; a discarded read doesn't; every engine
+type Holder = {
+	name: String
+	function destroy = (self) => console.log("destroy {self.name}")
+}
+
+mutable holders: Array<Holder> = [Holder { name = "first" }, Holder { name = "second" }]
+holders.get(0)
+holders.find((holder) => holder.name == "first")
+holders[0]
+console.log("read") -- prints: read
+holders.pop() -- prints: destroy second
+console.log(holders.length) -- prints: 1
+-- prints: destroy first

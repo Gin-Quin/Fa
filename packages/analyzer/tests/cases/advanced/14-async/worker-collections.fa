@@ -14,6 +14,8 @@ let values = await maker.values([4, 5])
 console.log(values.size)
 let lists = await maker.lists([[Point { x = 3 }]])
 console.log((try lists[0]).includes(Point { x = 3 }), (try lists[1]).size)
+let groups = await maker.groups([("given", [Point { x = 4 }, Point { x = 5 }])])
+console.log(groups.size, (try groups["given"]).includes(Point { x = 5 }), (try groups["start"]).size)
 maker.stop()
 -- file: Point.fa
 export type = { x: Integer }
@@ -38,6 +40,14 @@ export type = {
 		values
 	}
 
+	function groups = (self, given: Map<String, Set<Point>>): Map<String, Set<Point>> => {
+		mutable groups: Map<String, Set<Point>> = [("start", self.start)]
+		for (name, points) in given {
+			groups[name] = points
+		}
+		groups
+	}
+
 	function lists = (self, given: Array<Set<Point>>): Array<Set<Point>> => [given[0] catch _ => self.start, self.start]
 }
 -- prints: 1 true
@@ -45,3 +55,4 @@ export type = {
 -- prints: 2
 -- prints: 2
 -- prints: true 1
+-- prints: 2 true 1

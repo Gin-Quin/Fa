@@ -49,6 +49,35 @@ async function counted = (callback: Bump): String => {
 }
 console.log(await counted(bump))
 
+-- a union and an optional union given converted places
+async function member = (value: (String | Integer)?): String => {
+	await Task.yield()
+	when value is {
+		String => "s:{value}",
+		Integer => "i:{value}",
+		None => "none",
+	}
+}
+async function unions = (
+	callback: async (value: (String | Integer)?) => String?,
+	union: async (value: String | Integer) => String?,
+): String => {
+	let texts = ["a0", "a1", "a2"]
+	mutable tasks: Array<Task<String?>> = []
+	for index in 0..3 {
+		tasks.push(start callback(texts[index]))
+		tasks.push(start union(texts[index]))
+	}
+	let noise = ["x{3}", "y{4}", "z{5}"]
+	mutable result = ""
+	for index in 0..6 {
+		result += "{(await tasks.take(0)) ?? "-"} "
+	}
+	"{result}{noise.length}"
+}
+console.log(await unions(member, member))
+
 -- prints: a0 a1 a2
 -- prints: n0 n1 n2
 -- prints: 3=3;6=6;
+-- prints: s:a0 s:a0 s:a1 s:a1 s:a2 s:a2 3

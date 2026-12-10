@@ -2804,7 +2804,7 @@ impl Walker<'_> {
 			),
 			None => format!(
 				"{why}: bind it and check it first: `use found = {}`, then `if found is not none {{ … }}`",
-				self.tree.text(target.index())
+				self.tree.text(origin.index())
 			),
 		};
 		let diagnostic = self.diagnostic(&REF022, target, message);

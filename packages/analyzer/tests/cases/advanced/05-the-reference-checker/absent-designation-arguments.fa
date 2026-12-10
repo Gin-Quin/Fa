@@ -42,3 +42,10 @@ async function started = (): String => {
 	await task
 	"{counts}"
 }
+-- the same lookup written itself with `.=`
+type Point = { x: Integer, y: Integer }
+function merged = (): String => {
+	mutable points: Array<Point> = [{ x = 1, y = 2 }]
+	points.get(3) .= { y = 5 }                               -- error: REF022
+	"{points}"
+}

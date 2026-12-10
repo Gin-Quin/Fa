@@ -207,7 +207,7 @@ pub(crate) fn options_key(
 	loaded_llvm()?.hash(hasher);
 	split.cache_version.unwrap_or(VERSION).hash(hasher);
 	// the runtime's IR, so that editing `fa_runtime.c` invalidates the objects
-	crate::runtime::tier1_text(target).hash(hasher);
+	crate::runtime::tier1_bytes(target).hash(hasher);
 	target.name().hash(hasher);
 	target.triple().as_str().to_bytes().hash(hasher);
 	format!("{:?}", options.opt_level).hash(hasher);
@@ -621,7 +621,7 @@ fn runtime_object(
 	// the runtime reads no fact of the program: compiled once per target and options
 	let keyed = options_key(target, options, split, &mut hasher);
 	"runtime".hash(&mut hasher);
-	crate::runtime::tier1_text(target).hash(&mut hasher);
+	crate::runtime::tier1_bytes(target).hash(&mut hasher);
 	let extension = object_extension(split);
 	let cache = split.runtime_cache.as_ref().filter(|_| keyed.is_some());
 	let path = match cache {
@@ -641,8 +641,7 @@ fn runtime_object(
 	}
 	let machine = unit_machine(target, options, split)?;
 	let context = Context::create();
-	let module = context.create_module("runtime");
-	prepare_module(&context, &machine, &module, target);
+	let module = crate::runtime::tier1_module(&context, &machine, target, "runtime", false)?;
 	let usize = context.ptr_sized_int_type(&machine.get_target_data(), None);
 	let runtime =
 		Runtime::new(&context, &module, target, usize).with_leak_check(options.leak_check);

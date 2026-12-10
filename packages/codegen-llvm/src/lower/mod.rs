@@ -909,8 +909,9 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 			flag.set_initializer(&self.context.bool_type().const_int(needed as u64, false));
 		}
 		self.runtime.internalize()?;
-		self.add_stack_probes();
 		self.keep_c_exports();
+		self.runtime.materialize_reachable()?;
+		self.add_stack_probes();
 		Ok(std::mem::take(&mut self.c_exports))
 	}
 

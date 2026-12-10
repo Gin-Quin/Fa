@@ -257,3 +257,39 @@ extern "C" void fa_use_unique_sections(LLVMTargetMachineRef machine) {
 	options.FunctionSections = true;
 	options.DataSections = true;
 }
+
+#include "llvm/Support/Error.h"
+
+// Materializes every lazy runtime function that is external or still used
+// (after `Runtime::internalize` and `keep_c_exports` set final linkages),
+// erases the unmaterialized ones that remain, and detaches the materializer.
+extern "C" int fa_materialize_reachable(LLVMModuleRef module) {
+	llvm::Module &m = *llvm::unwrap(module);
+	if (m.isMaterialized()) {
+		return 0;
+	}
+	for (bool changed = true; changed;) {
+		changed = false;
+		for (llvm::Function &function : m) {
+			function.removeDeadConstantUsers();
+			if (function.isMaterializable()
+				&& (!function.hasLocalLinkage() || !function.use_empty())) {
+				if (llvm::Error error = function.materialize()) {
+					llvm::consumeError(std::move(error));
+					return 1;
+				}
+				changed = true;
+			}
+		}
+	}
+	for (llvm::Function &function : llvm::make_early_inc_range(m)) {
+		if (function.isMaterializable()) {
+			function.eraseFromParent();
+		}
+	}
+	if (llvm::Error error = m.materializeAll()) {
+		llvm::consumeError(std::move(error));
+		return 1;
+	}
+	return 0;
+}

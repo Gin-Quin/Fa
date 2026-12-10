@@ -1,5 +1,6 @@
 //! Links `libLLVM` 18 when `LLVM_SYS_181_PREFIX` points at an LLVM 18 install
-//! (see `scripts/setup-llvm.sh`), and enables the `fa_llvm` cfg.
+//! (see `scripts/setup-llvm.sh`), pre-links the tier 1 runtime IR files to
+//! bitcode with `llvm-link` from that prefix, and enables the `fa_llvm` cfg.
 //!
 //! - `FA_LLVM_LINK=dynamic` (default): links `libLLVM-18.so`, with an rpath
 //!   to its directory so that tests and examples run without `LD_LIBRARY_PATH`.
@@ -36,6 +37,7 @@ fn main() {
 	let library_directory = llvm_config_output(&llvm_config, &["--libdir"]);
 	println!("cargo::rustc-link-search=native={library_directory}");
 	build_shim(&llvm_config);
+	assemble_runtimes(&prefix, &library_directory);
 	match env::var("FA_LLVM_LINK").as_deref() {
 		Ok("static") => {
 			let components = [
@@ -130,6 +132,38 @@ fn build_shim(llvm_config: &Path) {
 	println!("cargo::rustc-link-search=native={}", out.display());
 	println!("cargo::rustc-link-lib=static=fa_llvm_shim");
 	println!("cargo::rustc-link-lib=dylib=stdc++");
+}
+
+/// Pre-links the checked-in tier 1 runtime IR files to LLVM bitcode in
+/// `OUT_DIR` so compiling a program loads them lazily without parsing 50k lines
+/// of text or running `link_in_module` per program.
+fn assemble_runtimes(prefix: &Path, library_directory: &str) {
+	let out = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR"));
+	let linker = prefix.join("bin/llvm-link");
+	let mut paths: Vec<PathBuf> =
+		std::fs::canonicalize(Path::new(library_directory).join("libLLVM-18.so"))
+			.ok()
+			.and_then(|path| path.parent().map(Path::to_path_buf))
+			.into_iter()
+			.collect();
+	if let Some(existing) = env::var_os("LD_LIBRARY_PATH") {
+		paths.extend(env::split_paths(&existing));
+	}
+	let ld_library_path = env::join_paths(paths).expect("valid LD_LIBRARY_PATH");
+	for name in ["fa_runtime.64", "fa_runtime.aarch64", "fa_runtime.wasm32"] {
+		let source = format!("runtime/{name}.ll");
+		let bitcode = out.join(format!("{name}.bc"));
+		let status = Command::new(&linker)
+			.env("LD_LIBRARY_PATH", &ld_library_path)
+			.args([
+				source.as_ref(),
+				std::ffi::OsStr::new("-o"),
+				bitcode.as_os_str(),
+			])
+			.status()
+			.unwrap_or_else(|error| panic!("cannot run {}: {error}", linker.display()));
+		assert!(status.success(), "linking {source} to bitcode failed");
+	}
 }
 
 fn compile_shim(compiler: &std::ffi::OsStr, flags: &str, out: &Path, library: &Path) {

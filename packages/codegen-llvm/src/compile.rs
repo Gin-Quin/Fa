@@ -311,9 +311,7 @@ pub(crate) fn with_module<R>(
 			.asynchronous
 			.unwrap_or_else(|| detect_asynchronous(session, entry));
 	let start = Instant::now();
-	let module = context.create_module("program");
-	module.set_triple(&target.triple());
-	module.set_data_layout(&machine.get_target_data().get_data_layout());
+	let module = crate::runtime::tier1_module(&context, &machine, target, "program", true)?;
 	let c_exports = Lowering::new(
 		session, files, entry, init_order, &context, &module, target, usize,
 	)
@@ -752,9 +750,7 @@ pub fn lowered_ir(path: &Path, target: Target, options: &Options) -> Result<Stri
 	let machine = target.machine(options)?;
 	let context = Context::create();
 	let usize = context.ptr_sized_int_type(&machine.get_target_data(), None);
-	let module = context.create_module("program");
-	module.set_triple(&target.triple());
-	module.set_data_layout(&machine.get_target_data().get_data_layout());
+	let module = crate::runtime::tier1_module(&context, &machine, target, "program", true)?;
 	let asynchronous = options
 		.asynchronous
 		.unwrap_or_else(|| detect_asynchronous(&session, file));

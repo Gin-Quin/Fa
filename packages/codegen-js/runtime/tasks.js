@@ -347,10 +347,12 @@ export function faSettle(task, outcome, thrown) {
 	faEnd(task);
 }
 
-// @fa-helper faRunTask deps: faSettle faReactive faIsError
+// @fa-helper faRunTask deps: faSettle faReactive faIsError faCancel
 /**
- * Runs the body of a task, unless it was cancelled before its first turn;
- * the end of the body flushes the pending watch blocks.
+ * Runs the body of a task, unless it was cancelled before its first turn,
+ * or its owner was (a task started by a task already cancelled, which owns
+ * it still: cancelled with it, as natively); the end of the body flushes
+ * the pending watch blocks.
  * @param {FaTask} task
  * @param {Function} body
  * @param {any[]} args
@@ -358,6 +360,9 @@ export function faSettle(task, outcome, thrown) {
  * @returns {void}
  */
 export function faRunTask(task, body, args, withTask) {
+	if (task.parent?.state === 2) {
+		faCancel(task);
+	}
 	if (task.state !== 0) {
 		return;
 	}

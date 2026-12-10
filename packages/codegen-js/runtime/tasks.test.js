@@ -133,6 +133,18 @@ describe("cancellation", () => {
 		expect(inner?.state).toBe(2);
 	});
 
+	test("a task started by a cancelled task is cancelled before its first turn", async () => {
+		const self = root();
+		let ran = false;
+		faCancel(self);
+		const after = faStart(self, async () => {
+			ran = true;
+		});
+		await faYield(root());
+		expect(after.state).toBe(2);
+		expect(ran).toBe(false);
+	});
+
 	test("the waits throw the cancel signal when they resume", async () => {
 		const self = root();
 		const sleeping = faSleep(self, 10_000);

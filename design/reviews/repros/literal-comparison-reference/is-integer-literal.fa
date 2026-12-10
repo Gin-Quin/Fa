@@ -1,0 +1,10 @@
+-- refused: E-OPT-1
+-- `maybe is 42` should narrow `maybe` to `42`, as `maybe == 42` does
+function next = (maybe: Integer?): Integer => {
+	if maybe is 42 {
+		let known: Integer = maybe
+		return known + 1
+	}
+	0
+}
+console.log(next(42))

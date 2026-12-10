@@ -360,6 +360,28 @@ impl Walker<'_> {
 		let mut when_false = self.body.flow.fork();
 		self.refine(&mut when_true, left, right, test);
 		self.refine(&mut when_false, left, right, test.negate());
+		// `maybe == 42`: an optional is that literal where they are equal, or
+		// its payload when the literal's type is not its own (`Int32?`)
+		let equal = if negated {
+			&mut when_false
+		} else {
+			&mut when_true
+		};
+		for (local, literal) in [(left, types[1]), (right, types[0])] {
+			let Some(symbol) = self.read_local(local) else {
+				continue;
+			};
+			let current = self.current_type(symbol);
+			if self.s.types.is_literal(literal) && self.has_none(current) {
+				let widened = self.s.types.widen(literal);
+				let narrowed = if self.s.types.satisfies(widened, current) {
+					literal
+				} else {
+					self.without_none(current)
+				};
+				self.narrow_in(equal, symbol, narrowed, local);
+			}
+		}
 		(when_true, when_false)
 	}
 

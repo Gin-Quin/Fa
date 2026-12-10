@@ -2493,8 +2493,10 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let owner = outer.as_ref().and_then(|frame| frame.owner);
 		let saved_slots = std::mem::take(&mut self.slots);
 		let saved_owned = std::mem::take(&mut self.owned_locals);
-		// the reactive values of the outer function are captured, if read
+		// the reactive values of the outer function are captured, if read;
+		// its parameters' sources are slots of its frame
 		let reactive = self.enter_reactive_values();
+		let saved_params = std::mem::take(&mut self.param_sources);
 		self.begin_function(function, ret, owner);
 		let result = body(self);
 		let ended = self.end_function();
@@ -2502,6 +2504,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		self.slots = saved_slots;
 		self.owned_locals = saved_owned;
 		self.leave_reactive_values(reactive);
+		self.param_sources = saved_params;
 		self.builder.position_at_end(resume);
 		result?;
 		ended

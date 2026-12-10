@@ -1,0 +1,7 @@
+type Box = { name: String }
+type Reader = () => String
+function make = (): Reader => {
+ let holders = [Box { name = "local" }]
+ when holders[0] is { Box as { name } => () => name }
+}
+console.log(make()())

@@ -1,0 +1,7 @@
+export type = {
+	value: Lists
+	items: Array<Integer>
+	function set = (self, value: Lists) mutates self => { self.value = value }
+	function clear = (self) mutates self => { self.items.clear() }
+	function fill = (self, target: Lists) mutates target => { target.other.clear() }
+}

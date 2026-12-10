@@ -1,3 +1,4 @@
+-- refused: REF001
 use a = add(3)
 reset()
 console.log(a.value)

@@ -1,0 +1,26 @@
+-- a field of an element of a field, cancelled through a `for` variable
+use { sleep } = std.time
+
+async function work = (): Integer => {
+	await sleep(1)
+	1
+}
+
+type Slot = { task: Task<Integer>? }
+type Pair = { first: Task<Integer>, second: Task<Integer> }
+type Team = { pairs: Array<Pair> }
+
+async function deepField = (): Integer => {
+	mutable team = Team { pairs = [Pair { first = start work(), second = start work() }] }
+	for pair in team.pairs {
+		pair.second.cancel()
+	}
+	let pair = team.pairs.pop()
+	if pair is not none {
+		let task = pair.second
+		return await task catch _error => -1
+	}
+	0
+}
+
+console.log(await deepField())

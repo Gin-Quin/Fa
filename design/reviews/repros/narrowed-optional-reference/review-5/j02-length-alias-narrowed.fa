@@ -1,0 +1,14 @@
+-- refused: REF001
+-- an alias of `.length` of an array below an optional narrowed by a test, read after a `push`: refused on base and on the round-4 head (`REF001`), accepted on the round-5 head
+type Lists = { text: Array<Integer>, other: Array<Integer> }
+type Middle = { items: Array<Lists> }
+type Outer = { inner: Middle? }
+function main = () => {
+	mutable outer = Outer { inner = Middle { items = [Lists { text = [1], other = [2] }] } }
+	if outer.inner != none {
+		use length = outer.inner.items.length
+		outer.inner.items.push(Lists { text = [], other = [] })
+		console.log(length)
+	}
+}
+main()

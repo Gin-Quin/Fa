@@ -1,0 +1,28 @@
+-- refused: REF013
+-- the module-level twin of q01
+state values = ["a long enough name to live on the heap", "another long enough name"]
+derived short = values.filter((value) => value.length > 0)
+function wipeTarget = (target: Array<String>) mutates target => {
+	for name in short {
+		target.clear()
+		console.log(name)
+	}
+}
+function wipeValues = (list: Array<String>) => {
+	for name in list {
+		values.clear()
+		console.log(name)
+	}
+}
+function action = () => { values.clear() }
+function runShort = (given: () => Void) => {
+	for name in short {
+		given()
+		console.log(name)
+	}
+}
+export function = () => {
+	wipeTarget(values) -- expected REF013
+	wipeValues(short) -- expected REF013
+	runShort(action) -- expected REF013
+}

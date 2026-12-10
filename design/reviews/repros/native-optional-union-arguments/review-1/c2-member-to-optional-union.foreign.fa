@@ -1,0 +1,41 @@
+-- pre-existing, the general form of item 1: a member that is not narrowed (a `Resource`, a
+-- `Resource?`), a narrowed alias of an item, given to a parameter of the optional union
+type Resource = {
+	value: Integer
+	name: String
+	function destroy = (self) => console.log("drop", self.value, self.name)
+}
+type Thing = Resource | String
+function look = (thing: Thing?) => {
+	when thing is {
+		String => console.log("look other")
+		else => console.log("look", thing?.value, thing?.name)
+	}
+}
+function lookPlain = (thing: Thing) => {
+	when thing is {
+		String => console.log("plain other")
+		else => console.log("plain", thing.value)
+	}
+}
+function maybe = (number: Integer): Thing? => if number > 10 { none } else { Resource { value = number, name = "n{number}" } }
+do {
+	let resource = Resource { value = 1, name = "n1" }
+	lookPlain(resource)
+	console.log("after a Resource given as Thing")
+	look(resource)
+	console.log("after a Resource given as Thing?")
+	let optional: Resource? = Resource { value = 2, name = "n2" }
+	look(optional)
+	console.log("after a Resource? given as Thing?")
+	let things = [maybe(3), maybe(13)]
+	for index in 0..things.length {
+		use thing = things[index]
+		if thing is Resource { look(thing) }
+	}
+	console.log("after a narrowed alias of an item given as Thing?")
+	for thing in things {
+		if thing is Resource { look(thing) }
+	}
+	console.log("end")
+}

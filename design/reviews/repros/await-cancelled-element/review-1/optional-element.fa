@@ -1,0 +1,21 @@
+-- an optional field cancelled through `?.`, then taken out
+use { sleep } = std.time
+
+async function work = (): Integer => {
+	await sleep(1)
+	1
+}
+
+type Holder = { task: Task<Integer>? }
+
+async function main = (): Integer => {
+	let holder = Holder { task = start work() }
+	holder.task?.cancel()
+	let task = holder.task
+	if task is not none {
+		return await task catch _error => -1
+	}
+	0
+}
+
+console.log(await main())

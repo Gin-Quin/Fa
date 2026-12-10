@@ -1,0 +1,8 @@
+type Reader = () => String
+type Counter = () => Integer
+type Shape = Union { Named = { name: String }, Empty }
+function make = (): Reader => {
+ let holder: Shape = Shape.Named { name = "local" }
+ when holder is { Shape.Named as named => () => named.name, else => () => "empty" }
+}
+console.log(make()())

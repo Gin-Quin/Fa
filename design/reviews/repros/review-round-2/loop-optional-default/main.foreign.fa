@@ -1,0 +1,7 @@
+-- refused: MEM003
+type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+do { let owner = Resource { value = 7 }
+ let rows: Array<{ item: Resource? }> = [{ item = none }, { item = none }]
+ for { item = owner, ...rest } in rows { console.log(item.value) }
+ console.log(owner.value)
+}

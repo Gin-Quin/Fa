@@ -1,0 +1,6 @@
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.03s
+     Running `target/debug/examples/build /home/castor/fa-lead/reports/repros/review-round-2/loop-optional-default/main.foreign.fa --target=native -O3 --leak-check --output=/home/castor/fa-lead/reports/repros/review-round-2/loop-optional-default/nativeO3 --run`
+0
+0
+7
+drop 7

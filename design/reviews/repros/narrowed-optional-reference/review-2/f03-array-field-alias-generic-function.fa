@@ -1,0 +1,13 @@
+-- valid: an alias of an array field (no element) below a field typed by a type parameter, across a generic function that declares `mutates pair.first`
+type Lists = { text: Array<Integer>, other: Array<Integer> }
+type Pair<Item> = { first: Item, second: Item }
+function setFirst = <Item>(pair: Pair<Item>, value: Item) mutates pair.first => { pair.first = value }
+function main = () => {
+	mutable pair = Pair<Lists> { first = Lists { text = [1], other = [2] }, second = Lists { text = [3], other = [4] } }
+	use text = pair.first.text
+	use second = pair.second.text
+	setFirst(pair, Lists { text = [5, 6], other = [] })
+	console.log(text.length)
+	console.log(second.length)
+}
+main()

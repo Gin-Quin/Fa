@@ -1,0 +1,25 @@
+-- refused: REF013
+-- a local function that calls the function it is declared in: that call
+-- makes new `values`, the local function doesn't read the ones in scope
+function each = (list: Array<String>, action: () => Void) => {
+	for name in list {
+		action()
+		console.log(name)
+	}
+}
+function outer = (depth: Integer): Void => {
+	state values = ["first", "second"]
+	derived short = values.filter((value) => value.length > 5)
+	function again = (action: () => Void): Void => {
+		if depth > 0 { outer(depth - 1) }
+		action()
+	}
+	again(() => { values.clear() })
+	each(short, () => { console.log("kept") })
+	console.log("{depth} {values.length}")
+}
+export function = () => {
+	outer(1)
+}
+-- prints: 0 0
+-- prints: 1 0

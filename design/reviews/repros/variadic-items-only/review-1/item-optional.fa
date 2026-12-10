@@ -1,0 +1,15 @@
+-- a variadic parameter of an optional item type, given values of the type itself and optionals
+type Lists = { text: Array<Integer>, other: Array<Integer> }
+function make = (): Lists => Lists { text = [1], other = [2] }
+function changeOptional = (...all: Lists?) mutates all => {
+	for item in all {
+		if item is Lists {
+			item.text = [7, 8]
+			item.other.push(5)
+		}
+	}
+}
+mutable lists = make()
+mutable optional: Lists? = make()
+changeOptional(lists, optional, none, make())
+console.log(lists, optional)

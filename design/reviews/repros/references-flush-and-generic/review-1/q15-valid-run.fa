@@ -1,0 +1,27 @@
+-- accepted programs: the same output on every engine
+type Lists = { text: Array<Integer>, other: Array<Integer> }
+type Point = { x: Integer, y: Integer }
+type Cell<Item> = {
+	value: Item
+	function set = (self, value: Item) mutates self => { self.value = value }
+}
+type Pair<Left, Right> = { left: Left, right: Right }
+function setLeft = <Left, Right>(pair: Pair<Left, Right>, left: Left) mutates pair.left => { pair.left = left }
+function replace = <Item>(cell: Cell<Item>, value: Item) mutates cell => { cell.value = value }
+function applyCell = <Item>(cell: Cell<Item>, action: (value: Cell<Item>) => Void) => action(cell)
+function move = (cell: Cell<Point>) mutates cell => { cell.value = Point { x = 9, y = 9 } }
+function main = () throws IndexError => {
+	mutable pair = Pair<Lists, Lists> { left = Lists { text = [3], other = [4] }, right = Lists { text = [5], other = [6] } }
+	use right = try pair.right.other[0]
+	setLeft(pair, Lists { text = [], other = [] })
+	console.log(right)
+	mutable points = Cell<Point> { value = Point { x = 1, y = 2 } }
+	use x = points.value.x
+	replace(points, Point { x = 3, y = 4 })
+	console.log(x)
+	points.set(Point { x = 5, y = 6 })
+	console.log(x)
+	applyCell(points, (value) => { move(value) })
+	console.log(x)
+}
+try main()

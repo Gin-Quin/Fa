@@ -1,0 +1,34 @@
+-- the place a `while let` reads is changed in the body before the name is read:
+-- the name is a copy ("Its value is copied into a new name")
+type Node = { value: Integer, label: String, next: Node? }
+
+function text = () => {
+	mutable maybe: String? = "x".repeat(40)
+	while let text = maybe {
+		maybe = none
+		let other = "o".repeat(40)
+		console.log(text.length, text, other.length)
+	}
+}
+
+function linked = () => {
+	mutable current: Node? = Node { value = 1, label = "a".repeat(40), next = Node { value = 2, label = "b".repeat(40), next = none } }
+	while let node = current {
+		current = node.next
+		let other = "o".repeat(40)
+		console.log(node.value, node.label, other.length)
+	}
+}
+
+function list = () => {
+	mutable lists: Array<Array<String>> = [["p".repeat(40)], ["q".repeat(40), "r".repeat(40)]]
+	while let list = lists.get(0) {
+		lists.clear()
+		let other = ["o".repeat(40)]
+		console.log(list.length, list.join(""), other.length)
+	}
+}
+
+text()
+linked()
+list()

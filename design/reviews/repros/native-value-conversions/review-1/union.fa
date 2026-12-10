@@ -1,0 +1,12 @@
+-- An adapter whose borrowed parameter is a union holding a wider object.
+type Lists = { text: Array<Integer>, title: String }
+type Named = { name: String, text: Array<Integer>, title: String }
+type ReadNamed = (item: Named | Integer) => Integer
+
+function read = (item: Lists | Integer): Integer => if item is Integer { item } else { item.text.length }
+
+function apply = (callback: ReadNamed, target: Named | Integer): Integer => callback(target)
+
+let named: Named | Integer = Named { name = "named", text = [1, 2], title = "tt" }
+let number: Named | Integer = 7
+console.log("union", apply(read, named), apply(read, number))

@@ -1,0 +1,33 @@
+-- refused: REF012
+-- a local function that reads a local `state` value (or a local `derived`
+-- value) and gives its own local to the function given: sound, the lambda
+-- changes its parameter only (the local twin of ref013 d01/d02)
+type Fill = (list: Array<String>) => Void
+export function = () => {
+	state names = ["a long enough name to live on the heap", "second"]
+	derived long = names.filter((name) => name.length > 3)
+	function fill = (action: Fill) => {
+		mutable local: Array<String> = []
+		action(local)
+		console.log("{long.length} {local.length}")
+	}
+	function fillState = (action: Fill) => {
+		mutable local: Array<String> = []
+		action(local)
+		console.log("{names.length} {local.length}")
+	}
+	fill((list) => { list.push("x") })
+	fillState((list) => { list.push("x") })
+	for name in names {
+		fill((list) => { list.push(name) })
+		fillState((list) => { list.push(name) })
+	}
+	console.log("{names.length}")
+}
+-- prints: 1 1
+-- prints: 2 1
+-- prints: 1 1
+-- prints: 2 1
+-- prints: 1 1
+-- prints: 2 1
+-- prints: 2

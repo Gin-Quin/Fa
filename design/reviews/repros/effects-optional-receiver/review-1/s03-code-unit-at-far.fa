@@ -1,0 +1,5 @@
+-- s01 with an index far outside the text: natively, a read outside the string.
+function chained = (text: String?, index: Integer): Integer throws IndexError => {
+	(try text?.codeUnitAt(index)) ?? 0
+}
+console.log(chained("ab", 4000000000) catch _error => 7)

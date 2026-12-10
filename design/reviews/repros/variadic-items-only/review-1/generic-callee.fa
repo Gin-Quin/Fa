@@ -1,0 +1,13 @@
+-- a generic callee that changes its variadic items; `count` is the borrowing twin
+function count = <Item>(value: Item, ...all: Array<Item>): Integer => all.length
+function fill = <Item>(value: Item, ...all: Array<Item>) mutates all => {
+	for items in all {
+		items.push(value)
+	}
+}
+mutable numbers = [1]
+mutable texts = ["a"]
+console.log(count(2, numbers, [5]), count("b", texts))
+fill(2, numbers, [5])
+fill("b", texts)
+console.log(numbers, texts)

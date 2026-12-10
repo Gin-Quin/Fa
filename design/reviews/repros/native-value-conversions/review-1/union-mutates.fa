@@ -1,0 +1,16 @@
+-- An adapter whose changed parameter is a union member type given a member
+type Lists = { text: Array<Integer>, title: String }
+type Named = { name: String, text: Array<Integer>, title: String }
+type ChangeNamed = (item: Named) => Void mutates item
+
+function change = (item: Lists | Integer) mutates item => {
+	if item is Lists {
+		item.text = [1, 2, 3]
+	}
+}
+
+function apply = (callback: ChangeNamed, target: Named) mutates target => callback(target)
+
+mutable named = Named { name = "named", text = [], title = "tt" }
+apply(change, named)
+console.log("union", named.text.length, named.name)

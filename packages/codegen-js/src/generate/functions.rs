@@ -97,28 +97,12 @@ impl Generator<'_> {
 						for &layout in &layouts {
 							self.reference_layout = layout;
 							for (mode, instance) in self.instance_modes(n) {
-								self.tasks.next_mode = Some(mode);
-								let parts = self.function_parts(&info, indent, false);
-								let keyword = if matches!(mode, Mode::Async { .. }) {
-									"async function"
-								} else {
-									"function"
-								};
 								let name = format!(
 									"{}{numeric_suffix}{reference_suffix}{}",
 									instance.unwrap_or_else(|| name.clone()),
 									Self::reference_layout_suffix(layout)
 								);
-								self.out
-									.line(format!("{keyword} {name}{} {{", parts.parameters));
-								self.out.append(parts.body);
-								self.out.line("}");
-								// its task's body takes what the task took (`faStart`)
-								if matches!(mode, Mode::Async { .. })
-									&& self.takes_task_arguments(&info)
-								{
-									self.out.line(format!("{name}.faTakes = true;"));
-								}
+								self.function_instance(&info, indent, mode, &name);
 							}
 						}
 					}
@@ -153,16 +137,14 @@ impl Generator<'_> {
 				if self.reactive_instances.contains(&n) {
 					let params: Vec<SymbolId> =
 						info.params.iter().map(|param| param.symbol).collect();
-					self.instance_params = Some(params.clone());
-					let parts = self.function_parts(&info, indent, false);
-					for param in &params {
-						self.param_sources.remove(param);
+					for (mode, instance) in self.instance_modes(n) {
+						self.instance_params = Some(params.clone());
+						let name = format!("{}$r", instance.unwrap_or_else(|| name.clone()));
+						self.function_instance(&info, indent, mode, &name);
+						for param in &params {
+							self.param_sources.remove(param);
+						}
 					}
-					let name = self.reactive_instance_name(symbol);
-					self.out
-						.line(format!("function {name}{} {{", parts.parameters));
-					self.out.append(parts.body);
-					self.out.line("}");
 				}
 				self.restore_captures(saved);
 			}
@@ -311,6 +293,26 @@ impl Generator<'_> {
 					Prec::Assign,
 				)
 			}
+		}
+	}
+
+	/// An instance of a declared function, run in `mode`, named `name`.
+	fn function_instance(&mut self, info: &FnInfo, indent: usize, mode: Mode, name: &str) {
+		self.tasks.next_mode = Some(mode);
+		let parts = self.function_parts(info, indent, false);
+		let asynchronous = matches!(mode, Mode::Async { .. });
+		let keyword = if asynchronous {
+			"async function"
+		} else {
+			"function"
+		};
+		self.out
+			.line(format!("{keyword} {name}{} {{", parts.parameters));
+		self.out.append(parts.body);
+		self.out.line("}");
+		// its task's body takes what the task took (`faStart`)
+		if asynchronous && self.takes_task_arguments(info) {
+			self.out.line(format!("{name}.faTakes = true;"));
 		}
 	}
 
@@ -857,6 +859,9 @@ impl Generator<'_> {
 				};
 				// a reactive place given: the reactive instance (reactivity.rs)
 				let sources = self.reactive_call_sources(n);
+				if sources.is_some() {
+					self.reactive_calls.insert(n);
+				}
 				let function = match (&sources, info.callee) {
 					(Some(_), Callee::Function(declaration)) => {
 						match self.analysis.symbols.symbol_of_decl(declaration) {

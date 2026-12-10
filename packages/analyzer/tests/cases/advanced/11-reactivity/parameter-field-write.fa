@@ -1,0 +1,33 @@
+-- note: a field write through a parameter declared `mutates` and given a
+-- `state` value notifies, even for a flat type (which a parameter without
+-- `mutates` receives as a copy); writing the same value notifies nothing
+type Counter = { count: Integer }
+
+function bump = (counter: Counter): Integer mutates counter => {
+	counter.count = counter.count + 100
+	counter.count
+}
+
+function same = (counter: Counter): Void mutates counter => {
+	counter.count = counter.count
+}
+
+function peek = (counter: Counter): Integer => counter.count
+
+async function exercise = (): String => {
+	state c = Counter { count = 1 }
+	watch { console.log("watch {c.count}") }
+	c.count = 5
+	await Task.yield()
+	let again = bump(c)
+	await Task.yield()
+	same(c)
+	await Task.yield()
+	"{again} {peek(c)}"
+}
+
+console.log(await exercise())
+-- prints: watch 1
+-- prints: watch 5
+-- prints: watch 105
+-- prints: 105 105

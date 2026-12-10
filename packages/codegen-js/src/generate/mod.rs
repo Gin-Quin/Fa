@@ -249,6 +249,8 @@ pub(crate) struct Generator<'s> {
 	param_sources: HashMap<SymbolId, String>,
 	/// The functions that get a reactive instance (D24), by declaration.
 	reactive_instances: HashSet<NodeId>,
+	/// The calls being generated that call a reactive instance.
+	reactive_calls: HashSet<NodeId>,
 	/// The integer variants of the generic functions of the file
 	/// (`integer_variants.rs`), by declaration.
 	integer_variants: HashMap<NodeId, Vec<integer_variants::Variant>>,
@@ -370,6 +372,7 @@ pub(crate) fn generate_module(
 		sources: HashMap::new(),
 		param_sources: HashMap::new(),
 		reactive_instances: HashSet::new(),
+		reactive_calls: HashSet::new(),
 		integer_variants: HashMap::new(),
 		numeric_bindings: HashMap::new(),
 		reference_bindings: HashMap::new(),

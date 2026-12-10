@@ -1220,23 +1220,13 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				slot = self.adapter_parameter(slot)?;
 			}
 			arguments.push(self.load(slot)?);
-			if let Some(&from) = from_params.get(position)
-				&& changed.contains(&position)
-			{
-				// a narrower parameter changed: a view, written back
-				let (pointer, write_back) = self.place_view(node, None, slot, from, false)?;
-				places.push(Some(pointer));
-				write_backs.extend(write_back);
-				continue;
-			}
-			// an instance's parameter may name the same type by another id
-			let same = |from: &Repr| from == repr || self.same_layout(*from, *repr);
-			places.push(
-				from_params
-					.get(position)
-					.is_some_and(same)
-					.then_some(slot.pointer),
-			);
+			// the place, or a view of the type the function reads (written
+			// back if it changes it), as at a call (`argument_place`)
+			let from = from_params.get(position).copied().unwrap_or(*repr);
+			let borrowed = !changed.contains(&position);
+			let (pointer, write_back) = self.place_view(node, None, slot, from, borrowed)?;
+			places.push(Some(pointer));
+			write_backs.extend(write_back);
 		}
 		if asynchronous {
 			let mode = function.get_last_param().expect("a mode").into_int_value();

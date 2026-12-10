@@ -1,3 +1,4 @@
+-- refused: TEST003
 function digitOrder = (): Integer => {
 	mutable order = 0
 	function mark = (digit: Integer): Integer => {

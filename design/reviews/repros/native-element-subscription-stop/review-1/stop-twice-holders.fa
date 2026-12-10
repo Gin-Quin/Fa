@@ -1,3 +1,4 @@
+-- refused: MEM002
 -- what the analyzer says of a second `stop()` through each holder
 type Holder = { name: String, subscription: Subscription }
 state count = 0

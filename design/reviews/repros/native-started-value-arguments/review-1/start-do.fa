@@ -1,3 +1,4 @@
+-- refused: CONC018
 -- a started block awaiting a call through a function value, handed back
 type Handler = async (count: Integer) => String
 function make = (label: String): Handler =>

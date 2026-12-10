@@ -1,3 +1,4 @@
+-- refused: EFF011
 mutable m0 = 0
 function bump0 = (): Integer mutates m0 => {
 	m0 += 1

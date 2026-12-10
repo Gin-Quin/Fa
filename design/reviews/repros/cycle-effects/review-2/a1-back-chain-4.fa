@@ -1,3 +1,4 @@
+-- refused: EFF001
 mutable total = 0
 function bump = (): Integer mutates total => {
 	total += 1

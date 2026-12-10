@@ -1,3 +1,4 @@
+-- refused: MEM002
 type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
 do {
 	let rows = [1, 2, 3, 4]

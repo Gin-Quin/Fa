@@ -1,3 +1,4 @@
+-- refused: REF013
 mutable total = 0
 mutable kept: Array<Task<Void>> = []
 mutable last: Task<Void>? = none

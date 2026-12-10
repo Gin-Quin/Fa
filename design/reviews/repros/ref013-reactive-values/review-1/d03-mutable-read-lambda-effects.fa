@@ -1,3 +1,4 @@
+-- refused: EFF001
 -- twin: the callee reads the `state` value itself (as a `mutable` one on the base)
 type Fill = (list: Array<String>) => Void
 mutable names = ["a long enough name to live on the heap", "second"]

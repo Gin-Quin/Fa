@@ -1,3 +1,4 @@
+-- refused: REF004
 type Point = { x: Integer, y: Integer }
 function run = (flag: Boolean) => {
 	state first = Point { x = 1, y = 1 }

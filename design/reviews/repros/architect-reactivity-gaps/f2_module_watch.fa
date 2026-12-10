@@ -1,3 +1,4 @@
+-- refused: REF013
 state count = 0
 watch { console.log("count {count}") }
 function bump = () mutates count => {

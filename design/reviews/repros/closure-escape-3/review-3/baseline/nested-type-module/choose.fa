@@ -1,0 +1,6 @@
+type Callback = () => Integer
+export function = (first: Callback): Callback => {
+type Holder = { read: Callback, function get = (self): Callback => self.read }
+ let holder = Holder { read = () => first() }
+ holder.get()
+}

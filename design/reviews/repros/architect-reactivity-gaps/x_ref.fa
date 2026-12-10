@@ -1,3 +1,4 @@
+-- refused: REF023
 export function = () => {
 	state names = ["a long enough name to live on the heap", "second"]
 	state tick = 0

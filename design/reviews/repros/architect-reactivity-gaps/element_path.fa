@@ -1,7 +1,7 @@
 export function = () => {
  state numbers = [1, 2]
  watch { console.log("length {numbers.length}") }
- watch { console.log("second {numbers[1]}") }
+ watch { console.log("second {numbers[1] catch _ => 0}") }
  use first = numbers[0]
  first = 5
  console.log("done {numbers}")

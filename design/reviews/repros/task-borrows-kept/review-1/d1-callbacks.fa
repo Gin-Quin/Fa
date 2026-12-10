@@ -1,0 +1,48 @@
+-- refused: REF013
+-- a callee keeping a task in a module value, through a callback given to a call
+mutable total = 0
+mutable kept: Array<Task<Void>> = []
+async function increment = () mutates total => { total += 1 }
+function spawnKept = (): Void mutates total, kept => { kept.push(start increment()) }
+function callIt = (run: () => Void): Void => run()
+function make = () => spawnKept
+type State = { count: Integer, worker: Task<Void>? }
+mutable state = State { count = 0, worker = none }
+function bump = (): Void mutates state => { state.count += 1 }
+-- the direct twin: refused on the head
+async function direct = () mutates total, kept => {
+	spawnKept()
+	console.log(total)                                 -- REF013 (head)
+}
+async function lambdaKeeping = () mutates total, kept => {
+	callIt(() => { kept.push(start increment()) })
+	console.log(total)                                 -- expect REF013
+}
+async function lambdaCalling = () mutates total, kept => {
+	callIt(() => spawnKept())
+	console.log(total)                                 -- expect REF013
+}
+async function builtinCallback = () mutates total, kept => {
+	let _units = [1, 2].map((_item) => spawnKept())
+	console.log(total)                                 -- expect REF013
+}
+async function madeCalled = () mutates total, kept => {
+	make()()
+	console.log(total)                                 -- expect REF013
+}
+async function localFunction = () mutates total, kept => {
+	function run = (): Void mutates total, kept => { kept.push(start increment()) }
+	run()
+	console.log(total)                                 -- expect REF013
+}
+-- false refusals: a callee that changes a field that can't hold a task
+async function bumped = () mutates state => {
+	bump()
+	bump()                                             -- correct: no task anywhere
+	console.log(state.count)                           -- correct
+}
+async function bumpedLoop = () mutates state => {
+	for _index in 0..3 {
+		bump()                                         -- correct
+	}
+}

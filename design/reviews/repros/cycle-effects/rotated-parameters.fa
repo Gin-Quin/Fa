@@ -1,3 +1,4 @@
+-- refused: EFF001
 function rotateA = (a: Array<Integer>, b: Array<Integer>, c: Array<Integer>, count: Integer): Integer => if count == 0 {
 	a.push(1)
 	0

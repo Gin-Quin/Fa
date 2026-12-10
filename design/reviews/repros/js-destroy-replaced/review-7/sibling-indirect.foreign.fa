@@ -1,3 +1,4 @@
+-- refused: MEM002
 type Resource = { value: Integer, function destroy = (self) mutates self.value => {
  console.log("drop", self.value)
  self.value = -100

@@ -1,3 +1,4 @@
+-- refused: REF021
 async function later = (items: Array<String>) mutates items => {
 	await Task.yield()
 	items.push("b")

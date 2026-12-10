@@ -1,3 +1,4 @@
+-- refused: CONC018
 async function upload = (scores: Array<Integer>): Integer => {
 	await Task.yield()
 	scores.length

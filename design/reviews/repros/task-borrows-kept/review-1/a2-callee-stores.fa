@@ -1,3 +1,4 @@
+-- refused: CONC018
 use { Mutex, Channel, ChannelClosed } = std.concurrency
 async function upload = (scores: Array<Integer>): Integer => {
 	await Task.yield()

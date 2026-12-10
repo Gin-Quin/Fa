@@ -1,3 +1,4 @@
+-- refused: REF023
 export function = () => {
 	state values = [1, 2]
 	use head = values[0]

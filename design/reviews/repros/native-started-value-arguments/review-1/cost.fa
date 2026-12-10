@@ -17,7 +17,7 @@ async function started = (callback: Handler, count: Integer): Integer => {
 	}
 	mutable total = 0
 	while tasks.length > 0 {
-		total = total + (await tasks.take(0))
+		total = total + (await tasks.take(0) catch _ => 0)
 	}
 	total
 }

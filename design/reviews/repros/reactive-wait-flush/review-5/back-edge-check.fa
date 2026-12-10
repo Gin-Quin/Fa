@@ -1,3 +1,4 @@
+-- refused: REF001
 -- The branch's back-edge rule (another task's flush may run the `watch`
 -- blocks while this one yields at a loop back-edge of async code), with
 -- integrate/u's references and iterations instead of a narrowing.

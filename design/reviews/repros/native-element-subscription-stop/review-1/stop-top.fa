@@ -1,3 +1,4 @@
+-- refused: E-NUM-17
 -- an error propagated out of the top level while it holds `watch` blocks
 state count = 0
 let numbers = [1, 2]

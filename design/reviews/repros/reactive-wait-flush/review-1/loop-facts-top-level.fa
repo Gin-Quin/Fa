@@ -1,3 +1,4 @@
+-- refused: E-ERR-3
 -- A `state` value checked before a loop, in a program without any task
 -- and without a `watch` block that writes it.
 state values = [1, 2]

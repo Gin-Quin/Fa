@@ -1,3 +1,4 @@
+-- refused: EFF001
 -- the callee only reads a `derived` value, and passes its own local to the
 -- function given: does the call "change" the `state` value the derived reads?
 type Fill = (list: Array<String>) => Void

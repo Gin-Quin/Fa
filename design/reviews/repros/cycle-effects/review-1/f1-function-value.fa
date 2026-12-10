@@ -1,3 +1,4 @@
+-- refused: EFF001
 -- review 1: a function of the cycle taken as a value, then called
 mutable total = 0
 function bump = (): Integer mutates total => {

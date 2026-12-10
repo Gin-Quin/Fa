@@ -13,6 +13,6 @@ async function escaping = (): String => {
 	let task = await launched
 	let seed = 7
 	let noise = ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa{seed}", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb{seed}"]
-	"launched {noise.length} {await task}"
+	"launched {noise.length} {await task catch _ => "cancelled"}"
 }
 console.log(await escaping())

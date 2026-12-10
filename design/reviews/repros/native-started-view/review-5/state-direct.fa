@@ -1,3 +1,4 @@
+-- refused: REF013
 -- Pre-existing (the compilers of integrate/v without the branch, and of the
 -- base before reactive-wait-flush, stop the same way): a state value given
 -- to a `mutates` parameter of an async function called through a value

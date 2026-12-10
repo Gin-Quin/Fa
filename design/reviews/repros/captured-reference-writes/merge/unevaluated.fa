@@ -1,3 +1,4 @@
+-- refused: REF021
 type Reader = { read: () => Integer }
 function nested = (values: Array<Integer>): Array<Reader> mutates values => {
 	mutable readers: Array<Reader> = []

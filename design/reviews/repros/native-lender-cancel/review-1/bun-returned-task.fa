@@ -1,3 +1,4 @@
+-- refused: E-ERR-3
 use { sleep } = std.time
 
 async function child = () => {

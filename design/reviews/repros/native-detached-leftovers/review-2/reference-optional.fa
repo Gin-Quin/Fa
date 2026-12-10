@@ -1,3 +1,4 @@
+-- refused: CONC017
 -- a detached start given a reference to an optional string in a pool
 async function readMaybe = (values: GrowingPool<String?>, item: String? in values) => {
 	await Task.yield()

@@ -1,3 +1,4 @@
+-- refused: REF013
 type Action = (Integer) => Integer
 function replaceFirst = (actions: Array<Action>): Integer mutates actions => {
 	actions.delete(0)

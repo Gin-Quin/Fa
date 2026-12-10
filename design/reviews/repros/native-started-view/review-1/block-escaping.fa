@@ -16,6 +16,6 @@ async function escaping = (): String => {
 		"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb{seed}",
 		"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee{seed}",
 	]
-	"launched {noise.length} {await task}"
+	"launched {noise.length} {await task catch _ => "cancelled"}"
 }
 console.log(await escaping())

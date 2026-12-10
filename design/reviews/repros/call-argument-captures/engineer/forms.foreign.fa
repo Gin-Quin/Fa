@@ -1,3 +1,4 @@
+-- refused: MEM002
 -- call-argument-captures: `siblingThroughCall` is refused (MEM002, conservative:
 -- `read` reads only `holder.other`, next to the `holder.pair` the call takes);
 -- `siblingByName` (the same `read` given by name) is accepted

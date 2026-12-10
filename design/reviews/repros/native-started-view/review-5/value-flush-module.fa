@@ -1,3 +1,4 @@
+-- refused: REF013
 -- A task through a function value whose end must flush (MODE_TASK, 8), given
 -- a converted place (String to String?); and the started twin lent a view
 -- (MODE_VIEWS, 16 with MODE_LAZY, which flushes too)

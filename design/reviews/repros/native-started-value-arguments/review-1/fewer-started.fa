@@ -1,3 +1,4 @@
+-- refused: E-ERR-3
 -- an async lambda declaring fewer parameters than the type it is given as, started through the value
 type Labeled = { label: String }
 async function wider = (callback: async (text: String, labeled: Labeled) => String): String => {

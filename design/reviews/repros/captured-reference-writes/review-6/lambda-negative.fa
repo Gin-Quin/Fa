@@ -1,3 +1,4 @@
+-- refused: REF021
 mutable values = [10]
 for first in values {
  let reader = { read = () => {

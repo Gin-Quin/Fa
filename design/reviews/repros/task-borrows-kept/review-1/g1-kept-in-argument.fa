@@ -1,3 +1,4 @@
+-- refused: REF013
 -- a callee keeping a task that changes a module value in the caller's argument
 mutable total = 0
 async function increment = () mutates total => { total += 1 }

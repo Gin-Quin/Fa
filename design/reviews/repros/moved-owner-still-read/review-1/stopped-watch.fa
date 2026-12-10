@@ -1,3 +1,4 @@
+-- refused: MEM002
 async function compute = (): Integer => 8
 function test = (): Integer => {
  let tasks = [start compute()]

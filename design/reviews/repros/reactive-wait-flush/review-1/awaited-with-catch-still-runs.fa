@@ -1,3 +1,4 @@
+-- refused: REF013
 -- Pre-existing: a task awaited with `catch` is still "running" for REF013.
 type Failure = Errors { Failure = { code: Integer } }
 

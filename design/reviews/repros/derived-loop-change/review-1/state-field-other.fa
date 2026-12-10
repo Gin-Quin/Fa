@@ -1,3 +1,4 @@
+-- refused: REF012
 -- a write of a field the derived value doesn't read (correct)
 type Box = {
 	label: String

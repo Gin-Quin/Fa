@@ -1,3 +1,4 @@
+-- refused: E-ERR-3
 export function = () => {
 	state names = ["a long enough name to live on the heap", "second"]
 	state trigger = 0

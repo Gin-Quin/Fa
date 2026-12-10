@@ -1,3 +1,4 @@
+-- refused: REF023
 export function = () => {
  state numbers = [1, 2]
  use first = numbers[0]

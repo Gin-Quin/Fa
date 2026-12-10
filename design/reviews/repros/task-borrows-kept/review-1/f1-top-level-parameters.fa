@@ -1,0 +1,37 @@
+-- refused: REF013
+-- at the top level, a callee's effect on a parameter writes a top-level value: a kept task is made
+async function work = (): Integer => {
+	await Task.yield()
+	1
+}
+type Group = {
+	tasks: Array<Task<Integer>>
+	count: Integer
+	function add = (self, task: Task<Integer>): Void mutates self => {
+		self.tasks.push(task)
+		self.count += 1
+	}
+	function touch = (self): Void mutates self => { self.count += 1 }
+}
+function fill = (list: Array<Task<Integer>>, task: Task<Integer>): Void mutates list => { list.push(task) }
+mutable group = Group { tasks = [], count = 0 }
+group.add(start work())
+group.add(start work())                                -- correct
+group.touch()                                          -- correct
+console.log(group.count)                               -- correct
+mutable list: Array<Task<Integer>> = []
+fill(list, start work())
+fill(list, start work())                               -- correct
+console.log(list.length)                               -- correct
+for task in list {
+	console.log(await task)
+}
+-- the same in a function: accepted
+async function inFunction = () => {
+	mutable inner = Group { tasks = [], count = 0 }
+	inner.add(start work())
+	inner.add(start work())
+	inner.touch()
+	console.log(inner.count)
+}
+await inFunction()

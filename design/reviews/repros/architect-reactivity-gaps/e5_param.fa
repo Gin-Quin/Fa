@@ -8,7 +8,7 @@ function setFirst = (numbers: Array<Integer>) mutates numbers => {
 }
 export function = () => {
 	state values = [1, 2]
-	watch { console.log("first {values[0]}") }
+	watch { console.log("first {values[0] catch _ => 0}") }
 	watch { console.log("all {values}") }
 	double(values)
 	console.log("mid")

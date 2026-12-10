@@ -1,3 +1,4 @@
+-- refused: EFF011
 -- review 1: a function walked from a cycle reads a callee published with partial effects
 mutable m1 = 0
 function bump1 = (): Integer mutates m1 => {

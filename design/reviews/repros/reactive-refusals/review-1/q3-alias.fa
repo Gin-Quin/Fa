@@ -1,3 +1,4 @@
+-- refused: REF023
 -- Q3 escape: a name alias of the reference.
 export function = () => {
 	state names = ["a long enough name to live on the heap", "second"]

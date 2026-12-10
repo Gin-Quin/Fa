@@ -656,6 +656,12 @@ impl Generator<'_> {
 			.and_then(|declaration| self.tasks.instances.get(&declaration))
 			.cloned()
 			.unwrap_or_default();
+		// a reactive instance has no variants (functions.rs)
+		let suffix = if self.reactive_calls.remove(&n) {
+			"$r".to_string()
+		} else {
+			suffix
+		};
 		if !suffix.is_empty() {
 			instances.async_name = instances.async_name.map(|name| format!("{name}{suffix}"));
 			instances.sync_name = instances.sync_name.map(|name| format!("{name}{suffix}"));

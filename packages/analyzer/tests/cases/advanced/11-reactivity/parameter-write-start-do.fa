@@ -1,0 +1,42 @@
+-- note: a write in a `start do` block through its starter's parameter given
+-- a `state` value notifies, in a nested block too; the `watch` blocks run
+-- when the task ends
+async function relay = (value: Array<Integer>): Integer mutates value => {
+	let task = start do {
+		value.push(4)
+		value.length
+	}
+	let result = await task
+	console.log("after the task")
+	result
+}
+
+async function nested = (value: Array<Integer>): Integer mutates value => {
+	let outer = start do {
+		let inner = start do {
+			value.push(5)
+			value.length
+		}
+		await inner
+	}
+	let result = await outer
+	console.log("after the nested tasks")
+	result
+}
+
+async function exercise = (): String => {
+	state input = [1, 2, 3]
+	watch { console.log("watch {input.length}") }
+	let first = await relay(input)
+	let second = await nested(input)
+	await Task.yield()
+	"{first} {second} {input.length}"
+}
+
+console.log(await exercise())
+-- prints: watch 3
+-- prints: watch 4
+-- prints: after the task
+-- prints: watch 5
+-- prints: after the nested tasks
+-- prints: 4 5 5

@@ -1,0 +1,46 @@
+-- note: a parameter given a `state` value notifies its writes in an `async`
+-- function, before and after its `await`s, awaited or started, and after a
+-- `start do` block it awaited
+function pushSync = (value: Array<Integer>): Integer mutates value => {
+	value.push(1)
+	value.length
+}
+
+async function pushAfter = (value: Array<Integer>): Integer mutates value => {
+	value.push(2)
+	await Task.yield()
+	value.push(3)
+	value.length
+}
+
+async function relay = (value: Array<Integer>): Integer mutates value => {
+	let task = start do { value.length }
+	let result = await task
+	value.push(9)
+	result
+}
+
+async function exercise = (): String => {
+	state input = [0]
+	watch { console.log("watch {input.length}") }
+	let a = pushSync(input)
+	await Task.yield()
+	let b = await pushAfter(input)
+	await Task.yield()
+	let task = start pushAfter(input)
+	let c = await task
+	await Task.yield()
+	let d = await relay(input)
+	await Task.yield()
+	"{a} {b} {c} {d}"
+}
+
+console.log(await exercise())
+-- prints: watch 1
+-- prints: watch 2
+-- prints: watch 3
+-- prints: watch 4
+-- prints: watch 5
+-- prints: watch 6
+-- prints: watch 7
+-- prints: 2 4 6 6

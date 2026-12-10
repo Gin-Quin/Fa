@@ -1,0 +1,9 @@
+-- a write through a `use` of a reference parameter that designates nothing:
+-- accepted, Bun throws a TypeError, native writes to a null address
+function replace = (values: Array<Integer?>, target: Integer? in values, value: Integer?) mutates target => {
+	use destination = target
+	destination = value
+}
+mutable counts: Array<Integer?> = [41, none]
+replace(counts, counts.get(5), 7)
+console.log(counts)

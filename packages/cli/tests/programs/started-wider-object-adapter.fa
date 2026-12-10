@@ -23,5 +23,4 @@ async function run = (callback: Wide) => {
 export async function = () => {
 	await run(later)
 }
--- prints:
--- adapter 5 2 3 adapter
+-- prints: adapter 5 2 3 adapter

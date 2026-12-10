@@ -52,8 +52,7 @@ export async function = () => {
 	await moved()
 	await dropped(true)
 }
--- prints:
--- direct 5 2 3 direct
--- value 5 2 3 value
--- moved 5 2 3 moved
--- dropped 2 0 dropped
+-- prints: direct 5 2 3 direct
+-- prints: value 5 2 3 value
+-- prints: moved 5 2 3 moved
+-- prints: dropped 2 0 dropped

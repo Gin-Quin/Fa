@@ -44,6 +44,8 @@ workers.push(start outer())
 await stopped.receive()
 console.log("slept")
 await workers.take(0) catch _ => {}
+-- `child` armed its `sleep(1)` first: it would end meanwhile if `middle` ran on
+await sleep(1)
 -- prints: both cancelled
 -- prints: child reads kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk,llllllllllllllllllllllllllllllllllllllll
 -- prints: slept

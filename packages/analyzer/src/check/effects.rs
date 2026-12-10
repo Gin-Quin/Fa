@@ -2131,10 +2131,12 @@ impl Walker<'_> {
 						// a parameter of the payload's type changes the payload only:
 						// a parameter is never replaced (`EFF006`); one typed
 						// `Array?` or a union may stand for the optional itself
-						if matches!(
+						let parameter = matches!(
 							self.s.types.path_data(path).0.root,
 							PathRoot::Param(_) | PathRoot::SelfParam
-						) && path_types[position].is_some_and(|ty| !self.is_union_like(ty))
+						);
+						if parameter
+							&& path_types[position].is_some_and(|ty| !self.is_union_like(ty))
 						{
 							kept.push(base);
 						}
@@ -2153,7 +2155,7 @@ impl Walker<'_> {
 						if refused.contains(&base) {
 							continue;
 						}
-						if self.lost_by_detached_start(n, path, argument, &name) {
+						if parameter && self.lost_by_detached_start(n, argument, &name) {
 							refused.push(base);
 							continue;
 						}
@@ -3548,39 +3550,22 @@ impl Walker<'_> {
 		self.report_flow(diagnostic);
 	}
 
-	/// `REF021`: a detached `start` copies its arguments, so a change its
-	/// function makes to a parameter given a place would be lost; a unique
-	/// value is moved, a synchronization handle shared. Returns whether reported.
-	fn lost_by_detached_start(
-		&mut self,
-		call: NodeId,
-		path: PathId,
-		argument: NodeId,
-		callee: &str,
-	) -> bool {
-		let detached = self.statement.is_some_and(|statement| {
-			matches!(self.view(statement), View::Start(operand) if self.strip_groups(operand) == call)
-		});
-		let parameter = matches!(
-			self.s.types.path_data(path).0.root,
-			PathRoot::Param(_) | PathRoot::SelfParam
-		);
-		// `copy counter` is the task's own value
-		let copied = !matches!(self.view(self.strip_groups(argument)), View::Copy(_))
-			&& matches!(
+	/// `REF021`: a detached `start` copies a place, losing changes (a unique value moves).
+	fn lost_by_detached_start(&mut self, call: NodeId, argument: NodeId, callee: &str) -> bool {
+		if matches!(self.view(self.strip_groups(argument)), View::Copy(_))
+			|| !matches!(
 				self.s.types.ownership(self.type_of(argument)),
 				Ownership::Ordinary | Ownership::Structure
-			);
-		if !(detached && parameter && copied) {
+			) || !self.statement.is_some_and(|statement| {
+				matches!(self.view(statement), View::Start(operand) if self.strip_groups(operand) == call)
+			}) {
 			return false;
 		}
-		let text =
-			&self.tree.source[self.span(argument).start as usize..self.span(argument).end as usize];
+		let text = self.tree.text(argument.index());
 		let message = format!(
 			"`{callee}` changes `{text}`, but a detached task takes a copy of it: the change would be lost. Keep the task and await it, or give the task its own value (`copy {text}`)"
 		);
-		let diagnostic = self.diagnostic(&REF021, argument, message);
-		self.report_flow(diagnostic);
+		self.report_flow(self.diagnostic(&REF021, argument, message));
 		true
 	}
 

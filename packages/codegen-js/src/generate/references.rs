@@ -1896,8 +1896,10 @@ impl Generator<'_> {
 	}
 
 	/// Copies of the local values `symbols` that may change later, which an
-	/// observer being generated reads instead (see
-	/// [`Generator::copy_values`]).
+	/// observer being generated reads instead. A `state` value is always
+	/// copied, even a module-level one: it is captured by the closures that
+	/// don't track it (the cleanup of a `watch` block). Returns the aliases
+	/// to restore.
 	pub(crate) fn copy_captured(
 		&mut self,
 		symbols: &[SymbolId],
@@ -1905,15 +1907,10 @@ impl Generator<'_> {
 		self.copy_values(symbols, false, true)
 	}
 
-	/// Copies of the local values `symbols` that may change later, which a
-	/// closure being generated reads instead (see
-	/// [`Generator::copy_captures`]). A `state` value is always copied,
-	/// even a module-level one: it is captured by the closures that don't
-	/// track it (the cleanup of a `watch` block). `module_values`: the
-	/// module-level ones too (a detached `start do` copies the top-level
-	/// values it uses, on every target: `design/decisions.md`);
-	/// `observer`: an observer follows a `mutates` parameter given a reactive
-	/// place (it has a source). Returns the aliases to restore.
+	/// [`Generator::copy_captured`]; `module_values`: the module-level ones
+	/// too (a detached `start do` copies the top-level values it uses, on
+	/// every target: `design/decisions.md`); `observer`: an observer, which
+	/// follows a `mutates` parameter that has a source.
 	pub(crate) fn copy_values(
 		&mut self,
 		symbols: &[SymbolId],

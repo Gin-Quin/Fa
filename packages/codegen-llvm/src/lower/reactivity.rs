@@ -30,6 +30,7 @@
 
 use fa_analyzer::analysis::{Callee, ReactivePlace, ReactiveRoot, ReactiveStep};
 use fa_analyzer::ids::{NodeId, SymbolId};
+use fa_analyzer::lower::copies::is_mutated_param;
 use fa_analyzer::symbols::{Resolution, SymbolKind};
 use fa_analyzer::syntax::View;
 use fa_analyzer::types::{CollKind, TypeKind};
@@ -698,12 +699,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				// a reader the analyzer keeps its owner alive and unmoved for
 				let copyable = !referred.contains(&symbol)
 					&& !self.types().is_unique(self.concrete_type(data.ty));
-				let mutated = copyable
-					&& fa_analyzer::lower::copies::is_mutated_param(
-						self.analysis,
-						self.types(),
-						symbol,
-					);
+				let mutated = copyable && is_mutated_param(self.analysis, self.types(), symbol);
 				let copy = copyable && matches!(kind, SymbolKind::Mutable | SymbolKind::MutableUse);
 				// a `mutates` parameter: copied unless it has a source
 				captures.push(if mutated && self.param_sources.contains_key(&symbol) {
@@ -765,28 +761,26 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				}
 				Capture::Param(symbol) => self.param_sources[&symbol].into(),
 				Capture::Either(symbol, repr) => {
+					// the copy when the parameter has no source, else a zero
+					// value (its drop does nothing)
 					let slot = self.slot_of(symbol, node)?;
 					let copy =
 						self.builder
 							.build_struct_gep(self.either_type(repr), field, 1, "")?;
-					let source = self.builder.build_load(
-						self.pointer_type(),
-						self.param_sources[&symbol],
-						"",
-					)?;
+					self.builder
+						.build_store(copy, self.llvm_type(repr).const_zero())?;
+					let source = self.param_sources[&symbol];
+					let source = self.builder.build_load(self.pointer_type(), source, "")?;
 					let plain = self
 						.builder
 						.build_is_null(source.into_pointer_value(), "")?;
-					// a zero value when no copy is made: its drop does nothing
-					let zero = self.llvm_type(repr).const_zero();
-					self.builder.build_store(copy, zero)?;
 					let (copying, done) = (self.append_block("copy"), self.append_block("copied"));
 					self.builder
 						.build_conditional_branch(plain, copying, done)?;
 					self.builder.position_at_end(copying);
-					let value = self.load(slot)?;
-					let copied = self.emit_copy(value)?.value.expect("a value");
-					self.builder.build_store(copy, copied)?;
+					let copied = self.emit_copy(self.load(slot)?)?;
+					self.builder
+						.build_store(copy, copied.value.expect("a value"))?;
 					self.builder.build_unconditional_branch(done)?;
 					self.builder.position_at_end(done);
 					self.builder.build_select(plain, copy, slot.pointer, "")?

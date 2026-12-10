@@ -16,6 +16,8 @@ fn fixtures_print_the_same_at_both_levels() {
 	}
 	let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
 	for fixture in [
+		// an observer's conditional copy of a `mutates` parameter
+		"../analyzer/tests/cases/advanced/11-reactivity/observer-parameter-copy.fa",
 		// a derived value read as an argument
 		"../cli/tests/programs/derived-arguments.fa",
 		// a callback's borrowed environment read after its caller suspended

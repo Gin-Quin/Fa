@@ -1759,7 +1759,9 @@ impl<'ctx> Lowering<'_, 'ctx> {
 								spread: false,
 							});
 							places.extend(write_back);
-							offset = self.builder.build_int_add(offset, i64.const_int(1, false), "")?;
+							offset =
+								self.builder
+									.build_int_add(offset, i64.const_int(1, false), "")?;
 							self.load(Slot {
 								pointer,
 								repr: item,

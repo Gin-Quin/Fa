@@ -13,7 +13,7 @@ Every 20 merges on `main`, the orchestrator launches you, in parallel with the e
 
 ## 2. Is the development environment satisfying? Can we iterate fast?
 
-Measure, don't estimate. A time taken on the shared cores says what the load was: take each timing on CPU 7 with one job (`CARGO_BUILD_JOBS=1 taskset -c 7`, comparable from one audit to the next), run as one background script, one cargo command at a time, and a few on the shared cores beside it for what an engineer waits today. Note the disk with each (`/proc/pressure/io`, `iostat -dx`):
+Measure, don't estimate. A time taken on the shared cores says what the load was: take each timing on CPU 7 with one job (`CARGO_BUILD_JOBS=1 taskset -c 7`, comparable from one audit to the next), run as one background script, one cargo command at a time, and a few on the shared cores beside it for what an engineer waits today. Note the disk with each (`/proc/pressure/io`, `iostat -dx`), the mirror's state once (`/proc/mdstat`: `[UU]`), and what a build writes when the question is the drives (`write_bytes` in `/proc/$$/io` of a shell that ran it):
 - An incremental rebuild after a one-line edit in the analyzer, in the LLVM backend, in the JavaScript generator (`cargo build -p fa`, `cargo test --no-run` of the touched crate).
 - `just test` warm (`target/test-workspace-times.tsv` gives the slowest binaries), a focused test (`cargo test -p fa-analyzer --test cases`, one CLI program through `FA_PROGRAMS`), the landing validation (`/home/castor/fa-lead/logs/integrate-*-validation.log` timings).
 - Flaky tests: which failed under load in the last validations (the journal and the logs name them) and why; a test that needs a 20-second limit under load is a test to make faster or to give a load-proof limit.

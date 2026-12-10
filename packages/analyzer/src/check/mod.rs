@@ -711,9 +711,6 @@ pub struct Walker<'s> {
 	/// The effects of the file's `watch` blocks: what a flush
 	/// point may change, read when the walk ends (`reactivity.rs`).
 	pub(crate) watch_effects: Vec<effects::EffectEntry>,
-	/// The bodies (lambda nodes) that may declare a `watch` block, directly
-	/// or by a call: a call of one is a flush point (`reactivity.rs`).
-	pub(crate) watch_declarers: rustc_hash::FxHashSet<NodeId>,
 	/// Per place, one more than its kinds without references, 0 if unknown (`reactivity.rs`).
 	pub(crate) reactive_places: Vec<u8>,
 	/// A `derived` value was declared: a write of a reactive place changes it.
@@ -935,7 +932,6 @@ pub fn analyze(session: &mut Session, file: FileId) {
 		comptime_values: 0,
 		type_function_depth: 0,
 		watch_effects: Vec::new(),
-		watch_declarers: rustc_hash::FxHashSet::default(),
 		reactive_places: Vec::new(),
 		derived_declared: false,
 		derived_loop_writes: Vec::new(),

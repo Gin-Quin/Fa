@@ -979,10 +979,12 @@ impl Walker<'_> {
 				),
 			)
 		} else if entry.call {
+			let watch = matches!(self.view(entry.node), View::Watch(_));
+			let what = if watch { "`watch` block" } else { "call" };
 			(
 				&EFF001,
 				format!(
-					"this call mutates `{text}`, but the signature of {function} doesn't say so: add `mutates {root_text}`"
+					"this {what} mutates `{text}`, but the signature of {function} doesn't say so: add `mutates {root_text}`"
 				),
 			)
 		} else {

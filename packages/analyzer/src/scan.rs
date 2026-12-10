@@ -39,9 +39,6 @@ pub struct FileScan {
 	pub export: Option<(NodeId, SymbolKind)>,
 	/// Whether the file declares `state` or `derived` values or `watch`es.
 	pub has_reactivity: bool,
-	/// Whether a `watch` block is written inside a function: else no
-	/// function may declare one (`check/reactivity.rs`, `flush_at_call`).
-	pub watch_in_function: bool,
 	/// Whether the file may declare relations (reverse sides, reference
 	/// types): the files reading it import them (check/relations.rs).
 	pub has_relations: bool,
@@ -146,7 +143,6 @@ pub fn scan(
 	let mut imported: Vec<String> = Vec::new();
 	// a lone file has no imports: only the rest is collected
 	let resolving = resolver.is_some();
-	let (mut watches, mut functions) = (Vec::new(), Vec::new());
 	for index in 0..tree.nodes.len() {
 		let node = NodeId::new(index);
 		if syntax::is_reactive(tree, node) {
@@ -161,8 +157,6 @@ pub fn scan(
 				pattern,
 				value,
 			} => std_uses(tree, pattern, value, &mut out.std_uses),
-			View::Watch(_) => watches.push(tree.spans[index].start),
-			View::Lambda { .. } => functions.push(tree.spans[index]),
 			View::Name(_) | View::Access { .. } if !resolving => {}
 			// `@import("source")`: its source, used whole
 			View::Call { .. } if resolving && import_source(tree, node).is_some() => {
@@ -208,8 +202,6 @@ pub fn scan(
 			}
 		}
 	}
-	out.watch_in_function =
-		(watches.iter()).any(|&at| (functions.iter()).any(|span| span.start < at && at < span.end));
 	let Some(resolver) = resolver else {
 		return out;
 	};

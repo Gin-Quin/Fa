@@ -24,6 +24,7 @@ mod collections;
 mod compose;
 mod comptime;
 mod concurrency;
+mod conditional;
 mod control;
 mod copied_params;
 mod decl;

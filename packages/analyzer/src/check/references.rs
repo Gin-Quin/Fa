@@ -23,8 +23,8 @@ use smallvec::SmallVec;
 
 use crate::analysis::NodeFlags;
 use crate::check::Walker;
+use crate::check::conditional::Condition;
 use crate::check::effects::Assigns;
-use crate::check::tasks::Condition;
 use crate::diagnostics::codes::advanced::{
 	REF001, REF002, REF003, REF004, REF005, REF006, REF007, REF011, REF012, REF022, REF023,
 };

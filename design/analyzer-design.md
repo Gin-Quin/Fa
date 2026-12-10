@@ -69,6 +69,9 @@ src/
     tests.rs           test blocks, assert
     effects.rs         (M2) path building, accumulation, coverage
     references.rs      (M2) use/mutable use/reuse, ref transfer, alias & iteration rules
+    tasks.rs           await, start, the async summaries, the program's mode
+    tasks/borrows.rs   what a kept task uses until it ends, what holds it, its exits
+    conditional.rs     diagnostics reported once their condition is settled
   flow/
     mod.rs             FlowState, fork/join/widen, PlaceId trie
     facts.rs           Fact, FactStore, interval sets with exclusions (values brief D-95)

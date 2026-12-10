@@ -990,6 +990,10 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				let owned = self.alloca(Repr::Bool, "given_parameter")?;
 				self.builder.build_store(owned.pointer, given)?;
 				let (parameter, snapshot) = self.snapshot_parameter(source, copied)?;
+				// an optional function value its starter converted: its own copy
+				if read[index] && matches!(source.repr, Repr::Optional(Scalar::Function(_))) {
+					self.started_copy(snapshot, MODE_VIEWS)?;
+				}
 				self.slots.insert(param.symbol, parameter);
 				self.own_flagged(snapshot, owned.pointer);
 				continue;
@@ -1864,11 +1868,11 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		)
 	}
 
-	/// A function value converted for the call `call`, started and kept: an
-	/// adapter, a temporary of its statement the analyzer doesn't see, which
-	/// the task copies (`MODE_VIEWS`, `initial_suspend`).
+	/// A function value (or its optional) converted for the call `call`,
+	/// started and kept: an adapter, a temporary of its statement the analyzer
+	/// doesn't see, which the task copies (`MODE_VIEWS`, `initial_suspend`).
 	pub(crate) fn lend_converted(&mut self, call: NodeId, value: Val<'ctx>) {
-		if matches!(value.repr, Repr::Function(_))
+		if matches!(value.repr, Repr::Function(_) | Repr::Optional(Scalar::Function(_)))
 			&& self.is_started_call(call)
 			&& !self.is_detached_start(call)
 			&& self.is_temporary(value)

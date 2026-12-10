@@ -560,7 +560,9 @@ impl Generator<'_> {
 	}
 
 	/// `subject is ty` for an object type: an object that is none of the
-	/// other members of the union, told apart by a field or as an array.
+	/// other members of the union, told apart by a field, or by not being
+	/// another member whose value is also an object (an array, a tuple, a
+	/// collection, `Bytes`).
 	fn object_test(&mut self, subject: &Expr, subject_type: TypeId, shape: ShapeId) -> Expr {
 		let (first, later) = self.twice(subject.clone());
 		let kind = format!("typeof {} === \"object\"", first.at(Prec::Unary));

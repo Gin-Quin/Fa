@@ -126,22 +126,7 @@ impl Generator<'_> {
 							if !matches!(kind, CollKind::Array | CollKind::InlineArray | CollKind::GrowingArray)
 					) =>
 			{
-				let class = match types.kind(ty) {
-					TypeKind::Collection(CollKind::Set | CollKind::GrowingSet, item, _) => {
-						self.set_class(item)
-					}
-					TypeKind::Collection(CollKind::Map | CollKind::GrowingMap, _, key) => {
-						self.map_class(key)
-					}
-					TypeKind::Collection(kind, ..) if super::collections::is_pool(kind) => {
-						if self.is_value_pool(ty) {
-							self.helper("FaValuePool").to_string()
-						} else {
-							"Set".to_string()
-						}
-					}
-					_ => return None,
-				};
+				let class = self.collection_class(ty)?;
 				Expr::primary(format!("new {class}()"))
 			}
 			Value::Array(items) | Value::Tuple(items) => {

@@ -48,14 +48,15 @@ impl Generator<'_> {
 	/// A list literal whose type is a set or a map: `new Set([…])`,
 	/// `new Map([[key, value], …])`; `None` for an array.
 	pub(crate) fn collection_literal(&mut self, n: NodeId, items: NodeList<'_>) -> Option<Expr> {
-		let class = self.collection_class(self.type_of(n))?;
-		let TypeKind::Collection(kind, ..) = self.types.kind(self.type_of(n)) else {
-			return None;
-		};
+		let ty = self.type_of(n);
+		let class = self.collection_class(ty)?;
 		if items.is_empty() {
 			return Some(Expr::primary(format!("new {class}()")));
 		}
-		let values = if matches!(kind, CollKind::RelationPool(_)) {
+		let values = if matches!(
+			self.types.kind(ty),
+			TypeKind::Collection(CollKind::RelationPool(_), ..)
+		) {
 			// a relation side holds references to the elements: never copies (D19)
 			let nodes: Vec<NodeId> = items.iter().collect();
 			let values = self.in_order(&nodes, |g, node| g.expr(node));

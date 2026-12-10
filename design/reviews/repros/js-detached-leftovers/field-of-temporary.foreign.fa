@@ -1,0 +1,15 @@
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+}
+type Holder = { resource: Resource, other: Resource }
+function hold = (value: Integer): Holder => Holder { resource = Resource { value }, other = Resource { value = value + 1 } }
+function consume = (resource: Resource) => console.log("consume", resource.value)
+function begin = () => {
+	consume(hold(1).resource)
+	let holder = hold(3)
+	consume(holder.resource)
+	console.log("begun")
+}
+begin()
+console.log("end")

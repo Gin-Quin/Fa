@@ -1,0 +1,13 @@
+-- an awaited call given a reference to an optional string in a pool
+async function readMaybe = (values: GrowingPool<String?>, item: String? in values) => {
+	await Task.yield()
+	console.log("maybe {item ?? "none"}")
+}
+export async function = () => {
+	mutable maybes: GrowingPool<String?> = []
+	use maybe = maybes.add("m{1}mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm")
+	await readMaybe(maybes, maybe)
+	await Task.yield()
+	await Task.yield()
+	console.log("end {maybes.size}")
+}

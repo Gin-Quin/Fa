@@ -1,0 +1,11 @@
+mutable top = [1, 2, 3]
+async function slow = (): Integer => 0
+start do {
+	top = [8, 9]
+}
+async function run = (): Void throws IndexError mutates top => {
+	let index = await slow()
+	try top[index] = 7
+}
+try await run()
+console.log(top)

@@ -1,0 +1,39 @@
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+	function describe = (self): Integer => self.value
+}
+function make = (number: Integer): Resource => Resource { value = number }
+function give = (number: Integer): Resource? => if number > 0 { Resource { value = number } } else { none }
+function show = (resource: Resource): Integer => resource.value
+function showOptional = (resource: Resource?): Integer => resource?.value ?? 0
+function tick = (number: Integer): Integer => {
+	console.log("tick", number)
+	number
+}
+function add = (left: Integer, right: Integer): Integer => left + right
+function run = () => {
+	console.log("order", add(tick(1), give(2)?.value ?? tick(3)))
+	console.log("order none", add(tick(4), give(0)?.value ?? tick(5)))
+	console.log("short", tick(6) > 100 and (give(7)?.value ?? tick(8)) > 0)
+	console.log("short or", tick(9) > 0 or (give(10)?.value ?? tick(11)) > 0)
+	if tick(12) > 0 {
+		console.log("then")
+	} else if (give(13)?.value ?? tick(14)) > 0 {
+		console.log("else if")
+	}
+	mutable count = 0
+	while (give(count)?.value ?? tick(15)) < 17 {
+		count += 16
+	}
+	console.log("while", count)
+	let chained = give(0)?.value ?? give(0)?.value ?? give(18)?.value ?? tick(19)
+	console.log("chained", chained)
+	let text = "{tick(20)} {give(21)?.value ?? tick(22)} {tick(23)}"
+	console.log(text)
+	console.log("end")
+}
+run()
+let top = add(tick(30), give(31)?.value ?? tick(32))
+console.log("top", top)
+console.log("after run")

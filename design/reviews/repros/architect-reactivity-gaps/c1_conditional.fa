@@ -1,0 +1,24 @@
+-- refused: REF004
+type Point = { x: Integer, y: Integer }
+function run = (flag: Boolean) => {
+	state first = Point { x = 1, y = 1 }
+	state second = Point { x = 2, y = 2 }
+	use chosen = if flag { first } else { second }
+	chosen.x = 9
+	console.log("done {first} {second}")
+}
+function largest = (points: Array<Point>): Point in points => {
+	for point in points {
+		if point.x > 1 { return point }
+	}
+	stop("none")
+}
+export function = () => {
+	run(true)
+	state points = [Point { x = 1, y = 1 }, Point { x = 2, y = 2 }]
+	watch { console.log("second x {points[1].x}") }
+	watch { console.log("length {points.length}") }
+	use found = largest(points)
+	found.x = 50
+	console.log("end {points}")
+}

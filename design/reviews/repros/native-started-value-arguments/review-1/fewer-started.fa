@@ -1,0 +1,16 @@
+-- refused: E-ERR-3
+-- an async lambda declaring fewer parameters than the type it is given as, started through the value
+type Labeled = { label: String }
+async function wider = (callback: async (text: String, labeled: Labeled) => String): String => {
+	let texts = ["f{0}", "f{1}", "f{2}"]
+	let all = [Labeled { label = "l{0}" }, Labeled { label = "l{1}" }, Labeled { label = "l{2}" }]
+	mutable tasks: Array<Task<String>> = []
+	for index in 0..3 {
+		tasks.push(start callback(texts[index], all[2 - index]))
+	}
+	"{await tasks.take(0)} {await tasks.take(0)} {await tasks.take(0)}"
+}
+console.log(await wider(async (text) => {
+	await Task.yield()
+	"lambda{text}"
+}))

@@ -1,0 +1,9 @@
+async function make = (): Integer => {
+	mutable count = 10
+	async function read = (): Integer => count + 1
+	let kept = [read]
+	count = 20
+	let task = start read()
+	(await task) + kept.length
+}
+console.log(await make())

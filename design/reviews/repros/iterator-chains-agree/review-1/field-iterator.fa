@@ -1,0 +1,8 @@
+-- an iterator held by a field or a tuple item, read twice
+let numbers = [1, 2, 3]
+let holder = { chain = numbers.values().map((number) => number * 3) }
+console.log(holder.chain.toArray())
+console.log(holder.chain.toArray())
+let pair = (numbers.values().map((number) => number * 2), 1)
+console.log(pair[0].toArray())
+console.log(pair[0].toArray())

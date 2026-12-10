@@ -1,0 +1,10 @@
+-- refused: E-ERR-3
+-- A `state` value checked before a loop, in a program without any task
+-- and without a `watch` block that writes it.
+state values = [1, 2]
+watch { console.log("length {values.length}") }
+if values.length >= 2 {
+	for round in 0..3 {
+		console.log("{round} {values[0]}")
+	}
+}

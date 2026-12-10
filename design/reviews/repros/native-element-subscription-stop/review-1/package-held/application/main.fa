@@ -1,0 +1,7 @@
+export function = (): Integer => {
+	library.held.bump()
+	library.held.stopFirst()
+	library.held.bump()
+	console.log("end", library.held.count)
+	0
+}

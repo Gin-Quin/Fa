@@ -1,0 +1,42 @@
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+	function describe = (self): Integer => self.value
+}
+function make = (number: Integer): Resource => Resource { value = number }
+function give = (number: Integer): Resource? => if number > 0 { Resource { value = number } } else { none }
+function show = (resource: Resource): Integer => resource.value
+function showOptional = (resource: Resource?): Integer => resource?.value ?? 0
+type Box = { resource: Resource, count: Integer }
+function makeBox = (number: Integer): Box => Box { resource = make(number), count = number }
+function giveBox = (number: Integer): Box? => if number > 0 { makeBox(number) } else { none }
+function wrap = (resource: Resource, number: Integer): Resource => make(resource.value + number)
+function wrapOptional = (resource: Resource?, number: Integer): Resource? => give((resource?.value ?? 0) + number)
+function run = (flag: Boolean) => {
+	let first = wrap(make(1), 10)
+	console.log("first", first.value)
+	mutable second = wrap(make(2), 20)
+	console.log("second", second.value)
+	second = wrap(make(3), 30)
+	console.log("reassigned", second.value)
+	let third = if flag { wrap(make(4), 40) } else { make(5) }
+	console.log("third", third.value)
+	for number in [6, 7] {
+		let inside = wrap(make(number), 60)
+		if number == 6 { continue }
+		console.log("inside", inside.value)
+	}
+	let boxed = Box { resource = wrap(make(8), 80), count = show(make(9)) }
+	console.log("boxed", boxed.resource.value)
+	function reader = () => first.value + third.value
+	console.log("closure", reader())
+	let optional = wrapOptional(give(10), 100)
+	console.log("optional", optional?.value ?? 0)
+	let last = wrap(make(11), 110)
+}
+run(true)
+run(false)
+let top = wrap(make(12), 120)
+console.log("top", top.value)
+let after = wrap(make(13), 130)
+console.log("after run", after.value)

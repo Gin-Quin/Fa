@@ -1,0 +1,49 @@
+-- review 1 of js-detached-leftovers: a detached start that takes values where
+-- the generated `try` must stay in its branch: a nested function,
+-- a branch of `if` and `when`, a multi-line
+-- string argument, a lambda called in a loop
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+}
+type Failed = Errors { No }
+function make = (value: Integer): Resource throws Failed => {
+	if value <= 0 { throw Failed.No }
+	Resource { value }
+}
+async function show = (resource: Resource, text: String): Void => {
+	await Task.yield()
+	console.log("show", resource.value, text)
+}
+function flag = (value: Boolean): Boolean => {
+	console.log("flag", value)
+	value
+}
+function lambdas = () => {
+	function each = (value: Integer): Void => { start show(Resource { value }, "lambda") }
+	for value in [1, 2] { each(value) }
+	function failing = (value: Integer): Void throws Failed => { start show(Resource { value = 5 }, (try make(value)).value.toString()) }
+	failing(0) catch _error => console.log("lambda failed")
+	failing(6) catch _error => console.log("lambda failed")
+}
+function branches = (choice: Integer) => {
+	if choice > 0 { start show(Resource { value = 10 + choice }, "then") } else { start show(Resource { value = 20 + choice }, "else") }
+	when choice is {
+		1 => start show(Resource { value = 30 }, "one")
+		else => start show(Resource { value = 31 }, "other")
+	}
+	function run = (): Void => { start show(Resource { value = 40 + choice }, "void lambda") }
+	if flag(choice > 0) { run() }
+}
+function text = (name: String) => {
+	start show(Resource { value = 50 }, "first {name}
+	second {name}")
+}
+lambdas()
+for _ in 0..3 { await Task.yield() }
+branches(1)
+branches(0)
+for _ in 0..3 { await Task.yield() }
+text("line")
+for _ in 0..3 { await Task.yield() }
+console.log("end")

@@ -1,0 +1,17 @@
+-- refused: REF013
+type Action = (Integer) => Integer
+function replaceFirst = (actions: Array<Action>): Integer mutates actions => {
+	actions.delete(0)
+	actions.push((n) => n + 7)
+	1
+}
+function make = (cells: Array<Integer>): Action => {
+	let kept = copy cells
+	(n) => kept.length * 1000 + n
+}
+function apply = (action: Action, value: Integer): Integer => action(value)
+function main = (): Integer => {
+	mutable actions = [make([1, 2, 3, 4, 5]), make([6])]
+	apply(actions[0], replaceFirst(actions))
+}
+console.log(main())

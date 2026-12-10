@@ -1,0 +1,18 @@
+-- a module (not the entry file) whose values hold `watch` blocks
+export namespace = {
+	state count = 0
+	let direct = watch { console.log("direct", count) }
+	let subscriptions = [
+		watch {
+			console.log("element", count)
+			() => console.log("element cleanup")
+		}
+		watch { console.log("other", count) }
+	]
+	function bump = () mutates count => {
+		count += 1
+	}
+	function stopFirst = () => {
+		subscriptions[0].stop()
+	}
+}

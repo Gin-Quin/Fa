@@ -1,0 +1,40 @@
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+	function describe = (self): Integer => self.value
+}
+function make = (number: Integer): Resource => Resource { value = number }
+function give = (number: Integer): Resource? => if number > 0 { Resource { value = number } } else { none }
+function show = (resource: Resource): Integer => resource.value
+function showOptional = (resource: Resource?): Integer => resource?.value ?? 0
+type Box = { resource: Resource, count: Integer }
+function makeBox = (number: Integer): Box => Box { resource = make(number), count = number }
+function run = (flag: Boolean) => {
+	mutable items = [make(1), make(2)]
+	when items.pop() is {
+		Resource as resource => console.log("popped", resource.value)
+		else => console.log("nothing")
+	}
+	console.log("after pop")
+	when (if flag { give(3) } else { give(0) }) is {
+		Resource as resource => console.log("conditional", resource.value)
+		else => console.log("nothing")
+	}
+	console.log("after conditional")
+	when items.get(0) is {
+		Resource as resource => console.log("borrowed", resource.value)
+		else => console.log("nothing")
+	}
+	console.log("after borrowed")
+	let count = when makeBox(4) is { Box as box => box.count }
+	console.log("pattern", count)
+	let text = when give(5) is {
+		Resource as resource => "has {resource.value}"
+		else => "none"
+	}
+	console.log(text)
+	console.log("end")
+}
+run(true)
+run(false)
+console.log("after run")

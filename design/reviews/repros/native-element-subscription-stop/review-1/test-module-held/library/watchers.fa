@@ -1,0 +1,15 @@
+-- a module (not the entry file) whose private values hold `watch` blocks
+state count = 0
+let direct = watch { console.log("direct", count) }
+let subscriptions = [
+	watch {
+		console.log("element", count)
+		() => console.log("element cleanup")
+	}
+	watch { console.log("other", count) }
+]
+export function = (stop: Boolean): Integer mutates count => {
+	if stop { subscriptions[0].stop() }
+	count += 1
+	count
+}

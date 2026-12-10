@@ -1,0 +1,7 @@
+-- refused: E-ERR-3
+export function = () => {
+	state names = ["a long enough name to live on the heap", "second"]
+	watch { console.log("first {names[0].length}") }
+	names.clear()
+	console.log("done {names.length}")
+}

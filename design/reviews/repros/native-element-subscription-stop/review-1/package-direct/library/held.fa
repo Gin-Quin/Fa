@@ -1,0 +1,12 @@
+-- control: a namespace with a directly held `watch` block only (no array)
+export namespace = {
+	mutable runs = 0
+	let noisy = announce()
+	function announce = (): Integer => {
+		console.log("initialized")
+		1
+	}
+	function bump = () mutates runs => {
+		runs += noisy
+	}
+}

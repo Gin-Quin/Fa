@@ -1,0 +1,10 @@
+type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+function first = (lists: Array<Array<Resource>>): Array<Resource> in lists throws IndexError => try lists[0]
+do {
+	let flag = [1].length > 0
+	let lists = [[Resource { value = 40 }]]
+	for resource in if flag { try first(lists) } else { [Resource { value = 5 }] } {
+		console.log("mixed", resource.value)
+	}
+	console.log("end")
+}

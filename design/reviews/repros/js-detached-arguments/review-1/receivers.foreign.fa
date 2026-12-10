@@ -1,0 +1,31 @@
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+	async function show = (self): Void => {
+		await Task.yield()
+		console.log("show", self.value)
+	}
+	function plain = (self): Void => console.log("plain", self.value)
+	async function generic = <Item>(self, _item: Item): Void => {
+		await Task.yield()
+		console.log("generic", self.value)
+	}
+}
+type Holder = { resource: Resource, other: Resource }
+function make = (value: Integer): Resource => Resource { value }
+function hold = (value: Integer): Holder => Holder { resource = make(value), other = make(value + 1) }
+function begin = () => {
+	start make(1).plain()
+	start Resource { value = 2 }.show()
+	start Holder { resource = make(3), other = make(4) }.resource.show()
+	start hold(5).other.show()
+	let holder = hold(7)
+	start holder.resource.show()
+	start make(9).generic(make(10))
+	start make(11).generic(12)
+	console.log("begun")
+}
+begin()
+await Task.yield()
+await Task.yield()
+console.log("end")

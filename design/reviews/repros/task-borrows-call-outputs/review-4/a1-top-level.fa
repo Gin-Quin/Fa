@@ -1,0 +1,20 @@
+-- refused: E-ERR-3
+-- a task given to a function value from a block of the top level (no function
+-- around: `Exit::Kept` needs a function scope)
+use { Channel } = std.concurrency
+async function upload = (scores: Array<String>): String => {
+	await Task.yield()
+	scores[0] catch _ => "none"
+}
+type Sink = { store: (task: Task<String>) => Void, name: String }
+mutable channel = Channel<Task<String>> { capacity = 8 }
+let sink = Sink { store = (task) => { channel.trySend(task) }, name = "s" }
+do {
+	let local = ["a long string of the local of the block ".repeat(4)]
+	sink.store(start upload(local))        -- expected CONC018
+}
+let other = ["changed while the task runs ".repeat(4)]
+let task = await channel.receive()
+if task is not none {
+	console.log(await task, other.length)
+}

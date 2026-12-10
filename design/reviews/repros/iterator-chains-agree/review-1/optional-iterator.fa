@@ -1,0 +1,7 @@
+-- a local naming an optional iterator, narrowed, read twice
+let numbers = [1, 2, 3]
+let maybe = if numbers.length > 1 { numbers.values().map((number) => number * 2) } else { none }
+if maybe is not none {
+	console.log(maybe.toArray())
+	console.log(maybe.toArray())
+}

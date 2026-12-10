@@ -1,0 +1,34 @@
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+	function describe = (self): Integer => self.value
+}
+function make = (number: Integer): Resource => Resource { value = number }
+function give = (number: Integer): Resource? => if number > 0 { Resource { value = number } } else { none }
+function show = (resource: Resource): Integer => resource.value
+function showOptional = (resource: Resource?): Integer => resource?.value ?? 0
+type Box = { resource: Resource, count: Integer }
+function makeBox = (number: Integer): Box => Box { resource = make(number), count = number }
+function giveBox = (number: Integer): Box? => if number > 0 { makeBox(number) } else { none }
+function run = (flag: Boolean) => {
+	console.log("conditional", (if flag { make(1) } else { make(2) }).value)
+	console.log("after conditional")
+	console.log("array length", [make(3), make(4)].length)
+	console.log("after array")
+	mutable items = [make(5), make(6)]
+	console.log("pop receiver", items.pop()?.describe() ?? 0)
+	console.log("after pop receiver")
+	console.log("conditional receiver", (if flag { make(7) } else { make(8) }).describe())
+	console.log("after conditional receiver")
+	console.log("conditional argument", show(if flag { make(9) } else { make(10) }))
+	console.log("after conditional argument")
+	console.log("mixed receiver", (if flag { items[0] catch _error => make(11) } else { make(12) }).describe())
+	console.log("after mixed receiver")
+	console.log("box count", makeBox(13).count)
+	console.log("after box count")
+	console.log("tuple", (make(14), 1)[1])
+	console.log("end")
+}
+run(true)
+run(false)
+console.log("after run")

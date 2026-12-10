@@ -1,0 +1,11 @@
+export function = () => {
+	state first = 1
+	state second = 1
+	watch { console.log("first {first}") }
+	watch { console.log("second {second}") }
+	mutable use chosen = first
+	chosen = 2
+	reuse chosen = second
+	chosen = 3
+	console.log("done {first} {second}")
+}

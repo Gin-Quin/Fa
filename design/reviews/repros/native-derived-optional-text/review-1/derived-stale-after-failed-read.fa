@@ -1,0 +1,8 @@
+-- A `derived` value whose computation caught an `IndexError` is not computed again
+-- when the array it read gets an item: no narrowing, no `watch` block.
+state names: Array<String> = []
+derived first: String? = names[0] catch _ => none
+derived count = names.length
+console.log(first ?? "none")
+names.push("again")
+console.log("{count} {names[0] catch _ => "?"} {first ?? "still none"}")

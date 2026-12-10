@@ -1,0 +1,24 @@
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+	function describe = (self): Integer => self.value
+}
+function make = (number: Integer): Resource => Resource { value = number }
+function give = (number: Integer): Resource? => if number > 0 { Resource { value = number } } else { none }
+function show = (resource: Resource): Integer => resource.value
+function showOptional = (resource: Resource?): Integer => resource?.value ?? 0
+function run = () => {
+	mutable byName = Map<String, Integer>.from([("a", 1)], capacity = 4)
+	console.log("map map", byName.map((name) => make(name.length + 10)).size)
+	console.log("after map map")
+	mutable set = Set<Integer>.from([1])
+	console.log("set map", set.map((number) => make(number + 50)).length)
+	console.log("after set map")
+	console.log("map values", byName.values().map((number) => make(number + 60)).toArray().length)
+	console.log("after map values")
+	mutable pool = Pool<Integer>.from([7], capacity = 4)
+	console.log("pool map", pool.map((number) => make(number + 70)).length)
+	console.log("end")
+}
+run()
+console.log("after run")

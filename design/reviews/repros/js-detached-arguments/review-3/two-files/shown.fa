@@ -1,0 +1,4 @@
+export async function = (resource: Resource): Void => {
+	await Task.yield()
+	console.log("shown", resource.value)
+}

@@ -1,0 +1,26 @@
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+	function describe = (self): Integer => self.value
+}
+function make = (number: Integer): Resource => Resource { value = number }
+function give = (number: Integer): Resource? => if number > 0 { Resource { value = number } } else { none }
+function show = (resource: Resource): Integer => resource.value
+function showOptional = (resource: Resource?): Integer => resource?.value ?? 0
+function total = (resources: Map<String, Resource>): Integer => resources.size
+function run = () => {
+	let byName = Map<String, Integer>.from([("a", 1)], capacity = 4)
+	console.log("map map size", byName.map((name) => make(name.length + 10)).size)
+	console.log("after size")
+	console.log("map map argument", total(byName.map((name) => make(name.length + 20))))
+	console.log("after argument")
+	for resource in [1, 2].values().map((number) => make(number + 30)) {
+		console.log("lazy", resource.value)
+	}
+	console.log("after lazy")
+	let chain = [1, 2].values().map((number) => make(number + 40))
+	console.log("found", chain.find((resource) => resource.value > 41)?.value ?? 0)
+	console.log("end")
+}
+run()
+console.log("after run")

@@ -1,0 +1,15 @@
+-- subscriptions pushed into a module-level array, and an array of them
+-- emptied
+state count = 0
+mutable subscriptions: Array<Subscription> = []
+subscriptions.push(watch {
+	console.log("pushed", count)
+	() => console.log("pushed cleanup")
+})
+subscriptions.push(watch { console.log("pushed again", count) })
+count = 1
+if subscriptions.length > 0 { subscriptions[0].stop() }
+count = 2
+subscriptions = []
+count = 3
+console.log("end")

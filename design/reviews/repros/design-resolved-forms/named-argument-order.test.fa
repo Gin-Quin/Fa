@@ -1,0 +1,13 @@
+-- refused: TEST003
+function digitOrder = (): Integer => {
+	mutable order = 0
+	function mark = (digit: Integer): Integer => {
+		order = order * 10 + digit
+		digit
+	}
+	function combine = (left: Integer, right: Integer): Integer => left + right
+	assert combine(right = mark(2), left = mark(1)) == 3
+	order
+}
+static writtenOrder = digitOrder()
+@test "named arguments are evaluated in written order" { assert writtenOrder == 21 }

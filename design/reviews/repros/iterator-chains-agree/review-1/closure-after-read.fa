@@ -1,0 +1,6 @@
+-- a local function reads an iterator the code around it already read
+let numbers = [1, 2, 3]
+let chain = numbers.values().map((number) => number * 10)
+function all = () => chain.toArray()
+console.log(chain.toArray())
+console.log(all())

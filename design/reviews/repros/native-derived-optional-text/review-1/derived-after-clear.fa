@@ -1,0 +1,16 @@
+-- A `derived` optional read by a `watch` block, across a clear and a push of what it reads.
+state names = ["first", "second"]
+derived first: String? = names[0] catch _ => none
+watch {
+	if first != none {
+		console.log("watch first {first.length}")
+	}
+	if first == none {
+		console.log("watch none")
+	}
+}
+names.clear()
+console.log("cleared {names.length}")
+names.push("again")
+console.log("pushed {names.length} {names}")
+console.log(first ?? "still none")

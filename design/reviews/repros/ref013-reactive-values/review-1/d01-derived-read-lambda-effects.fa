@@ -1,0 +1,22 @@
+-- refused: EFF001
+-- the callee only reads a `derived` value, and passes its own local to the
+-- function given: does the call "change" the `state` value the derived reads?
+type Fill = (list: Array<String>) => Void
+state names = ["a long enough name to live on the heap", "second"]
+derived long = names.filter((name) => name.length > 3)
+function fill = (action: Fill) => {
+	mutable local: Array<String> = []
+	action(local)
+	console.log("{long.length} {local.length}")
+}
+function caller = () => {
+	fill((list) => { list.push("x") })
+}
+export function = () => {
+	let before = names.length
+	caller()
+	for name in names {
+		fill((list) => { list.push(name) })
+	}
+	console.log("{before} {names.length}")
+}

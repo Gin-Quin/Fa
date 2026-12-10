@@ -1,0 +1,12 @@
+-- refused: MEM002
+type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+async function compute = (): Integer => 1
+type Pair = { task: Task<Integer>, resource: Resource }
+function make = (): Pair => Pair { task = start compute(), resource = Resource { value = 3 } }
+function run = (read: () => Integer, pair: Pair): Integer => read() + pair.resource.value
+function main = () => {
+ let pair = make()
+ function take = (offset: Integer = pair.resource.value): Integer => offset
+ console.log(run(() => take(10), pair))
+}
+main()

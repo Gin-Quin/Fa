@@ -1,0 +1,15 @@
+state names = ["a long enough name to live on the heap", "second"]
+state trigger = 0
+watch {
+	if trigger > 0 {
+		names.clear()
+	}
+}
+export function = () => {
+	if names.length < 2 {
+		return
+	}
+	use first = names[0]
+	trigger = 1
+	console.log("first {first.length}")
+}

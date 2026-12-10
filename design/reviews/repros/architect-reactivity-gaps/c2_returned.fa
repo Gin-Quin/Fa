@@ -1,0 +1,11 @@
+type Point = { x: Integer, y: Integer }
+function pick = (points: Array<Point>, index: Integer): Point in points throws IndexError
+=> try points[index]
+export function = () throws IndexError => {
+	state points = [Point { x = 1, y = 1 }, Point { x = 2, y = 2 }]
+	watch { console.log("second x {points[1].x catch _ => 0}") }
+	watch { console.log("length {points.length}") }
+	use found = try pick(points, 1)
+	found.x = 50
+	console.log("end {points}")
+}

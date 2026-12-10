@@ -1,0 +1,32 @@
+-- review 1 of js-detached-leftovers: a task given to a parameter whose union
+-- also holds a resource: JavaScript takes the task for the resource (`is`),
+-- and destroys it with the resource's `destroy`; no `start` among the
+-- arguments is needed (pre-existing)
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+}
+async function compute = (value: Integer): Integer => {
+	await Task.yield()
+	value * 2
+}
+async function either = (label: String, value: Resource | Task<Integer> | Integer): Void => {
+	await Task.yield()
+	if value is Resource {
+		console.log(label, "resource", value.value)
+	} else if value is Integer {
+		console.log(label, "integer", value)
+	} else {
+		let result = await value catch _error => -1
+		console.log(label, "task", result)
+	}
+}
+async function begin = (): Void => {
+	let task = start compute(12)
+	start either("local", task)
+	await either("awaited", start compute(13))
+	start either("nested", start compute(14))
+	for _ in 0..4 { await Task.yield() }
+}
+await begin()
+console.log("end")

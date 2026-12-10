@@ -1,0 +1,31 @@
+-- refused: REF013
+mutable total = 0
+mutable kept: Array<Task<Void>> = []
+async function increment = () mutates total => { total += 1 }
+function spawnKept = (): Void mutates total, kept => { kept.push(start increment()) }
+async function allAwaited = () mutates total, kept => {
+	spawnKept()
+	for task in kept {
+		await task
+	}
+	console.log(total)
+}
+async function popped = () mutates total, kept => {
+	spawnKept()
+	while let task = kept.pop() {
+		await task
+	}
+	console.log(total)
+}
+async function direct = () mutates total, kept => {
+	kept.push(start increment())
+	while let task = kept.pop() {
+		await task
+	}
+	console.log(total)
+}
+async function twice = () mutates total, kept => {
+	spawnKept()
+	spawnKept()
+}
+await allAwaited()

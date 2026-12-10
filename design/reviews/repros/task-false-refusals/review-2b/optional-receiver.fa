@@ -1,0 +1,21 @@
+-- refused: REF013
+async function read = (values: Array<Integer>): Integer => {
+	await Task.yield()
+	values.length
+}
+type Stopper = {
+	count: Integer
+	function run = (self, done: Integer) => {}
+}
+function stopAndFind = (task: Task<Integer>): Stopper? => {
+	task.cancel()
+	none
+}
+async function main = () => {
+	mutable values = [1, 2, 3]
+	let task = start read(values)
+	stopAndFind(task)?.run(0)
+	values.push(4)
+	console.log(values.length)
+}
+await main()

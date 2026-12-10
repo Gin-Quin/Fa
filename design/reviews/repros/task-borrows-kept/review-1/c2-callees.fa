@@ -1,0 +1,76 @@
+-- refused: REF013
+mutable total = 0
+mutable kept: Array<Task<Void>> = []
+mutable byName: Map<String, Task<Void>> = Map<String, Task<Void>> {}
+async function increment = () mutates total => { total += 1 }
+function spawnKept = (): Void mutates total, kept => { kept.push(start increment()) }
+function spawnMap = (): Void mutates total, byName => { byName["a"] = start increment() }
+function generic = <Item>(item: Item): Item mutates total, kept => {
+	kept.push(start increment())
+	item
+}
+type Spawner = {
+	count: Integer
+	function spawn = (self): Void mutates total, kept => { kept.push(start increment()) }
+}
+function callIt = (run: () => Void): Void => run()
+function make = (): () => Void => spawnKept
+
+async function map = () mutates total, byName => {
+	spawnMap()
+	console.log(total)                                 -- expect REF013
+}
+async function genericCall = () mutates total, kept => {
+	let _one = generic(1)
+	console.log(total)                                 -- expect REF013
+}
+async function method = () mutates total, kept => {
+	let spawner = Spawner { count = 1 }
+	spawner.spawn()
+	console.log(total)                                 -- expect REF013
+}
+async function callback = () mutates total, kept => {
+	callIt(spawnKept)
+	console.log(total)                                 -- expect REF013
+}
+async function lambdaCallback = () mutates total, kept => {
+	callIt(() => { kept.push(start increment()) })
+	console.log(total)                                 -- expect REF013
+}
+async function lambdaCalling = () mutates total, kept => {
+	callIt(() => spawnKept())
+	console.log(total)                                 -- expect REF013
+}
+async function madeCalled = () mutates total, kept => {
+	make()()
+	console.log(total)                                 -- expect REF013
+}
+async function localLambda = () mutates total, kept => {
+	let run = () => { kept.push(start increment()) }
+	run()
+	console.log(total)                                 -- expect REF013
+}
+async function localFunction = () mutates total, kept => {
+	function run = (): Void mutates total, kept => { kept.push(start increment()) }
+	run()
+	console.log(total)                                 -- expect REF013
+}
+async function mapped = () mutates total, kept => {
+	[1, 2].forEach((_item) => spawnKept())
+	console.log(total)                                 -- expect REF013
+}
+async function inArgument = () mutates total, kept => {
+	console.log(generic(1))
+	console.log(total)                                 -- expect REF013
+}
+async function optionalCall = (run: (() => Void)?) mutates total, kept => {
+	run?.()
+	console.log(total)
+}
+-- a callee that swaps the kept array (a write of a module value that may carry a task, no task started)
+function clear = (): Void mutates kept => { kept = [] }
+async function cleared = () mutates total, kept => {
+	clear()
+	clear()
+	console.log(kept.length)
+}

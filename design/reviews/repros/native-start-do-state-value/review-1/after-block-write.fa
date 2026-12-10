@@ -1,0 +1,15 @@
+-- the starter's own write after its start do block still notifies
+async function relay = (value: Array<Integer>): Integer mutates value => {
+	let task = start do { value.length }
+	let result = await task
+	value.push(9)
+	result
+}
+async function exercise = (): String => {
+	state input = [1, 2, 3]
+	watch { console.log("watch {input.length}") }
+	let outcome = await relay(input)
+	await Task.yield()
+	"{outcome} {input.length}"
+}
+console.log(await exercise())

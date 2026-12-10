@@ -1,0 +1,26 @@
+-- a watch block and a derived value inside a function, reading its flat
+-- mutates parameter, given a state value and a plain value
+type Counter = { count: Integer }
+
+async function observe = (counter: Counter): Integer mutates counter => {
+	derived doubled = counter.count * 2
+	watch { console.log("inner {counter.count} {doubled}") }
+	counter.count = counter.count + 1
+	await Task.yield()
+	counter.count = counter.count + 1
+	await Task.yield()
+	doubled
+}
+
+async function exercise = (): String => {
+	state c = Counter { count = 10 }
+	watch { console.log("outer {c.count}") }
+	let a = await observe(c)
+	await Task.yield()
+	mutable plain = Counter { count = 20 }
+	let b = await observe(plain)
+	await Task.yield()
+	"{a} {b} {c.count} {plain.count}"
+}
+
+console.log(await exercise())

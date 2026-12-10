@@ -1,0 +1,17 @@
+-- refused: E-ERR-3
+export function = () => {
+	state values = [1, 2]
+	watch {
+		use head = values[0]
+		console.log("head {head}")
+	}
+	watch {
+		for value in values {
+			console.log("item {value}")
+		}
+	}
+	values[0] = 7
+	console.log("mid")
+	values[1] = 8
+	console.log("done {values}")
+}

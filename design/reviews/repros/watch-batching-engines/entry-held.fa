@@ -1,0 +1,15 @@
+-- an entry function: a held block runs at the end, a local one is destroyed first
+state count = 0
+mutable kept: Array<Subscription> = []
+
+export function = () => {
+	kept.push(watch {
+		console.log("held {count}")
+	})
+	watch {
+		console.log("local {count}")
+	}
+	count = 1
+	count = 2
+	console.log("entry ends")
+}

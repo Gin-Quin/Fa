@@ -1,0 +1,10 @@
+async function describe = (text: String? = "d{0}"): String => {
+	await Task.yield()
+	"{text ?? "none"}"
+}
+async function main = (): String => {
+	let awaited = await describe()
+	let task = start describe()
+	"{awaited} {await task}"
+}
+console.log(await main())

@@ -1,0 +1,14 @@
+-- control: the same module without a held block (a block a local holds
+-- directly, and a value whose initializer prints)
+state count = 0
+let direct = watch { console.log("direct", count) }
+let noisy = announce()
+function announce = (): Integer => {
+	console.log("initialized")
+	1
+}
+export function = (stop: Boolean): Integer mutates count => {
+	if stop { direct.stop() }
+	count += noisy
+	count
+}

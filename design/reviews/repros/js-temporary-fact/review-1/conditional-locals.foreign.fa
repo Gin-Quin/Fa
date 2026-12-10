@@ -1,0 +1,29 @@
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+	function describe = (self): Integer => self.value
+}
+function make = (number: Integer): Resource => Resource { value = number }
+function give = (number: Integer): Resource? => if number > 0 { Resource { value = number } } else { none }
+function show = (resource: Resource): Integer => resource.value
+function showOptional = (resource: Resource?): Integer => resource?.value ?? 0
+function keep = (resource: Resource): Resource => make(resource.value + 100)
+function run = (flag: Boolean) => {
+	let a = make(1)
+	let b = make(2)
+	console.log("argument", show(if flag { a } else { b }))
+	console.log("after")
+	let c = make(3)
+	console.log("mixed", show(if flag { c } else { make(4) }))
+	console.log("after mixed")
+	let d = make(5)
+	let moved = if flag { d } else { make(6) }
+	console.log("moved", moved.value)
+	let e = make(7)
+	mutable list = [e]
+	console.log("list", show(list.pop() ?? make(8)))
+	console.log("end")
+}
+run(true)
+run(false)
+console.log("after run")

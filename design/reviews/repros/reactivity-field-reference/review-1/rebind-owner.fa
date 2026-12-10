@@ -1,0 +1,10 @@
+type Counter = { state count: Integer }
+mutable a = Counter { count = 1 }
+mutable b = Counter { count = 10 }
+mutable use whole = a
+use field = whole.count
+watch { console.log("a {a.count}") }
+watch { console.log("b {b.count}") }
+reuse whole = b
+field = 2
+console.log("end {a.count} {b.count}")

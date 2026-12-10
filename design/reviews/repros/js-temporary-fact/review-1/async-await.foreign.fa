@@ -1,0 +1,48 @@
+use { sleep } = std.time
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+	function describe = (self): Integer => self.value
+}
+function make = (number: Integer): Resource => Resource { value = number }
+function give = (number: Integer): Resource? => if number > 0 { Resource { value = number } } else { none }
+function show = (resource: Resource): Integer => resource.value
+function showOptional = (resource: Resource?): Integer => resource?.value ?? 0
+async function later = (number: Integer): Resource => {
+	await sleep(1)
+	make(number)
+}
+async function laterOptional = (number: Integer): Resource? => {
+	await sleep(1)
+	give(number)
+}
+async function number = (value: Integer): Integer => {
+	await sleep(1)
+	value
+}
+async function run = () => {
+	console.log("awaited access", (await later(1)).value)
+	console.log("after awaited access")
+	console.log("awaited argument", show(await later(2)))
+	console.log("after awaited argument")
+	console.log("across", show(make(3)) + await number(1))
+	console.log("after across")
+	console.log("optional", (await laterOptional(4))?.value ?? 0)
+	console.log("after optional")
+	when await laterOptional(5) is {
+		Resource as resource => console.log("subject", resource.value + await number(1))
+		else => console.log("nothing")
+	}
+	console.log("after when")
+	let task = start later(6)
+	console.log("started")
+	console.log("task", (await task).value)
+	console.log("after task")
+	let kept = await later(7)
+	console.log("kept", kept.value)
+	console.log("fallback", (await laterOptional(0))?.value ?? (await later(8)).value)
+	console.log("end")
+}
+await run()
+console.log("module", show(await later(9)))
+console.log("after run")

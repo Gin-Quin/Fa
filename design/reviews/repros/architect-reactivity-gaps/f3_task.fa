@@ -1,0 +1,23 @@
+state count = 0
+watch { console.log("count {count}") }
+async function work = () mutates count => {
+	count += 1
+	console.log("in work {count}")
+	count += 1
+	console.log("in work {count}")
+}
+function helper = () mutates count => {
+	count += 10
+	console.log("in helper {count}")
+	count += 10
+}
+async function outer = () mutates count => {
+	helper()
+	console.log("after helper")
+	await work()
+	console.log("after work")
+}
+export async function = () => {
+	await outer()
+	console.log("end")
+}

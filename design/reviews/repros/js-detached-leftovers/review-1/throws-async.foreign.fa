@@ -1,0 +1,81 @@
+-- review 1 of js-detached-leftovers: async callers: an `await` among the
+-- arguments that throws, a nested start among the arguments, a start nested
+-- in an argument whose own argument throws, a caller cancelled while its
+-- argument waits
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+}
+type Failed = Errors { No }
+function make = (value: Integer): Resource throws Failed => {
+	if value <= 0 { throw Failed.No }
+	Resource { value }
+}
+async function later = (value: Integer): Resource throws Failed => {
+	await Task.yield()
+	try make(value)
+}
+async function compute = (first: Integer, second: Integer): Integer => {
+	await Task.yield()
+	first + second
+}
+async function pair = (first: Resource, second: Resource): Void => {
+	await Task.yield()
+	console.log("pair", first.value, second.value)
+}
+async function waits = (before: Resource, task: Task<Integer>, after: Resource): Void => {
+	let value = await task catch _error => 0
+	console.log("waits", before.value, value, after.value)
+}
+async function count = (value: Integer): Integer throws Failed => {
+	await Task.yield()
+	if value <= 0 { throw Failed.No }
+	value
+}
+async function runs = (resource: Resource, body: async () => Void): Void => {
+	await body()
+	console.log("runs", resource.value)
+}
+async function awaited = (value: Integer): Void throws Failed => {
+	start pair(Resource { value = 1 }, try await later(value))
+	console.log("awaited", value)
+}
+async function nested = (): Void throws Failed => {
+	start waits(Resource { value = 3 }, start compute(4, 5), try make(0))
+}
+async function inner = (): Void throws Failed => {
+	start waits(Resource { value = 6 }, start compute(7, try await count(0)), Resource { value = 8 })
+}
+async function innerAwaited = (): Void throws Failed => {
+	start runs(Resource { value = 9 }, async () => {
+		await Task.yield()
+		start pair(Resource { value = 10 }, await later(0) catch _error => {
+			console.log("lambda failed")
+			return
+		})
+	})
+	start pair(Resource { value = 13 }, try await later(0))
+}
+async function caught = (): Void => {
+	for value in [0, 11, 0] {
+		start pair(Resource { value = 20 + value }, await later(value) catch _error => {
+			console.log("caught", value)
+			Resource { value = 30 }
+		})
+	}
+}
+await awaited(2) catch _error => console.log("awaited failed")
+await awaited(0) catch _error => console.log("awaited failed")
+for _ in 0..3 { await Task.yield() }
+await nested() catch _error => console.log("nested failed")
+for _ in 0..3 { await Task.yield() }
+await inner() catch _error => console.log("inner failed")
+for _ in 0..3 { await Task.yield() }
+await innerAwaited() catch _error => console.log("innerAwaited failed")
+for _ in 0..3 { await Task.yield() }
+await caught()
+for _ in 0..3 { await Task.yield() }
+let cancelled = start awaited(12)
+cancelled.cancel()
+for _ in 0..3 { await Task.yield() }
+console.log("end")

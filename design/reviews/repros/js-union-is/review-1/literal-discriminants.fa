@@ -1,0 +1,10 @@
+-- refused: TY040
+-- Discriminants of integer literals and of enumeration members: refused (TY040) before and after the branch.
+type Color = Enum { red, green, blue }
+type A = { class: 1, count: Integer }
+type B = { class: 2 | 3, count: Integer }
+type E = { color: Color.red, count: Integer }
+type F = { color: Color.green | Color.blue, count: Integer }
+function numbers = (flag: Boolean): A | B => if flag { A { class = 1, count = 0 } } else { B { class = 3, count = 0 } }
+function colors = (flag: Boolean): E | F => if flag { E { color = Color.red, count = 0 } } else { F { color = Color.blue, count = 0 } }
+console.log(numbers(true) is A, colors(true) is E)

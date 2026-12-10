@@ -1,0 +1,41 @@
+-- refused: EFF001
+function rotateA = (a: Array<Integer>, b: Array<Integer>, c: Array<Integer>, count: Integer): Integer => if count == 0 {
+	a.push(1)
+	0
+} else {
+	rotateB(b, c, a, count - 1)
+}
+function rotateB = (a: Array<Integer>, b: Array<Integer>, c: Array<Integer>, count: Integer): Integer => rotateC(a, b, c, count)
+function rotateC = (a: Array<Integer>, b: Array<Integer>, c: Array<Integer>, count: Integer): Integer => rotateA(a, b, c, count)
+function callsRotateA = (a: Array<Integer>, b: Array<Integer>, c: Array<Integer>): Integer mutates a, b => {
+	let result = rotateA(a, b, c, 3)
+	result
+}
+function callsRotateB = (a: Array<Integer>, b: Array<Integer>, c: Array<Integer>): Integer mutates a, b => {
+	let result = rotateB(a, b, c, 3)
+	result
+}
+function callsRotateC = (a: Array<Integer>, b: Array<Integer>, c: Array<Integer>): Integer mutates a, b => {
+	let result = rotateC(a, b, c, 3)
+	result
+}
+function swap = (a: Array<Integer>, b: Array<Integer>, count: Integer): Integer => if count == 0 {
+	a.push(1)
+	0
+} else {
+	swap(b, a, count - 1)
+}
+function callsSwap = (a: Array<Integer>, b: Array<Integer>): Integer mutates a => {
+	let result = swap(a, b, 3)
+	result
+}
+function rotate = (a: Array<Integer>, b: Array<Integer>, c: Array<Integer>, d: Array<Integer>, count: Integer): Integer => if count == 0 {
+	a.push(1)
+	0
+} else {
+	rotate(b, c, d, a, count - 1)
+}
+function callsRotate = (a: Array<Integer>, b: Array<Integer>, c: Array<Integer>, d: Array<Integer>): Integer mutates a, b, c => {
+	let result = rotate(a, b, c, d, 3)
+	result
+}

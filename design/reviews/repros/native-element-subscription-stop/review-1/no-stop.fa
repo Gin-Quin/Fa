@@ -1,0 +1,5 @@
+-- no `stop()` at all: the base crashes at the end of the program
+state count = 0
+let subscriptions = [watch { console.log("first", count) }, watch { console.log("second", count) }]
+count = 1
+console.log("end", subscriptions.length)

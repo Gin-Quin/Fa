@@ -1,0 +1,9 @@
+state count = 0
+function run = () => {
+	let _direct = watch { console.log("direct", count) }
+	let _subscriptions = [watch { console.log("element", count) }]
+	console.log("leaving")
+}
+run()
+count = 5
+console.log("end")

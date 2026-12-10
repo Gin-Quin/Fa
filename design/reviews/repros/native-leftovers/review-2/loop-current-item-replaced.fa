@@ -1,0 +1,11 @@
+-- the body replaces, by its index, the item the loop variable designates
+function rows = (seed: Integer): CArray<Array<Integer>, 2> => [[seed], [seed, seed + 1]]
+
+mutable local = rows(1)
+for item, index in local {
+	if index == 0 {
+		local[0] = [5, 6, 7]
+	}
+	console.log(item)
+}
+console.log(local)

@@ -1,0 +1,10 @@
+-- a lambda declaring one parameter of the two of its type: given as that
+-- type, then as that type throwing, then as a wider result
+type Failure = Errors { Failed }
+function direct = (callback: (count: Integer, more: Integer) => String): String => callback(3, 4)
+console.log(direct((count: Integer): String => "k{count}"))
+function pair = (callback: (count: Integer, more: Integer) => String throws Failure): String =>
+	callback(1, 2) catch _error => "failed"
+console.log(pair((count: Integer): String => "l{count}"))
+function wider = (callback: (count: Integer, more: Integer) => String?): String => "{callback(1, 2)}"
+console.log(wider((count: Integer): String => "m{count}"))

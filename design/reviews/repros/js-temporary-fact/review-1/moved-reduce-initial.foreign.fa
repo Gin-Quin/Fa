@@ -1,0 +1,20 @@
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+	function describe = (self): Integer => self.value
+}
+function make = (number: Integer): Resource => Resource { value = number }
+function give = (number: Integer): Resource? => if number > 0 { Resource { value = number } } else { none }
+function show = (resource: Resource): Integer => resource.value
+function showOptional = (resource: Resource?): Integer => resource?.value ?? 0
+function run = (numbers: Array<Integer>) => {
+	let initial = make(10)
+	let total = numbers.reduce((last, number) => make(last.value + number), initial)
+	console.log("total", total.value)
+	let second = make(20)
+	console.log("printed", numbers.reduce((last, number) => make(last.value + number), second).value)
+	console.log("end")
+}
+run([1, 2])
+run([])
+console.log("after run")

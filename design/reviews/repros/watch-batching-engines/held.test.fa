@@ -1,0 +1,15 @@
+state count = 0
+mutable kept: Array<Subscription> = []
+
+test "a held block runs when the test ends" {
+	kept.push(watch {
+		console.log("count {count}")
+	})
+	count = 1
+	count = 2
+	console.log("test body ends")
+}
+
+test "a second test" {
+	console.log("second")
+}

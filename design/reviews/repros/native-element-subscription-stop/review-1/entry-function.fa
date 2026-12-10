@@ -1,0 +1,17 @@
+-- an entry function, with held `watch` blocks at the top and in it
+state count = 0
+let held = [watch {
+	console.log("top", count)
+	() => console.log("top cleanup")
+}]
+export function = (): Integer mutates count => {
+	let inner = [watch {
+		console.log("inner", count)
+		() => console.log("inner cleanup")
+	}]
+	count = 1
+	inner[0].stop()
+	count = 2
+	console.log("end")
+	3
+}

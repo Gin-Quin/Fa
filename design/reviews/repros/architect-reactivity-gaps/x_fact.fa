@@ -1,0 +1,7 @@
+-- refused: E-ERR-3
+export function = () => {
+	state values = [1, 2]
+	watch { console.log("first {values[0]}") }
+	values.clear()
+	console.log("done {values}")
+}

@@ -1,0 +1,14 @@
+-- refused: REF013
+async function upload = (scores: Array<Integer>): Integer => {
+	await Task.yield()
+	scores.length
+}
+async function timed = (task: Task<Integer>): Integer => await task
+function withTimeout = (task: Task<Integer>): Task<Integer> => start timed(task)
+async function wrapped = (): Integer => {
+	mutable values = [1, 2, 3]
+	let result = await withTimeout(start upload(values))
+	values.push(4)
+	result + values.length
+}
+console.log(await wrapped())

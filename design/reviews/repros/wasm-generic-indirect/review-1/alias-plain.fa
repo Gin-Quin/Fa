@@ -1,0 +1,13 @@
+function top = (item: Integer, index: Integer): Integer => item * 10 + index
+type Number = {
+ value: Integer
+ function score = (self, index: Integer): Integer => self.value * 10 + index
+}
+function run = (): Integer => {
+ let factor = 3
+ function score = (item: Integer): Integer => item * factor
+ function other = score
+return  [2, 4].map(other).sum()
+}
+console.log(run())
+-- prints: 18

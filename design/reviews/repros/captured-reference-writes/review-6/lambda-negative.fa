@@ -1,0 +1,13 @@
+-- refused: REF021
+mutable values = [10]
+for first in values {
+ let reader = { read = () => {
+  mutable local = 20
+  mutable use alias = local
+  if first > 0 { reuse alias = first }
+  use final = alias
+  (() mutates values[..] => { final += 1 })()
+  final
+ } }
+ console.log(reader.read(), reader.read(), values[0])
+}

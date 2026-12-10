@@ -1,0 +1,10 @@
+-- Follow-up of js-union-is: a plain object beside a Map in an anonymous union.
+type Point = { x: Integer, label: String }
+function values = (step: Integer): Point | Map<String, Integer> => if step == 0 { Point { x = 1, label = "p" } } else {
+	let empty: Map<String, Integer> = []
+	empty
+}
+for step in 0..2 {
+	let value = values(step)
+	console.log(step, value is Point, value is Map<String, Integer>)
+}

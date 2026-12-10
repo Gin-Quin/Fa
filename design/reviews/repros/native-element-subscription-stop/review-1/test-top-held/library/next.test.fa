@@ -1,0 +1,11 @@
+-- a test file whose top level holds a `watch` block in an array
+state top = 0
+let topHeld = [watch { console.log("top held", top) }]
+
+test "first" {
+	top = next(top)
+	assert topHeld.length == 1
+}
+test "second" {
+	assert next(top) == 1
+}

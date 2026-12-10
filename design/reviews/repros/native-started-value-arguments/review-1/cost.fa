@@ -1,0 +1,24 @@
+-- the cost of a task started through a closure owning its environment: one copy of every capture per task
+type Handler = async (count: Integer) => Integer
+function make = (size: Integer): Handler => {
+	mutable items: Array<Integer> = []
+	for index in 0..size {
+		items.push(index)
+	}
+	async (count) => {
+		await Task.yield()
+		items.length + count
+	}
+}
+async function started = (callback: Handler, count: Integer): Integer => {
+	mutable tasks: Array<Task<Integer>> = []
+	for index in 0..count {
+		tasks.push(start callback(index))
+	}
+	mutable total = 0
+	while tasks.length > 0 {
+		total = total + (await tasks.take(0) catch _ => 0)
+	}
+	total
+}
+console.log(await started(make(1000000), 200))

@@ -1,0 +1,7 @@
+let numbers = [1, 2, 3]
+do {
+	let chain = numbers.values().map((number) => number * 10)
+	function all = (): Array<Integer> => chain.toArray()
+	console.log(all())
+	console.log(all())
+}

@@ -1,0 +1,16 @@
+-- Q2 escape: the derived value reads a unique `mutable` local through a
+-- local function declared outside its expression.
+type Resource = {
+	value: Integer
+	function destroy = (self) => {}
+}
+export function = () => {
+	state step = 0
+	mutable resource = Resource { value = 1 }
+	function read = (): Integer => resource.value
+	derived total = read() + step
+	console.log("total {total}")
+	resource = Resource { value = 10 }
+	step = 1
+	console.log("total {total}")
+}

@@ -1,0 +1,24 @@
+type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+async function compute = (first: Integer, second: Integer): Integer => {
+	await Task.yield()
+	first + second
+}
+async function waits = (before: Resource, task: Task<Integer>): Void => {
+	let value = await task catch _error => 0
+	console.log("waits", before.value, value)
+}
+async function runs = (body: async () => Void): Void => {
+	await body()
+	console.log("runs")
+}
+async function begin = (): Void => {
+	start runs(async () => {
+		await Task.yield()
+		let task = start compute(8, 9)
+		start waits(Resource { value = 7 }, task)
+		console.log("body")
+	})
+}
+await begin()
+for _ in 0..6 { await Task.yield() }
+console.log("end")

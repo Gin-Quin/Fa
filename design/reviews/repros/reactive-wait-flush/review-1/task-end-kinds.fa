@@ -1,0 +1,47 @@
+-- A task ends after a wait, by a return or an error, detached or not,
+-- while another task is ready.
+type Failure = Errors { Failure = { code: Integer } }
+
+state count = 0
+watch { console.log("count {count}") }
+
+async function failing = (): Integer throws Failure mutates count => {
+	await Task.yield()
+	count += 1
+	console.log("failing wrote")
+	throw Failure.Failure { code = 1 }
+}
+
+async function writer = (amount: Integer) mutates count => {
+	await Task.yield()
+	count += amount
+	console.log("writer wrote {amount}")
+}
+
+async function other = (name: String) => {
+	await Task.yield()
+	console.log("{name} runs")
+}
+
+async function errors = () mutates count => {
+	let first = start failing()
+	let second = start other("second")
+	let value = await first catch _ => -1
+	console.log("failed {value}")
+	await second
+}
+
+async function returns = () mutates count => {
+	let third = start other("third")
+	let fourth = start writer(10)
+	await fourth
+	console.log("after fourth")
+	await third
+}
+
+export async function = () => {
+	await errors()
+	console.log("-- a writer ends after a wait")
+	await returns()
+	console.log("end")
+}

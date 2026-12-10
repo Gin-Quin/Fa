@@ -1,0 +1,35 @@
+-- held `watch` blocks of inner scopes are disposed at the end of the scope;
+-- the ones of the top level live to the end
+state count = 0
+function run = (tag: String) mutates count => {
+	let _held = [watch {
+		console.log("function", tag, count)
+		() => console.log("function cleanup", tag)
+	}]
+	count += 1
+	console.log("leaving", tag)
+}
+let top = [watch {
+	console.log("top", count)
+	() => console.log("top cleanup")
+}]
+run("one")
+if count > 0 {
+	let _block = [watch {
+		console.log("block", count)
+		() => console.log("block cleanup")
+	}]
+	count += 1
+	console.log("leaving block")
+}
+for index in 0..2 {
+	let _loop = [watch {
+		console.log("loop", index, count)
+		() => console.log("loop cleanup", index)
+	}]
+	count += 1
+}
+run("two")
+top[0].stop()
+count += 1
+console.log("end")

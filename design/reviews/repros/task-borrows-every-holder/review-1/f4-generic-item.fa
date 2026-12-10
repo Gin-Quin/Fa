@@ -1,0 +1,24 @@
+use { Channel, ChannelClosed, Mutex } = std.concurrency
+async function upload = (scores: Array<Integer>): Integer => {
+	await Task.yield()
+	scores.length
+}
+async function uploadPage = (index: Integer): Integer => {
+	await Task.yield()
+	index * 10
+}
+type Holder = { task: Task<Integer> }
+function show = <Item>(item: Item): Integer => 1
+async function main = <Item>(items: Array<Item>): Integer => {
+	mutable scores = [1, 2, 3]
+	mutable total = 0
+	do {
+		let task = start upload(scores)
+		for item in items {
+			total += show<Item>(item)
+		}
+	}
+	scores.push(4)
+	total + scores.length
+}
+console.log(await main<Integer>([1]))

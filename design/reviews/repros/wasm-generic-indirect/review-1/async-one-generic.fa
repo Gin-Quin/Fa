@@ -1,0 +1,15 @@
+async function apply = (callback: async (Integer, Integer) => Integer): Integer => await callback(2, 7)
+function top = (item: Integer, index: Integer): Integer => item * 10 + index
+type Number = {
+ value: Integer
+ function score = (self, index: Integer): Integer => self.value * 10 + index
+}
+async function run = <T>(_tag: T): Integer => {
+ let factor = 3
+ return await apply(async (item) => {
+ await std.time.sleep(1)
+ return item * factor
+ })
+}
+console.log(run(1), run("s"), run(2.5))
+-- prints: 6 6 6

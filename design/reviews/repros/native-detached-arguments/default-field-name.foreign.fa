@@ -1,0 +1,6 @@
+-- refused: FN020
+type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+function either = (value: Resource | Integer = Resource { value = 9 }) => {
+	if value is Resource { console.log("either", value.value) }
+}
+either()

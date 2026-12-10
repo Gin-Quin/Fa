@@ -1,0 +1,4 @@
+export async function = <Item>(item: Item, label: String): Void => {
+	await Task.yield()
+	console.log("passed", label)
+}

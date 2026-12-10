@@ -1,0 +1,12 @@
+export function = () => {
+	state first = 1
+	state second = 1
+	watch { console.log("first {first}") }
+	watch { console.log("second {second}") }
+	mutable use chosen = first
+	for index in 0..3 {
+		chosen += 1
+		if index == 0 { reuse chosen = second }
+	}
+	console.log("done {first} {second}")
+}

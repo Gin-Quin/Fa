@@ -1,0 +1,6 @@
+-- refused: E-ERR-3
+state values = [1, 2]
+function shrink = () mutates values => { values.clear() }
+watch { console.log("first {values[0]}") }
+shrink()
+console.log("done {values}")

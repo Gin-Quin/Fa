@@ -1,0 +1,29 @@
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+	function describe = (self): Integer => self.value
+}
+function make = (number: Integer): Resource => Resource { value = number }
+function give = (number: Integer): Resource? => if number > 0 { Resource { value = number } } else { none }
+function show = (resource: Resource): Integer => resource.value
+function showOptional = (resource: Resource?): Integer => resource?.value ?? 0
+function forward = (resource: Resource): Integer => show(resource)
+function forwardPrinted = (resource: Resource) => { console.log("inner", resource.value) }
+function forwardWhen = (resource: Resource?): Integer => when resource is { Resource as inner => inner.value, else => 0 }
+function forwardOptional = (resource: Resource?): Integer => showOptional(resource)
+function loopOver = (resources: Array<Resource>): Integer => {
+	mutable total = 0
+	for resource in resources { total += show(resource) }
+	total
+}
+let owner = make(1)
+console.log("forward", forward(owner))
+forwardPrinted(owner)
+let maybe = give(2)
+console.log("when", forwardWhen(maybe))
+console.log("optional", forwardOptional(maybe))
+let list = [make(3), make(4)]
+console.log("loop", loopOver(list))
+for item in list { console.log("item", show(item)) }
+when maybe is { Resource as inner => console.log("alias", show(inner)), else => console.log("none") }
+console.log("end", owner.value, list.length)

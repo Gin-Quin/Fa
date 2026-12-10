@@ -1,0 +1,9 @@
+-- refused: E-ERR-3
+function shrink = (values: Array<Integer>) mutates values => { values.clear() }
+export function = () => {
+	state values = [1, 2]
+	shrink(values)
+	watch { console.log("first {values[0]}") }
+	derived first = values[0]
+	console.log("{first}")
+}

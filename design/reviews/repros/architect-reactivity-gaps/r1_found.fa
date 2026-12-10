@@ -1,0 +1,28 @@
+state town: Town = {}
+type Town = {
+	people: Pool<Person> = []
+	type Person = {
+		name: String
+		age: Integer
+		bestFriend: (Person in people)?
+		bestFriendOf: Pool<people->bestFriend>
+	}
+}
+use ana = town.people.add({ name = "Ana", age = 1 })
+use bao = town.people.add({ name = "Bao", age = 2 })
+use dan = town.people.add({ name = "Dan", age = 3 })
+watch {
+	console.log("bao fans {town.people.find((person) => person.name == "Bao")?.bestFriendOf.size ?? 0}")
+}
+watch {
+	console.log("bao age {town.people.find((person) => person.name == "Bao")?.age ?? 0}")
+}
+watch {
+	console.log("people {town.people.size}")
+}
+dan.bestFriend = bao
+console.log("-- after relate")
+bao.age = 20
+console.log("-- after age")
+ana.name = "Bao"
+console.log("-- after rename")

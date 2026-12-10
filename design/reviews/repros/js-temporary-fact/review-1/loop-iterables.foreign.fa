@@ -1,0 +1,29 @@
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+	function describe = (self): Integer => self.value
+}
+function make = (number: Integer): Resource => Resource { value = number }
+function give = (number: Integer): Resource? => if number > 0 { Resource { value = number } } else { none }
+function show = (resource: Resource): Integer => resource.value
+function showOptional = (resource: Resource?): Integer => resource?.value ?? 0
+function list = (number: Integer): Array<Resource> => [make(number), make(number + 1)]
+function run = (flag: Boolean) => {
+	for resource in list(1) { console.log("call", resource.value) }
+	console.log("after call")
+	for resource in if flag { list(3) } else { [make(5)] } { console.log("conditional", resource.value) }
+	console.log("after conditional")
+	let kept = list(7)
+	for resource in kept { console.log("local", resource.value) }
+	console.log("after local")
+	for resource in [1, 2].reduce((all, number) => list(all.length + number + 10), list(9)) { console.log("reduce", resource.value) }
+	console.log("after reduce")
+	for resource in list(20) {
+		if resource.value == 20 { continue }
+		break
+	}
+	console.log("end")
+}
+run(true)
+run(false)
+console.log("after run")

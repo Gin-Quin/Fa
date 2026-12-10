@@ -1,0 +1,38 @@
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+	function describe = (self): Integer => self.value
+}
+function make = (number: Integer): Resource => Resource { value = number }
+function give = (number: Integer): Resource? => if number > 0 { Resource { value = number } } else { none }
+function show = (resource: Resource): Integer => resource.value
+function showOptional = (resource: Resource?): Integer => resource?.value ?? 0
+type Failure = Errors { Stop }
+function risky = (resource: Resource): Integer throws Failure => {
+	if resource.value > 5 { throw Failure.Stop }
+	resource.value
+}
+function riskyOptional = (resource: Resource?): Integer throws Failure => {
+	if (resource?.value ?? 0) > 5 { throw Failure.Stop }
+	resource?.value ?? 0
+}
+function run = () => {
+	console.log("fine", risky(make(1)) catch _error => 0)
+	console.log("failed", risky(make(9)) catch _error => 0)
+	let kept = risky(make(10)) catch _error => show(make(11))
+	console.log("kept", kept)
+	console.log("optional", riskyOptional(give(12)) catch _error => give(13)?.value ?? 0)
+	when give(14) is {
+		Resource as resource => console.log("subject", risky(resource) catch _error => 0)
+		else => {}
+	}
+	console.log("end")
+}
+function propagate = (): Integer throws Failure => {
+	let first = try risky(make(20))
+	console.log("unreachable", first)
+	first
+}
+run()
+console.log("propagate", propagate() catch _error => 0)
+console.log("after run")

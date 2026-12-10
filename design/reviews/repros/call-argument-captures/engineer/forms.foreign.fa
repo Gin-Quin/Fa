@@ -1,0 +1,24 @@
+-- refused: MEM002
+-- call-argument-captures: `siblingThroughCall` is refused (MEM002, conservative:
+-- `read` reads only `holder.other`, next to the `holder.pair` the call takes);
+-- `siblingByName` (the same `read` given by name) is accepted
+type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+async function compute = (): Integer => 1
+type Pair = { task: Task<Integer>, resource: Resource }
+type Holder = { pair: Pair, other: Resource }
+function run = (read: () => Integer, pair: Pair): Integer => read() + pair.resource.value
+function siblingThroughCall = (): Integer => {
+	let holder = Holder { pair = Pair { task = start compute(), resource = Resource { value = 2 } }, other = Resource { value = 20 } }
+	function read = (): Integer => holder.other.value
+	run(() => read(), holder.pair)
+}
+function siblingByName = (): Integer => {
+	let holder = Holder { pair = Pair { task = start compute(), resource = Resource { value = 3 } }, other = Resource { value = 30 } }
+	function read = (): Integer => holder.other.value
+	run(read, holder.pair)
+}
+function main = () => {
+	console.log(siblingThroughCall())
+	console.log(siblingByName())
+}
+main()

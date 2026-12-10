@@ -1,0 +1,15 @@
+-- refused: MEM002
+-- what the analyzer says of a second `stop()` through each holder
+type Holder = { name: String, subscription: Subscription }
+state count = 0
+let holder = Holder { name = "held", subscription = watch { console.log("held", count) } }
+holder.subscription.stop()
+holder.subscription.stop()
+console.log(holder.name)
+let table: Map<String, Subscription> = [("a", watch { console.log("mapped", count) })]
+table["a"].stop()
+table["a"].stop()
+let twice = [watch { console.log("twice", count) }]
+twice[0].stop()
+twice[0].stop()
+console.log(twice.length)

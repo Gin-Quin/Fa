@@ -1,0 +1,9 @@
+-- the held `watch` blocks of a module (library/watchers.fa), fresh for
+-- each test
+test "first" {
+	watchers(false)
+	assert watchers(true) == 2
+}
+test "second" {
+	assert watchers(false) == 1
+}

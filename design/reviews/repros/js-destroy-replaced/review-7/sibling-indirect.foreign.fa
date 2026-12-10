@@ -1,0 +1,13 @@
+-- refused: MEM002
+type Resource = { value: Integer, function destroy = (self) mutates self.value => {
+ console.log("drop", self.value)
+ self.value = -100
+} }
+function run = () => {
+ let box = { resource = Resource { value = 10 }, other = 3 }
+ let values: Pool<Integer> = [1, 2]
+ function read = (): Integer => box.other
+ let result = values.reduce((accumulator, item) => Resource { value = read() + accumulator.value + item }, box.resource)
+ console.log(result.value)
+}
+run()

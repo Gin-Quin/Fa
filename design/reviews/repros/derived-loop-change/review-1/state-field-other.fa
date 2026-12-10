@@ -1,0 +1,14 @@
+-- refused: REF012
+-- a write of a field the derived value doesn't read (correct)
+type Box = {
+	label: String
+	state items: Array<String>
+}
+export function = () => {
+	mutable box = Box { label = "box", items = ["a long enough name to live on the heap", "another long enough name on the heap"] }
+	derived kept = box.items.filter((item) => item.length > 3)
+	for item in kept {
+		box.label = item
+	}
+	console.log(box.label)
+}

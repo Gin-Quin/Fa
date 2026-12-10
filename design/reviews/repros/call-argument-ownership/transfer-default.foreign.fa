@@ -1,0 +1,13 @@
+type Handle = {
+ descriptor: Int32
+ function destroy = (self) => console.log("closed {self.descriptor}")
+}
+async function compute = (): Integer => 42
+type Owner = { task: Task<Integer>, handle: Handle }
+function make = (descriptor: Int32): Owner => Owner { task = start compute(), handle = Handle { descriptor } }
+function identity = (owner: Owner = make(9)): Owner => owner
+function test = () => {
+ let result = identity(make(1))
+ console.log(result.handle.descriptor)
+}
+test()

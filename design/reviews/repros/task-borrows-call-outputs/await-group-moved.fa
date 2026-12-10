@@ -1,0 +1,9 @@
+async function uploadPage = (index: Integer): Integer => {
+	await Task.yield()
+	index * 10
+}
+async function callbackCopies = (): Integer => {
+	let tasks = [1, 2].map((index) => start uploadPage(index))
+	(await Task.all(tasks)).sum()
+}
+console.log(await callbackCopies())

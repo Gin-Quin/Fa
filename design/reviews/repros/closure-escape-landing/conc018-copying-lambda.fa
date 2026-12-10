@@ -1,0 +1,10 @@
+-- refused: CONC018
+type Callback = () => Integer
+async function later = (read: Callback): Integer => read()
+function startRead = (read: Callback): Task<Integer> => start later(read)
+function make = (value: Integer): Task<Integer> => startRead(() => value + 1)
+async function main = () => {
+	let task = make(4)
+	console.log(await task)
+}
+await main()

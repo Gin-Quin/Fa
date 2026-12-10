@@ -1,0 +1,10 @@
+-- refused: MEM002
+async function compute = (): Integer => 8
+function test = (): Integer => {
+ let tasks = [start compute()]
+ let subscription = watch { console.log(tasks.length) }
+ subscription.stop()
+ let other = tasks
+ other.length
+}
+console.log(test())

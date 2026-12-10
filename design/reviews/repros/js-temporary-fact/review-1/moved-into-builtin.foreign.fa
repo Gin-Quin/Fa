@@ -1,0 +1,22 @@
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+	function describe = (self): Integer => self.value
+}
+function make = (number: Integer): Resource => Resource { value = number }
+function give = (number: Integer): Resource? => if number > 0 { Resource { value = number } } else { none }
+function show = (resource: Resource): Integer => resource.value
+function showOptional = (resource: Resource?): Integer => resource?.value ?? 0
+function run = () => {
+	mutable items: Array<Resource> = []
+	let a = make(1)
+	items.push(a)
+	console.log("pushed", items.length)
+	let b = make(2)
+	items.insert(0, b)
+	console.log("inserted", items.length)
+	for item in items { console.log("item", item.value) }
+	console.log("end")
+}
+run()
+console.log("after run")

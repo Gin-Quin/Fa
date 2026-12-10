@@ -1,0 +1,23 @@
+-- a statement that fails after it moved a local: narrowed (`narrowed`) and
+-- not optional at all (`plain`). Native destroys the moved value on the error
+-- path; Bun never destroys it
+type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+type Failure = Errors { Bad = { message: String } }
+function give = (number: Integer): Resource? => if number > 0 { Resource { value = number } } else { none }
+function fail = (number: Integer): Integer throws Failure => if number > 0 { throw Failure.Bad { message = "failed" } } else { number }
+function narrowed = (number: Integer): (Resource, Integer) throws Failure => {
+	let given = give(number)
+	if given is none { throw Failure.Bad { message = "none" } }
+	return (given, try fail(number))
+}
+function plain = (number: Integer): (Resource, Integer) throws Failure => {
+	let given = Resource { value = number }
+	return (given, try fail(number))
+}
+do {
+	let first = narrowed(6) catch error => (Resource { value = 66 }, 0)
+	console.log("narrowed", first[0].value)
+	let second = plain(7) catch error => (Resource { value = 77 }, 0)
+	console.log("plain", second[0].value)
+	console.log("end")
+}

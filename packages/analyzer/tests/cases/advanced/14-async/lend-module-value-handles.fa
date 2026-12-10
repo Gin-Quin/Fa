@@ -18,7 +18,7 @@ async function replaceLater = () mutates stats, pings => {
 
 async function hold = (mutex: Mutex<Integer>) => {
 	mutable guard = await mutex.lock()
-	await sleep(20)
+	await sleep(200)
 	guard.value += 1
 	console.log("held {guard.value}")
 }

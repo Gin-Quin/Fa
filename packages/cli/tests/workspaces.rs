@@ -1229,6 +1229,14 @@ fn bad_versions_unreachable_repositories_and_targets_are_reported() {
 
 /// Reads the output of a child until a text appears, or the time (scaled by
 /// the load) runs out.
+/// Writes a file the watcher of `fa develop` (or `fa test --watch`) polls whole, through a rename: `fs::write`
+/// truncates it first, and under load the watcher read it empty (validations of 2026-12-10).
+fn edit(path: impl AsRef<Path>, text: impl AsRef<[u8]>) {
+	let temporary = path.as_ref().with_extension("edit");
+	fs::write(&temporary, text).unwrap();
+	fs::rename(temporary, path).unwrap();
+}
+
 fn wait_for(output: &std::sync::Arc<std::sync::Mutex<String>>, text: &str, seconds: u64) -> bool {
 	let limit = time_limit::time_limit(Duration::from_secs(seconds));
 	let start = Instant::now();
@@ -1326,22 +1334,20 @@ fn develop_runs_the_program_again_after_a_change() {
 	);
 	assert!(wait_for(&output, "watching for changes", 10));
 	// an error keeps the program until it is fixed
-	fs::write(
+	edit(
 		&shared,
 		"export function = (user: models): String => \"Hi, {user.nam}!\"\n",
-	)
-	.unwrap();
+	);
 	assert!(
 		wait_for(&output, "fix the errors to run the program again", 20),
 		"{}",
 		output.lock().unwrap()
 	);
 	// a change in the sibling package it depends on
-	fs::write(
+	edit(
 		&shared,
 		"export function = (user: models): String => \"Hi, {user.name}!\"\n",
-	)
-	.unwrap();
+	);
 	assert!(
 		wait_for(&output, "Hi, Bo!", 20),
 		"{}",
@@ -1349,11 +1355,10 @@ fn develop_runs_the_program_again_after_a_change() {
 	);
 	// a change of its own file
 	let main = root.join("packages/applications/api/application/main.fa");
-	fs::write(
+	edit(
 		&main,
 		"export function = () => {\n\tconsole.log(\"edited\")\n}\n",
-	)
-	.unwrap();
+	);
 	let code = finish(child, 30);
 	let output = output.lock().unwrap().clone();
 	assert_eq!(code, Some(0), "{output}");
@@ -1496,11 +1501,10 @@ fn develop_serves_the_web_build_and_swaps_its_modules() {
 	}
 	assert!(wait_for(&seen, "page open", 20), "{}", seen.lock().unwrap());
 	// a body edit: swapped in the page
-	fs::write(
+	edit(
 		package.join("library/greet.fa"),
 		greet("two", "name: String"),
-	)
-	.unwrap();
+	);
 	assert!(
 		wait_for(
 			&output,
@@ -1517,11 +1521,10 @@ fn develop_serves_the_web_build_and_swaps_its_modules() {
 	);
 	assert!(http_get(port, "/library/greet.js").contains("\"one\""));
 	// a type changes: the pages reload the new build
-	fs::write(
+	edit(
 		package.join("library/greet.fa"),
 		greet("three", "name: String, age: Integer"),
-	)
-	.unwrap();
+	);
 	assert!(
 		wait_for(
 			&output,
@@ -1575,11 +1578,10 @@ fn develop_rebuilds_the_native_program_after_a_change() {
 		"{}",
 		output.lock().unwrap()
 	);
-	fs::write(
+	edit(
 		package.join("library/greet.fa"),
 		"export function = (): String => \"two\"\n",
-	)
-	.unwrap();
+	);
 	let code = finish(child, 120);
 	let output = output.lock().unwrap().clone();
 	assert_eq!(code, Some(0), "{output}");
@@ -1634,11 +1636,10 @@ fn develop_swaps_the_edited_modules_in_the_running_program() {
 		output.lock().unwrap()
 	);
 	// a body edit: swapped, the counts go on
-	fs::write(
+	edit(
 		package.join("library/greet.fa"),
 		greet("two", "name: String"),
-	)
-	.unwrap();
+	);
 	assert!(
 		wait_for(
 			&output,
@@ -1678,11 +1679,10 @@ fn develop_swaps_the_edited_modules_in_the_running_program() {
 		output.lock().unwrap()
 	);
 	// a type changes: restarted
-	fs::write(
+	edit(
 		package.join("library/greet.fa"),
 		greet("three", "name: String, age: Integer"),
-	)
-	.unwrap();
+	);
 	assert!(
 		wait_for(
 			&output,
@@ -1732,7 +1732,7 @@ fn develop_restarts_the_program_without_hot_reloading() {
 		"{}",
 		output.lock().unwrap()
 	);
-	fs::write(package.join("library/greet.fa"), greet("two")).unwrap();
+	edit(package.join("library/greet.fa"), greet("two"));
 	assert!(
 		wait_for(&output, "two 1\n", 20),
 		"{}",
@@ -1776,7 +1776,7 @@ fn develop_restarts_the_program_when_a_swap_fails() {
 	);
 	// the program is now busy, its channel not connected
 	std::thread::sleep(Duration::from_millis(1500));
-	fs::write(package.join("library/busy.fa"), busy(0)).unwrap();
+	edit(package.join("library/busy.fa"), busy(0));
 	let code = finish(child, 60);
 	let output = output.lock().unwrap().clone();
 	assert_eq!(code, Some(0), "{output}");
@@ -1803,11 +1803,10 @@ fn test_watch_runs_the_tests_again_after_a_change() {
 		"{}",
 		output.lock().unwrap()
 	);
-	fs::write(
+	edit(
 		root.join("packages/shared/library/greet.fa"),
 		"export function = (user: models): String => \"Hi\"\n",
-	)
-	.unwrap();
+	);
 	let code = finish(child, 30);
 	let output = output.lock().unwrap().clone();
 	assert_eq!(code, Some(0), "{output}");
@@ -1851,7 +1850,7 @@ fn test_watch_preserves_the_llvm_target_after_a_change() {
 			"{}",
 			output.lock().unwrap()
 		);
-		fs::write(package.join("library/value.fa"), "export = 2\n").unwrap();
+		edit(package.join("library/value.fa"), "export = 2\n");
 		let code = finish(child, 60);
 		let output = output.lock().unwrap().clone();
 		assert_eq!(code, Some(0), "{output}");

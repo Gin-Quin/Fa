@@ -1,0 +1,18 @@
+-- A `watch` block reads an element through a reference made inside it, or
+-- made outside it into a `let` value, which nothing changes.
+state names = ["first", "second"]
+state tick = 0
+let fixed = ["kept", "other"]
+use kept = fixed[0]
+watch {
+	if names.length > 0 {
+		use head = names[0]
+		console.log("tick {tick} head {head} kept {kept}")
+	}
+}
+names = ["replaced"]
+tick = 1
+-- prints:
+-- tick 0 head first kept kept
+-- tick 0 head replaced kept kept
+-- tick 1 head replaced kept kept

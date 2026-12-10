@@ -2000,10 +2000,31 @@ impl Walker<'_> {
 		// a module-level reference outside the top-level code of its file
 		if self.is_module_reference(symbol) && self.read_module_reference(n, symbol)
 			|| self.is_captured(symbol) && self.captured_mutable_use(n, symbol)
+			|| self.watch_reads_outer_reference(n, symbol)
 		{
 			return;
 		}
 		self.check_reference_valid(n, symbol, None);
+	}
+
+	/// `REF023`: a `watch` block can't read a reference made outside it that
+	/// other code can invalidate before the block runs again. Whether it is one.
+	fn watch_reads_outer_reference(&mut self, n: NodeId, symbol: SymbolId) -> bool {
+		let entry = self.a.symbols.symbol(symbol);
+		let declared = self.span(entry.decl_node);
+		let watch = self.body.functions.iter().find(|cx| {
+			let span = self.span(cx.node);
+			cx.reactive == Some(crate::check::reactivity::ReactiveBody::Watch)
+				&& (declared.end <= span.start || declared.start >= span.end)
+		});
+		let Some(watch) = watch.map(|cx| cx.node) else {
+			return false;
+		};
+		if entry.kind != SymbolKind::Use || !self.module_reference_invalidatable(symbol) {
+			return false;
+		}
+		self.report_module_reference(n, symbol, watch);
+		true
 	}
 
 	/// A member of a namespace of this file read through it (`store.first`):

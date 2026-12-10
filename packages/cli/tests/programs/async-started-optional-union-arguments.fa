@@ -1,0 +1,75 @@
+-- A started task given an argument for an optional union parameter reads
+-- its own copy of the box, at its first turn
+
+async function shown = (value: String | Integer | none): String => {
+	await Task.yield()
+	"{value ?? "none"}"
+}
+
+-- places converted to the parameter's type, started in a loop
+async function converted = (): String => {
+	let texts = ["u{0}", "u{1}", "u{2}"]
+	let numbers = [5, 6, 7]
+	mutable tasks: Array<Task<String>> = []
+	for index in 0..3 {
+		tasks.push(start shown(texts[index]))
+		tasks.push(start shown(numbers[index]))
+	}
+	mutable result = ""
+	for index in 0..6 {
+		result += "{await tasks.take(0)} "
+	}
+	result
+}
+console.log("{await converted()}.")
+
+-- places of the parameter's own type, an index and `none`
+async function given = (): String => {
+	let values: Array<String | Integer | none> = ["o{0}", 8, none]
+	mutable tasks: Array<Task<String>> = []
+	for index in 0..3 {
+		tasks.push(start shown(values[index]))
+		tasks.push(start shown(index))
+	}
+	tasks.push(start shown(none))
+	mutable result = ""
+	for index in 0..7 {
+		result += "{await tasks.take(0)} "
+	}
+	result
+}
+console.log("{await given()}.")
+
+-- beside a variadic parameter and an optional one
+async function join = (prefix: String?, ...parts: String | Integer): String => {
+	await Task.yield()
+	mutable result = prefix ?? "none"
+	for part in parts {
+		result += "{part}"
+	}
+	result
+}
+async function pair = (value: String | Integer | none, text: String?): String => {
+	await Task.yield()
+	"{value ?? "none"}{text ?? "-"}"
+}
+async function mixed = (): String => {
+	let texts = ["m{0}", "m{1}", "m{2}"]
+	let numbers = [5, 6, 7]
+	mutable tasks: Array<Task<String>> = []
+	for index in 0..3 {
+		tasks.push(start join(texts[index], texts[index], numbers[index]))
+		tasks.push(start pair(numbers[index], texts[index]))
+		tasks.push(start pair(texts[index], texts[2 - index]))
+	}
+	mutable result = ""
+	for index in 0..9 {
+		result += "{await tasks.take(0)} "
+	}
+	result
+}
+console.log("{await mixed()}.")
+
+-- prints: u0 5 u1 6 u2 7 .
+-- prints: o0 0 8 1 none 2 none .
+-- prints: m0m05 5m0 m0m2 m1m16 6m1 m1m1 m2m27 7m2 m2m0 .

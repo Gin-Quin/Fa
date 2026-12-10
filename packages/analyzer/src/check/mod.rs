@@ -578,9 +578,8 @@ pub struct Walker<'s> {
 	/// The local functions (by declaration) whose body calls them while its
 	/// captured effects are being collected: walked again (`functions.rs`).
 	pub(crate) recursive_closures: rustc_hash::FxHashSet<NodeId>,
-	/// The effects applied at the calls of a function made while its body
-	/// is walked: walked again if they are not its own (`functions.rs`).
-	pub(crate) cycle_effects: FxHashMap<NodeId, crate::ids::EffectSetId>,
+	/// The effects applied at the calls of a function while it is walked (`None`: walk it again).
+	pub(crate) cycle_effects: FxHashMap<NodeId, Option<crate::ids::EffectSetId>>,
 	/// The `function` declarations whose body is being walked, outermost
 	/// first, whatever the bodies between them (lambdas, other functions).
 	pub(crate) walking_functions: Vec<NodeId>,
@@ -998,6 +997,7 @@ pub fn analyze(session: &mut Session, file: FileId) {
 	} = walker;
 	let mut output = output;
 	diagnostics::sort(&mut output);
+	output.dedup_by(|a, b| a.sort_key() == b.sort_key() && a.message == b.message);
 	a.diagnostics.extend(output);
 	s.put_analysis(file, a);
 }

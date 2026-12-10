@@ -265,9 +265,9 @@ impl Walker<'_> {
 	/// The body of a `function` declaration (`n`, its value `lambda`). It sees
 	/// no facts of its surroundings (decision A11), only the references it
 	/// captures. A function that calls itself is walked again once its
-	/// effects (on what it captures, or inferred: `cycle_effects`) are known,
-	/// as many times as they grow (at most three walks, as a lambda's,
-	/// `check_lambda`); the flow diagnostics of a walk done again are dropped.
+	/// captured or inferred effects are known, as many times as they grow (at
+	/// most three walks, as a lambda's, `check_lambda`); the flow diagnostics
+	/// of a walk done again are dropped.
 	fn check_named_function(
 		&mut self,
 		n: NodeId,
@@ -301,10 +301,14 @@ impl Walker<'_> {
 			// one only sees the entries noted at the recursive calls, with the
 			// same places and so the same invalidations.
 			let own = (self.signature_of(self.a.type_of(lambda))).map(|sig| sig.effects);
-			let stale = (self.cycle_effects.remove(&n)).is_some_and(|applied| Some(applied) != own);
+			let stale = (self.cycle_effects.remove(&n)).is_some_and(|applied| applied != own);
+			// a cycle through a function walked below it: the lowest walks it all again
+			let mut walking = self.walking_functions.iter().copied();
+			let lowest = walking.find(|f| stale && self.cycle_effects.contains_key(f));
+			lowest.map(|lowest| self.cycle_effects.insert(lowest, None));
 			let again = rounds < 3
 				&& self.recursive_closures.contains(&n)
-				&& (self.closure_effects.get(&n) != known.as_ref() || stale);
+				&& (self.closure_effects.get(&n) != known.as_ref() || stale && lowest.is_none());
 			self.pop_flow_buffer(!again);
 			self.body = saved;
 			// calling it may move out the tasks of what it captures (tasks.rs)

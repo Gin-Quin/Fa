@@ -1874,8 +1874,7 @@ impl Walker<'_> {
 		let Some(info) = self.a.calls.get(&n).cloned() else {
 			return;
 		};
-		// a function of a recursion cycle: the effects of its last walk, not
-		// those its name had (walked again: `check_named_function`)
+		// a function of a cycle: its last walk's effects, not its name's (`check_named_function`)
 		if let Callee::Function(declaration) = info.callee
 			&& let Some(symbol) = self.a.symbols.symbol_of_decl(declaration)
 		{
@@ -1904,12 +1903,11 @@ impl Walker<'_> {
 			if self.walking_functions.contains(&function) {
 				self.recursive_closures.insert(function);
 				if info.callee == Callee::Function(function) {
-					self.cycle_effects.insert(function, sig_effects);
+					(self.cycle_effects.entry(function)).or_insert(Some(sig_effects));
 				}
 				// another function of its cycle: its effects may grow (no `EFF011`)
-				let other = self.walking_functions.last() != Some(&function);
 				if let Some(cx) = self.body.functions.last_mut() {
-					cx.uncovered |= other;
+					cx.uncovered |= self.walking_functions.last() != Some(&function);
 				}
 			}
 		}

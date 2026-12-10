@@ -120,7 +120,7 @@ impl Walker<'_> {
 	}
 
 	/// The first argument of `call` given to a reference parameter (`in owner`).
-	fn reference_argument(&self, call: NodeId) -> Option<NodeId> {
+	pub(crate) fn reference_argument(&self, call: NodeId) -> Option<NodeId> {
 		let View::Call { callee, .. } = self.view(call) else {
 			return None;
 		};

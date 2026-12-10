@@ -1,6 +1,7 @@
 -- A detached `start` of an async function that changes its arguments (an
 -- array, a map, a record): the task owns its copies, stored at the `start`,
--- while its starter has returned and changed its own
+-- while its starter has returned and changed its own (`copy`: the change of
+-- a place of the starter would be lost, `REF021`)
 type Point = { x: Integer, y: Integer }
 async function later = (items: Array<String>, counts: Map<String, Integer>, point: Point)
 	mutates items, counts, point
@@ -15,7 +16,7 @@ async function starter = (): Void => {
 	mutable names = ["a"]
 	mutable counts: Map<String, Integer> = [("a", 1)]
 	mutable point = Point { x = 1, y = 2 }
-	start later(names, counts, point)
+	start later(copy names, copy counts, copy point)
 	names.push("c")
 	counts["c"] = 3
 	point.x += 5

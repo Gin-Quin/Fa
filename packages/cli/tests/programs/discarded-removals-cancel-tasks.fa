@@ -8,34 +8,39 @@ use { Channel } = std.concurrency
 
 mutable workers: Array<Task<Void>> = []
 mutable named: Map<String, Task<Void>> = []
+mutable ended = Channel<String> { capacity = 3 }
 
-async function work = (name: String) => {
-	await sleep(20)
+-- a task cancelled below waits long: cancelled, its wait costs nothing
+async function work = (name: String, milliseconds: Integer = 10000) => {
+	await sleep(milliseconds)
 	console.log("{name} ends")
+	ended.trySend(name)
 }
 
 async function make = (): Task<Void> => start work("made")
 
-workers.push(start work("read"))
+workers.push(start work("read", 1))
 workers.push(start work("popped"))
 workers.push(start work("taken"))
 named["a"] = start work("taken by key")
 mutable channel = Channel<Task<Void>> { capacity = 2 }
 try await channel.send(start work("received"))
 try await channel.send(start work("tried"))
-await sleep(1)
+await Task.yield()
 workers.get(0)
 workers.find((_worker) => true)
 named.get("a")
-named.getOrInsert("b", start work("inserted"))
+named.getOrInsert("b", start work("inserted", 1))
 workers.take(1)
 workers.pop()
 named.take("a")
 await channel.receive()
 channel.tryReceive()
 await make()
-start work("detached")
-await sleep(60)
+start work("detached", 1)
+await ended.receive()
+await ended.receive()
+await ended.receive()
 console.log("slept {workers.length} {named.size}")
 -- prints: read ends
 -- prints: inserted ends

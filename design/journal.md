@@ -611,3 +611,13 @@ Validated on `integrate/ab` in the spare bench: 1,675 passed, 0 failed, 9 ignore
 - **The owner, 2026-12-10**: `main` is pushed to GitHub after each landing (`design/agents/orchestrator.md`); one complete suite runs on the machine at a time (`flock fa-lead/tmp/gate.lock`, the engineers' gate and the validation), a drive having overheated under the processor load.
 
 Validated on `integrate/ac` in the spare bench under the lock: 1,675 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green (11 minutes).
+
+## 2026-12-10, late afternoon — Wave L: `integrate/ad` (three landings; Fable's answers on test timing and the recursive starter)
+
+- **The calls matrix** (call-matrix, A7 of the cleanup audit): a generated, pairwise matrix of calls and started tasks beside the reference matrix (callee, how it is reached, how it runs, the parameter, the argument): 110 rows, every engine with the leak check, a ratchet of the failing rows each naming its `design/todo.md` entry.
+- **A8** (start-reached-functions): the walk that finds the local functions a detached block or an escaping function reaches moved unchanged from the JavaScript generator into the analysis, as a query (a list filled for every file made `fa check` about five times slower on a long call chain); goldens byte-identical.
+- **A function type's `mutates` names its variadic parameter** (variadic-function-type-mutates): read through its spread; six rows of the matrix pass, six wait for `REF021`; natively still refused (an existing entry); compile-time evaluation loses a variadic change (new entry).
+- **Decided by Fable**: a fixture's printed order follows from events, never from a timer's margin, checked by a run under CPU stalls (no lint, no virtual clock); a detached block calling the function around it is declared again once in JavaScript (no refusal, no per-call copies).
+- **The gate lock** is taken with `flock -o`: a `fa develop` a test left running had inherited it and held it for 75 minutes.
+
+Validated on `integrate/ad` in the spare bench under the lock: 1,676 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green (7 minutes).

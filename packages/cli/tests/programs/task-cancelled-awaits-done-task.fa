@@ -3,13 +3,16 @@
 -- waited before, or is in its first run); an awaited call that doesn't wait
 -- doesn't stop it (native-cancel-order)
 use { sleep } = std.time
+use { Channel } = std.concurrency
 
 mutable workers: Array<Task<Void>> = []
+mutable stopped = Channel<Boolean> { capacity = 1 }
 
 function stop = () => {
 	if workers.length > 0 {
 		workers[0].cancel()
 		console.log("cancelled")
+		stopped.trySend(true)
 	}
 }
 
@@ -67,19 +70,19 @@ async function calls = () => {
 }
 
 workers.push(start caller())
-await sleep(100)
+await stopped.receive()
 console.log("slept")
-workers.clear()
+await workers.take(0) catch _ => {}
 workers.push(start done())
-await sleep(100)
+await stopped.receive()
 console.log("slept")
-workers.clear()
+await workers.take(0) catch _ => {}
 workers.push(start outer())
-await sleep(100)
+await stopped.receive()
 console.log("slept")
-workers.clear()
+await workers.take(0) catch _ => {}
 workers.push(start calls())
-await sleep(100)
+await stopped.receive()
 console.log("slept")
 -- prints: cancelled
 -- prints: quick ends

@@ -29,7 +29,7 @@ use crate::check::{FnCx, Walker};
 use crate::diagnostics::Diagnostic;
 use crate::diagnostics::codes::advanced::{
 	EFF001, EFF002, EFF003, EFF004, EFF005, EFF007, EFF008, EFF009, EFF011, EFF014, EFF016, EFF021,
-	REF012, REF014, REF015,
+	REF012, REF014, REF015, REF021,
 };
 use crate::effects::{covers_any, normalized_set, path_text, set_covers};
 use crate::flow::{Identity, PlaceRoot, Step};
@@ -37,7 +37,7 @@ use crate::ids::{EffectSetId, NodeId, PathId, PlaceId, SymbolId, TypeId};
 use crate::symbols::{DeclState, Resolution, ScopeKind, SymbolKind};
 use crate::syntax::{self, ArithOp, View};
 use crate::types::relate::Mode;
-use crate::types::{CollKind, ConstValue, PathRoot, PathStep, TypeFlags, TypeKind};
+use crate::types::{CollKind, ConstValue, Ownership, PathRoot, PathStep, TypeFlags, TypeKind};
 
 /// A captured place changed by a function literal, recorded where it is
 /// created (`BodyCx::value_changes`).
@@ -2131,10 +2131,12 @@ impl Walker<'_> {
 						// a parameter of the payload's type changes the payload only:
 						// a parameter is never replaced (`EFF006`); one typed
 						// `Array?` or a union may stand for the optional itself
-						if matches!(
+						let parameter = matches!(
 							self.s.types.path_data(path).0.root,
 							PathRoot::Param(_) | PathRoot::SelfParam
-						) && path_types[position].is_some_and(|ty| !self.is_union_like(ty))
+						);
+						if parameter
+							&& path_types[position].is_some_and(|ty| !self.is_union_like(ty))
 						{
 							kept.push(base);
 						}
@@ -2160,14 +2162,17 @@ impl Walker<'_> {
 							});
 							// a C function's immutable argument is `FFI010` (foreign.rs)
 							let foreign = self.a.extern_calls.contains_key(&n);
-							if foreign && self.place_writable(base) != Writable::Yes
-								|| !foreign
-									&& !self.check_mutable_argument(
-										base,
-										argument,
-										&name,
-										method.then_some(callee),
-									) {
+							// a lost change is reported once, and still counts for the caller
+							let lost = parameter && self.lost_by_detached_start(n, argument, &name);
+							if !lost
+								&& (foreign && self.place_writable(base) != Writable::Yes
+									|| !foreign
+										&& !self.check_mutable_argument(
+											base,
+											argument,
+											&name,
+											method.then_some(callee),
+										)) {
 								refused.push(base);
 								continue;
 							}
@@ -3542,6 +3547,26 @@ impl Walker<'_> {
 		let diagnostic =
 			self.diagnostic(&crate::diagnostics::codes::types::EF012, argument, message);
 		self.report_flow(diagnostic);
+	}
+
+	/// `REF021`: a detached `start` copies a place, losing changes (a unique value moves).
+	fn lost_by_detached_start(&mut self, call: NodeId, argument: NodeId, callee: &str) -> bool {
+		if !self.statement.is_some_and(|statement| {
+			matches!(self.view(statement), View::Start(operand) if self.strip_groups(operand) == call)
+		}) || self.reference_argument(call).is_some() // `CONC017` alone
+			|| matches!(self.view(self.strip_groups(argument)), View::Copy(_))
+			|| matches!(
+				self.s.types.ownership(self.type_of(argument)),
+				Ownership::Unique | Ownership::SharedHandle | Ownership::Unresolved
+			) {
+			return false;
+		}
+		let text = self.tree.text(argument.index());
+		let message = format!(
+			"`{callee}` changes `{text}`, but a detached task takes a copy of it: the change would be lost. Keep the task and await it, or give the task its own value (`copy {text}`)"
+		);
+		self.report_flow(self.diagnostic(&REF021, argument, message));
+		true
 	}
 
 	/// `EFF007`: a mutated argument must be a writable place. Returns whether

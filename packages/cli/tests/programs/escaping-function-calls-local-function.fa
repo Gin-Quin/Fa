@@ -111,6 +111,21 @@ function levels = () => {
 	value = 5
 	console.log("levels {holder.call()} {f2()}")
 }
+-- an escaping lambda (the value of the function around it) calling that function
+type Maker = () => String
+function aroundValue = (): Maker => {
+	mutable total = 1
+	function around = (steps: Integer): Maker => {
+		function read = (): String => "s{steps} t{total}"
+		() => when steps is {
+			0 => "end {read()}"
+			else => "{read()} " + around(steps - 1)()
+		}
+	}
+	let made = around(2)
+	total = 5
+	made
+}
 await escaping()
 lambda()
 shapes()
@@ -120,6 +135,7 @@ defaults()
 nested()
 composite()
 levels()
+console.log(aroundValue()())
 -- prints: holder e1 1
 -- prints: through lambda 20
 -- prints: through lambda 30
@@ -133,3 +149,4 @@ levels()
 -- prints: nested 100 3
 -- prints: size 1 1
 -- prints: levels 112 16
+-- prints: s2 t1 s1 t1 end s0 t1

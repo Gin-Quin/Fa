@@ -3,15 +3,18 @@
 -- one; the inner lender is destroyed first, then the outer one
 -- (native-lender-cancel)
 use { sleep } = std.time
+use { Channel } = std.concurrency
 
 mutable workers: Array<Task<Void>> = []
 mutable others: Array<Task<Void>> = []
+mutable stopped = Channel<Boolean> { capacity = 1 }
 
 function stopBoth = () => {
 	if workers.length > 0 and others.length > 0 {
 		workers[0].cancel()
 		others[0].cancel()
 		console.log("both cancelled")
+		stopped.trySend(true)
 	}
 }
 
@@ -26,20 +29,22 @@ async function child = (values: Array<String>) => {
 async function middle = () => {
 	let values = ["k".repeat(40), "l".repeat(40)]
 	let task = start child(values)
-	await sleep(100)
+	await sleep(10000)
 	console.log("middle ends {values.length}")
 	await task
 }
 
 async function outer = () mutates others => {
 	others.push(start middle())
-	await sleep(100)
+	await sleep(10000)
 	console.log("outer ends")
 }
 
 workers.push(start outer())
-await sleep(300)
+await stopped.receive()
 console.log("slept")
+await workers.take(0) catch _ => console.log("outer stopped")
 -- prints: both cancelled
 -- prints: child reads kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk,llllllllllllllllllllllllllllllllllllllll
 -- prints: slept
+-- prints: outer stopped

@@ -33,9 +33,6 @@ local field detached-start variadic-mutates array	check	todo: A detached `start`
 local field detached-start variadic-mutates temporary	check	todo: A temporary given to a variadic `mutates` parameter is not `EF012`
 local field detached-start variadic-mutates wider-object	check	todo: A detached `start` given a place its function changes is not yet `REF021`
 local let detached-start mutates state	check	todo: A detached `start` given a place its function changes is not yet `REF021`
-local name detached-start read union	native	todo: Natively, a detached local function leaks its capture environment
-local name detached-start read union	native-freestanding	todo: Natively, a detached local function leaks its capture environment
-local name detached-start read union	wasm	todo: Natively, a detached local function leaks its capture environment
 local name plain read state	static	todo: Compile-time evaluation stops at a `state` local (`AN001`)
 local parameter detached-start variadic-mutates array	check	todo: A function type whose `mutates` names its variadic parameter is `AN001`
 method name detached-start mutates state	check	todo: A detached `start` given a place its function changes is not yet `REF021`

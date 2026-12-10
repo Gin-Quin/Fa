@@ -142,16 +142,20 @@ impl Generator<'_> {
 	}
 
 	/// The drop function of the entries the receiver of the call `n` holds
-	/// (a map's values; a key never holds a resource): `deleteWhere`
-	/// destroys each entry it removes.
+	/// (a map's values; a key never holds a resource or a task): a removal
+	/// (`clear`, `delete`, `deleteWhere`) destroys each entry it removes, or
+	/// cancels the tasks it holds, as the end of a scope does.
 	pub(crate) fn removed_entry_drop(&mut self, n: NodeId) -> Option<String> {
 		let View::Call { callee, .. } = self.view(n) else {
 			return None;
 		};
-		match self.types.kind(self.receiver_type(callee)) {
-			TypeKind::Collection(_, item, _) => self.drop_function(item),
-			_ => None,
-		}
+		let TypeKind::Collection(_, item, _) = self.types.kind(self.receiver_type(callee)) else {
+			return None;
+		};
+		self.drop_function(item).or_else(|| {
+			self.contains_task(item)
+				.then(|| self.helper("faDropTasks").to_string())
+		})
 	}
 
 	/// The drop function of the accumulators the `reduce` call `n` owns

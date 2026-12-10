@@ -32,26 +32,17 @@ export function faInlinePush(array, capacity, value, drop) {
 	array.push(value);
 }
 
-// @fa-helper faInlineClear
+// @fa-helper faArrayClear
 /**
+ * `array.clear()` of items holding a resource or a task: each one is dropped
+ * (destroyed, its tasks cancelled), in order.
  * @template T
  * @param {T[]} array
  * @param {(value: T) => void} drop
  */
-export function faInlineClear(array, drop) {
+export function faArrayClear(array, drop) {
 	for (const item of array) drop(item);
 	array.length = 0;
-}
-
-// @fa-helper faInlineDelete deps: faArrayTake
-/**
- * @template T
- * @param {T[]} array
- * @param {number} index
- * @param {(value: T) => void} drop
- */
-export function faInlineDelete(array, index, drop) {
-	drop(faArrayTake(array, index));
 }
 
 // @fa-helper faNormalizeIndex deps: IndexError
@@ -251,14 +242,17 @@ export function faArrayInsert(array, index, item) {
 
 // @fa-helper faArrayDelete deps: faNormalizeIndex
 /**
- * `array.delete(index)`; throws `IndexError` like indexing.
+ * `array.delete(index)`; throws `IndexError` like indexing. The item is
+ * dropped (`drop`, for items holding a resource or a task).
  * @template T
  * @param {T[]} array
  * @param {number} index
+ * @param {(item: T) => void} [drop]
  * @returns {void}
  */
-export function faArrayDelete(array, index) {
-	array.splice(faNormalizeIndex(array.length, index), 1);
+export function faArrayDelete(array, index, drop) {
+	const [item] = array.splice(faNormalizeIndex(array.length, index), 1);
+	drop?.(item);
 }
 
 // @fa-helper faArrayTake deps: faNormalizeIndex

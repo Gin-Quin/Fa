@@ -1680,21 +1680,10 @@ impl Generator<'_> {
 			js::call(name, &all)
 		};
 		let texts: Vec<String> = values.iter().map(|value| value.text.clone()).collect();
-		if let Some((item, _)) = self.types.inline_array_types(self.receiver_type(callee))
-			&& matches!(path, "Array#clear" | "Array#delete")
-			&& let Some(drop) = self.drop_function(item)
+		if path == "Array#clear"
+			&& let Some(drop) = self.removed_entry_drop(n)
 		{
-			let mut arguments = texts.clone();
-			arguments.push(drop);
-			return helper(
-				self,
-				if path == "Array#clear" {
-					"faInlineClear"
-				} else {
-					"faInlineDelete"
-				},
-				arguments,
-			);
+			return helper(self, "faArrayClear", vec![drop]);
 		}
 		// the values a `map` made: destroyed where the chain drops them
 		let made = match path {
@@ -1740,7 +1729,11 @@ impl Generator<'_> {
 			"Array#reverse" => Expr::primary(format!("{target}.slice().reverse()")),
 			"Array#reverseInPlace" => method("reverse", &[]),
 			"Array#insert" => helper(self, "faArrayInsert", texts),
-			"Array#delete" => helper(self, "faArrayDelete", texts),
+			"Array#delete" => {
+				let mut rest = texts;
+				rest.extend(self.removed_entry_drop(n));
+				helper(self, "faArrayDelete", rest)
+			}
 			"Array#take" => helper(self, "faArrayTake", texts),
 			"Array#includes" => helper(self, "faArrayIncludes", texts),
 			"Array#join" => method("join", &texts),

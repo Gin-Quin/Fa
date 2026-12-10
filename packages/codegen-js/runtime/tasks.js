@@ -347,10 +347,13 @@ export function faSettle(task, outcome, thrown) {
 	faEnd(task);
 }
 
-// @fa-helper faRunTask deps: faSettle faReactive faIsError
+// @fa-helper faRunTask deps: faSettle faReactive faIsError faCancel
 /**
- * Runs the body of a task, unless it was cancelled before its first turn;
- * the end of the body flushes the pending watch blocks.
+ * Runs the body of a task, unless it was cancelled before its first turn,
+ * or its owner was (a task started by a task already cancelled, which owns
+ * it still: cancelled with it, as natively; `faCombine` cancels the join of
+ * the tasks such a task combines); the end of the body flushes the pending
+ * watch blocks.
  * @param {FaTask} task
  * @param {Function} body
  * @param {any[]} args
@@ -358,6 +361,9 @@ export function faSettle(task, outcome, thrown) {
  * @returns {void}
  */
 export function faRunTask(task, body, args, withTask) {
+	if (task.parent?.state === 2) {
+		faCancel(task);
+	}
 	if (task.state !== 0) {
 		return;
 	}
@@ -650,7 +656,7 @@ export async function faJoin(self, task) {
 	return faResult(task);
 }
 
-// @fa-helper faCombine deps: FaTask faWhenDone faSettle Cancelled
+// @fa-helper faCombine deps: FaTask faWhenDone faSettle Cancelled faCancel
 /**
  * `Task.all`, `Task.any`, `Task.settled`: a task owning the tasks given.
  * @param {FaTask | null} parent
@@ -666,6 +672,10 @@ export function faCombine(parent, tasks, mode) {
 			task.parent = join;
 			(join.children ??= new Set()).add(task);
 		}
+	}
+	// combined by a cancelled task: cancelled with it, before their first turn
+	if (parent?.state === 2) {
+		faCancel(join);
 	}
 	let remaining = tasks.length;
 	/** @param {FaTask} task */

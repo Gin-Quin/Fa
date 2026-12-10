@@ -629,7 +629,20 @@ impl<'a> Lowerer<'a> {
 			}
 			TypeKind::Collection(CollKind::Map | CollKind::GrowingMap, ..) => TypeTest::Map,
 			TypeKind::Collection(CollKind::Set | CollKind::GrowingSet, ..) => TypeTest::Set,
+			TypeKind::Collection(
+				CollKind::Pool
+				| CollKind::GrowingPool
+				| CollKind::Columnar
+				| CollKind::GrowingColumnar,
+				..,
+			) => TypeTest::Pool,
 			TypeKind::Collection(..) => TypeTest::Array,
+			// its flags are an integer: told apart from every member but an integer of the other
+			// JavaScript kind (`Number` or `BigInt`), which is a `Value::Integer` too
+			TypeKind::Fields(_) => TypeTest::Integer {
+				min: I256::ZERO,
+				max: I256::MAX,
+			},
 			TypeKind::Function(_) => TypeTest::Function,
 			TypeKind::Range => TypeTest::Range,
 			TypeKind::ErrorTop => TypeTest::Error,

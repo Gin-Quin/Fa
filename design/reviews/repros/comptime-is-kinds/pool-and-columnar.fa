@@ -1,0 +1,24 @@
+-- A pool and a columnar in one union: Bun prints `true true` for the pool of
+-- objects in both tests; compile time prints `true true` for either value.
+type Point = { x: Integer }
+function objects = (flag: Boolean): Pool<Point> | Columnar<Point> => if flag {
+	let points: Pool<Point> = [Point { x = 2 }]
+	points
+} else {
+	let points: Columnar<Point> = [Point { x = 1 }]
+	points
+}
+function numbers = (flag: Boolean): Pool<Integer> | Columnar<Point> => if flag {
+	let numbers: Pool<Integer> = [1]
+	numbers
+} else {
+	let points: Columnar<Point> = [Point { x = 1 }]
+	points
+}
+function tests = (flag: Boolean): String => {
+	let first = objects(flag)
+	let second = numbers(flag)
+	"{first is Pool<Point>} {first is Columnar<Point>} {second is Pool<Integer>} {second is Columnar<Point>}"
+}
+console.log("run", tests(true), "/", tests(false))
+console.log("static", @tests(true), "/", @tests(false))

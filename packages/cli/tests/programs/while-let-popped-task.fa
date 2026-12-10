@@ -16,14 +16,14 @@ function stop = () => {
 
 async function text = (): String => "x".repeat(50)
 
-async function slow = (): String => {
-	await sleep(50)
+async function slow = (milliseconds: Integer): String => {
+	await sleep(milliseconds)
 	"y".repeat(50)
 }
 
 async function popped = () => {
 	mutable tasks: Array<Task<String>> = []
-	tasks.push(start slow())
+	tasks.push(start slow(50))
 	tasks.push(start text())
 	await sleep(1)
 	while let task = tasks.pop() {
@@ -46,7 +46,7 @@ async function poppedThenCancelled = () => {
 
 async function poppedWhileWaiting = () => {
 	mutable tasks: Array<Task<String>> = []
-	tasks.push(start slow())
+	tasks.push(start slow(10000))
 	await sleep(1)
 	while let task = tasks.pop() {
 		waiting.trySend(true)
@@ -57,7 +57,7 @@ async function poppedWhileWaiting = () => {
 
 async function leftOrBroken = () => {
 	mutable tasks: Array<Task<String>> = []
-	tasks.push(start slow())
+	tasks.push(start slow(50))
 	tasks.push(start text())
 	tasks.push(start text())
 	while let task = tasks.pop() {
@@ -75,7 +75,7 @@ async function leftOrBroken = () => {
 async function taken = () => {
 	mutable tasks: Array<Task<String>> = []
 	tasks.push(start text())
-	tasks.push(start slow())
+	tasks.push(start slow(50))
 	while tasks.length > 0 {
 		let task = tasks.take(0)
 		let value = await task catch _ => return

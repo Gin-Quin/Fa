@@ -1,0 +1,56 @@
+-- The name of a `while let` whose head is a place holds a copy of the
+-- place's value, as `let` does: a local, a field, `get` and a chain each
+-- changed in the body before the name is read (while-let-place)
+type Node = { value: Integer, label: String, next: Node? }
+type Holder = { text: String? }
+
+function local = () => {
+	mutable maybe: String? = "x".repeat(40)
+	while let text = maybe {
+		maybe = none
+		let other = "o".repeat(40)
+		console.log("local {text.length} {text == "x".repeat(40)} {other.length}")
+	}
+}
+
+function field = () => {
+	mutable holder = Holder { text = "f".repeat(40) }
+	while let text = holder.text {
+		holder.text = none
+		let other = "o".repeat(40)
+		console.log("field {text.length} {text == "f".repeat(40)} {other.length}")
+	}
+}
+
+function element = () => {
+	mutable lists: Array<Array<String>> = [["p".repeat(40)], ["q".repeat(40)]]
+	while let list = lists.get(0) {
+		lists.clear()
+		let other = ["o".repeat(40)]
+		console.log("element {list.length} {list.join("") == "p".repeat(40)} {other.length}")
+	}
+}
+
+function linked = () => {
+	mutable current: Node? = Node {
+		value = 1
+		label = "a".repeat(40)
+		next = Node { value = 2, label = "b".repeat(40), next = none }
+	}
+	while let node = current {
+		current = node.next
+		let other = "o".repeat(40)
+		console.log("linked {node.value} {node.label.length} {other.length}")
+	}
+}
+
+local()
+field()
+element()
+linked()
+
+-- prints: local 40 true 40
+-- prints: field 40 true 40
+-- prints: element 1 true 1
+-- prints: linked 1 40 40
+-- prints: linked 2 40 40

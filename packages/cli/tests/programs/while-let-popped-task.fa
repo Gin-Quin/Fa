@@ -1,6 +1,7 @@
 -- The name of a `while let` owns the value it takes: a task popped from a
 -- collection is awaited, cancelled, or left at a `continue`, and dropped once
--- (native-popped-task-await)
+-- (native-popped-task-await); a task in a local or a field moves to the name
+-- as with `let` (while-let-place)
 use { sleep } = std.time
 use { Channel } = std.concurrency
 
@@ -13,6 +14,8 @@ function stop = () => {
 		console.log("cancelled")
 	}
 }
+
+type Holder = { task: Task<String>? }
 
 async function text = (): String => "x".repeat(50)
 
@@ -83,6 +86,21 @@ async function taken = () => {
 	}
 }
 
+async function placed = () => {
+	let waiting: Task<String>? = start slow(20)
+	while let task = waiting {
+		let value = await task catch _ => return
+		console.log("local {value.length}")
+		break
+	}
+	mutable holder = Holder { task = start text() }
+	while let task = holder.task {
+		let value = await task catch _ => return
+		console.log("field {value.length}")
+		break
+	}
+}
+
 function texts = () => {
 	mutable texts: Array<String> = []
 	texts.push("x".repeat(40))
@@ -94,7 +112,7 @@ function texts = () => {
 	console.log("kept {kept.join("").length}")
 	mutable maybe: String? = "z".repeat(40)
 	while let text = maybe {
-		console.log("viewed {text.length}")
+		console.log("copied {text.length}")
 		maybe = none
 	}
 }
@@ -109,6 +127,7 @@ stop()
 await workers.take(0) catch _ => {}
 await leftOrBroken()
 await taken()
+await placed()
 texts()
 console.log("end")
 
@@ -121,6 +140,8 @@ console.log("end")
 -- prints: 1 left
 -- prints: taken 50
 -- prints: taken 50
+-- prints: local 50
+-- prints: field 50
 -- prints: kept 80
--- prints: viewed 40
+-- prints: copied 40
 -- prints: end

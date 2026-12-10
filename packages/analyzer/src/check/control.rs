@@ -560,6 +560,8 @@ impl Walker<'_> {
 		let exit = self.run_loop(|w| {
 			w.body.scope = parent;
 			let ty = w.check(value, None);
+			// the name holds a copy of the value, maybe a move, as a `let` (moves.rs)
+			w.note_copy_site(value);
 			w.body.scope = scope;
 			w.memo(pattern, |w| {
 				let View::Name(name) = syntax::view(&tree, pattern) else {

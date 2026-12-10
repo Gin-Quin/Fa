@@ -394,11 +394,17 @@ impl Generator<'_> {
 		let expr = self.expr(value);
 		let value = self.copy_stored(value, expr);
 		self.push_scope();
+		// the name owns its value as a `let` does: a resource dropped at the
+		// end of the round unless it moved out (resources.rs)
+		let mut drop = None;
 		match self.analysis.symbols.symbol_of_decl(pattern) {
 			Some(symbol) => {
 				let name = self.declare(symbol);
 				self.out.line(format!("const {name} = {};", value.text));
 				self.out.line(format!("if ({name} === undefined) break;"));
+				if self.owns_resource(symbol) {
+					drop = self.own_resource(symbol);
+				}
 			}
 			None => self
 				.out
@@ -407,8 +413,14 @@ impl Generator<'_> {
 		self.fcx.loops.push(LoopCx {
 			dest: Dest::Discard,
 		});
+		if drop.is_some() {
+			self.out.open("try");
+		}
 		self.coop_point();
 		self.block_into(body, Dest::Discard);
+		if let Some(drop) = drop {
+			self.out.close(&format!("finally {{ {drop} }}"));
+		}
 		self.fcx.loops.pop();
 		self.pop_scope();
 		self.out.close("");

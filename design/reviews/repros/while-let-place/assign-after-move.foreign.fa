@@ -1,0 +1,13 @@
+-- refused: MEM002
+-- a local a resource moved out of, assigned again: refused on the assignment
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+}
+function straight = () => {
+	mutable held: Resource? = Resource { value = 2 }
+	let item = held
+	held = none
+	console.log("straight", item?.value ?? 0)
+}
+straight()

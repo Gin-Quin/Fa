@@ -188,7 +188,7 @@ while remaining > 0 {
 
 ### Looping over an optional value
 
-Use `while let` to run a loop as long as an optional expression is not `none`. The expression is evaluated before each iteration. Its value is copied into a new name (a name only, no destructuring), available in the loop and narrowed to its non-optional type, and the loop stops at the first `none`. The expression must be optional:
+Use `while let` to run a loop as long as an optional expression is not `none`. The expression is evaluated before each iteration. Its value is copied into a new name (a name only, no destructuring), available in the loop and narrowed to its non-optional type, and the loop stops at the first `none`; as with `let`, a value that can't be copied (a task, a resource) moves into the name. The expression must be optional:
 
 ```fa
 while let value = stack.pop() {

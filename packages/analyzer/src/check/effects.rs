@@ -2801,14 +2801,13 @@ impl Walker<'_> {
 				return None;
 			}
 			self.function_module_uses(function);
-			// a `let` holds a function value, which copied the locals it captures
-			let held = matches!(
-				self.view(function),
-				View::Declaration {
-					kind: syntax::BindingKind::Let,
-					..
-				}
-			);
+			// a `let` or a call's result holds a function value, which copied
+			// the locals it captures
+			let held = match self.view(self.strip_groups(function)) {
+				View::Declaration { kind, .. } => kind == syntax::BindingKind::Let,
+				View::Call { .. } => function == declaration,
+				_ => false,
+			};
 			let uses = &self.module_uses[&function];
 			values.extend(
 				(uses.values.iter()).filter(|&&value| !held || self.is_module_level(value)),
@@ -2989,17 +2988,12 @@ impl Walker<'_> {
 				Resolution::Local(symbol) => {
 					let data = self.a.symbols.symbol(symbol);
 					// a local that can designate changed storage counts like a
-					// `mutable` value; a `derived` value, or a `let` that holds a
-					// function, is read through what it reads: its declaration is walked
-					let holds_function = |ty| {
-						let kind = |part| matches!(self.s.types.kind(part), TypeKind::Function(_));
-						self.s
-							.types
-							.holds(ty, TypeFlags::empty(), &mut |part| kind(part))
-					};
+					// `mutable` value; a `derived` value, or a `let` function value,
+					// is read through what it reads: its declaration is walked
+					let function = matches!(self.s.types.kind(data.ty), TypeKind::Function(_));
 					let kind = match data.kind {
 						SymbolKind::Derived | SymbolKind::Function => SymbolKind::Function,
-						SymbolKind::Let if holds_function(data.ty) => SymbolKind::Function,
+						SymbolKind::Let if function => SymbolKind::Function,
 						SymbolKind::Reactive
 						| SymbolKind::Mutable
 						| SymbolKind::Use

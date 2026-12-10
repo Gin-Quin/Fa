@@ -2,16 +2,16 @@
 //! `workers.js`): a worker is a thread (`worker_threads` on Bun and Node, a
 //! Web Worker on the web) and its calls are messages.
 //!
-//! - `MathWorker { … }` is `new FaWorker(state)`: the thread receives a copy
-//!   of the state.
+//! - `MathWorker { … }` is `new FaWorker(state, walk)`: the thread receives a
+//!   copy of the state, walked by `faShare` when its type needs it (`walks`).
 //! - A call names its method as `"<URL of the worker's module>#<export>"`
 //!   (`new URL("./MathWorker.worker.js", import.meta.url)`): the thread
 //!   imports the module on its first call. Awaited, it is `await
-//!   faWorkerCall($task, worker, method, [arguments], [error classes])`;
+//!   faWorkerCall($task, worker, method, [arguments], [error classes], walk)`;
 //!   started, `faWorkerStart(…)` (the message leaves at once). The error
 //!   classes are the ones the method may throw, rebuilt on this thread.
 //! - `WorkerPool(T) { … }` is `new FaWorkerPool(count, state, maxQueueSize,
-//!   timeout)`; `await pool.submit(work)` is `await faPoolSubmit($task,
+//!   timeout, walk)`; `await pool.submit(work)` is `await faPoolSubmit($task,
 //!   pool, work)`.
 //! - A blocking call of a worker, or of `submit`, is `CONC010` there (the
 //!   analyzer reports it): only threads of `native` can wait.
@@ -19,9 +19,10 @@
 use fa_analyzer::analysis::{Argument, CallInfo, Callee, FieldValue, ObjectInfo};
 use fa_analyzer::ids::{NodeId, TypeId};
 use fa_analyzer::syntax::View;
-use fa_analyzer::types::{SyncKind, TypeKind};
+use fa_analyzer::types::{CollKind, SyncKind, TypeFlags, TypeKind};
 
 use crate::generate::Generator;
+use crate::generate::collections::is_pool;
 use crate::generate::tasks::Mode;
 use crate::js::{self, Expr, Prec};
 
@@ -35,9 +36,42 @@ impl Generator<'_> {
 	}
 
 	/// `MathWorker { … }`: the worker made from the state object built.
-	pub(crate) fn worker_literal(&mut self, state: Expr) -> Expr {
+	pub(crate) fn worker_literal(&mut self, n: NodeId, state: Expr) -> Expr {
 		let class = self.helper("FaWorker");
-		Expr::primary(format!("new {class}({})", state.text))
+		let walk = self.state_walks(self.type_of(n));
+		Expr::primary(format!("new {class}({}, {walk})", state.text))
+	}
+
+	/// Whether the state of a worker or a worker pool type crosses walked.
+	fn state_walks(&self, ty: TypeId) -> bool {
+		let TypeKind::Sync(_, state) = self.types.kind(ty) else {
+			return true;
+		};
+		self.walks(&[state])
+	}
+
+	/// Whether values of these types cross a worker through `faShare` and
+	/// `faRevive`: they hold what a structured clone loses (an `FaSet`, an
+	/// `FaHashMap`, a pool, a type parameter's value) or a shared atomic,
+	/// mutex or channel.
+	fn walks(&self, types: &[TypeId]) -> bool {
+		types.iter().any(|&ty| {
+			self.types.holds(
+				ty,
+				TypeFlags::empty(),
+				&mut |part| match self.types.kind(part) {
+					TypeKind::Sync(..) | TypeKind::Param(_) => true,
+					TypeKind::Collection(CollKind::Set | CollKind::GrowingSet, item, _) => {
+						!self.is_primitive(item)
+					}
+					TypeKind::Collection(CollKind::Map | CollKind::GrowingMap, _, key) => {
+						!self.is_primitive(key)
+					}
+					TypeKind::Collection(kind, ..) => is_pool(kind),
+					_ => false,
+				},
+			)
+		})
 	}
 
 	/// `WorkerPool(T) { count, state, maxQueueSize, timeout }`.
@@ -64,6 +98,7 @@ impl Generator<'_> {
 		}
 		// its workers: `$worker.js` is written (`fa_codegen_js::worker_module`)
 		self.helper("FaWorker");
+		values.push(self.state_walks(info.ty).to_string());
 		let class = self.helper("FaWorkerPool");
 		Expr::primary(format!("new {class}({})", values.join(", ")))
 	}
@@ -124,6 +159,7 @@ impl Generator<'_> {
 			method,
 			format!("[{}]", values.join(", ")),
 			format!("[{}]", classes.join(", ")),
+			self.call_walks(self.type_of(callee)).to_string(),
 		];
 		Some(if started {
 			let parent = if asynchronous { "$task" } else { "null" };
@@ -150,6 +186,23 @@ impl Generator<'_> {
 		));
 		let location = self.location(n);
 		js::call(helper, &[reason, location])
+	}
+
+	/// Whether a call of a method type crosses walked: its parameters, its
+	/// result or its errors.
+	fn call_walks(&self, ty: TypeId) -> bool {
+		let TypeKind::Function(sig) = self.types.kind(ty) else {
+			return true;
+		};
+		let sig = self.types.sig(sig);
+		let mut types: Vec<TypeId> = self
+			.types
+			.params(sig.params)
+			.iter()
+			.map(|parameter| parameter.ty)
+			.collect();
+		types.extend([sig.ret, sig.throws]);
+		self.walks(&types)
 	}
 
 	/// The classes of the errors a function type may throw.

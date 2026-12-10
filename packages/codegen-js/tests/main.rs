@@ -13,6 +13,7 @@ mod reference_abi;
 mod runtime_names;
 mod shared_moves;
 mod strings;
+mod worker_messages;
 
 #[path = "../../analyzer/tests/support/fixture_notation.rs"]
 mod fixture_notation;

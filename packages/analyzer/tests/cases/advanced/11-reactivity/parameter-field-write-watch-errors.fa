@@ -1,0 +1,13 @@
+-- note: a `watch` block writing what it reads through a flat parameter
+-- declared `mutates` would run forever (REA003), as for any other type
+type Counter = { count: Integer }
+
+function bump = (counter: Counter): Void mutates counter => {
+	counter.count = counter.count + 1
+}
+
+state c = Counter { count = 1 }
+watch {
+	bump(c) -- error REA003
+	console.log("read {c.count}")
+}

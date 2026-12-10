@@ -1844,15 +1844,20 @@ fn root_of(w: &Walker<'_>, symbol: SymbolId, cx: VisitCx) -> SRoot {
 /// it isn't declared `mutates` (which receives the place).
 fn is_copied(w: &Walker<'_>, function: NodeId, symbol: SymbolId) -> bool {
 	let ty = w.a.symbols.symbol(symbol).ty;
-	let info = w.a.function(function);
-	let mutated = info.and_then(|info| {
+	if ty.is_unset() {
+		return true;
+	}
+	if !w.s.types.flags(ty).contains(TypeFlags::FLAT) {
+		return false;
+	}
+	let mutated = w.a.function(function).and_then(|info| {
 		let index = info
 			.params
 			.iter()
 			.position(|param| param.symbol == symbol)?;
 		Some(w.s.types.param_mutated(w.s.types.sig(info.sig?), index))
 	});
-	ty.is_unset() || (w.s.types.flags(ty).contains(TypeFlags::FLAT) && mutated != Some(true))
+	mutated != Some(true)
 }
 
 /// Whether `symbol` is a parameter of `function`.

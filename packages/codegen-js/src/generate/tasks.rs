@@ -657,7 +657,7 @@ impl Generator<'_> {
 			.cloned()
 			.unwrap_or_default();
 		// a reactive instance has no variants (functions.rs)
-		let suffix = if self.reactive_calls.contains(&n) {
+		let suffix = if self.reactive_calls.remove(&n) {
 			"$r".to_string()
 		} else {
 			suffix

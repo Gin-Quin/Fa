@@ -249,7 +249,7 @@ pub(crate) struct Generator<'s> {
 	param_sources: HashMap<SymbolId, String>,
 	/// The functions that get a reactive instance (D24), by declaration.
 	reactive_instances: HashSet<NodeId>,
-	/// The calls of a reactive instance generated so far.
+	/// The calls being generated that call a reactive instance.
 	reactive_calls: HashSet<NodeId>,
 	/// The integer variants of the generic functions of the file
 	/// (`integer_variants.rs`), by declaration.

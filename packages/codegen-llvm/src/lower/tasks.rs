@@ -2323,11 +2323,14 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			}
 			// the sources of the starter's parameters it borrows, as an
 			// observer's (a copy has none)
-			let sources: Vec<(SymbolId, PointerValue<'ctx>)> = captures
-				.iter()
-				.filter_map(|(symbol, _)| Some((*symbol, *this.param_sources.get(symbol)?)))
-				.filter(|_| !detached)
-				.collect();
+			let sources: Vec<(SymbolId, PointerValue<'ctx>)> = if detached {
+				Vec::new()
+			} else {
+				captures
+					.iter()
+					.filter_map(|(symbol, _)| Some((*symbol, *this.param_sources.get(symbol)?)))
+					.collect()
+			};
 			let function =
 				this.start_do_function(node, block, &captures, &sources, ret, throws, detached)?;
 			let mut arguments: Vec<BasicMetadataValueEnum<'ctx>> = Vec::new();

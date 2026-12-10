@@ -363,6 +363,11 @@ impl Generator<'_> {
 		if !summary.suspends {
 			return None;
 		}
+		// the reactive instances too, which other modules' calls giving sources call
+		let suffixes = match self.reactive_instances.contains(&declaration) {
+			true => ["", "$r"].as_slice(),
+			false => &[""],
+		};
 		let mut exports = if let Some(instances) = self.tasks.instances.get(&declaration) {
 			let main = instances
 				.promise_name
@@ -370,18 +375,22 @@ impl Generator<'_> {
 				.or(instances.sync_name.as_ref())
 				.or(instances.async_name.as_ref())?;
 			let mut exports = vec![format!("{main} as {export}")];
-			if let Some(sync) = &instances.sync_name {
-				exports.push(format!("{sync} as {export}$sync"));
-			}
-			if let Some(asynchronous) = &instances.async_name {
-				exports.push(format!("{asynchronous} as {export}$async"));
+			for suffix in suffixes {
+				if let Some(sync) = &instances.sync_name {
+					exports.push(format!("{sync}{suffix} as {export}$sync{suffix}"));
+				}
+				if let Some(asynchronous) = &instances.async_name {
+					exports.push(format!("{asynchronous}{suffix} as {export}$async{suffix}"));
+				}
 			}
 			exports
 		} else {
-			vec![
-				format!("{local} as {export}"),
-				format!("{local} as {export}$sync"),
-			]
+			let mut exports = vec![format!("{local} as {export}")];
+			let sync = suffixes
+				.iter()
+				.map(|suffix| format!("{local}{suffix} as {export}$sync{suffix}"));
+			exports.extend(sync);
+			exports
 		};
 		let generics = self.function_generics(declaration);
 		let base_exports = exports.clone();

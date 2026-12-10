@@ -168,10 +168,7 @@ pub(crate) fn reactive_callees(session: &Session, files: &[FileId]) -> BTreeSet<
 			let View::Call { callee, .. } = view(tree, call) else {
 				continue;
 			};
-			let named = match view(tree, callee) {
-				View::Access { members, .. } => members.last().unwrap_or(callee),
-				_ => callee,
-			};
+			let named = fa_analyzer::syntax::callee_name(tree, callee);
 			if let Some((module, node)) = session.external_node(analysis.resolution(named)) {
 				found.insert(callee_key(session, module, node));
 			}

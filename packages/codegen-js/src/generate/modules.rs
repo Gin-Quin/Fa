@@ -506,21 +506,14 @@ impl Generator<'_> {
 			if self.options.declarations {
 				self.export_typings(decl, symbol, export);
 			}
-			// a function with a `mutates` parameter: its reactive instances
-			// too, which the calls of other modules giving it sources call
-			let reactive = self.reactive_instances.contains(&decl);
 			// a function that may suspend: its instances too (tasks.rs)
 			if let Some(instances) = self.instance_exports(decl, &local, export) {
-				let instance = |(local, name): (&str, &str)| {
-					(name.ends_with("$sync") || name.ends_with("$async"))
-						.then(|| format!("{local}$r as {name}$r"))
-				};
-				let names = instances.iter().filter_map(|line| line.split_once(" as "));
-				let names: Vec<String> = names.filter_map(instance).filter(|_| reactive).collect();
-				exported.extend(names.into_iter().chain(instances));
+				exported.extend(instances);
 				continue;
 			}
-			if reactive {
+			// a function with a `mutates` parameter: its reactive instance
+			// too, which other modules' calls giving it sources call
+			if self.reactive_instances.contains(&decl) {
 				exported.push(format!("{local}$r as {export}$r"));
 			}
 			if self.analysis.symbols.symbol(symbol).kind == SymbolKind::Mutable {

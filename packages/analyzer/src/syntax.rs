@@ -779,6 +779,14 @@ pub fn is_lifted_lambda(tree: &TypedSyntaxTree, declaration: NodeId, lambda: Nod
 	}
 }
 
+/// The node naming a call's callee: the last member of an access.
+pub fn callee_name(tree: &TypedSyntaxTree, callee: NodeId) -> NodeId {
+	match view(tree, callee) {
+		View::Access { members, .. } => members.last().unwrap_or(callee),
+		_ => callee,
+	}
+}
+
 pub fn view(tree: &TypedSyntaxTree, n: NodeId) -> View<'_> {
 	let Some(node) = tree.nodes.get(n.index()) else {
 		return View::Error;

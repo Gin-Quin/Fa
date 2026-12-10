@@ -1438,22 +1438,19 @@ impl Pass {
 		arguments: &[Argument],
 		cx: VisitCx,
 	) -> Option<Vec<Option<ReactivePlace>>> {
-		let named = match w.view(callee) {
-			View::Access { members, .. } => members.last()?,
-			_ => callee,
-		};
+		let named = syntax::callee_name(&w.tree, callee);
 		let (module, declaration) = w.s.external_node(w.a.resolution(named))?;
-		let params = w.s.interface(module)?.parameters.get(&declaration)?.len();
+		// a function declaration, not a value of a function type
+		w.s.interface(module)?.parameters.get(&declaration)?;
 		let TypeKind::Function(sig) = w.s.types.kind(w.type_of(callee)) else {
 			return None;
 		};
 		let sig = w.s.types.sig(sig);
-		let variadic =
-			w.s.types
+		let fits =
+			!w.s.types
 				.params(sig.params)
 				.iter()
 				.any(|param| param.variadic);
-		let fits = params == arguments.len() && !variadic;
 		let mut places = Vec::with_capacity(arguments.len());
 		for (index, argument) in arguments.iter().enumerate() {
 			let passed = fits && w.s.types.param_mutated(sig, index);

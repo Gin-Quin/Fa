@@ -1365,7 +1365,9 @@ impl<'ctx> Lowering<'_, 'ctx> {
 
 	/// The entry of a key, appended with a zero value when absent (an
 	/// assignment `map[key] = value`, `getOrInsert`): the key is copied only
-	/// when it is added. With whether the key was there.
+	/// when it is added; the value given to `getOrInsert`, owned once, is
+	/// stored when the key is added, else dropped. With whether the key was
+	/// there.
 	fn table_entry_for(
 		&mut self,
 		pointer: PointerValue<'ctx>,
@@ -1374,6 +1376,12 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		initial: Option<(Val<'ctx>, NodeId)>,
 		node: NodeId,
 	) -> Result<(PointerValue<'ctx>, IntValue<'ctx>), Error> {
+		let value = match (initial, table.value) {
+			(Some((value, value_node)), Some(repr)) => {
+				Some(self.owned_as(value, repr, Some(value_node))?)
+			}
+			_ => None,
+		};
 		let (position, hash) = self.table_find(pointer, table, key, node)?;
 		let found = self.builder.build_int_compare(
 			IntPredicate::SGE,
@@ -1390,17 +1398,14 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		self.builder.position_at_end(present);
 		let entry = self.entry_at(pointer, table, position)?;
 		self.builder.build_store(result, entry)?;
+		if let Some(value) = value {
+			self.emit_drop(value)?;
+		}
 		self.builder.build_unconditional_branch(end)?;
 		self.builder.position_at_end(absent);
 		let mark = self.mark();
 		let key = self.convert(key, table.key, node.index())?;
 		let key = self.emit_copy(key)?;
-		let value = match (initial, table.value) {
-			(Some((value, value_node)), Some(repr)) => {
-				Some(self.owned_as(value, repr, Some(value_node))?)
-			}
-			_ => None,
-		};
 		let entry = self.table_append(pointer, table, hash, key, value, Some(position))?;
 		self.end_statement(mark, None)?;
 		self.builder.build_store(result, entry)?;

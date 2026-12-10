@@ -2202,7 +2202,8 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 		let params: Vec<SymbolId> = info.params.iter().map(|param| param.symbol).collect();
 		self.receive_argument_sources(declaration, &params)?;
 		// a started task waits here until its first turn, with a copy of what it only
-		// reads, unless a lambda (inferred changes) or a task it hands back reads it
+		// reads (not what it changes, its type's effects or a lambda's inferred
+		// ones), unless a task it hands back reads it
 		let types = self.types();
 		let bound = self.type_bindings.borrow();
 		// a task, or a type parameter the instance binds to a type that may carry one
@@ -2217,15 +2218,21 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 				_ => false,
 			})
 		};
-		let copies = info.declaration.is_some()
-			&& info.sig.map(|sig| types.sig(sig)).is_some_and(|sig| {
-				let given = types.params(sig.params).iter().map(|param| param.ty);
-				!given.chain([sig.ret]).any(carries)
-			});
+		let copies = info.sig.map(|sig| types.sig(sig)).is_some_and(|sig| {
+			let given = types.params(sig.params).iter().map(|param| param.ty);
+			!given.chain([sig.ret]).any(carries)
+		});
 		drop(bound);
+		let mut changed = self.changed_parameters(info.ty);
+		if let Some(&effects) = self.analysis.lambda_effects.get(&info.lambda) {
+			changed.extend(self.changed_by(effects));
+		}
 		let read: Vec<bool> = (0..info.params.len())
 			.map(|at| {
-				function.borrowed[at] && copies && !self.explicit_reference_parameter(info.ty, at)
+				function.borrowed[at]
+					&& copies
+					&& !changed.contains(&at)
+					&& !self.explicit_reference_parameter(info.ty, at)
 			})
 			.collect();
 		self.initial_suspend(&info.params, &by_pointer, &read)?;

@@ -32,7 +32,7 @@ while read -r file; do
 		continue
 	fi
 	program=("$bun" "$dir/out/bun/main.js")
-	[[ $target == native ]] && program=("$dir/out/native/${source%.fa}")
+	[[ $target == native ]] && program=("$dir/out/native/main")
 	read -ra arguments <<< "$(sed -n 's/^-- \(args\|arguments\): *//p' "$file" | head -1)"
 	sed -n 's/.*-- prints: \{0,1\}//p' "$file" > "$dir/expected.txt"
 	timeout 60 "${program[@]}" "${arguments[@]}" > "$dir/free.txt" 2> /dev/null

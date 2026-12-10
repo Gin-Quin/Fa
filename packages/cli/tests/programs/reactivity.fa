@@ -1,6 +1,7 @@
 -- Reactivity (advanced/reactivity.md): reactive values and fields, derived
 -- values, watch blocks, their cleanup, subscriptions and lifetime, and the
--- instances of the functions that receive a reactive place.
+-- instances of the functions that receive a reactive place. A step waits, so
+-- that the blocks run per step.
 
 -- reactive fields
 type Counter = { label: String, state count: Integer }
@@ -11,9 +12,12 @@ watch {
 	console.log("count {counter.count}")
 }
 counter.count = 5
+await Task.yield()
 console.log(next)
 counter.label = "taps" -- a plain field: nothing runs
+await Task.yield()
 counter.count = 5 -- an equal flat value: nothing runs
+await Task.yield()
 let snapshot = counter -- a copy has the same fields, with no dependents
 console.log(snapshot.count)
 
@@ -23,6 +27,7 @@ let subscription = watch {
 	console.log("total {total}")
 }
 total = 1
+await Task.yield()
 subscription.stop()
 total = 2
 
@@ -39,7 +44,8 @@ watch {
 }
 mutable plain = [0]
 addAll(plain, [5])
-addAll(values, [2, 3]) -- one statement: the watch block runs once
+addAll(values, [2, 3]) -- the watch block runs once
+await Task.yield()
 console.log(plain.length)
 
 -- a watch block lives as long as its scope
@@ -49,7 +55,7 @@ function observe = (label: String) => {
 		console.log("{label} {local}")
 		() => console.log("{label} cleanup")
 	}
-	local = 2 -- would run when the statement of the caller ends: the block is gone by then
+	local = 2 -- would run at the next wait: the block is gone by then
 	console.log("{label} end")
 }
 observe("first")
@@ -63,6 +69,7 @@ if items.length > 1 {
 	items[0] = 11
 	items[1] = 21
 }
+await Task.yield()
 
 -- the local values a derived value uses are copied when it is declared
 function copies = () => {
@@ -85,12 +92,14 @@ watch {
 	console.log("joined {text}")
 }
 names.push("c")
+await Task.yield()
 
 state scores: Map<String, Integer> = []
 watch {
 	console.log("size {scores.size}")
 }
 scores["x"] = 1
+await Task.yield()
 scores["x"] = 2 -- the size doesn't change
 
 state tags: Set<String> = []
@@ -98,6 +107,7 @@ watch {
 	console.log("has red {tags.includes("red")}")
 }
 tags.add("red")
+await Task.yield()
 
 -- derived values of derived values, functions reading reactive values
 state a = 1
@@ -111,6 +121,7 @@ watch {
 	console.log(describe())
 }
 a = 2
+await Task.yield()
 
 -- a function generated twice (plain and reactive instances) with a reactive local
 function grow = (numbers: Array<Integer>) mutates numbers => {
@@ -123,6 +134,7 @@ watch {
 	console.log("grown {grown}")
 }
 grow(grown)
+await Task.yield()
 mutable notGrown = [1]
 grow(notGrown)
 console.log(notGrown)

@@ -1,13 +1,16 @@
--- Optional reads retain reactive dependencies on their present branch.
+-- Optional reads retain reactive dependencies on their present branch. Each
+-- step waits, so that the block runs per step.
 type Counter = { state count: Integer }
 state current: Counter? = none
 watch {
 	console.log(current?.count)
 }
 current = Counter { count = 1 }
+await Task.yield()
 if current != none {
 	current.count = 2
 }
+await Task.yield()
 current = none
 -- prints: none
 -- prints: 1

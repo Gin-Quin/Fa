@@ -2,7 +2,8 @@
 -- place is named (advanced/reactivity.md): directly, in a callback, a field of
 -- a `state` record, a `mutable use` moved with `reuse`; a read of the alias in
 -- a `watch` block is tracked, and a function writing through an alias of its
--- parameter notifies its argument.
+-- parameter notifies its argument. Each step of the entry function waits, so
+-- that the blocks run per step.
 
 type Point = { x: Integer, y: Integer }
 
@@ -19,24 +20,29 @@ use shared = total
 shared = 2
 console.log("module {total} {tripled}")
 
-export function = () => {
+export async function = () => {
 	state count = 1
 	derived double = count * 2
 	watch { console.log("watched {count}") }
 	use alias = count
 	alias = 5
+	await Task.yield()
 	console.log("direct {count} {double}")
 	apply(() => { alias = 7 })
+	await Task.yield()
 	console.log("callback {count} {double}")
 	alias = 7 -- an equal flat value: nothing runs
+	await Task.yield()
 	watch { console.log("through the alias {alias}") }
 	count = 8
+	await Task.yield()
 
 	state point = Point { x = 1, y = 2 }
 	derived sum = point.x + point.y
 	watch { console.log("x {point.x}") }
 	use x = point.x
 	x = 10
+	await Task.yield()
 	console.log("field {point.x} {sum}")
 
 	state first = 1
@@ -51,6 +57,7 @@ export function = () => {
 	state numbers = [1]
 	watch { console.log("length {numbers.length}") }
 	addOne(numbers)
+	await Task.yield()
 	console.log("after the call")
 
 	-- a write through a reference to an element doesn't run the blocks reading
@@ -60,10 +67,12 @@ export function = () => {
 	watch { console.log("length {values.length}") }
 	watch { console.log("second {values[1] catch _ => 0}") }
 	head = 5
+	await Task.yield()
 	watch { console.log("head {head}") }
 	if values.length > 1 {
 		values[1] = 9
 	}
+	await Task.yield()
 	console.log("values {values}")
 }
 

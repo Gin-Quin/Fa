@@ -100,6 +100,6 @@ console.log(captured())
 -- prints: 1
 -- prints: second! ["tag", "renamed"]
 -- prints: watched one?! 4
--- prints: watched three?! 6
 -- prints: yy! zz! 2
 -- prints: hello! world! world! 5
+-- prints: watched three?! 6

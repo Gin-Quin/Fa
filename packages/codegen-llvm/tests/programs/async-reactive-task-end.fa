@@ -1,7 +1,8 @@
 -- A task that ends flushes (`advanced/reactivity.md`): by returning or by
 -- an error, the `watch` blocks its writes made pending run. A cancelled
 -- task's writes ran at the wait it is cancelled at; `cancel()` is no flush
--- point: the canceller's writes run at its next one.
+-- point: the canceller's writes run at its next one, or when the entry
+-- code ends.
 use { sleep } = std.time
 
 type Failure = Errors { Failure = { code: Integer } }
@@ -9,7 +10,7 @@ type Failure = Errors { Failure = { code: Integer } }
 state count = 0
 watch { console.log("count {count}") }
 
--- returns: its writes are not statements of the outermost running code
+-- returns: its writes run when it ends
 async function work = () mutates count => {
 	count += 1
 	console.log("work wrote {count}")
@@ -64,5 +65,5 @@ export async function = () => {
 -- prints: failed -1
 -- prints: count 103
 -- prints: cancelled
--- prints: count 113
 -- prints: end
+-- prints: count 113

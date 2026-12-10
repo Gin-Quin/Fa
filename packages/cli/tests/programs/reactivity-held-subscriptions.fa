@@ -30,6 +30,6 @@ console.log("end")
 -- prints: held 0
 -- prints: mapped 0
 -- prints: twice 0
+-- prints: end
 -- prints: second cleanup
 -- prints: second 1
--- prints: end

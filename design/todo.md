@@ -417,6 +417,8 @@ One entry per work package of [the dated inventory §4](reviews/inventory-2026-1
 ### Exact Node/web ratchets and JavaScript follow-ups
 
 
+- **A test file's module-level `state`, read by a test, is undefined on JavaScript (watch-batching-engines, 2026-12-10; on `main` `0fe9efdd` too).** `fa test` of a package whose test file declares `state count = 0` and reads it in a test (`reports/repros/watch-batching-engines/held.test.fa`): Bun stops with `ReferenceError: count is not defined` (`faTrack(count$s), count` in `$test`); native runs it. With it, a `watch` held by a module-level value of the test file (`kept.push(watch { … })`) lives on JavaScript after the test, while native disposes it when the test's body ends: settle one lifetime with the fix.
+
 - **The multi-file analyzer cases run only on Bun and native (E2 review, 2026-11-25).** `packages/cli/tests/packages.rs` `multi_file_cases` runs the `-- file:` cases with `fa run --target=bun` and, with LLVM, natively; not on Node, web, nor at compile time (`packages/analyzer/tests/cases.rs` checks single files only). E2's four two-file `value-semantics/transfer-*.fa` cases were checked by hand on Node and web. Acceptance: the same cases built with `fa build --target=node|web` and run, with the Node/web ratchets, and at compile time.
 
 - **Node: TcpListener.port.** Decide with the std.net pass how synchronous port discovery relates to node:net's asynchronous binding; keep the entry until resolved without discarding the explicit host.

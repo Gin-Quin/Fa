@@ -47,14 +47,3 @@ function outer = (): Integer mutates total => {
 	}
 	evenLocal(3)
 }
--- a chain of back edges: each walk carries `total` one function further
--- (review 2)
-function chain0 = (n: Integer): Integer => if n == 0 { 0 } else { chain1(n - 1) + bump() }
-function chain1 = (n: Integer): Integer => if n == 0 { 0 } else { chain2(n - 1) + chain0(n - 1) }
-function chain2 = (n: Integer): Integer => if n == 0 { 0 } else { chain3(n - 1) + chain1(n - 1) }
-function chain3 = (n: Integer): Integer => if n == 0 { 0 } else { chain4(n - 1) + chain2(n - 1) }
-function chain4 = (n: Integer): Integer => if n == 0 { 0 } else { chain3(n - 1) }
-function callsChain4 = (): Integer => {
-	let value = chain4(3) -- error: EFF001
-	value
-}

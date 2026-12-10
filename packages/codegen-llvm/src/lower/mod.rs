@@ -2075,6 +2075,10 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 				.into_pointer_value();
 			saved = self.bind_captures(environment, &captures, by_reference)?;
 		}
+		// the sources of the reactive places its caller gave (D24), taken
+		// before a default calls another function that takes its own
+		let symbols: Vec<SymbolId> = info.params.iter().map(|param| param.symbol).collect();
+		self.receive_argument_sources(declaration, &symbols)?;
 		// the arguments first: the function owns each one it consumes from
 		// its entry, so a default that fails drops the later ones too; then
 		// the defaults and the patterns, in order
@@ -2227,9 +2231,6 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 				self.frame_mut().requirements.push((pointer, key));
 			}
 		}
-		// the sources of the reactive places its caller gave (D24)
-		let params: Vec<SymbolId> = info.params.iter().map(|param| param.symbol).collect();
-		self.receive_argument_sources(declaration, &params)?;
 		// a started task waits here until its first turn, with a copy of what it only
 		// reads (not what it changes, its type's effects or a lambda's inferred
 		// ones), unless a task it hands back reads it

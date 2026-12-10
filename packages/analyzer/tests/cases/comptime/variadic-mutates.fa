@@ -63,3 +63,23 @@ function chained = (): String => {
 }
 static chainedValue = @chained()
 console.log(chainedValue, chained()) -- prints: 1 none: 6 1 none: 6
+
+-- a borrowed result stays a reference to its collection
+function pick = (list: Array<Counter>, ...values: Counter): Counter in list
+	throws IndexError
+	mutates values
+=> {
+	for value in values {
+		value.count += 1
+	}
+	try list[0]
+}
+function picked = (): String throws IndexError => {
+	mutable list = [Counter { count = 10 }]
+	mutable first = Counter { count = 1 }
+	use chosen = try pick(list, first)
+	list[0].count = 50
+	"{chosen.count} {first.count}"
+}
+static pickedValue = @picked()
+console.log(pickedValue, picked() catch _ => "failed") -- prints: 50 2 50 2

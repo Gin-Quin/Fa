@@ -2217,7 +2217,7 @@ impl<'a> Lowerer<'a> {
 					};
 					Expr::Call(self.push(read), args)
 				};
-				self.written_back(call, writes)
+				self.written_back(call, writes, callee)
 			}
 			Callee::Builtin(id) => {
 				let path = builtins::get(id).path;
@@ -2383,7 +2383,7 @@ impl<'a> Lowerer<'a> {
 					let callee = self.expr(callee);
 					Expr::Call(self.push(callee), args)
 				};
-				self.written_back(call, writes)
+				self.written_back(call, writes, callee)
 			}
 		}
 	}
@@ -2781,8 +2781,9 @@ self.block(statements)
 		Arg::Value(self.push(block))
 	}
 
-	/// `call`, then `writes` whether it returns or throws.
-	fn written_back(&mut self, call: Expr, writes: Vec<Expr>) -> Expr {
+	/// `call`, then `writes` whether it returns or throws; a borrowed result
+	/// stays a reference.
+	fn written_back(&mut self, call: Expr, writes: Vec<Expr>, callee: NodeId) -> Expr {
 		if writes.is_empty() {
 			return call;
 		}
@@ -2798,7 +2799,16 @@ self.block(statements)
 		};
 		let caught = self.push(caught);
 		let kept = self.push(Expr::Let(result, caught));
-		Expr::Block(vec![kept, writes, self.push(Expr::Local(result))])
+		let whole = Place {
+			slot: result,
+			steps: Vec::new(),
+		};
+		let result = if self.call_borrows(callee) {
+			Expr::Borrow(whole, false)
+		} else {
+			Expr::Local(result)
+		};
+		Expr::Block(vec![kept, writes, self.push(result)])
 	}
 
 	/// A `when`: its subject in a temporary, then its decisions in order.

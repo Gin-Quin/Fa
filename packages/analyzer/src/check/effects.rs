@@ -2110,8 +2110,9 @@ impl Walker<'_> {
 				for (position, (path, invalidates)) in paths.into_iter().enumerate() {
 					let places =
 						self.substitute_effect_places(path, &info.arguments, receiver, (n, &name));
-					// a lambda's change of a temporary is seen by the lambda
-					if places.is_empty() && position < declared {
+					// a lambda's change of a temporary is seen by the lambda; each
+					// argument (each variadic item) is judged alone
+					if position < declared {
 						self.temporary_mutated(path, &info.arguments, &name);
 					}
 					for (place, base, argument) in places {
@@ -3530,23 +3531,28 @@ impl Walker<'_> {
 		let PathRoot::Param(index) = self.s.types.path_data(path).0.root else {
 			return;
 		};
-		let Some(Argument::Given(argument)) = arguments.get(index as usize) else {
-			return;
+		// each item of a variadic parameter as a plain argument
+		let items = match arguments.get(index as usize) {
+			Some(Argument::Given(argument)) => std::slice::from_ref(argument),
+			Some(Argument::Variadic(items)) => items.as_slice(),
+			_ => return,
 		};
-		let argument = self.strip_groups(*argument);
-		let temporary = matches!(
-			self.view(argument),
-			View::Object { .. } | View::TypedObject { .. }
-		);
-		if !temporary || !self.places_of(argument).is_empty() {
-			return;
+		for &argument in items {
+			let argument = self.strip_groups(argument);
+			let temporary = matches!(
+				self.view(argument),
+				View::Object { .. } | View::TypedObject { .. }
+			);
+			if !temporary || !self.places_of(argument).is_empty() {
+				continue;
+			}
+			let message = format!(
+				"`{callee}` mutates this argument, but it is a temporary value: the mutation would be lost (store it in a `mutable` first)"
+			);
+			let diagnostic =
+				self.diagnostic(&crate::diagnostics::codes::types::EF012, argument, message);
+			self.report_flow(diagnostic);
 		}
-		let message = format!(
-			"`{callee}` mutates this argument, but it is a temporary value: the mutation would be lost (store it in a `mutable` first)"
-		);
-		let diagnostic =
-			self.diagnostic(&crate::diagnostics::codes::types::EF012, argument, message);
-		self.report_flow(diagnostic);
 	}
 
 	/// `REF021`: a detached `start` copies a place, losing changes (a unique value moves).

@@ -21,11 +21,11 @@ function bumpThenStop = (...values: Counter): Integer
 function direct = (): String => {
 	mutable first = Counter { count = 1 }
 	mutable pair = [Counter { count = 10 }]
-	let bumped = bump(first, pair[0], Counter { count = 5 })
+	let bumped = bump(first, pair[0])
 	"{bumped}: {first.count} {pair[0].count}"
 }
 static directValue = @direct()
-console.log(directValue, direct()) -- prints: 3: 2 11 3: 2 11
+console.log(directValue, direct()) -- prints: 2: 2 11 2: 2 11
 
 function spread = (): String => {
 	mutable first = Counter { count = 1 }

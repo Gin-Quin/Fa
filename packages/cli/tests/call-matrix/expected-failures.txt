@@ -15,5 +15,4 @@ lambda parameter await variadic-mutates state	wasm	todo: Natively, a call throug
 local adapter plain variadic-mutates object	native	todo: Natively, a call through a function value whose type has a variadic parameter is refused
 local adapter plain variadic-mutates object	native-freestanding	todo: Natively, a call through a function value whose type has a variadic parameter is refused
 local adapter plain variadic-mutates object	wasm	todo: Natively, a call through a function value whose type has a variadic parameter is refused
-local field detached-start variadic-mutates temporary	check	todo: A temporary given to a variadic `mutates` parameter is not `EF012`
 local name plain read state	static	todo: Compile-time evaluation stops at a `state` local (`AN001`)

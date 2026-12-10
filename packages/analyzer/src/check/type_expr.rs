@@ -684,13 +684,20 @@ impl Walker<'_> {
 			if index == 0 && is_self_parameter(&tree, parameter) {
 				continue;
 			}
-			param_names.push(match syntax::view(&tree, parameter) {
+			// `values` of `...values: Counter`: a variadic parameter is named too
+			let name = match syntax::view(&tree, parameter) {
 				View::Assignment { target, .. } => match syntax::view(&tree, target) {
-					View::Name(name) => Some(tree.name(name)),
-					_ => None,
+					View::Spread(inner) => syntax::view(&tree, inner),
+					target => target,
 				},
-				_ => None,
-			});
+				_ => View::Error,
+			};
+			let name = if let View::Name(name) = name {
+				Some(name)
+			} else {
+				None
+			};
+			param_names.push(name.map(|name| tree.name(name)));
 			let (variadic, ty) = match syntax::view(&tree, parameter) {
 				View::Assignment {
 					target,
@@ -721,9 +728,8 @@ impl Walker<'_> {
 			{
 				self.check_reference_annotation(annotation);
 			}
-			if let View::Assignment { target, .. } = self.view(parameter)
-				&& let View::Name(name) = self.view(target)
-			{
+			let ty = if variadic { self.s.types.array(ty) } else { ty };
+			if let Some(name) = name {
 				let symbol = self.declare(
 					parameter,
 					name,
@@ -736,7 +742,6 @@ impl Walker<'_> {
 				entry.ty = ty;
 				entry.state = crate::symbols::DeclState::Done;
 			}
-			let ty = if variadic { self.s.types.array(ty) } else { ty };
 			params.push(ParamSig {
 				reference,
 				ty,

@@ -21,7 +21,7 @@
 use std::collections::{HashMap, HashSet};
 
 use fa_analyzer::analysis::{Argument, AsyncSummary, AwaitKind, Callee, NodeFlags, TargetSet};
-use fa_analyzer::ids::{NodeId, SymbolId, TypeId};
+use fa_analyzer::ids::{NodeId, TypeId};
 use fa_analyzer::symbols::Resolution;
 use fa_analyzer::syntax::View;
 use fa_analyzer::types::{TypeFlags, TypeKind};
@@ -1113,7 +1113,11 @@ impl Generator<'_> {
 					.filter_map(|&(node, _)| self.analysis.symbols.symbol_of_decl(node))
 					.collect();
 				let saved = self.copy_values(&symbols, true);
-				let task = self.start_block(n, block, &self.functions_reading(block, &symbols));
+				let task = self.start_block(
+					n,
+					block,
+					&(self.analysis).functions_reading(self.tree, block, &symbols),
+				);
 				self.restore_captures(saved);
 				task
 			}
@@ -1205,39 +1209,6 @@ impl Generator<'_> {
 			format!("() => {{\n{}{closing}}}", body.finish())
 		};
 		js::call(helper, &[body])
-	}
-
-	/// The local functions a detached block (or an escaping function's body) calls,
-	/// through one another too, declared beside it (neither in it nor around it), that
-	/// read its copies `copied`: declared again in it, they read the copies.
-	pub(crate) fn functions_reading(&self, block: NodeId, copied: &[SymbolId]) -> Vec<NodeId> {
-		let mut found = Vec::new();
-		let mut pending = vec![block];
-		while let Some(node) = pending.pop() {
-			// an escaping function nested in it declares again for its own copies
-			if node == block
-				|| !(self.analysis.function(node))
-					.is_some_and(|info| self.analysis.escapes.contains(&info.lambda))
-			{
-				pending.extend(fa_analyzer::syntax::children(self.tree, node));
-			}
-			let Resolution::Local(symbol) = self.analysis.resolution(node) else {
-				continue;
-			};
-			let declaration = self.analysis.symbols.symbol(symbol).decl_node;
-			let span = self.tree.span(declaration.index());
-			if let Some(info) = self.analysis.function(declaration)
-				&& !self.analysis.escapes.contains(&info.lambda)
-				&& info.captures.iter().any(|capture| copied.contains(capture))
-				&& [block].iter().chain(&found).all(|outer| {
-					let outer = self.tree.span(outer.index());
-					outer.end <= span.start || span.end <= outer.start
-				}) {
-				found.push(declaration);
-				pending.push(declaration);
-			}
-		}
-		found
 	}
 
 	/// `start do { … }`.

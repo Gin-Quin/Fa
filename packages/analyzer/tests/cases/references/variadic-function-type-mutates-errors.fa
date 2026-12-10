@@ -1,0 +1,18 @@
+-- A function value is given a variadic `mutates` function only where its type declares the change, and its items must be changeable places (design/decisions.md, "variadic-function-type-mutates")
+type Counter = { count: Integer }
+type Bump = (...values: Counter) => Integer mutates values
+type Reader = (...values: Counter) => Integer
+function bumpAll = (...values: Counter): Integer mutates values => {
+	for value in values {
+		value.count += 1
+	}
+	values.length
+}
+function readAll = (...values: Counter): Integer => values.length
+let reader: Reader = bumpAll -- error: E-TYPE-1
+let reads: Bump = readAll
+let fixed = Counter { count = 1 }
+let bump: Bump = bumpAll
+console.log(reader(fixed))
+console.log(bump(fixed)) -- error: EFF007
+console.log(reads(fixed)) -- error: EFF007

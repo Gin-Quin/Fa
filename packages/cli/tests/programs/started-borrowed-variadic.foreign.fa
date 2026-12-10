@@ -3,7 +3,8 @@
 -- starter returned, or wrote other values on its stack): the items stay
 -- their owners', destroyed once; unions, resources and tasks, from a
 -- module-level and from a local owner, awaited at once or later (a call
--- through a function value with a variadic parameter is refused natively)
+-- through a function value with a variadic parameter too:
+-- native-variadic-value-calls)
 type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
 async function read = (...values: Resource | Integer): Integer => {
 	await Task.yield()
@@ -47,28 +48,33 @@ let one = begin()
 let many = beginMany()
 let resources = beginResources()
 let empty = start read()
+type Reading = async (...values: Resource | Integer) => Integer
+let reading: Reading = read
+function beginValue = (): Task<Integer> => start reading(kept, 3, other)
+let throughValue = beginValue()
 console.log(clobber(99999))
 console.log(await one, await many)
-console.log(await resources, await empty)
+console.log(await resources, await empty, await throughValue)
 async function local = (): Integer => {
 	let held = Resource { value = 8 }
 	let direct = start read(held, 1)
 	let indirect = start read(2, held)
 	let owned = start sum(held)
+	let valued = start reading(held, 5)
 	let doubled = start twice(1)
 	let tripled = start twice(2)
 	let tasks = start gather(doubled, tripled)
 	console.log(clobber(5))
-	(await direct) + (await indirect) + (await owned) + (await start read(held, 4)) + (await tasks)
+	(await direct) + (await indirect) + (await owned) + (await start read(held, 4)) + (await tasks) + (await valued)
 }
 console.log(await local())
 console.log("end", kept.value, other.value)
 -- prints: 399996
 -- prints: 7 20
--- prints: 17 0
+-- prints: 17 0 20
 -- prints: 20
 -- prints: drop 8
--- prints: 45
+-- prints: 58
 -- prints: end 7 10
 -- prints: drop 10
 -- prints: drop 7

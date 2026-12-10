@@ -1,5 +1,4 @@
 -- A function type's `mutates` names its variadic parameter: the items given through a value of that type are changed, as by a direct call (design/decisions.md, "variadic-function-type-mutates")
--- skip-target: native wasm native-freestanding (design/todo.md, "Natively, a call through a function value whose type has a variadic parameter is refused")
 -- prints: 3: 2 11 21
 -- prints: 2: 3 12
 type Counter = { count: Integer }

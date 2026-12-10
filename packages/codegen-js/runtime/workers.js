@@ -6,9 +6,8 @@
 //   `main.js`): it initializes the module-level values of the program, then
 //   imports the worker's module and keeps the state it was sent
 //   (`faWorkerServe`). The state, the arguments and the results cross by
-//   structured clone: they are copies, as natively. A message whose types
-//   hold what a clone loses (`walk`, from the generator) is walked by
-//   `faShare` and `faRevive` around it.
+//   structured clone: they are copies, as natively; walked by `faShare` and
+//   `faRevive` when their types hold what a clone loses (`walk`).
 // - Its calls run one at a time, in the order they were sent (A9), with the
 //   synchronous instance of the method (`Type$method$sync` when it may
 //   suspend): an `await` in the worker's code waits there.

@@ -38,40 +38,39 @@ impl Generator<'_> {
 	/// `MathWorker { … }`: the worker made from the state object built.
 	pub(crate) fn worker_literal(&mut self, n: NodeId, state: Expr) -> Expr {
 		let class = self.helper("FaWorker");
-		let walk = self.state_walks(self.type_of(n));
+		let walk = self.walks(self.type_of(n));
 		Expr::primary(format!("new {class}({}, {walk})", state.text))
 	}
 
-	/// Whether the state of a worker or a worker pool type crosses walked.
-	fn state_walks(&self, ty: TypeId) -> bool {
-		let TypeKind::Sync(_, state) = self.types.kind(ty) else {
-			return true;
-		};
-		self.walks(&[state])
+	/// Whether a message of type `ty` crosses through `faShare` and
+	/// `faRevive`: it holds what a structured clone loses (an `FaSet`, an
+	/// `FaHashMap`, a pool, a type parameter's value) or a shared atomic,
+	/// mutex or channel. A call's type: its parameters, result and errors.
+	fn walks(&self, ty: TypeId) -> bool {
+		self.types
+			.holds(ty, TypeFlags::empty(), &mut |part| self.lost_by_clone(part))
 	}
 
-	/// Whether values of these types cross a worker through `faShare` and
-	/// `faRevive`: they hold what a structured clone loses (an `FaSet`, an
-	/// `FaHashMap`, a pool, a type parameter's value) or a shared atomic,
-	/// mutex or channel.
-	fn walks(&self, types: &[TypeId]) -> bool {
-		types.iter().any(|&ty| {
-			self.types.holds(
-				ty,
-				TypeFlags::empty(),
-				&mut |part| match self.types.kind(part) {
-					TypeKind::Sync(..) | TypeKind::Param(_) => true,
-					TypeKind::Collection(CollKind::Set | CollKind::GrowingSet, item, _) => {
-						!self.is_primitive(item)
-					}
-					TypeKind::Collection(CollKind::Map | CollKind::GrowingMap, _, key) => {
-						!self.is_primitive(key)
-					}
-					TypeKind::Collection(kind, ..) => is_pool(kind),
-					_ => false,
-				},
-			)
-		})
+	fn lost_by_clone(&self, part: TypeId) -> bool {
+		match self.types.kind(part) {
+			TypeKind::Collection(CollKind::Set | CollKind::GrowingSet, element, _)
+			| TypeKind::Collection(CollKind::Map | CollKind::GrowingMap, _, element) => {
+				!self.is_primitive(element)
+			}
+			TypeKind::Collection(kind, ..) => is_pool(kind),
+			TypeKind::Function(sig) => {
+				let sig = self.types.sig(sig);
+				let params = self
+					.types
+					.params(sig.params)
+					.iter()
+					.map(|parameter| parameter.ty);
+				params.chain([sig.ret, sig.throws]).any(|ty| self.walks(ty))
+			}
+			// a worker or a pool: its state (`holds` enters it)
+			TypeKind::Sync(kind, _) => !matches!(kind, SyncKind::Worker | SyncKind::WorkerPool),
+			kind => matches!(kind, TypeKind::Param(_)),
+		}
 	}
 
 	/// `WorkerPool(T) { count, state, maxQueueSize, timeout }`.
@@ -98,7 +97,7 @@ impl Generator<'_> {
 		}
 		// its workers: `$worker.js` is written (`fa_codegen_js::worker_module`)
 		self.helper("FaWorker");
-		values.push(self.state_walks(info.ty).to_string());
+		values.push(self.walks(info.ty).to_string());
 		let class = self.helper("FaWorkerPool");
 		Expr::primary(format!("new {class}({})", values.join(", ")))
 	}
@@ -159,7 +158,7 @@ impl Generator<'_> {
 			method,
 			format!("[{}]", values.join(", ")),
 			format!("[{}]", classes.join(", ")),
-			self.call_walks(self.type_of(callee)).to_string(),
+			self.walks(self.type_of(callee)).to_string(),
 		];
 		Some(if started {
 			let parent = if asynchronous { "$task" } else { "null" };
@@ -186,23 +185,6 @@ impl Generator<'_> {
 		));
 		let location = self.location(n);
 		js::call(helper, &[reason, location])
-	}
-
-	/// Whether a call of a method type crosses walked: its parameters, its
-	/// result or its errors.
-	fn call_walks(&self, ty: TypeId) -> bool {
-		let TypeKind::Function(sig) = self.types.kind(ty) else {
-			return true;
-		};
-		let sig = self.types.sig(sig);
-		let mut types: Vec<TypeId> = self
-			.types
-			.params(sig.params)
-			.iter()
-			.map(|parameter| parameter.ty)
-			.collect();
-		types.extend([sig.ret, sig.throws]);
-		self.walks(&types)
 	}
 
 	/// The classes of the errors a function type may throw.

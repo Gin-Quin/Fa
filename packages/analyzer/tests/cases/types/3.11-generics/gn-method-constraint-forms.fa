@@ -1,0 +1,35 @@
+-- note: a type that requires a method is a constraint: named by an alias, spread into another type, applied with arguments, mixed with data fields; a value of the type parameter it constrains may be stored, collected and optional (generics.md, "Constraints")
+type Named = { name: (self) => String }
+type Alias = Named
+type Identified = { ...Named, id: Integer }
+type Described<Result> = { name: (self) => Result }
+type Full = { first: String, name: (self) => String }
+type Box<Item: Named> = { item: Item }
+type Person = {
+	id: Integer
+	first: String
+	function name = (self): String => self.first
+}
+function alias = <Item: Alias>(named: Item): String => named.name()
+function identified = <Item: Identified>(named: Item): String => "{named.id} {named.name()}"
+function described = <Item: Described<String>>(named: Item): String => named.name()
+function full = <Item: Full>(named: Item): String => "{named.first} {named.name()}"
+function names = <Item: Named>(items: Array<Item>, extra: Item?): String => {
+	let stored: Item = items[0] catch _ => return "none"
+	let last = if extra is Item { extra.name() } else { "-" }
+	"{stored.name()} {items.length} {last}"
+}
+let ada = Person { id = 1, first = "Ada" }
+let box = Box<Person> { item = Person { id = 2, first = "Bo" } }
+console.log(alias(ada))
+console.log(identified(ada))
+console.log(described(ada))
+console.log(full(ada))
+console.log(names([ada, box.item], box.item), names([ada], none))
+console.log(box.item.name())
+-- prints: Ada
+-- prints: 1 Ada
+-- prints: Ada
+-- prints: Ada Ada
+-- prints: Ada 2 Bo Ada 1 -
+-- prints: Bo

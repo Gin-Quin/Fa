@@ -1,0 +1,31 @@
+-- note: a type that requires a method is a constraint only: written as the type of a value it is refused, and a required method is read only on a type parameter (generics.md, "Constraints")
+type Named = { name: (self) => String }
+type Box<Item> = { item: Item }
+type Person = {
+	first: String
+	function name = (self): String => self.first
+}
+type Holder = { lead: Named } -- error: GN019
+type Chain = { next: Chain?, label: (self) => String }
+function parameter = (named: Named): Integer => 1 -- error: GN019
+function result = (): Named => Person { first = "Ada" } -- error: GN019
+function inline = (named: { name: (self) => String }): Integer => 1 -- error: GN019
+function nested = <Item: { lead: Named }>(item: Item): Integer => 1 -- error: GN019
+function union = <Item: Named | Integer>(item: Item): Integer => 1 -- error: GN019
+function fallback = <Item = Named>(item: Item): Integer => 1 -- error: GN019
+function callback = (call: (named: Named) => Integer): Integer => 1 -- error: GN019
+function chained = <Value: Chain>(value: Value): String => value.next?.label() ?? "end" -- error: GN019
+function pattern = (value: Person | Integer): String => when value is {
+	Named as named => "named" -- error: GN019
+	else => "other"
+}
+function greet = <Item: Named>(named: Item): String => named.name()
+let ada = Person { first = "Ada" }
+let named: Named = ada -- error: GN019
+let optional: Named? = none -- error: GN019
+let many: Array<Named> = [] -- error: GN019
+let boxed: Box<Named>? = none -- error: GN019
+let pair: (Named, Integer)? = none -- error: GN019
+let built = Named { name = () => "Ada" } -- error: GN019
+static fixed: Named = Person { first = "Ada" } -- error: GN019
+console.log(greet<Named>(ada)) -- error: GN013, GN019

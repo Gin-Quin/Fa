@@ -71,6 +71,7 @@ codes! {
 	GN011 = "GN011", Error, [], "argument satisfies several members of a union constraint";
 	GN018 = "GN018", Error, [], "the type whose method a constraint requires can't be determined";
 	GN013 = "GN013", Error, [], "argument lacks a method required by the constraint";
+	GN019 = "GN019", Error, [], "a type that requires a method is used outside a constraint";
 	GN014 = "GN014", Error, [], "inference found two different types for one parameter";
 	GN015 = "GN015", Error, [], "parameter can't be inferred";
 	GN016 = "GN016", Error, [], "operation not allowed by the constraint";

@@ -75,6 +75,7 @@ impl Walker<'_> {
 				self.nominal_decl(n, symbol, &text, kind, members);
 			}
 			_ => {
+				self.method_type = true;
 				let ty = self.check_owned_type_expr(value);
 				// `type Permissions = Fields { … }`: named in messages (fields.rs)
 				if matches!(self.s.types.kind(ty), crate::types::TypeKind::Fields(_)) {

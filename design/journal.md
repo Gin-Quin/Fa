@@ -621,3 +621,11 @@ Validated on `integrate/ac` in the spare bench under the lock: 1,675 passed, 0 f
 - **The gate lock** is taken with `flock -o`: a `fa develop` a test left running had inherited it and held it for 75 minutes.
 
 Validated on `integrate/ad` in the spare bench under the lock: 1,676 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green (7 minutes).
+
+## 2026-12-10, evening — Wave L: `integrate/ae` (three landings)
+
+- **Fixtures ordered by events** (stall-fixtures, G7 task 1): `scripts/stall-fixtures.sh` runs each single-file fixture that calls `sleep` on Bun under a 1 % CPU quota and lists those whose output changes; the rule is in the engineer's and reviewer's roles (a line that must never print is proven by awaiting the cancelled task: the lead's amendment); four fixtures rewritten with channels and awaits.
+- **JavaScript: the function around a detached block** (js-recursive-starter, decided by Fable): declared again once in the task, keeping its own locals; `Analysis::functions_reading` takes the functions being declared again; six programs print native's lines on the three JavaScript engines.
+- **Detached starts, task 2 of Fable's rule** (detached-lost-changes): a detached `start` giving a place of the starter to a parameter its function changes is `REF021` (the receiver of a `mutates self` method and a value at its last use included; `copy`, a call's result, a moved unique value, a `Mutex` or a `Channel` accepted); `CONC017` alone for a reference parameter; one fixture took `copy`; 22 rows of the call matrix pass.
+
+Validated on `integrate/ae` in the spare bench under the lock: 1,676 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green (9 minutes).

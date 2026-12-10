@@ -1618,9 +1618,10 @@ impl Pass {
 			SymbolKind::Reactive => ReactiveRoot::Value(symbol),
 			SymbolKind::Parameter { .. } | SymbolKind::SelfParameter
 				if !self.objects_only
-					&& cx.function.is_some_and(|function| {
-						is_param_of(w, Some(function), symbol) && !is_copied(w, function, symbol)
-					}) =>
+					&& cx
+						.function
+						.and_then(|function| param_function(w, function, symbol))
+						.is_some_and(|function| !is_copied(w, function, symbol)) =>
 			{
 				ReactiveRoot::Param(symbol)
 			}
@@ -1858,6 +1859,24 @@ fn is_copied(w: &Walker<'_>, function: NodeId, symbol: SymbolId) -> bool {
 		Some(w.s.types.param_mutated(w.s.types.sig(info.sig?), index))
 	});
 	mutated != Some(true)
+}
+
+/// The function whose parameter `symbol` is, seen from `function`: itself,
+/// or a function around it whose parameter it borrows (a local function
+/// that doesn't escape, `FnInfo::captures`).
+fn param_function(w: &Walker<'_>, function: NodeId, symbol: SymbolId) -> Option<NodeId> {
+	let info = w.a.function(function)?;
+	if info.params.iter().any(|param| param.symbol == symbol) {
+		return Some(function);
+	}
+	if w.a.escapes.contains(&info.lambda) || !info.captures.contains(&symbol) {
+		return None;
+	}
+	let scope = w.a.symbols.symbol(symbol).scope;
+	w.a.functions
+		.iter()
+		.find(|(_, info)| info.scope == scope)
+		.map(|(&owner, _)| owner)
 }
 
 /// Whether `symbol` is a parameter of `function`.

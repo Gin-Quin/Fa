@@ -259,18 +259,16 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	/// The struct of an environment: its drop and its copy, then the
 	/// captured values (or pointers to them).
 	fn environment_type(
-		&self,
+		&mut self,
 		captures: &[SymbolId],
 		by_reference: bool,
 	) -> Result<StructType<'ctx>, Error> {
 		let mut fields: Vec<BasicTypeEnum<'ctx>> =
 			vec![self.pointer_type().into(), self.pointer_type().into()];
 		if by_reference {
-			fields.extend(
-				captures
-					.iter()
-					.map(|_| BasicTypeEnum::from(self.pointer_type())),
-			);
+			// the captured places, then the sources of its captured parameters
+			let count = captures.len() + self.captured_sources(captures).len();
+			fields.extend((0..count).map(|_| BasicTypeEnum::from(self.pointer_type())));
 			return Ok(self.context.struct_type(&fields, false));
 		}
 		for &symbol in captures {
@@ -316,6 +314,14 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			// a started task's own copy: its starter drops the environment
 			self.started_copy(slot, MODE_STARTED | MODE_OWNS)?;
 			saved.push((symbol, self.slots.insert(symbol, slot)));
+		}
+		let first = captures.len() as u32 + 2;
+		for (index, symbol) in self.captured_sources(captures).into_iter().enumerate() {
+			let field =
+				self.builder
+					.build_struct_gep(structure, environment, first + index as u32, "")?;
+			let slot = self.builder.build_load(self.pointer_type(), field, "")?;
+			self.param_sources.insert(symbol, slot.into_pointer_value());
 		}
 		Ok(saved)
 	}
@@ -465,6 +471,17 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					self.builder
 						.build_struct_gep(structure, pointer, index as u32 + 2, "")?;
 				self.builder.build_store(field, variable)?;
+			}
+			let first = captures.len() as u32 + 2;
+			for (index, symbol) in self.captured_sources(captures).into_iter().enumerate() {
+				let source = match self.param_sources.get(&symbol) {
+					Some(&slot) => slot,
+					None => self.null_source_slot()?,
+				};
+				let field =
+					self.builder
+						.build_struct_gep(structure, pointer, first + index as u32, "")?;
+				self.builder.build_store(field, source)?;
 			}
 			pointer
 		} else if captures.iter().any(|&symbol| self.is_derived(symbol)) {

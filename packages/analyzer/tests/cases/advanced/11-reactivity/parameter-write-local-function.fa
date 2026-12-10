@@ -1,0 +1,58 @@
+-- a local function writing its enclosing function's parameter given a
+-- `state` value notifies: directly, through another local function, from a
+-- `start do` block in it, from a lambda, and a flat parameter's field; given
+-- a plain value it notifies nothing
+type Counter = { count: Integer }
+
+function run = (action: () => Void): Void => action()
+
+async function local = (value: Array<Integer>): Integer mutates value => {
+	function inner = (): Integer => {
+		value.push(7)
+		value.length
+	}
+	function outer = (): Integer => inner()
+	async function started = (): Integer => {
+		let task = start do {
+			value.push(8)
+			value.length
+		}
+		await task
+	}
+	let first = outer()
+	await Task.yield()
+	let second = await started()
+	await Task.yield()
+	run(() => value.push(9))
+	first + second
+}
+
+function raise = (counter: Counter): Void mutates counter => {
+	function add = (amount: Integer): Void => {
+		counter.count = counter.count + amount
+	}
+	add(10)
+}
+
+async function exercise = (): String => {
+	state input = [1]
+	state counter = Counter { count = 1 }
+	watch { console.log("watch {input.length}") }
+	watch { console.log("counter {counter.count}") }
+	let total = await local(input)
+	await Task.yield()
+	raise(counter)
+	await Task.yield()
+	mutable plain = [1]
+	let other = await local(plain)
+	"{total} {other} {input.length} {counter.count}"
+}
+
+console.log(await exercise())
+-- prints: watch 1
+-- prints: counter 1
+-- prints: watch 2
+-- prints: watch 3
+-- prints: watch 4
+-- prints: counter 11
+-- prints: 5 5 4 11

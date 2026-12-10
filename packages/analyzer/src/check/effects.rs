@@ -1873,7 +1873,7 @@ impl Walker<'_> {
 		&mut self,
 		n: NodeId,
 		callee: NodeId,
-		sig_effects: EffectSetId,
+		mut sig_effects: EffectSetId,
 	) {
 		if !self.body.flow.reachable {
 			return;
@@ -1884,6 +1884,16 @@ impl Walker<'_> {
 		let Some(info) = self.a.calls.get(&n).cloned() else {
 			return;
 		};
+		// a function of a cycle: its last walk's effects, not its name's (`check_named_function`)
+		if let Callee::Function(declaration) = info.callee
+			&& let Some(symbol) = self.a.symbols.symbol_of_decl(declaration)
+		{
+			if self.a.symbols.symbol(symbol).state == DeclState::Pending {
+				self.symbol_type(symbol, callee);
+			}
+			let ty = self.a.symbols.symbol(symbol).ty;
+			sig_effects = self.signature_of(ty).map_or(sig_effects, |sig| sig.effects);
+		}
 		let receiver = self.callee_access(callee).map(|(target, _)| target);
 		let name = self.callee_name(callee);
 		// the local functions it calls or is given: the references they
@@ -1902,6 +1912,13 @@ impl Walker<'_> {
 		for &function in &closures {
 			if self.walking_functions.contains(&function) {
 				self.recursive_closures.insert(function);
+				if info.callee == Callee::Function(function) {
+					(self.cycle_effects.entry(function)).or_insert(Some(sig_effects));
+				}
+				// another function of its cycle: its effects may grow (no `EFF011`)
+				if let Some(cx) = self.body.functions.last_mut() {
+					cx.uncovered |= self.walking_functions.last() != Some(&function);
+				}
 			}
 		}
 		for &function in &closures {

@@ -1,0 +1,59 @@
+-- design/decisions.md, "native-started-wider-object": a started task given a
+-- wider object for a `mutates` parameter changes it until it ends; native
+-- refuses the call until the task writes its view back when it ends
+-- (design/todo.md)
+type Lists = { text: Array<Integer>, other: Array<Integer> }
+type Named = { text: Array<Integer>, other: Array<Integer>, name: String }
+type Later = async (item: Lists) => Integer mutates item
+
+async function later = (item: Lists): Integer mutates item => {
+	item.text = [1, 2]
+	await Task.yield()
+	item.other = [3, 4, 5]
+	item.text.length + item.other.length
+}
+
+async function direct = () => {
+	mutable named = Named { text = [], other = [], name = "direct" }
+	let task = start later(named)
+	let total = await task
+	console.log("direct", total, named.text.length, named.other.length, named.name)
+}
+
+async function throughValue = (callback: Later) => {
+	mutable named = Named { text = [], other = [], name = "value" }
+	let task = start callback(named)
+	let total = await task
+	console.log("value", total, named.text.length, named.other.length, named.name)
+}
+
+-- awaited from another local
+async function moved = () => {
+	mutable named = Named { text = [], other = [], name = "moved" }
+	let task = start later(named)
+	let other = task
+	let total = await other
+	console.log("moved", total, named.text.length, named.other.length, named.name)
+}
+
+-- cancelled at the end of its block, after its first change
+async function dropped = (inner: Boolean) => {
+	mutable named = Named { text = [], other = [], name = "dropped" }
+	if inner {
+		let _task = start later(named)
+		await Task.yield()
+	}
+	console.log("dropped", named.text.length, named.other.length, named.name)
+}
+
+export async function = () => {
+	await direct()
+	await throughValue(later)
+	await moved()
+	await dropped(true)
+}
+-- prints:
+-- direct 5 2 3 direct
+-- value 5 2 3 value
+-- moved 5 2 3 moved
+-- dropped 2 0 dropped

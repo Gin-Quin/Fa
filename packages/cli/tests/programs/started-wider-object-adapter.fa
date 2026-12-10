@@ -1,0 +1,27 @@
+-- design/decisions.md, "native-started-wider-object": the twin that runs
+-- natively: a function value whose type takes the wider object is an
+-- adapter, whose own task lends the view and writes it back when the call
+-- ends
+type Lists = { text: Array<Integer>, other: Array<Integer> }
+type Named = { text: Array<Integer>, other: Array<Integer>, name: String }
+type Wide = async (item: Named) => Integer mutates item
+
+async function later = (item: Lists): Integer mutates item => {
+	item.text = [1, 2]
+	await Task.yield()
+	item.other = [3, 4, 5]
+	item.text.length + item.other.length
+}
+
+async function run = (callback: Wide) => {
+	mutable named = Named { text = [], other = [], name = "adapter" }
+	let task = start callback(named)
+	let total = await task
+	console.log("adapter", total, named.text.length, named.other.length, named.name)
+}
+
+export async function = () => {
+	await run(later)
+}
+-- prints:
+-- adapter 5 2 3 adapter

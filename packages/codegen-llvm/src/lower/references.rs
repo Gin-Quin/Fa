@@ -638,6 +638,12 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			return Ok((place.pointer, None));
 		}
 		if self.is_started_call(call) {
+			// written back at the start, the task's later changes free the
+			// place's fields (design/todo.md)
+			if !borrowed {
+				let what = "a started call changing a value through a parameter of a narrower type";
+				return Err(self.unsupported(node.unwrap_or(call).index(), what));
+			}
 			self.tasks.views.insert(call);
 		}
 		// an element of a columnar: gathered, then scattered back

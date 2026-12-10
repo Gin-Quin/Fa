@@ -1358,7 +1358,7 @@ impl Pass {
 					let param = summary.params.get(index).copied();
 					let chain = match argument {
 						Argument::Given(value) => {
-							self.argument_chain(w, *value, (declaration, param), cx)
+							self.argument_chain(w, *value, declaration, param, cx)
 						}
 						Argument::Receiver(access) => match w.view(*access) {
 							View::Access { target, members } if !members.is_empty() => self
@@ -1461,7 +1461,8 @@ impl Pass {
 		&mut self,
 		w: &mut Walker<'_>,
 		value: NodeId,
-		(function, param): (NodeId, Option<SymbolId>),
+		function: NodeId,
+		param: Option<SymbolId>,
 		cx: VisitCx,
 	) -> Option<Chain> {
 		let param = param?;

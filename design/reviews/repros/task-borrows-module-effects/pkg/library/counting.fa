@@ -1,0 +1,6 @@
+export namespace = {
+	mutable total = 0
+	async function increment = () mutates total => { total += 1 }
+	function spawn = (): Task<Void> mutates total => start increment()
+	function read = (): Integer => total
+}

@@ -61,21 +61,6 @@ impl Generator<'_> {
 		fa_analyzer::lower::copies::is_temporary(self.tree, self.analysis, self.types, node)
 	}
 
-	/// A discarded value its statement owns: a temporary, or what
-	/// `is_temporary` misses (design/todo.md): an awaited value, a
-	/// channel's `tryReceive()`.
-	pub(crate) fn discarded_owned(&self, n: NodeId) -> bool {
-		self.is_temporary(n)
-			|| match self.view(n) {
-				View::Group(inner) | View::Try(inner) => self.discarded_owned(inner),
-				View::Await(_) => true,
-				_ => self.analysis.call(n).is_some_and(|call| {
-					matches!(call.callee, Callee::Builtin(id)
-						if fa_analyzer::builtins::get(id).path == "Channel#tryReceive")
-				}),
-			}
-	}
-
 	/// The JavaScript function of the `destroy` of a resource type: of this
 	/// file, or imported from the file declaring the type.
 	fn destroy_call(&mut self, ty: TypeId) -> Option<String> {

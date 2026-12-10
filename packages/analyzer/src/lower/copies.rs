@@ -194,10 +194,10 @@ pub fn element_view(
 /// dropped at the end of its statement unless an owner takes it), rather
 /// than borrowed from a place: a literal; a call of a function of the
 /// program not returning a reference; a built-in that makes or hands over its
-/// result (`pop`, `take`, `reduce`, a collection's `map`, an iterator's
-/// `toArray` and `find`); `await`, a group or a `try`
-/// of a temporary; a conditional, a block or a loop each of whose results is
-/// one (a branch that leaves has none).
+/// result (`pop`, `take`, a channel's `tryReceive`, `reduce`, a collection's
+/// `map`, an iterator's `toArray` and `find`); an awaited value; a group or a
+/// `try` of a temporary; a conditional, a block or a loop each of whose
+/// results is one (a branch that leaves has none).
 pub fn is_temporary(
 	tree: &TypedSyntaxTree,
 	analysis: &Analysis,
@@ -213,12 +213,13 @@ pub fn is_temporary(
 			&& results.all(|input| is_temporary(tree, analysis, types, input));
 	}
 	match syntax::view(tree, n) {
-		View::Await(inner) => is_temporary(tree, analysis, types, inner),
+		View::Await(_) => true,
 		View::Call { callee, .. } => match analysis.call(n).map(|call| call.callee) {
 			Some(Callee::Builtin(id)) => {
 				let path = crate::builtins::get(id).path;
 				path.ends_with("#pop")
 					|| path.ends_with("#take")
+					|| path == "Channel#tryReceive"
 					|| path.ends_with("#reduce")
 					|| (path.ends_with("#map") && path != "Iterator#map")
 					|| matches!(path, "Iterator#toArray" | "Iterator#find")

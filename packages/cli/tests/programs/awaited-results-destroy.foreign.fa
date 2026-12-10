@@ -1,0 +1,34 @@
+-- design/decisions.md, "is-temporary-await": a value an `await` or a
+-- channel's `tryReceive()` hands over to its statement is destroyed at the
+-- statement's end, printed or given as an argument; every engine
+use { sleep } = std.time
+use { Channel } = std.concurrency
+
+type Holder = {
+	name: String
+	function destroy = (self) => console.log("destroy {self.name}")
+}
+
+async function make = (name: String): Holder => {
+	await sleep(1)
+	Holder { name }
+}
+
+function show = (holder: Holder): String => holder.name
+
+let task = start make("awaited task")
+console.log(show(await task)) -- prints: awaited task
+-- prints: destroy awaited task
+console.log((await make("called")).name) -- prints: called
+-- prints: destroy called
+let other = start make("field read")
+console.log((await other).name) -- prints: field read
+-- prints: destroy field read
+mutable channel = Channel<Holder> { capacity = 2 }
+try await channel.send(Holder { name = "first" })
+try await channel.send(Holder { name = "second" })
+console.log(show((await channel.receive()) ?? Holder { name = "none" })) -- prints: first
+-- prints: destroy first
+console.log(show(channel.tryReceive() ?? Holder { name = "absent" })) -- prints: second
+-- prints: destroy second
+console.log("done") -- prints: done

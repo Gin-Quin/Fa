@@ -629,3 +629,11 @@ Validated on `integrate/ad` in the spare bench under the lock: 1,676 passed, 0 f
 - **Detached starts, task 2 of Fable's rule** (detached-lost-changes): a detached `start` giving a place of the starter to a parameter its function changes is `REF021` (the receiver of a `mutates self` method and a value at its last use included; `copy`, a call's result, a moved unique value, a `Mutex` or a `Channel` accepted); `CONC017` alone for a reference parameter; one fixture took `copy`; 22 rows of the call matrix pass.
 
 Validated on `integrate/ae` in the spare bench under the lock: 1,676 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green (9 minutes).
+
+## 2026-12-10, evening — Wave L: `integrate/af` (three landings)
+
+- **`check/tasks.rs` in modules** (split-check-tasks, A5): the borrows of tasks to `check/tasks/borrows.rs`, the conditional diagnostics to `check/conditional.rs`; code motion (the same 5,423 diagnostics over every tracked `.fa`, the IR oracle identical).
+- **Nine more fixtures ordered by events** (stall-fixtures-rest, G7 task 2): channels and awaits in place of margins; each still fails on the parent commit of the fix it guards.
+- **A named function hands its captures to the function around it** (named-function-captures), as a lambda does: JavaScript reads its copies as natively; a returned named function reading an invalidated reference is now `REF001`, as its lambda form.
+
+Validated on `integrate/af` in the spare bench under the lock: 1,676 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green (10 minutes).

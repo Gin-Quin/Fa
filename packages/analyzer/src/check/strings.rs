@@ -95,10 +95,11 @@ impl Walker<'_> {
 				"this expression has no value (`Void`): there is nothing to print".to_string(),
 			)
 		} else if let Some(member) = not_data {
+			let narrow = if member == ty { "" } else { "narrow it, then " };
 			let remedy = match types.kind(member) {
-				TypeKind::Function(_) => "call it, or print something else",
-				TypeKind::Task(..) => "`await` it to print its result",
-				_ => "print something else",
+				TypeKind::Function(_) => format!("{narrow}call it, or print something else"),
+				TypeKind::Task(..) => format!("{narrow}`await` it to print its result"),
+				_ => "print something else".to_string(),
 			};
 			(
 				&E_STR_12,
@@ -281,6 +282,32 @@ mod tests {
 				.any(|diagnostic| diagnostic.code.id == "E-OBJ-5"
 					&& diagnostic.message.contains("text.toUtf8()"))
 		);
+	}
+
+	#[test]
+	fn a_value_that_is_not_data_has_no_text() {
+		let message = |printed: &str| {
+			let source = format!(
+				"async function work = (): String => \"a\"\nlet task = start work()\nlet optional: Task<String>? = start work()\nconsole.log({printed})\n"
+			);
+			let (session, file) = analyze_source(&source);
+			let diagnostics = session.diagnostics(file);
+			let refusal = diagnostics
+				.iter()
+				.find(|diagnostic| diagnostic.code.id == "E-STR-12");
+			refusal
+				.map(|diagnostic| diagnostic.message.clone())
+				.unwrap_or_default()
+		};
+		assert_eq!(
+			message("task"),
+			"a `Task<String>` has no text: `await` it to print its result"
+		);
+		assert_eq!(
+			message("optional"),
+			"a `Task<String>?` has no text: narrow it, then `await` it to print its result"
+		);
+		assert_eq!(message("await task"), "");
 	}
 
 	#[test]

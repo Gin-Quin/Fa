@@ -87,8 +87,8 @@ const MODE_STARTED: u64 = 4;
 /// A task awaited at once (A15) that is not a direct call: its end flushes.
 const MODE_TASK: u64 = 8;
 /// A started task lent a view its starter converted (`argument_place`), or
-/// a function value converted for it (`calls.rs`): it copies the parameters
-/// it reads before its first turn (`initial_suspend`).
+/// a function value converted for it (`lend_converted`): it copies the
+/// parameters it reads before its first turn (`initial_suspend`).
 const MODE_VIEWS: u64 = 16;
 
 /// The async state of a lowering.
@@ -1875,6 +1875,15 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			self.tasks.call_modes.get(&node),
 			Some(CallMode::Start { .. })
 		)
+	}
+
+	/// A function value converted for the call `call` its starter keeps
+	/// (`started`): an adapter, a temporary of its statement the analyzer
+	/// doesn't see, which the task copies (`MODE_VIEWS`, `initial_suspend`).
+	pub(crate) fn lend_converted(&mut self, call: NodeId, started: bool, value: Val<'ctx>) {
+		if started && matches!(value.repr, Repr::Function(_)) && self.is_temporary(value) {
+			self.tasks.views.insert(call);
+		}
 	}
 
 	/// The mode of a call started lazily: `MODE_VIEWS` when it lent a view.
@@ -3882,6 +3891,14 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				continue;
 			}
 			let argument = self.function_value_argument(ty, position, *argument, *repr, node)?;
+			let started = matches!(
+				mode,
+				Some(CallMode::Start {
+					detached: false,
+					..
+				})
+			);
+			self.lend_converted(node, started, argument);
 			lowered.push(argument.value.expect("an argument").into());
 		}
 		let pointer = self.pointer_type();

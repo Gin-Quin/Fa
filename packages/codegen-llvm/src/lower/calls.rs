@@ -403,15 +403,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					}
 					let lowered =
 						self.convert_argument(&function, lowered, repr, argument.index())?;
-					// a function value converted for a kept task (an adapter, this
-					// statement's temporary): the task copies it (`initial_suspend`)
-					if !taken
-						&& self.is_started_call(node)
-						&& matches!(repr, Repr::Function(_))
-						&& self.is_temporary(lowered)
-					{
-						self.tasks.views.insert(node);
-					}
+					self.lend_converted(node, !taken && self.is_started_call(node), lowered);
 					if taken {
 						to_take.push((arguments.len(), lowered, *argument, given));
 					}

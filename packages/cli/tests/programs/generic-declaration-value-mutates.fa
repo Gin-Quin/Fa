@@ -1,0 +1,31 @@
+-- A generic declaration's instance used as a value of a function type keeps
+-- the change of its `mutates` parameter, with the parameter's own type and
+-- with a wider object.
+type Lists = { text: Array<Integer>, other: Array<Integer> }
+type Named = { text: Array<Integer>, other: Array<Integer>, name: String }
+type IntegerTagger = (item: Lists, extra: Integer) => Integer mutates item
+
+function tag = <Item>(item: Lists, extra: Item): Item mutates item => {
+	item.text = [1, 2, 3]
+	extra
+}
+
+function apply = (tagger: IntegerTagger, target: Lists) mutates target =>
+	tagger(target, 5)
+
+mutable same = Lists { text = [], other = [] }
+let tagIt: IntegerTagger = tag
+console.log("same type", tagIt(same, 9), same.text.length)
+
+mutable named = Named { text = [], other = [], name = "named" }
+console.log("wider", tagIt(named, 8), named.text.length, named.name)
+
+function outer = () => {
+	mutable local = Lists { text = [], other = [4] }
+	console.log("parameter", apply(tag, local), local.text.length)
+}
+outer()
+
+-- prints: same type 9 3
+-- prints: wider 8 3 named
+-- prints: parameter 5 3

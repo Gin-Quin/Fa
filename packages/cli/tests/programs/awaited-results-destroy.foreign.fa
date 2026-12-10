@@ -1,0 +1,51 @@
+-- design/decisions.md, "is-temporary-await": a value an `await` or a
+-- channel's `tryReceive()` hands over to its statement is destroyed at the
+-- statement's end, printed or given as an argument; every engine; review 1:
+-- an awaited call returning a reference
+use { sleep } = std.time
+use { Channel } = std.concurrency
+
+type Holder = {
+	name: String
+	function destroy = (self) => console.log("destroy {self.name}")
+}
+
+async function make = (name: String): Holder => {
+	await sleep(1)
+	Holder { name }
+}
+
+function show = (holder: Holder): String => holder.name
+
+let task = start make("awaited task")
+console.log(show(await task)) -- prints: awaited task
+-- prints: destroy awaited task
+console.log((await make("called")).name) -- prints: called
+-- prints: destroy called
+let other = start make("field read")
+console.log((await other).name) -- prints: field read
+-- prints: destroy field read
+mutable channel = Channel<Holder> { capacity = 2 }
+try await channel.send(Holder { name = "first" })
+try await channel.send(Holder { name = "second" })
+console.log(show((await channel.receive()) ?? Holder { name = "none" })) -- prints: first
+-- prints: destroy first
+console.log(show(channel.tryReceive() ?? Holder { name = "absent" })) -- prints: second
+-- prints: destroy second
+-- an awaited call returning a reference borrows: not destroyed
+function first = (holders: Array<Holder>): Holder in holders throws IndexError => try holders[0]
+async function forms = (
+	pick: async (holders: Array<Holder>) => Holder in holders throws IndexError,
+	holders: Array<Holder>,
+) throws IndexError => {
+	console.log(show(try await pick(holders)))
+	console.log((try await pick(holders)).name)
+	console.log((try await (pick(holders))).name)
+	try await pick(holders)
+}
+let holders = [Holder { name = "kept" }]
+try await forms(first, holders) -- prints: kept
+-- prints: kept
+-- prints: kept
+console.log("done") -- prints: done
+-- prints: destroy kept

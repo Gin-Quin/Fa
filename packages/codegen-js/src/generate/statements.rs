@@ -248,7 +248,7 @@ impl Generator<'_> {
 				// a value its statement owns, holding a resource or a task,
 				// discarded: dropped (resources.rs); a `start` statement is
 				// detached, not one
-				if self.discarded_owned(n)
+				if self.is_temporary(n)
 					&& let Some(drop) = self.owned_drop(ty)
 				{
 					self.out.line(format!("{drop}({});", value.text));

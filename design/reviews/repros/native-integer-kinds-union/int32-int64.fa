@@ -1,0 +1,13 @@
+-- Pre-existing (review 1 of native-integer-kinds-union): `fa check` warns that
+-- `is Int64` is always true on an `Int32 | Int64`; every engine answers by
+-- the member.
+function pick = (step: Integer): Int32 | Int64 => if step == 0 { Int32(7) } else { Int64(9) }
+function describe = (value: Int32 | Int64): String => if value is Int64 { "int64 {value}" } else { "int32 {value}" }
+
+for step in 0..2 {
+	let value = pick(step)
+	console.log(step, value is Int32, value is Int64)
+}
+console.log(describe(Int32(1)), describe(Int64(2)))
+let direct: Int32 | Int64 = Int64(3)
+console.log(direct is Int32, direct is Int64)

@@ -1,7 +1,9 @@
 -- `Integer | Large` (`Large` a `Fields` type of 33 flags, a big integer on
 -- JavaScript): natively both members are integers, so the union is a box
 -- that keeps each member's own id; `is` tells them apart and each branch
--- reads its narrowed value (design/decisions.md,
+-- reads its narrowed value. An `Int64` boxed where its union item isn't
+-- known (a branch, an optional, an argument) keeps the id of `Int64`, not of
+-- `Integer`, its representation (design/decisions.md,
 -- "native-integer-kinds-union").
 type Large = Fields { a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u, v, w, x, y, z, a2, b2, c2, d2, e2, f2, g2 }
 
@@ -27,6 +29,13 @@ for item in items {
 }
 let digits: 0 | 1 | 2 = 1
 console.log(digits)
+function text = (step: Integer): Int64 | String => if step == 0 { Int64(5) } else { "text" }
+let big = text(0)
+console.log(big is Int64, big is String, big)
+let maybe: Int64 | String | none = Int64(7)
+console.log(maybe is Int64, maybe is String, maybe)
+function describe = (value: Int64 | String): Boolean => value is Int64
+console.log(describe(Int64(8)))
 -- prints: integer 6
 -- prints: 0 true false
 -- prints: large true { g2 }
@@ -35,3 +44,6 @@ console.log(digits)
 -- prints: true false
 -- prints: false true
 -- prints: 1
+-- prints: true false 5
+-- prints: true false 7
+-- prints: true

@@ -17,7 +17,7 @@ use fa_analyzer::builtins::errors::{ERRORS, PRELUDE_MODULE};
 use fa_analyzer::ids::{NodeId, NominalId, TypeId};
 use fa_analyzer::symbols::Resolution;
 use fa_analyzer::syntax::{NodeList, View};
-use fa_analyzer::types::TypeKind;
+use fa_analyzer::types::{RuntimeKind, TypeKind};
 use inkwell::types::{BasicTypeEnum, StructType};
 use inkwell::values::{BasicMetadataValueEnum, IntValue, PointerValue};
 use inkwell::{AddressSpace, IntPredicate};
@@ -105,7 +105,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		// holds together (one member per runtime kind).
 		let ty = match self.is_fields(ty) {
 			true => self
-				.canonical_type(self.fields_repr(ty))
+				.canonical_type(self.fields_repr(ty), None)
 				.expect("an integer"),
 			false => ty,
 		};
@@ -120,15 +120,26 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	}
 
 	/// The type a value of this representation is boxed as when the union
-	/// item isn't known (a store into a union without a recorded coercion).
-	fn canonical_type(&self, repr: Repr) -> Option<TypeId> {
+	/// item isn't known (a store into a union without a recorded coercion);
+	/// the static type of its node, if any, tells `Int64` from `Integer`.
+	fn canonical_type(&self, repr: Repr, node: Option<usize>) -> Option<TypeId> {
+		let big = node.is_some_and(|node| {
+			// a branch's block has the type of its last statement
+			let node = match self.view(NodeId::new(node)) {
+				View::Block { statements } => statements.last().unwrap_or(NodeId::new(node)),
+				_ => NodeId::new(node),
+			};
+			let ty = self.concrete_type(self.type_of(node));
+			self.types().runtime_kind(ty) == RuntimeKind::BigInt
+		});
 		Some(match repr {
 			Repr::Int(int) => {
 				let storage = fa_analyzer::types::IntStorage::ALL
 					.into_iter()
-					.find(|storage| {
+					.filter(|storage| {
 						storage.bits() == int.bits && storage.is_signed() == int.signed
-					})?;
+					})
+					.min_by_key(|storage| storage.is_js_bigint() != big)?;
 				TypeId::of_storage(storage)
 			}
 			Repr::Bool => TypeId::BOOLEAN,
@@ -212,7 +223,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			};
 			return Ok(self.fresh(Val::new(Repr::Union, result)));
 		}
-		let Some(ty) = self.canonical_type(value.repr) else {
+		let Some(ty) = self.canonical_type(value.repr, Some(node)) else {
 			return Err(self.unsupported(node, "storing this value in a union"));
 		};
 		let pointer = self.allocate_for(self.box_type(Some(value.repr)).into())?;
@@ -234,7 +245,12 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	/// callee only reads. The value stays owned where it was, so nothing is
 	/// copied, allocated or dropped. `None` where [`Self::convert`] doesn't
 	/// box the value with [`Self::box_value`].
-	pub(crate) fn lend_box(&self, value: Val<'ctx>, to: Repr) -> Result<Option<Val<'ctx>>, Error> {
+	pub(crate) fn lend_box(
+		&self,
+		value: Val<'ctx>,
+		to: Repr,
+		node: usize,
+	) -> Result<Option<Val<'ctx>>, Error> {
 		if to != Repr::Union
 			|| matches!(
 				value.repr,
@@ -242,7 +258,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			) {
 			return Ok(None);
 		}
-		let Some(ty) = self.canonical_type(value.repr) else {
+		let Some(ty) = self.canonical_type(value.repr, Some(node)) else {
 			return Ok(None);
 		};
 		let pointer = self.alloca_type(self.box_type(Some(value.repr)).into(), "lent")?;

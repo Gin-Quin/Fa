@@ -1578,7 +1578,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	) -> Result<Val<'ctx>, Error> {
 		let lent = match self.callee_owns_parameter(ty, position) {
 			true => None,
-			false => self.lend_box(argument, repr)?,
+			false => self.lend_box(argument, repr, node.index())?,
 		};
 		match lent {
 			Some(lent) => Ok(lent),

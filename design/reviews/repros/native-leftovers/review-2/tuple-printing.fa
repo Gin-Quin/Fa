@@ -1,0 +1,5 @@
+-- how a tuple inside a collection prints (no `CArray` loop involved)
+let pairs: Array<(String, Array<Integer>)> = [("x", [1])]
+console.log(pairs)
+let fixed: CArray<(String, Array<Integer>), 1> = [("y", [2])]
+console.log(fixed)

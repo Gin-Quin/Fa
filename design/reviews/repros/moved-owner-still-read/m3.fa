@@ -1,0 +1,6 @@
+async function compute = (value: Integer): Integer => value + 1
+let moduleTasks = [start compute(1)]
+let counter = start do { moduleTasks.length }
+console.log(await counter)
+let movedModuleTasks = moduleTasks
+console.log(movedModuleTasks.length)

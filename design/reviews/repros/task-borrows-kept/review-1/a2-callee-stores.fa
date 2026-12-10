@@ -1,0 +1,69 @@
+use { Mutex, Channel, ChannelClosed } = std.concurrency
+async function upload = (scores: Array<Integer>): Integer => {
+	await Task.yield()
+	scores.length
+}
+-- a callee stores its Task parameter through a guard of its mutex parameter
+async function put = (slot: Mutex<Task<Integer>>, task: Task<Integer>) => {
+	mutable guard = await slot.lock()
+	guard.value = task
+}
+async function temporaryGiven = () => {
+	let other = [1]
+	mutable slot = Mutex<Task<Integer>> { value = start upload(other) }
+	do {
+		let local = [1]
+		await put(slot, start upload(local))
+	}
+	console.log("done")
+}
+async function localGiven = () => {
+	let other = [1]
+	mutable slot = Mutex<Task<Integer>> { value = start upload(other) }
+	do {
+		let local = [1]
+		let task = start upload(local)
+		await put(slot, task)
+	}
+	console.log("done")
+}
+-- a callee sends its Task parameter into its channel parameter
+async function push = (channel: Channel<Task<Integer>>, task: Task<Integer>): Void throws ChannelClosed => {
+	try await channel.send(task)
+}
+async function temporarySent = (): Void throws ChannelClosed => {
+	mutable channel = Channel<Task<Integer>> {}
+	do {
+		let local = [1]
+		try await push(channel, start upload(local))
+	}
+	console.log("done")
+}
+-- a callee starts the task itself over its parameter and stores it through a guard of its mutex parameter
+async function fill = (slot: Mutex<Task<Integer>>, values: Array<Integer>) => {
+	mutable guard = await slot.lock()
+	guard.value = start upload(values)
+}
+async function filled = () => {
+	let other = [1]
+	mutable slot = Mutex<Task<Integer>> { value = start upload(other) }
+	do {
+		let local = [1]
+		await fill(slot, local)
+	}
+	console.log("done")
+}
+-- generic
+async function putGeneric = <Item>(slot: Mutex<Item>, item: Item) => {
+	mutable guard = await slot.lock()
+	guard.value = item
+}
+async function genericGiven = () => {
+	let other = [1]
+	mutable slot = Mutex<Task<Integer>> { value = start upload(other) }
+	do {
+		let local = [1]
+		await putGeneric(slot, start upload(local))
+	}
+	console.log("done")
+}

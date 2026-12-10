@@ -1,0 +1,36 @@
+-- held `watch` blocks that own things: captured strings and arrays, a
+-- cleanup closure that captures, a block never stopped, one stopped, and
+-- one whose cleanup is pending at the end of the program
+type Holder = { name: String, subscription: Subscription }
+
+state count = 0
+state label = "a"
+let prefix = "pre-{count}"
+let names = ["x", "y"]
+let subscriptions = [
+	watch {
+		let seen = "{prefix}:{label}:{count}"
+		console.log("first", seen)
+		() => console.log("first cleanup", seen)
+	}
+	watch {
+		console.log("second", names.length, count)
+		() => console.log("second cleanup", names[0])
+	}
+	watch { console.log("third", label) }
+]
+let holder = Holder {
+	name = "held"
+	subscription = watch {
+		let text = "{label}{label}"
+		console.log("holder", text)
+		() => console.log("holder cleanup", text)
+	}
+}
+let pair = (watch { console.log("tuple", count) }, 3)
+count = 1
+subscriptions[1].stop()
+label = "b"
+holder.subscription.stop()
+count = 2
+console.log("end", pair[1])

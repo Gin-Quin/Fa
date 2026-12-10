@@ -1,0 +1,19 @@
+-- Pre-existing (the compilers of integrate/v without the branch, and of the
+-- base before reactive-wait-flush, stop the same way): a state value given
+-- to a `mutates` parameter of an function called through a value
+state names = ["a"]
+watch { console.log("names {names.length}") }
+function later = (items: Array<String>): Integer mutates items => {
+	items.push("b")
+	items.length
+}
+type Callback = (items: Array<String>) => Integer mutates items
+function through = (callback: Callback): Integer mutates names => {
+	let length = callback(names)
+	console.log("after {length}")
+	length
+}
+export function = () => {
+	console.log(through(later))
+	console.log("end")
+}

@@ -1,0 +1,14 @@
+state count = 0
+watch { console.log("count {count}") }
+async function work = () mutates count => {
+	count += 1
+	console.log("work wrote {count}")
+	count += 1
+	console.log("work wrote {count}")
+}
+export async function = () => {
+	let task = start work()
+	await task
+	console.log("after the task")
+	console.log("end")
+}

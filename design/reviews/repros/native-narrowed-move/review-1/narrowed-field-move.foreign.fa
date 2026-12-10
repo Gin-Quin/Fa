@@ -1,0 +1,16 @@
+-- a field moved out of a narrowed optional local: the native targets refuse it
+-- ("a resource moved out of this place is not supported by the native backend
+-- yet"), Bun runs it; the same field moved out of a local that is not optional
+-- (`plain`) runs everywhere
+type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+type Wrapper = { name: String, inner: Resource }
+function wrap = (number: Integer): Wrapper? => if number > 0 { Wrapper { name = "wrapper", inner = Resource { value = number } } } else { none }
+do {
+	mutable all: Array<Resource> = []
+	let plain = Wrapper { name = "plain", inner = Resource { value = 1 } }
+	all.push(plain.inner)
+	console.log("plain", all.length)
+	let narrowed = wrap(2)
+	if narrowed is not none { all.push(narrowed.inner) }
+	console.log("narrowed", all.length)
+}

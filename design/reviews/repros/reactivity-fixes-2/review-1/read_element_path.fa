@@ -1,0 +1,7 @@
+export function = () => {
+ state numbers = [1, 2]
+ use first = numbers[0]
+ watch { console.log("first {first}") }
+ numbers[1] = 9
+ console.log("done {numbers}")
+}

@@ -1,0 +1,14 @@
+-- control without any held `watch` block at the top: a test file's own
+-- array, and a test body whose drops have effects (a directly held block)
+function announce = (): Array<String> => {
+	console.log("initialized")
+	["a{next(1)}", "b"]
+}
+let plain = announce()
+
+test "first" {
+	state inner = 0
+	let direct = watch { console.log("direct", inner) }
+	inner = next(inner)
+	assert plain.length == 2
+}

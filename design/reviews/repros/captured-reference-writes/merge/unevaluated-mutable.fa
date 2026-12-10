@@ -1,0 +1,13 @@
+type Reader = { read: () => Integer }
+function make = (): Reader => {
+	mutable count = 0
+	Reader { read = () => {
+		function bump = (): Integer => {
+			count += 1
+			count
+		}
+		let other: Type<bump()> = 3
+		other
+	} }
+}
+console.log(make().read())

@@ -1,0 +1,12 @@
+function run = () => {
+	mutable values = [10]
+	use value = values[0]
+	function read = (): Integer => value
+	values[0] = 20
+	start do {
+		let results = [1].map((item) => item * 0 + read())
+		console.log(results)
+	}
+	values.clear()
+}
+run()

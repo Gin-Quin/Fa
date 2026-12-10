@@ -1,0 +1,5 @@
+type Callback = () => Integer
+function make = (value: Integer): Callback => choose(first = () => value + 5)
+let a = make(10)
+let b = make(20)
+console.log(a(), b())

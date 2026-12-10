@@ -1,0 +1,30 @@
+-- review 1: a function walked from a cycle reads a callee published with partial effects
+mutable m1 = 0
+function bump1 = (): Integer mutates m1 => {
+	m1 += 1
+	m1
+}
+function f0 = (n: Integer): Integer => if n == 0 { 0 } else { f3(n - 1) + f0(n - 1) + f1(n - 1) }
+function f1 = (n: Integer): Integer => if n == 0 { 0 } else { f1(n - 1) + f0(n - 1) + f3(n - 1) }
+-- `f2` changes `m1` (through `f1`, `f3`, `bump1`): declaring it is right
+function f2 = (n: Integer): Integer mutates m1 => {
+	if n == 0 { return 0 }
+	let value = f1(n - 1)
+	value
+}
+function f3 = (n: Integer): Integer => if n == 0 { 0 } else { f2(n - 1) + f0(n - 1) + f1(n - 1) + bump1() }
+-- the same cycle, `g2` declaring nothing: EFF001 expected at its call of `g1`
+function g0 = (n: Integer): Integer => if n == 0 { 0 } else { g3(n - 1) + g0(n - 1) + g1(n - 1) }
+function g1 = (n: Integer): Integer => if n == 0 { 0 } else { g1(n - 1) + g0(n - 1) + g3(n - 1) }
+function g2 = (n: Integer): Integer => {
+	if n == 0 { return 0 }
+	let value = g1(n - 1)
+	value
+}
+function g3 = (n: Integer): Integer => if n == 0 { 0 } else { g2(n - 1) + g0(n - 1) + g1(n - 1) + bump1() }
+-- `g2` must publish `mutates m1`
+function callsG2 = (): Integer => {
+	let value = g2(3)
+	value
+}
+console.log(f0(2) + g0(2))

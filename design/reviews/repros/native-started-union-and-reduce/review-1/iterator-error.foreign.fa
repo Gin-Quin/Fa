@@ -1,0 +1,15 @@
+type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+type Failure = Errors { Stop }
+type Pair = { task: Task<Integer>, resource: Resource }
+async function compute = (value: Integer): Integer => value + 1
+function pair = (value: Integer): Pair => Pair { task = start compute(value), resource = Resource { value = value } }
+function item = (value: Integer): Integer throws Failure => {
+ if value == 2 { throw Failure.Stop }
+ value
+}
+function step = (accumulator: Pair, value: Integer): Pair => pair(accumulator.resource.value + value)
+let numbers = [1, 2, 3]
+numbers.values().map(item).reduce(step, pair(40)) catch _error => console.log("caught")
+let empty: Array<Integer> = []
+let result = empty.values().map((value) => value).reduce(step, pair(70))
+console.log(result.resource.value)

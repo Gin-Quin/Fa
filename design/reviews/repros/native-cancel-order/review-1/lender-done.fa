@@ -1,0 +1,35 @@
+-- A task cancels its lender (which owns it), then awaits a done task
+use { sleep } = std.time
+
+mutable workers: Array<Task<Void>> = []
+
+function stop = () => {
+	if workers.length > 0 {
+		workers[0].cancel()
+		console.log("cancelled")
+	}
+}
+
+async function nothing = () => {}
+
+async function middle = (values: Array<String>) => {
+	let task = start nothing()
+	await sleep(1)
+	stop()
+	await task
+	console.log("middle after a done task {values.join(",")}")
+	await sleep(1)
+	console.log("middle ends")
+}
+
+async function owner = () => {
+	let values = ["a".repeat(40), "b".repeat(40)]
+	let task = start middle(values)
+	await sleep(100)
+	console.log("owner ends {values.length}")
+	await task
+}
+
+workers.push(start owner())
+await sleep(300)
+console.log("slept")

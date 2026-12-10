@@ -1,0 +1,10 @@
+-- Written alternatives with identical fields (unions page): which one is it?
+type Person = { name: String, function describe = (self): String => self.name }
+type Greeting = { name: String, function describe = (self): String => "Hello {self.name}" }
+function choose = (flag: Boolean): Person | Greeting => if flag { Person { name = "p" } } else { Greeting { name = "g" } }
+function tests = (flag: Boolean): String => {
+	let member = choose(flag)
+	"{member is Person} {member is Greeting} {member.describe()}"
+}
+console.log("run", tests(true), "/", tests(false))
+console.log("static", @tests(true), "/", @tests(false))

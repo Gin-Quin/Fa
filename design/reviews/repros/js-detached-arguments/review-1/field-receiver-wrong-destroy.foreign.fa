@@ -1,0 +1,18 @@
+type First = { value: Integer, function destroy = (self) => console.log("drop First", self.value) }
+type Second = { value: Integer, function destroy = (self) => console.log("drop Second", self.value) }
+type Inner = {
+	item: Second
+	async function show = (self): Void => {
+		await Task.yield()
+		console.log("show", self.item.value)
+	}
+}
+type Outer = { item: First, inner: Inner }
+function begin = () => {
+	start Outer { item = First { value = 1 }, inner = Inner { item = Second { value = 2 } } }.inner.show()
+	console.log("begun")
+}
+begin()
+await Task.yield()
+await Task.yield()
+console.log("end")

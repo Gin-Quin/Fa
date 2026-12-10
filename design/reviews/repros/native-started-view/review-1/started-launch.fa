@@ -1,0 +1,18 @@
+-- a started task hands back a task started by a direct call (the fixture's case, its starter started)
+async function describe = (text: String?): String => {
+	await Task.yield()
+	"{text ?? "none"}"
+}
+async function launch = (text: String): Task<String> => {
+	await Task.yield()
+	start describe(text)
+}
+async function escaping = (): String => {
+	let text = "e{1}eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+	let launched = start launch(text)
+	let task = await launched
+	let seed = 7
+	let noise = ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa{seed}", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb{seed}"]
+	"launched {noise.length} {await task}"
+}
+console.log(await escaping())

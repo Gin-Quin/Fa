@@ -1,0 +1,25 @@
+use { sleep } = std.time
+state count = 0
+watch { console.log("count {count}") }
+async function step = () mutates count => {
+	count += 1
+	console.log("before sleep")
+	await sleep(10)
+	console.log("after sleep")
+	count += 1
+	console.log("step ends")
+}
+async function other = () => {
+	await sleep(1)
+	console.log("other sees {count}")
+}
+export async function = () => {
+	let observer = start other()
+	await step()
+	console.log("after step")
+	await observer
+	let task = start step()
+	console.log("started")
+	await task
+	console.log("end")
+}

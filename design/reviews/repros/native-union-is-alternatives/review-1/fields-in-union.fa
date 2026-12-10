@@ -1,0 +1,16 @@
+-- A `Fields` value in an anonymous union, tested by alternatives.
+type Permissions = Fields { read, write, nested { admin, audit } }
+type Point = { x: Integer, label: String }
+
+function pick = (step: Integer): Permissions | String | Point => if step == 0 { Permissions.read } else if step == 1 {
+	"text"
+} else if step == 2 {
+	Point { x = step, label = "label" }
+} else {
+	Permissions { read, write }
+}
+
+for step in 0..4 {
+	let member = pick(step)
+	console.log(step, member is Permissions, member is Permissions | String, member is Permissions | Point, member is not Permissions | String)
+}

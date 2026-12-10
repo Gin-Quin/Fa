@@ -1,0 +1,16 @@
+type Box = { value: Integer }
+export function = () => {
+	state step = 1
+	mutable box = Box { value = 1 }
+	mutable plain = 1
+	derived total = box.value + plain + step
+	watch { console.log("watch {box.value} {plain} {step}") }
+	console.log("read {total}")
+	box = Box { value = 10 }
+	plain = 10
+	step += 1
+	console.log("read {total}")
+	box.value = 100
+	step += 1
+	console.log("read {total}")
+}

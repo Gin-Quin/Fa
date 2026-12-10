@@ -1,0 +1,48 @@
+-- A task awaited at once, while another task is ready, with a pending block.
+use { sleep } = std.time
+
+state count = 0
+watch { console.log("count {count}") }
+
+async function other = (name: String) => {
+	console.log("{name} runs")
+}
+
+async function inner = (): Integer mutates count => {
+	count += 1
+	console.log("inner wrote")
+	1
+}
+
+async function work = () mutates count => {
+	count += 10
+	console.log("work wrote")
+	let ready = start other("ready")
+	let value = await start do {
+		count += 100
+		console.log("block wrote")
+		2
+	}
+	console.log("after block {value}")
+	count += 1000
+	let all = await Task.all([start inner()])
+	console.log("after all {all.length}")
+	count += 10000
+	let callback = inner
+	let called = await start callback()
+	console.log("after callback {called}")
+	count += 100000
+	let direct = await start inner()
+	console.log("after direct {direct}")
+	await ready
+	console.log("work ends")
+}
+
+export async function = () => {
+	let task = start work()
+	await task
+	console.log("-- awaited")
+	await work()
+	await sleep(1)
+	console.log("end")
+}

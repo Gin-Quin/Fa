@@ -1,0 +1,23 @@
+-- Pre-existing: a task awaited with `catch` is still "running" for REF013.
+type Failure = Errors { Failure = { code: Integer } }
+
+state count = 0
+
+async function failing = (): Integer throws Failure mutates count => {
+	await Task.yield()
+	count += 1
+	throw Failure.Failure { code = 1 }
+}
+
+async function writer = () mutates count => {
+	await Task.yield()
+	count += 10
+}
+
+export async function = () => {
+	let first = start failing()
+	let value = await first catch _ => -1
+	let second = start writer()
+	await second
+	console.log("{value} {count}")
+}

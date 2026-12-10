@@ -1,0 +1,20 @@
+-- An object among other kinds whose `typeof` is "object" on JavaScript.
+type Point = { x: Integer }
+type Permissions = Fields { read, write }
+type Shape = Union { Circle = { radius: Integer }, Dot }
+function withBytes = (flag: Boolean): Point | Bytes => if flag { Point { x = 1 } } else { Bytes.from([97, 98]) }
+function withTuple = (flag: Boolean): Point | (Integer, String) => if flag { Point { x = 1 } } else { (1, "a") }
+function withSet = (flag: Boolean): Point | Set<Integer> => if flag { Point { x = 1 } } else {
+	let empty: Set<Integer> = []
+	empty
+}
+function withFields = (flag: Boolean): Point | Permissions | String => if flag { Point { x = 1 } } else { Permissions { read } }
+function tests = (flag: Boolean): String => {
+	let bytes = withBytes(flag)
+	let tuple = withTuple(flag)
+	let set = withSet(flag)
+	let fields = withFields(flag)
+	"{bytes is Point} {bytes is Bytes} {tuple is Point} {tuple is (Integer, String)} {set is Point} {set is Set<Integer>} {fields is Point} {fields is Permissions}"
+}
+console.log("run", tests(true), "/", tests(false))
+console.log("static", @tests(true), "/", @tests(false))

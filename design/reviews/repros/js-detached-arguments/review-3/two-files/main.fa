@@ -1,0 +1,26 @@
+async function local = (resource: Resource): Void => {
+	await Task.yield()
+	console.log("local", resource.value)
+}
+async function launch = (run: async (Resource) => Void, value: Integer): Void => {
+	start run(Resource { value })
+	start local(Resource { value = value + 1 })
+	start run(Resource { value = value + 2 })
+	await Task.yield()
+	await Task.yield()
+	console.log("launched", value)
+}
+async function direct = (): Void => {
+	start shown(Resource { value = 1 })
+	start local(Resource { value = 2 })
+	start Resource { value = 3 }.show()
+	start passed(Resource { value = 4 }, "four")
+	start shown(Resource { value = 5 })
+	await Task.yield()
+	await Task.yield()
+	console.log("direct")
+}
+await direct()
+await launch(shown, 10)
+await launch((resource: Resource) => passed(resource, "bound"), 20)
+console.log("end")

@@ -1,0 +1,8 @@
+export function = () => {
+	state values = [1, 2]
+	derived first = values[0]
+	console.log("first {first}")
+	values.clear()
+	console.log("first {first}")
+	console.log("done {values}")
+}

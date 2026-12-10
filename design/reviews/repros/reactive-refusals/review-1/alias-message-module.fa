@@ -1,0 +1,6 @@
+-- The module-level REF023 message for a name alias (base comparison).
+state names = ["first", "second"]
+use head = names[0]
+use again = head
+function show = () => console.log("again {again}")
+show()

@@ -1,0 +1,28 @@
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+	function describe = (self): Integer => self.value
+}
+function make = (number: Integer): Resource => Resource { value = number }
+function give = (number: Integer): Resource? => if number > 0 { Resource { value = number } } else { none }
+function show = (resource: Resource): Integer => resource.value
+function showOptional = (resource: Resource?): Integer => resource?.value ?? 0
+type Box = { resource: Resource, count: Integer }
+function makeBox = (number: Integer): Box => Box { resource = make(number), count = number }
+function giveBox = (number: Integer): Box? => if number > 0 { makeBox(number) } else { none }
+function run = () => {
+	let inner = giveBox(1)?.resource
+	console.log("moved optional field", inner?.value ?? 0)
+	let direct = makeBox(2).resource
+	console.log("moved field", direct.value)
+	console.log("nested", giveBox(3)?.resource.value ?? 0)
+	console.log("after nested")
+	console.log("receiver field", makeBox(5).resource.describe())
+	console.log("after receiver field")
+	when makeBox(6).resource is {
+		Resource as resource => console.log("subject field", resource.value)
+	}
+	console.log("end")
+}
+run()
+console.log("after run")

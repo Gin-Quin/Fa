@@ -1,0 +1,89 @@
+mutable total = 0
+mutable kept: Array<Task<Void>> = []
+mutable last: Task<Void>? = none
+type Registry = { tasks: Array<Task<Void>>, count: Integer }
+mutable registry = Registry { tasks = [], count = 0 }
+mutable byName: Map<String, Task<Void>> = Map {}
+async function increment = () mutates total => { total += 1 }
+function spawnKept = (): Void mutates total, kept => { kept.push(start increment()) }
+function spawnOptional = (): Void mutates total, last => { last = start increment() }
+function spawnRecord = (): Void mutates total, registry => { registry.tasks.push(start increment()) }
+function spawnMap = (): Void mutates total, byName => { byName.set("a", start increment()) }
+function nested = (): Void mutates total, kept => { spawnKept() }
+async function asyncKept = (): Void mutates total, kept => { kept.push(start increment()) }
+function generic = <Item>(item: Item): Item mutates total, kept => { kept.push(start increment()); item }
+type Spawner = { count: Integer }
+function Spawner.spawn = (self): Void mutates total, kept => { kept.push(start increment()) }
+function callIt = (run: () => Void mutates total, kept): Void mutates total, kept => run()
+
+async function optional = () mutates total, last => {
+	spawnOptional()
+	console.log(total)                                 -- expect REF013
+}
+async function record = () mutates total, registry => {
+	spawnRecord()
+	console.log(total)                                 -- expect REF013
+}
+async function map = () mutates total, byName => {
+	spawnMap()
+	console.log(total)                                 -- expect REF013
+}
+async function throughNested = () mutates total, kept => {
+	nested()
+	console.log(total)                                 -- expect REF013
+}
+async function awaited = () mutates total, kept => {
+	await asyncKept()
+	console.log(total)                                 -- expect REF013
+}
+async function startedCall = () mutates total, kept => {
+	let task = start asyncKept()
+	await task
+	console.log(total)                                 -- expect REF013
+}
+async function startedDetached = () mutates total, kept => {
+	start asyncKept()
+	await Task.yield()
+	console.log(total)                                 -- expect REF013
+}
+async function genericCall = () mutates total, kept => {
+	let _one = generic(1)
+	console.log(total)                                 -- expect REF013
+}
+async function method = () mutates total, kept => {
+	let spawner = Spawner { count = 1 }
+	spawner.spawn()
+	console.log(total)                                 -- expect REF013
+}
+async function callback = () mutates total, kept => {
+	callIt(spawnKept)
+	console.log(total)                                 -- expect REF013
+}
+async function lambdaCallback = () mutates total, kept => {
+	callIt(() => { kept.push(start increment()) })
+	console.log(total)                                 -- expect REF013
+}
+async function written = () mutates total, kept => {
+	spawnKept()
+	total = 5                                          -- expect REF013
+}
+async function inBlock = () mutates total, kept => {
+	do {
+		spawnKept()
+	}
+	console.log(total)                                 -- expect REF013
+}
+async function inLoop = () mutates total, kept => {
+	for index in 0..2 {
+		if index > 0 {
+			spawnKept()
+		}
+	}
+	console.log(total)                                 -- expect REF013
+}
+async function inBranch = (flag: Boolean) mutates total, kept => {
+	if flag {
+		spawnKept()
+	}
+	console.log(total)                                 -- expect REF013
+}

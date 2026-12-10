@@ -1,0 +1,19 @@
+function double = (numbers: Array<Integer>) mutates numbers => {
+	for number in numbers { number = number * 2 }
+}
+function setFirst = (numbers: Array<Integer>) mutates numbers => {
+	for number, index in numbers {
+		if index == 0 { number = 100 }
+	}
+}
+export function = () => {
+	state values = [1, 2]
+	watch { console.log("first {values[0]}") }
+	watch { console.log("all {values}") }
+	double(values)
+	console.log("mid")
+	setFirst(values)
+	console.log("mid 2")
+	values = [7, 8]
+	console.log("done {values}")
+}

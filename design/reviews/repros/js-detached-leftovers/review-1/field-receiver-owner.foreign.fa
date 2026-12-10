@@ -1,0 +1,28 @@
+-- review 1 of js-detached-leftovers: a field receiver that is not move-only,
+-- of an owner that holds a resource (a local, a temporary)
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+}
+type Person = {
+	name: String
+	async function show = (self): Void => {
+		await Task.yield()
+		console.log("show", self.name)
+	}
+}
+type Holder = { inner: Person, resource: Resource }
+function hold = (name: String, value: Integer): Holder => Holder { inner = { name }, resource = Resource { value } }
+function local = () => {
+	let holder = hold("Lo", 1)
+	start holder.inner.show()
+	console.log("local")
+}
+function temporary = () => {
+	start hold("Te", 2).inner.show()
+	console.log("temporary")
+}
+local()
+temporary()
+for _ in 0..3 { await Task.yield() }
+console.log("end")

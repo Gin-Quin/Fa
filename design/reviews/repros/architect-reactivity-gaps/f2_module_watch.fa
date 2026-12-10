@@ -1,0 +1,21 @@
+state count = 0
+watch { console.log("count {count}") }
+function bump = () mutates count => {
+	count += 1
+	console.log("in bump {count}")
+	count += 1
+}
+function apply = (action: () => Void mutates count) mutates count => action()
+export function = () => {
+	bump()
+	console.log("after direct")
+	let indirect = bump
+	indirect()
+	console.log("after indirect")
+	apply(bump)
+	console.log("after callback")
+	apply(() => { count = 100 })
+	console.log("after lambda")
+	for item in [1, 2] { count += item }
+	console.log("end")
+}

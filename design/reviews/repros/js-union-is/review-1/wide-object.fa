@@ -1,0 +1,11 @@
+-- A value with more fields than its type, stored in a union through the narrower type.
+type Point = { x: Integer, label: String }
+type Circle = { radius: Integer, label: String }
+function widen = (circle: Circle): Point | Circle => circle
+function tests = (): String => {
+	let both = { x = 1, radius = 2, label = "both" }
+	let member = widen(both)
+	"{member is Point} {member is Circle}"
+}
+console.log("run", tests())
+console.log("static", @tests())

@@ -1,0 +1,11 @@
+export function = () => {
+	state names = ["a long enough name to live on the heap", "second"]
+	state tick = 0
+	use head = names[0]
+	watch { console.log("tick {tick} head {head}") }
+	names = ["replaced by another long enough string value"]
+	tick = 1
+	names.clear()
+	tick = 2
+	console.log("done")
+}

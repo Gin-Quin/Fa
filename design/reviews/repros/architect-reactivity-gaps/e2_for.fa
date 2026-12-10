@@ -1,0 +1,9 @@
+export function = () => {
+	state values = [1, 2]
+	watch { console.log("first {values[0]}") }
+	watch { console.log("all {values}") }
+	for value in values {
+		value = value * 10
+	}
+	console.log("done {values}")
+}

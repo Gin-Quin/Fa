@@ -1,0 +1,11 @@
+-- Control for q2-closure-escape: the same with a copyable `mutable`.
+export function = () => {
+	state step = 0
+	mutable count = 1
+	function read = (): Integer => count
+	derived total = read() + step
+	console.log("total {total}")
+	count = 10
+	step = 1
+	console.log("total {total}")
+}

@@ -1,0 +1,24 @@
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+	function describe = (self): Integer => self.value
+}
+function make = (number: Integer): Resource => Resource { value = number }
+function give = (number: Integer): Resource? => if number > 0 { Resource { value = number } } else { none }
+function show = (resource: Resource): Integer => resource.value
+function showOptional = (resource: Resource?): Integer => resource?.value ?? 0
+type Box = { resource: Resource }
+function run = () => {
+	let b = make(2)
+	let box = Box { resource = b }
+	console.log("box", box.resource.value)
+	let c = make(3)
+	let list = [c]
+	console.log("list", list.length)
+	let d = make(4)
+	let pair = (d, 1)
+	console.log("pair", pair[0].value)
+	console.log("end")
+}
+run()
+console.log("after run")

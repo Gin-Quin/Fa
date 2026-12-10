@@ -1,0 +1,9 @@
+function run = () => {
+	state count = 10
+	derived double = count * 2
+	function read = (): Integer => double
+	function alias = read
+	count = 15
+	console.log(alias(), read())
+}
+run()

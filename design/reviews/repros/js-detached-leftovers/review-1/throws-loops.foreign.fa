@@ -1,0 +1,71 @@
+-- review 1 of js-detached-leftovers: loops where an earlier iteration's start
+-- succeeded, the error caught inside and outside the loop, and control flow
+-- leaving the arguments without an error (`continue`, `break`, `return`)
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+}
+type Failed = Errors { No }
+function make = (value: Integer): Resource throws Failed => {
+	if value <= 0 { throw Failed.No }
+	Resource { value }
+}
+async function pair = (first: Resource, second: Resource): Void => {
+	await Task.yield()
+	console.log("pair", first.value, second.value)
+}
+function secondThrows = (): Void throws Failed => {
+	for value in [3, 0] {
+		start pair(Resource { value = 40 + value }, try make(value))
+	}
+}
+function attempt = (value: Integer): Void throws Failed => {
+	start pair(Resource { value = 50 + value }, try make(value))
+}
+function caughtOutside = () => {
+	for value in [5, 0, 6, 0] {
+		attempt(value) catch _error => console.log("attempt failed", value)
+	}
+}
+function continues = () => {
+	for value in [7, 0, 8] {
+		start pair(Resource { value = 60 + value }, make(value) catch _error => {
+			console.log("continue", value)
+			continue
+		})
+	}
+}
+function breaks = () => {
+	for value in [9, 0, 10] {
+		start pair(Resource { value = 70 + value }, make(value) catch _error => {
+			console.log("break", value)
+			break
+		})
+	}
+}
+function returns = () => {
+	start pair(Resource { value = 80 }, make(0) catch _error => {
+		console.log("return")
+		return
+	})
+}
+function whileLoop = (): Void throws Failed => {
+	mutable index = 2
+	while index >= 0 {
+		start pair(Resource { value = 90 + index }, try make(index))
+		index -= 1
+	}
+}
+secondThrows() catch _error => console.log("secondThrows failed")
+for _ in 0..3 { await Task.yield() }
+caughtOutside()
+for _ in 0..3 { await Task.yield() }
+continues()
+for _ in 0..3 { await Task.yield() }
+breaks()
+for _ in 0..3 { await Task.yield() }
+returns()
+for _ in 0..3 { await Task.yield() }
+whileLoop() catch _error => console.log("whileLoop failed")
+for _ in 0..3 { await Task.yield() }
+console.log("end")

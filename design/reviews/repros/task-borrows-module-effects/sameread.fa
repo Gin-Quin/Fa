@@ -1,0 +1,16 @@
+mutable total = 0
+async function increment = () mutates total => { total += 1 }
+function spawn = (): Task<Void> mutates total => start increment()
+function read = (): Integer => total
+async function viaRead = () mutates total => {
+	let task = spawn()
+	console.log(read())
+	await task
+}
+async function direct = () mutates total => {
+	let task = start increment()
+	console.log(read())
+	await task
+}
+await viaRead()
+await direct()

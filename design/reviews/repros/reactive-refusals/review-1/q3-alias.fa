@@ -1,0 +1,10 @@
+-- Q3 escape: a name alias of the reference.
+export function = () => {
+	state names = ["a long enough name to live on the heap", "second"]
+	state tick = 0
+	use head = names[0]
+	use again = head
+	watch { console.log("tick {tick} head {again}") }
+	names = ["replaced by another long enough string value"]
+	tick = 1
+}

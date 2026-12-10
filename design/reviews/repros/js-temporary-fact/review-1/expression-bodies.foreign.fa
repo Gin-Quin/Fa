@@ -1,0 +1,31 @@
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+	function describe = (self): Integer => self.value
+}
+function make = (number: Integer): Resource => Resource { value = number }
+function give = (number: Integer): Resource? => if number > 0 { Resource { value = number } } else { none }
+function show = (resource: Resource): Integer => resource.value
+function showOptional = (resource: Resource?): Integer => resource?.value ?? 0
+type Box = { resource: Resource, count: Integer }
+function makeBox = (number: Integer): Box => Box { resource = make(number), count = number }
+function giveBox = (number: Integer): Box? => if number > 0 { makeBox(number) } else { none }
+function viaOptional = (number: Integer): Integer => give(number)?.value ?? 0
+function viaWhen = (number: Integer): Integer => when give(number) is { Resource as resource => resource.value, else => 0 }
+function viaAccess = (number: Integer): Integer => make(number).value
+function viaArgument = (number: Integer): Integer => show(make(number))
+function viaReceiver = (number: Integer): Integer => make(number).describe()
+function viaOptionalCall = (number: Integer): Integer? => give(number)?.describe()
+function viaFallback = (number: Integer): Integer => give(0)?.value ?? make(number).value
+console.log("optional", viaOptional(1))
+console.log("when", viaWhen(2))
+console.log("access", viaAccess(3))
+console.log("argument", viaArgument(4))
+console.log("receiver", viaReceiver(5))
+console.log("optional call", viaOptionalCall(6))
+console.log("fallback", viaFallback(7))
+let lambdas = [1, 2].map((number) => give(number + 10)?.value ?? 0)
+console.log("lambda optional", lambdas)
+let whens = [1, 2].map((number) => when give(number + 20) is { Resource as resource => resource.value, else => 0 })
+console.log("lambda when", whens)
+console.log("end")

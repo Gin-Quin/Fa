@@ -1,0 +1,50 @@
+mutable m0 = 0
+function bump0 = (): Integer mutates m0 => {
+	m0 += 1
+	m0
+}
+mutable m1 = 0
+function bump1 = (): Integer mutates m1 => {
+	m1 += 1
+	m1
+}
+mutable m2 = 0
+function bump2 = (): Integer mutates m2 => {
+	m2 += 1
+	m2
+}
+mutable m3 = 0
+function bump3 = (): Integer mutates m3 => {
+	m3 += 1
+	m3
+}
+mutable m4 = 0
+function bump4 = (): Integer mutates m4 => {
+	m4 += 1
+	m4
+}
+function f0 = (n: Integer): Integer => if n == 0 { 0 } else { f3(n - 1) + f0(n - 1) + f1(n - 1) }
+function f1 = (n: Integer): Integer => if n == 0 { 0 } else { f1(n - 1) + f0(n - 1) + f3(n - 1) }
+function f2 = (n: Integer): Integer mutates m1 => {
+	if n == 0 { return 0 }
+	let value = f1(n - 1)
+	value
+}
+function f3 = (n: Integer): Integer => if n == 0 { 0 } else { f2(n - 1) + f0(n - 1) + f1(n - 1) + bump1() }
+function caller0 = (): Integer mutates m1 => {
+	let value = f0(3)
+	value
+}
+function caller1 = (): Integer mutates m1 => {
+	let value = f1(3)
+	value
+}
+function caller2 = (): Integer mutates m1 => {
+	let value = f2(3)
+	value
+}
+function caller3 = (): Integer mutates m1 => {
+	let value = f3(3)
+	value
+}
+console.log(caller0())

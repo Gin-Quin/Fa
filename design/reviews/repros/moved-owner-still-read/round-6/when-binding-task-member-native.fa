@@ -1,0 +1,19 @@
+async function compute = (value: Integer): Integer => value + 1
+type Counted = { tasks: Array<Task<Integer>>, count: Integer }
+type Item = { count: Integer }
+type Shelf = { items: Array<Item>, tasks: Array<Task<Integer>> }
+type Sized = { size: Integer }
+type Boxed = { either: Counted | Sized, tasks: Array<Task<Integer>> }
+function siblingThroughWhenBinding = (boxed: Boxed): Integer => {
+	when boxed.either is {
+		Counted as counted => {
+			watch {
+				console.log(counted.count)
+			}
+			let tasks = boxed.tasks
+			return tasks.length
+		}
+		Sized => 0
+	}
+}
+console.log(siblingThroughWhenBinding(Boxed { either = Counted { tasks = [], count = 3 }, tasks = [start compute(1)] }))

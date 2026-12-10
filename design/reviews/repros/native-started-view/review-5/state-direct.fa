@@ -1,0 +1,19 @@
+-- Pre-existing (the compilers of integrate/v without the branch, and of the
+-- base before reactive-wait-flush, stop the same way): a state value given
+-- to a `mutates` parameter of an async function called through a value
+state names = ["a"]
+watch { console.log("names {names.length}") }
+async function later = (items: Array<String>): Integer mutates items => {
+	items.push("b")
+	items.length
+}
+type Callback = async (items: Array<String>) => Integer mutates items
+async function through = (callback: Callback): Integer mutates names => {
+	let length = await later(names)
+	console.log("after {length}")
+	length
+}
+export async function = () => {
+	console.log(await through(later))
+	console.log("end")
+}

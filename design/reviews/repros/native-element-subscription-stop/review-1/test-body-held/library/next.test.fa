@@ -1,0 +1,19 @@
+-- the body of a test holds `watch` blocks, directly and in an array: both
+-- are disposed at the end of the body
+test "first" {
+	state inner = 0
+	let direct = watch {
+		console.log("body direct", inner)
+		() => console.log("body direct cleanup")
+	}
+	let elements = [watch {
+		console.log("body element", inner)
+		() => console.log("body element cleanup")
+	}]
+	inner = next(inner)
+	assert elements.length == 1
+	console.log("end of the body")
+}
+test "second" {
+	assert next(1) == 2
+}

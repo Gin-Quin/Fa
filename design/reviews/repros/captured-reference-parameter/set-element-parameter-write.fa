@@ -1,0 +1,15 @@
+-- Accepted on main and on the branch: `inSet` writes a field of a set element through a parameter typed `Item in values`; the loop item twin (`local`) is E-DECL-3 ("an element of a set: it can't be modified").
+type Item = { name: String, count: Integer }
+function inSet = (values: Set<Item>, item: Item in values) mutates values => {
+	item.count = 5
+}
+function local = (values: Set<Item>) mutates values => {
+	for item in values {
+		item.count = 5
+	}
+}
+mutable items: Set<Item> = [{ name = "a", count = 1 }]
+for item in items {
+	inSet(items, item)
+}
+console.log(items)

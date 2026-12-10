@@ -1,0 +1,21 @@
+-- A `watch` block reading a `derived` optional that is computed again to the same
+-- value: Bun doesn't run the block again, native does (no narrowed read involved
+-- in the difference: see the second block).
+type Point = { x: Integer, label: String }
+state names = ["first"]
+derived point: Point? = if names.length > 5 { Point { x = names.length, label = "many" } } else { none }
+derived count: Integer? = if names.length > 5 { names.length } else { none }
+derived text: String? = if names.length > 5 { "many" } else { none }
+watch {
+	console.log("watch point {point?.label ?? "none"}")
+}
+watch {
+	console.log("watch count {count ?? 0}")
+}
+watch {
+	console.log("watch text {text ?? "none"}")
+}
+names.push("second")
+console.log("pushed")
+names.push("third")
+console.log("pushed")

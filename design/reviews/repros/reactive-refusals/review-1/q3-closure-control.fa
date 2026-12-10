@@ -1,0 +1,9 @@
+-- Control for q3-closure-escape: the local function reads the state value.
+export function = () => {
+	state names = ["a long enough name to live on the heap", "second"]
+	state tick = 0
+	function show = () => console.log("tick {tick} head {names[0] catch _ => "none"}")
+	watch { show() }
+	names = ["replaced by another long enough string value"]
+	tick = 1
+}

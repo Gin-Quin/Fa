@@ -1,0 +1,11 @@
+type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+async function compute = (): Integer => 1
+type Pair = { task: Task<Integer>, resource: Resource }
+function make = (): Pair => Pair { task = start compute(), resource = Resource { value = 3 } }
+function main = () => {
+ let pair = make()
+ function helper = (): Integer => pair.resource.value
+ function take = (given: Pair, offset: Integer = helper()): Integer => given.resource.value + offset
+ console.log(take(pair, 10))
+}
+main()

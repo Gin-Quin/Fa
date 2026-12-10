@@ -1,0 +1,16 @@
+-- control: a state object's field written directly, then through a sync parameter
+type Counter = { count: Integer }
+function bump = (counter: Counter): Integer mutates counter => {
+	counter.count = counter.count + 100
+	counter.count
+}
+async function exercise = (): String => {
+	state c = Counter { count = 1 }
+	watch { console.log("watch {c.count}") }
+	c.count = 5
+	await Task.yield()
+	let again = bump(c)
+	await Task.yield()
+	"{again} {c.count}"
+}
+console.log(await exercise())

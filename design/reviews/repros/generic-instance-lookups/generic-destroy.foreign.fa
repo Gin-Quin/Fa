@@ -1,0 +1,7 @@
+type Holder<T> = { value: T, function destroy = (self) => console.log("drop {self.value}") }
+function main = () => {
+	let first = Holder<Integer> { value = 1 }
+	let second = Holder<String> { value = "x" }
+	console.log("{first.value} {second.value}")
+}
+main()

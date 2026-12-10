@@ -1,0 +1,18 @@
+type Team = { members: Array<Integer>, count: Integer }
+function renew = (team: Team): Integer mutates team => {
+	team.members = [5, 6]
+	0
+}
+function wrapped = (): Void throws IndexError => {
+	mutable team = Team { members = [1, 2], count = 0 }
+	function indirect = (): Integer => renew(team)
+	try team.members[indirect()] = 7
+}
+function unknownIndex = (at: Integer): Void throws IndexError => {
+	mutable rows = [[1, 2], [3, 4]]
+	function replace = (): Integer throws IndexError => {
+		try rows[at] = [5, 6, 7]
+		1
+	}
+	try rows[0][try replace()] = 9
+}

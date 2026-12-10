@@ -1,0 +1,25 @@
+-- a callee keeping a task that changes a module value in the caller's argument
+mutable total = 0
+async function increment = () mutates total => { total += 1 }
+function add = (list: Array<Task<Void>>): Void mutates list, total => { list.push(start increment()) }
+type Group = {
+	tasks: Array<Task<Void>>
+	function spawn = (self): Void mutates self, total => { self.tasks.push(start increment()) }
+}
+async function keptInArgument = () mutates total => {
+	mutable tasks: Array<Task<Void>> = []
+	add(tasks)
+	console.log(total)                                 -- expect REF013
+	total = 3                                          -- expect REF013
+}
+async function keptInReceiver = () mutates total => {
+	mutable group = Group { tasks = [] }
+	group.spawn()
+	console.log(total)                                 -- expect REF013
+}
+-- the direct twin
+async function direct = () mutates total => {
+	mutable tasks: Array<Task<Void>> = []
+	tasks.push(start increment())
+	console.log(total)                                 -- REF013
+}

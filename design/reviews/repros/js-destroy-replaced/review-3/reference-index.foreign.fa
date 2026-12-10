@@ -1,0 +1,11 @@
+type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+function add = (accumulator: Resource, item: Integer): Resource => Resource { value = accumulator.value + item }
+type Box = { resources: Array<Resource> }
+function first = (items: Array<Box>): Box in items throws IndexError => try items[0]
+function maybe = (items: Array<Box>): (Box in items)? => items.get(0)
+function run = () throws IndexError => {
+ let items = [Box { resources = [Resource { value = 10 }] }]
+ let result = [1, 2].reduce(add, try first(items).resources[0])
+ console.log(result.value, try items[0].resources[0].value)
+}
+try run()

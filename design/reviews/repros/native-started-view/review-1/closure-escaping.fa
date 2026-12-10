@@ -1,0 +1,22 @@
+-- a started task hands back a task started through a local function reading its parameter
+async function launch = (text: String): Task<String> => {
+	async function inner = (suffix: String): String => {
+		await Task.yield()
+		"{text}{suffix}"
+	}
+	await Task.yield()
+	start inner("!")
+}
+async function escaping = (): String => {
+	let text = "e{1}eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+	let launched = start launch(text)
+	let task = await launched
+	let seed = 7
+	let noise = [
+		"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa{seed}",
+		"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb{seed}",
+		"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee{seed}",
+	]
+	"launched {noise.length} {await task}"
+}
+console.log(await escaping())

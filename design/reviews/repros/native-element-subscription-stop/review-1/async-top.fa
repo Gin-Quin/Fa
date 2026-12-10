@@ -1,0 +1,19 @@
+-- the top level of an asynchronous program holding `watch` blocks across
+-- an `await`
+use { sleep } = std.time
+state count = 0
+async function later = (value: Integer): Integer => {
+	await sleep(1)
+	value + 1
+}
+let subscriptions = [
+	watch {
+		console.log("first", count)
+		() => console.log("first cleanup")
+	}
+	watch { console.log("second", count) }
+]
+count = await later(count)
+subscriptions[0].stop()
+count = await later(count)
+console.log("end")

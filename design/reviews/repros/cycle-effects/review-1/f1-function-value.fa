@@ -1,0 +1,33 @@
+-- review 1: a function of the cycle taken as a value, then called
+mutable total = 0
+function bump = (): Integer mutates total => {
+	total += 1
+	total
+}
+function even = (count: Integer): Integer => if count == 0 { bump() } else { odd(count - 1) }
+function odd = (count: Integer): Integer => if count == 0 { 0 } else { viaValue(count - 1) }
+function viaValue = (count: Integer): Integer => {
+	let next = even
+	let result = next(count) -- error: EFF001 expected
+	result
+}
+function callsViaValue = (): Integer => {
+	let result = viaValue(3) -- error: EFF001 expected
+	result
+}
+-- the same, `even` given to a function
+function apply = (callback: (count: Integer) => Integer, count: Integer): Integer => callback(count)
+function evenB = (count: Integer): Integer => if count == 0 { bump() } else { oddB(count - 1) }
+function oddB = (count: Integer): Integer => if count == 0 { 0 } else { viaApply(count - 1) }
+function viaApply = (count: Integer): Integer => {
+	let result = apply(evenB, count) -- error: EFF001 expected
+	result
+}
+console.log(callsViaValue())
+-- the value taken in the function walked first
+function evenC = (count: Integer): Integer => if count == 0 { bump() } else { oddC(count - 1) }
+function oddC = (count: Integer): Integer => {
+	let back = evenC
+	let result = back(count) -- error: EFF001 expected
+	result
+}

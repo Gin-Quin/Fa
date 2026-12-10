@@ -1,0 +1,14 @@
+type Labelled = { label: String | Integer }
+function rename = (name: String, target: Array<String>) mutates target => {
+	target.clear()
+	target.push("a replacement long enough to live on the heap")
+	console.log("{name.length} {name}")
+}
+export function = () => {
+	state values = ["a long enough name to live on the heap", "another long enough name on the heap"]
+	derived labelled = Labelled { label = "{values.length} values of a long enough label" }
+	when labelled.label is {
+		String as text => rename(text, values)
+		Integer => {}
+	}
+}

@@ -1,0 +1,27 @@
+-- Bun: a parameter given a state value, written by a sync function, an async
+-- function before any await, and an async function after an await
+function pushSync = (value: Array<Integer>): Integer mutates value => {
+	value.push(1)
+	value.length
+}
+async function pushBefore = (value: Array<Integer>): Integer mutates value => {
+	value.push(2)
+	value.length
+}
+async function pushAfter = (value: Array<Integer>): Integer mutates value => {
+	await Task.yield()
+	value.push(3)
+	value.length
+}
+async function exercise = (): String => {
+	state input = [0]
+	watch { console.log("watch {input.length}") }
+	let a = pushSync(input)
+	await Task.yield()
+	let b = await pushBefore(input)
+	await Task.yield()
+	let c = await pushAfter(input)
+	await Task.yield()
+	"{a} {b} {c}"
+}
+console.log(await exercise())

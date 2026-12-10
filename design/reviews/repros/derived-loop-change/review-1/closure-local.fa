@@ -1,0 +1,14 @@
+-- local state and derived captured by a local function holding the loop
+export function = () => {
+	state values = ["a long enough name to live on the heap", "another long enough name on the heap"]
+	derived short = values.filter((value) => value.length > 3)
+	function go = () => {
+		for value in short {
+			values.clear()
+			values.push("a replacement long enough to live on the heap")
+			console.log("short {short.length}")
+			console.log("length {value.length} {value}")
+		}
+	}
+	go()
+}

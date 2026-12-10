@@ -1,0 +1,17 @@
+async function later = (items: Array<String>) mutates items => {
+	await Task.yield()
+	items.push("b")
+	console.log("pushed {items.length}")
+}
+type Callback = async (items: Array<String>) => Void mutates items
+async function through = (callback: Callback): Void => {
+	mutable names = ["a"]
+	start callback(copy names)
+	console.log("started {names.length}")
+}
+export async function = () => {
+	await through(later)
+	await Task.yield()
+	await Task.yield()
+	console.log("end")
+}

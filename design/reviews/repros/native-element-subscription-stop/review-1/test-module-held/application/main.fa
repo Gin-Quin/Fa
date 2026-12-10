@@ -1,0 +1,7 @@
+export function = (): Integer => {
+	console.log("start")
+	library.watchers(false)
+	library.watchers(true)
+	console.log("end", library.watchers(false))
+	0
+}

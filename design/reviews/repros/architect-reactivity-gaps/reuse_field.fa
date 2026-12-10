@@ -1,0 +1,12 @@
+type Counter = {
+	label: String
+	state count: Integer
+}
+mutable first = Counter { label = "a", count = 1 }
+mutable second = Counter { label = "b", count = 1 }
+watch { console.log("first {first.count}") }
+watch { console.log("second {second.count}") }
+mutable use chosen = first.count
+chosen = 2
+reuse chosen = second.count
+chosen = 3

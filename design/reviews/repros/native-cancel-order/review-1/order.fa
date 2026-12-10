@@ -1,0 +1,57 @@
+-- The order of the awaiter and of another ready task after a task ends,
+-- with and without a lender cancelled in the same turn
+use { sleep } = std.time
+use { Channel } = std.concurrency
+
+mutable workers: Array<Task<Void>> = []
+
+function stop = () => {
+	if workers.length > 0 {
+		workers[0].cancel()
+		console.log("cancelled")
+	}
+}
+
+async function nothing = () => {}
+
+mutable others: Array<Task<Void>> = []
+mutable channel = Channel<Integer> { capacity = 4 }
+
+async function reader = (name: String) => {
+	while let value = await channel.receive() {
+		console.log("{name} received {value}")
+		return
+	}
+}
+
+async function quick = (cancels: Boolean) => {
+	await sleep(20)
+	channel.trySend(1)
+	if cancels {
+		stop()
+	}
+	console.log("quick ends")
+}
+
+async function awaiter = (cancels: Boolean) => {
+	let task = start quick(cancels)
+	await task
+	console.log("awaiter after quick")
+}
+
+async function lender = (cancels: Boolean) mutates others => {
+	others.push(start awaiter(cancels))
+	await sleep(1000)
+	console.log("lender ends")
+}
+
+let first = start reader("first")
+await sleep(1)
+let plain = start awaiter(false)
+await sleep(100)
+console.log("slept")
+let second = start reader("second")
+await sleep(1)
+workers.push(start lender(true))
+await sleep(100)
+console.log("slept")

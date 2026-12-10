@@ -1,0 +1,27 @@
+state top = 0
+let topHeld = [watch {
+	console.log("top held", top)
+	() => console.log("top held cleanup")
+}]
+
+test "a module's held blocks, fresh for each test" {
+	watchers(false)
+	assert watchers(true) == 2
+}
+test "the test file's and the body's held blocks" {
+	state inner = 0
+	let direct = watch {
+		console.log("body direct", inner)
+		() => console.log("body direct cleanup")
+	}
+	let elements = [watch {
+		console.log("body element", inner)
+		() => console.log("body element cleanup")
+	}]
+	inner = 1
+	top = 1
+	topHeld[0].stop()
+	top = 2
+	assert elements.length == 1
+	console.log("end of the body")
+}

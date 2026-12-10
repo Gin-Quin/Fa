@@ -1,0 +1,17 @@
+-- Pre-existing (no alternatives): natively, a `Fields` value in an anonymous union is not
+-- recognized by `is Permissions`, and is read as the other member.
+type Permissions = Fields { read, write }
+type Point = { x: Integer, label: String }
+
+function pick = (step: Integer): Permissions | Point => if step == 0 { Permissions.read } else {
+	Point { x = step, label = "label" }
+}
+
+for step in 0..2 {
+	let member = pick(step)
+	if member is Permissions {
+		console.log("permissions {Integer(member)}")
+	} else {
+		console.log("point {member.x} {member.label.length}")
+	}
+}

@@ -1,0 +1,25 @@
+use { sleep } = std.time
+state tick = 0
+async function compute = (): Integer => 8
+async function test = (flag: Boolean): Integer => {
+	let tasks = [start compute()]
+	let subscription = watch {
+		console.log(tick, tasks.length)
+		if tick > 0 {
+			for task in tasks {
+				task.cancel()
+			}
+		}
+	}
+	if flag { subscription.stop() }
+	let result = do {
+		let other = tasks
+		other.length
+	}
+	await sleep(100)
+	result
+}
+let job = start test(false)
+await sleep(10)
+tick = 1
+console.log(await job)

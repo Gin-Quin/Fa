@@ -1,0 +1,10 @@
+function run = (): Integer => {
+ mutable count = 10
+ function read = (): Integer => count
+ function alias = read
+ function helper = (): Integer => alias()
+ count = 20
+ helper() + alias()
+}
+static result = @run()
+console.log(result, run())

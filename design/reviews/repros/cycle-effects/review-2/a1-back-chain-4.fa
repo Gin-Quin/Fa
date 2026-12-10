@@ -1,0 +1,25 @@
+mutable total = 0
+function bump = (): Integer mutates total => {
+	total += 1
+	total
+}
+function f0 = (n: Integer): Integer => if n == 0 { 0 } else { f1(n - 1) + bump() }
+function f1 = (n: Integer): Integer => if n == 0 { 0 } else { f2(n - 1) + f0(n - 1) }
+function f2 = (n: Integer): Integer => if n == 0 { 0 } else { f3(n - 1) + f1(n - 1) }
+function f3 = (n: Integer): Integer => if n == 0 { 0 } else { f2(n - 1) }
+function caller0 = (): Integer => {
+	let value = f0(3) -- error: EFF001
+	value
+}
+function caller1 = (): Integer => {
+	let value = f1(3) -- error: EFF001
+	value
+}
+function caller2 = (): Integer => {
+	let value = f2(3) -- error: EFF001
+	value
+}
+function caller3 = (): Integer => {
+	let value = f3(3) -- error: EFF001
+	value
+}

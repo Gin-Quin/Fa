@@ -1,0 +1,9 @@
+export function = () => {
+	state values = [1, 2]
+	use head = values[0]
+	watch { console.log("head {head}") }
+	values[0] = 7
+	console.log("mid")
+	values = [3, 4]
+	console.log("done {values}")
+}

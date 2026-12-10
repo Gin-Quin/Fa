@@ -1,0 +1,14 @@
+function run = (flag: Boolean) => {
+	state first = 1
+	state second = 1
+	watch { console.log("first {first}") }
+	watch { console.log("second {second}") }
+	mutable use chosen = first
+	if flag { reuse chosen = second }
+	chosen = 9
+	console.log("done {first} {second}")
+}
+export function = () => {
+	run(true)
+	run(false)
+}

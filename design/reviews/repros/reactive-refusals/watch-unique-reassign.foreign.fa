@@ -1,0 +1,27 @@
+-- A `derived` value reads a `let` unique local, a copied `mutable` local,
+-- and a unique local declared in its own expression; a `watch` block still
+-- refers to a `mutable` unique local and sees its reassignment.
+type Resource = {
+	value: Integer
+	function destroy = (self) => {}
+}
+export function = () => {
+	state step = 0
+	let resource = Resource { value = 1 }
+	mutable count = 5
+	derived total = resource.value + count + step
+	derived own = do {
+		mutable inner = Resource { value = 7 }
+		inner = Resource { value = 8 }
+		inner.value + step
+	}
+	mutable held = Resource { value = 2 }
+	watch { console.log("held {held.value} step {step}") }
+	held = Resource { value = 20 }
+	step = 1
+	console.log("total {total} own {own}")
+}
+-- prints:
+-- held 2 step 0
+-- held 20 step 1
+-- total 7 own 9

@@ -1,0 +1,40 @@
+-- A task ends while another task is ready: the block its writes made
+-- pending runs at its end, before the other task runs.
+state count = 0
+watch { console.log("count {count}") }
+
+async function work = () mutates count => {
+	count += 1
+	console.log("work wrote")
+}
+
+async function yielding = () mutates count => {
+	await Task.yield()
+	count += 10
+	console.log("yielding wrote")
+}
+
+async function other = (name: String) => {
+	console.log("{name} runs")
+}
+
+export async function = () => {
+	let first = start work()
+	let second = start other("second")
+	await first
+	await second
+	console.log("-- after a yield")
+	let third = start yielding()
+	let fourth = start other("fourth")
+	await third
+	await fourth
+	console.log("-- a block")
+	let fifth = start do {
+		count += 100
+		console.log("block wrote")
+	}
+	let sixth = start other("sixth")
+	await fifth
+	await sixth
+	console.log("end")
+}

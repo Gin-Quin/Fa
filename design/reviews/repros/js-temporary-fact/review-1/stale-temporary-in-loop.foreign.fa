@@ -1,0 +1,24 @@
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+	function describe = (self): Integer => self.value
+}
+function make = (number: Integer): Resource => Resource { value = number }
+function give = (number: Integer): Resource? => if number > 0 { Resource { value = number } } else { none }
+function show = (resource: Resource): Integer => resource.value
+function showOptional = (resource: Resource?): Integer => resource?.value ?? 0
+function run = () => {
+	for number in [0, 1, 2] {
+		console.log("access", if number == 0 { make(1).value } else { 0 })
+		console.log("receiver", if number == 0 { make(2).describe() } else { 0 })
+		console.log("argument", if number == 0 { show(make(3)) } else { 0 })
+		console.log("optional", if number == 0 { give(4)?.value ?? 0 } else { 0 })
+		console.log("when", if number == 0 { when give(5) is { Resource as resource => resource.value, else => 0 } } else { 0 })
+		console.log("and", number == 0 and make(6).value > 0)
+		console.log("and receiver", number == 0 and make(7).describe() > 0)
+		console.log("round", number)
+	}
+	console.log("end")
+}
+run()
+console.log("after run")

@@ -1,0 +1,593 @@
+== expression-bodies.foreign.fa: DIFFER (base bun same-as-head)
+-- head bun
+optional 1
+when 2
+drop 3
+access 3
+drop 4
+argument 4
+drop 5
+receiver 5
+drop 6
+optional call 6
+drop 7
+fallback 7
+lambda optional [11, 12]
+lambda when [21, 22]
+end
+-- native
+drop 1
+optional 1
+drop 2
+when 2
+drop 3
+access 3
+drop 4
+argument 4
+drop 5
+receiver 5
+drop 6
+optional call 6
+drop 7
+fallback 7
+drop 11
+drop 12
+lambda optional [11, 12]
+drop 21
+drop 22
+lambda when [21, 22]
+end
+== conditions-and-returns.foreign.fa: DIFFER (base bun third)
+-- head bun
+drop 1
+then optional
+after if optional
+then argument
+drop 2
+after if argument
+then access
+drop 3
+after if access
+then when
+drop 4
+after if when
+in return
+drop 5
+return 5
+in return when
+drop 6
+return when 6
+in last
+drop 7
+last 7
+drop 8
+assigned 8
+drop 10
+field assigned 10
+destructured 11
+end
+drop 9
+after run
+-- native
+drop 1
+then optional
+after if optional
+drop 2
+then argument
+after if argument
+drop 3
+then access
+after if access
+drop 4
+then when
+after if when
+in return
+drop 5
+return 5
+in return when
+drop 6
+return when 6
+in last
+drop 7
+last 7
+drop 8
+assigned 8
+drop 10
+field assigned 10
+drop 11
+destructured 11
+end
+drop 9
+after run
+-- base bun
+then optional
+after if optional
+then argument
+drop 2
+after if argument
+then access
+drop 3
+after if access
+then when
+after if when
+in return
+return 5
+in return when
+return when 6
+in last
+last 7
+assigned 8
+field assigned 10
+destructured 11
+end
+drop 9
+after run
+== loops-and-exits.foreign.fa: DIFFER (base bun third)
+-- head bun
+drop 10
+fallback 10
+nothing
+round 0
+drop 2
+fallback 2
+narrowed 2
+drop 2
+round 2
+drop 3
+fallback 3
+drop 3
+drop 2
+while 2
+end
+drop 40
+early 40
+not returned
+early 0
+after run
+-- native
+drop 10
+fallback 10
+nothing
+round 0
+drop 2
+fallback 2
+narrowed 2
+drop 2
+round 2
+drop 3
+fallback 3
+drop 3
+drop 1
+drop 2
+while 2
+end
+drop 40
+early 40
+not returned
+early 0
+after run
+-- base bun
+fallback 10
+drop 10
+nothing
+round 0
+fallback 2
+drop 10
+narrowed 2
+round 2
+fallback 3
+drop 10
+drop 2
+while 2
+end
+early 40
+not returned
+early 0
+after run
+== catch-and-throw.foreign.fa: DIFFER (base bun third)
+-- head bun
+fine 1
+drop 1
+drop 9
+failed 0
+drop 12
+drop 13
+optional 13
+subject 0
+drop 14
+end
+drop 20
+propagate 0
+after run
+-- native
+drop 1
+fine 1
+drop 9
+failed 0
+drop 12
+drop 13
+optional 13
+subject 0
+drop 14
+end
+drop 20
+propagate 0
+after run
+-- base bun
+fine 1
+drop 1
+drop 9
+failed 0
+drop 12
+optional 13
+subject 0
+end
+drop 20
+propagate 0
+after run
+== async-await.foreign.fa: DIFFER (base bun third)
+-- head bun
+awaited access 1
+drop 1
+after awaited access
+awaited argument 2
+drop 2
+after awaited argument
+across 4
+drop 3
+after across
+drop 4
+optional 4
+after optional
+subject 6
+drop 5
+after when
+started
+task 6
+after task
+kept 7
+drop 8
+fallback 8
+end
+drop 7
+module 9
+drop 9
+after run
+-- native
+awaited access 1
+drop 1
+after awaited access
+awaited argument 2
+drop 2
+after awaited argument
+across 4
+drop 3
+after across
+drop 4
+optional 4
+after optional
+subject 6
+drop 5
+after when
+started
+task 6
+drop 6
+after task
+kept 7
+drop 8
+fallback 8
+end
+drop 7
+module 9
+drop 9
+after run
+-- base bun
+awaited access 1
+after awaited access
+awaited argument 2
+drop 2
+after awaited argument
+across 4
+drop 3
+after across
+optional 4
+after optional
+subject 6
+after when
+started
+task 6
+after task
+kept 7
+fallback 8
+end
+drop 7
+module 9
+drop 9
+after run
+== access-forms.foreign.fa: DIFFER (base bun third)
+-- head bun
+conditional 1
+drop 1
+after conditional
+array length 2
+drop 3
+drop 4
+after array
+drop 6
+pop receiver 6
+after pop receiver
+conditional receiver 7
+drop 7
+after conditional receiver
+conditional argument 9
+drop 9
+after conditional argument
+mixed receiver 5
+after mixed receiver
+box count 13
+drop 13
+after box count
+tuple 1
+end
+drop 5
+conditional 2
+drop 2
+after conditional
+array length 2
+drop 3
+drop 4
+after array
+drop 6
+pop receiver 6
+after pop receiver
+conditional receiver 8
+drop 8
+after conditional receiver
+conditional argument 10
+drop 10
+after conditional argument
+mixed receiver 12
+after mixed receiver
+box count 13
+drop 13
+after box count
+tuple 1
+end
+drop 5
+after run
+-- native
+conditional 1
+drop 1
+after conditional
+array length 2
+drop 3
+drop 4
+after array
+drop 6
+pop receiver 6
+after pop receiver
+conditional receiver 7
+drop 7
+after conditional receiver
+conditional argument 9
+drop 9
+after conditional argument
+mixed receiver 5
+drop 5
+after mixed receiver
+box count 13
+drop 13
+after box count
+tuple 1
+drop 14
+end
+drop 5
+conditional 2
+drop 2
+after conditional
+array length 2
+drop 3
+drop 4
+after array
+drop 6
+pop receiver 6
+after pop receiver
+conditional receiver 8
+drop 8
+after conditional receiver
+conditional argument 10
+drop 10
+after conditional argument
+mixed receiver 12
+drop 12
+after mixed receiver
+box count 13
+drop 13
+after box count
+tuple 1
+drop 14
+end
+drop 5
+after run
+-- base bun
+conditional 1
+after conditional
+array length 2
+after array
+pop receiver 6
+drop 6
+after pop receiver
+conditional receiver 7
+after conditional receiver
+conditional argument 9
+drop 9
+after conditional argument
+mixed receiver 5
+after mixed receiver
+box count 13
+drop 13
+after box count
+tuple 1
+end
+drop 5
+conditional 2
+after conditional
+array length 2
+after array
+pop receiver 6
+drop 6
+after pop receiver
+conditional receiver 8
+after conditional receiver
+conditional argument 10
+drop 10
+after conditional argument
+mixed receiver 12
+after mixed receiver
+box count 13
+drop 13
+after box count
+tuple 1
+end
+drop 5
+after run
+== optional-field-moves.foreign.fa: DIFFER (base bun third)
+-- head bun
+drop 1
+moved optional field 1
+moved field 2
+drop 3
+nested 3
+after nested
+receiver field 5
+after receiver field
+subject field 6
+end
+drop 2
+drop 1
+after run
+-- native
+drop 1
+moved optional field 1
+moved field 2
+drop 3
+nested 3
+after nested
+receiver field 5
+drop 5
+after receiver field
+subject field 6
+drop 6
+end
+drop 2
+drop 1
+after run
+-- base bun
+moved optional field 1
+moved field 2
+nested 3
+after nested
+receiver field 5
+after receiver field
+subject field 6
+end
+drop 2
+drop 1
+after run
+== conditional-locals.foreign.fa: DIFFER (base bun same-as-head)
+-- head bun
+argument 1
+after
+mixed 3
+after mixed
+moved 5
+list 7
+drop 7
+end
+drop 5
+drop 3
+drop 2
+drop 1
+argument 2
+after
+mixed 4
+after mixed
+moved 6
+list 7
+drop 7
+end
+drop 6
+drop 5
+drop 3
+drop 2
+drop 1
+after run
+-- native
+argument 1
+drop 1
+after
+mixed 3
+drop 3
+after mixed
+moved 5
+list 7
+drop 7
+end
+drop 5
+drop 3
+drop 2
+drop 1
+argument 2
+drop 2
+after
+mixed 4
+drop 4
+after mixed
+moved 6
+list 7
+drop 7
+end
+drop 6
+drop 5
+drop 3
+drop 2
+drop 1
+after run
+== catch-declaration-not-defined.foreign.fa: DIFFER (base bun third)
+-- head bun
+fine 1
+drop 1
+drop 9
+failed 0
+drop 10
+drop 11
+                           ^
+ReferenceError: kept is not defined
+
+-- native
+drop 1
+fine 1
+drop 9
+failed 0
+drop 10
+drop 11
+kept 11
+drop 12
+drop 13
+optional 13
+subject 0
+drop 14
+end
+drop 20
+propagate 0
+after run
+-- base bun
+fine 1
+drop 1
+drop 9
+failed 0
+drop 10
+drop 11
+                           ^
+ReferenceError: kept is not defined
+

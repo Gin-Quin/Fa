@@ -1,0 +1,51 @@
+-- A task through a function value whose end must flush (MODE_TASK, 8), given
+-- a converted place (String to String?); and the started twin lent a view
+-- (MODE_VIEWS, 16 with MODE_LAZY, which flushes too)
+type Counter = { value: Integer }
+state counter = Counter { value = 0 }
+watch { console.log("count {counter.value}") }
+type Callback = async (holder: Counter, text: String?) => String mutates holder
+
+async function describe = (holder: Counter, text: String?): String mutates holder => {
+	holder.value += 1
+	await Task.yield()
+	holder.value += 1
+	"{text ?? "none"}"
+}
+-- writes without waiting: only its end can flush
+async function quick = (holder: Counter, text: String?): String mutates holder => {
+	holder.value += 10
+	"{text ?? "none"}"
+}
+
+async function immediate = (callback: Callback): String mutates counter => {
+	let texts = ["i0", "i1"]
+	mutable result = ""
+	for index in 0..2 {
+		let text = await start callback(counter, texts[index])
+		console.log("immediate {text}")
+		let again = await callback(counter, texts[index])
+		console.log("awaited {again}")
+		result = "{result}{text}{again} "
+	}
+	result
+}
+
+async function started = (callback: Callback): String mutates counter => {
+	let texts = ["s0", "s1"]
+	mutable result = ""
+	for index in 0..2 {
+		let task = start callback(counter, texts[index])
+		console.log("started")
+		result = "{result}{await task} "
+	}
+	result
+}
+
+export async function = () => {
+	console.log(await immediate(describe))
+	console.log(await immediate(quick))
+	console.log(await started(describe))
+	console.log(await started(quick))
+	console.log("end")
+}

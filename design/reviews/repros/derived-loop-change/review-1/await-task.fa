@@ -1,0 +1,16 @@
+-- another task changes what the derived value reads while the loop awaits
+state names = ["a long enough name to live on the heap", "another long enough name on the heap"]
+derived kept = names.filter((name) => name.length > 3)
+async function change = () mutates names => {
+	names.clear()
+	names.push("a replacement long enough to live on the heap")
+}
+export async function = () => {
+	let task = start change()
+	for name in kept {
+		await std.time.sleep(1)
+		console.log("kept {kept.length}")
+		console.log("length {name.length} {name}")
+	}
+	await task
+}

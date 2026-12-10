@@ -1,0 +1,71 @@
+-- review 1 of js-detached-leftovers: an argument that throws after others
+-- were taken: several taken, a variadic, a spread, named arguments, defaults,
+-- a local moved in, a receiver with arguments
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+	async function join = (self, other: Resource, last: Resource): Void => {
+		await Task.yield()
+		console.log("join", self.value, other.value, last.value)
+	}
+}
+type Failed = Errors { No }
+function make = (value: Integer): Resource throws Failed => {
+	if value <= 0 { throw Failed.No }
+	Resource { value }
+}
+function count = (value: Integer): Integer throws Failed => {
+	if value <= 0 { throw Failed.No }
+	value
+}
+async function triple = (first: Resource, second: Resource, third: Resource): Void => {
+	await Task.yield()
+	console.log("triple", first.value, second.value, third.value)
+}
+async function many = (...values: Resource): Void => {
+	await Task.yield()
+	console.log("many", values.length)
+}
+async function defaults = (first: Resource, second: Resource = Resource { value = 90 }, third: Integer = 0): Void => {
+	await Task.yield()
+	console.log("defaults", first.value, second.value, third)
+}
+function last = (): Void throws Failed => {
+	start triple(Resource { value = 1 }, Resource { value = 2 }, try make(0))
+}
+function middle = (): Void throws Failed => {
+	start triple(Resource { value = 3 }, try make(0), Resource { value = 4 })
+}
+function variadic = (): Void throws Failed => {
+	start many(Resource { value = 5 }, Resource { value = 6 }, try make(0))
+}
+function named = (): Void throws Failed => {
+	start triple(third = Resource { value = 7 }, second = Resource { value = 8 }, first = try make(0))
+}
+function defaulted = (): Void throws Failed => {
+	start defaults(Resource { value = 9 }, third = try count(0))
+}
+function moved = (): Void throws Failed => {
+	let local = Resource { value = 10 }
+	let other = Resource { value = 11 }
+	start triple(local, Resource { value = 12 }, try make(0))
+	console.log("unreachable", other.value)
+}
+function receiver = (): Void throws Failed => {
+	start Resource { value = 13 }.join(Resource { value = 14 }, try make(0))
+}
+function succeeded = (): Void throws Failed => {
+	start triple(try make(15), try make(16), try make(17))
+	start many(try make(18), try make(19))
+	start defaults(try make(20), third = try count(21))
+}
+last() catch _error => console.log("last failed")
+middle() catch _error => console.log("middle failed")
+variadic() catch _error => console.log("variadic failed")
+named() catch _error => console.log("named failed")
+defaulted() catch _error => console.log("defaulted failed")
+moved() catch _error => console.log("moved failed")
+receiver() catch _error => console.log("receiver failed")
+succeeded() catch _error => console.log("succeeded failed")
+for _ in 0..4 { await Task.yield() }
+console.log("end")

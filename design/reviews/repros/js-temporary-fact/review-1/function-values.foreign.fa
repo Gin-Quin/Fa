@@ -1,0 +1,34 @@
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+	function describe = (self): Integer => self.value
+}
+function make = (number: Integer): Resource => Resource { value = number }
+function give = (number: Integer): Resource? => if number > 0 { Resource { value = number } } else { none }
+function show = (resource: Resource): Integer => resource.value
+function showOptional = (resource: Resource?): Integer => resource?.value ?? 0
+type Maker = { build: (Integer) => Resource, function create = (self, number: Integer): Resource => make(number + 100) }
+function generic = <Item>(item: Item): Item => item
+function build = <Item>(maker: (Integer) => Item, number: Integer): Item => maker(number)
+function run = () => {
+	let maker = make
+	console.log("value call", show(maker(1)))
+	console.log("after value call")
+	let holder = Maker { build = make }
+	console.log("field call", show(holder.build(2)))
+	console.log("after field call")
+	console.log("method", show(holder.create(3)))
+	console.log("after method")
+	console.log("generic call", show(build<Resource>(make, 4)))
+	console.log("after generic call")
+	console.log("inferred", build((number) => make(number), 5).value)
+	console.log("after inferred")
+	console.log("lambda", show(((number: Integer) => make(number))(6)))
+	console.log("after lambda")
+	when maker(7) is {
+		Resource as resource => console.log("subject", resource.value)
+	}
+	console.log("end")
+}
+run()
+console.log("after run")

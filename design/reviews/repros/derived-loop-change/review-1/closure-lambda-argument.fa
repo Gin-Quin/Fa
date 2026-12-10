@@ -1,0 +1,18 @@
+-- the loop inside a lambda given to a function, local reactive values
+function twice = (action: () => None) => {
+	action()
+	action()
+}
+export function = () => {
+	state values = ["a long enough name to live on the heap", "another long enough name on the heap"]
+	derived short = values.filter((value) => value.length > 3)
+	twice(() => {
+		for value in short {
+			values.clear()
+			values.push("a replacement long enough to live on the heap")
+			console.log("short {short.length}")
+			console.log("length {value.length} {value}")
+		}
+		none
+	})
+}

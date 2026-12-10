@@ -1,0 +1,21 @@
+-- Natively: inner 9, drop 9, inner 9, drop 9, ...; Bun: inner 9, inner 9, drop 9, drop 9
+-- (the statement of an awaited call ends a microtask after the callee
+-- returned, after the other tasks resumed in the same turn)
+type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+async function inner = (resource: Resource): Void => {
+	await Task.yield()
+	console.log("inner", resource.value)
+}
+async function outer = (): Void => {
+	await inner(Resource { value = 9 })
+	console.log("outer")
+}
+function begin = () => {
+	start outer()
+	start outer()
+}
+begin()
+await Task.yield()
+await Task.yield()
+await Task.yield()
+console.log("end")

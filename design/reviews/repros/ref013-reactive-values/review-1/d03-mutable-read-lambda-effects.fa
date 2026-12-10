@@ -1,0 +1,17 @@
+-- twin: the callee reads the `state` value itself (as a `mutable` one on the base)
+type Fill = (list: Array<String>) => Void
+mutable names = ["a long enough name to live on the heap", "second"]
+function fill = (action: Fill) => {
+	mutable local: Array<String> = []
+	action(local)
+	console.log("{names.length} {local.length}")
+}
+function caller = () => {
+	fill((list) => { list.push("x") })
+}
+export function = () => {
+	caller()
+	for name in names {
+		fill((list) => { list.push(name) })
+	}
+}

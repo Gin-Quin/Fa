@@ -1,0 +1,62 @@
+-- The branch's back-edge rule (another task's flush may run the `watch`
+-- blocks while this one yields at a loop back-edge of async code), with
+-- integrate/u's references and iterations instead of a narrowing.
+use { sleep } = std.time
+
+state trigger = 0
+
+-- the fact: refused by the branch (its fixture `acrossLoop`)
+async function fact = () => {
+	state values = [1, 2]
+	watch { if trigger > 1 { values.clear() } }
+	if values.length < 2 {
+		return
+	}
+	for round in 0..3 {
+		console.log("{round} {values[0]}")
+	}
+}
+
+-- the reference: the same block clears what `first` designates
+async function reference = () => {
+	state values = ["a long enough name to live on the heap", "second"]
+	watch { if trigger > 1 { values.clear() } }
+	if values.length < 2 {
+		return
+	}
+	use first = values[0]
+	for round in 0..3 {
+		console.log("{round} {first.length}")
+	}
+}
+
+-- the iteration: the same block changes the collection iterated
+async function iteration = () => {
+	state values = ["a long enough name to live on the heap", "second"]
+	watch { if trigger > 1 { values.push("more") } }
+	for value in values {
+		console.log("{value.length}")
+	}
+}
+
+-- with an await in the loop, both are refused (integrate/u)
+async function referenceAwait = () => {
+	state values = ["a long enough name to live on the heap", "second"]
+	watch { if trigger > 1 { values.clear() } }
+	if values.length < 2 {
+		return
+	}
+	use first = values[0]
+	for round in 0..3 {
+		await sleep(1)
+		console.log("{round} {first.length}")
+	}
+}
+async function iterationAwait = () => {
+	state values = ["a long enough name to live on the heap", "second"]
+	watch { if trigger > 1 { values.push("more") } }
+	for value in values {
+		await sleep(1)
+		console.log("{value.length}")
+	}
+}

@@ -1,0 +1,17 @@
+-- a started block awaiting a call through a function value, handed back
+type Handler = async (count: Integer) => String
+function make = (label: String): Handler =>
+	async (count) => {
+		await Task.yield()
+		"{label}{count}"
+	}
+async function launch = (callback: Handler): Task<String> => {
+	await Task.yield()
+	start do { await callback(5) }
+}
+async function main = (): String => {
+	let task = await launch(make("m{1}"))
+	let noise = ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa{7}", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb{7}"]
+	"{noise.length} {await task}"
+}
+console.log(await main())

@@ -1,0 +1,14 @@
+-- twin of closure-local.fa: the loop walks the captured plain collection
+export function = () => {
+	mutable values = ["a long enough name to live on the heap", "another long enough name on the heap"]
+	function go = () => {
+		mutable round = 0
+		for value in values {
+			values.clear()
+			values.push("a replacement long enough to live on the heap {round}")
+			round += 1
+			console.log("length {value.length} {value}")
+		}
+	}
+	go()
+}

@@ -1,0 +1,9 @@
+type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+type Holder = { resource: Resource, count: Integer }
+function show = (holder: Holder): Integer => holder.resource.value + holder.count
+function total = (resources: Array<Resource>): Integer => resources.length
+let numbers = [1, 2]
+console.log("reduce", show(numbers.reduce((holder, number) => Holder { resource = Resource { value = holder.resource.value + number }, count = holder.count + 1 }, Holder { resource = Resource { value = 10 }, count = 0 })))
+console.log("iterator reduce", numbers.values().reduce((holder, number) => Holder { resource = Resource { value = holder.resource.value + number }, count = 0 }, Holder { resource = Resource { value = 20 }, count = 0 }).resource.value)
+console.log("map", total(numbers.map((number) => Resource { value = number + 30 })))
+console.log("end")

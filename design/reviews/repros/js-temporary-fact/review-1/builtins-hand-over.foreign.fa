@@ -1,0 +1,27 @@
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+	function describe = (self): Integer => self.value
+}
+function make = (number: Integer): Resource => Resource { value = number }
+function give = (number: Integer): Resource? => if number > 0 { Resource { value = number } } else { none }
+function show = (resource: Resource): Integer => resource.value
+function showOptional = (resource: Resource?): Integer => resource?.value ?? 0
+function run = () => {
+	mutable items = [make(1), make(2), make(3)]
+	console.log("pop", items.pop()?.value ?? 0)
+	console.log("after pop")
+	console.log("take", items.take(0).value)
+	console.log("after take")
+	console.log("pop argument", showOptional(items.pop()))
+	console.log("after pop argument")
+	console.log("array map", [1, 2].map((number) => make(number + 20)).length)
+	console.log("after array map")
+	console.log("toArray", [1, 2].values().map((number) => make(number + 30)).toArray().length)
+	console.log("after toArray")
+	console.log("find", [1, 2].values().map((number) => make(number + 40)).find((resource) => resource.value > 41)?.value ?? 0)
+	console.log("after find")
+	console.log("end")
+}
+run()
+console.log("after run")

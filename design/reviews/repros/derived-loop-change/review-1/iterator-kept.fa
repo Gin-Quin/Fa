@@ -1,0 +1,12 @@
+-- an iterator into a derived value used after a change of what it reads
+state names = ["a long enough name to live on the heap", "another long enough name on the heap"]
+derived kept = names.filter((name) => name.length > 3)
+export function = () => {
+	mutable iterator = kept.values()
+	names.clear()
+	names.push("a replacement long enough to live on the heap")
+	console.log("kept {kept.length}")
+	for name in iterator {
+		console.log("length {name.length} {name}")
+	}
+}

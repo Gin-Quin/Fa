@@ -1,0 +1,17 @@
+type Reader = { read: () => Integer }
+function nested = (values: Array<Integer>): Array<Reader> mutates values => {
+	mutable readers: Array<Reader> = []
+	for value in values {
+		readers.push(Reader { read = () => {
+			function bump = (): Integer => {
+				value += 1
+				value
+			}
+			let other: Type<bump()> = 3
+			other
+		} })
+	}
+	readers
+}
+let readers = nested([1, 2])
+console.log(readers[0].read())

@@ -1,0 +1,61 @@
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+	function describe = (self): Integer => self.value
+}
+function make = (number: Integer): Resource => Resource { value = number }
+function give = (number: Integer): Resource? => if number > 0 { Resource { value = number } } else { none }
+function show = (resource: Resource): Integer => resource.value
+function showOptional = (resource: Resource?): Integer => resource?.value ?? 0
+type Box = { resource: Resource, count: Integer }
+function makeBox = (number: Integer): Box => Box { resource = make(number), count = number }
+function viaReturn = (number: Integer): Integer => {
+	console.log("in return")
+	return give(number)?.value ?? 0
+}
+function viaReturnWhen = (number: Integer): Integer => {
+	console.log("in return when")
+	return when give(number) is {
+		Resource as resource => resource.value
+		else => 0
+	}
+}
+function viaLast = (number: Integer): Integer => {
+	console.log("in last")
+	when give(number) is {
+		Resource as resource => resource.value
+		else => 0
+	}
+}
+function run = () => {
+	if (give(1)?.value ?? 0) > 0 {
+		console.log("then optional")
+	}
+	console.log("after if optional")
+	if show(make(2)) > 0 {
+		console.log("then argument")
+	} else {
+		console.log("else argument")
+	}
+	console.log("after if argument")
+	if make(3).value > 0 { console.log("then access") }
+	console.log("after if access")
+	if when give(4) is { Resource as resource => resource.value > 0, else => false } {
+		console.log("then when")
+	}
+	console.log("after if when")
+	console.log("return", viaReturn(5))
+	console.log("return when", viaReturnWhen(6))
+	console.log("last", viaLast(7))
+	mutable total = 0
+	total += when give(8) is { Resource as resource => resource.value, else => 0 }
+	console.log("assigned", total)
+	mutable box = makeBox(9)
+	box.count = give(10)?.value ?? 0
+	console.log("field assigned", box.count)
+	let { count } = makeBox(11)
+	console.log("destructured", count)
+	console.log("end")
+}
+run()
+console.log("after run")

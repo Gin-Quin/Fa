@@ -1,0 +1,28 @@
+async function upload = (scores: Array<Integer>): Integer => {
+	await Task.yield()
+	scores.length
+}
+function spawn = (values: Array<Integer>): Task<Integer> => start upload(values)
+
+function identity = <Item>(value: Item): Item => value
+function applyTwice = <Item>(transform: <Value>(value: Value) => Value, value: Item): Item => transform(transform(value))
+type Sink = { store: (task: Task<Integer>) => Void, name: String }
+-- every marked line must be refused
+function giveField = (sink: Sink): Void => {
+	let local = [1]
+	sink.store(start upload(local))        -- CONC018
+}
+function giveNamed = (sink: Sink): Void => {
+	let local = [1]
+	let task = start upload(local)
+	sink.store(task)                       -- CONC018
+}
+function giveCollection = (store: (tasks: Array<Task<Integer>>) => Void): Void => {
+	let local = [1]
+	store([start upload(local)])           -- CONC018
+}
+function giveGeneric = <Item>(store: (item: Item) => Void, item: Item): Void => store(item)
+async function throughGeneric = (store: (task: Task<Integer>) => Void) => {
+	let local = [1]
+	giveGeneric(store, start upload(local))    -- CONC018
+}

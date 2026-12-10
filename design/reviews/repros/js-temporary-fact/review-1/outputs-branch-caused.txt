@@ -1,0 +1,104 @@
+== declaration-form-1.foreign.fa: DIFFER (base bun third)
+-- head bun
+drop 5
+                            ^
+ReferenceError: count is not defined
+
+-- native
+drop 5
+count 5 true
+after run
+-- base bun
+count 5 true
+after run
+== optional-field-move-out.foreign.fa: SAME 0 errors
+== stale-temporary-reference.foreign.fa: DIFFER (base bun third)
+-- head bun
+drop 1
+drop 2
+drop 3
+round 0
+drop 1
+drop 2
+drop 3
+round 1
+drop 1
+drop 2
+drop 3
+round 2
+end 4
+after run
+-- native
+drop 1
+drop 2
+drop 3
+round 0
+round 1
+round 2
+end 4
+after run
+-- base bun
+drop 1
+drop 2
+round 0
+drop 1
+drop 2
+round 1
+drop 1
+drop 2
+round 2
+end 4
+after run
+== builtin-map-forms.foreign.fa: DIFFER (base bun third)
+-- head bun
+set map length 1
+after set map length
+set map argument 1
+after set map argument
+set map loop 31
+after set map loop
+pool map length 1
+after pool map length
+array map argument 1
+drop 51
+end
+after run
+-- native
+set map length 1
+drop 11
+after set map length
+set map argument 1
+drop 21
+after set map argument
+set map loop 31
+drop 31
+after set map loop
+pool map length 1
+drop 47
+after pool map length
+array map argument 1
+drop 51
+end
+after run
+-- base bun
+set map length 1
+drop 11
+after set map length
+set map argument 1
+after set map argument
+set map loop 31
+after set map loop
+pool map length 1
+drop 47
+after pool map length
+array map argument 1
+drop 51
+end
+after run
+== optional-field-move-out.foreign.fa: SAME 0 errors
+drop 1
+drop 101
+moved optional field 1
+end
+drop 1
+after run

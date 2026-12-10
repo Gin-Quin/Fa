@@ -1,0 +1,13 @@
+state first = 1
+state second = 1
+watch { console.log("first {first}") }
+watch { console.log("second {second}") }
+function pick = (flag: Boolean) mutates first, second => {
+	mutable use chosen = first
+	if flag { reuse chosen = second }
+	chosen += 8
+}
+pick(true)
+console.log("mid {first} {second}")
+pick(false)
+console.log("done {first} {second}")

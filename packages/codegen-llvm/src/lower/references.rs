@@ -627,6 +627,11 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		}
 		// a view of another object type: its fields, written back after; or a
 		// borrowed optional the analysis narrowed to its value
+		let objects = matches!((place.repr, repr), (Repr::Object(_), Repr::Object(_)));
+		if !borrowed && !objects && place.repr != Repr::Optional(Scalar::Union) {
+			let what = "changing a value through a parameter of a wider type";
+			return Err(self.unsupported(node.unwrap_or(call).index(), what));
+		}
 		let view = self.alloca(repr, "view")?;
 		let value = self.load(place)?;
 		let value = match (value.repr, repr) {

@@ -1,0 +1,31 @@
+-- A member given to a `mutates` parameter, or variadic item, of a union or an
+-- optional type: Bun changes it; native refuses the call (design/todo.md)
+type Lists = { text: Array<Integer>, other: Array<Integer> }
+type Other = { name: String }
+function make = (): Lists => Lists { text = [1], other = [2] }
+function changeOptional = (item: Lists?) mutates item => {
+	if item is Lists {
+		item.text = [7, 8]
+		item.other.push(5)
+	}
+}
+function changeUnion = (...all: Lists | Other) mutates all => {
+	for item in all {
+		when item is {
+			Lists => {
+				item.text = [7, 8]
+				item.other.push(5)
+			}
+			Other => {
+				item.name = "changed"
+			}
+		}
+	}
+}
+mutable lists = make()
+mutable other = Other { name = "other" }
+mutable union: Lists | Other = make()
+changeOptional(lists)
+changeUnion(lists, other, union, make())
+console.log(lists, other, union)
+-- prints: { text = [7, 8], other = [2, 5, 5] } { name = "changed" } { text = [7, 8], other = [2, 5] }

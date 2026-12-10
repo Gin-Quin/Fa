@@ -594,3 +594,12 @@ Validated on `integrate/z` in the spare bench: 1,675 passed, 0 failed, 9 ignored
 - The validation failed twice on the load, not on the code: `fa develop`'s test read a watched file while `fs::write` had truncated it (the tests now write through a rename), and a fixture's 20 ms margin against a 2 ms sender (200 ms now); both binaries then passed.
 
 Validated on `integrate/aa` in the spare bench: 1,673 passed, 2 failed (the two above), then `workspaces` 22/22 and `programs` 15/15 with the fixes; boundary, no-LLVM check, website green.
+
+## 2026-12-10, afternoon — Wave L: `integrate/ab` (the cleanup audit 2026-12-10b and two landings)
+
+- **Cleanup audit 2026-12-10b** (records; report `fa-lead/reports/cleanup-2026-12-10b.md`): the formatter's corpus test read the template's files in every bench (`#[path]` roots now touched); the validation script ignored a failed step (G8: it now fails, and builds `fa-parser` before the website); proposals A7 (a matrix of calls and started tasks), A8, A5, R7, G7 queued. Its G4 (untrimmed drives) was closed by the owner: the drives are trimmed.
+- **Native detached starts**: a `String` reference given to a detached call is destroyed once; a started local function's environment is released by its starter.
+- **Unknown code, task 2 (decided by Fable)**: a value whose type holds a function is unknown code to a call that changes a place not proved local (`holds_function`, `proved_local`, `runs_given` in `check/effects.rs`); 10 programs newly refused (3 true positives, 7 fixtures rewritten), above its size limit (+50 for +30) with the reviewer's agreement.
+- A fixture's millisecond timers (`detached-block-calls-local-function.fa`) given a margin for a loaded machine.
+
+Validated on `integrate/ab` in the spare bench: 1,675 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green (13 minutes), the first validation with the script that fails on a failed step.

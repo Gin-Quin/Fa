@@ -1,0 +1,17 @@
+type Lists = { text: Array<Integer>, other: Array<Integer> }
+type Named = { text: Array<Integer>, other: Array<Integer>, name: String }
+
+async function later = (item: Lists): Integer mutates item => {
+	item.text = [1, 2]
+	await Task.yield()
+	item.other = [3, 4, 5]
+	item.text.length + item.other.length
+}
+export async function = () => {
+	mutable named = Named { text = [], other = [], name = "drop" }
+	if true {
+		let task = start later(named)
+		await Task.yield()
+	}
+	console.log("drop", named.text.length, named.other.length)
+}

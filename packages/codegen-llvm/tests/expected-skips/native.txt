@@ -21,5 +21,6 @@ analyzer/tests/cases/value-semantics/ownership-union-moves.fa: line 8: storing t
 analyzer/tests/cases/types/3.11-generics/gn-union-parameter-nested-result-built.fa: line 6: a generic type outside an instance is not supported by the native backend yet (a generic union built in generic code, design/todo.md)
 analyzer/tests/cases/types/3.11-generics/gn-union-parameter-top-level.fa: line 6: a generic type outside an instance is not supported by the native backend yet (a generic union built in generic code, design/todo.md)
 cli/tests/programs/reduce-generic-accumulator.foreign.fa: runtime: a generic `reduce` destroys an accumulator its callback owns (design/todo.md, "a generic `reduce` accumulator natively")
+cli/tests/programs/started-wider-object.fa: line 18: a started call changing a copy of its argument (a wider object or a columnar element) is not supported by the native backend yet
 cli/tests/programs/union-is-array.fa: line 10: storing this value in a union is not supported by the native backend yet (an `Array<Integer>` in `Float | String | Boolean | Array<Integer> | Point`; js-union-is checks JavaScript and compile time)
 cli/tests/programs/union-is-enumeration.fa: line 6: storing this value in a union is not supported by the native backend yet (an enumeration member in `Color | Boolean | String`; js-union-is checks JavaScript and compile time)

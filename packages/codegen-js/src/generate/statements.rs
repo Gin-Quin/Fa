@@ -245,8 +245,11 @@ impl Generator<'_> {
 					self.out.line(format!("{unlock}({});", value.text));
 					return;
 				}
-				// a new value holding a resource, discarded: dropped (resources.rs)
-				if fresh && let Some(drop) = self.drop_function(ty) {
+				// a temporary holding a resource or a task, discarded: dropped
+				// (resources.rs); a `start` statement is detached, not one
+				if self.is_temporary(n)
+					&& let Some(drop) = self.owned_drop(ty)
+				{
 					self.out.line(format!("{drop}({});", value.text));
 					return;
 				}

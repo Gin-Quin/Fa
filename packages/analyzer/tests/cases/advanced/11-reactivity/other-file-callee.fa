@@ -1,0 +1,61 @@
+-- a function of another file given a `state` value notifies its observers
+-- and follows it, as the same function declared in the caller's file does:
+-- a `mutates self` method, a method of a generic type, a function, and a
+-- function whose `derived` value reads its parameter (compiled per unit too)
+-- require-split: true
+-- file: application/main.fa
+async function notifies = (): String => {
+	state bag = Bag { items = [1] }
+	state box = Box<String> { items = [] }
+	state list = [1]
+	watch { console.log("bag {bag.size()}") }
+	watch { console.log("box {box.items.length}") }
+	watch { console.log("list {list.length}") }
+	bag.add(5)
+	await Task.yield()
+	box.put("a")
+	await Task.yield()
+	grow(list)
+	await Task.yield()
+	mutable plain = [1]
+	grow(plain)
+	await Task.yield()
+	"{bag.size()} {box.items.length} {list.length} {plain.length}"
+}
+
+export async function = () => {
+	console.log(await notifies())
+	mutable a = [0]
+	state ra = [0]
+	console.log("after: {readAfter(a)} / {readAfter(ra)}")
+}
+-- file: application/Bag.fa
+export type = {
+	items: Array<Integer>
+
+	function add = (self, extra: Integer): Void mutates self => self.items.push(extra)
+
+	function size = (self): Integer => self.items.length
+}
+-- file: application/Box.fa
+export type<Item> = {
+	items: Array<Item>
+
+	function put = (self, item: Item): Void mutates self => self.items.push(item)
+}
+-- file: application/grow.fa
+export function = (items: Array<Integer>): Void mutates items => items.push(3)
+-- file: application/readAfter.fa
+export function = (value: Array<Integer>): String mutates value => {
+	derived size = value.length
+	value.push(1)
+	"{size}"
+}
+-- prints: bag 1
+-- prints: box 0
+-- prints: list 1
+-- prints: bag 2
+-- prints: box 1
+-- prints: list 2
+-- prints: 2 1 2 2
+-- prints: after: 1 / 2

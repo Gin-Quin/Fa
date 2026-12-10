@@ -1,0 +1,68 @@
+-- A started block reads its own copy of the parameters of its function that
+-- this function only reads: a converted place its caller lent (one view per
+-- call site), or a value in the function's frame, which a block handed back
+-- outlives
+
+async function launch = (text: String?): Task<String> => {
+	await Task.yield()
+	start do {
+		await Task.yield()
+		"{text ?? "none"}"
+	}
+}
+async function views = (): String => {
+	let texts = ["b0", "b1", "b2"]
+	mutable tasks: Array<Task<String>> = []
+	for index in 0..3 {
+		tasks.push(await launch(texts[index]))
+	}
+	"{await tasks.take(0)} {await tasks.take(0)} {await tasks.take(0)}"
+}
+console.log(await views())
+
+-- a number and a function value, given by value
+async function numbered = (
+	number: Integer,
+	shown: (number: Integer) => String,
+): Task<String> => {
+	await Task.yield()
+	start do {
+		await Task.yield()
+		shown(number)
+	}
+}
+async function values = (): String => {
+	function shown = (number: Integer): String => "n{number}"
+	mutable tasks: Array<Task<String>> = []
+	for index in 0..3 {
+		tasks.push(await numbered(index, shown))
+	}
+	let noise = [1, 2, 3, 4, 5, 6, 7, 8]
+	"{await tasks.take(0)} {await tasks.take(0)} {await tasks.take(0)} {noise.length}"
+}
+console.log(await values())
+
+-- a block still changes the parameter its function changes
+type Counter = { label: String, count: Integer }
+async function bump = (counter: Counter, text: String?): Void mutates counter => {
+	let task = start do {
+		await Task.yield()
+		counter.count += (text ?? "").length
+	}
+	await task
+}
+async function changed = (): String => {
+	mutable counter = Counter { label = "c{1}", count = 1 }
+	let texts = ["a{1}", "bb{2}"]
+	mutable result = ""
+	for index in 0..2 {
+		await bump(counter, texts[index])
+		result += "{counter.count};"
+	}
+	result
+}
+console.log(await changed())
+
+-- prints: b0 b1 b2
+-- prints: n0 n1 n2 8
+-- prints: 3;6;

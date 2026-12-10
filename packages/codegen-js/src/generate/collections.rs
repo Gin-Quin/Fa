@@ -280,15 +280,13 @@ impl Generator<'_> {
 			Expr::primary(format!("{target}.{name}({})", rest.join(", ")))
 		};
 		let entries = Expr::constant("true", Prec::Primary);
-		// a map's removals drop the values they remove, `getOrInsert` the
-		// value it doesn't keep (resources.rs)
-		if matches!(path, "Map#clear" | "Map#delete" | "Map#getOrInsert")
+		// a map's removals drop the values they remove (resources.rs)
+		if matches!(path, "Map#clear" | "Map#delete")
 			&& let Some(drop) = self.removed_entry_drop(n)
 		{
 			let (helper, mut rest) = match path {
 				"Map#clear" => ("faDeleteWhere", vec![receiver.text, "() => true".into()]),
-				"Map#delete" => ("faMapDelete", all(&values)),
-				_ => ("faMapGetOrInsert", all(&values)),
+				_ => ("faMapDelete", all(&values)),
 			};
 			rest.push(drop);
 			return js::call(self.helper(helper), &rest);
@@ -315,8 +313,11 @@ impl Generator<'_> {
 				js::call(helper, &all(&values))
 			}
 			"Map#getOrInsert" => {
+				// the value it doesn't keep is dropped (resources.rs)
 				let helper = self.helper("faMapGetOrInsert");
-				js::call(helper, &all(&values))
+				let mut all = all(&values);
+				all.extend(self.removed_entry_drop(n));
+				js::call(helper, &all)
 			}
 			"Set#deleteWhere" | "Map#deleteWhere" => {
 				let helper = self.helper("faDeleteWhere");

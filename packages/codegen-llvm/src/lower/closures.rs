@@ -316,9 +316,10 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			saved.push((symbol, self.slots.insert(symbol, slot)));
 		}
 		let first = captures.len() as u32 + 2;
-		let sources = match by_reference {
-			true => self.captured_sources(captures),
-			false => Vec::new(),
+		let sources = if by_reference {
+			self.captured_sources(captures)
+		} else {
+			Vec::new()
 		};
 		for (index, symbol) in sources.into_iter().enumerate() {
 			let field =

@@ -4,6 +4,8 @@ version = "0.1.0"
 authors = ["Matthieu Gindre 'Gin Quin' <gin.the.quin@gmail.com>"]
 edition = "2024"
 description = "Proof of concept of Fa's LLVM backend (native and wasm32)"
+# The light tests are the modules of `tests/main.rs` (one executable to link).
+autotests = false
 
 # inkwell is always a dependency, but it never links LLVM by itself
 # (`no-llvm-linking` and `disable-alltargets-init`): `build.rs` links
@@ -28,3 +30,12 @@ rustc-hash = "2"
 
 [dev-dependencies]
 fa-codegen-js = { path = "../codegen-js" }
+
+[[test]]
+name = "main"
+
+[[test]]
+name = "programs"
+
+[[test]]
+name = "both_levels"

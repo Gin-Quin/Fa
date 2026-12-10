@@ -9,10 +9,6 @@ fn llvm_tests_are_skipped_without_llvm() {
 }
 
 #[cfg(fa_llvm)]
-#[path = "../../analyzer/tests/support/workers.rs"]
-mod workers;
-
-#[cfg(fa_llvm)]
 #[path = "support/long_turns.rs"]
 mod long_turns;
 
@@ -28,7 +24,7 @@ mod with_llvm {
 	use fa_codegen_llvm::{OptLevel, Options, Target, compile_file, run};
 
 	use super::long_turns::stderr_is_expected;
-	use super::workers;
+	use crate::workers;
 
 	fn directory() -> PathBuf {
 		Path::new(env!("CARGO_TARGET_TMPDIR")).join("inline-array-matrix")
@@ -116,7 +112,11 @@ mod with_llvm {
 		let log = path.with_extension(format!("{}-{level}.log", target.name()));
 		let output = fs::File::create(&log).unwrap();
 		let mut child = Command::new(std::env::current_exe().unwrap())
-			.args(["--exact", "with_llvm::matrix_case", "--nocapture"])
+			.args([
+				"--exact",
+				"inline_array_matrix::with_llvm::matrix_case",
+				"--nocapture",
+			])
 			.env("FA_INLINE_MATRIX_FILE", path)
 			.env("FA_INLINE_MATRIX_TARGET", target.name())
 			.env("FA_INLINE_MATRIX_OPT", level)

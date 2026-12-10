@@ -220,7 +220,7 @@ console.log(p.x, t.a, q.a, c.weight, b.a, s, w, g)
 		let child = Command::new(std::env::current_exe().expect("the test binary"))
 			.args([
 				"--exact",
-				"with_llvm::structs_by_value_follow_aapcs64",
+				"abi::with_llvm::structs_by_value_follow_aapcs64",
 				"--nocapture",
 			])
 			.env("FA_ABI_CHILD", "1")
@@ -265,7 +265,7 @@ console.log(p.x, t.a, q.a, c.weight, b.a, s, w, g)
 		let child = Command::new(std::env::current_exe().expect("the test binary"))
 			.args([
 				"--exact",
-				"with_llvm::aarch64_freestanding_links_its_startup_and_recursive_runtime",
+				"abi::with_llvm::aarch64_freestanding_links_its_startup_and_recursive_runtime",
 				"--nocapture",
 			])
 			.env("FA_ABI_CHILD", "1")

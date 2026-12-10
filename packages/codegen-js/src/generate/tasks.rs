@@ -1104,7 +1104,7 @@ impl Generator<'_> {
 			Some(block) => {
 				// the module-level values (the top level's too) are read, not
 				// copied: they are not captured (`concurrency.md`, tasks)
-				let symbols: Vec<SymbolId> = info
+				let symbols: Vec<fa_analyzer::ids::SymbolId> = info
 					.as_ref()
 					.filter(|info| info.detached)
 					.into_iter()
@@ -1113,8 +1113,7 @@ impl Generator<'_> {
 					.filter_map(|&(node, _)| self.analysis.symbols.symbol_of_decl(node))
 					.collect();
 				let saved = self.copy_values(&symbols, true);
-				let functions = self.functions_reading(block, &symbols);
-				let task = self.start_block(n, block, &functions);
+				let task = self.start_block(n, block, &self.functions_reading(block, &symbols));
 				self.restore_captures(saved);
 				task
 			}
@@ -1208,13 +1207,13 @@ impl Generator<'_> {
 		js::call(helper, &[body])
 	}
 
-	/// `start do { … }`.
-	/// The local functions a detached block calls, directly or through one
-	/// another, that read its copies `copied` where they are declared:
-	/// declared again in its task, they read the copies, as natively.
+	/// The local functions declared outside a detached block that it calls (through one another
+	/// too) and that read its copies `copied`: declared again in its task, they read the copies.
 	fn functions_reading(&self, block: NodeId, copied: &[SymbolId]) -> Vec<NodeId> {
+		if copied.is_empty() {
+			return Vec::new();
+		}
 		let span = self.tree.span(block.index());
-		let inside = span.start..span.end;
 		let mut found = Vec::new();
 		let mut pending = vec![block];
 		while let Some(node) = pending.pop() {
@@ -1226,7 +1225,7 @@ impl Generator<'_> {
 			if let Some(info) = self.analysis.function(declaration)
 				&& !self.analysis.escapes.contains(&info.lambda)
 				&& info.captures.iter().any(|capture| copied.contains(capture))
-				&& !inside.contains(&self.tree.span(declaration.index()).start)
+				&& !(span.start..span.end).contains(&self.tree.span(declaration.index()).start)
 				&& !found.contains(&declaration)
 			{
 				found.push(declaration);
@@ -1236,8 +1235,7 @@ impl Generator<'_> {
 		found
 	}
 
-	/// The task of a `start do` block, which declares again the local
-	/// `functions` reading its copies.
+	/// `start do { … }`.
 	fn start_block(&mut self, n: NodeId, block: NodeId, functions: &[NodeId]) -> Expr {
 		match self.mode() {
 			Mode::Async { .. } => {

@@ -2672,9 +2672,15 @@ impl<'a> Lowerer<'a> {
 		arguments: &[Argument],
 		callee: Option<NodeId>,
 	) -> (Vec<Arg>, Vec<Expr>) {
-		let sig = callee.and_then(|callee| match self.types().kind(self.a.type_of(callee)) {
-			TypeKind::Function(sig) => Some(self.types().sig(sig)),
-			_ => None,
+		// the callee of `?.` is an optional function
+		let sig = callee.and_then(|callee| {
+			let ty = self.a.type_of(callee);
+			self.types().union_members(&ty).iter().find_map(|&member| {
+				match self.types().kind(member) {
+					TypeKind::Function(sig) => Some(self.types().sig(sig)),
+					_ => None,
+				}
+			})
 		});
 		let references: Vec<bool> = sig
 			.map(|sig| {

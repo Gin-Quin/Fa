@@ -3,6 +3,15 @@
 -- call throws (design/decisions.md, "variadic-mutates-leftovers")
 type Counter = { count: Integer }
 type Stop = Errors { stopped }
+type Holder = {
+	step: Integer,
+	function bump = (self, ...values: Counter): Integer mutates values => {
+		for value in values {
+			value.count += self.step
+		}
+		values.length
+	}
+}
 function bump = (...values: Counter): Integer mutates values => {
 	for value in values {
 		value.count += 1
@@ -43,3 +52,14 @@ function stopped = (): String => {
 }
 static stoppedValue = @stopped()
 console.log(stoppedValue, stopped()) -- prints: 0: 2 0: 2
+
+function chained = (): String => {
+	mutable first = Counter { count = 1 }
+	let holder: Holder? = Holder { step = 5 }
+	let missing: Holder? = none
+	let bumped = holder?.bump(first)
+	let skipped = missing?.bump(first)
+	"{bumped} {skipped}: {first.count}"
+}
+static chainedValue = @chained()
+console.log(chainedValue, chained()) -- prints: 1 none: 6 1 none: 6

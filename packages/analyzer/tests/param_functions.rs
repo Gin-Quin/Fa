@@ -26,8 +26,8 @@ fn a_parameter_knows_the_function_a_call_names() {
 		"{:?}",
 		analysis.diagnostics
 	);
-	let function_of = |name: &str| {
-		let symbol = (0..analysis.symbols.symbol_count())
+	let symbol_named = |name: &str| {
+		(0..analysis.symbols.symbol_count())
 			.map(fa_analyzer::ids::SymbolId::new)
 			.find(|&symbol| {
 				session
@@ -36,9 +36,11 @@ fn a_parameter_knows_the_function_a_call_names() {
 					.resolve(analysis.symbols.symbol(symbol).name)
 					== name
 			})
-			.unwrap_or_else(|| panic!("a symbol `{name}`"));
+			.unwrap_or_else(|| panic!("a symbol `{name}`"))
+	};
+	let function_of = |name: &str| {
 		analysis
-			.param_function(symbol)
+			.param_function(symbol_named(name))
 			.unwrap_or_else(|| panic!("the function of `{name}`"))
 	};
 	let called: Vec<_> = analysis
@@ -49,14 +51,21 @@ fn a_parameter_knows_the_function_a_call_names() {
 			_ => None,
 		})
 		.collect();
-	for name in ["action", "value", "self", "step", "start", "offset"] {
-		let function = function_of(name);
+	for (parameter, function) in [
+		("action", "apply"),
+		("value", "double"),
+		("self", "add"),
+		("step", "add"),
+		("start", "outer"),
+		("offset", "inner"),
+	] {
+		let declaration = analysis.symbols.symbol(symbol_named(function)).decl_node;
+		assert_eq!(function_of(parameter), declaration, "`{parameter}`");
 		assert!(
-			called.contains(&function),
-			"`{name}`: {function:?} is not called"
+			called.contains(&declaration),
+			"`{function}` is not called by its declaration"
 		);
 	}
-	assert_eq!(function_of("self"), function_of("step"));
 	let lambda = function_of("number");
 	let info = analysis.function(lambda).expect("the lambda's information");
 	assert_eq!((info.declaration, info.lambda), (None, lambda));

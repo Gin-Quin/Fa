@@ -340,7 +340,8 @@ impl<'a> ProofFile<'a> {
 			.collect()
 	}
 
-	/// The `function` node a parameter belongs to (`None`: a lambda's).
+	/// The `function` node a parameter belongs to (`None`: a lambda's or an
+	/// exported function's).
 	pub(crate) fn function_of_param(&self, symbol: SymbolId) -> Option<NodeId> {
 		let function = self.analysis.param_function(symbol)?;
 		matches!(self.view(function), View::Function { .. }).then_some(function)

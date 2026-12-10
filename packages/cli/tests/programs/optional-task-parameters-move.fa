@@ -1,0 +1,78 @@
+-- An optional task given to a function that consumes it is the callee's, as
+-- a task is (native-optional-task-moves): cancelled when the function
+-- returns unless moved on; narrowed and returned, it keeps its task; as an
+-- optional object holding a task does
+use { sleep } = std.time
+
+async function work = (label: String): String => {
+	console.log("ran {label}")
+	label
+}
+
+async function optional = (task: Task<String>?): String => {
+	if task is none {
+		return "none"
+	}
+	"given"
+}
+
+async function plain = (_task: Task<String>): String => "plain"
+
+function unwrap = (task: Task<String>?): Task<String>? => {
+	if task is none {
+		return none
+	}
+	task
+}
+
+type Holder = { task: Task<String>, count: Integer }
+
+async function optionalHolder = (holder: Holder?): String => {
+	if holder is none {
+		return "none"
+	}
+	"given holder"
+}
+
+function unwrapHolder = (holder: Holder?): Holder? => {
+	if holder is none {
+		return none
+	}
+	holder
+}
+
+async function main = () => {
+	let waiting: Task<String>? = start work("optional local")
+	console.log(await optional(waiting))
+	console.log(await optional(start work("optional start")))
+	let local = start work("plain local")
+	console.log(await plain(local))
+	console.log(await optional(none))
+	let held: Holder? = Holder { task = start work("holder local"), count = 1 }
+	console.log(await optionalHolder(held))
+	-- a task still running would print here, before the timer ends
+	await sleep(5)
+	let kept = unwrap(start work("returned"))
+	if kept is not none {
+		console.log(await kept catch _ => "cancelled")
+	}
+	console.log(unwrap(none) is none)
+	let keptHolder = unwrapHolder(Holder { task = start work("holder"), count = 2 })
+	if keptHolder is not none {
+		console.log(await keptHolder.task catch _ => "cancelled")
+	}
+	console.log("end")
+}
+
+await main()
+-- prints: given
+-- prints: given
+-- prints: plain
+-- prints: none
+-- prints: given holder
+-- prints: ran returned
+-- prints: returned
+-- prints: true
+-- prints: ran holder
+-- prints: holder
+-- prints: end

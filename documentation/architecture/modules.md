@@ -347,7 +347,7 @@ These are all the forms of `export`:
 | `export type = ...`, `export type<First, Second> = ...` | a type, generic or not |
 | `export namespace = { ... }` | a namespace |
 
-`state`, `derived` and `static` values can't be exported in this version. Declare a `static` value as a member of an exported namespace; declare a `state` or `derived` value at the top of the file, outside the exported namespace, and export a function that reads it.
+`state`, `derived` and `static` values can't be exported in this version. Declare a `static` value as a member of an exported namespace; a `state` or `derived` value can't be declared in any namespace, exported or not: declare it at the top of the file, and export a function that reads it.
 
 ## Module-level values and initialization
 

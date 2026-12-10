@@ -1,0 +1,28 @@
+-- A `watch` block can't read a reference to an element made outside it
+-- (REF023): the collection can change before the block runs again. Read
+-- `names[0]` in the block. A lambda or a local function read by the block
+-- can't either.
+export function = () => {
+	state names = ["first", "second"]
+	state tick = 0
+	use head = names[0]
+	watch { console.log("tick {tick} head {head}") } -- error: REF023
+	mutable plain = ["a", "b"]
+	use second = plain[1]
+	watch { console.log("tick {tick} second {second}") } -- error: REF023
+	use third = plain[0]
+	watch {
+		function show = () => console.log("third {third}")
+		show() -- error: REF023
+	}
+	use fourth = plain[0]
+	watch {
+		let shown = [1].map((_n) => "fourth {fourth}") -- error: REF023
+		console.log(shown[0] catch _ => "none")
+	}
+	use fifth = plain[0]
+	function showFifth = () => console.log("fifth {fifth}")
+	watch { showFifth() } -- error: REF023
+	names = ["replaced"]
+	tick = 1
+}

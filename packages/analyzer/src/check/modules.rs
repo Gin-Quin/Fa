@@ -1685,10 +1685,9 @@ impl Walker<'_> {
 				kind: kind @ (BindingKind::Reactive | BindingKind::Derived),
 				..
 			} = syntax::view(&tree, statement)
-				&& self.is_exported_scope(scope)
 			{
 				let message = format!(
-					"a `{}` value can't be declared in an exported namespace: declare it at the top of the file, and export a function that reads it",
+					"a `{}` value can't be declared in a namespace: declare it at the top of the file, and read it in a function of the namespace",
 					kind.keyword()
 				);
 				let diagnostic = self.diagnostic(&REA005, statement, message);
@@ -1702,23 +1701,6 @@ impl Walker<'_> {
 			symbol.ty = TypeId::UNKNOWN;
 		}
 		TypeId::VOID
-	}
-
-	/// Whether another file reaches the members of a namespace scope.
-	fn is_exported_scope(&self, scope: ScopeId) -> bool {
-		let export = self.modules.export.map(|(node, _)| self.view(node));
-		let Some(View::ExportNamespace(exported)) = export else {
-			return false;
-		};
-		let mut current = Some(scope);
-		while let Some(scope) = current {
-			let data = self.a.symbols.scope(scope);
-			if data.owner == exported {
-				return true;
-			}
-			current = data.parent.filter(|_| data.kind == ScopeKind::Namespace);
-		}
-		false
 	}
 
 	/// Walks the statements of a module or a namespace: the ones not

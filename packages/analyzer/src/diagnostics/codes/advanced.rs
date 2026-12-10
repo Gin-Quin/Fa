@@ -108,7 +108,7 @@ codes! {
 	REA002 = "REA002", Error, [], "impure derived expression";
 	REA003 = "REA003", Error, [], "a watch may write a place it may read";
 	REA004 = "REA004", Error, [], "an error may escape a watch";
-	REA005 = "REA005", Error, [], "export state, export derived";
+	REA005 = "REA005", Error, [], "a state or derived value in a namespace";
 	REA007 = "REA007", Error, [], "reactive value in a parallel body or callback";
 	REA010 = "REA010", Error, [], "writing a derived value";
 	REF001 = "REF001", Error, ["E-DECL-16", "EF032"], "use of a reference that is definitely invalidated";

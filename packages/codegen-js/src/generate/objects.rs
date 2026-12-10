@@ -1898,9 +1898,10 @@ impl Generator<'_> {
 			TypeKind::Collection(kind, item, _) if crate::generate::collections::is_pool(kind) => {
 				let item_copy = self.copy_function(item)?;
 				let wanted = format!("{item_copy}$pool");
+				let class = self.helper("FaPool");
 				(
 					wanted,
-					format!("($value) => new Set(Array.from($value, {item_copy}))"),
+					format!("($value) => new {class}(Array.from($value, {item_copy}))"),
 				)
 			}
 			TypeKind::Collection(CollKind::OrderedColumnar, item, _) => {

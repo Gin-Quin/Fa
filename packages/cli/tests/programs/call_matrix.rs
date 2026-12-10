@@ -16,6 +16,7 @@ const CALLEES: [&str; 5] = ["declared", "local", "lambda", "generic", "method"];
 const REACHES: [&str; 5] = ["name", "let", "parameter", "adapter", "field"];
 const RUNS: [&str; 5] = ["plain", "await", "kept-start", "detached-start", "start-do"];
 const PARAMETERS: [&str; 4] = ["read", "mutates", "variadic-mutates", "default"];
+const SIZES: [u8; 5] = [5, 5, 5, 4, 9];
 const ARGUMENTS: [&str; 9] = [
 	"integer",
 	"string",
@@ -64,13 +65,21 @@ impl Row {
 	/// The codes `fa check` must give the row, from the documented rules: a
 	/// primitive parameter is not changed (`EFF005`), nor replaced (`EFF006`),
 	/// nor a variadic one's item (`EFF016`); a temporary is not changed
-	/// (`EF012`), nor borrowed by a kept task (`CONC018`).
+	/// (`EF012`), nor borrowed by a kept task (`CONC018`); a detached task
+	/// doesn't change a place of its starter (`REF021`, "A detached task owns
+	/// values, never the starter's places" in `design/decisions.md`).
 	fn refused(self) -> Vec<&'static str> {
-		let [_, reach, run, _, argument] = self.0;
+		let [_, reach, run, parameter, argument] = self.0;
 		if self.changes() && matches!(argument, 0 | 1 | 5 | 6) {
-			vec!["EFF005", "EFF006", "EFF016"]
+			if parameter == 2 {
+				vec!["EFF016", "EFF005"]
+			} else {
+				vec!["EFF005", "EFF006"]
+			}
 		} else if self.changes() && argument == 8 {
 			vec!["EF012"]
+		} else if self.changes() && run == 3 {
+			vec!["REF021"]
 		} else if run == 2 && argument == 8 && !matches!(reach, 2 | 3) {
 			vec!["CONC018"]
 		} else {
@@ -84,10 +93,10 @@ impl Row {
 		let argument = self.0[4];
 		let initial = [5, 3, 3, 5, 5, 5, 3, 3, 5][usize::from(argument)];
 		let changed = [6, 4, 4, 6, 6, 6, 7, 4, 6][usize::from(argument)];
-		// a detached task changes its own copy; a temporary has no place left
+		// a temporary has no place left
 		let after = if argument == 8 {
 			"-".to_string()
-		} else if self.changes() && self.0[2] != 3 {
+		} else if self.changes() {
 			changed.to_string()
 		} else {
 			initial.to_string()
@@ -320,15 +329,18 @@ fn source(row: Row, id: usize) -> String {
 	text
 }
 
+/// The rows the rules accept, which cover every pair they hold (the regular
+/// tier: the first 24), then the refused ones, which cover the others.
 fn rows(full: bool) -> Vec<Row> {
-	pairwise(
-		[5, 5, 5, 4, 9],
-		|row| Row(row).feasible(),
-		if full { usize::MAX } else { 24 },
-	)
-	.into_iter()
-	.map(Row)
-	.collect()
+	let accepted = |row| Row(row).feasible() && Row(row).refused().is_empty();
+	let limit = if full { usize::MAX } else { 24 };
+	let mut rows = pairwise(SIZES, accepted, limit);
+	rows.extend(pairwise(
+		SIZES,
+		|row| Row(row).feasible() && !accepted(row),
+		usize::MAX,
+	));
+	rows.into_iter().map(Row).collect()
 }
 
 /// Runs `cases` as one program on every engine, and the synchronous ones
@@ -447,12 +459,14 @@ fn generated_call_matrix() {
 		.partition(|(_, row, _)| listed.keys().any(|(name, _)| *name == row.name()));
 	let mut groups: Vec<_> = known.into_iter().map(|case| vec![case]).collect();
 	groups.extend(fresh.chunks(8).map(<[_]>::to_vec));
+	let mut problems = Vec::new();
 	for cases in groups {
 		let mut results = vec![(
 			cases.clone(),
 			run_cases(&cases, &scratch, 20000 + cases[0].0 * 20),
 		)];
 		if cases.len() > 1 && !results[0].1.1.is_empty() {
+			let batch = results.remove(0).1.1;
 			results = cases
 				.iter()
 				.map(|case| {
@@ -462,6 +476,19 @@ fn generated_call_matrix() {
 					)
 				})
 				.collect();
+			for engine in batch {
+				if results
+					.iter()
+					.all(|(_, (_, failed))| !failed.contains(engine))
+				{
+					problems.push(format!(
+						"batch failure not reproduced row by row: {engine}, {}",
+						scratch
+							.join(format!("{}.fa", 20000 + cases[0].0 * 20))
+							.display()
+					));
+				}
+			}
 		}
 		for (cases, (engines, failed)) in results {
 			for (_, row, _) in cases {
@@ -475,7 +502,8 @@ fn generated_call_matrix() {
 		}
 	}
 	let every_row: BTreeSet<String> = self::rows(true).into_iter().map(Row::name).collect();
-	let mut problems = Vec::new();
+	// without LLVM, the native engines don't run
+	let engines: BTreeSet<&String> = ran.iter().map(|(_, engine)| engine).collect();
 	for key in &failures {
 		if !listed.contains_key(key) {
 			problems.push(format!("unlisted failure: {}\t{}", key.0, key.1));
@@ -484,7 +512,9 @@ fn generated_call_matrix() {
 	for key in listed.keys() {
 		if ran.contains(key) && !failures.contains(key) {
 			problems.push(format!("listed success: {}\t{}", key.0, key.1));
-		} else if !every_row.contains(&key.0) || (full && !ran.contains(key)) {
+		} else if !every_row.contains(&key.0)
+			|| (full && engines.contains(&key.1) && !ran.contains(key))
+		{
 			problems.push(format!("stale line: {}\t{}", key.0, key.1));
 		}
 	}

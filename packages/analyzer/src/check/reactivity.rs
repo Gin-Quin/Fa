@@ -41,7 +41,7 @@ use crate::ids::{ModuleId, NodeId, PlaceId, ScopeId, Sym, SymbolId, TypeId};
 use crate::lower::copies;
 use crate::symbols::{Resolution, ScopeKind, SymbolKind};
 use crate::syntax::{self, BindingKind, View};
-use crate::types::{FieldFlags, PathRoot, TypeFlags, TypeKind};
+use crate::types::{FieldFlags, TypeFlags, TypeKind};
 
 // The kinds of a place ([`Walker::place_kinds`]), below: a `state` or
 // `derived` value or field, a module-level value, a parameter (maybe bound
@@ -468,7 +468,7 @@ impl Walker<'_> {
 		}
 		// the code outside of the functions: the top level and the tests
 		let View::Module { statements } = syntax::view(&tree, root) else {
-			return;
+			return self.finish_receivers();
 		};
 		let cx = VisitCx {
 			function: None,
@@ -556,7 +556,8 @@ impl Walker<'_> {
 		let mut grown = true;
 		while grown {
 			grown = false;
-			for &(from, callee_module, callee) in &self.a.reactive_passes {
+			// callers were walked after their callees: an acyclic graph closes in one round
+			for &(from, callee_module, callee) in self.a.reactive_passes.iter().rev() {
 				if callee_module == module && receives(&receivers, from) {
 					grown |= receivers.insert(callee);
 				}
@@ -2039,13 +2040,8 @@ fn given_by_other_files(
 	sig: crate::ids::SigId,
 ) -> bool {
 	let sig = types.sig(sig);
-	let parameter = |&path: &crate::ids::PathId| {
-		matches!(
-			types.path_data(path).0.root,
-			PathRoot::Param(_) | PathRoot::SelfParam
-		)
-	};
+	let params = types.params(sig.params);
 	interface.parameters.contains_key(&declaration)
-		&& types.effects(sig.effects).0.iter().any(parameter)
-		&& !types.params(sig.params).iter().any(|param| param.variadic)
+		&& (0..params.len()).any(|index| types.param_mutated(sig, index))
+		&& !params.iter().any(|param| param.variadic)
 }

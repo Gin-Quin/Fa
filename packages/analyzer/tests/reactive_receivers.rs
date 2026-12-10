@@ -97,18 +97,30 @@ console.log(items.length)
 	assert!(analysis.reactive_passes.is_empty());
 }
 
-/// The package of `hot-state/`: `fill` may be given sources by another
-/// file, so it and what it passes its parameter to receive.
+/// The package of `hot-state/`, its `main` also giving `fill` a `state`
+/// value: `fill` may be given sources by another file, so it and what it
+/// passes its parameter to receive; `main` has the edge to `fill`.
 #[test]
 fn an_exported_function_and_what_it_calls_receive() {
 	let directory = "../../design/reviews/repros/reactive-other-file-callee/hot-state";
-	let texts: Vec<(String, String)> = ["package.fa", "application/main.fa", "application/fill.fa"]
-		.iter()
-		.map(|path| {
-			let text = std::fs::read_to_string(format!("{directory}/{path}")).expect("the file");
-			(path.to_string(), text)
-		})
-		.collect();
+	let read =
+		|path: &str| std::fs::read_to_string(format!("{directory}/{path}")).expect("the file");
+	let main = "export function = () => {
+	state seen = [0]
+	watch { console.log(\"seen {seen.length}\") }
+	mutable items = [0]
+	fill(items, 3)
+	fill(seen, 2)
+}
+";
+	let texts = vec![
+		("package.fa".to_string(), read("package.fa")),
+		("application/main.fa".to_string(), main.to_string()),
+		(
+			"application/fill.fa".to_string(),
+			read("application/fill.fa"),
+		),
+	];
 	let mut session = Session::new();
 	session.set_resolver(Box::new(CodebaseResolver::from_texts(&texts, None)));
 	session.analyze_package(Some("application/main"));
@@ -121,13 +133,22 @@ fn an_exported_function_and_what_it_calls_receive() {
 	);
 	let (receivers, callees) = tables(&session, analysis);
 	assert_eq!(callees, ["pushOne"]);
-	assert_eq!(receivers.len(), 2, "{receivers:?}");
-	assert!(receivers.contains(&"pushOne".to_string()), "{receivers:?}");
+	assert_eq!(receivers, ["fill", "pushOne"]);
 	let main = session.file_of_module("application/main").expect("main.fa");
 	let analysis = session.analysis(main);
-	assert!(analysis.reactive_receivers.is_empty());
 	assert!(
-		analysis.reactive_args.is_empty(),
-		"`items` is no `state` value"
+		analysis.diagnostics.is_empty(),
+		"{:?}",
+		analysis.diagnostics
 	);
+	assert!(analysis.reactive_receivers.is_empty());
+	assert_eq!(
+		tables(&session, analysis).1,
+		["another file's"],
+		"only `fill(seen, 2)`"
+	);
+	let [(from, module, _)] = analysis.reactive_passes[..] else {
+		panic!("one edge: {:?}", analysis.reactive_passes);
+	};
+	assert_eq!((from, module), (None, session.module_id(fill)));
 }

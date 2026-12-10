@@ -494,10 +494,11 @@
 //!   and place, from the function of the place's root parameter (`None`
 //!   for a `state` value or field) to the callee (another file's too).
 //! - [`Analysis::reactive_receivers`]: the functions of this file that
-//!   receive sources, the least set the edges reach from `None`, plus the
-//!   functions other files may give sources (a `mutates` parameter, none
-//!   variadic, in a program with reactivity). The engines read these
-//!   three tables and decide nothing again.
+//!   receive sources: the least set the edges reach from `None` and from
+//!   the functions other files may give sources (a `mutates` parameter,
+//!   none variadic, in a program with reactivity). The engines are to read
+//!   these tables instead of deciding again (js-reactive-receivers,
+//!   native-reactive-receivers).
 //! - [`Analysis::watches`]: per `watch` node, its body, its cleanup (the
 //!   lambda that is its last statement: returned by each run, it runs
 //!   before the next one and when the block is destroyed) and whether it is

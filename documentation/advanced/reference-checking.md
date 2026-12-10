@@ -185,7 +185,7 @@ The type of a reference is `T in path`: `T` is the type of the designated value,
 A reference bound from a lookup that may find nothing (`get`, `find`, a function returning an optional reference), or moved with `reuse x = none`, **may designate nothing**. This is a fact of the reference, not of its type: `use slot = values[0]` on an `Array<Integer?>` designates a place that exists and holds an optional, while `values.get(index)` may designate no place at all, and both have the type `Integer?`.
 
 - Reading such a reference is allowed: when it designates nothing, it reads as `none`.
-- Every **write** through it is an error: an assignment, a compound assignment, `.=`, a call that mutates or invalidates it (as the receiver or as an argument).
+- Every **write** through it is an error: an assignment, a compound assignment, `.=`, a call that mutates or invalidates it (as the receiver or as an argument). A lookup given itself to a `mutates` reference parameter is such a write: `replace(values, values.get(index), 0)` is an error, as `use slot = values.get(index)` then `replace(values, slot, 0)` is.
 - A test proves it designates a place, exactly as it narrows an optional: `if slot is not none { … }`, `assert slot is not none`, an early exit when `slot is none`, a `while` or a `when`. The proof ends where the narrowing ends, and at `reuse`. After branches, a reference that may designate nothing in one of them may designate nothing; loops reach a fixpoint like the rest of the state.
 - There is no check at run time: a program that passes the checker never writes through a reference that designates nothing.
 

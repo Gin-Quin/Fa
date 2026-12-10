@@ -415,6 +415,10 @@ export function faRead(node) {
  * sequence number (declaration order), whether it is pending or disposed.
  */
 export class FaWatchNode {
+	get [Symbol.for("fa.handle")]() {
+		return "Subscription";
+	}
+
 	/**
 	 * @param {() => unknown} run
 	 * @param {number} sequence

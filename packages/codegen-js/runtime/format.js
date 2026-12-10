@@ -67,7 +67,9 @@ export function faFormat(value) {
  * The Fa notation of a value nested in a composite, decided from its
  * JavaScript representation: strings are quoted, `undefined` is `none`,
  * arrays print `[...]`, maps `[(key, value)]`, sets `[...]`, ranges
- * `a..b`, errors their `toString()`, other objects `{ field = value }`
+ * `a..b`, errors their `toString()`, a value that is not data (a function, a
+ * task, a handle carrying its type's name under `Symbol.for("fa.handle")`)
+ * `<name>`, other objects `{ field = value }`
  * (without the properties starting with `$`: union tags, private fields).
  * @param {unknown} value
  * @returns {string}
@@ -95,6 +97,12 @@ export function faFormatNested(value) {
 							? "<function>"
 							: String(item),
 			);
+			continue;
+		}
+		// a value that is not data: its type's name, reading nothing of it
+		const handle = item[Symbol.for("fa.handle")];
+		if (typeof handle === "string") {
+			parts.push(`<${handle}>`);
 			continue;
 		}
 		const tag = item[Symbol.toStringTag];

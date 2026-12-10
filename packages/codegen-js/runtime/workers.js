@@ -152,6 +152,10 @@ export function faRevive(value, depth = 0) {
 // @fa-helper FaWorker deps: faExit faWriteError faShare faRevive
 /** A worker: its thread, and the calls sent to it that haven't answered. */
 export class FaWorker {
+	get [Symbol.for("fa.handle")]() {
+		return "Worker";
+	}
+
 	/**
 	 * Starts the thread of a worker.
 	 * @param {any} state the worker's state (copied to its thread)
@@ -521,6 +525,10 @@ export function faWorkerServe(init) {
 // @fa-helper FaWorkerPool deps: FaWorker
 /** A worker pool: its workers, the free ones, and the works waiting for one. */
 export class FaWorkerPool {
+	get [Symbol.for("fa.handle")]() {
+		return "WorkerPool";
+	}
+
 	/**
 	 * @param {number} count
 	 * @param {any} state copied into each worker

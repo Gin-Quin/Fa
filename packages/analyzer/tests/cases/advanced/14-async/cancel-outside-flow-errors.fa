@@ -58,6 +58,30 @@ async function fromCaptured = (): Integer => {
 	await give() -- error: E-ERR-3
 }
 
+-- the value of a task of a task, which a function may have taken anywhere
+async function pick = (): Task<Integer> mutates workers => {
+	let task = workers.pop()
+	if task is not none {
+		return task
+	}
+	start work()
+}
+
+function makeOuter = (): Task<Task<Integer>> mutates workers => start pick()
+
+async function fromTaskOfTask = (): Integer mutates workers => {
+	await (await makeOuter()) -- error: E-ERR-3
+}
+
+-- a fresh function and another of the same type make one type
+async function joined = (flag: Boolean): Integer => {
+	let chosen = if flag { spawn } else { cancelled }
+	let makers = [spawn, cancelled]
+	let first = await chosen() catch _ => -1
+	let second = await makers[1]() catch _ => -1
+	first + second
+}
+
 -- fresh: the `catch` can't run
 function spawn = (): Task<Integer> => start work()
 

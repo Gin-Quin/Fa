@@ -3207,10 +3207,15 @@ impl Walker<'_> {
 				else_body: Some(else_body),
 				..
 			} => self.fresh_task(then_body) && self.fresh_task(else_body),
-			View::Await(operand) => {
-				matches!(self.view(self.strip_groups(operand)), View::Call { .. })
-					&& self.fresh_task(operand)
-			}
+			// the value of an `async` call; that of a task's task is received
+			View::Await(operand) => match self.view(self.strip_groups(operand)) {
+				View::Call { callee, .. } => {
+					let ty = self.optional_callable_type(callee);
+					self.signature_of(ty).is_some_and(|sig| sig.is_async)
+						&& self.fresh_task(operand)
+				}
+				_ => false,
+			},
 			View::Call { callee, .. } => match self.builtin_path(n, callee) {
 				// the task and pool built-ins make a task; a collection's hand one back
 				Some(path) => path.starts_with("Task") || path.starts_with("WorkerPool"),

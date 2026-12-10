@@ -1,0 +1,18 @@
+-- a result borrowed from the variadic array itself, after the write-back
+type Counter = { count: Integer }
+function firstOf = (...values: Counter): Counter in values
+	throws IndexError
+	mutates values
+=> {
+	for value in values {
+		value.count += 1
+	}
+	try values[0]
+}
+function run = (): String throws IndexError => {
+	mutable first = Counter { count = 1 }
+	let chosen = try firstOf(first)
+	"{chosen.count} {first.count}"
+}
+static value = @run() catch _ => "failed"
+console.log(value, run() catch _ => "failed")

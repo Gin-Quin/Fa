@@ -1,0 +1,23 @@
+async function relay = (value: Array<Integer>): Integer mutates value => {
+	let task = start do {
+		value.push(4)
+		3
+	}
+	let result = await task
+	console.log("after the task")
+	result
+}
+async function relayPlain = (value: Array<Integer>): Integer mutates value => {
+	value.push(5)
+	console.log("after the push")
+	3
+}
+async function exercise = (): String => {
+	state input = [1, 2, 3]
+	watch { console.log("watch {input.length}") }
+	let outcome = await relay(input)
+
+	await Task.yield()
+	"{outcome} {input.length}"
+}
+console.log(await exercise())

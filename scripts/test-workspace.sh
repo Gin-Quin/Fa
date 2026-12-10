@@ -73,9 +73,8 @@ jq -r 'select(.reason == "compiler-artifact" and .executable != null and .profil
 [ -z "$doc" ] || printf -- '%s --doc\tdoc tests\t%s\tdoc\n' "${selection[*]}" "$root" >>"$scratch/binaries.tsv"
 
 # Longest recorded first, unknown ones before every known one, so a new binary never starts last.
-awk -F '\t' -v heavy="${light:+$heavy}" -v left="$scratch/heavy" 'BEGIN { split(heavy, names, ","); for (i in names) heavy_binary[names[i]] }
-	FILENAME == ARGV[1] { seconds[$1] = $2; next }
-	$1 in heavy_binary { printf "%s%s", (count++ ? ", " : "left out (heavy): "), $1 >left; next }
+awk -F '\t' -v heavy="${light:+,$heavy,}" -v left="$scratch/heavy" 'FILENAME == ARGV[1] { seconds[$1] = $2; next }
+	index(heavy, "," $1 ",") { printf "%s%s", (count++ ? ", " : "left out (heavy): "), $1 >left; next }
 	{ print (($1 in seconds) ? seconds[$1] : 1e9) "\t" $0 }' \
 	"$times" "$scratch/binaries.tsv" | sort -t $'\t' -k1,1gr | cut -f2- >"$scratch/order.tsv"
 

@@ -1213,10 +1213,8 @@ impl Generator<'_> {
 	/// Declares again in `root` the functions reading its copies `copied`.
 	pub(crate) fn declare_again(&mut self, root: NodeId, copied: &[SymbolId]) {
 		let again = &self.tasks.declared_again;
-		for function in self
-			.analysis
-			.functions_reading(self.tree, root, copied, again)
-		{
+		let functions = (self.analysis).functions_reading(self.tree, root, copied, again);
+		for function in functions {
 			// its own locals are not the copies taken of them around this point
 			let span = self.tree.span(function.index());
 			let (tree, symbols) = (self.tree, &self.analysis.symbols);

@@ -1357,11 +1357,15 @@ impl Pass {
 				for (index, argument) in info.arguments.iter().enumerate() {
 					let param = summary.params.get(index).copied();
 					let chain = match argument {
-						Argument::Given(value) => self.argument_chain(w, *value, param, cx),
+						Argument::Given(value) => {
+							self.argument_chain(w, *value, (declaration, param), cx)
+						}
 						Argument::Receiver(access) => match w.view(*access) {
 							View::Access { target, members } if !members.is_empty() => self
 								.chain_members(w, *access, target, members.len() - 1, cx)
-								.filter(|_| param.is_some_and(|param| !is_flat(w, param))),
+								.filter(|_| {
+									param.is_some_and(|param| !is_copied(w, declaration, param))
+								}),
 							_ => None,
 						},
 						_ => None,
@@ -1451,17 +1455,17 @@ impl Pass {
 		}
 	}
 
-	/// The chain of an argument given to a parameter that receives its place
-	/// (a non-flat parameter): `None` for a value that is copied.
+	/// The chain of an argument given to a parameter of `function` that
+	/// receives its place (`is_copied`): `None` for a value that is copied.
 	fn argument_chain(
 		&mut self,
 		w: &mut Walker<'_>,
 		value: NodeId,
-		param: Option<SymbolId>,
+		(function, param): (NodeId, Option<SymbolId>),
 		cx: VisitCx,
 	) -> Option<Chain> {
 		let param = param?;
-		if is_flat(w, param) {
+		if is_copied(w, function, param) {
 			return None;
 		}
 		let chain = self.chain(w, value, cx)?;
@@ -1613,8 +1617,9 @@ impl Pass {
 			SymbolKind::Reactive => ReactiveRoot::Value(symbol),
 			SymbolKind::Parameter { .. } | SymbolKind::SelfParameter
 				if !self.objects_only
-					&& is_param_of(w, cx.function, symbol)
-					&& !is_flat(w, symbol) =>
+					&& cx.function.is_some_and(|function| {
+						is_param_of(w, Some(function), symbol) && !is_copied(w, function, symbol)
+					}) =>
 			{
 				ReactiveRoot::Param(symbol)
 			}
@@ -1834,10 +1839,19 @@ fn root_of(w: &Walker<'_>, symbol: SymbolId, cx: VisitCx) -> SRoot {
 	}
 }
 
-/// Whether a parameter's type is flat: it receives a copy.
-fn is_flat(w: &Walker<'_>, symbol: SymbolId) -> bool {
+/// Whether a parameter of `function` receives a copy: its type is flat and
+/// it isn't declared `mutates` (which receives the place).
+fn is_copied(w: &Walker<'_>, function: NodeId, symbol: SymbolId) -> bool {
 	let ty = w.a.symbols.symbol(symbol).ty;
-	ty.is_unset() || w.s.types.flags(ty).contains(TypeFlags::FLAT)
+	let info = w.a.function(function);
+	let mutated = info.and_then(|info| {
+		let index = info
+			.params
+			.iter()
+			.position(|param| param.symbol == symbol)?;
+		Some(w.s.types.param_mutated(w.s.types.sig(info.sig?), index))
+	});
+	ty.is_unset() || (w.s.types.flags(ty).contains(TypeFlags::FLAT) && mutated != Some(true))
 }
 
 /// Whether `symbol` is a parameter of `function`.

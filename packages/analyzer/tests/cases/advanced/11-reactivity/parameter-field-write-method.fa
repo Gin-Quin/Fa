@@ -1,0 +1,23 @@
+-- note: a method declared `mutates self` and called on a `state` value of a
+-- flat type notifies its write
+-- skip-target: bun node web (design/todo.md, "On JavaScript, a method declared `mutates self` called on a `state` value notifies nothing")
+type Counter = {
+	count: Integer
+
+	function raise = (self): Void mutates self => {
+		self.count = self.count + 1000
+	}
+}
+
+async function exercise = (): Integer => {
+	state c = Counter { count = 1 }
+	watch { console.log("watch {c.count}") }
+	c.raise()
+	await Task.yield()
+	c.count
+}
+
+console.log(await exercise())
+-- prints: watch 1
+-- prints: watch 1001
+-- prints: 1001

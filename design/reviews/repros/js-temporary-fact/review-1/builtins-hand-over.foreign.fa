@@ -19,7 +19,10 @@ function run = () => {
 	console.log("after array map")
 	console.log("toArray", [1, 2].values().map((number) => make(number + 30)).toArray().length)
 	console.log("after toArray")
-	console.log("find", [1, 2].values().map((number) => make(number + 40)).find((resource) => resource.value > 41)?.value ?? 0)
+	console.log(
+		"find"
+		[1, 2].values().map((number) => make(number + 40)).find((item) => item.value > 41)?.value ?? 0
+	)
 	console.log("after find")
 	console.log("end")
 }

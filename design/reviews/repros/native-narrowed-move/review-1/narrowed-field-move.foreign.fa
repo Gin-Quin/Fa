@@ -4,7 +4,9 @@
 -- (`plain`) runs everywhere
 type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
 type Wrapper = { name: String, inner: Resource }
-function wrap = (number: Integer): Wrapper? => if number > 0 { Wrapper { name = "wrapper", inner = Resource { value = number } } } else { none }
+function wrap = (number: Integer): Wrapper? => {
+	if number > 0 { Wrapper { name = "wrapper", inner = Resource { value = number } } } else { none }
+}
 do {
 	mutable all: Array<Resource> = []
 	let plain = Wrapper { name = "plain", inner = Resource { value = 1 } }

@@ -1,3 +1,4 @@
+-- refused: META005
 -- a result borrowed from the variadic array itself, after the write-back
 type Counter = { count: Integer }
 function firstOf = (...values: Counter): Counter in values

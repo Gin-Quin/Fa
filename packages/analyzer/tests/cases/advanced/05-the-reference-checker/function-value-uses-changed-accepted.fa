@@ -43,3 +43,14 @@ function main = () => {
 	console.log(local.text.length) -- prints: 3
 }
 main()
+-- a local function held by a `let` or passed through a call copied what
+-- it captures where it is declared
+function identity = (action: Action): Action => action
+function copies = () => {
+	mutable local = Lists { text = [1], other = [2] }
+	function read = () => { console.log(local.text.length) }
+	let alias = read
+	changeWith(alias, local) -- prints: 1
+	changeWith(identity(read), local) -- prints: 1
+}
+copies()

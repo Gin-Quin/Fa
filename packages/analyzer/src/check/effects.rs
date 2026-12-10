@@ -2782,12 +2782,20 @@ impl Walker<'_> {
 		if (self.module_values_open.get(&declaration)).is_some_and(|mark| analyzing(self, mark)) {
 			return None;
 		}
+		// a function value held by a `let` or made by a call copied the
+		// locals it captures, and what it reaches did: only the module-level
+		// values count from there (`held`, along each path)
+		let call = matches!(self.view(self.strip_groups(declaration)), View::Call { .. });
 		let mut values = Vec::new();
-		let mut seen = rustc_hash::FxHashSet::from_iter([declaration]);
-		let mut work = vec![declaration];
-		while let Some(function) = work.pop() {
+		let mut seen = rustc_hash::FxHashSet::from_iter([(declaration, call)]);
+		let mut work = vec![(declaration, call)];
+		while let Some((function, held)) = work.pop() {
+			let held = held
+				|| matches!(self.view(function), View::Declaration { kind, .. }
+					if kind == syntax::BindingKind::Let);
+			let keep = |w: &Self, value: SymbolId| !held || w.is_module_level(value);
 			if let Some(reached) = self.module_values_final.get(&function) {
-				values.extend_from_slice(reached);
+				values.extend(reached.iter().copied().filter(|&value| keep(self, value)));
 				continue;
 			}
 			let symbol = self.a.symbols.symbol_of_decl(function);
@@ -2801,22 +2809,17 @@ impl Walker<'_> {
 				return None;
 			}
 			self.function_module_uses(function);
-			// a `let` or a call's result holds a function value, which copied
-			// the locals it captures
-			let held = match self.view(self.strip_groups(function)) {
-				View::Declaration { kind, .. } => kind == syntax::BindingKind::Let,
-				View::Call { .. } => function == declaration,
-				_ => false,
-			};
 			let uses = &self.module_uses[&function];
 			values.extend(
-				(uses.values.iter()).filter(|&&value| !held || self.is_module_level(value)),
-			);
-			work.extend(
-				uses.callees
+				uses.values
 					.iter()
 					.copied()
-					.filter(|&callee| seen.insert(callee)),
+					.filter(|&value| keep(self, value)),
+			);
+			work.extend(
+				(uses.callees.iter())
+					.map(|&callee| (callee, held))
+					.filter(|&entry| seen.insert(entry)),
 			);
 		}
 		// a local value only when its scope encloses the declaration (a capture)

@@ -541,10 +541,10 @@ pub struct Parameter {
 	/// its argument escapes (`check/callbacks.rs`).
 	pub kept: bool,
 	/// What the task the function returns does with the parameter: the
-	/// call's result then borrows the argument (`check/tasks.rs`).
+	/// call's result then borrows the argument (`check/tasks/borrows.rs`).
 	pub borrowed: ResultBorrow,
 	/// A `Task` parameter the function only awaits or cancels: the task
-	/// given to it ends in the call, which doesn't return it (`check/tasks.rs`).
+	/// given to it ends in the call, which doesn't return it (`check/tasks/borrows.rs`).
 	pub ends_in_call: bool,
 }
 

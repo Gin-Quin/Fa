@@ -16,10 +16,18 @@ let lists = await maker.lists([[Point { x = 3 }]])
 console.log((try lists[0]).includes(Point { x = 3 }), (try lists[1]).size)
 let groups = await maker.groups([("given", [Point { x = 4 }, Point { x = 5 }])])
 console.log(groups.size, (try groups["given"]).includes(Point { x = 5 }), (try groups["start"]).size)
+-- a set and a map of primitive items built by generic code (an `FaSet`, an `FaHashMap`)
+let single = await maker.single(3)
+let counted = await maker.counted("a")
+console.log(single.size, single.includes(3), counted.size, try counted["a"])
 maker.stop()
 -- file: Point.fa
 export type = { x: Integer }
 -- file: Maker.worker.fa
+function one = <Item>(item: Item): Set<Item> => [item]
+
+function oneCounted = <Key>(key: Key): Map<Key, Integer> => [(key, 7)]
+
 export type = {
 	start: Set<Point>
 
@@ -48,6 +56,10 @@ export type = {
 		groups
 	}
 
+	function single = (self, value: Integer): Set<Integer> => one(value)
+
+	function counted = (self, key: String): Map<String, Integer> => oneCounted(key)
+
 	function lists = (self, given: Array<Set<Point>>): Array<Set<Point>> => [given[0] catch _ => self.start, self.start]
 }
 -- prints: 1 true
@@ -56,3 +68,4 @@ export type = {
 -- prints: 2
 -- prints: true 1
 -- prints: 2 true 1
+-- prints: 1 true 1 7

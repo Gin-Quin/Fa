@@ -43,9 +43,11 @@ impl Generator<'_> {
 	}
 
 	/// Whether a message of type `ty` crosses through `faShare` and
-	/// `faRevive`: it holds what a structured clone loses (an `FaSet`, an
-	/// `FaHashMap`, a pool, a type parameter's value) or a shared atomic,
-	/// mutex or channel. A call's type: its parameters, result and errors.
+	/// `faRevive`: it holds what a structured clone may lose (a set or a map,
+	/// which generic code builds as an `FaSet` or an `FaHashMap` even of
+	/// primitive items, a pool, the value of a type parameter or of `Error`)
+	/// or a shared atomic, mutex or channel. A call's type: its parameters,
+	/// result and errors.
 	fn walks(&self, ty: TypeId) -> bool {
 		self.types
 			.holds(ty, TypeFlags::empty(), &mut |part| self.lost_by_clone(part))
@@ -53,11 +55,13 @@ impl Generator<'_> {
 
 	fn lost_by_clone(&self, part: TypeId) -> bool {
 		match self.types.kind(part) {
-			TypeKind::Collection(CollKind::Set | CollKind::GrowingSet, element, _)
-			| TypeKind::Collection(CollKind::Map | CollKind::GrowingMap, _, element) => {
-				!self.is_primitive(element)
+			TypeKind::Collection(kind, ..) => {
+				is_pool(kind)
+					|| matches!(
+						kind,
+						CollKind::Set | CollKind::GrowingSet | CollKind::Map | CollKind::GrowingMap
+					)
 			}
-			TypeKind::Collection(kind, ..) => is_pool(kind),
 			TypeKind::Function(sig) => {
 				let sig = self.types.sig(sig);
 				let params = self
@@ -69,7 +73,10 @@ impl Generator<'_> {
 			}
 			// a worker or a pool: its state (`holds` enters it)
 			TypeKind::Sync(kind, _) => !matches!(kind, SyncKind::Worker | SyncKind::WorkerPool),
-			kind => matches!(kind, TypeKind::Param(_)),
+			kind => matches!(
+				kind,
+				TypeKind::Param(_) | TypeKind::ImplicitParam(..) | TypeKind::ErrorTop
+			),
 		}
 	}
 

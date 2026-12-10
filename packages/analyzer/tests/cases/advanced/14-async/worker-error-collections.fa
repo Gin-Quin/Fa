@@ -1,0 +1,26 @@
+-- skip-target: wasm
+-- docs: concurrency.md, "Workers": an error thrown by a worker's call is a
+-- copy; a method that `throws Error` may throw one holding a map of objects,
+-- which crosses with its class on JavaScript
+-- file: main.fa
+mutable maker = Maker { start = 1 }
+let failed = await maker.fail() catch error => {
+	console.log("caught", error)
+	0
+}
+console.log(failed)
+maker.stop()
+-- file: Point.fa
+export type = { x: Integer }
+-- file: Failure.fa
+export type = Errors { Counted = { counts: Map<Point, Integer> } }
+-- file: Maker.worker.fa
+function wide = (point: Point): Error => Failure.Counted { counts = [(point, 1)] }
+
+export type = {
+	start: Integer
+
+	function fail = (self): Integer throws Error => throw wide(Point { x = self.start })
+}
+-- prints: caught Failure.Counted { counts = [({ x = 1 }, 1)] }
+-- prints: 0

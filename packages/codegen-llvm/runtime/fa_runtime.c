@@ -7315,7 +7315,8 @@ static FaChild *field_sources = 0;
 static int64_t field_source_count = 0;
 static int64_t field_source_capacity = 0;
 /// The sources given to the parameters of the function being called
-/// (D24), set by the caller and read by the callee as it starts.
+/// (D24), set by the caller and taken by the callee as it starts: null
+/// outside a call, so a callee no caller gave sources to reads null.
 static FaSource *argument_sources[16];
 
 FA_EXPORT void fa_argument_source_set(int32_t index, FaSource *source) {
@@ -7323,7 +7324,9 @@ FA_EXPORT void fa_argument_source_set(int32_t index, FaSource *source) {
 }
 
 FA_EXPORT FaSource *fa_argument_source_get(int32_t index) {
-	return argument_sources[index & 15];
+	FaSource *source = argument_sources[index & 15];
+	argument_sources[index & 15] = 0;
+	return source;
 }
 
 /// Grows an array of `size`-byte items to hold one more.

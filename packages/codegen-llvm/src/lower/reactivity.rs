@@ -23,8 +23,10 @@
 //! - A `watch` outside the top level of the module is disposed at the end of
 //!   its block (a cleanup of the block); `subscription.stop()` disposes it.
 //! - A function given reactive places (D24) is one function: its callers set
-//!   the sources of its parameters (`fa_argument_source_set`, null for a
-//!   plain argument) right before the call, and it reads them as it starts.
+//!   the sources of the arguments that have one (`fa_argument_source_set`)
+//!   right before the call, and it takes them as it starts
+//!   (`fa_argument_source_get` clears the slot): a slot is null outside a
+//!   call, so a caller that gives no source leaves its callee null ones.
 //! - Sources and observers live until the end of the program
 //!   (`fa_reactive_release`).
 
@@ -574,7 +576,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	}
 
 	/// Before a call of a function that may receive reactive places: the
-	/// source of each argument's place (null for a plain one).
+	/// source of each argument's place (the slots of the others stay null).
 	pub(crate) fn pass_argument_sources(
 		&mut self,
 		call: NodeId,
@@ -584,19 +586,17 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		if !self.reactive_callee(declaration) {
 			return Ok(());
 		}
-		let places = self
-			.analysis
-			.reactive_args
-			.get(&call)
-			.cloned()
-			.unwrap_or_default();
+		let Some(places) = self.analysis.reactive_args.get(&call).cloned() else {
+			return Ok(());
+		};
 		let i32 = self.context.i32_type();
 		for index in 0..count.min(16) {
-			let source = match places.get(index).cloned().flatten() {
-				Some(place) => self.place_source(&place)?,
-				None => None,
+			let Some(place) = places.get(index).cloned().flatten() else {
+				continue;
 			};
-			let source = source.unwrap_or_else(|| self.pointer_type().const_null());
+			let Some(source) = self.place_source(&place)? else {
+				continue;
+			};
 			self.call_runtime(
 				"fa_argument_source_set",
 				&[i32.const_int(index as u64, false).into(), source.into()],

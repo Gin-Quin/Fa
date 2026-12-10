@@ -1448,21 +1448,17 @@ impl Pass {
 			return None;
 		};
 		let sig = w.s.types.sig(sig);
-		if w.s
-			.types
-			.params(sig.params)
-			.iter()
-			.any(|param| param.variadic)
-		{
-			return None;
-		}
+		let variadic =
+			w.s.types
+				.params(sig.params)
+				.iter()
+				.any(|param| param.variadic);
+		let fits = params == arguments.len() && !variadic;
 		let mut places = Vec::with_capacity(arguments.len());
 		for (index, argument) in arguments.iter().enumerate() {
-			let passed = params == arguments.len() && w.s.types.param_mutated(sig, index);
-			places.push(
-				self.argument_chain(w, argument, passed, cx)
-					.and_then(|chain| chain.place),
-			);
+			let passed = fits && w.s.types.param_mutated(sig, index);
+			let chain = self.argument_chain(w, argument, passed, cx);
+			places.push(chain.and_then(|chain| chain.place));
 		}
 		places.iter().any(Option::is_some).then_some(places)
 	}

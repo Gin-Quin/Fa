@@ -27,9 +27,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::hash::Hash;
 
 use fa_analyzer::analysis::{Argument, Callee};
-use fa_analyzer::ids::{FileId, NodeId, TypeId};
+use fa_analyzer::ids::{FileId, ModuleId, NodeId, TypeId};
 use fa_analyzer::session::Session;
-use fa_analyzer::symbols::Resolution;
 use fa_analyzer::syntax::{View, view};
 use fa_analyzer::types::{CollKind, TypeFlags, TypeKind, TypeStore};
 
@@ -173,12 +172,17 @@ pub(crate) fn reactive_callees(session: &Session, files: &[FileId]) -> BTreeSet<
 				View::Access { members, .. } => members.last().unwrap_or(callee),
 				_ => callee,
 			};
-			if let Resolution::External(key) = analysis.resolution(named) {
-				found.insert(crate::lower::units::mangle(session.types(), key));
+			if let Some((module, node)) = session.external_node(analysis.resolution(named)) {
+				found.insert(callee_key(session, module, node));
 			}
 		}
 	}
 	found
+}
+
+/// The key of a function declaration in [`REACTIVE_CALLEES`].
+pub(crate) fn callee_key(session: &Session, module: ModuleId, node: NodeId) -> String {
+	format!("{}#{}", session.types().module_path(module), node.index())
 }
 
 /// See [`WRITTEN_FIELDS`].

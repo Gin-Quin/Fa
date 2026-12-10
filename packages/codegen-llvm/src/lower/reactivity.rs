@@ -550,44 +550,26 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	}
 
 	/// Whether a call of another file gives the function `declaration` (one
-	/// with a `mutates` parameter, which other files may name) a reactive
-	/// place: `facts::REACTIVE_CALLEES`, in one module from every file.
+	/// with a `mutates` parameter) a reactive place: `facts::REACTIVE_CALLEES`,
+	/// in one module from every file.
 	fn given_by_other_files(&self, declaration: NodeId) -> bool {
 		let sig = self
 			.analysis
 			.function(declaration)
 			.and_then(|function| function.sig);
-		if sig.is_none_or(|sig| {
-			self.types()
-				.effects(self.types().sig(sig).effects)
-				.0
-				.is_empty()
-		}) {
+		if sig.is_none_or(|sig| self.changed_by(self.types().sig(sig).effects).is_empty()) {
 			return false;
 		}
-		let interface = self.session.interface(self.session.module_id(self.file));
-		let Some((&key, _)) = interface.and_then(|interface| {
-			interface
-				.keys
-				.iter()
-				.find(|(_, keyed)| keyed.node == declaration)
-		}) else {
-			return false;
+		let key =
+			crate::facts::callee_key(self.session, self.session.module_id(self.file), declaration);
+		let Some(facts) = &self.program_facts else {
+			let mut files: Vec<_> = self.other_files.keys().copied().collect();
+			files.push(self.file);
+			return crate::facts::reactive_callees(self.session, &files).contains(&key);
 		};
-		let symbol = super::units::mangle(self.types(), key);
-		match &self.program_facts {
-			Some(facts) => facts
-				.consulted(crate::facts::REACTIVE_CALLEES, self.fact_log.as_deref())
-				.contains(&symbol),
-			None => self
-				.reactive_callees
-				.get_or_init(|| {
-					let mut files: Vec<_> = self.other_files.keys().copied().collect();
-					files.push(self.file);
-					crate::facts::reactive_callees(self.session, &files)
-				})
-				.contains(&symbol),
-		}
+		facts
+			.consulted(crate::facts::REACTIVE_CALLEES, self.fact_log.as_deref())
+			.contains(&key)
 	}
 
 	/// The captures whose sources a borrowed environment holds after them:

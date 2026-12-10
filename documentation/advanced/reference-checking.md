@@ -270,7 +270,7 @@ Deleting a user of `blog.users` writes `blog.posts[..].author`: `blog` must be `
 
 ## Arguments that alias
 
-A place that a call mutates or invalidates must not overlap any other argument of the same call, any `requires` value the callee uses, any module-level value the callee reads or mutates, or any reference captured by a callback argument. Two places overlap when one may designate the other or a place below it. "May overlap" is an error. The places a call mutates are the paths of its declared effects, with the argument paths substituted, and their implied effects.
+A place that a call mutates or invalidates must not overlap any other argument of the same call, any `requires` value the callee uses, any module-level value the callee reads or mutates, or anything a function given to the call uses from outside itself. Two places overlap when one may designate the other or a place below it. "May overlap" is an error. The places a call mutates are the paths of its declared effects, with the argument paths substituted, and their implied effects.
 
 ```fa
 mutable numbers = [1, 2, 3]
@@ -289,6 +289,15 @@ Two overlaps are allowed, because the callee's signature declares them, so the c
 The declared effects are still checked: `befriend` declares `mutates person.bestFriend`, so `befriend(ana, ana)`, or `befriend(ana, someone)` where `someone` may be `ana`, is an error.
 
 A function given to a call counts the other way too: the places it changes through what it captures are changed by the call, since the callee may run it while it uses its other arguments. They must not overlap another argument nor a module-level value the callee uses: `runWith(items, () => items.push(4))` is an error when `runWith` also takes `items`; change `items` after the call instead.
+
+While a call changes a place through an argument, the code it runs reaches that place only through the parameter: the callee and every function given to the call must not use it by another name, whether they name it, capture it, or call a function that does (an engine may work on a copy of the argument during the call, as JavaScript doesn't). Reading only its length counts too:
+
+```fa
+changeWith(() => { console.log(named.text.length) }, named) -- error
+let before = named.text.length
+changeWith(() => { console.log(before) }, named) -- the value as it was
+changeWith((item) => { console.log(item.text.length) }, named) -- the changed value
+```
 
 A module-level [`state`](/advanced/reactivity) value is a module-level value here, and a callee that reads a `derived` value reads the `state` values it reads: `run(() => names.clear())` is an error when `run` reads `names`, or a `derived` value computed from `names`. A `derived` value given as an argument counts as the `state` values it reads too: `walk(long)` is an error when `walk` changes `names`. The same holds for a `derived` value declared in a function, over the `state` values of that function it reads: `walk(short, values)` is an error when `walk` changes its second parameter while it reads its first, and so is a local function reading `short` given a function that changes `values`.
 
@@ -484,6 +493,7 @@ The checker is shared by every target. It runs on the typed tree, after name res
 - **Evaluated provenance.** Every relevant expression publishes its evaluated places and closure origins at that program point. Flow storage retains closure-valued aliases and aggregate projections; joins union them. Effect substitution considers every possible target, while owner proofs must hold for every reachable origin. Consumers never reconstruct these facts from a later initializer or the final flow state.
 - **State.** For each live reference: valid or invalidated (with the operation, for the message), the owner path, the path below it, and an identity per index or key. For a `mutable use`, a small set of such places. Identities are a tagged value: exact literal, interval, `(symbol, offset)`, fresh token (a counter per function), unknown.
 - **Effects.** Each call substitutes the arguments into the callee's effect paths and adds the implied effects of relations, which are computed once per relation declaration. The paths are interned; the overlap test walks two paths step by step with the rules of [may designate](#may-designate).
+- **What a function uses from outside itself.** One set per function (`module_values_used` in `check/effects.rs`): the module-level `mutable` and `state` values and the locals of the enclosing functions that can designate changed storage (`mutable`, `use`, a parameter, `self`, a loop item, a pattern binding) it names, or that a function it names does; another file's functions through their interface (`values_used`). A call compares the places it changes through its arguments (and a built-in's receiver) with the set of its callee and of every function given to it (`read_aliasing`); a set not final yet (a call into the caller's recursion group) is compared when the walk of the file ends.
 - **Joins.** A join is a pointwise union: invalidated wins, `mutable use` sets are united, identities are widened to their convex hull. Loops iterate until the state doesn't change; intervals are widened as for [range analysis](/values/numbers#range-analysis), so a loop needs at most a few passes.
 - **Interfaces.** Result projections preserve whether their final step is a slice, independently of the unknown item identity. This distinction survives aliases, imported functions and function values, so whole-view replacement remains `REF016`. The inferred freshness of a returned reference and the escape bit of each function-typed parameter are stored with the function's inferred effects, in the same cache entry.
 - **Module-level references.** A read of a module-level `use` or `mutable use` resolved inside a function, method, test, `watch`, `derived` or started block is a static test on the declaration (`mutable use`, or a place whose root is not a `let` and whose path crosses an owning edge from it): the body never consults the top-level flow's state of the reference. A lambda of the top-level code records the references it reads, refused when it escapes.

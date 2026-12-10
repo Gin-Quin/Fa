@@ -1,0 +1,17 @@
+# The rows of the call matrix that fail today: row, engine, the entry of design/todo.md.
+# Regenerate with FA_CALL_MATRIX_FULL=1 FA_UPDATE_CALL_MATRIX=1 (keeps the entries); review the diff.
+declared adapter detached-start variadic-mutates temporary	check	todo: A function type whose `mutates` names its variadic parameter is `AN001`
+generic adapter plain read state	static	todo: Compile-time evaluation stops at a `state` local (`AN001`)
+generic parameter kept-start variadic-mutates string	check	todo: A function type whose `mutates` names its variadic parameter is `AN001`
+generic parameter start-do variadic-mutates wider-object	check	todo: A function type whose `mutates` names its variadic parameter is `AN001`
+lambda parameter detached-start mutates array	native	todo: Natively, a detached `start` through a function value runs at once, changing the starter's array
+lambda parameter detached-start mutates array	native-freestanding	todo: Natively, a detached `start` through a function value runs at once, changing the starter's array
+lambda parameter detached-start mutates array	wasm	todo: Natively, a detached `start` through a function value runs at once, changing the starter's array
+local adapter plain variadic-mutates array	check	todo: A function type whose `mutates` names its variadic parameter is `AN001`
+local field kept-start mutates wider-object	native	todo: Natively, a task started with a wider object for a `mutates` parameter reads freed fields
+local field kept-start mutates wider-object	native-freestanding	todo: Natively, a task started with a wider object for a `mutates` parameter reads freed fields
+local field kept-start mutates wider-object	wasm	todo: Natively, a task started with a wider object for a `mutates` parameter reads freed fields
+local let kept-start variadic-mutates state	native	todo: Natively, a call through a function value whose type has a variadic parameter is refused
+local let kept-start variadic-mutates state	native-freestanding	todo: Natively, a call through a function value whose type has a variadic parameter is refused
+local let kept-start variadic-mutates state	wasm	todo: Natively, a call through a function value whose type has a variadic parameter is refused
+local parameter await variadic-mutates union	check	todo: A function type whose `mutates` names its variadic parameter is `AN001`

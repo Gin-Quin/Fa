@@ -8,7 +8,7 @@ Soundness first; each item is one or two tasks of one to two hours, each enginee
 
 **Wave K (2026-12-09)** landed 57 branches in eight validated integrations (`o` to `v`): the six tasks of the task-borrow design (§2 entries closed), the reactivity decisions A–C of Fable (X1, F1′ the waits flush, references and loops across flush points, `REF013` for `state` and `derived`), the native task runtime (a task dropped while it runs, lender links), and dozens of native, JavaScript and effects defects. The history is in `design/journal.md`.
 
-**First, for the owner (language questions, nothing implemented):** the reactivity Q1 (§0 item 5, `design/decisions.md` "The reactivity gaps"); P, the lender rule for `watch` blocks, parked (§1 "For the owner (language): P…"); refusing `state` values in every namespace, not only exported ones (`fa-lead/reports/reactive-aliasing-leftovers.md`); the disk for benches (cleanup audit G4).
+**First, for the owner (language questions, nothing implemented):** the reactivity Q1 (§0 item 5, `design/decisions.md` "The reactivity gaps"); P, the lender rule for `watch` blocks, parked (§1 "For the owner (language): P…"); the disk for benches (cleanup audit G4).
 
 **Then, decided and ready:** cancelled-fresh-tasks (an `await` is `Cancelled`-free only for a proven fresh task: §1 "Decided, to implement (cancelled-fresh-tasks)…", start from the architect's `prototype.diff`); the native write-back of a `mutates` variadic parameter with its stale-copy hole (§1, reference branch `fix/variadic-items-only`); the critical native and JavaScript entries of §1 added by wave K's reviews (search `2026-12-09` and `critical`).
 

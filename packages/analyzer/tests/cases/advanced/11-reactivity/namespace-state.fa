@@ -1,0 +1,10 @@
+-- A `state` value at the top of the file, read by a function of a
+-- namespace.
+state total = 1
+derived double = total * 2
+namespace counter = {
+	function read = (): Integer => double
+}
+total = 4
+console.log(counter.read())
+-- prints: 8

@@ -750,7 +750,7 @@ library.greet("Ada")  -- from a file of `application/`
 - `#name` members are private.
 - `*.test.fa`, `*.worker.fa` and `*.foreign.fa` files are named by the part before their suffix; test files are never names.
 - `application/main.fa` exports the entry function. It may be `async`, take `arguments: Array<String>` (empty on `web`; `arguments.get(0)` is the first argument) and return an exit code (`Integer`, ignored on `web`); its errors are declared with `throws`, its other effects are inferred. The top level of a standalone file or a script sees the same implicit `arguments`.
-- A `mutable` member of an exported namespace can be read by every file but written only by its own file. `state`, `derived` and `static` values can't be exported. A generic export is written `export type<First, Second> = ...` or `export function = <Item>(...) => ...`.
+- A `mutable` member of an exported namespace can be read by every file but written only by its own file. `state`, `derived` and `static` values can't be exported, and `state` and `derived` values can't be declared in a namespace. A generic export is written `export type<First, Second> = ...` or `export function = <Item>(...) => ...`.
 - `(group)` folders can appear at any level: their contents merge into the parent folder. See [name lookup](/architecture/modules#name-lookup) and the [prelude](/architecture/modules#prelude).
 
 See [modules](/architecture/modules).

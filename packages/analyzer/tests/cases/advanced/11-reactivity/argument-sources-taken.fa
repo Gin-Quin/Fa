@@ -1,12 +1,33 @@
 -- a function given `state` values receives their sources from its caller
 -- and takes them as it starts: a call that gives it no source (a plain
 -- call from another file, a call through a function value) reads none an
--- earlier call left, and notifies nobody (compiled per unit too)
+-- earlier call left, and notifies nobody; a default parameter that calls
+-- another such function runs after its function took its own sources
+-- (compiled per unit too)
 -- require-split: true
 -- file: application/main.fa
 function local = (bag: Bag): Void mutates bag => bag.items.push(1)
 
 function grow = (items: Array<Integer>): Void mutates items => items.push(1)
+
+function plainGrown = (): Integer => {
+	mutable other = [1]
+	grow(other)
+	other.length
+}
+
+function stateGrown = (): Integer => {
+	state other = [1]
+	grow(other)
+	other.length
+}
+
+function addLarge = (items: Array<Integer>, extra: Integer = plainGrown()): Void mutates items => {
+	if extra > 5 { items.push(extra) }
+}
+
+function add = (items: Array<Integer>, extra: Integer = stateGrown()): Void mutates items =>
+	items.push(extra)
 
 export async function = () => {
 	state shown = Bag { items = [1] }
@@ -26,6 +47,18 @@ export async function = () => {
 	through(other)
 	await Task.yield()
 	console.log("{list.length} {other.length}")
+	state large = [1]
+	watch { console.log("large {large.length}") }
+	addLarge(large)
+	await Task.yield()
+	console.log("then")
+	addLarge(large, 9)
+	await Task.yield()
+	state added = [1]
+	watch { console.log("added {added.length}") }
+	add(added)
+	await Task.yield()
+	console.log("{large.length} {added.length}")
 }
 -- file: application/Bag.fa
 export type = {
@@ -45,4 +78,10 @@ export type = {
 -- prints: 1 1
 -- prints: list 1
 -- prints: list 2
+-- prints: 2 2
+-- prints: large 1
+-- prints: then
+-- prints: large 2
+-- prints: added 1
+-- prints: added 2
 -- prints: 2 2

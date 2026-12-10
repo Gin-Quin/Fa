@@ -658,3 +658,14 @@ Validated on `integrate/ag` in the spare bench under the lock: 1,676 passed, 0 f
 - **The gate through `fa-lead/bin/gate.sh`**: the lock names its holder and stops a suite after 25 minutes; the validation takes it for its test steps only and prints its step times (G11, G12).
 
 Validated on `integrate/ah` (`f8db4261`) in the spare bench, the test steps under the lock: 1,677 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green (fmt 19:06 to website 19:35, including 13 minutes queued for the lock behind an engineer's suite).
+
+## 2026-12-10, evening — Wave L: `integrate/ai` (five landings, two decisions)
+
+- **The reproductions cited in the shorter forms** (cited-reproductions-rest, R7 task 2): the 110 citations moved under `design/reviews/repros/` and checked (73 marked `-- refused`, 16 repaired); `cited_reproductions` checks 481 programs; a `pkg/` reproduction the root `.gitignore` kept out is tracked.
+- **`just test --light`** (light-gate, G10): the suite without the binaries recorded above 60 seconds, named after its summary; the engineer's gate is by engine since (`engineer.md`: the light suite without the lock, then the heavy binaries of the engine changed under it; the batch's validation runs everything).
+- **Writes through a parameter given a `state` value notify** from a `mutates self` method on JavaScript and from a local function (reactive-parameter-writes-2); the `derived` case went to an architect.
+- **A type that requires a method is a constraint only** (decided by Fable; structural-methods): `GN019` at any other written type and at a read of a required method outside a type parameter.
+- **One test executable for the light tests of `fa-codegen-llvm`** (llvm-test-executable, D5 part 1): 2.2 GB written per relink after a backend edit becomes 0.8 GB, 18 s becomes 7 to 10 s; `split-debuginfo` measured and not adopted.
+- **Decided by Fable**: an observer copies a `mutates` parameter given a plain value (`1 1`), and tracks it given a reactive place (a task running).
+
+Validated on `integrate/ai` (`5accebee`) in the spare bench, the test steps under the lock: 1,677 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green (19:51 to 20:01).

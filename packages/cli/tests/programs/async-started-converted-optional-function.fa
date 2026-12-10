@@ -1,0 +1,45 @@
+-- A function converted (an adapter, a local function's closure) for an
+-- optional function-valued parameter of a started call, direct or through a
+-- function value: the task still calls it at its first turn
+async function describe = (text: String): String => {
+	await Task.yield()
+	"{text}!"
+}
+async function launch = (callback: (async (text: String) => String?)?, text: String): String => {
+	await Task.yield()
+	if callback is none {
+		"none"
+	} else {
+		(await callback(text)) ?? "-"
+	}
+}
+type Launcher = async (callback: (async (text: String) => String?)?, text: String) => String
+async function through = (launcher: Launcher, text: String) => {
+	let launched = start launcher(describe, text)
+	let noise = ["cccccccccccccccccccccccccccccccccccccc{text}"]
+	console.log("through {noise.length} {await launched}")
+}
+export async function = () => {
+	let suffix = "s{[1, 2].length}ssssssssssssssssssssssssssssssssss"
+	async function decorate = (text: String): String => "{text}{suffix}"
+	let text = "e{1}eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+	let declared = start launch(describe, text)
+	let local = start launch(decorate, text)
+	let absent = start launch(none, text)
+	let launcher: Launcher = launch
+	let throughLocal = start launcher(decorate, text)
+	let noise = [
+		"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa{suffix}",
+		"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb{suffix}",
+	]
+	console.log("{noise.length} {await declared}")
+	console.log(await local)
+	console.log(await absent)
+	console.log("through local {await throughLocal}")
+	await through(launch, text)
+}
+-- prints: 2 e1eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee!
+-- prints: e1eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeees2ssssssssssssssssssssssssssssssssss
+-- prints: none
+-- prints: through local e1eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeees2ssssssssssssssssssssssssssssssssss
+-- prints: through 1 e1eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee!

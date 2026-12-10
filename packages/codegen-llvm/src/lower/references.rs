@@ -587,7 +587,9 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				None => self.receiver(call)?,
 			};
 			let value = if borrowed {
-				self.convert(value, repr, call.index())?
+				let value = self.convert(value, repr, call.index())?;
+				self.lend_converted(call, value);
+				value
 			} else {
 				self.owned_as(value, repr, node)?
 			};

@@ -1,0 +1,32 @@
+-- A detached `start` of an async function that changes its arguments (an
+-- array, a map, a record): the task owns its copies, stored at the `start`,
+-- while its starter has returned and changed its own
+type Point = { x: Integer, y: Integer }
+async function later = (items: Array<String>, counts: Map<String, Integer>, point: Point)
+	mutates items, counts, point
+=> {
+	await Task.yield()
+	items.push("b")
+	counts["b"] = 2
+	point.x += 10
+	console.log("pushed {items.length} {items.join("")} {counts.size} {point.x}")
+}
+async function starter = (): Void => {
+	mutable names = ["a"]
+	mutable counts: Map<String, Integer> = [("a", 1)]
+	mutable point = Point { x = 1, y = 2 }
+	start later(names, counts, point)
+	names.push("c")
+	counts["c"] = 3
+	point.x += 5
+	console.log("started {names.length} {names.join("")} {counts.size} {point.x}")
+}
+export async function = () => {
+	await starter()
+	await Task.yield()
+	await Task.yield()
+	console.log("end")
+}
+-- prints: started 2 ac 2 6
+-- prints: pushed 2 ab 2 11
+-- prints: end

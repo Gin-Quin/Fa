@@ -961,12 +961,16 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			}
 		}
 		for (index, param) in params.iter().enumerate() {
+			// a value it changes that isn't a borrowed aggregate (a handle): a
+			// detached call's slot, or a thunk's, which dies with its call
+			// (`async_value_entry`): the task copies it
+			let thunk_slot = self.thunk_slot(function, index);
 			if by_pointer.get(index) == Some(&true)
 				&& let Some(&source) = self.slots.get(&param.symbol)
-				&& self.borrows_parameter(source.repr)
+				&& (thunk_slot || self.borrows_parameter(source.repr))
 			{
 				// An awaited/kept task borrows the caller's place. A detached
-				// task moves what its call gave it (`give_place`, calls.rs)
+				// task moves what its call gave it (`given_place`, calls.rs)
 				// into a snapshot before its first suspend, and one lent a view
 				// copies what it reads; a default that ran is its own already
 				// (`receive_arguments`).
@@ -979,23 +983,23 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					}
 					None => owns,
 				};
-				let copied = if read[index] { views } else { given };
+				let copied = if read[index] || thunk_slot {
+					views
+				} else {
+					given
+				};
 				let owned = self.alloca(Repr::Bool, "given_parameter")?;
 				self.builder.build_store(owned.pointer, given)?;
 				let (parameter, snapshot) = self.snapshot_parameter(source, copied)?;
+				// an optional function value its starter converted: its own copy
+				if read[index] && matches!(source.repr, Repr::Optional(Scalar::Function(_))) {
+					self.started_copy(snapshot, MODE_VIEWS)?;
+				}
 				self.slots.insert(param.symbol, parameter);
 				self.own_flagged(snapshot, owned.pointer);
 				continue;
 			}
 			if by_pointer[index] {
-				// a function value's thunk gives the value in a slot that dies
-				// with its call (`async_value_entry`): the task copies it
-				if self.thunk_slot(function, index)
-					&& let Some(&source) = self.slots.get(&param.symbol)
-				{
-					let parameter = self.snapshot_parameter(source, views)?.0;
-					self.slots.insert(param.symbol, parameter);
-				}
 				continue;
 			}
 			if param.default.is_some() {
@@ -1865,12 +1869,14 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		)
 	}
 
-	/// A function value converted for the call `call`, started and kept: an
-	/// adapter, a temporary of its statement the analyzer doesn't see, which
-	/// the task copies (`MODE_VIEWS`, `initial_suspend`).
+	/// A function value (or its optional) converted for the call `call`,
+	/// started and kept: an adapter, a temporary of its statement the analyzer
+	/// doesn't see, which the task copies (`MODE_VIEWS`, `initial_suspend`).
 	pub(crate) fn lend_converted(&mut self, call: NodeId, value: Val<'ctx>) {
-		if matches!(value.repr, Repr::Function(_))
-			&& self.is_started_call(call)
+		if matches!(
+			value.repr,
+			Repr::Function(_) | Repr::Optional(Scalar::Function(_))
+		) && self.is_started_call(call)
 			&& !self.is_detached_start(call)
 			&& self.is_temporary(value)
 		{

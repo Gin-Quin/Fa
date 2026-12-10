@@ -1443,7 +1443,6 @@ impl Pass {
 			_ => callee,
 		};
 		let (module, declaration) = w.s.external_node(w.a.resolution(named))?;
-		// a function declaration, not a value of a function type
 		w.s.interface(module)?.parameters.get(&declaration)?;
 		let TypeKind::Function(sig) = w.s.types.kind(w.type_of(callee)) else {
 			return None;

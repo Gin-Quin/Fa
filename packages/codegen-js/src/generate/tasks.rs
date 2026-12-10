@@ -368,30 +368,21 @@ impl Generator<'_> {
 			true => ["", "$r"].as_slice(),
 			false => &[""],
 		};
-		let mut exports = if let Some(instances) = self.tasks.instances.get(&declaration) {
-			let main = instances
-				.promise_name
-				.as_ref()
-				.or(instances.sync_name.as_ref())
-				.or(instances.async_name.as_ref())?;
-			let mut exports = vec![format!("{main} as {export}")];
-			for suffix in suffixes {
-				if let Some(sync) = &instances.sync_name {
-					exports.push(format!("{sync}{suffix} as {export}$sync{suffix}"));
-				}
-				if let Some(asynchronous) = &instances.async_name {
-					exports.push(format!("{asynchronous}{suffix} as {export}$async{suffix}"));
-				}
+		// a single instance is the synchronous one
+		let instances = self.tasks.instances.get(&declaration);
+		let sync = instances.map_or(Some(local), |instances| instances.sync_name.as_deref());
+		let asynchronous = instances.and_then(|instances| instances.async_name.as_deref());
+		let promise = instances.and_then(|instances| instances.promise_name.as_deref());
+		let main = promise.or(sync).or(asynchronous)?;
+		let mut exports = vec![format!("{main} as {export}")];
+		for suffix in suffixes {
+			if let Some(sync) = sync {
+				exports.push(format!("{sync}{suffix} as {export}$sync{suffix}"));
 			}
-			exports
-		} else {
-			let mut exports = vec![format!("{local} as {export}")];
-			let sync = suffixes
-				.iter()
-				.map(|suffix| format!("{local}{suffix} as {export}$sync{suffix}"));
-			exports.extend(sync);
-			exports
-		};
+			if let Some(asynchronous) = asynchronous {
+				exports.push(format!("{asynchronous}{suffix} as {export}$async{suffix}"));
+			}
+		}
 		let generics = self.function_generics(declaration);
 		let base_exports = exports.clone();
 		for variant in self.reference_variants(declaration) {

@@ -29,6 +29,7 @@ use std::hash::Hash;
 use fa_analyzer::analysis::{Argument, Callee};
 use fa_analyzer::ids::{FileId, NodeId, TypeId};
 use fa_analyzer::session::Session;
+use fa_analyzer::symbols::Resolution;
 use fa_analyzer::syntax::{View, view};
 use fa_analyzer::types::{CollKind, TypeFlags, TypeKind, TypeStore};
 
@@ -111,6 +112,10 @@ pub const ROOT_REGIONS: &str = "regions.roots";
 /// one, including through aliases or wider types (`fa_analyzer::capacities`).
 pub const ARRAY_CAPACITIES: &str = "arrays.capacities";
 
+/// The functions of other files a call gives a reactive place (D24), by
+/// their unit symbols: they take their argument sources (`lower/reactivity.rs`).
+pub const REACTIVE_CALLEES: &str = "reactive.callees";
+
 /// Every fact kind, in a fixed order.
 pub const KINDS: &[FactKind] = &[
 	FactKind {
@@ -148,7 +153,33 @@ pub const KINDS: &[FactKind] = &[
 		collect: written_fields,
 		finish: unchanged,
 	},
+	FactKind {
+		name: REACTIVE_CALLEES,
+		collect: reactive_callees,
+		finish: unchanged,
+	},
 ];
+
+/// See [`REACTIVE_CALLEES`].
+pub(crate) fn reactive_callees(session: &Session, files: &[FileId]) -> BTreeSet<String> {
+	let mut found = BTreeSet::new();
+	for &file in files {
+		let (analysis, tree) = (session.analysis(file), session.tree(file));
+		for &call in analysis.reactive_args.keys() {
+			let View::Call { callee, .. } = view(tree, call) else {
+				continue;
+			};
+			let named = match view(tree, callee) {
+				View::Access { members, .. } => members.last().unwrap_or(callee),
+				_ => callee,
+			};
+			if let Resolution::External(key) = analysis.resolution(named) {
+				found.insert(crate::lower::units::mangle(session.types(), key));
+			}
+		}
+	}
+	found
+}
 
 /// See [`WRITTEN_FIELDS`].
 fn written_fields(session: &Session, files: &[FileId]) -> BTreeSet<String> {

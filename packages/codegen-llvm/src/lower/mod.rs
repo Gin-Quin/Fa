@@ -313,6 +313,8 @@ pub(crate) struct Lowering<'a, 'ctx> {
 	frozen_string_parts: Vec<frozen::FrozenParts<'ctx>>,
 	written_fields: std::cell::OnceCell<Option<std::collections::BTreeSet<String>>>,
 	array_capacities_unobserved: std::cell::OnceCell<bool>,
+	/// `facts::REACTIVE_CALLEES` of a program lowered as one module.
+	reactive_callees: std::cell::OnceCell<std::collections::BTreeSet<String>>,
 	/// The `text += character` of a counted loop with room reserved before
 	/// it (`appends.rs`): the loop's counter slot, its end and whether it is
 	/// inclusive, to keep the room for the rounds left after a longer append.
@@ -589,6 +591,7 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 			frozen_string_parts: Vec::new(),
 			written_fields: std::cell::OnceCell::new(),
 			array_capacities_unobserved: std::cell::OnceCell::new(),
+			reactive_callees: std::cell::OnceCell::new(),
 			reserved_appends: FxHashMap::default(),
 			frame: None,
 			small_mutable_strings: FxHashMap::default(),

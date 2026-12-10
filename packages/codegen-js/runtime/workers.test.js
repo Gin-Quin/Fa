@@ -241,6 +241,7 @@ test("the runtime's collections cross a worker with their classes and contents",
 		pool: new FaPool([point]),
 		values: new FaValuePool([4, 5]),
 		plain: [new Set([1]), new Map([["a", 1]])],
+		named: new Map([["a", new FaSet([{ x: 3 }])]]),
 	};
 	const other = faRevive(structuredClone(faShare(message)));
 	expect(other.set).toBeInstanceOf(FaSet);
@@ -253,7 +254,10 @@ test("the runtime's collections cross a worker with their classes and contents",
 	expect(other.values).toBeInstanceOf(FaValuePool);
 	expect([...other.values]).toEqual([4, 5]);
 	expect(other.plain).toEqual([new Set([1]), new Map([["a", 1]])]);
+	expect(other.named.get("a")).toBeInstanceOf(FaSet);
+	expect(other.named.get("a").has({ x: 3 })).toBe(true);
 	// the sender's values are unchanged
 	expect(message.set).toBeInstanceOf(FaSet);
 	expect(message.pool).toBeInstanceOf(FaPool);
+	expect(message.named.get("a")).toBeInstanceOf(FaSet);
 });

@@ -59,9 +59,10 @@ export class WorkerTimeout extends FaError {
  * Before a value is sent to (or by) a worker: its atomics and mutexes move
  * into shared memory (`share` of `concurrency.js`), so that both threads
  * use the same; a channel's queue too. A structured clone keeps no class:
- * the arrays and objects are copied, and each collection of the runtime
- * (`FaSet`, `FaHashMap`, `FaValuePool`, `FaPool`) is sent as its tag and
- * its items, which `faRevive` builds again; a `Set` or `Map` crosses as is.
+ * the arrays and objects are copied, and each collection that may hold
+ * one of the runtime (`FaSet`, `FaHashMap`, `FaValuePool`, `FaPool`, `Map`)
+ * is sent as its tag and its items, which `faRevive` builds again; a `Set`
+ * (of primitive values) crosses as is.
  * @param {any} value
  * @param {number} [depth]
  * @returns {any} the value to send
@@ -76,14 +77,24 @@ export function faShare(value, depth = 0) {
 	}
 	const share = (/** @type {any} */ item) => faShare(item, depth + 1);
 	const tag = value instanceof FaPool ? "fa:Pool" : value[Symbol.toStringTag];
-	if (tag === "fa:Pool" || tag === "fa:Set" || tag === "fa:HashMap" || tag === "fa:ValuePool") {
+	if (
+		tag === "fa:Pool" ||
+		tag === "fa:Set" ||
+		tag === "fa:HashMap" ||
+		tag === "fa:ValuePool" ||
+		tag === "Map"
+	) {
 		return { $faShared: tag, items: Array.from(value, share) };
 	}
 	if (Array.isArray(value)) {
 		return value.map(share);
 	}
 	if (Object.getPrototypeOf(value) === Object.prototype) {
-		return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, share(item)]));
+		const copy = { ...value };
+		for (const key in copy) {
+			copy[key] = share(copy[key]);
+		}
+		return copy;
 	}
 	return value;
 }
@@ -114,18 +125,25 @@ export function faRevive(value, depth = 0) {
 		value.senders = [];
 		return Object.setPrototypeOf(value, FaChannel.prototype);
 	}
-	const collection = {
-		"fa:Pool": FaPool,
-		"fa:Set": FaSet,
-		"fa:HashMap": FaHashMap,
-		"fa:ValuePool": FaValuePool,
-	}[value.$faShared];
-	if (collection !== undefined) {
+	const collection =
+		value.$faShared !== undefined &&
+		{
+			"fa:Pool": FaPool,
+			"fa:Set": FaSet,
+			"fa:HashMap": FaHashMap,
+			"fa:ValuePool": FaValuePool,
+			Map,
+		}[value.$faShared];
+	if (collection) {
 		return new collection(faRevive(value.items, depth + 1));
 	}
-	if (Array.isArray(value) || Object.getPrototypeOf(value) === Object.prototype) {
-		for (const [key, item] of Object.entries(value)) {
-			value[key] = faRevive(item, depth + 1);
+	if (Array.isArray(value)) {
+		for (let index = 0; index < value.length; index++) {
+			value[index] = faRevive(value[index], depth + 1);
+		}
+	} else if (Object.getPrototypeOf(value) === Object.prototype) {
+		for (const key in value) {
+			value[key] = faRevive(value[key], depth + 1);
 		}
 	}
 	return value;

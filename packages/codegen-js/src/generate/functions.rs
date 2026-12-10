@@ -537,6 +537,18 @@ impl Generator<'_> {
 						drops.push(drop);
 					}
 					owner_declarations = std::mem::replace(&mut g.out, saved);
+				} else if g
+					.analysis
+					.symbols
+					.symbol(param.symbol)
+					.is_consumed_parameter(g.types)
+					&& !matches!(g.view(param.node), View::DestructuredParameter { .. })
+					&& g.holds_task(param.node)
+				{
+					// a consumed task never moved on: cancelled as a local's
+					// (a pattern's parts are its bindings, moved on their own)
+					let drop = g.task_drop(param.node);
+					drops.push(format!("{drop}({});", g.name_of(param.symbol)));
 				}
 			}
 			// a detached task's body destroys what the task took when it ends,

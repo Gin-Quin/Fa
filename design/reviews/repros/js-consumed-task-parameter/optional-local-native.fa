@@ -1,0 +1,26 @@
+-- a `Task<String>?` local given to a function that consumes it: the callee
+-- owns the task and cancels it when it returns (Bun, Node, web: `given`,
+-- `end`); natively the task still runs (`ran optional` before `end`), where
+-- a `Task<String>` local or a `start` given directly is cancelled
+use { sleep } = std.time
+
+async function work = (label: String): String => {
+	console.log("ran {label}")
+	label
+}
+
+async function optional = (task: Task<String>?): String => {
+	if task is none {
+		return "none"
+	}
+	"given"
+}
+
+async function main = () => {
+	let waiting: Task<String>? = start work("optional")
+	console.log(await optional(waiting))
+	await sleep(5)
+	console.log("end")
+}
+
+await main()

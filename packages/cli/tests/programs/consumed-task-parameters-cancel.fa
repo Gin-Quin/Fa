@@ -1,0 +1,59 @@
+-- A task given to a function that consumes it and doesn't move it on is
+-- cancelled when the function returns, on every engine as natively (the
+-- callee owns it: js-consumed-task-parameter); awaited, returned or stored,
+-- it runs
+async function work = (label: String): String => {
+	console.log("ran {label}")
+	label
+}
+
+-- not awaited: cancelled when the function returns
+async function ignored = (_task: Task<String>): String => "ignored"
+
+async function optional = (task: Task<String>?): String => {
+	if task is none {
+		return "none"
+	}
+	"given"
+}
+
+function synchronous = (_task: Task<String>): Integer => 1
+
+-- awaited: done, nothing to cancel
+async function awaited = (task: Task<String>): String => await task catch _ => "cancelled"
+
+-- returned or stored: moved on, the caller's
+function returned = (task: Task<String>): Task<String> => task
+
+type Holder = { task: Task<String> }
+function stored = (task: Task<String>): Holder => Holder { task = task }
+
+-- a destructured parameter: its part is a binding, moved on here
+function taken = ({ task }: Holder): Task<String> => task
+
+async function main = () => {
+	console.log(await ignored(start work("ignored")))
+	console.log(await optional(start work("optional")))
+	let local = start work("local")
+	console.log(await ignored(local))
+	console.log(synchronous(start work("synchronous")))
+	console.log(await awaited(start work("awaited")))
+	console.log(await returned(start work("returned")) catch _ => "cancelled")
+	let holder = stored(start work("stored"))
+	console.log(await holder.task catch _ => "cancelled")
+	console.log(await taken(Holder { task = start work("taken") }) catch _ => "cancelled")
+}
+
+await main()
+-- prints: ignored
+-- prints: given
+-- prints: ignored
+-- prints: 1
+-- prints: ran awaited
+-- prints: awaited
+-- prints: ran returned
+-- prints: returned
+-- prints: ran stored
+-- prints: stored
+-- prints: ran taken
+-- prints: taken

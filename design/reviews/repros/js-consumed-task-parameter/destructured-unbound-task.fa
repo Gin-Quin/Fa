@@ -1,0 +1,16 @@
+-- a destructured parameter that doesn't bind the task of its argument: the
+-- function consumes the value, so natively the task is cancelled when it
+-- returns (`b`); on Bun, Node and web it runs (`b`, `ran ignored`)
+async function work = (label: String): String => {
+	console.log("ran {label}")
+	label
+}
+
+type Holder = { task: Task<String>, name: String }
+function namedOnly = ({ name }: Holder): String => name
+
+async function main = () => {
+	console.log(namedOnly(Holder { task = start work("ignored"), name = "b" }))
+}
+
+await main()

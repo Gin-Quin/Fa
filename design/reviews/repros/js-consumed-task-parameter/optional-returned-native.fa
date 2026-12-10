@@ -1,0 +1,27 @@
+-- a `Task<String>?` parameter narrowed and returned: the caller owns it and
+-- awaits it; Bun prints `ran optional`, `optional`
+use { sleep } = std.time
+
+async function work = (label: String): String => {
+	await sleep(1)
+	console.log("ran {label}")
+	label
+}
+
+function unwrap = (task: Task<String>?): Task<String>? => {
+	if task is none {
+		return none
+	}
+	task
+}
+
+async function main = () => {
+	let fromOptional = unwrap(start work("optional"))
+	await sleep(20)
+	if fromOptional is not none {
+		console.log(await fromOptional catch _ => "cancelled")
+	}
+	console.log("end")
+}
+
+await main()

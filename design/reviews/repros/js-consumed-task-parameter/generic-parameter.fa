@@ -1,0 +1,18 @@
+-- a generic parameter instantiated with a task
+use { sleep } = std.time
+
+async function work = (label: String): String => {
+	await sleep(1)
+	console.log("ran {label}")
+	label
+}
+
+function ignore = <Item>(item: Item): Integer => 1
+
+async function main = () => {
+	console.log(ignore(start work("generic")))
+	await sleep(20)
+	console.log("end")
+}
+
+await main()

@@ -1,0 +1,11 @@
+export type = {
+	count: Integer
+
+	function make = (self, flag: Boolean): Set<Integer> | Pool<Point> => if flag {
+		let numbers: Set<Integer> = [self.count]
+		numbers
+	} else {
+		let points: Pool<Point> = [Point { x = self.count }]
+		points
+	}
+}

@@ -1,0 +1,8 @@
+export type = {
+	count: Integer
+
+	function make = (self): Set<Point> => {
+		let points: Set<Point> = [Point { x = self.count }]
+		points
+	}
+}

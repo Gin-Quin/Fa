@@ -6,7 +6,7 @@ use fa_analyzer::analysis::NodeFlags;
 use fa_analyzer::ids::{NodeId, ShapeId, TypeId};
 use fa_analyzer::lower::when::{Decision, Literal, Test, decision_list, type_literal};
 use fa_analyzer::syntax::View;
-use fa_analyzer::types::{CollKind, NominalKind, TypeKind};
+use fa_analyzer::types::{NominalKind, TypeKind};
 
 use crate::generate::{Dest, Generator, Repr};
 use crate::js::{self, Expr, Prec};
@@ -513,7 +513,10 @@ impl Generator<'_> {
 				let helper = self.helper("faIsBytes");
 				js::call(helper, std::slice::from_ref(&subject.text))
 			}
-			TypeKind::Collection(CollKind::Array, ..) | TypeKind::Tuple(_) => {
+			TypeKind::Collection(..) if let Some(class) = self.collection_class(ty) => {
+				js::binary(subject, "instanceof", &Expr::primary(class), Prec::Relational)
+			}
+			TypeKind::Collection(..) | TypeKind::Tuple(_) => {
 				js::call("Array.isArray", std::slice::from_ref(&subject.text))
 			}
 			TypeKind::None => js::binary(
@@ -576,8 +579,9 @@ impl Generator<'_> {
 						js::binary(&name, "in", &later, Prec::Relational)
 					}
 				}
-				TypeKind::Collection(CollKind::Array, ..) | TypeKind::Tuple(_) => {
-					Expr::new(format!("!Array.isArray({})", later.text), Prec::Unary)
+				// an array, a collection or `Bytes`: also `typeof "object"`
+				TypeKind::Collection(..) | TypeKind::Tuple(_) | TypeKind::Bytes => {
+					js::prefix("!", &self.type_test(&later, subject_type, other))
 				}
 				_ => continue,
 			};

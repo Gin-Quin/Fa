@@ -513,9 +513,12 @@ impl Generator<'_> {
 				let helper = self.helper("faIsBytes");
 				js::call(helper, std::slice::from_ref(&subject.text))
 			}
-			TypeKind::Collection(..) if let Some(class) = self.collection_class(ty) => {
-				js::binary(subject, "instanceof", &Expr::primary(class), Prec::Relational)
-			}
+			TypeKind::Collection(..) if let Some(class) = self.collection_class(ty) => js::binary(
+				subject,
+				"instanceof",
+				&Expr::primary(class),
+				Prec::Relational,
+			),
 			TypeKind::Collection(..) | TypeKind::Tuple(_) => {
 				js::call("Array.isArray", std::slice::from_ref(&subject.text))
 			}

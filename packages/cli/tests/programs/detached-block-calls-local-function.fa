@@ -1,7 +1,9 @@
 -- a detached block copies at the `start` what the local functions it calls
 -- capture, as what it reads itself (design/decisions.md, "js-start-captures")
--- (the starters wait 200 ms: under load a block starts late, 2026-12-10)
+-- (the blocks send their line to the starter, which prints it)
 use { sleep } = std.time
+use { Channel } = std.concurrency
+mutable lines = Channel<String> { capacity = 2 }
 async function later = (): String => {
 	mutable total = 1
 	function read = (): String => "t{total}"
@@ -9,16 +11,17 @@ async function later = (): String => {
 	total = 2
 	start do {
 		await sleep(20)
-		console.log("block {read()}")
+		lines.trySend("block {read()}")
 	}
 	total = 3
 	start do {
 		await sleep(30)
-		console.log("nested {twice()}")
+		lines.trySend("nested {twice()}")
 	}
 	total = 5
 	console.log("direct {read()}")
-	await sleep(200)
+	console.log(await lines.receive())
+	console.log(await lines.receive())
 	"done {total}"
 }
 -- a block started where nothing waits runs at once
@@ -45,16 +48,18 @@ async function kinds = () => {
 	start do {
 		await sleep(20)
 		function inner = (): String => "i{after()}"
-		console.log("inside {after()} {inner()}")
+		lines.trySend("inside {after()} {inner()}")
 	}
 	total = 2
 	start do {
 		await sleep(30)
-		console.log("kinds {pick(7)} {pick("x")} {down(2)} {await slow()}")
+		let line = "kinds {pick(7)} {pick("x")} {down(2)} {await slow()}"
+		lines.trySend(line)
 	}
 	count = 20
 	total = 30
-	await sleep(200)
+	console.log(await lines.receive())
+	console.log(await lines.receive())
 	console.log("after {after()} {pick(1)}")
 }
 -- a function declared in a called one stays there (review 1)
@@ -67,10 +72,10 @@ async function nested = () => {
 	start do {
 		await sleep(20)
 		let helper = "block"
-		console.log("{helper} {outer("h")}")
+		lines.trySend("{helper} {outer("h")}")
 	}
 	total = 5
-	await sleep(200)
+	console.log(await lines.receive())
 }
 -- a block calling the function around it declares it again (review 2)
 async function around = () => {
@@ -79,7 +84,7 @@ async function around = () => {
 		function read = (): String => "t{total}"
 		start do {
 			await sleep(10)
-			console.log("step {steps} {read()}")
+			lines.trySend("step {steps} {read()}")
 			when steps is {
 				0 => {}
 				else => await spawn(steps - 1)
@@ -87,7 +92,8 @@ async function around = () => {
 		}
 	}
 	await spawn(1)
-	await sleep(200)
+	console.log(await lines.receive())
+	console.log(await lines.receive())
 }
 -- a started local function copies the `mutable` local it captures where
 -- it is declared, and releases its copy (natively too)

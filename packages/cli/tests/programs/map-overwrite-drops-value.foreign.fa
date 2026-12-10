@@ -1,6 +1,7 @@
 -- design/decisions.md, "map-value-drops": assigning a key the map holds
 -- destroys the value it replaces, or cancels its task, once; every engine
 use { sleep } = std.time
+use { Channel } = std.concurrency
 
 type Holder = {
 	name: String
@@ -10,6 +11,7 @@ type Holder = {
 async function work = (name: String) => {
 	await sleep(20)
 	console.log("{name} ends")
+	ended.trySend(true)
 }
 
 mutable holders: Map<String, Holder> = [("a", Holder { name = "first" })]
@@ -17,9 +19,10 @@ holders["a"] = Holder { name = "second" } -- prints: destroy first
 console.log("overwritten {holders.size}") -- prints: overwritten 1
 holders.clear() -- prints: destroy second
 
+mutable ended = Channel<Boolean> { capacity = 1 }
 mutable named: Map<String, Task<Void>> = []
 named["a"] = start work("first")
 await sleep(1)
 named["a"] = start work("second")
-await sleep(60) -- prints: second ends
+await ended.receive() -- prints: second ends
 console.log("slept {named.size}") -- prints: slept 1

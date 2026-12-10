@@ -2,8 +2,10 @@
 -- by a function or by the task itself: the task read from that place may
 -- be cancelled, its `await` can fail with `Cancelled` (A11)
 use { sleep } = std.time
+use { Channel } = std.concurrency
 
 mutable workers: Array<Task<Integer>> = []
+mutable cancelled = Channel<Boolean> { capacity = 1 }
 
 async function work = (): Integer => {
 	await sleep(1)
@@ -21,6 +23,7 @@ async function selfCancelling = (): Integer => {
 	if workers.length > 0 {
 		workers[0].cancel()
 	}
+	cancelled.trySend(true)
 	await sleep(1)
 	1
 }
@@ -77,7 +80,7 @@ if stopped is not none {
 }
 
 workers.push(start selfCancelling())
-await sleep(10)
+await cancelled.receive()
 let ended = workers.pop()
 if ended is not none {
 	console.log(await ended catch error => "{error}") -- prints: Cancelled

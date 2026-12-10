@@ -2,13 +2,16 @@
 -- cancelled is cancelled with it before its first turn, as natively, also
 -- when it combines them with `Task.all`; a detached one runs; every engine
 use { sleep } = std.time
+use { Channel } = std.concurrency
 
 mutable workers: Array<Task<Void>> = []
+mutable reached = Channel<Boolean> { capacity = 1 }
 
 async function tick = (name: String) => {
 	console.log("{name} starts")
 	await sleep(2)
 	console.log("{name} ticks")
+	reached.trySend(true)
 }
 
 async function work = () => {
@@ -30,6 +33,7 @@ async function combined = () => {
 		workers[index].cancel()
 	}
 	console.log("combined cancelled")
+	reached.trySend(true)
 	let first = start tick("first")
 	let second = start tick("second")
 	await Task.all([first, second])
@@ -37,12 +41,13 @@ async function combined = () => {
 }
 
 workers.push(start work())
-await sleep(200)
+await reached.receive()
 console.log("slept")
-workers.clear()
+await workers.take(0) catch _ => {}
 workers.push(start combined())
-await sleep(200)
+await reached.receive()
 console.log("slept again")
+await workers.take(0) catch _ => {}
 -- prints: all cancelled
 -- prints: work after start
 -- prints: detached starts

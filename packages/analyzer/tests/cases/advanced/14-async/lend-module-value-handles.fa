@@ -6,6 +6,7 @@ use { Channel, Mutex } = std.concurrency
 
 mutable stats = Mutex<Integer> { value = 1 }
 mutable pings = Channel<Integer> { capacity = 1 }
+mutable heard = Channel<Boolean> { capacity = 1 }
 
 async function replaceLater = () mutates stats, pings => {
 	mutable old = pings
@@ -18,7 +19,7 @@ async function replaceLater = () mutates stats, pings => {
 
 async function hold = (mutex: Mutex<Integer>) => {
 	mutable guard = await mutex.lock()
-	await sleep(200)
+	await heard.receive()
 	guard.value += 1
 	console.log("held {guard.value}")
 }
@@ -26,6 +27,7 @@ async function hold = (mutex: Mutex<Integer>) => {
 async function listen = (channel: Channel<Integer>) => {
 	let value = await channel.receive()
 	console.log("received {value}")
+	heard.trySend(true)
 }
 
 async function run = () => {

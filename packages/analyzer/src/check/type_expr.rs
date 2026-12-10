@@ -166,16 +166,12 @@ impl Walker<'_> {
 	/// `GN019`: a type that requires a method is a constraint only, not the
 	/// type of a value (generics page, "Constraints").
 	pub(super) fn check_value_type(&mut self, n: NodeId, ty: TypeId) {
-		let object = self.s.types.unfold(ty);
-		if !matches!(self.s.types.kind(object), TypeKind::Object(_)) {
-			return;
-		}
-		let Some(method) = (self.s.types.fields_of(object).iter())
+		let fields = self.s.types.fields_of(ty).iter();
+		if let Some(method) = fields
+			.copied()
 			.find(|field| field.flags.contains(FieldFlags::METHOD))
-		else {
-			return;
-		};
-		if self.reported_once.insert((n, "GN019")) {
+			&& self.reported_once.insert((n, "GN019"))
+		{
 			let shown = self.display(ty);
 			let message = format!(
 				"`{shown}` requires the method `{}`: a type that requires a method is a constraint, not the type of a value. Give it to a generic parameter, ex: `<Item: {shown}>`, and write `Item` here",

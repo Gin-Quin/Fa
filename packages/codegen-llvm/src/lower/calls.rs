@@ -403,7 +403,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					}
 					let lowered =
 						self.convert_argument(&function, lowered, repr, argument.index())?;
-					self.lend_converted(node, !taken && self.is_started_call(node), lowered);
+					self.lend_converted(node, lowered);
 					if taken {
 						to_take.push((arguments.len(), lowered, *argument, given));
 					}

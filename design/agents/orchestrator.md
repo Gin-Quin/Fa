@@ -66,7 +66,7 @@ Answer at once when the specification or a decision settles it (quote it). Other
 1. `bench-land.sh <task> <branch>` (fetches the branch into `/home/castor/projects/fa`).
 2. `git switch -c integrate/<letter> main`, `git merge --no-ff <branch>`.
 3. Conflicts in `design/*.md` records: `python3 /home/castor/fa-lead/bin/keep-both.py design/decisions.md` (appended sections), and `python3 /home/castor/fa-lead/bin/merge-list.py design/todo.md` for the entries of `todo.md` (a three-way merge of lists against the base: an entry either side removed stays removed; "HEAD plus the branch's lines" brought fixed entries back on 2026-12-09); a paragraph both sides rewrote is merged by hand. Read the result. **A conflict in code goes back to an engineer** (the later branch's, or a fresh one) who resolves it by understanding both sides, with one review round. A list conflict (two fixtures added to one list) is resolved by hand.
-Above four building agents, the engineers' gate leaves the LLVM programs to the validation (`engineer.md`, cleanup audit G1): a failing batch is bisected by merge.
+The engineers' gate is by engine (`engineer.md`), so the batch's validation is the only complete suite: a failing batch is bisected by merge.
 4. Never start the validation before the merge commit exists (`git status` clean). Then `bin/validate-integration.sh <letter>` (`FA_TEST_JOBS=4` while engineers build, 6 when alone; `FULL_TIERS="reference strings"` for ownership, native or string changes). A timeout is a real failure until shown otherwise (the limits follow the load since 2026-12-06): rerun it alone to tell a hang from a slow machine; a real failure from the interaction of two branches is fixed (test data by you, code by an engineer).
 5. `git merge --ff-only integrate/<letter>` on `main`, a journal entry, `git push origin main`, delete the branches, `bench-drop.sh`, increment the merge counter in `STATE.md`.
 
@@ -99,7 +99,7 @@ When the owner sets a stop time: no new task within about 4 hours of it (a task 
 ## Lessons
 
 - Small tasks land; an all-or-nothing task never does (36 hours, 25,000 lines, nothing mergeable: the first ownership attempt).
-- Integrations find what branches alone can't: validate each batch of landings (four to seven merges, in a spare bench while the merges continue; a failing batch is bisected by merge), and give engineers the LLVM programs and the formatter corpus in their gate.
+- Integrations find what branches alone can't: validate each batch of landings (four to seven merges, in a spare bench while the merges continue; a failing batch is bisected by merge), and give engineers the heavy binaries of the engine they change and the formatter corpus in their gate.
 - Give a reviewer the code and the specification, not your opinion.
 - Read the result of a command, not its tail (conflict markers were once committed).
 - A step's status is its command's, not the last command's of its pipeline: the website step of the validation printed `tail`'s 0 over a failed check or build in 22 validations (2026-11-25 to 2026-12-10; cleanup audit of 2026-12-10, afternoon). Read the lines above each `exit` line, and run the website checks in a folder that has its dependencies (`bun install --frozen-lockfile` in `packages/website`: 0.8 s).

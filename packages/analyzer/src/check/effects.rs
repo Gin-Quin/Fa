@@ -2607,17 +2607,9 @@ impl Walker<'_> {
 			// uses can't overlap it (what the expression of a function value
 			// names); the receiver is an argument
 			let call = (arguments, receiver);
-			if !matches!(self.view(lambda), View::Lambda { .. }) {
-				if runs_given && self.holds_function(self.type_of(argument)) {
-					self.check_module_read_aliasing(
-						n,
-						callee,
-						argument,
-						changed,
-						call,
-						Some(argument),
-					);
-				}
+			if !matches!(self.view(lambda), View::Lambda { .. })
+				&& !(runs_given && self.holds_function(self.type_of(argument)))
+			{
 				continue;
 			}
 			// what it changes can't overlap what the callee uses: the other
@@ -3219,12 +3211,11 @@ impl Walker<'_> {
 		given: Option<NodeId>,
 	) -> Option<Diagnostic> {
 		for &symbol in read {
-			// a value holding a function is unknown code: it may use any
-			// place not proved local
+			// unknown code (a value holding a function) uses any place not proved local
 			let unknown = self.holds_function(self.a.symbols.symbol(symbol).ty);
 			let module_places = self.symbol_places(symbol);
 			for &(place, _, from) in changed {
-				// the function given is itself the changed argument: only unknown
+				// the argument checked is the changed one: only as unknown code
 				let overlaps = from != given
 					&& (module_places.iter())
 						.any(|&module_place| self.may_overlap(place, module_place));
@@ -3261,59 +3252,34 @@ impl Walker<'_> {
 		None
 	}
 
-	/// Whether a value of `ty` may hold a function, in it or in what it
-	/// holds: a function type, or a type parameter whose constraint holds one.
+	/// Whether a value of `ty` may hold a function (a type parameter: by its constraint).
 	pub(crate) fn holds_function(&self, ty: TypeId) -> bool {
-		let types = &self.s.types;
-		let function = |part| matches!(types.kind(part), TypeKind::Function(_));
-		types.holds(ty, TypeFlags::empty(), &mut |part| match types.kind(part) {
-			TypeKind::Param(param) => types.holds(
-				types.param_constraint(param),
-				TypeFlags::empty(),
-				&mut |inner| function(inner),
-			),
-			_ => function(part),
+		let (types, all) = (&self.s.types, TypeFlags::empty());
+		let mut code = |part| matches!(types.kind(part), TypeKind::Function(_));
+		types.holds(ty, all, &mut |part| match types.kind(part) {
+			TypeKind::Param(param) => types.holds(types.param_constraint(param), all, &mut code),
+			_ => code(part),
 		})
 	}
 
-	/// Whether a callee may run a function it is given: it declares a
-	/// parameter whose type holds one (before instantiation), or, for a
-	/// built-in, a callback parameter.
+	/// Whether a callee declares a parameter holding a function (a built-in: a callback).
 	fn runs_given(&self, kind: Callee, callee: NodeId) -> bool {
-		let ty = match kind {
-			Callee::Function(declaration) => (self.a.symbols.symbol_of_decl(declaration))
-				.map_or(TypeId::UNKNOWN, |symbol| self.a.symbols.symbol(symbol).ty),
-			Callee::Builtin(_) | Callee::Value => self.type_of(callee),
-			_ => return false,
-		};
-		let TypeKind::Function(sig) = self.s.types.kind(ty) else {
+		let TypeKind::Function(sig) = self.s.types.kind(self.type_of(callee)) else {
 			return false;
 		};
-		let params = self.s.types.params(self.s.types.sig(sig).params);
 		let builtin = matches!(kind, Callee::Builtin(_));
-		(params.iter()).any(|param| {
-			if builtin {
-				param.callback
-			} else {
-				self.holds_function(param.ty)
-			}
-		})
+		let params = self.s.types.params(self.s.types.sig(sig).params);
+		(params.iter()).any(|param| param.callback || !builtin && self.holds_function(param.ty))
 	}
 
-	/// Whether a place is proved local: its root is a temporary or a value
-	/// of a function that owns its storage (a parameter: its caller checks
-	/// what it gives), not a reference.
+	/// Whether a place's root is a temporary, or a function's value or parameter, not a `use`.
 	fn proved_local(&self, place: PlaceId) -> bool {
 		match self.places.get(place).root {
-			PlaceRoot::Temporary(_) => true,
-			PlaceRoot::Symbol(symbol) => {
-				!self.is_module_level(symbol)
-					&& !matches!(
-						self.a.symbols.symbol(symbol).kind,
-						SymbolKind::Use | SymbolKind::MutableUse
-					)
-			}
-			PlaceRoot::ModuleValue(_) => false,
+			PlaceRoot::Symbol(symbol) => match self.a.symbols.symbol(symbol).kind {
+				SymbolKind::Use | SymbolKind::MutableUse => false,
+				_ => !self.is_module_level(symbol),
+			},
+			root => matches!(root, PlaceRoot::Temporary(_)),
 		}
 	}
 

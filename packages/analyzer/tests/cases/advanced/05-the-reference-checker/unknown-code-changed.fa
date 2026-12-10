@@ -39,6 +39,11 @@ function callIt = (change: (item: Lists) => Void mutates item) mutates named => 
 	change(named) -- error: REF013
 }
 callIt((item) => { item.other = [] })
+function throughLet = (action: Action) mutates named => {
+	let alias = action
+	changeWith(alias, named) -- error: REF013
+}
+throughLet(() => { console.log(1) })
 -- a local reference to a module-level value is not local
 function throughReference = (action: Action) mutates named => {
 	mutable use reference = named

@@ -581,7 +581,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			Some(_) => None,
 			None => self.receiver_place(call)?,
 		};
-		let Some(mut place) = place else {
+		let Some(place) = place else {
 			// a value: owned by a slot of its own, changed by the call
 			let value = match node {
 				Some(node) => self.expr(node)?,
@@ -604,6 +604,20 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				(!borrowed).then_some(WriteBack::Temporary(slot)),
 			));
 		};
+		self.place_view(call, node, place, repr, borrowed)
+	}
+
+	/// The pointer given for a parameter of representation `repr` lent
+	/// `place`: the place itself, or a view of its fields (written back
+	/// after the call unless `borrowed`).
+	pub(crate) fn place_view(
+		&mut self,
+		call: NodeId,
+		node: Option<NodeId>,
+		mut place: Slot<'ctx>,
+		repr: Repr,
+		borrowed: bool,
+	) -> Result<(PointerValue<'ctx>, Option<WriteBack<'ctx>>), Error> {
 		if let Repr::Rec(target) = place.repr {
 			let pointer = self.load_edge(place)?;
 			place = Slot {

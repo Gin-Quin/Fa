@@ -1194,6 +1194,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let given = given.skip(2 * usize::from(self.uses_collection_return(ret)));
 		let mut arguments = Vec::new();
 		let mut places = Vec::new();
+		let mut write_backs = Vec::new();
 		let changed = self.changed_parameters(to);
 		for (position, (repr, raw)) in params.iter().zip(given).enumerate() {
 			if !self.signature_borrows(to, position, *repr) {
@@ -1219,16 +1220,31 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				slot = self.adapter_parameter(slot)?;
 			}
 			arguments.push(self.load(slot)?);
+			if let Some(&from) = from_params.get(position)
+				&& changed.contains(&position)
+			{
+				// a narrower parameter changed: a view, written back
+				let (pointer, write_back) = self.place_view(node, None, slot, from, false)?;
+				places.push(Some(pointer));
+				write_backs.extend(write_back);
+				continue;
+			}
 			// an instance's parameter may name the same type by another id
 			let same = |from: &Repr| from == repr || self.same_layout(*from, *repr);
-			places.push(from_params.get(position).is_some_and(same).then_some(slot.pointer));
+			places.push(
+				from_params
+					.get(position)
+					.is_some_and(same)
+					.then_some(slot.pointer),
+			);
 		}
 		if asynchronous {
 			let mode = function.get_last_param().expect("a mode").into_int_value();
 			self.lazy_suspend(mode, |_| Ok(()))?;
 		}
 		let closure = Val::new(Repr::Function(from), closure);
-		let result = self.call_closure_lending(closure, from, &arguments, &places, &[], node)?;
+		let result =
+			self.call_closure_lending(closure, from, &arguments, &places, &write_backs, node)?;
 		self.build_return(result, node)?;
 		self.cleanups.borrow_mut().clear();
 		self.end_coroutine()?;

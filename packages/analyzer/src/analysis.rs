@@ -386,6 +386,10 @@
 //!   top level of a program and the tests (async contexts) yield at their
 //!   back-edges too; the analysis forgets there only the module-level
 //!   values other code may change (`check/tasks.rs`, `loop_back_edge`).
+//!   A loop over a module-level value other tasks may change, and every
+//!   loop inside it, keeps the thread: the analysis flags `YIELDS` only the
+//!   loops whose back-edge is an interleaving point, and the backends spend
+//!   the budget at those only.
 //! - `Program::asynchronous`: the resolved mode (`build.asynchronous`, or
 //!   the detection of A6: the entry's transitive summary `starts` or
 //!   `suspends`); `Program::asynchronous_reason` says why (`fa build -v`).
@@ -585,6 +589,9 @@ bitflags! {
 		/// may move it even when JavaScript shares the backing object.
 		#[deprecated(note = "raw contract: read through fa_analyzer::lower, design/resolved-forms.md")]
 		const STORAGE_MOVE = 1 << 23;
+		/// A loop whose back-edge is an interleaving point: the engines spend
+		/// the coop budget there (A2), and nowhere else.
+		const YIELDS = 1 << 24;
 	}
 }
 

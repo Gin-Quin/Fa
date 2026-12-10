@@ -3488,7 +3488,7 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 
 	fn while_loop(
 		&mut self,
-		_node: NodeId,
+		node: NodeId,
 		condition: NodeId,
 		body: NodeId,
 	) -> Result<Val<'ctx>, Error> {
@@ -3508,7 +3508,7 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 			value: None,
 			mark,
 		});
-		self.coop_point()?;
+		self.coop_point(node)?;
 		self.block(body, false)?;
 		self.frame_mut().loops.pop();
 		self.branch_to(test)?;
@@ -3553,7 +3553,7 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 			value: None,
 			mark,
 		});
-		self.coop_point()?;
+		self.coop_point(node)?;
 		self.block(body, false)?;
 		self.frame_mut().loops.pop();
 		self.end_scope(mark, None)?;
@@ -3701,7 +3701,7 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 			value: None,
 			mark,
 		});
-		self.coop_point()?;
+		self.coop_point(node)?;
 		self.block(body, false)?;
 		self.frame_mut().loops.pop();
 		self.branch_to(step)?;
@@ -3762,7 +3762,7 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 			value,
 			mark,
 		});
-		self.coop_point()?;
+		self.coop_point(node)?;
 		self.block(body, false)?;
 		self.frame_mut().loops.pop();
 		self.branch_to(body_block)?;

@@ -609,7 +609,7 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 				value: None,
 				mark,
 			});
-			this.coop_point()?;
+			this.coop_point(node)?;
 			this.block(body, false)?;
 			this.frame_mut().loops.pop();
 			this.end_scope(inner, None)?;

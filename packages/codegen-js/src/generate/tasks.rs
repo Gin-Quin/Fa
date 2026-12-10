@@ -1353,10 +1353,12 @@ impl Generator<'_> {
 
 	// ── loops and scopes ─────────────────────────────────────────────────
 
-	/// The start of an iteration of a loop: in an async instance, the coop
-	/// budget (A2).
-	pub(crate) fn coop_point(&mut self) {
-		if let Mode::Async { coop: true } = self.mode() {
+	/// The start of an iteration of loop `n`: in an async instance, the coop
+	/// budget (A2), at the loops the analyzer flags `YIELDS` only.
+	pub(crate) fn coop_point(&mut self, n: NodeId) {
+		if let Mode::Async { coop: true } = self.mode()
+			&& self.analysis.has_flags(n, NodeFlags::YIELDS)
+		{
 			let sched = self.helper("faSched");
 			let helper = self.helper("faCoop");
 			self.out

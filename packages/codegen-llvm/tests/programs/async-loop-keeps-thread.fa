@@ -1,0 +1,71 @@
+-- A loop over a module-level value that other tasks may change keeps the
+-- thread (design/decisions.md, "A loop over a shared module-level value
+-- keeps the thread"): neither its back-edges nor those of the loops inside
+-- it yield, so the task that clears the array runs only after the loop.
+mutable names: Array<String> = []
+
+async function fill = () mutates names => {
+	names.clear()
+	for index in 0..2000 {
+		names.push("a long enough name to live on the heap, number {index}")
+	}
+}
+
+async function clearLater = () mutates names => {
+	await Task.yield()
+	await Task.yield()
+	console.log("clearing at {names.length}")
+	names.clear()
+	names.push("replaced by a name long enough to live on the heap, yes")
+}
+
+function busy = (rounds: Integer): Integer => {
+	mutable total = 0
+	for round in 0..rounds {
+		total = (total + round) %% 1000
+	}
+	total
+}
+
+async function plain = () => {
+	await Task.yield()
+	mutable seen = 0
+	mutable lengths = 0
+	for name in names {
+		seen += 1
+		lengths += name.length + busy(20000 + seen) %% 2
+	}
+	console.log("seen {seen} lengths {lengths}")
+}
+
+async function nested = () => {
+	await Task.yield()
+	mutable seen = 0
+	mutable total = 0
+	for name in names {
+		seen += 1
+		for round in 0..20000 + seen {
+			total = (total + round + name.length) %% 1000
+		}
+	}
+	console.log("nested seen {seen} total {total}")
+}
+
+export async function = () => {
+	await fill()
+	let first = start plain()
+	let clearing = start clearLater()
+	await first
+	await clearing
+	await fill()
+	let second = start nested()
+	let clearingAgain = start clearLater()
+	await second
+	await clearingAgain
+	console.log("done {names.length}")
+}
+-- prints: seen 2000 lengths 101890
+-- prints: clearing at 2000
+-- prints: nested seen 2000 total 395
+-- prints: clearing at 2000
+-- prints: done 1

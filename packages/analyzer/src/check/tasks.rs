@@ -1692,9 +1692,8 @@ impl Walker<'_> {
 	pub(crate) fn forget_module_facts(&mut self, n: NodeId) {
 		// the iteration rule: no loop over what other tasks may change waits
 		let iterating = self.body.flow.iterating.clone();
-		if let Some(&collection) = iterating.iter().find(|&&place| {
-			self.is_shared_place(place) && !(self.top_level() && self.top_level_only(place))
-		}) {
+		if let Some(&collection) = (iterating.iter()).find(|&&place| self.other_tasks_change(place))
+		{
 			let what = self.place_text(collection);
 			let message = format!(
 				"another task may change `{what}` while this `await` waits, and the loop iterates over it: loop over a copy (`copy {what}`)"
@@ -1756,6 +1755,12 @@ impl Walker<'_> {
 				self.a.symbols.scope(data.scope).kind,
 				ScopeKind::Module | ScopeKind::Namespace
 			)
+	}
+
+	/// Whether other tasks may change a place while this one yields: below a
+	/// module-level `mutable` value, unless the top level yields over its own.
+	fn other_tasks_change(&mut self, place: PlaceId) -> bool {
+		self.is_shared_place(place) && !(self.top_level() && self.top_level_only(place))
 	}
 
 	/// Whether a place is below a module-level value of this file that only
@@ -1825,7 +1830,11 @@ impl Walker<'_> {
 
 	/// The back-edge of a loop (a new round of its body): in async code, an
 	/// interleaving point (the lead's amendment of A2: the backend yields
-	/// there when the turn has lasted too long). In the body of an async
+	/// there when the turn has lasted too long: the loop is flagged
+	/// `YIELDS`), unless the loop is inside one over a place other tasks may
+	/// change: such a loop keeps the thread (`design/decisions.md`, "A loop
+	/// over a shared module-level value keeps the thread"), and nothing is
+	/// forgotten there. In the body of an async
 	/// function, an async lambda or a `start do`, the module-level values
 	/// are forgotten; at the top level of a program and in a test (async
 	/// contexts too, `design/decisions.md`), only those that the code of
@@ -1844,6 +1853,14 @@ impl Walker<'_> {
 		let Some(node) = self.body.loops.last().map(|cx| cx.node) else {
 			return;
 		};
+		let iterating = self.body.flow.iterating.clone();
+		if iterating
+			.iter()
+			.any(|&place| self.other_tasks_change(place))
+		{
+			return;
+		}
+		self.set_flag(node, crate::analysis::NodeFlags::YIELDS);
 		self.forget_facts(node, top_level);
 		// other tasks' flush points may run the `watch` blocks
 		self.mark_flushed_references(node);

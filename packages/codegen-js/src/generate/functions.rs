@@ -533,6 +533,18 @@ impl Generator<'_> {
 				owner_declarations.line(format!("const {drop} = {take}($task);"));
 				drops.push(format!("{drop}?.();"));
 			}
+			// an escaping function's copies (the captures aliased by `copy_captures`)
+			// reach the local functions it calls, declared again here (tasks.rs)
+			if g.analysis.escapes.contains(&info.lambda) {
+				let copied: Vec<SymbolId> = (info.captures.iter().copied())
+					.filter(|symbol| g.aliases.contains_key(symbol))
+					.collect();
+				let saved = std::mem::replace(&mut g.out, prologue);
+				for function in g.functions_reading(info.body, &copied) {
+					g.function_declaration(function);
+				}
+				prologue = std::mem::replace(&mut g.out, saved);
+			}
 			let mut expression = None;
 			let mut body = prologue;
 			if arrow && !info.block_body && body.is_empty() && !g.returns_reference() {

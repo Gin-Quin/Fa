@@ -1,3 +1,4 @@
+-- refused: REF009
 type Node = { value: Integer }
 type Ops = { get: (pool: GrowingPool<Node>) => Node in pool }
 function make = (pool: GrowingPool<Node>): Node in pool mutates pool.size => pool.add({ value = 4 })

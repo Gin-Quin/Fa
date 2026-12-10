@@ -1,3 +1,4 @@
+-- refused: E-TYPE-1
 -- Expected: a type mismatch at `let pick: Pick = fromOther` (result in `other`, the type says `values`); else REF001 is missed.
 type Node = { value: Integer }
 type Pick = (values: Array<Node>, other: Array<Node>) => Node in values throws IndexError

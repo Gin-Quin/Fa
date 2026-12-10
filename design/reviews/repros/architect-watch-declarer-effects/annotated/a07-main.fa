@@ -1,0 +1,17 @@
+state names = ["a long enough name to live on the heap", "second"]
+function install = () mutates names => {
+	watch { names.clear() }
+}
+function main = () mutates names => {
+	let lazy = [1, 2].values().map((item) => {
+		install()
+		item
+	})
+	if names.length < 2 {
+		return
+	}
+	use first = names[0]
+	let all = lazy.toArray()
+	console.log("first {first.length} {all.length}")
+}
+main()

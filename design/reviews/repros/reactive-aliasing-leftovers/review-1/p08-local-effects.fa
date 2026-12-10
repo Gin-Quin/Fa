@@ -1,0 +1,23 @@
+-- refused: REF001
+-- local functions with declared effects around a local callee that only
+-- reads a local `state` value
+type Fill = (list: Array<String>) => Void
+export function = () => {
+	state names = ["a long enough name to live on the heap", "second"]
+	function fill = (action: Fill) => {
+		mutable local: Array<String> = []
+		action(local)
+		console.log("{names.length} {local.length}")
+	}
+	function declared = (data: Array<String>) mutates data => {
+		fill((list) => { list.push("x") })
+		data.push("y")
+	}
+	use first = try names[0]
+	fill((list) => { list.push("x") })
+	console.log(first)
+	declared(["z"])
+}
+-- prints: 2 1
+-- prints: a long enough name to live on the heap
+-- prints: 2 1

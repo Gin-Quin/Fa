@@ -1,0 +1,21 @@
+-- a started task hands back a started block that reads its parameter
+async function launch = (text: String): Task<String> => {
+	await Task.yield()
+	start do {
+		await Task.yield()
+		"{text}!"
+	}
+}
+async function escaping = (): String => {
+	let text = "e{1}eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+	let launched = start launch(text)
+	let task = await launched
+	let seed = 7
+	let noise = [
+		"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa{seed}",
+		"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb{seed}",
+		"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee{seed}",
+	]
+	"launched {noise.length} {await task catch _error => "cancelled"}"
+}
+console.log(await escaping())

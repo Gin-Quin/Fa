@@ -1,0 +1,19 @@
+type Lists = { text: Array<Integer>, other: Array<Integer> }
+type Plain = (lists: Lists) => Void
+mutable shared = Lists { text = [1], other = [2] }
+function passes = (action: Plain, depth: Integer): Void => {
+	if depth > 0 {
+		middle(depth)
+	}
+	action(shared)
+}
+function middle = (depth: Integer): Void => {
+	passes((lists) => { lists.other.clear() }, depth - 1)
+}
+function holder = () throws IndexError => {
+	use first = try shared.other[0]
+	passes((lists) => { console.log(lists.other.length) }, 1)
+	console.log(first)
+}
+passes((lists) => { console.log(lists.other.length) }, 0)
+holder() catch _error => console.log("error")

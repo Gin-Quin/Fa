@@ -1,3 +1,4 @@
+-- refused: EFF004
 -- Expected: EFF003 on both writes: the declared effects name another field / another collection.
 type World = {
  nodes: GrowingPool<Node> = []

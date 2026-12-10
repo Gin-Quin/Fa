@@ -1,0 +1,13 @@
+-- a variadic reference parameter given no argument: nothing is a reference, accepted
+type Label = { name: String, rank: Integer }
+async function showAll = (labels: GrowingPool<Label>, ...items: Label in labels) => {
+	await Task.yield()
+	console.log("count {items.length} {labels.size}")
+}
+export async function = () => {
+	mutable labels: GrowingPool<Label> = []
+	start showAll(copy labels)
+	await Task.yield()
+	await Task.yield()
+	console.log("end")
+}

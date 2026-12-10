@@ -1,0 +1,16 @@
+-- a `when … as` binding of a part of a `derived` value, given to a callee
+-- that changes what the value reads and reads the value again
+type View = { label: String | Integer, count: Integer }
+state names = ["a long enough name to live on the heap", "another long enough name on the heap"]
+derived view = View { label = "{names.length} names of a long enough label", count = names.length }
+function show = (name: String) mutates names => {
+	names.clear()
+	names.push("a replacement long enough to live on the heap")
+	console.log("{view.count} {name.length} {name}")
+}
+export function = () => {
+	when view.label is {
+		String as text => show(text)
+		Integer => {}
+	}
+}

@@ -1,3 +1,4 @@
+-- refused: REF006
 type Node = { value: Integer }
 function wrong = (owner: GrowingPool<Node>, other: GrowingPool<Node>): Node in owner mutates owner.size, other.size => {
 	mutable use result = owner.add({ value = 1 })

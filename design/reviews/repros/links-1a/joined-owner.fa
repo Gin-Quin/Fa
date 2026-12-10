@@ -1,3 +1,4 @@
+-- refused: REF009
 type Node = { value: Integer }
 type Model = { a: GrowingPool<Node> = [], b: GrowingPool<Node> = [] }
 function wrong = (m: Model, chooseA: Boolean): Node in m.a mutates m.a.size, m.b.size => {

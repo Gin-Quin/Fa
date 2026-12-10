@@ -1,3 +1,4 @@
+-- refused: REF008
 type Node = { value: Integer }
 function wrong = (
 	outer: GrowingPool<Node>

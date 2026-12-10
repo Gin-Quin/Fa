@@ -1,0 +1,27 @@
+use { sleep } = std.time
+
+state names = ["a long enough name to live on the heap", "second"]
+state trigger = 0
+watch { if trigger > 0 { names.clear() } }
+
+async function afterAwait = (list: Array<String>) mutates trigger => {
+	if list.length < 2 {
+		return
+	}
+	trigger = 1
+	await sleep(1)
+	console.log("length {list.length}")
+}
+
+async function withDefault = (list: Array<String> = names) mutates trigger => {
+	if list.length < 2 {
+		return
+	}
+	trigger = 1
+	await sleep(1)
+	console.log("length {list.length}")
+}
+export async function = () => {
+	await withDefault()
+	console.log("done")
+}

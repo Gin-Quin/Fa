@@ -1,0 +1,14 @@
+-- cancelling the task a call gives back, without naming it
+async function work = (index: Integer): Integer => {
+	await Task.yield()
+	index
+}
+async function run = (): String => {
+	mutable tasks: Array<Task<Integer>> = []
+	for index in 0..2 {
+		tasks.push(start work(index))
+	}
+	tasks.take(0).cancel()
+	"{await tasks.take(0) catch _ => -1} {tasks.length}"
+}
+console.log(await run())

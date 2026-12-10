@@ -1,3 +1,4 @@
+-- refused: REF001
 -- Expected: REF001 on `first`: `clearItems` (mutates node.items) clears the array `first` points into.
 type World = {
  nodes: GrowingPool<Node> = []

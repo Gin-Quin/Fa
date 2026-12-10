@@ -1,3 +1,4 @@
+-- refused: REF001
 type Node = { value: Integer }
 mutable nodes: GrowingPool<Node> = []
 function add = (value: Integer): Node in nodes mutates nodes.size => nodes.add({ value })

@@ -1,3 +1,4 @@
+-- refused: MEM004
 -- Expected: MEM004; the closure is stored into a caller-owned array.
 type Node = { value: Integer }
 type Callback = () => Integer

@@ -1,0 +1,14 @@
+use { sleep } = std.time
+mutable workers: Array<Task<Void>> = []
+async function work = (name: String) => {
+	await sleep(20)
+	console.log("{name} ends")
+}
+workers.push(start work("overwritten"))
+await sleep(1)
+for index in 0..workers.length {
+	workers[index] = start work("replacement")
+}
+workers = []
+await sleep(60)
+console.log("slept")

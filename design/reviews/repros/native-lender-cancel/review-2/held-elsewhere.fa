@@ -1,0 +1,26 @@
+-- `workers[0]` starts a task stored in the module array `others`, then the
+-- main program cancels `workers[0]` only: does the stored task run on?
+use { sleep } = std.time
+
+mutable workers: Array<Task<Void>> = []
+mutable others: Array<Task<Void>> = []
+
+async function middle = () => {
+	await sleep(50)
+	console.log("middle ends")
+}
+
+async function outer = () mutates others => {
+	others.push(start middle())
+	await sleep(100)
+	console.log("outer ends")
+}
+
+workers.push(start outer())
+await sleep(10)
+if workers.length > 0 {
+	workers[0].cancel()
+	console.log("outer cancelled")
+}
+await sleep(200)
+console.log("slept")

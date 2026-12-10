@@ -1,0 +1,15 @@
+-- a method value called after a reference into its receiver (one file)
+type Lists = { text: Array<Integer>, other: Array<Integer> }
+type Box = {
+	value: Lists
+	function set = (self, value: Lists) mutates self => { self.value = value }
+}
+function main = () throws IndexError => {
+	mutable box = Box { value = Lists { text = [3], other = [4] } }
+	use fourth = try box.value.other[0]
+	let setter = box.set
+	setter(Lists { text = [], other = [] })
+	console.log(fourth) -- error: REF001
+	console.log(box.value.other.length)
+}
+try main()

@@ -1,3 +1,4 @@
+-- refused: FN030
 function pick = <Item>(values: Array<Item>, node: Item in values = try values[0]): Item in values throws IndexError => node
 type Pick = (values: Array<Integer>, node: Integer in values = try values[0]) => Integer in values throws IndexError
 function exercise = (): Integer throws IndexError => {

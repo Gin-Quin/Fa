@@ -1,0 +1,18 @@
+type Lists = { text: Array<Integer>, other: Array<Integer> }
+type Plain = (lists: Lists) => Void
+mutable shared = Lists { text = [1], other = [2] }
+function entry = () => {
+	console.log(shared.text.length)
+	walk((lists) => { console.log(lists.text.length) }, 1)
+}
+function walk = (action: Plain, depth: Integer): Void => {
+	if depth > 0 {
+		step(depth)
+	}
+	action(Lists { text = [3], other = [4] })
+}
+function step = (depth: Integer): Void => {
+	walk((lists) => { lists.other.clear() }, depth - 1)
+}
+walk((lists) => { console.log(lists.text.length) }, 0)
+entry()

@@ -1,0 +1,24 @@
+use { sleep } = std.time
+
+mutable workers: Array<Task<Void>> = []
+mutable others: Array<Task<Void>> = []
+
+async function tick = (name: String) => {
+	await sleep(2)
+	console.log("{name} ticks")
+}
+
+async function cancelled = () mutates others => {
+	await sleep(1)
+	for index in 0..workers.length {
+		workers[index].cancel()
+	}
+	others.push(start tick("pushed by cancelled"))
+	let kept = start tick("kept")
+	others.push(kept)
+	console.log("cancelled ends")
+}
+
+workers.push(start cancelled())
+await sleep(10)
+console.log("slept")

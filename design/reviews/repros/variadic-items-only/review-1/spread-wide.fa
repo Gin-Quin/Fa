@@ -1,0 +1,13 @@
+-- an array of wider objects spread into a variadic parameter (pre-existing: Bun stops, native refuses)
+type Lists = { text: Array<Integer>, other: Array<Integer> }
+type Named = { text: Array<Integer>, other: Array<Integer>, name: String }
+function changeAll = (...all: Lists) mutates all => {
+	for lists in all {
+		lists.other.push(5)
+	}
+}
+function countAll = (...all: Lists): Integer => all.length
+mutable wide = [Named { text = [1], other = [2], name = "a" }, Named { text = [3], other = [4], name = "b" }]
+console.log(countAll(...wide))
+changeAll(...wide)
+console.log(wide)

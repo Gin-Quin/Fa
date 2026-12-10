@@ -1,3 +1,4 @@
+-- refused: EFF004
 -- Expected: REF009; owner substitution must join the call argument's origins.
 type Node = { value: Integer }
 type Model = { a: GrowingPool<Node> = [], b: GrowingPool<Node> = [] }

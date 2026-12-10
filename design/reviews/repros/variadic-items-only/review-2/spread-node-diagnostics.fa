@@ -1,0 +1,81 @@
+-- refused: STR005
+-- the diagnostics of calls that spread into a `mutates` variadic parameter, base against head
+-- (the spread's change is now attributed to the spread node)
+type Lists = { text: Array<Integer>, other: Array<Integer> }
+type Holder = { items: Array<Lists> }
+function make = (): Lists => Lists { text = [1], other = [2] }
+function changeAll = (...all: Lists) mutates all => {
+	for lists in all {
+		lists.text = [7, 8]
+		lists.other.clear()
+	}
+}
+function fill = <Item>(value: Item, ...all: Array<Item>) mutates all => {
+	for items in all {
+		items.push(value)
+	}
+}
+function immutableSpread = () => {
+	let many = [make()]
+	changeAll(...many)
+}
+function referenceInto = () throws IndexError => {
+	mutable many = [make()]
+	use first = try many[0].other[0]
+	changeAll(...many)
+	console.log(first)
+}
+function referenceSpread = () throws IndexError => {
+	mutable outer = [[make()]]
+	use inner = try outer[0]
+	changeAll(...inner)
+	console.log(inner.length)
+}
+function capturedSpread = () => {
+	mutable many = [make()]
+	function inner = () => {
+		changeAll(...many)
+	}
+	inner()
+	console.log(many)
+}
+function capturedReference = () throws IndexError => {
+	mutable outer = [[make()]]
+	use inner = try outer[0]
+	function nested = () => {
+		changeAll(...inner)
+	}
+	nested()
+	console.log(inner.length)
+}
+function parameterSpread = (items: Array<Lists>) => {
+	changeAll(...items)
+}
+function parameterDeclared = (items: Array<Lists>) mutates items => {
+	changeAll(...items)
+}
+function fieldSpread = (holder: Holder) mutates holder => {
+	changeAll(...holder.items, ...[make()], make())
+}
+function twice = () => {
+	mutable many = [make()]
+	changeAll(...many, ...many)
+}
+function spreadAndItem = () throws IndexError => {
+	mutable many = [make()]
+	changeAll(...many, try many[0])
+}
+function generic = () => {
+	mutable arrays = [[1], [2]]
+	mutable texts = [["a"]]
+	fill(3, ...arrays)
+	fill("b", ...texts, ["c"])
+	console.log(arrays, texts)
+}
+function loopSpread = () => {
+	mutable many = [make()]
+	for lists in many {
+		changeAll(...many)
+		console.log(lists.text.length)
+	}
+}

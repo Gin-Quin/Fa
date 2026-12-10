@@ -1,0 +1,50 @@
+-- refused: STR005
+-- the call's type arguments in other positions: a collection, a generic
+-- body, a constraint, a lambda, a function value; each beside its
+-- non-generic twin
+type Point = { x: Integer, y: Integer }
+type Named = { name: String, count: Integer }
+type Cell<Item> = { value: Item }
+function replace = <Item>(cell: Cell<Item>, value: Item) mutates cell => { cell.value = value }
+function add = <Item>(list: Array<Item>, value: Item) mutates list => { list.push(value) }
+function addNone = (list: Array<Point?>) mutates list => { list.push(none) }
+function setAt = <Item>(cells: Array<Cell<Item>>, value: Item) throws IndexError mutates cells => {
+	(try cells[0]).value = value
+}
+function inner = <Item>(cell: Cell<Item>) mutates cell => { replace<Item>(cell, cell.value) }
+function widen = <Item>(cell: Cell<Item>) mutates cell => {
+	replace<Item?>(cell, none) -- error: STR004
+}
+function rename = <Item: { name: String }>(item: Item, name: String) mutates item => { item.name = name }
+function apply = <Item>(cell: Cell<Item>, action: (cell: Cell<Item>) => Void) mutates cell => {
+	action(cell)
+}
+function main = () throws IndexError => {
+	mutable points: Array<Point> = [Point { x = 1, y = 2 }]
+	addNone(points) -- error: STR004 (the twin)
+	add<Point?>(points, none) -- error: STR004
+	add(points, Point { x = 3, y = 4 }) -- valid
+	mutable mixed: Array<Integer | String> = [1]
+	add(mixed, "two") -- valid
+	add<Integer | String>(mixed, 3) -- valid
+	mutable cells = [Cell<Point> { value = Point { x = 1, y = 2 } }]
+	try setAt<Point?>(cells, none) -- error: STR004
+	try setAt(cells, Point { x = 3, y = 4 }) -- valid
+	mutable cell = Cell<Point> { value = Point { x = 1, y = 2 } }
+	inner(cell) -- valid
+	widen(cell) -- valid here: the error is in `widen`
+	mutable named = Named { name = "a", count = 1 }
+	rename(named, "b") -- valid
+	rename<Named>(named, "c") -- valid
+	apply(cell, (given) => { given.value = Point { x = 5, y = 6 } }) -- valid
+	apply<Point?>(cell, (given) => { given.value = none }) -- error: STR004
+	let action = replace
+	action<Point?>(cell, none) -- error: STR004 (if a generic function value can be applied)
+	mutable integers = Cell<Integer> { value = 1 }
+	replace(integers, 2) -- valid
+	mutable optional = Cell<Point?> { value = none }
+	replace(optional, Point { x = 1, y = 2 }) -- valid
+	replace(optional, none) -- valid
+	console.log(cell.value.x, points.length, mixed.length, named.name, integers.value)
+}
+try main()

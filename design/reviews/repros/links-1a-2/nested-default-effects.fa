@@ -1,3 +1,4 @@
+-- refused: REF010
 -- Nested methods, dependent reference defaults and both effect spellings.
 type World = {
  nodes: GrowingPool<Node> = []

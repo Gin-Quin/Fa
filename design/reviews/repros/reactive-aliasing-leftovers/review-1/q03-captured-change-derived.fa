@@ -1,0 +1,14 @@
+-- a local function that changes the captured local `state` value while it
+-- loops over its parameter, given the local `derived` value that reads it
+export function = () => {
+	state values = ["a long enough name to live on the heap", "another long enough name"]
+	derived short = values.filter((value) => value.length > 0)
+	function wipeValues = (list: Array<String>) => {
+		for name in list {
+			values.clear()
+			values.push("a replacement long enough to live on the heap")
+			console.log(name)
+		}
+	}
+	wipeValues(short)
+}

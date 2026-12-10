@@ -1,0 +1,35 @@
+use { sleep } = std.time
+async function main = () => {
+	mutable total = 1
+	async function spawn = (steps: Integer): Void => {
+		function read = (): String => "t{total}"
+		start do {
+			console.log("level 1 {steps} {read()}")
+			start do {
+				console.log("level 2 {steps} {read()}")
+				start do {
+					console.log("level 3 {steps} {read()}")
+					start do {
+						console.log("level 4 {steps} {read()}")
+						start do {
+							console.log("level 5 {steps} {read()}")
+							start do {
+								console.log("level 6 {steps} {read()}")
+								start do {
+									console.log("level 7 {steps} {read()}")
+									start do {
+										console.log("level 8 {steps} {read()}")
+										when steps is { 0 => {}, else => await spawn(steps - 1) }
+									}
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	await spawn(1)
+	total = 5
+}
+await main()

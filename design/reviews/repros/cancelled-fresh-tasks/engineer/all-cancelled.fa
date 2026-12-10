@@ -1,0 +1,17 @@
+use { sleep } = std.time
+
+async function work = (): Integer => {
+	await sleep(1)
+	1
+}
+
+async function main = (): Integer => {
+	let first = start work()
+	let second = start work()
+	first.cancel()
+	let both = Task.all([first, second])
+	let values = await both catch _error => [-1]
+	values[0] catch _error => -2
+}
+
+console.log(await main())

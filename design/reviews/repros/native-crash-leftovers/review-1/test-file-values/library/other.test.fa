@@ -1,0 +1,2 @@
+let own = [next(1), next(2)]
+test "another file" { assert own.length == 2 }

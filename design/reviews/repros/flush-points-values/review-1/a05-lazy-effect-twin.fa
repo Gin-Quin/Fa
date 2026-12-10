@@ -1,0 +1,16 @@
+-- refused: E-TYPE-1
+-- the effect twin of a01: the function given to a lazy `map` clears `names` itself
+mutable names = ["a long enough name to live on the heap", "second"]
+function clearFor = (item: Integer): Integer => {
+	names.clear()
+	item
+}
+export function = () => {
+	let lazy = [1, 2].values().map(clearFor)
+	if names.length < 2 {
+		return
+	}
+	use first = names[0]
+	let all = lazy.toArray()
+	console.log("first {first.length} {all.length}")
+}

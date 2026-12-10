@@ -1,3 +1,4 @@
+-- refused: REF001
 type Model = { nodes: GrowingPool<Node> = [], type Node = { value: Integer } }
 function wrong = (
 	model: Model

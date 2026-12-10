@@ -1,0 +1,19 @@
+-- An adapter whose changed parameter is an optional of a wider object
+-- (refused natively at a direct call: design/todo.md §1).
+type Lists = { text: Array<Integer>, title: String }
+type Named = { name: String, text: Array<Integer>, title: String }
+type ChangeNamed = (item: Named?) => Void mutates item
+
+function change = (item: Lists?) mutates item => {
+	if item is Lists {
+		item.text = [1, 2, 3]
+	}
+}
+
+function apply = (callback: ChangeNamed, target: Named?) mutates target => callback(target)
+
+mutable named: Named? = Named { name = "named", text = [], title = "tt" }
+apply(change, named)
+if named is Named {
+	console.log("optional", named.text.length, named.name)
+}

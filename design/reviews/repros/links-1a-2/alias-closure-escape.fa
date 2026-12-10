@@ -1,3 +1,4 @@
+-- refused: MEM004
 -- Expected: MEM004 even when the returned callback has a local alias.
 type Callback = () => Integer
 function make = (): Callback => {

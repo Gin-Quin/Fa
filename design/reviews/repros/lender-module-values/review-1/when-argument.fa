@@ -1,0 +1,27 @@
+-- A module-level value lent through an `if` expression, a `when`, `??`.
+use { sleep } = std.time
+
+mutable local = ["a long enough name to live on the heap", "second one, long enough too"]
+mutable other = ["x"]
+
+async function clearLater = () mutates local => {
+	await sleep(1)
+	local.clear()
+}
+
+async function keep = (list: Array<String>) => {
+	if list.length < 2 {
+		return
+	}
+	use first = list[0]
+	await sleep(5)
+	console.log("first {first.length}")
+}
+
+async function run = (flag: Boolean) => {
+	await keep(when flag is { true => local, false => other })
+	console.log("after if")
+}
+
+start clearLater()
+await run(true)

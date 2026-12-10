@@ -1,0 +1,21 @@
+-- an awaited optional call of a field of an async function type returning a
+-- reference: borrowed from `holders`
+type Holder = {
+	name: String
+	function destroy = (self) => console.log("destroy {self.name}")
+}
+
+type Picker = {
+	pick: async (holders: Array<Holder>) => Holder in holders throws IndexError
+}
+
+function first = (holders: Array<Holder>): Holder in holders throws IndexError => try holders[0]
+
+async function optional = (maybe: Picker?, holders: Array<Holder>) throws IndexError => {
+	console.log("optional", (try await maybe?.pick(holders))?.name ?? "none")
+}
+
+let holders = [Holder { name = "kept" }]
+let picker = Picker { pick = first }
+try await optional(picker, holders)
+console.log("still", holders[0].name)

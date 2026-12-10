@@ -1,0 +1,39 @@
+-- the cost of a round of `while let` over a place: is the value copied?
+type Node = { value: Integer, next: Node? }
+
+function build = (count: Integer): Node? => {
+	mutable head: Node? = none
+	for index in 0..count {
+		head = Node { value = index, next = head }
+	}
+	head
+}
+
+function walk = (count: Integer) => {
+	mutable current = build(count)
+	mutable total = 0
+	while let node = current {
+		total += node.value
+		current = node.next
+	}
+	console.log("walk {total}")
+}
+
+function big = (rounds: Integer) => {
+	mutable items: Array<String> = []
+	for index in 0..20000 {
+		items.push("item {index} of a long enough text to live on the heap")
+	}
+	let maybe: Array<String>? = items
+	mutable seen = 0
+	mutable total = 0
+	while let list = maybe {
+		total += list.length
+		seen += 1
+		if seen == rounds { break }
+	}
+	console.log("big {total} {maybe?.length ?? 0}")
+}
+
+walk(3000)
+big(2000)

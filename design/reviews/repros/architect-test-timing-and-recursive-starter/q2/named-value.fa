@@ -1,0 +1,17 @@
+-- an escaping named function calling the function around it
+type Maker = () => String
+function outer = (): Maker => {
+	mutable total = 1
+	function around = (steps: Integer): Maker => {
+		function read = (): String => "s{steps} t{total}"
+		function made = (): String => when steps is {
+			0 => "end {read()}"
+			else => "{read()} " + around(steps - 1)()
+		}
+		made
+	}
+	let made = around(2)
+	total = 5
+	made
+}
+console.log(outer()())

@@ -1,0 +1,16 @@
+type Resource = {
+	value: Integer
+	function bump = (self) mutates self => { self.value += 1 }
+	function destroy = (self) => console.log("drop", self.value)
+}
+mutable calls = 0
+function next = (): Integer mutates calls => {
+	calls += 1
+	0
+}
+function main = () throws IndexError mutates calls => {
+	mutable items: Array<Resource?> = [Resource { value = 1 }]
+	(try items[next()])?.bump()
+	console.log("value", items[0]?.value, "calls", calls)
+}
+do { main() catch _error => console.log("error") }

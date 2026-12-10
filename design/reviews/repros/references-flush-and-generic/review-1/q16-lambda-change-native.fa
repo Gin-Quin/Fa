@@ -1,0 +1,18 @@
+-- a borrowed lambda changes its parameter, given by the callee: Bun and native disagree (no reference involved in the first two reads)
+type Point = { x: Integer, y: Integer }
+type Cell<Item> = { value: Item }
+function applyCell = <Item>(cell: Cell<Item>, action: (value: Cell<Item>) => Void) => action(cell)
+function applyPlain = (cell: Cell<Point>, action: (value: Cell<Point>) => Void) => action(cell)
+function move = (cell: Cell<Point>) mutates cell => { cell.value = Point { x = 9, y = 9 } }
+function main = () => {
+	mutable points = Cell<Point> { value = Point { x = 1, y = 2 } }
+	applyCell(points, (value) => { move(value) })
+	console.log(points.value.x)
+	mutable plain = Cell<Point> { value = Point { x = 1, y = 2 } }
+	applyPlain(plain, (value) => { move(value) })
+	console.log(plain.value.x)
+	mutable direct = Cell<Point> { value = Point { x = 1, y = 2 } }
+	applyPlain(direct, (value) => { value.value = Point { x = 9, y = 9 } })
+	console.log(direct.value.x)
+}
+main()

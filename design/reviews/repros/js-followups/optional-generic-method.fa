@@ -1,3 +1,4 @@
+-- refused: GN007
 -- Frontend GN007 before the generator: explicit generic method arguments
 -- through an optional receiver. The inferred form works on JS.
 type Box = {

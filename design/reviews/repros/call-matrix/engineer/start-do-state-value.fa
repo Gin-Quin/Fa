@@ -1,0 +1,19 @@
+type Counter14 = { count: Integer, label: String }
+type Wide14 = { count: Integer, label: String, extra: Array<Integer> }
+function callee14 = <Item>(_marker: Item, value: Array<Integer>): Integer mutates value => {
+	let result = value.length
+	value.push(4)
+	result
+}
+type Callback14 = (marker: Boolean, value: Array<Integer>) => Integer? mutates value
+async function relay14 = (callback: Callback14, value: Array<Integer>): Integer mutates value => {
+	let task = start do { callback(true, value) }
+	let result = await task
+	result ?? -1
+}
+async function exercise14 = (): String => {
+	state input = [1, 2, 3]
+	let outcome = await relay14(callee14<Boolean>, input)
+	"{outcome} {input.length}"
+}
+console.log(await exercise14())

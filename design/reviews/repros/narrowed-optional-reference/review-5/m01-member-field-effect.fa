@@ -1,0 +1,7 @@
+-- refused: EFF008
+-- pre-existing: an effect path through a field of a parameter typed by a union member is refused
+type Shape = Union {
+	Circle = { tags: Array<String>, radius: Integer }
+	Square = { side: Integer }
+}
+function grow = (item: Shape.Circle) mutates item.radius => { item.radius += 1 }

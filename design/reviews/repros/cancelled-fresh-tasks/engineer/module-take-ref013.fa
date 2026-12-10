@@ -1,0 +1,17 @@
+-- refused: REF013
+async function work = (): Integer => 1
+
+mutable workers: Array<Task<Integer>> = []
+
+async function take = (): Integer mutates workers => {
+	let task = workers.pop()
+	if task is not none {
+		return await task catch _error => -1
+	}
+	0
+}
+
+workers.push(start work())
+console.log(await take())
+workers.push(start work())
+console.log(await take())

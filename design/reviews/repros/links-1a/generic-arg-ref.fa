@@ -1,3 +1,4 @@
+-- refused: REF010
 type Node = { value: Integer }
 mutable nodes: GrowingPool<Node> = []
 function wrap = <T>(x: T): Array<T> => [x]

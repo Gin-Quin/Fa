@@ -1,0 +1,19 @@
+-- an escaping lambda calling the local function around it
+type Maker = () => String
+function outer = (): Maker => {
+	mutable total = 1
+	function around = (steps: Integer): Maker => {
+		mutable label = "s{steps}"
+		function read = (): String => "{label} t{total}"
+		function made = (): String => when steps is {
+			0 => "end {read()}"
+			else => "{read()} " + around(steps - 1)()
+		}
+		label = "changed"
+		made
+	}
+	let made = around(2)
+	total = 5
+	made
+}
+console.log(outer()())

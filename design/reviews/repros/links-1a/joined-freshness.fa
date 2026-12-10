@@ -1,3 +1,4 @@
+-- refused: REF001
 type Node = { value: Integer }
 function get = (
 	nodes: Pool<Node>

@@ -1,0 +1,31 @@
+-- `while let` over `get` of an array of tasks and over a field holding a task
+use { sleep } = std.time
+
+type Holder = { task: Task<String>? }
+
+async function slow = (label: String): String => {
+	await sleep(30)
+	label.repeat(40)
+}
+
+async function element = () => {
+	mutable tasks: Array<Task<String>> = [start slow("a")]
+	while let task = tasks.get(0) {
+		let value = await task catch _error => "cancelled"
+		console.log("element {value.length}")
+		break
+	}
+}
+
+async function field = () => {
+	mutable holder = Holder { task = start slow("b") }
+	while let task = holder.task {
+		let value = await task catch _error => "cancelled"
+		console.log("field {value.length}")
+		break
+	}
+}
+
+await element()
+await field()
+console.log("end")

@@ -1,3 +1,4 @@
+-- refused: MEM004
 -- Expected: MEM004: a returned iteration item aliases a local collection.
 type Callback = () => Integer
 function make = (): Callback => {

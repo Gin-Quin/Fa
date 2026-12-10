@@ -1,3 +1,4 @@
+-- refused: TF042
 -- Inherited generic-function reflection gap; a capacity-only type alias works.
 -- Expected: the reflected function result reconstructs InlineArray<String, 2>.
 -- Actual: TF042 because the generic body schema has capacity = none.

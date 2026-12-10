@@ -1,0 +1,23 @@
+-- refused: E-ERR-3
+-- `while let` over an optional local holding a task: the name takes the task,
+-- the local is set to `none`, the task is awaited
+use { sleep } = std.time
+
+async function slow = (label: String): String => {
+	await sleep(30)
+	label.repeat(40)
+}
+
+async function pending = () => {
+	mutable waiting: Task<String>? = start slow("h")
+	mutable rounds = 0
+	while let task = waiting {
+		rounds += 1
+		waiting = none
+		let value = await task
+		console.log("pending {value.length} {rounds}")
+	}
+}
+
+await pending()
+console.log("end")

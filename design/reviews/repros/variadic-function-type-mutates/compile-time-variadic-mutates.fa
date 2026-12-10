@@ -1,0 +1,36 @@
+type Counter = { count: Integer }
+function withReturn = (...values: Counter): Integer mutates values => {
+	for value in values {
+		value.count += 1
+	}
+	return values.length
+}
+function withoutReturn = (...values: Counter): Integer mutates values => {
+	for value in values {
+		value.count += 1
+	}
+	values.length
+}
+function plainReturn = (value: Counter): Integer mutates value => {
+	value.count += 1
+	return 1
+}
+function a = (): String => {
+	mutable first = Counter { count = 1 }
+	let bumped = withReturn(first)
+	"{bumped}: {first.count}"
+}
+function b = (): String => {
+	mutable first = Counter { count = 1 }
+	let bumped = withoutReturn(first)
+	"{bumped}: {first.count}"
+}
+function c = (): String => {
+	mutable first = Counter { count = 1 }
+	let bumped = plainReturn(first)
+	"{bumped}: {first.count}"
+}
+static x = @a()
+static y = @b()
+static z = @c()
+console.log(x, y, z)

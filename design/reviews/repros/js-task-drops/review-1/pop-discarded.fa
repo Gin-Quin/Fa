@@ -1,0 +1,11 @@
+use { sleep } = std.time
+mutable workers: Array<Task<Void>> = []
+async function work = (name: String) => {
+	await sleep(20)
+	console.log("{name} ends")
+}
+workers.push(start work("popped"))
+await sleep(1)
+workers.pop()
+await sleep(60)
+console.log("slept")

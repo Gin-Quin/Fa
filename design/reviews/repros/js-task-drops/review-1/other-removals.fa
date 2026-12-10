@@ -1,0 +1,24 @@
+-- removals other than clear/delete/deleteWhere: pop discarded, overwrite, reassignment, take discarded
+use { sleep } = std.time
+
+mutable workers: Array<Task<Void>> = []
+
+async function work = (name: String) => {
+	await sleep(20)
+	console.log("{name} ends")
+}
+
+workers.push(start work("popped"))
+await sleep(1)
+workers.pop()
+workers.push(start work("overwritten"))
+await sleep(1)
+for index in 0..workers.length {
+	workers[index] = start work("replacement")
+}
+await sleep(1)
+workers = [start work("reassigned-in")]
+await sleep(1)
+workers.take(0) catch _ => none
+await sleep(60)
+console.log("slept {workers.length}")

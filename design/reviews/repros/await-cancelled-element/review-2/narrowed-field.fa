@@ -1,0 +1,25 @@
+-- an optional field narrowed, cancelled, then read into a local
+use { sleep } = std.time
+
+async function work = (): Integer => {
+	await sleep(1)
+	1
+}
+
+type Slot = { task: Task<Integer>? }
+type Pair = { first: Task<Integer>, second: Task<Integer> }
+type Team = { pairs: Array<Pair> }
+
+async function narrowedField = (): Integer => {
+	let slot = Slot { task = start work() }
+	if slot.task is not none {
+		slot.task.cancel()
+	}
+	let task = slot.task
+	if task is not none {
+		return await task catch _error => -1
+	}
+	0
+}
+
+console.log(await narrowedField())

@@ -1,0 +1,24 @@
+-- refused: REF001
+-- the one-file twin of a03-type-name-call
+type Lists = { text: Array<Integer>, other: Array<Integer> }
+type Box = {
+	value: Lists
+	items: Array<Integer>
+	function set = (self, value: Lists) mutates self => { self.value = value }
+	function clear = (self) mutates self => { self.items.clear() }
+	function fill = (self, target: Lists) mutates target => { target.other.clear() }
+}
+function main = () throws IndexError => {
+	mutable box = Box { value = Lists { text = [3], other = [4] }, items = [5] }
+	use first = try box.value.other[0]
+	Box.set(box, Lists { text = [], other = [] })
+	console.log(first) -- error: REF001
+	use second = try box.items[0]
+	Box.clear(box)
+	console.log(second) -- error: REF001
+	mutable lists = Lists { text = [1], other = [2] }
+	use third = try lists.other[0]
+	Box.fill(box, lists)
+	console.log(third) -- error: REF001
+}
+try main()

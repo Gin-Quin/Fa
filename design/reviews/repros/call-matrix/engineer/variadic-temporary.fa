@@ -1,0 +1,19 @@
+type Counter = { count: Integer, label: String }
+function bumpAll = (...values: Counter): Integer mutates values => {
+	for value in values {
+		value.count += 1
+	}
+	0
+}
+async function later = (...values: Counter): Integer mutates values => {
+	await Task.yield()
+	for value in values {
+		value.count += 1
+	}
+	0
+}
+function exercise = (): Void => {
+	bumpAll(Counter { count = 5, label = "t{1}" })
+	start later(Counter { count = 5, label = "t{1}" })
+}
+exercise()

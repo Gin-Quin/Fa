@@ -1,0 +1,33 @@
+use { sleep } = std.time
+async function main = () => {
+	mutable value = 1
+	async function f0 = (): Void => console.log("f0 {value}")
+	async function f1 = (): Void => {
+		start do { await f0() }
+	}
+	async function f2 = (): Void => {
+		start do { await f1() }
+	}
+	async function f3 = (): Void => {
+		start do { await f2() }
+	}
+	async function f4 = (): Void => {
+		start do { await f3() }
+	}
+	async function f5 = (): Void => {
+		start do { await f4() }
+	}
+	async function f6 = (): Void => {
+		start do { await f5() }
+	}
+	async function f7 = (): Void => {
+		start do { await f6() }
+	}
+	async function f8 = (): Void => {
+		start do { await f7() }
+	}
+	await f8()
+	value = 2
+	await sleep(50)
+}
+await main()

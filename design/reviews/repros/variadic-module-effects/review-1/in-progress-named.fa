@@ -1,0 +1,16 @@
+-- refused: EFF021
+type Lists = { text: Array<Integer>, other: Array<Integer> }
+type Plain = (lists: Lists) => Void
+mutable shared = Lists { text = [1], other = [2] }
+function passes = (action: Plain): Void => {
+	let later = holder
+	console.log(later == holder)
+	action(shared)
+}
+function holder = (): Void throws IndexError mutates shared => {
+	use first = try shared.other[0]
+	passes((lists) => { lists.other.clear() })
+	console.log(first)
+}
+passes((lists) => { console.log(lists.other.length) })
+holder() catch _error => console.log("error")

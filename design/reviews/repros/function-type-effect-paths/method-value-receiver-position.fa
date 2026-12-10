@@ -1,0 +1,16 @@
+type Leaf = { text: Array<Integer>, other: Array<Integer> }
+type Tool = {
+	function change = (self, first: Leaf, second: Leaf) mutates first.text => {
+		first.text.push(second.other.length)
+	}
+}
+function test = () throws IndexError => {
+	let tool = Tool {}
+	let change = tool.change
+	mutable a = Leaf { text = [1], other = [2] }
+	mutable b = Leaf { text = [3], other = [4] }
+	use kept = try a.text[0]
+	change(a, b)
+	console.log(kept)
+}
+try test()

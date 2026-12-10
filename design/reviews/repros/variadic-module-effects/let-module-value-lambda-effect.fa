@@ -1,0 +1,6 @@
+type Lists = { text: Array<Integer>, other: Array<Integer> }
+type Plain = (lists: Lists) => Void
+let shared = Lists { text = [1], other = [2] }
+function applyShared = (action: Plain) => action(shared)
+applyShared((lists) => { lists.other.clear() })
+console.log(shared.other.length)

@@ -1,0 +1,17 @@
+-- a type's method reads a module-level value; the value of that type is given
+-- to a generic callee constrained by a shape holding a function; the changed
+-- argument is a wider object (a view, written back after the call natively)
+type Leaf = { text: Array<Integer>, other: Array<Integer> }
+type Named = { text: Array<Integer>, other: Array<Integer>, name: String }
+mutable named = Named { text = [1], other = [2], name = "named" }
+type Tool = {
+	function report = (self) => {
+		console.log(named.text.length)
+	}
+}
+function invoke = <T: { report: (self) => Void }>(tool: T, first: Leaf) mutates first => {
+	first.text = [7, 8, 9]
+	tool.report()
+}
+invoke(Tool {}, named)
+console.log(named.text.length)

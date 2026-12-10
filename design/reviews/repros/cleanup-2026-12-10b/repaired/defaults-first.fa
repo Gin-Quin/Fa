@@ -1,0 +1,20 @@
+-- a parameter passed by pointer with a default, given or not, started in a loop
+async function labeled = (count: Integer, label: String? = "l{9}", text: String? = none): String => {
+	await Task.yield()
+	"{count}{label ?? "none"}{text ?? "none"}"
+}
+async function run = (): String => {
+	let texts = ["d0", "d1"]
+	mutable tasks: Array<Task<String>> = []
+	for index in 0..2 {
+		tasks.push(start labeled(index))
+		tasks.push(start labeled(index, texts[index]))
+		tasks.push(start labeled(index, texts[index], texts[1 - index]))
+	}
+	mutable result = ""
+	for index in 0..6 {
+		result += "{await tasks.take(0) catch _error => "cancelled"} "
+	}
+	result
+}
+console.log(await run())

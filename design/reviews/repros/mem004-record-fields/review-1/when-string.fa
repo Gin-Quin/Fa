@@ -1,0 +1,7 @@
+type Reader = () => String
+type Counter = () => Integer
+function make = (): Reader => {
+ let holder: String? = "local"
+ when holder is { String as text => () => text, else => () => "empty" }
+}
+console.log(make()())

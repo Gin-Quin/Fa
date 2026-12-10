@@ -1,0 +1,20 @@
+-- What stays refused after round 2 (said in the decision): the callee changes only its own
+-- variadic array, the values are records or arrays. Accepted on 98cadb5f.
+type Lists = { text: Array<Integer>, other: Array<Integer> }
+function countGroups = (...groups: Array<Integer>): Integer mutates groups => {
+	groups.push([])
+	groups.length
+}
+function countLists = (...all: Lists): Integer mutates all => {
+	all.push(Lists { text = [], other = [] })
+	all.length
+}
+function main = () throws IndexError => {
+	let numbers = [5, 2, 9]
+	let lists = Lists { text = [1], other = [2] }
+	use kept = try lists.other[0]
+	console.log(countGroups(numbers))
+	console.log(countLists(lists))
+	console.log(kept)
+}
+main() catch _error => console.log("error")

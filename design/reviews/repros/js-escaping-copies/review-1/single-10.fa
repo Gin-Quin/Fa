@@ -1,0 +1,47 @@
+function main = () => {
+	mutable value = 1
+	function f0 = (): Integer => value
+	function f1 = (): Integer => {
+		let a = { call = () => f0() + 1 }
+		a.call()
+	}
+	function f2 = (): Integer => {
+		let a = { call = () => f1() + 1 }
+		a.call()
+	}
+	function f3 = (): Integer => {
+		let a = { call = () => f2() + 1 }
+		a.call()
+	}
+	function f4 = (): Integer => {
+		let a = { call = () => f3() + 1 }
+		a.call()
+	}
+	function f5 = (): Integer => {
+		let a = { call = () => f4() + 1 }
+		a.call()
+	}
+	function f6 = (): Integer => {
+		let a = { call = () => f5() + 1 }
+		a.call()
+	}
+	function f7 = (): Integer => {
+		let a = { call = () => f6() + 1 }
+		a.call()
+	}
+	function f8 = (): Integer => {
+		let a = { call = () => f7() + 1 }
+		a.call()
+	}
+	function f9 = (): Integer => {
+		let a = { call = () => f8() + 1 }
+		a.call()
+	}
+	function f10 = (): Integer => {
+		let a = { call = () => f9() + 1 }
+		a.call()
+	}
+	value = 2
+	console.log("single {f10()}")
+}
+main()

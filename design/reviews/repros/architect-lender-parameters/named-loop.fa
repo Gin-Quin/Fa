@@ -1,0 +1,24 @@
+-- The loop names the module-level value itself and waits in its body.
+use { sleep } = std.time
+
+mutable names = ["a long enough name to live on the heap", "second one, long enough for the heap too", "third one, long enough for the heap too"]
+
+async function clearLater = () mutates names => {
+	await sleep(1)
+	names.clear()
+}
+
+async function run = () => {
+	for name in names {
+		await sleep(5)
+		console.log("name {name.length}")
+	}
+}
+
+export async function = () => {
+	let first = start run()
+	let second = start clearLater()
+	await first
+	await second
+	console.log("done")
+}

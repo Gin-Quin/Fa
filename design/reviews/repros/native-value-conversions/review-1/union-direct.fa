@@ -1,0 +1,8 @@
+-- Control for union.fa: the same union given directly (no adapter).
+type Lists = { text: Array<Integer>, title: String }
+type Named = { name: String, text: Array<Integer>, title: String }
+
+function read = (item: Lists | Integer): Integer => if item is Integer { item } else { item.text.length }
+
+let named: Named | Integer = Named { name = "named", text = [1, 2], title = "tt" }
+console.log("direct", read(named))

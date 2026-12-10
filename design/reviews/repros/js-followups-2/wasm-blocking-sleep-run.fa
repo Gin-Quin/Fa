@@ -1,3 +1,4 @@
+-- refused: CONC010
 -- `fa run --target=wasm` prints both lines; `fa build --target=wasm` reports CONC010
 -- (sleep is async-only on wasm, so the blocking `describe(value)` must be refused).
 type Labeled<label: String> = {

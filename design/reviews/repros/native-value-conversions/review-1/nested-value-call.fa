@@ -1,0 +1,17 @@
+-- refused: STR004
+-- Control for nested-change.fa: no adapter, a call through a value of the
+-- function's own type given the wider object (native-value-call-view's view).
+type Small = { values: Array<Integer> }
+type Big = { label: String, values: Array<Integer> }
+type Lists = { inner: Small, text: Array<Integer> }
+type Named = { name: String, text: Array<Integer>, inner: Big }
+type ChangeLists = (item: Lists) => Void mutates item
+
+function change = (item: Lists) mutates item => {
+	item.inner = Small { values = [] }
+}
+
+mutable named = Named { name = "named", text = [1], inner = Big { label = "big", values = [4, 5] } }
+let changer: ChangeLists = change
+changer(named)
+console.log("changed", named.inner.label, named.inner.values.length)

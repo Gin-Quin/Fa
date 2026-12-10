@@ -1,0 +1,15 @@
+-- valid: an alias of a flat field below a field typed by a type parameter; the path from `cell` crosses no owning edge, so `mutates self` leaves it valid (the non-generic twin is f02)
+type Point = { x: Integer, y: Integer }
+type Cell<Item> = {
+	value: Item
+	function set = (self, value: Item) mutates self => { self.value = value }
+}
+function main = () => {
+	mutable cell = Cell<Point> { value = Point { x = 1, y = 2 } }
+	use x = cell.value.x
+	use point = cell.value
+	cell.set(Point { x = 3, y = 4 })
+	console.log(x)
+	console.log(point.y)
+}
+main()

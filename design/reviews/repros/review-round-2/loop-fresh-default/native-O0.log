@@ -1,0 +1,3 @@
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.03s
+     Running `target/debug/examples/build /home/castor/fa-lead/reports/repros/review-round-2/loop-fresh-default/main.foreign.fa --target=native -O0 --leak-check --output=/home/castor/fa-lead/reports/repros/review-round-2/loop-fresh-default/nativeO0 --run`
+/home/castor/fa-lead/reports/repros/review-round-2/loop-fresh-default/main.foreign.fa:3:2: this pattern in a `for` is not supported by the native backend yet

@@ -1,3 +1,4 @@
+-- refused: EFF011
 -- Expected: REF020 at the call: on the `chooseA = false` path `node` is in model.b, not in `owner` (model.a).
 type Node = { value: Integer }
 type Model = { a: GrowingPool<Node> = [], b: GrowingPool<Node> = [] }

@@ -1,0 +1,19 @@
+-- refused: REF001
+-- direct writes of a place below an optional narrowed by a test (no call): a field alias below the written place stays valid, an element is invalidated
+type Lists = { text: Array<Integer>, other: Array<Integer> }
+type Pair = { first: Lists, second: Lists, count: Integer }
+type Holder = { inner: Pair? }
+function main = () throws IndexError => {
+	mutable holder = Holder { inner = Pair { first = Lists { text = [1], other = [2] }, second = Lists { text = [3], other = [4] }, count = 0 } }
+	if holder.inner != none {
+		use text = holder.inner.first.text
+		use second = try holder.inner.second.text[0]
+		use first = try holder.inner.first.text[0]
+		holder.inner.count += 1
+		holder.inner.first = Lists { text = [5, 6], other = [] }
+		console.log(text.length)
+		console.log(second)
+		console.log(first) -- error: REF001
+	}
+}
+try main()

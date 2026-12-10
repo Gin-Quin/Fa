@@ -1,3 +1,4 @@
+-- refused: MEM004
 -- Expected: MEM004 (escaping closure captures a reference into a local pool), through a loop result.
 type Node = { value: Integer }
 type Callback = () => Integer

@@ -1,3 +1,4 @@
+-- refused: REF008
 type Node = { value: Integer }
 type Failure = Errors { Missing }
 function wrong = (nodes: GrowingPool<Node>): Node in nodes => {

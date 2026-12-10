@@ -1,3 +1,4 @@
+-- refused: REF020
 type Node = { value: Integer }
 mutable foreign: GrowingPool<Node> = []
 function get = (

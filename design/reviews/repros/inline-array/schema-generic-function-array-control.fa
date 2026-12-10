@@ -1,3 +1,4 @@
+-- refused: E-TYPE-1
 -- Ordinary Array control for erased generic-function reflection.
 -- Expected: Array<String>. Actual: Array<Never>, then E-TYPE-1.
 function schemaFor = <Item>(): Schema => @typeToSchema(Array<Item>)

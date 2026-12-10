@@ -1,3 +1,4 @@
+-- refused: MEM003
 async function compute = (): Integer => 7
 type Choice<Item> = Union { Some = { item: Item }, Empty }
 function unwrap = <Item>(make: () => Choice<Item>): Array<Item> => when make() is {

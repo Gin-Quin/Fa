@@ -1,3 +1,4 @@
+-- refused: REF001
 -- Expected: REF001 on `kept`: after the join, `owner` may designate `model.b`, so `owner.clear()` may clear it.
 type Model = { a: Array<Integer>, b: Array<Integer> }
 function exercise = (chooseA: Boolean, i: Integer): Integer throws IndexError => {

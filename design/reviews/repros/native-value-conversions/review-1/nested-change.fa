@@ -1,0 +1,18 @@
+-- A function value converted to a type with a wider `mutates` parameter
+-- whose field `inner` is a wider object: the direct call is STR004, the
+-- conversion is accepted; natively the adapter's write-back is refused at
+-- line 1 (node 0) instead of the conversion.
+type Small = { values: Array<Integer> }
+type Big = { label: String, values: Array<Integer> }
+type Lists = { inner: Small, text: Array<Integer> }
+type Named = { name: String, text: Array<Integer>, inner: Big }
+type ChangeNamed = (item: Named) => Void mutates item
+
+function change = (item: Lists) mutates item => {
+	item.inner = Small { values = [] }
+}
+
+mutable named = Named { name = "named", text = [1], inner = Big { label = "big", values = [4, 5] } }
+let changer: ChangeNamed = change
+changer(named)
+console.log("changed", named.inner.label, named.inner.values.length)

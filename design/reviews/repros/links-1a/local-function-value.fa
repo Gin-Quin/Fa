@@ -1,3 +1,4 @@
+-- refused: REF009
 type Node = { value: Integer }
 function first = (pool: GrowingPool<Node>): (Node in pool)? => pool.find((_n) => true)
 function wrong = (owner: GrowingPool<Node>): (Node in owner)? => {

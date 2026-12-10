@@ -1,3 +1,4 @@
+-- refused: MEM004
 type Node = { value: Integer }
 type Callback = () => Integer
 function make = (pool: GrowingPool<Node>): Node in pool mutates pool.size => pool.add({ value = 7 })

@@ -1,0 +1,24 @@
+type Resource = { value: Integer }
+function announce = (label: String): Integer => {
+	console.log("init", label)
+	1
+}
+let plain = announce("plain")
+mutable counter = announce("counter")
+mutable (left, right) = (announce("left"), announce("right"))
+let held = Resource { value = announce("held") }
+let dependent = plain + next(counter)
+function read = (): Integer => left + right
+test "first" {
+	counter += 1
+	left += 10
+	assert counter == 2
+	assert plain == 1
+	assert read() == 12
+	assert held.value == 1
+	assert dependent == 3
+}
+test "second" {
+	assert counter == 1
+	assert read() == 2
+}

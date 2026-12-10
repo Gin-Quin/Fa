@@ -1,0 +1,25 @@
+-- refused: REF013
+-- A test lending a module-level value only tests name, in a file
+-- with no `start`: each test has fresh module-level values.
+use { sleep } = std.time
+
+mutable names = ["a long enough name to live on the heap", "second one, long enough too"]
+
+async function keep = (list: Array<String>) => {
+	if list.length < 2 {
+		return
+	}
+	use first = list[0]
+	await sleep(5)
+	console.log("first {first.length}")
+}
+
+test "keeps" {
+	start do { await sleep(1) }
+	await keep(names)
+}
+
+test "keeps twice" {
+	names.push("third")
+	await keep(names)
+}

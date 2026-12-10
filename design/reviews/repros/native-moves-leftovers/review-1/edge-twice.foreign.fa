@@ -1,0 +1,49 @@
+-- a temporary recursive edge converted more than once by one statement, or in a branch
+type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+type Chain = { item: Resource, next: Chain? }
+function chain = (number: Integer): Chain => Chain { item = Resource { value = number }, next = Chain { item = Resource { value = number + 1 }, next = none } }
+function tailOf = (number: Integer): Chain? => {
+	let head = chain(number)
+	let tail = head.next
+	if tail is not none { return tail }
+	return none
+}
+function show = (given: Chain): Integer => given.item.value
+function guarded = (number: Integer): Integer => when tailOf(number) is {
+	none => 0
+	Chain as found => {
+		if found.item.value > 100 { found.item.value } else if found.item.value > 50 { found.item.value + 1000 } else { show(found) + 2000 }
+	}
+}
+function fields = (number: Integer): Integer => when tailOf(number) is {
+	none => 0
+	Chain as found => found.item.value + (if found.next is none { 0 } else { 1 })
+}
+function both = (flag: Boolean, number: Integer): Integer => {
+	let given = tailOf(number)
+	if given is not none {
+		if flag { return show(given) }
+		return given.item.value + 1
+	}
+	0
+}
+function conditional = (flag: Boolean, number: Integer): Chain? => {
+	let given = tailOf(number)
+	if given is not none {
+		if flag { return given }
+		console.log("kept", given.item.value)
+	}
+	none
+}
+do {
+	console.log("guarded", guarded(200), guarded(60), guarded(1))
+	console.log("fields", fields(10))
+	console.log("both", both(true, 20), both(false, 30))
+	let first = conditional(true, 40)
+	let second = conditional(false, 50)
+	console.log("conditional", first?.item.value, second is none)
+	let pair = (tailOf(60), tailOf(70))
+	console.log("tuple", pair[0]?.item.value, pair[1]?.item.value)
+	console.log("compare", show(tailOf(80) ?? chain(0)) + show(tailOf(90) ?? chain(0)))
+	console.log("end")
+}

@@ -1,0 +1,13 @@
+mutable names = ["a long enough name to live on the heap", "another long enough name on the heap"]
+export namespace = {
+	function clear = () mutates names => {
+		names.clear()
+		names.push("a replacement long enough to live on the heap")
+	}
+	function run = (action: () => Void) => {
+		for name in names {
+			action()
+			console.log("{name.length} {name}")
+		}
+	}
+}

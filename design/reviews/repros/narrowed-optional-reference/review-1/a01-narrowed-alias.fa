@@ -1,0 +1,15 @@
+-- an alias of a narrowed optional field, read after a call that empties the field through its owner
+type Lists = { text: Array<Integer>, other: Array<Integer> }
+type Bigger = { text: Array<Integer>, child: Lists? }
+function emptyChild = (box: Bigger) mutates box => { box.child = none }
+function main = () => {
+	mutable box = Bigger { text = [1], child = Lists { text = [3], other = [4] } }
+	if box.child != none {
+		use child = box.child
+		emptyChild(box)
+		console.log(box.child is none)
+		console.log(child is none)
+		console.log(child?.other.length)
+	}
+}
+main()

@@ -1,3 +1,4 @@
+-- refused: REL012
 type Model = {
 	nodes: Pool<Node> = []
 	type Node = { value: Integer, next: (Node in nodes)?, previous: (nodes->next)? }

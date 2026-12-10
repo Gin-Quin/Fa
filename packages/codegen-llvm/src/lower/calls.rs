@@ -149,6 +149,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				};
 				let mut arguments = Vec::new();
 				let mut places = Vec::new();
+				let mut write_backs = Vec::new();
 				for (position, argument) in info.arguments.iter().enumerate() {
 					let Argument::Given(argument) = argument else {
 						return Err(self.unsupported(node.index(), "these arguments"));
@@ -167,10 +168,14 @@ impl<'ctx> Lowering<'_, 'ctx> {
 						continue;
 					}
 					if changed.contains(&position) && self.is_place(*argument) {
-						let place = self.place(*argument)?;
-						if self.signature_borrows(ty, position, place.repr) {
-							arguments.push(Val::new(place.repr, self.zero_value(place.repr)));
-							places.push(Some(place.pointer));
+						let repr = self.value_signature(ty, node)?.0[position];
+						if self.signature_borrows(ty, position, repr) {
+							// the place, or a view of a wider object, as a direct call
+							let (pointer, write_back) =
+								self.argument_place(node, Some(*argument), repr, false)?;
+							write_backs.extend(write_back);
+							arguments.push(Val::new(repr, self.zero_value(repr)));
+							places.push(Some(pointer));
 							continue;
 						}
 					}
@@ -196,7 +201,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					.analysis
 					.has_flags(node, NodeFlags::CALLBACK_CALL)
 					.then(|| std::mem::take(&mut self.frame_mut().catches));
-				let result = self.call_closure_lending(closure, ty, &arguments, &places, node);
+				let result =
+					self.call_closure_lending(closure, ty, &arguments, &places, &write_backs, node);
 				if let Some(catches) = catches {
 					self.frame_mut().catches = catches;
 				}
@@ -517,9 +523,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		// an awaited or started call: its async instance (tasks.rs)
 		let raw = match self.task_call(node, &function, &arguments, &owned_arguments)? {
 			Some(super::tasks::TaskCall::Task(task)) => {
-				for write_back in write_backs {
-					self.write_back(write_back)?;
-				}
+				self.write_backs(&write_backs)?;
 				return Ok(task);
 			}
 			Some(super::tasks::TaskCall::Result(raw)) => raw,
@@ -531,9 +535,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		if let Some((array, Repr::Array(item_type), places)) = item_places {
 			self.write_back_items(array, self.item_repr(item_type, node)?, places)?;
 		}
-		for write_back in write_backs {
-			self.write_back(write_back)?;
-		}
+		self.write_backs(&write_backs)?;
 		if return_slot.is_some() {
 			return self.slot_call_result(raw, ret, throws, return_slot);
 		}

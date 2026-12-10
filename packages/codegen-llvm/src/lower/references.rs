@@ -27,6 +27,7 @@ use crate::lower::values::{Repr, Scalar, Val};
 use crate::lower::{Lowering, Slot};
 
 /// What a call with a parameter passed by pointer does after the call.
+#[derive(Clone, Copy)]
 pub(crate) enum WriteBack<'ctx> {
 	/// The parameter was a view of `place`: its fields written back by name.
 	Fields { place: Slot<'ctx>, view: Slot<'ctx> },
@@ -648,6 +649,12 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			view.pointer,
 			(!borrowed).then_some(WriteBack::Fields { place, view }),
 		))
+	}
+
+	pub(crate) fn write_backs(&mut self, write_backs: &[WriteBack<'ctx>]) -> Result<(), Error> {
+		write_backs
+			.iter()
+			.try_for_each(|&write_back| self.write_back(write_back))
 	}
 
 	/// After a call: the changes of a view written back into its place.

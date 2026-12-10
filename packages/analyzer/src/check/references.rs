@@ -2789,7 +2789,8 @@ impl Walker<'_> {
 		if self.refused_at(target) {
 			return true;
 		}
-		let why = if matches!(self.view(self.strip_groups(origin)), View::None) {
+		let set_to_none = matches!(self.view(self.strip_groups(origin)), View::None);
+		let why = if set_to_none {
 			format!("it was set to `none` on line {}", self.line_of(origin))
 		} else {
 			format!(
@@ -2802,6 +2803,9 @@ impl Walker<'_> {
 			Some(name) => format!(
 				"`{name}` may designate nothing ({why}): check it first: `if {name} is not none {{ … }}`"
 			),
+			None if set_to_none => {
+				format!("the reference given here may designate nothing ({why}): check it first")
+			}
 			None => format!(
 				"{why}: bind it and check it first: `use found = {}`, then `if found is not none {{ … }}`",
 				self.tree.text(origin.index())

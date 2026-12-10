@@ -42,6 +42,14 @@ async function started = (): String => {
 	await task
 	"{counts}"
 }
+-- a reference set to `none`, given through a conditional
+function reusedNone = (flag: Boolean): String => {
+	mutable counts: Array<Integer?> = [41, none]
+	mutable use slot = counts[0]
+	reuse slot = none
+	replace(counts, if flag { slot } else { counts[1] }, 7)  -- error: REF022
+	"{counts}"
+}
 -- the same lookup written itself with `.=`
 type Point = { x: Integer, y: Integer }
 function merged = (): String => {

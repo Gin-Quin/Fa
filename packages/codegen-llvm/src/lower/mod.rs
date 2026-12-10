@@ -93,7 +93,7 @@ use fa_analyzer::lower::compare::Compare;
 use fa_analyzer::session::Session;
 use fa_analyzer::symbols::{Resolution, ScopeKind, SymbolKind};
 use fa_analyzer::syntax::{self, View};
-use fa_analyzer::types::TypeStore;
+use fa_analyzer::types::{TypeFlags, TypeKind, TypeStore};
 use fa_parser::TypedSyntaxTree;
 use inkwell::attributes::AttributeLoc;
 use inkwell::basic_block::BasicBlock;
@@ -1784,6 +1784,32 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 		})
 	}
 
+	/// Whether a function only reads its parameter at `at`: neither changes
+	/// it (its type's effects, a lambda's inferred ones), nor owns it, nor
+	/// may give back a reference to it.
+	fn reads_only(&self, function: &Function<'ctx>, at: usize) -> bool {
+		let info = &function.info;
+		let mut changed = self.changed_parameters(info.ty);
+		if let Some(&(effects, _)) = self.analysis.lambda_effects.get(&info.lambda) {
+			changed.extend(self.changed_by(effects));
+		}
+		(function.borrowed[at] || !function.by_pointer[at])
+			&& !changed.contains(&at)
+			&& !self.is_moved_parameter(info.params[at].symbol)
+			&& !self.explicit_reference_parameter(info.ty, at)
+	}
+
+	/// When `symbol` is a parameter its function only reads (`reads_only`):
+	/// whether it is variadic.
+	pub(crate) fn only_read_parameter(&self, symbol: SymbolId) -> Option<bool> {
+		let scope = self.analysis.symbols.symbol(symbol).scope;
+		let owner = self.scope_owners.get(&scope).copied().flatten();
+		let function = owner.and_then(|owner| self.enclosing_function(owner))?;
+		let params = &function.info.params;
+		let at = params.iter().position(|param| param.symbol == symbol)?;
+		self.reads_only(function, at).then_some(params[at].variadic)
+	}
+
 	/// The function declaration owning a scope (`None`: the top level).
 	fn owner_of_scope(&mut self, scope: ScopeId) -> Option<NodeId> {
 		if let Some(owner) = self.scope_owners.get(&scope) {
@@ -2202,17 +2228,29 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 		let params: Vec<SymbolId> = info.params.iter().map(|param| param.symbol).collect();
 		self.receive_argument_sources(declaration, &params)?;
 		// a started task waits here until its first turn, with a copy of what it only
-		// reads, unless a lambda (inferred changes) or a task it hands back reads it
+		// reads (not what it changes, its type's effects or a lambda's inferred
+		// ones), unless a task it hands back reads it
 		let types = self.types();
-		let copies = info.declaration.is_some()
-			&& info.sig.map(|sig| types.sig(sig)).is_some_and(|sig| {
-				let given = types.params(sig.params).iter().map(|param| param.ty);
-				!given.chain([sig.ret]).any(|ty| types.may_carry_task(ty))
-			});
-		let read: Vec<bool> = (0..info.params.len())
-			.map(|at| {
-				function.borrowed[at] && copies && !self.explicit_reference_parameter(info.ty, at)
+		let bound = self.type_bindings.borrow();
+		// a task, or a type parameter the instance binds to a type that may carry one
+		let carries = |ty| {
+			types.holds(ty, TypeFlags::empty(), &mut |part| match types.kind(part) {
+				TypeKind::Param(param) => {
+					bound.get(&param).is_none_or(|&ty| types.may_carry_task(ty))
+				}
+				TypeKind::Task(..) | TypeKind::ImplicitParam(..) | TypeKind::Iterator(..) => {
+					types.may_carry_task(part)
+				}
+				_ => false,
 			})
+		};
+		let copies = info.sig.map(|sig| types.sig(sig)).is_some_and(|sig| {
+			let given = types.params(sig.params).iter().map(|param| param.ty);
+			!given.chain([sig.ret]).any(carries)
+		});
+		drop(bound);
+		let read: Vec<bool> = (0..info.params.len())
+			.map(|at| copies && function.borrowed[at] && self.reads_only(&function, at))
 			.collect();
 		self.initial_suspend(&info.params, &by_pointer, &read)?;
 		// the fields of `self` never written after construction (`frozen.rs`)

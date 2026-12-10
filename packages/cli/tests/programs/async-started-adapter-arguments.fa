@@ -1,0 +1,83 @@
+-- A task started through an adapter (a function given as a function type of
+-- a wider result or a narrower parameter) given a converted place reads its
+-- own view of it, at its first turn
+
+async function describe = (text: String?): String => {
+	await Task.yield()
+	"{text ?? "none"}"
+}
+
+-- a narrower result given as a wider one
+async function through = (callback: async (text: String?) => String?): String => {
+	let texts = ["a0", "a1", "a2"]
+	mutable tasks: Array<Task<String?>> = []
+	for index in 0..3 {
+		tasks.push(start callback(texts[index]))
+	}
+	"{(await tasks.take(0)) ?? "-"} {(await tasks.take(0)) ?? "-"} {(await tasks.take(0)) ?? "-"}"
+}
+console.log(await through(describe))
+
+-- a wider parameter given where a narrower one is expected
+async function narrow = (callback: async (text: String) => String): String => {
+	let texts = ["n0", "n1", "n2"]
+	mutable tasks: Array<Task<String>> = []
+	for index in 0..3 {
+		tasks.push(start callback(texts[index]))
+	}
+	"{await tasks.take(0)} {await tasks.take(0)} {await tasks.take(0)}"
+}
+console.log(await narrow(describe))
+
+-- the adapter's task still changes the place it is given
+type Counter = { label: String, count: Integer }
+async function bump = (counter: Counter, text: String?): String mutates counter => {
+	await Task.yield()
+	counter.count += (text ?? "").length
+	"{counter.count}"
+}
+type Bump = async (counter: Counter, text: String?) => String? mutates counter
+async function counted = (callback: Bump): String => {
+	mutable counter = Counter { label = "c{1}", count = 1 }
+	let texts = ["a{1}", "bb{2}"]
+	mutable result = ""
+	for index in 0..2 {
+		let task = start callback(counter, texts[index])
+		result += "{(await task) ?? "-"}={counter.count};"
+	}
+	result
+}
+console.log(await counted(bump))
+
+-- a union and an optional union given converted places
+async function member = (value: (String | Integer)?): String => {
+	await Task.yield()
+	when value is {
+		String => "s:{value}",
+		Integer => "i:{value}",
+		None => "none",
+	}
+}
+async function unions = (
+	callback: async (value: (String | Integer)?) => String?,
+	union: async (value: String | Integer) => String?,
+): String => {
+	let texts = ["a0", "a1", "a2"]
+	mutable tasks: Array<Task<String?>> = []
+	for index in 0..3 {
+		tasks.push(start callback(texts[index]))
+		tasks.push(start union(texts[index]))
+	}
+	let noise = ["x{3}", "y{4}", "z{5}"]
+	mutable result = ""
+	for index in 0..6 {
+		result += "{(await tasks.take(0)) ?? "-"} "
+	}
+	"{result}{noise.length}"
+}
+console.log(await unions(member, member))
+
+-- prints: a0 a1 a2
+-- prints: n0 n1 n2
+-- prints: 3=3;6=6;
+-- prints: s:a0 s:a0 s:a1 s:a1 s:a2 s:a2 3

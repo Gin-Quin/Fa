@@ -912,7 +912,7 @@ impl Walker<'_> {
 		// expected type must declare them if it is stored (effects.rs)
 		let effects = if owner.declaration.is_none() && !written_effects {
 			let declared = expected.map_or(crate::ids::EffectSetId::EMPTY, |sig| sig.effects);
-			self.lambda_effects.insert(lambda, (effects, declared));
+			self.a.lambda_effects.insert(lambda, (effects, declared));
 			crate::ids::EffectSetId::EMPTY
 		} else {
 			effects

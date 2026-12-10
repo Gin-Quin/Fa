@@ -583,7 +583,12 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let fa_analyzer::types::TypeKind::Function(sig) = self.types().kind(ty) else {
 			return Vec::new();
 		};
-		let (mutates, invalidates) = self.types().effects(self.types().sig(sig).effects);
+		self.changed_by(self.types().sig(sig).effects)
+	}
+
+	/// The positions of the parameters an effect set changes.
+	pub(crate) fn changed_by(&self, effects: fa_analyzer::ids::EffectSetId) -> Vec<usize> {
+		let (mutates, invalidates) = self.types().effects(effects);
 		mutates
 			.iter()
 			.chain(invalidates)

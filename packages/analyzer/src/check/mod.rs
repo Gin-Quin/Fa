@@ -504,11 +504,6 @@ pub struct Walker<'s> {
 	/// the enclosing function's own): a stored lambda can't (`REQ007`), a
 	/// watch can't leave the providing block (`REQ010`, requirements.rs).
 	pub(crate) lambda_requirements: FxHashMap<NodeId, Vec<(TypeId, NodeId, Option<ScopeId>)>>,
-	/// The effects each lambda without written effects infers (its
-	/// parameters' and module-level paths), and those its expected function
-	/// type declares: a stored lambda's must cover them (effects.rs).
-	pub(crate) lambda_effects:
-		FxHashMap<NodeId, (crate::ids::EffectSetId, crate::ids::EffectSetId)>,
 	/// The parameters of the function being declared that `Type(parameter)`
 	/// names, and their hidden generic parameters (structural.rs).
 	pub(crate) pending_implicit: Vec<(crate::ids::Sym, crate::ids::ParamId)>,
@@ -833,7 +828,6 @@ pub fn analyze(session: &mut Session, file: FileId) {
 		receiver_decl: None,
 		receiver_origin: None,
 		lambda_requirements: FxHashMap::default(),
-		lambda_effects: FxHashMap::default(),
 		pending_implicit: Vec::new(),
 		pending_derived: Vec::new(),
 		hoisted_blocks: rustc_hash::FxHashSet::default(),

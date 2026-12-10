@@ -687,6 +687,11 @@ pub struct Analysis {
 	/// capture (`FnInfo::captures`) when created; the others see the
 	/// captured variables themselves (advanced brief §5.11, D3).
 	pub escapes: rustc_hash::FxHashSet<NodeId>,
+	/// Per lambda without written effects: the effects it infers (its
+	/// parameters' and module-level paths), which its type doesn't carry,
+	/// and those its expected function type declares: a stored lambda's
+	/// must cover them (`check/effects.rs`).
+	pub lambda_effects: FxHashMap<NodeId, (crate::ids::EffectSetId, crate::ids::EffectSetId)>,
 	/// The `let` and `mutable` locals of blocks and functions whose value
 	/// never outlives the function's frame ([`Analysis::is_non_escaping`]).
 	pub non_escaping: rustc_hash::FxHashSet<SymbolId>,
@@ -1809,6 +1814,7 @@ impl Analysis {
 			callback_types: FxHashMap::default(),
 			escapes: rustc_hash::FxHashSet::default(),
 			non_escaping: rustc_hash::FxHashSet::default(),
+			lambda_effects: FxHashMap::default(),
 			requirement_args: FxHashMap::default(),
 			type_decls: FxHashMap::default(),
 			objects: FxHashMap::default(),

@@ -59,7 +59,7 @@ use rustc_hash::FxHashMap;
 
 use crate::error::Error;
 use crate::lower::ownership::Cleanup;
-use crate::lower::values::{IntRepr, Repr, Val};
+use crate::lower::values::{IntRepr, Repr, Scalar, Val};
 use crate::lower::{FAST_CALLING_CONVENTION, Function, Lowering, Slot};
 use crate::target::Target;
 
@@ -929,17 +929,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let Some(coroutine) = self.coroutine() else {
 			return Ok(());
 		};
-		let i32 = self.context.i32_type();
-		let owns = self
-			.builder
-			.build_and(coroutine.mode, i32.const_int(MODE_OWNS, false), "")?;
-		let owns = self
-			.builder
-			.build_int_compare(IntPredicate::NE, owns, i32.const_zero(), "")?;
-		let views = i32.const_int(MODE_OWNS | MODE_VIEWS, false);
-		let views = self.builder.build_and(coroutine.mode, views, "")?;
-		let views =
-			(self.builder).build_int_compare(IntPredicate::NE, views, i32.const_zero(), "")?;
+		let owns = self.mode_has(coroutine.mode, MODE_OWNS)?;
+		let views = self.mode_has(coroutine.mode, MODE_OWNS | MODE_VIEWS)?;
 		let flag = self.alloca(Repr::Bool, "owns_parameters")?;
 		self.builder.build_store(flag.pointer, owns)?;
 		// the box of a union argument it borrows may be its starter's
@@ -949,15 +940,11 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			.iter()
 			.filter(|param| !self.is_moved_parameter(param.symbol))
 			.filter_map(|param| Some((param, *self.slots.get(&param.symbol)?)))
-			.filter(|(param, slot)| param.variadic || slot.repr == Repr::Union)
+			.filter(|(param, slot)| holds_block(param.variadic, slot.repr))
 			.map(|(param, slot)| (slot, param.default.is_some()))
 			.collect();
 		if !boxes.is_empty() {
-			let started = i32.const_int(MODE_STARTED, false);
-			let started = self.builder.build_and(coroutine.mode, started, "")?;
-			let started =
-				self.builder
-					.build_int_compare(IntPredicate::NE, started, i32.const_zero(), "")?;
+			let started = self.mode_has(coroutine.mode, MODE_STARTED)?;
 			for (slot, defaulted) in boxes {
 				// a parameter whose default ran owns its value (`receive_arguments`)
 				let default_ran = defaulted.then(|| self.default_flag(slot.pointer)).flatten();
@@ -969,12 +956,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					}
 					None => started,
 				};
-				let flag = self.alloca(Repr::Bool, "started_task")?;
-				self.builder.build_store(flag.pointer, copy)?;
-				self.box_block(slot, flag.pointer, true)?;
-				self.cleanups
-					.borrow_mut()
-					.push(Cleanup::BoxBlock(slot, flag.pointer));
+				self.own_block(slot, copy)?;
 			}
 		}
 		for (index, param) in params.iter().enumerate() {
@@ -999,27 +981,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				let copied = if read[index] { views } else { given };
 				let owned = self.alloca(Repr::Bool, "given_parameter")?;
 				self.builder.build_store(owned.pointer, given)?;
-				let snapshot = self.alloca(source.repr, "detached_parameter")?;
-				let borrowed = self.builder.get_insert_block().expect("a block");
-				let copy = self.append_block("snapshot_parameter");
-				let join = self.append_block("parameter_ready");
-				self.builder.build_conditional_branch(copied, copy, join)?;
-				self.builder.position_at_end(copy);
-				let value = self.load(source)?;
-				self.builder
-					.build_store(snapshot.pointer, value.value.expect("a value"))?;
-				let copied = self.builder.get_insert_block().expect("a block");
-				self.builder.build_unconditional_branch(join)?;
-				self.builder.position_at_end(join);
-				let parameter = self.builder.build_phi(self.pointer_type(), "parameter")?;
-				parameter.add_incoming(&[(&source.pointer, borrowed), (&snapshot.pointer, copied)]);
-				self.slots.insert(
-					param.symbol,
-					Slot {
-						pointer: parameter.as_basic_value().into_pointer_value(),
-						repr: source.repr,
-					},
-				);
+				let (parameter, snapshot) = self.snapshot_parameter(source, copied)?;
+				self.slots.insert(param.symbol, parameter);
 				self.own_flagged(snapshot, owned.pointer);
 				continue;
 			}
@@ -1049,6 +1012,75 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		self.lazy_suspend(coroutine.mode, |_| Ok(()))
 	}
 
+	/// The parameter at `source`, or when `copied` its bits copied into the
+	/// frame (the second slot): what a started task reads.
+	fn snapshot_parameter(
+		&mut self,
+		source: Slot<'ctx>,
+		copied: IntValue<'ctx>,
+	) -> Result<(Slot<'ctx>, Slot<'ctx>), Error> {
+		let snapshot = self.alloca(source.repr, "detached_parameter")?;
+		let borrowed = self.builder.get_insert_block().expect("a block");
+		let copy = self.append_block("snapshot_parameter");
+		let join = self.append_block("parameter_ready");
+		self.builder.build_conditional_branch(copied, copy, join)?;
+		self.builder.position_at_end(copy);
+		let value = self.load(source)?;
+		self.builder
+			.build_store(snapshot.pointer, value.value.expect("a value"))?;
+		let copied = self.builder.get_insert_block().expect("a block");
+		self.builder.build_unconditional_branch(join)?;
+		self.builder.position_at_end(join);
+		let parameter = self.builder.build_phi(self.pointer_type(), "parameter")?;
+		parameter.add_incoming(&[(&source.pointer, borrowed), (&snapshot.pointer, copied)]);
+		let pointer = parameter.as_basic_value().into_pointer_value();
+		Ok((Slot { pointer, ..source }, snapshot))
+	}
+
+	/// A parameter an adapter's task only reads: its own copy when its
+	/// started call lent a view (`MODE_VIEWS`), as `initial_suspend` makes.
+	pub(crate) fn adapter_parameter(&mut self, source: Slot<'ctx>) -> Result<Slot<'ctx>, Error> {
+		let mode = self.coroutine().expect("an adapter's task").mode;
+		let views = self.mode_has(mode, MODE_VIEWS)?;
+		Ok(self.snapshot_parameter(source, views)?.0)
+	}
+
+	/// A union's box an adapter's task is given: its own block when started
+	/// (`own_block`; a variadic call through a value isn't lowered).
+	pub(crate) fn adapter_block(&mut self, value: Val<'ctx>) -> Result<Val<'ctx>, Error> {
+		let mode = self.coroutine().expect("an adapter's task").mode;
+		let slot = self.alloca(value.repr, "given_block")?;
+		(self.builder).build_store(slot.pointer, value.value.expect("a value"))?;
+		let started = self.mode_has(mode, MODE_STARTED)?;
+		self.own_block(slot, started)?;
+		self.load(slot)
+	}
+
+	/// A started task reads its own copy of the block of a union's box or a
+	/// variadic array at `slot` when `copy` (it may be its starter's:
+	/// `lend_box`, a statement's array), freed when it ends.
+	pub(crate) fn own_block(
+		&mut self,
+		slot: Slot<'ctx>,
+		copy: IntValue<'ctx>,
+	) -> Result<(), Error> {
+		let flag = self.alloca(Repr::Bool, "started_task")?;
+		self.builder.build_store(flag.pointer, copy)?;
+		self.box_block(slot, flag.pointer, true)?;
+		let cleanup = Cleanup::BoxBlock(slot, flag.pointer);
+		self.cleanups.borrow_mut().push(cleanup);
+		Ok(())
+	}
+
+	/// Whether `mode` has one of the `bits`.
+	fn mode_has(&self, mode: IntValue<'ctx>, bits: u64) -> Result<IntValue<'ctx>, Error> {
+		let i32 = self.context.i32_type();
+		let set = self
+			.builder
+			.build_and(mode, i32.const_int(bits, false), "")?;
+		Ok((self.builder).build_int_compare(IntPredicate::NE, set, i32.const_zero(), "")?)
+	}
+
 	/// The flag of the value a parameter with a default owns at `pointer`
 	/// (`Cleanup::Flagged`: set when its default ran, `receive_arguments`).
 	fn default_flag(&self, pointer: PointerValue<'ctx>) -> Option<PointerValue<'ctx>> {
@@ -1062,18 +1094,12 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	}
 
 	/// Suspends when `mode` says the task is started (lazy).
-	fn lazy_suspend(
+	pub(crate) fn lazy_suspend(
 		&mut self,
 		mode: IntValue<'ctx>,
 		on_destroy: impl FnOnce(&mut Self) -> Result<(), Error>,
 	) -> Result<(), Error> {
-		let i32 = self.context.i32_type();
-		let lazy = self
-			.builder
-			.build_and(mode, i32.const_int(MODE_LAZY, false), "")?;
-		let lazy = self
-			.builder
-			.build_int_compare(IntPredicate::NE, lazy, i32.const_zero(), "")?;
+		let lazy = self.mode_has(mode, MODE_LAZY)?;
 		let wait = self.append_block("started");
 		let run = self.append_block("first_turn");
 		self.builder.build_conditional_branch(lazy, wait, run)?;
@@ -1085,8 +1111,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	}
 
 	/// The start of the async entry of an adapter (`lower_next_adapter`): a
-	/// coroutine, which waits for its first turn when started, and awaits
-	/// its call at `node` of a value of type `from` when it is `async`.
+	/// coroutine, which awaits its call at `node` of a value of type `from`
+	/// when it is `async` (`lower_next_adapter` waits for its first turn).
 	pub(crate) fn begin_adapter_task(
 		&mut self,
 		closure: BasicValueEnum<'ctx>,
@@ -1105,7 +1131,6 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let slot = self.alloca(Repr::Function(from), "converted")?;
 		self.builder.build_store(slot.pointer, closure)?;
 		self.started_copy(slot)?;
-		self.lazy_suspend(mode, |_| Ok(()))?;
 		Ok(self
 			.builder
 			.build_load(self.closure_type(), slot.pointer, "")?)
@@ -1118,12 +1143,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let Some(coroutine) = self.coroutine().filter(|_| self.needs_drop(slot.repr)) else {
 			return Ok(());
 		};
-		let i32 = self.context.i32_type();
-		let started = i32.const_int(MODE_STARTED, false);
-		let started = self.builder.build_and(coroutine.mode, started, "")?;
-		let started =
-			self.builder
-				.build_int_compare(IntPredicate::NE, started, i32.const_zero(), "")?;
+		let started = self.mode_has(coroutine.mode, MODE_STARTED)?;
 		let flag = self.alloca(Repr::Bool, "started_task")?;
 		self.builder.build_store(flag.pointer, started)?;
 		let copy = self.append_block("copy_environment_value");
@@ -2400,7 +2420,21 @@ impl<'ctx> Lowering<'_, 'ctx> {
 						this.cleanups.borrow_mut().push(Cleanup::Local(own));
 					}
 				} else {
-					this.bind_captured_address(*symbol, parameter.into_pointer_value(), slot.repr)?;
+					let mut pointer = parameter.into_pointer_value();
+					// a parameter its function only reads: its place may be a
+					// view of the starter's, or that function's frame, which a
+					// block handed back outlives
+					if let Some(variadic) = this.only_read_parameter(*symbol) {
+						let copy = this.context.bool_type().const_all_ones();
+						pointer = this
+							.snapshot_parameter(Slot { pointer, ..*slot }, copy)?
+							.0
+							.pointer;
+						if holds_block(variadic, slot.repr) {
+							this.own_block(Slot { pointer, ..*slot }, copy)?;
+						}
+					}
+					this.bind_captured_address(*symbol, pointer, slot.repr)?;
 				}
 			}
 			this.lazy_suspend(mode, |_| Ok(()))?;
@@ -4427,4 +4461,10 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		self.call_runtime("fa_workers_shutdown", &[pool.value.expect("a pool").into()])?;
 		Ok(Val::void())
 	}
+}
+
+/// Whether a parameter is a block a started task copies (`own_block`): a
+/// union's box, or a variadic array.
+pub(crate) fn holds_block(variadic: bool, repr: Repr) -> bool {
+	variadic || matches!(repr, Repr::Union | Repr::Optional(Scalar::Union))
 }

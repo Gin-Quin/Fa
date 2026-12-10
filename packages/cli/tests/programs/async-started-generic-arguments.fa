@@ -1,0 +1,34 @@
+-- A started instance of a generic function given a converted place reads its
+-- own view of it, at its first turn: its type parameters are bound to types
+-- that carry no task
+
+async function show = <Item>(item: Item?, text: String?): String => {
+	await Task.yield()
+	if item is none { "none" } else { "{text ?? "-"}" }
+}
+
+-- bound to a number
+async function numbers = (): String => {
+	let texts = ["g0", "g1", "g2"]
+	let values = [1, 2, 3]
+	mutable tasks: Array<Task<String>> = []
+	for index in 0..3 {
+		tasks.push(start show(values[index], texts[index]))
+	}
+	"{await tasks.take(0)} {await tasks.take(0)} {await tasks.take(0)}"
+}
+console.log(await numbers())
+
+-- bound to a string, given as a converted place too
+async function texts = (): String => {
+	let texts = ["s0", "s1", "s2"]
+	mutable tasks: Array<Task<String>> = []
+	for index in 0..3 {
+		tasks.push(start show(texts[index], texts[2 - index]))
+	}
+	"{await tasks.take(0)} {await tasks.take(0)} {await tasks.take(0)}"
+}
+console.log(await texts())
+
+-- prints: g0 g1 g2
+-- prints: s2 s1 s0

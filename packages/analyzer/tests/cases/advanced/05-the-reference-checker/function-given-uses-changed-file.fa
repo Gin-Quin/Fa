@@ -1,0 +1,14 @@
+-- A function of another file given to a call reads the module-level value
+-- the call changes through an argument: its interface says it uses it.
+-- file: library/shared.fa
+export mutable: Array<Integer> = [1, 2]
+-- file: library/countShared.fa
+export function = (): Integer => shared.length
+-- file: application/grow.fa
+export function = (items: Array<Integer>, action: () => Integer) mutates items => {
+	items.push(action())
+}
+-- file: application/growShared.fa
+export function = () mutates library.shared => {
+	grow(library.shared, library.countShared) -- error: REF013
+}

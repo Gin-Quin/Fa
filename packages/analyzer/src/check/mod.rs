@@ -382,6 +382,13 @@ type WalkerMap<V> = FxHashMap<NodeId, V>;
 #[cfg(feature = "walker-counts")]
 type WalkerMap<V> = crate::counted::CountedMap<V>;
 
+/// The key of a deferred check: the call, the kind of check, the function.
+type ObligationKey = (
+	NodeId,
+	std::mem::Discriminant<effects::ModuleValuesSite>,
+	NodeId,
+);
+
 /// The walker of one file.
 pub struct Walker<'s> {
 	/// The session: the type store, other files (M2).
@@ -605,12 +612,11 @@ pub struct Walker<'s> {
 	/// `decl_stack` and its symbol (`Walker::module_values_used`).
 	pub(crate) module_values_open: FxHashMap<NodeId, (usize, SymbolId)>,
 	/// The calls into a recursion group checked when the walk of the file
-	/// ends (`Walker::finish_module_values`), by call and kind (the callee's
-	/// name and declaration, the site), which sets `module_values_ended`.
-	pub(crate) module_obligations: FxHashMap<
-		(NodeId, std::mem::Discriminant<effects::ModuleValuesSite>),
-		(String, NodeId, effects::ModuleValuesSite),
-	>,
+	/// ends (`Walker::finish_module_values`), by call, kind and function
+	/// (the callee's name, the function's declaration, the site), which sets
+	/// `module_values_ended`.
+	pub(crate) module_obligations:
+		FxHashMap<ObligationKey, (String, NodeId, effects::ModuleValuesSite)>,
 	pub(crate) module_values_ended: bool,
 	/// The callee and its parameter that keep the argument being escaped,
 	/// named by the diagnostics of escaping closures (`callbacks.rs`).

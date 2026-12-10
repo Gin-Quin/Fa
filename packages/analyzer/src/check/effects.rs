@@ -79,9 +79,9 @@ pub struct ModuleUses {
 /// the file ends (`Walker::finish_module_values`).
 #[derive(Clone, Debug)]
 pub enum ModuleValuesSite {
-	/// `REF013`: the arguments the callee changes, which a module-level
-	/// value it uses may designate.
-	Read(Vec<(PlaceId, bool, Option<NodeId>)>),
+	/// `REF013`: the arguments the call changes, which a value the callee
+	/// (`false`) or a function given to it (`true`) uses may designate.
+	Read(Vec<(PlaceId, bool, Option<NodeId>)>, bool),
 	/// `REF013`: what a function given to the callee (named for the
 	/// message) changes, which a module-level value it uses may designate.
 	Changes(String, Vec<PlaceId>),
@@ -2228,9 +2228,11 @@ impl Walker<'_> {
 				receiver,
 			);
 			if let Callee::Function(declaration) = info.callee {
-				self.check_module_read_aliasing(n, &name, declaration, &changed, &arguments);
+				let arguments = (&arguments[..], None);
+				self.check_module_read_aliasing(n, &name, declaration, &changed, arguments, false);
 			} else if info.callee == Callee::Value {
-				self.check_external_read_aliasing(n, callee, &name, &changed, &arguments);
+				let arguments = (&arguments[..], None);
+				self.check_external_read_aliasing(n, callee, &name, &changed, arguments, false);
 			}
 		}
 		// the relation sides the changes also write (relations.rs, §8.6, D47)
@@ -2570,13 +2572,12 @@ impl Walker<'_> {
 				_ => {}
 			}
 		}
-		// a callback capturing a reference into a changed place (types brief
-		// po-12: `ps.deleteWhere((person) => person.age < ana.age)`)
 		// what the callee uses besides its arguments, once a function given
 		// to it changes something
 		let mut callee_uses: Option<(Vec<PlaceId>, Option<NodeId>)> = None;
 		for &argument in &used {
 			let mut lambda = self.strip_groups(argument);
+			let mut given = lambda;
 			let named = matches!(self.view(lambda), View::Name(_));
 			// the captured places it changes: a literal's are recorded where
 			// it is created (`check_lambda`), a local function's by declaration
@@ -2587,19 +2588,25 @@ impl Walker<'_> {
 			// a local function given by name
 			if let View::Name(_) = self.view(lambda)
 				&& let Resolution::Local(symbol) = self.a.resolution(lambda)
-				&& let Some(declaration) = self.direct_function(symbol)
-				&& let Some(info) = self.a.functions.get(&declaration)
+				&& let Some(function) = self.direct_function(symbol)
+				&& let Some(info) = self.a.functions.get(&function)
 			{
-				lambda = info.lambda;
+				(lambda, given) = (info.lambda, function);
 				changes = self
 					.closure_effects
-					.get(&declaration)
+					.get(&function)
 					.into_iter()
 					.flatten()
 					.map(|entry| entry.place)
 					.collect();
 			}
+			// the code the call runs reaches what the call changes through
+			// an argument only through the parameter: what the function given
+			// uses can't overlap it (a function of another file: from its
+			// interface); the receiver is an argument
+			let call = (arguments, receiver);
 			if !matches!(self.view(lambda), View::Lambda { .. }) {
+				self.check_external_read_aliasing(n, argument, callee, changed, call, true);
 				continue;
 			}
 			// what it changes can't overlap what the callee uses: the other
@@ -2650,55 +2657,7 @@ impl Walker<'_> {
 					self.defer_module_values_check(n, callee, declaration, site);
 				}
 			}
-			if changed.is_empty() {
-				continue;
-			}
-			// the references the function reads (top-level locals are not
-			// captures, so the captures the walk recorded don't say it): a
-			// scan of the function given, only when a call that changes
-			// places is given a function literal, bounded by its size
-			let mut captures: Vec<SymbolId> = Vec::new();
-			let mut stack = vec![lambda];
-			while let Some(node) = stack.pop() {
-				// a function can't read a module-level reference that can
-				// be invalidated (`REF023` in its body already)
-				if let Resolution::Local(symbol) = self.a.resolution(node)
-					&& self.aliases.contains_key(&symbol)
-					&& !captures.contains(&symbol)
-					&& !(named
-						&& self.is_module_reference(symbol)
-						&& self.module_reference_invalidatable(symbol))
-				{
-					captures.push(symbol);
-				}
-				stack.extend(syntax::children(&self.tree, node));
-			}
-			for symbol in captures {
-				for captured in self.symbol_places(symbol) {
-					for &(place, _, _) in changed {
-						if !self.may_overlap(place, captured) {
-							continue;
-						}
-						let changed_text = self.place_text(place);
-						let name = self
-							.s
-							.types
-							.syms
-							.resolve(self.a.symbols.symbol(symbol).name)
-							.to_string();
-						let message = format!(
-							"`{callee}` changes `{changed_text}`, and the function given to it reads `{name}`, which may designate an element of it: copy what the function needs first with `let`"
-						);
-						let diagnostic = self.diagnostic(
-							&crate::diagnostics::codes::advanced::REF013,
-							n,
-							message,
-						);
-						self.report_flow(diagnostic);
-						return;
-					}
-				}
-			}
+			self.check_module_read_aliasing(n, callee, given, changed, call, true);
 		}
 		for &(place, _, from) in changed {
 			for &argument in &used {
@@ -2742,6 +2701,7 @@ impl Walker<'_> {
 		let mut places = self.places_of(argument);
 		if let Some(symbol) = self.root_symbol(argument)
 			&& self.a.symbols.symbol(symbol).kind == SymbolKind::Derived
+			&& !self.is_primitive(self.type_of(argument))
 			&& !places.iter().any(|&place| {
 				matches!(
 					self.places.get(place).step,
@@ -2787,16 +2747,17 @@ impl Walker<'_> {
 		callee: &str,
 		declaration: NodeId,
 		changed: &[(PlaceId, bool, Option<NodeId>)],
-		arguments: &[Argument],
+		arguments: (&[Argument], Option<NodeId>),
+		given: bool,
 	) {
 		let Some(changed) = self.changed_arguments(changed, arguments) else {
 			return;
 		};
 		let Some(read) = self.module_values_used(declaration) else {
-			let site = ModuleValuesSite::Read(changed);
+			let site = ModuleValuesSite::Read(changed, given);
 			return self.defer_module_values_check(n, callee, declaration, site);
 		};
-		if let Some(diagnostic) = self.read_aliasing(n, callee, &changed, &read) {
+		if let Some(diagnostic) = self.read_aliasing(n, callee, &changed, &read, given) {
 			self.report_flow(diagnostic);
 		}
 	}
@@ -2891,12 +2852,13 @@ impl Walker<'_> {
 	/// every function of the file is analyzed (`ModuleValuesSite`).
 	pub(crate) fn finish_module_values(&mut self) {
 		self.module_values_ended = true;
-		for ((call, _), (callee, declaration, site)) in std::mem::take(&mut self.module_obligations)
+		for ((call, _, _), (callee, declaration, site)) in
+			std::mem::take(&mut self.module_obligations)
 		{
 			let used = self.module_values_used(declaration).unwrap_or_default();
 			let diagnostic = match site {
-				ModuleValuesSite::Read(changed) => {
-					self.read_aliasing(call, &callee, &changed, &used)
+				ModuleValuesSite::Read(changed, given) => {
+					self.read_aliasing(call, &callee, &changed, &used, given)
 				}
 				ModuleValuesSite::Changes(function, changes) => {
 					let places: Vec<PlaceId> = used
@@ -2936,7 +2898,7 @@ impl Walker<'_> {
 		site: ModuleValuesSite,
 	) {
 		if self.quiet == 0 {
-			let key = (call, std::mem::discriminant(&site));
+			let key = (call, std::mem::discriminant(&site), declaration);
 			(self.module_obligations).insert(key, (callee.to_string(), declaration, site));
 		}
 	}
@@ -3013,12 +2975,19 @@ impl Walker<'_> {
 			match resolution {
 				Resolution::Local(symbol) => {
 					let data = self.a.symbols.symbol(symbol);
-					// a `state` value is changed like a `mutable` one; a `derived`
-					// value is read through what it reads: its declaration is walked
+					// a local that can designate changed storage counts like a
+					// `mutable` value; a `derived` value is read through what it
+					// reads: its declaration is walked
 					let kind = match data.kind {
-						SymbolKind::Reactive => SymbolKind::Mutable,
-						SymbolKind::Derived => SymbolKind::Function,
-						kind @ (SymbolKind::Mutable | SymbolKind::Function) => kind,
+						SymbolKind::Derived | SymbolKind::Function => SymbolKind::Function,
+						SymbolKind::Reactive
+						| SymbolKind::Mutable
+						| SymbolKind::Use
+						| SymbolKind::MutableUse
+						| SymbolKind::Parameter { .. }
+						| SymbolKind::SelfParameter
+						| SymbolKind::LoopVariable { .. }
+						| SymbolKind::PatternBinding => SymbolKind::Mutable,
 						_ => continue,
 					};
 					let decl_node = data.decl_node;
@@ -3032,14 +3001,9 @@ impl Walker<'_> {
 						}
 						Some((SymbolKind::Function, keys)) => external.extend(keys),
 						Some(_) => {}
-						// a local `state` value too: what a local function or
-						// `derived` value reads from outside (`module_values_used`)
-						None if kind == SymbolKind::Mutable
-							&& (self.is_module_level(symbol)
-								|| self.a.symbols.symbol(symbol).kind == SymbolKind::Reactive) =>
-						{
-							values.push(symbol);
-						}
+						// a local too: what a local function or `derived` value
+						// reads from outside (`module_values_used`)
+						None if kind == SymbolKind::Mutable => values.push(symbol),
 						None if kind == SymbolKind::Function => callees.push(decl_node),
 						None => {}
 					}
@@ -3128,12 +3092,13 @@ impl Walker<'_> {
 		})
 	}
 
-	/// The changes of a call to its parameters' arguments, not to its
-	/// module values (`None`: none).
+	/// The changes of a call to its parameters' arguments and its receiver,
+	/// not to its module values (`None`: none). A method's change of a
+	/// module-level value comes from its receiver too: kept only below it.
 	fn changed_arguments(
-		&self,
+		&mut self,
 		changed: &[(PlaceId, bool, Option<NodeId>)],
-		arguments: &[Argument],
+		(arguments, receiver): (&[Argument], Option<NodeId>),
 	) -> Option<Vec<(PlaceId, bool, Option<NodeId>)>> {
 		let given: Vec<NodeId> = arguments
 			.iter()
@@ -3144,10 +3109,16 @@ impl Walker<'_> {
 			})
 			.copied()
 			.collect();
+		let receiver_places = receiver.map(|node| self.places_of(node));
 		let changed: Vec<(PlaceId, bool, Option<NodeId>)> = changed
 			.iter()
 			.copied()
-			.filter(|&(_, _, from)| from.is_some_and(|from| given.contains(&from)))
+			.filter(|&(place, _, from)| {
+				from.is_some_and(|from| given.contains(&from))
+					|| (from.is_some() && from == receiver)
+						&& (receiver_places.iter().flatten())
+							.any(|&below| self.may_overlap(place, below))
+			})
 			.collect();
 		(!changed.is_empty()).then_some(changed)
 	}
@@ -3161,13 +3132,14 @@ impl Walker<'_> {
 		callee: NodeId,
 		name: &str,
 		changed: &[(PlaceId, bool, Option<NodeId>)],
-		arguments: &[Argument],
+		arguments: (&[Argument], Option<NodeId>),
+		given: bool,
 	) {
 		let Some(changed) = self.changed_arguments(changed, arguments) else {
 			return;
 		};
 		let read = self.external_module_values(callee);
-		if let Some(diagnostic) = self.read_aliasing(n, name, &changed, &read) {
+		if let Some(diagnostic) = self.read_aliasing(n, name, &changed, &read, given) {
 			self.report_flow(diagnostic);
 		}
 	}
@@ -3232,6 +3204,7 @@ impl Walker<'_> {
 		callee: &str,
 		changed: &[(PlaceId, bool, Option<NodeId>)],
 		read: &[SymbolId],
+		given: bool,
 	) -> Option<Diagnostic> {
 		for &symbol in read {
 			let module_places = self.symbol_places(symbol);
@@ -3248,10 +3221,16 @@ impl Walker<'_> {
 					.syms
 					.resolve(self.a.symbols.symbol(symbol).name)
 					.to_string();
-				let message = format!(
-					"`{callee}` changes `{}`, and also reads `{name}`, which it may designate: pass a copy, or let `{callee}` use `{name}` directly",
-					self.place_text(place)
-				);
+				let changed = self.place_text(place);
+				let message = if given {
+					format!(
+						"`{callee}` changes `{changed}`, and the function given to it uses `{name}` too: copy what the function needs first with `let`, or let `{callee}` pass it to the function"
+					)
+				} else {
+					format!(
+						"`{callee}` changes `{changed}`, and also reads `{name}`, which it may designate: pass a copy, or let `{callee}` use `{name}` directly"
+					)
+				};
 				return Some(self.diagnostic(
 					&crate::diagnostics::codes::advanced::REF013,
 					n,

@@ -2,6 +2,19 @@
 -- docs: concurrency.md, "Workers": the state, the arguments and the results
 -- of a worker are copies; on JavaScript every collection crosses the thread
 -- with its class and its contents (sets and maps of objects, pools)
+-- file: main.fa
+mutable maker = Maker { start = [Point { x = 1 }] }
+let points = await maker.points()
+console.log(points.size, points.includes(Point { x = 1 }))
+let counts = await maker.counts([(Point { x = 1 }, 1), (Point { x = 2 }, 2)], [("a", 1)])
+console.log(counts.size, try counts[Point { x = 1 }])
+let pool = await maker.pools([4, 5, 6], [Point { x = 7 }])
+console.log(pool.size)
+let values = await maker.values([4, 5])
+console.log(values.size)
+let lists = await maker.lists([[Point { x = 3 }]])
+console.log((try lists[0]).includes(Point { x = 3 }), (try lists[1]).size)
+maker.stop()
 -- file: Point.fa
 export type = { x: Integer }
 -- file: Maker.worker.fa
@@ -27,19 +40,6 @@ export type = {
 
 	function lists = (self, given: Array<Set<Point>>): Array<Set<Point>> => [given[0] catch _ => self.start, self.start]
 }
--- file: main.fa
-mutable maker = Maker { start = [Point { x = 1 }] }
-let points = await maker.points()
-console.log(points.size, points.includes(Point { x = 1 }))
-let counts = await maker.counts([(Point { x = 1 }, 1), (Point { x = 2 }, 2)], [("a", 1)])
-console.log(counts.size, try counts[Point { x = 1 }])
-let pool = await maker.pools([4, 5, 6], [Point { x = 7 }])
-console.log(pool.size)
-let values = await maker.values([4, 5])
-console.log(values.size)
-let lists = await maker.lists([[Point { x = 3 }]])
-console.log((try lists[0]).includes(Point { x = 3 }), (try lists[1]).size)
-maker.stop()
 -- prints: 1 true
 -- prints: 1 2
 -- prints: 2

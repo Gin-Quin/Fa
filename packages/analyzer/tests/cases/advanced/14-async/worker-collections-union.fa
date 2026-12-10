@@ -1,6 +1,13 @@
 -- skip-target: native wasm native-freestanding (design/todo.md, "Native stores of an array into an anonymous union")
 -- docs: concurrency.md, "Workers": on JavaScript a pool returned by a worker
 -- is still told from a set by `is`
+-- file: main.fa
+mutable maker = Maker { count = 1 }
+for flag in [true, false] {
+	let value = await maker.make(flag)
+	console.log(value is Set<Integer>, value is Pool<Point>)
+}
+maker.stop()
 -- file: Point.fa
 export type = { x: Integer }
 -- file: Maker.worker.fa
@@ -15,12 +22,5 @@ export type = {
 		points
 	}
 }
--- file: main.fa
-mutable maker = Maker { count = 1 }
-for flag in [true, false] {
-	let value = await maker.make(flag)
-	console.log(value is Set<Integer>, value is Pool<Point>)
-}
-maker.stop()
 -- prints: true false
 -- prints: false true

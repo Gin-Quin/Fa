@@ -1,5 +1,6 @@
 //! Links `libLLVM` 18 when `LLVM_SYS_181_PREFIX` points at an LLVM 18 install
-//! (see `scripts/setup-llvm.sh`), and enables the `fa_llvm` cfg.
+//! (see `scripts/setup-llvm.sh`), pre-links the tier 1 runtime IR files to
+//! bitcode with `llvm-link` from that prefix, and enables the `fa_llvm` cfg.
 //!
 //! - `FA_LLVM_LINK=dynamic` (default): links `libLLVM-18.so`, with an rpath
 //!   to its directory so that tests and examples run without `LD_LIBRARY_PATH`.
@@ -139,48 +140,29 @@ fn build_shim(llvm_config: &Path) {
 fn assemble_runtimes(prefix: &Path, library_directory: &str) {
 	let out = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR"));
 	let linker = prefix.join("bin/llvm-link");
-	let resolved = std::fs::canonicalize(Path::new(library_directory).join("libLLVM-18.so")).ok();
-	let library_paths = [Some(PathBuf::from(library_directory))]
-		.into_iter()
-		.flatten()
-		.chain(
-			resolved
-				.as_deref()
-				.and_then(Path::parent)
-				.map(Path::to_path_buf),
-		)
-		.chain(
-			env::var_os("LD_LIBRARY_PATH")
-				.into_iter()
-				.flat_map(|value| env::split_paths(&value).collect::<Vec<_>>()),
-		);
-	let ld_library_path = env::join_paths(library_paths).expect("valid LD_LIBRARY_PATH");
-	let modified = |path: &Path| std::fs::metadata(path).and_then(|metadata| metadata.modified());
-	let script_time = modified(Path::new("build.rs"));
+	let mut paths: Vec<PathBuf> =
+		std::fs::canonicalize(Path::new(library_directory).join("libLLVM-18.so"))
+			.ok()
+			.and_then(|path| path.parent().map(Path::to_path_buf))
+			.into_iter()
+			.collect();
+	if let Some(existing) = env::var_os("LD_LIBRARY_PATH") {
+		paths.extend(env::split_paths(&existing));
+	}
+	let ld_library_path = env::join_paths(paths).expect("valid LD_LIBRARY_PATH");
 	for name in ["fa_runtime.64", "fa_runtime.aarch64", "fa_runtime.wasm32"] {
-		let source = PathBuf::from(format!("runtime/{name}.ll"));
+		let source = format!("runtime/{name}.ll");
 		let bitcode = out.join(format!("{name}.bc"));
-		println!("cargo::rerun-if-changed={}", source.display());
-		if matches!(
-			(modified(&bitcode), modified(&source), &script_time),
-			(Ok(built), Ok(input), Ok(script)) if built >= input && built >= *script
-		) {
-			continue;
-		}
 		let status = Command::new(&linker)
 			.env("LD_LIBRARY_PATH", &ld_library_path)
 			.args([
-				source.as_os_str(),
+				source.as_ref(),
 				std::ffi::OsStr::new("-o"),
 				bitcode.as_os_str(),
 			])
 			.status()
 			.unwrap_or_else(|error| panic!("cannot run {}: {error}", linker.display()));
-		assert!(
-			status.success(),
-			"linking {} to bitcode failed",
-			source.display()
-		);
+		assert!(status.success(), "linking {source} to bitcode failed");
 	}
 }
 

@@ -49,9 +49,7 @@ extern "C" void fa_use_emulated_tls(LLVMTargetMachineRef machine) {
 // blocks individually through LLVMDeleteBasicBlock leaves later blocks holding
 // uses of freed instructions (allocas, PHIs and loop-carried values).
 extern "C" void fa_delete_function_body(LLVMValueRef function) {
-	auto *f = llvm::cast<llvm::Function>(llvm::unwrap(function));
-	f->setIsMaterializable(false);
-	f->deleteBody();
+	llvm::cast<llvm::Function>(llvm::unwrap(function))->deleteBody();
 }
 
 // Guarded variants of already-lowered methods. No analyzer identities or
@@ -260,87 +258,36 @@ extern "C" void fa_use_unique_sections(LLVMTargetMachineRef machine) {
 	options.DataSections = true;
 }
 
-#include "llvm/ADT/DenseSet.h"
 #include "llvm/Support/Error.h"
 
-// Materializes only the lazy runtime definitions reachable from external roots
+// Materializes every lazy runtime function that is external or still used
 // (after `Runtime::internalize` and `keep_c_exports` set final linkages),
-// erases unreachable local definitions, and detaches the bitcode materializer.
+// erases the unmaterialized ones that remain, and detaches the materializer.
 extern "C" int fa_materialize_reachable(LLVMModuleRef module) {
 	llvm::Module &m = *llvm::unwrap(module);
 	if (m.isMaterialized()) {
 		return 0;
 	}
-	llvm::DenseSet<const llvm::Value *> visited;
-	llvm::SmallVector<llvm::Function *, 64> worklist;
-	bool failed = false;
-	auto visit = [&](auto &self, const llvm::Value *value) -> void {
-		if (failed || !value || !visited.insert(value).second) {
-			return;
-		}
-		if (auto *function = llvm::dyn_cast<llvm::Function>(value)) {
-			if (function->isMaterializable()) {
-				if (auto error = const_cast<llvm::Function *>(function)->materialize()) {
+	for (bool changed = true; changed;) {
+		changed = false;
+		for (llvm::Function &function : m) {
+			function.removeDeadConstantUsers();
+			if (function.isMaterializable()
+				&& (!function.hasLocalLinkage() || !function.use_empty())) {
+				if (llvm::Error error = function.materialize()) {
 					llvm::consumeError(std::move(error));
-					failed = true;
-					return;
+					return 1;
 				}
-			}
-			worklist.push_back(const_cast<llvm::Function *>(function));
-		} else if (auto *constant = llvm::dyn_cast<llvm::Constant>(value)) {
-			for (const llvm::Use &usage : constant->operands()) {
-				self(self, usage.get());
-			}
-		}
-	};
-	for (llvm::GlobalValue &global : m.global_values()) {
-		if (!global.isDeclaration()
-			&& (!global.hasLocalLinkage() || global.getName().starts_with("llvm."))) {
-			visit(visit, &global);
-		}
-	}
-	while (!failed && !worklist.empty()) {
-		llvm::Function *function = worklist.pop_back_val();
-		for (const llvm::Use &usage : function->operands()) {
-			visit(visit, usage.get());
-		}
-		for (llvm::BasicBlock &block : *function) {
-			for (llvm::Instruction &instruction : block) {
-				for (const llvm::Use &usage : instruction.operands()) {
-					if (llvm::isa<llvm::Constant>(usage.get())) {
-						visit(visit, usage.get());
-					}
-				}
+				changed = true;
 			}
 		}
 	}
-	if (failed) {
-		return 1;
-	}
-	llvm::SmallVector<llvm::GlobalValue *, 256> dead;
-	for (llvm::GlobalValue &global : m.global_values()) {
-		if (!visited.count(&global) && !global.isDeclaration() && global.hasLocalLinkage()
-			&& !global.getName().starts_with("llvm.")) {
-			dead.push_back(&global);
+	for (llvm::Function &function : llvm::make_early_inc_range(m)) {
+		if (function.isMaterializable()) {
+			function.eraseFromParent();
 		}
 	}
-	for (llvm::GlobalValue *global : dead) {
-		if (auto *function = llvm::dyn_cast<llvm::Function>(global)) {
-			function->setIsMaterializable(false);
-			function->dropAllReferences();
-		} else if (auto *variable = llvm::dyn_cast<llvm::GlobalVariable>(global)) {
-			variable->setInitializer(nullptr);
-		} else if (auto *alias = llvm::dyn_cast<llvm::GlobalAlias>(global)) {
-			alias->setAliasee(nullptr);
-		}
-	}
-	for (llvm::GlobalValue *global : dead) {
-		global->removeDeadConstantUsers();
-		if (global->use_empty()) {
-			global->eraseFromParent();
-		}
-	}
-	if (auto error = m.materializeAll()) {
+	if (llvm::Error error = m.materializeAll()) {
 		llvm::consumeError(std::move(error));
 		return 1;
 	}

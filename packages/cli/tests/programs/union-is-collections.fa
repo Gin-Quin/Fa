@@ -15,12 +15,17 @@ function withSet = (flag: Boolean): Point | Set<Integer> => if flag { Point { x 
 	let empty: Set<Integer> = []
 	empty
 }
+function withPairSet = (flag: Boolean): Point | Set<(Integer, Integer)> => if flag { Point { x = 1, label = "p" } } else {
+	let pairs: Set<(Integer, Integer)> = [(1, 2)]
+	pairs
+}
 
 function tests = (flag: Boolean): String => {
 	let bytes = withBytes(flag)
 	let tuple = withTuple(flag)
 	let set = withSet(flag)
-	"{bytes is Point} {bytes is Bytes} {tuple is Point} {tuple is (Integer, String)} {set is Point} {set is Set<Integer>}"
+	let pairSet = withPairSet(flag)
+	"{bytes is Point} {bytes is Bytes} {tuple is Point} {tuple is (Integer, String)} {set is Point} {set is Set<Integer>} {pairSet is Point} {pairSet is Set<(Integer, Integer)>}"
 }
 
 for step in 0..2 {
@@ -36,5 +41,5 @@ console.log("static", @tests(true), "/", @tests(false))
 -- prints: 0 true false
 -- prints: 1 false true
 -- prints: 1 false true
--- prints: run true false true false true false / false true false true false true
--- prints: static true false true false true false / false true false true false true
+-- prints: run true false true false true false true false / false true false true false true false true
+-- prints: static true false true false true false true false / false true false true false true false true

@@ -1,0 +1,7 @@
+export function = () => {
+	state seen = [0]
+	watch { console.log("seen {seen.length}") }
+	mutable items = [0]
+	fill(items, 300000000)
+	console.log(items.length)
+}

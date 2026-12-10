@@ -1,0 +1,12 @@
+function pushOne = (items: Array<Integer>, value: Integer): Void mutates items => {
+	items.push(value)
+}
+
+export function = (items: Array<Integer>, count: Integer): Void mutates items => {
+	for index in 0..count {
+		pushOne(items, index)
+		if items.length > 64 {
+			items.clear()
+		}
+	}
+}

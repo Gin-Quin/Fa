@@ -1,0 +1,13 @@
+-- Follow-up of js-union-is-collections: a set and a pool of objects are both a JavaScript `Set`.
+type Point = { x: Integer }
+function values = (flag: Boolean): Set<Integer> | Pool<Point> => if flag {
+	let numbers: Set<Integer> = [1]
+	numbers
+} else {
+	let points: Pool<Point> = [Point { x = 1 }]
+	points
+}
+for flag in [true, false] {
+	let value = values(flag)
+	console.log(value is Set<Integer>, value is Pool<Point>)
+}

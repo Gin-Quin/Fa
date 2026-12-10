@@ -32,6 +32,6 @@ async function main = (flag: Boolean) => {
 	for holder in holders {
 		let task = holder.task           -- error: MEM002
 	}
-	console.log(await first, await moved, again.name)
+	console.log(await first catch _ => 0, await moved catch _ => 0, again.name)
 }
 await main(true)

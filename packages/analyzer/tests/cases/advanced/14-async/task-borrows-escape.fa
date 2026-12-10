@@ -61,12 +61,12 @@ let fromMethod = do {
 console.log(await fromMethod)                          -- prints: 4
 -- a recursive spawner
 let deep = spawnDeep(outer, 3)
-console.log(await deep)                                -- prints: 3
+console.log(await deep catch _ => 0)                                -- prints: 3
 let unusedTask = do {
 	let unused = [1, 2, 3]
 	spawnUnused(unused, 1)
 }
-console.log(await unusedTask)                          -- prints: 7
+console.log(await unusedTask catch _ => 0)                          -- prints: 7
 -- a temporary lives until the end of the statement that awaits the task
 console.log(await spawn([1, 2]))                       -- prints: 2
 -- a number is copied when the task starts
@@ -89,7 +89,7 @@ function spawnReading = (scores: Array<Integer>, depth: Integer): Task<Integer> 
 let readScores = [1, 2, 3]
 let reading = spawnReading(readScores, 1)                -- prints: 3
 console.log(readScores.length)                         -- prints: 3
-console.log(await reading)                             -- prints: 3
+console.log(await reading catch _ => 0)                             -- prints: 3
 -- a write the loop never makes: only the stable round of the loop counts
 function spawnLooping = (scores: Array<Integer>, depth: Integer): Task<Integer> mutates scores => {
 	if depth == 0 {
@@ -110,7 +110,7 @@ function spawnLooping = (scores: Array<Integer>, depth: Integer): Task<Integer> 
 }
 mutable loopScores = [1, 2, 3]
 let looping = spawnLooping(loopScores, 1)
-console.log(await looping)                             -- prints: 3
+console.log(await looping catch _ => 0)                             -- prints: 3
 -- a cycle that forwards a number: copied
 function spawnTagged = (tag: Integer, depth: Integer): Task<Integer> => {
 	if depth == 0 {
@@ -123,7 +123,7 @@ let tagged = do {
 	let tag = 3
 	spawnTagged(tag, 1)
 }
-console.log(await tagged)                              -- prints: 7
+console.log(await tagged catch _ => 0)                              -- prints: 7
 -- a mutual recursion over a value that outlives the task
 function ping = (scores: Array<Integer>, depth: Integer): Task<Integer> => {
 	if depth == 0 {
@@ -136,7 +136,7 @@ function pong = (scores: Array<Integer>, depth: Integer): Task<Integer> => ping(
 let pinged = do {
 	let scores = [1, 2]
 	let task = ping(scores, 3)
-	await task
+	await task catch _ => 0
 }
 console.log(pinged)                                    -- prints: 2
 -- the call's task ends when it is awaited: the value can change again

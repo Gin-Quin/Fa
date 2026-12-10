@@ -1,0 +1,102 @@
+-- A task the function doesn't make in its own flow may have been
+-- cancelled by code it doesn't see (A11): its `await` can fail with
+-- `Cancelled`, and every engine runs the handler
+use { sleep } = std.time
+
+async function work = (): Integer => {
+	await sleep(1)
+	1
+}
+
+-- taken out of a place, cancelled after the function is declared
+mutable workers: Array<Task<Integer>> = []
+
+async function take = (): Integer mutates workers => {
+	let task = workers.pop()
+	if task is not none {
+		return await task catch _error => -1
+	}
+	0
+}
+
+-- the task cancels itself through the element
+mutable cancelling: Array<Task<Integer>> = []
+
+async function selfCancelling = (): Integer => {
+	await sleep(1)
+	if cancelling.length > 0 {
+		cancelling[0].cancel()
+	}
+	await sleep(1)
+	1
+}
+
+async function collect = (): Integer mutates cancelling => {
+	let task = cancelling.pop()
+	if task is not none {
+		return await task catch _error => -1
+	}
+	0
+}
+
+-- the result of a function that takes it out
+mutable stopped: Array<Task<Integer>> = []
+
+function stop = () => {
+	if stopped.length > 0 {
+		stopped[0].cancel()
+	}
+}
+
+function takeTask = (): Task<Integer> mutates stopped => {
+	let task = stopped.pop()
+	if task is not none {
+		return task
+	}
+	start work()
+}
+
+-- cancelled as a local, then placed in a collection and taken out
+async function placedAfterCancel = (): Integer => {
+	mutable tasks: Array<Task<Integer>> = []
+	let first = start work()
+	first.cancel()
+	tasks.push(first)
+	let task = tasks.pop()
+	if task is not none {
+		return await task catch _error => -1
+	}
+	0
+}
+
+-- a `mutable` local reassigned from a cancelled local
+async function mutableAlias = (): Integer => {
+	let other = start work()
+	other.cancel()
+	mutable task = start work()
+	task = other
+	await task catch _error => -1
+}
+
+-- the value of a function: a task it cancelled
+function cancelledTask = (): Task<Integer> => {
+	let task = start work()
+	task.cancel()
+	task
+}
+
+workers.push(start work())
+workers[0].cancel()
+console.log(await take()) -- prints: -1
+
+cancelling.push(start selfCancelling())
+await sleep(10)
+console.log(await collect()) -- prints: -1
+
+stopped.push(start work())
+stop()
+console.log(await takeTask() catch error => "{error}") -- prints: Cancelled
+
+console.log(await placedAfterCancel()) -- prints: -1
+console.log(await mutableAlias()) -- prints: -1
+console.log(await cancelledTask() catch _error => -1) -- prints: -1

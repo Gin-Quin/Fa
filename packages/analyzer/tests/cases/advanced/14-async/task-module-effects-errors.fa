@@ -14,7 +14,7 @@ async function throughValue = () mutates total => {
 	let make = spawn
 	let task = make()
 	console.log(total)                                 -- error: REF013
-	await task
+	await task catch _error => return
 }
 await readWhilePending()
 await throughValue()
@@ -36,12 +36,12 @@ function runBoth = (make: () => Task<Void>, count: () => Integer): Task<Void> =>
 async function callAfter = () mutates total => {
 	let task = runCount(() => spawn(), number())
 	console.log(total)                                 -- error: REF013
-	await task
+	await task catch _error => return
 }
 async function lambdaAfter = () mutates total => {
 	let task = runBoth(() => spawn(), () => number())
 	console.log(total)                                 -- error: REF013
-	await task
+	await task catch _error => return
 }
 await callAfter()
 await lambdaAfter()
@@ -50,6 +50,6 @@ type Limits = { size: Integer = one(), name: String }
 async function fieldDefault = () mutates total => {
 	let task = runCount(() => spawn(), Limits { name = "a" }.size)
 	console.log(total)                                 -- error: REF013
-	await task
+	await task catch _error => return
 }
 await fieldDefault()

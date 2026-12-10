@@ -15,7 +15,7 @@ async function same = (callback: async (value: String | Integer, text: String) =
 	}
 	mutable result = ""
 	for _index in 0..3 {
-		result = result + (await tasks.take(0)) + ";"
+		result = result + (await tasks.take(0) catch _error => "cancelled") + ";"
 	}
 	result
 }
@@ -30,7 +30,7 @@ async function adapted = (callback: async (value: Integer, text: String) => Stri
 	}
 	mutable result = ""
 	for _index in 0..3 {
-		result = result + "{await tasks.take(0)};"
+		result = result + "{await tasks.take(0) catch _error => "cancelled"};"
 	}
 	result
 }
@@ -79,7 +79,7 @@ async function generic = (callback: async <T>(value: T, text: String) => String)
 	for index in 0..2 {
 		tasks.push(start callback(index, texts[index]))
 	}
-	"{await tasks.take(0)} {await tasks.take(0)}"
+	"{await tasks.take(0) catch _error => "cancelled"} {await tasks.take(0) catch _error => "cancelled"}"
 }
 console.log(await generic(shown))
 type Point = { x: Integer, y: Integer }
@@ -94,7 +94,7 @@ async function points = (callback: async (point: Point, text: String) => String)
 	for index in 0..2 {
 		tasks.push(start callback(all[index], texts[index]))
 	}
-	"{await tasks.take(0)} {await tasks.take(0)}"
+	"{await tasks.take(0) catch _error => "cancelled"} {await tasks.take(0) catch _error => "cancelled"}"
 }
 console.log(await points(measure))
 

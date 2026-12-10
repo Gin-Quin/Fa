@@ -13,7 +13,7 @@ async function direct = (): String => {
 	for index in 0..3 {
 		tasks.push(start describe(texts[index]))
 	}
-	"{await tasks.take(0)} {await tasks.take(0)} {await tasks.take(0)}"
+	"{await tasks.take(0) catch _error => "cancelled"} {await tasks.take(0) catch _error => "cancelled"} {await tasks.take(0) catch _error => "cancelled"}"
 }
 console.log(await direct())
 
@@ -24,7 +24,7 @@ async function through = (callback: async (text: String?) => String): String => 
 	for index in 0..3 {
 		tasks.push(start callback(texts[index]))
 	}
-	"{await tasks.take(0)} {await tasks.take(0)} {await tasks.take(0)}"
+	"{await tasks.take(0) catch _error => "cancelled"} {await tasks.take(0) catch _error => "cancelled"} {await tasks.take(0) catch _error => "cancelled"}"
 }
 console.log(await through(describe))
 
@@ -58,7 +58,7 @@ async function points = (): String => {
 	for index in 0..2 {
 		tasks.push(start measure(all[index]))
 	}
-	"{await tasks.take(0)} {await tasks.take(0)}"
+	"{await tasks.take(0) catch _error => "cancelled"} {await tasks.take(0) catch _error => "cancelled"}"
 }
 console.log(await points())
 
@@ -73,7 +73,7 @@ async function unions = (): String => {
 	for index in 0..3 {
 		tasks.push(start shown(texts[index]))
 	}
-	"{await tasks.take(0)} {await tasks.take(0)} {await tasks.take(0)}"
+	"{await tasks.take(0) catch _error => "cancelled"} {await tasks.take(0) catch _error => "cancelled"} {await tasks.take(0) catch _error => "cancelled"}"
 }
 console.log(await unions())
 
@@ -89,7 +89,7 @@ async function defaults = (): String => {
 		tasks.push(start labeled(texts[index]))
 		tasks.push(start labeled(texts[index], texts[index]))
 	}
-	"{await tasks.take(0)} {await tasks.take(0)} {await tasks.take(0)} {await tasks.take(0)}"
+	"{await tasks.take(0) catch _error => "cancelled"} {await tasks.take(0) catch _error => "cancelled"} {await tasks.take(0) catch _error => "cancelled"} {await tasks.take(0) catch _error => "cancelled"}"
 }
 console.log(await defaults())
 

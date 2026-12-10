@@ -28,15 +28,15 @@ async function callbackNumbers = (): Integer => {
 }
 console.log(await callbackNumbers())                   -- prints: 5
 -- a task made through a function value, awaited before the write
-async function throughValue = (): Integer => {
+async function throughValue = (): Integer throws Cancelled => {
 	mutable scores = [1, 2, 3]
 	let make = spawn
 	let task = make(scores)
-	let length = await task
+	let length = try await task
 	scores.push(4)
 	length + scores.length
 }
-console.log(await throughValue())                      -- prints: 7
+console.log(await throughValue() catch _ => 0)                   -- prints: 7
 -- a callback's tasks awaited before the write
 async function callbackAwaited = (): Integer => {
 	mutable rows = [[1], [2, 3]]

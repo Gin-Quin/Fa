@@ -19,7 +19,7 @@ function fallback = ({ handle = Handle { descriptor = 7 } }: MaybeHandle): Int32
 }
 -- a later parameter's default reads a consumed parameter's binding, never takes it
 type Mixed = { task: Task<Integer>, handle: Handle }
-async function later = ({ task, handle }: Mixed, other: Handle = handle): Integer => await task -- error: MEM002
+async function later = ({ task, handle }: Mixed, other: Handle = handle): Integer => await task catch _ => 0 -- error: MEM002
 -- a default copies the whole value a nested pattern reads, its unbound handle too
 type Named = { name: String, handle: Handle }
 type MaybeNamed = { named: Named? }

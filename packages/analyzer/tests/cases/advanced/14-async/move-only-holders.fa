@@ -15,7 +15,7 @@ function swap = (pair: Pair): Pair => Pair { left = pair.right, right = pair.lef
 function forget = (holder: Holder): Integer => holder.name.length
 async function main = () => {
 	let holder = Holder { name = "a", task = start compute(1) }
-	console.log(await take(holder)) -- prints: 2
+	console.log(await take(holder) catch _ => 0) -- prints: 2
 	let renamed = rename(Holder { name = "b", task = start compute(2) }, "c")
 	console.log(renamed.name, await renamed.task catch error => -1) -- prints: c 3
 	let pair = swap(Pair {
@@ -28,7 +28,7 @@ async function main = () => {
 	mutable kept = Holder { name = "k", task = start compute(6) }
 	let first = kept.task
 	kept.task = start compute(7)
-	console.log(await first, await take(kept)) -- prints: 7 8
+	console.log(await first catch _ => 0, await take(kept) catch _ => 0) -- prints: 7 8
 	-- in a loop: each holder moves into the array
 	mutable holders: Array<Holder> = []
 	for index in 0..3 {

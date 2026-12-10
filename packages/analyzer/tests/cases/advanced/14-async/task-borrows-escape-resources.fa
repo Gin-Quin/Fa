@@ -43,7 +43,7 @@ export async function = () => {
 	console.log(await twice)                               -- prints: 3
 	-- a recursive spawner
 	let deep = spawnDeep(outer, 3)
-	console.log(await deep)                                -- prints: 3
+	console.log(await deep catch _ => 0)                                -- prints: 3
 	-- the call's task ends when it is awaited: the scores can change again
 	mutable scores = [1, 2, 3]
 	let counting = spawnScores(scores)

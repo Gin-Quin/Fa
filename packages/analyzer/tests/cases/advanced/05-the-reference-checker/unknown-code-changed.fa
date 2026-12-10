@@ -1,0 +1,53 @@
+-- A value holding a function read from storage (a `mutable` value, a
+-- parameter, a loop item, a field, a `let` that holds one) is unknown code:
+-- a call that changes a place not proved local through an argument never
+-- runs it (reference-checking.md, "Arguments that alias").
+type Lists = { text: Array<Integer>, other: Array<Integer> }
+type Action = () => Void
+type Hooks = { report: Action }
+mutable named = Lists { text = [1], other = [2] }
+function changeWith = (action: Action, item: Lists) mutates item => {
+	item.text = [7, 8]
+	action()
+}
+function changeHooks = (hooks: Hooks, item: Lists) mutates item => {
+	item.text = [7, 8]
+	hooks.report()
+}
+-- the callee runs a function read from a module-level value
+mutable handlers: Array<Action> = [() => { console.log(named.text.length) }]
+function runAll = (item: Lists) mutates item => {
+	item.text = [7, 8]
+	for handler in handlers {
+		handler()
+	}
+}
+runAll(named) -- error: REF013
+-- a loop item given
+for handler in handlers {
+	changeWith(handler, named) -- error: REF013
+}
+-- a `let` record holding a function: what its initializer names
+let hooks = Hooks { report = () => { console.log(named.text.length) } }
+changeHooks(hooks, named) -- error: REF013
+-- a parameter given, and a parameter called, with a module-level value
+function outer = (action: Action) mutates named => {
+	changeWith(action, named) -- error: REF013
+}
+outer(() => { console.log(named.text.length) })
+function callIt = (change: (item: Lists) => Void mutates item) mutates named => {
+	change(named) -- error: REF013
+}
+callIt((item) => { item.other = [] })
+-- a local reference to a module-level value is not local
+function throughReference = (action: Action) mutates named => {
+	mutable use reference = named
+	changeWith(action, reference) -- error: REF013
+}
+throughReference(() => { console.log(1) })
+-- a built-in that runs a function given, with a stored one
+mutable compares: Array<(left: Integer, right: Integer) => Integer> = [(left, right) => left - right]
+mutable numbers = [3, 1, 2]
+for compare in compares {
+	numbers.sortInPlace(compare) -- error: REF013
+}

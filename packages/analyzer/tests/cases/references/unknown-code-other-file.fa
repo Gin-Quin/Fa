@@ -1,0 +1,20 @@
+-- A `let` of another file holding a function is unknown code: the call that
+-- changes a module-level value never runs it (reference-checking.md,
+-- "Arguments that alias").
+-- file: library/handlers.fa
+export: Array<() => Void> = [() => { console.log(1) }]
+-- file: application/named.fa
+export mutable: Array<Integer> = [1]
+-- file: application/change.fa
+export function = (item: Array<Integer>) mutates item => {
+	item.push(7)
+	for handler in library.handlers {
+		handler()
+	}
+}
+-- file: application/main.fa
+export function = () mutates named => {
+	change(named) -- error: REF013
+	mutable values = [1]
+	change(values)
+}

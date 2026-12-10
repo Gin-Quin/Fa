@@ -3027,8 +3027,6 @@ impl Walker<'_> {
 							values.push(symbol)
 						}
 						Some((SymbolKind::Function, keys)) => external.extend(keys),
-						// unknown code (`read_aliasing`)
-						Some((SymbolKind::Let, _)) if function => values.push(symbol),
 						Some(_) => {}
 						// a local too: what a local function or `derived` value
 						// reads from outside (`module_values_used`)
@@ -3042,7 +3040,9 @@ impl Walker<'_> {
 					let found = self.s.interface(module).and_then(|interface| {
 						let declared = interface.declared.get(&interface.keys.get(&key)?.node)?;
 						match declared.kind {
-							SymbolKind::Mutable | SymbolKind::Reactive => Some(vec![key]),
+							SymbolKind::Mutable | SymbolKind::Reactive | SymbolKind::Let => {
+								Some(vec![key])
+							}
 							SymbolKind::Function => Some(declared.values_used.clone()),
 							_ => None,
 						}
@@ -3057,7 +3057,11 @@ impl Walker<'_> {
 				Some(&symbol) => Some(symbol),
 				None => self.module_value_proxy(key),
 			};
-			values.extend(value);
+			// a `let` only as unknown code
+			values.extend(value.filter(|&value| {
+				let data = self.a.symbols.symbol(value);
+				data.kind != SymbolKind::Let || self.holds_function(data.ty)
+			}));
 		}
 		(values, callees)
 	}

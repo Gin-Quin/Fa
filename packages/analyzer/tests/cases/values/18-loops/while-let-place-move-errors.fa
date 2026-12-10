@@ -1,0 +1,23 @@
+-- A `while let` whose head is a place holding a task is checked as `let`
+-- checks its value: the task can't be moved out of a collection, and a local
+-- it was moved out of can't be read on the next round (while-let-place)
+async function slow = (label: String): String => label.repeat(40)
+
+async function element = () => {
+	mutable tasks: Array<Task<String>> = [start slow("a")]
+	while let task = tasks.get(0) { -- error: MEM002
+		console.log("element {(await task catch _error => "cancelled").length}")
+		break
+	}
+}
+
+async function local = () => {
+	mutable waiting: Task<String>? = start slow("b")
+	while let task = waiting { -- error: MEM002
+		waiting = none -- error: MEM002
+		console.log("local {(await task catch _error => "cancelled").length}")
+	}
+}
+
+await element()
+await local()

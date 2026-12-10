@@ -3540,12 +3540,15 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 		let present = self.present_or_exit(current, exit)?;
 		if let Some(symbol) = self.analysis.symbols.symbol_of_decl(pattern) {
 			let slot = self.slot_of(symbol, node)?;
+			// the name owns a temporary (`pop()`), else a copy of the place,
+			// or the place's value at its last read, as a `let` (`take`)
+			let present = if self.unregister(current) {
+				present
+			} else {
+				self.take(present, Some(value))?
+			};
 			self.store(slot, present, node)?;
-			// the name owns a temporary (`pop()`): a task moved out by `await`
-			// is not dropped again with the optional; a place stays a view
-			if self.unregister(current) {
-				self.own_local(symbol, slot);
-			}
+			self.own_local(symbol, slot);
 		}
 		self.frame_mut().loops.push(LoopFrame {
 			exit,

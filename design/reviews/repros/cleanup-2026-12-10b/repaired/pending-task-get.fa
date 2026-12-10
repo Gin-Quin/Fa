@@ -1,3 +1,4 @@
+-- refused: MEM002
 -- `while let` over `get` of an array of tasks and over a field holding a task
 use { sleep } = std.time
 

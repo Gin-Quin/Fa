@@ -1,3 +1,4 @@
+-- refused: MEM002
 -- `while let` over an optional local holding a task: the name takes the task,
 -- the local is set to `none`, the task is awaited
 use { sleep } = std.time

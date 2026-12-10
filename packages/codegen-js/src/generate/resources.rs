@@ -650,15 +650,18 @@ impl Generator<'_> {
 		}
 	}
 
-	/// A field holding a resource moved out of its local (`holder.handle`):
-	/// `undefined` left in its object, which its drop skips.
+	/// A field holding a resource or a task moved out of its local
+	/// (`holder.handle`): `undefined` left in its object, which its drop skips.
 	pub(crate) fn field_moved_out(
 		&mut self,
 		n: NodeId,
 		target: NodeId,
 		members: &[NodeId],
 	) -> Option<Expr> {
-		if !self.analysis.moved_reads.contains(&n) || !self.may_hold_resource(self.type_of(n)) {
+		let ty = self.type_of(n);
+		if !self.analysis.moved_reads.contains(&n)
+			|| !(self.may_hold_resource(ty) || self.contains_task(ty))
+		{
 			return None;
 		}
 		let (&last, before) = members.split_last()?;
@@ -804,12 +807,12 @@ impl Generator<'_> {
 		)
 	}
 
-	/// Before `target = value` replaces a value holding a resource: the
-	/// statement dropping the old value (but what moved out of it), and the
-	/// one setting its drop flag again.
+	/// Before `target = value` replaces a value holding a resource or a task:
+	/// the statement dropping the old value (but what moved out of it), and
+	/// the one setting its drop flag again.
 	pub(crate) fn drop_replaced(&mut self, target: NodeId) -> Option<(String, Option<String>)> {
 		let ty = self.type_of(target);
-		let drop = self.drop_function(ty)?;
+		let drop = self.owned_drop(ty)?;
 		let flag = match self.view(self.strip_groups(target)) {
 			View::Name(_) => match self.analysis.resolution(self.strip_groups(target)) {
 				Resolution::Local(symbol) => self.resource_flags.get(&symbol).cloned(),

@@ -1,0 +1,46 @@
+-- design/decisions.md, "js-task-drops-leftovers": a task an assignment
+-- replaces is cancelled, as at the end of a scope; a task moved out of the
+-- place before is not; every engine
+use { sleep } = std.time
+
+type Holder = { task: Task<Void> }
+
+mutable workers: Array<Task<Void>> = []
+
+async function work = (name: String) => {
+	await sleep(20)
+	console.log("{name} ends")
+}
+
+-- a negative index: normalized at the write
+async function replaceLast = () => {
+	mutable items: Array<Task<Void>> = [start work("first")]
+	await sleep(1)
+	items[-1] = start work("last")
+	await sleep(30)
+}
+
+await replaceLast() -- prints: last ends
+workers.push(start work("overwritten"))
+await sleep(1)
+for index in 0..workers.length {
+	workers[index] = start work("replacement")
+}
+workers = [start work("reassigned")]
+mutable slot = start work("slot")
+await sleep(1)
+slot = start work("second slot")
+mutable holder = Holder { task = start work("moved") }
+let moved = holder.task
+holder.task = start work("field")
+await sleep(1)
+holder.task = start work("second field")
+holder = Holder { task = holder.task }
+await moved catch _ => console.log("cancelled")
+await sleep(60)
+console.log("slept {workers.length}")
+-- prints: reassigned ends
+-- prints: second slot ends
+-- prints: moved ends
+-- prints: second field ends
+-- prints: slept 1

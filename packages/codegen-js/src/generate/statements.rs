@@ -1008,7 +1008,7 @@ impl Generator<'_> {
 				(computed.pure, g.copy_stored(value, computed))
 			});
 			let pure = pure && lines.is_empty();
-			let drop = self.drop_function(self.type_of(target_node));
+			let drop = self.owned_drop(self.type_of(target_node));
 			// a value without effects: `faIndexSet(items, index, value)`, whose
 			// check at the write can't be told from a check before the value
 			if pure {
@@ -1067,7 +1067,7 @@ impl Generator<'_> {
 			None => self.copy_into(value_node, value, true),
 		};
 		self.fcx.moving_replaced = saved_move;
-		// a value holding a resource: the old one dropped (resources.rs)
+		// a value holding a resource or a task: the old one dropped (resources.rs)
 		if place.map.is_none()
 			&& let Some((drop, flag)) = self.drop_replaced(target_node)
 		{

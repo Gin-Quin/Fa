@@ -1,0 +1,114 @@
+-- The items given to a variadic `mutates` parameter are written back at
+-- compile time as at run time: places, a spread's items, and when the
+-- call throws (design/decisions.md, "variadic-mutates-leftovers")
+type Counter = { count: Integer }
+type Stop = Errors { stopped }
+type Holder = {
+	step: Integer,
+	function bump = (self, ...values: Counter): Integer mutates values => {
+		for value in values {
+			value.count += self.step
+		}
+		values.length
+	}
+}
+function bump = (...values: Counter): Integer mutates values => {
+	for value in values {
+		value.count += 1
+	}
+	values.length
+}
+function bumpThenStop = (...values: Counter): Integer
+	throws Stop
+	mutates values
+=> {
+	for value in values {
+		value.count += 1
+	}
+	throw Stop.stopped
+}
+function direct = (): String => {
+	mutable first = Counter { count = 1 }
+	mutable pair = [Counter { count = 10 }]
+	let bumped = bump(first, pair[0])
+	"{bumped}: {first.count} {pair[0].count}"
+}
+static directValue = @direct()
+console.log(directValue, direct()) -- prints: 2: 2 11 2: 2 11
+
+function spread = (): String => {
+	mutable first = Counter { count = 1 }
+	mutable list = [Counter { count = 20 }, Counter { count = 30 }]
+	let bumped = bump(...list, first, ...[Counter { count = 40 }])
+	"{bumped}: {first.count} {list[0].count} {list[1].count}"
+}
+static spreadValue = @spread()
+console.log(spreadValue, spread()) -- prints: 4: 2 21 31 4: 2 21 31
+
+function stopped = (): String => {
+	mutable first = Counter { count = 1 }
+	let bumped = bumpThenStop(first) catch _ => 0
+	"{bumped}: {first.count}"
+}
+static stoppedValue = @stopped()
+console.log(stoppedValue, stopped()) -- prints: 0: 2 0: 2
+
+function chained = (): String => {
+	mutable first = Counter { count = 1 }
+	let holder: Holder? = Holder { step = 5 }
+	let missing: Holder? = none
+	let bumped = holder?.bump(first)
+	let skipped = missing?.bump(first)
+	"{bumped} {skipped}: {first.count}"
+}
+static chainedValue = @chained()
+console.log(chainedValue, chained()) -- prints: 1 none: 6 1 none: 6
+
+-- a borrowed result stays a reference to its collection
+function pick = (list: Array<Counter>, ...values: Counter): Counter in list
+	throws IndexError
+	mutates values
+=> {
+	for value in values {
+		value.count += 1
+	}
+	try list[0]
+}
+function picked = (): String throws IndexError => {
+	mutable list = [Counter { count = 10 }]
+	mutable first = Counter { count = 1 }
+	use chosen = try pick(list, first)
+	list[0].count = 50
+	"{chosen.count} {first.count}"
+}
+static pickedValue = @picked()
+console.log(pickedValue, picked() catch _ => "failed") -- prints: 50 2 50 2
+
+-- an argument that throws: the callee is never called, nothing is written
+-- back (nor a previous round's items)
+function label = (fail: Boolean): String throws Stop => {
+	if fail {
+		throw Stop.stopped
+	}
+	"ok"
+}
+function labelled = (_name: String, ...values: Counter): Integer mutates values => {
+	for value in values {
+		value.count += 1
+	}
+	values.length
+}
+function failingArguments = (): String => {
+	mutable first = Counter { count = 1 }
+	mutable list = [Counter { count = 10 }]
+	mutable round = 0
+	mutable total = 0
+	while round < 2 {
+		total += labelled(label(round == 1), first) catch _ => 100
+		total += bump(first, list[round]) catch _ => 1000
+		round += 1
+	}
+	"{total}: {first.count} {list[0].count}"
+}
+static failingValue = @failingArguments()
+console.log(failingValue, failingArguments()) -- prints: 1103: 3 11 1103: 3 11

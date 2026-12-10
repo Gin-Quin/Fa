@@ -1,0 +1,20 @@
+-- The items given to a variadic `mutates` parameter through a function value
+-- are written back at compile time as at run time
+-- (design/decisions.md, "variadic-mutates-leftovers")
+-- skip-target: native wasm native-freestanding (design/todo.md, "Natively, a call through a function value whose type has a variadic parameter is refused")
+type Counter = { count: Integer }
+type Bump = (...values: Counter) => Integer mutates values
+function bumpAll = (...values: Counter): Integer mutates values => {
+	for value in values {
+		value.count += 1
+	}
+	values.length
+}
+function throughValue = (): String => {
+	mutable first = Counter { count = 1 }
+	let bump: Bump = bumpAll
+	let bumped = bump(first)
+	"{bumped}: {first.count}"
+}
+static throughValueResult = @throughValue()
+console.log(throughValueResult, throughValue()) -- prints: 1: 2 1: 2

@@ -33,7 +33,7 @@ use crate::flow::{Place, Step};
 use crate::ids::{NodeId, PlaceId, SymbolId, TypeId};
 use crate::symbols::{DeclState, Resolution, ScopeKind, SymbolKind};
 use crate::syntax::{self, Name, NodeList, View};
-use crate::types::{CollKind, FnSig, PathRoot, TypeFlags, TypeKind};
+use crate::types::{CollKind, FnSig, TypeFlags, TypeKind};
 
 /// The foreign-code state of a walk.
 #[derive(Default, Debug)]
@@ -907,14 +907,6 @@ impl Walker<'_> {
 				self.a.foreign_args.insert(value, ForeignArg::Callback);
 			}
 		}
-	}
-
-	/// Whether parameter `index` of a signature is declared `mutates`.
-	pub(super) fn param_mutated(&self, sig: FnSig, index: usize) -> bool {
-		let (mutates, _) = self.s.types.effects(sig.effects);
-		mutates.iter().any(
-			|&path| matches!(self.s.types.path_data(path).0.root, PathRoot::Param(i) if i as usize == index),
-		)
 	}
 
 	// ── values outside foreign files (D29) ───────────────────────────────

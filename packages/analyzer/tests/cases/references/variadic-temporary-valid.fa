@@ -1,0 +1,30 @@
+-- The twin of variadic-temporary-errors.fa: a local, or a `copy` of one,
+-- given to a variadic `mutates` parameter is accepted
+-- (design/decisions.md, "variadic-mutates-leftovers")
+-- prints: 6 6
+-- prints: 1 2
+type Counter = { count: Integer, label: String }
+function bumpAll = (...values: Counter): Integer mutates values => {
+	for value in values {
+		value.count += 1
+	}
+	values.length
+}
+async function later = (...values: Counter): Integer mutates values => {
+	await Task.yield()
+	for value in values {
+		value.count += 1
+	}
+	values.length
+}
+async function exercise = (): Void => {
+	mutable temporary = Counter { count = 5, label = "t{1}" }
+	bumpAll(temporary)
+	mutable kept = Counter { count = 5, label = "kept" }
+	await later(kept)
+	console.log(temporary.count, kept.count)
+	mutable original = Counter { count = 1, label = "original" }
+	let counted = bumpAll(copy original)
+	console.log(original.count, counted + original.count)
+}
+await exercise()

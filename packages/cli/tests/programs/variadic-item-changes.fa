@@ -24,7 +24,13 @@ mutable named = Named { text = [1], other = [2, 3], name = "named" }
 changeAll(holder.lists, ...many, named, lists)
 console.log(holder.lists.other.length, named.other.length, named.name)
 console.log(many[0].other.length, lists.other.length)
+-- through a function value (native-variadic-value-calls): a spread too
+type ChangeAll = (...all: Lists) => Void mutates all
+let changer: ChangeAll = changeAll
+changer(...many, named)
+console.log(many[1].other.length, named.other.length, many[0].text.length)
 -- prints: 2 3
 -- prints: 2 3
 -- prints: 2 3 named
 -- prints: 3 3
+-- prints: 4 4 3

@@ -15,10 +15,6 @@ use crate::lower::references::WriteBack;
 use crate::lower::values::{IntRepr, Repr, Scalar, Val};
 use crate::lower::{Lowering, Slot};
 
-/// Where a changed variadic parameter's items go back: a value's place
-/// (with its write-back), or a spread array (`true`).
-type ItemPlaces<'ctx> = Vec<(PointerValue<'ctx>, Option<WriteBack<'ctx>>, bool)>;
-
 impl<'ctx> Lowering<'_, 'ctx> {
 	pub(crate) fn call(&mut self, node: NodeId) -> Result<Val<'ctx>, Error> {
 		// `pick(value, { foo })`: the value's fields the node's type keeps
@@ -151,8 +147,23 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				let mut places = Vec::new();
 				let mut write_backs = Vec::new();
 				for (position, argument) in info.arguments.iter().enumerate() {
-					let Argument::Given(argument) = argument else {
-						return Err(self.unsupported(node.index(), "these arguments"));
+					let argument = match argument {
+						Argument::Given(argument) => argument,
+						// the array, its items written back as a direct call's
+						Argument::Variadic(values) => {
+							let repr = self.value_signature(ty, node)?.0[position];
+							let changed = changed.contains(&position).then_some(&mut write_backs);
+							let owned = self.callee_owns_parameter(ty, position);
+							let Some(array) =
+								self.variadic_array(repr, values, node, owned, changed)?
+							else {
+								return Ok(Val::never());
+							};
+							arguments.push(array);
+							places.push(None);
+							continue;
+						}
+						_ => return Err(self.unsupported(node.index(), "these arguments")),
 					};
 					if self.explicit_reference_parameter(ty, position) {
 						let address = self.borrowed_result(*argument)?;
@@ -363,7 +374,6 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		// they move into it or are copied once every argument is evaluated
 		let mut to_take: Vec<(usize, Val<'ctx>, NodeId, bool)> = Vec::new();
 		let mut owned_arguments = Vec::new();
-		let mut item_places = None;
 		for (position, ((repr, has_default), argument)) in
 			params.into_iter().zip(&info.arguments).enumerate()
 		{
@@ -427,29 +437,21 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				}
 				Argument::Variadic(values) => {
 					// a variadic parameter the callee changes takes its array by
-					// pointer, its items written back after the call (a started
-					// call would outlive the array: refused)
+					// pointer, its items written back after the call
 					let changed = by_pointer.get(position) == Some(&true);
-					if changed && self.is_started_call(node) {
-						let what = "changing values through a variadic parameter";
-						return Err(self.unsupported(node.index(), what));
-					}
-					let (owned, mut places) = (consumed || detached, changed.then(Vec::new));
-					let Some(array) =
-						self.variadic_array(repr, values, node, owned, places.as_mut())?
+					let owned = consumed || detached;
+					let places = changed.then_some(&mut write_backs);
+					let Some(array) = self.variadic_array(repr, values, node, owned, places)?
 					else {
 						return Ok(Val::never());
 					};
 					if taken {
 						owned_arguments.push(array);
 					}
-					let raw = array.value.expect("an array");
-					if let Some(places) = places {
-						arguments.push(self.given_place(array)?.into());
-						item_places = Some((raw.into_pointer_value(), repr, places));
-					} else {
-						arguments.push(raw.into());
-					}
+					arguments.push(match changed {
+						true => self.given_place(array)?.into(),
+						false => array.value.expect("an array").into(),
+					});
 				}
 				_ => return Err(self.unsupported(node.index(), "these arguments")),
 			}
@@ -534,9 +536,6 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		};
 		if let Some(environment) = owned_environment {
 			self.drop_environment(environment)?;
-		}
-		if let Some((array, Repr::Array(item_type), places)) = item_places {
-			self.write_back_items(array, self.item_repr(item_type, node)?, places)?;
 		}
 		self.write_backs(&write_backs)?;
 		if return_slot.is_some() {
@@ -1671,23 +1670,30 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	/// items, taken. One that borrows it reads the items where they are, as
 	/// for a parameter: the array holds them as they are (converted as an
 	/// argument is), the temporaries among them stay the statement's, and
-	/// only its storage is freed. One it changes (`places`) is given each
-	/// value's place, and the spread arrays (`true`), to write back to.
+	/// only its storage is freed. One it changes (`places`) writes the items
+	/// back after the call into each value's place and the spread arrays.
 	fn variadic_array(
 		&mut self,
 		repr: Repr,
 		values: &[NodeId],
 		node: NodeId,
 		owned: bool,
-		mut places: Option<&mut ItemPlaces<'ctx>>,
+		mut places: Option<&mut Vec<WriteBack<'ctx>>>,
 	) -> Result<Option<Val<'ctx>>, Error> {
 		let Repr::Array(item_type) = repr else {
 			return Err(self.unsupported(node.index(), "this variadic parameter"));
 		};
+		// a started call would outlive the array
+		if places.is_some() && self.is_started_call(node) {
+			let what = "changing values through a variadic parameter";
+			return Err(self.unsupported(node.index(), what));
+		}
 		let item = self.item_repr(item_type, node)?;
 		let i64 = self.context.i64_type();
 		let count = i64.const_int(values.len() as u64, false);
 		let array = self.new_array(item, i64.const_zero(), count)?;
+		// where the next value's items start in the array
+		let mut offset = i64.const_zero();
 		let size = self.item_size(item)?;
 		// the caller's until the call, for an error raised by a later argument
 		let array_value = match owned {
@@ -1719,8 +1725,16 @@ impl<'ctx> Lowering<'_, 'ctx> {
 						})?;
 					} else {
 						if let Some(places) = places.as_mut() {
-							let spread = spread.value.expect("an array").into_pointer_value();
-							places.push((spread, None, true));
+							let place = spread.value.expect("an array").into_pointer_value();
+							places.push(WriteBack::Item {
+								array,
+								item,
+								offset,
+								place,
+								spread: true,
+							});
+							let (_, length) = self.array_parts(place)?;
+							offset = self.builder.build_int_add(offset, length, "")?;
 						}
 						self.call_runtime(
 							"fa_array_append",
@@ -1737,7 +1751,15 @@ impl<'ctx> Lowering<'_, 'ctx> {
 						Some(places) => {
 							let (pointer, write_back) =
 								self.argument_place(node, Some(value), item, false)?;
-							places.push((pointer, write_back, false));
+							places.push(WriteBack::Item {
+								array,
+								item,
+								offset,
+								place: pointer,
+								spread: false,
+							});
+							places.extend(write_back);
+							offset = self.builder.build_int_add(offset, i64.const_int(1, false), "")?;
 							self.load(Slot {
 								pointer,
 								repr: item,
@@ -1765,34 +1787,6 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			true => Ok(Some(self.take(array_value, None)?)),
 			false => Ok(Some(array_value)),
 		}
-	}
-
-	/// After the call: each item back into its value's place (then the
-	/// place's own write-back), a spread's items back into its array.
-	fn write_back_items(
-		&mut self,
-		array: PointerValue<'ctx>,
-		item: Repr,
-		places: ItemPlaces<'ctx>,
-	) -> Result<(), Error> {
-		let (items, _) = self.array_parts(array)?;
-		let mut offset = self.context.i64_type().const_zero();
-		for (place, write_back, spread) in places {
-			let (to, count) = match spread {
-				true => self.array_parts(place)?,
-				false => (place, self.context.i64_type().const_int(1, false)),
-			};
-			let bytes = self
-				.builder
-				.build_int_mul(count, self.item_size(item)?, "")?;
-			let from = self.item_pointer(items, item, offset)?;
-			self.builder.build_memcpy(to, 1, from, 1, bytes)?;
-			offset = self.builder.build_int_add(offset, count, "")?;
-			if let Some(write_back) = write_back {
-				self.write_back(write_back)?;
-			}
-		}
-		Ok(())
 	}
 
 	/// A method of strings: the receiver, then the arguments, in order.

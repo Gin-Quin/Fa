@@ -381,11 +381,7 @@ impl Generator<'_> {
 					.filter(|symbol| g.aliases.contains_key(symbol))
 					.collect();
 				let saved = std::mem::replace(&mut g.out, prologue);
-				let again = &g.tasks.declared_again;
-				g.declare_again(
-					&g.analysis
-						.functions_reading(g.tree, info.body, &copied, again),
-				);
+				g.declare_again(info.body, &copied);
 				prologue = std::mem::replace(&mut g.out, saved);
 			}
 			for (position, param) in info.params.iter().enumerate() {

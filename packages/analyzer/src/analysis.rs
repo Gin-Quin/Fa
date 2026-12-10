@@ -2096,12 +2096,11 @@ impl Analysis {
 	}
 
 	/// The local functions `root` (a detached block, an escaping function's
-	/// body) calls, through one another too, declared outside it, that don't
-	/// escape and read its copies `copied`: declared again in it, they read
-	/// the copies (JavaScript). A function around it is declared again too,
-	/// unless it is the innermost of `again` (the functions being declared
-	/// again, the innermost last) around it: the block calls that one. Found
-	/// when asked: only a copy's generator needs them, not every check.
+	/// body) calls, through one another too, declared outside it (around it
+	/// too, unless it is the innermost of `again`, those being declared
+	/// again, that holds it), that don't escape and read its copies `copied`:
+	/// declared again in it, they read the copies (JavaScript). Found when
+	/// asked: only a copy's generator needs them, not every check.
 	pub fn functions_reading(
 		&self,
 		tree: &fa_parser::TypedSyntaxTree,

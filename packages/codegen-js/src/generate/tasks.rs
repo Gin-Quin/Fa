@@ -21,7 +21,7 @@
 use std::collections::{HashMap, HashSet};
 
 use fa_analyzer::analysis::{Argument, AsyncSummary, AwaitKind, Callee, NodeFlags, TargetSet};
-use fa_analyzer::ids::{NodeId, TypeId};
+use fa_analyzer::ids::{NodeId, SymbolId, TypeId};
 use fa_analyzer::symbols::Resolution;
 use fa_analyzer::syntax::View;
 use fa_analyzer::types::{TypeFlags, TypeKind};
@@ -1107,7 +1107,7 @@ impl Generator<'_> {
 			Some(block) => {
 				// the module-level values (the top level's too) are read, not
 				// copied: they are not captured (`concurrency.md`, tasks)
-				let symbols: Vec<fa_analyzer::ids::SymbolId> = info
+				let symbols: Vec<SymbolId> = info
 					.as_ref()
 					.filter(|info| info.detached)
 					.into_iter()
@@ -1116,11 +1116,7 @@ impl Generator<'_> {
 					.filter_map(|&(node, _)| self.analysis.symbols.symbol_of_decl(node))
 					.collect();
 				let saved = self.copy_values(&symbols, true);
-				let again = &self.tasks.declared_again;
-				let functions = self
-					.analysis
-					.functions_reading(self.tree, block, &symbols, again);
-				let task = self.start_block(n, block, &functions);
+				let task = self.start_block(n, block, &symbols);
 				self.restore_captures(saved);
 				task
 			}
@@ -1214,9 +1210,13 @@ impl Generator<'_> {
 		js::call(helper, &[body])
 	}
 
-	/// Declares again the functions `Analysis::functions_reading` found.
-	pub(crate) fn declare_again(&mut self, functions: &[NodeId]) {
-		for &function in functions {
+	/// Declares again in `root` the functions reading its copies `copied`.
+	pub(crate) fn declare_again(&mut self, root: NodeId, copied: &[SymbolId]) {
+		let again = &self.tasks.declared_again;
+		for function in self
+			.analysis
+			.functions_reading(self.tree, root, copied, again)
+		{
 			// its own locals are not the copies taken of them around this point
 			let span = self.tree.span(function.index());
 			let (tree, symbols) = (self.tree, &self.analysis.symbols);
@@ -1235,21 +1235,21 @@ impl Generator<'_> {
 	}
 
 	/// `start do { … }`.
-	fn start_block(&mut self, n: NodeId, block: NodeId, functions: &[NodeId]) -> Expr {
+	fn start_block(&mut self, n: NodeId, block: NodeId, copied: &[SymbolId]) -> Expr {
 		match self.mode() {
 			Mode::Async { .. } => {
-				let body = self.task_body(n, block, functions, Mode::Async { coop: true });
+				let body = self.task_body(n, block, copied, Mode::Async { coop: true });
 				let helper = self.helper("faStart");
 				js::call(helper, &["$task".to_string(), body])
 			}
 			Mode::Blocking => {
-				let body = self.task_body(n, block, functions, Mode::Blocking);
+				let body = self.task_body(n, block, copied, Mode::Blocking);
 				let helper = self.helper("faFinished");
 				js::call(helper, &[body])
 			}
 			Mode::Dynamic => {
-				let asynchronous = self.task_body(n, block, functions, Mode::Async { coop: true });
-				let blocking = self.task_body(n, block, functions, Mode::Blocking);
+				let asynchronous = self.task_body(n, block, copied, Mode::Async { coop: true });
+				let blocking = self.task_body(n, block, copied, Mode::Blocking);
 				let helper = self.helper("faStartDynamic");
 				js::call(helper, &[asynchronous, blocking])
 			}
@@ -1257,7 +1257,7 @@ impl Generator<'_> {
 	}
 
 	/// The function running a `start do` block in a mode.
-	fn task_body(&mut self, n: NodeId, block: NodeId, functions: &[NodeId], mode: Mode) -> String {
+	fn task_body(&mut self, n: NodeId, block: NodeId, copied: &[SymbolId], mode: Mode) -> String {
 		let indent = self.out.indentation();
 		let block = match self.view(block) {
 			View::Do(body) => body,
@@ -1272,7 +1272,7 @@ impl Generator<'_> {
 		let (lines, temps) = self.in_function(saved.unwrap_or(n), |g| {
 			g.fcx.mode = mode;
 			let saved = std::mem::replace(&mut g.out, Writer::at(indent + 1));
-			g.declare_again(functions);
+			g.declare_again(block, copied);
 			match g.view(block) {
 				View::Block { statements } => {
 					let statements: Vec<NodeId> = statements.iter().collect();

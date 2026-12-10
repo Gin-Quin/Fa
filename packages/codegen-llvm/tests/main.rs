@@ -24,3 +24,7 @@ mod reversals;
 mod runtime;
 mod stack_probes;
 mod unique_sections;
+
+// One limit of the compilations at once for the whole process.
+#[path = "../../analyzer/tests/support/workers.rs"]
+mod workers;

@@ -6,8 +6,7 @@ use std::path::{Path, PathBuf};
 
 use fa_codegen_llvm::{OptLevel, Options, Target};
 
-#[path = "../../analyzer/tests/support/workers.rs"]
-mod workers;
+use crate::workers;
 
 /// A program compiled for a target, and what it prints.
 struct Case {

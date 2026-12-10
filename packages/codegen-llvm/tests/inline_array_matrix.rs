@@ -9,10 +9,6 @@ fn llvm_tests_are_skipped_without_llvm() {
 }
 
 #[cfg(fa_llvm)]
-#[path = "../../analyzer/tests/support/workers.rs"]
-mod workers;
-
-#[cfg(fa_llvm)]
 #[path = "support/long_turns.rs"]
 mod long_turns;
 
@@ -28,7 +24,7 @@ mod with_llvm {
 	use fa_codegen_llvm::{OptLevel, Options, Target, compile_file, run};
 
 	use super::long_turns::stderr_is_expected;
-	use super::workers;
+	use crate::workers;
 
 	fn directory() -> PathBuf {
 		Path::new(env!("CARGO_TARGET_TMPDIR")).join("inline-array-matrix")

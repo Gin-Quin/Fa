@@ -8,7 +8,7 @@ Soundness first; each item is one or two tasks of one to two hours, each enginee
 
 **Wave L (2026-12-10, running)** carries out the owner's answers of 2026-12-10 (`design/decisions.md`, "The owner's answers of 2026-12-10": Q2 and Q3 refused, `state` values refused in every namespace, `watch` blocks run per turn, P, an `await` of a task not proved fresh can raise `Cancelled`) and the decisions of Fable that followed (written-back copies, started local functions, unknown code, detached tasks), at most four agents at once. Wave K (2026-12-09) landed 57 branches (`o` to `v`). The history is in `design/journal.md`.
 
-**Still for the owner:** the disk for benches (cleanup audit G4: the drives are not trimmed, `sudo fstrim -v /` then a daily timer); Q1b, a synchronous `flush()` (the architect recommends: not now).
+**Still for the owner:** Q1b, a synchronous `flush()` (the architect recommends: not now).
 
 **Now and next:** detached-reference-parameters and detached-lost-changes (`design/decisions.md`, "A detached task owns values, never the starter's places"); map-value-drops; the calls matrix (A7 of the cleanup audit 2026-12-10b, `fa-lead/reports/cleanup-2026-12-10b.md`); then A8 (the analyzer names the local functions a detached block reaches), A5 (split `check/tasks.rs`), R7 (reproductions as tests); G7 (a virtual clock for the timing of the test programs) and the JavaScript recursive starter (copies per call or a refusal) go to a Fable architect; then the critical entries of §1 (search `critical`).
 

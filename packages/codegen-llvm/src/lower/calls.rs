@@ -152,10 +152,10 @@ impl<'ctx> Lowering<'_, 'ctx> {
 						// the array, its items written back as a direct call's
 						Argument::Variadic(values) => {
 							let repr = self.value_signature(ty, node)?.0[position];
-							let changed = changed.contains(&position).then_some(&mut write_backs);
+							let places = changed.contains(&position).then_some(&mut write_backs);
 							let owned = self.callee_owns_parameter(ty, position);
 							let Some(array) =
-								self.variadic_array(repr, values, node, owned, changed)?
+								self.variadic_array(repr, values, node, owned, places)?
 							else {
 								return Ok(Val::never());
 							};

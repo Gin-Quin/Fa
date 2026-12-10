@@ -2,7 +2,7 @@
 //! typical code). Ignored by default; run it in release mode:
 //!
 //! ```sh
-//! cargo test --release -p fa-analyzer --test benchmark -- --ignored --nocapture
+//! cargo test --release -p fa-analyzer --test main benchmark:: -- --ignored --nocapture
 //! ```
 //!
 //! It times the programs of `benchmarks/` (typical code), and generated

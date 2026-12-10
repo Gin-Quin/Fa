@@ -4,6 +4,8 @@ version = "0.1.0"
 authors = ["Matthieu Gindre 'Gin Quin' <gin.the.quin@gmail.com>"]
 edition = "2024"
 description = "The language server of Fa"
+# The light tests are the modules of `tests/main.rs` (one executable to link).
+autotests = false
 
 [dependencies]
 mimalloc = { version = "0.1", default-features = false }
@@ -23,3 +25,18 @@ serde_json = "1.0"
 futures = "0.3"
 tempfile = "3.18.0"
 tower = { version = "0.4", features = ["util"] }
+
+[[test]]
+name = "main"
+
+[[test]]
+name = "memory"
+
+[[test]]
+name = "package"
+
+[[test]]
+name = "dependencies"
+
+[[test]]
+name = "disk"

@@ -563,7 +563,7 @@ The first version counted occurrences of names per engine. The review showed thr
 
 ```
 # Engine functions that still read the analyzed tree raw. Lines only leave this file.
-# Rewritten by FA_UPDATE_CONTRACT=1 cargo test -p fa-analyzer --test engine_contract
+# Rewritten by FA_UPDATE_CONTRACT=1 cargo test -p fa-analyzer --test main engine_contract::
 budget forms 50
 budget form-fields 170
 budget lower-lines 5000
@@ -645,7 +645,7 @@ Last pass (second review, then the lead's closing instruction): this section lis
 
 | Check | Command, and what it compares |
 | --- | --- |
-| Goldens | `cargo test -p fa-codegen-js --test golden` (25 Bun snapshots, `codegen-js/tests/golden.rs:14`–55): byte-identical, or exactly the differences the task declared beforehand, by file |
+| Goldens | `cargo test -p fa-codegen-js --test main golden::` (25 Bun snapshots, `codegen-js/tests/golden.rs:14`–55): byte-identical, or exactly the differences the task declared beforehand, by file |
 | IR, whole-program pipeline | `scripts/ir-oracle.sh <directory>` (task 3), before and after, then `diff -r`. Inputs: every `benchmarks/**/main.fa` that compiles, which is 26; the four `benchmarks/audit/ports/*` are refused on purpose (`reports/review-moves-liveness-graph.md:48`, where this oracle was first run). Built into an empty directory with `cargo run --release -p fa-codegen-llvm --example build -- <file> -O0 --emit-ir --output=<directory>` (`packages/codegen-llvm/examples/build.rs:7`–12), the overflow option written explicitly in the script. The per-unit pipeline is **not** covered by passing the same file to `fa build`, which chooses that pipeline only for an eligible package and can fall back (`packages/cli/src/build.rs:776`): its oracle needs a named multi-file package and is open (§11) |
 | Regression case | `<name>.test.fa` with `static` values and `@test` asserts, which is what makes the compile-time engine evaluate it (`fa check` exits 0; a `-- prints:` line alone does not: `analyzer/tests/cases.rs:16`); and a twin with `-- prints:` for Bun, Node, web and the LLVM targets |
 | Suite | `cargo fmt --all`, `cargo clippy --workspace --all-targets`, `cargo test --workspace`; with LLVM enabled when the task touches `codegen-llvm` and for the landing of a batch |

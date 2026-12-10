@@ -4,6 +4,8 @@ version = "0.1.0"
 authors = ["Matthieu Gindre 'Gin Quin' <gin.the.quin@gmail.com>"]
 edition = "2024"
 description = "Fa's JavaScript backend: ES modules from the analyzed tree, with a tree-shakeable runtime"
+# The light tests are the modules of `tests/main.rs` (one executable to link).
+autotests = false
 
 [dependencies]
 fa-analyzer = { path = "../analyzer" }
@@ -11,3 +13,9 @@ fa-interpreter = { path = "../interpreter" }
 fa-parser = { path = "../parser" }
 ethnum = "1.5"
 rayon = "1.10"
+
+[[test]]
+name = "main"
+
+[[test]]
+name = "long_when"

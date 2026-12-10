@@ -1,6 +1,6 @@
 //! The helper that runs the cases of a harness a few at a time
-//! (`support/workers.rs`), alone in its binary so that no harness holds its
-//! slots.
+//! (`support/workers.rs`), the only module of its executable that runs
+//! cases, so that no harness holds its slots.
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -11,7 +11,7 @@ use std::time::Duration;
 	dead_code,
 	reason = "`run_cases` reads the environment: the harnesses call it"
 )]
-mod workers;
+mod support;
 
 /// Panicking cases are failures in the order of the cases, and every other
 /// case still runs, with one worker as with several.
@@ -20,7 +20,7 @@ fn a_panicking_case_is_a_failure_and_the_others_still_run() {
 	let cases: Vec<usize> = (0..20).collect();
 	for limit in [1, 4] {
 		let ran = Mutex::new(Vec::new());
-		let failures = workers::run_cases_with(limit, &cases, |&case| {
+		let failures = support::run_cases_with(limit, &cases, |&case| {
 			ran.lock().unwrap().push(case);
 			match case {
 				0..=3 => panic!("case {case} panics"),
@@ -44,7 +44,7 @@ fn a_panicking_case_is_a_failure_and_the_others_still_run() {
 		);
 	}
 	// the slots of the panicking cases were given back
-	assert!(workers::run_cases_with(1, &cases, |_| Ok(())).is_empty());
+	assert!(support::run_cases_with(1, &cases, |_| Ok(())).is_empty());
 }
 
 /// Calls running at the same time share the limit.
@@ -62,7 +62,7 @@ fn the_limit_holds_across_calls() {
 	};
 	std::thread::scope(|scope| {
 		for _ in 0..3 {
-			scope.spawn(|| assert!(workers::run_cases_with(2, &cases, check).is_empty()));
+			scope.spawn(|| assert!(support::run_cases_with(2, &cases, check).is_empty()));
 		}
 	});
 	assert_eq!(most.load(Ordering::SeqCst), 2);

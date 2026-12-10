@@ -2,7 +2,7 @@
 //! compiled for Bun and compared with the `.js` file next to it, which holds
 //! the list of runtime helpers used, then the program without them.
 //!
-//! `FA_UPDATE_GOLDEN=1 cargo test -p fa-codegen-js --test golden` rewrites
+//! `FA_UPDATE_GOLDEN=1 cargo test -p fa-codegen-js --test main golden::` rewrites
 //! the `.js` files; review their diff like code.
 
 use std::fs;

@@ -39,19 +39,18 @@ use crate::target::Target;
 unsafe extern "C" {
 	/// `shim/thin_bitcode.cpp`: LLVM has no C API for Function::deleteBody.
 	fn fa_delete_function_body(function: llvm_sys::prelude::LLVMValueRef);
+	/// `shim/thin_bitcode.cpp`: materializes only reachable lazy runtime
+	/// definitions and drops the unreachable ones.
+	fn fa_materialize_reachable(module: llvm_sys::prelude::LLVMModuleRef) -> std::ffi::c_int;
 }
 
 /// The exit status of a stopped program (values brief 2.7).
 pub const STOP_EXIT_CODE: i32 = 101;
 
-/// The tier 1 runtime for x86-64.
-const TIER1_64: &str = include_str!("../runtime/fa_runtime.64.ll");
-
-/// The AArch64 runtime, compiled with that target's C ABI and intrinsics.
-const TIER1_AARCH64: &str = include_str!("../runtime/fa_runtime.aarch64.ll");
-
-/// The tier 1 runtime for wasm32.
-const TIER1_WASM32: &str = include_str!("../runtime/fa_runtime.wasm32.ll");
+/// The tier 1 runtime bitcode assembled from `runtime/fa_runtime.*.ll` by `build.rs`.
+const TIER1_64: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/fa_runtime.64.bc"));
+const TIER1_AARCH64: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/fa_runtime.aarch64.bc"));
+const TIER1_WASM32: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/fa_runtime.wasm32.bc"));
 
 /// The symbols kept external: the entry points, and the compiler builtins
 /// that instruction selection calls by name.
@@ -310,15 +309,10 @@ impl<'ctx, 'module> Runtime<'ctx, 'module> {
 		self.usize
 	}
 
-	/// Parses the tier 1 runtime of the target and links it into the module.
-	/// Its functions keep their external linkage until [`Runtime::internalize`].
+	/// Prepares the tier 1 runtime already loaded into `self.module` by
+	/// [`tier1_module`]: return attributes on segmented constructors and
+	/// non-thread-local globals on freestanding.
 	pub fn link_tier1(&self) -> Result<(), Error> {
-		let text = tier1_for_triple(self.target, self.module.get_triple().as_str().to_bytes());
-		let buffer = MemoryBuffer::create_from_memory_range_copy(text.as_bytes(), "fa_runtime");
-		let runtime = self.context.create_module_from_ir(buffer)?;
-		runtime.set_triple(&self.module.get_triple());
-		runtime.set_data_layout(&self.module.get_data_layout());
-		self.module.link_in_module(runtime)?;
 		// Every constructor returns a complete initialized growing header,
 		// including empty, frame and heap results. Preserve that fact when
 		// an owner slot is promoted, so conditional header loads can leave a
@@ -355,6 +349,17 @@ impl<'ctx, 'module> Runtime<'ctx, 'module> {
 		Ok(())
 	}
 
+	/// Materializes the reachable lazy runtime functions and drops the rest.
+	pub fn materialize_reachable(&self) -> Result<(), Error> {
+		// SAFETY: `self.module` is alive and belongs to `self.context`.
+		if unsafe { fa_materialize_reachable(self.module.as_mut_ptr()) } != 0 {
+			return Err(Error::Llvm(
+				"could not materialize the runtime module".to_string(),
+			));
+		}
+		Ok(())
+	}
+
 	/// A function of the tier 1 runtime.
 	pub fn function(&self, name: &str) -> Result<FunctionValue<'ctx>, Error> {
 		self.module
@@ -370,7 +375,7 @@ impl<'ctx, 'module> Runtime<'ctx, 'module> {
 		let mut function = self.module.get_first_function();
 		while let Some(current) = function {
 			let name = current.get_name().to_string_lossy().into_owned();
-			if current.count_basic_blocks() > 0 && !EXTERNAL.contains(&name.as_str()) {
+			if !current.as_global_value().is_declaration() && !EXTERNAL.contains(&name.as_str()) {
 				current.set_linkage(Linkage::Internal);
 			}
 			function = current.get_next_function();
@@ -1325,12 +1330,57 @@ pub fn declarations_module<'ctx>(
 	Ok(module)
 }
 
-/// The IR text of the tier 1 runtime of a target.
-pub fn tier1_text(target: Target) -> &'static str {
+/// Loads the tier 1 runtime bitcode of `target` as a new module named `name`.
+/// When `lazy` is set, function bodies are read on demand by
+/// [`Runtime::materialize_reachable`].
+pub fn tier1_module<'ctx>(
+	context: &'ctx Context,
+	machine: &inkwell::targets::TargetMachine,
+	target: Target,
+	name: &str,
+	lazy: bool,
+) -> Result<Module<'ctx>, Error> {
+	let triple = target.triple();
+	let bytes = tier1_for_triple(target, triple.as_str().to_bytes());
+	let module = if lazy {
+		// SAFETY: `bytes` is `'static` and read-only; LLVM owns the buffer
+		// wrapper when `LLVMGetBitcodeModuleInContext2` succeeds.
+		unsafe {
+			let buffer = llvm_sys::core::LLVMCreateMemoryBufferWithMemoryRange(
+				bytes.as_ptr().cast(),
+				bytes.len(),
+				c"fa_runtime".as_ptr(),
+				0,
+			);
+			let mut raw = std::ptr::null_mut();
+			if llvm_sys::bit_reader::LLVMGetBitcodeModuleInContext2(context.raw(), buffer, &mut raw)
+				!= 0
+			{
+				llvm_sys::core::LLVMDisposeMemoryBuffer(buffer);
+				return Err(Error::Llvm(
+					"could not open the runtime bitcode".to_string(),
+				));
+			}
+			Module::new(raw)
+		}
+	} else {
+		let buffer = MemoryBuffer::create_from_memory_range_copy(bytes, "fa_runtime");
+		Module::parse_bitcode_from_buffer(&buffer, context)
+			.map_err(|error| Error::Llvm(error.to_string()))?
+	};
+	module.set_name(name);
+	module.set_source_file_name(name);
+	module.set_triple(&triple);
+	module.set_data_layout(&machine.get_target_data().get_data_layout());
+	Ok(module)
+}
+
+/// The bitcode bytes of the tier 1 runtime of a target.
+pub fn tier1_bytes(target: Target) -> &'static [u8] {
 	tier1_for_triple(target, target.triple().as_str().to_bytes())
 }
 
-fn tier1_for_triple(target: Target, triple: &[u8]) -> &'static str {
+fn tier1_for_triple(target: Target, triple: &[u8]) -> &'static [u8] {
 	match target {
 		Target::Wasm => TIER1_WASM32,
 		Target::Native | Target::NativeFreestanding
@@ -1343,13 +1393,13 @@ fn tier1_for_triple(target: Target, triple: &[u8]) -> &'static str {
 }
 
 /// The declarations of the tier 1 runtime of a target, as bitcode: parsed
-/// once per process (the text is large), then linked into each unit.
+/// once per process, then linked into each unit.
 fn declarations_bitcode(target: Target) -> Result<&'static [u8], Error> {
 	use std::sync::OnceLock;
 	static BITS_64: OnceLock<Result<Vec<u8>, String>> = OnceLock::new();
 	static BITS_AARCH64: OnceLock<Result<Vec<u8>, String>> = OnceLock::new();
 	static BITS_WASM32: OnceLock<Result<Vec<u8>, String>> = OnceLock::new();
-	let (cell, text) = match target {
+	let (cell, bytes) = match target {
 		Target::Wasm => (&BITS_WASM32, TIER1_WASM32),
 		Target::Native | Target::NativeFreestanding
 			if target.triple().as_str().to_bytes().starts_with(b"aarch64")
@@ -1359,19 +1409,34 @@ fn declarations_bitcode(target: Target) -> Result<&'static [u8], Error> {
 		}
 		Target::Native | Target::NativeFreestanding => (&BITS_64, TIER1_64),
 	};
-	let bits = cell.get_or_init(|| declarations_of(text).map_err(|error| error.to_string()));
+	let bits =
+		cell.get_or_init(|| declarations_of_bitcode(bytes).map_err(|error| error.to_string()));
 	match bits {
 		Ok(bits) => Ok(bits.as_slice()),
 		Err(message) => Err(Error::Llvm(message.clone())),
 	}
 }
 
-/// The tier 1 runtime with its definitions removed: its functions declared,
-/// its globals gone.
+/// Reduces a runtime module to its declarations, as bitcode.
+fn declarations_of_bitcode(bytes: &[u8]) -> Result<Vec<u8>, Error> {
+	let context = Context::create();
+	let buffer = MemoryBuffer::create_from_memory_range_copy(bytes, "fa_runtime");
+	let module = Module::parse_bitcode_from_buffer(&buffer, &context)
+		.map_err(|error| Error::Llvm(error.to_string()))?;
+	strip_definitions(&module)
+}
+
+#[cfg(test)]
 fn declarations_of(text: &str) -> Result<Vec<u8>, Error> {
 	let context = Context::create();
 	let buffer = MemoryBuffer::create_from_memory_range_copy(text.as_bytes(), "fa_runtime");
 	let module = context.create_module_from_ir(buffer)?;
+	strip_definitions(&module)
+}
+
+/// The tier 1 runtime with its definitions removed: its functions declared,
+/// its globals gone.
+fn strip_definitions(module: &Module<'_>) -> Result<Vec<u8>, Error> {
 	for function in module.get_functions() {
 		if function.count_basic_blocks() == 0 {
 			continue;
@@ -1460,8 +1525,8 @@ define i64 @forward(i64 %length) {
 
 	#[test]
 	fn every_runtime_can_be_reduced_to_verified_declarations() {
-		for text in [TIER1_64, TIER1_AARCH64, TIER1_WASM32] {
-			let bits = declarations_of(text).expect("runtime declarations");
+		for bytes in [TIER1_64, TIER1_AARCH64, TIER1_WASM32] {
+			let bits = declarations_of_bitcode(bytes).expect("runtime declarations");
 			let context = Context::create();
 			let buffer = MemoryBuffer::create_from_memory_range_copy(&bits, "runtime declarations");
 			let module =

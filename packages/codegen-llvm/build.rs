@@ -36,6 +36,7 @@ fn main() {
 	let library_directory = llvm_config_output(&llvm_config, &["--libdir"]);
 	println!("cargo::rustc-link-search=native={library_directory}");
 	build_shim(&llvm_config);
+	assemble_runtimes(&prefix, &library_directory);
 	match env::var("FA_LLVM_LINK").as_deref() {
 		Ok("static") => {
 			let components = [
@@ -130,6 +131,46 @@ fn build_shim(llvm_config: &Path) {
 	println!("cargo::rustc-link-search=native={}", out.display());
 	println!("cargo::rustc-link-lib=static=fa_llvm_shim");
 	println!("cargo::rustc-link-lib=dylib=stdc++");
+}
+
+/// Assembles the checked-in tier 1 runtime IR files to LLVM bitcode in
+/// `OUT_DIR` once per edit so compiling a program loads them lazily without
+/// parsing 50k lines of textual IR.
+fn assemble_runtimes(prefix: &Path, library_directory: &str) {
+	let out = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR"));
+	let assembler = prefix.join("bin/llvm-link");
+	let mut library_paths = vec![PathBuf::from(library_directory)];
+	if let Ok(resolved) = std::fs::canonicalize(Path::new(library_directory).join("libLLVM-18.so"))
+		&& let Some(parent) = resolved.parent()
+	{
+		library_paths.push(parent.to_path_buf());
+	}
+	if let Some(existing) = env::var_os("LD_LIBRARY_PATH") {
+		library_paths.extend(env::split_paths(&existing));
+	}
+	let ld_library_path = env::join_paths(library_paths).expect("valid LD_LIBRARY_PATH");
+	let modified = |path: &Path| std::fs::metadata(path).and_then(|metadata| metadata.modified());
+	let build_script_time = modified(Path::new("build.rs"));
+	for name in ["fa_runtime.64", "fa_runtime.aarch64", "fa_runtime.wasm32"] {
+		let source = PathBuf::from(format!("runtime/{name}.ll"));
+		let bitcode = out.join(format!("{name}.bc"));
+		println!("cargo::rerun-if-changed={}", source.display());
+		let up_to_date = matches!(
+			(modified(&bitcode), modified(&source), &build_script_time),
+			(Ok(built), Ok(input), Ok(script)) if built >= input && built >= *script
+		);
+		if up_to_date {
+			continue;
+		}
+		let status = Command::new(&assembler)
+			.env("LD_LIBRARY_PATH", &ld_library_path)
+			.arg(&source)
+			.arg("-o")
+			.arg(&bitcode)
+			.status()
+			.unwrap_or_else(|error| panic!("cannot run {}: {error}", assembler.display()));
+		assert!(status.success(), "assembling {} failed", source.display());
+	}
 }
 
 fn compile_shim(compiler: &std::ffi::OsStr, flags: &str, out: &Path, library: &Path) {

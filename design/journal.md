@@ -584,3 +584,13 @@ Validated on `integrate/y` in the spare bench: 1,675 passed, 0 failed, 9 ignored
 - **Decided by Fable**: a function read from storage is unknown code in the existing set (no new flag: a value whose type holds a function overlaps every place not proved local; a `let` stands for its initializer); two tasks follow, the first running.
 
 Validated on `integrate/z` in the spare bench: 1,675 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green (8 minutes).
+
+## 2026-12-10, early afternoon — Wave L: `integrate/aa` (six landings and a decision)
+
+- **Native function values**: a call through a function value gives a wider object to a `mutates` parameter as a view, as the direct call does (a `let`-bound function crashed); an adapter and a generic instance used as a value keep the parameter's change (`place_view` split out of `argument_place`).
+- **Unknown code, task 1 (decided by Fable)**: a function value is checked by what its expression names (a `let` stands for its initializer; `check_external_read_aliasing` deleted; net −4 lines, no program newly refused outside its fixture).
+- **JavaScript drops**: a map's `clear()` and `delete(key)`, a discarded `pop()`/`take`/`receive`/`await`, and an assignment drop what they remove (tasks cancelled, resources destroyed); an awaited value and `tryReceive()` are temporaries for the analyzer (the JavaScript stopgap deleted).
+- **Decided by Fable**: a detached task owns values, never the starter's places (`CONC017` for a reference parameter, `REF021` for a copied place the function changes); two analyzer tasks follow.
+- The validation failed twice on the load, not on the code: `fa develop`'s test read a watched file while `fs::write` had truncated it (the tests now write through a rename), and a fixture's 20 ms margin against a 2 ms sender (200 ms now); both binaries then passed.
+
+Validated on `integrate/aa` in the spare bench: 1,673 passed, 2 failed (the two above), then `workspaces` 22/22 and `programs` 15/15 with the fixes; boundary, no-LLVM check, website green.

@@ -547,3 +547,14 @@ Validated on `integrate/u` in the spare bench (full reference matrix): 1,673 pas
 Validated on `integrate/v` in the spare bench, alone on the machine (full reference matrix): 1,668 passed, 8 failed (the three interactions above), then the four failing binaries passed with the fixes; boundary, no-LLVM check, website green.
 
 **Wave K in numbers** (2026-12-09 10:05 → 22:35, the owner's fourteen-hour window, up to nine agents, Opus and Fable in fast mode): 57 landings in eight validated integrations (`o` to `v`), one cleanup audit, seven architects' decisions (reactivity gaps, `module_values_used`, watch write sets, the await flush, the lender cancel, `Cancelled` outside the flow), three slimming passes after the owner's rule on review size (36–53% less code, verdicts unchanged), two branches parked with their reasons. The open language questions and the decided next tasks head `design/todo.md` §0.
+
+## 2026-12-10, morning — Wave L: `integrate/w` (five landings)
+
+Wave L runs under the owner's answers of 2026-12-10: at most four agents, no fast mode, the next decisions to a Fable 5.2 architect, Opus 5.5 reviewers.
+
+- **Reactivity, the owner's refusals**: a `derived` value over a unique `mutable` local is refused (Q2); a `watch` block reading an element reference made outside it is refused, pool elements included (Q3); a `state` value is refused in every namespace.
+- **Reactivity, per turn (Q1, decided by Fable: like Svelte and Vue)**: `watch` blocks run before a wait and when the code ends, no longer at statement ends, on every engine and the page (T1); the compiler's half (T2) follows.
+- **Tasks**: an `await` is free of `Cancelled` only for a task proven fresh; a module-level value that can change (`mutable`, `state`) isn't lent to code that waits (`REF013`; P, decided by Fable), except copies, shared handles and the top level's own value.
+- **Cleanup audit of 2026-12-10**: records, a fixture the formatter corpus refused on `main` (unseen because the benches' corpus test read the template's files: `bench-new.sh` now touches the test roots using `#[path]`), stale skips.
+
+Validated on `integrate/w` in the spare bench: 1,674 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green (13 minutes).

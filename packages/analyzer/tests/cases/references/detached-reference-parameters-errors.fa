@@ -1,0 +1,54 @@
+-- A detached task owns values, never the starter's places: an argument given to a reference parameter (`x: T in owner`) is refused for every type, read or changed, deleted or relayed (`CONC017`, "A detached task owns values, never the starter's places" in decisions.md)
+type Label = { name: String, rank: Integer }
+async function promote = (labels: GrowingPool<Label>, label: Label in labels) mutates label => {
+	await Task.yield()
+	label.rank = label.rank + 1
+}
+async function show = (labels: GrowingPool<Label>, label: Label in labels) => {
+	await Task.yield()
+	console.log("{label.name} {label.rank} of {labels.size}")
+}
+async function retire = (labels: Pool<Label>, label: Label in labels) invalidates label => {
+	await Task.yield()
+	labels.delete(label)
+}
+async function readText = (values: GrowingPool<String>, item: String in values) => {
+	await Task.yield()
+	console.log("text {item}")
+}
+async function readNumber = (numbers: GrowingPool<Integer>, number: Integer in numbers) => {
+	await Task.yield()
+	console.log("number {number}")
+}
+async function changed = () => {
+	mutable labels: GrowingPool<Label> = []
+	use label = labels.add(Label { name = "a", rank = 2 })
+	start promote(labels, label) -- error: CONC017
+}
+async function read = () => {
+	mutable labels: GrowingPool<Label> = []
+	use label = labels.add(Label { name = "a", rank = 2 })
+	start show(labels, label) -- error: CONC017
+	label.rank = 10
+}
+async function deleted = () => {
+	mutable labels: Pool<Label> = []
+	use label = labels.add(Label { name = "a", rank = 2 })
+	start retire(labels, label) -- error: CONC017
+}
+async function relay = (values: GrowingPool<String>, item: String in values) => {
+	start readText(values, item) -- error: CONC017
+}
+-- a number is loaded, but the callee may use the relation, not only the value
+async function number = () => {
+	mutable numbers: GrowingPool<Integer> = []
+	use value = numbers.add(3)
+	start readNumber(numbers, value) -- error: CONC017
+}
+-- the kept twin borrows them until it is awaited
+async function kept = () => {
+	mutable labels: GrowingPool<Label> = []
+	use label = labels.add(Label { name = "a", rank = 2 })
+	let task = start show(labels, label)
+	await task
+}

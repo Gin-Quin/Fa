@@ -1,4 +1,4 @@
-// helpers: FaStop, faStop, faOverflow, faCheckInteger, faIsBytes, faQuote, faFormatRange, faSides, faFormatNested, faFormat, faFormatArray, faFormatBytes, faExit, faStopMessage, faIsStackOverflow, faWriteError, faIsError, faReport, faRun
+// helpers: FaStop, faStop, faOverflow, faCheckInteger, faIsBytes, faQuote, faFormatRange, faSides, faFormatNested, faFormat, faFormatArray, faFormatBytes, faReactive, faExit, faIsError, faStopMessage, faIsStackOverflow, faWriteError, faReport, faRun
 
 const format = ($value) => faFormatArray($value, String);
 

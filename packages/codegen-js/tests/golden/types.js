@@ -1,4 +1,4 @@
-// helpers: FaStop, faStop, faOverflow, faCheckInteger, faFormatObject, faExit, faStopMessage, faIsStackOverflow, faWriteError, faIsError, faReport, faRun
+// helpers: FaStop, faStop, faOverflow, faCheckInteger, faFormatObject, faReactive, faExit, faIsError, faStopMessage, faIsStackOverflow, faWriteError, faReport, faRun
 
 const copy$Point = ($value) => ({ x: $value.x, y: $value.y });
 const Shape$Empty = Object.freeze({ $t: "Shape.Empty" });

@@ -1,4 +1,4 @@
-// helpers: faQuote, faFormatError, FaError, IndexError, faSliceBounds, faExit, FaStop, faStopMessage, faIsStackOverflow, faWriteError, faIsError, faReport, faRun
+// helpers: faQuote, faFormatError, FaError, IndexError, faSliceBounds, faReactive, faExit, faIsError, FaStop, faStopMessage, faIsStackOverflow, faWriteError, faReport, faRun
 
 function part(text) {
 	const $t0 = faSliceBounds(text.length, 0, 1, false);

@@ -1,4 +1,4 @@
-// helpers: FaStop, faStop, faOverflow, faCheckInteger, faCheckRange, faCheckWidth, faFloorQuotient, faInt64ToInteger, faExit, faStopMessage, faIsStackOverflow, faWriteError, faIsError, faReport, faRun
+// helpers: FaStop, faStop, faOverflow, faCheckInteger, faCheckRange, faCheckWidth, faFloorQuotient, faInt64ToInteger, faReactive, faExit, faIsError, faStopMessage, faIsStackOverflow, faWriteError, faReport, faRun
 
 function wide(a, b) {
 	return a + b;

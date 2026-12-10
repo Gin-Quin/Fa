@@ -154,11 +154,7 @@ impl Generator<'_> {
 					.values()
 					.map(|value| self.comptime_text(value, item).map(|expr| expr.text))
 					.collect::<Option<Vec<_>>>()?;
-				let class = if self.is_value_pool(ty) {
-					self.helper("FaValuePool")
-				} else {
-					"Set"
-				};
+				let class = self.collection_class(ty)?;
 				Expr::primary(format!("new {class}([{}])", parts.join(", ")))
 			}
 			Value::Set(items) => {

@@ -1,0 +1,8 @@
+mutable maker = Maker { count = 1 }
+for flag in [true, false] {
+	let value = await maker.make(flag)
+	console.log(value is Set<Integer>, value is Pool<Point>)
+}
+maker.stop()
+-- prints: true false
+-- prints: false true

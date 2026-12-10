@@ -76,7 +76,7 @@ impl Generator<'_> {
 		Some(match kind {
 			CollKind::Set | CollKind::GrowingSet => self.set_class(item),
 			_ if is_pool(kind) && self.is_value_pool(ty) => self.helper("FaValuePool").to_string(),
-			_ if is_pool(kind) => "Set".to_string(),
+			_ if is_pool(kind) => self.helper("FaPool").to_string(),
 			CollKind::Map | CollKind::GrowingMap => self.map_class(key),
 			_ => return None,
 		})
@@ -246,14 +246,7 @@ impl Generator<'_> {
 					js::call("Array.from", &[items.text])
 				}
 			}
-			// a pool of values, a pool or a columnar of objects (a `Set`)
-			"Pool.from" if self.is_value_pool(ty) => {
-				let class = self.helper("FaValuePool");
-				Expr::primary(format!("new {class}({})", items.text))
-			}
-			"Pool.from" => Expr::primary(format!("new Set({})", items.text)),
-			"Set.from" => {
-				let class = self.set_class(item);
+			"Pool.from" | "Set.from" if let Some(class) = self.collection_class(ty) => {
 				Expr::primary(format!("new {class}({})", items.text))
 			}
 			_ => {

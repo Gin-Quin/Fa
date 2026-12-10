@@ -1,0 +1,51 @@
+-- A `Set` beside a pool or a columnar of objects, both a `Set` of JavaScript: built by a literal, `Pool.from`, `filter` and a copy.
+type Point = { x: Integer }
+
+function withPool = (flag: Boolean): Set<Integer> | Pool<Point> => if flag {
+	let numbers: Set<Integer> = [1]
+	numbers
+} else {
+	let points: Pool<Point> = [Point { x = 1 }]
+	points
+}
+function withColumnar = (flag: Boolean): Set<Integer> | Columnar<Point> => if flag {
+	let numbers: Set<Integer> = []
+	numbers
+} else {
+	let points: Columnar<Point> = []
+	points
+}
+function withFrom = (flag: Boolean): Set<Integer> | Pool<Point> => if flag {
+	Set.from([1, 2])
+} else {
+	Pool.from([Point { x = 1 }, Point { x = 2 }])
+}
+function withFilter = (flag: Boolean): Set<Integer> | Pool<Point> => if flag {
+	let numbers: Set<Integer> = [1, 2]
+	numbers.filter((number) => number > 1)
+} else {
+	let points: Pool<Point> = [Point { x = 1 }, Point { x = 2 }]
+	points.filter((point) => point.x > 1)
+}
+function withCopy = (flag: Boolean, points: Pool<Point>): Set<Integer> | Pool<Point> => if flag {
+	let numbers: Set<Integer> = [1]
+	numbers
+} else {
+	copy points
+}
+
+let kept: Pool<Point> = [Point { x = 3 }]
+for flag in [true, false] {
+	let pool = withPool(flag)
+	let columnar = withColumnar(flag)
+	let from = withFrom(flag)
+	let filtered = withFilter(flag)
+	let copied = withCopy(flag, kept)
+	console.log(pool is Set<Integer>, pool is Pool<Point>, columnar is Set<Integer>, columnar is Columnar<Point>)
+	console.log(from is Set<Integer>, from is Pool<Point>, filtered is Set<Integer>, filtered is Pool<Point>, copied is Set<Integer>, copied is Pool<Point>)
+}
+
+-- prints: true false true false
+-- prints: true false true false true false
+-- prints: false true false true
+-- prints: false true false true false true

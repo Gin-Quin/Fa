@@ -1,0 +1,5 @@
+mutable maker = Maker { count = 1 }
+let points = await maker.make()
+console.log(points.size)
+maker.stop()
+-- prints: 1

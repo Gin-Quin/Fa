@@ -36,11 +36,8 @@ export function faCopyShell(source) {
 	) {
 		return shell.emptyCopy();
 	}
-	if (source instanceof Map) {
-		return new Map();
-	}
-	if (source instanceof Set) {
-		return new Set();
+	if (source instanceof Map || source instanceof Set) {
+		return new shell.constructor();
 	}
 	return Object.create(Object.getPrototypeOf(source));
 }

@@ -918,7 +918,7 @@ export class FaSet {
  * @returns {Set<T> | FaSet<T>}
  */
 export function faSetEmptyLike(set) {
-	return set instanceof FaSet ? set.emptyCopy() : new Set();
+	return set instanceof FaSet ? set.emptyCopy() : new /** @type {any} */ (set).constructor();
 }
 
 // @fa-helper faSetTake deps: FaSet
@@ -1396,6 +1396,10 @@ export function faMapFind(map, predicate) {
 export function faIterable(source) {
 	return source instanceof FaRange ? faRangeValues(source) : source;
 }
+
+// @fa-helper FaPool
+/** A `Pool` or a `Columnar` of objects: a `Set` that `instanceof` tells from a `Set`. */
+export class FaPool extends Set {}
 
 // @fa-helper FaValuePool
 /**

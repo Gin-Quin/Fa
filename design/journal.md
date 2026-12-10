@@ -697,3 +697,11 @@ Validated on `integrate/ak` (`d59529fa`) in the spare bench, the test steps unde
 - **A loop over a shared module-level value keeps the thread** (loop-keeps-thread, decided by Fable): the analyzer flags the loops whose back-edge may yield (`NodeFlags::YIELDS`), and both backends check the budget only there; a loop over a place other tasks may change runs to its end, so the facts the loop knows hold (Bun cleared the array mid-loop, native read freed items).
 
 Validated on `integrate/al` (`5855b35d`) in the spare bench, the test steps under the lock: 1,677 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green (21:59 to 22:20).
+
+## 2026-12-10, night — Wave L: `integrate/am` (three landings)
+
+- **Natively, a callee takes its argument sources and clears them** (native-argument-sources-taken): `fa_argument_source_get` clears the slot it returns and a caller sets only the slots that have a place, so no call reads the sources an earlier call left (a stale source made a later call notify the wrong observers); the first step of the other-file callee's design.
+- **On JavaScript, a pool or a columnar of objects is an `FaPool`** (js-union-set-pool): an empty subclass of `Set`, so `is` tells it from a `Set` in a union (the type test compares the exact class); net −10 lines.
+- **Natively, integer members of two runtime kinds make a box** (native-integer-kinds-union): `repr_of` merged every integer member of a union into one integer, so `is Integer` against `is Large` (or `Int64 | String`) had nothing to compare; members of one kind still merge, and an `Int64` keeps its own box id (+39/−12: its review fixed a wrong answer the first form gave to `Int32 | Int64 | none`).
+
+Validated on `integrate/am` (`5e13595a`) in the spare bench, the test steps under the lock: 1,677 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green (22:29 to 23:06; the boundary step still asked for the lock and waited 12 minutes: it doesn't since G13).

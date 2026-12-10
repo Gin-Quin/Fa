@@ -140,11 +140,12 @@ let pinged = do {
 }
 console.log(pinged)                                    -- prints: 2
 -- the call's task ends when it is awaited: the value can change again
-mutable scores = [1, 2, 3]
-let counting = spawn(scores)
+-- (a name no function uses: the top level lends its own value)
+mutable totals = [1, 2, 3]
+let counting = spawn(totals)
 console.log(await counting)                            -- prints: 3
-scores.push(4)
-console.log(scores.length)                             -- prints: 4
+totals.push(4)
+console.log(totals.length)                             -- prints: 4
 -- stored into a collection declared in the same scope as the value
 async function stored = (): Integer => {
 	mutable tasks: Array<Task<Integer>> = []

@@ -1,0 +1,67 @@
+-- A function's facts about its parameters stay true while it waits, whatever
+-- another task writes: a module-level value that can change can't be lent to
+-- code that waits, an awaited call, a method's receiver or a kept task
+-- (`REF013` at the lending call), nor another file's value, even by the top
+-- level; the twins run in `lend-module-value-handles.fa`.
+-- file: main.fa
+use { sleep } = std.time
+use { names } = store
+
+mutable local = ["a long enough name to live on the heap", "second"]
+
+type Cache = {
+	entries: Array<String>
+	async function reload = (self) mutates self => {
+		await sleep(1)
+		self.entries.push("loaded")
+	}
+}
+
+mutable cache = Cache { entries = [] }
+
+async function clearLater = () mutates local => {
+	await sleep(1)
+	local.clear()
+}
+
+async function each = (list: Array<String>) => {
+	for name in list {
+		await sleep(5)
+		console.log("name {name.length}")
+	}
+}
+
+async function keep = (list: Array<String>) => {
+	if list.length < 2 {
+		return
+	}
+	use first = list[0]
+	await sleep(5)
+	console.log("first {first.length}")
+}
+
+async function run = () mutates cache => {
+	await each(local) -- error: REF013
+	await keep(local) -- error: REF013
+	let task = start keep(local) -- error: REF013
+	await task
+	await cache.reload() -- error: REF013
+	await keep(copy local)
+}
+
+start clearLater()
+-- a value a function of the file names, and another file's value
+await keep(local) -- error: REF013
+await keep(names) -- error: REF013
+await keep(store.names) -- error: REF013
+-- file: store.fa
+use { sleep } = std.time
+export namespace = {
+	mutable names = ["a long enough name to live on the heap", "second"]
+	async function clearLater = () mutates names => {
+		start do {
+			await sleep(1)
+			names.clear()
+		}
+	}
+}

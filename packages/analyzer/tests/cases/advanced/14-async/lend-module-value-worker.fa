@@ -1,0 +1,34 @@
+-- The twins of `lend-module-value.fa`: a worker's call copies its
+-- arguments to the worker's thread, so a module-level worker is called from
+-- functions, awaited or started.
+-- file: Store.worker.fa
+export type = {
+	names: Array<String>
+	function add = (self, name: String): Integer mutates self => {
+		self.names.push(name)
+		self.names.length
+	}
+	function joined = (self): String => self.names.join(",")
+}
+-- file: main.fa
+mutable store = Store { names = [] }
+mutable pending = ["one", "two"]
+
+async function addName = (name: String): Integer mutates store => {
+	await store.add(name)
+}
+
+async function addLater = (): Integer mutates store => {
+	let task = start store.add(pending.join(","))
+	await task
+}
+
+export async function = () => {
+	console.log(await addName("first"))
+	console.log(await addLater())
+	console.log(await store.joined())
+	store.stop()
+}
+-- prints: 1
+-- prints: 2
+-- prints: first,one,two

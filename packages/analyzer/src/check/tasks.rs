@@ -1697,9 +1697,6 @@ impl Walker<'_> {
 		if !self.body.flow.reachable {
 			return;
 		}
-		if top_level && self.tasks.other_code_names.is_none() {
-			self.tasks.other_code_names = Some(self.other_code_names());
-		}
 		let places: Vec<PlaceId> = self
 			.body
 			.flow
@@ -1819,11 +1816,9 @@ impl Walker<'_> {
 		if self.in_parallel_body() {
 			return;
 		}
-		let (in_async_function, top_level) = match self.body.functions.last() {
-			Some(cx) if cx.reactive.is_none() => (cx.is_async && !cx.test, cx.test),
-			Some(_) => (false, false),
-			None => (false, self.s.role(self.file) == FileRole::Program),
-		};
+		let in_async_function = (self.body.functions.last())
+			.is_some_and(|cx| cx.reactive.is_none() && cx.is_async && !cx.test);
+		let top_level = self.top_level();
 		if !in_async_function && !top_level {
 			return;
 		}
@@ -1836,6 +1831,19 @@ impl Walker<'_> {
 		if !top_level {
 			self.forget_reactive_facts(REACTIVE);
 		}
+	}
+
+	/// Whether the code walked is the top level of a program or a test,
+	/// whose own module-level values only it changes (`top_level_only`).
+	fn top_level(&mut self) -> bool {
+		let top_level = match self.body.functions.last() {
+			Some(cx) => cx.reactive.is_none() && cx.test,
+			None => self.s.role(self.file) == FileRole::Program,
+		};
+		if top_level && self.tasks.other_code_names.is_none() {
+			self.tasks.other_code_names = Some(self.other_code_names());
+		}
+		top_level
 	}
 
 	// ── tasks and references (A2) ─────────────────────────────────────────
@@ -1924,8 +1932,10 @@ impl Walker<'_> {
 			provided,
 			..Borrow::default()
 		};
+		let lent = self.tasks.lent.len();
 		self.borrow_arguments(n, &arguments, (awaited, false, None), &mut borrow);
 		if let Some(callee) = worker {
+			self.tasks.lent.truncate(lent);
 			let handle = self.callee_receiver_places(callee);
 			let sent = (borrow.reads.iter())
 				.filter(|&&place| !handle.iter().any(|&used| self.may_overlap(used, place)));
@@ -1945,11 +1955,12 @@ impl Walker<'_> {
 
 	/// The lender rule: code that may wait keeps its facts about its
 	/// parameters, so a `watch` block must not change a place lent to it
-	/// (`REF013`, once the blocks' effects are known); another file's
-	/// blocks may change a value of another file or an export that can change.
+	/// (`REF013`, once the blocks' effects are known), nor another task: a
+	/// module-level value that can change, unless the top level lends its own.
 	fn lend(&mut self, n: NodeId, place: PlaceId) {
+		let shared = self.is_shared_place(place);
 		// a value of another file (its proxy, `module_key`) or an export
-		let elsewhere = self.is_shared_place(place)
+		let elsewhere = shared
 			&& self.place_symbol(place).is_some_and(|symbol| {
 				let modules = &self.modules;
 				modules.proxies.contains_key(&symbol)
@@ -1959,8 +1970,9 @@ impl Walker<'_> {
 						View::ExportValue { .. }
 					)
 			});
-		if self.quiet == 0 && (elsewhere || self.place_kinds(place) & FLUSHED != 0) {
-			self.tasks.lent.push((n, place, elsewhere));
+		let always = elsewhere || shared && !(self.top_level() && self.top_level_only(place));
+		if self.quiet == 0 && (always || self.place_kinds(place) & FLUSHED != 0) {
+			self.tasks.lent.push((n, place, always));
 		}
 	}
 
@@ -2010,7 +2022,10 @@ impl Walker<'_> {
 			}
 			let places = self.places_of(value);
 			let loaded = self.is_loaded(self.type_of(value));
-			for &place in places.iter().filter(|_| !loaded) {
+			// a shared handle is a copy of the same object
+			let handle = matches!(self.s.types.kind(self.type_of(value)),
+				TypeKind::Sync(kind, _) if kind.is_handle());
+			for &place in places.iter().filter(|_| !loaded && !handle) {
 				self.lend(task, place);
 			}
 			if let Some(parameter) = condition {
@@ -2616,7 +2631,7 @@ impl Walker<'_> {
 			if elsewhere || (effects.iter()).any(|effect| self.may_overlap(effect.place, place)) {
 				let text = self.place_text(place);
 				let message = format!(
-					"`{text}` may be changed by a `watch` block while the code it is lent to waits: give it a copy"
+					"`{text}` may be changed by another task or a `watch` block while the code it is lent to waits: give it a copy"
 				);
 				let diagnostic = self.diagnostic(&REF013, n, message);
 				self.report_when(Some((n, REF013.id)), diagnostic, None);

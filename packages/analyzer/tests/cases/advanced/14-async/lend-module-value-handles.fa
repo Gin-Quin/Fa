@@ -1,0 +1,47 @@
+-- The twins of `lend-module-value.fa`: a shared handle is a copy of the
+-- same object, not a lending; the callee keeps the mutex and the channel
+-- another task replaces meanwhile, awaited or started.
+use { sleep } = std.time
+use { Channel, Mutex } = std.concurrency
+
+mutable stats = Mutex<Integer> { value = 1 }
+mutable pings = Channel<Integer> { capacity = 1 }
+
+async function replaceLater = () mutates stats, pings => {
+	mutable old = pings
+	await sleep(1)
+	stats = Mutex<Integer> { value = 100 }
+	pings = Channel<Integer> { capacity = 1 }
+	await sleep(1)
+	await old.send(7) catch _ => console.log("closed")
+}
+
+async function hold = (mutex: Mutex<Integer>) => {
+	mutable guard = await mutex.lock()
+	await sleep(20)
+	guard.value += 1
+	console.log("held {guard.value}")
+}
+
+async function listen = (channel: Channel<Integer>) => {
+	let value = await channel.receive()
+	console.log("received {value}")
+}
+
+async function run = () => {
+	let listening = start listen(pings)
+	await hold(stats)
+	await listening
+}
+
+export async function = () => {
+	let first = start run()
+	let second = start replaceLater()
+	await first
+	await second
+	mutable guard = await stats.lock()
+	console.log("now {guard.value}")
+}
+-- prints: received 7
+-- prints: held 2
+-- prints: now 100

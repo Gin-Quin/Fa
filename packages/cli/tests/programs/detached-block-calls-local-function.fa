@@ -1,0 +1,69 @@
+-- a detached block copies at the `start` what the local functions it calls
+-- capture, as what it reads itself (design/decisions.md, "js-start-captures")
+use { sleep } = std.time
+async function later = (): String => {
+	mutable total = 1
+	function read = (): String => "t{total}"
+	function twice = (): String => "{read()} {read()}"
+	total = 2
+	start do {
+		await sleep(2)
+		console.log("block {read()}")
+	}
+	total = 3
+	start do {
+		await sleep(3)
+		console.log("nested {twice()}")
+	}
+	total = 5
+	console.log("direct {read()}")
+	await sleep(8)
+	"done {total}"
+}
+-- a block started where nothing waits runs at once
+function blocking = () => {
+	mutable total = 1
+	function read = (): String => "s{total}"
+	start do { console.log("blocking {read()}") }
+	total = 5
+}
+-- declared in the block, generic, recursive, asynchronous
+async function kinds = () => {
+	mutable total = 1
+	mutable count = 10
+	function after = (): String => "a{total}"
+	function pick = <Item>(item: Item): String => "{item}-{count}"
+	function down = (steps: Integer): Integer => when steps is {
+		0 => count
+		else => down(steps - 1)
+	}
+	async function slow = (): Integer => {
+		await sleep(1)
+		count + total
+	}
+	start do {
+		await sleep(2)
+		function inner = (): String => "i{after()}"
+		console.log("inside {after()} {inner()}")
+	}
+	total = 2
+	start do {
+		await sleep(3)
+		console.log("kinds {pick(7)} {pick("x")} {down(2)} {await slow()}")
+	}
+	count = 20
+	total = 30
+	await sleep(40)
+	console.log("after {after()} {pick(1)}")
+}
+console.log(await later())
+blocking()
+await kinds()
+-- prints: direct t5
+-- prints: block t2
+-- prints: nested t3 t3
+-- prints: done 5
+-- prints: blocking s1
+-- prints: inside a1 ia1
+-- prints: kinds 7-10 x-10 10 12
+-- prints: after a30 1-20

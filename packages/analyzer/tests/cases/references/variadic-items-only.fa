@@ -46,6 +46,28 @@ function changeTwice = () => {
 	changeField(...many, ...many) -- error: REF013
 	changeField(...many)
 }
+-- the code the call runs reads the local an item designates, by another name:
+-- natively the item is copied in and written back after the call (REF013)
+function readsCaptured = () => {
+	mutable local = Lists { text = [1], other = [2] }
+	function changeAll = (...all: Lists) mutates all => {
+		for item in all {
+			item.text = [7, 8]
+		}
+		console.log(local.text.length)
+	}
+	changeAll(local) -- error: REF013
+}
+function changeWith = (action: () => Void, ...all: Lists) mutates all => {
+	for item in all {
+		item.text = [7, 8]
+	}
+	action()
+}
+function readsInGiven = () => {
+	mutable local = Lists { text = [1], other = [2] }
+	changeWith(() => { console.log(local.text.length) }, local) -- error: REF013
+}
 -- the twins, accepted: an item's field changed, an item's array pushed
 function changeField = (...all: Lists) mutates all => {
 	for lists in all {

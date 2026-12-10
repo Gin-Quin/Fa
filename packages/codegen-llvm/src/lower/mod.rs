@@ -2252,7 +2252,7 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 		let read: Vec<bool> = (0..info.params.len())
 			.map(|at| copies && function.borrowed[at] && self.reads_only(&function, at))
 			.collect();
-		self.initial_suspend(&info.params, &by_pointer, &read)?;
+		self.initial_suspend(&function, &read)?;
 		// the fields of `self` never written after construction (`frozen.rs`)
 		let frozen = (
 			std::mem::take(&mut self.frozen_reads),

@@ -38,7 +38,7 @@
 //!   spent and the turn lasted more than 2 ms, the task goes to the tail of
 //!   the ready queue.
 
-use fa_analyzer::analysis::{Argument, AwaitKind, CallInfo, Callee, FnParam, StartInfo};
+use fa_analyzer::analysis::{Argument, AwaitKind, CallInfo, Callee, StartInfo};
 use fa_analyzer::ids::{FileId, NodeId, SymbolId, TypeId};
 use fa_analyzer::syntax::View;
 use fa_analyzer::types::TypeKind;
@@ -922,13 +922,13 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	/// task owns them, and a started task waits for its first turn.
 	pub(crate) fn initial_suspend(
 		&mut self,
-		params: &[FnParam],
-		by_pointer: &[bool],
+		function: &Function<'ctx>,
 		read: &[bool],
 	) -> Result<(), Error> {
 		let Some(coroutine) = self.coroutine() else {
 			return Ok(());
 		};
+		let (params, by_pointer) = (&function.info.params, &function.by_pointer);
 		let owns = self.mode_has(coroutine.mode, MODE_OWNS)?;
 		let views = self.mode_has(coroutine.mode, MODE_OWNS | MODE_VIEWS)?;
 		let flag = self.alloca(Repr::Bool, "owns_parameters")?;
@@ -986,7 +986,15 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				self.own_flagged(snapshot, owned.pointer);
 				continue;
 			}
-			if by_pointer.get(index).copied().unwrap_or(false) {
+			if by_pointer[index] {
+				// a function value's thunk gives the value in a slot that dies
+				// with its call (`async_value_entry`): the task copies it
+				if self.thunk_slot(function, index)
+					&& let Some(&source) = self.slots.get(&param.symbol)
+				{
+					let parameter = self.snapshot_parameter(source, views)?.0;
+					self.slots.insert(param.symbol, parameter);
+				}
 				continue;
 			}
 			if param.default.is_some() {
@@ -3765,18 +3773,15 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					self.runtime.add_attributes(thunk, &["nounwind"]);
 					let builder = self.context.create_builder();
 					builder.position_at_end(self.context.append_basic_block(thunk, "entry"));
-					let mut given = thunk.get_param_iter().skip(1);
-					let returns = usize::from(function.return_slot)
-						+ 2 * usize::from(function.return_collection);
-					let mut arguments: Vec<BasicMetadataValueEnum<'ctx>> =
-						given.by_ref().take(returns).map(Into::into).collect();
-					for (_, has_default) in &function.params {
-						arguments.push(given.next().expect("an argument").into());
-						if *has_default {
-							arguments.push(self.context.bool_type().const_int(1, false).into());
-						}
+					let mut arguments = self.thunk_arguments(&builder, function, thunk)?;
+					// a slot that dies with this call: the task copies its value
+					// (`initial_suspend`, with the aggregates it only reads)
+					if (0..function.params.len()).any(|at| self.thunk_slot(function, at)) {
+						let mode = thunk.get_last_param().expect("a mode").into_int_value();
+						let views = mode.get_type().const_int(MODE_VIEWS, false);
+						*arguments.last_mut().expect("a mode") =
+							builder.build_or(mode, views, "")?.into();
 					}
-					arguments.extend(given.map(BasicMetadataValueEnum::from));
 					let call = builder.build_call(instance, &arguments, "")?;
 					call.set_call_convention(FAST_CALLING_CONVENTION);
 					let frame = call.try_as_basic_value().basic().expect("a frame");

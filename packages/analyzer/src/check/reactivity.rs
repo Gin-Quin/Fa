@@ -38,6 +38,7 @@ use crate::diagnostics::codes::advanced::REF012;
 use crate::diagnostics::codes::advanced::{MEM002, REA001, REA002, REA003, REA004, REA010, REQ005};
 use crate::flow::{PlaceRoot, Step as FlowStep};
 use crate::ids::{NodeId, PlaceId, ScopeId, Sym, SymbolId, TypeId};
+use crate::lower::copies;
 use crate::symbols::{Resolution, ScopeKind, SymbolKind};
 use crate::syntax::{self, BindingKind, View};
 use crate::types::{FieldFlags, TypeFlags, TypeKind};
@@ -598,9 +599,15 @@ impl Walker<'_> {
 				self.report(diagnostic);
 			} else if let Some((node, local)) = self.unique_mutable_local(value) {
 				let (line, name) = (self.line_of(node), self.symbol_name(local));
-				let message = format!(
-					"a derived value can't read `{name}` (line {line}), a `mutable` local that can't be copied: a reassignment of it is not a change the value follows. Declare `{name}` with `let` or `state`"
-				);
+				let message = if self.a.symbols.symbol(local).kind == SymbolKind::Mutable {
+					format!(
+						"a derived value can't read `{name}` (line {line}), a `mutable` local that can't be copied: a reassignment of it is not a change the value follows. Declare `{name}` with `let` or `state`"
+					)
+				} else {
+					format!(
+						"a derived value can't read `{name}` (line {line}), a `mutates` parameter that can't be copied: given a value that is not `state`, a write through it is not a change the value follows. Compute the value where it is read"
+					)
+				};
 				let diagnostic = self.diagnostic_at(&REA002, at, message);
 				self.report(diagnostic);
 			}
@@ -621,7 +628,8 @@ impl Walker<'_> {
 	}
 
 	/// A read in the expression `value` of a `mutable` local declared outside
-	/// it whose type is unique (the observer would refer to it).
+	/// it, or of a `mutates` parameter, whose type is unique (the observer
+	/// would refer to it).
 	fn unique_mutable_local(&self, value: NodeId) -> Option<(NodeId, SymbolId)> {
 		let span = self.span(value);
 		let mut pending = vec![value];
@@ -629,8 +637,9 @@ impl Walker<'_> {
 			if let Resolution::Local(symbol) = self.a.resolution(n) {
 				let data = self.a.symbols.symbol(symbol);
 				let declared = self.span(data.decl_node);
-				if data.kind == SymbolKind::Mutable
-					&& self.a.symbols.scope(data.scope).kind != ScopeKind::Module
+				let local = data.kind == SymbolKind::Mutable
+					&& self.a.symbols.scope(data.scope).kind != ScopeKind::Module;
+				if (local || copies::is_mutated_param(&self.a, &self.s.types, symbol))
 					&& (declared.end <= span.start || declared.start >= span.end)
 					&& self.s.types.is_unique(data.ty)
 				{

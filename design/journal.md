@@ -689,3 +689,11 @@ Validated on `integrate/aj` (`13e7b4c5`) in the spare bench, the test steps unde
 - **The batch's validation takes the machine's lock before the engineers** (`GATE_PRIORITY` in `gate.sh`).
 
 Validated on `integrate/ak` (`d59529fa`) in the spare bench, the test steps under the lock: 1,677 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green (21:26 to 21:47).
+
+## 2026-12-10, night — Wave L: `integrate/al` (three landings)
+
+- **Natively, a `Fields` value in an anonymous union is recognized by `is`** (native-fields-union-is): a `Fields` type gets the box id of its integer storage, so every boxing path and every test agree (+9 lines).
+- **On JavaScript, `is` tells an object from a collection or `Bytes`** (js-union-is-collections): a set, map or pool tests `instanceof` the class its literal builds, any JavaScript array `Array.isArray`, and the object test excludes the union's other object-like members.
+- **A loop over a shared module-level value keeps the thread** (loop-keeps-thread, decided by Fable): the analyzer flags the loops whose back-edge may yield (`NodeFlags::YIELDS`), and both backends check the budget only there; a loop over a place other tasks may change runs to its end, so the facts the loop knows hold (Bun cleared the array mid-loop, native read freed items).
+
+Validated on `integrate/al` (`5855b35d`) in the spare bench, the test steps under the lock: 1,677 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green (21:59 to 22:20).

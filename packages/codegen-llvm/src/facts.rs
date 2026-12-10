@@ -112,7 +112,7 @@ pub const ROOT_REGIONS: &str = "regions.roots";
 pub const ARRAY_CAPACITIES: &str = "arrays.capacities";
 
 /// The functions of other files a call gives a reactive place (D24), by
-/// their unit symbols: they take their argument sources (`lower/reactivity.rs`).
+/// [`callee_key`]: they take their argument sources (`lower/reactivity.rs`).
 pub const REACTIVE_CALLEES: &str = "reactive.callees";
 
 /// Every fact kind, in a fixed order.

@@ -2,14 +2,17 @@
 -- holds it) runs on to its next wait or to its end: natively the scheduler
 -- destroys it there (native-deferred-task-drop)
 use { sleep } = std.time
+use { Channel } = std.concurrency
 
 mutable workers: Array<Task<Void>> = []
+mutable stopped = Channel<Boolean> { capacity = 1 }
 
 function stop = () => {
 	if workers.length > 0 {
 		console.log("stop cancels")
 		workers[0].cancel()
 		console.log("cancelled")
+		stopped.trySend(true)
 	}
 }
 
@@ -56,7 +59,7 @@ async function outer = () => {
 }
 
 workers.push(start work())
-await sleep(10)
+await stopped.receive()
 console.log("slept")
 -- prints: work calls stop
 -- prints: stop cancels
@@ -66,7 +69,7 @@ console.log("slept")
 
 workers.clear()
 workers.push(start short())
-await sleep(10)
+await stopped.receive()
 console.log("slept")
 -- prints: stop cancels
 -- prints: cancelled
@@ -76,7 +79,7 @@ console.log("slept")
 -- the task is an ancestor of the running frame: it stops with the callee
 workers.clear()
 workers.push(start caller())
-await sleep(10)
+await stopped.receive()
 console.log("slept")
 -- prints: stop cancels
 -- prints: cancelled
@@ -85,7 +88,7 @@ console.log("slept")
 
 workers.clear()
 workers.push(start outer())
-await sleep(10)
+await stopped.receive()
 console.log("slept")
 -- prints: stop cancels
 -- prints: cancelled

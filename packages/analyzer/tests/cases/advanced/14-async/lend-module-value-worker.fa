@@ -1,7 +1,8 @@
+-- skip-target: wasm
 -- The twins of `lend-module-value.fa`: a worker's call copies its
 -- arguments to the worker's thread, so a module-level worker is called from
 -- functions, awaited or started.
--- file: Store.worker.fa
+-- file: library/Store.worker.fa
 export type = {
 	names: Array<String>
 	function add = (self, name: String): Integer mutates self => {
@@ -10,7 +11,8 @@ export type = {
 	}
 	function joined = (self): String => self.names.join(",")
 }
--- file: main.fa
+-- file: application/main.fa
+use { Store } = library
 mutable store = Store { names = [] }
 mutable pending = ["one", "two"]
 

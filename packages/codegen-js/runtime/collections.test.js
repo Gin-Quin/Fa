@@ -24,6 +24,7 @@ import {
 	faInlinePush,
 	faMapGetOrInsert,
 	faMapIndex,
+	faMapDelete,
 	faMapTake,
 	faNormalizeIndex,
 	FaRange,
@@ -561,6 +562,16 @@ describe("map helpers", () => {
 		const hashed = new FaHashMap([[[1, 2], "x"]]);
 		expect(faMapTake(hashed, [1, 2])).toBe("x");
 		expect(hashed.size).toBe(0);
+	});
+
+	test("delete drops the value it removes", () => {
+		const dropped = [];
+		const drop = (value) => dropped.push(value);
+		const values = new Map([["a", 1]]);
+		expect(faMapDelete(values, "b", drop)).toBe(false);
+		expect(faMapDelete(values, "a", drop)).toBe(true);
+		expect(faMapDelete(new FaHashMap([[[1, 2], 2]]), [1, 2], drop)).toBe(true);
+		expect(dropped).toEqual([1, 2]);
 	});
 
 	test("deleteWhere on maps and sets", () => {

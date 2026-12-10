@@ -1085,6 +1085,21 @@ export function faMapTake(map, key) {
 	return value;
 }
 
+// @fa-helper faMapDelete
+/**
+ * `map.delete(key)` of values holding a resource or a task: whether the key
+ * was there; its value is dropped (`drop`).
+ * @template K, V
+ * @param {Map<K, V> | FaHashMap<K, V>} map
+ * @param {K} key
+ * @param {(value: V | undefined) => void} drop
+ * @returns {boolean}
+ */
+export function faMapDelete(map, key, drop) {
+	const value = map.get(key);
+	return map.delete(key) && (drop(value), true);
+}
+
 // @fa-helper faSetAdd
 /**
  * `set.add(value)`: whether the value was added (`false` when an equal one

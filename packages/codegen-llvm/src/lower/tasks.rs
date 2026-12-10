@@ -80,7 +80,7 @@ const AWAIT_CLOSED: u64 = 3;
 const WAIT_DONE: u64 = 1;
 /// The bits of the `mode` of an async instance.
 const MODE_LAZY: u64 = 1;
-const MODE_OWNS: u64 = 2;
+pub(super) const MODE_OWNS: u64 = 2;
 /// A started task its starter doesn't await at once: the boxes of the
 /// union arguments it borrows are copied for it (`initial_suspend`).
 pub(super) const MODE_STARTED: u64 = 4;

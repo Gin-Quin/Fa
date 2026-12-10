@@ -518,6 +518,10 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		// an awaited or started call: its async instance (tasks.rs)
 		let raw = match self.task_call(node, &function, &arguments, &owned_arguments)? {
 			Some(super::tasks::TaskCall::Task(task)) => {
+				// the task copied its captures before its first suspend
+				if let Some(environment) = owned_environment {
+					self.drop_environment(environment)?;
+				}
 				for write_back in write_backs {
 					self.write_back(write_back)?;
 				}

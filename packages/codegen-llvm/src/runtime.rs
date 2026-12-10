@@ -15,10 +15,11 @@
 //!
 //! - **Tier 1**, `runtime/fa_runtime.c` (printing, strings, stops, errors),
 //!   compiled by clang 18 to the IR checked in next to it (`generate.sh`),
-//!   parsed and linked into the module by [`Runtime::link_tier1`]. Every
-//!   definition is made `internal` once the program is built
-//!   ([`Runtime::internalize`]), so the optimizer inlines what the program
-//!   uses and removes the rest.
+//!   pre-linked to bitcode at build time (`build.rs`), and opened lazily as
+//!   the program's module ([`tier1_module`]). Every definition is made
+//!   `internal` once the program is built ([`Runtime::internalize`]), and
+//!   [`Runtime::materialize_reachable`] reads only the reachable runtime
+//!   bodies and drops the rest before verification and optimization.
 //!
 //! The freestanding target has no libc at all: [`FREESTANDING_ASSEMBLY`]
 //! and [`FREESTANDING_AARCH64_ASSEMBLY`] provide `_start` and the system

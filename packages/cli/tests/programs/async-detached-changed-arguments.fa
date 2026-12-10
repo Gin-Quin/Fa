@@ -27,3 +27,6 @@ export async function = () => {
 	await Task.yield()
 	console.log("end")
 }
+-- prints: started 2 ac 2 6
+-- prints: pushed 2 ab 2 11
+-- prints: end

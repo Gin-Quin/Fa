@@ -92,4 +92,5 @@ analyzer/tests/cases/types/3.11-generics/gn-union-parameter-top-level.fa: line 6
 analyzer/tests/cases/types/3.11-generics/gn-callback-sibling-inference-order.fa: target limit: formatting Float, Float32 or Percentage values needs libc snprintf; build for native
 analyzer/tests/cases/types/3.11-generics/gn-constraint-function-value-runs.fa: target limit: formatting Float, Float32 or Percentage values needs libc snprintf; build for native
 cli/tests/programs/union-is-array.fa: line 10: storing this value in a union is not supported by the native backend yet (an `Array<Integer>` in `Float | String | Boolean | Array<Integer> | Point`; js-union-is checks JavaScript and compile time)
+cli/tests/programs/union-is-collections.fa: line 4: storing this value in a union is not supported by the native backend yet (a `Map<String, Integer>` in `Point | Map<String, Integer>`; js-union-is-collections checks JavaScript and compile time)
 cli/tests/programs/union-is-enumeration.fa: line 6: storing this value in a union is not supported by the native backend yet (an enumeration member in `Color | Boolean | String`; js-union-is checks JavaScript and compile time)

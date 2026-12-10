@@ -1,0 +1,66 @@
+-- A local function using a local around it, given as a function value that
+-- changes its array parameter: synchronous, async awaited and started, held
+-- in a record, converted to a type whose result is optional, and a generic
+-- one given as a generic function value
+type Callback = (items: Array<String>) => Integer mutates items
+type Later = async (items: Array<String>) => Integer mutates items
+type Holder = { callback: Later }
+function through = (callback: Callback) => {
+	mutable names = ["a"]
+	let length = callback(names)
+	console.log("value {length} {names.join("")}")
+}
+function generic = (callback: <T>(items: Array<T>, item: T) => Integer mutates items) => {
+	mutable names = ["a"]
+	mutable numbers = [1]
+	let one = callback(names, "b")
+	let two = callback(numbers, 2)
+	console.log("generic {one} {two} {names.join("")} {numbers.length}")
+}
+async function started = (callback: Later) => {
+	mutable names = ["a"]
+	let one = await callback(names)
+	let task = start callback(names)
+	let two = await task
+	console.log("started {one} {two} {names.join("")}")
+}
+async function held = (holder: Holder) => {
+	mutable names = ["a"]
+	let one = await holder.callback(names)
+	console.log("held {one} {names.join("")}")
+}
+async function adapted = (callback: async (items: Array<String>) => Integer? mutates items) => {
+	mutable names = ["a"]
+	let one = await callback(names)
+	console.log("adapted {one ?? 0} {names.join("")}")
+}
+export async function = () => {
+	let suffix = "s{[1, 2].length}"
+	function closure = (items: Array<String>): Integer mutates items => {
+		items.push(suffix)
+		items.length
+	}
+	async function later = (items: Array<String>): Integer mutates items => {
+		items.push(suffix)
+		await Task.yield()
+		items.push(suffix)
+		items.length
+	}
+	function pushed = <T>(items: Array<T>, item: T): Integer mutates items => {
+		items.push(item)
+		items.length + suffix.length
+	}
+	through(closure)
+	generic(pushed)
+	await started(later)
+	await held(Holder { callback = later })
+	await adapted(later)
+	console.log("end")
+}
+
+-- prints: value 2 as2
+-- prints: generic 4 4 ab 2
+-- prints: started 3 5 as2s2s2s2
+-- prints: held 3 as2s2
+-- prints: adapted 3 as2s2
+-- prints: end

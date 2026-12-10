@@ -83,11 +83,12 @@ const MODE_LAZY: u64 = 1;
 const MODE_OWNS: u64 = 2;
 /// A started task its starter doesn't await at once: the boxes of the
 /// union arguments it borrows are copied for it (`initial_suspend`).
-const MODE_STARTED: u64 = 4;
+pub(super) const MODE_STARTED: u64 = 4;
 /// A task awaited at once (A15) that is not a direct call: its end flushes.
 const MODE_TASK: u64 = 8;
-/// A started task lent a view its starter converted (`argument_place`): it
-/// copies the parameters it reads before its first turn (`initial_suspend`).
+/// A started task lent a view its starter converted (`argument_place`), or
+/// a function value converted for it (`lend_converted`): it copies the
+/// parameters it reads before its first turn (`initial_suspend`).
 const MODE_VIEWS: u64 = 16;
 
 /// The async state of a lowering.
@@ -1014,6 +1015,10 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				// a move-only parameter is owned already (moved in by the caller)
 				&& !self.is_moved_parameter(param.symbol)
 			{
+				// one its starter lent: its copy (never with `MODE_OWNS`)
+				if matches!(slot.repr, Repr::Function(_)) {
+					self.started_copy(slot, MODE_VIEWS)?;
+				}
 				self.own_flagged(slot, flag.pointer);
 			}
 		}
@@ -1138,20 +1143,21 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		}
 		let slot = self.alloca(Repr::Function(from), "converted")?;
 		self.builder.build_store(slot.pointer, closure)?;
-		self.started_copy(slot)?;
+		self.started_copy(slot, MODE_STARTED)?;
 		Ok(self
 			.builder
 			.build_load(self.closure_type(), slot.pointer, "")?)
 	}
 
-	/// What a started task read from its environment, maybe its starter's
-	/// temporary, before its first turn (a capture of a closure owning it, an
-	/// adapter's value): its own copy, dropped when it ends.
-	pub(crate) fn started_copy(&mut self, slot: Slot<'ctx>) -> Result<(), Error> {
+	/// What a started task (its mode has `bits`) read from its environment,
+	/// maybe its starter's temporary, before its first turn (a capture of a
+	/// closure owning it, an adapter's value, a function value converted for
+	/// it): its own copy, dropped when it ends.
+	pub(crate) fn started_copy(&mut self, slot: Slot<'ctx>, bits: u64) -> Result<(), Error> {
 		let Some(coroutine) = self.coroutine().filter(|_| self.needs_drop(slot.repr)) else {
 			return Ok(());
 		};
-		let started = self.mode_has(coroutine.mode, MODE_STARTED)?;
+		let started = self.mode_has(coroutine.mode, bits)?;
 		let flag = self.alloca(Repr::Bool, "started_task")?;
 		self.builder.build_store(flag.pointer, started)?;
 		let copy = self.append_block("copy_environment_value");
@@ -1857,6 +1863,19 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			self.tasks.call_modes.get(&node),
 			Some(CallMode::Start { .. })
 		)
+	}
+
+	/// A function value converted for the call `call`, started and kept: an
+	/// adapter, a temporary of its statement the analyzer doesn't see, which
+	/// the task copies (`MODE_VIEWS`, `initial_suspend`).
+	pub(crate) fn lend_converted(&mut self, call: NodeId, value: Val<'ctx>) {
+		if matches!(value.repr, Repr::Function(_))
+			&& self.is_started_call(call)
+			&& !self.is_detached_start(call)
+			&& self.is_temporary(value)
+		{
+			self.tasks.views.insert(call);
+		}
 	}
 
 	/// The mode of a call started lazily: `MODE_VIEWS` when it lent a view.
@@ -3836,7 +3855,6 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		if !self.is_async_function_type(ty) {
 			return Ok(None);
 		}
-		let mode = self.tasks.call_modes.remove(&node);
 		let (mut params, ret, throws) = self.value_signature(ty, node)?;
 		if let Some(arity) = self.declared_arity(node) {
 			params.truncate(arity);
@@ -3864,8 +3882,10 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				continue;
 			}
 			let argument = self.function_value_argument(ty, position, *argument, *repr, node)?;
+			self.lend_converted(node, argument);
 			lowered.push(argument.value.expect("an argument").into());
 		}
+		let mode = self.tasks.call_modes.remove(&node);
 		let pointer = self.pointer_type();
 		let table = entry;
 		let entry = self.load_entry(table, 0)?;

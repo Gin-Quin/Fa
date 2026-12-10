@@ -1,0 +1,53 @@
+-- A function value converted for a started call (an adapter, a temporary of
+-- the starter's statement), direct or through a function value: the task
+-- still calls it at its first turn
+async function describe = (text: String): String => {
+	await Task.yield()
+	"{text}!"
+}
+function shout = (text: String): String => "{text}?"
+async function launch = (callback: async (text: String) => String?, text: String): String => {
+	await Task.yield()
+	(await callback(text)) ?? "-"
+}
+async function launchSync = (callback: (text: String) => String?, text: String): String => {
+	await Task.yield()
+	callback(text) ?? "-"
+}
+async function same = (callback: async (text: String) => String, text: String): String => {
+	await Task.yield()
+	await callback(text)
+}
+type Launcher = async (callback: async (text: String) => String?, text: String) => String
+async function through = (launcher: Launcher, text: String) => {
+	let launched = start launcher(describe, text)
+	let noise = ["cccccccccccccccccccccccccccccccccccccc{text}"]
+	console.log("through {noise.length} {await launched}")
+}
+export async function = () => {
+	let suffix = "s{[1, 2].length}ssssssssssssssssssssssssssssssssss"
+	async function decorate = (text: String): String => {
+		await Task.yield()
+		"{text}{suffix}"
+	}
+	let text = "e{1}eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+	let declared = start launch(describe, text)
+	let synchronous = start launchSync(shout, text)
+	let local = start launch(decorate, text)
+	let unchanged = start same(decorate, text)
+	let noise = [
+		"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa{suffix}",
+		"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb{suffix}",
+	]
+	console.log("{noise.length} {await declared}")
+	console.log(await synchronous)
+	console.log(await local)
+	console.log(await unchanged)
+	await through(launch, text)
+}
+
+-- prints: 2 e1eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee!
+-- prints: e1eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee?
+-- prints: e1eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeees2ssssssssssssssssssssssssssssssssss
+-- prints: e1eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeees2ssssssssssssssssssssssssssssssssss
+-- prints: through 1 e1eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee!

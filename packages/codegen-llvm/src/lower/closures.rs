@@ -19,7 +19,7 @@ use inkwell::values::{BasicMetadataValueEnum, FunctionValue, PointerValue};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::error::Error;
-use crate::lower::tasks::holds_block;
+use crate::lower::tasks::{MODE_STARTED, holds_block};
 use crate::lower::values::{Repr, Val};
 use crate::lower::{FAST_CALLING_CONVENTION, Lowering, Slot};
 
@@ -312,7 +312,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			let value = self.builder.build_load(self.llvm_type(repr), pointer, "")?;
 			let slot = self.captured_copy_slot(symbol, repr)?;
 			self.builder.build_store(slot.pointer, value)?;
-			self.started_copy(slot)?;
+			self.started_copy(slot, MODE_STARTED)?;
 			saved.push((symbol, self.slots.insert(symbol, slot)));
 		}
 		Ok(saved)
@@ -873,7 +873,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		if function.lambda {
 			// a local function using locals around it: its own environment
 			let (target, captures, by_reference) = (
-				function.value,
+				self.thunk_of(&function)?,
 				function.captures.clone(),
 				function.by_reference,
 			);
@@ -885,7 +885,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			let entry = self.async_value_entry(
 				&function,
 				target.as_global_value().as_pointer_value(),
-				false,
+				true,
 			)?;
 			let closure = self.make_closure_of(entry, environment, ty)?;
 			let closure = if by_reference {
@@ -923,9 +923,10 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			&& !self.signature_borrows(function.info.ty, at, function.params[at].0)
 	}
 
-	/// What a thunk gives its target: the result's storage, every argument
-	/// (a value the target changes in a slot of its own, `thunk_slot`, which
-	/// dies with the call) with its default's flag, then the other parameters.
+	/// What a thunk gives its target: a local function's environment, the
+	/// result's storage, every argument (a value the target changes in a slot
+	/// of its own, `thunk_slot`, which dies with the call) with its default's
+	/// flag, then the other parameters.
 	pub(crate) fn thunk_arguments(
 		&self,
 		builder: &inkwell::builder::Builder<'ctx>,
@@ -934,8 +935,9 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	) -> Result<Vec<BasicMetadataValueEnum<'ctx>>, Error> {
 		let returns =
 			usize::from(function.return_slot) + 2 * usize::from(function.return_collection);
-		let mut given = thunk.get_param_iter().skip(1);
-		let mut arguments: Vec<_> = given.by_ref().take(returns).map(Into::into).collect();
+		let own = usize::from(function.lambda);
+		let mut given = thunk.get_param_iter().skip(1 - own);
+		let mut arguments: Vec<_> = given.by_ref().take(own + returns).map(Into::into).collect();
 		for (index, (repr, has_default)) in function.params.iter().enumerate() {
 			let argument = given.next().expect("an argument");
 			if self.thunk_slot(function, index) {
@@ -954,7 +956,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	}
 
 	/// The thunk of a function declaration used as a value: the indirect
-	/// call convention, whose environment it ignores.
+	/// call convention, whose environment only a local function reads.
 	pub(crate) fn thunk_of(
 		&mut self,
 		function: &super::Function<'ctx>,
@@ -974,9 +976,10 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		// the indirect ABI (`indirect_type`): the result's storage, every
 		// argument, the aggregates borrowed (`borrows_parameter`), no default
 		// flags; then the target's other parameters (requirements)
+		let own = usize::from(function.lambda);
 		let mut parameters: Vec<BasicMetadataTypeEnum<'ctx>> = vec![self.pointer_type().into()];
-		parameters.extend(target_parameters.iter().take(return_parameters).copied());
-		let mut at = return_parameters;
+		let mut at = own + return_parameters;
+		parameters.extend_from_slice(&target_parameters[own..at]);
 		for (index, (repr, has_default)) in params.iter().enumerate() {
 			parameters.push(if self.signature_borrows(function.info.ty, index, *repr) {
 				self.pointer_type().into()

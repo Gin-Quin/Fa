@@ -4,6 +4,7 @@
 
 import { describe, expect, test } from "bun:test";
 
+import { FaHashMap, FaPool, FaSet, FaValuePool } from "./collections.js";
 import { FaAtomic, FaChannel, FaMutex, faUnlock } from "./concurrency.js";
 import { faEquals } from "./equality.js";
 import { FaError, IndexError } from "./errors.js";
@@ -230,4 +231,29 @@ test("shared mutexes and channels preserve Bytes as Uint8Array", () => {
 	expect(mine.value.bytes).toBeInstanceOf(Uint8Array);
 	faUnlock(mine);
 	expect(otherChannel.tryReceive()).toEqual(bytes);
+});
+
+test("the runtime's collections cross a worker with their classes and contents", () => {
+	const point = { x: 1 };
+	const message = {
+		set: new FaSet([point]),
+		map: new FaHashMap([[point, new FaSet([{ x: 2 }])]]),
+		pool: new FaPool([point]),
+		values: new FaValuePool([4, 5]),
+		plain: [new Set([1]), new Map([["a", 1]])],
+	};
+	const other = faRevive(structuredClone(faShare(message)));
+	expect(other.set).toBeInstanceOf(FaSet);
+	expect(other.set.has({ x: 1 })).toBe(true);
+	expect(other.map).toBeInstanceOf(FaHashMap);
+	expect(other.map.get({ x: 1 })).toBeInstanceOf(FaSet);
+	expect(other.map.get({ x: 1 }).has({ x: 2 })).toBe(true);
+	expect(other.pool).toBeInstanceOf(FaPool);
+	expect([...other.pool]).toEqual([point]);
+	expect(other.values).toBeInstanceOf(FaValuePool);
+	expect([...other.values]).toEqual([4, 5]);
+	expect(other.plain).toEqual([new Set([1]), new Map([["a", 1]])]);
+	// the sender's values are unchanged
+	expect(message.set).toBeInstanceOf(FaSet);
+	expect(message.pool).toBeInstanceOf(FaPool);
 });

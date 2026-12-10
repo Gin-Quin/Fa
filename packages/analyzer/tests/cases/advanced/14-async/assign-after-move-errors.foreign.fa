@@ -1,0 +1,53 @@
+-- file: main.foreign.fa
+-- design/decisions.md, "assign-after-move": a local a value was moved out of
+-- can be assigned as a whole again (then read); not a field of it, nor read
+-- before the assignment, nor assigned its own moved value
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop {self.value}")
+}
+
+function assigned = () => {
+	mutable held = Resource { value = 1 }
+	let item = held
+	held = Resource { value = 2 }
+	console.log(item.value + held.value)
+}
+
+function field = () => {
+	mutable held = Resource { value = 1 }
+	let item = held
+	held.value = 3 -- error: MEM002
+	console.log(item.value)
+}
+
+function readBefore = () => {
+	mutable held = Resource { value = 1 }
+	let item = held
+	console.log(held.value) -- error: MEM002
+	held = Resource { value = 2 }
+	console.log(item.value)
+}
+
+function branchRead = (flag: Boolean) => {
+	mutable held = Resource { value = 1 }
+	if flag {
+		let item = held
+		console.log(item.value)
+	}
+	console.log(held.value) -- error: MEM002
+	held = Resource { value = 2 }
+}
+
+function itself = () => {
+	mutable held = Resource { value = 1 }
+	let item = held
+	held = held -- error: MEM002
+	console.log(item.value)
+}
+
+assigned()
+field()
+readBefore()
+branchRead(true)
+itself()

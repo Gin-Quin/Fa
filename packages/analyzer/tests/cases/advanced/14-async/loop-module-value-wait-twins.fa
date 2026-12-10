@@ -10,6 +10,7 @@ mutable names = ["a long enough name to live on the heap", "second one, long eno
 mutable own = ["first", "second"]
 mutable queue = ["one", "three"]
 mutable cleared = Channel<Boolean> { capacity = 1 }
+mutable greetings = ["hello", "hi"]
 
 async function clearLater = () mutates names => {
 	await cleared.receive()
@@ -39,6 +40,15 @@ async function run = () mutates queue => {
 	}
 }
 
+async function startEach = () => {
+	for greeting in greetings {
+		start do {
+			await sleep(1)
+			console.log("started")
+		}
+	}
+}
+
 let second = start clearLater()
 let first = start run()
 await first
@@ -46,6 +56,13 @@ await second
 for name in own {
 	await sleep(1)
 	console.log("own {name}")
+}
+await startEach()
+for name in own {
+	start do {
+		await sleep(1)
+		console.log("started")
+	}
 }
 -- prints: copy 38
 -- prints: copy 27
@@ -56,3 +73,7 @@ for name in own {
 -- prints: popped 3
 -- prints: own first
 -- prints: own second
+-- prints: started
+-- prints: started
+-- prints: started
+-- prints: started

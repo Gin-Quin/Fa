@@ -664,6 +664,8 @@ impl Walker<'_> {
 			optional_arguments: self.body.optional_arguments,
 		};
 		let saved = std::mem::replace(&mut self.body, inner);
+		// its waits don't stop the loops around it (its writes count at the `start`)
+		self.body.flow.iterating.clear();
 		self.body.functions.push(FnCx {
 			infer_returns: true,
 			is_async: true,
@@ -1689,9 +1691,9 @@ impl Walker<'_> {
 	/// (they must be declared again).
 	pub(crate) fn forget_module_facts(&mut self, n: NodeId) {
 		// the iteration rule: no loop over what other tasks may change waits
-		let top_level = self.top_level();
-		if let Some(&collection) = self.body.flow.iterating.iter().find(|&&place| {
-			self.is_shared_place(place) && !(top_level && self.top_level_only(place))
+		let iterating = self.body.flow.iterating.clone();
+		if let Some(&collection) = iterating.iter().find(|&&place| {
+			self.is_shared_place(place) && !(self.top_level() && self.top_level_only(place))
 		}) {
 			let what = self.place_text(collection);
 			let message = format!(

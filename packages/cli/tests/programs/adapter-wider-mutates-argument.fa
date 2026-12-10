@@ -1,0 +1,63 @@
+-- A function converted to a function type with a wider `mutates` parameter
+-- (an adapter) gives the function a view of the wider object's fields,
+-- written back after the call: the caller's object keeps the change.
+use { sleep } = std.time
+
+type Lists = { text: Array<Integer>, other: Array<Integer> }
+type Named = { name: String, other: Array<Integer>, text: Array<Integer> }
+type ChangeNamed = (item: Named) => Void mutates item
+type RiskyNamed = (item: Named) => Void throws Failure mutates item
+type LaterNamed = async (item: Named) => Void mutates item
+type Failure = Errors { Broken }
+
+function change = (item: Lists) mutates item => {
+	item.text = [7, 8]
+}
+
+function apply = (callback: ChangeNamed, target: Named) mutates target => {
+	callback(target)
+}
+
+function tryIt = (callback: RiskyNamed, target: Named) mutates target => {
+	callback(target) catch _failure => console.log("caught")
+}
+
+async function awaitIt = (callback: LaterNamed, target: Named) mutates target => {
+	await callback(target)
+}
+
+async function later = (item: Lists) mutates item => {
+	await sleep(1)
+	item.other = [9, 9]
+}
+
+mutable named = Named { name = "named", other = [2], text = [1] }
+apply(change, named)
+console.log("parameter", named.text.length, named.name)
+
+apply((item: Lists) mutates item => { item.other = [1, 2, 3] }, named)
+console.log("lambda", named.other.length, named.text.length)
+
+function outer = () => {
+	mutable local = Named { name = "local", other = [], text = [] }
+	apply(change, local)
+	tryIt(change, local)
+	console.log("local", local.text.length, local.name)
+}
+outer()
+
+named.text = []
+tryIt(change, named)
+console.log("throws type", named.text.length)
+await awaitIt(later, named)
+console.log("awaited", named.other.length, named.name)
+named.text = []
+await awaitIt(change, named)
+console.log("as async", named.text.length)
+
+-- prints: parameter 2 named
+-- prints: lambda 3 2
+-- prints: local 2 local
+-- prints: throws type 2
+-- prints: awaited 2 named
+-- prints: as async 2

@@ -1438,7 +1438,10 @@ impl Pass {
 		arguments: &[Argument],
 		cx: VisitCx,
 	) -> Option<Vec<Option<ReactivePlace>>> {
-		let named = syntax::callee_name(&w.tree, callee);
+		let named = match w.view(callee) {
+			View::Access { members, .. } => members.last()?,
+			_ => callee,
+		};
 		let (module, declaration) = w.s.external_node(w.a.resolution(named))?;
 		// a function declaration, not a value of a function type
 		w.s.interface(module)?.parameters.get(&declaration)?;

@@ -154,6 +154,8 @@ for word in words {
 
 Since `getOrInsert` returns a reference, it is bound with `use`: `let` would copy the value, and the map would not be updated. The compiler knows the key of this reference: it is the key passed to `getOrInsert`.
 
+The default value is an ordinary argument: it is evaluated even when the key is there, and then dropped, as a value removed from the map is (its `destroy` runs, its task is cancelled).
+
 ## Keys
 
 Any type with a well-defined equality can be a key: numbers, strings, booleans, enumerations, tuples and objects. Keys are compared with `==`, which is a deep structural equality. A type that contains a function, a task, an iterator, a reference or a [thread-safe](/advanced/concurrency#thread-safety-and-synchronization) handle has no `==`, so it can't be a key, nor a value of a [set](/collections/sets).

@@ -313,8 +313,11 @@ impl Generator<'_> {
 				js::call(helper, &all(&values))
 			}
 			"Map#getOrInsert" => {
+				// the value it doesn't keep is dropped (resources.rs)
 				let helper = self.helper("faMapGetOrInsert");
-				js::call(helper, &all(&values))
+				let mut all = all(&values);
+				all.extend(self.removed_entry_drop(n));
+				js::call(helper, &all)
 			}
 			"Set#deleteWhere" | "Map#deleteWhere" => {
 				let helper = self.helper("faDeleteWhere");

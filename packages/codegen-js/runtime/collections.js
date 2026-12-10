@@ -1052,15 +1052,18 @@ export function faMapIndex(map, key, format = faFormat) {
 // @fa-helper faMapGetOrInsert
 /**
  * `map.getOrInsert(key, value)`: the value of the key, after inserting
- * `value` when the key is absent.
+ * `value` when the key is absent; else `value` is dropped (`drop`, for
+ * values holding a resource or a task).
  * @template K, V
  * @param {Map<K, V> | FaHashMap<K, V>} map
  * @param {K} key
  * @param {V} value
+ * @param {(value: V) => void} [drop]
  * @returns {V}
  */
-export function faMapGetOrInsert(map, key, value) {
+export function faMapGetOrInsert(map, key, value, drop) {
 	if (map.has(key)) {
+		drop?.(value);
 		return /** @type {V} */ (map.get(key));
 	}
 	map.set(key, value);

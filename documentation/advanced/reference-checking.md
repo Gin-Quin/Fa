@@ -299,6 +299,21 @@ changeWith(() => { console.log(before) }, named) -- the value as it was
 changeWith((item) => { console.log(item.text.length) }, named) -- the changed value
 ```
 
+A function read from storage is code the checker can't see: a value whose type holds a function, other than a declared function, a function literal, or a `let` or `derived` value of the same file (which stand for what their initializer names), may use any place, whether it is a `mutable` value, a parameter, a loop item or a field. So a call that runs one, or is given one for a parameter whose type holds a function, can change through its arguments only places proved local, a value of the function or a parameter: change a local copy, then assign it back after the call.
+
+```fa
+function runAll = () mutates named => {
+	for handler in handlers {
+		changeWith(handler, named) -- error: `handler` may use `named`
+	}
+	mutable changed = named
+	for handler in handlers {
+		changeWith(handler, changed) -- valid: `changed` is local
+	}
+	named = changed
+}
+```
+
 A module-level [`state`](/advanced/reactivity) value is a module-level value here, and a callee that reads a `derived` value reads the `state` values it reads: `run(() => names.clear())` is an error when `run` reads `names`, or a `derived` value computed from `names`. A `derived` value given as an argument counts as the `state` values it reads too: `walk(long)` is an error when `walk` changes `names`. The same holds for a `derived` value declared in a function, over the `state` values of that function it reads: `walk(short, values)` is an error when `walk` changes its second parameter while it reads its first, and so is a local function reading `short` given a function that changes `values`.
 
 `use` aliases can alias each other freely: only the arguments of a call are constrained. Inside the callee, two parameters are distinct roots, except for the declared overlaps above.
@@ -338,7 +353,7 @@ show(rows[0], position) -- valid: the operation is computed first
 
 ## Tasks
 
-`start f(...)` applies the effects of `f` (and `start do { … }` the effects of its block) to the caller's references at the `start`: the references they invalidate are invalidated there. Until the task ends (it is awaited, cancelled, or its scope ends), the places it reads can't be modified and the places it modifies can't be used, as [tasks and references](/advanced/concurrency#tasks-and-references) explains. The task of a function declared in a block reads what the function captures, as a `start do` block reads what it captures; a detached one makes the function escape: it copies what it captures where it is declared, so it can't capture a reference (`CONC017`: keep the task and await it, or copy the data with `let` before the `start`); a detached block copies what it captures at the `start`, so it can't capture a reference to a value it doesn't copy (`CONC017`), and neither can write a captured name (`REF021`). A task value can't leave the scope of what it uses: the value of a block, a returned value or a value stored into something that lives longer is `CONC018`; the call of a function that returns a task using its parameters uses its arguments until the task ends, as a `start` written there would.
+`start f(...)` applies the effects of `f` (and `start do { … }` the effects of its block) to the caller's references at the `start`: the references they invalidate are invalidated there. Until the task ends (it is awaited, cancelled, or its scope ends), the places it reads can't be modified and the places it modifies can't be used, as [tasks and references](/advanced/concurrency#tasks-and-references) explains. The task of a function declared in a block reads what the function captures, as a `start do` block reads what it captures; a detached one makes the function escape: it copies what it captures where it is declared, so it can't capture a reference (`CONC017`: keep the task and await it, or copy the data with `let` before the `start`); a detached block copies what it captures at the `start`, so it can't capture a reference to a value it doesn't copy (`CONC017`), and neither can write a captured name (`REF021`); a detached call can't be given an argument for a reference parameter (`CONC017`). A task value can't leave the scope of what it uses: the value of a block, a returned value or a value stored into something that lives longer is `CONC018`; the call of a function that returns a task using its parameters uses its arguments until the task ends, as a `start` written there would.
 
 ## Worked examples
 

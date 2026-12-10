@@ -46,7 +46,9 @@ function declaredPasses = (action: Clearing, depth: Integer): Void mutates third
 	if depth > 0 {
 		declaredPasses((lists) => { lists.other.clear() }, depth - 1)
 	}
-	action(third)
+	mutable changed = third
+	action(changed)
+	third = changed
 }
 function walk = (action: Plain, depth: Integer): Void => {
 	if depth > 0 {

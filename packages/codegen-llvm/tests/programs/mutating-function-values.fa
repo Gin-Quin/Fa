@@ -21,9 +21,13 @@ applyTwice(rename, p)
 console.log(p.name, p.score)
 mutable team = [Player { name = "B", score = 1 }]
 let actions: Array<Reset> = [addBonus, rename]
-for action in actions {
-	action(team[0])
+-- a function read from storage runs on a parameter, not on `team[0]`
+function applyAll = (player: Player) mutates player => {
+	for action in actions {
+		action(player)
+	}
 }
+applyAll(team[0])
 console.log(team[0].name, team[0].score)
 -- prints: 10
 -- prints: A!! 30

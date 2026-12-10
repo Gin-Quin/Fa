@@ -1545,8 +1545,10 @@ impl Generator<'_> {
 		match path {
 			"Map#getOrInsert" => {
 				let helper = self.helper("faMapGetOrInsert");
+				let drop = self.removed_entry_drop(node);
+				let drop = drop.map(|drop| format!(", {drop}")).unwrap_or_default();
 				self.out.line(format!(
-					"{helper}({}, {}, {});",
+					"{helper}({}, {}, {}{drop});",
 					receiver.text,
 					key.text,
 					values.get(1)?.text

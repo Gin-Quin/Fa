@@ -1,0 +1,55 @@
+-- A detached `start` given `use` references (a string, a record, a number,
+-- an array) as plain parameters: the task owns copies, the starter its own
+type Label = { name: String, rank: Integer }
+async function readText = (item: String) => {
+	await Task.yield()
+	console.log("text {item}")
+}
+async function readLabel = (label: Label) => {
+	await Task.yield()
+	console.log("label {label.name} {label.rank}")
+}
+async function readNumber = (number: Integer) => {
+	await Task.yield()
+	console.log("number {number}")
+}
+async function readRow = (row: Array<Integer>) => {
+	await Task.yield()
+	console.log("row {row.length} {row.get(0) ?? 0}")
+}
+-- the starter changes and drops its values after the start, then returns
+function launch = () => {
+	mutable labels: GrowingPool<Label> = []
+	use label = labels.add(Label { name = "l{2}llllllllllllllllllllllllllllll", rank = 2 })
+	start readLabel(label)
+	label.rank = 10
+	mutable rows: Array<Array<Integer>> = [[7, 8, 9]]
+	use row = rows[0]
+	start readRow(row)
+	rows.clear()
+	console.log("launched {labels.size} {rows.length}")
+}
+export async function = () => {
+	mutable texts: GrowingPool<String> = []
+	use text = texts.add("t{1}tttttttttttttttttttttttttttttttttttt")
+	start readText(text)
+	mutable numbers: GrowingPool<Integer> = []
+	use number = numbers.add(3)
+	start readNumber(number)
+	await Task.yield()
+	await Task.yield()
+	console.log("end {texts.size} {numbers.size}")
+	launch()
+	mutable filler: GrowingPool<Integer> = []
+	filler.add(99)
+	await Task.yield()
+	await Task.yield()
+	console.log("filler {filler.size}")
+}
+-- prints: text t1tttttttttttttttttttttttttttttttttttt
+-- prints: number 3
+-- prints: end 1 1
+-- prints: launched 1 0
+-- prints: label l2llllllllllllllllllllllllllllll 2
+-- prints: row 3 7
+-- prints: filler 1

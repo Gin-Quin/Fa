@@ -2294,7 +2294,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				None if matches!(self.node_repr(target)?, Repr::Map(_)) => {
 					let map = self.expr(target)?;
 					let key = self.expr(index)?;
-					self.table_place(node, map, key)
+					Ok(self.table_place(node, map, key)?.0)
 				}
 				None => self.index_place(node, target, index),
 			},

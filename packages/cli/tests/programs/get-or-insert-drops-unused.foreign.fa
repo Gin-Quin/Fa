@@ -1,0 +1,38 @@
+-- design/decisions.md, "map-value-drops": the value given to `getOrInsert`
+-- for a key the map holds is evaluated, then destroyed (its task
+-- cancelled); every engine
+use { sleep } = std.time
+
+type Holder = {
+	name: String
+	function destroy = (self) => console.log("destroy {self.name}")
+}
+
+async function work = (name: String) => {
+	await sleep(20)
+	console.log("{name} ends")
+}
+
+mutable holders: Map<String, Holder> = [("a", Holder { name = "kept" })]
+use kept = holders.getOrInsert("a", Holder { name = "unused" }) -- prints: destroy unused
+console.log(kept.name) -- prints: kept
+holders.getOrInsert("a", Holder { name = "discarded" }) -- prints: destroy discarded
+holders.getOrInsert("b", Holder { name = "inserted" })
+-- a moved local, given up whether the map keeps it or not
+let spare = Holder { name = "spare" }
+holders.getOrInsert("a", spare) -- prints: destroy spare
+-- a value read from a place is copied, the place keeps its own
+mutable texts: Map<String, String> = [("a", "first")]
+let text = "second {holders.size}"
+texts.getOrInsert("a", text)
+console.log(text) -- prints: second 2
+console.log("size {holders.size}") -- prints: size 2
+holders.clear() -- prints: destroy kept
+-- prints: destroy inserted
+
+mutable named: Map<String, Task<Void>> = []
+named["a"] = start work("first")
+await sleep(1)
+named.getOrInsert("a", start work("unused"))
+await sleep(60) -- prints: first ends
+console.log("slept {named.size}") -- prints: slept 1

@@ -1634,7 +1634,11 @@ function map_key_before_value_mutation = (): Integer => {
 	})]
 	m.get([1, 2]) ?? 0
 }
-mutable readers: GrowingArray<() => Integer> = []
+-- a local: a module-level value holding functions would be unknown code
+function escaping_readers = (): Integer => {
+	mutable readers: GrowingArray<() => Integer> = []
+	move_after_escaping_lambda(readers).length
+}
 console.log(
 	move_rec().label,
 	keep_rec()[0].label,
@@ -1645,7 +1649,7 @@ console.log(
 	move_bytes_to_array().length,
 	keep_bytes_to_array()[1].length,
 	move_pattern_binding().length,
-	move_after_escaping_lambda(readers).length,
+	escaping_readers(),
 	keep_direct_alias_capture(),
 	move_unstored_fallback(true),
 	try move_scalar_earlier_arg(),

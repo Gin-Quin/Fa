@@ -1,0 +1,49 @@
+-- A started local function's environment (its captures, or the copy an
+-- escaping one gives a started call): the task keeps its own copies, and
+-- its starter releases the environment, detached or kept
+type Show = (Integer) => String
+function detached = (values: Array<String>) mutates values => {
+	let value = values.get(0) ?? "none"
+	async function show = () => console.log("detached {value}")
+	start show()
+	values.clear()
+}
+async function kept = (tag: String): Show => {
+	mutable text = "{tag}!"
+	function plain = (item: Integer): String => "{text}{item}"
+	function generic = <Item>(item: Item): String => "{text}{item}"
+	text = "late"
+	let other = start plain(4)
+	let another = start generic("g")
+	console.log("kept {await other} {await another}")
+	plain
+}
+-- awaited at once (review 1): the task reads its environment until then
+type Later = async (Integer) => String
+async function immediate = (tag: String): Later => {
+	let text = "{tag}!"
+	async function later = (item: Integer): String => {
+		await Task.yield()
+		let filler = "z{item}zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"
+		let inner = if item > 0 { await start later(item - 1) } else { "" }
+		"{text}{item} {filler.length}/{inner}"
+	}
+	console.log("immediate {await start later(1)}")
+	later
+}
+export async function = () => {
+	mutable names = ["n{1}nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"]
+	detached(names)
+	let show = await kept("x{2}xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx")
+	console.log(show(5))
+	await Task.yield()
+	console.log("end {names.length}")
+	let later = await immediate("i{3}iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii")
+	console.log(await later(0))
+}
+-- prints: detached n1nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn
+-- prints: kept x2xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx!4 lateg
+-- prints: x2xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx!5
+-- prints: end 0
+-- prints: immediate i3iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii!1 40/i3iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii!0 40/
+-- prints: i3iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii!0 40/

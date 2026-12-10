@@ -15,7 +15,7 @@ async function started = () => {
 	value = 30
 	start show()
 	value = 40
-	await sleep(6)
+	await sleep(100)
 }
 -- an async function called by a started one
 async function chain = () => {
@@ -28,7 +28,7 @@ async function chain = () => {
 	value = 2
 	start show()
 	value = 3
-	await sleep(5)
+	await sleep(100)
 }
 await started()
 await chain()

@@ -12,7 +12,7 @@ async function escaping = () => {
 		console.log("holder {holder.callback()}")
 	}
 	value = 3
-	await sleep(6)
+	await sleep(100)
 }
 -- a lambda in an array, calling a local function only
 function lambda = () => {

@@ -2746,6 +2746,7 @@ self.block(statements)
 		let array = self.temp();
 		let mut statements = Vec::new();
 		let mut values = Vec::new();
+		let mut taken_back = Vec::new();
 		for &item in items {
 			let (spread, value) = match syntax::view(self.tree, item) {
 				View::Spread(value) => (true, value),
@@ -2761,7 +2762,7 @@ self.block(statements)
 			values.push((if spread { Item::Spread } else { Item::One })(local));
 			let first = vec![self.push(Expr::Const(Value::int(0)))];
 			let taken = self.push(Expr::Mutate("Array#take", whole(array), first));
-			writes.push(if spread {
+			taken_back.push(if spread {
 				let index = self.temp();
 				let at = vec![Step::Index(self.push(Expr::Local(index)))];
 				Expr::For {
@@ -2775,6 +2776,12 @@ self.block(statements)
 				Expr::Assign(whole(slot), taken)
 			});
 		}
+		// only after a call: an argument that throws leaves the array unset
+		taken_back.push(Expr::Let(array, self.push(Expr::none())));
+		let (value, none) = (self.push(Expr::Local(array)), self.push(Expr::none()));
+		let set = self.push(Expr::Equals(value, none, true));
+		let taken_back = self.block(taken_back);
+		writes.push(Expr::If(set, self.push(taken_back), None));
 		statements.push(Expr::Let(array, self.push(Expr::Array(values))));
 		statements.push(Expr::Borrow(whole(array), false));
 		let block = self.block(statements);

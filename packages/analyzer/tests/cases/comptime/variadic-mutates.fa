@@ -83,3 +83,32 @@ function picked = (): String throws IndexError => {
 }
 static pickedValue = @picked()
 console.log(pickedValue, picked() catch _ => "failed") -- prints: 50 2 50 2
+
+-- an argument that throws: the callee is never called, nothing is written
+-- back (nor a previous round's items)
+function label = (fail: Boolean): String throws Stop => {
+	if fail {
+		throw Stop.stopped
+	}
+	"ok"
+}
+function labelled = (_name: String, ...values: Counter): Integer mutates values => {
+	for value in values {
+		value.count += 1
+	}
+	values.length
+}
+function failingArguments = (): String => {
+	mutable first = Counter { count = 1 }
+	mutable list = [Counter { count = 10 }]
+	mutable round = 0
+	mutable total = 0
+	while round < 2 {
+		total += labelled(label(round == 1), first) catch _ => 100
+		total += bump(first, list[round]) catch _ => 1000
+		round += 1
+	}
+	"{total}: {first.count} {list[0].count}"
+}
+static failingValue = @failingArguments()
+console.log(failingValue, failingArguments()) -- prints: 1103: 3 11 1103: 3 11

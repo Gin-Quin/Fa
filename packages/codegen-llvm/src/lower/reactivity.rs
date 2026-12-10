@@ -510,7 +510,11 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	/// returning or by an error, when the program has `watch` blocks.
 	pub(crate) fn flush_watches(&mut self) -> Result<(), Error> {
 		let watches = |analysis: &fa_analyzer::analysis::Analysis| !analysis.watches.is_empty();
-		let any = watches(self.analysis) || self.other_files.values().any(|state| watches(state.analysis));
+		let any = watches(self.analysis)
+			|| self
+				.other_files
+				.values()
+				.any(|state| watches(state.analysis));
 		if any && !self.terminated_block() {
 			self.call_runtime("fa_reactive_flush", &[])?;
 		}

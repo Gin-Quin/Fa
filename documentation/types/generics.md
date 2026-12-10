@@ -131,6 +131,8 @@ function describeAll = <Item: { describe: (self) => String }>(items: Array<Item>
 
 Any type with a `describe` method returning a `String` is accepted, and `item.describe()` calls the method of the actual type: this is how Fa gets polymorphism without traits or interfaces. This includes the types with `#private` fields: they are distinct from every other type, but they satisfy an object constraint through their public fields and methods.
 
+A type that requires a method is a constraint only, not the type of a value: it is written as the constraint of a generic parameter (`<Item: Named>`), as the right side of a `type` alias, or spread into another object type, and a required method is called only on a value whose type is a generic parameter it constrains. Written anywhere else (a parameter, a variable, a return, a field, an element, an optional or a member of a union) it is an error (`GN019`): write `<Item: Named>` and `Item` there. A value that must carry its own function has a function field instead, `{ name: () => String }`.
+
 ### Copy conditions
 
 Generic code is checked once with symbolic type parameters; storing or copying a parameter adds a semantic copy condition, checked at each instantiation and carried through imports, wrappers and permitted callbacks. No `Copyable` annotation is needed:

@@ -1040,7 +1040,7 @@ fn a_package_runs_its_tests() {
 		concat!(
 			"✓ increments\n",
 			"✓ starts again from zero\n",
-			"✓ runs the watch blocks after each statement\n",
+			"✓ runs the watch blocks when the test waits\n",
 			"✓ counts a visit\n",
 			"✓ fresh values\n",
 			"✗ fails (library/visits.test.fa:9)\n",
@@ -1089,7 +1089,7 @@ fn a_package_runs_its_tests_natively() {
 		concat!(
 			"✓ increments\n",
 			"✓ starts again from zero\n",
-			"✓ runs the watch blocks after each statement\n",
+			"✓ runs the watch blocks when the test waits\n",
 			"✓ counts a visit\n",
 			"✓ fresh values\n",
 			"✗ fails (library/visits.test.fa:9)\n",

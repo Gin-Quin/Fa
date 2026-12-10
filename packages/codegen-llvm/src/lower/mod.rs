@@ -2688,7 +2688,6 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 			} else {
 				self.end_statement(mark, None)?;
 			}
-			self.flush_after(statement)?;
 		}
 		self.end_scope(scope, Some(last))?;
 		Ok(if want { last } else { Val::void() })

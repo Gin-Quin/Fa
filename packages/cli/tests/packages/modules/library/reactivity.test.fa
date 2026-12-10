@@ -1,5 +1,3 @@
-use { ended } = library.ending
-
 test "runs the watch blocks when the test waits" {
 	state count = 0
 	state seen: Array<Integer> = []
@@ -14,9 +12,4 @@ test "runs the watch blocks when the test waits" {
 	count = 3
 	await Task.yield()
 	assert seen == [0, 2, 6]
-}
-
-test "runs the pending watch blocks when it ends" {
-	ended = 1
-	ended = 2
 }

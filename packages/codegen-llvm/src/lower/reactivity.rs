@@ -5,7 +5,7 @@
 //!
 //! Values stay plain; only the places the analysis lists are instrumented
 //! (`Analysis::reactive_reads`, `reactive_writes`, `reactive_args`,
-//! `flush_after`, `watches`).
+//! `watches`).
 //!
 //! - A `state` value has a source (`FaSource *`) in a slot of its own: a
 //!   global at the top level of the module, an alloca in a function. A
@@ -18,8 +18,8 @@
 //!   holding pointers to them, or copies of the `mutable` ones, made when the
 //!   observer is declared. A derived value keeps its value in a block of
 //!   the observer; reading it is `fa_derived_read`.
-//! - After a statement of the outermost running code that may write a
-//!   reactive place, `fa_reactive_flush()` runs the pending watch blocks.
+//! - `fa_reactive_flush()` runs the pending watch blocks before each wait
+//!   (tasks.rs) and when the entry code, a test or a task ends.
 //! - A `watch` outside the top level of the module is disposed at the end of
 //!   its block (a cleanup of the block); `subscription.stop()` disposes it.
 //! - A function given reactive places (D24) is one function: its callers set
@@ -506,10 +506,12 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		Ok(result)
 	}
 
-	/// `fa_reactive_flush()` after a statement of the outermost running code
-	/// that may write a reactive place.
-	pub(crate) fn flush_after(&mut self, statement: NodeId) -> Result<(), Error> {
-		if self.analysis.flush_after.contains(&statement) && !self.terminated_block() {
+	/// `fa_reactive_flush()` where the entry code or a test ends, by
+	/// returning or by an error, when the program has `watch` blocks.
+	pub(crate) fn flush_watches(&mut self) -> Result<(), Error> {
+		let watches = |analysis: &fa_analyzer::analysis::Analysis| !analysis.watches.is_empty();
+		let any = watches(self.analysis) || self.other_files.values().any(|state| watches(state.analysis));
+		if any && !self.terminated_block() {
 			self.call_runtime("fa_reactive_flush", &[])?;
 		}
 		Ok(())
@@ -1112,12 +1114,14 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		Ok(Val::void())
 	}
 
-	/// The sources and observers of the program, released at its end. The
-	/// `watch` blocks its outermost scope still holds (in an array, a field)
-	/// live as long as the program, as a module-level `watch` statement does.
+	/// The sources and observers of the program, released at its end, after
+	/// the pending `watch` blocks ran. The `watch` blocks its outermost scope
+	/// still holds (in an array, a field) live as long as the program, as a
+	/// module-level `watch` statement does.
 	pub(crate) fn release_reactivity(&mut self) -> Result<(), Error> {
 		(self.cleanups.borrow_mut())
 			.retain(|entry| !matches!(entry, super::ownership::Cleanup::Dispose(_)));
+		self.flush_watches()?;
 		if self.program_uses_reactivity() && !self.terminated_block() {
 			self.call_runtime("fa_reactive_release", &[])?;
 		}

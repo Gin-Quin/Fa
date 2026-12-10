@@ -1,8 +1,9 @@
 -- The iteration rule across a wait: a loop over a module-level value that can
 -- change can't wait in its body, another task may change the value meanwhile
 -- (`REF012` at the `await`), nor at the top level over another file's value
--- or a value a function of the file names; the twins run in
--- `loop-module-value-wait-twins.fa`.
+-- or a value a function of the file names; the back-edge of another loop
+-- forgets a narrowing and a reference of a module-level value; the twins run
+-- in `loop-module-value-wait-twins.fa`.
 -- file: main.fa
 use { sleep } = std.time
 use { names } = store
@@ -16,6 +17,7 @@ type Roster = {
 
 mutable roster = Roster { members = ["first", "second"] }
 state visible = ["first", "second"]
+mutable limit: Integer? = 2
 
 async function clearLater = () mutates local, roster => {
 	await sleep(1)
@@ -40,6 +42,17 @@ async function run = () mutates shown => {
 	for name in visible {
 		await sleep(5) -- error: REF012
 		shown += name.length
+	}
+}
+
+async function forgotten = () => {
+	await sleep(1)
+	use list = local
+	if limit is Integer {
+		for index in 0..2 {
+			console.log("{limit + index}") -- error: E-OPT-1
+			console.log("{list.length}") -- error: REF002
+		}
 	}
 }
 

@@ -10,7 +10,8 @@ watch {
 }
 watch { console.log("count {count} {names.length}") }
 export async function = () => {
-	for name in names { -- error: REF012 (also at the back-edge: design/todo.md)
+	-- the loop keeps the thread: its back-edge flushes nothing (design/decisions.md)
+	for name in names {
 		console.log("name {name.length}")
 		stop = true
 		await std.time.sleep(1) -- error: REF012

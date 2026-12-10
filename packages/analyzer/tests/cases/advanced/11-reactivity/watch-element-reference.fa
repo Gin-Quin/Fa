@@ -12,7 +12,6 @@ watch {
 }
 names = ["replaced"]
 tick = 1
--- prints:
--- tick 0 head first kept kept
--- tick 0 head replaced kept kept
--- tick 1 head replaced kept kept
+-- prints: tick 0 head first kept kept
+-- prints: tick 0 head replaced kept kept
+-- prints: tick 1 head replaced kept kept

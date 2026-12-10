@@ -222,6 +222,8 @@ addBonus(bob) -- bob.score is now 10
 addBonus(Player { name = "Cleo", score = 0 }) -- error: the mutation of a temporary value would be lost
 ```
 
+A literal is a temporary value whatever it builds: an object, an array, a set or a map, also when it is spread into a variadic parameter (`...[player]`).
+
 A mutation is declared with the precision you need:
 
 - the whole parameter: `mutates player`,

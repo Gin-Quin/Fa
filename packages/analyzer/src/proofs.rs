@@ -340,20 +340,11 @@ impl<'a> ProofFile<'a> {
 			.collect()
 	}
 
-	/// The `function` node a parameter belongs to.
+	/// The `function` node a parameter belongs to (`None`: a lambda's or an
+	/// exported function's).
 	pub(crate) fn function_of_param(&self, symbol: SymbolId) -> Option<NodeId> {
-		let mut at = self.analysis.symbols.symbol(symbol).decl_node.index();
-		loop {
-			let parent = *self.parents.get(at)?;
-			if parent == usize::MAX {
-				return None;
-			}
-			match self.view(NodeId::new(parent)) {
-				View::Function { .. } => return Some(NodeId::new(parent)),
-				View::Lambda { .. } | View::Parameters { .. } => at = parent,
-				_ => return None,
-			}
-		}
+		let function = self.analysis.param_function(symbol)?;
+		matches!(self.view(function), View::Function { .. }).then_some(function)
 	}
 }
 

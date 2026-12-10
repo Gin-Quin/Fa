@@ -670,6 +670,9 @@ pub struct Analysis {
 	/// Every function declaration and lambda node (both keys for a
 	/// declaration whose value is a lambda).
 	pub functions: FxHashMap<NodeId, FnInfo>,
+	/// The function of each parameter (`self` included): read by
+	/// [`Analysis::param_function`].
+	pub param_functions: FxHashMap<SymbolId, NodeId>,
 	/// Generic type owning a method/associated function, separate from its own binders.
 	pub function_owners: FxHashMap<NodeId, NodeId>,
 	/// Written owner applications at accesses of methods/associated functions.
@@ -1813,6 +1816,7 @@ impl Analysis {
 			instantiation_origins: FxHashMap::default(),
 			written_types: FxHashMap::default(),
 			functions: FxHashMap::default(),
+			param_functions: FxHashMap::default(),
 			function_owners: FxHashMap::default(),
 			method_instantiations: FxHashMap::default(),
 			calls: FxHashMap::default(),
@@ -2100,6 +2104,12 @@ impl Analysis {
 	/// The information of a function declaration or lambda node.
 	pub fn function(&self, node: NodeId) -> Option<&FnInfo> {
 		self.functions.get(&node)
+	}
+
+	/// The function a parameter (`self` included) belongs to: its
+	/// declaration, the node [`Callee::Function`] names, or its lambda.
+	pub fn param_function(&self, symbol: SymbolId) -> Option<NodeId> {
+		self.param_functions.get(&symbol).copied()
 	}
 
 	/// The local functions `root` (a detached block, an escaping function's

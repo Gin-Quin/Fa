@@ -759,6 +759,10 @@ impl Walker<'_> {
 				captures: Vec::new(),
 				generics: Vec::new(),
 			};
+			let function = owner.declaration.unwrap_or(lambda);
+			for param in &info.params {
+				self.a.param_functions.insert(param.symbol, function);
+			}
 			if let Some(declaration) = owner.declaration {
 				self.a.functions.insert(declaration, info.clone());
 			}

@@ -11,6 +11,7 @@ mod foreign_targets;
 mod forms;
 mod held_operands;
 mod optional_chains;
+mod param_functions;
 mod pipeline;
 mod record_sizes;
 mod string_constants;

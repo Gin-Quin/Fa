@@ -1359,7 +1359,7 @@ impl Pass {
 				let mut places: Vec<Option<ReactivePlace>> = Vec::new();
 				for (index, argument) in info.arguments.iter().enumerate() {
 					let param = summary.params.get(index).copied();
-					let passed = param.is_some_and(|param| !is_copied(w, declaration, param));
+					let passed = param.is_some_and(|param| !is_copied(w, param));
 					let chain = self.argument_chain(w, argument, passed, cx);
 					let Some(chain) = chain else {
 						places.push(None);
@@ -1652,8 +1652,8 @@ impl Pass {
 			SymbolKind::Parameter { .. } | SymbolKind::SelfParameter
 				if cx
 					.function
-					.and_then(|function| param_function(w, function, symbol))
-					.is_some_and(|function| !is_copied(w, function, symbol)) =>
+					.is_some_and(|function| sees_param(w, function, symbol))
+					&& !is_copied(w, symbol) =>
 			{
 				ReactiveRoot::Param(symbol)
 			}
@@ -1865,7 +1865,9 @@ fn merge_outside(effects: &mut Effects, callee: &Effects) {
 fn root_of(w: &Walker<'_>, symbol: SymbolId, cx: VisitCx) -> SRoot {
 	match w.a.symbols.symbol(symbol).kind {
 		SymbolKind::Parameter { .. } | SymbolKind::SelfParameter
-			if is_param_of(w, cx.function, symbol) =>
+			if cx
+				.function
+				.is_some_and(|function| w.a.param_function(symbol) == Some(function)) =>
 		{
 			SRoot::Param(symbol)
 		}
@@ -1873,50 +1875,23 @@ fn root_of(w: &Walker<'_>, symbol: SymbolId, cx: VisitCx) -> SRoot {
 	}
 }
 
-/// Whether a parameter of `function` receives a copy: its type is flat and
-/// it isn't declared `mutates` (which receives the place).
-fn is_copied(w: &Walker<'_>, function: NodeId, symbol: SymbolId) -> bool {
+/// Whether a parameter receives a copy: its type is flat and it isn't
+/// declared `mutates` (which receives the place).
+fn is_copied(w: &Walker<'_>, symbol: SymbolId) -> bool {
 	let ty = w.a.symbols.symbol(symbol).ty;
-	if ty.is_unset() {
-		return true;
-	}
-	if !w.s.types.flags(ty).contains(TypeFlags::FLAT) {
-		return false;
-	}
-	let mutated = w.a.function(function).and_then(|info| {
-		let index = info
-			.params
-			.iter()
-			.position(|param| param.symbol == symbol)?;
-		Some(w.s.types.param_mutated(w.s.types.sig(info.sig?), index))
-	});
-	mutated != Some(true)
+	ty.is_unset()
+		|| (w.s.types.flags(ty).contains(TypeFlags::FLAT)
+			&& !copies::is_mutated_param(&w.a, &w.s.types, symbol))
 }
 
-/// The function whose parameter `symbol` is, seen from `function`: itself,
-/// or a function around it whose parameter it borrows (a local function
-/// that doesn't escape, `FnInfo::captures`).
-fn param_function(w: &Walker<'_>, function: NodeId, symbol: SymbolId) -> Option<NodeId> {
-	let info = w.a.function(function)?;
-	if info.params.iter().any(|param| param.symbol == symbol) {
-		return Some(function);
-	}
-	if w.a.escapes.contains(&info.lambda) || !info.captures.contains(&symbol) {
-		return None;
-	}
-	// the scope of its parameters opens at its lambda, or at its block body
-	let owner = w.a.symbols.scope(w.a.symbols.symbol(symbol).scope).owner;
-	[Some(owner), w.parent(owner)]
-		.into_iter()
-		.flatten()
-		.find(|&node| w.a.function(node).is_some())
-}
-
-/// Whether `symbol` is a parameter of `function`.
-fn is_param_of(w: &Walker<'_>, function: Option<NodeId>, symbol: SymbolId) -> bool {
-	function
-		.and_then(|function| w.a.function(function))
-		.is_some_and(|info| info.params.iter().any(|param| param.symbol == symbol))
+/// Whether the parameter `symbol` is seen from `function`: its own, or one
+/// of a function around it that it borrows (a local function that doesn't
+/// escape, `FnInfo::captures`).
+fn sees_param(w: &Walker<'_>, function: NodeId, symbol: SymbolId) -> bool {
+	w.a.param_function(symbol) == Some(function)
+		|| w.a.function(function).is_some_and(|info| {
+			!w.a.escapes.contains(&info.lambda) && info.captures.contains(&symbol)
+		})
 }
 
 /// Whether the relation sides below a path are sources: the path is

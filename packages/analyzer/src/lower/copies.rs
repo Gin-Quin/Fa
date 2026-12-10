@@ -296,19 +296,9 @@ pub fn is_mutable_place(analysis: &Analysis, root: SymbolId) -> bool {
 /// Whether `symbol` is a parameter its function declares `mutates`: the
 /// place it was given may change while the function runs.
 pub fn is_mutated_param(analysis: &Analysis, types: &TypeStore, symbol: SymbolId) -> bool {
-	let data = analysis.symbols.symbol(symbol);
-	if !matches!(
-		data.kind,
-		SymbolKind::Parameter { .. } | SymbolKind::SelfParameter
-	) {
-		return false;
-	}
-	// its function's parameter scope (a scan: the scope's owner may be the
-	// function's body, whose function only the tree's parents give)
 	let Some(info) = analysis
-		.functions
-		.values()
-		.find(|info| info.scope == data.scope)
+		.param_function(symbol)
+		.and_then(|function| analysis.function(function))
 	else {
 		return false;
 	};

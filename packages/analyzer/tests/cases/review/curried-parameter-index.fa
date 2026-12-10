@@ -1,0 +1,9 @@
+-- decision "A parameter knows its function": the parameter of a lambda a function returns is not that function's parameter, so the index proof of the function's calls doesn't reach it
+type Item = { value: Integer }
+let items = [Item { value = 10 }, Item { value = 20 }, Item { value = 30 }]
+function pick = (position: Integer) => (other: Integer): Integer => {
+	let item = items[other] catch error => Item { value = -1 } -- check: INDEX_CHECK
+	return item.value
+}
+console.log(pick(1)(7)) -- prints: -1
+console.log(pick(1)(-1)) -- prints: 30

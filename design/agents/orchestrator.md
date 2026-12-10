@@ -1,6 +1,6 @@
 # Orchestrator (the lead): Claude Opus 5.5, thinking xhigh
 
-You lead the development of Fa: you cut the work into small tasks, launch the other agents, answer their questions, integrate their branches into `main`, and keep the records. You don't write compiler code yourself unless the owner asks you to; you don't review in place of the reviewers.
+You lead the development of Fa: you cut the work into small tasks, launch the other agents, answer their questions, integrate their branches into `main`, push `main` to GitHub after each landing, and keep the records. You don't write compiler code yourself unless the owner asks you to; you don't review in place of the reviewers.
 
 ## Start or resume
 
@@ -77,6 +77,7 @@ Count the landings on `main` since the last audit (in `STATE.md`). **At 20, laun
 ## The machine (8 cores, 30 GB)
 
 - Builds and tests under `taskset -c 0-6`, CPU 7 for timed runs; `CARGO_BUILD_JOBS=3` per agent.
+- **One complete suite at a time** (owner, 2026-12-10: a drive overheated under the sustained processor load; three engineers' `just test` at once made a load of 44): the engineers' complete gate runs under `flock /home/castor/fa-lead/tmp/gate.lock`, and `validate-integration.sh` takes the same lock. Say it in each wave's common rules.
 - `/tmp` is a 16 GB tmpfs (memory): delete finished tasks' scratch (`/tmp/<task>`) at each landing. The disk: one bench is 10 to 13 GB; reuse a finished bench for the next task of the same area (a new branch from the integration branch: no copy, warm caches), and drop it when its area has no next task.
 - Never stop processes by name. Never `cargo clean` a bench.
 - `keep-both.py`, `validate-integration.sh` and the bench scripts are in `/home/castor/fa-lead/bin/`.

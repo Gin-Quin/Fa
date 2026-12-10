@@ -1,0 +1,59 @@
+-- A reference that may designate nothing, given to a `mutates` reference
+-- parameter, is `REF022` at the argument, as a write through it is: the
+-- caller knows the lookup may find nothing, the callee's parameter is a place.
+function replace = (values: Array<Integer?>, target: Integer? in values, value: Integer?) mutates target => {
+	use destination = target
+	destination = value
+}
+function store = (scores: Map<String, Integer?>, target: Integer? in scores) mutates target => {
+	use destination = target
+	destination = 0
+}
+function at = (values: Array<Integer?>, index: Integer): (Integer? in values)? => values.get(index)
+async function later = (values: Array<Integer?>, target: Integer? in values) mutates target => {
+	use destination = target
+	destination = 1
+}
+function direct = (): String => {
+	mutable counts: Array<Integer?> = [41, none]
+	replace(counts, counts.get(5), 7)                        -- error: REF022
+	replace(counts, at(counts, 5), 7)                        -- error: REF022
+	"{counts}"
+}
+function bound = (index: Integer): String => {
+	mutable counts: Array<Integer?> = [41, none]
+	use slot = counts.get(index)
+	replace(counts, slot, 7)                                 -- error: REF022
+	"{counts}"
+}
+function found = (): String => {
+	mutable values: Array<Integer?> = [1, 2, 3]
+	replace(values, values.find((value) => value == 4), 5)   -- error: REF022
+	"{values}"
+}
+function keyed = (): String => {
+	mutable scores: Map<String, Integer?> = [("a", 1)]
+	store(scores, scores.get("missing"))                     -- error: REF022
+	"{scores}"
+}
+async function started = (): String => {
+	mutable counts: Array<Integer?> = [41, none]
+	let task = start later(counts, counts.get(5))            -- error: REF022
+	await task
+	"{counts}"
+}
+-- a reference set to `none`, given through a conditional
+function reusedNone = (flag: Boolean): String => {
+	mutable counts: Array<Integer?> = [41, none]
+	mutable use slot = counts[0]
+	reuse slot = none
+	replace(counts, if flag { slot } else { counts[1] }, 7)  -- error: REF022
+	"{counts}"
+}
+-- the same lookup written itself with `.=`
+type Point = { x: Integer, y: Integer }
+function merged = (): String => {
+	mutable points: Array<Point> = [{ x = 1, y = 2 }]
+	points.get(3) .= { y = 5 }                               -- error: REF022
+	"{points}"
+}

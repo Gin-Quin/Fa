@@ -93,7 +93,7 @@ use fa_analyzer::lower::compare::Compare;
 use fa_analyzer::session::Session;
 use fa_analyzer::symbols::{Resolution, ScopeKind, SymbolKind};
 use fa_analyzer::syntax::{self, View};
-use fa_analyzer::types::TypeStore;
+use fa_analyzer::types::{TypeFlags, TypeKind, TypeStore};
 use fa_parser::TypedSyntaxTree;
 use inkwell::attributes::AttributeLoc;
 use inkwell::basic_block::BasicBlock;
@@ -2204,11 +2204,23 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 		// a started task waits here until its first turn, with a copy of what it only
 		// reads, unless a lambda (inferred changes) or a task it hands back reads it
 		let types = self.types();
+		let bound = self.type_bindings.borrow();
+		// a task, or a type parameter the instance binds to a type that may carry one
+		let carries = |ty| {
+			types.holds(ty, TypeFlags::empty(), &mut |part| match types.kind(part) {
+				TypeKind::Param(param) => bound.get(&param).is_none_or(|&ty| types.may_carry_task(ty)),
+				TypeKind::Task(..) | TypeKind::ImplicitParam(..) | TypeKind::Iterator(..) => {
+					types.may_carry_task(part)
+				}
+				_ => false,
+			})
+		};
 		let copies = info.declaration.is_some()
 			&& info.sig.map(|sig| types.sig(sig)).is_some_and(|sig| {
 				let given = types.params(sig.params).iter().map(|param| param.ty);
-				!given.chain([sig.ret]).any(|ty| types.may_carry_task(ty))
+				!given.chain([sig.ret]).any(carries)
 			});
+		drop(bound);
 		let read: Vec<bool> = (0..info.params.len())
 			.map(|at| {
 				function.borrowed[at] && copies && !self.explicit_reference_parameter(info.ty, at)

@@ -567,3 +567,11 @@ Validated on `integrate/w` in the spare bench: 1,674 passed, 0 failed, 9 ignored
 - The merge brought one interaction: five fixtures of native-started-views-leftovers, written before the fresh-task rule, await tasks taken from an array (`E-ERR-3`): a `catch` added, the same output on Bun, native and wasm.
 
 Validated on `integrate/x` (at the native-state-through-value landing) in the spare bench: 1,675 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green.
+
+## 2026-12-10, late morning — Wave L: `integrate/y` (four landings and a decision)
+
+- **Effects**: a function's inferred effects reach its callers in both orders of a recursion cycle (the re-walk of `check_named_function` covers a cycle, three walks at most; a bounded fifth review round); the functions a call runs don't use what it changes by another name (`REF013` over every function given, `module_values_used` counting captured locals; decided by Fable; net −15 lines).
+- **JavaScript**: a detached block's local functions read its copies (Bun `t5`, every engine now `t1`); an array's `clear()` and `delete(index)` drop what they remove (tasks cancelled, `destroy` run), and a task started by a task already cancelled is cancelled.
+- **Decided by Fable**: a started local function copies its captures where it is declared, as every engine already did (three sentences of the pages fixed, no code).
+
+Validated on `integrate/y` in the spare bench: 1,675 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green (10 minutes).

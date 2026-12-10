@@ -1428,7 +1428,7 @@ impl Walker<'_> {
 	/// function type must declare every effect of its body, as a named
 	/// function's ("Functions as parameters" in defining-functions.md).
 	pub(crate) fn check_stored_lambda_effects(&mut self, lambda: NodeId) {
-		let Some(&(inferred, declared)) = self.lambda_effects.get(&lambda) else {
+		let Some(&(inferred, declared)) = self.a.lambda_effects.get(&lambda) else {
 			return;
 		};
 		// one that writes what it copies is refused already (`REF021`)
@@ -1999,7 +1999,7 @@ impl Walker<'_> {
 				// the module-level values the callee may pass a lambda argument
 				let lambda_given = info.arguments.iter().any(|argument| {
 					matches!(argument, Argument::Given(value)
-						if self.lambda_effects.contains_key(&self.strip_groups(*value)))
+						if self.a.lambda_effects.contains_key(&self.strip_groups(*value)))
 				});
 				let used = match info.callee {
 					_ if !lambda_given => Vec::new(),
@@ -2350,7 +2350,7 @@ impl Walker<'_> {
 			};
 			let lambda = self.strip_groups(*value);
 			let (Some(&(inferred, declared)), Some(function)) =
-				(self.lambda_effects.get(&lambda), self.a.function(lambda))
+				(self.a.lambda_effects.get(&lambda), self.a.function(lambda))
 			else {
 				continue;
 			};
@@ -2965,7 +2965,7 @@ impl Walker<'_> {
 					.to_string()
 			})
 			.collect();
-		let Some(&(inferred, _)) = self.lambda_effects.get(&lambda) else {
+		let Some(&(inferred, _)) = self.a.lambda_effects.get(&lambda) else {
 			return String::new();
 		};
 		let paths = self.s.types.effect_paths(inferred).into_iter();

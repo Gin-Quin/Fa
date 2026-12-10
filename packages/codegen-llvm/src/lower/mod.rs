@@ -1790,7 +1790,7 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 	fn reads_only(&self, function: &Function<'ctx>, at: usize) -> bool {
 		let info = &function.info;
 		let mut changed = self.changed_parameters(info.ty);
-		if let Some(&effects) = self.analysis.lambda_effects.get(&info.lambda) {
+		if let Some(&(effects, _)) = self.analysis.lambda_effects.get(&info.lambda) {
 			changed.extend(self.changed_by(effects));
 		}
 		(function.borrowed[at] || !function.by_pointer[at])
@@ -1799,16 +1799,15 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 			&& !self.explicit_reference_parameter(info.ty, at)
 	}
 
-	/// Whether `symbol` is a parameter its function only reads (`reads_only`).
-	pub(crate) fn only_read_parameter(&self, symbol: SymbolId) -> bool {
+	/// When `symbol` is a parameter its function only reads (`reads_only`):
+	/// whether it is variadic.
+	pub(crate) fn only_read_parameter(&self, symbol: SymbolId) -> Option<bool> {
 		let scope = self.analysis.symbols.symbol(symbol).scope;
 		let owner = self.scope_owners.get(&scope).copied().flatten();
-		let Some(function) = owner.and_then(|owner| self.enclosing_function(owner)) else {
-			return false;
-		};
-		let mut params = function.info.params.iter();
-		(params.position(|param| param.symbol == symbol))
-			.is_some_and(|at| self.reads_only(function, at))
+		let function = owner.and_then(|owner| self.enclosing_function(owner))?;
+		let params = &function.info.params;
+		let at = params.iter().position(|param| param.symbol == symbol)?;
+		self.reads_only(function, at).then_some(params[at].variadic)
 	}
 
 	/// The function declaration owning a scope (`None`: the top level).

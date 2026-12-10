@@ -940,9 +940,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			.iter()
 			.filter(|param| !self.is_moved_parameter(param.symbol))
 			.filter_map(|param| Some((param, *self.slots.get(&param.symbol)?)))
-			.filter(|(param, slot)| {
-				param.variadic || matches!(slot.repr, Repr::Union | Repr::Optional(Scalar::Union))
-			})
+			.filter(|(param, slot)| holds_block(param.variadic, slot.repr))
 			.map(|(param, slot)| (slot, param.default.is_some()))
 			.collect();
 		if !boxes.is_empty() {
@@ -958,12 +956,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					}
 					None => started,
 				};
-				let flag = self.alloca(Repr::Bool, "started_task")?;
-				self.builder.build_store(flag.pointer, copy)?;
-				self.box_block(slot, flag.pointer, true)?;
-				self.cleanups
-					.borrow_mut()
-					.push(Cleanup::BoxBlock(slot, flag.pointer));
+				self.own_block(slot, copy)?;
 			}
 		}
 		for (index, param) in params.iter().enumerate() {
@@ -1050,6 +1043,33 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let mode = self.coroutine().expect("an adapter's task").mode;
 		let views = self.mode_has(mode, MODE_VIEWS)?;
 		Ok(self.snapshot_parameter(source, views)?.0)
+	}
+
+	/// A union's box or a variadic array an adapter's task is given: its
+	/// own block when started (`own_block`).
+	pub(crate) fn adapter_block(&mut self, value: Val<'ctx>) -> Result<Val<'ctx>, Error> {
+		let mode = self.coroutine().expect("an adapter's task").mode;
+		let slot = self.alloca(value.repr, "given_block")?;
+		(self.builder).build_store(slot.pointer, value.value.expect("a value"))?;
+		let started = self.mode_has(mode, MODE_STARTED)?;
+		self.own_block(slot, started)?;
+		self.load(slot)
+	}
+
+	/// A started task reads its own copy of the block of a union's box or a
+	/// variadic array at `slot` when `copy` (it may be its starter's:
+	/// `lend_box`, a statement's array), freed when it ends.
+	pub(crate) fn own_block(
+		&mut self,
+		slot: Slot<'ctx>,
+		copy: IntValue<'ctx>,
+	) -> Result<(), Error> {
+		let flag = self.alloca(Repr::Bool, "started_task")?;
+		self.builder.build_store(flag.pointer, copy)?;
+		self.box_block(slot, flag.pointer, true)?;
+		let cleanup = Cleanup::BoxBlock(slot, flag.pointer);
+		self.cleanups.borrow_mut().push(cleanup);
+		Ok(())
 	}
 
 	/// Whether `mode` has one of the `bits`.
@@ -2404,11 +2424,15 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					// a parameter its function only reads: its place may be a
 					// view of the starter's, or that function's frame, which a
 					// block handed back outlives
-					if this.only_read_parameter(*symbol) {
-						let copy = this.alloca(slot.repr, "parameter_copy")?;
-						let value = this.load(Slot { pointer, ..*slot })?;
-						(this.builder).build_store(copy.pointer, value.value.expect("a value"))?;
-						pointer = copy.pointer;
+					if let Some(variadic) = this.only_read_parameter(*symbol) {
+						let copy = this.context.bool_type().const_all_ones();
+						pointer = this
+							.snapshot_parameter(Slot { pointer, ..*slot }, copy)?
+							.0
+							.pointer;
+						if holds_block(variadic, slot.repr) {
+							this.own_block(Slot { pointer, ..*slot }, copy)?;
+						}
 					}
 					this.bind_captured_address(*symbol, pointer, slot.repr)?;
 				}
@@ -4437,4 +4461,10 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		self.call_runtime("fa_workers_shutdown", &[pool.value.expect("a pool").into()])?;
 		Ok(Val::void())
 	}
+}
+
+/// Whether a parameter is a block a started task copies (`own_block`): a
+/// union's box, or a variadic array.
+pub(crate) fn holds_block(variadic: bool, repr: Repr) -> bool {
+	variadic || matches!(repr, Repr::Union | Repr::Optional(Scalar::Union))
 }

@@ -19,6 +19,7 @@ use inkwell::values::{BasicMetadataValueEnum, FunctionValue, PointerValue};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::error::Error;
+use crate::lower::tasks::holds_block;
 use crate::lower::values::{Repr, Val};
 use crate::lower::{FAST_CALLING_CONVENTION, Lowering, Slot};
 
@@ -1176,7 +1177,14 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let changed = self.changed_parameters(to);
 		for (position, (repr, raw)) in params.iter().zip(given).enumerate() {
 			if !self.signature_borrows(to, position, *repr) {
-				arguments.push(Val::new(*repr, raw));
+				let mut argument = Val::new(*repr, raw);
+				if asynchronous
+					&& holds_block(false, *repr)
+					&& !self.callee_owns_parameter(to, position)
+				{
+					argument = self.adapter_block(argument)?;
+				}
+				arguments.push(argument);
 				places.push(None);
 				continue;
 			}

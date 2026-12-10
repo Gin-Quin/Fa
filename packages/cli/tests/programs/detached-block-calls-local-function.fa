@@ -72,7 +72,7 @@ async function nested = () => {
 	total = 5
 	await sleep(200)
 }
--- a block calling the function around it isn't declared again (review 2)
+-- a block calling the function around it declares it again (review 2)
 async function around = () => {
 	mutable total = 1
 	async function spawn = (steps: Integer): Void => {

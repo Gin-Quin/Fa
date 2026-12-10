@@ -78,6 +78,9 @@ pub(crate) struct TasksCx {
 	/// The arguments the detached call took, their destroy and variable, by
 	/// the position of their parameter (`None`: the receiver).
 	pub(crate) detached_drops: Vec<(Option<usize>, String, String)>,
+	/// The functions being declared again where copies are read, the
+	/// innermost last (`Analysis::functions_reading`).
+	pub(crate) declared_again: Vec<NodeId>,
 }
 
 impl Generator<'_> {
@@ -1113,11 +1116,11 @@ impl Generator<'_> {
 					.filter_map(|&(node, _)| self.analysis.symbols.symbol_of_decl(node))
 					.collect();
 				let saved = self.copy_values(&symbols, true);
-				let task = self.start_block(
-					n,
-					block,
-					&(self.analysis).functions_reading(self.tree, block, &symbols),
-				);
+				let again = &self.tasks.declared_again;
+				let functions = self
+					.analysis
+					.functions_reading(self.tree, block, &symbols, again);
+				let task = self.start_block(n, block, &functions);
 				self.restore_captures(saved);
 				task
 			}
@@ -1211,6 +1214,26 @@ impl Generator<'_> {
 		js::call(helper, &[body])
 	}
 
+	/// Declares again the functions `Analysis::functions_reading` found.
+	pub(crate) fn declare_again(&mut self, functions: &[NodeId]) {
+		for &function in functions {
+			// its own locals are not the copies taken of them around this point
+			let span = self.tree.span(function.index());
+			let (tree, symbols) = (self.tree, &self.analysis.symbols);
+			let saved = (self.aliases)
+				.extract_if(|&symbol, _| {
+					let declared = tree.span(symbols.symbol(symbol).decl_node.index());
+					span.start <= declared.start && declared.end <= span.end
+				})
+				.map(|(symbol, alias)| (symbol, Some(alias)))
+				.collect();
+			self.tasks.declared_again.push(function);
+			self.function_declaration(function);
+			self.tasks.declared_again.pop();
+			self.restore_captures(saved);
+		}
+	}
+
 	/// `start do { … }`.
 	fn start_block(&mut self, n: NodeId, block: NodeId, functions: &[NodeId]) -> Expr {
 		match self.mode() {
@@ -1249,9 +1272,7 @@ impl Generator<'_> {
 		let (lines, temps) = self.in_function(saved.unwrap_or(n), |g| {
 			g.fcx.mode = mode;
 			let saved = std::mem::replace(&mut g.out, Writer::at(indent + 1));
-			for &function in functions {
-				g.function_declaration(function);
-			}
+			g.declare_again(functions);
 			match g.view(block) {
 				View::Block { statements } => {
 					let statements: Vec<NodeId> = statements.iter().collect();

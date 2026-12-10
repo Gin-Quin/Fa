@@ -2096,18 +2096,25 @@ impl Analysis {
 	}
 
 	/// The local functions `root` (a detached block, an escaping function's
-	/// body) calls, through one another too, declared beside it (neither in
-	/// it nor around it), that don't escape and read its copies `copied`:
-	/// declared again in it, they read the copies (JavaScript). Found when
-	/// asked: only a copy's generator needs them, not every check.
+	/// body) calls, through one another too, declared outside it, that don't
+	/// escape and read its copies `copied`: declared again in it, they read
+	/// the copies (JavaScript). A function around it is declared again too,
+	/// unless it is the innermost of `again` (the functions being declared
+	/// again, the innermost last) around it: the block calls that one. Found
+	/// when asked: only a copy's generator needs them, not every check.
 	pub fn functions_reading(
 		&self,
 		tree: &fa_parser::TypedSyntaxTree,
 		root: NodeId,
 		copied: &[SymbolId],
+		again: &[NodeId],
 	) -> Vec<NodeId> {
 		let escapes =
 			|node| (self.function(node)).is_some_and(|info| self.escapes.contains(&info.lambda));
+		let within = |inner: NodeId, outer: NodeId| {
+			let (inner, outer) = (tree.span(inner.index()), tree.span(outer.index()));
+			outer.start <= inner.start && inner.end <= outer.end
+		};
 		let (mut found, mut pending) = (Vec::new(), vec![root]);
 		while let Some(node) = pending.pop() {
 			// an escaping function nested in it declares again for its own copies
@@ -2118,14 +2125,20 @@ impl Analysis {
 				continue;
 			};
 			let declaration = self.symbols.symbol(symbol).decl_node;
-			let span = tree.span(declaration.index());
+			// a name outside the block can't see the functions nested in one found
 			if let Some(info) = self.function(declaration)
 				&& !escapes(declaration)
 				&& info.captures.iter().any(|capture| copied.contains(capture))
-				&& [root].iter().chain(&found).all(|outer| {
-					let outer = tree.span(outer.index());
-					outer.end <= span.start || span.end <= outer.start
-				}) {
+				&& !found.contains(&declaration)
+				&& !within(declaration, root)
+				&& (within(node, root) || !found.iter().any(|&outer| within(declaration, outer)))
+				&& !(within(root, declaration)
+					&& again
+						.iter()
+						.rev()
+						.find(|&&outer| within(declaration, outer))
+						== Some(&declaration))
+			{
 				found.push(declaration);
 				pending.push(declaration);
 			}

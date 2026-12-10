@@ -1,0 +1,143 @@
+-- a detached block reaching the function around it declares it again, once:
+-- the deeper tasks read the copies of the first (design/decisions.md, "A
+-- detached block calling the function around it, in JavaScript")
+-- (the starters wait 200 ms: under load a block starts late, 2026-12-10)
+use { sleep } = std.time
+-- the block calls the function around it again (and a function declared in it)
+async function recursive = () => {
+	mutable total = 1
+	async function spawn = (steps: Integer): Void => {
+		function read = (): String => "t{total}"
+		start do {
+			await sleep(1)
+			console.log("step {steps} {read()}")
+			when steps is {
+				0 => {}
+				else => await spawn(steps - 1)
+			}
+		}
+	}
+	await spawn(2)
+	total = 5
+	await sleep(200)
+}
+-- a function beside the starter calls the function around the block; a helper
+-- nested in a kept function calls another function beside the block
+async function beside = () => {
+	mutable total = 1
+	function plain = (): String => "p{total}"
+	function outer = (): String => {
+		function helper = (): String => "h{plain()}"
+		helper()
+	}
+	function relay = (steps: Integer): String => "r{steps}{total}"
+	async function spawn = (steps: Integer): Void => {
+		start do {
+			await sleep(1)
+			console.log("beside {steps} {outer()} {relay(steps)}")
+			when steps is {
+				0 => {}
+				else => await spawn(steps - 1)
+			}
+		}
+	}
+	await spawn(1)
+	total = 2
+	await sleep(200)
+}
+-- two functions around the block: the inner one captures a local of the outer one
+async function twoAround = () => {
+	mutable total = 1
+	async function first = (steps: Integer): Void => {
+		mutable level = steps * 10
+		async function second = (depth: Integer): Void => {
+			function read = (): String => "t{total} l{level}"
+			start do {
+				await sleep(1)
+				console.log("first {steps} second {depth} {read()}")
+				when depth is {
+					0 => when steps is {
+						0 => {}
+						else => await first(steps - 1)
+					}
+					else => await second(depth - 1)
+				}
+			}
+		}
+		await second(1)
+		level += 5
+	}
+	await first(1)
+	total = 5
+	await sleep(200)
+}
+-- a detached block in a detached block, each calling the function around both
+async function nestedBlock = () => {
+	mutable total = 1
+	function plain = (): String => "p{total}"
+	async function spawn = (steps: Integer): Void => {
+		mutable local = steps
+		function read = (): String => "t{total} s{local}"
+		start do {
+			await sleep(1)
+			console.log("outer {steps} {read()} {plain()}")
+			start do {
+				await sleep(1)
+				console.log("inner {steps} {read()} {plain()}")
+				when steps is {
+					0 => {}
+					else => await spawn(steps - 1)
+				}
+			}
+		}
+		local += 100
+	}
+	await spawn(2)
+	total = 5
+	await sleep(200)
+}
+-- a function of the function around the block that the block can't see,
+-- named as one it calls
+async function siblingScope = () => {
+	mutable total = 1
+	function helper = (): String => "outer helper {total}"
+	async function spawn = (steps: Integer): Void => {
+		if steps > 5 {
+			function helper = (): String => "hidden helper {total} {steps}"
+			console.log(helper())
+		}
+		start do {
+			await sleep(1)
+			console.log("sibling {steps} {helper()}")
+			when steps is {
+				0 => {}
+				else => await spawn(steps - 1)
+			}
+		}
+	}
+	await spawn(1)
+	total = 5
+	await sleep(200)
+}
+await recursive()
+await beside()
+await twoAround()
+await nestedBlock()
+await siblingScope()
+-- prints: step 2 t1
+-- prints: step 1 t1
+-- prints: step 0 t1
+-- prints: beside 1 hp1 r11
+-- prints: beside 0 hp1 r01
+-- prints: first 1 second 1 t1 l10
+-- prints: first 1 second 0 t1 l10
+-- prints: first 0 second 1 t1 l0
+-- prints: first 0 second 0 t1 l0
+-- prints: outer 2 t1 s2 p1
+-- prints: inner 2 t1 s2 p1
+-- prints: outer 1 t1 s1 p1
+-- prints: inner 1 t1 s1 p1
+-- prints: outer 0 t1 s0 p1
+-- prints: inner 0 t1 s0 p1
+-- prints: sibling 1 outer helper 1
+-- prints: sibling 0 outer helper 1

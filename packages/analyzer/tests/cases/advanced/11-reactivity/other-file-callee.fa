@@ -1,7 +1,8 @@
 -- a function of another file given a `state` value notifies its observers
 -- and follows it, as the same function declared in the caller's file does:
 -- a `mutates self` method, a method of a generic type, a function, and a
--- function whose `derived` value reads its parameter (compiled per unit too)
+-- function whose `derived` value reads its parameter, an `async` function
+-- with integer variants (compiled per unit too)
 -- require-split: true
 -- file: application/main.fa
 async function notifies = (): String => {
@@ -20,7 +21,11 @@ async function notifies = (): String => {
 	mutable plain = [1]
 	grow(plain)
 	await Task.yield()
-	"{bag.size()} {box.items.length} {list.length} {plain.length}"
+	state numbers = [1]
+	watch { console.log("numbers {numbers.length}") }
+	await later(numbers, 3)
+	await later(plain, 4)
+	"{bag.size()} {box.items.length} {list.length} {plain.length} {numbers.length}"
 }
 
 export async function = () => {
@@ -45,6 +50,13 @@ export type<Item> = {
 }
 -- file: application/grow.fa
 export function = (items: Array<Integer>): Void mutates items => items.push(3)
+-- file: application/later.fa
+export async function = <Value: Integer | Float>(items: Array<Value>, value: Value): Void
+	mutates items
+=> {
+	await Task.yield()
+	items.push(value * 2)
+}
 -- file: application/readAfter.fa
 export function = (value: Array<Integer>): String mutates value => {
 	derived size = value.length
@@ -57,5 +69,7 @@ export function = (value: Array<Integer>): String mutates value => {
 -- prints: bag 2
 -- prints: box 1
 -- prints: list 2
--- prints: 2 1 2 2
+-- prints: numbers 1
+-- prints: numbers 2
+-- prints: 2 1 2 3 2
 -- prints: after: 1 / 2

@@ -1,6 +1,7 @@
 -- design/decisions.md, "is-temporary-await": a value an `await` or a
 -- channel's `tryReceive()` hands over to its statement is destroyed at the
--- statement's end, printed or given as an argument; every engine
+-- statement's end, printed or given as an argument; every engine; review 1:
+-- an awaited call returning a reference
 use { sleep } = std.time
 use { Channel } = std.concurrency
 
@@ -31,4 +32,18 @@ console.log(show((await channel.receive()) ?? Holder { name = "none" })) -- prin
 -- prints: destroy first
 console.log(show(channel.tryReceive() ?? Holder { name = "absent" })) -- prints: second
 -- prints: destroy second
+-- an awaited call returning a reference borrows: not destroyed
+function first = (holders: Array<Holder>): Holder in holders throws IndexError => try holders[0]
+async function forms = (
+	pick: async (holders: Array<Holder>) => Holder in holders throws IndexError,
+	holders: Array<Holder>,
+) throws IndexError => {
+	console.log(show(try await pick(holders)))
+	console.log((try await pick(holders)).name)
+	try await pick(holders)
+}
+let holders = [Holder { name = "kept" }]
+try await forms(first, holders) -- prints: kept
+-- prints: kept
 console.log("done") -- prints: done
+-- prints: destroy kept

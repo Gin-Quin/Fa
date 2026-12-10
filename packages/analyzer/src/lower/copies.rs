@@ -195,7 +195,8 @@ pub fn element_view(
 /// than borrowed from a place: a literal; a call of a function of the
 /// program not returning a reference; a built-in that makes or hands over its
 /// result (`pop`, `take`, a channel's `tryReceive`, `reduce`, a collection's
-/// `map`, an iterator's `toArray` and `find`); an awaited value; a group or a
+/// `map`, an iterator's `toArray` and `find`); an awaited value (but a call
+/// returning a reference); a group or a
 /// `try` of a temporary; a conditional, a block or a loop each of whose
 /// results is one (a branch that leaves has none).
 pub fn is_temporary(
@@ -213,7 +214,8 @@ pub fn is_temporary(
 			&& results.all(|input| is_temporary(tree, analysis, types, input));
 	}
 	match syntax::view(tree, n) {
-		View::Await(_) => true,
+		View::Await(inner) => !matches!(syntax::view(tree, inner),
+			View::Call { callee, .. } if returns_reference(analysis, types, callee)),
 		View::Call { callee, .. } => match analysis.call(n).map(|call| call.callee) {
 			Some(Callee::Builtin(id)) => {
 				let path = crate::builtins::get(id).path;
@@ -225,8 +227,7 @@ pub fn is_temporary(
 					|| matches!(path, "Iterator#toArray" | "Iterator#find")
 			}
 			Some(Callee::Conversion(_)) | None => false,
-			Some(_) => !matches!(types.kind(analysis.type_of(callee)),
-				TypeKind::Function(signature) if types.sig(signature).reference.is_some()),
+			Some(_) => !returns_reference(analysis, types, callee),
 		},
 		View::TypedObject { .. }
 		| View::Object { .. }
@@ -234,6 +235,12 @@ pub fn is_temporary(
 		| View::Array { .. } => true,
 		_ => false,
 	}
+}
+
+/// Whether a callee's function type returns a reference.
+fn returns_reference(analysis: &Analysis, types: &TypeStore, callee: NodeId) -> bool {
+	matches!(types.kind(analysis.type_of(callee)),
+		TypeKind::Function(signature) if types.sig(signature).reference.is_some())
 }
 
 /// Whether the values of an iterator are those a `map` of its chain makes,
@@ -667,7 +674,7 @@ mod tests {
 
 	#[test]
 	fn an_operand_is_a_temporary_or_borrowed() {
-		let prelude = "type Item = { value: Integer }\nfunction make = (value: Integer): Item => Item { value }\nlet items = [make(1)]\n";
+		let prelude = "type Item = { value: Integer }\nfunction make = (value: Integer): Item => Item { value }\nlet items = [make(1)]\nfunction first = (items: Array<Item>): Item in items throws IndexError => try items[0]\nlet pick: async (items: Array<Item>) => Item in items throws IndexError = first\nlet task = start make(9)\nmutable channel = std.concurrency.Channel<Item> { capacity = 1 }\n";
 		for (value, temporary) in [
 			("make(2)", true),
 			("Item { value = 3 }", true),
@@ -682,6 +689,9 @@ mod tests {
 				false,
 			),
 			("items.get(0) ?? make(8)", false),
+			("await task", true),
+			("channel.tryReceive()", true),
+			("try await pick(items)", false),
 			(
 				"items.reduce((last, item) => make(last.value + item.value), make(0))",
 				true,

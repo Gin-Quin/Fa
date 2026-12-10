@@ -1,0 +1,9 @@
+-- Pre-existing: natively, an `Int64` boxed into `Integer | Int64` where its
+-- union item isn't known (an `if` branch, `box_value`) gets the id of
+-- `Integer`: Bun prints `1 false true`, native `1 true false`.
+function pick = (step: Integer): Integer | Int64 => if step == 0 { 5 } else { Int64(9) }
+
+for step in 0..2 {
+	let value = pick(step)
+	console.log(step, value is Integer, value is Int64)
+}

@@ -464,12 +464,9 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					}
 					common = Some(match (common, repr) {
 						(None, repr) => repr,
-						// one integer when its members are told apart by value
-						(Some(Repr::Int(a)), Repr::Int(b))
-							if Some(types.runtime_kind(item)) == kind =>
-						{
-							Repr::Int(a.common(b))
-						}
+						// members of two runtime kinds (`Integer | Int64`): a box
+						_ if Some(types.runtime_kind(item)) != kind => Repr::Union,
+						(Some(Repr::Int(a)), Repr::Int(b)) => Repr::Int(a.common(b)),
 						(Some(a), b) if a == b => a,
 						// members of different kinds: a box
 						_ => Repr::Union,

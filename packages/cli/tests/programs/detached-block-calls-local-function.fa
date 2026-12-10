@@ -71,10 +71,28 @@ async function nested = () => {
 	total = 5
 	await sleep(6)
 }
+-- a block calling the function around it isn't declared again (review 2)
+async function around = () => {
+	mutable total = 1
+	async function spawn = (steps: Integer): Void => {
+		function read = (): String => "t{total}"
+		start do {
+			await sleep(1)
+			console.log("step {steps} {read()}")
+			when steps is {
+				0 => {}
+				else => await spawn(steps - 1)
+			}
+		}
+	}
+	await spawn(1)
+	await sleep(10)
+}
 console.log(await later())
 blocking()
 await kinds()
 await nested()
+await around()
 -- prints: direct t5
 -- prints: block t2
 -- prints: nested t3 t3
@@ -84,3 +102,5 @@ await nested()
 -- prints: kinds 7-10 x-10 10 12
 -- prints: after a30 1-20
 -- prints: block h1
+-- prints: step 1 t1
+-- prints: step 0 t1

@@ -1,0 +1,14 @@
+-- A number literal where an optional or a union is expected: its own type if accepted, else the one member it adapts to.
+type Reading = { value: Float? }
+function half = (value: Float | String): Float | String => value
+function fallback = (): Float? => 3
+let optional: Float? = 3
+let negative: Float? = -3
+let either: Float | String = 3
+let narrow: Float32? = 2.5
+let small: Int8? = 100
+let passed = half(3)
+let reading: Reading = { value = 3 }
+let both: Float | BigInt = 3 -- error: E-TYPE-1
+let large: Int8? = 300 -- error: E-NUM-6
+let wide: Float32? = 16_777_217 -- error: E-TYPE-1

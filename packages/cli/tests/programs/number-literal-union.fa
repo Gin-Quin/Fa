@@ -1,0 +1,22 @@
+-- A number literal where an optional or a union is expected takes the one member it adapts to.
+-- (Compared rather than printed: the freestanding target doesn't format floats.)
+type Reading = { value: Float? }
+function show = (value: Float | String): String => when value is {
+	Float => if value / 2 == 1.5 { "float half 1.5" } else { "float" }
+	String => "text {value}"
+}
+function fallback = (): Float? => 3
+let optional: Float? = 3
+let either: Float | String = 3
+let reading: Reading = { value = 5 }
+console.log(optional == 3.0, reading.value == 5.0, fallback() == 3.0)
+console.log(show(3), show("three"), show(either))
+if optional is Float {
+	console.log(optional / 2 == 1.5)
+}
+console.log(@fallback() == 3.0, @show(3))
+
+-- prints: true true true
+-- prints: float half 1.5 text three float half 1.5
+-- prints: true
+-- prints: true float half 1.5

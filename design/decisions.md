@@ -5315,3 +5315,9 @@ On JavaScript `faShare` and `faRevive` walk a message only when its types hold w
 ## The check of a value that is not data (print-not-data-check, wave L, 2026-12-11)
 
 `TypeStore::is_not_data` (`types/store.rs`) is the one predicate: a function, a `Task`, a `Subscription`, an `Iterator`, a `Pointer`, and every `std.concurrency` type but `Ordering` (a plain value, data). `check_printable` refuses a printed value of such a type, or a union with such a member, with `E-STR-12`; it doesn't look into fields, items or type parameters (their marker is print-not-data-engines). The message names the printed type and the remedy of the first such member: call a function, `await` a task, otherwise print something else. A reference (`TypeKind::Ref`) and the C types (`CString`, `CArray`, a C struct) are data.
+
+## A number literal adapts through a union (rule of the architect of printing and literals; decided by Fable)
+
+A number literal where an optional or a union is expected keeps its own type if the union accepts it, otherwise takes the one member it adapts to (`let f: Float? = 3` and `let b: Float | String = 3` are a `Float`); with several members it adapts to and not its own type (`Float | BigInt`) it is refused as before (`E-TYPE-1`). The literal's check against the chosen member stays: `let small: Int8? = 300` is `E-NUM-6`. The same rule as a list literal's (above). Report: `fa-lead/reports/architect-printing-and-literals.md`, Question 2's follow-up.
+
+**Implementation (number-literal-union).** The fallback arm of `TypeStore::adapt_literal` (`types/relate.rs`): a union that doesn't accept the literal tries `adapt_literal` on each member and keeps the single result. `check_integer` and `check_float` already call it, so the literal's memoized type is the member's, and every engine reads it.

@@ -504,10 +504,17 @@ impl TypeStore {
 				(rounded.is_finite() || !value.is_finite())
 					.then(|| self.float_literal(FloatBits::F32, rounded as f64))
 			}
-			_ => self
-				.assignable(literal, expected, Mode::Read)
-				.is_ok()
-				.then_some(literal),
+			_ if self.assignable(literal, expected, Mode::Read).is_ok() => Some(literal),
+			// a union that doesn't accept the literal: the one member it adapts
+			// to (`let f: Float? = 3`), none when several
+			(_, K::Union(_)) => {
+				let members = self.union_members(&expected).to_vec();
+				let mut adapted = members
+					.into_iter()
+					.filter_map(|member| self.adapt_literal(literal, member));
+				adapted.next().filter(|_| adapted.next().is_none())
+			}
+			_ => None,
 		}
 	}
 

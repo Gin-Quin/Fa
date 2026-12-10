@@ -1,0 +1,21 @@
+-- file: main.foreign.fa
+-- A `watch` block over a `mutates` parameter that can't be copied refers to
+-- it: run again by a `state` local, it sees the write through the parameter
+-- given a plain value.
+type Handle = {
+	value: Integer
+	function destroy = (self) => {}
+}
+async function observe = (handle: Handle): Void mutates handle => {
+	state tick = 0
+	watch { console.log("watch {handle.value} {tick}") }
+	handle.value = 5
+	tick = 1
+	await Task.yield()
+}
+export async function = () => {
+	mutable plain = Handle { value = 1 }
+	await observe(plain)
+}
+-- prints: watch 1 0
+-- prints: watch 5 1

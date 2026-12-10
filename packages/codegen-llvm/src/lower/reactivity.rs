@@ -30,6 +30,7 @@
 
 use fa_analyzer::analysis::{Callee, ReactivePlace, ReactiveRoot, ReactiveStep};
 use fa_analyzer::ids::{NodeId, SymbolId};
+use fa_analyzer::lower::copies::is_mutated_param;
 use fa_analyzer::symbols::{Resolution, SymbolKind};
 use fa_analyzer::syntax::View;
 use fa_analyzer::types::{CollKind, TypeKind};
@@ -54,6 +55,10 @@ enum Capture {
 	/// A pointer to the slot holding the source of a parameter given a
 	/// reactive place.
 	Param(SymbolId),
+	/// A `mutates` parameter of a function that may receive a reactive
+	/// place: the address of the place when it has a source, else of a copy
+	/// made when the observer is declared, held after it (`either_type`).
+	Either(SymbolId, Repr),
 }
 
 impl<'ctx> Lowering<'_, 'ctx> {
@@ -692,10 +697,14 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			if !global {
 				// a unique value can't be copied: the observer refers to it,
 				// a reader the analyzer keeps its owner alive and unmoved for
-				let copy = matches!(kind, SymbolKind::Mutable | SymbolKind::MutableUse)
-					&& !referred.contains(&symbol)
+				let copyable = !referred.contains(&symbol)
 					&& !self.types().is_unique(self.concrete_type(data.ty));
-				captures.push(if copy {
+				let mutated = copyable && is_mutated_param(self.analysis, self.types(), symbol);
+				let copy = copyable && matches!(kind, SymbolKind::Mutable | SymbolKind::MutableUse);
+				// a `mutates` parameter: copied unless it has a source
+				captures.push(if mutated && self.param_sources.contains_key(&symbol) {
+					Capture::Either(symbol, repr)
+				} else if mutated || copy {
 					Capture::Copy(symbol, repr)
 				} else {
 					Capture::Reference(symbol, repr)
@@ -714,9 +723,17 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			.iter()
 			.map(|capture| match capture {
 				Capture::Copy(_, repr) => self.llvm_type(*repr),
+				Capture::Either(_, repr) => self.either_type(*repr).into(),
 				_ => self.pointer_type().into(),
 			})
 			.collect();
+		self.context.struct_type(&fields, false)
+	}
+
+	/// The field of a `Capture::Either`: the address the observer reads,
+	/// then the copy.
+	fn either_type(&self, repr: Repr) -> inkwell::types::StructType<'ctx> {
+		let fields = [self.pointer_type().into(), self.llvm_type(repr)];
 		self.context.struct_type(&fields, false)
 	}
 
@@ -743,6 +760,31 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					self.emit_copy(value)?.value.expect("a value")
 				}
 				Capture::Param(symbol) => self.param_sources[&symbol].into(),
+				Capture::Either(symbol, repr) => {
+					// the copy when the parameter has no source, else a zero
+					// value (its drop does nothing)
+					let slot = self.slot_of(symbol, node)?;
+					let copy =
+						self.builder
+							.build_struct_gep(self.either_type(repr), field, 1, "")?;
+					self.builder
+						.build_store(copy, self.llvm_type(repr).const_zero())?;
+					let source = self.param_sources[&symbol];
+					let source = self.builder.build_load(self.pointer_type(), source, "")?;
+					let plain = self
+						.builder
+						.build_is_null(source.into_pointer_value(), "")?;
+					let (copying, done) = (self.append_block("copy"), self.append_block("copied"));
+					self.builder
+						.build_conditional_branch(plain, copying, done)?;
+					self.builder.position_at_end(copying);
+					let copied = self.emit_copy(self.load(slot)?)?;
+					self.builder
+						.build_store(copy, copied.value.expect("a value"))?;
+					self.builder.build_unconditional_branch(done)?;
+					self.builder.position_at_end(done);
+					self.builder.build_select(plain, copy, slot.pointer, "")?
+				}
 			};
 			self.builder.build_store(field, value)?;
 		}
@@ -801,7 +843,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 							.into_pointer_value())
 					};
 					match *capture {
-						Capture::Reference(symbol, repr) => {
+						Capture::Reference(symbol, repr) | Capture::Either(symbol, repr) => {
 							let pointer = load(self)?;
 							self.bind_captured_address(symbol, pointer, repr)?;
 						}
@@ -888,19 +930,24 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			let repr = Repr::Function(fa_analyzer::ids::TypeId::UNKNOWN);
 			self.call_drop(&builder, repr, closure)?;
 		}
-		let copies: Vec<(usize, Repr)> = captures
+		let copies: Vec<(usize, Repr, bool)> = captures
 			.iter()
 			.enumerate()
 			.filter_map(|(index, capture)| match capture {
-				Capture::Copy(_, repr) => Some((index, *repr)),
+				Capture::Copy(_, repr) => Some((index, *repr, false)),
+				Capture::Either(_, repr) => Some((index, *repr, true)),
 				_ => None,
 			})
 			.collect();
 		if !captures.is_empty() {
 			let structure = self.observer_environment(captures);
 			let environment = call("fa_observer_env")?;
-			for (index, repr) in copies {
-				let field = builder.build_struct_gep(structure, environment, index as u32, "")?;
+			for (index, repr, either) in copies {
+				let mut field =
+					builder.build_struct_gep(structure, environment, index as u32, "")?;
+				if either {
+					field = builder.build_struct_gep(self.either_type(repr), field, 1, "")?;
+				}
 				let loaded = builder.build_load(self.llvm_type(repr), field, "")?;
 				self.call_drop(&builder, repr, loaded)?;
 			}

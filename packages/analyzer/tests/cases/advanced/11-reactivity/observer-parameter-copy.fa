@@ -1,0 +1,90 @@
+-- a derived value or a watch block over a `mutates` parameter follows it
+-- when its argument is a `state` value, and copies it when the observer is
+-- declared when its argument is a plain value, as it copies a `mutable`
+-- local: a later write through the parameter is not seen
+type Counter = { count: Integer }
+
+function readBefore = (value: Array<Integer>): String mutates value => {
+	derived size = value.length
+	let before = size
+	value.push(1)
+	"{before} {size}"
+}
+
+function readAfter = (value: Array<Integer>): String mutates value => {
+	derived size = value.length
+	value.push(1)
+	"{size}"
+}
+
+function mixed = (value: Array<Integer>): String mutates value => {
+	state tick = 0
+	derived size = value.length + tick
+	let before = size
+	value.push(1)
+	let middle = size
+	tick = 10
+	"{before} {middle} {size}"
+}
+
+function flat = (counter: Counter): String mutates counter => {
+	state tick = 0
+	derived double = counter.count * 2 + tick
+	counter.count = 5
+	let first = double
+	counter.count = 7
+	tick = 100
+	"{first} {double}"
+}
+
+function outer = (value: Array<Integer>): String mutates value => {
+	function inner = (): String => {
+		derived size = value.length
+		value.push(1)
+		"{size}"
+	}
+	inner()
+}
+
+async function watched = (value: Array<Integer>): Void mutates value => {
+	state tick = 0
+	watch { console.log("  watch {value.length} {tick}") }
+	value.push(1)
+	tick = 1
+	await Task.yield()
+}
+
+mutable a = [0]
+mutable b = [0]
+mutable c = [0]
+mutable e = [0]
+mutable f = [0]
+state ra = [0]
+state rb = [0]
+state rc = [0]
+state re = [0]
+state rf = [0]
+mutable plain = Counter { count = 1 }
+state reactive = Counter { count = 1 }
+console.log("before: {readBefore(a)} / {readBefore(ra)}")
+console.log("after: {readAfter(b)} / {readAfter(rb)}")
+console.log("mixed: {mixed(c)} / {mixed(rc)}")
+console.log("flat: {flat(plain)} / {flat(reactive)}")
+console.log("local function: {outer(e)} / {outer(re)}")
+console.log("watch plain:")
+await watched(f)
+console.log("watch state:")
+await watched(rf)
+console.log("{a.length} {ra.length} {e.length} {plain.count} {reactive.count}")
+-- prints: before: 1 1 / 1 2
+-- prints: after: 1 / 2
+-- prints: mixed: 1 1 11 / 1 2 12
+-- prints: flat: 2 102 / 10 114
+-- prints: local function: 1 / 2
+-- prints: watch plain:
+-- prints:   watch 1 0
+-- prints:   watch 1 1
+-- prints: watch state:
+-- prints:   watch 1 0
+-- prints:   watch 2 1
+-- prints: 2 2 2 7 7

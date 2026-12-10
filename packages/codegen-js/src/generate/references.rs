@@ -4,6 +4,7 @@ use std::collections::HashSet;
 use fa_analyzer::analysis::{Argument, Callee, FnInfo, NodeFlags, ReferenceLayout, RequirementArg};
 use fa_analyzer::builtins;
 use fa_analyzer::ids::{NodeId, SymbolId, TypeId};
+use fa_analyzer::lower::copies::is_mutated_param;
 use fa_analyzer::symbols::{Resolution, SymbolKind};
 use fa_analyzer::syntax::View;
 use fa_analyzer::types::{CollKind, ParamSig, PathRoot, PathStep, TypeKind};
@@ -1892,29 +1893,30 @@ impl Generator<'_> {
 			return Vec::new();
 		}
 		let captures = info.captures.clone();
-		self.copy_captured(&captures)
+		self.copy_values(&captures, false, false)
 	}
 
-	/// Copies of the local values `symbols` that may change later, which a
-	/// closure being generated reads instead (see
-	/// [`Generator::copy_captures`]). A `state` value is always copied,
-	/// even a module-level one: it is captured by the closures that don't
-	/// track it (the cleanup of a `watch` block). Returns the aliases to
-	/// restore.
+	/// Copies of the local values `symbols` that may change later, which an
+	/// observer being generated reads instead. A `state` value is always
+	/// copied, even a module-level one: it is captured by the closures that
+	/// don't track it (the cleanup of a `watch` block). Returns the aliases
+	/// to restore.
 	pub(crate) fn copy_captured(
 		&mut self,
 		symbols: &[SymbolId],
 	) -> Vec<(SymbolId, Option<String>)> {
-		self.copy_values(symbols, false)
+		self.copy_values(symbols, false, true)
 	}
 
-	/// [`Generator::copy_captured`]; `module_values`: the module-level ones
-	/// too (a detached `start do` copies the top-level values it uses, on
-	/// every target: `design/decisions.md`).
+	/// [`Generator::copy_captured`], for any closure; `module_values`: the
+	/// module-level ones too (a detached `start do` copies the top-level
+	/// values it uses, on every target: `design/decisions.md`); `observer`:
+	/// an observer, which follows a `mutates` parameter that has a source.
 	pub(crate) fn copy_values(
 		&mut self,
 		symbols: &[SymbolId],
 		module_values: bool,
+		observer: bool,
 	) -> Vec<(SymbolId, Option<String>)> {
 		let mut saved = Vec::new();
 		for &symbol in symbols {
@@ -1922,20 +1924,27 @@ impl Generator<'_> {
 			if kind == SymbolKind::Derived {
 				continue;
 			}
+			let ty = self.analysis.symbols.symbol(symbol).ty;
+			// a unique `mutates` parameter can't be copied: referred to
 			let changes = self.is_mutable_place(symbol)
 				|| self.aliases.contains_key(&symbol)
-				|| kind == SymbolKind::Use;
+				|| kind == SymbolKind::Use
+				|| (is_mutated_param(self.analysis, self.types, symbol)
+					&& !self.types.is_unique(ty));
 			let reactive = kind == SymbolKind::Reactive;
 			if !changes || (self.is_module_value(symbol) && !reactive && !module_values) {
 				continue;
 			}
-			let ty = self.analysis.symbols.symbol(symbol).ty;
 			let current = Expr::name(self.name_of(symbol), true);
-			let value = if self.is_composite(ty) {
-				self.copy_value(current, ty)
+			let mut value = if self.is_composite(ty) {
+				self.copy_value(current.clone(), ty)
 			} else {
-				current
+				current.clone()
 			};
+			if let Some(source) = self.param_sources.get(&symbol).filter(|_| observer) {
+				let text = format!("{source} ? {} : {}", current.text, value.text);
+				value = Expr::new(text, js::Prec::Conditional);
+			}
 			let wanted = self
 				.types
 				.syms

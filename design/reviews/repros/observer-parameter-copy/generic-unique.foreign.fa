@@ -1,0 +1,18 @@
+-- a generic `mutates` parameter instantiated with a unique type: the
+-- analyzer doesn't see it unique (no REA002), natively it can't be copied;
+-- the decided output (a copy at the declaration): 1 for both
+type Handle = {
+	value: Integer
+	function destroy = (self) => {}
+}
+function observe = <Item>(value: Array<Item>): String mutates value => {
+	derived size = value.length
+	value.clear()
+	"{size}"
+}
+export function = () => {
+	mutable plain = [Handle { value = 1 }]
+	console.log("unique generic: {observe(plain)}")
+	mutable ints = [1]
+	console.log("integer generic: {observe(ints)}")
+}

@@ -1,0 +1,24 @@
+-- file: main.foreign.fa
+-- A `derived` value can't read a `mutates` parameter that can't be copied
+-- (REA002): given a plain value, it would refer to it, and a write through
+-- the parameter is not a reactive change, so the value would stay stale. A
+-- parameter not declared `mutates` can't change during the call: read.
+type Handle = {
+	value: Integer
+	function destroy = (self) => {}
+}
+function observe = (handle: Handle): String mutates handle => {
+	derived double = handle.value * 2 -- error: REA002
+	let before = double
+	handle.value = 5
+	"{before} {double}"
+}
+function read = (handle: Handle): String => {
+	derived double = handle.value * 2
+	"{double}"
+}
+export function = () => {
+	mutable plain = Handle { value = 1 }
+	console.log(observe(plain))
+	console.log(read(plain))
+}

@@ -575,3 +575,12 @@ Validated on `integrate/x` (at the native-state-through-value landing) in the sp
 - **Decided by Fable**: a started local function copies its captures where it is declared, as every engine already did (three sentences of the pages fixed, no code).
 
 Validated on `integrate/y` in the spare bench: 1,675 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green (10 minutes).
+
+## 2026-12-10, noon — Wave L: `integrate/z` (four landings and a decision)
+
+- **Native function values and tasks**: a capturing local function given as a value (generic ones too) goes through the declaration's thunks; a temporary function value given to a started call, optional or not, is copied by the task before its first turn; a detached call owns every argument passed by pointer, an array or map it changes included.
+- **Variadic write-back**: a `mutates` variadic parameter's items change the caller's values natively (the reviewed branch of 2026-12-09, held for its stale copy, which exclusive-call-functions now refuses); a changed copy other than object-to-object is refused natively instead of losing its changes.
+- **JavaScript**: an escaping function's copies reach the local functions it calls (declared again at the top of its body, as for a started block).
+- **Decided by Fable**: a function read from storage is unknown code in the existing set (no new flag: a value whose type holds a function overlaps every place not proved local; a `let` stands for its initializer); two tasks follow, the first running.
+
+Validated on `integrate/z` in the spare bench: 1,675 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green (8 minutes).

@@ -1,0 +1,31 @@
+-- A function value is checked with what its expression names: a `let`
+-- stands for its initializer, a call's result for what the function that
+-- returns it names (reference-checking.md, "Arguments that alias").
+type Lists = { text: Array<Integer>, other: Array<Integer> }
+type Named = { text: Array<Integer>, other: Array<Integer>, name: String }
+type Action = () => Void
+mutable named = Named { text = [1], other = [2], name = "named" }
+function change = (item: Lists) mutates item => {
+	item.text = [7, 8]
+	console.log(named.text.length)
+}
+function changeWith = (action: Action, item: Lists) mutates item => {
+	item.text = [7, 8]
+	action()
+}
+function report = () => {
+	console.log(named.text.length)
+}
+function make = (): Action => {
+	return () => { console.log(named.text.length) }
+}
+let changeIt = change
+changeIt(named) -- error: REF013
+let stored = report
+changeWith(stored, named) -- error: REF013
+changeWith(make(), named) -- error: REF013
+function inside = () mutates named => {
+	let alias = stored
+	changeWith(alias, named) -- error: REF013
+}
+inside()

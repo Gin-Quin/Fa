@@ -37,11 +37,11 @@ async function combined = () => {
 }
 
 workers.push(start work())
-await sleep(20)
+await sleep(200)
 console.log("slept")
 workers.clear()
 workers.push(start combined())
-await sleep(20)
+await sleep(200)
 console.log("slept again")
 -- prints: all cancelled
 -- prints: work after start

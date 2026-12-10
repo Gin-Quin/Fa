@@ -59,6 +59,7 @@ use rustc_hash::FxHashMap;
 
 use crate::error::Error;
 use crate::lower::ownership::Cleanup;
+use crate::lower::references::WriteBack;
 use crate::lower::values::{IntRepr, Repr, Scalar, Val};
 use crate::lower::{FAST_CALLING_CONVENTION, Function, Lowering, Slot};
 use crate::target::Target;
@@ -3855,6 +3856,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		ty: TypeId,
 		arguments: &[Val<'ctx>],
 		places: &[Option<PointerValue<'ctx>>],
+		write_backs: &[WriteBack<'ctx>],
 		node: NodeId,
 	) -> Result<Option<Val<'ctx>>, Error> {
 		if !self.tasks.asynchronous {
@@ -3953,6 +3955,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					}
 					_ => None,
 				};
+				self.write_backs(write_backs)?;
 				Ok(Some(self.call_result(raw, ret, throws)?))
 			}
 			Some(CallMode::Start {
@@ -3997,6 +4000,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				self.builder.build_unconditional_branch(merged)?;
 				self.builder.position_at_end(merged);
 				let frame = self.builder.build_load(pointer, slot, "")?;
+				self.write_backs(write_backs)?;
 				Ok(Some(self.fresh(Val::new(Repr::Task(task), frame))))
 			}
 			_ => {
@@ -4023,6 +4027,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					.builder
 					.build_indirect_call(sync_type, function, &lowered, "")?;
 				call.set_call_convention(FAST_CALLING_CONVENTION);
+				self.write_backs(write_backs)?;
 				Ok(Some(self.call_result(
 					call.try_as_basic_value().basic(),
 					ret,

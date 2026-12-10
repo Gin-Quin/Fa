@@ -2227,12 +2227,14 @@ impl Walker<'_> {
 				&arguments,
 				receiver,
 			);
-			if let Callee::Function(declaration) = info.callee {
+			let declaration = match info.callee {
+				Callee::Function(declaration) => Some(declaration),
+				Callee::Value => Some(callee),
+				_ => None,
+			};
+			if let Some(declaration) = declaration {
 				let arguments = (&arguments[..], None);
 				self.check_module_read_aliasing(n, &name, declaration, &changed, arguments, false);
-			} else if info.callee == Callee::Value {
-				let arguments = (&arguments[..], None);
-				self.check_external_read_aliasing(n, callee, &name, &changed, arguments, false);
 			}
 		}
 		// the relation sides the changes also write (relations.rs, §8.6, D47)
@@ -2577,7 +2579,6 @@ impl Walker<'_> {
 		let mut callee_uses: Option<(Vec<PlaceId>, Option<NodeId>)> = None;
 		for &argument in &used {
 			let mut lambda = self.strip_groups(argument);
-			let mut given = lambda;
 			let named = matches!(self.view(lambda), View::Name(_));
 			// the captured places it changes: a literal's are recorded where
 			// it is created (`check_lambda`), a local function's by declaration
@@ -2591,7 +2592,7 @@ impl Walker<'_> {
 				&& let Some(function) = self.direct_function(symbol)
 				&& let Some(info) = self.a.functions.get(&function)
 			{
-				(lambda, given) = (info.lambda, function);
+				lambda = info.lambda;
 				changes = self
 					.closure_effects
 					.get(&function)
@@ -2602,11 +2603,13 @@ impl Walker<'_> {
 			}
 			// the code the call runs reaches what the call changes through
 			// an argument only through the parameter: what the function given
-			// uses can't overlap it (a function of another file: from its
-			// interface); the receiver is an argument
+			// uses can't overlap it (what the expression of a function value
+			// names); the receiver is an argument
 			let call = (arguments, receiver);
 			if !matches!(self.view(lambda), View::Lambda { .. }) {
-				self.check_external_read_aliasing(n, argument, callee, changed, call, true);
+				if let TypeKind::Function(_) = self.s.types.kind(self.type_of(argument)) {
+					self.check_module_read_aliasing(n, callee, argument, changed, call, true);
+				}
 				continue;
 			}
 			// what it changes can't overlap what the callee uses: the other
@@ -2657,7 +2660,7 @@ impl Walker<'_> {
 					self.defer_module_values_check(n, callee, declaration, site);
 				}
 			}
-			self.check_module_read_aliasing(n, callee, given, changed, call, true);
+			self.check_module_read_aliasing(n, callee, argument, changed, call, true);
 		}
 		for &(place, _, from) in changed {
 			for &argument in &used {
@@ -2779,12 +2782,20 @@ impl Walker<'_> {
 		if (self.module_values_open.get(&declaration)).is_some_and(|mark| analyzing(self, mark)) {
 			return None;
 		}
+		// a function value held by a `let` or made by a call copied the
+		// locals it captures, and what it reaches did: only the module-level
+		// values count from there (`held`, along each path)
+		let call = matches!(self.view(self.strip_groups(declaration)), View::Call { .. });
 		let mut values = Vec::new();
-		let mut seen = rustc_hash::FxHashSet::from_iter([declaration]);
-		let mut work = vec![declaration];
-		while let Some(function) = work.pop() {
+		let mut seen = rustc_hash::FxHashSet::from_iter([(declaration, call)]);
+		let mut work = vec![(declaration, call)];
+		while let Some((function, held)) = work.pop() {
+			let held = held
+				|| matches!(self.view(function), View::Declaration { kind, .. }
+					if kind == syntax::BindingKind::Let);
+			let keep = |w: &Self, value: SymbolId| !held || w.is_module_level(value);
 			if let Some(reached) = self.module_values_final.get(&function) {
-				values.extend_from_slice(reached);
+				values.extend(reached.iter().copied().filter(|&value| keep(self, value)));
 				continue;
 			}
 			let symbol = self.a.symbols.symbol_of_decl(function);
@@ -2799,12 +2810,16 @@ impl Walker<'_> {
 			}
 			self.function_module_uses(function);
 			let uses = &self.module_uses[&function];
-			values.extend_from_slice(&uses.values);
-			work.extend(
-				uses.callees
+			values.extend(
+				uses.values
 					.iter()
 					.copied()
-					.filter(|&callee| seen.insert(callee)),
+					.filter(|&value| keep(self, value)),
+			);
+			work.extend(
+				(uses.callees.iter())
+					.map(|&callee| (callee, held))
+					.filter(|&entry| seen.insert(entry)),
 			);
 		}
 		// a local value only when its scope encloses the declaration (a capture)
@@ -2976,10 +2991,12 @@ impl Walker<'_> {
 				Resolution::Local(symbol) => {
 					let data = self.a.symbols.symbol(symbol);
 					// a local that can designate changed storage counts like a
-					// `mutable` value; a `derived` value is read through what it
-					// reads: its declaration is walked
+					// `mutable` value; a `derived` value, or a `let` function value,
+					// is read through what it reads: its declaration is walked
+					let function = matches!(self.s.types.kind(data.ty), TypeKind::Function(_));
 					let kind = match data.kind {
 						SymbolKind::Derived | SymbolKind::Function => SymbolKind::Function,
+						SymbolKind::Let if function => SymbolKind::Function,
 						SymbolKind::Reactive
 						| SymbolKind::Mutable
 						| SymbolKind::Use
@@ -3121,27 +3138,6 @@ impl Walker<'_> {
 			})
 			.collect();
 		(!changed.is_empty()).then_some(changed)
-	}
-
-	/// [`Walker::check_module_read_aliasing`] for a function of another
-	/// file: the module-level `mutable` values its declaration uses, from
-	/// its file's interface (review finding 11).
-	fn check_external_read_aliasing(
-		&mut self,
-		n: NodeId,
-		callee: NodeId,
-		name: &str,
-		changed: &[(PlaceId, bool, Option<NodeId>)],
-		arguments: (&[Argument], Option<NodeId>),
-		given: bool,
-	) {
-		let Some(changed) = self.changed_arguments(changed, arguments) else {
-			return;
-		};
-		let read = self.external_module_values(callee);
-		if let Some(diagnostic) = self.read_aliasing(n, name, &changed, &read, given) {
-			self.report_flow(diagnostic);
-		}
 	}
 
 	/// The module-level `mutable` values a function of another file uses,

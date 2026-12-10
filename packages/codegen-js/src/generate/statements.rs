@@ -245,8 +245,12 @@ impl Generator<'_> {
 					self.out.line(format!("{unlock}({});", value.text));
 					return;
 				}
-				// a new value holding a resource, discarded: dropped (resources.rs)
-				if fresh && let Some(drop) = self.drop_function(ty) {
+				// a value its statement owns, holding a resource or a task,
+				// discarded: dropped (resources.rs); a `start` statement is
+				// detached, not one
+				if self.discarded_owned(n)
+					&& let Some(drop) = self.owned_drop(ty)
+				{
 					self.out.line(format!("{drop}({});", value.text));
 					return;
 				}
@@ -1005,7 +1009,7 @@ impl Generator<'_> {
 				(computed.pure, g.copy_stored(value, computed))
 			});
 			let pure = pure && lines.is_empty();
-			let drop = self.drop_function(self.type_of(target_node));
+			let drop = self.owned_drop(self.type_of(target_node));
 			// a value without effects: `faIndexSet(items, index, value)`, whose
 			// check at the write can't be told from a check before the value
 			if pure {
@@ -1064,7 +1068,7 @@ impl Generator<'_> {
 			None => self.copy_into(value_node, value, true),
 		};
 		self.fcx.moving_replaced = saved_move;
-		// a value holding a resource: the old one dropped (resources.rs)
+		// a value holding a resource or a task: the old one dropped (resources.rs)
 		if place.map.is_none()
 			&& let Some((drop, flag)) = self.drop_replaced(target_node)
 		{

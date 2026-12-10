@@ -280,6 +280,17 @@ impl Generator<'_> {
 			Expr::primary(format!("{target}.{name}({})", rest.join(", ")))
 		};
 		let entries = Expr::constant("true", Prec::Primary);
+		// a map's removals drop the values they remove (resources.rs)
+		if matches!(path, "Map#clear" | "Map#delete")
+			&& let Some(drop) = self.removed_entry_drop(n)
+		{
+			let (helper, mut rest) = match path {
+				"Map#clear" => ("faDeleteWhere", vec![receiver.text, "() => true".into()]),
+				_ => ("faMapDelete", all(&values)),
+			};
+			rest.push(drop);
+			return js::call(self.helper(helper), &rest);
+		}
 		match path {
 			"Set#isEmpty" | "Map#isEmpty" => {
 				Expr::new(format!("{target}.size === 0"), Prec::Equality)

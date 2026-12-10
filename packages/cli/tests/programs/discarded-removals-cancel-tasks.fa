@@ -1,0 +1,43 @@
+-- design/decisions.md, "js-task-drops-leftovers": a discarded removal
+-- (`pop()`, `take(index)`, a map's `take(key)`, a channel's `receive()`
+-- and `tryReceive()`) or call result drops the
+-- tasks it gives, as at the end of a scope; a discarded read doesn't, and a
+-- `start` statement stays detached; every engine
+use { sleep } = std.time
+use { Channel } = std.concurrency
+
+mutable workers: Array<Task<Void>> = []
+mutable named: Map<String, Task<Void>> = []
+
+async function work = (name: String) => {
+	await sleep(20)
+	console.log("{name} ends")
+}
+
+async function make = (): Task<Void> => start work("made")
+
+workers.push(start work("read"))
+workers.push(start work("popped"))
+workers.push(start work("taken"))
+named["a"] = start work("taken by key")
+mutable channel = Channel<Task<Void>> { capacity = 2 }
+try await channel.send(start work("received"))
+try await channel.send(start work("tried"))
+await sleep(1)
+workers.get(0)
+workers.find((_worker) => true)
+named.get("a")
+named.getOrInsert("b", start work("inserted"))
+workers.take(1)
+workers.pop()
+named.take("a")
+await channel.receive()
+channel.tryReceive()
+await make()
+start work("detached")
+await sleep(60)
+console.log("slept {workers.length} {named.size}")
+-- prints: read ends
+-- prints: inserted ends
+-- prints: detached ends
+-- prints: slept 1 1

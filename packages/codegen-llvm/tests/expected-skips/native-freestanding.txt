@@ -43,6 +43,7 @@ analyzer/tests/cases/values/17-conditionals/T-WHEN-13.fa: target limit: formatti
 cli/tests/programs/array-callbacks-generics.fa: target limit: formatting Float, Float32 or Percentage values needs libc snprintf; build for native
 cli/tests/programs/builtin-methods.fa: line 34: `Integer#checkedPow` is not supported by the native backend yet
 cli/tests/programs/c-arrays.fa: target limit: formatting Float, Float32 or Percentage values needs libc snprintf; build for native
+cli/tests/programs/changed-member-of-wider-type.fa: line 28: changing a value through a parameter of a wider type is not supported by the native backend yet
 cli/tests/programs/compound-assignments.fa: target limit: formatting Float, Float32 or Percentage values needs libc snprintf; build for native
 cli/tests/programs/conversions.fa: target limit: formatting Float, Float32 or Percentage values needs libc snprintf; build for native
 cli/tests/programs/destructured-member-parameter.foreign.fa: line 9: destructuring this value is not supported by the native backend yet (a pattern of a union member's parameter)

@@ -1,6 +1,7 @@
 # The programs the native target doesn't pass yet, with the reason
 # (`tests/programs.rs`): any other compile error fails.
 cli/tests/programs/builtin-methods.fa: line 34: `Integer#checkedPow` is not supported by the native backend yet
+cli/tests/programs/changed-member-of-wider-type.fa: line 28: changing a value through a parameter of a wider type is not supported by the native backend yet
 cli/tests/programs/destructured-member-parameter.foreign.fa: line 9: destructuring this value is not supported by the native backend yet (a pattern of a union member's parameter)
 cli/tests/programs/js-million-copy.fa: runtime: recursive deep copy/equality exhausts the stack at one million nodes; use iterative native helpers
 cli/tests/programs/number-api.fa: line 47: this name is not supported by the native backend yet

@@ -62,5 +62,10 @@ async function waiting = () mutates trigger => {
 		console.log("first {first.length}") -- error: REF001
 	}
 }
+-- a `derived` value is computed where it is read: it can't declare a block
+derived count = do { -- error: REA002
+	watch { names.clear() }
+	trigger + 1
+}
 watch { names.push("top") }
 console.log(caller())

@@ -524,7 +524,11 @@ impl Walker<'_> {
 				sources = pass.sources(derived);
 			}
 			if sources.contains(&written) {
-				let this = if call { "this call" } else { "this" };
+				let this = if call {
+					format!("this {}", self.call_word(n))
+				} else {
+					"this".into()
+				};
 				let (value, through) = (self.symbol_name(derived), self.symbol_name(written));
 				let message = format!(
 					"{this} changes `{value}` (through `{through}`, which it reads) while the loop iterates over `{collection}`: collect the changes, and apply them after the loop"
@@ -1097,6 +1101,7 @@ impl Pass {
 			}
 			View::Watch(_) => {
 				// it runs at once, in a context of its own
+				effects.impure(n, "it declares a `watch` block");
 				if !self.watches.iter().any(|&(watch, _)| watch == n) {
 					self.watches.push((n, cx.function));
 				}

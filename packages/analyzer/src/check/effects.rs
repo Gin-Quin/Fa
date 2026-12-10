@@ -979,8 +979,7 @@ impl Walker<'_> {
 				),
 			)
 		} else if entry.call {
-			let watch = matches!(self.view(entry.node), View::Watch(_));
-			let what = if watch { "`watch` block" } else { "call" };
+			let what = self.call_word(entry.node);
 			(
 				&EFF001,
 				format!(
@@ -999,6 +998,14 @@ impl Walker<'_> {
 		self.report_flow(diagnostic);
 		if let Some(cx) = self.body.functions.last_mut() {
 			cx.uncovered = true;
+		}
+	}
+
+	/// "call", or "`watch` block" at a declaration (its effects are a call's).
+	pub(crate) fn call_word(&self, n: NodeId) -> &'static str {
+		match self.view(n) {
+			View::Watch(_) => "`watch` block",
+			_ => "call",
 		}
 	}
 
@@ -1033,7 +1040,8 @@ impl Walker<'_> {
 			let what = self.place_text(collection);
 			let message = if call {
 				format!(
-					"this call changes `{}` while the loop iterates over `{what}`: collect the changes, and apply them after the loop",
+					"this {} changes `{}` while the loop iterates over `{what}`: collect the changes, and apply them after the loop",
+					self.call_word(n),
 					self.place_text(place)
 				)
 			} else if self.a.moved_reads.contains(&n) {

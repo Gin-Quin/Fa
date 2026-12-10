@@ -1,0 +1,58 @@
+-- The twins of `loop-module-value-wait.fa`: a loop that waits over a copy,
+-- over a local, or over a value only the top level names; a loop over a
+-- module-level value that waits after it, or that pops a value with
+-- `while let` (each turn takes what is there). `clearLater` clears `names`
+-- while the loop over its copy waits.
+use { sleep } = std.time
+use { Channel } = std.concurrency
+
+mutable names = ["a long enough name to live on the heap", "second one, long enough too"]
+mutable own = ["first", "second"]
+mutable queue = ["one", "three"]
+mutable cleared = Channel<Boolean> { capacity = 1 }
+
+async function clearLater = () mutates names => {
+	await cleared.receive()
+	names.clear()
+}
+
+async function run = () mutates queue => {
+	for name in copy names {
+		cleared.trySend(true)
+		await sleep(1)
+		console.log("copy {name.length}")
+	}
+	let local = ["one", "three"]
+	for name in local {
+		await sleep(1)
+		console.log("local {name.length}")
+	}
+	mutable total = 0
+	for name in names {
+		total += name.length
+	}
+	await sleep(1)
+	console.log("after {total} {names.length}")
+	while let name = queue.pop() {
+		await sleep(1)
+		console.log("popped {name.length}")
+	}
+}
+
+let second = start clearLater()
+let first = start run()
+await first
+await second
+for name in own {
+	await sleep(1)
+	console.log("own {name}")
+}
+-- prints: copy 38
+-- prints: copy 27
+-- prints: local 3
+-- prints: local 5
+-- prints: after 0 0
+-- prints: popped 5
+-- prints: popped 3
+-- prints: own first
+-- prints: own second

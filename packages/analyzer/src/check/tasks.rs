@@ -39,7 +39,7 @@ use crate::check::conditional::Conditional;
 use crate::check::reactivity::{FLUSHED, REACTIVE};
 use crate::check::task_methods::{AsyncCall, AsyncCallee};
 use crate::check::{BodyCx, FnCx, Walker};
-use crate::diagnostics::codes::advanced::{CONC010, CONC014, CONC015, CONC016};
+use crate::diagnostics::codes::advanced::{CONC010, CONC014, CONC015, CONC016, REF012};
 use crate::diagnostics::codes::types::{FN063, FN084};
 use crate::diagnostics::codes::values::{E_ERR_8, E_TYPE_1};
 use crate::diagnostics::{Fix, SourceSpan};
@@ -1688,6 +1688,18 @@ impl Walker<'_> {
 	/// them is forgotten, and the references into them are invalidated
 	/// (they must be declared again).
 	pub(crate) fn forget_module_facts(&mut self, n: NodeId) {
+		// the iteration rule: no loop over what other tasks may change waits
+		let top_level = self.top_level();
+		if let Some(&collection) = self.body.flow.iterating.iter().find(|&&place| {
+			self.is_shared_place(place) && !(top_level && self.top_level_only(place))
+		}) {
+			let what = self.place_text(collection);
+			let message = format!(
+				"another task may change `{what}` while this `await` waits, and the loop iterates over it: loop over a copy (`copy {what}`)"
+			);
+			let diagnostic = self.diagnostic(&REF012, n, message);
+			self.report_flow(diagnostic);
+		}
 		self.forget_facts(n, false);
 	}
 

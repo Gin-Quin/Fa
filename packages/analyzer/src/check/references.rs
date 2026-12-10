@@ -2026,15 +2026,6 @@ impl Walker<'_> {
 		if !self.module_reference_invalidatable(symbol) {
 			return false;
 		}
-		// a pool element: the block refers to it, and tracks its relation sides
-		let place = self.aliases.get(&symbol).copied();
-		let place = place.map(|place| self.canonical_reference_place(place));
-		let owner = place.and_then(|place| self.owner_place(place));
-		if let Some(ty) = owner.and_then(|owner| self.place_type(owner))
-			&& self.s.types.runtime_kind(ty) == crate::types::RuntimeKind::Pool
-		{
-			return false;
-		}
 		self.report_module_reference(n, symbol, watch);
 		true
 	}

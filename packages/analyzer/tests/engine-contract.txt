@@ -1,5 +1,5 @@
 # Engine functions that still read the analyzed tree raw. Lines only leave this file.
-# Rewritten by FA_UPDATE_CONTRACT=1 cargo test -p fa-analyzer --test engine_contract
+# Rewritten by FA_UPDATE_CONTRACT=1 cargo test -p fa-analyzer --test main engine_contract::
 # (design/resolved-forms.md §5.1). `<engine> <slice> <path> <function>`: a function marked
 # `#[expect(deprecated, reason = "raw: <slice>")]`, its path relative to the crate's `src`.
 # `slice <name> <engine>`: the engine adopted the slice (the three engines, or a `transition`).

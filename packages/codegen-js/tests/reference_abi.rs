@@ -1,13 +1,10 @@
-#[path = "../../analyzer/tests/support/fixture_notation.rs"]
-mod fixture_notation;
-
 use std::path::PathBuf;
 use std::process::Command;
 
 use fa_analyzer::{CodebaseResolver, Session, Severity};
 use fa_codegen_js::{EntryOptions, Options, Target, generate, generate_program};
 
-use fixture_notation::file_sections;
+use crate::fixture_notation::file_sections;
 
 #[test]
 fn fixed_result_keys_select_container_entries() {

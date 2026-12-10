@@ -5,7 +5,7 @@
 //! their `@` calls run them at compile time, and the runners of the engines run
 //! them on Bun, Node, web, native, wasm and native-freestanding. This test
 //! generates them and compares them with the files:
-//! `FA_UPDATE_GOLDEN=1 cargo test -p fa-analyzer --test value_semantics_table`
+//! `FA_UPDATE_GOLDEN=1 cargo test -p fa-analyzer --test main value_semantics_table::`
 //! rewrites them (review the diff).
 
 use std::fs;

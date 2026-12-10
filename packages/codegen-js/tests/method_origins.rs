@@ -1,16 +1,13 @@
 //! Equal layouts retain the methods selected from written types, through
 //! generic calls, function values, fields and generic type owners.
 
-#[path = "../../analyzer/tests/support/fixture_notation.rs"]
-mod fixture_notation;
-
 use std::path::PathBuf;
 use std::process::Command;
 
 use fa_analyzer::{CodebaseResolver, Session};
 use fa_codegen_js::{EntryOptions, Options, Target, generate, generate_program};
 
-use fixture_notation::file_sections;
+use crate::fixture_notation::file_sections;
 
 fn runtime(target: Target) -> Option<PathBuf> {
 	let name = if target == Target::Web {

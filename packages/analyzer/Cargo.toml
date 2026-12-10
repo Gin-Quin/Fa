@@ -4,6 +4,8 @@ version = "0.1.0"
 authors = ["Matthieu Gindre 'Gin Quin' <gin.the.quin@gmail.com>"]
 edition = "2024"
 description = "The single-pass semantic analyzer of Fa: names, types, effects, flow facts, diagnostics"
+# The light tests are the modules of `tests/main.rs` (one executable to link).
+autotests = false
 
 [features]
 default = []
@@ -37,3 +39,15 @@ memchr = "2"
 syn = { version = "2", features = ["extra-traits", "fold", "full", "visit", "visit-mut"] }
 proc-macro2 = "1"
 quote = "1"
+
+[[test]]
+name = "main"
+
+[[test]]
+name = "cases"
+
+[[test]]
+name = "corpus"
+
+[[test]]
+name = "boundary"

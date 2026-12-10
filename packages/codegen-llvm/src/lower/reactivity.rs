@@ -539,13 +539,37 @@ impl<'ctx> Lowering<'_, 'ctx> {
 
 	// ── the parameters given reactive places (D24) ──────────────────────
 
-	/// The functions of this file that callers may give reactive places.
+	/// The functions of this file that callers may give reactive places: a
+	/// call of this file does, or one of another file (a program fact).
 	fn reactive_callee(&self, declaration: NodeId) -> bool {
 		self.analysis.reactive_args.keys().any(|call| {
 			self.analysis
 				.call(*call)
 				.is_some_and(|info| info.callee == Callee::Function(declaration))
-		})
+		}) || self.given_by_other_files(declaration)
+	}
+
+	/// Whether a call of another file gives the function `declaration` (one
+	/// with a `mutates` parameter) a reactive place: `facts::REACTIVE_CALLEES`,
+	/// in one module from every file.
+	fn given_by_other_files(&self, declaration: NodeId) -> bool {
+		let sig = self
+			.analysis
+			.function(declaration)
+			.and_then(|function| function.sig);
+		if sig.is_none_or(|sig| self.changed_by(self.types().sig(sig).effects).is_empty()) {
+			return false;
+		}
+		let key =
+			crate::facts::callee_key(self.session, self.session.module_id(self.file), declaration);
+		let Some(facts) = &self.program_facts else {
+			let mut files: Vec<_> = self.other_files.keys().copied().collect();
+			files.push(self.file);
+			return crate::facts::reactive_callees(self.session, &files).contains(&key);
+		};
+		facts
+			.consulted(crate::facts::REACTIVE_CALLEES, self.fact_log.as_deref())
+			.contains(&key)
 	}
 
 	/// The captures whose sources a borrowed environment holds after them:
@@ -583,12 +607,14 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		declaration: NodeId,
 		count: usize,
 	) -> Result<(), Error> {
-		if !self.reactive_callee(declaration) {
-			return Ok(());
-		}
 		let Some(places) = self.analysis.reactive_args.get(&call).cloned() else {
 			return Ok(());
 		};
+		// a function of another file given a place takes it (the program fact)
+		let external = self.analysis.call(call).map(|info| info.callee) == Some(Callee::Value);
+		if !external && !self.reactive_callee(declaration) {
+			return Ok(());
+		}
 		let i32 = self.context.i32_type();
 		for index in 0..count.min(16) {
 			let Some(place) = places.get(index).cloned().flatten() else {

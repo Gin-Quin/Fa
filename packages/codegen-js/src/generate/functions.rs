@@ -808,6 +808,15 @@ impl Generator<'_> {
 				let Some(function) = method.and_then(|member| self.external_value(member)) else {
 					return self.unsupported(n, "this method of another file");
 				};
+				// a reactive place given: the reactive instance (reactivity.rs)
+				let sources = self.reactive_call_sources(n);
+				let function = match sources {
+					Some(_) => {
+						self.reactive_calls.insert(n);
+						self.external_reactive_instance(callee, function)
+					}
+					None => function,
+				};
 				let function = self.select_reference_call(n, callee, function);
 				let receiver = self.receiver(callee);
 				let receiver = if self.call_returns_reference(n) {
@@ -824,6 +833,7 @@ impl Generator<'_> {
 					.collect();
 				let (receiver, mut values) = self.arguments(n, receiver, &rest, arguments, &[]);
 				values.insert(0, receiver.text.clone());
+				values.extend(sources.into_iter().flatten());
 				self.call_arguments
 					.entry(n)
 					.or_default()
@@ -878,6 +888,7 @@ impl Generator<'_> {
 							None => function,
 						}
 					}
+					(Some(_), _) => self.external_reactive_instance(callee, function),
 					_ => function,
 				};
 				// an integer instance of a numeric-union parameter: the

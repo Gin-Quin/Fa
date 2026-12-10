@@ -511,6 +511,11 @@ impl Generator<'_> {
 				exported.extend(instances);
 				continue;
 			}
+			// a function with a `mutates` parameter: its reactive instance
+			// too, which other modules' calls giving it sources call
+			if self.reactive_instances.contains(&decl) {
+				exported.push(format!("{local}$r as {export}$r"));
+			}
 			if self.analysis.symbols.symbol(symbol).kind == SymbolKind::Mutable {
 				lines.push(format!(
 					"export const {export}$ref = {{ get v() {{ return {local}; }}, set v($value) {{ {local} = $value; }} }};"

@@ -71,8 +71,9 @@ impl Walker<'_> {
 	}
 
 	/// Reports a value that has no `toString` (type part): `Void`
-	/// (`E-STR-11`) or a function (`E-STR-12`). Interpolation and the
-	/// arguments of `console.log` go through it.
+	/// (`E-STR-11`), or a value that is not data, or a union with one
+	/// (`E-STR-12`). Interpolation and the arguments of `console.log` go
+	/// through it.
 	pub fn check_printable(&mut self, value: NodeId, ty: TypeId) {
 		let types = &self.s.types;
 		// not `is_recovering`: a function type may hold `Unknown` (the
@@ -80,22 +81,29 @@ impl Walker<'_> {
 		if ty.is_unset() || ty == TypeId::UNKNOWN {
 			return;
 		}
-		let has_function = |ty: TypeId| matches!(types.kind(ty), TypeKind::Function(_));
-		let function = has_function(ty)
-			|| matches!(types.kind(ty), TypeKind::Union(list)
-				if types.list_items(list).iter().any(|&member| has_function(member)));
+		let not_data = match types.kind(ty) {
+			TypeKind::Union(list) => types
+				.list_items(list)
+				.iter()
+				.copied()
+				.find(|&member| types.is_not_data(member)),
+			_ => Some(ty).filter(|&ty| types.is_not_data(ty)),
+		};
 		let (code, message) = if ty == TypeId::VOID {
 			(
 				&E_STR_11,
 				"this expression has no value (`Void`): there is nothing to print".to_string(),
 			)
-		} else if function {
+		} else if let Some(member) = not_data {
+			let narrow = if member == ty { "" } else { "narrow it, then " };
+			let remedy = match types.kind(member) {
+				TypeKind::Function(_) => format!("{narrow}call it, or print something else"),
+				TypeKind::Task(..) => format!("{narrow}`await` it to print its result"),
+				_ => "print something else".to_string(),
+			};
 			(
 				&E_STR_12,
-				format!(
-					"a function (`{}`) has no `toString`: call it, or print something else",
-					self.display(ty)
-				),
+				format!("a `{}` has no text: {remedy}", self.display(ty)),
 			)
 		} else {
 			return;
@@ -274,6 +282,32 @@ mod tests {
 				.any(|diagnostic| diagnostic.code.id == "E-OBJ-5"
 					&& diagnostic.message.contains("text.toUtf8()"))
 		);
+	}
+
+	#[test]
+	fn a_value_that_is_not_data_has_no_text() {
+		let message = |printed: &str| {
+			let source = format!(
+				"async function work = (): String => \"a\"\nlet task = start work()\nlet optional: Task<String>? = start work()\nconsole.log({printed})\n"
+			);
+			let (session, file) = analyze_source(&source);
+			let diagnostics = session.diagnostics(file);
+			let refusal = diagnostics
+				.iter()
+				.find(|diagnostic| diagnostic.code.id == "E-STR-12");
+			refusal
+				.map(|diagnostic| diagnostic.message.clone())
+				.unwrap_or_default()
+		};
+		assert_eq!(
+			message("task"),
+			"a `Task<String>` has no text: `await` it to print its result"
+		);
+		assert_eq!(
+			message("optional"),
+			"a `Task<String>?` has no text: narrow it, then `await` it to print its result"
+		);
+		assert_eq!(message("await task"), "");
 	}
 
 	#[test]

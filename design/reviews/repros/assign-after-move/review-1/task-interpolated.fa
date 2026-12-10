@@ -1,3 +1,4 @@
+-- refused: E-STR-12
 -- pre-existing, unrelated to assign-after-move: a task (waiting on a timer)
 -- interpolated in a string: Bun never ends and prints nothing; natively
 -- refused at build ("printing this value is not supported by the native

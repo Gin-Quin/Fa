@@ -1,0 +1,29 @@
+-- note: a task runs the pending blocks before it waits and when it ends
+use { sleep } = std.time
+
+state count = 0
+
+watch {
+	console.log("count {count}")
+}
+
+async function work = (): Void mutates count => {
+	count = 1
+	console.log("work wrote 1")
+	count = 2
+	console.log("work wrote 2")
+	await sleep(1)
+	count = 3
+	console.log("work wrote 3")
+}
+
+let task = start work()
+await task
+console.log("end")
+-- prints: count 0
+-- prints: work wrote 1
+-- prints: work wrote 2
+-- prints: count 2
+-- prints: work wrote 3
+-- prints: count 3
+-- prints: end

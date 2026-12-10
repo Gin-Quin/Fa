@@ -1,0 +1,18 @@
+-- note: a loop is no flush point either: one run when the entry code ends
+state count = 0
+
+watch {
+	console.log("count {count}")
+}
+
+for index in 1..=3 {
+	count = index
+}
+console.log("after the loop")
+count = 10
+count = 11
+console.log("end")
+-- prints: count 0
+-- prints: after the loop
+-- prints: end
+-- prints: count 11

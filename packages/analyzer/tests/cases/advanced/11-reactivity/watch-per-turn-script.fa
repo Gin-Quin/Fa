@@ -1,0 +1,15 @@
+-- note: the writes of the entry code make the block pending; it runs once, when the code ends
+state count = 0
+
+watch {
+	console.log("count {count}")
+}
+
+count = 1
+console.log("after 1")
+count = 2
+console.log("after 2")
+-- prints: count 0
+-- prints: after 1
+-- prints: after 2
+-- prints: count 2

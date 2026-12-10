@@ -1,0 +1,20 @@
+-- note: `await Task.yield()` runs the pending blocks before it waits
+state count = 0
+
+watch {
+	console.log("count {count}")
+}
+
+count = 1
+console.log("after 1")
+await Task.yield()
+console.log("after yield")
+count = 2
+count = 3
+console.log("end")
+-- prints: count 0
+-- prints: after 1
+-- prints: count 1
+-- prints: after yield
+-- prints: end
+-- prints: count 3

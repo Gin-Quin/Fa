@@ -1,0 +1,19 @@
+-- note: an entry function that ends by an error runs the pending blocks too
+type Failure = Errors { Boom }
+
+state count = 0
+
+watch {
+	console.log("count {count}")
+}
+
+export function = (): Integer throws Failure => {
+	count = 1
+	console.log("before")
+	throw Failure.Boom
+}
+-- prints: count 0
+-- prints: before
+-- prints: count 1
+-- exit: 1
+-- stderr: error: Failure.Boom

@@ -40,10 +40,12 @@ async function forms = (
 ) throws IndexError => {
 	console.log(show(try await pick(holders)))
 	console.log((try await pick(holders)).name)
+	console.log((try await (pick(holders))).name)
 	try await pick(holders)
 }
 let holders = [Holder { name = "kept" }]
 try await forms(first, holders) -- prints: kept
+-- prints: kept
 -- prints: kept
 console.log("done") -- prints: done
 -- prints: destroy kept

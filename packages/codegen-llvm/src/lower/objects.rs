@@ -104,7 +104,9 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		// isn't known (`canonical_type`): one id for both, which no union
 		// holds together (one member per runtime kind).
 		let ty = match self.is_fields(ty) {
-			true => self.canonical_type(self.fields_repr(ty)).expect("an integer"),
+			true => self
+				.canonical_type(self.fields_repr(ty))
+				.expect("an integer"),
 			false => ty,
 		};
 		let mut ids = self.type_ids.borrow_mut();

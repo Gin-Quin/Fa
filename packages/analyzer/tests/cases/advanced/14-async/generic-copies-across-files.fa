@@ -12,6 +12,6 @@ function forward = <Value>(value: Value): Value => library.generic.same(value)
 export async function = () => {
 	console.log(library.generic.same(1), forward(2))               -- prints: 1 2
 	console.log(library.generic.count([start compute(1)]))         -- prints: 1
-	console.log(await library.generic.same(start compute(1)))      -- error: MEM003
+	console.log(await library.generic.same(start compute(1)) catch _ => 0) -- error: MEM003
 	console.log(await forward(start compute(1)) catch _ => 0)                   -- error: MEM003
 }

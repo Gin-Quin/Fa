@@ -3212,7 +3212,8 @@ impl Walker<'_> {
 					&& self.fresh_task(operand)
 			}
 			View::Call { callee, .. } => match self.builtin_path(n, callee) {
-				Some(path) => path.starts_with("Task"),
+				// the task and pool built-ins make a task; a collection's hand one back
+				Some(path) => path.starts_with("Task") || path.starts_with("WorkerPool"),
 				None => {
 					let ty = self.optional_callable_type(callee);
 					self.signature_of(ty).is_some_and(|sig| {

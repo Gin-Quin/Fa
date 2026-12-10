@@ -22,12 +22,12 @@ export async function = () => {
 		let values = [1, 2, 3]
 		keep(start upload(values))                     -- error: CONC018
 	}
-	console.log(await kept)
+	console.log(await kept catch _ => 0)
 	mutable values = [1, 2]
 	let next = replace(start upload(values))
 	values.push(3)
 	console.log(await next)
 	let pending = keep(start upload(values))
 	values.push(4)                                     -- error: REF013
-	console.log(await pending)
+	console.log(await pending catch _ => 0)
 }

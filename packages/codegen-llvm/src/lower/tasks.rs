@@ -929,17 +929,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let Some(coroutine) = self.coroutine() else {
 			return Ok(());
 		};
-		let i32 = self.context.i32_type();
-		let owns = self
-			.builder
-			.build_and(coroutine.mode, i32.const_int(MODE_OWNS, false), "")?;
-		let owns = self
-			.builder
-			.build_int_compare(IntPredicate::NE, owns, i32.const_zero(), "")?;
-		let views = i32.const_int(MODE_OWNS | MODE_VIEWS, false);
-		let views = self.builder.build_and(coroutine.mode, views, "")?;
-		let views =
-			(self.builder).build_int_compare(IntPredicate::NE, views, i32.const_zero(), "")?;
+		let owns = self.mode_has(coroutine.mode, MODE_OWNS)?;
+		let views = self.mode_has(coroutine.mode, MODE_OWNS | MODE_VIEWS)?;
 		let flag = self.alloca(Repr::Bool, "owns_parameters")?;
 		self.builder.build_store(flag.pointer, owns)?;
 		// the box of a union argument it borrows may be its starter's
@@ -955,11 +946,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			.map(|(param, slot)| (slot, param.default.is_some()))
 			.collect();
 		if !boxes.is_empty() {
-			let started = i32.const_int(MODE_STARTED, false);
-			let started = self.builder.build_and(coroutine.mode, started, "")?;
-			let started =
-				self.builder
-					.build_int_compare(IntPredicate::NE, started, i32.const_zero(), "")?;
+			let started = self.mode_has(coroutine.mode, MODE_STARTED)?;
 			for (slot, defaulted) in boxes {
 				// a parameter whose default ran owns its value (`receive_arguments`)
 				let default_ran = defaulted.then(|| self.default_flag(slot.pointer)).flatten();
@@ -1061,11 +1048,17 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	/// started call lent a view (`MODE_VIEWS`), as `initial_suspend` makes.
 	pub(crate) fn adapter_parameter(&mut self, source: Slot<'ctx>) -> Result<Slot<'ctx>, Error> {
 		let mode = self.coroutine().expect("an adapter's task").mode;
-		let i32 = self.context.i32_type();
-		let views = self.builder.build_and(mode, i32.const_int(MODE_VIEWS, false), "")?;
-		let views =
-			(self.builder).build_int_compare(IntPredicate::NE, views, i32.const_zero(), "")?;
+		let views = self.mode_has(mode, MODE_VIEWS)?;
 		Ok(self.snapshot_parameter(source, views)?.0)
+	}
+
+	/// Whether `mode` has one of the `bits`.
+	fn mode_has(&self, mode: IntValue<'ctx>, bits: u64) -> Result<IntValue<'ctx>, Error> {
+		let i32 = self.context.i32_type();
+		let set = self
+			.builder
+			.build_and(mode, i32.const_int(bits, false), "")?;
+		Ok((self.builder).build_int_compare(IntPredicate::NE, set, i32.const_zero(), "")?)
 	}
 
 	/// The flag of the value a parameter with a default owns at `pointer`
@@ -1081,18 +1074,12 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	}
 
 	/// Suspends when `mode` says the task is started (lazy).
-	fn lazy_suspend(
+	pub(crate) fn lazy_suspend(
 		&mut self,
 		mode: IntValue<'ctx>,
 		on_destroy: impl FnOnce(&mut Self) -> Result<(), Error>,
 	) -> Result<(), Error> {
-		let i32 = self.context.i32_type();
-		let lazy = self
-			.builder
-			.build_and(mode, i32.const_int(MODE_LAZY, false), "")?;
-		let lazy = self
-			.builder
-			.build_int_compare(IntPredicate::NE, lazy, i32.const_zero(), "")?;
+		let lazy = self.mode_has(mode, MODE_LAZY)?;
 		let wait = self.append_block("started");
 		let run = self.append_block("first_turn");
 		self.builder.build_conditional_branch(lazy, wait, run)?;
@@ -1105,7 +1092,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 
 	/// The start of the async entry of an adapter (`lower_next_adapter`): a
 	/// coroutine, which awaits its call at `node` of a value of type `from`
-	/// when it is `async` (`adapter_first_turn` waits for its first turn).
+	/// when it is `async` (`lower_next_adapter` waits for its first turn).
 	pub(crate) fn begin_adapter_task(
 		&mut self,
 		closure: BasicValueEnum<'ctx>,
@@ -1129,13 +1116,6 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			.build_load(self.closure_type(), slot.pointer, "")?)
 	}
 
-	/// An adapter's task, its parameters read: waits for its first turn
-	/// when started.
-	pub(crate) fn adapter_first_turn(&mut self) -> Result<(), Error> {
-		let mode = self.coroutine().expect("an adapter's task").mode;
-		self.lazy_suspend(mode, |_| Ok(()))
-	}
-
 	/// What a started task read from its environment, maybe its starter's
 	/// temporary, before its first turn (a capture of a closure owning it, an
 	/// adapter's value): its own copy, dropped when it ends.
@@ -1143,12 +1123,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let Some(coroutine) = self.coroutine().filter(|_| self.needs_drop(slot.repr)) else {
 			return Ok(());
 		};
-		let i32 = self.context.i32_type();
-		let started = i32.const_int(MODE_STARTED, false);
-		let started = self.builder.build_and(coroutine.mode, started, "")?;
-		let started =
-			self.builder
-				.build_int_compare(IntPredicate::NE, started, i32.const_zero(), "")?;
+		let started = self.mode_has(coroutine.mode, MODE_STARTED)?;
 		let flag = self.alloca(Repr::Bool, "started_task")?;
 		self.builder.build_store(flag.pointer, started)?;
 		let copy = self.append_block("copy_environment_value");

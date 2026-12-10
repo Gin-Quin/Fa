@@ -1194,7 +1194,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			places.push((from_params.get(position) == Some(repr)).then_some(slot.pointer));
 		}
 		if asynchronous {
-			self.adapter_first_turn()?;
+			let mode = function.get_last_param().expect("a mode").into_int_value();
+			self.lazy_suspend(mode, |_| Ok(()))?;
 		}
 		let closure = Val::new(Repr::Function(from), closure);
 		let result = self.call_closure_lending(closure, from, &arguments, &places, node)?;

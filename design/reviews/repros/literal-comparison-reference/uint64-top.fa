@@ -1,0 +1,6 @@
+-- natively, a `UInt64` holding its largest value is not equal to that literal
+-- (prints `false false`, expected `true true`; on JavaScript the literal is `E-NUM-19`)
+let top: UInt64 = 18446744073709551615
+let maybe: UInt64? = top
+let same: Boolean = maybe == 18446744073709551615
+console.log("{same} {top == 18446744073709551615}")

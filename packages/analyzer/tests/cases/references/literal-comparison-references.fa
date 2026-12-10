@@ -15,6 +15,14 @@ function next = (maybe: Integer?): Integer => {
 	}
 	0
 }
+-- a literal of another type than the payload's: the payload (`Int32`, `Int8`)
+function wide = (maybe: Int32?): Int32 => {
+	if maybe == 7 {
+		return maybe + 1
+	}
+	0
+}
+function small = (maybe: Int8?): String => if maybe == -100 { "{maybe} {maybe + 1}" } else { "no" }
 static expected = 8
 mutable counts: Array<Integer?> = [41, none, 8]
 use slot = counts.get(0)
@@ -42,3 +50,6 @@ if name == "a" {
 console.log(names) -- prints: ["b1bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", none]
 console.log(next(42)) -- prints: 43
 console.log(next(none)) -- prints: 0
+console.log(wide(7)) -- prints: 8
+console.log(small(-100)) -- prints: -100 -99
+console.log(small(none)) -- prints: no

@@ -329,7 +329,10 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		for (position, value) in given {
 			let repr = self.concrete_call_repr(&function, params[position].0, false);
 			if self.explicit_reference_parameter(function.info.ty, position) {
-				let address = self.borrowed_result(value)?.value.expect("a reference address");
+				let address = self
+					.borrowed_result(value)?
+					.value
+					.expect("a reference address");
 				let mut pointer = address.into_pointer_value();
 				// a detached task owns a copy of a referenced aggregate, which
 				// it moves in (`initial_suspend`); the place keeps its own

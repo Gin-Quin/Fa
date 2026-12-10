@@ -758,7 +758,15 @@ impl Generator<'_> {
 				let Some(symbol) = self.analysis.symbols.symbol_of_decl(declaration) else {
 					return self.internal_error(n, "the checked method declaration has no symbol");
 				};
-				let function = self.name_of(symbol);
+				// a reactive place given: the reactive instance (reactivity.rs)
+				let sources = self.reactive_call_sources(n);
+				let function = match sources {
+					Some(_) => {
+						self.reactive_calls.insert(n);
+						self.reactive_instance_name(symbol)
+					}
+					None => self.name_of(symbol),
+				};
 				let receiver = self.receiver(callee);
 				let rest: Vec<Argument> = info
 					.arguments
@@ -774,6 +782,7 @@ impl Generator<'_> {
 				let (receiver, mut values) =
 					self.arguments(n, receiver, &rest, arguments, &omitted);
 				values.insert(0, receiver.text.clone());
+				values.extend(sources.into_iter().flatten());
 				self.call_arguments
 					.entry(n)
 					.or_default()

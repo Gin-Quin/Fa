@@ -1,6 +1,5 @@
 -- note: a method declared `mutates self` and called on a `state` value of a
 -- flat type notifies its write
--- skip-target: bun node web (design/todo.md, "On JavaScript, a method declared `mutates self` called on a `state` value notifies nothing")
 type Counter = {
 	count: Integer
 

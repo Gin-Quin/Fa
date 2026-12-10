@@ -1,0 +1,37 @@
+-- a method declared `mutates self` called on a `state` value: called, awaited
+-- and started, on every engine; on a plain value it notifies nothing
+type Bag = {
+	items: Array<Integer>
+
+	function add = (self, extra: Integer): Void mutates self => self.items.push(extra)
+
+	async function addLater = (self, extra: Integer): Integer mutates self => {
+		await Task.yield()
+		self.items.push(extra)
+		self.items.length
+	}
+
+	function size = (self): Integer => self.items.length
+}
+
+async function exercise = (): String => {
+	state bag = Bag { items = [1] }
+	watch { console.log("watch {bag.size()}") }
+	bag.add(5)
+	await Task.yield()
+	let later = await bag.addLater(6)
+	await Task.yield()
+	let task = start bag.addLater(7)
+	let started = await task
+	await Task.yield()
+	mutable plain = Bag { items = [] }
+	plain.add(1)
+	"{later} {started} {bag.size()} {plain.size()}"
+}
+
+console.log(await exercise())
+-- prints: watch 1
+-- prints: watch 2
+-- prints: watch 3
+-- prints: watch 4
+-- prints: 3 4 4 1

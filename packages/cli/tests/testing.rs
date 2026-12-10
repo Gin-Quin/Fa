@@ -355,6 +355,7 @@ test "first" {
 	state inner = 0
 	let direct = watch { console.log("direct", inner) }
 	inner = next(inner)
+	await Task.yield()
 	assert plain.length == 2
 }
 test "second" { assert plain.length == 2 }

@@ -3,6 +3,7 @@ state ping = 0
 state pong = 0
 watch { pong = ping + 1 }
 watch { ping = pong + 1 }
+await Task.yield() -- the pending blocks run here
 console.log("unreachable")
 -- exit: 101
 -- stderr: stopped after 100 rounds

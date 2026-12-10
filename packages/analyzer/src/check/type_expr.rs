@@ -11,12 +11,12 @@ use crate::analysis::NodeFlags;
 use crate::builtins;
 use crate::check::Walker;
 use crate::diagnostics::codes::analyzer::AN001;
-use crate::diagnostics::codes::types::{CL020, FN028, GN030, TY003, TY007, TY008, TY040};
+use crate::diagnostics::codes::types::{CL020, FN028, GN019, GN030, TY003, TY007, TY008, TY040};
 use crate::diagnostics::codes::values::{E_DECL_9, E_NUM_13};
 use crate::ids::{NodeId, TypeId};
 use crate::symbols::{Resolution, SymbolKind};
 use crate::syntax::{self, Name, NodeList, SignatureView, View};
-use crate::types::{CollKind, FnSig, IntType, ParamSig, TypeFlags, TypeKind};
+use crate::types::{CollKind, FieldFlags, FnSig, IntType, ParamSig, TypeFlags, TypeKind};
 
 impl Walker<'_> {
 	/// The type written for a parameter (of a function, a lambda or a
@@ -82,6 +82,7 @@ impl Walker<'_> {
 		let tree = Arc::clone(&self.tree);
 		// only the type written right after a parameter's name: not its parts
 		let parameter_type = std::mem::take(&mut self.parameter_type);
+		let method_type = std::mem::take(&mut self.method_type);
 		let ty = match syntax::view(&tree, n) {
 			View::Name(name) => self.memo(n, |w| w.type_name(n, name)),
 			View::Group(inner) => {
@@ -155,8 +156,30 @@ impl Walker<'_> {
 			View::If { .. } | View::When { .. } | View::Do(_) => self.check_type_logic(n),
 			_ => self.unsupported(n, "this type expression"),
 		};
+		if !method_type {
+			self.check_value_type(n, ty);
+		}
 		self.set_flag(n, NodeFlags::TYPE_EXPR);
 		ty
+	}
+
+	/// `GN019`: a type that requires a method is a constraint only, not the
+	/// type of a value (generics page, "Constraints").
+	pub(super) fn check_value_type(&mut self, n: NodeId, ty: TypeId) {
+		let fields = self.s.types.fields_of(ty).iter();
+		if let Some(method) = fields
+			.copied()
+			.find(|field| field.flags.contains(FieldFlags::METHOD))
+			&& self.reported_once.insert((n, "GN019"))
+		{
+			let shown = self.display(ty);
+			let message = format!(
+				"`{shown}` requires the method `{}`: a type that requires a method is a constraint, not the type of a value. Give it to a generic parameter, ex: `<Item: {shown}>`, and write `Item` here",
+				self.s.types.syms.resolve(method.name)
+			);
+			let diagnostic = self.diagnostic(&GN019, n, message);
+			self.report(diagnostic);
+		}
 	}
 
 	/// A type name: a local `type`, then the prelude (`TY007` otherwise).

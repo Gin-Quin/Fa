@@ -432,6 +432,9 @@ pub struct Walker<'s> {
 	/// parameter, the one place where a generic function type is written
 	/// (`GN030` elsewhere; `check_parameter_type`).
 	pub(crate) parameter_type: bool,
+	/// Whether the type expression about to be checked may require a method:
+	/// a constraint, the right side of an alias, a spread (`GN019` elsewhere).
+	pub(crate) method_type: bool,
 	/// The `TypeFromSchema` applications that are the value of a generic
 	/// type function (or a result of its logic): built per application
 	/// (`schemas.rs`).
@@ -836,6 +839,7 @@ pub fn analyze(session: &mut Session, file: FileId) {
 		rigid_params: Vec::new(),
 		value_param_symbols: FxHashMap::default(),
 		parameter_type: false,
+		method_type: false,
 		schema_logic: rustc_hash::FxHashSet::default(),
 		deferred_comptime: 0,
 		schema_input_depth: 0,

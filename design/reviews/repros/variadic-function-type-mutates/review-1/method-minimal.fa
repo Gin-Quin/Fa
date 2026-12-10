@@ -1,3 +1,4 @@
+-- refused: GN019
 type Named = { name: (self) => String }
 type Person = {
 	first: String

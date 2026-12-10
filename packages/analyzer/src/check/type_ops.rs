@@ -213,6 +213,7 @@ impl Walker<'_> {
 		inner: NodeId,
 		fields: &mut Vec<FieldDecl>,
 	) -> bool {
+		self.method_type = true;
 		let ty = self.check_type_expr(inner);
 		self.set_flag(item, NodeFlags::TYPE_EXPR);
 		self.set_type(item, ty);

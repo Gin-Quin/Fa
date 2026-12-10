@@ -10,7 +10,7 @@ use crate::builtins;
 use crate::check::{PlaceInfo, Walker};
 use crate::diagnostics::Code;
 use crate::diagnostics::codes::analyzer::AN001;
-use crate::diagnostics::codes::types::{FN042, TY021, TY053, TY054, TY055, TY056, TY084};
+use crate::diagnostics::codes::types::{FN042, GN019, TY021, TY053, TY054, TY055, TY056, TY084};
 use crate::diagnostics::codes::values::{
 	E_DECL_4, E_OBJ_1, E_OBJ_2, E_OBJ_3, E_OBJ_4, E_OBJ_5, E_OBJ_10, E_OBJ_11, E_OBJ_13, E_OBJ_14,
 	E_OPT_1, E_TYPE_1,
@@ -243,6 +243,7 @@ impl Walker<'_> {
 			return self.worker_created(n, target, built);
 		}
 		self.check_reference_annotation(target);
+		self.check_value_type(target, ty);
 		self.check_typed_object_inner(n, target, members, ty)
 	}
 
@@ -1164,6 +1165,19 @@ impl Walker<'_> {
 		// a recursive reference reads like the type it stands for
 		let receiver = self.s.types.unfold(receiver);
 		let found = self.find_member(member, receiver, &text);
+		// a required method belongs to the actual type, which only a type parameter knows
+		if let Some((_, MemberKind::Field(flags))) = found
+			&& flags.contains(FieldFlags::METHOD)
+			&& !matches!(self.s.types.kind(receiver), TypeKind::Param(_))
+		{
+			let shown = self.display(receiver);
+			let message = format!(
+				"`{text}` is a method that `{shown}` requires: it can be called only on a value whose type is a generic parameter constrained by it, ex: `<Item: {shown}>`"
+			);
+			let diagnostic = self.diagnostic(&GN019, member, message);
+			self.report(diagnostic);
+			return None;
+		}
 		if let Some((ty, _)) = found {
 			self.set_type(member, ty);
 		}
@@ -1336,7 +1350,12 @@ impl Walker<'_> {
 						.find(|field| self.s.types.syms.resolve(field.name) == text)
 						.copied();
 					match field {
-						Some(field) if !field.flags.contains(FieldFlags::PRIVATE) => {
+						// a required method is read on a type parameter only (`GN019`)
+						Some(field)
+							if !field
+								.flags
+								.intersects(FieldFlags::PRIVATE | FieldFlags::METHOD) =>
+						{
 							types.push(field.ty)
 						}
 						_ => {

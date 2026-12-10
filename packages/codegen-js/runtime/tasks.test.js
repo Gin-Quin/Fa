@@ -145,6 +145,20 @@ describe("cancellation", () => {
 		expect(ran).toBe(false);
 	});
 
+	test("tasks a cancelled task combines are cancelled before their first turn", async () => {
+		const self = root();
+		let ran = false;
+		faCancel(self);
+		const first = faStart(self, async () => {
+			ran = true;
+		});
+		const join = faCombine(self, [first], 0);
+		await faYield(root());
+		expect(join.state).toBe(2);
+		expect(first.state).toBe(2);
+		expect(ran).toBe(false);
+	});
+
 	test("the waits throw the cancel signal when they resume", async () => {
 		const self = root();
 		const sleeping = faSleep(self, 10_000);

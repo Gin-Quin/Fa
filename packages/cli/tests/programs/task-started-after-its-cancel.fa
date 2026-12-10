@@ -1,6 +1,6 @@
 -- design/decisions.md, "js-task-drops": a task started by a task already
--- cancelled is cancelled with it before its first turn, as natively; a
--- detached one runs; every engine
+-- cancelled is cancelled with it before its first turn, as natively, also
+-- when it combines them with `Task.all`; a detached one runs; every engine
 use { sleep } = std.time
 
 mutable workers: Array<Task<Void>> = []
@@ -24,11 +24,29 @@ async function work = () => {
 	console.log("work ends")
 }
 
+async function combined = () => {
+	await sleep(1)
+	for index in 0..workers.length {
+		workers[index].cancel()
+	}
+	console.log("combined cancelled")
+	let first = start tick("first")
+	let second = start tick("second")
+	await Task.all([first, second])
+	console.log("combined ends")
+}
+
 workers.push(start work())
 await sleep(20)
 console.log("slept")
+workers.clear()
+workers.push(start combined())
+await sleep(20)
+console.log("slept again")
 -- prints: all cancelled
 -- prints: work after start
 -- prints: detached starts
 -- prints: detached ticks
 -- prints: slept
+-- prints: combined cancelled
+-- prints: slept again

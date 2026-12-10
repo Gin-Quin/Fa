@@ -15,7 +15,7 @@
 //!   `mutable use x` keeps that address in a slot of its own, which
 //!   `reuse x = place` changes.
 
-use fa_analyzer::analysis::{Argument, FnInfo};
+use fa_analyzer::analysis::Argument;
 use fa_analyzer::ids::{NodeId, PathId, SymbolId, TypeId};
 use fa_analyzer::symbols::{Resolution, SymbolKind};
 use fa_analyzer::syntax::View;
@@ -401,6 +401,19 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			}
 		};
 		self.snapshot_reference_result(slot, value)
+	}
+
+	/// The address given to a reference parameter whose place has the layout
+	/// `place`: a narrowed local passes its stored place when it has it.
+	pub(super) fn reference_argument(
+		&mut self,
+		value: NodeId,
+		place: Repr,
+	) -> Result<Val<'ctx>, Error> {
+		self.argument_repr = Some((value, place));
+		let address = self.borrowed_result(value);
+		self.argument_repr = None;
+		address
 	}
 
 	/// Structured reference values merge addresses, rather than loaded data.
@@ -969,7 +982,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			.position(|param| param.symbol == symbol)?;
 		let (repr, _) = *function.params.get(position)?;
 		function.by_pointer[position]
-			.then(|| self.parameter_place_repr(&function.info, position, repr))
+			.then(|| self.parameter_place_repr(function.info.ty, position, repr))
 	}
 
 	/// The layout of the caller's place a parameter passed by pointer
@@ -977,17 +990,17 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	/// reference's element, a row of a columnar.
 	pub(super) fn parameter_place_repr(
 		&self,
-		info: &FnInfo,
+		ty: TypeId,
 		position: usize,
 		repr: Repr,
 	) -> (Repr, bool) {
 		let (place, nullable) = match repr {
-			Repr::Optional(element) if self.explicit_reference_parameter(info.ty, position) => {
+			Repr::Optional(element) if self.explicit_reference_parameter(ty, position) => {
 				(element.repr(), true)
 			}
 			repr => (repr, false),
 		};
-		let Some(sig) = info.sig else {
+		let TypeKind::Function(sig) = self.types().kind(ty) else {
 			return (place, nullable);
 		};
 		let params = self.types().params(self.types().sig(sig).params);

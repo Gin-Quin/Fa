@@ -2278,8 +2278,11 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					return Err(self.unsupported(node.index(), "this place"));
 				};
 				let slot = self.slot_of(symbol, node)?;
-				if self.flags(node).contains(NodeFlags::NARROWED) {
-					// a narrowed local designates its payload (patterns.rs)
+				// a narrowed local designates its payload (patterns.rs), or its
+				// stored place where the callee expects that layout
+				if self.flags(node).contains(NodeFlags::NARROWED)
+					&& self.argument_repr != Some((node, slot.repr))
+				{
 					let narrowed = self.node_repr(node)?;
 					return self.payload_place(slot, narrowed, node);
 				}

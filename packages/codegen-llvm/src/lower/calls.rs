@@ -166,9 +166,10 @@ impl<'ctx> Lowering<'_, 'ctx> {
 						_ => return Err(self.unsupported(node.index(), "these arguments")),
 					};
 					if self.explicit_reference_parameter(ty, position) {
-						let address = self.borrowed_result(*argument)?;
 						let (params, _, _) = self.value_signature(ty, node)?;
 						let repr = params[position];
+						let (place, _) = self.parameter_place_repr(ty, position, repr);
+						let address = self.reference_argument(*argument, place)?;
 						arguments.push(Val::new(repr, self.zero_value(repr)));
 						places.push(Some(
 							address
@@ -344,15 +345,16 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			receiver_value = Some(lowered);
 		}
 		for (position, value) in given {
+			let repr = self.concrete_call_repr(&function, params[position].0, false);
 			if self.explicit_reference_parameter(function.info.ty, position) {
+				let (place, _) = self.parameter_place_repr(function.info.ty, position, repr);
 				let address = self
-					.borrowed_result(value)?
+					.reference_argument(value, place)?
 					.value
 					.expect("a reference address");
 				places.insert(position, address.into_pointer_value());
 				continue;
 			}
-			let repr = self.concrete_call_repr(&function, params[position].0, false);
 			if by_pointer.get(position) == Some(&true) && !detached {
 				let (pointer, write_back) =
 					self.argument_place(node, Some(value), repr, function.borrowed[position])?;

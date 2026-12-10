@@ -17,6 +17,22 @@ function replace = (values: Array<Integer?>, target: Integer? in values, value: 
 function lookup = (values: Map<String, String?>, item: String? in values) => {
 	console.log("map {item ?? "none"}")
 }
+function rename = (values: Map<String, String?>, item: String? in values, value: String?) mutates item => {
+	use destination = item
+	destination = value
+}
+type Item = Integer | String
+function either = (values: Array<Item>, item: Item in values) => {
+	console.log("either {item}")
+}
+type Change = (values: Array<Integer?>, target: Integer? in values, value: Integer?) => Void mutates target
+function early = (change: Change, values: Array<Integer?>) mutates values => {
+	use slot = values.get(1)
+	if slot == none {
+		return
+	}
+	change(values, slot, 8)
+}
 function captured = (values: Array<String?>, item: String? in values) => {
 	function read = () => item ?? "none"
 	console.log("captured {read()}")
@@ -41,3 +57,39 @@ lookup(names, names.get("c")) -- prints: map none
 mutable texts: Array<String?> = ["t{3}ttttttttttttttttttttttttttttttttttttttt"]
 captured(texts, texts[0]) -- prints: captured t3ttttttttttttttttttttttttttttttttttttttt
 console.log("end {maybes.size}") -- prints: end 2
+-- narrowed to its value, a reference still designates the stored optional
+use first = counts.get(1)
+if first is not none {
+	count(counts, first) -- prints: count 7
+	replace(counts, first, 3)
+}
+console.log(counts) -- prints: [none, 3]
+when first is {
+	none => console.log("none")
+	Integer => replace(counts, first, none)
+}
+console.log(counts) -- prints: [none, none]
+counts[1] = 5
+early(replace, counts)
+console.log(counts) -- prints: [none, 8]
+use direct = counts.get(1)
+if direct != none {
+	direct = 9
+	count(counts, direct) -- prints: count 9
+}
+console.log(counts) -- prints: [none, 9]
+use named = names.get("a")
+if named is not none {
+	lookup(names, named) -- prints: map n2nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn
+	rename(names, named, "m{4}mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm")
+}
+console.log(names.get("a") ?? "none") -- prints: m4mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm
+use again = maybes.add("q{5}qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq")
+if again is not none {
+	show(maybes, again) -- prints: pool q5qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq
+}
+mutable mixed: Array<Item> = [1, "a"]
+use one = mixed[0]
+if one is Integer {
+	either(mixed, one) -- prints: either 1
+}

@@ -20,6 +20,7 @@ pub fn test(test: &TypeTest, value: &Value) -> bool {
 		TypeTest::Array => matches!(value, Value::Array(_)),
 		TypeTest::Map => matches!(value, Value::Map(_)),
 		TypeTest::Set => matches!(value, Value::Set(_)),
+		TypeTest::Pool => matches!(value, Value::Pool(_)),
 		TypeTest::Tuple(length) => matches!(value, Value::Tuple(items) if items.len() == *length),
 		TypeTest::Object(fields) => matches!(value, Value::Object(object) if fields
 			.iter()

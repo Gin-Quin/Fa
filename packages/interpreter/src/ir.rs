@@ -122,6 +122,8 @@ pub enum TypeTest {
 	Map,
 	/// A set.
 	Set,
+	/// A pool or a columnar.
+	Pool,
 	/// A tuple of this many items.
 	Tuple(usize),
 	/// An object with these fields, each passing its test.

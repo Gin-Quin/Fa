@@ -32,7 +32,7 @@ No silent model substitution. GPT Sol is sometimes stopped by its provider's fil
 ## Cutting the work
 
 - **A task is one to two hours of one engineer**, green alone, reviewable in one sitting, a few files. Write it to `/home/castor/fa-lead/tasks/<name>.md`: what is decided, the defect with its programs, the scope in numbered items (each committed separately, each able to land alone), the other running agents' areas, red-before tests, the gate, a size limit, deadlines in clock time, the report file. If you can't write the acceptance tests, the task is not understood: give an architect a read-only study first.
-- **At most three building agents** at once, in disjoint areas (e.g. analyzer moves / reference checker / native lowering). Reviewers and architects are light.
+- **At most three building agents** at once, in disjoint areas (e.g. analyzer moves / reference checker / native lowering). Reviewers and architects are light. **Owner, 2026-12-10: at most four agents at once on the machine, the cleanup architect included (nine used too much processor time); no fast mode; a decision you are not sure of goes to a Fable 5.2 architect.**
 - Check a repro on `main` before giving a task (the bug may be gone: three todo entries were stale in one day).
 - The queue is `design/todo.md` §0; update it when you launch, land or learn.
 
@@ -77,7 +77,7 @@ Count the landings on `main` since the last audit (in `STATE.md`). **At 20, laun
 ## The machine (8 cores, 30 GB)
 
 - Builds and tests under `taskset -c 0-6`, CPU 7 for timed runs; `CARGO_BUILD_JOBS=3` per agent.
-- `/tmp` is a 16 GB tmpfs (memory): delete finished tasks' scratch (`/tmp/<task>`) at each landing. The disk: one bench is ~9 GB; drop benches at once.
+- `/tmp` is a 16 GB tmpfs (memory): delete finished tasks' scratch (`/tmp/<task>`) at each landing. The disk: one bench is 10 to 13 GB; reuse a finished bench for the next task of the same area (a new branch from the integration branch: no copy, warm caches), and drop it when its area has no next task.
 - Never stop processes by name. Never `cargo clean` a bench.
 - `keep-both.py`, `validate-integration.sh` and the bench scripts are in `/home/castor/fa-lead/bin/`.
 
@@ -98,7 +98,7 @@ When the owner sets a stop time: no new task within about 4 hours of it (a task 
 ## Lessons
 
 - Small tasks land; an all-or-nothing task never does (36 hours, 25,000 lines, nothing mergeable: the first ownership attempt).
-- Integrations find what branches alone can't: validate each landing, and give engineers the LLVM programs and the formatter corpus in their gate.
+- Integrations find what branches alone can't: validate each batch of landings (four to seven merges, in a spare bench while the merges continue; a failing batch is bisected by merge), and give engineers the LLVM programs and the formatter corpus in their gate.
 - Give a reviewer the code and the specification, not your opinion.
 - Read the result of a command, not its tail (conflict markers were once committed).
 - Validations under load used to fail on constant 20-second limits (wave J measured 5 of 26); the limits now follow the load, so a timeout deserves a look: rerun it alone before believing or dismissing it.

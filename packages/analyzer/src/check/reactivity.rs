@@ -37,7 +37,7 @@ use crate::check::{BodyCx, FnCx, Walker};
 use crate::diagnostics::codes::advanced::REF012;
 use crate::diagnostics::codes::advanced::{MEM002, REA001, REA002, REA003, REA004, REA010, REQ005};
 use crate::flow::{PlaceRoot, Step as FlowStep};
-use crate::ids::{NodeId, PlaceId, ScopeId, Sym, SymbolId, TypeId};
+use crate::ids::{ModuleId, NodeId, PlaceId, ScopeId, Sym, SymbolId, TypeId};
 use crate::lower::copies;
 use crate::symbols::{Resolution, ScopeKind, SymbolKind};
 use crate::syntax::{self, BindingKind, View};
@@ -511,6 +511,77 @@ impl Walker<'_> {
 				});
 			}
 		}
+		self.finish_receivers();
+	}
+
+	/// A call giving sources: its places, and one edge per place (D24).
+	fn pass_sources(
+		&mut self,
+		call: NodeId,
+		places: Vec<Option<ReactivePlace>>,
+		module: ModuleId,
+		declaration: NodeId,
+	) {
+		for place in places.iter().flatten() {
+			let from = self.place_function(place);
+			self.a.reactive_passes.push((from, module, declaration));
+		}
+		self.a.reactive_args.insert(call, places);
+	}
+
+	/// The function of the parameter a place is rooted at.
+	fn place_function(&self, place: &ReactivePlace) -> Option<NodeId> {
+		match place.root {
+			ReactiveRoot::Param(symbol) => self.a.param_function(symbol),
+			_ => None,
+		}
+	}
+
+	/// The receivers (D24): the functions other files may give sources, and
+	/// the least set the edges reach from them and from the `state` places;
+	/// then the places of the functions that don't receive are dropped.
+	fn finish_receivers(&mut self) {
+		let module = self.s.module_id(self.file);
+		let interface = &self.s.source_file(self.file).interface;
+		let mut receivers: FxHashSet<NodeId> = (self.a.functions.iter())
+			.filter(|&(&node, info)| {
+				info.declaration == Some(node)
+					&& info.sig.is_some_and(|sig| {
+						let sig = self.s.types.sig(sig);
+						given_by_other_files(interface, node, &self.s.types, sig)
+							&& (0..info.params.len())
+								.any(|index| self.s.types.param_mutated(sig, index))
+					})
+			})
+			.map(|(&node, _)| node)
+			.collect();
+		let receives = |receivers: &FxHashSet<NodeId>, from: Option<NodeId>| {
+			from.is_none_or(|function| receivers.contains(&function))
+		};
+		let mut grown = true;
+		while grown {
+			grown = false;
+			for &(from, callee_module, callee) in &self.a.reactive_passes {
+				if callee_module == module && receives(&receivers, from) {
+					grown |= receivers.insert(callee);
+				}
+			}
+		}
+		let mut args = std::mem::take(&mut self.a.reactive_args);
+		args.retain(|_, places| {
+			for place in places.iter_mut() {
+				if place
+					.as_ref()
+					.is_some_and(|place| !receives(&receivers, self.place_function(place)))
+				{
+					*place = None;
+				}
+			}
+			places.iter().any(Option::is_some)
+		});
+		self.a.reactive_args = args;
+		(self.a.reactive_passes).retain(|&(from, ..)| receives(&receivers, from));
+		self.a.reactive_receivers = receivers;
 	}
 
 	/// `REF012`: a write, during a loop over a `derived` value, of what the
@@ -1415,14 +1486,17 @@ impl Pass {
 					places.push(chain.place.clone());
 				}
 				if places.iter().any(Option::is_some) {
-					w.a.reactive_args.insert(n, places);
+					let module = w.s.module_id(w.file);
+					w.pass_sources(n, places, module, declaration);
 				}
 			}
 			Callee::Value | Callee::Conversion(_) | Callee::Member(_) => {
 				self.visit(w, callee, cx, effects);
 				self.visit_arguments(w, &info.arguments, cx, effects);
-				if let Some(places) = self.external_places(w, callee, &info.arguments, cx) {
-					w.a.reactive_args.insert(n, places);
+				if let Some((places, module, declaration)) =
+					self.external_places(w, callee, &info.arguments, cx)
+				{
+					w.pass_sources(n, places, module, declaration);
 				}
 			}
 		}
@@ -1437,29 +1511,26 @@ impl Pass {
 		callee: NodeId,
 		arguments: &[Argument],
 		cx: VisitCx,
-	) -> Option<Vec<Option<ReactivePlace>>> {
+	) -> Option<(Vec<Option<ReactivePlace>>, ModuleId, NodeId)> {
 		let named = match w.view(callee) {
 			View::Access { members, .. } => members.last()?,
 			_ => callee,
 		};
 		let (module, declaration) = w.s.external_node(w.a.resolution(named))?;
-		w.s.interface(module)?.parameters.get(&declaration)?;
 		let TypeKind::Function(sig) = w.s.types.kind(w.type_of(callee)) else {
 			return None;
 		};
 		let sig = w.s.types.sig(sig);
-		let fits =
-			!w.s.types
-				.params(sig.params)
-				.iter()
-				.any(|param| param.variadic);
+		if !given_by_other_files(w.s.interface(module)?, declaration, &w.s.types, sig) {
+			return None;
+		}
 		let mut places = Vec::with_capacity(arguments.len());
 		for (index, argument) in arguments.iter().enumerate() {
-			let passed = fits && w.s.types.param_mutated(sig, index);
+			let passed = w.s.types.param_mutated(sig, index);
 			let chain = self.argument_chain(w, argument, passed, cx);
 			places.push(chain.and_then(|chain| chain.place));
 		}
-		places.iter().any(Option::is_some).then_some(places)
+		(places.iter().any(Option::is_some)).then_some((places, module, declaration))
 	}
 
 	/// The arguments of a call, read as values.
@@ -1965,4 +2036,18 @@ impl Walker<'_> {
 			current = parent;
 		}
 	}
+}
+
+/// Whether calls of other files may give a function sources (D24): they may
+/// call it (its file's interface lists its parameters) and it isn't
+/// variadic. The callers' side (`external_places`) and the receivers'
+/// entries (`finish_receivers`) both ask it.
+fn given_by_other_files(
+	interface: &crate::modules::Interface,
+	declaration: NodeId,
+	types: &crate::types::TypeStore,
+	sig: crate::types::FnSig,
+) -> bool {
+	interface.parameters.contains_key(&declaration)
+		&& !types.params(sig.params).iter().any(|param| param.variadic)
 }

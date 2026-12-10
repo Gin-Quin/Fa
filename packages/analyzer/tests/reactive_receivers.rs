@@ -1,0 +1,133 @@
+//! `Analysis::reactive_receivers` and `reactive_passes` (D24): the functions
+//! that receive sources are those a chain of calls reaches from a `state`
+//! place, plus those other files may give sources; `reactive_args` keeps
+//! only the places that can hold.
+
+use fa_analyzer::analysis::{Analysis, Callee};
+use fa_analyzer::modules::CodebaseResolver;
+use fa_analyzer::session::Session;
+
+/// The names of the receivers, and of the callees of `reactive_args`.
+fn tables(session: &Session, analysis: &Analysis) -> (Vec<String>, Vec<String>) {
+	let name = |declaration| {
+		let symbol = (0..analysis.symbols.symbol_count())
+			.map(fa_analyzer::ids::SymbolId::new)
+			.find(|&symbol| analysis.symbols.symbol(symbol).decl_node == declaration)
+			.expect("the symbol of a declaration");
+		let name = analysis.symbols.symbol(symbol).name;
+		session.types.syms.resolve(name).to_string()
+	};
+	let mut receivers: Vec<String> = analysis
+		.reactive_receivers
+		.iter()
+		.map(|&d| name(d))
+		.collect();
+	receivers.sort();
+	let mut callees: Vec<String> = analysis
+		.reactive_args
+		.keys()
+		.map(|&call| match analysis.call(call).expect("a call").callee {
+			Callee::Function(declaration) => name(declaration),
+			_ => "another file's".to_string(),
+		})
+		.collect();
+	callees.sort();
+	(receivers, callees)
+}
+
+#[test]
+fn every_link_of_a_chain_from_a_state_value_receives() {
+	let (session, file) = fa_analyzer::analyze_source(
+		"function pushOne = (items: Array<Integer>): Void mutates items => items.push(1)
+function pushTwo = (items: Array<Integer>): Void mutates items => {
+	pushOne(items)
+	pushOne(items)
+}
+function relay = (items: Array<Integer>): Void mutates items => pushTwo(items)
+function plain = (items: Array<Integer>): Void mutates items => pushOne(items)
+state seen = [0]
+watch { console.log(\"seen {seen.length}\") }
+relay(seen)
+mutable other = [0]
+plain(other)
+",
+	);
+	let analysis = session.analysis(file);
+	assert!(
+		analysis.diagnostics.is_empty(),
+		"{:?}",
+		analysis.diagnostics
+	);
+	let (receivers, callees) = tables(&session, analysis);
+	assert_eq!(receivers, ["pushOne", "pushTwo", "relay"]);
+	assert_eq!(callees, ["pushOne", "pushOne", "pushTwo", "relay"]);
+	assert_eq!(analysis.reactive_passes.len(), 4);
+}
+
+/// `design/reviews/repros/reactive-other-file-callee/hot-state/` in one
+/// file: nothing reaches `fill`, so no call passes sources.
+#[test]
+fn a_chain_rooted_at_nothing_passes_nothing() {
+	let (session, file) = fa_analyzer::analyze_source(
+		"function pushOne = (items: Array<Integer>, value: Integer): Void mutates items => {
+	items.push(value)
+}
+function fill = (items: Array<Integer>, count: Integer): Void mutates items => {
+	for index in 0..count {
+		pushOne(items, index)
+		if items.length > 64 {
+			items.clear()
+		}
+	}
+}
+state seen = [0]
+watch { console.log(\"seen {seen.length}\") }
+mutable items = [0]
+fill(items, 300)
+console.log(items.length)
+",
+	);
+	let analysis = session.analysis(file);
+	assert!(
+		analysis.diagnostics.is_empty(),
+		"{:?}",
+		analysis.diagnostics
+	);
+	assert_eq!(tables(&session, analysis), (vec![], vec![]));
+	assert!(analysis.reactive_passes.is_empty());
+}
+
+/// The package of `hot-state/`: `fill` may be given sources by another
+/// file, so it and what it passes its parameter to receive.
+#[test]
+fn an_exported_function_and_what_it_calls_receive() {
+	let directory = "../../design/reviews/repros/reactive-other-file-callee/hot-state";
+	let texts: Vec<(String, String)> = ["package.fa", "application/main.fa", "application/fill.fa"]
+		.iter()
+		.map(|path| {
+			let text = std::fs::read_to_string(format!("{directory}/{path}")).expect("the file");
+			(path.to_string(), text)
+		})
+		.collect();
+	let mut session = Session::new();
+	session.set_resolver(Box::new(CodebaseResolver::from_texts(&texts, None)));
+	session.analyze_package(Some("application/main"));
+	let fill = session.file_of_module("application/fill").expect("fill.fa");
+	let analysis = session.analysis(fill);
+	assert!(
+		analysis.diagnostics.is_empty(),
+		"{:?}",
+		analysis.diagnostics
+	);
+	let (receivers, callees) = tables(&session, analysis);
+	assert_eq!(callees, ["pushOne"]);
+	assert_eq!(receivers.len(), 2, "{receivers:?}");
+	assert!(receivers.contains(&"pushOne".to_string()), "{receivers:?}");
+	let main = session.file_of_module("application/main").expect("main.fa");
+	let analysis = session.analysis(main);
+	assert!(analysis.reactive_receivers.is_empty());
+	assert!(
+		analysis.reactive_args.is_empty(),
+		"`items` is no `state` value"
+	);
+}

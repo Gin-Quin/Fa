@@ -13,6 +13,7 @@ mod held_operands;
 mod optional_chains;
 mod param_functions;
 mod pipeline;
+mod reactive_receivers;
 mod record_sizes;
 mod string_constants;
 mod string_contract;

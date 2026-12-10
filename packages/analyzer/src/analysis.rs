@@ -488,7 +488,16 @@
 //!   ([`ReactiveRoot::Param`] places are instrumented in that instance
 //!   only, and give no tracking in the plain one). The callee notifies the
 //!   writes it makes through them: the call itself is not in
-//!   `reactive_writes`.
+//!   `reactive_writes`. Only the places that can hold are listed: one
+//!   rooted at a parameter of a function that doesn't receive is not.
+//! - [`Analysis::reactive_passes`]: one edge per entry of `reactive_args`
+//!   and place, from the function of the place's root parameter (`None`
+//!   for a `state` value or field) to the callee (another file's too).
+//! - [`Analysis::reactive_receivers`]: the functions of this file that
+//!   receive sources, the least set the edges reach from `None`, plus the
+//!   functions other files may give sources (a `mutates` parameter, none
+//!   variadic, in a program with reactivity). The engines read these
+//!   three tables and decide nothing again.
 //! - [`Analysis::watches`]: per `watch` node, its body, its cleanup (the
 //!   lambda that is its last statement: returned by each run, it runs
 //!   before the next one and when the block is destroyed) and whether it is
@@ -501,8 +510,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::diagnostics::Diagnostic;
 use crate::ids::{
-	BuiltinId, DeclKey, FileId, IntervalId, ListId, NodeId, ParamId, ScopeId, SigId, Sym, SymbolId,
-	TypeId,
+	BuiltinId, DeclKey, FileId, IntervalId, ListId, ModuleId, NodeId, ParamId, ScopeId, SigId, Sym,
+	SymbolId, TypeId,
 };
 use crate::intern::Interner;
 use crate::symbols::{Resolution, Symbol, SymbolTable};
@@ -850,6 +859,12 @@ pub struct Analysis {
 	/// place: per parameter (`FnInfo::params` order, `self` included), the
 	/// reactive place its argument designates (D24).
 	pub reactive_args: FxHashMap<NodeId, Vec<Option<ReactivePlace>>>,
+	/// The edges of the calls of `reactive_args` (D24): per entry and
+	/// place, the function of its root parameter (`None` for a `state`
+	/// value or field), the callee's module and declaration.
+	pub reactive_passes: Vec<(Option<NodeId>, ModuleId, NodeId)>,
+	/// The functions of this file that receive sources (D24).
+	pub reactive_receivers: FxHashSet<NodeId>,
 	/// The relation writes and removals (`relation_writes`,
 	/// `relation_unlinks`) whose sides are reactive (the elements are below
 	/// a reactive place, or reached through a parameter): the two-sided
@@ -1862,6 +1877,8 @@ impl Analysis {
 			reactive_reads: FxHashMap::default(),
 			reactive_writes: FxHashMap::default(),
 			reactive_args: FxHashMap::default(),
+			reactive_passes: Vec::new(),
+			reactive_receivers: FxHashSet::default(),
 			relation_notifies: rustc_hash::FxHashSet::default(),
 			watches: FxHashMap::default(),
 			externs: FxHashMap::default(),

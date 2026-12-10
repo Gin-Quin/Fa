@@ -881,7 +881,11 @@ impl Walker<'_> {
 			.map(|collection| (self.symbol_place(collection), 0));
 		// the variable designates an item of the collection, which the loop
 		// iterates: no element is added or removed meanwhile (effects.rs)
-		let mut collections = self.places_of(iterable);
+		// (a loop over a copy iterates the copy)
+		let mut collections = match self.view(self.strip_groups(iterable)) {
+			View::Copy(_) => Vec::new(),
+			_ => self.places_of(iterable),
+		};
 		// an iterator: the loop reads its collection (iterators.rs)
 		let mut elements = true;
 		if collections.is_empty()

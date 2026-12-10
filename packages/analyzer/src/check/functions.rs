@@ -504,6 +504,8 @@ impl Walker<'_> {
 				optional_arguments: self.body.optional_arguments,
 			};
 			let saved = std::mem::replace(&mut self.body, inner);
+			// its waits don't stop the loops around it
+			self.body.flow.iterating.clear();
 			let entry = self.body.flow.clone();
 			for &(place, invalidates, at) in &dropped {
 				self.drop_entry_facts(place, invalidates, at);

@@ -1,0 +1,31 @@
+-- A loop over a module-level value with no `await` in its body: its back-edge may let other tasks run (concurrency.md, "Tasks take turns").
+use { sleep } = std.time
+
+mutable names = ["a long enough name to live on the heap", "second one, long enough for the heap too", "third one, long enough for the heap too"]
+
+async function clearLater = () mutates names => {
+	await sleep(1)
+	names.clear()
+}
+
+function busy = (rounds: Integer): Integer => {
+	mutable total = 0
+	for round in 0..rounds {
+		total = (total + round) %% 1000
+	}
+	total
+}
+
+async function run = () => {
+	for name in names {
+		console.log("name {name.length} {busy(20000000) >= 0}")
+	}
+}
+
+export async function = () => {
+	let first = start run()
+	let second = start clearLater()
+	await first
+	await second
+	console.log("done")
+}

@@ -236,6 +236,8 @@ While a `for` loop iterates over a collection place `L`, its body can't:
 
 Writing the elements, or places inside them, is allowed: `player.score += 1`, `scores[index] = 0`. Implied effects count (see [relations](#relations)). The same rules hold while an iterator into `L` is used.
 
+Nor can the body wait (`await`) when `L` is below a module-level `mutable` or `state` value: another task may change it meanwhile. Loop over a copy (`for name in copy names`: the loop iterates the copy, not `L`) or a local. The top level of a program may wait in a loop over a value that no function of its file names, as it may [lend it](/advanced/concurrency#tasks-and-references).
+
 ## Relations
 
 Writing or deleting linked objects changes other objects too. These **implied effects** are effects of the operation, like its declared ones: they count for the [iteration](#iteration) rule, for "calling a mutating function requires a `mutable` value", for [arguments that alias](#arguments-that-alias), and for [task conflicts](/advanced/concurrency#tasks-and-references). A signature declares the direct effects only; the implied ones follow from them.

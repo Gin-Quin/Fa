@@ -1,3 +1,4 @@
+-- refused: REF012
 -- The loop names the module-level value itself and waits in its body.
 use { sleep } = std.time
 

@@ -1,0 +1,56 @@
+-- The iteration rule across a wait: a loop over a module-level value that can
+-- change can't wait in its body, another task may change the value meanwhile
+-- (`REF012` at the `await`), nor at the top level over another file's value
+-- or a value a function of the file names; the twins run in
+-- `loop-module-value-wait-twins.fa`.
+-- file: main.fa
+use { sleep } = std.time
+use { names } = store
+
+mutable local = ["a long enough name to live on the heap", "second"]
+mutable shown = 0
+
+type Roster = {
+	members: Array<String>
+}
+
+mutable roster = Roster { members = ["first", "second"] }
+state visible = ["first", "second"]
+
+async function clearLater = () mutates local, roster => {
+	await sleep(1)
+	local.clear()
+	roster.members.clear()
+}
+
+async function run = () mutates shown => {
+	for name in local {
+		await sleep(5) -- error: REF012
+		shown += name.length
+	}
+	for member in roster.members {
+		if member.length > 1 {
+			await sleep(5) -- error: REF012
+		}
+	}
+	for name, position in local {
+		await sleep(position) -- error: REF012
+		shown += name.length
+	}
+	for name in visible {
+		await sleep(5) -- error: REF012
+		shown += name.length
+	}
+}
+
+start clearLater()
+for name in local {
+	await sleep(5) -- error: REF012
+}
+for name in names {
+	await sleep(5) -- error: REF012
+}
+-- file: store.fa
+export namespace = {
+	mutable names = ["a long enough name to live on the heap", "second"]
+}

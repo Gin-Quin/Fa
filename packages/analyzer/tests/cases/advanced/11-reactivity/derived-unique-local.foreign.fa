@@ -1,12 +1,12 @@
 -- file: main.foreign.fa
 -- A `derived` value reads a `let` unique local, a copied `mutable` local,
 -- and a unique local declared in its own expression; a `watch` block still
--- reads a `mutable` unique local.
+-- reads a `mutable` unique local. The wait runs the block again.
 type Resource = {
 	value: Integer
 	function destroy = (self) => {}
 }
-export function = () => {
+export async function = () => {
 	state step = 0
 	let resource = Resource { value = 1 }
 	mutable count = 5
@@ -19,6 +19,7 @@ export function = () => {
 	mutable held = Resource { value = 2 }
 	watch { console.log("held {held.value} step {step}") }
 	step = 1
+	await Task.yield()
 	console.log("total {total} own {own}")
 }
 -- prints: held 2 step 0

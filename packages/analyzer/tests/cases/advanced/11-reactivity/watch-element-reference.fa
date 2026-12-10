@@ -1,5 +1,6 @@
 -- A `watch` block reads an element through a reference made inside it, or
--- made outside it into a `let` value, which nothing changes.
+-- made outside it into a `let` value, which nothing changes. Each step waits,
+-- so that the block runs per step.
 state names = ["first", "second"]
 state tick = 0
 let fixed = ["kept", "other"]
@@ -11,6 +12,7 @@ watch {
 	}
 }
 names = ["replaced"]
+await Task.yield()
 tick = 1
 -- prints: tick 0 head first kept kept
 -- prints: tick 0 head replaced kept kept

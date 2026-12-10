@@ -1,0 +1,14 @@
+-- design/decisions.md, "js-task-drops": the items an array's `clear()` and
+-- `delete` drop are destroyed, as at the end of a scope; every engine
+type Holder = {
+	name: String
+	function destroy = (self) => console.log("destroy {self.name}")
+}
+
+mutable holders: Array<Holder> = [Holder { name = "first" }, Holder { name = "second" }]
+holders.delete(0) -- prints: destroy first
+holders.push(Holder { name = "third" })
+holders.clear()
+-- prints: destroy second
+-- prints: destroy third
+console.log("cleared") -- prints: cleared

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
 import {
+	faArrayClear,
 	faArrayDelete,
 	faArrayDeleteWhere,
 	faArrayGet,
@@ -20,8 +21,6 @@ import {
 	faHeld,
 	faIndex,
 	faIndexSet,
-	faInlineClear,
-	faInlineDelete,
 	faInlinePush,
 	faMapGetOrInsert,
 	faMapIndex,
@@ -759,8 +758,8 @@ describe("inline arrays", () => {
 		const drop = (item) => dropped.push(item);
 		const values = ["kept", "deleted"];
 		expect(errorOf(() => faInlinePush(values, 2, "overflow", drop))).toBeInstanceOf(CapacityError);
-		faInlineDelete(values, 1, drop);
-		faInlineClear(values, drop);
+		faArrayDelete(values, 1, drop);
+		faArrayClear(values, drop);
 		expect(values).toEqual([]);
 		expect(dropped).toEqual(["overflow", "deleted", "kept"]);
 	});

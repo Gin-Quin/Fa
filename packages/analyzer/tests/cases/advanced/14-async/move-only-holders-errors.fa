@@ -14,7 +14,7 @@ async function main = (flag: Boolean) => {
 	console.log(a.name)                  -- error: MEM002
 	mutable b = Holder { name = "b", task = start compute(2) }
 	let moved = b.task
-	console.log(b.task)                  -- error: MEM002
+	console.log(b.task)                  -- error: MEM002, E-STR-12
 	console.log(b)                       -- error: MEM002
 	console.log(b.name)
 	b.task = start compute(3)

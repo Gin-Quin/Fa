@@ -125,7 +125,7 @@ impl Generator<'_> {
 		// `MathWorker { … }`: a worker made from the state built (workers.rs)
 		if self.is_worker(n) {
 			let state = self.object_value(&info);
-			return self.worker_literal(state);
+			return self.worker_literal(n, state);
 		}
 		self.object_value(&info)
 	}

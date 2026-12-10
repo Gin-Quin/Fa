@@ -140,6 +140,8 @@ let task = start greet() -- binds the default now; runs the body on its first tu
 console.log(await task)
 ```
 
+A task has no text: `console.log(task)` is an error (`E-STR-12`), print the result of `await task` instead (see [type conversion](/types/type-conversion#strings)).
+
 An optional call stays optional when started: `start receiver?.method()` gives
 `Task<Result>?`, with no task when the receiver is absent. Narrow it or supply a
 fallback before awaiting the task. An awaited optional call, `await receiver?.method()`,

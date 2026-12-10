@@ -730,3 +730,12 @@ Validated on `integrate/ao` (`6c6a0cc3`) in the spare bench, the test steps unde
 - **On JavaScript, a collection crossing a worker keeps its class** (js-worker-collections): `faShare` sends an `FaSet`, `FaHashMap`, `FaValuePool` or `FaPool` (and a `Map` that may hold one) as its tag and its items, and `faRevive` rebuilds it, as it did for atomics and mutexes (a `Set<Point>` arrived empty, an `FaHashMap` could not be sent). Every message is now walked (1M integers received in about 36 ms instead of 17): js-worker-message-walk running.
 
 Validated on `integrate/ap` (`bb949464`) in the spare bench, the test steps under the lock: 1,677 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green (00:11 to 00:21).
+
+## 2026-12-11, night — Wave L: `integrate/aq` (three landings, two decisions)
+
+- **A parameter knows its function** (param-knows-function, the cleanup audit's A10): each parameter is recorded with its function where `FnInfo::params` is filled, read by `Analysis::param_function`; the four derivations of it are that read (net −37 lines). The review found that the base took a curried function's inner parameter for the outer one and dropped an index check, a native out-of-bounds read: fixed and tested on every engine.
+- **Decided by Fable**: the receivers of a parameter's sources are a fixpoint over the calls' edges, published by the analyzer (A11; tasks reactive-receivers, then one per engine); only data has a text (a `Task`, a function and the built-in owners and handles are refused printed alone, and print as `<Task>`… inside a printed value); a list literal where a union is expected builds its array member, else its only collection, else `CL026`.
+- **On JavaScript, a consumed task parameter is cancelled when the function returns** (js-consumed-task-parameter), unless the function moved it on, as natively.
+- **A list literal where a union is expected builds its array member** (list-literal-union): `[1, 2, 2]` given to `Array<Integer> | Set<Integer>` built a `Set` and lost an item.
+
+Validated on `integrate/aq` (`4ed7d4cd`) in the spare bench, the test steps under the lock: 1,678 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green (00:39 to 00:51).

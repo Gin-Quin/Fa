@@ -1,0 +1,35 @@
+-- Only data has a text (`design/decisions.md`): a task, a built-in owner or
+-- handle and a subscription printed by themselves are refused (`E-STR-12`).
+use { AtomicBoolean, AtomicInteger, Channel, Mutex } = std.concurrency
+
+async function work = (label: String): String => label
+
+state count = 0
+
+async function main = () => {
+	let task = start work("first")
+	console.log(task) -- error: E-STR-12
+	console.log("waiting {task}") -- error: E-STR-12
+	console.log(await task)
+	let optional: Task<String>? = start work("optional")
+	console.log("{optional}") -- error: E-STR-12
+	mutable channel = Channel<Integer> { capacity = 2 }
+	console.log(channel) -- error: E-STR-12
+	mutable stats = Mutex<Integer> { value = 1 }
+	console.log("{stats}") -- error: E-STR-12
+	do {
+		mutable guard = await stats.lock()
+		console.log(guard) -- error: E-STR-12
+		console.log(guard.value)
+	}
+	mutable counter = AtomicInteger { value = 0 }
+	console.log(counter) -- error: E-STR-12
+	mutable flag = AtomicBoolean { value = false }
+	console.log("{flag}") -- error: E-STR-12
+	let subscription = watch {
+		console.log(count)
+	}
+	console.log(subscription) -- error: E-STR-12
+	subscription.stop()
+}
+await main()

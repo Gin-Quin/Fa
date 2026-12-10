@@ -3,9 +3,6 @@
 declared let kept-start variadic-mutates array	native	todo: Natively, a call through a function value whose type has a variadic parameter is refused
 declared let kept-start variadic-mutates array	native-freestanding	todo: Natively, a call through a function value whose type has a variadic parameter is refused
 declared let kept-start variadic-mutates array	wasm	todo: Natively, a call through a function value whose type has a variadic parameter is refused
-generic adapter start-do mutates state	native	todo: Natively, a `start do` block calling a function value given a changed `state` value fails LLVM's verifier
-generic adapter start-do mutates state	native-freestanding	todo: Natively, a `start do` block calling a function value given a changed `state` value fails LLVM's verifier
-generic adapter start-do mutates state	wasm	todo: Natively, a `start do` block calling a function value given a changed `state` value fails LLVM's verifier
 generic field kept-start variadic-mutates state	native	todo: Natively, a call through a function value whose type has a variadic parameter is refused
 generic field kept-start variadic-mutates state	native-freestanding	todo: Natively, a call through a function value whose type has a variadic parameter is refused
 generic field kept-start variadic-mutates state	wasm	todo: Natively, a call through a function value whose type has a variadic parameter is refused

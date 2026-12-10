@@ -1,0 +1,25 @@
+-- A `start do` block passing to a function value a parameter given a
+-- `state` value: the block is a function of its own, which doesn't read
+-- the parameter's source in its starter's frame.
+function callee = <Item>(_marker: Item, value: Array<Integer>): Integer mutates value => {
+	let result = value.length
+	value.push(4)
+	result
+}
+
+type Callback = (marker: Boolean, value: Array<Integer>) => Integer? mutates value
+
+async function relay = (callback: Callback, value: Array<Integer>): Integer mutates value => {
+	let task = start do { callback(true, value) }
+	let result = await task
+	result ?? -1
+}
+
+async function exercise = (): String => {
+	state input = [1, 2, 3]
+	let outcome = await relay(callee<Boolean>, input)
+	"{outcome} {input.length}"
+}
+
+console.log(await exercise())
+-- prints: 3 4

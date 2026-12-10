@@ -182,7 +182,9 @@ The integer type must hold every value the enumeration or the set may have: `UIn
 
 ## Strings
 
-Any value is converted to a string by interpolation, or by calling its `toString` method. There is no `String(value)`: these are the two ways.
+Any value that is data is converted to a string by interpolation, or by calling its `toString` method. There is no `String(value)`: these are the two ways.
+
+A function, a `Task` and the built-in owners and handles (a channel, a mutex and its guard, an atomic, a subscription, a worker handle, a socket; also an iterator and a pointer) aren't data: they have no `toString`, printing one is an error (`E-STR-12`; for a task, `await` it to print its result), and inside a printed value each shows as its kind, `<function>`, `<Task>`: the text never waits for a task and says nothing of its state.
 
 ```fa
 console.log("Score: {score}")

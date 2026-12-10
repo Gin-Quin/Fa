@@ -117,7 +117,7 @@ codes! {
 	E_STR_6 = "E-STR-6", Error, [], "unterminated interpolation";
 	E_STR_7 = "E-STR-7", Error, [], "+ with a non-string operand: \"expected a String, found an Integer: use \"Score: {score}\" or score.toString()\"";
 	E_STR_11 = "E-STR-11", Error, [], "interpolating a Void expression";
-	E_STR_12 = "E-STR-12", Error, [], "interpolating a function value [D-39]";
+	E_STR_12 = "E-STR-12", Error, [], "printing a value that is not data [D-39]";
 	E_STR_13 = "E-STR-13", Error, [], "single-quoted or backtick string ('a'): \"strings use double quotes\"";
 	E_TUP_1 = "E-TUP-1", Error, [], "() as a value, Tuple(), Tuple(A)";
 	E_TUP_2 = "E-TUP-2", Error, [], "non-literal tuple index";

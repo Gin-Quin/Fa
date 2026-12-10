@@ -83,6 +83,7 @@ Tuple<A, B>  Range  Task<T>  Optional<T>  T?
 - `Bytes` is a fixed-length sequence of bytes (a `Uint8Array` on JavaScript). `text.toUtf8()` encodes a string, `String.fromUtf8(bytes)` decodes one (`throws Utf8Error`), and `text.utf8Length()` counts the bytes without encoding. Input and output give and take `Bytes`; their `Text` variants (`File.readText`) decode UTF-8.
 - `String.from(text, capacity = n)`, the `capacity` property (in bytes natively) and `reserve(additional)` (`mutates self`) manage the room of a growing string.
 - `let middle = text[1..3]` copies the code units; `use middle = text[1..3]` is a slice of type `String in text`, a reference into the string, invalidated by any mutation of the string.
+- Only data has a text: interpolating or printing a function, a `Task` or a built-in owner or handle (channel, mutex, guard, atomic, subscription, worker handle, socket, iterator, pointer) is an error (`E-STR-12`; `await` a task to print its result); inside a printed value each shows as `<function>`, `<Task>`, `<Channel>`…, never its state.
 - `Void` is the type of "no value": the return type of a function that returns nothing, also usable as a type argument (`Task<Void>`). It can't be bound with `let`, and it is not `None`.
 - `Never` is the bottom type: the type of `throw`, `return`, `break`, `continue`, of a `loop` without `break` and of a call to a function returning `Never`.
 - There is no `Any` type: use generics or unions.

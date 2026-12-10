@@ -17,7 +17,7 @@ use crate::types::subst::Bindings;
 use crate::types::{
 	CollKind, ConstValue, DeclKeyData, EffectSet, FieldEntry, FieldFlags, FloatBits, FnSig,
 	IntStorage, IntType, Interval, NominalInfo, NominalKind, ParamInfo, ParamSig, Path, PathRoot,
-	PathStep, RecInfo, Requirement, RuntimeKind, Shape, Spelling, TypeFlags, TypeKind,
+	PathStep, RecInfo, Requirement, RuntimeKind, Shape, Spelling, SyncKind, TypeFlags, TypeKind,
 };
 
 /// The predefined types, interned first at fixed indices: hot checks are integer compares.
@@ -807,6 +807,23 @@ impl TypeStore {
 				}
 			}
 			_ => None,
+		}
+	}
+
+	/// Whether a type is not data, so has no text (`design/decisions.md`,
+	/// "Only data has a text"): a function, a task, an iterator, a pointer,
+	/// a subscription, a built-in owner or handle (`Ordering` is data).
+	pub fn is_not_data(&self, ty: TypeId) -> bool {
+		match self.kind(ty) {
+			TypeKind::Sync(kind, _) => kind != SyncKind::Ordering,
+			kind => matches!(
+				kind,
+				TypeKind::Function(_)
+					| TypeKind::Task(..)
+					| TypeKind::Subscription
+					| TypeKind::Iterator(..)
+					| TypeKind::Pointer(_)
+			),
 		}
 	}
 

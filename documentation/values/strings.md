@@ -83,7 +83,7 @@ let label = "Name: {user.name ?? "anonymous"}"
 let origin = "Origin: {Point { x = 0, y = 0 }}"
 ```
 
-Interpolated values are converted with their `toString` method, which every value has except functions (see [type conversion](/types/type-conversion)). Each part is converted to its text when it is evaluated, in the written order: a later part that changes a value does not change the text of an earlier one, so `"{items} {grow(items)}"` prints `items` as it was before `grow`. Numbers print as in JavaScript (see [printing numbers](/values/numbers#printing-numbers)), and composite values in Fa notation, with the strings they contain quoted: `{ name = "Ana", scores = [1, 2] }`, `(1, "one")`, `Shape.Circle { radius = 1 }`, `none`.
+Interpolated values are converted with their `toString` method, which every value has except functions, tasks and the built-in owners and handles (see [type conversion](/types/type-conversion)). Each part is converted to its text when it is evaluated, in the written order: a later part that changes a value does not change the text of an earlier one, so `"{items} {grow(items)}"` prints `items` as it was before `grow`. Numbers print as in JavaScript (see [printing numbers](/values/numbers#printing-numbers)), and composite values in Fa notation, with the strings they contain quoted: `{ name = "Ana", scores = [1, 2] }`, `(1, "one")`, `Shape.Circle { radius = 1 }`, `none`.
 
 `console.log` prints its arguments the same way, separated by a space, followed by a newline: `console.log("Total:", 3)` prints `Total: 3`.
 

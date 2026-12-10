@@ -410,7 +410,11 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		value: NodeId,
 		place: Repr,
 	) -> Result<Val<'ctx>, Error> {
-		self.argument_repr = Some((value, place));
+		let mut name = value;
+		while let View::Group(inner) | View::Try(inner) = self.view(name) {
+			name = inner;
+		}
+		self.argument_repr = Some((name, place));
 		let address = self.borrowed_result(value);
 		self.argument_repr = None;
 		address

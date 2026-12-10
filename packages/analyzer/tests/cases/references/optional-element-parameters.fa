@@ -26,6 +26,10 @@ function forward = (values: Array<Integer?>, target: Integer? in values) mutates
 		replace(values, target, target + 1)
 	}
 }
+function swap = <T>(values: Array<T?>, target: T? in values, value: T?) mutates target => {
+	use destination = target
+	destination = value
+}
 type Item = Integer | String
 function either = (values: Array<Item>, item: Item in values) => {
 	console.log("either {item}")
@@ -88,6 +92,18 @@ if last is not none {
 	forward(counts, last)
 }
 console.log(counts) -- prints: [none, 10]
+use generic = counts.get(1)
+if generic is not none {
+	swap(counts, generic, 11)
+	count(counts, (generic)) -- prints: count 11
+	replace(counts, (generic), 12)
+}
+console.log(counts) -- prints: [none, 12]
+use word = texts.get(0)
+if word != none {
+	swap(texts, word, "w{6}wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww")
+}
+console.log(texts[0] ?? "none") -- prints: w6wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww
 use named = names.get("a")
 if named is not none {
 	lookup(names, named) -- prints: map n2nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn

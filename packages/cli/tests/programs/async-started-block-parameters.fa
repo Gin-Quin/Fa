@@ -16,7 +16,7 @@ async function views = (): String => {
 	for index in 0..3 {
 		tasks.push(await launch(texts[index]))
 	}
-	"{await tasks.take(0)} {await tasks.take(0)} {await tasks.take(0)}"
+	"{await tasks.take(0) catch _ => "cancelled"} {await tasks.take(0) catch _ => "cancelled"} {await tasks.take(0) catch _ => "cancelled"}"
 }
 console.log(await views())
 
@@ -38,7 +38,7 @@ async function values = (): String => {
 		tasks.push(await numbered(index, shown))
 	}
 	let noise = [1, 2, 3, 4, 5, 6, 7, 8]
-	"{await tasks.take(0)} {await tasks.take(0)} {await tasks.take(0)} {noise.length}"
+	"{await tasks.take(0) catch _ => "cancelled"} {await tasks.take(0) catch _ => "cancelled"} {await tasks.take(0) catch _ => "cancelled"} {noise.length}"
 }
 console.log(await values())
 
@@ -88,7 +88,7 @@ async function blocks = (): String => {
 	let noise = ["x{3}", "y{4}", "z{5}", "q{6}"]
 	mutable result = ""
 	for index in 0..6 {
-		result += "{await tasks.take(0)} "
+		result += "{await tasks.take(0) catch _ => "cancelled"} "
 	}
 	"{result}{noise.length}"
 }

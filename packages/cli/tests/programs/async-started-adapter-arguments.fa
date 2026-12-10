@@ -14,7 +14,7 @@ async function through = (callback: async (text: String?) => String?): String =>
 	for index in 0..3 {
 		tasks.push(start callback(texts[index]))
 	}
-	"{(await tasks.take(0)) ?? "-"} {(await tasks.take(0)) ?? "-"} {(await tasks.take(0)) ?? "-"}"
+	"{(await tasks.take(0) catch _ => "cancelled") ?? "-"} {(await tasks.take(0) catch _ => "cancelled") ?? "-"} {(await tasks.take(0) catch _ => "cancelled") ?? "-"}"
 }
 console.log(await through(describe))
 
@@ -25,7 +25,7 @@ async function narrow = (callback: async (text: String) => String): String => {
 	for index in 0..3 {
 		tasks.push(start callback(texts[index]))
 	}
-	"{await tasks.take(0)} {await tasks.take(0)} {await tasks.take(0)}"
+	"{await tasks.take(0) catch _ => "cancelled"} {await tasks.take(0) catch _ => "cancelled"} {await tasks.take(0) catch _ => "cancelled"}"
 }
 console.log(await narrow(describe))
 
@@ -71,7 +71,7 @@ async function unions = (
 	let noise = ["x{3}", "y{4}", "z{5}"]
 	mutable result = ""
 	for index in 0..6 {
-		result += "{(await tasks.take(0)) ?? "-"} "
+		result += "{(await tasks.take(0) catch _ => "cancelled") ?? "-"} "
 	}
 	"{result}{noise.length}"
 }

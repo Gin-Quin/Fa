@@ -15,7 +15,7 @@ async function numbers = (): String => {
 	for index in 0..3 {
 		tasks.push(start show(values[index], texts[index]))
 	}
-	"{await tasks.take(0)} {await tasks.take(0)} {await tasks.take(0)}"
+	"{await tasks.take(0) catch _ => "cancelled"} {await tasks.take(0) catch _ => "cancelled"} {await tasks.take(0) catch _ => "cancelled"}"
 }
 console.log(await numbers())
 
@@ -26,7 +26,7 @@ async function texts = (): String => {
 	for index in 0..3 {
 		tasks.push(start show(texts[index], texts[2 - index]))
 	}
-	"{await tasks.take(0)} {await tasks.take(0)} {await tasks.take(0)}"
+	"{await tasks.take(0) catch _ => "cancelled"} {await tasks.take(0) catch _ => "cancelled"} {await tasks.take(0) catch _ => "cancelled"}"
 }
 console.log(await texts())
 

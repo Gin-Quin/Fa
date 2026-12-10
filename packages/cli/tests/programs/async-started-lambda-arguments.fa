@@ -8,7 +8,7 @@ async function through = (callback: async (text: String?) => String): String => 
 	for index in 0..3 {
 		tasks.push(start callback(texts[index]))
 	}
-	"{await tasks.take(0)} {await tasks.take(0)} {await tasks.take(0)}"
+	"{await tasks.take(0) catch _ => "cancelled"} {await tasks.take(0) catch _ => "cancelled"} {await tasks.take(0) catch _ => "cancelled"}"
 }
 let suffix = "s{1}"
 console.log(await through(async (text: String?): String => {

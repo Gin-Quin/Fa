@@ -166,9 +166,10 @@ impl<'ctx> Lowering<'_, 'ctx> {
 						_ => return Err(self.unsupported(node.index(), "these arguments")),
 					};
 					if self.explicit_reference_parameter(ty, position) {
-						let address = self.borrowed_result(*argument)?;
 						let (params, _, _) = self.value_signature(ty, node)?;
 						let repr = params[position];
+						let (place, _) = self.parameter_place_repr(ty, position, repr);
+						let address = self.reference_argument(*argument, place)?;
 						arguments.push(Val::new(repr, self.zero_value(repr)));
 						places.push(Some(
 							address
@@ -344,15 +345,18 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			receiver_value = Some(lowered);
 		}
 		for (position, value) in given {
+			let repr = self.concrete_call_repr(&function, params[position].0, false);
 			if self.explicit_reference_parameter(function.info.ty, position) {
+				let (place, _) = self.under_callee(&function, |this| {
+					this.parameter_place_repr(function.info.ty, position, repr)
+				});
 				let address = self
-					.borrowed_result(value)?
+					.reference_argument(value, place)?
 					.value
 					.expect("a reference address");
 				places.insert(position, address.into_pointer_value());
 				continue;
 			}
-			let repr = self.concrete_call_repr(&function, params[position].0, false);
 			if by_pointer.get(position) == Some(&true) && !detached {
 				let (pointer, write_back) =
 					self.argument_place(node, Some(value), repr, function.borrowed[position])?;
@@ -741,6 +745,18 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		if function.bindings.is_empty() && function.types.is_empty() {
 			return repr;
 		}
+		self.under_callee(function, |this| this.concrete_bound_repr(repr, returning))
+	}
+
+	/// `compute` under the generic bindings of the callee `function`.
+	fn under_callee<T>(
+		&self,
+		function: &super::Function<'ctx>,
+		compute: impl FnOnce(&Self) -> T,
+	) -> T {
+		if function.bindings.is_empty() && function.types.is_empty() {
+			return compute(self);
+		}
 		let mut bindings = self.bindings.borrow().clone();
 		bindings.extend(
 			function
@@ -752,10 +768,10 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let mut types = self.type_bindings.borrow().clone();
 		types.extend(function.types.iter().map(|(param, ty)| (*param, *ty)));
 		let saved_types = self.type_bindings.replace(types);
-		let repr = self.concrete_bound_repr(repr, returning);
+		let result = compute(self);
 		self.type_bindings.replace(saved_types);
 		self.bindings.replace(saved);
-		repr
+		result
 	}
 
 	fn concrete_bound_repr(&self, repr: Repr, returning: bool) -> Repr {

@@ -378,7 +378,8 @@ pub(crate) struct Lowering<'a, 'ctx> {
 	/// evaluated (`value?.method()`).
 	pending_receiver: Option<Val<'ctx>>,
 	/// A narrowed local given to a parameter of its slot's representation:
-	/// read as the slot's value, not as the member boxed again (`name`).
+	/// read as the slot's value, not as the member boxed again (`name`), or
+	/// passed as the slot's place (a reference parameter, `place`).
 	argument_repr: Option<(NodeId, Repr)>,
 	/// The owned locals and the temporaries of the function being lowered
 	/// (`ownership.rs`).
@@ -2170,7 +2171,7 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 					}
 					_ => pointer,
 				};
-				let (repr, nullable) = self.parameter_place_repr(&info, position, repr);
+				let (repr, nullable) = self.parameter_place_repr(info.ty, position, repr);
 				if nullable {
 					self.nullable_references.insert(param.symbol, ());
 				}

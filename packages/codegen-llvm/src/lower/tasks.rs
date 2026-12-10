@@ -1872,8 +1872,10 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	/// started and kept: an adapter, a temporary of its statement the analyzer
 	/// doesn't see, which the task copies (`MODE_VIEWS`, `initial_suspend`).
 	pub(crate) fn lend_converted(&mut self, call: NodeId, value: Val<'ctx>) {
-		if matches!(value.repr, Repr::Function(_) | Repr::Optional(Scalar::Function(_)))
-			&& self.is_started_call(call)
+		if matches!(
+			value.repr,
+			Repr::Function(_) | Repr::Optional(Scalar::Function(_))
+		) && self.is_started_call(call)
 			&& !self.is_detached_start(call)
 			&& self.is_temporary(value)
 		{

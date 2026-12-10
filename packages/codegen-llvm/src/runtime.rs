@@ -1365,8 +1365,7 @@ pub fn tier1_module<'ctx>(
 		}
 	} else {
 		let buffer = MemoryBuffer::create_from_memory_range_copy(bytes, "fa_runtime");
-		Module::parse_bitcode_from_buffer(&buffer, context)
-			.map_err(|error| Error::Llvm(error.to_string()))?
+		context.create_module_from_ir(buffer)?
 	};
 	module.set_name(name);
 	module.set_source_file_name(name);
@@ -1409,34 +1408,19 @@ fn declarations_bitcode(target: Target) -> Result<&'static [u8], Error> {
 		}
 		Target::Native | Target::NativeFreestanding => (&BITS_64, TIER1_64),
 	};
-	let bits =
-		cell.get_or_init(|| declarations_of_bitcode(bytes).map_err(|error| error.to_string()));
+	let bits = cell.get_or_init(|| declarations_of(bytes).map_err(|error| error.to_string()));
 	match bits {
 		Ok(bits) => Ok(bits.as_slice()),
 		Err(message) => Err(Error::Llvm(message.clone())),
 	}
 }
 
-/// Reduces a runtime module to its declarations, as bitcode.
-fn declarations_of_bitcode(bytes: &[u8]) -> Result<Vec<u8>, Error> {
+/// The tier 1 runtime (bitcode or IR text) with its definitions removed: its
+/// functions declared, its globals gone.
+fn declarations_of(bytes: &[u8]) -> Result<Vec<u8>, Error> {
 	let context = Context::create();
 	let buffer = MemoryBuffer::create_from_memory_range_copy(bytes, "fa_runtime");
-	let module = Module::parse_bitcode_from_buffer(&buffer, &context)
-		.map_err(|error| Error::Llvm(error.to_string()))?;
-	strip_definitions(&module)
-}
-
-#[cfg(test)]
-fn declarations_of(text: &str) -> Result<Vec<u8>, Error> {
-	let context = Context::create();
-	let buffer = MemoryBuffer::create_from_memory_range_copy(text.as_bytes(), "fa_runtime");
 	let module = context.create_module_from_ir(buffer)?;
-	strip_definitions(&module)
-}
-
-/// The tier 1 runtime with its definitions removed: its functions declared,
-/// its globals gone.
-fn strip_definitions(module: &Module<'_>) -> Result<Vec<u8>, Error> {
 	for function in module.get_functions() {
 		if function.count_basic_blocks() == 0 {
 			continue;
@@ -1508,7 +1492,7 @@ define i64 @forward(i64 %length) {
 		// The old per-block deletion writes through freed cross-block Use
 		// links under Valgrind. Repetition also exercises context teardown.
 		for _ in 0..8 {
-			let bits = declarations_of(source).expect("runtime declarations");
+			let bits = declarations_of(source.as_bytes()).expect("runtime declarations");
 			let context = Context::create();
 			let buffer = MemoryBuffer::create_from_memory_range_copy(&bits, "declarations");
 			let module =
@@ -1526,7 +1510,7 @@ define i64 @forward(i64 %length) {
 	#[test]
 	fn every_runtime_can_be_reduced_to_verified_declarations() {
 		for bytes in [TIER1_64, TIER1_AARCH64, TIER1_WASM32] {
-			let bits = declarations_of_bitcode(bytes).expect("runtime declarations");
+			let bits = declarations_of(bytes).expect("runtime declarations");
 			let context = Context::create();
 			let buffer = MemoryBuffer::create_from_memory_range_copy(&bits, "runtime declarations");
 			let module =

@@ -133,43 +133,54 @@ fn build_shim(llvm_config: &Path) {
 	println!("cargo::rustc-link-lib=dylib=stdc++");
 }
 
-/// Assembles the checked-in tier 1 runtime IR files to LLVM bitcode in
-/// `OUT_DIR` once per edit so compiling a program loads them lazily without
-/// parsing 50k lines of textual IR.
+/// Pre-links the checked-in tier 1 runtime IR files to LLVM bitcode in
+/// `OUT_DIR` so compiling a program loads them lazily without parsing 50k lines
+/// of text or running `link_in_module` per program.
 fn assemble_runtimes(prefix: &Path, library_directory: &str) {
 	let out = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR"));
-	let assembler = prefix.join("bin/llvm-link");
-	let mut library_paths = vec![PathBuf::from(library_directory)];
-	if let Ok(resolved) = std::fs::canonicalize(Path::new(library_directory).join("libLLVM-18.so"))
-		&& let Some(parent) = resolved.parent()
-	{
-		library_paths.push(parent.to_path_buf());
-	}
-	if let Some(existing) = env::var_os("LD_LIBRARY_PATH") {
-		library_paths.extend(env::split_paths(&existing));
-	}
+	let linker = prefix.join("bin/llvm-link");
+	let resolved = std::fs::canonicalize(Path::new(library_directory).join("libLLVM-18.so")).ok();
+	let library_paths = [Some(PathBuf::from(library_directory))]
+		.into_iter()
+		.flatten()
+		.chain(
+			resolved
+				.as_deref()
+				.and_then(Path::parent)
+				.map(Path::to_path_buf),
+		)
+		.chain(
+			env::var_os("LD_LIBRARY_PATH")
+				.into_iter()
+				.flat_map(|value| env::split_paths(&value).collect::<Vec<_>>()),
+		);
 	let ld_library_path = env::join_paths(library_paths).expect("valid LD_LIBRARY_PATH");
 	let modified = |path: &Path| std::fs::metadata(path).and_then(|metadata| metadata.modified());
-	let build_script_time = modified(Path::new("build.rs"));
+	let script_time = modified(Path::new("build.rs"));
 	for name in ["fa_runtime.64", "fa_runtime.aarch64", "fa_runtime.wasm32"] {
 		let source = PathBuf::from(format!("runtime/{name}.ll"));
 		let bitcode = out.join(format!("{name}.bc"));
 		println!("cargo::rerun-if-changed={}", source.display());
-		let up_to_date = matches!(
-			(modified(&bitcode), modified(&source), &build_script_time),
+		if matches!(
+			(modified(&bitcode), modified(&source), &script_time),
 			(Ok(built), Ok(input), Ok(script)) if built >= input && built >= *script
-		);
-		if up_to_date {
+		) {
 			continue;
 		}
-		let status = Command::new(&assembler)
+		let status = Command::new(&linker)
 			.env("LD_LIBRARY_PATH", &ld_library_path)
-			.arg(&source)
-			.arg("-o")
-			.arg(&bitcode)
+			.args([
+				source.as_os_str(),
+				std::ffi::OsStr::new("-o"),
+				bitcode.as_os_str(),
+			])
 			.status()
-			.unwrap_or_else(|error| panic!("cannot run {}: {error}", assembler.display()));
-		assert!(status.success(), "assembling {} failed", source.display());
+			.unwrap_or_else(|error| panic!("cannot run {}: {error}", linker.display()));
+		assert!(
+			status.success(),
+			"linking {} to bitcode failed",
+			source.display()
+		);
 	}
 }
 

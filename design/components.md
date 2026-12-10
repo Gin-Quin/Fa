@@ -301,6 +301,7 @@ To take:
 | Prerendering at build time | Which target runs it; whether the compile-time interpreter can. |
 | Hot reloading | The documentation says reactive state survives a reload; what happens to instances is not specified. |
 | The native contract beyond C types | The limits of 3.11. |
+| The effects of an instance's `watch` blocks | Creating an instance runs its blocks once, so the creating code has their effects ("A function has the effects of the `watch` blocks it declares", `design/decisions.md`); whether a component writes them or they are inferred is decided with components. |
 
 ## 9. Sources
 

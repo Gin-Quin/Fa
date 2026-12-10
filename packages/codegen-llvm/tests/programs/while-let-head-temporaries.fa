@@ -1,0 +1,50 @@
+-- The temporaries of the head of a `while let` are dropped when the loop
+-- ends at `none`, after a `break` and on every present round; a head that is
+-- a place has none.
+function make = (count: Integer): Array<String> => {
+	mutable items: Array<String> = []
+	for index in 0..count {
+		items.push("item {index} ".repeat(6))
+	}
+	items
+}
+
+function label = (): String => "label ".repeat(8)
+
+function ended = (limit: Integer) => {
+	mutable rounds = 0
+	while let text = make(2 - rounds).pop() {
+		rounds += text.length
+		if rounds > limit { break }
+	}
+	console.log("ended {rounds}")
+}
+
+function lookedUp = () => {
+	mutable map: Map<String, String> = []
+	map["label label label label label label label label "] = "found ".repeat(8)
+	mutable rounds = 0
+	while let text = map.get(label() + "x".repeat(rounds)) {
+		rounds += 1
+		console.log("lookedUp {text.length}")
+	}
+	console.log("lookedUp {rounds}")
+}
+
+function place = () => {
+	mutable maybe: String? = "once ".repeat(4)
+	while let text = maybe {
+		console.log(text.length)
+		maybe = none
+	}
+}
+
+ended(200)
+ended(0)
+lookedUp()
+place()
+-- prints: ended 42
+-- prints: ended 42
+-- prints: lookedUp 48
+-- prints: lookedUp 1
+-- prints: 20

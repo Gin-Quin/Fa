@@ -599,15 +599,14 @@ impl Walker<'_> {
 				self.report(diagnostic);
 			} else if let Some((node, local)) = self.unique_mutable_local(value) {
 				let (line, name) = (self.line_of(node), self.symbol_name(local));
-				let message = if self.a.symbols.symbol(local).kind == SymbolKind::Mutable {
+				let what = if self.a.symbols.symbol(local).kind == SymbolKind::Mutable {
 					format!(
-						"a derived value can't read `{name}` (line {line}), a `mutable` local that can't be copied: a reassignment of it is not a change the value follows. Declare `{name}` with `let` or `state`"
+						"a `mutable` local that can't be copied: a reassignment of it is not a change the value follows. Declare `{name}` with `let` or `state`"
 					)
 				} else {
-					format!(
-						"a derived value can't read `{name}` (line {line}), a `mutates` parameter that can't be copied: given a value that is not `state`, a write through it is not a change the value follows. Compute the value where it is read"
-					)
+					"a `mutates` parameter that can't be copied: given a value that is not `state`, a write through it is not a change the value follows. Compute the value where it is read".to_string()
 				};
+				let message = format!("a derived value can't read `{name}` (line {line}), {what}");
 				let diagnostic = self.diagnostic_at(&REA002, at, message);
 				self.report(diagnostic);
 			}

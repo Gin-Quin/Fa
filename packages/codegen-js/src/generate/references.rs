@@ -4,6 +4,7 @@ use std::collections::HashSet;
 use fa_analyzer::analysis::{Argument, Callee, FnInfo, NodeFlags, ReferenceLayout, RequirementArg};
 use fa_analyzer::builtins;
 use fa_analyzer::ids::{NodeId, SymbolId, TypeId};
+use fa_analyzer::lower::copies::is_mutated_param;
 use fa_analyzer::symbols::{Resolution, SymbolKind};
 use fa_analyzer::syntax::View;
 use fa_analyzer::types::{CollKind, ParamSig, PathRoot, PathStep, TypeKind};
@@ -1907,10 +1908,10 @@ impl Generator<'_> {
 		self.copy_values(symbols, false, true)
 	}
 
-	/// [`Generator::copy_captured`]; `module_values`: the module-level ones
-	/// too (a detached `start do` copies the top-level values it uses, on
-	/// every target: `design/decisions.md`); `observer`: an observer, which
-	/// follows a `mutates` parameter that has a source.
+	/// [`Generator::copy_captured`], for any closure; `module_values`: the
+	/// module-level ones too (a detached `start do` copies the top-level
+	/// values it uses, on every target: `design/decisions.md`); `observer`:
+	/// an observer, which follows a `mutates` parameter that has a source.
 	pub(crate) fn copy_values(
 		&mut self,
 		symbols: &[SymbolId],
@@ -1923,15 +1924,17 @@ impl Generator<'_> {
 			if kind == SymbolKind::Derived {
 				continue;
 			}
+			let ty = self.analysis.symbols.symbol(symbol).ty;
+			// a unique `mutates` parameter can't be copied: referred to
 			let changes = self.is_mutable_place(symbol)
 				|| self.aliases.contains_key(&symbol)
 				|| kind == SymbolKind::Use
-				|| fa_analyzer::lower::copies::is_mutated_param(self.analysis, self.types, symbol);
+				|| (is_mutated_param(self.analysis, self.types, symbol)
+					&& !self.types.is_unique(ty));
 			let reactive = kind == SymbolKind::Reactive;
 			if !changes || (self.is_module_value(symbol) && !reactive && !module_values) {
 				continue;
 			}
-			let ty = self.analysis.symbols.symbol(symbol).ty;
 			let current = Expr::name(self.name_of(symbol), true);
 			let mut value = if self.is_composite(ty) {
 				self.copy_value(current.clone(), ty)

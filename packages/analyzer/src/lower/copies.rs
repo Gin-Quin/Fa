@@ -297,19 +297,25 @@ pub fn is_mutable_place(analysis: &Analysis, root: SymbolId) -> bool {
 /// place it was given may change while the function runs.
 pub fn is_mutated_param(analysis: &Analysis, types: &TypeStore, symbol: SymbolId) -> bool {
 	let data = analysis.symbols.symbol(symbol);
-	let parameter = matches!(
+	if !matches!(
 		data.kind,
 		SymbolKind::Parameter { .. } | SymbolKind::SelfParameter
-	);
-	let mut functions = analysis.functions.values().filter(|_| parameter);
-	functions
+	) {
+		return false;
+	}
+	// its function's parameter scope (a scan: the scope's owner may be the
+	// function's body, whose function only the tree's parents give)
+	let Some(info) = analysis
+		.functions
+		.values()
 		.find(|info| info.scope == data.scope)
-		.is_some_and(|info| {
-			let index = info.params.iter().position(|param| param.symbol == symbol);
-			index
-				.zip(info.sig)
-				.is_some_and(|(index, sig)| types.param_mutated(types.sig(sig), index))
-		})
+	else {
+		return false;
+	};
+	let index = info.params.iter().position(|param| param.symbol == symbol);
+	index
+		.zip(info.sig)
+		.is_some_and(|(index, sig)| types.param_mutated(types.sig(sig), index))
 }
 
 /// Whether the place at a root may change later: [`is_mutable_place`], or

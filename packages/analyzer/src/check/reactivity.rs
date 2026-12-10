@@ -41,7 +41,7 @@ use crate::ids::{ModuleId, NodeId, PlaceId, ScopeId, Sym, SymbolId, TypeId};
 use crate::lower::copies;
 use crate::symbols::{Resolution, ScopeKind, SymbolKind};
 use crate::syntax::{self, BindingKind, View};
-use crate::types::{FieldFlags, TypeFlags, TypeKind};
+use crate::types::{FieldFlags, PathRoot, TypeFlags, TypeKind};
 
 // The kinds of a place ([`Walker::place_kinds`]), below: a `state` or
 // `derived` value or field, a module-level value, a parameter (maybe bound
@@ -2040,8 +2040,14 @@ fn given_by_other_files(
 	sig: crate::ids::SigId,
 ) -> bool {
 	let sig = types.sig(sig);
-	let params = types.params(sig.params);
+	// a method's `sig.params` leaves out `self`, which the paths count
+	let parameter = |&path: &crate::ids::PathId| {
+		matches!(
+			types.path_data(path).0.root,
+			PathRoot::Param(_) | PathRoot::SelfParam
+		)
+	};
 	interface.parameters.contains_key(&declaration)
-		&& (0..params.len()).any(|index| types.param_mutated(sig, index))
-		&& !params.iter().any(|param| param.variadic)
+		&& types.effects(sig.effects).0.iter().any(parameter)
+		&& !types.params(sig.params).iter().any(|param| param.variadic)
 }

@@ -111,6 +111,20 @@ fn an_exported_function_and_what_it_calls_receive() {
 	mutable items = [0]
 	fill(items, 3)
 	fill(seen, 2)
+	state bag = Bag { step = 1 }
+	bag.grow()
+	bag.fill(seen)
+}
+";
+	// another file's methods: `self` is in the paths, not in `sig.params`
+	let bag = "function pushOne = (items: Array<Integer>, value: Integer): Void mutates items => {
+	items.push(value)
+}
+export type = {
+	step: Integer
+	values: Array<Integer> = []
+	function grow = (self): Void mutates self => pushOne(self.values, self.step)
+	function fill = (self, items: Array<Integer>): Void mutates items => pushOne(items, self.step)
 }
 ";
 	let texts = vec![
@@ -120,6 +134,7 @@ fn an_exported_function_and_what_it_calls_receive() {
 			"application/fill.fa".to_string(),
 			read("application/fill.fa"),
 		),
+		("application/Bag.fa".to_string(), bag.to_string()),
 	];
 	let mut session = Session::new();
 	session.set_resolver(Box::new(CodebaseResolver::from_texts(&texts, None)));
@@ -134,6 +149,14 @@ fn an_exported_function_and_what_it_calls_receive() {
 	let (receivers, callees) = tables(&session, analysis);
 	assert_eq!(callees, ["pushOne"]);
 	assert_eq!(receivers, ["fill", "pushOne"]);
+	let bag = session.file_of_module("application/Bag").expect("Bag.fa");
+	let analysis = session.analysis(bag);
+	assert!(
+		analysis.diagnostics.is_empty(),
+		"{:?}",
+		analysis.diagnostics
+	);
+	assert_eq!(tables(&session, analysis).0, ["fill", "grow", "pushOne"]);
 	let main = session.file_of_module("application/main").expect("main.fa");
 	let analysis = session.analysis(main);
 	assert!(
@@ -142,13 +165,14 @@ fn an_exported_function_and_what_it_calls_receive() {
 		analysis.diagnostics
 	);
 	assert!(analysis.reactive_receivers.is_empty());
-	assert_eq!(
-		tables(&session, analysis).1,
-		["another file's"],
-		"only `fill(seen, 2)`"
-	);
-	let [(from, module, _)] = analysis.reactive_passes[..] else {
-		panic!("one edge: {:?}", analysis.reactive_passes);
-	};
-	assert_eq!((from, module), (None, session.module_id(fill)));
+	// `fill(seen, 2)`, `bag.grow()` (its `self`), `bag.fill(seen)` (its `items`)
+	assert_eq!(tables(&session, analysis).1, ["another file's"; 3]);
+	let edges: Vec<_> = (analysis.reactive_passes.iter())
+		.map(|&(from, module, _)| (from, module))
+		.collect();
+	let (fill, bag) = (session.module_id(fill), session.module_id(bag));
+	assert_eq!(edges.len(), 3, "{edges:?}");
+	for module in [fill, bag, bag] {
+		assert!(edges.contains(&(None, module)), "{edges:?}");
+	}
 }

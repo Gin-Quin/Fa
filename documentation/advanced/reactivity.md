@@ -94,7 +94,7 @@ The object must be `mutable`: a `state` field is still a mutable field, and `let
 
 A `derived` value is computed when it is read, and is **always up to date**: reading it right after a change gives the new value. It is recomputed only when one of the values it read last time has changed since, and at most once per change, however many times it is read.
 
-A `derived` value refers to the reactive values it reads. The other local values it uses are copied when it is declared, like the values used by an [escaping closure](/functions/defining-functions#closures): a later change to them is never seen. A `mutable` local holding a [unique value](/advanced/memory-management#unique-values), which can't be copied, can't be read by a `derived` value: a reassignment of it is not a reactive change, so declare it with `let` or `state`.
+A `derived` value refers to the reactive values it reads. The other local values it uses are copied when it is declared, like the values used by an [escaping closure](/functions/defining-functions#closures): a later change to them is never seen. A `mutable` local holding a [unique value](/advanced/memory-management#unique-values), which can't be copied, can't be read by a `derived` value: a reassignment of it is not a reactive change, so declare it with `let` or `state`. A parameter its function may change (declared `mutates`) is the place it was given: tracked when that place is reactive, otherwise copied like such a local, so the same body follows a `state` argument and keeps the value a plain one had when the `derived` value was declared (a `watch` block does the same). A `derived` value can't read such a parameter holding a unique value.
 
 ## Watch blocks
 
@@ -249,6 +249,7 @@ Reactivity is push-pull signals, implemented by a small runtime library, the sam
 - **Derived**: a node with a cached value, a `dirty` flag and the list of the sources it read during its last computation, with their versions.
 - **Watch**: a node with the same list of dependencies, a cleanup function, and the tasks started by its last run.
 - **Tracking**: a thread-local "current observer". The compiler instruments every read of a reactive place with `track(source)`, which records the source in the current observer, and every write with `notify(source)`. Since functions are monomorphized, a function that receives a reactive place gets its own instance, instrumented for it; the instances for plain values are untouched. On JavaScript, where a function is otherwise emitted once, a function that receives a reactive place (or a value with reactive fields) is emitted once per combination of reactive parameters.
+- **Observers over a `mutates` parameter**: in the instance for plain values it is copied when the observer is declared, like a `mutable` local; in an instance that may receive a reactive place the copy is made only when the parameter has no source (JavaScript: `value$s ? value : copy`; native: the environment holds the address of the place or of the copy, which its release destroys only if it was made).
 
 ### Push, then pull
 

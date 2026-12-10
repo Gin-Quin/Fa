@@ -1,0 +1,25 @@
+-- the started optional union: native prints nothing and leaks 4 blocks (base and head); the awaited twin optional-union-awaited.fa runs
+type Lists = { text: Array<Integer>, other: Array<Integer> }
+type Point = { x: Integer }
+async function bump = (item: Lists | Point): Integer mutates item => {
+	if item is Lists {
+		item.text = [1, 2]
+	}
+	await Task.yield()
+	if item is Lists {
+		item.other = [3, 4, 5]
+	}
+	3
+}
+export async function = () => {
+	mutable maybe: Lists | Point | none = Lists { text = [], other = [] }
+	if maybe != none {
+		let task = start bump(maybe)
+		let total = await task
+		if maybe is Lists {
+			console.log("optional", total, maybe.text.length, maybe.other.length)
+		}
+	}
+}
+-- prints:
+-- optional 3 2 3

@@ -641,7 +641,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			// written back at the start, the task's later changes free the
 			// place's fields (design/todo.md)
 			if !borrowed {
-				let what = "a started call changing a value through a parameter of a narrower type";
+				let what = "a started call changing a copy of its argument (a wider object or a columnar element)";
 				return Err(self.unsupported(node.unwrap_or(call).index(), what));
 			}
 			self.tasks.views.insert(call);

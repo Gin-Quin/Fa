@@ -1,0 +1,24 @@
+type Lists = { text: Array<Integer>, other: Array<Integer> }
+type Point = { x: Integer }
+async function bump = (item: Lists | Point): Integer mutates item => {
+	if item is Lists {
+		item.text = [1, 2]
+	}
+	await Task.yield()
+	if item is Lists {
+		item.other = [3, 4, 5]
+	}
+	3
+}
+export async function = () => {
+	mutable maybe: Lists | Point = Lists { text = [], other = [] }
+	if true {
+		let task = start bump(maybe)
+		let total = await task
+		if maybe is Lists {
+			console.log("plainunion", total, maybe.text.length, maybe.other.length)
+		}
+	}
+}
+-- prints:
+-- plainunion 3 2 3

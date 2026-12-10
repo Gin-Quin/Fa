@@ -3775,7 +3775,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					builder.position_at_end(self.context.append_basic_block(thunk, "entry"));
 					let mut arguments = self.thunk_arguments(&builder, function, thunk)?;
 					// a slot that dies with this call: the task copies its value
-					// (`initial_suspend`)
+					// (`initial_suspend`, with the aggregates it only reads)
 					if (0..function.params.len()).any(|at| self.thunk_slot(function, at)) {
 						let mode = thunk.get_last_param().expect("a mode").into_int_value();
 						let views = mode.get_type().const_int(MODE_VIEWS, false);

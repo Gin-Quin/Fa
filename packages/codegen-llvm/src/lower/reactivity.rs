@@ -576,16 +576,9 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	/// the parameters of a function that may receive reactive places.
 	pub(crate) fn captured_sources(&mut self, captures: &[SymbolId]) -> Vec<SymbolId> {
 		let filter = |symbol: &SymbolId| {
-			let data = self.analysis.symbols.symbol(*symbol);
-			let parameter = matches!(
-				data.kind,
-				SymbolKind::Parameter { .. } | SymbolKind::SelfParameter
-			);
-			let scope = data.scope;
-			parameter
-				&& self
-					.owner_of_scope(scope)
-					.is_some_and(|owner| self.reactive_callee(owner))
+			self.analysis
+				.param_function(*symbol)
+				.is_some_and(|function| self.reactive_callee(function))
 		};
 		captures.iter().copied().filter(filter).collect()
 	}

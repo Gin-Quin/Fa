@@ -29,9 +29,8 @@ export function = () => {
 	use last = names[2]
 	console.log("last {last.length}")
 }
--- prints: names 2
 -- prints: word 12
 -- prints: first 16
 -- prints: list 2
--- prints: names 3
 -- prints: last 29
+-- prints: names 3

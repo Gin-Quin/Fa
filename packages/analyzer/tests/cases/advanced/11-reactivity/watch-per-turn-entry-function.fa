@@ -1,0 +1,17 @@
+-- note: the entry function's writes run the blocks once, when it returns
+state count = 0
+
+watch {
+	console.log("count {count}")
+}
+
+export function = (): Integer => {
+	count = 1
+	console.log("after 1")
+	count = 2
+	return 3
+}
+-- prints: count 0
+-- prints: after 1
+-- prints: count 2
+-- exit: 3

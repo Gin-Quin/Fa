@@ -1,4 +1,4 @@
-// helpers: faExit, FaStop, faStopMessage, faIsStackOverflow, faWriteError, faIsError, faReport, faRun
+// helpers: faReactive, faExit, faIsError, FaStop, faStopMessage, faIsStackOverflow, faWriteError, faReport, faRun
 
 function shape(step) {
 	if (step === 0) {

@@ -94,8 +94,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	fn top_level_statement(&mut self, statement: NodeId) -> Result<(), Error> {
 		let mark = self.mark();
 		self.statement(statement)?;
-		self.end_statement(mark, None)?;
-		self.flush_after(statement)
+		self.end_statement(mark, None)
 	}
 
 	/// The parts of a top level: one, unless it is huge and can be split.

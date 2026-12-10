@@ -299,7 +299,7 @@ Corrections to the first version (the review's finding 8, checked): there are **
 
 Whether the old value of an `Update` is read before or after its right-hand side runs is not said by the pages I read; §12 asks the question with a recommended answer, and `Update` is not cut before it (§11.2).
 
-**Family 12's fields**, stated here and not in prose: `Assign`, `Update`, `UpdateFields` and `Call` gain `after: WriteEffects<'a>` (`notifies: &[ReactivePlace]` from `reactive_writes`, `relations: &[u32]` from `relation_writes`, `unlinks: &[u32]` from `relation_unlinks`, `notify_relations: bool` from `relation_notifies`, `flush: bool` from `flush_after`); `Local`, `Field` and `Index` gain `tracked: Option<&ReactivePlace>` from `reactive_reads`. All are borrowed, all have two readers (the two generators). The compile-time engine refuses `Watch`, `Reactive`, `Await` and `Start` as forms, with `Refusal::NotAtCompileTime` (§3.1); "two readers" for those four forms means the two generators, which is the rule.
+**Family 12's fields**, stated here and not in prose: `Assign`, `Update`, `UpdateFields` and `Call` gain `after: WriteEffects<'a>` (`notifies: &[ReactivePlace]` from `reactive_writes`, `relations: &[u32]` from `relation_writes`, `unlinks: &[u32]` from `relation_unlinks`, `notify_relations: bool` from `relation_notifies`); `Local`, `Field` and `Index` gain `tracked: Option<&ReactivePlace>` from `reactive_reads`. All are borrowed, all have two readers (the two generators). The compile-time engine refuses `Watch`, `Reactive`, `Await` and `Start` as forms, with `Refusal::NotAtCompileTime` (§3.1); "two readers" for those four forms means the two generators, which is the rule.
 
 ### 1.9 Every view, and the path that handles it
 

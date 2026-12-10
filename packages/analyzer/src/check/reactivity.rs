@@ -21,7 +21,7 @@
 //! them: the cycles between derived values (`REA001`), their purity
 //! (`REA002`, `REQ005`), a `watch` that writes what it reads (`REA003`),
 //! and the tables of the backends (`Analysis::reactive_reads`,
-//! `reactive_writes`, `reactive_args`, `flush_after`).
+//! `reactive_writes`, `reactive_args`).
 
 use std::sync::Arc;
 
@@ -523,13 +523,18 @@ impl Walker<'_> {
 		for function in functions {
 			pass.summary(self, function);
 		}
-		// the outermost running code: statement by statement
+		// the code outside of the functions: the top level and the tests
 		let View::Module { statements } = syntax::view(&tree, root) else {
 			return;
 		};
-		let entry = self.entry_function(statements.iter());
+		let cx = VisitCx {
+			function: None,
+			tracked: false,
+		};
 		for statement in statements.iter() {
-			self.outer_statement(&mut pass, statement, entry);
+			if !matches!(self.view(statement), View::ExportFunction { .. }) {
+				pass.visit(self, statement, cx, &mut Effects::default());
+			}
 		}
 		// the derived values and the watch blocks met
 		// (a derived value or a watch block may declare others)
@@ -583,58 +588,6 @@ impl Walker<'_> {
 				);
 				self.report(self.diagnostic(&REF012, n, message));
 			}
-		}
-	}
-
-	/// The entry function of a program file or of the package's entry
-	/// module: `export function = …`.
-	fn entry_function(&self, mut statements: impl Iterator<Item = NodeId>) -> Option<NodeId> {
-		if self.s.role(self.file) != crate::modules::FileRole::Program
-			&& !self.s.is_entry(self.file)
-		{
-			return None;
-		}
-		statements.find(|&statement| matches!(self.view(statement), View::ExportFunction { .. }))
-	}
-
-	/// A statement of the outermost running code: its writes are flushed
-	/// after it. A test's body and the entry function's are made of such
-	/// statements.
-	fn outer_statement(&mut self, pass: &mut Pass, statement: NodeId, entry: Option<NodeId>) {
-		match self.view(statement) {
-			View::Test { body, .. } => {
-				if let View::Block { statements } = self.view(body) {
-					let statements: Vec<NodeId> = statements.iter().collect();
-					for inner in statements {
-						self.outer_statement(pass, inner, None);
-					}
-				}
-				return;
-			}
-			View::Function { .. } | View::TypeDecl { .. } => return,
-			View::ExportFunction { .. } if Some(statement) != entry => return,
-			View::ExportFunction { .. } => {
-				let body = self.a.function(statement).map(|info| info.body);
-				if let Some(body) = body
-					&& let View::Block { statements } = self.view(body)
-				{
-					let statements: Vec<NodeId> = statements.iter().collect();
-					for inner in statements {
-						self.outer_statement(pass, inner, None);
-					}
-				}
-				return;
-			}
-			_ => {}
-		}
-		let mut effects = Effects::default();
-		let cx = VisitCx {
-			function: None,
-			tracked: false,
-		};
-		pass.visit(self, statement, cx, &mut effects);
-		if effects.writes_reactive || effects.creates_watch {
-			self.a.flush_after.insert(statement);
 		}
 	}
 
@@ -998,10 +951,6 @@ struct Effects {
 	impure: Option<(NodeId, String)>,
 	/// The first use of a requirement (`REQ005`).
 	requires: Option<NodeId>,
-	/// It may write a reactive place: a flush follows.
-	writes_reactive: bool,
-	/// It may create a `watch` block (which runs at once).
-	creates_watch: bool,
 }
 
 impl Effects {
@@ -1205,7 +1154,6 @@ impl Pass {
 			}
 			View::Watch(_) => {
 				// it runs at once, in a context of its own
-				effects.creates_watch = true;
 				if !self.watches.iter().any(|&(watch, _)| watch == n) {
 					self.watches.push((n, cx.function));
 				}
@@ -1283,9 +1231,6 @@ impl Pass {
 
 	/// A write of the place of `chain` by node `n`.
 	fn write(&mut self, w: &mut Walker<'_>, n: NodeId, chain: &Chain, effects: &mut Effects) {
-		if w.path_is_reactive(&chain.path) {
-			effects.writes_reactive = true;
-		}
 		// the other sides of a relation write or removal (§8.6)
 		self.implied_relation_writes(w, n, chain, effects);
 		effects.write(chain.path.clone(), n);
@@ -1321,7 +1266,6 @@ impl Pass {
 		let reactive = reactive_sides(w, &chain.path) || w.path_is_reactive(&chain.path);
 		if reactive {
 			w.a.relation_notifies.insert(n);
-			effects.writes_reactive = true;
 		}
 		// the flow place of what is written: `holder.side`, or the collection
 		let implied = match (writes, w.view(n)) {
@@ -1521,10 +1465,6 @@ impl Pass {
 									}));
 									place
 								});
-								// the callee notifies through the source it receives
-								if w.path_is_reactive(&extended.path) {
-									effects.writes_reactive = true;
-								}
 								effects.write(extended.path.clone(), n);
 							}
 						}
@@ -1536,19 +1476,6 @@ impl Pass {
 				}
 			}
 			Callee::Value | Callee::Conversion(_) | Callee::Member(_) => {
-				// a function of another file may write the sources of the
-				// objects it is given (relation sides, `state` fields): the
-				// pending blocks run after the statement
-				let external = match w.view(w.strip_groups(callee)) {
-					View::Name(_) => matches!(w.a.resolution(callee), Resolution::External(_)),
-					View::Access { members, .. } => members.last().is_some_and(|member| {
-						matches!(w.a.resolution(member), Resolution::External(_))
-					}),
-					_ => false,
-				};
-				if external {
-					effects.writes_reactive = true;
-				}
 				self.visit(w, callee, cx, effects);
 				self.visit_arguments(w, &info.arguments, cx, effects);
 			}
@@ -1944,8 +1871,6 @@ fn merge_outside(effects: &mut Effects, callee: &Effects) {
 	if effects.requires.is_none() {
 		effects.requires = callee.requires;
 	}
-	effects.writes_reactive |= callee.writes_reactive;
-	effects.creates_watch |= callee.creates_watch;
 }
 
 /// The root of a static path named by the local `symbol`: a parameter of

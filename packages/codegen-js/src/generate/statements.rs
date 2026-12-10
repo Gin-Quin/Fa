@@ -37,9 +37,6 @@ impl Generator<'_> {
 				&& let Some(fill) = self.byte_fill(statement, next)
 			{
 				self.byte_array_declaration(fill);
-				if self.flushes_after(statement) || self.flushes_after(next) {
-					self.flush();
-				}
 				if index + 2 == statements.len() {
 					return;
 				}
@@ -52,28 +49,12 @@ impl Generator<'_> {
 				return;
 			}
 			self.guarded(|g| g.statement(statement));
-			if self.flushes_after(statement) {
-				self.flush();
-			}
 		}
 		if self.scoped_watch(last) {
 			self.scoped_watch_statements(last, &[], dest);
 			return;
 		}
-		if !self.flushes_after(last) {
-			self.guarded(|g| g.into(last, dest));
-			return;
-		}
-		// the pending `watch` blocks run after the last statement too
-		if dest == Dest::Return {
-			self.out.open("try");
-			self.into(last, dest);
-			let helper = self.helper("faFlush");
-			self.out.close(&format!("finally {{ {helper}(); }}"));
-		} else {
-			self.into(last, dest);
-			self.flush();
-		}
+		self.guarded(|g| g.into(last, dest));
 	}
 
 	/// The statements of a block (without its braces), in a new scope.

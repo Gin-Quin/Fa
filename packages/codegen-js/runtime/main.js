@@ -12,6 +12,7 @@
 // there is no process: the report goes to the console, the program stops
 // running, and the exit code is ignored.
 
+import { faReactive } from "./reactive.js";
 import { faIsStackOverflow, FaStop, faStopMessage } from "./stops.js";
 
 // @fa-helper faOmitted
@@ -99,16 +100,26 @@ export function faReport(exception) {
 	throw exception;
 }
 
-// @fa-helper faRun deps: faReport faExit
+// @fa-helper faRun deps: faReport faExit faReactive faIsError
 /**
- * Runs the program and exits with its code.
+ * Runs the program and exits with its code. The pending watch blocks run
+ * when it ends, by returning or by an error (as when a task ends).
  * @param {() => unknown} main the top-level statements, or a call of the entry function
  * @returns {number} the exit code (useful on the web, where nothing exits)
  */
 export function faRun(main) {
 	let code = 0;
 	try {
-		const result = main();
+		let result;
+		try {
+			result = main();
+		} catch (exception) {
+			if (faIsError(exception)) {
+				faReactive.flush?.();
+			}
+			throw exception;
+		}
+		faReactive.flush?.();
 		if (typeof result === "number" || typeof result === "bigint") {
 			code = Number(result);
 		}

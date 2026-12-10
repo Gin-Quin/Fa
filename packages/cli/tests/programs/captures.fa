@@ -49,8 +49,7 @@ async function detached = (): String => {
 	name
 }
 
--- the statements of the entry function are the outermost running code: a
--- write is flushed after its statement
+-- each step of the entry function waits, so that the blocks run per step
 export async function = () => {
 	console.log(await started())
 	console.log(await detached())
@@ -63,9 +62,11 @@ export async function = () => {
 	}
 	console.log("{await task} {count} {double}")
 	apply(() => { count += 10 })
+	await Task.yield()
 	console.log("{count} {double}")
 	function reset = () => { count = 0 }
 	reset()
+	await Task.yield()
 	console.log("{count} {double}")
 	console.log(make()())
 	-- a collection written through a callback of a callback
@@ -73,6 +74,7 @@ export async function = () => {
 	derived total = items.length
 	watch { console.log("items {items.length}") }
 	apply(() => { apply(() => { items.push(3) }) })
+	await Task.yield()
 	console.log("{items} {total}")
 	-- a derived value of the callback reads the value it writes
 	apply(() => {
@@ -80,6 +82,7 @@ export async function = () => {
 		count = 7
 		console.log(exclaimed)
 	})
+	await Task.yield()
 }
 
 -- prints: trigger 0 2

@@ -3,6 +3,7 @@
 -- entry function, a write through a `use` of the field or of a field of a
 -- field, directly or in a callback, notifies the blocks reading the field,
 -- and a read through it (in a `watch`, in a `derived` value) is tracked.
+-- Each step waits, so that the blocks run per step.
 
 type Counter = {
 	label: String
@@ -12,26 +13,34 @@ type Box = { state counter: Counter }
 
 function apply = (action: () => Void) => action()
 
-export function = () => {
+export async function = () => {
 	mutable local = Counter { label = "l", count = 1 }
 	watch { console.log("local {local.count}") }
 	use field = local.count
 	field = 2
+	await Task.yield()
 	watch { console.log("local through {field}") }
 	local.count = 3
+	await Task.yield()
 	apply(() => { field = 4 })
+	await Task.yield()
 	field += 1
+	await Task.yield()
 
 	derived doubled = field * 2
 	watch { console.log("doubled {doubled}") }
 	local.count = 6
+	await Task.yield()
 	mutable box = Box { counter = Counter { label = "b", count = 1 } }
 	watch { console.log("box {box.counter.count}") }
 	use inner = box.counter
 	inner.count = 2
+	await Task.yield()
 	use deep = box.counter.count
 	deep = 3
+	await Task.yield()
 	apply(() => { deep = 4 })
+	await Task.yield()
 }
 
 -- prints: local 1

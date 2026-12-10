@@ -1,0 +1,26 @@
+-- note: writes inline and in a function run the block alike, never on a half-made change
+state width = 10
+state height = 20
+
+watch {
+	console.log("area {width * height}")
+}
+
+function resize = (): Void mutates width, height => {
+	width = 30
+	height = 40
+}
+
+width = 30
+height = 40
+console.log("inline done")
+width = 10
+height = 20
+console.log("reset")
+resize()
+console.log("helper done")
+-- prints: area 200
+-- prints: inline done
+-- prints: reset
+-- prints: helper done
+-- prints: area 1200

@@ -110,8 +110,8 @@ export async function = () => {
 -- prints: other sees 1
 -- prints: after sleep
 -- prints: step ends
--- prints: count 2
 -- prints: after step
+-- prints: count 2
 -- prints: started
 -- prints: before sleep
 -- prints: count 3
@@ -123,7 +123,6 @@ export async function = () => {
 -- prints: resumed
 -- prints: late wrote
 -- prints: after late
--- prints: count 114
 -- prints: inner wrote
 -- prints: outer after inner
 -- prints: count 2114

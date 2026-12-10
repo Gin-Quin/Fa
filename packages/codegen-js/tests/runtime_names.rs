@@ -56,6 +56,7 @@ let subscription = watch {
 	console.log(\"count {counter.count}\")
 }
 counter.count = 2
+await Task.yield()
 subscription.stop()
 console.log(await total())
 ",

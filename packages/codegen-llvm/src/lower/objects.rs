@@ -808,6 +808,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				}
 			}
 		} else {
+			// the entry code or a test ends by an error
+			self.flush_watches()?;
 			self.call_noreturn("fa_uncaught", &[error.into()])?;
 		}
 		self.continue_unreachable();

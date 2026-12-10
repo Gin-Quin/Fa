@@ -1,0 +1,21 @@
+-- note: an asynchronous program that ends by an error runs the pending blocks too
+type Failure = Errors { Boom }
+
+state count = 0
+
+watch {
+	console.log("count {count}")
+}
+
+function fail = (): Integer throws Failure => throw Failure.Boom
+
+await Task.yield()
+count = 1
+console.log("before")
+let value = try fail()
+console.log("never {value}")
+-- prints: count 0
+-- prints: before
+-- prints: count 1
+-- exit: 1
+-- stderr: error: Failure.Boom

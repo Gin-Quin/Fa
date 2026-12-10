@@ -1,6 +1,6 @@
 state town: library.Town = {}
 
-export function = () => {
+export async function = () => {
 	for name in ["Ana", "Bao", "Cleo"] {
 		town.people.add({ name, mood = "calm" })
 	}
@@ -26,6 +26,9 @@ export function = () => {
 		}
 	}
 	library.befriend(town, "Ana", "Bao")
+	await Task.yield()
 	library.befriend(town, "Ana", "Cleo")
+	await Task.yield()
 	library.befriend(town, "Bao", "Cleo")
+	await Task.yield()
 }

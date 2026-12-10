@@ -6,7 +6,7 @@
 //! (`count$s`, `faSource()`), a `state` field a source kept by its object
 //! (`faFieldSource(object, "count")`). Only the places the analyzer lists are
 //! instrumented (`Analysis::reactive_reads`, `reactive_writes`,
-//! `reactive_args`, `flush_after`, `watches`): code that never touches a
+//! `reactive_args`, `watches`): code that never touches a
 //! reactive place is generated as if reactivity did not exist.
 //!
 //! - A read is `(faTrack(source), value)`; a `derived` value is a node read
@@ -14,8 +14,8 @@
 //! - A write is followed by `faNotify(source)`; a flat value equal to the
 //!   previous one notifies nothing. A call that writes a reactive place is
 //!   `faChanged(call, sources…)`.
-//! - A statement of the outermost running code that may write a reactive
-//!   place (or create a `watch` block) is followed by `faFlush()`.
+//! - The pending `watch` blocks run before each wait (`faFlushed`, tasks.rs)
+//!   and when the entry code or a task ends (`faRun`, `faRunTask`).
 //! - `watch { … }` is `faWatch(() => { … })` (its last lambda returned: the
 //!   cleanup); outside of the top level of the module, the rest of its
 //!   block is in a `try` whose `finally` disposes it (`faDispose`), and
@@ -313,18 +313,6 @@ impl Generator<'_> {
 		self.out.close("");
 	}
 
-	/// `faFlush()` after a statement of the outermost running code that may
-	/// write a reactive place.
-	pub(crate) fn flushes_after(&self, statement: NodeId) -> bool {
-		self.analysis.flush_after.contains(&statement)
-	}
-
-	/// Writes `faFlush();`.
-	pub(crate) fn flush(&mut self) {
-		let helper = self.helper("faFlush");
-		self.out.line(format!("{helper}();"));
-	}
-
 	// ── reactive instances (D24) ─────────────────────────────────────────
 
 	/// The hidden source arguments of a call of a function's reactive
@@ -598,9 +586,6 @@ impl Generator<'_> {
 				}
 			}
 		};
-		if self.flushes_after(n) {
-			self.flush();
-		}
 		// a value holding a resource: dropped unless it moved out (resources.rs)
 		if let Some(symbol) = self.owned_resource(n) {
 			let Some(drop) = self.own_resource(symbol) else {

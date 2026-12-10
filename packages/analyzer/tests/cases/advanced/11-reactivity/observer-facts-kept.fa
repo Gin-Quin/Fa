@@ -1,8 +1,8 @@
 -- A `watch` block keeps the facts of what it copies (`labels`, copied
 -- when it is declared: clearing the local doesn't change the copy), checks
 -- what it refers to (`names`), and a statement that writes no reactive
--- place keeps the facts of the reactive values.
-export function = () => {
+-- place keeps the facts of the reactive values. The wait runs the block again.
+export async function = () => {
 	mutable labels = ["first label", "second label"]
 	state names = ["a long enough name to live on the heap", "second"]
 	watch {
@@ -19,6 +19,7 @@ export function = () => {
 		console.log("second {names[1]}")
 	}
 	names.clear()
+	await Task.yield()
 	console.log("done {names.length}")
 }
 -- prints: first 38

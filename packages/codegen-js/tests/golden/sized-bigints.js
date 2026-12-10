@@ -1,4 +1,4 @@
-// helpers: FaStop, faStop, faOverflow, faInt64ToInteger, faExit, faStopMessage, faIsStackOverflow, faWriteError, faIsError, faReport, faRun
+// helpers: FaStop, faStop, faOverflow, faInt64ToInteger, faReactive, faExit, faIsError, faStopMessage, faIsStackOverflow, faWriteError, faReport, faRun
 
 function xorshift(x) {
 	let v = x;

@@ -11,7 +11,7 @@ watch {
 	console.log("Multiplied is {multiplied}")
 }
 
-number = 5 -- `multiplied` is now 10, and the `watch` block runs again after this statement
+number = 5 -- `multiplied` is now 10; the `watch` block runs again when the code ends
 ```
 
 ## The three keywords
@@ -110,11 +110,12 @@ watch {
 
 ### When watch blocks run
 
-Changing a `state` value doesn't run the `watch` blocks right away: they become pending, and run:
+Changing a `state` value doesn't run the `watch` blocks right away: they become pending, and run when the running code gives the thread back:
 
-- when the current statement of the outermost running code ends: a statement of the entry function, of a task, of a test, of a `watch` block, of a callback called by the platform, or a top-level statement of a standalone file,
-- before the current task suspends at an `await`: before each wait (of a task, `sleep`, `Task.yield`, a lock, a channel, a file…); an awaited call that returns is not a wait,
-- and when a task ends, by returning or by an error.
+- before it waits at an `await`: before each wait (of a task, `sleep`, `Task.yield`, a lock, a channel, a file…); an awaited call that returns is not a wait,
+- and when it ends, by returning or by an error: the entry code (the top level of a standalone file, the entry function), a task, a test.
+
+The end of a statement, of a loop or of a call is not such a point: the same changes run the blocks the same way, written one after the other or in a function. To see the work of a block in the middle of the code, wait: `await Task.yield()` runs the pending blocks. A block destroyed while it is pending (at the end of its scope, by `stop()`) doesn't run.
 
 Each pending `watch` block runs once, however many of its dependencies changed, in the order the blocks were declared. When it runs, every `derived` value it reads is up to date: a `watch` block never sees a mix of old and new values.
 
@@ -169,7 +170,7 @@ The subscription is a `Subscription`, from the prelude. It is a [unique built-in
 
 ## Batching
 
-The changes made by one statement are applied together: the `watch` blocks that depend on them run once, after the statement. A `do` block is one statement, so it groups several changes:
+The changes made until the code waits or ends are applied together: the `watch` blocks that depend on them run once, and never see a change made halfway:
 
 ```fa
 state width = 10
@@ -180,15 +181,13 @@ watch {
 	console.log("Area: {area}")
 }
 
-do {
-	width = 30
-	height = 40
-	assert area == 1200 -- `area` is always up to date
-}
--- the `watch` block runs once, here, and logs "Area: 1200"
+width = 30
+height = 40
+assert area == 1200 -- `area` is always up to date
+await Task.yield() -- the `watch` block runs once, here, and logs "Area: 1200"
 ```
 
-The same holds for a function that changes several values: its call is part of one statement of the caller.
+The same holds for a function that changes several values, and for a loop: the blocks run once, at the next wait or at the end.
 
 ## Cycles
 
@@ -259,9 +258,7 @@ Reactivity is push-pull signals, implemented by a small runtime library, the sam
 
 ### When the flush happens
 
-The compiler emits a `flush()` after each statement that may write a reactive place (known from the effects of the instances it calls). A thread-local depth counter, incremented around the calls of instances that may write reactive places, makes this `flush()` do nothing unless the current statement belongs to the outermost running code. The entry points of a run (entry function, task resumption, platform callback, test, watch run) start at depth zero. The depth applies to statement ends only.
-
-The other flush points are lexical, at any depth: before each wait of an async instance (an awaited task once evaluated, except a task awaited at once, whose first wait or end flushes, a primitive's wait after its arguments, before the runtime attempts it; a worker call and `WorkerPool.submit` when they return), and when a task's body ends, by returning or by an error (native: before `fa_task_finish`, when the coroutine's `mode` says it is a task; JavaScript: `faRunTask`, a microtask after the body ends). An awaited call, and a task awaited at once as a direct call (`await start f()`), are not flush points. A blocking instance doesn't flush at its `await`s, `cancel()` and the drop of a task don't flush. On JavaScript, a program without `watch` blocks doesn't carry `faFlush`: these points call `faFlushed()`, which calls `faReactive.flush`, set by `faWatch`.
+The flush points are lexical, at any depth, and a statement end is none of them: before each wait of an async instance (an awaited task once evaluated, except a task awaited at once, whose first wait or end flushes, a primitive's wait after its arguments, before the runtime attempts it; a worker call and `WorkerPool.submit` when they return), when a task's body ends, by returning or by an error (native: before `fa_task_finish`, when the coroutine's `mode` says it is a task; JavaScript: `faRunTask`, a microtask after the body ends), and when the entry code or a test ends, by returning or by an error, a stop excepted (native: before the end of `main` or of a test releases the sources, and before an uncaught error is reported; JavaScript: `faRun`, and `faRunTask` for the root task of an asynchronous program). The `watch` blocks of the scope that ends are destroyed first, so only blocks that outlive it run there. An awaited call, and a task awaited at once as a direct call (`await start f()`), are not flush points. A blocking instance doesn't flush at its `await`s, `cancel()` and the drop of a task don't flush. On JavaScript, a program without `watch` blocks doesn't carry `faFlush`: these points call `faFlushed()`, which calls `faReactive.flush`, set by `faWatch`.
 
 ### Scope cleanup
 

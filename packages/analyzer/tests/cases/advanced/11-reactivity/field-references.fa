@@ -6,7 +6,8 @@
 -- in a `derived` value) is tracked. A plain field written through a
 -- reference and a copy of a `state` field notify nothing, and a reference
 -- made through a `mutable use` never notifies the object `reuse` moved that
--- `mutable use` to.
+-- `mutable use` to. Each step waits, so that the blocks run per step; a
+-- reference is declared again after a wait.
 
 type Counter = {
 	label: String
@@ -30,36 +31,51 @@ mutable counter = Counter { label = "a", count = 1 }
 watch { console.log("count {counter.count} {counter.label}") }
 use count = counter.count
 count = 5
+await Task.yield()
 use whole = counter
 whole.count = 6
+await Task.yield()
 watch { console.log("through {count}") }
 counter.count = 7
+await Task.yield()
+use count = counter.count
 count += 1
+await Task.yield()
+use count = counter.count
 apply(() => { count = 9 })
+await Task.yield()
 use label = counter.label
 label = "b"
 mutable snapshot = counter.count
 snapshot = 99
 counter.count = 10
+await Task.yield()
 console.log("snapshot {snapshot}")
 
 mutable outer = Outer { inner = Inner { value = 1 } }
 watch { console.log("inner {outer.inner.value}") }
 use value = outer.inner.value
 value = 2
+await Task.yield()
 use inner = outer.inner
 use deep = inner.value
 deep = 3
+await Task.yield()
 
 mutable holder = Holder { items = [1] }
 watch { console.log("items {holder.items.length}") }
 use items = holder.items
 addFour(items)
+await Task.yield()
+use items = holder.items
 items.push(5)
+await Task.yield()
 
+use count = counter.count
 derived doubled = count * 2
 watch { console.log("doubled {doubled}") }
 setCount(11)
+await Task.yield()
 
 mutable first = Counter { label = "first", count = 1 }
 mutable second = Counter { label = "second", count = 10 }

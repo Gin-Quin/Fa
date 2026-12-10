@@ -1,4 +1,4 @@
-// helpers: FaValuePool, faExit, FaStop, faStopMessage, faIsStackOverflow, faWriteError, faIsError, faReport, faRun
+// helpers: FaValuePool, faReactive, faExit, faIsError, FaStop, faStopMessage, faIsStackOverflow, faWriteError, faReport, faRun
 
 function main() {
 	let values = new FaValuePool([1]);

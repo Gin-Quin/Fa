@@ -485,9 +485,6 @@
 //!   only, and give no tracking in the plain one). The callee notifies the
 //!   writes it makes through them: the call itself is not in
 //!   `reactive_writes`.
-//! - [`Analysis::flush_after`]: the statements of the outermost running code
-//!   (top level, test bodies, the entry function) after which the pending
-//!   `watch` blocks run (`faFlush()`); a statement elsewhere never flushes.
 //! - [`Analysis::watches`]: per `watch` node, its body, its cleanup (the
 //!   lambda that is its last statement: returned by each run, it runs
 //!   before the next one and when the block is destroyed) and whether it is
@@ -838,9 +835,6 @@ pub struct Analysis {
 	/// place: per parameter (`FnInfo::params` order, `self` included), the
 	/// reactive place its argument designates (D24).
 	pub reactive_args: FxHashMap<NodeId, Vec<Option<ReactivePlace>>>,
-	/// The statements of the outermost running code (top level, test body,
-	/// entry function) after which the pending `watch` blocks run.
-	pub flush_after: rustc_hash::FxHashSet<NodeId>,
 	/// The relation writes and removals (`relation_writes`,
 	/// `relation_unlinks`) whose sides are reactive (the elements are below
 	/// a reactive place, or reached through a parameter): the two-sided
@@ -1851,7 +1845,6 @@ impl Analysis {
 			reactive_reads: FxHashMap::default(),
 			reactive_writes: FxHashMap::default(),
 			reactive_args: FxHashMap::default(),
-			flush_after: rustc_hash::FxHashSet::default(),
 			relation_notifies: rustc_hash::FxHashSet::default(),
 			watches: FxHashMap::default(),
 			externs: FxHashMap::default(),

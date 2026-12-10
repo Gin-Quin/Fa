@@ -1,4 +1,4 @@
-// helpers: FaStop, faStop, faOverflow, faCheckInteger, faQuote, faFormatError, FaError, IndexError, faNormalizeIndex, faIndex, faAdd, faReferenceKey, faReferenceResult, faExit, faStopMessage, faIsStackOverflow, faWriteError, faIsError, faReport, faRun
+// helpers: FaStop, faStop, faOverflow, faCheckInteger, faQuote, faFormatError, FaError, IndexError, faNormalizeIndex, faIndex, faAdd, faReferenceKey, faReferenceResult, faReactive, faExit, faIsError, faStopMessage, faIsStackOverflow, faWriteError, faReport, faRun
 
 function Model$add(self, value) {
 	return faAdd(self.nodes, { value: value });

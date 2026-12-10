@@ -1,4 +1,4 @@
-// helpers: faIsBytes, faQuote, faFormatRange, faSides, faFormatNested, faFormat, faExit, FaStop, faStopMessage, faIsStackOverflow, faWriteError, faIsError, faReport, faRun
+// helpers: faIsBytes, faQuote, faFormatRange, faSides, faFormatNested, faFormat, faReactive, faExit, faIsError, FaStop, faStopMessage, faIsStackOverflow, faWriteError, faReport, faRun
 
 function Person$greet(self, suffix) {
 	return self.name + suffix;

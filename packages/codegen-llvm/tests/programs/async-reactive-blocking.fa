@@ -1,7 +1,7 @@
 -- asynchronous: false
 -- In a blocking program (`design/async.md` A7), `start` runs the task to
 -- its end at once, as a call, and no other task runs during an `await`:
--- neither flushes; the statements of the outermost running code do.
+-- neither flushes; the end of the program does.
 state count = 0
 watch { console.log("count {count}") }
 
@@ -34,5 +34,5 @@ console.log("end")
 -- prints: cancelled
 -- prints: work 3
 -- prints: joined 1
--- prints: count 3
 -- prints: end
+-- prints: count 3

@@ -17,9 +17,9 @@
 //   only when one changed. It is always up to date, and computed at most
 //   once per change.
 // - `faFlush()` runs the pending watch blocks in declaration order, each
-//   once, after the statement of the outermost running code that changed
-//   what they read; the blocks they make pending run after them, for at
-//   most 100 rounds, after which the program stops.
+//   once, before a wait and when the program or a task ends; the blocks
+//   they make pending run after them, for at most 100 rounds, after which
+//   the program stops.
 //
 // Values that are not reactive never touch this file: the compiler only
 // instruments the places the analyzer says are reactive.
@@ -31,8 +31,8 @@ import { faStop } from "./stops.js";
  * The reactive state of the thread: the observer being computed, the
  * pending watch blocks, whether they are running, the sequence of the
  * watch blocks (their declaration order), and `faFlush` once a watch block
- * exists (for the flush of an `await` and of a task's end, which programs
- * without watch blocks don't carry).
+ * exists (for the flush of an `await`, of a task's end and of the
+ * program's end, which programs without watch blocks don't carry).
  * @type {{ observer: FaObserver | null, pending: FaWatchNode[], flushing: boolean, sequence: number, flush: (() => void) | null }}
  */
 export const faReactive = {

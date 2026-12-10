@@ -29,7 +29,7 @@ use crate::check::{FnCx, Walker};
 use crate::diagnostics::Diagnostic;
 use crate::diagnostics::codes::advanced::{
 	EFF001, EFF002, EFF003, EFF004, EFF005, EFF007, EFF008, EFF009, EFF011, EFF014, EFF016, EFF021,
-	REF012, REF014, REF015,
+	REF012, REF014, REF015, REF021,
 };
 use crate::effects::{covers_any, normalized_set, path_text, set_covers};
 use crate::flow::{Identity, PlaceRoot, Step};
@@ -37,7 +37,7 @@ use crate::ids::{EffectSetId, NodeId, PathId, PlaceId, SymbolId, TypeId};
 use crate::symbols::{DeclState, Resolution, ScopeKind, SymbolKind};
 use crate::syntax::{self, ArithOp, View};
 use crate::types::relate::Mode;
-use crate::types::{CollKind, ConstValue, PathRoot, PathStep, TypeFlags, TypeKind};
+use crate::types::{CollKind, ConstValue, Ownership, PathRoot, PathStep, TypeFlags, TypeKind};
 
 /// A captured place changed by a function literal, recorded where it is
 /// created (`BodyCx::value_changes`).
@@ -2153,6 +2153,10 @@ impl Walker<'_> {
 						if refused.contains(&base) {
 							continue;
 						}
+						if self.lost_by_detached_start(n, path, argument, &name) {
+							refused.push(base);
+							continue;
+						}
 						if !checked.contains(&base) {
 							checked.push(base);
 							let method = receiver.is_some_and(|receiver| {
@@ -3542,6 +3546,42 @@ impl Walker<'_> {
 		let diagnostic =
 			self.diagnostic(&crate::diagnostics::codes::types::EF012, argument, message);
 		self.report_flow(diagnostic);
+	}
+
+	/// `REF021`: a detached `start` copies its arguments, so a change its
+	/// function makes to a parameter given a place would be lost; a unique
+	/// value is moved, a synchronization handle shared. Returns whether reported.
+	fn lost_by_detached_start(
+		&mut self,
+		call: NodeId,
+		path: PathId,
+		argument: NodeId,
+		callee: &str,
+	) -> bool {
+		let detached = self.statement.is_some_and(|statement| {
+			matches!(self.view(statement), View::Start(operand) if self.strip_groups(operand) == call)
+		});
+		let parameter = matches!(
+			self.s.types.path_data(path).0.root,
+			PathRoot::Param(_) | PathRoot::SelfParam
+		);
+		// `copy counter` is the task's own value
+		let copied = !matches!(self.view(self.strip_groups(argument)), View::Copy(_))
+			&& matches!(
+				self.s.types.ownership(self.type_of(argument)),
+				Ownership::Ordinary | Ownership::Structure
+			);
+		if !(detached && parameter && copied) {
+			return false;
+		}
+		let text =
+			&self.tree.source[self.span(argument).start as usize..self.span(argument).end as usize];
+		let message = format!(
+			"`{callee}` changes `{text}`, but a detached task takes a copy of it: the change would be lost. Keep the task and await it, or give the task its own value (`copy {text}`)"
+		);
+		let diagnostic = self.diagnostic(&REF021, argument, message);
+		self.report_flow(diagnostic);
+		true
 	}
 
 	/// `EFF007`: a mutated argument must be a writable place. Returns whether

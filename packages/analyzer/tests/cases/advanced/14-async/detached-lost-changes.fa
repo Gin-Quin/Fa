@@ -1,0 +1,52 @@
+-- The twin of detached-lost-changes-errors.fa: a detached `start` given its
+-- own value (`copy`, a call's result), a kept task awaited, a unique value moved
+-- into the task, and a `Channel` (shared, not copied) are accepted
+-- file: main.foreign.fa
+use { Channel } = std.concurrency
+type Counter = { name: String, value: Integer }
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+}
+function make = (name: String): Counter => Counter { name, value = 7 }
+async function bump = (counter: Counter) mutates counter => {
+	await Task.yield()
+	counter.value = counter.value + 1
+	console.log("bumped", counter.name, counter.value)
+}
+async function fill = (items: Array<Integer>) mutates items => {
+	await Task.yield()
+	items.push(4)
+	console.log("filled", items.length)
+}
+async function raise = (resource: Resource) mutates resource => {
+	await Task.yield()
+	resource.value = resource.value + 1
+	console.log("raised", resource.value)
+}
+async function produce = (channel: Channel<Integer>) => {
+	await Task.yield()
+	await channel.send(4) catch _error => console.log("closed")
+}
+export async function = () => {
+	mutable counter = Counter { name = "c", value = 2 }
+	mutable items = [1, 2, 3]
+	start bump(copy counter)
+	start bump(make("t"))
+	start fill(copy items)
+	mutable resource = Resource { value = 5 }
+	start raise(resource)
+	let task = start bump(counter)
+	await task
+	mutable channel = Channel<Integer> { capacity = 1 }
+	start produce(channel)
+	let value = (await channel.receive()) ?? 0
+	console.log("end", counter.value, items.length, value)
+}
+-- prints: bumped c 3
+-- prints: bumped t 8
+-- prints: filled 4
+-- prints: raised 6
+-- prints: drop 6
+-- prints: bumped c 3
+-- prints: end 3 3 4

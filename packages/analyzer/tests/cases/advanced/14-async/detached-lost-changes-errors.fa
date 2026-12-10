@@ -1,0 +1,68 @@
+-- design/decisions.md, "A detached task owns values, never the starter's
+-- places": a detached `start` copies its arguments, so a place given to a
+-- parameter its function changes (the receiver of a `mutates self` method
+-- included) would lose the change (`REF021`), even at its last use
+type Counter = {
+	name: String
+	value: Integer
+	async function increment = (self) mutates self => {
+		await Task.yield()
+		self.value = self.value + 1
+	}
+}
+type Team = { counter: Counter }
+async function bump = (counter: Counter) mutates counter => {
+	await Task.yield()
+	counter.value = counter.value + 1
+}
+async function fill = (items: Array<Integer>) mutates items => {
+	await Task.yield()
+	items.push(4)
+}
+mutable shared = Counter { name = "s", value = 2 }
+
+async function local = () => {
+	mutable counter = Counter { name = "c", value = 2 }
+	start bump(counter)                -- error: REF021
+	console.log(counter.value)
+}
+async function array = () => {
+	mutable items = [1, 2, 3]
+	start fill(items)                  -- error: REF021
+	console.log(items.length)
+}
+async function lastUse = () => {
+	mutable items = [1, 2, 3]
+	start fill(items)                  -- error: REF021
+}
+async function element = () => {
+	mutable rows = [[1, 2, 3]]
+	use row = rows[0]
+	start fill(row)                    -- error: REF021
+	console.log(rows[0].length)
+}
+async function field = () => {
+	mutable team = Team { counter = Counter { name = "c", value = 2 } }
+	start bump(team.counter)           -- error: REF021
+	console.log(team.counter.value)
+}
+async function receiver = () => {
+	mutable counter = Counter { name = "c", value = 2 }
+	start counter.increment()          -- error: REF021
+	console.log(counter.value)
+}
+async function relay = (counter: Counter) mutates counter => {
+	start bump(counter)                -- error: REF021
+	await bump(counter)
+}
+async function moduleValue = () => {
+	start bump(shared)                 -- error: REF021
+}
+async function letLocal = () => {
+	let counter = Counter { name = "c", value = 2 }
+	start bump(counter)                -- error: REF021
+	console.log(counter.value)
+}
+export async function = () => {
+	await local()
+}

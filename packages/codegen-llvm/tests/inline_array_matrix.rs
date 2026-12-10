@@ -116,7 +116,11 @@ mod with_llvm {
 		let log = path.with_extension(format!("{}-{level}.log", target.name()));
 		let output = fs::File::create(&log).unwrap();
 		let mut child = Command::new(std::env::current_exe().unwrap())
-			.args(["--exact", "with_llvm::matrix_case", "--nocapture"])
+			.args([
+				"--exact",
+				"inline_array_matrix::with_llvm::matrix_case",
+				"--nocapture",
+			])
 			.env("FA_INLINE_MATRIX_FILE", path)
 			.env("FA_INLINE_MATRIX_TARGET", target.name())
 			.env("FA_INLINE_MATRIX_OPT", level)

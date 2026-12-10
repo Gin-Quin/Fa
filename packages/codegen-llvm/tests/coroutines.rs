@@ -10,11 +10,6 @@ fn coroutine_tests_are_skipped_without_llvm() {
 	eprintln!("{}", fa_codegen_llvm::LLVM_MISSING);
 }
 
-// The crate links `libLLVM` (its build script): link it although `spike`
-// only uses inkwell and llvm-sys.
-#[cfg(fa_llvm)]
-extern crate fa_codegen_llvm;
-
 #[cfg(fa_llvm)]
 #[allow(dead_code)]
 #[path = "../examples/coroutines/spike.rs"]
@@ -24,7 +19,7 @@ mod spike;
 mod with_llvm {
 	use std::path::Path;
 
-	use crate::spike::{BENCHMARKS, SpikeTarget, build, expected, run, wasm_available};
+	use super::spike::{BENCHMARKS, SpikeTarget, build, expected, run, wasm_available};
 
 	fn assert_runs(target: SpikeTarget, pipeline: &str, optimized: bool) {
 		let directory = Path::new(env!("CARGO_TARGET_TMPDIR"))

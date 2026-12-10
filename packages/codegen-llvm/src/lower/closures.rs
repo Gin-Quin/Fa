@@ -798,7 +798,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	/// A closure of a function of type `ty`: the type its entry is called
 	/// with (a value given where more errors are allowed is converted:
 	/// `adapt_function_value`).
-	fn make_closure_of(
+	pub(super) fn make_closure_of(
 		&self,
 		function: PointerValue<'ctx>,
 		environment: PointerValue<'ctx>,

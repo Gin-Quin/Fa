@@ -50,6 +50,18 @@ function throughLocal = (pool: Pool<Item>, item: Item in pool): Integer mutates 
 	drop()
 	read() -- error: REF001
 }
+-- a named function returned uncalled by the function around it: that
+-- function captures what it reads, as for a lambda (named-function-captures)
+type Counted = () => Integer
+function returned = (values: Array<Integer>, value: Integer in values) mutates values => {
+	function outer = (): Counted => {
+		function inner = (): Integer => value
+		inner
+	}
+	values.clear()
+	let reader = outer() -- error: REF001
+	console.log(reader())
+}
 mutable shared: Pool<Item> = []
 use element = shared.add({ name = "a", count = 1 })
 direct(shared, element)

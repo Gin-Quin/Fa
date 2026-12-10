@@ -84,3 +84,39 @@ function inLoop = (): Integer => {
 }
 static loopValue = @inLoop()
 console.log(loopValue, inLoop()) -- prints: 33 33
+
+type Maker = () => String
+-- a named function returned by the function around it, calling that function
+-- (named-function-captures): the copies it took, at compile time as at run time
+function aroundNamed = (): String => {
+	mutable total = 1
+	function around = (steps: Integer): Maker => {
+		function read = (): String => "s{steps} t{total}"
+		function made = (): String => when steps is {
+			0 => "end {read()}"
+			else => "{read()} " + around(steps - 1)()
+		}
+		made
+	}
+	let made = around(2)
+	total = 5
+	made()
+}
+static aroundValue = @aroundNamed()
+console.log(aroundValue) -- prints: s2 t1 s1 t1 end s0 t1
+console.log(aroundNamed()) -- prints: s2 t1 s1 t1 end s0 t1
+
+-- the innermost of three named functions, returned through two levels
+function nestedThree = (): String => {
+	let base = "b"
+	function first = (): Maker => {
+		function second = (): Maker => {
+			function third = (): String => "third {base}"
+			third
+		}
+		second()
+	}
+	first()()
+}
+static nestedValue = @nestedThree()
+console.log(nestedValue, nestedThree()) -- prints: third b third b

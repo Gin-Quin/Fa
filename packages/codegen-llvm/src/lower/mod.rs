@@ -2208,7 +2208,9 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 		// a task, or a type parameter the instance binds to a type that may carry one
 		let carries = |ty| {
 			types.holds(ty, TypeFlags::empty(), &mut |part| match types.kind(part) {
-				TypeKind::Param(param) => bound.get(&param).is_none_or(|&ty| types.may_carry_task(ty)),
+				TypeKind::Param(param) => {
+					bound.get(&param).is_none_or(|&ty| types.may_carry_task(ty))
+				}
 				TypeKind::Task(..) | TypeKind::ImplicitParam(..) | TypeKind::Iterator(..) => {
 					types.may_carry_task(part)
 				}

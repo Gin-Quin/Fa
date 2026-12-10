@@ -324,7 +324,7 @@ impl Session {
 	/// or field, a `derived` value, a `watch` block), from the scans of its
 	/// files: a whole-program fact. Without it, no write anywhere notifies
 	/// observers (check/reactivity.rs).
-	pub(crate) fn program_has_reactivity(&self) -> bool {
+	pub fn program_has_reactivity(&self) -> bool {
 		self.files.iter().any(|file| file.scan.has_reactivity)
 			|| self
 				.shared

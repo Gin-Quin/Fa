@@ -51,8 +51,10 @@ impl Generator<'_> {
 				_ => None,
 			}
 		});
-		let exported = self
-			.program
+		// in a program with reactivity (its files' scans)
+		let reactive = self.session.program_has_reactivity();
+		let program = self.program.filter(|_| reactive);
+		let exported = program
 			.into_iter()
 			.flat_map(|program| program.exports.keys());
 		let exported = exported.copied().filter(|&declaration| {

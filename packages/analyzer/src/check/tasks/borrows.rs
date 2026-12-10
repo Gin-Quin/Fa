@@ -148,8 +148,7 @@ impl Walker<'_> {
 	/// (`REF013`, once the blocks' effects are known), nor another task: a
 	/// module-level value that can change, unless the top level lends its own.
 	fn lend(&mut self, n: NodeId, place: PlaceId) {
-		let always =
-			self.is_shared_place(place) && !(self.top_level() && self.top_level_only(place));
+		let always = self.other_tasks_change(place);
 		if self.quiet == 0 && (always || self.place_kinds(place) & FLUSHED != 0) {
 			self.tasks.lent.push((n, place, always));
 		}

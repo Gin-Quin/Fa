@@ -241,7 +241,7 @@ for first in moduleValues {
 }
 for index in 0..1 {
 	use point = moduleHolder.point
-	moduleReaders.push(Reader { read = () => { -- error: MEM004
+	moduleReaders.push(Reader { read = () => { -- error: MEM004, MEM004
 		use field = point.x
 		field += index -- error: REF021
 		point.x

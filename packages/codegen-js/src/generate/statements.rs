@@ -131,13 +131,13 @@ impl Generator<'_> {
 				self.block_into(body, dest);
 				self.out.close("");
 			}
-			View::Loop(body) => self.loop_into(body, dest),
-			View::While { condition, body } => self.while_statement(condition, body),
+			View::Loop(body) => self.loop_into(n, body, dest),
+			View::While { condition, body } => self.while_statement(n, condition, body),
 			View::WhileLet {
 				pattern,
 				value,
 				body,
-			} => self.while_let_statement(pattern, value, body),
+			} => self.while_let_statement(n, pattern, value, body),
 			View::For {
 				pattern,
 				index,
@@ -355,10 +355,10 @@ impl Generator<'_> {
 	}
 
 	/// `loop { … }`: `while (true)`, its `break` values going to `dest`.
-	fn loop_into(&mut self, body: NodeId, dest: Dest) {
+	fn loop_into(&mut self, n: NodeId, body: NodeId, dest: Dest) {
 		self.out.open("while (true)");
 		self.fcx.loops.push(LoopCx { dest });
-		self.coop_point();
+		self.coop_point(n);
 		self.block_into(body, Dest::Discard);
 		self.fcx.loops.pop();
 		self.out.close("");
@@ -367,7 +367,7 @@ impl Generator<'_> {
 	/// `while condition { … }`. A condition that needs statements is
 	/// evaluated at the start of each iteration: `while (true) { …; if
 	/// (!condition) break; … }`.
-	fn while_statement(&mut self, condition: NodeId, body: NodeId) {
+	fn while_statement(&mut self, n: NodeId, condition: NodeId, body: NodeId) {
 		let indent = self.out.indentation();
 		let (lines, condition) = self.capture_at(indent + 1, |g| g.condition(condition));
 		if lines.is_empty() {
@@ -381,7 +381,7 @@ impl Generator<'_> {
 		self.fcx.loops.push(LoopCx {
 			dest: Dest::Discard,
 		});
-		self.coop_point();
+		self.coop_point(n);
 		self.block_into(body, Dest::Discard);
 		self.fcx.loops.pop();
 		self.out.close("");
@@ -389,7 +389,7 @@ impl Generator<'_> {
 
 	/// `while let name = value { … }`: the value read before each round, the
 	/// loop left at the first `none` (`undefined`).
-	fn while_let_statement(&mut self, pattern: NodeId, value: NodeId, body: NodeId) {
+	fn while_let_statement(&mut self, n: NodeId, pattern: NodeId, value: NodeId, body: NodeId) {
 		self.out.open("while (true)");
 		let expr = self.expr(value);
 		let value = self.copy_stored(value, expr);
@@ -416,7 +416,7 @@ impl Generator<'_> {
 		if drop.is_some() {
 			self.out.open("try");
 		}
-		self.coop_point();
+		self.coop_point(n);
 		self.block_into(body, Dest::Discard);
 		if let Some(drop) = drop {
 			self.out.close(&format!("finally {{ {drop} }}"));
@@ -510,7 +510,7 @@ impl Generator<'_> {
 		self.fcx.loops.push(LoopCx {
 			dest: Dest::Discard,
 		});
-		self.coop_point();
+		self.coop_point(n);
 		self.block_into(body, Dest::Discard);
 		self.fcx.loops.pop();
 		self.out.close("");
@@ -589,7 +589,7 @@ impl Generator<'_> {
 			self.fcx.loops.push(LoopCx {
 				dest: Dest::Discard,
 			});
-			self.coop_point();
+			self.coop_point(n);
 			self.block_into(body, Dest::Discard);
 			self.fcx.loops.pop();
 			self.out.close("");
@@ -664,7 +664,7 @@ impl Generator<'_> {
 			self.fcx.loops.push(LoopCx {
 				dest: Dest::Discard,
 			});
-			self.coop_point();
+			self.coop_point(n);
 			self.block_into(body, Dest::Discard);
 			self.fcx.loops.pop();
 			self.out.close("");
@@ -673,6 +673,7 @@ impl Generator<'_> {
 			// cheaper on JS engines than resuming a generator for every byte.
 			let items = self.keep(collection);
 			self.loop_over(
+				n,
 				items,
 				variable_symbol,
 				destructured,
@@ -682,6 +683,7 @@ impl Generator<'_> {
 			);
 		} else if text {
 			self.loop_over(
+				n,
 				collection,
 				variable_symbol,
 				destructured,
@@ -717,6 +719,7 @@ impl Generator<'_> {
 			}
 			let array = items.text.clone();
 			self.loop_over(
+				n,
 				items,
 				variable_symbol,
 				destructured,
@@ -757,6 +760,7 @@ impl Generator<'_> {
 	#[allow(clippy::too_many_arguments)]
 	fn loop_over(
 		&mut self,
+		n: NodeId,
 		items: Expr,
 		variable: Option<SymbolId>,
 		pattern: Option<NodeId>,
@@ -803,7 +807,7 @@ impl Generator<'_> {
 		self.fcx.loops.push(LoopCx {
 			dest: Dest::Discard,
 		});
-		self.coop_point();
+		self.coop_point(n);
 		self.block_into(body, Dest::Discard);
 		self.fcx.loops.pop();
 		self.out.close("");
@@ -834,7 +838,6 @@ impl Generator<'_> {
 				Some(symbol) => self.declare(symbol),
 				None => self.temp(),
 			};
-		let _ = n;
 		self.out.open(format!(
 			"for (const {variable} of {values}({}, {location}))",
 			range.text
@@ -842,7 +845,7 @@ impl Generator<'_> {
 		self.fcx.loops.push(LoopCx {
 			dest: Dest::Discard,
 		});
-		self.coop_point();
+		self.coop_point(n);
 		self.block_into(body, Dest::Discard);
 		self.fcx.loops.pop();
 		self.out.close("");

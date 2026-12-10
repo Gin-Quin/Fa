@@ -38,7 +38,7 @@
 //!   spent and the turn lasted more than 2 ms, the task goes to the tail of
 //!   the ready queue.
 
-use fa_analyzer::analysis::{Argument, AwaitKind, CallInfo, Callee, StartInfo};
+use fa_analyzer::analysis::{Argument, AwaitKind, CallInfo, Callee, NodeFlags, StartInfo};
 use fa_analyzer::ids::{FileId, NodeId, SymbolId, TypeId};
 use fa_analyzer::syntax::View;
 use fa_analyzer::types::TypeKind;
@@ -2914,14 +2914,17 @@ impl<'ctx> Lowering<'_, 'ctx> {
 
 	// ── the coop budget (A2) ──────────────────────────────────────────────
 
-	/// At each iteration of a loop of an async instance: spends a unit of
-	/// the coop budget; when spent and the turn lasted more than 2 ms, the
-	/// task yields.
-	pub(crate) fn coop_point(&mut self) -> Result<(), Error> {
+	/// At each iteration of loop `node` of an async instance, if the
+	/// analyzer flags it `YIELDS`: spends a unit of the coop budget; when
+	/// spent and the turn lasted more than 2 ms, the task yields.
+	pub(crate) fn coop_point(&mut self, node: NodeId) -> Result<(), Error> {
 		let Some(coroutine) = self.coroutine() else {
 			return Ok(());
 		};
-		if !coroutine.coop || !self.tasks.asynchronous {
+		if !coroutine.coop
+			|| !self.tasks.asynchronous
+			|| !self.analysis.has_flags(node, NodeFlags::YIELDS)
+		{
 			return Ok(());
 		}
 		let i32 = self.context.i32_type();

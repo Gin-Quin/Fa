@@ -32,7 +32,7 @@ use crate::analysis::{
 	TargetSet,
 };
 use crate::builtins;
-use crate::check::reactivity::{FLUSHED, PARAMETER, REACTIVE};
+use crate::check::reactivity::{FLUSHED, REACTIVE};
 use crate::check::task_methods::{AsyncCall, AsyncCallee};
 use crate::check::{BodyCx, FnCx, Walker};
 use crate::diagnostics::codes::advanced::{
@@ -133,6 +133,9 @@ pub(crate) struct TaskState {
 	cycle_edges: Vec<(SymbolId, SymbolId, usize)>,
 	/// The diagnostics that hold if their condition does.
 	conditional: Vec<Conditional>,
+	/// The places lent to code that may wait, and whether another task may
+	/// change them (`Walker::finish_flushed_references`).
+	lent: Vec<(NodeId, PlaceId, bool)>,
 	/// The last flow round numbered, and the open ones.
 	rounds: (u32, Vec<u32>),
 	/// The name each `start` node is declared with (`let task = start …`),
@@ -328,8 +331,7 @@ impl Walker<'_> {
 		if in_context {
 			self.forget_module_facts(n);
 			// and the pending `watch` blocks may run (reactivity.rs)
-			// at any depth, also below the parameters, maybe bound to them
-			self.forget_reactive_facts(FLUSHED | PARAMETER);
+			self.forget_reactive_facts(FLUSHED);
 			self.mark_flushed_references(n);
 		}
 		ty
@@ -404,6 +406,10 @@ impl Walker<'_> {
 			_ => None,
 		};
 		if let Some(info) = info {
+			if !matches!(info.kind, AwaitKind::Primitive(_)) {
+				let arguments = self.call_arguments(call);
+				self.borrow_arguments(n, &arguments, (true, false, None), &mut Borrow::default());
+			}
 			self.a.awaits.insert(n, info);
 			return self.memo(n, |_| ty);
 		}
@@ -1691,9 +1697,6 @@ impl Walker<'_> {
 		if !self.body.flow.reachable {
 			return;
 		}
-		if top_level && self.tasks.other_code_names.is_none() {
-			self.tasks.other_code_names = Some(self.other_code_names());
-		}
 		let places: Vec<PlaceId> = self
 			.body
 			.flow
@@ -1741,7 +1744,8 @@ impl Walker<'_> {
 
 	/// Whether a place is below a module-level value of this file that only
 	/// the code of the top level changes: declared in the module's scope,
-	/// not exported, and named in no function, lambda, `start do` block or
+	/// not exported, not another file's (its proxy, `module_key`, or an
+	/// alias), and named in no function, lambda, `start do` block or
 	/// test of the file (`other_code_names`), so no other task can change it.
 	fn top_level_only(&self, place: PlaceId) -> bool {
 		let Some(symbol) = self.place_symbol(place) else {
@@ -1750,6 +1754,8 @@ impl Walker<'_> {
 		let data = self.a.symbols.symbol(symbol);
 		if self.a.symbols.scope(data.scope).kind != ScopeKind::Module
 			|| matches!(self.view(data.decl_node), View::ExportValue { .. })
+			|| self.modules.proxies.contains_key(&symbol)
+			|| self.modules.aliases.contains_key(&symbol)
 		{
 			return false;
 		}
@@ -1813,11 +1819,9 @@ impl Walker<'_> {
 		if self.in_parallel_body() {
 			return;
 		}
-		let (in_async_function, top_level) = match self.body.functions.last() {
-			Some(cx) if cx.reactive.is_none() => (cx.is_async && !cx.test, cx.test),
-			Some(_) => (false, false),
-			None => (false, self.s.role(self.file) == FileRole::Program),
-		};
+		let in_async_function = (self.body.functions.last())
+			.is_some_and(|cx| cx.reactive.is_none() && cx.is_async && !cx.test);
+		let top_level = self.top_level();
 		if !in_async_function && !top_level {
 			return;
 		}
@@ -1830,6 +1834,19 @@ impl Walker<'_> {
 		if !top_level {
 			self.forget_reactive_facts(REACTIVE);
 		}
+	}
+
+	/// Whether the code walked is the top level of a program or a test,
+	/// whose own module-level values only it changes (`top_level_only`).
+	fn top_level(&mut self) -> bool {
+		let top_level = match self.body.functions.last() {
+			Some(cx) => cx.reactive.is_none() && cx.test,
+			None => self.s.role(self.file) == FileRole::Program,
+		};
+		if top_level && self.tasks.other_code_names.is_none() {
+			self.tasks.other_code_names = Some(self.other_code_names());
+		}
+		top_level
 	}
 
 	// ── tasks and references (A2) ─────────────────────────────────────────
@@ -1845,14 +1862,7 @@ impl Walker<'_> {
 		detached: bool,
 		writes: Vec<PlaceId>,
 	) {
-		let arguments: Vec<NodeId> = match self.a.calls.get(&call) {
-			Some(info) => info
-				.arguments
-				.iter()
-				.flat_map(|argument| self.argument_values(argument))
-				.collect(),
-			None => Vec::new(),
-		};
+		let arguments = self.call_arguments(call);
 		let provided = self.a.requirement_args.get(&call).is_some_and(|args| {
 			args.iter()
 				.any(|arg| matches!(arg, crate::analysis::RequirementArg::Provided(_)))
@@ -1925,8 +1935,10 @@ impl Walker<'_> {
 			provided,
 			..Borrow::default()
 		};
+		let lent = self.tasks.lent.len();
 		self.borrow_arguments(n, &arguments, (awaited, false, None), &mut borrow);
 		if let Some(callee) = worker {
+			self.tasks.lent.truncate(lent);
 			let handle = self.callee_receiver_places(callee);
 			let sent = (borrow.reads.iter())
 				.filter(|&&place| !handle.iter().any(|&used| self.may_overlap(used, place)));
@@ -1934,6 +1946,26 @@ impl Walker<'_> {
 		}
 		self.read_later(borrow.reads.iter().copied());
 		self.add_task(n, borrow);
+	}
+
+	/// The values the arguments of `call` give.
+	fn call_arguments(&self, call: NodeId) -> Vec<NodeId> {
+		let arguments = self.a.calls.get(&call).map(|info| info.arguments.iter());
+		(arguments.into_iter().flatten())
+			.flat_map(|argument| self.argument_values(argument))
+			.collect()
+	}
+
+	/// The lender rule: code that may wait keeps its facts about its
+	/// parameters, so a `watch` block must not change a place lent to it
+	/// (`REF013`, once the blocks' effects are known), nor another task: a
+	/// module-level value that can change, unless the top level lends its own.
+	fn lend(&mut self, n: NodeId, place: PlaceId) {
+		let always =
+			self.is_shared_place(place) && !(self.top_level() && self.top_level_only(place));
+		if self.quiet == 0 && (always || self.place_kinds(place) & FLUSHED != 0) {
+			self.tasks.lent.push((n, place, always));
+		}
 	}
 
 	/// The values an argument gives (a receiver: its target).
@@ -1982,6 +2014,12 @@ impl Walker<'_> {
 			}
 			let places = self.places_of(value);
 			let loaded = self.is_loaded(self.type_of(value));
+			// a shared handle is a copy of the same object
+			let handle = matches!(self.s.types.kind(self.type_of(value)),
+				TypeKind::Sync(kind, _) if kind.is_handle());
+			for &place in places.iter().filter(|_| !loaded && !handle) {
+				self.lend(task, place);
+			}
 			if let Some(parameter) = condition {
 				let arguments = places
 					.iter()
@@ -2576,11 +2614,21 @@ impl Walker<'_> {
 		self.tasks.cycle_low.retain(|_, position| *position < index);
 	}
 
-	/// The end of the file's walk: a read after a flush point is reported if
-	/// an effect of a `watch` block of the file reaches the reference, as a
-	/// call with that effect would (`invalidate_references`).
+	/// The end of the file's walk: a read after a flush point, or a place
+	/// lent across a wait, is reported if an effect of a `watch` block of
+	/// the file reaches it, as a call with that effect would.
 	pub(crate) fn finish_flushed_references(&mut self) {
 		let effects = self.watch_effects.clone();
+		for (n, place, always) in std::mem::take(&mut self.tasks.lent) {
+			if always || (effects.iter()).any(|effect| self.may_overlap(effect.place, place)) {
+				let text = self.place_text(place);
+				let message = format!(
+					"`{text}` may be changed by another task or a `watch` block while the code it is lent to waits: give it a copy"
+				);
+				let diagnostic = self.diagnostic(&REF013, n, message);
+				self.report_when(Some((n, REF013.id)), diagnostic, None);
+			}
+		}
 		// the cycles are settled: only the flushed reads are left
 		for conditional in std::mem::take(&mut self.tasks.conditional) {
 			let reached = match conditional.condition {

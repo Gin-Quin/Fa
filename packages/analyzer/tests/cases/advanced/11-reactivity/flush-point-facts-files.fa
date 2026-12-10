@@ -1,0 +1,22 @@
+-- The lender rule across files: no `watch` block of the lending file
+-- changes `library.names`, but another file's block may; nothing can change
+-- `library.fixed`.
+-- file: application/main.fa
+export async function = () => {
+	await library.afterAwait(library.names) -- error: REF013
+	await library.afterAwait(library.fixed)
+}
+-- file: library/afterAwait.fa
+use { sleep } = std.time
+
+export async function = (list: Array<String>) => {
+	if list.length < 2 {
+		return
+	}
+	await sleep(1)
+	console.log("first {list[0].length}")
+}
+-- file: library/names.fa
+export mutable: Array<String> = ["a long enough name to live on the heap", "second"]
+-- file: library/fixed.fa
+export: Array<String> = ["a long enough name to live on the heap", "second"]

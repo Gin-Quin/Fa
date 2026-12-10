@@ -1,25 +1,38 @@
--- The positive twin of `flush-point-facts.fa`: a parameter checked again
--- after the `await`, where the pending `watch` block cleared what it is
--- bound to, runs on every engine.
+-- The positive twins of `flush-point-facts.fa`: a function lent a copy of
+-- a value the pending `watch` block clears keeps its facts across its wait,
+-- and a module-level value checked again after the `await` runs on every
+-- engine (lending the value itself is refused: the lender rule).
 use { sleep } = std.time
 
 state names = ["a long enough name to live on the heap", "second"]
 state trigger = 0
 watch { if trigger > 0 { names.clear() } }
 
--- checked again after the flush point: accepted, and the block ran there
-async function checkedAgain = (list: Array<String>) mutates trigger => {
+-- lent a copy: its facts about its parameter stay across its wait
+async function firstAfterWait = (list: Array<String>) mutates trigger => {
+	if list.length < 2 {
+		return
+	}
 	trigger = 1
 	await sleep(1)
-	console.log("length {list.length}")
-	if list.length > 0 {
-		console.log("first {list[0].length}")
+	console.log("first {list[0].length} of {list.length}, names {names.length}")
+}
+
+-- checked again after the flush point: accepted, and the block ran there
+async function checkedAgain = () mutates trigger => {
+	trigger = 1
+	await sleep(1)
+	console.log("length {names.length}")
+	if names.length > 0 {
+		console.log("first {names[0].length}")
 	}
 }
 
 export async function = () => {
-	await checkedAgain(names)
+	await firstAfterWait(copy names)
+	await checkedAgain()
 	console.log("done")
 }
+-- prints: first 38 of 2, names 0
 -- prints: length 0
 -- prints: done

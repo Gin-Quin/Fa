@@ -46,7 +46,7 @@ use crate::types::{FieldFlags, TypeFlags, TypeKind};
 // to a reactive place), a `derived` value, a value of a unique type.
 pub(crate) const REACTIVE: u8 = 1;
 const SHARED: u8 = 2;
-pub(crate) const PARAMETER: u8 = 4;
+const PARAMETER: u8 = 4;
 const DERIVED: u8 = 8;
 const UNIQUE: u8 = 16;
 /// The kinds whose facts end at a flush point: the `watch` blocks may change them.
@@ -291,7 +291,7 @@ impl Walker<'_> {
 
 	/// The kinds of `place`, and the changes (not `DERIVED`, `UNIQUE`) of what
 	/// it may designate, each place classified once (`reactive_places`).
-	fn place_kinds(&mut self, place: PlaceId) -> u8 {
+	pub(crate) fn place_kinds(&mut self, place: PlaceId) -> u8 {
 		let mut places: SmallVec<[PlaceId; 2]> = SmallVec::from_slice(&[place]);
 		let (mut next, mut kinds) = (0, 0);
 		while let Some(&place) = places.get(next) {

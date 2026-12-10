@@ -269,6 +269,8 @@ A task that uses no local value, because it only receives copies or owns its dat
 
 At each `await`, other tasks may run and modify the module-level values. So after an `await`, the references into module-level `mutable` values must be declared again, and what the compiler knew about them ([narrowing](/control-flow/conditionals#when-narrowing-ends), ranges) is forgotten. The same goes at each new iteration of a loop of an `async` function or of a `start do` block, which may let other tasks run (see [letting other tasks run](#letting-other-tasks-run)).
 
+A function keeps what it knows about its parameters while it waits, so a module-level value that can change can't be given to code that waits, an awaited `async` call (a method's receiver too) or a kept task: other tasks could change it meanwhile (`REF013`). Give it a copy (`copy names`), keep the value in a local or a `Mutex`, or read the module-level value in the function. Not lent: a value given by copy (a number, the arguments of a detached `start` or of a worker's call), a `Mutex`, `Channel`, `AtomicInteger` or `AtomicBoolean` (a copy is the same object), and a value of the top level of a program that no function of its file names, given by the top level.
+
 ### Letting other tasks run
 
 Tasks take turns: a task keeps the thread until it waits. So that one long task can't stop the others (a request computing for a long time must not block the other requests of a server), a loop of an `async` function or of a `start do` block lets the other tasks of its thread run when its turn has lasted more than a few milliseconds: an iteration of the loop then waits for them, like `await Task.yield()`.

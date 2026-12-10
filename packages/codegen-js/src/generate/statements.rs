@@ -232,8 +232,9 @@ impl Generator<'_> {
 		let ty = self.type_of(n);
 		match dest {
 			Dest::Discard => {
+				let stripped = self.strip_groups(n);
 				let fresh = !matches!(
-					self.view(self.strip_groups(n)),
+					self.view(stripped),
 					View::Name(_) | View::Access { .. } | View::Index { .. }
 				);
 				if fresh
@@ -245,9 +246,13 @@ impl Generator<'_> {
 					self.out.line(format!("{unlock}({});", value.text));
 					return;
 				}
-				// a temporary holding a resource or a task, discarded: dropped
-				// (resources.rs); a `start` statement is detached, not one
-				if self.is_temporary(n)
+				// a new value holding a resource or a task, discarded: dropped
+				// (resources.rs); not a `start` statement (detached), nor a
+				// read of a collection's elements (`get`, `find`)
+				if fresh
+					&& !matches!(self.view(stripped), View::Start(_))
+					&& fa_analyzer::lower::copies::element_view(self.tree, self.analysis, stripped)
+						.is_none()
 					&& let Some(drop) = self.owned_drop(ty)
 				{
 					self.out.line(format!("{drop}({});", value.text));

@@ -678,3 +678,14 @@ Validated on `integrate/ai` (`5accebee`) in the spare bench, the test steps unde
 - **One test executable for the light tests of the analyzer, the JavaScript generator and the language server** (test-executables-rest, D5 part 2): a workspace relink after an analyzer edit writes 3.3 GB instead of 4.4.
 
 Validated on `integrate/aj` (`13e7b4c5`) in the spare bench, the test steps under the lock: 1,677 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green (20:44 to 21:17, 21 minutes of it queued for the lock behind the engineers' runs: the validation has priority since).
+
+## 2026-12-10, night — Wave L: `integrate/ak` (four landings, three decisions)
+
+- **An observer copies a `mutates` parameter given a plain value** (decided by Fable; observer-parameter-copy): a `derived` value or a `watch` block over such a parameter tracks it when given a reactive place and copies it at its declaration otherwise, on every engine (they referred to the plain place without tracking it); a unique one is `REA002` in a `derived` value.
+- **A wait inside an open loop over a module-level value is `REF012`** (module-loop-wait): another task could change the collection during the wait (Bun stopped early, native read cleared items).
+- **Natively, a started call changing a union argument** (native-started-union-argument): the task copied the starter's union box into the starter's own place and freed it at its end; it now copies only the boxes it is lent (4 lines).
+- **A `while let` whose head is a place binds as `let` does** (while-let-place): refused where `let` refuses (`MEM002`), else the name owns a copy; natively it shared the place's value (a crash, freed storage).
+- **Decided by Fable**: a loop over a shared module-level value keeps the thread (the engines yield only at the back-edges the analyzer flags; a task running); a callee of another file given a reactive place learns it from a program fact natively and an exported instance in JavaScript (tasks running).
+- **The batch's validation takes the machine's lock before the engineers** (`GATE_PRIORITY` in `gate.sh`).
+
+Validated on `integrate/ak` (`d59529fa`) in the spare bench, the test steps under the lock: 1,677 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green (21:26 to 21:47).

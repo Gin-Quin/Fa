@@ -7,7 +7,8 @@
 # (e.g. `--exclude fa-codegen-llvm`, `-- --ignored`): the options select the binaries, the test arguments are
 # given to every binary; `-p <package>` (repeatable) runs those packages' binaries and doc tests instead of
 # the workspace's; with a target selector (`--lib`, `--test <name>`…) the doc tests run only if cargo
-# would run them. Exits with 1 if the build, any test, or any job failed or did not finish.
+# would run them. `--light` leaves out the binaries recorded above 60 seconds, names them, and keeps the
+# recorded times. Exits with 1 if the build, any test, or any job failed or did not finish.
 set -uo pipefail
 
 jobs=${FA_TEST_JOBS:-3}
@@ -21,11 +22,13 @@ options=()
 selection=()
 workspace=
 doc=1
+light=
 while [ $# -gt 0 ] && [ "$1" != -- ]; do
 	case $1 in
 	--doc) echo 'error: run the doc tests alone with `cargo test --doc` (and `--workspace` or `-p <package>`)' >&2 && exit 1 ;;
 	--lib | --bin* | --test* | --example* | --bench* | --all-targets) doc= ;;
 	--workspace | --all) workspace=1 && shift && continue ;;
+	--light) light=1 && shift && continue ;;
 	-p | --package) [ $# -ge 2 ] || { echo "error: $1 needs a package name" >&2 && exit 1; }
 		selection+=(-p "$2") && shift 2 && continue ;;
 	--package=*) selection+=(-p "${1#*=}") && shift && continue ;;
@@ -67,8 +70,11 @@ jq -r 'select(.reason == "compiler-artifact" and .executable != null and .profil
 	>"$scratch/binaries.tsv" && [ -s "$scratch/binaries.tsv" ] || exit 1
 [ -z "$doc" ] || printf -- '%s --doc\tdoc tests\t%s\tdoc\n' "${selection[*]}" "$root" >>"$scratch/binaries.tsv"
 
+[ -z "$light" ] || [ -s "$times" ] || echo "warning: no recorded times in $times: --light runs every binary" >&2
 # Longest recorded first, unknown ones before every known one, so a new binary never starts last.
-awk -F '\t' 'FILENAME == ARGV[1] { seconds[$1] = $2; next } { print (($1 in seconds) ? seconds[$1] : 1e9) "\t" $0 }' \
+awk -F '\t' -v light="$light" -v heavy="$scratch/heavy" 'FILENAME == ARGV[1] { seconds[$1] = $2; next }
+	light && ($1 in seconds) && seconds[$1] > 60 { printf "%s%s", (left++ ? ", " : "left out (heavy): "), $1 >heavy; next }
+	{ print (($1 in seconds) ? seconds[$1] : 1e9) "\t" $0 }' \
 	"$times" "$scratch/binaries.tsv" | sort -t $'\t' -k1,1gr | cut -f2- >"$scratch/order.tsv"
 
 run_binary() {
@@ -114,7 +120,7 @@ awk -F '\t' 'FILENAME == ARGV[1] { finished[$1]; next } !(FNR in finished) { pri
 
 # Durations of a run without test arguments only: those filter the tests and would reorder the next runs.
 # Merged under a lock and renamed in place: runs sharing the target folder keep each other's.
-if [ $# = 0 ]; then
+if [ $# = 0 ] && [ -z "$light" ]; then
 	(
 		flock 8
 		awk -F '\t' '!seen[$1]++' "$scratch/times.tsv" "$times" >"$times.new" && mv "$times.new" "$times"
@@ -123,6 +129,7 @@ fi
 awk '{ passed += $4; failed += $6; ignored += $8 }
 	END { printf "\nworkspace: %d test results, %d passed; %d failed; %d ignored\n", NR, passed, failed, ignored }' \
 	"$scratch/results"
+[ ! -e "$scratch/heavy" ] || echo "$(<"$scratch/heavy")"
 if [ -s "$scratch/failed" ]; then
 	printf 'error: %d test binaries failed:\n' "$(wc -l <"$scratch/failed")"
 	sed 's/^/    /' "$scratch/failed"

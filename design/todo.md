@@ -10,7 +10,7 @@ Soundness first; each item is one or two tasks of one to two hours, each enginee
 
 **Still for the owner:** Q1b, a synchronous `flush()` (the architect recommends: not now).
 
-**Now and next:** detached-lost-changes (`design/decisions.md`, "A detached task owns values, never the starter's places": task 2); A5 (split `check/tasks.rs`, running); then the stall fixtures' second task ("A fixture's printed order follows from events"; the §1 entry of the fixtures the script lists), R7 (reproductions as tests), the escaping named function's missing capture (JavaScript), the compile-time variadic `mutates`; then the critical entries of §1 (search `critical`).
+**Now and next:** detached-lost-changes (`design/decisions.md`, "A detached task owns values, never the starter's places": task 2); then the stall fixtures' second task ("A fixture's printed order follows from events"; the §1 entry of the fixtures the script lists), R7 (reproductions as tests), the escaping named function's missing capture (JavaScript), the compile-time variadic `mutates`; then the critical entries of §1 (search `critical`).
 
 1. Native: a copied environment owns the observer of the `derived` values it keeps (lifts the narrowing accepted at task 44's landing and task 40's refusal of escaping function values/detached tasks keeping a `derived`).
 3. JavaScript destroys resources exactly once like native: done (js-destroy-replaced and js-iterator-drops, 2026-12-06: `deleteWhere`, `reduce`'s replaced accumulator, iterator chains, `for` loops, a failed `map` or `toArray`, `MEM003` lifted on `toArray` of a map's values). `find` of a map's values: native-find-map-drop, 2026-12-09.

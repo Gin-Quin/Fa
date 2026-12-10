@@ -24,6 +24,7 @@ mod collections;
 mod compose;
 mod comptime;
 mod concurrency;
+mod conditional;
 mod control;
 mod copied_params;
 mod decl;
@@ -173,7 +174,7 @@ pub struct FnCx {
 	/// Those of its captures that a local function declared outside it reads
 	/// when it calls it (directly, or through a function declared inside it),
 	/// with that function: it reads them where they are, not a copy of this
-	/// one (`CONC017`, tasks.rs).
+	/// one (`CONC017`, tasks/borrows.rs).
 	pub called_captures: Vec<(SymbolId, SymbolId)>,
 	/// Its writes of the storage of enclosing functions (of a captured local,
 	/// or through a captured reference, directly, by a call or by a local

@@ -252,7 +252,7 @@ pub struct FlowState {
 	/// a whole, nor the field, until the field is assigned again (`MEM002`).
 	pub moved_fields: SmallVec<[(PlaceId, NodeId); 1]>,
 	/// The kept tasks that may still run (their `start` nodes): they
-	/// borrow what they use until they end (`check/tasks.rs`).
+	/// borrow what they use until they end (`check/tasks/borrows.rs`).
 	pub tasks: SmallVec<[NodeId; 1]>,
 	/// The local tasks `cancel()` may have been called on (A11): awaiting
 	/// one may fail with `Cancelled`.

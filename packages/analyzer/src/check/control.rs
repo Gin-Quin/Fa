@@ -1245,7 +1245,7 @@ impl Walker<'_> {
 			let origins = value
 				.map(|value| self.evaluated_origin_id(value))
 				.unwrap_or(crate::flow::values::OriginStore::EMPTY);
-			// a task given leaves the scopes inside the loop's (tasks.rs)
+			// a task given leaves the scopes inside the loop's (tasks/borrows.rs)
 			if let Some(value) = value {
 				self.task_breaks(value);
 			}

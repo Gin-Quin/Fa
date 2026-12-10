@@ -1,0 +1,25 @@
+-- note: top-level blocks held by values live as long as the program: an error escaping the top level runs them
+type Failure = Errors { Boom }
+
+function fail = (): Integer throws Failure => throw Failure.Boom
+
+state count = 0
+mutable kept: Array<Subscription> = []
+
+let all = [watch {
+	console.log("in array {count}")
+}]
+kept.push(watch {
+	console.log("pushed {count}")
+})
+count = 1
+console.log("before")
+let value = try fail()
+console.log("never {value} {all.length}")
+-- prints: in array 0
+-- prints: pushed 0
+-- prints: before
+-- prints: in array 1
+-- prints: pushed 1
+-- exit: 1
+-- stderr: error: Failure.Boom

@@ -508,7 +508,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 
 	/// `fa_reactive_flush()` where the entry code or a test ends, by
 	/// returning or by an error, when the program has `watch` blocks. The
-	/// blocks of the scopes an error leaves are destroyed first.
+	/// blocks of the scopes an error leaves are destroyed first (at a normal
+	/// end, those scopes have ended already).
 	pub(crate) fn flush_watches(&mut self) -> Result<(), Error> {
 		let watches = |analysis: &fa_analyzer::analysis::Analysis| !analysis.watches.is_empty();
 		let any = watches(self.analysis)
@@ -1098,23 +1099,28 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		Ok(Val::new(Repr::Watch, observer))
 	}
 
-	/// Whether a `watch` (or the declaration holding it) is a statement of
-	/// the top level of the module, which lives as long as the program.
+	/// Whether no block, function or test lies between a `watch` and the
+	/// top level of the module: it lives as long as the program, held by a
+	/// value or not (JavaScript disposes nothing there either).
 	fn is_module_statement(&self, node: NodeId) -> bool {
 		let parents = self.parents();
 		let mut current = node.index();
-		// the `watch` itself, or the declaration it is the value of
-		if let Some(&parent) = parents.get(current)
-			&& parent != usize::MAX
-			&& matches!(
+		while let Some(&parent) = parents.get(current).filter(|&&parent| parent != usize::MAX) {
+			if parent == self.tree.root {
+				return true;
+			}
+			if matches!(
 				self.view(NodeId::new(parent)),
-				View::Declaration { .. } | View::Group(_)
+				View::Block { .. }
+					| View::Lambda { .. }
+					| View::Function { .. }
+					| View::Test { .. }
 			) {
+				return false;
+			}
 			current = parent;
 		}
-		parents
-			.get(current)
-			.is_some_and(|&parent| parent == self.tree.root)
+		false
 	}
 
 	/// `subscription.stop()`.
@@ -1127,12 +1133,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	}
 
 	/// The sources and observers of the program, released at its end, after
-	/// the pending `watch` blocks ran. The `watch` blocks its outermost scope
-	/// still holds (in an array, a field) live as long as the program, as a
-	/// module-level `watch` statement does.
+	/// the pending `watch` blocks ran.
 	pub(crate) fn release_reactivity(&mut self) -> Result<(), Error> {
-		(self.cleanups.borrow_mut())
-			.retain(|entry| !matches!(entry, super::ownership::Cleanup::Dispose(_)));
 		self.flush_watches()?;
 		if self.program_uses_reactivity() && !self.terminated_block() {
 			self.call_runtime("fa_reactive_release", &[])?;

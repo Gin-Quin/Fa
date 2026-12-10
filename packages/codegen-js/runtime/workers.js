@@ -32,6 +32,7 @@
 // Each helper starts at a `// @fa-helper <name> deps: <names>` line and ends at
 // the next one: `fa-codegen-js` extracts only the helpers a program uses.
 
+import { FaHashMap, FaPool, FaSet, FaValuePool } from "./collections.js";
 import { FaAtomic, FaChannel, FaMutex } from "./concurrency.js";
 import { FaError } from "./errors.js";
 import { faExit, faIsError, faWriteError } from "./main.js";
@@ -53,39 +54,57 @@ export class WorkerTimeout extends FaError {
 	static faName = this.register("WorkerTimeout");
 }
 
-// @fa-helper faShare
+// @fa-helper faShare deps: FaPool
 /**
  * Before a value is sent to (or by) a worker: its atomics and mutexes move
  * into shared memory (`share` of `concurrency.js`), so that both threads
- * use the same; a channel's queue too.
+ * use the same; a channel's queue too. A structured clone keeps no class:
+ * the arrays and objects are copied, and each collection that may hold
+ * one of the runtime (`FaSet`, `FaHashMap`, `FaValuePool`, `FaPool`, `Map`)
+ * is sent as its tag and its items, which `faRevive` builds again; a `Set`
+ * (of primitive values) crosses as is.
  * @param {any} value
  * @param {number} [depth]
- * @returns {void}
+ * @returns {any} the value to send
  */
 export function faShare(value, depth = 0) {
 	if (value === null || typeof value !== "object" || depth > 32) {
-		return;
+		return value;
 	}
 	if (typeof value.share === "function") {
 		value.share();
-		return;
+		return value;
+	}
+	const share = (/** @type {any} */ item) => faShare(item, depth + 1);
+	const tag = value instanceof FaPool ? "fa:Pool" : value[Symbol.toStringTag];
+	if (
+		tag === "fa:Pool" ||
+		tag === "fa:Set" ||
+		tag === "fa:HashMap" ||
+		tag === "fa:ValuePool" ||
+		tag === "Map"
+	) {
+		return { $faShared: tag, items: Array.from(value, share) };
 	}
 	if (Array.isArray(value)) {
-		for (const item of value) {
-			faShare(item, depth + 1);
-		}
-	} else if (Object.getPrototypeOf(value) === Object.prototype) {
-		for (const item of Object.values(value)) {
-			faShare(item, depth + 1);
-		}
+		return value.map(share);
 	}
+	if (Object.getPrototypeOf(value) === Object.prototype) {
+		const copy = { ...value };
+		for (const key in copy) {
+			copy[key] = share(copy[key]);
+		}
+		return copy;
+	}
+	return value;
 }
 
-// @fa-helper faRevive deps: FaAtomic FaMutex FaChannel
+// @fa-helper faRevive deps: FaAtomic FaMutex FaChannel FaSet FaHashMap FaValuePool FaPool
 /**
  * After a value came from another thread: its shared atomics and mutexes
  * (plain objects after the structured clone, marked `$faShared`) get their
- * classes back; their memory is the sender's.
+ * classes back, their memory is the sender's; its collections are built
+ * again from what `faShare` sent.
  * @param {any} value
  * @param {number} [depth]
  * @returns {any} the value
@@ -106,13 +125,25 @@ export function faRevive(value, depth = 0) {
 		value.senders = [];
 		return Object.setPrototypeOf(value, FaChannel.prototype);
 	}
+	const collection =
+		value.$faShared !== undefined &&
+		{
+			"fa:Pool": FaPool,
+			"fa:Set": FaSet,
+			"fa:HashMap": FaHashMap,
+			"fa:ValuePool": FaValuePool,
+			Map,
+		}[value.$faShared];
+	if (collection) {
+		return new collection(faRevive(value.items, depth + 1));
+	}
 	if (Array.isArray(value)) {
-		for (const item of value) {
-			faRevive(item, depth + 1);
+		for (let index = 0; index < value.length; index++) {
+			value[index] = faRevive(value[index], depth + 1);
 		}
 	} else if (Object.getPrototypeOf(value) === Object.prototype) {
-		for (const item of Object.values(value)) {
-			faRevive(item, depth + 1);
+		for (const key in value) {
+			value[key] = faRevive(value[key], depth + 1);
 		}
 	}
 	return value;
@@ -172,8 +203,7 @@ export class FaWorker {
 			this.thread = new host.Worker(url, { type: "module" });
 			this.thread.onmessage = (/** @type {any} */ event) => receive(event.data);
 		}
-		faShare(state);
-		this.thread.postMessage({ kind: 0, state });
+		this.thread.postMessage({ kind: 0, state: faShare(state) });
 		this.thread.unref?.();
 	}
 
@@ -194,10 +224,9 @@ export class FaWorker {
 			this.thread.ref?.();
 		}
 		this.calls.set(id, answer);
-		faShare(args);
 		// Snapshot the arguments at the call, but commit execution only at
 		// the starter's next microtask and when the previous call has ended.
-		this.thread.postMessage({ kind: 1, id, method, args });
+		this.thread.postMessage({ kind: 1, id, method, args: faShare(args) });
 		this.waiting.push(id);
 		this.dispatch();
 		return id;
@@ -431,13 +460,11 @@ export function faWorkerServe(init) {
 			if (value instanceof Promise) {
 				value = await value;
 			}
-			faShare(value);
-			port.postMessage({ id, value });
+			port.postMessage({ id, value: faShare(value) });
 		} catch (exception) {
 			if (faIsError(exception)) {
 				const error = /** @type {any} */ (exception);
-				const fields = { ...error };
-				faShare(fields);
+				const fields = faShare({ ...error });
 				port.postMessage({
 					id,
 					error: {

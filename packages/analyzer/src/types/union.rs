@@ -6,7 +6,7 @@ use smallvec::SmallVec;
 use crate::ids::{NominalId, ShapeId, TypeId};
 use crate::types::relate::Mode;
 use crate::types::store::TypeStore;
-use crate::types::{FieldEntry, IntType, Interval, NominalKind, RuntimeKind, TypeKind};
+use crate::types::{FieldEntry, FnSig, IntType, Interval, NominalKind, RuntimeKind, TypeKind};
 
 /// The predefined types end below this id (`TypeId::RANGE` is the last).
 const PREDEFINED_END: u32 = 32;
@@ -73,6 +73,14 @@ impl TypeStore {
 				TypeKind::Unknown => {
 					self.scratch = scratch;
 					return TypeId::UNKNOWN;
+				}
+				// `fresh` is a fact of a function's direct calls, not of its values
+				TypeKind::Function(sig) if self.sig(sig).fresh => {
+					let sig = self.sig(sig);
+					scratch.push(self.function(FnSig {
+						fresh: false,
+						..sig
+					}));
 				}
 				_ => scratch.push(member),
 			}

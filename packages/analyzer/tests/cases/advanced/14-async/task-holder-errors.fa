@@ -26,7 +26,7 @@ async function assignOuter = () => {
 		kept = task
 	}
 	scores.push(4)                                     -- error: REF013
-	console.log(await kept)
+	console.log(await kept catch _ => 0)
 }
 -- moved into a local of an outer block, then out of the inner one
 async function movedOut = () => {

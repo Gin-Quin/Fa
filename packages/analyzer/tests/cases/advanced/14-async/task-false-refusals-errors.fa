@@ -107,28 +107,28 @@ async function main = () => {
 		let values = [1, 2, 3]
 		box.stop(start upload(outer), start upload(values)) -- error: CONC018
 	}
-	console.log(await second)
+	console.log(await second catch _ => 0)
 	let named = do {
 		let values = [1, 2, 3]
 		box.stop(second = start upload(values), first = start upload(outer)) -- error: CONC018
 	}
-	console.log(await named)
+	console.log(await named catch _ => 0)
 	let kept = do {
 		let values = [1, 2, 3]
 		keep(start upload(values))                     -- error: CONC018
 	}
-	console.log(await kept)
+	console.log(await kept catch _ => 0)
 	let unwrapped = do {
 		let values = [1, 2, 3]
 		unwrap(start upload(values))                   -- error: CONC018
 	}
-	console.log(await unwrapped)
+	console.log(await unwrapped catch _ => 0)
 	mutable values = [1, 2, 3]
 	let pending = keep(start upload(values))
 	values.push(4)                                     -- error: REF013
-	console.log(await pending)
+	console.log(await pending catch _ => 0)
 	let defaulted = keepDefault(start upload(values))
 	values.push(5)                                     -- error: REF013
-	console.log(await defaulted)
+	console.log(await defaulted catch _ => 0)
 }
 await main()

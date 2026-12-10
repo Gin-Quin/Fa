@@ -18,7 +18,12 @@ let fromIterator = numbers
 	.values()
 	.map((item) => item * 2)
 	.reduce((accumulator, _item) => accumulator, start compute(7))
-console.log(await fromArray, await fromSet, await fromValues, await fromIterator)
+console.log(
+	await fromArray catch _ => 0,
+	await fromSet catch _ => 0,
+	await fromValues catch _ => 0,
+	await fromIterator catch _ => 0,
+)
 function local = () => {
 	let kept = unique.reduce((accumulator, _item) => accumulator, Pair {
 		task = start compute(20)

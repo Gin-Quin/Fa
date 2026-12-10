@@ -41,4 +41,4 @@ function mapEntryCall = (table: Map<String, Array<Task<Integer>>>): Integer thro
 	other.length
 }
 let shared = start compute(1)
-async function awaitModuleTask = (): Integer => await shared -- error: MEM002
+async function awaitModuleTask = (): Integer => await shared catch _ => 0 -- error: MEM002

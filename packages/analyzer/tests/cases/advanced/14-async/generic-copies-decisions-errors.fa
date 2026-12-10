@@ -23,12 +23,12 @@ function same = <Item>(item: Item): Item => item
 async function apply = (transform: <Value>(value: Value) => Value): Integer => {
 	let first = start compute(1)
 	let second = transform(first)                                               -- error: MEM003
-	await second
+	await second catch _ => 0
 }
 function make = (): Task<Integer> => start compute(1)
 async function main = () => {
-	console.log(await duplicate(start compute(1)))                              -- error: MEM003
-	console.log(await twice(make))                                              -- error: MEM003
+	console.log(await duplicate(start compute(1)) catch _ => 0)                              -- error: MEM003
+	console.log(await twice(make) catch _ => 0)                                              -- error: MEM003
 	let owner = start compute(1)
 	console.log(payloads(Choice<Task<Integer>>.Some { item = owner }).length)   -- error: MEM003
 	console.log(counter([start compute(1)])())                                  -- error: MEM003

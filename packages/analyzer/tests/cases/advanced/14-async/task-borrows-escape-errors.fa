@@ -93,7 +93,7 @@ async function assignedInBlock = () => {
 		let owner = Resource { value = 7 }
 		task = spawn(owner)                      -- error: CONC018
 	}
-	console.log(await task)
+	console.log(await task catch _ => 0)
 }
 -- the call's task holds its arguments until it ends
 async function callThenWrite = () => {
@@ -148,7 +148,7 @@ async function swapped = () => {
 	mutable second = Score { value = 20 }
 	let task = spawnSwapped(first, second, 1)
 	console.log(second.value)                    -- error: REF013
-	await task
+	await task catch _error => return
 }
 -- a cycle: every value its task may use is checked, not the last one only
 function spawnFirst = (first: Array<Integer>, unused: Array<Integer>, depth: Integer): Task<Integer> => {
@@ -176,7 +176,7 @@ async function mutual = () => {
 		let scores = [1, 2]
 		ping(scores, 3)                          -- error: CONC018
 	}
-	console.log(await task)
+	console.log(await task catch _ => 0)
 }
 -- a loop's value
 async function loopValue = () => {

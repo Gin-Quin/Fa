@@ -12,7 +12,7 @@ async function throughValue = () => {
 	let make = spawn
 	let task = make(scores)
 	scores.push(4)                                     -- error: REF013
-	console.log(await task)
+	console.log(await task catch _ => 0)
 }
 -- and through a function given as a parameter
 function apply = (
@@ -23,7 +23,7 @@ async function throughParameter = () => {
 	mutable scores = [1, 2, 3]
 	let task = apply(spawn, scores)
 	scores.push(4)                                     -- error: REF013
-	console.log(await task)
+	console.log(await task catch _ => 0)
 }
 -- a local function's task over a capture leaves the function
 async function capturedOwner = () => {
@@ -73,7 +73,7 @@ async function callbackOptional = (flag: Boolean) => {
 async function temporaryThroughValue = () => {
 	let make = spawn
 	let task = make([1, 2])                            -- error: CONC018
-	console.log(await task)
+	console.log(await task catch _ => 0)
 }
 -- a task given to a function value is stored in it (review 1)
 function giveValue = (store: (task: Task<Integer>) => Void): Void => {

@@ -447,12 +447,8 @@ impl Walker<'_> {
 				SymbolKind::Let | SymbolKind::Mutable
 			)
 		});
-		// A11: a local task when `cancel()` may have been called on it; a
-		// task received (a parameter, a field, an element): always
-		let cancelled = match local {
-			Some(symbol) => self.may_be_cancelled(symbol),
-			None => !immediate,
-		};
+		// A11: every task but a fresh one may have been cancelled
+		let cancelled = !self.fresh_task(operand);
 		let errors = if cancelled {
 			let cancelled = self.builtin_error("Cancelled");
 			if errors == TypeId::NEVER {
@@ -787,6 +783,9 @@ impl Walker<'_> {
 		self.hold_given_tasks(n, if mode == Mode::Started { &[] } else { &written }, kept);
 		// `task.cancel()` (A11): the roots of the places it reaches (`worker`'s)
 		if let View::Access {
+			target: receiver, ..
+		}
+		| View::OptionalAccess {
 			target: receiver, ..
 		} = self.view(self.strip_groups(callee))
 			&& self.builtin_path(n, callee) == Some("Task#cancel")
@@ -2744,27 +2743,6 @@ impl Walker<'_> {
 		}
 	}
 
-	/// Whether a `cancel()` may have reached the local `symbol` or what its `let`
-	/// reads (any place, if not known: `workers.pop()`); a parameter: always.
-	fn may_be_cancelled(&self, symbol: SymbolId) -> bool {
-		let cancelled = &self.body.flow.cancelled;
-		let data = self.a.symbols.symbol(symbol);
-		let value = match (data.kind, self.view(data.decl_node)) {
-			_ if cancelled.contains(&symbol) => return true,
-			(SymbolKind::Let, View::Declaration { value, .. }) => value,
-			(SymbolKind::Let | SymbolKind::Mutable, _) => None,
-			_ => return true,
-		};
-		match value.map(|value| self.strip_groups(value)) {
-			Some(value) if matches!(self.view(value), View::Start(_)) => false,
-			Some(value) if let Some(root) = self.root_symbol(value) => self.may_be_cancelled(root),
-			_ => cancelled.iter().any(|&place| {
-				let ty = self.a.symbols.symbol(place).ty;
-				!matches!(self.s.types.kind(ty), TypeKind::Task(..))
-			}),
-		}
-	}
-
 	/// The closure `closure` (by lambda or declaration node) may run here:
 	/// the tasks it may cancel may be cancelled from here on.
 	pub(crate) fn apply_closure_cancels(&mut self, closure: NodeId) {
@@ -3193,10 +3171,74 @@ impl Walker<'_> {
 		}
 	}
 
+	/// Whether the task `n` gives is fresh (A11): made in the function's own
+	/// flow (`start`, a `let` of one, a block, `if` or loop value, a direct
+	/// call of a function whose result is fresh) and reached by no `cancel()`
+	/// of the flow. Every other task is received: it may have been cancelled.
+	fn fresh_task(&mut self, n: NodeId) -> bool {
+		let n = self.strip_groups(n);
+		match self.view(n) {
+			View::Start(_) => true,
+			View::Name(_) => match self.a.resolution(n) {
+				// a local of the code around: its flow's cancels are not this one's
+				Resolution::Local(symbol)
+					if !self.body.flow.cancelled.contains(&symbol)
+						&& !self.is_outer_value(symbol) =>
+				{
+					let data = self.a.symbols.symbol(symbol);
+					match (data.kind, self.view(data.decl_node)) {
+						(
+							SymbolKind::Let,
+							View::Declaration {
+								value: Some(value), ..
+							},
+						) => self.fresh_task(value),
+						_ => false,
+					}
+				}
+				_ => false,
+			},
+			View::Do(body) => self.fresh_task(body),
+			View::Block { statements } => {
+				statements.last().is_some_and(|last| self.fresh_task(last))
+			}
+			View::If {
+				then_body,
+				else_body: Some(else_body),
+				..
+			} => self.fresh_task(then_body) && self.fresh_task(else_body),
+			// the value of an awaited call; that of a task's task is received
+			View::Await(operand) => {
+				(self.a.awaits.get(&n)).is_some_and(|info| info.kind != AwaitKind::Task)
+					&& matches!(self.view(self.strip_groups(operand)), View::Call { .. })
+					&& self.fresh_task(operand)
+			}
+			View::Call { callee, .. } => match self.builtin_path(n, callee) {
+				// the task and pool built-ins make a task; a collection's hand one back
+				Some(path) => path.starts_with("Task") || path.starts_with("WorkerPool"),
+				None => {
+					let ty = self.optional_callable_type(callee);
+					self.signature_of(ty).is_some_and(|sig| {
+						sig.fresh && matches!(self.s.types.kind(sig.ret), TypeKind::Task(..))
+					}) && self.direct_reference_callee(callee)
+				}
+			},
+			_ => self.a.loop_results.get(&n).cloned().is_some_and(|breaks| {
+				!breaks.is_empty() && breaks.into_iter().all(|value| self.fresh_task(value))
+			}),
+		}
+	}
+
 	/// The value of a function: a task it returns can't use the function's
 	/// locals, which are destroyed when it returns (`CONC018`); the
 	/// parameters it borrows are the function's fact (`result_borrows`).
 	pub(super) fn task_returned(&mut self, value: NodeId) {
+		if matches!(self.s.types.kind(self.type_of(value)), TypeKind::Task(..)) {
+			let fresh = self.fresh_task(value);
+			if let Some(cx) = self.body.functions.last_mut() {
+				cx.ref_fresh &= fresh;
+			}
+		}
 		if let Some(scope) = self.body.functions.last().map(|cx| cx.scope) {
 			self.hold_tasks(value, None, false);
 			self.task_leaves(value, scope, Exit::Function);

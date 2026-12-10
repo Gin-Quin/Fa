@@ -21,6 +21,6 @@ async function main = () => {
 	mutable handle = Mutex<Task<Integer>> { value = start compute(1) }
 	let shared = share<Task<Integer>>(handle)
 	console.log("shared")                                       -- prints: shared
-	console.log(await once(make))                               -- prints: 5
+	console.log(await once(make) catch _ => 0)                               -- prints: 5
 }
 await main()

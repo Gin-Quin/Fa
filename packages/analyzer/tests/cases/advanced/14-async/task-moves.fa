@@ -20,11 +20,11 @@ function collect = (count: Integer): Array<Task<Integer>> => {
 async function main = () => {
 	-- an identity function, two of them, a field and back
 	let first = start compute(1)
-	console.log(await same(first)) -- prints: 2
-	console.log(await twice(start compute(2))) -- prints: 3
+	console.log(await same(first) catch _ => 0) -- prints: 2
+	console.log(await twice(start compute(2)) catch _ => 0) -- prints: 3
 	let held = hold(start compute(3))
 	console.log(await held.task catch error => -1) -- prints: 4
-	console.log(await rehold(start compute(7))) -- prints: 8
+	console.log(await rehold(start compute(7)) catch _ => 0) -- prints: 8
 	-- dropped by the function that owns it
 	let dropped = start compute(4)
 	console.log(ignore(dropped)) -- prints: 0

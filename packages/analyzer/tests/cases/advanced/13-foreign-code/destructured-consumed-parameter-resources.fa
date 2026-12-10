@@ -17,18 +17,18 @@ function both = ({ task, handle }: Mixed): Task<Integer> => {
 	console.log(handle.descriptor)
 	task
 }
-console.log(await both(Mixed { task = start compute(1), handle = Handle { descriptor = 7 } })) -- prints: 7
+console.log(await both(Mixed { task = start compute(1), handle = Handle { descriptor = 7 } }) catch _ => 0) -- prints: 7
 -- prints: closed 7
 -- prints: 2
 function onlyTask = ({ task }: Mixed): Task<Integer> => task
-console.log(await onlyTask(mixed(2, 8))) -- prints: closed 8
+console.log(await onlyTask(mixed(2, 8)) catch _ => 0) -- prints: closed 8
 -- prints: 3
 function keepHandle = ({ handle }: Mixed): Handle => handle
 let kept = keepHandle(Mixed { task = start compute(3), handle = Handle { descriptor = 9 } })
 console.log(kept.descriptor) -- prints: 9
 async function later = ({ task, handle }: Mixed): Integer => {
 	console.log(handle.descriptor)
-	await task
+	await task catch _ => 0
 }
 console.log(await later(mixed(50, 10))) -- prints: 10
 -- prints: closed 10
@@ -40,7 +40,7 @@ function first = ({ task, first }: Two): Task<Integer> => {
 	console.log(first.descriptor)
 	task
 }
-console.log(await first(two(60, 11)))
+console.log(await first(two(60, 11)) catch _ => 0)
 -- prints: 11
 -- prints: closed 11
 -- prints: closed 12
@@ -50,7 +50,7 @@ function rest = ({ task, ...others }: Two): Task<Integer> => {
 	console.log(others.second.descriptor)
 	task
 }
-console.log(await rest(two(70, 13)))
+console.log(await rest(two(70, 13)) catch _ => 0)
 -- prints: 14
 -- prints: closed 14
 -- prints: closed 13
@@ -61,7 +61,7 @@ function nested = ({ mixed { task }, count }: Outer): Task<Integer> => {
 	console.log(count)
 	task
 }
-console.log(await nested(Outer { mixed = mixed(80, 15), count = 3 }))
+console.log(await nested(Outer { mixed = mixed(80, 15), count = 3 }) catch _ => 0)
 -- prints: 3
 -- prints: closed 15
 -- prints: 81
@@ -82,7 +82,7 @@ function paired = (
 	console.log(handle.descriptor)
 	task
 }
-console.log(await paired(MaybePair { pair = none })) -- prints: 18
+console.log(await paired(MaybePair { pair = none }) catch _ => 0) -- prints: 18
 -- prints: closed 18
 -- prints: 111
 -- an array pattern that binds nothing: the function destroys the whole array
@@ -91,7 +91,7 @@ console.log(empty([mixed(120, 19)])) -- prints: closed 19
 -- prints: 1
 -- a field moved out of a rest: destroyed once, by its new owner
 async function restHandle = ({ task, ...others }: Mixed): Handle => {
-	console.log(await task)
+	console.log(await task catch _ => 0)
 	others.handle
 }
 let fromRest = await restHandle(mixed(130, 20)) -- prints: 131
@@ -100,9 +100,9 @@ console.log(fromRest.descriptor)                -- prints: 20
 -- destroys the rest, given or made by the default
 type MaybeMixed = { inner: Mixed? }
 function partial = ({ inner { task } = mixed(140, 21) }: MaybeMixed): Task<Integer> => task
-console.log(await partial(MaybeMixed { inner = none })) -- prints: closed 21
+console.log(await partial(MaybeMixed { inner = none }) catch _ => 0) -- prints: closed 21
 -- prints: 141
-console.log(await partial(MaybeMixed { inner = mixed(150, 22) })) -- prints: closed 22
+console.log(await partial(MaybeMixed { inner = mixed(150, 22) }) catch _ => 0) -- prints: closed 22
 -- prints: 151
 -- a default that fails: every part the pattern took or holds keeps an owner
 type Failure = Errors { Failed }
@@ -242,7 +242,7 @@ function inside = ({ task, handle { descriptor } }: Held): Task<Integer> => {
 	console.log(descriptor)
 	task
 }
-console.log(await inside(heldOf(37))) -- prints: 37
+console.log(await inside(heldOf(37)) catch _ => 0) -- prints: 37
 -- prints: closed 37
 -- prints: 231
 type MaybeHeld = { task: Task<Integer>, handle: Handle? }
@@ -252,11 +252,11 @@ function insideDefault = (
 	console.log(descriptor)
 	task
 }
-console.log(await insideDefault(MaybeHeld { task = start compute(240), handle = none })) -- prints: 0
+console.log(await insideDefault(MaybeHeld { task = start compute(240), handle = none }) catch _ => 0) -- prints: 0
 -- prints: closed 0
 -- prints: 241
 let givenHandle = Handle { descriptor = 38 }
-console.log(await insideDefault(MaybeHeld { task = start compute(250), handle = givenHandle })) -- prints: 38
+console.log(await insideDefault(MaybeHeld { task = start compute(250), handle = givenHandle }) catch _ => 0) -- prints: 38
 -- prints: closed 38
 -- prints: 251
 -- a later default reads an earlier binding, never takes it
@@ -269,7 +269,7 @@ function reading = (
 	task
 }
 let boxed = Boxed { handle = Handle { descriptor = 39 } }
-console.log(await reading(Reading { task = start compute(260), boxed, descriptor = none })) -- prints: 40 39
+console.log(await reading(Reading { task = start compute(260), boxed, descriptor = none }) catch _ => 0) -- prints: 40 39
 -- prints: closed 39
 -- prints: 261
 -- a whole resource bound by name is taken whole: the binding owns it

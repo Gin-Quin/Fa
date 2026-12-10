@@ -5154,9 +5154,14 @@ Decided by the lead: every temporary is refused, as an object literal is. `tempo
 
 ## `just test --light` leaves out the heavy binaries (light-gate, wave L, 2026-12-10)
 
-- **Heavy is a recorded duration above 60 seconds** in `target/test-workspace-times.tsv` (cleanup audit 2026-12-10c, G10: four binaries of 83 to 384 s, the next at 52 s), read in the scheduling pass of `scripts/test-workspace.sh`; a binary without a recorded time is not heavy (it runs), and without a times file `--light` says so on stderr and runs everything.
+- **Heavy is a recorded duration above 60 seconds** in `target/test-workspace-times.tsv` (cleanup audit 2026-12-10c, G10: four binaries of 83 to 384 s, the next at 52 s), read in the scheduling pass of `scripts/test-workspace.sh`; a binary without a recorded time is not heavy (it runs), and without a times file `--light` says so on stderr and runs everything. Superseded by light-suite-named (below): the heavy binaries are named.
 - **The left-out binaries are named on the last line before the failures** ("left out (heavy): <keys>", the keys that rerun each one with `cargo test`), next to the summary an engineer reads.
 - **A `--light` run never writes the times**: the light binaries' durations would be recorded from a run sharing the machine differently, and the heavy ones keep theirs for the next complete run.
+
+## The light suite leaves out the heavy binaries by name (light-suite-named, wave L, 2026-12-10)
+
+- **Heavy is a list of five keys in `scripts/test-workspace.sh`** (cleanup audit 2026-12-10d, G16): the binaries the engineer's gate runs under the machine's lock (`fa-codegen-llvm`: `--test main`, `--test programs`, `--test both_levels`; `fa`: `--test programs`, `--test packages`). A recorded duration followed the load of the last complete run (`fa-language-server --test memory`: 37 s on a quiet machine, 157 s under load, then in no light suite and no locked run); a name doesn't. `--light` no longer needs a times file; the times only order the binaries.
+- **A complete run replaces the times** (no option before `--` but `--workspace`, no test argument): the file holds one line per binary that ran, so a removed binary leaves it (95 lines for 55 binaries before). A partial run still merges its own lines under the lock, so it never drops the others'.
 
 ## A type that requires a method is a constraint only (architect, wave L, 2026-12-10; decided by Fable)
 

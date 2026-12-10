@@ -1,5 +1,7 @@
--- a write through a `use` of a reference parameter that designates nothing:
--- accepted, Bun throws a TypeError, native writes to a null address
+-- refused: REF022
+-- a lookup that may find nothing, given to a `mutates` reference parameter:
+-- accepted until absent-reference-argument (Bun threw a TypeError, native wrote
+-- to a null address); refused since, as a write through it is
 function replace = (values: Array<Integer?>, target: Integer? in values, value: Integer?) mutates target => {
 	use destination = target
 	destination = value

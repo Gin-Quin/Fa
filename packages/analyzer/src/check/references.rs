@@ -2752,7 +2752,9 @@ impl Walker<'_> {
 	/// reported.
 	pub(crate) fn report_absent_designation(&mut self, target: NodeId) -> bool {
 		let Some(symbol) = self.written_reference(target) else {
-			return false;
+			// a lookup given itself: `replace(counts, counts.get(5), 7)`
+			let origin = self.evaluated_origins(target).absent;
+			return origin.is_some_and(|origin| self.report_absent(target, origin, None));
 		};
 		let Some(state) = self.body.flow.ref_state(symbol) else {
 			return false;
@@ -2771,16 +2773,22 @@ impl Walker<'_> {
 			self.body.flow.set_ref_state(symbol, present);
 			return false;
 		};
-		// an optional argument already refused by its parameter's type
-		if self.refused_at(target) {
-			return true;
-		}
 		let name = self
 			.s
 			.types
 			.syms
 			.resolve(self.a.symbols.symbol(symbol).name)
 			.to_string();
+		self.report_absent(target, origin, Some(name))
+	}
+
+	/// Reports `REF022` at `target`, which may designate nothing since
+	/// `origin`; `name`: the reference written through, `None` for a lookup.
+	fn report_absent(&mut self, target: NodeId, origin: NodeId, name: Option<String>) -> bool {
+		// an optional argument already refused by its parameter's type
+		if self.refused_at(target) {
+			return true;
+		}
 		let why = if matches!(self.view(self.strip_groups(origin)), View::None) {
 			format!("it was set to `none` on line {}", self.line_of(origin))
 		} else {
@@ -2790,9 +2798,15 @@ impl Walker<'_> {
 				self.when_nothing_found(origin)
 			)
 		};
-		let message = format!(
-			"`{name}` may designate nothing ({why}): check it first: `if {name} is not none {{ … }}`"
-		);
+		let message = match name {
+			Some(name) => format!(
+				"`{name}` may designate nothing ({why}): check it first: `if {name} is not none {{ … }}`"
+			),
+			None => format!(
+				"{why}: bind it and check it first: `use found = {}`, then `if found is not none {{ … }}`",
+				self.tree.text(target.index())
+			),
+		};
 		let diagnostic = self.diagnostic(&REF022, target, message);
 		self.report_flow(diagnostic);
 		true

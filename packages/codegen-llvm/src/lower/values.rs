@@ -449,6 +449,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				// a union of literals of one kind (`0 | 1`, `"a" | "b"`), with `none` or not
 				let items = types.list_items(list);
 				let mut common: Option<Repr> = None;
+				let first = items.iter().find(|&&item| item != TypeId::NONE);
+				let kind = first.map(|&item| types.runtime_kind(item));
 				for &item in items.iter().filter(|&&item| item != TypeId::NONE) {
 					let mut repr = self.repr_of(item, node)?;
 					// Some pointer-backed aliases have no optional scalar layout.
@@ -462,6 +464,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					}
 					common = Some(match (common, repr) {
 						(None, repr) => repr,
+						// members of two runtime kinds (`Integer | Int64`): a box
+						_ if Some(types.runtime_kind(item)) != kind => Repr::Union,
 						(Some(Repr::Int(a)), Repr::Int(b)) => Repr::Int(a.common(b)),
 						(Some(a), b) if a == b => a,
 						// members of different kinds: a box

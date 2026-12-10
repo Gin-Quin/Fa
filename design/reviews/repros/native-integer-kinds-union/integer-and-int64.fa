@@ -1,0 +1,9 @@
+-- Pre-existing: `fa check` warns that both tests are always true; every
+-- engine prints `0 true false`, `1 false true` (natively since
+-- native-integer-kinds-union).
+function pick = (step: Integer): Integer | Int64 => if step == 0 { 5 } else { Int64(9) }
+
+for step in 0..2 {
+	let value = pick(step)
+	console.log(step, value is Integer, value is Int64)
+}

@@ -416,7 +416,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 						lowered = self.give_task(lowered, *argument)?;
 					} else if taken && repr == Repr::Union {
 						lowered = self.fresh(self.take(lowered, Some(*argument))?);
-					} else if let Some(lent) = self.lend_box(lowered, repr)? {
+					} else if let Some(lent) = self.lend_box(lowered, repr, argument.index())? {
 						lowered = lent;
 					}
 					let lowered =
@@ -1793,7 +1793,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 						continue;
 					}
 					// converted as a borrowed argument is (`lend_box`, `convert_argument`)
-					let lowered = match self.lend_box(lowered, item)? {
+					let lowered = match self.lend_box(lowered, item, value.index())? {
 						Some(lent) => lent,
 						None => self.convert(lowered, item, value.index())?,
 					};

@@ -1,0 +1,64 @@
+-- design/decisions.md, "native-started-union-argument": a started call
+-- changing a union argument changes the starter's place, directly, through
+-- a function value, kept, moved or dropped before its first turn
+type Lists = { text: Array<Integer>, other: Array<Integer> }
+type Point = { x: Integer }
+type Bump = async (item: Lists | Point) => Integer mutates item
+
+async function bump = (item: Lists | Point): Integer mutates item => {
+	if item is Lists {
+		item.text = [1, 2]
+	}
+	await Task.yield()
+	if item is Lists {
+		item.other = [3, 4, 5]
+	}
+	3
+}
+
+function show = (label: String, total: Integer, item: Lists | Point) => {
+	if item is Lists {
+		console.log(label, total, item.text.length, item.other.length)
+	}
+}
+
+export async function = () => {
+	mutable plain: Lists | Point = Lists { text = [], other = [] }
+	let task = start bump(plain)
+	show("plain", await task, plain)
+	mutable optional: Lists | Point | none = Lists { text = [], other = [] }
+	if optional != none {
+		let started = start bump(optional)
+		let total = await started
+		if optional is Lists {
+			console.log("optional", total, optional.text.length, optional.other.length)
+		}
+	}
+	mutable called: Lists | Point = Lists { text = [], other = [] }
+	let callback: Bump = bump
+	let fromValue = start callback(called)
+	show("value", await fromValue, called)
+	mutable kept: Lists | Point = Lists { text = [], other = [] }
+	let later = start bump(kept)
+	console.log("started")
+	show("kept", await later, kept)
+	mutable moved: Lists | Point = Lists { text = [], other = [] }
+	let first = start bump(moved)
+	let other = first
+	show("moved", await other, moved)
+	mutable dropped: Lists | Point = Lists { text = [], other = [] }
+	do {
+		let _dropped = start bump(dropped)
+	}
+	show("dropped", 0, dropped)
+	mutable awaited: Lists | Point = Lists { text = [], other = [] }
+	show("awaited", await bump(awaited), awaited)
+}
+-- prints: plain 3 2 3
+-- prints: optional 3 2 3
+-- prints: value 3 2 3
+-- prints: started
+-- prints: kept 3 2 3
+-- prints: moved 3 2 3
+-- prints: dropped 0 0 0
+-- prints: awaited 3 2 3

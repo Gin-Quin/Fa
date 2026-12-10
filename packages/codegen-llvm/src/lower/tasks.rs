@@ -940,7 +940,9 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		// started task reads its own copy of the block
 		let boxes: Vec<(Slot<'ctx>, bool)> = params
 			.iter()
-			.filter(|param| !self.is_moved_parameter(param.symbol))
+			.zip(by_pointer)
+			.filter(|(param, by_pointer)| !**by_pointer && !self.is_moved_parameter(param.symbol))
+			.map(|(param, _)| param)
 			.filter_map(|param| Some((param, *self.slots.get(&param.symbol)?)))
 			.filter(|(param, slot)| holds_block(param.variadic, slot.repr))
 			.map(|(param, slot)| (slot, param.default.is_some()))

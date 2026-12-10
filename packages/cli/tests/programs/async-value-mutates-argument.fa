@@ -1,0 +1,42 @@
+-- A value given to a `mutates` parameter of an async function called through
+-- a function value: the callee changes the caller's value, before and after
+-- its own wait, awaited or started, a `mutable` or a `state` value
+type Callback = async (items: Array<String>) => Integer mutates items
+async function later = (items: Array<String>): Integer mutates items => {
+	items.push("b")
+	await Task.yield()
+	items.push("c")
+	items.length
+}
+async function awaited = (callback: Callback) => {
+	mutable names = ["a"]
+	let length = await callback(names)
+	console.log("awaited {length} {names.length} {names.join("")}")
+}
+async function started = (callback: Callback) => {
+	mutable names = ["a"]
+	let task = start callback(names)
+	let length = await task
+	console.log("started {length} {names.length} {names.join("")}")
+}
+async function reactive = (callback: Callback) => {
+	state names = ["a"]
+	let length = await callback(names)
+	console.log("state {length} {names.length}")
+}
+export async function = () => {
+	await awaited(later)
+	await started(later)
+	await reactive(later)
+	await reactive(async (items) mutates items => {
+		items.push("d")
+		items.length
+	})
+	console.log("end")
+}
+
+-- prints: awaited 3 3 abc
+-- prints: started 3 3 abc
+-- prints: state 3 3
+-- prints: state 2 2
+-- prints: end

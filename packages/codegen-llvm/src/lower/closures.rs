@@ -918,6 +918,13 @@ impl<'ctx> Lowering<'_, 'ctx> {
 
 	/// The thunk of a function declaration used as a value: the indirect
 	/// call convention, whose environment it ignores.
+	/// A parameter `function` changes that a function value gives by value
+	/// (`indirect_type`): its thunks give it a slot of their own.
+	pub(crate) fn thunk_slot(&self, function: &super::Function<'ctx>, at: usize) -> bool {
+		function.by_pointer[at]
+			&& !self.signature_borrows(function.info.ty, at, function.params[at].0)
+	}
+
 	pub(crate) fn thunk_of(
 		&mut self,
 		function: &super::Function<'ctx>,
@@ -930,7 +937,6 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let target_type = target.get_type();
 		let target_parameters = target_type.get_param_types();
 		let params = function.params.clone();
-		let by_pointer = function.by_pointer.clone();
 		// the caller's storage for the result comes first, as in the target
 		// (`return_destinations.rs`, `collection_storage.rs`)
 		let return_parameters =
@@ -972,7 +978,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			.collect();
 		for (index, (repr, has_default)) in params.iter().enumerate() {
 			let argument = given.next().expect("an argument");
-			if by_pointer[index] && !self.signature_borrows(function.info.ty, index, *repr) {
+			if self.thunk_slot(function, index) {
 				// a parameter the target changes: a copy of the value
 				let slot = builder.build_alloca(self.llvm_type(*repr), "argument")?;
 				builder.build_store(slot, argument)?;

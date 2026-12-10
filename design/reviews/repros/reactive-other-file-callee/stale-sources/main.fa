@@ -1,0 +1,15 @@
+-- natively a plain call of another file's function that receives its
+-- parameters' sources (`Bag.add`: its own file gives it a `state` value)
+-- reads the sources the last caller of another reactive callee left:
+-- the `watch` block runs again though `shown` didn't change.
+-- Bun: watch 1 / watch 2 / 1 1; native: watch 1 / watch 2 / watch 2 / 1 1
+function local = (bag: Bag): Void mutates bag => bag.items.push(1)
+
+state shown = Bag { items = [1] }
+watch { console.log("watch {shown.items.length}") }
+local(shown)
+await Task.yield()
+mutable plain = Bag { items = [] }
+plain.add(2)
+await Task.yield()
+console.log("{plain.items.length} {Bag.selfTest()}")

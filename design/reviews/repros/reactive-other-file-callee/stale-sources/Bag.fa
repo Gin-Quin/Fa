@@ -1,0 +1,11 @@
+export type = {
+	items: Array<Integer>
+
+	function add = (self, extra: Integer): Void mutates self => self.items.push(extra)
+
+	function selfTest = (): Integer => {
+		state bag = Bag { items = [] }
+		bag.add(1)
+		bag.items.length
+	}
+}

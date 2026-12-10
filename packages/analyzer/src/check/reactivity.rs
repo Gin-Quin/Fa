@@ -440,14 +440,13 @@ impl Walker<'_> {
 		// a program without reactivity needs nothing (found by the scans of
 		// its files, scan.rs); a file of a program with reactivity that
 		// declares none still instruments what it writes and reads of the
-		// sources of objects (relation sides, `state` fields), which its
-		// functions may be given by other files
+		// sources of objects (relation sides, `state` fields) and of its
+		// parameters, which other files may give it
 		let declares = self.s.source_file(self.file).scan.has_reactivity;
 		if !declares && !self.s.program_has_reactivity() {
 			return;
 		}
 		let mut pass = Pass {
-			objects_only: !declares,
 			summaries: FxHashMap::default(),
 			in_progress: FxHashSet::default(),
 			derived: Vec::new(),
@@ -962,10 +961,6 @@ struct Chain {
 
 /// The state of the pass.
 struct Pass {
-	/// The file declares no reactivity: only the sources of objects
-	/// (relation sides, `state` fields) are instrumented, not its
-	/// parameters (no reactive instances).
-	objects_only: bool,
 	summaries: FxHashMap<NodeId, Summary>,
 	in_progress: FxHashSet<NodeId>,
 	/// The derived declarations met, with their value and the function
@@ -1364,20 +1359,8 @@ impl Pass {
 				let mut places: Vec<Option<ReactivePlace>> = Vec::new();
 				for (index, argument) in info.arguments.iter().enumerate() {
 					let param = summary.params.get(index).copied();
-					let chain = match argument {
-						Argument::Given(value) => {
-							self.argument_chain(w, *value, declaration, param, cx)
-						}
-						Argument::Receiver(access) => match w.view(*access) {
-							View::Access { target, members } if !members.is_empty() => self
-								.chain_members(w, *access, target, members.len() - 1, cx)
-								.filter(|_| {
-									param.is_some_and(|param| !is_copied(w, declaration, param))
-								}),
-							_ => None,
-						},
-						_ => None,
-					};
+					let passed = param.is_some_and(|param| !is_copied(w, declaration, param));
+					let chain = self.argument_chain(w, argument, passed, cx);
 					let Some(chain) = chain else {
 						places.push(None);
 						match argument {
@@ -1438,8 +1421,50 @@ impl Pass {
 			Callee::Value | Callee::Conversion(_) | Callee::Member(_) => {
 				self.visit(w, callee, cx, effects);
 				self.visit_arguments(w, &info.arguments, cx, effects);
+				if let Some(places) = self.external_places(w, callee, &info.arguments, cx) {
+					w.a.reactive_args.insert(n, places);
+				}
 			}
 		}
+	}
+
+	/// A call of a function of another file (not variadic): the place of each
+	/// argument given to a parameter its type says it `mutates` (the receiver
+	/// first). Its module exports the instance receiving them (D24).
+	fn external_places(
+		&mut self,
+		w: &mut Walker<'_>,
+		callee: NodeId,
+		arguments: &[Argument],
+		cx: VisitCx,
+	) -> Option<Vec<Option<ReactivePlace>>> {
+		let named = match w.view(callee) {
+			View::Access { members, .. } => members.last()?,
+			_ => callee,
+		};
+		let (module, declaration) = w.s.external_node(w.a.resolution(named))?;
+		let params = w.s.interface(module)?.parameters.get(&declaration)?.len();
+		let TypeKind::Function(sig) = w.s.types.kind(w.type_of(callee)) else {
+			return None;
+		};
+		let sig = w.s.types.sig(sig);
+		if w.s
+			.types
+			.params(sig.params)
+			.iter()
+			.any(|param| param.variadic)
+		{
+			return None;
+		}
+		let mut places = Vec::with_capacity(arguments.len());
+		for (index, argument) in arguments.iter().enumerate() {
+			let passed = params == arguments.len() && w.s.types.param_mutated(sig, index);
+			places.push(
+				self.argument_chain(w, argument, passed, cx)
+					.and_then(|chain| chain.place),
+			);
+		}
+		places.iter().any(Option::is_some).then_some(places)
 	}
 
 	/// The arguments of a call, read as values.
@@ -1463,21 +1488,26 @@ impl Pass {
 		}
 	}
 
-	/// The chain of an argument given to a parameter of `function` that
-	/// receives its place (`is_copied`): `None` for a value that is copied.
+	/// The chain of an argument (or receiver) given to a parameter that
+	/// receives its place (`passed`, not `is_copied`): `None` otherwise.
 	fn argument_chain(
 		&mut self,
 		w: &mut Walker<'_>,
-		value: NodeId,
-		function: NodeId,
-		param: Option<SymbolId>,
+		argument: &Argument,
+		passed: bool,
 		cx: VisitCx,
 	) -> Option<Chain> {
-		let param = param?;
-		if is_copied(w, function, param) {
-			return None;
-		}
-		let chain = self.chain(w, value, cx)?;
+		let chain = match argument {
+			_ if !passed => return None,
+			Argument::Given(value) => self.chain(w, *value, cx)?,
+			Argument::Receiver(access) => match w.view(*access) {
+				View::Access { target, members } if !members.is_empty() => {
+					self.chain_members(w, *access, target, members.len() - 1, cx)?
+				}
+				_ => return None,
+			},
+			_ => return None,
+		};
 		// a derived value is passed as its value
 		match chain.path.root {
 			SRoot::Symbol(symbol) if w.a.symbols.symbol(symbol).kind == SymbolKind::Derived => None,
@@ -1625,11 +1655,10 @@ impl Pass {
 		let root = match w.a.symbols.symbol(symbol).kind {
 			SymbolKind::Reactive => ReactiveRoot::Value(symbol),
 			SymbolKind::Parameter { .. } | SymbolKind::SelfParameter
-				if !self.objects_only
-					&& cx
-						.function
-						.and_then(|function| param_function(w, function, symbol))
-						.is_some_and(|function| !is_copied(w, function, symbol)) =>
+				if cx
+					.function
+					.and_then(|function| param_function(w, function, symbol))
+					.is_some_and(|function| !is_copied(w, function, symbol)) =>
 			{
 				ReactiveRoot::Param(symbol)
 			}

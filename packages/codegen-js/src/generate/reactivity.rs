@@ -40,16 +40,29 @@ impl Generator<'_> {
 	// ── sources ──────────────────────────────────────────────────────────
 
 	/// The functions of this file that get a reactive instance (D24): the
-	/// callees of the calls that give them a reactive place.
+	/// callees of the calls that give them a reactive place, and the
+	/// exported ones with a `mutates` parameter, which another module's
+	/// calls may give one (`name$r`, modules.rs).
 	pub(crate) fn find_reactive_instances(&mut self) {
 		let mut instances = HashSet::new();
-		for call in self.analysis.reactive_args.keys() {
-			let Some(info) = self.analysis.call(*call) else {
-				continue;
-			};
-			let Callee::Function(declaration) = info.callee else {
-				continue;
-			};
+		let called = self.analysis.reactive_args.keys().filter_map(|call| {
+			match self.analysis.call(*call)?.callee {
+				Callee::Function(declaration) => Some(declaration),
+				_ => None,
+			}
+		});
+		let exported = self
+			.program
+			.into_iter()
+			.flat_map(|program| program.exports.keys());
+		let exported = exported.copied().filter(|&declaration| {
+			let sig = self
+				.analysis
+				.function(declaration)
+				.and_then(|function| function.sig);
+			sig.is_some_and(|sig| !self.types.effects(self.types.sig(sig).effects).0.is_empty())
+		});
+		for declaration in called.chain(exported) {
 			let plain = matches!(
 				self.view(declaration),
 				View::Function { .. } | View::ExportFunction { .. }
@@ -313,14 +326,14 @@ impl Generator<'_> {
 	/// for a call of its plain instance.
 	pub(crate) fn reactive_call_sources(&mut self, call: NodeId) -> Option<Vec<String>> {
 		let places = self.analysis.reactive_args.get(&call)?.clone();
-		let declaration = match self.analysis.call(call)?.callee {
-			Callee::Function(declaration) => declaration,
+		// a function of another module: one place per parameter (the analyzer's)
+		let count = match self.analysis.call(call)?.callee {
+			Callee::Function(declaration) if self.reactive_instances.contains(&declaration) => {
+				self.analysis.function(declaration)?.params.len()
+			}
+			Callee::Value => places.len(),
 			_ => return None,
 		};
-		if !self.reactive_instances.contains(&declaration) {
-			return None;
-		}
-		let count = self.analysis.function(declaration)?.params.len();
 		let mut sources = Vec::with_capacity(count);
 		for index in 0..count {
 			let source = match places.get(index).cloned().flatten() {
@@ -349,8 +362,22 @@ impl Generator<'_> {
 				.call(call)
 				.is_some_and(|info| match info.callee {
 					Callee::Function(declaration) => self.reactive_instances.contains(&declaration),
+					Callee::Value => true,
 					_ => false,
 				})
+	}
+
+	/// The reactive instance of a function of another module that doesn't
+	/// suspend (`name$r`; `finish_call_of` takes the instances of one that
+	/// may suspend).
+	pub(crate) fn external_reactive_instance(&mut self, callee: NodeId, function: Expr) -> Expr {
+		match self.external_of_callee(callee) {
+			Some(external) if self.external_suspending(callee).is_none() => Expr::name(
+				self.import(&external.path, &format!("{}$r", external.export)),
+				true,
+			),
+			_ => function,
+		}
 	}
 
 	/// The name of a function's reactive instance.

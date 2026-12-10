@@ -2,6 +2,7 @@
 //! from collection stability, ownership and escape rules, independently of codegen.
 use std::collections::BTreeSet;
 use std::fs;
+use std::path::Path;
 use std::process::Command;
 use std::sync::Arc;
 
@@ -50,11 +51,6 @@ impl Row {
 		(self.0[1] != 0 || self.indexed() || self.map())
 			&& (self.0[3] != 1 || self.indexed() || self.map())
 	}
-	fn pairs(self) -> Vec<(usize, u8, usize, u8)> {
-		(0..6)
-			.flat_map(|a| ((a + 1)..6).map(move |b| (a, self.0[a], b, self.0[b])))
-			.collect()
-	}
 	/// The result is a copy of the referent taken before the action: a `let`
 	/// snapshot, or an escaping closure capturing an Integer referent, which
 	/// copies it where it is created (decided by Fable, 2026-12-02).
@@ -86,22 +82,41 @@ impl Row {
 }
 
 fn rows(full: bool) -> Vec<Row> {
+	pairwise(
+		SIZES,
+		|row| Row(row).feasible(),
+		if full { usize::MAX } else { 36 },
+	)
+	.into_iter()
+	.map(Row)
+	.collect()
+}
+
+/// The rows of a constrained pairwise covering array of the dimensions of
+/// `sizes`, greedily chosen from the feasible rows in a fixed shuffled order:
+/// the first `limit`, or all of them (then every feasible pair is covered).
+pub(super) fn pairwise<const N: usize>(
+	sizes: [u8; N],
+	feasible: impl Fn([u8; N]) -> bool,
+	limit: usize,
+) -> Vec<[u8; N]> {
+	let pairs = |row: [u8; N]| -> Vec<(usize, u8, usize, u8)> {
+		(0..N)
+			.flat_map(|a| ((a + 1)..N).map(move |b| (a, row[a], b, row[b])))
+			.collect()
+	};
 	let mut candidates = Vec::new();
-	for k in 0..SIZES[0] {
-		for o in 0..SIZES[1] {
-			for t in 0..SIZES[2] {
-				for a in 0..SIZES[3] {
-					for v in 0..2 {
-						for w in 0..2 {
-							let row = Row([k, o, t, a, v, w]);
-							if row.feasible() {
-								candidates.push(row);
-							}
-						}
-					}
-				}
-			}
+	let mut row = [0; N];
+	loop {
+		if feasible(row) {
+			candidates.push(row);
 		}
+		// the next row in lexicographic order, the last dimension fastest
+		let Some(last) = (0..N).rev().find(|&d| row[d] + 1 < sizes[d]) else {
+			break;
+		};
+		row[last] += 1;
+		row[last + 1..].fill(0);
 	}
 	// Fixed xorshift shuffle avoids systematic bias toward the first options.
 	let mut seed = 0x6a09e667f3bcc909_u64;
@@ -111,28 +126,22 @@ fn rows(full: bool) -> Vec<Row> {
 		seed ^= seed << 17;
 		candidates.swap(i, seed as usize % (i + 1));
 	}
-	let mut uncovered: BTreeSet<_> = candidates.iter().flat_map(|row| row.pairs()).collect();
+	let mut uncovered: BTreeSet<_> = candidates.iter().flat_map(|&row| pairs(row)).collect();
 	let mut chosen = Vec::new();
-	while !uncovered.is_empty() {
+	while !uncovered.is_empty() && chosen.len() < limit {
 		let row = *candidates
 			.iter()
-			.max_by_key(|row| {
-				row.pairs()
+			.max_by_key(|&&row| {
+				pairs(row)
 					.iter()
 					.filter(|pair| uncovered.contains(pair))
 					.count()
 			})
 			.unwrap();
-		for pair in row.pairs() {
+		for pair in pairs(row) {
 			uncovered.remove(&pair);
 		}
 		chosen.push(row);
-		if !full && chosen.len() == 36 {
-			break;
-		}
-	}
-	if full {
-		assert!(uncovered.is_empty());
 	}
 	chosen
 }
@@ -651,83 +660,101 @@ fn generated_reference_matrix() {
 		}
 		let path = scratch.join(format!("batch-{batch}.fa"));
 		fs::write(&path, &text).unwrap();
-		for target in ["bun", "node", "web"] {
-			let expected = Expected {
-				stdout: lines.clone(),
-				target,
-				..Expected::default()
-			};
-			let outcome = run(
-				&path,
-				&expected,
-				&scratch,
-				10000
-					+ batch * 10
-					+ match target {
-						"bun" => 0,
-						"node" => 1,
-						_ => 2,
-					},
-			);
-			assert_eq!(outcome.exit, 0, "{target}: {outcome:?}; {}", path.display());
+		for (target, outcome) in engines(&path, &text, &scratch, 10000 + batch * 10) {
+			let stdout =
+				outcome.unwrap_or_else(|failure| panic!("{target}: {failure}; {}", path.display()));
 			assert_eq!(
-				outcome.stdout.lines().collect::<Vec<_>>(),
+				stdout.lines().collect::<Vec<_>>(),
 				lines,
 				"{target}: {}",
 				path.display()
 			);
 		}
-		// Native compilation includes the allocator's leak check. The ordinary
-		// LLVM-unavailable configuration keeps the JavaScript/evaluator tier.
-		for target in [
-			fa_codegen_llvm::Target::Native,
-			fa_codegen_llvm::Target::Wasm,
-			fa_codegen_llvm::Target::NativeFreestanding,
-		] {
-			let mut session = Session::new();
-			session.set_target(target.analysis_target());
-			let file = session.set_source("main", Arc::from(text.as_str()));
-			session.analyze_file(file);
-			let options = fa_codegen_llvm::Options {
-				leak_check: true,
-				object_cache: Some(std::path::Path::new(concat!(
-					env!("CARGO_TARGET_TMPDIR"),
-					"/fa-objects"
-				))),
-				..Default::default()
-			};
-			let artifact = match fa_codegen_llvm::compile(
-				&session,
-				file,
-				&path.display().to_string(),
-				target,
-				&options,
-				&scratch.join(format!("batch-{batch}-{target:?}")),
-			) {
-				Ok(a) => a,
-				Err(fa_codegen_llvm::Error::Unavailable) => break,
-				Err(e) => panic!("{target:?}: {e}; {}", path.display()),
-			};
-			let mut command = if let Some(loader) = artifact.loader {
-				let mut c = Command::new(
-					std::env::var_os("HOME")
-						.map(std::path::PathBuf::from)
-						.unwrap()
-						.join(".local/bin/node"),
-				);
-				c.arg(loader);
-				c
-			} else {
-				Command::new(artifact.output)
-			};
-			let outcome = execute(&mut command, &scratch, &format!("batch-{batch}-{target:?}"));
-			assert_eq!(outcome.exit, 0, "{target:?}: {outcome:?}");
-			assert_eq!(
-				outcome.stdout.lines().collect::<Vec<_>>(),
-				lines,
-				"{target:?}: {}",
-				path.display()
-			);
-		}
 	}
+}
+
+/// Runs the program `text`, written at `path`, on Bun, Node and web, then,
+/// when LLVM is built in, natively with the allocator's leak check, on wasm
+/// and natively freestanding: the standard output of each, or its failure.
+pub(super) fn engines(
+	path: &Path,
+	text: &str,
+	scratch: &Path,
+	index: usize,
+) -> Vec<(&'static str, Result<String, String>)> {
+	let mut outcomes = Vec::new();
+	for (offset, target) in ["bun", "node", "web"].into_iter().enumerate() {
+		let expected = Expected {
+			target,
+			..Expected::default()
+		};
+		let outcome = run(path, &expected, scratch, index + offset);
+		outcomes.push((
+			target,
+			if outcome.exit == 0 {
+				Ok(outcome.stdout)
+			} else {
+				Err(format!("{outcome:?}"))
+			},
+		));
+	}
+	// The ordinary LLVM-unavailable configuration keeps the JavaScript tier.
+	for (target, name) in [
+		(fa_codegen_llvm::Target::Native, "native"),
+		(fa_codegen_llvm::Target::Wasm, "wasm"),
+		(
+			fa_codegen_llvm::Target::NativeFreestanding,
+			"native-freestanding",
+		),
+	] {
+		let mut session = Session::new();
+		session.set_target(target.analysis_target());
+		let file = session.set_source("main", Arc::from(text));
+		session.analyze_file(file);
+		let options = fa_codegen_llvm::Options {
+			leak_check: true,
+			object_cache: Some(Path::new(concat!(
+				env!("CARGO_TARGET_TMPDIR"),
+				"/fa-objects"
+			))),
+			..Default::default()
+		};
+		let artifact = match fa_codegen_llvm::compile(
+			&session,
+			file,
+			&path.display().to_string(),
+			target,
+			&options,
+			&scratch.join(format!("{index}-{name}")),
+		) {
+			Ok(artifact) => artifact,
+			Err(fa_codegen_llvm::Error::Unavailable) => break,
+			Err(error) => {
+				outcomes.push((name, Err(error.to_string())));
+				continue;
+			}
+		};
+		let mut command = if let Some(loader) = artifact.loader {
+			let mut command = Command::new(
+				std::env::var_os("HOME")
+					.map(std::path::PathBuf::from)
+					.unwrap()
+					.join(".local/bin/node"),
+			);
+			command.arg(loader);
+			command
+		} else {
+			Command::new(artifact.output)
+		};
+		let outcome = execute(&mut command, scratch, &format!("{index}-{name}"));
+		outcomes.push((
+			name,
+			if outcome.exit == 0 {
+				Ok(outcome.stdout)
+			} else {
+				Err(format!("{outcome:?}"))
+			},
+		));
+	}
+	outcomes
 }

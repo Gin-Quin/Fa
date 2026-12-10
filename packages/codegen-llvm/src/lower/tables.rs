@@ -1365,7 +1365,9 @@ impl<'ctx> Lowering<'_, 'ctx> {
 
 	/// The entry of a key, appended with a zero value when absent (an
 	/// assignment `map[key] = value`, `getOrInsert`): the key is copied only
-	/// when it is added.
+	/// when it is added; the value given to `getOrInsert`, owned once, is
+	/// stored when the key is added, else dropped. With whether the key was
+	/// there.
 	fn table_entry_for(
 		&mut self,
 		pointer: PointerValue<'ctx>,
@@ -1373,7 +1375,13 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		key: Val<'ctx>,
 		initial: Option<(Val<'ctx>, NodeId)>,
 		node: NodeId,
-	) -> Result<PointerValue<'ctx>, Error> {
+	) -> Result<(PointerValue<'ctx>, IntValue<'ctx>), Error> {
+		let value = match (initial, table.value) {
+			(Some((value, value_node)), Some(repr)) => {
+				Some(self.owned_as(value, repr, Some(value_node))?)
+			}
+			_ => None,
+		};
 		let (position, hash) = self.table_find(pointer, table, key, node)?;
 		let found = self.builder.build_int_compare(
 			IntPredicate::SGE,
@@ -1390,26 +1398,21 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		self.builder.position_at_end(present);
 		let entry = self.entry_at(pointer, table, position)?;
 		self.builder.build_store(result, entry)?;
+		if let Some(value) = value {
+			self.emit_drop(value)?;
+		}
 		self.builder.build_unconditional_branch(end)?;
 		self.builder.position_at_end(absent);
 		let mark = self.mark();
 		let key = self.convert(key, table.key, node.index())?;
 		let key = self.emit_copy(key)?;
-		let value = match (initial, table.value) {
-			(Some((value, value_node)), Some(repr)) => {
-				Some(self.owned_as(value, repr, Some(value_node))?)
-			}
-			_ => None,
-		};
 		let entry = self.table_append(pointer, table, hash, key, value, Some(position))?;
 		self.end_statement(mark, None)?;
 		self.builder.build_store(result, entry)?;
 		self.builder.build_unconditional_branch(end)?;
 		self.builder.position_at_end(end);
-		Ok(self
-			.builder
-			.build_load(self.pointer_type(), result, "")?
-			.into_pointer_value())
+		let entry = self.builder.build_load(self.pointer_type(), result, "")?;
+		Ok((entry.into_pointer_value(), found))
 	}
 
 	/// Drops the key and value of a live entry, and kills it: `indexed` when
@@ -1672,21 +1675,23 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	}
 
 	/// The place `map[key]`: the value of its entry, added with a zero value
-	/// (dropped as nothing) when absent. A step below the last one of a
+	/// when absent, with whether the key was there (a zero value isn't
+	/// dropped: it may be a resource's). A step below the last one of a
 	/// target is a read (`INDEX_CHECK`): absent, it fails as `map[key]` does.
 	pub(crate) fn table_place(
 		&mut self,
 		node: NodeId,
 		map: Val<'ctx>,
 		key: Val<'ctx>,
-	) -> Result<Slot<'ctx>, Error> {
+	) -> Result<(Slot<'ctx>, IntValue<'ctx>), Error> {
 		if self.flags(node).contains(NodeFlags::INDEX_CHECK) {
-			return self.table_index(node, map, key);
+			let present = self.context.bool_type().const_all_ones();
+			return Ok((self.table_index(node, map, key)?, present));
 		}
 		let table = self.table_of(map.repr)?;
 		let pointer = map.value.expect("a map").into_pointer_value();
-		let entry = self.table_entry_for(pointer, table, key, None, node)?;
-		self.entry_slot(entry, table, true)
+		let (entry, found) = self.table_entry_for(pointer, table, key, None, node)?;
+		Ok((self.entry_slot(entry, table, true)?, found))
 	}
 
 	/// `map.getOrInsert(key, value)` as a place (`use count = …`).
@@ -1711,7 +1716,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let value = self.expr(*value_node)?;
 		let table = self.table_of(map.repr)?;
 		let pointer = map.value.expect("a map").into_pointer_value();
-		let entry = self.table_entry_for(pointer, table, key, Some((value, *value_node)), node)?;
+		let (entry, _) =
+			self.table_entry_for(pointer, table, key, Some((value, *value_node)), node)?;
 		self.entry_slot(entry, table, true)
 	}
 
@@ -2246,7 +2252,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				self.load(result)
 			}
 			("getOrInsert", [key, value]) => {
-				let entry =
+				let (entry, _) =
 					self.table_entry_for(pointer, table, *key, Some((*value, nodes[1])), node)?;
 				let slot = self.entry_slot(entry, table, true)?;
 				self.load(slot)

@@ -940,3 +940,6 @@ fn analyzer_cases_print_what_they_say() {
 
 #[path = "programs/reference_matrix.rs"]
 mod reference_matrix;
+
+#[path = "programs/call_matrix.rs"]
+mod call_matrix;

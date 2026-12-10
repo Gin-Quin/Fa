@@ -3307,9 +3307,12 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 		if value_lowered.repr == Repr::Never {
 			return Ok(Val::never());
 		}
-		let slot = match place {
-			AssignedPlace::Slot(slot) => slot,
-			AssignedPlace::Entry(node, map, key) => self.table_place(node, map, key)?,
+		let (slot, found) = match place {
+			AssignedPlace::Slot(slot) => (slot, None),
+			AssignedPlace::Entry(node, map, key) => {
+				let (slot, found) = self.table_place(node, map, key)?;
+				(slot, Some(found))
+			}
 			AssignedPlace::RangeBound(range, bound) => {
 				self.assign_range_bound(range, bound, value_lowered, target)?;
 				return Ok(Val::void());
@@ -3356,8 +3359,22 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 			return Ok(Val::void());
 		}
 		let value_lowered = self.owned_as(value_lowered, slot.repr, Some(value))?;
-		// the value it replaces is dropped (but what moved out of it)
-		let flags = self.drop_replaced(target, slot)?;
+		// the value it replaces is dropped (but what moved out of it); a key
+		// the assignment adds replaces nothing
+		let flags = match found {
+			None => self.drop_replaced(target, slot)?,
+			Some(found) => {
+				let replaced = self.append_block("replaced");
+				let stored = self.append_block("stored");
+				self.builder
+					.build_conditional_branch(found, replaced, stored)?;
+				self.builder.position_at_end(replaced);
+				let flags = self.drop_replaced(target, slot)?;
+				self.builder.build_unconditional_branch(stored)?;
+				self.builder.position_at_end(stored);
+				flags
+			}
+		};
 		if slot.repr == Repr::Str {
 			let source = self.string_snapshot(value_lowered)?;
 			self.call_runtime(

@@ -67,11 +67,42 @@ function looped = () => {
 	for callback in callbacks { console.log("loop {callback()}") }
 	console.log("loop {read()}")
 }
+-- a default argument, an escaping function nested in one, a composite (review 1)
+function defaults = () => {
+	mutable value = 1
+	function read = (): Integer => value
+	function withDefault = (extra: Integer = read()): Integer => extra + read()
+	let _holder = { call = withDefault }
+	value = 5
+	console.log("defaults {withDefault()} {read()}")
+}
+function nested = () => {
+	mutable value = 1
+	function read = (): Integer => value
+	let outer = { call = () => {
+		let inner = { call = () => read() * 100 }
+		inner
+	} }
+	value = 2
+	let made = outer.call()
+	value = 3
+	console.log("nested {made.call()} {read()}")
+}
+function composite = () => {
+	mutable list = [1]
+	function size = (): Integer => list.length
+	let holder = { call = () => "size {size()} {list.length}" }
+	list.push(2)
+	console.log(holder.call())
+}
 await escaping()
 lambda()
 shapes()
 console.log("make {make().call()}")
 looped()
+defaults()
+nested()
+composite()
 -- prints: holder e1 1
 -- prints: through lambda 20
 -- prints: through lambda 30
@@ -81,3 +112,6 @@ looped()
 -- prints: loop 11
 -- prints: loop 22
 -- prints: loop 100
+-- prints: defaults 2 5
+-- prints: nested 100 3
+-- prints: size 1 1

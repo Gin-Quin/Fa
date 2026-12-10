@@ -1219,7 +1219,9 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				slot = self.adapter_parameter(slot)?;
 			}
 			arguments.push(self.load(slot)?);
-			places.push((from_params.get(position) == Some(repr)).then_some(slot.pointer));
+			// an instance's parameter may name the same type by another id
+			let same = |from: &Repr| from == repr || self.same_layout(*from, *repr);
+			places.push(from_params.get(position).is_some_and(same).then_some(slot.pointer));
 		}
 		if asynchronous {
 			let mode = function.get_last_param().expect("a mode").into_int_value();

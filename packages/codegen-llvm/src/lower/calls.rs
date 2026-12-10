@@ -332,26 +332,19 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			}
 			receiver_value = Some(lowered);
 		}
-		let mut owned_arguments = Vec::new();
 		for (position, value) in given {
-			let repr = self.concrete_call_repr(&function, params[position].0, false);
 			if self.explicit_reference_parameter(function.info.ty, position) {
-				let address = self
-					.borrowed_result(value)?
-					.value
-					.expect("a reference address");
-				let mut pointer = address.into_pointer_value();
-				// a detached task owns a copy of what it refers to, which it
-				// moves in (`initial_suspend`); the place keeps its own
-				if detached {
-					let referenced = self.load(Slot { pointer, repr })?;
-					let copy = self.emit_copy(referenced)?;
-					pointer = self.given_place(copy)?;
-					owned_arguments.push(copy);
-				}
-				places.insert(position, pointer);
+				let address = self.borrowed_result(value)?;
+				places.insert(
+					position,
+					address
+						.value
+						.expect("a reference address")
+						.into_pointer_value(),
+				);
 				continue;
 			}
+			let repr = self.concrete_call_repr(&function, params[position].0, false);
 			if by_pointer.get(position) == Some(&true) && !detached {
 				let (pointer, write_back) =
 					self.argument_place(node, Some(value), repr, function.borrowed[position])?;
@@ -372,6 +365,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		// a detached task owns the arguments it doesn't consume (`MODE_OWNS`):
 		// they move into it or are copied once every argument is evaluated
 		let mut to_take: Vec<(usize, Val<'ctx>, NodeId, bool)> = Vec::new();
+		let mut owned_arguments = Vec::new();
 		let mut item_places = None;
 		for (position, ((repr, has_default), argument)) in
 			params.into_iter().zip(&info.arguments).enumerate()

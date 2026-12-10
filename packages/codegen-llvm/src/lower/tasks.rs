@@ -962,15 +962,13 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			}
 		}
 		for (index, param) in params.iter().enumerate() {
-			// a value it changes that isn't a borrowed aggregate (a handle) or a
-			// reference: a detached call's slot, or a thunk's, which dies with
-			// its call (`async_value_entry`): the task copies it
+			// a value it changes that isn't a borrowed aggregate (a handle): a
+			// detached call's slot, or a thunk's, which dies with its call
+			// (`async_value_entry`): the task copies it
 			let thunk_slot = self.thunk_slot(function, index);
 			if by_pointer.get(index) == Some(&true)
 				&& let Some(&source) = self.slots.get(&param.symbol)
-				&& (thunk_slot
-					|| self.borrows_parameter(source.repr)
-					|| self.explicit_reference_parameter(function.info.ty, index))
+				&& (thunk_slot || self.borrows_parameter(source.repr))
 			{
 				// An awaited/kept task borrows the caller's place. A detached
 				// task moves what its call gave it (`given_place`, calls.rs)

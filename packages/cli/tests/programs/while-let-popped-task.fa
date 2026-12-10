@@ -2,8 +2,10 @@
 -- collection is awaited, cancelled, or left at a `continue`, and dropped once
 -- (native-popped-task-await)
 use { sleep } = std.time
+use { Channel } = std.concurrency
 
 mutable workers: Array<Task<Void>> = []
+mutable waiting = Channel<Boolean> { capacity = 1 }
 
 function stop = () => {
 	if workers.length > 0 {
@@ -36,6 +38,7 @@ async function poppedThenCancelled = () => {
 	await sleep(1)
 	while let task = tasks.pop() {
 		stop()
+		waiting.trySend(true)
 		let value = await task catch _ => return
 		console.log("never {value.length}")
 	}
@@ -46,6 +49,7 @@ async function poppedWhileWaiting = () => {
 	tasks.push(start slow())
 	await sleep(1)
 	while let task = tasks.pop() {
+		waiting.trySend(true)
 		let value = await task catch _ => return
 		console.log("never {value.length}")
 	}
@@ -97,13 +101,12 @@ function texts = () => {
 
 await popped()
 workers.push(start poppedThenCancelled())
-await sleep(100)
-workers.clear()
+await waiting.receive()
+await workers.take(0) catch _ => {}
 workers.push(start poppedWhileWaiting())
-await sleep(20)
+await waiting.receive()
 stop()
-await sleep(100)
-workers.clear()
+await workers.take(0) catch _ => {}
 await leftOrBroken()
 await taken()
 texts()

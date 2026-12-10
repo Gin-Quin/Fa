@@ -2,13 +2,16 @@
 -- awaiter, which the lender owns, before the lender is destroyed
 -- (native-cancel-order)
 use { sleep } = std.time
+use { Channel } = std.concurrency
 
 mutable workers: Array<Task<Void>> = []
+mutable stopped = Channel<Boolean> { capacity = 1 }
 
 function stop = () => {
 	if workers.length > 0 {
 		workers[0].cancel()
 		console.log("cancelled")
+		stopped.trySend(true)
 	}
 }
 
@@ -29,14 +32,15 @@ async function middle = (values: Array<String>) => {
 async function owner = () => {
 	let values = ["a".repeat(40), "b".repeat(40)]
 	let task = start middle(values)
-	await sleep(100)
+	await sleep(10000)
 	console.log("owner ends {values.length}")
 	await task
 }
 
 workers.push(start owner())
-await sleep(300)
+await stopped.receive()
 console.log("slept")
+await workers.take(0) catch _ => {}
 -- prints: cancelled
 -- prints: quick reads aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 -- prints: slept

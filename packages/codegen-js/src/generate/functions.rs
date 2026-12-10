@@ -59,6 +59,8 @@ impl Generator<'_> {
 				// an escaping local function copies its captures (references.rs)
 				let saved = self.copy_captures(&info);
 				let saved_references = self.reference_bindings.clone();
+				// the bindings of the variant it is declared in hold after it
+				let saved_numbers = self.numeric_bindings.clone();
 				let generics = self.function_generics(n);
 				let mut numbers = vec![None];
 				numbers.extend(
@@ -121,7 +123,7 @@ impl Generator<'_> {
 						}
 					}
 				}
-				self.numeric_bindings.clear();
+				self.numeric_bindings = saved_numbers;
 				self.reference_bindings = saved_references;
 				self.reference_layout = fa_analyzer::analysis::ReferenceLayout::General;
 				for references in self.reference_variants(n) {
@@ -372,6 +374,18 @@ impl Generator<'_> {
 					.is_consumed_parameter(g.types)
 					&& g.owns_resource(param.symbol)
 			});
+			// an escaping function's copies (the captures aliased by `copy_captures`)
+			// reach the local functions it calls, declared again here (tasks.rs)
+			if g.analysis.escapes.contains(&info.lambda) {
+				let copied: Vec<SymbolId> = (info.captures.iter().copied())
+					.filter(|symbol| g.aliases.contains_key(symbol))
+					.collect();
+				let saved = std::mem::replace(&mut g.out, prologue);
+				for function in g.functions_reading(info.body, &copied) {
+					g.function_declaration(function);
+				}
+				prologue = std::mem::replace(&mut g.out, saved);
+			}
 			for (position, param) in info.params.iter().enumerate() {
 				// a destructured parameter: a temporary, its pattern bound in the body
 				if let View::DestructuredParameter { pattern, .. } = g.view(param.node) {

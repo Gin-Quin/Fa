@@ -1,0 +1,18 @@
+-- note: a local function declared in an integer instance leaves the instance computing as an
+-- integer after it (JavaScript: the variant's bindings hold after the declaration)
+function quadruple = <Value: Integer | Float>(value: Value): Value => {
+	function four = (): Value => value * 4
+	four()
+}
+function grow = <Value: Integer | Float>(value: Value): Value => {
+	function label = (): String => "grow"
+	when label() is {
+		"grow" => quadruple(value) * 4
+		else => value
+	}
+}
+console.log(grow(3), grow(0.5)) -- prints: 48 8
+let large = 4_503_599_627_370_496
+console.log(grow(grow(grow(large))))
+-- exit: 101
+-- stderr: overflow

@@ -1207,14 +1207,20 @@ impl Generator<'_> {
 		js::call(helper, &[body])
 	}
 
-	/// The local functions a detached block calls, through one another too, declared
-	/// beside it (neither in it nor around it), that read its copies `copied`: declared
-	/// again in its task, they read the copies.
-	fn functions_reading(&self, block: NodeId, copied: &[SymbolId]) -> Vec<NodeId> {
+	/// The local functions a detached block (or an escaping function's body) calls,
+	/// through one another too, declared beside it (neither in it nor around it), that
+	/// read its copies `copied`: declared again in it, they read the copies.
+	pub(crate) fn functions_reading(&self, block: NodeId, copied: &[SymbolId]) -> Vec<NodeId> {
 		let mut found = Vec::new();
 		let mut pending = vec![block];
 		while let Some(node) = pending.pop() {
-			pending.extend(fa_analyzer::syntax::children(self.tree, node));
+			// an escaping function nested in it declares again for its own copies
+			if node == block
+				|| !(self.analysis.function(node))
+					.is_some_and(|info| self.analysis.escapes.contains(&info.lambda))
+			{
+				pending.extend(fa_analyzer::syntax::children(self.tree, node));
+			}
 			let Resolution::Local(symbol) = self.analysis.resolution(node) else {
 				continue;
 			};

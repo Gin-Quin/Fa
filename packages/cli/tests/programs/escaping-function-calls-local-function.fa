@@ -1,0 +1,135 @@
+-- an escaping function lends the copies it took where it was created to the
+-- local functions it calls (design/decisions.md, "js-escaping-copies")
+use { sleep } = std.time
+-- an escaping lambda in a record, called from a detached block
+async function escaping = () => {
+	mutable value = 1
+	function read = (): String => "e{value}"
+	let holder = { callback = () => "{read()} {value}" }
+	value = 2
+	start do {
+		await sleep(1)
+		console.log("holder {holder.callback()}")
+	}
+	value = 3
+	await sleep(100)
+}
+-- a lambda in an array, calling a local function only
+function lambda = () => {
+	mutable value = 10
+	function show = () => console.log("through lambda {value}")
+	value = 20
+	let callbacks = [() => show()]
+	value = 30
+	callbacks[0]()
+	show()
+}
+-- reached through another local function, one nested in it, generic, recursive
+function shapes = () => {
+	mutable value = 1
+	function read = (): String => "r{value}"
+	function twice = (): String => {
+		function inner = (): String => "i{value}"
+		"{read()}{inner()}"
+	}
+	function pick = <Item>(item: Item): String => "{item}{value}"
+	function count = (steps: Integer): Integer => when steps is {
+		0 => value
+		else => count(steps - 1)
+	}
+	value = 2
+	let callbacks = [() => {
+		function local = (): String => "l{value}"
+		"{twice()} {pick("p")} {count(2)} {local()}"
+	}]
+	value = 3
+	console.log("shapes {callbacks[0]()} {read()}")
+}
+-- created in a loop, returned, calling another escaping function
+function make = (): { call: () => String } => {
+	mutable value = 1
+	function read = (): String => "m{value}"
+	let first = { call = () => read() }
+	value = 2
+	let second = { call = () => "{read()} {first.call()}" }
+	value = 3
+	second
+}
+function looped = () => {
+	mutable value = 0
+	function read = (): Integer => value
+	mutable callbacks: Array<() => Integer> = []
+	for index in 0..3 {
+		value = index * 10
+		callbacks.push(() => read() + index)
+	}
+	value = 100
+	for callback in callbacks { console.log("loop {callback()}") }
+	console.log("loop {read()}")
+}
+-- a default argument, an escaping function nested in one, a composite (review 1)
+function defaults = () => {
+	mutable value = 1
+	function read = (): Integer => value
+	function withDefault = (extra: Integer = read()): Integer => extra + read()
+	let _holder = { call = withDefault }
+	value = 5
+	console.log("defaults {withDefault()} {read()}")
+}
+function nested = () => {
+	mutable value = 1
+	function read = (): Integer => value
+	let outer = { call = () => {
+		let inner = { call = () => read() * 100 }
+		inner
+	} }
+	value = 2
+	let made = outer.call()
+	value = 3
+	console.log("nested {made.call()} {read()}")
+}
+function composite = () => {
+	mutable list = [1]
+	function size = (): Integer => list.length
+	let holder = { call = () => "size {size()} {list.length}" }
+	list.push(2)
+	console.log(holder.call())
+}
+-- escaping lambdas in the local functions an escaping lambda calls (review 2)
+function levels = () => {
+	mutable value = 1
+	function f0 = (): Integer => value
+	function f1 = (): Integer => {
+		let a = { call = () => f0() + 1 }
+		a.call()
+	}
+	function f2 = (): Integer => {
+		let a = { call = () => f1() + 10 }
+		a.call()
+	}
+	let holder = { call = () => f2() + 100 }
+	value = 5
+	console.log("levels {holder.call()} {f2()}")
+}
+await escaping()
+lambda()
+shapes()
+console.log("make {make().call()}")
+looped()
+defaults()
+nested()
+composite()
+levels()
+-- prints: holder e1 1
+-- prints: through lambda 20
+-- prints: through lambda 30
+-- prints: shapes r2i2 p2 2 l2 r3
+-- prints: make m2 m1
+-- prints: loop 0
+-- prints: loop 11
+-- prints: loop 22
+-- prints: loop 100
+-- prints: defaults 2 5
+-- prints: nested 100 3
+-- prints: size 1 1
+-- prints: levels 112 16

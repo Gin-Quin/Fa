@@ -2321,7 +2321,15 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					"a detached task that reads a `derived` value of its function",
 				));
 			}
-			let function = this.start_do_function(node, block, &captures, ret, throws, detached)?;
+			// the sources of the starter's parameters it borrows, as an
+			// observer's (a copy has none)
+			let sources: Vec<(SymbolId, PointerValue<'ctx>)> = captures
+				.iter()
+				.filter_map(|(symbol, _)| Some((*symbol, *this.param_sources.get(symbol)?)))
+				.filter(|_| !detached)
+				.collect();
+			let function =
+				this.start_do_function(node, block, &captures, &sources, ret, throws, detached)?;
 			let mut arguments: Vec<BasicMetadataValueEnum<'ctx>> = Vec::new();
 			for (_, slot) in &captures {
 				if detached {
@@ -2332,6 +2340,11 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					arguments.push(slot.pointer.into());
 				}
 			}
+			arguments.extend(
+				sources
+					.iter()
+					.map(|&(_, slot)| BasicMetadataValueEnum::from(slot)),
+			);
 			let mode = if immediate { MODE_TASK } else { MODE_LAZY };
 			let frame = this.call_async(function, &arguments, mode)?;
 			if !immediate {
@@ -2412,12 +2425,14 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			.is_none_or(|block| block.get_terminator().is_some())
 	}
 
-	/// The coroutine of a `start do`: `ptr (captures…, i32 mode)`.
+	/// The coroutine of a `start do`: `ptr (captures…, sources…, i32 mode)`.
+	#[allow(clippy::too_many_arguments)]
 	fn start_do_function(
 		&mut self,
 		node: NodeId,
 		block: NodeId,
 		captures: &[(SymbolId, Slot<'ctx>)],
+		sources: &[(SymbolId, PointerValue<'ctx>)],
 		ret: Repr,
 		throws: bool,
 		detached: bool,
@@ -2431,6 +2446,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				pointer.into()
 			});
 		}
+		params.extend(sources.iter().map(|_| BasicMetadataTypeEnum::from(pointer)));
 		params.push(self.context.i32_type().into());
 		let function = self.module.add_function(
 			"fa.start_do.async",
@@ -2470,6 +2486,11 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					}
 					this.bind_captured_address(*symbol, pointer, slot.repr)?;
 				}
+			}
+			for (index, (symbol, _)) in sources.iter().enumerate() {
+				let parameter = function.get_nth_param((captures.len() + index) as u32);
+				let slot = parameter.expect("a source").into_pointer_value();
+				this.param_sources.insert(*symbol, slot);
 			}
 			this.lazy_suspend(mode, |_| Ok(()))?;
 			let value = this.block(block, ret.has_value())?;

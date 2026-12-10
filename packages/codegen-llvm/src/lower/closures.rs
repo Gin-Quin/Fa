@@ -978,8 +978,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		// flags; then the target's other parameters (requirements)
 		let own = usize::from(function.lambda);
 		let mut parameters: Vec<BasicMetadataTypeEnum<'ctx>> = vec![self.pointer_type().into()];
-		parameters.extend(target_parameters[own..].iter().take(return_parameters).copied());
 		let mut at = own + return_parameters;
+		parameters.extend_from_slice(&target_parameters[own..at]);
 		for (index, (repr, has_default)) in params.iter().enumerate() {
 			parameters.push(if self.signature_borrows(function.info.ty, index, *repr) {
 				self.pointer_type().into()

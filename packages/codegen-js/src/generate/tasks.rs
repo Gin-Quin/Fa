@@ -21,7 +21,7 @@
 use std::collections::{HashMap, HashSet};
 
 use fa_analyzer::analysis::{Argument, AsyncSummary, AwaitKind, Callee, NodeFlags, TargetSet};
-use fa_analyzer::ids::{NodeId, SymbolId, TypeId};
+use fa_analyzer::ids::{NodeId, TypeId};
 use fa_analyzer::symbols::Resolution;
 use fa_analyzer::syntax::View;
 use fa_analyzer::types::{TypeFlags, TypeKind};
@@ -1113,7 +1113,11 @@ impl Generator<'_> {
 					.filter_map(|&(node, _)| self.analysis.symbols.symbol_of_decl(node))
 					.collect();
 				let saved = self.copy_values(&symbols, true);
-				let task = self.start_block(n, block, &self.functions_reading(block, &symbols));
+				let task = self.start_block(
+					n,
+					block,
+					&(self.analysis).functions_reading(self.tree, block, &symbols),
+				);
 				self.restore_captures(saved);
 				task
 			}
@@ -1205,25 +1209,6 @@ impl Generator<'_> {
 			format!("() => {{\n{}{closing}}}", body.finish())
 		};
 		js::call(helper, &[body])
-	}
-
-	/// The local functions `root` (a detached block, an escaping function's body)
-	/// reaches that read its copies `copied` (`Analysis::reached_functions`):
-	/// declared again in it, they read the copies.
-	pub(crate) fn functions_reading(&self, root: NodeId, copied: &[SymbolId]) -> Vec<NodeId> {
-		let reached = self
-			.analysis
-			.reached_functions
-			.get(&root)
-			.into_iter()
-			.flatten();
-		(reached.copied())
-			.filter(|&function| {
-				(self.analysis.function(function)).is_some_and(|info| {
-					info.captures.iter().any(|capture| copied.contains(capture))
-				})
-			})
-			.collect()
 	}
 
 	/// `start do { … }`.

@@ -381,7 +381,7 @@ impl Generator<'_> {
 					.filter(|symbol| g.aliases.contains_key(symbol))
 					.collect();
 				let saved = std::mem::replace(&mut g.out, prologue);
-				for function in g.functions_reading(info.body, &copied) {
+				for function in g.analysis.functions_reading(g.tree, info.body, &copied) {
 					g.function_declaration(function);
 				}
 				prologue = std::mem::replace(&mut g.out, saved);

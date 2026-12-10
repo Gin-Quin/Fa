@@ -868,11 +868,6 @@ pub struct Analysis {
 	pub awaits: FxHashMap<NodeId, AwaitInfo>,
 	/// Per `start` node: the task it creates.
 	pub starts: FxHashMap<NodeId, StartInfo>,
-	/// Per detached `start do` block and escaping function's body: the local
-	/// functions declared beside it (neither in it nor around it), not
-	/// escaping, it calls directly or through one another, that capture one
-	/// of its captures (which it copies: JavaScript declares them again in it).
-	pub reached_functions: FxHashMap<NodeId, Vec<NodeId>>,
 }
 
 bitflags! {
@@ -1864,7 +1859,6 @@ impl Analysis {
 			async_summaries: FxHashMap::default(),
 			awaits: FxHashMap::default(),
 			starts: FxHashMap::default(),
-			reached_functions: FxHashMap::default(),
 		}
 	}
 
@@ -2099,6 +2093,44 @@ impl Analysis {
 	/// The information of a function declaration or lambda node.
 	pub fn function(&self, node: NodeId) -> Option<&FnInfo> {
 		self.functions.get(&node)
+	}
+
+	/// The local functions `root` (a detached block, an escaping function's
+	/// body) calls, through one another too, declared beside it (neither in
+	/// it nor around it), that don't escape and read its copies `copied`:
+	/// declared again in it, they read the copies (JavaScript). Found when
+	/// asked: only a copy's generator needs them, not every check.
+	pub fn functions_reading(
+		&self,
+		tree: &fa_parser::TypedSyntaxTree,
+		root: NodeId,
+		copied: &[SymbolId],
+	) -> Vec<NodeId> {
+		let escapes =
+			|node| (self.function(node)).is_some_and(|info| self.escapes.contains(&info.lambda));
+		let (mut found, mut pending) = (Vec::new(), vec![root]);
+		while let Some(node) = pending.pop() {
+			// an escaping function nested in it declares again for its own copies
+			if node == root || !escapes(node) {
+				pending.extend(crate::syntax::children(tree, node));
+			}
+			let Resolution::Local(symbol) = self.resolution(node) else {
+				continue;
+			};
+			let declaration = self.symbols.symbol(symbol).decl_node;
+			let span = tree.span(declaration.index());
+			if let Some(info) = self.function(declaration)
+				&& !escapes(declaration)
+				&& info.captures.iter().any(|capture| copied.contains(capture))
+				&& [root].iter().chain(&found).all(|outer| {
+					let outer = tree.span(outer.index());
+					outer.end <= span.start || span.end <= outer.start
+				}) {
+				found.push(declaration);
+				pending.push(declaration);
+			}
+		}
+		found
 	}
 
 	/// The `type` declaration at a node.

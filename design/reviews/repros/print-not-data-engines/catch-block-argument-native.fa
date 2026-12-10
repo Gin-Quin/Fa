@@ -1,0 +1,15 @@
+-- a `catch` handler block as an argument of `console.log`, binding the error:
+-- Bun prints `Failure.Locked`, then `0`; native stops at build ("values of
+-- type `<unset>` is not supported by the native backend yet")
+type Failure = Errors {
+	Locked
+	Missing
+}
+function fail = (missing: Boolean): Integer throws Failure => {
+	if missing { throw Failure.Missing }
+	throw Failure.Locked
+}
+console.log(fail(false) catch error => {
+	console.log(error)
+	0
+})

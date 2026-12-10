@@ -11,6 +11,20 @@ let handler = Handler { name = "double", run = (value) => value * 2 }
 console.log(handler)
 -- prints: { name = "double", run = <function> }
 
+-- an error member whose data holds a mutex (native refused to build any
+-- program declaring one)
+type Failure = Errors {
+	Locked = { lock: Mutex<Integer> }
+	Missing
+}
+function fail = (missing: Boolean): Integer throws Failure => {
+	if missing { throw Failure.Missing }
+	throw Failure.Locked { lock = Mutex<Integer> { value = 1 } }
+}
+function report = (missing: Boolean): String => "{fail(missing)}" catch error => "{error}"
+console.log(report(false))
+-- prints: Failure.Locked { lock = <Mutex> }
+
 type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
 
 async function work = (value: Integer): Integer => {

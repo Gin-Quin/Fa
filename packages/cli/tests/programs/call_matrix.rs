@@ -84,7 +84,6 @@ impl Row {
 		let argument = self.0[4];
 		let initial = [5, 3, 3, 5, 5, 5, 3, 3, 5][usize::from(argument)];
 		let changed = [6, 4, 4, 6, 6, 6, 7, 4, 6][usize::from(argument)];
-		let result = initial;
 		// a detached task changes its own copy; a temporary has no place left
 		let after = if argument == 8 {
 			"-".to_string()
@@ -94,9 +93,9 @@ impl Row {
 			initial.to_string()
 		};
 		if self.0[2] == 3 {
-			vec![format!("task {result}"), format!("- {after}")]
+			vec![format!("task {initial}"), format!("- {after}")]
 		} else {
-			vec![format!("{result} {after}")]
+			vec![format!("{initial} {after}")]
 		}
 	}
 }
@@ -180,23 +179,15 @@ fn source(row: Row, id: usize) -> String {
 	let signature = format!("({marker}{parameters}): Integer{effects}");
 	// a function value has no defaults; an adapter widens the result, and
 	// narrows the parameter to the wider object it is given
-	let value_parameters = match parameter {
+	let mut value_parameters = match parameter {
 		2 => format!("...values: {kind}"),
 		3 => format!("value: {kind}, extra: Integer"),
 		_ => format!("value: {kind}"),
 	};
-	let (value_parameters, result_type) = if reach == 3 {
-		(
-			if argument == 4 {
-				value_parameters.replace(&counter, &wide)
-			} else {
-				value_parameters
-			},
-			"Integer?",
-		)
-	} else {
-		(value_parameters, "Integer")
-	};
+	if reach == 3 && argument == 4 {
+		value_parameters = value_parameters.replace(&counter, &wide);
+	}
+	let result_type = if reach == 3 { "Integer?" } else { "Integer" };
 	let function_type =
 		format!("{asynchronous}({marker_type}{value_parameters}) => {result_type}{effects}");
 	let mut text = format!(
@@ -253,24 +244,20 @@ fn source(row: Row, id: usize) -> String {
 			_ => format!("\tlet result = {call}\n\t{result}"),
 		}
 	};
-	let mut exercise = String::new();
-	match argument {
-		5 => exercise.push_str("\tmutable input: Integer? = 5\n"),
-		6 => exercise.push_str("\tmutable input: Integer | String = \"ab{1}\"\n"),
-		7 => exercise.push_str("\tstate input = [1, 2, 3]\n"),
-		8 => {}
-		_ => exercise.push_str(&format!(
-			"\tmutable input = {}\n",
-			["5", "\"ab{1}\"", "[1, 2, 3]", "", ""][usize::from(argument)]
-		)),
-	}
-	if argument == 3 {
-		exercise = format!("\tmutable input = {counter} {{ count = 5, label = \"c{{1}}\" }}\n");
-	} else if argument == 4 {
-		exercise = format!(
+	// the caller's place (a temporary has none)
+	let mut exercise = match argument {
+		0 => "\tmutable input = 5\n".to_string(),
+		1 => "\tmutable input = \"ab{1}\"\n".to_string(),
+		2 => "\tmutable input = [1, 2, 3]\n".to_string(),
+		3 => format!("\tmutable input = {counter} {{ count = 5, label = \"c{{1}}\" }}\n"),
+		4 => format!(
 			"\tmutable input = {wide} {{ count = 5, label = \"w{{1}}\", extra = [1, 2] }}\n"
-		);
-	}
+		),
+		5 => "\tmutable input: Integer? = 5\n".to_string(),
+		6 => "\tmutable input: Integer | String = \"ab{1}\"\n".to_string(),
+		7 => "\tstate input = [1, 2, 3]\n".to_string(),
+		_ => String::new(),
+	};
 	match callee {
 		1 => exercise.push_str(&format!(
 			"\tlet offset = [\"{{0}}\"]\n\t{asynchronous}function callee = {signature} => {}\n",

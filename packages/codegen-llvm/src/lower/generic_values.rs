@@ -1214,14 +1214,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			}
 		};
 		let function = self.functions[&key].clone();
-		// a lambda reads its environment, a declaration's thunk ignores it
-		let thunk = !function.lambda;
-		let entry = if thunk {
-			self.thunk_of(&function)?
-		} else {
-			function.value
-		};
-		self.async_value_entry(&function, entry.as_global_value().as_pointer_value(), thunk)
+		let entry = self.thunk_of(&function)?;
+		self.async_value_entry(&function, entry.as_global_value().as_pointer_value(), true)
 	}
 
 	/// Whether a generic function declaration produces values like a generic

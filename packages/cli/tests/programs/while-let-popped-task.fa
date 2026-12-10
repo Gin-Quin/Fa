@@ -25,7 +25,7 @@ async function popped = () => {
 	tasks.push(start text())
 	await sleep(1)
 	while let task = tasks.pop() {
-		let value = await task
+		let value = await task catch _ => return
 		console.log("popped {value.length}")
 	}
 }
@@ -46,7 +46,7 @@ async function poppedWhileWaiting = () => {
 	tasks.push(start slow())
 	await sleep(1)
 	while let task = tasks.pop() {
-		let value = await task
+		let value = await task catch _ => return
 		console.log("never {value.length}")
 	}
 }
@@ -61,7 +61,7 @@ async function leftOrBroken = () => {
 			console.log("left")
 			continue
 		}
-		let value = await task
+		let value = await task catch _ => return
 		console.log("broken after {value.length}")
 		break
 	}
@@ -74,7 +74,7 @@ async function taken = () => {
 	tasks.push(start slow())
 	while tasks.length > 0 {
 		let task = tasks.take(0)
-		let value = await task
+		let value = await task catch _ => return
 		console.log("taken {value.length}")
 	}
 }

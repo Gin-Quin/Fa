@@ -11,8 +11,16 @@ type Pair = Union {
 	Number = { value: Int32 }
 	Text = { text: String }
 }
-function choose = (number: Integer): Choice? => if number > 10 { none } else if number > 5 { Choice.Empty } else if number > 0 { Choice.Number { value = Int32(number) } } else { Choice.Text { text = "text {number}" } }
-function pair = (number: Integer): Pair? => if number > 10 { none } else if number > 0 { Pair.Number { value = Int32(number) } } else { Pair.Text { text = "text {number}" } }
+function choose = (number: Integer): Choice? => if number > 10 { none } else if number > 5 {
+	Choice.Empty
+} else if number > 0 {
+	Choice.Number { value = Int32(number) }
+} else { Choice.Text { text = "text {number}" } }
+function pair = (number: Integer): Pair? => if number > 10 { none } else if number > 0 {
+	Pair.Number { value = Int32(number) }
+} else {
+	Pair.Text { text = "text {number}" }
+}
 do {
 	for number in [1, 11, 0, 7] {
 		let choice = choose(number)

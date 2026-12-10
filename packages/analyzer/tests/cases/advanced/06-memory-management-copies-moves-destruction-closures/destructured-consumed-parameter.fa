@@ -11,7 +11,7 @@ console.log(await Task.all(keep(Holder { tasks = [start compute(1)] }))) -- prin
 
 -- a tuple pattern: the item it binds and doesn't use is dropped by the function
 function first = ((task, other): (Task<Integer>, Task<Integer>)): Task<Integer> => task -- warning: W-DECL-2
-console.log(await first((start compute(2), start compute(3))))                          -- prints: 3
+console.log(await first((start compute(2), start compute(3))) catch _ => 0)                          -- prints: 3
 
 -- a nested pattern, next to copyable bindings
 type Inner = { task: Task<Integer>, label: String }
@@ -24,7 +24,7 @@ function outer = (value: Integer): Outer => Outer {
 	inner = Inner { task = start compute(value), label = "nested" }
 	count = 2
 }
-console.log(await take(outer(4))) -- prints: nested 2
+console.log(await take(outer(4)) catch _ => 0) -- prints: nested 2
 -- prints: 5
 
 -- a default for an absent field
@@ -33,9 +33,9 @@ function labeled = ({ task, label = "none given" }: Labeled): Task<Integer> => {
 	console.log(label)
 	task
 }
-console.log(await labeled(Labeled { task = start compute(5), label = none })) -- prints: none given
+console.log(await labeled(Labeled { task = start compute(5), label = none }) catch _ => 0) -- prints: none given
 -- prints: 6
-console.log(await labeled(Labeled { task = start compute(6), label = "given" })) -- prints: given
+console.log(await labeled(Labeled { task = start compute(6), label = "given" }) catch _ => 0) -- prints: given
 -- prints: 7
 
 -- a rest: the fields the pattern doesn't name, owned by the rest
@@ -55,7 +55,7 @@ console.log(await Task.all(split(pair(7)))) -- prints: rest
 -- a field the pattern doesn't bind is dropped by the function
 type Unbound = { kept: Task<Integer>, dropped: Task<Integer> }
 function keepOne = ({ kept }: Unbound): Task<Integer> => kept
-console.log(await keepOne(Unbound { kept = start compute(9), dropped = start compute(10) })) -- prints: 10
+console.log(await keepOne(Unbound { kept = start compute(9), dropped = start compute(10) }) catch _ => 0) -- prints: 10
 
 -- a binding read, then moved at its last use
 function readThenKeep = ({ tasks }: Holder): Array<Task<Integer>> => {
@@ -87,9 +87,9 @@ function fallback = ({ task = start compute(10), label }: Maybe): Task<Integer> 
 	console.log(label)
 	task
 }
-console.log(await fallback(Maybe { task = none, label = "absent" })) -- prints: absent
+console.log(await fallback(Maybe { task = none, label = "absent" }) catch _ => 0) -- prints: absent
 -- prints: 11
-console.log(await fallback(Maybe { task = start compute(20), label = "present" })) -- prints: present
+console.log(await fallback(Maybe { task = start compute(20), label = "present" }) catch _ => 0) -- prints: present
 -- prints: 21
 
 -- a nested pattern with a default: what it doesn't bind of the default is dropped
@@ -103,9 +103,9 @@ function nestedDefault = ({ twins { task } = twinsOf(30), count }: MaybeTwins): 
 	console.log(count)
 	task
 }
-console.log(await nestedDefault(MaybeTwins { twins = none, count = 1 })) -- prints: 1
+console.log(await nestedDefault(MaybeTwins { twins = none, count = 1 }) catch _ => 0) -- prints: 1
 -- prints: 31
-console.log(await nestedDefault(MaybeTwins { twins = twinsOf(40), count = 2 })) -- prints: 2
+console.log(await nestedDefault(MaybeTwins { twins = twinsOf(40), count = 2 }) catch _ => 0) -- prints: 2
 -- prints: 41
 
 -- an asynchronous function, a lambda
@@ -114,7 +114,7 @@ console.log(await later(Holder { tasks = [start compute(50), start compute(51)] 
 type Tasks = (Task<Integer>, Task<Integer>)
 function apply = (choose: (Tasks) => Task<Integer>): Task<Integer> =>
 	choose((start compute(60), start compute(61)))
-console.log(await apply(((_first, second): Tasks): Task<Integer> => second)) -- prints: 62
+console.log(await apply(((_first, second): Tasks): Task<Integer> => second) catch _ => 0) -- prints: 62
 
 -- an array pattern binds no item (it could fail): its rest is the whole array
 function all = ([...tasks]: Array<Task<Integer>>): Array<Task<Integer>> => tasks

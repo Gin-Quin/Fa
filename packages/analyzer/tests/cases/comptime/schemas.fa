@@ -1,5 +1,4 @@
 -- `Schema` is in the prelude: `@typeToSchema` returns one (types brief §3.14, D49)
--- skip-target: native wasm native-freestanding (compile-time named union members are not built natively yet)
 type MyType = { foo: String, bar: Integer? }
 let schema = @typeToSchema(MyType) -- type schema: Schema
 let integer: Schema = Schema.Integer { bits = 64 }

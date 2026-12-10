@@ -4,7 +4,7 @@ type Holder = { label: Integer, task: Task<Integer> }
 async function compute = (value: Integer): Integer => value + 1
 type Give = (task: Task<Integer>) => Task<Integer>
 let gives: Array<Give> = [(task) => task]
-console.log(await gives[0](start compute(1))) -- prints: 2
+console.log(await gives[0](start compute(1)) catch _ => 0) -- prints: 2
 let resource = Resource { value = 7 }
 console.log([1, 2].map((other) => other + resource.value).sum()) -- prints: 17
 let holder = Holder { label = 10, task = start compute(4) }

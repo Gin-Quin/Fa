@@ -51,7 +51,7 @@ function tuplePattern = () => {
 }
 async function freshTasks = (): Integer => {
 	let (first, second) = (start compute(1), start compute(2)) -- error: MEM003, MEM003
-	(await first) + (await second)
+	(await first catch _ => 0) + (await second catch _ => 0)
 }
 function genericPattern = <Item>(pair: (Item, Integer)): Integer => {
 	let (item, count) = pair
@@ -68,7 +68,7 @@ function capturedTake = () => {
 }
 async function startedTake = (): Integer => {
 	let task = start compute(3)
-	let waiting = start do { await task } -- error: MEM002
+	let waiting = start do { await task catch _ => 0 } -- error: MEM002
 	await waiting
 }
 function consume = (...handles: Handle) => console.log(handles.length)

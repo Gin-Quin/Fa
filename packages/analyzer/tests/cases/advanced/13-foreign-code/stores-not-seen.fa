@@ -18,7 +18,7 @@ async function sendTask = () throws ChannelClosed => {
 	try await forward(channel, start compute(1))
 	let received = await channel.receive()
 	if received is not none {
-		console.log("awaited", await received)
+		console.log("awaited", await received catch _ => 0)
 	}
 }
 type Pair = { handle: Handle, count: Integer }

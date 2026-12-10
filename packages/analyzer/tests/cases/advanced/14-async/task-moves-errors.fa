@@ -34,6 +34,6 @@ async function main = (flag: Boolean) => {
 	for index in 0..2 {
 		tasks.push(f)                    -- error: MEM002
 	}
-	console.log(await b, await holder.task catch error => -1, tasks.length)
+	console.log(await b catch _error => -1, await holder.task catch error => -1, tasks.length)
 }
 await main(true)

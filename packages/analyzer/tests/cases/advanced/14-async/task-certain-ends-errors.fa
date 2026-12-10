@@ -47,7 +47,7 @@ async function awaitReassigned = (flag: Boolean) => {
 	if flag {
 		current = first
 	}
-	console.log(await current)
+	console.log(await current catch _ => 0)
 	values.push(4)                                     -- error: REF013
 }
 -- the task an awaited task gives still reads `values`
@@ -56,13 +56,13 @@ async function awaitOuter = () => {
 	let outer = start make(values)
 	let task = await outer
 	values.push(4)                                     -- error: REF013
-	console.log(await task)
+	console.log(await task catch _ => 0)
 }
 async function awaitStarted = () => {
 	mutable values = [1, 2, 3]
 	let task = await start make(values)
 	values.push(4)                                     -- error: REF013
-	console.log(await task)
+	console.log(await task catch _ => 0)
 }
 async function awaitCall = () => {
 	mutable values = [1, 2, 3]
@@ -74,7 +74,7 @@ async function nestedResult = () throws Cancelled => {
 	mutable values = [1, 2, 3]
 	let task = try await unwrap(start make(values))
 	values.push(4)                                     -- error: REF013
-	console.log(await task)
+	console.log(await task catch _ => 0)
 }
 -- an `await` whose value is a task excuses no temporary
 async function awaitTemporary = () => {

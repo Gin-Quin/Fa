@@ -34,7 +34,7 @@ derived label = if showFull { "{firstName} {lastName}" } else { firstName }
 
 When `showFull` is `false`, the last computation of `label` did not read `lastName`, so changing `lastName` recomputes nothing.
 
-`state` and `derived` values are declared in a function body or at the top of a module. They can't be exported in this version, nor declared in an exported namespace, whose members another file reaches.
+`state` and `derived` values are declared in a function body or at the top of a module. They can't be exported in this version, nor declared in a namespace, exported or not.
 
 :::note
 A `watch` block is code that reacts to changes. Not to be confused with the effects of a [function signature](/functions/defining-functions) (`throws`, `requires`, `mutates`, `invalidates`).
@@ -94,7 +94,7 @@ The object must be `mutable`: a `state` field is still a mutable field, and `let
 
 A `derived` value is computed when it is read, and is **always up to date**: reading it right after a change gives the new value. It is recomputed only when one of the values it read last time has changed since, and at most once per change, however many times it is read.
 
-A `derived` value refers to the reactive values it reads. The other local values it uses are copied when it is declared, like the values used by an [escaping closure](/functions/defining-functions#closures): a later change to them is never seen.
+A `derived` value refers to the reactive values it reads. The other local values it uses are copied when it is declared, like the values used by an [escaping closure](/functions/defining-functions#closures): a later change to them is never seen. A `mutable` local holding a [unique value](/advanced/memory-management#unique-values), which can't be copied, can't be read by a `derived` value: a reassignment of it is not a reactive change, so declare it with `let` or `state`.
 
 ## Watch blocks
 
@@ -123,7 +123,7 @@ A `watch` block can write `state` values: the blocks that depend on them become 
 
 A `watch` block is not an async context, and can't throw: handle errors with `catch` inside it. To wait for something, `start` a task inside the block: the task belongs to this run of the block, and is cancelled when the block runs again or is destroyed.
 
-Like a `derived` value, a `watch` block refers to the reactive values it reads, and copies the other local values it uses when it is declared. A [unique value](/advanced/memory-management#unique-values) can't be copied: the block refers to it, and it can't be moved while the block may run. A function it calls with [requirements](/advanced/requirements) receives the values provided where the block is declared, and the block can't outlive the block of code that provides them.
+Like a `derived` value, a `watch` block refers to the reactive values it reads, and copies the other local values it uses when it is declared. A [unique value](/advanced/memory-management#unique-values) can't be copied: the block refers to it, and it can't be moved while the block may run. A [reference](/advanced/owned-references) made outside the block into a value that other code can change can't be read in it, since the value may change before the block runs again: write `use head = values[0]` in the block instead. A function it calls with [requirements](/advanced/requirements) receives the values provided where the block is declared, and the block can't outlive the block of code that provides them.
 
 What the compiler knows about a reactive value (its length, the member a check narrowed it to) lasts until the pending `watch` blocks may run: after a statement that writes a reactive value or declares a `watch` block, after a call of a function that may declare one (in a file where a function declares one, any call through a function value or of a function of another file), and at an `await`, check it again; the same holds for a module-level `mutable` value, which a `watch` block may change. A [reference](/advanced/owned-references) below a value that a `watch` block of the file changes ends at those points too: declare it again after them. A loop can't go on over a collection that a `watch` block of the file changes across those points, as across a call that changes it, nor over a `derived` value that reads what such a block changes. A `derived` value changes as soon as a value it reads is written: check it again after the write. A `watch` block or a `derived` value runs again after later changes, so it knows nothing about the reactive values, the module-level values and the unique values it refers to, only about the values it copies:
 

@@ -198,7 +198,7 @@ pub struct FnCx {
 	pub async_acc: tasks::Acc,
 	/// The owner of the reference it returns (`: T in owner`, references.rs).
 	pub ref_owner: Option<PlaceId>,
-	/// All returned reference values are fresh so far.
+	/// All returned reference values, or tasks (`fresh_task`), are fresh so far.
 	pub ref_fresh: bool,
 	pub ref_layout: Option<crate::analysis::ReferenceLayout>,
 	pub ref_origins: Vec<crate::analysis::ReferenceOrigin>,

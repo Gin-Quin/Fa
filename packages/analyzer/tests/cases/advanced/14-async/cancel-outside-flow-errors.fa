@@ -1,0 +1,99 @@
+-- Only a fresh task (made in the function's own flow, reached by no
+-- `cancel()` of it) is awaited without handling `Cancelled` (A11)
+async function work = (): Integer => 1
+
+mutable workers: Array<Task<Integer>> = []
+
+-- received: a function's result taken from a place
+function take = (): Task<Integer> mutates workers => {
+	let task = workers.pop()
+	if task is not none {
+		return task
+	}
+	start work()
+}
+
+async function fromLet = (): Integer mutates workers => {
+	let task = take()
+	await task -- error: E-ERR-3
+}
+
+async function fromCall = (): Integer mutates workers => await take() -- error: E-ERR-3
+
+-- received: a binding of a parameter's pattern
+type Holder = { task: Task<Integer> }
+
+async function fromPattern = ({ task }: Holder): Integer => await task -- error: E-ERR-3
+
+-- received: a `mutable` local
+async function fromMutable = (): Integer => {
+	mutable task = start work()
+	await task -- error: E-ERR-3
+}
+
+-- a function's value that it cancelled
+function cancelled = (): Task<Integer> => {
+	let task = start work()
+	task.cancel()
+	task
+}
+
+async function fromCancelled = (): Integer => await cancelled() -- error: E-ERR-3
+
+-- cancelled through an optional access
+async function optionalCancel = (): Integer => {
+	let current: Task<Integer>? = start work()
+	current?.cancel()
+	if current is not none {
+		return await current -- error: E-ERR-3
+	}
+	0
+}
+
+-- the result of a local function: a task of the code around, cancelled there
+async function fromCaptured = (): Integer => {
+	let task = start work()
+	function give = (): Task<Integer> => task
+	task.cancel()
+	await give() -- error: E-ERR-3
+}
+
+-- the value of a task of a task, which a function may have taken anywhere
+async function pick = (): Task<Integer> mutates workers => {
+	let task = workers.pop()
+	if task is not none {
+		return task
+	}
+	start work()
+}
+
+function makeOuter = (): Task<Task<Integer>> mutates workers => start pick()
+
+async function fromTaskOfTask = (): Integer mutates workers => {
+	await (await makeOuter()) -- error: E-ERR-3
+}
+
+-- a fresh function and another of the same type make one type
+async function joined = (flag: Boolean): Integer => {
+	let chosen = if flag { spawn } else { cancelled }
+	let makers = [spawn, cancelled]
+	let first = await chosen() catch _ => -1
+	let second = await makers[1]() catch _ => -1
+	first + second
+}
+
+-- fresh: the `catch` can't run
+function spawn = (): Task<Integer> => start work()
+
+async function make = (): Task<Integer> => start work()
+
+async function fresh = (flag: Boolean): Integer => {
+	let first = await spawn() catch _error => -1 -- warning: W-ERR-2
+	let task = spawn()
+	let second = await task catch _error => -1 -- warning: W-ERR-2
+	let third = await do { spawn() } catch _error => -1 -- warning: W-ERR-2
+	let chosen = if flag { start work() } else { spawn() }
+	let fourth = await chosen catch _error => -1 -- warning: W-ERR-2
+	let fifth = await (await make()) catch _error => -1 -- warning: W-ERR-2
+	first + second + third + fourth + fifth
+}

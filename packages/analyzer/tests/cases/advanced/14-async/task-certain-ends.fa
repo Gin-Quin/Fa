@@ -31,18 +31,18 @@ async function awaitAll = (): Integer => {
 }
 console.log(await awaitAll())                          -- prints: 8
 -- the task an awaited task gives ends when it is awaited in turn
-async function awaitOuter = (): Integer => {
+async function awaitOuter = (): Integer throws Cancelled => {
 	mutable values = [1, 2, 3]
 	let outer = start make(values)
 	let task = await outer
-	let count = await task
+	let count = try await task
 	values.push(4)
 	count + values.length
 }
-console.log(await awaitOuter())                        -- prints: 7
+console.log(await awaitOuter() catch _ => 0)                     -- prints: 7
 async function awaitCall = (): Integer => {
 	mutable values = [1, 2, 3]
-	let count = await (await make(values)) catch _error => -1
+	let count = await (await make(values))
 	values.push(4)
 	count + values.length
 }

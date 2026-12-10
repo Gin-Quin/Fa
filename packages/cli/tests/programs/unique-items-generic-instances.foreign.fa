@@ -17,7 +17,7 @@ async function main = () => {
 	let tasks = [start compute(2), start compute(3)]
 	console.log(count(tasks))
 	let task = once(() => start compute(4))
-	console.log(await task)
+	console.log(await task catch _ => 0)
 }
 await main()
 do {

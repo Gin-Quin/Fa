@@ -7,6 +7,6 @@ type Handle = {
 async function compute = (): Integer => 42
 type Mixed = Union { Some = { task: Task<Integer>, handle: Handle }, Empty }
 function test = ({ task }: Mixed.Some): Task<Integer> => task
-console.log(await test(Mixed.Some { task = start compute(), handle = Handle { descriptor = 7 } }))
+console.log(await test(Mixed.Some { task = start compute(), handle = Handle { descriptor = 7 } }) catch _ => 0)
 -- prints: closed 7
 -- prints: 42

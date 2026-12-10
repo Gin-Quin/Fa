@@ -1,17 +1,29 @@
 state town: library.Town = {}
 
 export async function = () => {
-	use ana = town.people.add({ name = "Ana", mood = "calm" })
-	use bao = town.people.add({ name = "Bao", mood = "calm" })
-	use cleo = town.people.add({ name = "Cleo", mood = "calm" })
-	watch {
-		console.log("Bao has {bao.bestFriendOf.size}")
+	for name in ["Ana", "Bao", "Cleo"] {
+		town.people.add({ name, mood = "calm" })
 	}
 	watch {
-		console.log("Cleo has {cleo.bestFriendOf.size}")
+		for person in town.people {
+			if person.name == "Bao" {
+				console.log("Bao has {person.bestFriendOf.size}")
+			}
+		}
 	}
 	watch {
-		console.log("Ana is {ana.mood}")
+		for person in town.people {
+			if person.name == "Cleo" {
+				console.log("Cleo has {person.bestFriendOf.size}")
+			}
+		}
+	}
+	watch {
+		for person in town.people {
+			if person.name == "Ana" {
+				console.log("Ana is {person.mood}")
+			}
+		}
 	}
 	library.befriend(town, "Ana", "Bao")
 	await Task.yield()

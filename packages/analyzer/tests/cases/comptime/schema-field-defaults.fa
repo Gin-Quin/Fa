@@ -1,5 +1,4 @@
 -- `signed` of `Schema.Integer` is a `Boolean = true`, as the page declares it
--- skip-target: native wasm native-freestanding (compile-time named union members are not built natively yet)
 let integer = Schema.Integer { bits = 64 }
 console.log(integer) -- prints: Schema.Integer { bits = 64, max = none, min = none, signed = true }
 console.log(@typeToSchema(Integer) == integer, @typeToSchema(Int8) == Schema.Integer { bits = 8 }) -- prints: true true

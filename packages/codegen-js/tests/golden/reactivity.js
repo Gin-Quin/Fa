@@ -36,7 +36,7 @@ function main() {
 	});
 	if (values.length > 0) {
 		values[0] = 10;
-		faNotify(values$s.index(0));
+		faNotify(values$s.position(0));
 	}
 	addAll$r(values$s, null, values, [4]);
 	let plain = [1];

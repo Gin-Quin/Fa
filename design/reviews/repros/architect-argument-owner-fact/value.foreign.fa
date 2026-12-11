@@ -9,10 +9,6 @@ type Holder = {
 }
 function read = (value: { value: Integer }): Void => console.log("read", value.value)
 function run = () => {
-	let callback: (value: Holder) => Void = Holder.show
-	let first = Holder { value = 1, held = Resource { value = 1 } }
-	callback(first)
-	console.log("after method value")
 	let reader: (value: { value: Integer }) => Void = read
 	let second = Holder { value = 2, held = Resource { value = 2 } }
 	reader(second)

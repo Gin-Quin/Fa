@@ -356,7 +356,7 @@ An operation that invalidates an iteration's references is rejected. Use `delete
 
 ## Parameters are references
 
-Ordinary and structure parameters are borrowed, never copied at a call. A resource parameter is borrowed too. Only the explicit Task-consuming contract above transfers ownership. `mutates` permits mutation of a borrowed place and requires a mutable argument.
+Ordinary and structure parameters are borrowed, never copied at a call. A resource parameter is borrowed too. Only the explicit Task-consuming contract above transfers ownership. A method's `self` always borrows, however the method is called (`holder.show()` or `Holder.show(holder)`), even when its type holds a task: given where a function type owns its parameter, the method is `E-TYPE-1`. `mutates` permits mutation of a borrowed place and requires a mutable argument.
 
 ```fa
 function append = (values: Array<Integer>) mutates values => values.push(3)

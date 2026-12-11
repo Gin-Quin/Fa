@@ -110,6 +110,8 @@ let value: Float = 3
 let small: Int8 = 100
 ```
 
+Where an optional or a union is expected, a number literal keeps its own type if the union accepts it, otherwise it adapts to the one member it can: `let ratio: Float? = 3` is a `Float`, and `let both: Float | BigInt = 3` is refused, the literal fitting two members.
+
 ### Integers compare by range
 
 Every integer type is a range of integers with a storage width: an `Int8` is an `Integer<min = -128, max = 127>` stored in 8 bits. So an integer is accepted, with no conversion, wherever its range fits the expected range:

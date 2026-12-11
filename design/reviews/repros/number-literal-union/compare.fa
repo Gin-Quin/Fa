@@ -1,0 +1,6 @@
+-- refused: E-CMP-1
+-- Pre-existing: a literal compared with an optional doesn't adapt, where it does with a plain Float.
+let plain: Float = 3.0
+let optional: Float? = 3.0
+console.log(plain == 3)
+console.log(optional == 3)

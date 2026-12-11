@@ -1,0 +1,14 @@
+-- integers of several storages in one union
+function small = (flag: Boolean): Int8 | String => if flag { 5 } else { "a" }
+let a = small(true)
+let b: Int8 | String = 5
+console.log(a is Int8, b is Int8, a == b)
+let widened: Int8 | Boolean | String = a
+console.log(widened is Int8, widened == b)
+function large = (flag: Boolean): Int64 | String => if flag { 5 } else { "a" }
+let c = large(true)
+let d: Int64 | String = 5
+console.log(c is Int64, d is Int64, c == d)
+function ranges = (flag: Boolean): Integer<min = 0, max = 10> | Integer<min = 20, max = 30> | String => if flag { 25 } else { "a" }
+let e = ranges(true)
+console.log(e is Integer<min = 0, max = 10>, e is Integer<min = 20, max = 30>, e is String)

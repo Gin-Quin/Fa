@@ -1,0 +1,3 @@
+type Color = Enum { red, green, blue }
+let y: Color | Boolean | String = Color.green
+console.log(y == Color.green)

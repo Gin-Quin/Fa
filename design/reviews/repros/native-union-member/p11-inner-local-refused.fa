@@ -1,0 +1,18 @@
+-- one value, several paths into the same union: declared local, result,
+-- argument, closure result, async result, array element
+type Color = Enum { red, green, blue }
+let single: Float32 = 2.5
+let local: Float | String = single
+function result = (): Float | String => single
+function same = (value: Float | String): Float | String => value
+let fromArgument = same(single)
+function closure = (): Float | String => {
+	let inner: Float | String = single
+	inner
+}
+let items: Array<Float | String> = [single, "a"]
+console.log(local == result(), result() == fromArgument, fromArgument == closure(), items[0])
+async function later = (): Color | String => Color.blue
+let awaited = await later()
+let held: Color | String = Color.blue
+console.log(awaited == held, awaited is Color.blue)

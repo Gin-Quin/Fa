@@ -1557,14 +1557,17 @@ impl Walker<'_> {
 		if actual == TypeId::NONE || matches!(self.s.types.kind(actual), TypeKind::Union(_)) {
 			return;
 		}
-		let items = self.s.types.list_items(list).to_vec();
-		let member = if items.contains(&actual) {
+		let member = if self.s.types.list_items(list).contains(&actual) {
 			Some(actual)
 		} else if self.is_integer_sink(actual, target) {
 			// its range is checked against the integer item (`sink_integer`)
 			self.int_target(target)
 		} else {
-			let mut fitting = items
+			let mut fitting = self
+				.s
+				.types
+				.list_items(list)
+				.to_vec()
 				.into_iter()
 				.filter(|&item| self.s.types.assignable(actual, item, Mode::Copy).is_ok());
 			fitting.next().filter(|_| fitting.next().is_none())

@@ -151,12 +151,15 @@ impl<'ctx> Lowering<'_, 'ctx> {
 
 	/// The item of an anonymous union a value is stored as: the one the
 	/// analyzer recorded at its sink (`union_member`) and its
-	/// representation.
+	/// representation; none for a type parameter bound to a union.
 	fn union_member(&self, node: usize) -> Result<Option<(TypeId, Repr)>, Error> {
 		let Some(member) = self.analysis.union_member(self.value_node(node)) else {
 			return Ok(None);
 		};
 		let member = self.concrete_type(member);
+		if self.union_items(member).is_some() {
+			return Ok(None);
+		}
 		Ok(Some((member, self.repr_of(member, node)?)))
 	}
 
@@ -791,7 +794,12 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		tagged: IntValue<'ctx>,
 	) -> Result<IntValue<'ctx>, Error> {
 		let shared = self.shared_type(self.concrete_type(item));
-		if self.tag_type(shared) == shared {
+		let types = self.types();
+		let classed = matches!(
+			types.kind(shared),
+			TypeKind::Enum(..) | TypeKind::EnumMember(..)
+		) || types.as_int(shared).is_some();
+		if !classed || self.tag_type(shared) == shared {
 			return Ok(tagged);
 		}
 		let check = self.append_block("is_item");

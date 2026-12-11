@@ -54,6 +54,14 @@ let small: Integer<min = 0, max = 10> | String = 7
 let large: Integer | String = small
 console.log(large is Integer, large == 7)
 
+-- a type parameter as the member: the item it stands for
+function wrap = <T>(value: T): T | String => value
+let wrappedNumber = wrap(5)
+let wrappedItems = wrap([1, 2])
+let both: Integer | Boolean = true
+let wrappedUnion = wrap<Integer | Boolean>(both)
+console.log(wrappedNumber is Integer, wrappedItems is Array<Integer>, wrappedUnion is Boolean, wrappedUnion is String)
+
 -- prints: false false true
 -- prints: false false true true true
 -- prints: true false true
@@ -70,3 +78,4 @@ console.log(large is Integer, large == 7)
 -- prints: b!
 -- prints: true true false true
 -- prints: true true
+-- prints: true true true false

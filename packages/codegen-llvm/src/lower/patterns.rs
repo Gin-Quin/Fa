@@ -744,24 +744,24 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				}
 				Ok(result)
 			}
-			TypeKind::EnumMember(nominal, _) | TypeKind::Enum(nominal, _) => {
+			TypeKind::EnumMember(_, index) => {
+				let index = self.context.i32_type().const_int(index as u64, false);
+				Ok(self
+					.builder
+					.build_int_compare(IntPredicate::EQ, subject.int(), index, "")?)
+			}
+			TypeKind::Enum(nominal, mask) => {
 				let count = types.sym_list(types.nominal(nominal).members).len() as u16;
 				let mut result = self.context.bool_type().const_zero();
-				for index in 0..count {
-					let holds = match types.kind(ty) {
-						TypeKind::Enum(_, mask) => types.mask_has(mask, index),
-						_ => types.kind(ty) == TypeKind::EnumMember(nominal, index),
-					};
-					if holds {
-						let index = self.context.i32_type().const_int(index as u64, false);
-						let equal = self.builder.build_int_compare(
-							IntPredicate::EQ,
-							subject.int(),
-							index,
-							"",
-						)?;
-						result = self.builder.build_or(result, equal, "")?;
-					}
+				for index in (0..count).filter(|&index| types.mask_has(mask, index)) {
+					let index = self.context.i32_type().const_int(index as u64, false);
+					let equal = self.builder.build_int_compare(
+						IntPredicate::EQ,
+						subject.int(),
+						index,
+						"",
+					)?;
+					result = self.builder.build_or(result, equal, "")?;
 				}
 				Ok(result)
 			}

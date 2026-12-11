@@ -1,0 +1,3 @@
+-- an integer literal into a union of Int32 and Int64
+let c: Int32 | Int64 | String = 7
+console.log(c is Int32, c is Int64)

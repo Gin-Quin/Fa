@@ -134,7 +134,7 @@ impl Generator<'_> {
 				}
 				self.emit_reference_family(n, &name);
 				// the instance receiving reactive places (D24, reactivity.rs)
-				if self.reactive_instances.contains(&n) {
+				if self.reactive_instance(n) {
 					let params: Vec<SymbolId> =
 						info.params.iter().map(|param| param.symbol).collect();
 					for (mode, instance) in self.instance_modes(n) {
@@ -1152,7 +1152,7 @@ impl Generator<'_> {
 		// hidden arguments follow: every slot is passed (references.rs)
 		let requirements = self.requirement_arguments(call);
 		// the sources of a reactive instance follow too (reactivity.rs)
-		let every = !requirements.is_empty() || self.calls_reactive_instance(call);
+		let every = !requirements.is_empty() || self.reactive_places(call).is_some();
 		let last = if !every {
 			by_slot.iter().rposition(Option::is_some)
 		} else {

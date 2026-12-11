@@ -7298,6 +7298,9 @@ struct FaObserver {
 	int32_t watch;
 	/// Dropped while the runtime used it: freed when it lets go (`let_go`).
 	int32_t dropped;
+	/// A source it read was freed at a version it hadn't seen: outdated
+	/// until its next run (`unsubscribe`).
+	int32_t stale;
 	int64_t value_size;
 	/// The cleanup of a watch block: a function value `{ function,
 	/// environment }`.
@@ -7614,6 +7617,7 @@ static void unsubscribe(FaObserver *observer) {
 		}
 	}
 	observer->read_count = 0;
+	observer->stale = 0;
 }
 
 static void refresh(FaObserver *node);
@@ -7622,6 +7626,9 @@ static void let_go(FaObserver *node);
 /// Whether a source an observer read changed since (the derived ones
 /// brought up to date first).
 static int32_t outdated(FaObserver *observer) {
+	if (observer->stale) {
+		return 1;
+	}
 	for (int64_t index = 0; index < observer->read_count; index += 1) {
 		FaSource *source = observer->reads[index];
 		if (source->kind == 1) {
@@ -7861,6 +7868,7 @@ FA_EXPORT void fa_reactive_drop(FaSource *source) {
 		}
 		for (int64_t at = 0; at < observer->read_count; at += 1) {
 			if (observer->reads[at] == source) {
+				observer->stale |= observer->versions[at] != source->version;
 				observer->read_count -= 1;
 				observer->reads[at] = observer->reads[observer->read_count];
 				observer->versions[at] = observer->versions[observer->read_count];

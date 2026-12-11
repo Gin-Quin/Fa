@@ -1,0 +1,117 @@
+-- A function reads then writes a `state` field of an object it declares, called from a `watch` block: the end of the object frees its source after a change the block has not seen, so the block stays outdated and runs again until the stop (design/decisions.md, rule A2)
+type Counter = { state count: Integer }
+state trigger = 0
+function g = (): Integer => {
+	mutable counter = Counter { count = 1 }
+	let before = counter.count
+	counter.count = 2
+	before + counter.count
+}
+watch { console.log("g {g()} {trigger}") }
+await Task.yield()
+trigger = 1
+await Task.yield()
+console.log("end")
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- prints: g 3 0
+-- exit: 101
+-- stderr: stopped after 100 rounds

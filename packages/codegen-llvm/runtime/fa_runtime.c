@@ -7008,17 +7008,19 @@ static void **side_of(void *element, int64_t offset) {
 	return (void **)((uint8_t *)element + offset);
 }
 
-/// Notifies the source of the relation side at `offset` of `object`, when
-/// `notify` (the sides are reactive) and something read it (reactivity,
-/// below).
-static void notify_side(int32_t notify, void *object, int64_t offset);
+/// Notifies the source of the relation side at `offset` of `object` if
+/// something read it: a child of the object's source, which the object
+/// holds at `source_offset` (reactivity, below), 0 when the sides are not
+/// reactive.
+static void notify_side(void *object, int64_t offset, int64_t source_offset);
 
 /// `holder.direct = target` (null: `none`): the two-sided update of a
 /// one-to-many relation (`many`: the reverse sides are sets), of a
-/// one-to-one one, or of a symmetric one (`reverse` is `direct`). With
-/// `notify`, each side changed notifies its source.
+/// one-to-one one, or of a symmetric one (`reverse` is `direct`). Each
+/// side changed notifies its source: `direct_source` and `reverse_source`
+/// are the offsets of the objects' sources (`notify_side`).
 FA_EXPORT void fa_relate_one(void *holder, int64_t direct, int64_t reverse, void *target,
-                             int32_t many, int32_t notify) {
+                             int32_t many, int64_t direct_source, int64_t reverse_source) {
 	void **slot = side_of(holder, direct);
 	void *old = *slot;
 	if (old == target) {
@@ -7027,62 +7029,63 @@ FA_EXPORT void fa_relate_one(void *holder, int64_t direct, int64_t reverse, void
 	if (many) {
 		if (old != 0) {
 			fa_links_delete(*(FaLinks **)side_of(old, reverse), holder);
-			notify_side(notify, old, reverse);
+			notify_side(old, reverse, reverse_source);
 		}
 		*slot = target;
-		notify_side(notify, holder, direct);
+		notify_side(holder, direct, direct_source);
 		if (target != 0) {
 			fa_links_add((FaLinks **)side_of(target, reverse), holder);
-			notify_side(notify, target, reverse);
+			notify_side(target, reverse, reverse_source);
 		}
 		return;
 	}
 	if (old != 0) {
 		*side_of(old, reverse) = 0;
-		notify_side(notify, old, reverse);
+		notify_side(old, reverse, reverse_source);
 	}
 	if (target != 0) {
 		// the previous holder of the target loses it
 		void *previous = *side_of(target, reverse);
 		if (previous != 0) {
 			*side_of(previous, direct) = 0;
-			notify_side(notify, previous, direct);
+			notify_side(previous, direct, direct_source);
 		}
 		*side_of(target, reverse) = holder;
-		notify_side(notify, target, reverse);
+		notify_side(target, reverse, reverse_source);
 	}
 	*slot = target;
-	notify_side(notify, holder, direct);
+	notify_side(holder, direct, direct_source);
 }
 
 /// `holder.direct.add(target)` of a many-to-many relation: whether the
 /// link is new.
 FA_EXPORT int32_t fa_relate_add(void *holder, int64_t direct, int64_t reverse, void *target,
-                                int32_t notify) {
+                                int64_t direct_source, int64_t reverse_source) {
 	if (!fa_links_add((FaLinks **)side_of(holder, direct), target)) {
 		return 0;
 	}
 	fa_links_add((FaLinks **)side_of(target, reverse), holder);
-	notify_side(notify, holder, direct);
-	notify_side(notify, target, reverse);
+	notify_side(holder, direct, direct_source);
+	notify_side(target, reverse, reverse_source);
 	return 1;
 }
 
 /// `holder.direct.delete(target)` of a many-to-many relation: whether there
 /// was a link.
 FA_EXPORT int32_t fa_relate_delete(void *holder, int64_t direct, int64_t reverse, void *target,
-                                   int32_t notify) {
+                                   int64_t direct_source, int64_t reverse_source) {
 	if (!fa_links_delete(*(FaLinks **)side_of(holder, direct), target)) {
 		return 0;
 	}
 	fa_links_delete(*(FaLinks **)side_of(target, reverse), holder);
-	notify_side(notify, holder, direct);
-	notify_side(notify, target, reverse);
+	notify_side(holder, direct, direct_source);
+	notify_side(target, reverse, reverse_source);
 	return 1;
 }
 
 /// `holder.direct.clear()` of a many-to-many relation.
-FA_EXPORT void fa_relate_clear(void *holder, int64_t direct, int64_t reverse, int32_t notify) {
+FA_EXPORT void fa_relate_clear(void *holder, int64_t direct, int64_t reverse, int64_t direct_source,
+                               int64_t reverse_source) {
 	FaLinks *links = *(FaLinks **)side_of(holder, direct);
 	if (links == 0) {
 		return;
@@ -7091,12 +7094,12 @@ FA_EXPORT void fa_relate_clear(void *holder, int64_t direct, int64_t reverse, in
 		void *target = links->items[position];
 		if (target != 0) {
 			fa_links_delete(*(FaLinks **)side_of(target, reverse), holder);
-			notify_side(notify, target, reverse);
+			notify_side(target, reverse, reverse_source);
 		}
 	}
 	fa_links_free(links);
 	*side_of(holder, direct) = 0;
-	notify_side(notify, holder, direct);
+	notify_side(holder, direct, direct_source);
 }
 
 /// Unlinks an element about to leave its collection (8.5 `unlink`), from
@@ -7105,7 +7108,8 @@ FA_EXPORT void fa_relate_clear(void *holder, int64_t direct, int64_t reverse, in
 /// side, 0 when it is a target. `owner` is the address of the owner field
 /// (kind 4), or null.
 FA_EXPORT void fa_unlink(void *element, int32_t kind, int32_t holder, int64_t direct,
-                         int64_t reverse, void **owner, int32_t notify) {
+                         int64_t reverse, void **owner, int64_t direct_source,
+                         int64_t reverse_source) {
 	if (holder) {
 		void *target = *side_of(element, direct);
 		if (kind == 2) {
@@ -7114,7 +7118,7 @@ FA_EXPORT void fa_unlink(void *element, int32_t kind, int32_t holder, int64_t di
 				void *item = links->items[position];
 				if (item != 0) {
 					fa_links_delete(*(FaLinks **)side_of(item, reverse), element);
-					notify_side(notify, item, reverse);
+					notify_side(item, reverse, reverse_source);
 				}
 			}
 		} else if (target != 0) {
@@ -7123,7 +7127,7 @@ FA_EXPORT void fa_unlink(void *element, int32_t kind, int32_t holder, int64_t di
 			} else {
 				*side_of(target, reverse) = 0;
 			}
-			notify_side(notify, target, reverse);
+			notify_side(target, reverse, reverse_source);
 		}
 		return;
 	}
@@ -7141,7 +7145,7 @@ FA_EXPORT void fa_unlink(void *element, int32_t kind, int32_t holder, int64_t di
 			} else {
 				fa_links_delete(*(FaLinks **)side_of(item, direct), element);
 			}
-			notify_side(notify, item, direct);
+			notify_side(item, direct, direct_source);
 		}
 		break;
 	}
@@ -7149,7 +7153,7 @@ FA_EXPORT void fa_unlink(void *element, int32_t kind, int32_t holder, int64_t di
 		void *other = *side_of(element, reverse);
 		if (other != 0) {
 			*side_of(other, direct) = 0;
-			notify_side(notify, other, direct);
+			notify_side(other, direct, direct_source);
 		}
 		break;
 	}
@@ -7157,7 +7161,7 @@ FA_EXPORT void fa_unlink(void *element, int32_t kind, int32_t holder, int64_t di
 		void *other = *side_of(element, direct);
 		if (other != 0 && other != element) {
 			*side_of(other, direct) = 0;
-			notify_side(notify, other, direct);
+			notify_side(other, direct, direct_source);
 		}
 		break;
 	}
@@ -7322,10 +7326,6 @@ static int64_t reactive_sequence = 0;
 static FaSource **reactive_made = 0;
 static int64_t reactive_made_count = 0;
 static int64_t reactive_made_capacity = 0;
-// the sources of relation sides: by object address and key
-static FaChild *field_sources = 0;
-static int64_t field_source_count = 0;
-static int64_t field_source_capacity = 0;
 /// The sources given to the parameters of the function being called
 /// (D24), set by the caller and taken by the callee as it starts: null
 /// outside a call, so a callee no caller gave sources to reads null.
@@ -7384,9 +7384,22 @@ FA_EXPORT FaSource *fa_source_new(void) {
 	return source;
 }
 
+/// The child of `source` of `kind` at `key` if something read it, else
+/// null: never creates one.
+static FaSource *existing_child(FaSource *source, int64_t kind, int64_t key) {
+	for (int64_t index = 0; source != 0 && index < source->child_count; index += 1) {
+		FaChild *child = &source->children[index];
+		if (child->kind == kind && child->key == key) {
+			return child->source;
+		}
+	}
+	return 0;
+}
+
 /// The child of a source (`kind` 0: the length or size, 1: a field by
 /// `key`, 2: an element or entry by `key`, 3: the element at the position
-/// `key`, or the end of the array (child kind 3) when it is negative),
+/// `key`, or the end of the array (child kind 3) when it is negative, 4: a
+/// relation side by its byte offset `key`),
 /// created on demand; null below a null source (a parameter given a plain
 /// value).
 FA_EXPORT FaSource *fa_source_child(FaSource *source, int64_t kind, int64_t key) {
@@ -7397,15 +7410,10 @@ FA_EXPORT FaSource *fa_source_child(FaSource *source, int64_t kind, int64_t key)
 		kind = key < 0 ? 3 : 2;
 		key = key < 0 ? 0 : key;
 	}
-	for (int64_t index = 0; index < source->child_count; index += 1) {
-		FaChild *child = &source->children[index];
-		if (child->kind == kind && child->key == key) {
-			return child->source;
-		}
-	}
+	FaSource *found = existing_child(source, kind, key);
 	// a list source owns no child: a plain argument has none
-	if (source->kind == 3) {
-		return 0;
+	if (found != 0 || source->kind == 3) {
+		return found;
 	}
 	FaSource *child = fa_alloc(sizeof(FaSource), sizeof(int64_t));
 	source_init(child, source);
@@ -7433,21 +7441,15 @@ FA_EXPORT void fa_source_adopt(FaSource *list, int64_t key, FaSource *child) {
 /// The source of the element at `key` if something read it (an element a
 /// `push` created), else null: never creates one.
 FA_EXPORT FaSource *fa_source_item(FaSource *source, int64_t key) {
-	for (int64_t index = 0; source != 0 && index < source->child_count; index += 1) {
-		FaChild *child = &source->children[index];
-		if (child->kind == 2 && child->key == key) {
-			return child->source;
-		}
-	}
-	return 0;
+	return existing_child(source, 2, key);
 }
 
 /// The source of the object whose hidden last field is at `place`, made on
 /// demand when `given` (to a parameter or a loop's element) or while an
 /// observer is computed (else a read tracks nothing and a write has no
-/// dependents: null; a `state` field's source is its child): the object's
-/// drop frees it, else the program's end (a view of the object made it); a
-/// copy of the object starts without one.
+/// dependents: null; a `state` field's source and a relation side's are its
+/// children): the object's drop frees it, else the program's end (a view of
+/// the object made it); a copy of the object starts without one.
 FA_EXPORT FaSource *fa_object_source(FaSource **place, int32_t given) {
 	if (*place == 0 && (given || reactive_observer != 0)) {
 		*place = fa_source_new();
@@ -7455,42 +7457,11 @@ FA_EXPORT FaSource *fa_object_source(FaSource **place, int32_t given) {
 	return *place;
 }
 
-/// The source of a relation side of the object at `object`, by its key
-/// (`FA_SIDE_KEY`): kept outside the object, so that a copy of it starts
-/// without dependents.
-FA_EXPORT FaSource *fa_field_source(const void *object, int64_t field) {
-	int64_t address = (int64_t)(uintptr_t)object;
-	for (int64_t index = 0; index < field_source_count; index += 1) {
-		FaChild *entry = &field_sources[index];
-		if (entry->kind == address && entry->key == field) {
-			return entry->source;
-		}
-	}
-	FaSource *source = fa_source_new();
-	field_sources = grow_items(field_sources, field_source_count, &field_source_capacity,
-	                           sizeof(FaChild));
-	field_sources[field_source_count] = (FaChild){address, field, source};
-	field_source_count += 1;
-	return source;
-}
-
-/// The key of the source of a relation side in `fa_field_source`: its byte
-/// offset with this bit.
-#define FA_SIDE_KEY ((int64_t)1 << 62)
-
 FA_EXPORT void fa_notify(FaSource *source);
 
-static void notify_side(int32_t notify, void *object, int64_t offset) {
-	if (!notify || object == 0) {
-		return;
-	}
-	int64_t address = (int64_t)(uintptr_t)object;
-	for (int64_t index = 0; index < field_source_count; index += 1) {
-		FaChild *entry = &field_sources[index];
-		if (entry->kind == address && entry->key == (FA_SIDE_KEY | offset)) {
-			fa_notify(entry->source);
-			return;
-		}
+static void notify_side(void *object, int64_t offset, int64_t source_offset) {
+	if (source_offset != 0 && object != 0) {
+		fa_notify(existing_child(*(FaSource **)side_of(object, source_offset), 4, offset));
 	}
 }
 
@@ -7949,9 +7920,7 @@ FA_EXPORT void fa_reactive_release(void) {
 	}
 	free_items(reactive_made, reactive_made_capacity, sizeof(void *));
 	free_items(reactive_pending, reactive_pending_capacity, sizeof(FaObserver *));
-	free_items(field_sources, field_source_capacity, sizeof(FaChild));
-	reactive_made_capacity = reactive_pending_capacity = field_source_capacity = 0;
-	field_source_count = 0;
+	reactive_made_capacity = reactive_pending_capacity = 0;
 }
 
 // ── stops (values brief 2.7)────────────────────────────────────────────

@@ -236,13 +236,16 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	}
 
 	/// The index of the hidden last field of an object type that declares a
-	/// `state` field, where its objects carry their source ([`Repr::Source`]).
+	/// `state` field, or has relation sides in a program with reactivity (a
+	/// whole-program fact: every unit agrees), where its objects carry their
+	/// source ([`Repr::Source`]).
 	pub(crate) fn source_field(&self, ty: TypeId) -> Option<u32> {
 		let fields = self.types().fields_of(ty);
-		fields
+		(fields
 			.iter()
 			.any(|field| field.flags.contains(FieldFlags::REACTIVE))
-			.then_some(fields.len() as u32)
+			|| (self.has_sides(ty) && self.session.program_has_reactivity()))
+		.then_some(fields.len() as u32)
 	}
 
 	/// An object of this type before its fields are inserted: undefined but

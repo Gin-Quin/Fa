@@ -28,7 +28,9 @@ use fa_analyzer::ids::{NodeId, Sym, TypeId};
 use fa_analyzer::symbols::Resolution;
 use fa_analyzer::syntax::View;
 use inkwell::builder::Builder;
-use inkwell::values::{BasicValueEnum, FunctionValue, IntValue, PointerValue, StructValue};
+use inkwell::values::{
+	BasicMetadataValueEnum, BasicValueEnum, FunctionValue, IntValue, PointerValue, StructValue,
+};
 use rustc_hash::FxHashMap;
 
 use crate::error::Error;
@@ -83,8 +85,9 @@ struct Unlink<'ctx> {
 	direct: u64,
 	reverse: u64,
 	owner: PointerValue<'ctx>,
-	/// The sides are reactive: the runtime notifies those it changes.
-	notify: bool,
+	/// The offsets of the objects' sources, for the runtime to notify the
+	/// sides it changes (`notify_sources`).
+	sources: [BasicMetadataValueEnum<'ctx>; 2],
 }
 
 impl<'ctx> Lowering<'_, 'ctx> {
@@ -255,21 +258,32 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		Ok((direct, reverse))
 	}
 
-	/// Whether the relation write or removal `node` notifies the sides it
-	/// changes (`Analysis::relation_notifies`), for the runtime.
-	fn notify_flag(&self, node: NodeId) -> IntValue<'ctx> {
+	/// The offsets of the sources of the objects holding the direct and
+	/// reverse sides of a relation, for the runtime to notify the sides the
+	/// write or removal `node` changes; zero when it notifies none
+	/// (`Analysis::relation_notifies`).
+	fn notify_sources(
+		&self,
+		relation: &Relation,
+		node: NodeId,
+	) -> [BasicMetadataValueEnum<'ctx>; 2] {
 		let notify = self.analysis.relation_notifies.contains(&node);
-		self.context.i32_type().const_int(u64::from(notify), false)
+		[relation.holder_type, relation.target_type].map(|object| {
+			let last = self.source_field(object).filter(|_| notify);
+			let offset = last.and_then(|last| {
+				self.target_data()
+					.offset_of_element(&self.object_type(object), last)
+			});
+			self.offset_value(offset.unwrap_or(0)).into()
+		})
 	}
 
-	/// The key of the source of a relation side of an object type in
-	/// `fa_field_source`: its byte offset, apart from the indices of
-	/// `state` fields (`FA_SIDE_KEY` of the runtime); `None` for another
-	/// field.
+	/// The key of the source of a relation side of an object type among the
+	/// children of its object's source (kind 4 of `fa_source_child`): its
+	/// byte offset; `None` for another field.
 	pub(crate) fn side_source_key(&self, object: TypeId, name: Sym) -> Option<u64> {
 		self.side_repr(object, name)?;
-		let offset = self.field_offset(object, name).ok()?;
-		Some((1u64 << 62) | offset)
+		self.field_offset(object, name).ok()
 	}
 
 	fn offset_value(&self, offset: u64) -> IntValue<'ctx> {
@@ -393,6 +407,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		node: NodeId,
 	) -> Result<(), Error> {
 		let (direct, reverse) = self.side_offsets(relation)?;
+		let sources = self.notify_sources(relation, node);
 		match relation.kind {
 			RelationKind::OwnerField => {
 				let field = unsafe {
@@ -421,7 +436,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 						self.offset_value(reverse).into(),
 						target.into(),
 						many.into(),
-						self.notify_flag(node).into(),
+						sources[0],
+						sources[1],
 					],
 				)?;
 			}
@@ -458,6 +474,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			let relation = self.analysis.relations[id as usize].clone();
 			if relation.kind == RelationKind::ManyToMany {
 				let (direct, reverse) = self.side_offsets(&relation)?;
+				let sources = self.notify_sources(&relation, node);
 				for target in targets {
 					self.call_value(
 						self.runtime.function("fa_relate_add")?,
@@ -466,7 +483,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 							self.offset_value(direct).into(),
 							self.offset_value(reverse).into(),
 							target.into(),
-							self.notify_flag(node).into(),
+							sources[0],
+							sources[1],
 						],
 					)?;
 				}
@@ -537,6 +555,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			let relation = self.analysis.relations[id as usize].clone();
 			let (direct, reverse) = self.side_offsets(&relation)?;
 			let (holder, _) = self.side_holder(callee, 1)?;
+			let sources = self.notify_sources(&relation, node);
 			let offsets = [
 				self.offset_value(direct).into(),
 				self.offset_value(reverse).into(),
@@ -557,7 +576,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 								offsets[0],
 								offsets[1],
 								target.into(),
-								self.notify_flag(node).into(),
+								sources[0],
+								sources[1],
 							],
 						)?
 						.into_int_value();
@@ -576,7 +596,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 							holder.into(),
 							offsets[0],
 							offsets[1],
-							self.notify_flag(node).into(),
+							sources[0],
+							sources[1],
 						],
 					)?;
 					Ok(Val::void())
@@ -823,14 +844,14 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			} else {
 				(true, true)
 			};
-			let notify = self.analysis.relation_notifies.contains(&node);
+			let sources = self.notify_sources(&relation, node);
 			let entry = |holder: bool, owner: PointerValue<'ctx>| Unlink {
 				kind,
 				holder,
 				direct,
 				reverse,
 				owner,
-				notify,
+				sources,
 			};
 			match relation.kind {
 				RelationKind::OwnerField => {
@@ -887,7 +908,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					self.offset_value(entry.direct).into(),
 					self.offset_value(entry.reverse).into(),
 					entry.owner.into(),
-					i32.const_int(u64::from(entry.notify), false).into(),
+					entry.sources[0],
+					entry.sources[1],
 				],
 			)?;
 		}

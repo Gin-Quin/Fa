@@ -462,14 +462,12 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 			.symbols()
 			.iter()
 			.enumerate()
-			// a proxy of another file's name has no node in this tree
 			.filter(|(_, symbol)| {
-				self.tree
-					.spans
-					.get(symbol.decl_node.index())
-					.is_some_and(|declared| {
-						span.start <= declared.start && declared.end <= span.end
-					})
+				// a proxy of another file's name has no node in this tree
+				let declared = self.tree.spans.get(symbol.decl_node.index());
+				declared.is_some_and(|declared| {
+					span.start <= declared.start && declared.end <= span.end
+				})
 			})
 			.map(|(index, _)| fa_analyzer::ids::SymbolId::new(index))
 			.collect();

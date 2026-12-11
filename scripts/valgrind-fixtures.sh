@@ -57,7 +57,7 @@ start=$(date +%s)
 cd "$root" || exit 2
 grep -rl --include='*.fa' -e '-- prints:' packages/analyzer/tests/cases packages/cli/tests/programs \
 	packages/codegen-llvm/tests/programs | xargs grep -L -e '^\s*-- file:' | grep -F -- "$filter" | sort | nl -w1 -s' ' |
-	nice taskset -c 0-6 xargs -P "${FA_VALGRIND_JOBS:-3}" -L 1 bash -c 'one "$0" "$1"' > "$OUT/verdicts.tsv"
+	nice taskset -c 0-6 xargs -r -P "${FA_VALGRIND_JOBS:-3}" -L 1 bash -c 'one "$0" "$1"' > "$OUT/verdicts.tsv"
 grep -v '^\(clean\|not-built\|expected\)' "$OUT/verdicts.tsv"
 echo "valgrind-fixtures $level: $(cut -f1 "$OUT/verdicts.tsv" | sort | uniq -c | xargs) in $(($(date +%s) - start)) s," \
 	"${FA_VALGRIND_JOBS:-3} jobs, load $(cut -d' ' -f1 /proc/loadavg)"

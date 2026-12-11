@@ -285,6 +285,7 @@ impl Walker<'_> {
 			}
 			let mut bindings = Bindings::new(&params);
 			bindings.types[..args.len()].copy_from_slice(&args);
+			bindings.alias = matches!(w.s.types.kind(generic), TypeKind::Function(_));
 			w.explicit_written_origins(&mut bindings, arguments);
 			let mut problems = Vec::new();
 			w.finish_bindings(&mut bindings, &mut problems, false);
@@ -1618,6 +1619,7 @@ impl Walker<'_> {
 			types,
 			origins: bindings.origins.clone(),
 			methods: bindings.methods.clone(),
+			alias: bindings.alias,
 		}
 	}
 

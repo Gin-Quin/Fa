@@ -168,9 +168,8 @@ impl Generator<'_> {
 	/// (its initial value is consumed, then each result of its callback):
 	/// each one lent to the callback is destroyed once replaced or when the
 	/// callback fails. `None` when the callback owns its accumulator (a
-	/// task: it drops it or returns it), or may own it: a generic
-	/// accumulator's instance is erased here, so its replaced values are left
-	/// (design/todo.md).
+	/// task: it drops it or returns it); one declared with a type parameter
+	/// borrows it in every instance (`TypeStore::substitute`).
 	pub(crate) fn replaced_accumulator_drop(&mut self, n: NodeId) -> Option<String> {
 		let callback = match self.analysis.call(n)?.arguments.first()? {
 			Argument::Given(callback) => *callback,
@@ -183,12 +182,7 @@ impl Generator<'_> {
 			.types
 			.params(self.types.sig(signature).params)
 			.first()?;
-		if (!accumulator.borrowed && self.types.consumes_parameter(accumulator.ty))
-			|| self
-				.types
-				.flags(accumulator.ty)
-				.contains(TypeFlags::HAS_PARAM)
-		{
+		if self.types.owns(*accumulator) {
 			return None;
 		}
 		self.drop_function(self.type_of(n))

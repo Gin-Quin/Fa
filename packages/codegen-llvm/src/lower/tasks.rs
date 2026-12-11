@@ -2132,6 +2132,11 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		while let View::Group(group) = self.view(inner) {
 			inner = group;
 		}
+		// lent, as the analyzer moves it: by its type in its own (generic)
+		// body (`check/tasks.rs`)
+		if !owns && !self.types().consumes_parameter(self.type_of(inner)) {
+			return Ok(value);
+		}
 		// a value without a task the callee `owns`: moved or copied
 		if !self
 			.types()

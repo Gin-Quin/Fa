@@ -1,0 +1,18 @@
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+}
+function twice = <Item>(callback: (value: Item) => Void, value: Item): Void => {
+	callback(value)
+	callback(value)
+}
+function hold = <Item>(_value: Item): Void => console.log("held")
+function main = () => {
+	let local: Task<Integer> | Resource = Resource { value = 4 }
+	twice<Task<Integer> | Resource>((_value) => console.log("local"), local)
+	let other: Task<Integer> | Resource = Resource { value = 5 }
+	hold<Task<Integer> | Resource>(other)
+	console.log("end of main")
+}
+main()
+console.log("end")

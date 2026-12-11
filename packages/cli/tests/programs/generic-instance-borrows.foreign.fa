@@ -1,0 +1,54 @@
+-- design/decisions.md, "generic-instance-borrows": a type argument never
+-- changes who owns a parameter: a generic callee's callback borrows, and so
+-- does an explicit instance where its parameter is a type parameter
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+}
+function apply = <Item>(callback: (value: Item) => Void, value: Item): Void => callback(value)
+function hold = <Item>(_value: Item): Void => console.log("held")
+-- the instance's callback borrows the item: a lambda reading it
+apply<Task<Integer> | Resource>((_value) => console.log("read"), Resource { value = 1 })
+-- a lambda for the callback of an inferred instance borrows it too
+apply((value) => console.log("inferred", value.value), Resource { value = 2 })
+-- the explicit instance where the parameter borrows by its type
+let viaBorrowed: (value: Resource) => Void = hold<Resource>
+viaBorrowed(Resource { value = 3 })
+-- a written alias is a name for its type: its parameter owns as written
+type Callback<Item> = (value: Item) => Void
+function last = (_value: Task<Integer> | Resource): Void => console.log("last")
+let viaAlias: Callback<Task<Integer> | Resource> = last
+viaAlias(Resource { value = 4 })
+-- a generic `reduce`'s step borrows its accumulator: `reduce` destroys the
+-- replaced ones
+type Pair = { task: Task<Integer>, resource: Resource }
+async function compute = (): Integer => 1
+function combine = <Item>(
+	items: Array<Integer>
+	make: () => Item
+	step: (Item, Integer) => Item
+): Item => items.reduce(step, make())
+function pair = (value: Integer): Pair => Pair {
+	task = start compute()
+	resource = Resource { value }
+}
+let result = combine<Pair>(
+	[1, 2]
+	() => pair(10)
+	(accumulator, item) => pair(accumulator.resource.value + item)
+)
+console.log(result.resource.value)
+console.log("end")
+-- prints: read
+-- prints: drop 1
+-- prints: inferred 2
+-- prints: drop 2
+-- prints: held
+-- prints: drop 3
+-- prints: last
+-- prints: drop 4
+-- prints: drop 10
+-- prints: drop 11
+-- prints: 13
+-- prints: end
+-- prints: drop 13

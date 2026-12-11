@@ -20,6 +20,10 @@ pub struct Bindings {
 	pub origins: FxHashMap<ParamId, crate::analysis::WrittenType>,
 	/// Methods chosen for constraints, by parameter and requested name.
 	pub methods: Vec<(ParamId, crate::analysis::GenericMethod)>,
+	/// The expansion of a written alias of a function type
+	/// (`Callback<Resource>`): a name for its type, which no generic body
+	/// reads, so its parameters own as written.
+	pub alias: bool,
 }
 
 impl Bindings {
@@ -60,6 +64,17 @@ impl TypeStore {
 		}
 		let mut cache = FxHashMap::default();
 		self.substitute_in(ty, bindings, &mut cache)
+	}
+
+	/// Whether a parameter declared with the type `declared` borrows where
+	/// its type is `ty`: a type argument never changes who owns a parameter
+	/// of a Fa declaration (a built-in's signature, `Walker::builtin_param`,
+	/// says who owns).
+	fn borrows_as_declared(&mut self, declared: TypeId, ty: TypeId) -> bool {
+		!self.consumes_parameter(declared)
+			&& self.consumes_parameter(ty)
+			&& !matches!(self.kind(declared), TypeKind::Param(param)
+				if self.decl_key_data(self.param(param).owner).module == self.module("prelude"))
 	}
 
 	fn substitute_in(
@@ -141,9 +156,15 @@ impl TypeStore {
 				let params = self.params(sig.params).to_vec();
 				let params: Vec<ParamSig> = params
 					.into_iter()
-					.map(|param| ParamSig {
-						ty: self.substitute_in(param.ty, bindings, cache),
-						..param
+					.map(|param| {
+						let ty = self.substitute_in(param.ty, bindings, cache);
+						let borrowed = param.borrowed
+							|| !bindings.alias && self.borrows_as_declared(param.ty, ty);
+						ParamSig {
+							ty,
+							borrowed,
+							..param
+						}
 					})
 					.collect();
 				let ret = self.substitute_in(sig.ret, bindings, cache);

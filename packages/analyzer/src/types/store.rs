@@ -1485,6 +1485,27 @@ impl TypeStore {
 		Some(self.sym_list(order))
 	}
 
+	/// A hash of every declared field order this view reads, the same
+	/// whatever the order of the merges: native printing reads them, so a
+	/// cached object depends on them beyond its own sources.
+	pub fn field_orders_hash(&self) -> u128 {
+		let mut types: Vec<TypeId> = self.orders.keys().copied().collect();
+		for shard in &self.global.late {
+			let late = shard
+				.read()
+				.unwrap_or_else(|poisoned| poisoned.into_inner());
+			types.extend(late.orders.keys());
+		}
+		types.into_iter().fold(0, |hash, ty| {
+			let mut hasher = StableHasher::new();
+			hasher.hash(self.stable_hash(ty));
+			for &name in self.field_order(ty).unwrap_or_default() {
+				hasher.str(self.syms.resolve(name));
+			}
+			hash.wrapping_add(hasher.finish())
+		})
+	}
+
 	/// The declared name of an object type, if any: the one of this view,
 	/// else the first among the modules the view may read.
 	pub fn type_name(&self, ty: TypeId) -> Option<&str> {

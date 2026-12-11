@@ -224,6 +224,44 @@ fn run_loads_the_cached_objects_of_a_package() {
 	assert_eq!(linked, (stdout, without_trace(&stderr), code));
 }
 
+/// A cached unit prints a type of another module in its declared order,
+/// also after that declaration's fields are reordered (the declared field
+/// orders are part of a unit's key).
+#[test]
+fn cached_units_follow_a_reordered_declaration() {
+	if !llvm() {
+		return;
+	}
+	let package = scratch(
+		"reordered",
+		&[
+			("package.fa", "export = { name = \"reordered\" }\n"),
+			(
+				"library/greet.fa",
+				"export function = (step: Integer): Point => Point { x = step, label = \"made\" }\n",
+			),
+			(
+				"application/main.fa",
+				"export function = () => console.log(library.greet(1))\n",
+			),
+		],
+	);
+	for (order, printed) in [
+		("x: Integer, label: String", "{ x = 1, label = \"made\" }\n"),
+		("label: String, x: Integer", "{ label = \"made\", x = 1 }\n"),
+	] {
+		fs::write(
+			package.join("library/Point.fa"),
+			format!("export type = {{ {order} }}\n"),
+		)
+		.unwrap();
+		for jit in [true, false] {
+			let (stdout, stderr, code) = fa(&["run", "--target=native", "-O0", "."], &package, jit);
+			assert_eq!((stdout.as_str(), code), (printed, 0), "{stderr}");
+		}
+	}
+}
+
 #[test]
 fn tests_run_in_a_child_each() {
 	if !llvm() {

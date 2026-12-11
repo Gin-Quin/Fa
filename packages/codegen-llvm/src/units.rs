@@ -1560,8 +1560,9 @@ fn reach(
 }
 
 /// The key of a unit in the object cache of development builds: its
-/// modules' sources, the hashes of the interfaces they read, the entry,
-/// the declarations of the unit the program reaches, and the options.
+/// modules' sources, the hashes of the interfaces they read, the declared
+/// field orders (printing reads another module's), the entry, the
+/// declarations of the unit the program reaches, and the options.
 #[allow(clippy::too_many_arguments)]
 fn unit_cache_key(
 	root: &Session,
@@ -1575,6 +1576,7 @@ fn unit_cache_key(
 ) -> Option<PathBuf> {
 	let mut hasher = StableHasher::default();
 	options_key(target, options, split, &mut hasher)?;
+	root.types().field_orders_hash().hash(&mut hasher);
 	let mut read = std::collections::BTreeSet::new();
 	for module in modules {
 		module.hash(&mut hasher);

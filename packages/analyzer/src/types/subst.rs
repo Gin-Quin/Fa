@@ -128,7 +128,10 @@ impl TypeStore {
 					}
 					_ => self.object(&fields, nominal),
 				};
-				if let Some(order) = self.field_order(ty) {
+				if result != ty
+					&& !self.orders.contains_key(&result)
+					&& let Some(order) = self.field_order(ty)
+				{
 					let order = order.to_vec();
 					self.record_field_order(result, &order);
 				}

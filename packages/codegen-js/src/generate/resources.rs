@@ -213,8 +213,10 @@ impl Generator<'_> {
 		self.types.contains_resource(ty) || self.types.flags(ty).contains(TypeFlags::HAS_PARAM)
 	}
 
+	/// The drop a generic function is given for a type parameter: its
+	/// argument type's `owned_drop`, else one doing nothing.
 	pub(crate) fn drop_argument(&mut self, ty: TypeId) -> String {
-		if let Some(drop) = self.drop_function(ty) {
+		if let Some(drop) = self.owned_drop(ty) {
 			return drop;
 		}
 		if let Some(name) = self.drops.get(&TypeId::NONE) {
@@ -226,7 +228,8 @@ impl Generator<'_> {
 		name
 	}
 
-	/// The statements of the drop function of a type.
+	/// The statements of the drop function of a type: each part's drop,
+	/// which cancels a part holding tasks only, in native's order.
 	fn drop_body(&mut self, ty: TypeId) -> Option<Vec<String>> {
 		match self.types.kind(ty) {
 			TypeKind::Object(_) => {
@@ -247,7 +250,7 @@ impl Generator<'_> {
 					})
 					.collect();
 				for (name, field_type) in fields.into_iter().rev() {
-					if let Some(drop) = self.drop_function(field_type) {
+					if let Some(drop) = self.owned_drop(field_type) {
 						lines.push(format!("{drop}($value.{name});"));
 					}
 				}
@@ -257,18 +260,18 @@ impl Generator<'_> {
 				let items = self.types.list_items(list).to_vec();
 				let mut lines = Vec::new();
 				for (index, item) in items.into_iter().enumerate().rev() {
-					if let Some(drop) = self.drop_function(item) {
+					if let Some(drop) = self.owned_drop(item) {
 						lines.push(format!("{drop}($value[{index}]);"));
 					}
 				}
 				Some(lines)
 			}
 			TypeKind::Collection(kind, item, key) => {
-				let item_drop = self.drop_function(item);
+				let item_drop = self.owned_drop(item);
 				let line = match kind {
 					CollKind::Map | CollKind::GrowingMap => {
 						let mut each = Vec::new();
-						if let Some(drop) = self.drop_function(key) {
+						if let Some(drop) = self.owned_drop(key) {
 							each.push(format!("{drop}($key);"));
 						}
 						if let Some(drop) = item_drop {
@@ -312,7 +315,7 @@ impl Generator<'_> {
 					if payload.is_unset() {
 						continue;
 					}
-					let Some(drop) = self.drop_function(payload) else {
+					let Some(drop) = self.owned_drop(payload) else {
 						continue;
 					};
 					let tag =
@@ -344,7 +347,7 @@ impl Generator<'_> {
 					));
 				}
 				for &member in &members {
-					let Some(drop) = self.drop_function(member) else {
+					let Some(drop) = self.owned_drop(member) else {
 						continue;
 					};
 					let others: Vec<TypeId> = members
@@ -352,7 +355,7 @@ impl Generator<'_> {
 						.copied()
 						.filter(|&other| other != member)
 						.collect();
-					let test = self.member_test(member, &others)?;
+					let test = self.member_test(ty, member, &others)?;
 					match test {
 						Some(test) => lines.push(format!("if ({test}) {drop}($value);")),
 						None => lines.push(format!("{drop}($value);")),
@@ -365,9 +368,15 @@ impl Generator<'_> {
 	}
 
 	/// The JavaScript test telling a value of `member` apart from the values
-	/// of the `others` of its union: `Some(None)` when it needs none, `None`
-	/// when there is no such test.
-	fn member_test(&self, member: TypeId, others: &[TypeId]) -> Option<Option<String>> {
+	/// of the `others` of its `union`: `Some(None)` when it needs none, `None`
+	/// when there is no such test; narrowing's for an array, a tuple, a collection or
+	/// `Bytes`.
+	fn member_test(
+		&mut self,
+		union: TypeId,
+		member: TypeId,
+		others: &[TypeId],
+	) -> Option<Option<String>> {
 		let is_object = |ty: TypeId| {
 			matches!(
 				self.types.kind(ty),
@@ -393,13 +402,13 @@ impl Generator<'_> {
 				)))
 			}
 			TypeKind::Object(shape) => {
-				let fields = self.types.shape_fields(shape);
+				let (types, fields) = (self.types, self.types.shape_fields(shape));
 				let other_fields = |name| {
 					others
 						.iter()
-						.filter_map(move |&other| match self.types.kind(other) {
+						.filter_map(move |&other| match types.kind(other) {
 							TypeKind::Object(other_shape) => Some(
-								self.types
+								types
 									.shape_fields(other_shape)
 									.iter()
 									.find(|field| field.name == name)
@@ -434,6 +443,9 @@ impl Generator<'_> {
 					literal.text
 				)))
 			}
+			TypeKind::Collection(..) | TypeKind::Tuple(_) | TypeKind::Bytes => Some(Some(
+				self.type_test(&Expr::primary("$value"), union, member).text,
+			)),
 			_ => None,
 		}
 	}
@@ -726,7 +738,8 @@ impl Generator<'_> {
 		for &member in members {
 			read = self.apply_member(read, member);
 		}
-		let moved = if self.may_hold_resource(self.type_of(n)) {
+		let field = self.type_of(n);
+		let moved = if self.may_hold_resource(field) || self.contains_task(field) {
 			format!("{} = undefined, ", read.text)
 		} else {
 			String::new()

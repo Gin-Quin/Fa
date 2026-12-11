@@ -1,3 +1,4 @@
+-- fixed by js-task-beside-resource: packages/cli/tests/programs/task-beside-resource.foreign.fa
 -- an item with destroy and a task field: clear() destroys it and cancels its task?
 use { sleep } = std.time
 

@@ -1,0 +1,30 @@
+-- js-task-beside-resource (pre-existing; review 1): on JavaScript a union of a
+-- type parameter and a resource has no drop (nothing destroyed, the task runs)
+-- a union of a type parameter and a resource, dropped in a generic function
+-- whose parameter is a resource or a task: each value dropped once, as itself
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+}
+type Other = {
+	value: Integer
+	function destroy = (self) => console.log("other", self.value)
+}
+type Wrap<Item> = {
+	held: Item | Resource
+	label: String
+}
+async function noisy = (value: Integer): Integer => {
+	await Task.yield()
+	console.log("computed", value)
+	value
+}
+async function generic = <Item>(make: () => Item): Void => {
+	let wrap = Wrap<Item> { held = make(), label = "made" }
+	let resource = Wrap<Item> { held = Resource { value = 2 }, label = "resource" }
+	console.log(wrap.label, resource.label)
+}
+await generic(() => Other { value = 1 })
+await generic(() => start noisy(3))
+for _ in 0..4 { await Task.yield() }
+console.log("end")

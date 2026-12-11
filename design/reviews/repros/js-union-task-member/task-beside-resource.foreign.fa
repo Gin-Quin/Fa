@@ -1,3 +1,4 @@
+-- fixed by js-task-beside-resource: packages/cli/tests/programs/task-beside-resource.foreign.fa
 -- js-union-task-member (pre-existing): a task held beside a resource (an array member
 -- of a union, a field) is never cancelled on JavaScript; natively it is
 type Resource = {

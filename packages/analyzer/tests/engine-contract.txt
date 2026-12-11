@@ -9,7 +9,6 @@ compile-time 3 comptime/lower.rs expr
 compile-time 4 comptime/lower.rs mark_reference_result
 javascript 3 generate/expressions.rs expr_value
 llvm 3 lower/mod.rs expr_inner
-llvm 4 lower/references.rs prepare_reference_values
 slice 9a compile-time
 slice 9a javascript
 slice 9a llvm

@@ -3,6 +3,7 @@
 
 use fa_analyzer::analysis::Callee;
 use fa_analyzer::ids::{FileId, NodeId, SymbolId};
+use fa_analyzer::lower::copies::whole_result_inputs;
 use fa_analyzer::symbols::{Resolution, SymbolKind};
 use fa_analyzer::syntax::View;
 use inkwell::module::Linkage;
@@ -288,14 +289,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				View::Lambda { .. } | View::Function { .. } => return false,
 				View::Return(Some(value)) if value == node => explicit = true,
 				_ if explicit => {}
-				View::Group(_) | View::Try(_) | View::Do(_) => {}
-				View::Block { statements } if statements.iter().last() == Some(node) => {}
-				View::If {
-					then_body,
-					else_body,
-					..
-				} if then_body == node || else_body == Some(node) => {}
-				View::When { arms, .. } if arms.iter().any(|arm| arm.value == node) => {}
+				_ if whole_result_inputs(self.tree, self.analysis, parent)
+					.is_some_and(|results| results.contains(&node)) => {}
 				_ => return false,
 			}
 			node = parent;

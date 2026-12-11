@@ -1263,10 +1263,7 @@ impl Generator<'_> {
 	/// a member or an item is): a copy of a place it gives, as natively (a
 	/// unique place result is refused, `MEM003`).
 	fn conditional_argument(&mut self, node: NodeId, value: Expr) -> Expr {
-		let inner = self.strip_groups(node);
-		let conditional = !matches!(self.view(inner), View::Try(_))
-			&& fa_analyzer::lower::copies::result_inputs(self.tree, self.analysis, inner).is_some();
-		if !conditional {
+		if !fa_analyzer::lower::copies::is_value_form(self.tree, self.analysis, node) {
 			return value;
 		}
 		self.copy_into(node, value, false)

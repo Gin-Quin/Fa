@@ -1,0 +1,29 @@
+-- A unique struct local returned through a `catch` (the caller's return slot): natively, since
+-- native-reads-result-inputs, it is destroyed before the caller reads it, and again at the caller's end.
+-- Expected (Bun, and native before): `held kept`, `destroy kept`, `end`.
+type Failure = Errors { Failed }
+type Holder = {
+	first: String
+	second: String
+	third: String
+	function destroy = (self) => console.log("destroy {self.first}")
+}
+function check = (text: String): String throws Failure => {
+	if text == "bad" { throw Failure.Failed }
+	text
+}
+function give = (text: String): Holder throws Failure => {
+	let value = Holder { first = text, second = "b", third = "c" }
+	(do {
+		check(text)
+		value
+	}) catch error => {
+		throw error
+	}
+}
+function run = () => {
+	let held = give("kept") catch _ => Holder { first = "caught", second = "b", third = "c" }
+	console.log("held {held.first}")
+}
+run()
+console.log("end")

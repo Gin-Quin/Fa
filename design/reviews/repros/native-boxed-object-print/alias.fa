@@ -1,0 +1,13 @@
+-- An alias of a declared type through a union box
+type Permissions = Fields { read, write }
+type Point = { x: Integer, label: String }
+type Alias = Point
+
+function alias = (step: Integer): Permissions | Alias => if step == 0 { Permissions.read } else {
+	Alias { x = step, label = "alias" }
+}
+
+console.log(alias(1))
+let plain: Alias = Alias { x = 2, label = "plain alias" }
+console.log(plain)
+console.log(Point { x = 3, label = "point" })

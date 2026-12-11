@@ -1,0 +1,12 @@
+-- A generic declared type through a union box
+type Permissions = Fields { read, write }
+type Pair<Item> = { value: Item, alpha: String }
+
+function pair = (step: Integer): Permissions | Pair<Integer> => if step == 0 { Permissions.read } else {
+	Pair<Integer> { value = step, alpha = "a" }
+}
+
+console.log(pair(1))
+console.log(Pair<Integer> { value = 3, alpha = "b" })
+let items: Array<Permissions | Pair<String>> = [Pair<String> { value = "v", alpha = "c" }, Permissions.write]
+console.log(items)

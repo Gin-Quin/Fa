@@ -1,0 +1,13 @@
+-- Bun and native print `{ label = "first", x = 2 }`: a box of `First` prints in
+-- `Second`'s order (one shape, one runtime tag).
+type Permissions = Fields { read, write }
+type First = { x: Integer, label: String }
+type Second = { label: String, x: Integer }
+function second = (step: Integer): Permissions | Second => if step == 0 { Permissions.read } else {
+	Second { label = "second", x = step }
+}
+function first = (step: Integer): Permissions | First => if step == 0 { Permissions.read } else {
+	First { x = step, label = "first" }
+}
+console.log(second(1))
+console.log(first(2))

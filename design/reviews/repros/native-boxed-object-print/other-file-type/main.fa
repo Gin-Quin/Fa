@@ -1,0 +1,4 @@
+-- A type declared in another file, returned unboxed, printed here
+console.log(helper(1))
+let optional = if true { helper(2) } else { none }
+console.log(optional)

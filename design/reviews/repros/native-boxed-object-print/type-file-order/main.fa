@@ -1,0 +1,8 @@
+-- Bun and native print `{ label = "label", x = 1 }` (plain and boxed),
+-- though `Point.fa` declares `x` first.
+type Permissions = Fields { read, write }
+function point = (step: Integer): Permissions | Point => if step == 0 { Permissions.read } else {
+	Point { x = step, label = "label" }
+}
+console.log(point(1))
+console.log(Point { x = 2, label = "plain" })

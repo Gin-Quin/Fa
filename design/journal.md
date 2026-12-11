@@ -829,3 +829,11 @@ Validated on `integrate/bb` (`ce347c7a`) in the spare bench, the test steps unde
 - **An argument given to a parameter its callee owns moves into it, on every engine** (union-parameter-owns-argument, decided by Fable): a resource given to `Task<T> | Resource` was destroyed twice; a later use is `MEM002`. `async-union-task-resource.foreign.fa` now runs on Bun, Node and web too. Accepted regression, being fixed: on JavaScript a resource given through a generic function value whose type owns leaked, as natively.
 
 Validated on `integrate/bc` (`8b920093`) in the spare bench, the test steps under the lock: 1,684 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green (05:33 to 05:52).
+
+## 2026-12-11, night — Wave L: `integrate/bd` (three landings, two decisions by Fable)
+
+- **The source of a variadic parameter is a list source the caller builds, on every engine** (variadic-list-source and native-variadic-list-source, landed together): a `state` value given among the values of a variadic `mutates` parameter is notified, and reading the list whole tracks each value; natively `fa_source_adopt`. Cost recorded in §4: a native reactive source lives until the program ends (a million reactive variadic calls hold 252 MB).
+- **On JavaScript, a handle's printed name is a static of its class** (js-handle-names, A12 of the cleanup audit 2026-12-11a; net −28).
+- Decided by Fable: a task-carrying parameter is a task source of its function, and one whose tasks leave where its caller can't see is kept (`Parameter::keeps_task`; an unsound acceptance, natively a use after free); a function given as a value keeps who owns each argument, both ways (replaces `consumes_lent`). Both being implemented.
+
+Validated on `integrate/bd` (`b483f177`) in the spare bench, the test steps under the lock: 1,685 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green (05:52 to 06:03).

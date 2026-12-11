@@ -1230,6 +1230,18 @@ impl Walker<'_> {
 		let mut problems = Vec::new();
 		self.resolve_candidates(&mut bindings, &candidates, &mut problems);
 		self.finish_bindings(&mut bindings, &mut problems, true);
+		// compared on its declared parameters, where its body reads them
+		if let (TypeKind::Function(given), TypeKind::Function(expected)) =
+			(self.s.types.kind(actual), self.s.types.kind(target))
+			&& let Some(hint) = self.owner_hint(self.s.types.sig(given), self.s.types.sig(expected))
+		{
+			let message = format!(
+				"a `{}` is not accepted where a `{}` is expected: {hint}",
+				self.display(actual),
+				self.display(target)
+			);
+			problems.push((&crate::diagnostics::codes::values::E_TYPE_1, message));
+		}
 		// a refused instance keeps its type, so that the call around infers
 		// its other parameters without a second diagnostic
 		self.record_instantiation(n, &bindings);

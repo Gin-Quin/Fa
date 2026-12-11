@@ -867,12 +867,17 @@ impl TypeStore {
 	}
 
 	/// Whether a function of type `ty` owns the argument it is given at
-	/// `position`: its parameter there consumes (`Symbol::is_consumed_parameter`
-	/// in its declared type, which a function of another unit has too).
+	/// `position` (`owns`, `Symbol::is_consumed_parameter` in its declared
+	/// type, which a function of another unit has too).
 	pub fn owns_parameter(&self, ty: TypeId, position: usize) -> bool {
 		matches!(self.kind(ty), TypeKind::Function(sig)
-			if self.params(self.sig(sig).params).get(position)
-				.is_some_and(|param| !param.borrowed && self.consumes_parameter(param.ty)))
+			if self.params(self.sig(sig).params).get(position).is_some_and(|&param| self.owns(param)))
+	}
+
+	/// Whether a function owns the argument of its parameter `param`: it
+	/// consumes it, and no built-in lends it.
+	pub fn owns(&self, param: ParamSig) -> bool {
+		!param.borrowed && self.consumes_parameter(param.ty)
 	}
 
 	/// Whether a value of a type may carry a closure: a function, a type

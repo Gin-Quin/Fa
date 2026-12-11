@@ -1532,14 +1532,8 @@ impl Walker<'_> {
 					(self.s.types.kind(actual), self.s.types.kind(target))
 				{
 					let (actual, target) = (self.s.types.sig(actual), self.s.types.sig(target));
-					let types = &self.s.types;
-					if types
-						.params(actual.params)
-						.iter()
-						.zip(types.params(target.params))
-						.any(|(&actual, &expected)| types.consumes_lent(actual, expected))
-					{
-						message.push_str(": this function owns its parameter, but the item is only lent to the callback; give a lambda that reads the item");
+					if let Some(hint) = self.owner_hint(actual, target) {
+						message.push_str(&format!(": {hint}"));
 					}
 					if actual.reference != target.reference {
 						message.push_str(if target.reference.is_none() {
@@ -1553,6 +1547,25 @@ impl Walker<'_> {
 				self.report_flow(diagnostic);
 			}
 		}
+	}
+
+	/// Why a function can't be given as a value of a function type whose
+	/// parameter disagrees with its own on who owns the argument
+	/// (`TypeStore::owns`), by which side owns it.
+	pub(super) fn owner_hint(
+		&self,
+		actual: crate::types::FnSig,
+		target: crate::types::FnSig,
+	) -> Option<&'static str> {
+		let types = &self.s.types;
+		let (actual, _) = (types.params(actual.params).iter())
+			.zip(types.params(target.params))
+			.find(|&(&actual, &expected)| types.owns(actual) != types.owns(expected))?;
+		Some(if types.owns(*actual) {
+			"this function owns its parameter, but the item is only lent to the callback; give a lambda that reads the item"
+		} else {
+			"this function borrows its parameter, but the expected type owns it: give a lambda that calls it, `(value) => function(value)`"
+		})
 	}
 
 	/// The item of an anonymous union a value that isn't a union is stored

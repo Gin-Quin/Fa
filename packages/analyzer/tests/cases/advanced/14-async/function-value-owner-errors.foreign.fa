@@ -1,0 +1,37 @@
+-- file: main.foreign.fa
+-- design/decisions.md, "A function given as a value keeps who owns each
+-- argument": a function value is accepted for a function type only when each
+-- of its parameters agrees with the expected one on who owns the argument
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+}
+type Holder = { value: Integer, task: Task<Integer> }
+function hold = <Item>(_value: Item): Void => console.log("held")
+function read = (value: { value: Integer }): Void => console.log("read", value.value)
+function last = (_value: Task<Integer> | Resource): Void => console.log("last")
+function apply = (callback: (value: Task<Integer> | Resource) => Void): Void =>
+	callback(Resource { value = 1 })
+-- a generic function borrows its parameter where the type owns it
+let viaGeneric: (value: Task<Integer> | Resource) => Void = hold   -- error: E-TYPE-1
+let viaTask: (value: Task<Integer>) => Void = hold                 -- error: E-TYPE-1
+-- a generic lambda
+apply(<Item>(_value: Item): Void => console.log("lambda"))         -- error: E-TYPE-1
+-- a parameter whose type holds no task where the expected one holds one
+let viaWidth: (value: Holder) => Void = read                       -- error: E-TYPE-1
+-- an owning function where the expected parameter borrows by its type
+let viaOwner: (value: Resource) => Void = last                     -- error: E-TYPE-1
+-- or is lent by a built-in
+function owner = (_task: Task<Integer>): Boolean => true
+function anyOwned = (tasks: Array<Task<Integer>>): Boolean =>
+	tasks.some(owner)                                              -- error: E-TYPE-1
+-- the workarounds: a lambda calling the function, a reader for a lent item
+function wrapGeneric = (value: Task<Integer> | Resource): Void => hold(value)
+let viaWrapped: (value: Task<Integer> | Resource) => Void = wrapGeneric
+apply((value) => hold(value))
+function wrapWidth = (value: Holder): Void => read(value)
+let viaWrappedWidth: (value: Holder) => Void = wrapWidth
+function isLarge = (resource: Resource): Boolean => resource.value > 1
+function anyLarge = (resources: Array<Resource>): Boolean => resources.some(isLarge)
+function anyGeneric = (resources: Array<Resource>): Boolean =>
+	resources.some(<Item>(_item: Item): Boolean => true)

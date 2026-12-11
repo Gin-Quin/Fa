@@ -448,6 +448,9 @@ pub(crate) struct Lowering<'a, 'ctx> {
 	/// Merged claims when every file is lowered into this module. Shared
 	/// between its per-file proof caches, which use file-local node ids.
 	program_proof_claims: std::cell::OnceCell<std::collections::BTreeSet<String>>,
+	/// The functions that receive argument sources when every file is
+	/// lowered into this module (`reactivity.rs`, `receives`).
+	program_receivers: std::cell::OnceCell<std::collections::BTreeSet<String>>,
 	/// The facts merged from every unit of a build per unit (`facts.rs`).
 	program_facts: Option<std::sync::Arc<crate::facts::ProgramFacts>>,
 	/// The facts this lowering consulted (the key of a cached unit).
@@ -641,6 +644,7 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 			fact_log: None,
 			index_proofs: std::cell::RefCell::new(None),
 			program_proof_claims: std::cell::OnceCell::new(),
+			program_receivers: std::cell::OnceCell::new(),
 			unsafe_maps: map_facts
 				.set(crate::facts::REFERENCED_MAPS)
 				.cloned()

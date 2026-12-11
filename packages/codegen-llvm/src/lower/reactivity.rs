@@ -30,7 +30,7 @@
 //! - Sources and observers live until the end of the program
 //!   (`fa_reactive_release`).
 
-use fa_analyzer::analysis::{Callee, ReactivePlace, ReactiveRoot, ReactiveStep};
+use fa_analyzer::analysis::{ReactivePlace, ReactiveRoot, ReactiveStep};
 use fa_analyzer::ids::{NodeId, SymbolId};
 use fa_analyzer::lower::copies::is_mutated_param;
 use fa_analyzer::symbols::{Resolution, SymbolKind};
@@ -539,33 +539,24 @@ impl<'ctx> Lowering<'_, 'ctx> {
 
 	// ── the parameters given reactive places (D24) ──────────────────────
 
-	/// The functions of this file that callers may give reactive places: a
-	/// call of this file does, or one of another file (a program fact).
-	fn reactive_callee(&self, declaration: NodeId) -> bool {
-		self.analysis.reactive_args.keys().any(|call| {
-			self.analysis
-				.call(*call)
-				.is_some_and(|info| info.callee == Callee::Function(declaration))
-		}) || self.given_by_other_files(declaration)
-	}
-
-	/// Whether a call of another file gives the function `declaration` (one
-	/// with a `mutates` parameter) a reactive place: `facts::REACTIVE_CALLEES`,
-	/// in one module from every file.
-	fn given_by_other_files(&self, declaration: NodeId) -> bool {
-		let sig = self
-			.analysis
-			.function(declaration)
-			.and_then(|function| function.sig);
-		if sig.is_none_or(|sig| self.changed_by(self.types().sig(sig).effects).is_empty()) {
+	/// Whether the function `declaration` receives its argument sources: the
+	/// analyzer's receivers (this file's), closed across the files by the
+	/// program fact (`facts::REACTIVE_CALLEES`; in one module, from every
+	/// file once).
+	fn receives(&self, declaration: NodeId) -> bool {
+		if !self.analysis.reactive_receivers.contains(&declaration) {
 			return false;
 		}
 		let key =
 			crate::facts::callee_key(self.session, self.session.module_id(self.file), declaration);
 		let Some(facts) = &self.program_facts else {
-			let mut files: Vec<_> = self.other_files.keys().copied().collect();
-			files.push(self.file);
-			return crate::facts::reactive_callees(self.session, &files).contains(&key);
+			let receivers = self.program_receivers.get_or_init(|| {
+				let mut files: Vec<_> = self.other_files.keys().copied().collect();
+				files.push(self.file);
+				let edges = crate::facts::reactive_passes(self.session, &files);
+				crate::facts::close_receivers(edges)
+			});
+			return receivers.contains(&key);
 		};
 		facts
 			.consulted(crate::facts::REACTIVE_CALLEES, self.fact_log.as_deref())
@@ -578,7 +569,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let filter = |symbol: &SymbolId| {
 			self.analysis
 				.param_function(*symbol)
-				.is_some_and(|function| self.reactive_callee(function))
+				.is_some_and(|function| self.receives(function))
 		};
 		captures.iter().copied().filter(filter).collect()
 	}
@@ -592,25 +583,16 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		Ok(slot)
 	}
 
-	/// Before a call of a function that may receive reactive places: the
-	/// source of each argument's place (the slots of the others stay null).
-	pub(crate) fn pass_argument_sources(
-		&mut self,
-		call: NodeId,
-		declaration: NodeId,
-		count: usize,
-	) -> Result<(), Error> {
+	/// Before a call giving reactive places: the source of each argument's
+	/// place that has one (the slots of the others stay null). A place
+	/// with a source reaches a function that receives (`receives`).
+	pub(crate) fn pass_argument_sources(&mut self, call: NodeId) -> Result<(), Error> {
 		let Some(places) = self.analysis.reactive_args.get(&call).cloned() else {
 			return Ok(());
 		};
-		// a function of another file given a place takes it (the program fact)
-		let external = self.analysis.call(call).map(|info| info.callee) == Some(Callee::Value);
-		if !external && !self.reactive_callee(declaration) {
-			return Ok(());
-		}
 		let i32 = self.context.i32_type();
-		for index in 0..count.min(16) {
-			let Some(place) = places.get(index).cloned().flatten() else {
+		for (index, place) in places.into_iter().enumerate().take(16) {
+			let Some(place) = place else {
 				continue;
 			};
 			let Some(source) = self.place_source(&place)? else {
@@ -631,7 +613,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		declaration: NodeId,
 		params: &[SymbolId],
 	) -> Result<(), Error> {
-		if !self.reactive_callee(declaration) {
+		if !self.receives(declaration) {
 			return Ok(());
 		}
 		let i32 = self.context.i32_type();

@@ -1,0 +1,30 @@
+-- a `state` value given to a function of another file, which passes it on
+-- to a function of a third file (directly and through a function of its
+-- own file): the third file's change notifies the observers; the same chain
+-- given a plain value runs plain (compiled per unit too)
+-- require-split: true
+-- file: application/main.fa
+export async function = () => {
+	state list = [1]
+	watch { console.log("list {list.length}") }
+	relay(list)
+	await Task.yield()
+	mutable plain = [1]
+	relay(plain)
+	console.log("{list.length} {plain.length}")
+}
+-- file: application/relay.fa
+function twice = (items: Array<Integer>): Void mutates items => {
+	grow(items)
+	grow(items)
+}
+
+export function = (items: Array<Integer>): Void mutates items => {
+	grow(items)
+	twice(items)
+}
+-- file: application/grow.fa
+export function = (items: Array<Integer>): Void mutates items => items.push(3)
+-- prints: list 1
+-- prints: list 4
+-- prints: 4 4

@@ -1,0 +1,23 @@
+-- claim: a detached start owning a task that borrows a local is accepted; Bun and native read the local after its destroy
+use { sleep } = std.time
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+}
+async function upload = (item: Resource): Integer => {
+	await sleep(10)
+	console.log("read", item.value)
+	item.value
+}
+async function relay = (task: Task<Integer>): Integer => await task catch _ => 0 - 1
+async function begin = (): Void => {
+	let local = Resource { value = 2 }
+	start relay(start upload(local))
+}
+async function run = (): Void => {
+	await begin()
+	console.log("began")
+	await sleep(50)
+}
+await run()
+console.log("end")

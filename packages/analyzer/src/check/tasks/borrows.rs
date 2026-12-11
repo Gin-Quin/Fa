@@ -20,10 +20,10 @@ impl Walker<'_> {
 	// ── tasks and references (A2) ─────────────────────────────────────────
 
 	/// A started call: a kept task borrows the places of the arguments its
-	/// callee doesn't own (read), what the tasks it owns borrow, those its
-	/// effects change (written), its requirements and a worker's handle; a
-	/// detached one copies its arguments (moved at their last use, A12) and
-	/// can't use requirements (`CONC017`).
+	/// callee doesn't own (read), those its effects change (written), what
+	/// the temporary tasks it owns borrow, its requirements and a worker's
+	/// handle; a detached one copies its arguments (moved at their last use,
+	/// A12) and can't use requirements (`CONC017`).
 	pub(super) fn start_task_borrows(
 		&mut self,
 		n: NodeId,
@@ -112,8 +112,12 @@ impl Walker<'_> {
 		let lent = self.tasks.lent.len();
 		let arguments = self.borrowed_arguments(call);
 		self.borrow_arguments(n, &arguments, (awaited, false, None), &mut borrow);
-		// the tasks its callee owns move into it with what they borrow
-		let owned = self.tasks_from(self.owned_arguments(call), Vec::new());
+		// the temporary tasks its callee owns move into it with what they
+		// borrow (an owned place is read as a place)
+		let temporaries: Vec<NodeId> = (self.owned_arguments(call).into_iter())
+			.filter(|&value| self.places_of(value).is_empty())
+			.collect();
+		let owned = self.tasks_from(temporaries, Vec::new());
 		for inner in owned
 			.iter()
 			.filter_map(|start| self.tasks.borrows.get(start))

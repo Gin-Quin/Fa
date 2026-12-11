@@ -9,6 +9,7 @@
 //! environment. Calling a function value is an indirect call, with the
 //! signature of the value's own type.
 
+use fa_analyzer::analysis::{Argument, CallInfo, Callee};
 use fa_analyzer::ids::{FileId, NodeId, SymbolId, TypeId};
 use fa_analyzer::symbols::{Resolution, SymbolKind};
 use fa_analyzer::syntax::View;
@@ -1565,9 +1566,24 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		self.store(accumulator, next, node)
 	}
 
+	/// The argument node at `position` of a call through a function value
+	/// (where the analyzer records the union member it is stored as), else
+	/// the node of the call.
+	pub(crate) fn argument_node(&self, node: NodeId, position: usize) -> NodeId {
+		match self.analysis.call(node) {
+			Some(CallInfo {
+				callee: Callee::Value,
+				arguments,
+				..
+			}) if let Some(Argument::Given(argument)) = arguments.get(position) => *argument,
+			_ => node,
+		}
+	}
+
 	/// An argument of a call through a value of the function type `ty`,
 	/// converted to its parameter's representation: lent to a union
 	/// parameter that borrows it (`lend_box`), as a direct call does.
+	/// `node` is the argument's node ([`Self::argument_node`]).
 	pub(crate) fn function_value_argument(
 		&self,
 		ty: TypeId,
@@ -1634,13 +1650,14 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		// may itself be inside a conditional callback branch.
 		let mark = self.mark();
 		for (position, (repr, argument)) in params.iter().zip(arguments).enumerate() {
+			let at = self.argument_node(node, position);
 			if self.signature_borrows(ty, position, *repr) {
 				// a borrowed parameter: the place itself, or the value in a
 				// slot of the caller for the call
 				let pointer = match places.get(position).copied().flatten() {
 					Some(pointer) => pointer,
 					None => {
-						let argument = self.convert(*argument, *repr, node.index())?;
+						let argument = self.convert(*argument, *repr, at.index())?;
 						let slot = self.alloca(*repr, "argument")?;
 						self.builder
 							.build_store(slot.pointer, argument.value.expect("an argument"))?;
@@ -1650,7 +1667,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				lowered.push(pointer.into());
 				continue;
 			}
-			let argument = self.function_value_argument(ty, position, *argument, *repr, node)?;
+			let argument = self.function_value_argument(ty, position, *argument, *repr, at)?;
 			lowered.push(argument.value.expect("an argument").into());
 		}
 		let return_slot = if self.uses_return_slot(ret) {

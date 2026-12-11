@@ -3915,11 +3915,12 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let environment = self.builder.build_extract_value(pair, 1, "")?;
 		let mut lowered: Vec<BasicMetadataValueEnum<'ctx>> = vec![environment.into()];
 		for (position, (repr, argument)) in params.iter().zip(arguments).enumerate() {
+			let at = self.argument_node(node, position);
 			if self.borrows_parameter(*repr) {
 				let pointer = match places.get(position).copied().flatten() {
 					Some(pointer) => pointer,
 					None => {
-						let argument = self.convert(*argument, *repr, node.index())?;
+						let argument = self.convert(*argument, *repr, at.index())?;
 						let slot = self.alloca(*repr, "argument")?;
 						self.builder
 							.build_store(slot.pointer, argument.value.expect("an argument"))?;
@@ -3929,7 +3930,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				lowered.push(pointer.into());
 				continue;
 			}
-			let argument = self.function_value_argument(ty, position, *argument, *repr, node)?;
+			let argument = self.function_value_argument(ty, position, *argument, *repr, at)?;
 			self.lend_converted(node, argument);
 			lowered.push(argument.value.expect("an argument").into());
 		}

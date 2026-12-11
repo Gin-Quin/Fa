@@ -1,4 +1,4 @@
--- A key loop in a file that names a sibling file (`helper`), on every engine and at compile time: natively, the loop forgets the slots of the locals declared in its body, and the sibling's name is declared in no node of this file.
+-- A key loop in a file that names a sibling file (`helper`), on every engine and at compile time: natively, the loop forgets the slots of the locals declared in its body, and the sibling's name is declared in no node of this file. Inside the body, another file's name (`helper`, a namespace member `shared.tools.double`, and a sibling called by an imported generic's body) resolves and is imported as outside the loop.
 -- file: main.fa
 type Box = { alpha: Integer, beta: Integer }
 function logProperties = <Value, keys: DeepKeys<Value>>(value: Value) => {
@@ -17,8 +17,46 @@ function describe = <Value, keys: DeepKeys<Value>>(value: Value): String => {
 logProperties<Box, { alpha, beta }>(Box { alpha = 1, beta = helper() })
 static compiled = @describe<Box, { alpha, beta }>(Box { alpha = 1, beta = helper() })
 console.log(compiled)
+function show = <Value, keys: Keys<Value>>(value: Value) => {
+	@for key in keys {
+		console.log("{key} + 10 = {helper() + 9}")
+		let doubled = shared.tools.double(value[key])
+		let words = ["{key}", "{doubled}"]
+		console.log(words.join(" * 2 = "))
+	}
+}
+show<Box, { alpha, beta }>(Box { alpha = 1, beta = 2 })
+type Labelled = { alpha: Integer, label: String }
+let labelled: Labelled = { alpha = 1, label = "x" }
+console.log(shared.describe<Labelled, { alpha, label }>(labelled))
+console.log(shared.describe<Labelled, { label }>(labelled))
+static described = @shared.describe<Labelled, { alpha, label }>(Labelled { alpha = 1, label = "x" })
+console.log(described)
 -- file: helper.fa
 export function = (): Integer => 3
+-- file: shared/tools.fa
+export namespace = {
+	function double = (value: Integer): Integer => value * 2
+}
+-- file: shared/show.fa
+export function = (text: String): String => "<{text}>"
+-- file: shared/describe.fa
+export function = <Value, keys: Keys<Value>>(value: Value): String => {
+	mutable text = ""
+	@for key in keys {
+		let field = value[key]
+		let shown = shared.show("{field}")
+		text = "{text}{key}={shown};"
+	}
+	text
+}
 -- prints: alpha = 1
 -- prints: beta = 3
 -- prints: [alpha = 1][beta = 3]
+-- prints: alpha + 10 = 12
+-- prints: alpha * 2 = 2
+-- prints: beta + 10 = 12
+-- prints: beta * 2 = 4
+-- prints: alpha=<1>;label=<x>;
+-- prints: label=<x>;
+-- prints: alpha=<1>;label=<x>;

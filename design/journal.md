@@ -946,3 +946,10 @@ Validated on `integrate/br` (`66929136`) in the spare bench, the test steps unde
 - **A detached start that owns a task borrowing a local is `CONC017`** (detached-owned-task-borrows): `start relay(start upload(local))` as a statement, and its spelled-out form, were accepted and read `local` after its `destroy`; the borrows of the tasks a callee owns are collected once, before the kept and detached paths split. Two more detached forms, pre-existing, found on the way (a function's own requirement, a forwarded task parameter: detached-requirement-and-parameter). +34 −22, 14 of them moved.
 
 Validated on `integrate/bs` (`0f0c3b5f`) in the spare bench, the test steps under the lock: 1,693 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green (12:31 to 12:41).
+
+## 2026-12-11, afternoon — Wave L: `integrate/bt` (two landings: a conditional typed by its sides, a compiler crash)
+
+- **A conditional given to an `Unknown` parameter is typed by its sides** (conditional-typed-by-its-sides: A13 kinds 1b and 1c, decided by Fable): an expected `Unknown` is no expectation, so `console.log(if … else …)`, a `catch` given to `console.log`, the sides of a `when` and a `loop`'s `break` values carry the analyzer's union record, and natively each side is boxed as recorded. Two architect programs are now refused (`E-IF-2`). +28 −59.
+- **Natively, a value parameter named like a `static` of another file's namespace no longer panics** (value-parameter-sibling-static): its symbol is found among this tree's nodes by one function the backend now calls too (its copy deleted). +10 −38.
+
+Validated on `integrate/bt` (`17fd9388`) in the spare bench, the test steps under the lock: 1,693 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green (12:49 to 13:07).

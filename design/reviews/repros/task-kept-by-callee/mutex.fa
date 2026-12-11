@@ -1,0 +1,25 @@
+use { Mutex } = std.concurrency
+async function upload = (scores: Array<Integer>): Integer => {
+	await Task.yield()
+	await Task.yield()
+	scores.length + (scores[0] catch _ => -1)
+}
+async function put = (slot: Mutex<Array<Task<Integer>>>, task: Task<Integer>) => {
+	mutable guard = await slot.lock()
+	guard.value.push(task)
+}
+async function fill = (slot: Mutex<Array<Task<Integer>>>) => {
+	let local = [41, 2, 3]
+	await put(slot, start upload(local))
+}
+async function main = () => {
+	mutable slot = Mutex<Array<Task<Integer>>> { value = [] }
+	await fill(slot)
+	let noise = [100, 200, 300, 400, 500, 600]
+	console.log(noise.length)
+	mutable guard = await slot.lock()
+	while let task = guard.value.pop() {
+		console.log(await task catch _ => -2)
+	}
+}
+await main()

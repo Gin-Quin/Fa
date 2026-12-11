@@ -1,0 +1,7 @@
+-- refused: MEM002
+-- `copy` of a union holding a task is refused with MEM003, and with a
+-- MEM002 that is wrong: `held` is a plain local, not a conditional
+async function compute = (value: Integer): Integer => value * 2
+let held: Task<Integer> | Integer = start compute(6)
+let other = copy held
+console.log(other is Integer)

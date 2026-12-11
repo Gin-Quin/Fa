@@ -790,10 +790,17 @@ impl Walker<'_> {
 			};
 			left_node = right;
 		}
-		for operand in operands.iter() {
-			self.note_storage_move_site(operand);
-		}
 		let result = left_ty;
+		let last = operands.len() - 1;
+		for (index, operand) in operands.iter().enumerate() {
+			self.note_storage_move_site(operand);
+			// stored as a member of the union, a left side without its `none`
+			let mut ty = self.type_of(operand);
+			if index < last {
+				ty = self.without_none(ty);
+			}
+			self.record_union_member(operand, ty, result);
+		}
 		self.memo(n, |w| {
 			for (node, failing, ty, site) in problems {
 				if failing {

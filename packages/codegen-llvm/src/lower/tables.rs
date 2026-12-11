@@ -1200,6 +1200,17 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		self.table_lookup("fa_table_find", pointer, table, key, node)
 	}
 
+	/// The node of a key, where its union member is recorded: the index of
+	/// `map[key]`, a method's first argument.
+	fn key_node(&self, node: NodeId) -> NodeId {
+		match self.view(node) {
+			View::Index { index, .. } => index,
+			_ => (self.analysis.call(node))
+				.and_then(|info| Self::given_arguments(info).first().copied())
+				.unwrap_or(node),
+		}
+	}
+
 	/// A lookup by the runtime function `name`: `fa_table_find`, or
 	/// `fa_table_remove`, which also takes a found key out of the index (its
 	/// entry is then released by `table_remove`).
@@ -1211,7 +1222,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		key: Val<'ctx>,
 		node: NodeId,
 	) -> Result<(IntValue<'ctx>, IntValue<'ctx>), Error> {
-		let key = self.convert(key, table.key, node.index())?;
+		let key = self.convert(key, table.key, self.key_node(node).index())?;
 		// Inline removal reads the entry before release shifts the index, so
 		// it can consume the same guarded lookup as insertion/replacement.
 		if (name == "fa_table_find"
@@ -1404,7 +1415,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		self.builder.build_unconditional_branch(end)?;
 		self.builder.position_at_end(absent);
 		let mark = self.mark();
-		let key = self.convert(key, table.key, node.index())?;
+		let key = self.convert(key, table.key, self.key_node(node).index())?;
 		let key = self.emit_copy(key)?;
 		let entry = self.table_append(pointer, table, hash, key, value, Some(position))?;
 		self.end_statement(mark, None)?;

@@ -1,0 +1,34 @@
+-- A value stored into an anonymous union is boxed as the member the
+-- analyzer recorded at the value itself: a map key at an index or a
+-- method whose own result is stored into another union, an argument of
+-- a call through a function value, and the two sides of `catch` and `??`
+-- skip-target: native-freestanding (the message of a missing `Float` key needs the C library's floats)
+mutable counts: Map<Float | String, Integer> = []
+counts[2.5] = 7
+counts["three"] = 9
+let read: Boolean | Integer = counts[2.5] catch _ => false
+console.log(read) -- prints: 7
+let missing: Boolean | Integer = counts["four"] catch _ => false
+console.log(missing) -- prints: false
+let found: Boolean | Integer = counts.get("three") ?? false
+console.log(found) -- prints: 9
+let absent: Boolean | Integer = counts.get(1.5) ?? false
+console.log(absent) -- prints: false
+let removed: Boolean | String = counts.delete(2.5)
+console.log(removed, counts.size) -- prints: true 1
+let numbers: Array<Float | String> = [2.5, "a"]
+let position = numbers.indexOf("b") ?? "absent"
+console.log(position) -- prints: absent
+
+function describe = (value: Float | String): String =>
+	if value is Float { "a float" } else { value }
+let reader = describe
+let shown: Boolean | String = reader(1.5)
+console.log(shown, reader("text")) -- prints: a float text
+
+let parsed = Integer.parse("12") catch _ => "not a number"
+let failed = Integer.parse("x") catch _ => "not a number"
+console.log(parsed, failed) -- prints: 12 not a number
+let given: Integer? = none
+let chosen = given ?? "nothing"
+console.log(chosen) -- prints: nothing

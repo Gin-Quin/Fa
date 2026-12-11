@@ -1,0 +1,4 @@
+-- natively, searching an `Integer` in an `Array<Integer | String>` leaks (base too)
+let other: Array<Integer | String> = [5, "a"]
+let wanted = 5
+console.log(other.includes(wanted)) -- prints: true

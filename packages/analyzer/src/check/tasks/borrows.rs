@@ -19,10 +19,11 @@ type Used = (Option<CycleParameter>, ResultBorrow, TypeId);
 impl Walker<'_> {
 	// ── tasks and references (A2) ─────────────────────────────────────────
 
-	/// A started call: a kept task borrows the places of its arguments
-	/// (read), those its effects change (written), its requirements and a
-	/// worker's handle; a detached one copies its arguments (moved at their
-	/// last use, A12) and can't use requirements (`CONC017`).
+	/// A started call: a kept task borrows the places of the arguments its
+	/// callee doesn't own (read), those its effects change (written), its
+	/// requirements and a worker's handle; a detached one copies its
+	/// arguments (moved at their last use, A12) and can't use requirements
+	/// (`CONC017`).
 	pub(super) fn start_task_borrows(
 		&mut self,
 		n: NodeId,
@@ -111,7 +112,8 @@ impl Walker<'_> {
 		};
 		self.check_handed_back_temporaries(n, call);
 		let lent = self.tasks.lent.len();
-		self.borrow_arguments(n, &arguments, (awaited, false, None), &mut borrow);
+		let borrowed = self.borrowed_arguments(call);
+		self.borrow_arguments(n, &borrowed, (awaited, false, None), &mut borrow);
 		if let Some(callee) = worker {
 			self.tasks.lent.truncate(lent);
 			let handle = self.callee_receiver_places(callee);
@@ -144,6 +146,23 @@ impl Walker<'_> {
 		let arguments = self.a.calls.get(&call).map(|info| info.arguments.iter());
 		(arguments.into_iter().flatten())
 			.flat_map(|argument| self.argument_values(argument))
+			.collect()
+	}
+
+	/// The values the arguments of `call` give, but those moved into a
+	/// parameter that owns them (`Analysis::owns_argument`, as the argument
+	/// moves read it; a spread copies its items).
+	fn borrowed_arguments(&self, call: NodeId) -> Vec<NodeId> {
+		let (View::Call { callee, .. }, Some(info)) = (self.view(call), self.a.calls.get(&call))
+		else {
+			return Vec::new();
+		};
+		(info.arguments.iter().enumerate())
+			.flat_map(|(position, argument)| {
+				let owned = self.a.owns_argument(&self.s.types, call, callee, position);
+				(self.argument_values(argument).into_iter())
+					.filter(move |&value| !owned || matches!(self.view(value), View::Spread(_)))
+			})
 			.collect()
 	}
 
@@ -285,12 +304,12 @@ impl Walker<'_> {
 				}) {
 					return;
 				}
-				arguments = (arguments.iter())
-					.flat_map(|argument| self.argument_values(argument))
+				arguments = (self.borrowed_arguments(n).into_iter())
 					.filter(|&value| {
-						let ty = self.type_of(value);
-						!matches!(self.s.types.kind(ty), TypeKind::Function(_))
-							&& !self.s.types.consumes_parameter(ty)
+						!matches!(
+							self.s.types.kind(self.type_of(value)),
+							TypeKind::Function(_)
+						)
 					})
 					.map(Argument::Given)
 					.collect();

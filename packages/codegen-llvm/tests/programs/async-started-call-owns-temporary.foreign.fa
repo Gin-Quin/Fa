@@ -1,0 +1,54 @@
+-- design/decisions.md, "conc018-owned-temporary": a kept started call
+-- borrows only the arguments its callee doesn't own; a temporary given to a
+-- parameter that owns it moves into the task (`Analysis::owns_argument`),
+-- as it does into a `let` of the parameter's type, so it is not `CONC018`
+-- (one given to a parameter that borrows it is: 14-async/task-temporaries.fa)
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+}
+type Holder = {
+	base: Integer
+	function take = (self, value: Task<Integer> | Resource): Integer =>
+		if value is Resource { self.base + value.value } else { -1 }
+}
+async function compute = (value: Integer): Integer => {
+	await Task.yield()
+	value * 2
+}
+async function relay = (value: Task<Integer>): Integer => {
+	await Task.yield()
+	await value catch _error => -1
+}
+async function read = (value: Task<Integer> | Integer): Integer => {
+	await Task.yield()
+	if value is Integer { value } else { await value catch _error => -1 }
+}
+async function last = (value: Task<Integer> | Resource): Integer => {
+	await Task.yield()
+	if value is Resource { value.value } else { await value catch _error => -1 }
+}
+async function run = (reader: async (value: Task<Integer> | Resource) => Integer): Void => {
+	let relayed = start relay(start compute(3))
+	console.log("task", await relayed)
+	let started = start read(start compute(5))
+	console.log("union task", await started)
+	let through = start reader(Resource { value = 1 })
+	console.log("function value", await through)
+	let direct = start last(Resource { value = 2 })
+	console.log("direct", await direct)
+	let holder = Holder { base = 100 }
+	let method = start holder.take(Resource { value = 4 })
+	console.log("method", await method)
+}
+await run(last)
+console.log("end")
+-- prints: task 6
+-- prints: union task 10
+-- prints: drop 1
+-- prints: function value 1
+-- prints: drop 2
+-- prints: direct 2
+-- prints: drop 4
+-- prints: method 104
+-- prints: end

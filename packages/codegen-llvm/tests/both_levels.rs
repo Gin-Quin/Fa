@@ -28,6 +28,8 @@ fn fixtures_print_the_same_at_both_levels() {
 		"../cli/tests/programs/derived-arguments.fa",
 		// a callback's borrowed environment read after its caller suspended
 		"tests/programs/async-borrowed-callbacks.fa",
+		// a temporary moved into a started call whose parameter owns it
+		"tests/programs/async-started-call-owns-temporary.foreign.fa",
 		// a `state` value written by a started block, a callback and a local function
 		"../cli/tests/programs/captures.fa",
 		// tasks and resources held by collection literals and variadic parameters

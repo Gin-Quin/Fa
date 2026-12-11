@@ -854,3 +854,12 @@ Validated on `integrate/be` (`551a1f1f`) in the spare bench, the test steps unde
 - The cleanup audit 2026-12-11b (records; proposals A15, A14, T1, A16, P1, A17 in §0; G19 and R2 done by the lead). Decided by Fable (A15): the function type says who owns a parameter, the call records it per argument (`CallInfo::owned`).
 
 Validated on `integrate/bf` (`1ba66ad1`) in the spare bench, the test steps under the lock: 1,686 passed, 1 failed, 9 ignored (07:03 to 07:15): `cancel-outside-flow.fa` on Node printed `1` for `-1`, a section ordered by a timer margin (a task's `sleep(1)` against the top level's `sleep(10)`) under load; it passed three runs of three alone, and goes to flaky-timer-tests. Boundary, no-LLVM check, website green.
+
+## 2026-12-11, morning — Wave L: `integrate/bg` (three landings, one decision by Fable)
+
+- **The tests ordered by a timer wait on events** (flaky-timer-tests, T1 of the cleanup audit 2026-12-11b): `detached-block-calls-function-around.fa`, `cancel-outside-flow.fa` and the `fa develop` restart test; tests only.
+- **A reactive read or write through a negative array index uses one `end` source, on every engine** (index-from-end-source): a write of an element or of the length notifies the end, a write of the end every element; a negative literal index counts as any element for `REA003`.
+- **On JavaScript, a union's drop asks the narrowing's type test which member a value is** (js-union-member-test, A14): one list of kinds, −76 lines; a `Bytes` value in `Resource | Bytes` is no longer destroyed as the resource, and the type test of an object member reads a field by its JavaScript property.
+- Decided by Fable (A16, A17): a reactive source is owned by the place it instruments; natively a scope frees what it made, a detached `start` gives no source, a `state` field's source lives in its object. The JavaScript generator's time in resource locals measured again (P1: still super-linear; 5,000 overflow the compiler's stack). Valgrind installed without root (`c_library` runs under it).
+
+Validated on `integrate/bg` (`75eabb93`) in the spare bench, the test steps under the lock: 1,687 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green (07:41 to 07:50).

@@ -26,7 +26,8 @@ use smallvec::SmallVec;
 use crate::analysis::{Argument, ExternCall, ForeignArg};
 use crate::check::Walker;
 use crate::diagnostics::codes::advanced::{
-	FFI001, FFI002, FFI003, FFI005, FFI006, FFI008, FFI009, FFI010, FFI011, FFI015, MEM002, REF013,
+	FFI001, FFI002, FFI003, FFI005, FFI006, FFI008, FFI009, FFI010, FFI011, FFI015, MEM002, MEM003,
+	REF013,
 };
 use crate::diagnostics::codes::types::{TY003, TY007};
 use crate::flow::{Place, Step};
@@ -1055,6 +1056,33 @@ impl Walker<'_> {
 				self.report_flow(diagnostic);
 				reported = true;
 				break;
+			}
+		}
+	}
+
+	/// A conditional, a block or a loop given to a parameter that borrows
+	/// (not one of the `given` it owns) is the call's own value, a copy of
+	/// each place it results in: `MEM003` for one that can't be copied.
+	pub(crate) fn refuse_borrowed_unique_copies(&mut self, call: NodeId, given: &[NodeId]) {
+		let Some(info) = self.a.calls.get(&call).cloned() else {
+			return;
+		};
+		for argument in &info.arguments {
+			let values = match argument {
+				Argument::Given(value) => std::slice::from_ref(value),
+				Argument::Variadic(values) => values.as_slice(),
+				_ => continue,
+			};
+			for &value in values.iter().filter(|value| !given.contains(value)) {
+				for result in self.value_argument_results(value).unwrap_or_default() {
+					if self.is_place_result(result)
+						&& self.copies_unique(result, self.a.type_of(result))
+						&& self.reported_once.insert((result, MEM003.id))
+					{
+						let message = "this value can't be copied, and a conditional given as an argument is a copy of the place it chose: call the function in each branch, or choose the place with `mutable use` and `reuse`";
+						self.report_flow(self.diagnostic(&MEM003, result, message));
+					}
+				}
 			}
 		}
 	}

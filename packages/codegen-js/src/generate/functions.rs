@@ -1266,13 +1266,11 @@ impl Generator<'_> {
 	}
 
 	/// A conditional's result given as an argument is not lent (only a name,
-	/// a member or an item is): a copy of a place it gives, as natively; a
-	/// unique value can't be copied, its place is lent.
+	/// a member or an item is): a copy of a place it gives, as natively (a
+	/// unique place result is refused, `MEM003`).
 	fn conditional_argument(&mut self, node: NodeId, value: Expr) -> Expr {
 		let inner = self.strip_groups(node);
-		let unique = (self.types.flags(self.type_of(inner))).contains(TypeFlags::MOVE_ONLY);
-		let conditional = !unique
-			&& !matches!(self.view(inner), View::Try(_))
+		let conditional = !matches!(self.view(inner), View::Try(_))
 			&& fa_analyzer::lower::copies::result_inputs(self.tree, self.analysis, inner).is_some();
 		if !conditional {
 			return value;

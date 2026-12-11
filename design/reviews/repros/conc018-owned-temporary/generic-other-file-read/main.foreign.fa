@@ -1,0 +1,27 @@
+-- refused: CONC018
+-- a generic async function of another file (`read.fa`) reads a field of the
+-- temporary it is started with, a holder of a task and a resource (a type
+-- argument whose parameter owns): accepted since conc018-owned-temporary
+-- (review 1); natively the caller destroys the temporary at the end of the
+-- statement while the task reads it
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+}
+type Holder = {
+	value: Integer
+	resource: Resource
+	task: Task<Integer>
+}
+async function count = (value: Integer): Integer => {
+	await Task.yield()
+	console.log("computed", value)
+	value
+}
+async function main = (): Void => {
+	let task = start read<Holder>(Holder { value = 41, resource = Resource { value = 3 }, task = start count(7) })
+	console.log("started")
+	console.log("value", await task)
+}
+await main()
+console.log("end")

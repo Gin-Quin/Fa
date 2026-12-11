@@ -1,0 +1,25 @@
+-- conc018-owned-temporary (review 1): the receiver of a started method is
+-- lent to the task even when its `self` type owns (it holds a task): only
+-- the arguments a parameter takes move in, never the receiver
+async function count = (value: Integer): Integer => {
+	await Task.yield()
+	value
+}
+type Holder = {
+	value: Integer
+	task: Task<Integer>
+	async function show = (self, offset: Integer): Integer => {
+		await Task.yield()
+		self.value + offset
+	}
+}
+function make = (): Holder => Holder { value = 1, task = start count(2) }
+async function run = (): Void => {
+	mutable holder = Holder { value = 1, task = start count(2) }
+	let task = start holder.show(1)
+	holder.value = 5 -- error REF013
+	console.log("value", await task)
+	let temporary = start make().show(1) -- error CONC018
+	console.log("value", await temporary)
+}
+await run()

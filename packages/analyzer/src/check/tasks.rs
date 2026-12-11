@@ -811,35 +811,9 @@ impl Walker<'_> {
 		// Only a parameter its callee owns (`Analysis::owns_argument`) takes
 		// its argument, stored into it as into a `let` of its type; one that
 		// borrows leaves it to its owner, whatever the argument's type.
-		if let Some(CallInfo {
-			callee: crate::analysis::Callee::Function(_) | crate::analysis::Callee::Value,
-			arguments,
-		}) = self.a.calls.get(&n).cloned()
-		{
-			// (the receiver of a method, `worker.squares(…)`, is not given)
-			let receiver = match self.view(self.strip_groups(callee)) {
-				View::Access { target, .. } => Some(self.strip_groups(target)),
-				_ => None,
-			};
-			// (a variadic parameter's items too, but a spread, which copies them)
-			let given: Vec<NodeId> = (arguments.iter().enumerate())
-				.flat_map(|(position, argument)| {
-					let owned = self.a.owns_argument(&self.s.types, n, callee, position);
-					let values = match argument {
-						Argument::Given(value) => std::slice::from_ref(value),
-						Argument::Variadic(values) => values.as_slice(),
-						_ => &[],
-					};
-					values.iter().map(move |&value| (value, owned))
-				})
-				.filter(|&(value, owned)| {
-					Some(self.strip_groups(value)) != receiver
-						&& !matches!(self.view(value), View::Spread(_))
-						&& owned
-				})
-				.map(|(value, _)| value)
-				.collect();
-			self.move_arguments(n, &given, &arguments);
+		let given = self.owned_arguments(n);
+		if let Some(info) = self.a.calls.get(&n).filter(|_| !given.is_empty()).cloned() {
+			self.move_arguments(n, &given, &info.arguments);
 		}
 		// the functions it runs read after it took its arguments (moves.rs)
 		self.refuse_reads_after_taking(n);
@@ -952,6 +926,37 @@ impl Walker<'_> {
 			}
 			_ => {}
 		}
+	}
+
+	/// The values of `call`'s arguments that a parameter its callee owns
+	/// takes (`Analysis::owns_argument`), a variadic parameter's items too:
+	/// not the receiver of a method (`worker.squares(…)`), nor a spread,
+	/// which copies its items.
+	pub(super) fn owned_arguments(&self, call: NodeId) -> Vec<NodeId> {
+		let (View::Call { callee, .. }, Some(info)) = (self.view(call), self.a.calls.get(&call))
+		else {
+			return Vec::new();
+		};
+		if !matches!(info.callee, Callee::Function(_) | Callee::Value) {
+			return Vec::new();
+		}
+		let receiver = match self.view(self.strip_groups(callee)) {
+			View::Access { target, .. } => Some(self.strip_groups(target)),
+			_ => None,
+		};
+		(info.arguments.iter().enumerate())
+			.filter(|&(position, _)| self.a.owns_argument(&self.s.types, call, callee, position))
+			.flat_map(|(_, argument)| match argument {
+				Argument::Given(value) => std::slice::from_ref(value),
+				Argument::Variadic(values) => values.as_slice(),
+				_ => &[],
+			})
+			.copied()
+			.filter(|&value| {
+				Some(self.strip_groups(value)) != receiver
+					&& !matches!(self.view(value), View::Spread(_))
+			})
+			.collect()
 	}
 
 	/// The path of the built-in a call calls, if any.

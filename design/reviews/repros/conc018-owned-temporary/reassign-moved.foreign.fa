@@ -1,0 +1,16 @@
+-- refused: REF013
+-- a name moved into a kept start's owning parameter, then given a new value
+-- while the task runs: refused, though the task owns the old value
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+}
+async function last = (value: Task<Integer> | Resource): Integer =>
+	if value is Resource { value.value } else { await value catch _error => -1 }
+async function run = (): Void => {
+	mutable held: Task<Integer> | Resource = Resource { value = 1 }
+	let task = start last(held)
+	held = Resource { value = 2 }
+	console.log(await task)
+}
+await run()

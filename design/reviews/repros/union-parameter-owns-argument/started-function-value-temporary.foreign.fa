@@ -1,4 +1,4 @@
--- refused: CONC018
+-- accepted since conc018-owned-temporary (2026-12-11): the parameter owns it
 -- the parameter of the function value owns the temporary it is given, but
 -- the task's borrows read it from the argument's type (check/tasks/borrows.rs)
 type Resource = {

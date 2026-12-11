@@ -473,12 +473,8 @@ impl Generator<'_> {
 
 	/// Whether a local moves out somewhere (as a whole): it needs a drop flag.
 	fn moves_out(&self, symbol: SymbolId) -> bool {
-		(0..self.tree.nodes.len()).any(|index| {
-			let node = NodeId::new(index);
-			matches!(self.view(node), View::Name(_))
-				&& self.analysis.resolution(node) == Resolution::Local(symbol)
-				&& self.moves_whole(node)
-		})
+		(self.moving_reads().iter())
+			.any(|&node| self.analysis.resolution(node) == Resolution::Local(symbol))
 	}
 
 	/// Whether the read of a local at a node moves it out.
@@ -487,19 +483,24 @@ impl Generator<'_> {
 	}
 
 	/// Starts owning a local or a parameter holding a resource: its drop
-	/// function, and its drop flag (declared here) when it moves out
-	/// somewhere. The statement that drops it: `if (flag) drop(local);`.
+	/// function, and its drop flag (`own_value`).
 	pub(crate) fn own_resource(&mut self, symbol: SymbolId) -> Option<String> {
-		let ty = self.analysis.symbols.symbol(symbol).ty;
-		let drop = self.drop_function(ty)?;
+		let drop = self.drop_function(self.analysis.symbols.symbol(symbol).ty)?;
+		Some(self.own_value(symbol, &drop))
+	}
+
+	/// Starts owning a local or a parameter dropped by `drop` (a resource,
+	/// tasks): its drop flag (declared here) when it moves out somewhere.
+	/// The statement that drops it: `if (flag) drop(local);`.
+	pub(crate) fn own_value(&mut self, symbol: SymbolId, drop: &str) -> String {
 		let name = self.name_of(symbol);
 		if !self.moves_out(symbol) {
-			return Some(format!("{drop}({name});"));
+			return format!("{drop}({name});");
 		}
 		let flag = self.scopes.declare(&format!("{name}$owned"));
 		self.out.line(format!("let {flag} = true;"));
-		self.resource_flags.insert(symbol, flag.clone());
-		Some(format!("if ({flag}) {drop}({name});"))
+		self.drop_flags.insert(symbol, flag.clone());
+		format!("if ({flag}) {drop}({name});")
 	}
 
 	/// The pattern of a parameter its function consumes owns the parts it
@@ -664,7 +665,9 @@ impl Generator<'_> {
 			return read;
 		}
 		let info = self.analysis.symbols.symbol(symbol);
-		if let Some(flag) = self.resource_flags.get(&symbol) {
+		if let Some(flag) = self.drop_flags.get(&symbol)
+			&& self.moving_reads().contains(&node)
+		{
 			Expr::new(format!("({flag} = false, {})", read.text), Prec::Primary)
 		} else if info.kind == SymbolKind::Mutable && self.contains_task(info.ty) {
 			let temp = self.inline_temp();
@@ -841,7 +844,7 @@ impl Generator<'_> {
 		let drop = self.owned_drop(ty)?;
 		let flag = match self.view(self.strip_groups(target)) {
 			View::Name(_) => match self.analysis.resolution(self.strip_groups(target)) {
-				Resolution::Local(symbol) => self.resource_flags.get(&symbol).cloned(),
+				Resolution::Local(symbol) => self.drop_flags.get(&symbol).cloned(),
 				_ => None,
 			},
 			_ => None,

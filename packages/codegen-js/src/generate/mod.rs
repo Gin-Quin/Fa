@@ -208,9 +208,9 @@ pub(crate) struct Generator<'s> {
 	/// The generated drop function of each type holding a resource (empty
 	/// while generated, `resources.rs`).
 	drops: HashMap<TypeId, String>,
-	/// The drop flag of each local holding a resource that moves out
-	/// somewhere (`resources.rs`).
-	resource_flags: HashMap<SymbolId, String>,
+	/// The drop flag of each local holding a resource or tasks that moves
+	/// out somewhere (`resources.rs`).
+	drop_flags: HashMap<SymbolId, String>,
 	/// The compile-time results of the `@for` items being emitted, innermost
 	/// last (`Analysis::unrolled_items`, constants.rs).
 	pub(crate) item_results: Vec<fa_analyzer::analysis::ItemResults>,
@@ -352,7 +352,7 @@ pub(crate) fn generate_module(
 		provided: HashMap::new(),
 		copies: HashMap::new(),
 		drops: HashMap::new(),
-		resource_flags: HashMap::new(),
+		drop_flags: HashMap::new(),
 		item_results: Vec::new(),
 		equalities: HashMap::new(),
 		reusable_arrays: HashMap::new(),

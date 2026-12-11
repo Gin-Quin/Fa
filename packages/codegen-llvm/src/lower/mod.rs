@@ -90,7 +90,6 @@ mod views;
 use fa_analyzer::analysis::{Analysis, FnInfo, NodeFlags};
 use fa_analyzer::ids::{FileId, NodeId, ScopeId, SymbolId, TypeId};
 use fa_analyzer::lower::compare::Compare;
-use fa_analyzer::modules::ResultBorrow;
 use fa_analyzer::session::Session;
 use fa_analyzer::symbols::{Resolution, ScopeKind, SymbolKind};
 use fa_analyzer::syntax::{self, View};
@@ -1765,14 +1764,10 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 			if ret == Repr::Never && !throws {
 				self.runtime.add_attributes(value, &["noreturn"]);
 			}
+			let facts = &self.analysis.result_borrows;
 			let result_borrows = (!is_lambda).then(|| {
-				let facts = &self.analysis.result_borrows;
 				(info.params.iter())
-					.map(|param| {
-						facts
-							.get(&param.symbol)
-							.is_some_and(|&used| used != ResultBorrow::None)
-					})
+					.map(|param| facts.contains_key(&param.symbol))
 					.collect()
 			});
 			Ok(Function {

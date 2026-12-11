@@ -23,7 +23,7 @@ use std::sync::Arc;
 use rustc_hash::FxHashSet;
 use smallvec::SmallVec;
 
-use crate::analysis::{Argument, ExternCall, ForeignArg};
+use crate::analysis::{Argument, Callee, ExternCall, ForeignArg};
 use crate::check::Walker;
 use crate::diagnostics::codes::advanced::{
 	FFI001, FFI002, FFI003, FFI005, FFI006, FFI008, FFI009, FFI010, FFI011, FFI015, MEM002, MEM003,
@@ -1060,11 +1060,14 @@ impl Walker<'_> {
 		}
 	}
 
-	/// A conditional, a block or a loop given to a parameter that borrows
-	/// (not one of the `given` it owns) is the call's own value, a copy of
-	/// each place it results in: `MEM003` for one that can't be copied.
+	/// A conditional, a block or a loop given to a function's parameter that
+	/// borrows (not one of the `given` it owns) is the call's own value, a
+	/// copy of each place it results in: `MEM003` for one that can't be copied.
 	pub(crate) fn refuse_borrowed_unique_copies(&mut self, call: NodeId, given: &[NodeId]) {
-		let Some(info) = self.a.calls.get(&call).cloned() else {
+		let Some(info) = (self.a.calls.get(&call))
+			.filter(|info| matches!(info.callee, Callee::Function(_) | Callee::Value))
+			.cloned()
+		else {
 			return;
 		};
 		for argument in &info.arguments {

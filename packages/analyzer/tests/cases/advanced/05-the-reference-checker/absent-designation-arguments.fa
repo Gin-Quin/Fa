@@ -42,12 +42,13 @@ async function started = (): String => {
 	await task
 	"{counts}"
 }
--- a reference set to `none`, given through a conditional
+-- a reference set to `none`, given through a conditional: a conditional is
+-- the call's own value, so the change of each place it gives would be lost
 function reusedNone = (flag: Boolean): String => {
 	mutable counts: Array<Integer?> = [41, none]
 	mutable use slot = counts[0]
 	reuse slot = none
-	replace(counts, if flag { slot } else { counts[1] }, 7)  -- error: REF022
+	replace(counts, if flag { slot } else { counts[1] }, 7)  -- error: EF012, EF012
 	"{counts}"
 }
 -- the same lookup written itself with `.=`

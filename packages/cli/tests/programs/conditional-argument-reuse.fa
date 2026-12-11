@@ -1,0 +1,20 @@
+-- A conditional given as an argument is a value of the call's own: to give
+-- a mutating function one place or another, choose it with `mutable use`
+-- and `reuse` (design/decisions.md, "A conditional argument is the call's
+-- own value, never a place")
+mutable local = ["a", "b"]
+mutable other = ["x"]
+
+function grow = (list: Array<String>) mutates list => list.push("c")
+
+function run = (flag: Boolean) mutates local, other => {
+	mutable use chosen = local
+	if not flag { reuse chosen = other }
+	grow(chosen)
+	console.log("{local.length} {other.length}")
+}
+
+run(true)
+run(false)
+-- prints: 3 1
+-- prints: 3 2

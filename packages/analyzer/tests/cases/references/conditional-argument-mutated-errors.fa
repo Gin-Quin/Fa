@@ -1,0 +1,27 @@
+-- A conditional given as an argument is the call's own value, never a
+-- place: under a parameter the callee changes, each of its results that is
+-- a literal or a place is `EF012` (the change would be lost), and it changes
+-- no place of the caller (no `EFF001`, `EFF007`); a call's result is not
+-- judged (design/decisions.md, "A conditional argument is the call's own
+-- value, never a place")
+mutable local = ["a", "b"]
+mutable other = ["x"]
+let fixed = ["y"]
+function grow = (list: Array<String>) mutates list => list.push("c")
+function growAll = (...lists: Array<String>) mutates lists => {
+	for list in lists {
+		list.push("c")
+	}
+}
+function make = (): Array<String> => ["m"]
+function run = (flag: Boolean, maybe: Array<String>?) => {
+	grow(if flag { local } else { other }) -- error: EF012, EF012
+	grow(if flag { fixed } else { make() }) -- error: EF012
+	grow((if flag { ["l"] } else if maybe == none { local } else { make() })) -- error: EF012, EF012
+	grow(maybe ?? ["z"]) -- error: EF012, EF012
+	grow(if flag { make() } else { make() })
+	mutable mine = ["q"]
+	growAll(mine, if flag { other } else { make() }) -- error: EF012
+	console.log("{mine.length}")
+}
+run(true, none)

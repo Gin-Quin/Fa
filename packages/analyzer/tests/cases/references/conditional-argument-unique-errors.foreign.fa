@@ -1,0 +1,27 @@
+-- file: main.foreign.fa
+-- A conditional given as an argument is the call's own value: a unique
+-- place it results in can't be copied into it, `MEM003` under a parameter
+-- that borrows (`EF012` alone under one the callee changes); a fresh value
+-- in each branch is given (design/decisions.md, "A conditional argument is
+-- the call's own value, never a place")
+type Holder = {
+	name: String
+	items: Array<String>
+	function destroy = (self) => console.log("destroy {self.name}")
+}
+function show = (holder: Holder): Integer => holder.items.length
+function showMaybe = (holder: Holder?): Integer => holder?.items.length ?? 0
+function grow = (holder: Holder) mutates holder => holder.items.push("x")
+function make = (name: String): Holder => Holder { name, items = [] }
+function run = (flag: Boolean) => {
+	mutable first = make("first")
+	mutable second = make("second")
+	let maybe: Holder? = if flag { make("maybe") } else { none }
+	console.log("{show(if flag { first } else { second })}") -- error: MEM003, MEM003
+	console.log("{show(if flag { first } else { make("other") })}") -- error: MEM003
+	console.log("{showMaybe(maybe ?? none)}") -- error: MEM003
+	grow(if flag { first } else { second }) -- error: EF012, EF012
+	console.log("{show(if flag { make("a") } else { make("b") })}")
+	console.log("{show(first)} {show(second)} {showMaybe(maybe)}")
+}
+run(true)

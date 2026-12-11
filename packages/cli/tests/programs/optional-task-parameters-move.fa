@@ -1,7 +1,7 @@
 -- An optional task given to a function that consumes it is the callee's, as
 -- a task is (native-optional-task-moves): cancelled when the function
 -- returns unless moved on; narrowed and returned, it keeps its task; as an
--- optional object holding a task does
+-- optional object or map holding a task does
 use { sleep } = std.time
 
 async function work = (label: String): String => {
@@ -41,6 +41,13 @@ function unwrapHolder = (holder: Holder?): Holder? => {
 	holder
 }
 
+async function optionalMap = (tasks: Map<String, Task<String>>?): String => {
+	if tasks is none {
+		return "none"
+	}
+	"given map"
+}
+
 async function main = () => {
 	let waiting: Task<String>? = start work("optional local")
 	console.log(await optional(waiting))
@@ -50,6 +57,8 @@ async function main = () => {
 	console.log(await optional(none))
 	let held: Holder? = Holder { task = start work("holder local"), count = 1 }
 	console.log(await optionalHolder(held))
+	let map: Map<String, Task<String>>? = [("a", start work("map local"))]
+	console.log(await optionalMap(map))
 	-- a task still running would print here, before the timer ends
 	await sleep(5)
 	let kept = unwrap(start work("returned"))
@@ -70,6 +79,7 @@ await main()
 -- prints: plain
 -- prints: none
 -- prints: given holder
+-- prints: given map
 -- prints: ran returned
 -- prints: returned
 -- prints: true

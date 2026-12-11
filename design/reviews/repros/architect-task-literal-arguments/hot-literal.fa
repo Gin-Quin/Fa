@@ -1,0 +1,10 @@
+async function size = (label: String, other: String): Integer => label.length + other.length
+async function run = (rounds: Integer): Integer => {
+	mutable total = 0
+	for index in 0..rounds {
+		let task = start size("label", "other")
+		total += await task catch _error => 0
+	}
+	total
+}
+console.log("{await run(30000000)}")

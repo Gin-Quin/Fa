@@ -1,0 +1,13 @@
+async function count = (label: String?): Integer => (label ?? "none").length
+
+async function pass = (label: String?, extra: Integer?): Task<Integer> => {
+	await Task.yield()
+	console.log("pass {label ?? "none"} {extra ?? -1}")
+	start count(label)
+}
+
+async function fill = (seed: Integer): Task<Task<Integer>> => start pass("bbb", seed + 1)
+
+let outer = await fill(40)
+let inner = await outer
+console.log("taken {await inner catch _error => -1}")

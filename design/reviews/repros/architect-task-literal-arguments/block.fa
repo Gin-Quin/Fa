@@ -1,0 +1,16 @@
+async function pass = (label: String): Task<Integer> => {
+	await Task.yield()
+	console.log("pass {label}")
+	start do {
+		await Task.yield()
+		label.length
+	}
+}
+
+async function fill = (): Task<Task<Integer>> => start pass("bbbb")
+
+let outer = await fill()
+let inner = await outer
+let seed = 7
+let noise = ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa{seed}", "cccccccccccccccccccccccccccccccc{seed}"]
+console.log("taken {await inner catch _error => -1} {noise.length}")

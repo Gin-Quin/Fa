@@ -1,0 +1,10 @@
+type Point = { x: Integer, y: Integer }
+async function pass = (label: String?, extra: Integer?, point: Point, flag: Boolean?, plain: String, ratio: Float?): Task<Integer> => {
+	await Task.yield()
+	console.log("pass {label ?? "none"} {extra ?? -1} {point.x} {flag ?? false} {plain} {ratio ?? 0.5}")
+	start do { 1 }
+}
+async function fill = (): Task<Task<Integer>> => start pass("bbb", -5, Point { x = 1, y = 2 }, none, "plain", 1.5)
+let outer = await fill()
+let inner = await outer
+console.log("taken {await inner catch _error => -1}")

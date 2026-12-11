@@ -1,0 +1,16 @@
+async function launch = (text: String, tasks: Array<Task<Integer>>): Integer
+	mutates tasks
+=> {
+	await Task.yield()
+	tasks.push(start do {
+		await Task.yield()
+		text.length
+	})
+	1
+}
+async function run = (): Integer => {
+	mutable tasks: Array<Task<Integer>> = []
+	let launched = start launch("ffff", tasks)
+	await launched
+}
+console.log("{await run()}")

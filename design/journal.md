@@ -863,3 +863,10 @@ Validated on `integrate/bf` (`1ba66ad1`) in the spare bench, the test steps unde
 - Decided by Fable (A16, A17): a reactive source is owned by the place it instruments; natively a scope frees what it made, a detached `start` gives no source, a `state` field's source lives in its object. The JavaScript generator's time in resource locals measured again (P1: still super-linear; 5,000 overflow the compiler's stack). Valgrind installed without root (`c_library` runs under it).
 
 Validated on `integrate/bg` (`75eabb93`) in the spare bench, the test steps under the lock: 1,687 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green (07:41 to 07:50).
+
+## 2026-12-11, morning — Wave L: `integrate/bh` (two landings of A15)
+
+- **A type argument never changes who owns a parameter** (generic-instance-borrows): `TypeStore::substitute` keeps a parameter borrowed when its declared type doesn't consume; natively `give_task` lends what its callee doesn't own; on JavaScript a generic `reduce` destroys its replaced accumulators. An owning step given for a generic function's callback is now `E-TYPE-1` (the rule supersedes js-destroy-replaced's sentence).
+- **A method's `self` borrows however the method is called** (declared-signature-borrows, A15 task 1; +5 −1): `Holder.show(first)` lends `first`; `Holder.show` given where the parameter owns is `E-TYPE-1`.
+
+Validated on `integrate/bh` (`23aa0b11`) in the spare bench, the test steps under the lock: 1,687 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green (08:08 to 08:17).

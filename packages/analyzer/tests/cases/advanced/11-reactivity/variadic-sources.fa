@@ -1,0 +1,52 @@
+-- `state` values given one by one to a variadic `mutates` parameter: each
+-- change notifies the value's own `watch` block (the callee writes by index)
+function pushEach = (value: Integer, ...lists: Array<Integer>): Void
+	mutates lists
+=> {
+	mutable index = 0
+	while index < lists.length {
+		lists[index].push(value)
+		index += 1
+	}
+}
+
+-- a relayed call: each item given on
+function relay = (value: Integer, ...lists: Array<Integer>): Void
+	throws IndexError
+	mutates lists
+=> {
+	pushEach(value, try lists[0], try lists[1])
+}
+
+-- reads only: the block that calls it depends on the second value's length
+function secondLength = (...lists: Array<Integer>): Integer throws IndexError
+=> (try lists[1]).length
+
+async function exercise = (): Void => {
+	state first = [0]
+	state second = [0]
+	mutable plain = [0]
+	watch { console.log("first {first.length}") }
+	watch { console.log("second {second.length}") }
+	watch { console.log("read {secondLength(first, second) catch _ => -1}") }
+	await Task.yield()
+	pushEach(1, first, second)
+	await Task.yield()
+	pushEach(2, plain, second)
+	await Task.yield()
+	relay(3, first, plain) catch _ => {}
+	await Task.yield()
+	console.log("{first.length} {second.length} {plain.length}")
+}
+
+await exercise()
+-- prints: first 1
+-- prints: second 1
+-- prints: read 1
+-- prints: first 2
+-- prints: second 2
+-- prints: read 2
+-- prints: second 3
+-- prints: read 3
+-- prints: first 3
+-- prints: 3 3 3

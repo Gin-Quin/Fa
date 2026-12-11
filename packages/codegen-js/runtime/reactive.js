@@ -69,6 +69,8 @@ export class FaSource {
 		this.items = null;
 		/** @type {FaSource | null} the length or the size */
 		this.count = null;
+		/** @type {boolean} a variadic parameter's: its items are not its children */
+		this.list = false;
 	}
 
 	/**
@@ -129,6 +131,22 @@ export function faSource() {
 	return new FaSource();
 }
 
+// @fa-helper faListSource deps: FaSource
+/**
+ * The source of a variadic parameter: its item at index i is the source of
+ * the i-th value given (`null`: none), whose parent is unchanged.
+ * @param {...(FaSource | null)} sources
+ * @returns {FaSource}
+ */
+export function faListSource(...sources) {
+	const list = new FaSource();
+	const items = new Map();
+	sources.forEach((source, index) => source && items.set(index, source));
+	list.items = items;
+	list.list = true;
+	return list;
+}
+
 // @fa-helper faFieldSource deps: FaSource
 /**
  * The source of a `state` field of an object: created on demand, and
@@ -180,12 +198,17 @@ export function faNotifyField(object, name) {
  * Records that the observer being computed read `source` (a source or a
  * derived node): nothing outside a derived value or a watch block, nor for
  * a missing source (a parameter of a reactive instance given a plain value).
- * @param {{ version: number, observers: Set<any> | null } | null | undefined} source
+ * A list source (`faListSource`) read whole: each of its items.
+ * @param {{ version: number, observers: Set<any> | null, list?: boolean, items?: Map<unknown, any> | null } | null | undefined} source
  * @returns {void}
  */
 export function faTrack(source) {
 	const observer = faReactive.observer;
 	if (observer === null || source == null) {
+		return;
+	}
+	if (source.list) {
+		source.items?.forEach(faTrack);
 		return;
 	}
 	const sources = observer.sources;

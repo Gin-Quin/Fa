@@ -1423,59 +1423,46 @@ impl Pass {
 				for (index, argument) in info.arguments.iter().enumerate() {
 					let param = summary.params.get(index).copied();
 					let passed = param.is_some_and(|param| !is_copied(w, param));
-					let chain = self.argument_chain(w, argument, passed, cx);
-					let Some(chain) = chain else {
-						places.push(None);
-						match argument {
-							Argument::Given(value) => self.visit(w, *value, cx, effects),
-							Argument::Variadic(values) => {
-								for &value in values {
-									self.visit(w, value, cx, effects);
-								}
-							}
-							Argument::Receiver(access) => {
-								if let View::Access { target, .. } = w.view(*access) {
-									self.visit(w, target, cx, effects);
-								}
-							}
-							Argument::Default | Argument::Missing => {}
-						}
-						continue;
+					// a variadic parameter: one place per value given
+					let given = match argument {
+						Argument::Variadic(values) if passed => variadic_values(w, values),
+						_ => SmallVec::from_buf([(argument.clone(), false)]),
 					};
-					for value in chain.values.clone() {
-						self.visit(w, value, cx, effects);
-					}
-					// the callee's reads and writes of the parameter, on the argument
-					if let Some(param) = param {
-						for read in &summary.effects.reads {
-							if read.root == SRoot::Param(param) {
-								let path = append(&chain.path, &read.steps);
-								if w.path_is_reactive(&path) || matches!(path.root, SRoot::Param(_))
-								{
-									effects.read(path);
+					for (argument, item) in given {
+						let Some(chain) = self.argument_chain(w, &argument, passed, cx) else {
+							places.push(None);
+							match argument {
+								Argument::Given(value) => self.visit(w, value, cx, effects),
+								Argument::Variadic(values) => {
+									for value in values {
+										self.visit(w, value, cx, effects);
+									}
 								}
+								Argument::Receiver(access) => {
+									if let View::Access { target, .. } = w.view(access) {
+										self.visit(w, target, cx, effects);
+									}
+								}
+								Argument::Default | Argument::Missing => {}
 							}
+							continue;
+						};
+						for value in chain.values.clone() {
+							self.visit(w, value, cx, effects);
 						}
-						for (written, _) in &summary.effects.writes {
-							if written.root == SRoot::Param(param) {
-								let path = append(&chain.path, &written.steps);
-								let mut extended = chain.clone();
-								extended.path = path;
-								extended.place = chain.place.clone().map(|mut place| {
-									place.steps.extend(written.steps.iter().filter_map(|step| {
-										match step {
-											SStep::Length => Some(ReactiveStep::Length),
-											SStep::Size => Some(ReactiveStep::Size),
-											_ => None,
-										}
-									}));
-									place
-								});
-								effects.write(extended.path.clone(), n);
-							}
+						if let Some(param) = param {
+							param_effects(
+								w,
+								n,
+								&summary.effects,
+								param,
+								&chain.path,
+								item,
+								effects,
+							);
 						}
+						places.push(chain.place);
 					}
-					places.push(chain.place.clone());
 				}
 				if places.iter().any(Option::is_some) {
 					let module = w.s.module_id(w.file);
@@ -1519,8 +1506,14 @@ impl Pass {
 		let mut places = Vec::with_capacity(arguments.len());
 		for (index, argument) in arguments.iter().enumerate() {
 			let passed = w.s.types.param_mutated(sig, index);
-			let chain = self.argument_chain(w, argument, passed, cx);
-			places.push(chain.and_then(|chain| chain.place));
+			let given = match argument {
+				Argument::Variadic(values) if passed => variadic_values(w, values),
+				_ => SmallVec::from_buf([(argument.clone(), false)]),
+			};
+			for (argument, _) in given {
+				let chain = self.argument_chain(w, &argument, passed, cx);
+				places.push(chain.and_then(|chain| chain.place));
+			}
 		}
 		(places.iter().any(Option::is_some)).then_some((places, module, declaration))
 	}
@@ -1909,6 +1902,49 @@ fn temporary(target: NodeId) -> Chain {
 		place: None,
 		outer: Vec::new(),
 		values: vec![target],
+	}
+}
+
+/// The values given to a variadic parameter, as arguments: each value, an
+/// item of the parameter (`true`), or a spread's array, the parameter whole.
+fn variadic_values(w: &Walker<'_>, values: &[NodeId]) -> SmallVec<[(Argument, bool); 1]> {
+	(values.iter())
+		.map(|&value| match w.view(value) {
+			View::Spread(array) => (Argument::Given(array), false),
+			_ => (Argument::Given(value), true),
+		})
+		.collect()
+}
+
+/// The callee's reads and writes of the parameter `param`, on the argument's
+/// path; an `item` of a variadic parameter takes the paths below one index
+/// step of the parameter, and its reads of the parameter whole.
+fn param_effects(
+	w: &Walker<'_>,
+	call: NodeId,
+	callee: &Effects,
+	param: SymbolId,
+	argument: &SPath,
+	item: bool,
+	effects: &mut Effects,
+) {
+	let below = |path: &SPath| match (path.steps.first(), item) {
+		_ if path.root != SRoot::Param(param) => None,
+		(None, _) | (_, false) => Some(append(argument, &path.steps)),
+		(Some(SStep::Index(_)), true) => Some(append(argument, &path.steps[1..])),
+		_ => None,
+	};
+	for path in callee.reads.iter().filter_map(below) {
+		if w.path_is_reactive(&path) || matches!(path.root, SRoot::Param(_)) {
+			effects.read(path);
+		}
+	}
+	for path in callee
+		.writes
+		.iter()
+		.filter_map(|(written, _)| below(written))
+	{
+		effects.write(path, call);
 	}
 }
 

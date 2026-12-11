@@ -1,0 +1,19 @@
+-- a `watch` block giving a `state` value to a variadic `mutates` parameter
+-- writes what it reads (REA003)
+function pushEach = (value: Integer, ...lists: Array<Integer>): Void
+	throws IndexError
+	mutates lists
+=> {
+	(try lists[0]).push(value)
+}
+
+async function exercise = (): Void => {
+	state second = [0]
+	watch {
+		pushEach(1, second) catch _ => {} -- error REA003
+		console.log("variadic {second.length}")
+	}
+	await Task.yield()
+}
+
+await exercise()

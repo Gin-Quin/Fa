@@ -30,7 +30,7 @@
 //! - Sources and observers live until the end of the program
 //!   (`fa_reactive_release`).
 
-use fa_analyzer::analysis::{ReactivePlace, ReactiveRoot, ReactiveStep};
+use fa_analyzer::analysis::{Argument, ReactivePlace, ReactiveRoot, ReactiveStep};
 use fa_analyzer::ids::{NodeId, SymbolId};
 use fa_analyzer::lower::copies::is_mutated_param;
 use fa_analyzer::symbols::{Resolution, SymbolKind};
@@ -621,18 +621,57 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	}
 
 	/// Before a call giving reactive places: the source of each argument's
-	/// place that has one (the slots of the others stay null). A place
-	/// with a source reaches a function that receives (`receives`).
+	/// place that has one (the slots of the others stay null), and for a
+	/// variadic parameter a list source whose child i is the i-th value's
+	/// (a lone spread: its own). A place with a source reaches a function
+	/// that receives (`receives`).
 	pub(crate) fn pass_argument_sources(&mut self, call: NodeId) -> Result<(), Error> {
-		let Some(places) = self.analysis.reactive_args.get(&call).cloned() else {
+		let Some(mut places) = self.analysis.reactive_args.get(&call).cloned() else {
 			return Ok(());
 		};
-		let i32 = self.context.i32_type();
-		for (index, place) in places.into_iter().enumerate().take(16) {
-			let Some(place) = place else {
-				continue;
+		let mut list = None;
+		let arguments = self
+			.analysis
+			.call(call)
+			.map_or(&[][..], |info| &info.arguments);
+		for (at, argument) in arguments.iter().enumerate() {
+			if let Argument::Variadic(values) = argument {
+				let spread =
+					(values.iter()).position(|&value| matches!(self.view(value), View::Spread(_)));
+				// the values after a spread: their indices are known at run time only
+				if values.len() != 1 || spread != Some(0) {
+					list = Some((at, at + spread.unwrap_or(values.len())));
+				}
+			}
+		}
+		if let Some((_, end)) = list {
+			places.truncate(end);
+		}
+		let mut sources = Vec::new();
+		for place in &places {
+			sources.push(match place {
+				Some(place) => self.place_source(place)?,
+				None => None,
+			});
+		}
+		if let Some((at, _)) = list {
+			let items = sources.split_off(at.min(sources.len()));
+			sources.resize(at, None);
+			let list = match items.iter().any(Option::is_some) {
+				true => Some(self.reactive_call("fa_source_new", &[])?),
+				false => None,
 			};
-			let Some(source) = self.place_source(&place)? else {
+			for (key, child) in items.into_iter().enumerate() {
+				if let (Some(list), Some(child)) = (list, child) {
+					let key = self.context.i64_type().const_int(key as u64, false);
+					self.call_runtime("fa_source_adopt", &[list.into(), key.into(), child.into()])?;
+				}
+			}
+			sources.push(list);
+		}
+		let i32 = self.context.i32_type();
+		for (index, source) in sources.into_iter().enumerate().take(16) {
+			let Some(source) = source else {
 				continue;
 			};
 			self.call_runtime(

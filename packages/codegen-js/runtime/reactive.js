@@ -214,7 +214,7 @@ export function faNotifyField(object, name) {
  * a plain value). A list source (`faListSource`) read whole: each of its
  * items. A derived node its own run declared ends with that run: the
  * observer reads what it read.
- * @param {{ version: number, observers: Set<any> | null, list?: boolean, items?: Map<unknown, any> | null, owner?: unknown, sources?: any[] } | null | undefined} source
+ * @param {{ version: number, observers: Set<any> | null, list?: boolean, items?: Map<unknown, any> | null, owner?: unknown, sources?: any[], followed?: any[] | null } | null | undefined} source
  * @param {number} [version]
  * @returns {void}
  */
@@ -228,7 +228,12 @@ export function faTrack(source, version = source?.version) {
 		return;
 	}
 	if (source.owner === observer) {
+		// once per computation (a recomputation replaces `sources`)
+		if (source.followed === source.sources) {
+			return;
+		}
 		const read = /** @type {any[]} */ (source.sources);
+		source.followed = read;
 		for (let index = 0; index < read.length; index += 2) {
 			faTrack(read[index], read[index + 1]);
 		}
@@ -413,6 +418,8 @@ export class FaDerivedNode {
 		this.computing = false;
 		/** @type {FaObserver | null} */
 		this.owner = faReactive.observer;
+		/** @type {any[] | null} the `sources` its owner read (`faTrack`) */
+		this.followed = null;
 	}
 }
 

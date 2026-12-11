@@ -7304,6 +7304,8 @@ struct FaObserver {
 	/// The observer being computed when a derived value was declared: it
 	/// reads what the value read (`follow`).
 	FaObserver *owner;
+	/// Its owner read what it read since its last computation.
+	int32_t followed;
 	int64_t value_size;
 	/// The cleanup of a watch block: a function value `{ function,
 	/// environment }`.
@@ -7502,6 +7504,10 @@ static void follow(FaObserver *observer, FaSource *source, int64_t version) {
 		subscribe(observer, source, version);
 		return;
 	}
+	if (node->followed) {
+		return;
+	}
+	node->followed = 1;
 	observer->stale |= node->stale;
 	for (int64_t index = 0; index < node->read_count; index += 1) {
 		follow(observer, node->reads[index], node->versions[index]);
@@ -7635,6 +7641,7 @@ static void unsubscribe(FaObserver *observer) {
 	}
 	observer->read_count = 0;
 	observer->stale = 0;
+	observer->followed = 0;
 }
 
 static void refresh(FaObserver *node);

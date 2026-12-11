@@ -279,6 +279,40 @@ describe("watch blocks", () => {
 	});
 });
 
+describe("a derived value read by the observer that declared it", () => {
+	test("records what the value read, once per computation", () => {
+		const number = cell(1);
+		/** @type {any[]} */
+		let reads = [];
+		/** @type {any} */
+		let doubled = null;
+		faWatch(() => {
+			doubled = faDerived(() => number.get() * 2);
+			faRead(doubled);
+			faRead(doubled);
+			reads = faReactive.observer?.sources ?? [];
+		});
+		expect(reads).toEqual([number.source, 0]);
+		expect(doubled.followed).toBe(doubled.sources);
+		expect(doubled.observers).toBeNull();
+	});
+
+	test("records the new reads after a write recomputes it", () => {
+		const number = cell(1);
+		const other = cell(0);
+		/** @type {unknown[]} */
+		const sources = [];
+		faWatch(() => {
+			const value = faDerived(() => (number.get() > 1 ? other.get() : 0));
+			faRead(value);
+			number.set(2);
+			faRead(value);
+			sources.push(...faReactive.observer.sources.filter((_, index) => index % 2 === 0));
+		});
+		expect(sources).toEqual([number.source, other.source]);
+	});
+});
+
 describe("fine-grained sources", () => {
 	test("a list source's items are the values' sources, their parents unchanged", () => {
 		const first = faSource();

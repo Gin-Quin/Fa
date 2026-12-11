@@ -140,7 +140,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	fn root_symbol(&self, place: &ReactivePlace) -> Option<SymbolId> {
 		let mut current = match place.root {
 			ReactiveRoot::Value(symbol) => return Some(symbol),
-			ReactiveRoot::Param(_) => return None,
+			ReactiveRoot::Param(_) | ReactiveRoot::Element(_) => return None,
 			ReactiveRoot::Field { access, .. } => access,
 		};
 		loop {
@@ -276,6 +276,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					.into_pointer_value(),
 				None => return Ok(None),
 			},
+			// not bound natively yet (`design/todo.md`): it notifies nothing
+			ReactiveRoot::Element(_) => return Ok(None),
 			ReactiveRoot::Field { access, member } => {
 				let (View::Access { target, members } | View::OptionalAccess { target, members }) =
 					self.view(access)

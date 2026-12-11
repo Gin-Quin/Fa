@@ -86,7 +86,12 @@ impl Generator<'_> {
 	pub(crate) fn place_source(&mut self, place: &ReactivePlace) -> Option<String> {
 		let (mut text, optional) = match place.root {
 			ReactiveRoot::Value(symbol) => (self.value_source(symbol), false),
-			ReactiveRoot::Param(symbol) => (self.param_sources.get(&symbol)?.clone(), true),
+			ReactiveRoot::Param(symbol) | ReactiveRoot::Element(symbol) => {
+				match self.param_sources.get(&symbol) {
+					Some(source) => (source.clone(), true),
+					None => return self.missing_element_source(place.root),
+				}
+			}
 			ReactiveRoot::Field { access, member } => {
 				let (View::Access { target, members } | View::OptionalAccess { target, members }) =
 					self.view(access)
@@ -369,6 +374,43 @@ impl Generator<'_> {
 	/// The name of a function's reactive instance.
 	pub(crate) fn reactive_instance_name(&mut self, symbol: SymbolId) -> String {
 		format!("{}$r", self.name_of(symbol))
+	}
+
+	/// Where a loop binds its variable `symbol` at `position`: the
+	/// variable's source, the child of its collection's
+	/// (`Analysis::reactive_elements`), when the collection has one here.
+	pub(crate) fn bind_element_source(&mut self, symbol: SymbolId, position: &str) {
+		let entry = self.analysis.reactive_elements.get(&symbol).cloned();
+		match entry.and_then(|entry| self.place_source(&entry)) {
+			Some(collection) => {
+				let name = self.analysis.symbols.symbol(symbol).name;
+				let name = self
+					.scopes
+					.declare(&format!("{}$s", self.types.syms.resolve(name)));
+				self.out
+					.line(format!("const {name} = {collection}?.index({position});"));
+				self.param_sources.insert(symbol, name);
+			}
+			None => {
+				self.param_sources.remove(&symbol);
+			}
+		}
+	}
+
+	/// A root without a source here: an element whose collection has one
+	/// is a loop form that doesn't bind it (`bind_element_source`).
+	fn missing_element_source(&mut self, root: ReactiveRoot) -> Option<String> {
+		if let ReactiveRoot::Element(symbol) = root
+			&& let Some(entry) = self.analysis.reactive_elements.get(&symbol).cloned()
+			&& self.place_source(&entry).is_some()
+		{
+			let at = self.analysis.symbols.symbol(symbol).decl_node;
+			self.internal_error(
+				at,
+				"a loop variable over a reactive collection has no source",
+			);
+		}
+		None
 	}
 
 	/// The hidden source parameters of the reactive instance being

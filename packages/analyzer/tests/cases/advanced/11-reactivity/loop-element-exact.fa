@@ -1,0 +1,40 @@
+-- A write through a loop variable notifies its element and nothing beside it:
+-- the element's own readers and the readers of the whole value run again, the
+-- readers of the length and of the other elements don't.
+-- skip-target: native wasm native-freestanding (design/todo.md, "A write through a loop variable over a reactive collection notifies nothing": native-loop-element-source)
+async function exercise = (): Void => {
+	state values = [1, 2]
+	state grid = [[1, 2], [3, 4]]
+	watch { console.log("first {values[0] catch _ => -1}") }
+	watch { console.log("second {values[1] catch _ => -1}") }
+	watch { console.log("length {values.length}") }
+	watch { console.log("corner {(grid[1] catch _ => [])[1] catch _ => 0}") }
+	watch { console.log("rows {grid.length}") }
+	await Task.yield()
+	console.log("-- flat")
+	for value in values {
+		value = value + 10
+	}
+	await Task.yield()
+	console.log("-- nested")
+	for row in grid {
+		for cell in row {
+			cell = cell * 10
+		}
+	}
+	await Task.yield()
+	console.log("end {values} {grid}")
+}
+
+await exercise()
+-- prints: first 1
+-- prints: second 2
+-- prints: length 2
+-- prints: corner 4
+-- prints: rows 2
+-- prints: -- flat
+-- prints: first 11
+-- prints: second 12
+-- prints: -- nested
+-- prints: corner 40
+-- prints: end [11, 12] [[10, 20], [30, 40]]

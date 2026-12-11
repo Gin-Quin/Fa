@@ -633,8 +633,10 @@ impl Generator<'_> {
 		};
 		let index_symbol = index_symbol.filter(|symbol| self.reads_symbol(body, *symbol));
 		let has_index = index_symbol.is_some();
-		let mut written = variable_symbol.is_some_and(|symbol| self.is_written(body, symbol))
-			|| self.has(n, NodeFlags::REPLACES_ELEMENTS);
+		// (a variable with a source of its own is bound at its position)
+		let mut written = variable_symbol.is_some_and(|symbol| {
+			self.is_written(body, symbol) || self.analysis.reactive_elements.contains_key(&symbol)
+		}) || self.has(n, NodeFlags::REPLACES_ELEMENTS);
 		// a pool or a columnar (a `Set` of objects): `for…of`, the variable
 		// is the element, written in place (references.rs)
 		if let fa_analyzer::types::TypeKind::Collection(kind, ..) =
@@ -787,6 +789,7 @@ impl Generator<'_> {
 					let name = self.declare(symbol);
 					self.out.line(format!("const {name} = {item};"));
 				}
+				self.bind_element_source(symbol, &position);
 			}
 			if let Some(pattern) = pattern {
 				let item = Expr::new(

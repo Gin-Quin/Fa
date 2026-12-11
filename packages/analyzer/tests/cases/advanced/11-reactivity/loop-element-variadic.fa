@@ -1,0 +1,29 @@
+-- `state` values given to a variadic `mutates` parameter, walked by a loop:
+-- each value's `watch` block runs again
+-- skip-target: native wasm native-freestanding (design/todo.md, "A write through a loop variable over a reactive collection notifies nothing": native-loop-element-source)
+function pushEach = (value: Integer, ...lists: Array<Integer>): Void mutates lists => {
+	for list in lists {
+		list.push(value)
+	}
+}
+
+async function exercise = (): Void => {
+	state first = [0]
+	state second = [0]
+	watch { console.log("first {first.length}") }
+	watch { console.log("second {second.length}") }
+	await Task.yield()
+	pushEach(1, first, second)
+	await Task.yield()
+	pushEach(2, second)
+	await Task.yield()
+	console.log("{first.length} {second.length}")
+}
+
+await exercise()
+-- prints: first 1
+-- prints: second 1
+-- prints: first 2
+-- prints: second 2
+-- prints: second 3
+-- prints: 2 3

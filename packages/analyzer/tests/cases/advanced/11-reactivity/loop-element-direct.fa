@@ -1,0 +1,21 @@
+-- A write through a loop variable over a `state` array notifies its element
+-- skip-target: native wasm native-freestanding (design/todo.md, "A write through a loop variable over a reactive collection notifies nothing": native-loop-element-source)
+async function exercise = (): Void => {
+	state lists = [[0], [0]]
+	watch {
+		console.log("first: {(lists[0] catch _ => []).length}")
+	}
+	await Task.yield()
+	console.log("-- loop")
+	for list in lists {
+		list.push(1)
+	}
+	await Task.yield()
+	console.log("end")
+}
+
+await exercise()
+-- prints: first: 1
+-- prints: -- loop
+-- prints: first: 2
+-- prints: end

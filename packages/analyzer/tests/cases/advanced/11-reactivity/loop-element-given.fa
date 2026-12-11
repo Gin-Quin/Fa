@@ -1,0 +1,39 @@
+-- The loop variable given to a function that changes it, and a body that
+-- waits: each round notifies its own element.
+-- skip-target: native wasm native-freestanding (design/todo.md, "A write through a loop variable over a reactive collection notifies nothing": native-loop-element-source)
+function grow = (list: Array<Integer>): Void mutates list => {
+	list.push(1)
+}
+
+async function exercise = (): Void => {
+	state lists = [[0], [0]]
+	watch { console.log("first {(lists[0] catch _ => []).length}") }
+	watch { console.log("second {(lists[1] catch _ => []).length}") }
+	await Task.yield()
+	console.log("-- given")
+	for list in lists {
+		grow(list)
+	}
+	await Task.yield()
+	console.log("-- waits")
+	for list, index in lists {
+		await Task.yield()
+		console.log("round {index}")
+		list.push(1)
+	}
+	await Task.yield()
+	console.log("end")
+}
+
+await exercise()
+-- prints: first 1
+-- prints: second 1
+-- prints: -- given
+-- prints: first 2
+-- prints: second 2
+-- prints: -- waits
+-- prints: round 0
+-- prints: first 3
+-- prints: round 1
+-- prints: second 3
+-- prints: end

@@ -1186,7 +1186,8 @@ impl Walker<'_> {
 		else {
 			return;
 		};
-		if self.body.flow.tasks.is_empty() && self.task_parameters().next().is_none() {
+		let parameters = (self.body.functions.last()).is_some_and(|cx| cx.task_parameters);
+		if self.body.flow.tasks.is_empty() && !parameters {
 			return;
 		}
 		let values: Vec<NodeId> = (arguments.iter())

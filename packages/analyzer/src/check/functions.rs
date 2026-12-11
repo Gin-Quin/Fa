@@ -800,6 +800,9 @@ impl Walker<'_> {
 			requires: requires.clone(),
 			infers_requires: !block_body && owner.symbol.is_some(),
 			is_async: owner.is_async,
+			task_parameters: (params.iter()).any(|(param, _)| {
+				(self.s.types).may_carry_task(self.a.symbols.symbol(param.symbol).ty)
+			}),
 			..FnCx::new(lambda, owner.symbol, mode, scope)
 		});
 		// `: T in owner`: a parameter or a module-level value (references.rs)

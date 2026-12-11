@@ -195,6 +195,9 @@ pub struct FnCx {
 	pub reactive: Option<reactivity::ReactiveBody>,
 	/// An async context: an `async` function or lambda, a `start do` (`tasks.rs`).
 	pub is_async: bool,
+	/// A parameter may carry a task: its caller's tasks are followed at its
+	/// calls (`hold_given_tasks`).
+	pub task_parameters: bool,
 	/// What its body contributes to its async summary (`tasks.rs`).
 	pub async_acc: tasks::Acc,
 	/// The owner of the reference it returns (`: T in owner`, references.rs).
@@ -238,6 +241,7 @@ impl FnCx {
 			requires: Vec::new(),
 			infers_requires: false,
 			inferred_requires: Vec::new(),
+			task_parameters: false,
 			reactive: None,
 			is_async: false,
 			async_acc: tasks::Acc::new(),

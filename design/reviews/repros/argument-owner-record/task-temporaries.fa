@@ -1,0 +1,31 @@
+-- statement temporaries holding tasks (a kept `start`, an array or a record
+-- of them): a loop, a `when` subject, a lent argument, a receiver
+use { sleep } = std.time
+type Holder = { value: Integer, task: Task<Integer> }
+async function count = (value: Integer, delay: Integer): Integer => {
+	await sleep(delay)
+	console.log("computed", value)
+	value
+}
+function size = (tasks: Array<Task<Integer>>): Integer => tasks.length
+async function makeHolder = (value: Integer): Holder => Holder { value = value, task = start count(value, 1000) }
+async function run = (): Void => {
+	for task in [start count(3, 1000)] {
+		console.log("not awaited")
+	}
+	console.log("size", size([start count(4, 1000), start count(5, 1000)]))
+	when await makeHolder(6) is {
+		Holder => console.log("holder")
+	}
+	console.log("value", (await makeHolder(7)).value)
+	await sleep(50)
+	console.log("run end")
+}
+await run()
+console.log("end")
+-- prints: not awaited
+-- prints: size 2
+-- prints: holder
+-- prints: value 7
+-- prints: run end
+-- prints: end

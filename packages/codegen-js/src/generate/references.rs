@@ -115,14 +115,10 @@ impl Generator<'_> {
 		let TypeKind::Function(sig) = self.types.kind(self.type_of(callee)) else {
 			return None;
 		};
-		let arguments = &self.analysis.call(call)?.arguments;
+		let info = self.analysis.call(call)?;
 		let params = self.types.params(self.types.sig(sig).params);
-		let position = arguments.iter().position(|argument| match argument {
-			Argument::Given(node) => *node == value,
-			Argument::Variadic(values) => values.contains(&value),
-			_ => false,
-		})?;
-		let skip = arguments.len().saturating_sub(params.len());
+		let position = info.position(value)?;
+		let skip = info.arguments.len().saturating_sub(params.len());
 		Some((position, params.get(position.checked_sub(skip)?)?))
 	}
 

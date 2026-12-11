@@ -168,6 +168,7 @@ impl Walker<'_> {
 						source.map_or(Argument::Missing, Argument::Given),
 						capacity.map_or(Argument::Default, |(_, _, value)| Argument::Given(value)),
 					],
+					owned: smallvec::smallvec![false, false],
 				},
 			);
 			w.s.types.array(item)

@@ -522,11 +522,22 @@ impl Walker<'_> {
 				};
 				w.set_type(argument, value_ty);
 			}
+			// who owns each argument: the parameter it fills, or the built-in
+			let receiver = matches!(binding.arguments.first(), Some(Argument::Receiver(_)));
+			let owned = (receiver.then_some(false).into_iter())
+				.chain(params.iter().map(|param| match kind {
+					Callee::Builtin(builtin) => {
+						builtins::effects::stores_arguments(builtins::get(builtin).path)
+					}
+					_ => w.s.types.owns(param.sig),
+				}))
+				.collect();
 			w.a.calls.insert(
 				n,
 				CallInfo {
 					callee: kind,
 					arguments: binding.arguments,
+					owned,
 				},
 			);
 			for (code, message) in generic_problems.drain(..) {
@@ -1120,6 +1131,7 @@ impl Walker<'_> {
 				CallInfo {
 					callee: Callee::Member(member),
 					arguments: vec![value.map_or(Argument::Missing, Argument::Given)],
+					owned: smallvec::smallvec![true],
 				},
 			);
 			member
@@ -1219,6 +1231,7 @@ impl Walker<'_> {
 				CallInfo {
 					callee: Callee::Conversion(target),
 					arguments: vec![value.map_or(Argument::Missing, Argument::Given)],
+					owned: smallvec::smallvec![false],
 				},
 			);
 			target

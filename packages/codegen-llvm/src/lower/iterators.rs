@@ -519,7 +519,7 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 				// owned while it is computed (dropped by an error of a
 				// callback), but by a callback it is given to while it runs
 				let ty = self.type_of(*callback);
-				let (callback, given) = (*callback, self.callee_owns_parameter(ty, 0));
+				let (callback, given) = (*callback, self.types().owns_parameter(ty, 0));
 				let owned = if given {
 					let owned = self.alloca(Repr::Bool, "accumulator_owned")?;
 					self.own_flagged(accumulator, owned.pointer);

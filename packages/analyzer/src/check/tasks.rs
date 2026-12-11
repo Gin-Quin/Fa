@@ -808,8 +808,8 @@ impl Walker<'_> {
 			}
 			self.end_tasks(&self.certain_tasks(receiver));
 		}
-		// Only a parameter its callee owns (`Analysis::owns_argument`) takes
-		// its argument, stored into it as into a `let` of its type; one that
+		// Only a parameter its callee owns (`CallInfo::owned`) takes its
+		// argument, stored into it as into a `let` of its type; one that
 		// borrows leaves it to its owner, whatever the argument's type.
 		let given = self.owned_arguments(n);
 		if let Some(info) = self.a.calls.get(&n).filter(|_| !given.is_empty()).cloned() {
@@ -945,7 +945,7 @@ impl Walker<'_> {
 			_ => None,
 		};
 		(info.arguments.iter().enumerate())
-			.filter(|&(position, _)| self.a.owns_argument(&self.s.types, call, callee, position))
+			.filter(|&(position, _)| self.a.owns_argument(call, position))
 			.flat_map(|(_, argument)| match argument {
 				Argument::Given(value) => std::slice::from_ref(value),
 				Argument::Variadic(values) => values.as_slice(),
@@ -1352,6 +1352,7 @@ impl Walker<'_> {
 					CallInfo {
 						callee: Callee::Builtin(builtin),
 						arguments: Vec::new(),
+						owned: Default::default(),
 					},
 				);
 				TypeId::VOID
@@ -1385,6 +1386,7 @@ impl Walker<'_> {
 				CallInfo {
 					callee: Callee::Builtin(builtin),
 					arguments: vec![Argument::Given(value)],
+					owned: smallvec::smallvec![true],
 				},
 			);
 			if w.s.types.is_recovering(ty) {

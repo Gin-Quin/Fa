@@ -1225,7 +1225,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				if asynchronous
 					&& holds_block(false, *repr)
 					&& !changed.contains(&position)
-					&& !self.callee_owns_parameter(to, position)
+					&& !self.types().owns_parameter(to, position)
 				{
 					argument = self.adapter_block(argument)?;
 				}
@@ -1553,7 +1553,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		accumulator: Slot<'ctx>,
 		call: impl FnOnce(&mut Self, Val<'ctx>) -> Result<Val<'ctx>, Error>,
 	) -> Result<(), Error> {
-		let given = self.callee_owns_parameter(self.type_of(callback), 0);
+		let given = self.types().owns_parameter(self.type_of(callback), 0);
 		let current = self.load(accumulator)?;
 		let drop = |this: &mut Self| match given {
 			true => Ok(()),
@@ -1576,7 +1576,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		repr: Repr,
 		node: NodeId,
 	) -> Result<Val<'ctx>, Error> {
-		let owned = self.callee_owns_parameter(ty, position);
+		let owned = self.types().owns_parameter(ty, position);
 		if !owned && let Some(lent) = self.lend_box(argument, repr, node.index())? {
 			return Ok(lent);
 		}

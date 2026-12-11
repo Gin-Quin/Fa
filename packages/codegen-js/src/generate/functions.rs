@@ -354,9 +354,14 @@ impl Generator<'_> {
 				let key = g.temp();
 				g.fcx.reference_result = Some((container, key, "$referenceReturn".into()));
 			}
-			// a generic function's hidden parameters first (generics.rs), then
-			// a reactive instance's sources (reactivity.rs)
-			let mut parameters = g.declare_hidden(info.lambda);
+			// an async instance's task first (tasks.rs), then a generic
+			// function's hidden parameters (generics.rs), then a reactive
+			// instance's sources (reactivity.rs)
+			let mut parameters = Vec::new();
+			if matches!(mode, Mode::Async { .. }) {
+				parameters.push("$task".to_string());
+			}
+			parameters.extend(g.declare_hidden(info.lambda));
 			if let Some(instance) = &instance {
 				parameters.extend(g.declare_param_sources(instance));
 			}
@@ -505,9 +510,6 @@ impl Generator<'_> {
 				}
 			}
 			parameters.extend(hidden);
-			if matches!(mode, Mode::Async { .. }) {
-				parameters.insert(0, "$task".to_string());
-			}
 			let parameters = format!("({})", parameters.join(", "));
 			// Parameters borrow resources. Only a Task-consuming parameter
 			// owns its argument; ordinary resources remain with the caller.

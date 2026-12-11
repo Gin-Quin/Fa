@@ -1,6 +1,7 @@
 -- a `state` value given to a variadic function, directly or through a
 -- function that mutates it, and to a function whose default parameter
--- follows it: each change notifies the `watch` block
+-- follows it (an `async` one too, awaited): each change notifies the `watch`
+-- block
 function growAll = (items: Array<Integer>, ...values: Integer): Void mutates items => {
 	for value in values {
 		items.push(value)
@@ -18,6 +19,14 @@ function append = (items: Array<Integer>, value: Integer = 7, label: String? = n
 	if label is String {
 		console.log("appended {label}")
 	}
+}
+
+async function later = (items: Array<Integer>, value: Integer, label: String? = "default"): Void
+	mutates items
+=> {
+	await Task.yield()
+	items.push(value)
+	console.log("label {label ?? "none"}")
 }
 
 async function exercise = (): Void => {
@@ -38,9 +47,12 @@ async function exercise = (): Void => {
 	await Task.yield()
 	append(seen, label = "named")
 	await Task.yield()
+	await later(seen, 1)
+	await Task.yield()
 	mutable other = [0]
 	relay(other)
 	append(other, 3)
+	await later(other, 2)
 	console.log("{seen.length} {other.length}")
 }
 
@@ -51,4 +63,7 @@ await exercise()
 -- prints: seen 5 sum 14
 -- prints: appended named
 -- prints: seen 6 sum 21
--- prints: 6 4
+-- prints: label default
+-- prints: seen 7 sum 22
+-- prints: label default
+-- prints: 7 5

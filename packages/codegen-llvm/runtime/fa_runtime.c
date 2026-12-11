@@ -7301,6 +7301,9 @@ struct FaObserver {
 	/// A source it read was freed at a version it hadn't seen: outdated
 	/// until its next run (`unsubscribe`).
 	int32_t stale;
+	/// The observer being computed when a derived value was declared: it
+	/// reads what the value read (`follow`).
+	FaObserver *owner;
 	int64_t value_size;
 	/// The cleanup of a watch block: a function value `{ function,
 	/// environment }`.
@@ -7491,6 +7494,20 @@ static void notify_side(int32_t notify, void *object, int64_t offset) {
 
 static void subscribe(FaObserver *observer, FaSource *source, int64_t version);
 
+/// Records that `observer` read `source` at `version`; a derived value its
+/// own run declared ends with that run: the observer reads what it read.
+static void follow(FaObserver *observer, FaSource *source, int64_t version) {
+	FaObserver *node = (FaObserver *)source;
+	if (source->kind != 1 || node->owner != observer) {
+		subscribe(observer, source, version);
+		return;
+	}
+	observer->stale |= node->stale;
+	for (int64_t index = 0; index < node->read_count; index += 1) {
+		follow(observer, node->reads[index], node->versions[index]);
+	}
+}
+
 /// Records that the observer being computed read `source` (nothing outside
 /// a derived value or a watch block, nor for a null source); a list source
 /// read whole: each of its items.
@@ -7505,7 +7522,7 @@ FA_EXPORT void fa_track(FaSource *source) {
 		}
 		return;
 	}
-	subscribe(observer, source, source->version);
+	follow(observer, source, source->version);
 }
 
 /// Records that `observer` read `source` at `version`, once.
@@ -7711,6 +7728,7 @@ FA_EXPORT FaObserver *fa_derived_new(void (*compute)(FaObserver *),
 	FaObserver *node = observer_new(compute, 0, release, env, value_size);
 	node->source.kind = 1;
 	node->dirty = 1;
+	node->owner = reactive_observer;
 	return node;
 }
 
@@ -7862,10 +7880,6 @@ FA_EXPORT void fa_reactive_drop(FaSource *source) {
 	}
 	for (int64_t index = 0; index < source->observer_count; index += 1) {
 		FaObserver *observer = source->observers[index];
-		// a derived value's readers read what it read
-		for (int64_t at = 0; source->kind == 1 && at < node->read_count; at += 1) {
-			subscribe(observer, node->reads[at], node->versions[at]);
-		}
 		for (int64_t at = 0; at < observer->read_count; at += 1) {
 			if (observer->reads[at] == source) {
 				observer->stale |= observer->versions[at] != source->version;

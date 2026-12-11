@@ -866,6 +866,15 @@ impl TypeStore {
 		self.holds_move_only(ty, Holds::TaskParameter, &mut Vec::new())
 	}
 
+	/// Whether a function of type `ty` owns the argument it is given at
+	/// `position`: its parameter there consumes (`Symbol::is_consumed_parameter`
+	/// in its declared type, which a function of another unit has too).
+	pub fn owns_parameter(&self, ty: TypeId, position: usize) -> bool {
+		matches!(self.kind(ty), TypeKind::Function(sig)
+			if self.params(self.sig(sig).params).get(position)
+				.is_some_and(|param| !param.borrowed && self.consumes_parameter(param.ty)))
+	}
+
 	/// Whether a value of a type may carry a closure: a function, a type
 	/// parameter (its argument may be one), or an object, tuple, union or
 	/// collection that contains one (`check/callbacks.rs`).

@@ -2218,6 +2218,18 @@ impl Analysis {
 	pub fn call(&self, node: NodeId) -> Option<&CallInfo> {
 		self.calls.get(&node)
 	}
+
+	/// The function type whose parameters receive the arguments of `call`
+	/// (`TypeStore::owns_parameter`): a declared function's own, in its
+	/// declared type as its body reads them (a generic one's, not an
+	/// instance), else the type of its callee.
+	pub fn parameters_type(&self, call: NodeId, callee: NodeId) -> TypeId {
+		let declared = match self.call(call).map(|info| &info.callee) {
+			Some(Callee::Function(declaration)) => self.functions.get(declaration),
+			_ => None,
+		};
+		declared.map_or_else(|| self.type_of(callee), |info| info.ty)
+	}
 }
 
 #[cfg(test)]

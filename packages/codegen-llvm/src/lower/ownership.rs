@@ -32,7 +32,6 @@
 use fa_analyzer::ids::{NodeId, SymbolId, TypeId};
 use fa_analyzer::symbols::{Resolution, SymbolKind};
 use fa_analyzer::syntax::View;
-use fa_analyzer::types::TypeKind;
 use inkwell::IntPredicate;
 use inkwell::builder::Builder;
 use inkwell::module::Linkage;
@@ -2093,14 +2092,10 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			.is_consumed_parameter(self.types())
 	}
 
-	/// Whether a function of type `ty` owns its parameter at `position`:
-	/// [`Self::is_moved_parameter`]'s answer, read in its declared type, which
-	/// a function of another unit has too.
+	/// Whether a function of type `ty` owns its parameter at `position`
+	/// (`TypeStore::owns_parameter`).
 	pub(crate) fn callee_owns_parameter(&self, ty: TypeId, position: usize) -> bool {
-		let types = self.types();
-		matches!(types.kind(ty), TypeKind::Function(sig)
-			if types.params(types.sig(sig).params).get(position)
-				.is_some_and(|param| !param.borrowed && types.consumes_parameter(param.ty)))
+		self.types().owns_parameter(ty, position)
 	}
 
 	/// Receives every argument before any default runs: each one the

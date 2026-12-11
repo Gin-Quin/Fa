@@ -1107,7 +1107,7 @@ impl Generator<'_> {
 				if g.reference_parameter(call, node) {
 					g.reference_argument(call, node)
 				} else {
-					let value = g.argument(node, detached);
+					let value = g.argument(call, node, detached);
 					if g.is_reference_owner_argument(call, node) {
 						g.keep_value_part(value)
 					} else {
@@ -1223,8 +1223,8 @@ impl Generator<'_> {
 			})
 	}
 
-	/// One argument value: `...collection` for a spread.
-	fn argument(&mut self, node: NodeId, detached: bool) -> Expr {
+	/// One argument value of `call`: `...collection` for a spread.
+	fn argument(&mut self, call: NodeId, node: NodeId, detached: bool) -> Expr {
 		match self.view(node) {
 			View::Spread(source) => {
 				let value = self.expr(source);
@@ -1241,7 +1241,15 @@ impl Generator<'_> {
 			}
 			_ => {
 				let value = self.expr(node);
-				if self.types.consumes_parameter(self.type_of(node)) {
+				// (a temporary given to a parameter its callee owns is the callee's)
+				let owned = self.parameter_of(call, node).is_some_and(|(position, _)| {
+					let View::Call { callee, .. } = self.view(call) else {
+						return false;
+					};
+					let function = self.analysis.parameters_type(call, callee);
+					self.types.owns_parameter(function, position)
+				});
+				if owned || self.types.consumes_parameter(self.type_of(node)) {
 					value
 				} else {
 					self.statement_temporary(node, value)

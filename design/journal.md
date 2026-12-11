@@ -761,3 +761,10 @@ Validated on `integrate/as` (`efb2d484`) in the spare bench, the test steps unde
 - **Natively, an object read from a union box prints its fields in declaration order** (native-boxed-object-print): the box holds the member's shared type, which `printed_fields` did not match with its declaration.
 
 Validated on `integrate/at` (`63beb7fb`) in the spare bench, the test steps under the lock: 1,683 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green (01:47 to 02:00).
+
+## 2026-12-11, night — Wave L: `integrate/au` (two landings)
+
+- **Natively, only the analyzer's receivers take argument sources** (native-reactive-receivers, the second native task of A11, decided by Fable): the program fact closes the analyzer's edges across units, and a caller sets the sources that exist; a same-file chain that reaches no reactive place no longer reads sources (300 M calls of `hot-state/`: 1.79 → 0.34 s).
+- **Natively, a kept started task given a value copies it before its first turn** (native-returned-tasks): a literal lent from the starter's `argument` slot is no longer read after the starter returned; the case of a callee that may hand back a task is left to the architect (decided since: a constant lives in the program, `design/decisions.md`).
+
+Validated on `integrate/au` (`b67fd2e2`) in the spare bench, the test steps under the lock: 1,683 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green (02:15 to 02:27).

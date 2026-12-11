@@ -1170,6 +1170,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		self.switch_file(file);
 		let (params, ret, throws) = self.value_signature(to, node)?;
 		let from_params = self.value_signature(from, node)?.0;
+		let [from_sig, to_sig] = [from, to].map(|ty| self.signature(ty).expect("a function type"));
 		self.begin_function(function, ret, Some(node));
 		self.frame_mut().throws = throws;
 		// read before a started task's first turn: the environment is its
@@ -1220,6 +1221,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let mut write_backs = Vec::new();
 		let changed = self.changed_parameters(to);
 		for (position, (repr, raw)) in params.iter().zip(given).enumerate() {
+			let member = self.types().params(to_sig.params)[position].ty;
+			let wider = from_params.get(position).copied().unwrap_or(*repr);
 			if !self.signature_borrows(to, position, *repr) {
 				let mut argument = Val::new(*repr, raw);
 				if asynchronous
@@ -1229,7 +1232,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				{
 					argument = self.adapter_block(argument)?;
 				}
-				arguments.push(argument);
+				let lent = !self.types().owns_parameter(from, position);
+				arguments.push(self.box_widened(argument, wider, member, lent, node)?);
 				places.push(None);
 				continue;
 			}
@@ -1243,12 +1247,21 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			{
 				slot = self.adapter_parameter(slot)?;
 			}
-			arguments.push(self.load(slot)?);
+			let argument = self.load(slot)?;
+			let borrowed = !changed.contains(&position);
+			// read only, a wider union parameter is given a box lent for the call
+			let lent = match borrowed {
+				true => self.box_widened(argument, wider, member, true, node)?,
+				false => argument,
+			};
+			arguments.push(lent);
+			if lent.repr != argument.repr {
+				places.push(None);
+				continue;
+			}
 			// the place, or a view of the type the function reads (written
 			// back if it changes it), as at a call (`argument_place`)
-			let from = from_params.get(position).copied().unwrap_or(*repr);
-			let borrowed = !changed.contains(&position);
-			let (pointer, write_back) = self.place_view(node, None, slot, from, borrowed)?;
+			let (pointer, write_back) = self.place_view(node, None, slot, wider, borrowed)?;
 			places.push(Some(pointer));
 			write_backs.extend(write_back);
 		}
@@ -1259,11 +1272,29 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let closure = Val::new(Repr::Function(from), closure);
 		let result =
 			self.call_closure_lending(closure, from, &arguments, &places, &write_backs, &[], node)?;
+		let result = self.box_widened(result, ret, from_sig.ret, false, node)?;
 		self.build_return(result, node)?;
 		self.cleanups.borrow_mut().clear();
 		self.end_coroutine()?;
 		self.end_function()?;
 		Ok(true)
+	}
+
+	/// An adapter's argument or result given as a wider union (`wider`):
+	/// boxed as its type on its own side, `member`; lent if only read.
+	fn box_widened(
+		&self,
+		value: Val<'ctx>,
+		wider: Repr,
+		member: TypeId,
+		lent: bool,
+		node: NodeId,
+	) -> Result<Val<'ctx>, Error> {
+		match value.repr {
+			Repr::Union | Repr::InlineUnion(_) | Repr::Rec(_) | Repr::Never => Ok(value),
+			_ if wider != Repr::Union => Ok(value),
+			_ => self.box_as(value, member, lent, node),
+		}
 	}
 
 	/// The environment of an adapter: its drop, its copy, the closure it calls.

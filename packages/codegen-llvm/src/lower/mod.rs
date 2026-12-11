@@ -2832,16 +2832,16 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 			Some(target) => {
 				let repr = self.repr_of(target, node.index())?;
 				match repr {
-					Repr::Union | Repr::InlineUnion(_) => self.inject(value, target, node),
+					Repr::Union | Repr::InlineUnion(_) => self.inject(value, target, None, node),
 					Repr::Optional(values::Scalar::Union) if value.repr != Repr::None => {
-						let boxed = self.inject(value, target, node)?;
+						let boxed = self.inject(value, target, None, node)?;
 						self.convert(boxed, repr, node.index())
 					}
 					Repr::Optional(values::Scalar::InlineUnion(_))
 						if !matches!(value.repr, Repr::None | Repr::Optional(_)) =>
 					{
 						let inner = self.without_none(target);
-						let value = self.inject(value, inner, node)?;
+						let value = self.inject(value, inner, None, node)?;
 						self.convert(value, repr, node.index())
 					}
 					_ => self.convert(value, repr, node.index()),
@@ -3301,7 +3301,7 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 		let value =
 			if matches!(slot.repr, Repr::Union | Repr::InlineUnion(_)) && value.repr != slot.repr {
 				let ty = self.analysis.symbols.symbol(symbol).ty;
-				self.inject(value, ty, value_node)?
+				self.inject(value, ty, None, value_node)?
 			} else {
 				value
 			};

@@ -1,0 +1,42 @@
+-- A value stored into an anonymous union where the backend knows its member
+-- (an adapter's parameter or result, a field read through a union of
+-- objects, `Task.settled`'s outcome) is boxed as that member: an `Int64`
+-- stays an `Int64` beside an `Integer`
+
+function kind = (value: Integer | Int64 | String): String => when value is {
+	Int64 => "large {value}"
+	Integer => "integer {value}"
+	String => value
+}
+
+-- an adapter's parameter: the function reads a wider union
+function given = (callback: (value: Int64) => String): String => {
+	let large: Int64 = 5
+	callback(large)
+}
+console.log(given(kind))
+
+-- an adapter's result: the function returns one member of the union
+function large = (): Int64 => 6
+function read = (callback: () => Integer | Int64 | String): String => kind(callback())
+console.log(read(large))
+
+-- a field read through a union of objects
+type Small = { kind: "small", value: Integer }
+type Large = { kind: "large", value: Int64 }
+type Named = { kind: "named", value: String }
+let items: Array<Small | Large | Named> = [
+	{ kind = "small", value = 1 }
+	{ kind = "large", value = 7 }
+	{ kind = "named", value = "x" }
+]
+for item in items {
+	let value = item.value
+	console.log(value is Int64, value is Integer, value is String)
+}
+
+-- prints: large 5
+-- prints: large 6
+-- prints: false true false
+-- prints: true false false
+-- prints: false false true

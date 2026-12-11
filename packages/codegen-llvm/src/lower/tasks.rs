@@ -3242,7 +3242,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				let (items_out, _) = self.array_parts(results)?;
 				let out = self.item_pointer(items_out, result_item_repr, position)?;
 				if kind == "settled" {
-					self.store_settled(raw, task_ret, task_throws, result_item, out, node)?;
+					self.store_settled(raw, item, result_item, out, node)?;
 				} else if let Some(raw) = raw {
 					let value = if task_throws && task_ret.has_value() {
 						self.builder
@@ -3295,12 +3295,15 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	fn store_settled(
 		&mut self,
 		raw: Option<BasicValueEnum<'ctx>>,
-		ret: Repr,
-		throws: bool,
+		task: TypeId,
 		item: TypeId,
 		out: PointerValue<'ctx>,
 		node: NodeId,
 	) -> Result<(), Error> {
+		let (ret, throws) = self.task_layout(task, node)?;
+		let TypeKind::Task(result, _) = self.types().kind(task) else {
+			return Err(self.unsupported(node.index(), "this task type"));
+		};
 		let item_repr = self.item_repr(item, node)?;
 		let value_of = |this: &mut Self,
 		                value: Option<BasicValueEnum<'ctx>>|
@@ -3311,7 +3314,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				None => return Ok(None),
 			};
 			let converted = if item_repr == Repr::Union && value.repr != Repr::Union {
-				this.inject(value, item, node)?
+				this.inject(value, item, Some(result), node)?
 			} else {
 				this.convert(value, item_repr, node.index())?
 			};

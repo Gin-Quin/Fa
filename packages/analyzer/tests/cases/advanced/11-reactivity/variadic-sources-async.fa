@@ -1,4 +1,3 @@
--- skip-target: native wasm native-freestanding (design/todo.md, "`state` values given to a variadic `mutates` parameter notify nothing": the native half)
 -- an `async` callee that waits between two writes: the first change is seen
 -- during the wait (a `derived` value read by another task is up to date), the
 -- second after it

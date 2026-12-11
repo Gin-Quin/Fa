@@ -1,0 +1,29 @@
+-- a `watch` giving `state` values to a read-only variadic function that
+-- reads them whole (a call taking each list)
+function describe = (list: Array<Integer>): String => "{list}"
+
+function show = (...lists: Array<Integer>): String => {
+	mutable text = ""
+	mutable index = 0
+	while index < lists.length {
+		text = text + describe(lists[index])
+		index += 1
+	}
+	text
+}
+
+async function exercise = (): Void => {
+	state first = [0]
+	state second = [0]
+	watch { console.log("show {show(first, second)}") }
+	await Task.yield()
+	first.push(1)
+	await Task.yield()
+	second.push(2)
+	await Task.yield()
+}
+
+await exercise()
+-- prints: show [0][0]
+-- prints: show [0, 1][0]
+-- prints: show [0, 1][0, 2]

@@ -1,4 +1,3 @@
--- skip-target: native wasm native-freestanding (design/todo.md, "`state` values given to a variadic `mutates` parameter notify nothing": the native half)
 -- a read-only variadic function reading its parameter whole (through `for`,
 -- in an interpolation), called by a `watch` block and a `derived` value: they
 -- depend on every value given

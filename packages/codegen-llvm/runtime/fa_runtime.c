@@ -7256,7 +7256,8 @@ typedef struct {
 } FaChild;
 
 struct FaSource {
-	/// 0: a source, 1: a derived value (an observer), 2: a watch block.
+	/// 0: a source, 1: a derived value (an observer), 2: a watch block,
+	/// 3: a list source (`fa_source_adopt`).
 	int64_t kind;
 	int64_t version;
 	FaObserver **observers;
@@ -7393,6 +7394,20 @@ FA_EXPORT FaSource *fa_source_child(FaSource *source, int64_t kind, int64_t key)
 	return child;
 }
 
+/// Lists `child` as the element at `key` of `list`, the source of a
+/// variadic parameter, leaving its parent: a change of the value notifies
+/// its own parents, and `fa_track` of the list tracks its items.
+FA_EXPORT void fa_source_adopt(FaSource *list, int64_t key, FaSource *child) {
+	list->kind = 3;
+	if (child == 0) {
+		return;
+	}
+	list->children = grow_items(list->children, list->child_count, &list->child_capacity,
+	                            sizeof(FaChild));
+	list->children[list->child_count] = (FaChild){2, key, child};
+	list->child_count += 1;
+}
+
 /// The source of the element at `key` if something read it (an element a
 /// `push` created), else null: never creates one.
 FA_EXPORT FaSource *fa_source_item(FaSource *source, int64_t key) {
@@ -7444,10 +7459,17 @@ static void notify_side(int32_t notify, void *object, int64_t offset) {
 }
 
 /// Records that the observer being computed read `source` (nothing outside
-/// a derived value or a watch block, nor for a null source).
+/// a derived value or a watch block, nor for a null source); a list source
+/// read whole: each of its items.
 FA_EXPORT void fa_track(FaSource *source) {
 	FaObserver *observer = reactive_observer;
 	if (observer == 0 || source == 0) {
+		return;
+	}
+	if (source->kind == 3) {
+		for (int64_t index = 0; index < source->child_count; index += 1) {
+			fa_track(source->children[index].source);
+		}
 		return;
 	}
 	for (int64_t index = 0; index < observer->read_count; index += 1) {
@@ -7741,7 +7763,7 @@ FA_EXPORT void fa_reactive_release(void) {
 		FaSource *source = reactive_made[index];
 		free_items(source->observers, source->observer_capacity, sizeof(FaObserver *));
 		free_items(source->children, source->child_capacity, sizeof(FaChild));
-		if (source->kind == 0) {
+		if (source->kind == 0 || source->kind == 3) {
 			fa_free(source, sizeof(FaSource), sizeof(int64_t));
 			continue;
 		}

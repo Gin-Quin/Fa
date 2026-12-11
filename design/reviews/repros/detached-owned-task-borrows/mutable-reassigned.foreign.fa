@@ -1,0 +1,20 @@
+-- refused: CONC017
+-- a mutable task: its first value (over `local`) awaited, then a new one
+-- that borrows nothing given to a detached start
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+}
+async function compute = (value: Integer): Integer => value * 2
+async function upload = (item: Resource): Integer => item.value
+async function report = (task: Task<Integer>): Void => {
+	console.log("reported", await task catch _ => 0 - 1)
+}
+async function run = (): Void => {
+	let local = Resource { value = 2 }
+	mutable inner = start upload(local)
+	console.log("first", await inner catch _ => 0 - 1)
+	inner = start compute(3)
+	start report(inner)
+}
+await run()

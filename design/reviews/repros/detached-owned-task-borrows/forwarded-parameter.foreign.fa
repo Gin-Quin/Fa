@@ -1,0 +1,23 @@
+-- a task parameter moved into a detached start, the caller giving a task over its local
+use { sleep } = std.time
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+}
+async function upload = (item: Resource): Integer => {
+	await sleep(20)
+	console.log("read", item.value)
+	item.value
+}
+async function report = (task: Task<Integer>): Void => {
+	console.log("reported", await task catch _ => 0 - 1)
+}
+async function forward = (task: Task<Integer>): Void => {
+	start report(task)
+}
+async function run = (): Void => {
+	let local = Resource { value = 2 }
+	await forward(start upload(local))
+}
+await run()
+console.log("began")

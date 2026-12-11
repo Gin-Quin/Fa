@@ -1,0 +1,54 @@
+-- a `state` value given to a variadic function, directly or through a
+-- function that mutates it, and to a function whose default parameter
+-- follows it: each change notifies the `watch` block
+function growAll = (items: Array<Integer>, ...values: Integer): Void mutates items => {
+	for value in values {
+		items.push(value)
+	}
+}
+
+function relay = (items: Array<Integer>): Void mutates items => {
+	growAll(items, 1, 2)
+}
+
+function append = (items: Array<Integer>, value: Integer = 7, label: String? = none): Void
+	mutates items
+=> {
+	items.push(value)
+	if label is String {
+		console.log("appended {label}")
+	}
+}
+
+async function exercise = (): Void => {
+	state seen = [0]
+	watch {
+		mutable total = 0
+		for item in seen {
+			total += item
+		}
+		console.log("seen {seen.length} sum {total}")
+	}
+	await Task.yield()
+	relay(seen)
+	await Task.yield()
+	growAll(seen, 4)
+	await Task.yield()
+	append(seen)
+	await Task.yield()
+	append(seen, label = "named")
+	await Task.yield()
+	mutable other = [0]
+	relay(other)
+	append(other, 3)
+	console.log("{seen.length} {other.length}")
+}
+
+await exercise()
+-- prints: seen 1 sum 0
+-- prints: seen 3 sum 3
+-- prints: seen 4 sum 7
+-- prints: seen 5 sum 14
+-- prints: appended named
+-- prints: seen 6 sum 21
+-- prints: 6 4

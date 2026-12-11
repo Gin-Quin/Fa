@@ -174,6 +174,17 @@ impl Merger<'_> {
 				names.push((module, 0, name));
 			}
 		}
+		if let Some(&order) = self.view.orders.get(&local)
+			&& let Some(module) = self.module
+		{
+			let order = self.sym_list(order);
+			let module = self.module(module);
+			let mut late = self.late(&global);
+			let orders = late.orders.entry(global).or_default();
+			if !orders.iter().any(|(other, _, _)| *other == module) {
+				orders.push((module, 0, order));
+			}
+		}
 		if let Some(&(name, arguments)) = self.view.applications.get(&local)
 			&& let Some(module) = self.module
 		{

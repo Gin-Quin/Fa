@@ -68,7 +68,7 @@ export function faFormat(value) {
  * JavaScript representation: strings are quoted, `undefined` is `none`,
  * arrays print `[...]`, maps `[(key, value)]`, sets `[...]`, ranges
  * `a..b`, errors their `toString()`, a value that is not data (a function, a
- * task, a handle carrying its type's name under `Symbol.for("fa.handle")`)
+ * task, a handle whose class carries its type's name as `static faHandle`)
  * `<name>`, other objects `{ field = value }`
  * (without the properties starting with `$`: union tags, private fields).
  * @param {unknown} value
@@ -99,10 +99,12 @@ export function faFormatNested(value) {
 			);
 			continue;
 		}
-		// a value that is not data: its type's name, reading nothing of it
-		const handle = item[Symbol.for("fa.handle")];
+		// a value that is not data: its type's name (an atomic's ends with its value's type)
+		const handle = item.constructor.faHandle;
 		if (typeof handle === "string") {
-			parts.push(`<${handle}>`);
+			const kind =
+				handle === "Atomic" ? (typeof item.value === "boolean" ? "Boolean" : "Integer") : "";
+			parts.push(`<${handle}${kind}>`);
 			continue;
 		}
 		const tag = item[Symbol.toStringTag];

@@ -1,0 +1,31 @@
+use { Channel } = std.concurrency
+async function upload = (scores: Array<Integer>): Integer => {
+	await Task.yield()
+	await Task.yield()
+	scores.length + (scores[0] catch _ => -1)
+}
+function giveGeneric = <Item>(store: (item: Item) => Void, item: Item): Void => store(item)
+function give = (store: (item: Task<Integer>) => Void, item: Task<Integer>): Void => store(item)
+function through = (store: (task: Task<Integer>) => Void) => {
+	let local = [41, 2, 3]
+	give(store, start upload(local))
+}
+function throughGeneric = (store: (task: Task<Integer>) => Void) => {
+	let local = [51, 2, 3, 4]
+	giveGeneric(store, start upload(local))
+}
+async function main = () => {
+	mutable channel = Channel<Task<Integer>> { capacity = 4 }
+	function store = (task: Task<Integer>): Void => { channel.trySend(task) }
+	through(store)
+	throughGeneric(store)
+	let noise = [100, 200, 300, 400, 500, 600]
+	console.log(noise.length)
+	for _ in 0..2 {
+		let task = await channel.receive()
+	if task is not none {
+			console.log(await task catch _ => -2)
+		}
+	}
+}
+await main()

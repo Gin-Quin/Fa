@@ -117,10 +117,7 @@ export class FaSocketWaits {
 // @fa-helper FaTcpStream deps: FaSocketWaits
 /** A `TcpStream`: a connected socket and the bytes received, not read yet. */
 export class FaTcpStream {
-	get [Symbol.for("fa.handle")]() {
-		return "TcpStream";
-	}
-
+	static faHandle = "TcpStream";
 	/**
 	 * @param {any} socket a `net.Socket`
 	 * @param {boolean} connected whether it is connected already (accepted)
@@ -175,10 +172,7 @@ export class FaTcpStream {
 // @fa-helper FaTcpListener deps: FaSocketWaits FaTcpStream NetError faNetHost faSystemMessage
 /** A `TcpListener`: a listening socket and the connections not accepted yet. */
 export class FaTcpListener {
-	get [Symbol.for("fa.handle")]() {
-		return "TcpListener";
-	}
-
+	static faHandle = "TcpListener";
 	/**
 	 * `TcpListener { host, port }`: listens at once.
 	 * @param {string} host

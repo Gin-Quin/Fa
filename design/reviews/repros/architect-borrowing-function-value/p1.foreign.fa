@@ -1,0 +1,10 @@
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+}
+function apply = <Item>(callback: (value: Item) => Void, value: Item): Void => callback(value)
+apply((value: Task<Integer> | Resource) => console.log("owned"), Resource { value = 1 })
+apply((value) => console.log("inferred"), Resource { value = 2 })
+function last = (value: Task<Integer> | Resource): Void => console.log("last")
+apply(last, Resource { value = 3 })
+console.log("end")

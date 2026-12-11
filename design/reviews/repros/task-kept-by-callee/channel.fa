@@ -1,0 +1,24 @@
+use { Channel, ChannelClosed } = std.concurrency
+async function upload = (scores: Array<Integer>): Integer => {
+	await Task.yield()
+	await Task.yield()
+	scores.length + (scores[0] catch _ => -1)
+}
+async function push = (channel: Channel<Task<Integer>>, task: Task<Integer>): Void throws ChannelClosed => {
+	try await channel.send(task)
+}
+async function fill = (channel: Channel<Task<Integer>>): Void throws ChannelClosed => {
+	let local = [41, 2, 3]
+	try await push(channel, start upload(local))
+}
+async function main = (): Void throws ChannelClosed => {
+	mutable channel = Channel<Task<Integer>> { capacity = 2 }
+	try await fill(channel)
+	let noise = [100, 200, 300, 400, 500, 600]
+	console.log(noise.length)
+	let task = await channel.receive()
+	if task is not none {
+		console.log(await task catch _ => -2)
+	}
+}
+await main() catch _ => console.log("closed")

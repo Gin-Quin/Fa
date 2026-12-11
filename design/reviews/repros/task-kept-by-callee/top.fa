@@ -1,0 +1,17 @@
+use { Channel } = std.concurrency
+async function upload = (scores: Array<Integer>): Integer => {
+	await Task.yield()
+	scores.length
+}
+type Sink = { store: (task: Task<Integer>) => Void, name: String }
+mutable channel = Channel<Task<Integer>> { capacity = 4 }
+function send = (task: Task<Integer>): Void => { channel.trySend(task) }
+let sink = Sink { store = send, name = "a" }
+do {
+	let local = [1]
+	sink.store(start upload(local))
+}
+do {
+	let local = [1]
+	send(start upload(local))
+}

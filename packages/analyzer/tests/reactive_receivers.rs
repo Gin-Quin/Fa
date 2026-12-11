@@ -221,3 +221,72 @@ pushEach(1, first, second)
 	assert_eq!(roots, ["None", "first", "second"]);
 	assert_eq!(analysis.reactive_passes.len(), 2);
 }
+
+/// The names of the entries of `reactive_elements`: each loop variable with
+/// the root of its collection's place.
+fn elements(session: &Session, analysis: &Analysis) -> Vec<(String, String)> {
+	let name = |symbol| {
+		let name = analysis.symbols.symbol(symbol).name;
+		session.types.syms.resolve(name).to_string()
+	};
+	let mut entries: Vec<(String, String)> = (analysis.reactive_elements.iter())
+		.map(|(&symbol, place)| match place.root {
+			ReactiveRoot::Value(root) | ReactiveRoot::Element(root) => (name(symbol), name(root)),
+			other => (name(symbol), format!("{other:?}")),
+		})
+		.collect();
+	entries.sort();
+	entries
+}
+
+#[test]
+fn a_loop_writing_through_its_variable_has_an_element_source() {
+	let (session, file) = fa_analyzer::analyze_source(
+		"state lists = [[0], [0]]
+state grid = [[1, 2], [3, 4]]
+watch { console.log(\"{lists} {grid}\") }
+for list in lists {
+	list.push(1)
+}
+for row in grid {
+	for cell in row {
+		cell = cell * 10
+	}
+}
+",
+	);
+	let analysis = session.analysis(file);
+	assert!(
+		analysis.diagnostics.is_empty(),
+		"{:?}",
+		analysis.diagnostics
+	);
+	assert_eq!(
+		elements(&session, analysis),
+		[("cell", "row"), ("list", "lists"), ("row", "grid")]
+			.map(|(a, b)| (a.to_string(), b.to_string()))
+	);
+}
+
+#[test]
+fn a_loop_that_only_reads_has_no_element_source() {
+	let (session, file) = fa_analyzer::analyze_source(
+		"state lists = [[0], [0]]
+watch {
+	for list in lists {
+		console.log(\"{list.length}\")
+	}
+}
+for list in lists {
+	console.log(\"{list.length}\")
+}
+",
+	);
+	let analysis = session.analysis(file);
+	assert!(
+		analysis.diagnostics.is_empty(),
+		"{:?}",
+		analysis.diagnostics
+	);
+	assert!(elements(&session, analysis).is_empty());
+}

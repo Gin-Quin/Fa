@@ -11,7 +11,8 @@
 //   value or a watch block being computed). `faNotify(source)` bumps the
 //   versions of the source, of the sources below it, and of the whole values
 //   above it (not of their other children: writing an element doesn't
-//   change the length), and pushes the change to their observers: a derived
+//   change the length; but an array's end changes with its elements and
+//   length, and its elements with its end), and pushes the change to their observers: a derived
 //   node is only marked dirty, a watch node becomes pending, once.
 // - `faRead(derived)` pulls: a dirty derived value checks the versions of
 //   what it read last time (pulling the derived ones), and computes again

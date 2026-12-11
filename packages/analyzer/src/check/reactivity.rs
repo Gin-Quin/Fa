@@ -2106,7 +2106,6 @@ fn mark_sides_reactive(w: &Walker<'_>, path: SPath, reactive: bool) -> SPath {
 	path
 }
 
-/// The value of an index node when it is an integer literal.
 /// The steps of the element at `index` of a value of type `ty`: an array's
 /// position counted from the end designates its end, any element
 /// statically; a map's negative key is a key.
@@ -2127,6 +2126,7 @@ fn element_steps(w: &Walker<'_>, ty: TypeId, index: NodeId) -> (SStep, ReactiveS
 	}
 }
 
+/// The value of an index node when it is an integer literal.
 fn literal_index(w: &Walker<'_>, index: NodeId) -> Option<i128> {
 	let ty = w.type_of(w.strip_groups(index));
 	let int = w.s.types.as_int(ty)?;

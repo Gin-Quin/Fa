@@ -7556,8 +7556,9 @@ static void bump_end(FaSource *parent, FaSource *child) {
 }
 
 /// A write of the place of `source`: bumps it and the sources below it,
-/// then the whole values above it, and pushes the change to their
-/// observers (nothing for a null source).
+/// then the whole values above it (and an array's end or elements:
+/// `bump_end`), and pushes the change to their observers (nothing for a
+/// null source).
 FA_EXPORT void fa_notify(FaSource *source) {
 	if (source == 0) {
 		return;

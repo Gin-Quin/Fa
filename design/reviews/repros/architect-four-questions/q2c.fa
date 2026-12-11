@@ -1,0 +1,17 @@
+use { sleep } = std.time
+
+async function child = () => {
+	await sleep(5)
+	console.log("child ran")
+}
+
+async function factory = (): Task<Void> => {
+	await sleep(1)
+	start child()
+}
+
+let task = await factory()
+await sleep(50)
+console.log("slept")
+await task
+console.log("end")

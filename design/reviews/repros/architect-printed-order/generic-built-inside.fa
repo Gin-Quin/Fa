@@ -1,0 +1,8 @@
+type Pair<Item> = { value: Item, alpha: String }
+function make = <Item>(item: Item): Pair<Item> => Pair<Item> { value = item, alpha = "a" }
+function show = <Item>(item: Item) => console.log(Pair<Item> { value = item, alpha = "inside" })
+function text = (): String => "{make(2)}"
+console.log(make(1))
+show("text")
+static compiled = @text()
+console.log(compiled)

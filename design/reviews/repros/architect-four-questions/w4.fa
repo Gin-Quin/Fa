@@ -1,0 +1,2 @@
+function f = (value: "north" | "south" | Integer): Boolean => value is "north" | "east"
+console.log(f("south"))

@@ -1,0 +1,23 @@
+type Point = { x: Integer }
+type Wide = { x: Integer, y: Integer }
+function object = (flag: Boolean, wide: Wide): Point | String => if flag { wide } else { "b" }
+function plain = (wide: Wide): Point => wide
+function local = (flag: Boolean): Point | String => {
+	let wide = Wide { x = 1, y = 2 }
+	if flag { wide } else { "b" }
+}
+function direct = (flag: Boolean): Point | String => if flag { Wide { x = 1, y = 2 } } else { "b" }
+let w = Wide { x = 1, y = 2 }
+let o = object(true, w)
+console.log(o)
+console.log(o == Point { x = 1 })
+console.log(plain(w), plain(w) == Point { x = 1 })
+console.log(local(true), local(true) == Point { x = 1 })
+console.log(direct(true))
+let stored: Point | String = w
+console.log(stored, stored == Point { x = 1 })
+let narrow: Point = w
+console.log(narrow)
+mutable list: Array<Point | String> = []
+list.push(w)
+console.log(list)

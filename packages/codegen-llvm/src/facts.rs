@@ -181,8 +181,10 @@ pub(crate) fn reactive_passes(session: &Session, files: &[FileId]) -> BTreeSet<S
 /// See [`REACTIVE_CALLEES`]: the callees the edges reach from the `state`
 /// places.
 pub(crate) fn close_receivers(edges: BTreeSet<String>) -> BTreeSet<String> {
-	let mut receivers: BTreeSet<String> =
-		(edges.iter()).filter(|edge| !edge.contains('\u{1f}')).cloned().collect();
+	let mut receivers: BTreeSet<String> = (edges.iter())
+		.filter(|edge| !edge.contains('\u{1f}'))
+		.cloned()
+		.collect();
 	let mut grown = true;
 	while grown {
 		grown = false;

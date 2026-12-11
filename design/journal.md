@@ -808,7 +808,7 @@ Validated on `integrate/ay` (`6f030ec9`) in the spare bench, the test steps unde
 
 Validated on `integrate/az` (`62c63f44`) in the spare bench, the test steps under the lock: 1,684 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green (04:33 to 04:41).
 
-### 2026-12-11, `integrate/ba` (wave L)
+## 2026-12-11, night — Wave L: `integrate/ba` (two landings, one decision by Fable)
 
 - **On JavaScript, a loop variable reads its element again when the body may replace it** (js-loop-variable-reference): it was a copy taken before the body (destructured loop variables are still copies: §1).
 - **Natively, a task in an anonymous union is given to the callee that owns it** (native-union-task, A13 task 2): the caller gives up the box it made for an argument its callee owns; a dropped union cancels its task. A resource in such a union was found destroyed twice on every engine: decided by Fable afterwards (an argument is stored into a parameter its callee owns).

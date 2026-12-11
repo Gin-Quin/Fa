@@ -1,6 +1,5 @@
 -- A loop over an element whose index the body changes: the variable's source
 -- is the element the loop walks, fixed when the loop starts
--- skip-target: native wasm native-freestanding (design/todo.md, "Natively, a write through a loop variable over a reactive collection notifies nothing": native-loop-element-source)
 async function exercise = (): Void throws IndexError => {
 	state grid = [[1, 2], [3, 4]]
 	watch { console.log("a {(grid[0] catch _ => [])[1] catch _ => 0}") }

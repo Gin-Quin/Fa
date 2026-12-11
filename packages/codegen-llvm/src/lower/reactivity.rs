@@ -269,15 +269,18 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					.build_load(self.pointer_type(), slot, "")?
 					.into_pointer_value()
 			}
-			ReactiveRoot::Param(symbol) => match self.param_sources.get(&symbol) {
-				Some(&slot) => self
-					.builder
-					.build_load(self.pointer_type(), slot, "")?
-					.into_pointer_value(),
-				None => return Ok(None),
-			},
-			// not bound natively yet (`design/todo.md`): it notifies nothing
-			ReactiveRoot::Element(_) => return Ok(None),
+			ReactiveRoot::Param(symbol) | ReactiveRoot::Element(symbol) => {
+				match self.param_sources.get(&symbol) {
+					Some(&slot) => self
+						.builder
+						.build_load(self.pointer_type(), slot, "")?
+						.into_pointer_value(),
+					None => match self.element_source(symbol)? {
+						Some(source) => source,
+						None => return self.missing_element_source(place.root),
+					},
+				}
+			}
 			ReactiveRoot::Field { access, member } => {
 				let (View::Access { target, members } | View::OptionalAccess { target, members }) =
 					self.view(access)
@@ -346,6 +349,76 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			};
 		}
 		Ok(Some(source))
+	}
+
+	/// Before a loop whose variable is an element with a source of its own
+	/// (`Analysis::reactive_elements`): its collection's source, evaluated
+	/// once, and the slot of the round's position (`counter`).
+	pub(crate) fn bind_element_source(
+		&mut self,
+		variable: Option<SymbolId>,
+		counter: PointerValue<'ctx>,
+	) -> Result<(), Error> {
+		let Some(symbol) = variable else {
+			return Ok(());
+		};
+		self.element_sources.remove(&symbol);
+		let Some(entry) = self.analysis.reactive_elements.get(&symbol).cloned() else {
+			return Ok(());
+		};
+		if let Some(source) = self.place_source(&entry)? {
+			let slot = self.alloca_type(self.pointer_type().into(), "collection_source")?;
+			self.builder.build_store(slot, source)?;
+			self.element_sources.insert(symbol, (slot, counter));
+		}
+		Ok(())
+	}
+
+	/// The source of a loop variable of `element_sources`: the child of its
+	/// collection's at the round's position, made by a write only.
+	fn element_source(&mut self, symbol: SymbolId) -> Result<Option<PointerValue<'ctx>>, Error> {
+		let Some(&(collection, counter)) = self.element_sources.get(&symbol) else {
+			return Ok(None);
+		};
+		let collection = self
+			.builder
+			.build_load(self.pointer_type(), collection, "")?;
+		let position = self
+			.builder
+			.build_load(self.context.i64_type(), counter, "")?;
+		let kind = self.context.i64_type().const_int(2, false);
+		let arguments = [collection.into(), kind.into(), position.into()];
+		self.reactive_call("fa_source_child", &arguments).map(Some)
+	}
+
+	/// A slot holding the source of a loop variable a lambda captures (null
+	/// without one).
+	pub(crate) fn element_source_slot(
+		&mut self,
+		symbol: SymbolId,
+	) -> Result<PointerValue<'ctx>, Error> {
+		let slot = self.null_source_slot()?;
+		if let Some(source) = self.element_source(symbol)? {
+			self.builder.build_store(slot, source)?;
+		}
+		Ok(slot)
+	}
+
+	/// A root without a source here: an element whose collection has one
+	/// is a loop form that doesn't bind it (`bind_element_source`).
+	fn missing_element_source(
+		&mut self,
+		root: ReactiveRoot,
+	) -> Result<Option<PointerValue<'ctx>>, Error> {
+		if let ReactiveRoot::Element(symbol) = root
+			&& let Some(entry) = self.analysis.reactive_elements.get(&symbol).cloned()
+			&& self.place_source(&entry)?.is_some()
+		{
+			let at = self.analysis.symbols.symbol(symbol).decl_node;
+			let message = "a loop variable over a reactive collection without its source";
+			return Err(self.unsupported(at.index(), message));
+		}
+		Ok(None)
 	}
 
 	/// The position of the last element of the array a `push` (`callee`,
@@ -606,9 +679,9 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	/// the parameters of a function that may receive reactive places.
 	pub(crate) fn captured_sources(&mut self, captures: &[SymbolId]) -> Vec<SymbolId> {
 		let filter = |symbol: &SymbolId| {
-			self.analysis
-				.param_function(*symbol)
-				.is_some_and(|function| self.receives(function))
+			self.analysis.reactive_elements.contains_key(symbol)
+				|| (self.analysis.param_function(*symbol))
+					.is_some_and(|function| self.receives(function))
 		};
 		captures.iter().copied().filter(filter).collect()
 	}
@@ -1301,6 +1374,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 pub(crate) type ReactiveValues<'ctx> = (
 	FxHashMap<SymbolId, PointerValue<'ctx>>,
 	FxHashMap<SymbolId, PointerValue<'ctx>>,
+	FxHashMap<SymbolId, (PointerValue<'ctx>, PointerValue<'ctx>)>,
 );
 
 impl<'ctx> Lowering<'_, 'ctx> {
@@ -1309,7 +1383,12 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	/// function around it are not its own (it binds those it captures,
 	/// `bind_captured_address`). Returns them for `leave_reactive_values`.
 	pub(crate) fn enter_reactive_values(&mut self) -> ReactiveValues<'ctx> {
-		let saved = (self.derived_nodes.clone(), self.reactive_sources.clone());
+		let elements = std::mem::take(&mut self.element_sources);
+		let saved = (
+			self.derived_nodes.clone(),
+			self.reactive_sources.clone(),
+			elements,
+		);
 		self.derived_nodes.retain(|_, slot| slot.is_const());
 		self.reactive_sources.retain(|_, slot| slot.is_const());
 		saved
@@ -1318,7 +1397,9 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	/// After lowering a function: the reactive values of the function
 	/// around it again, with the globals made meanwhile (a global is a
 	/// constant; an argument of the function lowered is not).
-	pub(crate) fn leave_reactive_values(&mut self, (derived, sources): ReactiveValues<'ctx>) {
+	pub(crate) fn leave_reactive_values(&mut self, saved: ReactiveValues<'ctx>) {
+		let (derived, sources, elements) = saved;
+		self.element_sources = elements;
 		let inner = std::mem::replace(&mut self.derived_nodes, derived);
 		(self.derived_nodes).extend(inner.into_iter().filter(|(_, slot)| slot.is_const()));
 		let inner = std::mem::replace(&mut self.reactive_sources, sources);

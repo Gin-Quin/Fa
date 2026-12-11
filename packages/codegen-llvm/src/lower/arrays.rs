@@ -2610,6 +2610,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let i64 = self.context.i64_type();
 		self.builder
 			.build_store(counter.pointer, i64.const_zero())?;
+		self.bind_element_source(variable, counter.pointer)?;
 		// The iteration rule forbids changing the array's storage or length,
 		// including through aliases and calls. Item mutations are allowed,
 		// so keep the items themselves live but load the header only once.

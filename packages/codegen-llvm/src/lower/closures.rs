@@ -481,7 +481,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			for (index, symbol) in self.captured_sources(captures).into_iter().enumerate() {
 				let source = match self.param_sources.get(&symbol) {
 					Some(&slot) => slot,
-					None => self.null_source_slot()?,
+					None => self.element_source_slot(symbol)?,
 				};
 				let field =
 					self.builder

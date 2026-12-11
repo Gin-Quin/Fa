@@ -1,6 +1,5 @@
 -- `state` values given to a variadic `mutates` parameter, walked by a loop:
 -- each value's `watch` block runs again
--- skip-target: native wasm native-freestanding (design/todo.md, "Natively, a write through a loop variable over a reactive collection notifies nothing": native-loop-element-source)
 function pushEach = (value: Integer, ...lists: Array<Integer>): Void mutates lists => {
 	for list in lists {
 		list.push(value)

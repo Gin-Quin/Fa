@@ -825,6 +825,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let counter = self.alloca_type(i64.into(), "position")?;
 		self.builder.build_store(cursor, items)?;
 		self.builder.build_store(counter, i64.const_zero())?;
+		self.bind_element_source(variable, counter)?;
 		let test = self.append_block("for_packed");
 		let decode = self.append_block("for_packed_item");
 		let body_block = self.append_block("for_packed_body");

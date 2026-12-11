@@ -1,7 +1,6 @@
 -- A write through a loop variable notifies its element and nothing beside it:
 -- the element's own readers and the readers of the whole value run again, the
 -- readers of the length and of the other elements don't.
--- skip-target: native wasm native-freestanding (design/todo.md, "Natively, a write through a loop variable over a reactive collection notifies nothing": native-loop-element-source)
 async function exercise = (): Void => {
 	state values = [1, 2]
 	state grid = [[1, 2], [3, 4]]

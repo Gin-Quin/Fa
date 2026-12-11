@@ -496,6 +496,9 @@ pub(crate) struct Lowering<'a, 'ctx> {
 	reactive_sources: FxHashMap<SymbolId, PointerValue<'ctx>>,
 	derived_nodes: FxHashMap<SymbolId, PointerValue<'ctx>>,
 	param_sources: FxHashMap<SymbolId, PointerValue<'ctx>>,
+	/// Per loop variable with a source of its own (`reactive_elements`):
+	/// the slots of its collection's source and of the round's position.
+	element_sources: FxHashMap<SymbolId, (PointerValue<'ctx>, PointerValue<'ctx>)>,
 	/// Above 0 while code is evaluated again to designate a source: its
 	/// reads are not tracked.
 	untracked: u32,
@@ -674,6 +677,7 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 			reactive_sources: FxHashMap::default(),
 			derived_nodes: FxHashMap::default(),
 			param_sources: FxHashMap::default(),
+			element_sources: FxHashMap::default(),
 			untracked: 0,
 			alias_domains: 0,
 			tasks: tasks::Tasks::default(),

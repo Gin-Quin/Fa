@@ -1,6 +1,5 @@
 -- A function walking the array it mutates notifies each element through its
 -- loop variable, as a write by index does
--- skip-target: native wasm native-freestanding (design/todo.md, "Natively, a write through a loop variable over a reactive collection notifies nothing": native-loop-element-source)
 function pushAll = (value: Integer, lists: Array<Array<Integer>>): Void mutates lists => {
 	for list in lists {
 		list.push(value)

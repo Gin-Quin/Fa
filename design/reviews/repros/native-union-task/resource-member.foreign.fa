@@ -1,0 +1,25 @@
+-- a resource given to a union parameter that also holds a task, the
+-- resource member first or last; the caller keeps its resource, destroyed once
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+}
+async function compute = (value: Integer): Integer => {
+	await Task.yield()
+	value * 2
+}
+async function last = (value: Task<Integer> | Resource): Integer =>
+	if value is Resource { value.value } else { await value catch _error => -1 }
+async function first = (value: Resource | Task<Integer>): Integer =>
+	if value is Resource { value.value } else { await value catch _error => -1 }
+async function run = (): Void => {
+	let kept = Resource { value = 1 }
+	console.log(await last(kept), await first(kept))
+	console.log(kept.value)
+	console.log(await last(Resource { value = 2 }), await first(Resource { value = 3 }))
+	console.log(await last(start compute(4)), await first(start compute(5)))
+	let only = Resource { value = 6 }
+	console.log(await last(only))
+}
+await run()
+console.log("end")

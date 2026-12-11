@@ -2113,7 +2113,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		operand: NodeId,
 	) -> Result<(PointerValue<'ctx>, bool), Error> {
 		let frame = value.value.expect("a task").into_pointer_value();
-		self.give_task(value, operand)?;
+		self.give_task(value, operand, false)?;
 		Ok((frame, true))
 	}
 
@@ -2126,18 +2126,21 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		&mut self,
 		value: Val<'ctx>,
 		operand: NodeId,
+		owns: bool,
 	) -> Result<Val<'ctx>, Error> {
 		let mut inner = operand;
 		while let View::Group(group) = self.view(inner) {
 			inner = group;
 		}
-		// Only Task-consuming parameters transfer; a Resource (including
-		// one containing a Task) still borrows from its caller.
+		// a value without a task the callee `owns`: moved or copied
 		if !self
 			.types()
 			.consumes_parameter(self.concrete_type(self.type_of(inner)))
 		{
-			return Ok(value);
+			return Ok(match owns {
+				true => self.fresh(self.take(value, Some(operand))?),
+				false => value,
+			});
 		}
 		if !self.is_temporary(value)
 			&& self.is_place(inner)

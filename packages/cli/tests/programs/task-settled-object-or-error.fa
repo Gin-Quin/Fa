@@ -1,0 +1,42 @@
+-- On JavaScript, an object member of a union is told from an error member
+-- (design/decisions.md, "An object member of a union is not an error")
+type Point = { x: Integer, y: Integer }
+type Oops = Errors { Bad = { code: Integer } }
+async function maybe = (n: Integer): Integer? throws Oops => {
+	await Task.yield()
+	if n < 0 { throw Oops.Bad { code = n } }
+	if n == 0 { return none }
+	n
+}
+async function large = (n: Integer): Int64 throws Oops => {
+	await Task.yield()
+	if n < 0 { throw Oops.Bad { code = n } }
+	7
+}
+async function point = (n: Integer): Point throws Oops => {
+	await Task.yield()
+	if n < 0 { throw Oops.Bad { code = n } }
+	Point { x = n, y = 2 }
+}
+let outcomes = await Task.settled([start maybe(5), start maybe(0), start maybe(-1)])
+for outcome in outcomes {
+	console.log(outcome is Integer, outcome is None, outcome is Oops)
+}
+let larges = await Task.settled([start large(1), start large(-1)])
+for outcome in larges {
+	console.log(outcome is Int64, outcome is Integer, outcome is Oops)
+}
+let points = await Task.settled([start point(3), start point(-2)])
+for outcome in points {
+	when outcome is {
+		Point => console.log("point", outcome.x)
+		Oops => console.log("failure", outcome)
+	}
+}
+-- prints: true false false
+-- prints: false true false
+-- prints: false false true
+-- prints: true false false
+-- prints: false false true
+-- prints: point 3
+-- prints: failure Oops.Bad { code = -2 }

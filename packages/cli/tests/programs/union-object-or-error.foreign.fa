@@ -1,0 +1,35 @@
+-- An outcome of `Task.settled` that is an object or an error (a union the user
+-- can't write: `TY040`): `is`, a callback's `when` and the drop of an object
+-- with `destroy` tell the object from the error on every engine
+-- (design/decisions.md, "An object member of a union is not an error")
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+}
+type Oops = Errors { Bad = { code: Integer }, Empty }
+async function make = (n: Integer): Resource throws Oops => {
+	await Task.yield()
+	if n < 0 { throw Oops.Bad { code = n } }
+	if n == 0 { throw Oops.Empty }
+	Resource { value = n }
+}
+let outcomes = await Task.settled([start make(4), start make(-3), start make(0)])
+for outcome in outcomes {
+	console.log(outcome is Resource, outcome is Oops)
+}
+let described = outcomes.map((outcome) => when outcome is {
+	Resource => "resource {outcome.value}"
+	Oops => "failure {outcome}"
+})
+for line in described {
+	console.log(line)
+}
+console.log("end")
+-- prints: true false
+-- prints: false true
+-- prints: false true
+-- prints: resource 4
+-- prints: failure Oops.Bad { code = -3 }
+-- prints: failure Oops.Empty
+-- prints: end
+-- prints: drop 4

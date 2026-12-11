@@ -746,3 +746,10 @@ Validated on `integrate/aq` (`4ed7d4cd`) in the spare bench, the test steps unde
 - **Printing a value that is not data by itself is `E-STR-12`** (print-not-data-check, the first task of "Only data has a text"): a task, a function, a channel, a mutex, a guard, an atomic or a subscription printed alone, or a union with one, is refused, and the message says to `await` the task or to narrow the union first (Bun hung on a printed task).
 
 Validated on `integrate/ar` (`e5338106`) in the spare bench, the test steps under the lock: 1,680 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green (00:51 to 01:11).
+
+## 2026-12-11, night — Wave L: `integrate/as` (two landings)
+
+- **A value that is not data prints as a marker inside a printed value, on every engine** (print-not-data-engines, the second task of "Only data has a text"): `<function>`, `<Task>`, `<Channel>`, `<Mutex>`, `<AtomicInteger>`…: on JavaScript the runtime classes carry their name under `Symbol.for("fa.handle")`, natively one constant arm replaces four `unsupported("printing …")` (Bun hung on a task and dumped a channel's fields; native refused to build). A resource prints its fields only: `destroy` is a method.
+- **Natively, an optional holding a task moves into the function it is given to** (native-optional-task-moves): `borrows_parameter` passed such an optional by pointer, so the caller kept it: an optional task local given to a consuming function ran on, and a narrowed optional task returned was cancelled by the caller (a deadlock); +7 −1.
+
+Validated on `integrate/as` (`efb2d484`) in the spare bench, the test steps under the lock: 1,680 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green (01:29 to 01:38).

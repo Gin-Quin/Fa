@@ -1,3 +1,4 @@
+-- refused: CONC018
 -- a task parameter moved into a detached start, the caller giving a task over its local
 use { sleep } = std.time
 type Resource = {

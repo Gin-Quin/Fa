@@ -1,0 +1,42 @@
+-- file: main.foreign.fa
+-- A task moved into a detached `start` that uses its function's own
+-- requirement is CONC017 (the caller's provided value can be destroyed
+-- first), and a task parameter moved into a detached `start` is kept
+-- beyond the call: the caller's task over a local is CONC018
+-- (design/decisions.md, detached-requirement-and-parameter; the accepted
+-- twins: detached-requirement-and-parameter.foreign.fa)
+type Logger = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+}
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+}
+async function announce = (): Integer requires logger: Logger => logger.value
+async function relay = (task: Task<Integer>): Integer => await task catch _ => 0 - 1
+-- a started call using the function's own requirement
+async function own = (): Void requires logger: Logger => {
+	start relay(start announce())                                -- error: CONC017
+}
+-- spelled out, and owned by a moved task (a `start do` can't use the
+-- function's own requirement: REQ001)
+async function named = (): Void requires logger: Logger => {
+	let inner = start announce()
+	start relay(inner)                                           -- error: CONC017
+}
+async function nested = (): Void requires logger: Logger => {
+	start relay(start relay(start announce()))                   -- error: CONC017
+}
+-- a task parameter forwarded to a detached `start`
+async function upload = (item: Resource): Integer => item.value
+async function report = (task: Task<Integer>): Void => {
+	console.log("reported", await task catch _ => 0 - 1)
+}
+async function forward = (task: Task<Integer>): Void => {
+	start report(task)
+}
+async function run = (): Void => {
+	let local = Resource { value = 2 }
+	await forward(start upload(local))                           -- error: CONC018
+}

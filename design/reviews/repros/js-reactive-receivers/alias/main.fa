@@ -1,0 +1,11 @@
+-- another file's alias of a function that mutates its parameter, and a
+-- method reached through a function of main given a `state` field
+export async function = () => {
+	state list = [1]
+	watch { console.log("list {list.length}") }
+	grow(list)
+	await Task.yield()
+	again(list)
+	await Task.yield()
+	console.log("{list.length}")
+}

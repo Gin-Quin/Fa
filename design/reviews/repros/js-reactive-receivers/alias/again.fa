@@ -1,0 +1,6 @@
+export function = (items: Array<Integer>): Void mutates items => twice(items)
+
+function twice = (items: Array<Integer>): Void mutates items => {
+	items.push(1)
+	items.push(1)
+}

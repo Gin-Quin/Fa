@@ -978,3 +978,13 @@ Validated on `integrate/bv` (`3fbb1336`) in the spare bench, the test steps unde
 - **Natively, a plain value compared with a union is boxed as the member the analyzer recorded** (native-union-one-path-3c: A13 kind 3): `==`, `!=`, `assert`, `is` and `when` literal alternatives; `includes`/`indexOf` box the searched value once (a leak per item gone); an integer literal given to a union of two integer types carries its record. An `Int64` compared unequal to itself, a plain `Int64` on the left of `==` panicked, and a `Float32` member compared unequal to itself: fixed. +48 −39.
 
 Validated on `integrate/bw` (`2c159e98`) in the spare bench, the test steps under the lock: 1,695 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green (14:17 to 14:38).
+
+## 2026-12-11, afternoon — Wave L: `integrate/bx` (three landings, a regression taken back, the cleanup audit 2026-12-11d; the owner's stop)
+
+- **Natively, tracking a read costs no scan of the observer's whole reads** (track-linear: A17 step 3): `subscribe` tests the shorter of the observer's reads and the source's observers, then appends to both; a `watch` reading 80,000 objects' `state` fields takes 1.9 times its time at 40,000 (4.1 before). Many observers of one source stay quadratic at their rerun and drop (§1). +9 −8.
+- **On JavaScript, an object member's test of a union rules out its error members** (js-settled-when-arms): `when`, `is` and the drops over `Task.settled`'s outcomes print as natively (an error took the `Point` arm, and a `destroy` ran on it). +6 −2.
+- **A linked `fa run` builds and runs in a folder of its own program and process** (linked-run-cache-folder): every package run as `.` shared one folder, so two runs at once ran each other's executable (the flaky `jit` test of the day, found by the cleanup audit). +10 −13.
+- **Taken back by the lead**: natively a unique value returned through a `catch` was destroyed before its use and again (new since native-reads-result-inputs, found by the cleanup audit); the caller's slot and buffer are no longer offered through a `catch` (fixture `catch-returns-unique-local.foreign.fa`); the one rule that would let them (A21) and the pre-existing `if` form are in §1.
+- **The cleanup audit 2026-12-11d** (`fa-lead/reports/cleanup-2026-12-11d.md`): records only; proposals A21, A22, P2, A20.
+
+Validated on `integrate/bx` (`cd1d2da2`) in the spare bench, the test steps under the lock: 1,695 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green (14:53 to 15:00); `main` moved to the audit's landing above it (records and programs only, cited reproductions and the formatter corpus run on that tree). The owner ordered a stop at 14:44 (usage limit): the agents running finish, nothing new starts.

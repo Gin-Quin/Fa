@@ -1,0 +1,19 @@
+-- An enumeration member printed through a union prints its name, alone or
+-- inside a printed value (on JavaScript it is a number at run time).
+type Color = Enum { red, green, blue }
+type Paint = { color: Color | Boolean | String }
+
+let value: Color | Boolean | String = Color.blue
+let text: Color | Boolean | String = "plain"
+let flag: Color | Boolean = Color.green
+let optional: Color? = Color.red
+console.log(value, text, flag, optional)
+-- prints: blue plain green red
+console.log("{value} {text} {flag} {optional}")
+-- prints: blue plain green red
+console.log(Paint { color = value }, Paint { color = text })
+-- prints: { color = blue } { color = "plain" }
+let values: Array<Color | Boolean | String> = [value, true, text]
+let flags: Array<Color | Boolean> = [flag, false]
+console.log(values, flags, [optional, none])
+-- prints: [blue, true, "plain"] [green, false] [red, none]

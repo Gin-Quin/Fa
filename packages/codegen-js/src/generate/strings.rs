@@ -9,7 +9,7 @@
 //! a space.
 
 use fa_analyzer::analysis::{Argument, NodeFlags};
-use fa_analyzer::ids::{NodeId, TypeId};
+use fa_analyzer::ids::{ListId, NodeId, TypeId};
 use fa_analyzer::lower::index::IndexAccess;
 use fa_analyzer::syntax::{TemplatePart, TemplateParts, View};
 use fa_analyzer::types::{CollKind, FloatBits, TypeKind};
@@ -164,13 +164,7 @@ impl Generator<'_> {
 					let names = self.enum_names(nominal);
 					Expr::primary(format!("{names}[{}]", value.text))
 				}
-				// a string prints raw at the top level, unlike nested: a union
-				// holding one prints by its representation
-				_ if self.holds_text(ty) => {
-					let helper = self.helper("faFormat");
-					js::call(helper, &[value.text])
-				}
-				_ => match self.formatter(ty) {
+				_ => match self.top_level_formatter(ty) {
 					Some(formatter) => js::call(&formatter, &[value.text]),
 					None => {
 						let helper = self.helper("faFormat");
@@ -183,12 +177,34 @@ impl Generator<'_> {
 
 	/// The function giving the `toString()` of a value of a type (the key of
 	/// a `KeyNotFound`): `None` where `faFormat` gives it, for a string (raw
-	/// at the top level, unlike nested) or a union holding one.
+	/// at the top level, unlike nested) or a union holding one (and no
+	/// enumeration).
 	pub(crate) fn top_level_formatter(&mut self, ty: TypeId) -> Option<String> {
-		if self.kind(ty) == Kind::Text || self.holds_text(ty) {
-			return None;
+		match self.types.kind(ty) {
+			_ if self.kind(ty) == Kind::Text => None,
+			TypeKind::Union(list) if self.holds_text(ty) => {
+				self.enumeration_formatter(list, "faFormat")
+			}
+			_ => self.formatter(ty),
 		}
-		self.formatter(ty)
+	}
+
+	/// The formatter of a union with an enumeration member: a number is that
+	/// enumeration's member (one member per run-time kind, `TY040`), another
+	/// value prints with `fallback`; `None` without an enumeration member.
+	fn enumeration_formatter(&mut self, list: ListId, fallback: &'static str) -> Option<String> {
+		let nominal = self.types.list_items(list).iter().find_map(|&member| {
+			match self.types.kind(member) {
+				TypeKind::Enum(nominal, _) | TypeKind::EnumMember(nominal, _) => Some(nominal),
+				_ => None,
+			}
+		})?;
+		let names = self.enum_names(nominal);
+		let fallback = self.helper(fallback);
+		let code = format!(
+			"($value) => typeof $value === \"number\" ? {names}[$value] : {fallback}($value)"
+		);
+		Some(self.constant("format", code))
 	}
 
 	/// Whether a union type has a string member (`"a" | "b"`, `String?`).
@@ -252,8 +268,9 @@ impl Generator<'_> {
 	/// formatters of the types it prints (`String` for a number, `faQuote`
 	/// for a string, `faFormatArray(value, String)`…): a helper or a
 	/// module-level constant. `None` where only the representation says how
-	/// a value prints (a named union, a union of unrelated types, a generic
-	/// or recursive type): the dynamic `faFormatNested` then.
+	/// a value prints (a named union, a union of unrelated types without an
+	/// enumeration member, a generic or recursive type): the dynamic
+	/// `faFormatNested` then.
 	pub(crate) fn formatter(&mut self, ty: TypeId) -> Option<String> {
 		// a recursive type prints dynamically below its first level
 		if !self.formatting.insert(ty) {
@@ -324,11 +341,9 @@ impl Generator<'_> {
 	}
 
 	/// The formatter of a union ([`Generator::formatter_code`]): of an
-	/// optional, or of members that print alike; `None` for another.
-	fn union_formatter(
-		&mut self,
-		list: fa_analyzer::ids::ListId,
-	) -> Option<Result<String, String>> {
+	/// optional, of members that print alike, or of an enumeration member
+	/// and others; `None` for another.
+	fn union_formatter(&mut self, list: ListId) -> Option<Result<String, String>> {
 		let members: Vec<TypeId> = self.types.list_items(list).to_vec();
 		let optional = members.contains(&TypeId::NONE);
 		let values: Vec<TypeId> = members
@@ -353,7 +368,7 @@ impl Generator<'_> {
 				let code = format!("($value) => {helper}($value, $value.map(() => {nested}))");
 				self.constant("format", code)
 			}
-			_ => return None,
+			_ => return self.enumeration_formatter(list, "faFormatNested").map(Ok),
 		};
 		if !optional {
 			return Some(Ok(inner));

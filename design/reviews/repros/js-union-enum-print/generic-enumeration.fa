@@ -1,0 +1,6 @@
+type Color = Enum { red, green, blue }
+let value: Color | Boolean = Color.blue
+function show = <Item>(item: Item) => console.log(item)
+show(value)
+show(Color.blue)
+show([value])

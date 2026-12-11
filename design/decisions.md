@@ -5523,8 +5523,8 @@ On JavaScript, the drop of a union (`drop_body`, `generate/resources.rs`) tells 
 
 ## js-resource-locals-linear (implementation, 2026-12-11; P1 of the cleanup audit 2026-12-11b)
 
-On JavaScript, the generator's time is linear in a function's resource locals, and 6,000 of them build. Three quadratic parts, each removed in the mechanism that had it:
+On JavaScript, the generator's time is linear in a function's resource locals, and it handles 6,000 of them (Bun itself refuses that many nested `try`: from about 4,000 at run time, 5,000 in its minifier; `design/todo.md` §4). Three quadratic parts, each removed in the mechanism that had it:
 
 - **The statements of a block are one loop, not one recursion per disposed statement.** A statement disposed at the end of its block (a resource local, a `watch`, a guard, a task: `scoped_watch_statement`, `generate/reactivity.rs`) opens its `try` and returns the `finally` that closes it; `statements` (`generate/statements.rs`) closes them at the block's end, the innermost first. The recursion filtered the rest of the block again at each local (quadratic) and nested one Rust frame per local (5,000 locals overflowed the compiler's stack). The JavaScript is the same, byte for byte.
 - **The locals that move are one set per module**, built with the reads that move them (`moving_reads`, `generate/tasks.rs`); `moves_out` asks it instead of scanning the reads for each local.
-- **A line is indented by at most 32 tabs** (`Writer::line`, `js.rs`): each resource local nests the rest of its block in a `try`, so the indentation made the code quadratic in size (4,000 locals: 32 MB before Bun's minifier). Readable code never nests that deep; the deeper lines stay at 32.
+- **A line is indented by at most 32 tabs** (`Writer::line`, `js.rs`): each resource local nests the rest of its block in a `try`, so the indentation made the code quadratic in size (4,000 locals: 32 MB before Bun's minifier). Readable code never nests that deep; the deeper lines stay at 32 (the closing line of an inline closure, written from `indentation()`, keeps its real depth: one line per closure, cosmetic).

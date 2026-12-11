@@ -503,7 +503,7 @@ impl Generator<'_> {
 	/// temporary of its statement (`m.tryLock()?.value`, `m.tryLock() ==
 	/// none`): kept in a temporary, released after the statement
 	/// ([`Generator::guarded`]). A guard held by a value is released at the
-	/// end of its block instead (`scoped_watch_statements`).
+	/// end of its block instead (`scoped_watch_statement`).
 	pub(crate) fn guard_temporary(&mut self, n: NodeId, call: Expr) -> Expr {
 		if self.guard_frames.is_empty() || !self.is_guard_temporary(n) {
 			return call;

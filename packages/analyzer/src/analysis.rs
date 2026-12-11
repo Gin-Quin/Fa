@@ -1863,10 +1863,13 @@ impl Analysis {
 			.symbols()
 			.iter()
 			.position(|symbol| {
-				symbol.kind == crate::symbols::SymbolKind::Static && symbol.name == name && {
-					let declared = tree.spans[symbol.decl_node.index()];
-					span.start <= declared.start && declared.end <= span.end
-				}
+				// a proxy of another file's name has no node in this tree
+				let declared = tree.spans.get(symbol.decl_node.index());
+				symbol.kind == crate::symbols::SymbolKind::Static
+					&& symbol.name == name
+					&& declared.is_some_and(|declared| {
+						span.start <= declared.start && declared.end <= span.end
+					})
 			})
 			.map(SymbolId::new)
 	}

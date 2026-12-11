@@ -1,0 +1,15 @@
+-- A value parameter named like a `static` of a sibling file's namespace (`tools.times`), on every engine: the sibling's `static` is declared in no node of this file, so it is not the parameter's symbol.
+-- file: main.fa
+console.log(tools.times)
+function repeat = <times: Integer>(text: String): String => {
+	mutable result = ""
+	for 0..times { result += text }
+	result
+}
+console.log(repeat<3>("x"))
+-- file: tools.fa
+export namespace = {
+	static times = 2
+}
+-- prints: 2
+-- prints: xxx

@@ -1,0 +1,30 @@
+-- a detached and a kept start of a method by its type, the receiver holding a resource
+use { sleep } = std.time
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+}
+type Holder = {
+	value: Integer
+	held: Task<Integer> | Resource
+	async function show = (self): Integer => {
+		await sleep(5)
+		console.log("show", self.value)
+		self.value
+	}
+}
+async function kept = () => {
+	let first = Holder { value = 1, held = Resource { value = 1 } }
+	let started = start Holder.show(first)
+	console.log(await started)
+	console.log("kept end")
+}
+async function detached = () => {
+	let second = Holder { value = 2, held = Resource { value = 2 } }
+	start Holder.show(second)
+	console.log("detached end")
+}
+await kept()
+await detached()
+await sleep(30)
+console.log("end")

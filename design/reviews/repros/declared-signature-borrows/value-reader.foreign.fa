@@ -1,0 +1,18 @@
+-- base form: a local lent through a value of a function that borrows it, read later
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+}
+type Holder = {
+	value: Integer
+	held: Task<Integer> | Resource
+}
+function read = (value: { value: Integer }): Void => console.log("read", value.value)
+function run = () => {
+	let reader: (value: { value: Integer }) => Void = read
+	let second = Holder { value = 2, held = Resource { value = 2 } }
+	reader(second)
+	console.log(second.value)
+}
+run()
+console.log("end")

@@ -50,7 +50,10 @@ function anyGeneric = (resources: Array<Resource>): Boolean =>
 type Keeper = {
 	held: Task<Integer> | Resource
 	function show = (self): Void => console.log("show")
+	function large = (self): Boolean => true
 }
 let viaMethod: (value: Keeper) => Void = Keeper.show                -- error: E-TYPE-1
 function showKeeper = (value: Keeper): Void => Keeper.show(value)
 let viaMethodWrapped: (value: Keeper) => Void = showKeeper
+-- an item lent by a built-in to a method
+function anyKept = (keepers: Array<Keeper>): Boolean => keepers.some(Keeper.large)

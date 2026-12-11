@@ -3888,6 +3888,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	/// caller waits for its frame; started (a kept task), its frame is the
 	/// task. Otherwise, and for a value without async entry, the synchronous
 	/// entry is called (`None`: the caller does it, its mode kept).
+	#[allow(clippy::too_many_arguments)]
 	pub(crate) fn async_value_call(
 		&mut self,
 		closure: Val<'ctx>,
@@ -3895,6 +3896,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		arguments: &[Val<'ctx>],
 		places: &[Option<PointerValue<'ctx>>],
 		write_backs: &[WriteBack<'ctx>],
+		nodes: &[NodeId],
 		node: NodeId,
 	) -> Result<Option<Val<'ctx>>, Error> {
 		if !self.tasks.asynchronous {
@@ -3915,7 +3917,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let environment = self.builder.build_extract_value(pair, 1, "")?;
 		let mut lowered: Vec<BasicMetadataValueEnum<'ctx>> = vec![environment.into()];
 		for (position, (repr, argument)) in params.iter().zip(arguments).enumerate() {
-			let at = self.argument_node(node, position);
+			let at = nodes.get(position).copied().unwrap_or(node);
 			if self.borrows_parameter(*repr) {
 				let pointer = match places.get(position).copied().flatten() {
 					Some(pointer) => pointer,

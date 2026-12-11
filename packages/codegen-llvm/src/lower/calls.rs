@@ -229,8 +229,22 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					.analysis
 					.has_flags(node, NodeFlags::CALLBACK_CALL)
 					.then(|| std::mem::take(&mut self.frame_mut().catches));
-				let result =
-					self.call_closure_lending(closure, ty, &arguments, &places, &write_backs, node);
+				// the arguments' nodes, where their union members are recorded
+				let nodes: Vec<NodeId> = (info.arguments.iter())
+					.map(|argument| match argument {
+						Argument::Given(argument) => *argument,
+						_ => node,
+					})
+					.collect();
+				let result = self.call_closure_lending(
+					closure,
+					ty,
+					&arguments,
+					&places,
+					&write_backs,
+					&nodes,
+					node,
+				);
 				if let Some(catches) = catches {
 					self.frame_mut().catches = catches;
 				}

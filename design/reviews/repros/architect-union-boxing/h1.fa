@@ -1,0 +1,10 @@
+function widen = (flag: Boolean, small: Int8): Integer | String => if flag { small } else { "a" }
+let value = widen(true, 5)
+console.log(value is Integer, value is String, value)
+function range = (flag: Boolean): Float | String => if flag { 1.5 } else { "b" }
+console.log(range(true) is Float)
+type Point = { x: Integer }
+type Wide = { x: Integer, y: Integer }
+function object = (flag: Boolean, wide: Wide): Point | String => if flag { wide } else { "b" }
+let o = object(true, Wide { x = 1, y = 2 })
+console.log(o is Point, o)

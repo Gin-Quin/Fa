@@ -1,0 +1,8 @@
+let v: "north" | "south" | Integer = "south"
+function f = (flag: Boolean): "north" | "south" | Integer => if flag { "south" } else { 1 }
+let w = f(true)
+console.log(w is Integer, v is Integer, w == v)
+let r: Integer<min = 0, max = 10> | String = 5
+function g = (flag: Boolean): Integer<min = 0, max = 10> | String => if flag { 5 } else { "b" }
+let s = g(true)
+console.log(r is String, s is String, r == s, r is Integer<min = 0, max = 10>, s is Integer<min = 0, max = 10>)

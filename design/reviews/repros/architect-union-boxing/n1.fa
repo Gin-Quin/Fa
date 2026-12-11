@@ -1,0 +1,3 @@
+function e = (flag: Boolean, value: Float32): Float | String => if flag { value } else { "b" }
+let x = e(true, 1.5)
+console.log(x is Float, x)

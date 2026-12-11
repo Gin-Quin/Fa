@@ -1,0 +1,6 @@
+function c = (pair: (Int8, String)): (Integer, String) => pair
+function d = (value: Float32): Float => value
+let local: (Integer, String) | String = c((1, "a"))
+console.log(c((1, "a")), d(1.5), local is String)
+let wide: Float | String = d(2.5)
+console.log(wide is Float)

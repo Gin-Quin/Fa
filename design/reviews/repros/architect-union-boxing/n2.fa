@@ -1,0 +1,3 @@
+function f = (flag: Boolean, pair: (Int8, String)): (Integer, String) | String => if flag { pair } else { "b" }
+let y = f(true, (1, "a"))
+console.log(y is String, y)

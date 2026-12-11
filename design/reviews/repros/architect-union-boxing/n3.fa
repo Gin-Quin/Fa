@@ -1,0 +1,9 @@
+type Color = Enum { red, green, blue }
+let sub: Color.red | Color.blue = Color.blue
+let value: Color | String = sub
+console.log(value is Color, value is Color.blue, value is String)
+type Point = { x: Integer }
+let pools: Pool<Point> | Columnar<Point> = Pool.from([Point { x = 1 }])
+console.log(pools is Pool<Point>, pools is Columnar<Point>)
+let big: Integer | Int64 = Int64(5)
+console.log(big is Int64, big is Integer)

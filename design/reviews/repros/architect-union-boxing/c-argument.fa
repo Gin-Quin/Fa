@@ -1,0 +1,4 @@
+function describe = (value: Array<Integer> | String): String => if value is String { "text {value}" } else { "array {value.length}" }
+console.log(describe([1, 2, 3]), describe("a"))
+let kept = [4, 5]
+console.log(describe(kept), kept)

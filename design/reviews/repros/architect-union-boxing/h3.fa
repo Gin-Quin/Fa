@@ -1,0 +1,3 @@
+function fn = (flag: Boolean): (() => Integer) | String => if flag { () => 4 } else { "b" }
+let f = fn(true)
+console.log(f is String)

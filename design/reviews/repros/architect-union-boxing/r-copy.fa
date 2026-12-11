@@ -1,0 +1,4 @@
+async function compute = (value: Integer): Integer => value * 2
+let held: Task<Integer> | Integer = start compute(6)
+let other = copy held
+let twice = [held, held]

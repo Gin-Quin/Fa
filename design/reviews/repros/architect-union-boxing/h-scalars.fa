@@ -1,0 +1,12 @@
+function widen = (flag: Boolean, small: Int8): Integer | String => if flag { small } else { "a" }
+let value = widen(true, 5)
+console.log(value is Integer, value is String, value)
+function tuple = (flag: Boolean): (Integer, String) | String => if flag { (1, "a") } else { "b" }
+console.log(tuple(true) is String, tuple(true))
+function fn = (flag: Boolean): (() => Integer) | String => if flag { () => 4 } else { "b" }
+let f = fn(true)
+console.log(f is String)
+function big = (flag: Boolean): BigInt | String => if flag { 12345678901234567890123n } else { "b" }
+console.log(big(true) is BigInt, big(true))
+function range = (flag: Boolean): Float | String => if flag { 1.5 } else { "b" }
+console.log(range(true) is Float)

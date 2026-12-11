@@ -1,0 +1,7 @@
+let value: String | Integer = "north"
+console.log(value is "north", value is "south", value is "north" | Integer, value is String)
+let number: String | Integer = 7
+console.log(number is 7, number is 8, number is String)
+type Permissions = Fields { read, write }
+let fields: Permissions | String = Permissions { read }
+console.log(fields is Permissions, fields)

@@ -1,0 +1,7 @@
+function direct = (): Array<Integer> | String => [1, 2, 3]
+function branch = (flag: Boolean): Array<Integer> | String => if flag { [1, 2] } else { "text" }
+function early = (flag: Boolean): Array<Integer> | String => {
+	if flag { return [7] }
+	"late"
+}
+console.log(direct(), branch(true), branch(false), early(true), early(false))

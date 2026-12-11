@@ -1,0 +1,7 @@
+type Point = { x: Integer }
+function grow = (flag: Boolean): GrowingPool<Point> | String => if flag {
+	let points: GrowingPool<Point> = [Point { x = 1 }]
+	points
+} else { "b" }
+let value = grow(true)
+console.log(value is String, value is GrowingPool<Point>)

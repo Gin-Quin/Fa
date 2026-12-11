@@ -1,0 +1,6 @@
+async function small = (): Int8 => 1
+function a = (flag: Boolean, task: Task<Int8>): Task<Integer> | String => if flag { task } else { "b" }
+function b = (flag: Boolean, make: () => Int8): (() => Integer) | String => if flag { make } else { "b" }
+function c = (flag: Boolean, pair: (Int8, String)): (Integer, String) | String => if flag { pair } else { "b" }
+function d = (flag: Boolean, value: Float32): Float | String => if flag { value } else { "b" }
+function e = (flag: Boolean, value: Int8?): Integer | String | None => if flag { value } else { "b" }

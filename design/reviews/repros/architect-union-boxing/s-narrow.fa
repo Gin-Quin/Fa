@@ -1,0 +1,8 @@
+type Point = { x: Integer }
+type Wide = { x: Integer, y: Integer }
+function a = (flag: Boolean, items: Array<Wide>): Array<Point> | String => if flag { items } else { "b" }
+function b = (flag: Boolean, items: Set<Int8>): Set<Integer> | String => if flag { items } else { "b" }
+function c = (flag: Boolean, items: Map<String, Wide>): Map<String, Point> | String => if flag { items } else { "b" }
+function d = (flag: Boolean, items: Pool<Wide>): Pool<Point> | String => if flag { items } else { "b" }
+function e = (flag: Boolean, items: Array<Integer<min = 0, max = 5>>): Array<Integer> | String => if flag { items } else { "b" }
+function f = (flag: Boolean, items: Array<"a" | "b">): Array<String> | Integer => if flag { items } else { 1 }

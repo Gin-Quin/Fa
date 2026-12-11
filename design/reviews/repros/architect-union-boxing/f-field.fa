@@ -1,0 +1,6 @@
+type Holder = { value: Array<Integer> | String }
+let holder = Holder { value = [1, 2] }
+let items: Array<Array<Integer> | String> = [[1], "a"]
+console.log(holder, items)
+let copied = copy holder
+console.log(copied.value is Array<Integer>, holder == copied)

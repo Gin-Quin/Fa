@@ -1,0 +1,9 @@
+type Point = { x: Integer }
+let value: Array<Integer> | String = [1, 2, 3]
+console.log(value is Array<Integer>, value)
+let map: Point | Map<String, Integer> = Map.from([("a", 1)])
+console.log(map is Point, map)
+let set: Array<Integer> | Set<Integer> = Set.from([1, 2, 2])
+console.log(set is Set<Integer>, set is Array<Integer>, set)
+let pool: Set<Integer> | Pool<Point> = Pool.from([Point { x = 1 }])
+console.log(pool is Set<Integer>, pool is Pool<Point>, pool)

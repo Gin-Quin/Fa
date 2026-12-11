@@ -1,0 +1,2 @@
+function big = (flag: Boolean): BigInt | String => if flag { 12345678901234567890123n } else { "b" }
+console.log(big(true) is BigInt, big(true))

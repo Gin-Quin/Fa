@@ -1,0 +1,12 @@
+async function compute = (value: Integer): Integer => {
+	await Task.yield()
+	value * 2
+}
+async function read = (value: Task<Integer> | Integer): Integer => if value is Integer { value } else { await value catch _error => -1 }
+let mine = start compute(4)
+console.log(await read(mine), await read(5))
+let held: Task<Integer> | Integer = start compute(6)
+console.log(held is Integer)
+if held is Task<Integer> { console.log(await held catch _error => -1) }
+let dropped: Task<Integer> | Integer = start compute(7)
+console.log(dropped is Integer)

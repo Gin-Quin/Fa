@@ -1,0 +1,13 @@
+type Point = { x: Integer }
+type A = Pool<Point> | GrowingPool<Point>
+type B = Pool<Point> | Columnar<Point>
+type C = Array<Integer> | GrowingArray<Integer>
+type D = Map<String, Integer> | GrowingMap<String, Integer>
+type E = Array<Integer> | Array<String>
+type F = Set<Integer> | Set<String>
+type G = Pool<Point> | Pool<Integer>
+type H = Task<Integer> | Task<String>
+type I = (() => Integer) | ((value: Integer) => Integer)
+type J = Integer | Int64
+type K = (Integer, String) | Array<Integer>
+type L = Columnar<Point> | GrowingColumnar<Point>

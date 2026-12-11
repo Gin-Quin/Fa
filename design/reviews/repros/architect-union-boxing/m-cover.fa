@@ -1,0 +1,9 @@
+type Point = { x: Integer }
+type Color = Enum { red, green, blue }
+function a = (flag: Boolean, items: GrowingArray<Integer>): Array<Integer> | String => if flag { items } else { "b" }
+function b = (flag: Boolean, items: Array<Int8>): Array<Integer> | String => if flag { items } else { "b" }
+function c = (flag: Boolean, points: GrowingPool<Point>): Pool<Point> | String => if flag { points } else { "b" }
+function d = (flag: Boolean, color: Color.red | Color.blue): Color | String => if flag { color } else { "b" }
+function e = (flag: Boolean, value: Float32): Float | String => if flag { value } else { "b" }
+function f = (flag: Boolean, pair: (Int8, String)): (Integer, String) | String => if flag { pair } else { "b" }
+function g = (flag: Boolean, items: Array<Integer>): Array<Integer>? | String => if flag { items } else { "b" }

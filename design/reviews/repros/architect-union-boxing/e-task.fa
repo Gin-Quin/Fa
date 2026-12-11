@@ -1,0 +1,7 @@
+async function compute = (value: Integer): Integer => {
+	await Task.yield()
+	value * 2
+}
+async function read = (value: Task<Integer> | Integer): Integer => if value is Integer { value } else { await value }
+let mine = start compute(4)
+console.log(await read(mine), await read(5))

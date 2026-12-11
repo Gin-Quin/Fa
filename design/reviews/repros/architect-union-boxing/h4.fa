@@ -1,0 +1,3 @@
+type Color = Enum { red, green, blue }
+function colors = (step: Integer): Color | String => if step == 0 { Color.red } else { "b" }
+console.log(colors(0) is Color.red)

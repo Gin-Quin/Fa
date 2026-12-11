@@ -156,10 +156,10 @@ pub(crate) fn run_with_bun(script: &Path, arguments: &[OsString]) -> i32 {
 	}
 }
 
-/// The folder of the cache a program of several modules is compiled into
-/// to be run (`fa run`, `fa test`): one per source path and process
-/// (`program.<pid>`), so that concurrent runs of a package never replace
-/// the modules another one runs. The folders of finished processes are
+/// The folder of the cache a program of several modules (or a linked native
+/// or wasm program) is compiled into to be run (`fa run`, `fa test`): one
+/// per source path and process (`program.<pid>`), so that concurrent runs
+/// never replace the modules or the executable another one runs. The folders of finished processes are
 /// removed first.
 pub(crate) fn run_directory(source: &Path) -> PathBuf {
 	let absolute = fs::canonicalize(source).unwrap_or_else(|_| source.to_path_buf());
@@ -219,12 +219,9 @@ pub(crate) fn run_native(
 		_ => rest,
 	};
 	let path = PathBuf::from(file);
-	let source = fs::read(&path).unwrap_or_default();
-	let directory = cache_directory().join(format!(
-		"{}-{:016x}",
-		target.name(),
-		fnv1a(&[path.display().to_string().as_bytes(), &source].concat())
-	));
+	// a folder of this program and process: concurrent runs never run each
+	// other's executable
+	let directory = run_directory(&path);
 	let built = if target == fa_codegen_llvm::Target::Native {
 		crate::build::load_native(backend, &path, target, options, mode, &directory)
 	} else {
@@ -270,13 +267,15 @@ pub(crate) fn run_native(
 		None => Command::new(&artifact.output),
 	};
 	let _ = std::io::stdout().flush();
-	match command.args(program_arguments).status() {
+	let code = match command.args(program_arguments).status() {
 		Ok(status) => exit_code(status),
 		Err(error) => {
 			eprintln!("fa run: can't start the program: {error}");
 			1
 		}
-	}
+	};
+	let _ = fs::remove_dir_all(&directory);
+	code
 }
 
 /// The exit code of a finished process (128 + the signal when killed).

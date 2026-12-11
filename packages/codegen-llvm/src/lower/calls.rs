@@ -433,6 +433,10 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					}
 					let lowered =
 						self.convert_argument(&function, lowered, repr, argument.index())?;
+					// so does the box made for it (`Task<T> | Integer`)
+					if consumed {
+						self.unregister(lowered);
+					}
 					self.lend_converted(node, lowered);
 					if taken {
 						to_take.push((arguments.len(), lowered, *argument, given));

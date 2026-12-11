@@ -1,0 +1,39 @@
+-- a task in an anonymous union: boxed as its member, awaited through it,
+-- given to a parameter that owns it (plain, started, through a function
+-- value), and cancelled when the union holding it is dropped (`computed 7`
+-- never prints)
+async function compute = (value: Integer): Integer => {
+	await Task.yield()
+	console.log("computed", value)
+	value * 2
+}
+async function read = (value: Task<Integer> | Integer): Integer =>
+	if value is Integer { value } else { await value catch _error => -1 }
+async function dropped = (): Void => {
+	let union: Task<Integer> | Integer = start compute(7)
+	console.log(union is Integer)
+}
+async function through = (reader: async (value: Task<Integer> | Integer) => Integer): Void =>
+	console.log(await reader(3))
+let mine = start compute(4)
+console.log(await read(mine), await read(5))
+let given = start compute(5)
+let started = start read(given)
+console.log(await started)
+let held: Task<Integer> | Integer = start compute(6)
+console.log(held is Integer)
+if held is Task<Integer> { console.log(await held) }
+await through(read)
+await dropped()
+for _ in 0..4 { await Task.yield() }
+console.log("end")
+-- prints: computed 4
+-- prints: 8 5
+-- prints: computed 5
+-- prints: 10
+-- prints: false
+-- prints: computed 6
+-- prints: 12
+-- prints: 3
+-- prints: false
+-- prints: end

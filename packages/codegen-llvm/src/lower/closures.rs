@@ -1576,14 +1576,16 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		repr: Repr,
 		node: NodeId,
 	) -> Result<Val<'ctx>, Error> {
-		let lent = match self.callee_owns_parameter(ty, position) {
-			true => None,
-			false => self.lend_box(argument, repr, node.index())?,
-		};
-		match lent {
-			Some(lent) => Ok(lent),
-			None => self.convert(argument, repr, node.index()),
+		let owned = self.callee_owns_parameter(ty, position);
+		if !owned && let Some(lent) = self.lend_box(argument, repr, node.index())? {
+			return Ok(lent);
 		}
+		let converted = self.convert(argument, repr, node.index())?;
+		// the callee owns the box made for the argument (`Task<T> | Integer`)
+		if owned {
+			self.unregister(converted);
+		}
+		Ok(converted)
 	}
 
 	/// `call_closure` where some arguments are places (`places`, by

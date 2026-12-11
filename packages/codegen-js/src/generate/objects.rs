@@ -1805,25 +1805,21 @@ impl Generator<'_> {
 					})
 					.collect();
 				// the declaration order, when the type is declared
+				// (a type built by `Pick` or `Omit`: its subject's order)
 				let order: Vec<String> = self
-					.analysis
-					.type_decls
-					.values()
-					.find(|decl| decl.ty == ty && (!decl.fields.is_empty() || fields.is_empty()))
-					.map(|decl| {
-						decl.fields
-							.iter()
-							.map(|field| Self::property(self.types.syms.resolve(field.name)))
-							.collect()
-					})
+					.types
+					.field_order(ty)
 					.or_else(|| {
-						// a type built by `Pick` or `Omit`: its subject's order
-						self.analysis.inline_field_orders.get(&ty).map(|names| {
-							names
-								.iter()
-								.map(|&name| Self::property(self.types.syms.resolve(name)))
-								.collect()
-						})
+						self.analysis
+							.inline_field_orders
+							.get(&ty)
+							.map(Vec::as_slice)
+					})
+					.map(|names| {
+						names
+							.iter()
+							.map(|&name| Self::property(self.types.syms.resolve(name)))
+							.collect()
 					})
 					.unwrap_or_else(|| fields.iter().map(|(name, _)| name.clone()).collect());
 				let mut parts = Vec::new();

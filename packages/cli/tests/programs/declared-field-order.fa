@@ -1,20 +1,45 @@
--- An object prints in the field order of its declaration, found in the type store: a type of another file, an instance of a generic type (boxed in a union, in an array, built inside a generic function).
+-- An object prints in the field order of its declaration, found in the type store, on every engine and at compile time: a type of another file, a type of its own file (plain and boxed), an alias (`type Alias = Point` declares no fields: it is `Point`), an instance of a generic type (boxed in a union, in an array, built inside a generic function).
 -- file: main.fa
 type Permissions = Fields { read, write }
+type Alias = Point
 type Pair<Item> = { value: Item, alpha: String }
 function pair = (step: Integer): Permissions | Pair<Integer> => if step == 0 { Permissions.read } else {
 	Pair<Integer> { value = step, alpha = "boxed" }
 }
+function point = (step: Integer): Permissions | Point => if step == 0 { Permissions.read } else {
+	Point { x = step, label = "boxed" }
+}
+function alias = (step: Integer): Permissions | Alias => if step == 0 { Permissions.read } else {
+	Alias { x = step, label = "alias" }
+}
+function make = <Item>(item: Item): Pair<Item> => Pair<Item> { value = item, alpha = "made" }
 function show = <Item>(item: Item) => console.log(Pair<Item> { value = item, alpha = "inside" })
+function texts = (): String => "{helper(7)} {Point { x = 8, label = "own" }} {Alias { x = 9, label = "alias" }} {make(10)}"
 console.log(helper(1))
 console.log(pair(2))
 let items: Array<Permissions | Pair<String>> = [Pair<String> { value = "item", alpha = "array" }, Permissions.write]
 console.log(items)
 show("text")
+console.log(make(3))
+console.log(point(4))
+console.log(Point { x = 5, label = "plain" })
+console.log(alias(6))
+let plain: Alias = { x = 7, label = "plain alias" }
+console.log(plain)
+static compiled = @texts()
+console.log(compiled)
 -- file: helper.fa
 type Point = { x: Integer, label: String }
 export function = (step: Integer): Point => Point { x = step, label = "other file" }
+-- file: Point.fa
+export type = { x: Integer, label: String }
 -- prints: { x = 1, label = "other file" }
 -- prints: { value = 2, alpha = "boxed" }
 -- prints: [{ value = "item", alpha = "array" }, 2]
 -- prints: { value = "text", alpha = "inside" }
+-- prints: { value = 3, alpha = "made" }
+-- prints: { x = 4, label = "boxed" }
+-- prints: { x = 5, label = "plain" }
+-- prints: { x = 6, label = "alias" }
+-- prints: { x = 7, label = "plain alias" }
+-- prints: { x = 7, label = "other file" } { x = 8, label = "own" } { x = 9, label = "alias" } { value = 10, alpha = "made" }

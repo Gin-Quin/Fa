@@ -1,0 +1,5 @@
+-- natively, an `Int64` in an `Array<Int64 | String>` compares unequal to itself
+let numbers: Array<Int64 | String> = [Int64(5), "a"]
+let wanted: Int64 = 5
+let first = numbers[0]
+console.log(first is Int64, first == wanted, numbers.includes(wanted)) -- prints: true true true

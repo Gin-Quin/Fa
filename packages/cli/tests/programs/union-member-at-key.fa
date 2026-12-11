@@ -15,6 +15,9 @@ let absent: Boolean | Integer = counts.get(1.5) ?? false
 console.log(absent) -- prints: false
 let removed: Boolean | String = counts.delete(2.5)
 console.log(removed, counts.size) -- prints: true 1
+let numbers: Array<Float | String> = [2.5, "a"]
+let position = numbers.indexOf("b") ?? "absent"
+console.log(position) -- prints: absent
 
 function describe = (value: Float | String): String => "{value}"
 let reader = describe

@@ -260,6 +260,7 @@ impl Walker<'_> {
 		let Some(CallInfo {
 			callee,
 			mut arguments,
+			..
 		}) = self.a.calls.get(&n).cloned()
 		else {
 			return;
@@ -482,7 +483,10 @@ impl Walker<'_> {
 		published: impl Fn(&crate::modules::Parameter) -> bool,
 		unknown: bool,
 	) -> Vec<NodeId> {
-		let Some(CallInfo { callee, arguments }) = self.a.calls.get(&n) else {
+		let Some(CallInfo {
+			callee, arguments, ..
+		}) = self.a.calls.get(&n)
+		else {
 			return Vec::new();
 		};
 		let facts: Vec<bool> = match callee {
@@ -1182,6 +1186,7 @@ impl Walker<'_> {
 		let Some(CallInfo {
 			callee: Callee::Function(_) | Callee::Value,
 			arguments,
+			..
 		}) = self.a.calls.get(&n)
 		else {
 			return;

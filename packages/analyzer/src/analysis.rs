@@ -1797,6 +1797,28 @@ pub struct CallInfo {
 	pub callee: Callee,
 	/// One entry per parameter of the callee, in parameter order.
 	pub arguments: Vec<Argument>,
+	/// Whether the callee owns each argument, one entry per argument: the
+	/// parameter it fills owns it (`TypeStore::owns`), a built-in stores it
+	/// (`builtins::effects::stores_arguments`), a member holds its data; a
+	/// receiver is lent.
+	pub owned: smallvec::SmallVec<[bool; 4]>,
+}
+
+impl CallInfo {
+	/// Whether the callee owns its argument at `position` (of `arguments`).
+	pub fn owns(&self, position: usize) -> bool {
+		self.owned.get(position).is_some_and(|&owned| owned)
+	}
+
+	/// The position of the argument whose value is `value` (a variadic's
+	/// item too).
+	pub fn position(&self, value: NodeId) -> Option<usize> {
+		self.arguments.iter().position(|argument| match argument {
+			Argument::Given(node) => *node == value,
+			Argument::Variadic(values) => values.contains(&value),
+			_ => false,
+		})
+	}
 }
 
 impl Analysis {
@@ -2234,27 +2256,9 @@ impl Analysis {
 	}
 
 	/// Whether the callee of `call` owns its argument at `position` (of
-	/// `CallInfo::arguments`; `TypeStore::owns_parameter`): read in a declared
-	/// function's own declared type, as its body reads it (a generic one's,
-	/// not an instance), else in the callee's type, which has no `self`.
-	pub fn owns_argument(
-		&self,
-		types: &crate::types::TypeStore,
-		call: NodeId,
-		callee: NodeId,
-		position: usize,
-	) -> bool {
-		let Some(info) = self.call(call) else {
-			return false;
-		};
-		if let Callee::Function(declaration) = info.callee
-			&& let Some(function) = self.functions.get(&declaration)
-		{
-			return types.owns_parameter(function.ty, position);
-		}
-		let receiver = matches!(info.arguments.first(), Some(Argument::Receiver(_)));
-		(position.checked_sub(usize::from(receiver)))
-			.is_some_and(|position| types.owns_parameter(self.type_of(callee), position))
+	/// `CallInfo::arguments`), as the call records it.
+	pub fn owns_argument(&self, call: NodeId, position: usize) -> bool {
+		self.call(call).is_some_and(|info| info.owns(position))
 	}
 }
 

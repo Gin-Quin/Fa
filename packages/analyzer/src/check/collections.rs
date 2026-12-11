@@ -513,6 +513,7 @@ impl Walker<'_> {
 				CallInfo {
 					callee: Callee::Builtin(builtin),
 					arguments: call_arguments,
+					owned: smallvec::smallvec![false, false],
 				},
 			);
 			if w.s.types.is_recovering(item) || w.s.types.is_recovering(key) {

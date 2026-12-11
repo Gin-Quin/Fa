@@ -1,0 +1,45 @@
+-- design/decisions.md, "Who owns an argument: the function type says it per
+-- parameter, the call records it per argument": every engine reads who owns
+-- an argument in the call's record (`CallInfo::owned`); a local or a
+-- temporary lent through a function value stays its owner's, destroyed once
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+}
+type Holder = {
+	value: Integer
+	held: Task<Integer> | Resource
+	function show = (self): Void => console.log("show", self.value)
+}
+function read = (value: { value: Integer }): Void => console.log("read", value.value)
+function hold = <Item>(_value: Item): Void => console.log("held")
+function run = () => {
+	let reader: (value: { value: Integer }) => Void = read
+	let second = Holder { value = 2, held = Resource { value = 2 } }
+	reader(second)
+	console.log("after reader value", second.value)
+	reader(Holder { value = 3, held = Resource { value = 3 } })
+	console.log("after reader temporary")
+	let callback = Holder.show
+	let fourth = Holder { value = 4, held = Resource { value = 4 } }
+	callback(fourth)
+	console.log("after method value", fourth.value)
+	let kept = Resource { value = 5 }
+	hold<Task<Integer> | Resource>(kept)
+	console.log("after hold")
+}
+run()
+console.log("end")
+-- prints: read 2
+-- prints: after reader value 2
+-- prints: read 3
+-- prints: drop 3
+-- prints: after reader temporary
+-- prints: show 4
+-- prints: after method value 4
+-- prints: held
+-- prints: after hold
+-- prints: drop 5
+-- prints: drop 4
+-- prints: drop 2
+-- prints: end

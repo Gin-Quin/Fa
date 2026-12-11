@@ -808,12 +808,13 @@ impl Walker<'_> {
 			}
 			self.end_tasks(&self.certain_tasks(receiver));
 		}
-		// Only a parameter its callee owns (`Analysis::owns_argument`) takes
-		// its argument, stored into it as into a `let` of its type; one that
+		// Only a parameter its callee owns (`CallInfo::owned`) takes its
+		// argument, stored into it as into a `let` of its type; one that
 		// borrows leaves it to its owner, whatever the argument's type.
 		if let Some(CallInfo {
 			callee: crate::analysis::Callee::Function(_) | crate::analysis::Callee::Value,
 			arguments,
+			..
 		}) = self.a.calls.get(&n).cloned()
 		{
 			// (the receiver of a method, `worker.squares(…)`, is not given)
@@ -824,7 +825,7 @@ impl Walker<'_> {
 			// (a variadic parameter's items too, but a spread, which copies them)
 			let given: Vec<NodeId> = (arguments.iter().enumerate())
 				.flat_map(|(position, argument)| {
-					let owned = self.a.owns_argument(&self.s.types, n, callee, position);
+					let owned = self.a.owns_argument(n, position);
 					let values = match argument {
 						Argument::Given(value) => std::slice::from_ref(value),
 						Argument::Variadic(values) => values.as_slice(),
@@ -1347,6 +1348,7 @@ impl Walker<'_> {
 					CallInfo {
 						callee: Callee::Builtin(builtin),
 						arguments: Vec::new(),
+						owned: Default::default(),
 					},
 				);
 				TypeId::VOID
@@ -1380,6 +1382,7 @@ impl Walker<'_> {
 				CallInfo {
 					callee: Callee::Builtin(builtin),
 					arguments: vec![Argument::Given(value)],
+					owned: smallvec::smallvec![true],
 				},
 			);
 			if w.s.types.is_recovering(ty) {

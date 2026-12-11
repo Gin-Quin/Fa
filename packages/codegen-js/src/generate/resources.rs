@@ -26,11 +26,11 @@ use crate::generate::Generator;
 use crate::js::{Expr, Prec};
 
 impl Generator<'_> {
-	/// A fresh resource result remains the caller's temporary when printed,
-	/// borrowed by a parameter or looped over.
+	/// A fresh result holding a resource or a task remains the caller's
+	/// temporary when printed, borrowed by a parameter or looped over.
 	pub(crate) fn temporary_resource_drop(&mut self, node: NodeId) -> Option<String> {
 		if self.is_temporary(node) {
-			self.drop_function(self.type_of(node))
+			self.owned_drop(self.type_of(node))
 		} else {
 			None
 		}

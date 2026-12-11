@@ -2092,12 +2092,6 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			.is_consumed_parameter(self.types())
 	}
 
-	/// Whether a function of type `ty` owns its parameter at `position`
-	/// (`TypeStore::owns_parameter`).
-	pub(crate) fn callee_owns_parameter(&self, ty: TypeId, position: usize) -> bool {
-		self.types().owns_parameter(ty, position)
-	}
-
 	/// Receives every argument before any default runs: each one the
 	/// function consumes is owned from here (a pattern takes its parts in
 	/// place of the whole: `bind_parameter_pattern`; a parameter with a

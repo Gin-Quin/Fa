@@ -1,0 +1,44 @@
+-- design/decisions.md, "Who owns an argument: the function type says it per
+-- parameter, the call records it per argument": a temporary holding a task
+-- given to a parameter that borrows it is the statement's, cancelled at its
+-- end on every engine (no `computed 1` to `computed 3`: a task that ran
+-- would keep the program alive until it prints); a task a built-in stores
+-- (`push`, `trySend`) or a combinator takes completes
+use { sleep } = std.time
+use { Channel } = std.concurrency
+type Holder = { value: Integer, task: Task<Integer> }
+async function count = (value: Integer, delay: Integer): Integer => {
+	await sleep(delay)
+	console.log("computed", value)
+	value
+}
+function read = (value: { value: Integer }): Void => console.log("read", value.value)
+function hold = <Item>(_value: Item): Void => console.log("held")
+async function run = (): Void => {
+	read(Holder { value = 1, task = start count(1, 1000) })
+	hold(start count(2, 1000))
+	hold(Holder { value = 3, task = start count(3, 1000) })
+	mutable kept: Array<Task<Integer>> = []
+	kept.push(start count(4, 1))
+	let first = await kept.take(0) catch _ => 0
+	mutable channel = Channel<Task<Integer>> { capacity = 1 }
+	let sent = channel.trySend(start count(5, 1))
+	let received = channel.tryReceive()
+	let second = when received is {
+		Task<Integer> => await received catch _ => 0
+		none => 0
+	}
+	let all = Task.all([start count(6, 1)])
+	let both = await all
+	console.log("results", sent, first, second, both.length)
+}
+await run()
+console.log("end")
+-- prints: read 1
+-- prints: held
+-- prints: held
+-- prints: computed 4
+-- prints: computed 5
+-- prints: computed 6
+-- prints: results true 4 5 1
+-- prints: end

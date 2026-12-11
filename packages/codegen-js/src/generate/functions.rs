@@ -1245,19 +1245,21 @@ impl Generator<'_> {
 			_ => {
 				let value = self.expr(node);
 				// (a temporary given to a parameter its callee owns is the callee's)
-				let owned = self.parameter_of(call, node).is_some_and(|(position, _)| {
-					let View::Call { callee, .. } = self.view(call) else {
-						return false;
-					};
-					(self.analysis).owns_argument(self.types, call, callee, position)
-				});
-				if owned || self.types.consumes_parameter(self.type_of(node)) {
+				if self.owns_argument(call, node) {
 					value
 				} else {
 					self.statement_temporary(node, value)
 				}
 			}
 		}
+	}
+
+	/// Whether the callee of `call` owns its argument `value` (`CallInfo::owned`).
+	fn owns_argument(&self, call: NodeId, value: NodeId) -> bool {
+		(self.analysis.call(call)).is_some_and(|info| {
+			info.position(value)
+				.is_some_and(|position| info.owns(position))
+		})
 	}
 
 	/// A detached call owns its arguments, including projected values and
@@ -1278,7 +1280,7 @@ impl Generator<'_> {
 
 	/// The [`Self::detached_argument`] given to the parameter of `argument`
 	/// (`None`: a whole receiver, of its own type): the task destroys it when
-	/// it ends (`faDetach`) unless the callee consumes it; a parameter that
+	/// it ends (`faDetach`) unless the callee owns it; a parameter that
 	/// can't hold a resource (a view) leaves it to the statement, as natively.
 	fn take_argument(&mut self, argument: Option<NodeId>, node: NodeId, value: Expr) -> Expr {
 		let value = self.detached_argument(node, value);
@@ -1288,7 +1290,9 @@ impl Generator<'_> {
 			.map(|(position, param)| (position, param.ty))
 			.unzip();
 		let parameter = parameter.unwrap_or(ty);
-		if self.types.consumes_parameter(parameter) {
+		if (argument.zip(self.tasks.detached_call))
+			.is_some_and(|(argument, call)| self.owns_argument(call, argument))
+		{
 			return value;
 		}
 		let Some(drop) = self.drop_function(ty) else {

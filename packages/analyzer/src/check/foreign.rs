@@ -206,6 +206,7 @@ impl Walker<'_> {
 				crate::analysis::CallInfo {
 					callee: crate::analysis::Callee::Builtin(allocate),
 					arguments: vec![crate::analysis::Argument::Given(value)],
+					owned: smallvec::smallvec![true],
 				},
 			);
 			let pointer = w.s.types.pointer(pointed);

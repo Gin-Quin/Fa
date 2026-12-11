@@ -192,7 +192,7 @@ pub fn element_view(
 
 /// Whether an operand is owned by the statement computing it (a temporary:
 /// dropped at the end of its statement unless an owner takes it), rather
-/// than borrowed from a place: a literal; a call of a function of the
+/// than borrowed from a place: a literal; a kept `start`; a call of a function of the
 /// program not returning a reference; a built-in that makes or hands over its
 /// result (`pop`, `take`, a channel's `tryReceive`, `reduce`, a collection's
 /// `map`, an iterator's `toArray` and `find`); an awaited value (but a call
@@ -233,6 +233,7 @@ pub fn is_temporary(
 		| View::Object { .. }
 		| View::Tuple { .. }
 		| View::Array { .. } => true,
+		View::Start(_) => !analysis.starts.get(&n).is_some_and(|start| start.detached),
 		_ => false,
 	}
 }

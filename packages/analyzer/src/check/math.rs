@@ -91,6 +91,7 @@ impl Walker<'_> {
 				CallInfo {
 					callee: Callee::Builtin(function),
 					arguments: vec![Argument::Given(a), Argument::Given(b)],
+					owned: smallvec::smallvec![false, false],
 				},
 			);
 			w.math_result(n, function, a_ty, b_ty)

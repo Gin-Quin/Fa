@@ -81,6 +81,10 @@ fn fixtures_print_the_same_at_both_levels() {
 		"../cli/tests/programs/owned-argument-borrowed-parameter.foreign.fa",
 		// a method's `self` lent however the method is called
 		"../cli/tests/programs/declared-signature-borrows.foreign.fa",
+		// who owns an argument, read in the call's record: lent through a
+		// function value, a temporary task lent, a task a built-in stores
+		"../cli/tests/programs/argument-owner-record.foreign.fa",
+		"../cli/tests/programs/argument-owner-record-tasks.fa",
 		// a task local or holder given up on some paths only, cancelled on the others
 		"../cli/tests/programs/js-task-one-path-move.fa",
 		// the temporaries of a `while let` head when the loop ends at `none`

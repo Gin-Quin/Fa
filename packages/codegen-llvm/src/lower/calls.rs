@@ -117,9 +117,12 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					let function = self.selected_method(method, node)?;
 					let mut arguments = vec![Argument::Receiver(callee)];
 					arguments.extend(info.arguments.iter().cloned());
+					let mut owned = info.owned.clone();
+					owned.insert(0, false);
 					let info = CallInfo {
 						callee: Callee::Value,
 						arguments,
+						owned,
 					};
 					return self.call_function(node, function, &info);
 				}
@@ -163,7 +166,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 						Argument::Variadic(values) => {
 							let repr = self.value_signature(ty, node)?.0[position];
 							let items = changed.contains(&position).then_some(&mut write_backs);
-							let owned = self.callee_owns_parameter(ty, position);
+							let owned = info.owns(position);
 							let Some(array) =
 								self.variadic_array(repr, values, node, owned, items)?
 							else {
@@ -214,9 +217,11 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					if value.repr == Repr::Never {
 						return Ok(value);
 					}
-					// a task moves into the callee, which owns it
-					let owned = self.callee_owns_parameter(ty, position);
-					let value = self.give_task(value, *argument, owned)?;
+					// a task moves into the callee that owns it
+					let value = match info.owns(position) {
+						true => self.give_task(value, *argument, true)?,
+						false => value,
+					};
 					arguments.push(value);
 					places.push(None);
 				}
@@ -224,8 +229,15 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					.analysis
 					.has_flags(node, NodeFlags::CALLBACK_CALL)
 					.then(|| std::mem::take(&mut self.frame_mut().catches));
-				let result =
-					self.call_closure_lending(closure, ty, &arguments, &places, &write_backs, node);
+				let result = self.call_closure_lending(
+					closure,
+					ty,
+					&arguments,
+					&places,
+					&write_backs,
+					Some(&info),
+					node,
+				);
 				if let Some(catches) = catches {
 					self.frame_mut().catches = catches;
 				}
@@ -406,7 +418,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		for (position, ((repr, has_default), argument)) in
 			params.into_iter().zip(&info.arguments).enumerate()
 		{
-			let consumed = self.callee_owns_parameter(function.info.ty, position);
+			let consumed = info.owns(position);
 			let taken = detached && !consumed;
 			let given = by_pointer.get(position) == Some(&true) && detached;
 			if let Some(pointer) = places.get(&position) {

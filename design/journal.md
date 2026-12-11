@@ -870,3 +870,11 @@ Validated on `integrate/bg` (`75eabb93`) in the spare bench, the test steps unde
 - **A method's `self` borrows however the method is called** (declared-signature-borrows, A15 task 1; +5 −1): `Holder.show(first)` lends `first`; `Holder.show` given where the parameter owns is `E-TYPE-1`.
 
 Validated on `integrate/bh` (`23aa0b11`) in the spare bench, the test steps under the lock: 1,687 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green (08:08 to 08:17).
+
+## 2026-12-11, morning — Wave L: `integrate/bi` (three landings)
+
+- **On JavaScript, the generator's time is linear in a function's resource locals** (js-resource-locals-linear, P1 of the cleanup audit 2026-12-11b; net −6): one loop closes each scope's `try`, the moved locals are found once, the indentation is capped; 5,000 resource locals no longer overflow the compiler's stack. Left in §4: the analyzer's time on moved locals, Bun's limit of about 4,000 nested `try` blocks.
+- **A started call's borrow check reads whether the parameter owns the argument** (conc018-owned-temporary): two false `CONC018` gone (a fresh task or a temporary given to a union parameter that owns it, directly, through a function value or a method). Its engineer ended blocked because, without generic-instance-borrows, a generic function of another file was accepted; on the merge it is `CONC018` again.
+- **On JavaScript, a conditional given as an argument and a parameter's default value are copies of a copied type, as natively** (js-argument-copies): Bun no longer stops with a `TypeError` when the place they came from changes.
+
+Validated on `integrate/bi` (`8d9ca8d4`) in the spare bench, the test steps under the lock: 1,684 passed, 3 failed, 9 ignored (08:36 to 08:45): the three LLVM program runners failed on one program, `unique-conditional-argument.foreign.fa`, which js-argument-copies meant for JavaScript only (natively a unique value given through a conditional is still copied: §1) without a `skip-target` line. The line added (`669b28d3`); the program then passes on its targets (`fa-codegen-llvm` and `fa` programs filtered to it). Boundary, no-LLVM check, website green.

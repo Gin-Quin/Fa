@@ -1,0 +1,15 @@
+-- A float compared with a union holding a float, on either side, is compared
+-- as a member of the union (a `Float32` member was read as a `Float`); the
+-- comparisons are printed, not asserted: an assertion prints its operands,
+-- and the freestanding target prints no float
+
+let floats: Array<Float | String> = [1.5, "a"]
+let half = 1.5
+console.log(half != floats[0], half != floats[1], floats[0] != half, half == floats[1])
+
+let narrow: Float32 = 0.5
+let single: Float32 | String = narrow
+console.log(single == narrow, narrow == single, single != narrow, narrow != single)
+
+-- prints: false true false false
+-- prints: true true false false

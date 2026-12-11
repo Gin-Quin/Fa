@@ -1725,11 +1725,12 @@ fn develop_restarts_the_program_without_hot_reloading() {
 			("library/greet.fa", &greet("one")),
 			(
 				"application/main.fa",
-				"use { sleep } = std.time\n\nexport async function = () => {\n\tmutable ticks = 0\n\twhile ticks < 3 or library.greet() == \"one\" {\n\t\tticks += 1\n\t\tconsole.log(\"{library.greet()} {ticks}\")\n\t\tawait sleep(50)\n\t}\n}\n",
+				"use { sleep } = std.time\n\nexport async function = () => {\n\tmutable ticks = 0\n\twhile ticks < 3 or (library.greet() == \"one\" and ticks < 2400) {\n\t\tticks += 1\n\t\tconsole.log(\"{library.greet()} {ticks}\")\n\t\tawait sleep(50)\n\t}\n}\n",
 			),
 		],
 	);
-	// the first version runs until it is restarted, the second three ticks
+	// the first version runs two minutes unless it is restarted, the second
+	// three ticks
 	let (child, output) = spawn(&scratch, &["develop"], &package, 1);
 	assert!(
 		wait_for(&output, "one 2\n", 30),
@@ -1766,7 +1767,7 @@ fn develop_restarts_the_program_when_a_swap_fails() {
 		"farm",
 		&[
 			("package.fa", "export = { name = \"farm\" }\n"),
-			("library/busy.fa", &busy(3_600_000)),
+			("library/busy.fa", &busy(120_000)),
 			(
 				"application/main.fa",
 				"use { now } = std.time\n\nexport function = () => {\n\tlet start = now()\n\tmutable spins = 0\n\twhile now() - start < library.busy() {\n\t\tspins += 1\n\t}\n\tconsole.log(\"done after {library.busy()}\")\n}\n",
@@ -1779,7 +1780,7 @@ fn develop_restarts_the_program_when_a_swap_fails() {
 		"{}",
 		output.lock().unwrap()
 	);
-	// the program is now busy, for an hour unless it is restarted
+	// the program is now busy, for two minutes unless it is restarted
 	std::thread::sleep(Duration::from_millis(1500));
 	edit(package.join("library/busy.fa"), busy(0));
 	let code = finish(child, 60);
@@ -1792,7 +1793,7 @@ fn develop_restarts_the_program_when_a_swap_fails() {
 		"{output}"
 	);
 	assert!(output.contains("done after 0\n"), "{output}");
-	assert!(!output.contains("done after 3600000"), "{output}");
+	assert!(!output.contains("done after 120000"), "{output}");
 }
 
 #[test]

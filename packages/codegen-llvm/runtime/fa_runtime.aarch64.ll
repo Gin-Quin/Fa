@@ -28133,6 +28133,51 @@ define internal fastcc ptr @grow_items(ptr noundef %0, i64 noundef %1, ptr nocap
   ret ptr %21
 }
 
+; Function Attrs: nofree norecurse nosync nounwind optsize memory(read, inaccessiblemem: none)
+define ptr @fa_source_item(ptr noundef readonly %0, i64 noundef %1) local_unnamed_addr #21 {
+  %3 = icmp eq ptr %0, null
+  br i1 %3, label %27, label %4
+
+4:                                                ; preds = %2
+  %5 = getelementptr inbounds %struct.FaSource, ptr %0, i64 0, i32 7
+  %6 = load i64, ptr %5, align 8, !tbaa !315
+  %7 = getelementptr inbounds %struct.FaSource, ptr %0, i64 0, i32 6
+  %8 = tail call i64 @llvm.smax.i64(i64 %6, i64 0)
+  %9 = icmp slt i64 %6, 1
+  br i1 %9, label %27, label %10
+
+10:                                               ; preds = %4
+  %11 = load ptr, ptr %7, align 8, !tbaa !317
+  br label %12
+
+12:                                               ; preds = %10, %24
+  %13 = phi i64 [ %25, %24 ], [ 0, %10 ]
+  %14 = getelementptr inbounds %struct.FaChild, ptr %11, i64 %13
+  %15 = load i64, ptr %14, align 8, !tbaa !302
+  %16 = icmp eq i64 %15, 2
+  br i1 %16, label %17, label %24
+
+17:                                               ; preds = %12
+  %18 = getelementptr inbounds %struct.FaChild, ptr %11, i64 %13, i32 1
+  %19 = load i64, ptr %18, align 8, !tbaa !304
+  %20 = icmp eq i64 %19, %1
+  br i1 %20, label %21, label %24
+
+21:                                               ; preds = %17
+  %22 = getelementptr inbounds %struct.FaChild, ptr %11, i64 %13, i32 2
+  %23 = load ptr, ptr %22, align 8, !tbaa !305
+  br label %27
+
+24:                                               ; preds = %17, %12
+  %25 = add nuw i64 %13, 1
+  %26 = icmp eq i64 %25, %8
+  br i1 %26, label %27, label %12
+
+27:                                               ; preds = %24, %4, %2, %21
+  %28 = phi ptr [ %23, %21 ], [ null, %2 ], [ null, %4 ], [ null, %24 ]
+  ret ptr %28
+}
+
 ; Function Attrs: nounwind optsize
 define ptr @fa_field_source(ptr noundef %0, i64 noundef %1) local_unnamed_addr #14 {
   %3 = ptrtoint ptr %0 to i64

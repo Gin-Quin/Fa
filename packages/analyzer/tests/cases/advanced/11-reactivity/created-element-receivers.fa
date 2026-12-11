@@ -1,0 +1,25 @@
+-- The element a push creates is notified through every receiver: a field
+-- of a `state` value, a growing array, a `mutates` parameter given a
+-- `state` array (only the element pushed: `list[1]` changes at the second).
+type Box = {
+	items: Array<String>
+}
+state box: Box = { items = [] }
+state grow: GrowingArray<Integer> = []
+state list: Array<String> = []
+derived inner: String = box.items[0] catch _ => "none"
+derived grown: Integer = grow[0] catch _ => -1
+derived listed: String = list[1] catch _ => "none"
+function add = (target: Array<String>, value: String) mutates target => {
+	target.push(value)
+}
+console.log("{inner} {grown} {listed}")
+box.items.push("b")
+grow.push(4)
+add(list, "x")
+console.log("{inner} {grown} {listed}")
+add(list, "y")
+console.log("{inner} {grown} {listed}")
+-- prints: none -1 none
+-- prints: b 4 none
+-- prints: b 4 y

@@ -1,0 +1,8 @@
+-- refused: REA003
+-- a watch reading the entry "k" and inserting a default under the literal key "j"
+state counts: Map<String, Integer> = []
+watch {
+	let seen = counts["k"] catch _ => -1
+	let value = counts.getOrInsert("j", 0)
+	console.log("{seen} {value}")
+}

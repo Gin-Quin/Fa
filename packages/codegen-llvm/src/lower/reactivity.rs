@@ -320,18 +320,55 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		for step in &place.steps {
 			let (kind, key) = match *step {
 				ReactiveStep::Field(name) => (1, i64.const_int(name.index() as u64, false)),
-				ReactiveStep::Index(index) => match self.pure_key(index)? {
-					Some(key) => (2, key),
+				ReactiveStep::Index(index) | ReactiveStep::Item(index) => {
+					match self.pure_key(index)? {
+						Some(key) => (2, key),
+						None => break,
+					}
+				}
+				ReactiveStep::Length | ReactiveStep::Size => (0, i64.const_zero()),
+				ReactiveStep::Last(callee) => match self.last_position(callee)? {
+					Some(position) => (2, position),
 					None => break,
 				},
-				ReactiveStep::Length | ReactiveStep::Size => (0, i64.const_zero()),
 			};
-			source = self.reactive_call(
-				"fa_source_child",
-				&[source.into(), i64.const_int(kind, false).into(), key.into()],
-			)?;
+			// an element an addition may have created: found, never created
+			source = match step {
+				ReactiveStep::Item(_) | ReactiveStep::Last(_) => {
+					self.reactive_call("fa_source_item", &[source.into(), key.into()])?
+				}
+				_ => self.reactive_call(
+					"fa_source_child",
+					&[source.into(), i64.const_int(kind, false).into(), key.into()],
+				)?,
+			};
 		}
 		Ok(Some(source))
+	}
+
+	/// The position of the last element of the array a `push` (`callee`,
+	/// an access) was called on, after it, when the array is a place.
+	fn last_position(&mut self, callee: NodeId) -> Result<Option<IntValue<'ctx>>, Error> {
+		let View::Access { target, members } = self.view(callee) else {
+			return Ok(None);
+		};
+		if !self.is_place(target) {
+			return Ok(None);
+		}
+		let slot = self.place(target)?;
+		let receiver = members.iter().take(members.len() - 1);
+		let slot = self.place_members(slot, self.type_of(target), receiver)?;
+		let array = self.load(slot)?;
+		let length = match array.repr {
+			Repr::Array(_) => self.array_length(array)?.int(),
+			Repr::Growing(_) => {
+				let pointer = array.value.expect("an array").into_pointer_value();
+				self.growing_length(&self.builder, pointer)?
+			}
+			_ => return Ok(None),
+		};
+		let one = self.context.i64_type().const_int(1, false);
+		Ok(Some(self.builder.build_int_sub(length, one, "")?))
 	}
 
 	/// The key of an element or an entry, when evaluating it again is pure

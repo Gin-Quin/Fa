@@ -26618,6 +26618,52 @@ define internal fastcc ptr @grow_items(ptr noundef %0, i64 noundef %1, ptr nocap
   ret ptr %24
 }
 
+; Function Attrs: nofree norecurse nosync nounwind optsize memory(read, inaccessiblemem: none)
+define hidden ptr @fa_source_item(ptr noundef readonly %0, i64 noundef %1) local_unnamed_addr #24 {
+  %3 = icmp eq ptr %0, null
+  br i1 %3, label %28, label %4
+
+4:                                                ; preds = %2
+  %5 = getelementptr inbounds %struct.FaSource, ptr %0, i32 0, i32 7
+  %6 = load i64, ptr %5, align 8, !tbaa !345
+  %7 = getelementptr inbounds %struct.FaSource, ptr %0, i32 0, i32 6
+  %8 = tail call i64 @llvm.smax.i64(i64 %6, i64 0)
+  %9 = icmp slt i64 %6, 1
+  br i1 %9, label %28, label %10
+
+10:                                               ; preds = %4
+  %11 = load ptr, ptr %7, align 4, !tbaa !347
+  br label %12
+
+12:                                               ; preds = %10, %25
+  %13 = phi i64 [ %26, %25 ], [ 0, %10 ]
+  %14 = trunc i64 %13 to i32
+  %15 = getelementptr inbounds %struct.FaChild, ptr %11, i32 %14
+  %16 = load i64, ptr %15, align 8, !tbaa !332
+  %17 = icmp eq i64 %16, 2
+  br i1 %17, label %18, label %25
+
+18:                                               ; preds = %12
+  %19 = getelementptr inbounds %struct.FaChild, ptr %11, i32 %14, i32 1
+  %20 = load i64, ptr %19, align 8, !tbaa !334
+  %21 = icmp eq i64 %20, %1
+  br i1 %21, label %22, label %25
+
+22:                                               ; preds = %18
+  %23 = getelementptr inbounds %struct.FaChild, ptr %11, i32 %14, i32 2
+  %24 = load ptr, ptr %23, align 8, !tbaa !335
+  br label %28
+
+25:                                               ; preds = %18, %12
+  %26 = add nuw i64 %13, 1
+  %27 = icmp eq i64 %26, %8
+  br i1 %27, label %28, label %12
+
+28:                                               ; preds = %25, %4, %2, %22
+  %29 = phi ptr [ %24, %22 ], [ null, %2 ], [ null, %4 ], [ null, %25 ]
+  ret ptr %29
+}
+
 ; Function Attrs: nounwind optsize
 define hidden ptr @fa_field_source(ptr noundef %0, i64 noundef %1) local_unnamed_addr #17 {
   %3 = ptrtoint ptr %0 to i32

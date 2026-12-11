@@ -121,12 +121,29 @@ impl Generator<'_> {
 					let name = js::string_literal(self.types.syms.resolve(name));
 					text = format!("{text}{dot}field({name})");
 				}
-				ReactiveStep::Index(index) => {
+				ReactiveStep::Index(index) | ReactiveStep::Item(index) => {
 					let key = self.untracked(|g| g.expr(index));
 					if !key.pure {
 						break;
 					}
-					text = format!("{text}{dot}index({})", key.text);
+					let lookup = match step {
+						ReactiveStep::Item(_) => "item",
+						_ => "index",
+					};
+					text = format!("{text}{dot}{lookup}({})", key.text);
+				}
+				ReactiveStep::Last(callee) => {
+					let View::Access { target, members } = self.view(callee) else {
+						break;
+					};
+					let members: Vec<NodeId> = members.iter().collect();
+					let receiver = self.untracked(|g| {
+						g.access_chain(callee, target, &members[..members.len() - 1])
+					});
+					if !receiver.pure {
+						break;
+					}
+					text = format!("{text}{dot}item({}.length - 1)", receiver.primary_text());
 				}
 				ReactiveStep::Length | ReactiveStep::Size => {
 					text = format!("{text}{dot}length()");

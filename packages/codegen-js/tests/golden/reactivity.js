@@ -12,7 +12,7 @@ function addAll(numbers, extra) {
 }
 function addAll$r(numbers$s, extra$s, numbers, extra) {
 	for (const value of (faTrack(extra$s), extra)) {
-		faChanged(numbers.push(value), numbers$s?.length());
+		faChanged(numbers.push(value), numbers$s?.length(), numbers$s?.item(numbers.length - 1));
 	}
 }
 

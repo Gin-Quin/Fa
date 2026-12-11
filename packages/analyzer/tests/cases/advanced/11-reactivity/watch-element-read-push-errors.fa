@@ -1,0 +1,8 @@
+-- A `watch` block reading an element and pushing to the same array may
+-- write what it read: the push creates an element (`log[…]`), which a read
+-- that failed depends on (REA003).
+state log: Array<String> = ["start"]
+watch {
+	let first = log[0] catch _ => "none"
+	log.push("seen {first}") -- error REA003
+}

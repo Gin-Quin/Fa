@@ -56,9 +56,9 @@ numbers.push(4) -- runs the `watch` block again
 
 Reactivity is fine-grained: a read depends on the path it reads.
 
-- Reading `numbers.length` depends on the length, `numbers[2]` on that element, `settings.database.connections` on that field.
+- Reading `numbers.length` depends on the length, `numbers[2]` on that element (existing or not: a read that fails is computed again when the element is created), `settings.database.connections` on that field.
 - Reading a whole value (iterating over it, interpolating it, copying it) depends on all of it.
-- A write changes the path it writes and everything below it. Adding or removing elements also changes the length (or the size).
+- A write changes the path it writes and everything below it. Adding or removing elements also changes the length (or the size); an addition also changes the element it creates.
 
 So a `watch` block reading `numbers.length` does not run again when the value of an element changes, only when the length does. Assigning a flat value (a number, a boolean, a union of literals) that is equal to the current one changes nothing.
 
@@ -248,7 +248,7 @@ Reactivity is push-pull signals, implemented by a small runtime library, the sam
 - **Field sources**: the source of a `state` field belongs to its object (natively keyed by its address, on JavaScript by the object in a weak map), created on demand. A `use` of a `state` field, or of a place below one, reaches it again from the value of its declaration: `use count = counter.count` tracks and notifies the source of `count` in `counter`.
 - **Derived**: a node with a cached value, a `dirty` flag and the list of the sources it read during its last computation, with their versions.
 - **Watch**: a node with the same list of dependencies, a cleanup function, and the tasks started by its last run.
-- **Tracking**: a thread-local "current observer". The compiler instruments every read of a reactive place with `track(source)`, which records the source in the current observer, and every write with `notify(source)`. Since functions are monomorphized, a function that receives a reactive place gets its own instance, instrumented for it; the instances for plain values are untouched. On JavaScript, where a function is otherwise emitted once, a function that receives a reactive place (or a value with reactive fields) is emitted once per combination of reactive parameters.
+- **Tracking**: a thread-local "current observer". The compiler instruments every read of a reactive place with `track(source)`, which records the source in the current observer (a read of an element tracks the element's source, created on demand even when the read fails), and every write with `notify(source)` (a `push`, an ordered columnar's `add` or a `getOrInsert` also notifies the source of the element it creates, found by an existing-only lookup, `FaSource.item` and `fa_source_item`: none is created per addition). Since functions are monomorphized, a function that receives a reactive place gets its own instance, instrumented for it; the instances for plain values are untouched. On JavaScript, where a function is otherwise emitted once, a function that receives a reactive place (or a value with reactive fields) is emitted once per combination of reactive parameters.
 - **Observers over a `mutates` parameter**: in the instance for plain values it is copied when the observer is declared, like a `mutable` local; in an instance that may receive a reactive place the copy is made only when the parameter has no source (JavaScript: `value$s ? value : copy`; native: the environment holds the address of the place or of the copy, which its release destroys only if it was made).
 
 ### Push, then pull

@@ -1,0 +1,9 @@
+-- a `getOrInsert` result read in a `watch` is not tracked (expected `value 0`, then `value 3`)
+state counts: Map<String, Integer> = []
+watch {
+	let value = counts.getOrInsert("k", 0)
+	console.log("value {value}")
+}
+counts["k"] = 3
+await Task.yield()
+console.log("end {counts["k"] catch _ => -1}")

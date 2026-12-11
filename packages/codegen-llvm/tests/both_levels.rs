@@ -18,6 +18,10 @@ fn fixtures_print_the_same_at_both_levels() {
 	for fixture in [
 		// an observer's conditional copy of a `mutates` parameter
 		"../analyzer/tests/cases/advanced/11-reactivity/observer-parameter-copy.fa",
+		// a read of an element that failed, computed again when it is created
+		"../analyzer/tests/cases/advanced/11-reactivity/derived-failed-read.fa",
+		// the element a push creates, through a field, a growing array, a parameter
+		"../analyzer/tests/cases/advanced/11-reactivity/created-element-receivers.fa",
 		// a derived value read as an argument
 		"../cli/tests/programs/derived-arguments.fa",
 		// a callback's borrowed environment read after its caller suspended

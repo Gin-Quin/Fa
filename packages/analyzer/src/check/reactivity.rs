@@ -1381,6 +1381,7 @@ impl Pass {
 							};
 							let written = self.builtin_writes(
 								w,
+								callee,
 								&chain,
 								receiver_ty,
 								operation,
@@ -1576,6 +1577,7 @@ impl Pass {
 	fn builtin_writes(
 		&mut self,
 		w: &mut Walker<'_>,
+		callee: NodeId,
 		receiver: &Chain,
 		ty: TypeId,
 		operation: &str,
@@ -1593,6 +1595,16 @@ impl Pass {
 			Argument::Given(value) => Some(*value),
 			_ => None,
 		});
+		let extended = |step: Option<(SStep, ReactiveStep)>| {
+			let mut chain = receiver.clone();
+			if let Some((step, reactive)) = step {
+				chain.path.steps.push(step);
+				if let Some(place) = &mut chain.place {
+					place.steps.push(reactive);
+				}
+			}
+			chain
+		};
 		let mut chains = Vec::new();
 		for effect in effects {
 			let step = match effect.step {
@@ -1621,15 +1633,20 @@ impl Pass {
 				EffectStep::Length => Some((SStep::Length, ReactiveStep::Length)),
 				EffectStep::Capacity => continue,
 			};
-			let mut chain = receiver.clone();
-			if let Some((step, reactive)) = step {
-				chain.path.steps.push(step);
-				if let Some(place) = &mut chain.place {
-					place.steps.push(reactive);
-				}
-			}
-			chains.push(chain);
+			chains.push(extended(step));
 		}
+		// the element an addition creates, which a read that failed depends on
+		let created = match (operation, first) {
+			("getOrInsert", Some(key)) => {
+				(SStep::Index(literal_index(w, key)), ReactiveStep::Item(key))
+			}
+			("push", _) => (SStep::Index(None), ReactiveStep::Last(callee)),
+			("add", _) if kind == crate::types::CollKind::OrderedColumnar => {
+				(SStep::Index(None), ReactiveStep::Last(callee))
+			}
+			_ => return chains,
+		};
+		chains.push(extended(Some(created)));
 		chains
 	}
 

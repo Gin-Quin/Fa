@@ -1213,7 +1213,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			}
 			(Repr::Object(object), Repr::Object(target)) => {
 				let fields = self.types().fields_of(target).to_vec();
-				let mut rest = self.object_type(target).get_undef();
+				let mut rest = self.new_object(target);
 				for (index, field) in fields.iter().enumerate() {
 					let source_index = self
 						.types()

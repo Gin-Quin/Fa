@@ -1,0 +1,33 @@
+-- The source of a `state` field moves with its object: an array's growth keeps the observers of its elements
+type Counter = { label: String, state count: Integer }
+mutable counters: Array<Counter> = []
+counters.push(Counter { label = "a", count = 1 })
+watch {
+	for counter in counters {
+		if counter.label == "a" {
+			console.log("first {counter.count}")
+		}
+	}
+}
+function set = (value: Integer) mutates counters => {
+	for counter in counters {
+		if counter.label == "a" {
+			counter.count = value
+		}
+	}
+}
+set(20)
+await Task.yield()
+console.log("grown")
+for index in 0..100 {
+	counters.push(Counter { label = "x", count = index })
+}
+await Task.yield()
+set(50)
+await Task.yield()
+console.log("end")
+-- prints: first 1
+-- prints: first 20
+-- prints: grown
+-- prints: first 50
+-- prints: end

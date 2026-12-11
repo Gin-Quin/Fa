@@ -1,0 +1,10 @@
+-- refused: E-WHEN-3
+-- An integer pattern against an optional BigInt (E-WHEN-3: a literal pattern does not adapt through a union).
+function optionalBig = (value: BigInt?): String => when value is {
+	2 => "two"
+	else => "other"
+}
+let big: BigInt? = 2n
+console.log(optionalBig(big), optionalBig(none), optionalBig(5n))
+
+-- prints: two other other

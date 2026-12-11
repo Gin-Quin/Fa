@@ -460,7 +460,8 @@ impl TypeStore {
 	/// or `None` when it doesn't adapt. Integer literals adapt to an integer
 	/// type containing them, to a float type representing them exactly, to
 	/// `BigInt`; float literals to `Float32` (when finite after rounding) and
-	/// `Float`. Literals adapting to a union member are decided by the walk.
+	/// `Float`. Where a union is expected: its own type if accepted, else the
+	/// one member it adapts to.
 	pub fn adapt_literal(&mut self, literal: TypeId, expected: TypeId) -> Option<TypeId> {
 		use TypeKind as K;
 		match (self.kind(literal), self.kind(expected)) {

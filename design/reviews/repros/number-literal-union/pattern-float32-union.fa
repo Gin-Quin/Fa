@@ -1,0 +1,10 @@
+-- refused: E-WHEN-3
+-- An integer pattern against a Float32 member (E-WHEN-3: a literal pattern does not adapt through a union).
+function narrow = (value: Float32 | String): String => when value is {
+	2 => "two"
+	else => "other"
+}
+let small: Float32 | String = 2.0
+console.log(narrow(small), narrow("x"))
+
+-- prints: two other

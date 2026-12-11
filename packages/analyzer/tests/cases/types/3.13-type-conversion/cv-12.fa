@@ -12,3 +12,8 @@ let reading: Reading = { value = 3 }
 let both: Float | BigInt = 3 -- error: E-TYPE-1
 let large: Int8? = 300 -- error: E-NUM-6
 let wide: Float32? = 16_777_217 -- error: E-TYPE-1
+-- a literal pattern doesn't adapt through a union yet (design/todo.md)
+function pick = (value: Float32 | String): String => when value is {
+	2 => "two" -- error: E-WHEN-3
+	else => "other"
+}

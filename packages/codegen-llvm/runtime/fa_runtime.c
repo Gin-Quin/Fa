@@ -7395,6 +7395,10 @@ FA_EXPORT FaSource *fa_source_child(FaSource *source, int64_t kind, int64_t key)
 			return child->source;
 		}
 	}
+	// a list source owns no child: a plain argument has none
+	if (source->kind == 3) {
+		return 0;
+	}
 	FaSource *child = fa_alloc(sizeof(FaSource), sizeof(int64_t));
 	source_init(child, source);
 	source->children = grow_items(source->children, source->child_count,
@@ -7468,6 +7472,8 @@ static void notify_side(int32_t notify, void *object, int64_t offset) {
 	}
 }
 
+static void subscribe(FaObserver *observer, FaSource *source, int64_t version);
+
 /// Records that the observer being computed read `source` (nothing outside
 /// a derived value or a watch block, nor for a null source); a list source
 /// read whole: each of its items.
@@ -7482,6 +7488,11 @@ FA_EXPORT void fa_track(FaSource *source) {
 		}
 		return;
 	}
+	subscribe(observer, source, source->version);
+}
+
+/// Records that `observer` read `source` at `version`, once.
+static void subscribe(FaObserver *observer, FaSource *source, int64_t version) {
 	for (int64_t index = 0; index < observer->read_count; index += 1) {
 		if (observer->reads[index] == source) {
 			return;
@@ -7495,7 +7506,7 @@ FA_EXPORT void fa_track(FaSource *source) {
 	                                sizeof(int64_t));
 	observer->read_capacity = capacity;
 	observer->reads[observer->read_count] = source;
-	observer->versions[observer->read_count] = source->version;
+	observer->versions[observer->read_count] = version;
 	observer->read_count += 1;
 	for (int64_t index = 0; index < source->observer_count; index += 1) {
 		if (source->observers[index] == observer) {
@@ -7830,6 +7841,10 @@ FA_EXPORT void fa_reactive_drop(FaSource *source) {
 	}
 	for (int64_t index = 0; index < source->observer_count; index += 1) {
 		FaObserver *observer = source->observers[index];
+		// a derived value's readers read what it read
+		for (int64_t at = 0; source->kind == 1 && at < node->read_count; at += 1) {
+			subscribe(observer, node->reads[at], node->versions[at]);
+		}
 		for (int64_t at = 0; at < observer->read_count; at += 1) {
 			if (observer->reads[at] == source) {
 				observer->read_count -= 1;
@@ -7841,10 +7856,9 @@ FA_EXPORT void fa_reactive_drop(FaSource *source) {
 	}
 	free_items(source->observers, source->observer_capacity, sizeof(FaObserver *));
 	source->observer_count = 0;
-	for (int64_t index = 0; index < source->child_count; index += 1) {
-		if (source->children[index].source->parent == source) {
-			fa_reactive_drop(source->children[index].source);
-		}
+	// a list source's items are other sources' children
+	for (int64_t index = 0; source->kind != 3 && index < source->child_count; index += 1) {
+		fa_reactive_drop(source->children[index].source);
 	}
 	free_items(source->children, source->child_capacity, sizeof(FaChild));
 	source->child_count = 0;

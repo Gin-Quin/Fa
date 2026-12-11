@@ -1,0 +1,29 @@
+-- a task cancelled while it awaits a variadic call given `state` values:
+-- the callee's `watch` block reads the list, and its cleanup reads it
+use { Channel } = std.concurrency
+
+mutable never = Channel<Boolean> { capacity = 1 }
+mutable ready = Channel<Boolean> { capacity = 1 }
+
+async function each = (...lists: Array<Integer>): Integer => {
+	watch {
+		let size = lists[1].length catch _ => -1
+		console.log("each {size}")
+		() => console.log("each cleanup {lists[0].length catch _ => -1}")
+	}
+	ready.trySend(true)
+	await never.receive()
+	lists.length
+}
+
+async function holder = (): Void => {
+	state first = [1]
+	state second = [1, 2]
+	console.log("got {await each(first, second)}")
+}
+
+let task = start holder()
+await ready.receive()
+task.cancel()
+await task catch _ => {}
+console.log("end")

@@ -1337,14 +1337,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				environment.into(),
 			],
 		)?;
-		// a `Subscription` used elsewhere: disposed here, freed at the program's end
-		let parent = self.parents().get(node.index()).copied();
-		let parent = parent
-			.filter(|&parent| parent != usize::MAX)
-			.map(NodeId::new);
-		if parent.is_some_and(|parent| {
-			matches!(self.view(parent), View::Block { statements } if statements.last() != Some(node))
-		}) {
+		// a statement frees it; a `Subscription` used is disposed here, freed at the end
+		if self.is_inner_statement(node) {
 			self.release_at_scope_end(node, observer);
 		} else if !self.is_module_statement(node) {
 			self.cleanups
@@ -1352,6 +1346,15 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				.push(super::ownership::Cleanup::Dispose(observer));
 		}
 		Ok(Val::new(Repr::Watch, observer))
+	}
+
+	/// Whether `node` is a statement of a block other than its last (which
+	/// may be the block's value): its value is unused.
+	fn is_inner_statement(&self, node: NodeId) -> bool {
+		let parent = self.parents().get(node.index()).copied();
+		parent.filter(|&parent| parent != usize::MAX).is_some_and(|parent| {
+			matches!(self.view(NodeId::new(parent)), View::Block { statements } if statements.last() != Some(node))
+		})
 	}
 
 	/// Whether no block, function or test lies between a `watch` and the

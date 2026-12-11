@@ -1,0 +1,66 @@
+-- CONC018: a computed temporary given to a kept started call for a parameter
+-- the task the call hands back may use: the started task's copy ends before
+-- that task (nobody owns it natively). A literal lives in the program, a
+-- loaded value is copied, a parameter the handed-back task doesn't use is the
+-- started task's own copy (started-temporary-conc018).
+type Point = { x: Integer, y: Integer }
+type Pair = { a: Integer, b: Integer }
+async function count = (point: Point): Integer => point.x + point.y
+async function length = (label: String?): Integer => (label ?? "none").length
+
+async function pass = (point: Point): Task<Integer> => {
+	await Task.yield()
+	start count(point)
+}
+
+async function both = (
+	used: Point, point: Point, label: String?, extra: Integer?,
+): Task<Integer> => {
+	await Task.yield()
+	console.log("{used.x} {point.x} {extra ?? 0}")
+	await Task.yield()
+	start length(label)
+}
+
+async function double = (value: Integer): Task<Integer> => {
+	await Task.yield()
+	start count(Point { x = value, y = value })
+}
+
+async function keyed = <Value>(_value: Value, point: Point): Task<Integer> => {
+	await Task.yield()
+	start count(point)
+}
+
+async function fill = (seed: Integer): Task<Task<Integer>> =>
+	start pass(Point { x = seed, y = 2 }) -- error CONC018
+
+async function run = (): Integer => {
+	mutable tasks: Array<Task<Task<Integer>>> = []
+	for index in 0..3 {
+		tasks.push(start pass(Point { x = index, y = 10 })) -- error CONC018
+	}
+	tasks.length
+}
+
+async function each = <Item, fields: DeepKeys<Item>>(item: Item, seed: Integer): Integer => {
+	mutable total = 0
+	@for key in fields {
+		let _outer = start keyed(item[key], Point { x = seed, y = 2 }) -- error TF011
+		total += 1
+	}
+	total
+}
+
+-- accepted: literals, places, loaded values, unused parameters
+async function accepted = (seed: Integer, label: String?): Integer => {
+	let place = Point { x = seed, y = 1 }
+	let _literal = start pass(Point { x = 1, y = 2 })
+	let _named = start pass(place)
+	let _unused = start both(place, Point { x = seed, y = 2 }, "b", seed + 1)
+	let _optional = start both(place, place, label, seed)
+	let _loaded = start double(seed + 1)
+	0
+}
+
+console.log(await each<Pair, { a, b }>(Pair { a = 1, b = 2 }, 40))

@@ -9,7 +9,7 @@ scratch=$repository/target/tmp/review-1/leftovers-greet
 rm -rf "$scratch"; mkdir -p "$scratch/farm/library" "$scratch/farm/application"
 printf 'export = {\n\tname = "farm"\n\tdevelop = { hotReload = false }\n}\n' > "$scratch/farm/package.fa"
 printf 'export function = (): String => "one"\n' > "$scratch/farm/library/greet.fa"
-printf 'use { sleep } = std.time\n\nexport async function = () => {\n\tmutable ticks = 0\n\twhile ticks < 3 or library.greet() == "one" {\n\t\tticks += 1\n\t\tconsole.log("{library.greet()} {ticks}")\n\t\tawait sleep(50)\n\t}\n}\n' > "$scratch/farm/application/main.fa"
+printf 'use { sleep } = std.time\n\nexport async function = () => {\n\tmutable ticks = 0\n\twhile ticks < 3 or (library.greet() == "one" and ticks < 2400) {\n\t\tticks += 1\n\t\tconsole.log("{library.greet()} {ticks}")\n\t\tawait sleep(50)\n\t}\n}\n' > "$scratch/farm/application/main.fa"
 cd "$scratch/farm"
 mkfifo "$scratch/pipe"
 head -c 1000000 < "$scratch/pipe" > "$scratch/log" &

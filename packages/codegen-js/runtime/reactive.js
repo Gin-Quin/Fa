@@ -209,19 +209,34 @@ export function faNotifyField(object, name) {
 // @fa-helper faTrack deps: faReactive
 /**
  * Records that the observer being computed read `source` (a source or a
- * derived node): nothing outside a derived value or a watch block, nor for
- * a missing source (a parameter of a reactive instance given a plain value).
- * A list source (`faListSource`) read whole: each of its items.
- * @param {{ version: number, observers: Set<any> | null, list?: boolean, items?: Map<unknown, any> | null } | null | undefined} source
+ * derived node) at `version`: nothing outside a derived value or a watch
+ * block, nor for a missing source (a parameter of a reactive instance given
+ * a plain value). A list source (`faListSource`) read whole: each of its
+ * items. A derived node its own run declared ends with that run: the
+ * observer reads what it read.
+ * @param {{ version: number, observers: Set<any> | null, list?: boolean, items?: Map<unknown, any> | null, owner?: unknown, sources?: any[], followed?: any[] | null } | null | undefined} source
+ * @param {number} [version]
  * @returns {void}
  */
-export function faTrack(source) {
+export function faTrack(source, version = source?.version) {
 	const observer = faReactive.observer;
 	if (observer === null || source == null) {
 		return;
 	}
 	if (source.list) {
-		source.items?.forEach(faTrack);
+		source.items?.forEach((item) => faTrack(item));
+		return;
+	}
+	if (source.owner === observer) {
+		// once per computation (a recomputation replaces `sources`)
+		if (source.followed === source.sources) {
+			return;
+		}
+		const read = /** @type {any[]} */ (source.sources);
+		source.followed = read;
+		for (let index = 0; index < read.length; index += 2) {
+			faTrack(read[index], read[index + 1]);
+		}
 		return;
 	}
 	const sources = observer.sources;
@@ -230,7 +245,7 @@ export function faTrack(source) {
 			return;
 		}
 	}
-	sources.push(source, source.version);
+	sources.push(source, version);
 	source.observers ??= new Set();
 	source.observers.add(observer);
 }
@@ -373,11 +388,12 @@ export function faOutdated(observer) {
 	return false;
 }
 
-// @fa-helper FaDerivedNode
+// @fa-helper FaDerivedNode deps: faReactive
 /**
  * A derived value: its computation, its cached value, whether it may be
- * stale, what it read last time (`[source, version, …]`), and its own
- * version and observers (it is the source of what reads it).
+ * stale, what it read last time (`[source, version, …]`), its own version
+ * and observers (it is the source of what reads it), and the observer
+ * being computed when it was declared (`faTrack`).
  */
 export class FaDerivedNode {
 	/**
@@ -400,6 +416,10 @@ export class FaDerivedNode {
 		this.observers = null;
 		/** @type {boolean} */
 		this.computing = false;
+		/** @type {FaObserver | null} */
+		this.owner = faReactive.observer;
+		/** @type {any[] | null} the `sources` its owner read (`faTrack`) */
+		this.followed = null;
 	}
 }
 

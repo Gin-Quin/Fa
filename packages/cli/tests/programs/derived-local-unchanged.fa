@@ -1,0 +1,19 @@
+-- A `derived` local of a `watch` block, and of a function a `watch` block calls, whose value a write leaves unchanged: the block reads what the value read, so it runs again (design/decisions.md, rule A1)
+state x = 1
+watch {
+	derived positive = x > 0
+	console.log("positive {positive}")
+}
+function isBig = (): Boolean => {
+	derived big = x > 100
+	big
+}
+watch { console.log("big {isBig()}") }
+x = 3
+await Task.yield()
+console.log("end")
+-- prints: positive true
+-- prints: big false
+-- prints: positive true
+-- prints: big false
+-- prints: end

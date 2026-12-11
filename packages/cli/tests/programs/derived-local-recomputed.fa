@@ -1,0 +1,13 @@
+-- A `watch` block reads its `derived` local, then writes what the value read: the block runs again (design/decisions.md, rule A1)
+state x = 1
+watch {
+	derived d = x * 2
+	let a = d
+	x = 5
+	console.log("d {d} a {a}")
+}
+await Task.yield()
+console.log("end")
+-- prints: d 10 a 2
+-- prints: d 10 a 10
+-- prints: end

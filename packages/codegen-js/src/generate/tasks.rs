@@ -1124,7 +1124,7 @@ impl Generator<'_> {
 				View::Await(_) => return "$task",
 				View::Declaration {
 					value: Some(value), ..
-				} if self.strip_groups(value) == child
+				} if value == child
 					&& (self.analysis.symbols.symbol_of_decl(parent))
 						.is_some_and(|symbol| !self.moving_reads().1.contains(&symbol)) =>
 				{

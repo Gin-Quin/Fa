@@ -7083,7 +7083,8 @@ FA_EXPORT int32_t fa_relate_delete(void *holder, int64_t direct, int64_t reverse
 }
 
 /// `holder.direct.clear()` of a many-to-many relation.
-FA_EXPORT void fa_relate_clear(void *holder, int64_t direct, int64_t reverse, int64_t direct_source, int64_t reverse_source) {
+FA_EXPORT void fa_relate_clear(void *holder, int64_t direct, int64_t reverse, int64_t direct_source,
+                               int64_t reverse_source) {
 	FaLinks *links = *(FaLinks **)side_of(holder, direct);
 	if (links == 0) {
 		return;
@@ -7106,7 +7107,8 @@ FA_EXPORT void fa_relate_clear(void *holder, int64_t direct, int64_t reverse, in
 /// side, 0 when it is a target. `owner` is the address of the owner field
 /// (kind 4), or null.
 FA_EXPORT void fa_unlink(void *element, int32_t kind, int32_t holder, int64_t direct,
-                         int64_t reverse, void **owner, int64_t direct_source, int64_t reverse_source) {
+                         int64_t reverse, void **owner, int64_t direct_source,
+                         int64_t reverse_source) {
 	if (holder) {
 		void *target = *side_of(element, direct);
 		if (kind == 2) {

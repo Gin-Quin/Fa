@@ -1,3 +1,2 @@
--- refused: E-CMP-1
 let value: "north" | "south" | Integer = "south"
 console.log(value is "south")

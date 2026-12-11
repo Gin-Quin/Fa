@@ -1,0 +1,43 @@
+-- file: main.foreign.fa
+-- A conditional used as an index's target, a `for` iterable, a `?.`
+-- target or an interpolation's part is the expression's own value: a
+-- unique place it chooses can't be copied into it, `MEM003`; a fresh value
+-- in each branch, or a copyable place, is used (design/decisions.md, "A
+-- conditional argument is the call's own value, never a place")
+type Holder = {
+	name: String
+	function destroy = (self) => console.log("destroy {self.name}")
+}
+function make = (name: String): Holder => Holder { name }
+function run = (flag: Boolean) throws IndexError => {
+	let first = [make("a")]
+	let second = [make("b")]
+	console.log("{(try (if flag { first } else { second })[0]).name}") -- error: MEM003, MEM003
+	for holder in if flag { first } else { second } { -- error: MEM003, MEM003
+		console.log(holder.name)
+	}
+	let maybe: Holder? = make("maybe")
+	let other: Holder? = none
+	console.log((if flag { maybe } else { other })?.name ?? "none") -- error: MEM003, MEM003
+	let kept = make("kept")
+	let spare = make("spare")
+	console.log("{if flag { kept } else { spare }}") -- error: MEM003, MEM003
+	console.log("{(try (if flag { [make("c")] } else { [make("d")] })[0]).name}")
+	for holder in if flag { [make("e")] } else { [make("f")] } {
+		console.log(holder.name)
+	}
+	console.log((if flag { make("g") } else { none })?.name ?? "none")
+	console.log("{if flag { make("h") } else { make("i") }}")
+	let names = ["n"]
+	let others = ["o"]
+	console.log(try (if flag { names } else { others })[0])
+	for name in if flag { names } else { others } {
+		console.log(name)
+	}
+	let text: String? = "t"
+	let absent: String? = none
+	console.log("{(if flag { text } else { absent })?.length ?? 0}")
+	console.log("{if flag { names } else { others }}")
+	console.log("{first.length} {second.length} {maybe?.name ?? ""} {kept.name} {spare.name}")
+}
+run(true) catch _ => console.log("caught")

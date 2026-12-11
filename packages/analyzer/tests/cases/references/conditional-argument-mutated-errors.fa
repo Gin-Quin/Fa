@@ -2,11 +2,20 @@
 -- place: under a parameter the callee changes, each of its results that is
 -- a literal or a place is `EF012` (the change would be lost), and it changes
 -- no place of the caller (no `EFF001`, `EFF007`); a call's result is not
--- judged (design/decisions.md, "A conditional argument is the call's own
--- value, never a place")
+-- judged unless it is a reference. A member or an item of a conditional is
+-- read from its value, judged the same. A conditional receiver of a
+-- method that changes it, built-in or declared, is judged the same
+-- (design/decisions.md, "A conditional argument is the call's own value,
+-- never a place")
 mutable local = ["a", "b"]
 mutable other = ["x"]
 let fixed = ["y"]
+type Counter = {
+	count: Integer
+	function bump = (self) mutates self => self.count += 1
+}
+mutable first = Counter { count = 0 }
+mutable second = Counter { count = 10 }
 function grow = (list: Array<String>) mutates list => list.push("c")
 function growAll = (...lists: Array<String>) mutates lists => {
 	for list in lists {
@@ -14,6 +23,20 @@ function growAll = (...lists: Array<String>) mutates lists => {
 	}
 }
 function make = (): Array<String> => ["m"]
+type Box = { items: Array<String> }
+mutable boxes = [Box { items = ["a"] }]
+mutable lists = [["a"]]
+function pick = (boxes: Array<Box>): Box in boxes throws IndexError => try boxes[0]
+function growBox = (box: Box) mutates box => box.items.push("c")
+function nested = (flag: Boolean) throws IndexError => {
+	grow((if flag { try pick(boxes) } else { Box { items = [] } }).items) -- error: EF012, EF012
+	grow(try (if flag { lists } else { [["n"]] })[0]) -- error: EF012, EF012
+	growBox(if flag { try pick(boxes) } else { Box { items = [] } }) -- error: EF012, EF012
+	grow((if flag { Box { items = [] } } else { Box { items = ["b"] } }).items) -- error: EF012, EF012
+	grow((if flag { make() } else { make() }))
+	mutable chosen = try boxes[0]
+	grow(chosen.items)
+}
 function run = (flag: Boolean, maybe: Array<String>?) => {
 	grow(if flag { local } else { other }) -- error: EF012, EF012
 	grow(if flag { fixed } else { make() }) -- error: EF012
@@ -22,6 +45,10 @@ function run = (flag: Boolean, maybe: Array<String>?) => {
 	grow(if flag { make() } else { make() })
 	mutable mine = ["q"]
 	growAll(mine, if flag { other } else { make() }) -- error: EF012
-	console.log("{mine.length}")
+	(if flag { local } else { other }).push("c") -- error: EF012, EF012
+	(if flag { first } else { second }).bump() -- error: EF012, EF012
+	(if flag { make() } else { make() }).push("c")
+	console.log("{mine.length} {(if flag { local } else { other }).length}")
 }
 run(true, none)
+nested(true) catch _ => {}

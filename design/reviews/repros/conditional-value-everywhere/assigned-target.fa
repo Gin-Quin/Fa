@@ -1,0 +1,11 @@
+-- An assignment through a conditional target: accepted by `fa check`, Bun
+-- changes the chosen place (`5 10`), native refuses it at compilation
+-- ("this place is not supported by the native backend yet")
+type Counter = { count: Integer }
+mutable first = Counter { count = 0 }
+mutable second = Counter { count = 10 }
+function run = (flag: Boolean) mutates first, second => {
+	(if flag { first } else { second }).count = 5
+	console.log("{first.count} {second.count}")
+}
+run(true)

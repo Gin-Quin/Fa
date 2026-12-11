@@ -355,6 +355,7 @@ impl Walker<'_> {
 		}
 		// the container is held until its element is read (references.rs)
 		let target_ty = self.check(target, None);
+		self.refuse_unique_copies(target);
 		let key = self.map_key(target_ty);
 		let index_ty = self.check(index, Some(key.unwrap_or(TypeId::INTEGER)));
 		if let Some(key) = key {

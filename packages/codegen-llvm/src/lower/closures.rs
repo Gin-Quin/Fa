@@ -1258,7 +1258,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		}
 		let closure = Val::new(Repr::Function(from), closure);
 		let result =
-			self.call_closure_lending(closure, from, &arguments, &places, &write_backs, node)?;
+			self.call_closure_lending(closure, from, &arguments, &places, &write_backs, &[], node)?;
 		self.build_return(result, node)?;
 		self.cleanups.borrow_mut().clear();
 		self.end_coroutine()?;
@@ -1479,7 +1479,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		}
 		arguments.extend_from_slice(after);
 		let result = self.with_destination(node, destination, |this| {
-			this.call_closure_lending(callback, ty, &arguments, &places, &[], node)
+			this.call_closure_lending(callback, ty, &arguments, &places, &[], &[], node)
 		})?;
 		self.end_scope(mark, Some(result))?;
 		Ok(result)
@@ -1539,7 +1539,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		arguments: &[Val<'ctx>],
 		node: NodeId,
 	) -> Result<Val<'ctx>, Error> {
-		self.call_closure_lending(closure, ty, arguments, &[], &[], node)
+		self.call_closure_lending(closure, ty, arguments, &[], &[], &[], node)
 	}
 
 	/// One step of a collection's `reduce`: `call` calls the callback with
@@ -1568,6 +1568,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	/// An argument of a call through a value of the function type `ty`,
 	/// converted to its parameter's representation: lent to a union
 	/// parameter that borrows it (`lend_box`), as a direct call does.
+	/// `node` is the argument's node, where its union member is recorded.
 	pub(crate) fn function_value_argument(
 		&self,
 		ty: TypeId,
@@ -1589,7 +1590,9 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	}
 
 	/// `call_closure` where some arguments are places (`places`, by
-	/// position) that a borrowed parameter may see directly, and views to write back.
+	/// position) that a borrowed parameter may see directly, and views to
+	/// write back; `nodes` are the arguments' nodes, if written (else `node`).
+	#[allow(clippy::too_many_arguments)]
 	pub(crate) fn call_closure_lending(
 		&mut self,
 		closure: Val<'ctx>,
@@ -1597,6 +1600,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		arguments: &[Val<'ctx>],
 		places: &[Option<PointerValue<'ctx>>],
 		write_backs: &[WriteBack<'ctx>],
+		nodes: &[NodeId],
 		node: NodeId,
 	) -> Result<Val<'ctx>, Error> {
 		// a value of a generic function type: its instance for the call (`generic_values.rs`)
@@ -1611,7 +1615,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		};
 		// a value of an `async` function type (tasks.rs)
 		if let Some(value) =
-			self.async_value_call(closure, ty, arguments, places, write_backs, node)?
+			self.async_value_call(closure, ty, arguments, places, write_backs, nodes, node)?
 		{
 			return Ok(value);
 		}
@@ -1634,13 +1638,14 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		// may itself be inside a conditional callback branch.
 		let mark = self.mark();
 		for (position, (repr, argument)) in params.iter().zip(arguments).enumerate() {
+			let at = nodes.get(position).copied().unwrap_or(node);
 			if self.signature_borrows(ty, position, *repr) {
 				// a borrowed parameter: the place itself, or the value in a
 				// slot of the caller for the call
 				let pointer = match places.get(position).copied().flatten() {
 					Some(pointer) => pointer,
 					None => {
-						let argument = self.convert(*argument, *repr, node.index())?;
+						let argument = self.convert(*argument, *repr, at.index())?;
 						let slot = self.alloca(*repr, "argument")?;
 						self.builder
 							.build_store(slot.pointer, argument.value.expect("an argument"))?;
@@ -1650,7 +1655,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				lowered.push(pointer.into());
 				continue;
 			}
-			let argument = self.function_value_argument(ty, position, *argument, *repr, node)?;
+			let argument = self.function_value_argument(ty, position, *argument, *repr, at)?;
 			lowered.push(argument.value.expect("an argument").into());
 		}
 		let return_slot = if self.uses_return_slot(ret) {

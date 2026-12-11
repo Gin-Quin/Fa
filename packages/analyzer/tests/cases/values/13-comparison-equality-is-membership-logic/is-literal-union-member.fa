@@ -1,0 +1,9 @@
+-- brief: `is` with a literal is checked as a `when` literal pattern: a member
+-- of the union can hold `"south"`, so `is` and `==` are accepted, at run time
+-- and at compile time
+function tests = (value: "north" | "south" | Integer, flag: "north" | "south" | Boolean): String
+=> "{value is "south"} {value == "south"} {value is "north"} {flag is "south"} {flag == "north"}"
+console.log(tests("south", "north"), tests(3, true))
+console.log(@tests("south", "north"))
+-- prints: true true false false true false false false false false
+-- prints: true true false false true

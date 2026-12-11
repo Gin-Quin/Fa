@@ -1,7 +1,8 @@
 -- a resource is taken only from a place its taker owns: what a call returns
 -- `in rows` and an element of a collection are refused, and so is an owned
 -- place reached through a value (an optional chain, a conditional target),
--- in a `let` as in the item of a literal, and a module-level value
+-- in a `let` as in the item of a literal, and a module-level value (a
+-- conditional target is a copy of the place it chose, `MEM003` too)
 -- file: main.fa
 type Holder = { handle: Handle }
 function first = (rows: Array<Handle>): Handle in rows throws IndexError => try rows[0]
@@ -17,7 +18,7 @@ function optionalChain = () => {
 }
 function conditionalTarget = (flag: Boolean) => {
 	let holder = Holder { handle = Handle { descriptor = 4 } }
-	let other = (if flag { holder } else { Holder { handle = Handle { descriptor = 5 } } }).handle -- error: MEM002
+	let other = (if flag { holder } else { Holder { handle = Handle { descriptor = 5 } } }).handle -- error: MEM003, MEM002
 	console.log(other.descriptor)
 }
 function element = () => {

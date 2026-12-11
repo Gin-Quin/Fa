@@ -1,0 +1,13 @@
+-- refused: EF012
+-- claim: an item of a conditional given to a mutated parameter is a place on Bun, a copy natively
+mutable local = [["a", "b"]]
+mutable other = [["x"]]
+function grow = (list: Array<String>) mutates list => list.push("c")
+function run = (flag: Boolean) throws IndexError mutates local, other => {
+	grow(try (if flag { local } else { other })[0])
+	let a = try local[0]
+	let b = try other[0]
+	console.log("{a.length} {b.length}")
+}
+run(true) catch _ => console.log("failed")
+run(false) catch _ => console.log("failed")

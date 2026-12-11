@@ -1,0 +1,25 @@
+-- refused: MEM003
+-- Uses of a conditional of unique places (an index, a `for` iterable, a `?.`
+-- target, an interpolation): natively each destroyed the chosen place once
+-- more, Bun once; refused on each line since conditional-remaining-forms.
+type Holder = {
+	name: String
+	function destroy = (self) => console.log("destroy {self.name}")
+}
+function run = (flag: Boolean) throws IndexError => {
+	let first = [Holder { name = "a" }]
+	let second = [Holder { name = "b" }]
+	console.log("index {(try (if flag { first } else { second })[0]).name}")
+	for holder in if flag { first } else { second } {
+		console.log("item {holder.name}")
+	}
+	let maybe: Holder? = Holder { name = "maybe" }
+	let other: Holder? = none
+	console.log("optional {(if flag { maybe } else { other })?.name ?? "none"}")
+	let kept = Holder { name = "kept" }
+	let spare = Holder { name = "spare" }
+	console.log("text {if flag { kept } else { spare }}")
+	console.log("end run")
+}
+run(true) catch _ => console.log("caught")
+console.log("end")

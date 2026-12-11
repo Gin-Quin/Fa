@@ -1,0 +1,9 @@
+-- `is 5` on an `Int32 | String` holding 5: true at compile time and on Bun, false natively and on wasm (pre-existing)
+function isFive = (value: Int32 | String): Boolean => value is 5
+function whenFive = (value: Int32 | String): Boolean => when value is {
+	5 => true
+	else => false
+}
+function equalsFive = (value: Int32 | String): Boolean => value == 5
+console.log(isFive(5), whenFive(5), equalsFive(5))
+-- prints: true true true

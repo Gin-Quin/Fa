@@ -1,0 +1,4 @@
+-- error: E-WHEN-3
+-- brief: ⇒ E-WHEN-3: no member of `String | Integer` holds a `Float`
+let value: String | Integer = 1
+console.log(value is 1.5)

@@ -23,7 +23,7 @@ use std::sync::Arc;
 use rustc_hash::FxHashSet;
 use smallvec::SmallVec;
 
-use crate::analysis::{Argument, Callee, ExternCall, ForeignArg};
+use crate::analysis::{Argument, ExternCall, ForeignArg};
 use crate::check::Walker;
 use crate::diagnostics::codes::advanced::{
 	FFI001, FFI002, FFI003, FFI005, FFI006, FFI008, FFI009, FFI010, FFI011, FFI015, MEM002, MEM003,
@@ -1061,33 +1061,37 @@ impl Walker<'_> {
 		}
 	}
 
-	/// A conditional, a block or a loop given to a function's parameter that
-	/// borrows (not one of the `given` it owns) is the call's own value, a
-	/// copy of each place it results in (a call's reference included):
-	/// `MEM003` for one that can't be copied.
-	pub(crate) fn refuse_borrowed_unique_copies(&mut self, call: NodeId, given: &[NodeId]) {
-		let Some(info) = (self.a.calls.get(&call))
-			.filter(|info| matches!(info.callee, Callee::Function(_) | Callee::Value))
-			.cloned()
-		else {
+	/// A conditional, a block or a loop given to a parameter that borrows
+	/// (not one its callee owns, `CallInfo::owned`) is the call's own value.
+	pub(crate) fn refuse_borrowed_unique_copies(&mut self, call: NodeId) {
+		let Some(info) = self.a.calls.get(&call).cloned() else {
 			return;
 		};
-		for argument in &info.arguments {
+		for (position, argument) in info.arguments.iter().enumerate() {
 			let values = match argument {
+				_ if info.owns(position) => continue,
 				Argument::Given(value) => std::slice::from_ref(value),
 				Argument::Variadic(values) => values.as_slice(),
 				_ => continue,
 			};
-			for &value in values.iter().filter(|value| !given.contains(value)) {
-				for result in self.value_argument_results(value).unwrap_or_default() {
-					if !self.places_of(result).is_empty()
-						&& self.copies_unique(result, self.a.type_of(result))
-						&& self.reported_once.insert((result, MEM003.id))
-					{
-						let message = "this value can't be copied, and a conditional given as an argument is a copy of the place it chose: call the function in each branch, or choose the place with `mutable use` and `reuse`";
-						self.report_flow(self.diagnostic(&MEM003, result, message));
-					}
-				}
+			for &value in values {
+				self.refuse_unique_copies(value);
+			}
+		}
+	}
+
+	/// A conditional, a block or a loop used as a value (an argument lent, a
+	/// receiver, a member's or an index's target, a `for` iterable, an
+	/// interpolation's part) is a copy of each place it results in (a
+	/// call's reference included): `MEM003` for one that can't be copied.
+	pub(crate) fn refuse_unique_copies(&mut self, value: NodeId) {
+		for result in self.value_argument_results(value).unwrap_or_default() {
+			if !self.places_of(result).is_empty()
+				&& self.copies_unique(result, self.a.type_of(result))
+				&& self.reported_once.insert((result, MEM003.id))
+			{
+				let message = "this value can't be copied, and a conditional (`if`, `when`, `??`, `catch`) used as a value (an argument, a receiver, a target, an iterable, an interpolation) is a copy of the place it chose: use it in each branch, or choose the place with `mutable use` and `reuse`";
+				self.report_flow(self.diagnostic(&MEM003, result, message));
 			}
 		}
 	}

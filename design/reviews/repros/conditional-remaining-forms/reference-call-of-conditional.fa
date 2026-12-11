@@ -1,0 +1,16 @@
+-- A call returning a reference into a conditional argument, given to a
+-- mutated parameter: the conditional is the call's own value (a copy), so
+-- the change would be lost, yet it is accepted (no EF012)
+type Box = { items: Array<String> }
+mutable boxes = [Box { items = ["a"] }]
+mutable others = [Box { items = ["o"] }]
+function growBox = (box: Box) mutates box => box.items.push("c")
+function pick = (boxes: Array<Box>): Box in boxes throws IndexError => try boxes[0]
+function run = (flag: Boolean) throws IndexError mutates boxes, others => {
+	growBox(try pick(if flag { boxes } else { others }))
+	let first = try boxes[0]
+	let second = try others[0]
+	console.log("{first.items.length} {second.items.length}")
+}
+run(true) catch _ => console.log("failed")
+run(false) catch _ => console.log("failed")

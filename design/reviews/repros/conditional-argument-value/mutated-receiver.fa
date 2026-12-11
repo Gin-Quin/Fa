@@ -1,3 +1,4 @@
+-- refused: EF012
 -- A conditional as the receiver of a method that changes it
 mutable local = ["a", "b"]
 mutable other = ["x"]

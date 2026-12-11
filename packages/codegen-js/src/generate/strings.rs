@@ -9,7 +9,7 @@
 //! a space.
 
 use fa_analyzer::analysis::{Argument, NodeFlags};
-use fa_analyzer::ids::{NodeId, TypeId};
+use fa_analyzer::ids::{ListId, NodeId, TypeId};
 use fa_analyzer::lower::index::IndexAccess;
 use fa_analyzer::syntax::{TemplatePart, TemplateParts, View};
 use fa_analyzer::types::{CollKind, FloatBits, TypeKind};
@@ -180,27 +180,19 @@ impl Generator<'_> {
 	/// at the top level, unlike nested) or a union holding one (and no
 	/// enumeration).
 	pub(crate) fn top_level_formatter(&mut self, ty: TypeId) -> Option<String> {
-		if self.kind(ty) == Kind::Text {
-			return None;
+		match self.types.kind(ty) {
+			_ if self.kind(ty) == Kind::Text => None,
+			TypeKind::Union(list) if self.holds_text(ty) => {
+				self.enumeration_formatter(list, "faFormat")
+			}
+			_ => self.formatter(ty),
 		}
-		if !self.holds_text(ty) {
-			return self.formatter(ty);
-		}
-		let TypeKind::Union(list) = self.types.kind(ty) else {
-			return None;
-		};
-		let helper = self.helper("faFormat");
-		self.enumeration_formatter(list, helper)
 	}
 
 	/// The formatter of a union with an enumeration member: a number is that
 	/// enumeration's member (one member per run-time kind, `TY040`), another
 	/// value prints with `fallback`; `None` without an enumeration member.
-	fn enumeration_formatter(
-		&mut self,
-		list: fa_analyzer::ids::ListId,
-		fallback: &str,
-	) -> Option<String> {
+	fn enumeration_formatter(&mut self, list: ListId, fallback: &'static str) -> Option<String> {
 		let nominal = self.types.list_items(list).iter().find_map(|&member| {
 			match self.types.kind(member) {
 				TypeKind::Enum(nominal, _) | TypeKind::EnumMember(nominal, _) => Some(nominal),
@@ -208,6 +200,7 @@ impl Generator<'_> {
 			}
 		})?;
 		let names = self.enum_names(nominal);
+		let fallback = self.helper(fallback);
 		let code = format!(
 			"($value) => typeof $value === \"number\" ? {names}[$value] : {fallback}($value)"
 		);
@@ -347,11 +340,9 @@ impl Generator<'_> {
 	}
 
 	/// The formatter of a union ([`Generator::formatter_code`]): of an
-	/// optional, or of members that print alike; `None` for another.
-	fn union_formatter(
-		&mut self,
-		list: fa_analyzer::ids::ListId,
-	) -> Option<Result<String, String>> {
+	/// optional, of members that print alike, or of an enumeration member
+	/// and others; `None` for another.
+	fn union_formatter(&mut self, list: ListId) -> Option<Result<String, String>> {
 		let members: Vec<TypeId> = self.types.list_items(list).to_vec();
 		let optional = members.contains(&TypeId::NONE);
 		let values: Vec<TypeId> = members
@@ -376,10 +367,7 @@ impl Generator<'_> {
 				let code = format!("($value) => {helper}($value, $value.map(() => {nested}))");
 				self.constant("format", code)
 			}
-			_ => {
-				let nested = self.helper("faFormatNested");
-				return self.enumeration_formatter(list, nested).map(Ok);
-			}
+			_ => return self.enumeration_formatter(list, "faFormatNested").map(Ok),
 		};
 		if !optional {
 			return Some(Ok(inner));

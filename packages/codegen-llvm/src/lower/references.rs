@@ -17,6 +17,7 @@
 
 use fa_analyzer::analysis::Argument;
 use fa_analyzer::ids::{NodeId, PathId, SymbolId, TypeId};
+use fa_analyzer::lower::copies::whole_result_inputs;
 use fa_analyzer::symbols::{Resolution, SymbolKind};
 use fa_analyzer::syntax::View;
 use fa_analyzer::types::{CollKind, PathRoot, PathStep, TypeKind};
@@ -222,39 +223,16 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		self.prepare_reference_values(roots.into_iter().collect());
 	}
 
-	#[expect(deprecated, reason = "raw: 4")]
 	fn prepare_reference_values(&mut self, roots: Vec<NodeId>) {
 		let mut pending = roots;
 		let mut values = rustc_hash::FxHashSet::default();
 		while let Some(node) = pending.pop() {
 			values.insert(node);
-			match self.view(node) {
-				View::Group(inner) | View::Try(inner) | View::Do(inner) => pending.push(inner),
-				View::Block { statements } => pending.extend(statements.last()),
-				View::If {
-					then_body,
-					else_body,
-					..
-				} => {
-					pending.push(then_body);
-					pending.extend(else_body);
-				}
-				View::When { arms, .. } => pending.extend(arms.iter().map(|arm| arm.value)),
-				View::Loop { .. } => pending.extend(
-					self.analysis
-						.loop_results
-						.get(&node)
-						.into_iter()
-						.flatten()
-						.copied(),
-				),
-				View::Catch {
-					expression,
-					handler,
-					..
-				} => pending.extend([expression, handler]),
-				_ => {}
-			}
+			pending.extend(
+				whole_result_inputs(self.tree, self.analysis, node)
+					.into_iter()
+					.flatten(),
+			);
 		}
 		self.frame_mut().reference_returns.extend(values);
 	}
@@ -423,17 +401,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	/// Structured reference values merge addresses, rather than loaded data.
 	pub(super) fn reference_control(&self, node: NodeId) -> bool {
 		self.frame().reference_returns.contains(&node)
-			&& matches!(
-				self.view(node),
-				View::Group(_)
-					| View::Try(_)
-					| View::Do(_)
-					| View::Block { .. }
-					| View::If { .. }
-					| View::When { .. }
-					| View::Catch { .. }
-					| View::Loop { .. }
-			)
+			&& whole_result_inputs(self.tree, self.analysis, node).is_some()
 	}
 
 	/// Materialize a borrowed call for an ordinary read; `use` takes the

@@ -110,6 +110,30 @@ pub fn result_inputs(
 	})
 }
 
+/// [`result_inputs`] without a `??`'s operands: a `??` results in the
+/// payload of one, not in the operand itself (native's returned locals and
+/// references).
+pub fn whole_result_inputs(
+	tree: &TypedSyntaxTree,
+	analysis: &Analysis,
+	node: NodeId,
+) -> Option<Vec<NodeId>> {
+	if matches!(syntax::view(tree, node), View::Fallback { .. }) {
+		return None;
+	}
+	result_inputs(tree, analysis, node)
+}
+
+/// Whether a value, its groups and `try` stripped (a `try` of a place is
+/// the place), is a conditional, a block, a loop or `do`: a value of its
+/// own, never a place a call is lent.
+pub fn is_value_form(tree: &TypedSyntaxTree, analysis: &Analysis, mut node: NodeId) -> bool {
+	while let View::Group(inner) | View::Try(inner) = syntax::view(tree, node) {
+		node = inner;
+	}
+	result_inputs(tree, analysis, node).is_some()
+}
+
 /// The root of the place a value may be read from: [`root`] of a name,
 /// the place of the target of an access, an index or an optional access,
 /// or for a conditional value, the place of one of its branches (a loop's

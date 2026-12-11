@@ -1,6 +1,7 @@
 //! Caller-owned result slots. Coroutine promises keep their separate ABI.
 
 use fa_analyzer::ids::{NodeId, SymbolId};
+use fa_analyzer::lower::copies::whole_result_inputs;
 use fa_analyzer::symbols::Resolution;
 use fa_analyzer::syntax::View;
 use inkwell::attributes::{Attribute, AttributeLoc};
@@ -33,24 +34,15 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	fn return_value_leaves(&self, root: NodeId, leaves: &mut Vec<NodeId>) {
 		let mut pending = vec![root];
 		while let Some(node) = pending.pop() {
-			match self.view(node) {
-				View::Group(inner) | View::Try(inner) | View::Do(inner) => pending.push(inner),
-				View::Block { statements } => {
-					if let Some(last) = statements.iter().last() {
-						pending.push(last);
-					}
-				}
-				View::If {
-					then_body,
-					else_body: Some(other),
-					..
-				} => pending.extend([then_body, other]),
-				View::When { arms, .. } => pending.extend(arms.iter().map(|arm| arm.value)),
-				View::Return(_) | View::Throw(_) => {}
-				_ if self
-					.node_repr(node)
-					.is_ok_and(|repr| matches!(repr, Repr::Void | Repr::Never)) => {}
-				_ => leaves.push(node),
+			if self
+				.node_repr(node)
+				.is_ok_and(|repr| matches!(repr, Repr::Void | Repr::Never))
+			{
+				continue;
+			}
+			match whole_result_inputs(self.tree, self.analysis, node) {
+				Some(results) => pending.extend(results),
+				None => leaves.push(node),
 			}
 		}
 	}

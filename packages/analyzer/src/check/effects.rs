@@ -3637,13 +3637,11 @@ impl Walker<'_> {
 	/// block, a loop, `do`: a value the call owns, never lent), at any depth;
 	/// `None` for any other argument (a `try` of a place is the place).
 	pub(crate) fn value_argument_results(&mut self, argument: NodeId) -> Option<Vec<NodeId>> {
-		let argument = self.strip_groups(argument);
-		if matches!(self.view(argument), View::Try(_))
-			|| crate::lower::copies::result_inputs(&self.tree, &self.a, argument).is_none()
-		{
+		if !crate::lower::copies::is_value_form(&self.tree, &self.a, argument) {
 			return None;
 		}
 		let mut results = Vec::new();
+		let argument = self.strip_groups(argument);
 		self.for_each_stored_result(argument, |_, result| results.push(result));
 		Some(results)
 	}

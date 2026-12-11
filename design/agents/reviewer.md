@@ -12,6 +12,10 @@ An engineer launched you to review its finished work on a branch of the Fa repos
 
 Review rounds must not grow a branch: the code stays the least that solves the problem the task file states. In every round, measure the non-test lines the branch adds and removes (the engineer's count, `git diff -w --numstat` in `engineer.md`, tests excluded; code moved is named apart) against the task's size limit, and **read the commits that answered your previous findings first**. When a fix added more code than its finding deserves (a new mechanism, a list of cases, a second path beside an existing one, a branch now over its size limit because of review fixes), report it as **major, caused by the branch**: ask the engineer to **revert that fix** and solve the finding in a cleaner, smaller way (a general rule in the existing mechanism, a refusal with a clear diagnostic where the language allows one, or the finding recorded in `design/todo.md` when it is pre-existing and its fix belongs to another task). Your own fix suggestions follow the same rule: propose the smallest change, never a new mechanism for one case.
 
+## The task's area (cleanup audit 2026-12-11c, G22)
+
+The prompt quotes the task's "Your area" line. A finding whose fix lies outside that area (another crate, an engine the task leaves alone, a function another running task rewrites) is recorded as a follow-up for `design/todo.md`, not asked as a fix: the orchestrator orders the tasks that meet there.
+
 ## Method
 
 1. Read the task file (what was asked and decided), the engineer's report, and the specification concerned (`documentation/`, with the `:::implementation` sections).

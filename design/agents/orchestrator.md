@@ -47,6 +47,7 @@ No silent model substitution. GPT Sol is sometimes stopped by its provider's fil
 
 - **Never `paseo run --new-workspace`** (it creates a project in the owner's app). A sub-agent that needs no folder of its own (an architect) is a plain `paseo run` with no workspace option: it joins your workspace.
 - Launch prompt: the role ("You are an engineer on Fa"), "read `design/agents/<role>.md` first", the task file, the folder and branch, the closing rule (last line `FINAL pass <commit>` or `FINAL blocked <commit>`).
+- **Before each launch and after each landing, run `/home/castor/fa-lead/bin/overlap.py`** (about a second, writes nowhere; cleanup audit 2026-12-11c, G21): it lists the source files two benches change and those a bench changes that the integration branch changed since its base. Such a file goes to that bench's engineer at once (merge the integration branch, one review round), while its reviewer is alive, rather than to your hands at the landing. **A task that replaces the readers of a fact across files** is launched when no open task's area holds a reader of that fact, or lands before them (G22).
 - **An idle engineer whose last message says it waits for its own background command is resumed by Paseo when that command ends: don't nudge it.** Wake only on events: each waiter wakes you once.
 - Steering a running agent: `paseo send <id> --behavior steer --no-wait "<message>"`; a queued message waits for the turn to end.
 

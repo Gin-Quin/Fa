@@ -898,3 +898,9 @@ Validated on `integrate/bk` (`fa123fe2`) in the spare bench, the test steps unde
 - **A conditional argument is the call's own value** (conditional-argument-value; decided by Fable): `EF012` under a parameter the callee changes, with no effect on the caller's places; `MEM003` for a unique place result under a borrowing parameter; JavaScript no longer lends a unique value through a conditional. +99 −23.
 
 Validated on `integrate/bl` (`d6333873`) in the spare bench, the test steps under the lock: 1,687 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green (09:24 to 09:33).
+
+## 2026-12-11, morning — Wave L: `integrate/bm` (one landing)
+
+- **On JavaScript, a narrowing copy is the copy** (js-narrowing-copy-once; `type-conversion.md` decides, native was right): a wider object stored as a narrower type, or as a narrower union member, keeps only that type's fields; JavaScript no longer copies it again with the source's type (`y = none` printed through a union). +28 −17.
+
+Validated on `integrate/bm` (`6e4877ef`) in the spare bench, the test steps under the lock: 1,687 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green (09:33 to 09:41).

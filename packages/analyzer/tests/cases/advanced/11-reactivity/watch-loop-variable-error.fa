@@ -3,13 +3,15 @@
 -- change before the block runs again. Message: "`list` is a reference into
 -- `lists`, which other code can change before this `watch` block runs: a
 -- `watch` block can't use it. Get it inside the block instead: walk `lists`
--- with `for`".
+-- with `for`". A local function reading it, called by the block, can't either.
 async function exercise = (): Void => {
 	state lists = [[0], [0]]
 	for list in lists {
 		watch {
 			console.log("length {list.length}") -- error: REF023
 		}
+		function show = () => console.log("shown {list.length}")
+		watch { show() } -- error: REF023
 		await Task.yield()
 		list.push(1)
 		await Task.yield()

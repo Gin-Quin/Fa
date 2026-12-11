@@ -1,0 +1,12 @@
+-- refused: REF013
+-- `mover` is awaited, yet `moved` still counts as changed by it, because it stored a task there
+use { sleep } = std.time
+mutable moved: Array<Task<String>> = []
+async function work = (name: String): String => name
+async function moving = () mutates moved => {
+	await sleep(1)
+	moved.push(start work("x"))
+}
+let mover = start moving()
+await mover
+console.log(moved.length)

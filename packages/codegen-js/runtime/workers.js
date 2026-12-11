@@ -154,7 +154,6 @@ export function faRevive(value, depth = 0) {
 /** A worker: its thread, and the calls sent to it that haven't answered. */
 export class FaWorker {
 	static faHandle = "Worker";
-
 	/**
 	 * Starts the thread of a worker.
 	 * @param {any} state the worker's state (copied to its thread)
@@ -531,7 +530,6 @@ export function faWorkerServe(init) {
 /** A worker pool: its workers, the free ones, and the works waiting for one. */
 export class FaWorkerPool {
 	static faHandle = "WorkerPool";
-
 	/**
 	 * @param {number} count
 	 * @param {any} state copied into each worker

@@ -118,7 +118,6 @@ export class FaSocketWaits {
 /** A `TcpStream`: a connected socket and the bytes received, not read yet. */
 export class FaTcpStream {
 	static faHandle = "TcpStream";
-
 	/**
 	 * @param {any} socket a `net.Socket`
 	 * @param {boolean} connected whether it is connected already (accepted)
@@ -174,7 +173,6 @@ export class FaTcpStream {
 /** A `TcpListener`: a listening socket and the connections not accepted yet. */
 export class FaTcpListener {
 	static faHandle = "TcpListener";
-
 	/**
 	 * `TcpListener { host, port }`: listens at once.
 	 * @param {string} host

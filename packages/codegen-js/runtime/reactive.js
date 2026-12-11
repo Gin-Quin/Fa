@@ -425,7 +425,6 @@ export function faRead(node) {
  */
 export class FaWatchNode {
 	static faHandle = "Subscription";
-
 	/**
 	 * @param {() => unknown} run
 	 * @param {number} sequence

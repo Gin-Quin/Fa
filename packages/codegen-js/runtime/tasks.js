@@ -165,7 +165,6 @@ export async function faCoop(task) {
  */
 export class FaTask {
 	static faHandle = "Task";
-
 	/** @param {FaTask | null} parent the task owning it */
 	constructor(parent) {
 		/** @type {number} 0: running or waiting, 1: done, 2: cancelled */

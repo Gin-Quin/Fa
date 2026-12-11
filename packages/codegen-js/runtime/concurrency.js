@@ -78,7 +78,6 @@ export function faNeedSharedMemory(what) {
  */
 export class FaAtomic {
 	static faHandle = "Atomic";
-
 	get [faSharedHandle]() {
 		return true;
 	}
@@ -205,7 +204,6 @@ export class FaAtomic {
  */
 export class FaGuard {
 	static faHandle = "Guard";
-
 	/** @param {{ value: any, locked: boolean }} mutex */
 	constructor(mutex) {
 		/** @type {{ value: any, locked: boolean } | null} */
@@ -231,7 +229,6 @@ export class FaGuard {
  */
 export class FaMutex {
 	static faHandle = "Mutex";
-
 	get [faSharedHandle]() {
 		return true;
 	}
@@ -371,7 +368,6 @@ export function faUnlock(guard) {
  */
 export class FaChannel {
 	static faHandle = "Channel";
-
 	get [faSharedHandle]() {
 		return true;
 	}

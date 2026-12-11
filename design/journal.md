@@ -845,3 +845,12 @@ Validated on `integrate/bd` (`b483f177`) in the spare bench, the test steps unde
 - **A parameter whose tasks leave where its caller can't see is kept** (task-kept-parameter, decided by Fable): `Parameter::keeps_task`; a task given to it over a local is `CONC018` (an unsound acceptance; natively a use after free).
 
 Validated on `integrate/be` (`551a1f1f`) in the spare bench, the test steps under the lock: 1,685 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green (06:37 to 06:46).
+
+## 2026-12-11, morning — Wave L: `integrate/bf` (four landings, one decision by Fable, the cleanup audit 2026-12-11b)
+
+- **An argument is moved only into a parameter that owns it** (owned-argument-borrowed-parameter): the analyzer's surviving disjunct went and JavaScript's `moved_locals` reads the analyzer's moves; an owned value lent to a borrowing parameter is destroyed by its owner on Bun too.
+- **On JavaScript, a task moved on some paths only is cancelled on the others** (js-task-one-path-move), with the drop flag resources already had (+65 −65).
+- **A loop variable over a reactive array holds its element's source, on every engine** (loop-element-source and native-loop-element-source, landed together; decided by Fable): a write through it notifies its element; the child source is made at the write.
+- The cleanup audit 2026-12-11b (records; proposals A15, A14, T1, A16, P1, A17 in §0; G19 and R2 done by the lead). Decided by Fable (A15): the function type says who owns a parameter, the call records it per argument (`CallInfo::owned`).
+
+Validated on `integrate/bf` (`1ba66ad1`) in the spare bench, the test steps under the lock: 1,686 passed, 1 failed, 9 ignored (07:03 to 07:15): `cancel-outside-flow.fa` on Node printed `1` for `-1`, a section ordered by a timer margin (a task's `sleep(1)` against the top level's `sleep(10)`) under load; it passed three runs of three alone, and goes to flaky-timer-tests. Boundary, no-LLVM check, website green.

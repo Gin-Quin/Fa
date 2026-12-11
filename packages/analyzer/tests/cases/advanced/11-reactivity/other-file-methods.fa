@@ -1,0 +1,39 @@
+-- a method of another file given a `state` value notifies its observers
+-- when it changes `self` alone, or a parameter after `self`, through a
+-- function of its own file (the bound method's type leaves `self` out of
+-- its parameters; review 2 of reactive-receivers)
+-- require-split: true
+-- file: application/main.fa
+async function notifies = (): String => {
+	state bag = Bag { step = 2 }
+	state list = [1]
+	watch { console.log("bag {bag.values.length}") }
+	watch { console.log("list {list.length}") }
+	bag.grow()
+	await Task.yield()
+	bag.fill(list)
+	await Task.yield()
+	"{bag.values.length} {list.length}"
+}
+
+export async function = () => {
+	console.log(await notifies())
+}
+-- file: application/Bag.fa
+function pushOne = (items: Array<Integer>, value: Integer): Void mutates items => {
+	items.push(value)
+}
+
+export type = {
+	step: Integer
+	values: Array<Integer> = []
+
+	function grow = (self): Void mutates self => pushOne(self.values, self.step)
+
+	function fill = (self, items: Array<Integer>): Void mutates items => pushOne(items, self.step)
+}
+-- prints: bag 0
+-- prints: list 1
+-- prints: bag 1
+-- prints: list 2
+-- prints: 1 2

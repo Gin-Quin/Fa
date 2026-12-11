@@ -37,11 +37,11 @@ use crate::check::{BodyCx, FnCx, Walker};
 use crate::diagnostics::codes::advanced::REF012;
 use crate::diagnostics::codes::advanced::{MEM002, REA001, REA002, REA003, REA004, REA010, REQ005};
 use crate::flow::{PlaceRoot, Step as FlowStep};
-use crate::ids::{NodeId, PlaceId, ScopeId, Sym, SymbolId, TypeId};
+use crate::ids::{ModuleId, NodeId, PlaceId, ScopeId, Sym, SymbolId, TypeId};
 use crate::lower::copies;
 use crate::symbols::{Resolution, ScopeKind, SymbolKind};
 use crate::syntax::{self, BindingKind, View};
-use crate::types::{FieldFlags, TypeFlags, TypeKind};
+use crate::types::{FieldFlags, PathRoot, TypeFlags, TypeKind};
 
 // The kinds of a place ([`Walker::place_kinds`]), below: a `state` or
 // `derived` value or field, a module-level value, a parameter (maybe bound
@@ -468,7 +468,7 @@ impl Walker<'_> {
 		}
 		// the code outside of the functions: the top level and the tests
 		let View::Module { statements } = syntax::view(&tree, root) else {
-			return;
+			return self.finish_receivers();
 		};
 		let cx = VisitCx {
 			function: None,
@@ -511,6 +511,68 @@ impl Walker<'_> {
 				});
 			}
 		}
+		self.finish_receivers();
+	}
+
+	/// A call giving sources: its places, and one edge per place (D24).
+	fn pass_sources(
+		&mut self,
+		call: NodeId,
+		places: Vec<Option<ReactivePlace>>,
+		module: ModuleId,
+		declaration: NodeId,
+	) {
+		for place in places.iter().flatten() {
+			let from = self.place_function(place);
+			self.a.reactive_passes.push((from, module, declaration));
+		}
+		self.a.reactive_args.insert(call, places);
+	}
+
+	/// The function of the parameter a place is rooted at.
+	fn place_function(&self, place: &ReactivePlace) -> Option<NodeId> {
+		match place.root {
+			ReactiveRoot::Param(symbol) => self.a.param_function(symbol),
+			_ => None,
+		}
+	}
+
+	/// The receivers (D24): the functions other files may give sources, and
+	/// the least set the edges reach from them and from the `state` places;
+	/// then the places of the functions that don't receive are dropped.
+	fn finish_receivers(&mut self) {
+		let (module, types) = (self.s.module_id(self.file), &self.s.types);
+		let interface = &self.s.source_file(self.file).interface;
+		let mut receivers: FxHashSet<NodeId> = (self.a.functions.iter())
+			.filter(|&(&node, info)| info.declaration == Some(node))
+			.filter(|&(&node, info)| {
+				(info.sig).is_some_and(|sig| given_by_other_files(interface, node, types, sig))
+			})
+			.map(|(&node, _)| node)
+			.collect();
+		let receives = |receivers: &FxHashSet<NodeId>, from: Option<NodeId>| {
+			from.is_none_or(|function| receivers.contains(&function))
+		};
+		let mut grown = true;
+		while grown {
+			grown = false;
+			// callers were walked after their callees: an acyclic graph closes in one round
+			for &(from, callee_module, callee) in self.a.reactive_passes.iter().rev() {
+				if callee_module == module && receives(&receivers, from) {
+					grown |= receivers.insert(callee);
+				}
+			}
+		}
+		let mut args = std::mem::take(&mut self.a.reactive_args);
+		args.retain(|_, places| {
+			for place in places.iter_mut() {
+				place.take_if(|place| !receives(&receivers, self.place_function(place)));
+			}
+			places.iter().any(Option::is_some)
+		});
+		self.a.reactive_args = args;
+		(self.a.reactive_passes).retain(|&(from, ..)| receives(&receivers, from));
+		self.a.reactive_receivers = receivers;
 	}
 
 	/// `REF012`: a write, during a loop over a `derived` value, of what the
@@ -1415,14 +1477,17 @@ impl Pass {
 					places.push(chain.place.clone());
 				}
 				if places.iter().any(Option::is_some) {
-					w.a.reactive_args.insert(n, places);
+					let module = w.s.module_id(w.file);
+					w.pass_sources(n, places, module, declaration);
 				}
 			}
 			Callee::Value | Callee::Conversion(_) | Callee::Member(_) => {
 				self.visit(w, callee, cx, effects);
 				self.visit_arguments(w, &info.arguments, cx, effects);
-				if let Some(places) = self.external_places(w, callee, &info.arguments, cx) {
-					w.a.reactive_args.insert(n, places);
+				if let Some((places, module, declaration)) =
+					self.external_places(w, callee, &info.arguments, cx)
+				{
+					w.pass_sources(n, places, module, declaration);
 				}
 			}
 		}
@@ -1437,29 +1502,26 @@ impl Pass {
 		callee: NodeId,
 		arguments: &[Argument],
 		cx: VisitCx,
-	) -> Option<Vec<Option<ReactivePlace>>> {
+	) -> Option<(Vec<Option<ReactivePlace>>, ModuleId, NodeId)> {
 		let named = match w.view(callee) {
 			View::Access { members, .. } => members.last()?,
 			_ => callee,
 		};
 		let (module, declaration) = w.s.external_node(w.a.resolution(named))?;
-		w.s.interface(module)?.parameters.get(&declaration)?;
 		let TypeKind::Function(sig) = w.s.types.kind(w.type_of(callee)) else {
 			return None;
 		};
+		if !given_by_other_files(w.s.interface(module)?, declaration, &w.s.types, sig) {
+			return None;
+		}
 		let sig = w.s.types.sig(sig);
-		let fits =
-			!w.s.types
-				.params(sig.params)
-				.iter()
-				.any(|param| param.variadic);
 		let mut places = Vec::with_capacity(arguments.len());
 		for (index, argument) in arguments.iter().enumerate() {
-			let passed = fits && w.s.types.param_mutated(sig, index);
+			let passed = w.s.types.param_mutated(sig, index);
 			let chain = self.argument_chain(w, argument, passed, cx);
 			places.push(chain.and_then(|chain| chain.place));
 		}
-		places.iter().any(Option::is_some).then_some(places)
+		(places.iter().any(Option::is_some)).then_some((places, module, declaration))
 	}
 
 	/// The arguments of a call, read as values.
@@ -1965,4 +2027,27 @@ impl Walker<'_> {
 			current = parent;
 		}
 	}
+}
+
+/// Whether calls of other files may give a function sources (D24): they may
+/// call it (its file's interface lists its parameters), it `mutates` a
+/// parameter and none is variadic. Asked by the callers (`external_places`)
+/// and for the receivers (`finish_receivers`).
+fn given_by_other_files(
+	interface: &crate::modules::Interface,
+	declaration: NodeId,
+	types: &crate::types::TypeStore,
+	sig: crate::ids::SigId,
+) -> bool {
+	let sig = types.sig(sig);
+	// a method's `sig.params` leaves out `self`, which the paths count
+	let parameter = |&path: &crate::ids::PathId| {
+		matches!(
+			types.path_data(path).0.root,
+			PathRoot::Param(_) | PathRoot::SelfParam
+		)
+	};
+	interface.parameters.contains_key(&declaration)
+		&& types.effects(sig.effects).0.iter().any(parameter)
+		&& !types.params(sig.params).iter().any(|param| param.variadic)
 }

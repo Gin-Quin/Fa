@@ -1,0 +1,44 @@
+-- a closure reading a task moved on one path, a mutable task replaced after a one-path move
+use { sleep } = std.time
+async function count = (value: Integer, delay: Integer): Integer => {
+	await sleep(delay)
+	console.log("computed", value)
+	value
+}
+async function keep = (task: Task<Integer>): Void =>
+	console.log("kept", await task catch _ => 0)
+function give = (_task: Task<Integer>): Void => console.log("given")
+async function captured = (flag: Boolean): Void => {
+	let task = start count(1, 100)
+	function run = (): Void => console.log("captured reads", task is Task<Integer>)
+	if flag {
+		await keep(task)
+	} else {
+		run()
+	}
+	console.log("captured end", flag)
+}
+async function replaced = (flag: Boolean): Void => {
+	mutable task = start count(2, 100)
+	if flag {
+		give(task)
+	}
+	task = start count(3, 100)
+	console.log("replaced end", flag)
+}
+async function generic = <Item>(value: Item): Void => {
+	let _task = start identity(value)
+	console.log("generic end")
+}
+async function identity = <Item>(value: Item): Item => {
+	await sleep(100)
+	console.log("identity ran")
+	value
+}
+await captured(false)
+await captured(true)
+await replaced(false)
+await replaced(true)
+await generic(5)
+await sleep(200)
+console.log("end")

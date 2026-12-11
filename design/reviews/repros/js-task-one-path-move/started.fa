@@ -1,0 +1,34 @@
+-- a task given to a started call on one path; an argument after the moving one fails
+use { sleep } = std.time
+type Failure = Errors { No }
+async function count = (value: Integer, delay: Integer): Integer => {
+	await sleep(delay)
+	console.log("computed", value)
+	value
+}
+async function keep = (task: Task<Integer>): Void =>
+	console.log("kept", await task catch _ => 0)
+function both = (_task: Task<Integer>, value: Integer): Void => console.log("both", value)
+function fail = (flag: Boolean): Integer throws Failure => {
+	if flag {
+		throw Failure.No
+	}
+	2
+}
+async function started = (flag: Boolean): Void => {
+	let task = start count(1, 100)
+	if flag {
+		let kept = start keep(task)
+		await kept
+	}
+	console.log("started end", flag)
+}
+async function failing = (flag: Boolean): Void throws Failure => {
+	let task = start count(2, 100)
+	both(task, try fail(flag))
+}
+await started(false)
+await started(true)
+await failing(true) catch _ => console.log("failed")
+await sleep(200)
+console.log("end")

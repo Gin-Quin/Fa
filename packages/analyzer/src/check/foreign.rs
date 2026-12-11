@@ -1081,7 +1081,8 @@ impl Walker<'_> {
 	}
 
 	/// A conditional, a block or a loop used as a value (an argument lent, a
-	/// receiver, a member's target) is a copy of each place it results in (a
+	/// receiver, a member's or an index's target, a `for` iterable, an
+	/// interpolation's part) is a copy of each place it results in (a
 	/// call's reference included): `MEM003` for one that can't be copied.
 	pub(crate) fn refuse_unique_copies(&mut self, value: NodeId) {
 		for result in self.value_argument_results(value).unwrap_or_default() {
@@ -1089,7 +1090,7 @@ impl Walker<'_> {
 				&& self.copies_unique(result, self.a.type_of(result))
 				&& self.reported_once.insert((result, MEM003.id))
 			{
-				let message = "this value can't be copied, and a conditional (`if`, `when`, `??`, `catch`) used as an argument, a receiver or a member's target is a copy of the place it chose: use it in each branch, or choose the place with `mutable use` and `reuse`";
+				let message = "this value can't be copied, and a conditional (`if`, `when`, `??`, `catch`) used as a value (an argument, a receiver, a target, an iterable, an interpolation) is a copy of the place it chose: use it in each branch, or choose the place with `mutable use` and `reuse`";
 				self.report_flow(self.diagnostic(&MEM003, result, message));
 			}
 		}

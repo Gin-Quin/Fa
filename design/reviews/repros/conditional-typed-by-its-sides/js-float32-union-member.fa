@@ -1,0 +1,10 @@
+-- A `Float32` or `Percentage` member of a union, printed: `0.1` and `50%` natively, `0.10000000149011612` and `0.5` on Bun, Node and web.
+state count = 0
+let flag = count == 0
+let half: Float32 = 0.1
+let w = when count is { 1 => "one", else => half }
+let i = if flag { half } else { "one" }
+let u: Float32 | String = half
+console.log(w, i, u)
+let p: Percentage | String = 50%
+console.log(p)

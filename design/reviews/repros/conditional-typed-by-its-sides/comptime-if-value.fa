@@ -1,0 +1,5 @@
+-- Natively refused ("a value of type `Void`"); Bun prints 1 and 7.
+static debug = true
+let a = @if debug { 1 } @else { "one" }
+console.log(a)
+console.log(@if debug { 7 } @else { 8 })

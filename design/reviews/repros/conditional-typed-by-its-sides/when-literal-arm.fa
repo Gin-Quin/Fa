@@ -1,0 +1,6 @@
+-- refused: E-IF-2
+-- A literal arm of a `when` doesn't take the type of the other arms (an `if` does): refused, the `if` prints 0.5.
+state count = 0
+let half: Float32 = 0.5
+let w = when count is { 0 => half, else => 0.25 }
+console.log(w)

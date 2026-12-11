@@ -1,0 +1,9 @@
+-- A `break` with a `Void` value in a `loop` used as a value: accepted (no `E-IF-3`), Bun prints x and undefined, native refuses "a value of type `Void`".
+state count = 0
+let value = loop {
+	if count == 0 {
+		break console.log("x")
+	}
+	break 1
+}
+console.log(value)

@@ -43,7 +43,7 @@ function main() {
 		const e = faCaught($e);
 		$t0 = -1;
 	}
-	console.log($t0);
+	console.log(String($t0));
 	let $t1;
 	try {
 		$t1 = shifts(1, 2);
@@ -73,7 +73,7 @@ function main() {
 		const e = faCaught($e);
 		$t4 = -1;
 	}
-	console.log($t4);
+	console.log(String($t4));
 }
 
 faRun(main);

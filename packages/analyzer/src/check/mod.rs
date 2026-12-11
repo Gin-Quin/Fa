@@ -1041,6 +1041,8 @@ impl Walker<'_> {
 		let tree = Arc::clone(&self.tree);
 		let view = syntax::view(&tree, n);
 		let operation = self.open_operands(&view);
+		// an expected `Unknown` is no expectation: a conditional is typed by its sides, as with a name
+		let expecting = expected.filter(|&ty| ty != TypeId::UNKNOWN);
 		let ty = match view {
 			// structure (decl.rs)
 			View::Module { statements } => self.check_module(n, statements),
@@ -1206,8 +1208,8 @@ impl Walker<'_> {
 				then_body,
 				else_body,
 				compile_time,
-			} => self.check_if(n, condition, then_body, else_body, compile_time, expected),
-			View::When { subject, arms } => self.check_when(n, subject, arms, expected),
+			} => self.check_if(n, condition, then_body, else_body, compile_time, expecting),
+			View::When { subject, arms } => self.check_when(n, subject, arms, expecting),
 			View::While { condition, body } => self.check_while(n, condition, body),
 			View::WhileLet {
 				pattern,
@@ -1222,7 +1224,7 @@ impl Walker<'_> {
 				parallel,
 				compile_time,
 			} => self.check_for(n, pattern, index, iterable, body, parallel, compile_time),
-			View::Loop(body) => self.check_loop(n, body, expected),
+			View::Loop(body) => self.check_loop(n, body, expecting),
 			View::Do(body) => self.check_do(n, body, expected),
 			View::Watch(body) => self.check_watch(n, body),
 
@@ -1241,7 +1243,7 @@ impl Walker<'_> {
 				expression,
 				error_name,
 				handler,
-			} => self.check_catch(n, expression, error_name, handler, expected),
+			} => self.check_catch(n, expression, error_name, handler, expecting),
 
 			// tests (tests.rs)
 			View::Test {

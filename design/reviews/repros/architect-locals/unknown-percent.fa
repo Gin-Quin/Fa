@@ -1,3 +1,5 @@
+-- refused: E-IF-2
+-- Refused since conditional-typed-by-its-sides: the Integer/Float and Percentage lines, as with a name.
 state count = 0
 let flag = count == 0
 console.log(if flag { 50% } else { 0.5 }, if flag { 0.5 } else { 50% })

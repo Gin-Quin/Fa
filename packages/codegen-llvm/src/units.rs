@@ -818,7 +818,8 @@ fn entry_object(
 		}
 		let entry = units.iter().find_map(|unit| unit.symbols.entry.as_ref());
 		// the module values, dropped in the reverse order when a drop does
-		// more than free memory (or the leaks are counted)
+		// more than free memory (or the leaks are counted), then the reactive
+		// values left
 		let drops = |builder: &inkwell::builder::Builder<'_>| -> Result<(), Error> {
 			if effectful || options.leak_check {
 				for (module_path, node) in initialized.iter().rev() {
@@ -830,6 +831,9 @@ fn entry_object(
 						builder.build_call(drop, &[], "")?;
 					}
 				}
+			}
+			if units.iter().any(|unit| unit.symbols.reactive) {
+				builder.build_call(runtime.function("fa_reactive_release")?, &[], "")?;
 			}
 			Ok(())
 		};

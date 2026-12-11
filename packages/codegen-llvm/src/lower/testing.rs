@@ -137,7 +137,7 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 			let mark = self.mark();
 			self.statement(body)?;
 			self.end_statement(mark, None)?;
-			self.release_reactivity()?;
+			self.flush_watches()?;
 			if !self.terminated() {
 				self.build_return(Val::void(), test)?;
 			}

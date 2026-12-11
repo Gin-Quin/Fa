@@ -1,0 +1,16 @@
+-- A variadic `mutates` parameter given `state` fields outside an observer, read by the callee's `derived`
+type Basket = { state items: Array<Integer> }
+function grow = (...lists: Array<Integer>) mutates lists => {
+	derived total = lists.length
+	for list in lists {
+		derived size = list.length
+		console.log("size {size}")
+		list.push(2)
+		console.log("size {size}")
+	}
+	console.log("total {total}")
+}
+mutable first = Basket { items = [1] }
+mutable second = Basket { items = [1, 1] }
+grow(first.items, second.items)
+console.log("end {first.items.length} {second.items.length}")

@@ -1186,6 +1186,7 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 		let mut symbols = std::mem::take(&mut self.split_mut().symbols);
 		symbols.c_exports = self.c_exports().to_vec();
 		symbols.effectful_drops = self.effectful_drops.get();
+		symbols.reactive = self.program_uses_reactivity();
 		symbols.uses_arguments = self.uses_arguments();
 		let mut boxes: Vec<u64> = self.union_ids.borrow().values().copied().collect();
 		boxes.extend(self.type_ids.borrow().values().copied());
@@ -1322,6 +1323,7 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 		self.finish_linkage()?;
 		let mut symbols = std::mem::take(&mut self.split_mut().symbols);
 		symbols.effectful_drops = self.effectful_drops.get();
+		symbols.reactive = self.program_uses_reactivity();
 		let mut boxes: Vec<u64> = self.union_ids.borrow().values().copied().collect();
 		boxes.extend(self.type_ids.borrow().values().copied());
 		boxes.sort_unstable();
@@ -1611,7 +1613,7 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 		let mark = self.mark();
 		self.call_entry_function()?;
 		self.end_statement(mark, None)?;
-		self.release_reactivity()?;
+		self.flush_watches()?;
 		if !self.terminated() {
 			if self.leak_check {
 				self.drop_to(0)?;

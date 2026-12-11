@@ -1,0 +1,17 @@
+-- A `destroy` of a module value declares a `state` local at the program's end: natively the reactive values are released after the module's drops, so its source is freed once
+type Counter = { state count: Integer }
+type Handle = {
+	id: Integer
+	function destroy = (self) => {
+		state local = 1
+		local = local + self.id
+		console.log("destroy {local}")
+	}
+}
+mutable counter = Counter { count = 1 }
+watch { console.log("count {counter.count}") }
+mutable handle = Handle { id = 1 }
+console.log("end {handle.id}")
+-- prints: count 1
+-- prints: end 1
+-- prints: destroy 2

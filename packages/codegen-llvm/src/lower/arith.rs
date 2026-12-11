@@ -1090,8 +1090,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				let fields = self.object_fields(ty);
 				let mut equal = self.context.bool_type().const_int(1, false);
 				for (index, repr) in fields.into_iter().enumerate() {
-					// relation sides don't count (D21)
-					if matches!(repr, Repr::Link(_) | Repr::Links(_)) {
+					// relation sides don't count (D21), nor the hidden source
+					if matches!(repr, Repr::Link(_) | Repr::Links(_) | Repr::Source) {
 						continue;
 					}
 					let a = self

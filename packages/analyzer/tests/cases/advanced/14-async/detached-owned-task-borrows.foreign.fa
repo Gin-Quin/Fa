@@ -1,0 +1,38 @@
+-- file: main.foreign.fa
+-- A task moved into a detached `start` that borrows nothing (a copied
+-- number, a module-level value) stays accepted, and one that borrows a local is accepted when the outer task is
+-- kept and awaited in the local's scope (design/decisions.md,
+-- detached-owned-task-borrows; the refused forms:
+-- detached-owned-task-borrows-errors.foreign.fa)
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+}
+let names = ["first", "second", "third"]
+async function compute = (value: Integer): Integer => value * 2
+async function count = (items: Array<String>): Integer => items.length
+async function upload = (item: Resource): Integer => item.value
+async function report = (task: Task<Integer>): Void => {
+	console.log("reported", await task catch _ => 0 - 1)
+}
+async function relay = (task: Task<Integer>): Integer => await task catch _ => 0 - 1
+async function detached = (): Void => {
+	let number = 4
+	start report(start compute(3))
+	let inner = start compute(number)
+	start report(inner)
+	start report(start count(names))
+}
+async function kept = (): Integer => {
+	let local = Resource { value = 5 }
+	let inner = start upload(local)
+	let outer = start relay(inner)
+	await outer
+}
+console.log("kept", await kept())
+await detached()
+-- prints: drop 5
+-- prints: kept 5
+-- prints: reported 6
+-- prints: reported 8
+-- prints: reported 3

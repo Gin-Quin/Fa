@@ -1,3 +1,4 @@
+-- refused: CONC017
 -- claim: a detached start owning a task that borrows a local is accepted; Bun and native read the local after its destroy
 use { sleep } = std.time
 type Resource = {

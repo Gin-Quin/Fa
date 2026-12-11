@@ -1,0 +1,41 @@
+-- file: main.foreign.fa
+-- CONC017: a task moved into a detached `start` goes with it, so what it
+-- borrows would be read after its scope ends (design/decisions.md,
+-- detached-owned-task-borrows; the accepted twins:
+-- detached-owned-task-borrows.foreign.fa)
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+}
+async function upload = (item: Resource): Integer => item.value
+async function relay = (task: Task<Integer>): Integer => await task catch _ => 0 - 1
+-- a temporary task reading `local`
+async function temporary = (): Void => {
+	let local = Resource { value = 2 }
+	start relay(start upload(local))                             -- error: CONC017
+}
+-- spelled out
+async function named = (): Void => {
+	let local = Resource { value = 2 }
+	let inner = start upload(local)
+	start relay(inner)                                           -- error: CONC017
+}
+-- in a record
+type Box = { task: Task<Integer> }
+async function relayBox = (box: Box): Integer => await box.task catch _ => 0 - 1
+async function boxed = (): Void => {
+	let local = Resource { value = 2 }
+	start relayBox(Box { task = start upload(local) })          -- error: CONC017
+}
+-- a requirement provided in the function, used by the moved task
+type Logger = { info: (message: String) => Void }
+async function announce = (message: String): Integer requires logger: Logger => {
+	logger.info(message)
+	1
+}
+async function providing = (): Void => {
+	provide Logger = {
+		info = (message) => console.log(message)
+	}
+	start relay(start announce("started"))                       -- error: CONC017
+}

@@ -23,7 +23,7 @@ impl Walker<'_> {
 	/// callee doesn't own (read), those its effects change (written), what
 	/// the temporary tasks it owns borrow, its requirements and a worker's
 	/// handle; a detached one copies its arguments (moved at their last use,
-	/// A12) and can't use requirements (`CONC017`).
+	/// A12) and can't use requirements nor own a task that borrows (`CONC017`).
 	pub(super) fn start_task_borrows(
 		&mut self,
 		n: NodeId,
@@ -51,7 +51,40 @@ impl Walker<'_> {
 			.filter_map(|closure| self.a.functions.get(closure))
 			.flat_map(|info| info.captures.iter().copied())
 			.collect();
+		// the tasks its callee owns move into it with what they borrow: those
+		// started in its arguments, a named one too into a detached task (a
+		// kept one reads a named one through its name)
+		let owned = self.owned_arguments(call);
+		let mut borrow = Borrow::default();
+		let tasks = (self.tasks_from(owned.clone(), Vec::new()).into_iter())
+			.filter(|&start| detached || owned.iter().any(|&value| self.within(start, value)));
+		for inner in tasks.filter_map(|start| self.tasks.borrows.get(&start)) {
+			borrow.reads.extend(&inner.reads);
+			borrow.writes.extend(&inner.writes);
+			borrow.copied.extend(&inner.copied);
+			borrow.cycle.extend(&inner.cycle);
+			borrow.provided |= inner.provided;
+		}
 		if detached {
+			// it can't carry them: a copied number is its own, a module-level
+			// value outlives it
+			let borrowed = (borrow.reads.iter())
+				.filter(|place| !borrow.copied.contains(place))
+				.chain(&borrow.writes)
+				.chain(borrow.cycle.iter().map(|argument| &argument.place))
+				.find(|&&place| {
+					self.place_symbol(place)
+						.is_none_or(|root| !self.is_module_level(root))
+				});
+			let what = match borrowed {
+				Some(&place) => Some(format!("a task that borrows `{}`", self.place_text(place))),
+				None => borrow
+					.provided
+					.then(|| "a task that uses a requirement".to_string()),
+			};
+			if let Some(what) = what {
+				self.report_detached_use(n, what, GIVE_OWNED_VALUES);
+			}
 			// they outlive the statement: they copy what they capture (A12),
 			// which must be copyable (`CONC017`, not the `MEM004` of a stored closure)
 			for &closure in &closures {
@@ -85,8 +118,6 @@ impl Walker<'_> {
 			}
 			return;
 		}
-		// what they capture is read until the task ends
-		let reads = self.task_reads(&captures);
 		// a worker's call copies its arguments to the worker's thread, not
 		// its handle (the receiver)
 		let worker = match self.view(call) {
@@ -102,28 +133,14 @@ impl Walker<'_> {
 		let awaited = (self.tasks.awaited_start == Some(n)
 			&& !self.s.types.may_carry_task(self.type_of(call)))
 			|| worker.is_some();
-		let mut borrow = Borrow {
-			reads,
-			writes,
-			provided,
-			..Borrow::default()
-		};
+		// what they capture is read until the task ends
+		borrow.reads.extend(self.task_reads(&captures));
+		borrow.writes.extend(writes);
+		borrow.provided |= provided;
 		self.check_handed_back_temporaries(n, call);
 		let lent = self.tasks.lent.len();
 		let arguments = self.borrowed_arguments(call);
 		self.borrow_arguments(n, &arguments, (awaited, false, None), &mut borrow);
-		// the temporary tasks its callee owns, started in its arguments, move
-		// into it with what they borrow (a named one is read through its name)
-		let owned = self.owned_arguments(call);
-		let temporaries = (self.tasks_from(owned.clone(), Vec::new()).into_iter())
-			.filter(|&start| owned.iter().any(|&value| self.within(start, value)));
-		for inner in temporaries.filter_map(|start| self.tasks.borrows.get(&start)) {
-			borrow.reads.extend(&inner.reads);
-			borrow.writes.extend(&inner.writes);
-			borrow.copied.extend(&inner.copied);
-			borrow.cycle.extend(&inner.cycle);
-			borrow.provided |= inner.provided;
-		}
 		if let Some(callee) = worker {
 			self.tasks.lent.truncate(lent);
 			let handle = self.callee_receiver_places(callee);

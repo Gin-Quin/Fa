@@ -1,0 +1,24 @@
+-- a field read through a union of objects: optional, object and String fields
+type Point = { x: Integer, y: Integer }
+type A = { kind: "a", value: Integer? }
+type B = { kind: "b", value: String }
+type C = { kind: "c", value: Point }
+let items: Array<A | B | C> = [
+	{ kind = "a", value = 1 }
+	{ kind = "a", value = none }
+	{ kind = "b", value = "x {1}" }
+	{ kind = "c", value = Point { x = 4, y = 5 } }
+]
+for item in items {
+	let value = item.value
+	console.log(value is Integer, value is None, value is String, value is Point)
+}
+for item in items {
+	let value = item.value
+	when value is {
+		Integer => console.log("integer", value)
+		None => console.log("none")
+		String => console.log("text", value)
+		Point => console.log("point", value.x)
+	}
+}

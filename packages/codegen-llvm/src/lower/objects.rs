@@ -413,8 +413,11 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			return self.box_value(value, node.index());
 		}
 		match member.or_else(|| self.union_member(node.index())) {
-			Some(member) => self.box_as(value, member, false, node),
-			None => Err(self.unsupported(node.index(), "storing this value in a union")),
+			// an optional is no one member
+			Some(member) if !matches!(value.repr, Repr::Optional(_)) => {
+				self.box_as(value, member, false, node)
+			}
+			_ => Err(self.unsupported(node.index(), "storing this value in a union")),
 		}
 	}
 

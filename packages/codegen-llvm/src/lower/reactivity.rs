@@ -309,26 +309,51 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					self.type_of(target),
 					members[..member as usize].iter().copied(),
 				)?;
-				let key = match self.analysis.resolution(field) {
-					// a relation side: its offset, as the runtime notifies it
-					// (relations.rs, `relation_notifies`)
-					Resolution::Field(_, index) => match slot.repr {
-						Repr::Object(object) => {
-							let index = self.concrete_field_index(object, field)?;
-							self.types()
-								.fields_of(object)
-								.get(index as usize)
-								.and_then(|field| self.side_source_key(object, field.name))
-								.unwrap_or(u64::from(index))
-						}
-						_ => u64::from(index),
-					},
+				let index = match (self.analysis.resolution(field), slot.repr) {
+					(Resolution::Field(..), Repr::Object(object)) => {
+						self.concrete_field_index(object, field)?
+					}
+					(Resolution::Field(_, index), _) => u32::from(index),
 					_ => 0,
 				};
-				self.reactive_call(
-					"fa_field_source",
-					&[slot.pointer.into(), i64.const_int(key, false).into()],
-				)?
+				// a relation side: its offset, as the runtime notifies it
+				// (relations.rs, `relation_notifies`)
+				if let Repr::Object(object) = slot.repr
+					&& let Some(key) = self
+						.types()
+						.fields_of(object)
+						.get(index as usize)
+						.and_then(|field| self.side_source_key(object, field.name))
+				{
+					self.reactive_call(
+						"fa_field_source",
+						&[slot.pointer.into(), i64.const_int(key, false).into()],
+					)?
+				} else {
+					// a `state` field: a child of its object's source, which
+					// the object holds in its hidden last field
+					let last = |ty| self.object_fields(ty).len() - 1;
+					let place = match slot.repr {
+						Repr::Object(ty) if self.has_state_field(ty) => {
+							self.builder.build_struct_gep(
+								self.object_type(ty),
+								slot.pointer,
+								last(ty) as u32,
+								"",
+							)?
+						}
+						Repr::Row(ty) if self.has_state_field(ty) => {
+							self.row_field(&self.builder, slot.pointer, ty, last(ty))?
+						}
+						_ => return Ok(None),
+					};
+					let object = self.reactive_call("fa_object_source", &[place.into()])?;
+					let key = i64.const_int(u64::from(index), false);
+					self.reactive_call(
+						"fa_source_child",
+						&[object.into(), i64.const_int(1, false).into(), key.into()],
+					)?
+				}
 			}
 		};
 		for step in &place.steps {

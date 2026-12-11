@@ -28216,6 +28216,26 @@ define ptr @fa_source_item(ptr noundef readonly %0, i64 noundef %1) local_unname
 }
 
 ; Function Attrs: nounwind optsize
+define ptr @fa_object_source(ptr nocapture noundef %0) local_unnamed_addr #14 {
+  %2 = load ptr, ptr %0, align 8, !tbaa !10
+  %3 = icmp eq ptr %2, null
+  br i1 %3, label %4, label %8
+
+4:                                                ; preds = %1
+  %5 = tail call ptr @fa_alloc(i64 noundef 80, i64 noundef 8) #66
+  store ptr %5, ptr %0, align 8, !tbaa !10
+  %6 = getelementptr inbounds %struct.FaSource, ptr %5, i64 0, i32 9
+  tail call void @llvm.memset.p0.i64(ptr noundef nonnull align 8 dereferenceable(72) %5, i8 0, i64 72, i1 false)
+  store i64 -1, ptr %6, align 8, !tbaa !315
+  %7 = load ptr, ptr %0, align 8, !tbaa !10
+  br label %8
+
+8:                                                ; preds = %4, %1
+  %9 = phi ptr [ %7, %4 ], [ %2, %1 ]
+  ret ptr %9
+}
+
+; Function Attrs: nounwind optsize
 define ptr @fa_field_source(ptr noundef %0, i64 noundef %1) local_unnamed_addr #14 {
   %3 = ptrtoint ptr %0 to i64
   %4 = load i64, ptr @field_source_count, align 8, !tbaa !11

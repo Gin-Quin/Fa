@@ -26702,6 +26702,26 @@ define hidden ptr @fa_source_item(ptr noundef readonly %0, i64 noundef %1) local
 }
 
 ; Function Attrs: nounwind optsize
+define hidden ptr @fa_object_source(ptr nocapture noundef %0) local_unnamed_addr #17 {
+  %2 = load ptr, ptr %0, align 4, !tbaa !8
+  %3 = icmp eq ptr %2, null
+  br i1 %3, label %4, label %8
+
+4:                                                ; preds = %1
+  %5 = tail call ptr @fa_alloc(i32 noundef 72, i32 noundef 8) #77
+  store ptr %5, ptr %0, align 4, !tbaa !8
+  %6 = getelementptr inbounds %struct.FaSource, ptr %5, i32 0, i32 9
+  tail call void @llvm.memset.p0.i64(ptr noundef nonnull align 8 dereferenceable(64) %5, i8 0, i64 64, i1 false)
+  store i64 -1, ptr %6, align 8, !tbaa !345
+  %7 = load ptr, ptr %0, align 4, !tbaa !8
+  br label %8
+
+8:                                                ; preds = %4, %1
+  %9 = phi ptr [ %7, %4 ], [ %2, %1 ]
+  ret ptr %9
+}
+
+; Function Attrs: nounwind optsize
 define hidden ptr @fa_field_source(ptr noundef %0, i64 noundef %1) local_unnamed_addr #17 {
   %3 = ptrtoint ptr %0 to i32
   %4 = zext i32 %3 to i64

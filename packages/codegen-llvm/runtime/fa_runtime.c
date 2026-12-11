@@ -7314,7 +7314,7 @@ static int64_t reactive_sequence = 0;
 static FaSource **reactive_made = 0;
 static int64_t reactive_made_count = 0;
 static int64_t reactive_made_capacity = 0;
-// the sources of `reactive` fields: by object address and field
+// the sources of relation sides: by object address and key
 static FaChild *field_sources = 0;
 static int64_t field_source_count = 0;
 static int64_t field_source_capacity = 0;
@@ -7434,8 +7434,20 @@ FA_EXPORT FaSource *fa_source_item(FaSource *source, int64_t key) {
 	return 0;
 }
 
-/// The source of a `reactive` field of the object at `object`: kept outside
-/// the object, so that a copy of it starts without dependents.
+/// The source of the object whose hidden last field is at `place`, made on
+/// demand (a `state` field's source is its child): the object owns it and
+/// its drop frees it; a copy of the object starts without one.
+FA_EXPORT FaSource *fa_object_source(FaSource **place) {
+	if (*place == 0) {
+		*place = fa_alloc(sizeof(FaSource), sizeof(int64_t));
+		source_init(*place, 0);
+	}
+	return *place;
+}
+
+/// The source of a relation side of the object at `object`, by its key
+/// (`FA_SIDE_KEY`): kept outside the object, so that a copy of it starts
+/// without dependents.
 FA_EXPORT FaSource *fa_field_source(const void *object, int64_t field) {
 	int64_t address = (int64_t)(uintptr_t)object;
 	for (int64_t index = 0; index < field_source_count; index += 1) {
@@ -7453,7 +7465,7 @@ FA_EXPORT FaSource *fa_field_source(const void *object, int64_t field) {
 }
 
 /// The key of the source of a relation side in `fa_field_source`: its byte
-/// offset, apart from the indices of `reactive` fields.
+/// offset with this bit.
 #define FA_SIDE_KEY ((int64_t)1 << 62)
 
 FA_EXPORT void fa_notify(FaSource *source);

@@ -717,7 +717,6 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		ty: TypeId,
 		call: NodeId,
 	) -> Result<Val<'ctx>, Error> {
-		let structure = self.object_type(ty);
 		let shape: Vec<(fa_analyzer::ids::Sym, TypeId)> = self
 			.types()
 			.fields_of(ty)
@@ -725,7 +724,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			.map(|field| (field.name, field.ty))
 			.collect();
 		let field_function = self.runtime.function("fa_json_field")?;
-		let mut object = structure.get_undef();
+		let mut object = self.new_object(ty);
 		for (index, (name, field_type)) in shape.into_iter().enumerate() {
 			let repr = self.field_repr(ty, index, call.index())?;
 			if !repr.has_value() {

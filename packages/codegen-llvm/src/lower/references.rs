@@ -20,7 +20,7 @@ use fa_analyzer::ids::{NodeId, PathId, SymbolId, TypeId};
 use fa_analyzer::symbols::{Resolution, SymbolKind};
 use fa_analyzer::syntax::View;
 use fa_analyzer::types::{CollKind, PathRoot, PathStep, TypeKind};
-use inkwell::values::{IntValue, PointerValue};
+use inkwell::values::{BasicValue, IntValue, PointerValue};
 
 use crate::error::Error;
 use crate::lower::values::{Repr, Scalar, Val};
@@ -614,14 +614,29 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				None => self.receiver(call)?,
 			};
 			let value = if borrowed {
-				// lent from its starter's frame: a kept task copies it (`MODE_VIEWS`)
-				if self.is_started_call(call) && !self.is_detached_start(call) {
-					self.tasks.views.insert(call);
-				}
 				self.convert(value, repr, call.index())?
 			} else {
 				self.owned_as(value, repr, node)?
 			};
+			// lent to a kept task: a constant lives in the program, a computed
+			// value is the task's copy (`MODE_VIEWS`), unless its callee may hand
+			// back a task reading it (it doesn't copy)
+			if borrowed && self.is_started_call(call) && !self.is_detached_start(call) {
+				if let Some(raw) = value.value
+					&& value.destination.is_none()
+					&& raw.is_const()
+					&& !matches!(repr, Repr::Row(_))
+				{
+					return Ok((self.constant_global(raw).as_pointer_value(), None));
+				}
+				if self.tasks.hands_back.get(&call) == Some(&true) {
+					return Err(self.unsupported(
+						node.unwrap_or(call).index(),
+						"a computed value given to a started call of a function that may hand back a task (declare it first and give the task its name)",
+					));
+				}
+				self.tasks.views.insert(call);
+			}
 			if borrowed && let Some(pointer) = value.destination {
 				return Ok((pointer, None));
 			}

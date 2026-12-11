@@ -1,0 +1,28 @@
+-- A computed value given to a kept started call of a function that may hand
+-- back a task reading it: natively refused (nobody owns the value), runs on
+-- JavaScript (native-static-arguments)
+type Point = { x: Integer, y: Integer }
+async function count = (point: Point): Integer => point.x + point.y
+async function pass = (point: Point): Task<Integer> => {
+	await Task.yield()
+	start count(point)
+}
+async function run = (): Integer => {
+	mutable tasks: Array<Task<Task<Integer>>> = []
+	for index in 0..3 {
+		tasks.push(start pass(Point { x = index, y = 10 }))
+	}
+	mutable total = 0
+	while let task = tasks.pop() {
+		let inner = await task catch _error => continue
+		let value = await inner catch _error => -100
+		console.log("value {value}")
+		total += value
+	}
+	total
+}
+console.log("total {await run()}")
+-- prints: value 12
+-- prints: value 11
+-- prints: value 10
+-- prints: total 33

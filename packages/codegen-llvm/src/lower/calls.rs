@@ -140,7 +140,13 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				// a started task reads its borrowed arguments at its first
 				// turn: their places, as a direct started call lends them
 				let signature = match self.is_started_call(node) {
-					true => self.value_signature(ty, node)?.0,
+					true => {
+						if let fa_analyzer::types::TypeKind::Function(sig) = self.types().kind(ty) {
+							let hands_back = self.may_hand_back_task(sig);
+							self.tasks.hands_back.insert(node, hands_back);
+						}
+						self.value_signature(ty, node)?.0
+					}
 					false => Vec::new(),
 				};
 				let mut arguments = Vec::new();
@@ -329,6 +335,12 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		// a detached task takes the values passed by pointer as the others
 		// (one it changes too), into a slot it moves them out of (`given_place`)
 		let detached = self.is_detached_start(node);
+		if self.is_started_call(node) && !detached {
+			let hands_back = self.under_callee(&function, |this| {
+				(function.info.sig).is_none_or(|sig| this.may_hand_back_task(sig))
+			});
+			self.tasks.hands_back.insert(node, hands_back);
+		}
 		let receiver_first = matches!(info.arguments.first(), Some(Argument::Receiver(_)));
 		let mut receiver_value = None;
 		if receiver_first && by_pointer.first() == Some(&true) && !detached {

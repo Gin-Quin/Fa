@@ -1,0 +1,17 @@
+-- a computed record given to a kept started call of a callee taking a task, awaited in the starter's frame: runs at base, refused natively on the branch
+type Point = { x: Integer, y: Integer }
+async function compute = (value: Integer): Integer => value * 2
+
+async function report = (task: Task<Integer>, point: Point): Integer => {
+	let value = await task catch _error => -1
+	point.x * 1000 + point.y + value
+}
+
+async function run = (seed: Integer): Integer => {
+	let computing = start compute(seed)
+	let reporting = start report(computing, Point { x = seed, y = 1 })
+	await reporting
+}
+
+console.log(await run(21))
+-- prints: 21043

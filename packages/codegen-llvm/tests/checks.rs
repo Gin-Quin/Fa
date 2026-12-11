@@ -2791,6 +2791,38 @@ console.log(items, stable, words, maybe)
 	}
 
 	#[test]
+	fn a_computed_value_lent_to_a_task_its_callee_may_hand_back_is_refused() {
+		// nobody owns it: the callee can't copy it, and the starter's slot
+		// ends first (native-static-arguments); refused at the argument
+		for (name, source, location) in [
+			(
+				"record",
+				include_str!("../../cli/tests/programs/started-computed-argument-record.fa"),
+				"test.fa:13:74",
+			),
+			(
+				"optional",
+				include_str!("../../cli/tests/programs/started-computed-argument-optional.fa"),
+				"test.fa:12:81",
+			),
+			(
+				"loop",
+				include_str!("../../cli/tests/programs/started-computed-argument-loop.fa"),
+				"test.fa:13:25",
+			),
+		] {
+			let message = full_ir(&format!("started-computed-{name}"), source)
+				.expect_err("refused")
+				.to_string();
+			assert!(message.contains(location), "{message}");
+			assert!(
+				message.contains("a computed value given to a started call of a function that may hand back a task (declare it first and give the task its name)"),
+				"{message}"
+			);
+		}
+	}
+
+	#[test]
 	fn a_generic_function_value_is_a_table_of_the_instances_its_type_is_called_at() {
 		// `transform` is called at two types: the lambda's table holds its two
 		// instances, and the value is the usual pair (no box)

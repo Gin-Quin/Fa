@@ -101,7 +101,9 @@ use inkwell::builder::Builder;
 use inkwell::context::Context;
 use inkwell::module::{Linkage, Module};
 use inkwell::types::{BasicMetadataTypeEnum, BasicTypeEnum, IntType, StructType};
-use inkwell::values::{BasicMetadataValueEnum, FunctionValue, IntValue, PointerValue};
+use inkwell::values::{
+	BasicMetadataValueEnum, BasicValueEnum, FunctionValue, GlobalValue, IntValue, PointerValue,
+};
 use inkwell::{AddressSpace, IntPredicate};
 use rustc_hash::FxHashMap;
 
@@ -1000,7 +1002,15 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 		if let Some(pointer) = self.constants.get(bytes) {
 			return *pointer;
 		}
-		let value = self.context.const_string(bytes, false);
+		let global = self.constant_global(self.context.const_string(bytes, false).into());
+		global.set_alignment(1);
+		let pointer = global.as_pointer_value();
+		self.constants.insert(bytes.to_vec(), pointer);
+		pointer
+	}
+
+	/// A private constant global holding `value`.
+	pub(crate) fn constant_global(&self, value: BasicValueEnum<'ctx>) -> GlobalValue<'ctx> {
 		let global = self
 			.module
 			.add_global(value.get_type(), None, "fa.constant");
@@ -1008,10 +1018,7 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 		global.set_constant(true);
 		global.set_linkage(Linkage::Private);
 		global.set_unnamed_addr(true);
-		global.set_alignment(1);
-		let pointer = global.as_pointer_value();
-		self.constants.insert(bytes.to_vec(), pointer);
-		pointer
+		global
 	}
 
 	/// A string literal value.
@@ -2245,25 +2252,7 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 		// a started task waits here until its first turn, with a copy of what it only
 		// reads (not what it changes, its type's effects or a lambda's inferred
 		// ones), unless a task it hands back reads it
-		let types = self.types();
-		let bound = self.type_bindings.borrow();
-		// a task, or a type parameter the instance binds to a type that may carry one
-		let carries = |ty| {
-			types.holds(ty, TypeFlags::empty(), &mut |part| match types.kind(part) {
-				TypeKind::Param(param) => {
-					bound.get(&param).is_none_or(|&ty| types.may_carry_task(ty))
-				}
-				TypeKind::Task(..) | TypeKind::ImplicitParam(..) | TypeKind::Iterator(..) => {
-					types.may_carry_task(part)
-				}
-				_ => false,
-			})
-		};
-		let copies = info.sig.map(|sig| types.sig(sig)).is_some_and(|sig| {
-			let given = types.params(sig.params).iter().map(|param| param.ty);
-			!given.chain([sig.ret]).any(carries)
-		});
-		drop(bound);
+		let copies = info.sig.is_some_and(|sig| !self.may_hand_back_task(sig));
 		let read: Vec<bool> = (0..info.params.len())
 			.map(|at| copies && function.borrowed[at] && self.reads_only(&function, at))
 			.collect();
@@ -2290,6 +2279,30 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 		}
 		self.end_function_task()?;
 		self.end_function()
+	}
+
+	/// A function of signature `sig` may hand back a task reading its
+	/// parameters, so a started call of it doesn't copy them: its parameters
+	/// or its result hold a task, or a type parameter the bindings leave
+	/// unbound or bind to a type that may carry one. Asked by the callee and
+	/// by a started call's arguments (`argument_place`).
+	pub(crate) fn may_hand_back_task(&self, sig: fa_analyzer::ids::SigId) -> bool {
+		let types = self.types();
+		let bound = self.type_bindings.borrow();
+		let carries = |ty| {
+			types.holds(ty, TypeFlags::empty(), &mut |part| match types.kind(part) {
+				TypeKind::Param(param) => {
+					bound.get(&param).is_none_or(|&ty| types.may_carry_task(ty))
+				}
+				TypeKind::Task(..) | TypeKind::ImplicitParam(..) | TypeKind::Iterator(..) => {
+					types.may_carry_task(part)
+				}
+				_ => false,
+			})
+		};
+		let sig = types.sig(sig);
+		let given = types.params(sig.params).iter().map(|param| param.ty);
+		given.chain([sig.ret]).any(carries)
 	}
 
 	/// The drops at the end of `main`, behind `fa.drops_at_exit`, a constant

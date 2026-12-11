@@ -218,23 +218,18 @@ impl Generator<'_> {
 	}
 
 	/// `(faTrack(source), value)` when node `n` reads a reactive place.
-	fn track(&mut self, n: NodeId, value: Expr) -> Expr {
+	fn track(&mut self, n: NodeId, mut value: Expr) -> Expr {
 		let Some(place) = self.analysis.reactive_reads.get(&n).cloned() else {
 			return value;
 		};
-		let sources: Vec<String> = place
-			.read_places()
-			.filter_map(|place| self.place_source(&place))
-			.collect();
-		if sources.is_empty() {
-			return value;
+		for place in place.read_places() {
+			if let Some(source) = self.place_source(&place) {
+				let helper = self.helper("faTrack");
+				value = Expr::primary(format!("({helper}({source}), {})", value.at(Prec::Assign)))
+					.with_purity(false, false);
+			}
 		}
-		let helper = self.helper("faTrack");
-		let tracks: String = sources
-			.iter()
-			.map(|source| format!("{helper}({source}), "))
-			.collect();
-		Expr::primary(format!("({tracks}{})", value.at(Prec::Assign))).with_purity(false, false)
+		value
 	}
 
 	/// A read of a `derived` value: `faRead(node)`.

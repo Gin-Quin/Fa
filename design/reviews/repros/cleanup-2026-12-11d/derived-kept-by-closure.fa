@@ -1,0 +1,17 @@
+-- A closure over a `derived` local of a `watch` block's first run, kept and called by the block's later
+-- runs. The block runs again for another reason (`y`), then what the kept value read (`x`) changes: the
+-- block must run a third time. Native (and Bun before reactive-locals-read-through) prints
+-- `run y 1 kept 2`, `run y 2 kept 2`, `run y 2 kept 10`, `end`; Bun since then misses the third line.
+state x = 1
+state y = 1
+mutable keep: Array<() => Integer> = []
+watch {
+	derived d = x * 2
+	if keep.length == 0 { keep.push(() => d) }
+	console.log("run y {y} kept {keep[0]()}")
+}
+y = 2
+await Task.yield()
+x = 5
+await Task.yield()
+console.log("end")

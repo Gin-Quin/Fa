@@ -1,0 +1,7 @@
+-- an integer literal argument into a union of Int32 and Int64
+function number = (value: Int32 | Int64 | String): String => when value is {
+	Int32 => "int32 {value}"
+	Int64 => "int64 {value}"
+	String => "text {value}"
+}
+console.log(number(8))

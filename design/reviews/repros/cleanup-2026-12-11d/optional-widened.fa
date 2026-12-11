@@ -1,0 +1,21 @@
+-- an optional of one member stored into an optional of the union
+function kind = (value: Integer | Int64 | String): String => when value is {
+	Int64 => "large {value}"
+	Integer => "integer {value}"
+	String => "text {value}"
+}
+let big: Int64 = 5
+let plain: Integer = 6
+
+let optionalBig: Int64? = big
+let widened: (Integer | Int64 | String)? = optionalBig
+if widened is not none { console.log(kind(widened)) }
+function widen = (value: Int64?): (Integer | Int64 | String)? => value
+let result = widen(big)
+if result is not none { console.log(kind(result)) }
+let optionalPlain: Integer? = plain
+let widenedPlain: (Integer | Int64 | String)? = optionalPlain
+if widenedPlain is not none { console.log(kind(widenedPlain)) }
+let items: Array<Int64> = [big]
+let got: (Integer | Int64 | String)? = items.get(0)
+if got is not none { console.log(kind(got)) }

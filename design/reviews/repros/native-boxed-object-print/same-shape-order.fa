@@ -1,5 +1,6 @@
--- Bun and native print `{ label = "first", x = 2 }`: a box of `First` prints in
--- `Second`'s order (one shape, one runtime tag).
+-- Bun prints `{ label = "first", x = 2 }`: a box of `First` prints in `Second`'s
+-- order (one shape, one runtime tag); native prints `{ x = 1, label = "second" }`:
+-- a box of `Second` in `First`'s order, since field-order-fact.
 type Permissions = Fields { read, write }
 type First = { x: Integer, label: String }
 type Second = { label: String, x: Integer }

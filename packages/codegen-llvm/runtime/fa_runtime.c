@@ -10835,8 +10835,8 @@ static void tick(FaExecutor *e) {
 
 /// Runs the program's top level (`root`, a frame after its ramp) and the
 /// tasks it starts, until it ends and no detached task is left; then frees
-/// the root frame, the reactive values left and the executor. `dev`: warn
-/// about long turns.
+/// the root frame and the executor (the reactive values left: the caller,
+/// after the module's drops). `dev`: warn about long turns.
 FA_EXPORT void fa_run_main(void *root, int32_t dev) {
 	FaExecutor *e = executor();
 	e->root = root;
@@ -10846,7 +10846,6 @@ FA_EXPORT void fa_run_main(void *root, int32_t dev) {
 		tick(e);
 	}
 	fa_destroy(root);
-	fa_reactive_release();
 	if (e->timer_room > 0) {
 		fa_free(e->timers, (size_t)e->timer_room * sizeof(FaTimer), 64);
 	}
@@ -10943,7 +10942,6 @@ FA_EXPORT int32_t fa_wasm_run(void) {
 	}
 	if (frame_done(e->root) && e->detached == 0) {
 		fa_destroy(e->root);
-		fa_reactive_release();
 		if (e->timer_room > 0) {
 			fa_free(e->timers, (size_t)e->timer_room * sizeof(FaWait *), sizeof(void *));
 		}

@@ -35478,7 +35478,6 @@ define hidden void @fa_run_main(ptr noundef %0, i32 noundef %1) local_unnamed_ad
 
 106:                                              ; preds = %24
   tail call void @fa_destroy(ptr noundef nonnull %0) #77
-  tail call void @fa_reactive_release() #75
   %107 = getelementptr inbounds %struct.FaExecutor, ptr %4, i32 0, i32 8
   %108 = load i64, ptr %107, align 8, !tbaa !504
   %109 = icmp sgt i64 %108, 0
@@ -35624,7 +35623,6 @@ define hidden noundef i32 @fa_wasm_run() local_unnamed_addr #17 {
 
 62:                                               ; preds = %58
   tail call void @fa_destroy(ptr noundef nonnull %55) #77
-  tail call void @fa_reactive_release() #75
   %63 = getelementptr inbounds %struct.FaExecutor, ptr %2, i32 0, i32 8
   %64 = load i64, ptr %63, align 8, !tbaa !504
   %65 = icmp sgt i64 %64, 0

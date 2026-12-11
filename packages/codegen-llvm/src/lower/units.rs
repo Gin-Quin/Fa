@@ -1568,9 +1568,11 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 		self.lower_top_level(top)?;
 		self.end_coroutine()?;
 		self.end_function()?;
+		let reactive = self.program_uses_reactivity();
 		let split = self.split_mut();
 		split.exports.insert(name);
 		split.symbols.entry = Some(module);
+		split.symbols.reactive = reactive;
 		if let Some(status) = self.module.get_global("fa.exit_status") {
 			status.set_name("fa.exit_status");
 			let split = self.split_mut();
@@ -1618,7 +1620,6 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 			} else {
 				self.drop_at_exit()?;
 			}
-			self.release_reactivity()?;
 		}
 		if !self.terminated() {
 			let code = match self.exit_code {
@@ -1630,6 +1631,7 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 		self.end_function()?;
 		self.split_mut().exports.insert(name);
 		self.split_mut().symbols.entry = Some(module);
+		self.split_mut().symbols.reactive = self.program_uses_reactivity();
 		Ok(())
 	}
 

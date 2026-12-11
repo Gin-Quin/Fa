@@ -37191,7 +37191,6 @@ define void @fa_run_main(ptr noundef %0, i32 noundef %1) local_unnamed_addr #15 
 
 342:                                              ; preds = %42
   call void @fa_destroy(ptr noundef nonnull %0) #67
-  call void @fa_reactive_release() #65
   %343 = getelementptr inbounds %struct.FaExecutor, ptr %5, i64 0, i32 8
   %344 = load i64, ptr %343, align 8, !tbaa !476
   %345 = icmp sgt i64 %344, 0

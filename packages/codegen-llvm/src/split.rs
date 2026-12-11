@@ -23,6 +23,9 @@ pub struct UnitSymbols {
 	/// The unit defines `fa.exit_status`: the exit code of an asynchronous
 	/// program's entry function.
 	pub exit_status: bool,
+	/// The unit is the entry of a program with reactive values, which the
+	/// entry object releases after the module's drops.
+	pub reactive: bool,
 	/// The symbols it defines for the other objects.
 	pub exports: Vec<String>,
 	/// The symbols of other units it uses: `(module, symbol)`.
@@ -156,10 +159,11 @@ impl UnitSymbols {
 			text.push_str(&format!("cexport {symbol}\n"));
 		}
 		text.push_str(&format!(
-			"flags {} {} {}\n",
+			"flags {} {} {} {}\n",
 			u8::from(self.effectful_drops),
 			u8::from(self.uses_arguments),
-			u8::from(self.exit_status)
+			u8::from(self.exit_status),
+			u8::from(self.reactive)
 		));
 		text
 	}
@@ -193,6 +197,7 @@ impl UnitSymbols {
 					symbols.effectful_drops = flags.next()? == "1";
 					symbols.uses_arguments = flags.next()? == "1";
 					symbols.exit_status = flags.next()? == "1";
+					symbols.reactive = flags.next()? == "1";
 					complete = true;
 				}
 				_ => return None,
@@ -310,6 +315,7 @@ mod tests {
 			effectful_drops: true,
 			uses_arguments: false,
 			exit_status: true,
+			reactive: true,
 			exports: vec!["fa.library/a.f<1,2>".to_string()],
 			needs: vec![("library/b".to_string(), "fa.library/b.g".to_string())],
 			c_exports: vec!["farm_count".to_string()],

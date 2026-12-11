@@ -1061,6 +1061,55 @@ mod tests {
 	}
 
 	#[test]
+	fn an_edit_reordering_a_declaration_reorders_its_constructions_elsewhere() {
+		let (mut session, _) = package(&[
+			(
+				"library/Point.fa",
+				"export type = { x: Integer, label: String }\n",
+			),
+			(
+				"application/main.fa",
+				"export function = () => console.log(library.Point { x = 1, label = \"a\" })\n",
+			),
+		]);
+		let constructed = |session: &Session| -> Vec<String> {
+			let main = session.loaded_module("application/main").unwrap();
+			let object = session.analysis(main).objects.values().next().unwrap();
+			(object.fields.iter())
+				.map(|&(name, _)| session.types().syms.resolve(name).to_string())
+				.collect()
+		};
+		assert_eq!(constructed(&session), ["x", "label"]);
+		session.update(
+			"library/Point",
+			Arc::from("export type = { label: String, x: Integer }\n"),
+		);
+		assert_eq!(constructed(&session), ["label", "x"]);
+	}
+
+	#[test]
+	fn an_edit_reordering_a_declaration_reorders_its_type_in_its_file() {
+		let (mut session, _) = package(&[(
+			"application/main.fa",
+			"type Point = { x: Integer, label: String }\nexport function = () => console.log(Point { x = 1, label = \"a\" })\n",
+		)]);
+		let order = |session: &Session| -> Vec<String> {
+			let main = session.loaded_module("application/main").unwrap();
+			let object = session.analysis(main).objects.values().next().unwrap();
+			let types = session.types();
+			(types.field_order(object.ty).unwrap().iter())
+				.map(|&name| types.syms.resolve(name).to_string())
+				.collect()
+		};
+		assert_eq!(order(&session), ["x", "label"]);
+		session.update(
+			"application/main",
+			Arc::from("type Point = { label: String, x: Integer }\nexport function = () => console.log(Point { x = 1, label = \"a\" })\n"),
+		);
+		assert_eq!(order(&session), ["label", "x"]);
+	}
+
+	#[test]
 	fn an_edit_of_what_a_returned_task_borrows_reanalyzes_its_callers() {
 		// design/decisions.md, "E3l": the parameters a function's returned
 		// task borrows are in its interface, and so in its hash

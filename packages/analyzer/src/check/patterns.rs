@@ -430,7 +430,7 @@ impl Walker<'_> {
 	}
 
 	/// `E-WHEN-3` when no value of the subject's type matches the pattern's type.
-	fn pattern_overlap(&mut self, pattern: NodeId, ty: TypeId, subject: TypeId) {
+	pub(super) fn pattern_overlap(&mut self, pattern: NodeId, ty: TypeId, subject: TypeId) {
 		if self.s.types.is_recovering(ty) || self.s.types.is_recovering(subject) {
 			return;
 		}

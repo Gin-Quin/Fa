@@ -620,6 +620,9 @@ impl Walker<'_> {
 				return;
 			}
 		}
+		// a literal accepted where the other is expected (`value == "south"`)
+		let accepted = self.s.types.assignable(left, right, Mode::Read).is_ok()
+			|| self.s.types.assignable(right, left, Mode::Read).is_ok();
 		let (left, right) = (self.s.types.widen(left), self.s.types.widen(right));
 		let compatible = match (self.num_kind(left), self.num_kind(right)) {
 			(NumKind::Int(_), NumKind::Int(_)) => true,
@@ -640,7 +643,8 @@ impl Walker<'_> {
 			_ => {
 				left != TypeId::VOID
 					&& right != TypeId::VOID
-					&& (self.s.types.assignable(left, right, Mode::Read).is_ok()
+					&& (accepted
+						|| self.s.types.assignable(left, right, Mode::Read).is_ok()
 						|| self.s.types.assignable(right, left, Mode::Read).is_ok()
 						|| self.optional_numbers_compatible(left, right)
 						|| self.optional_values_compatible(left, right))
@@ -920,10 +924,8 @@ impl Walker<'_> {
 					.filter(|&ty| !matches!(self.s.types.kind(ty), TypeKind::Union(_)));
 				let literal = self.check(pattern, hint);
 				if verdict.is_some() {
-					self.memo(n, |w| {
-						w.equality_types(n, actual, literal);
-						TypeId::BOOLEAN
-					});
+					// a literal pattern, as in `when` (`E-WHEN-3`)
+					self.pattern_overlap(pattern, literal, hint.unwrap_or(actual));
 				}
 				let mut when_true = self.body.flow.fork();
 				let mut when_false = std::mem::take(&mut self.body.flow);

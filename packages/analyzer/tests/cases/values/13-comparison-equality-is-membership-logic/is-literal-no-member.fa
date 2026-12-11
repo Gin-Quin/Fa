@@ -1,0 +1,4 @@
+-- error: E-WHEN-3
+-- brief: ⇒ E-WHEN-3: no member of the union can hold `"east"`, as in `when`
+let value: "north" | "south" | Integer = "south"
+console.log(value is "east")

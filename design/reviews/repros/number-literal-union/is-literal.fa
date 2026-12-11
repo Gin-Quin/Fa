@@ -1,5 +1,5 @@
--- refused: E-CMP-1
--- A number literal tested with is against a union (E-CMP-1: a literal pattern does not adapt through a union).
+-- refused: E-WHEN-3
+-- A number literal tested with is against a union (E-WHEN-3, as in `when`: a literal pattern does not adapt through a union).
 function matches = (big: BigInt?, narrow: Float32 | String, plain: Float?): String => "{big is 2} {narrow is 2} {plain is 2}"
 let big: BigInt? = 2n
 let narrow: Float32 | String = 2

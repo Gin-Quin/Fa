@@ -1,0 +1,8 @@
+-- `Box.fa` declares `inner: { zeta, alpha }`: Bun prints `inner.alpha` before `inner.zeta`
+-- (the nested anonymous type's written order stays in `Box.fa`'s analysis); declared here, `inner.zeta` first.
+function logProperties = <Value, keys: DeepKeys<Value>>(value: Value) => {
+	@for key in keys {
+		console.log("{key} = {value[key]}")
+	}
+}
+logProperties<Box, { label, inner, width }>(Box { width = 1, label = "b", inner = { zeta = 2, alpha = 3 } })

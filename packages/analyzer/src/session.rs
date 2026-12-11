@@ -752,10 +752,6 @@ impl Session {
 	/// [`FileId`] stays valid, with an empty text).
 	pub fn forget(&mut self, file: FileId) {
 		if let Some(source) = self.files.get_mut(file.index()) {
-			// the field orders it declared: its new version records them again
-			for declaration in source.analysis.type_decls.values() {
-				self.types.orders.remove(&declaration.ty);
-			}
 			source.tree = Arc::new(fa_parser::parse(""));
 			source.analysis = Analysis::new(file, source.tree.nodes.len());
 			source.analyzed = true;

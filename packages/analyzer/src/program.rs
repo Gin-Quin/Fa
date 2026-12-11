@@ -1110,6 +1110,30 @@ mod tests {
 	}
 
 	#[test]
+	fn an_edit_of_another_declaration_of_one_shape_keeps_its_order() {
+		let point = "export type = { x: Integer, label: String }\n";
+		let (mut session, _) = package(&[
+			("library/Point.fa", point),
+			("library/Other.fa", point),
+			(
+				"application/main.fa",
+				"export function = () => console.log(library.Point { x = 1, label = \"a\" })\n",
+			),
+		]);
+		session.update(
+			"library/Other",
+			Arc::from("export type = { x: Integer, label: String, extra: Integer }\n"),
+		);
+		let main = session.loaded_module("application/main").unwrap();
+		let object = session.analysis(main).objects.values().next().unwrap();
+		let types = session.types();
+		let order: Vec<&str> = (types.field_order(object.ty).unwrap().iter())
+			.map(|&name| types.syms.resolve(name))
+			.collect();
+		assert_eq!(order, ["x", "label"]);
+	}
+
+	#[test]
 	fn an_edit_of_what_a_returned_task_borrows_reanalyzes_its_callers() {
 		// design/decisions.md, "E3l": the parameters a function's returned
 		// task borrows are in its interface, and so in its hash

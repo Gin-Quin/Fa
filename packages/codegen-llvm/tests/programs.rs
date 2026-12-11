@@ -653,12 +653,14 @@ mod with_llvm {
 				Outcome::Skipped(reason) => skipped.push(format!("{path}: {reason}")),
 				Outcome::Unsupported(reason) => {
 					let reason = reason.lines().next().unwrap_or_default().trim();
-					// without the error's location (a path first): `line 3: …`
+					// without the program's own location: `line 3: …`
 					let reason = match reason.split_once(".fa:") {
-						Some((path, rest)) if !path.contains(' ') && rest.starts_with(' ') => {
+						Some((file, rest))
+							if path == format!("{file}.fa") && rest.starts_with(' ') =>
+						{
 							rest.trim().to_string()
 						}
-						Some((path, rest)) if !path.contains(' ') => {
+						Some((file, rest)) if path == format!("{file}.fa") => {
 							let mut parts = rest.splitn(3, ':');
 							match (parts.next(), parts.next(), parts.next()) {
 								(Some(line), Some(_), Some(text)) => {

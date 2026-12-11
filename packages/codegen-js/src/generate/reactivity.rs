@@ -376,29 +376,22 @@ impl Generator<'_> {
 		format!("{}$r", self.name_of(symbol))
 	}
 
-	/// Where a loop binds its variable `symbol` at `position`: the
-	/// variable's source, the child of its collection's
-	/// (`Analysis::reactive_elements`), when the collection has one here.
-	pub(crate) fn bind_element_source(&mut self, symbol: SymbolId, position: &str) {
-		let entry = self.analysis.reactive_elements.get(&symbol).cloned();
-		match entry.and_then(|entry| self.place_source(&entry)) {
-			Some(collection) => {
-				let name = self.analysis.symbols.symbol(symbol).name;
-				let name = self
-					.scopes
-					.declare(&format!("{}$s", self.types.syms.resolve(name)));
-				self.out
-					.line(format!("const {name} = {collection}?.index({position});"));
-				self.param_sources.insert(symbol, name);
-			}
-			None => {
-				self.param_sources.remove(&symbol);
-			}
+	/// The source of the collection a loop variable `symbol` walks
+	/// (`Analysis::reactive_elements`) when it has one here, evaluated
+	/// before the loop: the variable's source is its child at the position.
+	pub(crate) fn element_collection_source(&mut self, symbol: SymbolId) -> Option<String> {
+		let entry = self.analysis.reactive_elements.get(&symbol)?.clone();
+		let source = self.place_source(&entry)?;
+		if entry.steps.is_empty() && !matches!(entry.root, ReactiveRoot::Field { .. }) {
+			return Some(source);
 		}
+		let temp = self.temp();
+		self.out.line(format!("const {temp} = {source};"));
+		Some(temp)
 	}
 
 	/// A root without a source here: an element whose collection has one
-	/// is a loop form that doesn't bind it (`bind_element_source`).
+	/// is a loop form that doesn't bind it (`element_collection_source`).
 	fn missing_element_source(&mut self, root: ReactiveRoot) -> Option<String> {
 		if let ReactiveRoot::Element(symbol) = root
 			&& let Some(entry) = self.analysis.reactive_elements.get(&symbol).cloned()

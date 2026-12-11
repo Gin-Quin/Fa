@@ -1,6 +1,6 @@
 -- The loop variable given to a function that changes it, and a body that
 -- waits: each round notifies its own element.
--- skip-target: native wasm native-freestanding (design/todo.md, "A write through a loop variable over a reactive collection notifies nothing": native-loop-element-source)
+-- skip-target: native wasm native-freestanding (design/todo.md, "Natively, a write through a loop variable over a reactive collection notifies nothing": native-loop-element-source)
 function grow = (list: Array<Integer>): Void mutates list => {
 	list.push(1)
 }

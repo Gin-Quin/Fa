@@ -1,5 +1,5 @@
 -- A write through a loop variable over a `state` array notifies its element
--- skip-target: native wasm native-freestanding (design/todo.md, "A write through a loop variable over a reactive collection notifies nothing": native-loop-element-source)
+-- skip-target: native wasm native-freestanding (design/todo.md, "Natively, a write through a loop variable over a reactive collection notifies nothing": native-loop-element-source)
 async function exercise = (): Void => {
 	state lists = [[0], [0]]
 	watch {

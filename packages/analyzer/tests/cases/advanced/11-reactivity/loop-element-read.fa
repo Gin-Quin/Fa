@@ -1,6 +1,6 @@
 -- A block that walks a collection reads it whole: it runs again when an
 -- element changes, by its index or through the variable of another loop.
--- skip-target: native wasm native-freestanding (design/todo.md, "A write through a loop variable over a reactive collection notifies nothing": native-loop-element-source)
+-- skip-target: native wasm native-freestanding (design/todo.md, "Natively, a write through a loop variable over a reactive collection notifies nothing": native-loop-element-source)
 async function exercise = (): Void throws IndexError => {
 	state lists = [[0], [0]]
 	watch {

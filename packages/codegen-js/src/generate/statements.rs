@@ -773,6 +773,7 @@ impl Generator<'_> {
 		body: NodeId,
 	) {
 		if counted {
+			let source = variable.and_then(|symbol| self.element_collection_source(symbol));
 			let position = match index {
 				Some(symbol) => self.declare(symbol),
 				None => self.temp(),
@@ -789,7 +790,14 @@ impl Generator<'_> {
 					let name = self.declare(symbol);
 					self.out.line(format!("const {name} = {item};"));
 				}
-				self.bind_element_source(symbol, &position);
+				// a child source is made only by a write (reactivity.rs)
+				match source {
+					Some(source) => {
+						let child = format!("{source}?.index({position})");
+						self.param_sources.insert(symbol, child)
+					}
+					None => self.param_sources.remove(&symbol),
+				};
 			}
 			if let Some(pattern) = pattern {
 				let item = Expr::new(

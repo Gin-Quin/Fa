@@ -1,5 +1,7 @@
 -- note: a started call's list source outlives the `state` values it lists,
--- which their scope frees: the program's end frees the list alone
+-- which their scope frees: the program's end frees the list alone (a read
+-- of the freed items printed the same: only Valgrind on a `--leak-check`
+-- build tells them apart)
 async function later = (...lists: Array<Integer>): Integer => {
 	await Task.yield()
 	lists.length

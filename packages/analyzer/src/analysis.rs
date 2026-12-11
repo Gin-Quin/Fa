@@ -715,6 +715,10 @@ pub struct Analysis {
 	/// and those its expected function type declares: a stored lambda's
 	/// must cover them (`check/effects.rs`).
 	pub lambda_effects: FxHashMap<NodeId, (crate::ids::EffectSetId, crate::ids::EffectSetId)>,
+	/// The parameters of the file's functions the task a function returns
+	/// borrows (`check/tasks/borrows.rs`; those other files call: also
+	/// `Parameter::borrowed`). Only `Reads` and `Modifies` are recorded.
+	pub result_borrows: FxHashMap<SymbolId, crate::modules::ResultBorrow>,
 	/// The `let` and `mutable` locals of blocks and functions whose value
 	/// never outlives the function's frame ([`Analysis::is_non_escaping`]).
 	pub non_escaping: rustc_hash::FxHashSet<SymbolId>,
@@ -1852,6 +1856,7 @@ impl Analysis {
 			escapes: rustc_hash::FxHashSet::default(),
 			non_escaping: rustc_hash::FxHashSet::default(),
 			lambda_effects: FxHashMap::default(),
+			result_borrows: FxHashMap::default(),
 			requirement_args: FxHashMap::default(),
 			type_decls: FxHashMap::default(),
 			objects: FxHashMap::default(),

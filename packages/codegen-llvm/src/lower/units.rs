@@ -889,10 +889,9 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 	) -> Result<Function<'ctx>, Error> {
 		let _ = key;
 		let sig = self.types().sig(sig_id);
-		let defaults: Vec<bool> = self
-			.session
-			.interface(declared.module)
-			.and_then(|interface| interface.parameters.get(&declared.decl))
+		let published = (self.session.interface(declared.module))
+			.and_then(|interface| interface.parameters.get(&declared.decl));
+		let defaults: Vec<bool> = published
 			.map(|parameters| {
 				parameters
 					.iter()
@@ -900,6 +899,11 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 					.collect()
 			})
 			.unwrap_or_default();
+		let result_borrows = published.map(|parameters| {
+			(parameters.iter())
+				.map(|parameter| parameter.borrowed != fa_analyzer::modules::ResultBorrow::None)
+				.collect()
+		});
 		let reference_buffer = self.reference_buffer_for_signature(sig);
 		let ret = if sig.reference.is_some() {
 			Repr::Pointer
@@ -1006,6 +1010,7 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 			params: lowered_params,
 			by_pointer,
 			borrowed,
+			result_borrows,
 			ret,
 			return_slot,
 			reference_buffer,

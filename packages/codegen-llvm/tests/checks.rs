@@ -2792,8 +2792,10 @@ console.log(items, stable, words, maybe)
 
 	#[test]
 	fn a_computed_value_lent_to_a_task_its_callee_may_hand_back_is_refused() {
-		// nobody owns it: the callee can't copy it, and the starter's slot
-		// ends first (native-static-arguments); refused at the argument
+		// nobody owns it: the callee can't copy a parameter the task it hands
+		// back reads, and the starter's slot ends first (native-static-arguments);
+		// refused at the argument (`started-computed-argument-optional.fa`, whose
+		// computed argument that task doesn't read, runs: native-per-parameter-copy)
 		for (name, source, location) in [
 			(
 				"record",
@@ -2801,14 +2803,14 @@ console.log(items, stable, words, maybe)
 				"test.fa:13:74",
 			),
 			(
-				"optional",
-				include_str!("../../cli/tests/programs/started-computed-argument-optional.fa"),
-				"test.fa:12:81",
-			),
-			(
 				"loop",
 				include_str!("../../cli/tests/programs/started-computed-argument-loop.fa"),
 				"test.fa:13:25",
+			),
+			(
+				"key-loop",
+				include_str!("../../cli/tests/programs/started-computed-argument-key-loop.fa"),
+				"test.fa:18:37",
 			),
 		] {
 			let message = full_ir(&format!("started-computed-{name}"), source)

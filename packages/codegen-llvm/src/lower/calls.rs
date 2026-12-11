@@ -143,7 +143,11 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					true => {
 						if let fa_analyzer::types::TypeKind::Function(sig) = self.types().kind(ty) {
 							let hands_back = self.may_hand_back_task(sig);
-							self.tasks.hands_back.insert(node, hands_back);
+							for argument in &info.arguments {
+								if let Argument::Given(argument) = argument {
+									self.tasks.hands_back.insert(*argument, hands_back);
+								}
+							}
 						}
 						self.value_signature(ty, node)?.0
 					}
@@ -336,10 +340,18 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		// (one it changes too), into a slot it moves them out of (`given_place`)
 		let detached = self.is_detached_start(node);
 		if self.is_started_call(node) && !detached {
-			let hands_back = self.under_callee(&function, |this| {
-				(function.info.sig).is_none_or(|sig| this.may_hand_back_task(sig))
+			let hands_back: Vec<bool> = self.under_callee(&function, |this| {
+				let positions = 0..info.arguments.len();
+				(positions.map(|at| this.hands_back_parameter(&function, at))).collect()
 			});
-			self.tasks.hands_back.insert(node, hands_back);
+			for (argument, hands_back) in info.arguments.iter().zip(hands_back) {
+				let key = match argument {
+					Argument::Given(argument) => *argument,
+					Argument::Receiver(_) => node,
+					_ => continue,
+				};
+				self.tasks.hands_back.insert(key, hands_back);
+			}
 		}
 		let receiver_first = matches!(info.arguments.first(), Some(Argument::Receiver(_)));
 		let mut receiver_value = None;

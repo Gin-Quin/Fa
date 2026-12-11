@@ -988,8 +988,13 @@ pub fn analyze(session: &mut Session, file: FileId) {
 	);
 
 	let Walker {
-		s, mut a, output, ..
+		s,
+		mut a,
+		output,
+		result_borrows,
+		..
 	} = walker;
+	a.result_borrows = result_borrows;
 	let mut output = output;
 	diagnostics::sort(&mut output);
 	output.dedup_by(|a, b| a.sort_key() == b.sort_key() && a.message == b.message);

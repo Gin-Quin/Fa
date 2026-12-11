@@ -629,7 +629,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				{
 					return Ok((self.constant_global(raw).as_pointer_value(), None));
 				}
-				if self.tasks.hands_back.get(&call) == Some(&true) {
+				if self.tasks.hands_back.get(&node.unwrap_or(call)) == Some(&true) {
 					return Err(self.unsupported(
 						node.unwrap_or(call).index(),
 						"a computed value given to a started call of a function that may hand back a task (declare it first and give the task its name)",

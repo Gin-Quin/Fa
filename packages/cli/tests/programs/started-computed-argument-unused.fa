@@ -1,0 +1,42 @@
+-- A computed value given to a kept started call of a function that may hand
+-- back a task, for a parameter the task it hands back doesn't use: the
+-- started task copies it before its first turn, as when nothing is handed
+-- back; a parameter the task uses is lent a place (native-per-parameter-copy)
+type Point = { x: Integer, y: Integer }
+async function count = (point: Point): Integer => point.x + point.y
+
+async function pass = (used: Point, point: Point): Task<Integer> => {
+	await Task.yield()
+	console.log("pass {point.x} {point.y}")
+	start count(used)
+}
+
+async function fill = (seed: Integer, used: Point): Task<Task<Integer>> => {
+	start pass(used, Point { x = seed, y = 2 })
+}
+
+async function run = (used: Point): Integer => {
+	mutable tasks: Array<Task<Task<Integer>>> = []
+	for index in 0..3 {
+		tasks.push(start pass(used, Point { x = index, y = 10 }))
+	}
+	mutable total = 0
+	while let task = tasks.pop() {
+		let inner = await task catch _error => continue
+		total += await inner catch _error => -100
+	}
+	total
+}
+
+let used = Point { x = 5, y = 6 }
+let outer = await fill(40, used)
+let noise = [1, 2, 3, 4, 5, 6, 7, 8]
+let inner = await outer
+console.log("taken {await inner catch _error => -1} {noise.length}")
+console.log("total {await run(used)}")
+-- prints: pass 40 2
+-- prints: taken 11 8
+-- prints: pass 0 10
+-- prints: pass 1 10
+-- prints: pass 2 10
+-- prints: total 33

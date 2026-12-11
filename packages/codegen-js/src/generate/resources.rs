@@ -213,8 +213,10 @@ impl Generator<'_> {
 		self.types.contains_resource(ty) || self.types.flags(ty).contains(TypeFlags::HAS_PARAM)
 	}
 
+	/// The drop a generic function is given for a type parameter: its
+	/// argument type's `owned_drop`, else one doing nothing.
 	pub(crate) fn drop_argument(&mut self, ty: TypeId) -> String {
-		if let Some(drop) = self.drop_function(ty) {
+		if let Some(drop) = self.owned_drop(ty) {
 			return drop;
 		}
 		if let Some(name) = self.drops.get(&TypeId::NONE) {

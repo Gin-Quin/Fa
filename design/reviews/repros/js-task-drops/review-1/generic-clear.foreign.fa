@@ -1,3 +1,4 @@
+-- fixed by js-task-beside-resource: packages/cli/tests/programs/task-beside-resource.foreign.fa
 -- clear() inside a generic function, called with tasks and with resources
 use { sleep } = std.time
 

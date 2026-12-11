@@ -1,7 +1,7 @@
 -- design/decisions.md, "js-task-beside-resource": one drop of a value holding
 -- a resource cancels every task it holds (`computed 1` to `computed 5` never
--- print) and destroys each resource once; a task moved out of its holder
--- still runs
+-- print) and destroys each resource once, as does the drop a generic function
+-- is given (`computed 9`); a task moved out of its holder still runs
 type Resource = {
 	value: Integer
 	function destroy = (self) => console.log("drop", self.value)
@@ -23,7 +23,11 @@ async function noisy = (value: Integer): Integer => {
 	console.log("computed", value)
 	value
 }
+function clearAll = <Item>(items: Array<Item>) mutates items => items.clear()
 async function locals = (): Void => {
+	mutable workers: Array<Task<Integer>> = [start noisy(9)]
+	clearAll(workers)
+	console.log("cleared")
 	let held: Resource | Array<Task<Integer>> = [start noisy(1)]
 	if held is Resource {
 		console.log("resource")
@@ -50,6 +54,7 @@ await locals()
 for _ in 0..4 { await Task.yield() }
 await moved()
 console.log("end")
+-- prints: cleared
 -- prints: 3
 -- prints: 4
 -- prints: 5

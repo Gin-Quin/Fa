@@ -960,8 +960,9 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let float = |repr: Repr| matches!(repr, Repr::F64 | Repr::F32 | Repr::Percentage);
 		let union = |repr: Repr| matches!(repr, Repr::Union | Repr::InlineUnion(_));
 		Ok(match (left.repr, right.repr) {
-			// `a == union`: the union on the left, where `compare` looks
-			(a, b) if !union(a) && union(b) => (right, left),
+			// a union on the left, where `compare` looks, and never read as a number
+			(a, _) if union(a) => (left, right),
+			(_, b) if union(b) => (right, left),
 			(Repr::Int(a), Repr::Int(b)) => {
 				let common = Repr::Int(a.common(b));
 				(
@@ -1198,11 +1199,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					.build_int_compare(IntPredicate::EQ, left.int(), right.int(), "")?)
 			}
 			// values of unions: the same member, equal data (objects.rs)
-			_ if op.is_none()
-				&& [left.repr, right.repr]
-					.iter()
-					.any(|repr| matches!(repr, Repr::Union | Repr::InlineUnion(_))) =>
-			{
+			Repr::Union | Repr::InlineUnion(_) if op.is_none() => {
 				self.unions_equal(left, right, node)
 			}
 			_ => Err(self.unsupported(node.index(), "comparing these values")),
@@ -1366,27 +1363,17 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		if a.repr == Repr::Never || b.repr == Repr::Never {
 			return Ok(Val::never());
 		}
-		let float = matches!(a.repr, Repr::F64 | Repr::F32 | Repr::Percentage)
-			&& !matches!(
-				b.repr,
-				Repr::None | Repr::Optional(_) | Repr::Union | Repr::InlineUnion(_)
-			);
 		// a plain operand compared with a union is boxed as the member recorded at it
-		let union = matches!(a.repr, Repr::Union | Repr::InlineUnion(_));
+		let union = matches!(
+			a.repr,
+			Repr::Union | Repr::InlineUnion(_) | Repr::Optional(_)
+		);
 		let equal = self.values_equal_any(a, b, if union { right } else { left })?;
-		let result = if !negated {
-			equal
-		} else if float {
-			// `NaN != NaN`
-			let (a, b) = self.common(a, b, left)?;
-			self.builder.build_float_compare(
-				FloatPredicate::UNE,
-				a.value.expect("a float").into_float_value(),
-				b.value.expect("a float").into_float_value(),
-				"",
-			)?
-		} else {
+		// `NaN != NaN`: `not` of an ordered `==`
+		let result = if negated {
 			self.builder.build_not(equal, "")?
+		} else {
+			equal
 		};
 		Ok(Val::new(Repr::Bool, result))
 	}

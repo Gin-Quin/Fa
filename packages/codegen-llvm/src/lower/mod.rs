@@ -3917,7 +3917,10 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 				}
 				None => {
 					// a plain operand is boxed as the member recorded at it
-					let union = matches!(a.repr, Repr::Union | Repr::InlineUnion(_));
+					let union = matches!(
+						a.repr,
+						Repr::Union | Repr::InlineUnion(_) | Repr::Optional(_)
+					);
 					let equal = self.values_equal_any(a, b, if union { right } else { left })?;
 					if negated {
 						self.builder.build_not(equal, "")?

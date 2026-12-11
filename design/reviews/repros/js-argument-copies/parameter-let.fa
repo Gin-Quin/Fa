@@ -1,0 +1,9 @@
+-- The general rule beside parameter-default.fa: a `let` of a `mutates` parameter.
+function twice = (first: Array<String>): Integer mutates first => {
+	let second = first
+	first.clear()
+	second.length
+}
+
+mutable names = ["a", "b"]
+console.log("let {twice(names)}")

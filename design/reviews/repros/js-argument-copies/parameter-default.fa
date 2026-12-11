@@ -1,0 +1,10 @@
+-- A default naming an earlier `mutates` parameter the callee clears.
+function twice = (first: Array<String>, second: Array<String> = first): Integer
+	mutates first
+=> {
+	first.clear()
+	second.length
+}
+
+mutable names = ["a", "b"]
+console.log("parameter {twice(names)}")

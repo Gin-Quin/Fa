@@ -1,0 +1,24 @@
+-- A conditional giving a unique value (a resource) to a parameter: a unique
+-- value can't be copied (MEM003), so the parameter borrows the chosen holder.
+-- The JavaScript of the branch copies it (`copy$Holder(flag ? first : second)`):
+-- the `mutates` callee changes the copy. Natively the copy is also destroyed:
+-- `destroy first` twice.
+type Holder = {
+	name: String
+	items: Array<String>
+	function destroy = (self) => console.log("destroy {self.name}")
+}
+
+function show = (holder: Holder): Integer => holder.items.length
+
+function grow = (holder: Holder) mutates holder => holder.items.push("x")
+
+function run = (flag: Boolean) => {
+	mutable first = Holder { name = "first", items = ["a"] }
+	mutable second = Holder { name = "second", items = ["b", "c"] }
+	console.log("show {show(if flag { first } else { second })}")
+	grow(if flag { first } else { second })
+	console.log("after {first.items.length}")
+}
+
+run(true)

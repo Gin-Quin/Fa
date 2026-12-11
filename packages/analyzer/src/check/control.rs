@@ -985,6 +985,12 @@ impl Walker<'_> {
 			{
 				self.body.flow.iterating.remove(position);
 			}
+			if self.replaced_elements.contains(&collection) {
+				self.set_flag(n, crate::analysis::NodeFlags::REPLACES_ELEMENTS);
+				if !self.body.flow.iterating.contains(&collection) {
+					self.replaced_elements.retain(|&place| place != collection);
+				}
+			}
 		}
 		self.body.scope = parent;
 		self.type_of(n)

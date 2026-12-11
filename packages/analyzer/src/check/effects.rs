@@ -1035,6 +1035,13 @@ impl Walker<'_> {
 		let iterating = self.body.flow.iterating.clone();
 		for &collection in &iterating {
 			if !self.iteration_breaks(collection, place, invalidates) {
+				// an element replaced as a whole (`values[index] = …`)
+				if self.place_steps(place).len() == self.place_steps(collection).len() + 1
+					&& self.may_be_at_or_below(place, collection)
+					&& !self.replaced_elements.contains(&collection)
+				{
+					self.replaced_elements.push(collection);
+				}
 				continue;
 			}
 			let what = self.place_text(collection);

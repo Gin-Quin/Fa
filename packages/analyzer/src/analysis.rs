@@ -602,6 +602,10 @@ bitflags! {
 		/// A loop whose back-edge is an interleaving point: the engines spend
 		/// the coop budget there (A2), and nowhere else.
 		const YIELDS = 1 << 24;
+		/// A `for` loop whose body may replace an element it iterates, by its
+		/// index, through another reference or a call (`values[index] = …`):
+		/// the loop variable reads the element itself, never a copy.
+		const REPLACES_ELEMENTS = 1 << 25;
 	}
 }
 

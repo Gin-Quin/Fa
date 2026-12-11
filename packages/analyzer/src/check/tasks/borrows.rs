@@ -283,7 +283,7 @@ impl Walker<'_> {
 						match reached {
 							Some(low) => (Some((param.symbol, low)), ResultBorrow::Modifies, ty),
 							None => {
-								let fact = self.result_borrows.get(&param.symbol).copied();
+								let fact = self.a.result_borrows.get(&param.symbol).copied();
 								(None, fact.unwrap_or_default(), ty)
 							}
 						}
@@ -714,15 +714,16 @@ impl Walker<'_> {
 		while changed {
 			changed = false;
 			for &(callee, caller, _) in &edges {
-				let Some(&used) = self.result_borrows.get(&callee) else {
+				let Some(&used) = self.a.result_borrows.get(&callee) else {
 					continue;
 				};
 				if self
+					.a
 					.result_borrows
 					.get(&caller)
 					.is_none_or(|&known| known < used)
 				{
-					self.result_borrows.insert(caller, used);
+					self.a.result_borrows.insert(caller, used);
 					changed = true;
 				}
 			}
@@ -737,7 +738,7 @@ impl Walker<'_> {
 			let Condition::Cycle((parameter, _), needed) = conditional.condition else {
 				continue;
 			};
-			let used = self.result_borrows.get(&parameter).copied();
+			let used = self.a.result_borrows.get(&parameter).copied();
 			if used.unwrap_or_default() >= needed {
 				self.report_when(conditional.key, conditional.diagnostic, None);
 			}
@@ -1499,7 +1500,7 @@ impl Walker<'_> {
 					match condition {
 						Some((callee, low)) => self.tasks.cycle_edges.push((callee, symbol, low)),
 						None => {
-							let recorded = self.result_borrows.entry(symbol).or_insert(used);
+							let recorded = self.a.result_borrows.entry(symbol).or_insert(used);
 							*recorded = (*recorded).max(used);
 						}
 					}

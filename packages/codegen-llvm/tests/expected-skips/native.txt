@@ -24,7 +24,6 @@ cli/tests/programs/reduce-generic-accumulator.foreign.fa: runtime: a generic `re
 cli/tests/programs/started-wider-object.fa: line 18: a started call changing a copy of its argument (a wider object or a columnar element) is not supported by the native backend yet
 # native-static-arguments: nobody owns a computed value lent to a task its callee may hand back (design/todo.md §1)
 cli/tests/programs/started-computed-argument-loop.fa: line 13: a computed value given to a started call of a function that may hand back a task (declare it first and give the task its name) is not supported by the native backend yet
-cli/tests/programs/started-computed-argument-optional.fa: line 12: a computed value given to a started call of a function that may hand back a task (declare it first and give the task its name) is not supported by the native backend yet
 cli/tests/programs/started-computed-argument-record.fa: line 13: a computed value given to a started call of a function that may hand back a task (declare it first and give the task its name) is not supported by the native backend yet
 cli/tests/programs/union-is-array.fa: line 10: storing this value in a union is not supported by the native backend yet (an `Array<Integer>` in `Float | String | Boolean | Array<Integer> | Point`; js-union-is checks JavaScript and compile time)
 cli/tests/programs/union-is-collections.fa: line 4: storing this value in a union is not supported by the native backend yet (a `Map<String, Integer>` in `Point | Map<String, Integer>`; js-union-is-collections checks JavaScript and compile time)

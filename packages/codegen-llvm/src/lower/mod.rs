@@ -90,6 +90,7 @@ mod views;
 use fa_analyzer::analysis::{Analysis, FnInfo, NodeFlags};
 use fa_analyzer::ids::{FileId, NodeId, ScopeId, SymbolId, TypeId};
 use fa_analyzer::lower::compare::Compare;
+use fa_analyzer::modules::ResultBorrow;
 use fa_analyzer::session::Session;
 use fa_analyzer::symbols::{Resolution, ScopeKind, SymbolKind};
 use fa_analyzer::syntax::{self, View};
@@ -140,6 +141,9 @@ pub(crate) struct Function<'ctx> {
 	by_pointer: Vec<bool>,
 	/// Read-only aggregate parameters borrowed from the caller's storage.
 	borrowed: Vec<bool>,
+	/// Per parameter, whether a task its result holds may borrow it (the
+	/// analyzer's fact, `Analysis::result_borrows`); `None` for a lambda.
+	result_borrows: Option<Vec<bool>>,
 	ret: Repr,
 	/// Caller storage for a returned slice descriptor, when the result can be a view.
 	reference_buffer: Option<Repr>,
@@ -1761,6 +1765,16 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 			if ret == Repr::Never && !throws {
 				self.runtime.add_attributes(value, &["noreturn"]);
 			}
+			let result_borrows = (!is_lambda).then(|| {
+				let facts = &self.analysis.result_borrows;
+				(info.params.iter())
+					.map(|param| {
+						facts
+							.get(&param.symbol)
+							.is_some_and(|&used| used != ResultBorrow::None)
+					})
+					.collect()
+			});
 			Ok(Function {
 				value,
 				arena_body: None,
@@ -1768,6 +1782,7 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 				params,
 				by_pointer,
 				borrowed,
+				result_borrows,
 				ret,
 				return_slot,
 				reference_buffer,
@@ -2252,9 +2267,12 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 		// a started task waits here until its first turn, with a copy of what it only
 		// reads (not what it changes, its type's effects or a lambda's inferred
 		// ones), unless a task it hands back reads it
-		let copies = info.sig.is_some_and(|sig| !self.may_hand_back_task(sig));
 		let read: Vec<bool> = (0..info.params.len())
-			.map(|at| copies && function.borrowed[at] && self.reads_only(&function, at))
+			.map(|at| {
+				!self.hands_back_parameter(&function, at)
+					&& function.borrowed[at]
+					&& self.reads_only(&function, at)
+			})
 			.collect();
 		self.initial_suspend(&function, &read)?;
 		// the fields of `self` never written after construction (`frozen.rs`)
@@ -2281,11 +2299,20 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 		self.end_function()
 	}
 
+	/// A started call of `function` may hand back a task reading its
+	/// parameter `at`, so it doesn't copy it: its signature may carry a task
+	/// (under the bindings in effect) and the analyzer doesn't say the task
+	/// its result holds leaves the parameter alone. Asked by the callee and by
+	/// a started call's arguments (`argument_place`, `tasks.hands_back`).
+	pub(crate) fn hands_back_parameter(&self, function: &Function<'ctx>, at: usize) -> bool {
+		(function.info.sig).is_none_or(|sig| self.may_hand_back_task(sig))
+			&& (function.result_borrows.as_ref()).is_none_or(|borrows| borrows[at])
+	}
+
 	/// A function of signature `sig` may hand back a task reading its
-	/// parameters, so a started call of it doesn't copy them: its parameters
-	/// or its result hold a task, or a type parameter the bindings leave
-	/// unbound or bind to a type that may carry one. Asked by the callee and
-	/// by a started call's arguments (`argument_place`).
+	/// parameters: its parameters or its result hold a task, or a type
+	/// parameter the bindings leave unbound or bind to a type that may carry
+	/// one. A call through a value, without the analyzer's fact, asks it alone.
 	pub(crate) fn may_hand_back_task(&self, sig: fa_analyzer::ids::SigId) -> bool {
 		let types = self.types();
 		let bound = self.type_bindings.borrow();

@@ -1,6 +1,7 @@
 -- A computed value given to a kept started call of a function that may hand
--- back a task reading it: natively refused (nobody owns the value), runs on
--- JavaScript (native-static-arguments)
+-- back a task, for a parameter that task doesn't read (`extra`): the started
+-- task copies it; the literal it reads lives in the program
+-- (native-static-arguments, native-per-parameter-copy)
 async function count = (label: String?): Integer => (label ?? "none").length
 
 async function pass = (label: String?, extra: Integer?): Task<Integer> => {

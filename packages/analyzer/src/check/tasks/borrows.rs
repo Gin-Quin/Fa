@@ -1628,7 +1628,9 @@ impl Walker<'_> {
 					)
 				}))
 				.collect();
-			let provided = borrow.provided;
+			// a requirement: provided here, or any where it may be kept anywhere
+			let kept = borrow.required && exit == Exit::Kept;
+			let required = kept || (borrow.provided && exit == Exit::Function);
 			let mut dying: Vec<(SymbolId, Option<CycleParameter>)> = Vec::new();
 			for (place, used, condition) in used {
 				let Some(symbol) = self.place_symbol(place) else {
@@ -1661,9 +1663,13 @@ impl Walker<'_> {
 					dying.push((symbol, condition));
 				}
 			}
-			if dying.is_empty() && provided && exit == Exit::Function {
+			if dying.is_empty() && required {
+				let destroyed = match kept {
+					true => "while what the task is given to may keep it anywhere",
+					false => "when the function returns",
+				};
 				let message = format!(
-					"this task outlives a value it uses: a provided requirement, destroyed when the function returns; {OWNED_TASK_VALUES}"
+					"this task outlives a value it uses: a requirement, destroyed {destroyed}; {OWNED_TASK_VALUES}"
 				);
 				self.refuse_escape(start, start, message, None);
 			}

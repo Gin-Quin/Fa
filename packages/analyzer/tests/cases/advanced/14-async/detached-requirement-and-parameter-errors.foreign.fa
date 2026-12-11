@@ -2,7 +2,7 @@
 -- A task moved into a detached `start` that uses its function's own
 -- requirement is CONC017 (the caller's provided value can be destroyed
 -- first), and a task parameter moved into a detached `start` is kept
--- beyond the call: the caller's task over a local is CONC018
+-- beyond the call: the caller's task over a local or a requirement is CONC018
 -- (design/decisions.md, detached-requirement-and-parameter; the accepted
 -- twins: detached-requirement-and-parameter.foreign.fa)
 type Logger = {
@@ -39,4 +39,12 @@ async function forward = (task: Task<Integer>): Void => {
 async function run = (): Void => {
 	let local = Resource { value = 2 }
 	await forward(start upload(local))                           -- error: CONC018
+}
+-- a task using a requirement, forwarded: its own, or provided around it
+async function ownForwarded = (): Void requires logger: Logger => {
+	await forward(start announce())                              -- error: CONC018
+}
+async function providedForwarded = (): Void => {
+	provide Logger = Logger { value = 7 }
+	await forward(start announce())                              -- error: CONC018
 }

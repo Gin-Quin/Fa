@@ -320,24 +320,28 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		for step in &place.steps {
 			let (kind, key) = match *step {
 				ReactiveStep::Field(name) => (1, i64.const_int(name.index() as u64, false)),
-				ReactiveStep::Index(index) => match self.pure_key(index)? {
-					Some(key) => (2, key),
-					None => break,
-				},
+				ReactiveStep::Index(index) | ReactiveStep::Item(index) => {
+					match self.pure_key(index)? {
+						Some(key) => (2, key),
+						None => break,
+					}
+				}
 				ReactiveStep::Length | ReactiveStep::Size => (0, i64.const_zero()),
 				ReactiveStep::Last(callee) => match self.last_position(callee)? {
-					Some(position) => {
-						source = self
-							.reactive_call("fa_source_item", &[source.into(), position.into()])?;
-						continue;
-					}
+					Some(position) => (2, position),
 					None => break,
 				},
 			};
-			source = self.reactive_call(
-				"fa_source_child",
-				&[source.into(), i64.const_int(kind, false).into(), key.into()],
-			)?;
+			// an element an addition may have created: found, never created
+			source = match step {
+				ReactiveStep::Item(_) | ReactiveStep::Last(_) => {
+					self.reactive_call("fa_source_item", &[source.into(), key.into()])?
+				}
+				_ => self.reactive_call(
+					"fa_source_child",
+					&[source.into(), i64.const_int(kind, false).into(), key.into()],
+				)?,
+			};
 		}
 		Ok(Some(source))
 	}

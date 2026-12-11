@@ -1193,6 +1193,9 @@ pub enum ReactiveStep {
 	/// An element or a map entry: the index or key node (evaluate it once,
 	/// for both the access and the source).
 	Index(NodeId),
+	/// The entry of a key a `getOrInsert` may have created: notified only if
+	/// something read it (the key node, evaluated as for `Index`).
+	Item(NodeId),
 	/// The element a `push` (an `add`) created: the last one after the call
 	/// whose callee is the access `NodeId` (`names.push`).
 	Last(NodeId),

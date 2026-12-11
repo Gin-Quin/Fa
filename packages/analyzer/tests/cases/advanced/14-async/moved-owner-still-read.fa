@@ -90,14 +90,13 @@ function siblingThroughDestructuredBinding = (paired: Paired): Integer => {
 	}
 }
 function siblingThroughLoopItem = (shelf: Shelf): Integer => {
-	for item in shelf.items {
-		watch {
+	watch {
+		for item in shelf.items {
 			console.log(item.count)
 		}
-		let tasks = shelf.tasks
-		return tasks.length
 	}
-	0
+	let tasks = shelf.tasks
+	tasks.length
 }
 function watchEnded = (tasks: Array<Task<Integer>>): Integer => {
 	do {

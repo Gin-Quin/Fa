@@ -163,7 +163,7 @@ function takeCounted = (counted: Array<Counted>): Integer => counted.length
 function watchReadsThroughLoopItem = (all: Array<Counted>): Integer => {
 	for counted in all {
 		watch {
-			console.log(counted.count)
+			console.log(counted.count)       -- error: REF023
 		}
 		return takeCounted(all)          -- error: MEM002
 	}

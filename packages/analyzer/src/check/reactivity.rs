@@ -41,7 +41,7 @@ use crate::ids::{ModuleId, NodeId, PlaceId, ScopeId, Sym, SymbolId, TypeId};
 use crate::lower::copies;
 use crate::symbols::{Resolution, ScopeKind, SymbolKind};
 use crate::syntax::{self, BindingKind, View};
-use crate::types::{FieldFlags, PathRoot, TypeFlags, TypeKind};
+use crate::types::{CollKind, FieldFlags, PathRoot, TypeFlags, TypeKind};
 
 // The kinds of a place ([`Walker::place_kinds`]), below: a `state` or
 // `derived` value or field, a module-level value, a parameter (maybe bound
@@ -1801,10 +1801,7 @@ impl Pass {
 		let iterable = w.strip_groups(iterable);
 		let array = matches!(
 			w.s.types.kind(w.type_of(iterable)),
-			TypeKind::Collection(
-				crate::types::CollKind::Array | crate::types::CollKind::GrowingArray,
-				..
-			)
+			TypeKind::Collection(CollKind::Array | CollKind::GrowingArray, ..)
 		);
 		let slice = matches!(w.view(iterable), View::Index { index, .. }
 			if w.type_of(w.strip_groups(index)) == TypeId::RANGE);

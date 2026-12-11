@@ -26,6 +26,13 @@ function exercise = (): Void throws IndexError => {
 		try change()
 		console.log("local function {value}")
 	}
+	function captured = (): Void => {
+		for value, index in values {
+			values[index] = value + 10
+			console.log("captured {value}")
+		}
+	}
+	captured()
 	mutable use first = values[0]
 	for value in values {
 		first = 50
@@ -51,8 +58,10 @@ exercise() catch _ => console.log("out of bounds")
 -- prints: call 22
 -- prints: local function 31
 -- prints: local function 32
+-- prints: captured 41
+-- prints: captured 42
 -- prints: reference 50
--- prints: reference 32
+-- prints: reference 42
 -- prints: text a!
 -- prints: text b!
 -- prints: read 3

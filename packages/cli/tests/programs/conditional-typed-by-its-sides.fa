@@ -12,6 +12,12 @@ let kept = numbers("x") catch _ => []
 console.log(kept, numbers("x") catch _ => [], numbers("4") catch _ => [])
 console.log(if kept.length == 0 { [] } else { kept })
 console.log(loop { break if flag { "loop" } else { 0 } })
+console.log(loop {
+	if flag {
+		break "first"
+	}
+	break 1
+})
 
 -- prints: 12 none
 -- prints: 1 one
@@ -20,3 +26,4 @@ console.log(loop { break if flag { "loop" } else { 0 } })
 -- prints: [] [] [4]
 -- prints: []
 -- prints: loop
+-- prints: first

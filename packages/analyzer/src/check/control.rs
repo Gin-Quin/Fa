@@ -1090,6 +1090,10 @@ impl Walker<'_> {
 			}
 			w.branches_type(n, &branches, expected)
 		});
+		// each `break` value is stored as a member of the union it makes (`union_members`)
+		for &(value, side) in &cx.break_types {
+			self.record_union_member(value, side, ty);
+		}
 		// the values of the `loop`: the hull of its `break` values'
 		if value_used {
 			match (cx.break_values.flatten(), self.s.types.interval_of(ty)) {
@@ -1279,7 +1283,8 @@ impl Walker<'_> {
 					Some(Some(hull.map_or(set, |hull: Interval| hull.hull(set))))
 				});
 			}
-			cx.break_types.push((n, value_ty.unwrap_or(TypeId::VOID)));
+			cx.break_types
+				.push((value.unwrap_or(n), value_ty.unwrap_or(TypeId::VOID)));
 			if state.reachable {
 				cx.breaks.push(state);
 			}

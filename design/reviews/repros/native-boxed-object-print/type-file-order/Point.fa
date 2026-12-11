@@ -1,0 +1,2 @@
+-- A type of its own file: `x` is declared first, every engine prints `label` first.
+export type = { x: Integer, label: String }

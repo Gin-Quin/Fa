@@ -1,0 +1,24 @@
+-- A key loop in a file that names a sibling file (`helper`), on every engine and at compile time: natively, the loop forgets the slots of the locals declared in its body, and the sibling's name is declared in no node of this file.
+-- file: main.fa
+type Box = { alpha: Integer, beta: Integer }
+function logProperties = <Value, keys: DeepKeys<Value>>(value: Value) => {
+	@for key in keys {
+		console.log("{key} = {value[key]}")
+	}
+}
+function describe = <Value, keys: DeepKeys<Value>>(value: Value): String => {
+	mutable text = ""
+	@for key in keys {
+		let field = value[key]
+		text = "{text}[{key} = {field}]"
+	}
+	text
+}
+logProperties<Box, { alpha, beta }>(Box { alpha = 1, beta = helper() })
+static compiled = @describe<Box, { alpha, beta }>(Box { alpha = 1, beta = helper() })
+console.log(compiled)
+-- file: helper.fa
+export function = (): Integer => 3
+-- prints: alpha = 1
+-- prints: beta = 3
+-- prints: [alpha = 1][beta = 3]

@@ -1,0 +1,6 @@
+type Box = { alpha: Integer, label: String }
+let box: Box = { alpha = 1, label = "x" }
+console.log(library.describe<Box, { alpha, label }>(box))
+console.log(library.describe<Box, { label }>(box))
+static compiled = @library.describe<Box, { alpha, label }>(Box { alpha = 1, label = "x" })
+console.log(compiled)

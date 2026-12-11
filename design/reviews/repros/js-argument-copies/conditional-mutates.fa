@@ -1,0 +1,15 @@
+-- A conditional given to a `mutates` parameter: the effect checker counts
+-- the change on the places it may give (`mutates local` and `mutates other`
+-- required in a function, EFF007 for a `let`), but native and JavaScript
+-- pass a copy: `local` keeps 2 items.
+mutable local = ["a", "b"]
+mutable other = ["x"]
+
+function grow = (list: Array<String>) mutates list => list.push("c")
+
+function run = (flag: Boolean) mutates local, other => {
+	grow(if flag { local } else { other })
+	console.log("{local.length}")
+}
+
+run(true)

@@ -1265,11 +1265,13 @@ impl Generator<'_> {
 		}
 	}
 
-	/// A conditional's result given as an argument is a temporary, as the
-	/// analyzer counts it (`is_temporary`): a copy of a place it gives.
+	/// A conditional's result given as an argument is not lent (only a name,
+	/// a member or an item is): a copy of a place it gives, as natively.
 	fn conditional_argument(&mut self, node: NodeId, value: Expr) -> Expr {
 		let inner = self.strip_groups(node);
-		if fa_analyzer::lower::copies::result_inputs(self.tree, self.analysis, inner).is_none() {
+		let conditional = !matches!(self.view(inner), View::Try(_))
+			&& fa_analyzer::lower::copies::result_inputs(self.tree, self.analysis, inner).is_some();
+		if !conditional {
 			return value;
 		}
 		self.copy_into(node, value, false)

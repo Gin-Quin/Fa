@@ -1,0 +1,31 @@
+-- A temporary task given to a parameter that owns it moves into the call
+-- with what it borrows (design/decisions.md, owned-temporary-borrows): the
+-- call's task is awaited inside the scope of what the temporary borrows
+-- (the refused forms: owned-temporary-borrows-errors.foreign.fa)
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+}
+async function upload = (item: Resource): Integer => {
+	await Task.yield()
+	console.log("read", item.value)
+	item.value
+}
+async function relay = (task: Task<Integer>): Integer => await task catch _ => 0 - 1
+async function awaited = (): Integer => {
+	let local = Resource { value = 2 }
+	let outer = start relay(start upload(local))
+	await outer
+}
+async function inStatement = (): Integer => {
+	let local = Resource { value = 3 }
+	await start relay(start upload(local))
+}
+console.log("awaited", await awaited())
+console.log("in statement", await inStatement())
+-- prints: read 2
+-- prints: drop 2
+-- prints: awaited 2
+-- prints: read 3
+-- prints: drop 3
+-- prints: in statement 3

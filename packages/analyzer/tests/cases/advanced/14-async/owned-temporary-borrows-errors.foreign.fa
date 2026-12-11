@@ -1,0 +1,43 @@
+-- CONC018: a temporary task given to a parameter that owns it moves into
+-- the call with what it borrows: the call's task borrows it too
+-- (design/decisions.md, owned-temporary-borrows; the accepted twins:
+-- owned-temporary-borrows.foreign.fa)
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+}
+async function upload = (item: Resource): Integer => item.value
+async function relay = (task: Task<Integer>): Integer => await task catch _ => 0 - 1
+function wrap = (task: Task<Integer>): Task<Integer> => task
+-- `relay` owns the task reading `local`, and `outer` leaves its scope
+async function started = (): Task<Integer> => {
+	let local = Resource { value = 2 }
+	let outer = start relay(start upload(local))                 -- error: CONC018
+	outer
+}
+-- spelled out
+async function spelled = (): Task<Integer> => {
+	let local = Resource { value = 2 }
+	let inner = start upload(local)
+	let outer = start relay(inner)                               -- error: CONC018
+	outer
+}
+-- a plain call returning the task it owns
+function called = (): Task<Integer> => {
+	let local = Resource { value = 2 }
+	let task = wrap(start upload(local))                         -- error: CONC018
+	task
+}
+-- a function value may keep what it is given anywhere
+function throughValue = (wrapper: (task: Task<Integer>) => Task<Integer>): Task<Integer> => {
+	let local = Resource { value = 2 }
+	let task = wrapper(start upload(local))                      -- error: CONC018
+	task
+}
+async function startedValue = (
+	relayer: async (task: Task<Integer>) => Integer
+): Task<Integer> => {
+	let local = Resource { value = 2 }
+	let outer = start relayer(start upload(local))               -- error: CONC018, CONC018
+	outer
+}

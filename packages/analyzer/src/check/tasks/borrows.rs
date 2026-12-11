@@ -112,6 +112,14 @@ impl Walker<'_> {
 		let lent = self.tasks.lent.len();
 		let arguments = self.borrowed_arguments(call);
 		self.borrow_arguments(n, &arguments, (awaited, false, None), &mut borrow);
+		// the tasks its callee owns move into it with what they borrow
+		let owned = self.tasks_from(self.owned_arguments(call), Vec::new());
+		for inner in owned.iter().filter_map(|start| self.tasks.borrows.get(start)) {
+			borrow.reads.extend(&inner.reads);
+			borrow.writes.extend(&inner.writes);
+			borrow.copied.extend(&inner.copied);
+			borrow.cycle.extend(&inner.cycle);
+		}
 		if let Some(callee) = worker {
 			self.tasks.lent.truncate(lent);
 			let handle = self.callee_receiver_places(callee);

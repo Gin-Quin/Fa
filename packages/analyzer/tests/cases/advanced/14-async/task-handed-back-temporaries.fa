@@ -14,7 +14,10 @@ async function pass = (point: Point): Task<Integer> => {
 }
 
 async function both = (
-	used: Point, point: Point, label: String?, extra: Integer?,
+	used: Point
+	point: Point
+	label: String?
+	extra: Integer?
 ): Task<Integer> => {
 	await Task.yield()
 	console.log("{used.x} {point.x} {extra ?? 0}")
@@ -32,8 +35,7 @@ async function keyed = <Value>(_value: Value, point: Point): Task<Integer> => {
 	start count(point)
 }
 
-async function fill = (seed: Integer): Task<Task<Integer>> =>
-	start pass(Point { x = seed, y = 2 }) -- error CONC018
+async function fill = (seed: Integer): Task<Task<Integer>> => start pass(Point { x = seed, y = 2 }) -- error CONC018
 
 async function run = (): Integer => {
 	mutable tasks: Array<Task<Task<Integer>>> = []

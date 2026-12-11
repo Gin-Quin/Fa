@@ -23,8 +23,8 @@ pub struct UnitSymbols {
 	/// The unit defines `fa.exit_status`: the exit code of an asynchronous
 	/// program's entry function.
 	pub exit_status: bool,
-	/// The unit is the entry of a program with reactive values, which the
-	/// entry object releases after the module's drops.
+	/// The unit has reactive values, which the entry object releases after
+	/// the module's drops.
 	pub reactive: bool,
 	/// The symbols it defines for the other objects.
 	pub exports: Vec<String>,

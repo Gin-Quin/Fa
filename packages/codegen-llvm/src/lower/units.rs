@@ -1186,6 +1186,7 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 		let mut symbols = std::mem::take(&mut self.split_mut().symbols);
 		symbols.c_exports = self.c_exports().to_vec();
 		symbols.effectful_drops = self.effectful_drops.get();
+		symbols.reactive = self.program_uses_reactivity();
 		symbols.uses_arguments = self.uses_arguments();
 		let mut boxes: Vec<u64> = self.union_ids.borrow().values().copied().collect();
 		boxes.extend(self.type_ids.borrow().values().copied());
@@ -1322,6 +1323,7 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 		self.finish_linkage()?;
 		let mut symbols = std::mem::take(&mut self.split_mut().symbols);
 		symbols.effectful_drops = self.effectful_drops.get();
+		symbols.reactive = self.program_uses_reactivity();
 		let mut boxes: Vec<u64> = self.union_ids.borrow().values().copied().collect();
 		boxes.extend(self.type_ids.borrow().values().copied());
 		boxes.sort_unstable();
@@ -1568,11 +1570,9 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 		self.lower_top_level(top)?;
 		self.end_coroutine()?;
 		self.end_function()?;
-		let reactive = self.program_uses_reactivity();
 		let split = self.split_mut();
 		split.exports.insert(name);
 		split.symbols.entry = Some(module);
-		split.symbols.reactive = reactive;
 		if let Some(status) = self.module.get_global("fa.exit_status") {
 			status.set_name("fa.exit_status");
 			let split = self.split_mut();
@@ -1631,7 +1631,6 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 		self.end_function()?;
 		self.split_mut().exports.insert(name);
 		self.split_mut().symbols.entry = Some(module);
-		self.split_mut().symbols.reactive = self.program_uses_reactivity();
 		Ok(())
 	}
 

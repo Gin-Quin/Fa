@@ -1,0 +1,21 @@
+-- A package whose only reactive values are a library's (a kept `watch`, freed at the program's end): compiled per unit, the entry object releases them after the module's drops
+-- file: application/main.fa
+export async function = () => {
+	library.watching()
+	await Task.yield()
+	library.watching()
+	console.log("end")
+}
+-- file: library/watching.fa
+export function = () => {
+	state count = 0
+	let kept = [watch { console.log("count {count}") }]
+	console.log("kept {kept.length}")
+}
+-- file: package.fa
+export = { name = "stateFieldSourceLibraryUnits" }
+-- prints: count 0
+-- prints: kept 1
+-- prints: count 0
+-- prints: kept 1
+-- prints: end

@@ -1,0 +1,68 @@
+-- A started task is owned by the value holding it, not by the task that
+-- started it (`concurrency.md`, tasks): a task stored in a module array, moved
+-- from a local array to it, returned, or sent through a channel still runs
+-- when its starter is cancelled or ends (js-task-holder-owner)
+use { sleep } = std.time
+use { Channel } = std.concurrency
+
+mutable starters: Array<Task<Void>> = []
+mutable stored: Array<Task<Void>> = []
+mutable ready = Channel<Boolean> { capacity = 1 }
+mutable go = Channel<Boolean> { capacity = 2 }
+mutable sent = Channel<Task<String>> { capacity = 1 }
+mutable done = Channel<String> { capacity = 2 }
+
+async function work = (name: String) => {
+	await go.receive()
+	done.trySend(name)
+}
+
+async function named = (name: String): String => name
+
+async function storing = () mutates stored => {
+	stored.push(start work("stored"))
+	mutable tasks: Array<Task<Void>> = []
+	tasks.push(start work("moved"))
+	stored.push(tasks.take(0))
+	ready.trySend(true)
+	await sleep(100000)
+}
+
+async function factory = (): Task<String> => {
+	await sleep(1)
+	start named("returned")
+}
+
+async function sending = () => {
+	await sleep(1)
+	sent.trySend(start named("sent"))
+}
+
+starters.push(start storing())
+await ready.receive()
+if starters.length > 0 {
+	starters[0].cancel()
+}
+await starters.take(0) catch _ => console.log("storing cancelled")
+let made = start factory()
+let returned = await made
+let sender = start sending()
+await sender
+let received = await sent.receive()
+go.trySend(true)
+go.trySend(true)
+let first = (await done.receive()) ?? ""
+let second = (await done.receive()) ?? ""
+if first == "stored" and second == "moved" or first == "moved" and second == "stored" {
+	console.log("stored and moved ran")
+}
+console.log(await returned catch _ => "cancelled")
+while let task = received {
+	console.log(await task catch _ => "cancelled")
+	break
+}
+
+-- prints: storing cancelled
+-- prints: stored and moved ran
+-- prints: returned
+-- prints: sent

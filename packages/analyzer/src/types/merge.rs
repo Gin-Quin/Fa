@@ -798,6 +798,56 @@ mod tests {
 	}
 
 	#[test]
+	fn a_declared_field_order_is_kept_through_merge_and_substitution() {
+		use crate::types::{Bindings, ParamInfo};
+
+		let global = GlobalStore::new();
+		let mut view = TypeStore::view(&global);
+		let module = view.module("library/pair");
+		let owner = view.decl_key(module, &["Pair"], 0);
+		let name = view.syms.intern("Item");
+		let parameter = view.add_param(ParamInfo {
+			owner,
+			index: 0,
+			name,
+			constraint: TypeId::UNKNOWN,
+			default: TypeId::UNSET,
+			value: false,
+		});
+		let item = view.intern(TypeKind::Param(parameter));
+		let fields = [
+			field(&mut view, "value", item),
+			field(&mut view, "alpha", TypeId::STRING),
+		];
+		let pair = view.object(&fields, None);
+		view.record_field_order(pair, &[fields[0].name, fields[1].name]);
+		let (pair, parameter) = {
+			let mut merger = view.merger(Some(module));
+			(merger.ty(pair), merger.param(parameter))
+		};
+		let mut consumer = TypeStore::view(&global);
+		let order = |store: &TypeStore, ty| -> Vec<String> {
+			store
+				.field_order(ty)
+				.expect("a declared order")
+				.iter()
+				.map(|&name| store.syms.resolve(name).to_string())
+				.collect()
+		};
+		assert_eq!(order(&consumer, pair), ["value", "alpha"]);
+		let instance = consumer.substitute(
+			pair,
+			&Bindings {
+				params: vec![parameter],
+				types: vec![TypeId::INTEGER],
+				..Default::default()
+			},
+		);
+		assert_ne!(instance, pair);
+		assert_eq!(order(&consumer, instance), ["value", "alpha"]);
+	}
+
+	#[test]
 	fn the_same_structure_merged_from_two_views_has_one_global_id() {
 		let global = GlobalStore::new();
 		let mut first = TypeStore::view(&global);

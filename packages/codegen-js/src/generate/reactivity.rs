@@ -171,6 +171,23 @@ impl Generator<'_> {
 					}
 					text = format!("{text}{dot}index({})", key.text);
 				}
+				ReactiveStep::Last(call) => {
+					let View::Call { callee, .. } = self.view(call) else {
+						break;
+					};
+					let callee = self.strip_groups(callee);
+					let View::Access { target, members } = self.view(callee) else {
+						break;
+					};
+					let members: Vec<NodeId> = members.iter().collect();
+					let receiver = self.untracked(|g| {
+						g.access_chain(callee, target, &members[..members.len() - 1])
+					});
+					if !receiver.pure {
+						break;
+					}
+					text = format!("{text}{dot}item({}.length - 1)", receiver.primary_text());
+				}
 				ReactiveStep::Length | ReactiveStep::Size => {
 					text = format!("{text}{dot}length()");
 				}
@@ -218,18 +235,16 @@ impl Generator<'_> {
 	}
 
 	/// `(faTrack(source), value)` when node `n` reads a reactive place.
-	fn track(&mut self, n: NodeId, mut value: Expr) -> Expr {
+	fn track(&mut self, n: NodeId, value: Expr) -> Expr {
 		let Some(place) = self.analysis.reactive_reads.get(&n).cloned() else {
 			return value;
 		};
-		for place in place.read_places() {
-			if let Some(source) = self.place_source(&place) {
-				let helper = self.helper("faTrack");
-				value = Expr::primary(format!("({helper}({source}), {})", value.at(Prec::Assign)))
-					.with_purity(false, false);
-			}
-		}
-		value
+		let Some(source) = self.place_source(&place) else {
+			return value;
+		};
+		let helper = self.helper("faTrack");
+		Expr::primary(format!("({helper}({source}), {})", value.at(Prec::Assign)))
+			.with_purity(false, false)
 	}
 
 	/// A read of a `derived` value: `faRead(node)`.

@@ -1,29 +1,44 @@
--- A read of an element that fails depends on the length too: a push
--- computes the `derived` values again and runs the `watch` block again;
--- a negative index and a field of an element follow the length, a map
--- entry that fails is read again when it is set.
+-- A read of an element that fails depends on that element: the write that
+-- creates it (a `push`, an `add`, a `getOrInsert`) computes the `derived`
+-- values again and runs the `watch` blocks again, and the writes of other
+-- elements don't; a field of an element too, and a map entry that fails is
+-- read again when it is set.
 type Person = {
 	name: String
 }
 state names: Array<String> = []
 state people: Array<Person> = []
+state humans: OrderedColumnar<Person> = []
 state ages: Map<String, Integer> = []
+state scores: Map<String, Integer> = []
 derived first: String? = names[0] catch _ => none
-derived last: String = names[-1] catch _ => "nobody"
 derived firstPerson: String = people[0].name catch _ => "nobody"
+derived firstHuman: String = humans[0].name catch _ => "nobody"
 derived ana: Integer = ages["Ana"] catch _ => -1
+derived bao: Integer = scores["Bao"] catch _ => -1
 watch {
 	console.log("watch: {names[0] catch _ => "empty"}")
 }
-console.log("{first ?? "none"} {last} {firstPerson} {ana}")
+watch {
+	console.log("third: {names[2] catch _ => "none"}")
+}
+console.log("{first ?? "none"} {firstPerson} {firstHuman} {ana} {bao}")
 names.push("again")
-console.log("{first ?? "none"} {last}")
+console.log("{first ?? "none"}")
+await Task.yield()
 names.push("more")
+await Task.yield()
+names.push("last")
+await Task.yield()
 people.push({ name = "Bao" })
+humans.add({ name = "Chi" })
 ages["Ana"] = 3
-console.log("{first ?? "none"} {last} {firstPerson} {ana}")
+let got = scores.getOrInsert("Bao", 7)
+console.log("{first ?? "none"} {firstPerson} {firstHuman} {ana} {bao} {got}")
 -- prints: watch: empty
--- prints: none nobody nobody -1
--- prints: again again
--- prints: again more Bao 3
+-- prints: third: none
+-- prints: none nobody nobody -1 -1
+-- prints: again
 -- prints: watch: again
+-- prints: third: last
+-- prints: again Bao Chi 3 7 7

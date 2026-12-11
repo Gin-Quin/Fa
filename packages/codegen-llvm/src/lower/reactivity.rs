@@ -325,6 +325,14 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					None => break,
 				},
 				ReactiveStep::Length | ReactiveStep::Size => (0, i64.const_zero()),
+				ReactiveStep::Last(call) => match self.last_position(call)? {
+					Some(position) => {
+						source = self
+							.reactive_call("fa_source_item", &[source.into(), position.into()])?;
+						continue;
+					}
+					None => break,
+				},
 			};
 			source = self.reactive_call(
 				"fa_source_child",
@@ -332,6 +340,38 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			)?;
 		}
 		Ok(Some(source))
+	}
+
+	/// The position of the last element of the array a call (a `push`) was
+	/// made on, after it, when the array is a place: `None` otherwise.
+	fn last_position(&mut self, call: NodeId) -> Result<Option<IntValue<'ctx>>, Error> {
+		let View::Call { callee, .. } = self.view(call) else {
+			return Ok(None);
+		};
+		let View::Access { target, members } = self.view(callee) else {
+			return Ok(None);
+		};
+		if !self.is_place(target) {
+			return Ok(None);
+		}
+		let members: Vec<NodeId> = members.iter().collect();
+		let slot = self.place(target)?;
+		let slot = self.place_members(
+			slot,
+			self.type_of(target),
+			members[..members.len() - 1].iter().copied(),
+		)?;
+		let array = self.load(slot)?;
+		let length = match array.repr {
+			Repr::Array(_) => self.array_length(array)?.int(),
+			Repr::Growing(_) => {
+				let pointer = array.value.expect("an array").into_pointer_value();
+				self.growing_length(&self.builder, pointer)?
+			}
+			_ => return Ok(None),
+		};
+		let one = self.context.i64_type().const_int(1, false);
+		Ok(Some(self.builder.build_int_sub(length, one, "")?))
 	}
 
 	/// The key of an element or an entry, when evaluating it again is pure
@@ -379,10 +419,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let Some(place) = self.analysis.reactive_reads.get(&read).cloned() else {
 			return Ok(());
 		};
-		for place in place.read_places() {
-			if let Some(source) = self.place_source(&place)? {
-				self.call_runtime("fa_track", &[source.into()])?;
-			}
+		if let Some(source) = self.place_source(&place)? {
+			self.call_runtime("fa_track", &[source.into()])?;
 		}
 		Ok(())
 	}

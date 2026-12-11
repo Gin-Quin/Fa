@@ -933,10 +933,9 @@ struct SPath {
 	steps: SmallVec<[SStep; 4]>,
 }
 
-/// Whether a written path may overlap a read one: one is a prefix of the
-/// other, step by step (two literal indices that differ, two fields are
-/// distinct; a written length and a read element overlap, as the read
-/// depends on whether the element exists).
+/// Whether two paths may designate overlapping places: one is a prefix of
+/// the other, step by step (two literal indices that differ, two fields,
+/// a length and an element are distinct).
 fn paths_overlap(a: &SPath, b: &SPath) -> bool {
 	if a.root != b.root || a.root == SRoot::Temp {
 		return false;
@@ -947,7 +946,6 @@ fn paths_overlap(a: &SPath, b: &SPath) -> bool {
 			(SStep::Index(Some(a)), SStep::Index(Some(b))) => a != b,
 			(SStep::Index(_), SStep::Index(_)) => false,
 			(SStep::Length, SStep::Length) | (SStep::Size, SStep::Size) => false,
-			(SStep::Length | SStep::Size, SStep::Index(_)) => return true,
 			_ => true,
 		};
 		if distinct {
@@ -1383,6 +1381,7 @@ impl Pass {
 							};
 							let written = self.builtin_writes(
 								w,
+								n,
 								&chain,
 								receiver_ty,
 								operation,
@@ -1578,6 +1577,7 @@ impl Pass {
 	fn builtin_writes(
 		&mut self,
 		w: &mut Walker<'_>,
+		call: NodeId,
 		receiver: &Chain,
 		ty: TypeId,
 		operation: &str,
@@ -1595,9 +1595,9 @@ impl Pass {
 			Argument::Given(value) => Some(*value),
 			_ => None,
 		});
-		let mut chains = Vec::new();
+		let mut steps = Vec::new();
 		for effect in effects {
-			let step = match effect.step {
+			steps.push(match effect.step {
 				// adding at the end changes the length (and the whole value)
 				EffectStep::Whole if matches!(operation, "push" | "add") => {
 					if matches!(
@@ -1622,17 +1622,38 @@ impl Pass {
 				EffectStep::Size => Some((SStep::Size, ReactiveStep::Size)),
 				EffectStep::Length => Some((SStep::Length, ReactiveStep::Length)),
 				EffectStep::Capacity => continue,
-			};
-			let mut chain = receiver.clone();
-			if let Some((step, reactive)) = step {
-				chain.path.steps.push(step);
-				if let Some(place) = &mut chain.place {
-					place.steps.push(reactive);
-				}
-			}
-			chains.push(chain);
+			});
 		}
-		chains
+		// the element a `push` or a `getOrInsert` creates (a read of it failed)
+		let created = match operation {
+			"push" => Some((SStep::Index(None), ReactiveStep::Last(call))),
+			"add" if kind == crate::types::CollKind::OrderedColumnar => {
+				Some((SStep::Index(None), ReactiveStep::Last(call)))
+			}
+			"getOrInsert" => first.map(|key| {
+				(
+					SStep::Index(literal_index(w, key)),
+					ReactiveStep::Index(key),
+				)
+			}),
+			_ => None,
+		};
+		if !steps.is_empty() && created.is_some() {
+			steps.push(created);
+		}
+		steps
+			.into_iter()
+			.map(|step| {
+				let mut chain = receiver.clone();
+				if let Some((step, reactive)) = step {
+					chain.path.steps.push(step);
+					if let Some(place) = &mut chain.place {
+						place.steps.push(reactive);
+					}
+				}
+				chain
+			})
+			.collect()
 	}
 
 	/// The chain of a place expression; `None` for a value that is not a

@@ -1,0 +1,8 @@
+state names: Array<String> = ["a", "b", "c"]
+derived last: String = names[-1] catch _ => "nobody"
+derived third: String = names[2] catch _ => "nobody"
+console.log("{last} {third}")
+names[2] = "x"
+console.log("{last} {third}")
+names[-1] = "y"
+console.log("{last} {third}")

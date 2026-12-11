@@ -102,6 +102,15 @@ export class FaSource {
 	}
 
 	/**
+	 * The source of an element if something read it (a created element).
+	 * @param {unknown} key
+	 * @returns {FaSource | undefined}
+	 */
+	item(key) {
+		return this.items?.get(key);
+	}
+
+	/**
 	 * The source of the length (or the size).
 	 * @returns {FaSource}
 	 */

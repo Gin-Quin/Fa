@@ -7393,6 +7393,18 @@ FA_EXPORT FaSource *fa_source_child(FaSource *source, int64_t kind, int64_t key)
 	return child;
 }
 
+/// The source of the element at `key` if something read it (an element a
+/// `push` created), else null: never creates one.
+FA_EXPORT FaSource *fa_source_item(FaSource *source, int64_t key) {
+	for (int64_t index = 0; source != 0 && index < source->child_count; index += 1) {
+		FaChild *child = &source->children[index];
+		if (child->kind == 2 && child->key == key) {
+			return child->source;
+		}
+	}
+	return 0;
+}
+
 /// The source of a `reactive` field of the object at `object`: kept outside
 /// the object, so that a copy of it starts without dependents.
 FA_EXPORT FaSource *fa_field_source(const void *object, int64_t field) {

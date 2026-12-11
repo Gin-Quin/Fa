@@ -289,6 +289,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				View::Lambda { .. } | View::Function { .. } => return false,
 				View::Return(Some(value)) if value == node => explicit = true,
 				_ if explicit => {}
+				// not through a `catch`: a side may be a place with its own drop
+				View::Catch { .. } => return false,
 				_ if whole_result_inputs(self.tree, self.analysis, parent)
 					.is_some_and(|results| results.contains(&node)) => {}
 				_ => return false,

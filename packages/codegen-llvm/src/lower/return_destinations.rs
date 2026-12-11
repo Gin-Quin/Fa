@@ -40,9 +40,12 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			{
 				continue;
 			}
+			// not through a `catch`: a side may be a place with its own drop
 			match whole_result_inputs(self.tree, self.analysis, node) {
-				Some(results) => pending.extend(results),
-				None => leaves.push(node),
+				Some(results) if !matches!(self.view(node), View::Catch { .. }) => {
+					pending.extend(results)
+				}
+				_ => leaves.push(node),
 			}
 		}
 	}

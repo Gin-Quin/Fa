@@ -565,7 +565,7 @@ impl Generator<'_> {
 	/// `subject is ty` for an object type: an object that is none of the
 	/// other members of the union, told apart by a field, or by not being
 	/// another member whose value is also an object (an array, a tuple, a
-	/// collection, `Bytes`, a task).
+	/// collection, `Bytes`, a task, an error).
 	fn object_test(&mut self, subject: &Expr, subject_type: TypeId, shape: ShapeId) -> Expr {
 		let (first, later) = self.twice(subject.clone());
 		let kind = format!("typeof {} === \"object\"", first.at(Prec::Unary));
@@ -593,7 +593,11 @@ impl Generator<'_> {
 				| TypeKind::Tuple(_)
 				| TypeKind::Bytes
 				| TypeKind::Task(..) => js::prefix("!", &self.type_test(&later, subject_type, other)),
-				_ => continue,
+				// an error: also `typeof "object"`
+				_ => match self.error_test(&later, other) {
+					Some(test) => js::prefix("!", &test),
+					None => continue,
+				},
 			};
 			test = js::binary(&test, "&&", &holds, Prec::And);
 		}

@@ -1,6 +1,7 @@
--- A unique struct local returned through a `catch` (the caller's return slot): natively, since
--- native-reads-result-inputs, it is destroyed before the caller reads it, and again at the caller's end.
--- Expected (Bun, and native before): `held kept`, `destroy kept`, `end`.
+-- A unique struct local returned through a `catch` (the caller's return slot) is destroyed once, after the caller reads it (cleanup audit 2026-12-11d).
+-- prints: held kept
+-- prints: destroy kept
+-- prints: end
 type Failure = Errors { Failed }
 type Holder = {
 	first: String

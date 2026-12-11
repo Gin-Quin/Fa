@@ -1289,7 +1289,10 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		// the compile-time value parameters, bound to their literals
 		let mut value_bindings = rustc_hash::FxHashMap::default();
 		for &(param, literal) in &values {
-			let Some(symbol) = self.value_parameter_symbol(declaration, param) else {
+			let Some(symbol) =
+				self.analysis
+					.value_parameter_symbol(self.types(), self.tree, declaration, param)
+			else {
 				return Err(
 					self.unsupported(declaration.index(), "this compile-time value parameter")
 				);
@@ -1484,40 +1487,6 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			TypeKind::Tuple(_) if self.key_set_bits(argument).is_some() => Some(argument),
 			_ => None,
 		}
-	}
-
-	/// The `Static` symbol a value parameter's name resolves to in the body
-	/// of a generic function declaration.
-	fn value_parameter_symbol(
-		&self,
-		declaration: NodeId,
-		param: fa_analyzer::ids::ParamId,
-	) -> Option<SymbolId> {
-		let name = self.types().param(param).name;
-		let owner = self
-			.analysis
-			.function_owners
-			.get(&declaration)
-			.copied()
-			.filter(|owner| {
-				self.analysis
-					.type_decls
-					.get(owner)
-					.is_some_and(|info| info.generics.contains(&param))
-			})
-			.unwrap_or(declaration);
-		let span = self.tree.spans[owner.index()];
-		self.analysis
-			.symbols
-			.symbols()
-			.iter()
-			.position(|symbol| {
-				symbol.kind == SymbolKind::Static && symbol.name == name && {
-					let declared = self.tree.spans[symbol.decl_node.index()];
-					span.start <= declared.start && declared.end <= span.end
-				}
-			})
-			.map(SymbolId::new)
 	}
 
 	/// The current value bindings, in a stable order (a part of the key of

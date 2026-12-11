@@ -2794,34 +2794,18 @@ console.log(items, stable, words, maybe)
 	fn a_computed_value_lent_to_a_task_its_callee_may_hand_back_is_refused() {
 		// nobody owns it: the callee can't copy a parameter the task it hands
 		// back reads, and the starter's slot ends first (native-static-arguments);
-		// refused at the argument (`started-computed-argument-optional.fa`, whose
-		// computed argument that task doesn't read, runs: native-per-parameter-copy)
-		for (name, source, location) in [
-			(
-				"record",
-				include_str!("../../cli/tests/programs/started-computed-argument-record.fa"),
-				"test.fa:13:74",
-			),
-			(
-				"loop",
-				include_str!("../../cli/tests/programs/started-computed-argument-loop.fa"),
-				"test.fa:13:25",
-			),
-			(
-				"key-loop",
-				include_str!("../../cli/tests/programs/started-computed-argument-key-loop.fa"),
-				"test.fa:18:37",
-			),
-		] {
-			let message = full_ir(&format!("started-computed-{name}"), source)
-				.expect_err("refused")
-				.to_string();
-			assert!(message.contains(location), "{message}");
-			assert!(
-				message.contains("a computed value given to a started call of a function that may hand back a task (declare it first and give the task its name)"),
-				"{message}"
-			);
-		}
+		// refused at the argument. The analyzer refuses it for a direct call
+		// (`CONC018`, started-temporary-conc018): a call through a function
+		// value has no fact
+		let source = "type Point = { x: Integer, y: Integer }\nasync function count = (point: Point): Integer => point.x + point.y\nasync function pass = (point: Point): Task<Integer> => {\n\tawait Task.yield()\n\tstart count(point)\n}\nasync function fill = (seed: Integer): Task<Task<Integer>> => {\n\tlet through = pass\n\tstart through(Point { x = seed, y = 2 })\n}\nlet outer = await fill(40)\nconsole.log(\"taken {await (await outer) catch _error => -1}\")\n";
+		let message = full_ir("started-computed-value", source)
+			.expect_err("refused")
+			.to_string();
+		assert!(message.contains("test.fa:9:16"), "{message}");
+		assert!(
+			message.contains("a computed value given to a started call of a function that may hand back a task (declare it first and give the task its name)"),
+			"{message}"
+		);
 	}
 
 	#[test]

@@ -29,7 +29,9 @@ impl Walker<'_> {
 			}
 			(Some(_), _) => {}
 			(None, None) => self.report_flow(diagnostic),
-			(None, Some(key)) if self.reported_once.insert(key) => self.report(diagnostic),
+			(None, Some(key)) if self.quiet == 0 && self.reported_once.insert(key) => {
+				self.report(diagnostic)
+			}
 			(None, Some(_)) => {}
 		}
 	}

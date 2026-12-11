@@ -13,6 +13,9 @@ use crate::symbols::{Resolution, ScopeKind, SymbolKind};
 use crate::syntax::View;
 use crate::types::{CollKind, SyncKind, TypeFlags, TypeKind};
 
+/// A parameter of a call: its cycle, what the task does with it, its type.
+type Used = (Option<CycleParameter>, ResultBorrow, TypeId);
+
 impl Walker<'_> {
 	// ── tasks and references (A2) ─────────────────────────────────────────
 
@@ -106,6 +109,7 @@ impl Walker<'_> {
 			provided,
 			..Borrow::default()
 		};
+		self.check_handed_back_temporaries(n, call);
 		let lent = self.tasks.lent.len();
 		self.borrow_arguments(n, &arguments, (awaited, false, None), &mut borrow);
 		if let Some(callee) = worker {
@@ -187,7 +191,7 @@ impl Walker<'_> {
 				_ => self.strip_groups(value),
 			};
 			if !awaited {
-				self.check_temporary_argument(task, value, condition);
+				self.check_temporary_argument(task, value, condition, false);
 			}
 			if !matches!(
 				self.view(value),
@@ -260,78 +264,54 @@ impl Walker<'_> {
 		else {
 			return;
 		};
-		// each parameter: its cycle, what the task does with it, its type
-		type Used = (Option<CycleParameter>, ResultBorrow, TypeId);
-		let parameters: Vec<Used> = match (callee, target) {
-			(Callee::Function(declaration), _) => {
-				// a function being walked, or one that called one: a cycle
-				let walking = self.walking_functions.iter();
-				let reached = (walking
-					.clone()
-					.position(|&function| function == declaration))
-				.or_else(|| self.tasks.cycle_low.get(&declaration).copied());
-				if let (Some(low), Some(&caller)) = (reached, walking.last()) {
+		let parameters: Vec<Used> = match self.parameter_facts(callee, target) {
+			// a call into a cycle: the caller's fact grows with the cycle's
+			Some(parameters) => {
+				let low = parameters.first().and_then(|parameter| parameter.0);
+				if let (Some((_, low)), Some(&caller)) = (low, self.walking_functions.last()) {
 					let known = self.tasks.cycle_low.entry(caller).or_insert(low);
 					*known = (*known).min(low);
 				}
-				let Some(info) = self.a.functions.get(&declaration) else {
-					return;
-				};
-				(info.params.iter())
-					.map(|param| {
-						let ty = self.a.symbols.symbol(param.symbol).ty;
-						match reached {
-							Some(low) => (Some((param.symbol, low)), ResultBorrow::Modifies, ty),
-							None => {
-								let fact = self.result_borrows.get(&param.symbol).copied();
-								(None, fact.unwrap_or_default(), ty)
-							}
-						}
-					})
-					.collect()
+				parameters
 			}
-			_ => match self.interface_parameters(target) {
-				Some(parameters) => (parameters.iter())
-					.map(|param| (None, param.borrowed, param.ty))
-					.collect(),
-				// no fact: a function value, whose tasks may use every argument
-				// but a function (its tasks use its own parameters only) and a
-				// value moved in; a generic one returning its own type
-				// parameter returns what it is given
-				None if callee == Callee::Value => {
-					if signature.is_some_and(|signature| {
-						(self.s.types.list_items(signature.generics)).contains(&signature.ret)
-					}) {
-						return;
+			None if matches!(callee, Callee::Function(_)) => return,
+			// no fact: a function value, whose tasks may use every argument
+			// but a function (its tasks use its own parameters only) and a
+			// value moved in; a generic one returning its own type
+			// parameter returns what it is given
+			None if callee == Callee::Value => {
+				if signature.is_some_and(|signature| {
+					(self.s.types.list_items(signature.generics)).contains(&signature.ret)
+				}) {
+					return;
+				}
+				arguments = (arguments.iter())
+					.flat_map(|argument| self.argument_values(argument))
+					.filter(|&value| {
+						let ty = self.type_of(value);
+						!matches!(self.s.types.kind(ty), TypeKind::Function(_))
+							&& !self.s.types.consumes_parameter(ty)
+					})
+					.map(Argument::Given)
+					.collect();
+				vec![(None, ResultBorrow::Reads, TypeId::NEVER); arguments.len()]
+			}
+			// a built-in given a function making tasks (`rows.map((row) =>
+			// start upload(row))`): they may use the receiver's items,
+			// unless the callbacks get copies (the other arguments, an
+			// accumulator, are moved in)
+			None if self.gives_task_function(&arguments) => {
+				arguments = match called.map(|callee| self.view(callee)) {
+					Some(View::Access { target, .. } | View::OptionalAccess { target, .. })
+						if self.lends_items(self.type_of(target)) =>
+					{
+						vec![Argument::Given(target)]
 					}
-					arguments = (arguments.iter())
-						.flat_map(|argument| self.argument_values(argument))
-						.filter(|&value| {
-							let ty = self.type_of(value);
-							!matches!(self.s.types.kind(ty), TypeKind::Function(_))
-								&& !self.s.types.consumes_parameter(ty)
-						})
-						.map(Argument::Given)
-						.collect();
-					vec![(None, ResultBorrow::Reads, TypeId::NEVER); arguments.len()]
-				}
-				// a built-in given a function making tasks (`rows.map((row) =>
-				// start upload(row))`): they may use the receiver's items,
-				// unless the callbacks get copies (the other arguments, an
-				// accumulator, are moved in)
-				None if self.gives_task_function(&arguments) => {
-					arguments = match called.map(|callee| self.view(callee)) {
-						Some(View::Access { target, .. } | View::OptionalAccess { target, .. })
-							if self.lends_items(self.type_of(target)) =>
-						{
-							vec![Argument::Given(target)]
-						}
-						_ => Vec::new(),
-					};
-					vec![(None, ResultBorrow::Reads, TypeId::NEVER)]
-				}
-				None => return,
-			},
+					_ => Vec::new(),
+				};
+				vec![(None, ResultBorrow::Reads, TypeId::NEVER)]
+			}
+			None => return,
 		};
 		// its task changes the module values the effects of the call and its
 		// arguments change (over-approximated: the callee's own writes count)
@@ -367,6 +347,56 @@ impl Walker<'_> {
 		self.read_later(borrow.reads.iter().copied().chain(cycle));
 		self.tasks.groups.insert(n, vec![n]);
 		self.add_task(n, borrow);
+	}
+
+	/// What a task the callee's result holds does with each parameter
+	/// (`result_borrows`, an interface's `Parameter::borrowed`), with its
+	/// cycle and its type; `None` without a fact (a function value).
+	fn parameter_facts(&self, callee: Callee, target: &Target) -> Option<Vec<Used>> {
+		let Callee::Function(declaration) = callee else {
+			let parameters = self.interface_parameters(target)?.iter();
+			return Some(
+				parameters
+					.map(|param| (None, param.borrowed, param.ty))
+					.collect(),
+			);
+		};
+		// a function being walked, or one that called one: a cycle
+		let reached = (self.walking_functions.iter())
+			.position(|&function| function == declaration)
+			.or_else(|| self.tasks.cycle_low.get(&declaration).copied());
+		let info = self.a.functions.get(&declaration)?;
+		let parameters = (info.params.iter()).map(|param| {
+			let ty = self.a.symbols.symbol(param.symbol).ty;
+			match reached {
+				Some(low) => (Some((param.symbol, low)), ResultBorrow::Modifies, ty),
+				None => {
+					let fact = self.result_borrows.get(&param.symbol).copied();
+					(None, fact.unwrap_or_default(), ty)
+				}
+			}
+		});
+		Some(parameters.collect())
+	}
+
+	/// The temporaries a kept started call gives to parameters a task it
+	/// hands back may use: the started task's copy ends before that task.
+	fn check_handed_back_temporaries(&mut self, start: NodeId, call: NodeId) {
+		let (View::Call { callee, .. }, Some(info)) = (self.view(call), self.a.calls.get(&call))
+		else {
+			return;
+		};
+		let (called, arguments) = (info.callee, info.arguments.clone());
+		let target = self.call_target(call, callee);
+		let parameters = self.parameter_facts(called, &target).unwrap_or_default();
+		for ((condition, used, _), argument) in parameters.into_iter().zip(&arguments) {
+			for value in self.argument_values(argument) {
+				let value = self.strip_groups(value);
+				if used != ResultBorrow::None && !matches!(self.view(value), View::Spread(_)) {
+					self.check_temporary_argument(start, value, condition, true);
+				}
+			}
+		}
 	}
 
 	/// The module values the effects of call `n` and of its arguments change.
@@ -616,6 +646,7 @@ impl Walker<'_> {
 		start: NodeId,
 		value: NodeId,
 		condition: Option<CycleParameter>,
+		handed_back: bool,
 	) {
 		// a field or an item is a temporary when what it is read from is one,
 		// unless that is a call's reference result (`pick(holders).values`)
@@ -641,13 +672,14 @@ impl Walker<'_> {
 			) {
 			return;
 		}
+		// a copy is the started task's, unless a task it hands back uses it
+		// (`handed_back`): a literal lives in the program, a loaded value is
+		// that task's
 		let ty = self.type_of(value);
+		let copied = (self.s.types.flags(ty)).contains(TypeFlags::TRIVIALLY_COPYABLE);
 		if self.s.types.is_recovering(ty)
-			|| self
-				.s
-				.types
-				.flags(ty)
-				.contains(TypeFlags::TRIVIALLY_COPYABLE)
+			|| (copied
+				&& (!handed_back || self.is_loaded(ty) || self.is_constant_expression(value, 0)))
 		{
 			return;
 		}

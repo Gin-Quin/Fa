@@ -1,0 +1,16 @@
+-- a literal record whose field is a module constant, given to a kept
+-- started call whose handed-back task reads it: `fa check` accepts it
+-- (`is_constant_expression` counts `base`), Bun prints 5, native (head)
+-- refuses it: "a computed value given to a started call of a function that
+-- may hand back a task" (the native refusal reached by a direct call)
+type Point = { x: Integer, y: Integer }
+let base = 3
+
+async function count = (point: Point): Integer => point.x + point.y
+async function pass = (point: Point): Task<Integer> => {
+	await Task.yield()
+	start count(point)
+}
+
+let outer = start pass(Point { x = base, y = 2 })
+console.log(await (await outer) catch _error => -1)

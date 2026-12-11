@@ -46,3 +46,11 @@ function isLarge = (resource: Resource): Boolean => resource.value > 1
 function anyLarge = (resources: Array<Resource>): Boolean => resources.some(isLarge)
 function anyGeneric = (resources: Array<Resource>): Boolean =>
 	resources.some(<Item>(_item: Item): Boolean => true)
+-- a method borrows `self` however it is called (declared-signature-borrows)
+type Keeper = {
+	held: Task<Integer> | Resource
+	function show = (self): Void => console.log("show")
+}
+let viaMethod: (value: Keeper) => Void = Keeper.show                -- error: E-TYPE-1
+function showKeeper = (value: Keeper): Void => Keeper.show(value)
+let viaMethodWrapped: (value: Keeper) => Void = showKeeper

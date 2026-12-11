@@ -1309,7 +1309,11 @@ impl Walker<'_> {
 				default: None,
 				variadic: false,
 			},
-			ParamSig::from(ty),
+			// the body never owns `self`: its argument is lent (`owns`)
+			ParamSig {
+				borrowed: self.s.types.consumes_parameter(ty),
+				..ParamSig::from(ty)
+			},
 		))
 	}
 

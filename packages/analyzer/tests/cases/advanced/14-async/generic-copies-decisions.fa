@@ -8,7 +8,6 @@ function retain = <Item>(callback: (item: Item) => Integer): Integer => {
 	let saved = callback
 	2
 }
-function read = (_task: Task<Integer>): Integer => 7
 function share = <Item>(handle: Mutex<Item>): Mutex<Item> => handle
 function once = <Item>(make: () => Item): Item => {
 	let first = make()
@@ -17,7 +16,8 @@ function once = <Item>(make: () => Item): Item => {
 }
 function make = (): Task<Integer> => start compute(4)
 async function main = () => {
-	console.log(retain(read))                                   -- prints: 2
+	-- the callback borrows its `Task` (generic-instance-borrows)
+	console.log(retain<Task<Integer>>((_task) => 7))            -- prints: 2
 	mutable handle = Mutex<Task<Integer>> { value = start compute(1) }
 	let shared = share<Task<Integer>>(handle)
 	console.log("shared")                                       -- prints: shared

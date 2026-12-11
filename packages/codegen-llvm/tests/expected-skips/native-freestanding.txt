@@ -57,7 +57,6 @@ cli/tests/programs/js-million-copy.fa: runtime: recursive deep copy/equality exh
 cli/tests/programs/number-api.fa: line 47: this name is not supported by the native backend yet
 cli/tests/programs/percentages.fa: target limit: formatting Float, Float32 or Percentage values needs libc snprintf; build for native
 cli/tests/programs/printing.fa: target limit: formatting Float, Float32 or Percentage values needs libc snprintf; build for native
-cli/tests/programs/reduce-generic-accumulator.foreign.fa: runtime: a generic `reduce` destroys an accumulator its callback owns (design/todo.md, "a generic `reduce` accumulator natively")
 cli/tests/programs/special-names.fa: target limit: std.json requires libc (AN004); build for native
 cli/tests/programs/started-wider-object.fa: line 18: a started call changing a copy of its argument (a wider object or a columnar element) is not supported by the native backend yet
 # native-static-arguments: nobody owns a computed value lent to a task its callee may hand back (design/todo.md §1)

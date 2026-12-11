@@ -1,11 +1,9 @@
--- design/decisions.md, "js-destroy-replaced": a generic function's `reduce`
--- whose accumulator is a type parameter (its initial value made there): an
--- instance's callback may own it (a task-holding value, here), which
--- JavaScript can't tell in erased generic code, so `reduce` destroys none
--- of them there and each is destroyed once, by the callback that owns it; on
--- success and when the callback fails. A `runtime:` entry of the LLVM
--- targets' expected skips (design/todo.md, "a generic `reduce` accumulator
--- natively")
+-- a generic `reduce` whose step borrows its accumulator (`next` reads a
+-- `{ resource: Resource }`), the form generic-instance-borrows leaves to a
+-- generic callee's callback; expected `drop 10`, `drop 11`, `13`, `drop 20`,
+-- `drop 21`, `caught`, `end`, `drop 13`. The same on the base (551a1f1f) and the
+-- head: native and wasm (-O0 and -O3) print `drop 10`, `drop 11`, `drop 20` and
+-- `drop 21` twice each; Bun never destroys the replaced accumulators
 type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
 type Pair = { task: Task<Integer>, resource: Resource }
 type Failure = Errors { Stop }
@@ -15,7 +13,7 @@ function combine = <Item>(
 	make: () => Item,
 	step: (Item, Integer) => Item throws Failure
 ): Item throws Failure => try items.reduce(step, make())
-function next = (accumulator: Pair, item: Integer): Pair throws Failure => {
+function next = (accumulator: { resource: Resource }, item: Integer): Pair throws Failure => {
 	if item == 3 { throw Failure.Stop }
 	Pair { task = start compute(), resource = Resource { value = accumulator.resource.value + item } }
 }
@@ -24,11 +22,3 @@ let result = try combine([1, 2], () => pair(10), next)
 console.log(result.resource.value)
 combine([1, 3], () => pair(20), next) catch _error => console.log("caught")
 console.log("end")
--- prints: drop 10
--- prints: drop 11
--- prints: 13
--- prints: drop 20
--- prints: drop 21
--- prints: caught
--- prints: end
--- prints: drop 13

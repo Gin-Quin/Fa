@@ -1,3 +1,6 @@
+-- refused: E-TYPE-1
+-- a type argument never changes who owns a parameter (generic-instance-borrows):
+-- `apply`'s callback borrows, so `last`, which owns, is `E-TYPE-1`
 -- the type argument is written: inferred from the resource, `Item` is `Resource`,
 -- and an owning function given as `(value: Resource) => Void` is `E-TYPE-1`
 -- (function-value-owned-argument)

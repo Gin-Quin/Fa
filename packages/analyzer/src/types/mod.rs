@@ -486,7 +486,9 @@ pub struct ParamSig {
 	/// A parameter of a callback that a built-in lends an item to
 	/// (`tasks.some((task) => …)`): the function given for it borrows the
 	/// argument, even of a type a parameter consumes
-	/// (`TypeStore::consumes_parameter`). Set only by `Walker::callback_with`.
+	/// (`TypeStore::consumes_parameter`). Set by `Walker::callback_with`,
+	/// and by `TypeStore::substitute` where a type argument makes a type
+	/// parameter's type consume: the instance borrows, as declared.
 	pub borrowed: bool,
 }
 

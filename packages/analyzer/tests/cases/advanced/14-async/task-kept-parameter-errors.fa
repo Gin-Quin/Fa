@@ -37,11 +37,12 @@ function listGiven = (channel: Channel<Array<Task<Integer>>>) => {
 	let local = [1]
 	sendAll(channel, [start upload(local)])                 -- error: CONC018
 }
--- to a function value, through a generic function
+-- to a function value, through a generic function (whose callback borrows
+-- the task since generic-instance-borrows: an owning one is `E-TYPE-1`)
 function giveGeneric = <Item>(store: (item: Item) => Void, item: Item): Void => store(item)
 function genericGiven = (store: (task: Task<Integer>) => Void) => {
 	let local = [1]
-	giveGeneric(store, start upload(local))                 -- error: CONC018
+	giveGeneric(store, start upload(local))                 -- error: E-TYPE-1, CONC018
 }
 -- in another file: into a channel, to a function value
 function otherFileGiven = (channel: Channel<Task<Integer>>, store: (task: Task<Integer>) => Void) => {

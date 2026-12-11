@@ -25,6 +25,17 @@ let viaOwner: (value: Resource) => Void = last                     -- error: E-T
 function owner = (_task: Task<Integer>): Boolean => true
 function anyOwned = (tasks: Array<Task<Integer>>): Boolean =>
 	tasks.some(owner)                                              -- error: E-TYPE-1
+-- a type argument never changes who owns a parameter (generic-instance-borrows)
+function applyItem = <Item>(callback: (value: Item) => Void, value: Item): Void => callback(value)
+applyItem<Task<Integer> | Resource>(last, Resource { value = 2 })    -- error: E-TYPE-1
+let viaExplicit: (value: Task<Integer> | Resource) => Void =
+	hold<Task<Integer> | Resource>                                 -- error: E-TYPE-1
+-- a generic `reduce`'s step, given a function that owns its accumulator
+async function compute = (): Integer => 1
+function combine = <Item>(items: Array<Integer>, make: () => Item, step: (Item, Integer) => Item): Item =>
+	items.reduce(step, make())
+function next = (_accumulator: Task<Integer>, _item: Integer): Task<Integer> => start compute()
+let combined = combine([1], () => start compute(), next)              -- error: E-TYPE-1
 -- the workarounds: a lambda calling the function, a reader for a lent item
 function wrapGeneric = (value: Task<Integer> | Resource): Void => hold(value)
 let viaWrapped: (value: Task<Integer> | Resource) => Void = wrapGeneric

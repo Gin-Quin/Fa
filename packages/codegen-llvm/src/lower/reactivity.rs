@@ -695,7 +695,9 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			for symbol in named.into_iter().chain(self.reactive_values_at(at)) {
 				let data = self.analysis.symbols.symbol(symbol);
 				let declared = self.tree.spans[data.decl_node.index()];
-				let outside = declared.end <= span.start || declared.start >= span.end;
+				// as for a lambda (`find_captures`): a `for`'s index is
+				// declared by the loop, around the block
+				let outside = declared.start < span.start || declared.start >= span.end;
 				let value = !matches!(
 					data.kind,
 					SymbolKind::Function

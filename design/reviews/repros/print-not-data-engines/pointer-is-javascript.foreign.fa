@@ -1,0 +1,16 @@
+use c = std.c
+
+type Block = CStruct { }
+function allocate: (size: c.SizeT) => Pointer<Block>? = @extern("malloc")
+function release: (block: Pointer<Block>) => Void = @extern("free")
+
+type Holder = { name: String, block: Pointer<Block> }
+
+let block = allocate(16)
+if block is Pointer<Block> {
+	let holder = Holder { name = "block", block }
+	console.log(holder) -- prints: { name = "block", block = <Pointer> }
+	release(holder.block)
+} else {
+	console.log("not a pointer")
+}

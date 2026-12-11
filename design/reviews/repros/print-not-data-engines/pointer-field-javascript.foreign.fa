@@ -1,0 +1,10 @@
+use c = std.c
+
+type Block = CStruct { }
+function allocate: (size: c.SizeT) => Pointer<Block>? = @extern("malloc")
+function release: (block: Pointer<Block>) => Void = @extern("free")
+
+type Holder = { name: String, block: Pointer<Block>? }
+
+let holder = Holder { name = "block", block = allocate(16) }
+console.log(holder) -- prints: { name = "block", block = <Pointer> }

@@ -1,0 +1,7 @@
+console.log(tools.times)
+function repeat = <times: Integer>(text: String): String => {
+	mutable result = ""
+	for 0..times { result += text }
+	result
+}
+console.log(repeat<3>("x"))

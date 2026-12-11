@@ -1,0 +1,9 @@
+type Box = { alpha: Integer, beta: Integer }
+function show = <Value, keys: Keys<Value>>(value: Value) => {
+	@for key in keys {
+		let doubled = library.tools.double(value[key])
+		let words = ["{key}", "{doubled}"]
+		console.log(words.join(" = "))
+	}
+}
+show<Box, { alpha, beta }>(Box { alpha = 1, beta = 2 })

@@ -1,0 +1,3 @@
+export namespace = {
+	function double = (value: Integer): Integer => value * 2
+}

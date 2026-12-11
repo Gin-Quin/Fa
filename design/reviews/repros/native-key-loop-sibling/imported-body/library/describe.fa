@@ -1,0 +1,9 @@
+export function = <Value, keys: Keys<Value>>(value: Value): String => {
+	mutable text = ""
+	@for key in keys {
+		let field = value[key]
+		let shown = library.show("{field}")
+		text = "{text}{key}={shown};"
+	}
+	text
+}

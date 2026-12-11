@@ -822,3 +822,10 @@ Validated on `integrate/ba` (`b67f68ef`) in the spare bench, the test steps unde
 - Decided by Fable: an argument is stored into a parameter its callee owns (a resource given to `Task<T> | Resource` moves in; it was destroyed twice on every engine). A13 task 3 stopped at its count (seven kinds of stores without a record) and was cut in three (§1).
 
 Validated on `integrate/bb` (`ce347c7a`) in the spare bench, the test steps under the lock: 1,684 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green (05:20 to 05:27).
+
+## 2026-12-11, night — Wave L: `integrate/bc` (two landings)
+
+- **A computed value given to a kept started call whose handed-back task may use it is `CONC018` on every engine** (started-temporary-conc018, step 2 of "A value lent to a kept started call"): three fixtures became an analyzer case, nine skip lines gone; natively two false refusals remain (§1).
+- **An argument given to a parameter its callee owns moves into it, on every engine** (union-parameter-owns-argument, decided by Fable): a resource given to `Task<T> | Resource` was destroyed twice; a later use is `MEM002`. `async-union-task-resource.foreign.fa` now runs on Bun, Node and web too. Accepted regression, being fixed: on JavaScript a resource given through a generic function value whose type owns leaked, as natively.
+
+Validated on `integrate/bc` (`8b920093`) in the spare bench, the test steps under the lock: 1,684 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green (05:33 to 05:52).

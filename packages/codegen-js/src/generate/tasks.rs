@@ -1451,7 +1451,7 @@ impl Generator<'_> {
 			.map(NodeId::new)
 			.filter(|&node| {
 				matches!(self.view(node), View::Name(_))
-					&& (self.is_move(node) || self.analysis.moved_reads.contains(&node))
+					&& self.moves_whole(node)
 					&& !awaited.contains(&node)
 			})
 			.filter_map(|node| match self.analysis.resolution(node) {

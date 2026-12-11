@@ -970,3 +970,11 @@ Validated on `integrate/bu` (`c14d9a09`) in the spare bench, the test steps unde
 - **Decided by Fable (A19)**: a built-in owns an argument it stores, returns or writes; one table fills the call's record (`design/decisions.md`; task builtin-owns-argument).
 
 Validated on `integrate/bv` (`3fbb1336`) in the spare bench, the test steps under the lock: 1,694 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green (13:57 to 14:06).
+
+## 2026-12-11, afternoon — Wave L: `integrate/bw` (three landings: tests on events, a built-in's arguments as one fact, the union comparison)
+
+- **The two `fa develop` restart tests wait on events** (develop-tests-wait-on-events: T3 of the cleanup audit 2026-12-11c): the capture appends whole lines, so a line of the program can't cut the restart message; the first program ends when the test edits it (or after two minutes, so a failed test leaves nothing running longer). Each passed 40 times beside a workspace build. Tests only.
+- **A built-in's ownership of its arguments is one table read from the call's record** (builtin-owns-argument: A19, decided by Fable): `builtins::effects::owns_argument` (stored, `reduce`'s initial value, `Pointer#write`) fills `CallInfo::owned`, and the analyzer moves a built-in's arguments by one loop over it; three lists go, and the receiver filter of `owned_arguments` (dead). Four `MEM003` disappear over 4,252 files (a conditional given as `reduce`'s initial value or to `Pointer#write`), no new refusal. +31 −42.
+- **Natively, a plain value compared with a union is boxed as the member the analyzer recorded** (native-union-one-path-3c: A13 kind 3): `==`, `!=`, `assert`, `is` and `when` literal alternatives; `includes`/`indexOf` box the searched value once (a leak per item gone); an integer literal given to a union of two integer types carries its record. An `Int64` compared unequal to itself, a plain `Int64` on the left of `==` panicked, and a `Float32` member compared unequal to itself: fixed. +48 −39.
+
+Validated on `integrate/bw` (`2c159e98`) in the spare bench, the test steps under the lock: 1,695 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green (14:17 to 14:38).

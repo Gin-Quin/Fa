@@ -776,3 +776,11 @@ Validated on `integrate/au` (`b67fd2e2`) in the spare bench, the test steps unde
 - **The cleanup audit 2026-12-11a** (records; merge counter reset): a cold object cache made the native gates 3.5 times longer after a landing that changed every module; since then one object cache serves every bench (G17, the lead's half), the machine's lock is served in asking order (G18), and the drive's temperature is noted with each timing.
 
 Validated on `integrate/av` (`f0a55221`) in the spare bench, the test steps under the lock: 1,684 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green (02:52 to 02:59; a first run was stopped at 02:51, an engineer having checked out its branch in the bench).
+
+## 2026-12-11, night — Wave L: `integrate/aw` (two landings)
+
+- **On JavaScript, a function gets a reactive instance only if the analyzer's receivers hold it** (js-reactive-receivers, A11 task 2a, decided by Fable): the generator's own search for the instances and their calls is gone (net −53 lines); the generated code differs only by instances no call names.
+- **The cached test programs name their files from the package's folder** (shared-cache-paths, G17's second half): no compiled module names its bench any more, so the object cache every bench shares serves them all (the LLVM programs binary in a second bench: 363 → 110 s, no object compiled).
+- Decided by Fable (A13): natively, a value enters a union as the member the analyzer sank it into (`design/decisions.md`); its first task is running.
+
+Validated on `integrate/aw` (`8de7e894`) in the spare bench, the test steps under the lock: 1,684 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green (03:07 to 03:14, the test step 5 min 26).

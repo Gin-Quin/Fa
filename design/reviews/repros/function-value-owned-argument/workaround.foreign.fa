@@ -1,8 +1,7 @@
 -- the workaround of "A function given as a value keeps who owns each argument":
--- native, wasm and freestanding print `drop 1` and `drop 2` (leak check: none);
--- Bun prints neither (pre-existing on integrate/bc, 9efa47b0: the owned
--- parameter given to a borrowing one is taken as moved, task 2 of the
--- architect's report)
+-- every engine prints `drop 1` and `drop 2` (leak check: none) since
+-- owned-argument-borrowed-parameter (Bun printed neither before: the owned
+-- parameter given to a borrowing one was taken as moved)
 -- design/decisions.md, "A function given as a value keeps who owns each
 -- argument": the lambda calling a borrowing function owns what it is given,
 -- lends it, and destroys it once, at its end

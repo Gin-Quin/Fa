@@ -808,10 +808,9 @@ impl Walker<'_> {
 			}
 			self.end_tasks(&self.certain_tasks(receiver));
 		}
-		// Only the Task-consuming parameter contract transfers ownership:
-		// an argument of a type it consumes, or given to a parameter its callee
-		// owns, stored into it as into a `let` of its type. Resource and
-		// aggregate parameters borrow, including unique owners.
+		// Only a parameter its callee owns (`Analysis::owns_argument`) takes
+		// its argument, stored into it as into a `let` of its type; one that
+		// borrows leaves it to its owner, whatever the argument's type.
 		if let Some(CallInfo {
 			callee: crate::analysis::Callee::Function(_) | crate::analysis::Callee::Value,
 			arguments,

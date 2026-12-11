@@ -21,7 +21,7 @@
 //!   block is in a `try` whose `finally` disposes it (`faDispose`), and
 //!   `subscription.stop()` is `faDispose(subscription)`.
 //! - A function that receives a reactive place (D24) gets a second
-//!   instance, `name$r`, with a hidden source parameter per parameter after
+//!   instance, `name$r`, with a hidden source parameter per parameter before
 //!   the others (`null` for a plain argument): one instance for every
 //!   combination, the sources being optional (`p$s?.index(i)`).
 
@@ -36,16 +36,6 @@ use crate::js::{self, Expr, Prec};
 
 impl Generator<'_> {
 	// ── sources ──────────────────────────────────────────────────────────
-
-	/// Whether a function of this file has a reactive instance (D24): the
-	/// analyzer's receivers, but a variadic function, whose sources would
-	/// follow its variadic parameter (js-variadic-reactive-instance,
-	/// `design/todo.md`).
-	pub(crate) fn reactive_instance(&self, declaration: NodeId) -> bool {
-		let function = self.analysis.function(declaration);
-		self.analysis.reactive_receivers.contains(&declaration)
-			&& !function.is_some_and(|function| function.params.iter().any(|param| param.variadic))
-	}
 
 	/// The source of a `state` value: a module-level constant for a
 	/// value of the module, a `const` declared here otherwise.
@@ -296,7 +286,11 @@ impl Generator<'_> {
 	pub(crate) fn reactive_places(&self, call: NodeId) -> Option<&Vec<Option<ReactivePlace>>> {
 		let places = self.analysis.reactive_args.get(&call)?;
 		match self.analysis.call(call)?.callee {
-			Callee::Function(declaration) if !self.reactive_instance(declaration) => None,
+			Callee::Function(declaration)
+				if !self.analysis.reactive_receivers.contains(&declaration) =>
+			{
+				None
+			}
 			_ => Some(places),
 		}
 	}
@@ -339,11 +333,12 @@ impl Generator<'_> {
 	}
 
 	/// The hidden source parameters of the reactive instance being
-	/// generated: declared after the other parameters.
+	/// generated: declared before the other parameters.
 	pub(crate) fn declare_param_sources(&mut self, params: &[SymbolId]) -> Vec<String> {
 		let mut names = Vec::new();
 		for &param in params {
-			let wanted = format!("{}$s", self.name_of(param));
+			let name = self.analysis.symbols.symbol(param).name;
+			let wanted = format!("{}$s", self.types.syms.resolve(name));
 			let name = self.scopes.declare(&wanted);
 			self.param_sources.insert(param, name.clone());
 			names.push(name);

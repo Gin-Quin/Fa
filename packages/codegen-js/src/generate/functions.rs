@@ -134,7 +134,7 @@ impl Generator<'_> {
 				}
 				self.emit_reference_family(n, &name);
 				// the instance receiving reactive places (D24, reactivity.rs)
-				if self.reactive_instance(n) {
+				if self.analysis.reactive_receivers.contains(&n) {
 					let params: Vec<SymbolId> =
 						info.params.iter().map(|param| param.symbol).collect();
 					for (mode, instance) in self.instance_modes(n) {
@@ -354,8 +354,17 @@ impl Generator<'_> {
 				let key = g.temp();
 				g.fcx.reference_result = Some((container, key, "$referenceReturn".into()));
 			}
-			// a generic function's hidden parameters first (generics.rs)
-			let mut parameters = g.declare_hidden(info.lambda);
+			// an async instance's task first (tasks.rs), then a generic
+			// function's hidden parameters (generics.rs), then a reactive
+			// instance's sources (reactivity.rs)
+			let mut parameters = Vec::new();
+			if matches!(mode, Mode::Async { .. }) {
+				parameters.push("$task".to_string());
+			}
+			parameters.extend(g.declare_hidden(info.lambda));
+			if let Some(instance) = &instance {
+				parameters.extend(g.declare_param_sources(instance));
+			}
 			let mut prologue = Writer::at(indent + 1);
 			let mut owner_declarations = Writer::at(indent + 1);
 			let mut default_owners = Vec::new();
@@ -501,13 +510,6 @@ impl Generator<'_> {
 				}
 			}
 			parameters.extend(hidden);
-			if matches!(mode, Mode::Async { .. }) {
-				parameters.insert(0, "$task".to_string());
-			}
-			// a reactive instance: the sources of its parameters (reactivity.rs)
-			if let Some(instance) = &instance {
-				parameters.extend(g.declare_param_sources(instance));
-			}
 			let parameters = format!("({})", parameters.join(", "));
 			// Parameters borrow resources. Only a Task-consuming parameter
 			// owns its argument; ordinary resources remain with the caller.
@@ -794,7 +796,7 @@ impl Generator<'_> {
 				let (receiver, mut values) =
 					self.arguments(n, receiver, &rest, arguments, &omitted);
 				values.insert(0, receiver.text.clone());
-				values.extend(sources.into_iter().flatten());
+				values.splice(0..0, sources.into_iter().flatten());
 				self.call_arguments
 					.entry(n)
 					.or_default()
@@ -845,7 +847,7 @@ impl Generator<'_> {
 					.collect();
 				let (receiver, mut values) = self.arguments(n, receiver, &rest, arguments, &[]);
 				values.insert(0, receiver.text.clone());
-				values.extend(sources.into_iter().flatten());
+				values.splice(0..0, sources.into_iter().flatten());
 				self.call_arguments
 					.entry(n)
 					.or_default()
@@ -946,9 +948,7 @@ impl Generator<'_> {
 				let function = self.select_reference_call(n, callee, function);
 				let (function, mut values) =
 					self.arguments(n, function, &info.arguments, arguments, &omitted);
-				if let Some(sources) = sources {
-					values.extend(sources);
-				}
+				values.splice(0..0, sources.into_iter().flatten());
 				if let Callee::Function(declaration) = info.callee {
 					let site = if application { stripped } else { n };
 					let hidden = self.hidden_arguments(declaration, site);
@@ -1151,8 +1151,7 @@ impl Generator<'_> {
 		);
 		// hidden arguments follow: every slot is passed (references.rs)
 		let requirements = self.requirement_arguments(call);
-		// the sources of a reactive instance follow too (reactivity.rs)
-		let every = !requirements.is_empty() || self.reactive_places(call).is_some();
+		let every = !requirements.is_empty();
 		let last = if !every {
 			by_slot.iter().rposition(Option::is_some)
 		} else {

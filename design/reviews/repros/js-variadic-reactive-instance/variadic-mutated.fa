@@ -1,0 +1,22 @@
+-- `state` values given to a variadic `mutates` parameter: every engine prints
+-- first 1 / second 1 / 2 3, without the changes (first 2, second 2, second 3)
+function pushEach = (value: Integer, ...lists: Array<Integer>): Void mutates lists => {
+	for list in lists {
+		list.push(value)
+	}
+}
+
+async function exercise = (): Void => {
+	state first = [0]
+	state second = [0]
+	watch { console.log("first {first.length}") }
+	watch { console.log("second {second.length}") }
+	await Task.yield()
+	pushEach(1, first, second)
+	await Task.yield()
+	pushEach(2, second)
+	await Task.yield()
+	console.log("{first.length} {second.length}")
+}
+
+await exercise()

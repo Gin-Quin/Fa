@@ -1493,7 +1493,7 @@ impl Pass {
 		}
 	}
 
-	/// A call of a function of another file (not variadic): the place of each
+	/// A call of a function of another file: the place of each
 	/// argument given to a parameter its type says it `mutates` (the receiver
 	/// first). Its module exports the instance receiving them (D24).
 	fn external_places(
@@ -2030,8 +2030,8 @@ impl Walker<'_> {
 }
 
 /// Whether calls of other files may give a function sources (D24): they may
-/// call it (its file's interface lists its parameters), it `mutates` a
-/// parameter and none is variadic. Asked by the callers (`external_places`)
+/// call it (its file's interface lists its parameters) and it `mutates` a
+/// parameter. Asked by the callers (`external_places`)
 /// and for the receivers (`finish_receivers`).
 fn given_by_other_files(
 	interface: &crate::modules::Interface,
@@ -2049,5 +2049,4 @@ fn given_by_other_files(
 	};
 	interface.parameters.contains_key(&declaration)
 		&& types.effects(sig.effects).0.iter().any(parameter)
-		&& !types.params(sig.params).iter().any(|param| param.variadic)
 }

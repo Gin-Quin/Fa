@@ -403,7 +403,7 @@ impl Generator<'_> {
 			}
 		}
 		// the reactive instances, which other modules' calls giving sources call
-		if self.reactive_instance(declaration) {
+		if self.analysis.reactive_receivers.contains(&declaration) {
 			exports.extend(instance("$r"));
 		}
 		Some(exports)

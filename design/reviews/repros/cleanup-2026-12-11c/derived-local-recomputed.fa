@@ -1,0 +1,11 @@
+-- A `watch` block that reads its `derived` local, then writes what the value reads.
+-- Bun, and native before native-scope-frees-reactive: d 10 a 2, d 10 a 10, end. Native since: d 10 a 2, end.
+state x = 1
+watch {
+	derived d = x * 2
+	let a = d
+	x = 5
+	console.log("d {d} a {a}")
+}
+await Task.yield()
+console.log("end")

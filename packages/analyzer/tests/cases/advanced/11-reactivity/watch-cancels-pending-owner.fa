@@ -1,0 +1,47 @@
+-- note: a `watch` block cancels the task owning another pending block: that
+-- block doesn't run (natively, the flush frees it once it let go of it)
+use { Channel } = std.concurrency
+
+state trigger = 0
+mutable workers: Array<Task<Void>> = []
+mutable ready = Channel<Boolean> { capacity = 1 }
+mutable never = Channel<Boolean> { capacity = 1 }
+
+function stop = () => {
+	if workers.length > 0 {
+		workers[0].cancel()
+	}
+}
+
+watch {
+	if trigger == 1 {
+		console.log("first cancels the holder")
+		stop()
+	}
+}
+
+async function holder = () => {
+	state local = 1
+	derived double = local * 2
+	watch {
+		-- JavaScript still runs it for 1: its task ends after the flush
+		if trigger != 1 {
+			console.log("holder sees {trigger} {double}")
+		}
+	}
+	ready.trySend(true)
+	await never.receive()
+	console.log("never printed")
+}
+
+workers.push(start holder())
+await ready.receive()
+trigger = 1
+await Task.yield()
+await workers.take(0) catch _ => {}
+trigger = 2
+await Task.yield()
+console.log("end")
+-- prints: holder sees 0 2
+-- prints: first cancels the holder
+-- prints: end

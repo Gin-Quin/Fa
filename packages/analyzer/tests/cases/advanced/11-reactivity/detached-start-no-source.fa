@@ -1,0 +1,27 @@
+-- note: a detached `start` gives its callee no reactive source: the callee
+-- has a copy of its argument, which has no dependents, so its `watch` block
+-- doesn't run again when the caller's `state` value changes
+use { Channel } = std.concurrency
+
+mutable pushed = Channel<Boolean> { capacity = 1 }
+mutable shown = Channel<Boolean> { capacity = 1 }
+
+async function show = (items: Array<Integer>) => {
+	watch {
+		console.log("length {items.length}")
+	}
+	await pushed.receive()
+	console.log("shown {items.length}")
+	shown.trySend(true)
+}
+
+state numbers = [1, 2]
+start show(numbers)
+await Task.yield()
+numbers.push(3)
+pushed.trySend(true)
+await shown.receive()
+console.log("end {numbers.length}")
+-- prints: length 2
+-- prints: shown 2
+-- prints: end 3

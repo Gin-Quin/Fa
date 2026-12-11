@@ -7242,9 +7242,9 @@ FA_EXPORT void fa_address_map_free(FaAddressMap *map) {
 // stay plain, a reactive place has a side source (a version, its observers,
 // its children created on demand: a field, an element or entry by key, the
 // length or size). A derived value and a watch block are observers, made by
-// the generated code with the functions that compute or run them. Every
-// source and observer lives until the end of the program
-// (`fa_reactive_release`): a disposed watch block only stops running.
+// the generated code with the functions that compute or run them. A scope
+// frees the sources and observers it made where it ends (`fa_reactive_drop`),
+// the program's end frees the module's (`fa_reactive_release`).
 
 typedef struct FaObserver FaObserver;
 typedef struct FaSource FaSource;
@@ -7267,6 +7267,8 @@ struct FaSource {
 	FaChild *children;
 	int64_t child_count;
 	int64_t child_capacity;
+	/// Its index in `reactive_made`; -1 for a child, freed with its parent.
+	int64_t made;
 };
 
 /// A derived value or a watch block. `run` computes a derived value (into
@@ -7294,7 +7296,8 @@ struct FaObserver {
 	int32_t disposed;
 	int32_t changed;
 	int32_t watch;
-	int32_t padding;
+	/// Dropped while the runtime used it: freed when it lets go (`let_go`).
+	int32_t dropped;
 	int64_t value_size;
 	/// The cleanup of a watch block: a function value `{ function,
 	/// environment }`.
@@ -7307,8 +7310,8 @@ static int64_t reactive_pending_count = 0;
 static int64_t reactive_pending_capacity = 0;
 static int32_t reactive_flushing = 0;
 static int64_t reactive_sequence = 0;
-// everything made, released at the end
-static void **reactive_made = 0;
+// what was made and not dropped yet (with no parent), released at the end
+static FaSource **reactive_made = 0;
 static int64_t reactive_made_count = 0;
 static int64_t reactive_made_capacity = 0;
 // the sources of `reactive` fields: by object address and field
@@ -7351,9 +7354,10 @@ static void free_items(void *items, int64_t capacity, size_t size) {
 	}
 }
 
-static void remember(void *made) {
+static void remember(FaSource *made) {
 	reactive_made = grow_items(reactive_made, reactive_made_count, &reactive_made_capacity,
 	                           sizeof(void *));
+	made->made = reactive_made_count;
 	reactive_made[reactive_made_count] = made;
 	reactive_made_count += 1;
 }
@@ -7361,6 +7365,7 @@ static void remember(void *made) {
 static void source_init(FaSource *source, FaSource *parent) {
 	__builtin_memset(source, 0, sizeof(FaSource));
 	source->parent = parent;
+	source->made = -1;
 }
 
 /// A new source, for a `reactive` value.
@@ -7392,7 +7397,6 @@ FA_EXPORT FaSource *fa_source_child(FaSource *source, int64_t kind, int64_t key)
 	}
 	FaSource *child = fa_alloc(sizeof(FaSource), sizeof(int64_t));
 	source_init(child, source);
-	remember(child);
 	source->children = grow_items(source->children, source->child_count,
 	                              &source->child_capacity, sizeof(FaChild));
 	source->children[source->child_count] = (FaChild){kind, key, child};
@@ -7469,7 +7473,7 @@ static void notify_side(int32_t notify, void *object, int64_t offset) {
 /// read whole: each of its items.
 FA_EXPORT void fa_track(FaSource *source) {
 	FaObserver *observer = reactive_observer;
-	if (observer == 0 || source == 0) {
+	if (observer == 0 || observer->dropped || source == 0) {
 		return;
 	}
 	if (source->kind == 3) {
@@ -7588,6 +7592,7 @@ static void unsubscribe(FaObserver *observer) {
 }
 
 static void refresh(FaObserver *node);
+static void let_go(FaObserver *node);
 
 /// Whether a source an observer read changed since (the derived ones
 /// brought up to date first).
@@ -7596,6 +7601,10 @@ static int32_t outdated(FaObserver *observer) {
 		FaSource *source = observer->reads[index];
 		if (source->kind == 1) {
 			refresh((FaObserver *)source);
+			// dropped by its computation: no longer read
+			if (index >= observer->read_count || observer->reads[index] != source) {
+				return 1;
+			}
 		}
 		if (source->version != observer->versions[index]) {
 			return 1;
@@ -7634,6 +7643,10 @@ static void refresh(FaObserver *node) {
 	node->run(node);
 	node->computing = 0;
 	reactive_observer = saved;
+	if (node->dropped) {
+		let_go(node);
+		return;
+	}
 	node->dirty = 0;
 	node->computed = 1;
 	if (node->changed) {
@@ -7654,7 +7667,7 @@ static FaObserver *observer_new(void (*run)(FaObserver *), void (*cleanup)(FaObs
 		__builtin_memset(node->value, 0, (size_t)value_size);
 		node->value_size = value_size;
 	}
-	remember(node);
+	remember(&node->source);
 	return node;
 }
 
@@ -7685,7 +7698,9 @@ static void run_watch(FaObserver *node) {
 	reactive_observer = 0;
 	node->cleanup(node);
 	reactive_observer = node;
-	node->run(node);
+	if (!node->dropped) {
+		node->run(node);
+	}
 	reactive_observer = saved;
 }
 
@@ -7747,9 +7762,12 @@ FA_EXPORT void fa_reactive_flush(void) {
 		for (int64_t index = 0; index < count; index += 1) {
 			FaObserver *node = batch[index];
 			node->pending = 0;
-			if (!node->disposed && outdated(node)) {
+			node->computing = 1;
+			if (outdated(node) && !node->disposed) {
 				run_watch(node);
 			}
+			node->computing = 0;
+			let_go(node);
 		}
 		fa_free(batch, (size_t)count * sizeof(FaObserver *), sizeof(void *));
 	}
@@ -7780,30 +7798,92 @@ FA_EXPORT void fa_observer_changed(FaObserver *node, int32_t changed) {
 	node->changed = changed;
 }
 
-/// Frees every source and observer, at the end of the program: the
-/// generated `release` of an observer drops its environment and its value.
+static void free_observer(FaObserver *node) {
+	node->release(node);
+	free_items(node->reads, node->read_capacity, sizeof(FaSource *));
+	free_items(node->versions, node->read_capacity, sizeof(int64_t));
+	if (node->value_size > 0) {
+		fa_free(node->value, (size_t)node->value_size, 16);
+	}
+	fa_free(node, sizeof(FaObserver), sizeof(int64_t));
+}
+
+/// Frees an observer dropped while the runtime used it (pending, or being
+/// computed or run) once the runtime lets go of it.
+static void let_go(FaObserver *node) {
+	if (node->dropped && !node->pending && !node->computing) {
+		free_observer(node);
+	}
+}
+
+/// Frees a source, a derived value or a watch block (disposed first) where
+/// its place ends: it leaves the reads of its observers and the observers of
+/// what it read, its children go with it; the generated `release` of an
+/// observer drops its environment and its value.
+FA_EXPORT void fa_reactive_drop(FaSource *source) {
+	if (source == 0) {
+		return;
+	}
+	FaObserver *node = (FaObserver *)source;
+	if (source->kind == 2) {
+		fa_dispose(node);
+	}
+	for (int64_t index = 0; index < source->observer_count; index += 1) {
+		FaObserver *observer = source->observers[index];
+		for (int64_t at = 0; at < observer->read_count; at += 1) {
+			if (observer->reads[at] == source) {
+				observer->read_count -= 1;
+				observer->reads[at] = observer->reads[observer->read_count];
+				observer->versions[at] = observer->versions[observer->read_count];
+				break;
+			}
+		}
+	}
+	free_items(source->observers, source->observer_capacity, sizeof(FaObserver *));
+	source->observer_count = 0;
+	for (int64_t index = 0; index < source->child_count; index += 1) {
+		if (source->children[index].source->parent == source) {
+			fa_reactive_drop(source->children[index].source);
+		}
+	}
+	free_items(source->children, source->child_capacity, sizeof(FaChild));
+	source->child_count = 0;
+	if (source->made >= 0) {
+		reactive_made_count -= 1;
+		FaSource *last = reactive_made[reactive_made_count];
+		reactive_made[source->made] = last;
+		last->made = source->made;
+	}
+	if (source->kind == 0 || source->kind == 3) {
+		fa_free(source, sizeof(FaSource), sizeof(int64_t));
+		return;
+	}
+	unsubscribe(node);
+	node->dropped = 1;
+	let_go(node);
+}
+
+/// Frees what is left, at the end of the program (the module's values): no
+/// watch block's cleanup runs.
 FA_EXPORT void fa_reactive_release(void) {
-	for (int64_t index = reactive_made_count - 1; index >= 0; index -= 1) {
-		FaSource *source = reactive_made[index];
-		free_items(source->observers, source->observer_capacity, sizeof(FaObserver *));
-		free_items(source->children, source->child_capacity, sizeof(FaChild));
-		if (source->kind == 0 || source->kind == 3) {
-			fa_free(source, sizeof(FaSource), sizeof(int64_t));
-			continue;
+	for (int64_t index = 0; index < reactive_made_count; index += 1) {
+		if (reactive_made[index]->kind == 2) {
+			((FaObserver *)reactive_made[index])->disposed = 1;
 		}
-		FaObserver *node = (FaObserver *)source;
-		node->release(node);
-		free_items(node->reads, node->read_capacity, sizeof(FaSource *));
-		free_items(node->versions, node->read_capacity, sizeof(int64_t));
-		if (node->value_size > 0) {
-			fa_free(node->value, (size_t)node->value_size, 16);
-		}
-		fa_free(node, sizeof(FaObserver), sizeof(int64_t));
+	}
+	for (int64_t index = 0; index < reactive_pending_count; index += 1) {
+		reactive_pending[index]->pending = 0;
+		let_go(reactive_pending[index]);
+	}
+	reactive_pending_count = 0;
+	while (reactive_made_count > 0) {
+		fa_reactive_drop(reactive_made[reactive_made_count - 1]);
 	}
 	free_items(reactive_made, reactive_made_capacity, sizeof(void *));
 	free_items(reactive_pending, reactive_pending_capacity, sizeof(FaObserver *));
 	free_items(field_sources, field_source_capacity, sizeof(FaChild));
-	reactive_made_count = 0;
+	reactive_made_capacity = reactive_pending_capacity = field_source_capacity = 0;
+	field_source_count = 0;
 }
 
 // ── stops (values brief 2.7)────────────────────────────────────────────
@@ -10716,7 +10796,8 @@ static void tick(FaExecutor *e) {
 
 /// Runs the program's top level (`root`, a frame after its ramp) and the
 /// tasks it starts, until it ends and no detached task is left; then frees
-/// the root frame and the executor. `dev`: warn about long turns.
+/// the root frame, the reactive values left and the executor. `dev`: warn
+/// about long turns.
 FA_EXPORT void fa_run_main(void *root, int32_t dev) {
 	FaExecutor *e = executor();
 	e->root = root;
@@ -10726,6 +10807,7 @@ FA_EXPORT void fa_run_main(void *root, int32_t dev) {
 		tick(e);
 	}
 	fa_destroy(root);
+	fa_reactive_release();
 	if (e->timer_room > 0) {
 		fa_free(e->timers, (size_t)e->timer_room * sizeof(FaTimer), 64);
 	}
@@ -10822,6 +10904,7 @@ FA_EXPORT int32_t fa_wasm_run(void) {
 	}
 	if (frame_done(e->root) && e->detached == 0) {
 		fa_destroy(e->root);
+		fa_reactive_release();
 		if (e->timer_room > 0) {
 			fa_free(e->timers, (size_t)e->timer_room * sizeof(FaWait *), sizeof(void *));
 		}

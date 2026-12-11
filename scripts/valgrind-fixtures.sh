@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# Runs every single-file fixture that prints (a `-- prints:` comment, no `-- file:` section) of the analyzer's
+# cases, the CLI programs and the LLVM programs natively under Valgrind: each is built by the `build` example of
+# fa-codegen-llvm (built once in release) with `--target=native <level> --leak-check` (the runtime then allocates
+# with malloc; a plain build recycles its blocks in free lists, where Valgrind sees nothing), then run from its
+# folder, with its `-- args:`, under `valgrind -q --error-exitcode=9` for at most 120 s.
+# Verdicts: clean, errors, not-built (refused, or not lowered natively: counted, not a failure), not-run (the
+# executable did not start), timeout, expected (listed below with its reason, not run). Exits 1 on errors, a
+# timeout or a run that did not start. One row per program in target/tmp/valgrind-fixtures/<level>.tsv (verdict,
+# exit status, path); the outputs of the programs that are not clean stay in target/tmp/valgrind-fixtures/<level>/.
+# Usage: scripts/valgrind-fixtures.sh [-O0|-O3 (-O0)] [filter (a path's substring, as FA_PROGRAMS)];
+# FA_VALGRIND_JOBS jobs (default 3) on cores 0 to 6.
+set -u
+expected=(
+	'packages/cli/tests/programs/stack-overflow.fa: its subject is the stack overflow, which Valgrind reports'
+	'packages/cli/tests/programs/benchmark-fib.fa: over 120 s under Valgrind'
+	'packages/cli/tests/programs/benchmark-mandelbrot.fa: over 120 s under Valgrind'
+)
+level=${1:--O0}
+filter=${2:-}
+root=$(cd "$(dirname "$0")/.." && pwd)
+export level expected_list
+expected_list=$(printf '%s\n' "${expected[@]}")
+export OUT=$root/target/tmp/valgrind-fixtures
+export LLVM_SYS_181_PREFIX="${LLVM_SYS_181_PREFIX:-$HOME/.local/llvm18/usr/lib/llvm-18}"
+export LD_LIBRARY_PATH="${LD_LIBRARY_PATH:+$LD_LIBRARY_PATH:}$HOME/.local/llvm18/usr/lib/x86_64-linux-gnu"
+command -v valgrind > /dev/null || { echo 'valgrind is not on the PATH'; exit 2; }
+BUILD=$(cd "$root" && taskset -c 0-6 cargo build --quiet --release -p fa-codegen-llvm --example build \
+	--message-format=json-render-diagnostics | grep '"name":"build"' | sed -n 's/.*"executable":"\([^"]*\)".*/\1/p')
+[[ -x $BUILD ]] || { echo "the build example does not build (got \`$BUILD\`)"; exit 2; }
+export BUILD
+rm -rf "${OUT:?}/$level" && mkdir -p "$OUT/$level"
+one() {
+	local number=$1 path=$2 folder="$OUT/$level/$1" program status verdict arguments reason
+	if reason=$(grep -F "$path:" <<< "$expected_list"); then printf 'expected\t-\t%s (%s)\n' "$path" "${reason#*: }"; return; fi
+	program="$folder/$(basename "$path" .fa)"
+	mkdir -p "$folder"
+	if ! (cd "$(dirname "$path")" && timeout 120 "$BUILD" "$root/$path" --target=native "$level" --leak-check \
+		--output="$folder" > "$folder/build.txt" 2>&1 < /dev/null); then
+		printf 'not-built\t-\t%s\n' "$path"; return
+	fi
+	read -ra arguments <<< "$(sed -n 's/^-- \(args\|arguments\): *//p' "$path" | head -1)"
+	(cd "$(dirname "$path")" && timeout 120 valgrind -q --error-exitcode=9 "$program" "${arguments[@]}" \
+		> "$folder/run.txt" 2>&1 < /dev/null)
+	status=$?
+	case $status in 9) verdict=errors ;; 124) verdict=timeout ;; 126 | 127) verdict=not-run ;; *) verdict=clean ;; esac
+	[[ -x $program ]] || verdict=not-run
+	[[ $verdict == clean ]] && grep -q '^==[0-9]*==' "$folder/run.txt" && verdict=errors
+	printf '%s\t%s\t%s\n' "$verdict" "$status" "$path"
+	[[ $verdict == clean ]] && rm -rf "$folder"
+}
+export -f one
+export root
+start=$(date +%s)
+cd "$root" || exit 2
+grep -rl --include='*.fa' -e '-- prints:' packages/analyzer/tests/cases packages/cli/tests/programs \
+	packages/codegen-llvm/tests/programs | xargs grep -L -e '^\s*-- file:' | grep -F -- "$filter" | sort | nl -w1 -s' ' |
+	nice taskset -c 0-6 xargs -P "${FA_VALGRIND_JOBS:-3}" -L 1 bash -c 'one "$0" "$1"' > "$OUT/$level.tsv"
+grep -v '^\(clean\|not-built\|expected\)' "$OUT/$level.tsv"
+echo "valgrind-fixtures $level: $(cut -f1 "$OUT/$level.tsv" | sort | uniq -c | xargs) in $(($(date +%s) - start)) s," \
+	"${FA_VALGRIND_JOBS:-3} jobs, load $(cut -d' ' -f1 /proc/loadavg)"
+! grep -q '^\(errors\|timeout\|not-run\)' "$OUT/$level.tsv"

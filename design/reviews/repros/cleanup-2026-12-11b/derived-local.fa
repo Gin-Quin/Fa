@@ -1,0 +1,12 @@
+-- A function declaring a `state` local and a `derived` value over it, a million calls
+function once = (round: Integer): Integer => {
+	state count = round
+	derived double = count * 2
+	count += 1
+	double
+}
+mutable total = 0
+for round in 0..1000000 {
+	total += once(round)
+}
+console.log(total)

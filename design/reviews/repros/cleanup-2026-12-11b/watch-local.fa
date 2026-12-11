@@ -1,0 +1,15 @@
+-- A function declaring a `state` local and a `watch` block over it, a hundred thousand calls
+function once = (round: Integer): Integer => {
+	state count = round
+	state seen = 0
+	watch {
+		seen = count
+	}
+	count += 1
+	seen
+}
+mutable total = 0
+for round in 0..100000 {
+	total += once(round)
+}
+console.log(total)

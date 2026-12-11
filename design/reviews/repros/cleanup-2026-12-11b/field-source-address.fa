@@ -1,0 +1,28 @@
+-- The source of a `state` field is found by the object's address (`fa_field_source`): an object freed, then another
+-- one allocated at the same address, takes the first one's source and its observers.
+type Counter = { label: String, state count: Integer }
+function first = (size: Integer): Integer => {
+	mutable counters: Array<Counter> = []
+	for index in 0..size {
+		counters.push(Counter { label = "x", count = index })
+	}
+	mutable sum = 0
+	for counter in counters {
+		sum += counter.count
+	}
+	sum
+}
+function later = (size: Integer) => {
+	mutable others: Array<Counter> = []
+	for index in 0..size {
+		others.push(Counter { label = "y", count = index })
+	}
+	for other in others {
+		other.count = 100
+	}
+}
+watch {
+	console.log("watch {first(4)}")
+}
+later(4)
+console.log("end")

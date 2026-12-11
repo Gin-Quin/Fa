@@ -250,6 +250,7 @@ impl Walker<'_> {
 					kept: self.kept_parameters.contains(&param),
 					borrowed: self.result_borrows.get(&param).copied().unwrap_or_default(),
 					ends_in_call: self.ending_parameters.contains(&param),
+					keeps_task: self.task_keeping_parameters.contains(&param),
 				});
 			}
 			parameters.insert(decl, published);

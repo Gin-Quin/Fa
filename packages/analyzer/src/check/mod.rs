@@ -606,6 +606,10 @@ pub struct Walker<'s> {
 	/// The `Task` parameters whose task ends in the call (`tasks.rs`), a
 	/// fact of the declaration published with its parameters.
 	pub(crate) ending_parameters: rustc_hash::FxHashSet<SymbolId>,
+	/// The parameters whose tasks may leave where the caller can't see (a
+	/// function value, a shared handle: `tasks/borrows.rs`), a fact of the
+	/// declaration published with its parameters.
+	pub(crate) task_keeping_parameters: rustc_hash::FxHashSet<SymbolId>,
 	/// What each analyzed function of the file names: the module-level
 	/// `mutable` values and the functions of the file it calls, by
 	/// declaration (`Walker::function_module_uses`).
@@ -897,6 +901,7 @@ pub fn analyze(session: &mut Session, file: FileId) {
 		kept_parameters: rustc_hash::FxHashSet::default(),
 		result_borrows: FxHashMap::default(),
 		ending_parameters: rustc_hash::FxHashSet::default(),
+		task_keeping_parameters: rustc_hash::FxHashSet::default(),
 		module_uses: FxHashMap::default(),
 		module_values_final: FxHashMap::default(),
 		module_values_open: FxHashMap::default(),

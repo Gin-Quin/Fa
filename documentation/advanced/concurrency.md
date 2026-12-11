@@ -254,7 +254,7 @@ async function main = () => {
 
 A function that returns a task using its parameters lends that task its arguments: the result of the call uses them as a `start` written at the call would, until it ends.
 
-A task given to a function that only awaits or cancels it ends in the call: the result of the call doesn't hold it, nor what it uses. A task given otherwise (returned, stored, given on) may be held by the result.
+A task given to a function that only awaits or cancels it ends in the call: the result of the call doesn't hold it, nor what it uses. A task given otherwise (returned, stored, given on) may be held by the result. A function that keeps a task it is given where its caller can't see it (through a `Mutex`, into a `Channel`, to a function value) may keep it anywhere: the task can't use the values of the caller's function (`push(channel, start upload(scores))` is an error when `scores` is a local; give the task values it owns).
 
 An `await` or a `cancel()` ends the task its operand certainly gives: a name that may hold either of two tasks (`let either = if flag { first } else { second }`, or a task assigned again in a branch) ends neither. Awaiting a task whose value may be a task (a `Task<Task<Integer>>`, or a `Task<Item>` in a generic function) ends nothing: the task it gives still uses what the first one was given, until it ends in turn.
 

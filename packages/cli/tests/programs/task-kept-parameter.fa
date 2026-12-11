@@ -1,0 +1,75 @@
+-- A function that keeps a task it is given where its caller can't see it
+-- (through a guard of its mutex, into its channel) is given tasks that use
+-- no value of the caller's function: a module value, a copied number, a
+-- `start do` block owning its values; they are awaited after the function
+-- that started them returned (task-kept-parameter; the refusals in
+-- `packages/analyzer/tests/cases/advanced/14-async/task-kept-parameter-errors.fa`)
+use { Mutex, Channel, ChannelClosed } = std.concurrency
+
+let scores = [41, 2, 3]
+
+async function upload = (values: Array<Integer>): Integer => {
+	await Task.yield()
+	values.length + (values[0] catch _ => -1)
+}
+
+async function double = (value: Integer): Integer => {
+	await Task.yield()
+	value * 2
+}
+
+async function put = (slot: Mutex<Array<Task<Integer>>>, task: Task<Integer>) => {
+	mutable guard = await slot.lock()
+	guard.value.push(task)
+}
+
+async function push = (channel: Channel<Task<Integer>>, task: Task<Integer>): Void
+	throws ChannelClosed
+=> {
+	try await channel.send(task)
+}
+
+async function fill = (
+	slot: Mutex<Array<Task<Integer>>>,
+	channel: Channel<Task<Integer>>,
+): Void throws ChannelClosed => {
+	await put(slot, start upload(scores))
+	await put(slot, start double(21))
+	await put(slot, start do {
+		let owned = [7, 8]
+		await upload(owned)
+	})
+	try await push(channel, start upload(scores))
+	try await push(channel, start double(5))
+	try await push(channel, start do {
+		let owned = [1, 2, 3, 4]
+		await upload(owned)
+	})
+}
+
+async function main = (): Void throws ChannelClosed => {
+	mutable slot = Mutex<Array<Task<Integer>>> { value = [] }
+	mutable channel = Channel<Task<Integer>> { capacity = 4 }
+	try await fill(slot, channel)
+	let noise = [100, 200, 300, 400, 500, 600]
+	console.log(noise.length)
+	mutable guard = await slot.lock()
+	while let task = guard.value.pop() {
+		console.log(await task catch _ => -2)
+	}
+	for _ in 0..3 {
+		let task = await channel.receive()
+		if task is not none {
+			console.log(await task catch _ => -2)
+		}
+	}
+}
+
+await main() catch _ => console.log("closed")
+-- prints: 6
+-- prints: 9
+-- prints: 42
+-- prints: 44
+-- prints: 44
+-- prints: 10
+-- prints: 5

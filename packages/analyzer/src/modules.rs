@@ -546,6 +546,9 @@ pub struct Parameter {
 	/// A `Task` parameter the function only awaits or cancels: the task
 	/// given to it ends in the call, which doesn't return it (`check/tasks/borrows.rs`).
 	pub ends_in_call: bool,
+	/// A parameter whose tasks may leave where the caller can't see: a task
+	/// given to it must not use the caller's values (`check/tasks/borrows.rs`).
+	pub keeps_task: bool,
 }
 
 /// What the task a function returns does with one of its parameters
@@ -950,7 +953,8 @@ impl Interface {
 						| u128::from(param.only_called) << 1
 						| u128::from(param.kept) << 2
 						| (param.borrowed as u128) << 3
-						| u128::from(param.ends_in_call) << 5,
+						| u128::from(param.ends_in_call) << 5
+						| u128::from(param.keeps_task) << 6,
 					types.stable_hash(param.ty),
 				));
 			}

@@ -455,23 +455,51 @@ impl Walker<'_> {
 	/// The values a call gives to the parameters whose task ends in it
 	/// (`finish_ending_parameters`, `Parameter::ends_in_call`).
 	pub(super) fn ending_arguments(&self, n: NodeId, target: &Target) -> Vec<NodeId> {
+		let ending = |w: &Self, _, symbol| w.ending_parameters.contains(&symbol);
+		self.parameter_arguments(n, target, ending, |param| param.ends_in_call, false)
+	}
+
+	/// The values a call gives to the parameters whose tasks may leave where
+	/// it can't see (`Parameter::keeps_task`; every parameter of a function
+	/// value without an interface, or of a function still being walked: a
+	/// cycle, whose other functions' facts then assume it keeps them).
+	fn keeping_arguments(&self, n: NodeId, target: &Target) -> Vec<NodeId> {
+		let keeps = |w: &Self, declaration, symbol| {
+			w.task_keeping_parameters.contains(&symbol)
+				|| w.walking_functions.contains(&declaration)
+		};
+		self.parameter_arguments(n, target, keeps, |param| param.keeps_task, true)
+	}
+
+	/// The values a call gives to the parameters with a fact: of a function
+	/// of the file (`own`, by declaration and symbol), of another file's
+	/// (`published`); `unknown`: of a function value without an interface.
+	fn parameter_arguments(
+		&self,
+		n: NodeId,
+		target: &Target,
+		own: impl Fn(&Self, NodeId, SymbolId) -> bool,
+		published: impl Fn(&crate::modules::Parameter) -> bool,
+		unknown: bool,
+	) -> Vec<NodeId> {
 		let Some(CallInfo { callee, arguments }) = self.a.calls.get(&n) else {
 			return Vec::new();
 		};
-		let ending: Vec<bool> = match callee {
+		let facts: Vec<bool> = match callee {
 			Callee::Function(declaration) => match self.a.functions.get(declaration) {
 				Some(info) => (info.params.iter())
-					.map(|param| self.ending_parameters.contains(&param.symbol))
+					.map(|param| own(self, *declaration, param.symbol))
 					.collect(),
 				None => return Vec::new(),
 			},
 			_ => match self.interface_parameters(target) {
-				Some(parameters) => parameters.iter().map(|param| param.ends_in_call).collect(),
+				Some(parameters) => parameters.iter().map(published).collect(),
+				None if unknown && *callee == Callee::Value => vec![true; arguments.len()],
 				None => return Vec::new(),
 			},
 		};
-		(ending.into_iter().zip(arguments))
-			.filter(|(ends, _)| *ends)
+		(facts.into_iter().zip(arguments))
+			.filter(|(fact, _)| *fact)
 			.flat_map(|(_, argument)| self.argument_values(argument))
 			.collect()
 	}
@@ -990,6 +1018,14 @@ impl Walker<'_> {
 							{
 								stack.push(iterable);
 							}
+							// a parameter of the function: its caller's tasks
+							SymbolKind::Parameter { .. }
+								if carries
+									&& Some(data.scope)
+										== self.body.functions.last().map(|cx| cx.scope) =>
+							{
+								found.push(data.decl_node);
+							}
 							SymbolKind::LoopVariable { .. }
 							| SymbolKind::PatternBinding
 							| SymbolKind::CatchBinding
@@ -1043,10 +1079,23 @@ impl Walker<'_> {
 	}
 
 	/// The pending tasks a binding may hold: not an unplaced temporary, which
-	/// a store into a local would place and end by scope.
+	/// a store into a local would place and end by scope; the function's
+	/// parameters that may carry one.
 	fn placed_pending_tasks(&self) -> impl Iterator<Item = NodeId> + '_ {
-		(self.body.flow.tasks.iter().copied()).filter(|start| {
-			self.tasks.borrows.get(start).map(|borrow| borrow.holder) != Some(Holder::Unplaced)
+		(self.body.flow.tasks.iter().copied())
+			.filter(|start| {
+				self.tasks.borrows.get(start).map(|borrow| borrow.holder) != Some(Holder::Unplaced)
+			})
+			.chain(self.task_parameters().map(|(node, _)| node))
+	}
+
+	/// The parameters of the current function that may carry a task, by
+	/// declaration node: the sources of its caller's tasks (no `Borrow`).
+	fn task_parameters(&self) -> impl Iterator<Item = (NodeId, SymbolId)> + '_ {
+		let info = (self.body.functions.last()).and_then(|cx| self.a.functions.get(&cx.node));
+		(info.into_iter().flat_map(|info| &info.params)).filter_map(|param| {
+			let data = self.a.symbols.symbol(param.symbol);
+			(self.s.types.may_carry_task(data.ty)).then_some((data.decl_node, param.symbol))
 		})
 	}
 
@@ -1121,22 +1170,23 @@ impl Walker<'_> {
 	/// in, given to it but not ending in it, are held outside the function,
 	/// and stored into the places that may carry a task its effects write
 	/// (`written`, by node: `keep(start upload(local))` into a module value).
-	/// A function value without an interface (`kept`) may keep them anywhere.
+	/// A parameter that keeps its tasks where the call can't see
+	/// (`keeping_arguments`) may keep them anywhere.
 	/// The result's tasks are followed by `borrow_call_result`.
 	pub(super) fn hold_given_tasks(
 		&mut self,
 		n: NodeId,
 		written: &[(NodeId, PlaceId)],
-		kept: bool,
+		target: &Target,
 	) {
-		let Some(&CallInfo {
-			callee: callee @ (Callee::Function(_) | Callee::Value),
-			ref arguments,
+		let Some(CallInfo {
+			callee: Callee::Function(_) | Callee::Value,
+			arguments,
 		}) = self.a.calls.get(&n)
 		else {
 			return;
 		};
-		if self.body.flow.tasks.is_empty() {
+		if self.body.flow.tasks.is_empty() && self.task_parameters().next().is_none() {
 			return;
 		}
 		let values: Vec<NodeId> = (arguments.iter())
@@ -1151,14 +1201,15 @@ impl Walker<'_> {
 			})
 			.map(|&(_, place)| place)
 			.collect();
-		let function = self.body.functions.last().map(|cx| cx.scope);
+		let kept = self.keeping_arguments(n, target);
 		for &value in &values {
 			if !places.is_empty() {
 				self.task_stored(value, &places);
 			}
-			// a function value may keep them where its effects don't say
-			if let (Callee::Value, Some(scope), true) = (callee, function, kept) {
-				self.task_leaves(value, scope, Exit::Kept);
+			if kept.contains(&value)
+				&& let Some(outside) = self.outside_scope()
+			{
+				self.task_leaves(value, outside, Exit::Kept);
 			}
 		}
 		self.hold_outside(self.tasks_from(values, Vec::new()));
@@ -1495,6 +1546,17 @@ impl Walker<'_> {
 		let function = self.body.functions.last().map(|cx| cx.scope);
 		for start in self.task_starts(value) {
 			let Some(borrow) = self.tasks.borrows.get(&start) else {
+				// a parameter's tasks leaving where its caller can't see: kept
+				let unseen = match exit {
+					Exit::Store(root) => {
+						(self.s.types).may_share_storage(self.a.symbols.symbol(root).ty)
+					}
+					exit => exit == Exit::Kept,
+				};
+				let parameter = self.task_parameters().find(|&(node, _)| node == start);
+				if let (true, Some((_, symbol))) = (unseen, parameter) {
+					self.task_keeping_parameters.insert(symbol);
+				}
 				continue;
 			};
 			// what it uses: through a call into a cycle, with the callee's parameter

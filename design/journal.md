@@ -907,6 +907,6 @@ Validated on `integrate/bm` (`6e4877ef`) in the spare bench, the test steps unde
 
 ## 2026-12-11, morning — Wave L: `integrate/bn` (one landing)
 
-- **`is` with a literal is checked as a `when` literal pattern** (is-literal-pattern; `when.md` decides): a literal the narrowed value's type can't hold is `E-WHEN-3`, a member of a literal union is accepted, and `==` with a literal agrees. +8 −6.
+- **`is` with a literal is checked as a `when` literal pattern** (is-literal-pattern; `conditionals.md` decides: `is` accepts every pattern of `when`): `value is "south"` on a `"north" | "south" | Integer` is accepted instead of `E-CMP-1`, a literal no member can hold is `E-WHEN-3`, and `value == "south"` agrees with `is`. +8 −6.
 
 Validated on `integrate/bn` (`52fc6306`) in the spare bench, the test steps under the lock: 1,686 passed, 1 failed, 9 ignored; boundary, no-LLVM check, website green (09:41 to 10:07). The failure, `the_dependencies_of_a_package_are_resolved_like_fa_check` (`fa-language-server`'s `dependencies`), is its 30-second wait missed at a load of 29 (the test step took 23 minutes instead of 8): it passed twice alone, in 0.3 s; recorded with the harnesses' other constant waits in `design/todo.md`.

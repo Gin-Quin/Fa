@@ -1426,7 +1426,7 @@ impl Pass {
 					// a variadic parameter: one place per value given
 					let given = match argument {
 						Argument::Variadic(values) if passed => variadic_values(w, values),
-						_ => vec![(argument.clone(), false)],
+						_ => SmallVec::from_buf([(argument.clone(), false)]),
 					};
 					for (argument, item) in given {
 						let Some(chain) = self.argument_chain(w, &argument, passed, cx) else {
@@ -1508,7 +1508,7 @@ impl Pass {
 			let passed = w.s.types.param_mutated(sig, index);
 			let given = match argument {
 				Argument::Variadic(values) if passed => variadic_values(w, values),
-				_ => vec![(argument.clone(), false)],
+				_ => SmallVec::from_buf([(argument.clone(), false)]),
 			};
 			for (argument, _) in given {
 				let chain = self.argument_chain(w, &argument, passed, cx);
@@ -1907,7 +1907,7 @@ fn temporary(target: NodeId) -> Chain {
 
 /// The values given to a variadic parameter, as arguments: each value, an
 /// item of the parameter (`true`), or a spread's array, the parameter whole.
-fn variadic_values(w: &Walker<'_>, values: &[NodeId]) -> Vec<(Argument, bool)> {
+fn variadic_values(w: &Walker<'_>, values: &[NodeId]) -> SmallVec<[(Argument, bool); 1]> {
 	(values.iter())
 		.map(|&value| match w.view(value) {
 			View::Spread(array) => (Argument::Given(array), false),

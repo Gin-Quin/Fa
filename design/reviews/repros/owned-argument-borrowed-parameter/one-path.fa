@@ -1,0 +1,28 @@
+-- a local given to an owning parameter on one path only: on the other path
+-- its owner cancels it at its end (no `computed 1` for `main(false)`)
+use { sleep } = std.time
+async function count = (value: Integer): Integer => {
+	await sleep(10)
+	console.log("computed", value)
+	value
+}
+function ownTask = (_task: Task<Integer>): Void => console.log("given")
+function read = (value: { value: Integer }): Void => console.log("read", value.value)
+type Holder = { value: Integer, task: Task<Integer> }
+function own = (value: Holder): Void => console.log("own", value.value)
+async function main = (flag: Boolean): Void => {
+	let task = start count(1)
+	let holder = Holder { value = 2, task = start count(2) }
+	if flag {
+		ownTask(task)
+		own(holder)
+	} else {
+		read(holder)
+	}
+	console.log("main end", flag)
+}
+await main(false)
+await sleep(30)
+await main(true)
+await sleep(30)
+console.log("end")

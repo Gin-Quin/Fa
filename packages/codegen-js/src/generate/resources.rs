@@ -482,7 +482,7 @@ impl Generator<'_> {
 	}
 
 	/// Whether the read of a local at a node moves it out.
-	fn moves_whole(&self, node: NodeId) -> bool {
+	pub(crate) fn moves_whole(&self, node: NodeId) -> bool {
 		self.analysis.moved_reads.contains(&node) || self.is_move(node)
 	}
 

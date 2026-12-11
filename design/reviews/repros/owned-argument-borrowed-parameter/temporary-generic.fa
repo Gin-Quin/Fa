@@ -1,0 +1,18 @@
+-- a temporary task (or task holder) given to a generic parameter that
+-- borrows it: destroyed at the end of the statement (no `computed`)
+use { sleep } = std.time
+type Holder = { value: Integer, task: Task<Integer> }
+async function count = (value: Integer): Integer => {
+	await sleep(10)
+	console.log("computed", value)
+	value
+}
+function hold = <Item>(_value: Item): Void => console.log("held")
+async function main = (): Void => {
+	hold(start count(1))
+	hold(Holder { value = 2, task = start count(2) })
+	await sleep(30)
+	console.log("main end")
+}
+await main()
+console.log("end")

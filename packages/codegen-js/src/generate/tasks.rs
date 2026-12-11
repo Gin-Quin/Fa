@@ -1433,21 +1433,11 @@ impl Generator<'_> {
 				.contains(&symbol)
 	}
 
-	/// The locals a read moves or gives to a call, other than as the operand
-	/// of an `await`, computed once per module: a task given to a call is
-	/// moved (`kept.push(task)`), even in one branch only, since a task is
-	/// move-only and the call keeps it.
+	/// The locals a read moves (`Analysis::moved_reads`: given to a parameter
+	/// that owns it, stored elsewhere), other than as the operand of an
+	/// `await`, computed once per module: moved even in one branch only,
+	/// since a task is move-only and the place given it keeps it.
 	fn moved_locals(&self) -> HashSet<SymbolId> {
-		let arguments: HashSet<NodeId> = self
-			.analysis
-			.calls
-			.values()
-			.flat_map(|info| info.arguments.iter())
-			.filter_map(|argument| match argument {
-				Argument::Given(value) => Some(self.strip_groups(*value)),
-				_ => None,
-			})
-			.collect();
 		let awaited: HashSet<NodeId> = self
 			.analysis
 			.awaits
@@ -1461,7 +1451,7 @@ impl Generator<'_> {
 			.map(NodeId::new)
 			.filter(|&node| {
 				matches!(self.view(node), View::Name(_))
-					&& (self.is_move(node) || arguments.contains(&node))
+					&& self.moves_whole(node)
 					&& !awaited.contains(&node)
 			})
 			.filter_map(|node| match self.analysis.resolution(node) {

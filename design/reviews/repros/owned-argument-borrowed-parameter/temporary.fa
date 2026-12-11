@@ -1,0 +1,20 @@
+-- a temporary holding a task given to a parameter that borrows it: natively
+-- the statement destroys it (no `computed 14`), Bun lets the task run
+-- (`computed 14`): JavaScript's `argument` (generate/functions.rs) leaves
+-- every temporary of a consuming type to the callee, since a built-in
+-- (`kept.push(start count(1))`) has no `owns_argument`
+use { sleep } = std.time
+type Holder = { value: Integer, task: Task<Integer> }
+async function count = (value: Integer): Integer => {
+	await sleep(10)
+	console.log("computed", value)
+	value
+}
+function read = (value: { value: Integer }): Void => console.log("read", value.value)
+async function run = (): Void => {
+	read(Holder { value = 14, task = start count(14) })
+	console.log("after 14")
+}
+await run()
+await sleep(50)
+console.log("end")

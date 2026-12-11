@@ -82,7 +82,7 @@ pub(crate) struct TasksCx {
 	/// innermost last (`Analysis::functions_reading`).
 	pub(crate) declared_again: Vec<NodeId>,
 	/// The reads moving a local elsewhere (`moving_reads`), at the first need.
-	pub(crate) moving: std::cell::OnceCell<HashSet<NodeId>>,
+	pub(crate) moving: std::cell::OnceCell<(HashSet<NodeId>, HashSet<SymbolId>)>,
 }
 
 impl Generator<'_> {
@@ -1430,8 +1430,9 @@ impl Generator<'_> {
 
 	/// The reads of locals that move them (`Analysis::moved_reads`: given to
 	/// a parameter that owns it, stored elsewhere), other than as the operand
-	/// of an `await` (cancelled with its awaiter), computed once per module.
-	pub(crate) fn moving_reads(&self) -> &HashSet<NodeId> {
+	/// of an `await` (cancelled with its awaiter), and the locals they move,
+	/// computed once per module.
+	pub(crate) fn moving_reads(&self) -> &(HashSet<NodeId>, HashSet<SymbolId>) {
 		self.tasks.moving.get_or_init(|| {
 			let awaited: HashSet<NodeId> = (self.analysis.awaits.keys())
 				.filter_map(|&awaited| match self.view(awaited) {
@@ -1441,13 +1442,17 @@ impl Generator<'_> {
 				.collect();
 			(0..self.tree.nodes.len())
 				.map(NodeId::new)
-				.filter(|&node| {
-					matches!(self.view(node), View::Name(_))
-						&& matches!(self.analysis.resolution(node), Resolution::Local(_))
-						&& self.moves_whole(node)
-						&& !awaited.contains(&node)
+				.filter_map(|node| match self.analysis.resolution(node) {
+					Resolution::Local(symbol)
+						if matches!(self.view(node), View::Name(_))
+							&& self.moves_whole(node)
+							&& !awaited.contains(&node) =>
+					{
+						Some((node, symbol))
+					}
+					_ => None,
 				})
-				.collect()
+				.unzip()
 		})
 	}
 }

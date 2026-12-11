@@ -22,11 +22,11 @@ impl Generator<'_> {
 			.copied()
 			.filter(|&statement| !matches!(self.view(statement), View::Test { .. }))
 			.collect();
-		let Some((&last, rest)) = statements.split_last() else {
-			return;
-		};
+		// the `finally` closing the `try` of each statement disposed at the
+		// end of the block, the innermost last (`scoped_watch_statement`)
+		let mut closes = Vec::new();
 		let mut skip = false;
-		for (index, &statement) in rest.iter().enumerate() {
+		for (index, &statement) in statements.iter().enumerate() {
 			if std::mem::take(&mut skip) {
 				continue;
 			}
@@ -37,24 +37,22 @@ impl Generator<'_> {
 				&& let Some(fill) = self.byte_fill(statement, next)
 			{
 				self.byte_array_declaration(fill);
-				if index + 2 == statements.len() {
-					return;
-				}
 				skip = true;
 				continue;
 			}
+			let last = index + 1 == statements.len();
 			// a `watch` block disposed at the end of the block (reactivity.rs)
 			if self.scoped_watch(statement) {
-				self.scoped_watch_statements(statement, &statements[index + 1..], dest);
-				return;
+				closes.extend(self.scoped_watch_statement(statement, last, &dest));
+			} else if last {
+				self.guarded(|g| g.into(statement, dest.clone()));
+			} else {
+				self.guarded(|g| g.statement(statement));
 			}
-			self.guarded(|g| g.statement(statement));
 		}
-		if self.scoped_watch(last) {
-			self.scoped_watch_statements(last, &[], dest);
-			return;
+		for close in closes.into_iter().rev() {
+			self.out.close(&close);
 		}
-		self.guarded(|g| g.into(last, dest));
 	}
 
 	/// The statements of a block (without its braces), in a new scope.

@@ -390,8 +390,7 @@ impl Generator<'_> {
 
 	/// Whether a local moves out somewhere (as a whole): it needs a drop flag.
 	fn moves_out(&self, symbol: SymbolId) -> bool {
-		(self.moving_reads().iter())
-			.any(|&node| self.analysis.resolution(node) == Resolution::Local(symbol))
+		self.moving_reads().1.contains(&symbol)
 	}
 
 	/// Whether the read of a local at a node moves it out.
@@ -583,7 +582,7 @@ impl Generator<'_> {
 		}
 		let info = self.analysis.symbols.symbol(symbol);
 		if let Some(flag) = self.drop_flags.get(&symbol)
-			&& self.moving_reads().contains(&node)
+			&& self.moving_reads().0.contains(&node)
 		{
 			Expr::new(format!("({flag} = false, {})", read.text), Prec::Primary)
 		} else if info.kind == SymbolKind::Mutable && self.contains_task(info.ty) {

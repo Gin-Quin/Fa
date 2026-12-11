@@ -1,0 +1,8 @@
+-- a task local moved on every path: a flag and a try/finally it doesn't need
+async function count = (value: Integer): Integer => value
+async function keep = (task: Task<Integer>): Integer => await task catch _ => 0
+async function always = (): Integer => {
+	let task = start count(1)
+	await keep(task)
+}
+console.log(await always())

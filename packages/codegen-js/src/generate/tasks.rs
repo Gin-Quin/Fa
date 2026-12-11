@@ -81,8 +81,8 @@ pub(crate) struct TasksCx {
 	/// The functions being declared again where copies are read, the
 	/// innermost last (`Analysis::functions_reading`).
 	pub(crate) declared_again: Vec<NodeId>,
-	/// The locals moved elsewhere (`moved_locals`), at the first need.
-	pub(crate) moved: std::cell::OnceCell<HashSet<SymbolId>>,
+	/// The reads moving a local elsewhere (`moving_reads`), at the first need.
+	pub(crate) moving: std::cell::OnceCell<HashSet<NodeId>>,
 }
 
 impl Generator<'_> {
@@ -1420,44 +1420,34 @@ impl Generator<'_> {
 
 	/// Whether a declaration holds tasks that its block drops (cancels) at
 	/// its end: a `Task`, or a value holding tasks (an array, an object, an
-	/// optional…), never moved elsewhere.
+	/// optional…); moved out somewhere, it has a drop flag (`own_value`).
 	pub(crate) fn holds_task(&self, n: NodeId) -> bool {
 		let Some(symbol) = self.analysis.symbols.symbol_of_decl(n) else {
 			return false;
 		};
 		self.contains_task(self.analysis.symbols.symbol(symbol).ty)
-			&& !self
-				.tasks
-				.moved
-				.get_or_init(|| self.moved_locals())
-				.contains(&symbol)
 	}
 
-	/// The locals a read moves (`Analysis::moved_reads`: given to a parameter
-	/// that owns it, stored elsewhere), other than as the operand of an
-	/// `await`, computed once per module: moved even in one branch only,
-	/// since a task is move-only and the place given it keeps it.
-	fn moved_locals(&self) -> HashSet<SymbolId> {
-		let awaited: HashSet<NodeId> = self
-			.analysis
-			.awaits
-			.keys()
-			.filter_map(|&awaited| match self.view(awaited) {
-				View::Await(operand) => Some(self.strip_groups(operand)),
-				_ => None,
-			})
-			.collect();
-		(0..self.tree.nodes.len())
-			.map(NodeId::new)
-			.filter(|&node| {
-				matches!(self.view(node), View::Name(_))
-					&& self.moves_whole(node)
-					&& !awaited.contains(&node)
-			})
-			.filter_map(|node| match self.analysis.resolution(node) {
-				Resolution::Local(symbol) => Some(symbol),
-				_ => None,
-			})
-			.collect()
+	/// The reads of locals that move them (`Analysis::moved_reads`: given to
+	/// a parameter that owns it, stored elsewhere), other than as the operand
+	/// of an `await` (cancelled with its awaiter), computed once per module.
+	pub(crate) fn moving_reads(&self) -> &HashSet<NodeId> {
+		self.tasks.moving.get_or_init(|| {
+			let awaited: HashSet<NodeId> = (self.analysis.awaits.keys())
+				.filter_map(|&awaited| match self.view(awaited) {
+					View::Await(operand) => Some(self.strip_groups(operand)),
+					_ => None,
+				})
+				.collect();
+			(0..self.tree.nodes.len())
+				.map(NodeId::new)
+				.filter(|&node| {
+					matches!(self.view(node), View::Name(_))
+						&& matches!(self.analysis.resolution(node), Resolution::Local(_))
+						&& self.moves_whole(node)
+						&& !awaited.contains(&node)
+				})
+				.collect()
+		})
 	}
 }

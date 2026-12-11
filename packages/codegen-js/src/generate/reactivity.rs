@@ -607,22 +607,26 @@ impl Generator<'_> {
 			self.out.close(&format!("finally {{ {drop} }}"));
 			return;
 		}
-		let helper = if self.holds_guard(n) {
-			self.helper("faUnlock").to_string()
-		} else if self.holds_task(n) {
-			self.task_drop(n)
+		let drop = if self.holds_guard(n) {
+			format!("{}({node});", self.helper("faUnlock"))
+		} else if self.holds_task(n)
+			&& let Some(symbol) = self.analysis.symbols.symbol_of_decl(n)
+		{
+			// tasks: cancelled unless they moved out, as a resource
+			let helper = self.task_drop(n);
+			self.own_value(symbol, &helper)
 		} else {
-			self.helper("faDispose").to_string()
+			format!("{}({node});", self.helper("faDispose"))
 		};
 		if rest.is_empty() {
 			if dest == Dest::Discard {
-				self.out.line(format!("{helper}({node});"));
+				self.out.line(drop);
 			}
 			return;
 		}
 		self.out.open("try");
 		self.statements(rest, dest);
-		self.out.close(&format!("finally {{ {helper}({node}); }}"));
+		self.out.close(&format!("finally {{ {drop} }}"));
 	}
 
 	/// The function computing a derived value or running a watch block: an

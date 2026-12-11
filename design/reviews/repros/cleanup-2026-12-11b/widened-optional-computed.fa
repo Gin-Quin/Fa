@@ -1,0 +1,15 @@
+-- A computed value given to an optional parameter that the handed-back task reads: `fa check` accepts it, native refuses it
+async function pass = (extra: Integer?): Task<Integer> => {
+	await Task.yield()
+	start do {
+		await Task.yield()
+		extra ?? 0
+	}
+}
+async function main = () => {
+	let seed = 7
+	let launched = start pass(seed + 1)
+	let task = await launched
+	console.log(await task catch _error => -1)
+}
+await main()

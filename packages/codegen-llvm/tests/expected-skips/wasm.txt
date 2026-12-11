@@ -30,6 +30,5 @@ analyzer/tests/cases/types/3.11-generics/gn-union-parameter-top-level.fa: line 6
 analyzer/tests/cases/modules/worker-pool-state-copyable.fa: worker pools are unavailable on wasm (CONC010); copyable state runs on native and JavaScript
 cli/tests/programs/reduce-generic-accumulator.foreign.fa: runtime: a generic `reduce` destroys an accumulator its callback owns (design/todo.md, "a generic `reduce` accumulator natively")
 cli/tests/programs/started-wider-object.fa: line 18: a started call changing a copy of its argument (a wider object or a columnar element) is not supported by the native backend yet
-# native-static-arguments: nobody owns a computed value lent to a task its callee may hand back (design/todo.md §1)
 cli/tests/programs/union-member-narrower-collection.fa: line 5: converting a value from Array(TypeId(…)) to Array(TypeId(…)) is not supported by the native backend yet (an `Array<Wide>` returned as `Array<Point> | String`: a collection of wider objects isn't converted natively, also outside unions; design/todo.md)
 cli/tests/programs/list-literal-union.fa: line 5: this compile-time value is not supported by the native backend yet (`@first()`, an `Array<Integer>` in `Array<Integer> | Set<Integer>` computed at compile time: a constant collection in a union isn't built natively; design/todo.md)

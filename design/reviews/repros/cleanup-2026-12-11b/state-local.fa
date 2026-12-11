@@ -1,0 +1,11 @@
+-- A function declaring a `state` local, a million calls: one source per call
+function once = (round: Integer): Integer => {
+	state count = round
+	count += 1
+	count
+}
+mutable total = 0
+for round in 0..1000000 {
+	total += once(round)
+}
+console.log(total)

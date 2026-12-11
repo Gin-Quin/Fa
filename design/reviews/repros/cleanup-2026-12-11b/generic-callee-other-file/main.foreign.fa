@@ -1,0 +1,13 @@
+-- A generic function of another file (`hold.fa`) given a resource for a union parameter that owns: Bun never prints `drop 2`
+-- (native prints it before `after`; with `hold` declared in this file both print it after `after`)
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+}
+function run = () => {
+	let kept = Resource { value = 2 }
+	hold<Task<Integer> | Resource>(kept)
+	console.log("after")
+}
+run()
+console.log("end")

@@ -1,0 +1,16 @@
+-- The table of the `state` fields' sources is searched from its start at each read or write of a `state` field
+-- inside a `watch` block or a `derived` value: N objects read cost N * N / 2 comparisons.
+type Counter = { label: String, state count: Integer }
+mutable counters: Array<Counter> = []
+for index in 0..40000 {
+	counters.push(Counter { label = "x", count = index })
+}
+state total = 0
+watch {
+	mutable sum = 0
+	for counter in counters {
+		sum += counter.count
+	}
+	total = sum
+}
+console.log(total)

@@ -784,3 +784,11 @@ Validated on `integrate/av` (`f0a55221`) in the spare bench, the test steps unde
 - Decided by Fable (A13): natively, a value enters a union as the member the analyzer sank it into (`design/decisions.md`); its first task is running.
 
 Validated on `integrate/aw` (`8de7e894`) in the spare bench, the test steps under the lock: 1,684 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green (03:07 to 03:14, the test step 5 min 26).
+
+## 2026-12-11, night — Wave L: `integrate/ax` (two landings, two decisions by Fable)
+
+- **On JavaScript, a variadic function gets a reactive instance** (js-variadic-reactive-instance, A11 task 3): an instance takes the sources before the parameters; the analyzer no longer excludes a variadic callee across files; an `async` function's omitted default no longer reads `none` on Bun. A11 is complete.
+- **A reactive element read depends on its element only; the write that creates an element notifies it** (failed-read-tracked, then created-element-notifies, decided by Fable): a `derived` value whose read failed (`names[0] catch …`) is computed again when `push`, an ordered columnar's `add` or `getOrInsert` creates the element, through a lookup that never creates a source; an in-bounds read is not run again by a `push` (51 runs → 1 for 50 pushes, against the branch's first form); a `watch` reading an element and pushing to the same array is `REA003`.
+- Decided by Fable: natively, a union holds a value as the member the analyzer sank it into (A13); the source of a variadic parameter is a list source the caller builds.
+
+Validated on `integrate/ax` (`62c7a6cd`) in the spare bench, the test steps under the lock: 1,684 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green (03:42 to 03:55; the runtime changed, so every native module compiled again).

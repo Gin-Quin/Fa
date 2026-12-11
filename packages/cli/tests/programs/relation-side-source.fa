@@ -1,0 +1,74 @@
+-- A relation side read by a `derived` value or a `watch` block notifies them natively as on Bun: one-element and several-element sides, written, added to, deleted from, cleared and unlinked by a removal; a copy's sides have no dependents, and a replaced collection's elements take theirs with them
+type Town = {
+	people: Pool<Person> = []
+	type Person = {
+		name: String
+		bestFriend: (Person in people)?
+		bestFriendOf: Pool<people->bestFriend>
+		friends: Pool<Person in people>
+		friendOf: Pool<in people->friends>
+	}
+}
+state town: Town = {}
+use ana = town.people.add({ name = "Ana" })
+use bao = town.people.add({ name = "Bao" })
+use cleo = town.people.add({ name = "Cleo" })
+derived alone = town.people.find((person) => person.bestFriendOf.size == 0)?.name ?? "nobody"
+derived followed = town.people.find((person) => person.friendOf.size > 1)?.name ?? "nobody"
+derived best = town.people.find((person) => person.bestFriend?.name == "Cleo")?.name ?? "nobody"
+watch {
+	for person in town.people {
+		if person.name == "Bao" {
+			console.log("watch Bao {person.bestFriend?.name ?? "none"} {person.friendOf.size}")
+		}
+	}
+}
+console.log("{alone} {followed} {best}")
+ana.bestFriend = bao
+console.log("{alone} {followed} {best}")
+bao.bestFriend = ana
+cleo.bestFriend = bao
+console.log("{alone} {followed} {best}")
+ana.bestFriend = cleo
+console.log("{alone} {followed} {best}")
+ana.friends.add(bao)
+cleo.friends.add(bao)
+console.log("{alone} {followed} {best}")
+cleo.friends.delete(bao)
+console.log("{alone} {followed} {best}")
+cleo.friends.add(bao)
+console.log("{alone} {followed} {best}")
+ana.friends.clear()
+console.log("{alone} {followed} {best}")
+await Task.yield()
+mutable snapshot = town
+use copied = snapshot.people.find((person) => person.name == "Bao")
+if copied is not none {
+	copied.bestFriend = none
+	copied.friends.clear()
+}
+console.log("{alone} {followed} {best}")
+await Task.yield()
+use leaving = town.people.find((person) => person.name == "Cleo")
+if leaving is not none {
+	town.people.delete(leaving)
+}
+console.log("{alone} {followed} {best}")
+await Task.yield()
+town = {}
+town.people.add({ name = "Dan" })
+console.log("{alone} {followed} {best}")
+-- prints: watch Bao none 0
+-- prints: Ana nobody nobody
+-- prints: Ana nobody nobody
+-- prints: Cleo nobody nobody
+-- prints: nobody nobody Ana
+-- prints: nobody Bao Ana
+-- prints: nobody nobody Ana
+-- prints: nobody Bao Ana
+-- prints: nobody nobody Ana
+-- prints: watch Bao Ana 1
+-- prints: nobody nobody Ana
+-- prints: Bao nobody nobody
+-- prints: watch Bao Ana 0
+-- prints: Dan nobody nobody

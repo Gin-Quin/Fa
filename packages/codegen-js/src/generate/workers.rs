@@ -168,7 +168,11 @@ impl Generator<'_> {
 			self.walks(self.type_of(callee)).to_string(),
 		];
 		Some(if started {
-			let parent = if asynchronous { "$task" } else { "null" };
+			let parent = if asynchronous {
+				self.tasks.owner
+			} else {
+				"null"
+			};
 			let helper = self.helper("faWorkerStart");
 			let mut call = vec![parent.to_string()];
 			call.extend(all);

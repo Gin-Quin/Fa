@@ -933,9 +933,10 @@ struct SPath {
 	steps: SmallVec<[SStep; 4]>,
 }
 
-/// Whether two paths may designate overlapping places: one is a prefix of
-/// the other, step by step (two literal indices that differ, two fields,
-/// a length and an element are distinct).
+/// Whether a written path may overlap a read one: one is a prefix of the
+/// other, step by step (two literal indices that differ, two fields are
+/// distinct; a written length and a read element overlap, as the read
+/// depends on whether the element exists).
 fn paths_overlap(a: &SPath, b: &SPath) -> bool {
 	if a.root != b.root || a.root == SRoot::Temp {
 		return false;
@@ -946,6 +947,7 @@ fn paths_overlap(a: &SPath, b: &SPath) -> bool {
 			(SStep::Index(Some(a)), SStep::Index(Some(b))) => a != b,
 			(SStep::Index(_), SStep::Index(_)) => false,
 			(SStep::Length, SStep::Length) | (SStep::Size, SStep::Size) => false,
+			(SStep::Length | SStep::Size, SStep::Index(_)) => return true,
 			_ => true,
 		};
 		if distinct {

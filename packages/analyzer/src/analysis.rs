@@ -483,7 +483,8 @@
 //!   also changes the size of its map.
 //! - [`Analysis::reactive_args`] (D24): per call of a function of this file
 //!   given a reactive place (a non-flat parameter receives the place), the
-//!   place of each parameter's argument. The callee then needs an instance
+//!   place of each parameter's argument, and from a variadic parameter's
+//!   index on, of each value given to it (a spread: its array's). The callee then needs an instance
 //!   that receives the sources of its parameters
 //!   ([`ReactiveRoot::Param`] places are instrumented in that instance
 //!   only, and give no tracking in the plain one). The callee notifies the
@@ -495,8 +496,8 @@
 //!   for a `state` value or field) to the callee (another file's too).
 //! - [`Analysis::reactive_receivers`]: the functions of this file that
 //!   receive sources: the least set the edges reach from `None` and from
-//!   the functions other files may give sources (a `mutates` parameter,
-//!   none variadic, in a program with reactivity). The engines read these
+//!   the functions other files may give sources (a `mutates` parameter, in
+//!   a program with reactivity). The engines read these
 //!   tables instead of deciding again: natively `receives`, in JavaScript
 //!   `reactive_instance` (no instance for a variadic function yet).
 //! - [`Analysis::watches`]: per `watch` node, its body, its cleanup (the
@@ -858,7 +859,8 @@ pub struct Analysis {
 	pub reactive_writes: FxHashMap<NodeId, Vec<ReactivePlace>>,
 	/// Per call of a function of this file that may receive a reactive
 	/// place: per parameter (`FnInfo::params` order, `self` included), the
-	/// reactive place its argument designates (D24).
+	/// reactive place its argument designates, then one per value given to
+	/// a variadic parameter (D24).
 	pub reactive_args: FxHashMap<NodeId, Vec<Option<ReactivePlace>>>,
 	/// The edges of the calls of `reactive_args` (D24): per entry and
 	/// place, the function of its root parameter (`None` for a `state`

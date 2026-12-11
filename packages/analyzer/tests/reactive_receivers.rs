@@ -3,7 +3,7 @@
 //! place, plus those other files may give sources; `reactive_args` keeps
 //! only the places that can hold.
 
-use fa_analyzer::analysis::{Analysis, Callee};
+use fa_analyzer::analysis::{Analysis, Callee, ReactiveRoot};
 use fa_analyzer::modules::CodebaseResolver;
 use fa_analyzer::session::Session;
 
@@ -175,4 +175,49 @@ export type = {
 	for module in [fill, bag, bag] {
 		assert!(edges.contains(&(None, module)), "{edges:?}");
 	}
+}
+
+/// A variadic parameter: one place per value given, in order, and one edge
+/// per place (`design/decisions.md`, "The source of a variadic parameter is
+/// a list source the caller builds").
+#[test]
+fn a_variadic_parameter_has_one_place_per_value_given() {
+	let (session, file) = fa_analyzer::analyze_source(
+		"function pushEach = (value: Integer, ...lists: Array<Integer>): Void mutates lists => {
+	for index in 0..lists.length {
+		lists[index].push(value)
+	}
+}
+state first = [0]
+state second = [0]
+watch { console.log(\"{first.length} {second.length}\") }
+pushEach(1, first, second)
+",
+	);
+	let analysis = session.analysis(file);
+	assert!(
+		analysis.diagnostics.is_empty(),
+		"{:?}",
+		analysis.diagnostics
+	);
+	assert_eq!(
+		tables(&session, analysis),
+		(vec!["pushEach".to_string()], vec!["pushEach".to_string()])
+	);
+	let places = analysis
+		.reactive_args
+		.values()
+		.next()
+		.expect("the call's entry");
+	let roots: Vec<String> = (places.iter())
+		.map(|place| match place.as_ref().map(|place| place.root) {
+			Some(ReactiveRoot::Value(symbol)) => {
+				let name = analysis.symbols.symbol(symbol).name;
+				session.types.syms.resolve(name).to_string()
+			}
+			other => format!("{other:?}"),
+		})
+		.collect();
+	assert_eq!(roots, ["None", "first", "second"]);
+	assert_eq!(analysis.reactive_passes.len(), 2);
 }

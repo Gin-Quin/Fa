@@ -25,7 +25,7 @@
 //!   the others (`null` for a plain argument): one instance for every
 //!   combination, the sources being optional (`p$s?.index(i)`).
 
-use fa_analyzer::analysis::{Callee, ReactivePlace, ReactiveRoot, ReactiveStep};
+use fa_analyzer::analysis::{Argument, Callee, ReactivePlace, ReactiveRoot, ReactiveStep};
 use fa_analyzer::ids::{NodeId, SymbolId};
 use fa_analyzer::symbols::{Resolution, SymbolKind};
 use fa_analyzer::syntax::{self, View};
@@ -317,9 +317,31 @@ impl Generator<'_> {
 	/// for a call of its plain instance.
 	pub(crate) fn reactive_call_sources(&mut self, call: NodeId) -> Option<Vec<String>> {
 		let places = self.reactive_places(call)?.clone();
-		let sources: Vec<Option<String>> = (places.iter())
+		let mut sources: Vec<Option<String>> = (places.iter())
 			.map(|place| place.as_ref().and_then(|place| self.place_source(place)))
 			.collect();
+		// a variadic parameter's source: a spread's alone, else a list source
+		// of the values' (up to a spread, whose length is known at run time)
+		let arguments = &self.analysis.call(call)?.arguments;
+		if let Some(at) =
+			(arguments.iter()).position(|argument| matches!(argument, Argument::Variadic(_)))
+			&& let Argument::Variadic(values) = &arguments[at]
+		{
+			let spread =
+				(values.iter()).position(|&value| matches!(self.view(value), View::Spread(_)));
+			let mut items = sources.split_off(at.min(sources.len()));
+			sources.push(if values.len() == 1 && spread == Some(0) {
+				items.pop().flatten()
+			} else {
+				items.truncate(spread.unwrap_or(items.len()));
+				(items.iter().any(Option::is_some)).then(|| {
+					let items: Vec<String> = (items.into_iter())
+						.map(|item| item.unwrap_or_else(|| "null".to_string()))
+						.collect();
+					format!("{}({})", self.helper("faListSource"), items.join(", "))
+				})
+			});
+		}
 		if sources.iter().all(Option::is_none) {
 			return None;
 		}

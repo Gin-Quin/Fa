@@ -1,0 +1,37 @@
+-- skip-target: native wasm native-freestanding (design/todo.md, "`state` values given to a variadic `mutates` parameter notify nothing": the native half)
+-- an `async` callee that waits between two writes: the first change is seen
+-- during the wait (a `derived` value read by another task is up to date), the
+-- second after it
+async function pushTwice = (...lists: Array<Integer>): Void
+	throws IndexError
+	mutates lists
+=> {
+	(try lists[0]).push(1)
+	await Task.yield()
+	await Task.yield()
+	(try lists[0]).push(2)
+}
+
+async function exercise = (): Void => {
+	state first = [0]
+	derived count = first.length
+	watch { console.log("first {first.length}") }
+	await Task.yield()
+	console.log("before {count}")
+	let reader = start do {
+		await Task.yield()
+		console.log("during {count}")
+	}
+	await pushTwice(first) catch _ => {}
+	await reader
+	await Task.yield()
+	console.log("after {count}")
+}
+
+await exercise()
+-- prints: first 1
+-- prints: before 1
+-- prints: first 2
+-- prints: during 2
+-- prints: first 3
+-- prints: after 3

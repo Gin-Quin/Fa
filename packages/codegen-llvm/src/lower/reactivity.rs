@@ -30,7 +30,7 @@
 //! - Sources and observers live until the end of the program
 //!   (`fa_reactive_release`).
 
-use fa_analyzer::analysis::{ReactivePlace, ReactiveRoot, ReactiveStep};
+use fa_analyzer::analysis::{Argument, ReactivePlace, ReactiveRoot, ReactiveStep};
 use fa_analyzer::ids::{NodeId, SymbolId};
 use fa_analyzer::lower::copies::is_mutated_param;
 use fa_analyzer::symbols::{Resolution, SymbolKind};
@@ -627,8 +627,16 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let Some(places) = self.analysis.reactive_args.get(&call).cloned() else {
 			return Ok(());
 		};
+		// the values given to a variadic parameter: none yet natively
+		let variadic = (self.analysis.call(call).into_iter())
+			.flat_map(|info| info.arguments.iter())
+			.position(|argument| matches!(argument, Argument::Variadic(_)));
 		let i32 = self.context.i32_type();
-		for (index, place) in places.into_iter().enumerate().take(16) {
+		for (index, place) in places
+			.into_iter()
+			.enumerate()
+			.take(variadic.unwrap_or(16).min(16))
+		{
 			let Some(place) = place else {
 				continue;
 			};

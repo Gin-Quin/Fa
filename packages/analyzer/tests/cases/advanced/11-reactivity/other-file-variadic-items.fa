@@ -1,0 +1,45 @@
+-- skip-target: native wasm native-freestanding (design/todo.md, "`state` values given to a variadic `mutates` parameter notify nothing": the native half)
+-- `state` values given one by one to a variadic `mutates` parameter of a
+-- function of another file, directly and through a variadic function of this
+-- file: each change notifies the value's own `watch` block
+-- require-split: true
+-- file: application/main.fa
+function relay = (value: Integer, ...lists: Array<Integer>): Void
+	throws IndexError
+	mutates lists
+=> {
+	pushEach(value, try lists[0], try lists[1])
+}
+
+export async function = () => {
+	state first = [0]
+	state second = [0]
+	mutable plain = [0]
+	watch { console.log("first {first.length}") }
+	watch { console.log("second {second.length}") }
+	await Task.yield()
+	pushEach(1, first, second)
+	await Task.yield()
+	pushEach(2, plain, second)
+	await Task.yield()
+	relay(3, first, plain) catch _ => {}
+	await Task.yield()
+	console.log("{first.length} {second.length} {plain.length}")
+}
+-- file: application/pushEach.fa
+export function = (value: Integer, ...lists: Array<Integer>): Void
+	mutates lists
+=> {
+	mutable index = 0
+	while index < lists.length {
+		lists[index].push(value)
+		index += 1
+	}
+}
+-- prints: first 1
+-- prints: second 1
+-- prints: first 2
+-- prints: second 2
+-- prints: second 3
+-- prints: first 3
+-- prints: 3 3 3

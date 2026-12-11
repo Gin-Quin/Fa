@@ -1,0 +1,12 @@
+-- refused: EF012
+-- claim: a member of a conditional given to a mutated parameter is a place on Bun, a copy natively
+type Box = { items: Array<String> }
+mutable local = Box { items = ["a", "b"] }
+mutable other = Box { items = ["x"] }
+function grow = (list: Array<String>) mutates list => list.push("c")
+function run = (flag: Boolean) mutates local, other => {
+	grow((if flag { local } else { other }).items)
+	console.log("{local.items.length} {other.items.length}")
+}
+run(true)
+run(false)

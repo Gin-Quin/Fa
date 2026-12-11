@@ -583,7 +583,8 @@ impl Generator<'_> {
 						let value = format!("{}.{}", later.primary_text(), Self::property(&name));
 						self.type_test(&Expr::new(value, Prec::Primary), field.ty, field.ty)
 					} else {
-						let name = Expr::constant(js::string_literal(&name), Prec::Primary);
+						let property = js::string_literal(&Self::property(&name));
+						let name = Expr::constant(property, Prec::Primary);
 						js::binary(&name, "in", &later, Prec::Relational)
 					}
 				}

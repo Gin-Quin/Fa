@@ -330,35 +330,20 @@ impl Generator<'_> {
 				}
 				Some(lines)
 			}
-			// an optional value (`none` holds nothing), a task (an object too:
-			// told apart first, and cancelled), a union of objects told apart
-			// like the analyzer does (a field the others lack, a literal
-			// discriminant)
+			// an optional value (`none` holds nothing), the others told apart
 			TypeKind::Union(list) => {
-				let mut lines = Vec::new();
 				let mut members = self.types.list_items(list).to_vec();
 				members.retain(|&member| member != TypeId::NONE);
-				let count = members.len();
-				members.retain(|&member| !matches!(self.types.kind(member), TypeKind::Task(..)));
-				if members.len() < count {
-					let (class, drop) = (self.helper("FaTask"), self.helper("faDrop"));
-					lines.push(format!(
-						"if ($value instanceof {class}) return {drop}($value);"
-					));
-				}
+				let mut lines = Vec::new();
 				for &member in &members {
 					let Some(drop) = self.owned_drop(member) else {
 						continue;
 					};
-					let others: Vec<TypeId> = members
-						.iter()
-						.copied()
-						.filter(|&other| other != member)
-						.collect();
-					let test = self.member_test(ty, member, &others)?;
-					match test {
-						Some(test) => lines.push(format!("if ({test}) {drop}($value);")),
-						None => lines.push(format!("{drop}($value);")),
+					if members.len() == 1 {
+						lines.push(format!("{drop}($value);"));
+					} else {
+						let test = self.member_test(ty, member, &members)?;
+						lines.push(format!("if ({test}) {drop}($value);"));
 					}
 				}
 				Some(lines)
@@ -367,87 +352,25 @@ impl Generator<'_> {
 		}
 	}
 
-	/// The JavaScript test telling a value of `member` apart from the values
-	/// of the `others` of its `union`: `Some(None)` when it needs none, `None`
-	/// when there is no such test; narrowing's for an array, a tuple, a collection or
-	/// `Bytes`.
-	fn member_test(
-		&mut self,
-		union: TypeId,
-		member: TypeId,
-		others: &[TypeId],
-	) -> Option<Option<String>> {
-		let is_object = |ty: TypeId| {
-			matches!(
-				self.types.kind(ty),
-				TypeKind::Object(_)
-					| TypeKind::Tuple(_)
-					| TypeKind::Collection(..)
-					| TypeKind::NamedUnion(..)
-					| TypeKind::Member(..)
-			)
+	/// Narrowing's test of a value of `union` being `member`; `None` for a
+	/// type parameter, or an object no field tells apart from another object
+	/// of the `members` (narrowing reads it structurally: both would hold).
+	fn member_test(&mut self, union: TypeId, member: TypeId, members: &[TypeId]) -> Option<String> {
+		let told_apart = |other| match (self.types.kind(member), self.types.kind(other)) {
+			(TypeKind::Param(_), _) => false,
+			(TypeKind::Object(shape), TypeKind::Object(other_shape)) => {
+				other == member
+					|| self
+						.types
+						.distinguishing_field(shape, other_shape)
+						.is_some()
+			}
+			_ => true,
 		};
-		if others.is_empty() {
-			return Some(None);
-		}
-		if !others.iter().any(|&other| is_object(other)) {
-			return Some(Some("typeof $value === \"object\"".to_string()));
-		}
-		match self.types.kind(member) {
-			TypeKind::NamedUnion(nominal, _) | TypeKind::Member(nominal, _) => {
-				let prefix = format!("{}.", self.types.decl_name(self.types.nominal(nominal).key));
-				Some(Some(format!(
-					"$value?.$t?.startsWith({}) === true",
-					crate::js::string_literal(&prefix)
-				)))
-			}
-			TypeKind::Object(shape) => {
-				let (types, fields) = (self.types, self.types.shape_fields(shape));
-				let other_fields = |name| {
-					others
-						.iter()
-						.filter_map(move |&other| match types.kind(other) {
-							TypeKind::Object(other_shape) => Some(
-								types
-									.shape_fields(other_shape)
-									.iter()
-									.find(|field| field.name == name)
-									.map(|field| field.ty),
-							),
-							_ => None,
-						})
-				};
-				// a field every other object lacks
-				if let Some(field) = fields
-					.iter()
-					.find(|field| other_fields(field.name).all(|other| other.is_none()))
-				{
-					let name = crate::js::string_literal(self.types.syms.resolve(field.name));
-					return Some(Some(format!(
-						"typeof $value === \"object\" && Object.hasOwn($value, {name})"
-					)));
-				}
-				// a literal discriminant
-				let field = fields.iter().find(|field| {
-					self.literal_of(field.ty).is_some()
-						&& other_fields(field.name).all(|other| {
-							other.is_none_or(|other| {
-								other != field.ty && self.literal_of(other).is_some()
-							})
-						})
-				})?;
-				let literal = self.literal_of(field.ty)?;
-				let name = Self::property(self.types.syms.resolve(field.name));
-				Some(Some(format!(
-					"typeof $value === \"object\" && $value.{name} === {}",
-					literal.text
-				)))
-			}
-			TypeKind::Collection(..) | TypeKind::Tuple(_) | TypeKind::Bytes => Some(Some(
-				self.type_test(&Expr::primary("$value"), union, member).text,
-			)),
-			_ => None,
-		}
+		members.iter().all(|&other| told_apart(other)).then(|| {
+			self.type_test(&Expr::name("$value", true), union, member)
+				.text
+		})
 	}
 
 	/// The local or parameter that a declaration (or a parameter) makes

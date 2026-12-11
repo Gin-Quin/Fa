@@ -29,5 +29,6 @@ mod unique_sections;
 #[path = "../../analyzer/tests/support/workers.rs"]
 mod workers;
 
+#[cfg(fa_llvm)]
 #[path = "../../analyzer/tests/support/package_paths.rs"]
 mod package_paths;

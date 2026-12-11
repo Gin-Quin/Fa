@@ -7502,10 +7502,16 @@ FA_EXPORT void fa_track(FaSource *source) {
 	follow(observer, source, source->version);
 }
 
-/// Records that `observer` read `source` at `version`, once.
+/// Records that `observer` read `source` at `version`, once. The observer
+/// is in the source's `observers` exactly when the source is in its `reads`
+/// (`unsubscribe` and `fa_reactive_drop` remove both), so the shorter list
+/// tells.
 static void subscribe(FaObserver *observer, FaSource *source, int64_t version) {
-	for (int64_t index = 0; index < observer->read_count; index += 1) {
-		if (observer->reads[index] == source) {
+	int32_t by_reads = observer->read_count <= source->observer_count;
+	int64_t count = by_reads ? observer->read_count : source->observer_count;
+	for (int64_t index = 0; index < count; index += 1) {
+		if (by_reads ? observer->reads[index] == source
+		             : source->observers[index] == observer) {
 			return;
 		}
 	}
@@ -7519,11 +7525,6 @@ static void subscribe(FaObserver *observer, FaSource *source, int64_t version) {
 	observer->reads[observer->read_count] = source;
 	observer->versions[observer->read_count] = version;
 	observer->read_count += 1;
-	for (int64_t index = 0; index < source->observer_count; index += 1) {
-		if (source->observers[index] == observer) {
-			return;
-		}
-	}
 	source->observers = grow_items(source->observers, source->observer_count,
 	                               &source->observer_capacity, sizeof(FaObserver *));
 	source->observers[source->observer_count] = observer;

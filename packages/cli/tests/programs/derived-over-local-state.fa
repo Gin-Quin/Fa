@@ -1,0 +1,117 @@
+-- A function whose `derived` local reads its `state` local, which it then writes, called from a `watch` block: the block reads what the value read, a change it has not seen, so it runs again until the stop (design/decisions.md, rules A1 and A2)
+state trigger = 0
+function g = (): Integer => {
+	state local = 1
+	derived double = local * 2
+	let before = double
+	local = 5
+	before + double
+}
+watch { console.log("g {g()} {trigger}") }
+await Task.yield()
+trigger = 1
+await Task.yield()
+console.log("end")
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- prints: g 12 0
+-- exit: 101
+-- stderr: stopped after 100 rounds

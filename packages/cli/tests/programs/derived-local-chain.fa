@@ -1,0 +1,21 @@
+-- Two `derived` locals of a called function, the second reading the first, and a `watch` block of the function reading one: the caller's block reads what both read, so it runs again when `x` changes (design/decisions.md, rule A1)
+state x = 1
+function sign = (): Integer => {
+	derived positive = x > 0
+	derived value = if positive { 1 } else { -1 }
+	watch { console.log("inner {value}") }
+	value
+}
+watch { console.log("sign {sign()}") }
+x = 2
+await Task.yield()
+x = -2
+await Task.yield()
+console.log("end")
+-- prints: inner 1
+-- prints: sign 1
+-- prints: inner 1
+-- prints: sign 1
+-- prints: inner -1
+-- prints: sign -1
+-- prints: end

@@ -1,0 +1,115 @@
+-- A `watch` block reads then writes its own `state` local: it runs again until the stop (design/decisions.md, rule A2)
+state trigger = 0
+watch {
+	state local = 1
+	let a = local
+	local = 2
+	console.log("local {a + local} {trigger}")
+}
+await Task.yield()
+trigger = 1
+await Task.yield()
+console.log("end")
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- prints: local 3 0
+-- exit: 101
+-- stderr: stopped after 100 rounds

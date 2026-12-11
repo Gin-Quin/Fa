@@ -229,15 +229,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					.analysis
 					.has_flags(node, NodeFlags::CALLBACK_CALL)
 					.then(|| std::mem::take(&mut self.frame_mut().catches));
-				let result = self.call_closure_lending(
-					closure,
-					ty,
-					&arguments,
-					&places,
-					&write_backs,
-					Some(&info),
-					node,
-				);
+				let result =
+					self.call_closure_lending(closure, ty, &arguments, &places, &write_backs, node);
 				if let Some(catches) = catches {
 					self.frame_mut().catches = catches;
 				}

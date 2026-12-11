@@ -9,7 +9,6 @@
 //! environment. Calling a function value is an indirect call, with the
 //! signature of the value's own type.
 
-use fa_analyzer::analysis::CallInfo;
 use fa_analyzer::ids::{FileId, NodeId, SymbolId, TypeId};
 use fa_analyzer::symbols::{Resolution, SymbolKind};
 use fa_analyzer::syntax::View;
@@ -1258,15 +1257,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			self.lazy_suspend(mode, |_| Ok(()))?;
 		}
 		let closure = Val::new(Repr::Function(from), closure);
-		let result = self.call_closure_lending(
-			closure,
-			from,
-			&arguments,
-			&places,
-			&write_backs,
-			None,
-			node,
-		)?;
+		let result =
+			self.call_closure_lending(closure, from, &arguments, &places, &write_backs, node)?;
 		self.build_return(result, node)?;
 		self.cleanups.borrow_mut().clear();
 		self.end_coroutine()?;
@@ -1487,7 +1479,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		}
 		arguments.extend_from_slice(after);
 		let result = self.with_destination(node, destination, |this| {
-			this.call_closure_lending(callback, ty, &arguments, &places, &[], None, node)
+			this.call_closure_lending(callback, ty, &arguments, &places, &[], node)
 		})?;
 		self.end_scope(mark, Some(result))?;
 		Ok(result)
@@ -1547,7 +1539,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		arguments: &[Val<'ctx>],
 		node: NodeId,
 	) -> Result<Val<'ctx>, Error> {
-		self.call_closure_lending(closure, ty, arguments, &[], &[], None, node)
+		self.call_closure_lending(closure, ty, arguments, &[], &[], node)
 	}
 
 	/// One step of a collection's `reduce`: `call` calls the callback with
@@ -1575,21 +1567,16 @@ impl<'ctx> Lowering<'_, 'ctx> {
 
 	/// An argument of a call through a value of the function type `ty`,
 	/// converted to its parameter's representation: lent to a union
-	/// parameter that borrows it (`lend_box`), as a direct call does. Who
-	/// owns it: the call's record (`CallInfo::owned`), else (a callback a
-	/// built-in calls) the type.
+	/// parameter that borrows it (`lend_box`), as a direct call does.
 	pub(crate) fn function_value_argument(
 		&self,
 		ty: TypeId,
-		owners: Option<&CallInfo>,
 		position: usize,
 		argument: Val<'ctx>,
 		repr: Repr,
 		node: NodeId,
 	) -> Result<Val<'ctx>, Error> {
-		let owned = owners.map_or(self.types().owns_parameter(ty, position), |info| {
-			info.owns(position)
-		});
+		let owned = self.types().owns_parameter(ty, position);
 		if !owned && let Some(lent) = self.lend_box(argument, repr, node.index())? {
 			return Ok(lent);
 		}
@@ -1602,9 +1589,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	}
 
 	/// `call_closure` where some arguments are places (`places`, by
-	/// position) that a borrowed parameter may see directly, views to write back,
-	/// and the call's record of who owns each argument (`None`: a callback).
-	#[allow(clippy::too_many_arguments)]
+	/// position) that a borrowed parameter may see directly, and views to write back.
 	pub(crate) fn call_closure_lending(
 		&mut self,
 		closure: Val<'ctx>,
@@ -1612,7 +1597,6 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		arguments: &[Val<'ctx>],
 		places: &[Option<PointerValue<'ctx>>],
 		write_backs: &[WriteBack<'ctx>],
-		owners: Option<&CallInfo>,
 		node: NodeId,
 	) -> Result<Val<'ctx>, Error> {
 		// a value of a generic function type: its instance for the call (`generic_values.rs`)
@@ -1627,7 +1611,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		};
 		// a value of an `async` function type (tasks.rs)
 		if let Some(value) =
-			self.async_value_call(closure, ty, arguments, places, write_backs, owners, node)?
+			self.async_value_call(closure, ty, arguments, places, write_backs, node)?
 		{
 			return Ok(value);
 		}
@@ -1666,8 +1650,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				lowered.push(pointer.into());
 				continue;
 			}
-			let argument =
-				self.function_value_argument(ty, owners, position, *argument, *repr, node)?;
+			let argument = self.function_value_argument(ty, position, *argument, *repr, node)?;
 			lowered.push(argument.value.expect("an argument").into());
 		}
 		let return_slot = if self.uses_return_slot(ret) {

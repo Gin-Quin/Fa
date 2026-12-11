@@ -3888,7 +3888,6 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	/// caller waits for its frame; started (a kept task), its frame is the
 	/// task. Otherwise, and for a value without async entry, the synchronous
 	/// entry is called (`None`: the caller does it, its mode kept).
-	#[allow(clippy::too_many_arguments)]
 	pub(crate) fn async_value_call(
 		&mut self,
 		closure: Val<'ctx>,
@@ -3896,7 +3895,6 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		arguments: &[Val<'ctx>],
 		places: &[Option<PointerValue<'ctx>>],
 		write_backs: &[WriteBack<'ctx>],
-		owners: Option<&CallInfo>,
 		node: NodeId,
 	) -> Result<Option<Val<'ctx>>, Error> {
 		if !self.tasks.asynchronous {
@@ -3931,8 +3929,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				lowered.push(pointer.into());
 				continue;
 			}
-			let argument =
-				self.function_value_argument(ty, owners, position, *argument, *repr, node)?;
+			let argument = self.function_value_argument(ty, position, *argument, *repr, node)?;
 			self.lend_converted(node, argument);
 			lowered.push(argument.value.expect("an argument").into());
 		}

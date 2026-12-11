@@ -17,7 +17,9 @@ function loadScore = (): Integer throws ApiError requires session: Session => {
 
 ## Status
 
-Fa is in active development. Expect breaking changes.
+Fa already checks, compiles and runs programs on Bun, Node.js, the web, native code and WebAssembly. The toolchain includes a test runner, formatter, language server, packages, workspaces and hot reloading.
+
+Fa is still experimental: expect bugs and breaking changes. Some combinations of references, tasks and reactivity still have correctness and memory-safety bugs; compilation is not yet a guarantee of correct execution. UI components and their renderers are specified but not implemented. See the [open work](design/todo.md) for known limitations.
 
 ## Built for AI agents
 
@@ -143,28 +145,32 @@ The full documentation lives in [`documentation/`](documentation) and is publish
 
 ### Prerequisites
 
-To test Fa locally, you need Rust installed. Install it with `rustup` from https://rustup.rs.
+Install [Rust](https://rustup.rs) to build the compiler and [Bun](https://bun.sh) to run programs with the default target, run tests and use development mode. LLVM is optional for JavaScript targets.
 
-### Build the parser
+### Build the compiler
 
-The parser project lives in `packages/parser` and builds as the `fa-parser` crate.
-
-From the repository root:
+From a checkout of this repository:
 
 ```bash
-cargo build -p fa-parser
-```
-
-### Run the parser
-
-The parser binary expects a file path and prints the parsed tree.
-
-```bash
-cargo run -p fa-parser -- path/to/file.fa
+cargo build -p fa --release
+export PATH="$PWD/target/release:$PATH"
 ```
 
 ### Hello world
 
+Save this as `hello.fa`:
+
 ```fa
 console.log("Hello, world")
 ```
+
+```bash
+fa check hello.fa
+fa run hello.fa
+fa build hello.fa --target=node
+node build/node/main.js
+```
+
+`fa run` uses Bun by default. The Node.js command needs Node.js installed. For a larger project, `fa new package hello` creates a package; inside it, use `fa test` for tests and `fa develop` for hot reloading.
+
+See [installation](documentation/getting-started/installation.md) for native and WebAssembly setup, editor support and the command list.

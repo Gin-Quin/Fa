@@ -1,0 +1,15 @@
+-- refused: EF012
+-- claim: a call returning a reference, as a conditional's result under a mutated parameter, is not EF012,
+-- and the engines disagree on whether the referenced place changes
+type Box = { items: Array<String> }
+function pick = (boxes: Array<Box>): Box in boxes throws IndexError => try boxes[0]
+function make = (): Box => Box { items = [] }
+function grow = (box: Box) mutates box => box.items.push("c")
+mutable boxes = [Box { items = ["a"] }]
+function run = (flag: Boolean) throws IndexError mutates boxes => {
+	grow(if flag { try pick(boxes) } else { make() })
+	let first = try boxes[0]
+	console.log("{first.items.length}")
+}
+run(true) catch _ => console.log("failed")
+run(false) catch _ => console.log("failed")

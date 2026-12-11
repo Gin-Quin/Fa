@@ -280,8 +280,6 @@ impl Walker<'_> {
 			None => self.check_member_access(n, target, members),
 		};
 		self.note_code_point_count(n, target, members);
-		// a conditional target is a copy of the place it chose (foreign.rs)
-		self.refuse_unique_copies(target);
 		// `settings.port` of a static value: its value (comptime.rs)
 		self.fold_static_fields(n, target, members);
 		ty
@@ -357,6 +355,7 @@ impl Walker<'_> {
 		}
 		// the container is held until its element is read (references.rs)
 		let target_ty = self.check(target, None);
+		self.refuse_unique_copies(target);
 		let key = self.map_key(target_ty);
 		let index_ty = self.check(index, Some(key.unwrap_or(TypeId::INTEGER)));
 		if let Some(key) = key {

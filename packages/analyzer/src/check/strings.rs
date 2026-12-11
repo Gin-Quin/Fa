@@ -61,6 +61,7 @@ impl Walker<'_> {
 		// a part is held until the string is built (references.rs)
 		for part in values.iter_mut() {
 			part.1 = self.check(part.0, None);
+			self.refuse_unique_copies(part.0);
 		}
 		self.memo(n, |w| {
 			for (value, ty) in values {

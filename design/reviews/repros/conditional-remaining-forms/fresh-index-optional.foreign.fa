@@ -1,0 +1,15 @@
+-- On Bun, the item read from a fresh array (alone or chosen by a
+-- conditional) and a fresh conditional `?.` target are never destroyed;
+-- native destroys each once (`destroy i1`, `destroy o1`, `destroy i2`)
+type Holder = {
+	name: String
+	function destroy = (self) => console.log("destroy {self.name}")
+}
+function make = (name: String): Holder => Holder { name }
+function run = (flag: Boolean) throws IndexError => {
+	console.log("index {[make("i1")][0].name}")
+	console.log("optional-if {(if flag { make("o1") } else { none })?.name ?? "none"}")
+	console.log("index-if {(try (if flag { [make("i2")] } else { [make("i3")] })[0]).name}")
+	console.log("end run")
+}
+run(true) catch _ => console.log("caught")

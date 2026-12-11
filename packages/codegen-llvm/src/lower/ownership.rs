@@ -65,6 +65,10 @@ pub(crate) enum Cleanup<'ctx> {
 	Shallow(PointerValue<'ctx>, IntValue<'ctx>),
 	/// A `watch` block, disposed at the end of its scope.
 	Dispose(PointerValue<'ctx>),
+	/// A reactive source or observer made here, freed (`fa_reactive_drop`) at
+	/// the end of its scope, or of its statement when temporary (a call's
+	/// list source).
+	Release(PointerValue<'ctx>, bool),
 	/// The box of a union parameter (or the variadic array) a started task
 	/// borrows, copied for it when its flag is set (`initial_suspend`):
 	/// freed, its data not owned.
@@ -2337,13 +2341,15 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					self.drop_at(&self.builder, slot.repr, slot.pointer)
 				}
 			}
-			Cleanup::Dispose(observer) => {
+			Cleanup::Dispose(observer) | Cleanup::Release(observer, _) => {
+				// a watch block's cleanup runs
 				self.effectful_drops.set(true);
-				self.builder.build_call(
-					self.runtime.function("fa_dispose")?,
-					&[observer.into()],
-					"",
-				)?;
+				let function = match entry {
+					Cleanup::Dispose(_) => "fa_dispose",
+					_ => "fa_reactive_drop",
+				};
+				let function = self.runtime.function(function)?;
+				self.builder.build_call(function, &[observer.into()], "")?;
 				Ok(())
 			}
 			Cleanup::BoxBlock(slot, flag) => self.box_block(slot, flag, false),
@@ -2418,7 +2424,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 						self.drop_entry(entry)?;
 					}
 				}
-				Cleanup::Shallow(..) => {
+				Cleanup::Shallow(..) | Cleanup::Release(_, true) => {
 					if !self.terminated() {
 						self.drop_entry(entry)?;
 					}

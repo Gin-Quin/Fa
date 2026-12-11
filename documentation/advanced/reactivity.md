@@ -215,7 +215,7 @@ derived loggedTotal = do { -- error: a derived value must be pure
 
 ## Reactivity and concurrency
 
-`state` values, `derived` values and `watch` blocks belong to the thread that declares them. The [tasks](/advanced/concurrency#tasks) of that thread can read and write them, and the pending `watch` blocks run before a task suspends. A reactive value can't be read or written in a parallel loop, and a worker only receives a plain copy of it.
+`state` values, `derived` values and `watch` blocks belong to the thread that declares them. The [tasks](/advanced/concurrency#tasks) of that thread can read and write them, and the pending `watch` blocks run before a task suspends. A reactive value can't be read or written in a parallel loop, and a worker only receives a plain copy of it. So does a detached `start`: its callee has a copy of each argument, which has no dependents, so a `watch` block of the callee doesn't run again when the caller's `state` value changes (a kept `start` borrows the place, and its callee's blocks follow it).
 
 ## Where to use it
 
@@ -264,7 +264,7 @@ The flush points are lexical, at any depth, and a statement end is none of them:
 
 ### Scope cleanup
 
-At the end of the scope of a `watch` block, or on `stop()`, the generated code calls `dispose(node)`: run the cleanup, cancel its tasks, remove the node from the observer lists of its sources. A derived node is disposed the same way. On native, this is the ordinary destruction at scope exit. On JavaScript, which has no destructors, the compiler emits the `dispose` calls explicitly at every exit of the scope (end of block, `return`, `break`, error propagation), and on the cancellation stack of the task that owns the scope.
+At the end of the scope of a `watch` block, or on `stop()`, the generated code calls `dispose(node)`: run the cleanup, cancel its tasks, remove the node from the observer lists of its sources. A derived node is disposed the same way. On native, this is the ordinary destruction at scope exit (`Cleanup::Release`, `fa_reactive_drop`), which also frees the sources of the scope's `state` values, its derived values and its `watch` blocks written as statements: a freed source leaves the reads of its observers, its children go with it, and a block the runtime is using (pending in the flush's batch, or running) is freed when the runtime lets go of it. A `watch` whose `Subscription` is used (kept, returned, stored) is disposed there and freed at the program's end, as the module's values are (`fa_reactive_release`, after the detached tasks of an asynchronous program ended). The list source a call builds for a variadic parameter is freed at the end of the call's statement, unless the call is started. On JavaScript, which has no destructors, the compiler emits the `dispose` calls explicitly at every exit of the scope (end of block, `return`, `break`, error propagation), and on the cancellation stack of the task that owns the scope.
 
 ### Compile-time checks
 

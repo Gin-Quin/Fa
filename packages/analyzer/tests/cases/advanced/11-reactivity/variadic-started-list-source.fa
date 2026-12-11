@@ -1,0 +1,19 @@
+-- note: a started call's list source outlives the `state` values it lists,
+-- which their scope frees: the program's end frees the list alone (a read
+-- of the freed items printed the same: only Valgrind on a `--leak-check`
+-- build tells them apart)
+async function later = (...lists: Array<Integer>): Integer => {
+	await Task.yield()
+	lists.length
+}
+
+async function awaited = (): Void => {
+	state first = [1]
+	state second = [2, 3]
+	let task = start later(first, second, first)
+	console.log("started {await task}")
+}
+await awaited()
+console.log("end")
+-- prints: started 3
+-- prints: end

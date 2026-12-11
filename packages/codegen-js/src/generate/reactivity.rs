@@ -307,9 +307,13 @@ impl Generator<'_> {
 
 	/// The places a call gives the reactive instance of its callee (one per
 	/// parameter, the receiver first), or `None` for a call of its plain
-	/// instance.
+	/// instance (a detached start's: its arguments are copies, which have
+	/// no dependents).
 	pub(crate) fn reactive_places(&self, call: NodeId) -> Option<&Vec<Option<ReactivePlace>>> {
 		let places = self.analysis.reactive_args.get(&call)?;
+		if self.tasks.detached_call == Some(call) {
+			return None;
+		}
 		match self.analysis.call(call)?.callee {
 			Callee::Function(declaration)
 				if !self.analysis.reactive_receivers.contains(&declaration) =>

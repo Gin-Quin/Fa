@@ -27,8 +27,10 @@
 //!   right before the call, and it takes them as it starts
 //!   (`fa_argument_source_get` clears the slot): a slot is null outside a
 //!   call, so a caller that gives no source leaves its callee null ones.
-//! - Sources and observers live until the end of the program
-//!   (`fa_reactive_release`).
+//! - A scope frees the `state` sources, derived values and statement
+//!   `watch` blocks it made where it ends (`Cleanup::Release`,
+//!   `fa_reactive_drop`), a call's list source its statement; the module's
+//!   live until the end of the program (`fa_reactive_release`).
 
 use fa_analyzer::analysis::{Argument, ReactivePlace, ReactiveRoot, ReactiveStep};
 use fa_analyzer::ids::{NodeId, SymbolId};
@@ -252,7 +254,17 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let slot = self.source_slot(symbol)?;
 		let source = self.reactive_call("fa_source_new", &[])?;
 		self.builder.build_store(slot, source)?;
+		self.release_at_scope_end(node, source);
 		Ok(result)
+	}
+
+	/// Frees a source or an observer made by `node` at the end of its scope
+	/// (a module-level one lives as long as the program).
+	fn release_at_scope_end(&self, node: NodeId, made: PointerValue<'ctx>) {
+		if !self.is_module_statement(node) {
+			let release = super::ownership::Cleanup::Release(made, false);
+			self.cleanups.borrow_mut().push(release);
+		}
 	}
 
 	/// The source of a reactive place, `None` when it isn't reactive here
@@ -606,8 +618,14 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		}
 		let cleanups = self.cleanups.borrow().clone();
 		for entry in cleanups.into_iter().rev() {
-			if let super::ownership::Cleanup::Dispose(observer) = entry {
-				self.call_runtime("fa_dispose", &[observer.into()])?;
+			match entry {
+				super::ownership::Cleanup::Dispose(observer) => {
+					self.call_runtime("fa_dispose", &[observer.into()])?;
+				}
+				super::ownership::Cleanup::Release(made, _) => {
+					self.call_runtime("fa_reactive_drop", &[made.into()])?;
+				}
+				_ => {}
 			}
 		}
 		self.call_runtime("fa_reactive_flush", &[])?;
@@ -693,9 +711,13 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	/// (a lone spread: its own). A place with a source reaches a function
 	/// that receives (`receives`).
 	pub(crate) fn pass_argument_sources(&mut self, call: NodeId) -> Result<(), Error> {
+		// a detached task's arguments are copies, which have no dependents
 		let Some(mut places) = self.analysis.reactive_args.get(&call).cloned() else {
 			return Ok(());
 		};
+		if self.is_detached_start(call) {
+			return Ok(());
+		}
 		let mut list = None;
 		let arguments = self
 			.analysis
@@ -728,6 +750,11 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				true => Some(self.reactive_call("fa_source_new", &[])?),
 				false => None,
 			};
+			// freed after the call, unless its task may outlive the statement
+			if let Some(list) = list.filter(|_| !self.is_started_call(call)) {
+				let release = super::ownership::Cleanup::Release(list, true);
+				self.cleanups.borrow_mut().push(release);
+			}
 			for (key, child) in items.into_iter().enumerate() {
 				if let (Some(list), Some(child)) = (list, child) {
 					let key = self.context.i64_type().const_int(key as u64, false);
@@ -1191,6 +1218,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		)?;
 		let slot = self.derived_slot(symbol)?;
 		self.builder.build_store(slot, observer)?;
+		self.release_at_scope_end(node, observer);
 		Ok(Val::void())
 	}
 
@@ -1309,12 +1337,24 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				environment.into(),
 			],
 		)?;
-		if !self.is_module_statement(node) {
+		// a statement frees it; a `Subscription` used is disposed here, freed at the end
+		if self.is_inner_statement(node) {
+			self.release_at_scope_end(node, observer);
+		} else if !self.is_module_statement(node) {
 			self.cleanups
 				.borrow_mut()
 				.push(super::ownership::Cleanup::Dispose(observer));
 		}
 		Ok(Val::new(Repr::Watch, observer))
+	}
+
+	/// Whether `node` is a statement of a block other than its last (which
+	/// may be the block's value): its value is unused.
+	fn is_inner_statement(&self, node: NodeId) -> bool {
+		let parent = self.parents().get(node.index()).copied();
+		parent.filter(|&parent| parent != usize::MAX).is_some_and(|parent| {
+			matches!(self.view(NodeId::new(parent)), View::Block { statements } if statements.last() != Some(node))
+		})
 	}
 
 	/// Whether no block, function or test lies between a `watch` and the
@@ -1351,10 +1391,11 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	}
 
 	/// The sources and observers of the program, released at its end, after
-	/// the pending `watch` blocks ran.
+	/// the pending `watch` blocks ran (by the event loop once the detached
+	/// tasks ended, for an asynchronous program: `fa_run_main`).
 	pub(crate) fn release_reactivity(&mut self) -> Result<(), Error> {
 		self.flush_watches()?;
-		if self.program_uses_reactivity() && !self.terminated_block() {
+		if self.program_uses_reactivity() && !self.terminated_block() && !self.in_coroutine() {
 			self.call_runtime("fa_reactive_release", &[])?;
 		}
 		Ok(())

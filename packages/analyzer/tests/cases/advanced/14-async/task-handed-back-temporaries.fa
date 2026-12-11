@@ -72,6 +72,7 @@ async function accepted = (seed: Integer, label: String?): Integer => {
 	let _optional = start both(place, place, label, seed)
 	let _loaded = start double(seed + 1)
 	let _member = start shape(Shaped { color = Color.red, x = 5 })
+	let _shorthand = start shape(Shaped { color = .green, x = 5 })
 	let _computed = start shape(Shaped { color = Color.red, x = seed }) -- error CONC018
 	let source = Shaped { color = Color.red, x = seed }
 	if source.color is Color.red {

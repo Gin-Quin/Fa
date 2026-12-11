@@ -501,9 +501,13 @@ impl Walker<'_> {
 					_ => false,
 				})
 			}
-			// written as one (`Color.red`), not a value narrowed to one
-			View::Access { members, .. } => {
-				(members.last()).is_some_and(|member| {
+			// written as one (`Color.red`, `.red`), not a value narrowed to one
+			View::Access { .. } | View::ImplicitMember(_) => {
+				let written = match self.view(n) {
+					View::Access { members, .. } => members.last(),
+					_ => Some(n),
+				};
+				written.is_some_and(|member| {
 					matches!(self.a.resolution(member), Resolution::Member(..))
 				}) && matches!(self.s.types.kind(self.type_of(n)), TypeKind::EnumMember(..))
 			}

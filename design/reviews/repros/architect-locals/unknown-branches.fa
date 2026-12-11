@@ -1,3 +1,5 @@
+-- refused: E-IF-2
+-- Refused since conditional-typed-by-its-sides: the Integer/Float and Percentage lines, as with a name.
 -- A conditional value given to `console.log` (an `Unknown` parameter): no union type is written.
 state count = 0
 let flag = count == 0

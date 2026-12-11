@@ -164,13 +164,7 @@ impl Generator<'_> {
 					let names = self.enum_names(nominal);
 					Expr::primary(format!("{names}[{}]", value.text))
 				}
-				// a string prints raw at the top level, unlike nested: a union
-				// holding one prints by its representation
-				_ if self.holds_text(ty) => {
-					let helper = self.helper("faFormat");
-					js::call(helper, &[value.text])
-				}
-				_ => match self.formatter(ty) {
+				_ => match self.top_level_formatter(ty) {
 					Some(formatter) => js::call(&formatter, &[value.text]),
 					None => {
 						let helper = self.helper("faFormat");
@@ -183,12 +177,41 @@ impl Generator<'_> {
 
 	/// The function giving the `toString()` of a value of a type (the key of
 	/// a `KeyNotFound`): `None` where `faFormat` gives it, for a string (raw
-	/// at the top level, unlike nested) or a union holding one.
+	/// at the top level, unlike nested) or a union holding one (and no
+	/// enumeration).
 	pub(crate) fn top_level_formatter(&mut self, ty: TypeId) -> Option<String> {
-		if self.kind(ty) == Kind::Text || self.holds_text(ty) {
+		if self.kind(ty) == Kind::Text {
 			return None;
 		}
-		self.formatter(ty)
+		if !self.holds_text(ty) {
+			return self.formatter(ty);
+		}
+		let TypeKind::Union(list) = self.types.kind(ty) else {
+			return None;
+		};
+		let helper = self.helper("faFormat");
+		self.enumeration_formatter(list, helper)
+	}
+
+	/// The formatter of a union with an enumeration member: a number is that
+	/// enumeration's member (one member per run-time kind, `TY040`), another
+	/// value prints with `fallback`; `None` without an enumeration member.
+	fn enumeration_formatter(
+		&mut self,
+		list: fa_analyzer::ids::ListId,
+		fallback: &str,
+	) -> Option<String> {
+		let nominal = self.types.list_items(list).iter().find_map(|&member| {
+			match self.types.kind(member) {
+				TypeKind::Enum(nominal, _) | TypeKind::EnumMember(nominal, _) => Some(nominal),
+				_ => None,
+			}
+		})?;
+		let names = self.enum_names(nominal);
+		let code = format!(
+			"($value) => typeof $value === \"number\" ? {names}[$value] : {fallback}($value)"
+		);
+		Some(self.constant("format", code))
 	}
 
 	/// Whether a union type has a string member (`"a" | "b"`, `String?`).
@@ -353,7 +376,10 @@ impl Generator<'_> {
 				let code = format!("($value) => {helper}($value, $value.map(() => {nested}))");
 				self.constant("format", code)
 			}
-			_ => return None,
+			_ => {
+				let nested = self.helper("faFormatNested");
+				return self.enumeration_formatter(list, nested).map(Ok);
+			}
 		};
 		if !optional {
 			return Some(Ok(inner));

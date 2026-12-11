@@ -1,0 +1,79 @@
+-- design/decisions.md, "A task-carrying parameter is a task source of its
+-- function; a parameter whose tasks leave unseen is kept": a callee that
+-- keeps a task it is given where its caller can't see (a mutex, a channel,
+-- a function value) keeps the parameter, and a task given to it can't use
+-- the caller's values (twins in `packages/cli/tests/programs/task-kept-parameter.fa`)
+-- file: main.fa
+use { Mutex, Channel, ChannelClosed } = std.concurrency
+async function upload = (scores: Array<Integer>): Integer => {
+	await Task.yield()
+	scores.length
+}
+-- through a guard of its mutex parameter
+async function put = (slot: Mutex<Task<Integer>>, task: Task<Integer>) => {
+	mutable guard = await slot.lock()
+	guard.value = task
+}
+async function putGiven = (slot: Mutex<Task<Integer>>) => {
+	let local = [1]
+	await put(slot, start upload(local))                    -- error: CONC018
+	let named = start upload(local)                         -- error: CONC018
+	await put(slot, named)
+}
+-- into its channel parameter, directly and through a second function
+async function push = (channel: Channel<Task<Integer>>, task: Task<Integer>): Void throws ChannelClosed => {
+	try await channel.send(task)
+}
+function relay = (channel: Channel<Task<Integer>>, task: Task<Integer>) => channel.trySend(task)
+function outer = (channel: Channel<Task<Integer>>, task: Task<Integer>) => relay(channel, task)
+async function sentGiven = (channel: Channel<Task<Integer>>): Void throws ChannelClosed => {
+	let local = [1]
+	try await push(channel, start upload(local))            -- error: CONC018
+	outer(channel, start upload(local))                     -- error: CONC018
+}
+-- an array of tasks sent whole
+function sendAll = (channel: Channel<Array<Task<Integer>>>, tasks: Array<Task<Integer>>) => channel.trySend(tasks)
+function listGiven = (channel: Channel<Array<Task<Integer>>>) => {
+	let local = [1]
+	sendAll(channel, [start upload(local)])                 -- error: CONC018
+}
+-- to a function value, through a generic function
+function giveGeneric = <Item>(store: (item: Item) => Void, item: Item): Void => store(item)
+function genericGiven = (store: (task: Task<Integer>) => Void) => {
+	let local = [1]
+	giveGeneric(store, start upload(local))                 -- error: CONC018
+}
+-- in another file: into a channel, to a function value
+function otherFileGiven = (channel: Channel<Task<Integer>>, store: (task: Task<Integer>) => Void) => {
+	let local = [1]
+	sendTo(channel, start upload(local))                    -- error: CONC018
+	giveTo(store, start upload(local))                      -- error: CONC018
+}
+-- at the top level: a function value, a declared function into a module channel
+type Sink = { store: (task: Task<Integer>) => Void, name: String }
+mutable tasks = Channel<Task<Integer>> { capacity = 4 }
+function send = (task: Task<Integer>): Void => { tasks.trySend(task) }
+let sink = Sink { store = send, name = "sink" }
+do {
+	let local = [1]
+	sink.store(start upload(local))                         -- error: CONC018
+}
+do {
+	let local = [1]
+	send(start upload(local))                               -- error: CONC018
+}
+-- twins: a task that uses no local of the caller is still given
+let scores = [1, 2]
+send(start upload(scores))
+sendTo(tasks, start upload(scores))
+-- a callee that awaits what it is given doesn't keep it
+async function finish = (task: Task<Integer>): Integer => await task catch _ => 0
+async function finished = (): Integer => {
+	let local = [1]
+	await finish(start upload(local))
+}
+-- file: sendTo.fa
+use { Channel } = std.concurrency
+export function = (channel: Channel<Task<Integer>>, task: Task<Integer>) => channel.trySend(task)
+-- file: giveTo.fa
+export function = (store: (task: Task<Integer>) => Void, task: Task<Integer>) => store(task)

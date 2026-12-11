@@ -789,8 +789,8 @@ impl Walker<'_> {
 				(written.into_iter()).partition(|&(node, _)| self.within(node, n));
 		}
 		self.keep_module_task(n, callee, &written);
-		let kept = self.interface_parameters(&target).is_none();
-		self.hold_given_tasks(n, if mode == Mode::Started { &[] } else { &written }, kept);
+		let given: &[_] = if mode == Mode::Started { &[] } else { &written };
+		self.hold_given_tasks(n, given, &target);
 		// `task.cancel()` (A11): the roots of the places it reaches (`worker`'s)
 		if let View::Access {
 			target: receiver, ..

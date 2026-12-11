@@ -270,15 +270,12 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					.into_pointer_value()
 			}
 			ReactiveRoot::Param(symbol) | ReactiveRoot::Element(symbol) => {
-				match self.param_sources.get(&symbol) {
-					Some(&slot) => self
+				match self.held_source_slot(symbol)? {
+					Some(slot) => self
 						.builder
 						.build_load(self.pointer_type(), slot, "")?
 						.into_pointer_value(),
-					None => match self.element_source(symbol)? {
-						Some(source) => source,
-						None => return self.missing_element_source(place.root),
-					},
+					None => return self.missing_element_source(place.root),
 				}
 			}
 			ReactiveRoot::Field { access, member } => {
@@ -360,34 +357,14 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		counter: PointerValue<'ctx>,
 	) -> Result<(), Error> {
 		let elements = &self.analysis.reactive_elements;
-		let Some((symbol, entry)) =
-			variable.and_then(|symbol| Some((symbol, elements.get(&symbol)?)))
+		let Some((symbol, entry)) = variable.and_then(|symbol| elements.get_key_value(&symbol))
 		else {
 			return Ok(());
 		};
-		if let Some(source) = self.place_source(&entry)? {
-			let slot = self.alloca_type(self.pointer_type().into(), "collection_source")?;
-			self.builder.build_store(slot, source)?;
-			self.element_sources.insert(symbol, (slot, counter));
+		if let Some(source) = self.place_source(entry)? {
+			self.element_sources.insert(*symbol, (source, counter));
 		}
 		Ok(())
-	}
-
-	/// The source of a loop variable of `element_sources`: the child of its
-	/// collection's at the round's position, made by a write only.
-	fn element_source(&mut self, symbol: SymbolId) -> Result<Option<PointerValue<'ctx>>, Error> {
-		let Some(&(collection, counter)) = self.element_sources.get(&symbol) else {
-			return Ok(None);
-		};
-		let collection = self
-			.builder
-			.build_load(self.pointer_type(), collection, "")?;
-		let position = self
-			.builder
-			.build_load(self.context.i64_type(), counter, "")?;
-		let kind = self.context.i64_type().const_int(2, false);
-		let arguments = [collection.into(), kind.into(), position.into()];
-		self.reactive_call("fa_source_child", &arguments).map(Some)
 	}
 
 	/// A root without a source here: an element whose collection has one
@@ -681,9 +658,10 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		Ok(slot)
 	}
 
-	/// The slot of the source a captured parameter or loop variable holds
-	/// here, for the function capturing it: a loop variable's, its child,
-	/// is made.
+	/// The slot of the source a parameter or a loop variable holds here
+	/// (a captured one: its function's); a loop variable's, the child of its
+	/// collection's at the round's position, is made (by a write, or a
+	/// lambda or a task capturing it).
 	pub(crate) fn held_source_slot(
 		&mut self,
 		symbol: SymbolId,
@@ -691,9 +669,17 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		if let Some(&slot) = self.param_sources.get(&symbol) {
 			return Ok(Some(slot));
 		}
-		let Some(source) = self.element_source(symbol)? else {
+		let Some(&(collection, counter)) = self.element_sources.get(&symbol) else {
 			return Ok(None);
 		};
+		let i64 = self.context.i64_type();
+		let position = self.builder.build_load(i64, counter, "")?;
+		let arguments = [
+			collection.into(),
+			i64.const_int(2, false).into(),
+			position.into(),
+		];
+		let source = self.reactive_call("fa_source_child", &arguments)?;
 		let slot = self.alloca_type(self.pointer_type().into(), "element_source")?;
 		self.builder.build_store(slot, source)?;
 		Ok(Some(slot))

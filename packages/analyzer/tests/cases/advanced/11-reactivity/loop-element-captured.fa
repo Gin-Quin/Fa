@@ -1,0 +1,37 @@
+-- A lambda and a kept task of the loop body write through the loop variable:
+-- each write notifies its own element.
+function apply = (action: () => Void): Void => {
+	action()
+}
+
+async function exercise = (): Void => {
+	state lists = [[0], [0]]
+	watch { console.log("first {(lists[0] catch _ => []).length}") }
+	watch { console.log("second {(lists[1] catch _ => []).length}") }
+	await Task.yield()
+	console.log("-- lambda")
+	for list, index in lists {
+		if index == 1 {
+			apply(() => list.push(3))
+		}
+	}
+	await Task.yield()
+	console.log("-- task")
+	for list in lists {
+		await start do {
+			list.push(4)
+		}
+	}
+	await Task.yield()
+	console.log("end {lists}")
+}
+
+await exercise()
+-- prints: first 1
+-- prints: second 1
+-- prints: -- lambda
+-- prints: second 2
+-- prints: -- task
+-- prints: first 2
+-- prints: second 3
+-- prints: end [[0, 4], [0, 3, 4]]

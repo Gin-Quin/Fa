@@ -359,11 +359,10 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		variable: Option<SymbolId>,
 		counter: PointerValue<'ctx>,
 	) -> Result<(), Error> {
-		let Some(symbol) = variable else {
-			return Ok(());
-		};
-		self.element_sources.remove(&symbol);
-		let Some(entry) = self.analysis.reactive_elements.get(&symbol).cloned() else {
+		let elements = &self.analysis.reactive_elements;
+		let Some((symbol, entry)) =
+			variable.and_then(|symbol| Some((symbol, elements.get(&symbol)?)))
+		else {
 			return Ok(());
 		};
 		if let Some(source) = self.place_source(&entry)? {
@@ -389,19 +388,6 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let kind = self.context.i64_type().const_int(2, false);
 		let arguments = [collection.into(), kind.into(), position.into()];
 		self.reactive_call("fa_source_child", &arguments).map(Some)
-	}
-
-	/// A slot holding the source of a loop variable a lambda captures (null
-	/// without one).
-	pub(crate) fn element_source_slot(
-		&mut self,
-		symbol: SymbolId,
-	) -> Result<PointerValue<'ctx>, Error> {
-		let slot = self.null_source_slot()?;
-		if let Some(source) = self.element_source(symbol)? {
-			self.builder.build_store(slot, source)?;
-		}
-		Ok(slot)
 	}
 
 	/// A root without a source here: an element whose collection has one
@@ -693,6 +679,24 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		self.builder
 			.build_store(slot, self.pointer_type().const_null())?;
 		Ok(slot)
+	}
+
+	/// The slot of the source a captured parameter or loop variable holds
+	/// here, for the function capturing it: a loop variable's, its child,
+	/// is made.
+	pub(crate) fn held_source_slot(
+		&mut self,
+		symbol: SymbolId,
+	) -> Result<Option<PointerValue<'ctx>>, Error> {
+		if let Some(&slot) = self.param_sources.get(&symbol) {
+			return Ok(Some(slot));
+		}
+		let Some(source) = self.element_source(symbol)? else {
+			return Ok(None);
+		};
+		let slot = self.alloca_type(self.pointer_type().into(), "element_source")?;
+		self.builder.build_store(slot, source)?;
+		Ok(Some(slot))
 	}
 
 	/// Before a call giving reactive places: the source of each argument's

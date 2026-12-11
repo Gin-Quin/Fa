@@ -739,3 +739,10 @@ Validated on `integrate/ap` (`bb949464`) in the spare bench, the test steps unde
 - **A list literal where a union is expected builds its array member** (list-literal-union): `[1, 2, 2]` given to `Array<Integer> | Set<Integer>` built a `Set` and lost an item.
 
 Validated on `integrate/aq` (`4ed7d4cd`) in the spare bench, the test steps under the lock: 1,678 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green (00:39 to 00:51).
+
+## 2026-12-11, night — Wave L: `integrate/ar` (two landings)
+
+- **On JavaScript, a worker's messages are walked only when their types need it** (js-worker-message-walk): one type query in the generator (a set, a map, a pool, a type parameter, `Error`, a shared atomic, mutex or channel) sets a flag per worker state and per call, and the runtime walks a message only then: 20 answers of 1M integers 1,225 → 930 ms on Bun, the structured clone's time (+76 −25 lines; the review found two critical misses, a generic set of primitive items and a thrown `Error`).
+- **Printing a value that is not data by itself is `E-STR-12`** (print-not-data-check, the first task of "Only data has a text"): a task, a function, a channel, a mutex, a guard, an atomic or a subscription printed alone, or a union with one, is refused, and the message says to `await` the task or to narrow the union first (Bun hung on a printed task).
+
+Validated on `integrate/ar` (`e5338106`) in the spare bench, the test steps under the lock: 1,680 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green (00:51 to 01:11).

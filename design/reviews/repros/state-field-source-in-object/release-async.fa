@@ -1,0 +1,23 @@
+-- A detached task's block reads a module-level object's `state` field after the end of `main` dropped it: the read reaches the freed source (leak, invalid reads under Valgrind)
+use { sleep } = std.time
+type Counter = { label: String, state count: Integer }
+type Plain = { state count: Integer }
+function show = (view: Plain): Integer => view.count
+mutable counter = Counter { label = "a", count = 1 }
+async function work = (): Integer => {
+	mutable mine = Counter { label = "m", count = 2 }
+	watch {
+		console.log("task {mine.count} {show(mine)} {counter.count}")
+	}
+	await sleep(5)
+	mine.count = 3
+	await sleep(5)
+	return mine.count
+}
+start work()
+watch {
+	console.log("module {show(counter)}")
+}
+counter.count = 4
+await sleep(1)
+console.log("end")

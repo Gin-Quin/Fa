@@ -7315,7 +7315,8 @@ static FaSource **reactive_made = 0;
 static int64_t reactive_made_count = 0;
 static int64_t reactive_made_capacity = 0;
 // set by `fa_reactive_release`, which freed everything: a later drop (a
-// module-level object's) does nothing
+// module-level object's) does nothing; nothing may make a source between
+// the release and the module's drops (`remember` clears it)
 static int32_t reactive_released = 0;
 // the sources of relation sides: by object address and key
 static FaChild *field_sources = 0;

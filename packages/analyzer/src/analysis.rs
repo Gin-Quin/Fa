@@ -1163,6 +1163,20 @@ pub struct ReactivePlace {
 	pub steps: Vec<ReactiveStep>,
 }
 
+impl ReactivePlace {
+	/// The places a read of this one depends on: itself, and the length or
+	/// size of each collection it indexes (whether the element exists).
+	pub fn read_places(&self) -> impl Iterator<Item = ReactivePlace> + '_ {
+		let lengths = self.steps.iter().enumerate().filter_map(|(at, step)| {
+			matches!(step, ReactiveStep::Index(_)).then(|| ReactivePlace {
+				root: self.root,
+				steps: [&self.steps[..at], &[ReactiveStep::Length]].concat(),
+			})
+		});
+		std::iter::once(self.clone()).chain(lengths)
+	}
+}
+
 /// The root source of a [`ReactivePlace`].
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum ReactiveRoot {

@@ -1,0 +1,29 @@
+-- A read of an element that fails depends on the length too: a push
+-- computes the `derived` values again and runs the `watch` block again;
+-- a negative index and a field of an element follow the length, a map
+-- entry that fails is read again when it is set.
+type Person = {
+	name: String
+}
+state names: Array<String> = []
+state people: Array<Person> = []
+state ages: Map<String, Integer> = []
+derived first: String? = names[0] catch _ => none
+derived last: String = names[-1] catch _ => "nobody"
+derived firstPerson: String = people[0].name catch _ => "nobody"
+derived ana: Integer = ages["Ana"] catch _ => -1
+watch {
+	console.log("watch: {names[0] catch _ => "empty"}")
+}
+console.log("{first ?? "none"} {last} {firstPerson} {ana}")
+names.push("again")
+console.log("{first ?? "none"} {last}")
+names.push("more")
+people.push({ name = "Bao" })
+ages["Ana"] = 3
+console.log("{first ?? "none"} {last} {firstPerson} {ana}")
+-- prints: watch: empty
+-- prints: none nobody nobody -1
+-- prints: again again
+-- prints: again more Bao 3
+-- prints: watch: again

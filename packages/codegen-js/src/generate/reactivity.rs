@@ -222,12 +222,19 @@ impl Generator<'_> {
 		let Some(place) = self.analysis.reactive_reads.get(&n).cloned() else {
 			return value;
 		};
-		let Some(source) = self.place_source(&place) else {
+		let sources: Vec<String> = place
+			.read_places()
+			.filter_map(|place| self.place_source(&place))
+			.collect();
+		if sources.is_empty() {
 			return value;
-		};
+		}
 		let helper = self.helper("faTrack");
-		Expr::primary(format!("({helper}({source}), {})", value.at(Prec::Assign)))
-			.with_purity(false, false)
+		let tracks: String = sources
+			.iter()
+			.map(|source| format!("{helper}({source}), "))
+			.collect();
+		Expr::primary(format!("({tracks}{})", value.at(Prec::Assign))).with_purity(false, false)
 	}
 
 	/// A read of a `derived` value: `faRead(node)`.

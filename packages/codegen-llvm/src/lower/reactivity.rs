@@ -379,8 +379,10 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let Some(place) = self.analysis.reactive_reads.get(&read).cloned() else {
 			return Ok(());
 		};
-		if let Some(source) = self.place_source(&place)? {
-			self.call_runtime("fa_track", &[source.into()])?;
+		for place in place.read_places() {
+			if let Some(source) = self.place_source(&place)? {
+				self.call_runtime("fa_track", &[source.into()])?;
+			}
 		}
 		Ok(())
 	}

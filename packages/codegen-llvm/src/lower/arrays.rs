@@ -1957,6 +1957,11 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				self.load(total)
 			}
 			("Array#includes" | "Array#indexOf", [searched]) => {
+				// among the items of a union, a plain value is boxed once
+				let searched = match item {
+					Repr::Union => self.convert(*searched, item, arguments[0].index())?,
+					_ => *searched,
+				};
 				let found = self.alloca(Repr::Int(IntRepr::I64), "index")?;
 				self.builder
 					.build_store(found.pointer, i64.const_all_ones())?;
@@ -1964,7 +1969,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				let end = self.append_block("end_index_of");
 				self.for_each_index(length, |this, index| {
 					let value = this.load_item(array, item, index)?;
-					let equal = this.values_equal_any(value, *searched, arguments[0])?;
+					let equal = this.values_equal_any(value, searched, arguments[0])?;
 					let hit = this.append_block("index_found");
 					let next = this.append_block("index_next");
 					this.builder.build_conditional_branch(equal, hit, next)?;

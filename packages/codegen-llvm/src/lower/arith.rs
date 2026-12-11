@@ -958,7 +958,10 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		};
 		let (left, right) = (expand(left)?, expand(right)?);
 		let float = |repr: Repr| matches!(repr, Repr::F64 | Repr::F32 | Repr::Percentage);
+		let union = |repr: Repr| matches!(repr, Repr::Union | Repr::InlineUnion(_));
 		Ok(match (left.repr, right.repr) {
+			// `a == union`: the union on the left, where `compare` looks
+			(a, b) if !union(a) && union(b) => (right, left),
 			(Repr::Int(a), Repr::Int(b)) => {
 				let common = Repr::Int(a.common(b));
 				(
@@ -1373,8 +1376,11 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			};
 			return Ok(Val::new(Repr::Bool, result));
 		}
-		let float = matches!(a.repr, Repr::F64 | Repr::F32 | Repr::Percentage);
-		let equal = self.compare(a, b, None, left)?;
+		let union = |repr: Repr| matches!(repr, Repr::Union | Repr::InlineUnion(_));
+		let float = matches!(a.repr, Repr::F64 | Repr::F32 | Repr::Percentage) && !union(b.repr);
+		// a plain operand compared with a union is boxed as the member recorded at it
+		let boxed = if union(a.repr) { right } else { left };
+		let equal = self.compare(a, b, None, boxed)?;
 		let result = if !negated {
 			equal
 		} else if float {

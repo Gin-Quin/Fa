@@ -85,6 +85,7 @@ fn fixtures_print_the_same_at_both_levels() {
 		// function value, a temporary task lent, a task a built-in stores
 		"../cli/tests/programs/argument-owner-record.foreign.fa",
 		"../cli/tests/programs/argument-owner-record-tasks.fa",
+		"../cli/tests/programs/argument-owner-record-receiver.foreign.fa",
 		// a task local or holder given up on some paths only, cancelled on the others
 		"../cli/tests/programs/js-task-one-path-move.fa",
 		// the temporaries of a `while let` head when the loop ends at `none`

@@ -1290,8 +1290,8 @@ impl Generator<'_> {
 			.map(|(position, param)| (position, param.ty))
 			.unzip();
 		let parameter = parameter.unwrap_or(ty);
-		if (argument.zip(self.tasks.detached_call))
-			.is_some_and(|(argument, call)| self.owns_argument(call, argument))
+		if (position.zip(self.tasks.detached_call))
+			.is_some_and(|(position, call)| self.analysis.owns_argument(call, position))
 		{
 			return value;
 		}

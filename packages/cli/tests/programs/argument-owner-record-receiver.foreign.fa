@@ -1,0 +1,26 @@
+-- design/decisions.md, "argument-owner-record (implementation)": a method's
+-- `self` is never owned (the call's record), so a detached start of a
+-- method on a local destroys its receiver when the task ends, every engine
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+}
+type Holder = {
+	value: Integer
+	held: Task<Integer> | Resource
+	async function show = (self): Integer => {
+		console.log("show", self.value)
+		self.value
+	}
+}
+async function detached = () => {
+	let second = Holder { value = 2, held = Resource { value = 2 } }
+	start second.show()
+	console.log("detached end")
+}
+await detached()
+console.log("end")
+-- prints: detached end
+-- prints: end
+-- prints: show 2
+-- prints: drop 2

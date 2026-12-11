@@ -27602,7 +27602,7 @@ define hidden void @fa_observer_changed(ptr nocapture noundef writeonly %0, i32 
 ; Function Attrs: nounwind optsize
 define hidden void @fa_reactive_drop(ptr noundef %0) local_unnamed_addr #17 {
   %2 = icmp eq ptr %0, null
-  br i1 %2, label %109, label %3
+  br i1 %2, label %132, label %3
 
 3:                                                ; preds = %1
   %4 = load i64, ptr %0, align 8, !tbaa !354
@@ -27768,16 +27768,52 @@ define hidden void @fa_reactive_drop(ptr noundef %0) local_unnamed_addr #17 {
 
 106:                                              ; preds = %104, %104
   tail call void @fa_free(ptr noundef nonnull %0, i32 noundef 72, i32 noundef 8) #77
-  br label %109
+  br label %132
 
 107:                                              ; preds = %104
   tail call fastcc void @unsubscribe(ptr noundef nonnull %0) #75
   %108 = getelementptr inbounds %struct.FaObserver, ptr %0, i32 0, i32 18
   store i32 1, ptr %108, align 4, !tbaa !356
-  tail call fastcc void @let_go(ptr noundef nonnull %0) #75
-  br label %109
+  %109 = getelementptr inbounds %struct.FaObserver, ptr %0, i32 0, i32 14
+  %110 = load i32, ptr %109, align 4, !tbaa !393
+  %111 = load i64, ptr @reactive_pending_count, align 8
+  %112 = icmp ne i32 %110, 0
+  %113 = icmp sgt i64 %111, 0
+  %114 = select i1 %112, i1 %113, i1 false
+  br i1 %114, label %115, label %117
 
-109:                                              ; preds = %106, %107, %1
+115:                                              ; preds = %107
+  %116 = load ptr, ptr @reactive_pending, align 4, !tbaa !8
+  br label %118
+
+117:                                              ; preds = %129, %124, %107
+  tail call fastcc void @let_go(ptr noundef nonnull %0) #75
+  br label %132
+
+118:                                              ; preds = %115, %129
+  %119 = phi i64 [ 0, %115 ], [ %130, %129 ]
+  %120 = trunc i64 %119 to i32
+  %121 = getelementptr inbounds ptr, ptr %116, i32 %120
+  %122 = load ptr, ptr %121, align 4, !tbaa !8
+  %123 = icmp eq ptr %122, %0
+  br i1 %123, label %124, label %129
+
+124:                                              ; preds = %118
+  %125 = add nsw i64 %111, -1
+  store i64 %125, ptr @reactive_pending_count, align 8, !tbaa !67
+  %126 = trunc i64 %125 to i32
+  %127 = getelementptr inbounds ptr, ptr %116, i32 %126
+  %128 = load ptr, ptr %127, align 4, !tbaa !8
+  store ptr %128, ptr %121, align 4, !tbaa !8
+  store i32 0, ptr %109, align 4, !tbaa !393
+  br label %117
+
+129:                                              ; preds = %118
+  %130 = add nuw nsw i64 %119, 1
+  %131 = icmp slt i64 %130, %111
+  br i1 %131, label %118, label %117, !llvm.loop !401
+
+132:                                              ; preds = %106, %117, %1
   ret void
 }
 
@@ -27785,109 +27821,83 @@ define hidden void @fa_reactive_drop(ptr noundef %0) local_unnamed_addr #17 {
 define hidden void @fa_reactive_release() local_unnamed_addr #17 {
   %1 = load i64, ptr @reactive_made_count, align 8, !tbaa !67
   %2 = icmp sgt i64 %1, 0
-  br i1 %2, label %3, label %5
+  br i1 %2, label %3, label %27
 
 3:                                                ; preds = %0
   %4 = load ptr, ptr @reactive_made, align 4, !tbaa !8
-  br label %8
+  br label %6
 
-5:                                                ; preds = %17, %0
-  %6 = load i64, ptr @reactive_pending_count, align 8, !tbaa !67
-  %7 = icmp sgt i64 %6, 0
-  br i1 %7, label %25, label %22
+5:                                                ; preds = %15
+  br i1 %2, label %18, label %27
 
-8:                                                ; preds = %3, %17
-  %9 = phi i64 [ 0, %3 ], [ %18, %17 ]
-  %10 = trunc i64 %9 to i32
-  %11 = getelementptr inbounds ptr, ptr %4, i32 %10
-  %12 = load ptr, ptr %11, align 4, !tbaa !8
-  %13 = load i64, ptr %12, align 8, !tbaa !354
-  %14 = icmp eq i64 %13, 2
-  br i1 %14, label %15, label %17
+6:                                                ; preds = %3, %15
+  %7 = phi i64 [ 0, %3 ], [ %16, %15 ]
+  %8 = trunc i64 %7 to i32
+  %9 = getelementptr inbounds ptr, ptr %4, i32 %8
+  %10 = load ptr, ptr %9, align 4, !tbaa !8
+  %11 = load i64, ptr %10, align 8, !tbaa !354
+  %12 = icmp eq i64 %11, 2
+  br i1 %12, label %13, label %15
 
-15:                                               ; preds = %8
-  %16 = getelementptr inbounds %struct.FaObserver, ptr %12, i32 0, i32 15
-  store i32 1, ptr %16, align 8, !tbaa !387
-  br label %17
+13:                                               ; preds = %6
+  %14 = getelementptr inbounds %struct.FaObserver, ptr %10, i32 0, i32 15
+  store i32 1, ptr %14, align 8, !tbaa !387
+  br label %15
 
-17:                                               ; preds = %8, %15
-  %18 = add nuw nsw i64 %9, 1
-  %19 = icmp eq i64 %18, %1
-  br i1 %19, label %5, label %8, !llvm.loop !401
+15:                                               ; preds = %6, %13
+  %16 = add nuw nsw i64 %7, 1
+  %17 = icmp eq i64 %16, %1
+  br i1 %17, label %5, label %6, !llvm.loop !402
 
-20:                                               ; preds = %25
-  %21 = load i64, ptr @reactive_made_count, align 8, !tbaa !67
-  br label %22
+18:                                               ; preds = %5, %18
+  %19 = phi i64 [ %25, %18 ], [ %1, %5 ]
+  %20 = load ptr, ptr @reactive_made, align 4, !tbaa !8
+  %21 = trunc i64 %19 to i32
+  %22 = getelementptr ptr, ptr %20, i32 %21
+  %23 = getelementptr ptr, ptr %22, i32 -1
+  %24 = load ptr, ptr %23, align 4, !tbaa !8
+  tail call void @fa_reactive_drop(ptr noundef %24) #75
+  %25 = load i64, ptr @reactive_made_count, align 8, !tbaa !67
+  %26 = icmp sgt i64 %25, 0
+  br i1 %26, label %18, label %27, !llvm.loop !403
 
-22:                                               ; preds = %20, %5
-  %23 = phi i64 [ %21, %20 ], [ %1, %5 ]
-  store i64 0, ptr @reactive_pending_count, align 8, !tbaa !67
-  %24 = icmp sgt i64 %23, 0
-  br i1 %24, label %35, label %44
+27:                                               ; preds = %18, %0, %5
+  %28 = load i64, ptr @reactive_made_capacity, align 8, !tbaa !67
+  %29 = icmp sgt i64 %28, 0
+  br i1 %29, label %30, label %34
 
-25:                                               ; preds = %5, %25
-  %26 = phi i64 [ %32, %25 ], [ 0, %5 ]
-  %27 = load ptr, ptr @reactive_pending, align 4, !tbaa !8
-  %28 = trunc i64 %26 to i32
-  %29 = getelementptr inbounds ptr, ptr %27, i32 %28
-  %30 = load ptr, ptr %29, align 4, !tbaa !8
-  %31 = getelementptr inbounds %struct.FaObserver, ptr %30, i32 0, i32 14
-  store i32 0, ptr %31, align 4, !tbaa !393
-  tail call fastcc void @let_go(ptr noundef %30) #75
-  %32 = add nuw nsw i64 %26, 1
-  %33 = load i64, ptr @reactive_pending_count, align 8, !tbaa !67
-  %34 = icmp slt i64 %32, %33
-  br i1 %34, label %25, label %20, !llvm.loop !402
+30:                                               ; preds = %27
+  %31 = load ptr, ptr @reactive_made, align 4, !tbaa !8
+  %32 = trunc i64 %28 to i32
+  %33 = shl i32 %32, 2
+  tail call void @fa_free(ptr noundef %31, i32 noundef %33, i32 noundef 4) #77
+  br label %34
 
-35:                                               ; preds = %22, %35
-  %36 = phi i64 [ %42, %35 ], [ %23, %22 ]
-  %37 = load ptr, ptr @reactive_made, align 4, !tbaa !8
-  %38 = trunc i64 %36 to i32
-  %39 = getelementptr ptr, ptr %37, i32 %38
-  %40 = getelementptr ptr, ptr %39, i32 -1
-  %41 = load ptr, ptr %40, align 4, !tbaa !8
-  tail call void @fa_reactive_drop(ptr noundef %41) #75
-  %42 = load i64, ptr @reactive_made_count, align 8, !tbaa !67
+34:                                               ; preds = %27, %30
+  %35 = load i64, ptr @reactive_pending_capacity, align 8, !tbaa !67
+  %36 = icmp sgt i64 %35, 0
+  br i1 %36, label %37, label %41
+
+37:                                               ; preds = %34
+  %38 = load ptr, ptr @reactive_pending, align 4, !tbaa !8
+  %39 = trunc i64 %35 to i32
+  %40 = shl i32 %39, 2
+  tail call void @fa_free(ptr noundef %38, i32 noundef %40, i32 noundef 4) #77
+  br label %41
+
+41:                                               ; preds = %34, %37
+  %42 = load i64, ptr @field_source_capacity, align 8, !tbaa !67
   %43 = icmp sgt i64 %42, 0
-  br i1 %43, label %35, label %44, !llvm.loop !403
+  br i1 %43, label %44, label %48
 
-44:                                               ; preds = %35, %22
-  %45 = load i64, ptr @reactive_made_capacity, align 8, !tbaa !67
-  %46 = icmp sgt i64 %45, 0
-  br i1 %46, label %47, label %51
+44:                                               ; preds = %41
+  %45 = load ptr, ptr @field_sources, align 4, !tbaa !8
+  %46 = trunc i64 %42 to i32
+  %47 = mul i32 %46, 24
+  tail call void @fa_free(ptr noundef %45, i32 noundef %47, i32 noundef 4) #77
+  br label %48
 
-47:                                               ; preds = %44
-  %48 = load ptr, ptr @reactive_made, align 4, !tbaa !8
-  %49 = trunc i64 %45 to i32
-  %50 = shl i32 %49, 2
-  tail call void @fa_free(ptr noundef %48, i32 noundef %50, i32 noundef 4) #77
-  br label %51
-
-51:                                               ; preds = %44, %47
-  %52 = load i64, ptr @reactive_pending_capacity, align 8, !tbaa !67
-  %53 = icmp sgt i64 %52, 0
-  br i1 %53, label %54, label %58
-
-54:                                               ; preds = %51
-  %55 = load ptr, ptr @reactive_pending, align 4, !tbaa !8
-  %56 = trunc i64 %52 to i32
-  %57 = shl i32 %56, 2
-  tail call void @fa_free(ptr noundef %55, i32 noundef %57, i32 noundef 4) #77
-  br label %58
-
-58:                                               ; preds = %51, %54
-  %59 = load i64, ptr @field_source_capacity, align 8, !tbaa !67
-  %60 = icmp sgt i64 %59, 0
-  br i1 %60, label %61, label %65
-
-61:                                               ; preds = %58
-  %62 = load ptr, ptr @field_sources, align 4, !tbaa !8
-  %63 = trunc i64 %59 to i32
-  %64 = mul i32 %63, 24
-  tail call void @fa_free(ptr noundef %62, i32 noundef %64, i32 noundef 4) #77
-  br label %65
-
-65:                                               ; preds = %58, %61
+48:                                               ; preds = %41, %44
   store i64 0, ptr @field_source_capacity, align 8, !tbaa !67
   store i64 0, ptr @reactive_pending_capacity, align 8, !tbaa !67
   store i64 0, ptr @reactive_made_capacity, align 8, !tbaa !67

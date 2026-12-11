@@ -7860,6 +7860,14 @@ FA_EXPORT void fa_reactive_drop(FaSource *source) {
 	}
 	unsubscribe(node);
 	node->dropped = 1;
+	// a pending block leaves the list (one in the flush's batch stays)
+	for (int64_t index = 0; node->pending && index < reactive_pending_count; index += 1) {
+		if (reactive_pending[index] == node) {
+			reactive_pending_count -= 1;
+			reactive_pending[index] = reactive_pending[reactive_pending_count];
+			node->pending = 0;
+		}
+	}
 	let_go(node);
 }
 
@@ -7871,11 +7879,6 @@ FA_EXPORT void fa_reactive_release(void) {
 			((FaObserver *)reactive_made[index])->disposed = 1;
 		}
 	}
-	for (int64_t index = 0; index < reactive_pending_count; index += 1) {
-		reactive_pending[index]->pending = 0;
-		let_go(reactive_pending[index]);
-	}
-	reactive_pending_count = 0;
 	while (reactive_made_count > 0) {
 		fa_reactive_drop(reactive_made[reactive_made_count - 1]);
 	}

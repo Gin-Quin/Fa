@@ -24,6 +24,7 @@ mod with_llvm {
 	use fa_codegen_llvm::{OptLevel, Options, Target, compile_file, run};
 
 	use super::long_turns::stderr_is_expected;
+	use crate::package_paths::from_package;
 	use crate::workers;
 
 	fn directory() -> PathBuf {
@@ -268,7 +269,7 @@ mod with_llvm {
 			..Options::default()
 		};
 		let output = path.with_extension(format!("{}-O{level}", target.name()));
-		let compiled = compile_file(&path, target, &options, &output);
+		let compiled = compile_file(&from_package(&path), target, &options, &output);
 		// The target's documented libc-free boundary (decisions.md, LLVM M1).
 		// Check its precise refusal; do not silently skip a failed compilation.
 		if target == Target::NativeFreestanding

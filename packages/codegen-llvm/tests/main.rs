@@ -28,3 +28,7 @@ mod unique_sections;
 // One limit of the compilations at once for the whole process.
 #[path = "../../analyzer/tests/support/workers.rs"]
 mod workers;
+
+#[cfg(fa_llvm)]
+#[path = "../../analyzer/tests/support/package_paths.rs"]
+mod package_paths;

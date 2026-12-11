@@ -520,7 +520,11 @@ types and must not be replaced by fact-name equality.
   emulated thread-local variables in the key). The key costs about 4% of a miss, nearly all
   in writing the bitcode: hashing the module's functions directly would be cheaper. The
   freestanding refusals (about 64 compilations of `tests/programs.rs`) are optimized on every
-  run: a negative entry would skip them.
+  run: a negative entry would skip them. The string differential's corpus is written under
+  `target/tmp/strings-differential-<process id>/`, so its modules that name their file (a
+  run-time stop) never hit the cache, even since the harnesses name files from the package
+  (shared-cache-paths, 2026-12-11): a scratch name without the process id would share them, if
+  two concurrent runs and the removal on success allow it.
 - **Wide asynchronous aggregate compilation.** Profile optimized compilation of
   `packages/cli/tests/programs/inline-array-second-wide-async.fa`. Its native and
   freestanding executions and leak checks pass within the 512 MiB compiler

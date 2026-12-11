@@ -722,7 +722,9 @@ pub(super) fn engines(
 		let artifact = match fa_codegen_llvm::compile(
 			&session,
 			file,
-			&path.display().to_string(),
+			&crate::package_paths::from_package(path)
+				.display()
+				.to_string(),
 			target,
 			&options,
 			&scratch.join(format!("{index}-{name}")),

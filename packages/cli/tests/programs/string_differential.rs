@@ -195,7 +195,12 @@ fn run_shard(index: usize, program: &Path, scratch: &Path, full: bool) -> Vec<St
 				let destination = scratch.join(format!("{index}-{}-{opt_level:?}", target.name()));
 				let compiled = limited(|| {
 					std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-						fa_codegen_llvm::compile_file(program, target, &options, &destination)
+						fa_codegen_llvm::compile_file(
+							&crate::package_paths::from_package(program),
+							target,
+							&options,
+							&destination,
+						)
 					}))
 				});
 				let artifact = match compiled {

@@ -1,3 +1,4 @@
+-- refused: MEM002
 -- a resource given to a union parameter that also holds a task, the
 -- resource member first or last; the caller keeps its resource, destroyed once
 type Resource = {

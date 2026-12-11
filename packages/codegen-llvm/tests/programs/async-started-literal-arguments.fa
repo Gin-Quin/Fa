@@ -1,0 +1,95 @@
+-- A literal given to a kept started call lives in the program, natively: the
+-- task the started function hands back reads it (or the started function's
+-- own copy) after its starter returned, and tasks started from one frame
+-- don't share a slot (native-static-arguments).
+type Point = { x: Integer, y: Integer }
+
+async function count = (label: String): Integer => label.length
+
+async function pass = (label: String): Task<Integer> => {
+	await Task.yield()
+	console.log("pass {label}")
+	start count("cc")
+}
+
+async function fill = (): Task<Task<Integer>> => start pass("b")
+
+-- every literal form, each parameter forwarded to the task handed back
+async function describe = (
+	label: String?,
+	extra: Integer?,
+	point: Point,
+	flag: Boolean?,
+	plain: String,
+	ratio: Float?,
+): String => "{label ?? "none"} {extra ?? -1} {point.x} {point.y} {flag ?? false} {plain} {(ratio ?? 0.5) > 1.0}"
+
+async function forward = (
+	label: String?,
+	extra: Integer?,
+	point: Point,
+	flag: Boolean?,
+	plain: String,
+	ratio: Float?,
+): Task<String> => {
+	await Task.yield()
+	start describe(label, extra, point, flag, plain, ratio)
+}
+
+async function forms = (): Task<Task<String>> =>
+	start forward("bbb", -5, Point { x = 1, y = 2 }, none, "plain", 1.5)
+
+-- three tasks started from one frame, each reading its own literal
+async function measure = (_point: Point, label: String): Task<Integer> => {
+	await Task.yield()
+	start count(label)
+}
+
+async function three = (): Array<Task<Task<Integer>>> => {
+	mutable tasks: Array<Task<Task<Integer>>> = []
+	for index in 0..3 {
+		tasks.push(start measure(Point { x = 3, y = 10 }, "ddd"))
+	}
+	tasks
+}
+
+-- a callee taking a task, from a function that isn't asynchronous
+async function named = (task: Task<Integer>?, label: String): Integer => {
+	await Task.yield()
+	if task is none {
+		console.log("no task")
+	}
+	label.length
+}
+
+function given = (): Task<Integer> => start named(none, "eeee")
+
+let seed = 7
+let outer = await fill()
+let first = ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa{seed}", "cccccccccccccccc{seed}"]
+let inner = await outer
+console.log("taken {await inner catch _error => -1} {first.length}")
+
+let handed = await forms()
+let second = ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa{seed}", "cccccccccccccccc{seed}"]
+let described = await handed
+console.log("forms {await described catch _error => "cancelled"} {second.length}")
+
+mutable started = await three()
+let third = ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa{seed}", "cccccccccccccccc{seed}"]
+mutable total = 0
+while let task = started.pop() {
+	let measured = await task catch _error => continue
+	total += await measured catch _error => -100
+}
+console.log("three {total} {third.length}")
+
+let named_task = given()
+let fourth = ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa{seed}", "cccccccccccccccc{seed}"]
+console.log("named {await named_task} {fourth.length}")
+-- prints: pass b
+-- prints: taken 2 2
+-- prints: forms bbb -5 1 2 false plain true 2
+-- prints: three 9 2
+-- prints: no task
+-- prints: named 4 2

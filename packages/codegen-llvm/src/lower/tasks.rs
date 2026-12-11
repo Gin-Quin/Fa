@@ -111,6 +111,9 @@ pub(crate) struct Tasks<'ctx> {
 	call_modes: FxHashMap<NodeId, CallMode>,
 	/// The started calls that lent a value or a view (`MODE_VIEWS`).
 	pub(crate) views: rustc_hash::FxHashSet<NodeId>,
+	/// By kept started call: its callee may hand back a task reading its
+	/// parameters (`may_hand_back_task`), so it doesn't copy what it is lent.
+	pub(crate) hands_back: FxHashMap<NodeId, bool>,
 	/// The `Task.all`, `Task.any` and `Task.settled` coroutines made.
 	joins: FxHashMap<String, FunctionValue<'ctx>>,
 	/// The destroy functions of finished blocks, by result shape.

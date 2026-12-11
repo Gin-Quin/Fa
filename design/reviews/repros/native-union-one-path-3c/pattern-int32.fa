@@ -1,0 +1,7 @@
+-- natively, a literal pattern compared with an `Int32` member of a union never matches (prints `other other`; Bun `five other`)
+function small = (value: Int32 | String): String => when value is {
+	5 => "five"
+	else => "other"
+}
+let five: Int32 = 5
+console.log(small(five), small("5"))

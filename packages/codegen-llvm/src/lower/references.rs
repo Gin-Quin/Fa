@@ -614,9 +614,11 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				None => self.receiver(call)?,
 			};
 			let value = if borrowed {
-				let value = self.convert(value, repr, call.index())?;
-				self.lend_converted(call, value);
-				value
+				// lent from its starter's frame: a kept task copies it (`MODE_VIEWS`)
+				if self.is_started_call(call) && !self.is_detached_start(call) {
+					self.tasks.views.insert(call);
+				}
+				self.convert(value, repr, call.index())?
 			} else {
 				self.owned_as(value, repr, node)?
 			};

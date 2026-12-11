@@ -87,9 +87,10 @@ pub(super) const MODE_OWNS: u64 = 2;
 pub(super) const MODE_STARTED: u64 = 4;
 /// A task awaited at once (A15) that is not a direct call: its end flushes.
 const MODE_TASK: u64 = 8;
-/// A started task lent a view its starter converted (`argument_place`), or
-/// a function value converted for it (`lend_converted`): it copies the
-/// parameters it reads before its first turn (`initial_suspend`).
+/// A started task lent a value or a converted view from its starter's frame
+/// (`argument_place`), or a function value converted for it
+/// (`lend_converted`): it copies the parameters it reads before its first
+/// turn (`initial_suspend`).
 const MODE_VIEWS: u64 = 16;
 
 /// The async state of a lowering.
@@ -108,7 +109,7 @@ pub(crate) struct Tasks<'ctx> {
 	lowering: Option<AsyncInstance<'ctx>>,
 	/// The calls to lower as awaited or started calls.
 	call_modes: FxHashMap<NodeId, CallMode>,
-	/// The started calls that lent a view (`MODE_VIEWS`).
+	/// The started calls that lent a value or a view (`MODE_VIEWS`).
 	pub(crate) views: rustc_hash::FxHashSet<NodeId>,
 	/// The `Task.all`, `Task.any` and `Task.settled` coroutines made.
 	joins: FxHashMap<String, FunctionValue<'ctx>>,

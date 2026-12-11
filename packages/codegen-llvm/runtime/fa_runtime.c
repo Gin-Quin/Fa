@@ -7010,8 +7010,9 @@ static void **side_of(void *element, int64_t offset) {
 
 /// Notifies the source of the relation side at `offset` of `object` if
 /// something read it: a child of the object's source, which the object
-/// holds at `source` (reactivity, below), 0 when the sides are not reactive.
-static void notify_side(void *object, int64_t offset, int64_t source);
+/// holds at `source_offset` (reactivity, below), 0 when the sides are not
+/// reactive.
+static void notify_side(void *object, int64_t offset, int64_t source_offset);
 
 /// `holder.direct = target` (null: `none`): the two-sided update of a
 /// one-to-many relation (`many`: the reverse sides are sets), of a
@@ -7383,6 +7384,18 @@ FA_EXPORT FaSource *fa_source_new(void) {
 	return source;
 }
 
+/// The child of `source` of `kind` at `key` if something read it, else
+/// null: never creates one.
+static FaSource *existing_child(FaSource *source, int64_t kind, int64_t key) {
+	for (int64_t index = 0; source != 0 && index < source->child_count; index += 1) {
+		FaChild *child = &source->children[index];
+		if (child->kind == kind && child->key == key) {
+			return child->source;
+		}
+	}
+	return 0;
+}
+
 /// The child of a source (`kind` 0: the length or size, 1: a field by
 /// `key`, 2: an element or entry by `key`, 3: the element at the position
 /// `key`, or the end of the array (child kind 3) when it is negative, 4: a
@@ -7397,15 +7410,10 @@ FA_EXPORT FaSource *fa_source_child(FaSource *source, int64_t kind, int64_t key)
 		kind = key < 0 ? 3 : 2;
 		key = key < 0 ? 0 : key;
 	}
-	for (int64_t index = 0; index < source->child_count; index += 1) {
-		FaChild *child = &source->children[index];
-		if (child->kind == kind && child->key == key) {
-			return child->source;
-		}
-	}
+	FaSource *found = existing_child(source, kind, key);
 	// a list source owns no child: a plain argument has none
-	if (source->kind == 3) {
-		return 0;
+	if (found != 0 || source->kind == 3) {
+		return found;
 	}
 	FaSource *child = fa_alloc(sizeof(FaSource), sizeof(int64_t));
 	source_init(child, source);
@@ -7433,13 +7441,7 @@ FA_EXPORT void fa_source_adopt(FaSource *list, int64_t key, FaSource *child) {
 /// The source of the element at `key` if something read it (an element a
 /// `push` created), else null: never creates one.
 FA_EXPORT FaSource *fa_source_item(FaSource *source, int64_t key) {
-	for (int64_t index = 0; source != 0 && index < source->child_count; index += 1) {
-		FaChild *child = &source->children[index];
-		if (child->kind == 2 && child->key == key) {
-			return child->source;
-		}
-	}
-	return 0;
+	return existing_child(source, 2, key);
 }
 
 /// The source of the object whose hidden last field is at `place`, made on
@@ -7457,13 +7459,9 @@ FA_EXPORT FaSource *fa_object_source(FaSource **place, int32_t given) {
 
 FA_EXPORT void fa_notify(FaSource *source);
 
-static void notify_side(void *object, int64_t offset, int64_t source) {
-	FaSource *made = source != 0 && object != 0 ? *(FaSource **)side_of(object, source) : 0;
-	for (int64_t index = 0; made != 0 && index < made->child_count; index += 1) {
-		if (made->children[index].kind == 4 && made->children[index].key == offset) {
-			fa_notify(made->children[index].source);
-			return;
-		}
+static void notify_side(void *object, int64_t offset, int64_t source_offset) {
+	if (source_offset != 0 && object != 0) {
+		fa_notify(existing_child(*(FaSource **)side_of(object, source_offset), 4, offset));
 	}
 }
 

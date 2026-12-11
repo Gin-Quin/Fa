@@ -1,0 +1,19 @@
+-- Natively, a derived value over `map` whose callback reads a relation side doesn't run again when the side changes (Bun does); `find` does
+type Town = {
+	people: Pool<Person> = []
+	type Person = {
+		name: String
+		bestFriend: (Person in people)?
+		bestFriendOf: Pool<people->bestFriend>
+	}
+}
+state town: Town = {}
+use ana = town.people.add({ name = "Ana" })
+use bao = town.people.add({ name = "Bao" })
+derived mapped = town.people.map((person) => "{person.bestFriendOf.size}").join(",")
+derived found = town.people.find((person) => person.bestFriendOf.size > 0)?.name ?? "nobody"
+console.log("{mapped} {found}")
+bao.bestFriend = ana
+console.log("{mapped} {found}")
+-- prints: 0,0 nobody
+-- prints: 1,0 Ana

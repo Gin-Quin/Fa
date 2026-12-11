@@ -1200,22 +1200,13 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		self.table_lookup("fa_table_find", pointer, table, key, node)
 	}
 
-	/// The node of the key a table is entered with at `node`, where the
-	/// analyzer records the union member it is stored as: the index of
-	/// `map[key]`, the first argument of a method (`get`, `includes`,
-	/// `delete`, `getOrInsert`), else `node`.
+	/// The node of a key, where its union member is recorded: the index of
+	/// `map[key]`, a method's first argument.
 	fn key_node(&self, node: NodeId) -> NodeId {
 		match self.view(node) {
 			View::Index { index, .. } => index,
-			_ => self
-				.analysis
-				.call(node)
-				.and_then(|info| {
-					info.arguments.iter().find_map(|argument| match argument {
-						Argument::Given(key) => Some(*key),
-						_ => None,
-					})
-				})
+			_ => (self.analysis.call(node))
+				.and_then(|info| Self::given_arguments(info).first().copied())
 				.unwrap_or(node),
 		}
 	}

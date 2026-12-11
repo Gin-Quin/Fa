@@ -61,7 +61,7 @@ function inspect(text, i, replacement) {
 		const error = faCaught($e);
 		$t17 = 0;
 	}
-	console.log($t17);
+	console.log(String($t17));
 	for (const point of text) {
 		console.log(point);
 	}
@@ -97,7 +97,7 @@ function scan(text) {
 		} else {
 			$t1 = 3;
 		}
-		console.log(faFormat($t1));
+		console.log(String($t1));
 	}
 }
 

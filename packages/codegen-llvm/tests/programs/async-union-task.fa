@@ -1,7 +1,8 @@
 -- a task in an anonymous union: boxed as its member, awaited through it,
 -- given to a parameter that owns it (plain, started, through a function
--- value), and cancelled when the union holding it is dropped (`computed 7`
--- never prints)
+-- value), cancelled when the union holding it is dropped (`computed 7`
+-- never prints); a union without a task given to one that owns a task is
+-- copied, the caller's kept
 async function compute = (value: Integer): Integer => {
 	await Task.yield()
 	console.log("computed", value)
@@ -15,6 +16,8 @@ async function dropped = (): Void => {
 }
 async function through = (reader: async (value: Task<Integer> | Integer) => Integer): Void =>
 	console.log(await reader(3))
+async function wide = (value: Task<Integer> | Integer | String): String =>
+	if value is String { "string " + value } else { "other" }
 let mine = start compute(4)
 console.log(await read(mine), await read(5))
 let given = start compute(5)
@@ -24,6 +27,11 @@ let held: Task<Integer> | Integer = start compute(6)
 console.log(held is Integer)
 if held is Task<Integer> { console.log(await held) }
 await through(read)
+let number = 41
+let kept: Integer | String = "kept " + number.toString()
+console.log(await wide(kept), kept)
+let widen: async (value: Task<Integer> | Integer | String) => String = wide
+console.log(await widen(kept), kept)
 await dropped()
 for _ in 0..4 { await Task.yield() }
 console.log("end")
@@ -35,5 +43,7 @@ console.log("end")
 -- prints: computed 6
 -- prints: 12
 -- prints: 3
+-- prints: string kept 41 kept 41
+-- prints: string kept 41 kept 41
 -- prints: false
 -- prints: end

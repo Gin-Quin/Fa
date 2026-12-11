@@ -2112,7 +2112,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		operand: NodeId,
 	) -> Result<(PointerValue<'ctx>, bool), Error> {
 		let frame = value.value.expect("a task").into_pointer_value();
-		self.give_task(value, operand)?;
+		self.give_task(value, operand, false)?;
 		Ok((frame, true))
 	}
 
@@ -2120,23 +2120,29 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	/// copied): a temporary is unregistered, a place (a local, a parameter,
 	/// a field, an item) gives it up (null, which its drop skips). For an
 	/// `await`, an argument (the callee owns its task parameters), a
-	/// returned or stored value.
+	/// returned or stored value. A value without a task stays where it is,
+	/// unless the callee `owns` it.
 	pub(crate) fn give_task(
 		&mut self,
 		value: Val<'ctx>,
 		operand: NodeId,
+		owns: bool,
 	) -> Result<Val<'ctx>, Error> {
 		let mut inner = operand;
 		while let View::Group(group) = self.view(inner) {
 			inner = group;
 		}
-		// Only Task-consuming parameters transfer; a Resource (including
-		// one containing a Task) still borrows from its caller.
+		// a value without a task given to a parameter that owns one
+		// (`Integer | String` to `Task<T> | Integer | String`): moved when
+		// read for the last time, else copied; a Resource borrows
 		if !self
 			.types()
 			.consumes_parameter(self.concrete_type(self.type_of(inner)))
 		{
-			return Ok(value);
+			return Ok(match owns {
+				true => self.fresh(self.take(value, Some(operand))?),
+				false => value,
+			});
 		}
 		if !self.is_temporary(value)
 			&& self.is_place(inner)

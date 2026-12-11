@@ -211,7 +211,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 						return Ok(value);
 					}
 					// a task moves into the callee, which owns it
-					let value = self.give_task(value, *argument)?;
+					let owned = self.callee_owns_parameter(ty, position);
+					let value = self.give_task(value, *argument, owned)?;
 					arguments.push(value);
 					places.push(None);
 				}
@@ -425,7 +426,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					// started task copies the box: `initial_suspend`), or moves
 					// into the box a detached task owns
 					if consumed {
-						lowered = self.give_task(lowered, *argument)?;
+						lowered = self.give_task(lowered, *argument, true)?;
 					} else if taken && repr == Repr::Union {
 						lowered = self.fresh(self.take(lowered, Some(*argument))?);
 					} else if let Some(lent) = self.lend_box(lowered, repr, argument.index())? {

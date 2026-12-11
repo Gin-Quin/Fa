@@ -171,10 +171,7 @@ fn decorate(
 				return;
 			};
 			let properties = Arc::make_mut(properties);
-			let order = types
-				.field_order(ty)
-				.or_else(|| analysis.inline_field_orders.get(&ty).map(Vec::as_slice))
-				.unwrap_or_default();
+			let order = analysis.field_order(types, ty).unwrap_or_default();
 			properties.sort_by_key(|property| match property {
 				Value::Object(object) => object
 					.get("name")

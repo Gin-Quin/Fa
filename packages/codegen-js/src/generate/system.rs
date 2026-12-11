@@ -296,16 +296,9 @@ impl Generator<'_> {
 					.map(|field| (self.types.syms.resolve(field.name).to_string(), field.ty))
 					.collect();
 				// the declaration order, when the type is declared
-				// (an object written inline as a member's data: as written)
 				let order: Vec<String> = self
-					.types
-					.field_order(ty)
-					.or_else(|| {
-						self.analysis
-							.inline_field_orders
-							.get(&ty)
-							.map(Vec::as_slice)
-					})
+					.analysis
+					.field_order(self.types, ty)
 					.map(|names| {
 						names
 							.iter()

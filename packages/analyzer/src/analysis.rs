@@ -1822,6 +1822,18 @@ impl CallInfo {
 }
 
 impl Analysis {
+	/// The field order of an object type: its declaration's, else the order
+	/// an inline member's data is written in (`inline_field_orders`).
+	pub fn field_order<'a>(
+		&'a self,
+		types: &'a crate::types::TypeStore,
+		ty: TypeId,
+	) -> Option<&'a [crate::ids::Sym]> {
+		types
+			.field_order(ty)
+			.or_else(|| self.inline_field_orders.get(&ty).map(Vec::as_slice))
+	}
+
 	/// The static symbol read by a function's compile-time value parameter.
 	pub fn value_parameter_symbol(
 		&self,

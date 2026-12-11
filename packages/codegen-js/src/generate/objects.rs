@@ -1805,16 +1805,9 @@ impl Generator<'_> {
 					})
 					.collect();
 				// the declaration order, when the type is declared
-				// (a type built by `Pick` or `Omit`: its subject's order)
 				let order: Vec<String> = self
-					.types
-					.field_order(ty)
-					.or_else(|| {
-						self.analysis
-							.inline_field_orders
-							.get(&ty)
-							.map(Vec::as_slice)
-					})
+					.analysis
+					.field_order(self.types, ty)
 					.map(|names| {
 						names
 							.iter()

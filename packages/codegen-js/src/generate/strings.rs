@@ -392,14 +392,8 @@ impl Generator<'_> {
 		// literals of the type may write the fields in any order, which
 		// their properties keep: printed from the representation
 		let order: Vec<String> = self
-			.types
-			.field_order(ty)
-			.or_else(|| {
-				self.analysis
-					.inline_field_orders
-					.get(&ty)
-					.map(Vec::as_slice)
-			})?
+			.analysis
+			.field_order(self.types, ty)?
 			.iter()
 			.map(|&name| self.types.syms.resolve(name).to_string())
 			.collect();

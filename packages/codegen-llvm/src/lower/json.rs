@@ -370,16 +370,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let types = self.types();
 		let shape = types.fields_of(ty);
 		let mut order: Vec<usize> = Vec::new();
-		// (an object written inline as a member's data: as written)
-		let declared = types
-			.field_order(ty)
-			.or_else(|| {
-				self.analysis
-					.inline_field_orders
-					.get(&ty)
-					.map(Vec::as_slice)
-			})
-			.unwrap_or_default();
+		let declared = self.analysis.field_order(types, ty).unwrap_or_default();
 		for &name in declared {
 			if let Some(index) = shape.iter().position(|entry| entry.name == name)
 				&& !order.contains(&index)

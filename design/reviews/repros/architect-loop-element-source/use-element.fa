@@ -1,0 +1,19 @@
+-- Follow-up 2 (the `use` half): a write through a `use` of an element notifies
+-- that element, not the length.
+-- prints:
+-- first 1
+-- length 2
+-- first 5
+-- done [5, 2]
+async function exercise = (): Void throws IndexError => {
+	state numbers = [1, 2]
+	watch { console.log("first {numbers[0] catch _ => 0}") }
+	watch { console.log("length {numbers.length}") }
+	await Task.yield()
+	use first = try numbers[0]
+	first = 5
+	await Task.yield()
+	console.log("done {numbers}")
+}
+
+await exercise() catch _ => {}

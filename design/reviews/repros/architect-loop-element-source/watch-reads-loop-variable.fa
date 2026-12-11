@@ -1,0 +1,17 @@
+-- Not in this task (follow-up 1): a `watch` block reading a loop variable made
+-- outside it. Today every engine prints `length 1` twice and `end`: the block
+-- never runs again. To refuse with REF023, as the `use` form is.
+async function exercise = (): Void => {
+	state lists = [[0], [0]]
+	for list in lists {
+		watch {
+			console.log("length {list.length}")
+		}
+		await Task.yield()
+		list.push(1)
+		await Task.yield()
+	}
+	console.log("end")
+}
+
+await exercise()

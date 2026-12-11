@@ -1,0 +1,13 @@
+-- Seen in passing, no reactivity (pre-existing): a loop variable of a flat
+-- element is a copy on JavaScript when the body writes the element by its
+-- index. Native prints `value 11`, `value 12` (a reference, as the loops page
+-- says); Bun prints `value 1`, `value 2`.
+function exercise = (): Void => {
+	mutable values = [1, 2]
+	for value, index in values {
+		values[index] = value + 10
+		console.log("value {value}")
+	}
+}
+
+exercise()

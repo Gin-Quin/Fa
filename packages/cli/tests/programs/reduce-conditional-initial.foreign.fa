@@ -1,0 +1,32 @@
+-- design/decisions.md, "A built-in owns an argument it stores, returns or
+-- writes": `reduce` owns its initial value, so a conditional choosing
+-- between two locals moves the chosen one into the call (no `MEM003`); the
+-- other is destroyed at the end of its scope; each branch in turn
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+}
+function run = (flag: Boolean) => {
+	let first = Resource { value = 1 }
+	let second = Resource { value = 2 }
+	let items = [10, 20]
+	let last = items.reduce(
+		(kept: Resource, item: Integer) => Resource { value = kept.value + item },
+		if flag { first } else { second }
+	)
+	console.log("last", last.value)
+}
+run(true)
+run(false)
+console.log("end")
+-- prints: drop 1
+-- prints: drop 11
+-- prints: last 31
+-- prints: drop 31
+-- prints: drop 2
+-- prints: drop 2
+-- prints: drop 12
+-- prints: last 32
+-- prints: drop 32
+-- prints: drop 1
+-- prints: end

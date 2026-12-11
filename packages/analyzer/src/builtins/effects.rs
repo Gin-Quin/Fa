@@ -124,6 +124,15 @@ pub fn stores_arguments(path: &str) -> bool {
 	}
 }
 
+/// Whether the built-in at `path` owns its argument at `position` (of its
+/// parameters, the receiver is not one): it stores it, returns it (`reduce`'s
+/// initial value, over no item) or writes it (`Pointer#write`).
+pub fn owns_argument(path: &str, position: usize) -> bool {
+	stores_arguments(path)
+		|| (position == 1 && path.ends_with("#reduce"))
+		|| (position == 0 && path == "Pointer#write")
+}
+
 /// Whether the built-in at `path` copies values held by its source
 /// (the receiver, else the first argument):
 /// a conversion between collections (`Set.from`), a filtered, sorted or

@@ -754,12 +754,6 @@ impl Walker<'_> {
 		{
 			return;
 		}
-		if self.builtin_path(n, callee) == Some("Pointer#write")
-			&& let Some(crate::analysis::Argument::Given(value)) =
-				self.a.calls.get(&n).and_then(|call| call.arguments.first())
-		{
-			self.note_copy_site(*value);
-		}
 		let mode = self.tasks.modes.get(&n).copied().unwrap_or(Mode::Blocking);
 		let target = self.call_target(n, callee);
 		if mode != Mode::Started {
@@ -930,33 +924,24 @@ impl Walker<'_> {
 	}
 
 	/// The values of `call`'s arguments that a parameter its callee owns
-	/// takes (`Analysis::owns_argument`), a variadic parameter's items too:
-	/// not the receiver of a method (`worker.squares(…)`), nor a spread,
-	/// which copies its items.
+	/// takes (`CallInfo::owns`), a variadic parameter's items too: not a
+	/// spread, which copies its items.
 	pub(super) fn owned_arguments(&self, call: NodeId) -> Vec<NodeId> {
-		let (View::Call { callee, .. }, Some(info)) = (self.view(call), self.a.calls.get(&call))
-		else {
+		let Some(info) = self.a.calls.get(&call) else {
 			return Vec::new();
 		};
 		if !matches!(info.callee, Callee::Function(_) | Callee::Value) {
 			return Vec::new();
 		}
-		let receiver = match self.view(self.strip_groups(callee)) {
-			View::Access { target, .. } => Some(self.strip_groups(target)),
-			_ => None,
-		};
 		(info.arguments.iter().enumerate())
-			.filter(|&(position, _)| self.a.owns_argument(call, position))
+			.filter(|&(position, _)| info.owns(position))
 			.flat_map(|(_, argument)| match argument {
 				Argument::Given(value) => std::slice::from_ref(value),
 				Argument::Variadic(values) => values.as_slice(),
 				_ => &[],
 			})
 			.copied()
-			.filter(|&value| {
-				Some(self.strip_groups(value)) != receiver
-					&& !matches!(self.view(value), View::Spread(_))
-			})
+			.filter(|&value| !matches!(self.view(value), View::Spread(_)))
 			.collect()
 	}
 

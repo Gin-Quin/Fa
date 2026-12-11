@@ -1305,9 +1305,9 @@ impl Generator<'_> {
 			.map(|(position, param)| (position, param.ty))
 			.unzip();
 		let parameter = parameter.unwrap_or(ty);
-		if (position.zip(self.tasks.detached_call))
-			.is_some_and(|(position, call)| self.analysis.owns_argument(call, position))
-		{
+		if (position.zip(self.tasks.detached_call)).is_some_and(|(position, call)| {
+			(self.analysis.call(call)).is_some_and(|info| info.owns(position))
+		}) {
 			return value;
 		}
 		let Some(drop) = self.drop_function(ty) else {

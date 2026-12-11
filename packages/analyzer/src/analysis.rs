@@ -1798,9 +1798,9 @@ pub struct CallInfo {
 	/// One entry per parameter of the callee, in parameter order.
 	pub arguments: Vec<Argument>,
 	/// Whether the callee owns each argument, one entry per argument: the
-	/// parameter it fills owns it (`TypeStore::owns`), a built-in stores it
-	/// (`builtins::effects::stores_arguments`), a member holds its data; a
-	/// receiver is lent.
+	/// parameter it fills owns it (`TypeStore::owns`), a built-in stores,
+	/// returns or writes it (`builtins::effects::owns_argument`), a member
+	/// holds its data; a receiver is lent.
 	pub owned: smallvec::SmallVec<[bool; 4]>,
 }
 
@@ -2268,12 +2268,6 @@ impl Analysis {
 	/// The call at a node: its callee and its arguments in parameter order.
 	pub fn call(&self, node: NodeId) -> Option<&CallInfo> {
 		self.calls.get(&node)
-	}
-
-	/// Whether the callee of `call` owns its argument at `position` (of
-	/// `CallInfo::arguments`), as the call records it.
-	pub fn owns_argument(&self, call: NodeId, position: usize) -> bool {
-		self.call(call).is_some_and(|info| info.owns(position))
 	}
 }
 

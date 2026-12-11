@@ -70,6 +70,8 @@ pub(crate) struct TasksCx {
 	pub(crate) awaited_calls: HashSet<NodeId>,
 	/// The call being generated as the operand of a `start`.
 	pub(crate) pending_start: Option<NodeId>,
+	/// The owner of the task being started (`task_owner`).
+	pub(crate) owner: &'static str,
 	/// The mode of the next function generated (`function_parts`).
 	pub(crate) next_mode: Option<Mode>,
 	/// The detached call whose arguments are being evaluated. Nested calls
@@ -692,7 +694,7 @@ impl Generator<'_> {
 			return match self.mode() {
 				Mode::Async { .. } if started => {
 					let helper = self.helper("faStartValue");
-					values.insert(0, "$task".to_string());
+					values.insert(0, self.tasks.owner.to_string());
 					js::call(helper, &values)
 				}
 				Mode::Dynamic if started => {
@@ -732,7 +734,7 @@ impl Generator<'_> {
 					} else {
 						(self.helper("faStartCall"), sync_name)
 					};
-					values.splice(0..0, ["$task".to_string(), name]);
+					values.splice(0..0, [self.tasks.owner.to_string(), name]);
 					js::call(helper, &values)
 				}
 				Mode::Blocking => {
@@ -1048,7 +1050,7 @@ impl Generator<'_> {
 			self.io_await_helper(name)?
 		};
 		let start = self.helper("faStart");
-		let mut all = vec!["$task".to_string(), helper.to_string()];
+		let mut all = vec![self.tasks.owner.to_string(), helper.to_string()];
 		if takes_receiver {
 			let receiver = self.receiver(callee);
 			let (lines, values) = self.capture(|g| g.given_values(&info.arguments));
@@ -1097,8 +1099,44 @@ impl Generator<'_> {
 
 	// ── start ────────────────────────────────────────────────────────────
 
-	/// `start f(…)` or `start do { … }`: the task.
+	/// `start f(…)` or `start do { … }`: the task, owned by `task_owner`.
 	pub(crate) fn start_expr(&mut self, n: NodeId, operand: NodeId) -> Expr {
+		let owner = self.task_owner(n);
+		let saved = std::mem::replace(&mut self.tasks.owner, owner);
+		let task = self.started(n, operand);
+		self.tasks.owner = saved;
+		task
+	}
+
+	/// The task owning the task started or combined at `n`: in an async
+	/// instance, the starting task when the task is awaited at once or
+	/// initializes a local that no read gives up; otherwise none, the value
+	/// holding it cancelling it when destroyed (`concurrency.md`, tasks).
+	fn task_owner(&mut self, n: NodeId) -> &'static str {
+		if !matches!(self.mode(), Mode::Async { .. }) {
+			return "null";
+		}
+		let parents = self.parents();
+		let mut child = n;
+		while let Some(parent) = parents[child.index()] {
+			match self.view(parent) {
+				View::Group(_) => child = parent,
+				View::Await(_) => return "$task",
+				View::Declaration {
+					value: Some(value), ..
+				} if value == child
+					&& (self.analysis.symbols.symbol_of_decl(parent))
+						.is_some_and(|symbol| !self.moving_reads().1.contains(&symbol)) =>
+				{
+					return "$task";
+				}
+				_ => break,
+			}
+		}
+		"null"
+	}
+
+	fn started(&mut self, n: NodeId, operand: NodeId) -> Expr {
 		let call = self.strip_groups(operand);
 		if self.chain_candidate(call)
 			&& let View::Call { callee, .. } = self.view(call)
@@ -1246,7 +1284,7 @@ impl Generator<'_> {
 			Mode::Async { .. } => {
 				let body = self.task_body(n, block, copied, Mode::Async { coop: true });
 				let helper = self.helper("faStart");
-				js::call(helper, &["$task".to_string(), body])
+				js::call(helper, &[self.tasks.owner.to_string(), body])
 			}
 			Mode::Blocking => {
 				let body = self.task_body(n, block, copied, Mode::Blocking);
@@ -1315,11 +1353,7 @@ impl Generator<'_> {
 		Some(match path {
 			"Task.all" | "Task.any" | "Task.settled" => {
 				let values = self.given_values(arguments);
-				let parent = if matches!(self.mode(), Mode::Async { .. }) {
-					"$task"
-				} else {
-					"null"
-				};
+				let parent = self.task_owner(n);
 				let mode = match path {
 					"Task.all" => "0",
 					"Task.any" => "1",

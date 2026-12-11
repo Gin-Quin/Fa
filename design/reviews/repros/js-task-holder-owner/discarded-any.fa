@@ -1,0 +1,17 @@
+-- a `Task.any` whose join is discarded by a statement: natively a temporary,
+-- cancelled with the task it combines at the end of the statement; on
+-- JavaScript (base and branch) the task runs on: `discarded ran`
+use { sleep } = std.time
+async function slow = (name: String): String => {
+	await sleep(20)
+	console.log(name + " ran")
+	name
+}
+async function parent = () => {
+	Task.any([start slow("discarded")])
+	await sleep(5)
+	console.log("parent ends")
+}
+await parent()
+await sleep(60)
+console.log("end")

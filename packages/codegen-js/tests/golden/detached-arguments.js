@@ -15,8 +15,8 @@ function collect(...values) {
 
 async function main($task) {
 	let values = [{ value: 1 }];
-	faDetach(faStartCall($task, report, copy$Box(values[0])));
-	faDetach(faStartCall($task, collect, ...copy$Box$array(values)));
+	faDetach(faStartCall(null, report, copy$Box(values[0])));
+	faDetach(faStartCall(null, collect, ...copy$Box$array(values)));
 	const $t0 = values[0];
 	$t0.value = 2;
 	await faYield(faFlushed($task));

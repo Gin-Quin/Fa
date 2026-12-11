@@ -1,0 +1,35 @@
+-- the architect's risk: a task held by a local collection of a starter that
+-- is cancelled while it waits. Natively the starter's frame is destroyed at
+-- the cancel, so its child is cancelled before the value sent next reaches it
+-- and the value stays in the channel; the child held by a plain local likewise
+use { sleep } = std.time
+use { Channel } = std.concurrency
+mutable ready = Channel<Boolean> { capacity = 1 }
+mutable go = Channel<String> { capacity = 2 }
+async function child = (name: String) => {
+	let value = await go.receive()
+	console.log(name + " received")
+}
+async function starter = () => {
+	mutable tasks: Array<Task<Void>> = []
+	tasks.push(start child("collected"))
+	let held = start child("held")
+	ready.trySend(true)
+	await sleep(100000)
+}
+mutable starters: Array<Task<Void>> = []
+starters.push(start starter())
+await ready.receive()
+await sleep(5)
+if starters.length > 0 {
+	starters[0].cancel()
+}
+go.trySend("first")
+go.trySend("second")
+mutable left = 0
+while let value = go.tryReceive() {
+	left += 1
+}
+console.log("left in the channel: {left}")
+await sleep(20)
+console.log("end")

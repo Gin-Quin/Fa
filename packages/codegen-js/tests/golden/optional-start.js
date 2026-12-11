@@ -50,7 +50,7 @@ async function check($task, box) {
 					let $t1;
 					if (box !== undefined) {
 						const $t0 = copy$Box(box);
-						$t1 = faDetach(faStartCall($task, Box$describe, $t0, "detached"));
+						$t1 = faDetach(faStartCall(null, Box$describe, $t0, "detached"));
 					}
 					let $t3;
 					if (box !== undefined) {

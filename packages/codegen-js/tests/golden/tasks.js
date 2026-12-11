@@ -44,9 +44,9 @@ async function main($task) {
 	channel.close();
 	console.log(String(await faJoin($task, faFlushed(draining))));
 	console.log(String(faCheckInteger(await pause___async($task, 2) + blocking(), "tasks.fa:30:13")));
-	const both = await faJoin($task, faFlushed(faCombine($task, [faStart($task, pause___async, 3), faStart($task, pause___async, 4)], 0)));
+	const both = await faJoin($task, faFlushed(faCombine($task, [faStart(null, pause___async, 3), faStart(null, pause___async, 4)], 0)));
 	console.log(format(both));
-	faDetach(faStart($task, async ($task) => {
+	faDetach(faStart(null, async ($task) => {
 		await faYield(faFlushed($task));
 		console.log("detached");
 	}));

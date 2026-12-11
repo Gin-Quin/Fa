@@ -1613,12 +1613,15 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	}
 
 	/// The field order of `ty`'s declaration, also when `ty` is the shared
-	/// type a union box holds (`type_id`).
+	/// type a union box holds (`type_id`; a local type is never one).
 	fn declared_order(&self, ty: TypeId) -> Option<Vec<fa_analyzer::ids::Sym>> {
 		let declarations = || self.analysis.type_decls.values();
+		let shared = !fa_analyzer::types::global::is_local(ty.index() as u32);
 		declarations()
 			.find(|declaration| declaration.ty == ty)
-			.or_else(|| declarations().find(|declaration| self.shared_type(declaration.ty) == ty))
+			.or_else(|| {
+				declarations().find(|declaration| shared && self.shared_type(declaration.ty) == ty)
+			})
 			.map(|declaration| {
 				declaration
 					.fields

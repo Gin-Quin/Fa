@@ -1807,23 +1807,12 @@ impl Generator<'_> {
 				// the declaration order, when the type is declared
 				let order: Vec<String> = self
 					.analysis
-					.type_decls
-					.values()
-					.find(|decl| decl.ty == ty && (!decl.fields.is_empty() || fields.is_empty()))
-					.map(|decl| {
-						decl.fields
+					.field_order(self.types, ty)
+					.map(|names| {
+						names
 							.iter()
-							.map(|field| Self::property(self.types.syms.resolve(field.name)))
+							.map(|&name| Self::property(self.types.syms.resolve(name)))
 							.collect()
-					})
-					.or_else(|| {
-						// a type built by `Pick` or `Omit`: its subject's order
-						self.analysis.inline_field_orders.get(&ty).map(|names| {
-							names
-								.iter()
-								.map(|&name| Self::property(self.types.syms.resolve(name)))
-								.collect()
-						})
 					})
 					.unwrap_or_else(|| fields.iter().map(|(name, _)| name.clone()).collect());
 				let mut parts = Vec::new();

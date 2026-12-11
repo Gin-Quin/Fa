@@ -1,0 +1,1 @@
+export type = { width: Integer, label: String, inner: { zeta: Integer, alpha: Integer } }

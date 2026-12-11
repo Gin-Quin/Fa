@@ -909,10 +909,14 @@ impl Interface {
 			}
 		}
 		for exported in self.members.values().chain(&self.export) {
+			// an exported type's field order: its readers construct and print in it
+			let order: Vec<&str> = (types.field_order(exported.ty).unwrap_or_default().iter())
+				.map(|&name| types.syms.resolve(name))
+				.collect();
 			parts.push((
 				1,
 				types.decl_hash(exported.key),
-				kind_hash(exported.kind),
+				kind_hash(exported.kind) ^ rustc_hash::FxBuildHasher.hash_one(&order) as u128,
 				types.stable_hash(exported.ty)
 					^ types
 						.list_items(exported.generics)

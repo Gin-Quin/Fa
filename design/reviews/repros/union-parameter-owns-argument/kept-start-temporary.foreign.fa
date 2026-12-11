@@ -1,0 +1,19 @@
+-- refused: CONC018
+-- a kept start given a temporary resource for a parameter its callee owns:
+-- the task owns it (as `let held: Task<Integer> | Resource = Resource {…}`
+-- then `start last(held)`, which runs)
+use { sleep } = std.time
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+}
+async function last = (value: Task<Integer> | Resource): Integer => {
+	await sleep(1)
+	if value is Resource { value.value } else { await value catch _error => -1 }
+}
+async function run = (): Void => {
+	let task = start last(Resource { value = 2 })
+	console.log("temporary", await task)
+}
+await run()
+console.log("end")

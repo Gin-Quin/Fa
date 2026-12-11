@@ -794,12 +794,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		tagged: IntValue<'ctx>,
 	) -> Result<IntValue<'ctx>, Error> {
 		let shared = self.shared_type(self.concrete_type(item));
-		let types = self.types();
-		let classed = matches!(
-			types.kind(shared),
-			TypeKind::Enum(..) | TypeKind::EnumMember(..)
-		) || types.as_int(shared).is_some();
-		if !classed || self.tag_type(shared) == shared {
+		if self.tag_type(shared) == shared {
 			return Ok(tagged);
 		}
 		let check = self.append_block("is_item");

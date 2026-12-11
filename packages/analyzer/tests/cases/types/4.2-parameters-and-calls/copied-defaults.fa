@@ -1,0 +1,20 @@
+-- A parameter's default value is the parameter's own value: a copy of a
+-- place it names, on every engine (the callee clears the module-level value
+-- its default named); a value that can't change is not copied.
+mutable names = ["a long enough name to live on the heap", "second"]
+let fixed = ["fixed"]
+
+function withDefault = (list: Array<String> = names): Integer mutates names => {
+	if list.length < 2 {
+		return 0
+	}
+	names.clear()
+	list[0].length
+}
+
+function fixedDefault = (list: Array<String> = fixed): Integer => list.length
+
+console.log("default {withDefault()} {names.length}")
+console.log("fixed {fixedDefault()}")
+-- prints: default 38 0
+-- prints: fixed 1

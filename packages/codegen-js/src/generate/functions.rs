@@ -460,7 +460,11 @@ impl Generator<'_> {
 					parameters.push(name);
 					continue;
 				};
-				let (lines, value) = g.capture_at(indent + 2, |g| g.expr(default));
+				// a default is the parameter's own value: a copy of a place it names
+				let (lines, value) = g.capture_at(indent + 2, |g| {
+					let value = g.expr(default);
+					g.copy_into(default, value, false)
+				});
 				let sentinel = g.omitted_by_sentinel(param.symbol);
 				let default_test = if sentinel {
 					let omitted = g.helper("faOmitted");
@@ -1244,6 +1248,7 @@ impl Generator<'_> {
 			}
 			_ => {
 				let value = self.expr(node);
+				let value = self.conditional_argument(node, value);
 				// (a temporary given to a parameter its callee owns is the callee's)
 				let owned = self.parameter_of(call, node).is_some_and(|(position, _)| {
 					let View::Call { callee, .. } = self.view(call) else {
@@ -1258,6 +1263,21 @@ impl Generator<'_> {
 				}
 			}
 		}
+	}
+
+	/// A conditional's result given as an argument is not lent (only a name,
+	/// a member or an item is): a copy of a place it gives, as natively; a
+	/// unique value can't be copied, its place is lent.
+	fn conditional_argument(&mut self, node: NodeId, value: Expr) -> Expr {
+		let inner = self.strip_groups(node);
+		let unique = (self.types.flags(self.type_of(inner))).contains(TypeFlags::MOVE_ONLY);
+		let conditional = !unique
+			&& !matches!(self.view(inner), View::Try(_))
+			&& fa_analyzer::lower::copies::result_inputs(self.tree, self.analysis, inner).is_some();
+		if !conditional {
+			return value;
+		}
+		self.copy_into(node, value, false)
 	}
 
 	/// A detached call owns its arguments, including projected values and

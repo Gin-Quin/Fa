@@ -1,3 +1,4 @@
+-- refused: E-IF-2
 let a = Integer.parse("x") catch _ => 50%
 let half: Float32 = 0.1
 let b = if a == a { half } else { 0.1 }

@@ -1,0 +1,14 @@
+-- A `state` field given to a `mutates` parameter outside any observer, read by a `derived` value of the callee: natively its source is made for the argument, so the derived value follows the write
+type Basket = { state items: Array<Integer> }
+mutable basket = Basket { items = [1] }
+function follow = (list: Array<Integer>) mutates list => {
+	derived size = list.length
+	console.log("size {size}")
+	list.push(2)
+	console.log("size {size}")
+}
+follow(basket.items)
+console.log("end {basket.items.length}")
+-- prints: size 1
+-- prints: size 2
+-- prints: end 2

@@ -391,21 +391,12 @@ impl Generator<'_> {
 		// order an inline member's data is written in; otherwise
 		// literals of the type may write the fields in any order, which
 		// their properties keep: printed from the representation
-		let order: Vec<String> = match self.analysis.type_decls.values().find(|decl| decl.ty == ty)
-		{
-			Some(decl) => decl
-				.fields
-				.iter()
-				.map(|field| self.types.syms.resolve(field.name).to_string())
-				.collect(),
-			None => self
-				.analysis
-				.inline_field_orders
-				.get(&ty)?
-				.iter()
-				.map(|&name| self.types.syms.resolve(name).to_string())
-				.collect(),
-		};
+		let order: Vec<String> = self
+			.analysis
+			.field_order(self.types, ty)?
+			.iter()
+			.map(|&name| self.types.syms.resolve(name).to_string())
+			.collect();
 		fields.sort_by_key(|(name, _)| order.iter().position(|field| field == name));
 		// printing omits relation sides (D21)
 		let relation_sides = self.relation_properties(ty);

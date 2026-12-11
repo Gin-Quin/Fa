@@ -1,0 +1,27 @@
+-- The dependents of a `state` field belong to the object: a replaced object's observers go with it, and a copy starts with none
+type Counter = { label: String, state count: Integer }
+function make = (start: Integer): Counter => Counter { label = "a", count = start }
+mutable kept = make(1)
+watch {
+	console.log("kept {kept.count}")
+}
+kept = make(8)
+await Task.yield()
+kept.count = 9
+await Task.yield()
+mutable original = make(2)
+watch {
+	console.log("original {original.count}")
+}
+mutable copied = original
+copied.count = 3
+await Task.yield()
+original.count = 4
+await Task.yield()
+console.log("copied {copied.count}, equal {copied == original}")
+console.log("end")
+-- prints: kept 1
+-- prints: original 2
+-- prints: original 4
+-- prints: copied 3, equal false
+-- prints: end

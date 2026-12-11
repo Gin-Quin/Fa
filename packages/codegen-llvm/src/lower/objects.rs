@@ -1112,6 +1112,10 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		} else {
 			None
 		};
+		if let Some(slot) = destination.filter(|_| self.source_field(info.ty).is_some()) {
+			self.builder
+				.build_store(slot.pointer, structure.const_zero())?;
+		}
 		// the given values in the written order, then the defaults
 		let mut order: Vec<usize> = (0..info.fields.len()).collect();
 		order.sort_by_key(|&position| match info.fields[position].1 {
@@ -1238,7 +1242,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			// Keep fields owned until the whole constructor succeeds.
 			lowered_fields.push((index, self.fresh(lowered)));
 		}
-		let mut value = structure.get_undef();
+		let mut value = self.new_object(info.ty);
 		for (index, lowered) in lowered_fields {
 			let lowered = self.take(lowered, None)?;
 			if destination.is_none()
@@ -1300,8 +1304,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			return Err(self.unsupported(node.index(), "this `pick` or `omit`"));
 		};
 		let raw = source.value.expect("an object").into_struct_value();
-		let structure = self.object_type(to_type);
-		let mut result = structure.get_undef();
+		let mut result = self.new_object(to_type);
 		let fields = self.types().fields_of(to_type).to_vec();
 		for field in fields {
 			let (Some(from_index), Some(to_index)) = (

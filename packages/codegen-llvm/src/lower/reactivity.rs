@@ -33,7 +33,7 @@
 //!   live until the end of the program (`fa_reactive_release`).
 
 use fa_analyzer::analysis::{Argument, ReactivePlace, ReactiveRoot, ReactiveStep};
-use fa_analyzer::ids::{NodeId, SymbolId};
+use fa_analyzer::ids::{NodeId, SigId, SymbolId};
 use fa_analyzer::lower::copies::is_mutated_param;
 use fa_analyzer::symbols::{Resolution, SymbolKind};
 use fa_analyzer::syntax::View;
@@ -271,8 +271,14 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	/// (a parameter given a plain value is a null source at run time) or
 	/// can't be designated without evaluating code again: an index with
 	/// effects is not followed (its container's source is coarser, still
-	/// correct).
-	fn place_source(&mut self, place: &ReactivePlace) -> Result<Option<PointerValue<'ctx>>, Error> {
+	/// correct). An object's source is made outside an observer only when
+	/// `given` (to a parameter or a loop's element: an observer may read it
+	/// later); a read or a write there needs none.
+	fn place_source(
+		&mut self,
+		place: &ReactivePlace,
+		given: bool,
+	) -> Result<Option<PointerValue<'ctx>>, Error> {
 		let i64 = self.context.i64_type();
 		let mut source = match place.root {
 			ReactiveRoot::Value(symbol) => {
@@ -309,26 +315,55 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					self.type_of(target),
 					members[..member as usize].iter().copied(),
 				)?;
-				let key = match self.analysis.resolution(field) {
-					// a relation side: its offset, as the runtime notifies it
-					// (relations.rs, `relation_notifies`)
-					Resolution::Field(_, index) => match slot.repr {
-						Repr::Object(object) => {
-							let index = self.concrete_field_index(object, field)?;
-							self.types()
-								.fields_of(object)
-								.get(index as usize)
-								.and_then(|field| self.side_source_key(object, field.name))
-								.unwrap_or(u64::from(index))
-						}
-						_ => u64::from(index),
-					},
+				let index = match (self.analysis.resolution(field), slot.repr) {
+					(Resolution::Field(..), Repr::Object(object)) => {
+						self.concrete_field_index(object, field)?
+					}
+					(Resolution::Field(_, index), _) => u32::from(index),
 					_ => 0,
 				};
-				self.reactive_call(
-					"fa_field_source",
-					&[slot.pointer.into(), i64.const_int(key, false).into()],
-				)?
+				// a relation side: its offset, as the runtime notifies it
+				// (relations.rs, `relation_notifies`)
+				if let Repr::Object(object) = slot.repr
+					&& let Some(key) = self
+						.types()
+						.fields_of(object)
+						.get(index as usize)
+						.and_then(|field| self.side_source_key(object, field.name))
+				{
+					self.reactive_call(
+						"fa_field_source",
+						&[slot.pointer.into(), i64.const_int(key, false).into()],
+					)?
+				} else {
+					// a `state` field: a child of its object's source, which
+					// the object holds in its hidden last field
+					let (Repr::Object(ty) | Repr::Row(ty)) = slot.repr else {
+						return Ok(None);
+					};
+					let Some(last) = self.source_field(ty) else {
+						return Ok(None);
+					};
+					let place = match slot.repr {
+						Repr::Row(_) => {
+							self.row_field(&self.builder, slot.pointer, ty, last as usize)?
+						}
+						_ => self.builder.build_struct_gep(
+							self.object_type(ty),
+							slot.pointer,
+							last,
+							"",
+						)?,
+					};
+					let given = self.context.i32_type().const_int(u64::from(given), false);
+					let object =
+						self.reactive_call("fa_object_source", &[place.into(), given.into()])?;
+					let key = i64.const_int(u64::from(index), false);
+					self.reactive_call(
+						"fa_source_child",
+						&[object.into(), i64.const_int(1, false).into(), key.into()],
+					)?
+				}
 			}
 		};
 		for step in &place.steps {
@@ -375,7 +410,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		else {
 			return Ok(());
 		};
-		if let Some(source) = self.place_source(entry)? {
+		if let Some(source) = self.place_source(entry, true)? {
 			self.element_sources.insert(*symbol, (source, counter));
 		}
 		Ok(())
@@ -389,7 +424,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	) -> Result<Option<PointerValue<'ctx>>, Error> {
 		if let ReactiveRoot::Element(symbol) = root
 			&& let Some(entry) = self.analysis.reactive_elements.get(&symbol).cloned()
-			&& self.place_source(&entry)?.is_some()
+			&& self.place_source(&entry, true)?.is_some()
 		{
 			let at = self.analysis.symbols.symbol(symbol).decl_node;
 			let message = "a loop variable over a reactive collection without its source";
@@ -468,7 +503,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let Some(place) = self.analysis.reactive_reads.get(&read).cloned() else {
 			return Ok(());
 		};
-		if let Some(source) = self.place_source(&place)? {
+		if let Some(source) = self.place_source(&place, false)? {
 			self.call_runtime("fa_track", &[source.into()])?;
 		}
 		Ok(())
@@ -483,7 +518,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			return Ok(());
 		};
 		for place in &places {
-			if let Some(source) = self.place_source(place)? {
+			if let Some(source) = self.place_source(place, false)? {
 				self.call_runtime("fa_notify", &[source.into()])?;
 			}
 		}
@@ -576,7 +611,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		}
 		self.builder.position_at_end(notify);
 		for place in &places {
-			if let Some(source) = self.place_source(place)? {
+			if let Some(source) = self.place_source(place, false)? {
 				self.call_runtime("fa_notify", &[source.into()])?;
 			}
 		}
@@ -593,7 +628,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			self.builder
 				.build_conditional_branch(changed, notify, done)?;
 			self.builder.position_at_end(notify);
-			if let Some(source) = self.place_source(&place)? {
+			if let Some(source) = self.place_source(&place, false)? {
 				self.call_runtime("fa_notify", &[source.into()])?;
 			}
 			self.builder.build_unconditional_branch(done)?;
@@ -709,8 +744,14 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	/// place that has one (the slots of the others stay null), and for a
 	/// variadic parameter a list source whose child i is the i-th value's
 	/// (a lone spread: its own). A place with a source reaches a function
-	/// that receives (`receives`).
-	pub(crate) fn pass_argument_sources(&mut self, call: NodeId) -> Result<(), Error> {
+	/// that receives (`receives`); its object's source is made outside an
+	/// observer only for a parameter the callee mutates (`sig`; a read-only
+	/// one is a copy for the callee's observers).
+	pub(crate) fn pass_argument_sources(
+		&mut self,
+		call: NodeId,
+		sig: Option<SigId>,
+	) -> Result<(), Error> {
 		// a detached task's arguments are copies, which have no dependents
 		let Some(mut places) = self.analysis.reactive_args.get(&call).cloned() else {
 			return Ok(());
@@ -737,9 +778,13 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			places.truncate(end);
 		}
 		let mut sources = Vec::new();
-		for place in &places {
+		let variadic = list.map_or(usize::MAX, |(at, _)| at);
+		for (at, place) in places.iter().enumerate() {
+			let given = sig.is_none_or(|sig| {
+				(self.types()).param_mutated(self.types().sig(sig), at.min(variadic))
+			});
 			sources.push(match place {
-				Some(place) => self.place_source(place)?,
+				Some(place) => self.place_source(place, given)?,
 				None => None,
 			});
 		}
@@ -1391,10 +1436,9 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	}
 
 	/// The sources and observers of the program, released at its end, after
-	/// the pending `watch` blocks ran (by the event loop once the detached
-	/// tasks ended, for an asynchronous program: `fa_run_main`).
+	/// the module's drops (by the event loop once the detached tasks ended,
+	/// for an asynchronous program: `fa_run_main`).
 	pub(crate) fn release_reactivity(&mut self) -> Result<(), Error> {
-		self.flush_watches()?;
 		if self.program_uses_reactivity() && !self.terminated_block() && !self.in_coroutine() {
 			self.call_runtime("fa_reactive_release", &[])?;
 		}

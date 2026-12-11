@@ -1,0 +1,24 @@
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+}
+type Holder = {
+	value: Integer
+	held: Task<Integer> | Resource
+	function show = (self): Void => console.log("show", self.value)
+}
+function read = (value: { value: Integer }): Void => console.log("read", value.value)
+function run = () => {
+	let callback: (value: Holder) => Void = Holder.show
+	let first = Holder { value = 1, held = Resource { value = 1 } }
+	callback(first)
+	console.log("after method value")
+	let reader: (value: { value: Integer }) => Void = read
+	let second = Holder { value = 2, held = Resource { value = 2 } }
+	reader(second)
+	console.log("after reader value")
+	reader(Holder { value = 3, held = Resource { value = 3 } })
+	console.log("after reader temporary")
+}
+run()
+console.log("end")

@@ -1,0 +1,2 @@
+type Point = { x: Integer, label: String }
+export function = (step: Integer): Point => Point { x = step, label = "other file" }

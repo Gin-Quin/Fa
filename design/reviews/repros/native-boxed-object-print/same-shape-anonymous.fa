@@ -1,0 +1,15 @@
+-- A declared type and an anonymous literal of its shape in the other order
+type Permissions = Fields { read, write }
+type Point = { x: Integer, label: String }
+
+function anonymous = (step: Integer): Permissions | { label: String, x: Integer } => if step == 0 { Permissions.read } else {
+	{ label = "anonymous", x = step }
+}
+function declared = (step: Integer): Permissions | Point => if step == 0 { Permissions.read } else {
+	Point { x = step, label = "declared" }
+}
+
+console.log(anonymous(1))
+console.log(declared(2))
+let literal = { label = "literal", x = 3 }
+console.log(literal)

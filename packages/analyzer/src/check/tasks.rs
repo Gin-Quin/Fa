@@ -808,8 +808,10 @@ impl Walker<'_> {
 			}
 			self.end_tasks(&self.certain_tasks(receiver));
 		}
-		// Only the Task-consuming parameter contract transfers ownership.
-		// Resource and aggregate parameters borrow, including unique owners.
+		// Only the Task-consuming parameter contract transfers ownership:
+		// an argument of a type it consumes, or given to a parameter its callee
+		// owns, stored into it as into a `let` of its type. Resource and
+		// aggregate parameters borrow, including unique owners.
 		if let Some(CallInfo {
 			callee: crate::analysis::Callee::Function(_) | crate::analysis::Callee::Value,
 			arguments,
@@ -821,18 +823,22 @@ impl Walker<'_> {
 				_ => None,
 			};
 			// (a variadic parameter's items too, but a spread, which copies them)
-			let given: Vec<NodeId> = (arguments.iter())
-				.flat_map(|argument| match argument {
-					Argument::Given(value) => std::slice::from_ref(value),
-					Argument::Variadic(values) => values.as_slice(),
-					_ => &[],
+			let given: Vec<NodeId> = (arguments.iter().enumerate())
+				.flat_map(|(position, argument)| {
+					let owned = self.a.owns_argument(&self.s.types, n, callee, position);
+					let values = match argument {
+						Argument::Given(value) => std::slice::from_ref(value),
+						Argument::Variadic(values) => values.as_slice(),
+						_ => &[],
+					};
+					values.iter().map(move |&value| (value, owned))
 				})
-				.copied()
-				.filter(|&value| {
+				.filter(|&(value, owned)| {
 					Some(self.strip_groups(value)) != receiver
 						&& !matches!(self.view(value), View::Spread(_))
-						&& self.s.types.consumes_parameter(self.a.type_of(value))
+						&& (owned || self.s.types.consumes_parameter(self.a.type_of(value)))
 				})
+				.map(|(value, _)| value)
 				.collect();
 			self.move_arguments(n, &given, &arguments);
 		}

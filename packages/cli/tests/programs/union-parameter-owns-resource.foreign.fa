@@ -1,0 +1,59 @@
+-- a resource given to a parameter whose type also holds a task is stored
+-- into it, as into a `let` of the parameter's type: the callee owns it and
+-- destroys it once, whatever the order of the members, through an optional,
+-- a variadic parameter, a function value or a started call
+-- (design/decisions.md, "An argument is stored into a parameter its callee owns")
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+}
+async function last = (value: Task<Integer> | Resource): Integer =>
+	if value is Resource { value.value } else { await value catch _error => -1 }
+async function first = (value: Resource | Task<Integer>): Integer =>
+	if value is Resource { value.value } else { await value catch _error => -1 }
+async function optional = (value: (Task<Integer> | Resource)?): Integer =>
+	if value is Resource { value.value } else { -1 }
+async function total = (...values: Task<Integer> | Resource): Integer => {
+	mutable sum = 0
+	for value in values {
+		if value is Resource {
+			sum += value.value
+		}
+	}
+	sum
+}
+async function run = (): Void => {
+	let one = Resource { value = 1 }
+	console.log("last", await last(one))
+	let two = Resource { value = 2 }
+	console.log("first", await first(two))
+	console.log("temporary", await last(Resource { value = 3 }))
+	let four = Resource { value = 4 }
+	console.log("optional", await optional(four))
+	let five = Resource { value = 5 }
+	console.log("variadic", await total(five, Resource { value = 6 }))
+	let through = last
+	let seven = Resource { value = 7 }
+	console.log("function value", await through(seven))
+	let eight = Resource { value = 8 }
+	let task = start last(eight)
+	console.log("started", await task)
+}
+await run()
+console.log("end")
+-- prints: drop 1
+-- prints: last 1
+-- prints: drop 2
+-- prints: first 2
+-- prints: drop 3
+-- prints: temporary 3
+-- prints: drop 4
+-- prints: optional 4
+-- prints: drop 5
+-- prints: drop 6
+-- prints: variadic 11
+-- prints: drop 7
+-- prints: function value 7
+-- prints: drop 8
+-- prints: started 8
+-- prints: end

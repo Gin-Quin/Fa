@@ -1,0 +1,14 @@
+-- refused: CONC018
+-- the parameter of the function value owns the temporary it is given, but
+-- the task's borrows read it from the argument's type (check/tasks/borrows.rs)
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+}
+async function last = (value: Task<Integer> | Resource): Integer =>
+	if value is Resource { value.value } else { await value catch _error => -1 }
+async function run = (reader: async (value: Task<Integer> | Resource) => Integer): Void => {
+	let task = start reader(Resource { value = 1 })
+	console.log(await task)
+}
+await run(last)

@@ -1,0 +1,5 @@
+-- `value is Task<Integer>` on a plain object member of a union holding a task:
+-- JavaScript says yes (prints -1), every LLVM target says no (prints 3)
+function readPoint = (value: Task<Integer> | { x: Integer, y: Integer }): Integer =>
+	if value is Task<Integer> { -1 } else { value.x + value.y }
+console.log(readPoint({ x = 1, y = 2 }))

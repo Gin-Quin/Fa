@@ -2218,6 +2218,30 @@ impl Analysis {
 	pub fn call(&self, node: NodeId) -> Option<&CallInfo> {
 		self.calls.get(&node)
 	}
+
+	/// Whether the callee of `call` owns its argument at `position` (of
+	/// `CallInfo::arguments`; `TypeStore::owns_parameter`): read in a declared
+	/// function's own declared type, as its body reads it (a generic one's,
+	/// not an instance), else in the callee's type, which has no `self`.
+	pub fn owns_argument(
+		&self,
+		types: &crate::types::TypeStore,
+		call: NodeId,
+		callee: NodeId,
+		position: usize,
+	) -> bool {
+		let Some(info) = self.call(call) else {
+			return false;
+		};
+		if let Callee::Function(declaration) = info.callee
+			&& let Some(function) = self.functions.get(&declaration)
+		{
+			return types.owns_parameter(function.ty, position);
+		}
+		let receiver = matches!(info.arguments.first(), Some(Argument::Receiver(_)));
+		(position.checked_sub(usize::from(receiver)))
+			.is_some_and(|position| types.owns_parameter(self.type_of(callee), position))
+	}
 }
 
 #[cfg(test)]

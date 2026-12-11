@@ -353,8 +353,8 @@ impl Generator<'_> {
 	}
 
 	/// Narrowing's test of a value of `union` being `member`; `None` for a
-	/// type parameter, or an object another object of the `members` has
-	/// every field of (narrowing reads it structurally: it would hold both).
+	/// type parameter, or an object no field tells apart from another object
+	/// of the `members` (narrowing reads it structurally: both would hold).
 	fn member_test(&mut self, union: TypeId, member: TypeId, members: &[TypeId]) -> Option<String> {
 		let told_apart = |other| match (self.types.kind(member), self.types.kind(other)) {
 			(TypeKind::Param(_), _) => false,

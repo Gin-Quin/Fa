@@ -3584,14 +3584,15 @@ impl Walker<'_> {
 				}
 				// the place's copy isn't reported too (`MEM003`, foreign.rs)
 				self.reported_once.insert((temporary, MEM003.id));
-				let message = match conditional {
-					false => format!(
-						"`{callee}` mutates this argument, but it is a temporary value: the mutation would be lost (store it in a `mutable` first)"
-					),
+				let way = match conditional {
+					false => "store it in a `mutable` first".to_string(),
 					true => format!(
-						"`{callee}` mutates this argument, but a conditional given as an argument is a value of the call's own: the mutation would be lost (call `{callee}` in each branch, or choose the place with `mutable use` and `reuse`)"
+						"call `{callee}` in each branch, or choose the place with `mutable use` and `reuse`"
 					),
 				};
+				let message = format!(
+					"`{callee}` mutates this argument, but it is a temporary value: the mutation would be lost ({way})"
+				);
 				let diagnostic =
 					self.diagnostic(&crate::diagnostics::codes::types::EF012, temporary, message);
 				self.report_flow(diagnostic);

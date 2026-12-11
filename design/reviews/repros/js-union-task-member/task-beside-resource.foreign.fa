@@ -1,0 +1,26 @@
+-- js-union-task-member (pre-existing): a task held beside a resource (an array member
+-- of a union, a field) is never cancelled on JavaScript; natively it is
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+}
+type Holder = {
+	resource: Resource
+	task: Task<Integer>
+}
+async function noisy = (value: Integer): Integer => {
+	await Task.yield()
+	console.log("computed", value)
+	value
+}
+async function locals = (): Void => {
+	let held: Resource | Array<Task<Integer>> = [start noisy(1)]
+	if held is Resource {
+		console.log("resource")
+	}
+	let holder = Holder { resource = Resource { value = 3 }, task = start noisy(2) }
+	console.log(holder.resource.value)
+}
+await locals()
+for _ in 0..4 { await Task.yield() }
+console.log("end")

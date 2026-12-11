@@ -1,0 +1,68 @@
+-- design/decisions.md, "js-union-task-member": a task held by a union that
+-- also holds a resource is told apart from the resource, awaited, or dropped
+-- unawaited and cancelled (`computed 15` and `computed 16` never print); a
+-- resource held by it is destroyed once
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+}
+async function compute = (value: Integer): Integer => {
+	await Task.yield()
+	value * 2
+}
+async function noisy = (value: Integer): Integer => {
+	await Task.yield()
+	console.log("computed", value)
+	value
+}
+async function either = (label: String, value: Resource | Task<Integer> | Integer): Void => {
+	await Task.yield()
+	if value is Resource {
+		console.log(label, "resource", value.value)
+	} else if value is Integer {
+		console.log(label, "integer", value)
+	} else {
+		let result = await value catch _error => -1
+		console.log(label, "task", result)
+	}
+}
+async function ignore = (label: String, value: Resource | Task<Integer> | Integer): Void => {
+	if value is Resource {
+		console.log(label, "resource", value.value)
+	} else {
+		console.log(label, "other")
+	}
+}
+async function locals = (): Void => {
+	let held: Resource | Task<Integer> | Integer = Resource { value = 2 }
+	if held is Resource {
+		console.log("held resource", held.value)
+	}
+	let other: Resource | Task<Integer> | Integer = start noisy(16)
+	if other is Resource {
+		console.log("other resource", other.value)
+	} else {
+		console.log("other not a resource")
+	}
+}
+async function begin = (): Void => {
+	await either("awaited", start compute(13))
+	let task = start compute(12)
+	await either("local", task)
+	await either("integer", 5)
+	await ignore("dropped", start noisy(15))
+	await locals()
+	start either("started", start compute(14))
+	for _ in 0..4 { await Task.yield() }
+}
+await begin()
+console.log("end")
+-- prints: awaited task 26
+-- prints: local task 24
+-- prints: integer integer 5
+-- prints: dropped other
+-- prints: held resource 2
+-- prints: other not a resource
+-- prints: drop 2
+-- prints: started task 28
+-- prints: end

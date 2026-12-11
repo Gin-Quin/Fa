@@ -460,6 +460,7 @@ impl Walker<'_> {
 
 	/// Whether an expression is built from literals and constants only:
 	/// numbers, strings (templates of constants), booleans, `none`,
+	/// enumeration members,
 	/// arithmetic, comparisons and logic of constants, lists, tuples and
 	/// objects of constants, and the names of statics and module constants.
 	pub(super) fn is_constant_expression(&self, n: NodeId, depth: u32) -> bool {
@@ -499,6 +500,9 @@ impl Walker<'_> {
 					View::Name(_) => constant(item),
 					_ => false,
 				})
+			}
+			View::Access { .. } => {
+				matches!(self.s.types.kind(self.type_of(n)), TypeKind::EnumMember(..))
 			}
 			View::Name(_) => match self.a.resolution(n) {
 				Resolution::Local(symbol) => {

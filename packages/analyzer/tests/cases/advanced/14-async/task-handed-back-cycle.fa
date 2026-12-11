@@ -1,0 +1,25 @@
+-- A kept start of a function in a cycle being walked doesn't put its caller
+-- in the cycle: `second(shared)` lends `shared` to no task, its result
+-- doesn't use its parameter (review 1 of started-temporary-conc018)
+type Point = { x: Integer, y: Integer }
+mutable shared = Point { x = 1, y = 2 }
+
+async function count = (value: Integer): Integer => value
+
+async function first = (depth: Integer): Task<Integer> => {
+	if depth > 0 {
+		let _inner = second(shared)
+	}
+	await Task.yield()
+	start count(depth)
+}
+
+function second = (point: Point): Task<Task<Integer>> => {
+	console.log(point.x)
+	start first(0)
+}
+
+shared = Point { x = 3, y = 4 }
+console.log(await (await first(1)))
+-- prints: 3
+-- prints: 1

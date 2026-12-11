@@ -5,7 +5,10 @@
 -- started task's own copy (started-temporary-conc018).
 type Point = { x: Integer, y: Integer }
 type Pair = { a: Integer, b: Integer }
+type Color = Enum { red, green }
+type Shaped = { color: Color, x: Integer }
 async function count = (point: Point): Integer => point.x + point.y
+async function width = (shaped: Shaped): Integer => shaped.x
 async function length = (label: String?): Integer => (label ?? "none").length
 
 async function pass = (point: Point): Task<Integer> => {
@@ -28,6 +31,11 @@ async function both = (
 async function double = (value: Integer): Task<Integer> => {
 	await Task.yield()
 	start count(Point { x = value, y = value })
+}
+
+async function shape = (shaped: Shaped): Task<Integer> => {
+	await Task.yield()
+	start width(shaped)
 }
 
 async function keyed = <Value>(_value: Value, point: Point): Task<Integer> => {
@@ -54,7 +62,8 @@ async function each = <Item, fields: DeepKeys<Item>>(item: Item, seed: Integer):
 	total
 }
 
--- accepted: literals, places, loaded values, unused parameters
+-- accepted: literals (an enumeration member too), places, loaded values,
+-- unused parameters
 async function accepted = (seed: Integer, label: String?): Integer => {
 	let place = Point { x = seed, y = 1 }
 	let _literal = start pass(Point { x = 1, y = 2 })
@@ -62,6 +71,8 @@ async function accepted = (seed: Integer, label: String?): Integer => {
 	let _unused = start both(place, Point { x = seed, y = 2 }, "b", seed + 1)
 	let _optional = start both(place, place, label, seed)
 	let _loaded = start double(seed + 1)
+	let _member = start shape(Shaped { color = Color.red, x = 5 })
+	let _computed = start shape(Shaped { color = Color.red, x = seed }) -- error CONC018
 	0
 }
 

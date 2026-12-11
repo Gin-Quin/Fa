@@ -265,7 +265,15 @@ impl Walker<'_> {
 			return;
 		};
 		let parameters: Vec<Used> = match self.parameter_facts(callee, target) {
-			Some(parameters) => parameters,
+			// a call into a cycle: the caller's fact grows with the cycle's
+			Some(parameters) => {
+				let low = parameters.first().and_then(|parameter| parameter.0);
+				if let (Some((_, low)), Some(&caller)) = (low, self.walking_functions.last()) {
+					let known = self.tasks.cycle_low.entry(caller).or_insert(low);
+					*known = (*known).min(low);
+				}
+				parameters
+			}
 			None if matches!(callee, Callee::Function(_)) => return,
 			// no fact: a function value, whose tasks may use every argument
 			// but a function (its tasks use its own parameters only) and a
@@ -344,7 +352,7 @@ impl Walker<'_> {
 	/// What a task the callee's result holds does with each parameter
 	/// (`result_borrows`, an interface's `Parameter::borrowed`), with its
 	/// cycle and its type; `None` without a fact (a function value).
-	fn parameter_facts(&mut self, callee: Callee, target: &Target) -> Option<Vec<Used>> {
+	fn parameter_facts(&self, callee: Callee, target: &Target) -> Option<Vec<Used>> {
 		let Callee::Function(declaration) = callee else {
 			let parameters = self.interface_parameters(target)?.iter();
 			return Some(
@@ -354,15 +362,9 @@ impl Walker<'_> {
 			);
 		};
 		// a function being walked, or one that called one: a cycle
-		let walking = self.walking_functions.iter();
-		let reached = (walking
-			.clone()
-			.position(|&function| function == declaration))
-		.or_else(|| self.tasks.cycle_low.get(&declaration).copied());
-		if let (Some(low), Some(&caller)) = (reached, walking.last()) {
-			let known = self.tasks.cycle_low.entry(caller).or_insert(low);
-			*known = (*known).min(low);
-		}
+		let reached = (self.walking_functions.iter())
+			.position(|&function| function == declaration)
+			.or_else(|| self.tasks.cycle_low.get(&declaration).copied());
 		let info = self.a.functions.get(&declaration)?;
 		let parameters = (info.params.iter()).map(|param| {
 			let ty = self.a.symbols.symbol(param.symbol).ty;
@@ -681,15 +683,10 @@ impl Walker<'_> {
 		{
 			return;
 		}
-		let text = self.tree.text(value.index());
-		let message = match copied {
-			true => format!(
-				"the task this call hands back uses `{text}`, a temporary that ends with the started task: declare it first (`let value = …`) and give the task its name"
-			),
-			false => format!(
-				"this task borrows `{text}`, a temporary value destroyed at the end of the statement while the task still runs: declare it first (`let value = …`) and give the task its name"
-			),
-		};
+		let message = format!(
+			"this task borrows `{}`, a temporary value destroyed at the end of the statement while the task still runs: declare it first (`let value = …`) and give the task its name",
+			self.tree.text(value.index())
+		);
 		self.refuse_escape(start, value, message, condition);
 	}
 

@@ -953,3 +953,11 @@ Validated on `integrate/bs` (`0f0c3b5f`) in the spare bench, the test steps unde
 - **Natively, a value parameter named like a `static` of another file's namespace no longer panics** (value-parameter-sibling-static): its symbol is found among this tree's nodes by one function the backend now calls too (its copy deleted). +10 −38.
 
 Validated on `integrate/bt` (`17fd9388`) in the spare bench, the test steps under the lock: 1,693 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green (12:49 to 13:07).
+
+## 2026-12-11, afternoon — Wave L: `integrate/bu` (three landings: a reactive regression, a key loop across files, two unsound acceptances)
+
+- **An observer that reads a `derived` value its own run declared reads what that value read** (reactive-locals-read-through: rule A1, decided by Fable): natively and on JavaScript the value's reads are recorded at the versions it saw, once per computation, and the hand-over of a dropped value's reads goes; a `watch` block no longer runs again for a local `derived` value that didn't change, nor misses a run (the regression since native-scope-frees-reactive). Six fixtures on every engine, Valgrind clean. +56 −15 (round 1: a quadratic follow fixed).
+- **A name of another file inside a key loop's body runs on every engine** (key-loop-foreign-names): `finish_modules` resolves the per-key copies of the analysis too (Bun and Node failed with `ReferenceError`, native refused). +23 −18.
+- **A detached start owning a task that uses its function's own requirement is `CONC017`, and a task parameter moved into one is kept (`CONC018` at the caller)** (detached-requirement-and-parameter): both were accepted and read a destroyed value natively; a task using a requirement given to a parameter that keeps it anywhere is refused too (review 1). +29 −7.
+
+Validated on `integrate/bu` (`c14d9a09`) in the spare bench, the test steps under the lock: 1,693 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green (13:20 to 13:30).

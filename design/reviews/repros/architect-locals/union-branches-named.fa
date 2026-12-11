@@ -1,0 +1,7 @@
+-- The same conditionals with a name: typed as the union of their sides (no expected type).
+state count = 0
+let flag = count == 0
+let first = if flag { 1 } else { "one" }
+let second = when count is { 3 => "three", else => 0 }
+let third = Integer.parse("x") catch _ => "none"
+console.log(first, second, third)

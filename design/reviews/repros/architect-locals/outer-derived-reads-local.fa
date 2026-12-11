@@ -1,0 +1,13 @@
+-- A `derived` value whose computation calls a function that declares a `derived` local.
+state x = 1
+function sign = (): Integer => {
+	derived positive = x > 0
+	if positive { 1 } else { -1 }
+}
+derived outer = sign() * 10
+watch { console.log("outer {outer}") }
+x = 3
+await Task.yield()
+x = -3
+await Task.yield()
+console.log("end")

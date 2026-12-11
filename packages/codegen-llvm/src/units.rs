@@ -27,7 +27,7 @@ use inkwell::passes::PassBuilderOptions;
 use inkwell::targets::{FileType, TargetMachine};
 use inkwell::values::FunctionValue;
 use inkwell::{AddressSpace, GlobalVisibility};
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::artifact::{Artifact, Timings};
 use crate::error::Error;
@@ -1560,11 +1560,14 @@ fn reach(
 }
 
 /// The key of a unit in the object cache of development builds: its
-/// modules' sources, the hashes of the interfaces they read, the entry,
-/// the declarations of the unit the program reaches, and the options.
+/// modules' sources, the hashes of the modules they may read (`read_hash`;
+/// directly or not: printing reads another module's order), the entry, the
+/// declarations of the unit the program reaches, and the options.
 #[allow(clippy::too_many_arguments)]
 fn unit_cache_key(
+	read_hash: &mut impl FnMut(&str) -> u128,
 	root: &Session,
+	report: &fa_analyzer::pipeline::Report,
 	cache: &Path,
 	modules: &[String],
 	entry: &str,
@@ -1575,7 +1578,6 @@ fn unit_cache_key(
 ) -> Option<PathBuf> {
 	let mut hasher = StableHasher::default();
 	options_key(target, options, split, &mut hasher)?;
-	let mut read = std::collections::BTreeSet::new();
 	for module in modules {
 		module.hash(&mut hasher);
 		(module == entry).hash(&mut hasher);
@@ -1583,9 +1585,6 @@ fn unit_cache_key(
 			.and_then(|resolver| resolver.source(module))
 			.as_deref()
 			.hash(&mut hasher);
-		if let Some(scan) = root.scan_of(module) {
-			read.extend(scan.dependencies.iter().cloned());
-		}
 		// the unit's declarations the program reaches, in order
 		let prefix = format!("fa.{module}.");
 		let mut own: Vec<&String> = reached
@@ -1595,13 +1594,22 @@ fn unit_cache_key(
 		own.sort();
 		own.hash(&mut hasher);
 	}
+	let mut read = std::collections::BTreeSet::new();
+	let mut stack = modules.to_vec();
+	while let Some(module) = stack.pop() {
+		for dependency in report
+			.shared
+			.scan(&module)
+			.map_or(&[][..], |scan| &scan.dependencies)
+		{
+			if read.insert(dependency.clone()) {
+				stack.push(dependency.clone());
+			}
+		}
+	}
 	for module in read {
 		module.hash(&mut hasher);
-		if let Some(id) = root.types().existing_module(&module)
-			&& let Some(interface) = root.interface(id)
-		{
-			interface.hash(root.types()).hash(&mut hasher);
-		}
+		read_hash(&module).hash(&mut hasher);
 	}
 	Some(cache.join(format!(
 		"{}-{:016x}",
@@ -1629,6 +1637,18 @@ fn compile_units(
 	reached: &FxHashSet<String>,
 	settings: &Settings<'_>,
 ) -> Result<Vec<UnitOutput>, Error> {
+	// each module read: its interface's hash and its declared field orders'
+	let orders = root.types().field_order_hashes();
+	let mut read_hashes: FxHashMap<String, u128> = FxHashMap::default();
+	let mut read_hash = |module: &str| {
+		*read_hashes.entry(module.to_string()).or_insert_with(|| {
+			let interface = report.interface(root, module);
+			let id = root.types().existing_module(module);
+			interface
+				.map_or(0, |interface| interface.hash(root.types()))
+				.wrapping_add(id.and_then(|id| orders.get(&id)).map_or(0, |&hash| hash))
+		})
+	};
 	let keys: Vec<Option<PathBuf>> = units
 		.iter()
 		.map(|modules| {
@@ -1638,7 +1658,9 @@ fn compile_units(
 				.as_ref()
 				.filter(|_| !settings.split.lto)?;
 			unit_cache_key(
+				&mut read_hash,
 				root,
+				report,
 				cache,
 				modules,
 				entry,

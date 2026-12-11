@@ -1656,7 +1656,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	pub(crate) fn printed_fields(&self, ty: TypeId) -> Vec<(String, u32, TypeId)> {
 		let types = self.types();
 		let shape = types.fields_of(ty);
-		let declared = self.declared_order(ty);
+		let declared = types.field_order(ty).map(<[_]>::to_vec);
 		// an anonymous type: the order of the first literal that builds it
 		let literal = || {
 			let mut literals: Vec<_> = self
@@ -1695,26 +1695,6 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				))
 			})
 			.collect()
-	}
-
-	/// The field order of `ty`'s declaration, also when `ty` is the shared
-	/// type a union box holds (`type_id`; a local type is never one).
-	fn declared_order(&self, ty: TypeId) -> Option<Vec<fa_analyzer::ids::Sym>> {
-		let declarations = || self.analysis.type_decls.values();
-		let shared = !fa_analyzer::types::global::is_local(ty.index() as u32);
-		declarations()
-			.find(|declaration| declaration.ty == ty)
-			.or_else(|| {
-				declarations().find(|declaration| shared && self.shared_type(declaration.ty) == ty)
-			})
-			.map(|declaration| {
-				declaration
-					.fields
-					.iter()
-					.map(|field| field.name)
-					.collect::<Vec<_>>()
-			})
-			.filter(|fields| !fields.is_empty())
 	}
 
 	/// Appends `{ x = 1, y = 2 }`.
@@ -3016,7 +2996,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					// order; other union payloads their canonical one.
 					let fields = if self.types().nominal(nominal).kind
 						== fa_analyzer::types::NominalKind::Errors
-						|| self.declared_order(object).is_some()
+						|| self.types().field_order(object).is_some()
 					{
 						self.printed_fields(object)
 					} else {

@@ -211,6 +211,8 @@ impl Walker<'_> {
 				_ => self.s.types.object(&entries, nominal),
 			};
 			self.s.types.name_type(ty, name);
+			let order: Vec<_> = parts.fields.iter().map(|field| field.name).collect();
+			self.s.types.record_field_order(ty, &order);
 			// a generic type: its substitutions are named after their
 			// arguments (`Pair<Integer, String>`)
 			if let Some(params) = self.generic_params.get(&n).cloned()

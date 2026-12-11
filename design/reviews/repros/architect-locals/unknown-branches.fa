@@ -1,0 +1,10 @@
+-- A conditional value given to `console.log` (an `Unknown` parameter): no union type is written.
+state count = 0
+let flag = count == 0
+console.log(Integer.parse("12") catch _ => "none", Integer.parse("x") catch _ => "none")
+console.log(Integer.parse("12") catch _ => 1.5, Integer.parse("x") catch _ => 1.5)
+console.log(if flag { 1 } else { "one" }, if flag { "one" } else { 1 })
+console.log(if flag { 2 } else { 2.5 }, if flag { 2.5 } else { 2 })
+console.log(when count is { 3 => "three", else => 0 })
+let big: Int64 = 9_007_199_254_740_993
+console.log(if flag { big } else { "small" }, Integer.parse("x") catch _ => big)

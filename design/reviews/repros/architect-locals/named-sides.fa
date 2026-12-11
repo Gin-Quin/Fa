@@ -1,0 +1,13 @@
+-- What each conditional of `unknown-branches.fa` is with a name (no expected type): the rule
+-- makes the same conditional given to `console.log` behave the same.
+state count = 0
+let flag = count == 0
+let big: Int64 = 9_007_199_254_740_993
+let half: Float32 = 0.1
+let a = Integer.parse("12") catch _ => "none"
+let b = if flag { 1 } else { "one" }
+let c = when count is { 3 => "three", else => 0 }
+let d = if flag { big } else { "small" }
+let e = Integer.parse("x") catch _ => big
+let f = if flag { [] } else { [1] }
+console.log(a, b, c, d, e, f)

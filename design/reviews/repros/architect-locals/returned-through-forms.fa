@@ -1,0 +1,33 @@
+-- A local collection returned through each form that gives a value: the forms native's
+-- `return_value_leaves` and `collection_value_returned` list (`if`, `when`, a block), and the ones
+-- they leave out (`catch`, a loop's `break`, `??`). The outputs must not change when the four
+-- lists read `result_inputs`.
+function throughIf = (flag: Boolean): Array<Integer> => {
+	let items = [1, 2, 3]
+	if flag { items } else { items }
+}
+function throughWhen = (count: Integer): Array<Integer> => {
+	let items = [4, 5]
+	when count is {
+		0 => items
+		else => items
+	}
+}
+function throughLoop = (limit: Integer): Array<Integer> => {
+	let items = [6, 7]
+	mutable round = 0
+	loop {
+		round += 1
+		if round >= limit { break items }
+	}
+}
+function throughCatch = (text: String): Array<Integer> => {
+	let items = [8, 9]
+	[Integer.parse(text)] catch _ => items
+}
+function throughFallback = (given: Array<Integer>?): Array<Integer> => {
+	let items = [10]
+	given ?? items
+}
+console.log(throughIf(true), throughWhen(1), throughLoop(3))
+console.log(throughCatch("x"), throughCatch("11"), throughFallback(none), throughFallback([12]))

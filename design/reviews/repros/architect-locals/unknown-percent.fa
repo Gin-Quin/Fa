@@ -1,0 +1,6 @@
+state count = 0
+let flag = count == 0
+console.log(if flag { 50% } else { 0.5 }, if flag { 0.5 } else { 50% })
+console.log(Integer.parse("x") catch _ => 50%, 50%, 2.0, 2)
+let half: Float32 = 0.1
+console.log(if flag { half } else { 0.1 }, if flag { 0.1 } else { half }, half)

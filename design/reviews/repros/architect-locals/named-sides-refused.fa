@@ -1,0 +1,8 @@
+-- refused: E-IF-2
+state count = 0
+let flag = count == 0
+let half: Float32 = 0.1
+let a = Integer.parse("12") catch _ => 1.5
+let b = if flag { 2 } else { 2.5 }
+let c = if flag { 50% } else { 0.5 }
+let d = if flag { half } else { 0.1 }

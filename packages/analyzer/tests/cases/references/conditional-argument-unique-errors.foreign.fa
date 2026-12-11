@@ -2,13 +2,16 @@
 -- A conditional given as an argument is the call's own value: a unique
 -- place it results in (a reference a call returns included) can't be
 -- copied into it, `MEM003` under a parameter that borrows (`EF012` alone
--- under one the callee changes); a fresh value in each branch is given
--- (design/decisions.md, "A conditional argument is the call's own value,
--- never a place")
+-- under one the callee changes); a fresh value in each branch is given.
+-- So is a conditional given to a built-in's parameter that borrows, used as
+-- a method's receiver or read through a member; a built-in's parameter that
+-- stores its argument takes each result (design/decisions.md, "A
+-- conditional argument is the call's own value, never a place")
 type Holder = {
 	name: String
 	items: Array<String>
 	function destroy = (self) => console.log("destroy {self.name}")
+	function describe = (self): String => self.name
 }
 function show = (holder: Holder): Integer => holder.items.length
 function showMaybe = (holder: Holder?): Integer => holder?.items.length ?? 0
@@ -26,6 +29,19 @@ function run = (flag: Boolean) => {
 	let holders = [make("kept")]
 	console.log("{show(firstOf(holders) catch _ => make("fallback"))}") -- error: MEM003
 	console.log("{show(if flag { make("a") } else { make("b") })}")
+	let kept: Array<Holder> = []
+	console.log("{kept.includes(if flag { first } else { second })}") -- error: MEM003, MEM003
+	console.log("{(if flag { first } else { second }).describe()}") -- error: MEM003, MEM003
+	console.log("{(if flag { first } else { make("c") }).items.length}") -- error: MEM003
+	console.log("{(if flag { make("d") } else { make("e") }).describe()}")
 	console.log("{show(first)} {show(second)} {showMaybe(maybe)}")
 }
+function keep = (flag: Boolean) => {
+	let first = make("first")
+	let second = make("second")
+	mutable kept: Array<Holder> = []
+	kept.push(if flag { first } else { second })
+	console.log("{kept.length}")
+}
 run(true)
+keep(true)

@@ -1,3 +1,4 @@
+-- refused: MEM003
 -- A unique place chosen by a conditional as a method's receiver, and as the
 -- target of a member read
 type Holder = {

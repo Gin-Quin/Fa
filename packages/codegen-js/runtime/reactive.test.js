@@ -9,6 +9,7 @@ import {
 	faDispose,
 	faFieldSource,
 	faFlush,
+	faListSource,
 	faNotify,
 	faReactive,
 	faRead,
@@ -279,6 +280,24 @@ describe("watch blocks", () => {
 });
 
 describe("fine-grained sources", () => {
+	test("a list source's items are the values' sources, their parents unchanged", () => {
+		const first = faSource();
+		const second = faSource();
+		const list = faListSource(first, null, second);
+		expect(list.index(0)).toBe(first);
+		expect(list.index(2)).toBe(second);
+		expect(first.parent).toBeNull();
+		/** @type {string[]} */
+		const log = [];
+		faWatch(() => {
+			faTrack(second.length());
+			log.push("second");
+		});
+		faNotify(list.index(2).length());
+		faFlush();
+		expect(log).toEqual(["second", "second"]);
+	});
+
 	test("an element write doesn't change the length", () => {
 		const numbers = [1, 2, 3];
 		const source = faSource();

@@ -129,6 +129,20 @@ export function faSource() {
 	return new FaSource();
 }
 
+// @fa-helper faListSource deps: FaSource
+/**
+ * The source of a variadic parameter: its item at index i is the source of
+ * the i-th value given (`null`: none), whose parent is unchanged.
+ * @param {...(FaSource | null)} sources
+ * @returns {FaSource}
+ */
+export function faListSource(...sources) {
+	const list = new FaSource();
+	list.items = new Map();
+	sources.forEach((source, index) => source && list.items?.set(index, source));
+	return list;
+}
+
 // @fa-helper faFieldSource deps: FaSource
 /**
  * The source of a `state` field of an object: created on demand, and

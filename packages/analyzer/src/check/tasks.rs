@@ -811,8 +811,8 @@ impl Walker<'_> {
 		// Only a parameter its callee owns (`Analysis::owns_argument`) takes
 		// its argument, stored into it as into a `let` of its type; one that
 		// borrows leaves it to its owner, whatever the argument's type.
-		if let Some(info) = self.a.calls.get(&n).cloned() {
-			let given = self.owned_arguments(n);
+		let given = self.owned_arguments(n);
+		if let Some(info) = self.a.calls.get(&n).filter(|_| !given.is_empty()).cloned() {
 			self.move_arguments(n, &given, &info.arguments);
 		}
 		// the functions it runs read after it took its arguments (moves.rs)

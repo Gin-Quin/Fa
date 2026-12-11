@@ -79,6 +79,8 @@ fn fixtures_print_the_same_at_both_levels() {
 		"../cli/tests/programs/generic-local-function-bindings.fa",
 		// owned values given to borrowing parameters, destroyed by their owners
 		"../cli/tests/programs/owned-argument-borrowed-parameter.foreign.fa",
+		// a method's `self` lent however the method is called
+		"../cli/tests/programs/declared-signature-borrows.foreign.fa",
 		// a task local or holder given up on some paths only, cancelled on the others
 		"../cli/tests/programs/js-task-one-path-move.fa",
 		// the temporaries of a `while let` head when the loop ends at `none`

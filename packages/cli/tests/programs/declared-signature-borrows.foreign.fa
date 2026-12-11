@@ -1,0 +1,32 @@
+-- design/decisions.md, "Who owns an argument: the function type says it per
+-- parameter, the call records it per argument": a method's `self` borrows
+-- however the method is called, so `Holder.show(first)` lends `first`,
+-- destroyed at its owner's end on every engine
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+}
+type Holder = {
+	value: Integer
+	held: Task<Integer> | Resource
+	function show = (self): Void => console.log("show", self.value)
+}
+-- a function calling the method owns its argument: its value for a function type
+function showOwned = (value: Holder): Void => Holder.show(value)
+function run = () => {
+	let first = Holder { value = 1, held = Resource { value = 1 } }
+	Holder.show(first)
+	console.log("after method value")
+	console.log(first.value)
+	let callback: (value: Holder) => Void = showOwned
+	callback(Holder { value = 2, held = Resource { value = 2 } })
+}
+run()
+console.log("end")
+-- prints: show 1
+-- prints: after method value
+-- prints: 1
+-- prints: show 2
+-- prints: drop 2
+-- prints: drop 1
+-- prints: end

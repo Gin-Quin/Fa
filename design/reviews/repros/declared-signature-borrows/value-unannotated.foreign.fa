@@ -1,0 +1,18 @@
+-- a method taken as a value without annotation, then called
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+}
+type Holder = {
+	value: Integer
+	held: Task<Integer> | Resource
+	function show = (self): Void => console.log("show", self.value)
+}
+function run = () => {
+	let callback = Holder.show
+	let first = Holder { value = 1, held = Resource { value = 1 } }
+	callback(first)
+	console.log(first.value)
+}
+run()
+console.log("end")

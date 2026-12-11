@@ -1,0 +1,16 @@
+-- natively, a started call of a function whose result may carry a task borrows
+-- its literal argument's slot in the starter's frame: Bun `pass b`, `taken 2`;
+-- native -O0 `stop: out of memory` (native-returned-tasks, 2026-12-11)
+async function count = (label: String): Integer => label.length
+
+async function pass = (label: String): Task<Integer> => {
+	await Task.yield()
+	console.log("pass {label}")
+	start count("cc")
+}
+
+async function fill = (): Task<Task<Integer>> => start pass("b")
+
+let outer = await fill()
+let inner = await outer catch _error => start count("dddd")
+console.log("taken {await inner catch _error => -1}")

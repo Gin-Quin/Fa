@@ -54,3 +54,14 @@ async function providing = (): Task<Integer> => {
 	}
 	start relay(start announce("started"))                       -- error: CONC018
 }
+-- temporaries in branches and in a record, moved with what they borrow
+async function branches = (): Task<Integer> => {
+	let local = Resource { value = 2 }
+	start relay(if local.value > 1 { start upload(local) } else { start upload(local) }) -- error: CONC018
+}
+type Box = { task: Task<Integer> }
+async function relayBox = (box: Box): Integer => await box.task catch _ => 0 - 1
+async function boxed = (): Task<Integer> => {
+	let local = Resource { value = 2 }
+	start relayBox(Box { task = start upload(local) })          -- error: CONC018
+}

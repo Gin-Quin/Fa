@@ -112,16 +112,12 @@ impl Walker<'_> {
 		let lent = self.tasks.lent.len();
 		let arguments = self.borrowed_arguments(call);
 		self.borrow_arguments(n, &arguments, (awaited, false, None), &mut borrow);
-		// the temporary tasks its callee owns move into it with what they
-		// borrow (an owned place is read as a place)
-		let temporaries: Vec<NodeId> = (self.owned_arguments(call).into_iter())
-			.filter(|&value| self.places_of(value).is_empty())
-			.collect();
-		let owned = self.tasks_from(temporaries, Vec::new());
-		for inner in owned
-			.iter()
-			.filter_map(|start| self.tasks.borrows.get(start))
-		{
+		// the temporary tasks its callee owns, started in its arguments, move
+		// into it with what they borrow (a named one is read through its name)
+		let owned = self.owned_arguments(call);
+		let temporaries = (self.tasks_from(owned.clone(), Vec::new()).into_iter())
+			.filter(|&start| owned.iter().any(|&value| self.within(start, value)));
+		for inner in temporaries.filter_map(|start| self.tasks.borrows.get(&start)) {
 			borrow.reads.extend(&inner.reads);
 			borrow.writes.extend(&inner.writes);
 			borrow.copied.extend(&inner.copied);

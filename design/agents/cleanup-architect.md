@@ -28,7 +28,7 @@ Propose the two or three changes that would save the most engineer time, with th
 
 ## What you change, and what you hand over
 
-- **`main` moves while you work** (three landings in two hours): your timing builds need your folder's sources unchanged, so make the record commits in a worktree of your folder on the newest `main` (`git fetch origin main && git worktree add target/records -b <branch>-records FETCH_HEAD`), and bring your branch to it at the end (`git merge --ff-only`, then `git worktree remove`).
+- **`main` moves while you work** (it did during the audit of 2026-12-11b, three landings at once): your timing builds need your folder's sources unchanged, so make the record commits in a worktree of your folder on the newest `main` (`git fetch origin main && git worktree add target/records -b <branch>-records FETCH_HEAD`), and bring your branch to it at the end (`git merge --ff-only`, then `git worktree remove`).
 - **A defect read is not a defect**: when you or an agent you launched reads a landing and finds something "likely wrong", write the program and run it on Bun and natively before it enters `design/todo.md`; what no run shows goes in your report as unverified.
 - **You fix yourself**, on your branch: records (stale todo entries, broken references, `AGENTS.md`'s list of records), dead files with no reference, comments. Small commits, one topic each. No change to compiler behavior.
 - **Everything else becomes a task proposal**: a paragraph each, ready to become a task file (what, why with evidence, scope, acceptance, size estimate), ranked by value.

@@ -164,9 +164,7 @@ export async function faCoop(task) {
  * A task: its outcome once it ended, what it waits on, the tasks it owns.
  */
 export class FaTask {
-	get [Symbol.for("fa.handle")]() {
-		return "Task";
-	}
+	static faHandle = "Task";
 
 	/** @param {FaTask | null} parent the task owning it */
 	constructor(parent) {

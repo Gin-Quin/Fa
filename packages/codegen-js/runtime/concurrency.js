@@ -77,9 +77,7 @@ export function faNeedSharedMemory(what) {
  * difference on one thread.
  */
 export class FaAtomic {
-	get [Symbol.for("fa.handle")]() {
-		return typeof this.value === "boolean" ? "AtomicBoolean" : "AtomicInteger";
-	}
+	static faHandle = "Atomic";
 
 	get [faSharedHandle]() {
 		return true;
@@ -206,9 +204,7 @@ export class FaAtomic {
  * The guard of a locked mutex: `value` reads and writes the protected value.
  */
 export class FaGuard {
-	get [Symbol.for("fa.handle")]() {
-		return "Guard";
-	}
+	static faHandle = "Guard";
 
 	/** @param {{ value: any, locked: boolean }} mutex */
 	constructor(mutex) {
@@ -234,9 +230,7 @@ export class FaGuard {
  * A `Mutex(T)`: the value, and whether a guard holds it.
  */
 export class FaMutex {
-	get [Symbol.for("fa.handle")]() {
-		return "Mutex";
-	}
+	static faHandle = "Mutex";
 
 	get [faSharedHandle]() {
 		return true;
@@ -376,9 +370,7 @@ export function faUnlock(guard) {
  * `faReceiveSync`: `Atomics.wait`).
  */
 export class FaChannel {
-	get [Symbol.for("fa.handle")]() {
-		return "Channel";
-	}
+	static faHandle = "Channel";
 
 	get [faSharedHandle]() {
 		return true;

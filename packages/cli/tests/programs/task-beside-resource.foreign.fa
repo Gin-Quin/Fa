@@ -1,0 +1,66 @@
+-- design/decisions.md, "js-task-beside-resource": one drop of a value holding
+-- a resource cancels every task it holds (`computed 1` to `computed 5` never
+-- print) and destroys each resource once; a task moved out of its holder
+-- still runs
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+}
+type Holder = {
+	resource: Resource
+	task: Task<Integer>
+}
+type Optional = {
+	resource: Resource
+	task: Task<Integer>?
+}
+type Many = {
+	tasks: Array<Task<Integer>>
+	resource: Resource
+}
+async function noisy = (value: Integer): Integer => {
+	await Task.yield()
+	console.log("computed", value)
+	value
+}
+async function locals = (): Void => {
+	let held: Resource | Array<Task<Integer>> = [start noisy(1)]
+	if held is Resource {
+		console.log("resource")
+	}
+	let _other: Resource | Array<Task<Integer>> = Resource { value = 8 }
+	let holder = Holder { resource = Resource { value = 3 }, task = start noisy(2) }
+	console.log(holder.resource.value)
+	let optional = Optional { resource = Resource { value = 4 }, task = start noisy(3) }
+	console.log(optional.resource.value)
+	let many = Many { tasks = [start noisy(4), start noisy(5)], resource = Resource { value = 5 } }
+	console.log(many.resource.value)
+}
+async function moved = (): Void => {
+	let holder = Holder { resource = Resource { value = 6 }, task = start noisy(6) }
+	let task = holder.task
+	console.log("awaited", await task catch _ => 0)
+	let temporary = Holder {
+		resource = Resource { value = 7 }
+		task = start noisy(7)
+	}.task
+	console.log("temporary", await temporary catch _ => 0)
+}
+await locals()
+for _ in 0..4 { await Task.yield() }
+await moved()
+console.log("end")
+-- prints: 3
+-- prints: 4
+-- prints: 5
+-- prints: drop 5
+-- prints: drop 4
+-- prints: drop 3
+-- prints: drop 8
+-- prints: computed 6
+-- prints: awaited 6
+-- prints: drop 7
+-- prints: computed 7
+-- prints: temporary 7
+-- prints: drop 6
+-- prints: end

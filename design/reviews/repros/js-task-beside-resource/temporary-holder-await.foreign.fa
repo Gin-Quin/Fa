@@ -1,0 +1,22 @@
+-- js-task-beside-resource (pre-existing): natively the temporary holder is
+-- destroyed when its task is read out, before the `await` (`drop 7`, then
+-- `computed 7`); on JavaScript at the end of the statement (`computed 7`,
+-- then `drop 7`)
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+}
+type Holder = {
+	resource: Resource
+	task: Task<Integer>
+}
+async function noisy = (value: Integer): Integer => {
+	await Task.yield()
+	console.log("computed", value)
+	value
+}
+let value = await Holder {
+	resource = Resource { value = 7 }
+	task = start noisy(7)
+}.task catch _ => 0
+console.log("temporary", value)

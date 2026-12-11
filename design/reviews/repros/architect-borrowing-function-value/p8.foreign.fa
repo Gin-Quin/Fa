@@ -1,0 +1,19 @@
+use { sleep } = std.time
+type Holder = { value: Integer, task: Task<Integer> }
+async function count = (value: Integer): Integer => {
+	await sleep(10)
+	console.log("computed", value)
+	value
+}
+function read = (value: { value: Integer }): Void => console.log("read", value.value)
+function own = (value: Holder): Void => console.log("own", value.value)
+function wrapRead = (value: Holder): Void => read(value)
+function wrapBlock = (value: Holder): Void => {
+	read(value)
+	console.log("after")
+}
+own(Holder { value = 11, task = start count(11) })
+wrapRead(Holder { value = 12, task = start count(12) })
+wrapBlock(Holder { value = 13, task = start count(13) })
+await sleep(50)
+console.log("end")

@@ -1,0 +1,4 @@
+-- error: E-WHEN-3
+-- brief: ⇒ E-WHEN-3: `"east"` is not one of the literals, as in `when`
+let value: "north" | "south" = "south"
+console.log(value is "east")

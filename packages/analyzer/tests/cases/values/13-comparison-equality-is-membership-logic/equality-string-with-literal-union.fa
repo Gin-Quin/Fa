@@ -1,0 +1,6 @@
+-- error: E-CMP-1
+-- brief: ⇒ E-CMP-1: a `String` is not accepted where the union is expected,
+-- nor the union where a `String` is (only a literal is tested before widening)
+let value: "north" | "south" | Integer = "south"
+let other: String = "south"
+console.log(value == other)

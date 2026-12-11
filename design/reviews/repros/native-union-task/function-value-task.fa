@@ -1,0 +1,13 @@
+-- natively, a task given to a union parameter through a function value is
+-- refused ("storing this value in a union"); Bun prints `8 5`
+async function compute = (value: Integer): Integer => {
+	await Task.yield()
+	value * 2
+}
+async function read = (value: Task<Integer> | Integer): Integer =>
+	if value is Integer { value } else { await value catch _error => -1 }
+async function call = (reader: async (value: Task<Integer> | Integer) => Integer): Void => {
+	let mine = start compute(4)
+	console.log(await reader(mine), await reader(5))
+}
+await call(read)

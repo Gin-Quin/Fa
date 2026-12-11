@@ -306,6 +306,9 @@ impl Walker<'_> {
 		warn: bool,
 	) -> (FlowState, FlowState) {
 		let types = self.check_operands(&[left, right], None);
+		// a plain operand compared with a union is boxed as one of its members
+		self.record_union_member(left, types[0], types[1]);
+		self.record_union_member(right, types[1], types[0]);
 		// `x == none`: a none test (narrowing.rs)
 		let is_none = |w: &Self, node: NodeId| {
 			matches!(syntax::view(&w.tree, w.strip_groups(node)), View::None)

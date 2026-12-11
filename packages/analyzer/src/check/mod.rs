@@ -1586,7 +1586,8 @@ impl Walker<'_> {
 	}
 
 	/// The item of an anonymous union a value that isn't a union is stored
-	/// as (`union_members`): the item it is, else the only item it fits.
+	/// as (`union_members`): the item it is, widened (`5` is an `Integer` in
+	/// `Integer | Int64`), else the only item it fits.
 	fn record_union_member(&mut self, n: NodeId, actual: TypeId, target: TypeId) {
 		self.a.union_members.remove(&n);
 		let TypeKind::Union(list) = self.s.types.kind(target) else {
@@ -1595,8 +1596,9 @@ impl Walker<'_> {
 		if actual == TypeId::NONE || matches!(self.s.types.kind(actual), TypeKind::Union(_)) {
 			return;
 		}
-		let member = if self.s.types.list_items(list).contains(&actual) {
-			Some(actual)
+		let widened = self.s.types.widen(actual);
+		let member = if self.s.types.list_items(list).contains(&widened) {
+			Some(widened)
 		} else if self.is_integer_sink(actual, target) {
 			// its range is checked against the integer item (`sink_integer`)
 			self.int_target(target)

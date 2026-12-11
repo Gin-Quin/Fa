@@ -2,7 +2,7 @@
 //! list, `fa_analyzer::lower::when`), the narrowing of an optional local,
 //! and `for` over the characters of a string.
 
-use fa_analyzer::ids::NodeId;
+use fa_analyzer::ids::{NodeId, TypeId};
 use fa_analyzer::lower::when::{Literal, Test, decision_list, type_literal};
 use fa_analyzer::syntax::{NodeList, View};
 use inkwell::IntPredicate;
@@ -563,6 +563,18 @@ impl<'ctx> Lowering<'_, 'ctx> {
 						self.context.bool_type().const_int(value as u64, false),
 					),
 					Literal::None => unreachable!("handled above"),
+				};
+				// boxed for a union subject as the literal's type
+				let member = match literal {
+					Literal::Integer(_) => TypeId::INTEGER,
+					Literal::Float(_) => TypeId::FLOAT,
+					Literal::String(_) => TypeId::STRING,
+					_ => TypeId::BOOLEAN,
+				};
+				let constant = if matches!(inner.repr, Repr::Union | Repr::InlineUnion(_)) {
+					self.box_as(constant, member, true, node)?
+				} else {
+					constant
 				};
 				// the comparison's temporaries (a boxed constant) end with the test
 				let mark = self.mark();

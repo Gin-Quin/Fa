@@ -2654,13 +2654,9 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		right: Val<'ctx>,
 		node: NodeId,
 	) -> Result<IntValue<'ctx>, Error> {
-		let union = |repr: Repr| matches!(repr, Repr::Union | Repr::InlineUnion(_));
-		let (left, right) = if union(left.repr) {
-			(left, right)
-		} else {
-			(right, left)
-		};
-		let right = if union(right.repr) {
+		// the union is on the left (`common`); a plain right is boxed as the
+		// member the analyzer recorded at `node`
+		let right = if matches!(right.repr, Repr::Union | Repr::InlineUnion(_)) {
 			right
 		} else {
 			self.convert(right, left.repr, node.index())?

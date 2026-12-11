@@ -1,0 +1,43 @@
+-- A plain value compared with a value of an anonymous union is boxed as the
+-- member the analyzer recorded at it: an `Int64` stays an `Int64` beside an
+-- `Integer`, and searching an array of a union boxes nothing per item
+
+let numbers: Array<Int64 | String> = [Int64(5), "a"]
+let wanted: Int64 = 5
+let first = numbers[0]
+console.log(first is Int64, first == wanted, wanted == first, first != wanted)
+console.log(numbers.includes(wanted), numbers.indexOf(wanted))
+assert first == wanted
+assert wanted == first
+
+let others: Array<Integer | String> = [5, "a", 7]
+let small = 7
+let text = "a"
+console.log(others.includes(small), others.indexOf(text), others.includes(8))
+
+-- an optional union on the left
+let maybe: (Int64 | String)? = Int64(5)
+console.log(maybe == wanted, wanted == maybe, maybe != wanted)
+assert maybe == wanted
+
+-- a literal given to a union of two integer types is an `Integer`
+function describe = (value: Integer | Int64 | String): String => when value is {
+	Int64 => "large {value}"
+	Integer => "integer {value}"
+	String => value
+}
+console.log(describe(5), describe(Int64(5)))
+
+-- a literal pattern is compared as its own type, whatever the `when` gives
+function largeWhen = (value: Integer | String): Int64 => when value is {
+	5 => Int64(1)
+	else => Int64(0)
+}
+console.log(largeWhen(5), largeWhen("5"))
+
+-- prints: true true true false
+-- prints: true 0
+-- prints: true 1 false
+-- prints: true true false
+-- prints: integer 5 large 5
+-- prints: 1 0

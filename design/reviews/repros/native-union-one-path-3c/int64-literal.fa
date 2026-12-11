@@ -1,0 +1,3 @@
+-- `c == 5` and `c is 5` with `c` an `Int64` in a union: Bun `false true`, natively `true false`; both should be `true`
+let c: Int64 | String = Int64(5)
+console.log(c == 5, c is 5)

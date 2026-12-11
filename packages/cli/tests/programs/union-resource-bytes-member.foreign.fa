@@ -1,0 +1,33 @@
+-- design/decisions.md, "js-union-member-test": a union's drop tells its
+-- members apart with narrowing's test: a `Bytes` value is not the resource
+-- (no `drop undefined`), nor is a task, which is cancelled
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+}
+async function noisy = (value: Integer): Integer => {
+	await Task.yield()
+	console.log("computed", value)
+	value
+}
+function take = (_value: Resource | Bytes) => console.log("taken")
+function hold = (_value: Resource | Bytes | Task<Integer>) => console.log("held")
+take("ab".toUtf8())
+take(Resource { value = 1 })
+mutable held: Resource | Bytes = "cd".toUtf8()
+held = Resource { value = 2 }
+held = "ef".toUtf8()
+hold("gh".toUtf8())
+hold(start noisy(5))
+hold(Resource { value = 3 })
+for _ in 0..4 { await Task.yield() }
+console.log("end")
+-- prints: taken
+-- prints: taken
+-- prints: drop 1
+-- prints: drop 2
+-- prints: held
+-- prints: held
+-- prints: held
+-- prints: drop 3
+-- prints: end

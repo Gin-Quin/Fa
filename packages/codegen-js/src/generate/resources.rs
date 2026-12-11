@@ -369,7 +369,7 @@ impl Generator<'_> {
 
 	/// The JavaScript test telling a value of `member` apart from the values
 	/// of the `others` of its `union`: `Some(None)` when it needs none, `None`
-	/// when there is no such test; narrowing's for an array, a collection or
+	/// when there is no such test; narrowing's for an array, a tuple, a collection or
 	/// `Bytes`.
 	fn member_test(
 		&mut self,
@@ -443,9 +443,10 @@ impl Generator<'_> {
 					literal.text
 				)))
 			}
-			_ => Some(Some(
+			TypeKind::Collection(..) | TypeKind::Tuple(_) | TypeKind::Bytes => Some(Some(
 				self.type_test(&Expr::primary("$value"), union, member).text,
 			)),
+			_ => None,
 		}
 	}
 

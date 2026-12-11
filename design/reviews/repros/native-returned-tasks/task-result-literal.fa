@@ -12,5 +12,5 @@ async function pass = (label: String): Task<Integer> => {
 async function fill = (): Task<Task<Integer>> => start pass("b")
 
 let outer = await fill()
-let inner = await outer catch _error => start count("dddd")
+let inner = await outer
 console.log("taken {await inner catch _error => -1}")

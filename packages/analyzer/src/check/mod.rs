@@ -1563,11 +1563,8 @@ impl Walker<'_> {
 			// its range is checked against the integer item (`sink_integer`)
 			self.int_target(target)
 		} else {
-			let mut fitting = self
-				.s
-				.types
-				.list_items(list)
-				.to_vec()
+			let items = self.s.types.list_items(list).to_vec();
+			let mut fitting = items
 				.into_iter()
 				.filter(|&item| self.s.types.assignable(actual, item, Mode::Copy).is_ok());
 			fitting.next().filter(|_| fitting.next().is_none())

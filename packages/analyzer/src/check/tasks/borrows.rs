@@ -1628,7 +1628,7 @@ impl Walker<'_> {
 					)
 				}))
 				.collect();
-			// a requirement: provided here, or any where it may be kept anywhere
+			// a requirement: one provided here leaving the function, or any kept anywhere
 			let kept = borrow.required && exit == Exit::Kept;
 			let required = kept || (borrow.provided && exit == Exit::Function);
 			let mut dying: Vec<(SymbolId, Option<CycleParameter>)> = Vec::new();
@@ -1664,12 +1664,12 @@ impl Walker<'_> {
 				}
 			}
 			if dying.is_empty() && required {
-				let destroyed = match kept {
-					true => "while what the task is given to may keep it anywhere",
-					false => "when the function returns",
+				let (what, destroyed) = match kept {
+					true => ("a", "while what the task is given to may keep it anywhere"),
+					false => ("a provided", "when the function returns"),
 				};
 				let message = format!(
-					"this task outlives a value it uses: a requirement, destroyed {destroyed}; {OWNED_TASK_VALUES}"
+					"this task outlives a value it uses: {what} requirement, destroyed {destroyed}; {OWNED_TASK_VALUES}"
 				);
 				self.refuse_escape(start, start, message, None);
 			}

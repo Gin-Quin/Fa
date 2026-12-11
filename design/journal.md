@@ -885,3 +885,9 @@ Validated on `integrate/bi` (`8d9ca8d4`) in the spare bench, the test steps unde
 - Decided by Fable: a conditional argument is the call's own value, never a place (`EF012` under a mutated parameter, `MEM003` for a unique place result under a borrowing one); the printed order of an object's fields is a fact of the type store (`field_order` beside `TypeStore::names`). Three more questions answered by the specification (Bun's task owner, JavaScript's double copy, `is` with a literal): tasks.
 
 Validated on `integrate/bj` (`e8b25cac`) in the spare bench, the test steps under the lock: 1,687 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green (08:58 to 09:07).
+
+## 2026-12-11, morning — Wave L: `integrate/bk` (A15 task 2)
+
+- **The call records who owns each argument; the three engines read the record** (argument-owner-record, A15 task 2; decided by Fable, "Who owns an argument"): `CallInfo::owned` written by `check_call`'s binder (the parameter type an argument is checked against, `stores_arguments` for a built-in, never a receiver); `Analysis::owns_argument(call, position)` reads it; JavaScript's surviving `consumes_parameter(type_of(argument))` disjunct and native's `callee_owns_parameter` deleted; a call through a function value reads its own function type. Two JavaScript defects closed besides (a statement temporary holding a task given to a borrowing parameter is cancelled; a detached method start's local receiver is destroyed). +89 −65 after the lead asked to drop a threading of the record through two native functions (−20 lines, two `#[allow]`); the code conflicts with conc018-owned-temporary resolved by the lead.
+
+Validated on `integrate/bk` (`fa123fe2`) in the spare bench, the test steps under the lock: 1,687 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green (09:07 to 09:18).

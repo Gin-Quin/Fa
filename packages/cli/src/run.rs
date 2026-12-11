@@ -159,8 +159,8 @@ pub(crate) fn run_with_bun(script: &Path, arguments: &[OsString]) -> i32 {
 /// The folder of the cache a program of several modules (or a linked native
 /// or wasm program) is compiled into to be run (`fa run`, `fa test`): one
 /// per source path and process (`program.<pid>`), so that concurrent runs
-/// never replace the modules or the executable another one runs. The folders of finished processes are
-/// removed first.
+/// never replace the modules or the executable another one runs. The
+/// folders of finished processes are removed first.
 pub(crate) fn run_directory(source: &Path) -> PathBuf {
 	let absolute = fs::canonicalize(source).unwrap_or_else(|_| source.to_path_buf());
 	let key = fnv1a(absolute.to_string_lossy().as_bytes());
@@ -219,8 +219,6 @@ pub(crate) fn run_native(
 		_ => rest,
 	};
 	let path = PathBuf::from(file);
-	// a folder of this program and process: concurrent runs never run each
-	// other's executable
 	let directory = run_directory(&path);
 	let built = if target == fa_codegen_llvm::Target::Native {
 		crate::build::load_native(backend, &path, target, options, mode, &directory)

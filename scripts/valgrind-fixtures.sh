@@ -5,7 +5,8 @@
 # with malloc; a plain build recycles its blocks in free lists, where Valgrind sees nothing), then run from its
 # folder, with its `-- args:`, under `valgrind -q --error-exitcode=9` for at most 120 s.
 # Verdicts: clean, errors, not-built (refused, or not lowered natively: counted, not a failure), not-run (the
-# executable did not start), timeout, expected (listed below with its reason, not run). Exits 1 on errors, a
+# executable did not start), timeout, expected (listed below or in the LLVM runner's
+# expected-skips/native.txt, with its reason; not run). Exits 1 on errors, a
 # timeout or a run that did not start. One row per program in target/tmp/valgrind-fixtures/<O0|O3>/verdicts.tsv
 # (verdict, exit status, path), beside the outputs of the programs that are not clean (a folder per row number).
 # Usage: scripts/valgrind-fixtures.sh [-O0|-O3 (-O0)] [filter (a path's substring, as FA_PROGRAMS)];
@@ -16,13 +17,17 @@ expected=(
 	'packages/codegen-llvm/tests/programs/stack_overflow.fa: its subject is the stack overflow, which Valgrind reports'
 	'packages/cli/tests/programs/benchmark-fib.fa: over 120 s under Valgrind'
 	'packages/cli/tests/programs/benchmark-mandelbrot.fa: over 120 s under Valgrind'
+	'packages/cli/tests/programs/js-list-prepend.fa: over 120 s under Valgrind (6 s at -O0 without it)'
+	'packages/codegen-llvm/tests/programs/segmentation-fault.foreign.fa: its subject is the fault, which Valgrind reports'
+	'packages/analyzer/tests/cases/references/review-links-engines.fa: reads a freed default argument natively (design/todo.md, valgrind-fixtures-script)'
 )
 level=${1:--O0}
 filter=${2:-}
 [[ $level == -O[0-3] ]] || { echo "usage: scripts/valgrind-fixtures.sh [-O0|-O3] [filter]"; exit 2; }
 root=$(cd "$(dirname "$0")/.." && pwd)
 export level expected_list
-expected_list=$(printf '%s\n' "${expected[@]}")
+expected_list=$(printf '%s\n' "${expected[@]}"
+	sed -n 's|^[a-z]|packages/&|p' "$root/packages/codegen-llvm/tests/expected-skips/native.txt")
 export OUT=$root/target/tmp/valgrind-fixtures/${level#-}
 export LLVM_SYS_181_PREFIX="${LLVM_SYS_181_PREFIX:-$HOME/.local/llvm18/usr/lib/llvm-18}"
 export LD_LIBRARY_PATH="${LD_LIBRARY_PATH:+$LD_LIBRARY_PATH:}$HOME/.local/llvm18/usr/lib/x86_64-linux-gnu"

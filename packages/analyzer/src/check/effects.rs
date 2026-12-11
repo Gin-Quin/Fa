@@ -1076,11 +1076,12 @@ impl Walker<'_> {
 	/// The iterated collections an element of which `place` may be, as a
 	/// whole (`values[index] = …`): their loops are `REPLACES_ELEMENTS`.
 	fn note_replaced_elements(&mut self, place: PlaceId) {
+		let depth = self.place_steps(place).len();
 		for index in 0..self.body.flow.iterating.len() {
 			let collection = self.body.flow.iterating[index];
-			if self.place_steps(place).len() == self.place_steps(collection).len() + 1
+			if !self.replaced_elements.contains(&collection)
+				&& depth == self.place_steps(collection).len() + 1
 				&& self.may_be_at_or_below(place, collection)
-				&& !self.replaced_elements.contains(&collection)
 			{
 				self.replaced_elements.push(collection);
 			}

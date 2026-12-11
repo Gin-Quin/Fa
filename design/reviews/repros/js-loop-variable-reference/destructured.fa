@@ -1,0 +1,12 @@
+-- A destructured element replaced by its index.
+type Pair = { left: Integer, right: Integer }
+
+function exercise = (): Void => {
+	mutable pairs: Array<Pair> = [{ left = 1, right = 2 }, { left = 3, right = 4 }]
+	for { left, right }, index in pairs {
+		pairs[index] = { left = left + 10, right = right + 10 }
+		console.log("pair {left} {right}")
+	}
+}
+
+exercise()

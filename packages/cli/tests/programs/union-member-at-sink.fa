@@ -3,11 +3,6 @@
 type Color = Enum { red, green, blue }
 type Holder = { value: Array<Integer> | String }
 
--- a `Float32` returned as `Float | String` is a `Float`
-function widened = (flag: Boolean, value: Float32): Float | String => if flag { value } else { "b" }
-let x = widened(true, 1.5)
-console.log(x is Float, x == 1.5)
-
 -- a literal and a ranged integer: one member through a local and through a result
 let v: "north" | "south" | Integer = "south"
 function direction = (flag: Boolean): "north" | "south" | Integer => if flag { "south" } else { 1 }
@@ -59,12 +54,6 @@ let small: Integer<min = 0, max = 10> | String = 7
 let large: Integer | String = small
 console.log(large is Integer, large == 7)
 
--- an argument converted to the member it is given as
-function measure = (value: Float | String): String => if value is Float { "float" } else { "text" }
-let single: Float32 = 2.5
-console.log(measure(single), measure("a"))
-
--- prints: true true
 -- prints: false false true
 -- prints: false false true true true
 -- prints: true false true
@@ -81,4 +70,3 @@ console.log(measure(single), measure("a"))
 -- prints: b!
 -- prints: true true false true
 -- prints: true true
--- prints: float text

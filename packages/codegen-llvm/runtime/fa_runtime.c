@@ -7314,10 +7314,6 @@ static int64_t reactive_sequence = 0;
 static FaSource **reactive_made = 0;
 static int64_t reactive_made_count = 0;
 static int64_t reactive_made_capacity = 0;
-// set by `fa_reactive_release`, which freed everything: a later drop (a
-// module-level object's) does nothing; nothing may make a source between
-// the release and the module's drops (`remember` clears it)
-static int32_t reactive_released = 0;
 // the sources of relation sides: by object address and key
 static FaChild *field_sources = 0;
 static int64_t field_source_count = 0;
@@ -7359,7 +7355,6 @@ static void free_items(void *items, int64_t capacity, size_t size) {
 }
 
 static void remember(FaSource *made) {
-	reactive_released = 0;
 	reactive_made = grow_items(reactive_made, reactive_made_count, &reactive_made_capacity,
 	                           sizeof(void *));
 	made->made = reactive_made_count;
@@ -7440,11 +7435,12 @@ FA_EXPORT FaSource *fa_source_item(FaSource *source, int64_t key) {
 }
 
 /// The source of the object whose hidden last field is at `place`, made on
-/// demand (a `state` field's source is its child): the object's drop frees
-/// it, else the program's end (a view of the object made it); a copy of the
-/// object starts without one.
+/// demand while an observer is computed (outside one, a read tracks nothing
+/// and a write has no dependents: null; a `state` field's source is its
+/// child): the object's drop frees it, else the program's end (a view of
+/// the object made it); a copy of the object starts without one.
 FA_EXPORT FaSource *fa_object_source(FaSource **place) {
-	if (*place == 0) {
+	if (*place == 0 && reactive_observer != 0) {
 		*place = fa_source_new();
 	}
 	return *place;
@@ -7849,7 +7845,7 @@ static void let_go(FaObserver *node) {
 /// what it read, its children go with it; the generated `release` of an
 /// observer drops its environment and its value.
 FA_EXPORT void fa_reactive_drop(FaSource *source) {
-	if (source == 0 || reactive_released) {
+	if (source == 0) {
 		return;
 	}
 	FaObserver *node = (FaObserver *)source;
@@ -7902,8 +7898,8 @@ FA_EXPORT void fa_reactive_drop(FaSource *source) {
 	let_go(node);
 }
 
-/// Frees what is left, at the end of the program (the module's values): no
-/// watch block's cleanup runs.
+/// Frees what is left at the end of the program, after the module's values
+/// dropped: no watch block's cleanup runs.
 FA_EXPORT void fa_reactive_release(void) {
 	for (int64_t index = 0; index < reactive_made_count; index += 1) {
 		if (reactive_made[index]->kind == 2) {
@@ -7926,7 +7922,6 @@ FA_EXPORT void fa_reactive_release(void) {
 	free_items(field_sources, field_source_capacity, sizeof(FaChild));
 	reactive_made_capacity = reactive_pending_capacity = field_source_capacity = 0;
 	field_source_count = 0;
-	reactive_released = 1;
 }
 
 // ── stops (values brief 2.7)────────────────────────────────────────────

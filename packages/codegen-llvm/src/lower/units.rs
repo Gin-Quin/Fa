@@ -1611,13 +1611,14 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 		let mark = self.mark();
 		self.call_entry_function()?;
 		self.end_statement(mark, None)?;
-		self.release_reactivity()?;
+		self.flush_watches()?;
 		if !self.terminated() {
 			if self.leak_check {
 				self.drop_to(0)?;
 			} else {
 				self.drop_at_exit()?;
 			}
+			self.release_reactivity()?;
 		}
 		if !self.terminated() {
 			let code = match self.exit_code {

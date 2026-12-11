@@ -1418,10 +1418,9 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	}
 
 	/// The sources and observers of the program, released at its end, after
-	/// the pending `watch` blocks ran (by the event loop once the detached
-	/// tasks ended, for an asynchronous program: `fa_run_main`).
+	/// the module's drops (by the event loop once the detached tasks ended,
+	/// for an asynchronous program: `fa_run_main`).
 	pub(crate) fn release_reactivity(&mut self) -> Result<(), Error> {
-		self.flush_watches()?;
 		if self.program_uses_reactivity() && !self.terminated_block() && !self.in_coroutine() {
 			self.call_runtime("fa_reactive_release", &[])?;
 		}

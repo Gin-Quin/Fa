@@ -2394,6 +2394,9 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 		} else {
 			self.drop_to(0)?;
 		}
+		if top_level {
+			self.release_reactivity()?;
+		}
 		if top_level && self.leak_check && !self.in_coroutine() {
 			self.call_runtime("fa_leak_check", &[])?;
 		}
@@ -2520,7 +2523,7 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 		let mark = self.mark();
 		self.call_entry_function()?;
 		self.end_statement(mark, None)?;
-		self.release_reactivity()?;
+		self.flush_watches()?;
 		self.build_return(Val::void(), root)
 	}
 

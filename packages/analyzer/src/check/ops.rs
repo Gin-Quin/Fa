@@ -914,8 +914,10 @@ impl Walker<'_> {
 			| View::Boolean(_)
 			| View::Negate(_) => {
 				let actual = self.type_of(self.strip_groups(value));
-				let hint =
-					(!self.s.types.is_recovering(actual)).then(|| self.s.types.widen(actual));
+				// not through a union, as a `when` pattern (patterns.rs)
+				let hint = (!self.s.types.is_recovering(actual))
+					.then(|| self.s.types.widen(actual))
+					.filter(|&ty| !matches!(self.s.types.kind(ty), TypeKind::Union(_)));
 				let literal = self.check(pattern, hint);
 				if verdict.is_some() {
 					self.memo(n, |w| {

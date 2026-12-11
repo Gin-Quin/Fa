@@ -17,3 +17,4 @@ function pick = (value: Float32 | String): String => when value is {
 	2 => "two" -- error: E-WHEN-3
 	else => "other"
 }
+function isTwo = (value: Float32 | String): Boolean => value is 2 -- error: E-CMP-1

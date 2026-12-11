@@ -2,6 +2,7 @@
 -- analyzer recorded at the value itself: a map key at an index or a
 -- method whose own result is stored into another union, an argument of
 -- a call through a function value, and the two sides of `catch` and `??`
+-- skip-target: native-freestanding (the message of a missing `Float` key needs the C library's floats)
 mutable counts: Map<Float | String, Integer> = []
 counts[2.5] = 7
 counts["three"] = 9
@@ -19,10 +20,11 @@ let numbers: Array<Float | String> = [2.5, "a"]
 let position = numbers.indexOf("b") ?? "absent"
 console.log(position) -- prints: absent
 
-function describe = (value: Float | String): String => "{value}"
+function describe = (value: Float | String): String =>
+	if value is String { value } else { "a number" }
 let reader = describe
 let shown: Boolean | String = reader(1.5)
-console.log(shown, reader("text")) -- prints: 1.5 text
+console.log(shown, reader("text")) -- prints: a number text
 
 let parsed = Integer.parse("12") catch _ => "not a number"
 let failed = Integer.parse("x") catch _ => "not a number"

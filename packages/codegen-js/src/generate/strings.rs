@@ -268,8 +268,9 @@ impl Generator<'_> {
 	/// formatters of the types it prints (`String` for a number, `faQuote`
 	/// for a string, `faFormatArray(value, String)`…): a helper or a
 	/// module-level constant. `None` where only the representation says how
-	/// a value prints (a named union, a union of unrelated types, a generic
-	/// or recursive type): the dynamic `faFormatNested` then.
+	/// a value prints (a named union, a union of unrelated types without an
+	/// enumeration member, a generic or recursive type): the dynamic
+	/// `faFormatNested` then.
 	pub(crate) fn formatter(&mut self, ty: TypeId) -> Option<String> {
 		// a recursive type prints dynamically below its first level
 		if !self.formatting.insert(ty) {

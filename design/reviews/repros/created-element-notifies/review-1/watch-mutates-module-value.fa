@@ -1,0 +1,10 @@
+-- pre-existing: a watch block that changes a module-level `mutable` (not reactive)
+state numbers: Array<Integer> = []
+mutable runs = 0
+watch {
+	let length = numbers.length
+	runs += 1
+}
+numbers.push(1)
+await Task.yield()
+console.log("{runs}")

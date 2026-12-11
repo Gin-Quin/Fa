@@ -1,0 +1,8 @@
+-- refused: REA003
+-- the same with an assignment of the entry "j" (for comparison)
+state counts: Map<String, Integer> = []
+watch {
+	let seen = counts["k"] catch _ => -1
+	counts["j"] = 0
+	console.log("{seen}")
+}

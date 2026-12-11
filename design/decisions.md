@@ -5408,3 +5408,8 @@ A write through a loop variable over a reactive collection notified nothing (`fo
 - **Refusals**: a `watch` block reading a loop variable made outside it is `REF023`, as for a `use` (the owner's Q3); `REF023` stays for a `use` (other code can invalidate the reference before the block runs, which a source doesn't change).
 - **Not chosen**: the collection's source as the variable's source (it runs the readers of the length and of the other elements); a hidden index instead of a hidden source (a new step kind every capture path would have to learn).
 - **Landing**: after the variadic list source (same files); the analyzer with JavaScript, then native on top, in the same integration. Report: `/home/castor/fa-lead/reports/architect-loop-element-source.md` (outside the repository).
+
+## A JavaScript loop variable reads its element when the body may replace it (js-loop-variable-reference, wave L, 2026-12-11)
+
+- **The fact**: the analyzer flags a `for` loop `REPLACES_ELEMENTS` when an effect recorded while it iterates may designate an element of its collection as a whole (one step below the collection: `values[index] = …`, a call with `mutates values[index]`, a local function that writes it, a write through another reference or through the variable); the iteration rule's walk (`check_iteration`, `effects.rs`) sees each effect already, so no statement form is listed. A write inside an element (`players[index].score`) doesn't flag it: on JavaScript the variable holds the same object.
+- **JavaScript**: a flagged loop over an array is counted and its variable is an alias of `items[$position]`, as for a write through the variable; an unflagged loop keeps its `for…of` copy (the common loop: unchanged code). Native already reads the element.

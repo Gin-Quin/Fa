@@ -1,0 +1,15 @@
+-- A function whose `derived` local reads its `state` local, which it then writes; called from a
+-- `watch` block. Nothing of the function outlives the call: the block depends on `trigger` only.
+state trigger = 0
+function g = (): Integer => {
+	state local = 1
+	derived double = local * 2
+	let before = double
+	local = 5
+	before + double
+}
+watch { console.log("g {g()} {trigger}") }
+await Task.yield()
+trigger = 1
+await Task.yield()
+console.log("end")

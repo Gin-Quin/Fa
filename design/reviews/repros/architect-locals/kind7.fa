@@ -1,0 +1,5 @@
+function twice = <Value: Integer | Float>(value: Value): Value => value * 2
+let large = 4_503_599_627_370_496
+let mixed: Integer | Float = if large > 3 { 1.5 } else { 2 }
+console.log(twice(3), twice(0.5), twice(large))
+console.log(twice(mixed))

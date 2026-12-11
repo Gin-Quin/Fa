@@ -1,0 +1,18 @@
+-- A task started and kept in a `watch` block: are the reads of its first segment the block's?
+state x = 1
+state other = 0
+watch {
+	let seen = other
+	let task = start do {
+		console.log("task reads x {x} other {seen}")
+		await Task.yield()
+		console.log("task resumed")
+	}
+	console.log("block ran")
+}
+await Task.yield()
+x = 2
+await Task.yield()
+other = 1
+await Task.yield()
+console.log("end")

@@ -1,0 +1,11 @@
+state trigger = 0
+watch {
+	state local = 1
+	let a = local
+	local = 2
+	console.log("local {a + local} {trigger}")
+}
+await Task.yield()
+trigger = 1
+await Task.yield()
+console.log("end")

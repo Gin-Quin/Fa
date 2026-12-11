@@ -1,0 +1,9 @@
+state x = 1
+derived d = x * 2
+watch {
+	let a = d
+	x = 5
+	console.log("d {d} a {a}")
+}
+await Task.yield()
+console.log("end")

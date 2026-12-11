@@ -1,0 +1,5 @@
+-- An empty array as one side, with a name and given to `console.log`.
+function numbers = (text: String): Array<Integer> throws ParseError => [try Integer.parse(text)]
+let kept = numbers("x") catch _ => []
+console.log(kept, numbers("x") catch _ => [], numbers("4") catch _ => [])
+console.log(if kept.length == 0 { [] } else { kept })

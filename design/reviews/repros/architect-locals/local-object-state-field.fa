@@ -1,0 +1,14 @@
+-- The same question for a `state` field of an object a function declares: read, then written.
+type Counter = { state count: Integer }
+state trigger = 0
+function g = (): Integer => {
+	mutable counter = Counter { count = 1 }
+	let before = counter.count
+	counter.count = 2
+	before + counter.count
+}
+watch { console.log("g {g()} {trigger}") }
+await Task.yield()
+trigger = 1
+await Task.yield()
+console.log("end")

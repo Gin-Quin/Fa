@@ -1,0 +1,15 @@
+-- A function that reads then writes its own `state` local, called from a `watch` block.
+-- Bun: g 3 0 until the stop after 100 rounds (exit 101), as native before native-scope-frees-reactive.
+-- Native since: g 3 0, g 3 1, end.
+state trigger = 0
+function g = (): Integer => {
+	state local = 1
+	let a = local
+	local = 2
+	a + local
+}
+watch { console.log("g {g()} {trigger}") }
+await Task.yield()
+trigger = 1
+await Task.yield()
+console.log("end")

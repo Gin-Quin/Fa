@@ -674,17 +674,6 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		{
 			match subject.repr {
 				Repr::Union | Repr::InlineUnion(_) => self.box_is_typed(subject, *ty, subject_type),
-				Repr::Enum(_) => match self.types().kind(*ty) {
-					fa_analyzer::types::TypeKind::EnumMember(_, index) => {
-						Ok(self.builder.build_int_compare(
-							IntPredicate::EQ,
-							subject.int(),
-							self.context.i32_type().const_int(index as u64, false),
-							"",
-						)?)
-					}
-					_ => Err(self.unsupported(node.index(), "this type pattern")),
-				},
 				Repr::Optional(scalar) => {
 					let (present, inner) = self.optional_split(subject)?;
 					if *ty == fa_analyzer::ids::TypeId::NONE {
@@ -736,9 +725,9 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	}
 
 	/// Whether a value that isn't boxed belongs to a type of its own kind:
-	/// a range of integers, or alternatives of them (literals are compared
-	/// by `type_test`).
-	fn value_in_type(
+	/// a range of integers, members of an enumeration, or alternatives of
+	/// them (literals are compared by `type_test`).
+	pub(super) fn value_in_type(
 		&mut self,
 		subject: Val<'ctx>,
 		ty: fa_analyzer::ids::TypeId,
@@ -752,6 +741,24 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				for item in items {
 					let holds = self.value_in_type(subject, item)?;
 					result = self.builder.build_or(result, holds, "")?;
+				}
+				Ok(result)
+			}
+			TypeKind::EnumMember(nominal, _) | TypeKind::Enum(nominal, _) => {
+				let count = types.sym_list(types.nominal(nominal).members).len() as u16;
+				let mut result = self.context.bool_type().const_zero();
+				for index in 0..count {
+					let holds = match types.kind(ty) {
+						TypeKind::Enum(_, mask) => types.mask_has(mask, index),
+						_ => types.kind(ty) == TypeKind::EnumMember(nominal, index),
+					};
+					if holds {
+						let index = self.context.i32_type().const_int(index as u64, false);
+						let equal =
+							self.builder
+								.build_int_compare(IntPredicate::EQ, subject.int(), index, "")?;
+						result = self.builder.build_or(result, equal, "")?;
+					}
 				}
 				Ok(result)
 			}

@@ -1445,6 +1445,7 @@ impl Walker<'_> {
 		{
 			return;
 		}
+		self.record_union_member(n, actual, target);
 		if self.is_integer_sink(actual, target) {
 			return self.sink_integer(n, actual, target);
 		}
@@ -1543,6 +1544,33 @@ impl Walker<'_> {
 				let diagnostic = self.diagnostic(&codes::values::E_TYPE_1, n, message);
 				self.report_flow(diagnostic);
 			}
+		}
+	}
+
+	/// The item of an anonymous union a value that isn't a union is stored
+	/// as (`union_members`): the item it is, else the only item it fits.
+	fn record_union_member(&mut self, n: NodeId, actual: TypeId, target: TypeId) {
+		self.a.union_members.remove(&n);
+		let TypeKind::Union(list) = self.s.types.kind(target) else {
+			return;
+		};
+		if actual == TypeId::NONE || matches!(self.s.types.kind(actual), TypeKind::Union(_)) {
+			return;
+		}
+		let items = self.s.types.list_items(list).to_vec();
+		let member = if items.contains(&actual) {
+			Some(actual)
+		} else if self.is_integer_sink(actual, target) {
+			// its range is checked against the integer item (`sink_integer`)
+			self.int_target(target)
+		} else {
+			let mut fitting = items.into_iter().filter(|&item| {
+				self.s.types.assignable(actual, item, Mode::Copy).is_ok()
+			});
+			fitting.next().filter(|_| fitting.next().is_none())
+		};
+		if let Some(member) = member {
+			self.a.union_members.insert(n, member);
 		}
 	}
 

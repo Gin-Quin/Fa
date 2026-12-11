@@ -1,0 +1,82 @@
+-- An async function returns the tasks it started, which outlive its frame:
+-- the arguments they borrow are the tasks' own copies, natively (the
+-- statement's slot of the starter is gone when its caller awaits them).
+use { sleep } = std.time
+
+type Holder = {
+	task: Task<String>
+}
+
+async function text = (label: String): String => label.repeat(4)
+
+async function slow = (label: String): String => {
+	await sleep(5)
+	label.repeat(4)
+}
+
+async function never = (label: String): String => {
+	await sleep(100000)
+	console.log("never {label}")
+	label
+}
+
+async function fill = (): Array<Task<String>> => {
+	mutable tasks: Array<Task<String>> = []
+	tasks.push(start slow("a"))
+	tasks.push(start text("b"))
+	tasks
+}
+
+async function single = (): Task<String> => start slow("c")
+
+async function held = (): Holder => {
+	Holder { task = start text("d") }
+}
+
+async function waiting = (): Array<Task<String>> => {
+	mutable tasks: Array<Task<String>> = []
+	tasks.push(start never("e"))
+	tasks.push(start never("f"))
+	tasks
+}
+
+-- the caller takes each task and awaits it
+async function taken = () => {
+	mutable tasks = await fill()
+	while tasks.length > 0 {
+		let task = tasks.take(0)
+		console.log("taken {await task catch _error => "cancelled"}")
+	}
+}
+
+-- the caller awaits the second task, then the first
+async function both = () => {
+	mutable tasks = await fill()
+	let first = tasks.take(0)
+	let second = tasks.take(0)
+	console.log("second {await second catch _error => "cancelled"}")
+	console.log("first {await first catch _error => "cancelled"}")
+}
+
+-- the caller drops the tasks without awaiting them: they are cancelled
+async function dropped = () => {
+	let tasks = await waiting()
+	console.log("dropped {tasks.length}")
+}
+
+await taken()
+let task = await single()
+console.log("single {await task}")
+let holder = await held()
+console.log("held {await holder.task catch _error => "cancelled"}")
+await both()
+await dropped()
+console.log("end")
+-- prints: taken aaaa
+-- prints: taken bbbb
+-- prints: single cccc
+-- prints: held dddd
+-- prints: second bbbb
+-- prints: first aaaa
+-- prints: dropped 2
+-- prints: end

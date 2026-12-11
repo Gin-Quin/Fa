@@ -25,8 +25,6 @@
 //!   the others (`null` for a plain argument): one instance for every
 //!   combination, the sources being optional (`p$s?.index(i)`).
 
-use std::collections::HashSet;
-
 use fa_analyzer::analysis::{Callee, ReactivePlace, ReactiveRoot, ReactiveStep};
 use fa_analyzer::ids::{NodeId, SymbolId};
 use fa_analyzer::symbols::{Resolution, SymbolKind};
@@ -39,45 +37,14 @@ use crate::js::{self, Expr, Prec};
 impl Generator<'_> {
 	// ── sources ──────────────────────────────────────────────────────────
 
-	/// The functions of this file that get a reactive instance (D24): the
-	/// callees of the calls that give them a reactive place, and the
-	/// exported ones with a `mutates` parameter, which another module's
-	/// calls may give one (`name$r`, modules.rs).
-	pub(crate) fn find_reactive_instances(&mut self) {
-		let mut instances = HashSet::new();
-		let called = self.analysis.reactive_args.keys().filter_map(|call| {
-			match self.analysis.call(*call)?.callee {
-				Callee::Function(declaration) => Some(declaration),
-				_ => None,
-			}
-		});
-		// in a program with reactivity (its files' scans)
-		let reactive = self.session.program_has_reactivity();
-		let program = self.program.filter(|_| reactive);
-		let exported = program
-			.into_iter()
-			.flat_map(|program| program.exports.keys());
-		let exported = exported.copied().filter(|&declaration| {
-			let sig = self
-				.analysis
-				.function(declaration)
-				.and_then(|function| function.sig);
-			sig.is_some_and(|sig| !self.types.effects(self.types.sig(sig).effects).0.is_empty())
-		});
-		for declaration in called.chain(exported) {
-			let plain = matches!(
-				self.view(declaration),
-				View::Function { .. } | View::ExportFunction { .. }
-			);
-			let variadic = self
-				.analysis
-				.function(declaration)
-				.is_some_and(|function| function.params.iter().any(|param| param.variadic));
-			if plain && !variadic {
-				instances.insert(declaration);
-			}
-		}
-		self.reactive_instances = instances;
+	/// Whether a function of this file has a reactive instance (D24): the
+	/// analyzer's receivers, but a variadic function, whose sources would
+	/// follow its variadic parameter (js-variadic-reactive-instance,
+	/// `design/todo.md`).
+	pub(crate) fn reactive_instance(&self, declaration: NodeId) -> bool {
+		let function = self.analysis.function(declaration);
+		self.analysis.reactive_receivers.contains(&declaration)
+			&& !function.is_some_and(|function| function.params.iter().any(|param| param.variadic))
 	}
 
 	/// The source of a `state` value: a module-level constant for a
@@ -323,27 +290,25 @@ impl Generator<'_> {
 
 	// ── reactive instances (D24) ─────────────────────────────────────────
 
+	/// The places a call gives the reactive instance of its callee (one per
+	/// parameter, the receiver first), or `None` for a call of its plain
+	/// instance.
+	pub(crate) fn reactive_places(&self, call: NodeId) -> Option<&Vec<Option<ReactivePlace>>> {
+		let places = self.analysis.reactive_args.get(&call)?;
+		match self.analysis.call(call)?.callee {
+			Callee::Function(declaration) if !self.reactive_instance(declaration) => None,
+			_ => Some(places),
+		}
+	}
+
 	/// The hidden source arguments of a call of a function's reactive
 	/// instance (one per parameter, `null` for a plain argument), or `None`
 	/// for a call of its plain instance.
 	pub(crate) fn reactive_call_sources(&mut self, call: NodeId) -> Option<Vec<String>> {
-		let places = self.analysis.reactive_args.get(&call)?.clone();
-		// a function of another module: one place per parameter (the analyzer's)
-		let count = match self.analysis.call(call)?.callee {
-			Callee::Function(declaration) if self.reactive_instances.contains(&declaration) => {
-				self.analysis.function(declaration)?.params.len()
-			}
-			Callee::Value => places.len(),
-			_ => return None,
-		};
-		let mut sources = Vec::with_capacity(count);
-		for index in 0..count {
-			let source = match places.get(index).cloned().flatten() {
-				Some(place) => self.place_source(&place),
-				None => None,
-			};
-			sources.push(source);
-		}
+		let places = self.reactive_places(call)?.clone();
+		let sources: Vec<Option<String>> = (places.iter())
+			.map(|place| place.as_ref().and_then(|place| self.place_source(place)))
+			.collect();
 		if sources.iter().all(Option::is_none) {
 			return None;
 		}
@@ -353,20 +318,6 @@ impl Generator<'_> {
 				.map(|source| source.unwrap_or_else(|| "null".to_string()))
 				.collect(),
 		)
-	}
-
-	/// Whether a call may call a reactive instance: its arguments fill
-	/// every parameter, the sources following them.
-	pub(crate) fn calls_reactive_instance(&self, call: NodeId) -> bool {
-		self.analysis.reactive_args.contains_key(&call)
-			&& self
-				.analysis
-				.call(call)
-				.is_some_and(|info| match info.callee {
-					Callee::Function(declaration) => self.reactive_instances.contains(&declaration),
-					Callee::Value => true,
-					_ => false,
-				})
 	}
 
 	/// The reactive instance of a function of another module that doesn't

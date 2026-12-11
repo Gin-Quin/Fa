@@ -247,8 +247,6 @@ pub(crate) struct Generator<'s> {
 	sources: HashMap<SymbolId, String>,
 	/// In a reactive instance: the hidden source parameter of each parameter.
 	param_sources: HashMap<SymbolId, String>,
-	/// The functions that get a reactive instance (D24), by declaration.
-	reactive_instances: HashSet<NodeId>,
 	/// The calls being generated that call a reactive instance.
 	reactive_calls: HashSet<NodeId>,
 	/// The integer variants of the generic functions of the file
@@ -371,7 +369,6 @@ pub(crate) fn generate_module(
 		has_reactivity: false,
 		sources: HashMap::new(),
 		param_sources: HashMap::new(),
-		reactive_instances: HashSet::new(),
 		reactive_calls: HashSet::new(),
 		integer_variants: HashMap::new(),
 		numeric_bindings: HashMap::new(),
@@ -442,7 +439,6 @@ impl<'s> Generator<'s> {
 		self.has_reactivity = !self.analysis.reactive_reads.is_empty()
 			|| !self.analysis.reactive_writes.is_empty()
 			|| !self.analysis.watches.is_empty();
-		self.find_reactive_instances();
 		self.find_integer_variants();
 
 		// module-level names: the functions (hoisted), then the values read by functions

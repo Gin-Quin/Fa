@@ -513,7 +513,7 @@ impl Generator<'_> {
 			}
 			// a function with a `mutates` parameter: its reactive instance
 			// too, which other modules' calls giving it sources call
-			if self.reactive_instances.contains(&decl) {
+			if self.reactive_instance(decl) {
 				exported.push(format!("{local}$r as {export}$r"));
 			}
 			if self.analysis.symbols.symbol(symbol).kind == SymbolKind::Mutable {

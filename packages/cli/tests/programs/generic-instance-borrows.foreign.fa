@@ -14,6 +14,30 @@ apply((value) => console.log("inferred", value.value), Resource { value = 2 })
 -- the explicit instance where the parameter borrows by its type
 let viaBorrowed: (value: Resource) => Void = hold<Resource>
 viaBorrowed(Resource { value = 3 })
+-- a written alias is a name for its type: its parameter owns as written
+type Callback<Item> = (value: Item) => Void
+function last = (_value: Task<Integer> | Resource): Void => console.log("last")
+let viaAlias: Callback<Task<Integer> | Resource> = last
+viaAlias(Resource { value = 4 })
+-- a generic `reduce`'s step borrows its accumulator: `reduce` destroys the
+-- replaced ones
+type Pair = { task: Task<Integer>, resource: Resource }
+async function compute = (): Integer => 1
+function combine = <Item>(
+	items: Array<Integer>
+	make: () => Item
+	step: (Item, Integer) => Item
+): Item => items.reduce(step, make())
+function pair = (value: Integer): Pair => Pair {
+	task = start compute()
+	resource = Resource { value }
+}
+let result = combine<Pair>(
+	[1, 2]
+	() => pair(10)
+	(accumulator, item) => pair(accumulator.resource.value + item)
+)
+console.log(result.resource.value)
 console.log("end")
 -- prints: read
 -- prints: drop 1
@@ -21,4 +45,10 @@ console.log("end")
 -- prints: drop 2
 -- prints: held
 -- prints: drop 3
+-- prints: last
+-- prints: drop 4
+-- prints: drop 10
+-- prints: drop 11
+-- prints: 13
 -- prints: end
+-- prints: drop 13

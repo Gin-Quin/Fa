@@ -20,6 +20,10 @@ pub struct Bindings {
 	pub origins: FxHashMap<ParamId, crate::analysis::WrittenType>,
 	/// Methods chosen for constraints, by parameter and requested name.
 	pub methods: Vec<(ParamId, crate::analysis::GenericMethod)>,
+	/// The expansion of a written alias of a function type
+	/// (`Callback<Resource>`): a name for its type, which no generic body
+	/// reads, so its parameters own as written.
+	pub alias: bool,
 }
 
 impl Bindings {
@@ -154,7 +158,8 @@ impl TypeStore {
 					.into_iter()
 					.map(|param| {
 						let ty = self.substitute_in(param.ty, bindings, cache);
-						let borrowed = param.borrowed || self.borrows_as_declared(param.ty, ty);
+						let borrowed = param.borrowed
+							|| !bindings.alias && self.borrows_as_declared(param.ty, ty);
 						ParamSig {
 							ty,
 							borrowed,

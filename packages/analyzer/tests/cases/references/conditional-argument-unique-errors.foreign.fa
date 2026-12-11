@@ -2,8 +2,9 @@
 -- A conditional given as an argument is the call's own value: a unique
 -- place it results in (a reference a call returns included) can't be
 -- copied into it, `MEM003` under a parameter that borrows (`EF012` alone
--- under one the callee changes); a fresh value in each branch is given (design/decisions.md, "A conditional argument is
--- the call's own value, never a place")
+-- under one the callee changes); a fresh value in each branch is given
+-- (design/decisions.md, "A conditional argument is the call's own value,
+-- never a place")
 type Holder = {
 	name: String
 	items: Array<String>

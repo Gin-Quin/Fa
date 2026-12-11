@@ -164,9 +164,10 @@ mod with_llvm {
 	}
 
 	fn programs() -> Vec<Program> {
-		let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+		// paths from the package's folder, where the test binaries run: a
+		// module names its file, and the object cache is shared by the benches
 		let mut programs = Vec::new();
-		let mut own: Vec<PathBuf> = std::fs::read_dir(manifest.join("tests/programs"))
+		let mut own: Vec<PathBuf> = std::fs::read_dir("tests/programs")
 			.expect("tests/programs")
 			.map(|entry| entry.expect("an entry").path())
 			.filter(|path| path.extension().is_some_and(|extension| extension == "fa"))
@@ -175,8 +176,8 @@ mod with_llvm {
 		programs.extend(own.iter().filter_map(|path| read_program(path, true)));
 		let mut cases = Vec::new();
 		// the programs of the `fa` command (the JavaScript backend's)
-		collect_cases(&manifest.join("../cli/tests/programs"), &mut cases);
-		collect_cases(&manifest.join("../analyzer/tests/cases"), &mut cases);
+		collect_cases(Path::new("../cli/tests/programs"), &mut cases);
+		collect_cases(Path::new("../analyzer/tests/cases"), &mut cases);
 		cases.sort();
 		// the JavaScript-only programs of the `fa` command (±(2^53 − 1), names)
 		cases.retain(|path| !path.to_string_lossy().contains("javascript"));

@@ -56,6 +56,9 @@ mod fixture_notation;
 #[path = "../../analyzer/tests/support/time_limit.rs"]
 mod time_limit;
 
+#[path = "../../analyzer/tests/support/package_paths.rs"]
+mod package_paths;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};

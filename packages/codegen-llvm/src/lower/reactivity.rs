@@ -621,28 +621,32 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	}
 
 	/// Before a call giving reactive places: the source of each argument's
-	/// place that has one (the slots of the others stay null). A place
-	/// with a source reaches a function that receives (`receives`).
+	/// place that has one (the slots of the others stay null), and for a
+	/// variadic parameter a list source whose child i is the i-th value's
+	/// (a lone spread: its own). A place with a source reaches a function
+	/// that receives (`receives`).
 	pub(crate) fn pass_argument_sources(&mut self, call: NodeId) -> Result<(), Error> {
 		let Some(mut places) = self.analysis.reactive_args.get(&call).cloned() else {
 			return Ok(());
 		};
-		// a variadic parameter's source: a spread's alone, else a list source
-		// of the values' (up to a spread, whose length is known at run time)
-		let list = (self.analysis.call(call).into_iter())
-			.flat_map(|info| info.arguments.iter().enumerate())
-			.find_map(|(at, argument)| match argument {
-				Argument::Variadic(values) => Some((at, values)),
-				_ => None,
-			})
-			.and_then(|(at, values)| {
+		let mut list = None;
+		let arguments = self
+			.analysis
+			.call(call)
+			.map_or(&[][..], |info| &info.arguments);
+		for (at, argument) in arguments.iter().enumerate() {
+			if let Argument::Variadic(values) = argument {
 				let spread =
 					(values.iter()).position(|&value| matches!(self.view(value), View::Spread(_)));
-				(values.len() != 1 || spread != Some(0)).then(|| {
-					places.truncate(at + spread.unwrap_or(values.len()));
-					at
-				})
-			});
+				// the values after a spread: their indices are known at run time only
+				if values.len() != 1 || spread != Some(0) {
+					list = Some((at, at + spread.unwrap_or(values.len())));
+				}
+			}
+		}
+		if let Some((_, end)) = list {
+			places.truncate(end);
+		}
 		let mut sources = Vec::new();
 		for place in &places {
 			sources.push(match place {
@@ -650,7 +654,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				None => None,
 			});
 		}
-		if let Some(at) = list {
+		if let Some((at, _)) = list {
+			// the slots before the variadic one, then the list in it
 			let items = sources.split_off(at.min(sources.len()));
 			sources.resize(at, None);
 			let list = match items.iter().any(Option::is_some) {

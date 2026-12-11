@@ -513,6 +513,10 @@ impl Generator<'_> {
 				let helper = self.helper("faIsBytes");
 				js::call(helper, std::slice::from_ref(&subject.text))
 			}
+			TypeKind::Task(..) => {
+				let class = Expr::constant(self.helper("FaTask"), Prec::Primary);
+				js::binary(subject, "instanceof", &class, Prec::Relational)
+			}
 			// the exact class: a pool of objects (`FaPool`) is also a `Set`
 			TypeKind::Collection(..) if let Some(class) = self.collection_class(ty) => Expr::new(
 				format!("{}?.constructor === {class}", subject.primary_text()),
@@ -561,7 +565,7 @@ impl Generator<'_> {
 	/// `subject is ty` for an object type: an object that is none of the
 	/// other members of the union, told apart by a field, or by not being
 	/// another member whose value is also an object (an array, a tuple, a
-	/// collection, `Bytes`).
+	/// collection, `Bytes`, a task).
 	fn object_test(&mut self, subject: &Expr, subject_type: TypeId, shape: ShapeId) -> Expr {
 		let (first, later) = self.twice(subject.clone());
 		let kind = format!("typeof {} === \"object\"", first.at(Prec::Unary));
@@ -583,10 +587,11 @@ impl Generator<'_> {
 						js::binary(&name, "in", &later, Prec::Relational)
 					}
 				}
-				// an array, a collection or `Bytes`: also `typeof "object"`
-				TypeKind::Collection(..) | TypeKind::Tuple(_) | TypeKind::Bytes => {
-					js::prefix("!", &self.type_test(&later, subject_type, other))
-				}
+				// an array, a collection, `Bytes` or a task: also `typeof "object"`
+				TypeKind::Collection(..)
+				| TypeKind::Tuple(_)
+				| TypeKind::Bytes
+				| TypeKind::Task(..) => js::prefix("!", &self.type_test(&later, subject_type, other)),
 				_ => continue,
 			};
 			test = js::binary(&test, "&&", &holds, Prec::And);

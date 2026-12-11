@@ -327,18 +327,22 @@ impl Generator<'_> {
 				}
 				Some(lines)
 			}
-			// an optional value (`none` holds nothing), a union of objects told
-			// apart like the analyzer does (a field the others lack, a literal
+			// an optional value (`none` holds nothing), a task (an object too:
+			// told apart first, and cancelled), a union of objects told apart
+			// like the analyzer does (a field the others lack, a literal
 			// discriminant)
 			TypeKind::Union(list) => {
-				let members: Vec<TypeId> = self
-					.types
-					.list_items(list)
-					.iter()
-					.copied()
-					.filter(|&member| member != TypeId::NONE)
-					.collect();
 				let mut lines = Vec::new();
+				let mut members = self.types.list_items(list).to_vec();
+				members.retain(|&member| member != TypeId::NONE);
+				let count = members.len();
+				members.retain(|&member| !matches!(self.types.kind(member), TypeKind::Task(..)));
+				if members.len() < count {
+					let (class, drop) = (self.helper("FaTask"), self.helper("faDrop"));
+					lines.push(format!(
+						"if ($value instanceof {class}) return {drop}($value);"
+					));
+				}
 				for &member in &members {
 					let Some(drop) = self.drop_function(member) else {
 						continue;

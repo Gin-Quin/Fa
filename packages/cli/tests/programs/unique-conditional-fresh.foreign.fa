@@ -1,10 +1,12 @@
--- A unique value built in each branch of a conditional argument is the
--- call's own value: given to a borrowing parameter, it is destroyed once,
--- after the call (design/decisions.md, "A conditional argument is the
--- call's own value, never a place")
+-- A unique value built in each branch of a conditional is the call's own
+-- value: given to a borrowing parameter, used as a method's receiver or
+-- read through a member, it is destroyed once; a unique place is used in
+-- each branch instead (design/decisions.md, "A
+-- conditional argument is the call's own value, never a place")
 type Holder = {
 	name: String
 	function destroy = (self) => console.log("destroy {self.name}")
+	function describe = (self): String => self.name
 }
 
 function show = (holder: Holder): String => holder.name
@@ -14,6 +16,14 @@ function make = (name: String): Holder => Holder { name }
 function run = (flag: Boolean) => {
 	console.log("show {show(if flag { make("first") } else { make("second") })}")
 	console.log("after")
+	console.log("receiver {(if flag { make("r1") } else { make("r2") }).describe()}")
+	console.log("member {(if flag { make("m1") } else { make("m2") }).name}")
+	let kept = make("kept")
+	let spare = make("spare")
+	let names = ["kept"]
+	console.log("includes {names.includes(if flag { kept.name } else { spare.name })}")
+	console.log("each {if flag { kept.describe() } else { spare.describe() }}")
+	console.log("after {kept.name}")
 }
 
 run(true)
@@ -21,6 +31,24 @@ run(false)
 -- prints: show first
 -- prints: destroy first
 -- prints: after
+-- prints: receiver r1
+-- prints: destroy r1
+-- prints: member m1
+-- prints: destroy m1
+-- prints: includes true
+-- prints: each kept
+-- prints: after kept
+-- prints: destroy spare
+-- prints: destroy kept
 -- prints: show second
 -- prints: destroy second
 -- prints: after
+-- prints: receiver r2
+-- prints: destroy r2
+-- prints: member m2
+-- prints: destroy m2
+-- prints: includes false
+-- prints: each spare
+-- prints: after kept
+-- prints: destroy spare
+-- prints: destroy kept

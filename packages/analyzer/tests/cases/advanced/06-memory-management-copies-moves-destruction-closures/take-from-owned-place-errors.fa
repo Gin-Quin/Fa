@@ -2,7 +2,8 @@
 -- a value designating someone else's storage (an element of a collection,
 -- an entry of a map, what a call returns `in rows`) is refused, and so is an
 -- owned place reached through a value (a conditional target, an optional
--- chain): its engines can't make that place give the value up
+-- chain): its engines can't make that place give the value up (a conditional
+-- target is a copy of the place it chose, `MEM003` for a unique one)
 type Holder = { tasks: Array<Task<Integer>> }
 async function compute = (value: Integer): Integer => value + 1
 function first = (rows: Array<Array<Task<Integer>>>): Array<Task<Integer>> in rows throws IndexError => try rows[0]
@@ -18,7 +19,7 @@ function optionalChainAlone = (): Integer => {
 }
 function conditionalTarget = (flag: Boolean): Integer => {
 	let holder = Holder { tasks = [start compute(1)] }
-	let other = (if flag { holder } else { Holder { tasks = [] } }).tasks -- error: MEM002
+	let other = (if flag { holder } else { Holder { tasks = [] } }).tasks -- error: MEM003, MEM002
 	other.length
 }
 function referenceCall = (flag: Boolean): Integer throws IndexError => {

@@ -280,6 +280,8 @@ impl Walker<'_> {
 			None => self.check_member_access(n, target, members),
 		};
 		self.note_code_point_count(n, target, members);
+		// a conditional target is a copy of the place it chose (foreign.rs)
+		self.refuse_unique_copies(target);
 		// `settings.port` of a static value: its value (comptime.rs)
 		self.fold_static_fields(n, target, members);
 		ty

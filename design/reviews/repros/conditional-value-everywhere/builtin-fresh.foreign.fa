@@ -1,0 +1,10 @@
+-- A fresh unique value given to a built-in's parameter that borrows
+-- (`includes`): natively destroyed once after the call, never on Bun
+type Holder = {
+	name: String
+	function destroy = (self) => console.log("destroy {self.name}")
+}
+function make = (name: String): Holder => Holder { name }
+let holders: Array<Holder> = []
+console.log("includes {holders.includes(make("i1"))}")
+console.log("end")

@@ -1968,8 +1968,14 @@ impl Walker<'_> {
 					None => crate::builtins::effects::effects_of(path),
 				};
 				if let Some(receiver) = receiver.filter(|_| !builtin_effects.is_empty()) {
-					for base in self.callee_receiver_places(callee) {
-						let method = path.rsplit('#').next().unwrap_or(path).to_string();
+					let method = path.rsplit('#').next().unwrap_or(path).to_string();
+					// a conditional receiver changes no place of the caller
+					let lost = self.lost_temporary(receiver, &method, false);
+					for base in self
+						.callee_receiver_places(callee)
+						.into_iter()
+						.filter(|_| !lost)
+					{
 						// links and unlinks of relations (relations.rs)
 						self.check_relation_call(n, path, callee, &info.arguments);
 						// `pool.delete(element)`: an element of this very pool (REF020)
@@ -3544,62 +3550,79 @@ impl Walker<'_> {
 	/// `EF012`: a literal (an object, an array, a set or a map, or a spread
 	/// of one into a variadic parameter) given to a parameter the callee
 	/// mutates, or a literal or a place a conditional, a block or a loop
-	/// results in (the call's own value): the mutation would be lost
-	/// (defining-functions.md, "Mutating parameters"). A call's result is
-	/// not judged. Returns the arguments refused.
+	/// results in (the call's own value, a receiver too): the mutation would
+	/// be lost (defining-functions.md, "Mutating parameters"). A call's result
+	/// is not judged. Returns the arguments refused.
 	fn temporary_mutated(
 		&mut self,
 		path: PathId,
 		arguments: &[Argument],
 		callee: &str,
 	) -> Vec<NodeId> {
-		let PathRoot::Param(index) = self.s.types.path_data(path).0.root else {
-			return Vec::new();
-		};
+		let receiver = arguments.iter().find_map(|argument| match argument {
+			Argument::Receiver(callee) => self.callee_access(*callee).map(|(target, _)| target),
+			_ => None,
+		});
 		// each item of a variadic parameter as a plain argument
-		let items = match arguments.get(index as usize) {
-			Some(Argument::Given(argument)) => std::slice::from_ref(argument),
-			Some(Argument::Variadic(items)) => items.as_slice(),
-			_ => return Vec::new(),
+		let items = match self.s.types.path_data(path).0.root {
+			PathRoot::Param(index) => match arguments.get(index as usize) {
+				Some(Argument::Given(argument)) => vec![*argument],
+				Some(Argument::Variadic(items)) => items.clone(),
+				Some(Argument::Receiver(_)) => receiver.into_iter().collect(),
+				_ => Vec::new(),
+			},
+			PathRoot::SelfParam => receiver.into_iter().collect(),
+			_ => Vec::new(),
 		};
-		let mut lost = Vec::new();
-		for &item in items {
-			let mut argument = self.strip_groups(item);
-			if let View::Spread(operand) = self.view(argument) {
-				argument = self.strip_groups(operand);
+		(items.into_iter())
+			.filter(|&item| self.lost_temporary(item, callee, Some(item) != receiver))
+			.collect()
+	}
+
+	/// Whether `item` given to a parameter `callee` mutates is a temporary
+	/// (`EF012` reported on each result refused); a literal is judged only
+	/// when `literal` (a literal receiver isn't).
+	fn lost_temporary(&mut self, item: NodeId, callee: &str, literal: bool) -> bool {
+		let mut argument = self.strip_groups(item);
+		if let View::Spread(operand) = self.view(argument) {
+			argument = self.strip_groups(operand);
+		}
+		let (temporaries, conditional) = match self.value_argument_results(argument) {
+			Some(results) => (results, true),
+			None if literal => (vec![argument], false),
+			None => return false,
+		};
+		let mut lost = false;
+		for temporary in temporaries {
+			let literal = matches!(
+				self.view(temporary),
+				View::Object { .. } | View::TypedObject { .. } | View::Array { .. }
+			);
+			// a place result (a call's result is not judged)
+			let call = matches!(self.view(temporary), View::Call { .. });
+			let places = self.places_of(temporary);
+			if !(literal && places.is_empty() || conditional && !call && !places.is_empty()) {
+				continue;
 			}
-			let (temporaries, conditional) = match self.value_argument_results(argument) {
-				Some(results) => (results, true),
-				None => (vec![argument], false),
+			lost = true;
+			// one diagnostic per result: the place's copy isn't reported too
+			// (`MEM003`, foreign.rs), nor this after it (a receiver's)
+			if !self.reported_once.insert((temporary, MEM003.id)) {
+				continue;
+			}
+			let way = if conditional {
+				format!(
+					"call `{callee}` in each branch, or choose the place with `mutable use` and `reuse`"
+				)
+			} else {
+				"store it in a `mutable` first".to_string()
 			};
-			for temporary in temporaries {
-				let literal = matches!(
-					self.view(temporary),
-					View::Object { .. } | View::TypedObject { .. } | View::Array { .. }
-				);
-				// a place result (a call's result is not judged)
-				let call = matches!(self.view(temporary), View::Call { .. });
-				let places = self.places_of(temporary);
-				if !(literal && places.is_empty() || conditional && !call && !places.is_empty()) {
-					continue;
-				}
-				// the place's copy isn't reported too (`MEM003`, foreign.rs)
-				self.reported_once.insert((temporary, MEM003.id));
-				let way = if conditional {
-					format!(
-						"call `{callee}` in each branch, or choose the place with `mutable use` and `reuse`"
-					)
-				} else {
-					"store it in a `mutable` first".to_string()
-				};
-				let message = format!(
-					"`{callee}` mutates this argument, but it is a temporary value: the mutation would be lost ({way})"
-				);
-				let diagnostic =
-					self.diagnostic(&crate::diagnostics::codes::types::EF012, temporary, message);
-				self.report_flow(diagnostic);
-				lost.push(item);
-			}
+			let message = format!(
+				"`{callee}` mutates this value, but it is a temporary: the mutation would be lost ({way})"
+			);
+			let diagnostic =
+				self.diagnostic(&crate::diagnostics::codes::types::EF012, temporary, message);
+			self.report_flow(diagnostic);
 		}
 		lost
 	}

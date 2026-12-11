@@ -1,20 +1,34 @@
--- A conditional given as an argument is a value of the call's own: to give
--- a mutating function one place or another, choose it with `mutable use`
--- and `reuse` (design/decisions.md, "A conditional argument is the call's
--- own value, never a place")
+-- A conditional given as an argument, or used as a method's receiver, is a
+-- value of the call's own: to give a mutating function or method one place
+-- or another, choose it with `mutable use` and `reuse`, or call it in each
+-- branch (design/decisions.md, "A conditional argument is the call's own
+-- value, never a place")
 mutable local = ["a", "b"]
 mutable other = ["x"]
 
+type Counter = {
+	count: Integer
+	function bump = (self) mutates self => self.count += 1
+}
+
+mutable first = Counter { count = 0 }
+mutable second = Counter { count = 10 }
+
 function grow = (list: Array<String>) mutates list => list.push("c")
 
-function run = (flag: Boolean) mutates local, other => {
+function run = (flag: Boolean) mutates local, other, first, second => {
 	mutable use chosen = local
 	if not flag { reuse chosen = other }
 	grow(chosen)
-	console.log("{local.length} {other.length}")
+	chosen.push("d")
+	mutable use counter = first
+	if not flag { reuse counter = second }
+	counter.bump()
+	if flag { first.bump() } else { second.bump() }
+	console.log("{local.length} {other.length} {first.count} {second.count}")
 }
 
 run(true)
 run(false)
--- prints: 3 1
--- prints: 3 2
+-- prints: 4 1 2 10
+-- prints: 4 3 2 12

@@ -1,0 +1,57 @@
+-- A conditional given as an argument and a parameter's default value are
+-- the parameter's own values: copies of the module-level value they name,
+-- which another task or a `watch` block clears while the callee waits.
+state names = ["a long enough name to live on the heap", "second"]
+state trigger = 0
+watch {
+	if trigger > 0 {
+		names.clear()
+	}
+}
+mutable local = ["a long enough name to live on the heap", "second one, long enough too"]
+mutable other = ["x"]
+
+async function clearLater = () mutates local => {
+	await Task.yield()
+	local.clear()
+}
+
+async function keep = (list: Array<String>) => {
+	if list.length < 2 {
+		return
+	}
+	use first = list[0]
+	await Task.yield()
+	await Task.yield()
+	console.log("kept {first.length} {list.length}")
+}
+
+async function withDefault = (list: Array<String> = names) mutates trigger => {
+	if list.length < 2 {
+		return
+	}
+	trigger = 1
+	await Task.yield()
+	console.log("default {list[0].length} {list.length}")
+}
+
+async function run = (flag: Boolean, code: Integer) mutates local => {
+	start clearLater()
+	await keep(if flag { local } else { other })
+	local = ["a long enough name to live on the heap", "second one, long enough too"]
+	start clearLater()
+	await keep(when code is {
+		0 => other
+		else => local
+	})
+}
+
+export async function = () => {
+	await run(true, 1)
+	await withDefault()
+	console.log("names {names.length}")
+}
+-- prints: kept 38 2
+-- prints: kept 38 2
+-- prints: default 38 2
+-- prints: names 0

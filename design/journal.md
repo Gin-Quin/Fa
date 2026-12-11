@@ -814,3 +814,11 @@ Validated on `integrate/az` (`62c63f44`) in the spare bench, the test steps unde
 - **Natively, a task in an anonymous union is given to the callee that owns it** (native-union-task, A13 task 2): the caller gives up the box it made for an argument its callee owns; a dropped union cancels its task. A resource in such a union was found destroyed twice on every engine: decided by Fable afterwards (an argument is stored into a parameter its callee owns).
 
 Validated on `integrate/ba` (`b67f68ef`) in the spare bench, the test steps under the lock: 1,684 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green (04:54 to 05:03). A first run failed on the lead's mistake (an empty `build.rs` created by a `touch` in the spare bench), not on the batch.
+
+## 2026-12-11, night — Wave L: `integrate/bb` (two landings, one decision by Fable)
+
+- **Natively, a `watch` block or a derived value captures a `for`'s index and a `catch` binding** (native-watch-loop-index): the observer read a slot never written (`-0`, a large number, or a crash for the `catch` binding); `observer_captures` now counts a declaration that starts outside the block, as `find_captures` does.
+- **On JavaScript, a task in a union is told apart from an object member and cancelled when the union is dropped** (js-union-task-member): `typeof … === "object"` took it for the resource member. A task held beside a resource (an array member, a field) is still never cancelled on JavaScript: §1, running.
+- Decided by Fable: an argument is stored into a parameter its callee owns (a resource given to `Task<T> | Resource` moves in; it was destroyed twice on every engine). A13 task 3 stopped at its count (seven kinds of stores without a record) and was cut in three (§1).
+
+Validated on `integrate/bb` (`ce347c7a`) in the spare bench, the test steps under the lock: 1,684 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green (05:20 to 05:27).

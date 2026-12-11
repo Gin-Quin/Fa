@@ -501,8 +501,11 @@ impl Walker<'_> {
 					_ => false,
 				})
 			}
-			View::Access { .. } => {
-				matches!(self.s.types.kind(self.type_of(n)), TypeKind::EnumMember(..))
+			// written as one (`Color.red`), not a value narrowed to one
+			View::Access { members, .. } => {
+				(members.last()).is_some_and(|member| {
+					matches!(self.a.resolution(member), Resolution::Member(..))
+				}) && matches!(self.s.types.kind(self.type_of(n)), TypeKind::EnumMember(..))
 			}
 			View::Name(_) => match self.a.resolution(n) {
 				Resolution::Local(symbol) => {

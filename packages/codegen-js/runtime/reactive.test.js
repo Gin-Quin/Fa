@@ -298,6 +298,19 @@ describe("fine-grained sources", () => {
 		expect(log).toEqual(["second", "second"]);
 	});
 
+	test("a list source read whole depends on each of its items", () => {
+		const first = faSource();
+		const list = faListSource(first, null);
+		let runs = 0;
+		faWatch(() => {
+			faTrack(list);
+			runs += 1;
+		});
+		faNotify(first.length());
+		faFlush();
+		expect(runs).toBe(2);
+	});
+
 	test("an element write doesn't change the length", () => {
 		const numbers = [1, 2, 3];
 		const source = faSource();

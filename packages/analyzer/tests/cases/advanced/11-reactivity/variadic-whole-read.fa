@@ -1,0 +1,36 @@
+-- skip-target: native wasm native-freestanding (design/todo.md, "`state` values given to a variadic `mutates` parameter notify nothing": the native half)
+-- a read-only variadic function reading its parameter whole (through `for`,
+-- in an interpolation), called by a `watch` block and a `derived` value: they
+-- depend on every value given
+function total = (...lists: Array<Integer>): Integer => {
+	mutable sum = 0
+	for list in lists {
+		sum += list.length
+	}
+	sum
+}
+
+function text = (...lists: Array<Integer>): String => "{lists}"
+
+async function exercise = (): Void => {
+	state first = [0]
+	state second = [0]
+	derived shown = text(first, second)
+	watch { console.log("total {total(first, second)}") }
+	console.log(shown)
+	await Task.yield()
+	first.push(1)
+	console.log(shown)
+	await Task.yield()
+	second.push(2)
+	console.log(shown)
+	await Task.yield()
+}
+
+await exercise()
+-- prints: total 2
+-- prints: [[0], [0]]
+-- prints: [[0, 1], [0]]
+-- prints: total 3
+-- prints: [[0, 1], [0, 2]]
+-- prints: total 4

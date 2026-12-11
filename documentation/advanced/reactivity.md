@@ -56,7 +56,7 @@ numbers.push(4) -- runs the `watch` block again
 
 Reactivity is fine-grained: a read depends on the path it reads.
 
-- Reading `numbers.length` depends on the length, `numbers[2]` on that element (existing or not: a read that fails is computed again when the element is created), `settings.database.connections` on that field.
+- Reading `numbers.length` depends on the length, `numbers[2]` on that element (existing or not: a read that fails is computed again when the element is created), `numbers[-1]` on the end of the array (an index counted from the end names its element through the length: every write of an element or of the length changes the end, and a write of the end changes every element; a map's negative key is a key like the others), `settings.database.connections` on that field.
 - Reading a whole value (iterating over it, interpolating it, copying it) depends on all of it.
 - A write changes the path it writes and everything below it. Adding or removing elements also changes the length (or the size); an addition also changes the element it creates.
 
@@ -244,7 +244,7 @@ Reactivity is push-pull signals, implemented by a small runtime library, the sam
 
 ### The graph
 
-- **Source**: each reactive place has a version number and a list of observers. A reactive collection or object has one source for the whole value and, created on the first read that needs them, sources for its length or size, for each element or key read individually, and for each field. A write bumps the version of the source it writes, of the sources below it, of the length when it adds or removes elements, and of the whole value.
+- **Source**: each reactive place has a version number and a list of observers. A reactive collection or object has one source for the whole value and, created on the first read that needs them, sources for its length or size, for each element or key read individually, for each field, and for the end of an array (every element read through a negative position: `FaSource.position`, natively `fa_source_child` of kind 3, which gives the element's source for a position from the start). A write bumps the version of the source it writes, of the sources below it, of the length when it adds or removes elements, and of the whole value; a write of an element or of the length of an array bumps its end, a write of its end bumps every element (`faNotify`, `fa_notify`). The analyzer says which index steps are positions (`ReactiveStep::Position`: an `Array`, `InlineArray`, `GrowingArray` or `OrderedColumnar`) and which are keys.
 - **Field sources**: the source of a `state` field belongs to its object (natively keyed by its address, on JavaScript by the object in a weak map), created on demand. A `use` of a `state` field, or of a place below one, reaches it again from the value of its declaration: `use count = counter.count` tracks and notifies the source of `count` in `counter`.
 - **Derived**: a node with a cached value, a `dirty` flag and the list of the sources it read during its last computation, with their versions.
 - **Watch**: a node with the same list of dependencies, a cleanup function, and the tasks started by its last run.

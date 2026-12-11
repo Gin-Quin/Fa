@@ -7372,11 +7372,17 @@ FA_EXPORT FaSource *fa_source_new(void) {
 }
 
 /// The child of a source (`kind` 0: the length or size, 1: a field by
-/// `key`, 2: an element or entry by `key`), created on demand; null below
-/// a null source (a parameter given a plain value).
+/// `key`, 2: an element or entry by `key`, 3: the element at the position
+/// `key`, or the end of the array (child kind 3) when it is negative),
+/// created on demand; null below a null source (a parameter given a plain
+/// value).
 FA_EXPORT FaSource *fa_source_child(FaSource *source, int64_t kind, int64_t key) {
 	if (source == 0) {
 		return 0;
+	}
+	if (kind == 3) {
+		kind = key < 0 ? 3 : 2;
+		key = key < 0 ? 0 : key;
 	}
 	for (int64_t index = 0; index < source->child_count; index += 1) {
 		FaChild *child = &source->children[index];
@@ -7534,15 +7540,33 @@ static void bump(FaSource *source) {
 	}
 }
 
+/// The end of an array (read through a negative position) changes with its
+/// element or length `child`; a change of the end changes every element.
+static void bump_end(FaSource *parent, FaSource *child) {
+	FaSource *end = 0;
+	for (int64_t index = 0; index < parent->child_count; index += 1) {
+		end = parent->children[index].kind == 3 ? parent->children[index].source : end;
+	}
+	for (int64_t index = 0; index < parent->child_count && end != 0; index += 1) {
+		FaChild *element = &parent->children[index];
+		if (end == child ? element->kind == 2 : element->kind == 3) {
+			bump(element->source);
+		}
+	}
+}
+
 /// A write of the place of `source`: bumps it and the sources below it,
-/// then the whole values above it, and pushes the change to their
-/// observers (nothing for a null source).
+/// then the whole values above it (and an array's end or elements:
+/// `bump_end`), and pushes the change to their observers (nothing for a
+/// null source).
 FA_EXPORT void fa_notify(FaSource *source) {
 	if (source == 0) {
 		return;
 	}
 	bump(source);
-	for (FaSource *parent = source->parent; parent != 0; parent = parent->parent) {
+	for (FaSource *child = source, *parent = source->parent; parent != 0;
+	     child = parent, parent = parent->parent) {
+		bump_end(parent, child);
 		parent->version += 1;
 		mark_observers(parent);
 	}

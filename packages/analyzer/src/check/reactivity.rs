@@ -1652,12 +1652,7 @@ impl Pass {
 				| EffectStep::ElementsFrom
 				| EffectStep::Last
 				| EffectStep::Argument => None,
-				EffectStep::Element => first.map(|index| {
-					(
-						SStep::Index(literal_index(w, index)),
-						ReactiveStep::Index(index),
-					)
-				}),
+				EffectStep::Element => first.map(|index| element_steps(w, ty, index)),
 				EffectStep::Size => Some((SStep::Size, ReactiveStep::Size)),
 				EffectStep::Length => Some((SStep::Length, ReactiveStep::Length)),
 				EffectStep::Capacity => continue,
@@ -1743,9 +1738,10 @@ impl Pass {
 					// a slice reads the whole value
 					return Some(chain);
 				}
-				chain.path.steps.push(SStep::Index(literal_index(w, index)));
+				let (step, reactive) = element_steps(w, w.type_of(target), index);
+				chain.path.steps.push(step);
 				if let Some(place) = &mut chain.place {
-					place.steps.push(ReactiveStep::Index(index));
+					place.steps.push(reactive);
 				}
 				Some(chain)
 			}
@@ -2108,6 +2104,26 @@ fn mark_sides_reactive(w: &Walker<'_>, path: SPath, reactive: bool) -> SPath {
 		path.steps.push(SStep::Field(name, true));
 	}
 	path
+}
+
+/// The steps of the element at `index` of a value of type `ty`: an array's
+/// position counted from the end designates its end, any element
+/// statically; a map's negative key is a key.
+fn element_steps(w: &Walker<'_>, ty: TypeId, index: NodeId) -> (SStep, ReactiveStep) {
+	let literal = literal_index(w, index);
+	match w.s.types.kind(w.s.types.unfold(ty)) {
+		TypeKind::Collection(
+			CollKind::Array
+			| CollKind::InlineArray
+			| CollKind::GrowingArray
+			| CollKind::OrderedColumnar,
+			..,
+		) => (
+			SStep::Index(literal.filter(|position| *position >= 0)),
+			ReactiveStep::Position(index),
+		),
+		_ => (SStep::Index(literal), ReactiveStep::Index(index)),
+	}
 }
 
 /// The value of an index node when it is an integer literal.

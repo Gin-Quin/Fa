@@ -5,12 +5,14 @@
 //   object (`count$s`): a version number and observers. A reactive
 //   collection or object has one source for the whole value and, created on
 //   the first read that needs them, child sources for its length or size,
-//   for each element or key read individually, and for each field.
+//   for each element or key read individually, for each field, and for the
+//   end of an array (its elements read through a negative position).
 // - `faTrack(source)` records the source in the current observer (a derived
 //   value or a watch block being computed). `faNotify(source)` bumps the
 //   versions of the source, of the sources below it, and of the whole values
 //   above it (not of their other children: writing an element doesn't
-//   change the length), and pushes the change to their observers: a derived
+//   change the length; but an array's end changes with its elements and
+//   length, and its elements with its end), and pushes the change to their observers: a derived
 //   node is only marked dirty, a watch node becomes pending, once.
 // - `faRead(derived)` pulls: a dirty derived value checks the versions of
 //   what it read last time (pulling the derived ones), and computes again
@@ -69,6 +71,8 @@ export class FaSource {
 		this.items = null;
 		/** @type {FaSource | null} the length or the size */
 		this.count = null;
+		/** @type {FaSource | null} the end: every element read through a negative position */
+		this.end = null;
 		/** @type {boolean} a variadic parameter's: its items are not its children */
 		this.list = false;
 	}
@@ -101,6 +105,15 @@ export class FaSource {
 			this.items.set(key, child);
 		}
 		return child;
+	}
+
+	/**
+	 * The source of the element at `position`, or the end for a negative one.
+	 * @param {number} position
+	 * @returns {FaSource}
+	 */
+	position(position) {
+		return position >= 0 ? this.index(position) : (this.end ??= new FaSource(this));
 	}
 
 	/**
@@ -262,7 +275,15 @@ export function faNotify(source) {
 		return;
 	}
 	faBump(source);
-	for (let parent = source.parent; parent !== null; parent = parent.parent) {
+	for (let child = source, parent = source.parent; parent !== null; child = parent, parent = parent.parent) {
+		// an array's end changes with its elements and its length, and changes every element
+		if (parent.end === child) {
+			for (const item of parent.items?.values() ?? []) {
+				faBump(item);
+			}
+		} else if (parent.end !== null) {
+			faBump(parent.end);
+		}
 		parent.version += 1;
 		if (parent.observers !== null) {
 			for (const observer of [...parent.observers]) {
@@ -296,6 +317,9 @@ function faBump(source) {
 	}
 	if (source.count !== null) {
 		faBump(source.count);
+	}
+	if (source.end !== null) {
+		faBump(source.end);
 	}
 }
 

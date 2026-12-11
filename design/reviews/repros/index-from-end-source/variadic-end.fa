@@ -1,0 +1,16 @@
+-- the end read through a parameter and a variadic parameter
+function lastOf = (list: Array<String>): String => list[-1] catch _ => "nobody"
+function lastLength = (...lists: Array<Integer>): Integer throws IndexError
+=> (try lists[-1]).length
+function secondLength = (...lists: Array<Integer>): Integer throws IndexError
+=> (try lists[1]).length
+state names: Array<String> = ["a", "b", "c"]
+state first = [0]
+state second = [0]
+derived viaParameter: String = lastOf(names)
+derived viaVariadicEnd: Integer = lastLength(first, second) catch _ => -1
+derived viaVariadic: Integer = secondLength(first, second) catch _ => -1
+console.log("{viaParameter} {viaVariadicEnd} {viaVariadic}")
+names[2] = "z"
+second.push(1)
+console.log("{viaParameter} {viaVariadicEnd} {viaVariadic}")

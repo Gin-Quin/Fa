@@ -2494,6 +2494,8 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 	/// The top level of the entry file, in the current function (`main`,
 	/// whose arguments `function` has, or the coroutine of the top level).
 	fn lower_top_level(&mut self, function: FunctionValue<'ctx>) -> Result<(), Error> {
+		// the slots of the functions lowered before are not its own
+		self.param_sources.clear();
 		if !self.in_coroutine() {
 			self.start_program(function)?;
 		}

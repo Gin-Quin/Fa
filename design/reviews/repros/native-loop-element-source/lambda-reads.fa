@@ -1,0 +1,26 @@
+-- Cost: a lambda of the body only reads the variable on every round, and
+-- the loop writes through it on one round. JavaScript makes no child for
+-- the reads; natively the environment gets one per round.
+function apply = (action: () => Void): Void => {
+	action()
+}
+
+async function exercise = (): Void => {
+	state lists: GrowingArray<GrowingArray<Integer>> = []
+	for _ in 0..100000 {
+		lists.push([0])
+	}
+	watch { console.log("first {(lists[0] catch _ => []).length}") }
+	await Task.yield()
+	mutable total = 0
+	for list, index in lists {
+		apply(() => { total += list.length })
+		if index == 0 {
+			list.push(1)
+		}
+	}
+	await Task.yield()
+	console.log("end {total}")
+}
+
+await exercise()

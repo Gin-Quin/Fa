@@ -2334,9 +2334,11 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			// the sources of the starter's parameters it borrows, as an
 			// observer's (a copy has none)
 			let mut sources = Vec::new();
-			for &(symbol, _) in captures.iter().filter(|_| !detached) {
-				if let Some(slot) = this.held_source_slot(symbol)? {
-					sources.push((symbol, slot));
+			if !detached {
+				for &(symbol, _) in &captures {
+					if let Some(slot) = this.held_source_slot(symbol)? {
+						sources.push((symbol, slot));
+					}
 				}
 			}
 			let function =

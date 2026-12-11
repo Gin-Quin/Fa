@@ -1,0 +1,22 @@
+-- A module-level `state` array written through a loop variable of the top
+-- level, directly and in a lambda of the body.
+state lists = [[0], [0]]
+watch { console.log("first {(lists[0] catch _ => []).length}") }
+watch { console.log("second {(lists[1] catch _ => []).length}") }
+
+function apply = (action: () => Void): Void => {
+	action()
+}
+
+await Task.yield()
+for list in lists {
+	list.push(1)
+	apply(() => list.push(2))
+}
+await Task.yield()
+console.log("end {lists}")
+-- prints: first 1
+-- prints: second 1
+-- prints: first 3
+-- prints: second 3
+-- prints: end [[0, 1, 2], [0, 1, 2]]

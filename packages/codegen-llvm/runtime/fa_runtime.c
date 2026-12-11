@@ -7314,11 +7314,7 @@ static int64_t reactive_sequence = 0;
 static FaSource **reactive_made = 0;
 static int64_t reactive_made_count = 0;
 static int64_t reactive_made_capacity = 0;
-// set by `fa_reactive_release`, which freed everything: a later drop (a
-// module-level object's) does nothing; nothing may make a source between
-// the release and the module's drops (`remember` clears it)
-static int32_t reactive_released = 0;
-// the sources of relation sides: by object address and key
+// the sources of `reactive` fields: by object address and field
 static FaChild *field_sources = 0;
 static int64_t field_source_count = 0;
 static int64_t field_source_capacity = 0;
@@ -7359,7 +7355,6 @@ static void free_items(void *items, int64_t capacity, size_t size) {
 }
 
 static void remember(FaSource *made) {
-	reactive_released = 0;
 	reactive_made = grow_items(reactive_made, reactive_made_count, &reactive_made_capacity,
 	                           sizeof(void *));
 	made->made = reactive_made_count;
@@ -7439,20 +7434,8 @@ FA_EXPORT FaSource *fa_source_item(FaSource *source, int64_t key) {
 	return 0;
 }
 
-/// The source of the object whose hidden last field is at `place`, made on
-/// demand (a `state` field's source is its child): the object's drop frees
-/// it, else the program's end (a view of the object made it); a copy of the
-/// object starts without one.
-FA_EXPORT FaSource *fa_object_source(FaSource **place) {
-	if (*place == 0) {
-		*place = fa_source_new();
-	}
-	return *place;
-}
-
-/// The source of a relation side of the object at `object`, by its key
-/// (`FA_SIDE_KEY`): kept outside the object, so that a copy of it starts
-/// without dependents.
+/// The source of a `reactive` field of the object at `object`: kept outside
+/// the object, so that a copy of it starts without dependents.
 FA_EXPORT FaSource *fa_field_source(const void *object, int64_t field) {
 	int64_t address = (int64_t)(uintptr_t)object;
 	for (int64_t index = 0; index < field_source_count; index += 1) {
@@ -7470,7 +7453,7 @@ FA_EXPORT FaSource *fa_field_source(const void *object, int64_t field) {
 }
 
 /// The key of the source of a relation side in `fa_field_source`: its byte
-/// offset with this bit.
+/// offset, apart from the indices of `reactive` fields.
 #define FA_SIDE_KEY ((int64_t)1 << 62)
 
 FA_EXPORT void fa_notify(FaSource *source);
@@ -7849,7 +7832,7 @@ static void let_go(FaObserver *node) {
 /// what it read, its children go with it; the generated `release` of an
 /// observer drops its environment and its value.
 FA_EXPORT void fa_reactive_drop(FaSource *source) {
-	if (source == 0 || reactive_released) {
+	if (source == 0) {
 		return;
 	}
 	FaObserver *node = (FaObserver *)source;
@@ -7910,14 +7893,6 @@ FA_EXPORT void fa_reactive_release(void) {
 			((FaObserver *)reactive_made[index])->disposed = 1;
 		}
 	}
-	// the observers first: their environments and values drop the objects
-	// they own, with their sources (a drop moves only the last entry down)
-	for (int64_t index = reactive_made_count - 1; index >= 0; index -= 1) {
-		if (index < reactive_made_count &&
-		    (reactive_made[index]->kind == 1 || reactive_made[index]->kind == 2)) {
-			fa_reactive_drop(reactive_made[index]);
-		}
-	}
 	while (reactive_made_count > 0) {
 		fa_reactive_drop(reactive_made[reactive_made_count - 1]);
 	}
@@ -7926,7 +7901,6 @@ FA_EXPORT void fa_reactive_release(void) {
 	free_items(field_sources, field_source_capacity, sizeof(FaChild));
 	reactive_made_capacity = reactive_pending_capacity = field_source_capacity = 0;
 	field_source_count = 0;
-	reactive_released = 1;
 }
 
 // ── stops (values brief 2.7)────────────────────────────────────────────

@@ -1361,9 +1361,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				self.append_aggregate(view, node)?;
 				self.end_scope(mark, None)
 			}
-			Repr::Row(_) | Repr::Source => {
-				Err(self.unsupported(node.index(), "printing this value"))
-			}
+			Repr::Row(_) => Err(self.unsupported(node.index(), "printing this value")),
 			// a value that is not data: its type's name, reading nothing of it
 			Repr::Function(_) | Repr::Pointer | Repr::Sync(_) | Repr::Watch | Repr::Task(_) => {
 				let name = match value.repr {

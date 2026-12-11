@@ -246,10 +246,6 @@ pub enum Repr {
 	/// A `Subscription`: the observer of a `watch` block (`reactivity.rs`),
 	/// which lives until the end of the program.
 	Watch,
-	/// The hidden last field of an object type that declares a `state`
-	/// field: the object's source (`fa_object_source`), null in a copy,
-	/// freed by the object's drop; not a field of its shape.
-	Source,
 	/// A `Task(T) throws E` of this type (`tasks.rs`): the frame of its
 	/// coroutine or a finished block; 1 once cancelled.
 	Task(TypeId),
@@ -646,8 +642,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			| Repr::Links(_)
 			| Repr::Columnar(_)
 			| Repr::Task(_)
-			| Repr::Watch
-			| Repr::Source => self
+			| Repr::Watch => self
 				.context
 				.ptr_type(inkwell::AddressSpace::default())
 				.into(),
@@ -1127,17 +1122,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			// structural typing: the fields of the target, by name
 			(Repr::Object(from_type), Repr::Object(to_type)) => {
 				let source = raw.into_struct_value();
-				// the hidden source, carried as the fields are
-				let mut value = self.new_object(to_type);
-				if let (Some(from), Some(to)) =
-					(self.source_field(from_type), self.source_field(to_type))
-				{
-					let source = self.builder.build_extract_value(source, from, "")?;
-					value = self
-						.builder
-						.build_insert_value(value, source, to, "")?
-						.into_struct_value();
-				}
+				let target_struct = self.object_type(to_type);
+				let mut value = target_struct.get_undef();
 				let from_fields = self.types().fields_of(from_type).to_vec();
 				let to_fields = self.types().fields_of(to_type).to_vec();
 				for (index, field) in to_fields.iter().enumerate() {

@@ -1,9 +1,0 @@
--- A write of a `state` field through a tuple element: Bun runs no observer (prints `pair 5`, `end`); native prints `pair 5`, `pair 9`, `end`
-type Counter = { label: String, state count: Integer }
-mutable pair = (Counter { label = "p", count = 5 }, 4)
-watch {
-	console.log("pair {pair[0].count}")
-}
-pair[0].count = 9
-await Task.yield()
-console.log("end")

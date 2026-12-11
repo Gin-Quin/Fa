@@ -32,12 +32,11 @@
 use fa_analyzer::ids::{NodeId, SymbolId, TypeId};
 use fa_analyzer::symbols::{Resolution, SymbolKind};
 use fa_analyzer::syntax::View;
-use fa_analyzer::types::FieldFlags;
 use inkwell::IntPredicate;
 use inkwell::builder::Builder;
 use inkwell::module::Linkage;
 use inkwell::types::BasicType;
-use inkwell::values::{BasicValueEnum, FunctionValue, IntValue, PointerValue, StructValue};
+use inkwell::values::{BasicValueEnum, FunctionValue, IntValue, PointerValue};
 
 use crate::error::Error;
 use crate::lower::values::{Repr, Val};
@@ -194,8 +193,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			| Repr::Link(_)
 			| Repr::Links(_)
 			| Repr::Columnar(_)
-			| Repr::Task(_)
-			| Repr::Source => true,
+			| Repr::Task(_) => true,
 			Repr::InlineUnion(nominal) => self.inline_union_needs_drop(nominal),
 			Repr::Optional(scalar) => self.needs_drop(scalar.repr()),
 			Repr::Object(ty) => {
@@ -231,28 +229,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					.unwrap_or_else(|| self.repr_of(field.ty, 0).unwrap_or(Repr::Bool))
 			})
 			.map(|repr| if repr.has_value() { repr } else { Repr::Bool })
-			.chain(self.source_field(ty).map(|_| Repr::Source))
 			.collect()
-	}
-
-	/// The index of the hidden last field of an object type that declares a
-	/// `state` field, where its objects carry their source ([`Repr::Source`]).
-	pub(crate) fn source_field(&self, ty: TypeId) -> Option<u32> {
-		let fields = self.types().fields_of(ty);
-		fields
-			.iter()
-			.any(|field| field.flags.contains(FieldFlags::REACTIVE))
-			.then_some(fields.len() as u32)
-	}
-
-	/// An object of this type before its fields are inserted: undefined but
-	/// its hidden source, null (a new object has no dependents).
-	pub(crate) fn new_object(&self, ty: TypeId) -> StructValue<'ctx> {
-		let structure = self.object_type(ty);
-		match self.source_field(ty) {
-			Some(_) => structure.const_zero(),
-			None => structure.get_undef(),
-		}
 	}
 
 	/// The representations of the items of a tuple type.
@@ -852,13 +829,6 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			Repr::Links(_) => {
 				builder.build_call(self.runtime.function("fa_links_free")?, &[value.into()], "")?;
 			}
-			Repr::Source => {
-				builder.build_call(
-					self.runtime.function("fa_reactive_drop")?,
-					&[value.into()],
-					"",
-				)?;
-			}
 			Repr::Rec(target) => {
 				// a loop along the last edge of each value, so that a long
 				// list doesn't recurse as deep as it is long (advanced brief §6.4)
@@ -1019,8 +989,6 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			return self.address_edge(builder, repr, copied);
 		}
 		Ok(match repr {
-			// a copy of an object starts without dependents
-			Repr::Source => self.pointer_type().const_null().into(),
 			Repr::BigInt => builder
 				.build_call(
 					self.runtime.function("fa_bigint_copy")?,

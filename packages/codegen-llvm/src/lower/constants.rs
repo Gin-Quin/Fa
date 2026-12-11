@@ -310,7 +310,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			}
 			(Value::Object(object), Repr::Object(_)) => {
 				let fields = self.types().fields_of(ty).to_vec();
-				let mut result = self.new_object(ty);
+				let structure = self.object_type(ty);
+				let mut result = structure.get_undef();
 				for (index, field) in fields.iter().enumerate() {
 					let name = self.types().syms.resolve(field.name).to_string();
 					let Some((_, value)) = object.fields.iter().find(|(key, _)| **key == *name)

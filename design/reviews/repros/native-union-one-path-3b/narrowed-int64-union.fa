@@ -1,0 +1,11 @@
+function show = (value: Integer | String | Int64) => {
+	if value is Int64 {
+		console.log("large", value)
+	} else {
+		console.log(value)
+	}
+}
+show(1)
+show("x")
+let large: Int64 = 5
+show(large)

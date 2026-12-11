@@ -215,7 +215,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					inner
 				};
 				// the box is registered as a temporary: the caller owns it
-				let boxed = self.inject(inner, ty, node)?;
+				let boxed = self.inject(inner, ty, Some(member), node)?;
 				self.take(boxed, None)?
 			}
 			// an empty pool or columnar (a field default of a type of another file)

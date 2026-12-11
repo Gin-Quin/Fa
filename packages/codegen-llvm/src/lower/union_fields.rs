@@ -114,7 +114,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 						| Repr::InlineUnion(_)
 						| Repr::Optional(Scalar::Union | Scalar::InlineUnion(_))
 				) {
-					self.inject(field, field_type, member)?
+					let item_field = self.shared_type(self.types().fields_of(item)[index].ty);
+					self.inject(field, field_type, Some(item_field), member)?
 				} else {
 					field
 				};

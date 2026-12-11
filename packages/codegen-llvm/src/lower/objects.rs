@@ -150,17 +150,11 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	}
 
 	/// The item of an anonymous union a value is stored as: the one the
-	/// analyzer recorded at its sink (`union_member`) and its
-	/// representation; none for a type parameter bound to a union.
-	fn union_member(&self, node: usize) -> Result<Option<(TypeId, Repr)>, Error> {
-		let Some(member) = self.analysis.union_member(self.value_node(node)) else {
-			return Ok(None);
-		};
-		let member = self.concrete_type(member);
-		if self.union_items(member).is_some() {
-			return Ok(None);
-		}
-		Ok(Some((member, self.repr_of(member, node)?)))
+	/// analyzer recorded at its sink (`union_member`); none for a type
+	/// parameter bound to a union.
+	fn union_member(&self, node: usize) -> Option<TypeId> {
+		let member = self.concrete_type(self.analysis.union_member(self.value_node(node))?);
+		self.union_items(member).is_none().then_some(member)
 	}
 
 	/// The type a value of this representation is boxed as when the union
@@ -262,15 +256,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			};
 			return Ok(self.fresh(Val::new(Repr::Union, result)));
 		}
-		if let Some((member, repr)) = self.union_member(node)? {
-			// moved or copied, then converted to the member's representation
-			let data = self.owned_as(value, repr, Some(NodeId::new(node)))?;
-			if data.repr != repr && !self.same_layout(data.repr, repr) {
-				return Err(self.unsupported(node, "storing this value in a union"));
-			}
-			let pointer = self.allocate_for(self.box_type(Some(data.repr)).into())?;
-			self.fill_box(pointer, member, data)?;
-			return Ok(self.fresh(Val::new(Repr::Union, pointer)));
+		if let Some(member) = self.union_member(node) {
+			return self.box_as(value, member, false, NodeId::new(node));
 		}
 		let Some(ty) = self.canonical_type(value.repr, Some(node)) else {
 			return Err(self.unsupported(node, "storing this value in a union"));
@@ -287,6 +274,32 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		} else {
 			Ok(self.fresh(boxed))
 		}
+	}
+
+	/// A value boxed as the member `member` of an anonymous union: `lent`,
+	/// on the stack as it is (its representation is the member's) for a
+	/// callee that only reads it; else moved or copied, then converted to the
+	/// member's representation.
+	pub(crate) fn box_as(
+		&self,
+		value: Val<'ctx>,
+		member: TypeId,
+		lent: bool,
+		node: NodeId,
+	) -> Result<Val<'ctx>, Error> {
+		if lent {
+			let pointer = self.alloca_type(self.box_type(Some(value.repr)).into(), "lent")?;
+			self.fill_box(pointer, member, value)?;
+			return Ok(Val::new(Repr::Union, pointer));
+		}
+		let repr = self.repr_of(member, node.index())?;
+		let data = self.owned_as(value, repr, Some(node))?;
+		if data.repr != repr && !self.same_layout(data.repr, repr) {
+			return Err(self.unsupported(node.index(), "storing this value in a union"));
+		}
+		let pointer = self.allocate_for(self.box_type(Some(data.repr)).into())?;
+		self.fill_box(pointer, member, data)?;
+		Ok(self.fresh(Val::new(Repr::Union, pointer)))
 	}
 
 	/// A value lent where a union is expected (an argument its callee
@@ -308,16 +321,12 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			) {
 			return Ok(None);
 		}
-		let ty = match self.union_member(node)? {
-			Some((member, repr)) => (value.repr == repr).then_some(member),
+		let ty = match self.union_member(node) {
+			Some(member) => (value.repr == self.repr_of(member, node)?).then_some(member),
 			None => self.canonical_type(value.repr, Some(node)),
 		};
-		let Some(ty) = ty else {
-			return Ok(None);
-		};
-		let pointer = self.alloca_type(self.box_type(Some(value.repr)).into(), "lent")?;
-		self.fill_box(pointer, ty, value)?;
-		Ok(Some(Val::new(Repr::Union, pointer)))
+		ty.map(|ty| self.box_as(value, ty, true, NodeId::new(node)))
+			.transpose()
 	}
 
 	/// Stores the id of `ty` and the data into a box.
@@ -352,12 +361,13 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		}
 	}
 
-	/// A value stored as a member of an anonymous union type: boxed with the
-	/// id of the item its representation belongs to.
+	/// A value stored as a member of an anonymous union type: boxed as
+	/// `member` where the backend knows it, else as the analyzer recorded.
 	pub(crate) fn inject(
 		&mut self,
 		value: Val<'ctx>,
 		target: TypeId,
+		member: Option<TypeId>,
 		node: NodeId,
 	) -> Result<Val<'ctx>, Error> {
 		if self.repr_of(target, node.index())? == value.repr {
@@ -396,47 +406,19 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			}
 			return Err(self.unsupported(node.index(), "storing this value in a named union"));
 		}
-		let Some(items) = self.union_items(target) else {
-			return Ok(value);
-		};
-		if matches!(value.repr, Repr::Union | Repr::None) {
+		if self.union_items(target).is_none() || matches!(value.repr, Repr::Union | Repr::None) {
 			return Ok(value);
 		}
 		if matches!(value.repr, Repr::InlineUnion(_)) {
 			return self.box_value(value, node.index());
 		}
-		// the item of the value's runtime kind first: integers of two kinds
-		// (`Integer | Large`) share a representation, not an id
-		let kind = self
-			.types()
-			.runtime_kind(self.concrete_type(self.type_of(node)));
-		let mut items = items;
-		items.sort_by_key(|&item| self.types().runtime_kind(item) != kind);
-		let mut chosen = None;
-		for item in items {
-			let repr = self.repr_of(item, node.index())?;
-			let matches = match (repr, value.repr) {
-				(Repr::Int(_), Repr::Int(_)) => true,
-				(a, b) => a == b,
-			};
-			if matches {
-				chosen = Some((item, repr));
-				break;
+		match member.or_else(|| self.union_member(node.index())) {
+			// an optional is no one member
+			Some(member) if !matches!(value.repr, Repr::Optional(_)) => {
+				self.box_as(value, member, false, node)
 			}
+			_ => Err(self.unsupported(node.index(), "storing this value in a union")),
 		}
-		let Some((item, repr)) = chosen else {
-			return Err(self.unsupported(node.index(), "storing this value in a union"));
-		};
-		let value = self.owned_as(value, repr, Some(node))?;
-		let id = self.context.i64_type().const_int(self.type_id(item), false);
-		let ty = self.box_type(Some(repr));
-		let pointer = self.allocate_for(ty.into())?;
-		let id_pointer = self.builder.build_struct_gep(ty, pointer, 0, "")?;
-		self.builder.build_store(id_pointer, id)?;
-		let data_pointer = self.builder.build_struct_gep(ty, pointer, 1, "")?;
-		self.builder
-			.build_store(data_pointer, value.value.expect("data"))?;
-		Ok(self.fresh(Val::new(Repr::Union, pointer)))
 	}
 
 	/// The value of a box narrowed to a member type of its union.

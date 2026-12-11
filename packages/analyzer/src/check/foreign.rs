@@ -1062,7 +1062,8 @@ impl Walker<'_> {
 
 	/// A conditional, a block or a loop given to a function's parameter that
 	/// borrows (not one of the `given` it owns) is the call's own value, a
-	/// copy of each place it results in: `MEM003` for one that can't be copied.
+	/// copy of each place it results in (a call's reference included):
+	/// `MEM003` for one that can't be copied.
 	pub(crate) fn refuse_borrowed_unique_copies(&mut self, call: NodeId, given: &[NodeId]) {
 		let Some(info) = (self.a.calls.get(&call))
 			.filter(|info| matches!(info.callee, Callee::Function(_) | Callee::Value))
@@ -1078,7 +1079,7 @@ impl Walker<'_> {
 			};
 			for &value in values.iter().filter(|value| !given.contains(value)) {
 				for result in self.value_argument_results(value).unwrap_or_default() {
-					if self.is_place_result(result)
+					if !self.places_of(result).is_empty()
 						&& self.copies_unique(result, self.a.type_of(result))
 						&& self.reported_once.insert((result, MEM003.id))
 					{

@@ -1,0 +1,15 @@
+-- A conditional as the receiver of a method that changes it
+mutable local = ["a", "b"]
+mutable other = ["x"]
+type Counter = {
+	count: Integer
+	function bump = (self) mutates self => self.count += 1
+}
+mutable first = Counter { count = 0 }
+mutable second = Counter { count = 10 }
+function run = (flag: Boolean) mutates local, other, first, second => {
+	(if flag { local } else { other }).push("c")
+	(if flag { first } else { second }).bump()
+	console.log("{local.length} {other.length} {first.count} {second.count}")
+}
+run(true)

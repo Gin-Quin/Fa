@@ -1,0 +1,15 @@
+-- A unique place chosen by a conditional as a method's receiver, and as the
+-- target of a member read
+type Holder = {
+	name: String
+	function destroy = (self) => console.log("destroy {self.name}")
+	function describe = (self): String => self.name
+}
+function run = (flag: Boolean) => {
+	let first = Holder { name = "first" }
+	let second = Holder { name = "second" }
+	console.log("receiver {(if flag { first } else { second }).describe()}")
+	console.log("member {(if flag { first } else { second }).name}")
+	console.log("after {first.name}")
+}
+run(true)

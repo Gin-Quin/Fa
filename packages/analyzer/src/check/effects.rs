@@ -3577,18 +3577,20 @@ impl Walker<'_> {
 					self.view(temporary),
 					View::Object { .. } | View::TypedObject { .. } | View::Array { .. }
 				);
+				// a place result (a call's result is not judged)
+				let call = matches!(self.view(temporary), View::Call { .. });
 				let places = self.places_of(temporary);
-				if !(literal && places.is_empty() || conditional && self.is_place_result(temporary))
-				{
+				if !(literal && places.is_empty() || conditional && !call && !places.is_empty()) {
 					continue;
 				}
 				// the place's copy isn't reported too (`MEM003`, foreign.rs)
 				self.reported_once.insert((temporary, MEM003.id));
-				let way = match conditional {
-					false => "store it in a `mutable` first".to_string(),
-					true => format!(
+				let way = if conditional {
+					format!(
 						"call `{callee}` in each branch, or choose the place with `mutable use` and `reuse`"
-					),
+					)
+				} else {
+					"store it in a `mutable` first".to_string()
 				};
 				let message = format!(
 					"`{callee}` mutates this argument, but it is a temporary value: the mutation would be lost ({way})"
@@ -3615,11 +3617,6 @@ impl Walker<'_> {
 		let mut results = Vec::new();
 		self.for_each_stored_result(argument, |_, result| results.push(result));
 		Some(results)
-	}
-
-	/// A result of a conditional argument that is a place (not a call's).
-	pub(crate) fn is_place_result(&mut self, result: NodeId) -> bool {
-		!matches!(self.view(result), View::Call { .. }) && !self.places_of(result).is_empty()
 	}
 
 	/// `REF021`: a detached `start` copies a place, losing changes (a unique value moves).

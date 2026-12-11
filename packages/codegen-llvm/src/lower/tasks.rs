@@ -2120,8 +2120,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	/// copied): a temporary is unregistered, a place (a local, a parameter,
 	/// a field, an item) gives it up (null, which its drop skips). For an
 	/// `await`, an argument (the callee owns its task parameters), a
-	/// returned or stored value. A value without a task stays where it is,
-	/// unless the callee `owns` it.
+	/// returned or stored value.
 	pub(crate) fn give_task(
 		&mut self,
 		value: Val<'ctx>,
@@ -2132,9 +2131,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		while let View::Group(group) = self.view(inner) {
 			inner = group;
 		}
-		// a value without a task given to a parameter that owns one
-		// (`Integer | String` to `Task<T> | Integer | String`): moved when
-		// read for the last time, else copied; a Resource borrows
+		// a value without a task the callee `owns`: moved or copied
 		if !self
 			.types()
 			.consumes_parameter(self.concrete_type(self.type_of(inner)))

@@ -836,7 +836,7 @@ impl Walker<'_> {
 				.filter(|&(value, owned)| {
 					Some(self.strip_groups(value)) != receiver
 						&& !matches!(self.view(value), View::Spread(_))
-						&& (owned || self.s.types.consumes_parameter(self.a.type_of(value)))
+						&& owned
 				})
 				.map(|(value, _)| value)
 				.collect();

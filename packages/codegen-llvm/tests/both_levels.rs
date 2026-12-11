@@ -75,6 +75,8 @@ fn fixtures_print_the_same_at_both_levels() {
 		"../cli/tests/programs/generic-instance-reference-parameters.fa",
 		// named local functions with type parameters, inside generic functions
 		"../cli/tests/programs/generic-local-function-bindings.fa",
+		// owned values given to borrowing parameters, destroyed by their owners
+		"../cli/tests/programs/owned-argument-borrowed-parameter.foreign.fa",
 		// the temporaries of a `while let` head when the loop ends at `none`
 		"tests/programs/while-let-head-temporaries.fa",
 	] {

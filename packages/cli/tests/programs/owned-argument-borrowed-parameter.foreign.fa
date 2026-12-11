@@ -1,0 +1,70 @@
+-- design/decisions.md, "The caller gives an argument up only to a parameter
+-- that owns it": an owned value given to a parameter that borrows it stays
+-- its owner's, which destroys it (cancels its task) at its own end, on
+-- every engine; given to a parameter that owns it, it is the callee's
+use { sleep } = std.time
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+}
+type Holder = { value: Integer, task: Task<Integer> }
+async function count = (value: Integer): Integer => {
+	await sleep(10)
+	console.log("computed", value)
+	value
+}
+function hold = <Item>(_value: Item): Void => console.log("held")
+function read = (value: { value: Integer }): Void =>
+	console.log("read", value.value)
+function own = (value: Holder): Void => console.log("own", value.value)
+function wrapRead = (value: Holder): Void => read(value)
+function wrapBlock = (value: Holder): Void => {
+	read(value)
+	console.log("after")
+}
+function applyUnion = (
+	callback: (value: Task<Integer> | Resource) => Void,
+	value: Integer,
+): Void => callback(Resource { value = value })
+async function applyHolder = (callback: (value: Holder) => Void, value: Integer): Void =>
+	callback(Holder { value = value, task = start count(value) })
+function wrapGeneric = (value: Task<Integer> | Resource): Void => hold(value)
+async function locals = (): Void => {
+	let task = start count(8)
+	hold(task)
+	let both: Task<Integer> | Resource = Resource { value = 9 }
+	hold(both)
+	let holder = Holder { value = 10, task = start count(10) }
+	read(holder)
+	console.log("locals end")
+}
+own(Holder { value = 1, task = start count(1) })
+wrapRead(Holder { value = 2, task = start count(2) })
+wrapBlock(Holder { value = 3, task = start count(3) })
+await applyHolder(wrapRead, 4)
+await applyHolder((value) => read(value), 5)
+applyUnion((value) => hold(value), 6)
+applyUnion(wrapGeneric, 7)
+let viaWrapped: (value: Task<Integer> | Resource) => Void = wrapGeneric
+viaWrapped(Resource { value = 11 })
+await locals()
+await sleep(50)
+console.log("end")
+-- prints: own 1
+-- prints: read 2
+-- prints: read 3
+-- prints: after
+-- prints: read 4
+-- prints: read 5
+-- prints: held
+-- prints: drop 6
+-- prints: held
+-- prints: drop 7
+-- prints: held
+-- prints: drop 11
+-- prints: held
+-- prints: held
+-- prints: read 10
+-- prints: locals end
+-- prints: drop 9
+-- prints: end

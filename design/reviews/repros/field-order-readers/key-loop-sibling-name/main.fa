@@ -1,0 +1,10 @@
+-- natively, a key loop panics in a file that names a sibling file (`helper`):
+-- `forget_body_slots` (codegen-llvm/src/lower/fields.rs) indexes the spans by
+-- the declaration node of every symbol, and the sibling's symbol has none.
+type Box = { alpha: Integer, beta: Integer }
+function logProperties = <Value, keys: DeepKeys<Value>>(value: Value) => {
+	@for key in keys {
+		console.log("{key} = {value[key]}")
+	}
+}
+logProperties<Box, { alpha, beta }>(Box { alpha = 1, beta = helper() })

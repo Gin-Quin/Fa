@@ -20,10 +20,10 @@ impl Walker<'_> {
 	// ── tasks and references (A2) ─────────────────────────────────────────
 
 	/// A started call: a kept task borrows the places of the arguments its
-	/// callee doesn't own (read), those its effects change (written), its
-	/// requirements and a worker's handle; a detached one copies its
-	/// arguments (moved at their last use, A12) and can't use requirements
-	/// (`CONC017`).
+	/// callee doesn't own (read), those its effects change (written), what
+	/// the temporary tasks it owns borrow, its requirements and a worker's
+	/// handle; a detached one copies its arguments (moved at their last use,
+	/// A12) and can't use requirements (`CONC017`).
 	pub(super) fn start_task_borrows(
 		&mut self,
 		n: NodeId,
@@ -112,6 +112,18 @@ impl Walker<'_> {
 		let lent = self.tasks.lent.len();
 		let arguments = self.borrowed_arguments(call);
 		self.borrow_arguments(n, &arguments, (awaited, false, None), &mut borrow);
+		// the temporary tasks its callee owns, started in its arguments, move
+		// into it with what they borrow (a named one is read through its name)
+		let owned = self.owned_arguments(call);
+		let temporaries = (self.tasks_from(owned.clone(), Vec::new()).into_iter())
+			.filter(|&start| owned.iter().any(|&value| self.within(start, value)));
+		for inner in temporaries.filter_map(|start| self.tasks.borrows.get(&start)) {
+			borrow.reads.extend(&inner.reads);
+			borrow.writes.extend(&inner.writes);
+			borrow.copied.extend(&inner.copied);
+			borrow.cycle.extend(&inner.cycle);
+			borrow.provided |= inner.provided;
+		}
 		if let Some(callee) = worker {
 			self.tasks.lent.truncate(lent);
 			let handle = self.callee_receiver_places(callee);

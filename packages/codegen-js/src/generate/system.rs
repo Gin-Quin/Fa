@@ -298,23 +298,12 @@ impl Generator<'_> {
 				// the declaration order, when the type is declared
 				let order: Vec<String> = self
 					.analysis
-					.type_decls
-					.values()
-					.find(|decl| decl.ty == ty)
-					.map(|decl| {
-						decl.fields
+					.field_order(self.types, ty)
+					.map(|names| {
+						names
 							.iter()
-							.map(|field| self.types.syms.resolve(field.name).to_string())
+							.map(|&name| self.types.syms.resolve(name).to_string())
 							.collect()
-					})
-					// an object written inline as a member's data: as written
-					.or_else(|| {
-						self.analysis.inline_field_orders.get(&ty).map(|names| {
-							names
-								.iter()
-								.map(|&name| self.types.syms.resolve(name).to_string())
-								.collect()
-						})
 					})
 					.unwrap_or_else(|| fields.iter().map(|(name, _)| name.clone()).collect());
 				// the default values of the declared fields: a function giving a

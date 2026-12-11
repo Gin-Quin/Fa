@@ -1466,12 +1466,12 @@ impl TypeStore {
 			.map(|&(_, name, arguments)| (name, arguments))
 	}
 
-	/// Gives an object type the field order of its declaration (the first
-	/// declaration wins, as for `name_type`).
+	/// Gives an object type the field order of its declaration (the last
+	/// recorded wins: a session's new version of a file replaces its own).
 	pub fn record_field_order(&mut self, ty: TypeId, names: &[Sym]) {
 		if matches!(self.kind(ty), TypeKind::Object(_)) {
 			let names = self.intern_sym_list(names);
-			self.orders.entry(ty).or_insert(names);
+			self.orders.insert(ty, names);
 		}
 	}
 

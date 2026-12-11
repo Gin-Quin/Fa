@@ -689,6 +689,10 @@ impl Walker<'_> {
 				flags: field.flags,
 			})
 			.collect();
+		// a type declared in another file: its declaration's order
+		if let Some(order) = self.s.types.field_order(object) {
+			fields.sort_by_key(|field| order.iter().position(|&name| name == field.name));
+		}
 		// a built-in type (`Schema.Integer`): the defaults its page declares
 		for (name, value) in crate::builtins::schema::field_defaults(&mut self.s.types, object) {
 			if let Some(field) = fields.iter_mut().find(|field| field.name == name) {

@@ -81,6 +81,8 @@ pub(crate) struct TasksCx {
 	/// The functions being declared again where copies are read, the
 	/// innermost last (`Analysis::functions_reading`).
 	pub(crate) declared_again: Vec<NodeId>,
+	/// The locals moved elsewhere (`moved_locals`), at the first need.
+	pub(crate) moved: std::cell::OnceCell<HashSet<SymbolId>>,
 }
 
 impl Generator<'_> {
@@ -1423,12 +1425,19 @@ impl Generator<'_> {
 		let Some(symbol) = self.analysis.symbols.symbol_of_decl(n) else {
 			return false;
 		};
-		let ty = self.analysis.symbols.symbol(symbol).ty;
-		if !self.contains_task(ty) {
-			return false;
-		}
-		// a task given to a call is moved (`kept.push(task)`), even in one
-		// branch only: a task is move-only, so the call keeps it
+		self.contains_task(self.analysis.symbols.symbol(symbol).ty)
+			&& !self
+				.tasks
+				.moved
+				.get_or_init(|| self.moved_locals())
+				.contains(&symbol)
+	}
+
+	/// The locals a read moves or gives to a call, other than as the operand
+	/// of an `await`, computed once per module: a task given to a call is
+	/// moved (`kept.push(task)`), even in one branch only, since a task is
+	/// move-only and the call keeps it.
+	fn moved_locals(&self) -> HashSet<SymbolId> {
 		let arguments: HashSet<NodeId> = self
 			.analysis
 			.calls
@@ -1439,19 +1448,26 @@ impl Generator<'_> {
 				_ => None,
 			})
 			.collect();
-		!(0..self.tree.nodes.len()).any(|index| {
-			let node = NodeId::new(index);
-			matches!(self.view(node), View::Name(_))
-				&& self.analysis.resolution(node) == Resolution::Local(symbol)
-				&& (self.is_move(node) || arguments.contains(&node))
-				&& !self.is_awaited(node)
-		})
-	}
-
-	/// Whether a node is the operand of an `await`.
-	fn is_awaited(&self, node: NodeId) -> bool {
-		self.analysis.awaits.keys().any(|&awaited| {
-			matches!(self.view(awaited), View::Await(operand) if self.strip_groups(operand) == node)
-		})
+		let awaited: HashSet<NodeId> = self
+			.analysis
+			.awaits
+			.keys()
+			.filter_map(|&awaited| match self.view(awaited) {
+				View::Await(operand) => Some(self.strip_groups(operand)),
+				_ => None,
+			})
+			.collect();
+		(0..self.tree.nodes.len())
+			.map(NodeId::new)
+			.filter(|&node| {
+				matches!(self.view(node), View::Name(_))
+					&& (self.is_move(node) || arguments.contains(&node))
+					&& !awaited.contains(&node)
+			})
+			.filter_map(|node| match self.analysis.resolution(node) {
+				Resolution::Local(symbol) => Some(symbol),
+				_ => None,
+			})
+			.collect()
 	}
 }

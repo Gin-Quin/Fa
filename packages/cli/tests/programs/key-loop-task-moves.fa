@@ -1,0 +1,27 @@
+-- The first task local of the module is declared in a key loop's body,
+-- generated with the analysis of one key: the locals moved elsewhere in the
+-- module still come from the module's analysis, so the task `make` returns
+-- runs (js-holds-task-once, review 1)
+async function work = (label: String): String => "done {label}"
+
+type Point = { x: String, yy: String }
+
+async function each = <Item, fields: DeepKeys<Item>>(value: Item) => {
+	@for key in fields {
+		let inner = start work(value[key])
+		console.log(await inner)
+	}
+}
+
+async function make = (): Task<String> => {
+	let made = start work("made")
+	made
+}
+
+await each<Point, { x, yy }>(Point { x = "a", yy = "bb" })
+let task = await make()
+console.log(await task)
+
+-- prints: done a
+-- prints: done bb
+-- prints: done made

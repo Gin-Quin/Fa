@@ -1,0 +1,29 @@
+-- Two nested key loops (review 2 of js-holds-task-once): on JavaScript the
+-- inner `@for` generates nothing (design/todo.md); natively refused.
+async function work = (label: String): String => "done {label}"
+
+type Leaf = { a: String, b: String }
+type Root = { left: Leaf, right: Leaf }
+
+async function give = (task: Task<String>): String => await task catch _ => "cancelled"
+
+async function each = <Item, Other, outer: DeepKeys<Item>, inner: DeepKeys<Other>>(_value: Item, leaf: Other) => {
+	@for key in outer {
+		let first = start work("outer")
+		let moved = first
+		console.log(await moved)
+		@for name in inner {
+			let held = start work(leaf[name])
+			console.log(await give(held))
+		}
+	}
+}
+
+async function make = (): Task<String> => {
+	let made = start work("made")
+	made
+}
+
+await each<Root, Leaf, { left, right }, { a, b }>(Root { left = Leaf { a = "1", b = "2" }, right = Leaf { a = "3", b = "4" } }, Leaf { a = "x", b = "y" })
+let task = await make()
+console.log(await task)

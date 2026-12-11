@@ -525,9 +525,9 @@ impl Walker<'_> {
 			// who owns each argument: the parameter it fills, or the built-in
 			let receiver = matches!(binding.arguments.first(), Some(Argument::Receiver(_)));
 			let owned = (receiver.then_some(false).into_iter())
-				.chain(params.iter().map(|param| match kind {
+				.chain(params.iter().enumerate().map(|(position, param)| match kind {
 					Callee::Builtin(builtin) => {
-						builtins::effects::stores_arguments(builtins::get(builtin).path)
+						builtins::effects::owns_argument(builtins::get(builtin).path, position)
 					}
 					_ => w.s.types.owns(param.sig),
 				}))

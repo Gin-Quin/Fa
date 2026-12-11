@@ -226,4 +226,30 @@ mod unit_tests {
 		assert_eq!(session.types().syms.resolve(symbols[0].name), "\"adds\"");
 		assert_eq!(symbols[0].kind, crate::symbols::SymbolKind::Test);
 	}
+
+	#[test]
+	fn a_builtin_records_the_arguments_it_stores_returns_or_writes() {
+		let mut session = Session::new();
+		let source = "type R = { value: Integer, function destroy = (self) => {} }\nlet first = R { value = 1 }\nlet last = [1].reduce((kept: R, item: Integer) => R { value = item }, first)\nlet pointer = Pointer.allocate(R { value = 0 })\npointer.write(R { value = 2 })\npointer.free()\n";
+		let file = session.set_source("main", Arc::from(source));
+		session.analyze_file(file);
+		let mut owned: Vec<(&str, Vec<bool>)> = (session.analysis(file).calls.values())
+			.filter_map(|info| match info.callee {
+				crate::analysis::Callee::Builtin(builtin) => {
+					Some((crate::builtins::get(builtin).path, info.owned.to_vec()))
+				}
+				_ => None,
+			})
+			.collect();
+		owned.sort();
+		assert_eq!(
+			owned,
+			[
+				("Array#reduce", vec![false, true]),
+				("Pointer#free", vec![]),
+				("Pointer#write", vec![true]),
+				("Pointer.allocate", vec![true]),
+			]
+		);
+	}
 }

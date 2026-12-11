@@ -1914,13 +1914,16 @@ impl Walker<'_> {
 		// the local functions it calls or is given: the references they
 		// capture are read here
 		let closures = self.called_closures(callee, &info);
-		// `reduce` owns its accumulator, which it gives back over no item: it
-		// consumes its initial value (memory-management) before its callback runs
-		if let Callee::Builtin(builtin) = info.callee
-			&& crate::builtins::get(builtin).path.ends_with("#reduce")
-			&& let [_, Argument::Given(initial), ..] = info.arguments[..]
-		{
-			self.note_copy_site(initial);
+		// a built-in consumes what it owns (`builtins::effects::owns_argument`)
+		// before its callback runs: `reduce`'s initial value too
+		if let Callee::Builtin(_) = info.callee {
+			for (position, argument) in info.arguments.iter().enumerate() {
+				if let Argument::Given(value) = argument
+					&& info.owns(position)
+				{
+					self.note_copy_site(*value);
+				}
+			}
 		}
 		// a local function called while its body is walked (directly, or from
 		// a lambda or a function inside it): its effects are known after it
@@ -2035,8 +2038,6 @@ impl Walker<'_> {
 							// what a task stored borrows outlives the receiver (tasks.rs)
 							self.task_stored(*value, &receivers);
 							self.check_iterator_stored(*value, &receivers);
-							// an item stored is a copy, maybe a move (moves.rs)
-							self.note_copy_site(*value);
 						}
 					}
 				}

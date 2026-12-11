@@ -1,0 +1,14 @@
+state names: Array<String> = ["a"]
+state ages: Map<String, Integer> = []
+ages["Ana"] = 1
+watch {
+	console.log("element {names[0] catch _ => "none"}")
+}
+watch {
+	console.log("entry {ages["Ana"] catch _ => -1}")
+}
+for index in 0..50 {
+	names.push("x")
+	ages["key{index}"] = index
+	await Task.yield()
+}

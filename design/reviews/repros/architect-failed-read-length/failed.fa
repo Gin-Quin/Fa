@@ -1,0 +1,19 @@
+type Person = {
+	name: String
+}
+state names: Array<String> = []
+state people: Array<Person> = []
+derived first: String? = names[0] catch _ => none
+derived far: String = names[2] catch _ => "nobody"
+derived firstPerson: String = people[0].name catch _ => "nobody"
+watch {
+	console.log("watch: {names[0] catch _ => "empty"}")
+}
+console.log("{first ?? "none"} {far} {firstPerson}")
+names.push("again")
+console.log("{first ?? "none"} {far}")
+names.push("more")
+people.push({ name = "Bao" })
+console.log("{first ?? "none"} {far} {firstPerson}")
+names.push("third")
+console.log("{first ?? "none"} {far} {firstPerson}")

@@ -1,0 +1,10 @@
+state names: Array<String> = ["a", "b", "c"]
+state at: Integer = -1
+derived picked: String = names[at] catch _ => "nobody"
+console.log(picked)
+names[2] = "x"
+console.log(picked)
+names.push("d")
+console.log(picked)
+at = 0
+console.log(picked)

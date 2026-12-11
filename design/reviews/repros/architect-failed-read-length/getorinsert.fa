@@ -1,0 +1,5 @@
+state ages: Map<String, Integer> = []
+derived ana: Integer = ages["Ana"] catch _ => -1
+console.log("{ana}")
+let got = ages.getOrInsert("Ana", 3)
+console.log("{ana} {got}")

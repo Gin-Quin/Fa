@@ -1,4 +1,4 @@
--- a watch that inserts a default entry then reads it: refused before the branch?
+-- a `getOrInsert` result read in a `watch` is not tracked (expected `value 0`, then `value 3`)
 state counts: Map<String, Integer> = []
 watch {
 	let value = counts.getOrInsert("k", 0)

@@ -1,0 +1,14 @@
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+}
+function run = (flag: Boolean) => {
+	let first = Resource { value = 1 }
+	let second = Resource { value = 2 }
+	let pointer = Pointer.allocate(Resource { value = 0 })
+	let chosen = if flag { first } else { second }
+	pointer.write(chosen)
+	console.log("written", pointer.value.value)
+}
+run(true)
+console.log("end")

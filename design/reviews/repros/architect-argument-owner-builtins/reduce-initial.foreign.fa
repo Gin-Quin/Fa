@@ -1,0 +1,14 @@
+-- question: does `reduce` take its initial value (a unique one)? The record says a built-in owns only what `stores_arguments` names
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+}
+function run = () => {
+	let first = Resource { value = 1 }
+	let items = [1, 2]
+	let last = items.reduce((kept: Resource, item: Integer) => kept, first)
+	console.log("last", last.value)
+	console.log("first", first.value)
+}
+run()
+console.log("end")

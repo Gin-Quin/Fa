@@ -1,0 +1,21 @@
+use { sleep } = std.time
+async function count = (values: Array<Integer>): Integer => {
+	await sleep(5)
+	values.length
+}
+function through = (): Task<Integer> => {
+	let values = [1, 2, 3]
+	let first = start count(values)
+	let empty: Array<Integer> = []
+	empty.reduce((kept: Task<Integer>, _item: Integer) => kept, first)
+}
+function direct = (): Task<Integer> => {
+	let values = [1, 2, 3]
+	let first = start count(values)
+	first
+}
+async function run = (): Void => {
+	let a = await through()
+	console.log(a)
+}
+await run()

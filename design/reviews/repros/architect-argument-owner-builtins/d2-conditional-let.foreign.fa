@@ -1,0 +1,14 @@
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+}
+function run = (flag: Boolean) => {
+	let first = Resource { value = 1 }
+	let second = Resource { value = 2 }
+	let items = [10, 20]
+	let chosen = if flag { first } else { second }
+	let last = items.reduce((kept: Resource, item: Integer) => Resource { value = kept.value + item }, chosen)
+	console.log("last", last.value)
+}
+run(true)
+console.log("end")

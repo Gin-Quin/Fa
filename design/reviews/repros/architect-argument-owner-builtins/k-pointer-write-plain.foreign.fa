@@ -1,0 +1,11 @@
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+}
+function run = () => {
+	let first = Resource { value = 1 }
+	let pointer = Pointer.allocate(Resource { value = 0 })
+	pointer.write(first)
+	console.log("first", first.value)
+}
+run()

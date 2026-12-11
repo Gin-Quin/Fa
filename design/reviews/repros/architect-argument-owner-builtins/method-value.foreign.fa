@@ -1,0 +1,13 @@
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+}
+function run = () => {
+	mutable kept: Array<Resource> = []
+	mutable first = Resource { value = 1 }
+	let keep = kept.push
+	keep(first)
+	console.log("kept", kept.length, first.value)
+}
+run()
+console.log("end")

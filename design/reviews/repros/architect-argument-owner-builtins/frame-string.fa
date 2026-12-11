@@ -1,0 +1,13 @@
+function build = (items: Array<String>, seed: Integer): String => {
+	let first = "seed ${seed} and a tail long enough to leave the inline form of a string"
+	return items.reduce((text: String, item: String) => text + item, first)
+}
+function noise = (seed: Integer): String => {
+	let other = "noise ${seed} overwriting the frame of build with other bytes, long enough"
+	return other + "!"
+}
+let empty: Array<String> = []
+let built = build(empty, 7)
+let other = noise(9)
+console.log(built)
+console.log(other)

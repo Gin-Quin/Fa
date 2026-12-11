@@ -1,0 +1,12 @@
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+}
+function run = () => {
+	let first = Resource { value = 1 }
+	let items = [10, 20]
+	function combine = (kept: Resource, item: Integer): Resource => Resource { value = kept.value + item + first.value }
+	let last = items.reduce(combine, first)
+	console.log("last", last.value)
+}
+run()

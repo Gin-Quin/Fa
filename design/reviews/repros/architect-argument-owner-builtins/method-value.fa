@@ -1,0 +1,4 @@
+mutable items = [1, 2]
+let add = items.push
+add(3)
+console.log(items.length)

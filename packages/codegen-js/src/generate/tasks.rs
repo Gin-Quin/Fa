@@ -1108,11 +1108,14 @@ impl Generator<'_> {
 		task
 	}
 
-	/// The task owning the task started or combined at `n`: the starting
-	/// task when the task is awaited at once or initializes a local that no
-	/// read gives up; otherwise none, the value holding it cancelling it when
-	/// destroyed (`concurrency.md`, tasks).
+	/// The task owning the task started or combined at `n`: in an async
+	/// instance, the starting task when the task is awaited at once or
+	/// initializes a local that no read gives up; otherwise none, the value
+	/// holding it cancelling it when destroyed (`concurrency.md`, tasks).
 	fn task_owner(&mut self, n: NodeId) -> &'static str {
+		if !matches!(self.mode(), Mode::Async { .. }) {
+			return "null";
+		}
 		let parents = self.parents();
 		let mut child = n;
 		while let Some(parent) = parents[child.index()] {
@@ -1350,10 +1353,7 @@ impl Generator<'_> {
 		Some(match path {
 			"Task.all" | "Task.any" | "Task.settled" => {
 				let values = self.given_values(arguments);
-				let parent = match self.mode() {
-					Mode::Async { .. } => self.task_owner(n),
-					_ => "null",
-				};
+				let parent = self.task_owner(n);
 				let mode = match path {
 					"Task.all" => "0",
 					"Task.any" => "1",

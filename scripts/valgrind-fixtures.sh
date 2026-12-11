@@ -3,8 +3,9 @@
 # cases, the CLI programs and the LLVM programs natively under Valgrind: each is built by the `build` example of
 # fa-codegen-llvm (built once in release) with `--target=native <level> --leak-check` (the runtime then allocates
 # with malloc; a plain build recycles its blocks in free lists, where Valgrind sees nothing), then run from its
-# folder, with its `-- args:`, under `valgrind -q --error-exitcode=9` for at most 120 s.
-# Verdicts: clean, errors, not-built (refused, or not lowered natively: counted, not a failure), not-run (the
+# folder, with its `-- args:`, under `valgrind -q --error-exitcode=9` for at most 120 s (its `-- overflow-checks:`
+# and `-- asynchronous:` given to the build, as the LLVM runner does).
+# Verdicts: clean, errors (Valgrind's, or the leak check's exit 102), not-built (refused, or not lowered natively: counted, not a failure), not-run (the
 # executable did not start), timeout, expected (listed below or in the LLVM runner's
 # expected-skips/native.txt, with its reason; not run). Exits 1 on errors, a
 # timeout or a run that did not start. One row per program in target/tmp/valgrind-fixtures/<O0|O3>/verdicts.tsv
@@ -38,19 +39,20 @@ BUILD=$(cd "$root" && taskset -c 0-6 cargo build --quiet --release -p fa-codegen
 export BUILD
 rm -rf "${OUT:?}" && mkdir -p "$OUT"
 one() {
-	local number=$1 path=$2 folder="$OUT/$1" program status verdict arguments reason
+	local number=$1 path=$2 folder="$OUT/$1" program status verdict arguments options reason
 	if reason=$(grep -F "$path:" <<< "$expected_list"); then printf 'expected\t-\t%s (%s)\n' "$path" "${reason#*: }"; return; fi
 	program="$folder/$(basename "$path" .fa)"
 	mkdir -p "$folder"
+	read -ra arguments <<< "$(sed -n 's/^-- \(args\|arguments\): *//p' "$path" | head -1)"
+	read -ra options <<< "$(sed -n 's/.*-- \(overflow-checks\|asynchronous\): \(true\|false\).*/--\1=\2/p' "$path" | xargs)"
 	if ! (cd "$(dirname "$path")" && timeout 120 "$BUILD" "$root/$path" --target=native "$level" --leak-check \
-		--output="$folder" > "$folder/build.txt" 2>&1 < /dev/null); then
+		"${options[@]}" --output="$folder" > "$folder/build.txt" 2>&1 < /dev/null); then
 		printf 'not-built\t-\t%s\n' "$path"; return
 	fi
-	read -ra arguments <<< "$(sed -n 's/^-- \(args\|arguments\): *//p' "$path" | head -1)"
 	(cd "$(dirname "$path")" && timeout 120 valgrind -q --error-exitcode=9 "$program" "${arguments[@]}" \
 		> "$folder/run.txt" 2>&1 < /dev/null)
 	status=$?
-	case $status in 9) verdict=errors ;; 124) verdict=timeout ;; 126 | 127) verdict=not-run ;; *) verdict=clean ;; esac
+	case $status in 9 | 102) verdict=errors ;; 124) verdict=timeout ;; 126 | 127) verdict=not-run ;; *) verdict=clean ;; esac
 	[[ -x $program ]] || verdict=not-run
 	[[ $verdict == clean ]] && grep -q '^==[0-9]*==' "$folder/run.txt" && verdict=errors
 	printf '%s\t%s\t%s\n' "$verdict" "$status" "$path"

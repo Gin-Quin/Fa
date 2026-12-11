@@ -21,10 +21,10 @@ let position = numbers.indexOf("b") ?? "absent"
 console.log(position) -- prints: absent
 
 function describe = (value: Float | String): String =>
-	if value is String { value } else { "a number" }
+	if value is Float { "a float" } else { value }
 let reader = describe
 let shown: Boolean | String = reader(1.5)
-console.log(shown, reader("text")) -- prints: a number text
+console.log(shown, reader("text")) -- prints: a float text
 
 let parsed = Integer.parse("12") catch _ => "not a number"
 let failed = Integer.parse("x") catch _ => "not a number"

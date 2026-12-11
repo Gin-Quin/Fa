@@ -1,0 +1,31 @@
+-- A unique value built in each branch of a conditional is the expression's
+-- own value: iterated or interpolated, it is destroyed once (design/
+-- decisions.md, "conditional-remaining-forms"; indexed and through `?.`,
+-- Bun never destroys it: design/todo.md §1)
+type Holder = {
+	name: String
+	function destroy = (self) => console.log("destroy {self.name}")
+}
+
+function make = (name: String): Holder => Holder { name }
+
+function run = (flag: Boolean) => {
+	for holder in if flag { [make("f1")] } else { [make("f2")] } {
+		console.log("item {holder.name}")
+	}
+	console.log("text {if flag { make("t1") } else { make("t2") }}")
+	console.log("end run")
+}
+
+run(true)
+run(false)
+-- prints: item f1
+-- prints: destroy f1
+-- prints: text { name = "t1" }
+-- prints: destroy t1
+-- prints: end run
+-- prints: item f2
+-- prints: destroy f2
+-- prints: text { name = "t2" }
+-- prints: destroy t2
+-- prints: end run

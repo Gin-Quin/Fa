@@ -94,8 +94,10 @@ run_binary() {
 		cat "$output"
 		printf '%s\t%s\n' "$key" "$((SECONDS - start))" >>"$scratch/times.tsv"
 		if [ "$status" != 0 ]; then
-			printf 'error: test failed, to rerun pass `%s`\n\n' "$key"
-			printf '%s\n' "$key" >>"$scratch/failed"
+			kept="$target/test-failures/$(date +%m%d-%H%M%S)-${executable##*/}.log"
+			mkdir -p "$target/test-failures" && cp "$output" "$kept"
+			printf 'error: test failed, to rerun pass `%s` (output kept in %s)\n\n' "$key" "$kept"
+			printf '%s (output kept in %s)\n' "$key" "$kept" >>"$scratch/failed"
 		fi
 		grep -h '^test result:' "$output" >>"$scratch/results"
 		printf '%s\n' "$identity" >>"$scratch/finished"
@@ -133,6 +135,8 @@ fi
 awk '{ passed += $4; failed += $6; ignored += $8 }
 	END { printf "\nworkspace: %d test results, %d passed; %d failed; %d ignored\n", NR, passed, failed, ignored }' \
 	"$scratch/results"
+# The newest twenty outputs of failed binaries are kept.
+ls -t "$target/test-failures"/*.log 2>/dev/null | tail -n +21 | xargs -r rm --
 [ ! -e "$scratch/heavy" ] || echo "$(<"$scratch/heavy")"
 if [ -s "$scratch/failed" ]; then
 	printf 'error: %d test binaries failed:\n' "$(wc -l <"$scratch/failed")"

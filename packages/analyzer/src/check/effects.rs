@@ -3551,8 +3551,8 @@ impl Walker<'_> {
 	/// of one into a variadic parameter) given to a parameter the callee
 	/// mutates, or a literal or a place a conditional, a block or a loop
 	/// results in (the call's own value, a receiver too): the mutation would
-	/// be lost (defining-functions.md, "Mutating parameters"). A call's result
-	/// is not judged. Returns the arguments refused.
+	/// be lost (defining-functions.md, "Mutating parameters"). A call's fresh
+	/// result is not judged. Returns the arguments refused.
 	fn temporary_mutated(
 		&mut self,
 		path: PathId,
@@ -3587,7 +3587,14 @@ impl Walker<'_> {
 		if let View::Spread(operand) = self.view(argument) {
 			argument = self.strip_groups(operand);
 		}
-		let (temporaries, conditional) = match self.value_argument_results(argument) {
+		// a member or an item of a conditional is read from its value
+		let mut root = argument;
+		while let View::Access { target, .. } | View::Index { target, .. } | View::Try(target) =
+			self.view(root)
+		{
+			root = self.strip_groups(target);
+		}
+		let (temporaries, conditional) = match self.value_argument_results(root) {
 			Some(results) => (results, true),
 			None if literal => (vec![argument], false),
 			None => return false,
@@ -3598,10 +3605,9 @@ impl Walker<'_> {
 				self.view(temporary),
 				View::Object { .. } | View::TypedObject { .. } | View::Array { .. }
 			);
-			// a place result (a call's result is not judged)
-			let call = matches!(self.view(temporary), View::Call { .. });
+			// a place result (a call returning a reference included)
 			let places = self.places_of(temporary);
-			if !(literal && places.is_empty() || conditional && !call && !places.is_empty()) {
+			if !(literal && places.is_empty() || conditional && !places.is_empty()) {
 				continue;
 			}
 			lost = true;

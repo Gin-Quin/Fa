@@ -1,6 +1,7 @@
--- Uses of a conditional of unique places still accepted at the head (and the
--- base): an index, a `for` iterable, a `?.` target, an interpolation.
--- Natively each destroys the chosen place once more; Bun once.
+-- refused: MEM003
+-- Uses of a conditional of unique places (an index, a `for` iterable, a `?.`
+-- target, an interpolation): natively each destroyed the chosen place once
+-- more, Bun once; refused on each line since conditional-remaining-forms.
 type Holder = {
 	name: String
 	function destroy = (self) => console.log("destroy {self.name}")

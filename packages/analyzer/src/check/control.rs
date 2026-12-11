@@ -664,6 +664,7 @@ impl Walker<'_> {
 		} = syntax::view(&tree, iterable)
 		else {
 			let ty = self.check(iterable, None);
+			self.refuse_unique_copies(iterable);
 			// a `Range` value: its bounds are not known here
 			if ty == TypeId::RANGE {
 				return self.check_for_range_value(n, pattern, index, body);

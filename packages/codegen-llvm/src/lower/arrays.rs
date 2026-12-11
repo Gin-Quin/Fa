@@ -1964,7 +1964,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				let end = self.append_block("end_index_of");
 				self.for_each_index(length, |this, index| {
 					let value = this.load_item(array, item, index)?;
-					let equal = this.values_equal_any(value, *searched, node)?;
+					let equal = this.values_equal_any(value, *searched, arguments[0])?;
 					let hit = this.append_block("index_found");
 					let next = this.append_block("index_next");
 					this.builder.build_conditional_branch(equal, hit, next)?;

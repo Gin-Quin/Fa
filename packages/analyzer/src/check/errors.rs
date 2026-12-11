@@ -570,7 +570,7 @@ impl Walker<'_> {
 			};
 			self.report_flow(diagnostic);
 		}
-		self.memo(n, |w| {
+		let ty = self.memo(n, |w| {
 			if error_name.is_empty() {
 				let diagnostic = w.diagnostic(
 					&E_ERR_9,
@@ -591,7 +591,11 @@ impl Walker<'_> {
 				return TypeId::VOID;
 			}
 			w.branches_type(n, &[(expression, left), (handler, handler_ty)], expected)
-		})
+		});
+		// each side is stored as a member of the union it makes (`union_members`)
+		self.record_union_member(expression, left, ty);
+		self.record_union_member(self.handler_value_node(handler), handler_ty, ty);
+		ty
 	}
 
 	/// The node giving a handler its value: the last statement of a block.

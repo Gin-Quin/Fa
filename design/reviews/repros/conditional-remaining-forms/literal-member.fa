@@ -1,0 +1,6 @@
+-- A member or an item of a literal given to a mutated parameter is accepted,
+-- the change lost; the same of a conditional of literals is `EF012`
+type Box = { items: Array<String> }
+function grow = (list: Array<String>) mutates list => list.push("c")
+grow(Box { items = [] }.items)
+grow([["l"]][0])

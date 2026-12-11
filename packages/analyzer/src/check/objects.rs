@@ -832,6 +832,8 @@ impl Walker<'_> {
 		}
 		self.access_roots.insert(self.strip_groups(target));
 		let receiver = self.check(target, None);
+		// a conditional target (`.`, `?.`) is a copy of the place it chose (foreign.rs)
+		self.refuse_unique_copies(target);
 		// `a?.b.c`: the chain short-circuits with its `?.`
 		let chained = optional || self.is_optional_chain(target);
 		let ty = self.memo(n, |w| {

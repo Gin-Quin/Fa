@@ -1,0 +1,18 @@
+-- A destructured loop variable is a reference to its field ("Loop variables
+-- are references": a destructured element): a field written by its index,
+-- and a field written through the variable.
+type Pair = { left: Integer, right: Integer }
+
+function exercise = (): Void => {
+	mutable pairs: Array<Pair> = [{ left = 1, right = 2 }, { left = 3, right = 4 }]
+	for { left, right }, index in pairs {
+		pairs[index].left = left + 10
+		console.log("field {left} {right}")
+	}
+	for { left } in pairs {
+		left += 100
+	}
+	console.log("through {pairs[0].left} {pairs[1].left}")
+}
+
+exercise()

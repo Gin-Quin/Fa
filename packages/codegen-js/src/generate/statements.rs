@@ -519,7 +519,8 @@ impl Generator<'_> {
 
 	/// `for item, index in items { … }` over an array or a string. An array
 	/// is walked with a counted loop when the body writes its items through
-	/// the loop variable (`score += 1` writes `scores[$t0]`) or reads the
+	/// the loop variable (`score += 1` writes `scores[$t0]`) or another way
+	/// (`REPLACES_ELEMENTS`: the variable reads `scores[$t0]`), or reads the
 	/// index; with `for…of` otherwise.
 	fn for_items(
 		&mut self,
@@ -632,7 +633,8 @@ impl Generator<'_> {
 		};
 		let index_symbol = index_symbol.filter(|symbol| self.reads_symbol(body, *symbol));
 		let has_index = index_symbol.is_some();
-		let mut written = variable_symbol.is_some_and(|symbol| self.is_written(body, symbol));
+		let mut written = variable_symbol.is_some_and(|symbol| self.is_written(body, symbol))
+			|| self.has(n, NodeFlags::REPLACES_ELEMENTS);
 		// a pool or a columnar (a `Set` of objects): `for…of`, the variable
 		// is the element, written in place (references.rs)
 		if let fa_analyzer::types::TypeKind::Collection(kind, ..) =
@@ -779,7 +781,7 @@ impl Generator<'_> {
 			));
 			if let Some(symbol) = variable {
 				let item = format!("{}[{position}]", items.primary_text());
-				if self.is_written(body, symbol) {
+				if self.is_written(body, symbol) || self.has(n, NodeFlags::REPLACES_ELEMENTS) {
 					self.alias(symbol, item);
 				} else {
 					let name = self.declare(symbol);

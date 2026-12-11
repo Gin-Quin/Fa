@@ -1,0 +1,67 @@
+-- A loop variable is a reference to its element: an element replaced by its
+-- index, through a call, a local function or another reference, is what the
+-- variable reads next ("Loop variables are references").
+function setAt = (
+	values: Array<Integer>
+	index: Integer
+	value: Integer
+) throws IndexError mutates values[index] => {
+	try values[index] = value
+}
+
+function exercise = (): Void throws IndexError => {
+	mutable values = [1, 2]
+	for value, index in values {
+		values[index] = value + 10
+		console.log("index {value}")
+	}
+	for value, index in values {
+		try setAt(values, index, value + 10)
+		console.log("call {value}")
+	}
+	for value, index in values {
+		function change = (): Void throws IndexError => {
+			try values[index] = value + 10
+		}
+		try change()
+		console.log("local function {value}")
+	}
+	function captured = (): Void => {
+		for value, index in values {
+			values[index] = value + 10
+			console.log("captured {value}")
+		}
+	}
+	captured()
+	mutable use first = values[0]
+	for value in values {
+		first = 50
+		console.log("reference {value}")
+	}
+	mutable names = ["a", "b"]
+	for name, index in names {
+		names[index] = name + "!"
+		console.log("text {name}")
+	}
+	let read = [1, 2]
+	mutable total = 0
+	for value in read {
+		total += value
+	}
+	console.log("read {total}")
+}
+
+exercise() catch _ => console.log("out of bounds")
+-- prints: index 11
+-- prints: index 12
+-- prints: call 21
+-- prints: call 22
+-- prints: local function 31
+-- prints: local function 32
+-- prints: captured 41
+-- prints: captured 42
+-- prints: reference 50
+-- prints: reference 42
+-- prints: text a!
+-- prints: text b!
+-- prints: read 3

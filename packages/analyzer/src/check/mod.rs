@@ -726,6 +726,8 @@ pub struct Walker<'s> {
 	/// written, the write, whether a call, the collection walked; refused
 	/// after the walk if the value reads the root (`finish_reactivity`).
 	pub(crate) derived_loop_writes: Vec<(SymbolId, SymbolId, NodeId, bool, String)>,
+	/// The iterated collections an element of which may be replaced (`REPLACES_ELEMENTS`).
+	pub(crate) replaced_elements: Vec<PlaceId>,
 	/// Foreign code: the aliases of `std.c` (`foreign.rs`).
 	pub(crate) foreign: foreign::ForeignState,
 	/// The `for parallel` loops whose body is being walked (`concurrency.rs`).
@@ -943,6 +945,7 @@ pub fn analyze(session: &mut Session, file: FileId) {
 		reactive_places: Vec::new(),
 		derived_declared: false,
 		derived_loop_writes: Vec::new(),
+		replaced_elements: Vec::new(),
 		output: Vec::new(),
 		parse_errors,
 	};

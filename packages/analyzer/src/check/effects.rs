@@ -652,6 +652,7 @@ impl Walker<'_> {
 		// a closure's effect on a captured place is checked where it runs; the
 		// captured references it invalidates are invalid in its body too
 		let module_in_closure = owner == Owner::Module && self.in_closure();
+		self.note_replaced_elements(place);
 		if !matches!(owner, Owner::Captured) && !module_in_closure {
 			self.check_iteration(place, invalidates, n, call);
 		}
@@ -1068,6 +1069,20 @@ impl Walker<'_> {
 				if !self.derived_loop_writes.contains(&write) {
 					self.derived_loop_writes.push(write);
 				}
+			}
+		}
+	}
+
+	/// The iterated collections an element of which `place` may be, as a
+	/// whole (`values[index] = …`): their loops are `REPLACES_ELEMENTS`.
+	fn note_replaced_elements(&mut self, place: PlaceId) {
+		for index in 0..self.body.flow.iterating.len() {
+			let collection = self.body.flow.iterating[index];
+			if !self.replaced_elements.contains(&collection)
+				&& self.place_steps(place).len() == self.place_steps(collection).len() + 1
+				&& self.may_be_at_or_below(place, collection)
+			{
+				self.replaced_elements.push(collection);
 			}
 		}
 	}

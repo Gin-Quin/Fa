@@ -7435,12 +7435,13 @@ FA_EXPORT FaSource *fa_source_item(FaSource *source, int64_t key) {
 }
 
 /// The source of the object whose hidden last field is at `place`, made on
-/// demand while an observer is computed (outside one, a read tracks nothing
-/// and a write has no dependents: null; a `state` field's source is its
-/// child): the object's drop frees it, else the program's end (a view of
-/// the object made it); a copy of the object starts without one.
-FA_EXPORT FaSource *fa_object_source(FaSource **place) {
-	if (*place == 0 && reactive_observer != 0) {
+/// demand when `given` (to a parameter or a loop's element) or while an
+/// observer is computed (else a read tracks nothing and a write has no
+/// dependents: null; a `state` field's source is its child): the object's
+/// drop frees it, else the program's end (a view of the object made it); a
+/// copy of the object starts without one.
+FA_EXPORT FaSource *fa_object_source(FaSource **place, int32_t given) {
+	if (*place == 0 && (given || reactive_observer != 0)) {
 		*place = fa_source_new();
 	}
 	return *place;

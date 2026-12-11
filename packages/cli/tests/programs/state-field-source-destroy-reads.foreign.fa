@@ -1,0 +1,15 @@
+-- A `destroy` of a module value reads a `state` field of a module object a module `watch` reads: natively the reactive values are released after the module's drops, so the read finds a live source
+type Counter = { state count: Integer }
+type Handle = {
+	id: Integer
+	function destroy = (self) => {
+		console.log("destroy reads {counter.count}")
+	}
+}
+mutable counter = Counter { count = 1 }
+watch { console.log("count {counter.count}") }
+mutable handle = Handle { id = 1 }
+console.log("end {handle.id}")
+-- prints: count 1
+-- prints: end 1
+-- prints: destroy reads 1

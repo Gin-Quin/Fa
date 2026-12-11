@@ -26702,22 +26702,26 @@ define hidden ptr @fa_source_item(ptr noundef readonly %0, i64 noundef %1) local
 }
 
 ; Function Attrs: nounwind optsize
-define hidden ptr @fa_object_source(ptr nocapture noundef %0) local_unnamed_addr #17 {
-  %2 = load ptr, ptr %0, align 4, !tbaa !8
-  %3 = icmp eq ptr %2, null
-  %4 = load ptr, ptr @reactive_observer, align 4
-  %5 = icmp ne ptr %4, null
-  %6 = select i1 %3, i1 %5, i1 false
-  br i1 %6, label %7, label %9
+define hidden ptr @fa_object_source(ptr nocapture noundef %0, i32 noundef %1) local_unnamed_addr #17 {
+  %3 = load ptr, ptr %0, align 4, !tbaa !8
+  %4 = icmp eq ptr %3, null
+  br i1 %4, label %5, label %12
 
-7:                                                ; preds = %1
-  %8 = tail call ptr @fa_source_new() #75
-  store ptr %8, ptr %0, align 4, !tbaa !8
-  br label %9
+5:                                                ; preds = %2
+  %6 = icmp ne i32 %1, 0
+  %7 = load ptr, ptr @reactive_observer, align 4
+  %8 = icmp ne ptr %7, null
+  %9 = select i1 %6, i1 true, i1 %8
+  br i1 %9, label %10, label %12
 
-9:                                                ; preds = %7, %1
-  %10 = phi ptr [ %8, %7 ], [ %2, %1 ]
-  ret ptr %10
+10:                                               ; preds = %5
+  %11 = tail call ptr @fa_source_new() #75
+  store ptr %11, ptr %0, align 4, !tbaa !8
+  br label %12
+
+12:                                               ; preds = %5, %10, %2
+  %13 = phi ptr [ null, %5 ], [ %11, %10 ], [ %3, %2 ]
+  ret ptr %13
 }
 
 ; Function Attrs: nounwind optsize

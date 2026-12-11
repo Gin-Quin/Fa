@@ -1,0 +1,17 @@
+-- A derived value in a walk reads the index, within the iteration.
+async function exercise = (): Void => {
+	state tick = 0
+	let rounds = ["first", "second"]
+	for round, index in rounds {
+		derived label = "{round} {index} {tick}"
+		console.log(label)
+		tick += 1
+		console.log(label)
+	}
+}
+
+await exercise()
+-- prints: first 0 0
+-- prints: first 0 1
+-- prints: second 1 1
+-- prints: second 1 2

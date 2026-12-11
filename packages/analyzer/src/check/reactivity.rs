@@ -1381,7 +1381,7 @@ impl Pass {
 							};
 							let written = self.builtin_writes(
 								w,
-								n,
+								callee,
 								&chain,
 								receiver_ty,
 								operation,
@@ -1577,7 +1577,7 @@ impl Pass {
 	fn builtin_writes(
 		&mut self,
 		w: &mut Walker<'_>,
-		call: NodeId,
+		callee: NodeId,
 		receiver: &Chain,
 		ty: TypeId,
 		operation: &str,
@@ -1595,9 +1595,9 @@ impl Pass {
 			Argument::Given(value) => Some(*value),
 			_ => None,
 		});
-		let mut steps = Vec::new();
+		let mut chains = Vec::new();
 		for effect in effects {
-			steps.push(match effect.step {
+			let step = match effect.step {
 				// adding at the end changes the length (and the whole value)
 				EffectStep::Whole if matches!(operation, "push" | "add") => {
 					if matches!(
@@ -1622,38 +1622,35 @@ impl Pass {
 				EffectStep::Size => Some((SStep::Size, ReactiveStep::Size)),
 				EffectStep::Length => Some((SStep::Length, ReactiveStep::Length)),
 				EffectStep::Capacity => continue,
-			});
-		}
-		// the element a `push` or a `getOrInsert` creates (a read of it failed)
-		let created = match operation {
-			"push" => Some((SStep::Index(None), ReactiveStep::Last(call))),
-			"add" if kind == crate::types::CollKind::OrderedColumnar => {
-				Some((SStep::Index(None), ReactiveStep::Last(call)))
-			}
-			"getOrInsert" => first.map(|key| {
-				(
-					SStep::Index(literal_index(w, key)),
-					ReactiveStep::Index(key),
-				)
-			}),
-			_ => None,
-		};
-		if !steps.is_empty() && created.is_some() {
-			steps.push(created);
-		}
-		steps
-			.into_iter()
-			.map(|step| {
-				let mut chain = receiver.clone();
-				if let Some((step, reactive)) = step {
-					chain.path.steps.push(step);
-					if let Some(place) = &mut chain.place {
-						place.steps.push(reactive);
-					}
+			};
+			let mut chain = receiver.clone();
+			if let Some((step, reactive)) = step {
+				chain.path.steps.push(step);
+				if let Some(place) = &mut chain.place {
+					place.steps.push(reactive);
 				}
-				chain
-			})
-			.collect()
+			}
+			chains.push(chain);
+		}
+		// the element an addition creates, which a read that failed depends on
+		let (step, reactive) = match (operation, first) {
+			("getOrInsert", Some(key)) => (
+				SStep::Index(literal_index(w, key)),
+				ReactiveStep::Index(key),
+			),
+			("push", _) => (SStep::Index(None), ReactiveStep::Last(callee)),
+			("add", _) if kind == crate::types::CollKind::OrderedColumnar => {
+				(SStep::Index(None), ReactiveStep::Last(callee))
+			}
+			_ => return chains,
+		};
+		let mut chain = receiver.clone();
+		chain.path.steps.push(step);
+		if let Some(place) = &mut chain.place {
+			place.steps.push(reactive);
+		}
+		chains.push(chain);
+		chains
 	}
 
 	/// The chain of a place expression; `None` for a value that is not a

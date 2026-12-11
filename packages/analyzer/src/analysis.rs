@@ -1193,8 +1193,8 @@ pub enum ReactiveStep {
 	/// An element or a map entry: the index or key node (evaluate it once,
 	/// for both the access and the source).
 	Index(NodeId),
-	/// The last element after the call `NodeId` (a `push`, an `add`) on the
-	/// collection the place designates: the element the call created.
+	/// The element a `push` (an `add`) created: the last one after the call
+	/// whose callee is the access `NodeId` (`names.push`).
 	Last(NodeId),
 	/// `.length` of an array or a string.
 	Length,

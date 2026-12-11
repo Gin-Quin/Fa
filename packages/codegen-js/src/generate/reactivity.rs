@@ -171,11 +171,7 @@ impl Generator<'_> {
 					}
 					text = format!("{text}{dot}index({})", key.text);
 				}
-				ReactiveStep::Last(call) => {
-					let View::Call { callee, .. } = self.view(call) else {
-						break;
-					};
-					let callee = self.strip_groups(callee);
+				ReactiveStep::Last(callee) => {
 					let View::Access { target, members } = self.view(callee) else {
 						break;
 					};

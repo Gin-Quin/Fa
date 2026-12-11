@@ -325,7 +325,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					None => break,
 				},
 				ReactiveStep::Length | ReactiveStep::Size => (0, i64.const_zero()),
-				ReactiveStep::Last(call) => match self.last_position(call)? {
+				ReactiveStep::Last(callee) => match self.last_position(callee)? {
 					Some(position) => {
 						source = self
 							.reactive_call("fa_source_item", &[source.into(), position.into()])?;
@@ -342,25 +342,18 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		Ok(Some(source))
 	}
 
-	/// The position of the last element of the array a call (a `push`) was
-	/// made on, after it, when the array is a place: `None` otherwise.
-	fn last_position(&mut self, call: NodeId) -> Result<Option<IntValue<'ctx>>, Error> {
-		let View::Call { callee, .. } = self.view(call) else {
-			return Ok(None);
-		};
+	/// The position of the last element of the array a `push` (`callee`,
+	/// an access) was called on, after it, when the array is a place.
+	fn last_position(&mut self, callee: NodeId) -> Result<Option<IntValue<'ctx>>, Error> {
 		let View::Access { target, members } = self.view(callee) else {
 			return Ok(None);
 		};
 		if !self.is_place(target) {
 			return Ok(None);
 		}
-		let members: Vec<NodeId> = members.iter().collect();
 		let slot = self.place(target)?;
-		let slot = self.place_members(
-			slot,
-			self.type_of(target),
-			members[..members.len() - 1].iter().copied(),
-		)?;
+		let receiver = members.iter().take(members.len() - 1);
+		let slot = self.place_members(slot, self.type_of(target), receiver)?;
 		let array = self.load(slot)?;
 		let length = match array.repr {
 			Repr::Array(_) => self.array_length(array)?.int(),

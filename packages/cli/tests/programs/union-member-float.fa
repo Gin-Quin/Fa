@@ -1,0 +1,12 @@
+-- A `Float32` stored into `Float | String` (a result, an argument) is
+-- converted to the `Float` member it was sunk into.
+function widened = (flag: Boolean, value: Float32): Float | String => if flag { value } else { "b" }
+let x = widened(true, 1.5)
+console.log(x is Float, x == 1.5)
+
+function measure = (value: Float | String): String => if value is Float { "float" } else { "text" }
+let single: Float32 = 2.5
+console.log(measure(single), measure("a"))
+
+-- prints: true true
+-- prints: float text

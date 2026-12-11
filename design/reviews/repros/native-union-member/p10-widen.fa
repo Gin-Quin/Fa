@@ -1,0 +1,10 @@
+-- a union widened into a union whose member is of a wider storage
+let small: Int8 | String = 5
+let wide: Integer | String = small
+console.log(wide is Integer, wide == 5)
+function widened = (value: Int8 | String): Integer | String => value
+let other = widened(6)
+console.log(other is Integer, other == 6)
+let single: Float32 | String = 1.5
+let double: Float | String = single
+console.log(double is Float)

@@ -643,6 +643,9 @@ pub struct Analysis {
 	/// target type of a union injection, `Integer` ↔ `Int64`, `Float32` →
 	/// `Float`, and of a `SINK_CHECK` range check.
 	pub coercions: FxHashMap<NodeId, TypeId>,
+	/// The item of an anonymous union a value that isn't a union is stored
+	/// as, by value node: the item it is, else the only item it fits.
+	pub union_members: FxHashMap<NodeId, TypeId>,
 	/// The nodes whose value is another node's, copied to their own type:
 	/// `pick(value, { foo })`, `omit(value, { foo })` (the backends copy the
 	/// value's fields that the node's type has).
@@ -1824,6 +1827,7 @@ impl Analysis {
 			diagnostics: Vec::new(),
 			arith: FxHashMap::default(),
 			coercions: FxHashMap::default(),
+			union_members: FxHashMap::default(),
 			forwards: FxHashMap::default(),
 			loop_results: FxHashMap::default(),
 			mutable_imports: Default::default(),
@@ -2023,6 +2027,11 @@ impl Analysis {
 	/// The implicit conversion of a value at its sink: the type it is converted to.
 	pub fn coercion(&self, node: NodeId) -> Option<TypeId> {
 		self.coercions.get(&node).copied()
+	}
+
+	/// The item of an anonymous union a value is stored as (`union_members`).
+	pub fn union_member(&self, node: NodeId) -> Option<TypeId> {
+		self.union_members.get(&node).copied()
 	}
 
 	/// The interval of an integer node, when narrower than its type.

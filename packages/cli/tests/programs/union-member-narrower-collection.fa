@@ -1,0 +1,17 @@
+-- A collection of narrower objects returned as a union member: converted
+-- to the member's representation (refused natively: no conversion yet).
+type Point = { x: Integer }
+type Wide = { x: Integer, y: Integer }
+function a = (flag: Boolean, items: Array<Wide>): Array<Point> | String => if flag { items } else { "b" }
+function c = (flag: Boolean, items: Map<String, Wide>): Map<String, Point> | String => if flag { items } else { "b" }
+function d = (flag: Boolean, items: Pool<Wide>): Pool<Point> | String => if flag { items } else { "b" }
+let points = a(true, [Wide { x = 1, y = 2 }])
+if points is Array<Point> { for point in points { console.log(point.x) } }
+let map = c(true, [("k", Wide { x = 4, y = 5 })])
+if map is Map<String, Point> { console.log(map.get("k")?.x) }
+let pool = d(true, [Wide { x = 6, y = 7 }])
+if pool is Pool<Point> { console.log(pool.size) }
+
+-- prints: 1
+-- prints: 4
+-- prints: 1

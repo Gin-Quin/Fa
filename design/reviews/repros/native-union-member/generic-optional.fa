@@ -1,0 +1,7 @@
+function wrap = <T>(value: T): T | String => value
+let maybe: Integer? = 4
+let b = wrap<Integer?>(maybe)
+console.log(b is Integer, b is none, b is String, b)
+let empty: Integer? = none
+let c = wrap<Integer?>(empty)
+console.log(c is Integer, c is none, c is String, c)

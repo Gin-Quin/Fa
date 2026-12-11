@@ -308,6 +308,16 @@ their runtime tags. A local analyzed type and its substituted generic instance
 must retain the same identity; separately compiled units use the stable hash of
 that concrete identity.
 
+A value enters an anonymous union as the item the analyzer sank it into
+(`Analysis::union_member`, recorded by `sink`: the item the value is, else the
+only item it fits): natively it is converted to that item's representation and
+boxed with that item's tag, or refused when no conversion leads there
+(`box_value`, `lend_box`). A tag names a representation class, so that a value
+keeps it from union to union: a literal, a ranged integer and a `Fields` are
+tagged as their base, an enumeration's member or subset as the enumeration
+(`tag_type`). `is` compares the tag, then, for an item narrower than its class
+(`Color.blue`, `Integer<min = 0, max = 10>`), tests the payload under that tag.
+
 ## Compact payloads of recursive unions
 
 A recursive union whose nodes live in a [root region](/advanced/memory-management#implementation-details) can store some member payloads inside the node, beside the member's identifier, instead of in a separate object (`src/lower/tree_payloads.rs`, `tree_strings.rs`, `tree_headers.rs`, `tree_edges.rs`). These members are immutable: the region proof refuses every mutation of a node, a capture, a reference and an escaping projection, so a missing proof keeps the ordinary representation. The shapes are:

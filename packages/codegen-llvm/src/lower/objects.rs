@@ -99,16 +99,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		// A generic instance may reach the same alternative through a local
 		// analyzed type or through a substituted shared type. Both must name
 		// the same runtime tag, including in a separately compiled unit.
-		let ty = self.shared_type(self.concrete_type(ty));
-		// A `Fields` value is boxed by its integer storage where its type
-		// isn't known (`canonical_type`): one id for both, which no union
-		// holds together (one member per runtime kind).
-		let ty = match self.is_fields(ty) {
-			true => self
-				.canonical_type(self.fields_repr(ty), None)
-				.expect("an integer"),
-			false => ty,
-		};
+		let ty = self.tag_type(self.shared_type(self.concrete_type(ty)));
 		let mut ids = self.type_ids.borrow_mut();
 		let next = match self.is_split() {
 			true => self.stable_type_id(ty),
@@ -119,17 +110,65 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		*ids.entry(ty).or_insert(next)
 	}
 
+	/// The type whose tag a member of an anonymous union carries: one per
+	/// representation class, so that a value keeps its tag from union to
+	/// union. A literal, a ranged integer and a `Fields` are tagged as their
+	/// base, an enumeration's member or subset as the enumeration (one
+	/// member per runtime kind: no union holds two of a class).
+	fn tag_type(&self, ty: TypeId) -> TypeId {
+		let types = self.types();
+		match types.kind(ty) {
+			TypeKind::Enum(nominal, _) | TypeKind::EnumMember(nominal, _) => {
+				let mut scratch = fa_analyzer::types::TypeStore::view(types.global());
+				let enumeration = scratch.nominal_type(nominal);
+				scratch.merger(None).ty(enumeration)
+			}
+			TypeKind::BoolLit(_) | TypeKind::FloatLit(..) | TypeKind::StringLit(_) => self
+				.repr_of(ty, 0)
+				.ok()
+				.and_then(|repr| self.canonical_type(repr, None))
+				.unwrap_or(ty),
+			_ if let Some(int) = types.as_int(ty) => TypeId::of_storage(int.storage),
+			_ if self.is_fields(ty) => self
+				.canonical_type(self.fields_repr(ty), None)
+				.expect("an integer"),
+			_ => ty,
+		}
+	}
+
+	/// The node whose type and sink a stored value has: a branch's block
+	/// has its last statement's, `copy value` its value's.
+	fn value_node(&self, node: usize) -> NodeId {
+		let mut node = NodeId::new(node);
+		loop {
+			node = match self.view(node) {
+				View::Block { statements } if let Some(last) = statements.last() => last,
+				View::Copy(value) => value,
+				_ => return node,
+			};
+		}
+	}
+
+	/// The item of an anonymous union a value is stored as: the one the
+	/// analyzer recorded at its sink (`union_member`) and its
+	/// representation; none for a type parameter bound to a union.
+	fn union_member(&self, node: usize) -> Result<Option<(TypeId, Repr)>, Error> {
+		let Some(member) = self.analysis.union_member(self.value_node(node)) else {
+			return Ok(None);
+		};
+		let member = self.concrete_type(member);
+		if self.union_items(member).is_some() {
+			return Ok(None);
+		}
+		Ok(Some((member, self.repr_of(member, node)?)))
+	}
+
 	/// The type a value of this representation is boxed as when the union
 	/// item isn't known (a store into a union without a recorded coercion);
 	/// the static type of its node, if any, tells `Int64` from `Integer`.
 	fn canonical_type(&self, repr: Repr, node: Option<usize>) -> Option<TypeId> {
 		let big = node.is_some_and(|node| {
-			// a branch's block has the type of its last statement
-			let node = match self.view(NodeId::new(node)) {
-				View::Block { statements } => statements.last().unwrap_or(NodeId::new(node)),
-				_ => NodeId::new(node),
-			};
-			let ty = self.concrete_type(self.type_of(node));
+			let ty = self.concrete_type(self.type_of(self.value_node(node)));
 			self.types().runtime_kind(ty) == RuntimeKind::BigInt
 		});
 		Some(match repr {
@@ -223,6 +262,16 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			};
 			return Ok(self.fresh(Val::new(Repr::Union, result)));
 		}
+		if let Some((member, repr)) = self.union_member(node)? {
+			// moved or copied, then converted to the member's representation
+			let data = self.owned_as(value, repr, Some(NodeId::new(node)))?;
+			if data.repr != repr && !self.same_layout(data.repr, repr) {
+				return Err(self.unsupported(node, "storing this value in a union"));
+			}
+			let pointer = self.allocate_for(self.box_type(Some(data.repr)).into())?;
+			self.fill_box(pointer, member, data)?;
+			return Ok(self.fresh(Val::new(Repr::Union, pointer)));
+		}
 		let Some(ty) = self.canonical_type(value.repr, Some(node)) else {
 			return Err(self.unsupported(node, "storing this value in a union"));
 		};
@@ -244,7 +293,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	/// borrows): a box on the stack holding the value as it is, which the
 	/// callee only reads. The value stays owned where it was, so nothing is
 	/// copied, allocated or dropped. `None` where [`Self::convert`] doesn't
-	/// box the value with [`Self::box_value`].
+	/// box the value with [`Self::box_value`], or where it must be converted
+	/// to the member it is stored as.
 	pub(crate) fn lend_box(
 		&self,
 		value: Val<'ctx>,
@@ -258,7 +308,11 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			) {
 			return Ok(None);
 		}
-		let Some(ty) = self.canonical_type(value.repr, Some(node)) else {
+		let ty = match self.union_member(node)? {
+			Some((member, repr)) => (value.repr == repr).then_some(member),
+			None => self.canonical_type(value.repr, Some(node)),
+		};
+		let Some(ty) = ty else {
 			return Ok(None);
 		};
 		let pointer = self.alloca_type(self.box_type(Some(value.repr)).into(), "lent")?;
@@ -669,6 +723,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 						self.context.i64_type().const_int(expected, false),
 						"",
 					)?;
+					let equal = self.box_holds_item(value, item, equal)?;
 					result = self.builder.build_or(result, equal, "")?;
 				}
 				return Ok(result);
@@ -727,6 +782,33 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			result = self.builder.build_or(result, equal, "")?;
 		}
 		Ok(result)
+	}
+
+	/// Whether a box whose tag is `item`'s holds a value of `item`: for an
+	/// item narrower than its tag's class (an enumeration member or subset,
+	/// an integer range), its payload is tested too, read only under the tag.
+	fn box_holds_item(
+		&mut self,
+		value: Val<'ctx>,
+		item: TypeId,
+		tagged: IntValue<'ctx>,
+	) -> Result<IntValue<'ctx>, Error> {
+		let shared = self.shared_type(self.concrete_type(item));
+		if self.tag_type(shared) == shared {
+			return Ok(tagged);
+		}
+		let check = self.append_block("is_item");
+		let join = self.append_block("is_item_done");
+		let result = self.alloca(Repr::Bool, "is_item")?;
+		self.builder.build_store(result.pointer, tagged)?;
+		self.builder.build_conditional_branch(tagged, check, join)?;
+		self.builder.position_at_end(check);
+		let payload = self.unbox(value, self.repr_of(item, 0)?)?;
+		let holds = self.value_in_type(payload, item)?;
+		self.builder.build_store(result.pointer, holds)?;
+		self.builder.build_unconditional_branch(join)?;
+		self.builder.position_at_end(join);
+		Ok(self.load(result)?.int())
 	}
 
 	/// The data of a box whose member is known (`ty`: a member type, or a

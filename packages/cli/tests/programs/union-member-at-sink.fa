@@ -1,0 +1,81 @@
+-- A value enters an anonymous union as the member it was sunk into,
+-- whichever way it gets there: a local, a result, a branch, an argument, a field.
+type Color = Enum { red, green, blue }
+type Holder = { value: Array<Integer> | String }
+
+-- a literal and a ranged integer: one member through a local and through a result
+let v: "north" | "south" | Integer = "south"
+function direction = (flag: Boolean): "north" | "south" | Integer => if flag { "south" } else { 1 }
+let w = direction(true)
+console.log(w is Integer, v is Integer, w == v)
+let r: Integer<min = 0, max = 10> | String = 5
+function ranged = (flag: Boolean): Integer<min = 0, max = 10> | String => if flag { 5 } else { "b" }
+let s = ranged(true)
+console.log(r is String, s is String, r == s, r is Integer<min = 0, max = 10>, s is Integer<min = 0, max = 10>)
+
+-- an enumeration member: `is` tests the member too
+let blue: Color | Boolean | String = Color.blue
+console.log(blue is Color, blue is Color.red, blue is Color.blue)
+let red: Color | Boolean | String = Color.red
+console.log(red is Color, red is Color.red, red is Color.blue, red is Color.red | String)
+console.log(blue == red, blue == blue)
+
+-- a collection as an argument, a result and a field
+function describe = (value: Array<Integer> | String): String => if value is String { "text {value}" } else { "array {value.length}" }
+console.log(describe([1, 2, 3]), describe("a"))
+let kept = [4, 5]
+console.log(describe(kept), kept)
+function direct = (): Array<Integer> | String => [1, 2, 3]
+function branch = (flag: Boolean): Array<Integer> | String => if flag { [1, 2] } else { "text" }
+function early = (flag: Boolean): Array<Integer> | String => {
+	if flag { return [7] }
+	"late"
+}
+console.log(direct(), branch(true), branch(false), early(true), early(false))
+let holder = Holder { value = [1, 2] }
+let items: Array<Array<Integer> | String> = [[1], "a"]
+console.log(holder, items)
+let copied = copy holder
+console.log(copied.value is Array<Integer>, holder == copied)
+
+-- a collection of narrower scalars: the same representation
+function rangedItems = (flag: Boolean, items: Array<Integer<min = 0, max = 5>>): Array<Integer> | String => if flag { items } else { "b" }
+function literalItems = (flag: Boolean, items: Array<"a" | "b">): Array<String> | Integer => if flag { items } else { 1 }
+let numbers = rangedItems(true, [2, 3])
+if numbers is Array<Integer> { for item in numbers { console.log(item + 1) } }
+let texts = literalItems(true, ["a", "b"])
+if texts is Array<String> { for text in texts { console.log("{text}!") } }
+
+-- a member keeps its tag from union to union
+let narrow: Color.red | Color.blue | String = Color.blue
+let wide: Color | Boolean | String = narrow
+console.log(wide is Color, wide is Color.blue, wide is Color.green | String, wide == blue)
+let small: Integer<min = 0, max = 10> | String = 7
+let large: Integer | String = small
+console.log(large is Integer, large == 7)
+
+-- a type parameter as the member: the item it stands for
+function wrap = <T>(value: T): T | String => value
+let wrappedNumber = wrap(5)
+let wrappedItems = wrap([1, 2])
+let both: Integer | Boolean = true
+let wrappedUnion = wrap<Integer | Boolean>(both)
+console.log(wrappedNumber is Integer, wrappedItems is Array<Integer>, wrappedUnion is Boolean, wrappedUnion is String)
+
+-- prints: false false true
+-- prints: false false true true true
+-- prints: true false true
+-- prints: true true false true
+-- prints: false true
+-- prints: array 3 text a
+-- prints: array 2 [4, 5]
+-- prints: [1, 2, 3] [1, 2] text [7] late
+-- prints: { value = [1, 2] } [[1], "a"]
+-- prints: true true
+-- prints: 3
+-- prints: 4
+-- prints: a!
+-- prints: b!
+-- prints: true true false true
+-- prints: true true
+-- prints: true true true false

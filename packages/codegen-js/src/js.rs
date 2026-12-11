@@ -317,10 +317,11 @@ impl Writer {
 		}
 	}
 
-	/// Writes a line at the current indentation.
+	/// Writes a line at the current indentation, at most 32 tabs: the code
+	/// stays linear in the blocks it nests (a `try` per resource local).
 	pub fn line(&mut self, text: impl AsRef<str>) {
 		let text = text.as_ref();
-		let mut line = "\t".repeat(self.indent);
+		let mut line = "\t".repeat(self.indent.min(32));
 		line.push_str(text);
 		self.lines.push(line);
 	}

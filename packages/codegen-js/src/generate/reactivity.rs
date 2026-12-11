@@ -613,8 +613,14 @@ impl Generator<'_> {
 	}
 
 	/// A `watch` statement or subscription disposed at the end of its block:
-	/// the rest of the block runs in a `try` whose `finally` disposes it.
-	pub(crate) fn scoped_watch_statements(&mut self, n: NodeId, rest: &[NodeId], dest: Dest) {
+	/// the rest of the block runs in the `try` opened here, closed by the
+	/// returned `finally` at its end (`statements`), which disposes it.
+	pub(crate) fn scoped_watch_statement(
+		&mut self,
+		n: NodeId,
+		last: bool,
+		dest: &Dest,
+	) -> Option<String> {
 		let node = match self.view(n) {
 			View::Watch(_) => {
 				let value = self.watch_expr(n);
@@ -624,28 +630,14 @@ impl Generator<'_> {
 			}
 			_ => {
 				self.guarded(|g| g.statement(n));
-				let symbol = self.analysis.symbols.symbol_of_decl(n);
-				match symbol {
-					Some(symbol) => self.name_of(symbol),
-					None => return self.statements(rest, dest),
-				}
+				self.name_of(self.analysis.symbols.symbol_of_decl(n)?)
 			}
 		};
 		// a value holding a resource: dropped unless it moved out (resources.rs)
-		if let Some(symbol) = self.owned_resource(n) {
-			let Some(drop) = self.own_resource(symbol) else {
-				return self.statements(rest, dest);
-			};
-			if rest.is_empty() {
-				self.out.line(drop);
-				return;
-			}
-			self.out.open("try");
-			self.statements(rest, dest);
-			self.out.close(&format!("finally {{ {drop} }}"));
-			return;
-		}
-		let drop = if self.holds_guard(n) {
+		let resource = self.owned_resource(n);
+		let drop = if let Some(symbol) = resource {
+			self.own_resource(symbol)?
+		} else if self.holds_guard(n) {
 			format!("{}({node});", self.helper("faUnlock"))
 		} else if self.holds_task(n)
 			&& let Some(symbol) = self.analysis.symbols.symbol_of_decl(n)
@@ -656,15 +648,14 @@ impl Generator<'_> {
 		} else {
 			format!("{}({node});", self.helper("faDispose"))
 		};
-		if rest.is_empty() {
-			if dest == Dest::Discard {
+		if last {
+			if resource.is_some() || *dest == Dest::Discard {
 				self.out.line(drop);
 			}
-			return;
+			return None;
 		}
 		self.out.open("try");
-		self.statements(rest, dest);
-		self.out.close(&format!("finally {{ {drop} }}"));
+		Some(format!("finally {{ {drop} }}"))
 	}
 
 	/// The function computing a derived value or running a watch block: an

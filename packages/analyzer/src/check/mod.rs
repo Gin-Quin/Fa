@@ -1532,14 +1532,8 @@ impl Walker<'_> {
 					(self.s.types.kind(actual), self.s.types.kind(target))
 				{
 					let (actual, target) = (self.s.types.sig(actual), self.s.types.sig(target));
-					let types = &self.s.types;
-					if types
-						.params(actual.params)
-						.iter()
-						.zip(types.params(target.params))
-						.any(|(&actual, &expected)| types.consumes_lent(actual, expected))
-					{
-						message.push_str(": this function owns its parameter, but the item is only lent to the callback; give a lambda that reads the item");
+					if let Some(hint) = self.owner_hint(actual, target, true) {
+						message.push_str(&format!(": {hint}"));
 					}
 					if actual.reference != target.reference {
 						message.push_str(if target.reference.is_none() {
@@ -1553,6 +1547,31 @@ impl Walker<'_> {
 				self.report_flow(diagnostic);
 			}
 		}
+	}
+
+	/// Why a function can't be given as a value of a function type whose
+	/// parameter disagrees with its own on who owns the argument
+	/// (`TypeStore::owns`), by which side owns it; with `related`, only for
+	/// parameters whose types relate (else ownership isn't why).
+	pub(super) fn owner_hint(
+		&mut self,
+		actual: crate::types::FnSig,
+		target: crate::types::FnSig,
+		related: bool,
+	) -> Option<&'static str> {
+		let types = &mut self.s.types;
+		let pairs: Vec<_> = (types.params(actual.params).iter().copied())
+			.zip(types.params(target.params).iter().copied())
+			.collect();
+		let (actual, _) = pairs.into_iter().find(|&(actual, expected)| {
+			types.owns(actual) != types.owns(expected)
+				&& (!related || types.assignable(expected.ty, actual.ty, Mode::Read).is_ok())
+		})?;
+		Some(if types.owns(actual) {
+			"this function owns its parameter, but the item is only lent to the callback; give a lambda that reads the item"
+		} else {
+			"this function borrows its parameter, but the expected type owns it: give a lambda that takes the argument and calls the function with it"
+		})
 	}
 
 	/// The item of an anonymous union a value that isn't a union is stored

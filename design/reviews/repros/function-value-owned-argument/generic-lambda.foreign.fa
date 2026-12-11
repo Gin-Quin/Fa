@@ -1,0 +1,15 @@
+-- refused: E-TYPE-1
+-- a generic lambda given for a function type whose parameter owns its
+-- argument: the caller gives the resource, the lambda borrows it (its declared
+-- type `Item`), and nobody destroys it. Prints `lambda`, `plain lambda`,
+-- `drop 7`, `end`; should print `drop 6` after `lambda` too (native leak
+-- check: a leak). The plain lambda takes the expected type, owns, and destroys.
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+}
+function apply = (callback: (value: Task<Integer> | Resource) => Void, value: Integer): Void =>
+	callback(Resource { value = value })
+apply(<Item>(_value: Item): Void => console.log("lambda"), 6)
+apply((_value) => console.log("plain lambda"), 7)
+console.log("end")

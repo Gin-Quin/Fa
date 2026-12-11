@@ -1,0 +1,20 @@
+-- claim: a detached start owning a task that uses the function's own requirement is accepted; natively the task reads the provided value after its destroy
+type Logger = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+}
+async function announce = (): Integer requires logger: Logger => {
+	await Task.yield()
+	console.log("read", logger.value)
+	1
+}
+async function relay = (task: Task<Integer>): Integer => await task catch _ => 0 - 1
+async function own = (): Void requires logger: Logger => {
+	start relay(start announce())
+}
+async function begin = (): Void => {
+	provide Logger = Logger { value = 7 }
+	await own()
+}
+await begin()
+console.log("began")

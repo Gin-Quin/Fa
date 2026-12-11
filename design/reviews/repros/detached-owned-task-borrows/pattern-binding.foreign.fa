@@ -1,0 +1,22 @@
+-- refused: CONC017
+-- a task bound by a pattern given to a detached start: the unrelated
+-- kept task over `local` (awaited in the scope) is not moved
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+}
+async function compute = (value: Integer): Integer => value * 2
+async function upload = (item: Resource): Integer => item.value
+async function report = (task: Task<Integer>): Void => {
+	console.log("reported", await task catch _ => 0 - 1)
+}
+async function run = (): Void => {
+	let local = Resource { value = 2 }
+	let other = start upload(local)
+	mutable tasks = [start compute(3)]
+	while let task = tasks.pop() {
+		start report(task)
+	}
+	console.log("other", await other)
+}
+await run()

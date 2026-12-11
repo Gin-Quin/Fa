@@ -1749,7 +1749,8 @@ fn develop_restarts_the_program_without_hot_reloading() {
 }
 
 /// A swap that fails restarts the program, with the reason: here the
-/// program is busy and never answers on the channel (`hot.rs`, 10 s).
+/// program is busy, so its channel is not connected yet or it never answers
+/// on it (`hot.rs`, 10 s), as the load decides.
 #[test]
 fn develop_restarts_the_program_when_a_swap_fails() {
 	if !has_tool("bun") {
@@ -1774,16 +1775,16 @@ fn develop_restarts_the_program_when_a_swap_fails() {
 		"{}",
 		output.lock().unwrap()
 	);
-	// the program is now busy, its channel not connected
+	// the program is now busy
 	std::thread::sleep(Duration::from_millis(1500));
 	edit(package.join("library/busy.fa"), busy(0));
 	let code = finish(child, 60);
 	let output = output.lock().unwrap().clone();
 	assert_eq!(code, Some(0), "{output}");
+	let restart = "fa develop: `library/busy.fa` changed: restarting (the program";
 	assert!(
-		output.contains(
-			"fa develop: `library/busy.fa` changed: restarting (the program isn't connected to `fa develop`)"
-		),
+		output.contains(&format!("{restart} isn't connected to `fa develop`)"))
+			|| output.contains(&format!("{restart} didn't answer: ")),
 		"{output}"
 	);
 	assert!(output.contains("done after 0\n"), "{output}");

@@ -2,6 +2,7 @@
 -- cancelled by code it doesn't see (A11): its `await` can fail with
 -- `Cancelled`, and every engine runs the handler
 use { sleep } = std.time
+use { Channel } = std.concurrency
 
 async function work = (): Integer => {
 	await sleep(1)
@@ -19,14 +20,16 @@ async function take = (): Integer mutates workers => {
 	0
 }
 
--- the task cancels itself through the element
+-- the task cancels itself through the element, then says so
 mutable cancelling: Array<Task<Integer>> = []
+mutable cancelled = Channel<Integer> { capacity = 1 }
 
 async function selfCancelling = (): Integer => {
 	await sleep(1)
 	if cancelling.length > 0 {
 		cancelling[0].cancel()
 	}
+	cancelled.trySend(0)
 	await sleep(1)
 	1
 }
@@ -90,7 +93,7 @@ workers[0].cancel()
 console.log(await take()) -- prints: -1
 
 cancelling.push(start selfCancelling())
-await sleep(10)
+await cancelled.receive()
 console.log(await collect()) -- prints: -1
 
 stopped.push(start work())

@@ -1,8 +1,10 @@
 -- a detached block reaching the function around it declares it again, once:
 -- the deeper tasks read the copies of the first (design/decisions.md, "A
 -- detached block calling the function around it, in JavaScript")
--- (the starters wait 200 ms: under load a block starts late, 2026-12-10)
+-- (the last block of each section sends to `ended`, which its starter receives)
 use { sleep } = std.time
+use { Channel } = std.concurrency
+mutable ended = Channel<Integer> { capacity = 1 }
 -- the block calls the function around it again (and a function declared in it)
 async function recursive = () => {
 	mutable total = 1
@@ -12,14 +14,14 @@ async function recursive = () => {
 			await sleep(1)
 			console.log("step {steps} {read()}")
 			when steps is {
-				0 => {}
+				0 => ended.trySend(0)
 				else => await spawn(steps - 1)
 			}
 		}
 	}
 	await spawn(2)
 	total = 5
-	await sleep(200)
+	await ended.receive()
 }
 -- a function beside the starter calls the function around the block; a helper
 -- nested in a kept function calls another function beside the block
@@ -36,14 +38,14 @@ async function beside = () => {
 			await sleep(1)
 			console.log("beside {steps} {outer()} {relay(steps)}")
 			when steps is {
-				0 => {}
+				0 => ended.trySend(0)
 				else => await spawn(steps - 1)
 			}
 		}
 	}
 	await spawn(1)
 	total = 2
-	await sleep(200)
+	await ended.receive()
 }
 -- two functions around the block: the inner one captures a local of the outer one
 async function twoAround = () => {
@@ -57,7 +59,7 @@ async function twoAround = () => {
 				console.log("first {steps} second {depth} {read()}")
 				when depth is {
 					0 => when steps is {
-						0 => {}
+						0 => ended.trySend(0)
 						else => await first(steps - 1)
 					}
 					else => await second(depth - 1)
@@ -69,7 +71,7 @@ async function twoAround = () => {
 	}
 	await first(1)
 	total = 5
-	await sleep(200)
+	await ended.receive()
 }
 -- a detached block in a detached block, each calling the function around both
 async function nestedBlock = () => {
@@ -85,7 +87,7 @@ async function nestedBlock = () => {
 				await sleep(1)
 				console.log("inner {steps} {read()} {plain()}")
 				when steps is {
-					0 => {}
+					0 => ended.trySend(0)
 					else => await spawn(steps - 1)
 				}
 			}
@@ -94,7 +96,7 @@ async function nestedBlock = () => {
 	}
 	await spawn(2)
 	total = 5
-	await sleep(200)
+	await ended.receive()
 }
 -- a function of the function around the block that the block can't see,
 -- named as one it calls
@@ -110,14 +112,14 @@ async function siblingScope = () => {
 			await sleep(1)
 			console.log("sibling {steps} {helper()}")
 			when steps is {
-				0 => {}
+				0 => ended.trySend(0)
 				else => await spawn(steps - 1)
 			}
 		}
 	}
 	await spawn(1)
 	total = 5
-	await sleep(200)
+	await ended.receive()
 }
 -- a deeper task reads the copy of an array the first task took, after the
 -- first task has ended (natively its own copy, released with the leak check)
@@ -128,7 +130,7 @@ async function owned = () => {
 		start do {
 			console.log("owned {steps} {read()}")
 			when steps is {
-				0 => {}
+				0 => ended.trySend(0)
 				else => start do {
 					await sleep(20)
 					console.log("deeper {steps} {read()}")
@@ -140,7 +142,7 @@ async function owned = () => {
 	await spawn(1)
 	names.push("pushed")
 	names = ["second"]
-	await sleep(200)
+	await ended.receive()
 }
 await recursive()
 await beside()

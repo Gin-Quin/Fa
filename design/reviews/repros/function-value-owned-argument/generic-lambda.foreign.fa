@@ -1,3 +1,4 @@
+-- refused: E-TYPE-1
 -- a generic lambda given for a function type whose parameter owns its
 -- argument: the caller gives the resource, the lambda borrows it (its declared
 -- type `Item`), and nobody destroys it. Prints `lambda`, `plain lambda`,

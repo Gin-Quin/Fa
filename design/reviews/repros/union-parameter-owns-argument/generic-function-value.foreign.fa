@@ -1,3 +1,4 @@
+-- refused: E-TYPE-1
 -- a generic function given as a value of a function type whose parameter
 -- owns its argument: the caller gives the resource, the generic function
 -- borrows it, and nobody destroys it (`drop 3` never prints; native leak check:

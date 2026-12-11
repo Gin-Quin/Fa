@@ -1,3 +1,4 @@
+-- refused: E-TYPE-1
 -- a function whose parameter borrows (`{ value: Integer }` holds no task)
 -- given for a function type whose parameter owns (`Holder` holds a task): the
 -- caller gives the holder, `read` borrows it, and nobody cancels its task.

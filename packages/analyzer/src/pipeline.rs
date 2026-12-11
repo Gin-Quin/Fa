@@ -132,6 +132,11 @@ impl Shared {
 			.and_then(OnceLock::get)
 			.map(|interface| &**interface)
 	}
+
+	/// The scan of a module of the run.
+	pub fn scan(&self, module: &str) -> Option<&FileScan> {
+		self.scans.get(module).map(|scan| &**scan)
+	}
 }
 
 /// What receives each analyzed unit, on the worker thread that analyzed

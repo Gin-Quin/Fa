@@ -1560,12 +1560,14 @@ fn reach(
 }
 
 /// The key of a unit in the object cache of development builds: its
-/// modules' sources, the hashes of the interfaces they read, the declared
-/// field orders (printing reads another module's), the entry, the
-/// declarations of the unit the program reaches, and the options.
+/// modules' sources, the hashes of the interfaces and the declared field
+/// orders of the modules they may read (directly or not: printing reads
+/// another module's order), the entry, the declarations of the unit the
+/// program reaches, and the options.
 #[allow(clippy::too_many_arguments)]
 fn unit_cache_key(
 	root: &Session,
+	report: &fa_analyzer::pipeline::Report,
 	cache: &Path,
 	modules: &[String],
 	entry: &str,
@@ -1576,8 +1578,6 @@ fn unit_cache_key(
 ) -> Option<PathBuf> {
 	let mut hasher = StableHasher::default();
 	options_key(target, options, split, &mut hasher)?;
-	root.types().field_orders_hash().hash(&mut hasher);
-	let mut read = std::collections::BTreeSet::new();
 	for module in modules {
 		module.hash(&mut hasher);
 		(module == entry).hash(&mut hasher);
@@ -1585,9 +1585,6 @@ fn unit_cache_key(
 			.and_then(|resolver| resolver.source(module))
 			.as_deref()
 			.hash(&mut hasher);
-		if let Some(scan) = root.scan_of(module) {
-			read.extend(scan.dependencies.iter().cloned());
-		}
 		// the unit's declarations the program reaches, in order
 		let prefix = format!("fa.{module}.");
 		let mut own: Vec<&String> = reached
@@ -1597,11 +1594,27 @@ fn unit_cache_key(
 		own.sort();
 		own.hash(&mut hasher);
 	}
+	let mut read = std::collections::BTreeSet::new();
+	let mut stack = modules.to_vec();
+	while let Some(module) = stack.pop() {
+		for dependency in report
+			.shared
+			.scan(&module)
+			.map_or(&[][..], |scan| &scan.dependencies)
+		{
+			if read.insert(dependency.clone()) {
+				stack.push(dependency.clone());
+			}
+		}
+	}
+	let readable = read
+		.iter()
+		.filter_map(|module| root.types().existing_module(module))
+		.collect();
+	root.types().field_orders_hash(&readable).hash(&mut hasher);
 	for module in read {
 		module.hash(&mut hasher);
-		if let Some(id) = root.types().existing_module(&module)
-			&& let Some(interface) = root.interface(id)
-		{
+		if let Some(interface) = report.interface(root, &module) {
 			interface.hash(root.types()).hash(&mut hasher);
 		}
 	}
@@ -1641,6 +1654,7 @@ fn compile_units(
 				.filter(|_| !settings.split.lto)?;
 			unit_cache_key(
 				root,
+				report,
 				cache,
 				modules,
 				entry,

@@ -1540,8 +1540,14 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 	/// the caller's value (never copied): every aggregate but a function
 	/// value. Direct calls, thunks and indirect calls share this convention.
 	/// A detached coroutine snapshots borrowed arguments into its own frame.
+	/// A value holding a task, or its optional, moves into its callee.
 	pub(crate) fn borrows_parameter(&self, repr: Repr) -> bool {
-		let consumes = matches!(repr, Repr::Object(ty) | Repr::Tuple(ty) if self.types().consumes_parameter(ty));
+		let payload = match repr {
+			Repr::Optional(scalar) => scalar.repr(),
+			other => other,
+		};
+		let consumes = matches!(payload, Repr::Object(ty) | Repr::Tuple(ty) | Repr::Task(ty) | Repr::Map(ty) | Repr::Set(ty)
+			if self.types().consumes_parameter(ty));
 		!consumes && !matches!(repr, Repr::Function(_)) && self.llvm_type(repr).is_struct_type()
 	}
 

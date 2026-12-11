@@ -36,6 +36,7 @@ async function locals = (): Void => {
 	hold(both)
 	let holder = Holder { value = 10, task = start count(10) }
 	read(holder)
+	console.log("still", holder.value)
 	console.log("locals end")
 }
 own(Holder { value = 1, task = start count(1) })
@@ -65,6 +66,7 @@ console.log("end")
 -- prints: held
 -- prints: held
 -- prints: read 10
+-- prints: still 10
 -- prints: locals end
 -- prints: drop 9
 -- prints: end

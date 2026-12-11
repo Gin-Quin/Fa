@@ -20,10 +20,10 @@ impl Walker<'_> {
 	// ── tasks and references (A2) ─────────────────────────────────────────
 
 	/// A started call: a kept task borrows the places of the arguments its
-	/// callee doesn't own (read), those its effects change (written), its
-	/// requirements and a worker's handle; a detached one copies its
-	/// arguments (moved at their last use, A12) and can't use requirements
-	/// (`CONC017`).
+	/// callee doesn't own (read), what the tasks it owns borrow, those its
+	/// effects change (written), its requirements and a worker's handle; a
+	/// detached one copies its arguments (moved at their last use, A12) and
+	/// can't use requirements (`CONC017`).
 	pub(super) fn start_task_borrows(
 		&mut self,
 		n: NodeId,

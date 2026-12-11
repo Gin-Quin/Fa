@@ -1,0 +1,7 @@
+-- An `Omit` value built at compile time keeps its fields in the shape's order (`label` first);
+-- built at run time it prints in its subject's order (`width` first) on every engine.
+type Box = { width: Integer, label: String, depth: Integer }
+function text = (): String => "{Omit<Box, { depth }> { label = "omitted", width = 1 }}"
+console.log(text())
+static compiled = @text()
+console.log(compiled)

@@ -7,6 +7,12 @@ let wanted: Int64 = 5
 let first = numbers[0]
 console.log(first is Int64, first == wanted, wanted == first, first != wanted)
 console.log(numbers.includes(wanted), numbers.indexOf(wanted))
+assert first == wanted
+assert wanted == first
+
+let floats: Array<Float | String> = [1.5, "a"]
+let half = 1.5
+console.log(half != floats[0], half != floats[1], floats[0] != half, half == floats[1])
 
 let others: Array<Integer | String> = [5, "a", 7]
 let small = 7
@@ -30,6 +36,7 @@ console.log(largeWhen(5), largeWhen("5"))
 
 -- prints: true true true false
 -- prints: true 0
+-- prints: false true false false
 -- prints: true 1 false
 -- prints: integer 5 large 5
 -- prints: 1 0

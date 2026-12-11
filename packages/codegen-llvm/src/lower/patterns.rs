@@ -564,18 +564,17 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					),
 					Literal::None => unreachable!("handled above"),
 				};
-				// compared with a union as the literal's own type
+				// boxed for a union subject as the literal's type
 				let member = match literal {
 					Literal::Integer(_) => TypeId::INTEGER,
 					Literal::Float(_) => TypeId::FLOAT,
 					Literal::String(_) => TypeId::STRING,
 					_ => TypeId::BOOLEAN,
 				};
-				let constant = match inner.repr {
-					Repr::Union | Repr::InlineUnion(_) => {
-						self.box_as(constant, member, true, node)?
-					}
-					_ => constant,
+				let constant = if matches!(inner.repr, Repr::Union | Repr::InlineUnion(_)) {
+					self.box_as(constant, member, true, node)?
+				} else {
+					constant
 				};
 				// the comparison's temporaries (a boxed constant) end with the test
 				let mark = self.mark();

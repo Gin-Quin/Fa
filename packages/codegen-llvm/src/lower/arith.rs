@@ -1366,21 +1366,14 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		if a.repr == Repr::Never || b.repr == Repr::Never {
 			return Ok(Val::never());
 		}
-		let optional = |repr: Repr| matches!(repr, Repr::None | Repr::Optional(_));
-		if optional(a.repr) || optional(b.repr) {
-			let equal = self.optional_equal(a, b, left)?;
-			let result = if negated {
-				self.builder.build_not(equal, "")?
-			} else {
-				equal
-			};
-			return Ok(Val::new(Repr::Bool, result));
-		}
-		let union = |repr: Repr| matches!(repr, Repr::Union | Repr::InlineUnion(_));
-		let float = matches!(a.repr, Repr::F64 | Repr::F32 | Repr::Percentage) && !union(b.repr);
+		let float = matches!(a.repr, Repr::F64 | Repr::F32 | Repr::Percentage)
+			&& !matches!(
+				b.repr,
+				Repr::None | Repr::Optional(_) | Repr::Union | Repr::InlineUnion(_)
+			);
 		// a plain operand compared with a union is boxed as the member recorded at it
-		let boxed = if union(a.repr) { right } else { left };
-		let equal = self.compare(a, b, None, boxed)?;
+		let union = matches!(a.repr, Repr::Union | Repr::InlineUnion(_));
+		let equal = self.values_equal_any(a, b, if union { right } else { left })?;
 		let result = if !negated {
 			equal
 		} else if float {

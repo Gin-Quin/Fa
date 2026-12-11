@@ -330,6 +330,41 @@ describe("fine-grained sources", () => {
 		expect(log).toEqual(["length 3", "length 4"]);
 	});
 
+	test("an array's end changes with its elements and length, and changes every element", () => {
+		const source = faSource();
+		/** @type {string[]} */
+		const log = [];
+		faWatch(() => {
+			faTrack(source.position(-1));
+			log.push("end");
+		});
+		faWatch(() => {
+			faTrack(source.position(2));
+			log.push("third");
+		});
+		faNotify(source.index(0));
+		faFlush();
+		expect(log).toEqual(["end", "third", "end"]);
+		faNotify(source.length());
+		faFlush();
+		expect(log).toEqual(["end", "third", "end", "end"]);
+		faNotify(source.position(-3));
+		faFlush();
+		expect(log).toEqual(["end", "third", "end", "end", "end", "third"]);
+	});
+
+	test("a map's negative key is a key", () => {
+		const source = faSource();
+		let runs = 0;
+		faWatch(() => {
+			faTrack(source.index(-1));
+			runs += 1;
+		});
+		faNotify(source.index(0));
+		faFlush();
+		expect(runs).toBe(1);
+	});
+
 	test("a whole read depends on every part", () => {
 		const settings = { database: { connections: 4 }, name: "app" };
 		const source = faSource();

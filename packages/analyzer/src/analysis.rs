@@ -1211,9 +1211,12 @@ pub enum ReactiveRoot {
 pub enum ReactiveStep {
 	/// A field.
 	Field(Sym),
-	/// An element or a map entry: the index or key node (evaluate it once,
-	/// for both the access and the source).
+	/// A map entry (or a character of a string): the key node (evaluate it
+	/// once, for both the access and the source).
 	Index(NodeId),
+	/// An element of a collection with positions, as `Index`: a negative
+	/// position designates the collection's end, which every element is.
+	Position(NodeId),
 	/// The entry of a key a `getOrInsert` may have created: notified only if
 	/// something read it (the key node, evaluated as for `Index`).
 	Item(NodeId),

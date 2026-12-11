@@ -22,6 +22,8 @@ fn fixtures_print_the_same_at_both_levels() {
 		"../analyzer/tests/cases/advanced/11-reactivity/derived-failed-read.fa",
 		// the element a push creates, through a field, a growing array, a parameter
 		"../analyzer/tests/cases/advanced/11-reactivity/created-element-receivers.fa",
+		// an index counted from the end: the end of the array, every element
+		"../analyzer/tests/cases/advanced/11-reactivity/index-from-end.fa",
 		// a derived value read as an argument
 		"../cli/tests/programs/derived-arguments.fa",
 		// a callback's borrowed environment read after its caller suspended

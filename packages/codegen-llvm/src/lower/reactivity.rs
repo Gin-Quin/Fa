@@ -322,12 +322,14 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		for step in &place.steps {
 			let (kind, key) = match *step {
 				ReactiveStep::Field(name) => (1, i64.const_int(name.index() as u64, false)),
-				ReactiveStep::Index(index) | ReactiveStep::Item(index) => {
-					match self.pure_key(index)? {
-						Some(key) => (2, key),
-						None => break,
-					}
-				}
+				ReactiveStep::Index(index)
+				| ReactiveStep::Position(index)
+				| ReactiveStep::Item(index) => match self.pure_key(index)? {
+					// a position: the element, or the end when it is negative
+					Some(key) if matches!(step, ReactiveStep::Position(_)) => (3, key),
+					Some(key) => (2, key),
+					None => break,
+				},
 				ReactiveStep::Length | ReactiveStep::Size => (0, i64.const_zero()),
 				ReactiveStep::Last(callee) => match self.last_position(callee)? {
 					Some(position) => (2, position),

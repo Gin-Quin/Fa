@@ -1,0 +1,43 @@
+-- An index counted from the end names its element through the length: a
+-- reactive read of `names[-1]` depends on the array's end, which every write
+-- of an element or of the length changes, and whose write changes every
+-- element. A map's negative key is a key like the others.
+type Person = {
+	name: String
+}
+state names: Array<String> = ["a", "b", "c"]
+state at: Integer = -1
+state people: Array<Person> = [{ name = "Ana" }, { name = "Bao" }]
+state ages: Map<Integer, String> = [(-1, "minus"), (0, "zero")]
+derived last: String = names[-1] catch _ => "nobody"
+derived third: String = names[2] catch _ => "nobody"
+derived picked: String = names[at] catch _ => "nobody"
+derived lastPerson: String = people[-1].name catch _ => "nobody"
+watch {
+	console.log("minus: {ages[-1] catch _ => "none"}")
+}
+console.log("{last} {third} {picked}")
+names[2] = "x"
+console.log("{last} {third} {picked}")
+names[-1] = "y"
+console.log("{last} {third} {picked}")
+names.push("d")
+console.log("{last} {third} {picked}")
+at = 0
+console.log("{picked}")
+people[1].name = "Chi"
+console.log(lastPerson)
+people.push({ name = "Dan" })
+console.log(lastPerson)
+ages[0] = "nothing"
+await Task.yield()
+ages[-1] = "less"
+-- prints: minus: minus
+-- prints: c c c
+-- prints: x x x
+-- prints: y y y
+-- prints: d y d
+-- prints: a
+-- prints: Chi
+-- prints: Dan
+-- prints: minus: less

@@ -1,0 +1,26 @@
+-- A `watch` block reading an element counted from the end and writing an
+-- element of the same array, or pushing to it, may write what it read: the
+-- end is every element (REA003), and the reverse. A map's negative key is a
+-- key: writing another entry is not reading it.
+state log: Array<String> = ["start"]
+state ages: Map<Integer, String> = [(-1, "minus")]
+watch {
+	let last = log[-1] catch _ => "none"
+	if log.length > 0 {
+		log[0] = "seen {last}" -- error REA003
+	}
+}
+watch {
+	let last = log[-1] catch _ => "none"
+	log.push("seen {last}") -- error REA003
+}
+watch {
+	let first = log[0] catch _ => "none"
+	if log.length > 0 {
+		log[-1] = "seen {first}" -- error REA003
+	}
+}
+watch {
+	let minus = ages[-1] catch _ => "none"
+	ages[0] = "seen {minus}"
+}

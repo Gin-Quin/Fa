@@ -126,13 +126,16 @@ impl Generator<'_> {
 					let name = js::string_literal(self.types.syms.resolve(name));
 					text = format!("{text}{dot}field({name})");
 				}
-				ReactiveStep::Index(index) | ReactiveStep::Item(index) => {
+				ReactiveStep::Index(index)
+				| ReactiveStep::Position(index)
+				| ReactiveStep::Item(index) => {
 					let key = self.untracked(|g| g.expr(index));
 					if !key.pure {
 						break;
 					}
 					let lookup = match step {
 						ReactiveStep::Item(_) => "item",
+						ReactiveStep::Position(_) => "position",
 						_ => "index",
 					};
 					text = format!("{text}{dot}{lookup}({})", key.text);

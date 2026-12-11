@@ -1,0 +1,16 @@
+-- A unique place given through a conditional to a built-in that borrows
+-- (`includes`): accepted, as `Task.all` is (its ownership unknown)
+type Holder = {
+	name: String
+	function destroy = (self) => console.log("destroy {self.name}")
+}
+function run = (flag: Boolean) => {
+	let first = Holder { name = "first" }
+	let second = Holder { name = "second" }
+	let names = ["first"]
+	console.log("{names.includes((if flag { first } else { second }).name)}")
+	let holders: Array<Holder> = []
+	console.log("{holders.includes(if flag { first } else { second })}")
+	console.log("after {first.name}")
+}
+run(true)

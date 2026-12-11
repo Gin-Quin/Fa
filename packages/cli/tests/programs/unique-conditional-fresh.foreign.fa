@@ -1,0 +1,26 @@
+-- A unique value built in each branch of a conditional argument is the
+-- call's own value: given to a borrowing parameter, it is destroyed once,
+-- after the call (design/decisions.md, "A conditional argument is the
+-- call's own value, never a place")
+type Holder = {
+	name: String
+	function destroy = (self) => console.log("destroy {self.name}")
+}
+
+function show = (holder: Holder): String => holder.name
+
+function make = (name: String): Holder => Holder { name }
+
+function run = (flag: Boolean) => {
+	console.log("show {show(if flag { make("first") } else { make("second") })}")
+	console.log("after")
+}
+
+run(true)
+run(false)
+-- prints: show first
+-- prints: destroy first
+-- prints: after
+-- prints: show second
+-- prints: destroy second
+-- prints: after

@@ -29,7 +29,7 @@ use crate::check::{FnCx, Walker};
 use crate::diagnostics::Diagnostic;
 use crate::diagnostics::codes::advanced::{
 	EFF001, EFF002, EFF003, EFF004, EFF005, EFF007, EFF008, EFF009, EFF011, EFF014, EFF016, EFF021,
-	REF012, REF014, REF015, REF021,
+	MEM003, REF012, REF014, REF015, REF021,
 };
 use crate::effects::{covers_any, normalized_set, path_text, set_covers};
 use crate::flow::{Identity, PlaceRoot, Step};
@@ -2123,12 +2123,14 @@ impl Walker<'_> {
 				let mut refused: Vec<PlaceId> = Vec::new();
 				let mut checked: Vec<PlaceId> = Vec::new();
 				for (position, (path, invalidates)) in paths.into_iter().enumerate() {
-					let places =
+					let mut places =
 						self.substitute_effect_places(path, &info.arguments, receiver, (n, &name));
 					// a lambda's change of a temporary is seen by the lambda; each
-					// argument (each variadic item) is judged alone
+					// argument (each variadic item) is judged alone, and one whose
+					// change is lost changes no place of the caller
 					if position < declared {
-						self.temporary_mutated(path, &info.arguments, &name);
+						let lost = self.temporary_mutated(path, &info.arguments, &name);
+						places.retain(|(_, _, argument)| !lost.contains(argument));
 					}
 					for (place, base, argument) in places {
 						if self
@@ -3541,37 +3543,80 @@ impl Walker<'_> {
 
 	/// `EF012`: a literal (an object, an array, a set or a map, or a spread
 	/// of one into a variadic parameter) given to a parameter the callee
-	/// mutates: the mutation would be lost (defining-functions.md, "Mutating
-	/// parameters"). A call's result is not judged.
-	fn temporary_mutated(&mut self, path: PathId, arguments: &[Argument], callee: &str) {
+	/// mutates, or a literal or a place a conditional, a block or a loop
+	/// results in (the call's own value): the mutation would be lost
+	/// (defining-functions.md, "Mutating parameters"). A call's result is
+	/// not judged. Returns the arguments refused.
+	fn temporary_mutated(
+		&mut self,
+		path: PathId,
+		arguments: &[Argument],
+		callee: &str,
+	) -> Vec<NodeId> {
 		let PathRoot::Param(index) = self.s.types.path_data(path).0.root else {
-			return;
+			return Vec::new();
 		};
 		// each item of a variadic parameter as a plain argument
 		let items = match arguments.get(index as usize) {
 			Some(Argument::Given(argument)) => std::slice::from_ref(argument),
 			Some(Argument::Variadic(items)) => items.as_slice(),
-			_ => return,
+			_ => return Vec::new(),
 		};
-		for &argument in items {
-			let mut argument = self.strip_groups(argument);
+		let mut lost = Vec::new();
+		for &item in items {
+			let mut argument = self.strip_groups(item);
 			if let View::Spread(operand) = self.view(argument) {
 				argument = self.strip_groups(operand);
 			}
-			let temporary = matches!(
-				self.view(argument),
-				View::Object { .. } | View::TypedObject { .. } | View::Array { .. }
-			);
-			if !temporary || !self.places_of(argument).is_empty() {
-				continue;
+			let (temporaries, conditional) = match self.value_argument_results(argument) {
+				Some(results) => (results, true),
+				None => (vec![argument], false),
+			};
+			for temporary in temporaries {
+				let literal = matches!(
+					self.view(temporary),
+					View::Object { .. } | View::TypedObject { .. } | View::Array { .. }
+				);
+				// a place result (a call's result is not judged)
+				let call = matches!(self.view(temporary), View::Call { .. });
+				let places = self.places_of(temporary);
+				if !(literal && places.is_empty() || conditional && !call && !places.is_empty()) {
+					continue;
+				}
+				// the place's copy isn't reported too (`MEM003`, foreign.rs)
+				self.reported_once.insert((temporary, MEM003.id));
+				let way = if conditional {
+					format!(
+						"call `{callee}` in each branch, or choose the place with `mutable use` and `reuse`"
+					)
+				} else {
+					"store it in a `mutable` first".to_string()
+				};
+				let message = format!(
+					"`{callee}` mutates this argument, but it is a temporary value: the mutation would be lost ({way})"
+				);
+				let diagnostic =
+					self.diagnostic(&crate::diagnostics::codes::types::EF012, temporary, message);
+				self.report_flow(diagnostic);
+				lost.push(item);
 			}
-			let message = format!(
-				"`{callee}` mutates this argument, but it is a temporary value: the mutation would be lost (store it in a `mutable` first)"
-			);
-			let diagnostic =
-				self.diagnostic(&crate::diagnostics::codes::types::EF012, argument, message);
-			self.report_flow(diagnostic);
 		}
+		lost
+	}
+
+	/// The results of an argument not written as a place (a conditional, a
+	/// block, a loop, `do`: a value the call owns, never lent), at any depth;
+	/// `None` for any other argument (a `try` of a place is the place).
+	pub(crate) fn value_argument_results(&mut self, argument: NodeId) -> Option<Vec<NodeId>> {
+		let argument = self.strip_groups(argument);
+		if matches!(self.view(argument), View::Try(_))
+			|| crate::lower::copies::result_inputs(&self.tree, &self.a, argument).is_none()
+		{
+			return None;
+		}
+		let mut results = Vec::new();
+		self.for_each_stored_result(argument, |_, result| results.push(result));
+		Some(results)
 	}
 
 	/// `REF021`: a detached `start` copies a place, losing changes (a unique value moves).

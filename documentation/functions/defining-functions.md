@@ -224,6 +224,8 @@ addBonus(Player { name = "Cleo", score = 0 }) -- error: the mutation of a tempor
 
 A literal is a temporary value whatever it builds: an object, an array, a set or a map, also when it is spread into a variadic parameter (`...[player]`).
 
+An argument is lent only where it is written as a place (a name, a member, an item). A conditional, a block or a loop given as an argument is a value of the call's own: given to a mutating parameter, each of its results that is a literal or a place is refused (the change would be lost), and one that can't be copied (a value that owns a task or a resource) is refused under a function's parameter that borrows it. Call the function in each branch, or choose the place with `mutable use` and `reuse` (see [Changing what a reference designates](/values/declaring-values#changing-what-a-reference-designates)).
+
 A mutation is declared with the precision you need:
 
 - the whole parameter: `mutates player`,

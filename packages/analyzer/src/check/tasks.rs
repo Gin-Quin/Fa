@@ -812,6 +812,7 @@ impl Walker<'_> {
 		// argument, stored into it as into a `let` of its type; one that
 		// borrows leaves it to its owner, whatever the argument's type.
 		let given = self.owned_arguments(n);
+		self.refuse_borrowed_unique_copies(n, &given);
 		if let Some(info) = self.a.calls.get(&n).filter(|_| !given.is_empty()).cloned() {
 			self.move_arguments(n, &given, &info.arguments);
 		}

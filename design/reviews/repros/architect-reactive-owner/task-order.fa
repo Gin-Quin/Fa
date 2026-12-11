@@ -1,0 +1,12 @@
+async function bump = (counter: Array<Integer>) mutates counter => {
+	await Task.yield()
+	counter.push(1)
+}
+async function run = (): Integer => {
+	mutable task: Task<Void>? = none
+	state count: Array<Integer> = []
+	task = start bump(count)
+	await Task.yield()
+	0
+}
+console.log(await run())

@@ -1,0 +1,16 @@
+state total = 0
+function run = () mutates total => {
+	state count = 1
+	start do {
+		await Task.yield()
+		total = count + 1
+	}
+	count = 5
+}
+watch {
+	console.log("total {total}")
+}
+run()
+await Task.yield()
+await Task.yield()
+console.log("end")

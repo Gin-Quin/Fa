@@ -1,0 +1,15 @@
+-- refused: CONC018
+async function bump = (counter: Array<Integer>) mutates counter => {
+	await Task.yield()
+	counter.push(1)
+}
+async function run = (): Integer => {
+	mutable tasks: Array<Task<Void>> = []
+	for round in 0..2 {
+		state count: Array<Integer> = []
+		tasks.push(start bump(count))
+	}
+	await Task.yield()
+	0
+}
+console.log(await run())

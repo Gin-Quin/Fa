@@ -1,0 +1,15 @@
+async function show = (items: Array<Integer>) => {
+	watch {
+		console.log("length {items.length}")
+	}
+	await Task.yield()
+	await Task.yield()
+	await Task.yield()
+	console.log("shown")
+}
+state numbers = [1, 2]
+start show(numbers)
+await Task.yield()
+numbers.push(3)
+await Task.yield()
+console.log("end")

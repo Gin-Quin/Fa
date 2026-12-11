@@ -1,0 +1,11 @@
+type Counter = { label: String, state count: Integer }
+function make = (start: Integer): Counter => Counter { label = "a", count = start }
+mutable kept = make(1)
+watch {
+	console.log("kept {kept.count}")
+}
+kept = make(8)
+await Task.yield()
+kept.count = 9
+await Task.yield()
+console.log("end")

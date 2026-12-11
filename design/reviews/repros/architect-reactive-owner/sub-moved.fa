@@ -1,0 +1,16 @@
+state count = 0
+function make = (): Subscription => {
+	let subscription = watch {
+		console.log("count {count}")
+	}
+	subscription
+}
+let kept = make()
+count = 1
+await Task.yield()
+count = 2
+await Task.yield()
+kept.stop()
+count = 3
+await Task.yield()
+console.log("end")

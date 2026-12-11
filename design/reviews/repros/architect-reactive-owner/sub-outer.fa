@@ -1,0 +1,12 @@
+state count = 0
+mutable held: Array<Subscription> = []
+function make = () mutates held => {
+	state local = 1
+	held.push(watch {
+		console.log("count {count} {local}")
+	})
+}
+make()
+count = 1
+await Task.yield()
+console.log("end")

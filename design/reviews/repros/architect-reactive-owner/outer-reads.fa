@@ -1,0 +1,13 @@
+function once = (round: Integer): Integer => {
+	state count = round
+	derived double = count * 2
+	count += 1
+	double
+}
+state trigger = 0
+watch {
+	console.log("watch {once(trigger)}")
+}
+trigger = 5
+await Task.yield()
+console.log("end")

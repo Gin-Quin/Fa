@@ -6,22 +6,24 @@
 # folder, with its `-- args:`, under `valgrind -q --error-exitcode=9` for at most 120 s.
 # Verdicts: clean, errors, not-built (refused, or not lowered natively: counted, not a failure), not-run (the
 # executable did not start), timeout, expected (listed below with its reason, not run). Exits 1 on errors, a
-# timeout or a run that did not start. One row per program in target/tmp/valgrind-fixtures/<level>.tsv (verdict,
-# exit status, path); the outputs of the programs that are not clean stay in target/tmp/valgrind-fixtures/<level>/.
+# timeout or a run that did not start. One row per program in target/tmp/valgrind-fixtures/<O0|O3>/verdicts.tsv
+# (verdict, exit status, path), beside the outputs of the programs that are not clean (a folder per row number).
 # Usage: scripts/valgrind-fixtures.sh [-O0|-O3 (-O0)] [filter (a path's substring, as FA_PROGRAMS)];
 # FA_VALGRIND_JOBS jobs (default 3) on cores 0 to 6.
 set -u
 expected=(
 	'packages/cli/tests/programs/stack-overflow.fa: its subject is the stack overflow, which Valgrind reports'
+	'packages/codegen-llvm/tests/programs/stack_overflow.fa: its subject is the stack overflow, which Valgrind reports'
 	'packages/cli/tests/programs/benchmark-fib.fa: over 120 s under Valgrind'
 	'packages/cli/tests/programs/benchmark-mandelbrot.fa: over 120 s under Valgrind'
 )
 level=${1:--O0}
 filter=${2:-}
+[[ $level == -O[0-3] ]] || { echo "usage: scripts/valgrind-fixtures.sh [-O0|-O3] [filter]"; exit 2; }
 root=$(cd "$(dirname "$0")/.." && pwd)
 export level expected_list
 expected_list=$(printf '%s\n' "${expected[@]}")
-export OUT=$root/target/tmp/valgrind-fixtures
+export OUT=$root/target/tmp/valgrind-fixtures/${level#-}
 export LLVM_SYS_181_PREFIX="${LLVM_SYS_181_PREFIX:-$HOME/.local/llvm18/usr/lib/llvm-18}"
 export LD_LIBRARY_PATH="${LD_LIBRARY_PATH:+$LD_LIBRARY_PATH:}$HOME/.local/llvm18/usr/lib/x86_64-linux-gnu"
 command -v valgrind > /dev/null || { echo 'valgrind is not on the PATH'; exit 2; }
@@ -29,9 +31,9 @@ BUILD=$(cd "$root" && taskset -c 0-6 cargo build --quiet --release -p fa-codegen
 	--message-format=json-render-diagnostics | grep '"name":"build"' | sed -n 's/.*"executable":"\([^"]*\)".*/\1/p')
 [[ -x $BUILD ]] || { echo "the build example does not build (got \`$BUILD\`)"; exit 2; }
 export BUILD
-rm -rf "${OUT:?}/$level" && mkdir -p "$OUT/$level"
+rm -rf "${OUT:?}" && mkdir -p "$OUT"
 one() {
-	local number=$1 path=$2 folder="$OUT/$level/$1" program status verdict arguments reason
+	local number=$1 path=$2 folder="$OUT/$1" program status verdict arguments reason
 	if reason=$(grep -F "$path:" <<< "$expected_list"); then printf 'expected\t-\t%s (%s)\n' "$path" "${reason#*: }"; return; fi
 	program="$folder/$(basename "$path" .fa)"
 	mkdir -p "$folder"
@@ -55,8 +57,8 @@ start=$(date +%s)
 cd "$root" || exit 2
 grep -rl --include='*.fa' -e '-- prints:' packages/analyzer/tests/cases packages/cli/tests/programs \
 	packages/codegen-llvm/tests/programs | xargs grep -L -e '^\s*-- file:' | grep -F -- "$filter" | sort | nl -w1 -s' ' |
-	nice taskset -c 0-6 xargs -P "${FA_VALGRIND_JOBS:-3}" -L 1 bash -c 'one "$0" "$1"' > "$OUT/$level.tsv"
-grep -v '^\(clean\|not-built\|expected\)' "$OUT/$level.tsv"
-echo "valgrind-fixtures $level: $(cut -f1 "$OUT/$level.tsv" | sort | uniq -c | xargs) in $(($(date +%s) - start)) s," \
+	nice taskset -c 0-6 xargs -P "${FA_VALGRIND_JOBS:-3}" -L 1 bash -c 'one "$0" "$1"' > "$OUT/verdicts.tsv"
+grep -v '^\(clean\|not-built\|expected\)' "$OUT/verdicts.tsv"
+echo "valgrind-fixtures $level: $(cut -f1 "$OUT/verdicts.tsv" | sort | uniq -c | xargs) in $(($(date +%s) - start)) s," \
 	"${FA_VALGRIND_JOBS:-3} jobs, load $(cut -d' ' -f1 /proc/loadavg)"
-! grep -q '^\(errors\|timeout\|not-run\)' "$OUT/$level.tsv"
+! grep -q '^\(errors\|timeout\|not-run\)' "$OUT/verdicts.tsv"

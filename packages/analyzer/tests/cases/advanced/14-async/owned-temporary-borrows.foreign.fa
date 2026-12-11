@@ -1,3 +1,4 @@
+-- file: main.foreign.fa
 -- A temporary task given to a parameter that owns it moves into the call
 -- with what it borrows (design/decisions.md, owned-temporary-borrows): the
 -- call's task is awaited inside the scope of what the temporary borrows

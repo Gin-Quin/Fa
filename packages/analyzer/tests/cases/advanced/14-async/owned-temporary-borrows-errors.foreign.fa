@@ -1,3 +1,4 @@
+-- file: main.foreign.fa
 -- CONC018: a temporary task given to a parameter that owns it moves into
 -- the call with what it borrows: the call's task borrows it too
 -- (design/decisions.md, owned-temporary-borrows; the accepted twins:
@@ -40,4 +41,16 @@ async function startedValue = (
 	let local = Resource { value = 2 }
 	let outer = start relayer(start upload(local))               -- error: CONC018, CONC018
 	outer
+}
+-- a requirement provided in the function, used by the moved task
+type Logger = { info: (message: String) => Void }
+async function announce = (message: String): Integer requires logger: Logger => {
+	logger.info(message)
+	1
+}
+async function providing = (): Task<Integer> => {
+	provide Logger = {
+		info = (message) => console.log(message)
+	}
+	start relay(start announce("started"))                       -- error: CONC018
 }

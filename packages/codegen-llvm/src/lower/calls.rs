@@ -340,15 +340,16 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		// (one it changes too), into a slot it moves them out of (`given_place`)
 		let detached = self.is_detached_start(node);
 		if self.is_started_call(node) && !detached {
-			for (position, argument) in info.arguments.iter().enumerate() {
+			let hands_back: Vec<bool> = self.under_callee(&function, |this| {
+				let positions = 0..info.arguments.len();
+				(positions.map(|at| this.hands_back_parameter(&function, at))).collect()
+			});
+			for (argument, hands_back) in info.arguments.iter().zip(hands_back) {
 				let key = match argument {
 					Argument::Given(argument) => *argument,
 					Argument::Receiver(_) => node,
 					_ => continue,
 				};
-				let hands_back = self.under_callee(&function, |this| {
-					this.hands_back_parameter(&function, position)
-				});
 				self.tasks.hands_back.insert(key, hands_back);
 			}
 		}

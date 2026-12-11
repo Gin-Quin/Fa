@@ -1,0 +1,29 @@
+-- A computed value given to a kept started call of a generic function whose
+-- result reads it, first instantiated in a key loop's body (analyzed per key
+-- before the fact is final): natively refused as anywhere else, runs on
+-- JavaScript (review 1 of native-per-parameter-copy)
+type Point = { x: Integer, y: Integer }
+type Pair = { a: Integer, b: Integer }
+async function count = (point: Point): Integer => point.x + point.y
+
+async function pass = <Value>(value: Value, point: Point): Task<Integer> => {
+	await Task.yield()
+	console.log("pass {point.x} {point.y}")
+	start count(point)
+}
+
+async function each = <Item, fields: DeepKeys<Item>>(item: Item, seed: Integer): Integer => {
+	mutable total = 0
+	@for key in fields {
+		let outer = start pass(item[key], Point { x = seed, y = 2 })
+		let inner = await outer
+		let noise = [1, 2, 3, 4, 5, 6, 7, 8]
+		total += (await inner catch _error => -1) + noise.length
+	}
+	total
+}
+
+console.log("{await each<Pair, { a, b }>(Pair { a = 1, b = 2 }, 40)}")
+-- prints: pass 40 2
+-- prints: pass 40 2
+-- prints: 100

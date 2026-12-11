@@ -61,6 +61,7 @@ cli/tests/programs/reduce-generic-accumulator.foreign.fa: runtime: a generic `re
 cli/tests/programs/special-names.fa: target limit: std.json requires libc (AN004); build for native
 cli/tests/programs/started-wider-object.fa: line 18: a started call changing a copy of its argument (a wider object or a columnar element) is not supported by the native backend yet
 # native-static-arguments: nobody owns a computed value lent to a task its callee may hand back (design/todo.md §1)
+cli/tests/programs/started-computed-argument-key-loop.fa: line 18: a computed value given to a started call of a function that may hand back a task (declare it first and give the task its name) is not supported by the native backend yet
 cli/tests/programs/started-computed-argument-loop.fa: line 13: a computed value given to a started call of a function that may hand back a task (declare it first and give the task its name) is not supported by the native backend yet
 cli/tests/programs/started-computed-argument-record.fa: line 13: a computed value given to a started call of a function that may hand back a task (declare it first and give the task its name) is not supported by the native backend yet
 cli/tests/programs/tuples-ranges-patterns.fa: floats (`snprintf` of the C library) on the freestanding target is not supported by the native backend yet

@@ -1764,7 +1764,8 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 			if ret == Repr::Never && !throws {
 				self.runtime.add_attributes(value, &["noreturn"]);
 			}
-			let facts = &self.analysis.result_borrows;
+			// the file's analysis: a key body's (`@for`) is a copy taken before the fact
+			let facts = &self.session.analysis(self.file).result_borrows;
 			let result_borrows = (!is_lambda).then(|| {
 				(info.params.iter())
 					.map(|param| facts.contains_key(&param.symbol))

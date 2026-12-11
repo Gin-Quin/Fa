@@ -2807,6 +2807,11 @@ console.log(items, stable, words, maybe)
 				include_str!("../../cli/tests/programs/started-computed-argument-loop.fa"),
 				"test.fa:13:25",
 			),
+			(
+				"key-loop",
+				include_str!("../../cli/tests/programs/started-computed-argument-key-loop.fa"),
+				"test.fa:18:37",
+			),
 		] {
 			let message = full_ir(&format!("started-computed-{name}"), source)
 				.expect_err("refused")

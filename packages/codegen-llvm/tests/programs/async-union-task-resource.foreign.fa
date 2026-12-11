@@ -1,5 +1,6 @@
--- a task given to a parameter whose union also holds a resource (which the
--- callee borrows): awaited through the union, by a started and an awaited call
+-- a task given to a parameter whose union also holds a resource: awaited
+-- through the union, by a started and an awaited call, or dropped unread
+-- (cancelled); a local resource given to it moves in, destroyed once
 -- (JavaScript takes the task for the resource: design/todo.md §1, "On
 -- JavaScript, a task in a union that also holds a resource")
 type Resource = {
@@ -21,6 +22,14 @@ async function either = (label: String, value: Resource | Task<Integer> | Intege
 		console.log(label, "task", result)
 	}
 }
+async function traced = (value: Integer): Integer => {
+	await Task.yield()
+	console.log("computed", value)
+	value * 2
+}
+async function read = (value: Task<Integer> | Resource): Integer =>
+	if value is Resource { value.value } else { await value catch _error => -1 }
+async function ignore = (_value: Task<Integer> | Resource): Void => console.log("ignored")
 async function begin = (): Void => {
 	let task = start compute(12)
 	start either("local", task)
@@ -28,6 +37,11 @@ async function begin = (): Void => {
 	start either("nested", start compute(14))
 	await either("resource", Resource { value = 1 })
 	for _ in 0..4 { await Task.yield() }
+	let local = Resource { value = 2 }
+	console.log("local resource", await read(local))
+	await ignore(start traced(3))
+	for _ in 0..4 { await Task.yield() }
+	console.log("awaited", await read(start traced(4)))
 }
 await begin()
 console.log("end")
@@ -37,4 +51,9 @@ console.log("end")
 -- prints: resource resource 1
 -- prints: drop 1
 -- prints: nested task 28
+-- prints: drop 2
+-- prints: local resource 2
+-- prints: ignored
+-- prints: computed 4
+-- prints: awaited 8
 -- prints: end

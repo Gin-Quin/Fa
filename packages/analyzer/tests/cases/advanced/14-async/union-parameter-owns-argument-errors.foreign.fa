@@ -1,0 +1,33 @@
+-- file: main.foreign.fa
+-- design/decisions.md, "An argument is stored into a parameter its callee
+-- owns": a resource given to a parameter whose type also holds a task moves
+-- into it, as into a `let` of the parameter's type
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+}
+async function last = (value: Task<Integer> | Resource): Integer =>
+	if value is Resource { value.value } else { await value catch _error => -1 }
+-- its place gives it up: a later use is refused
+async function usedAfter = (): Void => {
+	let kept = Resource { value = 1 }
+	console.log(await last(kept))
+	console.log(kept.value)                            -- error: MEM002
+}
+-- a source that can't give it up
+async function borrowed = (resource: Resource): Integer =>
+	await last(resource)                               -- error: MEM002
+async function looped = (resources: Array<Resource>): Void => {
+	for resource in resources {
+		console.log(await last(resource))              -- error: MEM002
+	}
+}
+async function item = (resources: Array<Resource>): Integer throws IndexError =>
+	await last(try resources[0])                       -- error: MEM002
+-- its last use gives it
+async function lastUse = (): Integer => {
+	let kept = Resource { value = 2 }
+	console.log(kept.value)
+	await last(kept)
+}
+console.log(await lastUse())

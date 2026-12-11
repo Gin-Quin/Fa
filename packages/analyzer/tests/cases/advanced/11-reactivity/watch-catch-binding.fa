@@ -1,0 +1,33 @@
+-- A watch block in a catch handler reads the error (declared by the catch node,
+-- around the handler).
+type Failure = Errors { First, Second }
+
+function fail = (second: Boolean): Integer throws Failure =>
+	if second { throw Failure.Second } else { throw Failure.First }
+
+async function exercise = (): Void => {
+	state tick = 0
+	for second in [false, true] {
+		let value = fail(second) catch error => {
+			watch {
+				let name = when error is {
+					Failure.First => "first"
+					Failure.Second => "second"
+				}
+				console.log("caught {name} tick {tick}")
+			}
+			tick += 1
+			await Task.yield()
+			0
+		}
+		console.log("value {value}")
+	}
+}
+
+await exercise()
+-- prints: caught first tick 0
+-- prints: caught first tick 1
+-- prints: value 0
+-- prints: caught second tick 1
+-- prints: caught second tick 2
+-- prints: value 0

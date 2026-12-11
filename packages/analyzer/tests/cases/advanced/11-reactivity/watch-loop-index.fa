@@ -1,0 +1,30 @@
+-- A `watch` block made in a walk reads the walk's index (declared by the loop,
+-- around the block): its own iteration's index, with the element, in a nested
+-- loop, and when it runs again within its iteration.
+async function exercise = (): Void => {
+	state tick = 0
+	let rounds = ["first", "second"]
+	for round, index in rounds {
+		watch { console.log("watched {round} {index} tick {tick}") }
+		await Task.yield()
+		tick += 1
+		await Task.yield()
+	}
+	for outer in 0..2 {
+		for _round, index in rounds {
+			watch { console.log("nested {outer} {index}") }
+		}
+	}
+	console.log("end {tick}")
+}
+
+await exercise()
+-- prints: watched first 0 tick 0
+-- prints: watched first 0 tick 1
+-- prints: watched second 1 tick 1
+-- prints: watched second 1 tick 2
+-- prints: nested 0 0
+-- prints: nested 0 1
+-- prints: nested 1 0
+-- prints: nested 1 1
+-- prints: end 2

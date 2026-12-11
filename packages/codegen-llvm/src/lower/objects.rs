@@ -160,11 +160,6 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		Ok(Some((member, self.repr_of(member, node)?)))
 	}
 
-	/// Whether a value of representation `from` is a value of `to`.
-	fn is_repr(&self, from: Repr, to: Repr) -> bool {
-		from == to || self.same_layout(from, to)
-	}
-
 	/// The type a value of this representation is boxed as when the union
 	/// item isn't known (a store into a union without a recorded coercion);
 	/// the static type of its node, if any, tells `Int64` from `Integer`.
@@ -267,7 +262,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		if let Some((member, repr)) = self.union_member(node)? {
 			// moved or copied, then converted to the member's representation
 			let data = self.owned_as(value, repr, Some(NodeId::new(node)))?;
-			if !self.is_repr(data.repr, repr) {
+			if data.repr != repr && !self.same_layout(data.repr, repr) {
 				return Err(self.unsupported(node, "storing this value in a union"));
 			}
 			let pointer = self.allocate_for(self.box_type(Some(data.repr)).into())?;
@@ -311,12 +306,11 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			return Ok(None);
 		}
 		let ty = match self.union_member(node)? {
-			Some((member, repr)) if self.is_repr(value.repr, repr) => member,
-			Some(_) => return Ok(None),
-			None => match self.canonical_type(value.repr, Some(node)) {
-				Some(ty) => ty,
-				None => return Ok(None),
-			},
+			Some((member, repr)) => (value.repr == repr).then_some(member),
+			None => self.canonical_type(value.repr, Some(node)),
+		};
+		let Some(ty) = ty else {
+			return Ok(None);
 		};
 		let pointer = self.alloca_type(self.box_type(Some(value.repr)).into(), "lent")?;
 		self.fill_box(pointer, ty, value)?;
@@ -797,7 +791,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		tagged: IntValue<'ctx>,
 	) -> Result<IntValue<'ctx>, Error> {
 		let shared = self.shared_type(self.concrete_type(item));
-		if self.tag_type(shared) == shared || self.is_fields(shared) {
+		if self.tag_type(shared) == shared {
 			return Ok(tagged);
 		}
 		let check = self.append_block("is_item");

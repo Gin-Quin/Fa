@@ -1,0 +1,7 @@
+export type = {
+	count: Integer
+	function add = (self, amount: Integer): Integer mutates self => {
+		self.count += amount
+		self.count
+	}
+}

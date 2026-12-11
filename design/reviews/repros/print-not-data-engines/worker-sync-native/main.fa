@@ -1,0 +1,10 @@
+-- refused: CONC010
+-- (on Bun and web; it runs natively with `fa run --target=native`)
+-- a worker handle inside a printed value, in a synchronous program
+function describe = <Item>(item: Item): String => "value {item}"
+
+mutable counter = Counter { count = 0 }
+console.log(counter.add(5)) -- prints: 5
+console.log(describe(counter)) -- prints: value <Worker>
+console.log((1, counter)) -- prints: (1, <Worker>)
+counter.stop()

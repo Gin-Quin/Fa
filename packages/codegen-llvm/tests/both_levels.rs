@@ -35,6 +35,8 @@ fn fixtures_print_the_same_at_both_levels() {
 		"../cli/tests/programs/iterator-chain-drops.foreign.fa",
 		"../cli/tests/programs/map-failure-drops.foreign.fa",
 		"../cli/tests/programs/temporary-loop-results.foreign.fa",
+		// values that are not data inside printed values: constant markers
+		"../cli/tests/programs/print-not-data.foreign.fa",
 		// generic instances over a resource and a task
 		"../cli/tests/programs/unique-items-generic-instances.foreign.fa",
 		// items a built-in lends to its callback, and borrowed arguments converted

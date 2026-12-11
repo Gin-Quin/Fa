@@ -1361,8 +1361,22 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				self.append_aggregate(view, node)?;
 				self.end_scope(mark, None)
 			}
-			Repr::Row(_) | Repr::Watch | Repr::Task(_) => {
-				Err(self.unsupported(node.index(), "printing this value"))
+			Repr::Row(_) => Err(self.unsupported(node.index(), "printing this value")),
+			// a value that is not data: its type's name, reading nothing of it
+			Repr::Function(_) | Repr::Pointer | Repr::Sync(_) | Repr::Watch | Repr::Task(_) => {
+				let name = match value.repr {
+					Repr::Function(_) => "function",
+					Repr::Pointer => "Pointer",
+					Repr::Sync(ty) => self
+						.sync_kind(ty)
+						.expect("a type of `std.concurrency`")
+						.0
+						.name(),
+					Repr::Watch => "Subscription",
+					_ => "Task",
+				};
+				let marker = self.string_constant(&format!("<{name}>"));
+				self.append_value(marker, node)
 			}
 			Repr::Link(_) | Repr::Links(_) => {
 				Err(self.unsupported(node.index(), "printing a relation side"))
@@ -1372,9 +1386,6 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				self.append_value(none, node)
 			}
 			Repr::Optional(_) => self.append_optional(value, node, false),
-			Repr::Function(_) => Err(self.unsupported(node.index(), "printing a function")),
-			Repr::Pointer => Err(self.unsupported(node.index(), "printing a pointer")),
-			Repr::Sync(_) => Err(self.unsupported(node.index(), "printing a thread-safe value")),
 			Repr::Range => self.append_range(value, node),
 			Repr::Rec(target) => {
 				let unfolded = self.unfold_rec(value, target, node.index())?;

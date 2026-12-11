@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
 import { FaHashMap, FaRange, FaSet } from "./collections.js";
+import { FaAtomic, FaChannel, FaGuard, FaMutex } from "./concurrency.js";
 import { ArithmeticError, DivisionByZero, FaError, IndexError, ParseError } from "./errors.js";
 import { faFloat32ToString, faPercentageToString } from "./floats.js";
 import {
@@ -20,6 +21,7 @@ import {
 	faFormatTuple,
 	faQuote,
 } from "./format.js";
+import { FaTask } from "./tasks.js";
 
 describe("top level (values brief 2.8, D-5)", () => {
 	test("deep recursive values use bounded stack space", () => {
@@ -228,5 +230,23 @@ describe("errors (T-ERR-8, types brief D50)", () => {
 		}
 		expect(String(new Many(["a", "b"]))).toBe('FormError.Many { fields = ["a", "b"] }');
 		expect(faFormat([new Many([])])).toBe("[FormError.Many { fields = [] }]");
+	});
+});
+
+describe("values that are not data (decisions.md, Only data has a text)", () => {
+	test("print their type's name without reading them", () => {
+		const mutex = new FaMutex({ value: 1 });
+		const values = [
+			new FaTask(null),
+			new FaChannel(1),
+			mutex,
+			new FaGuard(mutex),
+			new FaAtomic(1),
+			new FaAtomic(false),
+			() => 1,
+		];
+		expect(faFormat({ values })).toBe(
+			"{ values = [<Task>, <Channel>, <Mutex>, <Guard>, <AtomicInteger>, <AtomicBoolean>, <function>] }",
+		);
 	});
 });

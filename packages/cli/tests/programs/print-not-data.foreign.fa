@@ -1,0 +1,73 @@
+-- design/decisions.md, "Only data has a text": inside a printed value, a
+-- function, a task and a built-in owner or handle print as the name of their
+-- type in angle brackets, a constant that reads nothing of the value (no
+-- wait for a task, no state), the same on every engine; a resource's
+-- `destroy` is a method, not a field: it doesn't print
+use { AtomicInteger, AtomicBoolean, Mutex, Channel } = std.concurrency
+use { sleep } = std.time
+
+type Handler = { name: String, run: (Integer) => Integer }
+let handler = Handler { name = "double", run = (value) => value * 2 }
+console.log(handler)
+-- prints: { name = "double", run = <function> }
+
+-- an error member whose data holds a mutex (native refused to build any
+-- program declaring one)
+type Failure = Errors {
+	Locked = { lock: Mutex<Integer> }
+	Missing
+}
+function fail = (missing: Boolean): Integer throws Failure => {
+	if missing { throw Failure.Missing }
+	throw Failure.Locked { lock = Mutex<Integer> { value = 1 } }
+}
+function report = (missing: Boolean): String => "{fail(missing)}" catch error => "{error}"
+console.log(report(false))
+-- prints: Failure.Locked { lock = <Mutex> }
+
+type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+
+async function work = (value: Integer): Integer => {
+	await sleep(10)
+	value
+}
+
+function describe = <Item>(item: Item): String => "value {item}"
+
+type Pending = { name: String, task: Task<Integer>? }
+
+type Shared = {
+	queue: Channel<Integer>
+	lock: Mutex<Integer>
+	count: AtomicInteger
+	ready: AtomicBoolean
+}
+
+async function main = () => {
+	let resource = Resource { value = 1 }
+	console.log(resource)
+	mutable tasks = [start work(1), start work(2)]
+	console.log(tasks)
+	console.log(describe(start work(3)))
+	mutable pending = Pending { name = "first", task = none }
+	console.log(pending)
+	pending.task = start work(4)
+	console.log(pending)
+	let shared = Shared {
+		queue = Channel<Integer> { capacity = 1 }
+		lock = Mutex<Integer> { value = 0 }
+		count = AtomicInteger { value = 0 }
+		ready = AtomicBoolean { value = false }
+	}
+	console.log(shared)
+	console.log(await tasks.take(0) catch _ => 0, await tasks.take(0) catch _ => 0)
+}
+await main()
+-- prints: { value = 1 }
+-- prints: [<Task>, <Task>]
+-- prints: value <Task>
+-- prints: { name = "first", task = none }
+-- prints: { name = "first", task = <Task> }
+-- prints: { queue = <Channel>, lock = <Mutex>, count = <AtomicInteger>, ready = <AtomicBoolean> }
+-- prints: 1 2
+-- prints: drop 1

@@ -1,0 +1,12 @@
+-- refused: CONC018
+-- a `start do` providing its own requirement, returned from its function (Exit::Function, base behaviour)
+type Logger = { value: Integer }
+async function announce = (): Integer requires logger: Logger => logger.value
+function make = (): Task<Integer> => start do {
+	provide Logger = Logger { value = 7 }
+	await announce()
+}
+async function main = (): Void => {
+	console.log("got", await make() catch _ => 0)
+}
+await main()

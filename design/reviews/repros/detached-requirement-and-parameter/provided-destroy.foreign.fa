@@ -1,0 +1,12 @@
+-- claim: Bun prints value 7, end; native value 7, drop 7, end (the provided value's destroy)
+type Logger = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+}
+function show = (): Void requires logger: Logger => console.log("value", logger.value)
+function begin = (): Void => {
+	provide Logger = Logger { value = 7 }
+	show()
+}
+begin()
+console.log("end")

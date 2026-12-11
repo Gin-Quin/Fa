@@ -1,0 +1,25 @@
+-- refused: CONC018
+-- a kept `start do` that provides its own requirement, given to a parameter kept anywhere
+use { Channel } = std.concurrency
+type Logger = { value: Integer }
+async function announce = (): Integer requires logger: Logger => logger.value
+function push = (channel: Channel<Task<Integer>>, task: Task<Integer>) => channel.trySend(task)
+async function relay = (task: Task<Integer>): Integer => await task catch _ => 0 - 1
+async function forward = (task: Task<Integer>): Void => {
+	start relay(task)
+}
+async function run = (channel: Channel<Task<Integer>>): Void => {
+	push(channel, start do {
+		provide Logger = Logger { value = 7 }
+		await announce()
+	})
+	await forward(start do {
+		provide Logger = Logger { value = 8 }
+		await announce()
+	})
+}
+async function main = (): Void => {
+	mutable channel = Channel<Task<Integer>> { capacity = 4 }
+	await run(channel)
+}
+await main()

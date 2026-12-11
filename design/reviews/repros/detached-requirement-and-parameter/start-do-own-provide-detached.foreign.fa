@@ -1,0 +1,12 @@
+-- refused: CONC017
+-- a kept `start do` providing its own requirement, moved into a detached start
+type Logger = { value: Integer }
+async function announce = (): Integer requires logger: Logger => logger.value
+async function relay = (task: Task<Integer>): Integer => await task catch _ => 0 - 1
+async function run = (): Void => {
+	start relay(start do {
+		provide Logger = Logger { value = 7 }
+		await announce()
+	})
+}
+await run()

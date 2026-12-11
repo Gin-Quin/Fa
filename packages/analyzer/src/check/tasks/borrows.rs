@@ -56,16 +56,27 @@ impl Walker<'_> {
 		// kept one reads a named one through its name)
 		let owned = self.owned_arguments(call);
 		let mut borrow = Borrow::default();
-		let tasks = (self.tasks_from(owned.clone(), Vec::new()).into_iter())
-			.filter(|&start| detached || owned.iter().any(|&value| self.within(start, value)));
-		for inner in tasks.filter_map(|start| self.tasks.borrows.get(&start)) {
+		let tasks: Vec<NodeId> = (self.tasks_from(owned.clone(), Vec::new()).into_iter())
+			.filter(|&start| detached || owned.iter().any(|&value| self.within(start, value)))
+			.collect();
+		for inner in tasks
+			.iter()
+			.filter_map(|start| self.tasks.borrows.get(start))
+		{
 			borrow.reads.extend(&inner.reads);
 			borrow.writes.extend(&inner.writes);
 			borrow.copied.extend(&inner.copied);
 			borrow.cycle.extend(&inner.cycle);
 			borrow.provided |= inner.provided;
+			borrow.required |= inner.required;
 		}
 		if detached {
+			// a task parameter it owns outlives its function's call (`keeping_arguments`)
+			let parameters = self
+				.task_parameters()
+				.filter(|(node, _)| tasks.contains(node));
+			let parameters: Vec<SymbolId> = parameters.map(|(_, symbol)| symbol).collect();
+			self.task_keeping_parameters.extend(parameters);
 			// it can't carry them (a copied number is its own, a module-level
 			// value outlives it), nor a requirement provided here
 			let borrowed = (borrow.reads.iter())
@@ -87,7 +98,7 @@ impl Walker<'_> {
 				self.snapshot_closure(lambda.unwrap_or(closure), n);
 			}
 			self.check_detached_captures(n, &captures, &|_| true);
-			if required || borrow.provided {
+			if required || borrow.required {
 				self.report_detached_use(n, "a requirement".to_string(), GIVE_OWNED_VALUES);
 			}
 			// it owns values, never the starter's places (decisions.md)
@@ -132,6 +143,7 @@ impl Walker<'_> {
 		borrow.reads.extend(self.task_reads(&captures));
 		borrow.writes.extend(writes);
 		borrow.provided |= provided;
+		borrow.required |= required;
 		self.check_handed_back_temporaries(n, call);
 		let lent = self.tasks.lent.len();
 		let arguments = self.borrowed_arguments(call);
@@ -892,6 +904,7 @@ impl Walker<'_> {
 				reads,
 				writes,
 				provided,
+				required: provided,
 				..Borrow::default()
 			},
 		);
@@ -1615,7 +1628,9 @@ impl Walker<'_> {
 					)
 				}))
 				.collect();
-			let provided = borrow.provided;
+			// a requirement: one provided here leaving the function, or any kept anywhere
+			let kept = borrow.required && exit == Exit::Kept;
+			let required = kept || (borrow.provided && exit == Exit::Function);
 			let mut dying: Vec<(SymbolId, Option<CycleParameter>)> = Vec::new();
 			for (place, used, condition) in used {
 				let Some(symbol) = self.place_symbol(place) else {
@@ -1648,9 +1663,13 @@ impl Walker<'_> {
 					dying.push((symbol, condition));
 				}
 			}
-			if dying.is_empty() && provided && exit == Exit::Function {
+			if dying.is_empty() && required {
+				let (what, destroyed) = match kept {
+					true => ("a", "while what the task is given to may keep it anywhere"),
+					false => ("a provided", "when the function returns"),
+				};
 				let message = format!(
-					"this task outlives a value it uses: a provided requirement, destroyed when the function returns; {OWNED_TASK_VALUES}"
+					"this task outlives a value it uses: {what} requirement, destroyed {destroyed}; {OWNED_TASK_VALUES}"
 				);
 				self.refuse_escape(start, start, message, None);
 			}
@@ -1831,6 +1850,9 @@ pub(crate) struct Borrow {
 	writes: Vec<PlaceId>,
 	/// It gets a requirement from a `provide` of the code around it.
 	provided: bool,
+	/// Its started call, or a task it owns, uses a requirement (provided or
+	/// its function's own): a detached task can't own it (`CONC017`).
+	required: bool,
 	/// The places of its loaded arguments (numbers…), copied when it
 	/// starts: read until it ends, but they can't die before it.
 	copied: Vec<PlaceId>,

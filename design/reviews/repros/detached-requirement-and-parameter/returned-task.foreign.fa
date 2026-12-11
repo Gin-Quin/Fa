@@ -1,0 +1,21 @@
+-- claim: a task over a requirement returned by a call and moved into a detached start is accepted; natively it reads the provided value after its destroy
+type Logger = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+}
+async function announce = (): Integer requires logger: Logger => {
+	await Task.yield()
+	console.log("read", logger.value)
+	1
+}
+async function relay = (task: Task<Integer>): Integer => await task catch _ => 0 - 1
+function make = (): Task<Integer> requires logger: Logger => start announce()
+async function own = (): Void requires logger: Logger => {
+	start relay(make())
+}
+async function begin = (): Void => {
+	provide Logger = Logger { value = 7 }
+	await own()
+}
+await begin()
+console.log("began")

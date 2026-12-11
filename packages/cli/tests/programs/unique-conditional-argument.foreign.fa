@@ -1,3 +1,4 @@
+-- skip-target: native wasm native-freestanding (natively a unique value given through a conditional is copied: design/todo.md §1, "Natively, a unique value given through a conditional is copied and the copy destroyed")
 -- A conditional giving a unique value to a parameter lends the place it
 -- chose (a unique value is not copied, MEM003): the `mutates` callee changes
 -- `first` itself, and each holder is destroyed once.

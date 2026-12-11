@@ -33,7 +33,7 @@
 //!   live until the end of the program (`fa_reactive_release`).
 
 use fa_analyzer::analysis::{Argument, ReactivePlace, ReactiveRoot, ReactiveStep};
-use fa_analyzer::ids::{NodeId, SymbolId};
+use fa_analyzer::ids::{NodeId, SigId, SymbolId};
 use fa_analyzer::lower::copies::is_mutated_param;
 use fa_analyzer::symbols::{Resolution, SymbolKind};
 use fa_analyzer::syntax::View;
@@ -744,8 +744,14 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	/// place that has one (the slots of the others stay null), and for a
 	/// variadic parameter a list source whose child i is the i-th value's
 	/// (a lone spread: its own). A place with a source reaches a function
-	/// that receives (`receives`).
-	pub(crate) fn pass_argument_sources(&mut self, call: NodeId) -> Result<(), Error> {
+	/// that receives (`receives`); its object's source is made outside an
+	/// observer only for a parameter the callee mutates (`sig`; a read-only
+	/// one is a copy for the callee's observers).
+	pub(crate) fn pass_argument_sources(
+		&mut self,
+		call: NodeId,
+		sig: Option<SigId>,
+	) -> Result<(), Error> {
 		// a detached task's arguments are copies, which have no dependents
 		let Some(mut places) = self.analysis.reactive_args.get(&call).cloned() else {
 			return Ok(());
@@ -772,9 +778,13 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			places.truncate(end);
 		}
 		let mut sources = Vec::new();
-		for place in &places {
+		let variadic = list.map_or(usize::MAX, |(at, _)| at);
+		for (at, place) in places.iter().enumerate() {
+			let given = sig.is_none_or(|sig| {
+				(self.types()).param_mutated(self.types().sig(sig), at.min(variadic))
+			});
 			sources.push(match place {
-				Some(place) => self.place_source(place, true)?,
+				Some(place) => self.place_source(place, given)?,
 				None => None,
 			});
 		}

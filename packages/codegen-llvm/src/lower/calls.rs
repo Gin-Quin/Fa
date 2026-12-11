@@ -568,7 +568,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			arguments.insert(usize::from(function.lambda) + 1, bytes.into());
 		}
 		// the sources of the reactive places given (D24), right before the call
-		self.pass_argument_sources(node)?;
+		self.pass_argument_sources(node, sig)?;
 		self.invalidate_named_map_probes(&function, node, info)?;
 		// an awaited or started call: its async instance (tasks.rs)
 		let raw = match self.task_call(node, &function, &arguments, &owned_arguments)? {

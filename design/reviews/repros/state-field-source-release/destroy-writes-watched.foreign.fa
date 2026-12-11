@@ -1,0 +1,13 @@
+-- A module value's `destroy` writes a `state` field a module `watch` reads
+type Counter = { state count: Integer }
+type Handle = {
+	id: Integer
+	function destroy = (self) mutates counter => {
+		counter.count = counter.count + 10
+		console.log("destroy wrote {counter.count}")
+	}
+}
+mutable counter = Counter { count = 1 }
+watch { console.log("count {counter.count}") }
+mutable handle = Handle { id = 1 }
+console.log("end {handle.id}")

@@ -1233,7 +1233,8 @@ impl Walker<'_> {
 		// compared on its declared parameters, where its body reads them
 		if let (TypeKind::Function(given), TypeKind::Function(expected)) =
 			(self.s.types.kind(actual), self.s.types.kind(target))
-			&& let Some(hint) = self.owner_hint(self.s.types.sig(given), self.s.types.sig(expected))
+			&& let Some(hint) =
+				self.owner_hint(self.s.types.sig(given), self.s.types.sig(expected), false)
 		{
 			let message = format!(
 				"a `{}` is not accepted where a `{}` is expected: {hint}",

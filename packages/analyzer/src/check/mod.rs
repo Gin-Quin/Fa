@@ -1532,7 +1532,7 @@ impl Walker<'_> {
 					(self.s.types.kind(actual), self.s.types.kind(target))
 				{
 					let (actual, target) = (self.s.types.sig(actual), self.s.types.sig(target));
-					if let Some(hint) = self.owner_hint(actual, target) {
+					if let Some(hint) = self.owner_hint(actual, target, true) {
 						message.push_str(&format!(": {hint}"));
 					}
 					if actual.reference != target.reference {
@@ -1551,20 +1551,26 @@ impl Walker<'_> {
 
 	/// Why a function can't be given as a value of a function type whose
 	/// parameter disagrees with its own on who owns the argument
-	/// (`TypeStore::owns`), by which side owns it.
+	/// (`TypeStore::owns`), by which side owns it; with `related`, only for
+	/// parameters whose types relate (else ownership isn't why).
 	pub(super) fn owner_hint(
-		&self,
+		&mut self,
 		actual: crate::types::FnSig,
 		target: crate::types::FnSig,
+		related: bool,
 	) -> Option<&'static str> {
-		let types = &self.s.types;
-		let (actual, _) = (types.params(actual.params).iter())
-			.zip(types.params(target.params))
-			.find(|&(&actual, &expected)| types.owns(actual) != types.owns(expected))?;
-		Some(if types.owns(*actual) {
+		let types = &mut self.s.types;
+		let pairs: Vec<_> = (types.params(actual.params).iter().copied())
+			.zip(types.params(target.params).iter().copied())
+			.collect();
+		let (actual, _) = pairs.into_iter().find(|&(actual, expected)| {
+			types.owns(actual) != types.owns(expected)
+				&& (!related || types.assignable(expected.ty, actual.ty, Mode::Read).is_ok())
+		})?;
+		Some(if types.owns(actual) {
 			"this function owns its parameter, but the item is only lent to the callback; give a lambda that reads the item"
 		} else {
-			"this function borrows its parameter, but the expected type owns it: give a lambda that calls it, `(value) => function(value)`"
+			"this function borrows its parameter, but the expected type owns it: give a lambda that takes the argument and calls the function with it"
 		})
 	}
 

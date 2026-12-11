@@ -66,8 +66,8 @@ impl Walker<'_> {
 			borrow.provided |= inner.provided;
 		}
 		if detached {
-			// it can't carry them: a copied number is its own, a module-level
-			// value outlives it
+			// it can't carry them (a copied number is its own, a module-level
+			// value outlives it), nor a requirement provided here
 			let borrowed = (borrow.reads.iter())
 				.filter(|place| !borrow.copied.contains(place))
 				.chain(&borrow.writes)
@@ -76,13 +76,8 @@ impl Walker<'_> {
 					self.place_symbol(place)
 						.is_none_or(|root| !self.is_module_level(root))
 				});
-			let what = match borrowed {
-				Some(&place) => Some(format!("a task that borrows `{}`", self.place_text(place))),
-				None => borrow
-					.provided
-					.then(|| "a task that uses a requirement".to_string()),
-			};
-			if let Some(what) = what {
+			if let Some(&place) = borrowed {
+				let what = format!("a task that borrows `{}`", self.place_text(place));
 				self.report_detached_use(n, what, GIVE_OWNED_VALUES);
 			}
 			// they outlive the statement: they copy what they capture (A12),
@@ -92,7 +87,7 @@ impl Walker<'_> {
 				self.snapshot_closure(lambda.unwrap_or(closure), n);
 			}
 			self.check_detached_captures(n, &captures, &|_| true);
-			if required {
+			if required || borrow.provided {
 				self.report_detached_use(n, "a requirement".to_string(), GIVE_OWNED_VALUES);
 			}
 			// it owns values, never the starter's places (decisions.md)

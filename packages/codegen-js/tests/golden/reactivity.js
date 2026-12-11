@@ -10,7 +10,7 @@ function addAll(numbers, extra) {
 		numbers.push(value);
 	}
 }
-function addAll$r(numbers, extra, numbers$s, extra$s) {
+function addAll$r(numbers$s, extra$s, numbers, extra) {
 	for (const value of (faTrack(extra$s), extra)) {
 		faChanged(numbers.push(value), numbers$s?.length());
 	}
@@ -38,7 +38,7 @@ function main() {
 		values[0] = 10;
 		faNotify(values$s.index(0));
 	}
-	addAll$r(values, [4], values$s, null);
+	addAll$r(values$s, null, values, [4]);
 	let plain = [1];
 	addAll(plain, [2]);
 	let counter = { label: "clicks", count: 1 };

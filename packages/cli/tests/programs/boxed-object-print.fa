@@ -1,0 +1,42 @@
+-- An object prints its fields in declaration order wherever it is read
+-- from: a union box, an optional, a local, a named union member's data.
+type Permissions = Fields { read, write }
+type Point = { x: Integer, label: String }
+type Inner = { weight: Int8, tag: String }
+type Record = { small: Int8, name: String, count: Integer, inner: Inner }
+type Shape = Union {
+	Plain = Integer
+	Boxed = Record
+}
+
+function point = (step: Integer): Permissions | Point => if step == 0 { Permissions.read } else {
+	Point { x = step, label = "label" }
+}
+
+function build = (step: Integer): Record => Record {
+	small = 3
+	name = "name {step}"
+	count = step
+	inner = Inner { weight = 2, tag = "tag" }
+}
+
+function pick = (step: Integer): Permissions | Record => if step == 0 { Permissions.read } else {
+	build(step)
+}
+
+function maybe = (step: Integer): Record? => if step == 0 { none } else { build(step) }
+
+console.log(point(1)) -- prints: { x = 1, label = "label" }
+console.log(pick(1))  -- prints: { small = 3, name = "name 1", count = 1, inner = { weight = 2, tag = "tag" } }
+console.log(maybe(2)) -- prints: { small = 3, name = "name 2", count = 2, inner = { weight = 2, tag = "tag" } }
+let plain = build(3)
+console.log(plain) -- prints: { small = 3, name = "name 3", count = 3, inner = { weight = 2, tag = "tag" } }
+console.log(Shape.Boxed {
+	small = 4
+	name = "boxed"
+	count = 4
+	inner = Inner { weight = 1, tag = "member" }
+})
+-- prints: Shape.Boxed { small = 4, name = "boxed", count = 4, inner = { weight = 1, tag = "member" } }
+console.log([pick(5)])   -- prints: [{ small = 3, name = "name 5", count = 5, inner = { weight = 2, tag = "tag" } }]
+console.log("{pick(6)}") -- prints: { small = 3, name = "name 6", count = 6, inner = { weight = 2, tag = "tag" } }

@@ -1,4 +1,4 @@
--- refused: CONC018
+-- accepted since conc018-owned-temporary (2026-12-11): the parameter owns it
 -- a started call given a fresh task for a union parameter that owns it is
 -- refused as if it borrowed the temporary (`start read(start compute(5))`)
 async function compute = (value: Integer): Integer => {

@@ -1,4 +1,4 @@
--- refused: CONC018
+-- accepted since conc018-owned-temporary (2026-12-11): the parameter owns it
 -- a kept start given a temporary resource for a parameter its callee owns:
 -- the task owns it (as `let held: Task<Integer> | Resource = Resource {…}`
 -- then `start last(held)`, which runs)

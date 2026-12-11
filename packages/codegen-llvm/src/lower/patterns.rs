@@ -335,23 +335,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	pub(crate) fn when_expression(&mut self, node: NodeId) -> Result<Val<'ctx>, Error> {
 		let list = decision_list(self.tree, self.analysis, self.types(), node)
 			.map_err(|_| self.unsupported(node.index(), "this `when`"))?;
-		let repr = if self.type_of(node) == fa_analyzer::ids::TypeId::UNKNOWN {
-			// the analysis leaves a `when` printed by `console.log` without a
-			// type: the common representation of its arms
-			let mut common = Repr::Never;
-			for decision in &list.decisions {
-				let arm = self.node_repr(decision.value)?;
-				common = match (common, arm) {
-					(Repr::Never, arm) | (arm, Repr::Never) => arm,
-					(Repr::Int(a), Repr::Int(b)) => Repr::Int(a.common(b)),
-					(a, b) if a == b => a,
-					_ => return Err(self.unsupported(node.index(), "this `when`")),
-				};
-			}
-			common
-		} else {
-			self.node_repr(node)?
-		};
+		let repr = self.node_repr(node)?;
 		let slot = if repr.has_value() {
 			Some(match self.destination_for(node, repr) {
 				Some(slot) => slot,

@@ -545,7 +545,7 @@ impl Walker<'_> {
 			&& handler_ty != TypeId::VOID
 			&& handler_ty != TypeId::NEVER
 		{
-			let value = self.handler_value_node(handler);
+			let value = self.block_value_node(handler);
 			self.sink(value, handler_ty, expected);
 		}
 		self.body.scope = parent;
@@ -594,15 +594,7 @@ impl Walker<'_> {
 		});
 		// each side is stored as a member of the union it makes (`union_members`)
 		self.record_union_member(expression, left, ty);
-		self.record_union_member(self.handler_value_node(handler), handler_ty, ty);
+		self.record_union_member(self.block_value_node(handler), handler_ty, ty);
 		ty
-	}
-
-	/// The node giving a handler its value: the last statement of a block.
-	fn handler_value_node(&self, handler: NodeId) -> NodeId {
-		match syntax::view(&self.tree, handler) {
-			View::Block { statements } => statements.last().unwrap_or(handler),
-			_ => handler,
-		}
 	}
 }

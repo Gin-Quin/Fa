@@ -49,7 +49,7 @@ impl Walker<'_> {
 	// ── blocks ────────────────────────────────────────────────────────────
 
 	/// The node giving a block its value (its last statement), for sinks and messages.
-	fn block_value_node(&self, block: NodeId) -> NodeId {
+	pub(super) fn block_value_node(&self, block: NodeId) -> NodeId {
 		match syntax::view(&self.tree, block) {
 			View::Block { statements } => statements.last().unwrap_or(block),
 			_ => block,
@@ -201,6 +201,9 @@ impl Walker<'_> {
 			w.literal_condition_warning(condition, false);
 			w.branches_type(n, &types, expected)
 		});
+		// each side is stored as a member of the union it makes (`union_members`)
+		self.record_union_member(then_value, branches[0].3, ty);
+		self.record_union_member(else_value, branches[1].3, ty);
 		// the values of the `if`: the hull of its branches'
 		match (values.flatten(), self.s.types.interval_of(ty)) {
 			(Some(hull), Some(range)) => match hull.intersect(range) {

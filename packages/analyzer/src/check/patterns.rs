@@ -229,11 +229,7 @@ impl Walker<'_> {
 				if let Some(expected) = expected
 					&& ty != TypeId::NEVER
 				{
-					let value = match self.view(arm.value) {
-						View::Block { statements } => statements.last().unwrap_or(arm.value),
-						_ => arm.value,
-					};
-					self.sink(value, ty, expected);
+					self.sink(self.block_value_node(arm.value), ty, expected);
 				}
 			}
 			self.body.scope = parent;
@@ -261,13 +257,18 @@ impl Walker<'_> {
 			};
 		}
 		self.body.flow = exit;
-		self.memo(n, |w| {
+		let ty = self.memo(n, |w| {
 			w.check_when_exhaustive(n, covered_ty, &coverage.covered, coverage.has_else);
 			if statement {
 				return TypeId::VOID;
 			}
 			w.branches_type(n, &branches, expected)
-		})
+		});
+		// each side is stored as a member of the union it makes (`union_members`)
+		for &(arm, side) in &branches {
+			self.record_union_member(self.block_value_node(arm), side, ty);
+		}
+		ty
 	}
 
 	/// The type a pattern matches (type part of the pattern): a literal, a

@@ -1,0 +1,22 @@
+-- A conditional given to `console.log` (an `Unknown` parameter) is typed by its sides, as with a
+-- name (`design/reviews/repros/architect-locals/`): each side printed as the member it is.
+state count = 0
+let flag = count == 0
+console.log(Integer.parse("12") catch _ => "none", Integer.parse("x") catch _ => "none")
+console.log(if flag { 1 } else { "one" }, if flag { "one" } else { 1 })
+console.log(when count is { 3 => "three", else => 0 }, when count is { 0 => "zero", else => 0 })
+let big: Int64 = 9_007_199_254_740_993
+console.log(if flag { big } else { "small" }, Integer.parse("x") catch _ => big)
+function numbers = (text: String): Array<Integer> throws ParseError => [try Integer.parse(text)]
+let kept = numbers("x") catch _ => []
+console.log(kept, numbers("x") catch _ => [], numbers("4") catch _ => [])
+console.log(if kept.length == 0 { [] } else { kept })
+console.log(loop { break if flag { "loop" } else { 0 } })
+
+-- prints: 12 none
+-- prints: 1 one
+-- prints: 0 zero
+-- prints: 9007199254740993 9007199254740993
+-- prints: [] [] [4]
+-- prints: []
+-- prints: loop

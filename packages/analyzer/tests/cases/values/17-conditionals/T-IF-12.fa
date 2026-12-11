@@ -1,0 +1,8 @@
+-- brief: an expected `Unknown` is no expectation: a conditional given to `console.log` is typed by its sides, as with a name (`named-sides-refused.fa`)
+state count = 0
+let flag = count == 0
+console.log(Integer.parse("12") catch _ => 1.5)  -- error: E-IF-2
+console.log(if flag { 2 } else { 2.5 })          -- error: E-IF-2
+console.log(if flag { 50% } else { 0.5 })        -- error: E-IF-2
+console.log(Integer.parse("x") catch _ => 50%)   -- error: E-IF-2
+console.log(when count is { 3 => 1.5, else => 0 }) -- error: E-IF-2

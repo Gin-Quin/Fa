@@ -1,9 +1,27 @@
 -- design/decisions.md, "js-union-member-test": a union's drop tells its
 -- members apart with narrowing's test: a `Bytes` value is not the resource
--- (no `drop undefined`), nor is a task, which is cancelled
+-- (no `drop undefined`), nor is a task, which is cancelled; an object is
+-- told by its field's JavaScript property (`toString`, a private field)
 type Resource = {
 	value: Integer
 	function destroy = (self) => console.log("drop", self.value)
+}
+type Named = {
+	toString: Integer
+	function destroy = (self) => console.log("named", self.toString)
+}
+type Secret = {
+	#key: Integer
+	function destroy = (self) => console.log("secret", self.#key)
+	function make = (key: Integer): Secret => Secret { #key = key }
+}
+function pick = (flag: Boolean): Named | Resource => {
+	if flag { return Named { toString = 4 } }
+	Resource { value = 5 }
+}
+function choose = (flag: Boolean): Secret | Resource => {
+	if flag { return Secret.make(6) }
+	Resource { value = 7 }
 }
 async function noisy = (value: Integer): Integer => {
 	await Task.yield()
@@ -21,6 +39,15 @@ hold("gh".toUtf8())
 hold(start noisy(5))
 hold(Resource { value = 3 })
 for _ in 0..4 { await Task.yield() }
+mutable named = pick(false)
+named = pick(true)
+console.log("is Named", named is Named)
+named = pick(false)
+console.log("is Named", named is Named)
+mutable secret = choose(false)
+secret = choose(true)
+console.log("is Secret", secret is Secret)
+secret = choose(false)
 console.log("end")
 -- prints: taken
 -- prints: taken
@@ -30,4 +57,13 @@ console.log("end")
 -- prints: held
 -- prints: held
 -- prints: drop 3
+-- prints: drop 5
+-- prints: is Named true
+-- prints: named 4
+-- prints: is Named false
+-- prints: drop 7
+-- prints: is Secret true
+-- prints: secret 6
 -- prints: end
+-- prints: drop 7
+-- prints: drop 5

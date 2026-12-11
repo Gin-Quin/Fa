@@ -1448,7 +1448,7 @@ impl Generator<'_> {
 		destination_mutable: bool,
 	) -> Expr {
 		let ty = self.type_of(node);
-		if self.fcx.moving_replaced == Some(node) {
+		if self.fcx.moving_replaced == Some(node) || self.narrowing_copy_at(node).is_some() {
 			return value;
 		}
 		// A native bytes slice already owns its copy; do not copy it again.
@@ -1585,7 +1585,10 @@ impl Generator<'_> {
 			return value;
 		}
 		let ty = self.type_of(node);
-		if !self.is_composite(ty) || self.transfer(node, true) != Transfer::Copy {
+		if !self.is_composite(ty)
+			|| self.transfer(node, true) != Transfer::Copy
+			|| self.narrowing_copy_at(node).is_some()
+		{
 			return value;
 		}
 		if self

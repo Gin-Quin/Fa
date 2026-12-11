@@ -872,21 +872,7 @@ impl Generator<'_> {
 			let location = self.location(n);
 			value = self.range_check(value, target, repr, &location);
 		}
-		// a value stored as another object type (structural typing): a copy
-		// with the target's fields only (element by element for an array)
-		if source != target
-			&& matches!(
-				self.types.kind(target),
-				TypeKind::Object(_)
-					| TypeKind::Collection(
-						fa_analyzer::types::CollKind::Array
-							| fa_analyzer::types::CollKind::InlineArray
-							| fa_analyzer::types::CollKind::GrowingArray,
-						..
-					)
-			)
-			&& let Some(copy) = self.narrowing_copy(target)
-		{
+		if let Some(copy) = self.narrowing_copy_at(n) {
 			return js::call(&copy, &[value.text]);
 		}
 		let converted = self.convert_representation(n, value, source, target);
@@ -896,6 +882,28 @@ impl Generator<'_> {
 			return wrapped;
 		}
 		converted
+	}
+
+	/// The copy function of a value stored as another object type at its
+	/// sink (structural typing): the target's fields only (element by
+	/// element for an array). The copy is the stored value's own: it is not
+	/// copied again with the source's type.
+	pub(crate) fn narrowing_copy_at(&mut self, n: NodeId) -> Option<String> {
+		let target = self.analysis.coercion(n)?;
+		if self.type_of(n) == target
+			|| !matches!(
+				self.types.kind(target),
+				TypeKind::Object(_)
+					| TypeKind::Collection(
+						fa_analyzer::types::CollKind::Array
+							| fa_analyzer::types::CollKind::InlineArray
+							| fa_analyzer::types::CollKind::GrowingArray,
+						..
+					)
+			) {
+			return None;
+		}
+		self.narrowing_copy(target)
 	}
 
 	/// Whether an integer node needs an overflow check (checks on), or a

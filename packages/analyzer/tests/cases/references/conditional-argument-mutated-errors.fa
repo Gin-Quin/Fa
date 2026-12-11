@@ -3,9 +3,10 @@
 -- a literal or a place is `EF012` (the change would be lost), and it changes
 -- no place of the caller (no `EFF001`, `EFF007`); a call's result is not
 -- judged unless it is a reference. A member or an item of a conditional is
--- read from its value, judged the same. A conditional receiver of a method that changes it, built-in or
--- declared, is judged the same (design/decisions.md, "A conditional
--- argument is the call's own value, never a place")
+-- read from its value, judged the same. A conditional receiver of a
+-- method that changes it, built-in or declared, is judged the same
+-- (design/decisions.md, "A conditional argument is the call's own value,
+-- never a place")
 mutable local = ["a", "b"]
 mutable other = ["x"]
 let fixed = ["y"]

@@ -1,0 +1,14 @@
+-- An item assigned through a conditional target is accepted (the index twin
+-- of `conditional-value-everywhere/assigned-target.fa`)
+type Holder = {
+	name: String
+	function destroy = (self) => console.log("destroy {self.name}")
+}
+function make = (name: String): Holder => Holder { name }
+function run = (flag: Boolean) throws IndexError => {
+	mutable first = [make("a")]
+	mutable second = [make("b")]
+	try (if flag { first } else { second })[0] = make("z")
+	console.log("{first.length} {second.length}")
+}
+run(true) catch _ => console.log("caught")

@@ -792,3 +792,10 @@ Validated on `integrate/aw` (`8de7e894`) in the spare bench, the test steps unde
 - Decided by Fable: natively, a union holds a value as the member the analyzer sank it into (A13); the source of a variadic parameter is a list source the caller builds.
 
 Validated on `integrate/ax` (`62c7a6cd`) in the spare bench, the test steps under the lock: 1,684 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green (03:42 to 03:55; the runtime changed, so every native module compiled again).
+
+## 2026-12-11, night — Wave L: `integrate/ay` (two landings)
+
+- **On JavaScript, an enumeration member printed through a union prints its name** (js-union-enum-print): Bun printed its index (`2` for `Color.blue`); alone, in an interpolation, in a record field or an array of the union.
+- **Natively, a value enters a union as the member the analyzer sank it into** (native-union-member, A13 task 1, decided by Fable): `sink` records the member (`Analysis::union_member`), the backend converts the value to that member's representation and tags it with that member's tag, or refuses; `is` tests the tag, then the payload for a narrower member. The 21 skip lines "storing this value in a union" are gone (collections, enumeration members), and three wrong results of the trunk are fixed (a `Float32` returned as `Float | String` failing `is Float`, a literal boxed with two tags by two paths, `is Color.blue`).
+
+Validated on `integrate/ay` (`6f030ec9`) in the spare bench, the test steps under the lock: 1,684 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green (04:08 to 04:20).

@@ -290,12 +290,14 @@ impl<'s> Generator<'s> {
 	) -> Writer {
 		let saved_out = std::mem::replace(&mut self.out, Writer::at(indent));
 		let saved = std::mem::replace(&mut self.analysis, analysis);
+		let saved_moved = std::mem::take(&mut self.tasks.moved);
 		let saved_key = std::mem::replace(&mut self.direct_key, direct);
 		self.push_scope();
 		self.block_into(body, Dest::Discard);
 		self.pop_scope();
 		self.direct_key = saved_key;
 		self.analysis = saved;
+		self.tasks.moved = saved_moved;
 		std::mem::replace(&mut self.out, saved_out)
 	}
 

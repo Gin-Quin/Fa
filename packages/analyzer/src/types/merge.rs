@@ -174,6 +174,17 @@ impl Merger<'_> {
 				names.push((module, 0, name));
 			}
 		}
+		if let Some(&order) = self.view.orders.get(&local)
+			&& let Some(module) = self.module
+		{
+			let order = self.sym_list(order);
+			let module = self.module(module);
+			let mut late = self.late(&global);
+			let orders = late.orders.entry(global).or_default();
+			if !orders.iter().any(|(other, _, _)| *other == module) {
+				orders.push((module, 0, order));
+			}
+		}
 		if let Some(&(name, arguments)) = self.view.applications.get(&local)
 			&& let Some(module) = self.module
 		{
@@ -784,6 +795,56 @@ mod tests {
 			let expected_array = consumer.array(expected_item);
 			assert_eq!(consumer.kind(bound), TypeKind::Sync(kind, expected_array));
 		}
+	}
+
+	#[test]
+	fn a_declared_field_order_is_kept_through_merge_and_substitution() {
+		use crate::types::{Bindings, ParamInfo};
+
+		let global = GlobalStore::new();
+		let mut view = TypeStore::view(&global);
+		let module = view.module("library/pair");
+		let owner = view.decl_key(module, &["Pair"], 0);
+		let name = view.syms.intern("Item");
+		let parameter = view.add_param(ParamInfo {
+			owner,
+			index: 0,
+			name,
+			constraint: TypeId::UNKNOWN,
+			default: TypeId::UNSET,
+			value: false,
+		});
+		let item = view.intern(TypeKind::Param(parameter));
+		let fields = [
+			field(&mut view, "value", item),
+			field(&mut view, "alpha", TypeId::STRING),
+		];
+		let pair = view.object(&fields, None);
+		view.record_field_order(pair, &[fields[0].name, fields[1].name]);
+		let (pair, parameter) = {
+			let mut merger = view.merger(Some(module));
+			(merger.ty(pair), merger.param(parameter))
+		};
+		let mut consumer = TypeStore::view(&global);
+		let order = |store: &TypeStore, ty| -> Vec<String> {
+			store
+				.field_order(ty)
+				.expect("a declared order")
+				.iter()
+				.map(|&name| store.syms.resolve(name).to_string())
+				.collect()
+		};
+		assert_eq!(order(&consumer, pair), ["value", "alpha"]);
+		let instance = consumer.substitute(
+			pair,
+			&Bindings {
+				params: vec![parameter],
+				types: vec![TypeId::INTEGER],
+				..Default::default()
+			},
+		);
+		assert_ne!(instance, pair);
+		assert_eq!(order(&consumer, instance), ["value", "alpha"]);
 	}
 
 	#[test]

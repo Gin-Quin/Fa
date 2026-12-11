@@ -119,6 +119,8 @@ pub struct GlobalLate {
 	/// their declarations: a view shows the first one among the modules it
 	/// may read (deterministic whatever the order of the merges).
 	pub(crate) names: FxHashMap<TypeId, Vec<(ModuleId, u32, Sym)>>,
+	/// The declared field orders of object types, read as `names`.
+	pub(crate) orders: FxHashMap<TypeId, Vec<(ModuleId, u32, SymListId)>>,
 	/// The instances of named generic object types: the generic type's
 	/// name and the type arguments, with the module that made them (a view
 	/// reads the first among the modules it may read, as for `names`).
@@ -286,6 +288,8 @@ pub struct TypeStore {
 	/// The name an object type was first declared with in this view
 	/// (display only: the type stays structural).
 	pub(crate) names: FxHashMap<TypeId, Sym>,
+	/// The field order an object type was first declared with in this view.
+	pub(crate) orders: FxHashMap<TypeId, SymListId>,
 	/// The instances of named generic object types made in this view
 	/// (`Pair<Integer, String>`): the generic type's name and the type
 	/// arguments, so that a substitution of an instance names its result.
@@ -356,6 +360,7 @@ impl TypeStore {
 			spellings: ValueLayer::new(Arc::clone(&global.spellings)),
 			payloads: FxHashMap::default(),
 			names: FxHashMap::default(),
+			orders: FxHashMap::default(),
 			applications: FxHashMap::default(),
 			generic_nominals: FxHashMap::default(),
 			recs: RecordLayer::new(Arc::clone(&global.recs)),
@@ -1461,18 +1466,72 @@ impl TypeStore {
 			.map(|&(_, name, arguments)| (name, arguments))
 	}
 
+	/// Gives an object type the field order of its declaration (the first
+	/// declaration wins, as for `name_type`).
+	pub fn record_field_order(&mut self, ty: TypeId, names: &[Sym]) {
+		if matches!(self.kind(ty), TypeKind::Object(_)) {
+			let names = self.intern_sym_list(names);
+			self.orders.entry(ty).or_insert(names);
+		}
+	}
+
+	/// The declared field order of an object type, if any: read as
+	/// `type_name`.
+	pub fn field_order(&self, ty: TypeId) -> Option<&[Sym]> {
+		if let Some(&order) = self.orders.get(&ty) {
+			return Some(self.sym_list(order));
+		}
+		let order = self.first_visible(ty, |late| late.orders.get(&ty).map(Vec::as_slice))?;
+		Some(self.sym_list(order))
+	}
+
+	/// A hash of the declared field orders each module published, the same
+	/// whatever the order of the merges: native printing reads them, so a
+	/// cached object depends on them beyond its own sources.
+	pub fn field_order_hashes(&self) -> FxHashMap<ModuleId, u128> {
+		let mut hashes: FxHashMap<ModuleId, u128> = FxHashMap::default();
+		for shard in &self.global.late {
+			let late = shard
+				.read()
+				.unwrap_or_else(|poisoned| poisoned.into_inner());
+			for (&ty, orders) in &late.orders {
+				for &(module, _, order) in orders {
+					let mut hasher = StableHasher::new();
+					hasher.hash(self.stable_hash(ty));
+					for &name in self.sym_list(order) {
+						hasher.str(self.syms.resolve(name));
+					}
+					let hash = hashes.entry(module).or_default();
+					*hash = hash.wrapping_add(hasher.finish());
+				}
+			}
+		}
+		hashes
+	}
+
 	/// The declared name of an object type, if any: the one of this view,
 	/// else the first among the modules the view may read.
 	pub fn type_name(&self, ty: TypeId) -> Option<&str> {
 		if let Some(&name) = self.names.get(&ty) {
 			return Some(self.syms.resolve(name));
 		}
+		let name = self.first_visible(ty, |late| late.names.get(&ty).map(Vec::as_slice))?;
+		// global symbols live as long as the store
+		Some(self.syms.resolve(name))
+	}
+
+	/// The datum of a global type, among those `entries` reads from its
+	/// late-bound data, of the first module this view may read.
+	fn first_visible<T: Copy>(
+		&self,
+		ty: TypeId,
+		entries: impl FnOnce(&GlobalLate) -> Option<&[(ModuleId, u32, T)]>,
+	) -> Option<T> {
 		if is_local(ty.0) {
 			return None;
 		}
 		let late = self.global_late(&ty);
-		let names = late.names.get(&ty)?;
-		let (_, _, name) = names
+		entries(&late)?
 			.iter()
 			.filter(|(module, _, _)| {
 				self.visible
@@ -1481,9 +1540,8 @@ impl TypeStore {
 			})
 			.min_by(|(a, a_offset, _), (b, b_offset, _)| {
 				(self.module_path(*a), a_offset).cmp(&(self.module_path(*b), b_offset))
-			})?;
-		// global symbols live as long as the store
-		Some(self.syms.resolve(*name))
+			})
+			.map(|&(_, _, datum)| datum)
 	}
 
 	/// Whether the data of the members of a global nominal type are set.

@@ -1,0 +1,20 @@
+-- An object prints in the field order of its declaration, found in the type store: a type of another file, an instance of a generic type (boxed in a union, in an array, built inside a generic function).
+-- file: main.fa
+type Permissions = Fields { read, write }
+type Pair<Item> = { value: Item, alpha: String }
+function pair = (step: Integer): Permissions | Pair<Integer> => if step == 0 { Permissions.read } else {
+	Pair<Integer> { value = step, alpha = "boxed" }
+}
+function show = <Item>(item: Item) => console.log(Pair<Item> { value = item, alpha = "inside" })
+console.log(helper(1))
+console.log(pair(2))
+let items: Array<Permissions | Pair<String>> = [Pair<String> { value = "item", alpha = "array" }, Permissions.write]
+console.log(items)
+show("text")
+-- file: helper.fa
+type Point = { x: Integer, label: String }
+export function = (step: Integer): Point => Point { x = step, label = "other file" }
+-- prints: { x = 1, label = "other file" }
+-- prints: { value = 2, alpha = "boxed" }
+-- prints: [{ value = "item", alpha = "array" }, 2]
+-- prints: { value = "text", alpha = "inside" }

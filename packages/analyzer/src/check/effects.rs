@@ -3618,7 +3618,7 @@ impl Walker<'_> {
 				"store it in a `mutable` first".to_string()
 			};
 			let message = format!(
-				"`{callee}` mutates this argument, but it is a temporary value: the mutation would be lost ({way})"
+				"`{callee}` mutates this value, but it is a temporary: the mutation would be lost ({way})"
 			);
 			let diagnostic =
 				self.diagnostic(&crate::diagnostics::codes::types::EF012, temporary, message);

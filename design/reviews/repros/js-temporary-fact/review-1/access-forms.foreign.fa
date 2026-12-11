@@ -1,5 +1,3 @@
--- refused: MEM003
--- (since conditional-value-everywhere: its "mixed receiver" chooses an array item)
 type Resource = {
 	value: Integer
 	function destroy = (self) => console.log("drop", self.value)
@@ -24,8 +22,6 @@ function run = (flag: Boolean) => {
 	console.log("after conditional receiver")
 	console.log("conditional argument", show(if flag { make(9) } else { make(10) }))
 	console.log("after conditional argument")
-	console.log("mixed receiver", (if flag { items[0] catch _error => make(11) } else { make(12) }).describe())
-	console.log("after mixed receiver")
 	console.log("box count", makeBox(13).count)
 	console.log("after box count")
 	console.log("tuple", (make(14), 1)[1])

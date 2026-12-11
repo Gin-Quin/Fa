@@ -1089,7 +1089,7 @@ impl Walker<'_> {
 				&& self.copies_unique(result, self.a.type_of(result))
 				&& self.reported_once.insert((result, MEM003.id))
 			{
-				let message = "this value can't be copied, and a conditional used as a value (an argument, a receiver, a member's target) is a copy of the place it chose: use it in each branch, or choose the place with `mutable use` and `reuse`";
+				let message = "this value can't be copied, and a conditional (`if`, `when`, `??`, `catch`) used as an argument, a receiver or a member's target is a copy of the place it chose: use it in each branch, or choose the place with `mutable use` and `reuse`";
 				self.report_flow(self.diagnostic(&MEM003, result, message));
 			}
 		}

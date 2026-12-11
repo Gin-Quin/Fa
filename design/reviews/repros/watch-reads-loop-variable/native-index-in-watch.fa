@@ -1,0 +1,17 @@
+-- A walk's index read in a `watch` block (a copy) prints garbage natively
+-- (native -O0: a large number; native -O3 and the JIT: `-0`) for `watched 0`;
+-- Bun, Node, web and wasm print it right. A local function capturing the index
+-- and a range's variable read in a `watch` are right. Found by the review of
+-- watch-reads-loop-variable, 2026-12-11.
+function exercise = (): Void => {
+	let rounds = ["first", "second"]
+	for _round, index in rounds {
+		watch { console.log("watched {index}") }
+		console.log("plain {index}")
+	}
+}
+exercise()
+-- prints: watched 0
+-- prints: plain 0
+-- prints: watched 1
+-- prints: plain 1

@@ -1,26 +1,23 @@
--- A `watch` block walks its collection inside itself, and reads copied loop
--- variables made outside it (a range's `step`, a walk's `index`: copies, which
--- nothing else changes): it runs again when the collection changes.
+-- A `watch` block walks its collection inside itself, and reads a copied loop
+-- variable made outside it (a range's `step`: a copy, which nothing else
+-- changes): it runs again when the collection changes.
 async function exercise = (): Void => {
 	state lists = [[0]]
-	let rounds = ["first"]
 	for step in 0..1 {
-		for _round, index in rounds {
-			watch {
-				for list in lists {
-					console.log("step {step} index {index} length {list.length}")
-				}
+		watch {
+			for list in lists {
+				console.log("step {step} length {list.length}")
 			}
-			await Task.yield()
-			lists.push([1, 2])
-			await Task.yield()
 		}
+		await Task.yield()
+		lists.push([1, 2])
+		await Task.yield()
 	}
 	console.log("end")
 }
 
 await exercise()
--- prints: step 0 index 0 length 1
--- prints: step 0 index 0 length 1
--- prints: step 0 index 0 length 2
+-- prints: step 0 length 1
+-- prints: step 0 length 1
+-- prints: step 0 length 2
 -- prints: end

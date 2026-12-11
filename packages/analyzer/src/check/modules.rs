@@ -165,32 +165,37 @@ impl Walker<'_> {
 		// proxies). One loop over the dense resolution table instead, which
 		// only looks further at the symbols that are proxies or aliases.
 		if !self.modules.proxies.is_empty() || !self.modules.aliases.is_empty() {
-			let mut external = vec![false; self.a.symbols.symbol_count()];
-			for &symbol in self
-				.modules
-				.proxies
-				.keys()
+			let mut external = vec![None; self.a.symbols.symbol_count()];
+			let symbols: Vec<SymbolId> = (self.modules.proxies.keys())
 				.chain(self.modules.aliases.keys())
-			{
-				if let Some(slot) = external.get_mut(symbol.index()) {
-					*slot = true;
-				}
+				.copied()
+				.collect();
+			for symbol in symbols {
+				external[symbol.index()] = self.external_resolution(symbol);
 			}
-			for index in 0..self.a.resolutions.len() {
-				let Resolution::Local(symbol) = self.a.resolutions[index] else {
-					continue;
-				};
-				if external.get(symbol.index()).copied().unwrap_or(true)
-					&& let Some(resolution) = self.external_resolution(symbol)
-				{
+			// also in the analyses of a key loop's body, one per key
+			let mut bodies = std::mem::take(&mut self.a.key_loop_bodies);
+			let per_key = bodies
+				.values_mut()
+				.flatten()
+				.flat_map(|body| &mut body.analyses);
+			for analysis in std::iter::once(&mut self.a).chain(per_key.map(Arc::make_mut)) {
+				for index in 0..analysis.resolutions.len() {
+					let Resolution::Local(symbol) = analysis.resolutions[index] else {
+						continue;
+					};
+					let Some(Some(resolution)) = external.get(symbol.index()).copied() else {
+						continue;
+					};
 					if let Resolution::External(key) = resolution
-						&& crate::lower::copies::is_reassignable(&self.a, symbol)
+						&& crate::lower::copies::is_reassignable(analysis, symbol)
 					{
-						self.a.mutable_imports.insert(key);
+						analysis.mutable_imports.insert(key);
 					}
-					self.a.resolutions[index] = resolution;
+					analysis.resolutions[index] = resolution;
 				}
 			}
+			self.a.key_loop_bodies = bodies;
 		}
 		let scopes: Vec<(SymbolId, ScopeId)> = self
 			.modules

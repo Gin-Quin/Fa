@@ -1,0 +1,15 @@
+-- refused: E-TYPE-1
+-- aliases whose expansion holds a function type below its top level
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+}
+type Callbacks<Item> = Array<(value: Item) => Void>
+type Maybe<Item> = ((value: Item) => Void)?
+type Callback<Item> = (value: Item) => Void
+function last = (_value: Task<Integer> | Resource): Void => console.log("last")
+let many: Callbacks<Task<Integer> | Resource> = [last]
+let maybe: Maybe<Task<Integer> | Resource> = last
+let nested: Array<Callback<Task<Integer> | Resource>> = [last]
+many[0](Resource { value = 1 })
+console.log("end")

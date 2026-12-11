@@ -3,7 +3,8 @@
 -- generic callee's callback; expected `drop 10`, `drop 11`, `13`, `drop 20`,
 -- `drop 21`, `caught`, `end`, `drop 13`. The same on the base (551a1f1f) and the
 -- head: native and wasm (-O0 and -O3) print `drop 10`, `drop 11`, `drop 20` and
--- `drop 21` twice each; Bun never destroys the replaced accumulators
+-- `drop 21` twice each; Bun, which destroyed none of them on the base, is
+-- right since generic-instance-borrows
 type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
 type Pair = { task: Task<Integer>, resource: Resource }
 type Failure = Errors { Stop }

@@ -479,8 +479,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			}
 			let first = captures.len() as u32 + 2;
 			for (index, symbol) in self.captured_sources(captures).into_iter().enumerate() {
-				let source = match self.param_sources.get(&symbol) {
-					Some(&slot) => slot,
+				let source = match self.held_source_slot(symbol)? {
+					Some(slot) => slot,
 					None => self.null_source_slot()?,
 				};
 				let field =

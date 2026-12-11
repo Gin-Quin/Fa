@@ -1,0 +1,25 @@
+-- A loop over an element whose index the body changes: the variable's source
+-- is the element the loop walks, fixed when the loop starts
+async function exercise = (): Void throws IndexError => {
+	state grid = [[1, 2], [3, 4]]
+	watch { console.log("a {(grid[0] catch _ => [])[1] catch _ => 0}") }
+	watch { console.log("b {(grid[1] catch _ => [])[1] catch _ => 0}") }
+	await Task.yield()
+	console.log("-- loop")
+	mutable which = 0
+	for cell, index in try grid[which] {
+		which = 1
+		if index == 1 {
+			cell = cell * 10
+		}
+	}
+	await Task.yield()
+	console.log("end {grid}")
+}
+
+try await exercise()
+-- prints: a 2
+-- prints: b 4
+-- prints: -- loop
+-- prints: a 20
+-- prints: end [[1, 20], [3, 4]]

@@ -86,7 +86,12 @@ impl Generator<'_> {
 	pub(crate) fn place_source(&mut self, place: &ReactivePlace) -> Option<String> {
 		let (mut text, optional) = match place.root {
 			ReactiveRoot::Value(symbol) => (self.value_source(symbol), false),
-			ReactiveRoot::Param(symbol) => (self.param_sources.get(&symbol)?.clone(), true),
+			ReactiveRoot::Param(symbol) | ReactiveRoot::Element(symbol) => {
+				match self.param_sources.get(&symbol) {
+					Some(source) => (source.clone(), true),
+					None => return self.missing_element_source(place.root),
+				}
+			}
 			ReactiveRoot::Field { access, member } => {
 				let (View::Access { target, members } | View::OptionalAccess { target, members }) =
 					self.view(access)
@@ -369,6 +374,36 @@ impl Generator<'_> {
 	/// The name of a function's reactive instance.
 	pub(crate) fn reactive_instance_name(&mut self, symbol: SymbolId) -> String {
 		format!("{}$r", self.name_of(symbol))
+	}
+
+	/// The source of the collection a loop variable `symbol` walks
+	/// (`Analysis::reactive_elements`) when it has one here, evaluated
+	/// before the loop: the variable's source is its child at the position.
+	pub(crate) fn element_collection_source(&mut self, symbol: SymbolId) -> Option<String> {
+		let entry = self.analysis.reactive_elements.get(&symbol)?.clone();
+		let source = self.place_source(&entry)?;
+		if entry.steps.is_empty() && !matches!(entry.root, ReactiveRoot::Field { .. }) {
+			return Some(source);
+		}
+		let temp = self.temp();
+		self.out.line(format!("const {temp} = {source};"));
+		Some(temp)
+	}
+
+	/// A root without a source here: an element whose collection has one
+	/// is a loop form that doesn't bind it (`element_collection_source`).
+	fn missing_element_source(&mut self, root: ReactiveRoot) -> Option<String> {
+		if let ReactiveRoot::Element(symbol) = root
+			&& let Some(entry) = self.analysis.reactive_elements.get(&symbol).cloned()
+			&& self.place_source(&entry).is_some()
+		{
+			let at = self.analysis.symbols.symbol(symbol).decl_node;
+			self.internal_error(
+				at,
+				"a loop variable over a reactive collection has no source",
+			);
+		}
+		None
 	}
 
 	/// The hidden source parameters of the reactive instance being

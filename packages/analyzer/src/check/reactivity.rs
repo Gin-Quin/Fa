@@ -41,7 +41,7 @@ use crate::ids::{ModuleId, NodeId, PlaceId, ScopeId, Sym, SymbolId, TypeId};
 use crate::lower::copies;
 use crate::symbols::{Resolution, ScopeKind, SymbolKind};
 use crate::syntax::{self, BindingKind, View};
-use crate::types::{FieldFlags, PathRoot, TypeFlags, TypeKind};
+use crate::types::{CollKind, FieldFlags, PathRoot, TypeFlags, TypeKind};
 
 // The kinds of a place ([`Walker::place_kinds`]), below: a `state` or
 // `derived` value or field, a module-level value, a parameter (maybe bound
@@ -452,6 +452,7 @@ impl Walker<'_> {
 			derived: Vec::new(),
 			watches: Vec::new(),
 			edges: Vec::new(),
+			loops: FxHashMap::default(),
 		};
 
 		// every function (their bodies are instrumented once)
@@ -533,6 +534,9 @@ impl Walker<'_> {
 	fn place_function(&self, place: &ReactivePlace) -> Option<NodeId> {
 		match place.root {
 			ReactiveRoot::Param(symbol) => self.a.param_function(symbol),
+			ReactiveRoot::Element(symbol) => {
+				self.place_function(self.a.reactive_elements.get(&symbol)?)
+			}
 			_ => None,
 		}
 	}
@@ -573,6 +577,28 @@ impl Walker<'_> {
 		self.a.reactive_args = args;
 		(self.a.reactive_passes).retain(|&(from, ..)| receives(&receivers, from));
 		self.a.reactive_receivers = receivers;
+		self.finish_elements();
+	}
+
+	/// Keeps the entries of `reactive_elements` that root a written place
+	/// or an argument, and those they hang on: a loop that only reads
+	/// costs nothing.
+	fn finish_elements(&mut self) {
+		let element = |place: &ReactivePlace| match place.root {
+			ReactiveRoot::Element(symbol) => Some(symbol),
+			_ => None,
+		};
+		let mut pending: Vec<SymbolId> = (self.a.reactive_writes.values().flatten())
+			.chain(self.a.reactive_args.values().flatten().flatten())
+			.filter_map(element)
+			.collect();
+		let mut kept = FxHashSet::default();
+		while let Some(symbol) = pending.pop() {
+			if kept.insert(symbol) {
+				pending.extend(self.a.reactive_elements.get(&symbol).and_then(element));
+			}
+		}
+		(self.a.reactive_elements).retain(|symbol, _| kept.contains(symbol));
 	}
 
 	/// `REF012`: a write, during a loop over a `derived` value, of what the
@@ -1033,6 +1059,9 @@ struct Pass {
 	/// The values each derived value reads (`derived`, `state` values, parameters):
 	/// `(symbol, declaration, reads)`.
 	edges: Vec<(SymbolId, NodeId, Vec<SymbolId>)>,
+	/// The function declaring each loop variable of `reactive_elements`:
+	/// the only one that reaches it as an element.
+	loops: FxHashMap<SymbolId, Option<NodeId>>,
 }
 
 impl Pass {
@@ -1172,6 +1201,11 @@ impl Pass {
 				}
 				return;
 			}
+			View::For {
+				pattern: Some(pattern),
+				iterable,
+				..
+			} => self.loop_element(w, pattern, iterable, cx),
 			// a local function: visited where it is called
 			View::Function { .. } | View::TypeDecl { .. } => return,
 			View::Provide { .. } => effects.impure(n, "it provides a requirement"),
@@ -1212,8 +1246,10 @@ impl Pass {
 		if w.path_is_reactive(&chain.path) || matches!(chain.path.root, SRoot::Param(_)) {
 			effects.read(chain.path.clone());
 		}
+		// a reference to an element: what made it read it already
 		if cx.tracked
 			&& let Some(place) = &chain.place
+			&& !matches!(place.root, ReactiveRoot::Element(_))
 		{
 			w.a.reactive_reads.insert(n, place.clone());
 		}
@@ -1677,7 +1713,8 @@ impl Pass {
 					if let Some(chain) = self.declared_chain(w, symbol, &path, cx) {
 						return Some(chain);
 					}
-					let place = self.designated_place(w, &path, cx);
+					let place = (self.designated_place(w, &path, cx))
+						.or_else(|| self.element_place(symbol, cx));
 					return Some(Chain {
 						path,
 						place,
@@ -1740,7 +1777,7 @@ impl Pass {
 	/// The reactive place of the static path a reference designates: its
 	/// root's, followed by its steps. `None` below an element: its index
 	/// was evaluated when the reference was made, and can't be evaluated
-	/// again (`design/todo.md`: an element designated by a reference).
+	/// again (a loop variable has a source of its own: `element_place`).
 	fn designated_place(&self, w: &Walker<'_>, path: &SPath, cx: VisitCx) -> Option<ReactivePlace> {
 		let (SRoot::Symbol(symbol) | SRoot::Param(symbol)) = path.root else {
 			return None;
@@ -1755,6 +1792,37 @@ impl Pass {
 			});
 		}
 		Some(place)
+	}
+
+	/// A `for` over a place of type `Array` or `GrowingArray` (not a slice)
+	/// with a name pattern: its variable is an element with its own source
+	/// in this function (`ReactiveRoot::Element`).
+	fn loop_element(&mut self, w: &mut Walker<'_>, pattern: NodeId, iterable: NodeId, cx: VisitCx) {
+		let iterable = w.strip_groups(iterable);
+		let array = matches!(
+			w.s.types.kind(w.type_of(iterable)),
+			TypeKind::Collection(CollKind::Array | CollKind::GrowingArray, ..)
+		);
+		let slice = matches!(w.view(iterable), View::Index { index, .. }
+			if w.type_of(w.strip_groups(index)) == TypeId::RANGE);
+		if !array || slice || !matches!(w.view(pattern), View::Name(_)) {
+			return;
+		}
+		if let Some(symbol) = w.a.symbols.symbol_of_decl(pattern)
+			&& let Some(place) = self.chain(w, iterable, cx).and_then(|chain| chain.place)
+		{
+			self.loops.insert(symbol, cx.function);
+			w.a.reactive_elements.insert(symbol, place);
+		}
+	}
+
+	/// The place of a loop variable of `reactive_elements`, from the
+	/// function declaring its loop.
+	fn element_place(&self, symbol: SymbolId, cx: VisitCx) -> Option<ReactivePlace> {
+		(self.loops.get(&symbol) == Some(&cx.function)).then(|| ReactivePlace {
+			root: ReactiveRoot::Element(symbol),
+			steps: Vec::new(),
+		})
 	}
 
 	/// The chain of the value of the `use` declaring `symbol`, when it

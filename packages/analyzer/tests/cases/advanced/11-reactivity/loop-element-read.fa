@@ -1,0 +1,31 @@
+-- A block that walks a collection reads it whole: it runs again when an
+-- element changes, by its index or through the variable of another loop.
+async function exercise = (): Void throws IndexError => {
+	state lists = [[0], [0]]
+	watch {
+		for list in lists {
+			console.log("length {list.length}")
+		}
+	}
+	await Task.yield()
+	console.log("-- push by index")
+	(try lists[1]).push(1)
+	await Task.yield()
+	console.log("-- push by loop")
+	for list in lists {
+		list.push(1)
+	}
+	await Task.yield()
+	console.log("end")
+}
+
+await exercise() catch _ => {}
+-- prints: length 1
+-- prints: length 1
+-- prints: -- push by index
+-- prints: length 1
+-- prints: length 2
+-- prints: -- push by loop
+-- prints: length 2
+-- prints: length 3
+-- prints: end

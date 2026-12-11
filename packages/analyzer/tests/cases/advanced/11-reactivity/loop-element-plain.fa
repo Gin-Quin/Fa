@@ -1,0 +1,39 @@
+-- A function walking the array it mutates notifies each element through its
+-- loop variable, as a write by index does
+function pushAll = (value: Integer, lists: Array<Array<Integer>>): Void mutates lists => {
+	for list in lists {
+		list.push(value)
+	}
+}
+
+function pushFirst = (value: Integer, lists: Array<Array<Integer>>): Void throws IndexError mutates lists => {
+	(try lists[0]).push(value)
+}
+
+async function exercise = (): Void => {
+	state lists = [[0], [0]]
+	watch {
+		console.log("first: {(lists[0] catch _ => []).length}")
+	}
+	watch {
+		console.log("second: {(lists[1] catch _ => []).length}")
+	}
+	await Task.yield()
+	console.log("-- pushAll")
+	pushAll(1, lists)
+	await Task.yield()
+	console.log("-- pushFirst")
+	pushFirst(2, lists) catch _ => { console.log("error") }
+	await Task.yield()
+	console.log("end")
+}
+
+await exercise()
+-- prints: first: 1
+-- prints: second: 1
+-- prints: -- pushAll
+-- prints: first: 2
+-- prints: second: 2
+-- prints: -- pushFirst
+-- prints: first: 3
+-- prints: end

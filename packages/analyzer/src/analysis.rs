@@ -873,6 +873,10 @@ pub struct Analysis {
 	/// reactive place its argument designates, then one per value given to
 	/// a variadic parameter (D24).
 	pub reactive_args: FxHashMap<NodeId, Vec<Option<ReactivePlace>>>,
+	/// Per reference to an element that roots a place of `reactive_writes`
+	/// or `reactive_args` ([`ReactiveRoot::Element`]): the place of its
+	/// collection (a loop variable's: the round's index is its key).
+	pub reactive_elements: FxHashMap<SymbolId, ReactivePlace>,
 	/// The edges of the calls of `reactive_args` (D24): per entry and
 	/// place, the function of its root parameter (`None` for a `state`
 	/// value or field), the callee's module and declaration.
@@ -1186,6 +1190,10 @@ pub enum ReactiveRoot {
 	/// instances of its function that receive a reactive place for it, with
 	/// its source as a hidden argument (D24). The symbol is the parameter's.
 	Param(SymbolId),
+	/// A reference to an element (a `for` variable): its source, held
+	/// beside it as a parameter's is, is the child of its collection's
+	/// (`Analysis::reactive_elements`) at the round's index.
+	Element(SymbolId),
 	/// A `state` field: the field at index `member` of the members of the
 	/// `Access` node `access`; the object is the access's target with the
 	/// members before it (evaluate the target once). Its source belongs to
@@ -1899,6 +1907,7 @@ impl Analysis {
 			reactive_reads: FxHashMap::default(),
 			reactive_writes: FxHashMap::default(),
 			reactive_args: FxHashMap::default(),
+			reactive_elements: FxHashMap::default(),
 			reactive_passes: Vec::new(),
 			reactive_receivers: FxHashSet::default(),
 			relation_notifies: rustc_hash::FxHashSet::default(),

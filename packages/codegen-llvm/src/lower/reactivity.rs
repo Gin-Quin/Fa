@@ -140,7 +140,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	fn root_symbol(&self, place: &ReactivePlace) -> Option<SymbolId> {
 		let mut current = match place.root {
 			ReactiveRoot::Value(symbol) => return Some(symbol),
-			ReactiveRoot::Param(_) => return None,
+			ReactiveRoot::Param(_) | ReactiveRoot::Element(_) => return None,
 			ReactiveRoot::Field { access, .. } => access,
 		};
 		loop {
@@ -269,13 +269,15 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					.build_load(self.pointer_type(), slot, "")?
 					.into_pointer_value()
 			}
-			ReactiveRoot::Param(symbol) => match self.param_sources.get(&symbol) {
-				Some(&slot) => self
-					.builder
-					.build_load(self.pointer_type(), slot, "")?
-					.into_pointer_value(),
-				None => return Ok(None),
-			},
+			ReactiveRoot::Param(symbol) | ReactiveRoot::Element(symbol) => {
+				match self.held_source_slot(symbol)? {
+					Some(slot) => self
+						.builder
+						.build_load(self.pointer_type(), slot, "")?
+						.into_pointer_value(),
+					None => return self.missing_element_source(place.root),
+				}
+			}
 			ReactiveRoot::Field { access, member } => {
 				let (View::Access { target, members } | View::OptionalAccess { target, members }) =
 					self.view(access)
@@ -344,6 +346,42 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			};
 		}
 		Ok(Some(source))
+	}
+
+	/// Before a loop whose variable is an element with a source of its own
+	/// (`Analysis::reactive_elements`): its collection's source, evaluated
+	/// once, and the slot of the round's position (`counter`).
+	pub(crate) fn bind_element_source(
+		&mut self,
+		variable: Option<SymbolId>,
+		counter: PointerValue<'ctx>,
+	) -> Result<(), Error> {
+		let elements = &self.analysis.reactive_elements;
+		let Some((symbol, entry)) = variable.and_then(|symbol| elements.get_key_value(&symbol))
+		else {
+			return Ok(());
+		};
+		if let Some(source) = self.place_source(entry)? {
+			self.element_sources.insert(*symbol, (source, counter));
+		}
+		Ok(())
+	}
+
+	/// A root without a source here: an element whose collection has one
+	/// is a loop form that doesn't bind it (`bind_element_source`).
+	fn missing_element_source(
+		&mut self,
+		root: ReactiveRoot,
+	) -> Result<Option<PointerValue<'ctx>>, Error> {
+		if let ReactiveRoot::Element(symbol) = root
+			&& let Some(entry) = self.analysis.reactive_elements.get(&symbol).cloned()
+			&& self.place_source(&entry)?.is_some()
+		{
+			let at = self.analysis.symbols.symbol(symbol).decl_node;
+			let message = "a loop variable over a reactive collection without its source";
+			return Err(self.unsupported(at.index(), message));
+		}
+		Ok(None)
 	}
 
 	/// The position of the last element of the array a `push` (`callee`,
@@ -604,9 +642,9 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	/// the parameters of a function that may receive reactive places.
 	pub(crate) fn captured_sources(&mut self, captures: &[SymbolId]) -> Vec<SymbolId> {
 		let filter = |symbol: &SymbolId| {
-			self.analysis
-				.param_function(*symbol)
-				.is_some_and(|function| self.receives(function))
+			self.analysis.reactive_elements.contains_key(symbol)
+				|| (self.analysis.param_function(*symbol))
+					.is_some_and(|function| self.receives(function))
 		};
 		captures.iter().copied().filter(filter).collect()
 	}
@@ -618,6 +656,33 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		self.builder
 			.build_store(slot, self.pointer_type().const_null())?;
 		Ok(slot)
+	}
+
+	/// The slot of the source a parameter or a loop variable holds here
+	/// (a captured one: its function's); a loop variable's, the child of its
+	/// collection's at the round's position, is made (by a write, or a
+	/// lambda or a task capturing it).
+	pub(crate) fn held_source_slot(
+		&mut self,
+		symbol: SymbolId,
+	) -> Result<Option<PointerValue<'ctx>>, Error> {
+		if let Some(&slot) = self.param_sources.get(&symbol) {
+			return Ok(Some(slot));
+		}
+		let Some(&(collection, counter)) = self.element_sources.get(&symbol) else {
+			return Ok(None);
+		};
+		let i64 = self.context.i64_type();
+		let position = self.builder.build_load(i64, counter, "")?;
+		let arguments = [
+			collection.into(),
+			i64.const_int(2, false).into(),
+			position.into(),
+		];
+		let source = self.reactive_call("fa_source_child", &arguments)?;
+		let slot = self.alloca_type(self.pointer_type().into(), "element_source")?;
+		self.builder.build_store(slot, source)?;
+		Ok(Some(slot))
 	}
 
 	/// Before a call giving reactive places: the source of each argument's
@@ -1299,6 +1364,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 pub(crate) type ReactiveValues<'ctx> = (
 	FxHashMap<SymbolId, PointerValue<'ctx>>,
 	FxHashMap<SymbolId, PointerValue<'ctx>>,
+	FxHashMap<SymbolId, (PointerValue<'ctx>, PointerValue<'ctx>)>,
 );
 
 impl<'ctx> Lowering<'_, 'ctx> {
@@ -1307,7 +1373,12 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	/// function around it are not its own (it binds those it captures,
 	/// `bind_captured_address`). Returns them for `leave_reactive_values`.
 	pub(crate) fn enter_reactive_values(&mut self) -> ReactiveValues<'ctx> {
-		let saved = (self.derived_nodes.clone(), self.reactive_sources.clone());
+		let elements = std::mem::take(&mut self.element_sources);
+		let saved = (
+			self.derived_nodes.clone(),
+			self.reactive_sources.clone(),
+			elements,
+		);
 		self.derived_nodes.retain(|_, slot| slot.is_const());
 		self.reactive_sources.retain(|_, slot| slot.is_const());
 		saved
@@ -1316,7 +1387,9 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	/// After lowering a function: the reactive values of the function
 	/// around it again, with the globals made meanwhile (a global is a
 	/// constant; an argument of the function lowered is not).
-	pub(crate) fn leave_reactive_values(&mut self, (derived, sources): ReactiveValues<'ctx>) {
+	pub(crate) fn leave_reactive_values(&mut self, saved: ReactiveValues<'ctx>) {
+		let (derived, sources, elements) = saved;
+		self.element_sources = elements;
 		let inner = std::mem::replace(&mut self.derived_nodes, derived);
 		(self.derived_nodes).extend(inner.into_iter().filter(|(_, slot)| slot.is_const()));
 		let inner = std::mem::replace(&mut self.reactive_sources, sources);

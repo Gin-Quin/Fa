@@ -1485,31 +1485,28 @@ impl TypeStore {
 		Some(self.sym_list(order))
 	}
 
-	/// A hash of the declared field orders the modules `readable` published,
-	/// the same whatever the order of the merges: native printing reads
-	/// them, so a cached object depends on them beyond its own sources.
-	pub fn field_orders_hash(&self, readable: &FxHashSet<ModuleId>) -> u128 {
-		let mut hash = 0u128;
+	/// A hash of the declared field orders each module published, the same
+	/// whatever the order of the merges: native printing reads them, so a
+	/// cached object depends on them beyond its own sources.
+	pub fn field_order_hashes(&self) -> FxHashMap<ModuleId, u128> {
+		let mut hashes: FxHashMap<ModuleId, u128> = FxHashMap::default();
 		for shard in &self.global.late {
 			let late = shard
 				.read()
 				.unwrap_or_else(|poisoned| poisoned.into_inner());
 			for (&ty, orders) in &late.orders {
 				for &(module, _, order) in orders {
-					if readable.contains(&module) {
-						let mut hasher = StableHasher::new();
-						hasher
-							.str(self.module_path(module))
-							.hash(self.stable_hash(ty));
-						for &name in self.sym_list(order) {
-							hasher.str(self.syms.resolve(name));
-						}
-						hash = hash.wrapping_add(hasher.finish());
+					let mut hasher = StableHasher::new();
+					hasher.hash(self.stable_hash(ty));
+					for &name in self.sym_list(order) {
+						hasher.str(self.syms.resolve(name));
 					}
+					let hash = hashes.entry(module).or_default();
+					*hash = hash.wrapping_add(hasher.finish());
 				}
 			}
 		}
-		hash
+		hashes
 	}
 
 	/// The declared name of an object type, if any: the one of this view,

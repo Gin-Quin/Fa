@@ -262,6 +262,39 @@ fn cached_units_follow_a_reordered_declaration() {
 	}
 }
 
+/// A cached unit is compiled again when the signature of a function it
+/// calls in another module changes (the interfaces it reads are part of its
+/// key; a stale object printed a string's pointer as an integer).
+#[test]
+fn cached_units_follow_a_changed_signature() {
+	if !llvm() {
+		return;
+	}
+	let package = scratch(
+		"signature",
+		&[
+			("package.fa", "export = { name = \"signature\" }\n"),
+			(
+				"application/main.fa",
+				"export function = () => console.log(library.value())\n",
+			),
+		],
+	);
+	fs::create_dir_all(package.join("library")).unwrap();
+	for (function, printed) in [
+		("(): Integer => 42", "42\n"),
+		("(): String => \"text\"", "text\n"),
+	] {
+		fs::write(
+			package.join("library/value.fa"),
+			format!("export function = {function}\n"),
+		)
+		.unwrap();
+		let (stdout, stderr, code) = fa(&["run", "--target=native", "-O0", "."], &package, true);
+		assert_eq!((stdout.as_str(), code), (printed, 0), "{stderr}");
+	}
+}
+
 #[test]
 fn tests_run_in_a_child_each() {
 	if !llvm() {

@@ -1,0 +1,67 @@
+-- file: main.foreign.fa
+-- CONC018: a temporary task given to a parameter that owns it moves into
+-- the call with what it borrows: the call's task borrows it too
+-- (design/decisions.md, owned-temporary-borrows; the accepted twins:
+-- owned-temporary-borrows.foreign.fa)
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+}
+async function upload = (item: Resource): Integer => item.value
+async function relay = (task: Task<Integer>): Integer => await task catch _ => 0 - 1
+function wrap = (task: Task<Integer>): Task<Integer> => task
+-- `relay` owns the task reading `local`, and `outer` leaves its scope
+async function started = (): Task<Integer> => {
+	let local = Resource { value = 2 }
+	let outer = start relay(start upload(local))                 -- error: CONC018
+	outer
+}
+-- spelled out
+async function spelled = (): Task<Integer> => {
+	let local = Resource { value = 2 }
+	let inner = start upload(local)
+	let outer = start relay(inner)                               -- error: CONC018
+	outer
+}
+-- a plain call returning the task it owns
+function called = (): Task<Integer> => {
+	let local = Resource { value = 2 }
+	let task = wrap(start upload(local))                         -- error: CONC018
+	task
+}
+-- a function value may keep what it is given anywhere
+function throughValue = (wrapper: (task: Task<Integer>) => Task<Integer>): Task<Integer> => {
+	let local = Resource { value = 2 }
+	let task = wrapper(start upload(local))                      -- error: CONC018
+	task
+}
+async function startedValue = (
+	relayer: async (task: Task<Integer>) => Integer
+): Task<Integer> => {
+	let local = Resource { value = 2 }
+	let outer = start relayer(start upload(local))               -- error: CONC018, CONC018
+	outer
+}
+-- a requirement provided in the function, used by the moved task
+type Logger = { info: (message: String) => Void }
+async function announce = (message: String): Integer requires logger: Logger => {
+	logger.info(message)
+	1
+}
+async function providing = (): Task<Integer> => {
+	provide Logger = {
+		info = (message) => console.log(message)
+	}
+	start relay(start announce("started"))                       -- error: CONC018
+}
+-- temporaries in branches and in a record, moved with what they borrow
+async function branches = (): Task<Integer> => {
+	let local = Resource { value = 2 }
+	start relay(if local.value > 1 { start upload(local) } else { start upload(local) }) -- error: CONC018
+}
+type Box = { task: Task<Integer> }
+async function relayBox = (box: Box): Integer => await box.task catch _ => 0 - 1
+async function boxed = (): Task<Integer> => {
+	let local = Resource { value = 2 }
+	start relayBox(Box { task = start upload(local) })          -- error: CONC018
+}

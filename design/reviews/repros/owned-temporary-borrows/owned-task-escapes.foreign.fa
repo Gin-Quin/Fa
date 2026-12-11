@@ -1,0 +1,26 @@
+-- refused: CONC018
+-- claim: a kept start that owns a temporary task borrowing a local can leave the local's scope:
+-- the local is destroyed while the task still reads it (the spelled-out form is CONC018)
+use { sleep } = std.time
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+}
+async function upload = (item: Resource): Integer => {
+	await sleep(10)
+	console.log("read", item.value)
+	item.value
+}
+async function relay = (task: Task<Integer>): Integer => await task catch _ => 0 - 1
+async function begin = (): Task<Integer> => {
+	let local = Resource { value = 2 }
+	let outer = start relay(start upload(local))
+	outer
+}
+async function run = (): Void => {
+	let task = await begin()
+	console.log("began")
+	console.log("value", await task)
+}
+await run()
+console.log("end")

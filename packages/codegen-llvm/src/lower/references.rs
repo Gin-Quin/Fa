@@ -632,7 +632,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				if self.tasks.hands_back.get(&call) == Some(&true) {
 					return Err(self.unsupported(
 						node.unwrap_or(call).index(),
-						"a started call of a function that may hand back a task, given a computed value: declare it first and give the task its name",
+						"a computed value given to a started call of a function that may hand back a task (declare it first and give the task its name)",
 					));
 				}
 				self.tasks.views.insert(call);

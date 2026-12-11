@@ -2816,7 +2816,7 @@ console.log(items, stable, words, maybe)
 				.to_string();
 			assert!(message.contains(location), "{message}");
 			assert!(
-				message.contains("a started call of a function that may hand back a task, given a computed value: declare it first and give the task its name"),
+				message.contains("a computed value given to a started call of a function that may hand back a task (declare it first and give the task its name)"),
 				"{message}"
 			);
 		}

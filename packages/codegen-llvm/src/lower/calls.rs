@@ -140,16 +140,15 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				// a started task reads its borrowed arguments at its first
 				// turn: their places, as a direct started call lends them
 				let signature = match self.is_started_call(node) {
-					true => self.value_signature(ty, node)?.0,
+					true => {
+						if let fa_analyzer::types::TypeKind::Function(sig) = self.types().kind(ty) {
+							let hands_back = self.may_hand_back_task(sig);
+							self.tasks.hands_back.insert(node, hands_back);
+						}
+						self.value_signature(ty, node)?.0
+					}
 					false => Vec::new(),
 				};
-				if let fa_analyzer::types::TypeKind::Function(sig) = self.types().kind(ty)
-					&& self.is_started_call(node)
-				{
-					self.tasks
-						.hands_back
-						.insert(node, self.may_hand_back_task(sig));
-				}
 				let mut arguments = Vec::new();
 				let mut places = Vec::new();
 				let mut write_backs = Vec::new();

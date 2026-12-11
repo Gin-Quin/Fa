@@ -1,0 +1,13 @@
+-- a call through a function value, in a function that isn't asynchronous, of a function handing back a task reading its parameter
+type Point = { x: Integer, y: Integer }
+async function count = (point: Point): Integer => point.x + point.y
+
+function make = (point: Point): Task<Integer> => start count(point)
+
+function pass = (point: Point, maker: (point: Point) => Task<Integer>): Task<Integer> => maker(point)
+
+let point = Point { x = 5, y = 2 }
+let inner = pass(point, make)
+let noise = [1, 2, 3, 4, 5, 6, 7, 8]
+console.log("named {await inner catch _error => -1} {noise.length}")
+-- prints: named 7 8

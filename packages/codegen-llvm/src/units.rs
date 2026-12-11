@@ -1582,6 +1582,8 @@ fn unit_cache_key(
 ) -> Option<PathBuf> {
 	let mut hasher = StableHasher::default();
 	options_key(target, options, split, &mut hasher)?;
+	// a whole-program fact: the instrumentation and the related types' slot
+	report.shared.has_reactivity().hash(&mut hasher);
 	for module in modules {
 		module.hash(&mut hasher);
 		(module == entry).hash(&mut hasher);

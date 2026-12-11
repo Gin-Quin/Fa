@@ -262,6 +262,48 @@ fn cached_units_follow_a_reordered_declaration() {
 	}
 }
 
+/// A cached unit is compiled again when another file gives the program
+/// reactivity: its instrumentation and the slot of a type with relation
+/// sides depend on that whole-program fact (a stale object laid out the
+/// elements without the slot).
+#[test]
+fn cached_units_follow_the_program_reactivity() {
+	if !llvm() {
+		return;
+	}
+	let package = scratch(
+		"reactivity",
+		&[
+			("package.fa", "export = { name = \"reactivity\" }\n"),
+			(
+				"library/Town.fa",
+				"export type = {\n\tpeople: Pool<Person> = []\n\ttype Person = {\n\t\tname: String\n\t\tbestFriend: (Person in people)?\n\t\tbestFriendOf: Pool<people->bestFriend>\n\t}\n}\n",
+			),
+			(
+				"library/populate.fa",
+				"export function = (town: Town): Void mutates town => {\n\tfor index in 0..3 {\n\t\ttown.people.add({ name = \"p{index}\" })\n\t}\n\tuse first = town.people.find((person) => person.name == \"p0\")\n\tuse last = town.people.find((person) => person.name == \"p2\")\n\tif first is not none {\n\t\tfirst.bestFriend = last\n\t}\n}\n",
+			),
+		],
+	);
+	fs::create_dir_all(package.join("application")).unwrap();
+	for (main, printed) in [
+		(
+			"mutable town: library.Town = {}\nexport function = () => {\n\tlibrary.populate(town)\n\tconsole.log(town.people.size)\n}\n",
+			"3\n",
+		),
+		(
+			"state town: library.Town = {}\nexport async function = () => {\n\tderived fans = town.people.find((person) => person.bestFriendOf.size > 0)?.name ?? \"nobody\"\n\tconsole.log(fans)\n\tlibrary.populate(town)\n\tconsole.log(fans)\n\tawait Task.yield()\n}\n",
+			"nobody\np2\n",
+		),
+	] {
+		fs::write(package.join("application/main.fa"), main).unwrap();
+		for jit in [true, false] {
+			let (stdout, stderr, code) = fa(&["run", "--target=native", "-O0", "."], &package, jit);
+			assert_eq!((stdout.as_str(), code), (printed, 0), "{stderr}");
+		}
+	}
+}
+
 /// A cached unit is compiled again when the signature of a function it
 /// calls in another module changes (the interfaces it reads are part of its
 /// key; a stale object printed a string's pointer as an integer).

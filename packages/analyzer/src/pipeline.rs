@@ -137,6 +137,11 @@ impl Shared {
 	pub fn scan(&self, module: &str) -> Option<&FileScan> {
 		self.scans.get(module).map(|scan| &**scan)
 	}
+
+	/// Whether a module of the run declares reactivity.
+	pub fn has_reactivity(&self) -> bool {
+		self.scans.values().any(|scan| scan.has_reactivity)
+	}
 }
 
 /// What receives each analyzed unit, on the worker thread that analyzed

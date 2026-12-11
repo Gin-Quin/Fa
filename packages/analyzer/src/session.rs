@@ -329,7 +329,7 @@ impl Session {
 			|| self
 				.shared
 				.as_ref()
-				.is_some_and(|shared| shared.scans.values().any(|scan| scan.has_reactivity))
+				.is_some_and(|shared| shared.has_reactivity())
 	}
 
 	/// Whether a file is the package's entry module.

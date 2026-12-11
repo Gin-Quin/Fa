@@ -1,0 +1,83 @@
+-- A local collection returned through every form that gives a value (native writes it
+-- into the caller's slot when every result is that local: returned-through-forms.fa of
+-- design/reviews/repros/architect-locals), and through a `catch` whose handler gives the
+-- local on one path only, or whose literal side throws while it is built.
+function throughIf = (flag: Boolean): Array<Integer> => {
+	let items = [1, 2, 3]
+	if flag { items } else { items }
+}
+function throughWhen = (count: Integer): Array<Integer> => {
+	let items = [4, 5]
+	when count is {
+		0 => items
+		else => items
+	}
+}
+function throughLoop = (limit: Integer): Array<Integer> => {
+	let items = [6, 7]
+	mutable round = 0
+	loop {
+		round += 1
+		if round >= limit { break items }
+	}
+}
+function throughCatch = (text: String): Array<Integer> => {
+	let items = [8, 9]
+	[Integer.parse(text)] catch _ => items
+}
+function throughFallback = (given: Array<Integer>?): Array<Integer> => {
+	let items = [10]
+	given ?? items
+}
+type Failure = Errors { Failed }
+function check = (text: String): String throws Failure => {
+	if text == "bad" { throw Failure.Failed }
+	"ok {text}"
+}
+function oneHandlerPath = (text: String): Array<Integer> throws Failure => {
+	let items = [1, 2]
+	(do {
+		check(text)
+		items
+	}) catch error => {
+		if text == "bad" { throw error }
+		items
+	}
+}
+function handlerReturns = (text: String, keep: Boolean): Array<Integer> throws Failure => {
+	let items = [3, 4]
+	(do {
+		check(text)
+		items
+	}) catch error => {
+		if keep { return items }
+		throw error
+	}
+}
+function literalSide = (text: String): Array<String> => {
+	let items = ["kept"]
+	["first {text}", check(text), "last"] catch _ => items
+}
+function nested = (text: String): Array<Array<String>> => {
+	let items = [["kept"]]
+	[["one"], [check(text)]] catch _ => items
+}
+console.log(throughIf(true), throughWhen(1), throughLoop(3))
+console.log(throughCatch("x"), throughCatch("11"), throughFallback(none), throughFallback([12]))
+console.log(oneHandlerPath("good") catch _ => [0], oneHandlerPath("x") catch _ => [0])
+console.log(oneHandlerPath("bad") catch _ => [0])
+console.log(
+	handlerReturns("good", false) catch _ => [0]
+	handlerReturns("bad", true) catch _ => [0]
+)
+console.log(handlerReturns("bad", false) catch _ => [0])
+console.log(literalSide("good"), literalSide("bad"))
+console.log(nested("good"), nested("bad"))
+-- prints: [1, 2, 3] [4, 5] [6, 7]
+-- prints: [8, 9] [11] [10] [12]
+-- prints: [1, 2] [1, 2]
+-- prints: [0]
+-- prints: [3, 4] [3, 4]
+-- prints: [0]
+-- prints: ["first good", "ok good", "last"] ["kept"]
+-- prints: [["one"], ["ok good"]] [["kept"]]

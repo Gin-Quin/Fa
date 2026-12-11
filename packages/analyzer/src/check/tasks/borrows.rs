@@ -31,7 +31,6 @@ impl Walker<'_> {
 		detached: bool,
 		writes: Vec<PlaceId>,
 	) {
-		let arguments = self.call_arguments(call);
 		let provided = self.a.requirement_args.get(&call).is_some_and(|args| {
 			args.iter()
 				.any(|arg| matches!(arg, crate::analysis::RequirementArg::Provided(_)))
@@ -69,8 +68,7 @@ impl Walker<'_> {
 				let fix = "keep the task and await it, or declare the parameter without `in`";
 				self.report_detached_use(n, what, fix);
 			}
-			let mut values: Vec<NodeId> = arguments
-				.into_iter()
+			let mut values: Vec<NodeId> = (self.call_arguments(call).into_iter())
 				.map(|value| self.strip_groups(value))
 				.collect();
 			values.sort_by_key(|value| self.tree.spans[value.index()].start);
@@ -112,8 +110,8 @@ impl Walker<'_> {
 		};
 		self.check_handed_back_temporaries(n, call);
 		let lent = self.tasks.lent.len();
-		let borrowed = self.borrowed_arguments(call);
-		self.borrow_arguments(n, &borrowed, (awaited, false, None), &mut borrow);
+		let arguments = self.borrowed_arguments(call);
+		self.borrow_arguments(n, &arguments, (awaited, false, None), &mut borrow);
 		if let Some(callee) = worker {
 			self.tasks.lent.truncate(lent);
 			let handle = self.callee_receiver_places(callee);
@@ -149,21 +147,12 @@ impl Walker<'_> {
 			.collect()
 	}
 
-	/// The values the arguments of `call` give, but those moved into a
-	/// parameter that owns them (`Analysis::owns_argument`, as the argument
-	/// moves read it; a spread copies its items).
+	/// The values the arguments of `call` give but those its callee owns,
+	/// moved into it (`owned_arguments`).
 	fn borrowed_arguments(&self, call: NodeId) -> Vec<NodeId> {
-		let (View::Call { callee, .. }, Some(info)) = (self.view(call), self.a.calls.get(&call))
-		else {
-			return Vec::new();
-		};
-		(info.arguments.iter().enumerate())
-			.flat_map(|(position, argument)| {
-				let owned = self.a.owns_argument(&self.s.types, call, callee, position);
-				(self.argument_values(argument).into_iter())
-					.filter(move |&value| !owned || matches!(self.view(value), View::Spread(_)))
-			})
-			.collect()
+		let owned = self.owned_arguments(call);
+		let arguments = self.call_arguments(call).into_iter();
+		arguments.filter(|value| !owned.contains(value)).collect()
 	}
 
 	/// The lender rule: code that may wait keeps its facts about its

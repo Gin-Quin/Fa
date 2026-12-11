@@ -1,0 +1,6 @@
+export async function = <Item: { value: Integer }>(item: Item): Integer => {
+	await Task.yield()
+	await Task.yield()
+	console.log("reading")
+	item.value
+}

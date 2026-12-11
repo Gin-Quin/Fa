@@ -318,7 +318,6 @@ The standard library deferrals and optional bulk-loop optimization are recorded 
 
 - **A defaulted parameter holding a resource can't move out natively (pre-existing; found by the call-argument-ownership review, 2026-12-02, B6).** `function identity = (owner: Owner = make(9)): Owner => owner` with `Owner = { task, handle }`: Bun, Node and web print `1`, `closed 1`; the LLVM targets refuse it ("a resource moved out of this place is not supported by the native backend yet", `design/reviews/repros/call-argument-ownership/transfer-default.foreign.fa`). The slot of a parameter with a default is owned through `own_flagged` (`receive_arguments`), which doesn't publish the owner and field flags `own_local` gives a moved local; it should, with the presence flag as its initial state.
 
-
 - **E3f follow-ups (2026-12-02).** (b) An item of an array a consumed parameter's pattern binds is a lowering refusal ("an item taken out of an array"), never reached today: an array pattern in a parameter can fail (`E-ERR-3`), so it binds only a rest. ((a), (c) and (d) are done: call-argument-ownership, 2026-12-02.)
 
 - **Walking a recursive list by replacement copies the rest (pre-existing, measured by M4, 2026-12-01).** `cursor = cursor.tail` (`js-list-prepend.fa`'s walk) copies the remaining chain at each step: 20,000 / 40,000 / 80,000 nodes take 1.0 / 4.9 / 24.3 s natively (O3), while building the list by `list = List { head, tail = list }` is linear. A read of a field of the replaced binding is a move of that field (path liveness, after M12).

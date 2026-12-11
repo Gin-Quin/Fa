@@ -768,3 +768,11 @@ Validated on `integrate/at` (`63beb7fb`) in the spare bench, the test steps unde
 - **Natively, a kept started task given a value copies it before its first turn** (native-returned-tasks): a literal lent from the starter's `argument` slot is no longer read after the starter returned; the case of a callee that may hand back a task is left to the architect (decided since: a constant lives in the program, `design/decisions.md`).
 
 Validated on `integrate/au` (`b67fd2e2`) in the spare bench, the test steps under the lock: 1,683 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green (02:15 to 02:27).
+
+## 2026-12-11, night — Wave L: `integrate/av` (two landings, the cleanup audit 2026-12-11a)
+
+- **On JavaScript, the moved task locals are computed once per module** (js-holds-task-once): `holds_task` was quadratic in the module's size; 3,000 functions with a `Task` parameter build in 1.6 s instead of 19 s, the output byte-identical.
+- **Natively, a constant lent to a kept started call lives in the program** (native-static-arguments, decided by Fable): a literal given to a started call is a private constant global, no copy; a computed value given to a started call of a function that may hand back a task is refused natively (it was read from a dead frame, or shared by every task started from the frame).
+- **The cleanup audit 2026-12-11a** (records; merge counter reset): a cold object cache made the native gates 3.5 times longer after a landing that changed every module; since then one object cache serves every bench (G17, the lead's half), the machine's lock is served in asking order (G18), and the drive's temperature is noted with each timing.
+
+Validated on `integrate/av` (`f0a55221`) in the spare bench, the test steps under the lock: 1,684 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green (02:52 to 02:59; a first run was stopped at 02:51, an engineer having checked out its branch in the bench).

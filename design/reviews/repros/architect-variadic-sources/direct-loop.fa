@@ -1,0 +1,15 @@
+async function exercise = (): Void => {
+	state lists = [[0], [0]]
+	watch {
+		console.log("first: {(lists[0] catch _ => []).length}")
+	}
+	await Task.yield()
+	console.log("-- loop")
+	for list in lists {
+		list.push(1)
+	}
+	await Task.yield()
+	console.log("end")
+}
+
+await exercise()

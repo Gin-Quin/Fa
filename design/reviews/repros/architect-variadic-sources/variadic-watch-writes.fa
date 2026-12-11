@@ -1,0 +1,18 @@
+-- should be refused with REA003 once the list source lands (accepted today)
+function pushEach = (value: Integer, ...lists: Array<Integer>): Void
+	throws IndexError
+	mutates lists
+=> {
+	(try lists[0]).push(value)
+}
+
+async function exercise = (): Void => {
+	state second = [0]
+	watch {
+		pushEach(1, second) catch _ => {}
+		console.log("variadic {second.length}")
+	}
+	await Task.yield()
+}
+
+await exercise()

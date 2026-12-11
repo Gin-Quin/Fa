@@ -1,0 +1,18 @@
+-- a function whose parameter borrows (`{ value: Integer }` holds no task)
+-- given for a function type whose parameter owns (`Holder` holds a task): the
+-- caller gives the holder, `read` borrows it, and nobody cancels its task.
+-- Prints `read 4`, `computed 4`, `end`; should not print `computed 4` (the
+-- task is dropped with the holder; native leak check: a leak). The same with
+-- a generic function given as `(value: Task<Integer>) => Void`.
+use { sleep } = std.time
+type Holder = { value: Integer, task: Task<Integer> }
+async function count = (value: Integer): Integer => {
+	await sleep(10)
+	console.log("computed", value)
+	value
+}
+function read = (value: { value: Integer }): Void => console.log("read", value.value)
+let viaWidth: (value: Holder) => Void = read
+viaWidth(Holder { value = 4, task = start count(4) })
+await sleep(50)
+console.log("end")

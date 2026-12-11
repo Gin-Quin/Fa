@@ -1,6 +1,7 @@
--- Not in this task (follow-up 1): a `watch` block reading a loop variable made
--- outside it. Today every engine prints `length 1` twice and `end`: the block
--- never runs again. To refuse with REF023, as the `use` form is.
+-- refused: REF023
+-- A `watch` block reading a loop variable made outside it: refused since
+-- watch-reads-loop-variable (2026-12-11), as the `use` form is. Before, every
+-- engine printed `length 1` twice and `end`: the block never ran again.
 async function exercise = (): Void => {
 	state lists = [[0], [0]]
 	for list in lists {

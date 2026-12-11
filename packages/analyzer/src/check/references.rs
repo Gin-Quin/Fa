@@ -1995,6 +1995,8 @@ impl Walker<'_> {
 			cx.captures.push(symbol);
 		}
 		if !self.read_checks_validity(symbol) {
+			// a loop variable designating an element: only a `watch` checks it
+			self.watch_reads_outer_reference(n, symbol);
 			return;
 		}
 		// a module-level reference outside the top-level code of its file
@@ -2007,11 +2009,15 @@ impl Walker<'_> {
 		self.check_reference_valid(n, symbol, None);
 	}
 
-	/// `REF023`: a `watch` block can't read a reference made outside it that
-	/// other code can invalidate before the block runs again. Whether it is one.
+	/// `REF023`: a `watch` block can't read a reference made outside it (a
+	/// `use`, a loop variable designating an element) that other code can
+	/// invalidate before the block runs again. Whether it is one.
 	pub(super) fn watch_reads_outer_reference(&mut self, n: NodeId, symbol: SymbolId) -> bool {
 		let entry = self.a.symbols.symbol(symbol);
-		if entry.kind != SymbolKind::Use {
+		if !matches!(
+			entry.kind,
+			SymbolKind::Use | SymbolKind::LoopVariable { copy: false }
+		) {
 			return false;
 		}
 		let declared = self.span(entry.decl_node);
@@ -2128,7 +2134,7 @@ impl Walker<'_> {
 					self.diagnostic(&crate::diagnostics::codes::advanced::MEM002, n, message);
 				self.report_flow(diagnostic);
 			}
-			if self.read_checks_validity(symbol) && !self.watch_reads_outer_reference(n, symbol) {
+			if !self.watch_reads_outer_reference(n, symbol) && self.read_checks_validity(symbol) {
 				self.check_reference_valid(n, symbol, Some(function));
 			}
 		}
@@ -2581,8 +2587,8 @@ impl Walker<'_> {
 		}
 		let entry = self.a.symbols.symbol(symbol);
 		let name = self.s.types.syms.resolve(entry.name).to_string();
-		let mutable = entry.kind == SymbolKind::MutableUse;
-		let (ty, declaration) = (entry.ty, entry.decl_node);
+		let (kind, ty, declaration) = (entry.kind, entry.ty, entry.decl_node);
+		let mutable = kind == SymbolKind::MutableUse;
 		// declared in another file: its declaration is not in this tree
 		if self
 			.modules
@@ -2612,6 +2618,9 @@ impl Walker<'_> {
 		// running a call with effects again would change something: find it
 		let again = match &value {
 			Some(value) => format!("`{keyword} {name} = {value}`"),
+			None if matches!(kind, SymbolKind::LoopVariable { .. }) => {
+				format!("walk `{owner}` with `for`")
+			}
 			None => format!("by finding it again with `{owner}.find(…)`"),
 		};
 		let fix = match what {

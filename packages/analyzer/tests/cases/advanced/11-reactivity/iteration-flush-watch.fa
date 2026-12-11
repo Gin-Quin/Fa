@@ -28,6 +28,7 @@ async function counted = () mutates count => {
 -- a block declared inside the loop runs only itself: it changes nothing
 function declared = () => {
 	for name in names {
-		watch { console.log("watched {name.length}") }
+		let length = name.length
+		watch { console.log("watched {length}") }
 	}
 }

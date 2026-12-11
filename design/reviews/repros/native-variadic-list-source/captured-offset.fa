@@ -1,0 +1,13 @@
+-- pre-existing: a local function capturing a value and receiving the
+-- source of a state argument reads its capture wrong natively
+async function exercise = (): Void => {
+	state first = [0]
+	let offset = 100
+	function size = (list: Array<Integer>): Integer => offset + list.length
+	watch { console.log("size {size(first)}") }
+	await Task.yield()
+	first.push(1)
+	await Task.yield()
+}
+
+await exercise()

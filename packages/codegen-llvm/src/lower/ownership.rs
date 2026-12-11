@@ -231,26 +231,27 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					.unwrap_or_else(|| self.repr_of(field.ty, 0).unwrap_or(Repr::Bool))
 			})
 			.map(|repr| if repr.has_value() { repr } else { Repr::Bool })
-			.chain(self.has_state_field(ty).then_some(Repr::Source))
+			.chain(self.source_field(ty).map(|_| Repr::Source))
 			.collect()
 	}
 
-	/// Whether an object type declares a `state` field: its objects carry
-	/// their source in a hidden last field ([`Repr::Source`]).
-	pub(crate) fn has_state_field(&self, ty: TypeId) -> bool {
-		self.types()
-			.fields_of(ty)
+	/// The index of the hidden last field of an object type that declares a
+	/// `state` field, where its objects carry their source ([`Repr::Source`]).
+	pub(crate) fn source_field(&self, ty: TypeId) -> Option<u32> {
+		let fields = self.types().fields_of(ty);
+		fields
 			.iter()
 			.any(|field| field.flags.contains(FieldFlags::REACTIVE))
+			.then_some(fields.len() as u32)
 	}
 
 	/// An object of this type before its fields are inserted: undefined but
 	/// its hidden source, null (a new object has no dependents).
 	pub(crate) fn new_object(&self, ty: TypeId) -> StructValue<'ctx> {
 		let structure = self.object_type(ty);
-		match self.has_state_field(ty) {
-			true => structure.const_zero(),
-			false => structure.get_undef(),
+		match self.source_field(ty) {
+			Some(_) => structure.const_zero(),
+			None => structure.get_undef(),
 		}
 	}
 

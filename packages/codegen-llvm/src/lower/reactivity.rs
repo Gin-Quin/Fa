@@ -332,20 +332,22 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				} else {
 					// a `state` field: a child of its object's source, which
 					// the object holds in its hidden last field
-					let last = |ty| self.object_fields(ty).len() - 1;
+					let (Repr::Object(ty) | Repr::Row(ty)) = slot.repr else {
+						return Ok(None);
+					};
+					let Some(last) = self.source_field(ty) else {
+						return Ok(None);
+					};
 					let place = match slot.repr {
-						Repr::Object(ty) if self.has_state_field(ty) => {
-							self.builder.build_struct_gep(
-								self.object_type(ty),
-								slot.pointer,
-								last(ty) as u32,
-								"",
-							)?
+						Repr::Row(_) => {
+							self.row_field(&self.builder, slot.pointer, ty, last as usize)?
 						}
-						Repr::Row(ty) if self.has_state_field(ty) => {
-							self.row_field(&self.builder, slot.pointer, ty, last(ty))?
-						}
-						_ => return Ok(None),
+						_ => self.builder.build_struct_gep(
+							self.object_type(ty),
+							slot.pointer,
+							last,
+							"",
+						)?,
 					};
 					let object = self.reactive_call("fa_object_source", &[place.into()])?;
 					let key = i64.const_int(u64::from(index), false);

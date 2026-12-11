@@ -1129,13 +1129,13 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				let source = raw.into_struct_value();
 				// the hidden source, carried as the fields are
 				let mut value = self.new_object(to_type);
-				if self.has_state_field(from_type) && self.has_state_field(to_type) {
-					let last = self.object_fields(from_type).len() as u32 - 1;
-					let source = self.builder.build_extract_value(source, last, "")?;
-					let last = self.object_fields(to_type).len() as u32 - 1;
+				if let (Some(from), Some(to)) =
+					(self.source_field(from_type), self.source_field(to_type))
+				{
+					let source = self.builder.build_extract_value(source, from, "")?;
 					value = self
 						.builder
-						.build_insert_value(value, source, last, "")?
+						.build_insert_value(value, source, to, "")?
 						.into_struct_value();
 				}
 				let from_fields = self.types().fields_of(from_type).to_vec();

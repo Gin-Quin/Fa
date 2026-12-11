@@ -1130,7 +1130,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		} else {
 			None
 		};
-		if let Some(slot) = destination.filter(|_| self.has_state_field(info.ty)) {
+		if let Some(slot) = destination.filter(|_| self.source_field(info.ty).is_some()) {
 			self.builder
 				.build_store(slot.pointer, structure.const_zero())?;
 		}

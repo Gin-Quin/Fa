@@ -655,7 +655,6 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			});
 		}
 		if let Some((at, _)) = list {
-			// the slots before the variadic one, then the list in it
 			let items = sources.split_off(at.min(sources.len()));
 			sources.resize(at, None);
 			let list = match items.iter().any(Option::is_some) {

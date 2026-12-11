@@ -837,3 +837,11 @@ Validated on `integrate/bc` (`8b920093`) in the spare bench, the test steps unde
 - Decided by Fable: a task-carrying parameter is a task source of its function, and one whose tasks leave where its caller can't see is kept (`Parameter::keeps_task`; an unsound acceptance, natively a use after free); a function given as a value keeps who owns each argument, both ways (replaces `consumes_lent`). Both being implemented.
 
 Validated on `integrate/bd` (`b483f177`) in the spare bench, the test steps under the lock: 1,685 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green (05:52 to 06:03).
+
+## 2026-12-11, morning — Wave L: `integrate/be` (three landings)
+
+- **On JavaScript, dropping a value that holds a resource also cancels the tasks it holds** (js-task-beside-resource): each part gets its own drop function, or `faDropTasks`; an array member of a union is told apart in the drop.
+- **A function given as a value keeps who owns each argument, both ways** (function-value-owned-argument, decided by Fable): `E-TYPE-1` with a hint, replacing `consumes_lent`; only the four cited programs newly refused.
+- **A parameter whose tasks leave where its caller can't see is kept** (task-kept-parameter, decided by Fable): `Parameter::keeps_task`; a task given to it over a local is `CONC018` (an unsound acceptance; natively a use after free).
+
+Validated on `integrate/be` (`551a1f1f`) in the spare bench, the test steps under the lock: 1,685 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green (06:37 to 06:46).

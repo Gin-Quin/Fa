@@ -822,11 +822,10 @@ impl Walker<'_> {
 				View::Access { target, .. } => Some(self.strip_groups(target)),
 				_ => None,
 			};
-			let function = self.a.parameters_type(n, callee);
 			// (a variadic parameter's items too, but a spread, which copies them)
 			let given: Vec<NodeId> = (arguments.iter().enumerate())
 				.flat_map(|(position, argument)| {
-					let owned = self.s.types.owns_parameter(function, position);
+					let owned = self.a.owns_argument(&self.s.types, n, callee, position);
 					let values = match argument {
 						Argument::Given(value) => std::slice::from_ref(value),
 						Argument::Variadic(values) => values.as_slice(),

@@ -1246,8 +1246,7 @@ impl Generator<'_> {
 					let View::Call { callee, .. } = self.view(call) else {
 						return false;
 					};
-					let function = self.analysis.parameters_type(call, callee);
-					self.types.owns_parameter(function, position)
+					(self.analysis).owns_argument(self.types, call, callee, position)
 				});
 				if owned || self.types.consumes_parameter(self.type_of(node)) {
 					value

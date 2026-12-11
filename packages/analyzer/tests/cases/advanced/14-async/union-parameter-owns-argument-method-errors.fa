@@ -1,0 +1,24 @@
+-- design/decisions.md, "union-parameter-owns-argument" (review 1): after a
+-- method of another file, the argument of its owned union parameter is moved,
+-- the one before it is not
+-- file: main.fa
+let holder = Holder { base = 100 }
+console.log("sum", holder.both(Resource { value = 1 }, Resource { value = 2 }))
+let three = Resource { value = 3 }
+let four = Resource { value = 4 }
+console.log("sum", holder.both(three, four))
+console.log(three.value, four.value)                  -- error: MEM002
+console.log("end")
+
+-- file: Holder.foreign.fa
+export type = {
+	base: Integer
+	function both = (self, borrowed: Resource, owned: Task<Integer> | Resource): Integer =>
+		if owned is Resource { borrowed.value + owned.value } else { -1 }
+}
+
+-- file: Resource.foreign.fa
+export type = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+}

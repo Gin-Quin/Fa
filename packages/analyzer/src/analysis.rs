@@ -2219,16 +2219,28 @@ impl Analysis {
 		self.calls.get(&node)
 	}
 
-	/// The function type whose parameters receive the arguments of `call`
-	/// (`TypeStore::owns_parameter`): a declared function's own, in its
-	/// declared type as its body reads them (a generic one's, not an
-	/// instance), else the type of its callee.
-	pub fn parameters_type(&self, call: NodeId, callee: NodeId) -> TypeId {
-		let declared = match self.call(call).map(|info| &info.callee) {
-			Some(Callee::Function(declaration)) => self.functions.get(declaration),
-			_ => None,
+	/// Whether the callee of `call` owns its argument at `position` (of
+	/// `CallInfo::arguments`; `TypeStore::owns_parameter`): read in a declared
+	/// function's own declared type, as its body reads it (a generic one's,
+	/// not an instance), else in the callee's type, which has no `self`.
+	pub fn owns_argument(
+		&self,
+		types: &crate::types::TypeStore,
+		call: NodeId,
+		callee: NodeId,
+		position: usize,
+	) -> bool {
+		let Some(info) = self.call(call) else {
+			return false;
 		};
-		declared.map_or_else(|| self.type_of(callee), |info| info.ty)
+		if let Callee::Function(declaration) = info.callee
+			&& let Some(function) = self.functions.get(&declaration)
+		{
+			return types.owns_parameter(function.ty, position);
+		}
+		let receiver = matches!(info.arguments.first(), Some(Argument::Receiver(_)));
+		(position.checked_sub(usize::from(receiver)))
+			.is_some_and(|position| types.owns_parameter(self.type_of(callee), position))
 	}
 }
 

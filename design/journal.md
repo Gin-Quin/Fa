@@ -988,3 +988,10 @@ Validated on `integrate/bw` (`2c159e98`) in the spare bench, the test steps unde
 - **The cleanup audit 2026-12-11d** (`fa-lead/reports/cleanup-2026-12-11d.md`): records only; proposals A21, A22, P2, A20.
 
 Validated on `integrate/bx` (`cd1d2da2`) in the spare bench, the test steps under the lock: 1,695 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green (14:53 to 15:00); `main` moved to the audit's landing above it (records and programs only, cited reproductions and the formatter corpus run on that tree). The owner ordered a stop at 14:44 (usage limit): the agents running finish, nothing new starts.
+
+## 2026-12-11, afternoon — Wave L stops (the owner's order): G23 landed, A13 task 3d held
+
+- **`scripts/valgrind-fixtures.sh`** (valgrind-fixtures-script: G23 of the cleanup audit 2026-12-11c): every single-file fixture with `-- prints:` (1,537) natively under Valgrind on a leak-check build, with each fixture's build options, in about nine and a half minutes with three jobs; the orchestrator's validation runs it when a batch changes the C runtime. Its first run found a pre-existing freed read: a result `in` a parameter that took its default argument is read after the default is freed (§1; listed as expected in the script). Script only; checked by its own runs, the formatter corpus and the cited reproductions (no compiler code).
+- **Held, not landed: native-union-one-path-3d** (`fix/native-union-one-path-3d`, `5f5b9fd3`, kept in the repository): net +24 against a net negative task, and its last review round found a new refusal (an optional argument given to a callback's optional-union parameter, which the base ran). For the resume, with the audit's A20 (one door into a union box).
+
+The owner stopped the wave at 14:44 for the usage limit; every agent finished and is archived; the resume point is the orchestrator's `STATE.md`.

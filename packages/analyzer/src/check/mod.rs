@@ -1564,9 +1564,9 @@ impl Walker<'_> {
 			// its range is checked against the integer item (`sink_integer`)
 			self.int_target(target)
 		} else {
-			let mut fitting = items.into_iter().filter(|&item| {
-				self.s.types.assignable(actual, item, Mode::Copy).is_ok()
-			});
+			let mut fitting = items
+				.into_iter()
+				.filter(|&item| self.s.types.assignable(actual, item, Mode::Copy).is_ok());
 			fitting.next().filter(|_| fitting.next().is_none())
 		};
 		if let Some(member) = member {

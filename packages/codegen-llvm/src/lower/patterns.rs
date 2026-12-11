@@ -754,9 +754,12 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					};
 					if holds {
 						let index = self.context.i32_type().const_int(index as u64, false);
-						let equal =
-							self.builder
-								.build_int_compare(IntPredicate::EQ, subject.int(), index, "")?;
+						let equal = self.builder.build_int_compare(
+							IntPredicate::EQ,
+							subject.int(),
+							index,
+							"",
+						)?;
 						result = self.builder.build_or(result, equal, "")?;
 					}
 				}

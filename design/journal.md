@@ -753,3 +753,11 @@ Validated on `integrate/ar` (`e5338106`) in the spare bench, the test steps unde
 - **Natively, an optional holding a task moves into the function it is given to** (native-optional-task-moves): `borrows_parameter` passed such an optional by pointer, so the caller kept it: an optional task local given to a consuming function ran on, and a narrowed optional task returned was cancelled by the caller (a deadlock); +7 −1.
 
 Validated on `integrate/as` (`efb2d484`) in the spare bench, the test steps under the lock: 1,680 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green (01:29 to 01:38).
+
+## 2026-12-11, night — Wave L: `integrate/at` (three landings)
+
+- **The analyzer publishes the receivers of a parameter's sources** (reactive-receivers, the first task of A11, decided by Fable): one edge per reactive argument (`Analysis::reactive_passes`), the receivers reached from the `state` values and the functions other files may call (`Analysis::reactive_receivers`), and `reactive_args` pruned to what can hold; the engines unchanged, so a chain rooted at no reactive place passes nothing (the one-file hot program natively 0.415 → 0.142 s). The review found that a method of another file changing only `self` stopped notifying after its own round-1 suggestion: fixed and tested (+121 −18).
+- **A number literal adapts through an optional or a union** (number-literal-union): its own type if the union accepts it, else the one member it adapts to (`let f: Float? = 3`); a literal pattern or `is` against a union keeps the base's behaviour (the native lowering builds those constants from the text).
+- **Natively, an object read from a union box prints its fields in declaration order** (native-boxed-object-print): the box holds the member's shared type, which `printed_fields` did not match with its declaration.
+
+Validated on `integrate/at` (`63beb7fb`) in the spare bench, the test steps under the lock: 1,683 passed, 0 failed, 9 ignored; boundary, no-LLVM check, website green (01:47 to 02:00).

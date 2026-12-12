@@ -5723,3 +5723,7 @@ On JavaScript, the test of an object member of a union (`object_test`, `generate
 ## A returned local must be the sole owner of the caller's storage (2026-12-12)
 
 A21. Native uses the same proof for a collection buffer as for an object slot. A local may start there only when every successful exit returns that local. A fresh branch can then use the buffer without overwriting an owner awaiting destruction. This restores forwarding to fresh collections through `catch`. The catch result still passes through a staging slot, so a local returned through it stays separate. See `conditional-return-buffer.foreign.fa` and `catch-returns-unique-local.foreign.fa`.
+
+## A watch renews reads through a kept derived value on every run (2026-12-12)
+
+A22. On JavaScript, the owner may keep a local `derived` through a closure and read its cached value on a later run. Unsubscribing advances the owner's generation. The local remembers which generation followed its dependencies and clears that mark whenever it recomputes. This keeps repeated reads within one run cheap and avoids retaining old dependency lists. See `derived-kept-by-closure.fa`.

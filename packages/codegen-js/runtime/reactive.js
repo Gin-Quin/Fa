@@ -214,7 +214,7 @@ export function faNotifyField(object, name) {
  * a plain value). A list source (`faListSource`) read whole: each of its
  * items. A derived node its own run declared ends with that run: the
  * observer reads what it read.
- * @param {{ version: number, observers: Set<any> | null, list?: boolean, items?: Map<unknown, any> | null, owner?: unknown, sources?: any[], followed?: any[] | null } | null | undefined} source
+ * @param {{ version: number, observers: Set<any> | null, list?: boolean, items?: Map<unknown, any> | null, owner?: unknown, sources?: any[], followed?: number } | null | undefined} source
  * @param {number} [version]
  * @returns {void}
  */
@@ -228,12 +228,12 @@ export function faTrack(source, version = source?.version) {
 		return;
 	}
 	if (source.owner === observer) {
-		// once per computation (a recomputation replaces `sources`)
-		if (source.followed === source.sources) {
+		// A kept local can be read again after its owner has unsubscribed.
+		if (source.followed === observer.generation) {
 			return;
 		}
 		const read = /** @type {any[]} */ (source.sources);
-		source.followed = read;
+		source.followed = observer.generation;
 		for (let index = 0; index < read.length; index += 2) {
 			faTrack(read[index], read[index + 1]);
 		}
@@ -290,7 +290,11 @@ export function faNotify(source) {
 		return;
 	}
 	faBump(source);
-	for (let child = source, parent = source.parent; parent !== null; child = parent, parent = parent.parent) {
+	for (
+		let child = source, parent = source.parent;
+		parent !== null;
+		child = parent, parent = parent.parent
+	) {
 		// an array's end changes with its elements and its length, and changes every element
 		if (parent.end === child) {
 			for (const item of parent.items?.values() ?? []) {
@@ -356,7 +360,7 @@ export function faChanged(value, ...sources) {
 // @fa-helper faUnsubscribe
 /**
  * Removes an observer from the observers of what it read, and forgets it.
- * @param {{ sources: any[] }} observer
+ * @param {{ sources: any[], generation: number }} observer
  * @returns {void}
  */
 export function faUnsubscribe(observer) {
@@ -365,6 +369,7 @@ export function faUnsubscribe(observer) {
 		sources[index].observers?.delete(observer);
 	}
 	observer.sources = [];
+	observer.generation += 1;
 }
 
 // @fa-helper faOutdated deps: faRefresh
@@ -410,6 +415,7 @@ export class FaDerivedNode {
 		this.computed = false;
 		/** @type {any[]} */
 		this.sources = [];
+		this.generation = 0;
 		/** @type {number} */
 		this.version = 0;
 		/** @type {Set<any> | null} */
@@ -418,8 +424,8 @@ export class FaDerivedNode {
 		this.computing = false;
 		/** @type {FaObserver | null} */
 		this.owner = faReactive.observer;
-		/** @type {any[] | null} the `sources` its owner read (`faTrack`) */
-		this.followed = null;
+		/** The run of the owner that followed this computation (`faTrack`). */
+		this.followed = -1;
 	}
 }
 
@@ -453,6 +459,7 @@ export function faRefresh(node) {
 		faStop("a derived value depends on itself");
 	}
 	faUnsubscribe(node);
+	node.followed = -1;
 	const saved = faReactive.observer;
 	faReactive.observer = node;
 	node.computing = true;
@@ -505,6 +512,7 @@ export class FaWatchNode {
 		this.cleanup = undefined;
 		/** @type {any[]} */
 		this.sources = [];
+		this.generation = 0;
 		/** @type {boolean} */
 		this.pending = false;
 		/** @type {boolean} */

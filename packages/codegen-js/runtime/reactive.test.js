@@ -293,7 +293,7 @@ describe("a derived value read by the observer that declared it", () => {
 			reads = faReactive.observer?.sources ?? [];
 		});
 		expect(reads).toEqual([number.source, 0]);
-		expect(doubled.followed).toBe(doubled.sources);
+		expect(doubled.followed).toBe(doubled.owner.generation);
 		expect(doubled.observers).toBeNull();
 	});
 

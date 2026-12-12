@@ -1,0 +1,18 @@
+-- The watch keeps its first local across runs. Reading it again must renew the subscription.
+state x = 1
+state y = 1
+mutable keep: Array<() => Integer> = []
+watch {
+	derived d = x * 2
+	if keep.length == 0 { keep.push(() => d) }
+	console.log("run y {y} kept {keep[0]()}")
+}
+y = 2
+await Task.yield()
+x = 5
+await Task.yield()
+console.log("end")
+-- prints: run y 1 kept 2
+-- prints: run y 2 kept 2
+-- prints: run y 2 kept 10
+-- prints: end

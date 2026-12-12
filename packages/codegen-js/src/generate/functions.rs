@@ -1246,13 +1246,18 @@ impl Generator<'_> {
 				let value = self.expr(node);
 				self.take_argument(Some(node), node, value)
 			}
-			// A borrowed projection exposes only the selected member's fields:
+			// A writable projection exposes only the selected member's fields:
 			// extra keys could identify a different alternative. Forward writes
 			// to the original object, evaluating the argument once.
 			_ if let Some(member) = self.analysis.union_member(node)
 				&& self.analysis.coercion(node) == Some(member)
 				&& matches!(self.types.kind(member), TypeKind::Object(_))
-				&& !self.owns_argument(call, node) =>
+				&& let View::Call { callee, .. } = self.view(call)
+				&& let TypeKind::Function(sig) = self.types.kind(self.type_of(callee))
+				&& let Some(info) = self.analysis.call(call)
+				&& let Some(position) = info.position(node)
+				&& !info.owns(position)
+				&& self.types.param_mutated(self.types.sig(sig), position) =>
 			{
 				let value = self.expr_raw(node);
 				let value = self.statement_temporary(node, value);

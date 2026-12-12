@@ -72,13 +72,10 @@ clear(small)
 console.log(small)
 -- prints: 5
 
--- Preserve extra fields inside a projected member too.
+-- A read-only projection still hides extra fields at every level.
 type Group = { lists: Lists }
 type NamedGroup = { lists: Named }
-function reset = (item: Group | Other) mutates item => {
-	if item is Group { item.lists.text = [9] }
-}
-mutable group = NamedGroup { lists = named }
-reset(group)
-console.log(group.lists.label, group.lists.text)
--- prints: kept [9]
+function show = (item: Group | Other) => console.log(item)
+let group = NamedGroup { lists = named }
+show(group)
+-- prints: { lists = { text = [3, 2], other = [] } }

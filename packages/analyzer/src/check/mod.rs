@@ -1590,14 +1590,20 @@ impl Walker<'_> {
 	/// `Integer | Int64`), else the only item it fits.
 	fn record_union_member(&mut self, n: NodeId, actual: TypeId, target: TypeId) {
 		self.a.union_members.remove(&n);
+		if let Some(member) = self.selected_union_member(actual, target) {
+			self.a.union_members.insert(n, member);
+		}
+	}
+
+	fn selected_union_member(&mut self, actual: TypeId, target: TypeId) -> Option<TypeId> {
 		let TypeKind::Union(list) = self.s.types.kind(target) else {
-			return;
+			return None;
 		};
 		if actual == TypeId::NONE || matches!(self.s.types.kind(actual), TypeKind::Union(_)) {
-			return;
+			return None;
 		}
 		let widened = self.s.types.widen(actual);
-		let member = if self.s.types.list_items(list).contains(&widened) {
+		if self.s.types.list_items(list).contains(&widened) {
 			Some(widened)
 		} else if self.is_integer_sink(actual, target) {
 			// its range is checked against the integer item (`sink_integer`)
@@ -1608,9 +1614,6 @@ impl Walker<'_> {
 				.into_iter()
 				.filter(|&item| self.s.types.assignable(actual, item, Mode::Copy).is_ok());
 			fitting.next().filter(|_| fitting.next().is_none())
-		};
-		if let Some(member) = member {
-			self.a.union_members.insert(n, member);
 		}
 	}
 

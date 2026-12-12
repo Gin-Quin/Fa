@@ -331,7 +331,7 @@ The strategy is detailed in `design/compilation-with-llvm.md`.
 
 ### JavaScript
 
-- An ordinary view reads properties directly. When a union argument needs a projection, accessors forward reads and writes to the original object. Exposing only the selected fields keeps extra properties from matching another alternative.
+- An ordinary view reads properties directly. When a mutable union argument needs a projection, accessors forward reads and writes to the original object. Exposing only the selected fields keeps extra properties from matching another alternative.
 - A narrowing copy calls the copy function generated for the destination type, which reads only its fields; a spread (`{ ...value }`) would keep the extra ones.
 - An unannotated copy of an erased parameter copies the complete concrete shape with the structural copy helper. Mutable destinations, returned borrowed values and stored elements obey the structure copy/move rules (a borrowed structure requires visible `copy`); primitive values pass through unchanged. An array of generic elements needs element copies too. Type-dependent reflection (`@typeToString(Type<human>)`) still needs the actual argument type.
 :::

@@ -986,6 +986,22 @@ impl Walker<'_> {
 		let Some((ty, last)) = self.argument_at_path(argument, path) else {
 			return;
 		};
+		// A bare union parameter may replace any writable field of the
+		// selected member. Check that view just as for a plain parameter.
+		let (ty, declared) = if last.is_none()
+			&& ty != declared
+			&& matches!(self.s.types.kind(declared), TypeKind::Union(_))
+		{
+			let present = if self.has_none(ty) {
+				self.without_none(ty)
+			} else {
+				ty
+			};
+			self.selected_union_member(present, declared)
+				.map_or((ty, declared), |member| (present, member))
+		} else {
+			(ty, declared)
+		};
 		let readonly = |w: &Self, owner: TypeId, name: Sym| {
 			w.s.types.fields_of(owner).iter().any(|field| {
 				field.name == name && field.flags.contains(crate::types::FieldFlags::READONLY)

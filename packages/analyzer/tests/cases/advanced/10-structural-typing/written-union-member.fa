@@ -1,0 +1,20 @@
+-- The caller can lend an object with more fields, but a field the callee
+-- can replace still needs exactly the declared type.
+type Child = { text: Array<Integer> }
+type Named = { label: String, text: Array<Integer> }
+type Group = { child: Child? }
+type Wide = { child: Named?, name: String }
+function change = (item: Group | String) mutates item => {
+	if item is Group { item.child = Child { text = [7] } }
+}
+mutable wide = Wide { name = "kept", child = none }
+change(wide) -- error: STR004
+function optional = (item: Group? | String) mutates item => {
+	if item is Group { item.child = none }
+}
+function forward = (item: Wide?) mutates item => {
+	optional(item) -- error: STR004
+}
+type Locked = { readonly child: Child? = none }
+mutable locked = Locked {}
+change(locked) -- error: STR007

@@ -860,8 +860,11 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	}
 
 	fn write_fields(&self, place: Slot<'ctx>, view: Slot<'ctx>) -> Result<(), Error> {
-		let (Repr::Object(place_type), Repr::Object(view_type)) = (place.repr, view.repr) else {
-			return self.store(place, self.load(view)?, NodeId::new(0));
+		// Nested objects can themselves project away fields. Only overwrite
+		// a whole object when both sides agree on its shape.
+		let (place_type, view_type) = match (place.repr, view.repr) {
+			(Repr::Object(to), Repr::Object(from)) if to != from => (to, from),
+			_ => return self.store(place, self.load(view)?, NodeId::new(0)),
 		};
 		let types = self.types();
 		let place_fields = types.fields_of(place_type).to_vec();
@@ -883,18 +886,15 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			let to =
 				self.builder
 					.build_struct_gep(place_struct, place.pointer, target as u32, "")?;
-			let value = self.load(Slot {
-				pointer: from,
-				repr: from_repr,
-			})?;
-			let value = self.convert(value, to_repr, 0)?;
-			self.store(
+			self.write_fields(
 				Slot {
 					pointer: to,
 					repr: to_repr,
 				},
-				value,
-				NodeId::new(0),
+				Slot {
+					pointer: from,
+					repr: from_repr,
+				},
 			)?;
 		}
 		Ok(())

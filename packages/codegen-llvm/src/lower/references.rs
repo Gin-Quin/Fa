@@ -47,6 +47,26 @@ pub(crate) enum WriteBack<'ctx> {
 }
 
 impl<'ctx> Lowering<'_, 'ctx> {
+	/// When a result borrows a default, the caller provides the owner's
+	/// storage. A supplied argument still denotes its ordinary place.
+	pub(super) fn result_owner(&self, sig: fa_analyzer::types::FnSig, position: usize) -> bool {
+		sig.reference
+			.is_some_and(|path| match self.types().path_data(path).0.root {
+				PathRoot::Param(index) => index as usize == position,
+				PathRoot::SelfParam => position == 0,
+				_ => false,
+			})
+	}
+
+	/// The omitted argument points at the first field. The callee sets
+	/// the flag only after successful initialization, even if it later throws.
+	pub(super) fn default_owner_type(&self, repr: Repr) -> inkwell::types::StructType<'ctx> {
+		self.context.struct_type(
+			&[self.llvm_type(repr), self.context.bool_type().into()],
+			false,
+		)
+	}
+
 	/// Slice descriptors belong to the caller, never to the returned callee frame.
 	pub(super) fn reference_buffer_repr(&self, ty: TypeId) -> Option<Repr> {
 		let TypeKind::Function(sig) = self.types().kind(ty) else {

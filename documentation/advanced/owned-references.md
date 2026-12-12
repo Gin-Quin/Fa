@@ -355,6 +355,9 @@ anotherArrayOfPersons.push(someone)
 
 Native and wasm functions with an explicit borrowed result return its address
 (nullable for an optional), using the ordinary error-result ABI when they throw.
+When the result borrows a defaulted parameter, the caller supplies a slot
+for the omitted argument. The callee marks it initialized after evaluating
+the default. The caller drops it at the end of the statement or on error.
 Dependent parameters receive that same borrowed address, including primitive
 subfields; no owned temporary may replace the designated place. Local `use`
 keeps it, while an ordinary owning store follows the data's copy/move rules.

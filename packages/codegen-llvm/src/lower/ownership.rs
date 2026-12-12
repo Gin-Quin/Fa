@@ -59,6 +59,8 @@ pub(crate) enum Cleanup<'ctx> {
 	/// An owned local that holds an owned value only when its flag is set
 	/// (a parameter given its default value).
 	Flagged(Slot<'ctx>, PointerValue<'ctx>),
+	/// A statement temporary initialized by a callee that returns a borrow.
+	DefaultOwner(Slot<'ctx>, PointerValue<'ctx>),
 	/// A temporary, dropped at the end of its statement.
 	Temp(Val<'ctx>),
 	/// A view of a `GrowingArray` as an array (its items not owned): its
@@ -2382,7 +2384,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				Ok(())
 			}
 			Cleanup::BoxBlock(slot, flag) => self.box_block(slot, flag, false),
-			Cleanup::Flagged(slot, flag) => {
+			Cleanup::Flagged(slot, flag) | Cleanup::DefaultOwner(slot, flag) => {
 				// the whole flag, then the flags of its fields
 				let mut flags = vec![FieldFlag {
 					path: Vec::new(),
@@ -2453,7 +2455,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 						self.drop_entry(entry)?;
 					}
 				}
-				Cleanup::Shallow(..) | Cleanup::Release(_, true) => {
+				Cleanup::Shallow(..) | Cleanup::Release(_, true) | Cleanup::DefaultOwner(..) => {
 					if !self.terminated() {
 						self.drop_entry(entry)?;
 					}

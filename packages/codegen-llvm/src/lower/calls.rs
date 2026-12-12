@@ -478,7 +478,30 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					}
 				}
 				Argument::Default if has_default && function.borrowed[position] => {
-					arguments.push(self.pointer_type().const_null().into());
+					let pointer = if sig
+						.is_some_and(|sig| self.result_owner(self.types().sig(sig), position))
+					{
+						let repr = self.concrete_call_repr(&function, repr, false);
+						let ty = self.default_owner_type(repr);
+						let pointer = self.alloca_type(ty.into(), "default_owner")?;
+						let flag = self
+							.builder
+							.build_struct_gep(ty, pointer, 1, "initialized")?;
+						self.builder
+							.build_store(flag, self.context.bool_type().const_zero())?;
+						if self.needs_drop(repr) {
+							self.cleanups.borrow_mut().push(
+								super::ownership::Cleanup::DefaultOwner(
+									Slot { pointer, repr },
+									flag,
+								),
+							);
+						}
+						pointer
+					} else {
+						self.pointer_type().const_null()
+					};
+					arguments.push(pointer.into());
 					arguments.push(self.context.bool_type().const_zero().into());
 				}
 				Argument::Default if has_default => {

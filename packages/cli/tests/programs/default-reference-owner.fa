@@ -1,0 +1,10 @@
+function first = (values: Array<Integer> = [7]): Integer in values throws IndexError => try values[0]
+function read = (): Integer throws IndexError => try first() + 2
+console.log(try read(), try first([8])) -- prints: 9 8
+
+type Box = { items: Array<String> }
+function item = (index: Integer, box: Box = { items = ["hello"] }): String in box.items throws IndexError => try box.items[index]
+console.log(try item(0), item(1) catch _ => "missing") -- prints: hello missing
+
+function choose = (index: Integer, values: Array<Integer> = [try [5][index]]): Integer in values throws IndexError => try values[0]
+console.log(choose(1) catch _ => 0, try choose(0)) -- prints: 0 5

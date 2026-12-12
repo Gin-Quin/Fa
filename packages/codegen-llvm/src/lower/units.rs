@@ -932,12 +932,15 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 			if !repr.has_value() {
 				return Err(self.unsupported(node.index(), "this parameter type"));
 			}
-			if !by_pointer[position] && (self.borrows_parameter(repr) || param.reference.is_some())
+			let has_default = defaults.get(position).copied().unwrap_or(false);
+			if !by_pointer[position]
+				&& (self.borrows_parameter(repr)
+					|| param.reference.is_some()
+					|| (has_default && self.result_owner(sig, position)))
 			{
 				by_pointer[position] = true;
 				borrowed[position] = true;
 			}
-			let has_default = defaults.get(position).copied().unwrap_or(false);
 			if by_pointer[position] {
 				if has_default && !borrowed[position] {
 					return Err(

@@ -20,7 +20,6 @@ expected=(
 	'packages/cli/tests/programs/benchmark-mandelbrot.fa: over 120 s under Valgrind'
 	'packages/cli/tests/programs/js-list-prepend.fa: over 120 s under Valgrind (6 s at -O0 without it)'
 	'packages/codegen-llvm/tests/programs/segmentation-fault.foreign.fa: its subject is the fault, which Valgrind reports'
-	'packages/analyzer/tests/cases/references/review-links-engines.fa: reads a freed default argument natively (design/todo.md, valgrind-fixtures-script)'
 )
 level=${1:--O0}
 filter=${2:-}

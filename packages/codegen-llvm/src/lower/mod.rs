@@ -1642,6 +1642,9 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 				// into registers and spilling a new copy in every callee.
 				if !by_pointer[position]
 					&& (self.borrows_parameter(repr)
+						|| (param.default.is_some()
+							&& !is_lambda
+							&& self.result_owner(sig, position))
 						|| self
 							.types()
 							.params(sig.params)
@@ -2163,14 +2166,20 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 						chosen.as_basic_value().into_pointer_value()
 					}
 					(true, Some(default)) => {
-						// not given: the default, in a slot the function owns
+						// A returned borrow keeps the default in the caller’s slot.
+						let caller = info
+							.sig
+							.is_some_and(|sig| self.result_owner(self.types().sig(sig), position));
 						let flag = value
 							.get_nth_param(index + 1)
 							.expect("a flag")
 							.into_int_value();
-						let own = self.alloca(repr, "default_parameter")?;
-						let owned = self
-							.needs_drop(repr)
+						let own = if caller {
+							Slot { pointer, repr }
+						} else {
+							self.alloca(repr, "default_parameter")?
+						};
+						let owned = (!caller && self.needs_drop(repr))
 							.then(|| self.alloca(Repr::Bool, "default"))
 							.transpose()?;
 						if let Some(owned) = owned {
@@ -2188,7 +2197,16 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 						let default_value =
 							self.region(Some(repr), default, |this| this.expr(default))?;
 						self.store(own, default_value, default)?;
-						if let Some(owned) = owned {
+						if caller {
+							let flag = self.builder.build_struct_gep(
+								self.default_owner_type(repr),
+								pointer,
+								1,
+								"initialized",
+							)?;
+							self.builder
+								.build_store(flag, self.context.bool_type().const_int(1, false))?;
+						} else if let Some(owned) = owned {
 							self.builder.build_store(
 								owned.pointer,
 								self.context.bool_type().const_int(1, false),

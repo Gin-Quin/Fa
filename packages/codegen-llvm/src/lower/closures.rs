@@ -1261,7 +1261,20 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			}
 			// the place, or a view of the type the function reads (written
 			// back if it changes it), as at a call (`argument_place`)
-			let (pointer, write_back) = self.place_view(node, None, slot, wider, borrowed)?;
+			let types = self
+				.types()
+				.params(from_sig.params)
+				.get(position)
+				.map(|param| (member, param.ty));
+			let (pointer, write_back) =
+				self.place_view(node, None, slot, wider, borrowed, types)?;
+			if !borrowed && matches!(wider, Repr::Union | Repr::Optional(Scalar::Union)) {
+				// The indirect ABI passes the box itself, not its slot.
+				arguments[position] = self.load(Slot {
+					pointer,
+					repr: wider,
+				})?;
+			}
 			places.push(Some(pointer));
 			write_backs.extend(write_back);
 		}

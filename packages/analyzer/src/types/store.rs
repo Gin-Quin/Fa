@@ -1259,6 +1259,31 @@ impl TypeStore {
 		)
 	}
 
+	/// A value that can't be mutated in place: numbers, booleans,
+	/// characters, strings, unions of them, enumerations.
+	pub fn is_primitive(&self, ty: TypeId) -> bool {
+		match self.kind(ty) {
+			TypeKind::Int(_)
+			| TypeKind::Float(_)
+			| TypeKind::FloatLit(..)
+			| TypeKind::BigInt
+			| TypeKind::BigIntLit(_)
+			| TypeKind::Percentage
+			| TypeKind::Boolean
+			| TypeKind::BoolLit(_)
+			| TypeKind::String
+			| TypeKind::StringLit(_)
+			| TypeKind::Enum(..)
+			| TypeKind::EnumMember(..)
+			| TypeKind::None => true,
+			TypeKind::Union(list) => self
+				.list_items(list)
+				.iter()
+				.all(|&member| self.is_primitive(member)),
+			_ => false,
+		}
+	}
+
 	/// Whether parameter `index` of a signature is declared `mutates`
 	/// (`self` is a method's first).
 	pub fn param_mutated(&self, sig: FnSig, index: usize) -> bool {

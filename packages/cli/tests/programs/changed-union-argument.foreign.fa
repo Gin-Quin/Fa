@@ -1,0 +1,33 @@
+type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+type Holder = { resource: Resource }
+type Other = { name: String }
+type Change = (item: Holder | Other) => Void mutates item
+type ChangeHolder = (item: Holder) => Void mutates item
+type Failure = Errors { Failed }
+function change = (item: Holder | Other) mutates item => {
+	if item is Holder {
+		item.resource = Resource { value = item.resource.value + 1 }
+	}
+}
+function fail = (item: Holder | Other) throws Failure mutates item => {
+	change(item)
+	throw Failure.Failed
+}
+function run = () => {
+	mutable items = [Holder { resource = Resource { value = 1 } }]
+	change(items[0])
+	let throughValue: Change = change
+	throughValue(items[0])
+	let adapted: ChangeHolder = change
+	adapted(items[0])
+	fail(items[0]) catch _error => console.log("failed")
+	console.log(items[0].resource.value)
+}
+run()
+-- prints: drop 1
+-- prints: drop 2
+-- prints: drop 3
+-- prints: drop 4
+-- prints: failed
+-- prints: 5
+-- prints: drop 5

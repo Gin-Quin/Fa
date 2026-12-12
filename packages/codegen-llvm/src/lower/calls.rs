@@ -194,12 +194,17 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					}
 					if changed.contains(&position) && self.is_place(*argument) {
 						let repr = self.value_signature(ty, node)?.0[position];
-						if self.signature_borrows(ty, position, repr) {
-							// the place, or a view of a wider object, as a direct call
+						let boxed = matches!(repr, Repr::Union | Repr::Optional(Scalar::Union));
+						if boxed || self.signature_borrows(ty, position, repr) {
+							// The box itself is passed by value, an aggregate by address.
 							let (pointer, write_back) =
 								self.argument_place(node, Some(*argument), repr, false)?;
 							write_backs.extend(write_back);
-							arguments.push(Val::new(repr, self.zero_value(repr)));
+							arguments.push(if boxed {
+								self.load(Slot { pointer, repr })?
+							} else {
+								Val::new(repr, self.zero_value(repr))
+							});
 							places.push(Some(pointer));
 							continue;
 						}

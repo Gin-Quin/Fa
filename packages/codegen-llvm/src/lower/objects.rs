@@ -154,7 +154,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	/// The item of an anonymous union a value is stored as: the one the
 	/// analyzer recorded at its sink (`union_member`); none for a type
 	/// parameter bound to a union.
-	fn union_member(&self, node: usize) -> Option<TypeId> {
+	pub(super) fn union_member(&self, node: usize) -> Option<TypeId> {
 		let member = self.concrete_type(self.analysis.union_member(self.value_node(node))?);
 		self.union_items(member).is_none().then_some(member)
 	}

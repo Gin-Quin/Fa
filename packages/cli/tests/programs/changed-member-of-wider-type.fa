@@ -1,5 +1,5 @@
 -- A member given to a `mutates` parameter, or variadic item, of a union or an
--- optional type: Bun changes it; native refuses the call (design/todo.md)
+-- optional type. The original owner sees field replacements and in-place changes.
 type Lists = { text: Array<Integer>, other: Array<Integer> }
 type Other = { name: String }
 function make = (): Lists => Lists { text = [1], other = [2] }
@@ -29,3 +29,44 @@ changeOptional(lists)
 changeUnion(lists, other, union, make())
 console.log(lists, other, union)
 -- prints: { text = [7, 8], other = [2, 5, 5] } { name = "changed" } { text = [7, 8], other = [2, 5] }
+
+-- A projection must leave the extra field alone. An absent optional has
+-- no payload to write back.
+type Named = { label: String, text: Array<Integer>, other: Array<Integer> }
+function bump = (item: Lists | Other) mutates item => {
+	if item is Lists { item.text = [item.text.length + 1, 2] }
+}
+type ChangeNamed = (item: Named) => Void mutates item
+function apply = (callback: ChangeNamed, target: Named) mutates target => {
+	callback(target)
+}
+function update = (item: Lists? | Other) mutates item => {
+	if item is Lists { item.text = [4, 5, 6] }
+}
+function updateNamed = (item: Named?) mutates item => {
+	changeOptional(item)
+	update(item)
+}
+mutable named = Named { label = "kept", text = [], other = [] }
+bump(named)
+console.log(named.text)
+apply(bump, named)
+console.log(named.label, named.text)
+mutable maybe: Named? = named
+updateNamed(maybe)
+console.log(maybe?.label, maybe?.text, maybe?.other)
+maybe = none
+updateNamed(maybe)
+console.log(maybe)
+-- prints: [1, 2]
+-- prints: kept [3, 2]
+-- prints: kept [4, 5, 6] [5]
+-- prints: none
+
+function clear = (item: Lists | Integer) mutates item => {
+	if item is Lists { item.text = [] }
+}
+mutable small: Int32 = Int32(5)
+clear(small)
+console.log(small)
+-- prints: 5

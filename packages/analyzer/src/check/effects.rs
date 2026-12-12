@@ -1292,7 +1292,7 @@ impl Walker<'_> {
 					&& steps.is_empty()
 					&& !kind
 					&& !matches!(data.root, PathRoot::ModuleValue(_))
-					&& self.is_primitive(ty)
+					&& self.s.types.is_primitive(ty)
 				{
 					let text =
 						path_text(&self.s.types, path, &|index| self.effect_param_name(index));
@@ -1741,33 +1741,6 @@ impl Walker<'_> {
 		let mut steps = steps.to_vec();
 		steps.push(step);
 		self.s.types.path(data.root, &steps)
-	}
-
-	/// A value that can't be mutated in place: numbers, booleans,
-	/// characters, strings, unions of them, enumerations.
-	fn is_primitive(&self, ty: TypeId) -> bool {
-		match self.s.types.kind(ty) {
-			TypeKind::Int(_)
-			| TypeKind::Float(_)
-			| TypeKind::FloatLit(..)
-			| TypeKind::BigInt
-			| TypeKind::BigIntLit(_)
-			| TypeKind::Percentage
-			| TypeKind::Boolean
-			| TypeKind::BoolLit(_)
-			| TypeKind::String
-			| TypeKind::StringLit(_)
-			| TypeKind::Enum(..)
-			| TypeKind::EnumMember(..)
-			| TypeKind::None => true,
-			TypeKind::Union(list) => self
-				.s
-				.types
-				.list_items(list)
-				.iter()
-				.all(|&member| self.is_primitive(member)),
-			_ => false,
-		}
 	}
 
 	// ── the end of a function ─────────────────────────────────────────────
@@ -2734,7 +2707,7 @@ impl Walker<'_> {
 		let mut places = self.places_of(argument);
 		if let Some(symbol) = self.root_symbol(argument)
 			&& self.a.symbols.symbol(symbol).kind == SymbolKind::Derived
-			&& !self.is_primitive(self.type_of(argument))
+			&& !self.s.types.is_primitive(self.type_of(argument))
 			&& !places.iter().any(|&place| {
 				matches!(
 					self.places.get(place).step,
@@ -3411,7 +3384,7 @@ impl Walker<'_> {
 					// the array changed whole changes no value that can't change
 					if steps.is_empty() {
 						bases.retain(|&(base, _)| {
-							!(self.place_type(base)).is_some_and(|ty| self.is_primitive(ty))
+							!(self.place_type(base)).is_some_and(|ty| self.s.types.is_primitive(ty))
 						});
 					}
 					bases

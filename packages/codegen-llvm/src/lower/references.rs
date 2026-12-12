@@ -20,7 +20,7 @@ use fa_analyzer::ids::{NodeId, PathId, SymbolId, TypeId};
 use fa_analyzer::lower::copies::whole_result_inputs;
 use fa_analyzer::symbols::{Resolution, SymbolKind};
 use fa_analyzer::syntax::View;
-use fa_analyzer::types::{CollKind, PathRoot, PathStep, TypeKind};
+use fa_analyzer::types::{CollKind, PathRoot, PathStep, TypeKind, TypeStore};
 use inkwell::values::{BasicValue, IntValue, PointerValue};
 
 use crate::error::Error;
@@ -31,7 +31,11 @@ use crate::lower::{Lowering, Slot};
 #[derive(Clone, Copy)]
 pub(crate) enum WriteBack<'ctx> {
 	/// The parameter was a view of `place`: its fields written back by name.
-	Fields { place: Slot<'ctx>, view: Slot<'ctx> },
+	Fields {
+		place: Slot<'ctx>,
+		view: Slot<'ctx>,
+		member: Repr,
+	},
 	/// The argument wasn't a place: the changed value is a temporary of the
 	/// statement.
 	Temporary(Slot<'ctx>),
@@ -635,7 +639,50 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				(!borrowed).then_some(WriteBack::Temporary(slot)),
 			));
 		};
-		self.place_view(call, node, place, repr, borrowed)
+		self.place_view(call, node, place, repr, borrowed, None)
+	}
+
+	/// Written arguments have a recorded member. An adapter or an optional
+	/// supplies no such expression for the payload. Resolve the member from
+	/// the two types, including a structural projection to fewer fields.
+	fn changed_member(
+		&self,
+		call: NodeId,
+		at: NodeId,
+		adapter: Option<(TypeId, TypeId)>,
+	) -> Option<TypeId> {
+		let (actual, target) = match adapter {
+			Some(types) => types,
+			None => {
+				if let Some(member) = self.union_member(at.index()) {
+					return Some(member);
+				}
+				let View::Call { callee, .. } = self.view(call) else {
+					return None;
+				};
+				let index = self.analysis.call(call)?.position(at)?;
+				let sig = self.signature(self.without_none(self.type_of(callee)))?;
+				let param = self.types().params(sig.params).get(index)?;
+				let mut target = param.ty;
+				if param.variadic
+					&& let TypeKind::Collection(_, item, _) = self.types().kind(target)
+				{
+					target = item;
+				}
+				(self.type_of(at), target)
+			}
+		};
+		let actual = self.without_none(self.concrete_type(actual));
+		let items = self.union_items(self.concrete_type(target))?;
+		if items.contains(&actual) {
+			return Some(actual);
+		}
+		let mut types = TypeStore::view(self.types().global());
+		let actual = self.shared_type(actual);
+		let mut fitting = items
+			.into_iter()
+			.filter(|&item| types.satisfies(actual, self.shared_type(item)));
+		fitting.next().filter(|_| fitting.next().is_none())
 	}
 
 	/// The pointer given for a parameter of representation `repr` lent
@@ -648,6 +695,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		mut place: Slot<'ctx>,
 		repr: Repr,
 		borrowed: bool,
+		adapter: Option<(TypeId, TypeId)>,
 	) -> Result<(PointerValue<'ctx>, Option<WriteBack<'ctx>>), Error> {
 		if let Repr::Rec(target) = place.repr {
 			let pointer = self.load_edge(place)?;
@@ -668,37 +716,60 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			}
 			self.tasks.views.insert(call);
 		}
-		// an element of a columnar: gathered, then scattered back
-		if let Repr::Row(_) = place.repr {
-			let view = self.alloca(repr, "view")?;
-			let value = self.load(place)?;
-			let value = self.convert(value, repr, call.index())?;
-			self.store(view, value, call)?;
-			return Ok((
-				view.pointer,
-				(!borrowed).then_some(WriteBack::Fields { place, view }),
-			));
+		let at = node.unwrap_or(call);
+		let mut value = self.load(place)?;
+		let mut changed = !borrowed;
+		let mut member = match repr {
+			Repr::Optional(scalar) => scalar.repr(),
+			_ => repr,
+		};
+		if changed {
+			let source = match value.repr {
+				Repr::Optional(scalar) => scalar.repr(),
+				other => other,
+			};
+			if member == Repr::Union && source != Repr::Union {
+				// The parameter cannot be replaced. Lend its payload in a stack
+				// box, with no second owner of the fields it can change.
+				let ty = self.changed_member(call, at, adapter).ok_or_else(|| {
+					self.unsupported(at.index(), "selecting a mutable union member")
+				})?;
+				// A primitive alternative cannot change, even if the
+				// parameter can mutate another alternative.
+				changed = !self.types().is_primitive(ty);
+				member = self.repr_of(ty, at.index())?;
+				let projected = if matches!(value.repr, Repr::Optional(_)) {
+					member.optional().expect("a union payload")
+				} else {
+					member
+				};
+				value = self.convert(value, projected, at.index())?;
+				value = self.box_widened(value, repr, Some(ty), true, at)?;
+			}
+			if changed
+				&& source != member
+				&& !self.same_layout(source, member)
+				&& !matches!((source, member), (Repr::Object(_), Repr::Object(_)))
+				&& place.repr != Repr::Optional(Scalar::Union)
+			{
+				return Err(self.unsupported(
+					at.index(),
+					"changing a value through a parameter of a wider type",
+				));
+			}
 		}
-		// a view of another object type: its fields, written back after; or a
-		// borrowed optional the analysis narrowed to its value
-		let objects = matches!((place.repr, repr), (Repr::Object(_), Repr::Object(_)));
-		if !borrowed && !objects && place.repr != Repr::Optional(Scalar::Union) {
-			let what = "changing a value through a parameter of a wider type";
-			return Err(self.unsupported(node.unwrap_or(call).index(), what));
+		if matches!(value.repr, Repr::Optional(_)) && !matches!(repr, Repr::Optional(_)) {
+			value = self.narrow_to(value, repr, at)?;
 		}
 		let view = self.alloca(repr, "view")?;
-		let value = self.load(place)?;
-		let value = match (value.repr, repr) {
-			(Repr::Optional(_), to) if !matches!(to, Repr::Optional(_)) => {
-				self.narrow_to(value, repr, call)?
-			}
-			_ => value,
-		};
-		let value = self.convert(value, repr, call.index())?;
-		self.store(view, value, call)?;
+		self.store(view, value, at)?;
 		Ok((
 			view.pointer,
-			(!borrowed).then_some(WriteBack::Fields { place, view }),
+			changed.then_some(WriteBack::Fields {
+				place,
+				view,
+				member,
+			}),
 		))
 	}
 
@@ -732,72 +803,78 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				let from = self.item_pointer(self.array_parts(array)?.0, item, offset)?;
 				self.builder.build_memcpy(to, 1, from, 1, bytes)?;
 			}
-			WriteBack::Fields { place, view } if matches!(place.repr, Repr::Row(_)) => {
-				let value = self.load(view)?;
-				self.store(place, value, NodeId::new(0))?;
-			}
-			// an optional union narrowed to an optional member (`payload_place`):
-			// the changed member stored back into the box, when present
-			WriteBack::Fields { place, view } if place.repr == Repr::Optional(Scalar::Union) => {
-				let (present, member) = self.optional_split(self.load(view)?)?;
-				let member = member.expect("a member");
-				let write = self.append_block("write_back");
-				let done = self.append_block("written");
-				self.builder
-					.build_conditional_branch(present, write, done)?;
-				self.builder.position_at_end(write);
-				let data = self.payload_place(place, member.repr, NodeId::new(0))?;
-				self.builder
-					.build_store(data.pointer, member.value.expect("a member"))?;
-				self.builder.build_unconditional_branch(done)?;
-				self.builder.position_at_end(done);
-			}
-			WriteBack::Fields { place, view } => {
-				let (Repr::Object(place_type), Repr::Object(view_type)) = (place.repr, view.repr)
-				else {
-					return Ok(());
+			WriteBack::Fields {
+				place,
+				view,
+				member,
+			} => {
+				// The tag cannot change. Neither side has a payload to write
+				// when the caller supplied an absent optional.
+				let done = if matches!(place.repr, Repr::Optional(_)) {
+					let (present, _) = self.optional_split(self.load(view)?)?;
+					let write = self.append_block("write_back");
+					let done = self.append_block("written");
+					self.builder
+						.build_conditional_branch(present, write, done)?;
+					self.builder.position_at_end(write);
+					Some(done)
+				} else {
+					None
 				};
-				let types = self.types();
-				let place_fields = types.fields_of(place_type).to_vec();
-				let view_fields = types.fields_of(view_type).to_vec();
-				let place_struct = self.object_type(place_type);
-				let view_struct = self.object_type(view_type);
-				for (index, field) in view_fields.iter().enumerate() {
-					let Some(target) = place_fields
-						.iter()
-						.position(|other| self.same_field_name(other.name, field.name))
-					else {
-						continue;
-					};
-					let from_repr = self.repr_of(field.ty, 0)?;
-					let to_repr = self.repr_of(place_fields[target].ty, 0)?;
-					let from = self.builder.build_struct_gep(
-						view_struct,
-						view.pointer,
-						index as u32,
-						"",
-					)?;
-					let to = self.builder.build_struct_gep(
-						place_struct,
-						place.pointer,
-						target as u32,
-						"",
-					)?;
-					let value = self.load(Slot {
-						pointer: from,
-						repr: from_repr,
-					})?;
-					let value = self.convert(value, to_repr, 0)?;
-					self.store(
-						Slot {
-							pointer: to,
-							repr: to_repr,
-						},
-						value,
-						NodeId::new(0),
-					)?;
+				let source = match place.repr {
+					Repr::Optional(Scalar::Union) => member,
+					Repr::Optional(scalar) => scalar.repr(),
+					other => other,
+				};
+				let place = self.payload_place(place, source, NodeId::new(0))?;
+				let view = self.payload_place(view, member, NodeId::new(0))?;
+				self.write_fields(place, view)?;
+				if let Some(done) = done {
+					self.builder.build_unconditional_branch(done)?;
+					self.builder.position_at_end(done);
 				}
 			}
+		}
+		Ok(())
+	}
+
+	fn write_fields(&self, place: Slot<'ctx>, view: Slot<'ctx>) -> Result<(), Error> {
+		let (Repr::Object(place_type), Repr::Object(view_type)) = (place.repr, view.repr) else {
+			return self.store(place, self.load(view)?, NodeId::new(0));
+		};
+		let types = self.types();
+		let place_fields = types.fields_of(place_type).to_vec();
+		let view_fields = types.fields_of(view_type).to_vec();
+		let place_struct = self.object_type(place_type);
+		let view_struct = self.object_type(view_type);
+		for (index, field) in view_fields.iter().enumerate() {
+			let Some(target) = place_fields
+				.iter()
+				.position(|other| self.same_field_name(other.name, field.name))
+			else {
+				continue;
+			};
+			let from_repr = self.repr_of(field.ty, 0)?;
+			let to_repr = self.repr_of(place_fields[target].ty, 0)?;
+			let from =
+				self.builder
+					.build_struct_gep(view_struct, view.pointer, index as u32, "")?;
+			let to =
+				self.builder
+					.build_struct_gep(place_struct, place.pointer, target as u32, "")?;
+			let value = self.load(Slot {
+				pointer: from,
+				repr: from_repr,
+			})?;
+			let value = self.convert(value, to_repr, 0)?;
+			self.store(
+				Slot {
+					pointer: to,
+					repr: to_repr,
+				},
+				value,
+				NodeId::new(0),
+			)?;
 		}
 		Ok(())
 	}

@@ -5731,3 +5731,9 @@ A22. On JavaScript, the owner may keep a local `derived` through a closure and r
 ## The item a built-in gives its callback is boxed as the collection's item type (2026-12-12)
 
 A13 task 3d and A20. Native lowering uses the callback parameter types in the built-in's signature for arguments with no expression of their own. This includes the index and the accumulator of `reduce`, whose type comes from the call result. An optional entering an optional union passes the type of its present member to the same boxing operation. The absent case stays absent. A reader borrows the box, and an owning parameter takes it. The fallback that guessed a tag from an LLVM representation is gone. See `union-member-callback-item.fa` and `union-member-optional-stored.fa`.
+
+## Mutating a member through a wider union parameter (2026-12-12)
+
+A parameter cannot be replaced (`EFF006`), a variadic item cannot be replaced (`EFF016`), and the caller lends exclusive access (`REF013`). Native code can therefore pass a stack box holding a borrowed view and write its payload back before handling the result or error. Written arguments use the analyzer's member. For an adapter or optional payload the source and parameter types select the member. Object projections preserve fields outside the parameter, and absent optionals and primitive alternatives need no write-back. A separately started call that would outlive the view still requires its own lifetime handling.
+
+The analyzer uses the same narrowing-copy rule for an object given to a union as for a plain object. A borrowed argument remains a view on JavaScript too. See `changed-member-of-wider-type.fa` and `changed-union-argument.foreign.fa`.

@@ -187,6 +187,22 @@ pub static BUILTINS: &[Builtin] = &[
 		kind: Namespace,
 	},
 	Builtin {
+		path: "std.package",
+		kind: Namespace,
+	},
+	Builtin {
+		path: "std.build",
+		kind: Namespace,
+	},
+	Builtin {
+		path: "std.develop",
+		kind: Namespace,
+	},
+	Builtin {
+		path: "std.test",
+		kind: Namespace,
+	},
+	Builtin {
 		path: "std.concurrency",
 		kind: Namespace,
 	},

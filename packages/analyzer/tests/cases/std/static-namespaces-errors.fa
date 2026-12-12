@@ -1,0 +1,5 @@
+console.log(target) -- error: E-DECL-1
+console.log(configuration) -- error: E-DECL-1
+console.log(builtAt) -- error: E-DECL-1
+console.log(std.package.build) -- error: E-OBJ-5
+use { version } = std.build -- error: E-DECL-1

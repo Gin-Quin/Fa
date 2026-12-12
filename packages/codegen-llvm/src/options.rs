@@ -26,7 +26,7 @@ impl Target {
 		}
 	}
 
-	/// The target as the language names it (the value of `target`):
+	/// The target as the language names it (the value of `std.build.target`):
 	/// `native` or `wasm`.
 	pub fn language_target(self) -> &'static str {
 		match self {

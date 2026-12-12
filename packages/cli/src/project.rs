@@ -193,11 +193,12 @@ pub(crate) fn load(project: Project, target: &str) -> Result<Loaded, String> {
 /// [`load`], without recording the sizes.
 fn load_session(project: Project, target: &str) -> Result<Loaded, String> {
 	let mut session = Session::new();
-	// the analysis is for this target (D22): `target`, compile-time arithmetic
+	// the analysis is for this target (D22): `std.build.target`, compile-time arithmetic
 	session.set_target(target);
 	// the configuration and the dependencies of `native-freestanding` are native's
 	let target = language_target(target);
 	if !project.package {
+		session.set_built_at(crate::built_at());
 		let entry = project.entry.clone().unwrap_or_default();
 		let file = project.base.join(format!("{entry}.fa"));
 		let (codebase, _) = timings::phase("scan", || Codebase::scan_standalone_reached(&file))
@@ -310,9 +311,22 @@ fn prepare_package_with(
 		.filter_map(|mount| mount.resolver.base.clone())
 		.filter(|base| !base.starts_with(dependencies::cache_root()))
 		.collect();
+	session.set_built_at(crate::built_at());
+	for mount in &resolver.mounts {
+		if mount.resolver.codebase.layout == fa_codebase_parser::Layout::Package
+			&& let Some(base) = &mount.resolver.base
+			&& let Some(package) = workspace::package_configuration(base)
+		{
+			let merged =
+				configuration::merge(workspace_configuration(base).as_ref(), &package, target);
+			let full = configuration::merge_values(&configuration::defaults(), &merged);
+			session
+				.set_dependency_configuration(mount.prefix.clone(), configuration::to_value(&full));
+		}
+	}
 	session.set_resolver(wrap(Box::new(resolver)));
 	// the configuration first: it names the entry (D37), and is the value of
-	// the static `configuration` (merged for the target, defaults applied)
+	// the static namespaces (merged for the target, defaults applied)
 	let configuration = timings::phase("configuration", || {
 		let configuration = package_configuration(&mut session, &project.base, target);
 		if let Some(written) = merged_configuration(&mut session, &project.base, target) {

@@ -1,5 +1,5 @@
 //! Compile-time values (advanced brief §12): a node the analysis evaluated
-//! (`Analysis::constant`: an `@` call, the read of a `static`, `target`)
+//! (`Analysis::constant`: an `@` call, the read of a `static`, `std.build.target`)
 //! is emitted as its value, `static foo = 12; console.log(foo)` as
 //! `console.log(12)`; a `static` declaration emits nothing; `@if` emits its
 //! kept branch (`Analysis::comptime_branch`); `@for` emits its body once

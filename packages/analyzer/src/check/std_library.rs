@@ -1,5 +1,5 @@
 //! The modules of `std` (`builtins/std_library.rs`): `std.concurrency`,
-//! `std.time`, `std.fs`, `std.json`.
+//! `std.time`, `std.fs`, `std.json` and the static namespaces of `std`.
 //!
 //! - **Visibility**: their names are not in the prelude. A file sees them
 //!   through `use { Mutex } = std.concurrency` ([`StdState`]: the `use`s of
@@ -16,6 +16,7 @@
 
 use std::sync::Arc;
 
+use fa_interpreter::Value;
 use rustc_hash::FxHashMap;
 
 use crate::builtins::{self, std_library};
@@ -23,8 +24,8 @@ use crate::check::Walker;
 use crate::diagnostics::codes::analyzer::{AN004, AN005};
 use crate::diagnostics::codes::types::TY008;
 use crate::diagnostics::codes::values::{E_DECL_1, E_DECL_11};
-use crate::ids::{BuiltinId, NodeId, TypeId};
-use crate::symbols::Resolution;
+use crate::ids::{BuiltinId, NodeId, SymbolId, TypeId};
+use crate::symbols::{DeclState, Resolution, SymbolKind};
 use crate::syntax::{self, View};
 use crate::types::{CollKind, TypeKind};
 
@@ -33,6 +34,8 @@ use crate::types::{CollKind, TypeKind};
 pub(crate) struct StdState {
 	/// The names, from the scan of the file, on the first lookup of a name of `std`.
 	imports: Option<FxHashMap<String, BuiltinId>>,
+	pub(super) input_hash: u64,
+	pub(super) namespaces: FxHashMap<SymbolId, Value>,
 }
 
 impl Walker<'_> {
@@ -135,13 +138,120 @@ impl Walker<'_> {
 		Some(found)
 	}
 
-	/// Whether a `use` value is a module of `std` (`std` not being declared).
-	pub(super) fn is_std_path(&self, value: NodeId) -> bool {
-		let Some(module) = self.std_module_name(value) else {
+	/// Materialize only the requested namespace. Its fields then follow the
+	/// same type checking and constant folding as a user-defined static.
+	fn static_namespace(&mut self, name: &str) -> Option<Value> {
+		let state = &self.s.comptime;
+		let module = self.s.module(self.file);
+		let configuration =
+			if name == "package" && module.starts_with(crate::mounts::DEPENDENCY_PREFIX) {
+				let (prefix, _) = module.split_once("/library/").unwrap_or((module, ""));
+				state.dependencies.get(prefix)
+			} else {
+				state.configuration.as_ref()
+			};
+		let value =
+			crate::configuration::namespace(name, configuration, self.s.target(), state.built_at)?;
+		self.a.reads_target = true;
+		Some(value)
+	}
+
+	/// Keep unused options (especially builtAt) out of the generated
+	/// receiver of a method call and out of the native object cache key.
+	pub(super) fn namespace_value(&mut self, value: Value, field: Option<NodeId>) -> Value {
+		use std::hash::BuildHasher;
+		let mut value = value;
+		if let (Value::Object(object), Some(field)) = (&value, field) {
+			let key = self.tree.text(field.index());
+			if let Some(selected) = object.get(key) {
+				value = Value::object(vec![(key, selected.clone())]);
+			}
+		}
+		self.std_library.input_hash =
+			rustc_hash::FxBuildHasher.hash_one((self.std_library.input_hash, format!("{value:?}")));
+		value
+	}
+
+	/// A qualified or imported static namespace as the root of a field chain.
+	pub(super) fn static_namespace_access(
+		&mut self,
+		target: NodeId,
+		members: syntax::NodeList<'_>,
+		alias: Option<SymbolId>,
+	) -> bool {
+		let tree = Arc::clone(&self.tree);
+		let Some(first) = members.first() else {
 			return false;
 		};
-		// `use c = std.c`: an alias (foreign.rs)
-		if module == "c" {
+		let name = tree.text(first.index());
+		let value = match alias {
+			Some(symbol) => self.std_library.namespaces.get(&symbol).cloned(),
+			None => self.static_namespace(name),
+		};
+		let Some(value) = value else { return false };
+		self.memo(target, |w| {
+			let root = if let Some(symbol) = alias {
+				w.set_resolution(target, Resolution::Local(symbol));
+				w.namespace_value(value, Some(first))
+			} else {
+				Value::object(vec![(name, w.namespace_value(value, members.get(1)))])
+			};
+			let ty = crate::comptime::exact_type(&mut w.s.types, &root);
+			w.a.constants.insert(target, root);
+			ty
+		});
+		true
+	}
+
+	/// Import static namespaces from std, or individual fields from one.
+	fn import_statics(&mut self, n: NodeId, pattern: NodeId, namespace: Option<Value>) {
+		let tree = Arc::clone(&self.tree);
+		let View::ObjectPattern { fields, .. } = syntax::view(&tree, pattern) else {
+			self.report(self.diagnostic(
+				&TY008,
+				pattern,
+				"use braces to select names from a namespace",
+			));
+			return;
+		};
+		for field in fields.iter() {
+			let text = tree.name(field.name);
+			let value = match &namespace {
+				Some(value) => fa_interpreter::builtins::field(value, text).ok(),
+				None => self.static_namespace(text),
+			};
+			let Some(value) = value else {
+				self.report(self.diagnostic_at(
+					&E_DECL_1,
+					syntax::name_span(field.name),
+					format!("`{text}` is not a member of this namespace"),
+				));
+				continue;
+			};
+			if let Some(nested) = field.nested {
+				self.import_statics(n, nested, Some(value));
+				continue;
+			}
+			let symbol = self.declare(n, field.alias.unwrap_or(field.name), SymbolKind::Static);
+			let data = self.a.symbols.symbol_mut(symbol);
+			data.ty = crate::comptime::exact_type(&mut self.s.types, &value);
+			data.state = DeclState::Done;
+			if namespace.is_none() {
+				self.std_library.namespaces.insert(symbol, value);
+			} else {
+				let value = self.namespace_value(value, None);
+				self.a.static_values.insert(symbol, value);
+			}
+		}
+	}
+
+	/// Whether a `use` value is a module of `std` (`std` not being declared).
+	pub(super) fn is_std_path(&self, value: NodeId) -> bool {
+		if !matches!(self.view(self.strip_groups(value)), View::Name(name) if self.tree.name(name) == "std")
+			&& self
+				.std_module_name(value)
+				.is_none_or(|module| module == "c")
+		{
 			return false;
 		}
 		let sym = self.s.types.syms.get("std");
@@ -153,27 +263,33 @@ impl Walker<'_> {
 		self.memo(n, |w| {
 			let tree = Arc::clone(&w.tree);
 			let value = w.strip_groups(value);
-			if let View::Access { target, members } = syntax::view(&tree, value) {
-				let root = w.strip_groups(target);
-				if let Some(std) = builtins::by_path("std") {
-					w.set_resolution(root, Resolution::Builtin(std));
-				}
-				w.set_type(root, TypeId::UNKNOWN);
-				if let Some(member) = members.first()
-					&& let Some(module) =
-						builtins::by_path(&format!("std.{}", tree.text(member.index())))
-				{
-					w.set_resolution(member, Resolution::Builtin(module));
-				}
+			let root = match syntax::view(&tree, value) {
+				View::Access { target, .. } => w.strip_groups(target),
+				_ => value,
+			};
+			if let Some(std) = builtins::by_path("std") {
+				w.set_resolution(root, Resolution::Builtin(std));
+			}
+			w.set_type(root, TypeId::UNKNOWN);
+			let Some(name) = w.std_module_name(value) else {
+				w.import_statics(n, pattern, None);
+				return TypeId::VOID;
+			};
+			if let View::Access { members, .. } = syntax::view(&tree, value)
+				&& let Some(member) = members.first()
+				&& let Some(module) = builtins::by_path(&format!("std.{name}")) {
+				w.set_resolution(member, Resolution::Builtin(module));
+			}
+			if let Some(namespace) = w.static_namespace(&name) {
+				w.import_statics(n, pattern, Some(namespace));
+				return TypeId::VOID;
 			}
 			let known = std_library::MODULES
 				.iter()
 				.map(|module| format!("`std.{}`", module.name))
 				.collect::<Vec<_>>()
 				.join(", ");
-			let Some(module) = w
-				.std_module_name(value)
-				.and_then(|name| std_library::module(&name))
+			let Some(module) = std_library::module(&name)
 			else {
 				let path: String = tree
 					.text(value.index())
@@ -181,7 +297,7 @@ impl Walker<'_> {
 					.filter(|c| !c.is_whitespace())
 					.collect();
 				let message = format!(
-					"`{path}` is not a module of the standard library the compiler knows: {known} and `std.c` are"
+					"`{path}` is not a module of the standard library the compiler knows: {known}, `std.package`, `std.build`, `std.develop`, `std.test` and `std.c` are"
 				);
 				let diagnostic = w.diagnostic(&E_DECL_1, value, message);
 				w.report(diagnostic);
@@ -271,7 +387,7 @@ impl Walker<'_> {
 				)
 			} else {
 				format!(
-					"`{path}` doesn't exist on target `{target}`: branch with `@if target != \"{target}\"`, or build for another target"
+					"`{path}` doesn't exist on target `{target}`: branch with `@if std.build.target != \"{target}\"`, or build for another target"
 				)
 			};
 			let diagnostic = self.diagnostic(&AN004, n, message);

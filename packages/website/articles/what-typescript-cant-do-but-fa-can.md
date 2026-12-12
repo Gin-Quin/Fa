@@ -343,7 +343,7 @@ Fa was designed for every target from the start. Objects are stored inline, coll
 When a target lacks a feature, the compiler says so. Reading a file doesn't exist in the browser, and threads don't exist in JavaScript: using them on such a target is a compile error, not a crash. And `@if` keeps the code of one target only:
 
 ```fa
-@if target is "native" {
+@if std.build.target is "native" {
 	for parallel item, index in items {
 		results[index] = process(item)
 	}

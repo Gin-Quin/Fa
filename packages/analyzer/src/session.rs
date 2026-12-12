@@ -143,6 +143,8 @@ impl Session {
 		comptime.target = self.comptime.target.clone();
 		comptime.freestanding = self.comptime.freestanding;
 		comptime.configuration = self.comptime.configuration.clone();
+		comptime.built_at = self.comptime.built_at;
+		comptime.dependencies = self.comptime.dependencies.clone();
 		Session {
 			types: TypeStore::view(self.types.global()),
 			files: Vec::new(),
@@ -301,10 +303,10 @@ impl Session {
 	}
 
 	/// The target the analysis is for (decision D22): the value of the
-	/// static `target`, and the arithmetic of compile-time code (D49).
+	/// static `std.build.target`, and the arithmetic of compile-time code (D49).
 	/// `bun` by default. Set it before analyzing.
 	pub fn set_target(&mut self, target: &str) {
-		// `native-freestanding`: the language's `target` is `native`, and
+		// `native-freestanding`: the language's `std.build.target` is `native`, and
 		// what needs a C library doesn't exist (`AN004`)
 		self.comptime.freestanding = target == "native-freestanding";
 		self.comptime.target = if self.comptime.freestanding {
@@ -348,13 +350,26 @@ impl Session {
 		&self.comptime.target
 	}
 
-	/// The configuration merged for the target: the value of the static
-	/// `configuration` (advanced brief §12.2). Set it before analyzing.
+	/// The configuration merged for the target. Set it before analyzing.
 	pub fn set_configuration(&mut self, configuration: fa_interpreter::Value) {
 		self.comptime.configuration = Some(configuration);
 	}
 
-	/// Whether the analysis of a file read `target` or `configuration`: it
+	/// Set the command's build start before analyzing any file.
+	pub fn set_built_at(&mut self, milliseconds: i64) {
+		self.comptime.built_at = milliseconds;
+	}
+
+	/// Associate a mounted package with its own metadata.
+	pub fn set_dependency_configuration(
+		&mut self,
+		prefix: String,
+		configuration: fa_interpreter::Value,
+	) {
+		Arc::make_mut(&mut self.comptime.dependencies).insert(prefix, configuration);
+	}
+
+	/// Whether the analysis of a file read a static namespace: it
 	/// depends on the target, and `fa check` analyzes it for each target.
 	pub fn depends_on_target(&self, file: FileId) -> bool {
 		self.analysis(file).reads_target
@@ -1429,6 +1444,7 @@ fn merge_interface(
 			.map(|(&key, &keyed)| (merger.decl_key(key), keyed))
 			.collect(),
 		reads_target: interface.reads_target,
+		input_hash: interface.input_hash,
 		worker_work: interface
 			.worker_work
 			.iter()

@@ -12,7 +12,7 @@ console.log(@square(5))
 } @else {
 	console.log(settings.port)
 }
-@if target is "native" {
+@if std.build.target is "native" {
 	for parallel item in [1, 2] { }
 }
 

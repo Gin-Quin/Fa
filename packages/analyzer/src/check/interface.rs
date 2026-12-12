@@ -546,6 +546,7 @@ impl Walker<'_> {
 		interface.declared = declared;
 		interface.uses = uses;
 		interface.reads_target = reads_target;
+		interface.input_hash = self.std_library.input_hash;
 		interface.worker_work = worker_work;
 		interface.complete = true;
 	}

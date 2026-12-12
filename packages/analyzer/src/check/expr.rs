@@ -71,6 +71,10 @@ impl Walker<'_> {
 			let sym = w.s.types.syms.intern(text);
 			if let Some(symbol) = w.a.symbols.lookup(w.body.scope, sym) {
 				w.set_resolution(n, Resolution::Local(symbol));
+				if let Some(value) = w.std_library.namespaces.get(&symbol).cloned() {
+					let value = w.namespace_value(value, None);
+					w.a.constants.insert(n, value);
+				}
 				// a key-set parameter: the iterable of an `@for` (fields.rs)
 				w.check_key_set_read(n, symbol);
 				if w.a.symbols.symbol(symbol).kind == SymbolKind::Type {
@@ -97,10 +101,6 @@ impl Walker<'_> {
 						w.unsupported_message(n, &message)
 					}
 				};
-			}
-			// `target`, `configuration` (comptime.rs)
-			if let Some(ty) = w.check_provided_static(n, text) {
-				return ty;
 			}
 			if super::type_expr::is_later_prelude_name(text) || text == "Array" {
 				return w.unsupported_message(n, &format!("`{text}`"));
@@ -275,8 +275,11 @@ impl Walker<'_> {
 			self.use_namespace_member(members);
 			return ty;
 		}
-		let ty = match self.builtin_namespace(target) {
-			Some(namespace) => self.memo(n, |w| w.check_builtin_members(namespace, members)),
+		let ty = match self.builtin_namespace(target, members) {
+			Some(namespace) => self.memo(n, |w| {
+				w.set_resolution(target, Resolution::Builtin(namespace));
+				w.check_builtin_members(namespace, members)
+			}),
 			None => self.check_member_access(n, target, members),
 		};
 		self.note_code_point_count(n, target, members);
@@ -286,21 +289,24 @@ impl Walker<'_> {
 	}
 
 	/// The built-in namespace a name refers to, unless a local hides it.
-	fn builtin_namespace(&mut self, target: NodeId) -> Option<BuiltinId> {
+	fn builtin_namespace(&mut self, target: NodeId, members: NodeList<'_>) -> Option<BuiltinId> {
 		let tree = Arc::clone(&self.tree);
 		let View::Name(name) = syntax::view(&tree, target) else {
 			return None;
 		};
 		let text = tree.name(name);
 		let sym = self.s.types.syms.intern(text);
-		if self.a.symbols.lookup(self.body.scope, sym).is_some() {
+		if let Some(symbol) = self.a.symbols.lookup(self.body.scope, sym) {
+			if self.a.symbols.symbol(symbol).kind == SymbolKind::Static {
+				self.static_namespace_access(target, members, Some(symbol));
+			}
+			return None;
+		}
+		if text == "std" && self.static_namespace_access(target, members, None) {
 			return None;
 		}
 		let builtin = self.lookup_builtin(text)?;
-		builtins::has_members(builtin).then(|| {
-			self.set_resolution(target, Resolution::Builtin(builtin));
-			builtin
-		})
+		builtins::has_members(builtin).then_some(builtin)
 	}
 
 	/// Resolves `namespace.member.member…` in the prelude. Type part.

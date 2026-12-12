@@ -719,7 +719,7 @@ impl Walker<'_> {
 		let target = self.s.target().to_string();
 		if matches!(target.as_str(), "web" | "node") {
 			let message = format!(
-				"{what} can't be called on target `{target}`: branch with `@if target` around the code that uses the binding"
+				"{what} can't be called on target `{target}`: branch with `@if std.build.target` around the code that uses the binding"
 			);
 			let diagnostic = self.diagnostic(&FFI008, n, message);
 			self.report(diagnostic);

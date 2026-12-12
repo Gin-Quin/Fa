@@ -158,7 +158,7 @@ export = {
 
 Each binary is written to `build/<target>/`, for example `build/native-windows/scores.exe`. `native` alone is an alias for the target matching the machine that runs the compiler.
 
-Inside the code, `target` is the name of the target being compiled, so a platform-specific branch is selected with [`@if`](/advanced/metaprogramming) and the other platforms are not compiled at all.
+Inside the code, `std.build.target` is the name of the target being compiled, so a platform-specific branch is selected with [`@if`](/advanced/metaprogramming) and the other platforms are not compiled at all.
 
 :::tip
 Depending on the chosen targets, some features may or may not be available. Using a feature that a selected target doesn't support is a compile error.

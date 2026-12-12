@@ -77,7 +77,7 @@ type Options = {
 	seed: number;
 	commands: CommandName[];
 	memoryCap: number;
-	/** The share of generated files that read `target`. */
+	/** The share of generated files that read `std.build.target`. */
 	targetShare: number;
 	compare?: string;
 };

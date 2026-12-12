@@ -92,7 +92,7 @@ fn programs(target: &'static str) -> Vec<(PathBuf, Expected)> {
 /// An omitted target branch cannot print its annotations. Use the compiler's
 /// branch decisions; the harness still compiles the original program.
 fn active_annotations<'a>(text: &'a str, target: &str) -> Cow<'a, str> {
-	if !text.contains("@if target") {
+	if !text.contains("@if ") {
 		return Cow::Borrowed(text);
 	}
 	let mut session = fa_analyzer::Session::new();
@@ -462,7 +462,7 @@ fn shared_annotations_select_targets_and_exclude_diagnostic_cases() {
 
 #[test]
 fn target_guard_annotations_follow_the_compilers_selected_branch() {
-	let text = "@if target != \"web\" {\nconsole.log(1) -- prints: 1\n} @else {\nconsole.log(2) -- prints: 2\n}\n";
+	let text = "@if std.build.target != \"web\" {\nconsole.log(1) -- prints: 1\n} @else {\nconsole.log(2) -- prints: 2\n}\n";
 	assert_eq!(
 		super::expectations(&active_annotations(text, "node")).stdout,
 		["1"]

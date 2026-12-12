@@ -190,7 +190,7 @@ static version = @readFile("../version.txt")
 static config = @parseJson(@readFile("config.json"))
 static tables = @buildLookupTables()
 
-@if target is "native" {
+@if std.build.target is "native" {
 	useSimdPath()
 } @else {
 	usePortablePath()

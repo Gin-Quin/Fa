@@ -10,7 +10,7 @@
 // earlier levels, one of them from the level just before. Three namespace files (`ringA`, `ringB`,
 // `ringC`) call each other in a cycle, and three files of the middle level call them. Most files
 // declare object types of the same structure (`Item`), each with its own functions. A share of the
-// files reads `target` (`@if target is …`), which makes
+// files reads `std.build.target` (`@if std.build.target is …`), which makes
 // `fa check` analyze the package again for the other target of the configuration. A few files declare
 // `static` values. Without `--errors`, `fa check` reports no diagnostic on the package.
 
@@ -21,7 +21,7 @@ export type GenerateOptions = {
 	files: number;
 	lines: number;
 	seed: number;
-	/** The share of files that read `target`, from 0 to 1. */
+	/** The share of files that read `std.build.target`, from 0 to 1. */
 	targetShare: number;
 	/** The number of errors injected (type errors, unknown names, missing `when` cases). */
 	errors: number;
@@ -227,7 +227,7 @@ function block(file: FileModel, k: number, files: FileModel[], rng: Random): str
 	);
 	if (file.readsTarget && k === 0) {
 		lines.push(
-			'\t\t@if target is "native" {',
+			'\t\t@if std.build.target is "native" {',
 			"\t\t\tresult += 1",
 			"\t\t} @else {",
 			"\t\t\tresult += 2",

@@ -270,7 +270,7 @@ derived doubled = count * 2`,
 	parallel: `for parallel image in images {
 	image.thumbnail = image.resize(256)
 }`,
-	compileTime: `@if target is "web" {
+	compileTime: `@if std.build.target is "web" {
 	console.log("Hello from the browser")
 }`,
 	tests: `test "clamps to the range" {

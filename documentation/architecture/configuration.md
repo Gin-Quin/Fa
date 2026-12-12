@@ -347,9 +347,35 @@ Objects are merged field by field, at every depth. Any other value, including an
 
 ## Configuration at compile time
 
-The target being compiled is available at compile time as the static value `target`, and the configuration merged for that target as the static value `configuration`, of type `PackageConfiguration`. Use them with `@if` to branch, and let the compiler remove the dead code:
+The compiler exposes the [merged configuration](#how-the-configuration-is-merged) through four namespaces in `std`. Use their values directly, without `@`, or import the names you need with `use`. The shape of `package.fa` stays the same.
+
+| Namespace | Static values |
+| --- | --- |
+| `std.package` | `name`, `version`, `description`, `license`, `repository`, `authors`, `targets`, `entry` |
+| `std.build` | `target`, `builtAt` and the [build options](#build) |
+| `std.develop` | `port`, `open`, `hotReload` |
+| `std.test` | `include`, `timeout` |
 
 ```fa
+use { package, build } = std
+
+console.log("{package.name} v{package.version}")
+console.log("Built at {build.builtAt} for {build.target}")
+
+@if build.optimize {
+	useFastPath()
+} @else {
+	useDebugPath()
+}
+```
+
+`std.package` describes the package containing the source file. A library reads its own version, even when an application depends on it. Optional fields without a default, such as `version`, are `none` when omitted. Standalone files use the defaults, with an empty package name.
+
+The other three namespaces describe the current build of the application or library. `std.package.targets` lists the configured targets. `std.build.target` selects the current one. For example, the compiler only checks the matching branch of this function:
+
+```fa
+use { target } = std.build
+
 function setUpStorage = () => {
 	@if target is "native" {
 		useFileStorage()
@@ -357,15 +383,9 @@ function setUpStorage = () => {
 		useBrowserStorage()
 	}
 }
-
-function run = () => {
-	@if configuration.build.optimize {
-		useFastPath()
-	} @else {
-		useDebugPath()
-	}
-}
 ```
+
+`std.build.builtAt` is the start of the command in milliseconds since the Unix epoch, an `Integer` in the same units as `std.time.now()`. All packages and targets built by one command share that instant. To reproduce a build that uses it, set `SOURCE_DATE_EPOCH` to a fixed number of **seconds** since the Unix epoch. For example, `SOURCE_DATE_EPOCH=1700000000 fa build` sets `builtAt` to `1700000000000`.
 
 See [metaprogramming](/advanced/metaprogramming).
 

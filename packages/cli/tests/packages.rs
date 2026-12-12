@@ -804,7 +804,7 @@ fn scratch_package(name: &str, configuration: &str, files: &[(&str, &str)]) -> P
 fn check_fix_applies_a_fix_found_for_another_target() {
 	let cache = scratch("fix-target-cache");
 	let text = "export async function = (): Integer throws ParseError => {\n\
-		\t@if target is \"web\" {\n\t\treturn await try one()\n\t} @else {\n\t\treturn try await one()\n\t}\n}\n";
+		\t@if std.build.target is \"web\" {\n\t\treturn await try one()\n\t} @else {\n\t\treturn try await one()\n\t}\n}\n";
 	for pipeline in ["1", "0"] {
 		let root = scratch_package(
 			&format!("fix-target-{pipeline}"),
@@ -914,7 +914,7 @@ fn check_fix_refuses_a_path_through_a_link() {
 }
 
 /// A computed `package.fa`, `static` values read from a file and from a
-/// library function, `configuration` and `target` (advanced brief §12, §16.3).
+/// library function, `std.package` and `std.build` (advanced brief §12, §16.3).
 #[test]
 fn a_package_computes_its_configuration_and_compile_time_values() {
 	let cache = scratch("packages-comptime");

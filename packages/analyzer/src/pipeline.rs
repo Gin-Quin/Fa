@@ -206,7 +206,7 @@ pub struct ModuleReport {
 	pub role: FileRole,
 	/// Its diagnostics, sorted (their files are the unit's: irrelevant).
 	pub diagnostics: Vec<Diagnostic>,
-	/// Whether its analysis read `target` or `configuration`.
+	/// Whether its analysis read a static namespace of `std`.
 	pub reads_target: bool,
 	/// Whether it was analyzed in this run (not kept from a previous one).
 	pub analyzed: bool,

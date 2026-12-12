@@ -3,7 +3,7 @@
 -- iteration stores an index out of bounds into the proven field through its
 -- loop variable, or a negative value into a never-negative field. The claims
 -- see the stores of the body like any other: the checks stay.
-@if target is "native" {
+@if std.build.target is "native" {
 	type Link = { next: UInt32 }
 	mutable links: Array<Link> = [{ next = 1 }, { next = 0 }, { next = 2 }]
 	for parallel link in links {

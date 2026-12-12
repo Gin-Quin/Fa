@@ -758,7 +758,7 @@ A flat value contains no collection, string or recursive union: on JavaScript an
 Code using a feature that is not available on a target fails to compile for this target, rather than silently degrading. To branch on the target, use a [compile-time](/advanced/metaprogramming) `@if`:
 
 ```fa
-@if target is "native" {
+@if std.build.target is "native" {
 	for parallel item, index in items {
 		results[index] = process(item)
 	}
@@ -814,7 +814,7 @@ A generic function's blocking interface also records the constraint methods its 
 - **Blocking mode** is dynamic: a non-async function called during a blocking call may contain `start`. A thread-local "blocking depth" counter, incremented around each blocking call of an `async` function, makes `start` run eagerly. The checker requires, for a non-async function that contains `start f()` and can be reached during a blocking call on a target, that `f` can be called blocking on that target.
 - Creating or specializing an async function value does not call its body and adds no blocking call to the enclosing function. Only its invocation contributes to the async/blocking summary.
 - **Function values** of an `async` function type carry both entry points (a pair of pointers on native, two properties on JavaScript); an entry the target can't provide is a stub that is never called, since the checker rejects the blocking call. A non-async function stored in an `async` function type gets an asynchronous entry that calls it and returns a finished task.
-- **Primitives**: the standard library declares, per target and with `@if target`, a synchronous and an asynchronous implementation of each primitive, through an internal intrinsic reserved to the standard library. A missing implementation is what makes a blocking call a compile error.
+- **Primitives**: the standard library declares, per target and with `@if std.build.target`, a synchronous and an asynchronous implementation of each primitive, through an internal intrinsic reserved to the standard library. A missing implementation is what makes a blocking call a compile error.
 
 ### Tasks
 
@@ -849,7 +849,7 @@ The strategy is detailed in `design/compilation-with-llvm.md`, and decided for a
 
 ### Analysis
 
-- A file depends on the target when it reads `target` or `configuration`, uses a primitive absent on some targets, or makes a blocking call unavailable on some targets. `await`, `start`, and calls that never wait do not themselves cause target dependence.
+- A file depends on the target when it reads a static namespace of `std`, uses a primitive absent on some targets, or makes a blocking call unavailable on some targets. `await`, `start`, and calls that never wait do not themselves cause target dependence.
 
 
 ### Closed graph transport

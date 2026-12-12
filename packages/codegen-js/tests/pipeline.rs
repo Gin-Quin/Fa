@@ -54,7 +54,7 @@ fn package(count: usize, errors: &[usize]) -> Vec<(String, String)> {
 		}
 		if index % 5 == 1 {
 			text.push_str(
-				"\t\t@if target is \"native\" {\n\t\t\tresult += 1\n\t\t} @else {\n\t\t\tresult += 2\n\t\t}\n",
+				"\t\t@if std.build.target is \"native\" {\n\t\t\tresult += 1\n\t\t} @else {\n\t\t\tresult += 2\n\t\t}\n",
 			);
 		}
 		if errors.contains(&index) {

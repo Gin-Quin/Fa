@@ -123,7 +123,11 @@ pub(crate) fn delegate(command: &str, arguments: &[OsString], target: &str) -> i
 	}
 	all.extend(arguments.iter().cloned());
 	let _ = std::io::Write::flush(&mut std::io::stdout());
-	match Command::new(&helper).args(&all).status() {
+	match Command::new(&helper)
+		.env("FA_BUILD_START_MS", crate::built_at().to_string())
+		.args(&all)
+		.status()
+	{
 		Ok(status) => crate::run::exit_code(status),
 		Err(error) => {
 			eprintln!("fa: can't start `{}`: {error}", helper.display());

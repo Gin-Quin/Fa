@@ -718,8 +718,10 @@ pub struct Interface {
 	pub uses: Vec<DeclKey>,
 	/// Every declaration other files or the program may name, by key.
 	pub keys: FxHashMap<DeclKey, KeyedDecl>,
-	/// Whether the analysis of the file read `target` or `configuration`.
+	/// Whether the analysis of the file read a static namespace of `std`.
 	pub reads_target: bool,
+	/// Static namespace values used by this module, for cached code.
+	pub input_hash: u64,
 	/// What the work given to `WorkerPool.submit` uses: the module-level
 	/// declarations and functions it names or calls, with the span of the
 	/// name or call (the program's worker rule, `CONC008`).
@@ -1129,7 +1131,7 @@ impl Interface {
 				));
 			}
 		}
-		parts.push((4, u128::from(self.reads_target), 0, 0));
+		parts.push((4, u128::from(self.reads_target), self.input_hash as u128, 0));
 		// the relations: their kind, types, sides and collections
 		for relation in &self.relations {
 			use crate::analysis::CollectionRef;

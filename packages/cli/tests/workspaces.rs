@@ -1174,7 +1174,7 @@ fn bad_versions_unreachable_repositories_and_targets_are_reported() {
 		"{stderr}"
 	);
 	// DEP009: a dependency that doesn't support the target, found for the
-	// first target, and for another one (code that reads `target`)
+	// first target, and for another one (code that reads `std.build.target`)
 	scratch.write(
 		"shared",
 		&[
@@ -1215,7 +1215,7 @@ fn bad_versions_unreachable_repositories_and_targets_are_reported() {
 	.unwrap();
 	fs::write(
 		package.join("application/main.fa"),
-		"export function = () => {\n\t@if target is \"web\" {\n\t\tconsole.log(shared.x)\n\t}\n}\n",
+		"export function = () => {\n\t@if std.build.target is \"web\" {\n\t\tconsole.log(shared.x)\n\t}\n}\n",
 	)
 	.unwrap();
 	let (_, stderr, code) = scratch.fa(&["check"], &package);
@@ -1834,7 +1834,7 @@ fn test_watch_preserves_the_llvm_target_after_a_change() {
 		let scratch = Scratch::new(&format!("test-watch-{target}"));
 		let source = |expected: &str| {
 			format!(
-				"test \"selected {target}\" {{\n\t@if target == \"{target}\" {{\n\t\tassert value == {expected}\n\t}} @else {{\n\t\tassert false\n\t}}\n}}\n"
+				"test \"selected {target}\" {{\n\t@if std.build.target == \"{target}\" {{\n\t\tassert value == {expected}\n\t}} @else {{\n\t\tassert false\n\t}}\n}}\n"
 			)
 		};
 		let package = scratch.write(
@@ -1965,4 +1965,71 @@ fn help_describes_the_commands() {
 		stderr.contains("`bun` (the default), `web` or `native`"),
 		"{stderr}"
 	);
+}
+
+#[test]
+fn static_namespaces_distinguish_the_package_from_the_build() {
+	if !has_tool("bun") {
+		return;
+	}
+	let scratch = Scratch::new("static-namespaces");
+	let root = scratch.write(
+		"demo",
+		&[
+			("workspace.fa", r#"export = { version = "1.0.0" }"#),
+			(
+				"packages/util/package.fa",
+				r#"export = { name = "util", version = "2.0.0" }"#,
+			),
+			(
+				"packages/util/library/info.fa",
+				r#"export function = () => {
+	console.log(std.package.name, std.package.version, std.build.builtAt)
+}"#,
+			),
+			(
+				"packages/app/package.fa",
+				r#"export = {
+	name = "app"
+	overrides = { bun = { develop = { port = 4321 }, test = { timeout = 100 } } }
+}"#,
+			),
+			(
+				"packages/app/dependencies.fa",
+				r#"export = { util = "../util" }"#,
+			),
+			(
+				"packages/app/application/main.fa",
+				r#"use { package, build, test, develop } = std
+export function = () => {
+	console.log(package.name, package.version, build.builtAt, develop.port, test.timeout)
+	util.info()
+}"#,
+			),
+		],
+	);
+	for (target, options) in [("bun", "4321 100"), ("native", "3000 5000")] {
+		if target == "native" && !fa_codegen_llvm::llvm_available() {
+			continue;
+		}
+		for seconds in [1234567890, 1234567891] {
+			let output = scratch
+				.command(
+					&["run", &format!("--target={target}"), "packages/app"],
+					&root,
+				)
+				.env("SOURCE_DATE_EPOCH", seconds.to_string())
+				.output()
+				.unwrap();
+			assert!(
+				output.status.success(),
+				"{}",
+				String::from_utf8_lossy(&output.stderr)
+			);
+			assert_eq!(
+				String::from_utf8_lossy(&output.stdout),
+				format!("app 1.0.0 {seconds}000 {options}\nutil 2.0.0 {seconds}000\n")
+			);
+		}
+	}
 }

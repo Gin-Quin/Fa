@@ -6,7 +6,7 @@ export async function = <T>(values: GrowingPool<T>, item: T in values): T => {
 }
 -- file: application/main.fa
 async function forwarding = (values: GrowingPool<Integer>, item: Integer in values): Integer => {
-	@if target is "web" or target is "wasm" {
+	@if std.build.target is "web" or std.build.target is "wasm" {
 		return await library.read(values, item)
 	} @else {
 		return library.read(values, item)

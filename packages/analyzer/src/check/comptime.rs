@@ -1,6 +1,6 @@
 //! Compile-time evaluation in the walk (advanced brief §12): `static`
 //! declarations, `@` calls and operations, `@if`, `@for`, `@test`, the
-//! provided statics `target` and `configuration`.
+//! static namespaces of `std`.
 //!
 //! Each handler checks its code like any other, then lowers it
 //! (`comptime/lower.rs`) and runs it on the interpreter, once: the values
@@ -616,25 +616,6 @@ impl Walker<'_> {
 		}
 		Some(ty)
 	}
-
-	/// `target` and `configuration`, the statics the compiler provides
-	/// (advanced brief §12.2): `None` for another name.
-	pub(super) fn check_provided_static(&mut self, n: NodeId, text: &str) -> Option<TypeId> {
-		let value = match text {
-			"target" => Value::string(self.s.target()),
-			"configuration" => match &self.s.comptime.configuration {
-				Some(configuration) => configuration.clone(),
-				None => crate::configuration::to_value(&crate::configuration::defaults()),
-			},
-			_ => return None,
-		};
-		self.a.reads_target = true;
-		let ty = comptime::exact_type(&mut self.s.types, &value);
-		self.a.constants.insert(n, value);
-		Some(ty)
-	}
-
-	// ── `@` calls ────────────────────────────────────────────────────────
 
 	/// Whether a callee is written with `@`.
 	pub(super) fn is_at_callee(&self, callee: NodeId) -> bool {

@@ -129,7 +129,8 @@ fn package(levels: usize, errors: &[usize]) -> Vec<(String, String)> {
 		match index % 4 {
 			0 => text.push_str("\t\tresult += counter.next(x)\n"),
 			1 => text.push_str("\t\tresult += town.count()\n"),
-			2 => text.push_str("\t\t@if target is \"native\" {\n\t\t\tresult += 1\n\t\t}\n"),
+			2 => text
+				.push_str("\t\t@if std.build.target is \"native\" {\n\t\t\tresult += 1\n\t\t}\n"),
 			_ => text.push_str("\t\tresult += ringA.call(x %% 3)\n"),
 		}
 		if errors.contains(&index) {

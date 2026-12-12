@@ -340,7 +340,7 @@ If the module imports C functions from its host, pass them to `open({ functionNa
 | `bun` | yes, through `bun:ffi` | no |
 | `web`, `node` | no: a compile error | no |
 
-To support several targets, branch with [`@if target`](/advanced/metaprogramming) around the code that uses the binding.
+To support several targets, branch with [`@if std.build.target`](/advanced/metaprogramming) around the code that uses the binding.
 
 `Pointer.allocate` and `pointer.free()` also require the target's C interface: on `node` and `web`, calling either is a compile error (`FFI008`).
 

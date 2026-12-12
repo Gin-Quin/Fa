@@ -80,9 +80,34 @@ use workspace::{Implements, Selection};
 /// commands exit with `0` or `1` only; design/decisions.md, "CLI").
 pub(crate) const USAGE: i32 = 1;
 
+/// One instant per command, including targets delegated to fa-native.
+static BUILT_AT: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
+
+fn built_at() -> i64 {
+	*BUILT_AT.get_or_init(|| {
+		if native::backend().is_some()
+			&& let Ok(value) = std::env::var("FA_BUILD_START_MS")
+			&& let Ok(ms) = value.parse()
+		{
+			return ms;
+		}
+		if let Ok(value) = std::env::var("SOURCE_DATE_EPOCH")
+			&& let Ok(seconds) = value.parse::<i64>()
+			&& let Some(ms) = seconds.checked_mul(1000)
+		{
+			return ms;
+		}
+		std::time::SystemTime::now()
+			.duration_since(std::time::UNIX_EPOCH)
+			.unwrap_or_default()
+			.as_millis() as i64
+	})
+}
+
 /// Runs the command line `arguments` (without the program name) and returns
 /// the exit code.
 pub fn main(arguments: Vec<OsString>) -> i32 {
+	built_at();
 	let mut arguments = arguments.into_iter();
 	let Some(command) = arguments.next() else {
 		eprint!("{HELP}");
@@ -527,7 +552,7 @@ fn diagnose(path: Option<&Path>) -> Option<(report::Report, bool)> {
 	};
 	let mut report = timings::phase("render", || loaded.report());
 	let mut errors = loaded.has_errors();
-	// code that reads `target` or `configuration` is checked for every
+	// code that reads a static namespace of `std` is checked for every
 	// target of the configuration (D22); the rest is the same everywhere
 	let depends = loaded
 		.all_files()

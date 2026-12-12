@@ -48,7 +48,7 @@ async function main = () => {
 	console.log("{found} {missing}")
 
 	-- a blocking call (natively: JavaScript can only await a worker)
-	@if target is "native" {
+	@if std.build.target is "native" {
 		console.log(second.sum())
 	} @else {
 		console.log(await second.sum())

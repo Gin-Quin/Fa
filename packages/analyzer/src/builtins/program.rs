@@ -13,7 +13,7 @@ pub static BUILTINS: &[Builtin] = &[
 		path: "arguments",
 		kind: Value(arguments),
 	},
-	// the targets (`architecture/configuration`): the type of `target`
+	// the targets (`architecture/configuration`): the type of `std.build.target`
 	Builtin {
 		path: "Target",
 		kind: BuiltType(target),

@@ -22,7 +22,7 @@ fn pointer_allocation_and_free_require_a_c_interface() {
 				.collect();
 			if matches!(target, "node" | "web") {
 				assert_eq!(errors.len(), 1, "{target}: {diagnostics:#?}");
-				assert!(errors[0].message.contains("@if target"));
+				assert!(errors[0].message.contains("@if std.build.target"));
 			} else {
 				assert!(
 					diagnostics

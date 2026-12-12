@@ -13,6 +13,6 @@ let reader: Reader = takenAsValue
 numbers.push(4)
 function declaredAfterPush = (): Integer => first -- error: REF023
 console.log(calledAfterPush(), declaredBefore())
-@if target is "native" {
+@if std.build.target is "native" {
 	console.log(calledOnNative())
 }

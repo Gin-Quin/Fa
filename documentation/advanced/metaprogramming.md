@@ -37,7 +37,7 @@ compiles to:
 console.log(12)
 ```
 
-Some static values are provided by the compiler, like `target`, the target being compiled (`"web"`, `"native"`, ...), and `configuration`, the active [configuration](/architecture/configuration#configuration-at-compile-time).
+The compiler provides [static namespaces](/architecture/configuration#configuration-at-compile-time) under `std`. For example, `std.package.version` gives the package version and `std.build.target` the current target (`"web"`, `"native"`, ...).
 
 ## The `@` prefix
 
@@ -85,8 +85,11 @@ Compile-time evaluation is **deterministic**: given the same inputs, it always p
 use { now } = std.time
 
 static timestamp = @now() -- error: `now` is not deterministic
+static releaseTime = std.build.builtAt -- one input shared by all targets
 static settingsText = @readFile("settings.json") -- fine: files are build inputs
 ```
+
+The build start is an input fixed before evaluation. Set [`SOURCE_DATE_EPOCH`](/architecture/configuration#configuration-at-compile-time) to reproduce it.
 
 Reading the file system is allowed, because the files read become part of the build inputs (see [the file system](#the-file-system)). The compile-time operations of the table above are provided by the compiler, and are the only way to read files at compile time.
 
@@ -121,7 +124,7 @@ The body of an `@for` or an `@if` that depends on a compile-time parameter is ch
 `@if` evaluates its condition at compile time, and keeps only the matching branch in the output. The other branch is parsed, but neither checked nor compiled, so it may use features that don't exist on the current target:
 
 ```fa
-@if target is "native" {
+@if std.build.target is "native" {
 	for parallel item, index in items {
 		results[index] = process(item)
 	}
@@ -221,6 +224,6 @@ Compile-time work happens on every build. Keep it proportionate: a type function
 - An evaluation step is one evaluated node of the checked tree; the limit of 100 million steps is counted per `@` call.
 - Fa function calls have a default depth limit of 10 000 (`META003`), including calls from defaults and callbacks. Type-function applications have their own limit of 256 (`META004`). Heap continuations make these limits independent of the native stack size, thread count and address-space limits. Frames and continuations count toward the 256 MB evaluation heap budget; preparation and resumption do not add evaluation steps.
 - The memory of an `@` call is checked before building a large value at once (a text, the items of a range), and every 1 024 steps against the heap of the compiler, which counts its allocations: the compiler stays below 512 MB. A value is copied on write: changing a collection that nothing else shares doesn't copy it.
-- The branch of `@if` that is not taken is parsed but not analyzed, like Rust's `cfg`. The analysis is parameterized by the target: `fa check` analyzes each configured target, sharing the analysis of every declaration that doesn't read `target` or `configuration`.
+- The branch of `@if` that is not taken is parsed but not analyzed, like Rust's `cfg`. The analysis is parameterized by the target: `fa check` analyzes each configured target, sharing the analysis of every declaration that doesn't read a static namespace of `std`.
 - A named declaration inside a module-level `@for` is the error `MOD018`.
 :::

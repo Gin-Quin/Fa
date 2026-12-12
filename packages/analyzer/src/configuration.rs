@@ -177,6 +177,54 @@ const PACKAGE: &[(&str, Schema)] = &[
 	("overrides", Schema::Object("TargetOverrides", OVERRIDES)),
 ];
 
+/// The static namespaces follow the same schema as package.fa. An omitted
+/// optional field is none after applying defaults and target overrides.
+pub(crate) fn namespace(
+	name: &str,
+	configuration: Option<&fa_interpreter::Value>,
+	target: &str,
+	built_at: i64,
+) -> Option<fa_interpreter::Value> {
+	use fa_interpreter::Value;
+	let schema = match name {
+		"package" => PACKAGE,
+		"build" => BUILD,
+		"develop" => DEVELOP,
+		"test" => TEST,
+		_ => return None,
+	};
+	let defaults;
+	let value = match configuration {
+		Some(value) => value,
+		None => {
+			defaults = to_value(&self::defaults());
+			&defaults
+		}
+	};
+	let Value::Object(root) = value else {
+		return None;
+	};
+	let object = if name == "package" {
+		root
+	} else {
+		let Value::Object(options) = root.get(name)? else {
+			return None;
+		};
+		options
+	};
+	let mut fields = Vec::with_capacity(schema.len() + 2);
+	for &(key, _) in schema {
+		if !matches!(key, "build" | "develop" | "test" | "overrides") {
+			fields.push((key, object.get(key).cloned().unwrap_or(Value::None)));
+		}
+	}
+	if name == "build" {
+		fields.push(("target", Value::string(target)));
+		fields.push(("builtAt", Value::int(built_at)));
+	}
+	Some(Value::object(fields))
+}
+
 /// Which configuration file.
 #[derive(Copy, Clone, Eq, PartialEq, Debug)]
 pub enum ConfigurationKind {
@@ -280,7 +328,7 @@ pub fn check_computed(
 	evaluator.check_export(export, value, kind)
 }
 
-/// A configuration value as a compile-time value (`configuration`).
+/// A configuration value as a compile-time value.
 pub fn to_value(value: &ConfigValue) -> fa_interpreter::Value {
 	use fa_interpreter::Value;
 	match value {
@@ -338,7 +386,7 @@ fn convert_value(value: &fa_interpreter::Value, skip_functions: bool) -> Option<
 }
 
 /// The defaults of `PackageConfiguration` (`architecture/configuration`), as
-/// written fields: the value of `configuration` merges the written ones over them.
+/// written fields: the compiler merges the written ones over them.
 pub fn defaults() -> ConfigValue {
 	let strings = |items: &[&str]| {
 		ConfigValue::Array(

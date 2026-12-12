@@ -296,7 +296,7 @@
 //! - [`Analysis::constant`] (`constants`): a node whose value is known at
 //!   compile time, with that value (a [`fa_interpreter::Value`]): an `@`
 //!   call (`@add(2, 4)`), the read of a `static` (and `settings.port` of
-//!   one), `target`, `configuration`, `@readFile(…)`, `@parseJson(…)`,
+//!   one), `std.build.target`, `std.package.version`, `@readFile(…)`, `@parseJson(…)`,
 //!   `@typeToString(…)`. **Check it before generating any expression
 //!   node** and emit the value instead (`static foo = 12;
 //!   console.log(foo)` is `console.log(12)`): the node's own code is never
@@ -321,7 +321,7 @@
 //!   are not part of any output.
 //! - `build_inputs`: the files and folders compile-time code read, relative
 //!   to the root (a folder ends with `/`): what a build cache must hash.
-//! - `reads_target`: the analysis read `target` or `configuration`, so it
+//! - `reads_target`: the analysis read a static namespace of `std`, so it
 //!   differs per target (`Session::depends_on_target`; `fa check` analyzes
 //!   such programs for every configured target).
 //!
@@ -781,7 +781,7 @@ pub struct Analysis {
 
 	// ── compile-time evaluation (advanced brief §12, `comptime/`) ──
 	/// The nodes whose value is known at compile time, with that value: an
-	/// `@` call, the read of a `static`, `target`, a `static` declaration.
+	/// `@` call, the read of a `static`, `std.build.target`, a `static` declaration.
 	/// A backend emits the value instead of the node ([`Analysis::constant`]).
 	pub constants: FxHashMap<NodeId, fa_interpreter::Value>,
 	/// The value of each `static` of the file.
@@ -808,7 +808,7 @@ pub struct Analysis {
 	/// The files and folders compile-time code read (`@readFile`,
 	/// `@readDirectory`), relative to the root: inputs of the build.
 	pub build_inputs: Vec<String>,
-	/// The analysis read `target` or `configuration`: it depends on the
+	/// The analysis read a static namespace of `std`: it depends on the
 	/// target (D22).
 	pub reads_target: bool,
 	/// The bodies of the work given to `WorkerPool.submit` (a lambda, or

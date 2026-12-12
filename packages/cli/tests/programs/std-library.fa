@@ -1,5 +1,5 @@
 -- skip-target: native-freestanding (`std.fs` and `std.json` need the C library)
-@if target != "web" and target != "native-freestanding" {
+@if std.build.target != "web" and std.build.target != "native-freestanding" {
 	use { now } = std.time
 	use { File } = std.fs
 	use { Json } = std.json

@@ -1,7 +1,7 @@
 # The programs the wasm target doesn't pass yet, with the reason
 # (`tests/programs.rs`): any other compile error fails.
-analyzer/tests/cases/advanced/14-concurrency-without-async/adv-14.6-01.fa: line 5: error[CONC001]: `for parallel` is only available on `native`, not on `wasm`: branch with `@if target is "native"`, or write a plain `for`
-analyzer/tests/cases/advanced/14-concurrency-without-async/adv-14.6-09.fa: line 5: error[CONC001]: `for parallel` is only available on `native`, not on `wasm`: branch with `@if target is "native"`, or write a plain `for`
+analyzer/tests/cases/advanced/14-concurrency-without-async/adv-14.6-01.fa: line 5: error[CONC001]: `for parallel` is only available on `native`, not on `wasm`: branch with `@if std.build.target is "native"`, or write a plain `for`
+analyzer/tests/cases/advanced/14-concurrency-without-async/adv-14.6-09.fa: line 5: error[CONC001]: `for parallel` is only available on `native`, not on `wasm`: branch with `@if std.build.target is "native"`, or write a plain `for`
 analyzer/tests/cases/comptime/for-per-item.fa: main.fa:19:14: a value of type `Void` is not supported by the native backend yet
 cli/tests/programs/builtin-methods.fa: line 34: `Integer#checkedPow` is not supported by the native backend yet
 cli/tests/programs/changed-member-of-wider-type.fa: line 28: changing a value through a parameter of a wider type is not supported by the native backend yet

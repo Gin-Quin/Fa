@@ -1,0 +1,14 @@
+use { package, build, develop, test } = std
+use { builtAt as stamp, target } = std.build
+
+static sameTime = stamp == std.build.builtAt
+console.log(sameTime, build.builtAt == stamp, target == build.target) -- prints: true true true
+console.log(package.version, develop.port, test.timeout) -- prints: none 3000 5000
+console.log(std.build.target.toUpperCase() == target.toUpperCase()) -- prints: true
+
+function startTime = (): Integer => {
+	use { build as current } = std
+	current.builtAt
+}
+static captured = @startTime()
+console.log(captured == stamp) -- prints: true

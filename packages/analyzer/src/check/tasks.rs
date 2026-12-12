@@ -1126,15 +1126,15 @@ impl Walker<'_> {
 			)
 		} else if name.starts_with("Tcp") {
 			format!(
-				"`{name}` can't be called blocking on target `{target}`: sockets can only be awaited there; use {instead}, or branch with `@if target`"
+				"`{name}` can't be called blocking on target `{target}`: sockets can only be awaited there; use {instead}, or branch with `@if std.build.target`"
 			)
 		} else if name.starts_with("File.") || name == "sleep" {
 			format!(
-				"`{name}` can't be called blocking on target `{target}`: it can only be awaited there; use {instead}, or branch with `@if target`"
+				"`{name}` can't be called blocking on target `{target}`: it can only be awaited there; use {instead}, or branch with `@if std.build.target`"
 			)
 		} else {
 			format!(
-				"`{short}` can't be called blocking on target `{target}`: it waits, which only threads of `native` can do; use {instead}, or branch with `@if target`"
+				"`{short}` can't be called blocking on target `{target}`: it waits, which only threads of `native` can do; use {instead}, or branch with `@if std.build.target`"
 			)
 		};
 		let at = match self.view(self.strip_groups(callee)) {

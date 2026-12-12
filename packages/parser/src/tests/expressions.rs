@@ -489,8 +489,8 @@ fn static_requires_a_value() {
 #[test]
 fn compile_time_if() {
 	assert_statement(
-		"@if target is \"native\" { a } @else { b }",
-		"@if (target is \"native\") {\n\ta\n} @else {\n\tb\n}",
+		"@if std.build.target is \"native\" { a } @else { b }",
+		"@if (std.build.target is \"native\") {\n\ta\n} @else {\n\tb\n}",
 	);
 	assert_statement(
 		"@if debug { a } @else @if verbose { b }",

@@ -1587,6 +1587,9 @@ fn unit_cache_key(
 	for module in modules {
 		module.hash(&mut hasher);
 		(module == entry).hash(&mut hasher);
+		if let Some(interface) = report.interface(root, module) {
+			interface.input_hash.hash(&mut hasher);
+		}
 		root.resolver()
 			.and_then(|resolver| resolver.source(module))
 			.as_deref()

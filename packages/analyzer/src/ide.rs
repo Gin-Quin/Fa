@@ -627,12 +627,15 @@ mod tests {
 	}
 
 	#[test]
-	fn string_and_bytes_completions_follow_the_prelude() {
+	fn completions_follow_the_prelude_and_static_namespaces() {
 		let (session, file) = analyze_source("\n");
 		let names = session.completions(file, 0);
 		assert!(names.iter().any(|item| item.label == "Bytes"));
 		assert!(!names.iter().any(|item| item.label == "Character"));
 		for (source, expected, absent) in [
+			("std.\n", "package", "version"),
+			("std.build.\n", "builtAt", "version"),
+			("use { package } = std\npackage.\n", "version", "build"),
 			("let text = \"a\"\ntext.\n", "codeUnitAt", "bytes"),
 			("let bytes = Bytes.filled(2)\nbytes.\n", "toArray", "push"),
 		] {

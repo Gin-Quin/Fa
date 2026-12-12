@@ -1004,6 +1004,12 @@ impl<'a> Lowerer<'a> {
 				}
 				_ => Expr::none(),
 			},
+			// A namespace import binds names during analysis.
+			View::Destructuring {
+				kind: BindingKind::Use,
+				pattern,
+				..
+			} if self.a.pattern(pattern).is_none() => Expr::none(),
 			View::Destructuring { pattern, value, .. } => {
 				let value = self.expr(value);
 				self.destructure(pattern, value)

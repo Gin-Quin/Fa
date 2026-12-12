@@ -4,7 +4,7 @@
 //!
 //! The phases are recorded through [`phase`], a no-op unless [`enable`] was
 //! called; a phase run several times (`fa check` analyzes the program again
-//! for each target when it reads `target`) adds up, with its count.
+//! for each target when it reads `std.build.target`) adds up, with its count.
 
 use std::cell::RefCell;
 use std::fmt::Write as _;

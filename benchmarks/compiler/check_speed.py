@@ -285,7 +285,7 @@ def legacy_probe(args, data):
     paths = sorted(directory.rglob("*.fa"))
     result = {"description": "Original generator defaults, including 5% target readers and both bun/native targets; one correctness/memory probe, not an acceptance series.",
               "files": len(paths), "lines": sum(path.read_bytes().count(b"\n") for path in paths),
-              "target_readers": sum("@if target" in path.read_text() for path in paths),
+              "target_readers": sum("@if std.build.target" in path.read_text() for path in paths),
               "sources": {str(path.relative_to(directory)): digest(path) for path in paths}}
     output = directory / "timings.txt"
     command = ["taskset", "-c", "0-4", "env", "-u", "RAYON_NUM_THREADS", str(args.fa), "check", str(directory), "--timings"]

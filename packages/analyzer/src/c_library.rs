@@ -56,8 +56,8 @@ pub enum BoundaryType {
 	Struct(TypeId),
 }
 
-/// The `build.cLibrary` options of the merged configuration of a package
-/// (the value of the static `configuration`), if it builds a C library.
+/// The `build.cLibrary` options of the merged configuration of a package,
+/// if it builds a C library.
 pub fn configured(configuration: Option<&fa_interpreter::Value>) -> Option<CLibraryOptions> {
 	configured_with_targets(configuration).map(|(options, _)| options)
 }

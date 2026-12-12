@@ -650,7 +650,7 @@ static configuration = @parseJson(@readFile("config.json"))
 static routes = @readDirectory("routes")
 static six = @add(2, 4)              -- a pure function called at compile time
 
-@if target is "native" {
+@if std.build.target is "native" {
 	...
 } @else {
 	...
@@ -667,7 +667,7 @@ Type<value>                          -- the type of a value
 use weather = @import("https://example.com/weather/types.fa")
 ```
 
-- `target` is a static value.
+- The [static namespaces](/architecture/configuration#configuration-at-compile-time) are `std.package`, `std.build`, `std.develop` and `std.test`. Use `std.package.version` for the package version, `std.build.target` for the current target and `std.build.builtAt` for the build start in Unix milliseconds.
 - `@` is written on every compile-time call, including inside type functions and `static` values. A compile-time call is pure, except that it may throw: the error becomes a compile error. Evaluation is bounded (100 million steps per call, 256 nested type functions).
 - Compile-time evaluation is deterministic: no clock, no network, no randomness. The files it reads become build dependencies. Configuration files run on the same interpreter; only dependency sources and `@import` reach the network, through the lockfile.
 - `@import` is only for remote modules.

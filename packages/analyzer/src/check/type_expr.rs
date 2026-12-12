@@ -1059,8 +1059,6 @@ pub(super) fn is_later_prelude_name(text: &str) -> bool {
 				| "KeyError"
 				| "Math"
 				| "arguments"
-				| "target"
-				| "configuration"
 		)
 }
 

@@ -53,13 +53,16 @@ pub enum GlobalState {
 #[derive(Debug)]
 pub struct State {
 	/// The target the analysis is for (`bun` by default): the value of
-	/// `target`, and the arithmetic of compile-time code (D49).
+	/// `std.build.target`, and the arithmetic of compile-time code (D49).
 	pub target: String,
 	/// The program is built without a C library (`native-freestanding`, a
 	/// variant of `native`): what needs one doesn't exist (`AN004`).
 	pub freestanding: bool,
-	/// The merged configuration of the package for the target: the value of
-	/// `configuration` (none for a standalone file).
+	/// The build start, in Unix milliseconds, shared by all units.
+	pub built_at: i64,
+	/// Merged configuration of each dependency, keyed by mount prefix.
+	pub dependencies: Arc<FxHashMap<String, Value>>,
+	/// The merged configuration of the root package (none for a standalone file).
 	pub configuration: Option<Value>,
 	/// The lowered functions, by key.
 	pub functions: FxHashMap<FnKey, Arc<Function>>,
@@ -78,6 +81,11 @@ impl Default for State {
 			target: "bun".to_string(),
 			freestanding: false,
 			configuration: None,
+			built_at: std::time::SystemTime::now()
+				.duration_since(std::time::UNIX_EPOCH)
+				.unwrap_or_default()
+				.as_millis() as i64,
+			dependencies: Arc::default(),
 			functions: FxHashMap::default(),
 			globals: FxHashMap::default(),
 			purity: FxHashMap::default(),

@@ -1,4 +1,4 @@
-@if target != "web" and target != "native-freestanding" {
+@if std.build.target != "web" and std.build.target != "native-freestanding" {
 	use { File } = std.fs
 	use { Json } = std.json
 	let raw = File.read("data.json") catch _error => Bytes.filled(0) -- type raw: Bytes

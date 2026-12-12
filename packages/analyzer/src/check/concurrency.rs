@@ -560,7 +560,7 @@ impl Walker<'_> {
 		let target = self.s.target().to_string();
 		if target != "native" && self.reported_once.insert((n, CONC001.id)) {
 			let message = format!(
-				"`for parallel` is only available on `native`, not on `{target}`: branch with `@if target is \"native\"`, or write a plain `for`"
+				"`for parallel` is only available on `native`, not on `{target}`: branch with `@if std.build.target is \"native\"`, or write a plain `for`"
 			);
 			let diagnostic = self.diagnostic(&CONC001, n, message);
 			self.report(diagnostic);
@@ -911,7 +911,7 @@ impl Walker<'_> {
 		let target = self.s.target().to_string();
 		if target != "native" && self.reported_once.insert((member, CONC001.id)) {
 			let message = format!(
-				"`parallel()` is only available on `native`, not on `{target}`: branch with `@if target is \"native\"`, or call the operation on the collection itself"
+				"`parallel()` is only available on `native`, not on `{target}`: branch with `@if std.build.target is \"native\"`, or call the operation on the collection itself"
 			);
 			let diagnostic = self.diagnostic(&CONC001, member, message);
 			self.report(diagnostic);

@@ -50,3 +50,16 @@ optional(Int32(4))
 optional(none)
 -- prints: 4
 -- prints: none
+
+type Small = Int8<min = -10, max = -1> | Int16<min = 0, max = 10> | String
+function ranges = (value: Small) => {
+	if value is Int16 { console.log("number", value) } else { console.log("text", value) }
+}
+let positive: Int16<min = 0, max = 10> = 5
+let negative: Int8<min = -10, max = -1> = -3
+ranges(positive)
+ranges(negative)
+ranges("x")
+-- prints: number 5
+-- prints: number -3
+-- prints: text x

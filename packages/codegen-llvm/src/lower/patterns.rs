@@ -624,20 +624,6 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		}
 	}
 
-	/// A wider integer pattern tests the stored member's tag and layout.
-	pub(super) fn integer_pattern_member(&self, subject: TypeId, pattern: TypeId) -> TypeId {
-		let types = self.types();
-		if types.as_int(pattern).is_none() {
-			return pattern;
-		}
-		types
-			.union_members(&subject)
-			.iter()
-			.copied()
-			.find(|&member| types.integer_pattern_covers(pattern, member))
-			.unwrap_or(pattern)
-	}
-
 	/// Whether a value is of a type: a member of its union, `none`…
 	pub(crate) fn type_test(
 		&mut self,
@@ -714,11 +700,11 @@ impl<'ctx> Lowering<'_, 'ctx> {
 						self.builder.build_unconditional_branch(join)?;
 						self.builder.position_at_end(join);
 						Ok(self.load(result)?.int())
-					} else if self.repr_of(
-						self.integer_pattern_member(self.type_of(subject_node), *ty),
-						node.index(),
-					)? == scalar.repr()
-					{
+					} else if self.repr_of(*ty, node.index())? == scalar.repr()
+						|| self.types().integer_pattern_covers(
+							*ty,
+							self.without_none(self.type_of(subject_node)),
+						) {
 						// a union's member has the union's representation: tested above
 						Ok(present)
 					} else {

@@ -470,7 +470,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 						(None, repr) => repr,
 						// members of two runtime kinds (`Integer | Int64`): a box
 						_ if Some(types.runtime_kind(item)) != kind => Repr::Union,
-						(Some(Repr::Int(a)), Repr::Int(b)) => Repr::Int(a.common(b)),
+						// Distinct widths keep their tags too: after narrowing a larger
+						// union, each payload still has its original storage.
 						(Some(a), b) if a == b => a,
 						// members of different kinds: a box
 						_ => Repr::Union,

@@ -694,11 +694,23 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			}
 			_ => {
 				// a member type of an anonymous union, or a union of some of them
-				let items = self.union_items(ty).unwrap_or_else(|| vec![ty]);
+				let mut items = self.union_items(ty).unwrap_or_else(|| vec![ty]);
+				// A wider integer pattern can cover several disjoint members
+				// with different storage. Each keeps its own tag and layout.
+				if let Some(subject) = subject {
+					for &member in types.union_members(&subject) {
+						if types.as_int(member).is_some()
+							&& items.iter().any(|&item| {
+								types.integer_pattern_covers(item, member)
+									&& self.tag_type(item) != self.tag_type(member)
+							}) {
+							items.push(member);
+						}
+					}
+				}
 				let id = self.box_id(value)?;
 				let mut result = self.context.bool_type().const_zero();
 				for item in items {
-					let item = subject.map_or(item, |ty| self.integer_pattern_member(ty, item));
 					let expected = self.type_id(item);
 					let equal = self.builder.build_int_compare(
 						IntPredicate::EQ,

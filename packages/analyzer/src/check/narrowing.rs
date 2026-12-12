@@ -580,6 +580,15 @@ impl Walker<'_> {
 			.iter()
 			.filter(|&&member| self.matches_type_pattern(declared, member, tested))
 			.count();
+		// Different runtime tags separate the branches, but a type-level
+		// verdict must still allow assignable types (`Int64 | Error is Integer`).
+		if matching == 0
+			&& members
+				.iter()
+				.any(|&member| self.s.types.satisfies(member, tested))
+		{
+			return;
+		}
 		let (never, always) = (matching == 0, matching == members.len());
 		let text = self.tree.text(n.index()).to_string();
 		if never == positive && (never || always) {

@@ -829,12 +829,13 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	/// stored as the recursive edge `Node?`): the value, when present. A
 	/// temporary gives its value to the conversion when the conversion takes
 	/// it (boxes it).
-	fn convert_optional(
+	pub(super) fn convert_optional(
 		&self,
 		value: Val<'ctx>,
 		from: Scalar,
 		scalar: Scalar,
 		node: usize,
+		member: Option<(TypeId, bool)>,
 	) -> Result<Val<'ctx>, Error> {
 		let to = Repr::Optional(scalar);
 		let (present, inner) = self.split_optional(&self.builder, value)?;
@@ -851,7 +852,12 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		if moved {
 			self.fresh(inner);
 		}
-		let converted = self.convert(inner, scalar.repr(), node)?;
+		let boxed = if let Some((member, lent)) = member {
+			self.box_widened(inner, scalar.repr(), member, lent, NodeId::new(node))?
+		} else {
+			inner
+		};
+		let converted = self.convert(boxed, scalar.repr(), node)?;
 		// whether the conversion took the value (and the optional gives it up)
 		let inner_moved = moved && !self.is_temporary(inner);
 		if moved && !inner_moved {
@@ -963,7 +969,16 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		if let (Repr::Optional(from), Repr::Optional(scalar)) = (value.repr, to)
 			&& from != scalar
 		{
-			return self.convert_optional(value, from, scalar, node);
+			// A store from T? into an optional union has no single recorded
+			// member. Only its present branch needs a box, tagged as T.
+			let member = (scalar == Scalar::Union)
+				.then(|| {
+					let ty = self.concrete_type(self.type_of(self.value_node(node)));
+					let present = self.without_none(ty);
+					(present != ty).then_some((present, false))
+				})
+				.flatten();
+			return self.convert_optional(value, from, scalar, node, member);
 		}
 		if let Repr::Optional(scalar) = to {
 			// `none`, or a value injected into an optional

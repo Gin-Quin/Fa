@@ -5727,3 +5727,7 @@ A21. Native uses the same proof for a collection buffer as for an object slot. A
 ## A watch renews reads through a kept derived value on every run (2026-12-12)
 
 A22. On JavaScript, the owner may keep a local `derived` through a closure and read its cached value on a later run. Unsubscribing advances the owner's generation. The local remembers which generation followed its dependencies and clears that mark whenever it recomputes. This keeps repeated reads within one run cheap and avoids retaining old dependency lists. See `derived-kept-by-closure.fa`.
+
+## The item a built-in gives its callback is boxed as the collection's item type (2026-12-12)
+
+A13 task 3d and A20. Native lowering uses the callback parameter types in the built-in's signature for arguments with no expression of their own. This includes the index and the accumulator of `reduce`, whose type comes from the call result. An optional entering an optional union passes the type of its present member to the same boxing operation. The absent case stays absent. A reader borrows the box, and an owning parameter takes it. The fallback that guessed a tag from an LLVM representation is gone. See `union-member-callback-item.fa` and `union-member-optional-stored.fa`.

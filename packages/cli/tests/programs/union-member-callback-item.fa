@@ -1,0 +1,52 @@
+-- A built-in gives its callback each item as the collection's item type when
+-- the callback's parameter is a wider union (design/decisions.md, "The item a
+-- built-in gives its callback is boxed as the collection's item type"): an
+-- `Int64` item stays an `Int64`, a map's key and value each their own type,
+-- an iterator's element its element type; the index and `reduce`'s
+-- accumulator are given as the built-in's signature gives them.
+function describe = (value: Int64 | String): String => if value is Int64 { "large" } else { value }
+let large: Array<Int64> = [1, 2]
+console.log(large.some((value: Int64 | String) => value is Int64), large.map(describe))
+let words = ["a", "b"]
+console.log(words.every((word: Int64 | String) => word is String))
+let ages: Map<String, Int64> = [("ada", 36)]
+console.log(ages.some((name: String | Integer, age: Int64 | String) => name is String and age is Int64))
+console.log(large.sort((left: Int64 | String, right: Int64 | String) => if left is Int64 and right is Int64 { right - left } else { 0 }))
+console.log(large.values().map((value: Int64 | String) => value is Int64).toArray())
+console.log(large.find((value: Int64 | String) => value is Int64))
+-- the index and the accumulator too, and a receiver reached through a field
+console.log(large.map((_value: Int64, index: Integer | String) => index is Integer))
+console.log(large.reduce((sum: Integer | String, value: Int64) => if sum is Integer { sum + 1 } else { 0 }, 0))
+console.log(large.values().reduce((sum: Integer | String, value: Int64 | String) => if sum is Integer and value is Int64 { sum + 1 } else { 0 }, 0))
+type Holder = { items: Array<Int64> }
+let holder = Holder { items = [3] }
+console.log(holder.items.some((value: Int64 | String) => value is Int64))
+-- a `Boolean` item of a `Boolean` method through `?.` stays a `Boolean`
+let flags: Array<Boolean>? = [true, true]
+console.log(flags?.every((flag: Boolean | String) => flag is Boolean))
+
+-- prints: true ["large", "large"]
+-- prints: true
+-- prints: true
+-- prints: [2, 1]
+-- prints: [true, true]
+-- prints: 1
+-- prints: [true, true]
+-- prints: 2
+-- prints: 2
+-- prints: true
+-- prints: true
+
+-- Both the present and absent cases of a widened optional must reach the callback.
+let maybe: Array<Integer?> = [1, none]
+console.log(maybe.map((value: Integer? | String) => value is Integer))
+console.log(maybe.values().filter((value: Integer? | String) => value is Integer).toArray())
+let numbers = [1, 2]
+let start: Integer? = none
+console.log(numbers.reduce((best: Integer? | String, value: Integer) => if best is String { start } else { value }, start))
+let bigItems: Array<Int64?> = [Int64(8), none]
+console.log(bigItems.map((value: Int64? | String) => value is Int64))
+-- prints: [true, false]
+-- prints: [1]
+-- prints: 2
+-- prints: [true, false]

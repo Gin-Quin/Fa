@@ -17,7 +17,7 @@ use fa_analyzer::builtins::errors::{ERRORS, PRELUDE_MODULE};
 use fa_analyzer::ids::{NodeId, NominalId, TypeId};
 use fa_analyzer::symbols::Resolution;
 use fa_analyzer::syntax::{NodeList, View};
-use fa_analyzer::types::{RuntimeKind, TypeKind};
+use fa_analyzer::types::{IntStorage, TypeKind};
 use inkwell::types::{BasicTypeEnum, StructType};
 use inkwell::values::{BasicMetadataValueEnum, IntValue, PointerValue};
 use inkwell::{AddressSpace, IntPredicate};
@@ -123,22 +123,24 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				let enumeration = scratch.nominal_type(nominal);
 				scratch.merger(None).ty(enumeration)
 			}
-			TypeKind::BoolLit(_) | TypeKind::FloatLit(..) | TypeKind::StringLit(_) => self
-				.repr_of(ty, 0)
-				.ok()
-				.and_then(|repr| self.canonical_type(repr, None))
-				.unwrap_or(ty),
+			TypeKind::BoolLit(_) | TypeKind::FloatLit(..) | TypeKind::StringLit(_) => {
+				types.widen(ty)
+			}
 			_ if let Some(int) = types.as_int(ty) => TypeId::of_storage(int.storage),
-			_ if self.is_fields(ty) => self
-				.canonical_type(self.fields_repr(ty), None)
-				.expect("an integer"),
+			_ if self.is_fields(ty) => {
+				let bits = types.fields_storage_bits(ty);
+				let unsigned = IntStorage::ALL
+					.into_iter()
+					.find(|storage| !storage.is_signed() && storage.bits() == bits);
+				TypeId::of_storage(unsigned.expect("an unsigned integer"))
+			}
 			_ => ty,
 		}
 	}
 
 	/// The node whose type and sink a stored value has: a branch's block
 	/// has its last statement's, `copy value` its value's.
-	fn value_node(&self, node: usize) -> NodeId {
+	pub(super) fn value_node(&self, node: usize) -> NodeId {
 		let mut node = NodeId::new(node);
 		loop {
 			node = match self.view(node) {
@@ -157,36 +159,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		self.union_items(member).is_none().then_some(member)
 	}
 
-	/// The type a value of this representation is boxed as when the union
-	/// item isn't known (a store into a union without a recorded coercion);
-	/// the static type of its node, if any, tells `Int64` from `Integer`.
-	fn canonical_type(&self, repr: Repr, node: Option<usize>) -> Option<TypeId> {
-		let big = node.is_some_and(|node| {
-			let ty = self.concrete_type(self.type_of(self.value_node(node)));
-			self.types().runtime_kind(ty) == RuntimeKind::BigInt
-		});
-		Some(match repr {
-			Repr::Int(int) => {
-				let storage = fa_analyzer::types::IntStorage::ALL
-					.into_iter()
-					.filter(|storage| {
-						storage.bits() == int.bits && storage.is_signed() == int.signed
-					})
-					.min_by_key(|storage| storage.is_js_bigint() != big)?;
-				TypeId::of_storage(storage)
-			}
-			Repr::Bool => TypeId::BOOLEAN,
-			Repr::F64 => TypeId::FLOAT,
-			Repr::F32 => TypeId::FLOAT32,
-			Repr::Percentage => TypeId::PERCENTAGE,
-			Repr::Str => TypeId::STRING,
-			Repr::Bytes => TypeId::BYTES,
-			Repr::Object(ty) => ty,
-			_ => return None,
-		})
-	}
-
-	/// Boxes a value into a union, by the type of its representation.
+	/// Boxes a value into a union as the member the analyzer recorded at it
+	/// (`union_member`); a store without a record is refused.
 	pub(crate) fn box_value(&self, value: Val<'ctx>, node: usize) -> Result<Val<'ctx>, Error> {
 		if let Repr::InlineUnion(nominal) = value.repr {
 			// copy_box returns its input for a bare member, because ordinary
@@ -256,23 +230,9 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			};
 			return Ok(self.fresh(Val::new(Repr::Union, result)));
 		}
-		if let Some(member) = self.union_member(node) {
-			return self.box_as(value, member, false, NodeId::new(node));
-		}
-		let Some(ty) = self.canonical_type(value.repr, Some(node)) else {
-			return Err(self.unsupported(node, "storing this value in a union"));
-		};
-		let pointer = self.allocate_for(self.box_type(Some(value.repr)).into())?;
-		// the box owns its data: a temporary moves into it
-		let owned = self.is_temporary(value);
-		let data = if owned { value } else { self.emit_copy(value)? };
-		self.fill_box(pointer, ty, data)?;
-		let boxed = Val::new(Repr::Union, pointer);
-		if owned {
-			self.transfer(value, boxed);
-			Ok(boxed)
-		} else {
-			Ok(self.fresh(boxed))
+		match self.union_member(node) {
+			Some(member) => self.box_as(value, member, false, NodeId::new(node)),
+			None => Err(self.unsupported(node, "storing this value in a union")),
 		}
 	}
 
@@ -321,11 +281,11 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			) {
 			return Ok(None);
 		}
-		let ty = match self.union_member(node) {
-			Some(member) => (value.repr == self.repr_of(member, node)?).then_some(member),
-			None => self.canonical_type(value.repr, Some(node)),
+		let Some(member) = self.union_member(node) else {
+			return Ok(None);
 		};
-		ty.map(|ty| self.box_as(value, ty, true, NodeId::new(node)))
+		(value.repr == self.repr_of(member, node)?)
+			.then(|| self.box_as(value, member, true, NodeId::new(node)))
 			.transpose()
 	}
 

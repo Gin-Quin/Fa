@@ -21,7 +21,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::error::Error;
 use crate::lower::references::WriteBack;
 use crate::lower::tasks::{MODE_OWNS, MODE_STARTED, holds_block};
-use crate::lower::values::{Repr, Val};
+use crate::lower::values::{Repr, Scalar, Val};
 use crate::lower::{FAST_CALLING_CONVENTION, Lowering, Slot};
 
 impl<'ctx> Lowering<'_, 'ctx> {
@@ -1282,7 +1282,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 
 	/// An adapter's argument or result given as a wider union (`wider`):
 	/// boxed as its type on its own side, `member`; lent if only read.
-	fn box_widened(
+	pub(super) fn box_widened(
 		&self,
 		value: Val<'ctx>,
 		wider: Repr,
@@ -1292,7 +1292,19 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	) -> Result<Val<'ctx>, Error> {
 		match value.repr {
 			Repr::Union | Repr::InlineUnion(_) | Repr::Rec(_) | Repr::Never => Ok(value),
-			_ if wider != Repr::Union => Ok(value),
+			Repr::Optional(from)
+				if wider == Repr::Optional(Scalar::Union) && from != Scalar::Union =>
+			{
+				self.convert_optional(
+					value,
+					from,
+					Scalar::Union,
+					node.index(),
+					Some((self.without_none(member), lent)),
+				)
+			}
+			Repr::None | Repr::Optional(_) => Ok(value),
+			_ if !matches!(wider, Repr::Union | Repr::Optional(Scalar::Union)) => Ok(value),
 			_ => self.box_as(value, member, lent, node),
 		}
 	}
@@ -1504,7 +1516,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			);
 			// an item given to a union parameter: converted by the call, which lends it
 			arguments.push(match expected {
-				Repr::Union => self.load(slot)?,
+				Repr::Union | Repr::Optional(Scalar::Union) => self.load(slot)?,
 				_ => self.collection_item_view(slot, expected, node.index())?,
 			});
 		}
@@ -1596,6 +1608,32 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		self.store(accumulator, next, node)
 	}
 
+	/// A built-in supplies arguments with no expression of their own.
+	/// Read their types from its callback signature, including the index
+	/// and the accumulator of `reduce` (bound by the result of the call).
+	fn callback_input_type(&self, node: NodeId, position: usize) -> Option<TypeId> {
+		let parent = *self.parents().get(node.index())?;
+		if parent == usize::MAX {
+			return None;
+		}
+		let call = NodeId::new(parent);
+		let View::Call { callee, .. } = self.view(call) else {
+			return None;
+		};
+		let index = self.analysis.call(call)?.position(node)?;
+		let signature = |ty| self.signature(self.without_none(self.concrete_type(ty)));
+		let callee = signature(self.type_of(callee))?;
+		let callback = signature(self.types().params(callee.params).get(index)?.ty)?;
+		let input = self.types().params(callback.params).get(position)?.ty;
+		Some(self.concrete_type(
+			if input == callee.ret && matches!(self.types().kind(input), TypeKind::Param(_)) {
+				self.type_of(call)
+			} else {
+				input
+			},
+		))
+	}
+
 	/// An argument of a call through a value of the function type `ty`,
 	/// converted to its parameter's representation: lent to a union
 	/// parameter that borrows it (`lend_box`), as a direct call does.
@@ -1609,6 +1647,14 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		node: NodeId,
 	) -> Result<Val<'ctx>, Error> {
 		let owned = self.types().owns_parameter(ty, position);
+		let argument = if matches!(repr, Repr::Union | Repr::Optional(Scalar::Union))
+			&& argument.repr != repr
+			&& let Some(input) = self.callback_input_type(node, position)
+		{
+			self.box_widened(argument, repr, input, !owned, node)?
+		} else {
+			argument
+		};
 		if !owned && let Some(lent) = self.lend_box(argument, repr, node.index())? {
 			return Ok(lent);
 		}

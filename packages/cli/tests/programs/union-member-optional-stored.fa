@@ -1,0 +1,33 @@
+-- An optional stored, returned or given where an optional union of its type
+-- is expected: its present value is boxed as the optional's type without
+-- `none` (design/decisions.md, native-union-one-path-3d; it reached the
+-- boxing fallback deleted there, which named the member by representation).
+function find = (wanted: Integer): Integer? => if wanted > 0 { wanted } else { none }
+function describe = (value: Integer | String | None): String => if value is Integer { "integer" } else if value is String { "string" } else { "none" }
+function either = (wanted: Integer): Integer | String | None => find(wanted)
+let stored: Integer | String | None = find(1)
+console.log(stored, describe(find(2)), describe(find(0)), either(3))
+let large: Int64? = Int64(5)
+let kept: Int64 | String | None = large
+console.log(kept is Int64)
+-- the same into an optional of the union (cleanup audit 2026-12-11d)
+function kind = (value: Integer | Int64 | String): String => when value is {
+	Int64 => "large {value}"
+	Integer => "integer {value}"
+	String => "text {value}"
+}
+let optionalBig: Int64? = Int64(5)
+let widened: (Integer | Int64 | String)? = optionalBig
+if widened is not none { console.log(kind(widened)) }
+function widen = (value: Int64?): (Integer | Int64 | String)? => value
+let result = widen(Int64(5))
+if result is not none { console.log(kind(result)) }
+let items: Array<Int64> = [Int64(5)]
+let got: (Integer | Int64 | String)? = items.get(0)
+if got is not none { console.log(kind(got)) }
+
+-- prints: 1 integer none 3
+-- prints: true
+-- prints: large 5
+-- prints: large 5
+-- prints: large 5

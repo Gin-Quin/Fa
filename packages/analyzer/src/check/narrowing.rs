@@ -301,10 +301,15 @@ impl Walker<'_> {
 	fn matches_type_pattern(&mut self, declared: TypeId, member: TypeId, pattern: TypeId) -> bool {
 		let types = &mut self.s.types;
 		if matches!(types.kind(declared), TypeKind::Union(_)) && types.as_int(member).is_some() {
-			return types
-				.union_members(&pattern)
-				.iter()
-				.any(|&item| types.integer_pattern_covers(item, member));
+			if let TypeKind::Union(list) = types.kind(pattern) {
+				return (0..types.list_items(list).len()).any(|index| {
+					let item = self.s.types.list_items(list)[index];
+					self.matches_type_pattern(declared, member, item)
+				});
+			}
+			if types.as_int(pattern).is_some() {
+				return types.integer_pattern_covers(pattern, member);
+			}
 		}
 		types.satisfies(member, pattern)
 	}

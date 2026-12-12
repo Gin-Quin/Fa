@@ -1,0 +1,3 @@
+-- An integer literal can still match a named union member with that literal payload.
+type Named = Union { One = 1 }
+function matches = (value: 1 | String): Boolean => value is Named.One

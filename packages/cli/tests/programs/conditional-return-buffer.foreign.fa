@@ -1,0 +1,38 @@
+type Failure = Errors { Failed }
+type Holder = {
+	name: String
+	function destroy = (self) => console.log("destroy {self.name}")
+}
+function make = (name: String): Holder => Holder { name }
+function makeChecked = (name: String): Holder throws Failure => {
+	if name == "bad" { throw Failure.Failed }
+	Holder { name }
+}
+function throughCatch = (text: String): Array<Holder> => {
+	let items = [make("kept {text}")]
+	[makeChecked(text)] catch _ => items
+}
+function throughIf = (text: String): Array<Holder> => {
+	let items = [make("kept if {text}")]
+	if text == "ok" { [make("if {text}")] } else { items }
+}
+function run = (text: String) => {
+	let result = throughCatch(text)
+	console.log("catch {result.length}")
+	let other = throughIf(text)
+	console.log("if {other.length}")
+}
+run("ok")
+run("bad")
+console.log("end")
+-- prints: destroy kept ok
+-- prints: catch 1
+-- prints: destroy kept if ok
+-- prints: if 1
+-- prints: destroy if ok
+-- prints: destroy ok
+-- prints: catch 1
+-- prints: if 1
+-- prints: destroy kept if bad
+-- prints: destroy kept bad
+-- prints: end

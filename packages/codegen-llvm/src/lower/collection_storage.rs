@@ -289,8 +289,6 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				View::Lambda { .. } | View::Function { .. } => return false,
 				View::Return(Some(value)) if value == node => explicit = true,
 				_ if explicit => {}
-				// not through a `catch`: a side may be a place with its own drop
-				View::Catch { .. } => return false,
 				_ if whole_result_inputs(self.tree, self.analysis, parent)
 					.is_some_and(|results| results.contains(&node)) => {}
 				_ => return false,
@@ -340,7 +338,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		if self.collection_value_returned(node)
 			|| self
 				.collection_binding(node)
-				.is_some_and(|symbol| self.collection_returned_binding(symbol))
+				.is_some_and(|symbol| self.frame().return_buffer_local == Some((self.file, symbol)))
 		{
 			Some(offer)
 		} else {

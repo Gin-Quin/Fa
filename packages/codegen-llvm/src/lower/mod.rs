@@ -210,6 +210,7 @@ struct Frame<'ctx> {
 	nrvo_local: Option<(FileId, SymbolId)>,
 	return_buffer: Option<collection_storage::CollectionBuffer<'ctx>>,
 	collection_result_root: Option<NodeId>,
+	return_buffer_local: Option<(FileId, SymbolId)>,
 	destination: Option<(NodeId, Slot<'ctx>)>,
 	early_destination: Option<(PointerValue<'ctx>, Repr)>,
 	/// Fixed collection storage reserved in this function's entry block.
@@ -1968,6 +1969,7 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 			nrvo_local: None,
 			return_buffer: None,
 			collection_result_root: None,
+			return_buffer_local: None,
 			destination: None,
 			early_destination: None,
 			collection_bytes: 0,
@@ -2079,10 +2081,6 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 				.into_pointer_value();
 			self.frame_mut().return_slot = Some(Slot { pointer, repr: ret });
 			self.frame_mut().destination = Some((info.body, Slot { pointer, repr: ret }));
-			self.frame_mut().collection_result_root = Some(info.body);
-			self.frame_mut().nrvo_local = self
-				.returned_local_candidate(info.body)
-				.map(|symbol| (self.file, symbol));
 		}
 		if function.return_collection {
 			let at = u32::from(lambda);
@@ -2096,7 +2094,17 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 					.expect("buffer size")
 					.into_int_value(),
 			});
+		}
+		if function.return_slot || function.return_collection {
 			self.frame_mut().collection_result_root = Some(info.body);
+			let local = self
+				.returned_local_candidate(info.body)
+				.map(|symbol| (self.file, symbol));
+			if function.return_slot {
+				self.frame_mut().nrvo_local = local;
+			} else {
+				self.frame_mut().return_buffer_local = local;
+			}
 		}
 		// the slots of another function's locals are not this one's
 		self.param_sources.clear();
@@ -3262,7 +3270,7 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 		};
 		let value = if let Some(value) = readonly {
 			if let Some(offer) = self.frame().return_buffer
-				&& self.collection_returned_binding(symbol)
+				&& self.frame().return_buffer_local == Some((self.file, symbol))
 			{
 				// A non-null offer proves the eventual owner immutable. Share
 				// static data then; unknown/mutable owners get one owning copy.

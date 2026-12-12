@@ -40,7 +40,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			{
 				continue;
 			}
-			// not through a `catch`: a side may be a place with its own drop
+			// A catch stages its result in a separate slot, losing a coalesced
+			// local’s destination. Fresh collections can still take the buffer.
 			match whole_result_inputs(self.tree, self.analysis, node) {
 				Some(results) if !matches!(self.view(node), View::Catch { .. }) => {
 					pending.extend(results)
@@ -50,7 +51,9 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		}
 	}
 
-	/// Every successful exit must give up the same immutable owner. Alias,
+	/// A local can occupy the caller’s slot or buffer only if every successful
+	/// exit gives up that same owner. Otherwise a fresh branch or another
+	/// local could overwrite it before its drop. Alias,
 	/// capture and move facts come from the existing ownership proofs.
 	pub(super) fn returned_local_candidate(&mut self, body: NodeId) -> Option<SymbolId> {
 		let mut leaves = Vec::new();

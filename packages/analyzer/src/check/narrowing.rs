@@ -22,7 +22,7 @@ use crate::flow::{Fact, FlowState, IntervalSet};
 use crate::ids::{NodeId, PlaceId, SymbolId, TypeId};
 use crate::symbols::Resolution;
 use crate::syntax::{self, NodeList, View};
-use crate::types::{Interval, Mode, TypeKind};
+use crate::types::{Interval, TypeKind};
 
 impl Walker<'_> {
 	// ── the narrowed type of a local ──────────────────────────────────────
@@ -297,17 +297,16 @@ impl Walker<'_> {
 		}
 	}
 
-	/// Integer members keep their storage on a type test, as they do when
-	/// forming a union. A conversion allowed at assignment cannot change a tag.
+	/// Union tests distinguish runtime kinds even for equal integer ranges.
 	fn matches_type_pattern(&mut self, declared: TypeId, member: TypeId, pattern: TypeId) -> bool {
-		let mode = if matches!(self.s.types.kind(declared), TypeKind::Union(_))
-			&& self.s.types.as_int(member).is_some()
-		{
-			Mode::View
-		} else {
-			Mode::Read
-		};
-		self.s.types.assignable(member, pattern, mode).is_ok()
+		let types = &mut self.s.types;
+		if matches!(types.kind(declared), TypeKind::Union(_)) && types.as_int(member).is_some() {
+			return types
+				.union_members(&pattern)
+				.iter()
+				.any(|&item| types.integer_pattern_covers(item, member));
+		}
+		types.satisfies(member, pattern)
 	}
 
 	/// `value is Type`: the members matching the type, and the others.

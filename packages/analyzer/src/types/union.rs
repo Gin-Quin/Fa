@@ -144,6 +144,16 @@ impl TypeStore {
 		}
 	}
 
+	/// An integer type pattern can cover a smaller integer of the same
+	/// runtime kind. A number and a big integer never share a union tag.
+	pub fn integer_pattern_covers(&self, pattern: TypeId, member: TypeId) -> bool {
+		self.runtime_kind(pattern) == self.runtime_kind(member)
+			&& self
+				.interval_of(pattern)
+				.zip(self.interval_of(member))
+				.is_some_and(|(tested, stored)| tested.contains_interval(stored))
+	}
+
 	/// Whether a type holds one value: it absorbs no other member of a union.
 	fn is_singleton(&self, ty: TypeId) -> bool {
 		match self.kind(ty) {

@@ -698,6 +698,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				let id = self.box_id(value)?;
 				let mut result = self.context.bool_type().const_zero();
 				for item in items {
+					let item = subject.map_or(item, |ty| self.integer_pattern_member(ty, item));
 					let expected = self.type_id(item);
 					let equal = self.builder.build_int_compare(
 						IntPredicate::EQ,

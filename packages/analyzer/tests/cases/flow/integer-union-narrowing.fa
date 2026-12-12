@@ -34,3 +34,19 @@ kinds(large)
 -- prints: 3
 -- prints: false true
 -- prints: 5
+
+function small = (value: Int8 | String) => {
+	if value is Integer { console.log("number", value) } else { console.log("text", value) }
+}
+small(Int8(1))
+small("x")
+-- prints: number 1
+-- prints: text x
+
+function optional = (value: Int32?) => {
+	if value is Integer { console.log(value) } else { console.log("none") }
+}
+optional(Int32(4))
+optional(none)
+-- prints: 4
+-- prints: none

@@ -31,3 +31,23 @@ run()
 -- prints: failed
 -- prints: 5
 -- prints: drop 5
+
+-- The extra name could identify the wrong alternative on JavaScript.
+type Wide = { name: String, extra: Resource, resource: Resource }
+type Named = { name: String, tag: String }
+function read = (item: Holder | Named): Integer => if item is Named { -1 } else { item.resource.value }
+function replace = (item: Holder | Named) mutates item => {
+	if item is Named { item.name = "wrong" } else { item.resource = Resource { value = 8 } }
+}
+function projected = () => {
+	mutable wide = Wide { name = "kept", extra = Resource { value = 40 }, resource = Resource { value = 7 } }
+	console.log(read(wide))
+	replace(wide)
+	console.log(wide.name, wide.resource.value, wide.extra.value)
+}
+projected()
+-- prints: 7
+-- prints: drop 7
+-- prints: kept 8 40
+-- prints: drop 8
+-- prints: drop 40

@@ -1641,7 +1641,7 @@ impl Walker<'_> {
 			.collect();
 		match fitting.as_slice() {
 			[member] => {
-				self.record_narrowing_copy(n, actual, *member);
+				self.a.coercions.insert(n, *member);
 			}
 			[first, second, ..] => {
 				let message = format!(

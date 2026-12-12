@@ -1005,3 +1005,7 @@ The owner stopped the wave at 14:44 for the usage limit; every agent finished an
 - A13 task 3d and A20 (`5b18af3bd`, `f10e924ce`). The replacement for the held patch uses the declared member when boxing arguments and results. Optional callbacks, accumulators, task results and projected fields pass the present member through the same path. The earlier native restriction on mutating a narrower place through a wider union parameter remains.
 
 At `f10e924ce`, the LLVM-enabled workspace suite passed 1,695 tests with 9 ignored. The analyzer boundary test, 351 JavaScript runtime tests and website checks passed. Nine native regression programs passed Valgrind with leak checking at both optimization levels (`-O0` and `-O3`). The release IR oracle produced byte-identical output for all 26 benchmarks across the A20 cleanup, with the same four expected refusals.
+
+## 2026-12-12 — Mutating through wider union parameters
+
+Native calls now lend a selected member to a mutable union or optional parameter, including through a function value, adapter or variadic argument, and write its changed fields back on success or error. The three LLVM targets run `changed-member-of-wider-type.fa`. The follow-up review covered narrowed absence, resources in wider objects and a task that could outlive the view. See [the decision](decisions.md#mutating-a-member-through-a-wider-union-parameter-2026-12-12).

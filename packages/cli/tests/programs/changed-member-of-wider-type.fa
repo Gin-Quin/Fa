@@ -56,6 +56,7 @@ mutable maybe: Named? = named
 updateNamed(maybe)
 console.log(maybe?.label, maybe?.text, maybe?.other)
 maybe = none
+update(maybe)
 updateNamed(maybe)
 console.log(maybe)
 -- prints: [1, 2]

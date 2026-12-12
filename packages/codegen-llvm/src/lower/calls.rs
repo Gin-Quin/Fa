@@ -363,7 +363,15 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		// a detached task takes the values passed by pointer as the others
 		// (one it changes too), into a slot it moves them out of (`given_place`)
 		let detached = self.is_detached_start(node);
-		if self.is_started_call(node) && !detached {
+		// A synchronous call can also return a task that keeps a changed view.
+		if !detached
+			&& (self.is_started_call(node)
+				|| (by_pointer
+					.iter()
+					.zip(&function.borrowed)
+					.any(|(&by_ref, &read)| by_ref && !read)
+					&& self.types().may_carry_task(self.type_of(node))))
+		{
 			let hands_back: Vec<bool> = self.under_callee(&function, |this| {
 				let positions = 0..info.arguments.len();
 				(positions.map(|at| this.hands_back_parameter(&function, at))).collect()

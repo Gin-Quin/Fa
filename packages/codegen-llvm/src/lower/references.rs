@@ -20,7 +20,7 @@ use fa_analyzer::ids::{NodeId, PathId, SymbolId, TypeId};
 use fa_analyzer::lower::copies::whole_result_inputs;
 use fa_analyzer::symbols::{Resolution, SymbolKind};
 use fa_analyzer::syntax::View;
-use fa_analyzer::types::{CollKind, PathRoot, PathStep, TypeKind, TypeStore};
+use fa_analyzer::types::{CollKind, FnSig, PathRoot, PathStep, TypeKind, TypeStore};
 use inkwell::values::{BasicValue, IntValue, PointerValue};
 
 use crate::error::Error;
@@ -649,10 +649,12 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		&self,
 		call: NodeId,
 		at: NodeId,
-		adapter: Option<(TypeId, TypeId)>,
+		adapter: Option<(TypeId, FnSig, usize)>,
 	) -> Option<TypeId> {
 		let (actual, target) = match adapter {
-			Some(types) => types,
+			Some((source, sig, position)) => {
+				(source, self.types().params(sig.params).get(position)?.ty)
+			}
 			None => {
 				if let Some(member) = self.union_member(at.index()) {
 					return Some(member);
@@ -695,7 +697,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		mut place: Slot<'ctx>,
 		repr: Repr,
 		borrowed: bool,
-		adapter: Option<(TypeId, TypeId)>,
+		adapter: Option<(TypeId, FnSig, usize)>,
 	) -> Result<(PointerValue<'ctx>, Option<WriteBack<'ctx>>), Error> {
 		if let Repr::Rec(target) = place.repr {
 			let pointer = self.load_edge(place)?;
@@ -717,8 +719,14 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			self.tasks.views.insert(call);
 		}
 		let at = node.unwrap_or(call);
-		let mut value = self.load(place)?;
-		let mut changed = !borrowed;
+		// A flow-narrowed `none` still has its declared optional's slot.
+		let absent = node.is_some_and(|n| self.type_of(n) == TypeId::NONE);
+		let mut value = if absent {
+			Val::none()
+		} else {
+			self.load(place)?
+		};
+		let mut changed = !borrowed && !absent;
 		let mut member = match repr {
 			Repr::Optional(scalar) => scalar.repr(),
 			_ => repr,
@@ -755,6 +763,19 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				return Err(self.unsupported(
 					at.index(),
 					"changing a value through a parameter of a wider type",
+				));
+			}
+		}
+		// The callee can lend this view to a task it returns. Writing it
+		// back now would leave that task changing the caller's stale copy.
+		if changed {
+			let result = adapter.map_or_else(|| self.type_of(call), |(_, sig, _)| sig.ret);
+			if self.types().may_carry_task(self.concrete_type(result))
+				&& (adapter.is_some() || self.tasks.hands_back.get(&at) != Some(&false))
+			{
+				return Err(self.unsupported(
+					at.index(),
+					"a changed view lent to a call that may return a task",
 				));
 			}
 		}

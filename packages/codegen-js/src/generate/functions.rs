@@ -1246,6 +1246,31 @@ impl Generator<'_> {
 				let value = self.expr(node);
 				self.take_argument(Some(node), node, value)
 			}
+			// A borrowed projection exposes only the selected member's fields:
+			// extra keys could identify a different alternative. Forward writes
+			// to the original object, evaluating the argument once.
+			_ if let Some(member) = self.analysis.union_member(node)
+				&& self.analysis.coercion(node) == Some(member)
+				&& matches!(self.types.kind(member), TypeKind::Object(_))
+				&& !self.owns_argument(call, node) =>
+			{
+				let value = self.expr_raw(node);
+				let value = self.statement_temporary(node, value);
+				let fields = self
+					.types
+					.fields_of(member)
+					.iter()
+					.map(|field| {
+						let name = Self::property(self.types.syms.resolve(field.name));
+						format!(
+							"get {name}() {{ return $v.{name} }}, set {name}($x) {{ $v.{name} = $x }}"
+						)
+					})
+					.collect::<Vec<_>>()
+					.join(", ");
+				let view = self.constant("view", format!("($v) => ({{{fields}}})"));
+				js::call(&view, &[value.text])
+			}
 			_ => {
 				let value = self.expr(node);
 				let value = self.conditional_argument(node, value);

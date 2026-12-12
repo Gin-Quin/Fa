@@ -312,7 +312,9 @@ A value enters an anonymous union as the item the analyzer sank it into
 (`Analysis::union_member`, recorded by `sink`: the item the value is, else the
 only item it fits): natively it is converted to that item's representation and
 boxed with that item's tag, or refused when no conversion leads there
-(`box_value`, `lend_box`). A tag names a representation class, so that a value
+(`box_value`). For an adapter or a built-in callback, the signature supplies
+the member. An optional gives its member only on the present branch.
+A tag names a representation class, so that a value
 keeps it from union to union: a literal, a ranged integer and a `Fields` are
 tagged as their base, an enumeration's member or subset as the enumeration
 (`tag_type`). `is` compares the tag, then, for an item narrower than its class

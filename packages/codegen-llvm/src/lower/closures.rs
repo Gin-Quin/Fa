@@ -1233,7 +1233,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					argument = self.adapter_block(argument)?;
 				}
 				let lent = !self.types().owns_parameter(from, position);
-				arguments.push(self.box_widened(argument, wider, member, lent, node)?);
+				arguments.push(self.box_widened(argument, wider, Some(member), lent, node)?);
 				places.push(None);
 				continue;
 			}
@@ -1251,7 +1251,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			let borrowed = !changed.contains(&position);
 			// read only, a wider union parameter is given a box lent for the call
 			let lent = match borrowed {
-				true => self.box_widened(argument, wider, member, true, node)?,
+				true => self.box_widened(argument, wider, Some(member), true, node)?,
 				false => argument,
 			};
 			arguments.push(lent);
@@ -1272,41 +1272,12 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let closure = Val::new(Repr::Function(from), closure);
 		let result =
 			self.call_closure_lending(closure, from, &arguments, &places, &write_backs, &[], node)?;
-		let result = self.box_widened(result, ret, from_sig.ret, false, node)?;
+		let result = self.box_widened(result, ret, Some(from_sig.ret), false, node)?;
 		self.build_return(result, node)?;
 		self.cleanups.borrow_mut().clear();
 		self.end_coroutine()?;
 		self.end_function()?;
 		Ok(true)
-	}
-
-	/// An adapter's argument or result given as a wider union (`wider`):
-	/// boxed as its type on its own side, `member`; lent if only read.
-	pub(super) fn box_widened(
-		&self,
-		value: Val<'ctx>,
-		wider: Repr,
-		member: TypeId,
-		lent: bool,
-		node: NodeId,
-	) -> Result<Val<'ctx>, Error> {
-		match value.repr {
-			Repr::Union | Repr::InlineUnion(_) | Repr::Rec(_) | Repr::Never => Ok(value),
-			Repr::Optional(from)
-				if wider == Repr::Optional(Scalar::Union) && from != Scalar::Union =>
-			{
-				self.convert_optional(
-					value,
-					from,
-					Scalar::Union,
-					node.index(),
-					Some((self.without_none(member), lent)),
-				)
-			}
-			Repr::None | Repr::Optional(_) => Ok(value),
-			_ if !matches!(wider, Repr::Union | Repr::Optional(Scalar::Union)) => Ok(value),
-			_ => self.box_as(value, member, lent, node),
-		}
 	}
 
 	/// The environment of an adapter: its drop, its copy, the closure it calls.
@@ -1603,6 +1574,11 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			false => this.emit_drop(current),
 		};
 		let next = self.callback_with_fixup(callback, |this| call(this, current), drop)?;
+		// A callback may return a narrower type than its accumulator.
+		let member = self
+			.signature(self.type_of(callback))
+			.map(|sig| self.concrete_type(sig.ret));
+		let next = self.box_widened(next, accumulator.repr, member, false, callback)?;
 		let next = self.owned_as(next, accumulator.repr, None)?;
 		drop(self)?;
 		self.store(accumulator, next, node)
@@ -1636,7 +1612,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 
 	/// An argument of a call through a value of the function type `ty`,
 	/// converted to its parameter's representation: lent to a union
-	/// parameter that borrows it (`lend_box`), as a direct call does.
+	/// parameter that borrows it (`box_widened`), as a direct call does.
 	/// `node` is the argument's node, where its union member is recorded.
 	pub(crate) fn function_value_argument(
 		&self,
@@ -1649,15 +1625,12 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let owned = self.types().owns_parameter(ty, position);
 		let argument = if matches!(repr, Repr::Union | Repr::Optional(Scalar::Union))
 			&& argument.repr != repr
-			&& let Some(input) = self.callback_input_type(node, position)
 		{
+			let input = self.callback_input_type(node, position);
 			self.box_widened(argument, repr, input, !owned, node)?
 		} else {
 			argument
 		};
-		if !owned && let Some(lent) = self.lend_box(argument, repr, node.index())? {
-			return Ok(lent);
-		}
 		let converted = self.convert(argument, repr, node.index())?;
 		// the callee owns the box made for the argument (`Task<T> | Integer`)
 		if owned {

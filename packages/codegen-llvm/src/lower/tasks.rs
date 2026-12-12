@@ -412,12 +412,12 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	}
 
 	/// The result of the tasks of a `Task(T) throws E` type.
-	fn task_layout(&self, task: TypeId, node: NodeId) -> Result<(Repr, bool), Error> {
+	fn task_layout(&self, task: TypeId, node: NodeId) -> Result<(TypeId, Repr, bool), Error> {
 		match self.types().kind(task) {
 			TypeKind::Task(value, error) => {
 				let ret = self.repr_of(value, node.index())?;
 				let ret = if ret == Repr::Never { Repr::Void } else { ret };
-				Ok((ret, error != TypeId::NEVER))
+				Ok((value, ret, error != TypeId::NEVER))
 			}
 			_ => Err(self.unsupported(node.index(), "this task type")),
 		}
@@ -941,7 +941,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let flag = self.alloca(Repr::Bool, "owns_parameters")?;
 		self.builder.build_store(flag.pointer, owns)?;
 		// the box of a union argument it borrows may be its starter's
-		// (`lend_box`), and a variadic array its starter's statement's: a
+		// (`box_widened`), and a variadic array its starter's statement's: a
 		// started task reads its own copy of the block
 		let boxes: Vec<(Slot<'ctx>, bool)> = params
 			.iter()
@@ -1083,7 +1083,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 
 	/// A started task reads its own copy of the block of a union's box or a
 	/// variadic array at `slot` when `copy` (it may be its starter's:
-	/// `lend_box`, a statement's array), freed when it ends.
+	/// `box_widened`, a statement's array), freed when it ends.
 	pub(crate) fn own_block(
 		&mut self,
 		slot: Slot<'ctx>,
@@ -2044,7 +2044,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			AwaitKind::Primitive(_) => self.expr(operand),
 			AwaitKind::Task => {
 				let task_type = self.type_of(operand);
-				let (ret, throws) = self.task_layout(task_type, operand)?;
+				let (_, ret, throws) = self.task_layout(task_type, operand)?;
 				let value = if info.immediate_task {
 					self.immediate_task(operand)?
 				} else {
@@ -2230,7 +2230,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		if info.detached {
 			return Ok(Val::void());
 		}
-		let (ret, throws) = self.task_layout(task, node)?;
+		let (_, ret, throws) = self.task_layout(task, node)?;
 		let owned = if value.repr.has_value() {
 			self.owned_as(value, ret, Some(call))?
 		} else {
@@ -2308,7 +2308,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	) -> Result<Val<'ctx>, Error> {
 		let task = self.type_of(node);
 		let (ret, throws) = match self.task_layout(task, node) {
-			Ok(layout) => layout,
+			Ok((_, ret, throws)) => (ret, throws),
 			Err(_) if info.detached => (Repr::Void, false),
 			Err(error) => return Err(error),
 		};
@@ -3004,7 +3004,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let tasks = self.take(tasks, Some(argument))?;
 		let array = tasks.value.expect("an array").into_pointer_value();
 		let task = self.type_of(node);
-		let (ret, throws) = self.task_layout(task, node)?;
+		let (_, ret, throws) = self.task_layout(task, node)?;
 		let kind = path.trim_start_matches("Task.");
 		let lazy =
 			self.tasks.asynchronous && !matches!(self.frame().task, FrameTask::Blocking { .. });
@@ -3086,7 +3086,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let i64 = self.context.i64_type();
 		let pointer = self.pointer_type();
 		let tasks = Val::new(Repr::Array(item), array);
-		let (task_ret, task_throws) = self.task_layout(item, node)?;
+		let layout @ (_, task_ret, task_throws) = self.task_layout(item, node)?;
 		let join = self.words(JOIN_WORDS, "join")?;
 		self.call_runtime("fa_join_init", &[join.into()])?;
 		let (items, length) = self.array_parts(array)?;
@@ -3242,7 +3242,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				let (items_out, _) = self.array_parts(results)?;
 				let out = self.item_pointer(items_out, result_item_repr, position)?;
 				if kind == "settled" {
-					self.store_settled(raw, item, result_item, out, node)?;
+					self.store_settled(raw, layout, result_item_repr, out, node)?;
 				} else if let Some(raw) = raw {
 					let value = if task_throws && task_ret.has_value() {
 						self.builder
@@ -3295,16 +3295,11 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	fn store_settled(
 		&mut self,
 		raw: Option<BasicValueEnum<'ctx>>,
-		task: TypeId,
-		item: TypeId,
+		(result, ret, throws): (TypeId, Repr, bool),
+		item_repr: Repr,
 		out: PointerValue<'ctx>,
 		node: NodeId,
 	) -> Result<(), Error> {
-		let (ret, throws) = self.task_layout(task, node)?;
-		let TypeKind::Task(result, _) = self.types().kind(task) else {
-			return Err(self.unsupported(node.index(), "this task type"));
-		};
-		let item_repr = self.item_repr(item, node)?;
 		let value_of = |this: &mut Self,
 		                value: Option<BasicValueEnum<'ctx>>|
 		 -> Result<Option<BasicValueEnum<'ctx>>, Error> {
@@ -3313,11 +3308,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				Some(value) => this.fresh(Val::new(ret, value)),
 				None => return Ok(None),
 			};
-			let converted = if item_repr == Repr::Union && value.repr != Repr::Union {
-				this.inject(value, item, Some(result), node)?
-			} else {
-				this.convert(value, item_repr, node.index())?
-			};
+			let value = this.box_widened(value, item_repr, Some(result), false, node)?;
+			let converted = this.convert(value, item_repr, node.index())?;
 			// the array owns it
 			let converted = this.take(converted, None)?;
 			Ok(converted.value)
@@ -4296,7 +4288,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		}
 		let closure = self.owned_as(closure, closure.repr, Some(work))?;
 		let task = self.type_of(node);
-		let (ret, throws) = self.task_layout(task, node)?;
+		let (_, ret, throws) = self.task_layout(task, node)?;
 		let work_type = self.type_of(work);
 		// the job: a frame laid out like a task's, and room for its result
 		let promise_type = self.promise_type(ret, throws);

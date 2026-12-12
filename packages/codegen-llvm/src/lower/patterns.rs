@@ -572,7 +572,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					_ => TypeId::BOOLEAN,
 				};
 				let constant = if matches!(inner.repr, Repr::Union | Repr::InlineUnion(_)) {
-					self.box_as(constant, member, true, node)?
+					self.box_value(constant, Some(member), true, node)?
 				} else {
 					constant
 				};

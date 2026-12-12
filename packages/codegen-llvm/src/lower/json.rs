@@ -887,14 +887,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					return Err(self.unsupported(call.index(), "`Json.parse` of this union"));
 				};
 				let value = self.json_adapt(value, item_repr, call)?;
-				let id = self.context.i64_type().const_int(self.type_id(item), false);
-				let box_type = self.box_type(Some(item_repr));
-				let pointer = self.allocate_for(box_type.into())?;
-				let id_pointer = self.builder.build_struct_gep(box_type, pointer, 0, "")?;
-				self.builder.build_store(id_pointer, id)?;
-				let data_pointer = self.builder.build_struct_gep(box_type, pointer, 1, "")?;
-				self.builder
-					.build_store(data_pointer, value.value.expect("data"))?;
+				let pointer = self.allocate_for(self.box_type(Some(item_repr)).into())?;
+				self.fill_box(pointer, item, value)?;
 				Ok(Val::new(Repr::Union, pointer))
 			}
 			_ => {

@@ -853,7 +853,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			self.fresh(inner);
 		}
 		let boxed = if let Some((member, lent)) = member {
-			self.box_widened(inner, scalar.repr(), member, lent, NodeId::new(node))?
+			self.box_widened(inner, scalar.repr(), Some(member), lent, NodeId::new(node))?
 		} else {
 			inner
 		};
@@ -933,7 +933,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				self.transfer(value, decoded);
 				return Ok(decoded);
 			}
-			return self.box_value(value, node);
+			return self.box_value(value, None, false, NodeId::new(node));
 		}
 		// a relation side starts empty
 		if let (Repr::None, Repr::Link(_) | Repr::Links(_)) = (value.repr, to) {

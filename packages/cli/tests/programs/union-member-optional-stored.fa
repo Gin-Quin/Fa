@@ -31,3 +31,18 @@ if got is not none { console.log(kind(got)) }
 -- prints: large 5
 -- prints: large 5
 -- prints: large 5
+
+-- A projected field has its own member type, even if the field is optional.
+type Entry = { kind: "number", value: Int64? } | { kind: "text", value: String }
+let entries: Array<Entry> = [
+	{ kind = "number", value = Int64(7) }
+	{ kind = "number", value = none }
+	{ kind = "text", value = "seven" }
+]
+for entry in entries {
+	let value = entry.value
+	console.log(value is Int64, value is None, value is String)
+}
+-- prints: true false false
+-- prints: false true false
+-- prints: false false true

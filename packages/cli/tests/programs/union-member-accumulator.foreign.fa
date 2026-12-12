@@ -1,0 +1,21 @@
+-- The named callback returns a narrower optional than the accumulator.
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+}
+function step = (sum: Resource? | String, value: Integer): Resource? => {
+	if sum is Resource { console.log("old", sum.value) }
+	Resource { value }
+}
+function run = () => {
+	let start: Resource? = Resource { value = 1 }
+	let result = [2, 3].reduce(step, start)
+	if result is Resource { console.log(result.value) }
+}
+run()
+-- prints: old 1
+-- prints: drop 1
+-- prints: old 2
+-- prints: drop 2
+-- prints: 3
+-- prints: drop 3

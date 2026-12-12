@@ -23,7 +23,7 @@ use inkwell::values::{BasicMetadataValueEnum, IntValue, PointerValue};
 use inkwell::{AddressSpace, IntPredicate};
 
 use crate::error::Error;
-use crate::lower::values::{Repr, Val};
+use crate::lower::values::{Repr, Scalar, Val};
 use crate::lower::{Lowering, Slot};
 
 /// The two `==` of values of unions (boxes): ordinary equality (IEEE for
@@ -159,9 +159,47 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		self.union_items(member).is_none().then_some(member)
 	}
 
-	/// Boxes a value into a union as the member the analyzer recorded at it
-	/// (`union_member`); a store without a record is refused.
-	pub(crate) fn box_value(&self, value: Val<'ctx>, node: usize) -> Result<Val<'ctx>, Error> {
+	/// An argument or result given as a wider union. Adapters and built-ins
+	/// supply the member directly. A written argument has the analyzer's
+	/// record and goes through ordinary conversion if it cannot be lent.
+	pub(super) fn box_widened(
+		&self,
+		value: Val<'ctx>,
+		wider: Repr,
+		member: Option<TypeId>,
+		lent: bool,
+		node: NodeId,
+	) -> Result<Val<'ctx>, Error> {
+		if wider != Repr::Union && !(member.is_some() && wider == Repr::Optional(Scalar::Union)) {
+			return Ok(value);
+		}
+		match value.repr {
+			Repr::Union | Repr::InlineUnion(_) | Repr::Rec(_) | Repr::Never => Ok(value),
+			Repr::Optional(from)
+				if wider == Repr::Optional(Scalar::Union) && from != Scalar::Union =>
+			{
+				self.convert_optional(
+					value,
+					from,
+					Scalar::Union,
+					node.index(),
+					member.map(|ty| (self.without_none(ty), lent)),
+				)
+			}
+			Repr::None | Repr::Optional(_) => Ok(value),
+			_ => self.box_value(value, member, lent, node),
+		}
+	}
+
+	/// Box a value as the supplied member or the one recorded at its sink.
+	/// A borrowed argument can stay on the stack in its existing layout.
+	pub(super) fn box_value(
+		&self,
+		value: Val<'ctx>,
+		member: Option<TypeId>,
+		lent: bool,
+		node: NodeId,
+	) -> Result<Val<'ctx>, Error> {
 		if let Repr::InlineUnion(nominal) = value.repr {
 			// copy_box returns its input for a bare member, because ordinary
 			// bare boxes are static. A stack view must never take that path:
@@ -230,29 +268,22 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			};
 			return Ok(self.fresh(Val::new(Repr::Union, result)));
 		}
-		match self.union_member(node) {
-			Some(member) => self.box_as(value, member, false, NodeId::new(node)),
-			None => Err(self.unsupported(node, "storing this value in a union")),
-		}
-	}
-
-	/// A value boxed as the member `member` of an anonymous union: `lent`,
-	/// on the stack as it is (its representation is the member's) for a
-	/// callee that only reads it; else moved or copied, then converted to the
-	/// member's representation.
-	pub(crate) fn box_as(
-		&self,
-		value: Val<'ctx>,
-		member: TypeId,
-		lent: bool,
-		node: NodeId,
-	) -> Result<Val<'ctx>, Error> {
+		let Some(member) = member.or_else(|| self.union_member(node.index())) else {
+			return if lent {
+				Ok(value)
+			} else {
+				Err(self.unsupported(node.index(), "storing this value in a union"))
+			};
+		};
+		let repr = self.repr_of(member, node.index())?;
 		if lent {
+			if value.repr != repr {
+				return Ok(value);
+			}
 			let pointer = self.alloca_type(self.box_type(Some(value.repr)).into(), "lent")?;
 			self.fill_box(pointer, member, value)?;
 			return Ok(Val::new(Repr::Union, pointer));
 		}
-		let repr = self.repr_of(member, node.index())?;
 		let data = self.owned_as(value, repr, Some(node))?;
 		if data.repr != repr && !self.same_layout(data.repr, repr) {
 			return Err(self.unsupported(node.index(), "storing this value in a union"));
@@ -262,35 +293,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		Ok(self.fresh(Val::new(Repr::Union, pointer)))
 	}
 
-	/// A value lent where a union is expected (an argument its callee
-	/// borrows): a box on the stack holding the value as it is, which the
-	/// callee only reads. The value stays owned where it was, so nothing is
-	/// copied, allocated or dropped. `None` where [`Self::convert`] doesn't
-	/// box the value with [`Self::box_value`], or where it must be converted
-	/// to the member it is stored as.
-	pub(crate) fn lend_box(
-		&self,
-		value: Val<'ctx>,
-		to: Repr,
-		node: usize,
-	) -> Result<Option<Val<'ctx>>, Error> {
-		if to != Repr::Union
-			|| matches!(
-				value.repr,
-				Repr::Union | Repr::InlineUnion(_) | Repr::Rec(_) | Repr::Never
-			) {
-			return Ok(None);
-		}
-		let Some(member) = self.union_member(node) else {
-			return Ok(None);
-		};
-		(value.repr == self.repr_of(member, node)?)
-			.then(|| self.box_as(value, member, true, NodeId::new(node)))
-			.transpose()
-	}
-
 	/// Stores the id of `ty` and the data into a box.
-	fn fill_box(
+	pub(super) fn fill_box(
 		&self,
 		pointer: PointerValue<'ctx>,
 		ty: TypeId,
@@ -330,7 +334,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		member: Option<TypeId>,
 		node: NodeId,
 	) -> Result<Val<'ctx>, Error> {
-		if self.repr_of(target, node.index())? == value.repr {
+		let repr = self.repr_of(target, node.index())?;
+		if repr == value.repr {
 			return Ok(value);
 		}
 		if let TypeKind::NamedUnion(nominal, _) = self.types().kind(target)
@@ -369,16 +374,13 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		if self.union_items(target).is_none() || matches!(value.repr, Repr::Union | Repr::None) {
 			return Ok(value);
 		}
-		if matches!(value.repr, Repr::InlineUnion(_)) {
-			return self.box_value(value, node.index());
-		}
-		match member.or_else(|| self.union_member(node.index())) {
-			// an optional is no one member
-			Some(member) if !matches!(value.repr, Repr::Optional(_)) => {
-				self.box_as(value, member, false, node)
+		if matches!(value.repr, Repr::Optional(_)) {
+			if repr == Repr::Optional(Scalar::Union) {
+				return self.box_widened(value, repr, member, false, node);
 			}
-			_ => Err(self.unsupported(node.index(), "storing this value in a union")),
+			return Err(self.unsupported(node.index(), "storing this value in a union"));
 		}
+		self.box_value(value, member, false, node)
 	}
 
 	/// The value of a box narrowed to a member type of its union.

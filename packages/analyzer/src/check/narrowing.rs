@@ -22,7 +22,7 @@ use crate::flow::{Fact, FlowState, IntervalSet};
 use crate::ids::{NodeId, PlaceId, SymbolId, TypeId};
 use crate::symbols::Resolution;
 use crate::syntax::{self, NodeList, View};
-use crate::types::{Interval, TypeKind};
+use crate::types::{Interval, Mode, TypeKind};
 
 impl Walker<'_> {
 	// ── the narrowed type of a local ──────────────────────────────────────
@@ -297,6 +297,19 @@ impl Walker<'_> {
 		}
 	}
 
+	/// Integer members keep their storage on a type test, as they do when
+	/// forming a union. A conversion allowed at assignment cannot change a tag.
+	fn matches_type_pattern(&mut self, declared: TypeId, member: TypeId, pattern: TypeId) -> bool {
+		let mode = if matches!(self.s.types.kind(declared), TypeKind::Union(_))
+			&& self.s.types.as_int(member).is_some()
+		{
+			Mode::View
+		} else {
+			Mode::Read
+		};
+		self.s.types.assignable(member, pattern, mode).is_ok()
+	}
+
 	/// `value is Type`: the members matching the type, and the others.
 	pub(crate) fn type_test(
 		&mut self,
@@ -358,7 +371,7 @@ impl Walker<'_> {
 				let members = self.members_of(current);
 				let (yes, no): (SmallVec<[TypeId; 4]>, SmallVec<[TypeId; 4]>) = members
 					.into_iter()
-					.partition(|&member| self.s.types.satisfies(member, ty));
+					.partition(|&member| self.matches_type_pattern(declared, member, ty));
 				(self.union_of(&yes), self.union_of(&no))
 			}
 		};
@@ -561,7 +574,7 @@ impl Walker<'_> {
 		let members = self.members_of(declared);
 		let matching = members
 			.iter()
-			.filter(|&&member| self.s.types.satisfies(member, tested))
+			.filter(|&&member| self.matches_type_pattern(declared, member, tested))
 			.count();
 		let (never, always) = (matching == 0, matching == members.len());
 		let text = self.tree.text(n.index()).to_string();

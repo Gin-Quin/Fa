@@ -1,0 +1,36 @@
+-- An integer range may fit another storage kind. A type test still tests the tag.
+type Value = Integer | String | Int64
+function show = (value: Value) => {
+	if value is Int64 {
+		console.log("large", value)
+	} else {
+		console.log(value)
+	}
+}
+show(1)
+show("x")
+let large: Int64 = 5
+show(large)
+-- prints: 1
+-- prints: x
+-- prints: large 5
+
+type Box = { value: Value }
+function field = (box: Box) => {
+	if box.value is not Integer { console.log(box.value) }
+}
+field({ value = large })
+field({ value = "text" })
+-- prints: 5
+-- prints: text
+
+function kinds = (value: Int32 | Int64) => {
+	console.log(value is Int32, value is Int64)
+	if value is Int64 { console.log(value) } else { console.log(value) }
+}
+kinds(Int32(3))
+kinds(large)
+-- prints: true false
+-- prints: 3
+-- prints: false true
+-- prints: 5

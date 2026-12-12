@@ -995,3 +995,13 @@ Validated on `integrate/bx` (`cd1d2da2`) in the spare bench, the test steps unde
 - **Held, not landed: native-union-one-path-3d** (`fix/native-union-one-path-3d`, `5f5b9fd3`, kept in the repository): net +24 against a net negative task, and its last review round found a new refusal (an optional argument given to a callback's optional-union parameter, which the base ran). For the resume, with the audit's A20 (one door into a union box).
 
 The owner stopped the wave at 14:44 for the usage limit; every agent finished and is archived; the resume point is the orchestrator's `STATE.md`.
+
+## 2026-12-12 — Native ownership, integer narrowing, watch dependencies and union boxing
+
+- A21 (`cf24deb54`). A local can use the caller's slot or collection buffer only when every successful exit returns that local. Fresh collections can again use the buffer through `catch`.
+- Default owners (`bbd62da57`). A native reference result keeps its omitted argument alive in the caller until the end of the statement. The Valgrind suite now runs `review-links-engines.fa`.
+- Integer narrowing (`b977a59b6` through `31cb33288`). Testing `Integer | String | Int64` against `Int64` leaves both other members on the false branch. Wider integer patterns retain the storage of each matching payload. The existing `Task.settled` type checks remain valid.
+- A22 (`38028179d`, `87371ea19`). A JavaScript watch that reads a local `derived` through a retained closure renews its subscriptions on each run.
+- A13 task 3d and A20 (`5b18af3bd`, `f10e924ce`). The replacement for the held patch uses the declared member when boxing arguments and results. Optional callbacks, accumulators, task results and projected fields pass the present member through the same path. The earlier native restriction on mutating a narrower place through a wider union parameter remains.
+
+At `f10e924ce`, the LLVM-enabled workspace suite passed 1,695 tests with 9 ignored. The analyzer boundary test, 351 JavaScript runtime tests and website checks passed. Nine native regression programs passed Valgrind with leak checking at both optimization levels (`-O0` and `-O3`). The release IR oracle produced byte-identical output for all 26 benchmarks across the A20 cleanup, with the same four expected refusals.

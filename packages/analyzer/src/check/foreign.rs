@@ -1578,6 +1578,8 @@ impl Walker<'_> {
 			node = inner;
 		}
 		matches!(self.view(node), View::Index { index, .. } if self.type_of(index) != TypeId::RANGE)
+			|| (matches!(self.view(node), View::Call { .. })
+				&& self.a.has_flags(node, crate::analysis::NodeFlags::PLACE))
 			|| (matches!(element_view(&self.tree, &self.a, node), Some((_, false)))
 				&& !is_temporary(&self.tree, &self.a, &self.s.types, node))
 	}

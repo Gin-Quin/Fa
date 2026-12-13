@@ -113,8 +113,8 @@ pub(crate) struct Tasks<'ctx> {
 	call_modes: FxHashMap<NodeId, CallMode>,
 	/// The started calls that lent a value or a view (`MODE_VIEWS`).
 	pub(crate) views: rustc_hash::FxHashSet<NodeId>,
-	/// By argument of a kept started call (a receiver: by call): its callee
-	/// may hand back a task reading it (`hands_back_parameter`), so it
+	/// By argument (a receiver by call), whether the callee
+	/// may hand back a task reading it (`hands_back_parameter`) and
 	/// doesn't copy what it is lent.
 	pub(crate) hands_back: FxHashMap<NodeId, ResultBorrow>,
 	/// The `Task.all`, `Task.any` and `Task.settled` coroutines made.
@@ -2114,6 +2114,41 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		Ok((record, view, field(3)?))
 	}
 
+	/// A computed argument has no place to lend. Keep it in the task
+	/// record, owned by the caller until all later arguments succeed.
+	pub(super) fn task_argument(
+		&mut self,
+		value: Val<'ctx>,
+		mut tasks: Vec<TaskProjection>,
+		at: NodeId,
+	) -> Result<(PointerValue<'ctx>, Option<WriteBack<'ctx>>), Error> {
+		let repr = value.repr;
+		let layout = self.context.struct_type(
+			&[
+				self.pointer_type().array_type(3).into(),
+				self.llvm_type(repr),
+			],
+			false,
+		);
+		let record = self.task_view_record(layout, &tasks[1..], |this, record| {
+			let pointer = this.builder.build_struct_gep(layout, record, 1, "")?;
+			this.drop_at(&this.builder, repr, pointer)
+		})?;
+		let pointer = self.builder.build_struct_gep(layout, record, 1, "")?;
+		let slot = Slot { pointer, repr };
+		self.store(slot, value, at)?;
+		self.cleanups.borrow_mut().push(Cleanup::Local(slot));
+		Ok((
+			pointer,
+			Some(WriteBack::TaskView {
+				record,
+				task: tasks.remove(0),
+				owner: Some(slot),
+				publish: None,
+			}),
+		))
+	}
+
 	/// Addresses retained by a variadic call until its last borrower ends.
 	pub(super) fn task_pointers(
 		&mut self,
@@ -2146,6 +2181,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		Ok(WriteBack::TaskView {
 			record,
 			task: tasks.remove(0),
+			owner: None,
 			publish: None,
 		})
 	}
@@ -2223,7 +2259,10 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	/// on its error or cancellation edge.
 	pub(super) fn lend_task_views(&self, write_backs: &[WriteBack<'ctx>]) {
 		for write_back in write_backs {
-			if let WriteBack::TaskView { record, .. } = write_back {
+			if let WriteBack::TaskView { record, owner, .. } = write_back {
+				if let Some(slot) = owner {
+					self.forget_local(*slot);
+				}
 				self.cleanups.borrow_mut().retain(
 					|entry| !matches!(entry, Cleanup::TaskView(pointer, _) if pointer == record),
 				);

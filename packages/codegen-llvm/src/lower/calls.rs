@@ -217,8 +217,9 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					if let Some(&repr) = signature.get(position)
 						&& self.borrows_parameter(repr)
 					{
-						let (pointer, _) =
+						let (pointer, write_back) =
 							self.argument_place(node, Some(*argument), repr, true)?;
+						write_backs.extend(write_back);
 						arguments.push(Val::new(repr, self.zero_value(repr)));
 						places.push(Some(pointer));
 						continue;
@@ -368,14 +369,13 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		// a detached task takes the values passed by pointer as the others
 		// (one it changes too), into a slot it moves them out of (`given_place`)
 		let detached = self.is_detached_start(node);
-		// A synchronous call can also return a task that keeps a changed view.
+		// A synchronous call can also return a task that keeps an argument.
 		if !detached
 			&& (self.is_started_call(node)
-				|| (by_pointer
-					.iter()
-					.zip(&function.borrowed)
-					.any(|(&by_ref, &read)| by_ref && !read)
-					&& self.types().may_carry_task(self.type_of(node))))
+				|| (by_pointer.contains(&true)
+					&& self
+						.types()
+						.may_carry_task(self.concrete_type(self.type_of(node)))))
 		{
 			let hands_back: Vec<_> = self.under_callee(&function, |this| {
 				let positions = 0..info.arguments.len();

@@ -1706,7 +1706,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			return Ok(value);
 		}
 		let (mut params, ret, throws) = self.value_signature(ty, node)?;
-		// a lambda or a function may declare fewer parameters than its type
+		// a named function may declare fewer parameters than its type
 		// (the `index` of a callback): it gets the ones it declares
 		if let Some(arity) = self.declared_arity(node) {
 			params.truncate(arity);
@@ -1819,7 +1819,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		})
 	}
 
-	/// The number of parameters a lambda or a named function declares: the
+	/// The number of parameters a named function declares: the
 	/// analysis's, which every instance of a generic function shares.
 	pub(crate) fn declared_arity(&self, node: NodeId) -> Option<usize> {
 		let mut node = node;
@@ -1829,7 +1829,10 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		if let Resolution::Local(symbol) = self.analysis.resolution(node) {
 			node = self.analysis.symbols.symbol(symbol).decl_node;
 		}
-		self.analysis.function(node).map(|info| info.params.len())
+		self.analysis
+			.function(node)
+			.filter(|info| info.declaration.is_some())
+			.map(|info| info.params.len())
 	}
 
 	/// Contextual specialization can belong to the parentheses around a name.

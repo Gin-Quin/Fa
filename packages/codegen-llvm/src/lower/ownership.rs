@@ -2110,6 +2110,15 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			}
 			owners[position] = Some(slot.pointer);
 		}
+		// Even an unnamed argument can transfer ownership to the lambda.
+		for (position, &(repr, _)) in params.iter().enumerate().skip(info.params.len()) {
+			let given = function.get_nth_param(index).expect("an unnamed parameter");
+			index += 1;
+			if self.needs_drop(repr) {
+				let consumed = self.types().owns_parameter(info.ty, position);
+				self.unnamed_parameter(given, repr, by_pointer[position], consumed)?;
+			}
+		}
 		let mut later = None;
 		for (entry, owner) in received.iter_mut().zip(owners).rev() {
 			entry.later = later;

@@ -1120,6 +1120,37 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		Ok((Slot { pointer, ..source }, snapshot))
 	}
 
+	/// An unnamed parameter is normally borrowed, unless it consumes
+	/// a task or the caller detached the call.
+	pub(super) fn unnamed_parameter(
+		&mut self,
+		given: BasicValueEnum<'ctx>,
+		repr: Repr,
+		by_pointer: bool,
+		consumed: bool,
+	) -> Result<(), Error> {
+		if !consumed && !self.in_coroutine() {
+			return Ok(());
+		}
+		let slot = self.alloca(repr, "unnamed_parameter")?;
+		let raw = if by_pointer {
+			self.builder
+				.build_load(self.llvm_type(repr), given.into_pointer_value(), "")?
+		} else {
+			given
+		};
+		self.builder.build_store(slot.pointer, raw)?;
+		if consumed {
+			self.cleanups.borrow_mut().push(Cleanup::Local(slot));
+		} else if let Some(coroutine) = self.coroutine() {
+			let flag = self.alloca(Repr::Bool, "owns_parameter")?;
+			self.builder
+				.build_store(flag.pointer, self.mode_has(coroutine.mode, MODE_OWNS)?)?;
+			self.own_flagged(slot, flag.pointer);
+		}
+		Ok(())
+	}
+
 	/// A parameter an adapter's task only reads: its own copy when its
 	/// started call lent a view (`MODE_VIEWS`), as `initial_suspend` makes.
 	pub(crate) fn adapter_parameter(&mut self, source: Slot<'ctx>) -> Result<Slot<'ctx>, Error> {

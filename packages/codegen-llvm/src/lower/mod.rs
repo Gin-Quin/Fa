@@ -1682,6 +1682,26 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 				}
 				params.push((repr, has_default));
 			}
+			// A lambda may leave trailing parameters unnamed. Both entries
+			// still have the full signature, including the final async mode.
+			for (position, param) in self
+				.types()
+				.params(sig.params)
+				.iter()
+				.enumerate()
+				.skip(info.params.len())
+			{
+				let repr = self.repr_of(param.ty, node.index())?;
+				let pointer = self.signature_borrows(info.ty, position, repr);
+				types.push(if pointer {
+					self.pointer_type().into()
+				} else {
+					self.llvm_type(repr).into()
+				});
+				params.push((repr, false));
+				by_pointer.push(pointer);
+				borrowed.push(pointer);
+			}
 			// the requirements: one hidden pointer each, after the parameters
 			for _ in self.types().requirements(sig.requires) {
 				types.push(self.pointer_type().into());

@@ -763,6 +763,8 @@ function readPoint = (point: Point) => {
 
 A callable carries visible names, written parameter origins, method and finalizer capabilities, and the declaration that supplies each default with its generic bindings. Equal structural function types can have different defaults. An anonymous nested annotation without a known owner requires explicit arguments. A started call binds defaults synchronously at creation and releases earlier owned arguments if binding fails.
 
+The native and WebAssembly entries of a lambda take every parameter in its inferred signature. Unnamed trailing arguments still follow the signature’s ownership rules. The suspending entry takes its mode after those arguments.
+
 ### Native and WebAssembly recursion
 
 Evaluate recursive arguments once in order. A scalar guard and result can handle a small base case at the call site. This includes an empty arena node with absent optional fields. In a `when` over a union, a scalar member can use this shortcut if earlier arms test only other members and the selected arm uses scalar arithmetic without calls or `try`.

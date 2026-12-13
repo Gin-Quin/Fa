@@ -363,6 +363,7 @@ The following IDs identify earlier task proposals. Verify dated findings against
   `provide Resource = [make(1), make(2)][0]` destroys both items before the read on native and wasm, then destroys the selected item again. JavaScript destroys neither. See `design/reviews/repros/alpha-js/fresh-array.foreign.fa`.
 - **A resource field read out of a temporary for a call leaves its sibling alive longer on JavaScript.**
   `consume(hold(1).resource)` borrows the field. Bun prints `consume 1`, `drop 1`, `drop 2`. Native prints `drop 2`, `consume 1`, `drop 1`. Both destroy the selected field after the call. See `design/reviews/repros/js-detached-leftovers/field-of-temporary.foreign.fa`.
+  Nested fields also differ in sibling drop order. For `outer(4).pair.left` Bun destroys 5 then 6 while native destroys 6 then 5. See `design/reviews/repros/alpha-js/nested-fields.foreign.fa`.
 - **`FN020` refuses a default whose object literal has a field named like the parameter.**
   `async function either = (value: Resource | Integer = Resource { value = 9 })`: "the default value uses `value`, a later parameter", though `value` there is the field's name. The check of the default should skip the field names of an object literal. Program: `design/reviews/repros/native-detached-arguments/default-field-name.foreign.fa`.
 - **A module-level value only given to the call that makes a function value counts as used by it (false refusal; review 1 of function-values-by-set, 2026-12-10; unchanged by unknown-code-is-everything).**

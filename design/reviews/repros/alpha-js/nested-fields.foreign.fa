@@ -1,0 +1,16 @@
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+}
+function make = (value: Integer): Resource => Resource { value }
+type Pair = { left: Resource, right: Resource }
+type Outer = { pair: Pair, more: Resource }
+function makePair = (n: Integer): Pair => Pair { left = make(n), right = make(n + 1) }
+function outer = (n: Integer): Outer => Outer { pair = makePair(n), more = make(n + 2) }
+do {
+	let first = (outer(1).pair).left
+	console.log("first", first.value)
+	let second = outer(4).pair.left
+	console.log("second", second.value)
+}
+console.log("end")

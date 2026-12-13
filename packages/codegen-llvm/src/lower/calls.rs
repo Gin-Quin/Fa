@@ -5,6 +5,7 @@
 use ethnum::I256;
 use fa_analyzer::analysis::{Argument, CallInfo, Callee, GenericMethod, NodeFlags};
 use fa_analyzer::ids::{FileId, NodeId, SymbolId, TypeId};
+use fa_analyzer::lower::calls::moves_reference_owner;
 use fa_analyzer::modules::ResultBorrow;
 use fa_analyzer::symbols::SymbolKind;
 use fa_analyzer::syntax::View;
@@ -164,6 +165,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				let mut arguments = Vec::new();
 				let mut places = Vec::new();
 				let mut write_backs = Vec::new();
+				let mut owners = Vec::new();
 				for (position, argument) in info.arguments.iter().enumerate() {
 					let argument = match argument {
 						Argument::Given(argument) => argument,
@@ -224,6 +226,19 @@ impl<'ctx> Lowering<'_, 'ctx> {
 						places.push(Some(pointer));
 						continue;
 					}
+					if info.owns(position)
+						&& moves_reference_owner(
+							self.tree,
+							self.analysis,
+							self.types(),
+							node,
+							*argument,
+						) {
+						owners.push((position, *argument));
+						arguments.push(Val::void());
+						places.push(None);
+						continue;
+					}
 					let value = self.expr(*argument)?;
 					if value.repr == Repr::Never {
 						return Ok(value);
@@ -235,6 +250,10 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					};
 					arguments.push(value);
 					places.push(None);
+				}
+				for (position, owner) in owners {
+					let value = self.expr(owner)?;
+					arguments[position] = self.give_task(value, owner, true)?;
 				}
 				let catches = self
 					.analysis
@@ -364,7 +383,11 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				_ => None,
 			})
 			.collect();
-		given.sort_by_key(|(_, value)| self.tree.spans[value.index()].start);
+		given.sort_by_key(|&(position, value)| {
+			let owner = info.owns(position)
+				&& moves_reference_owner(self.tree, self.analysis, self.types(), node, value);
+			(owner, self.tree.spans[value.index()].start)
+		});
 		let mut evaluated: rustc_hash::FxHashMap<usize, Val<'ctx>> = Default::default();
 		// a detached task takes the values passed by pointer as the others
 		// (one it changes too), into a slot it moves them out of (`given_place`)

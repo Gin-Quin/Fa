@@ -15,6 +15,7 @@
 use fa_analyzer::analysis::{Argument, Callee, FnInfo, NodeFlags};
 use fa_analyzer::builtins;
 use fa_analyzer::ids::{NodeId, SymbolId, TypeId};
+use fa_analyzer::lower::calls::{moves_reference_owner, written_positions};
 use fa_analyzer::syntax::{NodeList, View};
 use fa_analyzer::types::{TypeFlags, TypeKind};
 
@@ -1099,10 +1100,15 @@ impl Generator<'_> {
 				Slot::Omitted(_) => None,
 			})
 			.collect();
-		let mut positions =
-			fa_analyzer::lower::calls::written_positions(self.tree, written, &value_nodes)
-				.into_iter();
-		let mut position = |_: NodeId| positions.next().unwrap_or(usize::MAX);
+		let mut positions = written_positions(self.tree, written, &value_nodes).into_iter();
+		let mut position = |node| {
+			let written = positions.next().unwrap_or(usize::MAX);
+			if moves_reference_owner(self.tree, self.analysis, self.types, call, node) {
+				usize::MAX
+			} else {
+				written
+			}
+		};
 		let mut order: Vec<(usize, usize)> = slots
 			.iter()
 			.enumerate()

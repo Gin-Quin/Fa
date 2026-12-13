@@ -1,0 +1,25 @@
+-- Only a standalone start detaches. Each discarded join owns its inputs.
+use { Channel } = std.concurrency
+mutable done = Channel<String> { capacity = 1 }
+async function report = (name: String): String => {
+	console.log(name)
+	name
+}
+async function detached = () => {
+	done.trySend("detached")
+}
+async function parent = () => {
+	Task.any([start report("discarded any")])
+	Task.all([start report("discarded all")])
+	Task.settled([start report("discarded settled")])
+	let kept = Task.any([start report("kept")])
+	console.log(await kept)
+	start detached()
+	console.log((await done.receive()) ?? "closed")
+}
+await parent()
+console.log("end")
+-- prints: kept
+-- prints: kept
+-- prints: detached
+-- prints: end

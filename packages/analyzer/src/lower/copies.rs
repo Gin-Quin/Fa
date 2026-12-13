@@ -218,7 +218,7 @@ pub fn element_view(
 /// dropped at the end of its statement unless an owner takes it), rather
 /// than borrowed from a place: a literal; a kept `start`; a call of a function of the
 /// program not returning a reference; a built-in that makes or hands over its
-/// result (`pop`, `take`, a channel's `tryReceive`, `reduce`, a collection's
+/// result (a task join, `pop`, `take`, a channel's `tryReceive`, `reduce`, a collection's
 /// `map`, an iterator's `toArray` and `find`); an awaited value (but a call
 /// returning a reference); a group or a
 /// `try` of a temporary; a conditional, a block or a loop each of whose
@@ -246,6 +246,7 @@ pub fn is_temporary(
 				path.ends_with("#pop")
 					|| path.ends_with("#take")
 					|| path == "Channel#tryReceive"
+					|| matches!(path, "Task.all" | "Task.any" | "Task.settled")
 					|| path.ends_with("#reduce")
 					|| (path.ends_with("#map") && path != "Iterator#map")
 					|| matches!(path, "Iterator#toArray" | "Iterator#find")
@@ -730,6 +731,10 @@ mod tests {
 			),
 			("items.get(0) ?? make(8)", false),
 			("await task", true),
+			("Task.all([task])", true),
+			("Task.any([task])", true),
+			("Task.settled([task])", true),
+			("task", false),
 			("channel.tryReceive()", true),
 			("try await pick(items)", false),
 			("try await (pick(items))", false),

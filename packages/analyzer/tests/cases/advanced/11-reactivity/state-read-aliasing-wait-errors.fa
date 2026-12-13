@@ -1,0 +1,20 @@
+state names = ["first", "second"]
+derived kept = names.filter((name) => name.length > 3)
+async function change = () mutates names => {
+	names.clear()
+}
+export async function = () => {
+	let task = start change()
+	for name in kept {
+		await Task.yield() -- error: REF012
+		console.log(kept.length, name)
+	}
+	await task
+}
+async function waitWithIterator = () => {
+	mutable iterator = kept.values()
+	await Task.yield()
+	for name in iterator { -- error: REF001
+		console.log(name)
+	}
+}

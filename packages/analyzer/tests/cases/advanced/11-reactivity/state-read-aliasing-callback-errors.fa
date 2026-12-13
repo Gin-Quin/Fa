@@ -4,5 +4,5 @@ export function = () => {
 		names.clear()
 		console.log(read())
 	}
-	process(() => names[0]) -- error: REF013
+	process(() => names[0]) -- error: E-ERR-3
 }

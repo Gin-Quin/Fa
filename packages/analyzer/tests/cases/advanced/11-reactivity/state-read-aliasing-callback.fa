@@ -1,3 +1,4 @@
+type Pair = { right: Array<String>, left: Array<String> }
 export function = () => {
 	mutable names = ["one", "two"]
 	let saved = names[0]
@@ -6,5 +7,14 @@ export function = () => {
 		console.log(read())
 	}
 	process(() => saved)
+	process(() => names[0] catch _ => "no name")
+	mutable values = Pair { left = ["one", "two"], right = ["three", "four"] }
+	function clearLeft = (read: () => String) => {
+		values.left.clear()
+		console.log(read())
+	}
+	clearLeft(() => values.right[0] catch _ => "no name")
 }
 -- prints: one
+-- prints: no name
+-- prints: three

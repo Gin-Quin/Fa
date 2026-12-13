@@ -654,12 +654,9 @@ impl Walker<'_> {
 		self.note_reactive_write(place);
 		// A closure starts without the caller's loops. Its own loops
 		// must also protect captured collections.
-		let module_in_closure = owner == Owner::Module && self.in_closure();
 		self.note_replaced_elements(place);
 		self.check_iteration(place, invalidates, n, call);
-		if !module_in_closure {
-			self.invalidate_references(place, invalidates, n);
-		}
+		self.invalidate_references(place, invalidates, n);
 		self.advance_reference_epochs(place, invalidates, n);
 		if matches!(owner, Owner::Local | Owner::Outside) {
 			return;
@@ -2211,15 +2208,10 @@ impl Walker<'_> {
 		// Check a local callee's writes to captures against its arguments too.
 		// Replay them only once, with their original assignment details below.
 		let signature_changes = changed.len();
-		if let Callee::Function(declaration) = info.callee
-			&& let Some(captured) = self.closure_effects.get(&declaration)
-		{
-			changed.extend(
-				captured
-					.iter()
-					.map(|entry| (entry.place, entry.invalidates, None)),
-			);
-		}
+		changed.extend(
+			self.captured_changes(info.callee)
+				.map(|(place, invalidates)| (place, invalidates, None)),
+		);
 		// the alias rule (advanced brief §5.9): a changed place can't overlap
 		// another argument, and neither can one a function argument changes
 		if !changed.is_empty() || self.has_function_argument(&info) {
@@ -2243,7 +2235,6 @@ impl Walker<'_> {
 				&arguments,
 				receiver,
 			);
-			changed.truncate(signature_changes);
 			let declaration = match info.callee {
 				Callee::Function(declaration) => Some(declaration),
 				Callee::Value => Some(callee),
@@ -2254,6 +2245,7 @@ impl Walker<'_> {
 				self.check_module_read_aliasing(n, &name, declaration, &changed, arguments, None);
 			}
 		}
+		changed.truncate(signature_changes);
 		// the relation sides the changes also write (relations.rs, §8.6, D47)
 		let implied = if receiver_places.is_empty() {
 			self.implied_by_changes(&changed)
@@ -3146,8 +3138,8 @@ impl Walker<'_> {
 		})
 	}
 
-	/// The changes to arguments and the receiver, plus writes to captures
-	/// (`from` is absent) when checking code given to the call. A method's change of a
+	/// The changes of a call to its parameters' arguments and its receiver,
+	/// not to its module values (`None`: none). A method's change of a
 	/// module-level value comes from its receiver too: kept only below it.
 	fn changed_arguments(
 		&mut self,
@@ -3168,7 +3160,7 @@ impl Walker<'_> {
 			.iter()
 			.copied()
 			.filter(|&(place, _, from)| {
-				from.is_none_or(|from| given.contains(&from))
+				from.is_some_and(|from| given.contains(&from))
 					|| (from.is_some() && from == receiver)
 						&& (receiver_places.iter().flatten())
 							.any(|&below| self.may_overlap(place, below))
@@ -3519,6 +3511,18 @@ impl Walker<'_> {
 		places.sort_unstable();
 		places.dedup();
 		places
+	}
+
+	/// A local function's writes to captures, outside its signature.
+	pub(crate) fn captured_changes(&self, callee: Callee) -> impl Iterator<Item = (PlaceId, bool)> {
+		let effects = match callee {
+			Callee::Function(declaration) => self.closure_effects.get(&declaration),
+			_ => None,
+		};
+		effects
+			.into_iter()
+			.flatten()
+			.map(|entry| (entry.place, entry.invalidates))
 	}
 
 	/// The places a call of a function of the program changes by its own

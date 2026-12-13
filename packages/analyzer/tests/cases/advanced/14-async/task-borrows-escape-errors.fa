@@ -108,6 +108,13 @@ async function callThenRead = () => {
 	console.log(best.value)                      -- error: REF013
 	await task
 }
+async function throughValue = (launch: (score: Score) => Task<Void> mutates score) => {
+	mutable best = Score { value = 10 }
+	let task = launch(best)
+	console.log(best.value)                      -- error: REF013
+	await task catch _ => console.log(best.value)
+	console.log(best.value)
+}
 -- the fact follows the function's locals and explicit returns
 function spawnAlias = (scores: Array<Integer>): Task<Integer> => {
 	let first = start upload(scores)

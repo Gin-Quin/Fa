@@ -498,6 +498,13 @@ impl Walker<'_> {
 		let end_left = std::mem::take(&mut self.body.flow);
 		// the handler: from the state before the failing expression, with the error bound
 		self.body.flow = self.join_states(&entry, &end_left);
+		// Looking up a task by name cannot throw. Its await has ended
+		// the same borrows on the error edge as on the success edge.
+		if let View::Await(operand) = self.view(self.strip_groups(expression))
+			&& matches!(self.view(self.strip_groups(operand)), View::Name(_))
+		{
+			self.body.flow.tasks.clone_from(&end_left.tasks);
+		}
 		let parent = self.body.scope;
 		let scope = self.a.symbols.scope_for(n, Some(parent), ScopeKind::Block);
 		self.body.scope = scope;

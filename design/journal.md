@@ -1013,3 +1013,5 @@ Native calls now lend a selected member to a mutable union or optional parameter
 ## 2026-12-13 — Writable views kept by tasks
 
 Native tasks now keep borrowed views of wider objects, columnar rows and union or optional arguments until completion, error or cancellation. A task may pass the view to the task it returns. See [the order of writes](async.md#32-task-representation) and the regression programs `started-wider-object.fa` and `started-writable-views.fa`.
+
+A follow-up distinguishes a returned reader from a writer. With a reader, the caller can see the call's changes immediately. Without a function summary, the task can make the changes declared by the function type. Catching an error from a named task ends the same borrows as a successful await.

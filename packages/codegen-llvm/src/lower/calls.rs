@@ -5,6 +5,7 @@
 use ethnum::I256;
 use fa_analyzer::analysis::{Argument, CallInfo, Callee, GenericMethod, NodeFlags};
 use fa_analyzer::ids::{FileId, NodeId, SymbolId, TypeId};
+use fa_analyzer::modules::ResultBorrow;
 use fa_analyzer::symbols::SymbolKind;
 use fa_analyzer::syntax::View;
 use inkwell::FloatPredicate;
@@ -145,7 +146,11 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				let signature = match self.is_started_call(node) {
 					true => {
 						if let fa_analyzer::types::TypeKind::Function(sig) = self.types().kind(ty) {
-							let hands_back = self.may_hand_back_task(sig);
+							let hands_back = if self.may_hand_back_task(sig) {
+								ResultBorrow::Modifies
+							} else {
+								ResultBorrow::None
+							};
 							for argument in &info.arguments {
 								if let Argument::Given(argument) = argument {
 									self.tasks.hands_back.insert(*argument, hands_back);
@@ -372,7 +377,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					.any(|(&by_ref, &read)| by_ref && !read)
 					&& self.types().may_carry_task(self.type_of(node))))
 		{
-			let hands_back: Vec<bool> = self.under_callee(&function, |this| {
+			let hands_back: Vec<_> = self.under_callee(&function, |this| {
 				let positions = 0..info.arguments.len();
 				(positions.map(|at| this.hands_back_parameter(&function, at))).collect()
 			});
@@ -1821,7 +1826,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 						Some(places) => {
 							let (pointer, write_back) =
 								self.argument_place(node, Some(value), item, false)?;
-							if matches!(write_back, Some(WriteBack::TaskView(..))) {
+							if matches!(write_back, Some(WriteBack::TaskView { .. })) {
 								return Err(self.unsupported(
 									value.index(),
 									"a changed variadic view lent to a call that may return a task",

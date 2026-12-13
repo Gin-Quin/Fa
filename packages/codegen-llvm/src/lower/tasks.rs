@@ -40,6 +40,7 @@
 
 use fa_analyzer::analysis::{Argument, AwaitKind, CallInfo, Callee, NodeFlags, StartInfo};
 use fa_analyzer::ids::{FileId, NodeId, SymbolId, TypeId};
+use fa_analyzer::modules::ResultBorrow;
 use fa_analyzer::symbols::SymbolKind;
 use fa_analyzer::syntax::View;
 use fa_analyzer::types::TypeKind;
@@ -115,7 +116,7 @@ pub(crate) struct Tasks<'ctx> {
 	/// By argument of a kept started call (a receiver: by call): its callee
 	/// may hand back a task reading it (`hands_back_parameter`), so it
 	/// doesn't copy what it is lent.
-	pub(crate) hands_back: FxHashMap<NodeId, bool>,
+	pub(crate) hands_back: FxHashMap<NodeId, ResultBorrow>,
 	/// The `Task.all`, `Task.any` and `Task.settled` coroutines made.
 	joins: FxHashMap<String, FunctionValue<'ctx>>,
 	/// The destroy functions of finished blocks, by result shape.
@@ -2089,7 +2090,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	/// on its error or cancellation edge.
 	pub(super) fn lend_task_views(&self, write_backs: &[WriteBack<'ctx>]) {
 		for write_back in write_backs {
-			if let WriteBack::TaskView(record, _) = write_back {
+			if let WriteBack::TaskView { record, .. } = write_back {
 				self.cleanups.borrow_mut().retain(
 					|entry| !matches!(entry, Cleanup::TaskView(pointer, _) if pointer == record),
 				);
@@ -4165,7 +4166,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			&& !(self.is_started_call(node)
 				&& write_backs
 					.iter()
-					.any(|entry| matches!(entry, WriteBack::TaskView(..))))
+					.any(|entry| matches!(entry, WriteBack::TaskView { .. })))
 		{
 			return Ok(None);
 		}

@@ -43,6 +43,16 @@ function change = (item: List | String): Task<Integer> mutates item => {
 	start independent()
 }
 
+async function read = (item: List | String): Integer => {
+	await Task.yield()
+	if item is List { item.values.length } else { 0 }
+}
+
+function changeThenRead = (item: List | String): Task<Integer> mutates item => {
+	if item is List { item.values = [8, 9] }
+	start read(item)
+}
+
 async function fail = (item: List?) throws Failure mutates item => {
 	await Task.yield()
 	if item is List { item.values = [3, 4] }
@@ -75,6 +85,9 @@ export async function = () => {
 	console.log("independent", list.values)
 	list.values.push(10)
 	console.log(await separate, list.values)
+
+	let reader = changeThenRead(list)
+	console.log("readable", list.values, await reader)
 
 	mutable named = Named { label = "kept", values = [] }
 	do {
@@ -114,6 +127,7 @@ export async function = () => {
 -- prints: [1, 7]
 -- prints: independent [9]
 -- prints: 2 [9, 10]
+-- prints: readable [8, 9] 2
 -- prints: callback [1, 1]
 -- prints: kept [0, 7] [2, 7]
 -- prints: nested 1

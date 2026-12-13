@@ -309,6 +309,7 @@ impl Walker<'_> {
 		else {
 			return;
 		};
+		let mut borrow = Borrow::default();
 		let parameters: Vec<Used> = match self.parameter_facts(callee, target) {
 			// a call into a cycle: the caller's fact grows with the cycle's
 			Some(parameters) => {
@@ -330,6 +331,15 @@ impl Walker<'_> {
 				}) {
 					return;
 				}
+				// Without a callee summary, the task can make any of the
+				// changes declared by the function type. Argument evaluation
+				// has its own nodes and does not count as a task effect.
+				borrow.writes.extend(
+					self.tasks
+						.written
+						.iter()
+						.filter_map(|&(node, place)| (node == n).then_some(place)),
+				);
 				arguments = (self.borrowed_arguments(n).into_iter())
 					.filter(|&value| {
 						!matches!(
@@ -360,7 +370,6 @@ impl Walker<'_> {
 		};
 		// its task changes the module values the effects of the call and its
 		// arguments change (over-approximated: the callee's own writes count)
-		let mut borrow = Borrow::default();
 		borrow
 			.writes
 			.extend(self.module_writes(n, &self.tasks.written));

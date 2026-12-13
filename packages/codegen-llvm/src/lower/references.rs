@@ -18,6 +18,7 @@
 use fa_analyzer::analysis::Argument;
 use fa_analyzer::ids::{NodeId, PathId, SymbolId, TypeId};
 use fa_analyzer::lower::copies::whole_result_inputs;
+use fa_analyzer::modules::ResultBorrow;
 use fa_analyzer::symbols::{Resolution, SymbolKind};
 use fa_analyzer::syntax::View;
 use fa_analyzer::types::{CollKind, FnSig, PathRoot, PathStep, TypeKind, TypeStore};
@@ -37,7 +38,11 @@ pub(crate) enum WriteBack<'ctx> {
 		member: Repr,
 	},
 	/// A view that lives until the task finishes, including its lent box.
-	TaskView(PointerValue<'ctx>, TaskProjection),
+	TaskView {
+		record: PointerValue<'ctx>,
+		task: TaskProjection,
+		publish: Option<(Slot<'ctx>, Slot<'ctx>, Repr)>,
+	},
 	/// The argument wasn't a place: the changed value is a temporary of the
 	/// statement.
 	Temporary(Slot<'ctx>),
@@ -623,7 +628,12 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				{
 					return Ok((self.constant_global(raw).as_pointer_value(), None));
 				}
-				if self.tasks.hands_back.get(&node.unwrap_or(call)) == Some(&true) {
+				if self
+					.tasks
+					.hands_back
+					.get(&node.unwrap_or(call))
+					.is_some_and(|borrow| *borrow != ResultBorrow::None)
+				{
 					return Err(self.unsupported(
 						node.unwrap_or(call).index(),
 						"a computed value given to a started call of a function that may hand back a task (declare it first and give the task its name)",
@@ -723,7 +733,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			if let Some(task) = self.started_task(call) {
 				tasks.push(TaskProjection::direct(Repr::Task(task)));
 			}
-			if adapter.is_some() || self.tasks.hands_back.get(&at) != Some(&false) {
+			if adapter.is_some() || self.tasks.hands_back.get(&at) != Some(&ResultBorrow::None) {
 				let mut result = adapter.map_or_else(|| self.type_of(call), |(_, sig, _)| sig.ret);
 				while self.types().may_carry_task(self.concrete_type(result)) {
 					let (projection, inner) = self.view_task(result, at)?;
@@ -785,8 +795,20 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			}
 		}
 		if !tasks.is_empty() {
-			let (record, view, payload) =
-				self.task_view(place, repr, member, changed, boxed.is_some(), &tasks[1..])?;
+			// A read-only task keeps the view alive, but the caller can
+			// already read the changes the call itself made.
+			let publish = changed
+				&& !self.is_started_call(call)
+				&& adapter.is_none()
+				&& self.tasks.hands_back.get(&at) == Some(&ResultBorrow::Reads);
+			let (record, view, payload) = self.task_view(
+				place,
+				repr,
+				member,
+				changed && !publish,
+				boxed.is_some(),
+				&tasks[1..],
+			)?;
 			if let Some(ty) = boxed {
 				let (present, inner) = self.optional_split(value)?;
 				self.fill_box(payload, ty, inner.expect("a projected member"))?;
@@ -804,7 +826,11 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			self.store(view, value, at)?;
 			return Ok((
 				view.pointer,
-				Some(WriteBack::TaskView(record, tasks.remove(0))),
+				Some(WriteBack::TaskView {
+					record,
+					task: tasks.remove(0),
+					publish: publish.then_some((place, view, member)),
+				}),
 			));
 		}
 		if let Some(ty) = boxed {
@@ -832,7 +858,19 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		throws: bool,
 	) -> Result<(), Error> {
 		for write_back in write_backs {
-			if let WriteBack::TaskView(record, task) = write_back {
+			if let WriteBack::TaskView {
+				record,
+				task,
+				publish,
+			} = write_back
+			{
+				if let Some((place, view, member)) = *publish {
+					self.write_back(&WriteBack::Fields {
+						place,
+						view,
+						member,
+					})?;
+				}
 				self.attach_task_view(*record, task, raw, throws)?;
 			} else {
 				self.write_back(write_back)?;
@@ -844,7 +882,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	/// After a call: the changes of a view written back into its place.
 	pub(crate) fn write_back(&mut self, write_back: &WriteBack<'ctx>) -> Result<(), Error> {
 		match *write_back {
-			WriteBack::TaskView(..) => unreachable!("a task writes its view at its end"),
+			WriteBack::TaskView { .. } => unreachable!("a task writes its view at its end"),
 			WriteBack::Temporary(slot) => {
 				let value = self.load(slot)?;
 				self.fresh(value);

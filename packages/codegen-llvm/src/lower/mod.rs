@@ -90,6 +90,7 @@ mod views;
 use fa_analyzer::analysis::{Analysis, FnInfo, NodeFlags};
 use fa_analyzer::ids::{FileId, NodeId, ScopeId, SymbolId, TypeId};
 use fa_analyzer::lower::compare::Compare;
+use fa_analyzer::modules::ResultBorrow;
 use fa_analyzer::session::Session;
 use fa_analyzer::symbols::{Resolution, ScopeKind, SymbolKind};
 use fa_analyzer::syntax::{self, View};
@@ -142,7 +143,7 @@ pub(crate) struct Function<'ctx> {
 	borrowed: Vec<bool>,
 	/// Per parameter, whether a task its result holds may borrow it (the
 	/// analyzer's fact, `Analysis::result_borrows`); `None` for a lambda.
-	result_borrows: Option<Vec<bool>>,
+	result_borrows: Option<Vec<ResultBorrow>>,
 	ret: Repr,
 	/// Caller storage for a returned slice descriptor, when the result can be a view.
 	reference_buffer: Option<Repr>,
@@ -1776,7 +1777,7 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 			let facts = &self.session.analysis(self.file).result_borrows;
 			let result_borrows = (!is_lambda).then(|| {
 				(info.params.iter())
-					.map(|param| facts.contains_key(&param.symbol))
+					.map(|param| facts.get(&param.symbol).copied().unwrap_or_default())
 					.collect()
 			});
 			Ok(Function {
@@ -2295,7 +2296,7 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 		// ones), unless a task it hands back reads it
 		let read: Vec<bool> = (0..info.params.len())
 			.map(|at| {
-				!self.hands_back_parameter(&function, at)
+				self.hands_back_parameter(&function, at) == ResultBorrow::None
 					&& function.borrowed[at]
 					&& self.reads_only(&function, at)
 			})
@@ -2330,9 +2331,22 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 	/// (under the bindings in effect) and the analyzer doesn't say the task
 	/// its result holds leaves the parameter alone. Asked by the callee and by
 	/// a started call's arguments (`argument_place`, `tasks.hands_back`).
-	pub(crate) fn hands_back_parameter(&self, function: &Function<'ctx>, at: usize) -> bool {
-		(function.info.sig).is_none_or(|sig| self.may_hand_back_task(sig))
-			&& (function.result_borrows.as_ref()).is_none_or(|borrows| borrows[at])
+	pub(crate) fn hands_back_parameter(
+		&self,
+		function: &Function<'ctx>,
+		at: usize,
+	) -> ResultBorrow {
+		if function
+			.info
+			.sig
+			.is_some_and(|sig| !self.may_hand_back_task(sig))
+		{
+			return ResultBorrow::None;
+		}
+		function
+			.result_borrows
+			.as_ref()
+			.map_or(ResultBorrow::Modifies, |borrows| borrows[at])
 	}
 
 	/// A function of signature `sig` may hand back a task reading its

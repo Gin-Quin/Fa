@@ -901,7 +901,7 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 			.unwrap_or_default();
 		let result_borrows = published.map(|parameters| {
 			(parameters.iter())
-				.map(|parameter| parameter.borrowed != fa_analyzer::modules::ResultBorrow::None)
+				.map(|parameter| parameter.borrowed)
 				.collect()
 		});
 		let reference_buffer = self.reference_buffer_for_signature(sig);

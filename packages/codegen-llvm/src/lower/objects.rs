@@ -356,13 +356,17 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		lent: bool,
 		node: NodeId,
 	) -> Result<Val<'ctx>, Error> {
-		if value.repr != Repr::Union {
+		if !value.repr.union_source() {
 			return Ok(value);
 		}
 		let projections = self.union_projections(from, to);
-		if projections.is_empty() {
+		if projections.is_empty() || self.without_none(to) != to {
 			return Ok(value);
 		}
+		// A single optional object has an inline payload. Give its present
+		// branch the same source tag as a boxed union before dispatch.
+		let value =
+			self.box_widened(value, Repr::Optional(Scalar::Union), Some(from), lent, node)?;
 		// Only borrow fields that pass through as-is. Converting a field can
 		// produce a temporary that dies at the end of its branch.
 		let lent = lent
@@ -376,8 +380,15 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		if !lent && self.types().is_unique(self.concrete_type(from)) {
 			return Err(self.unsupported(node.index(), "copying a unique object between unions"));
 		}
-		let result = self.alloca(Repr::Union, "projected_union")?;
+		let result = self.alloca(value.repr, "projected_union")?;
 		let end = self.append_block("projection_end");
+		if value.repr == Repr::Optional(Scalar::Union) {
+			self.store(result, value, node)?;
+			let (present, _) = self.optional_split(value)?;
+			let some = self.append_block("project_present");
+			self.builder.build_conditional_branch(present, some, end)?;
+			self.builder.position_at_end(some);
+		}
 		let id = self.box_id(value)?;
 		for (source, target) in projections {
 			let expected = id.get_type().const_int(self.type_id(source), false);
@@ -393,8 +404,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			let payload = self.unbox(value, Repr::Object(source))?;
 			let projected = self.convert(payload, Repr::Object(target), node.index())?;
 			let boxed = self.box_value(projected, Some(target), lent, node)?;
-			self.store(result, boxed, node)?;
 			self.unregister(boxed);
+			self.store(result, boxed, node)?;
 			self.end_scope(mark, None)?;
 			self.builder.build_unconditional_branch(end)?;
 			self.builder.position_at_end(next);
@@ -417,7 +428,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		node: NodeId,
 	) -> Result<Val<'ctx>, Error> {
 		let repr = self.repr_of(target, node.index())?;
-		if repr == value.repr {
+		if repr == value.repr || (repr.boxed_union() && value.repr.union_source()) {
 			return self.project_union(value, self.type_of(node), target, false, node);
 		}
 		if let TypeKind::NamedUnion(nominal, _) = self.types().kind(target)

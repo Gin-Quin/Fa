@@ -1,0 +1,26 @@
+type Short = { value: Integer }
+type Long = { first: Integer, value: Integer }
+type Read = (item: Short | Integer | none) => Integer
+type Give = () => Short | Integer | none
+
+function read = (item: Short | Integer | none): Integer =>
+	if item is Short { item.value } else if item is Integer { item } else { -1 }
+function optional = (item: Long | Integer | none): Integer => read(item)
+function source = (): Long | Integer | none => Long { first = 999, value = 42 }
+let item: Long | Integer = Long { first = 999, value = 42 }
+let number: Long | Integer = 7
+let indirect: Read = read
+let give: Give = source
+console.log("optional", read(item), read(number), optional(item), optional(number), optional(none))
+console.log("function", indirect(item), read(give()))
+let assigned: Short | Integer | none = item
+console.log("stored", read(assigned))
+-- prints: optional 42 7 42 7 -1
+-- prints: function 42 42
+-- prints: stored 42
+
+function maybe = (value: Long?): Integer => read(value)
+let present: Long? = Long { first = 999, value = 42 }
+let other: Short | Integer | none = present
+console.log("maybe", maybe(present), maybe(none), read(other))
+-- prints: maybe 42 -1 42

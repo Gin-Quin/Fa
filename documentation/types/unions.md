@@ -327,7 +327,8 @@ boxed with that item's tag, or refused when no conversion leads there
 (`box_value`). For an adapter or a built-in callback, the signature supplies
 the member. An optional gives its member only on the present branch.
 When one anonymous union enters another, an object that fits a narrower
-member is projected by field name and given that member's tag. A borrowing
+member is projected by field name and given that member's tag. An optional
+union checks presence before reading the tag and passes through `none`. A borrowing
 call can use a stack box when all retained field types agree. An owned
 projection of a unique union is refused because copying a task or resource
 would create another owner.

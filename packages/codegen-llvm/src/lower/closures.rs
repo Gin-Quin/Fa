@@ -1076,7 +1076,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			if from_throws == to_throws
 				&& same_params
 				&& (from_ret == to_ret || !to_ret.has_value())
-				&& (to_ret != Repr::Union || same(source.ret, target.ret))
+				&& (!to_ret.boxed_union() || same(source.ret, target.ret))
 			{
 				return Ok(retagged);
 			}
@@ -1642,8 +1642,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		node: NodeId,
 	) -> Result<Val<'ctx>, Error> {
 		let owned = self.types().owns_parameter(ty, position);
-		let argument = if argument.repr == Repr::Union
-			&& repr == Repr::Union
+		let argument = if argument.repr.union_source()
+			&& repr.boxed_union()
 			&& let Some(sig) = self.signature(ty)
 		{
 			let target = self.types().params(sig.params)[position].ty;

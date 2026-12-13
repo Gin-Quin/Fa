@@ -256,6 +256,14 @@ pub enum Repr {
 }
 
 impl Repr {
+	pub(super) fn boxed_union(self) -> bool {
+		matches!(self, Repr::Union | Repr::Optional(Scalar::Union))
+	}
+
+	pub(super) fn union_source(self) -> bool {
+		self.boxed_union() || matches!(self, Repr::Optional(Scalar::Object(_)))
+	}
+
 	/// Optionality is flattened: an absent lookup and a stored `none` have
 	/// the same value, including for a collection whose only item is None.
 	pub fn optional(self) -> Option<Self> {

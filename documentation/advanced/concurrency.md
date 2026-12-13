@@ -830,7 +830,7 @@ Publish the hidden parameter positions a returned task may borrow in `AsyncSumma
 
 A call that may store a task in module storage leaves its potential changes pending in the caller. A detached call owns its arguments, receivers, spread items and captures. Apply ordinary copy and move checks at the boundary. Calls evaluating the arguments retain their ordinary borrowing rules. Shared handles preserve identity and module values accessed by name remain shared.
 
-**Cancellation.** End the current wait and run the live scope cleanups, including cancellation of owned tasks. Skip handlers inside the cancelled task. A waiter can catch `Cancelled`. If the task or a borrower is running, defer frame destruction until the running chain stops. Effects of work already running on another thread can still occur.
+**Cancellation.** End the current wait and run the live scope cleanups, including cancellation of owned tasks. Skip handlers inside the cancelled task. A waiter can catch `Cancelled`. If the task or a borrower is running, defer frame destruction until the running chain stops. A suspended lender leaves its wait queue immediately. A running borrower that awaits a finished task yields until the pending cleanups decide whether it can continue. Effects of work already running on another thread can still occur.
 
 Before evaluating a detached start, including its receiver and arguments, check whether module cleanup has begun. Stop at the start site if so. This check also applies in blocking mode.
 

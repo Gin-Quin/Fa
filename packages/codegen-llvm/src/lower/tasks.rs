@@ -3401,7 +3401,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let i32 = self.context.i32_type();
 		let (done, closed) = self.await_wait(node, result, wait, |this| {
 			let status = this
-				.runtime_value("fa_channel_cancel", &[block.into(), wait.into()])?
+				.runtime_value("fa_channel_cancel", &[wait.into()])?
 				.into_int_value();
 			let sent = this.builder.build_int_compare(
 				IntPredicate::EQ,
@@ -3471,7 +3471,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let i32 = self.context.i32_type();
 		let (done, closed) = self.await_wait(node, result, wait, |this| {
 			let status = this
-				.runtime_value("fa_channel_cancel", &[block.into(), wait.into()])?
+				.runtime_value("fa_channel_cancel", &[wait.into()])?
 				.into_int_value();
 			let got = this.builder.build_int_compare(
 				IntPredicate::EQ,

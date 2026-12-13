@@ -1,6 +1,7 @@
 //! How Fa values are represented in LLVM IR, and the conversions between
 //! representations.
 
+use fa_analyzer::analysis::NodeFlags;
 use fa_analyzer::ids::{NodeId, NominalId, TypeId};
 use fa_analyzer::lower::copies::stored_projection;
 use fa_analyzer::types::{CollKind, FloatBits, IntStorage, NominalKind, TypeKind};
@@ -1268,6 +1269,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				let at = NodeId::new(node);
 				let moved = stored_projection(self.tree, self.analysis, at)
 					&& self.is_temporary(original)
+					&& !self.flags(at).contains(NodeFlags::RESOURCE_PROJECTION)
 					&& self.types().is_unique(from_type)
 					&& !self.types().is_resource(from_type);
 				let source = raw.into_struct_value();

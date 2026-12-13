@@ -1,0 +1,16 @@
+-- file: main.foreign.fa
+type Handle = { id: Integer, function destroy = (self) => {} }
+type Owner = { handle: Handle, values: Array<Integer>, function destroy = (self) => {} }
+type Box = { field: Owner }
+type HandleView = { field: { handle: Handle } }
+type DataView = { field: { values: Array<Integer> } }
+function make = (): Box => Box { field = Owner { handle = Handle { id = 1 }, values = [1] } }
+function read = (view: HandleView) => console.log(view.field.handle.id)
+let source = make()
+read(source)
+let illegal: HandleView = source -- error MEM003
+let unmarked: DataView = make()  -- error MEM004
+type Outer = { item: Box? }
+type Nested = { item: HandleView? }
+let outer = Outer { item = make() }
+let target: Nested = outer -- error MEM003

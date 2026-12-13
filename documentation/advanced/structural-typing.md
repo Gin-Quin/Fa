@@ -115,7 +115,7 @@ logName(superHuman) -- no copy, no truncation
 
 The narrowed view is a compile-time restriction, not a runtime transformation.
 
-Narrowing selects the destination fields; it does not authorize a hidden collection copy. At a proven last use of a data record the retained fields can transfer and unused fields are destroyed. A resource retains all its fields for `destroy`, so narrowing an owned resource result cannot silently move them or copy a collection. Write an explicit data projection and the required `copy` at a visible site; implicit function adapters that would duplicate resource-owned data are rejected.
+Narrowing selects the destination fields; it does not authorize a hidden collection copy. At a proven last use of a data record the retained fields can transfer and unused fields are destroyed. A resource retains all its fields for `destroy`, so narrowing an owned resource result cannot silently move them or copy a collection. This also applies to a retained field nested in a data record. Reading ordinary data from the field leaves the original resource with its owner. Write an explicit data projection and the required `copy` at a visible site; implicit function adapters that would duplicate resource-owned data are rejected.
 
 ## Object literals have exactly the expected fields
 

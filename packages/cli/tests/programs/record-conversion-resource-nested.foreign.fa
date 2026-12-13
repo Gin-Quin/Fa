@@ -1,0 +1,48 @@
+type Large = {
+	caption: String
+	id: Integer
+	function destroy = (self) => console.log("drop", self.id)
+}
+type Small = { caption: String }
+type Box = { field: Large }
+type View = { field: Small }
+function make = (id: Integer): Large => Large {
+	caption = "this is a very long dynamic string {id}"
+	id
+}
+let source = Box { field = make(1) }
+let target: View = source
+console.log(target.field.caption)
+-- prints: this is a very long dynamic string 1
+
+function read = (view: View) => console.log(view.field.caption)
+function own = () => {
+	let source = Box { field = make(2) }
+	let view: View = source
+	read(view)
+	console.log(source.field.id)
+}
+own()
+-- prints: this is a very long dynamic string 2
+-- prints: 2
+-- prints: drop 2
+
+-- A whole retained resource still moves, an omitted one is dropped.
+type Pair = { kept: Large, spare: Large }
+type Single = { kept: Large }
+function transfer = () => {
+	let pair = Pair { kept = make(3), spare = make(4) }
+	let single: Single = pair
+	console.log(single.kept.caption)
+}
+transfer()
+-- prints: drop 4
+-- prints: this is a very long dynamic string 3
+-- prints: drop 3
+
+function create = (): Box => Box { field = make(5) }
+let fresh: View = create()
+read(fresh)
+-- prints: drop 5
+-- prints: this is a very long dynamic string 5
+-- prints: drop 1

@@ -3187,7 +3187,58 @@ static void test_json_depth(void) {
 	}
 }
 
+static void read_pair(FaObserver *observer) {
+	FaSource **sources = observer->env;
+	fa_track(sources[0]);
+	fa_track(sources[1]);
+	if (sources[0] == 0 && sources[2]->version == 0) {
+		fa_notify(sources[2]);
+		fa_reactive_flush();
+		CHECK(reactive_pending_count == 1); // the outer flush owns the next round
+	}
+}
+
+static void read_relay(FaObserver *observer) {
+	fa_track(observer->env);
+}
+
+static void empty_cleanup(FaObserver *observer) {
+	(void)observer;
+}
+
+static void test_reactive_links(void) {
+	FaSource *sources[] = {fa_source_new(), fa_source_new(), fa_source_new()};
+	FaObserver *relay = fa_watch_new(read_relay, empty_cleanup, empty_cleanup, sources[2]);
+	FaObserver *blocks[128];
+	for (int index = 0; index < 128; index += 1) {
+		blocks[index] = fa_watch_new(read_pair, empty_cleanup, empty_cleanup, sources);
+	}
+	// Removing the first source moves the second read. Removing a pending
+	// block moves another block in both the queue and the observer list.
+	fa_notify(sources[0]);
+	fa_reactive_drop(sources[0]);
+	sources[0] = 0;
+	fa_reactive_drop(&blocks[0]->source);
+	fa_reactive_drop(&blocks[127]->source);
+	CHECK(reactive_pending_count == 126);
+	for (int round = 0; round < 4; round += 1) {
+		CHECK(sources[1]->observer_count == 126);
+		for (int index = 0; index < 126; index += 1) {
+			FaSubscription entry = sources[1]->observers[index];
+			CHECK(entry.read_index == 0 && entry.observer->read_count == 1);
+			CHECK(entry.observer->reads[0].observer_index == index);
+			CHECK(entry.observer->stale == (round == 0));
+		}
+		fa_reactive_flush();
+		CHECK(relay->reads[0].version == 1);
+		fa_notify(sources[1]);
+	}
+	fa_reactive_release();
+	CHECK(reactive_pending_count == 0);
+}
+
 int main(void) {
+	test_reactive_links();
 	test_json_depth();
 	test_grapheme_conformance();
 	test_array_view_snapshots();

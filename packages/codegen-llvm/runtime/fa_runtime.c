@@ -7259,12 +7259,25 @@ typedef struct {
 	FaSource *source;
 } FaChild;
 
+/// The two ends of a tracked read point to each other's slots. Removing
+/// either end moves the last entry into the gap and fixes its other end.
+typedef struct {
+	FaSource *source;
+	int64_t version;
+	int64_t observer_index;
+} FaRead;
+
+typedef struct {
+	FaObserver *observer;
+	int64_t read_index;
+} FaSubscription;
+
 struct FaSource {
 	/// 0: a source, 1: a derived value (an observer), 2: a watch block,
 	/// 3: a list source (`fa_source_adopt`).
 	int64_t kind;
 	int64_t version;
-	FaObserver **observers;
+	FaSubscription *observers;
 	int64_t observer_count;
 	int64_t observer_capacity;
 	FaSource *parent;
@@ -7288,15 +7301,15 @@ struct FaObserver {
 	void (*run)(FaObserver *);
 	void (*cleanup)(FaObserver *);
 	void (*release)(FaObserver *);
-	FaSource **reads;
-	int64_t *versions;
+	FaRead *reads;
 	int64_t read_count;
 	int64_t read_capacity;
 	int64_t sequence;
+	/// One-based queue position, retained while in the flush's batch.
+	int64_t pending;
 	int32_t dirty;
 	int32_t computed;
 	int32_t computing;
-	int32_t pending;
 	int32_t disposed;
 	int32_t changed;
 	int32_t watch;
@@ -7481,7 +7494,7 @@ static void follow(FaObserver *observer, FaSource *source, int64_t version) {
 	node->followed = 1;
 	observer->stale |= node->stale;
 	for (int64_t index = 0; index < node->read_count; index += 1) {
-		follow(observer, node->reads[index], node->versions[index]);
+		follow(observer, node->reads[index].source, node->reads[index].version);
 	}
 }
 
@@ -7510,24 +7523,18 @@ static void subscribe(FaObserver *observer, FaSource *source, int64_t version) {
 	int32_t by_reads = observer->read_count <= source->observer_count;
 	int64_t count = by_reads ? observer->read_count : source->observer_count;
 	for (int64_t index = 0; index < count; index += 1) {
-		if (by_reads ? observer->reads[index] == source
-		             : source->observers[index] == observer) {
+		if (by_reads ? observer->reads[index].source == source
+		             : source->observers[index].observer == observer) {
 			return;
 		}
 	}
-	int64_t capacity = observer->read_capacity;
-	observer->reads = grow_items(observer->reads, observer->read_count, &capacity,
-	                             sizeof(FaSource *));
-	capacity = observer->read_capacity;
-	observer->versions = grow_items(observer->versions, observer->read_count, &capacity,
-	                                sizeof(int64_t));
-	observer->read_capacity = capacity;
-	observer->reads[observer->read_count] = source;
-	observer->versions[observer->read_count] = version;
-	observer->read_count += 1;
+	observer->reads = grow_items(observer->reads, observer->read_count,
+	                             &observer->read_capacity, sizeof(FaRead));
 	source->observers = grow_items(source->observers, source->observer_count,
-	                               &source->observer_capacity, sizeof(FaObserver *));
-	source->observers[source->observer_count] = observer;
+	                               &source->observer_capacity, sizeof(FaSubscription));
+	observer->reads[observer->read_count] = (FaRead){source, version, source->observer_count};
+	source->observers[source->observer_count] = (FaSubscription){observer, observer->read_count};
+	observer->read_count += 1;
 	source->observer_count += 1;
 }
 
@@ -7536,7 +7543,7 @@ static void subscribe(FaObserver *observer, FaSource *source, int64_t version) {
 static void mark(FaObserver *observer) {
 	if (observer->watch) {
 		if (!observer->pending && !observer->disposed) {
-			observer->pending = 1;
+			observer->pending = reactive_pending_count + 1;
 			reactive_pending = grow_items(reactive_pending, reactive_pending_count,
 			                              &reactive_pending_capacity, sizeof(FaObserver *));
 			reactive_pending[reactive_pending_count] = observer;
@@ -7549,13 +7556,13 @@ static void mark(FaObserver *observer) {
 	}
 	observer->dirty = 1;
 	for (int64_t index = 0; index < observer->source.observer_count; index += 1) {
-		mark(observer->source.observers[index]);
+		mark(observer->source.observers[index].observer);
 	}
 }
 
 static void mark_observers(FaSource *source) {
 	for (int64_t index = 0; index < source->observer_count; index += 1) {
-		mark(source->observers[index]);
+		mark(source->observers[index].observer);
 	}
 }
 
@@ -7602,13 +7609,13 @@ FA_EXPORT void fa_notify(FaSource *source) {
 /// Removes an observer from the observers of what it read.
 static void unsubscribe(FaObserver *observer) {
 	for (int64_t index = 0; index < observer->read_count; index += 1) {
-		FaSource *source = observer->reads[index];
-		for (int64_t at = 0; at < source->observer_count; at += 1) {
-			if (source->observers[at] == observer) {
-				source->observers[at] = source->observers[source->observer_count - 1];
-				source->observer_count -= 1;
-				break;
-			}
+		FaRead read = observer->reads[index];
+		FaSource *source = read.source;
+		source->observer_count -= 1;
+		if (read.observer_index != source->observer_count) {
+			FaSubscription moved = source->observers[source->observer_count];
+			source->observers[read.observer_index] = moved;
+			moved.observer->reads[moved.read_index].observer_index = read.observer_index;
 		}
 	}
 	observer->read_count = 0;
@@ -7626,15 +7633,15 @@ static int32_t outdated(FaObserver *observer) {
 		return 1;
 	}
 	for (int64_t index = 0; index < observer->read_count; index += 1) {
-		FaSource *source = observer->reads[index];
+		FaSource *source = observer->reads[index].source;
 		if (source->kind == 1) {
 			refresh((FaObserver *)source);
 			// dropped by its computation: no longer read
-			if (index >= observer->read_count || observer->reads[index] != source) {
+			if (index >= observer->read_count || observer->reads[index].source != source) {
 				return 1;
 			}
 		}
-		if (source->version != observer->versions[index]) {
+		if (source->version != observer->reads[index].version) {
 			return 1;
 		}
 	}
@@ -7759,6 +7766,13 @@ FA_EXPORT void fa_dispose(FaObserver *node) {
 	reactive_observer = saved;
 }
 
+static int32_t watch_order(void *context, const void *left, const void *right) {
+	(void)context;
+	int64_t first = (*(FaObserver *const *)left)->sequence;
+	int64_t second = (*(FaObserver *const *)right)->sequence;
+	return (first > second) - (first < second);
+}
+
 /// Runs the pending watch blocks in declaration order, each once, then the
 /// ones they made pending, for at most 100 rounds.
 FA_EXPORT void fa_reactive_flush(void) {
@@ -7778,15 +7792,13 @@ FA_EXPORT void fa_reactive_flush(void) {
 		copy_bytes((uint8_t *)batch, (const uint8_t *)reactive_pending,
 		           (size_t)count * sizeof(FaObserver *));
 		reactive_pending_count = 0;
-		// declaration order (insertion sort: few blocks)
+		// Merge sort only when notifications arrived out of declaration order.
 		for (int64_t index = 1; index < count; index += 1) {
-			FaObserver *node = batch[index];
-			int64_t at = index;
-			while (at > 0 && batch[at - 1]->sequence > node->sequence) {
-				batch[at] = batch[at - 1];
-				at -= 1;
+			if (batch[index - 1]->sequence > batch[index]->sequence) {
+				FaArrayHeader array = {(uint8_t *)batch, count, count};
+				fa_array_sort(&array, sizeof(FaObserver *), watch_order, 0);
+				break;
 			}
-			batch[at] = node;
 		}
 		for (int64_t index = 0; index < count; index += 1) {
 			FaObserver *node = batch[index];
@@ -7829,8 +7841,7 @@ FA_EXPORT void fa_observer_changed(FaObserver *node, int32_t changed) {
 
 static void free_observer(FaObserver *node) {
 	node->release(node);
-	free_items(node->reads, node->read_capacity, sizeof(FaSource *));
-	free_items(node->versions, node->read_capacity, sizeof(int64_t));
+	free_items(node->reads, node->read_capacity, sizeof(FaRead));
 	if (node->value_size > 0) {
 		fa_free(node->value, (size_t)node->value_size, 16);
 	}
@@ -7858,18 +7869,17 @@ FA_EXPORT void fa_reactive_drop(FaSource *source) {
 		fa_dispose(node);
 	}
 	for (int64_t index = 0; index < source->observer_count; index += 1) {
-		FaObserver *observer = source->observers[index];
-		for (int64_t at = 0; at < observer->read_count; at += 1) {
-			if (observer->reads[at] == source) {
-				observer->stale |= observer->versions[at] != source->version;
-				observer->read_count -= 1;
-				observer->reads[at] = observer->reads[observer->read_count];
-				observer->versions[at] = observer->versions[observer->read_count];
-				break;
-			}
+		FaSubscription entry = source->observers[index];
+		FaObserver *observer = entry.observer;
+		observer->stale |= observer->reads[entry.read_index].version != source->version;
+		observer->read_count -= 1;
+		if (entry.read_index != observer->read_count) {
+			FaRead moved = observer->reads[observer->read_count];
+			observer->reads[entry.read_index] = moved;
+			moved.source->observers[moved.observer_index].read_index = entry.read_index;
 		}
 	}
-	free_items(source->observers, source->observer_capacity, sizeof(FaObserver *));
+	free_items(source->observers, source->observer_capacity, sizeof(FaSubscription));
 	source->observer_count = 0;
 	// a list source's items are other sources' children
 	for (int64_t index = 0; source->kind != 3 && index < source->child_count; index += 1) {
@@ -7890,12 +7900,13 @@ FA_EXPORT void fa_reactive_drop(FaSource *source) {
 	unsubscribe(node);
 	node->dropped = 1;
 	// a pending block leaves the list (one in the flush's batch stays)
-	for (int64_t index = 0; node->pending && index < reactive_pending_count; index += 1) {
-		if (reactive_pending[index] == node) {
-			reactive_pending_count -= 1;
-			reactive_pending[index] = reactive_pending[reactive_pending_count];
-			node->pending = 0;
-		}
+	int64_t index = node->pending - 1;
+	if (index >= 0 && index < reactive_pending_count && reactive_pending[index] == node) {
+		reactive_pending_count -= 1;
+		FaObserver *last = reactive_pending[reactive_pending_count];
+		reactive_pending[index] = last;
+		last->pending = node->pending;
+		node->pending = 0;
 	}
 	let_go(node);
 }

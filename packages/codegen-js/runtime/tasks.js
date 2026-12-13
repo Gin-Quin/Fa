@@ -251,6 +251,9 @@ export function faEnd(task) {
 		task.parent?.children?.delete(task);
 	}
 	if (task.detached) {
+		if (task.state === 1 && !task.failed) {
+			task.dropResult?.(task.value);
+		}
 		task.detached = false;
 		faSched.live -= 1;
 		if (faSched.live === 0 && faSched.idle !== null) {
@@ -357,10 +360,10 @@ export function faSettle(task, outcome, thrown) {
 		}
 	}
 	// A cancelled body can still return before its next suspension.
-	if (!thrown && (task.state !== 0 || task.detached)) {
-		task.dropResult?.(outcome);
-	}
 	if (task.state !== 0) {
+		if (!thrown) {
+			task.dropResult?.(outcome);
+		}
 		return;
 	}
 	task.state = 1;

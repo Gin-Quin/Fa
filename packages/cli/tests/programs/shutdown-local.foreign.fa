@@ -1,0 +1,14 @@
+-- Destroying a local before shutdown can still start a detached task.
+type Handle = {
+	id: Integer
+	function destroy = (self) => {
+		start do { console.log("started") }
+	}
+}
+do {
+	let handle = Handle { id = 1 }
+	console.log(handle.id)
+}
+await Task.yield()
+-- prints: 1
+-- prints: started

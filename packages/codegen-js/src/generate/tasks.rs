@@ -1137,14 +1137,18 @@ impl Generator<'_> {
 	}
 
 	fn started(&mut self, n: NodeId, operand: NodeId) -> Expr {
+		let info = self.analysis.starts.get(&n).cloned();
+		let detached = info.as_ref().is_some_and(|info| info.detached);
+		if detached && !self.fcx.chain_active.contains(&n) {
+			let check = self.helper("faCheckDetachedStart");
+			self.out.line(format!("{check}({});", self.location(n)));
+		}
 		let call = self.strip_groups(operand);
 		if self.chain_candidate(call)
 			&& let View::Call { callee, .. } = self.view(call)
 		{
 			return self.optional_start(n, call, callee);
 		}
-		let info = self.analysis.starts.get(&n).cloned();
-		let detached = info.as_ref().is_some_and(|info| info.detached);
 		let taken = self.tasks.detached_drops.len();
 		// captured: an argument that throws must destroy what was taken
 		let indent = self.out.indentation();

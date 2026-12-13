@@ -166,6 +166,8 @@ A task is **structured**:
 - **Leaving its scope cancels a task and waits for it.** A task that is still running when the value holding it is destroyed is cancelled, so nothing keeps running unnoticed.
 - A `start` whose task is not kept (a `start` statement) is **detached**: it runs to its end, independently of the scope that started it. Since nobody awaits it, it can't have `throws` (handle its errors with `catch` inside), and like an [escaping closure](/functions/defining-functions#closures), it owns its arguments and captures under the [storage rules](/advanced/memory-management#copies-moves-unique-values-and-shared-handles): ordinary values copy, collections move at last use or require explicit `copy`, and unique captures are forbidden (`MEM003`). It owns values, never the starter's places: it can't be given an argument for a reference parameter (`item: Item in items`, `CONC017`: keep the task and await it, or declare the parameter without `in`). So it uses no local value and no requirement, nor owns a task that does (`start relay(start upload(local))`, or `start relay(task)` with `task` started on `local`: the task given moves into it with what it uses, `CONC017`), and doesn't reserve the module-level values it modifies: other code sees its changes after each `await`. Since it changes its own copies, a place given to a parameter its function changes (`start bump(counter)`, `bump` declaring `mutates counter`; a method's `mutates self` receiver too) is refused, the change would be lost (`REF021`): keep the task and await it, or give it its own value (`start bump(copy counter)`); a unique value moves into the task and a `Mutex` or `Channel` is shared, so both are accepted. The program waits for its detached tasks before it exits.
 
+After all detached tasks finish, the program destroys its module values. Starting a detached task during this cleanup stops the program, even when a function called by `destroy` starts it. Start the task earlier, while the module values it may need are still alive. A local value destroyed before cleanup can still start a detached task.
+
 ### Cancelling a task
 
 A task you no longer need should be cancelled, rather than abandoned:
@@ -829,6 +831,8 @@ Publish the hidden parameter positions a returned task may borrow in `AsyncSumma
 A call that may store a task in module storage leaves its potential changes pending in the caller. A detached call owns its arguments, receivers, spread items and captures. Apply ordinary copy and move checks at the boundary. Calls evaluating the arguments retain their ordinary borrowing rules. Shared handles preserve identity and module values accessed by name remain shared.
 
 **Cancellation.** End the current wait and run the live scope cleanups, including cancellation of owned tasks. Skip handlers inside the cancelled task. A waiter can catch `Cancelled`. If the task or a borrower is running, defer frame destruction until the running chain stops. Effects of work already running on another thread can still occur.
+
+Before evaluating a detached start, including its receiver and arguments, check whether module cleanup has begun. Stop at the start site if so. This check also applies in blocking mode.
 
 ### Native
 

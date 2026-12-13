@@ -1,0 +1,18 @@
+-- Even a blocking start must stop before evaluating the argument.
+function argument = (): Integer => {
+	console.log("argument")
+	42
+}
+async function show = (value: Integer) => console.log(value)
+function launch = () => {
+	start show(argument())
+}
+type Handle = {
+	id: Integer
+	function destroy = (self) => launch()
+}
+let handle = Handle { id = 1 }
+console.log(handle.id)
+-- prints: 1
+-- exit: 101
+-- stderr: stop: cannot start a detached task during module cleanup

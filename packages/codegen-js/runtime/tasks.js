@@ -37,7 +37,7 @@ import { faStop } from "./stops.js";
 // @fa-helper faSched
 /**
  * The state of the scheduler of the thread.
- * @type {{ n: number, resolutions: number, turn: number, depth: number, live: number, idle: (() => void) | null }}
+ * @type {{ n: number, resolutions: number, turn: number, depth: number, closing: boolean, live: number, idle: (() => void) | null }}
  */
 export const faSched = {
 	/** the loop iterations of async instances until the next clock check */
@@ -48,6 +48,8 @@ export const faSched = {
 	turn: -1,
 	/** above zero: inside a blocking call, `start` runs the task at once */
 	depth: 0,
+	/** module values have begun to drop */
+	closing: false,
 	/** the detached tasks not done */
 	live: 0,
 	/** called when the last detached task ends */
@@ -573,6 +575,16 @@ export function faStartValue(parent, f, ...args) {
  */
 export function faStartValueDynamic(f, ...args) {
 	return faSched.depth > 0 ? faFinished(f, ...args) : faStartValue(null, f, ...args);
+}
+
+// @fa-helper faCheckDetachedStart deps: faSched faStop
+/** Check before evaluating the receiver or arguments, even in blocking mode.
+ * @param {string} location
+ */
+export function faCheckDetachedStart(location) {
+	if (faSched.closing) {
+		faStop("cannot start a detached task during module cleanup", location);
+	}
 }
 
 // @fa-helper faDetach deps: faSched

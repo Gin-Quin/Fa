@@ -659,6 +659,14 @@ impl Generator<'_> {
 		} else {
 			format!("{}({node});", self.helper("faDispose"))
 		};
+		let drop = if self.top_statements.contains(&n)
+			&& (self.program.is_some() || !self.analysis.starts.is_empty())
+		{
+			let scheduler = self.helper("faSched");
+			format!("{scheduler}.closing = true; {drop}")
+		} else {
+			drop
+		};
 		if last {
 			if resource.is_some() || provided.is_some() || *dest == Dest::Discard {
 				self.out.line(drop);

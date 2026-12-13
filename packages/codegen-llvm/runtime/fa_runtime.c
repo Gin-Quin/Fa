@@ -10691,6 +10691,22 @@ FA_EXPORT void *fa_join_next(FaJoin *join, void *frame) {
 	return 0;
 }
 
+/// A destructor can reach a detached start through any number of calls.
+/// Check before binding its arguments, which can read module storage too.
+static int32_t module_cleanup;
+
+FA_EXPORT void fa_begin_module_cleanup(void) {
+	__atomic_store_n(&module_cleanup, 1, __ATOMIC_RELAXED);
+}
+
+FA_EXPORT void fa_check_detached_start(const char *location) {
+	if (__atomic_load_n(&module_cleanup, __ATOMIC_RELAXED)) {
+		fa_b_reset();
+		append_c("cannot start a detached task during module cleanup");
+		stop_with_builder(location);
+	}
+}
+
 /// A task that isn't done is awaited in a blocking call (A13).
 FA_EXPORT FA_COLD FA_NORETURN void fa_task_stuck(void) {
 	deadlock("a blocking call waits for a task that isn't done");

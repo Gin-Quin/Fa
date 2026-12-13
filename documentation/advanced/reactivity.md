@@ -125,7 +125,7 @@ A `watch` block can write `state` values: the blocks that depend on them become 
 
 A `watch` block is not an async context, and can't throw: handle errors with `catch` inside it. To wait for something, `start` a task inside the block: the task belongs to this run of the block, and is cancelled when the block runs again or is destroyed.
 
-A [local function](/functions/defining-functions#closures) called by a `derived` value or a `watch` block keeps its own captures. A nonescaping function reads a `mutable` local at each call, even if the observer also reads its own copy of the local. Changing the local alone does not trigger a new run. The restriction on reading unique mutable locals in a `derived` value also applies through a function call.
+A [local function](/functions/defining-functions#closures) called by a `derived` value or a `watch` block keeps its own captures. A nonescaping function reads a `mutable` local at each call, even if the observer also reads its own copy of the local. Changing the local alone does not trigger a new run. The restriction on reading unique mutable locals in a `derived` value also applies through a function call, including at a generic instantiation.
 
 Like a `derived` value, a `watch` block refers to the reactive values it reads, and copies the other local values it uses when it is declared. A [unique value](/advanced/memory-management#unique-values) can't be copied: the block refers to it, and it can't be moved while the block may run. A [reference](/advanced/owned-references) made outside the block into a value that other code can change, a `use` or the variable of a `for` over a collection, can't be read in it, since the value may change before the block runs again: write `use head = values[0]`, or the `for` loop, in the block instead. A function it calls with [requirements](/advanced/requirements) receives the values provided where the block is declared, and the block can't outlive the block of code that provides them.
 
@@ -275,7 +275,7 @@ At the end of the scope of a `watch` block, or on `stop()`, the generated code c
 
 ### Compile-time checks
 
-The checker records the copies a `derived` value needs before propagating generic copy conditions (`finish_copied_params`). A unique type argument for a copied parameter gives `MEM003` at instantiation.
+The checker records the copyability conditions for a `derived` value and the ordinary mutable captures of local functions it calls before propagating generic copy conditions (`finish_copied_params`). A unique type argument for a copied parameter gives `MEM003` at instantiation.
 
 The cycle check on `derived` values and the check that a `watch` block doesn't write what it reads use the static "may read" and "may write" sets of each expression, over every branch and every function it may call.
 

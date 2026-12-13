@@ -17,8 +17,25 @@ function local = <Item>(make: () => Item): Integer => {
 	size
 }
 
+function indirect = <Item>(value: Array<Item>): Integer mutates value => {
+	function length = (): Integer => value.length
+	derived size = length()
+	value.clear()
+	size
+}
+
+type Box<Item> = { state count: Integer, items: Array<Item> }
+function mixed = <Item>(value: Box<Item>): Integer mutates value => {
+	derived size = value.count + value.items.length
+	value.items.clear()
+	size
+}
+
 export function = () => {
+	mutable box = Box<Handle> { count = 1, items = [Handle { value = 2 }] }
+	console.log(mixed(box)) -- error: MEM003
 	mutable handles = [Handle { value = 1 }]
+	console.log(indirect(handles))                 -- error: MEM003
 	console.log(observe(handles))                  -- error: MEM003
 	console.log(local(() => Handle { value = 2 })) -- error: MEM003
 }

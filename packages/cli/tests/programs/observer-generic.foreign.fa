@@ -28,10 +28,18 @@ function field = <Item>(value: Box<Item>): Integer mutates value => {
 	size
 }
 
+function indirect = <Item>(value: Array<Item>): Integer mutates value => {
+	function length = (): Integer => value.length
+	derived size = length()
+	value.clear()
+	size
+}
+
 export function = () => {
 	mutable integers = [1]
+	mutable others = [2]
 	let handles = [Handle { value = 2 }]
 	mutable box = Box<Handle> { count = 1, items = [Handle { value = 2 }] }
-	console.log(observe(integers), local(() => 1), read(handles), field(box))
+	console.log(observe(integers), local(() => 1), read(handles), field(box), indirect(others))
 }
--- prints: 1 1 1 2
+-- prints: 1 1 1 2 0

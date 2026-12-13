@@ -732,14 +732,25 @@ impl Walker<'_> {
 			(local || copies::is_mutated_param(&walker.a, &walker.s.types, symbol))
 				&& (declared.end <= span.start || declared.start >= span.end)
 		};
-		// Direct calls of local functions borrow their own captures.
-		for &(symbol, through) in self.called_captures.get(&declaration).into_iter().flatten() {
-			if mutable(self, symbol) && self.s.types.is_unique(self.a.symbols.symbol(symbol).ty) {
-				return Some((self.a.symbols.symbol(through).decl_node, symbol));
+		// Local calls borrow their captures but must meet the same
+		// copyability condition as a direct read of an ordinary local.
+		let calls = self
+			.called_captures
+			.get(&declaration)
+			.cloned()
+			.unwrap_or_default();
+		for (symbol, through) in calls {
+			if mutable(self, symbol) {
+				let ty = self.a.symbols.symbol(symbol).ty;
+				let at = self.a.symbols.symbol(through).decl_node;
+				if self.s.types.is_unique(ty) {
+					return Some((at, symbol));
+				}
+				self.note_generic_copy(at, ty);
 			}
 		}
-		let mut pending = vec![value];
-		while let Some(n) = pending.pop() {
+		let mut pending = vec![(value, false)];
+		while let Some((n, field)) = pending.pop() {
 			if let Resolution::Local(symbol) = self.a.resolution(n)
 				&& mutable(self, symbol)
 			{
@@ -747,20 +758,31 @@ impl Walker<'_> {
 				if self.s.types.is_unique(ty) {
 					return Some((n, symbol));
 				}
-				// A generic snapshot needs the same copy condition as
-				// other stores. A state field keeps the object borrowed.
-				if self.s.types.flags(ty).contains(TypeFlags::HAS_PARAM)
-					&& !self.a.reactive_reads.iter().any(|(&read, place)| {
-						let at = self.span(read);
-						at.start >= span.start
-							&& at.end <= span.end
-							&& matches!(place.root, ReactiveRoot::Field { access, .. }
-									if self.root_symbol(access) == Some(symbol))
-					}) {
+				if !field {
 					self.note_generic_copy(n, ty);
 				}
 			}
-			self.tree.nodes[n.index()].for_each_child(|child| pending.push(NodeId::new(child)));
+			// A state field borrows its owner. Only its target, not an
+			// index expression or another read of the owner, is exempt.
+			let borrowed = field
+				|| self
+					.a
+					.reactive_reads
+					.get(&n)
+					.is_some_and(|place| matches!(place.root, ReactiveRoot::Field { .. }));
+			let target = match self.view(n) {
+				View::Access { target, .. }
+				| View::OptionalAccess { target, .. }
+				| View::Index { target, .. }
+				| View::Group(target)
+					if borrowed =>
+				{
+					Some(target.index())
+				}
+				_ => None,
+			};
+			self.tree.nodes[n.index()]
+				.for_each_child(|child| pending.push((NodeId::new(child), target == Some(child))));
 		}
 		None
 	}

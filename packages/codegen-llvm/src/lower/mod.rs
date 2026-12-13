@@ -2153,8 +2153,9 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 		let first = u32::from(lambda)
 			+ u32::from(function.return_slot)
 			+ 2 * u32::from(function.return_collection);
-		let (received, mut index) =
+		let (received, unnamed) =
 			self.receive_arguments(value, &info, &params, &by_pointer, first)?;
+		let mut index = unnamed + (params.len() - info.params.len()) as u32;
 		for (position, (param, (repr, has_default))) in info.params.iter().zip(params).enumerate() {
 			let index = received[position].index;
 			if by_pointer[position] {
@@ -2323,7 +2324,7 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 					&& self.reads_only(&function, at)
 			})
 			.collect();
-		self.initial_suspend(&function, &read)?;
+		self.initial_suspend(&function, &read, unnamed)?;
 		// the fields of `self` never written after construction (`frozen.rs`)
 		let frozen = (
 			std::mem::take(&mut self.frozen_reads),

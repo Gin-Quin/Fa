@@ -1,0 +1,15 @@
+-- asynchronous: false
+-- In blocking mode even a detached call finishes before its starter resumes.
+type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+async function print = (resource: Resource): Void => {
+	await Task.yield()
+	console.log("value", resource.value)
+}
+function run = (callback: async (Resource) => Void): Void => {
+	start callback(Resource { value = 10 })
+	console.log("end")
+}
+run(print)
+-- prints: value 10
+-- prints: drop 10
+-- prints: end

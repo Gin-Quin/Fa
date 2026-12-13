@@ -980,9 +980,10 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		&mut self,
 		function: &Function<'ctx>,
 		read: &[bool],
+		unnamed: u32,
 	) -> Result<(), Error> {
 		let Some(coroutine) = self.coroutine() else {
-			return Ok(());
+			return self.unnamed_parameters(function, unnamed, None);
 		};
 		let (params, by_pointer) = (&function.info.params, &function.by_pointer);
 		let owns = self.mode_has(coroutine.mode, MODE_OWNS)?;
@@ -1092,6 +1093,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				self.own_flagged(slot, flag.pointer);
 			}
 		}
+		self.unnamed_parameters(function, unnamed, Some(flag.pointer))?;
 		self.lazy_suspend(coroutine.mode, |_| Ok(()))
 	}
 
@@ -1120,53 +1122,86 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		Ok((Slot { pointer, ..source }, snapshot))
 	}
 
-	/// An unnamed parameter is normally borrowed, unless it consumes
-	/// a task or the caller detached the call.
-	pub(super) fn unnamed_parameter(
-		&mut self,
-		given: BasicValueEnum<'ctx>,
-		repr: Repr,
-		by_pointer: bool,
-		consumed: bool,
+	/// Unnamed trailing arguments drop first, in reverse order, for
+	/// consumed tasks and for values their detached call owns.
+	fn unnamed_parameters(
+		&self,
+		function: &Function<'ctx>,
+		index: u32,
+		owns: Option<PointerValue<'ctx>>,
 	) -> Result<(), Error> {
-		if !consumed && !self.in_coroutine() {
-			return Ok(());
+		let unnamed = function.info.params.len()..function.params.len();
+		for (position, index) in unnamed.zip(index..) {
+			let repr = function.params[position].0;
+			let consumed = self.types().owns_parameter(function.info.ty, position);
+			if !self.needs_drop(repr) || (!consumed && owns.is_none()) {
+				continue;
+			}
+			let given = function
+				.value
+				.get_nth_param(index)
+				.expect("an unnamed parameter");
+			let slot = self.alloca(repr, "unnamed_parameter")?;
+			let raw = if function.by_pointer[position] {
+				self.builder
+					.build_load(self.llvm_type(repr), given.into_pointer_value(), "")?
+			} else {
+				given
+			};
+			self.builder.build_store(slot.pointer, raw)?;
+			if consumed {
+				self.cleanups.borrow_mut().push(Cleanup::Local(slot));
+			} else if let Some(flag) = owns {
+				self.own_flagged(slot, flag);
+			}
 		}
-		let slot = self.alloca(repr, "unnamed_parameter")?;
-		let raw = if by_pointer {
-			self.builder
-				.build_load(self.llvm_type(repr), given.into_pointer_value(), "")?
-		} else {
-			given
-		};
-		self.builder.build_store(slot.pointer, raw)?;
-		if consumed {
-			self.cleanups.borrow_mut().push(Cleanup::Local(slot));
-		} else if let Some(coroutine) = self.coroutine() {
+		Ok(())
+	}
+
+	fn own_adapter_parameter(&self, slot: Slot<'ctx>, mode: IntValue<'ctx>) -> Result<(), Error> {
+		if self.needs_drop(slot.repr) {
 			let flag = self.alloca(Repr::Bool, "owns_parameter")?;
 			self.builder
-				.build_store(flag.pointer, self.mode_has(coroutine.mode, MODE_OWNS)?)?;
+				.build_store(flag.pointer, self.mode_has(mode, MODE_OWNS)?)?;
 			self.own_flagged(slot, flag.pointer);
 		}
 		Ok(())
 	}
 
-	/// A parameter an adapter's task only reads: its own copy when its
-	/// started call lent a view (`MODE_VIEWS`), as `initial_suspend` makes.
-	pub(crate) fn adapter_parameter(&mut self, source: Slot<'ctx>) -> Result<Slot<'ctx>, Error> {
+	/// An adapter snapshots a detached argument, or a read-only view
+	/// lent to a kept task, just as a function does in `initial_suspend`.
+	pub(crate) fn adapter_parameter(
+		&mut self,
+		source: Slot<'ctx>,
+		read: bool,
+	) -> Result<Slot<'ctx>, Error> {
 		let mode = self.coroutine().expect("an adapter's task").mode;
-		let views = self.mode_has(mode, MODE_VIEWS)?;
-		Ok(self.snapshot_parameter(source, views)?.0)
+		let bits = if read {
+			MODE_OWNS | MODE_VIEWS
+		} else {
+			MODE_OWNS
+		};
+		let (parameter, snapshot) = self.snapshot_parameter(source, self.mode_has(mode, bits)?)?;
+		self.own_adapter_parameter(snapshot, mode)?;
+		Ok(parameter)
 	}
 
-	/// A union's box an adapter's task is given: its own block when started
-	/// (`own_block`; a variadic call through a value isn't lowered).
-	pub(crate) fn adapter_block(&mut self, value: Val<'ctx>) -> Result<Val<'ctx>, Error> {
+	/// A detached adapter owns the argument. A kept task needs only
+	/// the block of a borrowed union box.
+	pub(crate) fn adapter_value(
+		&mut self,
+		value: Val<'ctx>,
+		read: bool,
+	) -> Result<Val<'ctx>, Error> {
 		let mode = self.coroutine().expect("an adapter's task").mode;
-		let slot = self.alloca(value.repr, "given_block")?;
-		(self.builder).build_store(slot.pointer, value.value.expect("a value"))?;
-		let started = self.mode_has(mode, MODE_STARTED)?;
-		self.own_block(slot, started)?;
+		let slot = self.alloca(value.repr, "given_value")?;
+		self.builder
+			.build_store(slot.pointer, value.value.expect("a value"))?;
+		self.own_adapter_parameter(slot, mode)?;
+		if read && holds_block(false, value.repr) {
+			let started = self.mode_has(mode, MODE_STARTED)?;
+			self.own_block(slot, started)?;
+		}
 		self.load(slot)
 	}
 
@@ -1244,7 +1279,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		}
 		let slot = self.alloca(Repr::Function(from), "converted")?;
 		self.builder.build_store(slot.pointer, closure)?;
-		self.started_copy(slot, MODE_STARTED)?;
+		self.started_copy(slot, MODE_STARTED | MODE_OWNS)?;
 		Ok(self
 			.builder
 			.build_load(self.closure_type(), slot.pointer, "")?)
@@ -2539,8 +2574,37 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	}
 
 	/// The mode of a call started lazily: `MODE_VIEWS` when it lent a view.
-	fn started_mode(&mut self, node: NodeId) -> u64 {
+	fn started_mode(&mut self, node: NodeId, detached: bool) -> u64 {
+		if detached {
+			return MODE_LAZY | MODE_OWNS;
+		}
 		MODE_LAZY | MODE_STARTED | (MODE_VIEWS * u64::from(self.tasks.views.remove(&node)))
+	}
+
+	fn spawn_task(&self, frame: PointerValue<'ctx>, detached: bool) -> Result<(), Error> {
+		let detached = self
+			.context
+			.i32_type()
+			.const_int(u64::from(detached), false);
+		self.call_runtime("fa_task_spawn", &[frame.into(), detached.into()])?;
+		Ok(())
+	}
+
+	// Run at once, a detached call borrowed the arguments its task would own.
+	fn finish_detached(
+		&self,
+		raw: Option<BasicValueEnum<'ctx>>,
+		ret: Repr,
+		throws: bool,
+		owned: &[Val<'ctx>],
+	) -> Result<(), Error> {
+		if let Some(raw) = raw {
+			self.drop_raw(raw, ret, throws)?;
+		}
+		for value in owned.iter().rev() {
+			self.emit_drop(*value)?;
+		}
+		Ok(())
 	}
 
 	/// Whether the call `node` is started detached: its task owns its
@@ -2598,14 +2662,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 						raw
 					};
 					if detached {
-						if let Some(raw) = raw {
-							this.drop_raw(raw, ret, throws)?;
-						}
-						// run at once, it borrowed the arguments its task would own
-						// (dropped as a statement drops its temporaries)
-						for value in owned.iter().rev() {
-							this.emit_drop(*value)?;
-						}
+						this.finish_detached(raw, ret, throws, owned)?;
 						return Ok(None);
 					}
 					Ok(Some(this.finished_block(raw, ret, throws)?))
@@ -2615,18 +2672,12 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					// awaited at once (A15), it reads its starter's boxes
 					let mode = if immediate {
 						0
-					} else if detached {
-						MODE_LAZY | MODE_OWNS
 					} else {
-						this.started_mode(node)
+						this.started_mode(node, detached)
 					};
 					let frame = this.call_async(instance, arguments, mode)?;
 					if !immediate {
-						let detached = this
-							.context
-							.i32_type()
-							.const_int(u64::from(detached), false);
-						this.call_runtime("fa_task_spawn", &[frame.into(), detached.into()])?;
+						this.spawn_task(frame, detached)?;
 					}
 					Ok((!detached).then_some(frame))
 				};
@@ -4575,7 +4626,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 
 	/// A call through a value of an `async` function type in an asynchronous
 	/// program: awaited in an async instance, the async entry runs and the
-	/// caller waits for its frame; started (a kept task), its frame is the
+	/// caller waits for its frame; started, its frame is the
 	/// task. Otherwise, and for a value without async entry, the synchronous
 	/// entry is called (`None`: the caller does it, its mode kept).
 	#[allow(clippy::too_many_arguments)]
@@ -4610,10 +4661,12 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			.build_extract_value(pair, 0, "")?
 			.into_pointer_value();
 		let environment = self.builder.build_extract_value(pair, 1, "")?;
+		let detached = self.is_detached_start(node);
+		let mut owned = Vec::new();
 		let mut lowered: Vec<BasicMetadataValueEnum<'ctx>> = vec![environment.into()];
 		for (position, (repr, argument)) in params.iter().zip(arguments).enumerate() {
 			let at = nodes.get(position).copied().unwrap_or(node);
-			if self.borrows_parameter(*repr) {
+			if !detached && self.borrows_parameter(*repr) {
 				let pointer = match places.get(position).copied().flatten() {
 					Some(pointer) => pointer,
 					None => {
@@ -4627,9 +4680,20 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				lowered.push(pointer.into());
 				continue;
 			}
-			let argument = self.function_value_argument(ty, position, *argument, *repr, at)?;
-			self.lend_converted(node, argument);
-			lowered.push(argument.value.expect("an argument").into());
+			let argument =
+				self.function_value_argument(ty, position, *argument, *repr, at, detached)?;
+			if detached && !self.types().owns_parameter(ty, position) {
+				let value = self.take(argument, None)?;
+				owned.push(value);
+				lowered.push(if self.borrows_parameter(*repr) {
+					self.given_place(value)?.into()
+				} else {
+					value.value.expect("an argument").into()
+				});
+			} else {
+				self.lend_converted(node, argument);
+				lowered.push(argument.value.expect("an argument").into());
+			}
 		}
 		let mode = self.tasks.call_modes.remove(&node);
 		let pointer = self.pointer_type();
@@ -4695,7 +4759,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				Ok(Some(self.call_result(raw, ret, throws)?))
 			}
 			Some(CallMode::Start {
-				detached: false,
+				detached,
 				task,
 				immediate,
 			}) => {
@@ -4718,7 +4782,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				let mode = if immediate {
 					MODE_TASK
 				} else {
-					self.started_mode(node)
+					self.started_mode(node, detached)
 				};
 				arguments.push(self.context.i32_type().const_int(mode, false).into());
 				let call = self
@@ -4731,8 +4795,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					.expect("a frame")
 					.into_pointer_value();
 				if !immediate {
-					let kept = self.context.i32_type().const_zero();
-					self.call_runtime("fa_task_spawn", &[frame.into(), kept.into()])?;
+					self.spawn_task(frame, detached)?;
 				}
 				self.builder.build_store(slot, frame)?;
 				self.builder.build_unconditional_branch(merged)?;
@@ -4741,7 +4804,14 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					.builder
 					.build_indirect_call(sync_type, entry, &lowered, "")?;
 				call.set_call_convention(FAST_CALLING_CONVENTION);
-				let block = self.finished_block(call.try_as_basic_value().basic(), ret, throws)?;
+				let raw = call.try_as_basic_value().basic();
+				if detached {
+					self.finish_detached(raw, ret, throws, &owned)?;
+					self.builder.build_unconditional_branch(merged)?;
+					self.builder.position_at_end(merged);
+					return Ok(Some(Val::void()));
+				}
+				let block = self.finished_block(raw, ret, throws)?;
 				self.builder.build_store(slot, block)?;
 				self.builder.build_unconditional_branch(merged)?;
 				self.builder.position_at_end(merged);

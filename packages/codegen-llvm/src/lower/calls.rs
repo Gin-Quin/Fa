@@ -147,7 +147,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				// even when the call itself never suspends.
 				let hands_back = matches!(self.types().kind(ty),
 					fa_analyzer::types::TypeKind::Function(sig) if self.may_hand_back_task(sig));
-				let signature = if self.is_started_call(node) || hands_back {
+				let detached = self.is_detached_start(node);
+				let signature = if !detached && (self.is_started_call(node) || hands_back) {
 					let borrow = if hands_back {
 						ResultBorrow::Modifies
 					} else {
@@ -173,13 +174,13 @@ impl<'ctx> Lowering<'_, 'ctx> {
 						Argument::Variadic(values) => {
 							let repr = self.value_signature(ty, node)?.0[position];
 							let items = changed.contains(&position).then_some(&mut write_backs);
-							let owned = info.owns(position);
+							let owned = detached || info.owns(position);
 							let Some(array) =
 								self.variadic_array(repr, values, node, owned, items)?
 							else {
 								return Ok(Val::never());
 							};
-							arguments.push(array);
+							arguments.push(if detached { self.fresh(array) } else { array });
 							places.push(None);
 							continue;
 						}
@@ -199,7 +200,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 						));
 						continue;
 					}
-					if changed.contains(&position) && self.is_place(*argument) {
+					if !detached && changed.contains(&position) && self.is_place(*argument) {
 						let repr = self.value_signature(ty, node)?.0[position];
 						let boxed = matches!(repr, Repr::Union | Repr::Optional(Scalar::Union));
 						if boxed || self.signature_borrows(ty, position, repr) {
@@ -243,17 +244,22 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					if value.repr == Repr::Never {
 						return Ok(value);
 					}
-					// a task moves into the callee that owns it
-					let value = match info.owns(position) {
-						true => self.give_task(value, *argument, true)?,
-						false => value,
-					};
 					arguments.push(value);
 					places.push(None);
 				}
 				for (position, owner) in owners {
-					let value = self.expr(owner)?;
-					arguments[position] = self.give_task(value, owner, true)?;
+					arguments[position] = self.expr(owner)?;
+				}
+				// Bind only after evaluation: if a later argument fails, the
+				// statement still owns earlier temporaries, including tasks.
+				for (position, value) in arguments.iter_mut().enumerate() {
+					if let Argument::Given(argument) = info.arguments[position] {
+						if info.owns(position) {
+							*value = self.give_task(*value, argument, true)?;
+						} else if detached {
+							*value = self.own(*value, Some(argument))?;
+						}
+					}
 				}
 				let catches = self
 					.analysis
@@ -949,7 +955,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 
 	/// The slot of a value given by pointer to a detached task, which moves
 	/// it out before its first suspend (`initial_suspend`).
-	fn given_place(&self, value: Val<'ctx>) -> Result<PointerValue<'ctx>, Error> {
+	pub(super) fn given_place(&self, value: Val<'ctx>) -> Result<PointerValue<'ctx>, Error> {
 		let slot = self.alloca(value.repr, "given")?;
 		self.builder
 			.build_store(slot.pointer, value.value.expect("a value"))?;

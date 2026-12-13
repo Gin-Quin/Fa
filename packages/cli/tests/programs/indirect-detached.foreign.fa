@@ -1,0 +1,80 @@
+-- Detached calls through values bind arguments now and run on their own turn.
+type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+type Failed = Errors { No }
+function make = (value: Integer): Resource throws Failed => {
+	console.log("make", value)
+	if value == 0 { throw Failed.No }
+	Resource { value }
+}
+async function compute = (): Integer => {
+	await Task.yield()
+	43
+}
+async function waits = (before: Resource, task: Task<Integer>, after: Resource): Void => {
+	let value = await task catch _ => 0
+	console.log("waits", before.value, value, after.value)
+}
+function launch = (value: Integer): Void throws Failed => {
+	let waiter = waits
+	start waiter(try make(42), start compute(), try make(value))
+	console.log("launched")
+}
+launch(0) catch _ => console.log("failed")
+launch(44) catch _ => console.log("failed")
+for _ in 0..4 { await Task.yield() }
+
+type Callback = async (items: Array<String>) => Void mutates items
+async function through = (callback: Callback): Void => {
+	mutable names = ["a"]
+	start callback(copy names)
+	console.log("started {names.length}")
+}
+function capture = (label: String): Callback => async (items) => {
+	await Task.yield()
+	items.push("b")
+	console.log("{label} {items.length}")
+}
+await through(capture("pushed"))
+await Task.yield()
+await Task.yield()
+
+-- A plain function converted to an async callback needs a turn too.
+type Reader = (Resource, String | Integer) => Void
+function reader = (label: String): Reader =>
+	(resource, value) => console.log("{label}", resource.value, value)
+async function adapted = (callback: async (Resource, String | Integer) => Void): Void => {
+	start callback(Resource { value = 5 }, "message{[1, 2].length}")
+	console.log("adapted")
+}
+await adapted(reader("captured{[3, 4].length}"))
+await Task.yield()
+
+-- The second argument is unnamed, and the task owns it.
+async function short = (callback: async (Resource, Resource) => Void): Void => {
+	start callback(Resource { value = 6 }, Resource { value = 7 })
+	console.log("short")
+}
+await short(async (resource) => console.log(resource.value))
+await Task.yield()
+console.log("end")
+
+-- prints: make 42
+-- prints: make 0
+-- prints: drop 42
+-- prints: failed
+-- prints: make 42
+-- prints: make 44
+-- prints: launched
+-- prints: waits 42 43 44
+-- prints: drop 44
+-- prints: drop 42
+-- prints: started 1
+-- prints: pushed 2
+-- prints: adapted
+-- prints: captured2 5 message2
+-- prints: drop 5
+-- prints: short
+-- prints: 6
+-- prints: drop 7
+-- prints: drop 6
+-- prints: end

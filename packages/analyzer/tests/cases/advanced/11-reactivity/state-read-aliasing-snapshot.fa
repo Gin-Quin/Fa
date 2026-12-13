@@ -1,0 +1,18 @@
+type View = { label: String | Integer }
+export function = () => {
+	mutable names = ["first", "second"]
+	derived view = View { label = "{names.length} names of a long enough label" }
+	function consume = (name: String) => {
+		names.clear()
+		console.log(name)
+	}
+	when view.label is {
+		String as text => {
+			consume(text)
+			console.log(text)
+		}
+		Integer => {}
+	}
+}
+-- prints: 2 names of a long enough label
+-- prints: 2 names of a long enough label

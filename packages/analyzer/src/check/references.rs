@@ -514,9 +514,16 @@ impl Walker<'_> {
 	pub(super) fn is_loaded(&self, ty: TypeId) -> bool {
 		match self.s.types.kind(ty) {
 			TypeKind::Union(list) => {
+				// Different kinds or widths keep a boxed tag and payload.
 				let members = self.s.types.list_items(list);
-				members.iter().all(|&member| {
-					!matches!(self.s.types.kind(member), TypeKind::None) && self.is_loaded(member)
+				let first = members.first().and_then(|&ty| self.s.types.as_int(ty));
+				first.is_some_and(|first| {
+					members.iter().all(|&member| {
+						self.s
+							.types
+							.as_int(member)
+							.is_some_and(|item| item.storage == first.storage)
+					})
 				})
 			}
 			TypeKind::Object(_) => self.s.types.fields_of(ty).is_empty(),
@@ -3054,12 +3061,12 @@ impl Walker<'_> {
 				|| precise
 					&& designated_places.iter().any(|&designated| {
 						let ty = self.a.symbols.symbol(symbol).ty;
-						if let Some(inputs) = self.derived_inputs(designated, ty) {
-							return inputs.iter().any(|&input| {
-								self.symbol_places(input)
-									.into_iter()
-									.any(|source| self.may_overlap(source, place))
-							});
+						if self
+							.derived_inputs(designated, ty)
+							.into_iter()
+							.any(|source| self.may_overlap(source, place))
+						{
+							return true;
 						}
 						if invalidates {
 							self.may_be_at_or_below(designated, place)

@@ -22,3 +22,25 @@ export function = () => {
 		Integer => {}
 	}
 }
+type Choice = { label: Integer | Boolean }
+state count = 40
+derived choice = Choice { label = count }
+function consume = (label: Integer | Boolean) mutates count => {
+	count = 0
+	console.log(choice.label, label)
+}
+function testChoice = () mutates count => {
+	consume(choice.label) -- error: REF013
+}
+type Counter = { state value: Integer }
+function clearCounter = () => {
+	mutable counter = Counter { value = 2 }
+	derived result = View { label = "{counter.value} names", text = "other" }
+	when result.label is {
+		String as text => {
+			counter.value = 0
+			console.log(text) -- error: REF001
+		}
+		Integer => {}
+	}
+}

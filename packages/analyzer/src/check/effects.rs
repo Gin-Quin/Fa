@@ -22,6 +22,7 @@
 use std::sync::Arc;
 
 use ethnum::I256;
+use smallvec::SmallVec;
 
 use crate::analysis::{Argument, Callee};
 use crate::builtins::effects::BuiltinEffect;
@@ -37,7 +38,9 @@ use crate::ids::{EffectSetId, NodeId, PathId, PlaceId, SymbolId, TypeId};
 use crate::symbols::{DeclState, Resolution, ScopeKind, SymbolKind};
 use crate::syntax::{self, ArithOp, View};
 use crate::types::relate::Mode;
-use crate::types::{CollKind, ConstValue, Ownership, PathRoot, PathStep, TypeFlags, TypeKind};
+use crate::types::{
+	CollKind, ConstValue, FieldFlags, Ownership, PathRoot, PathStep, TypeFlags, TypeKind,
+};
 
 /// A captured place changed by a function literal, recorded where it is
 /// created (`BodyCx::value_changes`).
@@ -2710,23 +2713,40 @@ impl Walker<'_> {
 
 	/// A borrowed part of a `derived` value depends on every input to its
 	/// cached result. A loaded scalar keeps no borrow.
-	pub(super) fn derived_inputs(&mut self, place: PlaceId, ty: TypeId) -> Option<Arc<[SymbolId]>> {
-		let root = self.a.symbols.symbol(self.place_symbol(place)?);
-		if root.kind != SymbolKind::Derived || self.is_loaded(ty) {
-			return None;
+	pub(super) fn derived_inputs(&mut self, place: PlaceId, ty: TypeId) -> SmallVec<[PlaceId; 2]> {
+		let mut inputs = SmallVec::new();
+		if let Some(symbol) = self.place_symbol(place)
+			&& let root = self.a.symbols.symbol(symbol)
+			&& root.kind == SymbolKind::Derived
+			&& !self.is_loaded(ty)
+			&& let Some(read) = self.module_values_used(root.decl_node)
+		{
+			for &source in read.iter() {
+				// Ordinary mutable locals are copied at declaration. An object
+				// with reactive fields can still supply a live source.
+				let data = self.a.symbols.symbol(source);
+				let types = &self.s.types;
+				if data.kind == SymbolKind::Mutable
+					&& !types.holds(data.ty, TypeFlags::empty(), &mut |part| {
+						types.fields_of(part).iter().any(|field| {
+							field
+								.flags
+								.intersects(FieldFlags::REACTIVE | FieldFlags::RELATION)
+						})
+					}) {
+					continue;
+				}
+				inputs.extend(self.symbol_places(source));
+			}
 		}
-		self.module_values_used(root.decl_node)
+		inputs
 	}
 
 	/// An argument designates its places and the inputs it borrows.
 	fn argument_places(&mut self, argument: NodeId) -> Vec<PlaceId> {
 		let mut places = self.places_of(argument);
 		for index in 0..places.len() {
-			if let Some(read) = self.derived_inputs(places[index], self.type_of(argument)) {
-				for &value in read.iter() {
-					places.extend(self.symbol_places(value));
-				}
-			}
+			places.extend(self.derived_inputs(places[index], self.type_of(argument)));
 		}
 		places
 	}

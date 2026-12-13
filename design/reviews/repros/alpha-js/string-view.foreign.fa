@@ -1,0 +1,12 @@
+type Label = { text: String }
+type Labeled = {
+	text: String
+	function destroy = (self) => console.log("drop", self.text)
+}
+function makeLabel = (label: String): Labeled => Labeled { text = label + "!" }
+function show = (): Void requires item: Label => console.log("plain", item.text)
+do {
+	provide Label = makeLabel("A long dynamic string for this check")
+	show()
+}
+console.log("end")

@@ -218,10 +218,10 @@ pub fn element_view(
 /// dropped at the end of its statement unless an owner takes it), rather
 /// than borrowed from a place: a literal; a kept `start`; a call of a function of the
 /// program not returning a reference; a built-in that makes or hands over its
-/// result (`pop`, `take`, a channel's `tryReceive`, `reduce`, a collection's
+/// result (a task join, `pop`, `take`, a channel's `tryReceive`, `reduce`, a collection's
 /// `map`, an iterator's `toArray` and `find`); an awaited value (but a call
-/// returning a reference); a group or a
-/// `try` of a temporary; a conditional, a block or a loop each of whose
+/// returning a reference); a field, group or `try` of a temporary;
+/// a conditional, a block or a loop each of whose
 /// results is one (a branch that leaves has none).
 pub fn is_temporary(
 	tree: &TypedSyntaxTree,
@@ -238,6 +238,12 @@ pub fn is_temporary(
 			&& results.all(|input| is_temporary(tree, analysis, types, input));
 	}
 	match syntax::view(tree, n) {
+		View::Access { target, members } => {
+			is_temporary(tree, analysis, types, target)
+				&& members
+					.iter()
+					.all(|member| matches!(analysis.resolution(member), Resolution::Field(..)))
+		}
 		View::Await(inner) => !matches!(syntax::view(tree, Analysis::ungroup(tree, inner)),
 			View::Call { callee, .. } if returns_reference(analysis, types, callee)),
 		View::Call { callee, .. } => match analysis.call(n).map(|call| call.callee) {
@@ -246,6 +252,7 @@ pub fn is_temporary(
 				path.ends_with("#pop")
 					|| path.ends_with("#take")
 					|| path == "Channel#tryReceive"
+					|| matches!(path, "Task.all" | "Task.any" | "Task.settled")
 					|| path.ends_with("#reduce")
 					|| (path.ends_with("#map") && path != "Iterator#map")
 					|| matches!(path, "Iterator#toArray" | "Iterator#find")
@@ -256,7 +263,8 @@ pub fn is_temporary(
 		View::TypedObject { .. }
 		| View::Object { .. }
 		| View::Tuple { .. }
-		| View::Array { .. } => true,
+		| View::Array { .. }
+		| View::None => true,
 		View::Start(_) => !analysis.starts.get(&n).is_some_and(|start| start.detached),
 		_ => false,
 	}
@@ -717,6 +725,8 @@ mod tests {
 		let prelude = "type Item = { value: Integer }\nfunction make = (value: Integer): Item => Item { value }\nlet items = [make(1)]\nfunction first = (items: Array<Item>): Item in items throws IndexError => try items[0]\nlet pick: async (items: Array<Item>) => Item in items throws IndexError = first\nlet task = start make(9)\nmutable channel = std.concurrency.Channel<Item> { capacity = 1 }\n";
 		for (value, temporary) in [
 			("make(2)", true),
+			("make(2).value", true),
+			("(try first(items)).value", false),
 			("Item { value = 3 }", true),
 			("[make(4)]", true),
 			("(make(5))", true),
@@ -729,7 +739,13 @@ mod tests {
 				false,
 			),
 			("items.get(0) ?? make(8)", false),
+			("if items.length > 0 { make(8) } else { none }", true),
+			("if items.length > 0 { items } else { none }", false),
 			("await task", true),
+			("Task.all([task])", true),
+			("Task.any([task])", true),
+			("Task.settled([task])", true),
+			("task", false),
 			("channel.tryReceive()", true),
 			("try await pick(items)", false),
 			("try await (pick(items))", false),

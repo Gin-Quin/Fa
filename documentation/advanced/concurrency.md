@@ -299,7 +299,7 @@ A loop of a function that isn't `async`, and every loop of a blocking call, neve
 
 ### Awaiting several tasks
 
-The `Task` type provides combinators. They are plain functions that take tasks and return a new `Task`, which is awaited like any other:
+The `Task` type provides combinators. They are plain functions that take tasks and return a new `Task`, which is awaited like any other. Discarding that result at the end of a statement cancels the tasks it still owns.
 
 ```fa
 let responses = try await Task.all(tasks)   -- every result, or the first error
@@ -813,7 +813,7 @@ In blocking mode, `await f()` calls the blocking entry and `start f()` immediate
 
 ### Tasks
 
-Bind written arguments and omitted defaults when creating a task. If binding fails, release earlier owned inputs. Only the body waits for its turn. A kept task owns its frame. A detached task belongs to the executor, which waits for detached tasks before exit. `Task.all`, `Task.any` and `Task.settled` take ownership of their input tasks and register for completion.
+Bind written arguments and omitted defaults when creating a task. If binding fails, release earlier owned inputs. Only the body waits for its turn. A kept task owns its frame. A detached task belongs to the executor, which waits for detached tasks before exit. `Task.all`, `Task.any` and `Task.settled` take ownership of their input tasks and register for completion. Their result is a temporary until an owner takes it. A discarded join runs the ordinary task cleanup at statement end.
 
 **Borrows.** Track the places a kept task reads and changes at its creation. Check them when the task leaves a scope through a result, return or store (`CONC018`). A loaded scalar is copied into the frame. A spread borrows from its source and a field or item from its base. A computed temporary cannot support a longer-lived borrow. Stores through references, shared handles or unnamed guards can escape the function.
 

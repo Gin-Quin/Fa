@@ -457,19 +457,18 @@ impl Generator<'_> {
 		js::call(helper, &[compute.text])
 	}
 
-	/// Whether statement `n` creates a `watch` block that must be disposed
-	/// at the end of its block: a `watch` statement or a subscription,
-	/// outside of the top level of the module.
+	/// Whether statement `n` may need cleanup at the end of its block.
 	pub(crate) fn scoped_watch(&self, n: NodeId) -> bool {
-		// a resource of foreign code: destroyed at the end of its block,
-		// at the top level too (the end of the program)
-		if self.owned_resource(n).is_some() {
+		// Owned resources and provided temporaries can need cleanup even
+		// at the top level (the end of the program).
+		let statement = self.view(n);
+		if self.owned_resource(n).is_some() || matches!(statement, View::Provide { .. }) {
 			return true;
 		}
 		if self.top_statements.contains(&n) {
 			return false;
 		}
-		match self.view(n) {
+		match statement {
 			View::Watch(_) => true,
 			View::Declaration {
 				value: Some(value), ..
@@ -625,7 +624,13 @@ impl Generator<'_> {
 		last: bool,
 		dest: &Dest,
 	) -> Option<String> {
+		let mut provided = None;
 		let node = match self.view(n) {
+			View::Provide { value, .. } => {
+				self.guarded(|g| g.statement(n));
+				provided = Some(self.temporary_resource_drop(value)?);
+				self.provided.get(&n)?.clone()?
+			}
 			View::Watch(_) => {
 				let value = self.watch_expr(n);
 				let name = self.scopes.declare("$watch");
@@ -639,7 +644,9 @@ impl Generator<'_> {
 		};
 		// a value holding a resource: dropped unless it moved out (resources.rs)
 		let resource = self.owned_resource(n);
-		let drop = if let Some(symbol) = resource {
+		let drop = if let Some(drop) = &provided {
+			format!("{drop}({node});")
+		} else if let Some(symbol) = resource {
 			self.own_resource(symbol)?
 		} else if self.holds_guard(n) {
 			format!("{}({node});", self.helper("faUnlock"))
@@ -653,7 +660,7 @@ impl Generator<'_> {
 			format!("{}({node});", self.helper("faDispose"))
 		};
 		if last {
-			if resource.is_some() || *dest == Dest::Discard {
+			if resource.is_some() || provided.is_some() || *dest == Dest::Discard {
 				self.out.line(drop);
 			}
 			return None;

@@ -65,11 +65,33 @@ No crate depends on a backend except `fa` and the benchmarks. The analyzer does 
 - Every crate has unit tests; the toolchain has end-to-end tests: a directory of Fa programs with their expected output (or expected diagnostics), run through `fa check`, Bun, Node, the web sandbox and the native backend, and compared.
 - Every ```fa block of the documentation must parse; the ones that are complete programs must also check.
 
+### Tests by component
+
+Run these from the repository root after [setting up the test tools](../README.md#testing-the-compiler). For tests that regenerate expected results, review the diff before committing.
+
+| What changed | Focused check |
+| --- | --- |
+| Syntax or recovery | `cargo test -p fa-parser` (see the [parser guide](../packages/parser/README.md#tests)) |
+| Diagnostics and inferred types | `cargo test -p fa-analyzer --test cases` compares [case annotations](../packages/analyzer/tests/cases.rs) with the analysis. |
+| Raw analyzer interfaces, deprecation marks or engine roots | Run `cargo test -p fa-analyzer --test boundary -- --ignored` before landing. [Boundary tests](../packages/analyzer/tests/boundary.rs) detect unmarked access and stale marks. `TRYBUILD=overwrite` replaces expected diagnostics. |
+| Formatting | `cargo test -p fa-formatter --test corpus -- --nocapture` checks tree preservation, idempotence and comments. |
+| JavaScript output | `cargo test -p fa-codegen-js --test main golden::` compares generated code with snapshots. `FA_UPDATE_GOLDEN=1` rewrites them. |
+| JavaScript runtime | `bun test packages/codegen-js/runtime` and `cargo test -p fa-codegen-js --test main helpers_run_alone::` |
+| Packages and workspaces | `cargo test -p fa --test packages` covers multi-file programs. `cargo test -p fa --test workspaces` exercises offline dependency resolution, hot reload and watch mode with Git and Bun. |
+| Native execution | `cargo test -p fa --test jit` compares JIT and linked execution. `FA_JIT_TRACE=1` reports the path taken by `fa run` or `fa test` with `--target=native`. |
+| C library exports | `cargo test -p fa --test c_library` and `cargo test -p fa-codegen-llvm --test main c_library::` cover API diagnostics, headers, linking and loading. |
+| LLVM code generation | `cargo test -p fa-codegen-llvm --test main --test programs --test both_levels` includes [annotated programs](../packages/codegen-llvm/tests/programs.rs) and selected regressions at O0 and O3 with leak checks. Use `FA_PROGRAMS` to filter program paths. |
+| Reproductions linked from [todo.md](todo.md) | `cargo test -p fa --test cited_reproductions` checks that cited programs pass `fa check` or report the code declared in their first line with `-- refused: <code>`. |
+
+Additional checks outside the regular suite depend on the change.
+
+- For changes intended to preserve LLVM IR, run [`scripts/ir-oracle.sh`](../scripts/ir-oracle.sh) with a different empty output directory on each revision. Run `scripts/ir-oracle.sh --compare <before> <after>` to locate the first differing function per file.
+- For new or edited fixtures that call `sleep`, run [`scripts/stall-fixtures.sh 1% 10 <filter>`](../scripts/stall-fixtures.sh) to detect output that depends on timing. Set `FA_STALL_TARGET=native` for native execution.
+- For C runtime or native cleanup changes, run [`scripts/valgrind-fixtures.sh [-O0|-O3] [filter]`](../scripts/valgrind-fixtures.sh) on affected fixtures. The script enables leak checks so Valgrind sees individual allocations. Inspect the verdicts under `target/tmp/valgrind-fixtures/` for programs that did not build.
+
 ### JavaScript program tests
 
 `cargo test -p fa --test programs` exercises the CLI fixtures, runnable analyzer cases and LLVM async fixtures. Bun uses `fa run`; Node and web build into isolated temporary directories and execute `main.js`. Cargo builds `fa` once. All three targets share annotation parsing, stdout/exit/stderr comparisons, argument forwarding, `FA_PROGRAMS` filtering and `FA_VERBOSE` logging. Three bounded workers run across all targets; simultaneous executions of the same filesystem fixture are serialized because some write fixed external paths; builds and runs have process-group timeouts, and Linux monitors each child's resident memory (512 MiB).
-
-The generated string/Bytes differential test runs a fixed seeded quick sample in the regular suite, using three parallel workers. Its independent JavaScript/Python oracle checks compile-time values and all runtime targets (LLVM O0 in the quick tier, O0/O3 in the full tier, with leak checks). Run `FA_STRINGS_DIFFERENTIAL_FULL=1 cargo test -p fa --test programs generated_string_differential -- --nocapture` with LLVM enabled for the full corpus: the required set must pass before any change to string code lands. The lead-deferred field-enumeration classes are explicitly named in `DEFERRED_CASE_CLASSES` and linked to [O34c](todo.md#o34c-static-type-field-enumeration); their exclusion is printed, and `FA_STRINGS_DIFFERENTIAL_DEFERRED=1` opts into them. `FA_PROGRAMS` can isolate a generated shard; failed sources are retained.
 
 The web runner (`packages/cli/tests/programs/web-runner.mjs`) uses `node:vm` ES modules, including for Web Workers. Its contexts expose web globals only; imports resolve only inside the build directory. Node/Bun imports fail. Message ports, worker handles and timers expose web interfaces, and cloned messages get the receiving realm's prototypes. This tests accidental server API use; it is not a security boundary for hostile JavaScript or a browser conformance test.
 
@@ -77,6 +99,23 @@ The emitted runtime's `faRun`/`faRunAsync` pass the result or error status to `f
 
 Documented target restrictions must fail at build time with their diagnostic (`AN004` for absent standard primitives, `FFI008` for C calls, `CONC001` for parallel execution, `CONC010` for unsupported blocking, `E-NUM-19` for JavaScript integer limits). Other Node/web build or execution failures belong in `packages/cli/tests/expected-skips/<target>.txt`, one path relative to `packages/` and one reason per line. Every entry runs: an unlisted failure, a listed success or an entry no longer exercised fails the suite. `FA_UPDATE_SKIPS=1` refreshes the lists only on unfiltered runs; review every addition. Annotation skips use the actual target name. Bun's pre-existing pending cases stay separate from the Node/web ratchets.
 
+### Generated programs
+
+The regular suite samples deterministic combinations. For full coverage of feasible pairs, install Bun and Node.js and enable LLVM before running the relevant matrix.
+
+```bash
+FA_REFERENCE_MATRIX_FULL=1 cargo test -p fa --test programs generated_reference_matrix
+FA_CALL_MATRIX_FULL=1 cargo test -p fa --test programs generated_call_matrix
+```
+
+- The [reference matrix](../packages/cli/tests/programs/reference_matrix.rs) varies the collection, how a reference is obtained and passed on, the intervening operation, referent representation and read or write access. Both tiers include fixed regressions for joins, escapes and locator handling.
+- The [call matrix](../packages/cli/tests/programs/call_matrix.rs) varies the callee, how it is reached, execution mode, parameter and argument. Both tiers include the complete set of generated rejection cases.
+
+Each matrix derives expected diagnostics or output independently of the engines. Accepted programs run on Bun, Node and web, plus native, wasm and native-freestanding when LLVM is enabled. Compile-time checks cover references and synchronous calls. Inspect the generated sources under `target/tmp/reference-matrix/` and `target/tmp/call-matrix/`.
+
+The call matrix rejects new failures, unexpected successes and stale [expected failures](../packages/cli/tests/call-matrix/expected-failures.txt). To refresh the list, add `FA_UPDATE_CALL_MATRIX=1` to the full call command **with LLVM enabled**. The update writes only observed failures, so omitting LLVM drops the native and wasm entries. Review the diff and replace each `unclassified` with its [todo entry](todo.md).
+
+The [generated string/Bytes differential test](../packages/cli/tests/strings-differential/README.md) runs a fixed seeded quick sample in the regular suite, using three parallel workers. Its independent JavaScript/Python oracle checks compile-time values and all runtime targets (LLVM O0 in the quick tier, O0/O3 in the full tier, with leak checks). Run `FA_STRINGS_DIFFERENTIAL_FULL=1 cargo test -p fa --test programs generated_string_differential -- --nocapture` with LLVM enabled for the full corpus: the required set must pass before any change to string code lands. The lead-deferred field-enumeration classes are explicitly named in `DEFERRED_CASE_CLASSES` and linked to [O34c](todo.md#o34c-static-type-field-enumeration); their exclusion is printed, and `FA_STRINGS_DIFFERENTIAL_DEFERRED=1` opts into them. `FA_PROGRAMS` can isolate a generated shard; failed sources are retained.
 
 ## Benchmarks
 

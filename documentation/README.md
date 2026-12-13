@@ -62,7 +62,7 @@ User interfaces are written with [components](/advanced/components), which are n
 
 ## For contributors
 
-See `AGENTS.md` at the repository root for build commands, code style and the parser architecture.
+See [repository conventions](../AGENTS.md), [build and test prerequisites](../README.md#testing-the-compiler) and the [parser guide](../packages/parser/README.md).
 
 When changing the language, change the documentation in this folder first, then the implementation.
 
@@ -72,6 +72,15 @@ Writing rules for the documentation:
 - internal links are absolute site paths without the `.md` extension, like `[errors](/values/errors)`,
 - a page lives at `documentation/<folder>/<name>.md` and must be listed in `packages/website/src/lib/docs/navigation.ts`,
 - a code block opened with ` ```fa planned ` shows the code of a feature that is specified but not implemented yet, which the parser may not accept: the website colors it as Fa, and the tests that read the ` ```fa ` blocks skip it. Change it to ` ```fa ` when the feature is implemented.
+
+### Formatting code examples
+
+Keep code in documentation and articles within 80 columns, counting a tab as four. Avoid `fa format` on examples because its 100-column width can undo these breaks.
+
+- Break long signatures after the return type. Indent the effects on separate lines and start the body with `=>` on the next line, as in `columnType` in the [ORM guide](/guides/build-an-orm). If the parameters alone overflow, put one per line.
+- Split long object literals into one field per line. Give long handlers a block with `catch error => {` and a closing `}` on its own line.
+
+Run `bun run check:articles` in `packages/website` to check guides and articles. The [width check](../packages/website/scripts/checkLineWidth.ts) skips unlabelled output blocks and the syntax article whose examples are scored.
 
 ### Implementation details
 

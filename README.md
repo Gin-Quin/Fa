@@ -174,3 +174,17 @@ node build/node/main.js
 `fa run` uses Bun by default. The Node.js command needs Node.js installed. For a larger project, `fa new package hello` creates a package; inside it, use `fa test` for tests and `fa develop` for hot reloading.
 
 See [installation](documentation/getting-started/installation.md) for native and WebAssembly setup, editor support and the command list.
+
+## Testing the compiler
+
+Run `just test` from the repository root with `just` and `jq` installed. Install Bun and Node.js for the JavaScript targets. The [test runner](scripts/test-workspace.sh) runs up to three test binaries concurrently by default (`FA_TEST_JOBS`). It keeps the 20 most recent failure logs in `target/test-failures/`. Use `just test -p fa-parser` to select a package or `just test --light` to omit the heavy suites.
+
+- **Native and WebAssembly** — Set `LLVM_SYS_181_PREFIX` before building or the LLVM tests are skipped. On Debian or Ubuntu, run `just setup-llvm` and export the variable it prints. To regenerate the C runtime IR, install Clang 18 too with `FA_LLVM_WITH_CLANG=1 scripts/setup-llvm.sh`. If the loader cannot find `libLLVM-18.so.18.1`, add the local library directory to its search path (default x86-64 installation below).
+
+  ```bash
+  export LD_LIBRARY_PATH="$HOME/.local/llvm18/usr/lib/x86_64-linux-gnu${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+  ```
+
+- **Website** — Run `cargo build -p fa-parser` before [checking the landing page snippets](packages/website/README.md#commands). The check uses `target/debug/fa-parser`.
+
+See [compiler tests by component](design/compiler-architecture.md#testing) for focused checks and full test suites.

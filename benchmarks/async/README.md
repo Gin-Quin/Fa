@@ -22,6 +22,12 @@ Fa's native event loop (`design/async.md` §3) against Tokio and Go, on one thre
 - `go/` (`spawn` at the root, `go/<name>/` for the others) and `load/` (the load generator): the Go programs.
 - `src/main.rs` (`spawn`) and `src/bin/<name>.rs`: the Tokio programs. Their Cargo project has its own empty `[workspace]`.
 
+## Local Go setup
+
+Both runners use `$GO` if set, otherwise `~/.local/go/bin/go`, with `go` on `PATH` as a fallback. They set `GOTOOLCHAIN=local`, so choose a version satisfying [go/go.mod](go/go.mod) and [load/go.mod](load/go.mod).
+
+For a user-local install on Linux x86-64, download the Linux amd64 archive from [Go downloads](https://go.dev/dl/). Compare `sha256sum <archive>` with the published SHA-256. With `~/.local/go` absent, run `mkdir -p ~/.local` and `tar -C ~/.local -xzf <archive>`. To run the single-threaded Go spawn benchmark from the repository root, use `GOTOOLCHAIN=local GOMAXPROCS=1 ~/.local/go/bin/go -C benchmarks/async/go run . 1000000`.
+
 ## Running
 
 ```bash

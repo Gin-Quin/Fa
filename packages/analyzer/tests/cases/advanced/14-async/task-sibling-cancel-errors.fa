@@ -1,0 +1,35 @@
+type Pair = { first: Task<Integer>, second: Task<Integer> }
+async function count = (values: Array<Integer>): Integer => values.length
+function spawnPair = (values: Array<Integer>): Pair => Pair {
+	first = start count(values)
+	second = start count(values)
+}
+
+async function run = (): Integer => {
+	mutable values = [1, 2, 3]
+	let pair = spawnPair(values)
+	pair.first.cancel()
+	values.push(4) -- error: REF013
+	let second = pair.second
+	await second catch _ => -1
+}
+
+type One = { first: Task<Integer> }
+async function projected = (): Void => {
+	mutable values = [1]
+	let holder: One = spawnPair(values)
+	holder.first.cancel()
+	values.push(4) -- error: REF013
+}
+
+type Nested = { first: Task<Integer>, more: Array<Task<Integer>> }
+function launch = (values: Array<Integer>): Nested => Nested {
+	first = start count(values)
+	more = [start count(values)]
+}
+async function nested = (): Void => {
+	mutable values = [1]
+	let holder = launch(values)
+	holder.first.cancel()
+	values.push(4) -- error: REF013
+}

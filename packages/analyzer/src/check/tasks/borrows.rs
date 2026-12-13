@@ -1215,7 +1215,7 @@ impl Walker<'_> {
 		if let Some(value) = value.filter(|_| Some(scope) != body) {
 			let around = self.a.symbols.scope(scope).parent;
 			self.hold_tasks(value, self.arrival(value, around), false);
-			self.task_leaves(self.strip_groups(value), scope, Exit::Block);
+			self.task_leaves(self.strip_groups(value), Some(scope), Exit::Block);
 		}
 		let ended: Vec<NodeId> = (self.body.flow.tasks.iter().copied())
 			.filter(
@@ -1242,7 +1242,11 @@ impl Walker<'_> {
 		if !(self.s.types).may_carry_task(self.type_of(self.strip_groups(value))) {
 			return;
 		}
-		for start in self.task_starts(value) {
+		self.hold_starts(&self.task_starts(value), holder, place);
+	}
+
+	fn hold_starts(&mut self, starts: &[NodeId], holder: Option<ScopeId>, place: bool) {
+		for &start in starts {
 			let Some(current) = self.tasks.borrows.get(&start).map(|borrow| borrow.holder) else {
 				continue;
 			};
@@ -1311,15 +1315,15 @@ impl Walker<'_> {
 			if kept.contains(&value)
 				&& let Some(outside) = self.outside_scope()
 			{
-				self.task_leaves(value, outside, Exit::Kept);
+				self.task_leaves(value, Some(outside), Exit::Kept);
 			}
 		}
 		self.hold_outside(self.tasks_from(values, Vec::new()));
 	}
 
-	/// A call whose effects store a task into a module value (`kept.push(start
-	/// increment())` in the callee) leaves a task pending to the end, held
-	/// outside: it changes the module values the call changes.
+	/// A call that can store tasks in a module value or a caller's place
+	/// can leave its module writes pending. Follow the destination as for a
+	/// direct store, separately from any task the call returns.
 	pub(super) fn keep_module_task(
 		&mut self,
 		n: NodeId,
@@ -1334,15 +1338,41 @@ impl Walker<'_> {
 			return;
 		};
 		let writes = self.module_writes(n, written);
-		// (a place's type isn't always known: `pair[1]` of an optional tuple)
-		let root = |place| Some(self.a.symbols.symbol(self.place_symbol(place)?).ty);
-		if (writes.iter())
-			.filter_map(|&place| self.place_type(place).or_else(|| root(place)))
-			.any(|ty| self.s.types.may_carry_task(ty))
-		{
-			let mut borrow = Borrow::default();
-			(borrow.writes, borrow.holder) = (writes, Holder::Outside);
-			self.add_task(self.strip_groups(callee), borrow);
+		if writes.is_empty() {
+			return;
+		}
+		let start = self.strip_groups(callee);
+		let mut pending = Some(writes);
+		for &(node, place) in written {
+			let Some(root) = self.place_symbol(place) else {
+				continue;
+			};
+			let module = self.is_module_level(root);
+			if node != n && !(module && self.within(node, n)) {
+				continue;
+			}
+			// A place's type isn't always known: `pair[1]` of an optional tuple.
+			let ty = self
+				.place_type(place)
+				.unwrap_or_else(|| self.a.symbols.symbol(root).ty);
+			if !self.s.types.may_carry_task(ty) {
+				continue;
+			}
+			if let Some(writes) = pending.take() {
+				self.add_task(
+					start,
+					Borrow {
+						writes,
+						..Borrow::default()
+					},
+				);
+			}
+			if module {
+				self.hold_starts(&[start], None, true);
+				return;
+			}
+			self.tasks.assigned.entry(root).or_default().push(start);
+			self.hold_starts(&[start], self.stored_scope(root), true);
 		}
 	}
 
@@ -1402,6 +1432,10 @@ impl Walker<'_> {
 	/// holding a reference or a synchronization handle: a guard stores into
 	/// its mutex, a channel's copies share it).
 	fn hold_stored(&mut self, value: NodeId, root: SymbolId) {
+		self.hold_tasks(value, self.stored_scope(root), true);
+	}
+
+	fn stored_scope(&self, root: SymbolId) -> Option<ScopeId> {
 		let declared = self.a.symbols.symbol(root);
 		let followed = matches!(declared.kind, SymbolKind::Let | SymbolKind::Mutable)
 			&& self.s.types.may_carry_task(declared.ty)
@@ -1409,7 +1443,7 @@ impl Walker<'_> {
 			&& self.is_function_local(root)
 			// a function capturing it may move its tasks out when called
 			&& !(self.a.functions.values()).any(|info| info.captures.contains(&root));
-		self.hold_tasks(value, followed.then_some(declared.scope), true);
+		followed.then_some(declared.scope)
 	}
 
 	/// The name of the task started at `start`, for messages.
@@ -1446,6 +1480,12 @@ impl Walker<'_> {
 			if !read && cycle.is_empty() {
 				continue;
 			}
+			// A direct assignment also checks the target as a read.
+			// Report both conflicts at that name so the flow emits one error.
+			let n = match self.view(n) {
+				View::Assignment { target, .. } | View::CompoundAssignment { target, .. } => target,
+				_ => n,
+			};
 			let text = self.place_text(place);
 			let task = self.task_label(start);
 			// a call into a cycle reads it if its parameter turns out used
@@ -1579,16 +1619,14 @@ impl Walker<'_> {
 		}
 		if let Some(scope) = self.body.functions.last().map(|cx| cx.scope) {
 			self.hold_tasks(value, None, false);
-			self.task_leaves(value, scope, Exit::Function);
+			self.task_leaves(value, Some(scope), Exit::Function);
 		}
 	}
 
 	/// A task stored into `places` (an assignment, a built-in that keeps its
 	/// argument): what it borrows must outlive the destination. A value
-	/// declared in the destination's own scope is destroyed after it (in the
-	/// reverse order, while no task runs), one declared in a scope inside it
-	/// before; a destination outside the function outlives its locals and
-	/// its parameters. A local holds the tasks stored into it.
+	/// in the same scope must be declared first (reverse destruction order).
+	/// A destination outside the function outlives its locals and parameters.
 	pub(crate) fn task_stored(&mut self, value: NodeId, places: &[PlaceId]) {
 		if !self.s.types.may_carry_task(self.type_of(value)) {
 			return;
@@ -1601,7 +1639,7 @@ impl Walker<'_> {
 			&& let Some(outside) = self.outside_scope()
 		{
 			self.hold_tasks(value, None, false);
-			self.task_leaves(value, outside, Exit::Kept);
+			self.task_leaves(value, Some(outside), Exit::Kept);
 		}
 		for root in roots {
 			self.hold_stored(value, root);
@@ -1614,9 +1652,7 @@ impl Walker<'_> {
 				false => self.scope_inside(declared.scope),
 				true => self.outside_scope(),
 			};
-			if let Some(inside) = inside {
-				self.task_leaves(value, inside, Exit::Store(root));
-			}
+			self.task_leaves(value, inside, Exit::Store(root));
 		}
 	}
 
@@ -1640,8 +1676,9 @@ impl Walker<'_> {
 	/// may still run (`CONC018`). At a function's exit, a parameter of the
 	/// function it borrows is recorded (`result_borrows`; through a call of a cycle, an
 	/// edge from the callee's parameter); stored outside the function, it may
-	/// be destroyed before the destination.
-	fn task_leaves(&mut self, value: NodeId, scope: ScopeId, exit: Exit) {
+	/// be destroyed before the destination. A store in the same scope
+	/// leaves no scope, but still has to respect destruction order.
+	fn task_leaves(&mut self, value: NodeId, scope: Option<ScopeId>, exit: Exit) {
 		if !self.s.types.may_carry_task(self.type_of(value)) {
 			return;
 		}
@@ -1700,7 +1737,7 @@ impl Walker<'_> {
 						required |= exit == Exit::Function
 							|| self.body.provides.iter().any(|provider| {
 								provider.node == node
-									&& self.scope_chain(provider.scope).any(|id| id == scope)
+									&& self.scope_chain(provider.scope).any(|id| Some(id) == scope)
 							});
 					}
 					_ => {}
@@ -1712,6 +1749,14 @@ impl Walker<'_> {
 					continue;
 				};
 				let data = self.a.symbols.symbol(symbol);
+				// Changing module storage by name is an effect, not a loan.
+				// An argument that borrows it also appears among the reads.
+				if used == ResultBorrow::Modifies
+					&& condition.is_none()
+					&& self.a.symbols.scope(data.scope).kind == ScopeKind::Module
+				{
+					continue;
+				}
 				let parameter = Some(data.scope) == function
 					&& matches!(
 						data.kind,
@@ -1725,7 +1770,13 @@ impl Walker<'_> {
 							*recorded = (*recorded).max(used);
 						}
 					}
-				} else if self.is_local_of(symbol, scope)
+				} else if scope.is_some_and(|id| self.is_local_of(symbol, id))
+					|| matches!(exit, Exit::Store(root) if {
+						let holder = self.a.symbols.symbol(root);
+						data.scope == holder.scope
+							&& data.name_span.start > holder.name_span.start
+							&& self.body.flow.tasks.contains(&start)
+					})
 					|| (parameter
 						&& match exit {
 							Exit::Store(root) => self.stores_outside(root),
@@ -1733,7 +1784,7 @@ impl Walker<'_> {
 						})
 					// out of the function, over a capture: the facts speak of
 					// parameters only
-					|| (Some(scope) == function && self.is_capture(symbol))
+					|| (scope == function && self.is_capture(symbol))
 				{
 					dying.push((symbol, condition));
 				}
@@ -1785,7 +1836,7 @@ impl Walker<'_> {
 		};
 		self.hold_tasks(value, self.arrival(node, Some(outer)), false);
 		if let Some(inside) = self.scope_inside(outer) {
-			self.task_leaves(self.strip_groups(value), inside, Exit::Block);
+			self.task_leaves(self.strip_groups(value), Some(inside), Exit::Block);
 		}
 	}
 
@@ -1955,7 +2006,7 @@ const OWNED_TASK_VALUES: &str =
 const AWAIT_IN_BLOCK: &str =
 	"await the task inside the block, or declare what it uses outside the block";
 const AWAIT_BEFORE_STORE: &str =
-	"await the task before, or declare what it uses where the task is stored";
+	"declare what the task uses before its holder, or await it instead of storing it";
 
 /// An argument of a call into a cycle of functions not yet settled (E3l):
 /// the call's task uses it if the callee's parameter turns out used.

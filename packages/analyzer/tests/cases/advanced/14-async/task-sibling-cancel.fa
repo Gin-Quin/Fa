@@ -1,0 +1,33 @@
+type Pair = { first: Task<Integer>, second: Task<Integer> }
+async function count = (values: Array<Integer>): Integer => values.length
+function spawnPair = (values: Array<Integer>): Pair => Pair {
+	first = start count(values)
+	second = start count(values)
+}
+
+async function run = (): Integer => {
+	mutable values = [1, 2, 3]
+	let single = start count(values)
+	single.cancel()
+	values.push(4)
+	let pair = spawnPair(values)
+	pair.first.cancel()
+	mutable other = [1]
+	other.push(2)
+	let second = pair.second
+	let length = await second catch _ => -1
+	length + other.length
+}
+
+console.log(await run()) -- prints: 6
+
+type One = { only: Task<Integer>, label: String }
+function launch = (values: Array<Integer>): One => One { only = start count(values), label = "one" }
+async function singleField = (): Integer => {
+	mutable values = [1]
+	let holder = launch(values)
+	holder.only.cancel()
+	values.push(4)
+	values.length
+}
+console.log(await singleField()) -- prints: 2

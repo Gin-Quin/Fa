@@ -471,7 +471,7 @@ The following IDs identify earlier task proposals. Verify dated findings against
 ### Moves, destruction and temporary values
 
 - **Keep the temporary owner of a provided reference alive.** In `design/reviews/repros/safety1-providers/through-direct.foreign.fa`, `provide Record = try head(values())` borrows the first element. Both engines destroy the temporary array before the read. Keep its owner until the providing block ends. Binding `values()` to a local first keeps the owner alive.
-- **Run module destructors after the async entry completes.** In `design/reviews/repros/safety1-providers/top-async-plain.foreign.fa`, Bun runs both module destructors before the entry reads the module value after a yield. Native prints the entry line before either destructor.
+- **Native skips detached tasks and module cleanup on an uncaught entry error.** In `design/reviews/repros/safety4-outcomes/uncaught.foreign.fa`, native prints only `entry open` before reporting `Failure.Missing`. Bun also prints `detached open` and `last open` before reporting the error. Finish detached work and destroy initialized owners first.
 
 - **Transfer a known unique tuple position.** Both named and temporary tuples currently give `MEM002`. Before enabling the [specified move](../documentation/advanced/memory-management.md#partial-field-moves), make the tuple drop its remaining items once and let the destination own the selected one. See the [indexed ownership case](../packages/analyzer/tests/cases/references/temporary-index-unique.foreign.fa).
 

@@ -222,6 +222,12 @@ An adapter or consumer uses up its input iterator. Keep the chain in its frame s
 
 ## Tasks and workers
 
+### Stop detached starts during module destruction
+
+Lead, 2026-12-13.
+
+A destructor can reach a detached start through an ordinary call, including one in another module. Only the running program knows whether cleanup has already begun. Once the first module value is being destroyed, waiting for another task cannot restore the values already released. Check at the [detached start](../documentation/advanced/concurrency.md) before its inputs are evaluated. This keeps local destructors free to start work during normal execution.
+
 ### One async declaration supports two calling modes
 
 Lead, 2026-11-05. See [async instances](../documentation/advanced/concurrency.md#instances-of-an-async-function).

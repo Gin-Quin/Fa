@@ -5,13 +5,12 @@
 Keep each issue with its expected behavior and reproduction. The queue sets priority. Record completed work in the [journal](journal.md) and lasting choices in [decisions.md](decisions.md). Earlier investigations and branch names are in the [December snapshot](archive/2026-12-13/todo.md).
 
 ## 0. Next, in order
-The current batch covers the five priorities below and the [watch that cancels its own task](#reactive-reads-and-subscriptions).
 
-1. Decide how to handle [detached tasks started during module destruction](#references-held-across-operations) and keep their inputs alive.
-2. Keep [JavaScript module resources](#references-held-across-operations) alive until detached work ends.
-3. Give [items provided from a temporary array](#detached-calls-and-argument-lifetime) one owner.
-4. Preserve [structural providers](#detached-calls-and-argument-lifetime) through their last use on LLVM.
-5. Correct the remaining [union projections](#writable-views-and-variadics), including narrowed arguments, nested and optional views, moves and write-back.
+1. Preserve [conditional providers](#detached-calls-and-argument-lifetime) until the end of the block, including arrays of resources.
+2. Keep [unique fields moved after flow narrowing](#writable-views-and-variadics) alive until their last use.
+3. Retain [conditional arguments borrowed by returned tasks](#writable-views-and-variadics).
+4. Preserve [a resource’s own destructor on union narrowing](#writable-views-and-variadics).
+5. Terminate [recursive record conversions](#writable-views-and-variadics) on LLVM.
 
 **Current scope (owner, 2026-12-13).** Prioritize correctness, robustness and developer productivity. Measure changes to the development loop. Defer unrelated optimizations. Keep diagnostic information in [development and test builds](#5-fa-check-and-the-three-project-shapes).
 

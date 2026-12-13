@@ -1084,3 +1084,19 @@ Median wall times in milliseconds against `d0903037d`, release compiler on logic
 | Build for Bun | 17.89 | 17.90 |
 | Build for native at `-O0` | 318.06 | 319.69 |
 | Run native at `-O0` | 8.84 | 8.77 |
+
+## 2026-12-13 — Finish detached work before module cleanup
+
+[Module values](../documentation/advanced/concurrency.md) stay available through the last detached task on JavaScript, including work started by another task. The [entry point](../packages/cli/tests/programs/detached-module-drop.foreign.fa) destroys them in reverse order. Once cleanup starts, all engines [stop a detached start](../packages/cli/tests/programs/shutdown-indirect.foreign.fa) before evaluating its inputs. A [local destructor](../packages/cli/tests/programs/shutdown-local.foreign.fa) can still start work earlier.
+
+## 2026-12-13 — Keep owners alive for providers and running watches
+
+A [temporary array](../packages/cli/tests/programs/provider-temporary-array.foreign.fa) owns its provided item through the block, including nested lookups. A [structural view](../packages/cli/tests/programs/provider-structural.foreign.fa) borrows from the original temporary. The [conditional case](todo.md#detached-calls-and-argument-lifetime) still needs each branch to preserve its owner.
+
+On LLVM a [watch cancelling its own task](../packages/analyzer/tests/cases/advanced/11-reactivity/watch-cancels-own-task.fa) retains the frame through the callback and its cleanup. See [task cancellation](async.md).
+
+## 2026-12-13 — Project union members through calls and moves
+
+LLVM now reads the selected member of a [narrowed argument](../packages/cli/tests/programs/union-object-projection.fa), including [optional and nested views](../packages/cli/tests/programs/union-object-projection-views.fa). A [move between unions](../packages/cli/tests/programs/union-object-projection-resource.foreign.fa) transfers retained fields and destroys omitted fields. A [writable view](../packages/cli/tests/programs/union-object-projection-write.fa) writes changes back to the original member.
+
+When a task could keep a temporary nested view past the call, the native backend refuses the conversion. Bind the converted record before passing it. See [remaining ownership cases](todo.md#writable-views-and-variadics).

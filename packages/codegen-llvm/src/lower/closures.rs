@@ -1233,11 +1233,14 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			let changed_box = repr.boxed_union() && changed.contains(&position);
 			if !changed_box && !self.signature_borrows(to, position, *repr) {
 				let mut argument = Val::new(*repr, raw);
-				if asynchronous
-					&& self.needs_drop(*repr)
-					&& !self.types().owns_parameter(to, position)
-				{
-					argument = self.adapter_value(argument, !changed.contains(&position))?;
+				if asynchronous && self.needs_drop(*repr) {
+					// Before its first turn the adapter can be cancelled. It
+					// owns a consumed argument until the inner call takes it.
+					argument = if self.types().owns_parameter(to, position) {
+						self.fresh(argument)
+					} else {
+						self.adapter_value(argument, !changed.contains(&position))?
+					};
 				}
 				let lent = !self.types().owns_parameter(from, position);
 				if let Some(param) = self.types().params(from_sig.params).get(position) {

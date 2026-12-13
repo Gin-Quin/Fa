@@ -171,7 +171,7 @@ impl Walker<'_> {
 	/// Below a narrowed receiver the path can lack the intermediate
 	/// payload step. The final field still has its declared optional type.
 	fn alias_place_type(&self, place: PlaceId, value: NodeId) -> Option<TypeId> {
-		self.place_type(place).or_else(|| {
+		self.projected_place_type(place, true).or_else(|| {
 			let ty = self.declared_type_of(value);
 			self.has_none(ty).then_some(ty)
 		})
@@ -1822,6 +1822,18 @@ impl Walker<'_> {
 				);
 				let diagnostic = w.diagnostic(&REF006, value, message);
 				w.report(diagnostic);
+			} else if !is_none
+				&& expected.is_some_and(|ty| w.has_none(ty))
+				&& let Some(&initial) = w.aliases.get(&symbol)
+				&& let Some(from) = w.projected_place_type(initial, true)
+				&& let Some(to) = place.and_then(|place| w.alias_place_type(place, value))
+				&& w.has_none(from) != w.has_none(to)
+			{
+				let message = format!(
+					"`{text}` can't switch between a place storing an optional and a reference to a non-optional value: declare a separate `use` for this place"
+				);
+				let diagnostic = w.diagnostic(&REF006, value, message);
+				w.report(diagnostic);
 			}
 			TypeId::VOID
 		});
@@ -3264,9 +3276,19 @@ impl Walker<'_> {
 	/// The declared type of a place: its root's type, then the fields and
 	/// elements along its steps.
 	pub(crate) fn place_type(&self, place: PlaceId) -> Option<TypeId> {
+		self.projected_place_type(place, false)
+	}
+
+	fn projected_place_type(&self, place: PlaceId, narrowed: bool) -> Option<TypeId> {
 		let symbol = self.place_symbol(place)?;
 		let mut ty = self.a.symbols.symbol(symbol).ty;
 		for step in self.place_steps(place) {
+			if narrowed
+				&& let &[TypeId::NONE, inner] | &[inner, TypeId::NONE] =
+					self.s.types.union_members(&ty)
+			{
+				ty = inner;
+			}
 			ty = match step {
 				Step::Field(name) => self
 					.s

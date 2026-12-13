@@ -1,0 +1,25 @@
+type Child = { number: Integer }
+type Box = { child: Child? }
+function check = () => {
+	mutable box = Box { child = Child { number = 1 } }
+	mutable items = [Child { number = 2 }]
+	if box.child != none {
+		mutable use selected = box.child
+		reuse selected = items.get(0) -- error: REF006
+		console.log(selected?.number)
+	}
+	mutable use other = items.get(0)
+	reuse other = box.child -- error: REF006
+	console.log(other?.number)
+}
+type Outer = { box: Box? }
+function nested = () => {
+	mutable outer = Outer { box = Box { child = Child { number = 1 } } }
+	mutable items = [Child { number = 2 }]
+	if outer.box != none {
+		mutable use selected = outer.box.child
+		reuse selected = none
+		reuse selected = items.get(0) -- error: REF006
+		console.log(selected?.number)
+	}
+}

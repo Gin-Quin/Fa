@@ -114,6 +114,31 @@ impl Walker<'_> {
 			TypeKind::Object(_)
 		);
 		self.sink(value, actual, key);
+		if self.view_sink && crate::lower::copies::is_value_form(&self.tree, &self.a, value) {
+			// Keep contextual typing (literals and lambdas), but remove the
+			// narrowing copies on the paths that supply the view.
+			let mut pending = vec![value];
+			let mut results = Vec::new();
+			while let Some(node) = pending.pop() {
+				if self.type_of(node) == TypeId::NEVER {
+					continue;
+				}
+				if self.a.coercion(node) == Some(key)
+					&& matches!(self.s.types.kind(self.type_of(node)), TypeKind::Object(_))
+				{
+					self.a.coercions.remove(&node);
+				}
+				if let Some(inputs) =
+					crate::lower::copies::whole_result_inputs(&self.tree, &self.a, node)
+				{
+					pending.extend(inputs);
+				} else if self.type_of(node).is_unset() {
+					continue; // The unselected arm of an `@if`.
+				}
+				results.push(node);
+			}
+			self.a.provider_views.insert(n, results);
+		}
 		self.view_sink = false;
 		let places = match self.view(self.strip_groups(value)) {
 			View::Name(_) | View::Access { .. } | View::Index { .. } => self.places_of(value),

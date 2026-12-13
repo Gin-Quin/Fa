@@ -104,6 +104,8 @@ pub(crate) enum Dest {
 	Return,
 	/// Assigned to a JavaScript name (a temporary or a declared value).
 	Assign(String),
+	/// A provided view and the destructor of its selected owner.
+	Provide(String, String),
 }
 
 /// What a loop does with the value of a `break`.

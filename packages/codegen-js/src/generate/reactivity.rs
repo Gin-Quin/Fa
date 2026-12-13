@@ -627,6 +627,15 @@ impl Generator<'_> {
 		let mut provided = None;
 		let mut opened = false;
 		let node = match self.view(n) {
+			View::Provide { value, .. } if self.analysis.provider_views.contains_key(&n) => {
+				let owner = self.temp();
+				let cleanup = self.temp();
+				self.out.line(format!("let {owner}, {cleanup};"));
+				self.guarded(|g| g.into(value, Dest::Provide(owner.clone(), cleanup.clone())));
+				self.provided.insert(n, Some(owner.clone()));
+				provided = Some(format!("{cleanup}?."));
+				owner
+			}
 			View::Provide { value, .. } => {
 				let mut target = value;
 				while let View::Index { target: base, .. } = self.view(self.strip_reference(target))

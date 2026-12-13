@@ -273,6 +273,18 @@ impl Generator<'_> {
 				}
 			}
 			Dest::Assign(name) => self.out.line(format!("{name} = {};", value.text)),
+			Dest::Provide(name, cleanup) => {
+				// A borrowed place (including a `use` or parameter) may change
+				// while the provider lives. An immutable local can be shared.
+				let borrowed = self
+					.place_root(n)
+					.is_some_and(|root| self.analysis.symbols.symbol(root).kind != SymbolKind::Let);
+				let value = self.copy_into(n, value, borrowed);
+				self.out.line(format!("{name} = {};", value.text));
+				if let Some(drop) = self.owned_drop(ty) {
+					self.out.line(format!("{cleanup} = {drop};"));
+				}
+			}
 		}
 	}
 

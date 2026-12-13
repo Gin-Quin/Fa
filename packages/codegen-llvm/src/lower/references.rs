@@ -397,6 +397,21 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		if self.reference_control(value) {
 			return self.expr_inner(value);
 		}
+		if let Some((owner, flag, view)) = self.frame_mut().provider_results.remove(&value) {
+			self.frame_mut().reference_returns.remove(&value);
+			let result = self.expr_with_destination(value, Some(owner))?;
+			if result.repr == Repr::Never {
+				return Ok(result);
+			}
+			let owned = self.owned_as(result, owner.repr, Some(value))?;
+			self.store(owner, owned, value)?;
+			self.builder
+				.build_store(flag, self.context.bool_type().const_int(1, false))?;
+			if owner.pointer != view.pointer {
+				self.store(view, owned, value)?;
+			}
+			return Ok(Val::new(Repr::Pointer, view.pointer));
+		}
 		let mut node = value;
 		while let View::Group(inner) | View::Try(inner) = self.view(node) {
 			node = inner;
@@ -1318,7 +1333,49 @@ impl<'ctx> Lowering<'_, 'ctx> {
 
 	/// `provide Key = value`: the place of the value, or a temporary owned by
 	/// the block, which the calls below give to the functions that require it.
-	pub(crate) fn provide(&mut self, node: NodeId, value: NodeId) -> Result<Val<'ctx>, Error> {
+	pub(crate) fn provide(
+		&mut self,
+		node: NodeId,
+		ty: NodeId,
+		value: NodeId,
+	) -> Result<Val<'ctx>, Error> {
+		if let Some(results) = self.analysis.provider_views.get(&node) {
+			// Merge addresses as for reference returns. Reserve the owners in
+			// the enclosing block, before any branch can throw or return.
+			let view = self.alloca(self.node_repr(ty)?, "provided_view")?;
+			let mut owners = rustc_hash::FxHashMap::default();
+			for &result in results {
+				self.frame_mut().reference_returns.insert(result);
+				if self.reference_control(result) {
+					continue;
+				}
+				let repr = self.node_repr(result)?;
+				let (owner, flag) = match owners.get(&repr) {
+					Some(&slots) => slots,
+					None => {
+						let owner = if repr == view.repr {
+							view
+						} else {
+							self.alloca(repr, "provided")?
+						};
+						let flag = self.alloca(Repr::Bool, "provided_owner")?.pointer;
+						self.builder
+							.build_store(flag, self.context.bool_type().const_zero())?;
+						self.own_flagged(owner, flag);
+						owners.insert(repr, (owner, flag));
+						(owner, flag)
+					}
+				};
+				self.frame_mut()
+					.provider_results
+					.insert(result, (owner, flag, view));
+			}
+			if self.expr(value)?.repr == Repr::Never {
+				return Ok(Val::never());
+			}
+			self.provided.insert(node, view);
+			return Ok(Val::void());
+		}
 		let Some(slot) = self.provided_slot(value)? else {
 			return Ok(Val::never());
 		};

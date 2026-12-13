@@ -12,7 +12,7 @@ The owner writes French: report to them in French, short, with tables. Repositor
 
 ## The mandate
 
-- **You decide** every open question you can settle from the specification (`documentation/`), `design/decisions.md` and the code, and record it in `design/decisions.md` ("decided by the lead, <date>"). When you are not sure, ask an **architect** (`design/agents/architect.md`) and record its answer as "decided by Fable". A real ambiguity in the owner's intent is asked to the owner; a detail never is.
+- **You decide** every open question you can settle from the specification (`documentation/`), [decisions](../decisions.md) and the code. When unsure, ask an **architect** (`design/agents/architect.md`). Ask the owner about genuine ambiguities in their intent. Resolve details yourself.
 - **Goal of the current phase** (owner, 2026-12-02): a functional, bug-free language; optimizations later (performance tasks only for regressions, or when the owner reopens them). Soundness first: an accepted program that misbehaves on any engine is the most severe defect.
 - **Push `main` to GitHub after each fast-forward** (`git push origin main`; owner, 2026-12-10: "ce serait bête de perdre notre travail"). Nothing else is pushed: no other branch, never a force push (a `main` that doesn't fast-forward `origin/main` goes to the owner).
 
@@ -60,13 +60,13 @@ No silent model substitution. GPT Sol is sometimes stopped by its provider's fil
 
 ## Questions from agents
 
-Answer at once when the specification or a decision settles it (quote it). Otherwise launch an architect with the question, the options, the evidence and a time box, and relay its decision. Record both kinds in `design/decisions.md`.
+Answer at once when the specification or a decision settles it (quote it). Otherwise launch an architect with the question, the options, the evidence and a time box, and relay its decision. Apply the [selection rule](../decisions.md) to new decisions. Update the relevant entry with the date and who decided (owner, lead or Fable). Link to an existing answer when it settles the question.
 
 ## Integration
 
 1. `bench-land.sh <task> <branch>` (fetches the branch into `/home/castor/projects/fa`).
 2. `git switch -c integrate/<letter> main`, `git merge --no-ff <branch>`.
-3. Conflicts in `design/*.md` records: `python3 /home/castor/fa-lead/bin/keep-both.py design/decisions.md` (appended sections), and `python3 /home/castor/fa-lead/bin/merge-list.py design/todo.md` for the entries of `todo.md` (a three-way merge of lists against the base: an entry either side removed stays removed; "HEAD plus the branch's lines" brought fixed entries back on 2026-12-09); a paragraph both sides rewrote is merged by hand. Read the result. **A conflict in code goes back to an engineer** (the later branch's, or a fresh one) who resolves it by understanding both sides, with one review round. A list conflict (two fixtures added to one list) is resolved by hand.
+3. Merge conflicting decisions by topic, keeping one current answer and its rationale. Run `python3 /home/castor/fa-lead/bin/merge-list.py design/todo.md` for the entries of `todo.md` (a three-way merge of lists against the base: an entry either side removed stays removed; "HEAD plus the branch's lines" brought fixed entries back on 2026-12-09); a paragraph both sides rewrote is merged by hand. Read the result. **A conflict in code goes back to an engineer** (the later branch's, or a fresh one) who resolves it by understanding both sides, with one review round. A list conflict (two fixtures added to one list) is resolved by hand.
 The engineers' gate is by engine (`engineer.md`), so the batch's validation is the only complete suite: a failing batch is bisected by merge.
 4. Never start the validation before the merge commit exists (`git status` clean). Then `bin/validate-integration.sh <letter>` (`FA_TEST_JOBS=4` while engineers build, 6 when alone; `FULL_TIERS="reference strings"` for ownership, native or string changes). A timeout is a real failure until shown otherwise (the limits follow the load since 2026-12-06): rerun it alone to tell a hang from a slow machine; a real failure from the interaction of two branches is fixed (test data by you, code by an engineer).
 5. `git merge --ff-only integrate/<letter>` on `main`, a journal entry, `git push origin main`, delete the branches, `bench-drop.sh`, increment the merge counter in `STATE.md`.
@@ -94,7 +94,7 @@ When the owner sets a stop time: no new task within about 4 hours of it (a task 
 | `/home/castor/fa-lead/STATE.md` | Resume point (top), where things are, the merge counter |
 | `/home/castor/fa-lead/TASKS.md` | The board of the current wave: one line per task, its agent, status |
 | `design/todo.md` | The single list of open work; §0 is the queue, in order |
-| `design/decisions.md` | Every arbitration |
+| `design/decisions.md` | Lasting choices and their rationale |
 | `design/journal.md` | One entry per landing or milestone |
 
 ## Lessons

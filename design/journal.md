@@ -1019,3 +1019,19 @@ A follow-up distinguishes a returned reader from a writer. With a reader, the ca
 ## 2026-12-13 — Started variadic writes and shared task results
 
 Native calls can now start a function that changes variadic items. A returned group of tasks can keep the same writable view until the last possible borrower ends. See [task representation](async.md#32-task-representation) and the [variadic](../packages/cli/tests/programs/started-variadic-writes.fa) and [shared view](../packages/cli/tests/programs/started-shared-views.fa) tests.
+
+## 2026-12-13 — Compiler distribution decision
+
+Recorded the [single-compiler distribution](decisions.md#compiler-distribution). The [migration](todo.md#compiler-distribution) remains open. The CLI is unchanged.
+
+## 2026-12-13 — Keep the private LLVM helper
+
+The owner revised the [distribution decision](decisions.md#compiler-distribution). Keep `fa-native` and expose only `fa`. The [remaining work](todo.md#compiler-distribution) concerns packaging and tool lookup.
+
+## 2026-12-13 — Organize implementation decisions by topic
+
+The [decision register](decisions.md) now records lasting choices and their reasons. The [archive](archive/decisions-2026-12-13.md) preserves the old headings and task names cited by earlier entries and code comments. Engineers and the orchestrator use the same selection rule.
+
+## 2026-12-13 — Refresh the compiler designs and open work
+
+The [queue](todo.md#0-next-in-order) now points to the remaining priorities. The [compiler issues](todo.md#1-trunk-follow-ups) are indexed by topic. The [December archive](archive/2026-12-13/) preserves the previous queue, component designs and parser plan. The [benchmark guide](../benchmarks/README.md) keeps the generated baseline alongside the running instructions and links to the [earlier measurements](../benchmarks/HISTORY.md).

@@ -4,6 +4,8 @@ Historical design records, kept because code comments and older records refer to
 
 | File | What it was |
 |---|---|
+| [decisions-2026-12-13.md](decisions-2026-12-13.md) | Full record before the [thematic register](../decisions.md), including former headings and task names cited by code and reviews |
+| [2026-12-13/](2026-12-13/) | Earlier component designs, queue and parser plan. Use the [architecture](../compiler-architecture.md) and [current queue](../todo.md) for active work. |
 | `implementation/` | The implementation briefs of November 2026 (values and control flow, types/functions/collections, advanced features); the diagnostic code tables still name them as their owners |
 | `spec-review.md` | The specification review of 2026-11-01 |
 | `llvm-backend-plan.md` | The plan of the LLVM backend after its proof of concept (2026-11-06); `compilation-with-llvm.md` is the current design |

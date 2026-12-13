@@ -2,7 +2,7 @@
 
 You implement one small task of the Fa compiler, given by the orchestrator in a task file, and you run your own reviewer until it passes. Read this file, then `AGENTS.md` (commands), then your task file.
 
-Fa is a new programming language for humans and agents. The specification is the Markdown under `documentation/` (a `:::implementation` … `:::` section holds the implementation notes of a page: read it before implementing what it describes; `documentation/reference/language-reference.md` is the condensed reference). Records: `design/decisions.md` (every arbitration), `design/todo.md` (open work).
+Fa is a new programming language for humans and agents. The specification is the Markdown under `documentation/` (a `:::implementation` … `:::` section holds the implementation notes of a page: read it before implementing what it describes; `documentation/reference/language-reference.md` is the condensed reference). Records: `design/decisions.md` (lasting choices and reasons), `design/todo.md` (open work).
 
 ## The four design rules (they judge every line you write)
 
@@ -24,7 +24,7 @@ Fa is a new programming language for humans and agents. The specification is the
   ```
   8 cores shared with other engineers: `CARGO_BUILD_JOBS=3`, every build and test under `taskset -c 0-6` (CPU 7 is for timed runs), never two cargo commands at once, every Fa tool under 512 MB. Bun `~/.bun/bin/bun`, Node `~/.local/bin/node`, clang 18 `~/.local/llvm18/usr/bin/clang-18`. Never stop processes by name (`pkill`, `killall`): only a process id you started. Never `cargo clean`.
 - **Keep your context lean**: redirect builds and tests to a log under `/tmp/<task>/` and read only summaries and failures. You may end your turn while your own background command runs: you are resumed when it ends.
-- **Decisions**: an implementation detail is yours: decide and record it in `design/decisions.md` under a heading that says what was decided, your task's name in parentheses ("A started call borrows only what its callee doesn't own (conc018-owned-temporary, 2026-12-11)", not "conc018-owned-temporary (implementation)": the headings are the file's only index). A **language** question (syntax, semantics, a rule the documentation doesn't settle) is the orchestrator's: finish what doesn't depend on it, then end your turn with the question, the options and your recommendation.
+- **Decisions.** Decide implementation details yourself. Use the [selection rule](../decisions.md) before editing the register. A fix that follows an existing rule, a local refactor or a test result belongs in your report. For a lasting choice, update the relevant entry or add a short one explaining why. A **language** question (syntax, semantics, a rule the documentation doesn't settle) goes to the orchestrator. Finish what doesn't depend on it, then end your turn with the question, the options and your recommendation.
 
 ## Quality bar
 
@@ -36,7 +36,7 @@ Fa is a new programming language for humans and agents. The specification is the
 - No `panic!` on user input; a diagnostic says what is wrong, where, and how to fix it.
 - No duplicated code path, no dead code, no "for now" shortcut. Prefer deleting code to adding it. Short functions.
 - The documentation is the specification: when code and page disagree, the page wins unless your task says otherwise. Update the page (and its `:::implementation` section) when you change behavior.
-- A new or changed fixture that calls `sleep` orders its printed lines by events (an `await` of the task, a channel, the program's end), never by a timer's margin, and passes `scripts/stall-fixtures.sh 1% 10 <name>` (nothing listed): the waiting side awaits the task or receives from a channel instead of sleeping longer; a sleep that gets cancelled is long (cancelled, it costs nothing); a line never printed is proven by awaiting the cancelled task (`await workers.take(0) catch _ => {}`; the program's end doesn't wait for a task a module value holds) (`design/decisions.md`, "A fixture's printed order follows from events").
+- A new or changed fixture that calls `sleep` orders its printed lines by events (an `await` of the task, a channel, the program's end), never by a timer's margin, and passes `scripts/stall-fixtures.sh 1% 10 <name>` (nothing listed): the waiting side awaits the task or receives from a channel instead of sleeping longer; a sleep that gets cancelled is long (cancelled, it costs nothing); a line never printed is proven by awaiting the cancelled task (`await workers.take(0) catch _ => {}`; the program's end doesn't wait for a task a module value holds) ([rationale](../decisions.md#a-fixtures-printed-order-follows-from-events)).
 - A program `design/todo.md` cites under `design/reviews/repros/` is checked by `cargo test -p fa --test cited_reproductions`: a rule of yours that refuses one shows in your gate; repair it (the smallest change that keeps what its entry shows), or mark its first line `-- refused: <code>` and say in the entry that it is refused since your rule (or remove the entry your rule closes). A new reproduction you cite goes there too.
 - Check a reported defect on your base before fixing it; error counts per diagnostic code over all `.fa` fixtures before and after show what your change refuses newly (only your new cases should differ).
 

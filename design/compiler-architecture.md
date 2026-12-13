@@ -26,6 +26,8 @@ Exactly three passes over the source of a file: tokenizing, parsing, analyzing. 
 
 No crate depends on a backend except `fa` and the benchmarks. The analyzer does not depend on `tower-lsp`: diagnostics have their own type, converted to LSP types in the language server.
 
+`fa` delegates operations that need LLVM to `fa-native`, which also hosts the native JIT. The [distribution decision](decisions.md#compiler-distribution) keeps this helper private.
+
 ## Data model
 
 - `TypedSyntaxTree` keeps nodes in a `Vec<Node>` addressed by index, with a parallel `Vec<SourceSpan>`. The analyzer never rewrites nodes.

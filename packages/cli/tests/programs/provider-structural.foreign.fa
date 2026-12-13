@@ -1,0 +1,47 @@
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+}
+function make = (value: Integer): Resource => Resource { value }
+type Item = { value: Integer }
+function show = (): Void requires item: Item => console.log("plain", item.value)
+do {
+	provide Item = make(8)
+	show()
+}
+type Label = { text: String }
+type Labeled = {
+	text: String
+	function destroy = (self) => console.log("drop", self.text)
+}
+function makeLabel = (label: String): Labeled => Labeled { text = label + "!" }
+function showLabel = (): Void requires item: Label => console.log("plain", item.text)
+type Failure = Errors { Stop }
+function fail = (): Void throws Failure => {
+	provide Label = makeLabel("A long dynamic string for this check")
+	showLabel()
+	throw Failure.Stop
+}
+fail() catch _ => console.log("caught")
+type Items = { items: Array<Resource> }
+type Batch = {
+	id: Integer
+	items: Array<Resource>
+	function destroy = (self) => console.log("batch", self.id)
+}
+function batch = (): Batch => Batch { id = 9, items = [make(10)] }
+function count = (): Void requires provided: Items => console.log("count", provided.items.length)
+do {
+	provide Items = batch()
+	count()
+}
+console.log("end")
+-- prints: plain 8
+-- prints: drop 8
+-- prints: plain A long dynamic string for this check!
+-- prints: drop A long dynamic string for this check!
+-- prints: caught
+-- prints: count 1
+-- prints: batch 9
+-- prints: drop 10
+-- prints: end

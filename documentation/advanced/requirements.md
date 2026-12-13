@@ -58,6 +58,7 @@ Requirements are never passed explicitly at the call site.
 - A provided value is visible **from the `provide` statement to the end of its block**. A call made before the `provide` statement doesn't see it.
 - `provide Type = place` (a value, a field, an element) provides an **alias** of the place, like [`use`](/values/declaring-values): nothing is copied, and the provided value is `mutable` if the place is.
 - `provide Type = expression` (an object literal, a call) provides an immutable **temporary**, owned by the block and destroyed at its end. A conditional expression cannot copy a task or resource from a place. Provide the place directly or create a fresh value in each branch.
+- If an element of a temporary array is provided, the block keeps the array alive and destroys it with all its elements at the end.
 - The value only needs to satisfy the provided type [structurally](/advanced/structural-typing): a value with more fields is seen through the provided type.
 
 ## Requirements are matched by type
@@ -292,7 +293,7 @@ Requirements are resolved entirely at compile time: there is no lookup at runtim
 
 - **Keys**: the key of a requirement is the interned shape of its type (the same identity as [structural typing](/advanced/structural-typing) uses), with its generic arguments.
 - **Passing**: each requirement is a hidden pointer parameter, appended after the regular parameters in a canonical order: sorted by a stable content hash of the key's shape, so that the ABI of a function value is the same in every build. The checker resolves each call to the innermost `provide` of that key visible at the call, or to the caller's own hidden parameter.
-- **`provide`**: providing a place passes its address; providing an expression allocates a stack slot (on native) or a local (on JavaScript) for the temporary, destroyed at the end of the block.
+- **`provide`**: providing a place passes its address; providing an expression allocates a stack slot (on native) or a local (on JavaScript) for the temporary, destroyed at the end of the block. For a temporary array, the block owns the array and passes the address of the selected element. For an object, the checker records a view as for a parameter. The block destroys the complete temporary, including fields hidden by the view.
 - **Function values**: a function type that declares requirements has the same hidden parameters, so they are part of the ABI of a function value. A non-escaping lambda receives them from the frame that creates it.
 - **Watch blocks and tasks**: the provided pointers are stored in the watch node or the task frame when it is created; the checker's rule that they can't outlive the providing block keeps the pointers valid.
 - **JavaScript**: the hidden parameters are extra trailing arguments, in the same canonical order. A provided temporary uses the same block cleanup as an owned local, including on return or failure. A provided place remains borrowed. The checker applies `refuse_unique_copies` to conditional providers. Requirements of a primitive type can't be mutated, so they never need a wrapper.

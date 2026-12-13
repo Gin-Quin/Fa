@@ -711,6 +711,15 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		index: NodeId,
 	) -> Result<Slot<'ctx>, Error> {
 		let array = self.expr(target)?;
+		self.item_place(node, array, index)
+	}
+
+	pub(super) fn item_place(
+		&mut self,
+		node: NodeId,
+		array: Val<'ctx>,
+		index: NodeId,
+	) -> Result<Slot<'ctx>, Error> {
 		if array.repr == Repr::Bytes {
 			return self.bytes_index_place(node, array, index);
 		}

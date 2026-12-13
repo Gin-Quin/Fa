@@ -1,6 +1,5 @@
--- note: a `watch` block cancels the task that owns it while the flush runs
--- it: it ends its run, and is not run again (natively, the flush frees it
--- once it let go of it)
+-- note: A watch cancelling its task still reads the task’s locals in its
+-- body and cleanup. Later changes no longer run it.
 use { Channel } = std.concurrency
 
 state trigger = 0
@@ -21,7 +20,9 @@ async function holder = () => {
 		console.log("holder sees {trigger} {double}")
 		if trigger == 1 {
 			stop()
+			console.log("after stop {double} {local}")
 		}
+		() => console.log("cleanup {local}")
 	}
 	ready.trySend(true)
 	await never.receive()
@@ -37,5 +38,8 @@ trigger = 2
 await Task.yield()
 console.log("end")
 -- prints: holder sees 0 2
+-- prints: cleanup 1
 -- prints: holder sees 1 2
+-- prints: after stop 2 1
+-- prints: cleanup 1
 -- prints: end

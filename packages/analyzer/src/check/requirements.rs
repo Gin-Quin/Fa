@@ -22,7 +22,7 @@ use crate::diagnostics::codes::advanced::{REQ001, REQ004, REQ007, REQ010};
 use crate::ids::{NodeId, PlaceId, ScopeId, SymbolId, TypeId};
 use crate::symbols::{DeclState, Resolution, SymbolKind};
 use crate::syntax::{self, NodeList, View};
-use crate::types::Requirement;
+use crate::types::{Requirement, TypeKind};
 
 /// A `provide` statement in effect.
 #[derive(Copy, Clone, Debug)]
@@ -107,7 +107,14 @@ impl Walker<'_> {
 		let key = self.check_type_expr(ty);
 		let actual = self.check(value, Some(key));
 		self.refuse_unique_copies(value);
+		// An object requirement borrows a view. The block owns the
+		// original temporary, including its destructor.
+		self.view_sink = matches!(
+			self.s.types.kind(self.s.types.unfold(key)),
+			TypeKind::Object(_)
+		);
 		self.sink(value, actual, key);
+		self.view_sink = false;
 		let places = match self.view(self.strip_groups(value)) {
 			View::Name(_) | View::Access { .. } | View::Index { .. } => self.places_of(value),
 			_ => Vec::new(),

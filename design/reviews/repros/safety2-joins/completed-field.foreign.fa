@@ -1,0 +1,15 @@
+type Tag = { name: String, function destroy = (self) => console.log("drop", self.name) }
+type Shelf = { name: String, running: Task<Tag> }
+type Pair = { left: Task<Tag>, right: Shelf }
+async function make = (name: String): Tag => Tag { name }
+let pair = Pair {
+	left = start make("left")
+	right = Shelf { name = "shelf", running = start make("right") }
+}
+await Task.yield()
+await Task.yield()
+pair.right.running.cancel()
+pair.right.running.cancel()
+let first = pair.left
+let owner = await first catch _ => Tag { name = "unexpected" }
+console.log(owner.name, pair.right.name)

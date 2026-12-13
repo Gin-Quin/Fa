@@ -1,0 +1,38 @@
+type Field = { value: String }
+type BigField = { value: String, more: Integer }
+type Short = { field: Field }
+type Long = { first: Integer, field: BigField }
+type Small = { item: Short | Integer }
+type Big = {
+	item: Long | Integer
+	function destroy = (self) => console.log("drop")
+}
+function nested = (): String requires box: Small =>
+	if box.item is Short { box.item.field.value } else { "zero" }
+function make = (id: Integer): Big => Big {
+	item = Long {
+		first = 999
+		field = BigField { value = "the long label of the temporary item {id}", more = 42 }
+	}
+}
+type Failure = Errors { Stop }
+function choose = (flag: Boolean): Void throws Failure => {
+	provide Small = if flag { make(42) } else { Small { item = 5 } }
+	console.log(nested(), nested())
+	throw Failure.Stop
+}
+choose(true) catch _ => console.log("caught")
+choose(false) catch _ => console.log("caught")
+do {
+	provide Small = make(43)
+	console.log(nested(), nested())
+}
+console.log("done")
+-- prints: the long label of the temporary item 42 the long label of the temporary item 42
+-- prints: drop
+-- prints: caught
+-- prints: zero zero
+-- prints: caught
+-- prints: the long label of the temporary item 43 the long label of the temporary item 43
+-- prints: drop
+-- prints: done

@@ -397,7 +397,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		if self.reference_control(value) {
 			return self.expr_inner(value);
 		}
-		if let Some((owner, flag, view)) = self.frame_mut().provider_results.remove(&value) {
+		if let Some((owner, flag, view)) = self.frame().provider_results.get(&value).copied() {
 			self.frame_mut().reference_returns.remove(&value);
 			let result = self.expr_with_destination(value, Some(owner))?;
 			if result.repr == Repr::Never {
@@ -408,8 +408,13 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			self.builder
 				.build_store(flag, self.context.bool_type().const_int(1, false))?;
 			if owner.pointer != view.pointer {
+				let mark = self.mark();
 				self.store(view, owned, value)?;
+				if self.mark() != mark {
+					return Err(self.unsupported(value.index(), "a temporary view (bind it first)"));
+				}
 			}
+			self.frame_mut().provider_results.remove(&value);
 			return Ok(Val::new(Repr::Pointer, view.pointer));
 		}
 		let mut node = value;

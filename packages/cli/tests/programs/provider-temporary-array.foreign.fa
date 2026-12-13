@@ -18,6 +18,10 @@ function selected = (position: Integer): Void throws IndexError => {
 }
 selected(1) catch _ => console.log("unexpected")
 selected(2) catch _ => console.log("caught")
+do {
+	provide Resource = try [[make(5), make(6)]][0][1]
+	inspect()
+}
 console.log("end")
 -- prints: seen 1
 -- prints: drop 1
@@ -28,4 +32,7 @@ console.log("end")
 -- prints: drop 3
 -- prints: drop 4
 -- prints: caught
+-- prints: seen 6
+-- prints: drop 5
+-- prints: drop 6
 -- prints: end

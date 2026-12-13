@@ -1188,6 +1188,24 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		Ok(repr)
 	}
 
+	/// Bind a narrowed name or final field in its stored layout when
+	/// that matches the alias. Intermediate receivers still narrow.
+	fn narrowed_reference_repr(
+		&self,
+		alias: SymbolId,
+		value: NodeId,
+	) -> Result<Option<(NodeId, Repr)>, Error> {
+		let last = match self.view(value) {
+			View::Access { members, .. } => members.last().unwrap_or(value),
+			_ => value,
+		};
+		if !self.flags(last).contains(NodeFlags::NARROWED) {
+			return Ok(None);
+		}
+		let ty = self.analysis.symbols.symbol(alias).ty;
+		Ok(Some((last, self.repr_of(ty, last.index())?)))
+	}
+
 	/// Functions precede module initializers. Determine the designated slot's
 	/// layout without evaluating its initializer or confusing a nullable
 	/// address with an optional stored value.
@@ -1197,23 +1215,25 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		node: NodeId,
 	) -> Result<(Repr, bool), Error> {
 		let mut seen = rustc_hash::FxHashSet::default();
-		loop {
+		let mut payload = None;
+		let (repr, nullable) = loop {
 			if !seen.insert(symbol) {
 				return Err(self.unsupported(node.index(), "a cyclic reference declaration"));
 			}
 			let data = self.analysis.symbols.symbol(symbol);
 			if let Some(repr) = self.loop_item_repr(symbol)? {
-				return Ok((repr, false));
+				break (repr, false);
 			}
 			if let Some(place) = self.parameter_place(symbol) {
-				return Ok(place);
+				break place;
 			}
 			let View::Use { mut value, .. } = self.view(data.decl_node) else {
-				return Ok((self.repr_of(data.ty, node.index())?, false));
+				break (self.repr_of(data.ty, node.index())?, false);
 			};
 			while let View::Group(inner) | View::Try(inner) = self.view(value) {
 				value = inner;
 			}
+			let narrowed = self.narrowed_reference_repr(symbol, value)?;
 			if let View::Name(_) = self.view(value)
 				&& let Resolution::Local(alias) = self.analysis.resolution(value)
 				&& matches!(
@@ -1222,11 +1242,16 @@ impl<'ctx> Lowering<'_, 'ctx> {
 						| SymbolKind::MutableUse
 						| SymbolKind::LoopVariable { copy: false }
 				) {
+				if let Some((_, expected)) = narrowed
+					&& !matches!(expected, Repr::Optional(_))
+				{
+					payload = Some(self.node_repr(value)?);
+				}
 				symbol = alias;
 				continue;
 			}
 			if let Some((element, nullable)) = self.user_reference_result(value) {
-				return Ok((self.reference_result_repr(value, element)?, nullable));
+				break (self.reference_result_repr(value, element)?, nullable);
 			}
 			if let View::Call { callee, .. } = self.view(value)
 				&& let Some(call) = self.analysis.call(value)
@@ -1240,14 +1265,34 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				};
 				if let Some(repr) = self.element_place_repr(receiver)? {
 					let path = fa_analyzer::builtins::get(id).path;
-					return Ok((repr, path.ends_with("#get") || path.ends_with("#find")));
+					break (repr, path.ends_with("#get") || path.ends_with("#find"));
 				}
 			}
 			if matches!(self.view(value), View::None) {
-				return Ok((self.reference_result_repr(value, data.ty)?, true));
+				break (self.reference_result_repr(value, data.ty)?, true);
 			}
-			return Ok((self.node_repr(value)?, false));
+			if let Some((last, expected)) = narrowed {
+				let stored = match self.analysis.resolution(last) {
+					Resolution::Field(shape, index) => {
+						self.types().shape_fields(shape)[index as usize].ty
+					}
+					Resolution::Local(source) => self.analysis.symbols.symbol(source).ty,
+					_ => self.type_of(value),
+				};
+				if self.repr_of(stored, last.index())? == expected {
+					break (expected, false);
+				}
+			}
+			break (self.node_repr(value)?, false);
+		};
+		// An alias of an alias can borrow just the payload. A nullable
+		// lookup of a plain element already points at that element.
+		if matches!(repr, Repr::Optional(_))
+			&& let Some(payload) = payload
+		{
+			return Ok((payload, false));
 		}
+		Ok((repr, nullable))
 	}
 
 	/// The layout of the slot a `for` binds its item to, when it designates
@@ -1791,18 +1836,11 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			return Ok(slot);
 		}
 		if self.is_place(inner) {
-			// A narrowing belongs to reads of an alias. Bind the stored layout
-			// at the last step, still narrowing intermediate receivers.
-			let last = match self.view(inner) {
-				View::Access { members, .. } => members.last().unwrap_or(inner),
-				_ => inner,
-			};
 			let saved = self.argument_repr;
 			if let Some(alias) = alias
-				&& self.flags(last).contains(NodeFlags::NARROWED)
+				&& let Some(place) = self.narrowed_reference_repr(alias, inner)?
 			{
-				let ty = self.analysis.symbols.symbol(alias).ty;
-				self.argument_repr = Some((last, self.repr_of(ty, last.index())?));
+				self.argument_repr = Some(place);
 			}
 			let place = self.place(inner)?;
 			self.argument_repr = saved;

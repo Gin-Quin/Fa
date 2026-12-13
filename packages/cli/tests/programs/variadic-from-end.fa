@@ -30,3 +30,17 @@ await Task.yield()
 -- prints: last 3
 -- prints: first 2
 -- prints: first 3
+
+-- Int64 positions use bigint on JavaScript, while list keys are numbers.
+function wide = (position: Int64, ...lists: Array<Integer>): Integer =>
+	lists[position].length catch _ => -1
+state numbers = [1]
+derived negative = wide(Int64(-1), numbers)
+derived positive = wide(Int64(0), numbers)
+console.log("{negative} {positive}")
+numbers.push(2)
+console.log("{negative} {positive}")
+-- prints: 1 1
+-- prints: 2 2
+console.log(wide(Int64(-2), numbers), wide(Int64(1), numbers))
+-- prints: -1 -1

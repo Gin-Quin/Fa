@@ -109,12 +109,12 @@ export class FaSource {
 
 	/**
 	 * The source of the element at `position`, or the end for a negative one.
-	 * @param {number} position
+	 * @param {number | bigint} position
 	 * @returns {FaSource}
 	 */
 	position(position) {
-		if (position < 0 && this.listLength !== null) {
-			position += this.listLength;
+		if (this.listLength !== null) {
+			position = Number(position) + (position < 0 ? this.listLength : 0);
 		}
 		return position >= 0 ? this.index(position) : (this.end ??= new FaSource(this));
 	}

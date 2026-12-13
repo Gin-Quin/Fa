@@ -74,6 +74,10 @@ describe("indexing", () => {
 		expect(faIndex(items, -1)).toBe(30);
 		expect(faIndex(items, -3)).toBe(10);
 		expect(faNormalizeIndex(3, -2)).toBe(1);
+		expect(faNormalizeIndex(3, -2n)).toBe(1);
+		expect(faNormalizeIndex(3, 1n)).toBe(1);
+		expect(errorOf(() => faNormalizeIndex(3, 1n << 63n))).toBeInstanceOf(IndexError);
+		expect(errorOf(() => faNormalizeIndex(3, -(1n << 63n)))).toBeInstanceOf(IndexError);
 	});
 
 	test("out of bounds throws IndexError { index, length } (T-ERR-6)", () => {

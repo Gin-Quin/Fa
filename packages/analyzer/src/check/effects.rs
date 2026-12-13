@@ -71,7 +71,7 @@ pub struct EffectEntry {
 /// (`Walker::function_module_uses`).
 #[derive(Clone, Debug, Default)]
 pub struct ModuleUses {
-	/// The module-level `mutable` values it names.
+	/// The module-level values it uses.
 	pub values: Vec<SymbolId>,
 	/// The functions of this file it names.
 	pub callees: Vec<NodeId>,
@@ -2840,7 +2840,7 @@ impl Walker<'_> {
 		}
 	}
 
-	/// The module-level `mutable` and `state` values, and the local `state`
+	/// The module-level `mutable`, `state` and lent `let` values, and local `state`
 	/// values it captures (a `derived` value: those it reads), the function
 	/// at `declaration` uses, directly or through its callees (a fact of the
 	/// file's interface), once final: `None` while a function it reaches is
@@ -2917,7 +2917,7 @@ impl Walker<'_> {
 
 	/// What the function declared at `function` names, its nested functions
 	/// included (`Walker::module_uses`), from a walk of its tree: the
-	/// module-level `mutable` values (those another file's functions it
+	/// module-level values (those another file's functions it
 	/// calls use, from their interface), and the functions of this file it
 	/// calls. Kept once it is analyzed.
 	fn function_module_uses(&mut self, function: NodeId) {
@@ -2925,6 +2925,7 @@ impl Walker<'_> {
 			return;
 		}
 		let mut resolutions = Vec::new();
+		let mut lent = Vec::new();
 		let mut stack = vec![function];
 		while let Some(node) = stack.pop() {
 			stack.extend(syntax::children(&self.tree, node));
@@ -2933,11 +2934,49 @@ impl Walker<'_> {
 				.has_flags(node, crate::analysis::NodeFlags::TYPE_EXPR)
 			{
 				resolutions.push(self.a.resolution(node));
+				if let Some(call) = self.a.calls.get(&node)
+					&& matches!(call.callee, Callee::Value | Callee::Function(_))
+				{
+					self.lent_module_values(&call.arguments, &mut lent);
+				}
 			}
 		}
-		let (values, callees) = self.module_uses_of(resolutions);
+		let (mut values, callees) = self.module_uses_of(resolutions);
+		values.extend(lent);
 		self.module_uses
 			.insert(function, ModuleUses { values, callees });
+	}
+
+	/// A borrowed callback can receive a module `let` passed on by the
+	/// callee or a helper. Reading the value alone doesn't lend it.
+	fn lent_module_values(&self, arguments: &[Argument], lent: &mut Vec<SymbolId>) {
+		for argument in arguments {
+			let receiver;
+			let nodes = match argument {
+				Argument::Given(node) => std::slice::from_ref(node),
+				Argument::Receiver(callee) => {
+					receiver = self.callee_access(*callee).map(|(target, _)| target);
+					receiver.as_slice()
+				}
+				Argument::Variadic(nodes) => nodes.as_slice(),
+				_ => continue,
+			};
+			for &value in nodes {
+				if self.is_loaded(self.type_of(value))
+					|| matches!(self.view(self.strip_groups(value)), View::Copy(_))
+				{
+					continue;
+				}
+				for &place in &self.evaluated_origins(value).places {
+					if let Some(symbol) = self.place_symbol(place)
+						&& self.a.symbols.symbol(symbol).kind == SymbolKind::Let
+						&& self.is_module_level(symbol)
+					{
+						lent.push(symbol);
+					}
+				}
+			}
+		}
 	}
 
 	/// Checks the calls into a recursion group with the final sets, once
@@ -3057,7 +3096,7 @@ impl Walker<'_> {
 		texts.join(", ")
 	}
 
-	/// The module-level `mutable` values and the functions of this file
+	/// The module-level values and the functions of this file
 	/// these resolutions name (a function of another file: the values its
 	/// interface says it uses).
 	fn module_uses_of(&mut self, resolutions: Vec<Resolution>) -> (Vec<SymbolId>, Vec<NodeId>) {
@@ -3106,9 +3145,10 @@ impl Walker<'_> {
 					let found = self.s.interface(module).and_then(|interface| {
 						let declared = interface.declared.get(&interface.keys.get(&key)?.node)?;
 						match declared.kind {
-							SymbolKind::Mutable | SymbolKind::Reactive | SymbolKind::Let => {
+							SymbolKind::Let if self.holds_function(declared.value_type) => {
 								Some(vec![key])
 							}
+							SymbolKind::Mutable | SymbolKind::Reactive => Some(vec![key]),
 							SymbolKind::Function => Some(declared.values_used.clone()),
 							_ => None,
 						}
@@ -3123,11 +3163,7 @@ impl Walker<'_> {
 				Some(&symbol) => Some(symbol),
 				None => self.module_value_proxy(key),
 			};
-			// a `let` only as unknown code
-			values.extend(value.filter(|&value| {
-				let data = self.a.symbols.symbol(value);
-				data.kind != SymbolKind::Let || self.holds_function(data.ty)
-			}));
+			values.extend(value);
 		}
 		(values, callees)
 	}
@@ -3222,7 +3258,7 @@ impl Walker<'_> {
 		(!changed.is_empty()).then_some(changed)
 	}
 
-	/// The module-level `mutable` values a function of another file uses,
+	/// The module-level values a function of another file uses,
 	/// from its file's interface.
 	fn external_module_values(&mut self, callee: NodeId) -> Vec<SymbolId> {
 		let symbol = match self.view(self.strip_groups(callee)) {
@@ -3248,19 +3284,6 @@ impl Walker<'_> {
 		};
 		let mut read: Vec<SymbolId> = Vec::new();
 		for key in uses {
-			let owner = self.s.types.decl_key_data(key).module;
-			let mutable = self.s.interface(owner).is_some_and(|interface| {
-				interface
-					.keys
-					.get(&key)
-					.and_then(|keyed| interface.declared.get(&keyed.node))
-					.is_some_and(|declared| {
-						matches!(declared.kind, SymbolKind::Mutable | SymbolKind::Reactive)
-					})
-			});
-			if !mutable {
-				continue;
-			}
 			let value = match self.module_values.get(&key) {
 				Some(&symbol) => Some(symbol),
 				None => self.module_value_proxy(key),
@@ -3492,7 +3515,7 @@ impl Walker<'_> {
 						None => return Vec::new(),
 					},
 				};
-				with(self.symbol_places(symbol), receiver.unwrap_or(NodeId(0))).collect()
+				with(self.symbol_places(symbol), receiver.unwrap_or(call.0)).collect()
 			}
 			PathRoot::Requirement(index) => {
 				let provider = self.call_providers.get(index as usize).copied().flatten();

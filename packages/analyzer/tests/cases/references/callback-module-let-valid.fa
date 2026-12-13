@@ -1,0 +1,21 @@
+type Lists = { text: Array<Integer>, other: Array<Integer> }
+type Plain = (lists: Lists) => Void
+let shared = Lists { text = [1], other = [2] }
+function applyShared = (action: Plain) => action(shared)
+function applyOther = (action: Plain) => {
+	console.log(shared.other.length)
+	action(Lists { text = [3], other = [4] })
+}
+applyShared((lists) => { console.log(lists.other.length) })
+applyOther((lists) => {
+	lists.other.clear()
+	console.log(lists.other.length)
+})
+console.log(shared.other.length)
+-- prints: 1
+-- prints: 1
+-- prints: 0
+-- prints: 1
+function applyCopy = (action: Plain) => action(copy shared)
+applyCopy((lists) => { lists.other.clear() })
+console.log(shared.other.length) -- prints: 1

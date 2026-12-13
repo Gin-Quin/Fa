@@ -9,3 +9,8 @@ function viaAlias = (action: Plain) => {
 	action(borrowed)
 }
 viaAlias((lists) => { lists.other.clear() }) -- error: EFF007
+function wrapped = (action: Plain) => {
+	function pass = (items: Lists) => action(items)
+	pass(shared)
+}
+wrapped((lists) => { lists.other.clear() }) -- error: EFF007

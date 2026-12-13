@@ -527,6 +527,8 @@ The following IDs identify earlier task proposals. Verify dated findings against
 ## 2. Language semantics
 
 ### Flow checks and effect paths
+- **Distinguish which callback receives a module-level `let`.** The call summary pools the values lent to all callbacks. In `design/reviews/repros/safety3-callbacks/two-callbacks.fa` the first callback only reads `shared` and the second changes a fresh array. The checker conservatively refuses the second write with `EFF007`. Preserve the callback position through forwarding and imported calls.
+
 
 - **Keep the copied capture in scope for a conditional callback on JavaScript.** In `design/reviews/repros/safety1-effects/conditional-index.fa`, Bun raises `ReferenceError` on `values$copy` inside the selected lambda. Native prints `one` from the saved copy. Removing the redundant `catch` also prints `one` on Bun.
 

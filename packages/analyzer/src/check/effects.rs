@@ -2965,9 +2965,20 @@ impl Walker<'_> {
 					resolutions.extend(self.method_resolutions(node));
 				}
 				if let Some(call) = self.a.calls.get(&node)
+					&& let View::Call { callee, .. } = self.view(node)
 					&& matches!(call.callee, Callee::Value | Callee::Function(_))
-				{
-					self.lent_module_values(&call.arguments, &mut lent);
+					&& (self.runs_given(call.callee, callee, None)
+						|| match call.callee {
+							Callee::Function(declaration) => {
+								self.a.functions.get(&declaration).is_some_and(|info| {
+									info.captures.iter().any(|&capture| {
+										self.holds_function(self.a.symbols.symbol(capture).ty)
+									})
+								})
+							}
+							_ => !self.direct_reference_callee(callee),
+						}) {
+					self.lent_module_values(&self.a.calls[&node].arguments, &mut lent);
 				}
 			}
 		}

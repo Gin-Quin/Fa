@@ -214,7 +214,7 @@ const HUMANS: &str = "type Human = { name: String, function describe = (self): S
 #[test]
 fn copies_narrow_and_views_do_not() {
 	let (session, file) = analyzed(&format!(
-		"{HUMANS}let hero = SuperHuman {{ name = \"a\", powers = \"b\" }}\nlet human: Human = hero\nfunction greet = (human: Human) => human.name\nlet greeting = greet(hero)\nmutable humans: Array<Human> = []\nhumans.push(hero)\nlet copies: Array<Human> = [hero]\n"
+		"{HUMANS}let hero = SuperHuman {{ name = \"a\", powers = \"b\" }}\nlet human: Human = hero\nfunction greet = (human: Human) => human.name\nlet greeting = greet(hero)\nmutable humans: Array<Human> = []\nhumans.push(hero)\nlet copies: Array<Human> = [hero]\nprovide Human = hero\n"
 	));
 	let analysis = session.analysis(file);
 	let types = session.types();
@@ -226,7 +226,8 @@ fn copies_narrow_and_views_do_not() {
 			.map(|(_, &ty)| types.display(ty))
 			.collect::<Vec<_>>()
 	};
-	// the binding, the pushed element and the element of the literal are copies
+	// Only the binding, the pushed element and the element of the literal
+	// are copies. The requirement and the parameter borrow views.
 	assert_eq!(coercion("hero").len(), 3);
 	assert!(coercion("hero").iter().all(|ty| ty == "Human"));
 	// the argument of `greet` is a view: nothing recorded on `greet(hero)`'s argument

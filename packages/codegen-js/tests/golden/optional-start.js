@@ -1,4 +1,4 @@
-// helpers: faIsBytes, faQuote, faFormatRange, faSides, faFormatNested, faFormat, faReactive, faFlushed, FaTask, faSched, faEnd, faCancel, faDrop, faDropTasks, faIsError, faCancelSignal, faExit, FaStop, faStopMessage, faIsStackOverflow, faWriteError, faReport, faFatal, faSettle, faRunTask, faStartCall, faFinished, faDetach, faLater, faMacrotask, faReady, faAlive, faWhenDone, faFormatError, FaError, Cancelled, faResult, faJoin, faRunAsync
+// helpers: faIsBytes, faQuote, faFormatRange, faSides, faFormatNested, faFormat, faReactive, faFlushed, FaTask, faSched, faEnd, faCancel, faDrop, faDropTasks, faIsError, faCancelSignal, faExit, FaStop, faStopMessage, faIsStackOverflow, faWriteError, faReport, faFatal, faSettle, faRunTask, faStartCall, faFinished, faStop, faCheckDetachedStart, faDetach, faLater, faMacrotask, faReady, faAlive, faWhenDone, faFormatError, FaError, Cancelled, faResult, faJoin, faRunAsync
 
 const copy$Box = ($value) => ({ name: $value.name });
 
@@ -47,6 +47,7 @@ async function check($task, box) {
 					if (!(trimmed === undefined)) {
 						console.log(await faJoin($task, faFlushed(trimmed)));
 					}
+					faCheckDetachedStart("optional-start.fa:23:2");
 					let $t1;
 					if (box !== undefined) {
 						const $t0 = copy$Box(box);

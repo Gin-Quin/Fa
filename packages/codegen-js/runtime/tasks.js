@@ -1109,7 +1109,39 @@ export function faRunAsync(main) {
 	faRunTask(root, main, [], true);
 }
 
-// @fa-helper faTestTask deps: FaTask faSched faEnd
+// @fa-helper faBeginModuleCleanup deps: faSched faReactive
+/** The first drop flushes the top level, which can itself start work.
+ * @returns {boolean} whether module values can now be destroyed
+ */
+export function faBeginModuleCleanup() {
+	if (!faSched.closing) {
+		faReactive.flush?.();
+		faSched.closing = faSched.live === 0;
+	}
+	return faSched.closing;
+}
+
+// @fa-helper faModuleDrops
+/** Cleanup of initialized module values, in initialization order.
+ * @type {Array<() => void>}
+ */
+export const faModuleDrops = [];
+
+// @fa-helper faWaitDetached deps: faSched
+/** Wait for the last detached task. Check again on resuming, since a
+ * kept task may have started more work in the meantime.
+ * @returns {Promise<void>}
+ */
+export function faWaitDetached() {
+	return new Promise((resolve) => {
+		faSched.idle = () => {
+			faSched.idle = null;
+			resolve();
+		};
+	});
+}
+
+// @fa-helper faTestTask deps: FaTask faSched faEnd faWaitDetached
 /**
  * Runs a test that awaits (`fa test`, `faRunTests`): its body is an async
  * function taking its task. The promise ends once the test and the
@@ -1128,13 +1160,8 @@ export async function faTestTask(run) {
 			task.state = 1;
 			faEnd(task);
 		}
-		if (faSched.live > 0) {
-			await new Promise((resolve) => {
-				faSched.idle = () => {
-					faSched.idle = null;
-					resolve(undefined);
-				};
-			});
+		while (faSched.live > 0) {
+			await faWaitDetached();
 		}
 	}
 }

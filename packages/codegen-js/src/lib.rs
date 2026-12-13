@@ -721,6 +721,18 @@ pub fn entry_export(session: &Session, module: fa_analyzer::ids::ModuleId) -> Op
 	)
 }
 
+/// Only the first module drop waits. With no detached work it must not
+/// yield even a microtask before cancelling the tasks the module owns.
+fn module_cleanup(asynchronous: bool, mut helper: impl FnMut(&'static str)) -> &'static str {
+	helper("faBeginModuleCleanup");
+	if asynchronous {
+		helper("faWaitDetached");
+		"while (!faBeginModuleCleanup()) await faWaitDetached();"
+	} else {
+		"faBeginModuleCleanup();"
+	}
+}
+
 /// `main.js`: the entry of a program of several modules (it initializes the
 /// module-level values in order, then runs the program or its tests). The
 /// helpers it imports are added to `helpers`.
@@ -755,6 +767,10 @@ pub fn entry_module(
 		used.push("faHotModule");
 		used.push("faHotListen");
 	}
+	let cleanup = (!entry.tests && helpers.contains("faModuleDrops")).then(|| {
+		used.push("faModuleDrops");
+		module_cleanup(asynchronous, |name| used.push(name))
+	});
 	helpers.extend(used.iter().copied());
 	main.push_str(&format!(
 		"import {{ {} }} from \"./$runtime.js\";\n",
@@ -848,6 +864,11 @@ pub fn entry_module(
 					body.push_str(&format!("\treturn $entry({arguments});\n"));
 				}
 			}
+		}
+		if let Some(cleanup) = cleanup {
+			body = format!(
+				"\ttry {{\n{body}\t}} finally {{ {cleanup} while (faModuleDrops.length) faModuleDrops.pop()(); }}\n"
+			);
 		}
 		if asynchronous {
 			main.push_str(&format!("\nfaRunAsync(async ($task) => {{\n{body}}});\n"));

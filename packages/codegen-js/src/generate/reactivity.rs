@@ -466,7 +466,7 @@ impl Generator<'_> {
 			return true;
 		}
 		if self.top_statements.contains(&n) {
-			return false;
+			return matches!(statement, View::Declaration { .. }) && self.holds_task(n);
 		}
 		match statement {
 			View::Watch(_) => true,
@@ -625,11 +625,36 @@ impl Generator<'_> {
 		dest: &Dest,
 	) -> Option<String> {
 		let mut provided = None;
+		let mut opened = false;
 		let node = match self.view(n) {
 			View::Provide { value, .. } => {
-				self.guarded(|g| g.statement(n));
-				provided = Some(self.temporary_resource_drop(value)?);
-				self.provided.get(&n)?.clone()?
+				if let View::Index { target, .. } = self.view(self.strip_reference(value))
+					&& let Some(drop) = self.temporary_resource_drop(target)
+				{
+					// The provider borrows the item. Keep its owner in the block
+					// and protect the lookup itself, which can throw.
+					let owner = self.temp();
+					self.out.line(format!("let {owner};"));
+					self.out.open("try");
+					opened = true;
+					self.guarded(|g| {
+						let array = g.expr(target);
+						g.out.line(format!("{owner} = {};", array.text));
+						g.fcx.chain_values.push((
+							target,
+							Expr::name(owner.clone(), true),
+							g.type_of(target),
+						));
+						g.statement(n);
+						g.fcx.chain_values.pop();
+					});
+					provided = Some(drop);
+					owner
+				} else {
+					self.guarded(|g| g.statement(n));
+					provided = Some(self.temporary_resource_drop(value)?);
+					self.provided.get(&n)?.clone()?
+				}
 			}
 			View::Watch(_) => {
 				let value = self.watch_expr(n);
@@ -662,18 +687,22 @@ impl Generator<'_> {
 		let drop = if self.top_statements.contains(&n)
 			&& (self.program.is_some() || !self.analysis.starts.is_empty())
 		{
-			let scheduler = self.helper("faSched");
-			format!("{scheduler}.closing = true; {drop}")
+			let cleanup = crate::module_cleanup(self.tasks.asynchronous, |name| {
+				self.helper(name);
+			});
+			format!("{cleanup} {drop}")
 		} else {
 			drop
 		};
-		if last {
-			if resource.is_some() || provided.is_some() || *dest == Dest::Discard {
-				self.out.line(drop);
+		if !opened {
+			if last {
+				if resource.is_some() || provided.is_some() || *dest == Dest::Discard {
+					self.out.line(drop);
+				}
+				return None;
 			}
-			return None;
+			self.out.open("try");
 		}
-		self.out.open("try");
 		Some(format!("finally {{ {drop} }}"))
 	}
 

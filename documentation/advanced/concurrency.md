@@ -855,7 +855,7 @@ The async entry takes its task first. The blocking entry is a plain function. Ex
 - `faStart` schedules the bound body in a microtask. The task tracks its outcome, current wait and owned children. A moved task follows its new owner. Cancellation ends the wait and propagates an internal signal through `finally`. Ordinary Fa errors remain values.
 - Before dropping module values, flush pending watches and wait while detached tasks remain. Recheck after each wake. When the count is zero, begin cleanup without yielding. Module initializers, including the top level before an exported entry, register their drops in initialization order. The entry runs them in reverse after it returns or throws.
 - Replacing or removing a task drops it at that point. Destruction runs `destroy` before visiting fields in reverse order. A bound guard unlocks at scope exit, a temporary at statement end and a discarded fresh guard immediately. Cleanup also runs on failure.
-- The cooperative budget periodically yields to a macrotask so timers and I/O can run. Both backends respect the analyzer's loop markers.
+- Check cancellation in the caller when it resumes from `Task.yield()`. The cooperative budget periodically yields to a macrotask so timers and I/O can run. Both backends respect the analyzer's loop markers.
 - Workers receive prepared messages. Commit one live call after the previous answer. Discard a queued cancellation and recheck cancellation after an import. Shared synchronization uses `SharedArrayBuffer` and atomics. `for parallel` and `parallel()` are unavailable.
 
 WebAssembly uses the native coroutine representation. The host drives `fa_run` from its event loop while work is ready and when a requested timer fires.

@@ -717,15 +717,16 @@ export function faCombine(parent, tasks, mode) {
 	return join;
 }
 
-// @fa-helper faYield deps: faReady faAlive
+// @fa-helper faYield deps: faReady
 /**
- * `await Task.yield()`: the other tasks run first.
+ * Return the task for faAlive in the caller's continuation. Another task
+ * can cancel it between this promise resolving and the caller resuming.
  * @param {FaTask} task
- * @returns {Promise<void>}
+ * @returns {Promise<FaTask>}
  */
 export async function faYield(task) {
 	await faReady();
-	faAlive(task);
+	return task;
 }
 
 // @fa-helper faSleep deps: faAlive

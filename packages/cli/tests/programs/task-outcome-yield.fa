@@ -1,0 +1,28 @@
+type Lists = { before: Array<Integer>, after: Array<Integer> }
+
+async function change = (item: Lists): Integer mutates item => {
+	item.before = [1, 2]
+	await Task.yield()
+	item.after = [3, 4, 5]
+	item.after.length
+}
+
+async function nested = (item: Lists): Integer mutates item => {
+	let result = await change(item)
+	item.after.push(6)
+	result
+}
+
+async function run = (cancel: Boolean) => {
+	mutable item = Lists { before = [], after = [] }
+	let task = start nested(item)
+	await Task.yield()
+	if cancel { task.cancel() }
+	let total = await task catch _ => -1
+	console.log(total, item.before.length, item.after.length)
+}
+
+await run(true)
+await run(false)
+-- prints: -1 2 0
+-- prints: 3 2 4

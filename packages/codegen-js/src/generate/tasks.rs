@@ -909,7 +909,8 @@ impl Generator<'_> {
 			"Task.yield" => {
 				if asynchronous {
 					let helper = self.helper("faYield");
-					awaited(helper, vec!["$task".to_string()])
+					let resumed = awaited(helper, vec!["$task".to_string()]);
+					js::call(self.helper("faAlive"), &[resumed.text])
 				} else {
 					Expr::constant("undefined", Prec::Primary)
 				}

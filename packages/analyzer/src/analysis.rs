@@ -715,6 +715,9 @@ pub struct Analysis {
 	/// hash of their keys, decision D11): the hidden arguments, after the
 	/// regular ones.
 	pub requirement_args: FxHashMap<NodeId, Vec<RequirementArg>>,
+	/// Result paths of a conditional object provider. Each branch lends a
+	/// view and the providing block owns its original result.
+	pub provider_views: FxHashMap<NodeId, Vec<NodeId>>,
 	/// The closures that escape (lambda nodes; for a local `function`, its
 	/// lambda): stored in a collection, returned. They copy the values they
 	/// capture (`FnInfo::captures`) when created; the others see the
@@ -1920,6 +1923,7 @@ impl Analysis {
 			lambda_effects: FxHashMap::default(),
 			result_borrows: FxHashMap::default(),
 			requirement_args: FxHashMap::default(),
+			provider_views: FxHashMap::default(),
 			type_decls: FxHashMap::default(),
 			objects: FxHashMap::default(),
 			field_constants: Vec::new(),

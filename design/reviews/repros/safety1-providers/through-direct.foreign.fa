@@ -1,0 +1,13 @@
+type Record = {
+	id: Integer
+	function destroy = (self) => console.log("last", self.id)
+}
+function make = (id: Integer) => Record { id }
+function values = () => [make(1), make(2)]
+function head = (items: Array<Record>): Record in items throws IndexError => try items[0]
+function read = (): Void requires record: Record => console.log(record.id)
+function run = (): Void throws IndexError => {
+	provide Record = try head(values())
+	read()
+}
+run() catch _ => {}

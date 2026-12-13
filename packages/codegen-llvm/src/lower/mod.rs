@@ -206,6 +206,8 @@ pub(crate) enum AssignedPlace<'ctx> {
 struct Frame<'ctx> {
 	/// Explicit borrowed result expressions use the address-return ABI.
 	reference_returns: rustc_hash::FxHashSet<NodeId>,
+	/// A provider branch writes its full owner, drop flag and borrowed view.
+	provider_results: FxHashMap<NodeId, (Slot<'ctx>, PointerValue<'ctx>, Slot<'ctx>)>,
 	reference_buffer: Option<PointerValue<'ctx>>,
 	return_slot: Option<Slot<'ctx>>,
 	nrvo_local: Option<(FileId, SymbolId)>,
@@ -1967,6 +1969,7 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 		let collection_budget = self.collection_budget_for(owner);
 		self.frame = Some(Frame {
 			reference_returns: rustc_hash::FxHashSet::default(),
+			provider_results: FxHashMap::default(),
 			reference_buffer: None,
 			return_slot: None,
 			nrvo_local: None,
@@ -3057,7 +3060,7 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 			}
 			View::Use { .. } if self.is_name_alias(node) => Ok(Val::void()),
 			View::Use { value, .. } => self.use_declaration(node, value),
-			View::Provide { value, .. } => self.provide(node, value),
+			View::Provide { ty, value } => self.provide(node, ty, value),
 			View::Reuse { value, .. } => self.reuse(node, value),
 			View::Assignment { target, value, .. } => {
 				let Some(value) = value else {

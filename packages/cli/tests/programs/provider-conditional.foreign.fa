@@ -1,0 +1,155 @@
+type Resource = {
+	id: Integer
+	function destroy = (self) => console.log("item", self.id)
+}
+type View = { items: Array<Resource>, text: String }
+type Record = {
+	id: Integer
+	items: Array<Resource>
+	text: String
+	function destroy = (self) => console.log("record", self.id)
+}
+type Other = {
+	items: Array<Resource>
+	text: String
+	function destroy = (self) => console.log("other", self.text)
+}
+function make = (id: Integer): Record => Record {
+	id
+	items = [Resource { id }]
+	text = "the long label of the temporary item {id}"
+}
+function inspect = (): Void requires record: View => console.log(record.text, record.items.length)
+function same = (flag: Boolean) => {
+	provide View = if flag { make(1) } else { make(2) }
+	inspect()
+	inspect()
+}
+type Failure = Errors { Stop }
+function choose = (position: Integer): Void throws Failure => {
+	provide View = when position is {
+		0 => do {
+			let id = position + 3
+			@if std.build.target is "native" { make(3) } @else { make(id) }
+		}
+		1 => Other { items = [Resource { id = 4 }], text = "four" }
+		2 => ({ items = [], text = "empty" })
+		else => if position == 3 { make(5) } else { throw Failure.Stop }
+	}
+	inspect()
+	throw Failure.Stop
+}
+same(true)
+same(false)
+for position in 0..5 {
+	choose(position) catch _ => console.log("caught", position)
+}
+type Label = { text: String }
+function label = (): Void requires value: Label => console.log("label", value.text)
+function mixed = (flag: Boolean) => {
+	mutable local = { text = "before", id = 6 }
+	provide Label = if flag { local } else { make(7) }
+	local.text = "after"
+	label()
+	let held = make(8)
+	do {
+		provide Label = held
+		label()
+	}
+	console.log("still", held.id)
+}
+mixed(true)
+mixed(false)
+function exact = (flag: Boolean) => {
+	mutable local: Label = { text = "before" }
+	provide Label = if flag { local } else { { text = "fresh" } }
+	local.text = "after"
+	label()
+	do {
+		provide Label = local
+		local.text = "borrowed"
+		label()
+	}
+}
+exact(true)
+exact(false)
+function aliases = (local: Label, flag: Boolean) mutates local => {
+	use borrowed = local
+	provide Label = if flag { borrowed } else { local }
+	local.text = "after"
+	label()
+}
+mutable source: Label = { text = "alias" }
+aliases(source, true)
+source.text = "parameter"
+aliases(source, false)
+function attempt = (flag: Boolean): Record throws Failure => {
+	if flag { throw Failure.Stop }
+	make(9)
+}
+function alternate = (flag: Boolean) => {
+	provide Label = attempt(flag) catch _ => make(10)
+	label()
+	provide Label = loop {
+		if flag { break make(11) }
+		break make(12)
+	}
+	label()
+}
+alternate(false)
+alternate(true)
+console.log("end")
+-- prints: the long label of the temporary item 1 1
+-- prints: the long label of the temporary item 1 1
+-- prints: record 1
+-- prints: item 1
+-- prints: the long label of the temporary item 2 1
+-- prints: the long label of the temporary item 2 1
+-- prints: record 2
+-- prints: item 2
+-- prints: the long label of the temporary item 3 1
+-- prints: record 3
+-- prints: item 3
+-- prints: caught 0
+-- prints: four 1
+-- prints: other four
+-- prints: item 4
+-- prints: caught 1
+-- prints: empty 0
+-- prints: caught 2
+-- prints: the long label of the temporary item 5 1
+-- prints: record 5
+-- prints: item 5
+-- prints: caught 3
+-- prints: caught 4
+-- prints: label before
+-- prints: label the long label of the temporary item 8
+-- prints: still 8
+-- prints: record 8
+-- prints: item 8
+-- prints: label the long label of the temporary item 7
+-- prints: label the long label of the temporary item 8
+-- prints: still 8
+-- prints: record 8
+-- prints: item 8
+-- prints: record 7
+-- prints: item 7
+-- prints: label before
+-- prints: label borrowed
+-- prints: label fresh
+-- prints: label borrowed
+-- prints: label alias
+-- prints: label parameter
+-- prints: label the long label of the temporary item 9
+-- prints: label the long label of the temporary item 12
+-- prints: record 12
+-- prints: item 12
+-- prints: record 9
+-- prints: item 9
+-- prints: label the long label of the temporary item 10
+-- prints: label the long label of the temporary item 11
+-- prints: record 11
+-- prints: item 11
+-- prints: record 10
+-- prints: item 10
+-- prints: end

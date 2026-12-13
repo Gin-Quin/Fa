@@ -401,7 +401,9 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			})
 		});
 		let moved = !view && exact && self.unregister(value);
-		let lent = lent && exact;
+		// Provider views must borrow the retained owner. project_members
+		// checks that the conversion itself needs no temporary.
+		let lent = lent && (exact || self.frame().provider_results.contains_key(&node));
 		if !lent && !moved && !copy && self.types().is_unique(self.concrete_type(from)) {
 			return Err(self.unsupported(node.index(), "copying a unique object between unions"));
 		}

@@ -1,0 +1,29 @@
+-- file: main.foreign.fa
+type Resource = {
+	id: Integer
+	function destroy = (self) => console.log("drop", self.id)
+}
+type View = { id: Integer }
+type Pair = { item: Resource }
+function make = (id: Integer): Resource => Resource { id }
+function records = (): Array<Resource> => [make(1), make(2)]
+function head = (items: Array<Resource>): Resource in items throws IndexError => try items[0]
+function check = (flag: Boolean, index: Integer): Void throws IndexError => {
+	let inferred = [make(1), make(2)][0]                                 -- error: MEM002
+	let typed: Resource = try records()[index]                           -- error: MEM002
+	let projected = [Pair { item = make(3) }][0].item                    -- error: MEM002
+	provide View = if flag { [make(4)][0] } else { make(4) }             -- error: MEM003
+	provide Resource = if flag { try records()[index] } else { make(5) } -- error: MEM003
+	let found = records().get(0)                                         -- error: MEM002
+	let _searched = records().find((item) => item.id == 1)               -- error: MEM002
+	let pair = (make(7), make(8))[0]                                     -- error: MEM002
+	let _selected = try head(records())                                  -- error: MEM002
+	provide View = if flag { try head(records()) } else { make(8) }      -- error: MEM003
+	let existing = records()
+	let repeated = try existing[index] -- error: MEM002
+	provide View = try existing[index]
+	provide View = try head(existing)
+	provide View = [make(6)][0]
+	console.log(inferred.id, typed.id, projected.id, repeated.id, found is Resource, pair.id)
+}
+check(false, 0) catch _ => {}

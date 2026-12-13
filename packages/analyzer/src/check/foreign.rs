@@ -32,6 +32,7 @@ use crate::diagnostics::codes::advanced::{
 use crate::diagnostics::codes::types::{TY003, TY007};
 use crate::flow::{Place, Step};
 use crate::ids::{NodeId, PlaceId, SymbolId, TypeId};
+use crate::lower::copies::{element_view, is_temporary};
 use crate::symbols::{DeclState, Resolution, ScopeKind, SymbolKind};
 use crate::syntax::{self, Name, NodeList, View};
 use crate::types::{CollKind, FnSig, TypeFlags, TypeKind};
@@ -1086,7 +1087,7 @@ impl Walker<'_> {
 	/// call's reference included): `MEM003` for one that can't be copied.
 	pub(crate) fn refuse_unique_copies(&mut self, value: NodeId) {
 		for result in self.value_argument_results(value).unwrap_or_default() {
-			if !self.places_of(result).is_empty()
+			if (!self.places_of(result).is_empty() || self.borrowed_item(result))
 				&& self.copies_unique(result, self.a.type_of(result))
 				&& self.reported_once.insert((result, MEM003.id))
 			{
@@ -1557,10 +1558,31 @@ impl Walker<'_> {
 		}
 		let places = self.places_of(value);
 		let origins = self.evaluated_origins(value);
-		if !places.is_empty() || !origins.bounds.is_empty() || origins.opaque {
+		if !places.is_empty()
+			|| !origins.bounds.is_empty()
+			|| origins.opaque
+			|| self.borrowed_item(value)
+		{
 			self.report_designated_take(value, &places);
 		}
 		None
+	}
+
+	/// An item is borrowed even when its temporary owner has no named
+	/// place. An owning removal or an iterator producing a fresh item is not.
+	fn borrowed_item(&self, mut node: NodeId) -> bool {
+		while let View::Group(inner)
+		| View::Try(inner)
+		| View::Access { target: inner, .. }
+		| View::OptionalAccess { target: inner, .. } = self.view(node)
+		{
+			node = inner;
+		}
+		matches!(self.view(node), View::Index { index, .. } if self.type_of(index) != TypeId::RANGE)
+			|| (matches!(self.view(node), View::Call { .. })
+				&& self.a.has_flags(node, crate::analysis::NodeFlags::PLACE))
+			|| (matches!(element_view(&self.tree, &self.a, node), Some((_, false)))
+				&& !is_temporary(&self.tree, &self.a, &self.s.types, node))
 	}
 
 	/// The name at the root of a name or of a chain of fields of one.
@@ -1586,8 +1608,13 @@ impl Walker<'_> {
 	/// doesn't own.
 	fn report_designated_take(&mut self, value: NodeId, places: &[PlaceId]) {
 		let text = self.tree.text(value.index()).to_string();
-		let message = if let Some(collection) =
-			places.iter().find_map(|&place| self.collection_of(place))
+		let message = if let View::Index { target, .. } = self.view(value)
+			&& matches!(self.s.types.kind(self.type_of(target)), TypeKind::Tuple(_))
+		{
+			format!(
+				"`{text}` can't be copied or moved out of this tuple yet. Move the whole tuple or store the items separately"
+			)
+		} else if let Some(collection) = places.iter().find_map(|&place| self.collection_of(place))
 		{
 			let name = self.place_text(collection);
 			let kind = self.place_type(collection).map(|ty| self.s.types.kind(ty));

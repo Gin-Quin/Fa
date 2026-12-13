@@ -1,0 +1,19 @@
+export function = () => {
+	mutable values = ["one", "two"]
+	function clearValues = (list: Array<String>) => {
+		for name in list {
+			values.clear()
+			console.log(name)
+		}
+	}
+	clearValues(values) -- error: REF013
+	state names = ["first", "second"]
+	derived short = names.filter((name) => name.length > 0)
+	function clearNames = (list: Array<String>) => {
+		for name in list {
+			names.clear()
+			console.log(name)
+		}
+	}
+	clearNames(short) -- error: REF013
+}

@@ -290,6 +290,8 @@ Two overlaps are allowed, because the callee's signature declares them, so the c
 
 The declared effects are still checked: `befriend` declares `mutates person.bestFriend`, so `befriend(ana, ana)`, or `befriend(ana, someone)` where `someone` may be `ana`, is an error.
 
+A local function can also change a value it captures. If it clears `values`, it cannot borrow `values` as an argument in the same call. Reading the capture alone is fine.
+
 A function given to a call counts the other way too: the places it changes through what it captures are changed by the call, since the callee may run it while it uses its other arguments. They must not overlap another argument nor a module-level value the callee uses: `runWith(items, () => items.push(4))` is an error when `runWith` also takes `items`; change `items` after the call instead.
 
 While a call changes a place through an argument, the code it runs reaches that place only through the parameter: the callee and every function given to the call must not use it by another name, whether they name it, capture it, or call a function that does (an engine may work on a copy of the argument during the call, as JavaScript doesn't). Reading only its length counts too:
@@ -509,7 +511,7 @@ All targets use the same checker. It records the places and closure origins an e
 
 - **Reference state.** Track validity, the invalidating operation, owner path, steps below the owner and each index or key identity. An identity can be a literal, interval, symbol plus offset, fresh token or unknown. A `mutable use` can designate several places.
 - **Joins.** Keep any invalidation, unite possible places and widen intervals to their convex hull. Repeat loops to a fixed point using [range analysis](/values/numbers#range-analysis).
-- **Calls.** Substitute arguments and receivers into interned effect paths. Include implied relation effects. For a borrowed argument, follow the owner roots of pattern bindings and include the inputs of each `derived` owner. Check overlap using [may designate](#may-designate). Compare writes against storage the callee and its callbacks can also reach through modules or enclosing scopes. Publish external reads in `values_used` and finish recursive comparisons after the file walk.
+- **Calls.** Substitute arguments and receivers into interned effect paths. Include implied relation effects and the local callee’s writes to captures in the overlap check. For a borrowed argument, follow the owner roots of pattern bindings and include the inputs of each `derived` owner. Check overlap using [may designate](#may-designate). Compare writes against storage the callee and its callbacks can also reach through modules or enclosing scopes. Publish external reads in `values_used` and finish recursive comparisons after the file walk.
 - **Module references.** Inside functions, tests, reactive bodies and started blocks, check a module reference from its declaration. A rebindable reference or a path crossing an owning edge from a non-`let` root may become invalid. Track top-level lambda reads and check them at escape.
 - **Flush points.** At `await`, mark valid references and check active iterations against possible `watch` effects. After analyzing the file, keep `REF001` for affected reads and `REF012` for affected iterations. Include writes that change a `derived` input. Declaring a watch runs its body and contributes its effects to the enclosing function.
 

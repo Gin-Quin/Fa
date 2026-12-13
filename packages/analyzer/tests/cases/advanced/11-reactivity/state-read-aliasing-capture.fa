@@ -1,0 +1,25 @@
+type Lists = { names: Array<String>, others: Array<String> }
+export function = () => {
+	mutable values = Lists { names = ["one", "two"], others = ["other"] }
+	function clearOthers = (list: Array<String>) => {
+		for name in list {
+			values.others.clear()
+			console.log(name)
+		}
+	}
+	clearOthers(values.names)
+	state names = ["first", "second"]
+	state others = ["other"]
+	derived short = names.filter((name) => name.length > 0)
+	function readNames = (list: Array<String>) => {
+		for name in list {
+			others.clear()
+			console.log("{names.length} {name}")
+		}
+	}
+	readNames(short)
+}
+-- prints: one
+-- prints: two
+-- prints: 2 first
+-- prints: 2 second

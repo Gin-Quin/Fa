@@ -2207,6 +2207,18 @@ impl Walker<'_> {
 		for argument in changed.iter().filter_map(|entry| entry.2) {
 			self.note_reference_write(argument, n);
 		}
+		// Check a local callee's writes to captures against its arguments too.
+		// Replay them only once, with their original assignment details below.
+		let signature_changes = changed.len();
+		if let Callee::Function(declaration) = info.callee
+			&& let Some(captured) = self.closure_effects.get(&declaration)
+		{
+			changed.extend(
+				captured
+					.iter()
+					.map(|entry| (entry.place, entry.invalidates, None)),
+			);
+		}
 		// the alias rule (advanced brief §5.9): a changed place can't overlap
 		// another argument, and neither can one a function argument changes
 		if !changed.is_empty() || self.has_function_argument(&info) {
@@ -2240,6 +2252,7 @@ impl Walker<'_> {
 				self.check_module_read_aliasing(n, &name, declaration, &changed, arguments, None);
 			}
 		}
+		changed.truncate(signature_changes);
 		// the relation sides the changes also write (relations.rs, §8.6, D47)
 		let implied = if receiver_places.is_empty() {
 			self.implied_by_changes(&changed)

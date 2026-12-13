@@ -660,7 +660,7 @@ impl Walker<'_> {
 
 	/// Only retained fields cross a resource boundary. An omitted resource
 	/// drops whole and an unchanged one can move with the record.
-	fn narrows_resource(&self, source: TypeId, target: TypeId) -> bool {
+	fn narrows_resource(&self, source: TypeId, target: TypeId) -> Result<bool, &'static str> {
 		let types = &self.s.types;
 		if source == target
 			|| !matches!(
@@ -669,7 +669,7 @@ impl Walker<'_> {
 			)
 			|| !types.contains_resource(source)
 		{
-			return false;
+			return Ok(false);
 		}
 		let mut pending: SmallVec<[_; 4]> = smallvec![(source, target)];
 		let mut seen = FxHashSet::default();
@@ -678,13 +678,23 @@ impl Walker<'_> {
 				continue;
 			}
 			let kept = types.union_members(&to);
-			for &item in types.union_members(&from) {
-				let item = types.unfold(item);
+			for &variant in types.union_members(&from) {
+				let item = types.unfold(variant);
 				if kept.iter().any(|&other| types.unfold(other) == item) {
 					continue;
 				}
+				if variant != item
+					&& [from, to].into_iter().any(|ty| {
+						types.union_members(&ty).len() > 1 + usize::from(self.has_none(ty))
+					})
+					&& types.contains_resource(item)
+				{
+					return Err(
+						"cannot narrow a recursive resource inside a union with other values. Use an optional recursive field instead",
+					);
+				}
 				if types.is_resource(item) {
-					return true;
+					return Ok(true);
 				}
 				let fields = types.fields_of(item);
 				if fields.is_empty() {
@@ -708,7 +718,7 @@ impl Walker<'_> {
 				}
 			}
 		}
-		false
+		Ok(false)
 	}
 
 	/// A resource cannot surrender fields needed by its destructor. A
@@ -719,8 +729,13 @@ impl Walker<'_> {
 		};
 		let types = &self.s.types;
 		let source = self.a.type_of(node);
-		if !self.narrows_resource(source, target) {
-			return false;
+		match self.narrows_resource(source, target) {
+			Ok(false) => return false,
+			Ok(true) => {}
+			Err(message) => {
+				self.report_flow(self.diagnostic(&MEM003, node, message));
+				return true;
+			}
 		}
 		let members = types.union_members(&source);
 		for &item in members {

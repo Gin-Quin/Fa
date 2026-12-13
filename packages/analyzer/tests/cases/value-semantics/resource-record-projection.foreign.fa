@@ -14,3 +14,11 @@ type Outer = { item: Box? }
 type Nested = { item: HandleView? }
 let outer = Outer { item = make() }
 let target: Nested = outer -- error MEM003
+
+type Token = { id: Integer, function destroy = (self) => console.log("drop", self.id) }
+type Large = { kept: Token, extra: Token, next: Large | Integer | none }
+type Small = { kept: Token, next: Small | Integer | none }
+function node = (id: Integer) => Large { kept = Token { id }, extra = Token { id = id + 1 }, next = 11 }
+let list = Large { kept = Token { id = 1 }, extra = Token { id = 2 }, next = node(3) }
+let narrow: Small = list -- error MEM003
+console.log(narrow.kept.id, narrow.next is Small)

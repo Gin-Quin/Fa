@@ -318,6 +318,8 @@ Named unions behave differently on purpose: their members are distinguished by n
 
 For a conditional passed to a synchronous borrowing parameter, `argument_owner` preserves the selected resource record until the call returns. It applies the view at the argument and records `ARGUMENT_OWNER` for JavaScript cleanup, including when another branch is a scalar.
 
+A stored conversion can change the layout of an optional recursive field. The checker reports `MEM003` when changing the layout of a recursive resource inside a union with other non-`none` alternatives.
+
 ### Native
 
 The strategy is detailed in `design/compilation-with-llvm.md`.

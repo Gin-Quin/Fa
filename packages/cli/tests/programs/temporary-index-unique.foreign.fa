@@ -1,0 +1,39 @@
+type Resource = {
+	id: Integer
+	function destroy = (self) => console.log("drop", self.id)
+}
+type View = { id: Integer }
+function make = (id: Integer): Resource => Resource { id }
+function read = (): Void requires record: View => console.log("read", record.id)
+function check = (flag: Boolean) => {
+	provide View = [make(1), make(2)][0]
+	read()
+	mutable items = [make(3), make(4)]
+	provide View = if flag { items.take(0) } else { make(5) }
+	read()
+	console.log("left", items.length)
+}
+check(true)
+check(false)
+mutable items = [make(6), make(7)]
+let removed: Resource = items.take(0)
+let last = items.pop()
+console.log("removed", removed.id, last is Resource)
+-- prints: read 1
+-- prints: read 3
+-- prints: left 1
+-- prints: drop 3
+-- prints: drop 4
+-- prints: drop 1
+-- prints: drop 2
+-- prints: read 1
+-- prints: read 5
+-- prints: left 2
+-- prints: drop 5
+-- prints: drop 3
+-- prints: drop 4
+-- prints: drop 1
+-- prints: drop 2
+-- prints: removed 6 true
+-- prints: drop 7
+-- prints: drop 6

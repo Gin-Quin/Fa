@@ -486,6 +486,8 @@ The following IDs identify earlier task proposals. Verify dated findings against
 
 ### Moves, destruction and temporary values
 
+- **Transfer a known unique tuple position.** Both named and temporary tuples currently give `MEM002`. Before enabling the [specified move](../documentation/advanced/memory-management.md#partial-field-moves), make the tuple drop its remaining items once and let the destination own the selected one. See the [indexed ownership case](../packages/analyzer/tests/cases/references/temporary-index-unique.foreign.fa).
+
 - **Natively, a field can't be moved out of a narrowed optional local.**
   `let narrowed = wrap(2)` (`Wrapper?`), `if narrowed is not none { all.push(narrowed.inner) }`: Bun runs it, native refuses it ("a resource moved out of this place is not supported by the native backend yet", `ownership.rs`, `give_up_place`), while the field of a local that is not optional moves. Program: `design/reviews/repros/native-narrowed-move/review-1/narrowed-field-move.foreign.fa`.
 - **Bun never destroys a local moved by a statement that then fails.** `return (given, try fail(number))` with `fail` throwing: native destroys `given` once on the error path, Bun never (a leak); the same for a local that is not optional. Program: `design/reviews/repros/native-narrowed-move/review-1/failed-statement-twin.foreign.fa`.

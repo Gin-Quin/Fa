@@ -180,12 +180,12 @@ impl Walker<'_> {
 		comptime: bool,
 	) -> TypeId {
 		if matches!(kind, crate::analysis::Callee::Builtin(id) if builtins::get(id).path == "String#codeUnitAt")
-			&& !self.is_optional_chain(callee)
 			&& let Some(target) = self.callee_receiver_node(callee)
 			&& let Some(crate::analysis::Argument::Given(index)) = arguments.first()
 		{
 			if !comptime {
-				self.check_index_bounds(n, target, *index);
+				// A chained call runs only on the present String.
+				self.check_index_bounds_of(n, target, *index, TypeId::STRING);
 			}
 			return TypeId::NEVER;
 		}

@@ -361,8 +361,10 @@ the default. The caller drops it at the end of the statement or on error.
 Dependent parameters receive that same borrowed address, including primitive
 subfields; no owned temporary may replace the designated place. Local `use`
 keeps it, while an ordinary owning store follows the data's copy/move rules.
-Relation-field borrows read the target address once, rather than aliasing the
-field that can later be reassigned. Columnar references keep their row locator.
+A reference to an owned field keeps the field's address and declared layout,
+even in a branch where its optional payload is present. An explicit
+non-optional annotation borrows the payload until the owner replaces it.
+Relation-field borrows read the target address once. Columnar references keep their row locator.
 Collection lookups retain the element's slot address through optional narrowing;
 an absent lookup and `reuse reference = none` both use a null address. Parentheses
 and `try` preserve this designation without evaluating a lookup again.
@@ -376,11 +378,11 @@ designation was an ordinary optional-valued slot: a later reseating may supply a
 null address instead. An immutable alias snapshots that address in the same way.
 
 JavaScript passes and returns object references as the objects themselves, with
-`undefined` for an absent reference. A local primitive reference is a direct
-place: evaluate its innermost container and key once, then rewrite each read or
+`undefined` for an absent reference. A local reference to an owned field or a
+primitive uses a direct place. Evaluate its innermost container and key once, then rewrite each read or
 write to that member access. `use score = player.score; score += 1` emits
 `player.score += 1`. A mutable member reference retains two locals reassigned by
-`reuse`. When a mutable reference can also designate scalar locals, a selector
+`reuse`. When a mutable reference can also designate locals, a selector
 chooses direct reads and writes of those locals; its other alternative uses the
 container and key. Copying that reference with `use` snapshots the selector and
 location, without copying the referent or allocating a cell. A map slot uses its existing `get`/`set` operations; a primitive pool

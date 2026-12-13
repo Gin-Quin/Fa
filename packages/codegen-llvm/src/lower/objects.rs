@@ -2640,8 +2640,10 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				repr: self.field_repr(object, index as usize, member.index())?,
 			};
 			current_type = field_type;
-			// a narrowed field designates its payload (patterns.rs)
-			if self.flags(member).contains(NodeFlags::NARROWED) {
+			// Narrow to the payload unless binding the stored place.
+			if self.flags(member).contains(NodeFlags::NARROWED)
+				&& self.argument_repr != Some((member, slot.repr))
+			{
 				current_type = self.type_of(member);
 				let narrowed = self.repr_of(current_type, member.index())?;
 				slot = self.payload_place(slot, narrowed, member)?;

@@ -1,0 +1,16 @@
+-- refused: REF006
+type Child = { number: Integer }
+type Box = { child: Child? }
+function check = () => {
+	mutable box = Box { child = Child { number = 5 } }
+	mutable items = [Child { number = 8 }]
+	mutable use field = box.child
+	mutable use item = items.get(0)
+	console.log(field?.number, item?.number)
+	reuse field = items.get(0)
+	reuse item = box.child
+	console.log(field?.number, item?.number)
+	box.child = none
+	console.log(item is none)
+}
+check()

@@ -1,0 +1,29 @@
+type Child = { items: Array<Integer> }
+type Box = { child: Child? }
+function empty = (box: Box) mutates box => { box.child = none }
+function check = (box: Box) mutates box => {
+	if box.child != none {
+		use payload: Child = box.child
+		use field: Child? = box.child
+		console.log(payload.items.length)
+		empty(box)
+		console.log(field is none)
+		console.log(payload.items.length) -- error: REF001
+	}
+}
+function reseat = (box: Box) mutates box => {
+	if box.child != none {
+		mutable use payload: Child = box.child
+		reuse payload = box.child
+		empty(box)
+		console.log(payload.items.length) -- error: REF001
+	}
+}
+type Outer = { box: Box? }
+function nested = (outer: Outer) mutates outer => {
+	if outer.box != none and outer.box.child != none {
+		use payload: Child = outer.box.child
+		empty(outer.box)
+		console.log(payload.items.length) -- error: REF001
+	}
+}

@@ -165,6 +165,12 @@ fn method_bounds_and_flags_follow_the_actual_receiver() {
 		);
 	}
 	assert_flags(
+		"function read = (text: String?, index: Integer) => try text?.codeUnitAt(index)",
+		"text?.codeUnitAt(index)",
+		NodeFlags::INDEX_CHECK | NodeFlags::CAN_FAIL,
+		NodeFlags::empty(),
+	);
+	assert_flags(
 		"let text = \"😀\"\nlet at = text.codeUnitAt\nconsole.log(try at(0))",
 		"at(0)",
 		NodeFlags::CAN_FAIL,

@@ -176,6 +176,8 @@ console.log(people[1].name) -- "Cleo"
 
 Anything else after `use` is an error: `use count = 5`, `use person = makePerson()` and `use chosen = if ready { a } else { b }` have no single place to designate. Use `let` to keep such a value, or `mutable use` and `reuse` to choose between places.
 
+Inside `if box.child != none`, `use child = box.child` still designates the optional field. After a call that clears the field, `child` reads `none`. An explicit `use child: Child = box.child` designates the present child. Replacing the field invalidates that reference.
+
 When the place holds a reference, like a relation field, `use` binds the target of that reference: `use next = node.next` designates the node that `node.next` points at, and a later write to `node.next` doesn't change what `next` designates. See [`use` and `mutable use`](/advanced/reference-checking#use-and-mutable-use).
 
 An alias can be written through only if the original value is mutable, and it cannot outlive the value it refers to. If the memory it points into is mutated (for example by `people.push(...)`, which may reallocate the array), or if its place is removed (`people.pop()` removes the last element, `people[1]`), the alias is invalidated: using it afterwards is a compile error until it is declared again. See [owned references](/advanced/owned-references#after-invalidation).
@@ -424,7 +426,7 @@ do {
 ### JavaScript
 
 - Moves are JavaScript assignments. Explicit `copy` uses the type's generated copy function or the structural helper, never `structuredClone`. Ordinary object stores preserve value semantics; primitives and strings use JavaScript value semantics. The ownership checker, rather than JavaScript object identity, decides which collection stores are legal.
-- A `use` alias of an object or a collection is the JavaScript reference to it.
+- A `use` alias of an owned field reads the field through its owner, including after a replacement. A relation field binds its current target. Other object and collection references use the JavaScript object itself.
 - A `use` alias of a primitive place has no JavaScript equivalent: the compiler evaluates the container and the key or index once, into locals, and rewrites each use of the alias into the place (`use score = player.score` then `score += 1` compiles to `player.score += 1`).
 - A `mutable use` of a primitive place is a pair of locals (container, key or index), which `reuse` reassigns.
 - Facts and inferred types don't exist at runtime: they only remove checks.

@@ -287,6 +287,8 @@ pub(crate) struct Generator<'s> {
 	/// The index proofs and never-negative places of the analysis
 	/// (`fa_analyzer::proofs`), computed at the first index.
 	index_facts: std::cell::OnceCell<fa_analyzer::proofs::IndexFacts>,
+	/// Initializers and reseatings, indexed once for mutable references.
+	reference_values: std::cell::OnceCell<HashMap<SymbolId, Vec<NodeId>>>,
 	/// Async: the mode of the program, the instances (`tasks.rs`).
 	pub(crate) tasks: tasks::TasksCx,
 }
@@ -386,6 +388,7 @@ pub(crate) fn generate_module(
 		hoisted_places: HashMap::new(),
 		has_try_lock: None,
 		index_facts: std::cell::OnceCell::new(),
+		reference_values: std::cell::OnceCell::new(),
 		tasks: tasks::TasksCx {
 			// a module of a program built in streaming: its own summaries
 			asynchronous: options.asynchronous.unwrap_or_else(|| {

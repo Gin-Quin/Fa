@@ -88,3 +88,20 @@ plain(true)
 plain(false)
 -- prints: 31
 -- prints: 32
+
+function maybe = (id: Integer): Large? => if id > 0 { fresh(id) } else { none }
+function optional = (flag: Boolean) => {
+	read(if flag { maybe(40) } else { fresh(42) })
+	read(if flag { maybe(44) } else { maybe(0) })
+}
+optional(true)
+-- prints: read the long label of the temporary item 41
+-- prints: drop 40
+-- prints: drop 41
+-- prints: read the long label of the temporary item 45
+-- prints: drop 44
+-- prints: drop 45
+optional(false)
+-- prints: read the long label of the temporary item 43
+-- prints: drop 42
+-- prints: drop 43

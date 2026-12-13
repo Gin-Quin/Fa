@@ -74,11 +74,13 @@ impl Walker<'_> {
 	/// the parameter's narrowing inside a branch would destroy that owner
 	/// before the call. Keep contextual typing for the branch expressions.
 	fn argument_owner(&mut self, value: NodeId, actual: TypeId) -> TypeId {
-		if !matches!(
-			self.s.types.kind(actual),
-			TypeKind::Object(_) | TypeKind::Union(_)
-		) || !is_value_form(&self.tree, &self.a, value)
-		{
+		let aggregate = |ty| {
+			matches!(
+				self.s.types.kind(ty),
+				TypeKind::Object(_) | TypeKind::Union(_)
+			)
+		};
+		if !aggregate(actual) || !is_value_form(&self.tree, &self.a, value) {
 			return actual;
 		}
 		let mut pending = vec![value];
@@ -95,10 +97,8 @@ impl Walker<'_> {
 				joins.push(node);
 				pending.extend(inputs);
 			} else if !ty.is_unset() {
-				let record = matches!(self.s.types.kind(ty), TypeKind::Object(_))
-					&& self.a.coercion(node).is_some_and(|target| {
-						matches!(self.s.types.kind(target), TypeKind::Object(_))
-					})
+				let record = aggregate(ty)
+					&& self.a.coercion(node).is_some_and(aggregate)
 					&& self.s.types.contains_resource(ty);
 				narrowed |= record;
 				let member = if record {

@@ -8,6 +8,8 @@ Keep each issue with its expected behavior and reproduction. The queue sets prio
 
 The current alpha work covers memory safety, ownership, references, concurrency, cancellation and reactivity. Recheck dated reports against the current compiler. Track new blockers found during review alongside existing failures.
 
+**In progress** — [optional aliases, indexing and callback effects](#flow-checks-and-effect-paths), [generic methods and record conversions](#writable-views-and-variadics).
+
 1. Fix [optional field aliases and optional string indexing](#flow-checks-and-effect-paths).
 2. Check [references across callbacks and suspension](#flow-checks-and-effect-paths).
 3. Terminate [recursive record conversions](#writable-views-and-variadics) and preserve resource ownership.

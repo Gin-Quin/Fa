@@ -1,0 +1,11 @@
+mutable names = ["module", "retained"]
+type Reader = {
+	id: Integer
+	function destroy = (self) => {
+		console.log("drop", self.id)
+		start do { console.log("late", names[0] catch _ => "none") }
+	}
+}
+let shown = Reader { id = 1 }
+console.log("start", shown.id)
+await Task.yield()

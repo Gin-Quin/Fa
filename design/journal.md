@@ -1051,3 +1051,7 @@ The [measurements](../benchmarks/results/2026-12-13-llvm-ir.md) compare LLVM ins
 ## 2026-12-13 — Measure a separate LLVM runtime after an edit
 
 Keep whole-module compilation for the fixtures. The [experiment](../benchmarks/results/2026-12-13-llvm-runtime.md) found that only 68 of 4,783 compilation attempts in the LLVM programs suite used `-O0`. The prototype also failed to link a valid freestanding program.
+
+## 2026-12-13 — Release shared subscriptions without scanning every observer
+
+[Reactive tracking](../documentation/advanced/reactivity.md) maintains the position of each subscription in both directions. The [shared-source program](reviews/repros/track-linear/many-observers.py) with 8,000 observers took 4.14 ms instead of 20.22 ms at `-O0` (median of nine). Live allocation for the graph rose from 2.56 to 2.88 MB. Tests cover [order across batches](../packages/cli/tests/programs/reactivity-batch-order.fa) and [variadic arguments counted from the end](../packages/cli/tests/programs/variadic-from-end.fa), including wide indices.

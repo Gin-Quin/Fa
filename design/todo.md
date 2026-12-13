@@ -9,13 +9,11 @@ Keep each issue with its expected behavior and reproduction. The queue sets prio
 The following work is in progress for the alpha.
 
 2. Implement the [decision](decisions.md#allow-an-object-beside-an-error-type) to accept the [object and error union](#unions-and-patterns) that `Task.settled` constructs.
-3. Address quadratic reruns and destruction of [observers sharing a source](#reactive-reads-and-subscriptions).
 4. Prevent [returned tasks from outliving their requirements](#task-ownership-and-requirements).
 5. Reject [conditional copies of unique values in a match](#task-cleanup-and-conditional-values).
 6. [Project object members](#writable-views-and-variadics) when converting between unions.
 7. [Destroy provided values](#task-ownership-and-requirements) on JavaScript.
 8. Keep [module values alive](#references-held-across-operations) through detached tasks at shutdown.
-9. Track [variadic arguments indexed from the end](#reactive-calls-and-aliasing).
 10. Cancel [discarded joins](#task-cleanup-and-conditional-values) on JavaScript.
 
 **Current scope (owner, 2026-12-13).** Prioritize correctness, robustness and developer productivity. Measure changes to the development loop. Defer unrelated optimizations. Keep diagnostic information in [development and test builds](#5-fa-check-and-the-three-project-shapes).

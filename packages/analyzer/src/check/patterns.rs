@@ -116,6 +116,7 @@ impl Walker<'_> {
 		expected: Option<TypeId>,
 	) -> TypeId {
 		let subject_ty = self.check(subject, None);
+		self.refuse_unique_copies(subject);
 		// the values the arms must cover: a local narrowed to a single member
 		// is that member (its facts, values brief D-55), and so is a local
 		// declared with a member type (`Shape - Shape.Point`)
@@ -698,12 +699,14 @@ impl Walker<'_> {
 		missing: &mut Vec<String>,
 		top: bool,
 	) {
+		let anonymous = matches!(self.s.types.kind(subject), TypeKind::Union(_));
 		let covers = |w: &mut Self, ty: TypeId| {
-			covered
-				.iter()
-				.any(|&pattern| w.s.types.satisfies(ty, pattern))
+			covered.iter().any(|&pattern| {
+				(top && !anonymous || !w.s.types.object_and_error(ty, pattern))
+					&& w.s.types.satisfies(ty, pattern)
+			})
 		};
-		if covers(self, subject) {
+		if !anonymous && covers(self, subject) {
 			return;
 		}
 		match self.s.types.kind(subject) {

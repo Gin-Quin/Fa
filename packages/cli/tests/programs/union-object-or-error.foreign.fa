@@ -1,7 +1,5 @@
--- An outcome of `Task.settled` that is an object or an error (a union the user
--- can't write: `TY040`): `is`, a callback's `when` and the drop of an object
--- with `destroy` tell the object from the error on every engine
--- (design/decisions.md, "An object member of a union is not an error")
+-- Written unions and inferred outcomes distinguish objects from errors,
+-- even when an error's only member has the same fields as the object.
 type Resource = {
 	value: Integer
 	function destroy = (self) => console.log("drop", self.value)
@@ -13,9 +11,35 @@ async function make = (n: Integer): Resource throws Oops => {
 	if n == 0 { throw Oops.Empty }
 	Resource { value = n }
 }
+type Item = { value: Integer }
+type Other = Errors { Lost = { value: Integer } }
+type Failure = Errors { Missing = { value: Integer } }
+function identify = (item: Item | Failure) => when item is {
+	Item => "kept {item.value}"
+	Failure => "missing {item.value}"
+}
+function forward = (item: Item) => identify(item)
+function inspect = (item: Failure | Item) => {
+	console.log(item is Item, item is Failure, identify(item))
+}
+function run = () => {
+	let held: Item | Failure = Item { value = 5 }
+	let missing: Failure | Item = Failure.Missing { value = 6 }
+	inspect(held)
+	inspect(missing)
+	let plain: Item = Failure.Missing { value = 7 }
+	console.log(identify(plain), forward(Failure.Missing { value = 8 }))
+	console.log(identify(Other.Lost { value = 11 }), @identify(Other.Lost { value = 12 }))
+	console.log(@identify(Failure.Missing { value = 9 }), @forward(Failure.Missing { value = 10 }))
+}
+run()
+function describe = (outcome: Resource | Oops) => when outcome is {
+	Resource => "resource {outcome.value}"
+	Oops => "failure {outcome}"
+}
 let outcomes = await Task.settled([start make(4), start make(-3), start make(0)])
 for outcome in outcomes {
-	console.log(outcome is Resource, outcome is Oops)
+	console.log(outcome is Resource, outcome is Oops, describe(outcome))
 }
 let described = outcomes.map((outcome) => when outcome is {
 	Resource => "resource {outcome.value}"
@@ -25,9 +49,14 @@ for line in described {
 	console.log(line)
 }
 console.log("end")
--- prints: true false
--- prints: false true
--- prints: false true
+-- prints: true false kept 5
+-- prints: false true missing 6
+-- prints: kept 7 kept 8
+-- prints: kept 11 kept 12
+-- prints: missing 9 kept 10
+-- prints: true false resource 4
+-- prints: false true failure Oops.Bad { code = -3 }
+-- prints: false true failure Oops.Empty
 -- prints: resource 4
 -- prints: failure Oops.Bad { code = -3 }
 -- prints: failure Oops.Empty

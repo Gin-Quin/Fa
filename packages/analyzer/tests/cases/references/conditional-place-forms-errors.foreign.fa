@@ -1,6 +1,6 @@
 -- file: main.foreign.fa
 -- A conditional used as an index's target, a `for` iterable, a `?.`
--- target or an interpolation's part is the expression's own value: a
+-- target, a `when` subject or an interpolation's part is the expression's own value: a
 -- unique place it chooses can't be copied into it, `MEM003`; a fresh value
 -- in each branch, or a copyable place, is used (design/decisions.md, "A
 -- conditional argument is the call's own value, never a place")
@@ -21,6 +21,10 @@ function run = (flag: Boolean) throws IndexError => {
 	console.log((if flag { maybe } else { other })?.name ?? "none") -- error: MEM003, MEM003
 	let kept = make("kept")
 	let spare = make("spare")
+	when if flag { kept } else { spare } is { -- error: MEM003, MEM003
+		Holder => console.log("matched")
+		else => console.log("other")
+	}
 	console.log("{if flag { kept } else { spare }}") -- error: MEM003, MEM003
 	console.log("{(try (if flag { [make("c")] } else { [make("d")] })[0]).name}")
 	for holder in if flag { [make("e")] } else { [make("f")] } {

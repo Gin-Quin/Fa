@@ -1183,13 +1183,18 @@ impl Interface {
 				(
 					key_hash(decl),
 					bits | (summary.blocking.bits() << 2),
+					&summary.result_requirements,
 					methods,
 				)
 			})
 			.collect();
 		summaries.sort_unstable();
-		for (decl, bits, methods) in summaries {
+		for (decl, bits, requirements, methods) in summaries {
 			hasher.hash(decl).hash(u128::from(bits));
+			hasher.hash(requirements.len() as u128);
+			for &position in requirements {
+				hasher.hash(position as u128);
+			}
 			hasher.hash(methods.len() as u128);
 			for (owner, parameter, method) in methods {
 				hasher.hash(owner).hash(u128::from(parameter)).hash(method);

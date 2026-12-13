@@ -1,0 +1,8 @@
+type Item = { value: Integer }
+type Failure = Errors { Missing = { value: Integer } }
+function change = (item: Item) mutates item => {
+	item.value = 99
+}
+mutable current: Failure.Missing = Failure.Missing { value = 5 }
+change(current)
+console.log(current.value)

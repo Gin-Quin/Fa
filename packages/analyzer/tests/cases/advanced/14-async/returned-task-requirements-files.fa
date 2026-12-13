@@ -1,0 +1,23 @@
+-- file: library/tasks.fa
+export namespace = {
+	type Logger = { value: Integer }
+	async function announce = (): Integer requires logger: Logger => logger.value
+	function make = (): Task<Integer> requires logger: Logger => start announce()
+	async function compute = (value: Integer): Integer => value * 2
+	function independent = (): Task<Integer> requires logger: Logger => start compute(logger.value)
+}
+-- file: application/main.fa
+use { Logger, make, independent } = library.tasks
+async function relay = (task: Task<Integer>): Integer => await task catch _ => -1
+function escape = (): Task<Integer> => {
+	provide Logger = Logger { value = 7 }
+	make() -- error: CONC018
+}
+export async function = () => {
+	provide Logger = Logger { value = 9 }
+	start relay(make()) -- error: CONC017
+	let inner = make()
+	start relay(inner) -- error: CONC017
+	start relay(independent())
+	console.log(await make())
+}

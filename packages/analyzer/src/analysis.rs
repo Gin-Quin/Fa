@@ -983,6 +983,8 @@ pub struct AsyncSummary {
 	pub suspends: bool,
 	/// A `start` (or `start do`) is reachable from its body.
 	pub starts: bool,
+	/// Hidden parameter positions a task in the result may still use.
+	pub result_requirements: Box<[usize]>,
 	/// The targets where its synchronous instance can exist.
 	pub blocking: TargetSet,
 	/// Methods actually called through generic constraints. Their blocking
@@ -1002,6 +1004,7 @@ impl Default for AsyncSummary {
 		Self {
 			suspends: false,
 			starts: false,
+			result_requirements: Box::default(),
 			blocking: TargetSet::all(),
 			methods: Vec::new(),
 			blocked_by: Vec::new(),

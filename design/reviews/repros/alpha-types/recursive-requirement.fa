@@ -1,0 +1,12 @@
+-- refused: CONC017
+type Logger = { value: Integer }
+async function report = (task: Task<Integer>) => console.log(await task catch _ => -1)
+async function double = (value: Integer): Integer => value * 2
+function compute = (count: Integer): Task<Integer> requires logger: Logger => {
+	if count == 0 { start double(logger.value) } else { compute(count - 1) }
+}
+async function run = () => {
+	provide Logger = Logger { value = 7 }
+	start report(compute(2))
+}
+await run()

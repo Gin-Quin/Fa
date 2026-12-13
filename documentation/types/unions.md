@@ -32,6 +32,7 @@ console.log(area(Circle { radius = 2.0 }), area(Square { side = 2.0 }))
 A value of a union must tell, at runtime, which member it holds. So the members of an anonymous union must differ:
 
 - by their runtime kind: number (one of `Integer`, a sized or ranged integer, `Float`, `Percentage`, an enumeration or a `Fields` type), big integer (one of `BigInt`, an `Int64`, `UInt64`, `Int128` or `UInt128` written explicitly, or a `Fields` type of more than 32 flags), string, boolean, `none`, function, array (one of `Array`, `GrowingArray`, `OrderedColumnar` or a tuple), each other collection (`Set`, `Map`, `Pool`, ...), object;
+- or by being an object and an `Errors` type, even if the object and an error have identical fields;
 - or by belonging to different named unions: `ApiError | StorageError` is valid, whatever their members;
 - or, for members of the same kind, by their values: literals (`"north" | "south"`), or integer ranges that don't overlap;
 - or, for object members, by their fields: each one has a required field that the other lacks, or both have the same field with literal types that don't overlap (a discriminant).
@@ -293,6 +294,17 @@ function load = (): String throws ApiError => ...
 See [errors](/values/errors).
 
 :::implementation
+## Error identity in anonymous unions
+
+An `Errors` member keeps its tag beside an ordinary object. The analyzer uses
+`TypeStore::object_and_error` when normalizing unions, checking whether members
+are distinguishable, narrowing values and checking `when` coverage. The payload
+can still satisfy an object parameter. Passing or storing an error as that
+ordinary object projects its fields (`Analysis::coercion`). If the projected
+value later enters the union, it enters as the object. JavaScript forwards
+field access through a borrowed view and compile-time evaluation reads the
+member data.
+
 ## Common anonymous-union fields
 
 LLVM dispatches a common field access on the actual alternative's tag and uses

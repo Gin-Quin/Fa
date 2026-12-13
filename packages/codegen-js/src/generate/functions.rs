@@ -1254,15 +1254,16 @@ impl Generator<'_> {
 			// A writable projection exposes only the selected member's fields:
 			// extra keys could identify a different alternative. Forward writes
 			// to the original object, evaluating the argument once.
-			_ if let Some(member) = self.analysis.union_member(node)
-				&& self.analysis.coercion(node) == Some(member)
+			_ if let Some(member) = self.analysis.coercion(node)
 				&& matches!(self.types.kind(member), TypeKind::Object(_))
 				&& let View::Call { callee, .. } = self.view(call)
 				&& let TypeKind::Function(sig) = self.types.kind(self.type_of(callee))
 				&& let Some(info) = self.analysis.call(call)
 				&& let Some(position) = info.position(node)
 				&& !info.owns(position)
-				&& self.types.param_mutated(self.types.sig(sig), position) =>
+				&& (matches!(self.types.kind(self.type_of(node)), TypeKind::Member(..))
+					|| self.analysis.union_member(node) == Some(member)
+						&& self.types.param_mutated(self.types.sig(sig), position)) =>
 			{
 				let value = self.expr_raw(node);
 				let value = self.statement_temporary(node, value);

@@ -7,7 +7,7 @@ use fa_analyzer::ids::{NodeId, SymbolId, TypeId};
 use fa_analyzer::lower::copies::is_mutated_param;
 use fa_analyzer::symbols::{Resolution, SymbolKind};
 use fa_analyzer::syntax::View;
-use fa_analyzer::types::{CollKind, ParamSig, PathRoot, PathStep, TypeKind};
+use fa_analyzer::types::{CollKind, FieldFlags, ParamSig, PathRoot, PathStep, TypeKind};
 
 use crate::generate::objects::{LocalChoice, Place};
 use crate::generate::{Dest, Generator, Kind};
@@ -476,7 +476,12 @@ impl Generator<'_> {
 	}
 
 	fn bind_reference_parts(&mut self, symbol: SymbolId, parts: Parts) {
-		let value = self.read_parts(&parts);
+		let mut value = self.read_parts(&parts);
+		// A field of a narrowed object can be an assignment target. End the
+		// optional chain first so the write is to (items?.[index]).field.
+		if parts.optional && self.is_object_reference(self.analysis.symbols.symbol(symbol).ty) {
+			value.text = format!("({})", value.text);
+		}
 		self.alias(symbol, value.text);
 		if let Key::Entry(key) = &parts.key {
 			self.map_aliases.insert(
@@ -934,14 +939,66 @@ impl Generator<'_> {
 		})
 	}
 
+	/// A relation designates its original target. Owned fields can instead
+	/// be replaced while their aliases stay live.
+	fn owned_field(&self, member: NodeId) -> bool {
+		let Resolution::Field(shape, index) = self.analysis.resolution(member) else {
+			return false;
+		};
+		!self.types.shape_fields(shape)[index as usize]
+			.flags
+			.contains(FieldFlags::RELATION)
+	}
+
+	fn owned_field_reference(&self, value: NodeId) -> bool {
+		let node = self.strip_reference(value);
+		match self.view(node) {
+			View::Access { members, .. } => {
+				members.last().is_some_and(|last| self.owned_field(last))
+			}
+			View::Name(_) => matches!(self.analysis.resolution(node), Resolution::Local(source)
+				if matches!(self.references.get(&source), Some(Reference::Place(_)))),
+			_ => false,
+		}
+	}
+
+	fn fixed_field_alias(&self, symbol: SymbolId) -> bool {
+		matches!(
+			self.references.get(&symbol),
+			Some(Reference::Place(Parts {
+				key: Key::Field(_),
+				..
+			}))
+		)
+	}
+
+	/// A fixed field path needs no temporaries, even when a module function
+	/// reads it. Its root is already in scope (find_module_values).
+	fn fixed_field_path(&self, value: NodeId) -> bool {
+		let node = self.strip_reference(value);
+		match self.view(node) {
+			View::Access { target, members } => {
+				members.iter().all(|member| self.owned_field(member))
+					&& (self.is_plain_local(target) || self.fixed_field_path(target))
+			}
+			View::Name(_) => matches!(self.analysis.resolution(node), Resolution::Local(source)
+				if self.fixed_field_alias(source)),
+			_ => false,
+		}
+	}
+
 	pub(crate) fn use_declaration(&mut self, node: NodeId, value: NodeId, mutable: bool) {
 		let Some(symbol) = self.analysis.symbols.symbol_of_decl(node) else {
 			return;
 		};
+		// The module prepass already bound a fixed path for its functions.
+		if self.is_module_value(symbol) && self.fixed_field_alias(symbol) {
+			return;
+		}
 		let ty = self.analysis.symbols.symbol(symbol).ty;
 		let byte_slice = self.without_none(ty) == TypeId::BYTES
 			&& matches!(self.view(self.strip_reference(value)), View::Index { index, .. } if self.type_of(index) == TypeId::RANGE);
-		if self.is_object_reference(ty) || byte_slice {
+		if (self.is_object_reference(ty) && !self.owned_field_reference(value)) || byte_slice {
 			let value = match self.view(self.strip_reference(value)) {
 				View::Index { target, index } => self
 					.native_slice(self.strip_reference(value), target, index, true)
@@ -963,9 +1020,9 @@ impl Generator<'_> {
 		let Some(mut parts) = self.reference_parts(value, true) else {
 			return;
 		};
-		// A present optional-valued slot can later be reseated to an absent lookup.
-		parts.optional |= self.may_be_none(ty);
 		if mutable {
+			// A present optional-valued slot can later be reseated to an absent lookup.
+			parts.optional |= self.may_be_none(ty);
 			let locals = self.scalar_reference_targets(symbol);
 			if !locals.is_empty() && self.bind_local_choice(symbol, parts.clone(), locals) {
 				return;
@@ -1069,21 +1126,28 @@ impl Generator<'_> {
 				continue;
 			}
 			let ty = self.analysis.symbols.symbol(symbol).ty;
-			if self.is_object_reference(ty) {
-				self.references.insert(symbol, Reference::Object);
-				continue;
-			}
 			let declaration = self.analysis.symbols.symbol(symbol).decl_node;
 			let View::Use { value, .. } = self.view(declaration) else {
 				continue;
 			};
+			if self.is_object_reference(ty) && !self.owned_field_reference(value) {
+				self.references.insert(symbol, Reference::Object);
+				continue;
+			}
+			if self.analysis.symbols.symbol(symbol).kind == SymbolKind::Use
+				&& self.fixed_field_path(value)
+				&& let Some(parts) = self.reference_parts(value, true)
+			{
+				self.bind_reference_parts(symbol, parts);
+				continue;
+			}
 			if let View::Index { target, .. } = self.view(self.strip_reference(value))
 				&& self.kind(self.type_of(target)) == Kind::Text
 			{
 				continue;
 			}
-			let locals = self.scalar_reference_targets(symbol);
 			if self.analysis.symbols.symbol(symbol).kind == SymbolKind::MutableUse
+				&& let locals = self.scalar_reference_targets(symbol)
 				&& !locals.is_empty()
 			{
 				let name = self.declare(symbol);
@@ -1236,6 +1300,9 @@ impl Generator<'_> {
 				if let Resolution::Local(source) = self.analysis.resolution(node) {
 					if let Some(Reference::Place(mut parts)) = self.references.get(&source).cloned()
 					{
+						if keep_names && matches!(parts.key, Key::Field(_)) {
+							return Some(parts);
+						}
 						if let Some(container) = parts.container {
 							parts.container = Some(self.keep_value_part(container));
 						}
@@ -1283,10 +1350,7 @@ impl Generator<'_> {
 					}
 				};
 				let container = self.access_chain(node, target, prefix);
-				let path = prefix.iter().all(|&member| {
-					matches!(self.analysis.resolution(member), Resolution::Field(..))
-				}) && self.is_plain_local(target);
-				let container = if path && keep_names {
+				let container = if keep_names && self.fixed_field_path(node) {
 					container
 				} else {
 					self.keep_value_part(container)

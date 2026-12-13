@@ -424,7 +424,7 @@ do {
 ### JavaScript
 
 - Moves are JavaScript assignments. Explicit `copy` uses the type's generated copy function or the structural helper, never `structuredClone`. Ordinary object stores preserve value semantics; primitives and strings use JavaScript value semantics. The ownership checker, rather than JavaScript object identity, decides which collection stores are legal.
-- A `use` alias of an object or a collection is the JavaScript reference to it.
+- A `use` alias of an owned field reads the field through its owner, including after a replacement. A relation field binds its current target. Other object and collection references use the JavaScript object itself.
 - A `use` alias of a primitive place has no JavaScript equivalent: the compiler evaluates the container and the key or index once, into locals, and rewrites each use of the alias into the place (`use score = player.score` then `score += 1` compiles to `player.score += 1`).
 - A `mutable use` of a primitive place is a pair of locals (container, key or index), which `reuse` reassigns.
 - Facts and inferred types don't exist at runtime: they only remove checks.

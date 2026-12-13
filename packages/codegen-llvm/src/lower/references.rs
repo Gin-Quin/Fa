@@ -15,7 +15,7 @@
 //!   `mutable use x` keeps that address in a slot of its own, which
 //!   `reuse x = place` changes.
 
-use fa_analyzer::analysis::Argument;
+use fa_analyzer::analysis::{Argument, NodeFlags};
 use fa_analyzer::ids::{NodeId, PathId, SymbolId, TypeId};
 use fa_analyzer::lower::copies::whole_result_inputs;
 use fa_analyzer::modules::ResultBorrow;
@@ -438,7 +438,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		} else {
 			match self.collection_reference(node)? {
 				Some((slot, _)) => slot,
-				None => self.reference_place(node)?,
+				None => self.reference_place(node, None)?,
 			}
 		};
 		self.snapshot_reference_result(slot, value)
@@ -1153,7 +1153,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		{
 			return Ok(Val::void());
 		}
-		let (place, nullable) = self.designation(value)?;
+		let (place, nullable) = self.designation(symbol, value)?;
 		if nullable {
 			self.nullable_references.insert(symbol, ());
 		}
@@ -1511,7 +1511,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				.build_store(holder, self.pointer_type().const_null())?;
 			return Ok(Val::void());
 		}
-		let (place, nullable) = self.designation(value)?;
+		let (place, nullable) = self.designation(symbol, value)?;
 		let place = self.snapshot_content_designation(symbol, place, nullable)?;
 		self.builder.build_store(holder, place.pointer)?;
 		Ok(Val::void())
@@ -1666,11 +1666,15 @@ impl<'ctx> Lowering<'_, 'ctx> {
 
 	/// The place `use` or `reuse` binds a reference to, and whether its
 	/// address may be null: a lookup that finds nothing designates nothing.
-	fn designation(&mut self, value: NodeId) -> Result<(Slot<'ctx>, bool), Error> {
+	fn designation(
+		&mut self,
+		symbol: SymbolId,
+		value: NodeId,
+	) -> Result<(Slot<'ctx>, bool), Error> {
 		if let Some(found) = self.collection_reference(value)? {
 			return Ok(found);
 		}
-		let place = self.reference_place(value)?;
+		let place = self.reference_place(value, Some(symbol))?;
 		let nullable = matches!(self.node_repr(value)?, Repr::Optional(_))
 			&& !matches!(place.repr, Repr::Optional(_));
 		Ok((place, nullable))
@@ -1678,7 +1682,11 @@ impl<'ctx> Lowering<'_, 'ctx> {
 
 	/// The place a reference designates: a place, or the result of a call
 	/// returning one (a temporary of its own otherwise).
-	fn reference_place(&mut self, value: NodeId) -> Result<Slot<'ctx>, Error> {
+	fn reference_place(
+		&mut self,
+		value: NodeId,
+		alias: Option<SymbolId>,
+	) -> Result<Slot<'ctx>, Error> {
 		let mut inner = value;
 		while let View::Group(group) | View::Try(group) = self.view(inner) {
 			inner = group;
@@ -1783,7 +1791,21 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			return Ok(slot);
 		}
 		if self.is_place(inner) {
+			// A narrowing belongs to reads of an alias. Bind the stored layout
+			// at the last step, still narrowing intermediate receivers.
+			let last = match self.view(inner) {
+				View::Access { members, .. } => members.last().unwrap_or(inner),
+				_ => inner,
+			};
+			let saved = self.argument_repr;
+			if let Some(alias) = alias
+				&& self.flags(last).contains(NodeFlags::NARROWED)
+			{
+				let ty = self.analysis.symbols.symbol(alias).ty;
+				self.argument_repr = Some((last, self.repr_of(ty, last.index())?));
+			}
 			let place = self.place(inner)?;
+			self.argument_repr = saved;
 			if let Repr::Link(target) = place.repr {
 				let pointer = self
 					.builder

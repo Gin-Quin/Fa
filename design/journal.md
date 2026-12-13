@@ -1118,3 +1118,13 @@ Median wall times in milliseconds against `5d22ef8cb`, release compilers on logi
 | Detached tasks on native at `-O0` | 3.68 | 3.70 |
 | Detached tasks and a module resource on Bun | 28.88 | 27.94 |
 | Detached tasks and a module resource on native at `-O0` | 3.66 | 3.64 |
+
+## 2026-12-13 — Keep the right owner through structural conversions
+
+A [guarded move](../packages/cli/tests/programs/union-guarded-move.foreign.fa) transfers retained fields once. A [resource projected to plain data](../packages/cli/tests/programs/union-resource-owner.foreign.fa) keeps the original fields for its own destructor. These cases include optional records, short function returns and `try` expressions.
+
+A [conditional provider](../packages/cli/tests/programs/provider-conditional.foreign.fa) retains the selected owner through the block, including [nested union fields](../packages/cli/tests/programs/provider-nested-view.foreign.fa). The checker rejects an attempt to take a borrowed unique element from a temporary collection. Use [an owning removal](../packages/cli/tests/programs/temporary-index-unique.foreign.fa) to transfer the element.
+
+## 2026-12-13 — Check borrowed reactive values against writes
+
+A [binding from a derived value](../packages/analyzer/tests/cases/advanced/11-reactivity/state-read-aliasing-binding-errors.fa) depends on the state read to compute it. The checker now accounts for those reads in calls, iterators and loops that can suspend. [Local functions and callbacks](../packages/analyzer/tests/cases/advanced/11-reactivity/state-read-aliasing-callback.fa) account for writes to captured values. Unrelated fields and [snapshots of ordinary locals](../packages/analyzer/tests/cases/advanced/11-reactivity/state-read-aliasing-snapshot.fa) remain usable.

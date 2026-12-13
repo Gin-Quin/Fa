@@ -29,9 +29,9 @@ fn fixtures_print_the_same_at_both_levels() {
 		"../cli/tests/programs/derived-arguments.fa",
 		// module storage and reverse destruction after detached tasks finish
 		"../cli/tests/programs/detached-module-values.fa",
-		"tests/programs/detached-module-drop.foreign.fa",
-		"tests/programs/detached-module-none.fa",
-		"tests/programs/detached-module-wake.fa",
+		"../cli/tests/programs/detached-module-drop.foreign.fa",
+		"../cli/tests/programs/detached-module-none.fa",
+		"../cli/tests/programs/detached-module-wake.fa",
 		// a callback's borrowed environment read after its caller suspended
 		"tests/programs/async-borrowed-callbacks.fa",
 		// a temporary moved into a started call whose parameter owns it

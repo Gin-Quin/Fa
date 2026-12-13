@@ -2428,11 +2428,19 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 			};
 		}
 		let top_level = self.frame().owner.is_none() && !self.in_task_body();
-		if top_level
-			&& self.mark() > 0
-			&& let Some(root) = self.coroutine()
-		{
-			self.wait_for_detached(root.handle)?;
+		if top_level && self.mark() > 0 {
+			if let Some(root) = self.coroutine() {
+				self.wait_for_detached(root.handle)?;
+			}
+			if self.is_split()
+				|| !self.analysis.starts.is_empty()
+				|| self
+					.other_files
+					.values()
+					.any(|file| !file.analysis.starts.is_empty())
+			{
+				self.call_runtime("fa_begin_module_cleanup", &[])?;
+			}
 		}
 		if top_level && !self.leak_check && !self.in_coroutine() {
 			self.drop_at_exit()?;

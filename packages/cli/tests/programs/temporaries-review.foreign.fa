@@ -12,6 +12,15 @@ function give = (number: Integer): Resource? => if number > 0 { Resource { value
 function run = (flag: Boolean) => {
 	let count = when give(5) is { Resource as resource => resource.value, else => 0 }
 	console.log("count", count, flag)
+	when if flag { make(6) } else { make(7) } is {
+		Resource as resource => console.log("fresh", resource.value)
+		else => console.log("other")
+	}
+	let kept = make(8)
+	when kept is {
+		Resource as resource => console.log("borrowed", resource.value)
+		else => console.log("other")
+	}
 	mutable total = 0
 	for number in [0, 1, 2] {
 		total += if number == 0 { make(1).value } else { 0 }
@@ -26,6 +35,9 @@ function run = (flag: Boolean) => {
 run(true)
 -- prints: drop 5
 -- prints: count 5 true
+-- prints: fresh 6
+-- prints: drop 6
+-- prints: borrowed 8
 -- prints: drop 1
 -- prints: drop 2
 -- prints: drop 3
@@ -35,3 +47,4 @@ run(true)
 -- prints: set map length 1
 -- prints: drop 11
 -- prints: end 4
+-- prints: drop 8

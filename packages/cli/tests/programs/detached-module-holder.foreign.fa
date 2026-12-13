@@ -1,0 +1,12 @@
+-- A task in a module owner is cancelled before it can run if no detached
+-- task is pending. Dropping a resource must not add a microtask here.
+type Resource = {
+	id: Integer
+	function destroy = (self) => console.log("drop", self.id)
+}
+type Holder = { task: Task<Void> }
+let held = Holder { task = start do { console.log("unexpected turn") } }
+let resource = Resource { id = 3 }
+console.log("end", resource.id)
+-- prints: end 3
+-- prints: drop 3

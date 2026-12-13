@@ -466,7 +466,7 @@ impl Generator<'_> {
 			return true;
 		}
 		if self.top_statements.contains(&n) {
-			return false;
+			return matches!(statement, View::Declaration { .. }) && self.holds_task(n);
 		}
 		match statement {
 			View::Watch(_) => true,
@@ -662,8 +662,10 @@ impl Generator<'_> {
 		let drop = if self.top_statements.contains(&n)
 			&& (self.program.is_some() || !self.analysis.starts.is_empty())
 		{
-			let scheduler = self.helper("faSched");
-			format!("{scheduler}.closing = true; {drop}")
+			let cleanup = crate::module_cleanup(self.tasks.asynchronous, |name| {
+				self.helper(name);
+			});
+			format!("{cleanup} {drop}")
 		} else {
 			drop
 		};

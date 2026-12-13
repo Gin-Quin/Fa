@@ -849,6 +849,7 @@ Each thread has an executor. Woken tasks have priority over yielded tasks, with 
 The async entry takes its task first. The blocking entry is a plain function. Exports also expose a Promise API. Bun and Node use synchronous host APIs where available. Ready locks and channels can avoid waiting.
 
 - `faStart` schedules the bound body in a microtask. The task tracks its outcome, current wait and owned children. A moved task follows its new owner. Cancellation ends the wait and propagates an internal signal through `finally`. Ordinary Fa errors remain values.
+- Before dropping module values, flush pending watches and wait while detached tasks remain. Recheck after each wake. When the count is zero, begin cleanup without yielding. Module initializers register their drops in initialization order and the entry runs them in reverse.
 - Replacing or removing a task drops it at that point. Destruction runs `destroy` before visiting fields in reverse order. A bound guard unlocks at scope exit, a temporary at statement end and a discarded fresh guard immediately. Cleanup also runs on failure.
 - The cooperative budget periodically yields to a macrotask so timers and I/O can run. Both backends respect the analyzer's loop markers.
 - Workers receive prepared messages. Commit one live call after the previous answer. Discard a queued cancellation and recheck cancellation after an import. Shared synchronization uses `SharedArrayBuffer` and atomics. `for parallel` and `parallel()` are unavailable.

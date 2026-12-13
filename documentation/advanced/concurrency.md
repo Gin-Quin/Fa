@@ -733,6 +733,8 @@ async function main = () => {
 }
 ```
 
+The same rules apply to a task a function returns. If the function uses a requirement to compute a number and passes only that number to the task, the task can outlive the providing block.
+
 The body of a parallel loop can read the requirements, but not modify them unless they are thread-safe.
 
 Requirements do **not** cross worker boundaries. A worker only receives copies of the arguments it is given: to give it a value, pass it as an argument.
@@ -821,6 +823,8 @@ Publish two facts with each parameter in the interface hash.
 
 - `Parameter::borrowed` distinguishes an independent result from a returned task that reads or modifies an argument. During recursive analysis, hold arguments until the group's facts stabilize. Apply the result to ordinary and started calls. For an indirect call without a summary, use the function type's declared changes, excluding effects of evaluating arguments.
 - `Parameter::ends_in_call` records tasks the body and defaults only cancel or await without forwarding another task. Release those borrows only when the call definitely runs to completion. A started or possibly skipped call gives no such proof. Awaiting a named task releases the same borrows on success and in its handler.
+
+Publish the hidden parameter positions a returned task may borrow in `AsyncSummary::result_requirements`. Match each position to the call's provider or the caller's own requirement. Use all positions when the summary is unavailable, including recursive calls still being checked.
 
 A call that may store a task in module storage leaves its potential changes pending in the caller. A detached call owns its arguments, receivers, spread items and captures. Apply ordinary copy and move checks at the boundary. Calls evaluating the arguments retain their ordinary borrowing rules. Shared handles preserve identity and module values accessed by name remain shared.
 

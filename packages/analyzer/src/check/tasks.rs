@@ -112,6 +112,8 @@ pub(crate) struct TaskState {
 	awaited_calls: Vec<(NodeId, NodeId)>,
 	/// What each kept task uses, by `start` node (A2).
 	borrows: FxHashMap<NodeId, Borrow>,
+	/// Keys used by a returned task until the signature's inferred requirements are sorted.
+	result_requirements: FxHashMap<NodeId, Vec<TypeId>>,
 	/// The places the effects of the call being started change.
 	collected: Option<Vec<PlaceId>>,
 	/// The places written since the last call ended, with the node writing
@@ -2067,6 +2069,22 @@ mod tests {
 		let (on, _, codes) = mode("console.log(\"hello\")\n", Some(true));
 		assert!(on);
 		assert!(codes.is_empty());
+	}
+
+	#[test]
+	fn a_returned_tasks_requirements_affect_the_interface_hash() {
+		let source = "type Logger = { value: Integer }\nasync function read = (): Integer requires logger: Logger => logger.value\nfunction make = (): Task<Integer> => start read()\n";
+		let (session, file) = crate::session::analyze_source(source);
+		assert!(session.diagnostics(file).is_empty());
+		let interface = &session.source_file(file).interface;
+		let mut changed = interface.clone();
+		for summary in changed.async_summaries.values_mut() {
+			summary.result_requirements = Box::default();
+		}
+		assert_ne!(
+			changed.hash(session.types()),
+			interface.hash(session.types())
+		);
 	}
 
 	#[test]

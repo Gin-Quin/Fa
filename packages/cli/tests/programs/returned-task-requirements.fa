@@ -1,0 +1,39 @@
+type Logger = { value: Integer }
+type Config = { number: Integer }
+async function announce = (): Integer requires logger: Logger => logger.value
+async function compute = (value: Integer): Integer => value * 2
+function make = (): Task<Integer> requires logger: Logger => start announce()
+function forward = (): Task<Integer> requires logger: Logger => {
+	let inner = make()
+	return inner
+}
+function mixed = (): Task<Integer> requires logger: Logger, config: Config => {
+	console.log("config", config.number)
+	make()
+}
+function keep = (): Task<Integer> requires logger: Logger => {
+	provide Config = Config { number = 4 }
+	mixed()
+}
+function independent = (): Task<Integer> requires logger: Logger => start compute(logger.value)
+function copied = (): Task<Integer> => {
+	provide Logger = Logger { value = 5 }
+	independent()
+}
+async function report = (task: Task<Integer>) => {
+	console.log("detached", await task catch _ => -1)
+}
+async function run = () => {
+	provide Logger = Logger { value = 7 }
+	let inner = do { forward() }
+	console.log("awaited", await inner)
+	console.log("kept", await keep())
+	console.log("copied", await copied())
+	start report(independent())
+}
+await run()
+-- prints: awaited 7
+-- prints: config 4
+-- prints: kept 7
+-- prints: copied 10
+-- prints: detached 14

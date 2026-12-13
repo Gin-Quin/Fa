@@ -935,6 +935,9 @@ impl Walker<'_> {
 			}
 		}
 		all_requires.sort_by_key(|requirement| self.s.types.stable_hash(requirement.ty));
+		if !all_requires.is_empty() {
+			self.finish_result_requirements(lambda, &all_requires);
+		}
 		// a single-expression body without `throws` infers its errors (errors.rs)
 		let thrown = cx.as_ref().map_or(TypeId::NEVER, |cx| cx.throws);
 		let throws = throws_contract.unwrap_or(thrown);

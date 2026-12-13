@@ -1,0 +1,50 @@
+-- file: main.foreign.fa
+type Logger = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+}
+async function announce = (): Integer requires logger: Logger => logger.value
+async function relay = (task: Task<Integer>): Integer => await task catch _ => -1
+function make = (): Task<Integer> requires logger: Logger => start announce()
+function wrap = (): Task<Integer> requires logger: Logger => {
+	let inner = make()
+	return inner
+}
+async function detach = (): Void requires logger: Logger => {
+	start relay(make()) -- error: CONC017
+	let inner = wrap()
+	start relay(inner) -- error: CONC017
+}
+function escape = (): Task<Integer> => {
+	provide Logger = Logger { value = 7 }
+	make() -- error: CONC018
+}
+function nested = (): Task<Integer> => {
+	provide Logger = Logger { value = 7 }
+	let inner = wrap()
+	start relay(inner) -- error: CONC018
+}
+async function outside = (): Void => {
+	let inner = do {
+		provide Logger = Logger { value = 7 }
+		make() -- error: CONC018
+	}
+	console.log(await inner)
+}
+async function kept = (task: Task<Integer>) => {
+	start relay(task)
+}
+async function send = (): Void requires logger: Logger => {
+	await kept(make()) -- error: CONC018
+}
+async function read = (item: Logger): Integer => item.value
+function explicit = (): Task<Integer> requires logger: Logger => start read(logger)
+async function detachBorrow = (): Void requires logger: Logger => {
+	start relay(explicit()) -- error: CONC017
+}
+function captured = (): Task<Integer> requires logger: Logger => start do { logger.value }
+function inferred = (): Task<Integer> => start announce()
+async function detachOthers = (): Void requires logger: Logger => {
+	start relay(captured()) -- error: CONC017
+	start relay(inferred()) -- error: CONC017
+}

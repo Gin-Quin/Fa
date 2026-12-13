@@ -2,7 +2,7 @@
 //! holds it, and where it may leave the scopes of what it uses.
 
 use super::{GIVE_OWNED_VALUES, Target};
-use crate::analysis::{Argument, AwaitKind, CallInfo, Callee};
+use crate::analysis::{Argument, AwaitKind, CallInfo, Callee, RequirementArg};
 use crate::check::conditional::{Condition, CycleParameter};
 use crate::check::reactivity::FLUSHED;
 use crate::check::{FnCx, Walker};
@@ -31,15 +31,6 @@ impl Walker<'_> {
 		detached: bool,
 		writes: Vec<PlaceId>,
 	) {
-		let provided = self.a.requirement_args.get(&call).is_some_and(|args| {
-			args.iter()
-				.any(|arg| matches!(arg, crate::analysis::RequirementArg::Provided(_)))
-		});
-		let required = self
-			.a
-			.requirement_args
-			.get(&call)
-			.is_some_and(|args| !args.is_empty());
 		// the local functions it runs: the task runs them as a `start do`
 		// runs its block
 		let closures = match (self.view(call), self.a.calls.get(&call)) {
@@ -56,19 +47,27 @@ impl Walker<'_> {
 		// kept one reads a named one through its name)
 		let owned = self.owned_arguments(call);
 		let mut borrow = Borrow::default();
-		let tasks: Vec<NodeId> = (self.tasks_from(owned.clone(), Vec::new()).into_iter())
-			.filter(|&start| detached || owned.iter().any(|&value| self.within(start, value)))
-			.collect();
-		for inner in tasks
-			.iter()
-			.filter_map(|start| self.tasks.borrows.get(start))
-		{
+		if let Some(arguments) = self.a.requirement_args.get(&call) {
+			borrow.requirements.extend(arguments);
+		}
+		let tasks = self.tasks_from(owned.clone(), Vec::new());
+		for &start in &tasks {
+			let Some(inner) = self.tasks.borrows.get(&start) else {
+				continue;
+			};
+			for &argument in &inner.requirements {
+				if !borrow.requirements.contains(&argument) {
+					borrow.requirements.push(argument);
+				}
+			}
+			borrow.provided |= inner.provided;
+			if !detached && !owned.iter().any(|&value| self.within(start, value)) {
+				continue;
+			}
 			borrow.reads.extend(&inner.reads);
 			borrow.writes.extend(&inner.writes);
 			borrow.copied.extend(&inner.copied);
 			borrow.cycle.extend(&inner.cycle);
-			borrow.provided |= inner.provided;
-			borrow.required |= inner.required;
 		}
 		if detached {
 			// a task parameter it owns outlives its function's call (`keeping_arguments`)
@@ -98,7 +97,7 @@ impl Walker<'_> {
 				self.snapshot_closure(lambda.unwrap_or(closure), n);
 			}
 			self.check_detached_captures(n, &captures, &|_| true);
-			if required || borrow.required {
+			if borrow.provided || !borrow.requirements.is_empty() {
 				self.report_detached_use(n, "a requirement".to_string(), GIVE_OWNED_VALUES);
 			}
 			// it owns values, never the starter's places (decisions.md)
@@ -140,10 +139,8 @@ impl Walker<'_> {
 			&& !self.s.types.may_carry_task(self.type_of(call)))
 			|| worker.is_some();
 		// what they capture is read until the task ends
-		borrow.reads.extend(self.task_reads(&captures));
+		self.borrow_captures(&captures, &mut borrow);
 		borrow.writes.extend(writes);
-		borrow.provided |= provided;
-		borrow.required |= required;
 		self.check_handed_back_temporaries(n, call);
 		let lent = self.tasks.lent.len();
 		let arguments = self.borrowed_arguments(call);
@@ -253,6 +250,9 @@ impl Walker<'_> {
 				TypeKind::Sync(kind, _) if kind.is_handle());
 			for &place in places.iter().filter(|_| !loaded && !handle) {
 				self.lend(task, place);
+				if let Some(root) = self.place_symbol(place) {
+					self.borrow_requirement(root, borrow);
+				}
 			}
 			if let Some(parameter) = condition {
 				let arguments = places
@@ -268,6 +268,23 @@ impl Walker<'_> {
 				borrow.writes.extend(places.iter().copied());
 			}
 			borrow.reads.extend(places);
+		}
+	}
+
+	/// Publish the positions of the borrowed requirements in signature order.
+	pub(crate) fn finish_result_requirements(
+		&mut self,
+		lambda: NodeId,
+		requires: &[crate::types::Requirement],
+	) {
+		if let Some(keys) = self.tasks.result_requirements.remove(&lambda)
+			&& let Some(function) = self.tasks.walked.get_mut(&lambda)
+		{
+			function.acc.own.result_requirements = requires
+				.iter()
+				.enumerate()
+				.filter_map(|(index, requirement)| keys.contains(&requirement.ty).then_some(index))
+				.collect();
 		}
 	}
 
@@ -310,6 +327,24 @@ impl Walker<'_> {
 			return;
 		};
 		let mut borrow = Borrow::default();
+		if let Some(arguments) = self.a.requirement_args.get(&n) {
+			// A recursive call still being walked or an indirect call has
+			// no summary. Its result may borrow any of the requirements.
+			let summary = match target {
+				Target::Local(lambda, _) => self
+					.tasks
+					.walked
+					.get(lambda)
+					.map(|function| &function.acc.own),
+				Target::External(summary, ..) => summary.as_ref(),
+				_ => None,
+			};
+			for (index, &argument) in arguments.iter().enumerate() {
+				if summary.is_none_or(|summary| summary.result_requirements.contains(&index)) {
+					borrow.requirements.push(argument);
+				}
+			}
+		}
 		let parameters: Vec<Used> = match self.parameter_facts(callee, target) {
 			// a call into a cycle: the caller's fact grows with the cycle's
 			Some(parameters) => {
@@ -320,7 +355,7 @@ impl Walker<'_> {
 				}
 				parameters
 			}
-			None if matches!(callee, Callee::Function(_)) => return,
+			None if matches!(callee, Callee::Function(_)) => Vec::new(),
 			// no fact: a function value, whose tasks may use every argument
 			// but a function (its tasks use its own parameters only) and a
 			// value moved in; a generic one returning its own type
@@ -393,7 +428,11 @@ impl Walker<'_> {
 			let modifies = used == ResultBorrow::Modifies;
 			self.borrow_arguments(n, &values, (awaited, modifies, condition), &mut borrow);
 		}
-		if borrow.reads.is_empty() && borrow.writes.is_empty() && borrow.cycle.is_empty() {
+		if borrow.reads.is_empty()
+			&& borrow.writes.is_empty()
+			&& borrow.cycle.is_empty()
+			&& borrow.requirements.is_empty()
+		{
 			return;
 		}
 		self.label_task(n);
@@ -906,26 +945,29 @@ impl Walker<'_> {
 			}
 			return;
 		}
-		let reads = self.task_reads(&cx.captures);
-		self.add_task(
-			n,
-			Borrow {
-				reads,
-				writes,
-				provided,
-				required: provided,
-				..Borrow::default()
-			},
-		);
+		let mut borrow = Borrow {
+			writes,
+			provided,
+			..Borrow::default()
+		};
+		self.borrow_captures(&cx.captures, &mut borrow);
+		self.add_task(n, borrow);
 	}
 
-	/// The places a kept task reads until it ends: those of the locals it
-	/// captures (a `start do`'s, or the local functions' a started call runs).
-	fn task_reads(&mut self, captures: &[SymbolId]) -> Vec<PlaceId> {
-		captures
-			.iter()
-			.flat_map(|&symbol| self.symbol_places(symbol))
-			.collect()
+	/// A kept task reads the locals its block or its local functions capture.
+	fn borrow_captures(&mut self, captures: &[SymbolId], borrow: &mut Borrow) {
+		for &symbol in captures {
+			self.borrow_requirement(symbol, borrow);
+			borrow.reads.extend(self.symbol_places(symbol));
+		}
+	}
+
+	/// A requirement borrowed explicitly by name, as a capture or argument.
+	fn borrow_requirement(&self, symbol: SymbolId, borrow: &mut Borrow) {
+		let data = self.a.symbols.symbol(symbol);
+		if matches!(data.kind, SymbolKind::Requirement { .. }) {
+			borrow.requirements.push(RequirementArg::Own(data.ty));
+		}
 	}
 
 	/// `CONC017` for what a detached task captures and can't copy: a
@@ -1637,9 +1679,33 @@ impl Walker<'_> {
 					)
 				}))
 				.collect();
-			// a requirement: one provided here leaving the function, or any kept anywhere
-			let kept = borrow.required && exit == Exit::Kept;
-			let required = kept || (borrow.provided && exit == Exit::Function);
+			// A forwarded requirement is a fact of the function. A provided
+			// one must stay inside the block that provides it.
+			let outside = exit == Exit::Kept
+				|| matches!(exit, Exit::Store(root) if self.stores_outside(root));
+			let kept = outside && (borrow.provided || !borrow.requirements.is_empty());
+			let mut required = kept || (borrow.provided && exit == Exit::Function);
+			for &argument in &borrow.requirements {
+				match argument {
+					RequirementArg::Own(key) if exit == Exit::Function => {
+						if let Some(cx) = self.body.functions.last() {
+							self.tasks
+								.result_requirements
+								.entry(cx.node)
+								.or_default()
+								.push(key);
+						}
+					}
+					RequirementArg::Provided(node) => {
+						required |= exit == Exit::Function
+							|| self.body.provides.iter().any(|provider| {
+								provider.node == node
+									&& self.scope_chain(provider.scope).any(|id| id == scope)
+							});
+					}
+					_ => {}
+				}
+			}
 			let mut dying: Vec<(SymbolId, Option<CycleParameter>)> = Vec::new();
 			for (place, used, condition) in used {
 				let Some(symbol) = self.place_symbol(place) else {
@@ -1675,7 +1741,7 @@ impl Walker<'_> {
 			if dying.is_empty() && required {
 				let (what, destroyed) = match kept {
 					true => ("a", "while what the task is given to may keep it anywhere"),
-					false => ("a provided", "when the function returns"),
+					false => ("a provided", "when its block ends"),
 				};
 				let message = format!(
 					"this task outlives a value it uses: {what} requirement, destroyed {destroyed}; {OWNED_TASK_VALUES}"
@@ -1857,11 +1923,10 @@ pub(crate) struct Borrow {
 	reads: Vec<PlaceId>,
 	/// The places its effects change.
 	writes: Vec<PlaceId>,
-	/// It gets a requirement from a `provide` of the code around it.
+	/// A `start do` in this task uses a provided requirement.
 	provided: bool,
-	/// Its started call, or a task it owns, uses a requirement (provided or
-	/// its function's own): a detached task can't own it (`CONC017`).
-	required: bool,
+	/// The requirements this task or a task it owns still uses.
+	requirements: Vec<RequirementArg>,
 	/// The places of its loaded arguments (numbers…), copied when it
 	/// starts: read until it ends, but they can't die before it.
 	copied: Vec<PlaceId>,

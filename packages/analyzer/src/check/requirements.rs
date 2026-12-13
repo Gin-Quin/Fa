@@ -106,6 +106,7 @@ impl Walker<'_> {
 	pub(super) fn check_provide(&mut self, n: NodeId, ty: NodeId, value: NodeId) -> TypeId {
 		let key = self.check_type_expr(ty);
 		let actual = self.check(value, Some(key));
+		self.refuse_unique_copies(value);
 		self.sink(value, actual, key);
 		let places = match self.view(self.strip_groups(value)) {
 			View::Name(_) | View::Access { .. } | View::Index { .. } => self.places_of(value),

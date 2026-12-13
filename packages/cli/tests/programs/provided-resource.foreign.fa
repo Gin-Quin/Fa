@@ -33,6 +33,11 @@ function fail = (): Void throws Failure => {
 	show()
 	throw Failure.Stop
 }
+function choose = (flag: Boolean) => {
+	provide Logger = if flag { make(15) } else { make(16) }
+	show()
+	provide Logger? = if flag { make(17) } else { none }
+}
 function last = () => {
 	provide Logger = make(13)
 }
@@ -40,6 +45,8 @@ begin()
 console.log("next")
 early(true)
 fail() catch _ => console.log("caught")
+choose(true)
+choose(false)
 last()
 provide Logger = make(14)
 show()
@@ -58,6 +65,11 @@ console.log("end")
 -- prints: value 12
 -- prints: drop 12
 -- prints: caught
+-- prints: value 15
+-- prints: drop 17
+-- prints: drop 15
+-- prints: value 16
+-- prints: drop 16
 -- prints: drop 13
 -- prints: value 14
 -- prints: end

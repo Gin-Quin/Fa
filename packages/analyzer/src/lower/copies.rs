@@ -257,7 +257,8 @@ pub fn is_temporary(
 		View::TypedObject { .. }
 		| View::Object { .. }
 		| View::Tuple { .. }
-		| View::Array { .. } => true,
+		| View::Array { .. }
+		| View::None => true,
 		View::Start(_) => !analysis.starts.get(&n).is_some_and(|start| start.detached),
 		_ => false,
 	}
@@ -730,6 +731,8 @@ mod tests {
 				false,
 			),
 			("items.get(0) ?? make(8)", false),
+			("if items.length > 0 { make(8) } else { none }", true),
+			("if items.length > 0 { items } else { none }", false),
 			("await task", true),
 			("Task.all([task])", true),
 			("Task.any([task])", true),

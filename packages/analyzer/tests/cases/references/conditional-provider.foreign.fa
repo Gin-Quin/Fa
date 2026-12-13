@@ -1,0 +1,13 @@
+-- file: main.foreign.fa
+type Logger = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+}
+function make = (value: Integer): Logger => Logger { value }
+function inspect = (flag: Boolean) => {
+	let held = make(9)
+	provide Logger = if flag { make(8) } else { held } -- error: MEM003
+	provide Logger = held
+	provide Logger = if flag { make(10) } else { make(11) }
+}
+inspect(true)

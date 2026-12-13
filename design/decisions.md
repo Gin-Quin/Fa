@@ -353,6 +353,7 @@ Lead and native backend, November 2026.
 - **Packed arrays** can store tagged variable-size payloads in sequence when all uses allow sequential decoding. **Compressed links** for recursive values require a proven common region and offsets that fit. Retain the general representation when the proof fails.
 - **Fields never written after construction** can support specialized reads when all units agree. A missing writer or an assumption invalid under wrapping makes the proof unsafe.
 - **Full LTO when it fits the memory budget.** Prefer full link-time optimization for release builds because cross-unit inlining can remove substantial code. Use ThinLTO above the memory budget. Keep ordinary objects for the development path.
+- **Keep repeated call chains shared in synchronous release builds** (2026-12-13). A unit cannot see the other units that call its exports. Inlining a chain into each caller can make a single function dominate optimization time. Keep full LTO for whole-program analysis and [split native code generation afterwards](../benchmarks/results/2026-12-13-llvm-ir.md#isolating-the-changes).
 - **No huge-page advice for the heap by default.** Measurements showed unpredictable system time under defragmentation. Require consistent gains before changing the default.
 
 See the [LLVM design](compilation-with-llvm.md) and [whole-program facts](parallel-pipeline.md#whole-program-facts-in-builds-per-unit-2026-11-04).

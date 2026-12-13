@@ -60,7 +60,7 @@ No crate depends on a backend except `fa` and the benchmarks. The analyzer does 
 
 - Both backends walk the analyzed tree directly; there is no shared intermediate representation at first. Desugarings that both need (for example the lowering of `when` patterns) live in small helpers of `fa-analyzer` so they are written once.
 - **JavaScript**: generics are erased; integers are numbers with overflow checks against `2^53 − 1` (64-bit and wider types are `BigInt`s), as the documentation says. The runtime is a tree-shakeable ES module, inlined only for what a program uses. Output must be readable and not surprise a JavaScript developer.
-- **LLVM**: generics are monomorphized from the instantiation side table. Integer overflow uses the `*.with.overflow` intrinsics only where the analyzer could not prove the absence of overflow. Size matters: `-Oz`-friendly code, a tiny runtime, dead code elimination, no unwinding tables.
+- The **[LLVM backend](compilation-with-llvm.md)** monomorphizes generics from the instantiation side table. It uses `*.with.overflow` intrinsics only where the analyzer could not rule out integer overflow. Separate units share string operations through the runtime. Synchronous release builds merge equivalent functions before link-time optimization. Keep code friendly to `-Oz`, the runtime small and dead code removable. Omit unwinding tables.
 
 ## Testing
 

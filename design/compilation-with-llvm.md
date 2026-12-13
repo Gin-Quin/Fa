@@ -27,6 +27,12 @@ A representation proof must cover every relevant writer and observer. For exampl
 - The [whole-module object cache](decisions.md#an-object-cache-for-whole-modules-perfllvm-object-cache-2026-12-01) starts from verified bitcode. A hit skips optimization and emission. Linking still runs. Keep JIT objects and IR dumps out of this cache.
 - Prefer full link-time optimization in release builds when it fits the memory budget. Use ThinLTO for larger builds. See [options](../packages/codegen-llvm/src/options.rs) and [optimization](../packages/codegen-llvm/src/optimize.rs).
 
+In synchronous release units, [unit emission](../packages/codegen-llvm/src/units.rs) first merges equivalent functions. This lets the backend count the uses of a shared body, including forwarding calls. A short source function can expand into many ownership operations and calls to other units. Keep nontrivial functions with calls out of line when many sites use them. A unit cannot see callers in other units, so exports with many calls of their own get the same treatment. Clear the inline hints LLVM copied onto forwarding calls to these bodies. A second merge after optimization catches definitions that became identical. External names remain callable. The generated entry module, runtime and coroutine pipeline keep their usual inlining decisions.
+
+The runtime always retains its own ThinLTO summary in release builds. Its cache key can omit both the program facts and the subsequent choice between full LTO and ThinLTO for the application. When a persistent cache is available, one of the unit workers can prepare it while the other workers compile the application. This uses the existing memory budget.
+
+For hosted native full LTO, the linker optimizes one program module before partitioning machine code generation. Allow one partition per started MiB of unit bitcode, capped by the job count. Reserve a worker’s memory budget for each additional partition out of the memory left after the full LTO estimate. Size builds use a single partition. See the [IR measurements](../benchmarks/results/2026-12-13-llvm-ir.md).
+
 ## Layout and calls
 
 [Values](../packages/codegen-llvm/src/lower/values.rs) pair an LLVM value with its physical representation. Choose widths and alignment for the target. Preserve checked overflow unless the analyzer proves it impossible or the selected mode allows wrapping. Respect that mode when using a range to eliminate a bounds check.
@@ -48,6 +54,12 @@ Immutable constants can use read-only storage. Bound frame allocation by size, l
 Use the general representation when a specialization lacks proof. Packed union arrays require compatible access patterns. Compressed tree edges require a common region and offsets that fit. Stable map chunks protect borrowed entries during growth. Check these assumptions in split builds too. The [pool link design](pool-links.md) specifies a separate contract for explicit links.
 
 [String operations](../documentation/values/strings.md) observe UTF-16 code units for indexing, slicing and ordering. The native runtime stores encoded bytes and can represent lone surrogates with WTF-8. A single cut can split a pair and joining strings can restore one. Keep code-point iteration, byte access and code-unit positions distinct.
+
+[Text lowering](../packages/codegen-llvm/src/lower/text.rs) uses one runtime call for a fresh template containing one decimal integer up to 64 bits and literal text. The digits separate two valid UTF-8 spans. When the enclosing object or tuple has a fresh result slot, the runtime can write directly into the string field. A bare integer still uses scratch storage where its lifetime allows. Direct replacement, frame strings and appends keep their buffer reuse paths.
+
+String comparisons pass the six words of two evaluated strings directly. Equality uses the same operation as table lookups. A whole module can specialize individual comparisons with literals. For inline ASCII strings, the first word often suffices to decide the order. The general comparison handles equal prefixes, external storage and UTF-16 views. A single comparison returns its boolean directly. Chains preserve short-circuit evaluation.
+
+[Copy and drop](../packages/codegen-llvm/src/lower/ownership.rs) share the runtime's storage checks. Only inline bytes and immortal literals copy without materialization. A drop needs just the data word and the tagged capacity. A single indexed code unit is inline or static, so reading it needs no temporary cleanup. The runtime already checks where an array is stored when freeing it. The generated drop helper needs a separate check only before it visits owned elements.
 
 <a id="questions-to-decide"></a>
 <a id="q7-the-internal-intrinsic-layer-for-the-standard-library"></a>

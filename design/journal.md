@@ -1041,3 +1041,9 @@ The [queue](todo.md#0-next-in-order) now points to the remaining priorities. The
 The [full string differential](../packages/cli/tests/strings-differential/README.md) checks its prerequisites and completed shards. The [Valgrind sweep](../scripts/valgrind-fixtures.sh) checks each verdict against its manifest and distinguishes compiler refusals from failures. Run [its regression tests](../scripts/tests/valgrind-fixtures.sh) without LLVM or Valgrind.
 
 The CLI and LLVM program suites [release permits on unwind](../packages/analyzer/tests/support/limiter.rs). [Workspace tests](../packages/cli/tests/workspaces.rs) stop Unix process groups on timeout or panic and wait for the direct child.
+
+## 2026-12-13 — Reduce the LLVM IR of native builds
+
+[Native strings](compilation-with-llvm.md#collections-and-text) share operations for decimal interpolation, comparisons, copying and cleanup. Flat arrays skip a duplicate storage check. The [per-unit pipeline](compilation-with-llvm.md#units-proofs-and-caching) keeps repeated bodies shared, prepares the runtime alongside application units and partitions native code generation within the LTO memory budget.
+
+The [measurements](../benchmarks/results/2026-12-13-llvm-ir.md) compare LLVM instructions, compilation and execution on the original string workload and record the smaller case that remains above Rust.

@@ -454,6 +454,11 @@ impl Generator<'_> {
 						));
 						hidden.clear();
 					}
+					if let Some(source) = g.param_sources.get(&param.symbol) {
+						prologue.line(format!(
+							"if ({source}?.listLength != null) {source}.listLength = {name}.length;"
+						));
+					}
 					continue;
 				}
 				let Some(default) = param.default else {

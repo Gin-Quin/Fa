@@ -1,0 +1,51 @@
+-- A local source leaves the middle of a watch's reads when the call ends.
+state shared = 0
+state enabled = true
+state relay = 0
+
+function current = (): Integer => {
+	state local = 10
+	local + shared
+}
+
+watch { console.log("relay {relay}") }
+watch {
+	if enabled {
+		console.log("first {current()} {shared}")
+	}
+}
+let middle = watch { console.log("middle {shared}") }
+watch {
+	console.log("last {shared}")
+	relay = shared
+}
+
+shared = 1
+await Task.yield()
+shared = 2
+middle.stop()
+enabled = false
+await Task.yield()
+shared = 3
+await Task.yield()
+enabled = true
+await Task.yield()
+shared = 4
+await Task.yield()
+
+-- prints: relay 0
+-- prints: first 10 0
+-- prints: middle 0
+-- prints: last 0
+-- prints: first 11 1
+-- prints: middle 1
+-- prints: last 1
+-- prints: relay 1
+-- prints: last 2
+-- prints: relay 2
+-- prints: last 3
+-- prints: relay 3
+-- prints: first 13 3
+-- prints: first 14 4
+-- prints: last 4
+-- prints: relay 4

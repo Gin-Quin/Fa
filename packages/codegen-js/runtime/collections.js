@@ -50,11 +50,12 @@ export function faArrayClear(array, drop) {
  * Checks an index in `-length..length` and makes it non-negative (negative
  * indices count from the end); throws `IndexError` outside.
  * @param {number} length
- * @param {number} index
+ * @param {number | bigint} index
  * @returns {number}
  */
 export function faNormalizeIndex(length, index) {
-	const position = index < 0 ? index + length : index;
+	const offset = typeof index === "bigint" ? Number(index) : index;
+	const position = offset < 0 ? offset + length : offset;
 	if (position < 0 || position >= length) {
 		throw new IndexError(index, length);
 	}

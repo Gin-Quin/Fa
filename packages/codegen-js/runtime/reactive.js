@@ -73,8 +73,8 @@ export class FaSource {
 		this.count = null;
 		/** @type {FaSource | null} the end: every element read through a negative position */
 		this.end = null;
-		/** @type {boolean} a variadic parameter's: its items are not its children */
-		this.list = false;
+		/** @type {number | null} a variadic parameter's fixed length, including plain arguments */
+		this.listLength = null;
 	}
 
 	/**
@@ -109,10 +109,13 @@ export class FaSource {
 
 	/**
 	 * The source of the element at `position`, or the end for a negative one.
-	 * @param {number} position
+	 * @param {number | bigint} position
 	 * @returns {FaSource}
 	 */
 	position(position) {
+		if (this.listLength !== null) {
+			position = Number(position) + (position < 0 ? this.listLength : 0);
+		}
 		return position >= 0 ? this.index(position) : (this.end ??= new FaSource(this));
 	}
 
@@ -156,7 +159,7 @@ export function faListSource(...sources) {
 	const items = new Map();
 	sources.forEach((source, index) => source && items.set(index, source));
 	list.items = items;
-	list.list = true;
+	list.listLength = sources.length;
 	return list;
 }
 
@@ -214,7 +217,7 @@ export function faNotifyField(object, name) {
  * a plain value). A list source (`faListSource`) read whole: each of its
  * items. A derived node its own run declared ends with that run: the
  * observer reads what it read.
- * @param {{ version: number, observers: Set<any> | null, list?: boolean, items?: Map<unknown, any> | null, owner?: unknown, sources?: any[], followed?: number } | null | undefined} source
+ * @param {{ version: number, observers: Set<any> | null, listLength?: number | null, items?: Map<unknown, any> | null, owner?: unknown, sources?: any[], followed?: number } | null | undefined} source
  * @param {number} [version]
  * @returns {void}
  */
@@ -223,7 +226,7 @@ export function faTrack(source, version = source?.version) {
 	if (observer === null || source == null) {
 		return;
 	}
-	if (source.list) {
+	if (source.listLength != null) {
 		source.items?.forEach((item) => faTrack(item));
 		return;
 	}

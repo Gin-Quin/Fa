@@ -6,11 +6,11 @@ type Holder = { tasks: Array<Task<Integer>>, label: String }
 async function compute = (value: Integer): Integer => value + 1
 async function fromField = (): Integer => {
 	let holder = Holder { tasks = [start compute(1), start compute(2)], label = "kept" }
-	let results = await Task.all(holder.tasks)
+	let results = await Task.all(holder.tasks) catch _ => []
 	results.length * 10 + holder.label.length
 }
 async function fromParameter = (tasks: Array<Task<Integer>>): Integer => {
-	let results = await Task.all(tasks)
+	let results = await Task.all(tasks) catch _ => []
 	results.get(0) ?? 0
 }
 async function fromBranch = (flag: Boolean): Integer => {

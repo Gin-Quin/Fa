@@ -47,7 +47,7 @@ async function callbackTasks = () => {
 	mutable rows = [[1], [2]]
 	let tasks = rows.map((row) => start upload(row))
 	rows.push([3])                                     -- error: REF013
-	console.log((await Task.all(tasks)).length)
+	console.log((await Task.all(tasks) catch _ => []).length)
 }
 -- a temporary given to a call that stores it in a module value
 mutable kept: Array<Task<Integer>> = []
@@ -90,7 +90,7 @@ async function iteratorTasks = () => {
 	let iterator = rows.values()
 	let tasks = iterator.map(spawn).toArray()
 	rows[0].push(7)                                    -- error: REF013
-	console.log((await Task.all(tasks)).length)
+	console.log((await Task.all(tasks) catch _ => []).length)
 }
 -- and through a local copy of the function value (review 2)
 function giveCopy = (first: (task: Task<Integer>) => Void, values: Array<Integer>): Void => {

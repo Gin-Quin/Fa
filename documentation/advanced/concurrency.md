@@ -315,6 +315,10 @@ let outcomes = await Task.settled(tasks)    -- the outcome of every task, errors
 | `Task.any` | `Task<T> throws E` | the result or the error of the first task to finish; the other tasks are cancelled |
 | `Task.settled` | `Task<Array<T \| E>>` | never fails: each outcome is a result or an error, checked with `is` |
 
+A cancelled input counts as an error. Add `Cancelled` to `E` unless the compiler can prove the inputs are fresh. A literal of [fresh tasks](#cancelling-a-task) qualifies, as does a local array built from one by pushing only fresh tasks. A collection received as an argument or returned by a call may contain a cancelled task. With `Task.settled`, cancellation appears in that task's position in the result.
+
+`Task.all` and `Task.settled` return an empty array for an empty input. `Task.any` throws `Cancelled` in that case, so handle it unless the compiler can also prove that the array is nonempty.
+
 The tasks are moved into the combinator. For example, to fetch two resources at the same time:
 
 ```fa
@@ -817,7 +821,7 @@ In blocking mode, `await f()` calls the blocking entry and `start f()` immediate
 
 ### Tasks
 
-Bind written arguments and omitted defaults when creating a task. If binding fails, release earlier owned inputs. Only the body waits for its turn. A kept task owns its frame. A detached task belongs to the executor, which waits for detached tasks before exit. `Task.all`, `Task.any` and `Task.settled` take ownership of their input tasks and register for completion. Their result is a temporary until an owner takes it. A discarded join runs the ordinary task cleanup at statement end.
+Bind written arguments and omitted defaults when creating a task. If binding fails, release earlier owned inputs. Only the body waits for its turn. A kept task owns its frame. A detached task belongs to the executor, which waits for detached tasks before exit. `Task.all`, `Task.any` and `Task.settled` take ownership of their input tasks and register for completion. Register members when the call executes, including for a kept join. A cancelled member is a completed error. The checker uses the array's prior uses and length facts to include cancellation in the join's errors or settled outcomes. The result is a temporary until an owner takes it. A discarded join runs the ordinary task cleanup at statement end.
 
 **Borrows.** Track the places a kept task reads and changes at its creation. Check them when the task leaves a scope through a result, return or store (`CONC018`). A loaded scalar is copied into the frame. A spread borrows from its source and a field or item from its base. A computed temporary cannot support a longer-lived borrow. Stores through references, shared handles or unnamed guards can escape the function.
 

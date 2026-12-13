@@ -26,7 +26,7 @@ let other = start slowOperation()
 let value = await other -- type value: Integer
 
 -- combinators
-async function combine = (urls: Array<String>) throws HttpError => {
+async function combine = (urls: Array<String>) throws HttpError | Cancelled => {
 	mutable first: Array<Task<Response> throws HttpError> = []
 	mutable second: Array<Task<Response> throws HttpError> = []
 	mutable third: Array<Task<Response> throws HttpError> = []

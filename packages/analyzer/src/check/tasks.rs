@@ -124,6 +124,8 @@ pub(crate) struct TaskState {
 	groups: FxHashMap<NodeId, Vec<NodeId>>,
 	/// The tasks assigned to each local task (`task = start …`).
 	assigned: FxHashMap<SymbolId, Vec<NodeId>>,
+	/// Uses of arrays of tasks before their join (`fresh_pushes`).
+	pub(super) array_uses: FxHashMap<SymbolId, Vec<NodeId>>,
 	/// The arguments given to parameters whose task ends in the call
 	/// (`ending_arguments`): the call's result doesn't hold their tasks.
 	ending: rustc_hash::FxHashSet<NodeId>,
@@ -1400,6 +1402,15 @@ impl Walker<'_> {
 					}
 					return TypeId::UNKNOWN;
 				}
+			};
+			let may_be_empty = text == "any"
+				&& w.expression_length(value)
+					.is_none_or(|length| length.lo <= ethnum::I256::ZERO);
+			let errors = if may_be_empty || (item != TypeId::NEVER && !w.fresh_task(value)) {
+				let cancelled = w.builtin_error("Cancelled");
+				w.s.types.union(&[errors, cancelled])
+			} else {
+				errors
 			};
 			match text.as_str() {
 				"all" => {

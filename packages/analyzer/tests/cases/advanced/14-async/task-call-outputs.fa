@@ -40,7 +40,7 @@ console.log(await throughValue() catch _ => 0)                   -- prints: 7
 -- a callback's tasks awaited before the write
 async function callbackAwaited = (): Integer => {
 	mutable rows = [[1], [2, 3]]
-	let lengths = await Task.all(rows.map((row) => start upload(row)))
+	let lengths = await Task.all(rows.map((row) => start upload(row))) catch _ => []
 	rows.push([4])
 	lengths.sum() + rows.length
 }
@@ -61,7 +61,7 @@ async function uploadPage = (index: Integer): Integer => {
 }
 async function callbackCopies = (): Integer => {
 	let tasks = [1, 2].map((index) => start uploadPage(index))
-	let pages = await Task.all(tasks)
+	let pages = await Task.all(tasks) catch _ => []
 	pages.sum()
 }
 console.log(await callbackCopies())                    -- prints: 30

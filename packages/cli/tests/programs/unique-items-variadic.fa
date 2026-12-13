@@ -9,7 +9,7 @@ function failing = (): Task<Integer> throws Failure => { throw Failure.Failed }
 function interrupted = (): Integer throws Failure => count(start compute(1), try failing())
 async function sum = (...tasks: Task<Integer>): Integer => {
 	mutable total = 0
-	for value in try await Task.all(tasks) {
+	for value in (await Task.all(tasks) catch _ => []) {
 		total += value
 	}
 	total

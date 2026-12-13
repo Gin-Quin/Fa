@@ -27,13 +27,13 @@ console.log(made)
 let named: Map<String, Task<Integer>> = [("a", start compute(3))]
 console.log(named.some((_key, _task) => false), named.every((_key, _task) => true))
 console.log(named.reduce((total, _key, _task) => total + 1, 0))
-console.log(await Task.all(tasks))
+console.log(try await Task.all(tasks))
 console.log(try await finish(start compute(4)))
 async function local = (): Array<Integer> => {
 	let owned = [start compute(5)]
 	let found = owned.some((_task) => false)
 	console.log(found)
-	await Task.all(owned)
+	await Task.all(owned) catch _ => []
 }
 console.log(await local())
 -- prints: false true

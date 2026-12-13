@@ -1509,14 +1509,36 @@ impl Walker<'_> {
 		}
 	}
 
+	/// A local array stays fresh if its only uses before the join
+	/// push fresh tasks. Passing it on could have cancelled an element.
+	fn fresh_pushes(&mut self, symbol: SymbolId, here: NodeId) -> bool {
+		let Some(uses) = self.tasks.array_uses.get(&symbol).cloned() else {
+			return false;
+		};
+		uses.into_iter().filter(|&node| node != here).all(|node| {
+			if let Some(callee) = self.parent(node)
+				&& matches!(self.view(callee), View::Access { target, .. } if target == node)
+				&& let Some(call) = self.parent(callee)
+				&& self.builtin_path(call, callee) == Some("Array#push")
+				&& let [item] = self.call_arguments(call).as_slice()
+				&& matches!(self.s.types.kind(self.type_of(*item)), TypeKind::Task(..))
+			{
+				return self.fresh_task(*item);
+			}
+			false
+		})
+	}
+
 	/// Whether the task `n` gives is fresh (A11): made in the function's own
 	/// flow (`start`, a `let` of one, a block, `if` or loop value, a direct
 	/// call of a function whose result is fresh) and reached by no `cancel()`
 	/// of the flow. Every other task is received: it may have been cancelled.
 	pub(super) fn fresh_task(&mut self, n: NodeId) -> bool {
 		let n = self.strip_groups(n);
-		match self.view(n) {
+		let tree = std::sync::Arc::clone(&self.tree);
+		match crate::syntax::view(&tree, n) {
 			View::Start(_) => true,
+			View::Array { items } => items.iter().all(|item| self.fresh_task(item)),
 			View::Name(_) => match self.a.resolution(n) {
 				// a local of the code around: its flow's cancels are not this one's
 				Resolution::Local(symbol)
@@ -1524,13 +1546,20 @@ impl Walker<'_> {
 						&& !self.is_outer_value(symbol) =>
 				{
 					let data = self.a.symbols.symbol(symbol);
+					let collection = matches!(self.s.types.kind(data.ty), TypeKind::Collection(..));
 					match (data.kind, self.view(data.decl_node)) {
 						(
-							SymbolKind::Let,
+							kind @ (SymbolKind::Let | SymbolKind::Mutable),
 							View::Declaration {
 								value: Some(value), ..
 							},
-						) => self.fresh_task(value),
+						) => {
+							(if collection {
+								self.fresh_pushes(symbol, n)
+							} else {
+								kind == SymbolKind::Let
+							}) && self.fresh_task(value)
+						}
 						_ => false,
 					}
 				}

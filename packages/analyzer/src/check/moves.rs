@@ -263,6 +263,12 @@ impl Walker<'_> {
 		let reads = self.move_reads.entry(n).or_default();
 		if !reads.contains(&symbol) {
 			reads.push(symbol);
+			if let TypeKind::Collection(_, item, _) =
+				self.s.types.kind(self.a.symbols.symbol(symbol).ty)
+				&& matches!(self.s.types.kind(item), TypeKind::Task(..))
+			{
+				self.tasks.array_uses.entry(symbol).or_default().push(n);
+			}
 		}
 	}
 

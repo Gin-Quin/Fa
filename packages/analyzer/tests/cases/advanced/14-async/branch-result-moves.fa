@@ -73,7 +73,7 @@ async function main = () => {
 	console.log(storedCatch([start compute(1), start compute(2)], "3")) -- prints: 1
 	console.log(storedNested([start compute(1)], true, true)) -- prints: 1
 	console.log(storedBreak([start compute(1)])) -- prints: 1
-	console.log(await Task.all(returned([start compute(1)], true))) -- prints: [2]
+	console.log(await Task.all(returned([start compute(1)], true)) catch _ => []) -- prints: [2]
 	console.log(given([start compute(1)], true)) -- prints: 1
 	console.log(field([start compute(1)], false)) -- prints: 0
 	console.log(defaulted(true)) -- prints: 1

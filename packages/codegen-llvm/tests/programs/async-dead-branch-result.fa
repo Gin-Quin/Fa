@@ -6,7 +6,7 @@ async function compute = (value: Integer): Integer => value + 1
 async function dead = (tasks: Array<Task<Integer>>): Integer => {
 	let other = if false { tasks } else { [] }
 	let grouped = if false { ((tasks)) } else { [] }
-	let results = await Task.all(tasks)
+	let results = await Task.all(tasks) catch _ => []
 	other.length + grouped.length + results.length * 10 + (results.get(0) ?? 0)
 }
 async function deadArm = (tasks: Array<Task<Integer>>, count: Integer): Integer => {
@@ -18,7 +18,7 @@ async function deadArm = (tasks: Array<Task<Integer>>, count: Integer): Integer 
 	} else {
 		[]
 	}
-	let results = await Task.all(tasks)
+	let results = await Task.all(tasks) catch _ => []
 	other.length + results.length * 10 + (results.get(0) ?? 0)
 }
 console.log(await dead([start compute(1)])) -- prints: 12

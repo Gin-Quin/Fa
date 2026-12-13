@@ -1205,7 +1205,9 @@ impl Generator<'_> {
 
 	/// Only a result that needs cleanup carries a drop until it is taken.
 	fn own_task_result(&mut self, n: NodeId, task: Expr) -> (Expr, bool) {
-		if let TypeKind::Task(result, _) = self.types.kind(self.without_none(self.type_of(n)))
+		// In an optional chain, type_of sees the method's result instead.
+		let ty = self.without_none(self.analysis.type_of(n));
+		if let TypeKind::Task(result, _) = self.types.kind(ty)
 			&& let Some(drop) = self.owned_drop(result)
 		{
 			(

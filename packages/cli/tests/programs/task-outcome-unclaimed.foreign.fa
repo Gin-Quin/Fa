@@ -40,3 +40,20 @@ await useJoin(8, true)
 -- prints: drop 8
 -- prints: read -1
 -- prints: drop -1
+
+type Factory = {
+	value: Integer
+	async function make = (self): Ticket => Ticket { value = self.value }
+}
+async function optional = (factory: Factory?) => {
+	let task: Task<Ticket>? = start factory?.make()
+	await Task.yield()
+	await Task.yield()
+	if task is not none { task.cancel() }
+	console.log("done")
+}
+await optional(Factory { value = 9 })
+await optional(none)
+-- prints: drop 9
+-- prints: done
+-- prints: done

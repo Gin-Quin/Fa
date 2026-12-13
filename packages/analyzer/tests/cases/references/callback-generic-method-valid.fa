@@ -1,0 +1,17 @@
+type Leaf = { text: Array<Integer>, other: Array<Integer> }
+type Named = { text: Array<Integer>, other: Array<Integer>, name: String }
+mutable named = Named { text = [1], other = [2], name = "named" }
+mutable other = Named { text = [4], other = [5], name = "other" }
+type Tool = {
+	function report = (self) => {
+		console.log(other.text.length)
+	}
+}
+function invoke = <T: { report: (self) => Void }>(tool: T, first: Leaf) mutates first => {
+	first.text = [7, 8, 9]
+	tool.report()
+}
+invoke(Tool {}, named)
+console.log(named.text.length)
+-- prints: 1
+-- prints: 3

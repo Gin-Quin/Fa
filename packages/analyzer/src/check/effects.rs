@@ -2831,13 +2831,40 @@ impl Walker<'_> {
 		let Some(changed) = self.changed_arguments(changed, arguments) else {
 			return;
 		};
-		let Some(read) = self.module_values_used(declaration) else {
-			let site = ModuleValuesSite::Read(changed, given);
-			return self.defer_module_values_check(n, callee, declaration, site);
-		};
-		if let Some(diagnostic) = self.read_aliasing(n, callee, &changed, &read, given) {
-			self.report_flow(diagnostic);
+		// The method implementations supplied to a constrained generic
+		// call are known code, like the callee itself.
+		let mut methods = Vec::new();
+		if given.is_none() && !self.a.instantiated_methods.is_empty() {
+			let site = self.a.generic_application_site(&self.tree, n);
+			let selected = self.method_resolutions(site);
+			let (external, local) = self.module_uses_of(selected);
+			methods = local;
+			if let Some(diagnostic) = self.read_aliasing(n, callee, &changed, &external, given) {
+				self.report_flow(diagnostic);
+				return;
+			}
 		}
+		for declaration in std::iter::once(declaration).chain(methods) {
+			let Some(read) = self.module_values_used(declaration) else {
+				let site = ModuleValuesSite::Read(changed.clone(), given);
+				self.defer_module_values_check(n, callee, declaration, site);
+				continue;
+			};
+			if let Some(diagnostic) = self.read_aliasing(n, callee, &changed, &read, given) {
+				self.report_flow(diagnostic);
+				return;
+			}
+		}
+	}
+
+	fn method_resolutions(&self, node: NodeId) -> Vec<Resolution> {
+		self.selected_methods(node)
+			.into_iter()
+			.map(|key| match self.modules.keyed.get(&key) {
+				Some(&symbol) => Resolution::Local(symbol),
+				None => Resolution::External(key),
+			})
+			.collect()
 	}
 
 	/// The module-level `mutable`, `state` and lent `let` values, and local `state`
@@ -2934,6 +2961,9 @@ impl Walker<'_> {
 				.has_flags(node, crate::analysis::NodeFlags::TYPE_EXPR)
 			{
 				resolutions.push(self.a.resolution(node));
+				if self.a.instantiated_methods.contains_key(&node) {
+					resolutions.extend(self.method_resolutions(node));
+				}
 				if let Some(call) = self.a.calls.get(&node)
 					&& matches!(call.callee, Callee::Value | Callee::Function(_))
 				{

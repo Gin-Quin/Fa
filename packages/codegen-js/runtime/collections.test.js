@@ -76,8 +76,11 @@ describe("indexing", () => {
 		expect(faNormalizeIndex(3, -2)).toBe(1);
 		expect(faNormalizeIndex(3, -2n)).toBe(1);
 		expect(faNormalizeIndex(3, 1n)).toBe(1);
-		expect(errorOf(() => faNormalizeIndex(3, 1n << 63n))).toBeInstanceOf(IndexError);
-		expect(errorOf(() => faNormalizeIndex(3, -(1n << 63n)))).toBeInstanceOf(IndexError);
+		for (const index of [9007199254740993n, -9007199254740993n]) {
+			const error = errorOf(() => faNormalizeIndex(3, index));
+			expect(error).toBeInstanceOf(IndexError);
+			expect(error.index).toBe(index);
+		}
 	});
 
 	test("out of bounds throws IndexError { index, length } (T-ERR-6)", () => {

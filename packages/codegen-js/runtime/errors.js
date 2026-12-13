@@ -74,12 +74,12 @@ export class IndexError extends FaError {
 	static faName = this.register("IndexError");
 
 	/**
-	 * @param {number} index the index that was out of bounds
+	 * @param {number | bigint} index the index that was out of bounds
 	 * @param {number} length the length of the collection
 	 */
 	constructor(index, length) {
 		super();
-		/** @type {number} */
+		/** @type {number | bigint} */
 		this.index = index;
 		/** @type {number} */
 		this.length = length;

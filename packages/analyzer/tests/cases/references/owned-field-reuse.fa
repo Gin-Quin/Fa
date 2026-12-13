@@ -1,0 +1,33 @@
+type Child = { number: Integer }
+type Box = { child: Child? }
+function check = () => {
+	mutable box = Box { child = Child { number = 1 } }
+	mutable second: Child? = Child { number = 2 }
+	mutable use selected = box.child
+	mutable use other = second
+	console.log(selected?.number, other?.number) -- prints: 1 2
+	use local = second
+	reuse selected = local
+	use item = box.child
+	reuse other = item
+	console.log(selected?.number, other?.number) -- prints: 2 1
+	box.child = none
+	second = none
+	console.log(local is none) -- prints: true
+	console.log(selected is none, other is none) -- prints: true true
+	reuse selected = none
+	console.log(selected is none) -- prints: true
+}
+check()
+function lookup = () => {
+	mutable box = Box { child = Child { number = 4 } }
+	mutable items: Array<Child?> = [Child { number = 5 }]
+	mutable use selected = box.child
+	reuse selected = items.get(0)
+	console.log(selected?.number) -- prints: 5
+	reuse selected = items.get(2)
+	console.log(selected is none) -- prints: true
+	reuse selected = box.child
+	console.log(selected?.number) -- prints: 4
+}
+lookup()

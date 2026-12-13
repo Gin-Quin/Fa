@@ -753,16 +753,34 @@ impl Generator<'_> {
 		}
 	}
 
-	fn reseatable_access(&self, symbol: SymbolId, initial: NodeId) -> Access {
-		let mut access = self.primitive_access(initial);
-		for index in 0..self.tree.nodes.len() {
-			let node = NodeId::new(index);
-			if self.analysis.resolution(node) != Resolution::Local(symbol) {
-				continue;
+	fn reference_values(&self, symbol: SymbolId) -> &[NodeId] {
+		let values = self.reference_values.get_or_init(|| {
+			let mut values = std::collections::HashMap::<_, Vec<_>>::new();
+			for index in 0..self.tree.nodes.len() {
+				let node = NodeId::new(index);
+				match self.view(node) {
+					View::Use { value, .. }
+						if let Some(symbol) = self.analysis.symbols.symbol_of_decl(node) =>
+					{
+						values.entry(symbol).or_default().push(value)
+					}
+					View::Reuse { value, .. }
+						if let Resolution::Local(symbol) = self.analysis.resolution(node) =>
+					{
+						values.entry(symbol).or_default().push(value)
+					}
+					_ => {}
+				}
 			}
-			if let View::Reuse { value, .. } = self.view(node)
-				&& let Some(next) = self.primitive_access(value)
-			{
+			values
+		});
+		values.get(&symbol).map_or(&[], Vec::as_slice)
+	}
+
+	fn reseatable_access(&self, symbol: SymbolId) -> Access {
+		let mut access = None;
+		for &value in self.reference_values(symbol) {
+			if let Some(next) = self.primitive_access(value) {
 				if access.is_some_and(|old| old != next) {
 					return Access::Dynamic;
 				}
@@ -772,8 +790,14 @@ impl Generator<'_> {
 		access.unwrap_or(Access::Dynamic)
 	}
 
-	/// Plan scalar alternatives without introducing boxes for local variables.
-	fn scalar_reference_targets(&mut self, symbol: SymbolId) -> Vec<String> {
+	/// Local alternatives for a reference that needs a place. Keep an object
+	/// directly (None) unless the designated place can be replaced.
+	fn reference_locals(&mut self, symbol: SymbolId, value: NodeId) -> Option<Vec<String>> {
+		let data = self.analysis.symbols.symbol(symbol);
+		let mut direct = self.is_object_reference(data.ty);
+		if data.kind != SymbolKind::MutableUse {
+			return (!direct || self.replaceable_reference(value)).then(Vec::new);
+		}
 		let mut pending = vec![symbol];
 		let mut visited = HashSet::new();
 		let mut locals = Vec::new();
@@ -781,22 +805,9 @@ impl Generator<'_> {
 			if !visited.insert(current) {
 				continue;
 			}
-			for index in 0..self.tree.nodes.len() {
-				let node = NodeId::new(index);
-				let value = match self.view(node) {
-					View::Use { value, .. }
-						if self.analysis.symbols.symbol_of_decl(node) == Some(current) =>
-					{
-						value
-					}
-					View::Reuse { value, .. }
-						if self.analysis.resolution(node) == Resolution::Local(current) =>
-					{
-						value
-					}
-					_ => continue,
-				};
+			for value in self.reference_values(current).to_vec() {
 				let value = self.strip_reference(value);
+				direct &= !self.replaceable_reference(value);
 				if !matches!(self.view(value), View::Name(_)) {
 					continue;
 				}
@@ -806,9 +817,7 @@ impl Generator<'_> {
 				let info = self.analysis.symbols.symbol(source);
 				if matches!(info.kind, SymbolKind::Use | SymbolKind::MutableUse) {
 					pending.push(source);
-				} else if !self.is_object_reference(info.ty)
-					&& !self.map_aliases.contains_key(&source)
-				{
+				} else if !self.map_aliases.contains_key(&source) {
 					match self.references.get(&source) {
 						Some(Reference::Place(Parts {
 							key: Key::Whole(local, None),
@@ -822,7 +831,7 @@ impl Generator<'_> {
 		}
 		locals.sort();
 		locals.dedup();
-		locals
+		(!direct).then_some(locals)
 	}
 
 	fn choice_values(&mut self, parts: &Parts, locals: &[String]) -> Option<(Expr, Expr, Expr)> {
@@ -950,14 +959,16 @@ impl Generator<'_> {
 			.contains(FieldFlags::RELATION)
 	}
 
-	fn owned_field_reference(&self, value: NodeId) -> bool {
+	fn replaceable_reference(&self, value: NodeId) -> bool {
 		let node = self.strip_reference(value);
 		match self.view(node) {
 			View::Access { members, .. } => {
 				members.last().is_some_and(|last| self.owned_field(last))
 			}
 			View::Name(_) => matches!(self.analysis.resolution(node), Resolution::Local(source)
-				if matches!(self.references.get(&source), Some(Reference::Place(_)))),
+				if matches!(self.references.get(&source), Some(Reference::Place(_)))
+					|| (self.analysis.symbols.symbol(source).kind == SymbolKind::Mutable
+						&& self.may_be_none(self.analysis.symbols.symbol(source).ty))),
 			_ => false,
 		}
 	}
@@ -998,7 +1009,7 @@ impl Generator<'_> {
 		let ty = self.analysis.symbols.symbol(symbol).ty;
 		let byte_slice = self.without_none(ty) == TypeId::BYTES
 			&& matches!(self.view(self.strip_reference(value)), View::Index { index, .. } if self.type_of(index) == TypeId::RANGE);
-		if (self.is_object_reference(ty) && !self.owned_field_reference(value)) || byte_slice {
+		let Some(locals) = self.reference_locals(symbol, value).filter(|_| !byte_slice) else {
 			let value = match self.view(self.strip_reference(value)) {
 				View::Index { target, index } => self
 					.native_slice(self.strip_reference(value), target, index, true)
@@ -1016,14 +1027,13 @@ impl Generator<'_> {
 			self.out.line(format!("{keyword}{name} = {};", value.text));
 			self.references.insert(symbol, Reference::Object);
 			return;
-		}
+		};
 		let Some(mut parts) = self.reference_parts(value, true) else {
 			return;
 		};
 		if mutable {
 			// A present optional-valued slot can later be reseated to an absent lookup.
 			parts.optional |= self.may_be_none(ty);
-			let locals = self.scalar_reference_targets(symbol);
 			if !locals.is_empty() && self.bind_local_choice(symbol, parts.clone(), locals) {
 				return;
 			}
@@ -1088,7 +1098,7 @@ impl Generator<'_> {
 			self.out
 				.line(format!("{keyword}{key_name} = {};", key.text));
 			let access = if mutable {
-				self.reseatable_access(symbol, value)
+				self.reseatable_access(symbol)
 			} else {
 				match parts.key {
 					Key::Entry(_) => Access::Map,
@@ -1130,10 +1140,10 @@ impl Generator<'_> {
 			let View::Use { value, .. } = self.view(declaration) else {
 				continue;
 			};
-			if self.is_object_reference(ty) && !self.owned_field_reference(value) {
+			let Some(locals) = self.reference_locals(symbol, value) else {
 				self.references.insert(symbol, Reference::Object);
 				continue;
-			}
+			};
 			if self.analysis.symbols.symbol(symbol).kind == SymbolKind::Use
 				&& self.fixed_field_path(value)
 				&& let Some(parts) = self.reference_parts(value, true)
@@ -1146,10 +1156,7 @@ impl Generator<'_> {
 			{
 				continue;
 			}
-			if self.analysis.symbols.symbol(symbol).kind == SymbolKind::MutableUse
-				&& let locals = self.scalar_reference_targets(symbol)
-				&& !locals.is_empty()
-			{
+			if !locals.is_empty() {
 				let name = self.declare(symbol);
 				let container = format!("{name}$container");
 				let key = format!("{name}$key");

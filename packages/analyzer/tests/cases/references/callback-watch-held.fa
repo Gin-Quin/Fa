@@ -1,0 +1,18 @@
+async function work = (): Integer => {
+	await Task.yield()
+	4
+}
+export async function = () => {
+	state rows = [[1, 2], [3]]
+	state stop = false
+	watch { if stop { rows.clear() } }
+	function arm = (): Integer => {
+		stop = true
+		0
+	}
+	if rows.length < 2 {
+		return
+	}
+	rows[0].push(arm() + await work()) -- error: REF013
+	console.log("rows {rows.length}")
+}

@@ -38,3 +38,19 @@ for 0..8192 { values.push(42) }
 let large: Named | Integer = Named { name = "large", text = values, title = "title" }
 console.log("large", read(large), apply(read, large), indirect(large))
 -- prints: large 8192 8192 8192
+
+type Holder = { item: Lists | Integer }
+function branch = (value: Named | Integer, choose: Boolean): Lists | Integer =>
+	if choose { value } else { 83 }
+function variadic = (...items: Lists | Integer): Integer => read(items[0] catch _ => -1)
+let holder = Holder { item = named }
+mutable stored: Array<Lists | Integer> = [named]
+stored.push(named)
+let source: Array<Named | Integer> = [named, 7]
+let mapped = source.map(read)
+console.log("branch", read(branch(named, true)), read(if number is Integer { named } else { 1 }))
+console.log("stores", read(holder.item), read(stored[0]), read(stored[1]))
+console.log("arguments", mapped[0] catch _ => -1, mapped[1] catch _ => -1, variadic(named))
+-- prints: branch 2 2
+-- prints: stores 2 2 2
+-- prints: arguments 2 7 2

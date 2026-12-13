@@ -1,0 +1,9 @@
+-- A borrowed projection does not become a second owner of a resource.
+type Handle = { item: Integer, function destroy = (self) => console.log("destroy", self.item) }
+type Kept = { handle: Handle }
+type Wider = { first: Integer, handle: Handle }
+function observe = (item: Kept | Integer): Integer => if item is Integer { item } else { item.handle.item }
+let source: Wider | Integer = Wider { first = 999, handle = Handle { item = 42 } }
+console.log("borrow", observe(source))
+-- prints: borrow 42
+-- prints: destroy 42

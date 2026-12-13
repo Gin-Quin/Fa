@@ -373,6 +373,9 @@ impl<'ctx> Lowering<'_, 'ctx> {
 						.is_some_and(|i| self.same_type(fields[i as usize].ty, field.ty))
 				})
 			});
+		if !lent && self.types().is_unique(self.concrete_type(from)) {
+			return Err(self.unsupported(node.index(), "copying a unique object between unions"));
+		}
 		let result = self.alloca(Repr::Union, "projected_union")?;
 		let end = self.append_block("projection_end");
 		let id = self.box_id(value)?;

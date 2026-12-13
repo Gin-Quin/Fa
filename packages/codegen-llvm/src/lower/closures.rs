@@ -1647,7 +1647,10 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			&& let Some(sig) = self.signature(ty)
 		{
 			let target = self.types().params(sig.params)[position].ty;
-			self.project_union(argument, self.type_of(node), target, !owned, node)?
+			let source = self
+				.callback_input_type(node, position)
+				.unwrap_or_else(|| self.type_of(node));
+			self.project_union(argument, source, target, !owned, node)?
 		} else if matches!(repr, Repr::Union | Repr::Optional(Scalar::Union))
 			&& argument.repr != repr
 		{

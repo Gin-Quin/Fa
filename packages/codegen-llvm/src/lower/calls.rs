@@ -1862,6 +1862,11 @@ impl<'ctx> Lowering<'_, 'ctx> {
 								repr: item,
 							})?
 						}
+						None if item == Repr::Union => {
+							let value_type = self.type_of(value);
+							let argument = self.expr(value)?;
+							self.project_union(argument, value_type, item_type, !owned, value)?
+						}
 						None => self.expr(value)?,
 					};
 					if lowered.repr == Repr::Never {

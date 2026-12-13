@@ -75,5 +75,19 @@ optional(false)
 -- prints: drop 8 the long dynamic value of this field 8
 -- prints: inner 8
 -- prints: none
+
+-- A recursive reference still identifies the same resource.
+type Node = {
+	value: Integer
+	next: Node?
+	function destroy = (self) => console.log("node", self.value)
+}
+do {
+	let linked = Node { value = 9, next = Node { value = 10, next = none } }
+	console.log(linked.value)
+}
+-- prints: 9
+-- prints: node 9
+-- prints: node 10
 -- prints: drop 5 the long dynamic value of this field 5
 -- prints: inner 5

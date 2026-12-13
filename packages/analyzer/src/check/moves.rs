@@ -662,8 +662,10 @@ impl Walker<'_> {
 		let source = self.a.type_of(node);
 		let members = types.union_members(&source);
 		let kept = types.union_members(&target);
-		let projected = |&item| types.is_resource(item) && !kept.contains(&item);
-		if !members.iter().any(projected) {
+		// A recursive field can name its whole resource through a back edge.
+		if !members.iter().any(|&item| {
+			types.is_resource(item) && !kept.iter().any(|&other| types.unfold(other) == item)
+		}) {
 			return false;
 		}
 		for &item in members {

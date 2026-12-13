@@ -222,14 +222,15 @@ impl Generator<'_> {
 		name
 	}
 
-	/// A moved union keeps its selected fields. Release the rest in drop order.
-	pub(super) fn move_projection(&mut self, source: TypeId, target: TypeId) -> Option<String> {
+	/// Copy data out of a resource or move the selected fields of a record.
+	pub(super) fn project(&mut self, source: TypeId, target: TypeId, copy: bool) -> Option<String> {
 		let mut arms = String::new();
 		let types = self.types;
 		let module = self.session.module_id(self.file);
 		let members = types.union_members(&source);
 		for &item in members {
-			if !matches!(types.kind(item), TypeKind::Object(_)) || types.is_resource(item) {
+			if !matches!(types.kind(item), TypeKind::Object(_)) || !copy && types.is_resource(item)
+			{
 				continue;
 			}
 			let kept = match types.kind(target) {
@@ -241,6 +242,11 @@ impl Generator<'_> {
 				continue;
 			}
 			let test = self.member_test(source, item, members)?;
+			if copy {
+				let copy = self.narrowing_copy(kept)?;
+				arms.push_str(&format!("if ({test}) return {copy}($value); "));
+				continue;
+			}
 			let mut fields = Vec::new();
 			let mut drops = String::new();
 			let kept = types.fields_of(kept);
@@ -253,7 +259,7 @@ impl Generator<'_> {
 				{
 					let mut read = format!("$value.{name}");
 					if field.ty != other.ty
-						&& let Some(project) = self.move_projection(field.ty, other.ty)
+						&& let Some(project) = self.project(field.ty, other.ty, false)
 					{
 						read = format!("{project}({read})");
 					}

@@ -3643,7 +3643,7 @@ impl Walker<'_> {
 		}
 		let mut results = Vec::new();
 		let argument = self.strip_groups(argument);
-		self.for_each_stored_result(argument, |_, result| results.push(result));
+		self.for_each_stored_result(argument, false, |_, result| results.push(result));
 		Some(results)
 	}
 

@@ -1,0 +1,99 @@
+-- An object selected by a guard still owns every field until it moves.
+type Handle = {
+	id: Integer
+	label: String
+	function destroy = (self) => console.log("drop", self.id)
+}
+type Large = { first: Handle, kept: Handle, last: Handle }
+type Small = { kept: Handle }
+function make = (id: Integer): Handle => Handle {
+	id
+	label = "the long dynamic value of this field {id}"
+}
+function fresh = (number: Integer): Large => Large {
+	first = make(number)
+	kept = make(number + 1)
+	last = make(number + 2)
+}
+function see = (item: Small | Integer) => {
+	if item is Small { console.log("read", item.kept.label) }
+}
+function maybe = (item: Small | Integer | none) => {
+	if item is Small { console.log("optional", item.kept.label) }
+}
+let source: Large | Integer = fresh(10)
+if source is Large {
+	see(source)
+	maybe(source)
+	let moved: Small | Integer = source
+	see(moved)
+}
+console.log("end")
+-- prints: read the long dynamic value of this field 11
+-- prints: optional the long dynamic value of this field 11
+-- prints: drop 12
+-- prints: drop 10
+-- prints: read the long dynamic value of this field 11
+-- prints: drop 11
+-- prints: end
+
+-- A fresh argument is borrowed until the call returns. A stored result moves.
+maybe(fresh(20))
+-- prints: optional the long dynamic value of this field 21
+-- prints: drop 22
+-- prints: drop 21
+-- prints: drop 20
+let narrow: Small | Integer | none = fresh(30)
+maybe(narrow)
+-- prints: drop 32
+-- prints: drop 30
+-- prints: optional the long dynamic value of this field 31
+
+-- A parameter that can take a Task owns its entire selected member.
+function consume = (item: Small | Task<Integer>) => {
+	if item is Small { console.log("consumed", item.kept.id) }
+}
+let given: Large | Integer = fresh(40)
+if given is Large { consume(given) }
+consume(fresh(50))
+-- prints: drop 42
+-- prints: drop 40
+-- prints: consumed 41
+-- prints: drop 41
+-- prints: drop 52
+-- prints: drop 50
+-- prints: consumed 51
+-- prints: drop 51
+
+function optional = (present: Boolean) => {
+	let source: Large? = if present { fresh(60) } else { none }
+	let moved: Small? = source
+	maybe(moved)
+	console.log(moved?.kept.id)
+}
+optional(true)
+optional(false)
+-- prints: drop 62
+-- prints: drop 60
+-- prints: optional the long dynamic value of this field 61
+-- prints: 61
+-- prints: drop 61
+-- prints: none
+
+type Failure = Errors { Stop }
+function attempt = (id: Integer): Large throws Failure => {
+	if id == 0 { throw Failure.Stop }
+	fresh(id)
+}
+function run = (id: Integer): Void throws Failure => {
+	let moved: Small | Integer = try attempt(id)
+	see(moved)
+}
+run(70) catch _ => console.log("caught")
+run(0) catch _ => console.log("caught")
+-- prints: drop 72
+-- prints: drop 70
+-- prints: read the long dynamic value of this field 71
+-- prints: drop 71
+-- prints: caught
+-- prints: drop 31

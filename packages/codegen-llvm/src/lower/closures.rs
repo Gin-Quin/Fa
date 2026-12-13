@@ -11,7 +11,7 @@
 
 use fa_analyzer::ids::{FileId, NodeId, SymbolId, TypeId};
 use fa_analyzer::symbols::{Resolution, SymbolKind};
-use fa_analyzer::syntax::View;
+use fa_analyzer::syntax::{BindingKind, View};
 use fa_analyzer::types::TypeKind;
 use inkwell::module::Linkage;
 use inkwell::types::{BasicMetadataTypeEnum, BasicType, BasicTypeEnum, FunctionType, StructType};
@@ -92,7 +92,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	/// The names a lambda's body resolves to locals, nested functions
 	/// included (a named argument's label names the callee's parameter: it
 	/// reads nothing).
-	fn named_symbols(&self, lambda: NodeId) -> Vec<SymbolId> {
+	pub(super) fn named_symbols(&self, lambda: NodeId) -> Vec<SymbolId> {
 		let mut symbols = Vec::new();
 		let mut stack = vec![lambda.index()];
 		while let Some(node) = stack.pop() {
@@ -123,7 +123,11 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	/// The local functions a lambda names (through their aliases), declared
 	/// outside it and not around it, in a function or a top-level block: a
 	/// module-level function can't name a local one.
-	fn named_local_functions(&mut self, lambda: NodeId, symbols: &[SymbolId]) -> Vec<SymbolId> {
+	pub(super) fn named_local_functions(
+		&mut self,
+		lambda: NodeId,
+		symbols: &[SymbolId],
+	) -> Vec<SymbolId> {
 		let span = self.tree.spans[lambda.index()];
 		let mut functions = Vec::new();
 		let mut seen = FxHashSet::default();
@@ -144,7 +148,35 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		functions
 	}
 
-	/// The copying local functions whose closures a lambda reaches: those it
+	/// An observer keeps the borrowed environment of a local function it
+	/// calls. Its nested nonescaping lambdas can borrow that environment
+	/// too, even when the observer also holds a snapshot of a capture.
+	fn through_observer(&self, lambda: NodeId, declaration: NodeId) -> bool {
+		let position = self.tree.spans[declaration.index()].start;
+		let parents = self.parents();
+		let mut current = lambda.index();
+		while current != usize::MAX {
+			let span = self.tree.spans[current];
+			if span.start <= position && position < span.end {
+				break;
+			}
+			let node = NodeId::new(current);
+			match self.view(node) {
+				View::Watch(_)
+				| View::Declaration {
+					kind: BindingKind::Derived,
+					..
+				} => return true,
+				View::Lambda { .. } if self.analysis.escapes.contains(&node) => break,
+				View::Start(_) => break,
+				_ => {}
+			}
+			current = parents[current];
+		}
+		false
+	}
+
+	/// The local functions whose bound environments a lambda reaches: those it
 	/// names, and those the other local functions it names reach. Computed
 	/// once per strongly connected component of the local functions
 	/// (Tarjan's algorithm), so a call graph is walked once, whatever its
@@ -176,7 +208,10 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		};
 		for function in self.named_local_functions(lambda, &symbols) {
 			let declaration = self.analysis.symbols.symbol(function).decl_node;
-			if self.copies_at_declaration(declaration) {
+			if self.copies_at_declaration(declaration)
+				|| (self.observer_borrows_function(declaration)
+					&& self.through_observer(lambda, declaration))
+			{
 				reached.push(function);
 				continue;
 			}

@@ -686,7 +686,7 @@ impl Walker<'_> {
 					),
 				);
 				self.report(diagnostic);
-			} else if let Some((node, local)) = self.unique_mutable_local(value) {
+			} else if let Some((node, local)) = self.unique_mutable_local(declaration, value) {
 				let (line, name) = (self.line_of(node), self.symbol_name(local));
 				let what = if self.a.symbols.symbol(local).kind == SymbolKind::Mutable {
 					format!(
@@ -718,34 +718,46 @@ impl Walker<'_> {
 	/// A read in the expression `value` of a `mutable` local declared outside
 	/// it, or of a `mutates` parameter, whose type is unique (the observer
 	/// would refer to it).
-	fn unique_mutable_local(&mut self, value: NodeId) -> Option<(NodeId, SymbolId)> {
+	fn unique_mutable_local(
+		&mut self,
+		declaration: NodeId,
+		value: NodeId,
+	) -> Option<(NodeId, SymbolId)> {
 		let span = self.span(value);
+		let mutable = |walker: &Self, symbol| {
+			let data = walker.a.symbols.symbol(symbol);
+			let declared = walker.span(data.decl_node);
+			let local = data.kind == SymbolKind::Mutable
+				&& walker.a.symbols.scope(data.scope).kind != ScopeKind::Module;
+			(local || copies::is_mutated_param(&walker.a, &walker.s.types, symbol))
+				&& (declared.end <= span.start || declared.start >= span.end)
+		};
+		// Direct calls of local functions borrow their own captures.
+		for &(symbol, through) in self.called_captures.get(&declaration).into_iter().flatten() {
+			if mutable(self, symbol) && self.s.types.is_unique(self.a.symbols.symbol(symbol).ty) {
+				return Some((self.a.symbols.symbol(through).decl_node, symbol));
+			}
+		}
 		let mut pending = vec![value];
 		while let Some(n) = pending.pop() {
-			if let Resolution::Local(symbol) = self.a.resolution(n) {
-				let data = self.a.symbols.symbol(symbol);
-				let declared = self.span(data.decl_node);
-				let local = data.kind == SymbolKind::Mutable
-					&& self.a.symbols.scope(data.scope).kind != ScopeKind::Module;
-				if (local || copies::is_mutated_param(&self.a, &self.s.types, symbol))
-					&& (declared.end <= span.start || declared.start >= span.end)
-				{
-					let ty = data.ty;
-					if self.s.types.is_unique(ty) {
-						return Some((n, symbol));
-					}
-					// A generic snapshot needs the same copy condition as
-					// other stores. A state field keeps the object borrowed.
-					if self.s.types.flags(ty).contains(TypeFlags::HAS_PARAM)
-						&& !self.a.reactive_reads.iter().any(|(&read, place)| {
-							let at = self.span(read);
-							at.start >= span.start
-								&& at.end <= span.end
-								&& matches!(place.root, ReactiveRoot::Field { access, .. }
+			if let Resolution::Local(symbol) = self.a.resolution(n)
+				&& mutable(self, symbol)
+			{
+				let ty = self.a.symbols.symbol(symbol).ty;
+				if self.s.types.is_unique(ty) {
+					return Some((n, symbol));
+				}
+				// A generic snapshot needs the same copy condition as
+				// other stores. A state field keeps the object borrowed.
+				if self.s.types.flags(ty).contains(TypeFlags::HAS_PARAM)
+					&& !self.a.reactive_reads.iter().any(|(&read, place)| {
+						let at = self.span(read);
+						at.start >= span.start
+							&& at.end <= span.end
+							&& matches!(place.root, ReactiveRoot::Field { access, .. }
 									if self.root_symbol(access) == Some(symbol))
-						}) {
-						self.note_generic_copy(n, ty);
-					}
+					}) {
+					self.note_generic_copy(n, ty);
 				}
 			}
 			self.tree.nodes[n.index()].for_each_child(|child| pending.push(NodeId::new(child)));

@@ -1,0 +1,44 @@
+-- Local functions borrow their own captures. A direct read of count uses
+-- the observer's snapshot, and a stored function keeps its earlier copy.
+type Resource = {
+	value: Integer
+	function destroy = (self) => {}
+}
+
+export async function = () => {
+	state names = ["a long enough name to live on the heap"]
+	state tick = 0
+	let offset = 100
+	mutable count = 1
+	let resource = Resource { value = 5 }
+	function size = (list: Array<String>): Integer => offset + list.length
+	function read = (): Integer => count
+	function original = (): Integer => count
+	let kept = [original]
+	function show = () => console.log("name {names[0] catch _ => "none"}")
+	function handle = (): Integer => resource.value
+	derived total = read() + tick
+	count = 2
+	derived mixed = count + read() + original() + handle() + tick
+	console.log("initial {total} {mixed} {kept.length}")
+	watch { show() }
+	watch {
+		function nested = (): Integer => read() + count + tick
+		console.log("nested {nested()}")
+	}
+	watch { console.log("size {size(names)}") }
+	count = 10
+	tick = 1
+	names = ["a replacement on the heap", "second"]
+	await Task.yield()
+	console.log("changed {total} {mixed}")
+	names = []
+}
+-- prints: initial 2 10 1
+-- prints: name a long enough name to live on the heap
+-- prints: nested 4
+-- prints: size 101
+-- prints: name a replacement on the heap
+-- prints: nested 13
+-- prints: size 102
+-- prints: changed 11 19

@@ -170,6 +170,12 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		lent: bool,
 		node: NodeId,
 	) -> Result<Val<'ctx>, Error> {
+		// A single optional object has no recorded union member. Its
+		// present payload still lends its concrete layout to a wider union.
+		let member = match (member, value.repr) {
+			(None, Repr::Optional(Scalar::Object(item))) => Some(item),
+			_ => member,
+		};
 		if wider != Repr::Union
 			&& !(wider == Repr::Optional(Scalar::Union)
 				&& (member.is_some() || self.union_member(node.index()).is_some()))

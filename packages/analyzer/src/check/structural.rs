@@ -1275,7 +1275,7 @@ impl Walker<'_> {
 						&& !types.list_items(to).contains(&item)
 						&& (types.list_items(to).len() > 2
 							|| !self.has_none(target)
-							|| types.is_resource(item))
+							|| types.is_unique(item))
 				})
 			}
 			(TypeKind::Object(_) | TypeKind::Member(..), TypeKind::Object(_)) => self

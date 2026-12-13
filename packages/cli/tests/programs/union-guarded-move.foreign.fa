@@ -64,4 +64,19 @@ consume(fresh(50))
 -- prints: drop 50
 -- prints: consumed 51
 -- prints: drop 51
+
+function optional = (present: Boolean) => {
+	let source: Large? = if present { fresh(60) } else { none }
+	let moved: Small? = source
+	maybe(moved)
+	console.log(moved?.kept.id)
+}
+optional(true)
+optional(false)
+-- prints: drop 62
+-- prints: drop 60
+-- prints: optional the long dynamic value of this field 61
+-- prints: 61
+-- prints: drop 61
+-- prints: none
 -- prints: drop 31

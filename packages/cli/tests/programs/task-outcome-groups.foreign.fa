@@ -1,0 +1,61 @@
+type Ticket = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+}
+type Failure = Errors { Missing }
+
+async function make = (value: Integer): Ticket throws Failure => {
+	if value < 0 { throw Failure.Missing }
+	Ticket { value }
+}
+
+async function settled = (value: Integer, cancel: Boolean) => {
+	let first = start make(value)
+	let failed = start make(-1)
+	await Task.yield()
+	await Task.yield()
+	let group = Task.settled([first, failed])
+	if cancel {
+		group.cancel()
+		group.cancel()
+	}
+	let results = await group catch _ => []
+	for result in results {
+		if result is Ticket { console.log("read", result.value) }
+		if result is Failure { console.log("failed") }
+	}
+	console.log("end", results.length)
+}
+
+async function pending = (value: Integer) => {
+	let first = start make(value)
+	await Task.yield()
+	await Task.yield()
+	let group = Task.all([first, start make(value + 1)])
+	group.cancel()
+	group.cancel()
+	console.log("cancelled")
+}
+
+async function failure = (value: Integer) => {
+	let first = start make(value)
+	let failed = start make(-1)
+	let group = Task.all([first, failed])
+	let tickets = await group catch _ => []
+	console.log("failed", tickets.length)
+}
+
+await settled(1, false)
+await settled(2, true)
+await pending(3)
+await failure(4)
+-- prints: read 1
+-- prints: failed
+-- prints: end 2
+-- prints: drop 1
+-- prints: drop 2
+-- prints: end 0
+-- prints: drop 3
+-- prints: cancelled
+-- prints: drop 4
+-- prints: failed 0

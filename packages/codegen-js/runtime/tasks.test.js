@@ -19,10 +19,12 @@ import {
 	faFinished,
 	faJoin,
 	faLock,
+	faOwnResult,
 	faReceive,
 	faResult,
 	faSched,
 	faSend,
+	faSettle,
 	faSleep,
 	faStart,
 	faStartValue,
@@ -164,6 +166,41 @@ describe("cancellation", () => {
 		const sleeping = faSleep(self, 10_000);
 		faCancel(self);
 		await expect(sleeping).rejects.toBe(faCancelSignal);
+	});
+});
+
+describe("ownership of task results", () => {
+	test("a cancelled wait releases a ready join it never took", async () => {
+		const self = root();
+		const drops = [];
+		const ready = faOwnResult(
+			faFinished(() => 7),
+			(value) => drops.push(value),
+		);
+		const group = faOwnResult(faCombine(self, [ready], 1), (value) => drops.push(value));
+		const waiting = faJoin(self, group);
+		faCancel(self);
+		await expect(waiting).rejects.toBe(faCancelSignal);
+		expect(drops).toEqual([7]);
+	});
+
+	test("a late success after cancellation has no receiver", () => {
+		const drops = [];
+		const task = faOwnResult(root(), (value) => drops.push(value));
+		faCancel(task);
+		faSettle(task, 8, false);
+		faCancel(task);
+		expect(drops).toEqual([8]);
+	});
+
+	test("a failed task never passes its error to the success cleanup", () => {
+		const drops = [];
+		const error = new ChannelClosed();
+		const task = faOwnResult(root(), (value) => drops.push(value));
+		faSettle(task, error, true);
+		expect(() => faResult(task)).toThrow(ChannelClosed);
+		faCancel(task);
+		expect(drops).toEqual([]);
 	});
 });
 

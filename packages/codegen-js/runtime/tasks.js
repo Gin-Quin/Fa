@@ -173,6 +173,8 @@ export class FaTask {
 		this.state = 0;
 		/** @type {any} */
 		this.value = undefined;
+		/** @type {((value: any) => void) | null} cleanup of an unclaimed success */
+		this.dropResult = null;
 		/** @type {any} the Fa error it ended with */
 		this.error = undefined;
 		/** @type {boolean} */
@@ -197,6 +199,17 @@ export class FaTask {
 			(parent.children ??= new Set()).add(this);
 		}
 	}
+}
+
+// @fa-helper faOwnResult
+/**
+ * @param {FaTask} task
+ * @param {(value: any) => void} drop
+ * @returns {FaTask}
+ */
+export function faOwnResult(task, drop) {
+	task.dropResult = drop;
+	return task;
 }
 
 // @fa-helper faWhenDone
@@ -233,7 +246,10 @@ export function faEnd(task) {
 			faCancel(child);
 		}
 	}
-	task.parent?.children?.delete(task);
+	// A completed owner stays with its parent until its result is taken.
+	if (!task.dropResult || task.state !== 1 || task.failed) {
+		task.parent?.children?.delete(task);
+	}
 	if (task.detached) {
 		task.detached = false;
 		faSched.live -= 1;
@@ -268,6 +284,10 @@ export function faCancel(task) {
 		faEnd(task);
 	} else if (task.state === 1) {
 		task.state = 2;
+		task.parent?.children?.delete(task);
+		if (!task.failed) {
+			task.dropResult?.(task.value);
+		}
 		task.value = undefined;
 		task.error = undefined;
 		task.failed = false;
@@ -276,13 +296,12 @@ export function faCancel(task) {
 
 // @fa-helper faDrop deps: faCancel
 /**
- * The end of the scope of a task that wasn't awaited: it is cancelled
- * (nothing for a task that has ended).
+ * Stop an unawaited task or release its unclaimed result.
  * @param {FaTask | undefined} task
  * @returns {void}
  */
 export function faDrop(task) {
-	if (task !== undefined && task.state === 0) {
+	if (task !== undefined && (task.state === 0 || task.dropResult)) {
 		faCancel(task);
 	}
 }
@@ -336,6 +355,10 @@ export function faSettle(task, outcome, thrown) {
 			faFatal(outcome);
 			return;
 		}
+	}
+	// A cancelled body can still return before its next suspension.
+	if (!thrown && (task.state !== 0 || task.detached)) {
+		task.dropResult?.(outcome);
 	}
 	if (task.state !== 0) {
 		return;
@@ -606,6 +629,9 @@ export function faDetach(task, taken) {
 	if (task.state === 0) {
 		task.drop = drop;
 	} else {
+		if (task.state === 1 && !task.failed) {
+			task.dropResult?.(task.value);
+		}
 		drop?.();
 	}
 }
@@ -644,10 +670,11 @@ export function faResult(task) {
 	if (task.failed) {
 		throw task.error;
 	}
+	task.dropResult = null;
 	return task.value;
 }
 
-// @fa-helper faJoin deps: faWhenDone faReady faAlive faResult
+// @fa-helper faJoin deps: faWhenDone faReady faDrop faCancelSignal faResult
 /**
  * `await task` in an async instance.
  * @param {FaTask} self the task awaiting
@@ -665,11 +692,14 @@ export async function faJoin(self, task) {
 	} else {
 		await faReady();
 	}
-	faAlive(self);
+	if (self.state === 2) {
+		faDrop(task);
+		throw faCancelSignal;
+	}
 	return faResult(task);
 }
 
-// @fa-helper faCombine deps: FaTask faWhenDone faSettle Cancelled faCancel
+// @fa-helper faCombine deps: FaTask faWhenDone faSettle Cancelled faCancel faResult
 /**
  * `Task.all`, `Task.any`, `Task.settled`: a task owning the tasks given.
  * @param {FaTask | null} parent
@@ -681,7 +711,7 @@ export function faCombine(parent, tasks, mode) {
 	const join = new FaTask(parent);
 	for (const task of tasks) {
 		task.parent?.children?.delete(task);
-		if (task.state === 0) {
+		if (task.state === 0 || (task.state === 1 && task.dropResult && !task.failed)) {
 			task.parent = join;
 			(join.children ??= new Set()).add(task);
 		}
@@ -692,8 +722,15 @@ export function faCombine(parent, tasks, mode) {
 	}
 	let remaining = tasks.length;
 	/** @param {FaTask} task */
-	const outcome = (task) =>
-		task.state === 2 ? new Cancelled() : task.failed ? task.error : task.value;
+	const outcome = (task) => {
+		if (task.state === 2) {
+			return new Cancelled();
+		}
+		if (task.failed) {
+			return task.error;
+		}
+		return task.dropResult ? faResult(task) : task.value;
+	};
 	if (remaining === 0) {
 		faSettle(join, mode === 1 ? new Cancelled() : [], mode === 1);
 		return join;

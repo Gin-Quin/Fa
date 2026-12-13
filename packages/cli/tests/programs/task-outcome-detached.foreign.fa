@@ -1,0 +1,21 @@
+type Ticket = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+}
+async function make = (value: Integer): Ticket => Ticket { value }
+async function later = (value: Integer): Ticket => {
+	await Task.yield()
+	make(value)
+}
+async function blocking = (value: Integer) => {
+	start make(value)
+	console.log("returned")
+}
+blocking(1)
+start make(2)
+await Task.yield()
+start later(3)
+-- prints: drop 1
+-- prints: returned
+-- prints: drop 2
+-- prints: drop 3

@@ -1,0 +1,18 @@
+type View = { text: String }
+type Record = {
+	id: Integer
+	text: String
+	function destroy = (self) => console.log("last", self.id)
+}
+function make = (id: Integer) => Record { id, text = "this is a very long label for {id}" }
+function read = (): Void requires record: View => console.log(record.text)
+let base = make(9)
+type Tail = {
+	id: Integer
+	function destroy = (self) => console.log("tail", base.text, self.id)
+}
+let tail = Tail { id = 4 }
+export async function = () => {
+	await Task.yield()
+	console.log("entry", base.text)
+}

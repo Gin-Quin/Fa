@@ -633,7 +633,12 @@ impl Generator<'_> {
 			&& self.moving_reads().0.contains(&node)
 		{
 			Expr::new(format!("({flag} = false, {})", read.text), Prec::Primary)
-		} else if info.kind == SymbolKind::Mutable && self.contains_task(info.ty) {
+		} else if info.kind == SymbolKind::Mutable && self.contains_task(info.ty)
+			// A module initializer can transfer ownership to another initializer.
+			// Clear the module slot itself, since the functions share no locals.
+			|| self.is_module_value(symbol) && self.moving_reads().0.contains(&node)
+				&& (self.owns_resource(symbol) || self.contains_task(info.ty))
+		{
 			let temp = self.inline_temp();
 			let text = format!("({temp} = {0}, {0} = undefined, {temp})", read.text);
 			Expr::new(text, Prec::Primary)

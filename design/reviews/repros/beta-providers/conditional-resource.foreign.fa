@@ -1,0 +1,22 @@
+type Resource = {
+	id: Integer
+	function destroy = (self) => console.log("drop resource", self.id)
+}
+type View = { items: Array<Resource> }
+type Record = {
+	id: Integer
+	items: Array<Resource>
+	function destroy = (self) => console.log("drop record", self.id)
+}
+function make = (id: Integer): Record => Record {
+	id,
+	items = [Resource { id }]
+}
+function inspect = (): Void requires item: View => console.log("read", item.items.length)
+function selected = (position: Integer): Void => {
+	provide View = if position == 0 { make(1) } else { make(2) }
+	inspect()
+}
+selected(0)
+selected(1)
+console.log("end")

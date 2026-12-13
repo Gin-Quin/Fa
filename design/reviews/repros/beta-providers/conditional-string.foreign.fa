@@ -1,0 +1,17 @@
+type View = { text: String }
+type Record = {
+	id: Integer
+	text: String
+	function destroy = (self) => console.log("drop", self.id, self.text)
+}
+function make = (id: Integer): Record => Record { id, text = "the long label of the temporary item {id}" }
+function inspect = (): Void requires item: View => console.log("read", item.text)
+function selected = (position: Integer): Void => {
+	provide View = if position == 0 { make(1) } else { make(2) }
+	inspect()
+	inspect()
+}
+for index in -2..2 {
+	selected(index)
+}
+console.log("end")

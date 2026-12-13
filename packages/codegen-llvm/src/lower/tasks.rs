@@ -2745,6 +2745,13 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		node: NodeId,
 		operand: NodeId,
 	) -> Result<Val<'ctx>, Error> {
+		let Some(info) = self.analysis.starts.get(&node).cloned() else {
+			return Err(self.unsupported(node.index(), "this `start`"));
+		};
+		if info.detached && self.pending_receiver.is_none() {
+			let location = self.c_string(&self.location(node.index()));
+			self.call_runtime("fa_check_detached_start", &[location.into()])?;
+		}
 		let call = self.ungrouped(operand);
 		if self.pending_receiver.is_none()
 			&& let View::Call { callee, .. } = self.view(call)
@@ -2754,9 +2761,6 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				this.start_expression(node, operand)
 			});
 		}
-		let Some(info) = self.analysis.starts.get(&node).cloned() else {
-			return Err(self.unsupported(node.index(), "this `start`"));
-		};
 		let immediate = self.tasks.immediate == Some(node);
 		self.tasks.immediate = None;
 		let task = self.without_none(self.type_of(node));

@@ -1321,27 +1321,46 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	/// `provide Key = value`: the place of the value, or a temporary owned by
 	/// the block, which the calls below give to the functions that require it.
 	pub(crate) fn provide(&mut self, node: NodeId, value: NodeId) -> Result<Val<'ctx>, Error> {
-		let slot = if self.is_place(value) {
-			self.place(value)?
-		} else {
-			let lowered = self.expr(value)?;
-			if lowered.repr == Repr::Never {
-				return Ok(lowered);
-			}
-			let repr = lowered.repr;
-			let owned = self.owned_as(lowered, repr, Some(value))?;
-			let pointer = self.alloca_type(self.llvm_type(repr), "provided")?;
-			let slot = Slot { pointer, repr };
-			self.store(slot, owned, value)?;
-			if self.needs_drop(repr) {
-				self.cleanups
-					.borrow_mut()
-					.push(super::ownership::Cleanup::Local(slot));
-			}
-			slot
+		let Some(slot) = self.provided_slot(value)? else {
+			return Ok(Val::never());
 		};
 		self.provided.insert(node, slot);
 		Ok(Val::void())
+	}
+
+	fn provided_slot(&mut self, value: NodeId) -> Result<Option<Slot<'ctx>>, Error> {
+		if self.is_place(value) {
+			return self.place(value).map(Some);
+		}
+		// An item borrows its array. Own the array for the block, before
+		// evaluating the index so that a failed lookup drops it too.
+		let mut inner = value;
+		while let View::Group(node) | View::Try(node) = self.view(inner) {
+			inner = node;
+		}
+		if let View::Index { target, index } = self.view(inner)
+			&& matches!(self.node_repr(target)?, Repr::Array(_) | Repr::Growing(_))
+			&& self.node_repr(index)? != Repr::Range
+		{
+			let Some(owner) = self.provided_slot(target)? else {
+				return Ok(None);
+			};
+			return self.item_place(inner, self.load(owner)?, index).map(Some);
+		}
+		let lowered = self.expr(value)?;
+		if lowered.repr == Repr::Never {
+			return Ok(None);
+		}
+		let repr = lowered.repr;
+		let owned = self.owned_as(lowered, repr, Some(value))?;
+		let slot = self.alloca(repr, "provided")?;
+		self.store(slot, owned, value)?;
+		if self.needs_drop(repr) {
+			self.cleanups
+				.borrow_mut()
+				.push(super::ownership::Cleanup::Local(slot));
+		}
+		Ok(Some(slot))
 	}
 
 	/// The hidden arguments of a call to a function with requirements: a

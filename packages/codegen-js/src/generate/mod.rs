@@ -509,6 +509,21 @@ impl<'s> Generator<'s> {
 			self.fcx = FnCx::default();
 			self.out = Writer::at(1);
 			self.statement(value);
+			// A module initializer returns before the entry runs. Register its
+			// owner only after initialization, reading its final value on exit.
+			if self.program.is_some_and(|program| !program.tests)
+				&& matches!(
+					self.view(value),
+					View::Declaration { .. } | View::ExportValue { .. }
+				)
+				&& let Some(symbol) = self.value_symbol(value)
+				&& let Some(drop) = self.owned_drop(self.analysis.symbols.symbol(symbol).ty)
+			{
+				let drops = self.helper("faModuleDrops");
+				let name = self.name_of(symbol);
+				self.out
+					.line(format!("{drops}.push(() => {drop}({name}));"));
+			}
 			let inner = std::mem::take(&mut self.out);
 			let temps = std::mem::take(&mut self.fcx.inline_temps);
 			body.blank();

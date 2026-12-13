@@ -166,6 +166,8 @@ A task is **structured**:
 - **Leaving its scope cancels a task and waits for it.** A task that is still running when the value holding it is destroyed is cancelled, so nothing keeps running unnoticed.
 - A `start` whose task is not kept (a `start` statement) is **detached**: it runs to its end, independently of the scope that started it. Since nobody awaits it, it can't have `throws` (handle its errors with `catch` inside), and like an [escaping closure](/functions/defining-functions#closures), it owns its arguments and captures under the [storage rules](/advanced/memory-management#copies-moves-unique-values-and-shared-handles): ordinary values copy, collections move at last use or require explicit `copy`, and unique captures are forbidden (`MEM003`). It owns values, never the starter's places: it can't be given an argument for a reference parameter (`item: Item in items`, `CONC017`: keep the task and await it, or declare the parameter without `in`). So it uses no local value and no requirement, nor owns a task that does (`start relay(start upload(local))`, or `start relay(task)` with `task` started on `local`: the task given moves into it with what it uses, `CONC017`), and doesn't reserve the module-level values it modifies: other code sees its changes after each `await`. Since it changes its own copies, a place given to a parameter its function changes (`start bump(counter)`, `bump` declaring `mutates counter`; a method's `mutates self` receiver too) is refused, the change would be lost (`REF021`): keep the task and await it, or give it its own value (`start bump(copy counter)`); a unique value moves into the task and a `Mutex` or `Channel` is shared, so both are accepted. The program waits for its detached tasks before it exits.
 
+After all detached tasks finish, the program destroys its module values. Starting a detached task during this cleanup stops the program, even when a function called by `destroy` starts it. Start the task earlier, while the module values it may need are still alive. A local value destroyed before cleanup can still start a detached task.
+
 ### Cancelling a task
 
 A task you no longer need should be cancelled, rather than abandoned:
@@ -830,6 +832,8 @@ A call that may store a task in module storage leaves its potential changes pend
 
 **Cancellation.** End the current wait and run the live scope cleanups, including cancellation of owned tasks. Skip handlers inside the cancelled task. A waiter can catch `Cancelled`. If the task or a borrower is running, defer frame destruction until the running chain stops. Effects of work already running on another thread can still occur.
 
+Before evaluating a detached start, including its receiver and arguments, check whether module cleanup has begun. Stop at the start site if so. This check also applies in blocking mode.
+
 ### Native
 
 LLVM switched-resume coroutines keep a task header and result in the frame. A direct await can finish without visiting the executor. A started task begins suspended. A writable view with a different layout stays alive until its last user ends. Apply pending writes before waking waiters. On cancellation, unwind the frame and its children before writing back changes.
@@ -845,6 +849,7 @@ Each thread has an executor. Woken tasks have priority over yielded tasks, with 
 The async entry takes its task first. The blocking entry is a plain function. Exports also expose a Promise API. Bun and Node use synchronous host APIs where available. Ready locks and channels can avoid waiting.
 
 - `faStart` schedules the bound body in a microtask. The task tracks its outcome, current wait and owned children. A moved task follows its new owner. Cancellation ends the wait and propagates an internal signal through `finally`. Ordinary Fa errors remain values.
+- Before dropping module values, flush pending watches and wait while detached tasks remain. Recheck after each wake. When the count is zero, begin cleanup without yielding. Module initializers register their drops in initialization order and the entry runs them in reverse.
 - Replacing or removing a task drops it at that point. Destruction runs `destroy` before visiting fields in reverse order. A bound guard unlocks at scope exit, a temporary at statement end and a discarded fresh guard immediately. Cleanup also runs on failure.
 - The cooperative budget periodically yields to a macrotask so timers and I/O can run. Both backends respect the analyzer's loop markers.
 - Workers receive prepared messages. Commit one live call after the previous answer. Discard a queued cancellation and recheck cancellation after an import. Shared synchronization uses `SharedArrayBuffer` and atomics. `for parallel` and `parallel()` are unavailable.

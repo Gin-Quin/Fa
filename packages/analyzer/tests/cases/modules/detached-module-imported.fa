@@ -1,0 +1,19 @@
+-- file: main.fa
+start do {
+	await Task.yield()
+	console.log("read", check())
+}
+console.log("end")
+-- prints: end
+-- prints: read 7
+-- prints: destroy 7
+-- require-split: true
+
+-- file: check.foreign.fa
+type Held = {
+	id: Int32
+	function destroy = (self) => console.log("destroy", self.id)
+}
+let value = Held { id = 7 }
+let moved = value
+export function = (): Int32 => moved.id

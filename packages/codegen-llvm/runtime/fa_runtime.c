@@ -7319,9 +7319,12 @@ struct FaObserver {
 	/// A source it read was freed at a version it hadn't seen: outdated
 	/// until its next run (`unsubscribe`).
 	int32_t stale;
-	/// The observer being computed when a derived value was declared: it
-	/// reads what the value read (`follow`).
-	FaObserver *owner;
+	union {
+		/// The observer that declared a derived value reads what it read (`follow`).
+		FaObserver *owner;
+		/// A watch block may borrow locals of the task that declared it.
+		void *frame;
+	};
 	/// Its owner read what it read since its last computation.
 	int32_t followed;
 	int64_t value_size;
@@ -7330,6 +7333,10 @@ struct FaObserver {
 	void *cleanup_closure[2];
 };
 
+/// The executor resumes one frame. A flush can also be running a watch
+/// block of a different, suspended frame, including its previous cleanup.
+static FA_THREAD_LOCAL void *running_frame;
+static FA_THREAD_LOCAL void *flushing_frame;
 static FaObserver *reactive_observer = 0;
 static FaObserver **reactive_pending = 0;
 static int64_t reactive_pending_count = 0;
@@ -7756,6 +7763,7 @@ FA_EXPORT FaObserver *fa_watch_new(void (*run)(FaObserver *), void (*cleanup)(Fa
 	FaObserver *node = observer_new(run, cleanup, release, env, 0);
 	node->source.kind = 2;
 	node->watch = 1;
+	node->frame = running_frame;
 	reactive_sequence += 1;
 	node->sequence = reactive_sequence;
 	run_watch(node);
@@ -7815,7 +7823,9 @@ FA_EXPORT void fa_reactive_flush(void) {
 			node->pending = 0;
 			node->computing = 1;
 			if (outdated(node) && !node->disposed) {
+				flushing_frame = node->frame;
 				run_watch(node);
+				flushing_frame = 0;
 			}
 			node->computing = 0;
 			let_go(node);
@@ -9892,12 +9902,10 @@ static FA_THREAD_LOCAL FaExecutor *current_executor;
 static FA_THREAD_LOCAL void *next_frame;
 /// A detached task that ended: its frame is freed after it suspends.
 static FA_THREAD_LOCAL void *frame_to_free;
-/// The frame `turn` resumes, and the task dropped while it runs (it or a
-/// task awaiting it; only the top of the chain, which no other task owns,
-/// can be reached): destroyed when the resume returns.
-static FA_THREAD_LOCAL void *running_frame;
+/// The running task or a task awaiting it, dropped during its turn:
+/// destroyed when the resume returns.
 static FA_THREAD_LOCAL void *frame_to_drop;
-/// Lenders dropped in the turn (nearest first, through `parent`); the top.
+/// Lenders and watch owners dropped in the turn (nearest first, through `parent`).
 static FA_THREAD_LOCAL void *lenders_to_drop;
 static FA_THREAD_LOCAL void *running_top;
 /// The coop budget of the current turn (read by the generated code).
@@ -10444,7 +10452,9 @@ FA_EXPORT void fa_task_drop(void *frame) {
 		frame_to_drop = frame;
 		return;
 	}
-	if (dependency == 2) {
+	// A running watch borrows its declaring frame and its lenders like
+	// a running task. Dropping them must not cancel the task flushing it.
+	if (dependency == 2 || (flushing_frame != 0 && depends(frame, flushing_frame))) {
 		void **at = &lenders_to_drop;
 		while (*at != 0 && !lent(frame, *at)) {
 			at = task_parent(task_of(*at));
@@ -10689,6 +10699,22 @@ FA_EXPORT void *fa_join_next(FaJoin *join, void *frame) {
 	join->waiter = frame;
 	set_task_state(task_of(frame), TASK_WAITING);
 	return 0;
+}
+
+/// A destructor can reach a detached start through any number of calls.
+/// Check before binding its arguments, which can read module storage too.
+static int32_t module_cleanup;
+
+FA_EXPORT void fa_begin_module_cleanup(void) {
+	__atomic_store_n(&module_cleanup, 1, __ATOMIC_RELAXED);
+}
+
+FA_EXPORT void fa_check_detached_start(const char *location) {
+	if (__atomic_load_n(&module_cleanup, __ATOMIC_RELAXED)) {
+		fa_b_reset();
+		append_c("cannot start a detached task during module cleanup");
+		stop_with_builder(location);
+	}
 }
 
 /// A task that isn't done is awaited in a blocking call (A13).

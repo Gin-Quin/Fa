@@ -1,0 +1,30 @@
+function run = (action: () => Void) => action()
+export function = () => {
+	mutable names = ["one", "two"]
+	state values = ["first", "second"]
+	state others = ["other"]
+	derived short = values.filter((name) => name.length > 0)
+	function clearOthers = () => {
+		for name in names {
+			others.clear()
+			console.log(name)
+		}
+		for name in short {
+			others.clear()
+			console.log(name)
+		}
+	}
+	clearOthers()
+	run(() => {
+		for name in short {
+			others.clear()
+			console.log(name)
+		}
+	})
+}
+-- prints: one
+-- prints: two
+-- prints: first
+-- prints: second
+-- prints: first
+-- prints: second

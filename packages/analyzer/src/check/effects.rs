@@ -652,13 +652,11 @@ impl Walker<'_> {
 		}
 		// the `watch` blocks that read it become pending (reactivity.rs)
 		self.note_reactive_write(place);
-		// a closure's effect on a captured place is checked where it runs; the
-		// captured references it invalidates are invalid in its body too
+		// A closure starts without the caller's loops. Its own loops
+		// must also protect captured collections.
 		let module_in_closure = owner == Owner::Module && self.in_closure();
 		self.note_replaced_elements(place);
-		if !matches!(owner, Owner::Captured) && !module_in_closure {
-			self.check_iteration(place, invalidates, n, call);
-		}
+		self.check_iteration(place, invalidates, n, call);
 		if !module_in_closure {
 			self.invalidate_references(place, invalidates, n);
 		}

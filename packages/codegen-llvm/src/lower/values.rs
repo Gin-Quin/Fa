@@ -1155,11 +1155,11 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			(Repr::Object(from_type), Repr::Object(to_type)) => {
 				let original = value;
 				let at = NodeId::new(node);
-				let moved = self.analysis.coercion(at).is_some()
-					&& self.analysis.union_member(at).is_none()
-					&& self.is_temporary(original)
-					&& self.types().is_unique(from_type)
-					&& !self.types().is_resource(from_type);
+				let moved =
+					fa_analyzer::lower::copies::stored_projection(self.tree, self.analysis, at)
+						&& self.is_temporary(original)
+						&& self.types().is_unique(from_type)
+						&& !self.types().is_resource(from_type);
 				let source = raw.into_struct_value();
 				// the hidden source, carried as the fields are
 				let mut value = self.new_object(to_type);

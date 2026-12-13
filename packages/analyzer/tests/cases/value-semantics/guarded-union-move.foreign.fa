@@ -1,0 +1,14 @@
+-- file: main.foreign.fa
+type Handle = { id: Integer, function destroy = (self) => {} }
+type Large = { first: Handle, kept: Handle }
+type Small = { kept: Handle }
+function see = (item: Small | Integer | none) => {
+	if item is Small { console.log(item.kept.id) }
+}
+let source: Large | Integer = Large { first = Handle { id = 1 }, kept = Handle { id = 2 } }
+if source is Large {
+	see(source)
+	let moved: Small | Integer = source
+	see(moved)
+	see(source) -- error MEM002
+}

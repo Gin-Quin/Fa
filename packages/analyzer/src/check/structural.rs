@@ -1268,14 +1268,14 @@ impl Walker<'_> {
 			return false;
 		}
 		match (self.s.types.kind(actual), self.s.types.kind(target)) {
-			(TypeKind::Union(from), TypeKind::Union(to))
-				if depth == 0
-					&& (self.s.types.list_items(to).len() > 2 || !self.has_none(target)) =>
-			{
+			(TypeKind::Union(from), TypeKind::Union(to)) if depth == 0 => {
 				let types = &self.s.types;
 				types.list_items(from).iter().any(|&item| {
 					matches!(types.kind(item), TypeKind::Object(_))
 						&& !types.list_items(to).contains(&item)
+						&& (types.list_items(to).len() > 2
+							|| !self.has_none(target)
+							|| types.is_unique(item))
 				})
 			}
 			(TypeKind::Object(_) | TypeKind::Member(..), TypeKind::Object(_)) => self

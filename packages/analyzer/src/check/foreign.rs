@@ -1173,7 +1173,7 @@ impl Walker<'_> {
 	/// owned here (a `use`, a loop variable, `self`) can't give a field up:
 	/// `MEM002`, saying to move the whole value.
 	pub(crate) fn consume_local(&mut self, value: NodeId, handles: bool) {
-		self.for_each_stored_result(value, |walker, result| {
+		self.for_each_stored_result(value, true, |walker, result| {
 			walker.consume_result(result, handles);
 		});
 	}
@@ -1191,6 +1191,7 @@ impl Walker<'_> {
 			) {
 			return;
 		}
+		self.set_flag(value, crate::analysis::NodeFlags::CONSUMED);
 		let tree = std::sync::Arc::clone(&self.tree);
 		let Some(root) = self.taken_root(value) else {
 			return;

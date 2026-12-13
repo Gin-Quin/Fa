@@ -6,11 +6,15 @@ Keep each issue with its expected behavior and reproduction. The queue sets prio
 
 ## 0. Next, in order
 
-1. Preserve [conditional providers](#detached-calls-and-argument-lifetime) until the end of the block, including arrays of resources.
-2. Keep [unique fields moved after flow narrowing](#writable-views-and-variadics) alive until their last use.
-3. Retain [conditional arguments borrowed by returned tasks](#writable-views-and-variadics).
-4. Preserve [a resource’s own destructor on union narrowing](#writable-views-and-variadics).
-5. Terminate [recursive record conversions](#writable-views-and-variadics) on LLVM.
+The current alpha work covers memory safety, ownership, references, concurrency, cancellation and reactivity. Recheck dated reports against the current compiler. Track new blockers found during review alongside existing failures.
+
+**In progress** — [conditional providers](#detached-calls-and-argument-lifetime), [moves and destructors after narrowing](#writable-views-and-variadics), [derived bindings and changes to captured arguments](#flow-checks-and-effect-paths).
+
+1. Retain [conditional arguments borrowed by returned tasks](#writable-views-and-variadics).
+2. Handle [cancelled tasks in joins](#returned-tasks-and-cancellation) and preserve sibling task borrows.
+3. Repair [references into task holders](#ownership-explicit-copies-set-and-with) on LLVM.
+4. Terminate [recursive record conversions](#writable-views-and-variadics) on LLVM.
+5. Check [optional field aliases and callback effects](#flow-checks-and-effect-paths).
 
 **Current scope (owner, 2026-12-13).** Prioritize correctness, robustness and developer productivity. Measure changes to the development loop. Defer unrelated optimizations. Keep diagnostic information in [development and test builds](#5-fa-check-and-the-three-project-shapes).
 
@@ -361,9 +365,9 @@ The following IDs identify earlier task proposals. Verify dated findings against
 
 - **Retain a conditional argument borrowed by a returned task.** In `design/reviews/repros/beta-unions/conditional-identical.fa` the two branches supply the same record as the declared parameter. The task reads a temporary after the call returns, even without any change of type. Valgrind reports an invalid read in the native coroutine.
 - **Keep nested union boxes alive across suspension.** A native call can borrow a projected union field inside a record synchronously. A started or suspending call, or a call returning a possible task borrower, can outlive that temporary. Native lowering refuses this case until task records can hold nested boxes. Store the converted record in a binding first and give that binding to the call. See `design/reviews/repros/beta-unions/async-awaited.fa`, `design/reviews/repros/beta-unions/async-nested.fa`, `design/reviews/repros/beta-unions/async-nested-read.fa` and `design/reviews/repros/beta-unions/returned-function.fa`.
-- **Preserve unique fields moved after flow narrowing.** In `design/reviews/repros/beta-unions/guarded-move.foreign.fa` the native conversion from a narrowed object to a new union destroys the retained resource before its second read and destroys it again at exit. An optional parameter in `design/reviews/repros/beta-unions/guarded.foreign.fa` also destroys the resource on the initial borrow. JavaScript misses the omitted fields' drops.
 - **Terminate ordinary recursive record conversion.** Native compilation overflows its stack when a narrower recursive record retains a resource. See `design/reviews/repros/beta-unions/recursive.foreign.fa`.
-- **Preserve a resource's own destructor on union narrowing.** In `design/reviews/repros/beta-unions/object-resource.foreign.fa`, the member itself has a destructor. Native lowering refuses to move its fields out and JavaScript misses the original destructor. A borrowed view must keep the original owner.
+- **Retain both fields of a conditional argument during a synchronous call.** In `design/reviews/repros/safety1-guarded/conditional-argument.foreign.fa`, lending `if flag { fresh(1) } else { fresh(3) }` immediately to a narrower union parameter destroys the kept field twice on native and misses the spare field on Bun. Keep the chosen record whole through the call and drop it once afterwards. The second call stores a conversion first and exercises the distinct move rule.
+- **Retain a resource nested inside a narrowing data record.** Run `design/reviews/repros/safety1-guarded/resource-nested.foreign.fa` on Bun and native with leak checks. Both must print the retained caption and destroy the original nested resource once. Bun omits `drop 1` and native prints it before the caption. Apply the resource boundary check to the retained field conversion and reject extraction of unique fields from it.
 
 - **Native compilation rejects a writable object view of an error payload.** `change(item)` with a `Failure.Missing` argument and an `Item` parameter that changes its `value` field prints `99` on Bun. Native lowering reports that changing a value through a parameter of a wider type is unsupported. See `design/reviews/repros/alpha-types/structural-change.fa`.
 

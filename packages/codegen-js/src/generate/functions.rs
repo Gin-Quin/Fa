@@ -519,8 +519,6 @@ impl Generator<'_> {
 					parameters.push(name);
 				}
 			}
-			parameters.extend(hidden);
-			let parameters = format!("({})", parameters.join(", "));
 			// Parameters borrow resources. Only a Task-consuming parameter
 			// owns its argument; ordinary resources remain with the caller.
 			let mut drops = Vec::new();
@@ -574,6 +572,26 @@ impl Generator<'_> {
 				owner_declarations.line(format!("const {drop} = {take}($task);"));
 				drops.push(format!("{drop}?.();"));
 			}
+			// A lambda can omit trailing parameters, but it still consumes
+			// their tasks. Preserve positions through the last such argument.
+			if let Some(signature) = info.sig {
+				let declared = g.types.params(g.types.sig(signature).params);
+				if let Some(unnamed) = declared.get(info.params.len()..)
+					&& let Some(last) = unnamed.iter().rposition(|param| g.types.owns(*param))
+				{
+					for &param in &unnamed[..=last] {
+						let name = g.temp();
+						if g.types.owns(param)
+							&& let Some(drop) = g.owned_drop(param.ty)
+						{
+							drops.push(format!("{drop}({name});"));
+						}
+						parameters.push(name);
+					}
+				}
+			}
+			parameters.extend(hidden);
+			let parameters = format!("({})", parameters.join(", "));
 			let mut expression = None;
 			let mut body = prologue;
 			if arrow

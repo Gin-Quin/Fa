@@ -1071,3 +1071,16 @@ JavaScript now cleans up [owned providers](../packages/cli/tests/programs/provid
 LLVM now [projects retained fields](../packages/cli/tests/programs/union-object-projection.fa) when converting between anonymous unions. [Borrowed unique fields](../packages/cli/tests/programs/union-object-projection-resource.foreign.fa) stay with their owner. The backend refuses a projection requiring an independent copy of a unique value. Optional recursive links retain their existing copy path.
 
 The [async root](async.md) waits for detached work before releasing [module values](../packages/cli/tests/programs/detached-module-values.fa). The [remaining shutdown issues](todo.md#references-held-across-operations) include a detached task launched from a destructor.
+
+## 2026-12-13 — Validate the ten alpha tasks together
+
+At `8a41ffa00`, the workspace passed 1,708 tests with nine ignored. The full reference matrix, full string differential, analyzer boundary, check without LLVM and website passed. The [Valgrind sweep](../scripts/valgrind-fixtures.sh) at `-O0` reported 1,490 clean runs, 19 expected exclusions and 61 annotated build refusals. The two million-node list fixtures that timed out during review now produce the same native and wasm IR as the base at both optimization levels.
+
+Median wall times in milliseconds against `d0903037d`, release compiler on logical CPU 7, one warmup followed by 21 alternating pairs without other builds running. Check and build use [1,000 observers](reviews/repros/track-linear/many-observers.py) in a standalone file. Execution uses [50,000 tasks](../benchmarks/async/fa/spawn.fa) and verifies the checksum.
+
+| Operation | Base | Integrated |
+| --- | ---: | ---: |
+| Check | 7.99 | 8.03 |
+| Build for Bun | 17.89 | 17.90 |
+| Build for native at `-O0` | 318.06 | 319.69 |
+| Run native at `-O0` | 8.84 | 8.77 |

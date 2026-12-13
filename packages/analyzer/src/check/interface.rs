@@ -340,6 +340,10 @@ impl Walker<'_> {
 						statics.insert(node, value.clone());
 					}
 					let declaration = Declared {
+						value_type: match data.kind {
+							SymbolKind::Mutable | SymbolKind::Reactive | SymbolKind::Let => data.ty,
+							_ => crate::ids::TypeId::UNSET,
+						},
 						kind: data.kind,
 						name: data.name,
 						span: self.span(node),

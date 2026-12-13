@@ -1,0 +1,15 @@
+-- file: store.fa
+state names = ["first", "second"]
+export namespace = {
+	function clear = () mutates names => names.clear()
+	function run = (action: () => Void) => {
+		for name in names {
+			action()
+			console.log(name)
+		}
+	}
+}
+-- file: main.fa
+export function = () => {
+	store.run(() => { store.clear() }) -- error: REF013
+}

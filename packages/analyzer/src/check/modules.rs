@@ -485,14 +485,11 @@ impl Walker<'_> {
 			}
 		}
 		let interface = self.s.interface(module)?;
-		let exported = interface
-			.export
-			.iter()
-			.chain(interface.members.values())
-			.find(|exported| exported.key == key)
-			.copied()?;
+		let decl = interface.node_of(key)?;
+		let declared = interface.declared.get(&decl)?;
+		let (kind, ty) = (declared.kind, declared.value_type);
 		if !matches!(
-			exported.kind,
+			kind,
 			SymbolKind::Let | SymbolKind::Mutable | SymbolKind::Reactive
 		) {
 			return None;
@@ -510,12 +507,8 @@ impl Walker<'_> {
 				scope
 			}
 		};
-		let proxy = Proxy::Decl {
-			module,
-			decl: exported.decl,
-			key,
-		};
-		let symbol = self.declare_proxy(scope, &text, exported.kind, proxy, exported.ty);
+		let proxy = Proxy::Decl { module, decl, key };
+		let symbol = self.declare_proxy(scope, &text, kind, proxy, ty);
 		self.modules.decl_proxies.insert(key, symbol);
 		self.module_values.insert(key, symbol);
 		Some(symbol)

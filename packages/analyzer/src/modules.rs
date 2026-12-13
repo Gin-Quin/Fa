@@ -567,6 +567,8 @@ pub enum ResultBorrow {
 /// initialization order of the program, advanced brief §15.7).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Declared {
+	/// The type of a module value reachable through effects and callbacks.
+	pub value_type: TypeId,
 	/// What it declares.
 	pub kind: SymbolKind,
 	/// Its name.
@@ -906,6 +908,14 @@ impl Interface {
 			parts.push((105, key_hash(function), types.decl_hash(owner), 0));
 		}
 		for (&decl, declared) in &self.declared {
+			if declared.value_type != TypeId::UNSET {
+				parts.push((
+					107,
+					key_hash(decl),
+					kind_hash(declared.kind),
+					types.stable_hash(declared.value_type),
+				));
+			}
 			for &used in &declared.values_used {
 				parts.push((106, key_hash(decl), types.decl_hash(used), 0));
 			}

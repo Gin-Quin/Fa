@@ -1414,6 +1414,7 @@ fn merge_interface(
 			.iter()
 			.map(|(&decl, declared)| {
 				let merged = Declared {
+					value_type: merger.ty(declared.value_type),
 					kind: declared.kind,
 					name: merger.sym(declared.name),
 					span: declared.span,

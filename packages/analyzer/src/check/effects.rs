@@ -926,6 +926,23 @@ impl Walker<'_> {
 		None
 	}
 
+	/// Callers can't name a value private to another file. Its effects
+	/// still travel through wrappers, even those with explicit effects.
+	fn private_effect(&self, path: PathId) -> bool {
+		let PathRoot::ModuleValue(key) = self.s.types.path_data(path).0.root else {
+			return false;
+		};
+		let module = self.s.types.decl_key_data(key).module;
+		module != self.s.module_id(self.file)
+			&& self.s.interface(module).is_some_and(|interface| {
+				!interface
+					.export
+					.iter()
+					.chain(interface.members.values())
+					.any(|export| export.key == key)
+			})
+	}
+
 	/// `EFF001`–`EFF004`: an effect of a function that must declare its
 	/// effects and doesn't cover this one.
 	fn check_coverage(&mut self, entry: EffectEntry) {
@@ -935,7 +952,8 @@ impl Walker<'_> {
 		let Some(path) = self.effect_path(entry.place) else {
 			return;
 		};
-		if set_covers(&self.s.types, declared, path, entry.invalidates) {
+		if set_covers(&self.s.types, declared, path, entry.invalidates) || self.private_effect(path)
+		{
 			return;
 		}
 		let canonical = self.canonical_reference_place(entry.place);
@@ -1818,13 +1836,15 @@ impl Walker<'_> {
 						self.report(diagnostic);
 					}
 				}
-				declared
+				own.retain(|&(path, _)| self.private_effect(path));
+				if own.is_empty() {
+					declared
+				} else {
+					own.extend(self.s.types.effect_paths(declared));
+					self.inferred_effects(&own)
+				}
 			}
-			None => {
-				let mutates: Vec<PathId> = own.iter().filter(|e| !e.1).map(|e| e.0).collect();
-				let invalidates: Vec<PathId> = own.iter().filter(|e| e.1).map(|e| e.0).collect();
-				normalized_set(&mut self.s.types, &mutates, &invalidates)
-			}
+			None => self.inferred_effects(&own),
 		};
 		self.body.functions = saved;
 		match declaration {
@@ -1840,6 +1860,12 @@ impl Walker<'_> {
 			}
 		}
 		set
+	}
+
+	fn inferred_effects(&mut self, own: &[(PathId, bool)]) -> EffectSetId {
+		let mutates: Vec<PathId> = own.iter().filter(|e| !e.1).map(|e| e.0).collect();
+		let invalidates: Vec<PathId> = own.iter().filter(|e| e.1).map(|e| e.0).collect();
+		normalized_set(&mut self.s.types, &mutates, &invalidates)
 	}
 
 	/// Whether no unsupported construct was met in a body (`EFF011` needs all of it).

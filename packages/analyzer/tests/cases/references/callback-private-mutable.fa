@@ -1,0 +1,27 @@
+-- file: store.fa
+mutable names = ["first", "second"]
+export namespace = {
+	function clear = () mutates names => names.clear()
+	function run = (action: () => Void) => {
+		for name in names {
+			action()
+			console.log(name)
+		}
+	}
+}
+-- file: main.fa
+export function = () => {
+	store.run(() => { store.clear() }) -- error: REF013
+}
+function change = () => { store.clear() }
+function throughHelper = () => {
+	store.run(() => { change() }) -- error: REF013
+}
+function changeBoth = (values: Array<Integer>) mutates values => {
+	values.clear()
+	store.clear()
+}
+function throughDeclared = () => {
+	mutable values = [1]
+	store.run(() => { changeBoth(values) }) -- error: REF013
+}

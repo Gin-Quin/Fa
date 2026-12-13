@@ -1242,7 +1242,11 @@ impl Walker<'_> {
 		if !(self.s.types).may_carry_task(self.type_of(self.strip_groups(value))) {
 			return;
 		}
-		for start in self.task_starts(value) {
+		self.hold_starts(&self.task_starts(value), holder, place);
+	}
+
+	fn hold_starts(&mut self, starts: &[NodeId], holder: Option<ScopeId>, place: bool) {
+		for &start in starts {
 			let Some(current) = self.tasks.borrows.get(&start).map(|borrow| borrow.holder) else {
 				continue;
 			};
@@ -1317,9 +1321,9 @@ impl Walker<'_> {
 		self.hold_outside(self.tasks_from(values, Vec::new()));
 	}
 
-	/// A call whose effects store a task into a module value (`kept.push(start
-	/// increment())` in the callee) leaves a task pending to the end, held
-	/// outside: it changes the module values the call changes.
+	/// A call that can store tasks in a module value or a caller's place
+	/// can leave its module writes pending. Follow the destination as for a
+	/// direct store, separately from any task the call returns.
 	pub(super) fn keep_module_task(
 		&mut self,
 		n: NodeId,
@@ -1334,15 +1338,41 @@ impl Walker<'_> {
 			return;
 		};
 		let writes = self.module_writes(n, written);
-		// (a place's type isn't always known: `pair[1]` of an optional tuple)
-		let root = |place| Some(self.a.symbols.symbol(self.place_symbol(place)?).ty);
-		if (writes.iter())
-			.filter_map(|&place| self.place_type(place).or_else(|| root(place)))
-			.any(|ty| self.s.types.may_carry_task(ty))
-		{
-			let mut borrow = Borrow::default();
-			(borrow.writes, borrow.holder) = (writes, Holder::Outside);
-			self.add_task(self.strip_groups(callee), borrow);
+		if writes.is_empty() {
+			return;
+		}
+		let start = self.strip_groups(callee);
+		let mut pending = Some(writes);
+		for &(node, place) in written {
+			let Some(root) = self.place_symbol(place) else {
+				continue;
+			};
+			let module = self.is_module_level(root);
+			if node != n && !(module && self.within(node, n)) {
+				continue;
+			}
+			// A place's type isn't always known: `pair[1]` of an optional tuple.
+			let ty = self
+				.place_type(place)
+				.unwrap_or_else(|| self.a.symbols.symbol(root).ty);
+			if !self.s.types.may_carry_task(ty) {
+				continue;
+			}
+			if let Some(writes) = pending.take() {
+				self.add_task(
+					start,
+					Borrow {
+						writes,
+						..Borrow::default()
+					},
+				);
+			}
+			if module {
+				self.hold_starts(&[start], None, true);
+				return;
+			}
+			self.tasks.assigned.entry(root).or_default().push(start);
+			self.hold_starts(&[start], self.stored_scope(root), true);
 		}
 	}
 
@@ -1402,6 +1432,10 @@ impl Walker<'_> {
 	/// holding a reference or a synchronization handle: a guard stores into
 	/// its mutex, a channel's copies share it).
 	fn hold_stored(&mut self, value: NodeId, root: SymbolId) {
+		self.hold_tasks(value, self.stored_scope(root), true);
+	}
+
+	fn stored_scope(&self, root: SymbolId) -> Option<ScopeId> {
 		let declared = self.a.symbols.symbol(root);
 		let followed = matches!(declared.kind, SymbolKind::Let | SymbolKind::Mutable)
 			&& self.s.types.may_carry_task(declared.ty)
@@ -1409,7 +1443,7 @@ impl Walker<'_> {
 			&& self.is_function_local(root)
 			// a function capturing it may move its tasks out when called
 			&& !(self.a.functions.values()).any(|info| info.captures.contains(&root));
-		self.hold_tasks(value, followed.then_some(declared.scope), true);
+		followed.then_some(declared.scope)
 	}
 
 	/// The name of the task started at `start`, for messages.
@@ -1446,6 +1480,12 @@ impl Walker<'_> {
 			if !read && cycle.is_empty() {
 				continue;
 			}
+			// A direct assignment also checks the target as a read.
+			// Report both conflicts at that name so the flow emits one error.
+			let n = match self.view(n) {
+				View::Assignment { target, .. } | View::CompoundAssignment { target, .. } => target,
+				_ => n,
+			};
 			let text = self.place_text(place);
 			let task = self.task_label(start);
 			// a call into a cycle reads it if its parameter turns out used

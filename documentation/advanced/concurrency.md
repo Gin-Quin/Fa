@@ -828,7 +828,7 @@ Publish two facts with each parameter in the interface hash.
 
 Publish the hidden parameter positions a returned task may borrow in `AsyncSummary::result_requirements`. Match each position to the call's provider or the caller's own requirement. Use all positions when the summary is unavailable, including recursive calls still being checked.
 
-A call that may store a task in module storage leaves its potential changes pending in the caller. A detached call owns its arguments, receivers, spread items and captures. Apply ordinary copy and move checks at the boundary. Calls evaluating the arguments retain their ordinary borrowing rules. Shared handles preserve identity and module values accessed by name remain shared.
+A call that may store a task in module storage, an argument or a method receiver leaves its potential module changes pending in the caller. Track a local destination through stores until its holder is destroyed. A detached call owns its arguments, receivers, spread items and captures. Apply ordinary copy and move checks at the boundary. Calls evaluating the arguments retain their ordinary borrowing rules. Shared handles preserve identity and module values accessed by name remain shared.
 
 **Cancellation.** End the current wait and run the live scope cleanups, including cancellation of owned tasks. Skip handlers inside the cancelled task. A waiter can catch `Cancelled`. If the task or a borrower is running, defer frame destruction until the running chain stops. Effects of work already running on another thread can still occur.
 

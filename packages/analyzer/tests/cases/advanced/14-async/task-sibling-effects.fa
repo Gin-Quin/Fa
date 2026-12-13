@@ -1,0 +1,30 @@
+mutable total = 0
+mutable other = 1
+async function increment = () mutates total => { total += 1 }
+function add = (tasks: Array<Task<Void>>): Void mutates tasks, total => {
+	tasks.push(start increment())
+}
+type Group = {
+	tasks: Array<Task<Void>>
+	function spawn = (self): Void mutates self, total => { self.tasks.push(start increment()) }
+}
+
+async function run = () mutates total, other => {
+	do {
+		mutable tasks: Array<Task<Void>> = []
+		add(tasks)
+		other += 1
+	}
+	total = 3
+	do {
+		mutable group = Group { tasks = [] }
+		group.spawn()
+		console.log(other)
+	}
+	total = 4
+	console.log(total)
+}
+
+await run()
+-- prints: 2
+-- prints: 4

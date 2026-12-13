@@ -1100,3 +1100,21 @@ On LLVM a [watch cancelling its own task](../packages/analyzer/tests/cases/advan
 LLVM now reads the selected member of a [narrowed argument](../packages/cli/tests/programs/union-object-projection.fa), including [optional and nested views](../packages/cli/tests/programs/union-object-projection-views.fa). A [move between unions](../packages/cli/tests/programs/union-object-projection-resource.foreign.fa) transfers retained fields and destroys omitted fields. A [writable view](../packages/cli/tests/programs/union-object-projection-write.fa) writes changes back to the original member.
 
 When a task could keep a temporary nested view past the call, the native backend refuses the conversion. Bind the converted record before passing it. See [remaining ownership cases](todo.md#writable-views-and-variadics).
+
+## 2026-12-13 — Validate the ten ownership and shutdown fixes
+
+At `4d32507a6` the workspace passed 1,709 tests with nine ignored. The full reference matrix, full string differential, analyzer boundary, 351 JavaScript runtime tests, build checks without LLVM and website passed. The [Valgrind sweep](../scripts/valgrind-fixtures.sh) at `-O0` reported 1,499 clean runs, 19 expected exclusions and 61 annotated build refusals.
+
+Median wall times in milliseconds against `5d22ef8cb`, release compilers on logical CPU 7. Each operation had one warmup and 21 alternating pairs without concurrent builds. Check and compilation used [1,000 observers](reviews/repros/track-linear/many-observers.py). Execution checked the sums of [50,000 joined tasks](../benchmarks/async/fa/spawn.fa) and 20,000 detached tasks that each yield once and add their index to a module counter. The last two runs also checked when a module resource was destroyed. On Bun the base dropped it before the sum and the integrated version dropped it afterwards.
+
+| Operation | Base | Integrated |
+| --- | ---: | ---: |
+| Check | 7.98 | 7.93 |
+| Build for Bun | 18.12 | 17.91 |
+| Build for native at `-O0` | 319.88 | 318.77 |
+| Joined tasks on Bun | 52.39 | 52.28 |
+| Joined tasks on native at `-O0` | 8.90 | 8.88 |
+| Detached tasks on Bun | 27.92 | 27.98 |
+| Detached tasks on native at `-O0` | 3.68 | 3.70 |
+| Detached tasks and a module resource on Bun | 28.88 | 27.94 |
+| Detached tasks and a module resource on native at `-O0` | 3.66 | 3.64 |

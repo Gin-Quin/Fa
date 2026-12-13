@@ -1,0 +1,33 @@
+type View = { label: String | Integer, count: Integer }
+state names = ["first", "second"]
+derived view = View { label = "{names.length} names of a long enough label", count = names.length }
+function clear = (target: Array<String>) mutates target => {
+	target.clear()
+}
+export function = () => {
+	when view.label is {
+		String as text => {
+			let saved = text
+			names.clear()
+			console.log(view.count)
+			console.log(saved)
+		}
+		Integer => {}
+	}
+	state values = ["one", "two"]
+	state others = ["other"]
+	derived count = values.length
+	derived local = View { label = "{count} names of a long enough label", count }
+	when local.label is {
+		String as text => {
+			clear(others)
+			console.log(local.count)
+			console.log(text)
+		}
+		Integer => {}
+	}
+}
+-- prints: 0
+-- prints: 2 names of a long enough label
+-- prints: 2
+-- prints: 2 names of a long enough label

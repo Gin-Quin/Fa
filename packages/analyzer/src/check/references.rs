@@ -2193,10 +2193,11 @@ impl Walker<'_> {
 		if bindings.is_empty() {
 			return;
 		}
-		let Some(subject_place) = self.reference_place(subject) else {
+		// Unlike `use`, a pattern can borrow the cached result of a `derived`.
+		let origins = self.reference_origins(subject);
+		let Some(&subject_place) = origins.first() else {
 			return;
 		};
-		let origins = self.reference_origins(subject);
 		// the declared type of the place: a narrowed read is still a union's
 		let declared = self
 			.place_type(subject_place)
@@ -3052,6 +3053,14 @@ impl Walker<'_> {
 			&& (bounded
 				|| precise
 					&& designated_places.iter().any(|&designated| {
+						let ty = self.a.symbols.symbol(symbol).ty;
+						if let Some(inputs) = self.derived_inputs(designated, ty) {
+							return inputs.iter().any(|&input| {
+								self.symbol_places(input)
+									.into_iter()
+									.any(|source| self.may_overlap(source, place))
+							});
+						}
 						if invalidates {
 							self.may_be_at_or_below(designated, place)
 						} else {

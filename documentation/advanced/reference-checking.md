@@ -206,6 +206,8 @@ A module-level reference (declared at the top of a file, or as a member of a nam
 
 A reference can be invalidated when it is a `mutable use` (`reuse` moves it), or when its place is in memory owned by a value that is not a `let`: its path from that value crosses an [owning edge](#owning-edges) (an element of a collection, a slice of a string, the payload of a union or an optional, a recursive child). A reference into a `let` value, or an alias of a field (`use address = user.address`), is read freely.
 
+A `when … as` binding that borrows part of a `derived` value is valid until a write to one of its inputs. To keep the part across a write, copy it with `let` before the write.
+
 ```fa
 mutable numbers: Array<Integer> = [1, 2, 3]
 use first = numbers[0]
@@ -509,9 +511,9 @@ Destructors must not access any pool destroyed in the same boundary, directly, t
 
 All targets use the same checker. It records the places and closure origins an expression can designate **when it is evaluated**. Later assignments cannot change that answer. Retain aliases and projections through aggregates. Consider every possible target for effects and require an owner proof for every reachable origin.
 
-- **Reference state.** Track validity, the invalidating operation, owner path, steps below the owner and each index or key identity. An identity can be a literal, interval, symbol plus offset, fresh token or unknown. A `mutable use` can designate several places.
+- **Reference state.** Track validity, the invalidating operation, owner path, steps below the owner and each index or key identity. Record the evaluated origins of borrowed `when` bindings, including cached `derived` results. A change to an input invalidates the borrow. An identity can be a literal, interval, symbol plus offset, fresh token or unknown. A `mutable use` can designate several places.
 - **Joins.** Keep any invalidation, unite possible places and widen intervals to their convex hull. Repeat loops to a fixed point using [range analysis](/values/numbers#range-analysis).
-- **Calls.** Substitute arguments and receivers into interned effect paths. Include implied relation effects and the local callee’s writes to captures in the overlap check. For a borrowed argument, follow the owner roots of pattern bindings and include the inputs of each `derived` owner. Check overlap using [may designate](#may-designate). Compare writes against storage the callee and its callbacks can also reach through modules or enclosing scopes. Publish external reads in `values_used` and finish recursive comparisons after the file walk.
+- **Calls.** Substitute arguments and receivers into interned effect paths. Include implied relation effects and the local callee’s writes to captures in the overlap check. For a borrowed argument, include the inputs of each `derived` owner. Check overlap using [may designate](#may-designate). Compare writes against storage the callee and its callbacks can also reach through modules or enclosing scopes. Publish external reads in `values_used` and finish recursive comparisons after the file walk.
 - **Module references.** Inside functions, tests, reactive bodies and started blocks, check a module reference from its declaration. A rebindable reference or a path crossing an owning edge from a non-`let` root may become invalid. Track top-level lambda reads and check them at escape.
 - **Flush points.** At `await`, mark valid references and check active iterations against possible `watch` effects. After analyzing the file, keep `REF001` for affected reads and `REF012` for affected iterations. Include writes that change a `derived` input. Declaring a watch runs its body and contributes its effects to the enclosing function.
 

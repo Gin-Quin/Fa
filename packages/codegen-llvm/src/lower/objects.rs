@@ -249,8 +249,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			}
 			let bare_end = self.builder.get_insert_block().expect("a block");
 			let end = if has_bare {
-				let copy = self.append_block("box_payload");
-				let end = self.append_block("boxed_union");
+				let copy = self.projection_block("box_payload");
+				let end = self.projection_block("boxed_union");
 				self.builder.build_conditional_branch(any_bare, end, copy)?;
 				self.builder.position_at_end(copy);
 				Some(end)
@@ -289,7 +289,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			if value.repr != repr {
 				return Ok(value);
 			}
-			let pointer = self.alloca_type(self.box_type(Some(value.repr)).into(), "lent")?;
+			let ty = self.box_type(Some(value.repr)).into();
+			let pointer = self.helper_alloca(&self.builder, ty, "lent")?;
 			self.fill_box(pointer, member, value)?;
 			return Ok(Val::new(Repr::Union, pointer));
 		}
@@ -421,12 +422,14 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		storage: Option<PointerValue<'ctx>>,
 		node: NodeId,
 	) -> Result<Val<'ctx>, Error> {
-		let result = self.alloca(value.repr, "projected_union")?;
-		let end = self.append_block("projection_end");
+		let repr = value.repr;
+		let pointer = self.helper_alloca(&self.builder, self.llvm_type(repr), "projected_union")?;
+		let result = Slot { pointer, repr };
+		let end = self.projection_block("projection_end");
 		if value.repr == Repr::Optional(Scalar::Union) {
 			self.store(result, value, node)?;
 			let (present, _) = self.optional_split(value)?;
-			let some = self.append_block("project_present");
+			let some = self.projection_block("project_present");
 			self.builder.build_conditional_branch(present, some, end)?;
 			self.builder.position_at_end(some);
 		}
@@ -471,6 +474,14 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		Ok(if lent { result } else { self.fresh(result) })
 	}
 
+	/// A recursive record conversion can project a union in its helper,
+	/// outside the caller's frame. Keep the branch and its slots there.
+	fn projection_block(&self, name: &str) -> super::BasicBlock<'ctx> {
+		let block = self.builder.get_insert_block().expect("a block");
+		self.context
+			.append_basic_block(block.get_parent().expect("a function"), name)
+	}
+
 	pub(super) fn projection_branch(
 		&self,
 		id: IntValue<'ctx>,
@@ -480,8 +491,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let holds = self
 			.builder
 			.build_int_compare(IntPredicate::EQ, id, expected, "")?;
-		let selected = self.append_block("project");
-		let next = self.append_block("next_member");
+		let selected = self.projection_block("project");
+		let next = self.projection_block("next_member");
 		self.builder
 			.build_conditional_branch(holds, selected, next)?;
 		self.builder.position_at_end(selected);

@@ -1,0 +1,20 @@
+-- Each node moves the retained resource out of the selected union member.
+type Token = { id: Integer, function destroy = (self) => console.log("drop", self.id) }
+type Large = { extra: Token, retained: Token }
+type Small = { retained: Token }
+type BigNode = { field: Large | Integer, next: BigNode? }
+type SmallNode = { field: Small | Integer, next: SmallNode? }
+function make = (id: Integer) => Large { extra = Token { id }, retained = Token { id = id + 1 } }
+let source = BigNode { field = make(1), next = BigNode { field = make(3), next = none } }
+let target: SmallNode = source
+function show = (value: Small | Integer) => {
+	if value is Small { console.log(value.retained.id) }
+}
+show(target.field)
+if target.next is not none { show(target.next.field) }
+-- prints: drop 1
+-- prints: drop 3
+-- prints: 2
+-- prints: 4
+-- prints: drop 4
+-- prints: drop 2

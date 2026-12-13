@@ -525,7 +525,7 @@ impl Generator<'_> {
 			TypeKind::Collection(..) | TypeKind::Tuple(_) => {
 				js::call("Array.isArray", std::slice::from_ref(&subject.text))
 			}
-			TypeKind::None => js::binary(
+			TypeKind::None | TypeKind::Void => js::binary(
 				subject,
 				"===",
 				&Expr::constant("undefined", Prec::Primary),

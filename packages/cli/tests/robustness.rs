@@ -156,3 +156,18 @@ fn concurrent_runs_of_a_package_all_succeed() {
 		.collect();
 	assert!(left.is_empty(), "{left:?}");
 }
+
+#[test]
+fn an_uncaught_entry_error_waits_for_detached_tasks_before_module_cleanup() {
+	if !has_bun() {
+		return;
+	}
+	let directory = scratch("entry-error");
+	let source =
+		include_bytes!("../../../design/reviews/repros/safety4-outcomes/uncaught.foreign.fa");
+	write(&directory, &[("entry.foreign.fa", source)]);
+	let (stdout, stderr, code) = run(&["run", "entry.foreign.fa"], &directory);
+	assert_eq!(code, 1, "{stderr}");
+	assert!(stderr.contains("Failure.Missing"), "{stderr}");
+	assert_eq!(stdout, "entry open\ndetached open\nlast open\n");
+}

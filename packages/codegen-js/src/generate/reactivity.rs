@@ -624,6 +624,17 @@ impl Generator<'_> {
 		last: bool,
 		dest: &Dest,
 	) -> Option<String> {
+		// With an exported entry, $main only initializes the program. Its
+		// owners live through the entry and the detached tasks it starts.
+		let module_drops = (self.top_statements.contains(&n)
+			&& self.program.is_some_and(|program| !program.tests)
+			&& self
+				.session
+				.source_file(self.file)
+				.interface
+				.export
+				.is_some_and(|export| export.kind == SymbolKind::Function))
+		.then(|| self.helper("faModuleDrops"));
 		let mut provided = None;
 		let mut opened = false;
 		let node = match self.view(n) {
@@ -649,8 +660,13 @@ impl Generator<'_> {
 					// and protect the lookup itself, which can throw.
 					let owner = self.temp();
 					self.out.line(format!("let {owner};"));
-					self.out.open("try");
-					opened = true;
+					if let Some(drops) = module_drops {
+						self.out
+							.line(format!("{drops}.push(() => {drop}({owner}));"));
+					} else {
+						self.out.open("try");
+						opened = true;
+					}
 					self.guarded(|g| {
 						let array = g.expr(target);
 						g.out.line(format!("{owner} = {};", array.text));
@@ -662,6 +678,9 @@ impl Generator<'_> {
 						g.statement(n);
 						g.fcx.chain_values.pop();
 					});
+					if module_drops.is_some() {
+						return None;
+					}
 					provided = Some(drop);
 					owner
 				} else {
@@ -698,6 +717,10 @@ impl Generator<'_> {
 		} else {
 			format!("{}({node});", self.helper("faDispose"))
 		};
+		if let Some(drops) = module_drops {
+			self.out.line(format!("{drops}.push(() => {{ {drop} }});"));
+			return None;
+		}
 		let drop = if self.top_statements.contains(&n)
 			&& (self.program.is_some() || !self.analysis.starts.is_empty())
 		{

@@ -1,4 +1,4 @@
-// helpers: faQuote, faFormatError, FaError, faCaught, FaStop, faStop, faOverflow, faCheckInteger, faFormatArray, faReactive, faFlushed, faUtf8Encoder, faIsBytes, faSharedText, faUtf8Decoder, faSharedParse, faSharedHandle, faNeedSharedMemory, FaChannel, faSched, faLater, faMacrotask, faCancelSignal, faAlive, faCoop, faEnd, faCancel, faDrop, FaTask, faIsError, faExit, faStopMessage, faIsStackOverflow, faWriteError, faReport, faFatal, faSettle, faRunTask, faStart, faCheckDetachedStart, faDetach, faReady, faWhenDone, Cancelled, faResult, faJoin, faCombine, faYield, faSleep, faSleepSync, ChannelClosed, faRemove, faWaitShared, faSend, faWaiting, faReceive, faRunAsync, faBeginModuleCleanup, faWaitDetached, faReceiveNow, faSendNow
+// helpers: faQuote, faFormatError, FaError, faCaught, FaStop, faStop, faOverflow, faCheckInteger, faFormatArray, faReactive, faFlushed, faUtf8Encoder, faIsBytes, faSharedText, faUtf8Decoder, faSharedParse, faSharedHandle, faNeedSharedMemory, FaChannel, faSched, faCancelSignal, faAlive, faLater, faMacrotask, faCoop, faEnd, faCancel, faDrop, FaTask, faIsError, faExit, faStopMessage, faIsStackOverflow, faWriteError, faReport, faFatal, faSettle, faRunTask, faStart, faCheckDetachedStart, faDetach, faReady, faWhenDone, Cancelled, faResult, faJoin, faCombine, faYield, faSleep, faSleepSync, ChannelClosed, faRemove, faWaitShared, faSend, faWaiting, faReceive, faRunAsync, faBeginModuleCleanup, faWaitDetached, faReceiveNow, faSendNow
 
 const format = ($value) => faFormatArray($value, String);
 
@@ -49,7 +49,7 @@ async function main($task) {
 		console.log(format(both));
 		faCheckDetachedStart("tasks.fa:33:1");
 		faDetach(faStart(null, async ($task) => {
-			await faYield(faFlushed($task));
+			faAlive(await faYield(faFlushed($task)));
 			console.log("detached");
 		}));
 	} finally { while (!faBeginModuleCleanup()) await faWaitDetached(); faDrop(draining); }

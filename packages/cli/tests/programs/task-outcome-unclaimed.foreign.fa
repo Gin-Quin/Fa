@@ -1,0 +1,59 @@
+type Ticket = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+}
+
+async function make = (value: Integer): Ticket => Ticket { value }
+async function useTask = (value: Integer, cancel: Boolean) => {
+	let task = start make(value)
+	await Task.yield()
+	await Task.yield()
+	if cancel {
+		task.cancel()
+		task.cancel()
+	}
+	console.log("end", value)
+}
+
+async function useJoin = (value: Integer, cancel: Boolean) => {
+	let group = Task.any([start make(value)])
+	await Task.yield()
+	await Task.yield()
+	if cancel {
+		group.cancel()
+		group.cancel()
+	}
+	let item = await group catch _ => Ticket { value = -1 }
+	console.log("read", item.value)
+}
+
+await useTask(5, false)
+await useTask(6, true)
+await useJoin(7, false)
+await useJoin(8, true)
+-- prints: end 5
+-- prints: drop 5
+-- prints: drop 6
+-- prints: end 6
+-- prints: read 7
+-- prints: drop 7
+-- prints: drop 8
+-- prints: read -1
+-- prints: drop -1
+
+type Factory = {
+	value: Integer
+	async function make = (self): Ticket => Ticket { value = self.value }
+}
+async function optional = (factory: Factory?) => {
+	let task: Task<Ticket>? = start factory?.make()
+	await Task.yield()
+	await Task.yield()
+	if task is not none { task.cancel() }
+	console.log("done")
+}
+await optional(Factory { value = 9 })
+await optional(none)
+-- prints: drop 9
+-- prints: done
+-- prints: done

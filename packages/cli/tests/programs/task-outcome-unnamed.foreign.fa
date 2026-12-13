@@ -1,0 +1,17 @@
+type Ticket = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+async function make = (value: Integer): Ticket => Ticket { value }
+
+async function launch = (callback: async (String, Integer, Task<Ticket>) => Void) => {
+	let task = start make(4)
+	await Task.yield()
+	await Task.yield()
+	start callback("read", 1, task)
+	console.log("started")
+}
+await launch(async (label) => {
+	await Task.yield()
+	console.log(label)
+})
+-- prints: started
+-- prints: read
+-- prints: drop 4

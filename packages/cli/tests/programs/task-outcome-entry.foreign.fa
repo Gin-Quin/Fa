@@ -1,0 +1,11 @@
+type Handle = { name: String, function destroy = (self) => console.log("last", self.name) }
+let handle = Handle { name = "open" }
+type Tail = { id: Integer, function destroy = (self) => console.log("tail", handle.name, self.id) }
+let tail = Tail { id = 4 }
+export async function = () => {
+	await Task.yield()
+	console.log("entry", handle.name)
+}
+-- prints: entry open
+-- prints: tail open 4
+-- prints: last open

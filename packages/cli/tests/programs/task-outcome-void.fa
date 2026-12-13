@@ -1,0 +1,12 @@
+type Failure = Errors { Missing }
+
+async function work = (fails: Boolean) throws Failure => {
+	if fails { throw Failure.Missing }
+}
+
+let outcomes = await Task.settled([start work(false), start work(true)])
+for outcome in outcomes {
+	console.log(outcome is Void, outcome is Failure)
+}
+-- prints: true false
+-- prints: false true

@@ -909,7 +909,8 @@ impl Generator<'_> {
 			"Task.yield" => {
 				if asynchronous {
 					let helper = self.helper("faYield");
-					awaited(helper, vec!["$task".to_string()])
+					let resumed = awaited(helper, vec!["$task".to_string()]);
+					js::call(self.helper("faAlive"), &[resumed.text])
 				} else {
 					Expr::constant("undefined", Prec::Primary)
 				}
@@ -1186,17 +1187,36 @@ impl Generator<'_> {
 		let mut drops = self.tasks.detached_drops.split_off(taken);
 		drops.sort_by(|(a, ..), (b, ..)| b.cmp(a));
 		let task = self.destroy_taken_on_error(lines, task, &drops);
+		let (task, owns_result) = self.own_task_result(n, task);
 		let drops: Vec<String> = (drops.iter())
 			.map(|(_, drop, temp)| format!("[{drop}, {temp}]"))
 			.collect();
 		if detached
-			&& (matches!(self.mode(), Mode::Async { .. } | Mode::Dynamic) || !drops.is_empty())
+			&& (matches!(self.mode(), Mode::Async { .. } | Mode::Dynamic)
+				|| !drops.is_empty()
+				|| owns_result)
 		{
 			let mut arguments = vec![task.text];
 			arguments.extend((!drops.is_empty()).then(|| format!("[{}]", drops.join(", "))));
 			return js::call(self.helper("faDetach"), &arguments);
 		}
 		task
+	}
+
+	/// Only a result that needs cleanup carries a drop until it is taken.
+	fn own_task_result(&mut self, n: NodeId, task: Expr) -> (Expr, bool) {
+		// In an optional chain, type_of sees the method's result instead.
+		let ty = self.without_none(self.analysis.type_of(n));
+		if let TypeKind::Task(result, _) = self.types.kind(ty)
+			&& let Some(drop) = self.owned_drop(result)
+		{
+			(
+				js::call(self.helper("faOwnResult"), &[task.text, drop]),
+				true,
+			)
+		} else {
+			(task, false)
+		}
 	}
 
 	/// The detached call's `lines`: an argument that throws destroys what
@@ -1368,7 +1388,8 @@ impl Generator<'_> {
 					.into_iter()
 					.next()
 					.unwrap_or_else(|| "[]".to_string());
-				js::call(helper, &[parent.to_string(), tasks, mode.to_string()])
+				let join = js::call(helper, &[parent.to_string(), tasks, mode.to_string()]);
+				self.own_task_result(n, join).0
 			}
 			"Task#cancel" => {
 				let receiver = self.receiver(callee);

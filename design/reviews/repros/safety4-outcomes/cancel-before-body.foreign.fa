@@ -1,0 +1,15 @@
+type Ticket = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+async function make = (value: Integer): Ticket => Ticket { value }
+async function skip = (task: Task<Ticket>) => {
+	task.cancel()
+	console.log("called")
+}
+async function run = () => {
+	let earlier = start make(3)
+	await Task.yield()
+	await Task.yield()
+	let task = start skip(earlier)
+	task.cancel()
+	console.log("cancelled")
+}
+await run()

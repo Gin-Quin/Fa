@@ -852,10 +852,10 @@ Each thread has an executor. Woken tasks have priority over yielded tasks, with 
 
 The async entry takes its task first. The blocking entry is a plain function. Exports also expose a Promise API. Bun and Node use synchronous host APIs where available. Ready locks and channels can avoid waiting.
 
-- `faStart` schedules the bound body in a microtask. The task tracks its outcome, current wait and owned children. A moved task follows its new owner. Cancellation ends the wait and propagates an internal signal through `finally`. Ordinary Fa errors remain values.
-- Before dropping module values, flush pending watches and wait while detached tasks remain. Recheck after each wake. When the count is zero, begin cleanup without yielding. Module initializers register their drops in initialization order and the entry runs them in reverse.
+- `faStart` schedules the bound body in a microtask. The task tracks its outcome, current wait and owned children. A moved task follows its new owner. A lambda also drops consumed task arguments it leaves unnamed. A successful result needing cleanup stays owned until an await or join takes it. Cancellation, discarding the task and detached completion release an unclaimed result. Cancellation ends the wait and propagates an internal signal through `finally`. Ordinary Fa errors remain values.
+- Before dropping module values, flush pending watches and wait while detached tasks remain. Recheck after each wake. When the count is zero, begin cleanup without yielding. Module initializers, including the top level before an exported entry, register their drops in initialization order. The entry runs them in reverse after it returns or throws.
 - Replacing or removing a task drops it at that point. Destruction runs `destroy` before visiting fields in reverse order. A bound guard unlocks at scope exit, a temporary at statement end and a discarded fresh guard immediately. Cleanup also runs on failure.
-- The cooperative budget periodically yields to a macrotask so timers and I/O can run. Both backends respect the analyzer's loop markers.
+- Check cancellation in the caller when it resumes from `Task.yield()`. The cooperative budget periodically yields to a macrotask so timers and I/O can run. Both backends respect the analyzer's loop markers.
 - Workers receive prepared messages. Commit one live call after the previous answer. Discard a queued cancellation and recheck cancellation after an import. Shared synchronization uses `SharedArrayBuffer` and atomics. `for parallel` and `parallel()` are unavailable.
 
 WebAssembly uses the native coroutine representation. The host drives `fa_run` from its event loop while work is ready and when a requested timer fires.

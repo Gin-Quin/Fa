@@ -1,0 +1,64 @@
+type Ticket = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+}
+type Shelf = { name: String, running: Task<Ticket> }
+type Pair = { left: Task<Ticket>, right: Shelf }
+
+async function make = (value: Integer): Ticket => Ticket { value }
+
+async function ready = (value: Integer) => {
+	let pair = Pair {
+		left = start make(value)
+		right = Shelf { name = "right", running = start make(value + 1) }
+	}
+	await Task.yield()
+	await Task.yield()
+	pair.right.running.cancel()
+	pair.right.running.cancel()
+	let first = pair.left
+	let owner = await first catch _ => Ticket { value = -1 }
+	console.log("read", owner.value, pair.right.name)
+}
+
+async function race = (value: Integer) => {
+	let first = start make(value)
+	let other = start make(value + 1)
+	await Task.yield()
+	await Task.yield()
+	let group = Task.any([first, other])
+	console.log("grouped")
+	let winner = await group
+	console.log("winner", winner.value)
+}
+
+async function all = (value: Integer, cancel: Boolean) => {
+	let first = start make(value)
+	await Task.yield()
+	await Task.yield()
+	let second = start make(value + 1)
+	if cancel { second.cancel() }
+	let group = Task.all([first, second])
+	console.log("awaiting")
+	let tickets = await group catch _ => []
+	for ticket in tickets { console.log("read", ticket.value) }
+}
+
+await ready(10)
+await race(20)
+await all(30, true)
+await all(40, false)
+-- prints: drop 11
+-- prints: read 10 right
+-- prints: drop 10
+-- prints: drop 21
+-- prints: grouped
+-- prints: winner 20
+-- prints: drop 20
+-- prints: drop 30
+-- prints: awaiting
+-- prints: awaiting
+-- prints: read 40
+-- prints: read 41
+-- prints: drop 40
+-- prints: drop 41

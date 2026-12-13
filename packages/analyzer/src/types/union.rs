@@ -3,7 +3,7 @@
 
 use smallvec::SmallVec;
 
-use crate::ids::{NominalId, ShapeId, TypeId};
+use crate::ids::{ModuleId, NominalId, ShapeId, TypeId};
 use crate::types::relate::Mode;
 use crate::types::store::TypeStore;
 use crate::types::{FieldEntry, FnSig, IntType, Interval, NominalKind, RuntimeKind, TypeKind};
@@ -143,6 +143,31 @@ impl TypeStore {
 			TypeKind::Union(list) => self.list_items(list),
 			_ => std::slice::from_ref(ty),
 		}
+	}
+
+	/// At a structural union conversion, prefer an exact alternative,
+	/// otherwise use the only member the source satisfies.
+	pub fn fitting_member(
+		&self,
+		actual: TypeId,
+		target: TypeId,
+		module: ModuleId,
+	) -> Option<TypeId> {
+		let TypeKind::Union(list) = self.kind(target) else {
+			return None;
+		};
+		let items = self.list_items(list);
+		if items.contains(&actual) {
+			return Some(actual);
+		}
+		let mut types = TypeStore::view(self.global());
+		let mut merger = self.merger(Some(module));
+		let actual = merger.ty(actual);
+		let mut fitting = items
+			.iter()
+			.copied()
+			.filter(|&item| item != TypeId::NONE && types.satisfies(actual, merger.ty(item)));
+		fitting.next().filter(|_| fitting.next().is_none())
 	}
 
 	/// An integer type pattern can cover a smaller integer of the same

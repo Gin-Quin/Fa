@@ -328,10 +328,12 @@ boxed with that item's tag, or refused when no conversion leads there
 the member. An optional gives its member only on the present branch.
 When one anonymous union enters another, an object that fits a narrower
 member is projected by field name and given that member's tag. An optional
-union checks presence before reading the tag and passes through `none`. A borrowing
-call can use a stack box when all retained field types agree. An owned
-projection of a unique union is refused because copying a task or resource
-would create another owner.
+union checks presence before reading the tag and passes through `none`.
+When all retained field types agree, a borrowing call can use a stack box.
+A moved data record transfers those fields, destroys omitted fields in drop
+order and releases only the old box. A resource itself stays whole for
+`destroy`. JavaScript selects the same alternative and drops omitted fields
+before returning the retained fields.
 Otherwise a tag names a representation class and survives the conversion: a literal, a ranged integer and a `Fields` are
 tagged as their base, an enumeration's member or subset as the enumeration
 (`tag_type`). `is` compares the tag, then, for an item narrower than its class

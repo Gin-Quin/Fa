@@ -6,4 +6,35 @@ function observe = (item: Kept | Integer): Integer => if item is Integer { item 
 let source: Wider | Integer = Wider { first = 999, handle = Handle { item = 42 } }
 console.log("borrow", observe(source))
 -- prints: borrow 42
+let assigned: Kept | Integer = source
+console.log("assigned", observe(assigned))
+-- prints: assigned 42
+
+type Pair = { extra: Handle, handle: Handle }
+function run = () => {
+	let pair: Pair | Integer = Pair { extra = Handle { item = 11 }, handle = Handle { item = 12 } }
+	console.log("before", observe(pair))
+	let kept: Kept | Integer = pair
+	console.log("after", observe(kept))
+	let number: Pair | Integer = 7
+	let other: Kept | Integer | none = number
+	if other is Integer { console.log("number", other) }
+}
+run()
+-- prints: before 12
+-- prints: destroy 11
+-- prints: after 12
+-- prints: number 7
+-- prints: destroy 12
+
+let pair: Pair | Integer | none = Pair { extra = Handle { item = 31 }, handle = Handle { item = 32 } }
+let kept: Kept | Integer | none = pair
+if kept is Kept { console.log("moved", kept.handle.item) }
+let absent: Pair | Integer | none = none
+let empty: Kept | Integer | none = absent
+console.log("absent", empty is none)
+-- prints: destroy 31
+-- prints: moved 32
+-- prints: absent true
+-- prints: destroy 32
 -- prints: destroy 42

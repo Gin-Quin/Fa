@@ -222,6 +222,46 @@ impl Generator<'_> {
 		name
 	}
 
+	/// A moved union keeps its selected fields. Release the rest in drop order.
+	pub(super) fn move_union(&mut self, source: TypeId, target: TypeId) -> Option<String> {
+		let mut arms = String::new();
+		let types = self.types;
+		let module = self.session.module_id(self.file);
+		let members = types.union_members(&source);
+		for &item in members {
+			if !matches!(types.kind(item), TypeKind::Object(_)) || types.is_resource(item) {
+				continue;
+			}
+			let Some(kept) = types.fitting_member(item, target, module) else {
+				continue;
+			};
+			if kept == item {
+				continue;
+			}
+			let test = self.member_test(source, item, members)?;
+			let mut fields = Vec::new();
+			let mut drops = String::new();
+			let kept = types.fields_of(kept);
+			for field in types.fields_of(item).iter().rev() {
+				let raw = types.syms.resolve(field.name);
+				let name = Self::property(raw);
+				if kept
+					.iter()
+					.any(|other| types.syms.resolve(other.name) == raw)
+				{
+					fields.push(format!("{name}: $value.{name}"));
+				} else if let Some(drop) = self.owned_drop(field.ty) {
+					drops.push_str(&format!("{drop}($value.{name}); "));
+				}
+			}
+			arms.push_str(&format!(
+				"if ({test}) {{ {drops}return {{ {} }}; }} ",
+				fields.join(", ")
+			));
+		}
+		(!arms.is_empty()).then(|| format!("(($value) => {{ {arms}return $value; }})"))
+	}
+
 	/// The statements of the drop function of a type: each part's drop,
 	/// which cancels a part holding tasks only, in native's order.
 	fn drop_body(&mut self, ty: TypeId) -> Option<Vec<String>> {

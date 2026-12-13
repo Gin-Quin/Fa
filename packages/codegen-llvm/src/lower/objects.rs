@@ -369,15 +369,16 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			self.box_widened(value, Repr::Optional(Scalar::Union), Some(from), lent, node)?;
 		// Only borrow fields that pass through as-is. Converting a field can
 		// produce a temporary that dies at the end of its branch.
-		let lent = lent
-			&& projections.iter().all(|&(source, target)| {
-				let fields = self.types().fields_of(source);
-				self.types().fields_of(target).iter().all(|field| {
-					self.field_index(source, field.name)
-						.is_some_and(|i| self.same_type(fields[i as usize].ty, field.ty))
-				})
-			});
-		if !lent && self.types().is_unique(self.concrete_type(from)) {
+		let exact = projections.iter().all(|&(source, target)| {
+			let fields = self.types().fields_of(source);
+			self.types().fields_of(target).iter().all(|field| {
+				self.field_index(source, field.name)
+					.is_some_and(|i| self.same_type(fields[i as usize].ty, field.ty))
+			})
+		});
+		let moved = !lent && exact && self.unregister(value);
+		let lent = lent && exact;
+		if !lent && !moved && self.types().is_unique(self.concrete_type(from)) {
 			return Err(self.unsupported(node.index(), "copying a unique object between unions"));
 		}
 		let result = self.alloca(value.repr, "projected_union")?;
@@ -403,6 +404,18 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			let mark = self.mark();
 			let payload = self.unbox(value, Repr::Object(source))?;
 			let projected = self.convert(payload, Repr::Object(target), node.index())?;
+			if moved {
+				if self.types().is_resource(source) {
+					return Err(self.unsupported(node.index(), "moving fields out of a resource"));
+				}
+				let fields = self.types().fields_of(source);
+				self.drop_all_but(payload, |index| match fields.get(index) {
+					Some(field) => self.field_index(target, field.name).is_some(),
+					None => self.source_field(target).is_some(),
+				})?;
+				self.free_holder(value, projected.repr)?;
+				self.fresh(projected);
+			}
 			let boxed = self.box_value(projected, Some(target), lent, node)?;
 			self.unregister(boxed);
 			self.store(result, boxed, node)?;
@@ -410,7 +423,11 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			self.builder.build_unconditional_branch(end)?;
 			self.builder.position_at_end(next);
 		}
-		let unchanged = if lent { value } else { self.emit_copy(value)? };
+		let unchanged = if lent || moved {
+			value
+		} else {
+			self.emit_copy(value)?
+		};
 		self.store(result, unchanged, node)?;
 		self.builder.build_unconditional_branch(end)?;
 		self.builder.position_at_end(end);
@@ -2086,7 +2103,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					&& self.destroy_function(object).is_none()
 					&& self.is_temporary(value)
 				{
-					self.drop_all_but(value, index as usize)?;
+					self.drop_all_but(value, |i| i == index as usize)?;
 					return Ok((self.fresh(Val::new(repr, raw)), field_type));
 				}
 				// a relation side holding one element reads as a view of it

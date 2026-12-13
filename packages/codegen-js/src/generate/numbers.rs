@@ -872,6 +872,12 @@ impl Generator<'_> {
 			let location = self.location(n);
 			value = self.range_check(value, target, repr, &location);
 		}
+		if matches!(self.types.kind(target), TypeKind::Union(_))
+			&& self.types.is_unique(source)
+			&& let Some(project) = self.move_union(source, target)
+		{
+			return js::call(&project, &[value.text]);
+		}
 		if let Some(copy) = self.narrowing_copy_at(n) {
 			return js::call(&copy, &[value.text]);
 		}

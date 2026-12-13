@@ -2022,16 +2022,19 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		Ok(())
 	}
 
-	/// Drops the fields of a temporary object but one, which moves out of
-	/// it (a task, a resource): the object is no longer a temporary.
-	pub(crate) fn drop_all_but(&self, value: Val<'ctx>, kept: usize) -> Result<(), Error> {
+	/// Drop the fields left behind when moving parts of a temporary object.
+	pub(crate) fn drop_all_but(
+		&self,
+		value: Val<'ctx>,
+		kept: impl Fn(usize) -> bool,
+	) -> Result<(), Error> {
 		self.unregister(value);
 		let Repr::Object(object) = value.repr else {
 			return Ok(());
 		};
 		let structure = value.value.expect("an object").into_struct_value();
 		for (index, repr) in self.object_fields(object).into_iter().enumerate().rev() {
-			if index != kept && self.needs_drop(repr) {
+			if self.needs_drop(repr) && !kept(index) {
 				let raw = self
 					.builder
 					.build_extract_value(structure, index as u32, "")?;

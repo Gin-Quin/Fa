@@ -21,7 +21,7 @@ use fa_analyzer::lower::copies::whole_result_inputs;
 use fa_analyzer::modules::ResultBorrow;
 use fa_analyzer::symbols::{Resolution, SymbolKind};
 use fa_analyzer::syntax::View;
-use fa_analyzer::types::{CollKind, FnSig, PathRoot, PathStep, TypeKind, TypeStore};
+use fa_analyzer::types::{CollKind, FnSig, PathRoot, PathStep, TypeKind};
 use inkwell::values::{BasicValue, BasicValueEnum, PointerValue};
 
 use crate::error::Error;
@@ -695,16 +695,11 @@ impl<'ctx> Lowering<'_, 'ctx> {
 
 	pub(super) fn fitting_member(&self, actual: TypeId, target: TypeId) -> Option<TypeId> {
 		let actual = self.without_none(self.concrete_type(actual));
-		let items = self.union_items(self.concrete_type(target))?;
-		if items.contains(&actual) {
-			return Some(actual);
-		}
-		let mut types = TypeStore::view(self.types().global());
-		let actual = self.shared_type(actual);
-		let mut fitting = items
-			.into_iter()
-			.filter(|&item| types.satisfies(actual, self.shared_type(item)));
-		fitting.next().filter(|_| fitting.next().is_none())
+		self.types().fitting_member(
+			actual,
+			self.concrete_type(target),
+			self.session.module_id(self.file),
+		)
 	}
 
 	/// Which tasks keep a writable argument's storage, and whether a

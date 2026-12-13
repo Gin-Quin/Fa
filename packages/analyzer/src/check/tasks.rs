@@ -156,6 +156,8 @@ pub(crate) struct TaskState {
 	/// loop of the top level or of a test): a module-level value whose name
 	/// is not among them only changes by the code of the top level.
 	other_code_names: Option<std::collections::HashSet<String>>,
+	/// Separate from watches, whose effects are checked at flush points.
+	has_task_starts: bool,
 }
 
 /// What a call calls, for the summaries.
@@ -1721,7 +1723,7 @@ impl Walker<'_> {
 			.iter()
 			.map(|(place, _)| place)
 			.filter(|&place| {
-				self.is_shared_place(place) && !(top_level && self.top_level_only(place))
+				self.is_shared_place(place) && !(top_level && self.top_level_only(place, false))
 			})
 			.collect();
 		for place in places {
@@ -1731,9 +1733,11 @@ impl Walker<'_> {
 		for (symbol, state) in refs {
 			let current = self.facts.refs.get(state).clone();
 			if current.invalidated.is_some()
-				|| !current.places.iter().any(|&place| {
-					self.is_shared_place(place) && !(top_level && self.top_level_only(place))
-				}) {
+				|| !current
+					.places
+					.iter()
+					.any(|&place| self.shared_borrow(place, top_level))
+			{
 				continue;
 			}
 			let next = self.facts.refs.state(crate::flow::refs::RefState {
@@ -1762,15 +1766,39 @@ impl Walker<'_> {
 	/// Whether other tasks may change a place while this one yields: below a
 	/// module-level `mutable` value, unless the top level yields over its own.
 	fn other_tasks_change(&mut self, place: PlaceId) -> bool {
-		self.is_shared_place(place) && !(self.top_level() && self.top_level_only(place))
+		let top_level = self.top_level();
+		self.shared_borrow(place, top_level)
+	}
+
+	/// An iterator or a reference to a derived result borrows its inputs too.
+	fn shared_borrow(&mut self, place: PlaceId, top_level: bool) -> bool {
+		if self.is_shared_place(place) {
+			return !(top_level && self.top_level_only(place, false));
+		}
+		let Some(symbol) = self.place_symbol(place) else {
+			return false;
+		};
+		let ty = self.a.symbols.symbol(symbol).ty;
+		self.derived_inputs(place, ty).into_iter().any(|source| {
+			if !self.is_shared_place(source) {
+				return false;
+			}
+			// A program's private inputs cannot be changed by another task
+			// unless the program starts one. Watches are checked separately.
+			if self.s.role(self.file) == FileRole::Program {
+				self.collect_other_code_names();
+				return !self.top_level_only(source, true);
+			}
+			true
+		})
 	}
 
 	/// Whether a place is below a module-level value of this file that only
 	/// the code of the top level changes: declared in the module's scope,
 	/// not exported, not another file's (its proxy, `module_key`, or an
 	/// alias), and named in no function, lambda, `start do` block or
-	/// test of the file (`other_code_names`), so no other task can change it.
-	fn top_level_only(&self, place: PlaceId) -> bool {
+	/// test of the file (`collect_other_code_names`), so no other task can change it.
+	fn top_level_only(&self, place: PlaceId, watches_checked: bool) -> bool {
 		let Some(symbol) = self.place_symbol(place) else {
 			return false;
 		};
@@ -1781,6 +1809,9 @@ impl Walker<'_> {
 			|| self.modules.aliases.contains_key(&symbol)
 		{
 			return false;
+		}
+		if watches_checked && !self.tasks.has_task_starts {
+			return true;
 		}
 		let name = self.s.types.syms.resolve(data.name);
 		self.tasks
@@ -1794,7 +1825,11 @@ impl Walker<'_> {
 	/// counts too, which only makes the analysis forget more). Empty when
 	/// the file has no `start`, `submit` or `watch` block: then no other
 	/// task runs its code (the other modules can't see its top level).
-	fn other_code_names(&self) -> std::collections::HashSet<String> {
+	fn collect_other_code_names(&mut self) {
+		if self.tasks.other_code_names.is_some() {
+			return;
+		}
+		let mut watches = false;
 		let mut names = std::collections::HashSet::new();
 		let mut starts = false;
 		let mut stack = vec![(NodeId::new(self.tree.root), false)];
@@ -1807,7 +1842,8 @@ impl Walker<'_> {
 					_ => false,
 				};
 			match view {
-				View::Start(_) | View::Watch(_) => starts = true,
+				View::Start(_) => starts = true,
+				View::Watch(_) => watches = true,
 				View::Access { members, .. }
 					if members
 						.last()
@@ -1824,10 +1860,11 @@ impl Walker<'_> {
 				stack.push((child, inside));
 			}
 		}
-		if !starts {
+		if !starts && !watches {
 			names.clear();
 		}
-		names
+		self.tasks.has_task_starts = starts;
+		self.tasks.other_code_names = Some(names);
 	}
 
 	/// The back-edge of a loop (a new round of its body): in async code, an
@@ -1878,8 +1915,8 @@ impl Walker<'_> {
 			Some(cx) => cx.reactive.is_none() && cx.test,
 			None => self.s.role(self.file) == FileRole::Program,
 		};
-		if top_level && self.tasks.other_code_names.is_none() {
-			self.tasks.other_code_names = Some(self.other_code_names());
+		if top_level {
+			self.collect_other_code_names();
 		}
 		top_level
 	}

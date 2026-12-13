@@ -292,8 +292,6 @@ impl Walker<'_> {
 		// a lambda argument may run inside the callee after the callee's own
 		// effects: its entry facts drop the places they change (found once
 		// the arguments before it are checked), and those its siblings write
-		let callee_effects = matches!(kind, Callee::Function(_) | Callee::Value)
-			&& sig.effects != crate::ids::EffectSetId::EMPTY;
 		let mut sibling_writes: Vec<(crate::ids::PlaceId, bool, NodeId)> = Vec::new();
 		let saved_entry = std::mem::take(&mut self.lambda_entry_writes);
 		let start = siblings.then(|| self.body.flow.clone());
@@ -331,11 +329,15 @@ impl Walker<'_> {
 					self.check_c_argument(value, expected, mutated);
 					continue;
 				}
-				if callee_effects
+				if matches!(kind, Callee::Function(_) | Callee::Value)
 					&& matches!(self.view(self.strip_groups(value)), View::Lambda { .. })
 				{
 					let mut writes =
 						self.callee_effect_places(n, callee, sig.effects, &binding.arguments);
+					writes.extend(
+						self.captured_changes(kind)
+							.map(|(place, invalidates)| (place, invalidates, n)),
+					);
 					writes.extend(sibling_writes.iter().copied());
 					self.lambda_entry_writes = writes;
 				}

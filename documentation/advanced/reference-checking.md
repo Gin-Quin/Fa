@@ -206,6 +206,8 @@ A module-level reference (declared at the top of a file, or as a member of a nam
 
 A reference can be invalidated when it is a `mutable use` (`reuse` moves it), or when its place is in memory owned by a value that is not a `let`: its path from that value crosses an [owning edge](#owning-edges) (an element of a collection, a slice of a string, the payload of a union or an optional, a recursive child). A reference into a `let` value, or an alias of a field (`use address = user.address`), is read freely.
 
+A `when … as` binding that borrows part of a `derived` value is valid until a write to one of its inputs. To keep the part across a write, copy it with `let` before the write.
+
 ```fa
 mutable numbers: Array<Integer> = [1, 2, 3]
 use first = numbers[0]
@@ -234,9 +236,9 @@ While a `for` loop iterates over a collection place `L`, its body can't:
 - mutate `L.length` or `L.size`;
 - invalidate a place that may designate an element of `L`.
 
-Writing the elements, or places inside them, is allowed: `player.score += 1`, `scores[index] = 0`. Implied effects count (see [relations](#relations)). The same rules hold while an iterator into `L` is used.
+A loop inside a closure follows the same rules for collections the closure captures. Writing the elements, or places inside them, is allowed: `player.score += 1`, `scores[index] = 0`. Implied effects count (see [relations](#relations)). The same rules hold while an iterator into `L` is used. When `L` is a `derived` value, changing an input invalidates the iterator.
 
-Nor can the body wait (`await`) when `L` is below a module-level `mutable` or `state` value: another task may change it meanwhile (without an `await`, such a loop [keeps the thread](/advanced/concurrency#letting-other-tasks-run): no other task runs before it ends). Loop over a copy (`for name in copy names`: the loop iterates the copy, not `L`) or a local. The top level of a program may wait in a loop over a value that no function of its file names, as it may [lend it](/advanced/concurrency#tasks-and-references).
+Nor can the body wait (`await`) when `L` is below a module-level `mutable` or `state` value: another task may change it meanwhile (without an `await`, such a loop [keeps the thread](/advanced/concurrency#letting-other-tasks-run): no other task runs before it ends). This includes a `derived` collection when another task can change one of its inputs. Loop over a copy (`for name in copy names`: the loop iterates the copy, not `L`) or a local. The top level of a program may wait in a loop over a value that no function of its file names, as it may [lend it](/advanced/concurrency#tasks-and-references).
 
 ## Relations
 
@@ -290,6 +292,8 @@ Two overlaps are allowed, because the callee's signature declares them, so the c
 
 The declared effects are still checked: `befriend` declares `mutates person.bestFriend`, so `befriend(ana, ana)`, or `befriend(ana, someone)` where `someone` may be `ana`, is an error.
 
+A local function can also change a value it captures. If it clears `values`, it cannot borrow `values` as an argument in the same call. A callback given to that call can read `values`, but it must account for the change. For example, it must handle a missing element even if the index was in range before the call.
+
 A function given to a call counts the other way too: the places it changes through what it captures are changed by the call, since the callee may run it while it uses its other arguments. They must not overlap another argument nor a module-level value the callee uses: `runWith(items, () => items.push(4))` is an error when `runWith` also takes `items`; change `items` after the call instead.
 
 While a call changes a place through an argument, the code it runs reaches that place only through the parameter: the callee and every function given to the call must not use it by another name, whether they name it, capture it, or call a function that does (an engine may work on a copy of the argument during the call, as JavaScript doesn't). Reading only its length counts too:
@@ -316,7 +320,7 @@ function runAll = () mutates named => {
 }
 ```
 
-A module-level [`state`](/advanced/reactivity) value is a module-level value here, and a callee that reads a `derived` value reads the `state` values it reads: `run(() => names.clear())` is an error when `run` reads `names`, or a `derived` value computed from `names`. A `derived` value given as an argument counts as the `state` values it reads too: `walk(long)` is an error when `walk` changes `names`. The same holds for a `derived` value declared in a function, over the `state` values of that function it reads: `walk(short, values)` is an error when `walk` changes its second parameter while it reads its first, and so is a local function reading `short` given a function that changes `values`.
+A module-level [`state`](/advanced/reactivity) value is a module-level value here, and a callee that reads a `derived` value reads the `state` values it reads: `run(() => names.clear())` is an error when `run` reads `names`, or a `derived` value computed from `names`. A `derived` value given as an argument counts as the `state` values it reads too: `walk(long)` is an error when `walk` changes `names`. This includes a part borrowed through a `when … as` binding, such as a string from a field. A binding that loads a number keeps no reference. A union such as `Integer | Boolean` still borrows its storage. A plain local copied by a `derived` declaration is independent of its snapshot. The same holds for a `derived` value declared in a function, over the `state` values of that function it reads: `walk(short, values)` is an error when `walk` changes its second parameter while it reads its first, and so is a local function reading `short` given a function that changes `values`.
 
 `use` aliases can alias each other freely: only the arguments of a call are constrained. Inside the callee, two parameters are distinct roots, except for the declared overlaps above.
 
@@ -507,11 +511,11 @@ Destructors must not access any pool destroyed in the same boundary, directly, t
 
 All targets use the same checker. It records the places and closure origins an expression can designate **when it is evaluated**. Later assignments cannot change that answer. Retain aliases and projections through aggregates. Consider every possible target for effects and require an owner proof for every reachable origin.
 
-- **Reference state.** Track validity, the invalidating operation, owner path, steps below the owner and each index or key identity. An identity can be a literal, interval, symbol plus offset, fresh token or unknown. A `mutable use` can designate several places.
+- **Reference state.** Track validity, the invalidating operation, owner path, steps below the owner and each index or key identity. Record the evaluated origins of borrowed `when` bindings, including cached `derived` results. A change to an input invalidates the borrow. An identity can be a literal, interval, symbol plus offset, fresh token or unknown. A `mutable use` can designate several places.
 - **Joins.** Keep any invalidation, unite possible places and widen intervals to their convex hull. Repeat loops to a fixed point using [range analysis](/values/numbers#range-analysis).
-- **Calls.** Substitute arguments and receivers into interned effect paths. Include implied relation effects. Check overlap using [may designate](#may-designate). Compare writes against storage the callee and its callbacks can also reach through modules or enclosing scopes. Publish external reads in `values_used` and finish recursive comparisons after the file walk.
+- **Calls.** Substitute arguments and receivers into interned effect paths. Include implied relation effects and the local callee’s writes to captures in the overlap check. For a borrowed argument, include the inputs of each `derived` owner. Check overlap using [may designate](#may-designate). Compare writes against storage the callee and its callbacks can also reach through modules or enclosing scopes. Publish external reads in `values_used` and finish recursive comparisons after the file walk.
 - **Module references.** Inside functions, tests, reactive bodies and started blocks, check a module reference from its declaration. A rebindable reference or a path crossing an owning edge from a non-`let` root may become invalid. Track top-level lambda reads and check them at escape.
-- **Flush points.** At `await`, mark valid references and check active iterations against possible `watch` effects. After analyzing the file, keep `REF001` for affected reads and `REF012` for affected iterations. Include writes that change a `derived` input. Declaring a watch runs its body and contributes its effects to the enclosing function.
+- **Flush points.** At `await`, mark valid references and check active iterations against possible `watch` effects. After analyzing the file, keep `REF001` for affected reads and `REF012` for affected iterations. Include writes that change a `derived` input. Protect shared inputs across a wait and suppress yielding in their loops. For a standalone program, check which private inputs other tasks can reach separately from the effects of its `watch` blocks. Declaring a watch runs its body and contributes its effects to the enclosing function.
 
 **Operands held during evaluation.** A reference that must survive a later operand uses the same invalidation rules as a named `use`. Track it in the innermost expression until the operation consumes it. Skip loaded scalars and items already stored by a literal. For calls, release operands before applying the call's own effects. Control flow and short-circuiting isolate their operands. An assignment holds the evaluated steps of its target separately.
 

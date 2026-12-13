@@ -1,0 +1,14 @@
+state names = ["first", "second"]
+state others = ["other"]
+derived kept = names.filter((name) => name.length > 3)
+export function = () => {
+	mutable iterator = kept.values()
+	others.clear()
+	console.log(kept.length)
+	for name in iterator {
+		console.log(name)
+	}
+}
+-- prints: 2
+-- prints: first
+-- prints: second

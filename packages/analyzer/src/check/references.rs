@@ -514,9 +514,16 @@ impl Walker<'_> {
 	pub(super) fn is_loaded(&self, ty: TypeId) -> bool {
 		match self.s.types.kind(ty) {
 			TypeKind::Union(list) => {
+				// Different kinds or widths keep a boxed tag and payload.
 				let members = self.s.types.list_items(list);
-				members.iter().all(|&member| {
-					!matches!(self.s.types.kind(member), TypeKind::None) && self.is_loaded(member)
+				let first = members.first().and_then(|&ty| self.s.types.as_int(ty));
+				first.is_some_and(|first| {
+					members.iter().all(|&member| {
+						self.s
+							.types
+							.as_int(member)
+							.is_some_and(|item| item.storage == first.storage)
+					})
 				})
 			}
 			TypeKind::Object(_) => self.s.types.fields_of(ty).is_empty(),
@@ -2193,10 +2200,11 @@ impl Walker<'_> {
 		if bindings.is_empty() {
 			return;
 		}
-		let Some(subject_place) = self.reference_place(subject) else {
+		// Unlike `use`, a pattern can borrow the cached result of a `derived`.
+		let origins = self.reference_origins(subject);
+		let Some(&subject_place) = origins.first() else {
 			return;
 		};
-		let origins = self.reference_origins(subject);
 		// the declared type of the place: a narrowed read is still a union's
 		let declared = self
 			.place_type(subject_place)
@@ -3052,6 +3060,14 @@ impl Walker<'_> {
 			&& (bounded
 				|| precise
 					&& designated_places.iter().any(|&designated| {
+						let ty = self.a.symbols.symbol(symbol).ty;
+						if self
+							.derived_inputs(designated, ty)
+							.into_iter()
+							.any(|source| self.may_overlap(source, place))
+						{
+							return true;
+						}
 						if invalidates {
 							self.may_be_at_or_below(designated, place)
 						} else {

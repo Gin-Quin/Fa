@@ -1,0 +1,34 @@
+type View = { label: String | Integer, count: Integer }
+state others = ["other"]
+state names = ["first", "second"]
+derived view = View { label = "{names.length} names of a long enough label", count = names.length }
+function run = (action: () => Void) => action()
+export function = () => {
+	run(() => {
+		when view.label is {
+			String as text => {
+				function unused = () mutates names => { names.clear() }
+				others.clear()
+				console.log(view.count)
+				console.log(text)
+			}
+			Integer => {}
+		}
+	})
+	state unrelated = ["third"]
+	state values = ["one", "two"]
+	derived local = View { label = "{values.length} values", count = values.length }
+	function process = (read: () => String) => {
+		unrelated.clear()
+		console.log(local.count)
+		console.log(read())
+	}
+	when local.label is {
+		String as text => process(() => text)
+		Integer => {}
+	}
+}
+-- prints: 2
+-- prints: 2 names of a long enough label
+-- prints: 2
+-- prints: 2 values

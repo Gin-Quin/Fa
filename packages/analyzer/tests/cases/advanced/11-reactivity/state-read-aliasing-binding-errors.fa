@@ -1,0 +1,46 @@
+type View = { label: String | Integer, text: String }
+state names = ["first", "second"]
+derived view = View { label = "{names.length} names", text = "{names.length} names" }
+function show = (name: String) mutates names => {
+	names.clear()
+	console.log("{view.text} {name}")
+}
+function rename = (name: String, target: Array<String>) mutates target => {
+	target.clear()
+	console.log(name)
+}
+export function = () => {
+	when view.label is {
+		String as text => show(text) -- error: REF013
+		Integer => {}
+	}
+	show(view.text) -- error: REF013
+	state values = ["one", "two"]
+	derived local = View { label = "{values.length} values", text = "other" }
+	when local.label is {
+		String as text => rename(text, values) -- error: REF013
+		Integer => {}
+	}
+}
+type Choice = { label: Integer | Boolean }
+state count = 40
+derived choice = Choice { label = count }
+function consume = (label: Integer | Boolean) mutates count => {
+	count = 0
+	console.log(choice.label, label)
+}
+function testChoice = () mutates count => {
+	consume(choice.label) -- error: REF013
+}
+type Counter = { state value: Integer }
+function clearCounter = () => {
+	mutable counter = Counter { value = 2 }
+	derived result = View { label = "{counter.value} names", text = "other" }
+	when result.label is {
+		String as text => {
+			counter.value = 0
+			console.log(text) -- error: REF001
+		}
+		Integer => {}
+	}
+}

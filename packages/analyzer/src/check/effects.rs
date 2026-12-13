@@ -22,6 +22,7 @@
 use std::sync::Arc;
 
 use ethnum::I256;
+use smallvec::SmallVec;
 
 use crate::analysis::{Argument, Callee};
 use crate::builtins::effects::BuiltinEffect;
@@ -37,7 +38,9 @@ use crate::ids::{EffectSetId, NodeId, PathId, PlaceId, SymbolId, TypeId};
 use crate::symbols::{DeclState, Resolution, ScopeKind, SymbolKind};
 use crate::syntax::{self, ArithOp, View};
 use crate::types::relate::Mode;
-use crate::types::{CollKind, ConstValue, Ownership, PathRoot, PathStep, TypeFlags, TypeKind};
+use crate::types::{
+	CollKind, ConstValue, FieldFlags, Ownership, PathRoot, PathStep, TypeFlags, TypeKind,
+};
 
 /// A captured place changed by a function literal, recorded where it is
 /// created (`BodyCx::value_changes`).
@@ -649,16 +652,11 @@ impl Walker<'_> {
 		}
 		// the `watch` blocks that read it become pending (reactivity.rs)
 		self.note_reactive_write(place);
-		// a closure's effect on a captured place is checked where it runs; the
-		// captured references it invalidates are invalid in its body too
-		let module_in_closure = owner == Owner::Module && self.in_closure();
+		// A closure starts without the caller's loops. Its own loops
+		// must also protect captured collections.
 		self.note_replaced_elements(place);
-		if !matches!(owner, Owner::Captured) && !module_in_closure {
-			self.check_iteration(place, invalidates, n, call);
-		}
-		if !module_in_closure {
-			self.invalidate_references(place, invalidates, n);
-		}
+		self.check_iteration(place, invalidates, n, call);
+		self.invalidate_references(place, invalidates, n);
 		self.advance_reference_epochs(place, invalidates, n);
 		if matches!(owner, Owner::Local | Owner::Outside) {
 			return;
@@ -2207,6 +2205,13 @@ impl Walker<'_> {
 		for argument in changed.iter().filter_map(|entry| entry.2) {
 			self.note_reference_write(argument, n);
 		}
+		// Check a local callee's writes to captures against its arguments too.
+		// Replay them only once, with their original assignment details below.
+		let signature_changes = changed.len();
+		changed.extend(
+			self.captured_changes(info.callee)
+				.map(|(place, invalidates)| (place, invalidates, None)),
+		);
 		// the alias rule (advanced brief §5.9): a changed place can't overlap
 		// another argument, and neither can one a function argument changes
 		if !changed.is_empty() || self.has_function_argument(&info) {
@@ -2240,6 +2245,7 @@ impl Walker<'_> {
 				self.check_module_read_aliasing(n, &name, declaration, &changed, arguments, None);
 			}
 		}
+		changed.truncate(signature_changes);
 		// the relation sides the changes also write (relations.rs, §8.6, D47)
 		let implied = if receiver_places.is_empty() {
 			self.implied_by_changes(&changed)
@@ -2695,23 +2701,42 @@ impl Walker<'_> {
 		}
 	}
 
-	/// The places an argument designates: a `derived` value designates the
-	/// values it reads too (`module_values_used`).
+	/// A borrowed part of a `derived` value depends on every input to its
+	/// cached result. A loaded scalar keeps no borrow.
+	pub(super) fn derived_inputs(&mut self, place: PlaceId, ty: TypeId) -> SmallVec<[PlaceId; 2]> {
+		let mut inputs = SmallVec::new();
+		if let Some(symbol) = self.place_symbol(place)
+			&& let root = self.a.symbols.symbol(symbol)
+			&& root.kind == SymbolKind::Derived
+			&& !self.is_loaded(ty)
+			&& let Some(read) = self.module_values_used(root.decl_node)
+		{
+			for &source in read.iter() {
+				// Ordinary mutable locals are copied at declaration. An object
+				// with reactive fields can still supply a live source.
+				let data = self.a.symbols.symbol(source);
+				let types = &self.s.types;
+				if data.kind == SymbolKind::Mutable
+					&& !types.holds(data.ty, TypeFlags::empty(), &mut |part| {
+						types.fields_of(part).iter().any(|field| {
+							field
+								.flags
+								.intersects(FieldFlags::REACTIVE | FieldFlags::RELATION)
+						})
+					}) {
+					continue;
+				}
+				inputs.extend(self.symbol_places(source));
+			}
+		}
+		inputs
+	}
+
+	/// An argument designates its places and the inputs it borrows.
 	fn argument_places(&mut self, argument: NodeId) -> Vec<PlaceId> {
 		let mut places = self.places_of(argument);
-		if let Some(symbol) = self.root_symbol(argument)
-			&& self.a.symbols.symbol(symbol).kind == SymbolKind::Derived
-			&& !self.s.types.is_primitive(self.type_of(argument))
-			&& !places.iter().any(|&place| {
-				matches!(
-					self.places.get(place).step,
-					Some(Step::Length | Step::Size | Step::Capacity)
-				)
-			}) {
-			let read = self.module_values_used(self.a.symbols.symbol(symbol).decl_node);
-			for &value in read.as_deref().unwrap_or_default() {
-				places.extend(self.symbol_places(value));
-			}
+		for index in 0..places.len() {
+			places.extend(self.derived_inputs(places[index], self.type_of(argument)));
 		}
 		places
 	}
@@ -3486,6 +3511,18 @@ impl Walker<'_> {
 		places.sort_unstable();
 		places.dedup();
 		places
+	}
+
+	/// A local function's writes to captures, outside its signature.
+	pub(crate) fn captured_changes(&self, callee: Callee) -> impl Iterator<Item = (PlaceId, bool)> {
+		let effects = match callee {
+			Callee::Function(declaration) => self.closure_effects.get(&declaration),
+			_ => None,
+		};
+		effects
+			.into_iter()
+			.flatten()
+			.map(|entry| (entry.place, entry.invalidates))
 	}
 
 	/// The places a call of a function of the program changes by its own

@@ -1,0 +1,23 @@
+function run = (action: () => Void) => action()
+export function = () => {
+	mutable names = ["one", "two"]
+	state values = ["first", "second"]
+	derived short = values.filter((name) => name.length > 0)
+	function clearBoth = () => {
+		for name in names {
+			names.clear() -- error: REF012
+			console.log(name)
+		}
+		for name in short {
+			values.clear() -- error: REF012
+			console.log(name)
+		}
+	}
+	clearBoth()
+	run(() => {
+		for name in short {
+			values.clear() -- error: REF012
+			console.log(name)
+		}
+	})
+}

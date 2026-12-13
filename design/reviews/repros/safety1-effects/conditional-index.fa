@@ -1,0 +1,8 @@
+export function = () => {
+	mutable values = ["one", "two"]
+	function process = (read: () => String) => {
+		values.clear()
+		console.log(read())
+	}
+	process(if values.length > 0 { () => values[0] catch _ => "no name" } else { () => "no name" })
+}

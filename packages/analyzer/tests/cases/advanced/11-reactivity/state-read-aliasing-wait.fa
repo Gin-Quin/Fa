@@ -1,0 +1,18 @@
+state names = ["first", "second"]
+async function change = () mutates names => {
+	names.clear()
+}
+export async function = () => {
+	state local = ["third", "fourth"]
+	derived kept = local.filter((name) => name.length > 3)
+	let task = start change()
+	for name in kept {
+		await Task.yield()
+		console.log(name)
+	}
+	await task
+	console.log(names.length)
+}
+-- prints: third
+-- prints: fourth
+-- prints: 0

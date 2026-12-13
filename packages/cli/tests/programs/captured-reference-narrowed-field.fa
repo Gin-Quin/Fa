@@ -1,0 +1,45 @@
+-- A named callback borrows the slot even when the field was present at declaration.
+type Child = { number: Integer, items: Array<Integer> }
+type Box = { child: Child? }
+function check = (box: Box) mutates box => {
+	function change = (read: () => Void) => {
+		box.child = Child { number = 23, items = [1, 2, 3] }
+		read()
+		box.child = none
+		read()
+	}
+	if box.child != none {
+		use payload: Child = box.child
+		function original = () => payload.number
+		console.log(original())
+
+		use annotated: Child? = box.child
+		use inferred = (box.child)
+		function current = () => {
+			console.log(annotated?.number ?? -1, inferred?.items.length ?? -1)
+		}
+		change(current)
+	}
+}
+function throughAlias = (box: Box) => {
+	use slot = box.child
+	if slot != none {
+		use payload: Child = slot
+		function read = () => payload.number
+		console.log(read())
+	}
+}
+mutable box = Box { child = Child { number = 7, items = [1] } }
+throughAlias(box) -- prints: 7
+check(box) -- prints: 7
+-- prints: 23 3
+-- prints: -1 -1
+
+-- A lookup can have a null address, but each element stores a plain integer.
+function lookup = (items: Array<Integer>) => {
+	use first = items.get(0)
+	use missing = items.get(1)
+	function read = () => console.log(first ?? -1, missing ?? -1)
+	read()
+}
+lookup([8]) -- prints: 8 -1

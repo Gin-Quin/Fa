@@ -1219,6 +1219,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				}
 				projected
 			}
+			(Repr::Union, Repr::Int(_)) => self.union_integer(value, to, node)?,
 			(Repr::Union | Repr::InlineUnion(_), to) if to.has_value() => self.unbox(value, to)?,
 			(from, to) => {
 				return Err(
@@ -1226,5 +1227,39 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				);
 			}
 		})
+	}
+
+	/// A fallback like `small ?? 0` can join integers of different widths.
+	/// Read the stored member before extending it to the destination.
+	fn union_integer(&self, value: Val<'ctx>, to: Repr, node: usize) -> Result<Val<'ctx>, Error> {
+		let ty = self.concrete_type(self.type_of(self.value_node(node)));
+		let members = self.types().union_members(&ty);
+		let Some((&last, rest)) = members.split_last() else {
+			return self.unbox(value, to);
+		};
+		if rest.is_empty()
+			|| members
+				.iter()
+				.any(|&item| self.types().as_int(item).is_none())
+		{
+			return self.unbox(value, to);
+		}
+		let read = |member| {
+			let repr = self.repr_of(member, node)?;
+			self.convert(self.unbox(value, repr)?, to, node)
+		};
+		let result = self.alloca(to, "integer")?;
+		let end = self.append_block("integer_join");
+		let id = self.box_id(value)?;
+		for &member in rest {
+			let next = self.projection_branch(id, member)?;
+			self.store(result, read(member)?, NodeId::new(node))?;
+			self.builder.build_unconditional_branch(end)?;
+			self.builder.position_at_end(next);
+		}
+		self.store(result, read(last)?, NodeId::new(node))?;
+		self.builder.build_unconditional_branch(end)?;
+		self.builder.position_at_end(end);
+		self.load(result)
 	}
 }

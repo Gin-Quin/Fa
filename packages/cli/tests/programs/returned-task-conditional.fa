@@ -1,0 +1,51 @@
+-- The selected argument and its union must still exist when the task runs.
+type Short = { value: Integer }
+type Small = { item: Short | Integer, count: Integer }
+type Narrow = { item: Short | Integer }
+
+async function later = (box: Small) => {
+	await Task.yield()
+	if box.item is Short { console.log(box.item.value) }
+}
+
+function launch = (box: Small): Task<Void> => start later(box)
+function delegate = (box: Small): Task<Void> => launch(if box.count == 0 { box } else { box })
+
+async function read = (box: Narrow) => {
+	await Task.yield()
+	if box.item is Short { console.log(box.item.value) }
+}
+
+function narrow = (box: Narrow): Task<Void> => start read(box)
+function choose = (box: Small, maker: (box: Small) => Task<Void>): Task<Void> => maker(
+	if box.count == 0 { box } else { Small { item = Short { value = 17 }, count = 0 } }
+)
+
+function launchWith = (box: Small, _index: Integer): Task<Void> => start later(box)
+function fail = (box: Small, numbers: Array<Integer>): Task<Void> throws IndexError => launchWith(
+	if box.count == 0 { box } else { box },
+	try numbers[0]
+)
+
+mutable original = Small { item = Short { value = 42 }, count = 0 }
+let work = delegate(original)
+await work catch _ => {}
+if original.item is Short { console.log(original.item.value) }
+let picked = choose(original, narrow)
+await picked catch _ => {}
+original.count = 1
+let fresh = choose(original, narrow)
+await fresh catch _ => {}
+let cancelled = delegate(original)
+cancelled.cancel()
+await cancelled catch _ => console.log("cancelled")
+let missing = fail(original, []) catch _ => delegate(original)
+await missing catch _ => {}
+console.log("end")
+-- prints: 42
+-- prints: 42
+-- prints: 42
+-- prints: 17
+-- prints: cancelled
+-- prints: 42
+-- prints: end

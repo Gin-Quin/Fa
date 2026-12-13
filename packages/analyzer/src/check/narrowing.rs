@@ -236,9 +236,10 @@ impl Walker<'_> {
 			.iter()
 			.copied()
 			.filter(|&member| {
-				value_members
-					.iter()
-					.any(|&part| self.s.types.satisfies(part, member))
+				value_members.iter().any(|&part| {
+					!self.s.types.object_and_error(part, member)
+						&& self.s.types.satisfies(part, member)
+				})
 			})
 			.collect();
 		if members.is_empty() || members.len() == declared_members.len() {
@@ -300,14 +301,17 @@ impl Walker<'_> {
 	/// Union tests distinguish runtime kinds even for equal integer ranges.
 	fn matches_type_pattern(&mut self, declared: TypeId, member: TypeId, pattern: TypeId) -> bool {
 		let types = &mut self.s.types;
-		if matches!(types.kind(declared), TypeKind::Union(_)) && types.as_int(member).is_some() {
+		if matches!(types.kind(declared), TypeKind::Union(_)) {
 			if let TypeKind::Union(list) = types.kind(pattern) {
 				return (0..types.list_items(list).len()).any(|index| {
 					let item = self.s.types.list_items(list)[index];
 					self.matches_type_pattern(declared, member, item)
 				});
 			}
-			if types.as_int(pattern).is_some() {
+			if types.object_and_error(member, pattern) {
+				return false;
+			}
+			if types.as_int(member).is_some() && types.as_int(pattern).is_some() {
 				return types.integer_pattern_covers(pattern, member);
 			}
 		}

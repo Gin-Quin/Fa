@@ -87,6 +87,22 @@ fn declaration_errors() {
 	assert_eq!(codes("type T = Integer | Float\n"), ["TY040"]);
 }
 
+#[test]
+fn an_error_with_object_fields_still_needs_its_own_arm() {
+	let source = "type Item = { value: Integer }
+		type Failure = Errors { Missing = { value: Integer } }
+		function read = (item: Item | Failure) => when item is { Item => item.value }
+";
+	assert_eq!(codes(source), ["E-WHEN-1"]);
+	assert_eq!(
+		codes(
+			"type Invalid = { x: Integer } | { x: Integer, y: Integer }
+"
+		),
+		["TY040"]
+	);
+}
+
 // ── literals ────────────────────────────────────────────────────────────
 
 #[test]

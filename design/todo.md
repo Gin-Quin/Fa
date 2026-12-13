@@ -199,8 +199,6 @@ The following IDs identify earlier task proposals. Verify dated findings against
 - **Store integer literals in a union with two integer widths.** Native and wasm reject both a binding and an argument after checking succeeds. Record the selected member in the analyzer. Bun prints `true false` and `int32 8` in `design/reviews/repros/cleanup-2026-12-11d/literal-int32-int64.fa` and `design/reviews/repros/cleanup-2026-12-11d/literal-argument-int32-int64.fa`.
 - **Natively, an optional field read through a union of objects is refused.**
   `A { value: Integer? }`, `B { value: String }` read as `item.value` (`Integer | None | String`): "storing this value in a union is not supported by the native backend yet" (`union_fields.rs`: the field is boxed as one member; an optional needs `none` as `None`, else its inner value as the inner type). Program: `design/reviews/repros/native-union-one-path-3b/field-optional.fa`.
-- **`TY040` refuses a union of an object type and an error type that both engines tell apart.**
-  `Task.settled` gives `Array<Point | Oops>`, but `function describe = (value: Point | Oops)` is refused. Apply the [object and error decision](decisions.md#allow-an-object-beside-an-error-type) in `distinguishable` and extend the [inferred outcome test](../packages/cli/tests/programs/union-object-or-error.foreign.fa) to written types. Cover overlapping fields, both member orders, narrowing and destruction. Keep rejecting indistinguishable object pairs.
 
 ### Returned tasks and cancellation
 

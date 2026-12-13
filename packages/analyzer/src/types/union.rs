@@ -107,6 +107,7 @@ impl TypeStore {
 					other != index
 						&& kept[other]
 						&& scratch[other] != member
+						&& !self.object_and_error(member, scratch[other])
 						&& self.assignable(member, scratch[other], Mode::View).is_ok()
 				});
 				if absorbed {
@@ -300,7 +301,7 @@ impl TypeStore {
 			_ if kind_a == RuntimeKind::Object => {
 				let nominal_a = self.is_tagged(ta);
 				let nominal_b = self.is_tagged(tb);
-				if nominal_a && nominal_b {
+				if nominal_a && nominal_b || self.object_and_error(a, b) {
 					return true;
 				}
 				match (ta, tb) {
@@ -311,6 +312,17 @@ impl TypeStore {
 					_ => false,
 				}
 			}
+			_ => false,
+		}
+	}
+
+	/// An error keeps its identity in a union even when its payload
+	/// structurally satisfies an object alternative.
+	pub(crate) fn object_and_error(&self, a: TypeId, b: TypeId) -> bool {
+		use TypeKind::{Member, NamedUnion, Object};
+		match (self.kind(a), self.kind(b)) {
+			(Object(_), Member(id, _) | NamedUnion(id, _))
+			| (Member(id, _) | NamedUnion(id, _), Object(_)) => self.nominal(id).kind == NominalKind::Errors,
 			_ => false,
 		}
 	}

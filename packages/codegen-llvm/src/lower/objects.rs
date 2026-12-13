@@ -394,6 +394,20 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		if !lent && !moved && self.types().is_unique(self.concrete_type(from)) {
 			return Err(self.unsupported(node.index(), "copying a unique object between unions"));
 		}
+		self.project_members(value, &projections, lent, moved, None, node)
+	}
+
+	/// Writable views use the same tag dispatch, lending each payload in
+	/// the task record if the view can outlive the call.
+	pub(super) fn project_members(
+		&self,
+		value: Val<'ctx>,
+		projections: &[(TypeId, TypeId)],
+		lent: bool,
+		moved: bool,
+		storage: Option<PointerValue<'ctx>>,
+		node: NodeId,
+	) -> Result<Val<'ctx>, Error> {
 		let result = self.alloca(value.repr, "projected_union")?;
 		let end = self.append_block("projection_end");
 		if value.repr == Repr::Optional(Scalar::Union) {
@@ -404,19 +418,16 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			self.builder.position_at_end(some);
 		}
 		let id = self.box_id(value)?;
-		for (source, target) in projections {
-			let expected = id.get_type().const_int(self.type_id(source), false);
-			let holds = self
-				.builder
-				.build_int_compare(IntPredicate::EQ, id, expected, "")?;
-			let selected = self.append_block("project");
-			let next = self.append_block("next_member");
-			self.builder
-				.build_conditional_branch(holds, selected, next)?;
-			self.builder.position_at_end(selected);
+		for &(source, target) in projections {
+			let next = self.projection_branch(id, source)?;
 			let mark = self.mark();
 			let payload = self.unbox(value, Repr::Object(source))?;
 			let projected = self.convert(payload, Repr::Object(target), node.index())?;
+			if lent && self.mark() != mark {
+				return Err(
+					self.unsupported(node.index(), "borrowing a temporary field conversion")
+				);
+			}
 			if moved {
 				if self.types().is_resource(source) {
 					return Err(self.unsupported(node.index(), "moving fields out of a resource"));
@@ -425,7 +436,12 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				self.free_holder(value, projected.repr)?;
 				self.fresh(projected);
 			}
-			let boxed = self.box_value(projected, Some(target), lent, node)?;
+			let boxed = if let Some(pointer) = storage {
+				self.fill_box(pointer, target, projected)?;
+				Val::new(Repr::Union, pointer)
+			} else {
+				self.box_value(projected, Some(target), lent, node)?
+			};
 			self.unregister(boxed);
 			self.store(result, boxed, node)?;
 			self.end_scope(mark, None)?;
@@ -442,6 +458,23 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		self.builder.position_at_end(end);
 		let result = self.load(result)?;
 		Ok(if lent { result } else { self.fresh(result) })
+	}
+
+	pub(super) fn projection_branch(
+		&self,
+		id: IntValue<'ctx>,
+		source: TypeId,
+	) -> Result<super::BasicBlock<'ctx>, Error> {
+		let expected = id.get_type().const_int(self.type_id(source), false);
+		let holds = self
+			.builder
+			.build_int_compare(IntPredicate::EQ, id, expected, "")?;
+		let selected = self.append_block("project");
+		let next = self.append_block("next_member");
+		self.builder
+			.build_conditional_branch(holds, selected, next)?;
+		self.builder.position_at_end(selected);
+		Ok(next)
 	}
 
 	/// A value stored as a member of an anonymous union type: boxed as

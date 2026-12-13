@@ -1229,7 +1229,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		for (position, (repr, raw)) in params.iter().zip(given).enumerate() {
 			let member = self.types().params(to_sig.params)[position].ty;
 			let wider = from_params.get(position).copied().unwrap_or(*repr);
-			if !self.signature_borrows(to, position, *repr) {
+			let changed_box = repr.boxed_union() && changed.contains(&position);
+			if !changed_box && !self.signature_borrows(to, position, *repr) {
 				let mut argument = Val::new(*repr, raw);
 				if asynchronous
 					&& holds_block(false, *repr)
@@ -1246,9 +1247,15 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				places.push(None);
 				continue;
 			}
-			let mut slot = Slot {
-				pointer: raw.into_pointer_value(),
-				repr: *repr,
+			let mut slot = if changed_box {
+				let slot = self.alloca(*repr, "union_argument")?;
+				self.builder.build_store(slot.pointer, raw)?;
+				slot
+			} else {
+				Slot {
+					pointer: raw.into_pointer_value(),
+					repr: *repr,
+				}
 			};
 			if asynchronous
 				&& !changed.contains(&position)

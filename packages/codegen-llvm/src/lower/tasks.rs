@@ -61,7 +61,7 @@ use rustc_hash::FxHashMap;
 
 use crate::error::Error;
 use crate::lower::ownership::Cleanup;
-use crate::lower::references::WriteBack;
+use crate::lower::references::{ViewMember, WriteBack};
 use crate::lower::values::{IntRepr, Repr, Scalar, Val};
 use crate::lower::{FAST_CALLING_CONVENTION, Function, Lowering, Slot};
 use crate::target::Target;
@@ -2025,14 +2025,21 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		&mut self,
 		place: Slot<'ctx>,
 		repr: Repr,
-		member: Repr,
+		member: &ViewMember,
 		changed: bool,
 		boxed: bool,
 		children: &[TaskProjection],
 	) -> Result<(PointerValue<'ctx>, Slot<'ctx>, PointerValue<'ctx>), Error> {
 		let header = self.pointer_type().array_type(3);
 		let payload = if boxed {
-			self.box_type(Some(member))
+			self.box_type(Some(member.repr))
+		} else if let Some(largest) = member
+			.projections
+			.iter()
+			.map(|&(_, ty)| self.box_type(Some(Repr::Object(ty))))
+			.max_by_key(|ty| self.target_data().get_abi_size(ty))
+		{
+			largest
 		} else {
 			self.context.struct_type(&[], false)
 		};
@@ -2048,10 +2055,13 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let record = self.task_view_record(layout, children, |this, record| {
 			if changed {
 				let destination = this.builder.build_struct_gep(layout, record, 1, "")?;
-				let destination = this
-					.builder
-					.build_load(this.pointer_type(), destination, "")?
-					.into_pointer_value();
+				let destination = if place.repr.boxed_union() {
+					destination
+				} else {
+					this.builder
+						.build_load(this.pointer_type(), destination, "")?
+						.into_pointer_value()
+				};
 				this.write_back(&WriteBack::Fields {
 					place: Slot {
 						pointer: destination,
@@ -2061,13 +2071,20 @@ impl<'ctx> Lowering<'_, 'ctx> {
 						pointer: this.builder.build_struct_gep(layout, record, 2, "")?,
 						repr,
 					},
-					member,
+					member: member.clone(),
 				})?;
 			}
 			Ok(())
 		})?;
 		let field = |index| self.builder.build_struct_gep(layout, record, index, "");
-		self.builder.build_store(field(1)?, place.pointer)?;
+		// The adapter's slot can disappear before a returned task finishes.
+		// A union cannot change tags, so save its box directly.
+		let destination = if place.repr.boxed_union() {
+			self.load(place)?.value.expect("a box").into_pointer_value()
+		} else {
+			place.pointer
+		};
+		self.builder.build_store(field(1)?, destination)?;
 		let view = Slot {
 			pointer: field(2)?,
 			repr,

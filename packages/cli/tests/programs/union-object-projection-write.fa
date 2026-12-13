@@ -1,0 +1,91 @@
+type Lists = { text: Array<Integer>, title: String }
+type Named = { name: String, text: Array<Integer>, title: String }
+type ChangeNamed = (item: Named | Integer) => Void mutates item
+
+function change = (item: Lists | Integer) mutates item => {
+	if item is Lists {
+		item.text = [1, 2, 3]
+		item.title = "changed"
+	}
+}
+function apply = (callback: ChangeNamed, target: Named | Integer) mutates target => callback(target)
+
+mutable named: Named | Integer = Named { name = "named", text = [8], title = "title" }
+apply(change, named)
+if named is Named { console.log("union", named.text.length, named.name, named.title) }
+-- prints: union 3 named changed
+
+mutable number: Named | Integer = 9
+apply(change, number)
+if number is Integer { console.log("number", number) }
+-- prints: number 9
+
+mutable other: Named | Integer = Named { name = "direct", text = [], title = "" }
+change(other)
+if other is Named { console.log(other.name, other.text.length, other.title) }
+-- prints: direct 3 changed
+
+function changeOptional = (item: Lists | Integer | none) mutates item => {
+	if item is Lists { item.title = "present" }
+}
+mutable maybe: Named | Integer | none = Named { name = "maybe", text = [], title = "title" }
+changeOptional(maybe)
+if maybe is Named { console.log(maybe.name, maybe.title) }
+maybe = none
+changeOptional(maybe)
+console.log("absent", maybe is none)
+-- prints: maybe present
+-- prints: absent true
+
+function fail = (item: Lists | Integer, values: Array<Integer>) throws IndexError mutates item => {
+	change(item)
+	console.log(try values[0])
+}
+mutable failed: Named | Integer = Named { name = "error", text = [], title = "" }
+fail(failed, []) catch _ => {}
+if failed is Named { console.log(failed.name, failed.text.length) }
+-- prints: error 3
+
+async function later = (item: Lists | Integer) mutates item => {
+	await Task.yield()
+	change(item)
+}
+async function run = () => {
+	mutable first: Named | Integer = Named { name = "task", text = [], title = "" }
+	let task = start later(first)
+	await task
+	if first is Named { console.log(first.name, first.text.length) }
+	let callback: async (item: Named | Integer) => Void mutates item = later
+	mutable second: Named | Integer = Named { name = "adapter", text = [], title = "" }
+	let adapted = start callback(second)
+	await adapted
+	if second is Named { console.log(second.name, second.text.length) }
+}
+await run()
+-- prints: task 3
+-- prints: adapter 3
+
+function launch = (item: Lists | Integer): Task<Void> mutates item => start later(item)
+let make: (item: Named | Integer) => Task<Void> mutates item = launch
+mutable deferred: Named | Integer = Named { name = "returned", text = [], title = "" }
+let task = make(deferred)
+await task catch _ => {}
+if deferred is Named { console.log(deferred.name, deferred.text.length) }
+-- prints: returned 3
+
+mutable narrowed: Named | Integer = Named { name = "narrowed", text = [], title = "" }
+if narrowed is Named {
+	change(narrowed)
+	if narrowed is Named { console.log(narrowed.name, narrowed.text.length) }
+}
+-- prints: narrowed 3
+
+type Count = { value: Integer }
+type Record = { name: String, value: Integer }
+function choose = (item: Lists | Count) mutates item => {
+	if item is Lists { item.title = "lists" } else { item.value = 42 }
+}
+mutable counted: Named | Record = Record { name = "count", value = 0 }
+choose(counted)
+if counted is Record { console.log(counted.name, counted.value) }
+-- prints: count 42

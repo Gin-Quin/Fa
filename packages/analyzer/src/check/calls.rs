@@ -13,11 +13,13 @@ use crate::analysis::{Argument, CallInfo, Callee, NodeFlags};
 use crate::builtins::{self, BuiltinKind};
 use crate::check::Walker;
 use crate::diagnostics::Code;
+use crate::diagnostics::codes::advanced::MEM003;
 use crate::diagnostics::codes::types::{
 	FN021, FN022, FN023, FN024, FN025, FN026, FN027, FN029, TY052, TY054,
 };
 use crate::diagnostics::codes::values::{E_OBJ_6, E_TYPE_1};
 use crate::ids::{NodeId, Sym, SymbolId, TypeId};
+use crate::lower::copies::{is_value_form, whole_result_inputs};
 use crate::symbols::{Resolution, SymbolKind};
 use crate::syntax::{self, NodeList, View};
 use crate::types::{CollKind, ParamSig, TypeKind};
@@ -68,6 +70,73 @@ struct Binding {
 }
 
 impl Walker<'_> {
+	/// Lend a conditional's result after choosing its whole owner. Applying
+	/// the parameter's narrowing inside a branch would destroy that owner
+	/// before the call. Keep contextual typing for the branch expressions.
+	fn argument_owner(&mut self, value: NodeId, actual: TypeId) -> TypeId {
+		if !matches!(
+			self.s.types.kind(actual),
+			TypeKind::Object(_) | TypeKind::Union(_)
+		) || !is_value_form(&self.tree, &self.a, value)
+		{
+			return actual;
+		}
+		let mut pending = vec![value];
+		let mut joins = Vec::new();
+		let mut results = Vec::new();
+		let mut members = Vec::new();
+		let mut narrowed = false;
+		while let Some(node) = pending.pop() {
+			let ty = self.type_of(node);
+			if ty == TypeId::NEVER {
+				continue;
+			}
+			if let Some(inputs) = whole_result_inputs(&self.tree, &self.a, node) {
+				joins.push(node);
+				pending.extend(inputs);
+			} else if !ty.is_unset() {
+				let record = matches!(self.s.types.kind(ty), TypeKind::Object(_))
+					&& self.a.coercion(node).is_some_and(|target| {
+						matches!(self.s.types.kind(target), TypeKind::Object(_))
+					})
+					&& self.s.types.contains_resource(ty);
+				narrowed |= record;
+				let member = if record {
+					ty
+				} else {
+					self.a.union_member(node).unwrap_or(ty)
+				};
+				results.push((node, record));
+				members.push(member);
+			}
+		}
+		if !narrowed || self.s.types.consumes_parameter(actual) {
+			return actual;
+		}
+		let owner = self.s.types.union(&members);
+		if self.s.types.indistinguishable_pair(owner).is_some()
+			|| matches!(self.s.types.kind(actual), TypeKind::Object(_))
+				&& matches!(self.s.types.kind(owner), TypeKind::Union(_))
+		{
+			let message = "these branches need different resource owners. Call the function in each branch so each owner lives through its call";
+			self.report_flow(self.diagnostic(&MEM003, value, message));
+			return actual;
+		}
+		self.set_flag(value, NodeFlags::ARGUMENT_OWNER);
+		for node in joins {
+			self.set_type(node, owner);
+			self.a.coercions.remove(&node);
+			self.a.union_members.remove(&node);
+		}
+		for (node, record) in results {
+			if record {
+				self.a.coercions.remove(&node);
+			}
+			self.record_union_member(node, self.type_of(node), owner);
+		}
+		owner
+	}
+
 	/// `callee(arguments)`: a conversion `Int8(x)`, a direct call of a
 	/// `function`, or a call of a function value.
 	pub(super) fn check_call(
@@ -389,6 +458,11 @@ impl Walker<'_> {
 					// a parameter is a view of its argument; a built-in method
 					// (`push`, `add`) stores a copy (advanced brief §10.4)
 					self.view_sink = !matches!(kind, Callee::Builtin(_));
+					let actual = if self.view_sink && !started && !sig.is_async {
+						self.argument_owner(value, actual)
+					} else {
+						actual
+					};
 					self.sink(value, actual, expected);
 					self.view_sink = false;
 				}

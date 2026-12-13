@@ -473,8 +473,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				}
 				Argument::Given(argument) => {
 					let mut lowered = evaluated[&position];
-					if repr == Repr::Union
-						&& lowered.repr == repr
+					if repr.boxed_union()
+						&& lowered.repr.union_source()
 						&& let Some(sig) = sig
 					{
 						let ty = self.types().params(self.types().sig(sig).params)[position].ty;
@@ -1864,7 +1864,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 								repr: item,
 							})?
 						}
-						None if item == Repr::Union => {
+						None if item.boxed_union() => {
 							let value_type = self.type_of(value);
 							let argument = self.expr(value)?;
 							self.project_union(argument, value_type, item_type, !owned, value)?

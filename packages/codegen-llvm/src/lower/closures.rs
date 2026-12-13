@@ -1076,7 +1076,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			if from_throws == to_throws
 				&& same_params
 				&& (from_ret == to_ret || !to_ret.has_value())
-				&& (to_ret != Repr::Union || same(source.ret, target.ret))
+				&& (!to_ret.boxed_union() || same(source.ret, target.ret))
 			{
 				return Ok(retagged);
 			}
@@ -1229,7 +1229,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		for (position, (repr, raw)) in params.iter().zip(given).enumerate() {
 			let member = self.types().params(to_sig.params)[position].ty;
 			let wider = from_params.get(position).copied().unwrap_or(*repr);
-			if !self.signature_borrows(to, position, *repr) {
+			let changed_box = repr.boxed_union() && changed.contains(&position);
+			if !changed_box && !self.signature_borrows(to, position, *repr) {
 				let mut argument = Val::new(*repr, raw);
 				if asynchronous
 					&& holds_block(false, *repr)
@@ -1246,9 +1247,15 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				places.push(None);
 				continue;
 			}
-			let mut slot = Slot {
-				pointer: raw.into_pointer_value(),
-				repr: *repr,
+			let mut slot = if changed_box {
+				let slot = self.alloca(*repr, "union_argument")?;
+				self.builder.build_store(slot.pointer, raw)?;
+				slot
+			} else {
+				Slot {
+					pointer: raw.into_pointer_value(),
+					repr: *repr,
+				}
 			};
 			if asynchronous
 				&& !changed.contains(&position)
@@ -1642,8 +1649,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		node: NodeId,
 	) -> Result<Val<'ctx>, Error> {
 		let owned = self.types().owns_parameter(ty, position);
-		let argument = if argument.repr == Repr::Union
-			&& repr == Repr::Union
+		let argument = if argument.repr.union_source()
+			&& repr.boxed_union()
 			&& let Some(sig) = self.signature(ty)
 		{
 			let target = self.types().params(sig.params)[position].ty;

@@ -54,3 +54,6 @@ console.log("arguments", mapped[0] catch _ => -1, mapped[1] catch _ => -1, varia
 -- prints: branch 2 2
 -- prints: stores 2 2 2
 -- prints: arguments 2 7 2
+
+if named is Named { console.log("narrowed", read(named)) }
+-- prints: narrowed 2

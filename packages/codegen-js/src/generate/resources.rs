@@ -222,6 +222,56 @@ impl Generator<'_> {
 		name
 	}
 
+	/// A moved union keeps its selected fields. Release the rest in drop order.
+	pub(super) fn move_projection(&mut self, source: TypeId, target: TypeId) -> Option<String> {
+		let mut arms = String::new();
+		let types = self.types;
+		let module = self.session.module_id(self.file);
+		let members = types.union_members(&source);
+		for &item in members {
+			if !matches!(types.kind(item), TypeKind::Object(_)) || types.is_resource(item) {
+				continue;
+			}
+			let kept = match types.kind(target) {
+				TypeKind::Object(_) => target,
+				TypeKind::Union(_) => types.fitting_member(item, target, module)?,
+				_ => return None,
+			};
+			if kept == item {
+				continue;
+			}
+			let test = self.member_test(source, item, members)?;
+			let mut fields = Vec::new();
+			let mut drops = String::new();
+			let kept = types.fields_of(kept);
+			for field in types.fields_of(item).iter().rev() {
+				let raw = types.syms.resolve(field.name);
+				let name = Self::property(raw);
+				if let Some(other) = kept
+					.iter()
+					.find(|other| types.syms.resolve(other.name) == raw)
+				{
+					let mut read = format!("$value.{name}");
+					if field.ty != other.ty
+						&& let Some(project) = self.move_projection(field.ty, other.ty)
+					{
+						read = format!("{project}({read})");
+					}
+					fields.push(format!("{name}: {read}"));
+				} else if let Some(drop) = self.owned_drop(field.ty) {
+					drops.push_str(&format!("{drop}($value.{name}); "));
+				}
+			}
+			// Project retained fields in shape order before the outer drops.
+			fields.reverse();
+			arms.push_str(&format!(
+				"if ({test}) {{ const kept = {{ {} }}; {drops}return kept; }} ",
+				fields.join(", ")
+			));
+		}
+		(!arms.is_empty()).then(|| format!("(($value) => {{ {arms}return $value; }})"))
+	}
+
 	/// The statements of the drop function of a type: each part's drop,
 	/// which cancels a part holding tasks only, in native's order.
 	fn drop_body(&mut self, ty: TypeId) -> Option<Vec<String>> {

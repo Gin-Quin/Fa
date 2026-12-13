@@ -256,6 +256,14 @@ pub enum Repr {
 }
 
 impl Repr {
+	pub(super) fn boxed_union(self) -> bool {
+		matches!(self, Repr::Union | Repr::Optional(Scalar::Union))
+	}
+
+	pub(super) fn union_source(self) -> bool {
+		self.boxed_union() || matches!(self, Repr::Optional(Scalar::Object(_)))
+	}
+
 	/// Optionality is flattened: an absent lookup and a stored `none` have
 	/// the same value, including for a collection whose only item is None.
 	pub fn optional(self) -> Option<Self> {
@@ -815,14 +823,17 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			return true;
 		}
 		let types = self.types();
-		let names = |ty: TypeId| -> Vec<_> {
-			types
-				.fields_of(ty)
-				.iter()
-				.map(|field| types.syms.resolve(field.name))
-				.collect()
-		};
-		names(a) == names(b) && self.object_type(a) == self.object_type(b)
+		// A box pointer alone says nothing about the active member's layout.
+		let fields = types.fields_of(a);
+		let other = types.fields_of(b);
+		self.object_type(a) == self.object_type(b)
+			&& fields.len() == other.len()
+			&& fields.iter().zip(other).all(|(from, to)| {
+				self.same_field_name(from.name, to.name)
+					&& self.union_projections(from.ty, to.ty).is_empty()
+					&& (!matches!(types.kind(from.ty), TypeKind::Object(_))
+						|| self.same_type(from.ty, to.ty))
+			})
 	}
 
 	/// An optional converted to an optional of another representation (`Node?`
@@ -1142,6 +1153,13 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			}
 			// structural typing: the fields of the target, by name
 			(Repr::Object(from_type), Repr::Object(to_type)) => {
+				let original = value;
+				let at = NodeId::new(node);
+				let moved = self.analysis.coercion(at).is_some()
+					&& self.analysis.union_member(at).is_none()
+					&& self.is_temporary(original)
+					&& self.types().is_unique(from_type)
+					&& !self.types().is_resource(from_type);
 				let source = raw.into_struct_value();
 				// the hidden source, carried as the fields are
 				let mut value = self.new_object(to_type);
@@ -1163,12 +1181,30 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					}) else {
 						return Err(self.unsupported(node, "converting this object"));
 					};
-					let from_repr = self.repr_of(from_fields[position].ty, node)?;
+					let from = from_fields[position].ty;
+					let from_repr = self.repr_of(from, node)?;
 					let to_repr = self.repr_of(field.ty, node)?;
 					let extracted =
 						self.builder
 							.build_extract_value(source, position as u32, "")?;
-					let converted = self.convert(Val::new(from_repr, extracted), to_repr, node)?;
+					let mut item = Val::new(from_repr, extracted);
+					if moved {
+						self.fresh(item);
+					}
+					if to_repr.boxed_union() {
+						item = self.project_union(item, from, field.ty, !moved, at)?;
+						if !moved && item.value != Some(extracted) && self.task_borrows_view(at) {
+							return Err(self.unsupported(
+								node,
+								"a task borrowing a projected union field (store the converted record first)",
+							));
+						}
+					}
+					let converted = if moved {
+						self.owned_as(item, to_repr, Some(at))?
+					} else {
+						self.convert(item, to_repr, node)?
+					};
 					if let Some(converted) = converted.value {
 						value = self
 							.builder
@@ -1176,7 +1212,12 @@ impl<'ctx> Lowering<'_, 'ctx> {
 							.into_struct_value();
 					}
 				}
-				Val::new(to, value)
+				let projected = Val::new(to, value);
+				if moved {
+					self.drop_omitted_fields(original, from_type, to_type)?;
+					self.fresh(projected);
+				}
+				projected
 			}
 			(Repr::Union | Repr::InlineUnion(_), to) if to.has_value() => self.unbox(value, to)?,
 			(from, to) => {

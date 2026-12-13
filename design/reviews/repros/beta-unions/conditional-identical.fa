@@ -1,0 +1,13 @@
+type Short = { value: Integer }
+type Small = { item: Short | Integer, count: Integer }
+async function later = (box: Small) => {
+	await Task.yield()
+	if box.item is Short { console.log(box.item.value) }
+}
+function launch = (box: Small): Task<Void> => start later(box)
+function delegate = (box: Small): Task<Void> => launch(if box.count == 0 { box } else { box })
+mutable original = Small { item = Short { value = 42 }, count = 0 }
+let work = delegate(original)
+await work catch _ => {}
+if original.item is Short { console.log(original.item.value) }
+console.log("end")

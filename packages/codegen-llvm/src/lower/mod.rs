@@ -3267,7 +3267,10 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 					self.free_holder(value, narrowed)?;
 					return Ok(self.fresh(member));
 				}
-				if self.argument_repr == Some((node, value.repr)) {
+				// A structural coercion needs the actual member before projecting its fields.
+				if self.argument_repr == Some((node, value.repr))
+					&& self.analysis.coercion(node).is_none()
+				{
 					return Ok(value);
 				}
 				let narrowed = self.node_repr(node).unwrap_or(value.repr);

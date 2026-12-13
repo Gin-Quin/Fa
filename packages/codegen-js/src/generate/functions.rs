@@ -1263,7 +1263,8 @@ impl Generator<'_> {
 				&& !info.owns(position)
 				&& (matches!(self.types.kind(self.type_of(node)), TypeKind::Member(..))
 					|| self.analysis.union_member(node) == Some(member)
-						&& self.types.param_mutated(self.types.sig(sig), position)) =>
+						&& (self.types.param_mutated(self.types.sig(sig), position)
+							|| self.types.is_unique(self.type_of(node)))) =>
 			{
 				let value = self.expr_raw(node);
 				let value = self.statement_temporary(node, value);

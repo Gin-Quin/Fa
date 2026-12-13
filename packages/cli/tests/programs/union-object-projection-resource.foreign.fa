@@ -6,4 +6,77 @@ function observe = (item: Kept | Integer): Integer => if item is Integer { item 
 let source: Wider | Integer = Wider { first = 999, handle = Handle { item = 42 } }
 console.log("borrow", observe(source))
 -- prints: borrow 42
+let assigned: Kept | Integer = source
+console.log("assigned", observe(assigned))
+-- prints: assigned 42
+
+type Pair = { extra: Handle, handle: Handle }
+function run = () => {
+	let pair: Pair | Integer = Pair { extra = Handle { item = 11 }, handle = Handle { item = 12 } }
+	console.log("before", observe(pair))
+	let kept: Kept | Integer = pair
+	console.log("after", observe(kept))
+	let number: Pair | Integer = 7
+	let other: Kept | Integer | none = number
+	if other is Integer { console.log("number", other) }
+}
+run()
+-- prints: before 12
+-- prints: destroy 11
+-- prints: after 12
+-- prints: number 7
+-- prints: destroy 12
+
+let pair: Pair | Integer | none = Pair { extra = Handle { item = 31 }, handle = Handle { item = 32 } }
+let kept: Kept | Integer | none = pair
+if kept is Kept { console.log("moved", kept.handle.item) }
+let absent: Pair | Integer | none = none
+let empty: Kept | Integer | none = absent
+console.log("absent", empty is none)
+-- prints: destroy 31
+-- prints: moved 32
+-- prints: absent true
+
+type Large = { item: Pair | Integer }
+type Small = { item: Kept | Integer }
+function read = (box: Small): Integer => observe(box.item)
+let large = Large { item = Pair { extra = Handle { item = 51 }, handle = Handle { item = 52 } } }
+console.log("nested borrow", read(large))
+let small: Small = large
+console.log("nested move", read(small))
+-- prints: nested borrow 52
+-- prints: destroy 51
+-- prints: nested move 52
+
+type Both = { first: Large, last: Large, omitted: Handle }
+type Two = { first: Small, last: Small }
+function nested = () => {
+	let both = Both {
+		first = Large { item = Pair { extra = Handle { item = 81 }, handle = Handle { item = 82 } } }
+		last = Large { item = Pair { extra = Handle { item = 91 }, handle = Handle { item = 92 } } }
+		omitted = Handle { item = 99 }
+	}
+	let two: Two = both
+	console.log("two", read(two.first), read(two.last))
+}
+nested()
+-- prints: destroy 81
+-- prints: destroy 91
+-- prints: destroy 99
+-- prints: two 82 92
+-- prints: destroy 92
+-- prints: destroy 82
+
+function show = (item: Kept | Integer) => console.log("show", observe(item))
+function showNested = (box: Small) => show(box.item)
+show(Pair { extra = Handle { item = 61 }, handle = Handle { item = 62 } })
+showNested(Large { item = Pair { extra = Handle { item = 71 }, handle = Handle { item = 72 } } })
+-- prints: show 62
+-- prints: destroy 62
+-- prints: destroy 61
+-- prints: show 72
+-- prints: destroy 72
+-- prints: destroy 71
+-- prints: destroy 52
+-- prints: destroy 32
 -- prints: destroy 42

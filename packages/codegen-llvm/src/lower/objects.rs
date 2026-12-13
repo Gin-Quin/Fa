@@ -348,6 +348,19 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			.collect()
 	}
 
+	pub(super) fn drop_omitted_fields(
+		&self,
+		value: Val<'ctx>,
+		source: TypeId,
+		target: TypeId,
+	) -> Result<(), Error> {
+		let fields = self.types().fields_of(source);
+		self.drop_all_but(value, |index| match fields.get(index) {
+			Some(field) => self.field_index(target, field.name).is_some(),
+			None => self.source_field(target).is_some(),
+		})
+	}
+
 	pub(super) fn project_union(
 		&self,
 		value: Val<'ctx>,
@@ -356,55 +369,110 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		lent: bool,
 		node: NodeId,
 	) -> Result<Val<'ctx>, Error> {
-		if value.repr != Repr::Union {
+		if !value.repr.union_source() {
 			return Ok(value);
 		}
 		let projections = self.union_projections(from, to);
-		if projections.is_empty() {
+		if projections.is_empty() || self.without_none(to) != to {
 			return Ok(value);
 		}
+		// A single optional object has an inline payload. Give its present
+		// branch the same source tag as a boxed union before dispatch.
+		let value =
+			self.box_widened(value, Repr::Optional(Scalar::Union), Some(from), lent, node)?;
 		// Only borrow fields that pass through as-is. Converting a field can
 		// produce a temporary that dies at the end of its branch.
-		let lent = lent
-			&& projections.iter().all(|&(source, target)| {
-				let fields = self.types().fields_of(source);
-				self.types().fields_of(target).iter().all(|field| {
-					self.field_index(source, field.name)
-						.is_some_and(|i| self.same_type(fields[i as usize].ty, field.ty))
-				})
-			});
-		if !lent && self.types().is_unique(self.concrete_type(from)) {
+		let exact = projections.iter().all(|&(source, target)| {
+			let fields = self.types().fields_of(source);
+			self.types().fields_of(target).iter().all(|field| {
+				self.field_index(source, field.name)
+					.is_some_and(|i| self.same_type(fields[i as usize].ty, field.ty))
+			})
+		});
+		let moved = !lent && exact && self.unregister(value);
+		let lent = lent && exact;
+		if !lent && !moved && self.types().is_unique(self.concrete_type(from)) {
 			return Err(self.unsupported(node.index(), "copying a unique object between unions"));
 		}
-		let result = self.alloca(Repr::Union, "projected_union")?;
+		self.project_members(value, &projections, lent, moved, None, node)
+	}
+
+	/// Writable views use the same tag dispatch, lending each payload in
+	/// the task record if the view can outlive the call.
+	pub(super) fn project_members(
+		&self,
+		value: Val<'ctx>,
+		projections: &[(TypeId, TypeId)],
+		lent: bool,
+		moved: bool,
+		storage: Option<PointerValue<'ctx>>,
+		node: NodeId,
+	) -> Result<Val<'ctx>, Error> {
+		let result = self.alloca(value.repr, "projected_union")?;
 		let end = self.append_block("projection_end");
+		if value.repr == Repr::Optional(Scalar::Union) {
+			self.store(result, value, node)?;
+			let (present, _) = self.optional_split(value)?;
+			let some = self.append_block("project_present");
+			self.builder.build_conditional_branch(present, some, end)?;
+			self.builder.position_at_end(some);
+		}
 		let id = self.box_id(value)?;
-		for (source, target) in projections {
-			let expected = id.get_type().const_int(self.type_id(source), false);
-			let holds = self
-				.builder
-				.build_int_compare(IntPredicate::EQ, id, expected, "")?;
-			let selected = self.append_block("project");
-			let next = self.append_block("next_member");
-			self.builder
-				.build_conditional_branch(holds, selected, next)?;
-			self.builder.position_at_end(selected);
+		for &(source, target) in projections {
+			let next = self.projection_branch(id, source)?;
 			let mark = self.mark();
 			let payload = self.unbox(value, Repr::Object(source))?;
 			let projected = self.convert(payload, Repr::Object(target), node.index())?;
-			let boxed = self.box_value(projected, Some(target), lent, node)?;
-			self.store(result, boxed, node)?;
+			if lent && self.mark() != mark {
+				return Err(self.unsupported(node.index(), "lending a converted field"));
+			}
+			if moved {
+				if self.types().is_resource(source) {
+					return Err(self.unsupported(node.index(), "moving fields out of a resource"));
+				}
+				self.drop_omitted_fields(payload, source, target)?;
+				self.free_holder(value, projected.repr)?;
+				self.fresh(projected);
+			}
+			let boxed = if let Some(pointer) = storage {
+				self.fill_box(pointer, target, projected)?;
+				Val::new(Repr::Union, pointer)
+			} else {
+				self.box_value(projected, Some(target), lent, node)?
+			};
 			self.unregister(boxed);
+			self.store(result, boxed, node)?;
 			self.end_scope(mark, None)?;
 			self.builder.build_unconditional_branch(end)?;
 			self.builder.position_at_end(next);
 		}
-		let unchanged = if lent { value } else { self.emit_copy(value)? };
+		let unchanged = if lent || moved {
+			value
+		} else {
+			self.emit_copy(value)?
+		};
 		self.store(result, unchanged, node)?;
 		self.builder.build_unconditional_branch(end)?;
 		self.builder.position_at_end(end);
 		let result = self.load(result)?;
 		Ok(if lent { result } else { self.fresh(result) })
+	}
+
+	pub(super) fn projection_branch(
+		&self,
+		id: IntValue<'ctx>,
+		source: TypeId,
+	) -> Result<super::BasicBlock<'ctx>, Error> {
+		let expected = id.get_type().const_int(self.type_id(source), false);
+		let holds = self
+			.builder
+			.build_int_compare(IntPredicate::EQ, id, expected, "")?;
+		let selected = self.append_block("project");
+		let next = self.append_block("next_member");
+		self.builder
+			.build_conditional_branch(holds, selected, next)?;
+		self.builder.position_at_end(selected);
+		Ok(next)
 	}
 
 	/// A value stored as a member of an anonymous union type: boxed as
@@ -417,7 +485,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		node: NodeId,
 	) -> Result<Val<'ctx>, Error> {
 		let repr = self.repr_of(target, node.index())?;
-		if repr == value.repr {
+		if repr == value.repr || (repr.boxed_union() && value.repr.union_source()) {
 			return self.project_union(value, self.type_of(node), target, false, node);
 		}
 		if let TypeKind::NamedUnion(nominal, _) = self.types().kind(target)
@@ -2075,7 +2143,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					&& self.destroy_function(object).is_none()
 					&& self.is_temporary(value)
 				{
-					self.drop_all_but(value, index as usize)?;
+					self.drop_all_but(value, |i| i == index as usize)?;
 					return Ok((self.fresh(Val::new(repr, raw)), field_type));
 				}
 				// a relation side holding one element reads as a view of it

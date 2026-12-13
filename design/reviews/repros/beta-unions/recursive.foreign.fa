@@ -1,0 +1,6 @@
+type Handle = { id: Integer, function destroy = (self) => console.log("drop", self.id) }
+type Large = { handle: Handle, extra: Handle, next: Large? }
+type Small = { handle: Handle, next: Small? }
+let source = Large { handle = Handle { id = 1 }, extra = Handle { id = 2 }, next = none }
+let target: Small = source
+console.log(target.handle.id)

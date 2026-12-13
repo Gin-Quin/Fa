@@ -872,6 +872,13 @@ impl Generator<'_> {
 			let location = self.location(n);
 			value = self.range_check(value, target, repr, &location);
 		}
+		if self.analysis.union_member(n).is_none()
+			&& self.types.is_unique(source)
+			&& (self.moves_whole(n) || self.is_temporary(n))
+			&& let Some(project) = self.move_projection(source, target)
+		{
+			return js::call(&project, &[value.text]);
+		}
 		if let Some(copy) = self.narrowing_copy_at(n) {
 			return js::call(&copy, &[value.text]);
 		}

@@ -1,0 +1,19 @@
+type Resource = {
+    id: Integer
+    label: String
+    function destroy = (self) => console.log("drop", self.id, self.label)
+}
+type Large = { a: Resource, key: Resource, z: Resource }
+type Small = { key: Resource }
+function make = (id: Integer): Resource => Resource { id, label = "the long dynamic value of this field {id}" }
+function fresh = (n: Integer): Large => Large { a = make(n), key = make(n+1), z = make(n+2) }
+function see = (item: Small | Integer | none): Void => {
+    if item is Small { console.log("read", item.key.id, item.key.label) }
+}
+let source: Large | Integer = fresh(10)
+if source is Large {
+    see(source)
+    let moved: Small | Integer = source
+    see(moved)
+}
+console.log("end")

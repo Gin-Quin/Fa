@@ -1,0 +1,69 @@
+type Short = { value: Integer }
+type Long = { first: Integer, value: Integer }
+type Read = (item: Short | Integer | none) => Integer
+type Give = () => Short | Integer | none
+
+function read = (item: Short | Integer | none): Integer =>
+	if item is Short { item.value } else if item is Integer { item } else { -1 }
+function optional = (item: Long | Integer | none): Integer => read(item)
+function source = (): Long | Integer | none => Long { first = 999, value = 42 }
+let item: Long | Integer = Long { first = 999, value = 42 }
+let number: Long | Integer = 7
+let indirect: Read = read
+let give: Give = source
+console.log("optional", read(item), read(number), optional(item), optional(number), optional(none))
+console.log("function", indirect(item), read(give()))
+let assigned: Short | Integer | none = item
+console.log("stored", read(assigned))
+-- prints: optional 42 7 42 7 -1
+-- prints: function 42 42
+-- prints: stored 42
+
+function maybe = (value: Long?): Integer => read(value)
+let present: Long? = Long { first = 999, value = 42 }
+let other: Short | Integer | none = present
+console.log("maybe", maybe(present), maybe(none), read(other))
+-- prints: maybe 42 -1 42
+
+type Small = { item: Short | Integer }
+type Big = { item: Long | Integer }
+function nested = (box: Small): Integer =>
+	if box.item is Short { box.item.value } else { 0 }
+let box = Big { item = item }
+let second = Big { item = number }
+console.log("nested", nested(box), nested(second))
+let stored: Small = box
+console.log("nested store", nested(stored), nested(box))
+-- prints: nested 42 0
+-- prints: nested store 42 42
+
+type Label = { item: Short | Integer | none, count: Integer }
+type Record = { item: Long | Integer | none, count: Integer }
+function change = (box: Label) mutates box.count => {
+	box.count = read(box.item)
+}
+mutable record = Record { item = item, count = 0 }
+change(record)
+if record.item is Long { console.log("sibling", record.count, record.item.first) }
+record.item = none
+change(record)
+console.log("absent", record.count)
+-- prints: sibling 42 999
+-- prints: absent -1
+
+async function measure = (box: Label) mutates box.count => {
+	await Task.yield()
+	change(box)
+}
+record.item = item
+mutable prepared: Label = record
+await measure(box = prepared)
+if record.item is Long { console.log("awaited", prepared.count, record.item.first) }
+-- prints: awaited 42 999
+
+type Pending = { item: Long | Integer, pending: Task<Void> }
+async function later = () => { await Task.yield() }
+let pending = Pending { item = item, pending = start later() }
+console.log("reader", nested(box = pending))
+await pending.pending catch _ => {}
+-- prints: reader 42

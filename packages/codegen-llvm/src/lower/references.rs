@@ -21,7 +21,7 @@ use fa_analyzer::lower::copies::whole_result_inputs;
 use fa_analyzer::modules::ResultBorrow;
 use fa_analyzer::symbols::{Resolution, SymbolKind};
 use fa_analyzer::syntax::View;
-use fa_analyzer::types::{CollKind, FnSig, PathRoot, PathStep, TypeKind, TypeStore};
+use fa_analyzer::types::{CollKind, FnSig, PathRoot, PathStep, TypeKind};
 use inkwell::values::{BasicValue, BasicValueEnum, PointerValue};
 
 use crate::error::Error;
@@ -29,19 +29,26 @@ use crate::lower::tasks::TaskProjection;
 use crate::lower::values::{Repr, Scalar, Val};
 use crate::lower::{Lowering, Slot};
 
+/// The declared payload, or the source and destination of each projected tag.
+#[derive(Clone)]
+pub(crate) struct ViewMember {
+	pub repr: Repr,
+	pub projections: Vec<(TypeId, TypeId)>,
+}
+
 /// What a call with a parameter passed by pointer does after the call.
 pub(crate) enum WriteBack<'ctx> {
 	/// The parameter was a view of `place`: its fields written back by name.
 	Fields {
 		place: Slot<'ctx>,
 		view: Slot<'ctx>,
-		member: Repr,
+		member: ViewMember,
 	},
 	/// A view that lives until the task finishes, including its lent box.
 	TaskView {
 		record: PointerValue<'ctx>,
 		task: TaskProjection,
-		publish: Option<(Slot<'ctx>, Slot<'ctx>, Repr)>,
+		publish: Option<(Slot<'ctx>, Slot<'ctx>, ViewMember)>,
 	},
 	/// The argument wasn't a place: the changed value is a temporary of the
 	/// statement.
@@ -658,23 +665,19 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		self.place_view(call, node, place, repr, borrowed, None)
 	}
 
-	/// Written arguments have a recorded member. An adapter or an optional
-	/// supplies no such expression for the payload. Resolve the member from
-	/// the two types, including a structural projection to fewer fields.
-	fn changed_member(
+	/// An adapter or a union argument may have no single recorded member.
+	/// Use the parameter type to select the view of each possible payload.
+	fn view_types(
 		&self,
 		call: NodeId,
 		at: NodeId,
 		adapter: Option<(TypeId, FnSig, usize)>,
-	) -> Option<TypeId> {
-		let (actual, target) = match adapter {
+	) -> Option<(TypeId, TypeId)> {
+		Some(match adapter {
 			Some((source, sig, position)) => {
 				(source, self.types().params(sig.params).get(position)?.ty)
 			}
 			None => {
-				if let Some(member) = self.union_member(at.index()) {
-					return Some(member);
-				}
 				let View::Call { callee, .. } = self.view(call) else {
 					return None;
 				};
@@ -689,22 +692,16 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				}
 				(self.type_of(at), target)
 			}
-		};
-		self.fitting_member(actual, target)
+		})
 	}
 
 	pub(super) fn fitting_member(&self, actual: TypeId, target: TypeId) -> Option<TypeId> {
 		let actual = self.without_none(self.concrete_type(actual));
-		let items = self.union_items(self.concrete_type(target))?;
-		if items.contains(&actual) {
-			return Some(actual);
-		}
-		let mut types = TypeStore::view(self.types().global());
-		let actual = self.shared_type(actual);
-		let mut fitting = items
-			.into_iter()
-			.filter(|&item| types.satisfies(actual, self.shared_type(item)));
-		fitting.next().filter(|_| fitting.next().is_none())
+		self.types().fitting_member(
+			actual,
+			self.concrete_type(target),
+			self.session.module_id(self.file),
+		)
 	}
 
 	/// Which tasks keep a writable argument's storage, and whether a
@@ -761,13 +758,19 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				repr: self.repr_of(target, call.index())?,
 			};
 		}
-		if place.repr == repr || self.same_layout(place.repr, repr) {
+		let at = node.unwrap_or(call);
+		let projections = if repr.boxed_union() && place.repr.boxed_union() {
+			self.view_types(call, at, adapter)
+				.map_or_else(Vec::new, |(from, to)| self.union_projections(from, to))
+		} else {
+			Vec::new()
+		};
+		if projections.is_empty() && (place.repr == repr || self.same_layout(place.repr, repr)) {
 			return Ok((place.pointer, None));
 		}
 		if borrowed && self.is_started_call(call) {
 			self.tasks.views.insert(call);
 		}
-		let at = node.unwrap_or(call);
 		let (mut tasks, publish) = if borrowed {
 			(Vec::new(), false)
 		} else {
@@ -794,9 +797,15 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			if member == Repr::Union && source != Repr::Union {
 				// The parameter cannot be replaced. Lend its payload in a box
 				// with no second owner of the fields it can change.
-				let ty = self.changed_member(call, at, adapter).ok_or_else(|| {
-					self.unsupported(at.index(), "selecting a mutable union member")
-				})?;
+				let ty = if let (None, Some(ty)) = (adapter, self.union_member(at.index())) {
+					ty
+				} else {
+					self.view_types(call, at, adapter)
+						.and_then(|(from, to)| self.fitting_member(from, to))
+						.ok_or_else(|| {
+							self.unsupported(at.index(), "selecting a mutable union member")
+						})?
+				};
 				// A primitive alternative cannot change, even if the
 				// parameter can mutate another alternative.
 				changed = !self.types().is_primitive(ty);
@@ -821,6 +830,11 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				));
 			}
 		}
+		let member = ViewMember {
+			repr: member,
+			projections,
+		};
+		let projected = &member.projections;
 		if !tasks.is_empty() {
 			// A read-only task keeps the view alive, but the caller can
 			// already read the changes the call itself made.
@@ -828,12 +842,14 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			let (record, view, payload) = self.task_view(
 				place,
 				repr,
-				member,
+				&member,
 				changed && !publish,
 				boxed.is_some(),
 				&tasks[1..],
 			)?;
-			if let Some(ty) = boxed {
+			if !projected.is_empty() {
+				value = self.project_members(value, projected, true, false, Some(payload), at)?;
+			} else if let Some(ty) = boxed {
 				let (present, inner) = self.optional_split(value)?;
 				self.fill_box(payload, ty, inner.expect("a projected member"))?;
 				let pointer = self.builder.build_select(
@@ -857,7 +873,9 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				}),
 			));
 		}
-		if let Some(ty) = boxed {
+		if !projected.is_empty() {
+			value = self.project_members(value, projected, true, false, None, at)?;
+		} else if let Some(ty) = boxed {
 			value = self.box_widened(value, repr, Some(ty), true, at)?;
 		}
 		if matches!(value.repr, Repr::Optional(_)) && !matches!(repr, Repr::Optional(_)) {
@@ -888,11 +906,11 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				publish,
 			} = write_back
 			{
-				if let Some((place, view, member)) = *publish {
+				if let Some((place, view, ref member)) = *publish {
 					self.write_back(&WriteBack::Fields {
 						place,
 						view,
-						member,
+						member: member.clone(),
 					})?;
 				}
 				self.attach_task_view(*record, task, raw, throws)?;
@@ -944,7 +962,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			WriteBack::Fields {
 				place,
 				view,
-				member,
+				ref member,
 			} => {
 				// The tag cannot change. Neither side has a payload to write
 				// when the caller supplied an absent optional.
@@ -959,14 +977,29 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				} else {
 					None
 				};
-				let source = match place.repr {
-					Repr::Optional(Scalar::Union) => member,
-					Repr::Optional(scalar) => scalar.repr(),
-					other => other,
-				};
-				let place = self.payload_place(place, source, NodeId::new(0))?;
-				let view = self.payload_place(view, member, NodeId::new(0))?;
-				self.write_fields(place, view)?;
+				if member.projections.is_empty() {
+					let member = member.repr;
+					let source = match place.repr {
+						Repr::Optional(Scalar::Union) => member,
+						Repr::Optional(scalar) => scalar.repr(),
+						other => other,
+					};
+					let place = self.payload_place(place, source, NodeId::new(0))?;
+					let view = self.payload_place(view, member, NodeId::new(0))?;
+					self.write_fields(place, view)?;
+				} else {
+					let id = self.box_id(self.load(place)?)?;
+					for &(source, target) in &member.projections {
+						let next = self.projection_branch(id, source)?;
+						let original =
+							self.payload_place(place, Repr::Object(source), NodeId::new(0))?;
+						let projected =
+							self.payload_place(view, Repr::Object(target), NodeId::new(0))?;
+						self.write_fields(original, projected)?;
+						self.builder.build_unconditional_branch(next)?;
+						self.builder.position_at_end(next);
+					}
+				}
 				if let Some(done) = done {
 					self.builder.build_unconditional_branch(done)?;
 					self.builder.position_at_end(done);
@@ -997,6 +1030,11 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			};
 			let from_repr = self.repr_of(field.ty, 0)?;
 			let to_repr = self.repr_of(place_fields[target].ty, 0)?;
+			// A writable field must have its exact type. A projected union
+			// field is read-only, even when a sibling changes.
+			if from_repr.boxed_union() && !self.same_type(place_fields[target].ty, field.ty) {
+				continue;
+			}
 			let from =
 				self.builder
 					.build_struct_gep(view_struct, view.pointer, index as u32, "")?;

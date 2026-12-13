@@ -582,6 +582,8 @@ The following IDs identify earlier task proposals. Verify dated findings against
 
 ### Ownership, explicit copies, Set and with
 
+- **Moving a task from a fresh loop-local record is refused.**
+  In `design/reviews/repros/safety2-fields/move-next-iteration.fa`, `let task = holder.only` reports `MEM002` on its own move. Each iteration creates a new holder before taking the task.
 - **A wrapper passing a task through holds its borrows forever (false refusal, sound, on `main` too; found by task-borrows-call-outputs, 2026-12-09).**
   `function withTimeout = (task: Task<Integer>): Task<Integer> => task` (or `=> start timed(task)`), then `let result = await withTimeout(start upload(values))` and `values.push(4)`: `REF013`. The call makes no borrow of its own (its parameter is a task, not a place), so `certain_tasks` of the call is empty and the `await` ends nothing; the given task stays pending until the function returns. The call's certain tasks should include those of a `Task` argument the callee returns. Program: `design/reviews/repros/task-borrows-call-outputs/wrapper.fa`.
 - **Tasks over temporaries awaited through a combinator in the statement (false refusal, sound; task-borrows-call-outputs, 2026-12-09).**

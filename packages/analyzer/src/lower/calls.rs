@@ -7,9 +7,10 @@
 
 use fa_parser::TypedSyntaxTree;
 
-use crate::analysis::Argument;
+use crate::analysis::{Analysis, Argument};
 use crate::ids::NodeId;
-use crate::syntax::NodeList;
+use crate::syntax::{self, NodeList, View};
+use crate::types::{PathRoot, TypeKind, TypeStore};
 
 /// The value nodes of a call's arguments (`Argument::Given`, and every
 /// value of an `Argument::Variadic`), each with the index of its parameter,
@@ -54,11 +55,52 @@ pub fn written_positions(
 		.collect()
 }
 
+/// A moved name or field that another parameter borrows from. Resolve
+/// the dependent references before the move clears their owner's place.
+/// Only a simple place can wait, never an expression with effects.
+pub fn moves_reference_owner(
+	tree: &TypedSyntaxTree,
+	analysis: &Analysis,
+	types: &TypeStore,
+	call: NodeId,
+	value: NodeId,
+) -> bool {
+	if analysis.moved_reads.is_empty() {
+		return false;
+	}
+	let mut read = value;
+	while let View::Group(inner) = syntax::view(tree, read) {
+		read = inner;
+	}
+	if !analysis.moved_reads.contains(&read) {
+		return false;
+	}
+	let (View::Call { callee, .. }, Some(info)) = (syntax::view(tree, call), analysis.call(call))
+	else {
+		return false;
+	};
+	let TypeKind::Function(sig) = types.kind(analysis.type_of(callee)) else {
+		return false;
+	};
+	let params = types.params(types.sig(sig).params);
+	let skip = info.arguments.len().saturating_sub(params.len());
+	params
+		.iter()
+		.filter_map(|param| param.reference)
+		.any(|path| {
+			let PathRoot::Param(index) = types.path_data(path).0.root else {
+				return false;
+			};
+			let position = skip + index as usize;
+			info.owns(position)
+				&& matches!(info.arguments.get(position), Some(Argument::Given(node)) if *node == value)
+		})
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
 	use crate::analysis::Callee;
-	use crate::syntax::{self, View};
 
 	#[test]
 	fn named_arguments_are_evaluated_in_the_written_order() {

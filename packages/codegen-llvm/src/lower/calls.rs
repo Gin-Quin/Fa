@@ -5,6 +5,7 @@
 use ethnum::I256;
 use fa_analyzer::analysis::{Argument, CallInfo, Callee, GenericMethod, NodeFlags};
 use fa_analyzer::ids::{FileId, NodeId, SymbolId, TypeId};
+use fa_analyzer::lower::calls::moves_reference_owner;
 use fa_analyzer::modules::ResultBorrow;
 use fa_analyzer::symbols::SymbolKind;
 use fa_analyzer::syntax::View;
@@ -142,29 +143,29 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				// the parameters the function type says it changes: the
 				// caller's places, not copies (ft-1)
 				let changed = self.changed_parameters(ty);
-				// a started task reads its borrowed arguments at its first
-				// turn: their places, as a direct started call lends them
-				let signature = match self.is_started_call(node) {
-					true => {
-						if let fa_analyzer::types::TypeKind::Function(sig) = self.types().kind(ty) {
-							let hands_back = if self.may_hand_back_task(sig) {
-								ResultBorrow::Modifies
-							} else {
-								ResultBorrow::None
-							};
-							for argument in &info.arguments {
-								if let Argument::Given(argument) = argument {
-									self.tasks.hands_back.insert(*argument, hands_back);
-								}
-							}
+				// A returned task can read a parameter long after this call,
+				// even when the call itself never suspends.
+				let hands_back = matches!(self.types().kind(ty),
+					fa_analyzer::types::TypeKind::Function(sig) if self.may_hand_back_task(sig));
+				let signature = if self.is_started_call(node) || hands_back {
+					let borrow = if hands_back {
+						ResultBorrow::Modifies
+					} else {
+						ResultBorrow::None
+					};
+					for argument in &info.arguments {
+						if let Argument::Given(argument) = argument {
+							self.tasks.hands_back.insert(*argument, borrow);
 						}
-						self.value_signature(ty, node)?.0
 					}
-					false => Vec::new(),
+					self.value_signature(ty, node)?.0
+				} else {
+					Vec::new()
 				};
 				let mut arguments = Vec::new();
 				let mut places = Vec::new();
 				let mut write_backs = Vec::new();
+				let mut owners = Vec::new();
 				for (position, argument) in info.arguments.iter().enumerate() {
 					let argument = match argument {
 						Argument::Given(argument) => argument,
@@ -218,10 +219,24 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					if let Some(&repr) = signature.get(position)
 						&& self.borrows_parameter(repr)
 					{
-						let (pointer, _) =
+						let (pointer, write_back) =
 							self.argument_place(node, Some(*argument), repr, true)?;
+						write_backs.extend(write_back);
 						arguments.push(Val::new(repr, self.zero_value(repr)));
 						places.push(Some(pointer));
+						continue;
+					}
+					if info.owns(position)
+						&& moves_reference_owner(
+							self.tree,
+							self.analysis,
+							self.types(),
+							node,
+							*argument,
+						) {
+						owners.push((position, *argument));
+						arguments.push(Val::void());
+						places.push(None);
 						continue;
 					}
 					let value = self.expr(*argument)?;
@@ -235,6 +250,10 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					};
 					arguments.push(value);
 					places.push(None);
+				}
+				for (position, owner) in owners {
+					let value = self.expr(owner)?;
+					arguments[position] = self.give_task(value, owner, true)?;
 				}
 				let catches = self
 					.analysis
@@ -364,19 +383,22 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				_ => None,
 			})
 			.collect();
-		given.sort_by_key(|(_, value)| self.tree.spans[value.index()].start);
+		given.sort_by_key(|&(position, value)| {
+			let owner = info.owns(position)
+				&& moves_reference_owner(self.tree, self.analysis, self.types(), node, value);
+			(owner, self.tree.spans[value.index()].start)
+		});
 		let mut evaluated: rustc_hash::FxHashMap<usize, Val<'ctx>> = Default::default();
 		// a detached task takes the values passed by pointer as the others
 		// (one it changes too), into a slot it moves them out of (`given_place`)
 		let detached = self.is_detached_start(node);
-		// A synchronous call can also return a task that keeps a changed view.
+		// A synchronous call can also return a task that keeps an argument.
 		if !detached
 			&& (self.is_started_call(node)
-				|| (by_pointer
-					.iter()
-					.zip(&function.borrowed)
-					.any(|(&by_ref, &read)| by_ref && !read)
-					&& self.types().may_carry_task(self.type_of(node))))
+				|| (by_pointer.contains(&true)
+					&& self
+						.types()
+						.may_carry_task(self.concrete_type(self.type_of(node)))))
 		{
 			let hands_back: Vec<_> = self.under_callee(&function, |this| {
 				let positions = 0..info.arguments.len();

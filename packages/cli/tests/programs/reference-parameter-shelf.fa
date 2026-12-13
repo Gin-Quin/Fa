@@ -1,0 +1,53 @@
+-- Evaluate an item reference before the call takes its owner.
+async function compute = (value: Integer): Integer => value + 1
+type Item = { count: Integer }
+type Shelf = { items: Array<Item>, tasks: Array<Task<Integer>> }
+type Holder = { shelf: Shelf }
+type Plain = { items: Array<Item>, tasks: Array<Integer> }
+
+function test = (shelf: Shelf, item: Item in shelf.items): Integer => {
+	derived value = item.count
+	console.log(value)
+	shelf.items.length
+}
+
+function inspect = (shelf: Plain, item: Item in shelf.items): Integer => {
+	console.log(item.count)
+	shelf.items.length
+}
+
+function run = (index: Integer): Integer throws IndexError => {
+	let shelf = Shelf { items = [Item { count = 3 }], tasks = [start compute(1)] }
+	test(shelf, try shelf.items[index])
+}
+
+function indirect = (): Integer throws IndexError => {
+	let shelf = Shelf { items = [Item { count = 4 }], tasks = [start compute(1)] }
+	let through = test
+	through(shelf, try shelf.items[0])
+}
+
+function nested = (): Integer throws IndexError => {
+	let holder = Holder { shelf = Shelf { items = [Item { count = 8 }], tasks = [start compute(1)] } }
+	test(holder.shelf, try holder.shelf.items[0])
+}
+
+function plain = (): Integer throws IndexError => {
+	let shelf = Plain { items = [Item { count = 5 }], tasks = [2] }
+	inspect(shelf, try shelf.items[0])
+}
+
+console.log(run(0) catch _ => -1)
+console.log(run(1) catch _ => -1)
+console.log(indirect() catch _ => -1)
+console.log(nested() catch _ => -1)
+console.log(plain() catch _ => -1)
+-- prints: 3
+-- prints: 1
+-- prints: -1
+-- prints: 4
+-- prints: 1
+-- prints: 8
+-- prints: 1
+-- prints: 5
+-- prints: 1

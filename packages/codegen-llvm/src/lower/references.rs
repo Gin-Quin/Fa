@@ -48,6 +48,7 @@ pub(crate) enum WriteBack<'ctx> {
 	TaskView {
 		record: PointerValue<'ctx>,
 		task: TaskProjection,
+		owner: Option<Slot<'ctx>>,
 		publish: Option<(Slot<'ctx>, Slot<'ctx>, ViewMember)>,
 	},
 	/// The argument wasn't a place: the changed value is a temporary of the
@@ -643,6 +644,14 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				Some(node) => self.expr(node)?,
 				None => self.receiver(call)?,
 			};
+			let at = node.unwrap_or(call);
+			if value.repr != Repr::Never && !self.is_started_call(call) && self.returns_borrow(at) {
+				let (tasks, _) = self.writable_tasks(call, at, None)?;
+				if !tasks.is_empty() {
+					let owner = self.owned_as(value, repr, node)?;
+					return self.task_argument(owner, tasks, at);
+				}
+			}
 			let value = if borrowed {
 				self.convert(value, repr, call.index())?
 			} else {
@@ -659,12 +668,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				{
 					return Ok((self.constant_global(raw).as_pointer_value(), None));
 				}
-				if self
-					.tasks
-					.hands_back
-					.get(&node.unwrap_or(call))
-					.is_some_and(|borrow| *borrow != ResultBorrow::None)
-				{
+				if self.returns_borrow(at) {
 					return Err(self.unsupported(
 						node.unwrap_or(call).index(),
 						"a computed value given to a started call of a function that may hand back a task (declare it first and give the task its name)",
@@ -722,6 +726,13 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			self.concrete_type(target),
 			self.session.module_id(self.file),
 		)
+	}
+
+	fn returns_borrow(&self, at: NodeId) -> bool {
+		self.tasks
+			.hands_back
+			.get(&at)
+			.is_some_and(|borrow| *borrow != ResultBorrow::None)
 	}
 
 	/// Which tasks keep a writable argument's storage, and whether a
@@ -791,7 +802,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		if borrowed && self.is_started_call(call) {
 			self.tasks.views.insert(call);
 		}
-		let (mut tasks, publish) = if borrowed {
+		let (mut tasks, publish) = if borrowed && adapter.is_none() && !self.returns_borrow(at) {
 			(Vec::new(), false)
 		} else {
 			self.writable_tasks(call, at, adapter.map(|(_, sig, _)| sig))?
@@ -889,6 +900,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				Some(WriteBack::TaskView {
 					record,
 					task: tasks.remove(0),
+					owner: None,
 					publish: publish.then_some((place, view, member)),
 				}),
 			));
@@ -924,6 +936,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				record,
 				task,
 				publish,
+				..
 			} = write_back
 			{
 				if let Some((place, view, ref member)) = *publish {

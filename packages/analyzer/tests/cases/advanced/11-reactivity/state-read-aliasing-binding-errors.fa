@@ -1,0 +1,24 @@
+type View = { label: String | Integer, text: String }
+state names = ["first", "second"]
+derived view = View { label = "{names.length} names", text = "{names.length} names" }
+function show = (name: String) mutates names => {
+	names.clear()
+	console.log("{view.text} {name}")
+}
+function rename = (name: String, target: Array<String>) mutates target => {
+	target.clear()
+	console.log(name)
+}
+export function = () => {
+	when view.label is {
+		String as text => show(text) -- error: REF013
+		Integer => {}
+	}
+	show(view.text) -- error: REF013
+	state values = ["one", "two"]
+	derived local = View { label = "{values.length} values", text = "other" }
+	when local.label is {
+		String as text => rename(text, values) -- error: REF013
+		Integer => {}
+	}
+}

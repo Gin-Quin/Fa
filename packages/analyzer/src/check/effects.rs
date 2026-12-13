@@ -2695,22 +2695,30 @@ impl Walker<'_> {
 		}
 	}
 
-	/// The places an argument designates: a `derived` value designates the
-	/// values it reads too (`module_values_used`).
+	/// A borrowed part of a `derived` value, including a `when … as` binding,
+	/// also designates the values it reads. A loaded scalar keeps no borrow.
 	fn argument_places(&mut self, argument: NodeId) -> Vec<PlaceId> {
 		let mut places = self.places_of(argument);
-		if let Some(symbol) = self.root_symbol(argument)
-			&& self.a.symbols.symbol(symbol).kind == SymbolKind::Derived
-			&& !self.s.types.is_primitive(self.type_of(argument))
-			&& !places.iter().any(|&place| {
-				matches!(
-					self.places.get(place).step,
-					Some(Step::Length | Step::Size | Step::Capacity)
-				)
-			}) {
-			let read = self.module_values_used(self.a.symbols.symbol(symbol).decl_node);
-			for &value in read.as_deref().unwrap_or_default() {
-				places.extend(self.symbol_places(value));
+		for index in 0..places.len() {
+			let Some(symbol) = self.place_symbol(places[index]) else {
+				continue;
+			};
+			if !matches!(
+				self.a.symbols.symbol(symbol).kind,
+				SymbolKind::Derived | SymbolKind::PatternBinding
+			) || self.is_loaded(self.type_of(argument))
+			{
+				continue;
+			}
+			for root in self.owner_roots(symbol) {
+				let data = self.a.symbols.symbol(root);
+				if data.kind == SymbolKind::Derived
+					&& let Some(read) = self.module_values_used(data.decl_node)
+				{
+					for &value in read.iter() {
+						places.extend(self.symbol_places(value));
+					}
+				}
 			}
 		}
 		places

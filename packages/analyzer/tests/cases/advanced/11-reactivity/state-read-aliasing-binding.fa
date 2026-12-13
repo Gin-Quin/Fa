@@ -1,0 +1,37 @@
+type View = { label: String | Integer }
+state names = ["first", "second"]
+state others = ["other"]
+derived view = View { label = "{names.length} names" }
+function show = (name: String) mutates others => {
+	others.clear()
+	console.log(name)
+}
+function rename = (name: String, target: Array<String>) mutates target => {
+	target.clear()
+	console.log(name)
+}
+function count = (before: Integer, target: Array<String>) mutates target => {
+	target.clear()
+	console.log(before)
+}
+export function = () => {
+	when view.label is {
+		String as text => show(text)
+		Integer => {}
+	}
+	state values = ["one", "two"]
+	state more = ["three"]
+	derived local = View { label = "{values.length} values" }
+	derived size = View { label = values.length }
+	when local.label is {
+		String as text => rename(text, more)
+		Integer => {}
+	}
+	when size.label is {
+		Integer as number => count(number, values)
+		String => {}
+	}
+}
+-- prints: 2 names
+-- prints: 2 values
+-- prints: 2

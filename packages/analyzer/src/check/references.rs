@@ -265,27 +265,35 @@ impl Walker<'_> {
 		while self.held.len() > mark {
 			let held = self.held.remove(mark);
 			let unnamed = self.a.symbols.symbol(held.symbol).decl_node == held.node;
-			let invalidated = self
-				.body
-				.flow
-				.ref_state(held.symbol)
-				.and_then(|state| self.facts.refs.get(state).invalidated);
+			let state = self.body.flow.ref_state(held.symbol);
+			let invalidated = state.and_then(|state| self.facts.refs.get(state).invalidated);
 			if unnamed {
 				self.body.flow.refs.retain(|entry| entry.0 != held.symbol);
 			} else if invalidated.is_none() {
 				// flushed while held: a read, conditional on the `watch` blocks
 				self.check_reference_valid(held.node, held.symbol, None);
 			}
-			let stale = match (invalidated, held.replaced) {
-				(Some((by, true)), _) => Some((by, "may invalidate")),
-				(Some((by, false)), _) => Some((by, "invalidates")),
-				(None, Some(by)) => Some((by, "may replace what holds")),
-				(None, None) => None,
-			};
-			let Some((by, verb)) = stale.filter(|_| !reported) else {
+			if reported {
 				continue;
+			}
+			let (by, verb, condition) = match (invalidated, held.replaced) {
+				(Some((by, true)), _) => (by, "may invalidate", None),
+				(Some((by, false)), _) => (by, "invalidates", None),
+				(None, Some(by)) => (by, "may replace what holds", None),
+				(None, None)
+					if unnamed
+						&& let Some(state) = state
+						&& let Some(by) = self.facts.refs.get(state).flushed =>
+				{
+					(
+						by,
+						"may invalidate",
+						Some(Condition::Flushed(held.symbol, state)),
+					)
+				}
+				_ => continue,
 			};
-			reported = true;
+			reported = condition.is_none();
 			if !unnamed && invalidated.is_some() {
 				self.check_reference_valid(held.node, held.symbol, None);
 				continue;
@@ -298,7 +306,7 @@ impl Walker<'_> {
 			);
 			let diagnostic =
 				self.diagnostic(&crate::diagnostics::codes::advanced::REF013, by, message);
-			self.report_flow(diagnostic);
+			self.report_when(None, diagnostic, condition);
 		}
 	}
 

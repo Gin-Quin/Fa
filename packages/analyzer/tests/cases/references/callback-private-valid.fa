@@ -1,0 +1,32 @@
+-- file: main.fa
+function change = () => { store.clear() }
+export function = () => {
+	store.run(() => {
+		store.clear()
+		other.clear()
+	})
+	change()
+	console.log(store.count(), other.count())
+}
+-- prints: first
+-- prints: second
+-- prints: 0 0
+-- file: store.fa
+mutable names = ["first", "second"]
+state labels = ["tag"]
+export namespace = {
+	function clear = () mutates labels => labels.clear()
+	function run = (action: () => Void) => {
+		for name in names {
+			action()
+			console.log(name)
+		}
+	}
+	function count = () => labels.length
+}
+-- file: other.fa
+mutable names = ["another"]
+export namespace = {
+	function clear = () mutates names => names.clear()
+	function count = () => names.length
+}

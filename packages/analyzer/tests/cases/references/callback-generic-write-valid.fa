@@ -1,0 +1,15 @@
+mutable named = [1, 2]
+mutable other = [3]
+type Tool = {
+	function report = (self) => {
+		console.log(named.length)
+	}
+}
+function invoke = <T: { report: (self) => Void }>(tool: T, action: () => Void) => {
+	tool.report()
+	action()
+}
+invoke(Tool {}, () => { other.clear() })
+console.log(other.length)
+-- prints: 2
+-- prints: 0

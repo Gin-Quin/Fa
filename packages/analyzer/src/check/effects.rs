@@ -71,7 +71,7 @@ pub struct EffectEntry {
 /// (`Walker::function_module_uses`).
 #[derive(Clone, Debug, Default)]
 pub struct ModuleUses {
-	/// The module-level `mutable` values it names.
+	/// The module-level values it uses.
 	pub values: Vec<SymbolId>,
 	/// The functions of this file it names.
 	pub callees: Vec<NodeId>,
@@ -926,6 +926,23 @@ impl Walker<'_> {
 		None
 	}
 
+	/// Callers can't name a value private to another file. Its effects
+	/// still travel through wrappers, even those with explicit effects.
+	fn private_effect(&self, path: PathId) -> bool {
+		let PathRoot::ModuleValue(key) = self.s.types.path_data(path).0.root else {
+			return false;
+		};
+		let module = self.s.types.decl_key_data(key).module;
+		module != self.s.module_id(self.file)
+			&& self.s.interface(module).is_some_and(|interface| {
+				!interface
+					.export
+					.iter()
+					.chain(interface.members.values())
+					.any(|export| export.key == key)
+			})
+	}
+
 	/// `EFF001`–`EFF004`: an effect of a function that must declare its
 	/// effects and doesn't cover this one.
 	fn check_coverage(&mut self, entry: EffectEntry) {
@@ -935,7 +952,8 @@ impl Walker<'_> {
 		let Some(path) = self.effect_path(entry.place) else {
 			return;
 		};
-		if set_covers(&self.s.types, declared, path, entry.invalidates) {
+		if set_covers(&self.s.types, declared, path, entry.invalidates) || self.private_effect(path)
+		{
 			return;
 		}
 		let canonical = self.canonical_reference_place(entry.place);
@@ -1818,13 +1836,15 @@ impl Walker<'_> {
 						self.report(diagnostic);
 					}
 				}
-				declared
+				own.retain(|&(path, _)| self.private_effect(path));
+				if own.is_empty() {
+					declared
+				} else {
+					own.extend(self.s.types.effect_paths(declared));
+					self.inferred_effects(&own)
+				}
 			}
-			None => {
-				let mutates: Vec<PathId> = own.iter().filter(|e| !e.1).map(|e| e.0).collect();
-				let invalidates: Vec<PathId> = own.iter().filter(|e| e.1).map(|e| e.0).collect();
-				normalized_set(&mut self.s.types, &mutates, &invalidates)
-			}
+			None => self.inferred_effects(&own),
 		};
 		self.body.functions = saved;
 		match declaration {
@@ -1840,6 +1860,12 @@ impl Walker<'_> {
 			}
 		}
 		set
+	}
+
+	fn inferred_effects(&mut self, own: &[(PathId, bool)]) -> EffectSetId {
+		let mutates: Vec<PathId> = own.iter().filter(|e| !e.1).map(|e| e.0).collect();
+		let invalidates: Vec<PathId> = own.iter().filter(|e| e.1).map(|e| e.0).collect();
+		normalized_set(&mut self.s.types, &mutates, &invalidates)
 	}
 
 	/// Whether no unsupported construct was met in a body (`EFF011` needs all of it).
@@ -2579,7 +2605,7 @@ impl Walker<'_> {
 		}
 		// what the callee uses besides its arguments, once a function given
 		// to it changes something
-		let mut callee_uses: Option<(Vec<PlaceId>, Option<NodeId>)> = None;
+		let mut callee_uses: Option<(Vec<PlaceId>, Vec<NodeId>)> = None;
 		let runs_given = self.runs_given(kind, callee_node, receiver);
 		for &argument in &used {
 			let mut lambda = self.strip_groups(argument);
@@ -2597,6 +2623,33 @@ impl Walker<'_> {
 				&& let Some(info) = self.a.functions.get(&function)
 			{
 				lambda = info.lambda;
+				// Like a literal, a named callback can read its borrowed
+				// captures after the callee writes, including a cached result
+				// whose input changed.
+				if !changed.is_empty() {
+					for capture in info.captures.clone() {
+						let Some(state) = self.body.flow.ref_state(capture) else {
+							continue;
+						};
+						let current = self.facts.refs.get(state).clone();
+						if changed.iter().any(|&(place, invalidates, _)| {
+							self.change_reaches(capture, &current, place, invalidates).1
+						}) {
+							let name = self.symbol_name(capture);
+							let function = self.tree.text(argument.index());
+							let message = format!(
+								"`{callee}` may invalidate `{name}` before `{function}` reads it: copy what the function needs first with `let`"
+							);
+							let diagnostic = self.diagnostic(
+								&crate::diagnostics::codes::advanced::REF013,
+								n,
+								message,
+							);
+							self.report_flow(diagnostic);
+							return;
+						}
+					}
+				}
 				changes = self
 					.closure_effects
 					.get(&function)
@@ -2622,7 +2675,7 @@ impl Walker<'_> {
 				let (uses, open) = match &callee_uses {
 					Some(uses) => uses.clone(),
 					None => {
-						let uses = self.callee_uses(kind, callee_node, changed);
+						let uses = self.callee_uses(n, kind, callee_node, changed);
 						callee_uses = Some(uses.clone());
 						uses
 					}
@@ -2658,8 +2711,8 @@ impl Walker<'_> {
 					return;
 				}
 				// the module-level values of a callee in this recursion group
-				if let Some(declaration) = open {
-					let site = ModuleValuesSite::Changes(function, changes.clone());
+				for declaration in open {
+					let site = ModuleValuesSite::Changes(function.clone(), changes.clone());
 					self.defer_module_values_check(n, callee, declaration, site);
 				}
 			}
@@ -2778,16 +2831,44 @@ impl Walker<'_> {
 		let Some(changed) = self.changed_arguments(changed, arguments) else {
 			return;
 		};
-		let Some(read) = self.module_values_used(declaration) else {
-			let site = ModuleValuesSite::Read(changed, given);
-			return self.defer_module_values_check(n, callee, declaration, site);
+		// A generic call receives known methods, alongside its arguments.
+		let (external, methods) = match given {
+			None if !self.a.instantiated_methods.is_empty() => self.method_uses(n),
+			_ => Default::default(),
 		};
-		if let Some(diagnostic) = self.read_aliasing(n, callee, &changed, &read, given) {
+		if let Some(diagnostic) = self.read_aliasing(n, callee, &changed, &external, given) {
 			self.report_flow(diagnostic);
+			return;
+		}
+		for declaration in std::iter::once(declaration).chain(methods) {
+			let Some(read) = self.module_values_used(declaration) else {
+				let site = ModuleValuesSite::Read(changed.clone(), given);
+				self.defer_module_values_check(n, callee, declaration, site);
+				continue;
+			};
+			if let Some(diagnostic) = self.read_aliasing(n, callee, &changed, &read, given) {
+				self.report_flow(diagnostic);
+				return;
+			}
 		}
 	}
 
-	/// The module-level `mutable` and `state` values, and the local `state`
+	fn method_uses(&mut self, call: NodeId) -> (Vec<SymbolId>, Vec<NodeId>) {
+		let site = self.a.generic_application_site(&self.tree, call);
+		self.module_uses_of(self.method_resolutions(site))
+	}
+
+	fn method_resolutions(&self, node: NodeId) -> Vec<Resolution> {
+		self.selected_methods(node)
+			.into_iter()
+			.map(|key| match self.modules.keyed.get(&key) {
+				Some(&symbol) => Resolution::Local(symbol),
+				None => Resolution::External(key),
+			})
+			.collect()
+	}
+
+	/// The module-level `mutable`, `state` and lent `let` values, and local `state`
 	/// values it captures (a `derived` value: those it reads), the function
 	/// at `declaration` uses, directly or through its callees (a fact of the
 	/// file's interface), once final: `None` while a function it reaches is
@@ -2864,7 +2945,7 @@ impl Walker<'_> {
 
 	/// What the function declared at `function` names, its nested functions
 	/// included (`Walker::module_uses`), from a walk of its tree: the
-	/// module-level `mutable` values (those another file's functions it
+	/// module-level values (those another file's functions it
 	/// calls use, from their interface), and the functions of this file it
 	/// calls. Kept once it is analyzed.
 	fn function_module_uses(&mut self, function: NodeId) {
@@ -2872,6 +2953,7 @@ impl Walker<'_> {
 			return;
 		}
 		let mut resolutions = Vec::new();
+		let mut lent = Vec::new();
 		let mut stack = vec![function];
 		while let Some(node) = stack.pop() {
 			stack.extend(syntax::children(&self.tree, node));
@@ -2880,11 +2962,63 @@ impl Walker<'_> {
 				.has_flags(node, crate::analysis::NodeFlags::TYPE_EXPR)
 			{
 				resolutions.push(self.a.resolution(node));
+				if self.a.instantiated_methods.contains_key(&node) {
+					resolutions.extend(self.method_resolutions(node));
+				}
+				if let Some(call) = self.a.calls.get(&node)
+					&& let View::Call { callee, .. } = self.view(node)
+					&& matches!(call.callee, Callee::Value | Callee::Function(_))
+					&& (self.runs_given(call.callee, callee, None)
+						|| match call.callee {
+							Callee::Function(declaration) => {
+								self.a.functions.get(&declaration).is_some_and(|info| {
+									info.captures.iter().any(|&capture| {
+										self.holds_function(self.a.symbols.symbol(capture).ty)
+									})
+								})
+							}
+							_ => !self.direct_reference_callee(callee),
+						}) {
+					self.lent_module_values(&self.a.calls[&node].arguments, &mut lent);
+				}
 			}
 		}
-		let (values, callees) = self.module_uses_of(resolutions);
+		let (mut values, callees) = self.module_uses_of(resolutions);
+		values.extend(lent);
 		self.module_uses
 			.insert(function, ModuleUses { values, callees });
+	}
+
+	/// A borrowed callback can receive a module `let` passed on by the
+	/// callee or a helper. Reading the value alone doesn't lend it.
+	fn lent_module_values(&self, arguments: &[Argument], lent: &mut Vec<SymbolId>) {
+		for argument in arguments {
+			let receiver;
+			let nodes = match argument {
+				Argument::Given(node) => std::slice::from_ref(node),
+				Argument::Receiver(callee) => {
+					receiver = self.callee_access(*callee).map(|(target, _)| target);
+					receiver.as_slice()
+				}
+				Argument::Variadic(nodes) => nodes.as_slice(),
+				_ => continue,
+			};
+			for &value in nodes {
+				if self.is_loaded(self.type_of(value))
+					|| matches!(self.view(self.strip_groups(value)), View::Copy(_))
+				{
+					continue;
+				}
+				for &place in &self.evaluated_origins(value).places {
+					if let Some(symbol) = self.place_symbol(place)
+						&& self.a.symbols.symbol(symbol).kind == SymbolKind::Let
+						&& self.is_module_level(symbol)
+					{
+						lent.push(symbol);
+					}
+				}
+			}
+		}
 	}
 
 	/// Checks the calls into a recursion group with the final sets, once
@@ -3004,7 +3138,7 @@ impl Walker<'_> {
 		texts.join(", ")
 	}
 
-	/// The module-level `mutable` values and the functions of this file
+	/// The module-level values and the functions of this file
 	/// these resolutions name (a function of another file: the values its
 	/// interface says it uses).
 	fn module_uses_of(&mut self, resolutions: Vec<Resolution>) -> (Vec<SymbolId>, Vec<NodeId>) {
@@ -3053,9 +3187,10 @@ impl Walker<'_> {
 					let found = self.s.interface(module).and_then(|interface| {
 						let declared = interface.declared.get(&interface.keys.get(&key)?.node)?;
 						match declared.kind {
-							SymbolKind::Mutable | SymbolKind::Reactive | SymbolKind::Let => {
+							SymbolKind::Let if self.holds_function(declared.value_type) => {
 								Some(vec![key])
 							}
+							SymbolKind::Mutable | SymbolKind::Reactive => Some(vec![key]),
 							SymbolKind::Function => Some(declared.values_used.clone()),
 							_ => None,
 						}
@@ -3070,11 +3205,7 @@ impl Walker<'_> {
 				Some(&symbol) => Some(symbol),
 				None => self.module_value_proxy(key),
 			};
-			// a `let` only as unknown code
-			values.extend(value.filter(|&value| {
-				let data = self.a.symbols.symbol(value);
-				data.kind != SymbolKind::Let || self.holds_function(data.ty)
-			}));
+			values.extend(value);
 		}
 		(values, callees)
 	}
@@ -3086,29 +3217,34 @@ impl Walker<'_> {
 	/// yet comes back too (`module_values_used`).
 	fn callee_uses(
 		&mut self,
+		call: NodeId,
 		kind: Callee,
 		callee: NodeId,
 		changed: &[(PlaceId, bool, Option<NodeId>)],
-	) -> (Vec<PlaceId>, Option<NodeId>) {
+	) -> (Vec<PlaceId>, Vec<NodeId>) {
 		let mut places: Vec<PlaceId> = changed.iter().map(|&(place, _, _)| place).collect();
-		let mut open = None;
-		let symbols = match kind {
+		let (mut symbols, mut declarations) = self.method_uses(call);
+		match kind {
 			Callee::Function(declaration) => {
-				let used = self.module_values_used(declaration);
-				open = used.is_none().then_some(declaration);
-				let mut symbols = used.as_deref().unwrap_or_default().to_vec();
+				declarations.push(declaration);
 				if let Some(info) = self.a.functions.get(&declaration) {
 					symbols.extend(info.captures.iter().copied());
 				}
-				symbols
 			}
-			Callee::Value => self.external_module_values(callee),
-			_ => Vec::new(),
-		};
+			Callee::Value => symbols.extend(self.external_module_values(callee)),
+			_ => {}
+		}
+		declarations.retain(|&declaration| {
+			let Some(used) = self.module_values_used(declaration) else {
+				return true;
+			};
+			symbols.extend_from_slice(&used);
+			false
+		});
 		for symbol in symbols {
 			places.extend(self.symbol_places(symbol));
 		}
-		(places, open)
+		(places, declarations)
 	}
 
 	/// The captured places a function literal given to the call `n` changes,
@@ -3169,7 +3305,7 @@ impl Walker<'_> {
 		(!changed.is_empty()).then_some(changed)
 	}
 
-	/// The module-level `mutable` values a function of another file uses,
+	/// The module-level values a function of another file uses,
 	/// from its file's interface.
 	fn external_module_values(&mut self, callee: NodeId) -> Vec<SymbolId> {
 		let symbol = match self.view(self.strip_groups(callee)) {
@@ -3195,19 +3331,6 @@ impl Walker<'_> {
 		};
 		let mut read: Vec<SymbolId> = Vec::new();
 		for key in uses {
-			let owner = self.s.types.decl_key_data(key).module;
-			let mutable = self.s.interface(owner).is_some_and(|interface| {
-				interface
-					.keys
-					.get(&key)
-					.and_then(|keyed| interface.declared.get(&keyed.node))
-					.is_some_and(|declared| {
-						matches!(declared.kind, SymbolKind::Mutable | SymbolKind::Reactive)
-					})
-			});
-			if !mutable {
-				continue;
-			}
 			let value = match self.module_values.get(&key) {
 				Some(&symbol) => Some(symbol),
 				None => self.module_value_proxy(key),
@@ -3439,7 +3562,7 @@ impl Walker<'_> {
 						None => return Vec::new(),
 					},
 				};
-				with(self.symbol_places(symbol), receiver.unwrap_or(NodeId(0))).collect()
+				with(self.symbol_places(symbol), receiver.unwrap_or(call.0)).collect()
 			}
 			PathRoot::Requirement(index) => {
 				let provider = self.call_providers.get(index as usize).copied().flatten();

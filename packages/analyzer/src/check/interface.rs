@@ -23,6 +23,21 @@ use crate::symbols::{Resolution, ScopeKind, SymbolKind};
 use crate::syntax::{self, View};
 
 impl Walker<'_> {
+	/// Declarations selected at a generic application, including the
+	/// methods required by their own generic owners.
+	pub(super) fn selected_methods(&self, node: NodeId) -> Vec<DeclKey> {
+		let mut selected = Vec::new();
+		let Some(methods) = self.a.instantiated_methods.get(&node) else {
+			return selected;
+		};
+		let mut pending: Vec<_> = methods.iter().collect();
+		while let Some(method) = pending.pop() {
+			selected.push(method.function);
+			pending.extend(method.methods.iter());
+		}
+		selected
+	}
+
 	/// Completes the interface of the file (its export and the members of
 	/// its namespaces are published already).
 	pub(super) fn publish_interface(&mut self, root: NodeId) {
@@ -340,6 +355,10 @@ impl Walker<'_> {
 						statics.insert(node, value.clone());
 					}
 					let declaration = Declared {
+						value_type: match data.kind {
+							SymbolKind::Mutable | SymbolKind::Reactive | SymbolKind::Let => data.ty,
+							_ => crate::ids::TypeId::UNSET,
+						},
 						kind: data.kind,
 						name: data.name,
 						span: self.span(node),
@@ -374,18 +393,7 @@ impl Walker<'_> {
 				Some(&Callee::Function(function)) => self.node_key(function),
 				_ => None,
 			};
-			let mut selected = Vec::new();
-			let mut pending: Vec<_> = self
-				.a
-				.instantiated_methods
-				.get(&node)
-				.into_iter()
-				.flatten()
-				.collect();
-			while let Some(method) = pending.pop() {
-				selected.push(method.function);
-				pending.extend(method.methods.iter());
-			}
+			let selected = self.selected_methods(node);
 			for found in used.into_iter().chain(called).chain(selected) {
 				uses.push(found);
 				for &(decl, _) in &enclosing {

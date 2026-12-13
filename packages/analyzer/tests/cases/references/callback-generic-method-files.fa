@@ -1,0 +1,17 @@
+-- file: named.fa
+export mutable = { text = [1], other = [2], name = "named" }
+-- file: Tool.fa
+export type = {
+	function report = (self) => {
+		console.log(named.text.length)
+	}
+}
+-- file: main.fa
+type Leaf = { text: Array<Integer>, other: Array<Integer> }
+function invoke = <T: { report: (self) => Void }>(tool: T, first: Leaf) mutates first => {
+	first.text = [7, 8, 9]
+	tool.report()
+}
+export function = () => {
+	invoke(Tool {}, named) -- error: REF013
+}

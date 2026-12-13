@@ -1,0 +1,9 @@
+-- refused: EFF007
+let shared = [1, 2]
+type Plain = (items: Array<Integer>) => Void
+function apply = (read: Plain, action: Plain) => {
+	read(shared)
+	action([3])
+}
+apply((values) => { console.log(values.length) }, (others) => { others.clear() })
+console.log(shared.length)

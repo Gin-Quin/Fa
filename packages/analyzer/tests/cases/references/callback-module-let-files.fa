@@ -1,0 +1,9 @@
+-- file: store.fa
+let values = [1, 2]
+export function = (action: (items: Array<Integer>) => Void) => action(values)
+-- file: main.fa
+function forward = (action: (items: Array<Integer>) => Void) => store(action)
+export function = () => {
+	store((items) => { items.clear() }) -- error: EFF007
+	forward((items) => { items.clear() }) -- error: EFF007
+}

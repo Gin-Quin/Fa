@@ -1,0 +1,19 @@
+async function bump = (values: Array<Integer>) mutates values => {
+	await Task.yield()
+	values.push(1)
+}
+async function run = (): Void => {
+	mutable task: Task<Void>? = none
+	state values: Array<Integer> = []
+	task = start bump(values) -- error: CONC018
+	await Task.yield()
+}
+
+async function count = (values: Array<Integer>): Integer => values.length
+function store = (flag: Boolean) => {
+	mutable tasks: Array<Task<Integer>> = []
+	let values = [1]
+	if flag {
+		tasks.push(start count(values)) -- error: CONC018
+	}
+}

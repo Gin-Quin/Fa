@@ -148,8 +148,8 @@ totals.push(4)
 console.log(totals.length)                             -- prints: 4
 -- stored into a collection declared in the same scope as the value
 async function stored = (): Integer => {
-	mutable tasks: Array<Task<Integer>> = []
 	let values = [1, 2]
+	mutable tasks: Array<Task<Integer>> = []
 	tasks.push(start upload(values))
 	let results = await Task.all(tasks)
 	results.length + values.length

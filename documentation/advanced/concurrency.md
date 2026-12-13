@@ -223,7 +223,7 @@ async function startUploadOwned = (): Task<Void> => start do {
 }
 ```
 
-The same holds wherever a task goes: the value of a block, a value returned, a value stored into something declared outside the block of what the task uses. A number given to a started function is copied when the task starts, so it never limits where the task goes:
+The same holds wherever a task goes: the value of a block, a value returned, a value stored into something declared outside the block of what the task uses. In the same scope, declare the borrowed values before the task’s holder. [Destruction runs in reverse order](/advanced/memory-management#lifetimes-and-destruction), even on an early exit. A number given to a started function is copied when the task starts, so it never limits where the task goes:
 
 ```fa
 async function main = () => {
@@ -819,7 +819,7 @@ In blocking mode, `await f()` calls the blocking entry and `start f()` immediate
 
 Bind written arguments and omitted defaults when creating a task. If binding fails, release earlier owned inputs. Only the body waits for its turn. A kept task owns its frame. A detached task belongs to the executor, which waits for detached tasks before exit. `Task.all`, `Task.any` and `Task.settled` take ownership of their input tasks and register for completion. Their result is a temporary until an owner takes it. A discarded join runs the ordinary task cleanup at statement end.
 
-**Borrows.** Track the places a kept task reads and changes at its creation. Check them when the task leaves a scope through a result, return or store (`CONC018`). A loaded scalar is copied into the frame. A spread borrows from its source and a field or item from its base. A computed temporary cannot support a longer-lived borrow. Stores through references, shared handles or unnamed guards can escape the function.
+**Borrows.** Track the places a kept task reads and changes at its creation. Check them when the task leaves a scope through a result, return or store (`CONC018`). At a store, also compare the declaration order of the destination and the values still borrowed in its scope. A loaded scalar is copied into the frame. A spread borrows from its source and a field or item from its base. A computed temporary cannot support a longer-lived borrow. Stores through references, shared handles or unnamed guards can escape the function.
 
 Publish two facts with each parameter in the interface hash.
 

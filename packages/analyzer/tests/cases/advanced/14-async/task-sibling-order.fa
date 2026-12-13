@@ -1,0 +1,23 @@
+async function bump = (values: Array<Integer>) mutates values => {
+	await Task.yield()
+	values.push(1)
+}
+async function run = (): Integer => {
+	state values: Array<Integer> = []
+	mutable task: Task<Void>? = none
+	task = start bump(values)
+	await Task.yield()
+	1
+}
+console.log(await run()) -- prints: 1
+
+async function count = (values: Array<Integer>): Integer => values.length
+async function ended = (): Integer => {
+	mutable tasks: Array<Task<Integer>> = []
+	let values = [1]
+	let task = start count(values)
+	task.cancel()
+	tasks.push(task)
+	await tasks.take(0) catch _ => -1
+}
+console.log(await ended()) -- prints: -1

@@ -1673,6 +1673,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			(closure, ty)
 		};
 		// a value of an `async` function type (tasks.rs)
+		self.lend_task_views(write_backs);
 		if let Some(value) =
 			self.async_value_call(closure, ty, arguments, places, write_backs, nodes, node)?
 		{
@@ -1748,7 +1749,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		if return_slot.is_some() {
 			self.add_return_slot_call_attribute(call, ret, throws, 1);
 		}
-		self.write_backs(write_backs)?;
+		self.write_backs(write_backs, call.try_as_basic_value().basic(), throws)?;
 		let result =
 			self.slot_call_result(call.try_as_basic_value().basic(), ret, throws, return_slot)?;
 		self.end_scope(mark, Some(result))?;

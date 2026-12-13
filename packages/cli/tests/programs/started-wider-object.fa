@@ -1,7 +1,5 @@
--- design/decisions.md, "native-started-wider-object": a started task given a
--- wider object for a `mutates` parameter changes it until it ends; native
--- refuses the call until the task writes its view back when it ends
--- (design/todo.md)
+-- A started task changes the caller's wider object or columnar row,
+-- including the changes it makes before cancellation.
 type Lists = { text: Array<Integer>, other: Array<Integer> }
 type Named = { text: Array<Integer>, other: Array<Integer>, name: String }
 type Later = async (item: Lists) => Integer mutates item
@@ -27,6 +25,19 @@ async function throughValue = (callback: Later) => {
 	console.log("value", total, named.text.length, named.other.length, named.name)
 }
 
+async function columnar = () => {
+	mutable rows: Columnar<Lists> = []
+	use row = rows.add({ text = [], other = [] })
+	let task = start later(row)
+	let total = await task
+	console.log("columnar", total, row.text.length, row.other.length)
+
+	mutable wider: Columnar<Named> = []
+	use named = wider.add({ text = [], other = [], name = "row" })
+	let changed = start later(named)
+	console.log("wider", await changed, named.text.length, named.other.length, named.name)
+}
+
 -- awaited from another local
 async function moved = () => {
 	mutable named = Named { text = [], other = [], name = "moved" }
@@ -49,10 +60,13 @@ async function dropped = (inner: Boolean) => {
 export async function = () => {
 	await direct()
 	await throughValue(later)
+	await columnar()
 	await moved()
 	await dropped(true)
 }
 -- prints: direct 5 2 3 direct
 -- prints: value 5 2 3 value
+-- prints: columnar 5 2 3
+-- prints: wider 5 2 3 row
 -- prints: moved 5 2 3 moved
 -- prints: dropped 2 0 dropped

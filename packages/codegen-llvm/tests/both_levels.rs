@@ -56,6 +56,9 @@ fn fixtures_print_the_same_at_both_levels() {
 		// union arguments a started task borrows, and `reduce`'s accumulator
 		"../cli/tests/programs/started-borrowed-unions.foreign.fa",
 		"../cli/tests/programs/reduce-given-accumulator.foreign.fa",
+		// writable views kept by started and returned tasks through suspension
+		"../cli/tests/programs/started-wider-object.fa",
+		"../cli/tests/programs/started-writable-views.fa",
 		// the entries `deleteWhere` removes, and the accumulators `reduce` replaces
 		"../cli/tests/programs/delete-where-resources.foreign.fa",
 		"../cli/tests/programs/reduce-replaced-accumulator.foreign.fa",

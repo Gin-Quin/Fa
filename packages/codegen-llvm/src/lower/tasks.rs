@@ -40,6 +40,7 @@
 
 use fa_analyzer::analysis::{Argument, AwaitKind, CallInfo, Callee, NodeFlags, StartInfo};
 use fa_analyzer::ids::{FileId, NodeId, SymbolId, TypeId};
+use fa_analyzer::symbols::SymbolKind;
 use fa_analyzer::syntax::View;
 use fa_analyzer::types::TypeKind;
 use inkwell::IntPredicate;
@@ -208,6 +209,22 @@ pub(crate) struct Coroutine<'ctx> {
 	/// The environments of the callbacks it borrows its locals to
 	/// (`build_environment`): ended at `finish`, after every suspension.
 	environments: Vec<PointerValue<'ctx>>,
+}
+
+/// A result with a single task, possibly inside an optional or a field.
+/// A missing optional ends the borrow immediately.
+pub(crate) struct TaskProjection {
+	pub(super) repr: Repr,
+	fields: Vec<Option<u32>>,
+}
+
+impl TaskProjection {
+	pub(super) fn direct(repr: Repr) -> Self {
+		Self {
+			repr,
+			fields: Vec::new(),
+		}
+	}
 }
 
 impl<'ctx> Lowering<'_, 'ctx> {
@@ -991,7 +1008,12 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					}
 					None => owns,
 				};
-				let copied = if read[index] || thunk_slot {
+				// A synchronous thunk may itself forward a changed union
+				// parameter to this task. Its slot dies when the thunk returns.
+				// Keep the pointer to the same writable box in the frame.
+				let copied = if thunk_slot && holds_block(false, source.repr) {
+					self.context.bool_type().const_all_ones()
+				} else if read[index] || thunk_slot {
 					views
 				} else {
 					given
@@ -1528,7 +1550,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		}
 		let instance = self.async_instance(function)?;
 		let frame = self.call_async(instance, arguments, 0)?;
-		self.await_frame(frame, None, false)?;
+		self.await_frame(frame, None, false, &[])?;
 		self.take_result(frame, function.ret, function.throws)
 	}
 
@@ -1570,6 +1592,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		frame: PointerValue<'ctx>,
 		node: Option<NodeId>,
 		checked: bool,
+		write_backs: &[WriteBack<'ctx>],
 	) -> Result<(), Error> {
 		let coroutine = self.coroutine().expect("a coroutine");
 		let mut done = self.frame_done(frame)?;
@@ -1586,7 +1609,12 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		self.builder.position_at_end(wait);
 		self.call_runtime("fa_task_await", &[frame.into(), coroutine.handle.into()])?;
 		self.suspend(node, |this| {
-			this.call_runtime("fa_task_drop", &[frame.into()])
+			this.call_runtime("fa_task_drop", &[frame.into()])?;
+			// Cancellation leaves the call at its wait. Write back after the
+			// callee's own children and adapters have finished their cleanups.
+			let mark = this.mark();
+			this.write_backs(write_backs, None, false)?;
+			this.end_scope(mark, None)
 		})?;
 		self.builder.build_unconditional_branch(ready)?;
 		self.builder.position_at_end(ready);
@@ -1832,6 +1860,15 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		}
 	}
 
+	fn blocking_depth_is_positive(&self) -> Result<IntValue<'ctx>, Error> {
+		let i32 = self.context.i32_type();
+		let depth = self.runtime_global("fa_blocking_depth")?;
+		let depth = self.builder.build_load(i32, depth, "")?.into_int_value();
+		Ok(self
+			.builder
+			.build_int_compare(IntPredicate::SGT, depth, i32.const_zero(), "")?)
+	}
+
 	/// Branches on the blocking depth: `eager` builds the task of a
 	/// blocking call, `lazy` a queued one; the task they give, or nothing.
 	fn by_blocking_depth(
@@ -1839,12 +1876,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		eager: impl FnOnce(&mut Self) -> Result<Option<PointerValue<'ctx>>, Error>,
 		lazy: impl FnOnce(&mut Self) -> Result<Option<PointerValue<'ctx>>, Error>,
 	) -> Result<Option<PointerValue<'ctx>>, Error> {
-		let i32 = self.context.i32_type();
-		let depth = self.runtime_global("fa_blocking_depth")?;
-		let depth = self.builder.build_load(i32, depth, "")?.into_int_value();
-		let blocking =
-			self.builder
-				.build_int_compare(IntPredicate::SGT, depth, i32.const_zero(), "")?;
+		let blocking = self.blocking_depth_is_positive()?;
 		let eager_block = self.append_block("start_blocking");
 		let lazy_block = self.append_block("start_task");
 		let join = self.append_block("started");
@@ -1869,14 +1901,235 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		})
 	}
 
-	/// An awaited or started call of a function (`calls.rs`), with its
-	/// arguments: its async instance, or `None` for a plain call.
 	/// Whether the call `node` is started (its task may outlive the frame).
 	pub(crate) fn is_started_call(&self, node: NodeId) -> bool {
-		matches!(
-			self.tasks.call_modes.get(&node),
-			Some(CallMode::Start { .. })
-		)
+		self.started_task(node).is_some()
+	}
+
+	pub(super) fn started_task(&self, node: NodeId) -> Option<TypeId> {
+		match self.tasks.call_modes.get(&node) {
+			Some(CallMode::Start { task, .. }) => Some(*task),
+			_ => None,
+		}
+	}
+
+	/// Trace the one task that can inherit a view. For multiple tasks or
+	/// dynamic containers the type alone cannot tell when the borrow ends.
+	pub(super) fn view_task(
+		&self,
+		ty: TypeId,
+		at: NodeId,
+	) -> Result<(TaskProjection, TypeId), Error> {
+		let mut repr = self.repr_of(self.concrete_type(ty), at.index())?;
+		let mut projection = TaskProjection::direct(repr);
+		let unsupported = || {
+			self.unsupported(
+				at.index(),
+				"a changed view lent to a call that may return a task",
+			)
+		};
+		loop {
+			let fields = match repr {
+				Repr::Task(task) => {
+					let TypeKind::Task(inner, _) = self.types().kind(task) else {
+						unreachable!()
+					};
+					return Ok((projection, inner));
+				}
+				Repr::Optional(scalar) => {
+					projection.fields.push(None);
+					repr = scalar.repr();
+					continue;
+				}
+				Repr::Object(object) => self
+					.types()
+					.fields_of(object)
+					.iter()
+					.map(|field| field.ty)
+					.collect(),
+				Repr::Tuple(tuple) => self.tuple_items(tuple),
+				_ => return Err(unsupported()),
+			};
+			let mut candidates = fields
+				.into_iter()
+				.map(|ty| self.concrete_type(ty))
+				.enumerate()
+				.filter(|&(_, ty)| self.types().may_carry_task(ty));
+			let (index, ty) = candidates.next().ok_or_else(unsupported)?;
+			if candidates.next().is_some() {
+				return Err(unsupported());
+			}
+			projection.fields.push(Some(index as u32));
+			repr = self.repr_of(ty, at.index())?;
+		}
+	}
+
+	/// Storage shared with a started or returned task. The first three
+	/// pointers are the runtime's FaWriteBack. The place outlives the task
+	/// by the analyzer's borrow rule. The view and any new union box do not
+	/// own their contents, so only this one allocation needs freeing.
+	pub(super) fn task_view(
+		&mut self,
+		place: Slot<'ctx>,
+		repr: Repr,
+		member: Repr,
+		changed: bool,
+		boxed: bool,
+		children: &[TaskProjection],
+	) -> Result<(PointerValue<'ctx>, Slot<'ctx>, PointerValue<'ctx>), Error> {
+		let header = self.pointer_type().array_type(3);
+		let payload = if boxed {
+			self.box_type(Some(member))
+		} else {
+			self.context.struct_type(&[], false)
+		};
+		let layout = self.context.struct_type(
+			&[
+				header.into(),
+				self.pointer_type().into(),
+				self.llvm_type(repr),
+				payload.into(),
+			],
+			false,
+		);
+		let commit = self.task_view_commit(
+			layout,
+			place.repr,
+			repr,
+			changed.then_some(member),
+			children,
+		)?;
+		let size = self
+			.usize
+			.const_int(self.target_data().get_abi_size(&layout), false);
+		let record = self.allocate(size)?;
+		self.cleanups
+			.borrow_mut()
+			.push(Cleanup::TaskView(record, size));
+		self.builder.build_store(record, commit)?;
+		let field = |index| self.builder.build_struct_gep(layout, record, index, "");
+		self.builder.build_store(field(1)?, place.pointer)?;
+		let view = Slot {
+			pointer: field(2)?,
+			repr,
+		};
+		Ok((record, view, field(3)?))
+	}
+
+	/// A task returning another borrowing task hands it the same record.
+	/// An error or cancellation ends the chain and commits partial changes.
+	fn task_view_commit(
+		&mut self,
+		layout: StructType<'ctx>,
+		place: Repr,
+		view: Repr,
+		member: Option<Repr>,
+		children: &[TaskProjection],
+	) -> Result<PointerValue<'ctx>, Error> {
+		let pointer = self.pointer_type();
+		let ty = self
+			.context
+			.void_type()
+			.fn_type(&[pointer.into(), pointer.into()], false);
+		let function = self
+			.module
+			.add_function("fa.write_back", ty, Some(Linkage::Internal));
+		self.nested_function(function, Repr::Void, |this| {
+			let record = function
+				.get_nth_param(0)
+				.expect("a record")
+				.into_pointer_value();
+			if let Some((child, rest)) = children.split_first() {
+				let next = this.task_view_commit(layout, place, view, member, rest)?;
+				let frame = function
+					.get_nth_param(1)
+					.expect("a task")
+					.into_pointer_value();
+				let completed = this.builder.build_is_not_null(frame, "")?;
+				let returned = this.append_block("returned");
+				let cancelled = this.append_block("cancelled");
+				this.builder
+					.build_conditional_branch(completed, returned, cancelled)?;
+				this.builder.position_at_end(returned);
+				let raw = this.load_promise_raw(this.promise_of(frame)?, child.repr, true)?;
+				this.builder.build_store(record, next)?;
+				this.attach_task_view(record, child, raw, true)?;
+				this.builder.build_return(None)?;
+				this.builder.position_at_end(cancelled);
+			}
+			if let Some(member) = member {
+				let destination = this.builder.build_struct_gep(layout, record, 1, "")?;
+				let destination = this
+					.builder
+					.build_load(pointer, destination, "")?
+					.into_pointer_value();
+				this.write_back(&WriteBack::Fields {
+					place: Slot {
+						pointer: destination,
+						repr: place,
+					},
+					view: Slot {
+						pointer: this.builder.build_struct_gep(layout, record, 2, "")?,
+						repr: view,
+					},
+					member,
+				})?;
+			}
+			let size = this
+				.usize
+				.const_int(this.target_data().get_abi_size(&layout), false);
+			this.drop_entry(Cleanup::TaskView(record, size))?;
+			this.builder.build_return(None)?;
+			Ok(())
+		})?;
+		Ok(function.as_global_value().as_pointer_value())
+	}
+
+	/// Once all arguments are evaluated the call takes the records, even
+	/// on its error or cancellation edge.
+	pub(super) fn lend_task_views(&self, write_backs: &[WriteBack<'ctx>]) {
+		for write_back in write_backs {
+			if let WriteBack::TaskView(record, _) = write_back {
+				self.cleanups.borrow_mut().retain(
+					|entry| !matches!(entry, Cleanup::TaskView(pointer, _) if pointer == record),
+				);
+			}
+		}
+	}
+
+	pub(super) fn attach_task_view(
+		&self,
+		record: PointerValue<'ctx>,
+		task: &TaskProjection,
+		raw: Option<BasicValueEnum<'ctx>>,
+		throws: bool,
+	) -> Result<(), Error> {
+		let null = self.pointer_type().const_null();
+		let mut frame = null;
+		if let Some(mut value) = raw {
+			let builder = &self.builder;
+			let mut ok = self.context.bool_type().const_all_ones();
+			if throws {
+				let pair = value.into_struct_value();
+				let error = builder
+					.build_extract_value(pair, 1, "")?
+					.into_pointer_value();
+				ok = builder.build_is_null(error, "")?;
+				value = builder.build_extract_value(pair, 0, "")?;
+			}
+			for &field in &task.fields {
+				let object = value.into_struct_value();
+				if field.is_none() {
+					let present = builder.build_extract_value(object, 0, "")?.into_int_value();
+					ok = builder.build_select(ok, present, ok, "")?.into_int_value();
+				}
+				value = builder.build_extract_value(object, field.unwrap_or(1), "")?;
+			}
+			frame = builder
+				.build_select(ok, value.into_pointer_value(), null, "")?
+				.into_pointer_value();
+		}
+		self.call_runtime("fa_task_write_back", &[frame.into(), record.into()])
 	}
 
 	/// A function value (or its optional) converted for the call `call`,
@@ -1908,12 +2161,15 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		)
 	}
 
+	/// An awaited or started call of a function (`calls.rs`), with its
+	/// arguments: its async instance, or `None` for a plain call.
 	pub(crate) fn task_call(
 		&mut self,
 		node: NodeId,
 		function: &Function<'ctx>,
 		arguments: &[BasicMetadataValueEnum<'ctx>],
 		owned: &[Val<'ctx>],
+		write_backs: &[WriteBack<'ctx>],
 	) -> Result<Option<TaskCall<'ctx>>, Error> {
 		let Some(mode) = self.tasks.call_modes.remove(&node) else {
 			return Ok(None);
@@ -1922,7 +2178,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			CallMode::Await => {
 				let instance = self.async_instance(function)?;
 				let frame = self.call_async(instance, arguments, 0)?;
-				self.await_frame(frame, Some(node), false)?;
+				self.await_frame(frame, Some(node), false, write_backs)?;
 				let raw = self.take_result(frame, function.ret, function.throws)?;
 				Ok(Some(TaskCall::Result(raw)))
 			}
@@ -2061,7 +2317,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					self.raise_if_cancelled(frame)?;
 				}
 				if waits {
-					self.await_frame(frame, Some(node), true)?;
+					self.await_frame(frame, Some(node), true, &[])?;
 				} else {
 					// a blocking call: a finished block (A13)
 					let done = self.frame_done(frame)?;
@@ -2248,7 +2504,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		block: NodeId,
 		node: NodeId,
 	) -> Result<Vec<(SymbolId, Slot<'ctx>)>, Error> {
-		use fa_analyzer::symbols::{Resolution, SymbolKind};
+		use fa_analyzer::symbols::Resolution;
 		let span = self.tree.spans[block.index()];
 		let mut symbols = Vec::new();
 		let mut stack = vec![block.index()];
@@ -2486,16 +2742,22 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					}
 				} else {
 					let mut pointer = parameter.into_pointer_value();
-					// a parameter its function only reads: its place may be a
-					// view of the starter's, or that function's frame, which a
-					// block handed back outlives
-					if let Some(variadic) = this.only_read_parameter(*symbol) {
+					// A returned block outlives a read-only parameter's slot
+					// or a thunk's slot for a changed union. Only a read-only
+					// parameter needs its own copy of the box.
+					let read = this.only_read_parameter(*symbol);
+					let union_parameter = holds_block(false, slot.repr)
+						&& matches!(
+							this.analysis.symbols.symbol(*symbol).kind,
+							SymbolKind::Parameter { .. } | SymbolKind::SelfParameter
+						);
+					if read.is_some() || union_parameter {
 						let copy = this.context.bool_type().const_all_ones();
 						pointer = this
 							.snapshot_parameter(Slot { pointer, ..*slot }, copy)?
 							.0
 							.pointer;
-						if holds_block(variadic, slot.repr) {
+						if read.is_some_and(|variadic| holds_block(variadic, slot.repr)) {
 							this.own_block(Slot { pointer, ..*slot }, copy)?;
 						}
 					}
@@ -3576,7 +3838,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			}
 			_ => {
 				if call_mode == 1 {
-					self.await_frame(frame, Some(node), false)?;
+					self.await_frame(frame, Some(node), false, &[])?;
 				}
 				let raw = self.take_result(frame, ret, throws)?;
 				Ok(Some(self.raw_to_value(raw, ret, throws)?))
@@ -3899,7 +4161,12 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		if !self.tasks.asynchronous {
 			return Ok(None);
 		}
-		if !self.is_async_function_type(ty) {
+		if !self.is_async_function_type(ty)
+			&& !(self.is_started_call(node)
+				&& write_backs
+					.iter()
+					.any(|entry| matches!(entry, WriteBack::TaskView(..))))
+		{
 			return Ok(None);
 		}
 		let (mut params, ret, throws) = self.value_signature(ty, node)?;
@@ -3971,7 +4238,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					.basic()
 					.expect("a frame")
 					.into_pointer_value();
-				self.await_frame(frame, Some(node), false)?;
+				self.await_frame(frame, Some(node), false, write_backs)?;
 				let raw = self.take_result(frame, ret, throws)?;
 				if let (Some(slot), Some(raw)) = (slot, raw) {
 					self.builder.build_store(slot, raw)?;
@@ -3993,15 +4260,25 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					}
 					_ => None,
 				};
-				self.write_backs(write_backs)?;
+				self.write_backs(write_backs, raw, throws)?;
 				Ok(Some(self.call_result(raw, ret, throws)?))
 			}
 			Some(CallMode::Start {
 				detached: false,
 				task,
 				immediate,
-			}) if self.start_kind() == Some(true) => {
+			}) => {
 				let slot = self.alloca_type(pointer.into(), "task")?;
+				let has_async = match self.start_kind() {
+					Some(true) => has_async,
+					Some(false) => self.context.bool_type().const_zero(),
+					None => {
+						let lazy = self
+							.builder
+							.build_not(self.blocking_depth_is_positive()?, "")?;
+						self.builder.build_and(has_async, lazy, "")?
+					}
+				};
 				self.builder
 					.build_conditional_branch(has_async, with_async, without)?;
 				self.builder.position_at_end(with_async);
@@ -4038,7 +4315,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				self.builder.build_unconditional_branch(merged)?;
 				self.builder.position_at_end(merged);
 				let frame = self.builder.build_load(pointer, slot, "")?;
-				self.write_backs(write_backs)?;
+				self.write_backs(write_backs, Some(frame), false)?;
 				Ok(Some(self.fresh(Val::new(Repr::Task(task), frame))))
 			}
 			_ => {
@@ -4065,7 +4342,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					.builder
 					.build_indirect_call(sync_type, function, &lowered, "")?;
 				call.set_call_convention(FAST_CALLING_CONVENTION);
-				self.write_backs(write_backs)?;
+				self.write_backs(write_backs, call.try_as_basic_value().basic(), throws)?;
 				Ok(Some(self.call_result(
 					call.try_as_basic_value().basic(),
 					ret,

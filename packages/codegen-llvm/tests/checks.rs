@@ -2791,34 +2791,6 @@ console.log(items, stable, words, maybe)
 	}
 
 	#[test]
-	fn a_writable_union_view_must_not_escape_in_a_returned_task() {
-		let source = "type A = { x: Array<Integer> }
-async function child = (item: A | String): Integer mutates item => {
-	await Task.yield()
-	if item is A { item.x = [7] }
-	1
-}
-async function independent = (): Integer => 1
-function launch = (item: A | String): Task<Integer> mutates item => start child(item)
-mutable a = A { x = [] }
-let task = launch(a)
-console.log(await task, a.x)
-";
-		let message = full_ir("escaping-union-view", source)
-			.expect_err("the task keeps the view")
-			.to_string();
-		assert!(
-			message.contains("a changed view lent to a call"),
-			"{message}"
-		);
-		let safe = source.replace(
-			"start child(item)",
-			"{ if item is A { item.x = [7] }\nstart independent() }",
-		);
-		full_ir("local-union-view", &safe).expect("only the call uses the view");
-	}
-
-	#[test]
 	fn a_computed_value_lent_to_a_task_its_callee_may_hand_back_is_refused() {
 		// nobody owns it: the callee can't copy a parameter the task it hands
 		// back reads, and the starter's slot ends first (native-static-arguments);

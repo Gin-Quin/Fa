@@ -182,7 +182,9 @@ ready: move result out of coro.promise(h)+64; fa_destroy(h)   ; frees the child 
 ### 3.2 Task representation
 
 - A `Task` value is one word: a pointer to a frame, or to a *finished block* (synchronous instances, A13) with the same header. The sentinel `1` means cancelled.
-- `FaTaskHeader { void *parent; FaTaskHeader *next, *prev; uint32_t state; uint32_t flags; void *lender; FaTaskHeader *borrowers, *lent_next, **lent_link; }` (a multiple of 16 bytes on 64-bit: pool jobs copy their result right after it; the lending links: `design/decisions.md`, native-lender-cancel). The states are `CREATED/QUEUED/WAITING/DONE`; the flags are `DETACHED` and `JOIN`. The queue links are intrusive, so queueing never allocates.
+- `FaTaskHeader { void *parent; FaTaskHeader *next, *prev; uint32_t state; uint32_t flags; void *lender; FaTaskHeader *borrowers, *lent_next, **lent_link; }` (a multiple of 16 bytes on 64-bit: pool jobs copy their result right after it; the lending links: `design/decisions.md`, native-lender-cancel). The queue links are intrusive, so queueing never allocates.
+- **Writable arguments.** A task normally borrows the caller's place directly. When it needs another layout, the generated code keeps the view, its optional union box and the destination address in one allocation. `fa_task_write_back` attaches it to the task. With `TASK_WRITE_BACK` set, `parent` points to the tail of a circular list and `task_parent` finds the actual parent link there. The common frame size stays unchanged.
+- **Order of writes.** At completion, before waking a waiter or join, the runtime runs the callbacks in registration order so an inner projection updates its enclosing view first. A callback can pass its record on to a returned task. A finished task runs the callback immediately. On cancellation the runtime detaches the records, destroys the frame and its children, then writes back the changes made before cancellation. Moving a task preserves its frame and all pending writes.
 - **Drop of a task** (`fa_task_drop`):
   - `DONE`: destroy it, which frees it.
   - `QUEUED`: unlink it, then destroy it at the initial suspend.

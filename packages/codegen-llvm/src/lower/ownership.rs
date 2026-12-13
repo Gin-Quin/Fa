@@ -66,6 +66,8 @@ pub(crate) enum Cleanup<'ctx> {
 	/// A view of a `GrowingArray` as an array (its items not owned): its
 	/// block and header freed at the end of its statement, with this item size.
 	Shallow(PointerValue<'ctx>, IntValue<'ctx>),
+	/// Storage of a writable task view, until all arguments are evaluated.
+	TaskView(PointerValue<'ctx>, IntValue<'ctx>),
 	/// A `watch` block, disposed at the end of its scope.
 	Dispose(PointerValue<'ctx>),
 	/// A reactive source or observer made here, freed (`fa_reactive_drop`) at
@@ -2354,9 +2356,21 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	}
 
 	/// Emits the drop of a cleanup entry.
-	fn drop_entry(&self, entry: Cleanup<'ctx>) -> Result<(), Error> {
+	pub(super) fn drop_entry(&self, entry: Cleanup<'ctx>) -> Result<(), Error> {
 		match entry {
 			Cleanup::Temp(value) => self.emit_drop(value),
+			Cleanup::TaskView(record, size) => {
+				self.builder.build_call(
+					self.runtime.free()?,
+					&[
+						record.into(),
+						size.into(),
+						self.usize.const_int(16, false).into(),
+					],
+					"",
+				)?;
+				Ok(())
+			}
 			Cleanup::Shallow(view, size) => {
 				self.builder.build_call(
 					self.runtime.function("fa_array_free")?,
@@ -2455,7 +2469,10 @@ impl<'ctx> Lowering<'_, 'ctx> {
 						self.drop_entry(entry)?;
 					}
 				}
-				Cleanup::Shallow(..) | Cleanup::Release(_, true) | Cleanup::DefaultOwner(..) => {
+				Cleanup::Shallow(..)
+				| Cleanup::Release(_, true)
+				| Cleanup::DefaultOwner(..)
+				| Cleanup::TaskView(..) => {
 					if !self.terminated() {
 						self.drop_entry(entry)?;
 					}

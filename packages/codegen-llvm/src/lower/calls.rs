@@ -607,24 +607,26 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		self.pass_argument_sources(node, sig)?;
 		self.invalidate_named_map_probes(&function, node, info)?;
 		// an awaited or started call: its async instance (tasks.rs)
-		let raw = match self.task_call(node, &function, &arguments, &owned_arguments)? {
-			Some(super::tasks::TaskCall::Task(task)) => {
-				// a statement's temporary: an immediate start reads it until its
-				// `await`, another task copied its captures before its first suspend
-				if let Some(environment) = owned_environment {
-					let entry = self.pointer_type().const_null();
-					self.fresh(self.make_closure_of(entry, environment, function.info.ty)?);
+		self.lend_task_views(&write_backs);
+		let raw =
+			match self.task_call(node, &function, &arguments, &owned_arguments, &write_backs)? {
+				Some(super::tasks::TaskCall::Task(task)) => {
+					// a statement's temporary: an immediate start reads it until its
+					// `await`, another task copied its captures before its first suspend
+					if let Some(environment) = owned_environment {
+						let entry = self.pointer_type().const_null();
+						self.fresh(self.make_closure_of(entry, environment, function.info.ty)?);
+					}
+					self.write_backs(&write_backs, task.value, false)?;
+					return Ok(task);
 				}
-				self.write_backs(&write_backs)?;
-				return Ok(task);
-			}
-			Some(super::tasks::TaskCall::Result(raw)) => raw,
-			None => self.plain_call(&function, node, info, value, &arguments)?,
-		};
+				Some(super::tasks::TaskCall::Result(raw)) => raw,
+				None => self.plain_call(&function, node, info, value, &arguments)?,
+			};
 		if let Some(environment) = owned_environment {
 			self.drop_environment(environment)?;
 		}
-		self.write_backs(&write_backs)?;
+		self.write_backs(&write_backs, raw, throws)?;
 		if return_slot.is_some() {
 			return self.slot_call_result(raw, ret, throws, return_slot);
 		}
@@ -1819,6 +1821,12 @@ impl<'ctx> Lowering<'_, 'ctx> {
 						Some(places) => {
 							let (pointer, write_back) =
 								self.argument_place(node, Some(value), item, false)?;
+							if matches!(write_back, Some(WriteBack::TaskView(..))) {
+								return Err(self.unsupported(
+									value.index(),
+									"a changed variadic view lent to a call that may return a task",
+								));
+							}
 							places.push(WriteBack::Item {
 								array,
 								item,

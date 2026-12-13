@@ -21,14 +21,14 @@ use fa_analyzer::lower::copies::whole_result_inputs;
 use fa_analyzer::symbols::{Resolution, SymbolKind};
 use fa_analyzer::syntax::View;
 use fa_analyzer::types::{CollKind, FnSig, PathRoot, PathStep, TypeKind, TypeStore};
-use inkwell::values::{BasicValue, IntValue, PointerValue};
+use inkwell::values::{BasicValue, BasicValueEnum, IntValue, PointerValue};
 
 use crate::error::Error;
+use crate::lower::tasks::TaskProjection;
 use crate::lower::values::{Repr, Scalar, Val};
 use crate::lower::{Lowering, Slot};
 
 /// What a call with a parameter passed by pointer does after the call.
-#[derive(Clone, Copy)]
 pub(crate) enum WriteBack<'ctx> {
 	/// The parameter was a view of `place`: its fields written back by name.
 	Fields {
@@ -36,6 +36,8 @@ pub(crate) enum WriteBack<'ctx> {
 		view: Slot<'ctx>,
 		member: Repr,
 	},
+	/// A view that lives until the task finishes, including its lent box.
+	TaskView(PointerValue<'ctx>, TaskProjection),
 	/// The argument wasn't a place: the changed value is a temporary of the
 	/// statement.
 	Temporary(Slot<'ctx>),
@@ -709,16 +711,31 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		if place.repr == repr || self.same_layout(place.repr, repr) {
 			return Ok((place.pointer, None));
 		}
-		if self.is_started_call(call) {
-			// written back at the start, the task's later changes free the
-			// place's fields (design/todo.md)
-			if !borrowed {
-				let what = "a started call changing a copy of its argument (a wider object or a columnar element)";
-				return Err(self.unsupported(node.unwrap_or(call).index(), what));
-			}
+		if borrowed && self.is_started_call(call) {
 			self.tasks.views.insert(call);
 		}
 		let at = node.unwrap_or(call);
+		let mut tasks = Vec::new();
+		if !borrowed && self.tasks.asynchronous {
+			if self.is_detached_start(call) {
+				return Err(self.unsupported(at.index(), "a detached call changing a view"));
+			}
+			if let Some(task) = self.started_task(call) {
+				tasks.push(TaskProjection::direct(Repr::Task(task)));
+			}
+			if adapter.is_some() || self.tasks.hands_back.get(&at) != Some(&false) {
+				let mut result = adapter.map_or_else(|| self.type_of(call), |(_, sig, _)| sig.ret);
+				while self.types().may_carry_task(self.concrete_type(result)) {
+					let (projection, inner) = self.view_task(result, at)?;
+					if tasks.iter().any(|task| task.repr == projection.repr) {
+						return Err(self
+							.unsupported(at.index(), "a recursive task result borrowing a view"));
+					}
+					tasks.push(projection);
+					result = inner;
+				}
+			}
+		}
 		// A flow-narrowed `none` still has its declared optional's slot.
 		let absent = node.is_some_and(|n| self.type_of(n) == TypeId::NONE);
 		let mut value = if absent {
@@ -727,6 +744,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			self.load(place)?
 		};
 		let mut changed = !borrowed && !absent;
+		let mut boxed = None;
 		let mut member = match repr {
 			Repr::Optional(scalar) => scalar.repr(),
 			_ => repr,
@@ -737,8 +755,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				other => other,
 			};
 			if member == Repr::Union && source != Repr::Union {
-				// The parameter cannot be replaced. Lend its payload in a stack
-				// box, with no second owner of the fields it can change.
+				// The parameter cannot be replaced. Lend its payload in a box
+				// with no second owner of the fields it can change.
 				let ty = self.changed_member(call, at, adapter).ok_or_else(|| {
 					self.unsupported(at.index(), "selecting a mutable union member")
 				})?;
@@ -752,7 +770,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					member
 				};
 				value = self.convert(value, projected, at.index())?;
-				value = self.box_widened(value, repr, Some(ty), true, at)?;
+				boxed = Some(ty);
 			}
 			if changed
 				&& source != member
@@ -766,18 +784,31 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				));
 			}
 		}
-		// The callee can lend this view to a task it returns. Writing it
-		// back now would leave that task changing the caller's stale copy.
-		if changed {
-			let result = adapter.map_or_else(|| self.type_of(call), |(_, sig, _)| sig.ret);
-			if self.types().may_carry_task(self.concrete_type(result))
-				&& (adapter.is_some() || self.tasks.hands_back.get(&at) != Some(&false))
+		if !tasks.is_empty() {
+			let (record, view, payload) =
+				self.task_view(place, repr, member, changed, boxed.is_some(), &tasks[1..])?;
+			if let Some(ty) = boxed {
+				let (present, inner) = self.optional_split(value)?;
+				self.fill_box(payload, ty, inner.expect("a projected member"))?;
+				let pointer = self.builder.build_select(
+					present,
+					payload,
+					self.pointer_type().const_null(),
+					"",
+				)?;
+				value = Val::new(repr, pointer);
+			} else if matches!(value.repr, Repr::Optional(_)) && !matches!(repr, Repr::Optional(_))
 			{
-				return Err(self.unsupported(
-					at.index(),
-					"a changed view lent to a call that may return a task",
-				));
+				value = self.narrow_to(value, repr, at)?;
 			}
+			self.store(view, value, at)?;
+			return Ok((
+				view.pointer,
+				Some(WriteBack::TaskView(record, tasks.remove(0))),
+			));
+		}
+		if let Some(ty) = boxed {
+			value = self.box_widened(value, repr, Some(ty), true, at)?;
 		}
 		if matches!(value.repr, Repr::Optional(_)) && !matches!(repr, Repr::Optional(_)) {
 			value = self.narrow_to(value, repr, at)?;
@@ -794,15 +825,26 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		))
 	}
 
-	pub(crate) fn write_backs(&mut self, write_backs: &[WriteBack<'ctx>]) -> Result<(), Error> {
-		write_backs
-			.iter()
-			.try_for_each(|&write_back| self.write_back(write_back))
+	pub(crate) fn write_backs(
+		&mut self,
+		write_backs: &[WriteBack<'ctx>],
+		raw: Option<BasicValueEnum<'ctx>>,
+		throws: bool,
+	) -> Result<(), Error> {
+		for write_back in write_backs {
+			if let WriteBack::TaskView(record, task) = write_back {
+				self.attach_task_view(*record, task, raw, throws)?;
+			} else {
+				self.write_back(write_back)?;
+			}
+		}
+		Ok(())
 	}
 
 	/// After a call: the changes of a view written back into its place.
-	pub(crate) fn write_back(&mut self, write_back: WriteBack<'ctx>) -> Result<(), Error> {
-		match write_back {
+	pub(crate) fn write_back(&mut self, write_back: &WriteBack<'ctx>) -> Result<(), Error> {
+		match *write_back {
+			WriteBack::TaskView(..) => unreachable!("a task writes its view at its end"),
 			WriteBack::Temporary(slot) => {
 				let value = self.load(slot)?;
 				self.fresh(value);
@@ -863,7 +905,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		// Nested objects can themselves project away fields. Only overwrite
 		// a whole object when both sides agree on its shape.
 		let (place_type, view_type) = match (place.repr, view.repr) {
-			(Repr::Object(to), Repr::Object(from)) if to != from => (to, from),
+			(Repr::Object(to) | Repr::Row(to), Repr::Object(from)) if to != from => (to, from),
 			_ => return self.store(place, self.load(view)?, NodeId::new(0)),
 		};
 		let types = self.types();
@@ -883,9 +925,12 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			let from =
 				self.builder
 					.build_struct_gep(view_struct, view.pointer, index as u32, "")?;
-			let to =
+			let to = if matches!(place.repr, Repr::Row(_)) {
+				self.row_field(&self.builder, place.pointer, place_type, target)?
+			} else {
 				self.builder
-					.build_struct_gep(place_struct, place.pointer, target as u32, "")?;
+					.build_struct_gep(place_struct, place.pointer, target as u32, "")?
+			};
 			self.write_fields(
 				Slot {
 					pointer: to,

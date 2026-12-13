@@ -1,7 +1,5 @@
--- design/decisions.md, "native-started-wider-object": the twin that runs
--- natively: a function value whose type takes the wider object is an
--- adapter, whose own task lends the view and writes it back when the call
--- ends
+-- The adapter for a function value whose type takes the wider object
+-- lends the view and writes it back when the call ends.
 type Lists = { text: Array<Integer>, other: Array<Integer> }
 type Named = { text: Array<Integer>, other: Array<Integer>, name: String }
 type Wide = async (item: Named) => Integer mutates item

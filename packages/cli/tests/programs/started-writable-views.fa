@@ -1,0 +1,125 @@
+-- A task that borrows a writable view keeps it through suspension. A call
+-- returning an independent task must make its own changes visible at once.
+use { Channel } = std.concurrency
+
+type List = { values: Array<Integer> }
+type Named = { label: String, values: Array<Integer> }
+type Failure = Errors { Broken }
+
+async function child = (item: List | String): Integer mutates item => {
+	await Task.yield()
+	if item is List { item.values = [item.values.length, 7] }
+	1
+}
+
+function launch = (item: List | String): Task<Integer> mutates item => start child(item)
+function forward = (item: List): Task<Integer> mutates item => start child(item)
+
+async function throughValue = (launcher: (item: List | String) => Task<Integer> mutates item) => {
+	mutable list = List { values = [1, 2, 3] }
+	let task = launcher(list)
+	console.log("indirect", await task catch _ => -1, list.values)
+}
+
+type Held = { task: Task<Integer>? }
+function hold = (item: List | String, skip: Boolean): Held mutates item => {
+	if item is List { item.values = [11] }
+	if skip { return Held { task = none } }
+	Held { task = start child(item) }
+}
+
+async function throughField = (skip: Boolean) => {
+	mutable list = List { values = [] }
+	do {
+		let held = hold(list, skip)
+		if held.task is not none { console.log("held", await held.task catch _ => -1) }
+	}
+	console.log(list.values)
+}
+
+async function independent = (): Integer => 2
+function change = (item: List | String): Task<Integer> mutates item => {
+	if item is List { item.values = [9] }
+	start independent()
+}
+
+async function fail = (item: List?) throws Failure mutates item => {
+	await Task.yield()
+	if item is List { item.values = [3, 4] }
+	throw Failure.Broken
+}
+
+async function failLater = (item: Named?) throws Failure mutates item => {
+	let task = start fail(item)
+	try await task
+}
+
+mutable ready = Channel<Boolean> { capacity = 1 }
+mutable gate = Channel<Boolean> { capacity = 1 }
+
+async function wait = (item: List | String) mutates item => {
+	if item is List { item.values = [5, 6] }
+	ready.trySend(true)
+	await gate.receive()
+	if item is List { item.values = [] }
+}
+
+export async function = () => {
+	mutable list = List { values = [1] }
+	let borrowed = launch(list)
+	console.log("returned", await borrowed, list.values)
+	await throughValue(launch)
+	await throughField(true)
+	await throughField(false)
+	let separate = change(list)
+	console.log("independent", list.values)
+	list.values.push(10)
+	console.log(await separate, list.values)
+
+	mutable named = Named { label = "kept", values = [] }
+	do {
+		let callback = child
+		let task = start callback(named)
+		let other = start child(list)
+		console.log("callback", await Task.all([task, other]))
+	}
+	console.log(named.label, named.values, list.values)
+
+	-- The inner task changes a union view of the outer task's object view.
+	do {
+		let outer = start forward(named)
+		let inner = await outer
+		console.log("nested", await inner catch _ => -1)
+	}
+	console.log(named.label, named.values)
+
+	mutable optional: Named? = Named { label = "optional", values = [2] }
+	await failLater(optional) catch _ => console.log("caught", optional?.label, optional?.values)
+	optional = none
+	await failLater(optional) catch _ => console.log("caught", optional)
+
+	-- Cancellation ends the borrow before the task is awaited.
+	let waiting = start wait(named)
+	await ready.receive()
+	waiting.cancel()
+	console.log("cancelled", named.label, named.values)
+	named.values.push(7)
+	await waiting catch _ => console.log("stopped")
+	console.log(named.values)
+}
+-- prints: returned 1 [1, 7]
+-- prints: indirect 1 [3, 7]
+-- prints: [11]
+-- prints: held 1
+-- prints: [1, 7]
+-- prints: independent [9]
+-- prints: 2 [9, 10]
+-- prints: callback [1, 1]
+-- prints: kept [0, 7] [2, 7]
+-- prints: nested 1
+-- prints: kept [2, 7]
+-- prints: caught optional [3, 4]
+-- prints: caught none
+-- prints: cancelled kept [5, 6]
+-- prints: stopped
+-- prints: [5, 6, 7]

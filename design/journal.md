@@ -1009,3 +1009,7 @@ At `f10e924ce`, the LLVM-enabled workspace suite passed 1,695 tests with 9 ignor
 ## 2026-12-12 — Mutating through wider union parameters
 
 Native calls now lend a selected member to a mutable union or optional parameter, including through a function value, adapter or variadic argument, and write its changed fields back on success or error. The three LLVM targets run `changed-member-of-wider-type.fa`. The follow-up review covered narrowed absence, resources in wider objects and a task that could outlive the view. See [the decision](decisions.md#mutating-a-member-through-a-wider-union-parameter-2026-12-12).
+
+## 2026-12-13 — Writable views kept by tasks
+
+Native tasks now keep borrowed views of wider objects, columnar rows and union or optional arguments until completion, error or cancellation. A task may pass the view to the task it returns. See [the order of writes](async.md#32-task-representation) and the regression programs `started-wider-object.fa` and `started-writable-views.fa`.

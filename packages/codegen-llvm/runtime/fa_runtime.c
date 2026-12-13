@@ -9702,7 +9702,8 @@ void fa_destroy(void *frame);
 
 /// The header of a task, at `TASK_AT` bytes in its frame (the promise).
 typedef struct FaTask {
-	/// The frame awaiting it, or its join node with the low bit set, or null.
+	/// The frame awaiting it, its tagged join node, or null. A task with
+	/// writable views keeps this link in the tail record (`task_parent`).
 	void *parent;
 	/// The links of the ready queue, of the remote queue (`next` only), of
 	/// the finished tasks of a join node (`next` only).
@@ -9738,6 +9739,8 @@ enum {
 	TASK_RESULT = 2,
 	/// In the yielded queue of its executor (not the woken one).
 	TASK_YIELDED = 4,
+	/// The generated code lent this task a writable view.
+	TASK_WRITE_BACK = 8,
 };
 
 /// The wait of a suspended task (an `alloca` of its frame).
@@ -10156,9 +10159,66 @@ static int coop_spent(void) {
 	return 1;
 }
 
+/// A writable view lives until the task ends. Only tasks with views need
+/// this extra storage. The generated callback writes back and frees its
+/// record, or transfers it to a task returned in the completed frame.
+typedef struct FaWriteBack {
+	void (*commit)(void *record, void *frame);
+	void *parent;
+	struct FaWriteBack *next;
+} FaWriteBack;
+
+static void **task_parent(FaTask *task) {
+	if (task->flags & TASK_WRITE_BACK) {
+		return &((FaWriteBack *)task->parent)->parent;
+	}
+	return &task->parent;
+}
+
+/// Keep the records in call order: a forwarded inner view must be written
+/// into the outer view before the latter reaches the original argument.
+FA_EXPORT void fa_task_write_back(void *frame, void *record) {
+	FaWriteBack *view = record;
+	if ((uintptr_t)frame <= 1 || frame_done(frame)) {
+		view->commit(view, (uintptr_t)frame <= 1 ? 0 : frame);
+		return;
+	}
+	FaTask *task = task_of(frame);
+	view->parent = *task_parent(task);
+	if (task->flags & TASK_WRITE_BACK) {
+		FaWriteBack *tail = task->parent;
+		view->next = tail->next;
+		tail->next = view;
+	} else {
+		task->flags |= TASK_WRITE_BACK;
+		view->next = view;
+	}
+	task->parent = view;
+}
+
+static FaWriteBack *take_write_backs(FaTask *task) {
+	if (!(task->flags & TASK_WRITE_BACK)) {
+		return 0;
+	}
+	FaWriteBack *tail = task->parent;
+	task->parent = tail->parent;
+	task->flags &= ~(uint32_t)TASK_WRITE_BACK;
+	FaWriteBack *head = tail->next;
+	tail->next = 0;
+	return head;
+}
+
+static void write_back(FaWriteBack *view, void *frame) {
+	while (view != 0) {
+		FaWriteBack *next = view->next;
+		view->commit(view, frame);
+		view = next;
+	}
+}
+
 /// The frame awaiting `frame` (the waiter of its join node), or null.
 static void *awaiting_frame(void *frame) {
-	void *at = task_of(frame)->parent;
+	void *at = *task_parent(task_of(frame));
 	if ((uintptr_t)at & 1) {
 		at = ((FaJoin *)((uintptr_t)at & ~(uintptr_t)1))->waiter;
 	}
@@ -10214,7 +10274,7 @@ FA_EXPORT void fa_task_spawn(void *frame, int32_t detached) {
 /// `await child` in the task of `frame`, the child not done: the child
 /// wakes it at its end.
 FA_EXPORT void fa_task_await(void *child, void *frame) {
-	task_of(child)->parent = frame;
+	*task_parent(task_of(child)) = frame;
 	set_task_state(task_of(frame), TASK_WAITING);
 	FaExecutor *e = current_executor;
 	if (e != 0 && (frame == e->root || e->root == 0)) {
@@ -10228,6 +10288,7 @@ static void join_finished(FaJoin *join, FaTask *task);
 /// final suspension: wakes what awaits it.
 FA_EXPORT void fa_task_finish(void *frame) {
 	FaTask *task = task_of(frame);
+	write_back(take_write_backs(task), frame);
 	release(task);
 	task->flags |= TASK_RESULT;
 	set_task_state(task, TASK_DONE);
@@ -10293,9 +10354,9 @@ FA_EXPORT void fa_task_drop(void *frame) {
 	if (dependency == 2) {
 		void **at = &lenders_to_drop;
 		while (*at != 0 && !lent(frame, *at)) {
-			at = &task_of(*at)->parent;
+			at = task_parent(task_of(*at));
 		}
-		task->parent = *at;
+		*task_parent(task) = *at;
 		*at = frame;
 		return;
 	}
@@ -10309,7 +10370,11 @@ FA_EXPORT void fa_task_drop(void *frame) {
 			ready_unlink(e, task);
 		}
 	}
+	// Cancellation runs the frame's cleanups (including its children)
+	// before publishing the last changes to the caller.
+	FaWriteBack *views = take_write_backs(task);
 	fa_destroy(frame);
+	write_back(views, 0);
 }
 
 /// `await Task.yield()`, or a coop yield: the task goes to the tail of the queue.
@@ -10497,7 +10562,7 @@ FA_EXPORT void fa_join_add(FaJoin *join, void *frame) {
 		join_push(join, task);
 		return;
 	}
-	task->parent = (void *)((uintptr_t)join | 1);
+	*task_parent(task) = (void *)((uintptr_t)join | 1);
 	join->remaining += 1;
 }
 
@@ -10755,7 +10820,7 @@ static void turn(FaExecutor *e, void *frame) {
 	}
 	while (lenders_to_drop != 0) {
 		void *dropped = lenders_to_drop;
-		lenders_to_drop = task_of(dropped)->parent;
+		lenders_to_drop = *task_parent(task_of(dropped));
 		fa_task_drop(dropped);
 	}
 	if (e->dev) {

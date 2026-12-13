@@ -427,6 +427,43 @@ static void test_cancel(void) {
 	fa_shared_release(channel);
 }
 
+typedef struct {
+	FaWriteBack header;
+	int id;
+} TestView;
+
+static void record_write(void *record, void *frame) {
+	int id = ((TestView *)record)->id;
+	note_number(frame ? id : -id);
+}
+
+static void test_write_backs(void) {
+	trace_length = 0;
+	TestView first = {{record_write}, 1}, second = {{record_write}, 2};
+	Frame *child = new_frame(yielder, 0);
+	FaJoin join;
+	fa_join_init(&join);
+	fa_task_write_back(child, &first);
+	fa_join_add(&join, child);
+	fa_task_write_back(child, &second);
+	CHECK(trace_length == 0);
+	finish(child);
+	CHECK(fa_join_next(&join, 0) == child);
+	CHECK(__builtin_strcmp(trace, "12") == 0);
+	fa_task_write_back(child, &first); // already finished
+	fa_task_drop(child);
+
+	// A parent's cancelled view must see the child's final changes.
+	Frame *outer = new_frame(awaiter, 0);
+	outer->child = new_frame(yielder, 0);
+	fa_task_write_back(outer, &first);
+	fa_task_write_back(outer->child, &second);
+	awaiter(outer);
+	CHECK(awaiting_frame(outer->child) == outer);
+	fa_task_drop(outer);
+	CHECK(__builtin_strcmp(trace, "121-2-1") == 0);
+}
+
 // ── a mutex hands its lock over in order
 
 static void locker(Frame *frame) {
@@ -3120,6 +3157,7 @@ int main(void) {
 	test_remote_wakes();
 	printf("test_cancel\n");
 	test_cancel();
+	test_write_backs();
 	printf("test_mutex\n");
 	test_mutex();
 	printf("test_join\n");

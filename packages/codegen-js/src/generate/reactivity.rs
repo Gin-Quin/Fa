@@ -628,7 +628,12 @@ impl Generator<'_> {
 		let mut opened = false;
 		let node = match self.view(n) {
 			View::Provide { value, .. } => {
-				if let View::Index { target, .. } = self.view(self.strip_reference(value))
+				let mut target = value;
+				while let View::Index { target: base, .. } = self.view(self.strip_reference(target))
+				{
+					target = base;
+				}
+				if target != value
 					&& let Some(drop) = self.temporary_resource_drop(target)
 				{
 					// The provider borrows the item. Keep its owner in the block

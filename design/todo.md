@@ -8,10 +8,10 @@ Keep each issue with its expected behavior and reproduction. The queue sets prio
 
 The current alpha work covers memory safety, ownership, references, concurrency, cancellation and reactivity. Recheck dated reports against the current compiler. Track new blockers found during review alongside existing failures.
 
-1. Fix [detached calls through function values](#writable-views-and-variadics) and [async callback arity](#escaping-functions-and-stored-tasks) on LLVM.
+1. Fix [detached calls through function values](#detached-calls-and-argument-lifetime) and [async callback arity](#escaping-functions-and-stored-tasks) on LLVM.
 2. Release [discarded task results](#task-cleanup-and-conditional-values) and stop [cancelled tasks](#returned-tasks-and-cancellation) on JavaScript.
 3. Preserve [observer captures](#reactive-reads-and-subscriptions) through local functions and generic parameters.
-4. Keep [temporary providers](#references-held-across-operations) alive and check [optional arguments](#flow-checks-and-effect-paths).
+4. Keep [temporary providers](#moves-destruction-and-temporary-values) alive and check [optional arguments](#flow-checks-and-effect-paths).
 5. Track [writes through reactive aliases](#reactive-reads-and-subscriptions) and references through lazy callbacks.
 
 **Current scope (owner, 2026-12-13).** Prioritize correctness, robustness and developer productivity. Measure changes to the development loop. Defer unrelated optimizations. Keep diagnostic information in [development and test builds](#5-fa-check-and-the-three-project-shapes).

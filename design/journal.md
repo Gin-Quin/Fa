@@ -1059,3 +1059,9 @@ Keep whole-module compilation for the fixtures. The [experiment](../benchmarks/r
 ## 2026-12-13 — Release JavaScript providers and discarded joins
 
 JavaScript now cleans up [owned providers](../packages/cli/tests/programs/provided-resource.foreign.fa) at scope exit and [discarded joins](../packages/cli/tests/programs/discarded-joins.fa) at statement end. Borrowed fields keep their owners. A [conditional provider](../packages/analyzer/tests/cases/references/conditional-provider.foreign.fa) that would copy a unique value now reports `MEM003`.
+
+## 2026-12-13 — Preserve error identity and track returned tasks
+
+[Object and error unions](../packages/cli/tests/programs/union-object-or-error.foreign.fa) can be written explicitly, including alternatives with matching fields. A structural projection onto the ordinary object selects that member on all engines. Inferred function results follow the [error return rule](../documentation/values/errors.md).
+
+[Returned tasks](../packages/cli/tests/programs/returned-task-requirements.fa) carry their borrowed requirements through calls and module interfaces. A [recursive call](reviews/repros/alpha-types/recursive-requirement.fa) whose summary is still unknown conservatively retains every requirement. A conditional `when` subject that would copy a unique place now reports `MEM003`.

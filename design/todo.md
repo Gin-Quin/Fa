@@ -8,9 +8,6 @@ Keep each issue with its expected behavior and reproduction. The queue sets prio
 
 The following work is in progress for the alpha.
 
-2. Implement the [decision](decisions.md#allow-an-object-beside-an-error-type) to accept the [object and error union](#unions-and-patterns) that `Task.settled` constructs.
-4. Prevent [returned tasks from outliving their requirements](#task-ownership-and-requirements).
-5. Reject [conditional copies of unique values in a match](#task-cleanup-and-conditional-values).
 6. [Project object members](#writable-views-and-variadics) when converting between unions.
 8. Keep [module values alive](#references-held-across-operations) through detached tasks at shutdown.
 

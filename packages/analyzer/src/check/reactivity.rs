@@ -150,6 +150,8 @@ impl Walker<'_> {
 			optional_arguments: self.body.optional_arguments,
 		};
 		let saved = std::mem::replace(&mut self.body, inner);
+		// Its own loops are checked here, the caller's when the effects run.
+		self.body.flow.iterating.clear();
 		self.body.functions.push(FnCx {
 			reactive: Some(kind),
 			unsupported_at_start: self.unsupported_seen,

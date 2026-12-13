@@ -1,0 +1,23 @@
+-- refused: MEM003
+type Handle = {
+	id: Integer
+	label: String
+	function destroy = (self) => console.log("drop", self.id)
+}
+type Large = { spare: Handle, kept: Handle }
+type Small = { kept: Handle }
+function handle = (id: Integer) => Handle {
+	id
+	label = "the long label of the temporary item {id}"
+}
+function fresh = (id: Integer): Large => Large { spare = handle(id), kept = handle(id + 1) }
+function read = (item: Small | Integer | none) => {
+	if item is Small { console.log("read", item.kept.label) }
+}
+type Bigger = { kept: Handle, spare: Handle, other: Handle }
+function bigger = (id: Integer): Bigger => Bigger { kept = handle(id), spare = handle(id + 1), other = handle(id + 2) }
+function run = (flag: Boolean) => {
+	read(if flag { fresh(20) } else { bigger(24) })
+}
+run(true)
+run(false)

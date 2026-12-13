@@ -612,6 +612,8 @@ bitflags! {
 		const CONSUMED = 1 << 26;
 		/// Copy only the selected data. The resource remains whole for destroy.
 		const RESOURCE_PROJECTION = 1 << 27;
+		/// The caller owns the selected record until the call returns.
+		const ARGUMENT_OWNER = 1 << 28;
 	}
 }
 

@@ -1,0 +1,107 @@
+type Handle = {
+	id: Integer
+	label: String
+	function destroy = (self) => console.log("drop", self.id)
+}
+type Large = { spare: Handle, kept: Handle }
+type Small = { kept: Handle }
+function handle = (id: Integer) => Handle {
+	id
+	label = "the long label of the temporary item {id}"
+}
+function fresh = (id: Integer): Large => Large { spare = handle(id), kept = handle(id + 1) }
+function read = (item: Small | Integer | none) => {
+	if item is Small { console.log("read", item.kept.label) }
+}
+function choose = (flag: Boolean) => {
+	read(if flag { fresh(1) } else { fresh(3) })
+	let item: Small | Integer = if flag { fresh(5) } else { fresh(7) }
+	read(item)
+}
+choose(false)
+-- prints: read the long label of the temporary item 4
+-- prints: drop 3
+-- prints: drop 4
+-- prints: drop 7
+-- prints: read the long label of the temporary item 8
+-- prints: drop 8
+choose(true)
+-- prints: read the long label of the temporary item 2
+-- prints: drop 1
+-- prints: drop 2
+-- prints: drop 5
+-- prints: read the long label of the temporary item 6
+-- prints: drop 6
+console.log("done")
+-- prints: done
+
+function mixed = (flag: Boolean) => {
+	read(if flag { fresh(10) } else { 42 })
+	read(if flag { fresh(12) } else { none })
+	read(when flag is {
+		true => fresh(14)
+		false => fresh(16)
+	})
+}
+mixed(true)
+-- prints: read the long label of the temporary item 11
+-- prints: drop 10
+-- prints: drop 11
+-- prints: read the long label of the temporary item 13
+-- prints: drop 12
+-- prints: drop 13
+-- prints: read the long label of the temporary item 15
+-- prints: drop 14
+-- prints: drop 15
+mixed(false)
+-- prints: read the long label of the temporary item 17
+-- prints: drop 16
+-- prints: drop 17
+
+type Bigger = { spare: Handle, kept: Handle, other: Handle }
+function distinct = (flag: Boolean) => {
+	if flag {
+		read(fresh(20))
+	} else {
+		read(Bigger { kept = handle(24), spare = handle(25), other = handle(26) })
+	}
+}
+distinct(true)
+-- prints: read the long label of the temporary item 21
+-- prints: drop 20
+-- prints: drop 21
+distinct(false)
+-- prints: read the long label of the temporary item 24
+-- prints: drop 25
+-- prints: drop 26
+-- prints: drop 24
+
+-- Different layouts without resources need no temporary owner.
+type Base = { id: Integer }
+type First = { id: Integer, extra: Integer }
+type Second = { id: Integer, other: Integer }
+function printId = (value: Base) => console.log(value.id)
+function plain = (flag: Boolean) => {
+	printId(if flag { First { id = 31, extra = 1 } } else { Second { id = 32, other = 2 } })
+}
+plain(true)
+plain(false)
+-- prints: 31
+-- prints: 32
+
+function maybe = (id: Integer): Large? => if id > 0 { fresh(id) } else { none }
+function optional = (flag: Boolean) => {
+	read(if flag { maybe(40) } else { fresh(42) })
+	read(if flag { maybe(44) } else { maybe(0) })
+}
+optional(true)
+-- prints: read the long label of the temporary item 41
+-- prints: drop 40
+-- prints: drop 41
+-- prints: read the long label of the temporary item 45
+-- prints: drop 44
+-- prints: drop 45
+optional(false)
+-- prints: read the long label of the temporary item 43
+-- prints: drop 42
+-- prints: drop 43

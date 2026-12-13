@@ -14,7 +14,7 @@
 //!   leaves `undefined` in its object; a replaced value is dropped before
 //!   the assignment stores the new one.
 
-use fa_analyzer::analysis::{Argument, PatternBinding, PatternElement};
+use fa_analyzer::analysis::{Argument, NodeFlags, PatternBinding, PatternElement};
 use fa_analyzer::ids::{NodeId, Sym, SymbolId, TypeId};
 use fa_analyzer::symbols::{Resolution, SymbolKind};
 use fa_analyzer::syntax::View;
@@ -29,7 +29,7 @@ impl Generator<'_> {
 	/// A fresh result holding a resource or a task remains the caller's
 	/// temporary when printed, borrowed by a parameter or looped over.
 	pub(crate) fn temporary_resource_drop(&mut self, node: NodeId) -> Option<String> {
-		if self.is_temporary(node) {
+		if self.has(node, NodeFlags::ARGUMENT_OWNER) || self.is_temporary(node) {
 			self.owned_drop(self.type_of(node))
 		} else {
 			None
@@ -227,6 +227,33 @@ impl Generator<'_> {
 		let mut arms = String::new();
 		let types = self.types;
 		let module = self.session.module_id(self.file);
+		if let Some(from) = types.rec_target(self.without_none(source))
+			&& let Some(to) = types.rec_target(self.without_none(target))
+		{
+			if let Some(name) = self.projections.get(&(from, to)) {
+				return Some(name.clone());
+			}
+			let name = self.scopes.declare_global("project");
+			self.projections.insert((from, to), name.clone());
+			let body = self.project(from, to, copy);
+			self.projections.remove(&(from, to));
+			// A back edge queues its destination. No recursive JavaScript calls.
+			let body = body?;
+			return Some(format!(
+				"(($root) => {{
+				const $pending = [];
+				function {name}($item) {{
+					if ($item === undefined) return;
+					const $result = {{}};
+					$pending.push(() => Object.assign($result, {body}($item)));
+					return $result;
+				}}
+				const $result = {name}($root);
+				while ($pending.length) $pending.pop()();
+				return $result;
+			}})"
+			));
+		}
 		let members = types.union_members(&source);
 		for &item in members {
 			if !matches!(types.kind(item), TypeKind::Object(_)) || !copy && types.is_resource(item)

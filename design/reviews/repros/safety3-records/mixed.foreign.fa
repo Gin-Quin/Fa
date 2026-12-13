@@ -1,0 +1,9 @@
+-- refused: MEM003
+type Token = { id: Integer, function destroy = (self) => console.log("token", self.id) }
+type Large = { id: Integer, extra: Integer, function destroy = (self) => console.log("drop", self.id) }
+type Small = { id: Integer }
+type Box = { field: Large, token: Token }
+type View = { field: Small, token: Token }
+let source = Box { field = Large { id = 1, extra = 2 }, token = Token { id = 3 } }
+let view: View = source
+console.log(view.field.id, view.token.id)

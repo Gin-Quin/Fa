@@ -113,9 +113,9 @@ Function parameters are references, so passing a `SuperHuman` to a function taki
 logName(superHuman) -- no copy, no truncation
 ```
 
-The narrowed view is a compile-time restriction, not a runtime transformation.
+The narrowed view is a compile-time restriction. A synchronous call borrowing a fresh record selected by a conditional keeps the whole selected record alive through the call. If the branches require incompatible resource owners, call the function in each branch (`MEM003`).
 
-Narrowing selects the destination fields; it does not authorize a hidden collection copy. At a proven last use of a data record the retained fields can transfer and unused fields are destroyed. A resource retains all its fields for `destroy`, so narrowing an owned resource result cannot silently move them or copy a collection. Write an explicit data projection and the required `copy` at a visible site; implicit function adapters that would duplicate resource-owned data are rejected.
+Narrowing selects the destination fields; it does not authorize a hidden collection copy. At a proven last use of a data record the retained fields can transfer and unused fields are destroyed. A resource retains all its fields for `destroy`, so narrowing an owned resource result cannot silently move them or copy a collection. This also applies to a retained field nested in a data record. Reading ordinary data from the field leaves the original resource with its owner. Write an explicit data projection and the required `copy` at a visible site; implicit function adapters that would duplicate resource-owned data are rejected.
 
 ## Object literals have exactly the expected fields
 
@@ -316,6 +316,10 @@ Named unions behave differently on purpose: their members are distinguished by n
 :::implementation
 ## Implementation details
 
+For a conditional passed to a synchronous borrowing parameter, `argument_owner` preserves the selected resource record until the call returns. It applies the view at the argument and records `ARGUMENT_OWNER` for JavaScript cleanup, including when another branch is a scalar.
+
+A stored conversion can change the layout of an optional recursive field. The checker reports `MEM003` when changing the layout of a recursive resource inside a union with other non-`none` alternatives.
+
 ### Native
 
 The strategy is detailed in `design/compilation-with-llvm.md`.
@@ -326,12 +330,12 @@ The strategy is detailed in `design/compilation-with-llvm.md`.
 - **Specialization.** A direct call whose argument has a different view gets an instance of the callee compiled for that view, with constant offsets: an implicit generic over the layout, invisible to the type checker. The instance key is the function plus the view of each structural parameter, so two argument types with the same view share an instance, and identical generated code is merged by hashing. An argument whose fields sit at the same offsets reuses the instance of the declared type.
 - **`Type<parameter>`.** A function that uses the type of an argument (to copy it without annotation, return it or reflect on it) is specialized on the argument's full type, exactly like an explicit generic, since it needs its size and its copy and drop functions.
 - **Collections of supersets.** A read-only `Array<SuperHuman>` passed as an `Array<Human>` specializes the callee on the element stride and the view. A `Columnar` view ignores the extra columns.
-- **Copies.** Narrowing a copy calls the copy function generated for the pair (source, destination), which copies the destination's fields only. It is never a `memcpy` of the start of the source.
+- **Copies.** Narrowing a copy calls the copy function generated for the pair (source, destination), which copies the destination's fields only. It is never a `memcpy` of the start of the source. When recursive record layouts differ, the compiler registers the conversion helper before lowering its fields and follows the last matching optional edge in a loop. A stored conversion can transfer resources. Native code cannot yet lend resources through a different recursive layout. Store the converted record first.
 - **Function values.** A function stored in a value is compiled once, for no particular argument. It gets a second entry point that takes, with the pointer, a static table describing the actual argument: the offset of each field of the declared type, the stride for a collection, and the size, alignment, copy and drop functions of the actual type. The table is generated once per pair (actual type, declared type); a caller passing the exact type passes the identity table. This costs one argument and one load per field, on indirect calls only, and keeps `mutates` and returned references exact.
 
 ### JavaScript
 
 - An ordinary view reads properties directly. When a mutable union argument needs a projection, accessors forward reads and writes to the original object. Exposing only the selected fields keeps extra properties from matching another alternative.
-- A narrowing copy calls the copy function generated for the destination type, which reads only its fields; a spread (`{ ...value }`) would keep the extra ones.
+- A narrowing copy calls the copy function generated for the destination type, which reads only its fields; a spread (`{ ...value }`) would keep the extra ones. A move between recursive records queues child conversions so that each node releases its omitted fields.
 - An unannotated copy of an erased parameter copies the complete concrete shape with the structural copy helper. Mutable destinations, returned borrowed values and stored elements obey the structure copy/move rules (a borrowed structure requires visible `copy`); primitive values pass through unchanged. An array of generic elements needs element copies too. Type-dependent reflection (`@typeToString(Type<human>)`) still needs the actual argument type.
 :::

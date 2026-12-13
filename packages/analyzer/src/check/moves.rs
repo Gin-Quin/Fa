@@ -658,6 +658,69 @@ impl Walker<'_> {
 		false
 	}
 
+	/// Only retained fields cross a resource boundary. An omitted resource
+	/// drops whole and an unchanged one can move with the record.
+	fn narrows_resource(&self, source: TypeId, target: TypeId) -> Result<bool, &'static str> {
+		let types = &self.s.types;
+		if source == target
+			|| !matches!(
+				types.kind(types.unfold(source)),
+				TypeKind::Object(_) | TypeKind::Union(_)
+			)
+			|| !types.contains_resource(source)
+		{
+			return Ok(false);
+		}
+		let mut pending: SmallVec<[_; 4]> = smallvec![(source, target)];
+		let mut seen = FxHashSet::default();
+		while let Some((from, to)) = pending.pop() {
+			if !seen.insert((from, to)) {
+				continue;
+			}
+			let kept = types.union_members(&to);
+			for &variant in types.union_members(&from) {
+				let item = types.unfold(variant);
+				if kept.iter().any(|&other| types.unfold(other) == item) {
+					continue;
+				}
+				if variant != item
+					&& [from, to].into_iter().any(|ty| {
+						types.union_members(&ty).len() > 1 + usize::from(self.has_none(ty))
+					})
+					&& types.contains_resource(item)
+				{
+					return Err(
+						"cannot narrow a recursive resource inside a union with other values. Use an optional recursive field instead",
+					);
+				}
+				if types.is_resource(item) {
+					return Ok(true);
+				}
+				let fields = types.fields_of(item);
+				if fields.is_empty() {
+					continue;
+				}
+				let member = if kept.len() == 1 {
+					to
+				} else {
+					types
+						.fitting_member(item, to, self.s.module_id(self.file))
+						.unwrap_or(to)
+				};
+				for field in types.fields_of(member) {
+					let name = types.syms.resolve(field.name);
+					if let Ok(index) =
+						fields.binary_search_by(|other| types.syms.resolve(other.name).cmp(name))
+						&& field.ty != fields[index].ty
+					{
+						pending.push((fields[index].ty, field.ty));
+					}
+				}
+			}
+		}
+		Ok(false)
+	}
+
 	/// A resource cannot surrender fields needed by its destructor. A
 	/// projection of ordinary data reads the source without consuming it.
 	fn projects_resource(&mut self, node: NodeId) -> bool {
@@ -666,23 +729,30 @@ impl Walker<'_> {
 		};
 		let types = &self.s.types;
 		let source = self.a.type_of(node);
-		let members = types.union_members(&source);
-		let kept = types.union_members(&target);
-		// A recursive field can name its whole resource through a back edge.
-		if !members.iter().any(|&item| {
-			types.is_resource(item) && !kept.iter().any(|&other| types.unfold(other) == item)
-		}) {
-			return false;
+		match self.narrows_resource(source, target) {
+			Ok(false) => return false,
+			Ok(true) => {}
+			Err(message) => {
+				self.report_flow(self.diagnostic(&MEM003, node, message));
+				return true;
+			}
 		}
+		let members = types.union_members(&source);
 		for &item in members {
 			let member = types
 				.fitting_member(item, target, self.s.module_id(self.file))
 				.unwrap_or(target);
 			let error = match types.ownership(member) {
-				Ownership::Unique => self.diagnostic(&MEM003, node,
-					"a resource needs its fields for `destroy`: borrow the value or narrow the union first and move the whole resource"),
-				Ownership::Structure | Ownership::Dependent => self.diagnostic(&MEM004, node,
-					"a resource needs its fields for `destroy`: write `copy` to keep independent data"),
+				Ownership::Unique => self.diagnostic(
+					&MEM003,
+					node,
+					"a resource needs its fields for `destroy`: borrow the value or move the whole resource",
+				),
+				Ownership::Structure | Ownership::Dependent => self.diagnostic(
+					&MEM004,
+					node,
+					"a resource needs its fields for `destroy`: write `copy` to keep independent data",
+				),
 				_ => continue,
 			};
 			self.report_flow(error);

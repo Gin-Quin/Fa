@@ -1,0 +1,10 @@
+type Node = { value: Integer, next: Node? }
+type Other = { value: Int8, next: Other? }
+function node = (value: Integer): Node =>
+	if value > 0 { Node { value, next = node(value - 1) } } else { Node { value } }
+function other = (count: Integer): Other =>
+	if count > 0 { Other { value = -8, next = other(count - 1) } } else { Other { value = 2 } }
+let second = node(5)
+let converted: Node = other(10)
+console.log(converted.value, converted.next?.value ?? -1, second.value)
+-- prints: -8 -8 5

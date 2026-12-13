@@ -1,9 +1,11 @@
 //! How Fa values are represented in LLVM IR, and the conversions between
 //! representations.
 
+use fa_analyzer::analysis::NodeFlags;
 use fa_analyzer::ids::{NodeId, NominalId, TypeId};
+use fa_analyzer::lower::copies::stored_projection;
 use fa_analyzer::types::{CollKind, FloatBits, IntStorage, NominalKind, TypeKind};
-use inkwell::types::BasicTypeEnum;
+use inkwell::types::{BasicType, BasicTypeEnum};
 use inkwell::values::{BasicValueEnum, IntValue, PointerValue};
 use rustc_hash::FxHashSet;
 
@@ -916,6 +918,110 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		}
 	}
 
+	/// Convert a recursive edge once per pair of shapes. Follow the last
+	/// matching optional link in a loop, as the copy and drop helpers do.
+	fn convert_edge(
+		&self,
+		value: Val<'ctx>,
+		source: TypeId,
+		target: TypeId,
+		node: usize,
+	) -> Result<Val<'ctx>, Error> {
+		let to = Repr::Rec(target);
+		let moved = !self.arena_object(source) && self.unregister(value);
+		if self.types().is_unique(source)
+			&& (!moved || !stored_projection(self.tree, self.analysis, NodeId::new(node)))
+		{
+			return Err(self.unsupported(
+				node,
+				"borrowing a recursive resource through a narrower record (store the converted record first)",
+			));
+		}
+		let source_key = self.shape_key(value.repr);
+		let key = format!("convert:{moved}:{source_key}:{}", self.shape_key(to));
+		let cached = self.copy_functions.borrow().get(&key).copied();
+		let function = if let Some(function) = cached {
+			function
+		} else {
+			let builder = &self.builder;
+			let caller = builder.get_insert_block().expect("a block");
+			let pointer = self.pointer_type();
+			let signature = self.llvm_type(to).fn_type(&[pointer.into()], false);
+			let (function, entry) = self.helper_function("fa.convert", signature);
+			self.copy_functions.borrow_mut().insert(key, function);
+			let start = entry.get_insert_block().expect("entry");
+			builder.position_at_end(start);
+			let from = Repr::Object(source);
+			let into = Repr::Object(target);
+			let tail = self.last_edge(into).and_then(|index| {
+				let field = self.types().fields_of(target)[index];
+				let position = self.field_index(source, field.name)?;
+				let other = self.types().fields_of(source)[position as usize];
+				(self.repr_of(field.ty, node).ok()? == Repr::Optional(Scalar::Rec(target))
+					&& self.repr_of(other.ty, node).ok()? == Repr::Optional(Scalar::Rec(source)))
+				.then_some((position, index as u32))
+			});
+			if self.arena_object(target) {
+				builder.build_call(self.runtime.function("fa_arena_enter")?, &[], "")?;
+			}
+			let root = builder.build_alloca(self.llvm_type(to), "root")?;
+			let body = self.context.append_basic_block(function, "edge");
+			builder.build_unconditional_branch(body)?;
+			builder.position_at_end(body);
+			let current = builder.build_phi(pointer, "source")?;
+			let destination = builder.build_phi(pointer, "destination")?;
+			current.add_incoming(&[(&function.get_first_param().expect("an edge"), start)]);
+			destination.add_incoming(&[(&root, start)]);
+			let address = current.as_basic_value().into_pointer_value();
+			let mut raw = builder.build_load(self.llvm_type(from), address, "")?;
+			let mut next = None;
+			if let Some((position, index)) = tail {
+				let object = raw.into_struct_value();
+				let edge = builder.build_extract_value(object, position, "")?;
+				next = Some((self.edge_address(builder, value.repr, edge)?, index));
+				let none = super::zero_of(edge.get_type());
+				let cleared = builder.build_insert_value(object, none, position, "")?;
+				raw = cleared.into_struct_value().into();
+			}
+			let mark = self.mark();
+			let item = Val::new(from, raw);
+			if moved {
+				self.free_block(address, from)?;
+				self.fresh(item);
+			}
+			let converted = self.convert(item, into, node)?;
+			let converted = self.take(converted, None)?;
+			let result = self.alloc_rec(into)?;
+			builder.build_store(result, converted.value.expect("an object"))?;
+			let slot = destination.as_basic_value().into_pointer_value();
+			builder.build_store(slot, self.address_edge(builder, to, result)?)?;
+			self.end_scope(mark, None)?;
+			if let Some((edge, index)) = next {
+				let field = builder.build_struct_gep(self.llvm_type(into), result, index, "")?;
+				let last = builder.get_insert_block().expect("a block");
+				current.add_incoming(&[(&edge, last)]);
+				destination.add_incoming(&[(&field, last)]);
+				let end = self.context.append_basic_block(function, "end");
+				let present = builder.build_is_not_null(edge, "")?;
+				builder.build_conditional_branch(present, body, end)?;
+				builder.position_at_end(end);
+			}
+			let result = builder.build_load(self.llvm_type(to), root, "")?;
+			if self.arena_object(target) {
+				let pointer = self.edge_address(builder, to, result)?;
+				let leave = self.runtime.function("fa_arena_leave")?;
+				builder.build_call(leave, &[pointer.into()], "")?;
+			}
+			builder.build_return(Some(&result))?;
+			builder.position_at_end(caller);
+			function
+		};
+		let address =
+			self.edge_address(&self.builder, value.repr, value.value.expect("an edge"))?;
+		let result = self.call_value(function, &[address.into()])?;
+		Ok(self.fresh(Val::new(to, result)))
+	}
+
 	pub(crate) fn convert(
 		&self,
 		value: Val<'ctx>,
@@ -953,6 +1059,12 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		if self.same_layout(value.repr, to) {
 			// `Node` and `Link`, with the same unfolding: the same bits
 			return Ok(Val::new(to, value.value.expect("a value")));
+		}
+		if let (Repr::Rec(source), Repr::Rec(target)) = (value.repr, to)
+			&& matches!(self.repr_of(source, node)?, Repr::Object(_))
+			&& matches!(self.repr_of(target, node)?, Repr::Object(_))
+		{
+			return self.convert_edge(value, source, target, node);
 		}
 		if let Repr::Rec(target) = value.repr
 			&& !matches!(to, Repr::Optional(_))
@@ -1155,11 +1267,11 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			(Repr::Object(from_type), Repr::Object(to_type)) => {
 				let original = value;
 				let at = NodeId::new(node);
-				let moved =
-					fa_analyzer::lower::copies::stored_projection(self.tree, self.analysis, at)
-						&& self.is_temporary(original)
-						&& self.types().is_unique(from_type)
-						&& !self.types().is_resource(from_type);
+				let moved = stored_projection(self.tree, self.analysis, at)
+					&& self.is_temporary(original)
+					&& !self.flags(at).contains(NodeFlags::RESOURCE_PROJECTION)
+					&& self.types().is_unique(from_type)
+					&& !self.types().is_resource(from_type);
 				let source = raw.into_struct_value();
 				// the hidden source, carried as the fields are
 				let mut value = self.new_object(to_type);

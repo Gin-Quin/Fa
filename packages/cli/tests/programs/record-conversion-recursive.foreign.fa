@@ -1,0 +1,22 @@
+type Handle = { id: Integer, function destroy = (self) => console.log("drop", self.id) }
+type Large = { token: Handle, extra: Handle, next: Large? }
+type Small = { token: Handle, next: Small? }
+
+let source = Large {
+	token = Handle { id = 1 }
+	extra = Handle { id = 2 }
+	next = Large {
+		token = Handle { id = 3 }
+		extra = Handle { id = 4 }
+		next = Large { token = Handle { id = 5 }, extra = Handle { id = 6 } }
+	}
+}
+let target: Small = source
+console.log(target.token.id, target.next?.token.id, target.next?.next?.token.id)
+-- prints: drop 4
+-- prints: drop 6
+-- prints: drop 2
+-- prints: 1 3 5
+-- prints: drop 1
+-- prints: drop 3
+-- prints: drop 5

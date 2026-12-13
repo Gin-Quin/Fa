@@ -387,7 +387,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	/// The recursive edges inside a value of this representation that a drop
 	/// or a copy follows by iteration rather than recursion (the last one,
 	/// directly in a field or in an optional field): its field index.
-	fn last_edge(&self, repr: Repr) -> Option<usize> {
+	pub(super) fn last_edge(&self, repr: Repr) -> Option<usize> {
 		let Repr::Object(ty) = repr else {
 			return None;
 		};

@@ -1,0 +1,16 @@
+-- file: main.foreign.fa
+type Handle = { id: Integer, function destroy = (self) => {} }
+type Large = { spare: Handle, kept: Handle }
+type Bigger = { spare: Handle, kept: Handle, other: Handle }
+type Small = { kept: Handle }
+function handle = (id: Integer) => Handle { id }
+function fresh = (): Large => Large { spare = handle(1), kept = handle(2) }
+function bigger = (): Bigger => Bigger { spare = handle(3), kept = handle(4), other = handle(5) }
+function read = (item: Small | Integer | none) => {
+	if item is Small { console.log(item.kept.id) }
+}
+function check = (flag: Boolean) => {
+	read(if flag { fresh() } else { bigger() }) -- error: MEM003
+	let held = fresh()
+	read(if flag { held } else { fresh() }) -- error: MEM003
+}

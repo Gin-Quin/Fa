@@ -1,0 +1,5 @@
+type Token = { id: Integer, function destroy = (self) => console.log("drop", self.id) }
+type Large = { kept: Token, extra: Token, next: Large | Integer | none }
+function node = (id: Integer) => Large { kept = Token { id }, extra = Token { id = id + 1 }, next = 11 }
+let source = Large { kept = Token { id = 1 }, extra = Token { id = 2 }, next = node(3) }
+console.log(source.kept.id, source.next is Large)

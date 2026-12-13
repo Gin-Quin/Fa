@@ -833,6 +833,24 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		Ok(())
 	}
 
+	/// A detached task can still read or replace a module value. Recheck
+	/// when woken, since another task can start one before our turn.
+	pub(super) fn wait_for_detached(&mut self, root: PointerValue<'ctx>) -> Result<(), Error> {
+		let check = self.append_block("detached");
+		let wait = self.append_block("wait_for_detached");
+		let done = self.append_block("drop_module_values");
+		self.builder.build_unconditional_branch(check)?;
+		self.builder.position_at_end(check);
+		let pending = self.runtime_value("fa_wait_detached", &[root.into()])?;
+		self.builder
+			.build_conditional_branch(pending.into_int_value(), wait, done)?;
+		self.builder.position_at_end(wait);
+		self.suspend(None, |_| Ok(()))?;
+		self.builder.build_unconditional_branch(check)?;
+		self.builder.position_at_end(done);
+		Ok(())
+	}
+
 	/// Returns from the function being lowered: a value of what it returns
 	/// (`raw`); a coroutine stores it in its promise and ends.
 	pub(crate) fn return_raw(&mut self, raw: Option<BasicValueEnum<'ctx>>) -> Result<(), Error> {

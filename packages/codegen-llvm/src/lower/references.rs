@@ -690,6 +690,10 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				(self.type_of(at), target)
 			}
 		};
+		self.fitting_member(actual, target)
+	}
+
+	pub(super) fn fitting_member(&self, actual: TypeId, target: TypeId) -> Option<TypeId> {
 		let actual = self.without_none(self.concrete_type(actual));
 		let items = self.union_items(self.concrete_type(target))?;
 		if items.contains(&actual) {

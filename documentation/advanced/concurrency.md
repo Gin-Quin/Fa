@@ -834,6 +834,8 @@ A call that may store a task in module storage leaves its potential changes pend
 
 LLVM switched-resume coroutines keep a task header and result in the frame. A direct await can finish without visiting the executor. A started task begins suspended. A writable view with a different layout stays alive until its last user ends. Apply pending writes before waking waiters. On cancellation, unwind the frame and its children before writing back changes.
 
+The top level waits for detached tasks before dropping module values in reverse order. A detached task can still read or replace a module value by name. When there are no detached tasks, cleanup proceeds immediately, cancelling any remaining kept tasks as their owners are dropped.
+
 Each thread has an executor. Woken tasks have priority over yielded tasks, with a share reserved for yields. Timers use a four-way heap. Linux uses `epoll` for readiness. Only loops marked `NodeFlags::YIELDS` can yield at a back-edge. An iteration that must retain access to shared module storage also suppresses yields in nested loops.
 
 `for parallel` outlines disjoint ranges for a fork-join pool. The caller participates and the smallest failing index wins. A worker runs one call at a time across waits. Pools need copyable initial state even for one worker, including implicit defaults (`MEM003`). Shared handles use atomic reference counts. Atomic operations use the requested ordering.

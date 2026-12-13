@@ -3763,6 +3763,35 @@ mod drop_flags {
 	}
 
 	#[test]
+	fn an_owned_union_projection_cannot_copy_a_unique_field() {
+		let borrowed =
+			include_str!("../../cli/tests/programs/union-object-projection-resource.foreign.fa");
+		let source = format!(
+			"{borrowed}let assigned: Kept | Integer = source\nconsole.log(observe(assigned))\n"
+		);
+		let mut session = Session::new();
+		let file = session.set_source("main.foreign", Arc::from(source));
+		session.analyze_file(file);
+		let output = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("owned-union-projection");
+		for target in [Target::Native, Target::Wasm, Target::NativeFreestanding] {
+			let message = compile(
+				&session,
+				file,
+				"test.foreign.fa",
+				target,
+				&Options::default(),
+				&output,
+			)
+			.expect_err("a unique value must have a single owner")
+			.to_string();
+			assert!(
+				message.contains("copying a unique object between unions"),
+				"{message}"
+			);
+		}
+	}
+
+	#[test]
 	fn only_a_move_on_some_paths_keeps_a_drop_flag() {
 		// `destroy` calls `usleep` with the descriptor: one call per drop
 		let head = "function release: (microseconds: UInt32) => Int32 = @extern(\"usleep\")\ntype Handle = {\n\tdescriptor: UInt32\n\tfunction destroy = (self) => {\n\t\trelease(self.descriptor)\n\t}\n}\nfunction close = (handle: Handle) => console.log(\"closing\")\n";

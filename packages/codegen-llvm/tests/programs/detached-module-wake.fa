@@ -1,0 +1,17 @@
+-- A kept task starts another detached task after the first one wakes the
+-- top level. Wait for the new task, then cancel the kept one.
+mutable names = ["kept"]
+async function work = (): Void => {
+	start do {
+		await Task.yield()
+		console.log("read", names[0] catch _ => "none")
+	}
+	for 0..100 { await Task.yield() }
+	console.log("kept ran to completion")
+}
+start do { console.log("first") }
+let pending = start work()
+console.log("end")
+-- prints: end
+-- prints: first
+-- prints: read kept

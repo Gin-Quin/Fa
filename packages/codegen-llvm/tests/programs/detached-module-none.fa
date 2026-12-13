@@ -1,0 +1,6 @@
+-- With no detached work, reaching the end still cancels a kept task
+-- before its first turn, even when the top level itself has suspended.
+await Task.yield()
+let pending = start do { console.log("unexpected turn") }
+console.log("end")
+-- prints: end

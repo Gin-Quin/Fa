@@ -1,0 +1,16 @@
+-- Even when the top level never suspends, module resources are destroyed
+-- in reverse order after the last detached task, including one it starts.
+type Handle = { id: Integer, function destroy = (self) => console.log("drop", self.id) }
+mutable one = Handle { id = 1 }
+mutable two = Handle { id = 2 }
+start do {
+	await Task.yield()
+	console.log("first")
+	start do { console.log("last") }
+}
+console.log("end", one.id, two.id)
+-- prints: end 1 2
+-- prints: first
+-- prints: last
+-- prints: drop 2
+-- prints: drop 1

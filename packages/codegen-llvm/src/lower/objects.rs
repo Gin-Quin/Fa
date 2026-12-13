@@ -325,6 +325,88 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		}
 	}
 
+	/// Identical alternatives pass through unchanged. An object entering a
+	/// different structural member needs both that member's tag and its layout.
+	pub(super) fn union_projections(&self, from: TypeId, to: TypeId) -> Vec<(TypeId, TypeId)> {
+		if from == to || !matches!(self.types().kind(to), TypeKind::Union(_)) {
+			return Vec::new();
+		}
+		let Some(items) = self.union_items(self.concrete_type(from)) else {
+			return Vec::new();
+		};
+		items
+			.into_iter()
+			.filter_map(|item| {
+				if !matches!(self.types().kind(item), TypeKind::Object(_)) {
+					return None;
+				}
+				let member = self.fitting_member(item, to)?;
+				(!self.same_type(item, member)
+					&& matches!(self.types().kind(member), TypeKind::Object(_)))
+				.then_some((item, member))
+			})
+			.collect()
+	}
+
+	pub(super) fn project_union(
+		&self,
+		value: Val<'ctx>,
+		from: TypeId,
+		to: TypeId,
+		lent: bool,
+		node: NodeId,
+	) -> Result<Val<'ctx>, Error> {
+		if value.repr != Repr::Union {
+			return Ok(value);
+		}
+		let projections = self.union_projections(from, to);
+		if projections.is_empty() {
+			return Ok(value);
+		}
+		// Only borrow fields that pass through as-is. Converting a field can
+		// produce a temporary that dies at the end of its branch.
+		let lent = lent
+			&& projections.iter().all(|&(source, target)| {
+				let fields = self.types().fields_of(source);
+				self.types().fields_of(target).iter().all(|field| {
+					self.field_index(source, field.name)
+						.is_some_and(|i| self.same_type(fields[i as usize].ty, field.ty))
+				})
+			});
+		if !lent && self.types().is_unique(self.concrete_type(from)) {
+			return Err(self.unsupported(node.index(), "copying a unique object between unions"));
+		}
+		let result = self.alloca(Repr::Union, "projected_union")?;
+		let end = self.append_block("projection_end");
+		let id = self.box_id(value)?;
+		for (source, target) in projections {
+			let expected = id.get_type().const_int(self.type_id(source), false);
+			let holds = self
+				.builder
+				.build_int_compare(IntPredicate::EQ, id, expected, "")?;
+			let selected = self.append_block("project");
+			let next = self.append_block("next_member");
+			self.builder
+				.build_conditional_branch(holds, selected, next)?;
+			self.builder.position_at_end(selected);
+			let mark = self.mark();
+			let payload = self.unbox(value, Repr::Object(source))?;
+			let projected = self.convert(payload, Repr::Object(target), node.index())?;
+			let boxed = self.box_value(projected, Some(target), lent, node)?;
+			self.store(result, boxed, node)?;
+			self.unregister(boxed);
+			self.end_scope(mark, None)?;
+			self.builder.build_unconditional_branch(end)?;
+			self.builder.position_at_end(next);
+		}
+		let unchanged = if lent { value } else { self.emit_copy(value)? };
+		self.store(result, unchanged, node)?;
+		self.builder.build_unconditional_branch(end)?;
+		self.builder.position_at_end(end);
+		let result = self.load(result)?;
+		Ok(if lent { result } else { self.fresh(result) })
+	}
+
 	/// A value stored as a member of an anonymous union type: boxed as
 	/// `member` where the backend knows it, else as the analyzer recorded.
 	pub(crate) fn inject(
@@ -336,7 +418,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	) -> Result<Val<'ctx>, Error> {
 		let repr = self.repr_of(target, node.index())?;
 		if repr == value.repr {
-			return Ok(value);
+			return self.project_union(value, self.type_of(node), target, false, node);
 		}
 		if let TypeKind::NamedUnion(nominal, _) = self.types().kind(target)
 			&& value.repr != Repr::Union

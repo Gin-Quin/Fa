@@ -1067,10 +1067,16 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			else {
 				return Ok(retagged);
 			};
-			let same_params = from_params.iter().zip(&to_params).all(|(a, b)| a == b);
+			let [source, target] =
+				[from, to].map(|ty| self.signature(ty).expect("a function type"));
+			let same = |from, to| self.union_projections(from, to).is_empty();
+			let [wider, given] = [source, target].map(|sig| self.types().params(sig.params));
+			let same_params = from_params.iter().zip(&to_params).all(|(a, b)| a == b)
+				&& given.iter().zip(wider).all(|(a, b)| same(a.ty, b.ty));
 			if from_throws == to_throws
 				&& same_params
 				&& (from_ret == to_ret || !to_ret.has_value())
+				&& (to_ret != Repr::Union || same(source.ret, target.ret))
 			{
 				return Ok(retagged);
 			}
@@ -1233,6 +1239,9 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					argument = self.adapter_block(argument)?;
 				}
 				let lent = !self.types().owns_parameter(from, position);
+				if let Some(param) = self.types().params(from_sig.params).get(position) {
+					argument = self.project_union(argument, member, param.ty, lent, node)?;
+				}
 				arguments.push(self.box_widened(argument, wider, Some(member), lent, node)?);
 				places.push(None);
 				continue;
@@ -1281,6 +1290,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let closure = Val::new(Repr::Function(from), closure);
 		let result =
 			self.call_closure_lending(closure, from, &arguments, &places, &write_backs, &[], node)?;
+		let result = self.project_union(result, from_sig.ret, to_sig.ret, false, node)?;
 		let result = self.box_widened(result, ret, Some(from_sig.ret), false, node)?;
 		self.build_return(result, node)?;
 		self.cleanups.borrow_mut().clear();
@@ -1632,7 +1642,16 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		node: NodeId,
 	) -> Result<Val<'ctx>, Error> {
 		let owned = self.types().owns_parameter(ty, position);
-		let argument = if matches!(repr, Repr::Union | Repr::Optional(Scalar::Union))
+		let argument = if argument.repr == Repr::Union
+			&& repr == Repr::Union
+			&& let Some(sig) = self.signature(ty)
+		{
+			let target = self.types().params(sig.params)[position].ty;
+			let source = self
+				.callback_input_type(node, position)
+				.unwrap_or_else(|| self.type_of(node));
+			self.project_union(argument, source, target, !owned, node)?
+		} else if matches!(repr, Repr::Union | Repr::Optional(Scalar::Union))
 			&& argument.repr != repr
 		{
 			let input = self.callback_input_type(node, position);

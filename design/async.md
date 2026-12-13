@@ -54,6 +54,8 @@ Dropping a queued task unlinks it. Dropping a suspended task cancels its wait an
 
 Each thread owns its executor. New tasks, completions, timers, I/O and remote wakes enter the woken queue. Voluntary and budget yields enter the yielded queue. Prefer wakes while guaranteeing progress for yielded tasks. Check timers during busy ticks. The timer heap orders by deadline and sequence.
 
+Before module cleanup the root suspends if the executor has detached tasks. Completing or cancelling the last one queues the root. The root checks the count again when resumed, since another task can start detached work before that turn. This uses the existing cleanup stack and the same wait on native and WebAssembly.
+
 ### 3.4 Workers and parallel loops
 
 Snapshot arguments when submitting a worker call. Discard a cancelled queued call. If execution has begun, discard the unwanted result and account for its cleanup. Keep the pool's initial state for replacement workers. Copy it independently for each worker, preserving the identity of shared handles. Parallel loops use blocking instances.

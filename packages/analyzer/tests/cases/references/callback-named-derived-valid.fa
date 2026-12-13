@@ -1,0 +1,21 @@
+type View = { label: String | Integer, count: Integer }
+export function = () => {
+	state other = ["third"]
+	state names = ["first", "second"]
+	derived view = View {
+		label = "{names.length} names of a long enough label"
+		count = names.length
+	}
+	function process = (read: () => String) => {
+		other.clear()
+		console.log(view.count, other.length) -- prints: 2 0
+		console.log(read()) -- prints: 2 names of a long enough label
+	}
+	when view.label is {
+		String as text => {
+			function get = () => text
+			process(get)
+		}
+		Integer => {}
+	}
+}

@@ -2597,6 +2597,33 @@ impl Walker<'_> {
 				&& let Some(info) = self.a.functions.get(&function)
 			{
 				lambda = info.lambda;
+				// Like a literal, a named callback can read its borrowed
+				// captures after the callee writes, including a cached result
+				// whose input changed.
+				if !changed.is_empty() {
+					for capture in info.captures.clone() {
+						let Some(state) = self.body.flow.ref_state(capture) else {
+							continue;
+						};
+						let current = self.facts.refs.get(state).clone();
+						if changed.iter().any(|&(place, invalidates, _)| {
+							self.change_reaches(capture, &current, place, invalidates).1
+						}) {
+							let name = self.symbol_name(capture);
+							let function = self.tree.text(argument.index());
+							let message = format!(
+								"`{callee}` may invalidate `{name}` before `{function}` reads it: copy what the function needs first with `let`"
+							);
+							let diagnostic = self.diagnostic(
+								&crate::diagnostics::codes::advanced::REF013,
+								n,
+								message,
+							);
+							self.report_flow(diagnostic);
+							return;
+						}
+					}
+				}
 				changes = self
 					.closure_effects
 					.get(&function)

@@ -1065,3 +1065,9 @@ JavaScript now cleans up [owned providers](../packages/cli/tests/programs/provid
 [Object and error unions](../packages/cli/tests/programs/union-object-or-error.foreign.fa) can be written explicitly, including alternatives with matching fields. A structural projection onto the ordinary object selects that member on all engines. Inferred function results follow the [error return rule](../documentation/values/errors.md).
 
 [Returned tasks](../packages/cli/tests/programs/returned-task-requirements.fa) carry their borrowed requirements through calls and module interfaces. A [recursive call](reviews/repros/alpha-types/recursive-requirement.fa) whose summary is still unknown conservatively retains every requirement. A conditional `when` subject that would copy a unique place now reports `MEM003`.
+
+## 2026-12-13 — Project union members and wait before module cleanup
+
+LLVM now [projects retained fields](../packages/cli/tests/programs/union-object-projection.fa) when converting between anonymous unions. [Borrowed unique fields](../packages/cli/tests/programs/union-object-projection-resource.foreign.fa) stay with their owner. The backend refuses a projection requiring an independent copy of a unique value. Optional recursive links retain their existing copy path.
+
+The [async root](async.md) waits for detached work before releasing [module values](../packages/cli/tests/programs/detached-module-values.fa). The [remaining shutdown issues](todo.md#references-held-across-operations) include a detached task launched from a destructor.

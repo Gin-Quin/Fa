@@ -8,13 +8,11 @@ Keep each issue with its expected behavior and reproduction. The queue sets prio
 
 The current alpha work covers memory safety, ownership, references, concurrency, cancellation and reactivity. Recheck dated reports against the current compiler. Track new blockers found during review alongside existing failures.
 
-**In progress** — [returned tasks and cancellation](#returned-tasks-and-cancellation), [task lifetimes](#reactive-reads-and-subscriptions), [detached callbacks](#references-held-across-operations) and [tasks held in arguments](#ownership-explicit-copies-set-and-with).
-
-1. Retain [conditional arguments borrowed by returned tasks](#writable-views-and-variadics).
-2. Handle [cancelled tasks in joins](#returned-tasks-and-cancellation) and preserve sibling task borrows.
-3. Repair [references into task holders](#ownership-explicit-copies-set-and-with) on LLVM.
-4. Terminate [recursive record conversions](#writable-views-and-variadics) on LLVM.
-5. Check [optional field aliases and callback effects](#flow-checks-and-effect-paths).
+1. Fix [optional field aliases and optional string indexing](#flow-checks-and-effect-paths).
+2. Check [references across callbacks and suspension](#flow-checks-and-effect-paths).
+3. Terminate [recursive record conversions](#writable-views-and-variadics) and preserve resource ownership.
+4. Release [discarded task results](#task-cleanup-and-conditional-values) on JavaScript.
+5. Check [detached calls and cancellation](#returned-tasks-and-cancellation) across engines.
 
 **Current scope (owner, 2026-12-13).** Prioritize correctness, robustness and developer productivity. Measure changes to the development loop. Defer unrelated optimizations. Keep diagnostic information in [development and test builds](#5-fa-check-and-the-three-project-shapes).
 

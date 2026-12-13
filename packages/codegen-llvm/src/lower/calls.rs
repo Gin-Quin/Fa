@@ -443,6 +443,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		// they move into it or are copied once every argument is evaluated
 		let mut to_take: Vec<(usize, Val<'ctx>, NodeId, bool)> = Vec::new();
 		let mut owned_arguments = Vec::new();
+		let mut variadic_array = None;
 		for (position, ((repr, has_default), argument)) in
 			params.into_iter().zip(&info.arguments).enumerate()
 		{
@@ -541,6 +542,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					else {
 						return Ok(Val::never());
 					};
+					variadic_array = Some(array);
 					if taken {
 						owned_arguments.push(array);
 					}
@@ -613,7 +615,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			arguments.insert(usize::from(function.lambda) + 1, bytes.into());
 		}
 		// the sources of the reactive places given (D24), right before the call
-		self.pass_argument_sources(node, sig, &mut write_backs)?;
+		self.pass_argument_sources(node, sig, variadic_array, &mut write_backs)?;
 		self.invalidate_named_map_probes(&function, node, info)?;
 		// an awaited or started call: its async instance (tasks.rs)
 		self.lend_task_views(&write_backs);

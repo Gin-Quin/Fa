@@ -7284,6 +7284,7 @@ struct FaSource {
 	FaChild *children;
 	int64_t child_count;
 	int64_t child_capacity;
+	int64_t list_length; // fixed, including plain arguments and spreads
 	/// Its index in `reactive_made`; -1 for a child, freed with its parent.
 	int64_t made;
 };
@@ -7420,6 +7421,9 @@ FA_EXPORT FaSource *fa_source_child(FaSource *source, int64_t kind, int64_t key)
 		return 0;
 	}
 	if (kind == 3) {
+		if (key < 0 && source->kind == 3) {
+			key += source->list_length;
+		}
 		kind = key < 0 ? 3 : 2;
 		key = key < 0 ? 0 : key;
 	}
@@ -7437,11 +7441,17 @@ FA_EXPORT FaSource *fa_source_child(FaSource *source, int64_t kind, int64_t key)
 	return child;
 }
 
+FA_EXPORT FaSource *fa_list_source(int64_t length) {
+	FaSource *list = fa_source_new();
+	list->kind = 3;
+	list->list_length = length;
+	return list;
+}
+
 /// Lists `child` as the element at `key` of `list`, the source of a
 /// variadic parameter, leaving its parent: a change of the value notifies
 /// its own parents, and `fa_track` of the list tracks its items.
 FA_EXPORT void fa_source_adopt(FaSource *list, int64_t key, FaSource *child) {
-	list->kind = 3;
 	if (child == 0) {
 		return;
 	}

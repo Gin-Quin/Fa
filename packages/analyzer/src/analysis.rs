@@ -607,6 +607,9 @@ bitflags! {
 		/// index, through another reference or a call (`values[index] = …`):
 		/// the loop variable reads the element itself, never a copy.
 		const REPLACES_ELEMENTS = 1 << 25;
+		/// A move-only result entering owning storage, including a fresh
+		/// result without a place in `moved_reads`.
+		const CONSUMED = 1 << 26;
 	}
 }
 

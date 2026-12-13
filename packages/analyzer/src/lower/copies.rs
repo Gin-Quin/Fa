@@ -350,6 +350,14 @@ pub fn is_mutable_root(analysis: &Analysis, root: PlaceRoot) -> bool {
 	}
 }
 
+/// A structural conversion into storage. An argument can have a coercion
+/// to the selected union member even when the call merely borrows it.
+pub fn stored_projection(tree: &TypedSyntaxTree, analysis: &Analysis, node: NodeId) -> bool {
+	analysis.coercion(node).is_some()
+		&& (analysis.union_member(node).is_none()
+			|| analysis.has_flags(Analysis::ungroup(tree, node), NodeFlags::CONSUMED))
+}
+
 /// Whether the read at a node is an exclusive last use of a local, in a copy
 /// position (`NodeFlags::MOVE`, parentheses skipped): valid on every engine,
 /// including JavaScript (never set on a shared binding or `read_later`).

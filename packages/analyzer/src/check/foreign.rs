@@ -1190,6 +1190,7 @@ impl Walker<'_> {
 			) {
 			return;
 		}
+		self.set_flag(value, crate::analysis::NodeFlags::CONSUMED);
 		let tree = std::sync::Arc::clone(&self.tree);
 		let Some(root) = self.taken_root(value) else {
 			return;

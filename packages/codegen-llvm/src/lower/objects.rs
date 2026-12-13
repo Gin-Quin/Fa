@@ -170,7 +170,10 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		lent: bool,
 		node: NodeId,
 	) -> Result<Val<'ctx>, Error> {
-		if wider != Repr::Union && !(member.is_some() && wider == Repr::Optional(Scalar::Union)) {
+		if wider != Repr::Union
+			&& !(wider == Repr::Optional(Scalar::Union)
+				&& (member.is_some() || self.union_member(node.index()).is_some()))
+		{
 			return Ok(value);
 		}
 		match value.repr {

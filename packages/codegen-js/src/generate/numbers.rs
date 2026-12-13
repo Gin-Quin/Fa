@@ -872,7 +872,7 @@ impl Generator<'_> {
 			let location = self.location(n);
 			value = self.range_check(value, target, repr, &location);
 		}
-		if self.analysis.union_member(n).is_none()
+		if fa_analyzer::lower::copies::stored_projection(self.tree, self.analysis, n)
 			&& self.types.is_unique(source)
 			&& (self.moves_whole(n) || self.is_temporary(n))
 			&& let Some(project) = self.move_projection(source, target)

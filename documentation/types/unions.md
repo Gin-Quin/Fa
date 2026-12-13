@@ -331,7 +331,11 @@ member is projected by field name and given that member's tag. An optional
 union checks presence before reading the tag and passes through `none`.
 When all retained field types agree, a borrowing call can use a stack box.
 A moved data record transfers those fields, destroys omitted fields in drop
-order and releases only the old box. A resource itself stays whole for
+order and releases only the old box. After a guard selects one object,
+`stored_projection` uses the analyzer's `CONSUMED` flag to distinguish a
+move into storage from a borrowed view of the same member. A borrowed
+optional union uses the same temporary box as a nonoptional union.
+A resource itself stays whole for
 `destroy`. Both engines project retained fields in shape order before
 dropping omitted fields. Apply the same selection to union fields of
 projected objects. A borrowed field keeps its original owner through the

@@ -207,6 +207,8 @@ pub(crate) struct Generator<'s> {
 	pub(crate) provided: HashMap<NodeId, Option<String>>,
 	/// The generated copy function of each type (empty while generated).
 	copies: HashMap<TypeId, String>,
+	/// Recursive record conversions being emitted, by source and target.
+	projections: HashMap<(TypeId, TypeId), String>,
 	/// The generated drop function of each type holding a resource (empty
 	/// while generated, `resources.rs`).
 	drops: HashMap<TypeId, String>,
@@ -353,6 +355,7 @@ pub(crate) fn generate_module(
 		requirement_scopes: Vec::new(),
 		provided: HashMap::new(),
 		copies: HashMap::new(),
+		projections: HashMap::new(),
 		drops: HashMap::new(),
 		drop_flags: HashMap::new(),
 		item_results: Vec::new(),

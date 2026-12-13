@@ -2867,6 +2867,23 @@ console.log(items, stable, words, maybe)
 	}
 
 	#[test]
+	fn a_recursive_view_cannot_duplicate_a_borrowed_resource() {
+		let source = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+			.join("../../design/reviews/repros/safety3-records/borrow.foreign.fa");
+		let output = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("recursive-resource-view");
+		for target in [Target::Native, Target::Wasm, Target::NativeFreestanding] {
+			let message =
+				fa_codegen_llvm::compile_file(&source, target, &Options::default(), &output)
+					.expect_err("the recursive view needs to borrow each resource")
+					.to_string();
+			assert!(
+				message.contains("borrowing a recursive resource"),
+				"{message}"
+			);
+		}
+	}
+
+	#[test]
 	fn a_task_cannot_outlive_a_projected_union_field() {
 		for source in [
 			include_str!("../../../design/reviews/repros/beta-unions/async-awaited.fa"),

@@ -1185,7 +1185,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	}
 
 	/// The shape index of a field of an object type.
-	fn field_index(&self, ty: TypeId, name: fa_analyzer::ids::Sym) -> Option<u32> {
+	pub(super) fn field_index(&self, ty: TypeId, name: fa_analyzer::ids::Sym) -> Option<u32> {
 		self.types()
 			.fields_of(ty)
 			.iter()

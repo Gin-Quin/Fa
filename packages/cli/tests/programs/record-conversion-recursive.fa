@@ -1,0 +1,5 @@
+type Node = { value: Integer, next: Node? }
+type Other = { value: Int8, next: Other? }
+let converted: Node = Other { value = 1, next = Other { value = 2 } }
+console.log(converted.value, converted.next?.value ?? -1)
+-- prints: 1 2

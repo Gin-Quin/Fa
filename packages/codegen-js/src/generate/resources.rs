@@ -227,6 +227,33 @@ impl Generator<'_> {
 		let mut arms = String::new();
 		let types = self.types;
 		let module = self.session.module_id(self.file);
+		if let Some(from) = types.rec_target(self.without_none(source))
+			&& let Some(to) = types.rec_target(self.without_none(target))
+		{
+			if let Some(name) = self.projections.get(&(from, to)) {
+				return Some(name.clone());
+			}
+			let name = self.scopes.declare_global("project");
+			self.projections.insert((from, to), name.clone());
+			let body = self.project(from, to, copy);
+			self.projections.remove(&(from, to));
+			// A back edge queues its destination. No recursive JavaScript calls.
+			let body = body?;
+			return Some(format!(
+				"(($root) => {{
+				const $pending = [];
+				function {name}($item) {{
+					if ($item === undefined) return;
+					const $result = {{}};
+					$pending.push(() => Object.assign($result, {body}($item)));
+					return $result;
+				}}
+				const $result = {name}($root);
+				while ($pending.length) $pending.pop()();
+				return $result;
+			}})"
+			));
+		}
 		let members = types.union_members(&source);
 		for &item in members {
 			if !matches!(types.kind(item), TypeKind::Object(_)) || !copy && types.is_resource(item)

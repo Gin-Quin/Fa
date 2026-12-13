@@ -10162,9 +10162,13 @@ static int coop_spent(void) {
 /// A writable view lives until the task ends. Only tasks with views need
 /// this extra storage. The generated callback writes back and frees its
 /// record, or transfers it to a task returned in the completed frame.
+typedef void (*FaViewAction)(void *record, void *frame);
 typedef struct FaWriteBack {
-	void (*commit)(void *record, void *frame);
-	void *parent;
+	FaViewAction commit;
+	union {
+		void *parent;
+		size_t remaining; // a shared record isn't itself in a frame's list
+	};
 	struct FaWriteBack *next;
 } FaWriteBack;
 
@@ -10194,6 +10198,52 @@ FA_EXPORT void fa_task_write_back(void *frame, void *record) {
 		view->next = view;
 	}
 	task->parent = view;
+}
+
+/// A result with several possible borrowers. Hold one reference during
+/// traversal so that empty results and already finished tasks need no link.
+typedef struct {
+	FaWriteBack link;
+	FaWriteBack *view;
+	FaViewAction follow;
+} FaViewBorrower;
+
+FA_EXPORT void fa_task_view_begin(FaWriteBack *view) {
+	view->remaining = 1;
+}
+
+FA_EXPORT void fa_task_view_end(FaWriteBack *view) {
+	if (--view->remaining == 0) {
+		view->commit(view, 0);
+	}
+}
+
+static void end_borrow(void *record, void *frame) {
+	FaViewBorrower *borrower = record;
+	if (frame && borrower->follow) {
+		// Register tasks in the promise before releasing their parent.
+		borrower->follow(borrower->view, frame);
+	}
+	fa_task_view_end(borrower->view);
+	fa_free(borrower, sizeof(*borrower), sizeof(void *));
+}
+
+FA_EXPORT void fa_task_view_add(void *frame, FaWriteBack *view, FaViewAction follow) {
+	if ((uintptr_t)frame <= 1) {
+		return;
+	}
+	if (frame_done(frame)) {
+		if (follow) {
+			follow(view, frame);
+		}
+		return;
+	}
+	FaViewBorrower *borrower = fa_alloc(sizeof(*borrower), sizeof(void *));
+	borrower->link.commit = end_borrow;
+	borrower->view = view;
+	borrower->follow = follow;
+	view->remaining++;
+	fa_task_write_back(frame, borrower);
 }
 
 static FaWriteBack *take_write_backs(FaTask *task) {

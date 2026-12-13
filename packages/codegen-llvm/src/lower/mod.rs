@@ -1838,15 +1838,14 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 			&& !self.explicit_reference_parameter(info.ty, at)
 	}
 
-	/// When `symbol` is a parameter its function only reads (`reads_only`):
-	/// whether it is variadic.
-	pub(crate) fn only_read_parameter(&self, symbol: SymbolId) -> Option<bool> {
+	/// Whether a captured parameter is read-only and whether it is variadic.
+	fn parameter_access(&self, symbol: SymbolId) -> Option<(bool, bool)> {
 		let scope = self.analysis.symbols.symbol(symbol).scope;
 		let owner = self.scope_owners.get(&scope).copied().flatten();
 		let function = owner.and_then(|owner| self.enclosing_function(owner))?;
 		let params = &function.info.params;
 		let at = params.iter().position(|param| param.symbol == symbol)?;
-		self.reads_only(function, at).then_some(params[at].variadic)
+		Some((self.reads_only(function, at), params[at].variadic))
 	}
 
 	/// The function declaration owning a scope (`None`: the top level).

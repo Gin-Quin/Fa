@@ -437,6 +437,10 @@ static void record_write(void *record, void *frame) {
 	note_number(frame ? id : -id);
 }
 
+static void follow_child(void *record, void *frame) {
+	fa_task_view_add(((Frame *)frame)->child, record, 0);
+}
+
 static void test_write_backs(void) {
 	trace_length = 0;
 	TestView first = {{record_write}, 1}, second = {{record_write}, 2};
@@ -462,6 +466,26 @@ static void test_write_backs(void) {
 	CHECK(awaiting_frame(outer->child) == outer);
 	fa_task_drop(outer);
 	CHECK(__builtin_strcmp(trace, "121-2-1") == 0);
+
+	trace_length = 0;
+	outer = new_frame(yielder, 0);
+	outer->child = new_frame(yielder, 0);
+	child = new_frame(yielder, 0);
+	fa_task_view_begin(&first.header);
+	fa_task_view_add(outer, &first.header, follow_child);
+	fa_task_view_add(child, &first.header, 0);
+	fa_task_view_end(&first.header);
+	fa_task_drop(child);
+	finish(outer);
+	CHECK(trace_length == 0);
+	fa_task_drop(outer->child);
+	CHECK(__builtin_strcmp(trace, "-1") == 0);
+	fa_task_view_begin(&second.header);
+	fa_task_view_add(outer, &second.header, 0); // already finished
+	fa_task_view_add((void *)1, &second.header, 0); // already cancelled
+	fa_task_view_end(&second.header);
+	fa_task_drop(outer);
+	CHECK(__builtin_strcmp(trace, "-1-2") == 0);
 }
 
 // ── a mutex hands its lock over in order

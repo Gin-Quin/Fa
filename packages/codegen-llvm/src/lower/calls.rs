@@ -12,7 +12,8 @@ use inkwell::FloatPredicate;
 use inkwell::values::{BasicMetadataValueEnum, BasicValue, PointerValue};
 
 use crate::error::Error;
-use crate::lower::references::WriteBack;
+use crate::lower::ownership::Cleanup;
+use crate::lower::references::{VariadicPlace, WriteBack};
 use crate::lower::values::{IntRepr, Repr, Scalar, Val};
 use crate::lower::{Lowering, Slot};
 
@@ -382,12 +383,15 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				(positions.map(|at| this.hands_back_parameter(&function, at))).collect()
 			});
 			for (argument, hands_back) in info.arguments.iter().zip(hands_back) {
-				let key = match argument {
-					Argument::Given(argument) => *argument,
-					Argument::Receiver(_) => node,
+				let keys = match argument {
+					Argument::Given(argument) => std::slice::from_ref(argument),
+					Argument::Receiver(_) => std::slice::from_ref(&node),
+					Argument::Variadic(values) => values.as_slice(),
 					_ => continue,
 				};
-				self.tasks.hands_back.insert(key, hands_back);
+				for &key in keys {
+					self.tasks.hands_back.insert(key, hands_back);
+				}
 			}
 		}
 		let receiver_first = matches!(info.arguments.first(), Some(Argument::Receiver(_)));
@@ -609,7 +613,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			arguments.insert(usize::from(function.lambda) + 1, bytes.into());
 		}
 		// the sources of the reactive places given (D24), right before the call
-		self.pass_argument_sources(node, sig)?;
+		self.pass_argument_sources(node, sig, &mut write_backs)?;
 		self.invalidate_named_map_probes(&function, node, info)?;
 		// an awaited or started call: its async instance (tasks.rs)
 		self.lend_task_views(&write_backs);
@@ -1753,28 +1757,31 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		values: &[NodeId],
 		node: NodeId,
 		owned: bool,
-		mut places: Option<&mut Vec<WriteBack<'ctx>>>,
+		places: Option<&mut Vec<WriteBack<'ctx>>>,
 	) -> Result<Option<Val<'ctx>>, Error> {
 		let Repr::Array(item_type) = repr else {
 			return Err(self.unsupported(node.index(), "this variadic parameter"));
 		};
-		// a started call would outlive the array
-		if places.is_some() && self.is_started_call(node) {
-			let what = "changing values through a variadic parameter";
-			return Err(self.unsupported(node.index(), what));
-		}
+		// A detached task owns its array, even for an empty reference list.
+		let places = places.filter(|_| !owned);
+		let (tasks, publish) = if places.is_some() {
+			self.writable_tasks(node, values.first().copied().unwrap_or(node), None)?
+		} else {
+			(Vec::new(), false)
+		};
+		let defer = !tasks.is_empty() && !publish;
+		let mut destinations = Vec::new();
+		let mut views = Vec::new();
 		let item = self.item_repr(item_type, node)?;
 		let i64 = self.context.i64_type();
 		let count = i64.const_int(values.len() as u64, false);
 		let array = self.new_array(item, i64.const_zero(), count)?;
-		// where the next value's items start in the array
-		let mut offset = i64.const_zero();
 		let size = self.item_size(item)?;
 		// the caller's until the call, for an error raised by a later argument
 		let array_value = match owned {
 			true => self.fresh(Val::new(repr, array)),
 			false => {
-				let cleanup = super::ownership::Cleanup::Shallow(array, size);
+				let cleanup = Cleanup::Shallow(array, size);
 				self.cleanups.borrow_mut().push(cleanup);
 				Val::new(repr, array)
 			}
@@ -1785,6 +1792,20 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					let spread = self.expr(inner)?;
 					if spread.repr == Repr::Never {
 						return Ok(None);
+					}
+					// Scatter needs the caller's actual array, never a table's
+					// elements or a converted view owned by this statement.
+					if !tasks.is_empty()
+						&& (!self.is_place(inner)
+							|| self.is_temporary(spread)
+							|| !matches!(self.node_repr(inner)?, Repr::Array(source)
+								if self.packed_layout(source).is_none())
+							|| (spread.repr != repr && !self.same_layout(spread.repr, repr)))
+					{
+						return Err(self.unsupported(
+							inner.index(),
+							"a changed variadic spread requiring a temporary or a different item layout",
+						));
 					}
 					// a set or a map spreads its items: an array of them first
 					let spread = match spread.repr {
@@ -1799,17 +1820,11 @@ impl<'ctx> Lowering<'_, 'ctx> {
 							this.array_push(array_value, value, inner, None)
 						})?;
 					} else {
-						if let Some(places) = places.as_mut() {
-							let place = spread.value.expect("an array").into_pointer_value();
-							places.push(WriteBack::Item {
-								array,
-								item,
-								offset,
-								place,
+						if places.is_some() {
+							destinations.push(VariadicPlace {
+								pointer: Some(spread.value.expect("an array").into_pointer_value()),
 								spread: true,
 							});
-							let (_, length) = self.array_parts(place)?;
-							offset = self.builder.build_int_add(offset, length, "")?;
 						}
 						self.call_runtime(
 							"fa_array_append",
@@ -1822,27 +1837,24 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					}
 				}
 				_ => {
-					let lowered = match places.as_mut() {
-						Some(places) => {
+					let lowered = match places {
+						Some(_) => {
 							let (pointer, write_back) =
 								self.argument_place(node, Some(value), item, false)?;
-							if matches!(write_back, Some(WriteBack::TaskView { .. })) {
-								return Err(self.unsupported(
-									value.index(),
-									"a changed variadic view lent to a call that may return a task",
-								));
-							}
-							places.push(WriteBack::Item {
-								array,
-								item,
-								offset,
-								place: pointer,
+							// A later argument can fail before the call takes the
+							// array. Until then its temporary items still have owners.
+							let destination = match write_back {
+								Some(WriteBack::Temporary(slot)) => {
+									self.cleanups.borrow_mut().push(Cleanup::Local(slot));
+									None
+								}
+								_ => Some(pointer),
+							};
+							destinations.push(VariadicPlace {
+								pointer: destination,
 								spread: false,
 							});
-							places.extend(write_back);
-							offset =
-								self.builder
-									.build_int_add(offset, i64.const_int(1, false), "")?;
+							views.extend(write_back);
 							self.load(Slot {
 								pointer,
 								repr: item,
@@ -1860,6 +1872,53 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					let lowered = self.box_widened(lowered, item, None, true, value)?;
 					let lowered = self.convert(lowered, item, value.index())?;
 					self.push_item(array, (item_type, item), lowered, value, None)?;
+				}
+			}
+		}
+		if let Some(places) = places {
+			// A returned reader sees the same array but the call's writes
+			// are already visible. A writer scatters when it finishes.
+			if !defer {
+				places.push(WriteBack::Items {
+					array,
+					item,
+					places: std::mem::take(&mut destinations),
+				});
+			}
+			if !tasks.is_empty() {
+				let mut pointers = vec![array];
+				pointers.extend(destinations.iter().filter_map(|place| place.pointer));
+				places.push(self.task_pointers(&pointers, tasks, |this, saved| {
+					let array = saved[0];
+					if defer {
+						let mut pointers = saved[1..].iter().copied();
+						let mut places = destinations.clone();
+						for place in &mut places {
+							if place.pointer.is_some() {
+								place.pointer = Some(pointers.next().expect("a saved destination"));
+							}
+						}
+						let mark = this.mark();
+						this.write_back(&WriteBack::Items {
+							array,
+							item,
+							places,
+						})?;
+						this.end_statement(mark, None)?;
+					}
+					this.drop_entry(Cleanup::Shallow(array, this.item_size(item)?))
+				})?);
+				self.cleanups.borrow_mut().retain(
+					|entry| !matches!(entry, Cleanup::Shallow(pointer, _) if *pointer == array),
+				);
+			}
+			// Project each converted argument only after its array item has
+			// been written back, including cancellation and an eager start.
+			for view in views {
+				if let WriteBack::Temporary(slot) = view {
+					self.forget_local(slot);
+				} else {
+					places.push(view);
 				}
 			}
 		}

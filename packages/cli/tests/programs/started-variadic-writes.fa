@@ -1,0 +1,73 @@
+-- A spread between individual writable arguments, including through a
+-- function value. The task owns the temporary array until it ends.
+use { Channel } = std.concurrency
+
+type List = { values: Array<Integer> }
+type Named = { label: String, values: Array<Integer> }
+type Failure = Errors { Failed }
+
+async function add = (...lists: Array<Integer>) mutates lists => {
+	await Task.yield()
+	for list in lists {
+		list.push(7)
+	}
+}
+
+async function fail = (...items: List | String) throws Failure mutates items => {
+	await Task.yield()
+	for item in items {
+		if item is List { item.values = [item.values.length, 3] }
+	}
+	throw Failure.Failed
+}
+
+mutable ready = Channel<Boolean> { capacity = 1 }
+mutable gate = Channel<Boolean> { capacity = 1 }
+
+async function wait = (...items: List) mutates items => {
+	for item in items {
+		item.values = [4]
+	}
+	ready.trySend(true)
+	await gate.receive()
+}
+
+type Change = async (...items: List) => Void mutates items
+
+async function run = (change: Change) => {
+	mutable item = Named { label = "lambda", values = [] }
+	let task = start change(item)
+	await task
+	console.log(item.label, item.values)
+}
+
+export async function = () => {
+	mutable a = [1]
+	mutable b = [2, 3]
+	mutable rest = [[4], [5, 6]]
+	let task = start add(a, ...rest, b)
+	let moved = task
+	await moved
+	console.log(a, rest, b)
+	let callback = add
+	let second = start callback(b, ...rest, a)
+	await second
+	console.log(a, rest, b)
+	mutable left = Named { label = "left", values = [5] }
+	mutable right = List { values = [2, 3] }
+	let handle = start fail(left, right)
+	await handle catch _ => console.log(left.label, left.values, right.values)
+	let waiting = start wait(left, right)
+	await ready.receive()
+	waiting.cancel()
+	console.log(left.label, left.values, right.values)
+	await run(async (...items: List) mutates items => {
+		await Task.yield()
+		for item in items { item.values = [8] }
+	})
+}
+-- prints: [1, 7] [[4, 7], [5, 6, 7]] [2, 3, 7]
+-- prints: [1, 7, 7] [[4, 7, 7], [5, 6, 7, 7]] [2, 3, 7, 7]
+-- prints: left [1, 3] [2, 3]
+-- prints: left [4] [4]
+-- prints: lambda [8]

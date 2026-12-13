@@ -81,6 +81,12 @@ function pushItem = (...numbers: Array<Integer>) throws IndexError mutates numbe
 	}
 	try numbers[0].push(2)
 }
+-- A spread checks the field on the item, including its readonly flag.
+type ReadonlyLists = { readonly text: Array<Integer>, other: Array<Integer> }
+function changeReadonly = () => {
+	mutable many = [ReadonlyLists { text = [1], other = [2] }]
+	changeField(...many) -- error: STR007
+}
 mutable lists = Lists { text = [1], other = [2] }
 mutable numbers = [1]
 changeField(lists)

@@ -22,7 +22,7 @@ use fa_analyzer::modules::ResultBorrow;
 use fa_analyzer::symbols::{Resolution, SymbolKind};
 use fa_analyzer::syntax::View;
 use fa_analyzer::types::{CollKind, FnSig, PathRoot, PathStep, TypeKind, TypeStore};
-use inkwell::values::{BasicValue, BasicValueEnum, IntValue, PointerValue};
+use inkwell::values::{BasicValue, BasicValueEnum, PointerValue};
 
 use crate::error::Error;
 use crate::lower::tasks::TaskProjection;
@@ -46,15 +46,19 @@ pub(crate) enum WriteBack<'ctx> {
 	/// The argument wasn't a place: the changed value is a temporary of the
 	/// statement.
 	Temporary(Slot<'ctx>),
-	/// The items of a changed variadic parameter's `array` from `offset`
-	/// back into a value's place, or into a spread array (`spread`).
-	Item {
+	/// Copy each item back before projecting any converted arguments.
+	Items {
 		array: PointerValue<'ctx>,
 		item: Repr,
-		offset: IntValue<'ctx>,
-		place: PointerValue<'ctx>,
-		spread: bool,
+		places: Vec<VariadicPlace<'ctx>>,
 	},
+}
+
+/// One argument or a spread array. A temporary has no destination.
+#[derive(Clone, Copy)]
+pub(crate) struct VariadicPlace<'ctx> {
+	pub(super) pointer: Option<PointerValue<'ctx>>,
+	pub(super) spread: bool,
 }
 
 impl<'ctx> Lowering<'_, 'ctx> {
@@ -699,6 +703,41 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		fitting.next().filter(|_| fitting.next().is_none())
 	}
 
+	/// Which tasks keep a writable argument's storage, and whether a
+	/// returned reader permits the call's writes to be seen immediately.
+	pub(super) fn writable_tasks(
+		&mut self,
+		call: NodeId,
+		at: NodeId,
+		adapter: Option<FnSig>,
+	) -> Result<(Vec<TaskProjection>, bool), Error> {
+		let mut tasks = Vec::new();
+		if self.tasks.asynchronous {
+			if self.is_detached_start(call) {
+				return Err(self.unsupported(at.index(), "a detached call changing a view"));
+			}
+			if let Some(task) = self.started_task(call) {
+				tasks.push(TaskProjection::direct(Repr::Task(task)));
+			}
+			if adapter.is_some() || self.tasks.hands_back.get(&at) != Some(&ResultBorrow::None) {
+				let mut result = adapter.map_or_else(|| self.type_of(call), |sig| sig.ret);
+				while self.types().may_carry_task(self.concrete_type(result)) {
+					let (projection, inner) = self.view_task(result, at)?;
+					if tasks.iter().any(|task| task.repr == projection.repr) {
+						return Err(self
+							.unsupported(at.index(), "a recursive task result borrowing a view"));
+					}
+					tasks.push(projection);
+					result = inner;
+				}
+			}
+		}
+		let publish = !self.is_started_call(call)
+			&& adapter.is_none()
+			&& self.tasks.hands_back.get(&at) == Some(&ResultBorrow::Reads);
+		Ok((tasks, publish))
+	}
+
 	/// The pointer given for a parameter of representation `repr` lent
 	/// `place`: the place itself, or a view of its fields (written back
 	/// after the call unless `borrowed`).
@@ -725,27 +764,11 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			self.tasks.views.insert(call);
 		}
 		let at = node.unwrap_or(call);
-		let mut tasks = Vec::new();
-		if !borrowed && self.tasks.asynchronous {
-			if self.is_detached_start(call) {
-				return Err(self.unsupported(at.index(), "a detached call changing a view"));
-			}
-			if let Some(task) = self.started_task(call) {
-				tasks.push(TaskProjection::direct(Repr::Task(task)));
-			}
-			if adapter.is_some() || self.tasks.hands_back.get(&at) != Some(&ResultBorrow::None) {
-				let mut result = adapter.map_or_else(|| self.type_of(call), |(_, sig, _)| sig.ret);
-				while self.types().may_carry_task(self.concrete_type(result)) {
-					let (projection, inner) = self.view_task(result, at)?;
-					if tasks.iter().any(|task| task.repr == projection.repr) {
-						return Err(self
-							.unsupported(at.index(), "a recursive task result borrowing a view"));
-					}
-					tasks.push(projection);
-					result = inner;
-				}
-			}
-		}
+		let (mut tasks, publish) = if borrowed {
+			(Vec::new(), false)
+		} else {
+			self.writable_tasks(call, at, adapter.map(|(_, sig, _)| sig))?
+		};
 		// A flow-narrowed `none` still has its declared optional's slot.
 		let absent = node.is_some_and(|n| self.type_of(n) == TypeId::NONE);
 		let mut value = if absent {
@@ -797,10 +820,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		if !tasks.is_empty() {
 			// A read-only task keeps the view alive, but the caller can
 			// already read the changes the call itself made.
-			let publish = changed
-				&& !self.is_started_call(call)
-				&& adapter.is_none()
-				&& self.tasks.hands_back.get(&at) == Some(&ResultBorrow::Reads);
+			let publish = changed && publish;
 			let (record, view, payload) = self.task_view(
 				place,
 				repr,
@@ -887,22 +907,35 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				let value = self.load(slot)?;
 				self.fresh(value);
 			}
-			WriteBack::Item {
+			WriteBack::Items {
 				array,
 				item,
-				offset,
-				place,
-				spread,
+				ref places,
 			} => {
-				let (to, count) = match spread {
-					true => self.array_parts(place)?,
-					false => (place, self.context.i64_type().const_int(1, false)),
-				};
-				let bytes = self
-					.builder
-					.build_int_mul(count, self.item_size(item)?, "")?;
-				let from = self.item_pointer(self.array_parts(array)?.0, item, offset)?;
-				self.builder.build_memcpy(to, 1, from, 1, bytes)?;
+				let items = self.array_parts(array)?.0;
+				let size = self.item_size(item)?;
+				let one = self.context.i64_type().const_int(1, false);
+				let mut offset = self.context.i64_type().const_zero();
+				for place in places {
+					let from = self.item_pointer(items, item, offset)?;
+					let count = if let Some(place_pointer) = place.pointer {
+						let (to, count) = if place.spread {
+							self.array_parts(place_pointer)?
+						} else {
+							(place_pointer, one)
+						};
+						let bytes = self.builder.build_int_mul(count, size, "")?;
+						self.builder.build_memcpy(to, 1, from, 1, bytes)?;
+						count
+					} else {
+						self.fresh(self.load(Slot {
+							pointer: from,
+							repr: item,
+						})?);
+						one
+					};
+					offset = self.builder.build_int_add(offset, count, "")?;
+				}
 			}
 			WriteBack::Fields {
 				place,

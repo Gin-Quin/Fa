@@ -59,6 +59,9 @@ fn fixtures_print_the_same_at_both_levels() {
 		// writable views kept by started and returned tasks through suspension
 		"../cli/tests/programs/started-wider-object.fa",
 		"../cli/tests/programs/started-writable-views.fa",
+		"../cli/tests/programs/started-shared-views.fa",
+		"../cli/tests/programs/started-variadic-writes.fa",
+		"../cli/tests/programs/started-variadic-drops.foreign.fa",
 		// the entries `deleteWhere` removes, and the accumulators `reduce` replaces
 		"../cli/tests/programs/delete-where-resources.foreign.fa",
 		"../cli/tests/programs/reduce-replaced-accumulator.foreign.fa",

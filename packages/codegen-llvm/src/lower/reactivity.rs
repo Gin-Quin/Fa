@@ -45,6 +45,7 @@ use inkwell::values::{BasicValue, FunctionValue, IntValue, PointerValue};
 use rustc_hash::FxHashMap;
 
 use crate::error::Error;
+use crate::lower::references::WriteBack;
 use crate::lower::values::{IntRepr, Repr, Val};
 use crate::lower::{Lowering, Slot};
 
@@ -746,6 +747,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		&mut self,
 		call: NodeId,
 		sig: Option<SigId>,
+		write_backs: &mut Vec<WriteBack<'ctx>>,
 	) -> Result<(), Error> {
 		// a detached task's arguments are copies, which have no dependents
 		let Some(mut places) = self.analysis.reactive_args.get(&call).cloned() else {
@@ -765,15 +767,19 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					(values.iter()).position(|&value| matches!(self.view(value), View::Spread(_)));
 				// the values after a spread: their indices are known at run time only
 				if values.len() != 1 || spread != Some(0) {
-					list = Some((at, at + spread.unwrap_or(values.len())));
+					list = Some((
+						at,
+						at + spread.unwrap_or(values.len()),
+						values.first().copied(),
+					));
 				}
 			}
 		}
-		if let Some((_, end)) = list {
+		if let Some((_, end, _)) = list {
 			places.truncate(end);
 		}
 		let mut sources = Vec::new();
-		let variadic = list.map_or(usize::MAX, |(at, _)| at);
+		let variadic = list.map_or(usize::MAX, |(at, ..)| at);
 		for (at, place) in places.iter().enumerate() {
 			let given = sig.is_none_or(|sig| {
 				(self.types()).param_mutated(self.types().sig(sig), at.min(variadic))
@@ -783,17 +789,25 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				None => None,
 			});
 		}
-		if let Some((at, _)) = list {
+		if let Some((at, _, first)) = list {
 			let items = sources.split_off(at.min(sources.len()));
 			sources.resize(at, None);
 			let list = match items.iter().any(Option::is_some) {
 				true => Some(self.reactive_call("fa_source_new", &[])?),
 				false => None,
 			};
-			// freed after the call, unless its task may outlive the statement
-			if let Some(list) = list.filter(|_| !self.is_started_call(call)) {
-				let release = super::ownership::Cleanup::Release(list, true);
-				self.cleanups.borrow_mut().push(release);
+			// The list belongs to the last task that may use its items.
+			if let Some(list) = list {
+				let (tasks, _) = self.writable_tasks(call, first.unwrap_or(call), None)?;
+				if tasks.is_empty() {
+					self.cleanups
+						.borrow_mut()
+						.push(super::ownership::Cleanup::Release(list, true));
+				} else {
+					write_backs.push(self.task_pointers(&[list], tasks, |this, saved| {
+						this.drop_entry(super::ownership::Cleanup::Release(saved[0], true))
+					})?);
+				}
 			}
 			for (key, child) in items.into_iter().enumerate() {
 				if let (Some(list), Some(child)) = (list, child) {

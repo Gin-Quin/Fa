@@ -1,0 +1,119 @@
+-- A returned group can keep one writable view. The independent task ends
+-- first. A task in a field can also pass its borrow on to a child.
+use { Channel } = std.concurrency
+
+type List = { values: Array<Integer> }
+type Named = { label: String, values: Array<Integer> }
+type Pending = Array<Task<Integer>>
+
+async function write = (item: List | String): Integer mutates item => {
+	await Task.yield()
+	if item is List { item.values = [item.values.length, 7] }
+	1
+}
+
+async function other = (): Integer => 2
+
+function launch = (item: List | String, skip: Boolean): Pending mutates item => {
+	if item is List { item.values = [4, 5, 6] }
+	if skip { return [] }
+	[start other(), start write(item)]
+}
+
+function forward = (item: List): Pending mutates item => launch(item, false)
+
+type Tree = { children: Array<Tree>, task: Task<Integer> }
+function branch = (item: List | String): Tree mutates item => {
+	let leaf = Tree { children = [], task = start write(item) }
+	Tree { children = [leaf], task = start other() }
+}
+
+type Pair = { first: InlineArray<Task<Integer>, 2>, second: Task<Task<Integer>>? }
+
+function child = (item: List | String): Task<Integer> mutates item => start write(item)
+function pair = (item: List | String): Pair mutates item => {
+	Pair { first = [start other()], second = start child(item) }
+}
+
+function batch = (...items: List): Pending mutates items => {
+	let task = start do {
+		await Task.yield()
+		for item in items { item.values = [item.values.length] }
+		items.length
+	}
+	[start other(), task]
+}
+
+mutable gate = Channel<Boolean> { capacity = 1 }
+mutable ready = Channel<Boolean> { capacity = 1 }
+
+async function wait = (item: List | String): Integer mutates item => {
+	if item is List { item.values = [19] }
+	ready.trySend(true)
+	await gate.receive()
+	0
+}
+
+async function win = (): Integer => {
+	await ready.receive()
+	3
+}
+
+async function race = (item: List | String): Pending mutates item => [start wait(item), start win()]
+
+export async function = () => {
+	state item = Named { label = "kept", values = [] }
+	do {
+		let empty = launch(item, true)
+		console.log("empty", await Task.all(empty))
+	}
+	console.log(item.label, item.values)
+	do {
+		let parent = start forward(item)
+		let children = await parent
+		console.log("nested", await Task.all(children))
+	}
+	console.log(item.label, item.values)
+	do {
+		mutable result = pair(item)
+		let first = result.first.pop()
+		if first is not none { console.log("first", await first catch _ => -1) }
+		if result.second is not none {
+			let inner = await result.second catch _ => start other()
+			console.log("second", await inner catch _ => -1)
+		}
+	}
+	console.log(item.label, item.values)
+	do {
+		let group = await race(item)
+		console.log("race", await Task.any(group))
+	}
+	console.log(item.label, item.values)
+	do {
+		mutable tree = branch(item)
+		console.log("root", await tree.task catch _ => -1)
+		let leaf = tree.children.pop()
+		if leaf is not none { console.log("leaf", await leaf.task catch _ => -1) }
+	}
+	console.log(item.label, item.values)
+	mutable rest = [List { values = [] }]
+	do {
+		let group = batch(item, ...rest)
+		console.log("batch", await Task.all(group))
+	}
+	console.log(item.values, rest)
+}
+-- prints: empty []
+-- prints: kept [4, 5, 6]
+-- prints: nested [2, 1]
+-- prints: kept [3, 7]
+-- prints: first 2
+-- prints: second 1
+-- prints: kept [2, 7]
+-- prints: race 3
+-- prints: kept [19]
+-- prints: root 2
+-- prints: leaf 1
+-- prints: kept [1, 7]
+-- prints: batch [2, 2]
+-- prints: [2] [{ values = [0] }]

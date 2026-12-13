@@ -1,0 +1,26 @@
+type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+type Holder = { resource: Resource, values: Array<Integer> }
+type Failure = Errors { Failed }
+function make = (value: Integer): Holder => Holder {
+	resource = Resource { value }
+	values = [value]
+}
+function fail = (): Holder throws Failure => throw Failure.Failed
+async function change = (...holders: Holder) mutates holders => {
+	await Task.yield()
+	for holder in holders {
+		holder.values.push(1)
+	}
+}
+async function run = () throws Failure => {
+	await start change(make(1), make(2), try fail())
+}
+await run() catch _ => console.log("caught")
+await start change(make(3), make(4))
+console.log("done")
+-- prints: drop 2
+-- prints: drop 1
+-- prints: caught
+-- prints: drop 4
+-- prints: drop 3
+-- prints: done

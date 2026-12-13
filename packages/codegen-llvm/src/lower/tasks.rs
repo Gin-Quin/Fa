@@ -212,18 +212,30 @@ pub(crate) struct Coroutine<'ctx> {
 	environments: Vec<PointerValue<'ctx>>,
 }
 
-/// A result with a single task, possibly inside an optional or a field.
-/// A missing optional ends the borrow immediately.
+/// A result lends its view to a single task by a known path, or to all
+/// tasks in the value when that path cannot be determined statically.
 pub(crate) struct TaskProjection {
 	pub(super) repr: Repr,
-	fields: Vec<Option<u32>>,
+	path: TaskPath,
+}
+
+enum TaskPath {
+	One(Vec<Option<u32>>),
+	Many(NodeId),
+}
+
+/// One visitor per result layout within this instantiation. Declaring the
+/// visitor before walking its fields also handles recursive collections.
+struct Borrowers<'ctx> {
+	at: NodeId,
+	visitors: FxHashMap<Repr, FunctionValue<'ctx>>,
 }
 
 impl TaskProjection {
 	pub(super) fn direct(repr: Repr) -> Self {
 		Self {
 			repr,
-			fields: Vec::new(),
+			path: TaskPath::One(Vec::new()),
 		}
 	}
 }
@@ -963,10 +975,15 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		// started task reads its own copy of the block
 		let boxes: Vec<(Slot<'ctx>, bool)> = params
 			.iter()
-			.zip(by_pointer)
-			.filter(|(param, by_pointer)| !**by_pointer && !self.is_moved_parameter(param.symbol))
-			.map(|(param, _)| param)
-			.filter_map(|param| Some((param, *self.slots.get(&param.symbol)?)))
+			.enumerate()
+			// A lambda receives its array by value even when writable.
+			// Its pointer must still reach the caller's array of views.
+			.filter(|(index, param)| {
+				!by_pointer[*index]
+					&& !self.is_moved_parameter(param.symbol)
+					&& (!param.variadic || self.reads_only(function, *index))
+			})
+			.filter_map(|(_, param)| Some((param, *self.slots.get(&param.symbol)?)))
 			.filter(|(param, slot)| holds_block(param.variadic, slot.repr))
 			.map(|(param, slot)| (slot, param.default.is_some()))
 			.collect();
@@ -993,7 +1010,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			let thunk_slot = self.thunk_slot(function, index);
 			if by_pointer.get(index) == Some(&true)
 				&& let Some(&source) = self.slots.get(&param.symbol)
-				&& (thunk_slot || self.borrows_parameter(source.repr))
+				&& (param.variadic || thunk_slot || self.borrows_parameter(source.repr))
 			{
 				// An awaited/kept task borrows the caller's place. A detached
 				// task moves what its call gave it (`given_place`, calls.rs)
@@ -1009,10 +1026,9 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					}
 					None => owns,
 				};
-				// A synchronous thunk may itself forward a changed union
-				// parameter to this task. Its slot dies when the thunk returns.
-				// Keep the pointer to the same writable box in the frame.
-				let copied = if thunk_slot && holds_block(false, source.repr) {
+				// A thunk's slot dies when it returns. Keep the pointer to
+				// the same writable union box or variadic array in the frame.
+				let copied = if param.variadic || (thunk_slot && holds_block(false, source.repr)) {
 					self.context.bool_type().const_all_ones()
 				} else if read[index] || thunk_slot {
 					views
@@ -1914,55 +1930,73 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		}
 	}
 
-	/// Trace the one task that can inherit a view. For multiple tasks or
-	/// dynamic containers the type alone cannot tell when the borrow ends.
+	/// The task-bearing fields, in physical layout order.
+	fn task_fields(&self, repr: Repr) -> Vec<(u32, TypeId)> {
+		let fields = match repr {
+			Repr::Object(ty) => self
+				.types()
+				.fields_of(ty)
+				.iter()
+				.map(|field| field.ty)
+				.collect(),
+			Repr::Tuple(ty) => self.tuple_items(ty),
+			_ => unreachable!("an aggregate"),
+		};
+		fields
+			.into_iter()
+			.map(|ty| self.concrete_type(ty))
+			.enumerate()
+			.filter(|&(_, ty)| self.types().may_carry_task(ty))
+			.map(|(i, ty)| (i as u32, ty))
+			.collect()
+	}
+
+	/// Keep the one-task path allocation-free at run time, including through
+	/// optionals and fields. A dynamic result follows its own continuations.
 	pub(super) fn view_task(
 		&self,
 		ty: TypeId,
 		at: NodeId,
 	) -> Result<(TaskProjection, TypeId), Error> {
-		let mut repr = self.repr_of(self.concrete_type(ty), at.index())?;
-		let mut projection = TaskProjection::direct(repr);
-		let unsupported = || {
-			self.unsupported(
-				at.index(),
-				"a changed view lent to a call that may return a task",
-			)
-		};
+		let repr = self.repr_of(self.concrete_type(ty), at.index())?;
+		let mut current = repr;
+		let mut fields = Vec::new();
 		loop {
-			let fields = match repr {
+			match current {
 				Repr::Task(task) => {
 					let TypeKind::Task(inner, _) = self.types().kind(task) else {
 						unreachable!()
 					};
-					return Ok((projection, inner));
+					return Ok((
+						TaskProjection {
+							repr,
+							path: TaskPath::One(fields),
+						},
+						inner,
+					));
 				}
 				Repr::Optional(scalar) => {
-					projection.fields.push(None);
-					repr = scalar.repr();
-					continue;
+					fields.push(None);
+					current = scalar.repr();
 				}
-				Repr::Object(object) => self
-					.types()
-					.fields_of(object)
-					.iter()
-					.map(|field| field.ty)
-					.collect(),
-				Repr::Tuple(tuple) => self.tuple_items(tuple),
-				_ => return Err(unsupported()),
-			};
-			let mut candidates = fields
-				.into_iter()
-				.map(|ty| self.concrete_type(ty))
-				.enumerate()
-				.filter(|&(_, ty)| self.types().may_carry_task(ty));
-			let (index, ty) = candidates.next().ok_or_else(unsupported)?;
-			if candidates.next().is_some() {
-				return Err(unsupported());
+				Repr::Object(_) | Repr::Tuple(_) => {
+					let candidates = self.task_fields(current);
+					let &[(index, ty)] = candidates.as_slice() else {
+						break;
+					};
+					fields.push(Some(index));
+					current = self.repr_of(ty, at.index())?;
+				}
+				_ => break,
 			}
-			projection.fields.push(Some(index as u32));
-			repr = self.repr_of(ty, at.index())?;
 		}
+		Ok((
+			TaskProjection {
+				repr,
+				path: TaskPath::Many(at),
+			},
+			TypeId::NEVER,
+		))
 	}
 
 	/// Storage shared with a started or returned task. The first three
@@ -1993,21 +2027,27 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			],
 			false,
 		);
-		let commit = self.task_view_commit(
-			layout,
-			place.repr,
-			repr,
-			changed.then_some(member),
-			children,
-		)?;
-		let size = self
-			.usize
-			.const_int(self.target_data().get_abi_size(&layout), false);
-		let record = self.allocate(size)?;
-		self.cleanups
-			.borrow_mut()
-			.push(Cleanup::TaskView(record, size));
-		self.builder.build_store(record, commit)?;
+		let record = self.task_view_record(layout, children, |this, record| {
+			if changed {
+				let destination = this.builder.build_struct_gep(layout, record, 1, "")?;
+				let destination = this
+					.builder
+					.build_load(this.pointer_type(), destination, "")?
+					.into_pointer_value();
+				this.write_back(&WriteBack::Fields {
+					place: Slot {
+						pointer: destination,
+						repr: place.repr,
+					},
+					view: Slot {
+						pointer: this.builder.build_struct_gep(layout, record, 2, "")?,
+						repr,
+					},
+					member,
+				})?;
+			}
+			Ok(())
+		})?;
 		let field = |index| self.builder.build_struct_gep(layout, record, index, "");
 		self.builder.build_store(field(1)?, place.pointer)?;
 		let view = Slot {
@@ -2017,15 +2057,68 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		Ok((record, view, field(3)?))
 	}
 
+	/// Addresses retained by a variadic call until its last borrower ends.
+	pub(super) fn task_pointers(
+		&mut self,
+		addresses: &[PointerValue<'ctx>],
+		mut tasks: Vec<TaskProjection>,
+		finish: impl Fn(&mut Self, &[PointerValue<'ctx>]) -> Result<(), Error>,
+	) -> Result<WriteBack<'ctx>, Error> {
+		let pointer = self.pointer_type();
+		let mut fields = vec![pointer.into(); addresses.len() + 1];
+		fields[0] = pointer.array_type(3).into();
+		let layout = self.context.struct_type(&fields, false);
+		let record = self.task_view_record(layout, &tasks[1..], |this, record| {
+			let mut saved = Vec::with_capacity(addresses.len());
+			for index in 1..layout.count_fields() {
+				let at = this.builder.build_struct_gep(layout, record, index, "")?;
+				saved.push(
+					this.builder
+						.build_load(pointer, at, "")?
+						.into_pointer_value(),
+				);
+			}
+			finish(this, &saved)
+		})?;
+		for (index, address) in addresses.iter().enumerate() {
+			let at = self
+				.builder
+				.build_struct_gep(layout, record, index as u32 + 1, "")?;
+			self.builder.build_store(at, *address)?;
+		}
+		Ok(WriteBack::TaskView {
+			record,
+			task: tasks.remove(0),
+			publish: None,
+		})
+	}
+
+	/// Common header, transfer and lifetime for a task's writable storage.
+	fn task_view_record(
+		&mut self,
+		layout: StructType<'ctx>,
+		children: &[TaskProjection],
+		finish: impl Fn(&mut Self, PointerValue<'ctx>) -> Result<(), Error>,
+	) -> Result<PointerValue<'ctx>, Error> {
+		let commit = self.task_view_commit(layout, children, &finish)?;
+		let size = self
+			.usize
+			.const_int(self.target_data().get_abi_size(&layout), false);
+		let record = self.allocate(size)?;
+		self.cleanups
+			.borrow_mut()
+			.push(Cleanup::TaskView(record, size));
+		self.builder.build_store(record, commit)?;
+		Ok(record)
+	}
+
 	/// A task returning another borrowing task hands it the same record.
 	/// An error or cancellation ends the chain and commits partial changes.
 	fn task_view_commit(
 		&mut self,
 		layout: StructType<'ctx>,
-		place: Repr,
-		view: Repr,
-		member: Option<Repr>,
 		children: &[TaskProjection],
+		finish: &impl Fn(&mut Self, PointerValue<'ctx>) -> Result<(), Error>,
 	) -> Result<PointerValue<'ctx>, Error> {
 		let pointer = self.pointer_type();
 		let ty = self
@@ -2041,7 +2134,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				.expect("a record")
 				.into_pointer_value();
 			if let Some((child, rest)) = children.split_first() {
-				let next = this.task_view_commit(layout, place, view, member, rest)?;
+				let next = this.task_view_commit(layout, rest, finish)?;
 				let frame = function
 					.get_nth_param(1)
 					.expect("a task")
@@ -2058,24 +2151,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				this.builder.build_return(None)?;
 				this.builder.position_at_end(cancelled);
 			}
-			if let Some(member) = member {
-				let destination = this.builder.build_struct_gep(layout, record, 1, "")?;
-				let destination = this
-					.builder
-					.build_load(pointer, destination, "")?
-					.into_pointer_value();
-				this.write_back(&WriteBack::Fields {
-					place: Slot {
-						pointer: destination,
-						repr: place,
-					},
-					view: Slot {
-						pointer: this.builder.build_struct_gep(layout, record, 2, "")?,
-						repr: view,
-					},
-					member,
-				})?;
-			}
+			finish(this, record)?;
 			let size = this
 				.usize
 				.const_int(this.target_data().get_abi_size(&layout), false);
@@ -2099,7 +2175,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	}
 
 	pub(super) fn attach_task_view(
-		&self,
+		&mut self,
 		record: PointerValue<'ctx>,
 		task: &TaskProjection,
 		raw: Option<BasicValueEnum<'ctx>>,
@@ -2118,7 +2194,19 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				ok = builder.build_is_null(error, "")?;
 				value = builder.build_extract_value(pair, 0, "")?;
 			}
-			for &field in &task.fields {
+			let fields = match &task.path {
+				TaskPath::One(fields) => fields,
+				TaskPath::Many(at) => {
+					self.call_runtime("fa_task_view_begin", &[record.into()])?;
+					let mut borrowers = Borrowers {
+						at: *at,
+						visitors: FxHashMap::default(),
+					};
+					self.share_view_if(ok, record, Val::new(task.repr, value), &mut borrowers)?;
+					return self.call_runtime("fa_task_view_end", &[record.into()]);
+				}
+			};
+			for &field in fields {
 				let object = value.into_struct_value();
 				if field.is_none() {
 					let present = builder.build_extract_value(object, 0, "")?.into_int_value();
@@ -2131,6 +2219,180 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				.into_pointer_value();
 		}
 		self.call_runtime("fa_task_write_back", &[frame.into(), record.into()])
+	}
+
+	/// Never inspect the payload of an absent optional or failed promise.
+	fn share_view_if(
+		&mut self,
+		present: IntValue<'ctx>,
+		record: PointerValue<'ctx>,
+		value: Val<'ctx>,
+		borrowers: &mut Borrowers<'ctx>,
+	) -> Result<(), Error> {
+		let found = self.append_block("borrowers");
+		let done = self.append_block("registered");
+		self.builder
+			.build_conditional_branch(present, found, done)?;
+		self.builder.position_at_end(found);
+		self.share_view(record, value, borrowers)?;
+		self.builder.build_unconditional_branch(done)?;
+		self.builder.position_at_end(done);
+		Ok(())
+	}
+
+	/// A container is traversed immediately. A task passes the view to
+	/// its own result when it succeeds, before giving up its reference.
+	fn share_view(
+		&mut self,
+		record: PointerValue<'ctx>,
+		value: Val<'ctx>,
+		borrowers: &mut Borrowers<'ctx>,
+	) -> Result<(), Error> {
+		let repr = value.repr;
+		let raw = value.value.expect("a result with tasks");
+		let pointer = self.pointer_type();
+		let follow = if let Repr::Task(task) = repr {
+			let (result, ret, _) = self.task_layout(task, borrowers.at)?;
+			if !self.types().may_carry_task(self.concrete_type(result)) {
+				return self.call_runtime(
+					"fa_task_view_add",
+					&[raw.into(), record.into(), pointer.const_null().into()],
+				);
+			}
+			Some(ret)
+		} else {
+			None
+		};
+		// In particular, wasm must not turn an inline array's capacity
+		// into a parameter per element.
+		let argument = self.helper_argument(&self.builder, raw)?;
+		let visitor = if let Some(&visitor) = borrowers.visitors.get(&repr) {
+			visitor
+		} else {
+			let ty = self
+				.context
+				.void_type()
+				.fn_type(&[pointer.into(), argument.get_type().into()], false);
+			let visitor = self
+				.module
+				.add_function("fa.share_view", ty, Some(Linkage::Internal));
+			self.keep_aggregate_helper(visitor, repr);
+			borrowers.visitors.insert(repr, visitor);
+			self.nested_function(visitor, Repr::Void, |this| {
+				let owner = visitor
+					.get_nth_param(0)
+					.expect("a record")
+					.into_pointer_value();
+				let raw = visitor.get_nth_param(1).expect("a container or frame");
+				if let Some(ret) = follow {
+					let promise = this.promise_of(raw.into_pointer_value())?;
+					let pair = this
+						.load_promise_raw(promise, ret, true)?
+						.expect("a result")
+						.into_struct_value();
+					let error = this
+						.builder
+						.build_extract_value(pair, 1, "")?
+						.into_pointer_value();
+					let ok = this.builder.build_is_null(error, "")?;
+					let result = this.builder.build_extract_value(pair, 0, "")?;
+					this.share_view_if(ok, owner, Val::new(ret, result), borrowers)?;
+				} else {
+					let raw = this.helper_parameter(&this.builder, repr, raw)?;
+					this.share_view_contents(owner, Val::new(repr, raw), borrowers)?;
+				}
+				this.builder.build_return(None)?;
+				Ok(())
+			})?;
+			visitor
+		};
+		if follow.is_some() {
+			let callback = visitor.as_global_value().as_pointer_value();
+			self.call_runtime(
+				"fa_task_view_add",
+				&[raw.into(), record.into(), callback.into()],
+			)
+		} else {
+			self.builder
+				.build_call(visitor, &[record.into(), argument.into()], "")?;
+			Ok(())
+		}
+	}
+
+	/// Register the frames themselves. Moving or consuming their container
+	/// must not change which tasks keep this view alive.
+	fn share_view_contents(
+		&mut self,
+		record: PointerValue<'ctx>,
+		value: Val<'ctx>,
+		borrowers: &mut Borrowers<'ctx>,
+	) -> Result<(), Error> {
+		let at = borrowers.at;
+		let raw = value.value.expect("a container");
+		match value.repr {
+			Repr::Optional(_) => {
+				let (present, inner) = self.split_optional(&self.builder, value)?;
+				self.share_view_if(present, record, inner, borrowers)
+			}
+			Repr::Tuple(ty) if self.inline_info(ty).is_some() => {
+				let array = self.inline_view(value, ty)?;
+				self.share_view(record, array, borrowers)
+			}
+			Repr::Object(_) | Repr::Tuple(_) => {
+				let fields = self.task_fields(value.repr);
+				if fields.is_empty() {
+					return Err(
+						self.unsupported(at.index(), "borrowing a view through this task result")
+					);
+				}
+				for (index, ty) in fields {
+					let field =
+						self.builder
+							.build_extract_value(raw.into_struct_value(), index, "")?;
+					self.share_view(
+						record,
+						Val::new(self.repr_of(ty, at.index())?, field),
+						borrowers,
+					)?;
+				}
+				Ok(())
+			}
+			Repr::Array(ty) | Repr::Growing(ty) => {
+				let array = raw.into_pointer_value();
+				let item = self.item_repr(ty, at)?;
+				if matches!(value.repr, Repr::Growing(_)) {
+					let length = self.growing_length(&self.builder, array)?;
+					return self.for_each_index(length, |this, index| {
+						let pointer = this.growing_at(&this.builder, array, item, index)?;
+						this.share_view(
+							record,
+							this.load(Slot {
+								pointer,
+								repr: item,
+							})?,
+							borrowers,
+						)
+					});
+				}
+				self.for_each_item_value(array, item, self.array_parts(array)?.1, |this, item| {
+					this.share_view(record, item, borrowers)
+				})
+			}
+			Repr::Map(_) | Repr::Set(_) => {
+				let table = self.table_of(value.repr)?;
+				self.for_each_entry(raw.into_pointer_value(), table, |this, entry, _| {
+					let item = this.entry_slot(entry, table, table.value.is_some())?;
+					this.share_view(record, this.load(item)?, borrowers)
+				})
+			}
+			Repr::Pool(_) | Repr::Columnar(_) => {
+				let repr = self.pool_place(value.repr, at)?;
+				self.pool_each(raw.into_pointer_value(), |this, pointer, _| {
+					this.share_view(record, this.load(Slot { pointer, repr })?, borrowers)
+				})
+			}
+			_ => Err(self.unsupported(at.index(), "borrowing a view through this task result")),
+		}
 	}
 
 	/// A function value (or its optional) converted for the call `call`,
@@ -2744,21 +3006,21 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				} else {
 					let mut pointer = parameter.into_pointer_value();
 					// A returned block outlives a read-only parameter's slot
-					// or a thunk's slot for a changed union. Only a read-only
-					// parameter needs its own copy of the box.
-					let read = this.only_read_parameter(*symbol);
-					let union_parameter = holds_block(false, slot.repr)
+					// or a thunk's slot for a changed union or variadic array.
+					// Only a reader needs its own copy of the block.
+					let (read, variadic) = this.parameter_access(*symbol).unwrap_or_default();
+					let block_parameter = holds_block(variadic, slot.repr)
 						&& matches!(
 							this.analysis.symbols.symbol(*symbol).kind,
 							SymbolKind::Parameter { .. } | SymbolKind::SelfParameter
 						);
-					if read.is_some() || union_parameter {
+					if read || block_parameter {
 						let copy = this.context.bool_type().const_all_ones();
 						pointer = this
 							.snapshot_parameter(Slot { pointer, ..*slot }, copy)?
 							.0
 							.pointer;
-						if read.is_some_and(|variadic| holds_block(variadic, slot.repr)) {
+						if read && block_parameter {
 							this.own_block(Slot { pointer, ..*slot }, copy)?;
 						}
 					}
@@ -2767,7 +3029,11 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			}
 			for (index, (symbol, _)) in sources.iter().enumerate() {
 				let parameter = function.get_nth_param((captures.len() + index) as u32);
-				let slot = parameter.expect("a source").into_pointer_value();
+				// The source survives a returned task, the starter's slot does not.
+				let from = parameter.expect("a source").into_pointer_value();
+				let source = this.builder.build_load(pointer, from, "")?;
+				let slot = this.alloca_type(pointer.into(), "captured_source")?;
+				this.builder.build_store(slot, source)?;
 				this.param_sources.insert(*symbol, slot);
 			}
 			this.lazy_suspend(mode, |_| Ok(()))?;

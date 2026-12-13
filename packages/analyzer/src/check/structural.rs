@@ -1025,7 +1025,7 @@ impl Walker<'_> {
 		let field = self.s.types.syms.resolve(name).to_string();
 		let message = format!(
 			"`{callee}` may write `{field}`, but `{field}` is readonly in `{}`: only the methods of its type change it",
-			self.display(self.type_of(argument))
+			self.display(self.argument_item_type(argument))
 		);
 		let diagnostic = self.diagnostic(
 			&crate::diagnostics::codes::advanced::STR007,
@@ -1033,6 +1033,18 @@ impl Walker<'_> {
 			message,
 		);
 		self.report_flow(diagnostic);
+	}
+
+	/// A spread lends the items to the variadic parameter. Check writes
+	/// against each item's type, as for an individually supplied argument.
+	pub(super) fn argument_item_type(&self, value: NodeId) -> TypeId {
+		if let View::Spread(source) = self.view(value) {
+			return match self.s.types.kind(self.type_of(source)) {
+				TypeKind::Collection(_, item, _) => item,
+				_ => self.type_of(source),
+			};
+		}
+		self.type_of(value)
 	}
 
 	/// The type of an argument at the fields of a callee's effect path on
@@ -1047,7 +1059,7 @@ impl Walker<'_> {
 		if !matches!(data.root, crate::types::PathRoot::Param(_)) {
 			return None;
 		}
-		let mut ty = self.type_of(argument);
+		let mut ty = self.argument_item_type(argument);
 		let mut last: Option<(TypeId, Sym)> = None;
 		for step in steps {
 			let crate::types::PathStep::Field(name) = *step else {

@@ -2359,17 +2359,11 @@ impl Walker<'_> {
 				Argument::Receiver(callee) => {
 					types.extend((self.callee_receiver_type(*callee)).map(|ty| (root, ty, false)))
 				}
-				// a spread passes the items of its collection
-				Argument::Variadic(values) => types.extend(values.iter().map(|&value| {
-					let ty = match self.view(value) {
-						View::Spread(source) => match self.s.types.kind(self.type_of(source)) {
-							TypeKind::Collection(_, item, _) => item,
-							_ => self.type_of(source),
-						},
-						_ => self.type_of(value),
-					};
-					(root, ty, true)
-				})),
+				Argument::Variadic(values) => types.extend(
+					values
+						.iter()
+						.map(|&value| (root, self.argument_item_type(value), true)),
+				),
 				_ => {}
 			}
 		}

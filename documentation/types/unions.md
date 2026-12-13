@@ -333,7 +333,9 @@ When all retained field types agree, a borrowing call can use a stack box.
 A moved data record transfers those fields, destroys omitted fields in drop
 order and releases only the old box. A resource itself stays whole for
 `destroy`. JavaScript selects the same alternative and drops omitted fields
-before returning the retained fields.
+before returning the retained fields. Apply the same selection to union
+fields of projected objects. A borrowed field keeps its original owner
+through the call, including when a sibling field changes.
 Otherwise a tag names a representation class and survives the conversion: a literal, a ranged integer and a `Fields` are
 tagged as their base, an enumeration's member or subset as the enumeration
 (`tag_type`). `is` compares the tag, then, for an item narrower than its class

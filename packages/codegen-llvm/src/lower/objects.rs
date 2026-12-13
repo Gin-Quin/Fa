@@ -348,6 +348,19 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			.collect()
 	}
 
+	pub(super) fn drop_omitted_fields(
+		&self,
+		value: Val<'ctx>,
+		source: TypeId,
+		target: TypeId,
+	) -> Result<(), Error> {
+		let fields = self.types().fields_of(source);
+		self.drop_all_but(value, |index| match fields.get(index) {
+			Some(field) => self.field_index(target, field.name).is_some(),
+			None => self.source_field(target).is_some(),
+		})
+	}
+
 	pub(super) fn project_union(
 		&self,
 		value: Val<'ctx>,
@@ -408,11 +421,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				if self.types().is_resource(source) {
 					return Err(self.unsupported(node.index(), "moving fields out of a resource"));
 				}
-				let fields = self.types().fields_of(source);
-				self.drop_all_but(payload, |index| match fields.get(index) {
-					Some(field) => self.field_index(target, field.name).is_some(),
-					None => self.source_field(target).is_some(),
-				})?;
+				self.drop_omitted_fields(payload, source, target)?;
 				self.free_holder(value, projected.repr)?;
 				self.fresh(projected);
 			}

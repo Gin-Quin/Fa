@@ -992,6 +992,11 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			};
 			let from_repr = self.repr_of(field.ty, 0)?;
 			let to_repr = self.repr_of(place_fields[target].ty, 0)?;
+			// A writable field must have its exact type. A projected union
+			// field is read-only, even when a sibling changes.
+			if from_repr.boxed_union() && !self.same_type(place_fields[target].ty, field.ty) {
+				continue;
+			}
 			let from =
 				self.builder
 					.build_struct_gep(view_struct, view.pointer, index as u32, "")?;

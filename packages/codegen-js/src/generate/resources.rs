@@ -223,7 +223,7 @@ impl Generator<'_> {
 	}
 
 	/// A moved union keeps its selected fields. Release the rest in drop order.
-	pub(super) fn move_union(&mut self, source: TypeId, target: TypeId) -> Option<String> {
+	pub(super) fn move_projection(&mut self, source: TypeId, target: TypeId) -> Option<String> {
 		let mut arms = String::new();
 		let types = self.types;
 		let module = self.session.module_id(self.file);
@@ -232,8 +232,10 @@ impl Generator<'_> {
 			if !matches!(types.kind(item), TypeKind::Object(_)) || types.is_resource(item) {
 				continue;
 			}
-			let Some(kept) = types.fitting_member(item, target, module) else {
-				continue;
+			let kept = match types.kind(target) {
+				TypeKind::Object(_) => target,
+				TypeKind::Union(_) => types.fitting_member(item, target, module)?,
+				_ => return None,
 			};
 			if kept == item {
 				continue;
@@ -245,11 +247,17 @@ impl Generator<'_> {
 			for field in types.fields_of(item).iter().rev() {
 				let raw = types.syms.resolve(field.name);
 				let name = Self::property(raw);
-				if kept
+				if let Some(other) = kept
 					.iter()
-					.any(|other| types.syms.resolve(other.name) == raw)
+					.find(|other| types.syms.resolve(other.name) == raw)
 				{
-					fields.push(format!("{name}: $value.{name}"));
+					let mut read = format!("$value.{name}");
+					if field.ty != other.ty
+						&& let Some(project) = self.move_projection(field.ty, other.ty)
+					{
+						read = format!("{project}({read})");
+					}
+					fields.push(format!("{name}: {read}"));
 				} else if let Some(drop) = self.owned_drop(field.ty) {
 					drops.push_str(&format!("{drop}($value.{name}); "));
 				}

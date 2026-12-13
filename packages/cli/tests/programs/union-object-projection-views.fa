@@ -24,3 +24,29 @@ let present: Long? = Long { first = 999, value = 42 }
 let other: Short | Integer | none = present
 console.log("maybe", maybe(present), maybe(none), read(other))
 -- prints: maybe 42 -1 42
+
+type Small = { item: Short | Integer }
+type Big = { item: Long | Integer }
+function nested = (box: Small): Integer =>
+	if box.item is Short { box.item.value } else { 0 }
+let box = Big { item = item }
+let second = Big { item = number }
+console.log("nested", nested(box), nested(second))
+let stored: Small = box
+console.log("nested store", nested(stored), nested(box))
+-- prints: nested 42 0
+-- prints: nested store 42 42
+
+type Label = { item: Short | Integer | none, count: Integer }
+type Record = { item: Long | Integer | none, count: Integer }
+function change = (box: Label) mutates box.count => {
+	box.count = read(box.item)
+}
+mutable record = Record { item = item, count = 0 }
+change(record)
+if record.item is Long { console.log("sibling", record.count, record.item.first) }
+record.item = none
+change(record)
+console.log("absent", record.count)
+-- prints: sibling 42 999
+-- prints: absent -1

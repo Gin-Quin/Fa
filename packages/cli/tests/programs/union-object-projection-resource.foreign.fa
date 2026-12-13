@@ -36,5 +36,28 @@ console.log("absent", empty is none)
 -- prints: destroy 31
 -- prints: moved 32
 -- prints: absent true
+
+type Large = { item: Pair | Integer }
+type Small = { item: Kept | Integer }
+function read = (box: Small): Integer => observe(box.item)
+let large = Large { item = Pair { extra = Handle { item = 51 }, handle = Handle { item = 52 } } }
+console.log("nested borrow", read(large))
+let small: Small = large
+console.log("nested move", read(small))
+-- prints: nested borrow 52
+-- prints: destroy 51
+-- prints: nested move 52
+
+function show = (item: Kept | Integer) => console.log("show", observe(item))
+function showNested = (box: Small) => show(box.item)
+show(Pair { extra = Handle { item = 61 }, handle = Handle { item = 62 } })
+showNested(Large { item = Pair { extra = Handle { item = 71 }, handle = Handle { item = 72 } } })
+-- prints: show 62
+-- prints: destroy 62
+-- prints: destroy 61
+-- prints: show 72
+-- prints: destroy 72
+-- prints: destroy 71
+-- prints: destroy 52
 -- prints: destroy 32
 -- prints: destroy 42

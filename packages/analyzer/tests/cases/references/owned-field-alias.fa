@@ -6,12 +6,16 @@ function narrowed = () => {
 	use before = box.child
 	if box.child != none {
 		use child = box.child
+		use payload: Lists = box.child
+		use field: Lists? = box.child
+		console.log(payload.text.length, field?.text.length) -- prints: 1 1
 		use again = child
 		let snapshot = copy child
 		console.log(child.other.length) -- prints: 1
 		emptyChild(box)
 		console.log(box.child is none, child is none, child?.other.length) -- prints: true true none
 		console.log(before is none, again is none, snapshot.other.length) -- prints: true true 1
+		console.log(field is none) -- prints: true
 		box.child = Lists { text = [], other = [5, 6] }
 		console.log(child?.other.length, again?.other.length) -- prints: 2 2
 	}
@@ -71,3 +75,14 @@ function reseat = () => {
 	console.log(selected?.number, original?.number) -- prints: 6 none
 }
 reseat()
+
+type Outer = { box: Bigger? }
+function nestedOptional = (outer: Outer) mutates outer => {
+	if outer.box != none and outer.box.child != none {
+		use child = outer.box.child
+		emptyChild(outer.box)
+		console.log(child?.other.length) -- prints: none
+	}
+}
+mutable outer = Outer { box = Bigger { child = Lists { text = [3], other = [4] } } }
+nestedOptional(outer)

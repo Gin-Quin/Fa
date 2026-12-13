@@ -176,6 +176,8 @@ console.log(people[1].name) -- "Cleo"
 
 Anything else after `use` is an error: `use count = 5`, `use person = makePerson()` and `use chosen = if ready { a } else { b }` have no single place to designate. Use `let` to keep such a value, or `mutable use` and `reuse` to choose between places.
 
+Inside `if box.child != none`, `use child = box.child` still designates the optional field. After a call that clears the field, `child` reads `none`. An explicit `use child: Child = box.child` designates the present child. Replacing the field invalidates that reference.
+
 When the place holds a reference, like a relation field, `use` binds the target of that reference: `use next = node.next` designates the node that `node.next` points at, and a later write to `node.next` doesn't change what `next` designates. See [`use` and `mutable use`](/advanced/reference-checking#use-and-mutable-use).
 
 An alias can be written through only if the original value is mutable, and it cannot outlive the value it refers to. If the memory it points into is mutated (for example by `people.push(...)`, which may reallocate the array), or if its place is removed (`people.pop()` removes the last element, `people[1]`), the alias is invalidated: using it afterwards is a compile error until it is declared again. See [owned references](/advanced/owned-references#after-invalidation).

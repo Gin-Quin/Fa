@@ -106,7 +106,7 @@ impl Walker<'_> {
 			self.sink(value, actual, declared);
 		}
 		let place = self.reference_place(value);
-		let origins = self.reference_origins(value);
+		let mut origins = self.reference_origins(value);
 		let kind = if mutable {
 			SymbolKind::MutableUse
 		} else {
@@ -125,7 +125,7 @@ impl Walker<'_> {
 				// alias, gone when the place changes (`box.value = none`)
 				let ty = declared.unwrap_or_else(|| {
 					place
-						.and_then(|place| w.place_type(place))
+						.and_then(|place| w.alias_place_type(place, value))
 						.filter(|&ty| w.s.types.satisfies(actual, ty))
 						.unwrap_or_else(|| w.s.types.widen(actual))
 				});
@@ -146,6 +146,7 @@ impl Walker<'_> {
 		// declaring the name again: only over an invalidated `use`
 		self.check_declared_again(n, name, symbol);
 		if let Some(place) = place {
+			let place = self.designated_payload(place, &mut origins, declared, value);
 			self.bind_reference(symbol, place, origins, value);
 			if self.body.flow.reachable {
 				// the narrowing of the place, as a fact of the alias
@@ -165,6 +166,38 @@ impl Walker<'_> {
 			}
 		}
 		TypeId::VOID
+	}
+
+	/// Below a narrowed receiver the path can lack the intermediate
+	/// payload step. The final field still has its declared optional type.
+	fn alias_place_type(&self, place: PlaceId, value: NodeId) -> Option<TypeId> {
+		self.place_type(place).or_else(|| {
+			let ty = self.declared_type_of(value);
+			self.has_none(ty).then_some(ty)
+		})
+	}
+
+	/// A non-optional annotation or a reseat to a non-optional type
+	/// designates the present payload, just like a `when … as` binding.
+	fn designated_payload(
+		&mut self,
+		place: PlaceId,
+		origins: &mut [PlaceId],
+		expected: Option<TypeId>,
+		value: NodeId,
+	) -> PlaceId {
+		if expected.is_some_and(|ty| !self.has_none(ty))
+			&& self
+				.alias_place_type(place, value)
+				.is_some_and(|ty| self.has_none(ty))
+		{
+			let actual = self.type_of(value);
+			for origin in origins {
+				*origin = self.places.child(*origin, Step::Payload(actual));
+			}
+			return self.places.child(place, Step::Payload(actual));
+		}
+		place
 	}
 
 	/// Makes `symbol` a valid reference to `place`, the place of the
@@ -1739,11 +1772,12 @@ impl Walker<'_> {
 			let own = self.places.symbol(symbol);
 			self.assign_held(own, n, Assigns::Place);
 		}
-		let origins = self.reference_origins(value);
+		let mut origins = self.reference_origins(value);
 		let place = if is_none {
 			None
 		} else {
 			self.reference_place(value)
+				.map(|place| self.designated_payload(place, &mut origins, expected, value))
 		};
 		self.memo(n, |w| {
 			let text = w.tree.name(name).to_string();

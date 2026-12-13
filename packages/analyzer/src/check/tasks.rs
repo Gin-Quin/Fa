@@ -791,20 +791,26 @@ impl Walker<'_> {
 		self.hold_given_tasks(n, given, &target);
 		// `task.cancel()` (A11): the roots of the places it reaches (`worker`'s)
 		if let View::Access {
-			target: receiver, ..
+			target: receiver,
+			members,
 		}
 		| View::OptionalAccess {
-			target: receiver, ..
+			target: receiver,
+			members,
 		} = self.view(self.strip_groups(callee))
 			&& self.builtin_path(n, callee) == Some("Task#cancel")
 			&& self.root_symbol(receiver).is_some()
 		{
+			// In `pair.first.cancel()` the flattened receiver is `pair`.
+			// Its other tasks can still be using the same values.
+			if members.len() == 1 {
+				self.end_tasks(&self.certain_tasks(receiver));
+			}
 			for place in self.places_of(receiver) {
 				if let Some(root) = self.place_symbol(place) {
 					self.note_cancelled(root);
 				}
 			}
-			self.end_tasks(&self.certain_tasks(receiver));
 		}
 		// Only a parameter its callee owns (`CallInfo::owned`) takes its
 		// argument, stored into it as into a `let` of its type; one that

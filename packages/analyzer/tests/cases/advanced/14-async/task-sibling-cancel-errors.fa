@@ -1,0 +1,13 @@
+type Pair = { first: Task<Integer>, second: Task<Integer> }
+async function count = (values: Array<Integer>): Integer => values.length
+function spawnPair = (values: Array<Integer>): Pair =>
+	Pair { first = start count(values), second = start count(values) }
+
+async function run = (): Integer => {
+	mutable values = [1, 2, 3]
+	let pair = spawnPair(values)
+	pair.first.cancel()
+	values.push(4) -- error: REF013
+	let second = pair.second
+	await second catch _ => -1
+}

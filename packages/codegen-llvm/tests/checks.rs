@@ -2872,6 +2872,7 @@ console.log(items, stable, words, maybe)
 			include_str!("../../../design/reviews/repros/beta-unions/async-awaited.fa"),
 			include_str!("../../../design/reviews/repros/beta-unions/async-nested.fa"),
 			include_str!("../../../design/reviews/repros/beta-unions/async-nested-read.fa"),
+			include_str!("../../../design/reviews/repros/beta-unions/returned-function.fa"),
 		] {
 			let message = full_ir("projected-union-field", source)
 				.expect_err("the task would keep the temporary box")

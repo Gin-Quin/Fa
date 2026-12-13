@@ -1947,10 +1947,10 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			outer = parents[outer];
 		}
 		let escapes = |call| {
-			let ty = self.type_of(call);
-			let result = match self.view(call) {
-				View::Call { .. } => ty,
-				_ => self.signature(ty).map_or(TypeId::NEVER, |sig| sig.ret),
+			let result = match self.signature(self.type_of(call)) {
+				Some(signature) => signature.ret,
+				None if self.analysis.call(call).is_some() => self.type_of(call),
+				None => TypeId::NEVER,
 			};
 			self.tasks.call_modes.contains_key(&call)
 				|| self.types().may_carry_task(self.concrete_type(result))

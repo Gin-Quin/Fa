@@ -2,9 +2,10 @@
 
 `cargo test -p fa --test programs generated_string_differential -- --nocapture`
 runs the regular quick tier. `FA_STRINGS_DIFFERENTIAL_FULL=1` runs the complete
-corpus; **the full tier must pass before any string implementation change lands**.
-Enable LLVM 18 for validation of every engine. `FA_PROGRAMS=semantic-00` selects
-a generated shard. Failed sources and output remain under
+corpus. **The full tier must pass before any string implementation change lands**.
+It requires Bun, LLVM 18 and an unfiltered run of every required shard.
+Unset `FA_PROGRAMS` for the full tier. Use `FA_PROGRAMS=semantic-00` in the
+quick tier to select one generated shard. Failed sources and output remain under
 `target/tmp/strings-differential-PID/`.
 
 Both tiers use three parallel workers, sharing the program harness's bounded

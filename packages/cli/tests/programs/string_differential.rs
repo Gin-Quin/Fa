@@ -58,9 +58,40 @@ fn disagreement(expected: &Expected, outcome: &Outcome) -> Option<String> {
 	None
 }
 
+fn full_requirements(bun: bool, llvm: bool, filtered: bool) -> Result<(), &'static str> {
+	if !bun {
+		return Err("full string differential requires Bun");
+	}
+	if !llvm {
+		return Err("full string differential requires LLVM");
+	}
+	if filtered {
+		return Err("unset FA_PROGRAMS for the full string differential");
+	}
+	Ok(())
+}
+
+#[test]
+fn full_tier_requires_both_engines_and_an_unfiltered_corpus() {
+	assert!(full_requirements(true, true, false).is_ok());
+	assert!(full_requirements(false, true, false).is_err());
+	assert!(full_requirements(true, false, false).is_err());
+	assert!(full_requirements(true, true, true).is_err());
+}
+
 #[test]
 fn generated_string_differential() {
-	let Some(bun) = fa::find_bun() else {
+	let full = std::env::var("FA_STRINGS_DIFFERENTIAL_FULL").is_ok_and(|value| value == "1");
+	let bun = fa::find_bun();
+	if full {
+		full_requirements(
+			bun.is_some(),
+			fa_codegen_llvm::llvm_available(),
+			std::env::var_os("FA_PROGRAMS").is_some_and(|filter| !filter.is_empty()),
+		)
+		.unwrap();
+	}
+	let Some(bun) = bun else {
 		eprintln!("string differential: Bun is required for the independent oracle");
 		return;
 	};
@@ -68,7 +99,6 @@ fn generated_string_differential() {
 		.join(format!("strings-differential-{}", std::process::id()));
 	fs::create_dir_all(&scratch).expect("a scratch directory");
 	let generated = scratch.join("corpus");
-	let full = std::env::var("FA_STRINGS_DIFFERENTIAL_FULL").is_ok_and(|value| value == "1");
 	let mut generator = Command::new("python3");
 	generator
 		.arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/strings-differential/generate.py"))
@@ -103,12 +133,18 @@ fn generated_string_differential() {
 			}
 		}
 	}
-	let queue = Mutex::new(
-		programs
-			.iter()
-			.enumerate()
-			.filter(|(_, path)| selected(path) && required_class(path, include_deferred)),
-	);
+	let shards: Vec<_> = programs
+		.iter()
+		.filter(|path| selected(path) && required_class(path, include_deferred))
+		.collect();
+	if full {
+		assert!(
+			!shards.is_empty(),
+			"full string differential has no required shards"
+		);
+	}
+	let queue = Mutex::new(shards.iter().enumerate());
+	let completed = std::sync::atomic::AtomicUsize::new(0);
 	let failures = Mutex::new(Vec::new());
 	let started = Instant::now();
 	std::thread::scope(|scope| {
@@ -125,19 +161,22 @@ fn generated_string_differential() {
 						found.len()
 					);
 					failures.lock().unwrap().extend(found);
+					completed.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 				}
 			});
 		}
 	});
+	assert_eq!(
+		completed.into_inner(),
+		shards.len(),
+		"incomplete string differential"
+	);
 	let mut failures = failures.into_inner().unwrap();
 	failures.sort();
 	eprintln!(
 		"string differential {} tier: {} shards in {:.2}s, {} disagreements",
 		if full { "full" } else { "quick" },
-		programs
-			.iter()
-			.filter(|path| selected(path) && required_class(path, include_deferred))
-			.count(),
+		shards.len(),
 		started.elapsed().as_secs_f64(),
 		failures.len()
 	);

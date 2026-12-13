@@ -53,6 +53,9 @@ mod string_differential;
 #[path = "../../analyzer/tests/support/fixture_notation.rs"]
 mod fixture_notation;
 
+#[path = "../../analyzer/tests/support/limiter.rs"]
+mod limiter;
+
 #[path = "../../analyzer/tests/support/time_limit.rs"]
 mod time_limit;
 
@@ -74,32 +77,9 @@ const WORKERS: usize = 3;
 /// parallel): their memory adds up.
 const RUNNING_PROGRAMS: usize = 3;
 
-/// The number of programs running, and its change.
-static RUNNING: (Mutex<usize>, Condvar) = (Mutex::new(0), Condvar::new());
-
-/// Runs `f` once fewer than [`RUNNING_PROGRAMS`] others are running.
 fn limited<R>(f: impl FnOnce() -> R) -> R {
-	let (running, changed) = &RUNNING;
-	let mut count = running.lock().unwrap_or_else(|poison| poison.into_inner());
-	while *count >= RUNNING_PROGRAMS {
-		count = changed
-			.wait(count)
-			.unwrap_or_else(|poison| poison.into_inner());
-	}
-	*count += 1;
-	drop(count);
-	struct Permit;
-	impl Drop for Permit {
-		fn drop(&mut self) {
-			*RUNNING
-				.0
-				.lock()
-				.unwrap_or_else(|poison| poison.into_inner()) -= 1;
-			RUNNING.1.notify_one();
-		}
-	}
-	let _permit = Permit;
-	f()
+	static RUNNING: limiter::Limiter = limiter::Limiter::new();
+	RUNNING.run(RUNNING_PROGRAMS, f)
 }
 
 /// A filesystem fixture may write a fixed external path (async-files.fa).

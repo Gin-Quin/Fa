@@ -1249,16 +1249,49 @@ fn wait_for(output: &std::sync::Arc<std::sync::Mutex<String>>, text: &str, secon
 	false
 }
 
+/// Keep the group leader unreaped until its descendants have been stopped
+/// on timeout or unwinding. Never signal a PID already reaped by try_wait.
+struct TestProcess {
+	child: std::process::Child,
+	reaped: bool,
+}
+
+impl TestProcess {
+	fn start(command: &mut Command) -> Self {
+		#[cfg(unix)]
+		{
+			use std::os::unix::process::CommandExt;
+			command.process_group(0);
+		}
+		Self {
+			child: command.spawn().expect("test process starts"),
+			reaped: false,
+		}
+	}
+}
+
+impl Drop for TestProcess {
+	fn drop(&mut self) {
+		if self.reaped {
+			return;
+		}
+		#[cfg(unix)]
+		{
+			// SAFETY: start makes this unreaped child the leader of its own group.
+			unsafe { libc::killpg(self.child.id() as libc::pid_t, libc::SIGKILL) };
+		}
+		let _ = self.child.kill();
+		let _ = self.child.wait();
+	}
+}
+
 /// Starts `fa` with its output collected, ending after `runs` runs.
 fn spawn(
 	scratch: &Scratch,
 	arguments: &[&str],
 	directory: &Path,
 	runs: usize,
-) -> (
-	std::process::Child,
-	std::sync::Arc<std::sync::Mutex<String>>,
-) {
+) -> (TestProcess, std::sync::Arc<std::sync::Mutex<String>>) {
 	spawn_with(scratch, arguments, directory, runs, &[])
 }
 
@@ -1269,19 +1302,17 @@ fn spawn_with(
 	directory: &Path,
 	runs: usize,
 	variables: &[(&str, &str)],
-) -> (
-	std::process::Child,
-	std::sync::Arc<std::sync::Mutex<String>>,
-) {
-	let mut child = scratch
-		.command(arguments, directory)
-		.envs(variables.iter().copied())
-		.env("FA_DEVELOP_RUNS", runs.to_string())
-		.env("FA_WATCH_INTERVAL_MS", "50")
-		.stdout(Stdio::piped())
-		.stderr(Stdio::piped())
-		.spawn()
-		.expect("`fa` starts");
+) -> (TestProcess, std::sync::Arc<std::sync::Mutex<String>>) {
+	let mut process = TestProcess::start(
+		scratch
+			.command(arguments, directory)
+			.envs(variables.iter().copied())
+			.env("FA_DEVELOP_RUNS", runs.to_string())
+			.env("FA_WATCH_INTERVAL_MS", "50")
+			.stdout(Stdio::piped())
+			.stderr(Stdio::piped()),
+	);
+	let child = &mut process.child;
 	let output = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
 	// each stream appends whole lines: a line written in several pieces is
 	// never cut by a line of the other stream
@@ -1304,21 +1335,62 @@ fn spawn_with(
 			}
 		});
 	}
-	(child, output)
+	(process, output)
 }
 
 /// Waits for a child, killing it after a while (scaled by the load).
-fn finish(mut child: std::process::Child, seconds: u64) -> Option<i32> {
+fn finish(mut process: TestProcess, seconds: u64) -> Option<i32> {
 	let limit = time_limit::time_limit(Duration::from_secs(seconds));
 	let start = Instant::now();
 	while start.elapsed() < limit {
-		if let Ok(Some(status)) = child.try_wait() {
+		if let Some(status) = process.child.try_wait().unwrap() {
+			process.reaped = true;
 			return status.code();
 		}
 		std::thread::sleep(Duration::from_millis(50));
 	}
-	let _ = child.kill();
 	None
+}
+
+#[cfg(unix)]
+#[test]
+fn timeout_and_unwinding_close_the_descendants_output() {
+	use std::io::BufRead;
+	use std::sync::mpsc;
+
+	for unwind in [false, true] {
+		let mut process = TestProcess::start(
+			Command::new("sh")
+				.args(["-c", "sleep 30 & echo ready; wait"])
+				.stdout(Stdio::piped()),
+		);
+		let mut output = std::io::BufReader::new(process.child.stdout.take().unwrap());
+		let mut line = String::new();
+		output.read_line(&mut line).unwrap();
+		assert_eq!(line, "ready\n");
+		let (sender, receiver) = mpsc::channel();
+		std::thread::spawn(move || {
+			let mut rest = String::new();
+			let _ = sender.send(output.read_to_string(&mut rest));
+		});
+		if unwind {
+			let result = std::panic::catch_unwind(move || {
+				let _process = process;
+				panic!("failed workspace assertion");
+			});
+			assert!(result.is_err());
+		} else {
+			assert_eq!(finish(process, 0), None);
+		}
+		// The sleeping grandchild inherits stdout. EOF requires both processes to exit.
+		assert_eq!(
+			receiver
+				.recv_timeout(Duration::from_secs(5))
+				.unwrap()
+				.unwrap(),
+			0
+		);
+	}
 }
 
 #[test]
@@ -1481,12 +1553,12 @@ fn develop_serves_the_web_build_and_swaps_its_modules() {
 				.find(|candidate| candidate.is_file())
 		})
 		.unwrap_or_else(|| PathBuf::from(std::env::var("HOME").unwrap()).join(".bun/bin/bun"));
-	let mut browser = Command::new(bun)
-		.arg(client.join("page.mjs"))
-		.stdout(Stdio::piped())
-		.spawn()
-		.unwrap();
-	let mut page_output = browser.stdout.take().unwrap();
+	let mut browser = TestProcess::start(
+		Command::new(bun)
+			.arg(client.join("page.mjs"))
+			.stdout(Stdio::piped()),
+	);
+	let mut page_output = browser.child.stdout.take().unwrap();
 	let seen = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
 	{
 		let seen = std::sync::Arc::clone(&seen);
@@ -1543,7 +1615,7 @@ fn develop_serves_the_web_build_and_swaps_its_modules() {
 		seen.lock().unwrap()
 	);
 	assert!(http_get(port, "/library/greet.js").contains("\"three\""));
-	let _ = browser.wait();
+	let _ = finish(browser, 10);
 	let _ = finish(child, 1);
 }
 

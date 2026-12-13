@@ -1035,3 +1035,9 @@ The [decision register](decisions.md) now records lasting choices and their reas
 ## 2026-12-13 — Refresh the compiler designs and open work
 
 The [queue](todo.md#0-next-in-order) now points to the remaining priorities. The [compiler issues](todo.md#1-trunk-follow-ups) are indexed by topic. The [December archive](archive/2026-12-13/) preserves the previous queue, component designs and parser plan. The [benchmark guide](../benchmarks/README.md) keeps the generated baseline alongside the running instructions and links to the [earlier measurements](../benchmarks/HISTORY.md).
+
+## 2026-12-13 — Check validation coverage and release test resources on failure
+
+The [full string differential](../packages/cli/tests/strings-differential/README.md) checks its prerequisites and completed shards. The [Valgrind sweep](../scripts/valgrind-fixtures.sh) checks each verdict against its manifest and distinguishes compiler refusals from failures. Run [its regression tests](../scripts/tests/valgrind-fixtures.sh) without LLVM or Valgrind.
+
+The CLI and LLVM program suites [release permits on unwind](../packages/analyzer/tests/support/limiter.rs). [Workspace tests](../packages/cli/tests/workspaces.rs) stop Unix process groups on timeout or panic and wait for the direct child.

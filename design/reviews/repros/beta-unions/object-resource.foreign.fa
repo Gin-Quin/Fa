@@ -1,0 +1,5 @@
+type Large = { caption: String, id: Integer, function destroy = (self) => console.log("drop", self.id) }
+type Small = { id: Integer }
+let source: Large | Integer = Large { caption = "abc", id = 3 }
+let target: Small | Integer = source
+if target is Small { console.log(target.id) }

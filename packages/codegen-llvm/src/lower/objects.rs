@@ -424,9 +424,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			let payload = self.unbox(value, Repr::Object(source))?;
 			let projected = self.convert(payload, Repr::Object(target), node.index())?;
 			if lent && self.mark() != mark {
-				return Err(
-					self.unsupported(node.index(), "borrowing a temporary field conversion")
-				);
+				return Err(self.unsupported(node.index(), "lending a converted field"));
 			}
 			if moved {
 				if self.types().is_resource(source) {

@@ -2867,6 +2867,23 @@ console.log(items, stable, words, maybe)
 	}
 
 	#[test]
+	fn a_task_cannot_outlive_a_projected_union_field() {
+		for source in [
+			include_str!("../../../design/reviews/repros/beta-unions/async-awaited.fa"),
+			include_str!("../../../design/reviews/repros/beta-unions/async-nested.fa"),
+			include_str!("../../../design/reviews/repros/beta-unions/async-nested-read.fa"),
+		] {
+			let message = full_ir("projected-union-field", source)
+				.expect_err("the task would keep the temporary box")
+				.to_string();
+			assert!(
+				message.contains("a task borrowing a projected union field"),
+				"{message}"
+			);
+		}
+	}
+
+	#[test]
 	fn a_computed_value_lent_to_a_task_its_callee_may_hand_back_is_refused() {
 		// nobody owns it: the callee can't copy a parameter the task it hands
 		// back reads, and the starter's slot ends first (native-static-arguments);
@@ -3767,7 +3784,7 @@ mod drop_flags {
 		let borrowed =
 			include_str!("../../cli/tests/programs/union-object-projection-resource.foreign.fa");
 		let source = format!(
-			"{borrowed}let assigned: Kept | Integer = source\nconsole.log(observe(assigned))\n"
+			"{borrowed}let another: Kept | Integer = source\nconsole.log(observe(another))\n"
 		);
 		let mut session = Session::new();
 		let file = session.set_source("main.foreign", Arc::from(source));
@@ -3785,7 +3802,7 @@ mod drop_flags {
 			.expect_err("a unique value must have a single owner")
 			.to_string();
 			assert!(
-				message.contains("copying a unique object between unions"),
+				message.contains("error[MEM002]") && message.contains("`source` was moved"),
 				"{message}"
 			);
 		}

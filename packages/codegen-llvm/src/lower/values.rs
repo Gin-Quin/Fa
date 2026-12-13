@@ -1193,6 +1193,12 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					}
 					if to_repr.boxed_union() {
 						item = self.project_union(item, from, field.ty, !moved, at)?;
+						if !moved && item.value != Some(extracted) && self.task_borrows_view(at) {
+							return Err(self.unsupported(
+								node,
+								"a task borrowing a projected union field (store the converted record first)",
+							));
+						}
 					}
 					let converted = if moved {
 						self.owned_as(item, to_repr, Some(at))?

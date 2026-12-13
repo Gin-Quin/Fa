@@ -50,3 +50,13 @@ change(record)
 console.log("absent", record.count)
 -- prints: sibling 42 999
 -- prints: absent -1
+
+async function measure = (box: Label) mutates box.count => {
+	await Task.yield()
+	change(box)
+}
+record.item = item
+mutable prepared: Label = record
+await measure(box = prepared)
+if record.item is Long { console.log("awaited", prepared.count, record.item.first) }
+-- prints: awaited 42 999

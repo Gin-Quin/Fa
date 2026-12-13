@@ -797,9 +797,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			if member == Repr::Union && source != Repr::Union {
 				// The parameter cannot be replaced. Lend its payload in a box
 				// with no second owner of the fields it can change.
-				let ty = if adapter.is_none()
-					&& let Some(ty) = self.union_member(at.index())
-				{
+				let ty = if let (None, Some(ty)) = (adapter, self.union_member(at.index())) {
 					ty
 				} else {
 					self.view_types(call, at, adapter)

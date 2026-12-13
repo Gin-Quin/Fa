@@ -1936,6 +1936,26 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		})
 	}
 
+	/// A nested projected box has no slot in a task's view record.
+	pub(super) fn task_borrows_view(&self, node: NodeId) -> bool {
+		if !self.tasks.asynchronous {
+			return false;
+		}
+		let parents = self.parents();
+		let mut outer = parents[node.index()];
+		// A named argument wraps its value in an assignment.
+		if let Some(fa_parser::Node::Assignment { .. }) = self.tree.nodes.get(outer) {
+			outer = parents[outer];
+		}
+		let escapes = |call| {
+			let ty = self.type_of(call);
+			let result = self.signature(ty).map_or(ty, |sig| sig.ret);
+			self.tasks.call_modes.contains_key(&call)
+				|| self.types().may_carry_task(self.concrete_type(result))
+		};
+		escapes(node) || outer != usize::MAX && escapes(NodeId::new(outer))
+	}
+
 	/// Whether the call `node` is started (its task may outlive the frame).
 	pub(crate) fn is_started_call(&self, node: NodeId) -> bool {
 		self.started_task(node).is_some()

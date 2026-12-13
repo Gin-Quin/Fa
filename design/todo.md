@@ -362,6 +362,11 @@ The following IDs identify earlier task proposals. Verify dated findings against
 
 ### Writable views and variadics
 
+- **Keep nested union boxes alive across suspension.** A native call can borrow a projected union field inside a record synchronously. A started or suspending call, or a call returning a possible task borrower, can outlive that temporary. Native lowering refuses this case until task records can hold nested boxes. Store the converted record in a binding first and give that binding to the call. See `design/reviews/repros/beta-unions/async-awaited.fa`, `design/reviews/repros/beta-unions/async-nested.fa` and `design/reviews/repros/beta-unions/async-nested-read.fa`.
+- **Preserve unique fields moved after flow narrowing.** In `design/reviews/repros/beta-unions/guarded-move.foreign.fa` the native conversion from a narrowed object to a new union destroys the retained resource before its second read and destroys it again at exit. An optional parameter in `design/reviews/repros/beta-unions/guarded.foreign.fa` also destroys the resource on the initial borrow. JavaScript misses the omitted fields' drops.
+- **Terminate ordinary recursive record conversion.** Native compilation overflows its stack when a narrower recursive record retains a resource. See `design/reviews/repros/beta-unions/recursive.foreign.fa`.
+- **Preserve a resource's own destructor on union narrowing.** In `design/reviews/repros/beta-unions/object-resource.foreign.fa`, the member itself has a destructor. Native lowering refuses to move its fields out and JavaScript misses the original destructor. A borrowed view must keep the original owner.
+
 - **Native compilation rejects a writable object view of an error payload.** `change(item)` with a `Failure.Missing` argument and an `Item` parameter that changes its `value` field prints `99` on Bun. Native lowering reports that changing a value through a parameter of a wider type is unsupported. See `design/reviews/repros/alpha-types/structural-change.fa`.
 
 - **A task cancelled after its first `Task.yield()` runs its body to the end on Bun and stops at the yield natively.**

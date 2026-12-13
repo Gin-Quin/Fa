@@ -332,10 +332,13 @@ union checks presence before reading the tag and passes through `none`.
 When all retained field types agree, a borrowing call can use a stack box.
 A moved data record transfers those fields, destroys omitted fields in drop
 order and releases only the old box. A resource itself stays whole for
-`destroy`. JavaScript selects the same alternative and drops omitted fields
-before returning the retained fields. Apply the same selection to union
-fields of projected objects. A borrowed field keeps its original owner
-through the call, including when a sibling field changes.
+`destroy`. Both engines project retained fields in shape order before
+dropping omitted fields. Apply the same selection to union fields of
+projected objects. A borrowed field keeps its original owner through the
+call, including when a sibling field changes. Native task records hold a
+projected argument box but lack storage for a projected box nested inside
+a record. Store the converted record first when lending it across suspension
+or to a call that may return a borrowing task.
 Otherwise a tag names a representation class and survives the conversion: a literal, a ranged integer and a `Fields` are
 tagged as their base, an enumeration's member or subset as the enumeration
 (`tag_type`). `is` compares the tag, then, for an item narrower than its class

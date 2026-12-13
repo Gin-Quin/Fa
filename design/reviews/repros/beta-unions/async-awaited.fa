@@ -1,0 +1,11 @@
+type Short = { value: Integer }
+type Long = { first: Integer, value: Integer }
+type Small = { item: Short | Integer, count: Integer }
+type Big = { item: Long | Integer, count: Integer }
+async function later = (box: Small) mutates box.count => {
+    await Task.yield()
+    if box.item is Short { box.count = box.item.value }
+}
+mutable original = Big { item = Long { first = 999, value = 42 }, count = 0 }
+await later(box = original)
+if original.item is Long { console.log(original.item.first, original.count) }

@@ -718,7 +718,7 @@ impl Walker<'_> {
 	/// A read in the expression `value` of a `mutable` local declared outside
 	/// it, or of a `mutates` parameter, whose type is unique (the observer
 	/// would refer to it).
-	fn unique_mutable_local(&self, value: NodeId) -> Option<(NodeId, SymbolId)> {
+	fn unique_mutable_local(&mut self, value: NodeId) -> Option<(NodeId, SymbolId)> {
 		let span = self.span(value);
 		let mut pending = vec![value];
 		while let Some(n) = pending.pop() {
@@ -729,9 +729,23 @@ impl Walker<'_> {
 					&& self.a.symbols.scope(data.scope).kind != ScopeKind::Module;
 				if (local || copies::is_mutated_param(&self.a, &self.s.types, symbol))
 					&& (declared.end <= span.start || declared.start >= span.end)
-					&& self.s.types.is_unique(data.ty)
 				{
-					return Some((n, symbol));
+					let ty = data.ty;
+					if self.s.types.is_unique(ty) {
+						return Some((n, symbol));
+					}
+					// A generic snapshot needs the same copy condition as
+					// other stores. A state field keeps the object borrowed.
+					if self.s.types.flags(ty).contains(TypeFlags::HAS_PARAM)
+						&& !self.a.reactive_reads.iter().any(|(&read, place)| {
+							let at = self.span(read);
+							at.start >= span.start
+								&& at.end <= span.end
+								&& matches!(place.root, ReactiveRoot::Field { access, .. }
+									if self.root_symbol(access) == Some(symbol))
+						}) {
+						self.note_generic_copy(n, ty);
+					}
 				}
 			}
 			self.tree.nodes[n.index()].for_each_child(|child| pending.push(NodeId::new(child)));

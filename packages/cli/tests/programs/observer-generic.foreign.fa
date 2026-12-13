@@ -1,0 +1,37 @@
+type Handle = {
+	value: Integer
+	function destroy = (self) => {}
+}
+
+function observe = <Item>(value: Array<Item>): Integer mutates value => {
+	derived size = value.length
+	value.clear()
+	size
+}
+
+function local = <Item>(make: () => Item): Integer => {
+	mutable values: Array<Item> = [make()]
+	derived size = values.length
+	values.clear()
+	size
+}
+
+function read = <Item>(value: Array<Item>): Integer => {
+	derived size = value.length
+	size
+}
+
+type Box<Item> = { state count: Integer, items: Array<Item> }
+function field = <Item>(value: Box<Item>): Integer mutates value => {
+	derived size = value.count
+	value.count += 1
+	size
+}
+
+export function = () => {
+	mutable integers = [1]
+	let handles = [Handle { value = 2 }]
+	mutable box = Box<Handle> { count = 1, items = [Handle { value = 2 }] }
+	console.log(observe(integers), local(() => 1), read(handles), field(box))
+}
+-- prints: 1 1 1 2

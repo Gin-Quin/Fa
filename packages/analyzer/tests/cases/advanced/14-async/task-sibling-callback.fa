@@ -1,0 +1,13 @@
+function run = () => {
+	mutable values = [10]
+	use value = values[0]
+	let owned = value
+	function read = (): Integer => owned
+	start do {
+		let results = [1].map((item) => item + read() + value)
+		console.log(results)
+	}
+	values.clear()
+}
+run()
+-- prints: [21]

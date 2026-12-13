@@ -327,7 +327,7 @@ impl Walker<'_> {
 		// what it captures from around the function it is in is captured by
 		// that function too, as a lambda's (`check_lambda`)
 		let captures = (self.a.functions.get(&lambda)).map(|info| info.captures.clone());
-		self.capture_in_enclosing_function(&captures.unwrap_or_default());
+		self.capture_in_enclosing_function(lambda, &captures.unwrap_or_default());
 		self.record_capture_origins(lambda);
 		ty
 	}
@@ -563,7 +563,7 @@ impl Walker<'_> {
 		let captures = (self.a.functions.get(&n))
 			.map(|info| info.captures.clone())
 			.unwrap_or_default();
-		self.capture_in_enclosing_function(&captures);
+		self.capture_in_enclosing_function(n, &captures);
 		for &symbol in &captures {
 			self.watch_reads_outer_reference(n, symbol);
 		}

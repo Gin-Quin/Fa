@@ -5,6 +5,7 @@
 Keep each issue with its expected behavior and reproduction. The queue sets priority. Record completed work in the [journal](journal.md) and lasting choices in [decisions.md](decisions.md). Earlier investigations and branch names are in the [December snapshot](archive/2026-12-13/todo.md).
 
 ## 0. Next, in order
+The current batch covers the five priorities below and the [watch that cancels its own task](#reactive-reads-and-subscriptions).
 
 1. Decide how to handle [detached tasks started during module destruction](#references-held-across-operations) and keep their inputs alive.
 2. Keep [JavaScript module resources](#references-held-across-operations) alive until detached work ends.

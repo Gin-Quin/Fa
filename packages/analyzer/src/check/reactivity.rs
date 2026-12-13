@@ -686,7 +686,9 @@ impl Walker<'_> {
 					),
 				);
 				self.report(diagnostic);
-			} else if let Some((node, local)) = self.unique_mutable_local(declaration, value) {
+			} else if let Some((node, local)) =
+				self.unique_mutable_local(declaration, value, &effects.reads)
+			{
 				let (line, name) = (self.line_of(node), self.symbol_name(local));
 				let what = if self.a.symbols.symbol(local).kind == SymbolKind::Mutable {
 					format!(
@@ -707,8 +709,9 @@ impl Walker<'_> {
 				.reads
 				.iter()
 				.filter_map(|path| match path.root {
-					SRoot::Symbol(read) | SRoot::Param(read) => Some(read),
-					SRoot::Temp => None,
+					SRoot::Symbol(read) if self.path_is_reactive(path) => Some(read),
+					SRoot::Param(read) => Some(read),
+					SRoot::Symbol(_) | SRoot::Temp => None,
 				})
 				.collect();
 			pass.edges_push(symbol, declaration, reads);
@@ -722,6 +725,7 @@ impl Walker<'_> {
 		&mut self,
 		declaration: NodeId,
 		value: NodeId,
+		reads: &[SPath],
 	) -> Option<(NodeId, SymbolId)> {
 		let span = self.span(value);
 		let mutable = |walker: &Self, symbol| {
@@ -734,19 +738,19 @@ impl Walker<'_> {
 		};
 		// Local calls borrow their captures but must meet the same
 		// copyability condition as a direct read of an ordinary local.
-		let calls = self
-			.called_captures
-			.get(&declaration)
-			.cloned()
-			.unwrap_or_default();
-		for (symbol, through) in calls {
-			if mutable(self, symbol) {
-				let ty = self.a.symbols.symbol(symbol).ty;
-				let at = self.a.symbols.symbol(through).decl_node;
-				if self.s.types.is_unique(ty) {
-					return Some((at, symbol));
-				}
-				self.note_generic_copy(at, ty);
+		for &(symbol, through) in self.called_captures.get(&declaration).into_iter().flatten() {
+			if mutable(self, symbol) && self.s.types.is_unique(self.a.symbols.symbol(symbol).ty) {
+				return Some((self.a.symbols.symbol(through).decl_node, symbol));
+			}
+		}
+		// The callee's read paths distinguish its ordinary reads from
+		// state fields of the same captured object.
+		for path in reads {
+			if let SRoot::Symbol(symbol) = path.root
+				&& !self.path_is_reactive(path)
+				&& mutable(self, symbol)
+			{
+				self.note_generic_copy(value, self.a.symbols.symbol(symbol).ty);
 			}
 		}
 		let mut pending = vec![(value, false)];
@@ -892,6 +896,22 @@ impl Walker<'_> {
 		}
 	}
 
+	/// Keep ordinary reads of generic mutable captures too, for the
+	/// copyability condition of a derived value calling the function.
+	fn summarize_read(&self, path: &SPath) -> bool {
+		if let SRoot::Symbol(symbol) = path.root {
+			let data = self.a.symbols.symbol(symbol);
+			if !data.ty.is_unset()
+				&& self.s.types.flags(data.ty).contains(TypeFlags::HAS_PARAM)
+				&& (data.kind == SymbolKind::Mutable
+					|| copies::is_mutated_param(&self.a, &self.s.types, symbol))
+			{
+				return true;
+			}
+		}
+		self.path_is_reactive(path) || matches!(path.root, SRoot::Param(_))
+	}
+
 	/// Whether a static path designates a reactive place (or a derived value).
 	fn path_is_reactive(&self, path: &SPath) -> bool {
 		let root = match path.root {
@@ -1034,7 +1054,7 @@ fn paths_overlap(a: &SPath, b: &SPath) -> bool {
 /// What a code may do, for reactivity.
 #[derive(Clone, Debug, Default)]
 struct Effects {
-	/// The paths it may read (reactive ones, parameters, derived values).
+	/// The paths it may read (reactive, parameters, generic mutable captures).
 	reads: Vec<SPath>,
 	/// The paths it may write, with the write.
 	writes: Vec<(SPath, NodeId)>,
@@ -1293,7 +1313,7 @@ impl Pass {
 				_ => {}
 			}
 		}
-		if w.path_is_reactive(&chain.path) || matches!(chain.path.root, SRoot::Param(_)) {
+		if w.summarize_read(&chain.path) {
 			effects.read(chain.path.clone());
 		}
 		// a reference to an element: what made it read it already
@@ -2049,7 +2069,7 @@ fn param_effects(
 		_ => None,
 	};
 	for path in callee.reads.iter().filter_map(below) {
-		if w.path_is_reactive(&path) || matches!(path.root, SRoot::Param(_)) {
+		if w.summarize_read(&path) {
 			effects.read(path);
 		}
 	}

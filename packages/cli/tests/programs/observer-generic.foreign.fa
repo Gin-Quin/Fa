@@ -23,9 +23,11 @@ function read = <Item>(value: Array<Item>): Integer => {
 
 type Box<Item> = { state count: Integer, items: Array<Item> }
 function field = <Item>(value: Box<Item>): Integer mutates value => {
+	function current = (): Integer => value.count
 	derived size = value.count
+	derived through = current()
 	value.count += 1
-	size
+	size + through
 }
 
 function indirect = <Item>(value: Array<Item>): Integer mutates value => {
@@ -42,4 +44,4 @@ export function = () => {
 	mutable box = Box<Handle> { count = 1, items = [Handle { value = 2 }] }
 	console.log(observe(integers), local(() => 1), read(handles), field(box), indirect(others))
 }
--- prints: 1 1 1 2 0
+-- prints: 1 1 1 4 0

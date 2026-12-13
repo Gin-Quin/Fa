@@ -1250,10 +1250,15 @@ impl Walker<'_> {
 	/// (`coercions[n]` = the target type). A parameter is a view and copies
 	/// nothing ([`Walker::view_sink`]). Flow part of a sink that succeeded.
 	pub(super) fn record_narrowing_copy(&mut self, n: NodeId, actual: TypeId, target: TypeId) {
-		if self.view_sink || !self.narrows(actual, target, 0) {
-			return;
+		// An object view hides the error tag even when the fields match.
+		if matches!(self.s.types.kind(actual), TypeKind::Member(..))
+			&& let member = self.a.union_member(n).unwrap_or(target)
+			&& self.s.types.object_and_error(actual, member)
+		{
+			self.a.coercions.insert(n, member);
+		} else if !self.view_sink && self.narrows(actual, target, 0) {
+			self.a.coercions.insert(n, target);
 		}
-		self.a.coercions.insert(n, target);
 	}
 
 	/// Whether a copy from `actual` to `target` must drop or convert fields.

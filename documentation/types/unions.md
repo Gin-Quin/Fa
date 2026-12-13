@@ -299,7 +299,11 @@ See [errors](/values/errors).
 An `Errors` member keeps its tag beside an ordinary object. The analyzer uses
 `TypeStore::object_and_error` when normalizing unions, checking whether members
 are distinguishable, narrowing values and checking `when` coverage. The payload
-can still satisfy an object parameter.
+can still satisfy an object parameter. Passing or storing an error as that
+ordinary object projects its fields (`Analysis::coercion`). If the projected
+value later enters the union, it enters as the object. JavaScript forwards
+field access through a borrowed view and compile-time evaluation reads the
+member data.
 
 ## Common anonymous-union fields
 

@@ -654,22 +654,6 @@ impl Walker<'_> {
 		let declared_return = signature
 			.returns
 			.map(|returns| self.check_reference_type_expr(returns));
-		// errors are thrown, never returned (errors.md, `E-ERR-7`)
-		if let (Some(returns), Some(ty)) = (signature.returns, declared_return)
-			&& let Some(error) = self.error_member(ty)
-			&& self.reported_once.insert((returns, "E-ERR-7"))
-		{
-			let error = self.s.types.display(error);
-			let shown = self.s.types.display(ty);
-			let diagnostic = self.diagnostic(
-				&crate::diagnostics::codes::values::E_ERR_7,
-				returns,
-				format!(
-					"errors are never part of the return type: remove `{error}` from `{shown}`, and declare `throws {error}`"
-				),
-			);
-			self.report(diagnostic);
-		}
 		// a return type with parameters still being inferred is inferred from the body
 		let expected_return = expected
 			.map(|sig| sig.ret)
@@ -985,6 +969,22 @@ impl Walker<'_> {
 					w.s.types.widen(ty)
 				}
 			};
+			// errors are thrown, never returned (errors.md, `E-ERR-7`)
+			let returns = signature.returns.unwrap_or(body);
+			if let Some(error) = w.error_member(ret)
+				&& w.reported_once.insert((returns, "E-ERR-7"))
+			{
+				let error = w.s.types.display(error);
+				let shown = w.s.types.display(ret);
+				let diagnostic = w.diagnostic(
+					&crate::diagnostics::codes::values::E_ERR_7,
+					returns,
+					format!(
+						"errors are never part of the return type: remove `{error}` from `{shown}`, and declare `throws {error}`"
+					),
+				);
+				w.report(diagnostic);
+			}
 			w.check_stored_iterator_type(signature.returns.unwrap_or(lambda), ret, "returned");
 			if incomplete || owner.is_async && reference.is_some() {
 				TypeId::UNKNOWN

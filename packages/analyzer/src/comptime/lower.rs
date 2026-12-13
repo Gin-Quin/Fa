@@ -825,8 +825,19 @@ impl<'a> Lowerer<'a> {
 	}
 
 	/// Lowers an expression or a statement (its children are added to `nodes`).
-	#[expect(deprecated, reason = "raw: 3")]
 	fn expr(&mut self, n: NodeId) -> Expr {
+		let value = self.expr_raw(n);
+		if let Some(target) = self.a.coercion(n)
+			&& self.types().object_and_error(self.a.type_of(n), target)
+		{
+			Expr::MemberData(self.push(value))
+		} else {
+			value
+		}
+	}
+
+	#[expect(deprecated, reason = "raw: 3")]
+	fn expr_raw(&mut self, n: NodeId) -> Expr {
 		if let Some(&(_, slot)) = self.chain_values.iter().rev().find(|&&(node, _)| node == n) {
 			return Expr::Local(slot);
 		}

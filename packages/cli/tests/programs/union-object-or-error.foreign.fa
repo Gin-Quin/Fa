@@ -12,11 +12,13 @@ async function make = (n: Integer): Resource throws Oops => {
 	Resource { value = n }
 }
 type Item = { value: Integer }
+type Other = Errors { Lost = { value: Integer } }
 type Failure = Errors { Missing = { value: Integer } }
 function identify = (item: Item | Failure) => when item is {
 	Item => "kept {item.value}"
 	Failure => "missing {item.value}"
 }
+function forward = (item: Item) => identify(item)
 function inspect = (item: Failure | Item) => {
 	console.log(item is Item, item is Failure, identify(item))
 }
@@ -25,6 +27,10 @@ function run = () => {
 	let missing: Failure | Item = Failure.Missing { value = 6 }
 	inspect(held)
 	inspect(missing)
+	let plain: Item = Failure.Missing { value = 7 }
+	console.log(identify(plain), forward(Failure.Missing { value = 8 }))
+	console.log(identify(Other.Lost { value = 11 }), @identify(Other.Lost { value = 12 }))
+	console.log(@identify(Failure.Missing { value = 9 }), @forward(Failure.Missing { value = 10 }))
 }
 run()
 function describe = (outcome: Resource | Oops) => when outcome is {
@@ -45,6 +51,9 @@ for line in described {
 console.log("end")
 -- prints: true false kept 5
 -- prints: false true missing 6
+-- prints: kept 7 kept 8
+-- prints: kept 11 kept 12
+-- prints: missing 9 kept 10
 -- prints: true false resource 4
 -- prints: false true failure Oops.Bad { code = -3 }
 -- prints: false true failure Oops.Empty

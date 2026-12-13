@@ -366,6 +366,8 @@ The following IDs identify earlier task proposals. Verify dated findings against
 
 ### Writable views and variadics
 
+- **Native compilation rejects a writable object view of an error payload.** `change(item)` with a `Failure.Missing` argument and an `Item` parameter that changes its `value` field prints `99` on Bun. Native lowering reports that changing a value through a parameter of a wider type is unsupported. See `design/reviews/repros/alpha-types/structural-change.fa`.
+
 - **A task cancelled after its first `Task.yield()` runs its body to the end on Bun and stops at the yield natively.**
   `let task = start bump(lists)`, `await Task.yield()`, `task.cancel()`, `await task catch _error => -1`, with `bump` changing `item.text`, yielding, then changing `item.other`: Bun prints `cancelled later -1 2 3` (the body ran on, the `await` still reports the cancellation), native, wasm and native-freestanding `-1 2 0`, as on the base. Which one the cancellation page means is to settle (Bun's looks wrong: a cancelled task should not keep changing the starter's place). Program: `design/reviews/repros/native-started-union-argument/review-1/d-cancel-plain.fa`.
 - **A value holding a function that the callee never runs is unknown code (false refusals; unknown-code-is-everything, 2026-12-10).**

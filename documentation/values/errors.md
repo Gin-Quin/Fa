@@ -136,7 +136,7 @@ function saveScore = (score: Integer) throws StorageError => {
 }
 ```
 
-Errors are never part of the return type: a function does not return `Integer | ApiError`, it returns `Integer` and `throws ApiError`.
+Errors are never part of a written or inferred return type: a function does not return `Integer | ApiError`, it returns `Integer` and `throws ApiError`.
 
 A defined function must declare exactly the errors that can escape its body. Declaring an error that the body never propagates is an error, including when a `catch` handles every occurrence of that error. Throwing it again from the handler makes it part of the function's signature. This rule also applies to functions with single-expression bodies and explicitly typed declarations.
 

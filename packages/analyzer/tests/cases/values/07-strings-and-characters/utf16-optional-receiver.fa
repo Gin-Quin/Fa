@@ -1,0 +1,14 @@
+function chained = (text: String?, index: Integer): Integer throws IndexError => {
+	(try text?.codeUnitAt(index)) ?? 0
+}
+function proven = (text: String?, index: Integer): Integer => {
+	if text is not none and index >= 0 and index < text.length {
+		return text.codeUnitAt(index) -- no-check
+	}
+	0
+}
+console.log(try chained("ab", 1), proven("ab", 1), proven("ab", 9)) -- prints: 98 98 0
+console.log(chained("ab", 9) catch _ => 7) -- prints: 7
+console.log(try chained("ab", -1), try chained(none, 9)) -- prints: 98 0
+console.log(chained("ab", -3) catch _ => 7) -- prints: 7
+console.log(chained("ab", 4000000000) catch _ => 7) -- prints: 7

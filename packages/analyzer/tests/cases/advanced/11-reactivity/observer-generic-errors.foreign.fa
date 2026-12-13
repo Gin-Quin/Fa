@@ -19,6 +19,6 @@ function local = <Item>(make: () => Item): Integer => {
 
 export function = () => {
 	mutable handles = [Handle { value = 1 }]
-	console.log(observe(handles)) -- error: MEM003
+	console.log(observe(handles))                  -- error: MEM003
 	console.log(local(() => Handle { value = 2 })) -- error: MEM003
 }

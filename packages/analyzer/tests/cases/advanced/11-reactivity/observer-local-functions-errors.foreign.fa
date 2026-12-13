@@ -8,7 +8,7 @@ export function = () => {
 	mutable resource = Resource { value = 1 }
 	function read = (): Integer => resource.value
 	function indirect = (): Integer => read()
-	derived total = read() + step -- error: REA002
+	derived total = read() + step       -- error: REA002
 	derived another = indirect() + step -- error: REA002
 	resource = Resource { value = 10 }
 	step = 1

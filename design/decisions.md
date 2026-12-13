@@ -64,6 +64,12 @@ Fable, 2026-12-11. Callback arguments, 2026-12-12.
 
 A common field or method is available without narrowing when every alternative supports it. A common method dispatches to the actual alternative and exposes the union of possible results and effects. See [structural typing](../documentation/advanced/structural-typing.md).
 
+### Allow an object beside an error type
+
+Owner, 2026-12-13.
+
+An error carries its own identity, so an ordinary object and an `Errors` value can be [distinguished](../documentation/types/unions.md#members-must-be-distinguishable) even when their fields overlap. Allow the same union in an annotation that [`Task.settled`](../documentation/advanced/concurrency.md#awaiting-several-tasks) produces. Otherwise extracting an inferred callback into a named function can make a valid program impossible to type.
+
 ### Field enumeration follows the static written type
 
 Lead, 2026-11-16. Fable, 2026-12-11.
@@ -281,6 +287,8 @@ Owner, 2026-11-30 and 2026-12-10.
 Fable, 2026-12-10.
 
 Run a new block immediately and include its initial effects in the declaring function. Later writes mark readers pending. Run pending blocks before an actual wait and at the end of entry code, a task or a test, including an error exit. Moving statements into a function must preserve the batch. An awaited call that returns without waiting introduces no extra flush. Disposing a pending block removes it. See [when watch blocks run](../documentation/advanced/reactivity.md#when-watch-blocks-run).
+
+Owner, 2026-12-13. Keep observation of pending effects asynchronous. Code that needs to see them midway through a turn can use `await Task.yield()`, including in tests. A synchronous `flush()` would let an ordinary call run observers halfway through its caller's batch.
 
 ### A reactive source belongs to the place it observes
 

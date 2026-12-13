@@ -7,10 +7,10 @@ Keep each issue with its expected behavior and reproduction. The queue sets prio
 ## 0. Next, in order
 
 1. Measure the [cost of a separate runtime object](#4-performance) at `-O0` (P2).
-2. Decide whether `TY040` should accept the [object and error union](#unions-and-patterns) that `Task.settled` constructs.
+2. Implement the [decision](decisions.md#allow-an-object-beside-an-error-type) to accept the [object and error union](#unions-and-patterns) that `Task.settled` constructs.
 3. Clean up the process groups left by [development server tests](#test-harness-and-performance). Address quadratic reruns and destruction of [observers sharing a source](#reactive-reads-and-subscriptions).
 
-**Owner input pending.** Q1b concerns a synchronous `flush()`. The architect recommends deferring it. D7 depends on the drive choice for the benches' `target/` (§5). Other performance work waits for the owner.
+**Current scope (owner, 2026-12-13).** Prioritize correctness, robustness and developer productivity. Measure changes to the development loop. Defer unrelated optimizations. Keep diagnostic information in [development and test builds](#5-fa-check-and-the-three-project-shapes).
 
 **Before the first public alpha** — [Compiler distribution](#compiler-distribution).
 
@@ -200,7 +200,7 @@ The following IDs identify earlier task proposals. Verify dated findings against
 - **Natively, an optional field read through a union of objects is refused.**
   `A { value: Integer? }`, `B { value: String }` read as `item.value` (`Integer | None | String`): "storing this value in a union is not supported by the native backend yet" (`union_fields.rs`: the field is boxed as one member; an optional needs `none` as `None`, else its inner value as the inner type). Program: `design/reviews/repros/native-union-one-path-3b/field-optional.fa`.
 - **`TY040` refuses a union of an object type and an error type that both engines tell apart.**
-  `Task.settled` gives `Array<Point | Oops>` and every engine tells its members apart (JavaScript by the error's identity symbol since js-settled-when-arms), but `function describe = (value: Point | Oops)` is `TY040` (`distinguishable`, `types/union.rs`: an object and a tagged member are never told apart), so an outcome can't be handed to a function taking its type, only to a lambda that infers it. A language question for the orchestrator: allow an object beside an `Errors` type (both engines already test it), or say why the built-in may build a union the user can't write.
+  `Task.settled` gives `Array<Point | Oops>`, but `function describe = (value: Point | Oops)` is refused. Apply the [object and error decision](decisions.md#allow-an-object-beside-an-error-type) in `distinguishable` and extend the [inferred outcome test](../packages/cli/tests/programs/union-object-or-error.foreign.fa) to written types. Cover overlapping fields, both member orders, narrowing and destruction. Keep rejecting indistinguishable object pairs.
 
 ### Returned tasks and cancellation
 
@@ -878,7 +878,7 @@ types and must not be replaced by fact-name equality.
 
 ## 4. Performance
 
-- **P2 — Runtime as a separate object at -O0 (cleanup audit 2026-12-11d).** Measure compile/link time and peak memory before changing runtime emission; keep the O0/O3 correctness and leak-check gates. This is the pending performance task of the last stop record, not the completed lazy-runtime-bitcode work (D6).
+- **P2 — Runtime as a separate object at -O0 (cleanup audit 2026-12-11d).** Measure cache hits, compile/link time, writes and peak memory by target and optimization level after a runtime edit. The [LLVM suite](../packages/codegen-llvm/tests/programs.rs) defaults to O3, so estimate the O0 gain separately. Keep the O0/O3 correctness and leak-check gates.
 
 - **`fa check` is super-linear in the resource locals a function moves, and Bun refuses thousands of nested `try` (pre-existing; measured by js-resource-locals-linear, 2026-12-11).**
   js-resource-locals-linear made the JavaScript generator linear in a function's resource locals (debug build: 1,500, 3,000, 6,000 locals given to a borrowing call: `fa build --target=bun --minify=false` 0.21, 0.41, 0.82 s, base 0.58, 1.20 s and a stack overflow at 5,000). Two parts remain. **The analyzer**: with each local also pushed into an array (moved), `fa check` alone takes 1.23 s at 3,000 and 3.60 s at 6,000 (2.9 times per doubling), the generator then adds 0.1 s. **Bun**: each resource local nests the rest of its block in a `try` (`scoped_watch_statement`, `codegen-js/src/generate/reactivity.rs`); at 4,000 nested `try` blocks the program stops with "stop: stack overflow" at run time (on the base too), and from about 5,000 Bun's minifier fails to parse the file ("Maximum call stack size exceeded", `fa build` exits 1; `--minify=false` writes it, and Bun then fails to load it). Natively the same function is one frame. A flat form on JavaScript (one `try` per block, the drops in reverse order of the locals declared so far, a counter of the locals declared) would lift both, but changes the generated code of every block that owns a resource. Generator: `design/reviews/repros/cleanup-2026-12-11b/resource-locals.py <count> resource|moved|plain`.
@@ -940,7 +940,7 @@ Use the [recorded baseline](../benchmarks/README.md#trunk-baseline--2026-11-16) 
 
 ## 5. fa check and the three project shapes
 
-- **D7 — Test executables without debug information.** Deferred pending the owner's drive choice for the benches' `target/`; see the orchestrator's stop record.
+- **D7 — Keep file and line information in backtraces** (owner, 2026-12-13). Compare `split-debuginfo = "unpacked"` with the current `line-tables-only` baseline on a representative rebuild. Check total writes, elapsed time and backtrace locations in both dev and test builds before changing defaults.
 
 - **Diagnostics audit of 2026-11-17**
   ([`reviews/diagnostics-2026-11-17.md`](reviews/diagnostics-2026-11-17.md): 434 codes read, 249 programs with one mistake each run through `fa check`; the programs and their outputs are outside the repository, in `/home/castor/fa-lead/reports/repros/diagnostics/`). 64 programs give a cascade, 6 wrong programs are accepted, more than 40 get advice that doesn't fix the program. One small task per group; the style rules are decided ([diagnostic style](decisions.md#diagnostics-give-one-actionable-fix-per-mistake)):

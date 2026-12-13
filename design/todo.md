@@ -6,11 +6,15 @@ Keep each issue with its expected behavior and reproduction. The queue sets prio
 
 ## 0. Next, in order
 
-1. Preserve [conditional providers](#detached-calls-and-argument-lifetime) until the end of the block, including arrays of resources.
-2. Keep [unique fields moved after flow narrowing](#writable-views-and-variadics) alive until their last use.
-3. Retain [conditional arguments borrowed by returned tasks](#writable-views-and-variadics).
-4. Preserve [a resource’s own destructor on union narrowing](#writable-views-and-variadics).
-5. Terminate [recursive record conversions](#writable-views-and-variadics) on LLVM.
+The current alpha work covers memory safety, ownership, references, concurrency, cancellation and reactivity. Recheck dated reports against the current compiler. Track new blockers found during review alongside existing failures.
+
+**In progress** — [conditional providers](#detached-calls-and-argument-lifetime), [moves and destructors after narrowing](#writable-views-and-variadics), [derived bindings and changes to captured arguments](#flow-checks-and-effect-paths).
+
+1. Retain [conditional arguments borrowed by returned tasks](#writable-views-and-variadics).
+2. Handle [cancelled tasks in joins](#returned-tasks-and-cancellation) and preserve sibling task borrows.
+3. Repair [references into task holders](#ownership-explicit-copies-set-and-with) on LLVM.
+4. Terminate [recursive record conversions](#writable-views-and-variadics) on LLVM.
+5. Check [optional field aliases and callback effects](#flow-checks-and-effect-paths).
 
 **Current scope (owner, 2026-12-13).** Prioritize correctness, robustness and developer productivity. Measure changes to the development loop. Defer unrelated optimizations. Keep diagnostic information in [development and test builds](#5-fa-check-and-the-three-project-shapes).
 

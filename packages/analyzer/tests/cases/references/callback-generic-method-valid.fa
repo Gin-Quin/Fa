@@ -3,6 +3,7 @@ type Named = { text: Array<Integer>, other: Array<Integer>, name: String }
 mutable named = Named { text = [1], other = [2], name = "named" }
 mutable other = Named { text = [4], other = [5], name = "other" }
 type Tool = {
+	function unused = (self) => { console.log(named.text.length) }
 	function report = (self) => {
 		console.log(other.text.length)
 	}

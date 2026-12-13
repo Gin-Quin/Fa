@@ -27,13 +27,10 @@ impl Walker<'_> {
 	/// methods required by their own generic owners.
 	pub(super) fn selected_methods(&self, node: NodeId) -> Vec<DeclKey> {
 		let mut selected = Vec::new();
-		let mut pending: Vec<_> = self
-			.a
-			.instantiated_methods
-			.get(&node)
-			.into_iter()
-			.flatten()
-			.collect();
+		let Some(methods) = self.a.instantiated_methods.get(&node) else {
+			return selected;
+		};
+		let mut pending: Vec<_> = methods.iter().collect();
 		while let Some(method) = pending.pop() {
 			selected.push(method.function);
 			pending.extend(method.methods.iter());

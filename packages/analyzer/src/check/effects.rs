@@ -2605,7 +2605,7 @@ impl Walker<'_> {
 		}
 		// what the callee uses besides its arguments, once a function given
 		// to it changes something
-		let mut callee_uses: Option<(Vec<PlaceId>, Option<NodeId>)> = None;
+		let mut callee_uses: Option<(Vec<PlaceId>, Vec<NodeId>)> = None;
 		let runs_given = self.runs_given(kind, callee_node, receiver);
 		for &argument in &used {
 			let mut lambda = self.strip_groups(argument);
@@ -2675,7 +2675,7 @@ impl Walker<'_> {
 				let (uses, open) = match &callee_uses {
 					Some(uses) => uses.clone(),
 					None => {
-						let uses = self.callee_uses(kind, callee_node, changed);
+						let uses = self.callee_uses(n, kind, callee_node, changed);
 						callee_uses = Some(uses.clone());
 						uses
 					}
@@ -2711,8 +2711,8 @@ impl Walker<'_> {
 					return;
 				}
 				// the module-level values of a callee in this recursion group
-				if let Some(declaration) = open {
-					let site = ModuleValuesSite::Changes(function, changes.clone());
+				for declaration in open {
+					let site = ModuleValuesSite::Changes(function.clone(), changes.clone());
 					self.defer_module_values_check(n, callee, declaration, site);
 				}
 			}
@@ -2831,18 +2831,14 @@ impl Walker<'_> {
 		let Some(changed) = self.changed_arguments(changed, arguments) else {
 			return;
 		};
-		// The method implementations supplied to a constrained generic
-		// call are known code, like the callee itself.
-		let mut methods = Vec::new();
-		if given.is_none() && !self.a.instantiated_methods.is_empty() {
-			let site = self.a.generic_application_site(&self.tree, n);
-			let selected = self.method_resolutions(site);
-			let (external, local) = self.module_uses_of(selected);
-			methods = local;
-			if let Some(diagnostic) = self.read_aliasing(n, callee, &changed, &external, given) {
-				self.report_flow(diagnostic);
-				return;
-			}
+		// A generic call receives known methods, alongside its arguments.
+		let (external, methods) = match given {
+			None if !self.a.instantiated_methods.is_empty() => self.method_uses(n),
+			_ => Default::default(),
+		};
+		if let Some(diagnostic) = self.read_aliasing(n, callee, &changed, &external, given) {
+			self.report_flow(diagnostic);
+			return;
 		}
 		for declaration in std::iter::once(declaration).chain(methods) {
 			let Some(read) = self.module_values_used(declaration) else {
@@ -2855,6 +2851,11 @@ impl Walker<'_> {
 				return;
 			}
 		}
+	}
+
+	fn method_uses(&mut self, call: NodeId) -> (Vec<SymbolId>, Vec<NodeId>) {
+		let site = self.a.generic_application_site(&self.tree, call);
+		self.module_uses_of(self.method_resolutions(site))
 	}
 
 	fn method_resolutions(&self, node: NodeId) -> Vec<Resolution> {
@@ -3216,29 +3217,34 @@ impl Walker<'_> {
 	/// yet comes back too (`module_values_used`).
 	fn callee_uses(
 		&mut self,
+		call: NodeId,
 		kind: Callee,
 		callee: NodeId,
 		changed: &[(PlaceId, bool, Option<NodeId>)],
-	) -> (Vec<PlaceId>, Option<NodeId>) {
+	) -> (Vec<PlaceId>, Vec<NodeId>) {
 		let mut places: Vec<PlaceId> = changed.iter().map(|&(place, _, _)| place).collect();
-		let mut open = None;
-		let symbols = match kind {
+		let (mut symbols, mut declarations) = self.method_uses(call);
+		match kind {
 			Callee::Function(declaration) => {
-				let used = self.module_values_used(declaration);
-				open = used.is_none().then_some(declaration);
-				let mut symbols = used.as_deref().unwrap_or_default().to_vec();
+				declarations.push(declaration);
 				if let Some(info) = self.a.functions.get(&declaration) {
 					symbols.extend(info.captures.iter().copied());
 				}
-				symbols
 			}
-			Callee::Value => self.external_module_values(callee),
-			_ => Vec::new(),
-		};
+			Callee::Value => symbols.extend(self.external_module_values(callee)),
+			_ => {}
+		}
+		declarations.retain(|&declaration| {
+			let Some(used) = self.module_values_used(declaration) else {
+				return true;
+			};
+			symbols.extend_from_slice(&used);
+			false
+		});
 		for symbol in symbols {
 			places.extend(self.symbol_places(symbol));
 		}
-		(places, open)
+		(places, declarations)
 	}
 
 	/// The captured places a function literal given to the call `n` changes,

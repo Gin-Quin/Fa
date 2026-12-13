@@ -320,6 +320,10 @@ describe("fine-grained sources", () => {
 		const list = faListSource(first, null, second);
 		expect(list.index(0)).toBe(first);
 		expect(list.index(2)).toBe(second);
+		expect(list.position(-1)).toBe(second);
+		expect(list.position(-3)).toBe(first);
+		expect(list.position(-4)).not.toBe(first);
+		expect(faListSource(first, null).position(-2)).toBe(first);
 		expect(first.parent).toBeNull();
 		/** @type {string[]} */
 		const log = [];

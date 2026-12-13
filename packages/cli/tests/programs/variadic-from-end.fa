@@ -1,0 +1,46 @@
+-- Variadic positions count every argument, including plain values.
+function lengthAt = (position: Integer, ...lists: Array<Integer>): Integer =>
+	lists[position].length catch _ => -1
+
+state first = [0]
+state second = [0]
+derived last = lengthAt(-1, first, second)
+derived direct = lengthAt(1, first, second)
+derived mixed = lengthAt(-2, [7], second, [8])
+derived earliest = lengthAt(-3, first, [7], second)
+derived before = lengthAt(-4, first, [7], second)
+derived after = lengthAt(3, first, [7], second)
+console.log("{last} {direct} {mixed} {earliest} {before} {after}")
+second.push(1)
+console.log("{last} {direct} {mixed} {earliest} {before} {after}")
+first.push(1)
+console.log("{last} {direct} {mixed} {earliest} {before} {after}")
+
+-- prints: 1 1 1 1 -1 -1
+-- prints: 2 2 2 1 -1 -1
+-- prints: 2 2 2 2 -1 -1
+
+-- A mixed spread can change which position names the first argument.
+let rest: Array<Array<Integer>> = [[0, 1, 2]]
+watch { console.log("last {lengthAt(-1, first, ...rest)}") }
+watch { console.log("first {lengthAt(-2, first, ...rest)}") }
+first.push(2)
+await Task.yield()
+
+-- prints: last 3
+-- prints: first 2
+-- prints: first 3
+
+-- Int64 positions use bigint on JavaScript, while list keys are numbers.
+function wide = (position: Int64, ...lists: Array<Integer>): Integer =>
+	lists[position].length catch _ => -1
+state numbers = [1]
+derived negative = wide(Int64(-1), numbers)
+derived positive = wide(Int64(0), numbers)
+console.log("{negative} {positive}")
+numbers.push(2)
+console.log("{negative} {positive}")
+-- prints: 1 1
+-- prints: 2 2
+console.log(wide(Int64(-2), numbers), wide(Int64(1), numbers))
+-- prints: -1 -1

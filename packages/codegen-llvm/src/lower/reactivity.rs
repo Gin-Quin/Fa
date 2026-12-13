@@ -747,6 +747,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		&mut self,
 		call: NodeId,
 		sig: Option<SigId>,
+		variadic_array: Option<Val<'ctx>>,
 		write_backs: &mut Vec<WriteBack<'ctx>>,
 	) -> Result<(), Error> {
 		// a detached task's arguments are copies, which have no dependents
@@ -792,9 +793,12 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		if let Some((at, _, first)) = list {
 			let items = sources.split_off(at.min(sources.len()));
 			sources.resize(at, None);
-			let list = match items.iter().any(Option::is_some) {
-				true => Some(self.reactive_call("fa_source_new", &[])?),
-				false => None,
+			let list = match variadic_array {
+				Some(array) if items.iter().any(Option::is_some) => {
+					let length = self.array_length(array)?.int();
+					Some(self.reactive_call("fa_list_source", &[length.into()])?)
+				}
+				_ => None,
 			};
 			// The list belongs to the last task that may use its items.
 			if let Some(list) = list {

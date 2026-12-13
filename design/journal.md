@@ -1055,3 +1055,7 @@ Keep whole-module compilation for the fixtures. The [experiment](../benchmarks/r
 ## 2026-12-13 — Release shared subscriptions without scanning every observer
 
 [Reactive tracking](../documentation/advanced/reactivity.md) maintains the position of each subscription in both directions. The [shared-source program](reviews/repros/track-linear/many-observers.py) with 8,000 observers took 4.14 ms instead of 20.22 ms at `-O0` (median of nine). Live allocation for the graph rose from 2.56 to 2.88 MB. Tests cover [order across batches](../packages/cli/tests/programs/reactivity-batch-order.fa) and [variadic arguments counted from the end](../packages/cli/tests/programs/variadic-from-end.fa), including wide indices.
+
+## 2026-12-13 — Release JavaScript providers and discarded joins
+
+JavaScript now cleans up [owned providers](../packages/cli/tests/programs/provided-resource.foreign.fa) at scope exit and [discarded joins](../packages/cli/tests/programs/discarded-joins.fa) at statement end. Borrowed fields keep their owners. A [conditional provider](../packages/analyzer/tests/cases/references/conditional-provider.foreign.fa) that would copy a unique value now reports `MEM003`.

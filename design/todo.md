@@ -145,6 +145,8 @@ The following IDs identify earlier task proposals. Verify dated findings against
 
 ### Task cleanup and conditional values
 
+- **JavaScript skips destruction of completed results that a join discards.**
+  A cancelled member makes `Task.all` fail. Bun misses `drop 2` for the successful member in `design/reviews/repros/safety2-joins/discarded.foreign.fa`. When both tasks have finished before `Task.any`, Bun misses `drop 3` for the other result in `design/reviews/repros/safety2-joins/ready-any.foreign.fa`. Native destroys both discarded results.
 - **JavaScript reverses `is Void` for settled outcomes.**
   In `design/reviews/repros/safety2-joins/settled-void.fa`, the first task succeeds and the second throws. Bun prints `false`, `true` because `typeof outcome === "object"` matches only the error. Native prints the expected `true`, `false`.
 - **On JavaScript, a task held by a local collection of a cancelled starter still takes a value and runs until the starter's drops (js-task-holder-owner, 2026-12-11; review 1).**

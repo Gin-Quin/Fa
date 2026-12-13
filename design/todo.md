@@ -8,6 +8,8 @@ Keep each issue with its expected behavior and reproduction. The queue sets prio
 
 The current alpha work covers memory safety, ownership, references, concurrency, cancellation and reactivity. Recheck dated reports against the current compiler. Track new blockers found during review alongside existing failures.
 
+**In progress** — [returned tasks and cancellation](#returned-tasks-and-cancellation), [task lifetimes](#reactive-reads-and-subscriptions), [detached callbacks](#references-held-across-operations) and [tasks held in arguments](#ownership-explicit-copies-set-and-with).
+
 1. Retain [conditional arguments borrowed by returned tasks](#writable-views-and-variadics).
 2. Handle [cancelled tasks in joins](#returned-tasks-and-cancellation) and preserve sibling task borrows.
 3. Repair [references into task holders](#ownership-explicit-copies-set-and-with) on LLVM.

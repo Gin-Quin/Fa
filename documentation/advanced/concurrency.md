@@ -223,7 +223,7 @@ async function startUploadOwned = (): Task<Void> => start do {
 }
 ```
 
-The same holds wherever a task goes: the value of a block, a value returned, a value stored into something declared outside the block of what the task uses. A number given to a started function is copied when the task starts, so it never limits where the task goes:
+The same holds wherever a task goes: the value of a block, a value returned, a value stored into something declared outside the block of what the task uses. In the same scope, declare the borrowed values before the task’s holder. [Destruction runs in reverse order](/advanced/memory-management#lifetimes-and-destruction), even on an early exit. A number given to a started function is copied when the task starts, so it never limits where the task goes:
 
 ```fa
 async function main = () => {
@@ -258,7 +258,7 @@ A function that returns a task using its parameters lends that task its argument
 
 A task given to a function that only awaits or cancels it ends in the call: the result of the call doesn't hold it, nor what it uses. A task given otherwise (returned, stored, given on) may be held by the result. A function that keeps a task it is given where its caller can't see it (through a `Mutex`, into a `Channel`, to a function value, to a detached `start`) may keep it anywhere: the task can't use the values of the caller's function (`push(channel, start upload(scores))` is an error when `scores` is a local; give the task values it owns).
 
-An `await` or a `cancel()` ends the task its operand certainly gives: a name that may hold either of two tasks (`let either = if flag { first } else { second }`, or a task assigned again in a branch) ends neither. Awaiting a task whose value may be a task (a `Task<Task<Integer>>`, or a `Task<Item>` in a generic function) ends nothing: the task it gives still uses what the first one was given, until it ends in turn.
+An `await` or a `cancel()` ends the task its operand certainly gives: a name that may hold either of two tasks (`let either = if flag { first } else { second }`, or a task assigned again in a branch) ends neither. Cancelling one field releases the record’s borrows only when no other field of the original result can hold a task. Awaiting a task whose value may be a task (a `Task<Task<Integer>>`, or a `Task<Item>` in a generic function) ends nothing: the task it gives still uses what the first one was given, until it ends in turn.
 
 ```fa
 function startUploading = (scores: Array<Integer>): Task<Void> => start uploadScores(scores)
@@ -823,7 +823,7 @@ In blocking mode, `await f()` calls the blocking entry and `start f()` immediate
 
 Bind written arguments and omitted defaults when creating a task. If binding fails, release earlier owned inputs. Only the body waits for its turn. A kept task owns its frame. A detached task belongs to the executor, which waits for detached tasks before exit. `Task.all`, `Task.any` and `Task.settled` take ownership of their input tasks and register for completion. Register members when the call executes, including for a kept join. A cancelled member is a completed error. The checker uses the array's prior uses and length facts to include cancellation in the join's errors or settled outcomes. The result is a temporary until an owner takes it. A discarded join runs the ordinary task cleanup at statement end.
 
-**Borrows.** Track the places a kept task reads and changes at its creation. Check them when the task leaves a scope through a result, return or store (`CONC018`). A loaded scalar is copied into the frame. A spread borrows from its source and a field or item from its base. A computed temporary cannot support a longer-lived borrow. Stores through references, shared handles or unnamed guards can escape the function.
+**Borrows.** Track the places a kept task reads and changes at its creation. Check them when the task leaves a scope through a result, return or store (`CONC018`). At a store, also compare the declaration order of the destination and the values still borrowed in its scope. A loaded scalar is copied into the frame. A spread borrows from its source and a field or item from its base. A computed temporary cannot support a longer-lived borrow. Stores through references, shared handles or unnamed guards can escape the function.
 
 Publish two facts with each parameter in the interface hash.
 
@@ -832,7 +832,7 @@ Publish two facts with each parameter in the interface hash.
 
 Publish the hidden parameter positions a returned task may borrow in `AsyncSummary::result_requirements`. Match each position to the call's provider or the caller's own requirement. Use all positions when the summary is unavailable, including recursive calls still being checked.
 
-A call that may store a task in module storage leaves its potential changes pending in the caller. A detached call owns its arguments, receivers, spread items and captures. Apply ordinary copy and move checks at the boundary. Calls evaluating the arguments retain their ordinary borrowing rules. Shared handles preserve identity and module values accessed by name remain shared.
+A call that may store a task in module storage, an argument or a method receiver leaves its potential module changes pending in the caller. Track a local destination through stores until its holder is destroyed. A detached call owns its arguments, receivers, spread items and captures. Apply ordinary copy and move checks at the boundary. Calls evaluating the arguments retain their ordinary borrowing rules. Shared handles preserve identity and module values accessed by name remain shared.
 
 **Cancellation.** End the current wait and run the live scope cleanups, including cancellation of owned tasks. Skip handlers inside the cancelled task. A waiter can catch `Cancelled`. If the task or a borrower is running, defer frame destruction until the running chain stops. A suspended lender leaves its wait queue immediately. A running borrower that awaits a finished task yields until the pending cleanups decide whether it can continue. Effects of work already running on another thread can still occur.
 

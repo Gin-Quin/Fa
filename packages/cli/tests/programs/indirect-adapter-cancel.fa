@@ -1,0 +1,19 @@
+-- Until its first turn, an adapter converting a plain function to async
+-- owns the task it will forward. Cancellation must drop its completed result.
+async function make = (value: Integer): String =>
+	"a result that is too long to store inline {value}"
+function skip = (task: Task<String>): Void => {
+	task.cancel()
+	console.log("called")
+}
+async function run = (callback: async (Task<String>) => Void, cancel: Boolean): Void => {
+	let earlier = start make(3)
+	await Task.yield()
+	let task = start callback(earlier)
+	if cancel { task.cancel() }
+	await task catch _ => console.log("cancelled")
+}
+await run(skip, true)
+await run(skip, false)
+-- prints: cancelled
+-- prints: called

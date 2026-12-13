@@ -1,0 +1,49 @@
+-- Unnamed trailing parameters are still part of the call, including at a
+-- suspending entry and through a conversion of the result.
+function direct = (callback: (Integer, Integer) => String): String => callback(3, 4)
+function wider = (callback: (Integer, Integer) => String?): String => "{callback(1, 2)}"
+console.log(direct((count: Integer): String => "k{count}"))
+console.log(wider((count: Integer): String => "m{count}"))
+
+async function apply = (callback: async (Integer, Integer) => Integer): Integer =>
+	await callback(2, 7)
+async function run = <T>(_tag: T): Integer => {
+	let factor = 3
+	await apply(async (item) => {
+		await Task.yield()
+		item * factor
+	})
+}
+console.log(await run(1), await run("s"))
+console.log(await apply(async (item) => item), await apply(async (item, index) => item + index))
+
+type Labeled = { label: String }
+async function kept = (callback: async (String, Labeled) => String): String => {
+	let texts = ["f{0}", "f{1}"]
+	let all = [Labeled { label = "l{0}" }, Labeled { label = "l{1}" }]
+	mutable tasks: Array<Task<String>> = []
+	for index in 0..2 {
+		tasks.push(start callback(texts[index], all[1 - index]))
+	}
+	"{await tasks.take(0) catch _ => "cancelled"} {await tasks.take(0) catch _ => "cancelled"}"
+}
+console.log(
+	await kept(async (text) => {
+		await Task.yield()
+		"lambda{text}"
+	})
+)
+
+async function number = (): Integer => 42
+async function owns = (callback: async (Integer, Task<Integer>) => Integer): Integer => {
+	let task = start callback(5, start number())
+	await task
+}
+console.log(await owns(async (item) => item))
+
+-- prints: k3
+-- prints: m1
+-- prints: 6 6
+-- prints: 2 9
+-- prints: lambdaf0 lambdaf1
+-- prints: 5

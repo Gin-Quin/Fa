@@ -840,7 +840,7 @@ Before evaluating a detached start, including its receiver and arguments, check 
 
 ### Native
 
-LLVM switched-resume coroutines keep a task header and result in the frame. A direct await can finish without visiting the executor. A started task begins suspended. A writable view with a different layout stays alive until its last user ends. Apply pending writes before waking waiters. On cancellation, unwind the frame and its children before writing back changes.
+LLVM switched-resume coroutines keep a task header and result in the frame. A direct await can finish without visiting the executor. A started task begins suspended. A detached start through a function value uses the same scheduling and ownership rules as a direct start. When a plain function is given as an async callback, its adapter supplies the suspending entry. A writable view with a different layout stays alive until its last user ends. Apply pending writes before waking waiters. On cancellation, unwind the frame and its children before writing back changes.
 
 The top level waits for detached tasks before dropping module values in reverse order. A detached task can still read or replace a module value by name. When there are no detached tasks, cleanup proceeds immediately, cancelling any remaining kept tasks as their owners are dropped.
 

@@ -20,7 +20,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::error::Error;
 use crate::lower::references::WriteBack;
-use crate::lower::tasks::{MODE_OWNS, MODE_STARTED, holds_block};
+use crate::lower::tasks::{MODE_OWNS, MODE_STARTED};
 use crate::lower::values::{Repr, Scalar, Val};
 use crate::lower::{FAST_CALLING_CONVENTION, Lowering, Slot};
 
@@ -1073,7 +1073,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			let [wider, given] = [source, target].map(|sig| self.types().params(sig.params));
 			let same_params = from_params.iter().zip(&to_params).all(|(a, b)| a == b)
 				&& given.iter().zip(wider).all(|(a, b)| same(a.ty, b.ty));
-			if from_throws == to_throws
+			if (!self.tasks.asynchronous || source.is_async || !target.is_async)
+				&& from_throws == to_throws
 				&& same_params
 				&& (from_ret == to_ret || !to_ret.has_value())
 				&& (!to_ret.boxed_union() || same(source.ret, target.ret))
@@ -1232,12 +1233,14 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			let changed_box = repr.boxed_union() && changed.contains(&position);
 			if !changed_box && !self.signature_borrows(to, position, *repr) {
 				let mut argument = Val::new(*repr, raw);
-				if asynchronous
-					&& holds_block(false, *repr)
-					&& !changed.contains(&position)
-					&& !self.types().owns_parameter(to, position)
-				{
-					argument = self.adapter_block(argument)?;
+				if asynchronous && self.needs_drop(*repr) {
+					// Before its first turn the adapter can be cancelled. It
+					// owns a consumed argument until the inner call takes it.
+					argument = if self.types().owns_parameter(to, position) {
+						self.fresh(argument)
+					} else {
+						self.adapter_value(argument, !changed.contains(&position))?
+					};
 				}
 				let lent = !self.types().owns_parameter(from, position);
 				if let Some(param) = self.types().params(from_sig.params).get(position) {
@@ -1257,14 +1260,11 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					repr: *repr,
 				}
 			};
-			if asynchronous
-				&& !changed.contains(&position)
-				&& !self.explicit_reference_parameter(to, position)
-			{
-				slot = self.adapter_parameter(slot)?;
+			let borrowed = !changed.contains(&position);
+			if asynchronous && !self.explicit_reference_parameter(to, position) {
+				slot = self.adapter_parameter(slot, borrowed)?;
 			}
 			let argument = self.load(slot)?;
-			let borrowed = !changed.contains(&position);
 			// read only, a wider union parameter is given a box lent for the call
 			let lent = match borrowed {
 				true => self.box_widened(argument, wider, Some(member), true, node)?,
@@ -1647,8 +1647,10 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		argument: Val<'ctx>,
 		repr: Repr,
 		node: NodeId,
+		detached: bool,
 	) -> Result<Val<'ctx>, Error> {
 		let owned = self.types().owns_parameter(ty, position);
+		let lent = !owned && !detached;
 		let argument = if argument.repr.union_source()
 			&& repr.boxed_union()
 			&& let Some(sig) = self.signature(ty)
@@ -1657,12 +1659,12 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			let source = self
 				.callback_input_type(node, position)
 				.unwrap_or_else(|| self.type_of(node));
-			self.project_union(argument, source, target, !owned, node)?
+			self.project_union(argument, source, target, lent, node)?
 		} else if matches!(repr, Repr::Union | Repr::Optional(Scalar::Union))
 			&& argument.repr != repr
 		{
 			let input = self.callback_input_type(node, position);
-			self.box_widened(argument, repr, input, !owned, node)?
+			self.box_widened(argument, repr, input, lent, node)?
 		} else {
 			argument
 		};
@@ -1706,7 +1708,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			return Ok(value);
 		}
 		let (mut params, ret, throws) = self.value_signature(ty, node)?;
-		// a lambda or a function may declare fewer parameters than its type
+		// a named function may declare fewer parameters than its type
 		// (the `index` of a callback): it gets the ones it declares
 		if let Some(arity) = self.declared_arity(node) {
 			params.truncate(arity);
@@ -1741,7 +1743,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				lowered.push(pointer.into());
 				continue;
 			}
-			let argument = self.function_value_argument(ty, position, *argument, *repr, at)?;
+			let argument =
+				self.function_value_argument(ty, position, *argument, *repr, at, false)?;
 			lowered.push(argument.value.expect("an argument").into());
 		}
 		let return_slot = if self.uses_return_slot(ret) {
@@ -1819,7 +1822,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		})
 	}
 
-	/// The number of parameters a lambda or a named function declares: the
+	/// The number of parameters a named function declares: the
 	/// analysis's, which every instance of a generic function shares.
 	pub(crate) fn declared_arity(&self, node: NodeId) -> Option<usize> {
 		let mut node = node;
@@ -1829,7 +1832,10 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		if let Resolution::Local(symbol) = self.analysis.resolution(node) {
 			node = self.analysis.symbols.symbol(symbol).decl_node;
 		}
-		self.analysis.function(node).map(|info| info.params.len())
+		self.analysis
+			.function(node)
+			.filter(|info| info.declaration.is_some())
+			.map(|info| info.params.len())
 	}
 
 	/// Contextual specialization can belong to the parentheses around a name.

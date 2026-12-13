@@ -1682,6 +1682,26 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 				}
 				params.push((repr, has_default));
 			}
+			// A lambda may leave trailing parameters unnamed. Both entries
+			// still have the full signature, including the final async mode.
+			for (position, param) in self
+				.types()
+				.params(sig.params)
+				.iter()
+				.enumerate()
+				.skip(info.params.len())
+			{
+				let repr = self.repr_of(param.ty, node.index())?;
+				let pointer = self.signature_borrows(info.ty, position, repr);
+				types.push(if pointer {
+					self.pointer_type().into()
+				} else {
+					self.llvm_type(repr).into()
+				});
+				params.push((repr, false));
+				by_pointer.push(pointer);
+				borrowed.push(pointer);
+			}
 			// the requirements: one hidden pointer each, after the parameters
 			for _ in self.types().requirements(sig.requires) {
 				types.push(self.pointer_type().into());
@@ -2133,8 +2153,9 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 		let first = u32::from(lambda)
 			+ u32::from(function.return_slot)
 			+ 2 * u32::from(function.return_collection);
-		let (received, mut index) =
+		let (received, unnamed) =
 			self.receive_arguments(value, &info, &params, &by_pointer, first)?;
+		let mut index = unnamed + (params.len() - info.params.len()) as u32;
 		for (position, (param, (repr, has_default))) in info.params.iter().zip(params).enumerate() {
 			let index = received[position].index;
 			if by_pointer[position] {
@@ -2303,7 +2324,7 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 					&& self.reads_only(&function, at)
 			})
 			.collect();
-		self.initial_suspend(&function, &read)?;
+		self.initial_suspend(&function, &read, unnamed)?;
 		// the fields of `self` never written after construction (`frozen.rs`)
 		let frozen = (
 			std::mem::take(&mut self.frozen_reads),

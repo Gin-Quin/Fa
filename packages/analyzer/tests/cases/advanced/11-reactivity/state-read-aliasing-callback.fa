@@ -1,0 +1,10 @@
+export function = () => {
+	mutable names = ["one", "two"]
+	let saved = names[0]
+	function process = (read: () => String) => {
+		names.clear()
+		console.log(read())
+	}
+	process(() => saved)
+}
+-- prints: one

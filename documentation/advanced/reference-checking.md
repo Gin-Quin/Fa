@@ -292,7 +292,7 @@ Two overlaps are allowed, because the callee's signature declares them, so the c
 
 The declared effects are still checked: `befriend` declares `mutates person.bestFriend`, so `befriend(ana, ana)`, or `befriend(ana, someone)` where `someone` may be `ana`, is an error.
 
-A local function can also change a value it captures. If it clears `values`, it cannot borrow `values` as an argument in the same call. Reading the capture alone is fine.
+A local function can also change a value it captures. If it clears `values`, it cannot borrow `values` as an argument in the same call. A callback given to that call cannot read `values` either. Reading the capture alone is fine.
 
 A function given to a call counts the other way too: the places it changes through what it captures are changed by the call, since the callee may run it while it uses its other arguments. They must not overlap another argument nor a module-level value the callee uses: `runWith(items, () => items.push(4))` is an error when `runWith` also takes `items`; change `items` after the call instead.
 

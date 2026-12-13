@@ -1,0 +1,8 @@
+export function = () => {
+	mutable names = ["one", "two"]
+	function process = (read: () => String) => {
+		names.clear()
+		console.log(read())
+	}
+	process(() => names[0]) -- error: REF013
+}

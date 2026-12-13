@@ -2245,6 +2245,7 @@ impl Walker<'_> {
 				&arguments,
 				receiver,
 			);
+			changed.truncate(signature_changes);
 			let declaration = match info.callee {
 				Callee::Function(declaration) => Some(declaration),
 				Callee::Value => Some(callee),
@@ -2255,7 +2256,6 @@ impl Walker<'_> {
 				self.check_module_read_aliasing(n, &name, declaration, &changed, arguments, None);
 			}
 		}
-		changed.truncate(signature_changes);
 		// the relation sides the changes also write (relations.rs, §8.6, D47)
 		let implied = if receiver_places.is_empty() {
 			self.implied_by_changes(&changed)
@@ -3148,8 +3148,8 @@ impl Walker<'_> {
 		})
 	}
 
-	/// The changes of a call to its parameters' arguments and its receiver,
-	/// not to its module values (`None`: none). A method's change of a
+	/// The changes to arguments and the receiver, plus writes to captures
+	/// (`from` is absent) when checking code given to the call. A method's change of a
 	/// module-level value comes from its receiver too: kept only below it.
 	fn changed_arguments(
 		&mut self,
@@ -3170,7 +3170,7 @@ impl Walker<'_> {
 			.iter()
 			.copied()
 			.filter(|&(place, _, from)| {
-				from.is_some_and(|from| given.contains(&from))
+				from.is_none_or(|from| given.contains(&from))
 					|| (from.is_some() && from == receiver)
 						&& (receiver_places.iter().flatten())
 							.any(|&below| self.may_overlap(place, below))

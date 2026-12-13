@@ -1,0 +1,64 @@
+-- A provided expression belongs to its block. Providing a place borrows it.
+type Logger = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+}
+function make = (value: Integer): Logger => Logger { value }
+function show = (): Void requires logger: Logger => console.log("value", logger.value)
+function next = (logger: Logger): Logger => make(logger.value + 1)
+
+function begin = (): Void => {
+	provide Logger = Logger { value = 7 }
+	show()
+	let kept = make(8)
+	do {
+		provide Logger = kept
+		show()
+	}
+	console.log("still", kept.value)
+	show()
+}
+function early = (stop: Boolean): Void => {
+	provide Logger = make(9)
+	provide Logger = next(make(10))
+	if stop {
+		show()
+		return
+	}
+	console.log("late")
+}
+type Failure = Errors { Stop }
+function fail = (): Void throws Failure => {
+	provide Logger = make(12)
+	show()
+	throw Failure.Stop
+}
+function last = () => {
+	provide Logger = make(13)
+}
+begin()
+console.log("next")
+early(true)
+fail() catch _ => console.log("caught")
+last()
+provide Logger = make(14)
+show()
+console.log("end")
+-- prints: value 7
+-- prints: value 8
+-- prints: still 8
+-- prints: value 7
+-- prints: drop 8
+-- prints: drop 7
+-- prints: next
+-- prints: drop 10
+-- prints: value 11
+-- prints: drop 11
+-- prints: drop 9
+-- prints: value 12
+-- prints: drop 12
+-- prints: caught
+-- prints: drop 13
+-- prints: value 14
+-- prints: end
+-- prints: drop 14

@@ -295,5 +295,5 @@ Requirements are resolved entirely at compile time: there is no lookup at runtim
 - **`provide`**: providing a place passes its address; providing an expression allocates a stack slot (on native) or a local (on JavaScript) for the temporary, destroyed at the end of the block.
 - **Function values**: a function type that declares requirements has the same hidden parameters, so they are part of the ABI of a function value. A non-escaping lambda receives them from the frame that creates it.
 - **Watch blocks and tasks**: the provided pointers are stored in the watch node or the task frame when it is created; the checker's rule that they can't outlive the providing block keeps the pointers valid.
-- **JavaScript**: the hidden parameters are extra trailing arguments, in the same canonical order. A provided value is a local variable. Requirements of a primitive type can't be mutated, so they never need a wrapper.
+- **JavaScript**: the hidden parameters are extra trailing arguments, in the same canonical order. A provided temporary uses the same block cleanup as an owned local, including on return or failure. A provided place remains borrowed. Requirements of a primitive type can't be mutated, so they never need a wrapper.
 :::

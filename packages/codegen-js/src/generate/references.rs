@@ -1812,7 +1812,12 @@ impl Generator<'_> {
 			wanted = first.to_lowercase() + &wanted[1..];
 		}
 		let name = self.scopes.declare(&format!("{wanted}$p"));
-		self.out.line(format!("const {name} = {};", value.text));
+		let keyword = if self.guard_binding(&name) {
+			""
+		} else {
+			"const "
+		};
+		self.out.line(format!("{keyword}{name} = {};", value.text));
 		self.provided.insert(n, Some(name));
 	}
 

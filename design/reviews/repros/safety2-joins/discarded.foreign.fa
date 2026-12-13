@@ -1,0 +1,19 @@
+type Ticket = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+}
+async function produce = (value: Integer): Ticket => {
+	console.log("make", value)
+	Ticket { value }
+}
+async function run = () => {
+	let ready = start produce(2)
+	await Task.yield()
+	await Task.yield()
+	let failed = start produce(1)
+	failed.cancel()
+	let group = Task.all([ready, failed])
+	console.log("grouped")
+	console.log((await group catch _ => []).length)
+}
+await run()

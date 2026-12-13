@@ -2252,7 +2252,7 @@ impl Walker<'_> {
 	/// The local function declared outside the current function through
 	/// which `function` reaches its capture `symbol`, if any
 	/// (`FnCx::called_captures`).
-	fn reached_through(&self, function: NodeId, symbol: SymbolId) -> Option<SymbolId> {
+	pub(crate) fn reached_through(&self, function: NodeId, symbol: SymbolId) -> Option<SymbolId> {
 		self.called_captures
 			.get(&function)?
 			.iter()

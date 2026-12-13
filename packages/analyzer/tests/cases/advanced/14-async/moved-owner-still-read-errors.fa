@@ -57,7 +57,7 @@ function loopItem = (holders: Array<Holder>): Integer => {
 async function combinator = (): Integer => {
 	let pending = [start compute(1), start compute(2)]
 	use view = pending
-	let all = await Task.all(pending)
+	let all = await Task.all(pending) catch _ => { return -1 }
 	all.length + view.length             -- error: REF001
 }
 async function startedBefore = (tasks: Array<Task<Integer>>): Integer => {

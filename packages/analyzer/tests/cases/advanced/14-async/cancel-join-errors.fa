@@ -1,0 +1,32 @@
+-- An array can contain cancelled tasks. Task.any also needs a winner.
+async function work = (): Integer => 42
+
+async function cancelled = (): Integer => {
+	let first = start work()
+	first.cancel()
+	let both = Task.all([first, start work()])
+	(await both).length -- error: E-ERR-3
+}
+
+async function fromElement = (): Integer => {
+	let tasks = [start work(), start work()]
+	tasks[0].cancel()
+	await Task.any(tasks) -- error: E-ERR-3
+}
+
+async function fromPush = (): Integer => {
+	mutable tasks: Array<Task<Integer>> = []
+	let task = start work()
+	task.cancel()
+	tasks.push(task)
+	await Task.any(tasks) -- error: E-ERR-3
+}
+
+async function fromParameter = (given: Array<Task<Integer>>): Integer => {
+	(await Task.all(given)).length -- error: E-ERR-3
+}
+
+async function empty = (): Integer => {
+	let tasks: Array<Task<Integer>> = []
+	await Task.any(tasks) -- error: E-ERR-3
+}

@@ -65,13 +65,13 @@ export async function = () => {
 	state item = Named { label = "kept", values = [] }
 	do {
 		let empty = launch(item, true)
-		console.log("empty", await Task.all(empty))
+		console.log("empty", await Task.all(empty) catch _ => [-1])
 	}
 	console.log(item.label, item.values)
 	do {
 		let parent = start forward(item)
 		let children = await parent
-		console.log("nested", await Task.all(children))
+		console.log("nested", await Task.all(children) catch _ => [-1])
 	}
 	console.log(item.label, item.values)
 	do {
@@ -86,7 +86,7 @@ export async function = () => {
 	console.log(item.label, item.values)
 	do {
 		let group = await race(item)
-		console.log("race", await Task.any(group))
+		console.log("race", await Task.any(group) catch _ => -1)
 	}
 	console.log(item.label, item.values)
 	do {
@@ -99,7 +99,7 @@ export async function = () => {
 	mutable rest = [List { values = [] }]
 	do {
 		let group = batch(item, ...rest)
-		console.log("batch", await Task.all(group))
+		console.log("batch", await Task.all(group) catch _ => [-1])
 	}
 	console.log(item.values, rest)
 }

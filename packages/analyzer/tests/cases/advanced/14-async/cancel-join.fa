@@ -1,0 +1,82 @@
+-- A cancelled member has a normal error outcome, even in a kept join.
+use { Channel } = std.concurrency
+
+async function work = (value: Integer): Integer => value
+
+async function received = (tasks: Array<Task<Integer>>): Integer => {
+	await Task.any(tasks) catch _ => -1
+}
+
+function stopped = (): Array<Task<Integer>> => {
+	let task = start work(10)
+	task.cancel()
+	[task]
+}
+
+async function run = () => {
+	let first = start work(1)
+	first.cancel()
+	let both = Task.all([first, start work(2)])
+	console.log(await both catch _ => [-1]) -- prints: [-1]
+	let tasks = [start work(3), start work(4)]
+	tasks[1].cancel()
+	let race = Task.any(tasks)
+	console.log(await race catch _ => -1) -- prints: -1
+	let another = start work(5)
+	another.cancel()
+	console.log(await received([another])) -- prints: -1
+	console.log(await received([start work(6)])) -- prints: 6
+	let last = start work(7)
+	last.cancel()
+	let outcomes = await Task.settled([start work(8), last])
+	for outcome in outcomes {
+		console.log(outcome is not Integer)
+	}
+	-- prints: false
+	-- prints: true
+
+	console.log(await Task.all(stopped()) catch _ => [-1]) -- prints: [-1]
+
+	-- Fresh lists and local accumulators need no handler.
+	let fresh = [start work(9)]
+	console.log(await Task.any(fresh)) -- prints: 9
+	mutable batch: Array<Task<Integer>> = []
+	for index in 0..2 {
+		batch.push(start work(index))
+	}
+	console.log(await Task.all(batch)) -- prints: [0, 1]
+	let empty: Array<Task<Integer>> = []
+	console.log(await Task.any(empty) catch _ => -1) -- prints: -1
+	console.log((await Task.all([])).length) -- prints: 0
+	console.log((await Task.settled([])).length) -- prints: 0
+}
+
+mutable ready = Channel<Boolean> { capacity = 1 }
+mutable gate = Channel<Boolean> { capacity = 1 }
+async function wait = (): Integer => {
+	ready.trySend(true)
+	await gate.receive()
+	console.log("unexpected result")
+	42
+}
+
+async function stop = () => {
+	let all = Task.all([start wait()])
+	await ready.receive()
+	all.cancel()
+	console.log(await all catch _ => [-1]) -- prints: [-1]
+	let any = Task.any([start wait()])
+	await ready.receive()
+	any.cancel()
+	console.log(await any catch _ => -1) -- prints: -1
+}
+
+await run()
+await stop()
+
+-- Even a successful Void task needs an outcome beside a cancelled one.
+async function nothing = () => {}
+let missing = start nothing()
+missing.cancel()
+console.log(await Task.settled([start nothing(), missing])) -- prints: [none, Cancelled]
+console.log(await Task.any([]) catch _ => -1) -- prints: -1

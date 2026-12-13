@@ -9739,7 +9739,12 @@ typedef struct FaTask {
 	/// The links of the ready queue, of the remote queue (`next` only), of
 	/// the finished tasks of a join node (`next` only).
 	struct FaTask *next;
-	struct FaTask *prev;
+	union {
+		struct FaTask *prev;
+		/// While suspended, the next frame or line in the chain of waits.
+		struct FaTask *awaited;
+		struct FaWait *wait;
+	};
 	uint32_t state;
 	uint32_t flags;
 	/// The tasks a kept task may borrow from, and borrowing from it (`lend`).
@@ -9760,6 +9765,8 @@ enum {
 	TASK_RUNNING = 4,
 	/// In the remote queue of its executor.
 	TASK_REMOTE = 5,
+	TASK_AWAITING = 6,
+	TASK_IN_LINE = 7,
 };
 
 enum {
@@ -9781,6 +9788,8 @@ typedef struct FaWait {
 	/// The line of a mutex or a channel (circular).
 	struct FaWait *next;
 	struct FaWait *prev;
+	struct FaWait **line;
+	FaSystemLock *lock;
 	/// A channel: the value sent, or where the value received goes.
 	void *item;
 	/// Where the program waits, for the deadlock message.
@@ -10352,11 +10361,16 @@ FA_EXPORT void fa_task_spawn(void *frame, int32_t detached) {
 	ready_push(e, task);
 }
 
-/// `await child` in the task of `frame`, the child not done: the child
-/// wakes it at its end.
+/// A done child with a pending drop: yield until the drops decide
+/// whether the awaiting frame survives. Otherwise the child wakes it.
 FA_EXPORT void fa_task_await(void *child, void *frame) {
+	if (frame_done(child)) {
+		ready_push(executor(), task_of(frame));
+		return;
+	}
 	*task_parent(task_of(child)) = frame;
-	set_task_state(task_of(frame), TASK_WAITING);
+	task_of(frame)->awaited = task_of(child);
+	set_task_state(task_of(frame), TASK_AWAITING);
 	FaExecutor *e = current_executor;
 	if (e != 0 && (frame == e->root || e->root == 0)) {
 		e->root_site = 0;
@@ -10432,10 +10446,12 @@ static int depends(void *task, void *from) {
 	return found * 2;
 }
 
-/// Whether the running task was dropped (only its chain runs in a resume).
+/// Whether the running chain or a potential owner was dropped.
 FA_EXPORT _Bool fa_task_dropped(void) {
-	return frame_to_drop != 0;
+	return frame_to_drop != 0 || lenders_to_drop != 0;
 }
+
+static void leave_line(FaWait *wait);
 
 /// The drop of a task (the end of its scope, `cancel()`): a task not done
 /// is cancelled at its suspension point (its cleanups run), and its frame
@@ -10455,6 +10471,14 @@ FA_EXPORT void fa_task_drop(void *frame) {
 	// A running watch borrows its declaring frame and its lenders like
 	// a running task. Dropping them must not cancel the task flushing it.
 	if (dependency == 2 || (flushing_frame != 0 && depends(frame, flushing_frame))) {
+		// Stop the lender's wait now, even through an awaited call.
+		FaTask *waiting = task;
+		while (task_state(waiting) == TASK_AWAITING) {
+			waiting = waiting->awaited;
+		}
+		if (task_state(waiting) == TASK_IN_LINE) {
+			leave_line(waiting->wait);
+		}
 		void **at = &lenders_to_drop;
 		while (*at != 0 && !lent(frame, *at)) {
 			at = task_parent(task_of(*at));
@@ -11153,7 +11177,9 @@ FA_EXPORT void fa_wasm_wake(FaWait *wait) {
 // ── the lines of waiting tasks (mutexes, channels)
 
 /// Puts a wait at the end of a line, for the task of `frame`.
-static void line_push(FaWait **line, FaWait *wait, void *frame, const char *site) {
+static void line_push(FaWait **line, FaSystemLock *lock, FaWait *wait, void *frame, const char *site) {
+	wait->line = line;
+	wait->lock = lock;
 	FaExecutor *e = executor();
 	wait->frame = frame;
 	wait->executor = e;
@@ -11172,7 +11198,8 @@ static void line_push(FaWait **line, FaWait *wait, void *frame, const char *site
 		first->prev->next = wait;
 		first->prev = wait;
 	}
-	set_task_state(task_of(frame), TASK_WAITING);
+	task_of(frame)->wait = wait;
+	set_task_state(task_of(frame), TASK_IN_LINE);
 	e->last_site = site;
 	if (frame == e->root || e->root == 0) {
 		e->root_site = site;
@@ -11191,6 +11218,18 @@ static void line_remove(FaWait **line, FaWait *wait) {
 	}
 	wait->next = 0;
 	wait->prev = 0;
+}
+
+/// A lender can leave before the destroy edge of its wait runs.
+static void leave_line(FaWait *wait) {
+	if (wait->lock != 0) {
+		system_lock(wait->lock);
+		if (wait->status == WAIT_WAITING) {
+			line_remove(wait->line, wait);
+		}
+		system_unlock(wait->lock);
+		wait->lock = 0;
+	}
 }
 
 static FaWait *line_pop(FaWait **line) {
@@ -14171,7 +14210,7 @@ FA_EXPORT int32_t fa_workers_reserve(FaWorkerPool *pool, FaWait *wait, void *fra
 		system_unlock(&pool->lock);
 		return AWAIT_READY;
 	}
-	line_push(&pool->room, wait, frame, "WorkerPool.submit (the queue is full)");
+	line_push(&pool->room, &pool->lock, wait, frame, "WorkerPool.submit (the queue is full)");
 	system_unlock(&pool->lock);
 	return AWAIT_SUSPEND;
 }
@@ -14192,7 +14231,7 @@ FA_EXPORT void fa_workers_unreserve(FaWorkerPool *pool, FaWait *wait) {
 	system_lock(&pool->lock);
 	if (wait->status == WAIT_DONE) {
 		workers_room(pool);
-	} else {
+	} else if (wait->lock != 0) {
 		line_remove(&pool->room, wait);
 	}
 	system_unlock(&pool->lock);
@@ -14550,13 +14589,14 @@ FA_EXPORT int32_t fa_mutex_lock_async(void *block, FaWait *wait, void *frame, co
 		system_unlock(&mutex->lock);
 		wait->status = WAIT_DONE;
 		wait->remote = 0;
+		wait->lock = 0;
 		if (coop_spent()) {
 			fa_task_yield(frame);
 			return AWAIT_YIELD;
 		}
 		return AWAIT_READY;
 	}
-	line_push(&mutex->waiters, wait, frame, site);
+	line_push(&mutex->waiters, &mutex->lock, wait, frame, site);
 	system_unlock(&mutex->lock);
 	return AWAIT_SUSPEND;
 }
@@ -14596,15 +14636,11 @@ FA_EXPORT void fa_mutex_unlock(void *block) {
 /// The destroy edge of `await mutex.lock()`: leaves the line, or releases
 /// the lock handed over.
 FA_EXPORT void fa_mutex_cancel(void *block, FaWait *wait) {
-	FaMutex *mutex = block;
-	system_lock(&mutex->lock);
+	leave_line(wait);
 	if (wait->status == WAIT_WAITING) {
-		line_remove(&mutex->waiters, wait);
-		system_unlock(&mutex->lock);
 		fa_shared_release(block);
 		return;
 	}
-	system_unlock(&mutex->lock);
 	forget_remote_wake(wait);
 	fa_mutex_unlock(block);
 }
@@ -14782,6 +14818,7 @@ FA_EXPORT int32_t fa_channel_send_async(void *block, void *item, FaWait *wait, v
 		system_unlock(&channel->lock);
 		wait->status = WAIT_DONE;
 		wait->remote = 0;
+		wait->lock = 0;
 		if (coop_spent()) {
 			fa_task_yield(frame);
 			return AWAIT_YIELD;
@@ -14789,7 +14826,7 @@ FA_EXPORT int32_t fa_channel_send_async(void *block, void *item, FaWait *wait, v
 		return AWAIT_READY;
 	}
 	wait->item = item;
-	line_push(&channel->senders, wait, frame, site);
+	line_push(&channel->senders, &channel->lock, wait, frame, site);
 	system_unlock(&channel->lock);
 	return AWAIT_SUSPEND;
 }
@@ -14828,6 +14865,7 @@ FA_EXPORT int32_t fa_channel_receive_async(void *block, void *out, FaWait *wait,
 		system_unlock(&channel->lock);
 		wait->status = WAIT_DONE;
 		wait->remote = 0;
+		wait->lock = 0;
 		if (coop_spent()) {
 			fa_task_yield(frame);
 			return AWAIT_YIELD;
@@ -14839,7 +14877,7 @@ FA_EXPORT int32_t fa_channel_receive_async(void *block, void *out, FaWait *wait,
 		return AWAIT_CLOSED;
 	}
 	wait->item = out;
-	line_push(&channel->receivers, wait, frame, site);
+	line_push(&channel->receivers, &channel->lock, wait, frame, site);
 	system_unlock(&channel->lock);
 	return AWAIT_SUSPEND;
 }
@@ -14847,30 +14885,10 @@ FA_EXPORT int32_t fa_channel_receive_async(void *block, void *out, FaWait *wait,
 /// The destroy edge of an `await` of `send` or `receive`: leaves the line.
 /// Returns the status of the wait: `WAIT_DONE` when the value was handed
 /// over (a value received must be dropped by the caller).
-FA_EXPORT int32_t fa_channel_cancel(void *block, FaWait *wait) {
-	FaChannel *channel = block;
-	system_lock(&channel->lock);
-	int32_t status = wait->status;
-	if (status == WAIT_WAITING) {
-		// in one of the two lines
-		FaWait **line = &channel->senders;
-		for (FaWait *at = channel->receivers; at != 0;) {
-			if (at == wait) {
-				line = &channel->receivers;
-				break;
-			}
-			at = at->next;
-			if (at == channel->receivers) {
-				break;
-			}
-		}
-		line_remove(line, wait);
-	}
-	system_unlock(&channel->lock);
-	if (status != WAIT_WAITING) {
-		forget_remote_wake(wait);
-	}
-	return status;
+FA_EXPORT int32_t fa_channel_cancel(FaWait *wait) {
+	leave_line(wait);
+	forget_remote_wake(wait);
+	return wait->status;
 }
 
 /// The status of a wait after its task resumed (`WAIT_DONE` or `WAIT_CLOSED`).

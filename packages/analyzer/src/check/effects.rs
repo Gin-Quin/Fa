@@ -3932,13 +3932,7 @@ impl Walker<'_> {
 			}
 		}
 		self.note_lambda_captures(lambda, &cx.captures);
-		self.capture_in_enclosing_function(&cx.captures);
-		// a function it calls stays outside the parent only if declared there
-		for &(symbol, through) in &cx.called_captures {
-			if self.is_captured(symbol) && self.is_captured(through) {
-				self.note_called_capture(symbol, through);
-			}
-		}
+		self.capture_in_enclosing_function(lambda, &cx.captures);
 		if !cx.captured_writes.is_empty() {
 			self.closure_writes
 				.insert(lambda, cx.captured_writes.clone());
@@ -3972,13 +3966,20 @@ impl Walker<'_> {
 
 	/// What a nested function captures that is a local of the code around
 	/// the enclosing function: a capture of the enclosing function too.
-	pub(crate) fn capture_in_enclosing_function(&mut self, captures: &[SymbolId]) {
+	pub(crate) fn capture_in_enclosing_function(&mut self, lambda: NodeId, captures: &[SymbolId]) {
 		for &symbol in captures {
-			if self.is_captured(symbol)
-				&& let Some(parent) = self.body.functions.last_mut()
+			if !self.is_captured(symbol) {
+				continue;
+			}
+			if let Some(parent) = self.body.functions.last_mut()
 				&& !parent.captures.contains(&symbol)
 			{
 				parent.captures.push(symbol);
+			}
+			// A callback is walked in its own body. Once the enclosing body
+			// is restored, keep the path through any function outside it too.
+			if let Some(through) = self.reached_through(lambda, symbol) {
+				self.note_called_capture(symbol, through);
 			}
 		}
 	}

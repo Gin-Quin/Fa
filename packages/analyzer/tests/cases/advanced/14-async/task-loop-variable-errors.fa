@@ -21,7 +21,7 @@ async function caller = () => {
 	mutable rows = [[1], [2]]
 	let tasks = mapAll(rows, spawn)
 	rows[0].push(7)                                    -- error: REF013
-	console.log(await Task.all(tasks))
+	console.log(await Task.all(tasks) catch _ => [])
 }
 -- the tasks of a local collection, given away in a loop
 async function giveAll = (keep: (task: Task<Integer>) => Void) => {

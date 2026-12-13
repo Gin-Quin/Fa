@@ -7,7 +7,7 @@ async function compute = (value: Integer): Integer => value + 1
 -- an object pattern
 type Holder = { tasks: Array<Task<Integer>> }
 function keep = ({ tasks }: Holder): Array<Task<Integer>> => tasks
-console.log(await Task.all(keep(Holder { tasks = [start compute(1)] }))) -- prints: [2]
+console.log(try await Task.all(keep(Holder { tasks = [start compute(1)] }))) -- prints: [2]
 
 -- a tuple pattern: the item it binds and doesn't use is dropped by the function
 function first = ((task, other): (Task<Integer>, Task<Integer>)): Task<Integer> => task -- warning: W-DECL-2
@@ -49,7 +49,7 @@ function pair = (value: Integer): Pair => Pair {
 	second = start compute(value + 1)
 	label = "rest"
 }
-console.log(await Task.all(split(pair(7)))) -- prints: rest
+console.log(try await Task.all(split(pair(7)))) -- prints: rest
 -- prints: [8, 9]
 
 -- a field the pattern doesn't bind is dropped by the function
@@ -65,7 +65,7 @@ function readThenKeep = ({ tasks }: Holder): Array<Task<Integer>> => {
 function holder = (value: Integer): Holder => Holder {
 	tasks = [start compute(value), start compute(value + 1)]
 }
-console.log(await Task.all(readThenKeep(holder(11)))) -- prints: 2
+console.log(try await Task.all(readThenKeep(holder(11)))) -- prints: 2
 -- prints: [12, 13]
 
 -- a copyable holder: the bindings are copies, the caller keeps its value
@@ -109,7 +109,7 @@ console.log(await nestedDefault(MaybeTwins { twins = twinsOf(40), count = 2 }) c
 -- prints: 41
 
 -- an asynchronous function, a lambda
-async function later = ({ tasks }: Holder): Integer => (await Task.all(tasks)).length
+async function later = ({ tasks }: Holder): Integer => (await Task.all(tasks) catch _ => []).length
 console.log(await later(Holder { tasks = [start compute(50), start compute(51)] })) -- prints: 2
 type Tasks = (Task<Integer>, Task<Integer>)
 function apply = (choose: (Tasks) => Task<Integer>): Task<Integer> =>
@@ -118,7 +118,7 @@ console.log(await apply(((_first, second): Tasks): Task<Integer> => second) catc
 
 -- an array pattern binds no item (it could fail): its rest is the whole array
 function all = ([...tasks]: Array<Task<Integer>>): Array<Task<Integer>> => tasks
-console.log(await Task.all(all([start compute(70), start compute(71)]))) -- prints: [71, 72]
+console.log(try await Task.all(all([start compute(70), start compute(71)]))) -- prints: [71, 72]
 function empty = ([]: Array<Task<Integer>>): Integer => 0
 console.log(empty([start compute(72)])) -- prints: 0
 

@@ -3,7 +3,7 @@
 type Holder = { tasks: Array<Task<Integer>> }
 async function compute = (value: Integer): Integer => value + 1
 async function parameterReadAgain = (tasks: Array<Task<Integer>>): Integer => {
-	let results = await Task.all(tasks)
+	let results = await Task.all(tasks) catch _ => []
 	results.length + tasks.length -- error: MEM002
 }
 async function branchSourceReadAgain = (flag: Boolean): Integer => {
@@ -14,13 +14,13 @@ async function branchSourceReadAgain = (flag: Boolean): Integer => {
 async function borrowedAlias = (): Integer => {
 	let holder = Holder { tasks = [start compute(1)] }
 	use tasks = holder.tasks
-	let results = await Task.all(tasks) -- error: MEM002
+	let results = await Task.all(tasks) catch _ => [] -- error: MEM002
 	results.length
 }
 async function borrowedLoopItem = (groups: Array<Array<Task<Integer>>>): Integer => {
 	mutable count = 0
 	for group in groups {
-		count += (await Task.all(group)).length -- error: MEM002
+		count += (await Task.all(group) catch _ => []).length -- error: MEM002
 	}
 	count
 }

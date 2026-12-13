@@ -4,6 +4,6 @@ async function uploadPage = (index: Integer): Integer => {
 }
 async function callbackCopies = (): Integer => {
 	let tasks = [1, 2].map((index) => start uploadPage(index))
-	(await Task.all(tasks)).sum()
+	(await Task.all(tasks) catch _ => [-1]).sum()
 }
 console.log(await callbackCopies())

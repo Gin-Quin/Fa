@@ -1,0 +1,16 @@
+-- refused: REF013
+async function count = (values: Array<Integer>): Integer => values.length
+async function run = () => {
+	mutable values = [1, 2, 3]
+	mutable tasks: Array<Task<Integer>> = []
+	for index in 0..3 {
+		let element = start count(values)
+		if index == 1 { element.cancel() }
+		tasks.push(element)
+	}
+	let group = Task.all(tasks)
+	console.log(await group catch _ => [-1])
+	values.push(4)
+	console.log(values.length)
+}
+await run()

@@ -197,7 +197,7 @@ static void destroy_frame(Frame *frame) {
 		if (frame->step == 100) {
 			fa_timer_cancel(&frame->wait);
 		} else if (frame->step == 200) {
-			fa_channel_cancel(frame->channel, &frame->wait);
+			fa_channel_cancel(&frame->wait);
 		} else if (frame->step == 300) {
 			fa_task_drop(frame->child);
 		}

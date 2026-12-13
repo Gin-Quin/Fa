@@ -124,6 +124,8 @@ pub(crate) struct TaskState {
 	groups: FxHashMap<NodeId, Vec<NodeId>>,
 	/// The tasks assigned to each local task (`task = start …`).
 	assigned: FxHashMap<SymbolId, Vec<NodeId>>,
+	/// Uses of arrays of tasks before their join (`fresh_pushes`).
+	pub(super) array_uses: FxHashMap<SymbolId, Vec<NodeId>>,
 	/// The arguments given to parameters whose task ends in the call
 	/// (`ending_arguments`): the call's result doesn't hold their tasks.
 	ending: rustc_hash::FxHashSet<NodeId>,
@@ -748,6 +750,31 @@ impl Walker<'_> {
 
 	// ── calls ─────────────────────────────────────────────────────────────
 
+	/// In `pair.first.cancel()` the flattened receiver is `pair`. Only
+	/// release its borrows if no sibling can carry a task. Check the
+	/// original result, since a narrower binding can hide other fields.
+	fn only_task_field(&self, source: NodeId, members: NodeList<'_>) -> bool {
+		let mut ty = self.type_of(source);
+		for member in members.iter().take(members.len().saturating_sub(1)) {
+			let mut tasks = self
+				.s
+				.types
+				.fields_of(ty)
+				.iter()
+				.filter(|field| self.s.types.may_carry_task(field.ty));
+			let Some(field) = tasks.next() else {
+				return false;
+			};
+			if tasks.next().is_some()
+				|| self.s.types.syms.resolve(field.name) != self.tree.text(member.index())
+			{
+				return false;
+			}
+			ty = field.ty;
+		}
+		matches!(self.s.types.kind(ty), TypeKind::Task(..))
+	}
+
 	/// After a call is checked: its contribution to the summary of the code
 	/// around it, and `CONC010` for a blocking call of a primitive or of
 	/// another file's function that can't block on the target.
@@ -786,25 +813,32 @@ impl Walker<'_> {
 			(written, self.tasks.written) =
 				(written.into_iter()).partition(|&(node, _)| self.within(node, n));
 		}
-		self.keep_module_task(n, callee, &written);
 		let given: &[_] = if mode == Mode::Started { &[] } else { &written };
 		self.hold_given_tasks(n, given, &target);
+		self.keep_module_task(n, callee, &written);
 		// `task.cancel()` (A11): the roots of the places it reaches (`worker`'s)
 		if let View::Access {
-			target: receiver, ..
+			target: receiver,
+			members,
 		}
 		| View::OptionalAccess {
-			target: receiver, ..
+			target: receiver,
+			members,
 		} = self.view(self.strip_groups(callee))
 			&& self.builtin_path(n, callee) == Some("Task#cancel")
 			&& self.root_symbol(receiver).is_some()
 		{
+			let starts = self.certain_tasks(receiver);
+			if members.len() == 1
+				|| matches!(starts.as_slice(), [source] if self.only_task_field(*source, members))
+			{
+				self.end_tasks(&starts);
+			}
 			for place in self.places_of(receiver) {
 				if let Some(root) = self.place_symbol(place) {
 					self.note_cancelled(root);
 				}
 			}
-			self.end_tasks(&self.certain_tasks(receiver));
 		}
 		// Only a parameter its callee owns (`CallInfo::owned`) takes its
 		// argument, stored into it as into a `let` of its type; one that
@@ -1400,6 +1434,15 @@ impl Walker<'_> {
 					}
 					return TypeId::UNKNOWN;
 				}
+			};
+			let may_be_empty = text == "any"
+				&& w.expression_length(value)
+					.is_none_or(|length| length.lo <= ethnum::I256::ZERO);
+			let errors = if may_be_empty || (item != TypeId::NEVER && !w.fresh_task(value)) {
+				let cancelled = w.builtin_error("Cancelled");
+				w.s.types.union(&[errors, cancelled])
+			} else {
+				errors
 			};
 			match text.as_str() {
 				"all" => {

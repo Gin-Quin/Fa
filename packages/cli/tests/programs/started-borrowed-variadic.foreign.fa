@@ -25,7 +25,7 @@ async function sum = (...values: Resource): Integer => {
 async function gather = (...tasks: Task<Integer>): Integer => {
 	await Task.yield()
 	mutable total = 0
-	for value in await Task.all(tasks) {
+	for value in (await Task.all(tasks) catch _ => []) {
 		total += value
 	}
 	total

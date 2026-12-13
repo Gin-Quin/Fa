@@ -783,7 +783,7 @@ Store this fact per declaration and publish it with the parameters in the interf
 
 `captures_reference` applies the same test to escaping closures and detached tasks. A loaded scalar can be copied at capture. Otherwise check the lifetime of the containing record or collection (`MEM004`, `CONC017`). An owner rooted in a module-level `let` or `static` can outlive a closure.
 
-A capture reached through an outer local function that borrows its environment can still designate the original storage, even for a scalar. Reject that escape. Diagnose writes that would affect only a private copy (`REF021`), including writes through aliases, fields and mutating calls.
+A capture reached through an outer local function that borrows its environment can still designate the original storage, even for a scalar. Reject that escape even when a nested callback makes the call. Diagnose writes that would affect only a private copy (`REF021`), including writes through aliases, fields and mutating calls.
 
 ### Reference interfaces on every target
 

@@ -1,0 +1,71 @@
+-- An owner leaves its channel wait when cancelled. Its running child
+-- still reads the lent values, then stops even at an already done task.
+use { Channel } = std.concurrency
+
+mutable workers: Array<Task<Void>> = []
+mutable values = Channel<String> { capacity = 1 }
+mutable stopped = Channel<Boolean> { capacity = 1 }
+
+async function nothing = () => {}
+
+async function child = (names: Array<String>) => {
+	let done = start nothing()
+	await Task.yield()
+	if workers.length > 0 {
+		workers[0].cancel()
+		console.log("cancelled", names.length)
+	}
+	values.trySend("kept")
+	stopped.trySend(true)
+	await done
+	console.log("child after await")
+}
+
+async function owner = () => {
+	let names = ["a".repeat(40)]
+	let task = start child(names)
+	await values.receive()
+	console.log("owner received")
+	await task
+}
+
+workers.push(start owner())
+await stopped.receive()
+await workers.take(0) catch _ => console.log("slept")
+console.log(values.tryReceive() ?? "lost")
+-- prints: cancelled 1
+-- prints: slept
+-- prints: kept
+
+-- The owner is blocked inside an awaited call. This borrower has a
+-- different owner, so it resumes after the deferred drops.
+mutable others: Array<Task<Void>> = []
+
+async function independent = () => {
+	let done = start nothing()
+	await Task.yield()
+	if workers.length > 0 {
+		workers[0].cancel()
+	}
+	console.log(values.tryReceive() ?? "empty")
+	await done
+	console.log("resumed", values.tryReceive() ?? "empty")
+	stopped.trySend(true)
+}
+
+async function send = () => {
+	await values.send("cancelled") catch _ => {}
+}
+
+async function sender = () mutates others => {
+	others.push(start independent())
+	await send()
+	console.log("owner sent")
+}
+
+values.trySend("first")
+workers.push(start sender())
+await stopped.receive()
+await workers.take(0) catch _ => {}
+-- prints: first
+-- prints: resumed empty

@@ -1,0 +1,13 @@
+-- refused: REF013
+mutable total = 0
+async function idle = () => { await Task.yield() }
+function add = (tasks: Array<Task<Void>>): Void mutates tasks, total => {
+	total += 1
+	tasks.push(start idle())
+}
+async function run = () mutates total => {
+	mutable tasks: Array<Task<Void>> = []
+	add(tasks)
+	console.log(total)
+}
+await run()

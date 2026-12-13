@@ -12,12 +12,12 @@ async function parenthesized = (): Array<Integer> => {
 async function parenthesizedField = (): Array<Integer> => {
 	let holder = Holder { tasks = [start compute(2)] }
 	let other = (holder).tasks
-	await Task.all(other)
+	await Task.all(other) catch _ => [-1]
 }
 async function eachBranch = (flag: Boolean): Array<Integer> => {
 	let holder = Holder { tasks = [start compute(3)] }
 	let other = if flag { holder.tasks } else { Holder { tasks = [] }.tasks }
-	await Task.all(other)
+	await Task.all(other) catch _ => [-1]
 }
 async function narrowedOptional = (): Array<Integer> => {
 	let holder: Holder? = Holder { tasks = [start compute(4)] }
@@ -25,17 +25,17 @@ async function narrowedOptional = (): Array<Integer> => {
 		none => []
 		else => holder.tasks
 	}
-	await Task.all(other)
+	await Task.all(other) catch _ => [-1]
 }
 async function popped = (): Array<Integer> => {
 	mutable rows = [[start compute(5)]]
 	let other = rows.pop() ?? []
-	await Task.all(other)
+	await Task.all(other) catch _ => [-1]
 }
 async function taken = (): Array<Integer> => {
 	mutable rows = [[start compute(6)]]
 	let other = rows.take(0)
-	await Task.all(other)
+	await Task.all(other) catch _ => [-1]
 }
 async function main = () => {
 	console.log(await parenthesized()) -- prints: [2]

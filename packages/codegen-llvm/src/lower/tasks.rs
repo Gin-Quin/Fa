@@ -444,6 +444,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	/// The result of the tasks of a `Task(T) throws E` type.
 	fn task_layout(&self, task: TypeId, node: NodeId) -> Result<(TypeId, Repr, bool), Error> {
 		match self.types().kind(task) {
+			TypeKind::Never => Ok((task, Repr::Void, false)), // the item of an empty join
 			TypeKind::Task(value, error) => {
 				let ret = self.repr_of(value, node.index())?;
 				let ret = if ret == Repr::Never { Repr::Void } else { ret };
@@ -2659,7 +2660,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			AwaitKind::Primitive(_) => self.expr(operand),
 			AwaitKind::Task => {
 				let task_type = self.type_of(operand);
-				let (_, ret, throws) = self.task_layout(task_type, operand)?;
+				let (result, ret, throws) = self.task_layout(task_type, operand)?;
 				let value = if info.immediate_task {
 					self.immediate_task(operand)?
 				} else {
@@ -2693,6 +2694,10 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					self.clear_result_flag(promise)?;
 					raw
 				};
+				if let (TypeId::NEVER, Some(error)) = (result, raw) {
+					self.raise(error.into_pointer_value())?;
+					return Ok(Val::never());
+				}
 				self.raw_to_value(raw, ret, throws)
 			}
 		}
@@ -2772,15 +2777,19 @@ impl<'ctx> Lowering<'_, 'ctx> {
 
 	/// Raises `Cancelled` when the task was cancelled (it is 1).
 	fn raise_if_cancelled(&mut self, frame: PointerValue<'ctx>) -> Result<(), Error> {
+		let cancelled = self.is_cancelled(frame)?;
+		let error = self.builtin_error("Cancelled");
+		self.guard(cancelled, |this| this.raise(error))
+	}
+
+	fn is_cancelled(&self, frame: PointerValue<'ctx>) -> Result<IntValue<'ctx>, Error> {
 		let address = self.builder.build_ptr_to_int(frame, self.usize, "")?;
-		let cancelled = self.builder.build_int_compare(
+		Ok(self.builder.build_int_compare(
 			IntPredicate::EQ,
 			address,
 			self.usize.const_int(1, false),
 			"",
-		)?;
-		let error = self.builtin_error("Cancelled");
-		self.guard(cancelled, |this| this.raise(error))
+		)?)
 	}
 
 	/// A constant box of a built-in error without data (`Cancelled`).
@@ -2789,9 +2798,13 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			.iter()
 			.position(|error| error.name == name)
 			.map_or(0, |index| index as u64 + 1);
+		self.constant_box(id)
+	}
+
+	fn constant_box(&self, id: u64) -> PointerValue<'ctx> {
 		let i64 = self.context.i64_type();
 		let ty = self.context.struct_type(&[i64.into()], false);
-		let global = self.module.add_global(ty, None, "fa.error");
+		let global = self.module.add_global(ty, None, "fa.member");
 		global.set_initializer(&ty.const_named_struct(&[i64.const_int(id, false).into()]));
 		global.set_constant(true);
 		global.set_linkage(Linkage::Private);
@@ -3202,13 +3215,9 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				Ok(Val::void())
 			}
 			"Task#cancel" => {
-				let View::Call { callee, .. } = self.view(node) else {
+				let Some(place) = self.receiver_place(node)? else {
 					return Err(self.unsupported(node.index(), path));
 				};
-				let View::Access { target, .. } = self.view(callee) else {
-					return Err(self.unsupported(node.index(), path));
-				};
-				let place = self.place(target)?;
 				let frame = self
 					.builder
 					.build_load(self.pointer_type(), place.pointer, "")?
@@ -3440,7 +3449,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let i32 = self.context.i32_type();
 		let (done, closed) = self.await_wait(node, result, wait, |this| {
 			let status = this
-				.runtime_value("fa_channel_cancel", &[block.into(), wait.into()])?
+				.runtime_value("fa_channel_cancel", &[wait.into()])?
 				.into_int_value();
 			let sent = this.builder.build_int_compare(
 				IntPredicate::EQ,
@@ -3510,7 +3519,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let i32 = self.context.i32_type();
 		let (done, closed) = self.await_wait(node, result, wait, |this| {
 			let status = this
-				.runtime_value("fa_channel_cancel", &[block.into(), wait.into()])?
+				.runtime_value("fa_channel_cancel", &[wait.into()])?
 				.into_int_value();
 			let got = this.builder.build_int_compare(
 				IntPredicate::EQ,
@@ -3621,7 +3630,6 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let Some(Argument::Given(argument)) = info.arguments.first().cloned() else {
 			return Err(self.unsupported(node.index(), path));
 		};
-		let immediate = self.tasks.immediate == Some(node);
 		self.tasks.immediate = None;
 		let tasks = self.expr(argument)?;
 		if tasks.repr == Repr::Never {
@@ -3635,17 +3643,12 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let task = self.type_of(node);
 		let (_, ret, throws) = self.task_layout(task, node)?;
 		let kind = path.trim_start_matches("Task.");
-		let lazy =
-			self.tasks.asynchronous && !matches!(self.frame().task, FrameTask::Blocking { .. });
-		let frame = if lazy {
+		let frame = if self.tasks.asynchronous
+			&& !matches!(self.frame().task, FrameTask::Blocking { .. })
+		{
+			// Register now: an already cancelled member precedes any pending one.
 			let function = self.join_function(node, kind, item, task, ret, throws)?;
-			let mode = if immediate { MODE_TASK } else { MODE_LAZY };
-			let frame = self.call_async(function, &[array.into()], mode)?;
-			if !immediate {
-				let flag = self.context.i32_type().const_zero();
-				self.call_runtime("fa_task_spawn", &[frame.into(), flag.into()])?;
-			}
-			frame
+			self.call_async(function, &[array.into()], MODE_TASK)?
 		} else {
 			let raw = self.join_body(node, kind, array, item, ret, throws, None)?;
 			self.finished_block(raw, ret, throws)?
@@ -3688,8 +3691,6 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				.into_pointer_value();
 			let mode = function.get_nth_param(1).expect("a mode").into_int_value();
 			this.begin_coroutine(ret, throws, mode, false, false, format!("Task.{kind}"))?;
-			let tasks = Val::new(Repr::Array(item), array);
-			this.lazy_suspend(mode, |this| this.emit_drop(tasks))?;
 			let handle = this.coroutine().expect("a coroutine").handle;
 			let raw = this.join_body(node, &kind, array, item, ret, throws, Some(handle))?;
 			this.return_raw(raw)?;
@@ -3715,7 +3716,11 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let i64 = self.context.i64_type();
 		let pointer = self.pointer_type();
 		let tasks = Val::new(Repr::Array(item), array);
-		let layout @ (_, task_ret, task_throws) = self.task_layout(item, node)?;
+		let (value, task_ret, _) = self.task_layout(item, node)?;
+		// Every promise has room for the join's errors, including cancellation.
+		let task_throws =
+			throws || matches!(ret, Repr::Array(outcome) if kind == "settled" && outcome != value);
+		let layout = (value, task_ret, task_throws);
 		let join = self.words(JOIN_WORDS, "join")?;
 		self.call_runtime("fa_join_init", &[join.into()])?;
 		let (items, length) = self.array_parts(array)?;
@@ -3736,6 +3741,25 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			.build_conditional_branch(more, add_body, added)?;
 		self.builder.position_at_end(add_body);
 		let at = self.item_pointer(items, task_repr, position)?;
+		if task_throws {
+			// Replace a cancellation marker with a finished error so that
+			// ordering, collection and cleanup use the normal join paths.
+			let member = self
+				.builder
+				.build_load(pointer, at, "")?
+				.into_pointer_value();
+			let cancelled = self.is_cancelled(member)?;
+			let replace = self.append_block("join_cancelled");
+			let add = self.append_block("join_member");
+			self.builder
+				.build_conditional_branch(cancelled, replace, add)?;
+			self.builder.position_at_end(replace);
+			let raw = self.raw_of_error(self.builtin_error("Cancelled"), task_ret)?;
+			let failed = self.finished_block(Some(raw), task_ret, true)?;
+			self.builder.build_store(at, failed)?;
+			self.builder.build_unconditional_branch(add)?;
+			self.builder.position_at_end(add);
+		}
 		let member = self.builder.build_load(pointer, at, "")?;
 		self.call_runtime("fa_join_add", &[join.into(), member.into()])?;
 		let next = self
@@ -3841,7 +3865,13 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		match kind {
 			"any" => {
 				self.emit_drop(tasks)?;
-				self.call_noreturn("fa_task_stuck", &[])?;
+				if throws && let Some(slot) = result {
+					let raw = self.raw_of_error(self.builtin_error("Cancelled"), ret)?;
+					self.builder.build_store(slot, raw)?;
+					self.builder.build_unconditional_branch(done)?;
+				} else {
+					self.builder.build_unreachable()?;
+				}
 			}
 			_ => {
 				let Repr::Array(result_item) = ret else {
@@ -3935,7 +3965,10 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			// moved out of the task (`take_raw`): owned, no copy
 			let value = match value {
 				Some(value) => this.fresh(Val::new(ret, value)),
-				None => return Ok(None),
+				None if item_repr == Repr::Union => {
+					return Ok(Some(this.constant_box(this.type_id(result)).into()));
+				}
+				None => return Ok(Some(super::zero_of(this.llvm_type(item_repr)))),
 			};
 			let value = this.box_widened(value, item_repr, Some(result), false, node)?;
 			let converted = this.convert(value, item_repr, node.index())?;

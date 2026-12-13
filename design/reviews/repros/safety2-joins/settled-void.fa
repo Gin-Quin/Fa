@@ -1,0 +1,8 @@
+type Oops = Errors { Oops }
+async function work = (flag: Boolean) throws Oops => {
+	if flag { throw Oops.Oops }
+}
+let outcomes = await Task.settled([start work(false), start work(true)])
+for outcome in outcomes {
+	console.log(outcome is Void)
+}

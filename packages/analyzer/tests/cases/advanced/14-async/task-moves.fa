@@ -32,7 +32,7 @@ async function main = () => {
 	let given = start compute(5)
 	console.log(await wait(given)) -- prints: 6
 	-- moved into an array, in a loop
-	console.log(await Task.all(collect(3))) -- prints: [1, 2, 3]
+	console.log(await Task.all(collect(3)) catch _ => []) -- prints: [1, 2, 3]
 	mutable pending: Array<Task<Integer>> = []
 	for index in 0..2 {
 		let task = start compute(index * 10)

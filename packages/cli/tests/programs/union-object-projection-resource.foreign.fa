@@ -48,6 +48,25 @@ console.log("nested move", read(small))
 -- prints: destroy 51
 -- prints: nested move 52
 
+type Both = { first: Large, last: Large, omitted: Handle }
+type Two = { first: Small, last: Small }
+function nested = () => {
+	let both = Both {
+		first = Large { item = Pair { extra = Handle { item = 81 }, handle = Handle { item = 82 } } }
+		last = Large { item = Pair { extra = Handle { item = 91 }, handle = Handle { item = 92 } } }
+		omitted = Handle { item = 99 }
+	}
+	let two: Two = both
+	console.log("two", read(two.first), read(two.last))
+}
+nested()
+-- prints: destroy 81
+-- prints: destroy 91
+-- prints: destroy 99
+-- prints: two 82 92
+-- prints: destroy 92
+-- prints: destroy 82
+
 function show = (item: Kept | Integer) => console.log("show", observe(item))
 function showNested = (box: Small) => show(box.item)
 show(Pair { extra = Handle { item = 61 }, handle = Handle { item = 62 } })

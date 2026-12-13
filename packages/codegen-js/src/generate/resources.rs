@@ -262,8 +262,10 @@ impl Generator<'_> {
 					drops.push_str(&format!("{drop}($value.{name}); "));
 				}
 			}
+			// Project retained fields in shape order before the outer drops.
+			fields.reverse();
 			arms.push_str(&format!(
-				"if ({test}) {{ {drops}return {{ {} }}; }} ",
+				"if ({test}) {{ const kept = {{ {} }}; {drops}return kept; }} ",
 				fields.join(", ")
 			));
 		}

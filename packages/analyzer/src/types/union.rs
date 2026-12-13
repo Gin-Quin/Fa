@@ -153,10 +153,7 @@ impl TypeStore {
 		target: TypeId,
 		module: ModuleId,
 	) -> Option<TypeId> {
-		let TypeKind::Union(list) = self.kind(target) else {
-			return None;
-		};
-		let items = self.list_items(list);
+		let items = self.union_members(&target);
 		if items.contains(&actual) {
 			return Some(actual);
 		}

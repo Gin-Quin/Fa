@@ -8,7 +8,6 @@ Keep each issue with its expected behavior and reproduction. The queue sets prio
 
 The following work is in progress for the alpha.
 
-1. Measure the [cost of a separate runtime object](#4-performance) at `-O0` (P2).
 2. Implement the [decision](decisions.md#allow-an-object-beside-an-error-type) to accept the [object and error union](#unions-and-patterns) that `Task.settled` constructs.
 3. Address quadratic reruns and destruction of [observers sharing a source](#reactive-reads-and-subscriptions).
 4. Prevent [returned tasks from outliving their requirements](#task-ownership-and-requirements).

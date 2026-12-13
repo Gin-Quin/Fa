@@ -1047,3 +1047,7 @@ The CLI and LLVM program suites [release permits on unwind](../packages/analyzer
 [Native strings](compilation-with-llvm.md#collections-and-text) share operations for decimal interpolation, comparisons, copying and cleanup. Flat arrays skip a duplicate storage check. The [per-unit pipeline](compilation-with-llvm.md#units-proofs-and-caching) keeps repeated bodies shared, prepares the runtime alongside application units and partitions native code generation within the LTO memory budget.
 
 The [measurements](../benchmarks/results/2026-12-13-llvm-ir.md) compare LLVM instructions, compilation and execution on the original string workload and record the smaller case that remains above Rust.
+
+## 2026-12-13 — Measure a separate LLVM runtime after an edit
+
+Keep whole-module compilation for the fixtures. The [experiment](../benchmarks/results/2026-12-13-llvm-runtime.md) found that only 68 of 4,783 compilation attempts in the LLVM programs suite used `-O0`. The prototype also failed to link a valid freestanding program.

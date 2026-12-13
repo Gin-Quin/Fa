@@ -472,6 +472,16 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				}
 				Argument::Given(argument) => {
 					let mut lowered = evaluated[&position];
+					if repr == Repr::Union
+						&& lowered.repr == repr
+						&& let Some(sig) = sig
+					{
+						let ty = self.types().params(self.types().sig(sig).params)[position].ty;
+						let target = self.under_callee(&function, |this| this.concrete_type(ty));
+						let source = self.type_of(*argument);
+						let lent = !consumed && !taken;
+						lowered = self.project_union(lowered, source, target, lent, *argument)?;
+					}
 					// a task moves into a callee that owns it (not a generic
 					// instance's parameter of a type parameter, which borrows);
 					// a value is lent to a union parameter that borrows it (a

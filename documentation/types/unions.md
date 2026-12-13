@@ -314,8 +314,10 @@ only item it fits): natively it is converted to that item's representation and
 boxed with that item's tag, or refused when no conversion leads there
 (`box_value`). For an adapter or a built-in callback, the signature supplies
 the member. An optional gives its member only on the present branch.
-A tag names a representation class, so that a value
-keeps it from union to union: a literal, a ranged integer and a `Fields` are
+When one anonymous union enters another, an object that fits a narrower
+member is projected by field name and given that member's tag. A borrowing
+call can use a stack box when all retained field types agree.
+Otherwise a tag names a representation class and survives the conversion: a literal, a ranged integer and a `Fields` are
 tagged as their base, an enumeration's member or subset as the enumeration
 (`tag_type`). `is` compares the tag, then, for an item narrower than its class
 (`Color.blue`, `Integer<min = 0, max = 10>`), tests the payload under that tag.

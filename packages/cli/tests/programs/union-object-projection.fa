@@ -1,0 +1,40 @@
+-- An object enters a narrower union through a direct call, a function
+-- value, a parameter adapter, a result adapter or a local binding.
+type Lists = { text: Array<Integer>, title: String }
+type Named = { name: String, text: Array<Integer>, title: String }
+type ReadNamed = (item: Named | Integer) => Integer
+type ReadLists = (item: Lists | Integer) => Integer
+type GetLists = () => Lists | Integer
+
+function read = (item: Lists | Integer): Integer =>
+	if item is Integer { item } else { item.text.length }
+function apply = (callback: ReadNamed, target: Named | Integer): Integer => callback(target)
+function get = (): Named | Integer => Named { name = "named", text = [1, 2], title = "title" }
+function useResult = (make: GetLists): Integer => read(make())
+
+let named = get()
+let number: Named | Integer = 7
+console.log("direct", read(named), read(number))
+console.log("union", apply(read, named), apply(read, number))
+let indirect: ReadLists = read
+console.log("indirect", indirect(named))
+let copied: Lists | Integer = named
+console.log("copied", read(copied), useResult(get))
+console.log("object", read(Named { name = "direct", text = [1], title = "title" }))
+-- prints: direct 2 7
+-- prints: union 2 7
+-- prints: indirect 2
+-- prints: copied 2 2
+-- prints: object 1
+
+function narrow = (item: Named | Integer): Lists | Integer => item
+mutable selected: Lists | Integer = 0
+selected = named
+console.log("stored", read(selected), read(narrow(named)), read(narrow(number)))
+-- prints: stored 2 2 7
+
+mutable values: Array<Integer> = []
+for 0..8192 { values.push(42) }
+let large: Named | Integer = Named { name = "large", text = values, title = "title" }
+console.log("large", read(large), apply(read, large), indirect(large))
+-- prints: large 8192 8192 8192

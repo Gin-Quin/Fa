@@ -2412,6 +2412,19 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 			return Ok(());
 		}
 		let ret = self.frame().ret;
+		let value = if ret == Repr::Union
+			&& let Some(owner) = self.frame().owner
+			&& let Some(sig) = self
+				.analysis
+				.functions
+				.get(&owner)
+				.and_then(|info| info.sig)
+		{
+			let from = self.type_of(self.value_node(node.index()));
+			self.project_union(value, from, self.types().sig(sig).ret, false, node)?
+		} else {
+			value
+		};
 		// the result is owned by the caller; what the function owns is dropped
 		let value = if ret.has_value() && value.repr.has_value() {
 			self.owned_as(value, ret, Some(node))?
@@ -3337,13 +3350,12 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 			return Ok(Val::never());
 		}
 		let slot = self.slot_of(symbol, node)?;
-		let value =
-			if matches!(slot.repr, Repr::Union | Repr::InlineUnion(_)) && value.repr != slot.repr {
-				let ty = self.analysis.symbols.symbol(symbol).ty;
-				self.inject(value, ty, None, value_node)?
-			} else {
-				value
-			};
+		let value = if matches!(slot.repr, Repr::Union | Repr::InlineUnion(_)) {
+			let ty = self.analysis.symbols.symbol(symbol).ty;
+			self.inject(value, ty, None, value_node)?
+		} else {
+			value
+		};
 		let value = self.owned_as(value, slot.repr, Some(value_node))?;
 		self.store(slot, value, value_node)?;
 		self.own_local(symbol, slot);
@@ -3457,6 +3469,9 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 			)?;
 			return Ok(Val::void());
 		}
+		let from = self.type_of(value);
+		let value_lowered =
+			self.project_union(value_lowered, from, self.type_of(target), false, value)?;
 		let value_lowered = self.owned_as(value_lowered, slot.repr, Some(value))?;
 		// the value it replaces is dropped (but what moved out of it); a key
 		// the assignment adds replaces nothing

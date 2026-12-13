@@ -33,6 +33,7 @@ use smallvec::{SmallVec, smallvec};
 use self::graph::Graph;
 use crate::analysis::{Argument, Callee, NodeFlags, PatternBinding};
 use crate::check::Walker;
+use crate::diagnostics::codes::advanced::{MEM003, MEM004};
 use crate::flow::Step;
 use crate::ids::{NodeId, PlaceId, ScopeId, SymbolId, TypeId};
 use crate::lower::copies::{
@@ -41,7 +42,7 @@ use crate::lower::copies::{
 };
 use crate::symbols::{Resolution, SymbolKind};
 use crate::syntax::{BindingKind, NodeList, View};
-use crate::types::TypeKind;
+use crate::types::{Ownership, TypeKind};
 
 type PatternDefaultEntry = (SmallVec<[SymbolId; 4]>, NodeId);
 
@@ -268,7 +269,7 @@ impl Walker<'_> {
 	/// A value node in a copy position: the value of a `let`/`mutable`, of
 	/// an assignment, of a `return`, an item stored by `push`/`add`.
 	pub(crate) fn note_copy_site(&mut self, value: NodeId) {
-		self.for_each_stored_result(value, |walker, result| {
+		self.for_each_stored_result(value, true, |walker, result| {
 			// a value that can't be copied is taken (foreign.rs); a worker's
 			// handle is shared by a copy, and moves where `move_handles` says
 			walker.consume_result(result, false);
@@ -651,6 +652,38 @@ impl Walker<'_> {
 		false
 	}
 
+	/// A resource cannot surrender fields needed by its destructor. A
+	/// projection of ordinary data reads the source without consuming it.
+	fn projects_resource(&mut self, node: NodeId) -> bool {
+		let Some(target) = self.a.coercion(node) else {
+			return false;
+		};
+		let types = &self.s.types;
+		let source = self.a.type_of(node);
+		let members = types.union_members(&source);
+		let kept = types.union_members(&target);
+		let projected = |&item| types.is_resource(item) && !kept.contains(&item);
+		if !members.iter().any(projected) {
+			return false;
+		}
+		for &item in members {
+			let member = types
+				.fitting_member(item, target, self.s.module_id(self.file))
+				.unwrap_or(target);
+			let error = match types.ownership(member) {
+				Ownership::Unique => self.diagnostic(&MEM003, node,
+					"a resource needs its fields for `destroy`: borrow the value or narrow the union first and move the whole resource"),
+				Ownership::Structure | Ownership::Dependent => self.diagnostic(&MEM004, node,
+					"a resource needs its fields for `destroy`: write `copy` to keep independent data"),
+				_ => continue,
+			};
+			self.report_flow(error);
+			return true;
+		}
+		self.set_flag(node, NodeFlags::RESOURCE_PROJECTION);
+		true
+	}
+
 	/// Visits the values a stored value may result in, each stored as if
 	/// written in its place: the results of a conditional, a block or a loop
 	/// (`result_inputs`), at any depth, except what the checker found
@@ -659,11 +692,14 @@ impl Walker<'_> {
 	pub(crate) fn for_each_stored_result(
 		&mut self,
 		value: NodeId,
+		storing: bool,
 		mut visit: impl FnMut(&mut Self, NodeId),
 	) {
 		let mut pending: SmallVec<[NodeId; 4]> = smallvec![value];
 		while let Some(node) = pending.pop() {
-			if self.a.has_flags(node, NodeFlags::UNREACHABLE) {
+			if self.a.has_flags(node, NodeFlags::UNREACHABLE)
+				|| storing && self.projects_resource(node)
+			{
 				continue;
 			}
 			match result_inputs(&self.tree, &self.a, node) {

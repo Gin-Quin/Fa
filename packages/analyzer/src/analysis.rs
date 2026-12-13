@@ -610,6 +610,8 @@ bitflags! {
 		/// A move-only result entering owning storage, including a fresh
 		/// result without a place in `moved_reads`.
 		const CONSUMED = 1 << 26;
+		/// Copy only the selected data. The resource remains whole for destroy.
+		const RESOURCE_PROJECTION = 1 << 27;
 	}
 }
 

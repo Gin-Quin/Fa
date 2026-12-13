@@ -381,8 +381,10 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		}
 		// A single optional object has an inline payload. Give its present
 		// branch the same source tag as a boxed union before dispatch.
+		let copy = self.flags(node).contains(NodeFlags::RESOURCE_PROJECTION);
+		let view = lent || copy;
 		let value =
-			self.box_widened(value, Repr::Optional(Scalar::Union), Some(from), lent, node)?;
+			self.box_widened(value, Repr::Optional(Scalar::Union), Some(from), view, node)?;
 		// Only borrow fields that pass through as-is. Converting a field can
 		// produce a temporary that dies at the end of its branch.
 		let exact = projections.iter().all(|&(source, target)| {
@@ -392,9 +394,9 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					.is_some_and(|i| self.same_type(fields[i as usize].ty, field.ty))
 			})
 		});
-		let moved = !lent && exact && self.unregister(value);
+		let moved = !view && exact && self.unregister(value);
 		let lent = lent && exact;
-		if !lent && !moved && self.types().is_unique(self.concrete_type(from)) {
+		if !lent && !moved && !copy && self.types().is_unique(self.concrete_type(from)) {
 			return Err(self.unsupported(node.index(), "copying a unique object between unions"));
 		}
 		self.project_members(value, &projections, lent, moved, None, node)

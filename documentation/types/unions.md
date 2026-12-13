@@ -335,8 +335,11 @@ order and releases only the old box. After a guard selects one object,
 `stored_projection` uses the analyzer's `CONSUMED` flag to distinguish a
 move into storage from a borrowed view of the same member. A borrowed
 optional union uses the same temporary box as a nonoptional union.
-A resource itself stays whole for
-`destroy`. Both engines project retained fields in shape order before
+A resource itself stays whole for `destroy`. The analyzer marks a
+`RESOURCE_PROJECTION` when storage takes only copyable data from it.
+The original owner keeps its lifetime. When another alternative must
+move whole, narrow the source first to separate the two operations.
+Both engines project retained fields in shape order before
 dropping omitted fields. Apply the same selection to union fields of
 projected objects. A borrowed field keeps its original owner through the
 call, including when a sibling field changes. Native task records hold a

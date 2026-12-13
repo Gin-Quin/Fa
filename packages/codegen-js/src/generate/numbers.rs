@@ -872,10 +872,15 @@ impl Generator<'_> {
 			let location = self.location(n);
 			value = self.range_check(value, target, repr, &location);
 		}
-		if fa_analyzer::lower::copies::stored_projection(self.tree, self.analysis, n)
-			&& self.types.is_unique(source)
-			&& (self.moves_whole(n) || self.is_temporary(n))
-			&& let Some(project) = self.move_projection(source, target)
+		let copy = self.has(n, NodeFlags::RESOURCE_PROJECTION);
+		if copy {
+			value = self.statement_temporary(n, value);
+		}
+		if (copy
+			|| fa_analyzer::lower::copies::stored_projection(self.tree, self.analysis, n)
+				&& self.types.is_unique(source)
+				&& (self.moves_whole(n) || self.is_temporary(n)))
+			&& let Some(project) = self.project(source, target, copy)
 		{
 			return js::call(&project, &[value.text]);
 		}

@@ -224,8 +224,6 @@ The following IDs identify earlier task proposals. Verify dated findings against
   `let _task = start identity(value)` in `generic = <Item>(value: Item)` runs on Bun and Node, natively it is cancelled; `owned_resource` takes it as a resource (`may_hold_resource`: `HAS_PARAM`) and `drop_function(Task<Item>)` is `None`, so `scoped_watch_statements` drops nothing, not even `faDrop`. `design/reviews/repros/js-task-one-path-move/captures.fa` (`generic`).
 - **On JavaScript, a cancelled task waits out its current `await sleep(n)` before it stops.**
   The page says `cancel()` ends the task's current wait (a timer is cleared, `concurrency.md`, JavaScript notes); the engineer saw the cancelled task stop only when its sleep ended (the order of the output is the same, the timing differs). Check `faCancel` against the timer of `sleep`, with a program that measures the delay.
-- **Native refuses `?.cancel()`.**
-  `current?.cancel()`, `holder.task?.cancel()` stop at build natively and on wasm with "`Task#cancel` is not supported by the native backend yet"; Bun runs them (the analyzer notes the cancel since cancelled-fresh-tasks) (`design/reviews/repros/await-cancelled-element/review-1/optional-chain.fa`, `design/reviews/repros/await-cancelled-element/review-1/optional-element.fa`).
 - **Follow-ups of cancelled-fresh-tasks (2026-12-10; the architect's "Follow-up" in `fa-lead/reports/architect-cancelled-outside-flow.md`).**
   False refusals the rule keeps: a function returning one of its `Task` parameters (`same(start …)`), a self-recursive spawner (`ping`/`pong` in `task-borrows-escape.fa`), a function value (`let make = spawn`), a task of a task (`await outer`), a `when` value.
 
@@ -234,8 +232,6 @@ The following IDs identify earlier task proposals. Verify dated findings against
 - **After `await take()` at module level, where `take` pops a task from a module-level array, the next write to the array is `REF013`.**
   `workers.push(start work())`, `console.log(await take())`, `workers.push(…)`: "`workers` is modified by the task started on line 14, which may still run", also when `take` drops the task without awaiting it (`design/reviews/repros/cancelled-fresh-tasks/engineer/module-take-ref013.fa`). The fixture `cancel-outside-flow.fa` gives each scenario its own array for it.
 - **Natively, cancelling the task a call gives back is refused.** `tasks.take(0).cancel()`: Bun runs it (`1 0`), native stops at build with "this place is not supported by the native backend yet" (the receiver of `Task#cancel` must be a place); naming the task first runs. Program: `design/reviews/repros/native-started-views-leftovers/engineer/cancel-call-result.fa`.
-- **Native cancel of a narrowed optional field, or of a field of a loop variable.**
-  With the analysis right (the `catch` in place): `if slot.task is not none { slot.task.cancel() }`, `let task = slot.task`, `await task catch …` prints `-1` on Bun, **natively `crash: segmentation fault at 0x0`**, wasm `1`; `for pair in team.pairs { pair.second.cancel() }`, then the popped pair's task awaited: Bun `-1`, native and wasm `1` (the cancel of a loop variable's field cancels nothing). The base's native binary does the same. Programs: `design/reviews/repros/await-cancelled-element/review-2/narrowed-field.fa`, `design/reviews/repros/await-cancelled-element/review-2/deep-field.fa` (expected `-1`).
 - **Test environment leftovers of test-harness-load (2026-12-06).**
   `cargo test -p fa-codebase-parser` still resolves `libc []` and `once_cell [alloc, race, std]` against the workspace's (its own test build only). Constant waits left in the harnesses: `packages/language-server/tests/disk.rs` (20 s, 5 s, 10 s), `stdio.rs` (10 s), `dependencies.rs` (`WAIT`, 30 s: its background clone of a `git+file` dependency missed it at a load of 29 in the validation of `integrate/bn`, 2026-12-11, and took 0.3 s alone), `packages/codegen-llvm/tests/inline_array_matrix.rs` (180 s): `time_limit` (`packages/analyzer/tests/support/time_limit.rs`) when one fails under load.
 
@@ -588,6 +584,8 @@ The following IDs identify earlier task proposals. Verify dated findings against
 
 ### Ownership, explicit copies, Set and with
 
+- **Moving a task from a fresh loop-local record is refused.**
+  In `design/reviews/repros/safety2-fields/move-next-iteration.fa`, `let task = holder.only` reports `MEM002` on its own move. Each iteration creates a new holder before taking the task.
 - **A wrapper passing a task through holds its borrows forever (false refusal, sound, on `main` too; found by task-borrows-call-outputs, 2026-12-09).**
   `function withTimeout = (task: Task<Integer>): Task<Integer> => task` (or `=> start timed(task)`), then `let result = await withTimeout(start upload(values))` and `values.push(4)`: `REF013`. The call makes no borrow of its own (its parameter is a task, not a place), so `certain_tasks` of the call is empty and the `await` ends nothing; the given task stays pending until the function returns. The call's certain tasks should include those of a `Task` argument the callee returns. Program: `design/reviews/repros/task-borrows-call-outputs/wrapper.fa`.
 - **Tasks over temporaries awaited through a combinator in the statement (false refusal, sound; task-borrows-call-outputs, 2026-12-09).**

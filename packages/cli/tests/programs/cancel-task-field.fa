@@ -1,0 +1,50 @@
+-- Cancellation acts on the whole receiver path, leaving earlier fields alone.
+type Job = { current: Task<Integer> }
+type Holder = { name: String, job: Job }
+type Pair = { first: Task<Integer>, second: Task<Integer> }
+type Slot = { current: Task<Integer>? }
+
+async function size = (values: Array<Integer>): Integer => values.length
+function launch = (values: Array<Integer>): Holder => Holder {
+	name = "job"
+	job = Job { current = start size(values) }
+}
+
+async function number = (value: Integer): Integer => value
+
+async function run = () => {
+	mutable values = [1]
+	let holder = launch(values)
+	holder.job.current.cancel()
+	values.push(4)
+	console.log(holder.name, values.length) -- prints: job 2
+
+	mutable pairs = [Pair { first = start number(17), second = start number(31) }]
+	for pair in pairs {
+		pair.second.cancel()
+	}
+	let pair = pairs.take(0)
+	let first = pair.first
+	let second = pair.second
+	console.log(await first catch _ => -1, await second catch _ => -1) -- prints: 17 -1
+
+	let slot = Slot { current = start number(12) }
+	if slot.current is not none {
+		slot.current.cancel()
+	}
+	let current = slot.current
+	if current is not none {
+		console.log(await current catch _ => -1) -- prints: -1
+	}
+
+	let another = Slot { current = start number(13) }
+	another.current?.cancel()
+	let task = another.current
+	if task is not none {
+		console.log(await task catch _ => -1) -- prints: -1
+	}
+	let empty = Slot { current = none }
+	empty.current?.cancel()
+}
+
+await run()

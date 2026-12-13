@@ -1,0 +1,13 @@
+-- refused: MEM002
+type Holder = { only: Task<Integer> }
+async function number = (value: Integer): Integer => value
+
+async function run = () => {
+	for index in 0..2 {
+		let holder = Holder { only = start number(index) }
+		let task = holder.only
+		console.log(await task catch _ => -1)
+	}
+}
+
+await run()

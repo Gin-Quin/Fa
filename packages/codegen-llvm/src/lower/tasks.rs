@@ -3215,13 +3215,9 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				Ok(Val::void())
 			}
 			"Task#cancel" => {
-				let View::Call { callee, .. } = self.view(node) else {
+				let Some(place) = self.receiver_place(node)? else {
 					return Err(self.unsupported(node.index(), path));
 				};
-				let View::Access { target, .. } = self.view(callee) else {
-					return Err(self.unsupported(node.index(), path));
-				};
-				let place = self.place(target)?;
 				let frame = self
 					.builder
 					.build_load(self.pointer_type(), place.pointer, "")?

@@ -353,8 +353,6 @@ The following IDs identify earlier task proposals. Verify dated findings against
 - **On JavaScript, a temporary resource read through `.value.toString()` in an argument is never destroyed.** `(try make(value)).value.toString()` as an argument of a detached start: natively `drop 6`, Bun never (`(try make(6)).value` alone is destroyed). Not tried outside a detached start. `design/reviews/repros/js-detached-leftovers/review-1/contexts.foreign.fa` (`failing(6)`).
 - **A temporary providing a structural view can be destroyed early or left undestroyed natively.**
   Native and wasm destroy the resource before reading the provided integer (`drop 8`, `plain 8`) or skip destruction for the string. Bun destroys the original after the last use in both cases. See `design/reviews/repros/alpha-js/fields.foreign.fa` and `design/reviews/repros/alpha-js/string-view.foreign.fa`.
-- **An item provided from a temporary array lacks a single owner.**
-  `provide Resource = [make(1), make(2)][0]` destroys both items before the read on native and wasm, then destroys the selected item again. JavaScript destroys neither. See `design/reviews/repros/alpha-js/fresh-array.foreign.fa`.
 - **A resource field read out of a temporary for a call leaves its sibling alive longer on JavaScript.**
   `consume(hold(1).resource)` borrows the field. Bun prints `consume 1`, `drop 1`, `drop 2`. Native prints `drop 2`, `consume 1`, `drop 1`. Both destroy the selected field after the call. See `design/reviews/repros/js-detached-leftovers/field-of-temporary.foreign.fa`.
   Nested fields also differ in sibling drop order. For `outer(4).pair.left` Bun destroys 5 then 6 while native destroys 6 then 5. See `design/reviews/repros/alpha-js/nested-fields.foreign.fa`.

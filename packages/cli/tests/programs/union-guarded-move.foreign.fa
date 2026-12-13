@@ -79,4 +79,21 @@ optional(false)
 -- prints: 61
 -- prints: drop 61
 -- prints: none
+
+type Failure = Errors { Stop }
+function attempt = (id: Integer): Large throws Failure => {
+	if id == 0 { throw Failure.Stop }
+	fresh(id)
+}
+function run = (id: Integer): Void throws Failure => {
+	let moved: Small | Integer = try attempt(id)
+	see(moved)
+}
+run(70) catch _ => console.log("caught")
+run(0) catch _ => console.log("caught")
+-- prints: drop 72
+-- prints: drop 70
+-- prints: read the long dynamic value of this field 71
+-- prints: drop 71
+-- prints: caught
 -- prints: drop 31

@@ -124,14 +124,18 @@ pub fn whole_result_inputs(
 	result_inputs(tree, analysis, node)
 }
 
-/// Whether a value, its groups and `try` stripped (a `try` of a place is
-/// the place), is a conditional, a block, a loop or `do`: a value of its
-/// own, never a place a call is lent.
-pub fn is_value_form(tree: &TypedSyntaxTree, analysis: &Analysis, mut node: NodeId) -> bool {
+fn unwrap_value(tree: &TypedSyntaxTree, mut node: NodeId) -> NodeId {
 	while let View::Group(inner) | View::Try(inner) = syntax::view(tree, node) {
 		node = inner;
 	}
-	result_inputs(tree, analysis, node).is_some()
+	node
+}
+
+/// Whether a value, its groups and `try` stripped (a `try` of a place is
+/// the place), is a conditional, a block, a loop or `do`: a value of its
+/// own, never a place a call is lent.
+pub fn is_value_form(tree: &TypedSyntaxTree, analysis: &Analysis, node: NodeId) -> bool {
+	result_inputs(tree, analysis, unwrap_value(tree, node)).is_some()
 }
 
 /// The root of the place a value may be read from: [`root`] of a name,
@@ -355,7 +359,7 @@ pub fn is_mutable_root(analysis: &Analysis, root: PlaceRoot) -> bool {
 pub fn stored_projection(tree: &TypedSyntaxTree, analysis: &Analysis, node: NodeId) -> bool {
 	analysis.coercion(node).is_some()
 		&& (analysis.union_member(node).is_none()
-			|| analysis.has_flags(Analysis::ungroup(tree, node), NodeFlags::CONSUMED))
+			|| analysis.has_flags(unwrap_value(tree, node), NodeFlags::CONSUMED))
 }
 
 /// Whether the read at a node is an exclusive last use of a local, in a copy
@@ -403,10 +407,7 @@ pub fn transfer(
 	if is_move(tree, analysis, value) {
 		return Transfer::Move;
 	}
-	let mut borrowed = value;
-	while let View::Try(inner) | View::Group(inner) = syntax::view(tree, borrowed) {
-		borrowed = inner;
-	}
+	let borrowed = unwrap_value(tree, value);
 	if matches!(syntax::view(tree, borrowed), View::Call { .. })
 		&& analysis.has_flags(borrowed, NodeFlags::PLACE)
 	{

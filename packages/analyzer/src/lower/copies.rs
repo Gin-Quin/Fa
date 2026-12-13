@@ -220,8 +220,8 @@ pub fn element_view(
 /// program not returning a reference; a built-in that makes or hands over its
 /// result (a task join, `pop`, `take`, a channel's `tryReceive`, `reduce`, a collection's
 /// `map`, an iterator's `toArray` and `find`); an awaited value (but a call
-/// returning a reference); a group or a
-/// `try` of a temporary; a conditional, a block or a loop each of whose
+/// returning a reference); a field, group or `try` of a temporary;
+/// a conditional, a block or a loop each of whose
 /// results is one (a branch that leaves has none).
 pub fn is_temporary(
 	tree: &TypedSyntaxTree,
@@ -238,6 +238,12 @@ pub fn is_temporary(
 			&& results.all(|input| is_temporary(tree, analysis, types, input));
 	}
 	match syntax::view(tree, n) {
+		View::Access { target, members } => {
+			is_temporary(tree, analysis, types, target)
+				&& members
+					.iter()
+					.all(|member| matches!(analysis.resolution(member), Resolution::Field(..)))
+		}
 		View::Await(inner) => !matches!(syntax::view(tree, Analysis::ungroup(tree, inner)),
 			View::Call { callee, .. } if returns_reference(analysis, types, callee)),
 		View::Call { callee, .. } => match analysis.call(n).map(|call| call.callee) {
@@ -719,6 +725,8 @@ mod tests {
 		let prelude = "type Item = { value: Integer }\nfunction make = (value: Integer): Item => Item { value }\nlet items = [make(1)]\nfunction first = (items: Array<Item>): Item in items throws IndexError => try items[0]\nlet pick: async (items: Array<Item>) => Item in items throws IndexError = first\nlet task = start make(9)\nmutable channel = std.concurrency.Channel<Item> { capacity = 1 }\n";
 		for (value, temporary) in [
 			("make(2)", true),
+			("make(2).value", true),
+			("(try first(items)).value", false),
 			("Item { value = 3 }", true),
 			("[make(4)]", true),
 			("(make(5))", true),

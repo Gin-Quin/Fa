@@ -38,6 +38,18 @@ function choose = (flag: Boolean) => {
 	show()
 	provide Logger? = if flag { make(17) } else { none }
 }
+type Pair = { first: Logger, second: Logger }
+function pair = (value: Integer): Pair => Pair { first = make(value), second = make(value + 1) }
+function fields = () => {
+	provide Logger = pair(18).first
+	show()
+	let kept = pair(20)
+	do {
+		provide Logger = kept.first
+		show()
+	}
+	console.log("still", kept.first.value)
+}
 function last = () => {
 	provide Logger = make(13)
 }
@@ -47,6 +59,7 @@ early(true)
 fail() catch _ => console.log("caught")
 choose(true)
 choose(false)
+fields()
 last()
 provide Logger = make(14)
 show()
@@ -70,6 +83,13 @@ console.log("end")
 -- prints: drop 15
 -- prints: value 16
 -- prints: drop 16
+-- prints: drop 19
+-- prints: value 18
+-- prints: value 20
+-- prints: still 20
+-- prints: drop 21
+-- prints: drop 20
+-- prints: drop 18
 -- prints: drop 13
 -- prints: value 14
 -- prints: end

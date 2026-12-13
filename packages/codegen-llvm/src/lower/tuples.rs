@@ -385,8 +385,9 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					)?;
 					this.raise_runtime("fa_error_index", &[position.into(), count.into()])
 				})?;
-				// the character is a new string
-				Ok(Some(self.fresh(self.load(out)?)))
+				// fa_string_get returns a static ASCII byte or an inline code
+				// unit. Neither needs a cleanup at the end of the statement.
+				Ok(Some(self.load_destination(out)?))
 			}
 			Repr::Map(_) => {
 				let map = self.expr(target)?;

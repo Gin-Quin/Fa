@@ -42038,6 +42038,455 @@ define weak hidden i128 @__modti3(i128 noundef %0, i128 noundef %1) local_unname
   ret i128 %10
 }
 
+; Function Attrs: nounwind optsize
+define hidden void @fa_string_decimal(ptr nocapture noundef readonly %0, i32 noundef %1, ptr nocapture noundef readonly %2, i32 noundef %3, i32 noundef %4, i64 noundef %5, i32 noundef %6, ptr noundef %7) local_unnamed_addr #17 {
+  %9 = alloca [24 x i8], align 16
+  call void @llvm.lifetime.start.p0(i64 24, ptr nonnull %9) #79
+  %10 = icmp eq i32 %6, 0
+  br i1 %10, label %13, label %11
+
+11:                                               ; preds = %8
+  %12 = call i32 @fa_decimal_i64(i64 noundef %5, ptr noundef nonnull %9) #75
+  br label %15
+
+13:                                               ; preds = %8
+  %14 = call i32 @fa_decimal_u64(i64 noundef %5, ptr noundef nonnull %9) #75
+  br label %15
+
+15:                                               ; preds = %13, %11
+  %16 = phi i32 [ %12, %11 ], [ %14, %13 ]
+  %17 = sub i32 24, %16
+  %18 = add i32 %16, 268435431
+  %19 = icmp ugt i32 %18, %1
+  br i1 %19, label %21, label %20
+
+20:                                               ; preds = %15
+  tail call fastcc void @out_of_memory() #80
+  unreachable
+
+21:                                               ; preds = %15
+  %22 = add i32 %17, %1
+  %23 = sub i32 268435455, %22
+  %24 = icmp ugt i32 %23, %3
+  br i1 %24, label %26, label %25
+
+25:                                               ; preds = %21
+  tail call fastcc void @out_of_memory() #80
+  unreachable
+
+26:                                               ; preds = %21
+  %27 = add i32 %22, %3
+  %28 = tail call ptr @fa_string_allocate(i32 noundef %27, i32 noundef %4, ptr noundef %7) #75
+  tail call fastcc void @copy_bytes(ptr noundef %28, ptr noundef %0, i32 noundef %1) #75
+  %29 = getelementptr inbounds i8, ptr %28, i32 %1
+  %30 = getelementptr inbounds i8, ptr %9, i32 %16
+  call fastcc void @copy_bytes(ptr noundef %29, ptr noundef nonnull %30, i32 noundef %17) #75
+  %31 = getelementptr inbounds i8, ptr %28, i32 %22
+  tail call fastcc void @copy_bytes(ptr noundef %31, ptr noundef %2, i32 noundef %3) #75
+  %32 = icmp sgt i32 %4, -1
+  br i1 %32, label %33, label %34
+
+33:                                               ; preds = %26
+  tail call fastcc void @string_finish_slow(ptr noundef %7) #75
+  br label %34
+
+34:                                               ; preds = %26, %33
+  call void @llvm.lifetime.end.p0(i64 24, ptr nonnull %9) #79
+  ret void
+}
+
+; Function Attrs: nofree norecurse nosync nounwind optsize memory(readwrite, inaccessiblemem: none)
+define hidden i32 @fa_string_values_equal(ptr noundef %0, i32 noundef %1, i32 noundef %2, ptr noundef %3, i32 noundef %4, i32 noundef %5) local_unnamed_addr #31 {
+  %7 = alloca %struct.FaString, align 4
+  %8 = alloca %struct.FaString, align 4
+  call void @llvm.lifetime.start.p0(i64 12, ptr nonnull %7) #79
+  store ptr %0, ptr %7, align 4, !tbaa !20
+  %9 = getelementptr inbounds %struct.FaString, ptr %7, i32 0, i32 1
+  store i32 %1, ptr %9, align 4, !tbaa !21
+  %10 = getelementptr inbounds %struct.FaString, ptr %7, i32 0, i32 2
+  store i32 %2, ptr %10, align 4, !tbaa !1
+  call void @llvm.lifetime.start.p0(i64 12, ptr nonnull %8) #79
+  store ptr %3, ptr %8, align 4, !tbaa !20
+  %11 = getelementptr inbounds %struct.FaString, ptr %8, i32 0, i32 1
+  store i32 %4, ptr %11, align 4, !tbaa !21
+  %12 = getelementptr inbounds %struct.FaString, ptr %8, i32 0, i32 2
+  store i32 %5, ptr %12, align 4, !tbaa !1
+  %13 = and i32 %5, %2
+  %14 = and i32 %13, 536870912
+  %15 = icmp eq i32 %14, 0
+  br i1 %15, label %25, label %16
+
+16:                                               ; preds = %6
+  %17 = icmp eq ptr %0, %3
+  %18 = icmp eq i32 %1, %4
+  %19 = and i1 %17, %18
+  %20 = xor i32 %5, %2
+  %21 = and i32 %20, 2147483647
+  %22 = icmp eq i32 %21, 0
+  %23 = and i1 %19, %22
+  %24 = zext i1 %23 to i32
+  br label %183
+
+25:                                               ; preds = %6
+  %26 = and i32 %2, 536870912
+  %27 = icmp eq i32 %26, 0
+  %28 = lshr i32 %2, 24
+  %29 = and i32 %28, 31
+  %30 = select i1 %27, ptr %0, ptr %7
+  %31 = select i1 %27, i32 %1, i32 %29
+  %32 = and i32 %5, 536870912
+  %33 = icmp eq i32 %32, 0
+  %34 = lshr i32 %5, 24
+  %35 = and i32 %34, 31
+  %36 = select i1 %33, ptr %3, ptr %8
+  %37 = select i1 %33, i32 %4, i32 %35
+  %38 = icmp sgt i32 %13, -1
+  br i1 %38, label %93, label %39
+
+39:                                               ; preds = %25
+  %40 = icmp eq i32 %31, %37
+  br i1 %40, label %41, label %183
+
+41:                                               ; preds = %39
+  switch i32 %31, label %47 [
+    i32 0, label %183
+    i32 1, label %42
+  ]
+
+42:                                               ; preds = %41
+  %43 = load i8, ptr %30, align 1, !tbaa !12
+  %44 = load i8, ptr %36, align 1, !tbaa !12
+  %45 = icmp eq i8 %43, %44
+  %46 = zext i1 %45 to i32
+  br label %183
+
+47:                                               ; preds = %41
+  %48 = icmp ult i32 %31, 17
+  br i1 %48, label %49, label %91
+
+49:                                               ; preds = %47
+  %50 = icmp ugt i32 %31, 7
+  br i1 %50, label %51, label %64
+
+51:                                               ; preds = %49
+  %52 = load i64, ptr %30, align 1
+  %53 = load i64, ptr %36, align 1
+  %54 = getelementptr inbounds i8, ptr %30, i32 %31
+  %55 = getelementptr inbounds i8, ptr %54, i32 -8
+  %56 = load i64, ptr %55, align 1
+  %57 = getelementptr inbounds i8, ptr %36, i32 %31
+  %58 = getelementptr inbounds i8, ptr %57, i32 -8
+  %59 = load i64, ptr %58, align 1
+  %60 = icmp eq i64 %52, %53
+  %61 = icmp eq i64 %56, %59
+  %62 = and i1 %60, %61
+  %63 = zext i1 %62 to i32
+  br label %183
+
+64:                                               ; preds = %49
+  %65 = icmp ugt i32 %31, 3
+  br i1 %65, label %66, label %79
+
+66:                                               ; preds = %64
+  %67 = load i32, ptr %30, align 1
+  %68 = load i32, ptr %36, align 1
+  %69 = getelementptr inbounds i8, ptr %30, i32 %31
+  %70 = getelementptr inbounds i8, ptr %69, i32 -4
+  %71 = load i32, ptr %70, align 1
+  %72 = getelementptr inbounds i8, ptr %36, i32 %31
+  %73 = getelementptr inbounds i8, ptr %72, i32 -4
+  %74 = load i32, ptr %73, align 1
+  %75 = icmp eq i32 %67, %68
+  %76 = icmp eq i32 %71, %74
+  %77 = and i1 %75, %76
+  %78 = zext i1 %77 to i32
+  br label %183
+
+79:                                               ; preds = %64
+  %80 = load i16, ptr %30, align 1
+  %81 = load i16, ptr %36, align 1
+  %82 = icmp eq i16 %80, %81
+  br i1 %82, label %83, label %183
+
+83:                                               ; preds = %79
+  %84 = add nsw i32 %31, -1
+  %85 = getelementptr inbounds i8, ptr %30, i32 %84
+  %86 = load i8, ptr %85, align 1, !tbaa !12
+  %87 = getelementptr inbounds i8, ptr %36, i32 %84
+  %88 = load i8, ptr %87, align 1, !tbaa !12
+  %89 = icmp eq i8 %86, %88
+  %90 = zext i1 %89 to i32
+  br label %183
+
+91:                                               ; preds = %47
+  %92 = call fastcc i32 @string_equal_bytes(ptr noundef %30, ptr noundef %36, i32 noundef %31) #75
+  br label %183
+
+93:                                               ; preds = %25
+  %94 = load i32, ptr @fa_virtual_string_slices, align 4, !tbaa !17
+  %95 = icmp ne i32 %94, 0
+  %96 = icmp ugt i32 %31, 1
+  %97 = and i1 %96, %95
+  br i1 %97, label %98, label %101
+
+98:                                               ; preds = %93
+  %99 = load i8, ptr %30, align 1, !tbaa !12
+  %100 = icmp sgt i8 %99, -65
+  br i1 %100, label %101, label %125
+
+101:                                              ; preds = %98, %93
+  %102 = icmp ugt i32 %31, 2
+  %103 = and i1 %102, %95
+  br i1 %103, label %104, label %110
+
+104:                                              ; preds = %101
+  %105 = getelementptr i8, ptr %30, i32 %31
+  %106 = getelementptr i8, ptr %105, i32 -3
+  %107 = load i8, ptr %106, align 1, !tbaa !12
+  %108 = add i8 %107, 11
+  %109 = icmp ult i8 %108, -5
+  br i1 %109, label %110, label %125
+
+110:                                              ; preds = %101, %104
+  %111 = icmp ugt i32 %37, 1
+  %112 = and i1 %111, %95
+  br i1 %112, label %113, label %116
+
+113:                                              ; preds = %110
+  %114 = load i8, ptr %36, align 1, !tbaa !12
+  %115 = icmp sgt i8 %114, -65
+  br i1 %115, label %116, label %125
+
+116:                                              ; preds = %113, %110
+  %117 = icmp ugt i32 %37, 2
+  %118 = and i1 %117, %95
+  br i1 %118, label %119, label %129
+
+119:                                              ; preds = %116
+  %120 = getelementptr i8, ptr %36, i32 %37
+  %121 = getelementptr i8, ptr %120, i32 -3
+  %122 = load i8, ptr %121, align 1, !tbaa !12
+  %123 = add i8 %122, 11
+  %124 = icmp ult i8 %123, -5
+  br i1 %124, label %129, label %125
+
+125:                                              ; preds = %119, %104, %113, %98
+  %126 = call fastcc i32 @compare_units(ptr noundef %30, i32 noundef %31, ptr noundef %36, i32 noundef %37) #75
+  %127 = icmp eq i32 %126, 0
+  %128 = zext i1 %127 to i32
+  br label %183
+
+129:                                              ; preds = %116, %119
+  %130 = icmp eq i32 %31, %37
+  br i1 %130, label %131, label %183
+
+131:                                              ; preds = %129
+  switch i32 %31, label %137 [
+    i32 0, label %183
+    i32 1, label %132
+  ]
+
+132:                                              ; preds = %131
+  %133 = load i8, ptr %30, align 1, !tbaa !12
+  %134 = load i8, ptr %36, align 1, !tbaa !12
+  %135 = icmp eq i8 %133, %134
+  %136 = zext i1 %135 to i32
+  br label %183
+
+137:                                              ; preds = %131
+  %138 = icmp ult i32 %31, 17
+  br i1 %138, label %139, label %181
+
+139:                                              ; preds = %137
+  %140 = icmp ugt i32 %31, 7
+  br i1 %140, label %141, label %154
+
+141:                                              ; preds = %139
+  %142 = load i64, ptr %30, align 1
+  %143 = load i64, ptr %36, align 1
+  %144 = getelementptr inbounds i8, ptr %30, i32 %31
+  %145 = getelementptr inbounds i8, ptr %144, i32 -8
+  %146 = load i64, ptr %145, align 1
+  %147 = getelementptr inbounds i8, ptr %36, i32 %31
+  %148 = getelementptr inbounds i8, ptr %147, i32 -8
+  %149 = load i64, ptr %148, align 1
+  %150 = icmp eq i64 %142, %143
+  %151 = icmp eq i64 %146, %149
+  %152 = and i1 %150, %151
+  %153 = zext i1 %152 to i32
+  br label %183
+
+154:                                              ; preds = %139
+  %155 = icmp ugt i32 %31, 3
+  br i1 %155, label %156, label %169
+
+156:                                              ; preds = %154
+  %157 = load i32, ptr %30, align 1
+  %158 = load i32, ptr %36, align 1
+  %159 = getelementptr inbounds i8, ptr %30, i32 %31
+  %160 = getelementptr inbounds i8, ptr %159, i32 -4
+  %161 = load i32, ptr %160, align 1
+  %162 = getelementptr inbounds i8, ptr %36, i32 %31
+  %163 = getelementptr inbounds i8, ptr %162, i32 -4
+  %164 = load i32, ptr %163, align 1
+  %165 = icmp eq i32 %157, %158
+  %166 = icmp eq i32 %161, %164
+  %167 = and i1 %165, %166
+  %168 = zext i1 %167 to i32
+  br label %183
+
+169:                                              ; preds = %154
+  %170 = load i16, ptr %30, align 1
+  %171 = load i16, ptr %36, align 1
+  %172 = icmp eq i16 %170, %171
+  br i1 %172, label %173, label %183
+
+173:                                              ; preds = %169
+  %174 = add nsw i32 %31, -1
+  %175 = getelementptr inbounds i8, ptr %30, i32 %174
+  %176 = load i8, ptr %175, align 1, !tbaa !12
+  %177 = getelementptr inbounds i8, ptr %36, i32 %174
+  %178 = load i8, ptr %177, align 1, !tbaa !12
+  %179 = icmp eq i8 %176, %178
+  %180 = zext i1 %179 to i32
+  br label %183
+
+181:                                              ; preds = %137
+  %182 = call fastcc i32 @string_equal_bytes(ptr noundef %30, ptr noundef %36, i32 noundef %31) #75
+  br label %183
+
+183:                                              ; preds = %91, %83, %79, %66, %51, %42, %41, %39, %129, %131, %132, %141, %156, %169, %173, %181, %125, %16
+  %184 = phi i32 [ %24, %16 ], [ %46, %42 ], [ %63, %51 ], [ %78, %66 ], [ %92, %91 ], [ 0, %39 ], [ 1, %41 ], [ 0, %79 ], [ %90, %83 ], [ %128, %125 ], [ %136, %132 ], [ %153, %141 ], [ %168, %156 ], [ %182, %181 ], [ 0, %129 ], [ 1, %131 ], [ 0, %169 ], [ %180, %173 ]
+  call void @llvm.lifetime.end.p0(i64 12, ptr nonnull %8) #79
+  call void @llvm.lifetime.end.p0(i64 12, ptr nonnull %7) #79
+  ret i32 %184
+}
+
+; Function Attrs: nofree norecurse nosync nounwind optsize memory(readwrite, inaccessiblemem: none)
+define hidden i32 @fa_string_values_compare(ptr noundef %0, i32 noundef %1, i32 noundef %2, ptr noundef %3, i32 noundef %4, i32 noundef %5) local_unnamed_addr #31 {
+  %7 = alloca %struct.FaString, align 4
+  %8 = alloca %struct.FaString, align 4
+  %9 = and i32 %2, -1610612736
+  %10 = and i32 %9, %5
+  %11 = icmp ne i32 %10, -1610612736
+  %12 = icmp eq ptr %0, %3
+  %13 = or i1 %12, %11
+  br i1 %13, label %23, label %14
+
+14:                                               ; preds = %6
+  %15 = ptrtoint ptr %3 to i32
+  %16 = ptrtoint ptr %0 to i32
+  %17 = zext i32 %16 to i64
+  %18 = tail call i64 @llvm.bswap.i64(i64 %17)
+  %19 = zext i32 %15 to i64
+  %20 = tail call i64 @llvm.bswap.i64(i64 %19)
+  %21 = icmp ult i64 %18, %20
+  %22 = select i1 %21, i32 -1, i32 1
+  br label %41
+
+23:                                               ; preds = %6
+  call void @llvm.lifetime.start.p0(i64 12, ptr nonnull %7) #79
+  store ptr %0, ptr %7, align 4, !tbaa !20
+  %24 = getelementptr inbounds %struct.FaString, ptr %7, i32 0, i32 1
+  store i32 %1, ptr %24, align 4, !tbaa !21
+  %25 = getelementptr inbounds %struct.FaString, ptr %7, i32 0, i32 2
+  store i32 %2, ptr %25, align 4, !tbaa !1
+  call void @llvm.lifetime.start.p0(i64 12, ptr nonnull %8) #79
+  store ptr %3, ptr %8, align 4, !tbaa !20
+  %26 = getelementptr inbounds %struct.FaString, ptr %8, i32 0, i32 1
+  store i32 %4, ptr %26, align 4, !tbaa !21
+  %27 = getelementptr inbounds %struct.FaString, ptr %8, i32 0, i32 2
+  store i32 %5, ptr %27, align 4, !tbaa !1
+  %28 = and i32 %2, 536870912
+  %29 = icmp eq i32 %28, 0
+  %30 = lshr i32 %2, 24
+  %31 = and i32 %30, 31
+  %32 = select i1 %29, ptr %0, ptr %7
+  %33 = select i1 %29, i32 %1, i32 %31
+  %34 = and i32 %5, 536870912
+  %35 = icmp eq i32 %34, 0
+  %36 = lshr i32 %5, 24
+  %37 = and i32 %36, 31
+  %38 = select i1 %35, ptr %3, ptr %8
+  %39 = select i1 %35, i32 %4, i32 %37
+  %40 = call i32 @fa_string_compare(ptr noundef %32, i32 noundef %33, ptr noundef %38, i32 noundef %39) #75
+  call void @llvm.lifetime.end.p0(i64 12, ptr nonnull %8) #79
+  call void @llvm.lifetime.end.p0(i64 12, ptr nonnull %7) #79
+  br label %41
+
+41:                                               ; preds = %23, %14
+  %42 = phi i32 [ %22, %14 ], [ %40, %23 ]
+  ret i32 %42
+}
+
+; Function Attrs: mustprogress nocallback nofree nosync nounwind speculatable willreturn memory(none)
+declare i64 @llvm.bswap.i64(i64) #50
+
+; Function Attrs: alwaysinline nounwind optsize
+define hidden void @fa_string_drop(ptr noundef %0, i32 noundef %1) local_unnamed_addr #13 {
+  %3 = and i32 %1, 1073741823
+  %4 = add nsw i32 %3, -268435455
+  %5 = icmp ult i32 %4, -268435454
+  %6 = and i32 %1, 1
+  %7 = icmp ne i32 %6, 0
+  %8 = or i1 %7, %5
+  br i1 %8, label %16, label %9
+
+9:                                                ; preds = %2
+  %10 = getelementptr inbounds %struct.StringHeader, ptr %0, i32 -1
+  %11 = icmp sgt i32 %1, -1
+  br i1 %11, label %12, label %13
+
+12:                                               ; preds = %9
+  tail call fastcc void @string_free_metadata(ptr noundef nonnull %10) #76
+  br label %13
+
+13:                                               ; preds = %9, %12
+  %14 = and i32 %1, 268435455
+  %15 = add nuw nsw i32 %14, 20
+  tail call void @fa_free(ptr noundef nonnull %10, i32 noundef %15, i32 noundef 4) #77
+  br label %16
+
+16:                                               ; preds = %13, %2
+  ret void
+}
+
+; Function Attrs: alwaysinline nounwind optsize
+define hidden void @fa_string_copy(ptr nocapture noundef writeonly %0, ptr nocapture noundef readonly %1) local_unnamed_addr #13 {
+  %3 = alloca %struct.FaString, align 4
+  %4 = getelementptr inbounds %struct.FaString, ptr %1, i32 0, i32 2
+  %5 = load i32, ptr %4, align 4, !tbaa !1
+  %6 = and i32 %5, 536870912
+  %7 = icmp eq i32 %6, 0
+  br i1 %7, label %8, label %14
+
+8:                                                ; preds = %2
+  %9 = and i32 %5, 1610612735
+  %10 = icmp ne i32 %9, 0
+  %11 = and i32 %5, 1342177280
+  %12 = icmp ne i32 %11, 268435456
+  %13 = and i1 %10, %12
+  br i1 %13, label %15, label %14
+
+14:                                               ; preds = %8, %2
+  tail call void @llvm.memcpy.p0.p0.i32(ptr noundef nonnull align 4 dereferenceable(12) %0, ptr noundef nonnull align 4 dereferenceable(12) %1, i32 12, i1 false), !tbaa.struct !7
+  br label %20
+
+15:                                               ; preds = %8
+  %16 = load ptr, ptr %1, align 4, !tbaa !20
+  %17 = getelementptr inbounds %struct.FaString, ptr %1, i32 0, i32 1
+  %18 = load i32, ptr %17, align 4, !tbaa !21
+  call void @llvm.lifetime.start.p0(i64 12, ptr nonnull %3) #79
+  %19 = and i32 %5, -1073741824
+  call fastcc void @owned_copy_with(ptr dead_on_unwind nonnull writable sret(%struct.FaString) align 4 %3, ptr noundef %16, i32 noundef %18, i32 noundef %19) #75
+  call void @llvm.memcpy.p0.p0.i32(ptr noundef nonnull align 4 dereferenceable(12) %0, ptr noundef nonnull align 4 dereferenceable(12) %3, i32 12, i1 false), !tbaa.struct !7
+  call void @llvm.lifetime.end.p0(i64 12, ptr nonnull %3) #79
+  br label %20
+
+20:                                               ; preds = %15, %14
+  ret void
+}
+
 ; Function Attrs: mustprogress nocallback nofree nosync nounwind speculatable willreturn memory(none)
 declare i32 @llvm.ctlz.i32(i32, i1 immarg) #50
 

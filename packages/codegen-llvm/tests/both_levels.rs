@@ -16,6 +16,7 @@ fn fixtures_print_the_same_at_both_levels() {
 	}
 	let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
 	for fixture in [
+		"tests/programs/decimal-templates.fa",
 		// an observer's conditional copy of a `mutates` parameter
 		"../analyzer/tests/cases/advanced/11-reactivity/observer-parameter-copy.fa",
 		// a read of an element that failed, computed again when it is created

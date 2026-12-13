@@ -1,0 +1,19 @@
+-- require-split: true
+-- asynchronous: false
+-- prints: 1 2 -1
+-- file: application/main.fa
+export function = () => {
+	mutable key = library.label(Int64.minValue)
+	let labels = [library.label(42), key]
+	key += "!"
+	console.log(library.find(library.label(42), labels), library.find(library.label(Int64.minValue), labels), library.find(key, labels))
+}
+-- file: library/label.fa
+export function = (value: Int64): String => "item-{value}🍐"
+-- file: library/find.fa
+export function = (key: String, labels: Array<String>): Integer => {
+	for index in 0..labels.length {
+		if labels[index] == key { return index + 1 }
+	}
+	-1
+}

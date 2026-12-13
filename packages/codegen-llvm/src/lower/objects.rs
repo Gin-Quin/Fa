@@ -1121,8 +1121,10 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			} else {
 				None
 			};
+			// A string template can fill the fresh field directly even though
+			// functions return standalone strings by value.
 			let field_destination = destination
-				.filter(|_| self.uses_return_slot(repr))
+				.filter(|_| repr == Repr::Str || self.uses_return_slot(repr))
 				.map(|slot| {
 					self.builder
 						.build_struct_gep(structure, slot.pointer, index, "result.field")

@@ -1,0 +1,49 @@
+-- Prefix, suffix and both sides of a single decimal interpolation.
+function prefix = (n: Int64): String => "item-{n}"
+function suffix = (n: UInt64): String => "{n}款"
+function wrapped = (n: Int8): String => "🍐{n}é"
+function label = (n: UInt8): String => "x{n}y"
+function pair = (x: Integer, y: Integer): String => "x{x}y{y}"
+type Row = { label: String, id: Integer }
+function row = (n: Int64, id: String): Row throws ParseError => Row {
+	label = "item-{n}"
+	id = try Integer.parse(id)
+}
+type Permissions = Fields { read, write }
+function flags = (value: Permissions): String => "flags {value}"
+function same = (left: String, right: String): Boolean => left == right
+function before = (left: String, right: String): Boolean => left < right
+
+-- Inline words must sort by the first differing byte, then by length.
+assert before(label(19), label(20))
+assert before("az", "ba")
+assert before("a", "a\0")
+assert before("a\0", "a\0b")
+assert before("sameword-1", "sameword-2")
+assert not before("same", "same")
+assert before("🍐", "\u{E000}")
+assert before("item", prefix(Int64.minValue))
+
+assert same(prefix(Int64.minValue), "item--9223372036854775808")
+assert same(suffix(UInt64.maxValue), "18446744073709551615款")
+assert same(wrapped(Int8.minValue), "🍐-128é")
+assert same(label(UInt8.maxValue), "x255y")
+assert pair(-1, 0) == "x-1y0"
+console.log(flags(Permissions.read))
+-- prints: flags { read }
+assert not same(label(0), label(1))
+assert same(prefix(42), prefix(42))
+assert same(suffix(0), "0款")
+assert wrapped(-1).length == 5
+-- The first field owns a heap block if parsing the next field fails.
+let first = try row(Int64.minValue, "7")
+assert first.label == "item--9223372036854775808" and first.id == 7
+let failed = row(Int64.minValue, "bad") catch error => Row { label = "caught", id = 0 }
+assert failed.label == "caught"
+mutable value = prefix(Int64.minValue)
+let saved = value
+value += "!"
+assert saved == "item--9223372036854775808"
+assert value == "item--9223372036854775808!"
+console.log("decimal templates ok")
+-- prints: decimal templates ok

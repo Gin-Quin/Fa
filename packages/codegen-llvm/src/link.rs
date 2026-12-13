@@ -125,6 +125,7 @@ pub fn link_objects(
 	target: Target,
 	options: &Options,
 	split: &crate::split::SplitOptions,
+	partitions: usize,
 	objects: &[PathBuf],
 	output: &Path,
 	libraries: &Libraries,
@@ -150,6 +151,9 @@ pub fn link_objects(
 			command.arg("-lm").arg("-pthread");
 			command.arg("-Wl,--gc-sections");
 			if split.lto {
+				if split.full_lto && !options.size && partitions > 1 {
+					command.arg(format!("-Wl,--lto-partitions={}", partitions.min(jobs)));
+				}
 				command.arg(format!("-Wl,--thinlto-jobs={jobs}"));
 				command.arg(format!("-Wl,--lto-O{lto_level}"));
 				command.arg(format!("-Wl,-mllvm,-import-instr-limit={}", import_limit()));

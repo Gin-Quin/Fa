@@ -2925,7 +2925,7 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 			)),
 			View::String(text) => Ok(self.string_constant(text)),
 			View::None => Ok(Val::none()),
-			View::Template { parts } => self.template(parts),
+			View::Template { parts } => self.template(node, parts),
 			View::Name(_) => self.name(node),
 			View::Group(inner) => self.expr(inner),
 			View::Arithmetic { op, operands } => self.arithmetic(node, op, operands),

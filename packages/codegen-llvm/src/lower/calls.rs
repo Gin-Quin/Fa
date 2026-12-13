@@ -1070,15 +1070,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				let [a, b, ..] = values.as_slice() else {
 					return Err(self.unsupported(node.index(), path));
 				};
-				let (a, a_length) = self.string_parts(*a)?;
-				let (b, b_length) = self.string_parts(*b)?;
-				let compare = self.runtime.function("fa_string_compare")?;
-				let order = self
-					.call_value(
-						compare,
-						&[a.into(), a_length.into(), b.into(), b_length.into()],
-					)?
-					.into_int_value();
+				let order = self.compare_strings(*a, *b, false)?;
 				let order = self
 					.builder
 					.build_int_s_extend(order, self.context.i64_type(), "")?;
@@ -2196,7 +2188,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					"",
 				)?;
 				let pair = self.builder.build_insert_value(pair, character, 1, "")?;
-				Ok(self.fresh(Val::new(repr, pair.into_struct_value())))
+				// A single code unit from fa_string_get owns no heap block.
+				Ok(Val::new(repr, pair.into_struct_value()))
 			}
 			_ => Err(self.unsupported(node.index(), &format!("`{path}`"))),
 		}

@@ -1050,41 +1050,20 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				Ok(equal)
 			}
 			Repr::Str if right.repr == Repr::Str => {
-				if op.is_none() {
-					return self.strings_equal(left, right);
-				}
-				let (a, a_length) = self.string_parts(left)?;
-				let (b, b_length) = self.string_parts(right)?;
-				let arguments = [a.into(), a_length.into(), b.into(), b_length.into()];
-				let i32 = self.context.i32_type();
-				match op {
-					None => {
-						let equal = self.runtime.function("fa_string_equal")?;
-						let result = self.call_value(equal, &arguments)?.into_int_value();
-						Ok(self.builder.build_int_compare(
-							IntPredicate::NE,
-							result,
-							i32.const_zero(),
-							"",
-						)?)
-					}
-					Some(op) => {
-						let compare = self.runtime.function("fa_string_compare")?;
-						let result = self.call_value(compare, &arguments)?.into_int_value();
-						let predicate = match op {
-							CompareOp::Less => IntPredicate::SLT,
-							CompareOp::LessOrEqual => IntPredicate::SLE,
-							CompareOp::Greater => IntPredicate::SGT,
-							CompareOp::GreaterOrEqual => IntPredicate::SGE,
-						};
-						Ok(self.builder.build_int_compare(
-							predicate,
-							result,
-							i32.const_zero(),
-							"",
-						)?)
-					}
-				}
+				let result = self.compare_strings(left, right, op.is_none())?;
+				let predicate = match op {
+					None => IntPredicate::NE,
+					Some(CompareOp::Less) => IntPredicate::SLT,
+					Some(CompareOp::LessOrEqual) => IntPredicate::SLE,
+					Some(CompareOp::Greater) => IntPredicate::SGT,
+					Some(CompareOp::GreaterOrEqual) => IntPredicate::SGE,
+				};
+				Ok(self.builder.build_int_compare(
+					predicate,
+					result,
+					self.context.i32_type().const_zero(),
+					"",
+				)?)
 			}
 			// structural equality: every field, every item
 			Repr::Object(ty) if op.is_none() => {
@@ -1421,15 +1400,26 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	/// evaluated once, from left to right, stopping at the first false
 	/// comparison.
 	pub(crate) fn comparison(&mut self, form: &Compare) -> Result<Val<'ctx>, Error> {
+		let mut left = self.expr(form.first)?;
+		let mark = self.mark();
+		// A single comparison has no short-circuit edge. Keep its result
+		// in SSA instead of storing and reloading a boolean.
+		if let &[(op, node)] = form.rest.as_slice() {
+			let right = self.expr(node)?;
+			if left.repr == Repr::Never || right.repr == Repr::Never {
+				return Ok(Val::never());
+			}
+			let holds = self.compare(left, right, Some(op), form.first)?;
+			self.end_scope(mark, None)?;
+			return Ok(Val::new(Repr::Bool, holds));
+		}
+		// Later operands of a chain are conditional. Drop their
+		// temporaries on each way to the end.
 		let result = self.alloca(Repr::Bool, "comparison")?;
 		let bool_type = self.context.bool_type();
 		self.builder
 			.build_store(result.pointer, bool_type.const_zero())?;
 		let end = self.append_block("end_comparison");
-		let mut left = self.expr(form.first)?;
-		// the operands after the second are evaluated conditionally: their
-		// temporaries are dropped on each way to the end
-		let mark = self.mark();
 		for (index, (left_node, op, right_node)) in form.pairs().enumerate() {
 			let right = self.expr(right_node)?;
 			if left.repr == Repr::Never || right.repr == Repr::Never {

@@ -5,6 +5,7 @@ use fa_analyzer::ids::NodeId;
 use fa_analyzer::symbols::Resolution;
 use fa_analyzer::syntax::{TemplatePart, TemplateParts, View};
 use inkwell::IntPredicate;
+use inkwell::attributes::AttributeLoc;
 use inkwell::values::{BasicValue, FunctionValue, InstructionOpcode, IntValue, PointerValue};
 
 use crate::error::Error;
@@ -12,6 +13,16 @@ use crate::lower::values::{IntRepr, Repr, Val};
 use crate::lower::{Lowering, Slot};
 
 impl<'ctx> Lowering<'_, 'ctx> {
+	fn decimal_input(&self, value: IntValue<'ctx>, signed: bool) -> Result<IntValue<'ctx>, Error> {
+		Ok(if signed {
+			self.builder
+				.build_int_s_extend_or_bit_cast(value, self.context.i64_type(), "")?
+		} else {
+			self.builder
+				.build_int_z_extend_or_bit_cast(value, self.context.i64_type(), "")?
+		})
+	}
+
 	/// Decimal text borrows a private scratch buffer until the statement
 	/// ends. `take` copies the view when a string must escape into an owner;
 	/// immediate consumers (padding, parsing, interpolation) need no copy.
@@ -25,13 +36,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		if int.bits > 64 {
 			return Ok(None);
 		}
-		let raw = if int.signed {
-			self.builder
-				.build_int_s_extend_or_bit_cast(value.int(), self.context.i64_type(), "")?
-		} else {
-			self.builder
-				.build_int_z_extend_or_bit_cast(value.int(), self.context.i64_type(), "")?
-		};
+		let raw = self.decimal_input(value.int(), int.signed)?;
 		if self.in_coroutine() {
 			let name = if int.signed {
 				"fa_string_i64"
@@ -70,42 +75,80 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		Ok(Some(Val::new(Repr::Str, pair.into_struct_value())))
 	}
 
-	/// The only part of a template, an integer of at most 64 bits.
-	pub(crate) fn integer_part(&self, parts: TemplateParts<'_>) -> Option<NodeId> {
-		let mut meaningful = parts
+	/// A single decimal integer, optionally surrounded by literal text.
+	fn decimal_parts<'t>(&self, parts: TemplateParts<'t>) -> Option<(&'t str, NodeId, &'t str)> {
+		let mut parts = parts
 			.iter()
-			.filter(|p| !matches!(p, TemplatePart::Text(text) if text.is_empty()));
-		let Some(TemplatePart::Expression(node)) = meaningful.next() else {
+			.filter(|part| !matches!(part, TemplatePart::Text("")));
+		let (prefix, expression) = match parts.next()? {
+			TemplatePart::Text(text) => (text, parts.next()?),
+			part => ("", part),
+		};
+		let TemplatePart::Expression(node) = expression else {
 			return None;
 		};
-		if meaningful.next().is_some() {
-			return None;
-		}
+		let suffix = match parts.next() {
+			None => "",
+			Some(TemplatePart::Text(text)) if parts.next().is_none() => text,
+			_ => return None,
+		};
 		match self.node_repr(node) {
-			Ok(Repr::Int(int)) if int.bits <= 64 && !self.prints_flags(node) => Some(node),
+			Ok(Repr::Int(int)) if int.bits <= 64 && !self.prints_flags(node) => {
+				Some((prefix, node, suffix))
+			}
 			_ => None,
 		}
 	}
 
+	/// The only part of a template, an integer of at most 64 bits.
+	pub(crate) fn integer_part(&self, parts: TemplateParts<'_>) -> Option<NodeId> {
+		let ("", node, "") = self.decimal_parts(parts)? else {
+			return None;
+		};
+		Some(node)
+	}
+
+	/// Keep decimal scratch space and the complete checked allocation in
+	/// one runtime call when both neighbours are known literal spans.
 	fn single_integer_template(
 		&mut self,
+		template: NodeId,
 		parts: TemplateParts<'_>,
 	) -> Result<Option<Val<'ctx>>, Error> {
-		let mut meaningful = parts
-			.iter()
-			.filter(|p| !matches!(p, TemplatePart::Text(text) if text.is_empty()));
-		if let Some(TemplatePart::Expression(node)) = meaningful.next()
-			&& meaningful.next().is_none()
-			&& matches!(self.node_repr(node)?, Repr::Int(int) if int.bits <= 64)
-			&& !self.prints_flags(node)
-		{
-			let value = self.expr(node)?;
-			if value.repr == Repr::Never {
-				return Ok(Some(value));
-			}
+		let Some((prefix, node, suffix)) = self.decimal_parts(parts) else {
+			return Ok(None);
+		};
+		let value = self.expr(node)?;
+		if value.repr == Repr::Never {
+			return Ok(Some(value));
+		}
+		if prefix.is_empty() && suffix.is_empty() {
 			return self.integer_string(value);
 		}
-		Ok(None)
+		let Repr::Int(int) = value.repr else {
+			unreachable!("a checked decimal integer")
+		};
+		let simple = if prefix.is_ascii() && suffix.is_ascii() {
+			self.simple_flag()
+		} else {
+			self.usize.const_zero()
+		};
+		let out = self.call_return_slot(template, Repr::Str)?;
+		let arguments = [
+			self.constant_bytes(prefix.as_bytes()).into(),
+			self.usize.const_int(prefix.len() as u64, false).into(),
+			self.constant_bytes(suffix.as_bytes()).into(),
+			self.usize.const_int(suffix.len() as u64, false).into(),
+			simple.into(),
+			self.decimal_input(value.int(), int.signed)?.into(),
+			self.context
+				.i32_type()
+				.const_int(int.signed as u64, false)
+				.into(),
+			out.pointer.into(),
+		];
+		self.call_runtime("fa_string_decimal", &arguments)?;
+		Ok(Some(self.fresh(self.load_destination(out)?)))
 	}
 
 	/// Whether evaluating an expression runs no code that could change a
@@ -330,7 +373,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		if destination.is_some() {
 			return Ok(Some(Val::void()));
 		}
-		let result = self.load(result)?;
+		let result = self.load_destination(result)?;
 		Ok(Some(self.fresh(result)))
 	}
 
@@ -551,84 +594,53 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			.map_err(|error| Error::Llvm(error.to_string()))
 	}
 
-	/// Inline strings have zero padding after their bytes. Two such values
-	/// compare in three words; the optional SIMPLE optimization flag is ignored.
-	pub(crate) fn strings_equal(
+	/// Compare two evaluated string values. Equality returns a nonzero
+	/// result for a match. Ordering returns the sign of the comparison.
+	pub(crate) fn compare_strings(
 		&mut self,
 		left: Val<'ctx>,
 		right: Val<'ctx>,
+		equality: bool,
 	) -> Result<IntValue<'ctx>, Error> {
-		let a = left.value.expect("a string").into_struct_value();
-		let b = right.value.expect("a string").into_struct_value();
-		let ac = self.string_capacity(left)?;
-		let bc = self.string_capacity(right)?;
-		let both = self.builder.build_and(ac, bc, "")?;
-		let flag = self
-			.builder
-			.build_and(both, self.string_inline_flag(), "")?;
-		let inline =
+		let name = if equality {
+			"fa_string_values_equal"
+		} else {
+			"fa_string_values_compare"
+		};
+		let left = left.value.expect("a string").into_struct_value();
+		let right = right.value.expect("a string").into_struct_value();
+		// Pass the six already evaluated words directly. Passing the address
+		// of each snapshot would force callers to spill both strings.
+		let word = |value, index| {
 			self.builder
-				.build_int_compare(IntPredicate::NE, flag, self.usize.const_zero(), "")?;
-		let small = self.append_block("inline_equal");
-		let external = self.append_block("external_equal");
-		let end = self.append_block("string_equal");
-		self.builder
-			.build_conditional_branch(inline, small, external)?;
-		self.builder.position_at_end(small);
-		let mut same = self.context.bool_type().const_int(1, false);
-		for index in 0..3 {
-			let av = self.builder.build_extract_value(a, index, "")?;
-			let bv = self.builder.build_extract_value(b, index, "")?;
-			let (av, bv) = if index == 0 {
-				(
-					self.builder
-						.build_ptr_to_int(av.into_pointer_value(), self.usize, "")?,
-					self.builder
-						.build_ptr_to_int(bv.into_pointer_value(), self.usize, "")?,
-				)
-			} else if index == 2 {
-				let mask = self.simple_flag().const_not();
-				(
-					self.builder.build_and(av.into_int_value(), mask, "")?,
-					self.builder.build_and(bv.into_int_value(), mask, "")?,
-				)
-			} else {
-				(av.into_int_value(), bv.into_int_value())
-			};
-			let equal = self
-				.builder
-				.build_int_compare(IntPredicate::EQ, av, bv, "")?;
-			same = self.builder.build_and(same, equal, "")?;
-		}
-		self.builder.build_unconditional_branch(end)?;
-		self.builder.position_at_end(external);
-		let (ap, al) = self.string_parts(left)?;
-		let (bp, bl) = self.string_parts(right)?;
-		let equal = self
-			.call_value(
-				self.runtime.function("fa_string_equal_flags")?,
-				&[
-					ap.into(),
-					al.into(),
-					ac.into(),
-					bp.into(),
-					bl.into(),
-					bc.into(),
-				],
-			)?
-			.into_int_value();
-		let equal = self.builder.build_int_compare(
-			IntPredicate::NE,
-			equal,
-			self.context.i32_type().const_zero(),
+				.build_extract_value(value, index, "")
+				.map(Into::into)
+		};
+		let call = self.builder.build_call(
+			self.runtime.function(name)?,
+			&[
+				word(left, 0)?,
+				word(left, 1)?,
+				word(left, 2)?,
+				word(right, 0)?,
+				word(right, 1)?,
+				word(right, 2)?,
+			],
 			"",
 		)?;
-		let external_end = self.builder.get_insert_block().expect("a block");
-		self.builder.build_unconditional_branch(end)?;
-		self.builder.position_at_end(end);
-		let result = self.builder.build_phi(self.context.bool_type(), "equal")?;
-		result.add_incoming(&[(&same, small), (&equal, external_end)]);
-		Ok(result.as_basic_value().into_int_value())
+		// In a whole module a literal's known length folds the comparison
+		// down to fixed loads. Only expand this particular call site.
+		if equality && !self.is_split() && (left.is_const() || right.is_const()) {
+			call.add_attribute(
+				AttributeLoc::Function,
+				self.runtime.attribute("alwaysinline"),
+			);
+		}
+		Ok(call
+			.try_as_basic_value()
+			.basic()
+			.expect("a comparison")
+			.into_int_value())
 	}
 
 	/// Append without exposing the destination header to the slow runtime
@@ -1551,8 +1563,12 @@ impl<'ctx> Lowering<'_, 'ctx> {
 
 	/// `"text {value} text"`: each part is evaluated and converted in the
 	/// written order ([`Self::template_part`]), then the text is built.
-	pub(crate) fn template(&mut self, parts: TemplateParts<'_>) -> Result<Val<'ctx>, Error> {
-		if let Some(value) = self.single_integer_template(parts)? {
+	pub(crate) fn template(
+		&mut self,
+		node: NodeId,
+		parts: TemplateParts<'_>,
+	) -> Result<Val<'ctx>, Error> {
+		if let Some(value) = self.single_integer_template(node, parts)? {
 			return Ok(value);
 		}
 		if let Some(value) = self.string_template(parts, None, None)? {

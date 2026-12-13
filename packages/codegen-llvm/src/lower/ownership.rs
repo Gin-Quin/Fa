@@ -423,6 +423,20 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		if !self.needs_drop(value.repr) {
 			return Ok(value);
 		}
+		// Literal bytes are immortal. Keep counted views (including
+		// compile-time lone surrogates) on the materializing path.
+		if value.repr == Repr::Str
+			&& raw.into_struct_value().is_const()
+			&& let Some(capacity) = self.string_capacity(value)?.get_zero_extended_constant()
+		{
+			// Match static_capacity: SIMPLE alone, or LITERAL and a unit count.
+			let bits = self.usize.get_bit_width();
+			let simple = 1 << (bits - 1);
+			let literal = 1 << (bits - 4);
+			if capacity == 0 || capacity == simple || (literal..2 * literal).contains(&capacity) {
+				return Ok(value);
+			}
+		}
 		let copied = self.call_copy(&self.builder, value.repr, raw)?;
 		Ok(Val::new(value.repr, copied))
 	}
@@ -474,6 +488,9 @@ impl<'ctx> Lowering<'_, 'ctx> {
 
 	/// `fa.copy.<shape>(value) -> value`.
 	pub(crate) fn copy_function(&self, repr: Repr) -> Result<FunctionValue<'ctx>, Error> {
+		if repr == Repr::Str {
+			return self.runtime.function("fa_string_copy");
+		}
 		let key = self.shape_key(repr);
 		if let Some(function) = self.copy_functions.borrow().get(&key) {
 			return Ok(*function);
@@ -495,9 +512,6 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		self.keep_aggregate_helper(function, repr);
 		if ty.is_struct_type() {
 			self.add_return_slot_attribute(function, repr, false, 0);
-		}
-		if repr == Repr::Str {
-			self.runtime.add_attributes(function, &["alwaysinline"]);
 		}
 		self.copy_functions.borrow_mut().insert(key, function);
 		let value = function
@@ -713,34 +727,9 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			Repr::Str => {
 				let pair = value.into_struct_value();
 				let capacity = builder.build_extract_value(pair, 2, "")?.into_int_value();
-				let kind = builder.build_and(capacity, self.string_flags().const_not(), "")?;
-				let nonzero = builder.build_int_compare(
-					IntPredicate::NE,
-					kind,
-					self.usize.const_zero(),
-					"",
-				)?;
-				let heap = builder.build_int_compare(
-					IntPredicate::ULT,
-					kind,
-					self.string_kind_mask(),
-					"",
-				)?;
-				let tag = builder.build_and(kind, self.usize.const_int(1, false), "")?;
-				let even = builder.build_int_compare(
-					IntPredicate::EQ,
-					tag,
-					self.usize.const_zero(),
-					"",
-				)?;
-				let owned = builder.build_and(builder.build_and(nonzero, heap, "")?, even, "")?;
-				self.helper_when(builder, function, owned, |builder| {
-					builder.build_return(None)?;
-					Ok(())
-				})?;
 				let bytes = builder.build_extract_value(pair, 0, "")?;
 				builder.build_call(
-					self.runtime.function("fa_string_free")?,
+					self.runtime.function("fa_string_drop")?,
 					&[bytes.into(), capacity.into()],
 					"",
 				)?;
@@ -765,48 +754,51 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					)?;
 					return Ok(());
 				}
-				let storage = builder
-					.build_call(
-						self.runtime.function("fa_array_storage")?,
-						&[array.into()],
-						"",
-					)?
-					.try_as_basic_value()
-					.basic()
-					.expect("storage")
-					.into_int_value();
-				let owned = builder.build_int_compare(
-					IntPredicate::NE,
-					storage,
-					storage.get_type().const_int(2, false),
-					"",
-				)?;
-				self.helper_when(builder, function, owned, |builder| {
-					builder.build_return(None)?;
-					Ok(())
-				})?;
-				if item == Repr::Str {
-					let cap_pointer = builder.build_struct_gep(self.header_type(), array, 2, "")?;
-					let cap = builder
-						.build_load(self.context.i64_type(), cap_pointer, "")?
+				// fa_array_free already handles static, frame and region storage.
+				// Only check for static storage here when visiting the items.
+				if self.needs_drop(item) {
+					let storage = builder
+						.build_call(
+							self.runtime.function("fa_array_storage")?,
+							&[array.into()],
+							"",
+						)?
+						.try_as_basic_value()
+						.basic()
+						.expect("storage")
 						.into_int_value();
-					let ordinary = builder.build_int_compare(
-						IntPredicate::SGE,
-						cap,
-						cap.get_type().const_zero(),
+					let owned = builder.build_int_compare(
+						IntPredicate::NE,
+						storage,
+						storage.get_type().const_int(2, false),
 						"",
 					)?;
-					self.helper_when(builder, function, ordinary, |builder| {
-						builder.build_call(
-							self.runtime.function("fa_array_free")?,
-							&[array.into(), self.item_size_const(item).into()],
-							"",
-						)?;
+					self.helper_when(builder, function, owned, |builder| {
 						builder.build_return(None)?;
 						Ok(())
 					})?;
-				}
-				if self.needs_drop(item) {
+					if item == Repr::Str {
+						let cap_pointer =
+							builder.build_struct_gep(self.header_type(), array, 2, "")?;
+						let cap = builder
+							.build_load(self.context.i64_type(), cap_pointer, "")?
+							.into_int_value();
+						let ordinary = builder.build_int_compare(
+							IntPredicate::SGE,
+							cap,
+							cap.get_type().const_zero(),
+							"",
+						)?;
+						self.helper_when(builder, function, ordinary, |builder| {
+							builder.build_call(
+								self.runtime.function("fa_array_free")?,
+								&[array.into(), self.item_size_const(item).into()],
+								"",
+							)?;
+							builder.build_return(None)?;
+							Ok(())
+						})?;
+					}
 					let (items, length) = self.helper_array_parts(builder, array)?;
 					let item_type = self.llvm_type(item);
 					self.helper_loop(builder, function, length, |builder, index| {
@@ -991,7 +983,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	}
 
 	/// Copy fast paths use the same result-place convention as the main
-	/// path, including strings and closure handles with an early return.
+	/// path, including closure handles with an early return.
 	fn return_copy_value(
 		&self,
 		builder: &Builder<'ctx>,
@@ -1037,53 +1029,6 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				.try_as_basic_value()
 				.basic()
 				.expect("a copy"),
-			Repr::Str => {
-				let pair = value.into_struct_value();
-				let capacity = builder.build_extract_value(pair, 2, "")?.into_int_value();
-				let inline = builder.build_and(capacity, self.string_inline_flag(), "")?;
-				let external = builder.build_int_compare(
-					IntPredicate::EQ,
-					inline,
-					self.usize.const_zero(),
-					"",
-				)?;
-				self.helper_when(builder, function, external, |builder| {
-					self.return_copy_value(builder, function, pair.into())?;
-					Ok(())
-				})?;
-				// Only immortal literal storage can be shared. An empty owner
-				// may still own a reserved heap block; the slow copy makes it inline.
-				let shifted =
-					builder.build_left_shift(capacity, self.usize.const_int(3, false), "")?;
-				let before = builder.build_int_sub(shifted, self.usize.const_int(1, false), "")?;
-				let literal = builder.build_int_compare(
-					IntPredicate::SLT,
-					before,
-					self.usize.const_zero(),
-					"",
-				)?;
-				// Counted views use LITERAL together with SURROGATES; unlike
-				// immortal well-formed literals, their bytes must be copied.
-				let surrogates = builder.build_and(capacity, self.string_surrogates_flag(), "")?;
-				let well_formed_kind = builder.build_int_compare(
-					IntPredicate::EQ,
-					surrogates,
-					self.usize.const_zero(),
-					"",
-				)?;
-				let literal = builder.build_and(literal, well_formed_kind, "")?;
-				let not_shared = builder.build_not(literal, "")?;
-				self.helper_when(builder, function, not_shared, |builder| {
-					self.return_copy_value(builder, function, pair.into())?;
-					Ok(())
-				})?;
-				let slow = self.copy_string_slow()?;
-				builder
-					.build_call(slow, &[value.into()], "")?
-					.try_as_basic_value()
-					.basic()
-					.expect("a copied string")
-			}
 			Repr::Array(item_type) if self.packed_layout(item_type).is_some() => {
 				// `packed::packable_items` admits no copy
 				return Err(Error::Llvm("a copy of a packed array".into()));
@@ -1340,35 +1285,6 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			}
 			_ => value,
 		})
-	}
-
-	/// Keep allocation and memcpy off the literal-copy path. Otherwise
-	/// inlining the allocator makes the copy helper too large to inline,
-	/// and even a static ASCII string pays a call and several spills.
-	fn copy_string_slow(&self) -> Result<FunctionValue<'ctx>, Error> {
-		if let Some(function) = self.module.get_function("fa.copy_string_slow") {
-			return Ok(function);
-		}
-		let ty = self.llvm_type(Repr::Str);
-		let (function, builder) =
-			self.helper_function("fa.copy_string_slow", ty.fn_type(&[ty.into()], false));
-		self.runtime.add_attributes(function, &["noinline"]);
-		let pair = function
-			.get_nth_param(0)
-			.expect("a string")
-			.into_struct_value();
-		let length = builder.build_extract_value(pair, 1, "")?.into_int_value();
-		let capacity = builder.build_extract_value(pair, 2, "")?.into_int_value();
-		let source = builder.build_extract_value(pair, 0, "")?;
-		let out = builder.build_alloca(ty, "owned_string")?;
-		builder.build_call(
-			self.runtime.function("fa_string_own")?,
-			&[source.into(), length.into(), capacity.into(), out.into()],
-			"",
-		)?;
-		let copy = builder.build_load(ty, out, "")?;
-		builder.build_return(Some(&copy))?;
-		Ok(function)
 	}
 
 	/// The items and the length of an array, from a helper's builder.

@@ -8717,9 +8717,9 @@ FA_EXPORT __attribute__((always_inline)) int32_t fa_table_live(const FaTable *ta
 /// `key_size` of a table of strings (`src/lower/tables.rs`).
 #define STRING_KEY ((int64_t)-1)
 
-/// `==` of two strings read in place (`strings_equal` of the backend): two
-/// inline strings compare in three words (their padding is zero), without
-/// their `SIMPLE` flag; other strings by their lengths and bytes.
+/// Shared by table lookups and ordinary equality. Two inline strings compare
+/// in three words with zero padding, ignoring the optional SIMPLE flag.
+/// Other strings use the span comparison, including virtual UTF-16 edges.
 static __attribute__((always_inline)) inline int string_keys_equal(const uint8_t *stored,
                                                                    const void *key) {
 	FaString a;
@@ -15091,4 +15091,60 @@ __attribute__((weak)) i128 __modti3(i128 a, i128 b) {
 	u128 remainder;
 	divide_u128(magnitude(a), magnitude(b), &remainder);
 	return a < 0 ? (i128)(0 - remainder) : (i128)remainder;
+}
+
+// ── string operations shared by generated units ───────────────────────────
+
+/// One decimal interpolation between two literal spans. The literal is valid
+/// UTF-8 and digits are ASCII, so neither boundary can join a surrogate pair.
+FA_EXPORT void fa_string_decimal(const uint8_t *prefix, size_t before,
+                                 const uint8_t *suffix, size_t after, size_t simple,
+                                 uint64_t value, int32_t is_signed, FaString *out) {
+	uint8_t digits[24];
+	size_t start = is_signed ? fa_decimal_i64((int64_t)value, digits) : fa_decimal_u64(value, digits);
+	size_t count = sizeof digits - start;
+	size_t end = fa_string_size(count, before);
+	size_t length = fa_string_size(end, after);
+	uint8_t *bytes = fa_string_allocate(length, simple, out);
+	copy_bytes(bytes, prefix, before);
+	copy_bytes(bytes + before, digits + start, count);
+	copy_bytes(bytes + end, suffix, after);
+	fa_string_finish_known(out, simple);
+}
+
+/// Ordinary equality and table lookups use the same inline and view rules.
+FA_EXPORT int32_t fa_string_values_equal(const uint8_t *a, size_t a_length, size_t a_capacity,
+                                         const uint8_t *b, size_t b_length, size_t b_capacity) {
+	const FaString left = {a, a_length, a_capacity}, right = {b, b_length, b_capacity};
+	return string_keys_equal((const uint8_t *)&left, &right);
+}
+
+/// On our little-endian targets, reversing the first word puts the first
+/// ASCII byte in the most significant position. Inline padding is zero,
+/// so a shorter prefix cannot sort after a longer one. Equal words still
+/// need the length check (including a suffix made of NUL bytes).
+FA_EXPORT int32_t fa_string_values_compare(const uint8_t *a, size_t a_length, size_t a_capacity,
+                                           const uint8_t *b, size_t b_length, size_t b_capacity) {
+	const size_t inline_ascii = STRING_INLINE | SIMPLE;
+	if ((a_capacity & b_capacity & inline_ascii) == inline_ascii && (uintptr_t)a != (uintptr_t)b) {
+		return __builtin_bswap64((uintptr_t)a) < __builtin_bswap64((uintptr_t)b) ? -1 : 1;
+	}
+	const FaString left = {a, a_length, a_capacity}, right = {b, b_length, b_capacity};
+	return fa_string_compare(string_bytes(&left), string_length(&left),
+	                         string_bytes(&right), string_length(&right));
+}
+
+/// Centralize the ownership test for temporary strings and aggregate fields.
+FA_EXPORT __attribute__((always_inline)) void fa_string_drop(const uint8_t *bytes, size_t capacity) {
+	if (string_owned(capacity)) { fa_string_free(bytes, capacity); }
+}
+
+/// Inline bytes and immortal literals copy as three words. Counted views,
+/// frame storage and even empty reserved owners need an independent copy.
+FA_EXPORT __attribute__((always_inline)) void fa_string_copy(FaString *out, const FaString *source) {
+	if ((source->capacity & STRING_INLINE) || string_static(source->capacity)) {
+		*out = *source;
+	} else {
+		fa_string_own(source->bytes, source->length, source->capacity, out);
+	}
 }

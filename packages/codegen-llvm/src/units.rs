@@ -25,7 +25,9 @@ use inkwell::context::Context;
 use inkwell::module::{Linkage, Module};
 use inkwell::passes::PassBuilderOptions;
 use inkwell::targets::{FileType, TargetMachine};
-use inkwell::values::FunctionValue;
+use inkwell::values::{
+	AnyValueEnum, BasicValue, BasicValueEnum, CallSiteValue, FunctionValue, InstructionOpcode,
+};
 use inkwell::{AddressSpace, GlobalVisibility};
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -267,6 +269,80 @@ fn prepare_module(context: &Context, machine: &TargetMachine, module: &Module<'_
 	let _ = context;
 }
 
+/// MergeFunctions copies the original inline hint onto forwarding calls.
+/// A call-site alwaysinline would expand a body even after we marked the
+/// definition noinline. Leave uses as a function argument alone.
+fn remove_copied_inline_hints(function: FunctionValue<'_>, alwaysinline: u32) {
+	let first = function
+		.as_global_value()
+		.as_pointer_value()
+		.get_first_use();
+	for usage in std::iter::successors(first, |u| u.get_next_use()) {
+		let instruction = match usage.get_user() {
+			AnyValueEnum::InstructionValue(instruction) => Some(instruction),
+			other => BasicValueEnum::try_from(other)
+				.ok()
+				.and_then(|value| value.as_instruction_value()),
+		};
+		if let Some(call) = instruction.and_then(|i| CallSiteValue::try_from(i).ok())
+			&& call.get_called_fn_value() == Some(function)
+		{
+			call.remove_enum_attribute(AttributeLoc::Function, alwaysinline);
+		}
+	}
+}
+
+/// Keep nontrivial call chains shared. An export can have many callers
+/// in other units, invisible here. In that case, limit inlining only
+/// if the body contains many calls of its own.
+fn keep_shared_bodies(module: &Module<'_>) {
+	const MIN_INSTRUCTIONS: usize = 20;
+	const MIN_USES: usize = 4;
+	const EXPORT_CALLS: usize = 10;
+	let kind = Attribute::get_named_enum_kind_id;
+	let noinline = module
+		.get_context()
+		.create_enum_attribute(kind("noinline"), 0);
+	let alwaysinline = kind("alwaysinline");
+	let inlinehint = kind("inlinehint");
+	for function in module.get_functions() {
+		if function.count_basic_blocks() == 0 {
+			continue;
+		}
+		let first = function
+			.as_global_value()
+			.as_pointer_value()
+			.get_first_use();
+		let mut uses = std::iter::successors(first, |u| u.get_next_use());
+		let min_calls = if uses.nth(MIN_USES - 1).is_some() {
+			1
+		} else if function.get_linkage() == Linkage::External {
+			EXPORT_CALLS
+		} else {
+			continue;
+		};
+		let mut calls = 0;
+		let body = function
+			.get_basic_block_iter()
+			.flat_map(|block| block.get_instructions());
+		for (index, instruction) in body.enumerate() {
+			calls += usize::from(instruction.get_opcode() == InstructionOpcode::Call);
+			if calls >= min_calls && index + 1 >= MIN_INSTRUCTIONS {
+				if function
+					.get_enum_attribute(AttributeLoc::Function, alwaysinline)
+					.is_some()
+				{
+					remove_copied_inline_hints(function, alwaysinline);
+					function.remove_enum_attribute(AttributeLoc::Function, alwaysinline);
+				}
+				function.remove_enum_attribute(AttributeLoc::Function, inlinehint);
+				function.add_attribute(AttributeLoc::Function, noinline);
+				break;
+			}
+		}
+	}
+}
+
 /// Optimizes a module and writes it: an object, or ThinLTO bitcode.
 fn emit(
 	module: &Module<'_>,
@@ -295,6 +371,17 @@ fn emit(
 	crate::optimize::materialize_aggregate_copies(module, machine)?;
 	crate::compile::keep_huge_functions_unoptimized(module);
 	crate::optimize::specialize_ascii_methods(module, machine, options)?;
+	let name = module.get_name().to_bytes();
+	let runtime = name == b"runtime";
+	// Apply the sharing policy to program units only. The generated
+	// entry dispatchers benefit from specialization. Keep the coroutine
+	// pipeline's inlining and splitting decisions intact.
+	let share = split.lto && !runtime && name != b"entry" && options.asynchronous != Some(true);
+	if share {
+		// Count the uses of the shared definition, including forwarding calls.
+		module.run_passes("mergefunc", machine, PassBuilderOptions::create())?;
+		keep_shared_bodies(module);
+	}
 	let pipeline = if split.lto {
 		if options.size {
 			"thinlto-pre-link<Oz>"
@@ -312,7 +399,12 @@ fn emit(
 	};
 	module.run_passes(pipeline, machine, PassBuilderOptions::create())?;
 	crate::optimize::expose_tail_recursion(module, machine, options)?;
-	if split.lto && module.get_name().to_bytes() == b"runtime" {
+	if share {
+		// Merge after inlining: equivalent helpers may only become identical
+		// after specialization. Exported names keep forwarding definitions.
+		module.run_passes("mergefunc", machine, PassBuilderOptions::create())?;
+	}
+	if split.lto && runtime {
 		keep_runtime_at_home(module);
 	}
 	timings.optimize += start.elapsed();
@@ -342,7 +434,7 @@ fn emit(
 		// the runtime stays ThinLTO bitcode under full LTO too: in its own
 		// partition, its functions are not inlined into the program's (a
 		// 100-file program: 444 KB, 590 KB merged)
-		if split.full_lto && module.get_name().to_bytes() != b"runtime" {
+		if split.full_lto && !runtime {
 			// no summary: one module optimized as a whole by the linker
 			if !module.write_bitcode_to_path(&partial) {
 				return Err(Error::Llvm(format!("can't write `{}`", partial.display())));
@@ -617,11 +709,17 @@ fn runtime_object(
 	split: &SplitOptions,
 	directory: &Path,
 ) -> Result<PathBuf, Error> {
+	// The runtime reads no program facts and retains its own ThinLTO
+	// summary even when the program is linked with full LTO. Its cache
+	// key is known before any unit has been compiled.
+	let split = &SplitOptions {
+		facts: None,
+		full_lto: false,
+		..split.clone()
+	};
 	let mut hasher = StableHasher::default();
-	// the runtime reads no fact of the program: compiled once per target and options
 	let keyed = options_key(target, options, split, &mut hasher);
 	"runtime".hash(&mut hasher);
-	crate::runtime::tier1_bytes(target).hash(&mut hasher);
 	let extension = object_extension(split);
 	let cache = split.runtime_cache.as_ref().filter(|_| keyed.is_some());
 	let path = match cache {
@@ -1210,12 +1308,21 @@ fn full_lto_memory(bitcode: u64) -> u64 {
 	(80 << 20) + 18 * (bitcode + RUNTIME_AND_ENTRY)
 }
 
+/// Partition machine code generation only after whole-program optimization.
+/// Aim for at most a MiB of input per partition. Charge each additional
+/// worker against the same memory allowance as a unit worker.
+fn codegen_partitions(bitcode: u64, budget: u64) -> usize {
+	let spare_mb = budget.saturating_sub(full_lto_memory(bitcode)) >> 20;
+	let workers = 1 + spare_mb / LLVM_WORKER_MB;
+	bitcode.div_ceil(1 << 20).clamp(1, workers) as usize
+}
+
 /// The LTO of a release link (design/decisions.md, "Full LTO when it fits
 /// the memory budget"): full LTO when its estimated memory fits
 /// `FA_LLVM_MEMORY` (512 MB by default), ThinLTO above it (`FA_LTO=full`
 /// or `thin` forces one). The units' ThinLTO bitcode is written again
 /// without its summary for full LTO. Deterministic: the bitcode is.
-fn choose_lto(split: &SplitOptions, inputs: &EntryInputs) -> Result<SplitOptions, Error> {
+fn choose_lto(split: &SplitOptions, inputs: &EntryInputs) -> Result<(SplitOptions, usize), Error> {
 	let mut bitcode = 0;
 	for unit in &inputs.units {
 		bitcode += fs::metadata(&unit.object)?.len();
@@ -1242,7 +1349,7 @@ fn choose_lto(split: &SplitOptions, inputs: &EntryInputs) -> Result<SplitOptions
 		);
 	}
 	if !full {
-		return Ok(split.clone());
+		return Ok((split.clone(), 1));
 	}
 	// the units without their summaries: one module optimized as a whole
 	for unit in &inputs.units {
@@ -1255,10 +1362,13 @@ fn choose_lto(split: &SplitOptions, inputs: &EntryInputs) -> Result<SplitOptions
 		}
 		fs::rename(&partial, &unit.object)?;
 	}
-	Ok(SplitOptions {
-		full_lto: true,
-		..split.clone()
-	})
+	Ok((
+		SplitOptions {
+			full_lto: true,
+			..split.clone()
+		},
+		codegen_partitions(bitcode, budget),
+	))
 }
 
 /// The memory budget of the LLVM work, in MB (`FA_LLVM_MEMORY`, 512 by
@@ -1348,13 +1458,12 @@ pub fn link_program(
 	}
 	let start = Instant::now();
 	// release: full LTO when its memory fits the budget, else ThinLTO
-	let chosen;
-	let split = if split.lto && !split.full_lto {
-		chosen = choose_lto(split, inputs)?;
-		&chosen
+	let (chosen, partitions) = if split.lto && !split.full_lto {
+		choose_lto(split, inputs)?
 	} else {
-		split
+		(split.clone(), 1)
 	};
+	let split = &chosen;
 	let objects = program_objects(
 		target,
 		options,
@@ -1415,7 +1524,9 @@ pub fn link_program(
 			timings,
 		});
 	}
-	link::link_objects(target, options, split, &objects, &output, libraries)?;
+	link::link_objects(
+		target, options, split, partitions, &objects, &output, libraries,
+	)?;
 	timings.link = start.elapsed();
 	let loader = if target == Target::Wasm {
 		Some(link::write_loader(&output, options.leak_check)?)
@@ -1434,11 +1545,13 @@ pub fn link_program(
 	})
 }
 
+const LLVM_WORKER_MB: u64 = 96;
+
 /// The LLVM jobs that may run at once: `min(cores, budget / 96 MB)`, the
 /// budget `FA_LLVM_MEMORY` (MB, default 512).
 fn llvm_jobs() -> usize {
 	let cores = std::thread::available_parallelism().map_or(1, usize::from);
-	cores.min(llvm_budget() as usize / 96).max(1)
+	cores.min((llvm_budget() / LLVM_WORKER_MB) as usize).max(1)
 }
 
 /// Records the units of the run (their modules, tests left out): they are
@@ -1684,6 +1797,11 @@ fn compile_units(
 	let next = std::sync::atomic::AtomicUsize::new(0);
 	let outputs: std::sync::Mutex<Vec<UnitOutput>> = std::sync::Mutex::new(Vec::new());
 	let failure: std::sync::Mutex<Option<Error>> = std::sync::Mutex::new(None);
+	let jobs = llvm_jobs().min(units.len());
+	let prepare_runtime = jobs > 1
+		&& settings.split.lto
+		&& settings.split.runtime_cache.is_some()
+		&& loaded_llvm().is_some();
 	let work = || {
 		loop {
 			let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -1698,6 +1816,16 @@ fn compile_units(
 				return;
 			}
 			let compiled = (|| {
+				// Fill a cold runtime cache while the other workers compile
+				// units, using one of the same memory-bounded job slots.
+				if index == 0 && prepare_runtime {
+					runtime_object(
+						settings.target,
+						&settings.options,
+						settings.split,
+						settings.directory,
+					)?;
+				}
 				if let Some(key) = &keys[index]
 					&& let Some(cached) = cached_unit(key, &modules[0], settings.split)
 				{
@@ -1736,7 +1864,7 @@ fn compile_units(
 		}
 	};
 	std::thread::scope(|scope| {
-		for _ in 0..llvm_jobs().min(units.len()) {
+		for _ in 0..jobs {
 			let spawned = std::thread::Builder::new()
 				// the analysis recurses deeply (design/parallel-pipeline.md P8)
 				.stack_size(64 << 20)
@@ -2316,6 +2444,116 @@ fn entry_is_asynchronous(
 			.get(key)
 			.is_some_and(|summary| summary.starts || summary.suspends)
 	})
+}
+
+#[cfg(test)]
+mod lto_tests {
+	use inkwell::memory_buffer::MemoryBuffer;
+
+	use super::*;
+
+	#[test]
+	fn release_units_share_large_bodies_and_keep_both_exports() {
+		let context = Context::create();
+		let source = format!(
+			"declare void @tick()
+			declare void @dispatch()
+			define fastcc void @first() alwaysinline {{ {body} ret void }}
+			define fastcc void @second() alwaysinline {{ {body} ret void }}
+			define fastcc void @small() alwaysinline {{ call void @tick() ret void }}
+			define void @bridge() alwaysinline {{ {bridge} ret void }}
+			define fastcc void @once(ptr %p) alwaysinline {{ {writes} call void @dispatch() ret void }}
+			define internal void @writer(ptr %p) {{ {stores} call void @tick() ret void }}
+			define void @caller(ptr %p) {{
+				call fastcc void @first()
+				call fastcc void @second()
+				call fastcc void @small()
+				call void @bridge()
+				call fastcc void @once(ptr %p)
+				call void @writer(ptr %p)
+				call void @writer(ptr %p)
+				call void @writer(ptr %p)
+				call void @writer(ptr %p)
+				ret void
+			}}",
+			body = "call void @tick()\n".repeat(24),
+			bridge = "call void @dispatch()\n".repeat(24),
+			writes = "store volatile i8 2, ptr %p\n".repeat(24),
+			stores = "store volatile i8 1, ptr %p\n".repeat(24),
+		);
+		let compile = |name| {
+			let buffer = MemoryBuffer::create_from_memory_range_copy(source.as_bytes(), name);
+			let module = context.create_module_from_ir(buffer).unwrap();
+			let options = Options::default();
+			let machine = Target::Native.machine(&options).unwrap();
+			prepare_module(&context, &machine, &module, Target::Native);
+			let path = crate::compile::unique_path(&std::env::temp_dir().join("fa-lto.bc"));
+			let split = SplitOptions {
+				lto: true,
+				..SplitOptions::default()
+			};
+			emit(
+				&module,
+				&machine,
+				&options,
+				&split,
+				&path,
+				&mut Timings::default(),
+			)
+			.unwrap();
+			fs::remove_file(path).unwrap();
+			module.verify().unwrap();
+			module
+		};
+		let module = compile("unit");
+		for name in ["first", "second"] {
+			assert!(module.get_function(name).unwrap().count_basic_blocks() > 0);
+		}
+		// One shared body, the small export, its inlined call and the reused writer.
+		let ir = module.print_to_string().to_string();
+		assert_eq!(ir.matches("call void @tick(").count(), 27, "{ir}");
+		assert_eq!(ir.matches("store volatile i8 1,").count(), 24, "{ir}");
+		// The single-use helper can inline. The larger exported call chain
+		// stays shared in a program unit but can specialize in the entry.
+		assert_eq!(ir.matches("store volatile i8 2,").count(), 48, "{ir}");
+		assert_eq!(ir.matches("call void @dispatch(").count(), 26, "{ir}");
+		let entry = compile("entry").print_to_string().to_string();
+		assert_eq!(entry.matches("call void @dispatch(").count(), 50, "{entry}");
+	}
+
+	#[test]
+	fn the_runtime_cache_is_independent_of_program_facts_and_lto_partitioning() {
+		if loaded_llvm().is_none() {
+			return;
+		}
+		let cache = crate::compile::unique_path(&std::env::temp_dir().join("fa-lto-runtime"));
+		let mut split = SplitOptions {
+			lto: true,
+			runtime_cache: Some(cache.clone()),
+			..SplitOptions::default()
+		};
+		let options = Options::default();
+		let early = runtime_object(Target::Native, &options, &split, &cache).unwrap();
+		split.full_lto = true;
+		split.facts = Some(Default::default());
+		let linked = runtime_object(Target::Native, &options, &split, &cache).unwrap();
+		assert_eq!(early, linked);
+		assert!(early.is_file());
+		fs::remove_dir_all(cache).unwrap();
+	}
+
+	#[test]
+	fn full_lto_limits_partitions_by_bitcode_and_remaining_memory() {
+		let bitcode = 4 << 20;
+		let estimate = full_lto_memory(bitcode);
+		assert_eq!(codegen_partitions(0, 512 << 20), 1);
+		assert_eq!(codegen_partitions(1 << 20, 512 << 20), 1);
+		assert_eq!(codegen_partitions((1 << 20) + 1, 512 << 20), 2);
+		assert_eq!(codegen_partitions(bitcode - 1, 512 << 20), 4);
+		assert_eq!(codegen_partitions(bitcode, estimate - 1), 1);
+		assert_eq!(codegen_partitions(bitcode, estimate + (96 << 20)), 2);
+		assert_eq!(codegen_partitions(bitcode, 1024 << 20), 4);
+	}
 }
 
 #[cfg(test)]

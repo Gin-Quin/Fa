@@ -813,6 +813,53 @@ static void test_string_padding(void) {
 	CHECK(allocated == before);
 }
 
+static void test_decimal_templates(void) {
+	long before = allocated;
+	uint8_t prefix[INLINE_STRING_BYTES - 1];
+	__builtin_memset(prefix, 'a', sizeof prefix);
+	FaString value, copy;
+	// One additional digit crosses the inline boundary.
+	fa_string_decimal(prefix, sizeof prefix, prefix, 0, SIMPLE, 9, 0, &value);
+	CHECK(value.capacity & STRING_INLINE);
+	CHECK(string_length(&value) == INLINE_STRING_BYTES);
+	CHECK(string_bytes(&value)[sizeof prefix] == '9');
+	fa_string_copy(&copy, &value);
+	copy.capacity &= ~SIMPLE;
+	CHECK(fa_string_values_equal(value.bytes, value.length, value.capacity,
+	                             copy.bytes, copy.length, copy.capacity));
+	fa_string_drop(copy.bytes, copy.capacity);
+	fa_string_drop(value.bytes, value.capacity);
+	CHECK(allocated == before);
+
+	fa_string_decimal(prefix, sizeof prefix, prefix, 0, SIMPLE, 10, 0, &value);
+	CHECK(string_owned(value.capacity) && allocated == before + 1);
+	CHECK(value.length == INLINE_STRING_BYTES + 1);
+	fa_string_copy(&copy, &value);
+	CHECK(copy.bytes != value.bytes);
+	CHECK(fa_string_values_equal(value.bytes, value.length, value.capacity,
+	                             copy.bytes, copy.length, copy.capacity));
+	fa_string_drop(value.bytes, value.capacity);
+	CHECK(copy.bytes[sizeof prefix] == '1' && copy.bytes[sizeof prefix + 1] == '0');
+	fa_string_drop(copy.bytes, copy.capacity);
+	CHECK(allocated == before);
+}
+
+static void test_string_order(void) {
+	// Include embedded zeroes, equal first words, prefixes, and differences
+	// at both ends of a word that would have opposite integer ordering.
+	static const char *const input[] = {"", "\0", "a", "a\0", "a\0a", "abcdefgh",
+	                                    "abcdefgh1", "abcdefgh2", "az", "ba", "xyz"};
+	static const size_t lengths[] = {0, 1, 1, 2, 3, 8, 9, 9, 2, 2, 3};
+	for (size_t i = 0; i < sizeof lengths / sizeof lengths[0]; i += 1) {
+		FaString a = owned_copy((const uint8_t *)input[i], lengths[i]);
+		for (size_t j = 0; j < sizeof lengths / sizeof lengths[0]; j += 1) {
+			FaString b = owned_copy((const uint8_t *)input[j], lengths[j]);
+			CHECK(fa_string_values_compare(a.bytes, a.length, a.capacity, b.bytes, b.length, b.capacity) ==
+			      (i > j) - (i < j));
+		}
+	}
+}
+
 static void test_inline_strings(void) {
 	uint8_t input[128];
 	for (size_t i = 0; i < sizeof input; i += 1) { input[i] = (uint8_t)('a' + i % 26); }
@@ -3158,6 +3205,8 @@ int main(void) {
 	test_utf16_strings();
 	test_byte_blocks();
 	test_utf8_byte_conversions();
+	test_decimal_templates();
+	test_string_order();
 	test_inline_strings();
 	test_nonempty_splits();
 	test_region_slice_views();

@@ -235,6 +235,74 @@ mod with_llvm {
 	}
 
 	#[test]
+	fn decimal_templates_and_string_comparisons_use_one_runtime_call_each() {
+		let source = include_str!("programs/decimal-templates.fa");
+		for (name, target) in [("native", Target::Native), ("wasm", Target::Wasm)] {
+			let ir = ir_at_target(
+				&format!("decimal-template-{name}"),
+				source,
+				false,
+				OptLevel::O0,
+				target,
+			);
+			for name in ["fa.prefix", "fa.suffix", "fa.wrapped", "fa.label"] {
+				let body = function(&ir, name);
+				assert_eq!(count(body, "@fa_string_decimal("), 1, "{body}");
+				assert!(!body.contains("@fa_string_copy_bytes("), "{body}");
+				assert!(!body.contains("@fa_string_encoded_length("), "{body}");
+			}
+			let row = function(&ir, "fa.row");
+			assert_eq!(count(row, "@fa_string_decimal("), 1, "{row}");
+			assert!(
+				row.lines().any(|line| {
+					line.contains("@fa_string_decimal(") && line.contains("%result.field")
+				}),
+				"{row}"
+			);
+			assert!(!row.contains("return.result = alloca"), "{row}");
+			for name in ["fa.pair", "fa.flags"] {
+				let body = function(&ir, name);
+				assert!(!body.contains("@fa_string_decimal("), "{body}");
+			}
+			for (name, comparison) in [
+				("fa.same", "@fa_string_values_equal("),
+				("fa.before", "@fa_string_values_compare("),
+			] {
+				let body = function(&ir, name);
+				assert_eq!(count(body, comparison), 1, "{body}");
+				assert!(!body.contains(" = alloca "), "{body}");
+			}
+		}
+	}
+
+	#[test]
+	fn reading_a_string_unit_has_no_temporary_to_destroy() {
+		let ir = ir_of(
+			"string-unit-drop",
+			"function inspect = (text: String, index: Integer) throws IndexError => {\nconsole.log(try text[index], text.get(index))\n}\ntry inspect(\"abc\", 1)\n",
+		);
+		let body = function(&ir, "fa.inspect");
+		assert_eq!(count(body, "@fa_string_get("), 2, "{body}");
+		assert!(!body.contains("@fa.drop"), "{body}");
+		assert!(!body.contains("@fa_string_drop("), "{body}");
+	}
+
+	#[test]
+	fn only_arrays_with_destructors_check_storage_before_dropping_the_items() {
+		for (name, value, visits_items) in [
+			("flat-array-drop", "42", false),
+			("string-array-drop", "\"word\"", true),
+		] {
+			let source = format!(
+				"mutable values = [{value}]\nvalues.push({value})\nconsole.log(values.length)\n"
+			);
+			let ir = ir_of(name, &source);
+			assert!(ir.contains("@fa_array_free("), "{ir}");
+			assert_eq!(ir.contains("@fa_array_storage("), visits_items, "{ir}");
+		}
+	}
+
+	#[test]
 	fn appended_templates_check_the_total_before_reserving_on_both_pointer_widths() {
 		let source = "function append = (piece: String): String => {\nmutable out = \"\"\nout += \"{piece}{piece}{piece}\"\nout\n}\nconsole.log(append(\"abc\"))\n";
 		for (name, target, integer) in [
@@ -1662,24 +1730,28 @@ print_bytes_no_copy(Bytes.filled(64, 97))
 "#,
 		);
 
+		// LLVM numbers homonymous helpers starting with the bare name.
+		let copies = |body: &str| {
+			count(body, "@fa.copy(") + count(body, "@fa.copy.") + count(body, "@fa_string_copy(")
+		};
 		// Recovered zero-copy sites must not emit heap copy helpers (or must pass move = i32 1).
 		assert!(
-			!function(&ir, "fa.move_rec").contains("@fa.copy."),
+			copies(function(&ir, "fa.move_rec")) == 0,
 			"{}",
 			function(&ir, "fa.move_rec")
 		);
 		assert!(
-			function(&ir, "fa.keep_rec").contains("@fa.copy."),
+			copies(function(&ir, "fa.keep_rec")) > 0,
 			"{}",
 			function(&ir, "fa.keep_rec")
 		);
 		assert!(
-			!function(&ir, "fa.move_map_entry").contains("@fa.copy."),
+			copies(function(&ir, "fa.move_map_entry")) == 0,
 			"{}",
 			function(&ir, "fa.move_map_entry")
 		);
 		assert!(
-			function(&ir, "fa.keep_map_entry").contains("@fa.copy."),
+			copies(function(&ir, "fa.keep_map_entry")) > 0,
 			"{}",
 			function(&ir, "fa.keep_map_entry")
 		);
@@ -1715,22 +1787,22 @@ print_bytes_no_copy(Bytes.filled(64, 97))
 
 		// Pattern binding: `bind_pattern` copies once from the Box, then `out = items` moves without copying.
 		let pat_body = function(&ir, "fa.move_pattern_binding");
-		assert_eq!(pat_body.matches("@fa.copy.").count(), 1, "{pat_body}");
+		assert_eq!(copies(pat_body), 1, "{pat_body}");
 		assert!(
 			pat_body.contains("store ptr null, ptr %local"),
 			"{pat_body}"
 		);
 		// Escaping lambda copies once for the lambda's capture, NOT a second time for `out = source`.
 		let esc_body = function(&ir, "fa.move_after_escaping_lambda");
-		assert_eq!(esc_body.matches("@fa.copy.").count(), 1, "{esc_body}");
+		assert_eq!(copies(esc_body), 1, "{esc_body}");
 		// Direct-alias capture (`use alias = source; function size = () => alias.length`) keeps `source` copied.
 		assert!(
-			function(&ir, "fa.keep_direct_alias_capture").contains("@fa.copy."),
+			copies(function(&ir, "fa.keep_direct_alias_capture")) > 0,
 			"{}",
 			function(&ir, "fa.keep_direct_alias_capture")
 		);
 		assert!(
-			!function(&ir, "fa.move_unstored_fallback").contains("@fa.copy."),
+			copies(function(&ir, "fa.move_unstored_fallback")) == 0,
 			"{}",
 			function(&ir, "fa.move_unstored_fallback")
 		);
@@ -1751,13 +1823,16 @@ print_bytes_no_copy(Bytes.filled(64, 97))
 
 		// Boxed scalar union held across sibling argument (R1): `h` must be copied, not moved/nulled.
 		let union_body = function(&ir, "fa.keep_boxed_union_held_arg");
-		assert!(union_body.contains("@fa.copy."), "{union_body}");
+		assert!(copies(union_body) > 0, "{union_body}");
 
 		// Grouped map entry evaluation order (R2): key copy happens BEFORE value's `fa_array_push` / growth.
 		let map_order = function(&ir, "fa.map_key_before_value_mutation");
-		let copy_pos = map_order.find("@fa.copy.").unwrap_or_else(|| {
-			panic!("expected key copy in map_key_before_value_mutation:\n{map_order}")
-		});
+		let copy_pos = map_order
+			.find("@fa.copy.")
+			.or_else(|| map_order.find("@fa.copy("))
+			.unwrap_or_else(|| {
+				panic!("expected key copy in map_key_before_value_mutation:\n{map_order}")
+			});
 		let grow_pos = map_order
 			.find("fa_array_grow")
 			.or_else(|| map_order.find("store i64 3,"))
@@ -2716,6 +2791,7 @@ console.log(items, stable, words, maybe)
 		assert!(!ir.contains("@string_equal_bytes("), "{ir}");
 		assert!(!ir.contains("@fa_string_equal("), "{ir}");
 		assert!(!ir.contains("@fa_string_equal_flags("), "{ir}");
+		assert!(!ir.contains("@fa_string_values_equal("), "{ir}");
 		assert!(ir.contains("load i8"), "{ir}");
 	}
 

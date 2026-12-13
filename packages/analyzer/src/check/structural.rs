@@ -1263,7 +1263,9 @@ impl Walker<'_> {
 			return false;
 		}
 		match (self.s.types.kind(actual), self.s.types.kind(target)) {
-			(TypeKind::Union(from), TypeKind::Union(to)) if depth == 0 => {
+			(TypeKind::Union(from), TypeKind::Union(to))
+				if depth == 0 && !self.has_none(target) =>
+			{
 				let types = &self.s.types;
 				types.list_items(from).iter().any(|&item| {
 					matches!(types.kind(item), TypeKind::Object(_))

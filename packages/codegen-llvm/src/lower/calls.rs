@@ -142,25 +142,24 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				// the parameters the function type says it changes: the
 				// caller's places, not copies (ft-1)
 				let changed = self.changed_parameters(ty);
-				// a started task reads its borrowed arguments at its first
-				// turn: their places, as a direct started call lends them
-				let signature = match self.is_started_call(node) {
-					true => {
-						if let fa_analyzer::types::TypeKind::Function(sig) = self.types().kind(ty) {
-							let hands_back = if self.may_hand_back_task(sig) {
-								ResultBorrow::Modifies
-							} else {
-								ResultBorrow::None
-							};
-							for argument in &info.arguments {
-								if let Argument::Given(argument) = argument {
-									self.tasks.hands_back.insert(*argument, hands_back);
-								}
-							}
+				// A returned task can read a parameter long after this call,
+				// even when the call itself never suspends.
+				let hands_back = matches!(self.types().kind(ty),
+					fa_analyzer::types::TypeKind::Function(sig) if self.may_hand_back_task(sig));
+				let signature = if self.is_started_call(node) || hands_back {
+					let borrow = if hands_back {
+						ResultBorrow::Modifies
+					} else {
+						ResultBorrow::None
+					};
+					for argument in &info.arguments {
+						if let Argument::Given(argument) = argument {
+							self.tasks.hands_back.insert(*argument, borrow);
 						}
-						self.value_signature(ty, node)?.0
 					}
-					false => Vec::new(),
+					self.value_signature(ty, node)?.0
+				} else {
+					Vec::new()
 				};
 				let mut arguments = Vec::new();
 				let mut places = Vec::new();

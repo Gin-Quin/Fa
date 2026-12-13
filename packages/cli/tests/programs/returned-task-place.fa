@@ -1,0 +1,30 @@
+-- A task handed back by a direct or indirect call keeps the caller's point
+-- even after the forwarding function has returned.
+type Point = { x: Integer, y: Integer }
+
+async function count = (point: Point): Integer => {
+	await Task.yield()
+	point.x + point.y
+}
+
+function make = (point: Point): Task<Integer> => start count(point)
+function direct = (point: Point): Task<Integer> => make(point)
+function pass = (point: Point, maker: (point: Point) => Task<Integer>): Task<Integer> => maker(point)
+
+async function suspended = (point: Point, maker: (point: Point) => Task<Integer>): Task<Integer> => {
+	await Task.yield()
+	maker(point)
+}
+
+let point = Point { x = 5, y = 2 }
+let inner = pass(point, make)
+let noise = [1, 2, 3, 4, 5, 6, 7, 8]
+console.log("named {await inner catch _ => -1} {noise.length}")
+let first = direct(point)
+console.log(await first catch _ => -1)
+let outer = start suspended(point, make)
+let second = await outer
+console.log(await second catch _ => -1)
+-- prints: named 7 8
+-- prints: 7
+-- prints: 7

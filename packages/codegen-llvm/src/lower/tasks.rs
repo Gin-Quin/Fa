@@ -1943,13 +1943,15 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		}
 		let parents = self.parents();
 		let mut outer = parents[node.index()];
-		// A named argument wraps its value in an assignment.
 		if let Some(fa_parser::Node::Assignment { .. }) = self.tree.nodes.get(outer) {
 			outer = parents[outer];
 		}
 		let escapes = |call| {
 			let ty = self.type_of(call);
-			let result = self.signature(ty).map_or(ty, |sig| sig.ret);
+			let result = match self.view(call) {
+				View::Call { .. } => ty,
+				_ => self.signature(ty).map_or(TypeId::NEVER, |sig| sig.ret),
+			};
 			self.tasks.call_modes.contains_key(&call)
 				|| self.types().may_carry_task(self.concrete_type(result))
 		};

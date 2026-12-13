@@ -60,3 +60,10 @@ mutable prepared: Label = record
 await measure(box = prepared)
 if record.item is Long { console.log("awaited", prepared.count, record.item.first) }
 -- prints: awaited 42 999
+
+type Pending = { item: Long | Integer, pending: Task<Void> }
+async function later = () => { await Task.yield() }
+let pending = Pending { item = item, pending = start later() }
+console.log("reader", nested(box = pending))
+await pending.pending catch _ => {}
+-- prints: reader 42

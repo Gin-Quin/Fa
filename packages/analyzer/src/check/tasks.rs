@@ -748,6 +748,31 @@ impl Walker<'_> {
 
 	// ── calls ─────────────────────────────────────────────────────────────
 
+	/// In `pair.first.cancel()` the flattened receiver is `pair`. Only
+	/// release its borrows if no sibling can carry a task. Check the
+	/// original result, since a narrower binding can hide other fields.
+	fn only_task_field(&self, source: NodeId, members: NodeList<'_>) -> bool {
+		let mut ty = self.type_of(source);
+		for member in members.iter().take(members.len().saturating_sub(1)) {
+			let mut tasks = self
+				.s
+				.types
+				.fields_of(ty)
+				.iter()
+				.filter(|field| self.s.types.may_carry_task(field.ty));
+			let Some(field) = tasks.next() else {
+				return false;
+			};
+			if tasks.next().is_some()
+				|| self.s.types.syms.resolve(field.name) != self.tree.text(member.index())
+			{
+				return false;
+			}
+			ty = field.ty;
+		}
+		matches!(self.s.types.kind(ty), TypeKind::Task(..))
+	}
+
 	/// After a call is checked: its contribution to the summary of the code
 	/// around it, and `CONC010` for a blocking call of a primitive or of
 	/// another file's function that can't block on the target.
@@ -801,10 +826,11 @@ impl Walker<'_> {
 			&& self.builtin_path(n, callee) == Some("Task#cancel")
 			&& self.root_symbol(receiver).is_some()
 		{
-			// In `pair.first.cancel()` the flattened receiver is `pair`.
-			// Its other tasks can still be using the same values.
-			if members.len() == 1 {
-				self.end_tasks(&self.certain_tasks(receiver));
+			let starts = self.certain_tasks(receiver);
+			if members.len() == 1
+				|| matches!(starts.as_slice(), [source] if self.only_task_field(*source, members))
+			{
+				self.end_tasks(&starts);
 			}
 			for place in self.places_of(receiver) {
 				if let Some(root) = self.place_symbol(place) {

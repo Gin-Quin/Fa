@@ -258,7 +258,7 @@ A function that returns a task using its parameters lends that task its argument
 
 A task given to a function that only awaits or cancels it ends in the call: the result of the call doesn't hold it, nor what it uses. A task given otherwise (returned, stored, given on) may be held by the result. A function that keeps a task it is given where its caller can't see it (through a `Mutex`, into a `Channel`, to a function value, to a detached `start`) may keep it anywhere: the task can't use the values of the caller's function (`push(channel, start upload(scores))` is an error when `scores` is a local; give the task values it owns).
 
-An `await` or a `cancel()` ends the task its operand certainly gives: a name that may hold either of two tasks (`let either = if flag { first } else { second }`, or a task assigned again in a branch) ends neither. Cancelling one field leaves the borrows of its siblings in force. Awaiting a task whose value may be a task (a `Task<Task<Integer>>`, or a `Task<Item>` in a generic function) ends nothing: the task it gives still uses what the first one was given, until it ends in turn.
+An `await` or a `cancel()` ends the task its operand certainly gives: a name that may hold either of two tasks (`let either = if flag { first } else { second }`, or a task assigned again in a branch) ends neither. Cancelling one field releases the record’s borrows only when no other field of the original result can hold a task. Awaiting a task whose value may be a task (a `Task<Task<Integer>>`, or a `Task<Item>` in a generic function) ends nothing: the task it gives still uses what the first one was given, until it ends in turn.
 
 ```fa
 function startUploading = (scores: Array<Integer>): Task<Void> => start uploadScores(scores)

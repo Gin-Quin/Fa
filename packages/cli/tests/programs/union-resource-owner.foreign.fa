@@ -89,5 +89,12 @@ do {
 -- prints: 9
 -- prints: node 9
 -- prints: node 10
+
+function dataOnly = (id: Integer): Label | Integer => make(id)
+let returned = dataOnly(11)
+if returned is Label { console.log(returned.caption) }
+-- prints: drop 11 the long dynamic value of this field 11
+-- prints: inner 11
+-- prints: the long dynamic value of this field 11
 -- prints: drop 5 the long dynamic value of this field 5
 -- prints: inner 5

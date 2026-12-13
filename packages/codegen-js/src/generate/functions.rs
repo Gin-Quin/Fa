@@ -575,7 +575,12 @@ impl Generator<'_> {
 			}
 			let mut expression = None;
 			let mut body = prologue;
-			if arrow && !info.block_body && body.is_empty() && !g.returns_reference() {
+			if arrow
+				&& !info.block_body
+				&& body.is_empty()
+				&& !g.returns_reference()
+				&& !g.has(info.body, NodeFlags::RESOURCE_PROJECTION)
+			{
 				let (lines, value) = g.capture_at(indent + 1, |g| g.expr(info.body));
 				if lines.is_empty() {
 					let value = if dest == Dest::Return {
@@ -598,7 +603,7 @@ impl Generator<'_> {
 						g.statements(&statements, dest.clone());
 					}
 				} else {
-					g.into(info.body, dest.clone());
+					g.guarded(|g| g.into(info.body, dest.clone()));
 				}
 				body = std::mem::replace(&mut g.out, saved);
 			}

@@ -3782,8 +3782,7 @@ mod drop_flags {
 				&Options::default(),
 				&output,
 			)
-			.err()
-			.expect("a unique value must have a single owner")
+			.expect_err("a unique value must have a single owner")
 			.to_string();
 			assert!(
 				message.contains("copying a unique object between unions"),

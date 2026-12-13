@@ -1,0 +1,100 @@
+-- Project plain data from a resource. Its original owner still runs destroy.
+type Handle = { id: Integer, function destroy = (self) => console.log("inner", self.id) }
+type Large = {
+	caption: String
+	id: Integer
+	inner: Handle
+	function destroy = (self) => console.log("drop", self.id, self.caption)
+}
+type Small = { id: Integer }
+type Label = { caption: String }
+function make = (id: Integer): Large => Large {
+	caption = "the long dynamic value of this field {id}"
+	id
+	inner = Handle { id }
+}
+function see = (item: Small | Integer | none) => {
+	if item is Small { console.log("read", item.id) }
+}
+function demo = () => {
+	let source: Large | Integer = make(3)
+	see(source)
+	let target: Small | Integer = source
+	see(target)
+	if source is Large {
+		let caption: Label | Integer = source
+		if caption is Label { console.log(caption.caption) }
+		console.log("owner", source.inner.id)
+	}
+}
+demo()
+-- prints: read 3
+-- prints: read 3
+-- prints: the long dynamic value of this field 3
+-- prints: owner 3
+-- prints: drop 3 the long dynamic value of this field 3
+-- prints: inner 3
+function fresh = (id: Integer): Large | Integer => make(id)
+let data: Label | Integer = fresh(4)
+if data is Label { console.log(data.caption) }
+-- prints: drop 4 the long dynamic value of this field 4
+-- prints: inner 4
+-- prints: the long dynamic value of this field 4
+let same: Large | Integer = fresh(5)
+let widened: Large | Integer | none = same
+if widened is Large { console.log("same", widened.id) }
+-- prints: same 5
+
+-- Narrow first when another alternative must move whole.
+type Other = { tag: Integer, function destroy = (self) => console.log("other", self.tag) }
+function mixed = (flag: Boolean) => {
+	let source: Large | Other = if flag { make(6) } else { Other { tag = 7 } }
+	if source is Large {
+		let view: Small | Other = source
+		if view is Small { console.log("view", view.id) }
+	} else {
+		let moved: Small | Other = source
+		if moved is Other { console.log("moved", moved.tag) }
+	}
+}
+mixed(true)
+mixed(false)
+-- prints: view 6
+-- prints: drop 6 the long dynamic value of this field 6
+-- prints: inner 6
+-- prints: moved 7
+-- prints: other 7
+function optional = (present: Boolean) => {
+	let source: Large? = if present { make(8) } else { none }
+	let view: Label? = source
+	console.log(view?.caption)
+}
+optional(true)
+optional(false)
+-- prints: the long dynamic value of this field 8
+-- prints: drop 8 the long dynamic value of this field 8
+-- prints: inner 8
+-- prints: none
+
+-- A recursive reference still identifies the same resource.
+type Node = {
+	value: Integer
+	next: Node?
+	function destroy = (self) => console.log("node", self.value)
+}
+do {
+	let linked = Node { value = 9, next = Node { value = 10, next = none } }
+	console.log(linked.value)
+}
+-- prints: 9
+-- prints: node 9
+-- prints: node 10
+
+function dataOnly = (id: Integer): Label | Integer => make(id)
+let returned = dataOnly(11)
+if returned is Label { console.log(returned.caption) }
+-- prints: drop 11 the long dynamic value of this field 11
+-- prints: inner 11
+-- prints: the long dynamic value of this field 11
+-- prints: drop 5 the long dynamic value of this field 5
+-- prints: inner 5

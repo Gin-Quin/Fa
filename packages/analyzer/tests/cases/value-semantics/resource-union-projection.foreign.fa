@@ -1,0 +1,21 @@
+-- file: main.foreign.fa
+type Handle = { id: Integer, function destroy = (self) => {} }
+type Owner = { handle: Handle, values: Array<Integer>, function destroy = (self) => {} }
+type HandleView = { handle: Handle }
+type DataView = { values: Array<Integer> }
+function borrow = (value: HandleView | Integer) => {
+	if value is HandleView { console.log(value.handle.id) }
+}
+function make = (): Owner | Integer => Owner { handle = Handle { id = 1 }, values = [1] }
+let owner = make()
+borrow(owner)
+let illegal: HandleView | Integer = owner                                             -- error MEM003
+let unmarked: DataView | Integer = make()                                             -- error MEM004
+let direct: HandleView | Integer = Owner { handle = Handle { id = 2 }, values = [2] } -- error MEM003
+type Plain = { handle: Integer }
+type Other = { tag: Integer, function destroy = (self) => {} }
+type Resource = { handle: Integer, caption: String, function destroy = (self) => {} }
+let mixed: Resource | Other = Other { tag = 7 }
+let target: Plain | Other = mixed -- error MEM003
+let optional: Owner? = none
+let extracted: HandleView? = optional -- error MEM003

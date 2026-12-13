@@ -1,0 +1,24 @@
+-- Module values remain accessible by name while detached tasks finish.
+type Counter = { label: String, state count: Integer }
+mutable counter = Counter { label = "module", count = 1 }
+mutable names = ["first", "second"]
+async function report = (): Void mutates names, counter => {
+	await Task.yield()
+	console.log("read", names[0] catch _ => "none", counter.count)
+	names = ["updated"]
+	counter.count = 2
+	watch { console.log("inside", counter.count) }
+	counter.count = 3
+	await Task.yield()
+	console.log("done", names[0] catch _ => "none")
+}
+watch { console.log("outer", counter.count) }
+start report()
+console.log("end")
+-- prints: outer 1
+-- prints: end
+-- prints: read first 1
+-- prints: inside 2
+-- prints: outer 3
+-- prints: inside 3
+-- prints: done updated

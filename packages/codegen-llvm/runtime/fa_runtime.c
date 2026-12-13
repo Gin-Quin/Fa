@@ -9874,6 +9874,8 @@ typedef struct FaExecutor {
 	/// descriptors are polled before the next tick, so that I/O comes in
 	/// between the turns of tasks that yield (as Tokio defers `yield_now`).
 	int32_t yielded;
+	/// The top level is waiting to drop the module values.
+	int32_t waiting_for_detached;
 	/// The time the budget was first spent in this turn (0: not yet).
 	int64_t spent_at;
 	/// Where the root task and any task last waited on a primitive (before
@@ -10353,6 +10355,26 @@ FA_EXPORT void fa_task_await(void *child, void *frame) {
 	}
 }
 
+/// Called by the top level just before it drops the module values.
+FA_EXPORT _Bool fa_wait_detached(void *frame) {
+	FaExecutor *e = current_executor;
+	if (e == 0 || e->detached == 0) {
+		return 0;
+	}
+	e->waiting_for_detached = 1;
+	e->root_site = 0;
+	set_task_state(task_of(frame), TASK_WAITING);
+	return 1;
+}
+
+static void detached_ended(FaExecutor *e) {
+	e->detached -= 1;
+	if (e->detached == 0 && e->waiting_for_detached) {
+		e->waiting_for_detached = 0;
+		ready_push(e, task_of(e->root));
+	}
+}
+
 static void join_finished(FaJoin *join, FaTask *task);
 
 /// The end of a task (its result is in its promise), right before its
@@ -10364,7 +10386,7 @@ FA_EXPORT void fa_task_finish(void *frame) {
 	task->flags |= TASK_RESULT;
 	set_task_state(task, TASK_DONE);
 	if (task->flags & TASK_DETACHED) {
-		current_executor->detached -= 1;
+		detached_ended(current_executor);
 		frame_to_free = frame;
 		return;
 	}
@@ -13786,7 +13808,7 @@ FA_EXPORT void fa_worker_stop(FaWorker *worker) {
 		FaExecutor *owner = cancelled->owner;
 		cancelled->drop_arguments(cancelled->arguments);
 		if (owner != 0) {
-			owner->detached -= 1;
+			detached_ended(owner);
 		}
 		fa_free(cancelled, (size_t)cancelled->size, 16);
 		if (owner != 0) {

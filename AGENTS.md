@@ -18,7 +18,7 @@ Link to records instead of copying them. Treat `design/reviews/` and `design/arc
 
 ### Task notes
 
-Use the action as the filename. Keep the expected behavior, reproductions and related reports together. Set these frontmatter properties for the [Obsidian views](design/tasks.base) and CLI.
+Use the action as the filename. Keep the expected behavior, reproductions and related reports for one problem together. Add new examples to the existing note. Create a separate note only for an independent problem. Set these frontmatter properties for the [Obsidian views](design/tasks.base) and CLI.
 
 - `status` is `backlog`, `todo`, `blocked`, `done` or `abandoned`. Keep rejected ideas with a brief explanation.
 - `priority` is `P1` (highest) through `P5`, or `Non classée` for unranked work.

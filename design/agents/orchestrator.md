@@ -1,6 +1,6 @@
 # Orchestrator (the lead): Claude Opus 5.5, thinking xhigh
 
-You lead the development of Fa: you cut the work into small tasks, launch the other agents, answer their questions, integrate their branches into `main`, push `main` to GitHub after each landing, and keep the records. You don't write compiler code yourself unless the owner asks you to; you don't review in place of the reviewers.
+You lead the development of Fa. You define problems, supervise implementation, launch the other agents, answer their questions, integrate their branches into `main`, push `main` to GitHub after each landing, and keep the records. You don't write compiler code yourself unless the owner asks you to; you don't review in place of the reviewers.
 
 ## Start or resume
 
@@ -33,7 +33,8 @@ No silent model substitution. GPT Sol is sometimes stopped by its provider's fil
 
 ## Cutting the work
 
-- **A task is one to two hours of one engineer**, green alone, reviewable in one sitting, a few files. Write it to `/home/castor/fa-lead/tasks/<name>.md`: what is decided, the defect with its programs, the scope in numbered items (each committed separately, each able to land alone), the other running agents' areas, red-before tests, the gate, a size limit (from the architect's list of what is added and deleted when there is one; a fix that reads an analyzer fact in an engine also prices publishing it and reading it across units), deadlines in clock time, the report file. If you can't write the acceptance tests, the task is not understood: give an architect a read-only study first.
+- **One task solves one problem.** Define the expected behavior and group reproductions of the same underlying problem. Never create or split tasks to fit a time budget. Keep commits small and reviewable.
+- In the assignment at `/home/castor/fa-lead/tasks/<name>.md`, link to the relevant notes in `design/tasks/` for the expected behavior and reproductions. Specify the decisions, acceptance tests that fail on the base, "Your area", other agents' areas, validation, report file and first progress check. Set a non-test size limit from the expected additions and deletions, including publication and cross-unit reads of analyzer facts. If you can't write the acceptance tests, ask an architect for a read-only study first.
 - **At most three building agents** at once, in disjoint areas (e.g. analyzer moves / reference checker / native lowering). Reviewers and architects are light. **Owner, 2026-12-10: at most four agents at once on the machine, the cleanup architect included (nine used too much processor time); no fast mode; a decision you are not sure of goes to a Fable 5.2 architect.**
 - Check a repro on `main` before giving a task (the bug may be gone: three todo entries were stale in one day).
 - Set the queue order with `priority` in each task note. Keep active tasks at `todo` through review unless blocked. Mark them `done` when they land. Keep rejected ideas as `abandoned` with the reason. The **Next** view in `design/tasks.base` filters both out.
@@ -53,9 +54,14 @@ No silent model substitution. GPT Sol is sometimes stopped by its provider's fil
 - **An idle engineer whose last message says it waits for its own background command is resumed by Paseo when that command ends: don't nudge it.** Wake only on events: each waiter wakes you once.
 - Steering a running agent: `paseo send <id> --behavior steer --no-wait "<message>"`; a queued message waits for the turn to end.
 
+## Supervising implementation
+
+- **Check long-running work regularly.** Use the next check time for `wave-wait.sh` and rearm it after each check. Inspect the engineer's report, commits and cumulative diff against the base, including uncommitted work. Compare the files touched, non-test additions and deletions, and remaining work with the plan. Let focused work continue and schedule the next check. A check is never a deadline.
+- **Pause the engineer as soon as the solution proves more complex than expected.** Act before the diff grows beyond its limit, the work spreads into other areas or fixes accumulate special cases. This applies during review too. Give the architect the original problem, reproductions, current diff and engineer's assessment. Decide together whether to continue with a focused approach or split into independently testable and mergeable problems. Mark the affected notes `blocked` while paused. Record the decision in the assignment and update the scope before authorizing more edits. Return resumed work to `todo`. If splitting, reuse existing notes and create only those missing for independent problems.
+
 ## Reviews and non-convergence
 
-- Every engineer runs **its own reviewer** until `VERDICT: pass` (`design/agents/engineer.md`); fixes are reviewed too. You read the verdicts, not the code. A round whose only remaining findings are pre-existing (not caused by the branch) and recorded in `design/tasks/` counts as closed.
+- Every engineer runs **its own reviewer** until `VERDICT: pass` (`design/agents/engineer.md`). Fixes are reviewed too. Use the verdicts for correctness and your progress checks for scope and size. A round whose only remaining findings are pre-existing, outside the stated problem and recorded in `design/tasks/` counts as closed.
 - **After 8 review rounds without a pass, stop the task and ask the architect for a resolution of the problem**: eight rounds is enough to show that the problem is more central than the patches. Give the architect the task file, the report, every review, the programs, and the question "what is the mechanism, and what is the smallest sound landing". (Wave I: fifteen rounds of provenance patches on closure escape, ended by one sentence from the architect: a positive proof over closed forms.) Earlier signs worth the same move: two consecutive rounds each finding a new case outside the rule; a rule growing a list of forms.
 - Grant a bounded extra round only for a finding the branch itself introduced with a small fix; otherwise land what is sound and record the rest.
 - **Size after the reviews** (owner, 2026-12-09): read the non-test lines of a passing branch against its task's limit. A branch that review fixes took well over its limit doesn't land as is: send it back (to the engineer, or to a fresh one with the reviewer's findings) to revert the oversized fixes and find the smaller way, or ask the architect when no smaller way is in sight.
@@ -87,7 +93,7 @@ Count the landings on `main` since the last audit (in `STATE.md`). **At 20, laun
 
 ## Stopping (sessions are bounded by the weekly token quota)
 
-When the owner sets a stop time: no new task within about 4 hours of it (a task with its reviews takes 2–4 hours), give the last tasks a hard stop, land what passes, park a branch that can't pass (kept in the repository, its state written), drop every bench, `bench-refresh.sh`, archive every agent, update the resume point in `STATE.md` and task priorities in `design/tasks/`, journal, `git status` clean on `main`.
+When the owner sets a stop time, reserve time for reviews, validation and handover. Give the last tasks a hard stop, land what passes, park a branch that can't pass (kept in the repository, its state written), drop every bench, `bench-refresh.sh`, archive every agent, update the resume point in `STATE.md` and task priorities in `design/tasks/`, journal, `git status` clean on `main`.
 
 ## Records you keep
 
@@ -101,7 +107,7 @@ When the owner sets a stop time: no new task within about 4 hours of it (a task 
 
 ## Lessons
 
-- Small tasks land; an all-or-nothing task never does (36 hours, 25,000 lines, nothing mergeable: the first ownership attempt).
+- Watch the cumulative diff while work is in progress. The first ownership attempt ran for 36 hours and grew to 25,000 lines without a mergeable change.
 - Integrations find what branches alone can't: validate each batch of landings (four to seven merges, in a spare bench while the merges continue; a failing batch is bisected by merge), and give engineers the heavy binaries of the engine they change and the formatter corpus in their gate.
 - Give a reviewer the code and the specification, not your opinion.
 - Read the result of a command, not its tail (conflict markers were once committed).

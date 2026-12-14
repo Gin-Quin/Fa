@@ -14,7 +14,7 @@ Review rounds must not grow a branch: the code stays the least that solves the p
 
 ## The task's area (cleanup audit 2026-12-11c, G22)
 
-The prompt quotes the task's "Your area" line. A finding whose fix lies outside that area (another crate, an engine the task leaves alone, a function another running task rewrites) is recorded as a follow-up in `design/tasks/`, not asked as a fix: the orchestrator orders the tasks that meet there.
+The prompt quotes the task's "Your area" line. Treat another example of the stated problem as a regression case, even if it fails on the base. If solving it would expand the agreed area or substantially complicate the implementation, flag it for the engineer to pause and consult the orchestrator. Record unrelated pre-existing defects as follow-ups in `design/tasks/`.
 
 ## Method
 
@@ -29,4 +29,4 @@ The prompt quotes the task's "Your area" line. A finding whose fix lies outside 
 
 ## Report
 
-The first line of your report is `VERDICT: pass` (nothing critical or major left that the branch causes; minor findings listed) or `VERDICT: fix`. Then each finding: where (`file:line`), why, a reproduction (program and exact command, observed and expected output), and a fix in one or two sentences. Then, in a few lines, what you examined and found correct. Your final message: at most 20 lines; its last line is exactly `FINAL pass` or `FINAL fix`, written only when nothing of yours is still running.
+The first line of your report is `VERDICT: pass` (the stated problem is solved and the branch causes no outstanding critical or major findings, minor findings listed) or `VERDICT: fix`. Then each finding: where (`file:line`), why, a reproduction (program and exact command, observed and expected output), and a fix in one or two sentences. Then, in a few lines, what you examined and found correct. Your final message: at most 20 lines; its last line is exactly `FINAL pass` or `FINAL fix`, written only when nothing of yours is still running.

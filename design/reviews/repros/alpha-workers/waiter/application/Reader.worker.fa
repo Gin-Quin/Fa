@@ -1,0 +1,4 @@
+use { Mutex } = std.concurrency
+export type = {
+	function available = (self, lock: Mutex<Integer>): Boolean => lock.tryLock() is not none
+}

@@ -1,0 +1,21 @@
+use { Mutex } = std.concurrency
+
+async function read = (lock: Mutex<Integer>) => {
+	console.log("waiting")
+	let guard = await lock.lock()
+	console.log(guard.value)
+}
+
+export async function = () => {
+	mutable lock = Mutex<Integer> { value = 42 }
+	mutable reader = Reader {}
+	do {
+		let guard = await lock.lock()
+		start read(lock)
+		await Task.yield()
+		console.log(await reader.available(lock))
+		console.log(guard.value)
+	}
+	console.log("released")
+	reader.stop()
+}

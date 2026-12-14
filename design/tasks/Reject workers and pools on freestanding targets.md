@@ -1,5 +1,5 @@
 ---
-status: todo
+status: blocked
 priority: P1
 milestone: alpha
 area: Ownership
@@ -20,3 +20,7 @@ On `1a904fba1` extract the multi-file programs and use `fa build --target=native
 The LLVM harness already passes the freestanding variant. [The session](../../packages/analyzer/src/session.rs) preserves the distinction separately from `std.build.target`, which must still evaluate to `native`. Check the execution target’s worker capability for every supported analysis path, including after a target change.
 
 [Implementation order and acceptance criteria](../reviews/ownership-wip-2026-11-15.md#34-ordered-focused-slices) · [Ownership snapshots](../archive/README.md#ownership-snapshots)
+
+With both an edited entry and a change of target, the incremental pipeline can reuse a factory from the previous target. Fresh analysis rejects it with two `CONC010` errors. In the reverse direction the pipeline retains the old errors. Compare both directions for freestanding and wasm against native.
+
+In a [generic key loop](../reviews/repros/alpha-workers/keys/main.fa), instantiating the function with a nonempty key set still builds workers and a pool on both unsupported targets. The [imported factory](../reviews/repros/alpha-workers/keys-import/library/work.fa) shows the same failure. A suppressed diagnostic in an earlier pass must not prevent the concrete instance from reporting the error.

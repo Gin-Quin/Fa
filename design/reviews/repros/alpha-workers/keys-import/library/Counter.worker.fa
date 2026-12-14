@@ -1,0 +1,4 @@
+export type = {
+ value: Integer = 5
+ function get = (self): Integer => self.value
+}

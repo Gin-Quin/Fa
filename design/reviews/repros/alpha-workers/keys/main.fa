@@ -1,0 +1,12 @@
+use { WorkerPool } = std.concurrency
+function work = <Value, keys: Keys<Value>>(value: Value) => {
+	@for key in keys {
+		mutable worker = Counter {}
+		mutable pool = WorkerPool<Counter> { count = 1 }
+		console.log(value[key])
+		worker.stop()
+		pool.shutdown()
+	}
+}
+type Data = { n: Integer }
+work<Data, { n }>(Data { n = 1 })

@@ -1,0 +1,2 @@
+type Data = { n: Integer }
+export function = () => library.work<Data, { n }>(Data { n = 1 })

@@ -1,0 +1,7 @@
+use { Mutex } = std.concurrency
+async function test = () => {
+	mutable lock = Mutex<Range | { start: Integer }> { value = 1..5 }
+	let guard = await lock.lock()
+	console.log(guard.value)
+}
+await test()

@@ -1,0 +1,10 @@
+use { Channel, Mutex } = std.concurrency
+export async function = () => {
+	mutable pipe = Channel<Range | { start: Integer }> { capacity = 1 }
+	mutable lock = Mutex<Range | { start: Integer }> { value = 1..5 }
+	mutable viewer = Viewer {}
+	await pipe.send(1..5) catch _ => {}
+	console.log(await viewer.read(pipe))
+	console.log(await viewer.locked(lock))
+	viewer.stop()
+}

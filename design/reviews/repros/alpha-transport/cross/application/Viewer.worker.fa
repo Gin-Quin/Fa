@@ -1,0 +1,11 @@
+use { Channel, Mutex } = std.concurrency
+export type = {
+	async function read = (self, pipe: Channel<Range | { start: Integer }>): String => {
+		let value = await pipe.receive()
+		"{value}"
+	}
+	async function locked = (self, lock: Mutex<Range | { start: Integer }>): String => {
+		let guard = await lock.lock()
+		"{guard.value}"
+	}
+}

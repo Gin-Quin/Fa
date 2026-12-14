@@ -1,0 +1,11 @@
+export type = {
+	function sum = (self, root: Link): Integer => {
+		mutable total = 0
+		mutable current: Link? = root
+		while let node = current {
+			total += node.counter.load()
+			current = node.next
+		}
+		total
+	}
+}

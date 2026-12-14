@@ -1,0 +1,13 @@
+use { AtomicInteger } = std.concurrency
+export async function = () => {
+	mutable reader = Counter {}
+	mutable counter = AtomicInteger { value = 1 }
+	mutable root = Link { counter, next = none }
+	console.log(await reader.sum(root))
+	for index in 0..40 {
+		mutable fresh = AtomicInteger { value = 1 }
+		root = Link { counter = fresh, next = root }
+	}
+	console.log(await reader.sum(root))
+	reader.stop()
+}

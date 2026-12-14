@@ -1,0 +1,9 @@
+use { Channel } = std.concurrency
+async function test = () => {
+	mutable pipe = Channel<Range | { start: Integer }> { capacity = 1 }
+	await pipe.send(1..5) catch _ => {}
+	console.log(await pipe.receive())
+	await pipe.send({ start = 1 }) catch _ => {}
+	console.log(await pipe.receive())
+}
+await test()

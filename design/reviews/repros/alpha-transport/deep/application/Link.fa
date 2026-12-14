@@ -1,0 +1,2 @@
+use { AtomicInteger } = std.concurrency
+export type = { counter: AtomicInteger, next: Link? }

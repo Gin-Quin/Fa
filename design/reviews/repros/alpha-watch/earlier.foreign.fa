@@ -1,0 +1,19 @@
+type Bag = {
+	items: Array<Subscription>
+	function destroy = (self) => {
+		console.log("destroy", self.items.length)
+		for item in self.items { item.stop() }
+	}
+}
+state count = 0
+function run = () => {
+	mutable bag = Bag { items = [] }
+	bag.items.push(watch {
+		console.log("earlier", count)
+		() => console.log("cleanup")
+	})
+	console.log("return")
+}
+run()
+count = 1
+console.log("end")

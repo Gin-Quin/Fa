@@ -10,6 +10,7 @@ tags:
 ids:
 - O15
 depends-on:
+  - "[[Close escaped subscriptions at scope exit]]"
   - "[[Implement unique JavaScript resource and task ownership]]"
   - "[[Handle native resource ownership through projections]]"
 ---

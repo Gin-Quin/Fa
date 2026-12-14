@@ -1,0 +1,13 @@
+state count = 0
+function testIt = (s: Subscription): Boolean => true
+function run = (flag: Boolean) => {
+	if flag and testIt(watch {
+		console.log("cond", count)
+		() => console.log("cond cleanup")
+	}) { console.log("yes") }
+	console.log("return")
+}
+run(false)
+run(true)
+count = 1
+console.log("done")

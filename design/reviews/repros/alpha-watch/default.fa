@@ -1,0 +1,10 @@
+state count = 0
+function run = (s: Subscription = watch {
+	console.log("default", count)
+	() => console.log("default ends")
+}) => {
+	console.log("run")
+}
+run()
+count = 1
+console.log("done")

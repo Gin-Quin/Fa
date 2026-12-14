@@ -1,0 +1,13 @@
+state count = 0
+function testIt = (s: Subscription, x: Integer): Boolean => x < 2
+function run = () => {
+	mutable index = 0
+	while testIt(watch {
+		console.log("repeat", count, index)
+		() => console.log("cleanup", index)
+	}, index) { index += 1 }
+	console.log("return")
+}
+run()
+count = 1
+console.log("done")

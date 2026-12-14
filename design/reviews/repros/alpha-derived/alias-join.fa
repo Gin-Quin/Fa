@@ -1,0 +1,14 @@
+function exercise = (change: Boolean) => {
+	mutable stable = "ordinary local"
+	state names = ["a long enough name to live on the heap"]
+	state tick = 0
+	mutable use selected = stable
+	if change { reuse selected = names[0] }
+	use head = selected
+	derived label = "{head} {tick}"
+	console.log(label)
+	names = []
+	tick = 1
+	console.log(label)
+}
+exercise(true)

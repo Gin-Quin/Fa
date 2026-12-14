@@ -1,0 +1,12 @@
+type Item = { name: String }
+function exercise = (names: Pool<Item>, head: Item in names) mutates names => {
+	state tick = 0
+	derived label = "{head.name} {tick}"
+	console.log(label)
+	names.delete(head)
+	tick = 1
+	console.log(label)
+}
+mutable names: Pool<Item> = []
+use first = names.add(Item { name = "a long enough name to live on the heap" })
+exercise(names, first)

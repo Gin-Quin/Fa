@@ -1,5 +1,5 @@
 ---
-status: todo
+status: blocked
 priority: P1
 milestone: alpha
 area: Reactivity
@@ -18,3 +18,5 @@ tags:
 `use head = names[0]` then `derived both = "{head} {tick}"` in the entry function, `names = ["replaced…"]`, `tick = 1`: Bun prints the first string twice, as a `watch` block did before Q3 refused it (`REF023`, `watch_reads_outer_reference`). Refusing it the same way (one more `ReactiveBody` in that predicate, the message already has a `derived` form) is the likely answer; the owner decided Q3 for `watch` only. Program: `design/reviews/repros/reactive-refusals/derived-outer-reference.fa`.
 
 On `1a904fba1` the same program also reads a released array element when the native derived value recomputes. Valgrind reported an invalid read in `fa.derived` after `fa_array_free` on leak-check builds at both `-O0` and `-O3`. Apply the [reference invalidation rule](../../documentation/advanced/owned-references.md) to a derived computation that can run after the place changes.
+
+Review identified three additional forms on the base and the proposed change. A [pattern binding reached through a helper](../reviews/repros/alpha-derived/when-call.fa), a [reference with multiple origins](../reviews/repros/alpha-derived/alias-join.fa) and a [pool reference parameter](../reviews/repros/alpha-derived/parameter-pool.fa) can still read invalid data during reevaluation. Check every possible borrowed origin. Keep independent copies and references whose storage is stable valid. Paused for an assessment of how these cases reach the shared observer check.

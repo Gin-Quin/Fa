@@ -1,0 +1,34 @@
+type Ticket = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+}
+
+async function make = (value: Integer): Ticket => Ticket { value }
+
+type Holder = { last: Task<Ticket>, first: Array<Task<Ticket>>, middle: Task<Ticket> }
+
+function consume = (_holder: Holder) => console.log("consume")
+
+async function run = (cancel: Boolean) => {
+	let earlier = start make(3)
+	let later = start make(5)
+	let items = [start make(7), start make(9)]
+	await Task.yield()
+	await Task.yield()
+	let task = start consume(Holder { first = items, last = earlier, middle = later })
+	if cancel { task.cancel() }
+	await task catch _ => console.log("cancelled")
+}
+
+await run(true)
+await run(false)
+-- prints: drop 5
+-- prints: drop 7
+-- prints: drop 9
+-- prints: drop 3
+-- prints: cancelled
+-- prints: consume
+-- prints: drop 5
+-- prints: drop 7
+-- prints: drop 9
+-- prints: drop 3

@@ -1,0 +1,3 @@
+export type = {
+	function test = (self, value: Range | { start: Integer }): Boolean => value is Range
+}

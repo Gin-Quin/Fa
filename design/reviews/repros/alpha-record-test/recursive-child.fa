@@ -1,0 +1,10 @@
+type Node = { length: Array<Task<Void>>, next: (Node | Array<Task<Void>>)? }
+function visit = (node: Node) => {
+	console.log(node.next is Node, node.next is Array<Task<Void>>)
+	when node.next is {
+		Node => console.log("node")
+		Array<Task<Void>> => console.log("array")
+		none => console.log("end")
+	}
+}
+visit(Node { length = [], next = Node { length = [], next = none } })

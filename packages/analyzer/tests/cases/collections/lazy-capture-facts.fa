@@ -1,0 +1,15 @@
+function run = () => {
+	mutable local = ["first", "second"]
+	let lazy = [0, 1].values().map((_item) => local[0]) -- error: E-ERR-3
+	local.clear()
+	console.log(lazy.toArray())
+}
+function index = () => {
+	let fixed = ["first", "second"]
+	mutable position = 0
+	let lazy = [0, 1].values().map((_item) => fixed[position]) -- error: E-ERR-3
+	position = 2
+	console.log(lazy.toArray())
+}
+run()
+index()

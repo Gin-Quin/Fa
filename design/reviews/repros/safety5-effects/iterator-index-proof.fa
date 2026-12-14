@@ -1,3 +1,4 @@
+-- refused: E-ERR-3
 function run = () => {
 	mutable local = ["first", "second"]
 	let lazy = [0, 1].values().map((_item) => local[0])

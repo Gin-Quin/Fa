@@ -484,6 +484,7 @@ impl Walker<'_> {
 		// lambda of the call) writes go, as at a loop head (decision "After
 		// the analyzer review"); `break`, `continue` and `return` don't cross it
 		// (only the arguments of the call see the writes of their siblings)
+		let lazy = self.lazy_callbacks.contains(&n);
 		let entry_writes = std::mem::take(&mut self.lambda_entry_writes);
 		let mut dropped: Vec<(PlaceId, bool, NodeId)> = entry_writes.clone();
 		let mut rounds = 0u32;
@@ -506,6 +507,9 @@ impl Walker<'_> {
 			let saved = std::mem::replace(&mut self.body, inner);
 			// its waits don't stop the loops around it
 			self.body.flow.iterating.clear();
+			if lazy {
+				self.forget_lazy_facts();
+			}
 			let entry = self.body.flow.clone();
 			for &(place, invalidates, at) in &dropped {
 				self.drop_entry_facts(place, invalidates, at);
@@ -569,7 +573,7 @@ impl Walker<'_> {
 		}
 		// An iterator adapter only borrows the closure. Its consumer
 		// checks the captures and applies the saved effects at each read.
-		if self.lazy_callbacks.contains(&n) {
+		if lazy {
 			self.lambda_entry_writes = entry_writes;
 			self.hold_captured_tasks(n);
 			return ty;

@@ -329,7 +329,7 @@ let firstEvens = numbers
 	.toArray() -- at most 3 items: the collection is read up to the third even number
 ```
 
-The effects of a lazy `filter` or `map` happen when the iterator is read. A callback that clears an array invalidates references to its elements at that point. A reference the callback reads must still be valid then.
+The effects of a lazy `filter` or `map` happen when the iterator is read. A callback that clears an array invalidates references to its elements at that point. A reference the callback reads must still be valid then. Check a mutable array’s length inside the callback before indexing it, since the array may change before the callback runs.
 
 The order of the effects follows the elements:
 

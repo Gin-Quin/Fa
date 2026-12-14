@@ -1,0 +1,13 @@
+function run = () => {
+	mutable local = ["first", "second"]
+	let fixed = "constant"
+	let lazy = [0, 1]
+		.values()
+		.map((item) => {
+			if local.length > 0 { local[0] } else { "{fixed} {item + local.length}" }
+		})
+	local.clear()
+	console.log(lazy.toArray())
+}
+run()
+-- prints: ["constant 0", "constant 1"]

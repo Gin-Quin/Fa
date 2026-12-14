@@ -113,6 +113,22 @@ impl Walker<'_> {
 		self.method(&[], iterator)
 	}
 
+	/// A lazy callback may run after any writable capture has changed.
+	/// Keep only stable facts, including both sides of index bounds.
+	pub(super) fn forget_lazy_facts(&mut self) {
+		let mut facts = std::mem::take(&mut self.body.flow.facts);
+		facts.retain(|place, id| {
+			let bound = self.facts.fact_value(id).below;
+			std::iter::once(place)
+				.chain(bound.map(|(owner, _)| owner))
+				.all(|place| {
+					matches!(self.place_writable(place), super::effects::Writable::No(_))
+						&& self.place_kinds(place) & super::reactivity::REACTIVE == 0
+				})
+		});
+		self.body.flow.facts = facts;
+	}
+
 	pub(super) fn iterator_adapter(kind: Callee) -> bool {
 		matches!(kind, Callee::Builtin(id) if matches!(
 			crate::builtins::get(id).path, "Iterator#map" | "Iterator#filter" | "Iterator#firstValues"

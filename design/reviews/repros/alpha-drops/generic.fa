@@ -1,0 +1,13 @@
+use { Channel } = std.concurrency
+mutable ready = Channel<Boolean> { capacity = 1 }
+mutable gate = Channel<Boolean> { capacity = 0 }
+async function child = () => {
+    ready.trySend(true)
+    await gate.receive()
+}
+async function run = <Item>(_value: Item) => {
+    let _job: Item | Task<Void> = start child()
+    await ready.receive()
+}
+await run(42)
+console.log("waiting", gate.trySend(true))

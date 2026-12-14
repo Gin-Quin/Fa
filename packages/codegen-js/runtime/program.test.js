@@ -143,6 +143,23 @@ describe("the entry point", () => {
 		expect(all.code).not.toBe(0);
 	});
 
+	test("a stop in an async test leaves later files runnable", () => {
+		const result = runProgram(`
+			import { faRunTests } from "$/main.js";
+			import { faStop } from "$/stops.js";
+			import { faRunAsync, faTestTask, faStart, faJoin } from "$/tasks.js";
+			const files = [
+				["first", [{ name: "stop", file: "first", line: 1, async: true, run: () => faStop("bad") }]],
+				["next", [{ name: "start", file: "next", line: 1, async: true, run: async (task) => {
+					await faJoin(task, faStart(task, () => console.log("ran")));
+				} }]],
+			];
+			faRunAsync(async () => await faRunTests(files, () => {}, faTestTask), true);
+		`);
+		expect(result.code).toBe(1);
+		expect(result.stdout).toContain("ran\n✓ start");
+	});
+
 	test("an escaped error prints `error: <toString>` and exits with 1", () => {
 		const result = runProgram(`
 			import { faRun } from "$/main.js";

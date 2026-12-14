@@ -289,6 +289,7 @@ function loadUser = (id: Integer): User throws ApiError => ... -- may fail, with
 ### JavaScript
 
 - A Fa error is thrown as a JavaScript exception: each member is a class extending a runtime `FaError` class, not `Error`, so a failure doesn't capture a stack (a debug build may). `try` is the default propagation of exceptions, and `catch` compiles to a JavaScript `try`/`catch` around the covered calls, which rethrows everything that is not a `FaError`: a `FaStop`, or a JavaScript exception thrown by foreign code.
+- An asynchronous program waits for detached tasks before reporting an uncaught Fa error. A stop skips that wait and the entry point’s module cleanup. The scheduler records a stop before queued tasks can run or resume. Test runners keep their own stop handling.
 - An error escaping the top level of a program prints `error: ` and its `toString()`, and exits with code 1.
 - A JavaScript `RangeError` for a call-stack overflow is converted into a stop by the entry point.
 - A stop throws a `FaStop` instance, which no compiled `catch` intercepts. The entry point catches it at the top, prints the message and the location, and exits with code 101 (`process.exit(101)` on server runtimes; on the web, the error is reported in the console and the program stops running).

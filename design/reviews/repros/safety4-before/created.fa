@@ -1,0 +1,17 @@
+function create = (): Task<Integer> => {
+	console.log("new")
+	start inside()
+}
+async function inside = (): Integer => {
+	console.log("ran")
+	2
+}
+async function skip = (input: Task<Integer> = create()) => {
+	input.cancel()
+	console.log("called")
+}
+export async function = () => {
+	let held = start skip()
+	held.cancel()
+	await held catch _ => console.log("cancelled")
+}

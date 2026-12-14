@@ -413,7 +413,7 @@ impl Generator<'_> {
 				self.out.line(format!("const {name} = {};", value.text));
 				self.out.line(format!("if ({name} === undefined) break;"));
 				if self.owns_resource(symbol) {
-					drop = self.own_resource(symbol);
+					drop = self.own_binding(symbol);
 				}
 			}
 			None => self

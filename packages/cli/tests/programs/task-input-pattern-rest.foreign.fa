@@ -1,0 +1,25 @@
+type Ticket = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+type Holder = { task: Task<Ticket>, name: String }
+async function make = (value: Integer): Ticket => Ticket { value }
+function skip = ({ name }: Holder) => console.log(name)
+function forward = ({ name, ...rest }: Holder): Task<Ticket> => {
+	console.log(name)
+	rest.task
+}
+
+async function run = () => {
+	let earlier = start make(1)
+	let later = start make(2)
+	await Task.yield()
+	await Task.yield()
+	skip(Holder { task = earlier, name = "first" })
+	let next = forward(Holder { task = later, name = "second" })
+	let ticket = await next catch _ => Ticket { value = -1 }
+	console.log("read", ticket.value)
+}
+await run()
+-- prints: first
+-- prints: drop 1
+-- prints: second
+-- prints: read 2
+-- prints: drop 2

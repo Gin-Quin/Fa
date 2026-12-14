@@ -1,0 +1,49 @@
+type Ticket = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+type Holder = { value: Integer, task: Task<Ticket> }
+async function make = (value: Integer): Ticket => {
+	console.log("made", value)
+	Ticket { value }
+}
+
+async function forward = (holder: Holder): Task<Ticket> => {
+	console.log("forward", holder.value)
+	holder.task
+}
+
+async function run = (value: Integer, cancel: Boolean) => {
+	let earlier = start make(value)
+	await Task.yield()
+	await Task.yield()
+	let result = start forward(Holder { value, task = earlier })
+	if cancel { result.cancel() }
+	let next = await result catch _ => {
+		console.log("cancelled")
+		return
+	}
+	let ticket = await next catch _ => Ticket { value = -1 }
+	console.log("read", ticket.value)
+}
+
+async function skip = (task: Task<Ticket>?) => {
+	if task is not none { task.cancel() }
+	console.log("called")
+}
+async function stop = () => {
+	let waiting = start skip(start make(1))
+	waiting.cancel()
+	let empty = start skip(none)
+	empty.cancel()
+	console.log("stopped")
+}
+
+await stop()
+await run(2, true)
+await run(3, false)
+-- prints: stopped
+-- prints: made 2
+-- prints: drop 2
+-- prints: cancelled
+-- prints: made 3
+-- prints: forward 3
+-- prints: read 3
+-- prints: drop 3

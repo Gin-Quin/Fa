@@ -1,0 +1,12 @@
+type Failure = Errors { Missing }
+async function fail = () throws Failure => throw Failure.Missing
+async function work = () => console.log("ran")
+export async function = () => {
+	await fail() catch _ => console.log("caught")
+	let pending = start work()
+	await pending
+	start work()
+}
+-- prints: caught
+-- prints: ran
+-- prints: ran

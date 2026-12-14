@@ -234,7 +234,7 @@ each part owned once. A resource stays whole for its `destroy`: a nested
 pattern under one borrows its fields (the analyzer declares those bindings as
 borrowed pattern bindings), and the resource drops whole. Nothing is zeroed,
 so a resource part needs no drop flag. The bindings are made in source order
-for every pattern. JavaScript builds the same list of drops
+for every pattern. JavaScript builds the same list of drops for resources and tasks
 (`own_pattern_parts`): each part dropped while the binding that takes it is
 unbound (`if (binding === undefined) drop(part)`), the bindings' own drops
 after, and the given value of a nested pattern's default as long as the default's place is unset. The analyzer declares a consumed parameter's bindings

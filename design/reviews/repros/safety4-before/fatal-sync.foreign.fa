@@ -1,0 +1,4 @@
+type Handle = { name: String, function destroy = (self) => console.log("drop", self.name) }
+let handle = Handle { name = "open" }
+console.log("entry", handle.name)
+assert false

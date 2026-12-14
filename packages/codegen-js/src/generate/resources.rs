@@ -156,8 +156,11 @@ impl Generator<'_> {
 	}
 
 	/// The drop of a value its owner lets go (removed, discarded, replaced):
-	/// its type's drop function, else `faDropTasks` when it holds a task.
+	/// its type's drop function, or the helper for a task or tasks.
 	pub(crate) fn owned_drop(&mut self, ty: TypeId) -> Option<String> {
+		if matches!(self.types.kind(ty), TypeKind::Task(..)) {
+			return Some(self.helper("faDrop").to_string());
+		}
 		self.drop_function(ty).or_else(|| {
 			self.contains_task(ty)
 				.then(|| self.helper("faDropTasks").to_string())
@@ -481,10 +484,10 @@ impl Generator<'_> {
 		self.analysis.moved_reads.contains(&node) || self.is_move(node)
 	}
 
-	/// Starts owning a local or a parameter holding a resource: its drop
+	/// Starts owning a binding holding a resource or tasks: its drop
 	/// function, and its drop flag (`own_value`).
-	pub(crate) fn own_resource(&mut self, symbol: SymbolId) -> Option<String> {
-		let drop = self.drop_function(self.analysis.symbols.symbol(symbol).ty)?;
+	pub(crate) fn own_binding(&mut self, symbol: SymbolId) -> Option<String> {
+		let drop = self.owned_drop(self.analysis.symbols.symbol(symbol).ty)?;
 		Some(self.own_value(symbol, &drop))
 	}
 
@@ -567,7 +570,7 @@ impl Generator<'_> {
 		};
 		let dropped = (parts.iter())
 			.filter_map(|(part, ty, _)| {
-				let drop = self.drop_function(*ty)?;
+				let drop = self.owned_drop(*ty)?;
 				Some((
 					Some(part.clone()),
 					format!("{drop}({});", part.trim_end_matches('?')),
@@ -593,7 +596,7 @@ impl Generator<'_> {
 			for (part, ty, _) in parts.into_iter().filter(|(_, _, field)| !named(field)) {
 				self.own_part(symbol, part, ty, owners);
 			}
-			owners.extend(self.own_resource(symbol).map(|drop| (None, drop)));
+			owners.extend(self.own_binding(symbol).map(|drop| (None, drop)));
 		}
 	}
 
@@ -610,7 +613,7 @@ impl Generator<'_> {
 				if let Some(part) = part {
 					self.own_part(symbol, part, element.ty, owners);
 				}
-				owners.extend(self.own_resource(symbol).map(|drop| (None, drop)));
+				owners.extend(self.own_binding(symbol).map(|drop| (None, drop)));
 			}
 			// a default's value, in the place its nested pattern found it;
 			// until the default ran, the part keeps its drop
@@ -619,7 +622,7 @@ impl Generator<'_> {
 					.hoisted_places
 					.get(&nested)
 					.map(|place| format!("{place}?"));
-				let given = match (&place, &part, self.drop_function(element.ty)) {
+				let given = match (&place, &part, self.owned_drop(element.ty)) {
 					(Some(place), Some(part), Some(drop)) => format!(
 						"if ({} === undefined) {drop}({part});",
 						place.trim_end_matches('?')
@@ -650,7 +653,7 @@ impl Generator<'_> {
 	) {
 		let name = self.name_of(symbol);
 		let whole = part.trim_end_matches('?');
-		let drop = (self.drop_function(ty))
+		let drop = (self.owned_drop(ty))
 			.map(|drop| format!("if ({name} === undefined) {drop}({whole});"))
 			.unwrap_or_default();
 		replace_owner(owners, Some(&part), vec![(None, drop)]);

@@ -1,0 +1,13 @@
+export async function = () => {
+	start do {
+		console.log("started")
+		await Task.yield()
+		await Task.yield()
+		console.log("resumed")
+	}
+	await Task.yield()
+	assert (false)
+}
+-- prints: started
+-- exit: 101
+-- stderr: stop: assertion failed

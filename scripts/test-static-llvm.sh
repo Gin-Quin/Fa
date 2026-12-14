@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Linux: run scripts/test-static-llvm.sh from the repository root with LLVM 18
+# configured as in README.md and the development libraries listed in
+# packages/codegen-llvm/build.rs installed or on LIBRARY_PATH.
+set -euo pipefail
+: "${LLVM_SYS_181_PREFIX:?Set LLVM_SYS_181_PREFIX to the LLVM 18 prefix}"
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target/static-llvm}"
+# Pin the runnable target so Cargo's configured default cannot change the output path.
+host=$(rustc --print host-tuple)
+FA_LLVM_LINK=static cargo build -p fa --release --target "$host"
+
+fail() {
+	echo "$1" >&2
+	exit 1
+}
+
+release=$(realpath "$CARGO_TARGET_DIR/$host/release")
+scratch=$(mktemp -d "$release/check.XXXXXXXX")
+trap 'rm -rf "$scratch"' EXIT
+cd "$scratch"
+export FA_CACHE="$scratch/cache"
+for binary in fa fa-native; do
+	libraries=$(ldd "$release/$binary")
+	[[ $libraries != *libLLVM* ]] || fail "$binary depends on shared LLVM"
+	[[ $libraries != *"not found"* ]] || fail "$binary has missing shared libraries"
+done
+
+# Check the public command with no helper beside it or on PATH.
+cp "$release/fa" .
+echo 'console.log("hello")' > main.fa
+PATH="$PWD" ./fa version
+PATH="$PWD" ./fa check main.fa
+
+cp "$release/fa-native" .
+echo hello > expected
+FA_JIT=1 FA_JIT_TRACE=1 ./fa run --target=native main.fa > actual 2> trace || { cat trace >&2; exit 1; }
+cat trace >&2
+grep -q '^jit: loaded 1 object in ' trace || fail "Expected the native JIT to load one object"
+diff -u expected actual
+./fa build main.fa --target=native
+./build/native/main > actual
+diff -u expected actual
+./fa build main.fa --target=wasm
+printf '\0asm' | cmp -n 4 - build/wasm/main.wasm || fail "Invalid WebAssembly header"
+test -s build/wasm/main.mjs || fail "Missing or empty WebAssembly loader"

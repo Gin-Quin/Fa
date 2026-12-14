@@ -44,7 +44,7 @@ fn main() {
 				"core",
 				"passes",
 				"target",
-				"executionengine",
+				"orcjit",
 				"x86",
 				"aarch64",
 				"webassembly",

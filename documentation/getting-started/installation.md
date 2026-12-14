@@ -59,7 +59,7 @@ The library path above is for the script's Linux x86-64 installation. For anothe
 Set `LLVM_SYS_181_PREFIX` **before building**; installing LLVM after a build does not enable its backend until you rebuild. Keep the environment settings in your shell profile for later builds and runs.
 
 ```bash
-fa run hello.fa --target=native
+fa run --target=native hello.fa
 fa build hello.fa --target=native
 fa build hello.fa --target=wasm
 ```

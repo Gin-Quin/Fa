@@ -191,6 +191,8 @@ Run `just test` from the repository root with `just` and `jq` installed. Install
   export LD_LIBRARY_PATH="$HOME/.local/llvm18/usr/lib/x86_64-linux-gnu${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
   ```
 
+- **Static LLVM on Linux** — With LLVM configured as above and development libraries for zlib, zstd, libxml2 and tinfo available, run [`scripts/test-static-llvm.sh`](scripts/test-static-llvm.sh) to build the release binaries and check their dependencies, the standalone CLI, native JIT, linked executable and WebAssembly output.
+
 - **Website** — Run `cargo build -p fa-parser` before [checking the landing page snippets](packages/website/README.md#commands). The check uses `target/debug/fa-parser`.
 
 See [compiler tests by component](design/compiler-architecture.md#testing) for focused checks and full test suites.

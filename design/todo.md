@@ -371,6 +371,8 @@ The following IDs identify earlier task proposals. Verify dated findings against
 
 ### Calls, callbacks and generic lifetimes
 
+- **A native call through a function value drops a writable temporary’s original contents.**
+  In `design/reviews/repros/safety5-owners/after-change.foreign.fa` and `design/reviews/repros/safety5-owners/async.foreign.fa`, the direct call drops 11. The indirect calls drop 20 and 30 on native, where Bun drops the expected 21 and 31. Give the function value the same writable slot that the statement drops, including on failure and across a wait.
 - **JavaScript drops nothing when an iterator fails between `reduce` calls.**
   `[1, 2, 3].values().map(item).reduce(step, pair(40))` where `item(2)` throws and `Pair` holds a task and a resource: Bun and Node print `drop 40`, `caught`, never `drop 41` (every LLVM target prints both): the generated code delegates to the host iterator's `reduce`, with no cleanup of the accumulator it holds (`codegen-js` `generate/functions.rs:1660`). Program: `design/reviews/repros/native-started-union-and-reduce/review-1/iterator-error.foreign.fa`.
 - **`copy` of a local union holding a task also reports a wrong `MEM002`.** `let held: Task<Integer> | Integer = start compute(6)`, `let other = copy held`: `MEM003` as it should, plus `MEM002` "`copy held` reaches `held` through a conditional or an optional chain", though `held` is a plain local. `design/reviews/repros/native-union-task/copy-union.fa`.

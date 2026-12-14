@@ -472,6 +472,8 @@ The following IDs identify earlier task proposals. Verify dated findings against
 - **Bun never destroys a local moved by a statement that then fails.** `return (given, try fail(number))` with `fail` throwing: native destroys `given` once on the error path, Bun never (a leak); the same for a local that is not optional. Program: `design/reviews/repros/native-narrowed-move/review-1/failed-statement-twin.foreign.fa`.
 - **On Bun, a destructured module-level value of a test file is not fresh for the next test.**
   `mutable (left, right) = (announce("left"), announce("right"))` in a test file, the first test changes `left`: Bun doesn't initialize it again before the second test, which fails, against D33; native and wasm initialize it before each test. Program: `design/reviews/repros/native-crash-leftovers/review-1/test-file-values/` (`fatest.sh`).
+- **A native optional lookup after an earlier lookup destroys a borrowed item twice.**
+  In `design/reviews/repros/safety5-optional/nested.foreign.fa`, `block(1).get(0)?.get(0)?.read()` prints `read 1`. Native then drops 1 twice and 11 once. Bun drops 1 and 11 once each. Keep the second lookup’s nullable address through the guard so the collection still owns the item.
 - **A native optional lookup cannot call a method on a required child field.**
   In `design/reviews/repros/safety5-optional/child.foreign.fa`, Bun runs `items.get(0)?.inside.bump()` and prints `result 1 3 3`. Native refuses the conversion from an optional object to an object. Preserve the required field's type inside the present branch.
 - **Temporaries JavaScript still destroys late, early or never (pre-existing; found by the review of js-temporary-fact, 2026-12-09, programs in `design/reviews/repros/js-temporary-fact/review-1/`).**

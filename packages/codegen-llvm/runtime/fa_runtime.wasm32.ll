@@ -35953,7 +35953,7 @@ define hidden void @fa_run_main(ptr noundef %0, i32 noundef %1) local_unnamed_ad
   %17 = getelementptr inbounds %struct.FaExecutor, ptr %4, i32 0, i32 23
   br label %18
 
-18:                                               ; preds = %105, %2
+18:                                               ; preds = %104, %2
   %19 = load ptr, ptr %0, align 4, !tbaa !8
   %20 = icmp eq ptr %19, null
   br i1 %20, label %21, label %27
@@ -35966,7 +35966,7 @@ define hidden void @fa_run_main(ptr noundef %0, i32 noundef %1) local_unnamed_ad
 24:                                               ; preds = %21
   %25 = load atomic i64, ptr %8 acquire, align 8
   %26 = icmp sgt i64 %25, 0
-  br i1 %26, label %27, label %106
+  br i1 %26, label %27, label %105
 
 27:                                               ; preds = %21, %18, %24
   call void @llvm.lifetime.start.p0(i64 8, ptr nonnull %3) #80
@@ -36038,49 +36038,47 @@ define hidden void @fa_run_main(ptr noundef %0, i32 noundef %1) local_unnamed_ad
 
 65:                                               ; preds = %64, %60, %57
   %66 = phi i64 [ %61, %64 ], [ %61, %60 ], [ 0, %57 ]
+  %67 = load atomic i64, ptr %8 acquire, align 8
   tail call fastcc void @drain_remote(ptr noundef nonnull %4) #76
-  %67 = load i64, ptr %9, align 8, !tbaa !483
-  %68 = icmp sgt i64 %67, 0
-  br i1 %68, label %69, label %79
+  %68 = load i64, ptr %9, align 8, !tbaa !483
+  %69 = icmp sgt i64 %68, 0
+  br i1 %69, label %70, label %80
 
-69:                                               ; preds = %65
-  %70 = load i32, ptr %16, align 8, !tbaa !487
-  %71 = icmp sgt i32 %70, -1
-  br i1 %71, label %72, label %105
+70:                                               ; preds = %65
+  %71 = load i32, ptr %16, align 8, !tbaa !487
+  %72 = icmp sgt i32 %71, -1
+  br i1 %72, label %73, label %104
 
-72:                                               ; preds = %69
-  %73 = load i64, ptr %13, align 8, !tbaa !536
-  %74 = icmp sgt i64 %73, 60
-  br i1 %74, label %78, label %75
+73:                                               ; preds = %70
+  %74 = load i64, ptr %13, align 8, !tbaa !536
+  %75 = icmp sgt i64 %74, 60
+  br i1 %75, label %79, label %76
 
-75:                                               ; preds = %72
-  %76 = load i32, ptr %17, align 8, !tbaa !510
-  %77 = icmp eq i32 %76, 0
-  br i1 %77, label %105, label %78
+76:                                               ; preds = %73
+  %77 = load i32, ptr %17, align 8, !tbaa !510
+  %78 = icmp eq i32 %77, 0
+  br i1 %78, label %104, label %79
 
-78:                                               ; preds = %75, %72
+79:                                               ; preds = %76, %73
   store i64 0, ptr %13, align 8, !tbaa !536
   store i32 0, ptr %17, align 8, !tbaa !510
-  br label %105
+  br label %104
 
-79:                                               ; preds = %65
+80:                                               ; preds = %65
   store i64 0, ptr %13, align 8, !tbaa !536
-  %80 = load ptr, ptr %5, align 8, !tbaa !489
-  %81 = load ptr, ptr %80, align 4, !tbaa !8
-  %82 = icmp eq ptr %81, null
-  br i1 %82, label %83, label %89
+  %81 = load ptr, ptr %5, align 8, !tbaa !489
+  %82 = load ptr, ptr %81, align 4, !tbaa !8
+  %83 = icmp eq ptr %82, null
+  br i1 %83, label %84, label %89
 
-83:                                               ; preds = %79
-  %84 = load i64, ptr %7, align 8, !tbaa !474
-  %85 = icmp eq i64 %84, 0
-  br i1 %85, label %86, label %89
+84:                                               ; preds = %80
+  %85 = load i64, ptr %7, align 8, !tbaa !474
+  %86 = icmp eq i64 %85, 0
+  %87 = icmp eq i64 %67, 0
+  %88 = select i1 %86, i1 %87, i1 false
+  br i1 %88, label %104, label %89
 
-86:                                               ; preds = %83
-  %87 = load atomic i64, ptr %8 acquire, align 8
-  %88 = icmp eq i64 %87, 0
-  br i1 %88, label %105, label %89
-
-89:                                               ; preds = %86, %83, %79
+89:                                               ; preds = %84, %80
   %90 = load i64, ptr %12, align 8, !tbaa !516
   %91 = icmp sgt i64 %90, 0
   br i1 %91, label %92, label %98
@@ -36090,54 +36088,53 @@ define hidden void @fa_run_main(ptr noundef %0, i32 noundef %1) local_unnamed_ad
   %94 = load i64, ptr %93, align 8, !tbaa !538
   %95 = sub nsw i64 %94, %66
   %96 = icmp slt i64 %95, 1
-  br i1 %96, label %105, label %97
+  br i1 %96, label %104, label %97
 
 97:                                               ; preds = %92
   tail call void @fa_nanosleep(i64 noundef %95) #78
-  br label %105
+  br label %104
 
 98:                                               ; preds = %89
-  %99 = load atomic i64, ptr %8 acquire, align 8
-  %100 = icmp sgt i64 %99, 0
-  br i1 %100, label %105, label %101
+  %99 = icmp sgt i64 %67, 0
+  br i1 %99, label %104, label %100
 
-101:                                              ; preds = %98
-  %102 = load i64, ptr %14, align 8, !tbaa !531
-  %103 = icmp sgt i64 %102, 0
-  br i1 %103, label %105, label %104
+100:                                              ; preds = %98
+  %101 = load i64, ptr %14, align 8, !tbaa !531
+  %102 = icmp sgt i64 %101, 0
+  br i1 %102, label %104, label %103
 
-104:                                              ; preds = %101
+103:                                              ; preds = %100
   tail call fastcc void @deadlock_stop(ptr noundef nonnull %4) #82
   unreachable
 
-105:                                              ; preds = %69, %75, %78, %86, %92, %97, %98, %101
+104:                                              ; preds = %70, %76, %79, %84, %92, %97, %98, %100
   call void @llvm.lifetime.end.p0(i64 8, ptr nonnull %3) #80
   br label %18, !llvm.loop !539
 
-106:                                              ; preds = %24
+105:                                              ; preds = %24
   tail call void @fa_destroy(ptr noundef nonnull %0) #78
-  %107 = getelementptr inbounds %struct.FaExecutor, ptr %4, i32 0, i32 8
-  %108 = load i64, ptr %107, align 8, !tbaa !517
-  %109 = icmp sgt i64 %108, 0
-  br i1 %109, label %110, label %114
+  %106 = getelementptr inbounds %struct.FaExecutor, ptr %4, i32 0, i32 8
+  %107 = load i64, ptr %106, align 8, !tbaa !517
+  %108 = icmp sgt i64 %107, 0
+  br i1 %108, label %109, label %113
 
-110:                                              ; preds = %106
-  %111 = load ptr, ptr %15, align 8, !tbaa !518
-  %112 = trunc i64 %108 to i32
-  %113 = shl i32 %112, 4
-  tail call void @fa_free(ptr noundef %111, i32 noundef %113, i32 noundef 64) #78
-  br label %114
+109:                                              ; preds = %105
+  %110 = load ptr, ptr %15, align 8, !tbaa !518
+  %111 = trunc i64 %107 to i32
+  %112 = shl i32 %111, 4
+  tail call void @fa_free(ptr noundef %110, i32 noundef %112, i32 noundef 64) #78
+  br label %113
 
-114:                                              ; preds = %110, %106
-  %115 = getelementptr inbounds %struct.FaExecutor, ptr %4, i32 0, i32 14
-  br label %116
+113:                                              ; preds = %109, %105
+  %114 = getelementptr inbounds %struct.FaExecutor, ptr %4, i32 0, i32 14
+  br label %115
 
-116:                                              ; preds = %116, %114
-  %117 = load atomic i64, ptr %115 seq_cst, align 8
-  %118 = icmp eq i64 %117, 0
-  br i1 %118, label %119, label %116, !llvm.loop !540
+115:                                              ; preds = %115, %113
+  %116 = load atomic i64, ptr %114 seq_cst, align 8
+  %117 = icmp eq i64 %116, 0
+  br i1 %117, label %118, label %115, !llvm.loop !540
 
-119:                                              ; preds = %116
+118:                                              ; preds = %115
   store ptr null, ptr @current_executor, align 4, !tbaa !8
   tail call void @fa_free(ptr noundef nonnull %4, i32 noundef 336, i32 noundef 16) #78
   ret void

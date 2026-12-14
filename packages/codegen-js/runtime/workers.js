@@ -34,7 +34,7 @@
 // the next one: `fa-codegen-js` extracts only the helpers a program uses.
 
 import { FaHashMap, FaPool, FaSet, FaValuePool } from "./collections.js";
-import { FaAtomic, FaChannel, FaMutex } from "./concurrency.js";
+import { FaAtomic, FaChannel, FaMutex, faSharedHandle } from "./concurrency.js";
 import { FaError } from "./errors.js";
 import { faExit, faIsError, faWriteError } from "./main.js";
 import { FaStop, faStopMessage } from "./stops.js";
@@ -55,99 +55,89 @@ export class WorkerTimeout extends FaError {
 	static faName = this.register("WorkerTimeout");
 }
 
-// @fa-helper faShare deps: FaPool
+// @fa-helper faWorkerKinds deps: FaAtomic FaMutex FaChannel FaSet FaHashMap FaValuePool FaPool
+/** The index on the wire names a runtime class in each thread. @type {any[]} */
+export const faWorkerKinds = [
+	FaAtomic,
+	FaMutex,
+	FaChannel,
+	FaSet,
+	FaHashMap,
+	FaValuePool,
+	FaPool,
+	Map,
+];
+
+// @fa-helper faShare deps: faWorkerKinds faSharedHandle
 /**
- * Before a value is sent to (or by) a worker: its atomics and mutexes move
- * into shared memory (`share` of `concurrency.js`), so that both threads
- * use the same; a channel's queue too. A structured clone keeps no class:
- * the arrays and objects are copied, and each collection that may hold
- * one of the runtime (`FaSet`, `FaHashMap`, `FaValuePool`, `FaPool`, `Map`)
- * is sent as its tag and its items, which `faRevive` builds again; a `Set`
- * (of primitive values) crosses as is.
+ * Flatten a message so neither our walk nor structured clone recurses.
+ * Each entry holds a parent index, slot, kind and shallow payload. The
+ * first entry wraps the root so even a scalar has a slot. Only fresh
+ * shells lose their children, never the caller's records or arrays.
  * @param {any} value
- * @param {number} [depth]
- * @returns {any} the value to send
+ * @returns {any[]}
  */
-export function faShare(value, depth = 0) {
-	if (value === null || typeof value !== "object" || depth > 32) {
-		return value;
-	}
-	if (typeof value.share === "function") {
-		value.share();
-		return value;
-	}
-	const share = (/** @type {any} */ item) => faShare(item, depth + 1);
-	const tag = value instanceof FaPool ? "fa:Pool" : value[Symbol.toStringTag];
-	if (
-		tag === "fa:Pool" ||
-		tag === "fa:Set" ||
-		tag === "fa:HashMap" ||
-		tag === "fa:ValuePool" ||
-		tag === "Map"
-	) {
-		return { $faShared: tag, items: Array.from(value, share) };
-	}
-	if (Array.isArray(value)) {
-		return value.map(share);
-	}
-	if (Object.getPrototypeOf(value) === Object.prototype) {
-		const copy = { ...value };
-		for (const key in copy) {
-			copy[key] = share(copy[key]);
+export function faShare(value) {
+	/** @type {any[]} */
+	const packet = [[-1, 0, -1, [value]]];
+	for (let parent = 0; parent < packet.length; parent++) {
+		const payload = packet[parent][3];
+		/** @param {string | number} key */
+		const visit = (key) => {
+			const item = payload[key];
+			if (item === null || typeof item !== "object") return;
+			const prototype = Object.getPrototypeOf(item);
+			const kind = faWorkerKinds.findIndex((type) => type.prototype === prototype);
+			const type = faWorkerKinds[kind];
+			let shell;
+			if (type?.prototype[faSharedHandle]) {
+				type.prototype.share.call(item);
+				shell = { cell: item.cell, bytes: item.bytes, capacity: item.capacity };
+			} else if (type) {
+				// Map entries are pairs, so the walk visits both keys and values.
+				shell = Array.from(item);
+			} else if (Array.isArray(item)) {
+				shell = item.slice();
+			} else if (prototype === Object.prototype || prototype === null) {
+				shell = { ...item };
+			} else {
+				// Native sets of primitives, byte storage and other cloneable leaves.
+				return;
+			}
+			packet.push([parent, key, kind, shell]);
+			payload[key] = undefined;
+		};
+		if (Array.isArray(payload)) {
+			for (let index = 0; index < payload.length; index++) visit(index);
+		} else {
+			for (const key of Object.keys(payload)) visit(key);
 		}
-		return copy;
 	}
-	return value;
+	return packet;
 }
 
-// @fa-helper faRevive deps: FaAtomic FaMutex FaChannel FaSet FaHashMap FaValuePool FaPool
+// @fa-helper faRevive deps: faWorkerKinds faSharedHandle
 /**
- * After a value came from another thread: its shared atomics and mutexes
- * (plain objects after the structured clone, marked `$faShared`) get their
- * classes back, their memory is the sender's; its collections are built
- * again from what `faShare` sent.
- * @param {any} value
- * @param {number} [depth]
- * @returns {any} the value
+ * Fill slots backwards so collection constructors see complete items.
+ * A handle starts with local queues and attaches to the sender's memory.
+ * @param {any[]} packet
+ * @returns {any}
  */
-export function faRevive(value, depth = 0) {
-	if (value === null || typeof value !== "object" || depth > 32) {
-		return value;
-	}
-	if (value.$faShared === "atomic") {
-		return Object.setPrototypeOf(value, FaAtomic.prototype);
-	}
-	if (value.$faShared === "mutex") {
-		value.waiters = [];
-		return Object.setPrototypeOf(value, FaMutex.prototype);
-	}
-	if (value.$faShared === "channel") {
-		value.receivers = [];
-		value.senders = [];
-		return Object.setPrototypeOf(value, FaChannel.prototype);
-	}
-	const collection =
-		value.$faShared !== undefined &&
-		{
-			"fa:Pool": FaPool,
-			"fa:Set": FaSet,
-			"fa:HashMap": FaHashMap,
-			"fa:ValuePool": FaValuePool,
-			Map,
-		}[value.$faShared];
-	if (collection) {
-		return new collection(faRevive(value.items, depth + 1));
-	}
-	if (Array.isArray(value)) {
-		for (let index = 0; index < value.length; index++) {
-			value[index] = faRevive(value[index], depth + 1);
+export function faRevive(packet) {
+	for (let index = packet.length - 1; index > 0; index--) {
+		const [parent, key, kind, payload] = packet[index];
+		const type = faWorkerKinds[kind];
+		let value = payload;
+		if (type?.prototype[faSharedHandle]) {
+			value = new type(payload.capacity);
+			value.cell = payload.cell;
+			if (payload.bytes) value.bytes = payload.bytes;
+		} else if (type) {
+			value = new type(payload);
 		}
-	} else if (Object.getPrototypeOf(value) === Object.prototype) {
-		for (const key in value) {
-			value[key] = faRevive(value[key], depth + 1);
-		}
+		packet[parent][3][key] = value;
 	}
-	return value;
+	return packet[0][3][0];
 }
 
 // @fa-helper FaWorker deps: faExit faWriteError faShare faRevive
@@ -190,7 +180,11 @@ export class FaWorker {
 			if (this.active === answer.id) this.active = null;
 			if (resolve !== undefined) {
 				this.calls.delete(answer.id);
-				resolve(answer.walk ? faRevive(answer) : answer);
+				if (answer.walk) {
+					if (answer.error) answer.error.fields = faRevive(answer.error.fields);
+					else answer.value = faRevive(answer.value);
+				}
+				resolve(answer);
 			}
 			this.dispatch();
 			this.settled();

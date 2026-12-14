@@ -105,8 +105,6 @@ export class FaAtomic {
 				? new Int32Array(new SharedArrayBuffer(4))
 				: new BigInt64Array(new SharedArrayBuffer(8));
 		Atomics.store(/** @type {any} */ (this.cell), 0, this.raw(this.value));
-		/** @type {string} */
-		this.$faShared = "atomic";
 	}
 
 	/**
@@ -268,8 +266,6 @@ export class FaMutex {
 		this.bytes = new Uint8Array(memory, 8);
 		Atomics.store(this.cell, 0, this.locked ? 1 : 0);
 		this.keep();
-		/** @type {string} */
-		this.$faShared = "mutex";
 	}
 
 	/**
@@ -463,8 +459,6 @@ export class FaChannel {
 		Atomics.store(this.cell, 1, this.closed ? 1 : 0);
 		this.items = [];
 		this.head = 0;
-		/** @type {string} */
-		this.$faShared = "channel";
 		/** @type {any} */
 		const atomics = Atomics;
 		const cell = this.cell;

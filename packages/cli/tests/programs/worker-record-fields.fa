@@ -1,0 +1,32 @@
+-- skip-target: wasm native-freestanding (workers need threads)
+-- file: Message.fa
+export type = TypeFromSchema<Schema.Object {
+	properties = [
+		{ name = "$faShared", definition = Schema.String, isReadonly = false }
+		{ name = "receivers", definition = Schema.String, isReadonly = false }
+	]
+}>
+-- file: Reader.worker.fa
+use { AtomicInteger } = std.concurrency
+
+export type = {
+	function read = (self, message: Message, counter: AtomicInteger): Message => {
+		counter.add(1)
+		message
+	}
+}
+-- file: main.fa
+use { AtomicInteger } = std.concurrency
+use { Json } = std.json
+
+mutable worker = Reader {}
+mutable counter = AtomicInteger { value = 0 }
+let message: Message? = Json.parse(
+	"{{\"$faShared\":\"channel\",\"receivers\":\"mine\"}}"
+) catch _ => none
+if message is not none {
+	let returned = await worker.read(message, counter)
+	console.log(returned.receivers) -- prints: mine
+	console.log(counter.load())     -- prints: 1
+}
+worker.stop()

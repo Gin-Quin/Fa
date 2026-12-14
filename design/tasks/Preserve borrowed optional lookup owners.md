@@ -1,9 +1,10 @@
 ---
-status: backlog
-priority: Non classée
+status: todo
+priority: P1
 milestone: alpha
 area: Ownership
 tags:
+  - native
   - collections
   - types
   - ownership

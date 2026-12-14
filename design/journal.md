@@ -1210,3 +1210,9 @@ The [task index](todo.md) links to one note per action. [Obsidian Bases](tasks.b
 ## 2026-12-14 — Retire the manual task index
 
 The [task notes](tasks/) now supply the queue, the [Obsidian views](tasks.base), the [task CLI](../AGENTS.md#task-cli) and the [reproduction test](../packages/cli/tests/cited_reproductions.rs). Earlier journal entries refer to the [last manual index](https://github.com/Gin-Quin/Fa/blob/bea1ca31864e81642583f9dec28d55d6fd7c67f3/design/todo.md).
+
+## 2026-12-14 — Track alpha prerequisites and verify shared payloads
+
+The [task CLI](../AGENTS.md#task-cli) and [Obsidian views](tasks.base) now include milestones. The consolidated queue at `1a904fba1` contains 147 open alpha tasks, including 126 in the backlog. All 108 dependency links across milestones resolve without cycles. The workspace passed 1,711 tests with 9 ignored, along with the task CLI tests and the site checks and build.
+
+[Global synchronization payloads](tasks/Remap%20global%20Sync%20payloads.md) already survive publication and substitution. The original regressions passed, including the cross-file generic factory on Bun and native.

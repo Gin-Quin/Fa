@@ -1,0 +1,16 @@
+type Resource = {
+	value: Integer
+	function bump = (self) mutates self => { self.value += 1 }
+	function read = (self): Integer => self.value
+	function destroy = (self) => console.log("drop", self.value)
+}
+function run = () => {
+	mutable items = [Resource { value = 42 }]
+	console.log("found", items.get(0)?.read())
+	items.get(0)?.bump()
+	console.log("after", items[0].value)
+	items.get(1)?.bump()
+	console.log("missing", items.get(1)?.read())
+	console.log("end")
+}
+run()

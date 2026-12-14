@@ -629,7 +629,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			// object. Preserve it instead of loading all its fields into a
 			// stack temporary for the borrowed call.
 			if node.is_none()
-				&& let Some(value) = self.pending_receiver
+				&& let Some((value, _)) = self.pending_receiver
 				&& let Repr::Rec(target) = value.repr
 				&& self.repr_of(target, call.index())? == repr
 			{
@@ -1107,15 +1107,11 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			return Ok(None);
 		};
 		// `place?.a?.method()`, `place.a?.method()`: the place of each present
-		// payload and member
-		// (the call runs when each is present); the target is evaluated
-		// again, so only a pure one
+		// payload and member below the already evaluated target.
 		if let View::OptionalAccess { target, members } = self.view(callee)
-			&& self.pure(target)
-			&& self.is_place(target)
+			&& let Some((_, Some(mut slot))) = self.pending_receiver
 		{
 			self.pending_receiver = None;
-			let mut slot = self.place(target)?;
 			let mut current = self.type_of(target);
 			for (index, member) in members.iter().enumerate() {
 				if let Repr::Optional(present) = self.repr_of(current, target.index())? {

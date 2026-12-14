@@ -1,0 +1,6 @@
+type Jobs = { start: Array<Task<Void>> }
+function show = (value: Jobs | Range) => {
+    console.log(value is Jobs, value is Range)
+}
+show(1..5)
+show(Jobs { start = [] })

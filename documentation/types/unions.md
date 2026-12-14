@@ -311,7 +311,11 @@ LLVM dispatches a common field access on the actual alternative's tag and uses
 that alternative's payload layout and field offset. Equal field representations
 merge their addresses, so reads and writable places keep the existing storage.
 Different field representations convert the selected value to the field's joined
-type and merge an owned result. Chained fields continue from that result.
+type. A borrowed unique field can use a stack box with its concrete tag.
+Chained fields continue from the merged result.
+When a unique common field moves out of a fresh union, the active branch
+takes the field, drops the other fields and releases the box. If an alternative
+has its own `destroy`, the checker requires the owner to stay whole.
 This also covers directory-entry fields produced by `@readDirectory`, whose
 literal names and paths distinguish their anonymous object types.
 

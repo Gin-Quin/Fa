@@ -29,16 +29,10 @@ impl<'ctx> Lowering<'_, 'ctx> {
 
 	fn union_field_slot(
 		&self,
-		value: Val<'ctx>,
-		ty: TypeId,
+		payload: Slot<'ctx>,
 		index: usize,
 		member: NodeId,
 	) -> Result<Slot<'ctx>, Error> {
-		let payload = self.box_data_pointer(
-			value.value.expect("a union").into_pointer_value(),
-			ty,
-			member,
-		)?;
 		let Repr::Object(object) = payload.repr else {
 			return Err(self.unsupported(member.index(), "this common union field"));
 		};
@@ -66,12 +60,14 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	/// Equal representations keep the actual field address, so reads, writes
 	/// and aliases use the same dispatch. Different representations merge an
 	/// owned result after converting each selected field to the union type.
+	/// A consuming read of a temporary must also merge a value, because
+	/// the selected branch releases the box. A place has no read node.
 	pub(super) fn common_union_field(
 		&mut self,
 		value: Val<'ctx>,
 		ty: TypeId,
 		member: NodeId,
-		place: bool,
+		read: Option<NodeId>,
 	) -> Result<Option<(Slot<'ctx>, bool)>, Error> {
 		let Some(layouts) = self.union_field_layouts(ty, member) else {
 			return Ok(None);
@@ -84,14 +80,20 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			self.field_repr(ty, index, member.index())
 				.is_ok_and(|field| field == repr || self.same_layout(field, repr))
 		});
-		if place && !same {
+		if read.is_none() && !same {
 			return Err(self.unsupported(
 				member.index(),
 				"a writable union field with different layouts",
 			));
 		}
+		let consuming = read.is_some_and(|node| self.consumes_field(node));
+		let moving = consuming && self.unregister(value);
+		let address = same && !moving;
+		// Different layouts can still lend a unique field through a stack
+		// box. The original owner keeps every field until the call ends.
+		let lend = !same && !consuming && self.types().owns_unique(field_type);
 		let result = self.alloca(
-			if same { Repr::Pointer } else { repr },
+			if address { Repr::Pointer } else { repr },
 			"union_field_result",
 		)?;
 		let end = self.append_block("union_field_end");
@@ -103,11 +105,24 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				.build_conditional_branch(holds, selected, next)?;
 			self.builder.position_at_end(selected);
 			let mark = self.mark();
-			let field = self.union_field_slot(value, item, index, member)?;
-			let selected = if same {
+			let payload = self.box_data_pointer(
+				value.value.expect("a union").into_pointer_value(),
+				item,
+				member,
+			)?;
+			let field = self.union_field_slot(payload, index, member)?;
+			let selected = if address {
 				Val::new(Repr::Pointer, field.pointer)
+			} else if lend {
+				let item_field = self.types().fields_of(item)[index].ty;
+				self.box_widened(self.load(field)?, repr, Some(item_field), true, member)?
 			} else {
 				let field = self.load(field)?;
+				if moving {
+					self.drop_all_but(self.load(payload)?, |i| i == index)?;
+					self.free_holder(value, payload.repr)?;
+					self.fresh(field);
+				}
 				let field = if matches!(
 					repr,
 					Repr::Union
@@ -130,7 +145,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		self.builder.build_unreachable()?;
 		self.builder.position_at_end(end);
 		Ok(Some((
-			if same {
+			if address {
 				Slot {
 					pointer: self
 						.load(result)?
@@ -142,7 +157,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			} else {
 				result
 			},
-			!same,
+			!address && !lend,
 		)))
 	}
 }

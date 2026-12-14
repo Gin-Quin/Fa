@@ -2164,7 +2164,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	) -> Result<(Val<'ctx>, TypeId), Error> {
 		if value.repr == Repr::Union
 			&& let Some((slot, owned)) =
-				self.common_union_field(value, current_type, member, false)?
+				self.common_union_field(value, current_type, member, Some(node))?
 		{
 			let value = self.load(slot)?;
 			let value = if owned { self.fresh(value) } else { value };
@@ -2227,6 +2227,11 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		}
 	}
 
+	pub(super) fn consumes_field(&self, node: NodeId) -> bool {
+		self.flags(node).contains(NodeFlags::CONSUMED)
+			&& self.types().owns_unique(self.type_of(node))
+	}
+
 	/// `value?.a.b`: `none` when the value (or an optional along the chain)
 	/// is `none`, the member otherwise.
 	pub(crate) fn optional_access(
@@ -2265,9 +2270,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		}
 		// In an owning context each present payload passes its ownership
 		// down the chain. The ordinary field move drops its siblings.
-		let moving = self.flags(node).contains(NodeFlags::CONSUMED)
-			&& self.types().owns_unique(self.type_of(node))
-			&& self.is_temporary(value);
+		let moving = self.consumes_field(node) && self.is_temporary(value);
 		let mut current_type = self.type_of(target);
 		for member in chain.into_iter().rev() {
 			let mut present = self.present_or_exit(value, end)?;
@@ -2646,7 +2649,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			if slot.repr == Repr::Union {
 				let value = self.load(slot)?;
 				if let Some((field, _)) =
-					self.common_union_field(value, current_type, member, true)?
+					self.common_union_field(value, current_type, member, None)?
 				{
 					slot = field;
 					current_type = self.type_of(member);

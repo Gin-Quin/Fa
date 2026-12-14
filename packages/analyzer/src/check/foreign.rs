@@ -1571,8 +1571,12 @@ impl Walker<'_> {
 				View::Access { target, members } | View::OptionalAccess { target, members } => {
 					let path = std::iter::once(target).chain(members.iter());
 					for holder in path.take(members.len()) {
-						let (ty, _) = self.strip_none_type(self.type_of(holder));
-						if self.s.types.is_resource(ty) {
+						let types = &self.s.types;
+						if types
+							.union_members(&self.type_of(holder))
+							.iter()
+							.any(|&ty| types.is_resource(ty))
+						{
 							return Some(holder);
 						}
 					}

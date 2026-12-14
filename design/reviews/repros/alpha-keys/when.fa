@@ -1,0 +1,10 @@
+-- refused: TF011
+function work = <Value, keys: Keys<Value>>(value: Value) => {
+	@for key in keys {
+		console.log(value[key])
+		let numbers = [1, 2]
+		when numbers.get(0) is { Integer as number => console.log(number), none => {} }
+	}
+}
+type Data = { n: Integer }
+work<Data, { n }>(Data { n = 1 })

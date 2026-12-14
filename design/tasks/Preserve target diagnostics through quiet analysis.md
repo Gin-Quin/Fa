@@ -3,6 +3,7 @@ status: blocked
 priority: P1
 milestone: alpha
 area: Analyzer
+depends-on: ["[[Schedule key specializations only for active applications]]"]
 tags: [analyzer, generics, concurrency, checks, diagnostics]
 ---
 

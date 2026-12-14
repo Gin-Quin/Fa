@@ -4,7 +4,7 @@ priority: P1
 milestone: alpha
 area: Ownership
 depends-on:
-  - "[[Analyze local functions in specialized key loops]]"
+  - "[[Analyze hoisted declarations in specialized key loops]]"
   - "[[Combine edits and target changes during incremental analysis]]"
   - "[[Preserve target diagnostics through quiet analysis]]"
 tags:

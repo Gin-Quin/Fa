@@ -1,0 +1,14 @@
+type Data = { x: Integer }
+async function issue = <Value, keys: Keys<Value>>(value: Value) => {
+	@for key in keys {
+		std.time.sleep(1)
+		console.log(value[key])
+	}
+}
+async function never = <Value, keys: Keys<Value>>(value: Value) => {
+	@for key in keys {
+		await issue<Data, { x }>(Data { x = 1 })
+		console.log(value[key])
+	}
+}
+console.log("done")

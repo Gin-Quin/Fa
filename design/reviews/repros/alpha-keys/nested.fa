@@ -1,0 +1,11 @@
+-- refused: TF011
+function work = <Value, keys: Keys<Value>, more: Keys<Value>>(value: Value) => {
+	@for key in keys {
+		@for other in more {
+			let x: Integer = "abc"
+			console.log(value[key], value[other], x)
+		}
+	}
+}
+type Data = { x: Integer, y: Integer }
+work<Data, {}, { x }>(Data { x = 1, y = 2 })

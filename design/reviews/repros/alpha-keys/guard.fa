@@ -1,0 +1,8 @@
+-- refused: TF011
+type Data = { x: Integer, y: Integer }
+function work = <Value, keys: Keys<Value>>(value: Value) => {
+	@for key in keys {
+		@if key == "x" { console.log(value[key]) }
+	}
+}
+work<Data, { x, y }>(Data { x = 1, y = 2 })

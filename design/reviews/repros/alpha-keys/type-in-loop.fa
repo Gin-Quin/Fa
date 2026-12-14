@@ -1,0 +1,9 @@
+function work = <Value, keys: Keys<Value>>(value: Value) => {
+	@for key in keys {
+		console.log(value[key])
+		type Box = { n: Integer = "x" }
+		console.log(Box {}.n)
+	}
+}
+type Data = { n: Integer }
+work<Data, { n }>(Data { n = 1 })

@@ -1,0 +1,8 @@
+async function pause = () => await std.time.sleep(1)
+function work = <Value, keys: Keys<Value>>(value: Value) => {
+	@for key in keys {
+		pause()
+		console.log(value[key])
+	}
+}
+export function = () => console.log("done")

@@ -1,0 +1,15 @@
+---
+status: backlog
+priority: Non classée
+area: Benchmarks
+tags:
+  - strings
+  - performance
+  - benchmarks
+---
+
+# Profile string construction and returns
+
+**Strings.** Profile construction, returning into a destination and comparisons on `string-building`, `respond`, `sort-objects` and `strlist`.
+
+[Benchmark protocol](../todo.md#Benchmark%20follow-ups)

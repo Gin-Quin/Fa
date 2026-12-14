@@ -13,8 +13,14 @@ If assigned a role, first read `design/agents/<role>.md` (orchestrator, architec
 Link to records instead of copying them. Treat `design/reviews/` and `design/archive/` as historical.
 
 - `documentation/` defines the language. Read the relevant `:::implementation` notes before coding.
-- In `design/`, keep `compiler-architecture.md` and component designs current. Record only lasting choices that need a rationale in [decisions.md](design/decisions.md), open work in `todo.md` (queue in §0) and landings in `journal.md` (append only).
+- In `design/`, keep `compiler-architecture.md` and component designs current. Record only lasting choices that need a rationale in [decisions.md](design/decisions.md), one note per action in `tasks/` indexed by `todo.md` (queue in §0) and landings in `journal.md` (append only).
 - Follow the [example formatting rules](documentation/README.md#formatting-code-examples) and [register new pages and articles](packages/website/README.md#how-it-works).
+
+### Task CLI
+
+- `just tasks list --status todo --priority P1` lists matching notes with their paths, highest priority first.
+- `just tasks read --area Reactivity --tag javascript` prints the full Markdown of every match.
+- Both accept any combination of `--status`, `--priority`, `--tag` and `--area`. Repeat a filter for alternatives. Use `--priority "Non classée"` for unranked work.
 
 ## Validation
 

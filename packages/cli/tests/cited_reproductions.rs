@@ -1,4 +1,4 @@
-//! Every program `design/todo.md` cites under `design/reviews/repros/` exists
+//! Every program the task index or a task note cites under `design/reviews/repros/` exists
 //! and passes `fa check`, unless its first line says `-- refused: <code>`:
 //! then `fa check` reports that code. A cited folder is checked as a package
 //! when it has `package.fa`, through its `main.fa`, else file by file and
@@ -87,10 +87,19 @@ fn failure(program: &Path) -> Option<String> {
 #[test]
 fn every_cited_reproduction_checks() {
 	let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-	let todo = fs::read_to_string(root.join("design/todo.md")).unwrap();
+	let mut todo = fs::read_to_string(root.join("design/todo.md")).unwrap();
+	for entry in fs::read_dir(root.join("design/tasks")).unwrap() {
+		let path = entry.unwrap().path();
+		if path.extension().is_some_and(|ext| ext == "md") {
+			todo.push('\n');
+			todo.push_str(&fs::read_to_string(path).unwrap());
+		}
+	}
+	let paths = cited(&todo);
+	assert!(!paths.is_empty(), "no cited reproductions found");
 	let mut failures = Vec::new();
 	let mut count = 0;
-	for path in cited(&todo) {
+	for path in paths {
 		let full = root.join(path);
 		if !full.exists() {
 			failures.push(format!("{path} doesn't exist"));

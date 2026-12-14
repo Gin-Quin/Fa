@@ -1,0 +1,15 @@
+---
+status: backlog
+priority: Non classée
+area: Benchmarks
+tags:
+  - performance
+  - codegen
+  - benchmarks
+---
+
+# Measure peak memory on the large compiler benchmark
+
+Measure peak memory for the 50,000-line build.
+
+[Benchmark protocol](../todo.md#Benchmark%20follow-ups)

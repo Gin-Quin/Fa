@@ -1,925 +1,829 @@
 # Open work
 
-[Queue](#0-next-in-order) · [Compiler issues](#1-trunk-follow-ups) · [Language](#2-language-semantics) · [Coverage](#3-completeness) · [Components](#components-decided-2026-12-03-not-started) · [Links](#contained-links-adopted-2026-11-16) · [Performance](#4-performance) · [Tools](#5-fa-check-and-the-three-project-shapes)
+Open [tasks.base](tasks.base) in Obsidian with the repository root as the vault. **Table** and **Board** show all tasks in priority order. **Board** uses the optional [Kanban Base](https://community.obsidian.md/plugins/kanban-base) plugin. Dragging a card updates its `status`.
 
-Keep each issue with its expected behavior and reproduction. The queue sets priority. Record completed work in the [journal](journal.md) and lasting choices in [decisions.md](decisions.md). Earlier investigations and branch names are in the [December snapshot](archive/2026-12-13/todo.md).
+- **By priority** groups tasks from `P1` (highest) to `P5`, followed by `Non classée`. **Next** shows ranked tasks that are still open.
+- **By tag** groups tasks by their first tag, then sorts by priority. To find a tag in any position, filter the **Tags** column in **Table**, or enter `file.hasTag("javascript")` in the advanced filter.
+- **By area** groups tasks by domain. **Blocked** lists tasks waiting on a dependency.
+
+Keep one Markdown note per independent action in `design/tasks/`. Use the action as its filename and link it here under the relevant heading. Keep expected behavior, reproductions and related reports together.
+
+- Set `area` to the domain. In `tags`, put the main topic first and include the lowercase domain and relevant cross-cutting tags such as `javascript`, `native` or `tests`. Use a YAML list without the `#` prefix.
+- Set `status` to `backlog`, `todo`, `blocked`, `done` or `abandoned`. Keep rejected ideas as `abandoned` with a brief explanation in the note.
+- Preserve earlier identifiers in `ids` as a list of strings.
+
+[Queue](#0.%20Next,%20in%20order) · [Compiler issues](#1.%20Trunk%20follow-ups) · [Language](#2.%20Language%20semantics) · [Coverage](#3.%20Completeness) · [Components](#Components%20%28decided%202026-12-03,%20not%20started%29) · [Links](#Contained%20links%20%28adopted,%202026-11-16%29) · [Performance](#4.%20Performance) · [Tools](#5.%20fa%20check%20and%20the%20three%20project%20shapes)
+
+Record completed work in the [journal](journal.md) and lasting choices in [decisions.md](decisions.md). Earlier investigations and branch names are in the [December snapshot](archive/2026-12-13/todo.md).
 
 ## 0. Next, in order
 
 The current alpha work covers memory safety, ownership, references, concurrency, cancellation and reactivity. Recheck dated reports against the current compiler. Track new blockers found during review alongside existing failures.
 
-1. Stop [tasks held in local collections](#task-cleanup-and-conditional-values) and [pending observers](#reactive-reads-and-subscriptions) when their owner is cancelled. Close subscriptions when their scope ends.
-2. Release [generic resource instances](#calls-callbacks-and-generic-lifetimes) and [generic union members](#detached-calls-and-argument-lifetime) once. Preserve cleanup of omitted fields in callback results.
-3. Cancel tasks in [awaited temporary records](#returned-tasks-and-cancellation) and release [earlier arguments](#detached-calls-and-argument-lifetime) when evaluation exits early.
-4. Propagate [writes through reactive aliases](#reactive-reads-and-subscriptions) and check when a captured value is a snapshot.
-5. Check [recursive call effects](#ownership-explicit-copies-set-and-with) and [mutation through callbacks](#flow-checks-and-effect-paths).
+Set `priority` to `P1` through `P5` for the numbered groups below, or `Non classée` for unranked work. Keep these links in sync when priorities change or tasks leave the queue.
 
-**Current scope (owner, 2026-12-13).** Prioritize correctness, robustness and developer productivity. Measure changes to the development loop. Defer unrelated optimizations. Keep diagnostic information in [development and test builds](#5-fa-check-and-the-three-project-shapes).
+1. Cancellation and subscriptions
+   - [Cancel tasks held in local collections on JavaScript](tasks/Cancel%20tasks%20held%20in%20local%20collections%20on%20JavaScript.md)
+   - [Skip pending observers when their task is cancelled](tasks/Skip%20pending%20observers%20when%20their%20task%20is%20cancelled.md)
+   - [Close escaped subscriptions at scope exit](tasks/Close%20escaped%20subscriptions%20at%20scope%20exit.md)
+2. Resource cleanup
+   - [Run generic resource finalizers once per instance](tasks/Run%20generic%20resource%20finalizers%20once%20per%20instance.md)
+   - [Drop generic union members on JavaScript](tasks/Drop%20generic%20union%20members%20on%20JavaScript.md)
+   - [Destroy omitted fields in JavaScript callback results](tasks/Destroy%20omitted%20fields%20in%20JavaScript%20callback%20results.md)
+3. Temporaries and early exits
+   - [Cancel tasks in awaited temporary records](tasks/Cancel%20tasks%20in%20awaited%20temporary%20records.md)
+   - [Unwind thrown detached arguments in evaluation order](tasks/Unwind%20thrown%20detached%20arguments%20in%20evaluation%20order.md)
+   - [Release earlier detached arguments on control flow exits](tasks/Release%20earlier%20detached%20arguments%20on%20control%20flow%20exits.md)
+   - [Release moved arguments when later evaluation throws](tasks/Release%20moved%20arguments%20when%20later%20evaluation%20throws.md)
+4. Reactive aliases and captures
+   - [Notify observers through tuple fields on JavaScript](tasks/Notify%20observers%20through%20tuple%20fields%20on%20JavaScript.md)
+   - [Notify writes through collection element aliases](tasks/Notify%20writes%20through%20collection%20element%20aliases.md)
+   - [Track reactive sources for other element references](tasks/Track%20reactive%20sources%20for%20other%20element%20references.md)
+   - [Notify writes through rebindable reactive aliases](tasks/Notify%20writes%20through%20rebindable%20reactive%20aliases.md)
+   - [Treat stored state captures as snapshots on JavaScript](tasks/Treat%20stored%20state%20captures%20as%20snapshots%20on%20JavaScript.md)
+   - [Refresh generic unique captures in JavaScript watches](tasks/Refresh%20generic%20unique%20captures%20in%20JavaScript%20watches.md)
+5. Recursive and callback effects
+   - [Refresh recursive function value effects](tasks/Refresh%20recursive%20function%20value%20effects.md)
+   - [Validate declared effects after recursive inference](tasks/Validate%20declared%20effects%20after%20recursive%20inference.md)
+   - [Propagate rotated parameter effects to convergence](tasks/Propagate%20rotated%20parameter%20effects%20to%20convergence.md)
+   - [Track module arguments per callback](tasks/Track%20module%20arguments%20per%20callback.md)
+   - [Preserve mutations of flat records in native borrowed lambdas](tasks/Preserve%20mutations%20of%20flat%20records%20in%20native%20borrowed%20lambdas.md)
 
-**Before the first public alpha** — [Compiler distribution](#compiler-distribution).
+**Current scope (owner, 2026-12-13).** Prioritize correctness, robustness and developer productivity. Measure changes to the development loop. Defer unrelated optimizations. Keep diagnostic information in [development and test builds](#5.%20fa%20check%20and%20the%20three%20project%20shapes).
+
+**Before the first public alpha** — [Compiler distribution](#Compiler%20distribution).
 
 ### Other work by area
 
 The following IDs identify earlier task proposals. Verify dated findings against the current branch before implementation.
 
-| # | Task | Status |
-|---|---|---|
-| E6 (was 23) | Iteration kinds as one form (`lower/iteration.rs`), adopted by compile time first (closes the lost write through the iteration variable of `Bytes`), then JavaScript, then LLVM | todo |
-| 37, F10–F12 | Evaluate direct calls in written order on all engines. Compile time gets 12 instead of 21 in `design/reviews/repros/design-resolved-forms/named-argument-order.test.fa`. See [call evaluation](resolved-forms.md#73-the-tasks-instruments-and-the-built-in-enum-first). | open |
-| F5, F6 | Expose the analysis dump in the CLI and generate the built-in identity enum. | open |
-| T3–T18 | The analyzer audit's plan: the interface hash covers every field (T3), a node's kind without decoding (T4), one list of effects per built-in call (T5), unread facts leave (T6, keeping the facts the engines derive again), the differential dump with a forms section (T7), then T8–T18 | todo |
-| 22 | Generic union payload revision: "Payloads of generic union instances are built once" (§2) | todo |
-| 19 | Reactivity through a found element or owner field (§3) | todo |
-| 14 | Native: `async-worker-shared.fa` stopped once with "deadlock: every task waits" under heavy load; `analyzer/tests/cases/review/optional-worker-calls.fa` (multi-file, native) once in a full suite on 2026-12-06, then 3 passes alone | todo |
-| 17 | Static union-key tables natively (§3) | todo |
-| 24 | Captured iterators: "Native local closures" (§1); calls between capturing local functions are implemented | todo |
-| 25 | A reference into another file's `let` value is refused with a wrong message: publish the "can be invalidated" bit in interfaces | todo |
-| 29 | Native: the printer of an error type that holds a `Mutex` payload cannot be built (found by M7) | todo |
-| E5 (with 31) | Optional-chain form and cross-engine adoption: [resolved forms §7.3](resolved-forms.md#73-the-tasks-instruments-and-the-built-in-enum-first); native method/present-continuation gaps in §3 | todo |
-| 42 | Large-package checker memory: "Memory of `fa check` on a large package" (§1) | todo — performance |
-| B1 | **Edit to run, measured** (from the reading of Blaze, `reports/reading-blaze.md` §6, proposal 1): a harness that edits a leaf function of a 100-file package 30 times and times save → detected → ready → first output, for native run and Bun develop, at the watcher's 150 ms and at 20 ms; phase and memory data reused | todo — performance, next |
-| B4 | **Incremental against clean, an oracle** (proposal 4): a sequence of edits (a private body, a signature, an exported static, a layout field, a generic body, a declaration that was absent, a change of compiler) whose output and diagnostics must equal a fresh analysis with an empty cache; cache hits and misses counted | todo |
-| B3 | **Reuse of the previous analysis between native builds**, bounded (proposal 3): experiment in a harness; gate: a private-body edit analyses only its unit, at least 70% less analysis time, under 512 MB after 200 edits | todo |
-| B5 | **Function grain or file grain: a census** (proposal 5): one 10,000-line file against 100 files of 100 lines, one body edited; a function cache is designed only if unchanged bodies cost more than 20 ms and 30% of an edit | todo |
-| 35 | Liveness buffer reuse: "Liveness buffers" (§2) | todo — performance |
-| M8–M12 | `MEM004` hint, fixture migration and enforcement: the ownership plan in §2 | todo |
-| 7 | Quiet checker acceptance rerun (§5) | todo |
-| 8 | Check availability of Goose, clang, cmake and ninja before new benchmark runs. Valgrind is installed; the existing baseline and commands are in [benchmarks](../benchmarks/README.md) | verify tooling |
+- [Unify iteration lowering across engines](tasks/Unify%20iteration%20lowering%20across%20engines.md) · E6, 23
+- [Evaluate direct calls in written order](tasks/Evaluate%20direct%20calls%20in%20written%20order.md) · 37, F10, F11, F12
+- [Generate the built-in identity enum](tasks/Generate%20the%20built-in%20identity%20enum.md) · F6
+- [Hash every interface field in one pass](tasks/Hash%20every%20interface%20field%20in%20one%20pass.md) · T3
+- [Read node kinds without decoding nodes](tasks/Read%20node%20kinds%20without%20decoding%20nodes.md) · T4
+- [Use one effect list per built-in call](tasks/Use%20one%20effect%20list%20per%20built-in%20call.md) · T5
+- [Remove unused analyzer facts and functions](tasks/Remove%20unused%20analyzer%20facts%20and%20functions.md) · T6
+- [Expose the analysis dump and compare compiler runs](tasks/Expose%20the%20analysis%20dump%20and%20compare%20compiler%20runs.md) · T7, F5
+- [Simplify diagnostic emission sites](tasks/Simplify%20diagnostic%20emission%20sites.md) · T8
+- [Unify symbol declaration lookup](tasks/Unify%20symbol%20declaration%20lookup.md) · T9
+- [Pair relations once](tasks/Pair%20relations%20once.md) · T10
+- [Use recorded relation writes in reactivity checks](tasks/Use%20recorded%20relation%20writes%20in%20reactivity%20checks.md) · T11
+- [Share type child traversal](tasks/Share%20type%20child%20traversal.md) · T12
+- [Consolidate remaining type traversals](tasks/Consolidate%20remaining%20type%20traversals.md) · T13
+- [Read parameter names from FnInfo](tasks/Read%20parameter%20names%20from%20FnInfo.md) · T14
+- [Remove small analyzer duplications](tasks/Remove%20small%20analyzer%20duplications.md) · T15
+- [Consolidate duplicated analyzer blocks](tasks/Consolidate%20duplicated%20analyzer%20blocks.md) · T16
+- [Move proofs into fa-proofs](tasks/Move%20proofs%20into%20fa-proofs.md) · T17
+- [Remove legacy parenthesized generic migration](tasks/Remove%20legacy%20parenthesized%20generic%20migration.md) · T18
+- [Share constant integer evaluation](tasks/Share%20constant%20integer%20evaluation.md) · T14
+- [Investigate intermittent native worker deadlocks](tasks/Investigate%20intermittent%20native%20worker%20deadlocks.md) · 14
+- [Print native errors with Mutex payloads](tasks/Print%20native%20errors%20with%20Mutex%20payloads.md) · 29
+- [Share optional chain lowering across engines](tasks/Share%20optional%20chain%20lowering%20across%20engines.md) · E5, 31
+- [Measure edit to first output](tasks/Measure%20edit%20to%20first%20output.md) · B1
+- [Compare incremental analysis with a clean build](tasks/Compare%20incremental%20analysis%20with%20a%20clean%20build.md) · B4
+- [Reuse analysis between native builds](tasks/Reuse%20analysis%20between%20native%20builds.md) · B3
+- [Measure function versus file cache granularity](tasks/Measure%20function%20versus%20file%20cache%20granularity.md) · B5
+- [Verify benchmark tool availability](tasks/Verify%20benchmark%20tool%20availability.md) · 8
 
 ### Remaining cross-cutting work
 
-- More read-only audits of the two places where a green suite means least (reference checker, moves): tasks and `await`, `watch` blocks, `for parallel`, iterators, `Columnar`.
-- Diagnostics audit: §5 (harness, message quality and registry).
-- Command-line audit: §5 (silent successes first, then the remaining groups).
-- Analyzer pending cases, lot B: WP8 (§3); the old count is not a current inventory.
-- Native completeness and final reviews: §3 and §5.
-- Small decided rules: tuple bindings of `when` arms, lengths of nested literals, field enumeration order (O34c), lexical `throw`.
-- Links slices 3 to 6 and the seven pool ports.
-- Other projects found on the ownership branch, under their own names: shared immutable function environments (performance), sort staging, failure semantics of callbacks.
-- Deep recursive values natively: "Recursive operation safety" (§2).
+See also [diagnostics and tooling](#5.%20fa%20check%20and%20the%20three%20project%20shapes), [coverage](#3.%20Completeness), [ownership](#Ownership%20and%20callable%20implementation%20work), [links](#Contained%20links%20%28adopted,%202026-11-16%29) and [pool ports](#Deferred%20Goose%20pool%20ports).
 
-**Language questions still open:** writes through a `when … as` binding (§1); L1 (growth through a field against assignment).
+- [Audit reference checks and moves across suspension and iteration](tasks/Audit%20reference%20checks%20and%20moves%20across%20suspension%20and%20iteration.md)
+- [Evaluate shared immutable function environments](tasks/Evaluate%20shared%20immutable%20function%20environments.md)
+- [Review sort staging](tasks/Review%20sort%20staging.md)
+- [Define callback failure semantics](tasks/Define%20callback%20failure%20semantics.md)
+- [Decide growth through a field versus assignment](tasks/Decide%20growth%20through%20a%20field%20versus%20assignment.md) · L1
 
 ## 1. Trunk follow-ups
 
 | Area | Issues |
 | --- | --- |
-| Tasks | [Requirements](#task-ownership-and-requirements) · [Cleanup](#task-cleanup-and-conditional-values) · [Returned tasks](#returned-tasks-and-cancellation) · [Detached calls](#detached-calls-and-argument-lifetime) |
-| Types and patterns | [Narrowing and field order](#narrowing-field-order-and-test-coverage) · [Runtime type tests](#runtime-type-tests-and-printing) · [Unions](#unions-and-patterns) · [Collections and arithmetic](#patterns-native-collections-and-arithmetic) |
-| Reactivity | [Calls and aliasing](#reactive-calls-and-aliasing) · [Reads and subscriptions](#reactive-reads-and-subscriptions) |
-| Calls | [Cross-module closures](#closures-and-references-across-modules) · [Writable views](#writable-views-and-variadics) · [Generic lifetimes](#calls-callbacks-and-generic-lifetimes) · [Escaping functions](#escaping-functions-and-stored-tasks) |
-| Ownership | [Held references](#references-held-across-operations) · [Moves and destruction](#moves-destruction-and-temporary-values) · [Compiler costs](#compiler-costs-and-remaining-ownership-cases) |
-| Tests | [Harness and performance](#test-harness-and-performance) |
+| Tasks | [Requirements](#Task%20ownership%20and%20requirements) · [Cleanup](#Task%20cleanup%20and%20conditional%20values) · [Returned tasks](#Returned%20tasks%20and%20cancellation) · [Detached calls](#Detached%20calls%20and%20argument%20lifetime) |
+| Types and patterns | [Narrowing and field order](#Narrowing,%20field%20order%20and%20test%20coverage) · [Runtime type tests](#Runtime%20type%20tests%20and%20printing) · [Unions](#Unions%20and%20patterns) · [Collections and arithmetic](#Patterns,%20native%20collections%20and%20arithmetic) |
+| Reactivity | [Calls and aliasing](#Reactive%20calls%20and%20aliasing) · [Reads and subscriptions](#Reactive%20reads%20and%20subscriptions) |
+| Calls | [Cross-module closures](#Closures%20and%20references%20across%20modules) · [Writable views](#Writable%20views%20and%20variadics) · [Generic lifetimes](#Calls,%20callbacks%20and%20generic%20lifetimes) · [Escaping functions](#Escaping%20functions%20and%20stored%20tasks) |
+| Ownership | [Held references](#References%20held%20across%20operations) · [Moves and destruction](#Moves,%20destruction%20and%20temporary%20values) · [Compiler costs](#Compiler%20costs%20and%20remaining%20ownership%20cases) |
+| Tests | [Harness and performance](#Test%20harness%20and%20performance) |
 
 ### Task ownership and requirements
 
-- **A detached `start` given a named task is refused for tasks the name no longer holds or never held (`CONC017`, a sound false refusal; review 1 of detached-owned-task-borrows, 2026-12-11).**
-  The detached path takes the borrows of every task `tasks_from` finds for the argument: for a `mutable`, every value it was given (its first task over `local`, awaited, then `inner = start compute(3)`, `start report(inner)`: refused; `certain_tasks` doesn't end a reassigned `mutable`'s task either); for a pattern binding (`while let task = tasks.pop()`), every pending task of the function (an unrelated `let other = start upload(local)`, awaited later in the scope: refused). The same fallback is what refuses the sound case (`tasks = [start upload(local)]`, the popped task moved into the detached start), so only a precise binding-to-source link would accept these; only when a program needs it. `design/reviews/repros/detached-owned-task-borrows/mutable-reassigned.foreign.fa`, `design/reviews/repros/detached-owned-task-borrows/pattern-binding.foreign.fa`.
-- **A recursive call returning a task can keep a requirement used only for a copied argument (`CONC017`, sound false refusal, alpha-types, 2026-12-13).**
-  Until the callee's body is checked, its result may use any of its requirements. A recursive function returning `start double(logger.value)` at its base case therefore cannot give its result to a detached task. A future refinement could settle these facts with the other recursive result borrows. `design/reviews/repros/alpha-types/recursive-requirement.fa`.
-- **A `start do` counts the calls its own `provide` serves as provided, so it is refused wherever a provided requirement can't go (sound false refusal, pre-existing; review 2 of detached-requirement-and-parameter, 2026-12-11).**
-  `start do { provide Logger = Logger { value = 7 }; await announce() }` is `CONC018` returned from its function and (since detached-requirement-and-parameter) given to a channel or a kept parameter, and `CONC017` moved into a detached `start`, with a fix that suggests what the block already does. Cause: `provided_calls` (`check/requirements.rs`, read in `check/tasks.rs` around the `start do` walk) counts every `RequirementArg::Provided`, its own block's `provide` included. Direction: count only a `provide` outside the started block; one change serves the three paths. `design/reviews/repros/detached-requirement-and-parameter/start-do-own-provide-kept.foreign.fa`, `start-do-own-provide-returned.foreign.fa`, `start-do-own-provide-detached.foreign.fa`.
-- **A name moved into a kept start's owning parameter can't be given a new value while the task runs (`REF013`, a sound false refusal; found by conc018-owned-temporary, 2026-12-11).**
-  `mutable held: Task<Integer> | Resource = …`, `let task = start last(held)`, then `held = Resource { value = 2 }`: "`held` is modified by `task`" (reported twice), though `held` was moved into the task, which owns the old value: the started call's effects count the moved argument as written. `design/reviews/repros/conc018-owned-temporary/reassign-moved.foreign.fa`.
-- **A recursive function given a task over a local is `CONC018` even when it only awaits it (false refusal, sound; task-kept-parameter, 2026-12-11).**
-  A function that gives its task parameter to itself, or to a function of its cycle, keeps it while that function is still being walked (`keeping_arguments` reads `walking_functions`): a recursive drain given `start upload(local)` is refused. The closures' deferral (`recursive_arguments`, resolved when the cycle's walk ends) would make it precise; only when a program needs it.
-- **The `CONC018` of a task given to a kept parameter doesn't name the callee (task-kept-parameter, 2026-12-11).**
-  `put(slot, start upload(local))` says "destroyed while what the task is given to may keep it anywhere"; the message could name `put` and its parameter, as `kept_reason` does for closures (only if it stays under ten lines). A started call given such a task (`start push(channel, start upload(local))`) reports two `CONC018` at the same span (review 1 of task-kept-parameter: `fa-lead/reports/repros/task-kept-parameter/review-1/p5-started.fa` line 25).
+- [Trace named tasks passed to detached starts](tasks/Trace%20named%20tasks%20passed%20to%20detached%20starts.md)
+- [Drop unused requirements from recursive task results](tasks/Drop%20unused%20requirements%20from%20recursive%20task%20results.md)
+- [Resolve local providers inside started blocks](tasks/Resolve%20local%20providers%20inside%20started%20blocks.md)
+- [Allow reassignment after a kept start takes ownership](tasks/Allow%20reassignment%20after%20a%20kept%20start%20takes%20ownership.md)
+- [Check recursive task arguments against actual escapes](tasks/Check%20recursive%20task%20arguments%20against%20actual%20escapes.md)
+- [Name kept task parameters in CONC018](tasks/Name%20kept%20task%20parameters%20in%20CONC018.md)
 
 ### Narrowing, field order and test coverage
 
-- **`is` with an integer literal doesn't narrow an optional.**
-  `maybe: Integer?`, `if maybe is 42 { let known: Integer = maybe }`: `E-OPT-1`, though `maybe == 42` narrows `maybe` to `42` since literal-comparison-reference (`check/ops.rs`, `equality_condition`); `is` narrows only a text local to a string literal (`narrow_to_text_literal`). Program: `design/reviews/repros/literal-comparison-reference/is-integer-literal.fa`.
-- **Natively, the largest `UInt64` is not equal to its literal.** `let top: UInt64 = 18446744073709551615`: `top == 18446744073709551615` and the same through a `UInt64?` print `false` natively (`fa run --target=native`), expected `true` (on JavaScript the literal is `E-NUM-19`). Program: `design/reviews/repros/literal-comparison-reference/uint64-top.fa`.
-- **An optional sized integer compared with a literal is narrowed to its payload, not to the literal (literal-comparison-reference, 2026-12-10).**
-  `documentation/control-flow/conditionals.md` says "an optional compared with a literal is narrowed to that literal"; `Int32? == 7` and `Int8? == 7` give `Int32` and `Int8` (present, so `REF022` accepts), because natively an optional read as a literal of another representation than its payload's has no conversion (the review's crash). Narrow to the literal once the native lowering converts it ([original narrowing decision](archive/decisions-2026-12-13.md#an-optional-compared-with-a-literal-is-that-literal-literal-comparison-reference-wave-l-2026-12-10)).
-- **The fixtures `scripts/stall-fixtures.sh` doesn't run (G7; stall-fixtures, stall-fixtures-rest and stall-fixtures-last, 2026-12-10).**
-  The single-file fixtures that call `sleep` pass it at 1 % on Bun and natively (`FA_STALL_TARGET=native`); it skips the 8 multi-file fixtures (`flush-point-facts-files.fa`, `lend-module-value.fa`, `review2-async-reference-imports.fa`, `optional-call-imports.fa`, `written-method-origins-async-awaited.fa`, `async-worker-pool.fa`, `async-worker-stress.fa`, `units-async.fa`) and the 7 that don't build alone for a target (on both: the five reactivity cases `flush-point-facts.fa`, `iteration-flush-watch.fa`, `iteration-flush-watch-derived.fa`, `observer-facts-flush.fa`, `reference-flush-watch.fa`, and `std-io.fa`; on Bun `blocking-targets.fa`, natively `optional-calls.fa`). Check them by hand with the patterns of `design/agents/engineer.md` (events, not margins), or teach the script a package.
-
-- **The analyzer says `is` is always true between two integer kinds JavaScript tells apart.**
-  `Integer | Int64`: `value is Integer` and `value is Int64` are both "always true" (`W-CMP-1`); `Int32 | Int64`: "an `Int32 | Int64` is always an `Int64`". Every engine answers by the member (Bun and natively, since native-integer-kinds-union: `1 false true` for an `Int64`): the warning orders integer types by interval where the unions page separates a number from a big integer. Programs: `design/reviews/repros/native-integer-kinds-union/integer-and-int64.fa`, `design/reviews/repros/native-integer-kinds-union/int32-int64.fa`.
-- **At compile time, a `Pick` or `Omit` value keeps its fields in the shape's order.**
-  `"{Omit<Box, { depth }> { label = "omitted", width = 1 }}"` with `Box = { width, label, depth }`: every engine prints `width` first at run time (`inline_field_orders`), the same text computed by `static` prints `label` first: construction (`object_declaration`, `check/objects.rs`) orders by the declared order only, not by the inline orders of the anonymous tier. Program: `design/reviews/repros/field-order-readers/omit-compile-time.fa`. Likewise `DeepKeys` of another file's type lists a nested anonymous field's keys in name order (`inner: { zeta, alpha }`: `inner.alpha` first on Bun; declared in the same file, `inner.zeta` first): its written order stays in the declaring file's `key_sets.field_orders` (review 1 of field-order-readers; `design/reviews/repros/field-order-readers/nested-deep-keys/main.fa`). With O34c (the anonymous tiers).
-- **Two declared types of one shape share their printed order through a union box.**
-  `type First = { x: Integer, label: String }` and `type Second = { label: String, x: Integer }`, each boxed in `Permissions | First` and `Permissions | Second`: Bun prints both `label` first, native both `x` first since field-order-fact (both `label` first before; one shape, one runtime tag; natively `field_order` reads the order recorded first for the shape). The box would carry the declared type's identity, or printing would read the static member type at the place. Programs: `design/reviews/repros/native-boxed-object-print/same-shape-order.fa`; `same-shape-anonymous.fa` there: an anonymous member `{ label: String, x: Integer }` of the shape of a declared `Point = { x, label }` prints `label` first on Bun (construction order), `x` first natively since this task, while Bun prints a plain literal of that shape in `Point`'s order: which engine is wrong is decided here. **Folded into O34c (decided by Fable, "The printed order of an object's fields is a fact of the type store"):** a union box carries no identity; `First`, `Second` and the anonymous type are one `TypeId`, so they keep one order per shape until O34c (its own architect question first; the leaning: the field order part of an object type's identity).
-- **A long-lived session keeps two field orders after an edit reorders them (follow-up of field-order-readers, 2026-12-11).**
-  Since field-order-readers, `Program::update` (the language server, `fa develop`) follows a reorder of a type declared in the edited file and of an exported type (a declaration's `record_field_order` replaces the view's order, so the new version of a file replaces its own; an exported type's order is in `Interface::hash`; tests `an_edit_reordering_a_declaration_reorders_*` and `an_edit_of_another_declaration_of_one_shape_keeps_its_order` of `program.rs`). Two cases still keep the first order: an instance of a reordered generic type (`substitute` copies the order only to a type without one, while the declaration's own order is replaced), and a type that is not exported but reaches other files through an exported function's signature (its order is not in the interface hash: the readers are not analyzed again). Either the session keeps the orders by declaring module, or the order becomes part of the type's identity (O34c's leaning).
+- [Narrow optional integers in literal patterns](tasks/Narrow%20optional%20integers%20in%20literal%20patterns.md)
+- [Compare the largest UInt64 with its literal on native](tasks/Compare%20the%20largest%20UInt64%20with%20its%20literal%20on%20native.md)
+- [Narrow optional sized integers to literal values](tasks/Narrow%20optional%20sized%20integers%20to%20literal%20values.md)
+- [Check fixtures omitted by the stall harness](tasks/Check%20fixtures%20omitted%20by%20the%20stall%20harness.md) · G7
+- [Distinguish integer kinds in analyzer type tests](tasks/Distinguish%20integer%20kinds%20in%20analyzer%20type%20tests.md)
+- [Preserve Pick and Omit field order at compile time](tasks/Preserve%20Pick%20and%20Omit%20field%20order%20at%20compile%20time.md)
+- [Preserve declaration order for equal record shapes](tasks/Preserve%20declaration%20order%20for%20equal%20record%20shapes.md)
+- [Invalidate field order after edits](tasks/Invalidate%20field%20order%20after%20edits.md)
 
 ### Runtime type tests and printing
 
-- **A union of a pool and a columnar: `is` doesn't tell them apart.**
-  Both are distinct runtime kinds, so `Pool<Point> | Columnar<Point>` is accepted, but on Bun both are an `FaPool` (`true true` for either test of the pool), and at compile time both are a `Value::Pool` (`true true` for every value, also for `Pool<Integer> | Columnar<Point>`, which Bun tells apart). Either the values carry their kind (an `FaColumnar` class; a flag of the interpreter's `Pool`) or the union rule refuses the pair. Program: `design/reviews/repros/comptime-is-kinds/pool-and-columnar.fa`.
-- **At compile time, `is` doesn't tell two integers of different JavaScript kinds apart.**
-  A `Fields` type of at most 32 flags is a `Number`, an `Int64` or a `Fields` type of more than 32 flags a `BigInt`: `Int64 | Permissions` and `Small | Big` are accepted, Bun tells the members apart, but at compile time both are a `Value::Integer` and each test accepts the other member's value (`true true` in the `static` lines). The interpreter's integers would carry their JavaScript kind. Programs: `design/reviews/repros/comptime-is-kinds/int64-and-fields.fa`, `design/reviews/repros/comptime-is-kinds/two-fields.fa`.
-- **On JavaScript, a value sent to or by a worker is copied as a tree (follow-up of js-worker-collections, 2026-12-10).**
-  `faShare` (`codegen-js/runtime/workers.js`) copies the arrays and plain objects it sends and rebuilds each runtime collection from its items, so two places holding the same object arrive as two objects. No sendable value shares a child today (stored `link` fields are `AN001`); when links land ("Worker copies preserve the cycles and shared children inside the complete owner", `documentation/advanced/concurrency.md`), `faShare` and `faRevive` keep a map of the objects already sent, and a link into a `FaValuePool` keeps its slot.
-- **Natively, a worker handle of a synchronous program prints its state inside a printed value.**
-  `repr_of` gives `SyncKind::Worker` the representation of its state when the program has no asynchronous code (`lower/values.rs`), so `append_value` prints its fields: `describe(counter)` prints `value { count = 5 }`, `(1, counter)` `(1, { count = 5 })`, where the decision wants `value <Worker>`, `(1, <Worker>)` (base too; `design/reviews/repros/print-not-data-engines/worker-sync-native/main.fa`, refused by `fa check` for Bun and web, `CONC010`). The marker would come from the type, not the representation.
-- **On JavaScript, a `Pointer` inside a printed value prints its address.**
-  A pointer is a plain number on JavaScript (`foreign.js`), which carries no marker: a field `block: Pointer<Block>?` filled by `malloc` prints `{ name = "block", block = 589225520 }` on Bun (changing from run to run), `{ name = "block", block = <Pointer> }` natively (`design/reviews/repros/print-not-data-engines/pointer-field-javascript.foreign.fa`). The JavaScript formatter would need the type (`formatter_code` of `codegen-js/src/generate/strings.rs` for a pointer type).
-- **On Bun, `block is Pointer<Block>` is false for a pointer that isn't null.** `if block is Pointer<Block>` on the result of `malloc`: Bun prints `not a pointer`, native takes the branch (`design/reviews/repros/print-not-data-engines/pointer-is-javascript.foreign.fa`). The narrowing of `Pointer<T>?` on JavaScript.
-- **`toString()` is missing where `strings.md` promises it.** Interpolation accepts every data value, but `.toString()` is refused on an object and a `Range` (`E-OBJ-5`), an array and a tuple (`AN001`), and a value of a type parameter (`GN016`): `let point = Point { x = 1 }` then `point.toString()`, `[1, 2].toString()`, `(1..3).toString()`.
-- **A generic parameter of a union type doesn't infer its item from a list literal.**
-  `function generic = <Item>(values: Array<Item> | Set<Item>)` called as `generic([5, 5])` is `GN015` (on the base too); `generic<Integer>([5, 5])` builds the array. Inference would read the literal against the union's chosen member (`expected_collection`). Program: `design/reviews/repros/list-literal-union/generic-union-inference.fa`.
-- **A number literal pattern doesn't adapt through a union (number-literal-union, reviews 1 and 2, 2026-12-11).**
-  `2 =>` against a `Float32 | String`, `BigInt?` or `Float?` subject is `E-WHEN-3` ("never matches"), and `value is 2` is `E-WHEN-3` too (`E-CMP-1` until is-literal-pattern), while a value adapts there since number-literal-union (`let f: Float? = 3`). The analyzer could give the pattern the member's type (`check_when_pattern` and `pattern_test` give no expected type for a union subject), but native and wasm build a pattern's constant from its text (`when_test` in `codegen-llvm/src/lower/patterns.rs`: an `I64` or `F64` constant, no `BigInt`): with the member's type, a `Float32` member never matched and a `BigInt?` crashed natively; `otherBig is 2` with `3n` was true on every engine. Fix: the engines build the constant from the pattern's analyzed type, then drop the two filters. Programs: `design/reviews/repros/number-literal-union/pattern-float32-union.fa`, `design/reviews/repros/number-literal-union/pattern-optional-bigint.fa`, `design/reviews/repros/number-literal-union/is-literal.fa`.
-- **A number literal compared with an optional doesn't adapt.** With `optional: Float?`, `optional == 3` is `E-CMP-1` ("cannot compare a `Float?` with an `Integer`"), while `plain == 3` with a `Float` is accepted: the comparison doesn't give the literal the optional as its expected type. Program: `design/reviews/repros/number-literal-union/compare.fa`.
-- **At compile time, a value with more fields than its member type passes the test of both members.**
-  `{ x, radius, label }` passed as a `Circle`, then stored in `Point | Circle`: Bun and native copy it into the member type (`run false true`); the interpreter keeps the wide object (`static true true`). The conversion to an object member should keep its fields only. Program: `design/reviews/repros/js-union-is/review-1/wide-object.fa`.
-- **Discriminants of integer literals or enumeration members are refused.**
-  `{ class: 1, … } | { class: 2 | 3, … }` and `{ color: Color.red, … } | { color: Color.green | Color.blue, … }` are `TY040`, though the unions page accepts "the same field with literal types that don't overlap" (`is_literal_union`, `literal_sets_disjoint` in `types/union.rs`). Program: `design/reviews/repros/js-union-is/review-1/literal-discriminants.fa`.
-- **Written alternatives with identical fields are one type.** `Person | Greeting` (same fields, different methods): `member is Greeting` warns "always true" and every engine prints `true true`, against "Written alternatives with identical fields" of the unions page. Program: `design/reviews/repros/js-union-is/review-1/written-alternatives.fa`.
+- [Distinguish Pool and Columnar in type tests](tasks/Distinguish%20Pool%20and%20Columnar%20in%20type%20tests.md)
+- [Distinguish integer runtime kinds at compile time](tasks/Distinguish%20integer%20runtime%20kinds%20at%20compile%20time.md)
+- [Review shared identity in JavaScript worker copies](tasks/Review%20shared%20identity%20in%20JavaScript%20worker%20copies.md)
+- [Print synchronous native worker handles consistently](tasks/Print%20synchronous%20native%20worker%20handles%20consistently.md)
+- [Format nested pointers in JavaScript](tasks/Format%20nested%20pointers%20in%20JavaScript.md)
+- [Recognize typed pointers on Bun](tasks/Recognize%20typed%20pointers%20on%20Bun.md)
+- [Complete documented toString support](tasks/Complete%20documented%20toString%20support.md)
+- [Infer generic union items from arguments](tasks/Infer%20generic%20union%20items%20from%20arguments.md)
+- [Adapt numeric literal patterns to union members](tasks/Adapt%20numeric%20literal%20patterns%20to%20union%20members.md)
+- [Adapt numeric comparison literals to optional types](tasks/Adapt%20numeric%20comparison%20literals%20to%20optional%20types.md)
+- [Narrow wider union values at compile time](tasks/Narrow%20wider%20union%20values%20at%20compile%20time.md)
+- [Distinguish integer and enum discriminants](tasks/Distinguish%20integer%20and%20enum%20discriminants.md)
+- [Resolve identical record alternatives](tasks/Resolve%20identical%20record%20alternatives.md)
 
 ### Reactive calls and aliasing
 
-- **Natively, a `watch` runs again when a `derived` optional it reads is computed again to `none`.**
-  Bun runs the blocks once; native, wasm and native-freestanding run them again at each change of what the value reads. Likely the comparison of the old and the new value in the compute function of `derived` (`lower/reactivity.rs`, `values_equal_any`). Program: `design/reviews/repros/native-derived-optional-text/review-1/watch-rerun-unchanged-derived.fa`.
-- **The long-turn warning advises `await Task.yield()` where it is `REF012` (loop-keeps-thread, 2026-12-10; the architect's follow-up 1).** A loop over a module-level value other tasks may change keeps the thread; the dev profile's "a task kept the thread for N ms" should name the remedy there, "loop over a copy" (one message, native and JavaScript).
-- **`other_code_names` compares names by text (lender-module-values, architect's follow-up 2).**
-  A module-level value is not the top level's own when a function of the file has a parameter or a local of the same name: `mutable scores` lent by the top level beside a parameter `scores` is a false `REF013` (renamed in `task-borrows-escape.fa`), the back-edge rule forgets its facts, and a loop of the top level over it that waits is `REF012` (`list` beside `fill`'s parameter `list`: `design/reviews/repros/task-borrows-kept/review-1/f1-top-level-parameters.fa`, line 27). In a test file with a `start` or a `watch`, every test that lends a module-level value it names is refused (`design/reviews/repros/lender-module-values/review-1/in-test/start.test.fa`). By symbol instead.
-- **A default or a `let` naming a `mutates` parameter is shared on JavaScript, copied natively.**
-  `twice = (first: Array<String>, second: Array<String> = first): Integer mutates first` clears `first`, then returns `second.length`: Bun `0`, native `2` (`design/reviews/repros/js-argument-copies/parameter-default.fa`); the same with `let second = first` (`design/reviews/repros/js-argument-copies/parameter-let.fa`). `transfer` (`lower/copies.rs`) asks `is_mutable_root`, and `is_mutable_place` doesn't count a parameter declared `mutates` (`is_mutated_param` exists beside it): JavaScript shares. The fix changes every engine's copy decisions: its own task.
-- **Two `REF013` on one statement (lender-module-values).** `await printAll(names)` while a started task that clears `names` may still run is refused by the task rule and by the lender rule (`design/reviews/repros/architect-lender-parameters/direct.fa`): one would do.
+- [Skip native watches for unchanged absent values](tasks/Skip%20native%20watches%20for%20unchanged%20absent%20values.md)
+- [Suggest yielding only where allowed](tasks/Suggest%20yielding%20only%20where%20allowed.md)
+- [Resolve module value uses by identity](tasks/Resolve%20module%20value%20uses%20by%20identity.md)
+- [Align copy semantics for mutating parameter aliases](tasks/Align%20copy%20semantics%20for%20mutating%20parameter%20aliases.md)
+- [Deduplicate REF013 on a single statement](tasks/Deduplicate%20REF013%20on%20a%20single%20statement.md)
 
 ### Task cleanup and conditional values
 
-- **A loop’s task still holds a borrow after its group is awaited.**
-  In `design/reviews/repros/safety2-joins/loop-sibling.fa`, every `element` is pushed into `tasks`. The write to `values` after awaiting `Task.all(tasks)` still gets `REF013`, even though the join has ended all the tasks.
-- **On JavaScript, a task held by a local collection of a cancelled starter still takes a value and runs until the starter's drops (js-task-holder-owner, 2026-12-11; review 1).**
-  Since js-task-holder-owner a task that is not held by a plain local of its starter has no owner task (`task_owner`, `generate/tasks.rs`): `tasks.push(start child())` is cancelled when the cancelled starter unwinds at its wait (its scope's drops), a few microtasks after the cancel; meanwhile a value the canceller sends reaches the child, which prints: Bun and Node `left in the channel: 1`, `collected received`, `end`; native and wasm (the frame destroyed at the cancel) and the base `left in the channel: 2`, `end`: `design/reviews/repros/js-task-holder-owner/local-collection-cancel.fa`. The architect's follow-up (`fa-lead/reports/architect-four-questions.md`, question 2): a set of owned tasks that follows the values (released where a task value leaves a frame, adopted where one enters), so that `faCancel` of the starter cancels what its frame holds at once.
-- **An awaited task that stored a task in a module array still counts as changing it (`REF013`; pre-existing, found by js-task-holder-owner, 2026-12-11).**
-  `moving` pushes `start work("x")` into the module array `moved`; the top level awaits `let mover = start moving()`, then reads `moved.length`: `REF013` "`moved` is modified by the task started on line 10, which may still run", though `mover` has ended and `work` does not change `moved` (with an `Array<Integer>` it is accepted): `design/reviews/repros/js-task-holder-owner/awaited-starter-storing-tasks.fa`. The fixture `task-owned-by-its-holder.fa` reports through a channel around it.
+- [Release loop task borrows after group await](tasks/Release%20loop%20task%20borrows%20after%20group%20await.md)
+- [Cancel tasks held in local collections on JavaScript](tasks/Cancel%20tasks%20held%20in%20local%20collections%20on%20JavaScript.md)
+- [End module array writes after awaiting a task](tasks/End%20module%20array%20writes%20after%20awaiting%20a%20task.md)
 
 ### Unions and patterns
 
-- **Natively, a collection of wider objects is not converted to the collection of the narrower ones.**
-  `Array<Wide>` returned as `Array<Point>` (also as `Array<Point> | String`), `Map<String, Wide>` as `Map<String, Point>`, `Pool<Wide>` as `Pool<Point>`: `fa check` accepts them, Bun prints the narrower items, native, wasm and native-freestanding refuse "converting a value from Array(…) to Array(…)" (`convert` has no item conversion). Fixture: `packages/cli/tests/programs/union-member-narrower-collection.fa` (in the three LLVM skip lists).
-- **Natively, a union holding a collection computed at compile time is not built.** `let fixed = @first()` with `first(): Array<Integer> | Set<Integer>`: native, wasm and native-freestanding refuse "this compile-time value" (`lower/constants.rs`; see also "Static union-key tables natively"). Fixture: `packages/cli/tests/programs/list-literal-union.fa` line 5 (in the three LLVM skip lists).
-- **On Bun, a tuple printed through a union prints as an array.** `let held: (Integer, String) | String = (1, "a")`: Bun `[1, "a"]`, native `(1, "a")`, as the tuple alone prints on both (`design/reviews/repros/architect-union-boxing/n2.fa`, `h-scalars.fa`).
-- **Natively, a union widened into a union whose member has a wider storage keeps the narrower tag.**
-  `let small: Int8 | String = 5`, `let wide: Integer | String = small`: native `wide is Integer` and `wide == 5` false, Bun true; the same through a function result and for `Float32 | String` into `Float | String` (`design/reviews/repros/native-union-member/p10-widen.fa`). The union-to-union path copies the box with its tag; the conversion of a union into another union whose member has another representation is missing (for `native-union-one-path`, or the union conversion).
-- **Natively, a union compared with an enumeration member is refused.**
-  `let y: Color | Boolean | String = Color.green`, then `y == Color.green`: "storing this value in a union" natively, Bun `true` (`design/reviews/repros/native-union-member/p7-compare.fa`): the right operand is boxed without a record (`unions_equal` should box it as the member of the left operand's union, as `native-union-one-path` plans).
-- **On Bun, `is` of an integer range on a union ignores the range.** `25` in `Integer<min = 0, max = 10> | Integer<min = 20, max = 30> | String`: Bun `is Integer<min = 0, max = 10>` true, native false (correct) (`design/reviews/repros/native-union-member/p4-ints.fa`, last line).
-- **Natively, a type parameter bound to an optional and stored into `T | String` is refused.**
-  `function wrap = <T>(value: T): T | String => value`, `wrap<Integer?>(4)`: Bun `is Integer` true; native refuses "storing this value in a union" (the record names `T`, whose binding is a union: the backend ignores such a record) (`design/reviews/repros/native-union-member/generic-optional.fa`). The member is the item of `Integer | none | String` the value's runtime kind gives.
-- **On Bun, a `Pool` stored in `Pool<Point> | Columnar<Point>` answers true to `is Columnar<Point>`.** Native says false (`design/reviews/repros/architect-union-boxing/n3.fa`).
-- **On JavaScript, an enumeration member printed through a type parameter prints its index.**
-  `function show = <Item>(item: Item) => console.log(item)` given `Color.blue`, a `Color | Boolean` holding it, or an array of that union: Bun and Node print `2`, `2`, `[2]`, native `blue`, `blue`, `[blue]` (`design/reviews/repros/js-union-enum-print/generic-enumeration.fa`). The instance prints from its representation (`faFormatNested`), which doesn't know the enumeration: the printing of a type parameter needs the type the instance is given.
-- **On JavaScript, a lifted conditional stored as a narrower type is copied twice.**
-  `mutable a: Point = if flag { console.log("a"); w } else { w }` with `w: Wide` generates `a = copy$Point(w)` in each branch, then `a = copy$Point(a)` from `copy_assigned` on the conditional, which has no coercion of its own; the branches' narrowing copies are already fresh. Correct output, one copy too many (performance only).
-- **`W-CMP-1` reports both `is Int64` and `is Integer` always true on `Integer | Int64`.** The run prints `true false` (`design/reviews/repros/architect-union-boxing/n3.fa`).
-- **The alternatives of `is` are not checked one by one.**
-  `value is "north" | "east"` on a `"north" | "south" | Integer` is accepted though `"east"` can't match (`design/reviews/repros/architect-four-questions/w4.fa`), where `when` reports `E-WHEN-3` for the arm `"east"`, and `is "east"` alone is `E-WHEN-3` since is-literal-pattern: `pattern_test` (`check/ops.rs`) tests a literal's overlap (`pattern_overlap`) only for the whole pattern of an `is` (`verdict` set), not for the alternatives it calls itself with no verdict (as for `when` arms and `is in` items, which must not report it twice or newly).
-- **A literal arm of a `when` doesn't take the type of the other arms.**
-  `documentation/control-flow/conditionals.md` says a `when` follows the rules of `if`, whose literal branch adapts to the other branches; `let w = when count is { 0 => half, else => 0.25 }` (`half: Float32`) is `E-IF-2`, while the same `if` is accepted (`design/reviews/repros/conditional-typed-by-its-sides/when-literal-arm.fa`). Fix: `check_when` gives a literal arm the widened type of the arms checked before it, as `check_if`'s hint does.
-- **Natively, a compile-time `@if` used as a value is refused.** `let a = @if debug { 1 } @else { "one" }` and `console.log(@if debug { 7 } @else { 8 })`: "a value of type `Void` is not supported by the native backend yet"; Bun prints `1` and `7` (`design/reviews/repros/conditional-typed-by-its-sides/comptime-if-value.fa`).
-- **A `break` whose value is `Void` is accepted in a `loop` used as a value.**
-  `check_loop` drops every `Void` entry of `break_types` before `branches_type`, the value-less `break`s (`E-LOOP-11`) and a `break console.log("x")` alike, so `E-IF-3` never fires: Bun prints `undefined`, native refuses "a value of type `Void`" (`design/reviews/repros/conditional-typed-by-its-sides/loop-void-break.fa`). Fix: drop only the value-less `break`s (their entry holds the `break` node itself since conditional-typed-by-its-sides).
-- **On JavaScript, a `Float32` or `Percentage` member of a union prints as a `Float`.**
-  `let u: Float32 | String = half` (`half: Float32 = 0.1`) prints `0.10000000149011612` on Bun, Node and web, `0.1` natively; `let p: Percentage | String = 50%` prints `0.5` (natively `50%`); the same for an `if` or a `when` whose sides make such a union (`design/reviews/repros/conditional-typed-by-its-sides/js-float32-union-member.fa`). A union value carries no member on JavaScript: printing it reads the JavaScript number. For the union work of `codegen-js`.
-- **Union member selection.** Check whether `record_union_member` and `sink_union_member` can share a selection rule while preserving their different filters, especially ambiguous object members (`TY041`). See [the analyzer](../packages/analyzer/src/check/mod.rs).
-- **Integer patterns in unions.**
-  Native and wasm miss `5` in an `Int32 | String` holding that number. Use the actual member for both `when` and `is`. Expect `five other` and `true true true` in `design/reviews/repros/native-union-one-path-3c/pattern-int32.fa` and `design/reviews/repros/is-literal-pattern/is-int32-union.fa`. Cover `Int8` equality too.
-- **Int64 equality and matching.** For `Int64(5)` inside a union, `c == 5` and `c is 5` should both succeed. Bun prints `false true` and native and wasm print `true false`. Also compare against an `Int32` variable. See `design/reviews/repros/native-union-one-path-3c/int64-literal.fa`.
-- **Store integer literals in a union with two integer widths.** Native and wasm reject both a binding and an argument after checking succeeds. Record the selected member in the analyzer. Bun prints `true false` and `int32 8` in `design/reviews/repros/cleanup-2026-12-11d/literal-int32-int64.fa` and `design/reviews/repros/cleanup-2026-12-11d/literal-argument-int32-int64.fa`.
-- **Natively, an optional field read through a union of objects is refused.**
-  `A { value: Integer? }`, `B { value: String }` read as `item.value` (`Integer | None | String`): "storing this value in a union is not supported by the native backend yet" (`union_fields.rs`: the field is boxed as one member; an optional needs `none` as `None`, else its inner value as the inner type). Program: `design/reviews/repros/native-union-one-path-3b/field-optional.fa`.
+- [Convert collections of wider records on native](tasks/Convert%20collections%20of%20wider%20records%20on%20native.md)
+- [Build native unions containing compile-time collections](tasks/Build%20native%20unions%20containing%20compile-time%20collections.md)
+- [Print tuples inside unions on Bun](tasks/Print%20tuples%20inside%20unions%20on%20Bun.md)
+- [Update native tags when widening union storage](tasks/Update%20native%20tags%20when%20widening%20union%20storage.md)
+- [Compare native unions with enumeration members](tasks/Compare%20native%20unions%20with%20enumeration%20members.md)
+- [Check integer ranges inside unions on Bun](tasks/Check%20integer%20ranges%20inside%20unions%20on%20Bun.md)
+- [Store optional type arguments in native unions](tasks/Store%20optional%20type%20arguments%20in%20native%20unions.md)
+- [Print generic enumeration members on JavaScript](tasks/Print%20generic%20enumeration%20members%20on%20JavaScript.md)
+- [Avoid double copying narrowed conditionals on JavaScript](tasks/Avoid%20double%20copying%20narrowed%20conditionals%20on%20JavaScript.md)
+- [Check each alternative of a type test](tasks/Check%20each%20alternative%20of%20a%20type%20test.md)
+- [Infer literal arms from other when branches](tasks/Infer%20literal%20arms%20from%20other%20when%20branches.md)
+- [Lower compile-time conditional values on native](tasks/Lower%20compile-time%20conditional%20values%20on%20native.md)
+- [Check Void breaks in value loops](tasks/Check%20Void%20breaks%20in%20value%20loops.md)
+- [Preserve Float32 and Percentage union members on JavaScript](tasks/Preserve%20Float32%20and%20Percentage%20union%20members%20on%20JavaScript.md)
+- [Review shared union member selection](tasks/Review%20shared%20union%20member%20selection.md)
+- [Match integer patterns in native unions](tasks/Match%20integer%20patterns%20in%20native%20unions.md)
+- [Align Int64 equality and literal matching](tasks/Align%20Int64%20equality%20and%20literal%20matching.md)
+- [Record integer width selection for union literals](tasks/Record%20integer%20width%20selection%20for%20union%20literals.md)
+- [Read optional fields through native record unions](tasks/Read%20optional%20fields%20through%20native%20record%20unions.md)
 
 ### Returned tasks and cancellation
 
-- **A recursive task result in an inline array needs a native conversion.**
-  With `type Node = { children: Array<Task<Node>>, value: Integer }`, returning `[start child(2)]` as `InlineArray<Task<Node>, 3>` fails to convert the task even when `child` returns `Node` and borrows nothing. It should work as it does with `Array<Task<Node>>`.
-- **Natively, a value the analyzer counts as a literal but native computes, or a computed value given through a function value, is refused at a kept started call that may hand back a task (since native-static-arguments; the other direct calls are `CONC018` since started-temporary-conc018).**
-  Three shapes reach the native refusal (`hands_back`, `lower/references.rs`: "a computed value given to a started call of a function that may hand back a task") while `fa check` accepts them and Bun runs them. A record holding a module constant (`let base = 3`, `start pass(Point { x = base, y = 2 })`: `design/reviews/repros/started-temporary-conc018/module-constant-field.fa`) is constant for `is_constant_expression` (the analyzer's literal test), but native doesn't lower a read of a module `let` as a constant (a `static` is). A call through a function value (`let through = pass`, then `start through(Point { x = seed, y = 2 })`) has no fact of the parameters its result uses; it is tested by `a_computed_value_lent_to_a_task_its_callee_may_hand_back_is_refused`, `packages/codegen-llvm/tests/checks.rs`. A computed value given to an optional parameter the handed-back task reads (`start pass(seed + 1)` with `extra: Integer?`: `design/reviews/repros/cleanup-2026-12-11b/widened-optional-computed.fa`, cleanup audit 2026-12-11b): `check_handed_back_temporaries` (`check/tasks/borrows.rs`) exempts a value whose own type is passed by value (`is_loaded` of an `Integer`), while native passes the widened optional by pointer: the parameter's type decides, and the check discards it. All three are false refusals, never a wrong result. The fixes: native reads a module constant from `Analysis::module_constants` as a constant, as it does a static; for a function value, the fact goes on the function type, or `CONC018` covers every computed temporary given through a value that may hand back a task.
-- **JavaScript drops tasks inside an object in property order.**
-  In `design/reviews/repros/safety4-before/whole.foreign.fa`, a consumed object holds two completed tasks. Bun prints `drop 3` then `drop 5` on both cancellation and return, native the reverse. `faDropTasks` traverses `Object.values` in insertion order. Use the declared field order for destruction, including when a task owns the whole object before its first turn.
-- **A kept start on JavaScript delays an omitted default until its first turn.**
-  In `design/reviews/repros/safety4-before/created.fa`, cancelling the task before it runs skips the default's call to `create()`. Native prints `new` before `cancelled`, Bun only `cancelled`. Bind defaults at task creation, as required by [concurrency](../documentation/advanced/concurrency.md).
-- **A fatal stop in a synchronous standalone script runs JavaScript cleanup.**
-  In `design/reviews/repros/safety4-before/fatal-sync.foreign.fa` the assertion ends the program with 101. Bun unwinds through the script's `finally` and prints `drop open` after `entry open`. Native stops immediately.
-- **A file name reserved in JavaScript can break an asynchronous export.**
-  `design/reviews/repros/safety4-before/default.fa` passes `fa check` and prints `called` natively. The JavaScript adapter for the exported suspending function declares `const default`, which is invalid syntax. Give the local binding a legal name.
-- **`fa check` is quadratic in the `await … catch` of task locals.**
-  1500 task locals, each read by `await value catch _ => "cancelled"` (each a `W-ERR-2`: a fresh task can't fail) in one function: `fa check` takes 14 s (debug build), 1.5 s without the `catch` (`python3 design/reviews/repros/js-holds-task-once/generate.py locals 1500 catch`). Profile the analyzer on it (the `catch` analysis or the `W-ERR-2` check) and compute the fact once per function.
-- **On JavaScript, a nested `@for` over a key set generates nothing.**
-  The inner `@for name in inner { … }` of `design/reviews/repros/js-holds-task-once/nested-key-loops.fa` is absent from the `main.js` of `fa build --target=node`: Bun prints the four `done outer` and `done made`, never `done x`/`done y`; natively refused ("this @for over a key set is not supported by the native backend yet"). An accepted program loses code: generate it or refuse it. Two exposures of the same mechanism, not reproduced: a key's analysis (`instance.analyses[k]`, cloned by `check_for_each_key` before `finish_moves`) carries no `MOVE` flags, so `let moved = first` in a key body still drops `first` at the body's end; and `index_facts` (`codegen-js` `numbers.rs`), cached per module, is computed from a key's analysis when a key body asks first (`key_body` swaps `self.analysis`; `tasks.moved` is set aside there since js-holds-task-once).
-- **The awaiter of a task that ends runs before a task woken earlier, natively.**
-  `quick` sends a value to a channel a reader waits on, then ends: Bun runs the reader first (`first received 1`, then `awaiter after quick`); natively the trampoline resumes the awaiter first (`design/reviews/repros/native-cancel-order/review-1/order.fa`, first half). With a lender listed, the awaiter is queued and the order is Bun's.
-- **On JavaScript, a task's end flushes a microtask after its body, and a cooperative yield doesn't flush.**
-  `faSettle` runs from the body's promise, so a ready task takes its turn with the block pending, where native flushes at the coroutine's end: `design/reviews/repros/reactive-wait-flush/review-1/task-end-interleave.fa` (`start do`: Bun `block wrote`, `sixth runs`, `count 111`; native `count 111` before `sixth runs`) and `design/reviews/repros/reactive-wait-flush/review-1/task-end-kinds.fa` (an error after a wait). The family of the awaited call's statement ending a microtask late (below). Flushing at the start of a task's turn (`faRunTask`, `faAlive`) repairs the first, not the second. Likewise a task awaited at once starts in a microtask on JavaScript, at once natively: a ready task runs before its body on JavaScript only (on `main` too), and its end's flush comes with it (`design/reviews/repros/reactive-wait-flush/review-1/immediate-order.fa`: `ready runs`, `count 10`). Also: `faCoop` (after 4 ms) and the native coop budget (2 ms) hand the thread over without a flush; the analyzer's back-edge forget covers the facts, the references and the iterations (`mark_flushed_references`, review 5 of reactive-wait-flush), only the order of the blocks differs; the `REF001` it gives quotes the whole loop as the cause (`flush-point-facts.fa`, `referenceAcrossLoop`): name the back-edge instead, and a loop with an `await` in it gets two `REF012`, one at the back-edge and one at the `await` (`design/reviews/repros/reactive-wait-flush/review-5/back-edge-check.fa`, `iterationAwait`).
-- **On JavaScript, an awaited temporary holding only a task, as a `when` subject or read for a field, is never cancelled.**
-  `when await makeHolder(6) is { … }` and `(await makeHolder(7)).value` with `Holder = { value: Integer, task: Task<Integer> }`: Bun and Node print `computed 6` and `computed 7` after `end`, native and wasm cancel both. argument-owner-record made a statement temporary's drop `owned_drop` (`temporary_resource_drop`); `temporary_access` and the receiver temporary (`generate/resources.rs`) still ask `drop_function`, which a value holding a task and no resource doesn't have: give them `owned_drop` too. `design/reviews/repros/argument-owner-record/task-temporaries.fa`.
-- **Follow-ups of cancelled-fresh-tasks (2026-12-10; the architect's "Follow-up" in `fa-lead/reports/architect-cancelled-outside-flow.md`).**
-  False refusals the rule keeps: a function returning one of its `Task` parameters (`same(start …)`), a self-recursive spawner (`ping`/`pong` in `task-borrows-escape.fa`), a function value (`let make = spawn`), a task of a task (`await outer`), a `when` value.
-
-- **A fresh function nested in a value splits a join (false refusal; review 2 of cancelled-fresh-tasks, 2026-12-10; the architect's Risk 3).**
-  `FnSig::fresh` (a fact of direct calls only) is in the identity of a function value's type: `types/union.rs` drops it from a union's function members, but not from a function type inside another type, so `if flag { { make = spawn } } else { { make = stopped } }` is `E-IF-2` ("a `{ make: () => Task<Integer> }` and a `{ make: () => Task<Integer> }`"), where the base accepts it (`design/reviews/repros/cancelled-fresh-tasks/review-2/nested-function-types.fa`). The same held before for functions with a fresh reference result. General fix: drop `fresh` from a function's type where its name is read as a value, read it at a direct call from the declaration's own type, and delete the `union.rs` rule.
-- **After `await take()` at module level, where `take` pops a task from a module-level array, the next write to the array is `REF013`.**
-  `workers.push(start work())`, `console.log(await take())`, `workers.push(…)`: "`workers` is modified by the task started on line 14, which may still run", also when `take` drops the task without awaiting it (`design/reviews/repros/cancelled-fresh-tasks/engineer/module-take-ref013.fa`). The fixture `cancel-outside-flow.fa` gives each scenario its own array for it.
-- **Natively, cancelling the task a call gives back is refused.** `tasks.take(0).cancel()`: Bun runs it (`1 0`), native stops at build with "this place is not supported by the native backend yet" (the receiver of `Task#cancel` must be a place); naming the task first runs. Program: `design/reviews/repros/native-started-views-leftovers/engineer/cancel-call-result.fa`.
-- **Test environment leftovers of test-harness-load (2026-12-06).**
-  `cargo test -p fa-codebase-parser` still resolves `libc []` and `once_cell [alloc, race, std]` against the workspace's (its own test build only). Constant waits left in the harnesses: `packages/language-server/tests/disk.rs` (20 s, 5 s, 10 s), `stdio.rs` (10 s), `dependencies.rs` (`WAIT`, 30 s: its background clone of a `git+file` dependency missed it at a load of 29 in the validation of `integrate/bn`, 2026-12-11, and took 0.3 s alone), `packages/codegen-llvm/tests/inline_array_matrix.rs` (180 s): `time_limit` (`packages/analyzer/tests/support/time_limit.rs`) when one fails under load.
+- [Convert recursive task results in native inline arrays](tasks/Convert%20recursive%20task%20results%20in%20native%20inline%20arrays.md)
+- [Support computed arguments in kept native starts](tasks/Support%20computed%20arguments%20in%20kept%20native%20starts.md)
+- [Drop JavaScript record tasks in the required order](tasks/Drop%20JavaScript%20record%20tasks%20in%20the%20required%20order.md)
+- [Evaluate omitted defaults at start time on JavaScript](tasks/Evaluate%20omitted%20defaults%20at%20start%20time%20on%20JavaScript.md)
+- [Align fatal stops in synchronous JavaScript scripts](tasks/Align%20fatal%20stops%20in%20synchronous%20JavaScript%20scripts.md)
+- [Escape reserved filenames in asynchronous JavaScript](tasks/Escape%20reserved%20filenames%20in%20asynchronous%20JavaScript.md)
+- [Reduce quadratic checking of await catch expressions](tasks/Reduce%20quadratic%20checking%20of%20await%20catch%20expressions.md)
+- [Generate nested key set loops on JavaScript](tasks/Generate%20nested%20key%20set%20loops%20on%20JavaScript.md)
+- [Respect native task wake order](tasks/Respect%20native%20task%20wake%20order.md)
+- [Align JavaScript task completion and yield flushing](tasks/Align%20JavaScript%20task%20completion%20and%20yield%20flushing.md)
+- [Cancel tasks in awaited temporary records](tasks/Cancel%20tasks%20in%20awaited%20temporary%20records.md)
+- [Recognize more fresh task results for cancellation](tasks/Recognize%20more%20fresh%20task%20results%20for%20cancellation.md)
+- [Preserve joins for nested fresh functions](tasks/Preserve%20joins%20for%20nested%20fresh%20functions.md)
+- [Track tasks removed from module arrays](tasks/Track%20tasks%20removed%20from%20module%20arrays.md)
+- [Cancel returned tasks on native](tasks/Cancel%20returned%20tasks%20on%20native.md)
+- [Stabilize the test harness environment](tasks/Stabilize%20the%20test%20harness%20environment.md)
 
 ### Reactive reads and subscriptions
 
-- **`REA003` doesn't tell two literal string keys apart (false refusal, sound; found by the review of created-element-notifies, 2026-12-11).**
-  A `watch` block that reads `counts["k"]` and writes `counts["j"] = 0` is `REA003` on the trunk, and one that calls `counts.getOrInsert("j", 0)` since created-element-notifies: `literal_index` (`check/reactivity.rs`) knows integer literals only, so a string key is `SStep::Index(None)`, which overlaps every entry. A literal string key compared by its text would accept both. Programs: `design/reviews/repros/created-element-notifies/review-1/rea003-assign-other-key.fa`, `design/reviews/repros/created-element-notifies/review-1/rea003-getorinsert-other-key.fa` (`-- refused: REA003`).
-- **A `getOrInsert` result read in a `watch` block or a `derived` value is not tracked.**
-  `watch { console.log("value {counts.getOrInsert("k", 0)}") }`, then `counts["k"] = 3` and a wait: Bun and native print `value 0` only (expected `value 3` too). `builtin_writes` returns a written chain, and the receiver is read (tracked on the callee) only when nothing is written (`check/reactivity.rs`, "a read of the receiver as a whole"). Program: `design/reviews/repros/created-element-notifies/review-1/getorinsert-watch.fa`.
-- **A `watch` block that changes a module-level `mutable` value differs between engines.**
-  `mutable runs = 0`, `watch { let length = numbers.length; runs += 1 }`, a push and a wait, then `console.log("{runs}")`: Bun stops with `TypeError: "runs$copy" is a constant`, native prints `0` (the block wrote a copy). Either the block writes the module value on both, or `fa check` refuses the write. Program: `design/reviews/repros/created-element-notifies/review-1/watch-mutates-module-value.fa`.
-- **Natively, a write a module value's `destroy` makes to a `state` field a module `watch` reads runs no watch.**
-  `design/reviews/repros/state-field-source-release/destroy-writes-watched.foreign.fa`: Bun prints `count 1`, `end 1`, `destroy wrote 11`, `count 11`; native (as before state-field-source-in-object) stops after `destroy wrote 11`: the pending `watch` blocks are flushed before the module's drops, and a flush after them would run blocks over dropped module values. Decide which engine is right (a `watch` running during the program's end), then align the other.
-- **Natively, a `derived` value over a loop element of a variadic `mutates` parameter doesn't follow the element's writes.** `design/reviews/repros/state-field-source-release/mutated-variadic.fa`: Bun prints `size 1`, `size 2`, `size 2`, `size 3`; native `size 1`, `size 1`, `size 2`, `size 2` (Valgrind clean), with one argument too.
-- **On JavaScript, a write of a `state` field through a tuple element runs no observer.**
-  `mutable pair = (Counter { label = "p", count = 5 }, 4)`, a `watch` printing `pair[0].count`, then `pair[0].count = 9` and `await Task.yield()`: Bun prints `pair 5`, `end`; native prints `pair 5`, `pair 9`, `end` (the expected output). Program: `design/reviews/repros/state-field-source-in-object/tuple-field.fa`.
-- **Natively, a structural conversion from a type with the reactive slot to one without keeps the source unfreed (since A17 step 1, state-field-source-in-object).** A view or a move can't be told apart there: a leak, never a freed node.
-- **On JavaScript, a `watch` block of a task cancelled by another block of the same flush still runs once.**
-  A module-level `watch` cancels, when `trigger` becomes 1, a task whose own `watch` reads `trigger` too: natively the cancelled task's scope ends at once and its pending block doesn't run; on Bun the task ends after the flush, so its block runs once more for 1. `packages/analyzer/tests/cases/advanced/11-reactivity/watch-cancels-pending-owner.fa` prints nothing for 1 so that both agree (its comment says why); remove the `if` there with the fix (dispose the scope's blocks when the task is cancelled, as natively).
-- **On Bun, a `watch` block of an awaited variadic callee misses its first run when the caller's task is cancelled.** Bun prints `each cleanup 1`, `end` without `each 2`; native and wasm print `each 2`, `each cleanup 1`, `end`; the base's Bun as the branch's. Program: `design/reviews/repros/native-scope-frees-reactive/cancel-awaited-variadic.fa`.
-- **On JavaScript, a `watch` whose `Subscription` is stored outside its function keeps running after the function returned.**
-  `held.push(watch { … })` in a function declaring `mutates held`, then a change of the `state` it reads: Bun runs the block, native doesn't (its scope disposed it, as `reactivity.md`, "Lifetime", says). JavaScript disposes a `watch` in any position at its scope's end, and the analyzer refuses a `Subscription` that leaves its `watch` block's scope (with O15); then the native rule "only a statement `watch` is freed by its scope" goes. Program: `design/reviews/repros/architect-reactive-owner/sub-outer.fa`. The same disposal bug affects subscriptions stored in a local array in a function, block, loop or test body: `design/reviews/repros/native-element-subscription-stop/function-array.fa`, `review-1/inner-scopes.fa`, `review-1/test-body-held` (the latter two below the same reproduction folder). All positions must respect the declaring scope's lifetime, not only direct local bindings.
-- **A write through a `use` of an element of a reactive collection notifies nothing (the `use` half of the loop element sources; after them).** Entry = the place of the `use`'s value, the hidden source at the declaration, on both engines (`design/reviews/repros/architect-loop-element-source/use-element.fa`: `first 5`, `length` once).
-- **The other references to an element keep no source (after the loop element sources).** A map's `(key, value)`, a destructured pattern (the element's child, then the field), pools and columnars, `array.values()`, a local `function` of the body writing through the variable (a lambda of the body has the place: it is walked where it is written): each with the key `collection[key]` takes.
-- **Natively, the children of a reactive source are scanned linearly.**
-  `fa_source_child`: writing every element of a `state` array by index costs 0.13 s for 20,000 elements, 0.57 s for 40,000 (not reactive: 0.003 s; Bun 0.05 and 0.07 s); a loop writing every element through its variable costs the same since native-loop-element-source (100,000 elements of a `GrowingArray`, O3: 2.9 s and 12.5 MB through the variable, 2.8 s by index), and so does a lambda of the body capturing the variable, which makes its child each time it is made even when it only reads it (review 1 of native-loop-element-source: 100,000 lists, a reading lambda per round, one write: 1.78 s / 25.1 MB at O3, base 0.02 s, Bun 0.13 s; `design/reviews/repros/native-loop-element-source/lambda-reads.fa`); index the children past a few.
-- **A `mutable use` that may designate one of several reactive values notifies none.**
-  `mutable use chosen = first`, `if … { reuse chosen = second }`, `chosen = 9`: with two possible places the write is not instrumented (`chain` follows a single designated place); notifying both would run the `watch` blocks of the unchanged one. Natively the source sits next to a local `state` value in its cell and could be found from the reference; JavaScript has no such address. The same for a `state` field (reactivity-field-reference, 2026-12-06): a reference finds its field's source from the value of its declaration (`declared_chain`, `check/reactivity.rs`), so after `mutable use chosen = first.count`, `reuse chosen = second.count`, `chosen = 3` runs nothing (`design/reviews/repros/reactivity-field-reference/reuse.fa`, expected `first 1`, `second 1`, `first 2`, `second 3`); the chain of the `reuse` that made the place would do when it is the only one. Likewise a reference made through a `mutable use` (`use field = whole.count` after `mutable use whole = a`) notifies nothing, so that a later `reuse whole = b` can't make it notify `b` (review of reactivity-field-reference, round 1: `design/reviews/repros/reactivity-field-reference/review-1/rebind-owner.fa`, expected `a 1`, `b 10`, `a 2`, `end 2 10`).
-- **The engines find the captures of closures and observers themselves (code smell, pre-existing).**
-  `find_captures` (`lower/closures.rs`), `observer_captures` (`lower/reactivity.rs`) and `closure_captures` (`codegen-js/src/generate/reactivity.rs`) walk the body again instead of reading `FnInfo::captures`; reactivity-fixes-2 had to teach two of them that a reference to a `state` value captures its source (`reactive_values_at`).
+- [Distinguish literal string keys in REA003](tasks/Distinguish%20literal%20string%20keys%20in%20REA003.md)
+- [Track reactive getOrInsert reads](tasks/Track%20reactive%20getOrInsert%20reads.md)
+- [Align module mutations inside watches](tasks/Align%20module%20mutations%20inside%20watches.md)
+- [Notify native watches during module destruction](tasks/Notify%20native%20watches%20during%20module%20destruction.md)
+- [Track variadic loop element writes on native](tasks/Track%20variadic%20loop%20element%20writes%20on%20native.md)
+- [Notify observers through tuple fields on JavaScript](tasks/Notify%20observers%20through%20tuple%20fields%20on%20JavaScript.md)
+- [Release native reactive sources after structural conversion](tasks/Release%20native%20reactive%20sources%20after%20structural%20conversion.md)
+- [Skip pending observers when their task is cancelled](tasks/Skip%20pending%20observers%20when%20their%20task%20is%20cancelled.md)
+- [Run awaited variadic watches before cancellation on Bun](tasks/Run%20awaited%20variadic%20watches%20before%20cancellation%20on%20Bun.md)
+- [Close escaped subscriptions at scope exit](tasks/Close%20escaped%20subscriptions%20at%20scope%20exit.md)
+- [Notify writes through collection element aliases](tasks/Notify%20writes%20through%20collection%20element%20aliases.md)
+- [Track reactive sources for other element references](tasks/Track%20reactive%20sources%20for%20other%20element%20references.md)
+- [Speed up native reactive child lookup](tasks/Speed%20up%20native%20reactive%20child%20lookup.md)
+- [Notify writes through rebindable reactive aliases](tasks/Notify%20writes%20through%20rebindable%20reactive%20aliases.md)
+- [Share capture facts for closures and observers](tasks/Share%20capture%20facts%20for%20closures%20and%20observers.md)
 
 ### Patterns, native collections and arithmetic
 
-- **`x is <static>` refused for every literal type (nan-pattern, 2026-12-03; pre-existing).**
-  `static greeting = "hi"` then `text is greeting` (a `String`) is `E-CMP-7` "a `String` is never a `"hi"`"; the same for a static Integer, Boolean or Float (`value is zero`). `when` accepts the same pattern, and `is` accepts the alternatives `zero | half` and the literal `0.0`. `type_level_verdict` (`check/narrowing.rs`) is reached from `check/ops.rs` (the `_` arm of the `is` patterns) with the literal type, and `satisfies(String, "hi")` is false: test a literal type like a literal (`equality_types`). The engines compare it with `==` already (`static-patterns.fa`).
-
-- **An annotated static used as a pattern does not compile.**
-  `static notANumber: Float = 0.0 / 0.0` then `when value is { notANumber => … }` passes `fa check`, then JavaScript stops with `AN001` ("the checked when has an invalid decision list"), native says the `when` is unsupported, and `@` refuses it: the annotation gives the pattern the type `Float`, not a literal type, so `lower::when::add_tests` finds neither a literal type nor a type pattern. Give a static pattern its value (the checker has it: `module_constants`) as a literal type, or refuse it with a diagnostic. Reproduction: `design/reviews/repros/nan-pattern/review-1/annotated-static-runtime.fa` (expected `3 2 3`).
-- **A `0.0` pattern doesn't cover `-0.0` in a `when`'s exhaustiveness.**
-  Over `type BothZeros = zero | negativeZero` (statics `0.0` and `-0.0`), `when value is { zero => 1 }` is `E-WHEN-1` ("doesn't handle `-0.0`"), though `0.0 == -0.0` and every engine matches both (with an `else`, `1 1 1` everywhere). `when_missing` (`check/patterns.rs`) covers by `satisfies`, type identity; coverage between float literal types should be `==` (the `NaN` half is done: `note_covered` records nothing for a `NaN`). Reproduction: `design/reviews/repros/nan-pattern/review-3/zero-exhaustive.fa` (expected `1 1 1`); test both sign orders.
-- **Native composite-key hash discrimination.**
-  Named unions currently hash only their tag and growing/table/pool representations use conservative collision hashes, making insertion quadratic when items collide. Reviewer measurements for named-union items: native O3 takes 0.59 s for 20,000 and 4.40 s for 40,000; Bun takes 0.19 s including compilation. Prioritize content hashes for these shapes, preserving unordered Set/Map content and recursive SameValueZero consistency, and measure collision-heavy workloads. Correctness coverage is in `collections/set-standard-*.fa`.
-- **Native removal through produced pool references.**
-  `Pool`/`Columnar` deletion and take currently ask for a stored place; a builtin `add` result is rejected even though it designates an existing slot. Reproduction: `packages/cli/tests/programs/pool-direct-reference-removal.fa` (equal scalar values, forwarded user references, Columnar and a mixed scalar/object union). Reuse the reference producer's slot rather than evaluating its loaded value; include grouped/throwing/control-flow producers, single evaluation, owner links, and early exits. `lower/pools.rs::element_address` still has only a pointer/error result, while `pool_reference` and the general reference paths own the producer logic. This existing native gap is explicit in all three LLVM ratchets; the JavaScript slot fix is retained.
+- [Allow static literals in type tests](tasks/Allow%20static%20literals%20in%20type%20tests.md)
+- [Compile annotated static patterns](tasks/Compile%20annotated%20static%20patterns.md)
+- [Treat signed zeros consistently in pattern coverage](tasks/Treat%20signed%20zeros%20consistently%20in%20pattern%20coverage.md)
+- [Improve native composite key hashing](tasks/Improve%20native%20composite%20key%20hashing.md)
+- [Remove elements through produced pool references](tasks/Remove%20elements%20through%20produced%20pool%20references.md)
 
 ### Test harness and performance
 
-- **InlineArray wasm/O0 slow-task warning instability.**
-  The full 76-program matrix matched exact values/destruction counts and successful allocator exits, then four cases failed its empty-stderr assertion on the existing slow-task warning: `float32`, `float64`, `int32`, `uint64` (52–97 ms at the end of main, 2026-11-17 shared-host validation). The generator, harness and slow-task clock are unchanged from main. Reproduce with LLVM enabled: `FA_INLINE_MATRIX_FILTER=float32 cargo test -p fa-codegen-llvm --test main inline_array_matrix::` (also the other three names). Investigate host-load sensitivity while preserving exact output, lifetime/leak checks and real scheduler diagnostics.
-- **Division stress-harness build timing.**
-  The unchanged `division-boundaries-bigint.fa` and `division-boundaries-int128.fa` fixtures hit the then-fixed 20-second build/run limit under the three-program Bun harness on 2026-11-17; Int128 also timed out in one web build. All six individual Bun/Node/web controls pass with the original limits and exact output (the BigInt Bun control took 19.42 s). Reproduce with `FA_PROGRAMS=division-boundaries-bigint.fa cargo test -p fa --test programs programs_print_what_they_say -- --exact --nocapture`, and compare the full unfiltered harness. The harness now scales its 20-second idle deadline with host load (`time_limit`, test-harness-load); investigate remaining compile-time evaluation cost with current controls, preserving the original failure evidence and value oracles.
-- **Compile-time widened arithmetic.**
-  `comptime::lower::arithmetic` takes its check range from the expression's storage type instead of the compute width / widened sink. An Int8 parameter's `value %% 65537` returned to Int128 prints 65409 on Bun/native for -128, but `@` reports META013. The archived pre-review compiler does the same. Reproduction: `design/reviews/repros/perf-arrays/signed-wide-comptime.fa`; preserve intermediate compute checks and final sink checks when fixing it.
-- **Boolean-fill CPU control.**
-  The implemented block fill has a complete passing 40-row instruction gate; its first sieve CPU series fails the identical-binary control (0.970 / 0.900). Retain all 105 samples in `benchmarks/results/2026-11-16-arrays-boolean.json`; any quiet recheck must be separately labelled. CPU gains and Goose/Rust goal verdicts remain unresolved. No further fill-lowering change is implied by this noisy series.
-- **Collection CPU controls.**
-  Obtain separately labelled quiet lru/word-count comparisons for the successors: positive-probe controls fail on all three map rows; scalar64 lru/word-count controls fail. Preserve every first series in `benchmarks/results/2026-11-16-collections-{probes,headers,positive,scalar64}.json` and the accepted header lru win. Scalar64 words has a passing control but remains 1.171 / 1.137× Goose (ratio of medians / paired median), ahead of Rust; String work remains separate. Further private-header register/alignment tuning requires a new passing CPU comparison.
-- **Recursion across units.** Publish the shared call graph through `facts.rs` so a cross-unit call does not automatically reduce a caller's frame collections from 4 KiB to 512 bytes. See [trunk integration](archive/decisions-2026-12-13.md#trunk-integration-lead-2026-11-15).
-- **Cleanup metadata.** Restore `dereferenceable` for growing-header cleanup loads only with a moved flag or proof that the local is never zeroed by a move.
-- **`fa test --watch` can read a file the test is still writing (flaky under load, 2026-12-01).**
-  `test_watch_preserves_the_llvm_target_after_a_change` (`packages/cli/tests/workspaces.rs`) failed once in the landing validation of E3k/E7c with `MOD005` on an empty `library/value.fa`, then passed three times alone: the scripted change is not written atomically, or the polling watcher reacts to a half-written file. Write the change through a temporary file and a rename in the test, and make the watcher wait for a stable size before running again.
-- **JavaScript optional wide-integer equality.**
-  The pre-scalar64 compiler (`574bcf21`) fails `let map: Map<Int64, Int64> = [(1, 11)]` followed by `assert map.get(1) == 11`, printing equal-looking 11 operands. Preserve numeric equality across the optional BigInt-backed Int64 and Integer representations; explicitly typed Int64 expectations already pass. Add the optional/narrow and unsigned cases to JS regression coverage. Also preserve wide literal representation inside generic integer constructors: `design/reviews/repros/collections-maps/js-generic-wide-literal/main.fa` instantiates a constant `Map<UInt32,V>` with `V = Int64` but stores a Number, so `held == Int64(7)` fails with equal-looking operands on Bun/Node/web. This predates the native map fixes; reproduce with `fa run <path>`.
-- **Map borrow initializer proof.**
-  Scalar64 inline slots are available under the existing reference exclusions, but word-count numeric keys remain chunked: `short_reference` rejects `random.next` inside the reference-producing getOrInsert initializer. Separate effects evaluated before the returned reference exists from calls after it; retain escaping/callback/async and live-reference invalidation proofs consistently in whole-program and per-unit facts. Do not rewrite the benchmark to force eligibility.
-- **Read-only table hash parity.** Automate key-by-key equality of compile-time `constant_key` and runtime hashes. The review's `design/reviews/repros/trunk-merge/table-keys.fa` verifies observable scalar-key behavior but is not yet a CI hash-parity test.
+- [Stabilize InlineArray slow task warnings](tasks/Stabilize%20InlineArray%20slow%20task%20warnings.md)
+- [Reduce division boundary corpus build time](tasks/Reduce%20division%20boundary%20corpus%20build%20time.md)
+- [Widen arithmetic at compile time](tasks/Widen%20arithmetic%20at%20compile%20time.md)
+- [Validate boolean fill CPU controls](tasks/Validate%20boolean%20fill%20CPU%20controls.md)
+- [Repeat map probe and scalar CPU controls](tasks/Repeat%20map%20probe%20and%20scalar%20CPU%20controls.md)
+- [Publish recursion facts across units](tasks/Publish%20recursion%20facts%20across%20units.md)
+- [Restore cleanup metadata for growing heaps](tasks/Restore%20cleanup%20metadata%20for%20growing%20heaps.md)
+- [Avoid partial reads in test watch mode](tasks/Avoid%20partial%20reads%20in%20test%20watch%20mode.md)
+- [Compare optional wide integers on JavaScript](tasks/Compare%20optional%20wide%20integers%20on%20JavaScript.md)
+- [Prove map borrow initializer safety](tasks/Prove%20map%20borrow%20initializer%20safety.md)
+- [Automate read-only table hash parity](tasks/Automate%20read-only%20table%20hash%20parity.md)
 
 ### Closures and references across modules
 
-- **Native local closures.**
-  The LLVM backend doesn't lower an `Iterator<Integer>` value captured by a local function ("values of type `Iterator<Integer>`"). Fixture: `packages/analyzer/tests/cases/review/local-function-body-captures-unlowered-valid.fa` (`-- prints: 5 1 3` on Bun, Node and web), listed in the three `packages/codegen-llvm/tests/expected-skips` files: remove the entries when it lowers (found by task `local-captures`, a trunk gap; a local function calling another one that captures lowers since task 44, `captured-local-function-calls.fa`).
-- **A generated matrix of callback flows (follow-up of task 44, decided by Fable, 2026-12-02).**
-  In the style of `generated_reference_matrix`: flow form (the patterns, defaults, operators, built-ins and `when` forms of `callback-escapes-through-values.fa`) × use (returned, kept by a callee, called only) × how the caller passes the lambda (positional, named, a `do` block), each on Bun and the six LLVM configurations with the leak check; seeded by the review's scripts (`design/reviews/repros/native-top-level-loop-item-2/review-10/`).
-- **A message shows a required method of an anonymous type as a function field.**
-  The `Object` arm of `types/display.rs` writes a `METHOD` field without its `self`: `{ name: (self) => String }` shows as `{ name: () => String }`, so the example of `GN019` for an inline type, `<Item: { name: () => String }>`, is refused when followed (`STR001`), and `GN013` reads "`Item` requires a `(Comparable) => Integer`". Write `self` first in a `METHOD` field's function type. Program: `design/reviews/repros/structural-methods/review-1/inline-only.fa`.
-- **A spread beside other values given to a variadic parameter gives no source to the values from the spread on.** `f(first, ...rest, second)`: the table holds their places, the engines don't know their index (natively `variadic_array` knows the offsets; JavaScript needs the spreads' lengths); no program yet (`f(first, ...rest, second)` with a generic variadic, `STR005` otherwise).
-- **A `state` value given to another file's exported alias of a mutating function notifies nothing, on every engine.**
-  `grow.fa` declares `push` (`mutates items`) and `export function = push`; `main.fa` gives it a `state` array watched by a `watch`: Bun and native print `list 1 / list 4 / 4`, the base too, instead of `list 1 / list 2 / list 4 / 4` (the same alias in one file notifies). Probably `external_places` and `given_by_other_files` (`check/reactivity.rs`) keyed on the alias's declaration, which has no `FnInfo` and so is no receiver. Program: `design/reviews/repros/js-reactive-receivers/alias/main.fa`.
-- **`REA002` refuses a unique value a `derived` value reads only for its `state` fields (false refusal; found by the review of observer-parameter-copy, 2026-12-10).**
-  `type Handle = { state value: Integer, destroy }`, `derived double = handle.value * 2` over a `mutates handle` parameter or a `mutable` local: refused, though a write of a `state` field is a change the value follows and the decision says such a read needs no copy. `unique_mutable_local` (`check/reactivity.rs`) could skip a symbol read only for its reactive fields (native's `referred` in `observer_captures`). Program: `design/reviews/repros/observer-parameter-copy/unique-state-field.foreign.fa`.
-- **Compile-time evaluation stops at a `state` local (`AN001`, pre-existing; found by call-matrix, 2026-12-10).**
-  `function exercise = (): String => { state input = [1, 2, 3] … }` then `static result = @exercise()`: "`state` declarations can't be evaluated at compile time yet"; a `state` local read in the same call is a plain local at compile time (no watcher can run). The `static` line of the call matrix's ratchet (row `generic adapter plain read state`).
-- **A watch over a generic unique value reads an old copy on JavaScript.**
-  In [generic-watch.foreign.fa](reviews/repros/safety4-observers/generic-watch.foreign.fa), the watch should print `length 0 1` after clearing the array of handles. Bun prints `length 1 1`. The erased generic needs to know whether its concrete type is unique so that a watch can borrow a live binding. The hidden drop function alone does not distinguish an ordinary type with an empty destructor from every unique handle, and forwarding a generic composite can wrap the destructor.
-- **A local function called by a watch cannot read a requirement on native.**
-  In [requirements.fa](reviews/repros/safety4-observers/requirements.fa), Bun prints `5 0`. Native rejects the requirement at the call. Keep the provided value available when lowering the observer.
-- **A stored closure over a state value still tracks its original source on JavaScript.**
-  In [stored-state.fa](reviews/repros/safety4-observers/stored-state.fa), reading a stored function's copy should print `read 0` once. Bun prints it again after `step` changes. Native prints it once. The JavaScript closure keeps the value but still tracks the original source.
-- **The fix a `REF023` message suggests for a name alias is refused again.**
-  `use head = names[0]; use again = head`, then `again` read in a function or a `watch` block: the message says "get it inside …: `use again = head`", which reads `head` and is refused again; it should name the aliased reference's value (`names[0]`), in `report_module_reference` (`module_reference_value_text`). Programs: `design/reviews/repros/reactive-refusals/review-1/q3-alias.fa`, `design/reviews/repros/reactive-refusals/review-1/alias-message-module.fa`.
-- **A `derived` value reading a reference made outside it stays stale (for the owner; found by reactive-refusals, 2026-12-10).**
-  `use head = names[0]` then `derived both = "{head} {tick}"` in the entry function, `names = ["replaced…"]`, `tick = 1`: Bun prints the first string twice, as a `watch` block did before Q3 refused it (`REF023`, `watch_reads_outer_reference`). Refusing it the same way (one more `ReactiveBody` in that predicate, the message already has a `derived` form) is the likely answer; the owner decided Q3 for `watch` only. Program: `design/reviews/repros/reactive-refusals/derived-outer-reference.fa`.
+- [Lower captured iterators in native local functions](tasks/Lower%20captured%20iterators%20in%20native%20local%20functions.md) · 24
+- [Generate a callback flow test matrix](tasks/Generate%20a%20callback%20flow%20test%20matrix.md)
+- [Describe anonymous type methods correctly](tasks/Describe%20anonymous%20type%20methods%20correctly.md)
+- [Track reactive sources after variadic spreads](tasks/Track%20reactive%20sources%20after%20variadic%20spreads.md)
+- [Notify writes through exported mutating aliases](tasks/Notify%20writes%20through%20exported%20mutating%20aliases.md)
+- [Refine unique reads in derived values](tasks/Refine%20unique%20reads%20in%20derived%20values.md)
+- [Evaluate local state at compile time](tasks/Evaluate%20local%20state%20at%20compile%20time.md)
+- [Refresh generic unique captures in JavaScript watches](tasks/Refresh%20generic%20unique%20captures%20in%20JavaScript%20watches.md)
+- [Resolve requirements in watch callbacks](tasks/Resolve%20requirements%20in%20watch%20callbacks.md)
+- [Treat stored state captures as snapshots on JavaScript](tasks/Treat%20stored%20state%20captures%20as%20snapshots%20on%20JavaScript.md)
+- [Correct REF023 advice for name aliases](tasks/Correct%20REF023%20advice%20for%20name%20aliases.md)
+- [Track external references in derived values](tasks/Track%20external%20references%20in%20derived%20values.md)
 
 ### Detached calls and argument lifetime
 
-- **On JavaScript, the statement of an awaited call ends a microtask after the callee returns.**
-  Two tasks each running `await inner(Resource { value = 9 })` (`inner` yields once): natively each task's statement destroys its temporary as `inner` returns (`inner 9`, `drop 9`, `outer`, then the other task), on Bun the second task resumes in between (`inner 9`, `inner 9`, `drop 9`, …): the caller's continuation waits for the callee's promise. Each destroy runs once; only the order across tasks differs. Program: `design/reviews/repros/js-detached-arguments/engineer/awaited-temporary-order.foreign.fa`.
-- **On JavaScript, a detached method start on a field receiver never destroys it.**
-  `start holder.resource.show()`, `start Holder { … }.resource.show()` or `start hold(5).other.show()`: Bun never destroys the receiver, nor the rest of a temporary owner; natively the statement destroys the rest of the owner and the task the receiver when it ends. js-detached-arguments takes only a whole receiver (`value.method()`); js-detached-leftovers copies a field receiver of a type that is not move-only with the field's type (`detached_receiver`), but passes a move-only one (a resource) as before, never destroyed. Two parts, each its own task: (1) a temporary owner: the field moved out of it and the rest destroyed by the statement, as `temporary_access` (`generate/resources.rs`) does for a field read, then the field taken with its own type (`take_argument` given the type, not a node); (2) a local owner: the field moved out (`field_moved_out`, which needs the analyzer's `moved_reads` fact for the receiver, which is not a node of its own in a flat access chain), and the rest destroyed when native does (`drop 8` before `begun` in `receivers.foreign.fa`: at the statement, though a field moved out by `let moved = holder.resource` leaves the rest to the scope's end: check native's rule first). Programs: `design/reviews/repros/js-detached-arguments/review-1/receivers.foreign.fa`, `design/reviews/repros/js-detached-arguments/review-1/field-receiver-wrong-destroy.foreign.fa`. The same for a field receiver that is not move-only of an owner holding a resource (`start holder.inner.show()`, `start hold("Te", 2).inner.show()` with `Holder = { inner: Person, resource: Resource }`): Bun never destroys the owner, natively `drop 1` and `drop 2` at the statements (found by the review of js-detached-leftovers; `design/reviews/repros/js-detached-leftovers/review-1/field-receiver-owner.foreign.fa`).
-- **On JavaScript, a task started through the value of another file's async function destroys its arguments late.**
-  `await launch(shown, 10)` with `shown` exported by another file and `launch` running `start run(Resource { value = … })`: Bun destroys each argument once, but when the task's promise resolves, after the other tasks of the turn (`shown 10`, `local 11`, `drop 11`, `shown 12`, `launched 10`, `drop 10`, `drop 12`); natively right after each task's print. The value of an imported async function is its promise export (`faPromise`), which has no `$async`: `async_function_value` (`codegen-js` `generate/tasks.rs`) knows this file's instances only, so `faStartValue` runs it through `faStartCall` and `faEnd` destroys. Give the value its imported async instance (`name$async`), marked `faTakes` like the others. Program: `design/reviews/repros/js-detached-arguments/review-3/two-files/main.fa`.
-- **On JavaScript, a detached start whose argument throws destroys what it took in the order of the parameters, not of evaluation.**
-  `start triple(third = Resource { value = 7 }, second = Resource { value = 8 }, first = try make(0))`: natively `drop 8`, `drop 7`, Bun `drop 7`, `drop 8` (`destroy_taken_on_error` uses `faDetach`'s order; reversing the taking order would get a variadic's elements wrong). Each destroy runs once. `design/reviews/repros/js-detached-leftovers/review-1/throws-forms.foreign.fa` (`named`).
-- **On JavaScript, an argument of a detached start left by `continue`, `break` or `return` never destroys what the call took.**
-  `start pair(Resource { value = 60 + value }, make(value) catch _error => { continue })`: natively `drop 60` (and `drop 70`, `drop 80` for `break`, `return`), Bun never. The `catch` of js-detached-leftovers covers errors only. `design/reviews/repros/js-detached-leftovers/review-1/throws-loops.foreign.fa`, `design/reviews/repros/js-detached-leftovers/review-1/throws-async.foreign.fa`.
-- **On JavaScript, a union of a type parameter and a resource is never dropped.**
-  `held: Item | Resource` in a generic type, dropped in a generic function: nothing is destroyed and a task given as `Item` runs (Bun: `made resource`, `made resource`, `computed 3`); natively each value is dropped as itself (`drop 2`, `other 1`, `drop 2`). `member_test` (`generate/resources.rs`) has no run-time test telling a type parameter apart from an object member, so the union gets no drop; narrowing has the same gap (`if held is Resource` is `typeof … === "object"`, true for an object `Item`: `type_test`, `generate/when.rs`), and the analyzer doesn't refuse the union (TY040 is for concrete members). `design/reviews/repros/js-task-beside-resource/generic-member.foreign.fa`.
-  The same missing test affects `Item | Integer`. In `design/reviews/repros/safety5-settled/union.foreign.fa`, Bun omits `drop 1` between `held false` and `done`.
-- **Native cannot convert some generic task arguments.**
-  In `design/reviews/repros/safety5-settled/builder.foreign.fa`, a generic builder returning a task passes checking and Bun prints `outcomes 2` then `drop 1`. Native refuses the task conversion. In `design/reviews/repros/safety5-settled/empty.foreign.fa` even an empty array of tasks cannot enter the generic parameter. Bun prints `empty 0`.
-- **A temporary holder whose task is awaited in the same statement is destroyed at different times on JavaScript and natively.**
-  `await Holder { resource = Resource { value = 7 }, task = start noisy(7) }.task`: natively the holder is destroyed when its task is read out, before the `await` (`drop 7`, then `computed 7`); on JavaScript at the end of the statement (`temporary_access`, `generate/resources.rs`: `computed 7`, then `drop 7`). Which one the documentation means (a temporary lives to the end of its statement) is to settle first. `design/reviews/repros/js-task-beside-resource/temporary-holder-await.foreign.fa`.
-- **On JavaScript, a temporary resource read through `.value.toString()` in an argument is never destroyed.** `(try make(value)).value.toString()` as an argument of a detached start: natively `drop 6`, Bun never (`(try make(6)).value` alone is destroyed). Not tried outside a detached start. `design/reviews/repros/js-detached-leftovers/review-1/contexts.foreign.fa` (`failing(6)`).
-- **A resource field read out of a temporary for a call leaves its sibling alive longer on JavaScript.**
-  `consume(hold(1).resource)` borrows the field. Bun prints `consume 1`, `drop 1`, `drop 2`. Native prints `drop 2`, `consume 1`, `drop 1`. Both destroy the selected field after the call. See `design/reviews/repros/js-detached-leftovers/field-of-temporary.foreign.fa`.
-  Nested fields also differ in sibling drop order. For `outer(4).pair.left` Bun destroys 5 then 6 while native destroys 6 then 5. See `design/reviews/repros/alpha-js/nested-fields.foreign.fa`. The same difference occurs for `chain(60).next?.item.value` in `design/reviews/repros/native-moves-leftovers/review-1/edges.foreign.fa`. Native drops 60 before printing the field and JavaScript drops 61 then 60 after printing it.
-- **`FN020` refuses a default whose object literal has a field named like the parameter.**
-  `async function either = (value: Resource | Integer = Resource { value = 9 })`: "the default value uses `value`, a later parameter", though `value` there is the field's name. The check of the default should skip the field names of an object literal. Program: `design/reviews/repros/native-detached-arguments/default-field-name.foreign.fa`.
-- **A module-level value only given to the call that makes a function value counts as used by it (false refusal; review 1 of function-values-by-set, 2026-12-10; unchanged by unknown-code-is-everything).**
-  `changeWith(measure(lists), lists)` or `let made = measure(lists)` then `changeWith(made, lists)`, `measure` returning a closure over its own copy: `REF013`, accepted before; the walk of the expression can't tell an argument from a lambda's live read (`design/reviews/repros/exclusive-unknown-functions/review-1/call-result-names-changed.fa` line 21, `design/reviews/repros/exclusive-unknown-functions/review-1/let-module-argument.fa` line 22).
+- [Align awaited statement completion on JavaScript](tasks/Align%20awaited%20statement%20completion%20on%20JavaScript.md)
+- [Destroy detached method field receivers on JavaScript](tasks/Destroy%20detached%20method%20field%20receivers%20on%20JavaScript.md)
+- [Release imported async function arguments on time](tasks/Release%20imported%20async%20function%20arguments%20on%20time.md)
+- [Unwind thrown detached arguments in evaluation order](tasks/Unwind%20thrown%20detached%20arguments%20in%20evaluation%20order.md)
+- [Release earlier detached arguments on control flow exits](tasks/Release%20earlier%20detached%20arguments%20on%20control%20flow%20exits.md)
+- [Drop generic union members on JavaScript](tasks/Drop%20generic%20union%20members%20on%20JavaScript.md)
+- [Convert generic task arguments on native](tasks/Convert%20generic%20task%20arguments%20on%20native.md)
+- [Align temporary holder destruction across await](tasks/Align%20temporary%20holder%20destruction%20across%20await.md)
+- [Release temporary resources after argument conversion](tasks/Release%20temporary%20resources%20after%20argument%20conversion.md)
+- [Release sibling resources of temporary call arguments](tasks/Release%20sibling%20resources%20of%20temporary%20call%20arguments.md)
+- [Resolve default object field names in FN020](tasks/Resolve%20default%20object%20field%20names%20in%20FN020.md)
+- [Separate factory inputs from captured module values](tasks/Separate%20factory%20inputs%20from%20captured%20module%20values.md)
 
 ### Writable views and variadics
 
-- **Keep nested union boxes alive across suspension.** A native call can borrow a projected union field inside a record synchronously. A started or suspending call, or a call returning a possible task borrower, can outlive that temporary. Native lowering refuses this case until task records can hold nested boxes. Store the converted record in a binding first and give that binding to the call. See `design/reviews/repros/beta-unions/async-awaited.fa`, `design/reviews/repros/beta-unions/async-nested.fa`, `design/reviews/repros/beta-unions/async-nested-read.fa` and `design/reviews/repros/beta-unions/returned-function.fa`.
-- **Convert recursive resource fields in wider unions.** `design/reviews/repros/safety3-records/union-edge.foreign.fa` is refused with `MEM003`. Narrow the recursive member and preserve its tag even alongside an integer. Bun used to omit drop 4 and native ran it late. The transfer should drop 2 and 4 and the program should print `1 true`.
-- **Test a recursive member of a wider union on native.** Even without a conversion, `design/reviews/repros/safety3-records/union-test.foreign.fa` prints `1 false` on native and the expected `1 true` on Bun. Match the recursive member's tag when testing the record type.
-- **Borrow a recursive resource through a narrower record on native.** A stored conversion transfers the selected fields. A borrowed view needs to retain each original resource and free only its temporary nodes. Native lowering refuses this case in `design/reviews/repros/safety3-records/borrow.foreign.fa`.
-- **Agree on recursive destruction order.** In `design/reviews/repros/safety3-records/order.foreign.fa`, Bun drops the innermost child first (5, 6, 3, 4), native follows the last edge iteratively (3, 4, 5, 6). Both drop the root fields last (1, 2). See [reverse field order](../documentation/advanced/concurrency.md#javascript).
-- **Lend conditional records with incompatible owner layouts.** When a borrowed conditional needs distinct resource owners that cannot form a distinguishable union, or a single object view of different owners, the analyzer reports `MEM003`. Call the function in each branch. See `design/reviews/repros/safety3-records/conditional-shapes.foreign.fa`.
-- **Combine a nested resource projection with a sibling move.** A narrower view of a resource borrows the containing record so its destructor sees all its fields. This also prevents transferring a separate unique sibling in the same conversion. `design/reviews/repros/safety3-records/mixed.foreign.fa` is refused with `MEM003`; project the data explicitly and transfer the sibling separately.
-
-
-- **Native compilation rejects a writable object view of an error payload.** `change(item)` with a `Failure.Missing` argument and an `Item` parameter that changes its `value` field prints `99` on Bun. Native lowering reports that changing a value through a parameter of a wider type is unsupported. See `design/reviews/repros/alpha-types/structural-change.fa`.
-
-- **A value holding a function that the callee never runs is unknown code (false refusals; unknown-code-is-everything, 2026-12-10).**
-  A call that changes a place not proved local is refused when the callee names, or is given, a value whose type holds a function, even if it never calls it: `counter.increment()` on a module-level `Counter` with a `format` field (`me-1.fa`, rewritten into a `main`), `setHandler(button, …)` (`fp-3.fa:10`), `register(callbacks)` (`design/reviews/repros/links-1a-2/closure-store-param.fa`), a function reading only the data of a `let` record holding a function (`function-value-uses-changed-accepted.fa`, rewritten). Narrowing to the values a body calls needs a mark in the set (the flag weighed by the architect): measure how often it bites first.
-- **A `mutable` declared in a module-level loop or block is module-level for `proved_local` (unknown-code-is-everything, 2026-12-10).** `is_module_level` looks for a function scope only, so the fix "change a copy, then assign it back" works only inside a function (`unknown-code-changed-accepted.fa`); a block's value can't be named by a function declared outside it.
-- **At compile time, a result borrowed from a variadic `mutates` parameter itself stops the evaluation.**
-  `firstOf = (...values: Counter): Counter in values throws IndexError mutates values`, which bumps each item and returns `try values[0]`, then `let chosen = try firstOf(first)`: Bun and native print `2 2`. The static stops with `META005` ("`none` can't be indexed"): `chosen` designates the caller's temporary array, which the write-back empties (`changed_items`, `comptime/lower.rs`). On the base it gave `2 1` silently. An exact fix needs the array's items to designate their places; at least the message should say what is unsupported. `design/reviews/repros/variadic-mutates-leftovers/review-2/result-in-values.fa`. The form that fixes it (cleanup audit 2026-12-10c, question 1, confirmed by the audits of 2026-12-11): the write-back done by the machine where the callee's frame is popped (an `Arg` whose items are evaluated as places), which removes `changed_items` and `written_back` of `comptime/lower.rs` (about +60 −100, read from the machine's code, not written): take it with this entry, with a net negative limit. Not items borrowed in the array: a `Reference` is never an owned value (`interpreter/src/references.rs`), and every reader of an array's items would have to follow it.
-- **Check a writable field at function conversion.**
-  A wider parameter permits an incompatible write to `inner` through an adapter. Report `STR004` at conversion as for the direct call. Both Bun and native still print `changed big 0` for `design/reviews/repros/native-value-conversions/review-1/nested-change.fa`. Compare `design/reviews/repros/native-value-conversions/review-1/nested-value-call.fa`.
-- **Spreads into variadic parameters.**
-  An array of wider objects: Bun stops in `copy$Lists`, native refuses the conversion (`design/reviews/repros/variadic-items-only/review-1/spread-wide.fa`). A generic callee with a variadic `Array<Item>` parameter is refused natively (`design/reviews/repros/variadic-items-only/review-1/generic-callee.fa`). A started call that changes spread items needs an existing `Array` with the same item layout. Extending this to other storage, including `GrowingArray`, requires writing back to the original elements.
+- [Keep nested union boxes alive across suspension](tasks/Keep%20nested%20union%20boxes%20alive%20across%20suspension.md)
+- [Convert recursive resource fields in wider unions](tasks/Convert%20recursive%20resource%20fields%20in%20wider%20unions.md)
+- [Test recursive members of wider native unions](tasks/Test%20recursive%20members%20of%20wider%20native%20unions.md)
+- [Borrow recursive resources through narrower native records](tasks/Borrow%20recursive%20resources%20through%20narrower%20native%20records.md)
+- [Agree on recursive destruction order](tasks/Agree%20on%20recursive%20destruction%20order.md)
+- [Lend conditional records with different owner layouts](tasks/Lend%20conditional%20records%20with%20different%20owner%20layouts.md)
+- [Combine nested resource projection with sibling moves](tasks/Combine%20nested%20resource%20projection%20with%20sibling%20moves.md)
+- [Lower writable native views of errors](tasks/Lower%20writable%20native%20views%20of%20errors.md)
+- [Exclude uncalled function fields from unknown effects](tasks/Exclude%20uncalled%20function%20fields%20from%20unknown%20effects.md)
+- [Scope mutable bindings inside module loops and blocks](tasks/Scope%20mutable%20bindings%20inside%20module%20loops%20and%20blocks.md)
+- [Borrow variadic results at compile time](tasks/Borrow%20variadic%20results%20at%20compile%20time.md)
+- [Check writable fields at function conversion](tasks/Check%20writable%20fields%20at%20function%20conversion.md)
+- [Convert variadic spread items consistently](tasks/Convert%20variadic%20spread%20items%20consistently.md)
 
 ### Calls, callbacks and generic lifetimes
 
-- **`copy` of a local union holding a task also reports a wrong `MEM002`.** `let held: Task<Integer> | Integer = start compute(6)`, `let other = copy held`: `MEM003` as it should, plus `MEM002` "`copy held` reaches `held` through a conditional or an optional chain", though `held` is a plain local. `design/reviews/repros/native-union-task/copy-union.fa`.
-- **On JavaScript, a value moved into an argument whose later argument throws is never dropped.**
-  `let task = start count(2, 100)` then `both(task, try fail(flag))` with `fail(true)` throwing: Bun and Node print `computed 2` after `failed`, native cancels the task. The read that moves a local clears its drop flag (`moving_read`, `generate/resources.rs`) when the argument is evaluated, before the call that takes it, so a throw in between leaves the value to nobody; the same for a resource. Direction: clear the flag at the call (the arguments evaluated into temporaries first), or drop the argument's temporary on a throw, as native's cleanup does. `design/reviews/repros/js-task-one-path-move/started.fa` (`failing`).
-- **On JavaScript, a local moved on every path has a drop flag it doesn't need (js-task-one-path-move, 2026-12-11).**
-  A resource or task local moved somewhere gets `name$owned` and a `try`/`finally` (`own_value`, `generate/resources.rs`), even when every path moves it (`let task = start count(1)` then `await keep(task)`); before js-task-one-path-move a task local had none. Small cost (a boolean, a `try` in a function that is already async). Telling every path apart needs a flow fact "moved on every path" the analyzer doesn't publish; both backends could read it. `design/reviews/repros/js-task-one-path-move/every-path.fa`.
-- **A lambda whose parameter's written type infers a generic callee's type argument owns it, and is refused (a sound false refusal; generic-instance-borrows, 2026-12-11).**
-  `retain((_task: Task<Integer>) => 7)` with `retain = <Item>(callback: (item: Item) => Integer)`: the lambda is checked against `(item: Item) => Integer` (its parameter owns its `Task`), then compared with the instance, whose parameter borrows: `E-TYPE-1` with a hint asking for the lambda it is. Writing the type argument runs (`retain<Task<Integer>>((_task) => 7)`). Making the lambda borrow where the expected parameter's type is a type parameter would accept it; doing so for every expected type also accepted `run((_value: Task<Integer> | Resource) => …)` for a `(value: Resource) => Void`, which native destroys twice (refused on the base).
-- **An alias whose expansion holds a function type below its top level marks its parameters borrowed (a sound false refusal; review 2 of generic-instance-borrows, 2026-12-11).**
-  `type Callbacks<Item> = Array<(value: Item) => Void>` or `type Maybe<Item> = ((value: Item) => Void)?`, applied as `Callbacks<Task<Integer> | Resource>` and given an owning function: `E-TYPE-1` (accepted on the base); `Array<Callback<…>>` with `Callback<Item>` an alias of a function type is accepted. `Bindings::alias` is set only where the alias's type is a function type (`check/generics.rs`); widening it to every alias without methods must keep marking a nominal instance whose methods lend. `design/reviews/repros/generic-instance-borrows/alias-variants.foreign.fa`.
-- **A function a call runs calling a local function that reads only a field next to the one an argument took, or reads the taken value only in a default its own call gives, is refused (a sound false refusal; js-destroy-replaced, 2026-12-06, kept by call-argument-captures).**
-  `function read = (): Integer => box.other` then `values.reduce((accumulator, item) => Resource { value = read() + accumulator.value + item }, box.resource)`, or `run(() => read(), holder.pair)` with `read` reading `holder.other`: `MEM002`, because `refuse_reads_after_taking` (`check/moves.rs`) knows what a called local function captures (`called_captures`: `box`), not which fields it reads nor where (the same for `function helper = (): Integer => pair.resource.value`, `function take = (given: Pair, offset: Integer = helper()) => …` called `take(pair, 10)`, and `run(() => take(10), pair)` with `take`'s default reading `pair`: `design/reviews/repros/call-argument-captures/review-2/default-indirect-helper.foreign.fa`, `design/reviews/repros/call-argument-captures/review-2/default-nested-overridden.foreign.fa`). Following the called functions' bodies needs every function a capture is reached through: `called_captures` keeps only the outermost one per capture, so walking it alone would miss an intermediate reader. Programs: `design/reviews/repros/js-destroy-replaced/review-7/sibling-indirect.foreign.fa`, the `siblingThroughCall` function of `design/reviews/repros/call-argument-captures/engineer/forms.foreign.fa`.
-- **A JavaScript callback returning a wider record skips destruction of omitted resource fields.**
-  In `design/reviews/repros/safety5-reduce/omitted.foreign.fa`, a step returning `Pair` is used as a callback returning `Total`. Bun prints the correct total and destroys each accumulator once, but it never destroys the omitted siblings 101 and 102. Apply the result projection when adapting the callback, as native does.
-- **The reach of a copying local function is computed twice (comptime-closures-map, 2026-12-06).**
-  Compile time (`comptime/lower.rs`, a per-session cache in `comptime/mod.rs`) and the LLVM backend each work out which escaping local functions a function reaches, directly or through other local functions. Design rule 2: the analyzer should publish this fact once (with the closure-escape facts) and both engines read it; the alias case above belongs to the same fact.
-- **At compile time, a helper calling an alias of a copying local function reads its captures at the call.**
-  `mutable count = 10; function read = () => count; function alias = read; function helper = () => alias(); count = 20; helper() + alias()` gives `30` through `static result = @run()`, every runtime engine `20`. `reached_closures` (`comptime/lower.rs`) follows only declarations with their own `FnInfo`; native follows aliases (`aliased_function`, `lower/closures.rs`): follow them there too, keeping the original closure (`design/reviews/repros/comptime-closures-map/review-1/alias.fa`).
-- **Minor: `reach_component` copies the names it is given (`symbols.to_vec()`) instead of borrowing them** (closure-escape task 1c review, round 2).
-- **Closed forms: precision added back on demand (closure escape, task 1; decided by Fable, 2026-12-02).**
-  A closure borrows only in a direct position (`is_direct_use`), so these now copy and are checked where they are named: a local alias of a block-level function only called (`let callback = read; callback()` with a captured reference is `MEM004`), an `if` or `when` value, a parameter put in a local list or object and called there. Add each back as one closed form with its proof, when a program needs it.
-- **JavaScript prints a tuple inside a `CArray` as an array.** `[["y", [2]]]` on Bun, `[("y", [2])]` natively; inside an `Array` both print `[("x", [1])]`. Program: `design/reviews/repros/native-leftovers/review-2/tuple-printing.fa`.
-- **The summary of `FFI009` (`packages/analyzer/src/diagnostics/codes/advanced.rs`) lists `CArray` without its condition.** Since that task a `CArray` is a C type only when its items own no storage; the summary is in tooling-leftovers' area during wave K: add "of items owning no storage" after it lands.
+- [Avoid cascading errors when copying task unions](tasks/Avoid%20cascading%20errors%20when%20copying%20task%20unions.md)
+- [Release moved arguments when later evaluation throws](tasks/Release%20moved%20arguments%20when%20later%20evaluation%20throws.md)
+- [Simplify JavaScript drop flags for unconditional moves](tasks/Simplify%20JavaScript%20drop%20flags%20for%20unconditional%20moves.md)
+- [Infer borrows from typed lambda parameters](tasks/Infer%20borrows%20from%20typed%20lambda%20parameters.md)
+- [Expand nested function type aliases](tasks/Expand%20nested%20function%20type%20aliases.md)
+- [Refine local callback reads after argument moves](tasks/Refine%20local%20callback%20reads%20after%20argument%20moves.md)
+- [Destroy omitted fields in JavaScript callback results](tasks/Destroy%20omitted%20fields%20in%20JavaScript%20callback%20results.md)
+- [Compute copying local function reach once](tasks/Compute%20copying%20local%20function%20reach%20once.md)
+- [Evaluate copying local aliases at compile time](tasks/Evaluate%20copying%20local%20aliases%20at%20compile%20time.md)
+- [Avoid copying names in reach analysis](tasks/Avoid%20copying%20names%20in%20reach%20analysis.md)
+- [Prove direct uses of aliased closures](tasks/Prove%20direct%20uses%20of%20aliased%20closures.md)
+- [Print CArray tuples on JavaScript](tasks/Print%20CArray%20tuples%20on%20JavaScript.md)
+- [Correct the FFI009 diagnostic summary](tasks/Correct%20the%20FFI009%20diagnostic%20summary.md)
 
 ### Escaping functions and stored tasks
 
-- **JavaScript: a local type with a method in an exported function exports an undeclared name.** The generated module says `export { get as Holder$get, choose }` without declaring `get`, so `fa run` fails on base and head alike. Program: `design/reviews/repros/closure-escape-3/review-3/baseline/nested-type-module/main.fa`.
-- **Natively, a renamed local function over a `derived` value is refused (closure escape, found by the landing review, 2026-12-02; the lead's decision).**
-  `function read = (): Integer => double; function alias = read; console.log(alias())` in a function: `function alias = read` is not a direct use, so `read` copies (closed forms), and a copying function can't keep a `derived` value natively (the item "a function value that outlives its function cannot keep a `derived` value" above). `main` accepted it and printed `20`. JavaScript reads the derived value live (`count = 15` after the rename prints `30 30`), so a native snapshot of its value would be wrong. Options: own the observer in the copied environment (the item above), or add back the closed form "a local alias only called" (precision on demand). Programs: `design/reviews/repros/closure-escape-landing/review-1/derived-rename.fa`, `design/reviews/repros/closure-escape-landing/derived-rename-live.fa`.
-- **`CONC018` refuses a closure that copies, given to a function returning a task (on `main` since E3l; found by the landing of closure escape, 2026-12-02).**
-  `function startRead = (read: Callback): Task<Integer> => start later(read)`, then `startRead(() => value + 1)`: "this task borrows `() => value + 1`, a temporary value destroyed at the end of the statement". But `read` is kept (a started call keeps what it is given), so the lambda copies its captures and the task borrows nothing. The task-borrow check should skip a closure argument the escape fact says copies. Program: `design/reviews/repros/closure-escape-landing/conc018-copying-lambda.fa`.
-- **A closure returned as a `when` arm's value loses its pattern capture (pre-existing; found by the review of `mem004-record-fields`, 2026-12-06).**
-  `when holder is { Box as { name } => () => name }` returned from a function, `name` a `String` field binding of a local (also a `String` or record union payload, and a field pattern of an `Array` element, where `owner_place` already finds the owner): `fa check` accepts, Bun prints, native refuses (`a function reading a local of the function around it (a closure) is not supported by the native backend yet`). Expected `MEM004` at the escaping closure, as when the arm stores the lambda (`readers.push`). Programs: `design/reviews/repros/mem004-record-fields/review-1/when-field.fa`, `design/reviews/repros/mem004-record-fields/review-1/when-string.fa`, `design/reviews/repros/mem004-record-fields/review-1/when-union.fa`, `design/reviews/repros/mem004-record-fields/review-1/when-collection-control.fa`. Fix: keep each arm result's closure captures and reference origins through the join (`check/patterns.rs`).
-- **Closure origins that may no longer decide (closure escape, task 3, 2026-12-02).**
-  With the completions deleted, the closure origins of `record_value_origins`, `may_carry_closure` (`holds_move_only` with `Holds::Closure`) and task 18's propagation of a parameter through locals may only time `MEM004` and `REF023` for closures that copy already. Remove them one mechanism per commit, each checked by the error counts per code and by the verdicts of the review programs through a single walk (the `build` example) as well as `fa check`: task 3 showed that `fa`'s second walk can hide a missing flow.
-- **A detached task capturing a unique value: `CONC017` or `MEM003`? (the architect's follow-up of task 44, 2026-12-02).** `concurrency.md:165` says `MEM003`, the analyzer reports `CONC017`: keep one code and correct the other (the lead's call).
-- **Natively, a function value that outlives its function cannot keep a `derived` value of that function (task 40, 2026-12-02).**
-  Its observer is scope-owned since native-scope-frees-reactive; an escaping environment must keep both the observer and the storage it reads alive. A function value that escapes (`function make = (): Reader => { state name = "hello"; derived text = "{name}!"; () => text }`) is refused by the LLVM backend ("a function value that keeps a `derived` value of a function is not supported by the native backend yet"); Bun prints `hello!`. The same for a detached `start do` reading one ("a detached task that reads a `derived` value of its function"). Borrowed callbacks and local functions read it (`derived-arguments.fa`). The fix is an observer whose environment holds copies or is kept by the function value.
-- **A generic type's `destroy` never runs, on any engine.**
-  In a foreign file, `type Holder<T> = { value: T, function destroy = (self) => console.log("drop {self.value}") }`, then `Holder<Integer> { value = 1 }` and `Holder<String> { value = "x" }` in a function: Bun and native print no `drop` line; without the type parameter both print `drop 2`, `drop 1`. Either refuse `destroy` in a generic type or make its instances resources (`TypeStore::is_resource`), then find the instance's `destroy` natively (`destroy_function`, `lower/foreign.rs`, looks the method up by its source node). Programs: the lead's `design/reviews/repros/generic-instance-lookups/generic-destroy.foreign.fa` and `design/reviews/repros/generic-instance-lookups/plain-destroy.foreign.fa`.
-- **Natively, a local alias of a local function given as a callback is refused.**
-  `function score = (item: Integer): Integer => item * factor; function other = score; [2, 4].map(other)` stops with "this function value is not supported by the native backend yet" at `other` (`function_value`, `lower/closures.rs`); Bun prints `18`; `map(score)` runs. Programs: `design/reviews/repros/wasm-generic-indirect/review-1/alias-plain.fa`, `design/reviews/repros/wasm-generic-indirect/review-1/alias-generic.fa`.
-- **A task started through a closure owning its environment deep-copies every capture (the cost of native-started-value-arguments, 2026-12-09; the orchestrator's question).**
-  Natively, `started_copy` in `bind_captures` (`lower/closures.rs`) copies each capture under `MODE_STARTED`, so that a task outliving its closure (`launch(make("…"))` returning `start callback(4)`) reads its own: correct, but a closure that outlives its tasks pays the size of its captures per task (`design/reviews/repros/native-started-value-arguments/review-1/cost.fa`: 6.34 s and 1.5 GB instead of 0.09 s). The analyzer refuses the `start do { await callback(5) }` twin with `CONC018` (`design/reviews/repros/native-started-value-arguments/review-1/start-do.fa`) but accepts `start callback(5)`: refusing it the same way (`check/tasks.rs`) would let the line in `bind_captures` go; the adapter's copy (`begin_adapter_task`) stays, since the program can't name an adapter. Or a share instead of a copy: the project "shared immutable function environments" of §0.
-- **A temporary that is not a literal given to a `mutates` parameter is accepted, its change lost.** `grow(copy list)` and `grow(if flag { [1] } else { [2] })` (an object literal in an `if` too) pass `fa check`: `temporary_mutated` judges literals only (and a call's result is accepted by decision). Decide whether a `copy` and a conditional of temporaries are `EF012`.
-- **On every engine, a `watch` doesn't run again after a function value changes the `state` value it was given.**
-  `names 2` is never printed after `callback(names)` pushes (Bun and native alike; the direct call prints it). Programs: `design/reviews/repros/native-started-view/review-5/state-through-value-sync.fa`, `design/reviews/repros/native-started-view/review-5/value-flush-module.fa`, `design/reviews/repros/native-started-view/review-5/state-direct.fa` (the direct twin); the three are `REF013` on 2026-12-10 (a `state` value lent to a call that may wait or run a function value); with a `state` local the defect still shows, on Bun and natively: the direct call prints `names 2` after the turn, the call through the value never does (`design/reviews/repros/cleanup-2026-12-10c/state-through-value-local.fa`, cleanup audit 2026-12-10c).
-- **Natively, a split build of an asynchronous package can't export a generic function value's entry.**
-  `fa build --target=native` of a package whose entry is `async function register = (handler: <T>(value: T) => Integer): Integer => { let task = start do { handler("hi") }; (await task) + handler(2) }`, `function top = <U>(_other: U): Integer => 7`, `export async function = () => { console.log(await register(top)) }` fails with `LLVM error: the entry fa.value_entries is no function`; `fa run --target=native` (JIT and `FA_JIT=0`) prints `9`. In an asynchronous program `async_value_entry` (`lower/tasks.rs`) makes every table entry a `fa.value_entries` global, which `export_entry` (`lower/generic_values.rs`, `define_generic_entry_in_file`) expects to be a function. The same for a capturing local generic function given there (`generic-declaration-value-captures.fa` as a package).
-- **Natively, a package using a generic function value given where a generic function type of another class is expected is compiled as one module.**
-  `attemptBoth(never)` with `never = <U>(other: U): String` and `callback: <U>(other: U) => String throws Failure` (`packages/cli/tests/programs/generic-value-wider-errors.fa` as a package): `class_adapter_table` (`lower/generic_values.rs`) reports it unsupported when compiled per unit, so the build falls back to one module (`fa build --verbose` says so; the program runs right); per unit, the adapter's table would be recorded for the driver like the others (`record_generic_table`) and its entries defined in the producer's wave.
-- **Natively, a started block inside a local function calling that function is refused (minor, pre-existing; same review).**
-  `async function down` capturing `text`, `start do { await down(depth - 1) }` inside it: Bun `321rr`; native: "a function reading a local of the function around it (a closure) is not supported by the native backend yet" (`named_local_functions` leaves out the function around the block). `review-1/started-recursive.fa`.
+- [Keep local type methods out of JavaScript exports](tasks/Keep%20local%20type%20methods%20out%20of%20JavaScript%20exports.md)
+- [Lower renamed native functions over derived values](tasks/Lower%20renamed%20native%20functions%20over%20derived%20values.md)
+- [Accept copied closure arguments in CONC018](tasks/Accept%20copied%20closure%20arguments%20in%20CONC018.md)
+- [Preserve pattern captures in returned closures](tasks/Preserve%20pattern%20captures%20in%20returned%20closures.md)
+- [Review closure origins after escape analysis](tasks/Review%20closure%20origins%20after%20escape%20analysis.md)
+- [Choose diagnostics for detached unique captures](tasks/Choose%20diagnostics%20for%20detached%20unique%20captures.md)
+- [Support escaping native function environments](tasks/Support%20escaping%20native%20function%20environments.md)
+- [Run generic resource finalizers once per instance](tasks/Run%20generic%20resource%20finalizers%20once%20per%20instance.md) · O14
+- [Lower aliased local callbacks on native](tasks/Lower%20aliased%20local%20callbacks%20on%20native.md)
+- [Reduce deep copies in started closure environments](tasks/Reduce%20deep%20copies%20in%20started%20closure%20environments.md)
+- [Check computed temporaries passed to mutating parameters](tasks/Check%20computed%20temporaries%20passed%20to%20mutating%20parameters.md)
+- [Notify state changes through function values](tasks/Notify%20state%20changes%20through%20function%20values.md)
+- [Export generic function entries in split async builds](tasks/Export%20generic%20function%20entries%20in%20split%20async%20builds.md)
+- [Split native builds with generic function coercions](tasks/Split%20native%20builds%20with%20generic%20function%20coercions.md)
+- [Lower recursive started blocks in native local functions](tasks/Lower%20recursive%20started%20blocks%20in%20native%20local%20functions.md)
 
 ### References held across operations
 
-- **A field of a set element written through a reference parameter.**
-  `function inSet = (values: Set<Item>, item: Item in values) mutates values => { item.count = 5 }` is accepted, where `for item in values { item.count = 5 }` is `E-DECL-3` ("an element of a set: it can't be modified"): the element's hash changes under the set. `report_readonly_element` asks `readonly_place` of the parameter's owner place, which does not see the set. Program: `design/reviews/repros/captured-reference-parameter/set-element-parameter-write.fa`.
-- **An immediately invoked lambda reports one captured-copy write twice (minor, E11 review round 6, 2026-12-03).**
-  `(() mutates values[..] => { final += 1 })()` inside an escaping closure, `final` made from a captured reference: `REF021` at the write and again at the call, since `replay_reference_writes` runs where the lambda is created and again in `apply_closure_effects` at its call; the program is refused either way. Replay at a call only for a local function (not a lambda, already replayed where it was created). Program: `design/reviews/repros/captured-reference-writes/review-6/lambda-negative.fa`.
-- **`find` through a local naming a `map` chain is refused (`MEM002`, a sound false refusal; pre-existing, found by native-find-map-drop, 2026-12-09).**
-  `let made = rows.values().map((number) => Resource { value = number })` then `let found = made.find(…)`: "can't be moved out of `rows`", though the found value is one `map` made (written as one chain, it is accepted, and `made.toArray()` is too): `places_of` gives the call through the local the places of the iterator's source. Exempt the values `made_by_map` finds before `taken_root` reports the take. Program: `design/reviews/repros/native-find-map-drop/engineer/find-through-local.foreign.fa` (expected `drop 1`, `found 2`, `drop 11`, `direct 12`, `drop 12`, `drop 2`).
-- **Module-level reactive values across files and tests.**
-  In `design/reviews/repros/native-element-subscription-stop/review-1/`: a package whose test file has its own top-level `state` and held `watch` (`package-module`): Bun `ReferenceError: top is not defined` (the `state` is a `let` of one `$init` function read from another), native creates the library module's held blocks twice; the split build refuses a module value holding a `watch` and compiles as one module (`lower/units.rs:1505`, the `Dispose` entry left by `fa.init.*`); `package-held`, a `state` in a namespace, is `REA005` (every namespace since reactive-refusals, 2026-12-10); on Bun, `fa test` lets a module's `watch` blocks made for one test run in the next (`test-module-held`, an extra `other 1`; native forks per test); `let optional: Subscription? = watch { … }` is refused natively as unsupported, Bun runs it.
-- **A local function reading an iterator of the code around it uses it at each call.**
-  `let chain = numbers.values().map(…)`, `function all = () => chain.toArray()`, then `all()` twice: Bun prints `[10, 20, 30]` then `[]`, native refuses the local as unsupported. An iterator is used once ([iterator consumption](decisions.md#iterator-chains-are-single-use)), but the read in the closure doesn't consume the outer local (`check_consumed_read` skips an outer value): refuse the second call (the closure's captured iterators consumed at each call, as `refuse_reads_after_taking` does for taken values), or refuse the capture. Program: `design/reviews/repros/iterator-chains-agree/closure-reads-iterator.fa`. The rule misses three other paths, each accepted, spent on Bun and refused as unsupported natively (so no engine prints another result): a local of type `Iterator?` narrowed and read twice (`is_iterator_local` asks for `Iterator` only), an iterator in a field or a tuple item read twice, and a read before a call of a local function that reads it (`design/reviews/repros/iterator-chains-agree/review-1/optional-iterator.fa`, `design/reviews/repros/iterator-chains-agree/review-1/field-iterator.fa`, `design/reviews/repros/iterator-chains-agree/review-1/closure-after-read.fa`). And `typed.map<String>(…)` refused with `GN007` also gets a second, misleading `MEM002` (`review-1/read-once.fa:71`): the angle path of `generic_function_application` still walks the callee before `check_runtime_call` walks it again.
-- **A call in an unevaluated `Type<…>` operand still writes the escaping closure's copy (`REF021`, a false refusal; found at the merge of main into E11, 2026-12-03).**
-  `let other: Type<bump()> = 3` in an escaping closure, `bump` a local function writing a captured `mutable` local or a captured reference: `REF021` at `bump()`, though nothing in the operand runs. Main refuses the `mutable` local alike: `apply_closure_effects` and `replay_reference_writes` don't read `BodyCx::unevaluated`, which only `note_cancelled` reads. Skip a closure's effects and replayed writes under `unevaluated`, as its cancels are. Programs: `design/reviews/repros/captured-reference-writes/merge/unevaluated.fa`, `design/reviews/repros/captured-reference-writes/merge/unevaluated-mutable.fa`.
-- **A call of an escaping local function checks the reference it copied (a false refusal, on the trunk; found by E11, 2026-12-02).**
-  `use r = original; function captured = () => r; let holder = { callback = captured }; act(owner.items); () => holder.callback()` over a `GrowingMap<String, Integer>` (`act` deletes the element) is `REF001` ("this call runs `captured`, which reads `r`"), though `captured` escapes, so it copied `r` where it is declared on every engine and its calls read the copy. `check_captured_references` would skip a reference the function copies (`!captures_reference`) once the function is known to escape, which may be decided after the call is checked. The generated reference matrix keeps expecting `REF001`/`REF002` there (`reference_matrix.rs`, `Row::rejected`); lift it with the fix.
-- **JavaScript: an escaping function carries the bodies of the local functions it calls (js-escaping-copies review 1, 2026-12-10).**
-  Each escaping function declares again, at the top of its body, the non-escaping local functions it calls that read its copies (`function_parts`), so a chain of local functions each creating escaping lambdas that call the previous one generates the callee's body once per lambda: ×n per level for n lambdas (`design/reviews/repros/js-escaping-copies/review-1/chain-8.fa`: 64 693 B, the base 1 942 B; `design/reviews/repros/js-escaping-copies/review-1/single-10.fa` 4 775 B, quadratic). The walk no longer descends into an escaping function nested in what it walks (it was exponential). The rest goes away with per-call copies (the copies passed to the function, as the native frame lends them; rejected for now by Fable, [recursive detached blocks](archive/decisions-2026-12-13.md#a-detached-block-calling-the-function-around-it-in-javascript-declared-again-once-architect-wave-l-2026-12-10-decided-by-fable)). The same growth, pre-existing since js-start-captures, goes through nested detached blocks: the walk still descends into a `start do` block nested in what it walks, though that block copies for itself and declares again what it calls (`design/reviews/repros/js-escaping-copies/review-2/blocks-8.fa`: 413 825 B, identical on the base); the fix is the same rule for a detached block (`StartInfo::block`) in the same condition of `Analysis::functions_reading`. The redeclaration also happens for a capture that is aliased but can't change (a loop variable's per-iteration copy: `captured-local-function-calls.fa`); harmless. Since js-recursive-starter, a block nested in the function around it declares that function again, whose text holds every block: the output is quadratic in the nesting of such blocks (`design/reviews/repros/js-recursive-starter/review-1/nest-8.fa`: 4 801 bytes on the base, 27 736 on the branch for eight), correct; per-call copies would remove it.
-- **JavaScript: a local function declared in an integer instance computes as `Float`.**
-  `function quadruple = <Value: Integer | Float>(value: Value): Value => { function four = (): Value => value * 4; four() }`, `quadruple(4_503_599_627_370_496)` prints `18014398509481984` on Bun, where an integer instance stops with the overflow `(±(2^53 − 1) on JavaScript)` (`design/reviews/repros/js-escaping-copies/review-1/variant-inside.fa`): `function_declaration` sets `numeric_bindings` to the declared function's own variant (`functions.rs`, `self.numeric_bindings = numeric…`), dropping the enclosing instance's. Start from the enclosing bindings and extend them with the variant's (js-escaping-copies restored them after the declaration, not inside it).
-- **Does a write through a `when … as` binding write its subject? (language question; task 45, 2026-12-02).**
-  Since task 45 a binding of a place designates it, as a `use` does, but a write through it keeps the trunk's refusal (`circle.radius = 3` is `E-DECL-4`): the write sites ask `writes_through` (`check/references.rs`), the predicate minus `when` bindings. If the answer is yes, `writes_through` is deleted and the engines write the subject (`references/when-binding-writes.fa` changes).
-- **A signature does not say what it assigns (held-references, 2026-11-26; [every place on the path](decisions.md#a-held-reference-protects-every-place-on-the-path)).**
-  `mutates team` is read as "may assign every field of `team`", so `team.members[tick(team)] = 7` is refused when `tick` only counts, unless it declares `mutates team.count`; and a map entry's field held while a callee that takes the map adds keys is refused (`joint/j20-map-field-param.fa`), where the same code in a local function is accepted (`f06`). An effect kind for assignments (or inferred paths kept precise in the signature) would let the in-place changes through. One hole left on purpose, to decide: an element assigned with an index that only may be the held one (`rows[at] = …` while `rows[0]` is held) is not refused, because the same comparison keeps the map whose other keys a later step adds accepted (`design/reviews/repros/held-references/path-assigned-holes.fa`).
-- **Natively, `==` and `!=` on an element a later operand deletes crash.**
-  `round2/equality-copy.fa`, `equality-object.fa` and `inequality-array.fa` end with `segmentation fault at 0x0` on `fa run --target=native` (Bun prints `true`, `true`, `false`). The analyzer now refuses the three (`REF013`); the native crash of the comparison itself is not explained: look for the same read in a program the analyzer accepts.
-- **A function value is not retained natively when it is evaluated (operands-held-by-default review, 2026-11-26).**
-  `apply(actions[0], replaceFirst(actions))`, where `replaceFirst` deletes the element, reads a freed closure natively with the leak check (segmentation fault at -O0, garbage at -O3; `design/reviews/repros/operands-held-by-default/closure-argument.fa`); the analyzer now refuses it (`REF013`). When the native lowering retains a closure read as an operand, a leak-check run at -O0 and -O3 lets `Function` join `is_loaded`.
-- **Natively, an optional element read by index is not loaded.**
-  `pair(values[0], churn(values))` with `values: Array<Integer?> = [7, none]` and `churn` deleting the element and reallocating prints `none 1` natively with the leak check at -O0 and -O3, `7 1` on Bun; `values.get(0)` prints `7` everywhere. The analyzer now holds every optional operand (accepted on the trunk); when the native index read of an optional loads its value, a leak-check run lets a union with `none` back into `is_loaded`, and `inline-array-variants.fa` can read its `get`s inline again.
-- **A `copy` is recognized by its syntax as a store (operands-held-by-default review, 2026-11-26).** `do { copy rows[0] }` as an earlier operand is still held (refused, as on the trunk): the fact "a fresh value designates nothing" should come from the origins of the evaluated value, not from the `View::Copy` of the operand.
-- **Composition and partial application have no row in the held-operand table (operands-held-by-default, 2026-11-26).** `f >> g` and `f(a, ?)` take function values and arguments evaluated before the function is built; `held_operands.rs` lists them in `WITHOUT_ROW`: decide whether their operands are stored or read, and add their rows.
-- **Operands a sanitizer run could let back in (operands-held-by-default, 2026-11-26).**
-  Two kinds of operand stay held for want of evidence that the native code reads live storage: a `String` read by an operator or an argument (`round2/concat-string.fa`, `equality-string.fa`: the same output on Bun and natively, but a freed string can still print right), and a whole variable a later operand replaces (`round2/equality-variable.fa`: `true` everywhere). With a sanitizer (or Valgrind) showing no read of freed memory natively, `String` joins `is_loaded` (option C of Fable's question 1, 2026-12-02: when the engines copy every ordinary value at a capture, `String` and flat records, `captures_reference` asks the ownership category instead of `is_loaded`; this also makes a `when … as` binding of a `String` a copy again: `when pending is { String as text => { pending = none; text } }`, refused since task 45, `references/when-binding-invalidated.fa`) and the replaced variable is a store; none of the census's refusals in the repository comes from either (three of the review's repros do). Measured by `mem004-record-fields` (2026-12-06): asking `ownership(ty) != Ordinary` alone in `captures_reference` drops 27 refusals in 19 tracked files (`MEM004` of pool-node and top-level captures: `review2-*-observe.fa`, `review2-transitive-closure-alias.fa`, `review-links-closure-*.fa`, `top-level-*-escape.fa`, the `design/reviews/repros/links-1a/` and `design/reviews/repros/links-1a-2/` programs; `CONC017` in `detached-task-reference-errors.fa` and `captured-reference-writes-errors.fa`): each needs the engines' copy proved (leak check, sanitizer) before it is let back in.
-- **`REF013` names the whole callee for a receiver of several members (held-references, 2026-11-25).** `table[0].cells.push(advance(table))` says `table[0].cells.push` is held: the receiver has no node of its own in a flattened member chain; the message wants `table[0].cells`.
+- [Protect set element fields through reference parameters](tasks/Protect%20set%20element%20fields%20through%20reference%20parameters.md)
+- [Deduplicate captured writes in immediate lambdas](tasks/Deduplicate%20captured%20writes%20in%20immediate%20lambdas.md)
+- [Allow find through named map chains](tasks/Allow%20find%20through%20named%20map%20chains.md)
+- [Initialize native held watches only once](tasks/Initialize%20native%20held%20watches%20only%20once.md)
+- [Allow module watches in split native builds](tasks/Allow%20module%20watches%20in%20split%20native%20builds.md)
+- [Review namespace state rejection](tasks/Review%20namespace%20state%20rejection.md)
+- [Isolate module watches between Bun tests](tasks/Isolate%20module%20watches%20between%20Bun%20tests.md)
+- [Support optional native subscriptions](tasks/Support%20optional%20native%20subscriptions.md)
+- [Enforce single use of captured iterators](tasks/Enforce%20single%20use%20of%20captured%20iterators.md)
+- [Ignore writes in unevaluated type operands](tasks/Ignore%20writes%20in%20unevaluated%20type%20operands.md)
+- [Stop rechecking copied references in escaping functions](tasks/Stop%20rechecking%20copied%20references%20in%20escaping%20functions.md)
+- [Emit local dependencies of escaping JavaScript functions](tasks/Emit%20local%20dependencies%20of%20escaping%20JavaScript%20functions.md)
+- [Specialize JavaScript local functions for integer instances](tasks/Specialize%20JavaScript%20local%20functions%20for%20integer%20instances.md)
+- [Decide write semantics for when bindings](tasks/Decide%20write%20semantics%20for%20when%20bindings.md)
+- [Describe assignment effects in signatures](tasks/Describe%20assignment%20effects%20in%20signatures.md)
+- [Retain native equality operands across deletion](tasks/Retain%20native%20equality%20operands%20across%20deletion.md)
+- [Retain native function operands across evaluation](tasks/Retain%20native%20function%20operands%20across%20evaluation.md)
+- [Load indexed optional elements on native](tasks/Load%20indexed%20optional%20elements%20on%20native.md)
+- [Classify copies by actual storage](tasks/Classify%20copies%20by%20actual%20storage.md)
+- [Cover composition and partial application in held operands](tasks/Cover%20composition%20and%20partial%20application%20in%20held%20operands.md)
+- [Recheck held operands with sanitizers](tasks/Recheck%20held%20operands%20with%20sanitizers.md)
+- [Pinpoint chained receivers in REF013](tasks/Pinpoint%20chained%20receivers%20in%20REF013.md)
 
 ### Moves, destruction and temporary values
 
-- **Transfer a known unique tuple position.** Both named and temporary tuples currently give `MEM002`. Before enabling the [specified move](../documentation/advanced/memory-management.md#partial-field-moves), make the tuple drop its remaining items once and let the destination own the selected one. See the [indexed ownership case](../packages/analyzer/tests/cases/references/temporary-index-unique.foreign.fa).
-
-- **Natively, a field can't be moved out of a narrowed optional local.**
-  `let narrowed = wrap(2)` (`Wrapper?`), `if narrowed is not none { all.push(narrowed.inner) }`: Bun runs it, native refuses it ("a resource moved out of this place is not supported by the native backend yet", `ownership.rs`, `give_up_place`), while the field of a local that is not optional moves. Program: `design/reviews/repros/native-narrowed-move/review-1/narrowed-field-move.foreign.fa`.
-- **Bun never destroys a local moved by a statement that then fails.** `return (given, try fail(number))` with `fail` throwing: native destroys `given` once on the error path, Bun never (a leak); the same for a local that is not optional. Program: `design/reviews/repros/native-narrowed-move/review-1/failed-statement-twin.foreign.fa`.
-- **On Bun, a destructured module-level value of a test file is not fresh for the next test.**
-  `mutable (left, right) = (announce("left"), announce("right"))` in a test file, the first test changes `left`: Bun doesn't initialize it again before the second test, which fails, against D33; native and wasm initialize it before each test. Program: `design/reviews/repros/native-crash-leftovers/review-1/test-file-values/` (`fatest.sh`).
-- **Preserve the owner of a borrowed optional lookup passed to a function.**
-  In [borrowed-argument.foreign.fa](reviews/repros/safety5-nested/borrowed-argument.foreign.fa), native prints `drop 10` before `end` and again when the array goes out of scope. Bun releases it once after `end`. The argument of `read` borrows the element.
-- **Lower a second lookup in an inline array on native.**
-  In [inline.foreign.fa](reviews/repros/safety5-nested/inline.foreign.fa), Bun prints `read 9` then `drop 9`. Native refuses the inner lookup of an `InlineArray`.
-- **A native optional lookup cannot call a method on a required child field.**
-  In `design/reviews/repros/safety5-optional/child.foreign.fa`, Bun runs `items.get(0)?.inside.bump()` and prints `result 1 3 3`. Native refuses the conversion from an optional object to an object. Preserve the required field's type inside the present branch.
-- **Temporaries JavaScript still destroys late, early or never (pre-existing; found by the review of js-temporary-fact, 2026-12-09, programs in `design/reviews/repros/js-temporary-fact/review-1/`).**
-  An expression body (a function or lambda `=> when give(n) is { … }`) has no guard frame: its `when` subjects are never destroyed (`expression-bodies.foreign.fa`; the fix is to generate an expression body under `guarded`). An `if`, `when` or `while` condition and a `catch`'s expression are regions natively, not on Bun (destroyed after the body, or for the last `while` round only: `conditions-and-returns.foreign.fa`, `catch-and-throw.foreign.fa`, `loops-and-exits.foreign.fa`; `region` of `generate/objects.rs` applies). Leaks on Bun: `makeBox(5).resource.describe()`, `when makeBox(6).resource is`, `(make(14), 1)[1]`, `let { count } = makeBox(11)`, a `Map`'s `map` result read through `.size` (`temporary_access` accepts `Array#length` and `Array#capacity` only; `design/reviews/repros/js-temporary-fact/review-2/map-forms.foreign.fa`) (`async-await`, `optional-field-moves`, `access-forms`, `conditions-and-returns`). `show(if flag { a } else { b })`, which natively destroyed the local read through the conditional twice, is refused since conditional-argument-value (`MEM003`: `conditional-locals.foreign.fa`); `console.log("if", if show(make(30)) > 0 { show(make(31)) } else { 0 })` is refused ("printing a value of type `Void`").
-- **A block's local returned as a conditional's result is a place the conditional chooses, refused where the conditional is used as a value (`MEM003`; since conditional-remaining-forms, 2026-12-11).**
-  `for resource in xs.values().map(make).toArray() catch _error => { let fallback = [Resource { value = 7 }]; fallback } { … }` was accepted, and Bun destroyed `fallback` before the loop read it, native also a second time, while JavaScript leaked the `toArray` arm's array (found by the review of js-iterator-drops, round 3, 2026-12-06); it is now refused as the same handler given as an argument already was (`let resources = … catch _error => { …; fallback }` then `for resource in resources` runs correctly on Bun and native). Accepting it would need the block's last read of its own local to be a move (then not a place for `refuse_unique_copies`), and the engines to destroy it once from there: `lower::copies::is_temporary` counts a conditional as a temporary only when each of its results is one. Programs (refused): `design/reviews/repros/js-iterator-drops/review-3/owned-local-result.foreign.fa`, `owned-local-fallback.foreign.fa`, `design/reviews/repros/js-temporary-fact/engineer/c9.foreign.fa`.
-- **JavaScript leaves the values a `map` made in an iterator given as an argument.**
-  `made_by_map` (`analyzer/src/lower/copies.rs`) reads a chain back from the syntax and through locals, like the native `iterator_plan`; a function's `Iterator<Resource>` parameter is not followed, so a `for` loop over it there destroys nothing (a leak, never a second destroy). Natively such an iterator is refused as unsupported.
-- **Bun never destroys a resource written in place as a spread's source.**
-  `let empty = { ...Handle { descriptor = 9 } }` prints `closed 9` natively and nothing on Bun: the temporary is not dropped by the JavaScript generator after its fields are spread (a named local is). Same family: the fresh resources of a `for` pattern's absent-field default are never destroyed on Bun (`design/reviews/repros/review-round-2/loop-fresh-default/`, refused since a3ebc577: `MEM003`, a default that always makes the value), and natively a loop pattern's optional default is not selected (`design/reviews/repros/review-round-2/loop-optional-default/`: native prints `0 0 7`, Bun `7 7 7`; refused since a3ebc577: `MEM003`, a default makes a copy).
-- **A spread into a variadic parameter of a data projection (follow-up of E3k).** `consume(...rows)` where `consume = (...items: { value: Integer })` and `rows` holds resources is refused: the spread judges the source's items, not the projection the parameter keeps (`review-round-2/variadic-projection/`). Decide whether a spread converts each item to the element type as `copy` does.
+- [Transfer known unique tuple positions](tasks/Transfer%20known%20unique%20tuple%20positions.md)
+- [Move fields out of narrowed optionals on native](tasks/Move%20fields%20out%20of%20narrowed%20optionals%20on%20native.md)
+- [Destroy moved locals after statement failure on Bun](tasks/Destroy%20moved%20locals%20after%20statement%20failure%20on%20Bun.md)
+- [Destroy destructured module values in Bun tests](tasks/Destroy%20destructured%20module%20values%20in%20Bun%20tests.md)
+- [Preserve borrowed optional lookup owners](tasks/Preserve%20borrowed%20optional%20lookup%20owners.md)
+- [Lower repeated inline array lookups on native](tasks/Lower%20repeated%20inline%20array%20lookups%20on%20native.md)
+- [Call methods after native optional lookups](tasks/Call%20methods%20after%20native%20optional%20lookups.md)
+- [Release temporary JavaScript expression values](tasks/Release%20temporary%20JavaScript%20expression%20values.md)
+- [Release JavaScript condition and catch temporaries](tasks/Release%20JavaScript%20condition%20and%20catch%20temporaries.md)
+- [Release resources after temporary access on Bun](tasks/Release%20resources%20after%20temporary%20access%20on%20Bun.md)
+- [Track ownership of conditional block results](tasks/Track%20ownership%20of%20conditional%20block%20results.md)
+- [Release mapped iterator values on JavaScript](tasks/Release%20mapped%20iterator%20values%20on%20JavaScript.md)
+- [Drop temporary spread resources on Bun](tasks/Drop%20temporary%20spread%20resources%20on%20Bun.md)
+- [Handle variadic spreads of data projections](tasks/Handle%20variadic%20spreads%20of%20data%20projections.md)
 
 ### Compiler costs and remaining ownership cases
 
-- **Memory of `fa check` on a large package (measured 2026-11-25, `analyzer-data-model.md`).** At 2,000 files with five workers the peak resident memory is 458 to 507 MB, above the note's 448 MiB ceiling and at the edge of the 512 MB rule for every tool. Attribute it first (the accounting the note calls A3: lists, live capacities, per worker), then cut.
-- **Review m3 refactoring.** Split the long `readonly_table`, `build_composition_body`, `lower_function_body`, `builtin_call` and `for_items` by responsibility, preserving their tested behavior. See the lead's `trunk-merge-review.md`.
-- **Stale comments on compressed links (found by `pending-implementation-notes`, 2026-12-06).**
-  `TreeArenas::compressed` and `compressed_any` (`packages/codegen-llvm/src/lower/trees.rs`) describe links as offsets from a runtime `fa_arena_base`, which doesn't exist: a link is the absolute address divided by 8 inside the band of `ARENA_SPACE_START`..`ARENA_SPACE_END` (`documentation/types/unions.md`, implementation section). The comment of `reserves_arena_space` (`src/runtime.rs`) says "with or without the C library", while `prepare_tree_arenas` allocates no region in a C library. Comment-only fix.
-
-- **E3l's size and CE1b's capture graph (lead, 2026-12-02).**
-  The task-borrow exits and the call fact landed at analyzer net +398 lines, above the estimate (`reports/task-borrows-escape.md`). A read-only simplification review (is there one scope-exit mechanism for references and task values? can the call fact share the kept-parameter worklist?) of E3l and CE1b's capture graph remains open; recheck against the intervening task-borrow changes before proposing a simplification.
-
-- **The receiver of a `?.` call is checked as if it may not run (minor, false refusal; found by the review of task-false-refusals, 2026-12-06).**
-  `stopAndFind(task)?.run(0)`, where `stopAndFind` only cancels its task: the receiver always runs, but `BodyCx::optional_arguments` is raised around the whole `check_runtime_call` (callee included), so the task isn't ended and the next write gets `REF013` (the base refuses it too). Raise it only around the arguments. Program: `design/reviews/repros/task-false-refusals/review-2b/optional-receiver.fa`.
-
-- False refusals (sound, lower priority): a call in an unevaluated `Type<…>` operand (`REF021`); an escaping local function re-checking the reference it copied; an immediately invoked lambda's write reported twice; `GN015` cascading with `FFI009`; a stopped subscription blocking a move (E3e); during a loop over a `derived` value, a write of a part of a root it reads that it doesn't read (`box.label` while it reads `box.items`, derived-loop-change compares roots; `design/reviews/repros/derived-loop-change/review-1/state-field-other.fa`); a callee that only reads a `derived` value counts as one that may pass the `state` values it reads to a function given (`lambda_argument_effects` over `module_values_used`): `fill((list) => { list.push("x") })`, with `fill` reading `long.length` and giving its own local, is `EFF001` "mutates `names`" (and `REF012`/`REF013` in a loop over `names`), as a callee naming a `mutable` value already is (ref013-reactive-values review 1; `design/reviews/repros/ref013-reactive-values/review-1/d01-derived-read-lambda-effects.fa`, `design/reviews/repros/ref013-reactive-values/review-1/d03-mutable-read-lambda-effects.fa`); the same for a local function that reads a local `state` (or `derived`) value, since reactive-aliasing-leftovers counts the local `state` values it captures: `fill((list) => { list.push("x") })` loses the known length of `names` (`REF001` for a `use first = names[0]` held, `REF012`/`REF013` in a loop over it; `design/reviews/repros/reactive-aliasing-leftovers/review-1/p08-local-effects.fa`, `design/reviews/repros/reactive-aliasing-leftovers/review-1/p01-local-capture-lambda-parameter.fa`); a local function that calls the function it is declared in counts that function's `state` values as captured although the call makes new ones (`again(() => { values.clear() })`, `REF013`; `design/reviews/repros/reactive-aliasing-leftovers/review-1/p06-outer-recursion.fa`); a top-level fact (or a reference) about a module-level value a `watch` block or a function names, across a loop of the top level, in a file with a `watch` block (any task of any file may flush there: `other_code_names` counts the blocks as starts; `design/reviews/repros/reactive-wait-flush/review-1/loop-facts-top-level.fa`, review 5b of reactive-wait-flush).
+- [Reduce checker memory on large packages](tasks/Reduce%20checker%20memory%20on%20large%20packages.md) · 42
+- [Refactor long compiler functions after review](tasks/Refactor%20long%20compiler%20functions%20after%20review.md)
+- [Refresh stale compressed link comments](tasks/Refresh%20stale%20compressed%20link%20comments.md)
+- [Review task borrow exits and closure capture graphs](tasks/Review%20task%20borrow%20exits%20and%20closure%20capture%20graphs.md)
+- [Always evaluate optional call receivers](tasks/Always%20evaluate%20optional%20call%20receivers.md)
+- [Suppress GN015 cascades with FFI009](tasks/Suppress%20GN015%20cascades%20with%20FFI009.md)
+- [Allow writes to unrelated fields during derived loops](tasks/Allow%20writes%20to%20unrelated%20fields%20during%20derived%20loops.md)
+- [Separate module reads from callback arguments](tasks/Separate%20module%20reads%20from%20callback%20arguments.md)
+- [Separate captured state reads from callback arguments](tasks/Separate%20captured%20state%20reads%20from%20callback%20arguments.md)
+- [Exclude fresh recursive state from local captures](tasks/Exclude%20fresh%20recursive%20state%20from%20local%20captures.md)
+- [Refine top-level facts across reactive loops](tasks/Refine%20top-level%20facts%20across%20reactive%20loops.md)
 
 ## 2. Language semantics
 
 ### Flow checks and effect paths
-- **Distinguish which callback receives a module-level `let`.** The call summary pools the values lent to all callbacks. In `design/reviews/repros/safety3-callbacks/two-callbacks.fa` the first callback only reads `shared` and the second changes a fresh array. The checker conservatively refuses the second write with `EFF007`. Preserve the callback position through forwarding and imported calls.
 
-
-- **Keep the copied capture in scope for a conditional callback on JavaScript.** In `design/reviews/repros/safety1-effects/conditional-index.fa`, Bun raises `ReferenceError` on `values$copy` inside the selected lambda. Native prints `one` from the saved copy. Removing the redundant `catch` also prints `one` on Bun.
-
-- Reactivity gaps: one design, decided by Fable on 2026-12-09 ([original reactivity questions](archive/decisions-2026-12-13.md#the-reactivity-gaps-three-decisions-and-three-questions-architect-wave-k-2026-12-09); report and programs `fa-lead/reports/architect-reactivity-gaps.md`, `design/reviews/repros/architect-reactivity-gaps/`). Remaining flow checks: an `await` scans the module-level facts twice (`tasks.rs`, `forget_module_facts` then `forget_reactive_facts(FLUSHED)`, the same loop twice: one drop would do); R1 `ReactiveRoot::Reference` in the analyzer; R2 JavaScript and R3 native hidden sources; R4 references typed `in` a collection (`packages/cli/tests/packages/reactiveRelations` reads its pool elements with a `for` in each `watch` block since reactive-refusals refused a reference made outside the block; a `find` in the block is not tracked: its acceptance, the three blocks of that fixture written with `use bao = town.people.find(…)` inside them, printing the same lines; the original program, now refused, is `design/reviews/repros/reactive-refusals/reactiveRelations-r4-acceptance/`); R5 a call hands back the source of its returned reference; R6 cleanup.
-
-- **The narrowing to a union member doesn't infer a type parameter (pre-existing; found by the reviewer of `narrowed-optional-reference`, 2026-12-09).**
-  Inside `if holder.shape is Shape.Circle`, `clearTags(holder.shape)` with `<Item: Tagged>(item: Item)` is `GN010` (`Shape` doesn't satisfy `Tagged`), while the narrowing of an optional to its payload is used. A false refusal. Program: `design/reviews/repros/narrowed-optional-reference/review-4/h01-union-member-argument.fa`.
-- **An alias of a `.length` passes `fa check` but no backend compiles it (pre-existing on `98cadb5f`; found by the reviewer of `narrowed-optional-reference`, 2026-12-09).**
-  `use length = middle.items.length`, `middle.items.push(…)`, `console.log(length)`: accepted; Bun throws `ReferenceError: length is not defined`, native says "this place is not supported by the native backend yet". Lower the alias of a length as a read of the collection's length, or refuse it in `fa check`. The same below an optional narrowed by a test is a false `REF001` ("A direct write below an optional narrowed by a test…"). Programs: `design/reviews/repros/narrowed-optional-reference/review-5/j01-length-alias-twin.fa`, `design/reviews/repros/narrowed-optional-reference/review-5/j02-length-alias-narrowed.fa`.
-- **An effect path through a field of a parameter typed by a union member is `EFF008` (pre-existing; found by the reviewer of `narrowed-optional-reference`, 2026-12-09).**
-  `function grow = (item: Shape.Circle) mutates item.radius => { item.radius += 1 }`: "`item` has no field `radius`". The path lookup of the effects doesn't read a member's payload (what `field_type` of `check/references.rs` does for places). A false refusal. Program: `design/reviews/repros/narrowed-optional-reference/review-5/m01-member-field-effect.fa`.
-- **A direct write below an optional narrowed by a test invalidates a field alias that crosses no owning edge (pre-existing; found by the reviewer of `narrowed-optional-reference`, 2026-12-09).**
-  Inside `if holder.inner != none`, `use text = holder.inner.first.text` then `holder.inner.first = Lists { … }`: `REF001`, while the twin without the optional is accepted. `place_type` returns no type below an optional narrowed by a test (no payload step), so `mutation_invalidates` answers "invalidated". A false refusal. Program: `design/reviews/repros/narrowed-optional-reference/review-5/i01-direct-write-below-narrowed.fa`.
-- **A reference across a flush point, through another file's `watch` blocks (follow-up of `references-flush-watch`, 2026-12-09).**
-  A flush point invalidates what the effects of the file's own `watch` blocks reach (`finish_flushed_references`). A file holds no reference into another file's private value (`REF004`), so two doors remain: (a) an `export mutable` value, which another file's block may write: a conditional whose place is below one should always be reported; (b) the file's own export called by another file's block: the effects of that function on module-level values should join `watch_effects`. Not probed end to end: write the two packages first; if neither runs wrong, record why and close (`fa-lead/reports/architect-watch-write-sets.md`, "Follow-up 1").
-- **Native cannot lower a reference to a field reached through `?.`.**
-  `use a = holder.maybe?.value.other` passes checking. Native refuses this alias and Bun reads the new field after `holder.maybe?.set(…)`. The field stays valid under [the owning-edge rule](../documentation/advanced/reference-checking.md#mutations). The method mutates a `Box` and both field steps below it are inline. A reference to an array item, or the same field reference across replacement of the optional itself, gets `REF001` ([analyzer case](../packages/analyzer/tests/cases/references/optional-ownership.fa)). Program: `design/reviews/repros/effects-callee-mapping/review-1/a06-optional-chain-reference-run.fa`.
-- **Another file's method called through its type's name or as a value invalidates nothing.**
-  `Box.set(box, …)` is `REF001` in one file, nothing in two; `let setter = box.set` then `setter(…)` invalidates nothing in one file or two (see also the entry on a method read as a value). Bun `AN001`, native refuses. Programs: `design/reviews/repros/effects-callee-mapping/review-1/a03-one-file.fa`, `design/reviews/repros/effects-callee-mapping/review-1/a03-type-name-call/`, `design/reviews/repros/effects-callee-mapping/review-1/a04-method-value-one-file.fa`.
-- **`STR005` advises "make it generic" for a generic callee given a wider type argument (same review).** `add<Point?>(points, none)` on an `Array<Point>`: the refusal is right, the advice should name the call's type argument. Program: `design/reviews/repros/effects-callee-mapping/review-1/c07-widened-forms.fa` line 25.
-- **A borrowed lambda's change of its parameter is lost natively for a flat object (pre-existing; found by the reviewer of `references-flush-and-generic`, 2026-12-09).**
-  `function applyPlain = (cell: Cell<Point>, action: (value: Cell<Point>) => Void) => action(cell)`, then `applyPlain(direct, (value) => { value.value = Point { x = 9, y = 9 } })` and `direct.value.x`: Bun prints `9`, native `1` (generic or not; -O0 and -O3, no leak). Programs: `design/reviews/repros/references-flush-and-generic/review-1/q16-lambda-change-native.fa`, the last line of `design/reviews/repros/references-flush-and-generic/review-1/q15-valid-run.fa`.
-- **`EFF021` takes a function only named for a recursive call, with a wrong `EFF011` beside it.**
-  The recursion groups of `module_values_used` are the graph of names: `passes` holding `let _again = holder` (never calling it) is "recursive" for `EFF021`, and since the deferred call applies no effect, `holder`'s declared `mutates shared` gets `EFF011` (whose advice is wrong: once the function type declares the effects, `mutates shared` is needed). The base gave the exact `REF001`. Programs: `design/reviews/repros/module-values-final/review-1/permute.py` (scenario `named-only`), `design/reviews/repros/variadic-module-effects/review-1/in-progress-named.fa`.
-- **Two generic functions that call each other get `E-TYPE-1` at one call or the other depending on their order.** "an `Item` is not accepted where an `Item` is expected". Program: `design/reviews/repros/module-values-final/review-1/permute.py` (scenario `generic`).
-- **`module_values_used` walks a cycle again for each of its members (module-values-final, 2026-12-09).**
-  The mark of a function still analyzed is kept for the function asked about only, and each member's final set is built by its own walk: quadratic in the length of a cycle (the reviewer's `design/reviews/repros/module-values-final/review-3/generate-ring.py`: `ring 1000` 0.70 s against 0.46 on `integrate/o`, `ring 1500` 1.40 against 0.88; the shapes of `generate-large.py` are at or under the base). The reviewer's fix for the walk during the analysis: test the mark of every function the worklist pops, before its `Done` test.
-- **2000 functions analyzed on demand one from the other overflow the analysis thread's stack.** `generate-large.py parser 2000` (`design/reviews/repros/variadic-module-effects/review-2/generate-large.py`): "thread 'fa-analysis' has overflowed its stack", abort, on the base and the head.
-- **A built-in method read as a function value must carry what it owns (follow-up of A19, decided by Fable, 2026-12-11; pre-existing beside it).**
-  A built-in owns an argument it stores, returns or writes (`builtins::effects::owns_argument`, read from the call's record): the day `let add = items.push` runs on an engine (today `AN001` on JavaScript, not lowered natively), its function type must carry that fact, or the form must be refused for a parameter the built-in owns. Seen on the way: `let keep = kept.push; keep(first)` with a `let` resource is `EFF007` "`keep` mutates its argument" (the receiver's effect lands on the first argument, as the entry below says); with `mutable first` it is accepted (`design/reviews/repros/architect-argument-owner-builtins/method-value.foreign.fa`).
-- **A method read as a value keeps the positions of its effects with `self` (pre-existing on `3e82f7b9`; found by `function-type-effect-paths`, 2026-12-06).**
-  `let change = tool.change` with `function change = (self, first: Leaf, second: Leaf) mutates first.text`, then `change(a, b)`, is accepted although a `use kept = try a.text[0]` held across the call should be `REF001`: the type of the member (`bound_method_type`, `check/objects.rs`) drops the receiver from the parameters but keeps the effects' positions, which count `self`, so a call through the value reads `mutates first.text` as the second argument's. A method value fitted to a function type, and a method a structural type requires, are read without the receiver since this task (`effects::without_receiver`); the root fix is to give the bound type the positions without `self` and let a direct method call (which inserts the receiver as argument 0, `check/calls.rs`) read the declaration's. Program: `design/reviews/repros/function-type-effect-paths/method-value-receiver-position.fa`.
-
-- **`invalidates`, `requires` and paths from a module-level value or `self` in a function type (found by `function-type-effect-paths`, 2026-12-06).**
-  `type Drop = (items: Array<Item>) => Void invalidates items[..]` and `(…) => Void mutates registry` are `AN001`, so a function declaring them can't be stored in any function type (`adversarial/req-06.fa` is pending on `requires`). The page settles their meaning (effects of a function type have the grammar of a declaration): read them with `declared_effects` as the `mutates` paths are (`function_type_expr_in_scope`, `check/type_expr.rs`); the fit (`uncovered_effect`) already handles `invalidates`. Until then a stored lambda that writes a module-level value declares it on itself (`() mutates counter => …`, `stored-lambda-effects`).
+- [Track module arguments per callback](tasks/Track%20module%20arguments%20per%20callback.md)
+- [Scope copied conditional callback captures on JavaScript](tasks/Scope%20copied%20conditional%20callback%20captures%20on%20JavaScript.md)
+- [Drop module facts once per await](tasks/Drop%20module%20facts%20once%20per%20await.md)
+- [Represent reference roots in reactive analysis](tasks/Represent%20reference%20roots%20in%20reactive%20analysis.md) · R1
+- [Pass hidden reactive sources on JavaScript](tasks/Pass%20hidden%20reactive%20sources%20on%20JavaScript.md) · R2
+- [Pass hidden reactive sources on native](tasks/Pass%20hidden%20reactive%20sources%20on%20native.md) · R3
+- [Return reactive sources with borrowed results](tasks/Return%20reactive%20sources%20with%20borrowed%20results.md) · R5
+- [Clean up reactive reference sources](tasks/Clean%20up%20reactive%20reference%20sources.md) · R6
+- [Infer type arguments from narrowed union members](tasks/Infer%20type%20arguments%20from%20narrowed%20union%20members.md)
+- [Compile aliases of collection lengths](tasks/Compile%20aliases%20of%20collection%20lengths.md)
+- [Resolve effect paths through union member fields](tasks/Resolve%20effect%20paths%20through%20union%20member%20fields.md)
+- [Preserve field aliases below narrowed optionals](tasks/Preserve%20field%20aliases%20below%20narrowed%20optionals.md)
+- [Check cross-file watches at flush points](tasks/Check%20cross-file%20watches%20at%20flush%20points.md)
+- [Lower native references through optional chains](tasks/Lower%20native%20references%20through%20optional%20chains.md)
+- [Apply invalidation effects of imported methods](tasks/Apply%20invalidation%20effects%20of%20imported%20methods.md)
+- [Correct STR005 advice for generic callees](tasks/Correct%20STR005%20advice%20for%20generic%20callees.md)
+- [Preserve mutations of flat records in native borrowed lambdas](tasks/Preserve%20mutations%20of%20flat%20records%20in%20native%20borrowed%20lambdas.md)
+- [Distinguish recursive calls from function value uses in EFF021](tasks/Distinguish%20recursive%20calls%20from%20function%20value%20uses%20in%20EFF021.md)
+- [Check mutually recursive generics independently of order](tasks/Check%20mutually%20recursive%20generics%20independently%20of%20order.md)
+- [Reuse module value analysis across cycles](tasks/Reuse%20module%20value%20analysis%20across%20cycles.md)
+- [Avoid stack overflow in long analysis chains](tasks/Avoid%20stack%20overflow%20in%20long%20analysis%20chains.md)
+- [Carry ownership through built-in method values](tasks/Carry%20ownership%20through%20built-in%20method%20values.md)
+- [Remap receiver effects for method values](tasks/Remap%20receiver%20effects%20for%20method%20values.md)
+- [Support module and receiver paths in function types](tasks/Support%20module%20and%20receiver%20paths%20in%20function%20types.md)
 
 ### External text and bytes
 
-- Standard library pass: provide a way to obtain exact bytes from an existing `CString`, with an explicit length/terminator contract. Today only a separate C binding returning `Pointer<Byte>` and `toArray(count)` provides that route; `CString.toString()` decodes with replacement.
+- [Expose exact CString bytes](tasks/Expose%20exact%20CString%20bytes.md)
 
 ### Ownership, explicit copies, Set and with
 
-- **Moving a task from a fresh loop-local record is refused.**
-  In `design/reviews/repros/safety2-fields/move-next-iteration.fa`, `let task = holder.only` reports `MEM002` on its own move. Each iteration creates a new holder before taking the task.
-- **A wrapper passing a task through holds its borrows forever (false refusal, sound, on `main` too; found by task-borrows-call-outputs, 2026-12-09).**
-  `function withTimeout = (task: Task<Integer>): Task<Integer> => task` (or `=> start timed(task)`), then `let result = await withTimeout(start upload(values))` and `values.push(4)`: `REF013`. The call makes no borrow of its own (its parameter is a task, not a place), so `certain_tasks` of the call is empty and the `await` ends nothing; the given task stays pending until the function returns. The call's certain tasks should include those of a `Task` argument the callee returns. Program: `design/reviews/repros/task-borrows-call-outputs/wrapper.fa`.
-- **Tasks over temporaries awaited through a combinator in the statement (false refusal, sound; task-borrows-call-outputs, 2026-12-09).**
-  `await Task.all([start upload([1]), start upload([2])])` is `CONC018` on `main`, and since call-outputs `await Task.all([[1], [2]].map((row) => start upload(row)))` too (the callback's tasks borrow the temporary receiver): the `await` of a combinator doesn't excuse the temporaries of the tasks given to it, as `await start f(temporary)` does. Same for `items.values().map(transform).toArray()` in a generic function whose `transform` returns a type parameter (the temporary iterator; `review-2/b1-false-refusals.fa` line 11).
-- **`(await Task.all(tasks)).sum()` is `MEM002` (false refusal, on `main` too; found by task-borrows-call-outputs, 2026-12-09).** "`tasks` was moved on line 7" at its only use; `let pages = await Task.all(tasks)` then `pages.sum()` is accepted. Program: `design/reviews/repros/task-borrows-call-outputs/await-group-moved.fa`.
-- **A call that stores a task can hold a synchronous module write too long.**
-  In `design/reviews/repros/safety2-siblings/synchronous-write.fa`, `add` updates `total` itself and stores a task that never touches it. The analyzer applies all of the call's module writes to the stored task, so it refuses the following read with `REF013`. Distinguish changes the stored task can make from changes that finish during the call.
-- **A capture of a callback starting one task per item is `CONC018` (false refusal, sound; task-borrows-call-outputs review 1, 2026-12-09).**
-  `await Task.all(rows.map((row) => start send(row, options)))` with `options` a local: the lambda's task leaves it over a capture (`review-1/h1-false-refusals.fa` lines 16, 23). A lambda given directly to a call could lend its captures to the call's result, as `start_task_borrows` reads `called_closures`; until then, start the tasks in a loop. Likewise a generic helper whose result may be a task (`<Seed, Made>(seed, make) => { mutable current = seed; make(current) }`, line 58: `CONC018` on `current`) until the instantiation is known; and generic composition, `second(first(input))`, `change(change(value))` (`review-4/b1-composition.fa` lines 10, 11: the temporary, and the parameter given to the function value), which the loop-variable rule doesn't lift. Also refused since call-outputs, sound: a task given to a local function value, even awaited in the statement (`let consume = wait; await consume(start upload(local))`: the function value has no fact, so it keeps the task outside; `review-2/b1-false-refusals.fa` lines 42, 50). (Its line 31 and the generic loop helpers of `review-3/b1-generic-loops.fa` are accepted since task-borrows-module-effects: a `for` variable designates the tasks of its iterable.)
-- **A pattern or `catch` binding designates every placed pending task (false refusal, sound; task-borrows-every-holder review 1, 2026-12-09).**
-  Giving such a binding of a type that may carry a task to a declared function (`hold_given_tasks`) holds every placed pending task outside, so a write after their block is `REF013`. It should designate the tasks of its subject (none for a parameter), every pending task only when the subject is unknown, as a `for` variable does since task-borrows-module-effects (`design/reviews/repros/task-borrows-every-holder/review-1/f4-generic-item.fa` is accepted since then).
-- **A function of a cycle given or named as a value keeps the effects of its first walk (unsound, pre-existing; cycle-effects review 1, 2026-12-10; `check/expr.rs` `check_name`).**
-  The type of a name is memoized at its first walk, when a function of a recursion cycle that infers its effects has none yet; only a direct call reads the callee's current type (`apply_call_effects`). `let back = evenC` then `back(count)` in `oddC` is accepted without `EFF001`, and `apply(evenB, count)` with a parameter `(count: Integer) => Integer` stores a function that mutates `total` in a type that doesn't declare it (`E-TYPE-1` outside a cycle) (`design/reviews/repros/cycle-effects/review-1/f1-function-value.fa`). Reading the symbol's current type where a function's name is typed would cover calls and values.
-- **A declared effect is a false `EFF011` when the function calls a member of its cycle that finished with partial effects.**
-  `uncovered` is set only for a call into a function still walked; `f2` calling `f1`, walked earlier in the cycle and finished before the cycle's effects were known, reports its true `mutates m1` unused (`design/reviews/repros/cycle-effects/review-1/c1-stale-callee.fa`, `design/reviews/repros/cycle-effects/review-1/c2-random-seed-193.fa`; about 3% of the reviewer's random cycles, all refused on the base too). Never an unsound acceptance.
-- **Parameter effects rotated along a recursion need more walks than three (unsound, pre-existing; cycle-effects, 2026-12-10; `check/functions.rs`, `check_named_function`).**
-  A function called while its body is walked is walked again while the effects applied at those calls are not its own, at most three walks: an effect on a parameter that moves to another parameter at each call of a cycle (`rotate(b, c, d, a, …)`, or the same through three functions) needs one walk per position, so the functions walked last publish partial effects: `callsRotate` (`rotate` of four parameters) and `callsRotateB`, `callsRotateC` (a cycle of three functions) are accepted without `mutates c` / `mutates d` (`design/reviews/repros/cycle-effects/rotated-parameters.fa`; on the base, even the two-parameter `swap` is accepted). A path growing at each call (`walk(tree.children[0], …)`) never settles. The same for a chain of back edges (`f(i)` calls `f(i+1)` and `f(i-1)`, the effect entering at `f0`): each walk carries it one function further, so from the fourth function on, callers are accepted without `EFF001` (`design/reviews/repros/cycle-effects/review-2/a1-back-chain-4.fa`, `design/reviews/repros/cycle-effects/review-2/gen3.py`; the base refuses one caller). A bound on the walks above a constant is exponential on a cycle that branches over a growing path (`design/reviews/repros/cycle-effects/review-5/gen6.py`: tried and reverted by cycle-effects, review 5): this needs the widening first. Needs the walks to go on until the applied effects are the function's own, with a bound on the paths (a widening to the parameter past a depth).
-- **A factory's own synchronous write of a module value counts as its task's (false refusal, sound; task-borrows-module-effects, 2026-12-09).**
-  The task of a call's result changes every module value the call's effects change, the callee's own writes included: a factory writing `total` before it returns a task over nothing refuses a read of `total` while the task is pending. An exact published fact if a fixture needs it. At the top level, a callee's effect on a parameter writes a top-level local (`is_module_level`), which counts too. Pre-existing, with a direct `start` too: a read of a module value through a call (`read()` returning `total`) or from another file (`library.counting.total`) while a task modifies it is accepted (`design/reviews/repros/task-borrows-module-effects/sameread.fa`, `design/reviews/repros/task-borrows-module-effects/pkg/`). Also: a write of a module value a pending task modifies is reported twice (`total += 1`, `total = 5`: once at the name, once at the assignment; base too). The same over-approximation for a task a callee keeps in a module value (task-borrows-kept): the call's own write of `kept` counts as the kept task's, so `spawnKept()` twice, or a read of `kept` after it, is `REF013` (`design/reviews/repros/task-borrows-kept/twice.fa`), and so is such a call in a loop from its second round, a callee that only replaces the kept value (`kept = []`) called twice, and at the top level a method `mutates self` of a top-level value that may hold a task called twice (`design/reviews/repros/task-borrows-kept/review-1/c1-callees.fa` line 80, `design/reviews/repros/task-borrows-kept/review-1/c2-callees.fa` lines 74–75, `design/reviews/repros/task-borrows-kept/review-1/f1-top-level-parameters.fa` lines 19–21; the writes don't say whether a parameter's or the callee's own effect made them). A callee keeping a task through a callback given to a built-in (`[1, 2].map((_item) => spawnKept())`) leaves no task pending (`design/reviews/repros/task-borrows-kept/review-1/d1-callbacks.fa` line 26: only declared functions and function values are asked, so that `kept.push(start increment())` stays the direct form). A store's hint "declare what it uses where the task is stored" can't be followed through a guard or a channel; a guard storing into a mutex local of the function is judged as storing outside it (`task-every-holder-errors.fa` lines 161 and 171), since the mutex's copies aren't followed.
-- **A parameter's default naming an outer value shadowed by a later parameter.**
-  `let later = 7` then `function test = (value: Integer = later, later: Integer = 9): Integer => value`: `fa check` accepts (`find_name_use` sees the outer `later` at the declaration), the deferred check of the default resolves `later` to the later parameter, and Bun stops with `ReferenceError: Cannot access 'later' before initialization` (the JavaScript default sees the parameter). The analyzer could hide the later parameters while it checks the default (as the reverted `SymbolTable::hide` of `fcb0a94b`/`1a20aedc` did for a pattern's defaults), but the engines must then bind the outer value (JavaScript native defaults see the parameters). `check/functions.rs`, `fa-codegen-js`.
-- **E3l follow-ups (2026-12-02).**
-  A task returned by a function value (`Callee::Value` without a declaration of this file or of an interface: `let make = spawn; make(owner)`) carries no fact; nor does a value that holds a task without being one (`Holder { task }` returned or as a block's value: the checks filter on the `Task` type), nor a task over a local a local function captures (`do { let owner = …; function spawn = () => start measure(owner); spawn() }`).
+- [Move tasks out of fresh loop records](tasks/Move%20tasks%20out%20of%20fresh%20loop%20records.md)
+- [Release borrows of forwarded tasks](tasks/Release%20borrows%20of%20forwarded%20tasks.md)
+- [Allow immediate combinator awaits over temporaries](tasks/Allow%20immediate%20combinator%20awaits%20over%20temporaries.md)
+- [Allow sum on awaited Task.all results](tasks/Allow%20sum%20on%20awaited%20Task.all%20results.md)
+- [End synchronous module writes after task storage](tasks/End%20synchronous%20module%20writes%20after%20task%20storage.md)
+- [Accept per-item task callback captures](tasks/Accept%20per-item%20task%20callback%20captures.md)
+- [Narrow pending task origins for pattern and catch bindings](tasks/Narrow%20pending%20task%20origins%20for%20pattern%20and%20catch%20bindings.md)
+- [Refresh recursive function value effects](tasks/Refresh%20recursive%20function%20value%20effects.md)
+- [Validate declared effects after recursive inference](tasks/Validate%20declared%20effects%20after%20recursive%20inference.md)
+- [Propagate rotated parameter effects to convergence](tasks/Propagate%20rotated%20parameter%20effects%20to%20convergence.md)
+- [Separate factory writes from task effects](tasks/Separate%20factory%20writes%20from%20task%20effects.md)
+- [Resolve outer names in shadowed parameter defaults](tasks/Resolve%20outer%20names%20in%20shadowed%20parameter%20defaults.md)
+- [Track task facts through function values](tasks/Track%20task%20facts%20through%20function%20values.md) · E3l
+- [Track tasks inside returned holders](tasks/Track%20tasks%20inside%20returned%20holders.md) · E3l
+- [Track tasks borrowing captured locals](tasks/Track%20tasks%20borrowing%20captured%20locals.md) · E3l
+
+#### Explicit copy enforcement
 
 **Enforcement sequence.** Follow the [ownership plan](reviews/ownership-branch-verdict-2026-11-25.md#5-the-plan-i-recommend). Introduce `MEM004` as a hint for whole bindings and test overlapping CLI fixes (M8). Migrate fixtures (M9–M11), then make it an error (M12). Decide the next steps separately for borrowed sources (`invalidates <parameter>`), path liveness and partial moves, escaping captures, generic conditions and built-in constructions. Port individual changes from `refs/archive/feature/ownership`.
-- **Take a value that can't be copied through a conditional target or an optional chain (engines; nobody asked).**
-  E3i refuses `(if flag { holder } else { … }).tasks` and `holder?.tasks` (`MEM002`, naming the direct form) because no engine gives a place up there: `moved_reads` is read at a name and at a chain of fields of a name only (JS `moving_read`/`field_moved_out`, LLVM's `Name` lowering and `is_place`). Accepting them is engine work: give the place up in the branch that designates it.
-- **No Boolean facts nor literal subjects in the flow (E3h review M2, 2026-11-25).**
-  A store skips a result the checker found unreachable (`UNREACHABLE`, set by `check` on every node), but the checker doesn't know that `when false is { true => tasks … }`, `when 0 is { 1 => tasks … }` or `if flag { when flag is { false => tasks … } }` (nor `if flag { if flag { … } else { tasks } }`) can't take that arm, so those stores take `tasks` (`MEM002` on a later read; main accepted them since nothing was taken): `reviews/repros/store-consumes-branch-results/deadwhen{,-flag-expr}.fa`. Integer facts work (`async-dead-branch-result.fa`). Needs narrowing by Boolean value and by a constant subject.
-- **A stopped subscription still stops a move (E3e, 2026-12-02; conservative).**
-  A `watch` given to a subscription counts as a reader of what it reads until the end of the function, even after `subscription.stop()` on every path, a stop through another binding (`let kept = subscription`, `kept.stop()`), or a subscription that never leaves a scope that ended: the move of a value that can't be copied it read is `MEM002` (`design/reviews/repros/moved-owner-still-read/review-2/subscription-ended.fa`, `design/reviews/repros/moved-owner-still-read/review-2/aliased-stop.fa`; `design/reviews/repros/moved-owner-still-read/review-1/stopped-watch.fa`). The flow has "consumed on some path" (`flow.consumed`), not "stopped on every path", nor the identity of a subscription value; accepting them needs both (a stop on one branch must stay refused: `design/reviews/repros/moved-owner-still-read/review-2/conditional-stop-freed.fa` crashes natively when accepted).
-- **A block the top-level code starts does not track the module values it reads (E3e, 2026-12-02).**
-  `task_reads` takes the block's captures, and a module value is not one, so the flow can't say when such a block stops reading it: E3e pins the value for good, and `start do { moduleTasks.length }`, `await`, then `let moved = moduleTasks` is refused (`MEM002`, conservative; `design/reviews/repros/moved-owner-still-read/m3.fa`). Inside a function the awaited twin is accepted.
 
-- **A defaulted parameter holding a resource can't move out natively.**
-  `function identity = (owner: Owner = make(9)): Owner => owner` with `Owner = { task, handle }`: Bun, Node and web print `1`, `closed 1`; the LLVM targets refuse it ("a resource moved out of this place is not supported by the native backend yet", `design/reviews/repros/call-argument-ownership/transfer-default.foreign.fa`). The slot of a parameter with a default is owned through `own_flagged` (`receive_arguments`), which doesn't publish the owner and field flags `own_local` gives a moved local; it should, with the presence flag as its initial state.
+- [Introduce MEM004 as a hint for whole bindings](tasks/Introduce%20MEM004%20as%20a%20hint%20for%20whole%20bindings.md) · M8, WP6
+- [Migrate analyzer fixtures to explicit copies](tasks/Migrate%20analyzer%20fixtures%20to%20explicit%20copies.md) · M9, WP6
+- [Migrate CLI and JavaScript fixtures to explicit copies](tasks/Migrate%20CLI%20and%20JavaScript%20fixtures%20to%20explicit%20copies.md) · M10, WP6
+- [Migrate LLVM fixtures and benchmarks to explicit copies](tasks/Migrate%20LLVM%20fixtures%20and%20benchmarks%20to%20explicit%20copies.md) · M11, WP6
+- [Enforce MEM004 as an error](tasks/Enforce%20MEM004%20as%20an%20error.md) · M12, WP6
+- [Decide copy enforcement for borrowed sources and invalidation](tasks/Decide%20copy%20enforcement%20for%20borrowed%20sources%20and%20invalidation.md) · WP6
+- [Decide copy enforcement for path liveness and partial moves](tasks/Decide%20copy%20enforcement%20for%20path%20liveness%20and%20partial%20moves.md) · WP6
+- [Decide copy enforcement for escaping captures](tasks/Decide%20copy%20enforcement%20for%20escaping%20captures.md) · WP6
+- [Decide copy enforcement for generic copy conditions](tasks/Decide%20copy%20enforcement%20for%20generic%20copy%20conditions.md) · WP6
+- [Decide copy enforcement for built-in constructions](tasks/Decide%20copy%20enforcement%20for%20built-in%20constructions.md) · WP6
 
-- **E3f follow-ups (2026-12-02).** (b) An item of an array a consumed parameter's pattern binds is a lowering refusal ("an item taken out of an array"), never reached today: an array pattern in a parameter can fail (`E-ERR-3`), so it binds only a rest. ((a), (c) and (d) are done: call-argument-ownership, 2026-12-02.)
+#### Further ownership cases
 
-- **Walking a recursive list by replacement copies the rest.** `cursor = cursor.tail` (`js-list-prepend.fa`'s walk) copies the remaining chain at each step: 20,000 / 40,000 / 80,000 nodes take 1.0 / 4.9 / 24.3 s natively (O3), while building the list by `list = List { head, tail = list }` is linear. A read of a field of the replaced binding is a move of that field (path liveness, after M12).
-- **A returned local the function owns is a move the liveness does not grant (E2, 2026-11-25).**
-  The JavaScript generator's `copy_returned` (`codegen-js/src/generate/objects.rs`) returns a `mutable` local, or a `let` of a fresh value, without a copy by its own rule (`is_owned_local`), after `lower::copies::transfer` answered `Copy`. The analyzer should flag that read `NodeFlags::MOVE` (owner `check/moves/graph.rs`, with E3's list of moves the liveness should grant), so that `transfer` answers `Move` and `is_owned_local` leaves.
-
-- **Liveness buffers (M3).** Measure reusing the graph and liveness buffers between bodies against the chain inputs. Refine the conservative exit edge of `loop` in `repeat`.
-
-- **The value-semantics corpus once `MEM004` is enforced (M2, 2026-11-25).**
-  The cases of `packages/analyzer/tests/cases/value-semantics/` store structures whose source is read later, without `copy`, and print the value semantics of the implicit copy the trunk makes. When M8 reports `MEM004` (a hint, then an error with M12), give the table generator (`packages/analyzer/tests/value_semantics_table.rs`) both forms: the store without `copy` expects `MEM004`, the store with `copy` keeps the `-- prints:`; migrate the repros and the ported `ownership-*.fa` cases the same way (M9 to M11).
-- **A memo of the ownership categories.** `TypeStore::ownership` walks the type at each query (no cache: decision of the lead, 2026-11-25). Its first caller may add a per-run memo if a measurement shows the need, with an invalidation that covers edits of named unions and recursive types and every transitive owner.
-- **Native: a pointer method through a field is refused.**
-  `mesh.vertices.read()` and `mesh.vertices.free()`, where `vertices` is a `Pointer` field of a `CStruct`, stop native compilation with "this pointer method is not supported by the native backend yet" (`pointer_method` in `codegen-llvm/src/lower/foreign.rs`); a pointer in a local works, and Bun runs both. This is the natural shape of a resource owning a C value (`function destroy = (self) => self.mesh.vertices.free()`). Program: `design/reviews/repros/cstruct-destroy/pointer-field-method.foreign.fa` (Bun prints `2`).
-- **Payloads of generic union instances are built once.**
-  `nominal_instance` builds an instance's payload list once and keeps it: from `UNSET` payloads when the generic declaration has no data yet (a list that looks final), and from the data of an earlier revision when a reused session (`Session::set_source`, the language server) defines the declaration again under the same instance identity. A view that sets a placeholder list for a global nominal before its global list is published keeps it in front of the published one (`set_payloads` returns early). Readers affected: `payload`/`has_payloads`/`note_payloads` and so the relation and `assign_cache` (a cached answer from a placeholder), the checker's diagnostics in reused sessions (`E-TYPE-1` missed), the merger (publishes the stale list) and both engines (`UNSET` selects the bare-member representation: `codegen-llvm/src/lower/objects.rs`, `codegen-js/src/generate/objects.rs`). A fix needs a pending state distinct from a complete list, never caching relations that read a pending list, and a revision of the declaration carried by its instances, without erasing lists that retained analyses and published interfaces still use, and without a scan of the payload table per declaration (M5's attempt took 9,000 generic unions from 115 to 215 ms). Repros: `design/reviews/repros/ownership-categories/` (the reviewer's four probes that must keep passing, the failing diagnostic probe, M5's three cases). Until then `TypeStore::ownership` answers `Unresolved` for an instance of a generic union and for a nominal whose local list hides a published one.
-- **`MEM005` at instantiation, and through generic union instances.**
-  An error payload whose category depends on a type parameter (`type Failure<Item> = Errors { Bad = { item: Item } }`) is not checked where the type is instantiated: `Array<Failure<Task<Integer>>>` is accepted. The page asks for the check at each concrete instantiation, like the copy conditions of generics: do it with the generic conditions slice (after M12). A payload owning an instance of a generic union (`Bad = { held: Maybe<Task<Integer>> }`) is accepted too, since the query answers `Unresolved` for it until the item "Payloads of generic union instances are built once" above is fixed. Both are pinned by `instantiated_and_unresolved_payloads_are_not_refused_yet` (`check/error_payload_tests.rs`): turn it into a refusal test then. Error types built by `Schema.toType` (`check/schemas.rs`) are not checked either; a schema can't describe a unique value today.
-- **Summaries of the diagnostic registry cut mid-sentence.**
-  About forty summaries of `packages/analyzer/src/diagnostics/codes/*.rs` are fragments the old extraction script cut from the briefs: `")"` (`E-OPT-6`, `W-NUM-2`), `"see the advanced brief"` (`DEP007`, `DEP008`, `FFI010`), `"unknown); without it, …"` (`CLI004`), `"elsewhere)"` (`FN029`). Nothing prints them today (the doc comments of the statics only): rewrite each from its documentation page when a tool shows them (hover, `fa explain`).
-- **After M5 (the category query, done 2026-11-25): one traversal of owned data.**
-  `owns_unique` and `consumes_parameter` walk owned data with their own recursion (`holds_move_only`), which reads every member of a named union whatever its mask and follows relation fields, where the category query does not. Decide whether they should read the same owned graph (a behaviour change of the engines: it needs its fixtures). See [type store ownership query](archive/decisions-2026-12-13.md#ownership-categories-the-query-of-the-type-store-task-m5-2026-11-25).
-- **Implicit copies of a collection are accepted (confirmed 2026-11-30, trunk `49bb38b2`; user: "it shouldn't").** Storing a collection into another binding must move it at its last use, and is `MEM004` (write `copy`) as soon as the source is used afterwards, even through a reference. Both cases pass `fa check` today and run on Bun with a silent deep copy:
-  - the source used afterwards: `mutable scores = [3, 8, 1, 9]`, `mutable backup = scores`, `backup.push(4)`, `console.log(scores, backup)` prints `[3, 8, 1, 9] [3, 8, 1, 9, 4]`;
-  - the source used through a reference: `mutable scores = [3, 8, 1, 9]`, `use first = scores[0]`, `mutable backup = scores`, `backup.push(4)`, `console.log(first, backup)` prints `3 [3, 8, 1, 9, 4]`.
-
-  Both are acceptance cases of the plan above (M8 `MEM004`). When `MEM004` is reported for them, remove the note about copies in section 6 of `packages/website/articles/what-makes-a-good-programming-language-when-ai-is-coding.md`, and show the real diagnostic there.
-
-One item per ordered slice of [the WIP assessment §3.4](reviews/ownership-wip-2026-11-15.md#34-ordered-focused-slices). Its dependency graph and acceptance criteria are authoritative; the ten questions are resolved by "Lead decisions (2026-11-15)". Specification and reserved `copy` syntax (O1/O4) are on `main`; the former `feature/ownership` is archived under `refs/archive/feature/ownership`, not an active integration branch. Remaining enforcement is listed below and in the M8–M12 plan above. Canonical pages: [memory management](../documentation/advanced/memory-management.md), [generics](../documentation/types/generics.md), [functions](../documentation/functions/defining-functions.md), [concurrency](../documentation/advanced/concurrency.md), [sets](../documentation/collections/sets.md), [unions](../documentation/types/unions.md). Generic values remain restricted by GN030. O35 is measured only after the semantic work stabilizes.
+- [Move unique values through conditional targets](tasks/Move%20unique%20values%20through%20conditional%20targets.md)
+- [Track boolean facts and literal subjects in flow](tasks/Track%20boolean%20facts%20and%20literal%20subjects%20in%20flow.md)
+- [Allow moves after subscription stop](tasks/Allow%20moves%20after%20subscription%20stop.md)
+- [Track module reads of top-level started blocks](tasks/Track%20module%20reads%20of%20top-level%20started%20blocks.md)
+- [Move resources from defaulted native parameters](tasks/Move%20resources%20from%20defaulted%20native%20parameters.md)
+- [Lower consumed array parameter patterns](tasks/Lower%20consumed%20array%20parameter%20patterns.md)
+- [Avoid copying recursive list tails on replacement](tasks/Avoid%20copying%20recursive%20list%20tails%20on%20replacement.md)
+- [Recognize returned owned locals as moves](tasks/Recognize%20returned%20owned%20locals%20as%20moves.md)
+- [Measure liveness buffer reuse](tasks/Measure%20liveness%20buffer%20reuse.md) · 35, M3
+- [Migrate value semantics tests to explicit copies](tasks/Migrate%20value%20semantics%20tests%20to%20explicit%20copies.md) · M2
+- [Measure ownership category memoization](tasks/Measure%20ownership%20category%20memoization.md)
+- [Call native pointer methods through fields](tasks/Call%20native%20pointer%20methods%20through%20fields.md)
+- [Refresh generic union payloads after declaration changes](tasks/Refresh%20generic%20union%20payloads%20after%20declaration%20changes.md) · 22
+- [Check MEM005 through generic instantiation](tasks/Check%20MEM005%20through%20generic%20instantiation.md)
+- [Keep diagnostic registry summaries complete](tasks/Keep%20diagnostic%20registry%20summaries%20complete.md)
+- [Unify owned data traversal](tasks/Unify%20owned%20data%20traversal.md)
+- [Verify MEM004 for implicit collection copies](tasks/Verify%20MEM004%20for%20implicit%20collection%20copies.md) · M8, F7
 
 ### Ownership and callable implementation work
 
+One item per ordered slice of [the WIP assessment §3.4](reviews/ownership-wip-2026-11-15.md#34-ordered-focused-slices). Its dependency graph and acceptance criteria are authoritative; the ten questions are resolved by "Lead decisions (2026-11-15)". Specification and reserved `copy` syntax (O1/O4) are on `main`; the former `feature/ownership` is archived under `refs/archive/feature/ownership`, not an active integration branch. Remaining enforcement is listed below and in the [M8–M12 plan](#Ownership,%20explicit%20copies,%20Set%20and%20with). Canonical pages: [memory management](../documentation/advanced/memory-management.md), [generics](../documentation/types/generics.md), [functions](../documentation/functions/defining-functions.md), [concurrency](../documentation/advanced/concurrency.md), [sets](../documentation/collections/sets.md), [unions](../documentation/types/unions.md). Generic values remain restricted by GN030. O35 is measured only after the semantic work stabilizes.
+
 **Sources (branch triage, wave J, 2026-12-06).** The letters name the six WIP snapshots, kept as references under `refs/archive/` (no longer branches): P = `refs/archive/wip/analyzer-partial`, F = `refs/archive/wip/analyzer-pass-fusion`, R = `refs/archive/wip/analyzer-rules`, W = `refs/archive/wip/analyzer-with` (its O3 landed 2026-12-06), H = `refs/archive/wip/shared-handles`, G = `refs/archive/wip/generic-pointers`; read a file with `git show refs/archive/wip/<name>:<path>`. Each has a triage report checked against `main` on 2026-12-03 (`/home/castor/fa-lead/reports/triage-wip-<name>.md`: what landed since, the probes, the slices cut to one or two hours): read it before cutting an item below into a task. None is merged wholesale.
 
-- **O2 — Global Sync payload remap.** Port. ([§3.4, slice 2](reviews/ownership-wip-2026-11-15.md#34-ordered-focused-slices)) Must satisfy: memory-management §Shared handles / §Explicit copy (payload remapping).
-- **O6 — Portable callable facts.** Port P provenance data structures, stable merge/hash/substitution and interface/session publication. ([§3.4, slice 6](reviews/ownership-wip-2026-11-15.md#34-ordered-focused-slices)) Must satisfy: memory-management §Explicit copy / §Closures; generics §Copy conditions; foreign-code §Releasing C resources (Q9).
-- **O9 — Generic and higher-order copy summaries/captures.**
-  Complete P copying finish on 6–8; fold R worker-transfer discriminator only in its later transfer slice. ([§3.4, slice 9](reviews/ownership-wip-2026-11-15.md#34-ordered-focused-slices)) Must satisfy: memory-management §Explicit copy / §Closures; generics §Copy conditions; arrays §Slicing and copying; destructuring §Rest. Callback parameters always borrow: reject the WIP arity-based copy gate; apply stores in slice/filter/map/spread/rest/from/toArray/set algebra to structures.
-- **O10 — Counted Function environments on JS.** Port H/P ownership primitives, function materialization/copy/drop and six start/call lifetime regressions. ([§3.4, slice 10](reviews/ownership-wip-2026-11-15.md#34-ordered-focused-slices)) Must satisfy: memory-management §Closures / §Heap blocks made by the compiler; defining-functions §Closures.
-- **O11 — Counted Function environments on native.** Port H/P environment header/retain/release and capture order; adapt closures to current direct/indirect result convention. ([§3.4, slice 11](reviews/ownership-wip-2026-11-15.md#34-ordered-focused-slices)) Must satisfy: memory-management §Closures / §Heap blocks made by the compiler; defining-functions §Closures.
-- **O12 — Unique Resource/Task ownership on JS.** Reimplement borrowed Resource parameters, owning sinks, replacement/default temporaries and Task consumption using 5/9/10. ([§3.4, slice 12](reviews/ownership-wip-2026-11-15.md#34-ordered-focused-slices)) Must satisfy: memory-management §Unique values / §Parameters are references / §Lifetimes and destruction; foreign-code §Releasing C resources.
-- **O13 — Unique Resource conditional/projection ownership on native.**
-  Reimplement branch flags/backing temporaries and owned projections against current storage/returns. ([§3.4, slice 13](reviews/ownership-wip-2026-11-15.md#34-ordered-focused-slices)) Must satisfy: memory-management §Unique values / §Last uses and moves / §Lifetimes and destruction; structural-typing §Copying narrows, referencing does not (Q2).
-- **O14 — Written generic Resource finalizers.** Add ResourceDrop/written-parameter publication and selected finalizer capabilities using current single-origin data. ([§3.4, slice 14](reviews/ownership-wip-2026-11-15.md#34-ordered-focused-slices)) Must satisfy: foreign-code §Releasing C resources; memory-management §Lifetimes and destruction (Q4/Q8/Q9).
-- **O15 — Unique Guard and Subscription lifetime.**
-  Preserve H's acquisition identity, loan and disposal scenarios, but drop its counted public handles: one owner, move invalidation, borrowed parameters, `MEM003` on copy, explicit stop and module/worker-realm cleanup exactly once. ([§3.4, slice 15, amended by lead 2026-11-16](reviews/ownership-wip-2026-11-15.md#34-ordered-focused-slices)) Must satisfy: memory-management §Unique values / §Shared handles; concurrency §Mutexes; reactivity §Stopping a watch. Also audit Worker/WorkerPool/TCP unique hooks under O5/O12/O13/O16; do not restore WIP handle retain/copy semantics.
-- **O16 — Mutex stores and WorkerPool state contract.**
-  Port P concurrency sink/copyability hunks and tests; wire to 5/12/13 operations. ([§3.4, slice 16](reviews/ownership-wip-2026-11-15.md#34-ordered-focused-slices)) Must satisfy: concurrency §Worker pools; memory-management §Shared handles / §Unique values. Its WorkerPool half (O16a) is done: repeated state copies reject the Unique category, including default state, and publish generic copy constraints. The Mutex owned sink (O16b) remains (triage of P, task 2).
-  - **Generic worker types are not recognized as worker exports.** `WorkerPool<Holder<Integer>>`, where `Holder.worker.fa` exports `type<Item>`, reports E-TYPE-1 before execution. Pre-existing on `3e82f7b9`; the O16a fixtures `modules/worker-pool-state-generic.fa` and `modules/worker-pool-state-dependent.fa` preserve this diagnostic. Recognize instantiated worker exports and add runnable generic positive twins.
-  - **Freestanding WorkerPool rejection is lost.** The LLVM harness uses the native analysis target for freestanding, so a pool can reach a runtime without worker threads and crash (signal 11). The new copyable-state fixture reproduces it; like the existing `async-worker-pool.fa`, its runnable coverage excludes freestanding. Preserve the target distinction and report CONC010, as required by the worker target decision. This precedes O16a (no lowering changes in that fix).
-- **O19 — Unified Bun pointer capabilities.**
-  Reimplement G layout_descriptor/foreign operations using final TypeInfo and AOT copy/drop; retain names.rs sanitization and exact parameter identities. ([§3.4, slice 19](reviews/ownership-wip-2026-11-15.md#34-ordered-focused-slices)) Must satisfy: foreign-code §Pointers / §Implementation details; memory-management §Explicit copy / §Unique values. Triage of G (2026-12-03) adds, each its own task: `Pointer`/`CArray` pairs in `types/subst.rs::unify_in` (G's `pointer-generic` fixture gives GN015/E-TYPE-1 on `main`); places and effects through `pointer.value` (G's `pointer-references.foreign.fa`: six REF004 and one EFF008 on `main`); G's `pointer-tasks.foreign.fa` rewritten with approved synchronization (REF013 today, rightly).
-- **O20 — Generic owner/callback capability forwarding.** Close G full-suite failures with current metadata/origins; static generic callbacks only per 1. ([§3.4, slice 20](reviews/ownership-wip-2026-11-15.md#34-ordered-focused-slices)) Must satisfy: generics §Copy conditions; foreign-code §Releasing C resources; defining-functions §Function types.
-- **O21 — Visible signature metadata + monomorphic with frontend/VM.** Port P signatures/named_signatures/PartialApplication, names/defaults/bound diagnostics and interpreter Op/Gather/Finish. ([§3.4, slice 21](reviews/ownership-wip-2026-11-15.md#34-ordered-focused-slices)) Must satisfy: defining-functions §Partial application with with / §Closures; memory-management §Closures.
-- **O22 — Monomorphic with JS consumer.** Port P partial.rs onto 10/12 typed captures, source-order guards, omission/default/requires ABI. ([§3.4, slice 22](reviews/ownership-wip-2026-11-15.md#34-ordered-focused-slices)) Must satisfy: defining-functions §Partial application with with; memory-management §Closures / §Lifetimes and destruction.
-- **O23 — Monomorphic with native entries/defaults.** Reimplement P partial/default_values against current return destinations, small returns and counted env protocol. ([§3.4, slice 23](reviews/ownership-wip-2026-11-15.md#34-ordered-focused-slices)) Must satisfy: defining-functions §Partial application with with; foreign-code §Releasing C resources (Q6).
-- **O24 — Async with and permitted static generic specialization.** Port P cancellation/default-entry producer scenarios, avoid generalized stored forall tables. ([§3.4, slice 24](reviews/ownership-wip-2026-11-15.md#34-ordered-focused-slices)) Must satisfy: concurrency §Tasks / §Implementation details (Q1 defaults at creation); defining-functions §Partial application with with; GN030 scope.
-- **O25 — Concrete Function coercions.** Port P assignability/deep representation rules; rewrite native adapters against new result ABI and JS through static templates. ([§3.4, slice 25](reviews/ownership-wip-2026-11-15.md#34-ordered-focused-slices)) Must satisfy: structural-typing §Copying narrows, referencing does not; defining-functions §Function types; memory-management §Unique values (Q2/Q7).
-- **O26 — Hoisted and qualified function aliases.**
-  Port P static_function_aliases/computed-functions/init-order and FN110 changes; retain mono generic-to-concrete aliases. ([§3.4, slice 26](reviews/ownership-wip-2026-11-15.md#34-ordered-focused-slices)) Must satisfy: defining-functions §Function expressions / §Methods; foreign-code §Releasing C resources. Include a compile-time function declaration whose RHS is `copy original`; regular `let alias = copy original` already uses O4, while the current static-declaration checker reports AN001 for that RHS.
-- **O27 — Compile-time instances and mono factory constants.** Port P comptime/instances + exact typed constant model; make reifier iterative/budgeted and add JS constant consumer. ([§3.4, slice 27](reviews/ownership-wip-2026-11-15.md#34-ordered-focused-slices)) Must satisfy: generics §Copy conditions; defining-functions §Function expressions; memory-management §Explicit copy.
-- **O28 — Inline named-union payload defaults.** Port P member_fields/member_defaults, object lookup and both backend binder forwarding, hash tag112. ([§3.4, slice 28](reviews/ownership-wip-2026-11-15.md#34-ordered-focused-slices)) Must satisfy: unions §Named unions; foreign-code §Releasing C resources (Q6/Q9).
-- **O29 — Qualified worker constructors.** Port P written exported-identity lookup/aliases without making nested types workers. ([§3.4, slice 29](reviews/ownership-wip-2026-11-15.md#34-ordered-focused-slices)) Must satisfy: concurrency §Workers; memory-management §Unique values.
-- **O30 — NeedsCodec inference/interface.** Port H wire.rs/maps/hash/remap to P-compatible provenance with permitted static callback scope. ([§3.4, slice 30](reviews/ownership-wip-2026-11-15.md#34-ordered-focused-slices)) Must satisfy: concurrency §Implementation details; generics §Copy conditions.
-- **O31 — AOT DATA wire generator.** Port H codecs.rs, codec/wire runtime with current strings/Bytes/Set and final owner operations; complete exact concrete leaf categories. ([§3.4, slice 31](reviews/ownership-wip-2026-11-15.md#34-ordered-focused-slices)) Must satisfy: memory-management §JavaScript; strings/bytes §Implementation details; sets §Standard hashing and equality.
-- **O32a — Shared transport arena/category lifetime.** Reuse H transport allocator only after API/lifetime review; integrate Sync/Function category refs and explicit realm close. ([§3.4, slice 32a](reviews/ownership-wip-2026-11-15.md#34-ordered-focused-slices)) Must satisfy: memory-management §Shared handles / §Heap blocks made by the compiler; concurrency §Implementation details.
-- **O32b — Mutex and Channel binary payloads.** Replace production JSON calls with typed codecs/ownership under lock; preserve Guard loans. ([§3.4, slice 32b](reviews/ownership-wip-2026-11-15.md#34-ordered-focused-slices)) Must satisfy: concurrency §Channels / §Mutexes / §Implementation details; memory-management §Closures (Guard protection).
-- **O32c — Worker/Pool argument/result transport and exclusive transfer.** Integrate binary state/jobs/results/errors with R's transferred-view/thread-move proofs and final unique policy. ([§3.4, slice 32c](reviews/ownership-wip-2026-11-15.md#34-ordered-focused-slices)) Must satisfy: concurrency §Values are copied across threads / §Worker pools; memory-management §Closures (Q10).
-- **O33 — Deferred key-loop effects/copies and missing diagnostic rules.**
-  Reimplement specialized summaries/caller refresh, default/destruction effect sites and prioritized remaining documented diagnostics. ([§3.4, slice 33](reviews/ownership-wip-2026-11-15.md#34-ordered-focused-slices)) Must satisfy: errors §Throwing errors; memory-management §Last uses and moves / §Explicit copy; generics §Copy conditions.
-- **O34a — Origin alternatives in analyzer/interface.**
-  Fresh design/implementation of equal-field written origin joins and union identity; common single-origin code only as reference. ([§3.4, slice 34a](reviews/ownership-wip-2026-11-15.md#34-ordered-focused-slices)) Must satisfy: unions §Written alternatives with identical fields / general compatible common fields and methods; structural-typing §What is compared.
-- **O34b — Origin union dispatch/destruction in both backends.**
-  Runtime common-method tag/dispatch and actual written alternative through copy/move/erase, sharing native layouts only when semantically sound. ([§3.4, slice 34b](reviews/ownership-wip-2026-11-15.md#34-ordered-focused-slices)) Must satisfy: unions §Written alternatives with identical fields; foreign-code §Releasing C resources; memory-management §Lifetimes and destruction.
+- [Remap global Sync payloads](tasks/Remap%20global%20Sync%20payloads.md) · O2
+- [Publish portable callable facts](tasks/Publish%20portable%20callable%20facts.md) · O6
+- [Track generic and higher-order copy summaries](tasks/Track%20generic%20and%20higher-order%20copy%20summaries.md) · O9
+- [Count JavaScript function environments](tasks/Count%20JavaScript%20function%20environments.md) · O10
+- [Count native function environments](tasks/Count%20native%20function%20environments.md) · O11
+- [Implement unique JavaScript resource and task ownership](tasks/Implement%20unique%20JavaScript%20resource%20and%20task%20ownership.md) · O12
+- [Handle native resource ownership through projections](tasks/Handle%20native%20resource%20ownership%20through%20projections.md) · O13
+- [Run generic resource finalizers once per instance](tasks/Run%20generic%20resource%20finalizers%20once%20per%20instance.md) · O14
+- [Define unique guard and subscription lifetimes](tasks/Define%20unique%20guard%20and%20subscription%20lifetimes.md) · O15
+- [Implement owned Mutex stores](tasks/Implement%20owned%20Mutex%20stores.md) · O16, O16b
+- [Recognize generic worker exports](tasks/Recognize%20generic%20worker%20exports.md)
+- [Reject freestanding WorkerPool programs](tasks/Reject%20freestanding%20WorkerPool%20programs.md)
+- [Unify Bun pointer capabilities](tasks/Unify%20Bun%20pointer%20capabilities.md) · O19
+- [Forward generic owner and callback capabilities](tasks/Forward%20generic%20owner%20and%20callback%20capabilities.md) · O20
+- [Publish signatures and lower monomorphic with](tasks/Publish%20signatures%20and%20lower%20monomorphic%20with.md) · O21, WP5
+- [Generate monomorphic with on JavaScript](tasks/Generate%20monomorphic%20with%20on%20JavaScript.md) · O22, WP5
+- [Lower monomorphic with entries and defaults on native](tasks/Lower%20monomorphic%20with%20entries%20and%20defaults%20on%20native.md) · O23, WP5
+- [Support async with and static generic specialization](tasks/Support%20async%20with%20and%20static%20generic%20specialization.md) · O24, WP5
+- [Implement concrete function coercions](tasks/Implement%20concrete%20function%20coercions.md) · O25
+- [Resolve hoisted and qualified function aliases](tasks/Resolve%20hoisted%20and%20qualified%20function%20aliases.md) · O26
+- [Support compile-time instances and factory constants](tasks/Support%20compile-time%20instances%20and%20factory%20constants.md) · O27
+- [Apply inline named union payload defaults](tasks/Apply%20inline%20named%20union%20payload%20defaults.md) · O28
+- [Resolve qualified worker constructors](tasks/Resolve%20qualified%20worker%20constructors.md) · O29
+- [Infer and publish NeedsCodec](tasks/Infer%20and%20publish%20NeedsCodec.md) · O30
+- [Generate ahead-of-time data codecs](tasks/Generate%20ahead-of-time%20data%20codecs.md) · O31
+- [Manage shared transport arena lifetimes](tasks/Manage%20shared%20transport%20arena%20lifetimes.md) · O32a
+- [Transport binary Mutex and Channel payloads](tasks/Transport%20binary%20Mutex%20and%20Channel%20payloads.md) · O32b
+- [Transfer worker and pool arguments and results](tasks/Transfer%20worker%20and%20pool%20arguments%20and%20results.md) · O32c
+- [Complete deferred key loop effects and copies](tasks/Complete%20deferred%20key%20loop%20effects%20and%20copies.md) · O33
+- [Publish origin alternatives in analyzer interfaces](tasks/Publish%20origin%20alternatives%20in%20analyzer%20interfaces.md) · O34a
+- [Dispatch and destroy origin unions in both backends](tasks/Dispatch%20and%20destroy%20origin%20unions%20in%20both%20backends.md) · O34b
+
 <a id="o34c-static-type-field-enumeration"></a>
 
-- **O34c — Static-type field enumeration residuals (lead, 2026-11-16; updated 2026-12-11).**
-  Complete same-shape declared identities and anonymous-type ordering with ownership/written origins, alongside the metadata that selects methods of written types. Declared identities for reflection/order are distinct; structural assignability is unchanged. Every enumeration uses the static type at its site: declared order for `A = { z: Integer, a: Integer }`, declared order for `B = { a: Integer, z: Integer }`, UTF-16 name order for the anonymous type, and B's order after conversion to B. Apply to printing, JSON, reflection/schemas and key loops on every target and at compile time, never using runtime object key order. Acceptance: [shared fixtures and runner notes](reviews/repros/strings/field-enumeration/README.md), including both literals of one anonymous type, nested/recursive values, A/B/anonymous printing and JSON, converted values, and moved source effects. Run both generated `field-order-` and `field-enumeration-` classes with `FA_STRINGS_DIFFERENTIAL_DEFERRED=1`; remove their explicit exclusions from `DEFERRED_CASE_CLASSES` only when they pass. Field-order publication and its readers landed in field-order-fact/field-order-readers (2026-12-11); same-shape declared identities and anonymous-type ordering remain open.
-
-- **O35 — Measured pass reduction.**
-  Reimplement only F→P optimization differences: shared scan parents, read/reference reuse, lazy region facts; preserve latest semantic code/closed facts. ([§3.4, slice 35](reviews/ownership-wip-2026-11-15.md#34-ordered-focused-slices)) Must satisfy: all preceding ownership sections; deterministic diagnostics and unchanged semantic behavior. Cut into five tasks by the triage of F (shared parent table, lazy region facts, reference roots from evaluated facts, read-index reuse for non-escape, measurement); performance: waits for the owner.
-- **O36 — Lexical `throw` inside `do … catch` (from P).**
-  `documentation/values/errors.md` (direct throw caught lexically) is settled, but `main` refuses P's `lexical-throws.fa` with six errors and four warnings. Port the behavior of P's `check/errors.rs` onto today's flow joins: the program prints `9 7` / `11` / `13` / `true false` / `19`; a rethrow and an uncaught negative twin; the moved state joined after a failure; compile time and every engine (triage of P, task 3).
-- **O37 — Worker affinity of tasks and guards (from R).**
-  A `Task` or a `Guard` must not cross into a worker, directly or hidden: (a) one affinity query over owned and shared payloads (`Mutex<Task>` included), refused at worker constructors, methods and pool state/submit, with `Mutex<Integer>` positive twins; (b) the fact carried through factories, fields, aliases and imports to worker ingress; (c) worker-method and submitted-work results (R's `BadResult.worker.fa`, a returned `Guard`). Exclusive transfer at a worker argument is O32c. References: R `provenance.rs::value_affinity`, `consume_worker_argument`; triage of R, tasks 1–4.
-
-- **String copy visibility (tooling, lead 2026-11-16).** Add a `fa check` option reporting implicit native String copies with source sites and reasons (mutable destination, escaping lifetime, source modification). Satisfy memory-management §Strings and strings §Implementation details; no change to ordinary String semantics.
-- **Recursive operation safety.**
-  Under memory-management §Recursive types / §Native and WebAssembly, explicit copy/drop must support arbitrary finite depth without native stack overflow; construction and consuming walks move, nonconsuming walks borrow. Include the lead's 200,000-node list regression. This is part of O8/O9/O12/O13/O34 acceptance; do not transplant the old implicit-recursive-copy predicate.
+- [Complete static type field enumeration](tasks/Complete%20static%20type%20field%20enumeration.md) · O34c
+- [Measure analyzer pass reduction](tasks/Measure%20analyzer%20pass%20reduction.md) · O35
+- [Share analyzer scan parent tables](tasks/Share%20analyzer%20scan%20parent%20tables.md) · O35
+- [Compute analyzer region facts lazily](tasks/Compute%20analyzer%20region%20facts%20lazily.md) · O35
+- [Derive reference roots from evaluated facts](tasks/Derive%20reference%20roots%20from%20evaluated%20facts.md) · O35
+- [Reuse read indexes for escape analysis](tasks/Reuse%20read%20indexes%20for%20escape%20analysis.md) · O35
+- [Support lexical throw inside do catch](tasks/Support%20lexical%20throw%20inside%20do%20catch.md) · O36
+- [Enforce worker affinity for tasks and guards](tasks/Enforce%20worker%20affinity%20for%20tasks%20and%20guards.md) · O37
+- [Report implicit native string copies](tasks/Report%20implicit%20native%20string%20copies.md)
+- [Make native recursive operations stack safe](tasks/Make%20native%20recursive%20operations%20stack%20safe.md)
 
 ### Generic follow-ups
-- **Known false refusals of the generic copies (E3g second cut, 2026-11-26).**
-  A `when` binding of a fresh subject stored (`when make() is { Some as value => [value.item] }`) is a share, so counted (`design/reviews/repros/generic-copies/when-fresh.fa`): the transfer of a binding of an owned subject should be a move at its last use. A call through a generic function type with a type that can't be copied is refused even when the function given only reads (`design/reviews/repros/generic-copies/function-type-reader.foreign.fa`, decided by the lead: a generic function type promises nothing about copies). The fixpoint of `finish_copied_params` is quadratic in the length of a chain of generic calls (review: 6,000 functions 120 → 420 ms): a worklist from parameter to bindings makes it linear; the message is chosen by the owner's name (`"this function type"`, `#generics`): a flag on the parameter would be sturdier.
-- **The interpreter takes no copy decision (E3g, 2026-11-26).** It reads neither `lower::copies::Transfer` nor `NodeFlags::MOVE`: values are copied by its own representation. Say how compile-time evaluation agrees with the engines on copies, or read the analyzer's decisions.
 
-- **GN030 and review m1.**
-  Complete lambda/function-type parameter restrictions, legal named/literal-lambda/forwarded arguments, static cases and generic return annotations. Also reject an inferred generic return (`function wrap = () => identity`) at its declaration; callers currently get misleading GN015 errors. Test local/imported forwarding and allowed specialization. Also reject stored generic lambdas hidden under parentheses or `copy`: the pre-existing group wrapper bypasses E-DECL-6, and inferred stored forall values must still follow GN030.
-- **The written type of a callback's argument on every instantiation route (lead's decision on the review of T1, 2026-11-25).**
-  A method a constraint requires is never chosen among the types that have the same fields (`missing_method`, `check/generics.rs`): where the written type of the argument isn't known, the program is refused with `GN018` (annotate the callback's parameter, or write a lambda). Known today: the parameters bound by the generic call the callback is given to (`each(cats, describe)`), the receiver of a method (`cats.map(describe)`, through fields `self.items.map`), the data of a generic union member. Refused today, though the type is determinable: a callback instantiated by an annotated result (`let names: Array<String> = cats.map(describe)` where the expected type binds first: `fixes/expected-map.fa`), a callback given to a monomorphic function whose parameter is a written object type (`fixes/monomorphic-call.fa`), a callback passed through a nested callback parameter (`fixes/nested-callback.fa`), an annotated callback over a generic owner (`Pet<String>`, `fixes/generic-owner-expected.fa`), a function value sunk into an annotated function type (`let f: (cat: Cat) => String = describe`: the written types of a function type's parameters are not carried), and any argument whose expression has no written type (an anonymous object literal, a call whose result type is inferred). Cases `types/3.11-generics/gn-callback-written-type-unknown-*.fa` (repros under `fa-lead/reports/repros/generic-constraints-everywhere/`). Separately, ordinary method calls (`value.describe()`) still fall back to the first declaration with the same fields in `type_function` (`check/type_decls.rs`) when the receiver's written type is unknown: the same rule should apply there.
-- **A bare member of a generic union against an instance.**
-  `let empty: Box<Float> = Box.Empty` is refused (`E-TYPE-1`: "a `Box.Empty` is not accepted where a `Box<Float>` is expected"), while `Box.Full(2)` is accepted: the call path of `check/calls.rs` binds the union's parameters from the expected type, the bare member has no such path. The member should be instantiated by the expected type like a call with no data.
-- **A generic union built in generic code, natively.**
-  A generic function that builds a member of a generic union (`function wrap = <Item>(item: Item): Array<Outcome<Item, String>> => [Outcome.Done(item)]`) is refused by the LLVM targets: "a generic type outside an instance is not supported by the native backend yet" (`codegen-llvm/src/lower/values.rs:354`), at the top level of the result as nested in it; the analyzer, compile-time evaluation and JavaScript run it. Fixture `types/3.11-generics/gn-union-parameter-nested-result-built.fa`, listed in the three `codegen-llvm/tests/expected-skips` files; the payload and layout of the member must come from the instance's substituted payloads.
-- **The `$` detour of the native type facts.** `codegen-llvm/src/facts.rs` (the `name.contains('$')` test) treats a type name containing `$` as generic because "nominal union arguments are spelled even when their flags describe only the union's runtime value": since T2 a named union holding a parameter has `HAS_PARAM`, so the detour may leave (needs an LLVM run).
-- **E-DECL-6 wording only.** The single diagnostic is implemented. Its fix must show `function f = <T>(…) => …`.
-- **Async generic ordering.** Diagnose `<Item> async (…)` with `async <Item>(…) => …`; cover lambdas and function types in parser, analyzer and execution tests.
-- **Long generic lists.** Break the following expression first, then a final grouped item, then items after commas; no trailing comma or line break after `<`, closing `>` at statement indentation. Preserve comments, tree and idempotence.
-- **Unclosed generic recovery.** Emit one error, roll back abandoned nodes/diagnostics and reread `<` as comparison in the same expression context. After a type name, say to add `>`; retain the doc-snippet expected errors.
-- **Review m4 internal guard.** The source-level polymorphic-recursion guard is unreachable under GN030. Convert it to a debug assertion/internal error and move `a_generic_function_type_that_names_itself_is_not_written` from LLVM IR checks into analyzer generics tests. Do not remove the safety invariant without that coverage.
+- [Move fresh when bindings at last use](tasks/Move%20fresh%20when%20bindings%20at%20last%20use.md) · E3g
+- [Use a worklist for generic copy constraints](tasks/Use%20a%20worklist%20for%20generic%20copy%20constraints.md) · E3g
+- [Apply copy decisions in the interpreter](tasks/Apply%20copy%20decisions%20in%20the%20interpreter.md)
+- [Enforce GN030 on generic function values](tasks/Enforce%20GN030%20on%20generic%20function%20values.md) · WP10
+- [Preserve written callback argument types across instantiation](tasks/Preserve%20written%20callback%20argument%20types%20across%20instantiation.md) · WP10
+- [Accept bare generic union members against instances](tasks/Accept%20bare%20generic%20union%20members%20against%20instances.md) · WP10
+- [Construct native generic unions in generic code](tasks/Construct%20native%20generic%20unions%20in%20generic%20code.md) · WP10
+- [Replace native type name heuristics](tasks/Replace%20native%20type%20name%20heuristics.md) · WP10
+- [Improve E-DECL-6 generic syntax advice](tasks/Improve%20E-DECL-6%20generic%20syntax%20advice.md) · WP10
+- [Diagnose misplaced async in generic signatures](tasks/Diagnose%20misplaced%20async%20in%20generic%20signatures.md) · WP10
+- [Format long generic lists](tasks/Format%20long%20generic%20lists.md) · WP10
+- [Recover from unclosed generic lists](tasks/Recover%20from%20unclosed%20generic%20lists.md) · WP10
+- [Convert the polymorphic recursion guard to an invariant](tasks/Convert%20the%20polymorphic%20recursion%20guard%20to%20an%20invariant.md) · WP10
 
 ## 3. Completeness
 
-One entry per work package of [the dated inventory §4](reviews/inventory-2026-11-15.md#4-proposed-work-packages-native-first-then-js), with completed portions removed. Cross-references to semantics above describe the same work, not a second assignment.
+Work packages follow [the dated inventory §4](reviews/inventory-2026-11-15.md#4-proposed-work-packages-native-first-then-js), with completed portions removed. Cross-references to semantics above describe the same work, not a second assignment. The historical `design/archive/spec-review.md` entries are supporting evidence.
 
-- **Allow `reuse` between an optional slot and a lookup of a non-optional element.** In `design/reviews/repros/safety3-aliases/field-lookup.fa` both references have type `Child?`. A native address can point to the whole optional or to a child alone. Reading one as the other led to invalid reads in both directions. The checker now refuses this switch with `REF006`. Preserve the layout through reseating and immutable aliases so the program prints `5 8`, `8 5`, `true`.
-- **`fa format` is not idempotent on an expression body that is an `if` / `else if` chain too long for one line.**
-  `function choose = (number: Integer): Choice? => if number > 10 { none } else if number > 5 { Choice.Empty } else if number > 0 { … } else { … }` on one line of 134 columns: the first pass breaks after `=>` and inside the last blocks only, the second pass puts the chain back on the signature's line and opens every block that doesn't fit; the second form is stable. `formats_the_files_of_the_repository` (`cargo test -p fa-formatter --test corpus`) failed on `main` for `packages/cli/tests/programs/optional-union-when-arms.fa`, now written in the stable form. Program: `fa-lead/reports/repros/cleanup-2026-12-10/format-not-idempotent.fa` (`fa format` twice).
-- **Native method calls after a longer optional chain.**
-  A method called after `?.` and more members is refused by the native backend, for an optional value as well as a reference: `maybe?.scores.push(2)` ("`push` on this value"), `maybe?.scores.indexOf(1)` ("this array method"), with `maybe: Team?`; Bun runs them. Also refused after `?.` alone: `row?.reverse()` ("this array method") and `row?.map(…)` (`Array#map`) on `row: Array<Integer>?`. The call lowering only takes the optional path when the callee itself is `?.member` (`lower/calls.rs`); `value?.a.b` for properties is continued by `objects.rs` (`View::OptionalAccess` target), calls should be the same. Related to "Whole-program native present continuations".
-- **`reuse` of an optional reference from a narrowed one is refused.**
-  `mutable use other = values[0]` on `Array<Integer?>`, then `if slot is not none { reuse other = slot }` gives `REF006` ("`other` is an `Integer?`: it can't designate an `Integer`"), on the trunk too: `reuse` compares the narrowed type of `slot` with the declared type of `other` exactly. Expected: accepted, printing `[1, 5] [5, 2]` ([program](reviews/repros/absent-reference-write/p06-bound-in-narrowed-branch.fa)).
-- **Static union-key tables natively.**
-  A `static` `Set` or `Map` with `Float | String` keys passes `fa check` but native and wasm refuse it at `fa build` ("this compile-time value is not supported by the native backend yet"), at O0 and O3; Bun prints the expected result. [static-union-minimal.fa](reviews/repros/union-float-keys/static-union-minimal.fa) isolates it (a Float-only list in the union-typed set works, a String-only one fails); [constant-tables.fa](reviews/repros/union-float-keys/constant-tables.fa) prints `3 true true 3 2 4` twice then `2 true true 2 2 4` on Bun. Cause found by the reviewer: `lower/constants.rs` picks the first union member whose `value_has_type` accepts the constant, and its fallback accepts mismatched scalar types, so a String constant can select the Float member; resolve the primitive member from the constant's actual type before boxing. The read-only table builder (`lower/tables.rs`, scalar keys only) would also need a compile-time hash and deduplication rule for union keys to store them read-only.
-- **Namespaces with a `mutable` collection.**
-  Bun throws at startup (`store$numbers` undefined, an initialization order of namespace members, [program](reviews/repros/module-references/h08-namespace.fa) without its function); native can't type `store.first` read in a function ("values of type `Unknown`", [program](reviews/repros/module-references/h09-namespace-outside.fa), now refused by `REF023` but the same holds for any namespace member read through the namespace).
-- **From another file, a reference into a namespace's `let` value is refused (analyzer; review of module-references M3, 2026-11-25).**
-  `library/frozenReader.fa` reads `utils.second` (`use second = frozen.get(1)`, `frozen` a `let` of the namespace `utils` of another file) and is refused with `REF023` ("declared in another file, which other code can change"), although nothing can invalidate it; the same file's read would be accepted ([program](reviews/repros/module-references/round2/p1/)). Publish the "can be invalidated" bit of each module-level reference in its file's interface, and read it for proxies instead of assuming it.
-- **Natively, a `derived` value over `map` whose callback reads a relation side never runs again when the side changes.**
-  `town.people.map((person) => "{person.bestFriendOf.size}")` stays at its first value natively; Bun follows it, and `find` with the same callback follows it on both (`design/reviews/repros/relation-side-source-in-object/map-callback.fa`; the same gap through `map` for one-to-one, symmetric and owner sides). The fix is in how `map`'s callback parameter is given a source (analyzer or `reactivity.rs`), not in the relation runtime.
-- **Reactivity through a found element (analyzer or runtime).**
-  A `watch` or `derived` that reaches an element through `town.people.find(…)` inside its body, or through an owner field of the reactive owner (`town.bao?.bestFriendOf.size`), doesn't run again when that element's reverse side changes (`dan.bestFriend = bao`): only a change of the pool's membership re-runs it. Since module-level references into a pool can't be read by a `watch` (`REF023`), these are the only ways to follow one element, and fine-grained reactivity of relations (`advanced/08-relations/adv-8.10-22.fa`, pending on this item) depends on them.
-- **Writes through the iteration variable of `Bytes` are lost at compile time.**
-  `mutable bytes = Bytes.from([1, 2, 3])`, `for item in bytes { item = 9 }`, then `bytes.get(0) ?? 0` prints `9` on Bun, Node, web and the LLVM targets, `1` in an `@` call (the same loop over an `Array<Integer>` gives `9` everywhere): `reviews/repros/moves-soundness-corpus/bytes-iteration-write.fa`. The value-semantics table writes `Bytes` by index (`writeBytes`) meanwhile. Acceptance: the repro as a case with `-- prints:`.
-- **Rest objects print in name order natively.**
-  `for { name, ...rest } in people` with `Person = { name, zeta, alpha }` prints `{ alpha = 0, zeta = 0 }` on LLVM targets and `{ zeta = 0, alpha = 0 }` on Bun and at compile time ([program](reviews/repros/native-completeness/rest-order-loop.fa); object order already differs between targets on trunk: [control](reviews/repros/native-completeness/anon-order.fa)). Part of [O34c](#o34c-static-type-field-enumeration): the rest type is a structural type, whose order is its static type's.
-- **Native completeness task item 3 (not done).** Unsupported messages still use internal names: `packages/codegen-llvm/src/lower/values.rs` formats `converting a value from {from:?} to {to:?}` (`Enum(NominalId(…))`), and every message ends with "is not supported by the native backend yet", including float printing on native-freestanding, a target limit.
-- **Misleading analyzer messages met in review.**
-  `E-CMP-4` "functions can't be compared" for `left == right` with `left, right: T`; `E-OPT-1` suggests `if total += current is not none` for `total += current`; Bun prints a pinned enumeration value above 2^53 rounded (`9223372036854775807` prints `9223372036854776000`, [program](reviews/repros/native-completeness/range-enum-get-probe.fa)): refuse it on JavaScript like `E-NUM-19`.
-- **WP1 — Native expected-skips to zero.** CheckedPow/float constants and Fa type names. Also close the new deep-recursion runtime entries: js-million-copy on all LLVM targets and js-deep-values on wasm; audit unbounded copy/equality/format helpers. Static union-key tables and the string/Bytes follow-ups are listed in §2–3. See native/wasm ratchet files.
-- **Boundary corpus compilation time.**
-  The default Rust debug compiler takes 34.58 s wall / 9.26 s user CPU to build `division-boundaries-bigint.fa` on the loaded shared host, above the historical 20 s program-harness deadline (now scaled by host load); the emitted Bun program takes 0.11 s wall. Profile its compile-time evaluation or shard the independent boundary checks while preserving every input and oracle. Use the current load-scaled harness when reproducing; the old timeout alone is not a current failing acceptance test.
-- **Common union fields in the frontends.**
-  JavaScript rejects a write such as `mutable value: { kind: "a", count: Integer } | { kind: "b", count: Integer, extra: Integer } = { kind = "a", count = 1 }; value.count += 1` (write it on separate lines). The analyzer does not narrow a common optional field after testing it (bind the field to a local as a workaround). Common native reads, writes, generic instances and split builds are covered by the native-union-fields fixtures.
-- **Enumeration conversion checks and parsing.**
-  JavaScript leaves the numeric representation unchanged for a wide destination: with `type Big = Enum { small = 1, large = 100000 }` and `let other: Int64 = 9007199254740993`, `Int64(Big.large) + other` stops Bun with `TypeError: Invalid mix of BigInt and other type in addition` and prints `9007199254840993` natively (checked on `3e6340a2`, 2026-12-09; the analyzer's range check exists: `Int8(Big.large)` is `E-NUM-16`). The documented `Color.parse(text)` API currently gets E-OBJ-5 in the analyzer; implement it with its documented ParseError behavior. Ordinary enum-to-integer lowering, including pinned values and per-unit/generic/async calls, is implemented on LLVM targets.
-- **WP2 — Native compile-time values.**
-  Lower Schema named members and per-item @for; remove their remaining compile-time exclusions only when their fixtures pass. Directory listings, entry fields and compile-time reads through their paths pass all LLVM targets. TypeFromSchema inside generic types has InlineArray round-trip cases. Generic function bodies still freeze @typeToSchema before instantiation: Array<Item> reflects Item as Never, and an InlineArray capacity parameter becomes none. Carry reflection metadata through those erased calls; repros: design/reviews/repros/inline-array/schema-generic-function.fa, design/reviews/repros/inline-array/schema-generic-function-array-control.fa.
-- **WP3 — Native/wasm leftovers.**
-  Relation assignment, async lambdas/function-value awaits, O0 large-parameter limits and a wasm shadow-stack overflow trap (verify stack-first). The large-payload fixture has 8,196 parameters, above Node's O0 limit; floats_and_strings is already fixed. Existing non-scalar while-let and async-function-values fixtures pass all three LLVM targets with leak checks; the stale wasm exclusion is removed.
-- **WP4 — Native run/test residuals.** ORC, fork isolation and O0 tests are integrated. Native/wasm tests still need build.link/libraryPaths and per-unit package coverage. Confirm whether native run should keep O3; C-library runs and develop currently retain linked execution (possible dlopen/JIT follow-ups). See the JIT decision and WP13.
-- **WP5 — with end to end.** O21–24 own visible signatures, defaults/requirements, frontend, interpreter and both backend consumers; activate co-9/10/11 and FN100–104 only with complete cross-target coverage.
-- **WP6 — Ownership semantics.** The remaining M8–M12 and O slices in §2 own explicit Copy, unique Resource/Task, borrowed ABI, shared handles, written origins and transport. Specification first; MEM003/MEM004 and positive execution on every supported target.
-- **WP7 — Analyzer pending batch A residuals.**
-  The branch landed on `main` on 2026-11-17; remaining: T-DST-11, `use` destructuring (`use { a, b } = o`, one reference per field), still AN001 in the analyzer and without lowering, needs the reference checker and every backend; T-DST-13, the lengths of nested literals (`[[1, 2], [3, 4]]`, values/numbers rule 3, decided 2026-11-17) are not tracked, so the inner array patterns ask for `try`; E-OBJ-14 for a `catch` handler or a `when` branch (function bodies only).
-- **`do` blocks whose only value is `none` on the LLVM targets (night integration, 2026-11-17).**
-  `let result: Integer? = do { …; none }` is refused natively: "a value of type `Void` is not supported by the native backend yet" (the block's own type is `Void`, not the annotated optional; `if … { 1 } else { none }` works). T-DO-4, un-pended by `analyzer/pending-a`, is listed in the three `codegen-llvm/tests/expected-skips/*.txt`; it passes at compile time and on Bun, Node and web. Lower the block at the type of its destination, then remove the three entries (and check whether `comptime/for-per-item.fa`'s `Void` entry on wasm and freestanding is the same gap).
-- **Tuple bindings of `when` arms in the engines.**
-  The analyzer accepts and checks `Shape.Segment as (start, end)`; no engine lowers it: compile-time evaluation (`comptime/lower.rs` `bind_as`), JavaScript (`codegen-js/src/generate/when.rs`), LLVM (`lower/patterns.rs` `bind_arm`). The compile-time refusal points at the call of the `static` instead of the binding. Un-pend T-WHEN-4 and `when-tuple-member-binding.fa` when all three run them.
-- **WP8 — Analyzer pending batch B.** Types/advanced M2/M3, references/relations, callable/type assignability, configuration/dependencies and the remaining diagnostic registry codes. Split by rule; require zero unaccounted pending cases/codes and enforce the registry contract. Deferred key-loop thrown/copy summaries and caller refresh are O33.
+**WP6 — Ownership semantics.** The remaining M8–M12 and O slices in [§2](#2.%20Language%20semantics) own explicit Copy, unique Resource/Task, borrowed ABI, shared handles, written origins and transport. Specification first; MEM003/MEM004 and positive execution on every supported target.
 
-- **WP10 — Generics.** The remaining GN030, messages, async ordering, formatter and recovery work is in section 2. The merge settled tuple-ending block lambdas as WFN001 and E-DECL-6 already emits once; neither is a missing feature.
-- **WP11 — JavaScript completeness.**
-  Gaps branch is integrated: guards, deep values, detached snapshots, worker cancellation, enum equality, console spreads, tuple pools and async declarations have regressions. Remaining refusal families: structured value-pool reference arguments, arithmetic on Int64-constrained parameters, first-class builtins, recursive JSON parse schemas and missing erased generic/key-set metadata. Static composite Set/Map values and directly returned pool references are covered by js/followups; the old blanket mixed/composite pool constructor refusal no longer exists. Resource destruction belongs to ownership; generic pointers and CStruct-by-value ABI remain separate gaps. JSON schemas also reject constrained generic items (`Item: Integer`) in ordinary Array and InlineArray; resolve the constraint when checking JSON compatibility and lowering its schema (capacity-only generic InlineArray JSON is covered). See the exhaustive js-gaps report. Optional builtin/local/imported/worker calls and lifted arguments now share the guarded continuation on JavaScript and in pure compile-time evaluation; optional starts return Task<T>? and nullable intermediates require their own guard. LLVM still needs whole-chain present-result lowering (`optional-calls.fa`, explicitly ratcheted on native/wasm/freestanding); optional imported/generic methods and worker dispatch now reuse the guarded receiver, and native closure discovery excludes named-argument labels. explicit generic application through an optional method is still frontend GN007 (`design/reviews/repros/js-followups/optional-generic-method.fa`), while inferred generic calls pass. The frontend also still accepts instance method values (`person.describe`, `person?.describe`) forbidden by the documented explicit type-method form; reject them before code generation (`design/reviews/repros/js-followups/instance-method-value.fa`), rather than adding hidden receiver captures.
-- **JavaScript object rest without named fields.** `let { ...all } = { x = 1 }; console.log(all.x)` fails on Bun because `generate/patterns.rs` decides array versus object from `elements.iter().all(...)`, which is true for an empty element list. Select from the analyzed rest/source type instead; keep `[...all]` as an array slice. Native prints `1`.
-- **WP12 — Node/web residuals.** Harness and web exclusions are integrated. The web ratchet is empty; retain the deferred Node TCP entry and preserve sandbox global/worker/clone restrictions and exact ratchets.
-- **WP13 — CLI/project shapes.** Complete per-test include/timeout, decide LCOV coverage versus documentation, standalone-file test discovery and native/wasm workspace package-name resolution. Exercise the full command/shape matrix and dependencies described in section 5.
-- **WP14 — Interpreter coverage.** Patterns/rest, when/then, conversions, members/receivers, effect/type values, assignments, imported statics and compile-time parameters, one focused construct per slice. The continuation stack is already integrated; preserve exact step/heap/depth accounting and check the ulimit regression before reopening it.
-- **WP15 — Freestanding completeness.** Float output without libc, JSON and stack-overflow behavior; reduce the ratchet to intentional AN004 target refusals. BigInt already runs without libc; the historical conversions.fa refusal is float formatting. Worker-cancellation timing is tracked below (the JS directory fixture is outside the LLVM single-file corpus).
+**WP10 — Generics.** The remaining GN030, messages, async ordering, formatter and recovery work is in [Generic follow-ups](#Generic%20follow-ups). The merge settled tuple-ending block lambdas as WFN001 and E-DECL-6 already emits once; neither is a missing feature.
+
+- [Allow reuse between optional slots and required lookups](tasks/Allow%20reuse%20between%20optional%20slots%20and%20required%20lookups.md)
+- [Make formatting expression bodies idempotent](tasks/Make%20formatting%20expression%20bodies%20idempotent.md)
+- [Lower native method calls after optional chains](tasks/Lower%20native%20method%20calls%20after%20optional%20chains.md)
+- [Allow optional reference reuse after narrowing](tasks/Allow%20optional%20reference%20reuse%20after%20narrowing.md)
+- [Lower static union key tables on native](tasks/Lower%20static%20union%20key%20tables%20on%20native.md) · 17
+- [Handle mutable namespace collections](tasks/Handle%20mutable%20namespace%20collections.md)
+- [Publish cross-file reference invalidation facts](tasks/Publish%20cross-file%20reference%20invalidation%20facts.md) · 25
+- [Track native derived reads inside map callbacks](tasks/Track%20native%20derived%20reads%20inside%20map%20callbacks.md)
+- [Track reactive relations through found elements and owner fields](tasks/Track%20reactive%20relations%20through%20found%20elements%20and%20owner%20fields.md) · 19, R4
+- [Preserve compile-time writes through Bytes iteration](tasks/Preserve%20compile-time%20writes%20through%20Bytes%20iteration.md) · E6
+- [Preserve native rest object field order](tasks/Preserve%20native%20rest%20object%20field%20order.md)
+- [Use Fa names and target limits in native diagnostics](tasks/Use%20Fa%20names%20and%20target%20limits%20in%20native%20diagnostics.md) · WP1
+- [Explain comparisons between generic values](tasks/Explain%20comparisons%20between%20generic%20values.md)
+- [Correct optional assignment suggestions](tasks/Correct%20optional%20assignment%20suggestions.md)
+- [Reject imprecise pinned enumerations on JavaScript](tasks/Reject%20imprecise%20pinned%20enumerations%20on%20JavaScript.md)
+- [Close native CheckedPow and float constant skips](tasks/Close%20native%20CheckedPow%20and%20float%20constant%20skips.md) · WP1
+- [Run deep recursive fixtures on LLVM targets](tasks/Run%20deep%20recursive%20fixtures%20on%20LLVM%20targets.md) · WP1
+- [Support common union fields in frontends](tasks/Support%20common%20union%20fields%20in%20frontends.md)
+- [Convert enumeration values to wide integers on JavaScript](tasks/Convert%20enumeration%20values%20to%20wide%20integers%20on%20JavaScript.md)
+- [Implement enumeration parsing](tasks/Implement%20enumeration%20parsing.md)
+- [Lower named Schema members](tasks/Lower%20named%20Schema%20members.md) · WP2
+- [Lower per-item @for at compile time](tasks/Lower%20per-item%20@for%20at%20compile%20time.md) · WP2
+- [Preserve reflection metadata in generic functions](tasks/Preserve%20reflection%20metadata%20in%20generic%20functions.md) · WP2
+- [Lower relation assignments on LLVM targets](tasks/Lower%20relation%20assignments%20on%20LLVM%20targets.md) · WP3
+- [Support async lambdas and function value awaits](tasks/Support%20async%20lambdas%20and%20function%20value%20awaits.md) · WP3
+- [Handle large parameter lists at O0](tasks/Handle%20large%20parameter%20lists%20at%20O0.md) · WP3
+- [Check WebAssembly shadow stack overflow traps](tasks/Check%20WebAssembly%20shadow%20stack%20overflow%20traps.md) · WP3
+- [Support link settings in native and WebAssembly tests](tasks/Support%20link%20settings%20in%20native%20and%20WebAssembly%20tests.md) · WP4
+- [Test per-unit packages on native and WebAssembly](tasks/Test%20per-unit%20packages%20on%20native%20and%20WebAssembly.md) · WP4
+- [Evaluate JIT linking for shared libraries and archives](tasks/Evaluate%20JIT%20linking%20for%20shared%20libraries%20and%20archives.md) · WP4
+- [Activate cross-target with fixtures](tasks/Activate%20cross-target%20with%20fixtures.md) · WP5
+- [Implement destructured reference bindings](tasks/Implement%20destructured%20reference%20bindings.md) · WP7, T-DST-11
+- [Track lengths of nested literals](tasks/Track%20lengths%20of%20nested%20literals.md) · WP7, T-DST-13
+- [Check object errors in catch and when branches](tasks/Check%20object%20errors%20in%20catch%20and%20when%20branches.md) · WP7, E-OBJ-14
+- [Lower none-only blocks on LLVM targets](tasks/Lower%20none-only%20blocks%20on%20LLVM%20targets.md)
+- [Lower tuple bindings in when arms](tasks/Lower%20tuple%20bindings%20in%20when%20arms.md)
+- [Recheck pending analyzer type and advanced cases](tasks/Recheck%20pending%20analyzer%20type%20and%20advanced%20cases.md) · WP8
+- [Recheck pending reference and relation cases](tasks/Recheck%20pending%20reference%20and%20relation%20cases.md) · WP8
+- [Recheck pending callable and type assignability cases](tasks/Recheck%20pending%20callable%20and%20type%20assignability%20cases.md) · WP8
+- [Recheck pending configuration and dependency cases](tasks/Recheck%20pending%20configuration%20and%20dependency%20cases.md) · WP8
+- [Support structured value-pool reference arguments on JavaScript](tasks/Support%20structured%20value-pool%20reference%20arguments%20on%20JavaScript.md) · WP11
+- [Support arithmetic on Int64-constrained parameters on JavaScript](tasks/Support%20arithmetic%20on%20Int64-constrained%20parameters%20on%20JavaScript.md) · WP11
+- [Support first-class builtins on JavaScript](tasks/Support%20first-class%20builtins%20on%20JavaScript.md) · WP11
+- [Support recursive JSON parse schemas on JavaScript](tasks/Support%20recursive%20JSON%20parse%20schemas%20on%20JavaScript.md) · WP11
+- [Support erased generic and key-set metadata on JavaScript](tasks/Support%20erased%20generic%20and%20key-set%20metadata%20on%20JavaScript.md) · WP11
+- [Support generic pointers on JavaScript](tasks/Support%20generic%20pointers%20on%20JavaScript.md) · WP11
+- [Support CStruct by-value ABI on JavaScript](tasks/Support%20CStruct%20by-value%20ABI%20on%20JavaScript.md) · WP11
+- [Resolve constrained generic items in JSON schemas](tasks/Resolve%20constrained%20generic%20items%20in%20JSON%20schemas.md) · WP11
+- [Accept explicit generic arguments on optional methods](tasks/Accept%20explicit%20generic%20arguments%20on%20optional%20methods.md) · WP11
+- [Reject instance method values before code generation](tasks/Reject%20instance%20method%20values%20before%20code%20generation.md) · WP11, F7
+- [Distinguish object rest from empty array patterns on JavaScript](tasks/Distinguish%20object%20rest%20from%20empty%20array%20patterns%20on%20JavaScript.md) · WP11
+- [Implement per-test include and timeout configuration](tasks/Implement%20per-test%20include%20and%20timeout%20configuration.md) · WP13
+- [Decide LCOV coverage support](tasks/Decide%20LCOV%20coverage%20support.md) · WP13
+- [Resolve workspace package names on native and WebAssembly](tasks/Resolve%20workspace%20package%20names%20on%20native%20and%20WebAssembly.md) · WP13
+- [Cover patterns and rest in the interpreter](tasks/Cover%20patterns%20and%20rest%20in%20the%20interpreter.md) · WP14
+- [Cover when and then expressions in the interpreter](tasks/Cover%20when%20and%20then%20expressions%20in%20the%20interpreter.md) · WP14
+- [Cover conversions in the interpreter](tasks/Cover%20conversions%20in%20the%20interpreter.md) · WP14
+- [Cover members and receivers in the interpreter](tasks/Cover%20members%20and%20receivers%20in%20the%20interpreter.md) · WP14
+- [Cover effect and type values in the interpreter](tasks/Cover%20effect%20and%20type%20values%20in%20the%20interpreter.md) · WP14
+- [Cover assignments in the interpreter](tasks/Cover%20assignments%20in%20the%20interpreter.md) · WP14
+- [Cover imported statics in the interpreter](tasks/Cover%20imported%20statics%20in%20the%20interpreter.md) · WP14
+- [Cover compile-time parameters in the interpreter](tasks/Cover%20compile-time%20parameters%20in%20the%20interpreter.md) · WP14
+- [Check freestanding float output without libc](tasks/Check%20freestanding%20float%20output%20without%20libc.md) · WP15
+- [Check freestanding JSON](tasks/Check%20freestanding%20JSON.md) · WP15
+- [Check freestanding stack overflow behavior](tasks/Check%20freestanding%20stack%20overflow%20behavior.md) · WP15
+
+- [Reduce division boundary corpus build time](tasks/Reduce%20division%20boundary%20corpus%20build%20time.md)
 
 ### Standard library string follow-ups (lead, 2026-11-16)
 
-- **Locale collation.**
-  Keep `String.compareLocale` runtime-only. Complete native locale collation and decide the deferred policy: the review recommends a deterministic root default, root fallback for malformed/unsupported locales with the current nonthrowing signature, and collation equality that need not imply code-unit String equality (promise only the sign). Document normalization and locale-data-version dependence, with tests on every target. These remain recommendations, not implemented policy.
-- **TcpStream buffers.** Coordinate the prelude, asynchronous runtime, both backends and fixtures to migrate read/write buffers from `Array<Byte>` to `Bytes`. Preserve byte counts, partial reads/writes and ownership; ordinary file I/O already uses Bytes.
+- [Implement locale collation](tasks/Implement%20locale%20collation.md)
+- [Coordinate TcpStream buffers](tasks/Coordinate%20TcpStream%20buffers.md)
 
 ### Exact Node/web ratchets and JavaScript follow-ups
 
-- **A test file's module-level `state`, read by a test, is undefined on JavaScript (watch-batching-engines, 2026-12-10; on `main` `0fe9efdd` too).**
-  `fa test` of a package whose test file declares `state count = 0` and reads it in a test (`design/reviews/repros/watch-batching-engines/held.test.fa`): Bun stops with `ReferenceError: count is not defined` (`faTrack(count$s), count` in `$test`); native runs it. With it, a `watch` held by a module-level value of the test file (`kept.push(watch { … })`) lives on JavaScript after the test, while native disposes it when the test's body ends: settle one lifetime with the fix.
-- **A `watch` held by a module-level value lives on JavaScript, and ends with its scope natively.**
-  Natively every `watch` that is not a module-level statement gets a `Cleanup::Dispose` of the scope that declares it (`lower/reactivity.rs`), even when its subscription moves into a module-level value; JavaScript disposes only the scoped statements (`scoped_watch`). `design/reviews/repros/watch-batching-engines/entry-held.fa` (`kept.push(watch { … })` in the entry function, then two writes): Bun and Node print `held 2` when the entry code ends, native and wasm don't. Apply the decided scope lifetime (`documentation/advanced/reactivity.md`, "Lifetime"): the block ends with the scope that declared it even when its subscription is stored elsewhere. Fix JavaScript disposal and reject an escaping subscription, as recorded in §1, "a `watch` whose `Subscription` is stored outside its function"; the test-file case above belongs to the same fix.
+- [Expose test module state on JavaScript](tasks/Expose%20test%20module%20state%20on%20JavaScript.md)
+- [Extend multi-file analyzer cases to other engines](tasks/Extend%20multi-file%20analyzer%20cases%20to%20other%20engines.md)
+- [Resolve Node TcpListener port behavior](tasks/Resolve%20Node%20TcpListener%20port%20behavior.md) · WP12
+- [Keep web VM yields live](tasks/Keep%20web%20VM%20yields%20live.md)
+- [Synchronize worker pool timeout fixtures](tasks/Synchronize%20worker%20pool%20timeout%20fixtures.md)
+- [Verify worker cancellation timing](tasks/Verify%20worker%20cancellation%20timing.md)
+- [Protect resources in deep helpers and transport](tasks/Protect%20resources%20in%20deep%20helpers%20and%20transport.md)
+- [Lower present continuations in whole native programs](tasks/Lower%20present%20continuations%20in%20whole%20native%20programs.md) · WP11
+- [Test CONC010 on per-unit WebAssembly](tasks/Test%20CONC010%20on%20per-unit%20WebAssembly.md)
+- [Remove unused detached start temporaries](tasks/Remove%20unused%20detached%20start%20temporaries.md)
+- [Support WebAssembly worker threads](tasks/Support%20WebAssembly%20worker%20threads.md)
+- [Implement the provisional std.http surface](tasks/Implement%20the%20provisional%20std.http%20surface.md)
+- [Verify full Unicode case conversion](tasks/Verify%20full%20Unicode%20case%20conversion.md)
+- [Verify JSON output for lone surrogates](tasks/Verify%20JSON%20output%20for%20lone%20surrogates.md)
+- [Add move-mutable-use-branch regression](tasks/Add%20move-mutable-use-branch%20regression.md)
+- [Add callback-capture-overlap regression](tasks/Add%20callback-capture-overlap%20regression.md)
+- [Test cross-unit function composition](tasks/Test%20cross-unit%20function%20composition.md)
 
-- **The multi-file analyzer cases run only on Bun and native (E2 review, 2026-11-25).**
-  `packages/cli/tests/packages.rs` `multi_file_cases` runs the `-- file:` cases with `fa run --target=bun` and, with LLVM, natively; not on Node, web, nor at compile time (`packages/analyzer/tests/cases.rs` checks single files only). E2's four two-file `value-semantics/transfer-*.fa` cases were checked by hand on Node and web. Acceptance: the same cases built with `fa build --target=node|web` and run, with the Node/web ratchets, and at compile time.
-
-- **Node: TcpListener.port.** Decide with the std.net pass how synchronous port discovery relates to node:net's asynchronous binding; keep the entry until resolved without discarding the explicit host.
-- **Web VM yield liveness.** Repeated `Task.yield()` uses MessageChannel ports that keep the Node web sandbox alive after main finishes. Give those host ports a correct lifecycle without losing pending messages; repro: `design/reviews/repros/inline-array/web-yield-liveness.fa`. Browser scheduling semantics remain unchanged.
-- **Shared recursive move proof.**
-  JS now consumes a single replaced optional root without calls, repeated reads, closures, suspension or resources. Move the proof into shared analysis and detach native selected children before destruction with alias/arena safety. Native prepend already moves; cursor = cursor.tail remains quadratic (20k: 2.77 s; 200k: 329.43 s). See "Waiting-branch integration" and the integration report.
-- **Worker-pool timeout fixture readiness.**
-  The one-millisecond success case after restart in `packages/codegen-llvm/tests/programs/async-worker-pool.fa` can time out on Node under the concurrent JS harness: its 1,000 ms budget includes replacement startup/import. Add explicit readiness synchronization around the timed-work assertion instead of relying on a larger cold-start allowance. Preserve timeout/restart/state checks and common target outputs; the isolated and serial-corpus controls distinguish host contention. Reproduce under shared-host load with `taskset -c 0-4 env CARGO_BUILD_JOBS=2 cargo test -p fa --test programs -- --nocapture` (default test parallelism); the failing Node output has `-1` instead of `3` after the intentional timeout. Control: `FA_PROGRAMS=async-worker-pool` with `--test-threads=1` runs the unchanged fixture on Bun/Node/web in isolation.
-- **Worker cancellation follow-up.** Preserve preparation/commit snapshot timing, cancellation during import and linear queue processing. Investigate native/free dispatch with a synchronized queued call before treating the JS microtask-order fixture as a portable cancellation test.
-- **Resource-safe deep helpers and transport.** Ordinary JS copy/equality/assignment/format/JSON-write are iterative; recursive resource destruction and finite-schema JSON parsing still need their separately scoped work. Preserve prototype shared-handle identity, helper dependency isolation and clean generated output while landing ownership.
-- **Whole-program native present continuations.**
-  `v?.direct().upper().length` (a present method result followed by more members) compiles through the per-unit pipeline (`fa run`), but whole-program lowering (`fa build file.fa`, `compile_file`, the LLVM harness: `optional-calls.fa` ratchets) refuses it with internal type names (`converting a value from Optional(Object(TypeId(…)))…`). Lower it with the chain normalizer and name Fa types in refusals; repro `design/reviews/repros/js-followups-2/native-present-continuation.fa`.
-- **CONC010 on the per-unit wasm path: the test.** `fa run --target=wasm` refuses the blocking `sleep` as `fa build --target=wasm` does (rechecked on `main`, 2026-12-06: `design/reviews/repros/js-followups-2/wasm-blocking-sleep-run.fa` is `CONC010`); add the `fa run` negative case if no test covers it yet.
-- **Unused detached-start temporary.** A detached optional start emits `let $t1; … $t1 = faDetach(…)` with `$t1` never read; emit the guarded statement without a binding. Repro `design/reviews/repros/js-followups-2/optional-start-detached-temporary.fa` (golden `optional-start.js`).
-- **Wasm threads for workers.** Workers and worker pools are refused on wasm (`CONC010`, `has_workers`) until wasm threads are implemented (decision of the lead, 2026-11-17); implement them (shared memory, flat values only, as the concurrency page describes), then enable `has_workers("wasm")` and remove the `optional-worker-calls.fa` wasm entry.
-- **Other inventory/review coverage.** Implement the provisional std.http surface; verify full-Unicode case conversion and JSON lone-surrogate output. Add regressions for move-mutable-use-branch and callback-capture-overlap when ownership lands. The historical `design/archive/spec-review.md` entries are evidence, not tasks.
-
-- **Cross-unit composition coverage.** Cover another unit’s function in a composition.
+- [Close escaped subscriptions at scope exit](tasks/Close%20escaped%20subscriptions%20at%20scope%20exit.md)
 
 ### Compiler distribution
 
 Implement the [distribution decision](decisions.md#compiler-distribution) before the first public alpha. Start with a Linux x86-64 archive.
 
-- Resolve bundled tools relative to the installation. Keep the existing helper lookup for development builds. Test that `fa version` and `fa check` work without the helper and that LLVM targets find the packaged `fa-native` outside the `PATH`.
-- Test a relocated archive on a clean host with the documented system prerequisites and no installed Bun or LLVM. Exercise default run, test and develop, native JIT, native linking and WebAssembly builds. Check the dependencies of the bundled tools as well as `fa`.
-- Update installation instructions and automate packaging and installation.
+- [Resolve bundled tools relative to the installation](tasks/Resolve%20bundled%20tools%20relative%20to%20the%20installation.md)
+- [Test relocated compiler archives on a clean host](tasks/Test%20relocated%20compiler%20archives%20on%20a%20clean%20host.md)
+- [Document compiler installation](tasks/Document%20compiler%20installation.md)
+- [Automate compiler packaging and installation](tasks/Automate%20compiler%20packaging%20and%20installation.md)
 
 ## Components (decided 2026-12-03, not started)
 
-See the [design](components.md), [specification](../documentation/advanced/components.md) and [component decisions](decisions.md#components-separate-elements-from-mounted-instances). In order:
+Follow the steps in order. See the [design](components.md), [specification](../documentation/advanced/components.md) and [component decisions](decisions.md#components-separate-elements-from-mounted-instances).
 
-1. **Specify how an application starts** (`components.md` §8): what displays the root of a tree and when its `mount` blocks run. The elements, the children, the mutable properties and the contract of a primitive are specified (2026-12-03).
-2. **Prototype** the lowering by hand in plain Fa (an instance scope, a dynamic region as a `watch` block) to check the direction before the analyzer.
-3. **Parser**: `component`, `property` and `mutable property`, `mount`, `render`, the `- item` and `- ...list` of a tree, and the warning for a doubled dash; then change the ` ```fa planned ` blocks of the documentation to ` ```fa `, and color the four keywords in the website's grammar (they are plain text today).
-4. **Analyzer**: lower a component to the existing forms; a test renderer that gives a text tree, on every target.
-5. **Dynamic regions**: `if`, `for` (by the identity of its collection, and by key over `keyedBy`, a method to add to the collections that have positions) and `when` of a tree, and the placed lists of children.
-6. **Platform files**: find `Name.<target>.js` then `Name.js` next to a primitive, check the functions of its contract, include them in the module output and in the standalone `main.js`.
-7. **The DOM renderer and a first vocabulary.**
-8. Later, in the order of `components.md` §6: the webview hosts, then the drawn renderer. And the ideas taken from Exact (§7): the test driver, the first frame at compile time.
-
-Before step 4, address the remaining reference notification gaps in §1: a `use` of a collection element, a rebindable `mutable use`, and other element-reference forms. A simple `use` alias of a scalar `state` value already notifies on Bun and native (rechecked 2026-12-11), as do the implemented loop-element sources. Open component design questions: the choice of a renderer at run time and the remaining points of `components.md` §8.
+- [Specify application startup](tasks/Specify%20application%20startup.md)
+- [Prototype component lowering in plain Fa](tasks/Prototype%20component%20lowering%20in%20plain%20Fa.md)
+- [Parse component declarations and trees](tasks/Parse%20component%20declarations%20and%20trees.md)
+- [Enable component documentation examples](tasks/Enable%20component%20documentation%20examples.md)
+- [Highlight component keywords on the website](tasks/Highlight%20component%20keywords%20on%20the%20website.md)
+- [Lower components and test rendered trees](tasks/Lower%20components%20and%20test%20rendered%20trees.md)
+- [Implement dynamic component regions](tasks/Implement%20dynamic%20component%20regions.md)
+- [Resolve platform files for primitives](tasks/Resolve%20platform%20files%20for%20primitives.md)
+- [Build the first DOM renderer](tasks/Build%20the%20first%20DOM%20renderer.md)
+- [Build component webview hosts](tasks/Build%20component%20webview%20hosts.md)
+- [Build the drawn component renderer](tasks/Build%20the%20drawn%20component%20renderer.md)
+- [Evaluate a component test driver](tasks/Evaluate%20a%20component%20test%20driver.md)
+- [Evaluate compiling the first frame](tasks/Evaluate%20compiling%20the%20first%20frame.md)
+- [Decide runtime renderer selection](tasks/Decide%20runtime%20renderer%20selection.md)
 
 ## Contained links (adopted, 2026-11-16)
 
 Owner-path function references, reference defaults/structured results, dependent effect coverage, escaping local-reference capture rejection and reference-type rejection in every owned type position are implemented across checking, JavaScript, native/wasm and compile-time evaluation.
-Next slices follow [Pool links](pool-links.md): link binding,
-containment diagnostics and effects; dense paged native storage and Index limits;
-JavaScript direct-object links; whole-owner copy/move relinking; interpreter,
-reflection/JSON/worker boundaries. Acceptance programs are
-`references/links-acceptance-{model,tree,scene,chain-index-copy,containment-errors,target-errors}.fa` in the analyzer cases. InlineArray of owned items and its documentation are integrated.
 
-Native storage facts remain conservative for types containing synchronization
-or FFI handles whose stable names are not yet defined (`Sync`, `Pointer`,
-`CString`, `CArray`). Extend that naming format in a separate reviewed change,
-with cache-version invalidation; physical layout equality already uses canonical
-types and must not be replaced by fact-name equality.
+See [Pool links](pool-links.md#implementation-and-evidence). Acceptance programs are `references/links-acceptance-{model,tree,scene,chain-index-copy,containment-errors,target-errors}.fa` in the analyzer cases. InlineArray of owned items and its documentation are integrated.
+
+- [Check link binding containment and effects](tasks/Check%20link%20binding%20containment%20and%20effects.md)
+- [Implement dense paged native link storage and Index limits](tasks/Implement%20dense%20paged%20native%20link%20storage%20and%20Index%20limits.md)
+- [Relink owned pools on copy and move](tasks/Relink%20owned%20pools%20on%20copy%20and%20move.md)
+- [Implement direct object links on JavaScript](tasks/Implement%20direct%20object%20links%20on%20JavaScript.md)
+- [Handle link boundaries in reflection JSON and workers](tasks/Handle%20link%20boundaries%20in%20reflection%20JSON%20and%20workers.md)
+- [Extend native storage names for synchronization and FFI handles](tasks/Extend%20native%20storage%20names%20for%20synchronization%20and%20FFI%20handles.md)
 
 <a id="performance"></a>
 
 ## 4. Performance
 
-- **`fa check` is super-linear in the resource locals a function moves, and Bun refuses thousands of nested `try` (pre-existing; measured by js-resource-locals-linear, 2026-12-11).**
-  js-resource-locals-linear made the JavaScript generator linear in a function's resource locals (debug build: 1,500, 3,000, 6,000 locals given to a borrowing call: `fa build --target=bun --minify=false` 0.21, 0.41, 0.82 s, base 0.58, 1.20 s and a stack overflow at 5,000). Two parts remain. **The analyzer**: with each local also pushed into an array (moved), `fa check` alone takes 1.23 s at 3,000 and 3.60 s at 6,000 (2.9 times per doubling), the generator then adds 0.1 s. **Bun**: each resource local nests the rest of its block in a `try` (`scoped_watch_statement`, `codegen-js/src/generate/reactivity.rs`); at 4,000 nested `try` blocks the program stops with "stop: stack overflow" at run time (on the base too), and from about 5,000 Bun's minifier fails to parse the file ("Maximum call stack size exceeded", `fa build` exits 1; `--minify=false` writes it, and Bun then fails to load it). Natively the same function is one frame. A flat form on JavaScript (one `try` per block, the drops in reverse order of the locals declared so far, a counter of the locals declared) would lift both, but changes the generated code of every block that owns a resource. Generator: `design/reviews/repros/cleanup-2026-12-11b/resource-locals.py <count> resource|moved|plain`.
-- **Native reactive sources still retained too long (follow-ups of native-scope-frees-reactive, 2026-12-11).**
-  A `watch` that is its block's last statement, or whose `Subscription` is used, is disposed at scope exit but freed only at program end; fix it with the JavaScript subscription lifetime entries in §1/§3. A `state` field's source is now owned by its object and made only during observer computation (state-field-source-release); relation-side sources are children of that object source (relation-side-source-in-object). Those completed changes are not remaining program-lifetime leaks.
-- **The lender links cost `deep.fa` 27% and 16% peak memory natively (native-lender-cancel, 2026-12-09; accepted by the lead for soundness).**
-  The task header grew from 32 to 64 bytes (lender, borrower list, links); `deep.fa` 0.85 s on the base against 1.09 s. The architect's note: the dropped list can reuse `lent_next` once a marked task has left its lender's list (8 bytes); measure a smaller header (a borrower list only for tasks that lend) against `deep.fa`.
+- [Reduce checker cost for moved resource locals](tasks/Reduce%20checker%20cost%20for%20moved%20resource%20locals.md)
+- [Flatten nested resource cleanup blocks on Bun](tasks/Flatten%20nested%20resource%20cleanup%20blocks%20on%20Bun.md)
+- [Free native watches at scope exit](tasks/Free%20native%20watches%20at%20scope%20exit.md)
+- [Reduce native task lender overhead](tasks/Reduce%20native%20task%20lender%20overhead.md)
+- [Validate string runtime optimizations](tasks/Validate%20string%20runtime%20optimizations.md)
+- [Evaluate whole-module cache improvements](tasks/Evaluate%20whole-module%20cache%20improvements.md)
+- [Reduce redundant union box helpers in small packages](tasks/Reduce%20redundant%20union%20box%20helpers%20in%20small%20packages.md)
+- [Profile wide asynchronous aggregate compilation](tasks/Profile%20wide%20asynchronous%20aggregate%20compilation.md)
 
-- **String micro-optimizations measured on `perf/strings` (2026-11-17, branch deleted 2026-12-06).**
-  Three small C runtime idioms gave every instruction win of that branch (−1.85% string-building, −4.21% strlist, −1.64% words, no row worse), CPU unproven (3/3 controls failed): an SSE2 byte mask in `next_byte`'s separator search on x86-64, `always_inline` on `each_ascii_match` (keeps its fixed callback visible), and direct filling of pre-counted one-byte ASCII view arrays in `split_text`. The backend split-stream mechanism (`split_streams.rs`) and the inline one-byte place append were rejected (a regression on `words` without the SSE2 mask; backend-side proofs contrary to `resolved-forms.md`). Retry only when string performance reopens, with Goose, Valgrind and clang installed (item 8 of the older queue). Evidence: `/home/castor/fa-lead/reports/perf-strings.md`, `triage-perf-strings.md`; commits `9928d5ff`, `025578ae` under `refs/archive/perf/strings`.
+### Deferred Goose pool ports
 
-- **[Whole-module cache](decisions.md#an-object-cache-for-whole-modules-perfllvm-object-cache-2026-12-01).** Evaluate JIT reuse with emulated TLS in the key, direct function hashing to avoid bitcode serialization, negative entries for freestanding refusals and stable differential-test paths that still isolate concurrent runs and cleanup.
-- **LLVM IR in small packages.** The [20-file comparison](../benchmarks/results/2026-12-13-llvm-ir.md#other-sizes-and-seeds) still exceeds Rust. Measure which per-module union box helpers can be omitted when other units and the entry never use them. Check separate compilation, error formatting and the object cache before changing their emission.
-- **Wide asynchronous aggregate compilation.** Profile optimized compilation of
-  `packages/cli/tests/programs/inline-array-second-wide-async.fa`. Its native and
-  freestanding executions and leak checks pass within the 512 MiB compiler
-  budget, but optimized compilation is still expensive. Preserve the memory ABI,
-  snapshot evaluation order and all result/callback/key assertions while reducing
-  scalar expansion; use a controlled CPU-5 measurement before claiming a gain.
-- **Deferred Goose pool ports (lead, 2026-11-16).** The
-  [sixteen-port audit](../benchmarks/audit/ports/README.md) records all structures,
-  passes and intended Rust rows. Scene/interp/sexp/calc/tree/binary-trees/graph
-  wait for implementation of the adopted one-way growing-pool links, compact widths and
-  bounded inline link lists ([decision](pool-links.md); `InlineArray` of owned items is implemented). Do not
-  use CArray integer-link approximations. Retain the current main rows until then; when replacing them, keep recursive
-  variants and change Rust pairings together. Sexp needs reverse sibling order
-  and its parser error path. The scene-children probe now rejects unsupported Array reference fields as REF010; convert it to explicit links when their storage is implemented.
-- **Stored borrowed slice keys for explicit words.** Standard Map remains the
-  main comparator with a 1.10-times-Goose goal (Int32 counters are delivered).
-  `benchmarks/audit/ports/words-slice-key/main.fa` gets REL001/REL002 for a
-  `key: String in text` slot field. Define owner-scoped stored slice lifetimes
-  and representation before an explicit table can match Goose; do not substitute
-  owning keys or hand-encoded ranges. Its intended Rust row is words_open.rs.
-- **Collection CPU controls.**
-  Repeat the [twelve-row series](../benchmarks/results/2026-11-16-ports-2.md) on a quiet machine. Eight rows failed controls. Preserve the first samples. Profile append capacity and field returns in `respond`, masked indices and deletion in `lru-open`, probe reuse and short keys in standard maps. Retain the checked failure paths.
-- **GrowingArray.** Repeat the indexing and push controls in `2026-11-16-arrays-growing.json` and the growing bytes comparison against Array. Instruction improvements alone do not establish CPU gains. Investigate hoisting indexed receivers from loop bodies while preserving bounds and stable addresses.
+**Deferred Goose pool ports (lead, 2026-11-16).** The
+[sixteen-port audit](../benchmarks/audit/ports/README.md) records all structures,
+passes and intended Rust rows. Scene/interp/sexp/calc/tree/binary-trees/graph
+wait for implementation of the adopted one-way growing-pool links, compact widths and
+bounded inline link lists ([decision](pool-links.md); `InlineArray` of owned items is implemented). Do not
+use CArray integer-link approximations. Retain the current main rows until then; when replacing them, keep recursive
+variants and change Rust pairings together. Sexp needs reverse sibling order
+and its parser error path. The scene-children probe now rejects unsupported Array reference fields as REF010; convert it to explicit links when their storage is implemented.
 
-- **Post-merge string CPU recheck (2026-11-16).**
-  The [faithful-port string audit](../benchmarks/results/2026-11-16-strings-trunk.md) passes all36 instruction gates versus clean main cbe3c5a6 (largest increase +0.644%). Preserve its first21-round CPU series. Respond/words/records/calc/sexp/word-count fail the identical-binary control; strlist straddles1.10 despite a passing control. Append a separately labeled quiet supplemental recheck before drawing CPU conclusions for those rows. String-building has a passing control and remains behind Goose (1.546/1.563); its construction/destination work stays in the ranked item below.
+- [Port scene to growing pool links](tasks/Port%20scene%20to%20growing%20pool%20links.md)
+- [Port interp to growing pool links](tasks/Port%20interp%20to%20growing%20pool%20links.md)
+- [Port sexp to growing pool links](tasks/Port%20sexp%20to%20growing%20pool%20links.md)
+- [Port calc to growing pool links](tasks/Port%20calc%20to%20growing%20pool%20links.md)
+- [Port tree to growing pool links](tasks/Port%20tree%20to%20growing%20pool%20links.md)
+- [Port binary-trees to growing pool links](tasks/Port%20binary-trees%20to%20growing%20pool%20links.md)
+- [Port graph to growing pool links](tasks/Port%20graph%20to%20growing%20pool%20links.md)
+
+### Collection and string benchmarks
+
+- [Store borrowed slice keys for explicit words](tasks/Store%20borrowed%20slice%20keys%20for%20explicit%20words.md)
+- [Repeat collection port CPU controls](tasks/Repeat%20collection%20port%20CPU%20controls.md)
+- [Repeat GrowingArray indexing and push controls](tasks/Repeat%20GrowingArray%20indexing%20and%20push%20controls.md)
+- [Recheck string CPU performance after merge](tasks/Recheck%20string%20CPU%20performance%20after%20merge.md)
+
+### Native compilation performance audit
+
+On a checkout with the native [compiler benchmark](../benchmarks/README.md#compiler) suite, reproduce the 2026-12-13 run with `just bench-compiler --suite native --files 100 --lines 500 --seed 1` (50,781 Fa lines). Check the findings on representative applications before generalizing.
+
+- [Evaluate full LTO in release builds](tasks/Evaluate%20full%20LTO%20in%20release%20builds.md)
+- [Measure the effect of LLVM IR volume on build time](tasks/Measure%20the%20effect%20of%20LLVM%20IR%20volume%20on%20build%20time.md)
+- [Default development builds to O0](tasks/Default%20development%20builds%20to%20O0.md) · WP4
 
 ### Benchmark follow-ups
 
 Use the [recorded baseline](../benchmarks/README.md#trunk-baseline--2026-11-16) and [audit protocol](../benchmarks/audit/README.md). Preserve original samples. Report runtime, instructions, memory and sizes independently. For the original ranking, input sizes and outstanding controls see the [performance investigation](archive/2026-12-13/todo.md#4-performance).
 
-- **Maps.** Separate the 64-bit borrow-initializer proof from short string keys in `word-count`. Preserve key widths and stable GrowingMap slots. Compare `lru` and `words` independently.
-- **Arrays.** Recheck fixed extents across calls and mutations in `nbody`, bulk operations and reversal. Keep the per-unit exclusions and compare against the original controls.
-- **Strings.** Profile construction, returning into a destination and comparisons on `string-building`, `respond`, `sort-objects` and `strlist`.
-- **Aggregates.** Separate traversal differences in `scene` from cache and layout costs in `sexp`, `interp` and `records`. Compare like structures after the pool ports.
-- **Growing buffers.** Extend the contiguous segment proof to parameter appends and other loop forms. Measure `appendInteger`, the main loop and mark indexing separately.
-- **Small margins.** Verify scheduling, alignment and induction variables in `mandelbrot` and `particles` before attributing the difference to code generation.
-- **Bun.** Recheck the 512 MiB failures in `push`, `records`, `sexp`, `strlist` and `sum`. Make both byte builders portable without disabling `E-NUM-19`.
-- **Compiler.** Publish cross-unit recursion facts before increasing frame budgets. Check async storage per function before proving suspension-free intervals. Keep the recursive offer and small-stack test. Prove a moved local cannot be zero before annotating cleanup loads. Measure capture proofs, module verification, the 50,000-line build's peak memory and `slow-literal-union-250`. O35 covers analyzer passes.
-
-- **Bytes copy/fill loops.**
-  Optional optimization: recognize proven contiguous indexed loops as `set(subarray)` / `fill` on JavaScript (and block operations natively). Bounds alone are insufficient. Publish source/destination owner and interval relationships, prove disjointness or equivalence to the written forward copy (overlapping views can propagate an overwritten byte), and prove a stable fill/copy expression with no per-iteration calls, async/reactive changes or observable evaluation-order effects. Preserve zero-iteration behavior. `edge-08-views.fa` pins overlapping forward-copy and fill semantics; the ordinary indexed loops stay correct until these proofs are available.
-- **`fa check` of one file grows faster than its functions when they read an array parameter's length (cleanup audit 2026-12-10d; pre-existing, debug binaries, not attributed).**
-  A file of N functions `(value: Array<Integer>): Integer => { let size = value.length; size }`: 0.94 s for 2,000, 2.03 s for 4,000, 7.55 s for 8,000 (half a millisecond a function, then one), where N functions `value + i` take 0.17 s, 0.38 s and 0.66 s, and N functions `value.push(i)` under `mutates value` 0.41 s, 0.85 s and 1.67 s; the same times on the binaries of `ec994d66`. First to find which pass it is (the agents can't run `perf` on the machine: `perf_event_paranoid` is 4). Generator: `design/reviews/repros/cleanup-2026-12-10d/many-functions.py <count> length|push|add`.
-- **Link and execution cost of warm-cache programs in `fa-codegen-llvm --test programs` (native-program-fixed-cost, 2026-12-10).**
-  After lazy tier-1 runtime bitcode (D6: interleaved empty `native -O0` 119.0 → 44.0 ms; warm-cache `tests/programs` 73.5 s under the lock at load 3.6–4.0, versus 248–505 s in validations `ah`–`al` and 316.2 s in audit 2026-12-10d at load 9 with unstated cache state), linking (~20 ms native, ~14 ms freestanding/wasm, floored by `ld.lld`/`wasm-ld` `libLLVM-18.so` startup at 13.2–13.8 ms) and running (~0.5 ms native, ~22 ms wasm on Node) account for ~70–85% of every warm-cache program (`wasm_programs` is the slowest target at 73.5 s while `native_programs` and `freestanding_programs` finish under 60 s). A pass mark beside a cached object (keyed by the object, runtime and expected annotations) is the next lever if `tests/programs` needs to get faster still.
+- [Profile map initialization and short keys](tasks/Profile%20map%20initialization%20and%20short%20keys.md)
+- [Recheck array extents across calls and mutations](tasks/Recheck%20array%20extents%20across%20calls%20and%20mutations.md)
+- [Profile string construction and returns](tasks/Profile%20string%20construction%20and%20returns.md)
+- [Isolate aggregate traversal costs](tasks/Isolate%20aggregate%20traversal%20costs.md)
+- [Extend contiguous segment proofs for growing buffers](tasks/Extend%20contiguous%20segment%20proofs%20for%20growing%20buffers.md)
+- [Verify small benchmark margins](tasks/Verify%20small%20benchmark%20margins.md)
+- [Investigate Bun memory limit failures](tasks/Investigate%20Bun%20memory%20limit%20failures.md)
+- [Check async storage per function](tasks/Check%20async%20storage%20per%20function.md)
+- [Measure capture proofs and module verification](tasks/Measure%20capture%20proofs%20and%20module%20verification.md)
+- [Measure peak memory on the large compiler benchmark](tasks/Measure%20peak%20memory%20on%20the%20large%20compiler%20benchmark.md)
+- [Measure slow-literal-union-250](tasks/Measure%20slow-literal-union-250.md)
+- [Optimize contiguous Bytes copy and fill loops](tasks/Optimize%20contiguous%20Bytes%20copy%20and%20fill%20loops.md)
+- [Profile checker scaling for array length reads](tasks/Profile%20checker%20scaling%20for%20array%20length%20reads.md)
+- [Reduce link and execution costs in warm LLVM tests](tasks/Reduce%20link%20and%20execution%20costs%20in%20warm%20LLVM%20tests.md)
 
 ## 5. fa check and the three project shapes
 
-- **D7 — Keep file and line information in backtraces** (owner, 2026-12-13). Compare `split-debuginfo = "unpacked"` with the current `line-tables-only` baseline on a representative rebuild. Check total writes, elapsed time and backtrace locations in both dev and test builds before changing defaults.
+- [Preserve file and line information in backtraces](tasks/Preserve%20file%20and%20line%20information%20in%20backtraces.md) · D7
 
-- **Diagnostics audit of 2026-11-17**
-  ([`reviews/diagnostics-2026-11-17.md`](reviews/diagnostics-2026-11-17.md): 434 codes read, 249 programs with one mistake each run through `fa check`; the programs and their outputs are outside the repository, in `/home/castor/fa-lead/reports/repros/diagnostics/`). 64 programs give a cascade, 6 wrong programs are accepted, more than 40 get advice that doesn't fix the program. One small task per group; the style rules are decided ([diagnostic style](decisions.md#diagnostics-give-one-actionable-fix-per-mistake)):
-  1. *The harness first* (F20): the analyzer cases check the message text, the column and the notes, not only the code and the line; the audit's corpus becomes cases.
-  2. *One error per mistake* (F8, F11, F18): diagnostics sorted by position, parser cascades cut, no warning that depends on a failed check.
-  3. *Constructs of other languages* (F1, F2, F3, F10, F14): `const`, `var`, `fn`, `class`, `{ name: "Ada" }`, `function add(a) {`, `?:`, `&&`, `===`… get "Fa has no `X`: write `Y`", never "not declared" or "not supported yet by the analyzer".
-  4. *Unknown names* (F6): a "did you mean", and `null`, `None`, `print`, `len`, `this`… named.
-  5. *Wrong fixes* (F4, F5, F9, F12, F16): fixes that write the removed parenthesized generics; `%` told to become a percentage instead of `%%`; module mistakes; placeholder names; the unused `catch` binding (decided: no warning).
-  6. *Accepted wrong programs* (F7): a method without a call (`FN086` has no emitter), a `static` call without `@`, a file named `my-utils.fa` (`MOD001`); `Set.from(…, key = …)` and `MEM004` come with their own branches.
-  7. *Notes and types* (F13, F15, F17): other places as notes with their location (kept by `--format=json`), never "(line N)"; types as the user wrote them; the bogus diagnostic inside a string.
-  8. *The registry* (§1, §6): 34 codes never emitted, 9 never tested, 33 of 434 documented; per-code table: 103 to reword, 12 wrong, 29 missing, 5 dead. One printed code scheme (open: the area codes `MEM004` or the `E-…`/`W-…` names), one code per parser error class, every code documented and reachable by `fa help <code>`.
-- **Diagnostic clarity.** Audit every message/fix, duplicate/cascade reports (ref-duplicate-report, ref-error-cascade) and nested-call/stack limits (stack-overflow-chain-1500 and the undocumented compile-time depth limit). Obtain the missing W-ERR-1 slice repro; it is not reproduced, and proven/unproven bounds currently behave as specified.
-- **Quiet checker acceptance rerun.**
-  The [2026-11-17 paired audit](../benchmarks/results/2026-11-17-check-speed.md) is complete; all timing verdicts are provisional because one-minute load was 15–38 on six cores. Run `check_speed.py --mode benchmark --report <new-quiet.json>` with L1<6; retain the first noisy series and controls, and rerun the three timeout programs. The <=1.20 gate is default-parallelism wall time. [Command and methodology](../benchmarks/compiler/README.md).
-- **Checker AST access (2–4 days; planning hypothesis 4–8% CPU).** Reduce repeated borrowed view/id/children/name decoding and child-vector materialization; shared AST/syntax helpers are 14.74% of the audit's instructions. Reuse scan-produced parents/read facts with compact per-unit storage. Preserve 512 MiB and deterministic diagnostics; analysis-pass changes belong to O35 after semantics.
-- **Checker scratch/copy churn (2–4 days; hypothesis 4–9% CPU).** Measure bounded per-worker reuse of transient node tables and buffers after interface publication; distinguish retained language-server sessions. Pipeline/other analyzer helpers are 9.90%, shared runtime/library costs 17.55% (not all allocation). Keep global/local type identity and sink lifetimes sound.
-- **Checker duplicate parse/scan/name work (3–5 days; hypothesis 4–7% CPU).** At 2,000 files, 1,710 trees are parsed again after the 128 MiB cache. Preserve complete graph edges while reusing name IDs/parents or making the first dependency scan lighter. Lexer alone is 5.21% of instructions; removing the extra parse has only a bounded five-point whole-process budget.
-- **Checker provenance worklist reuse, O35 (1–3 days per slice; hypothesis 2–5% CPU).**
-  Reuse evaluated producer/read/reference lists and avoid storing proven-empty origin state. Primitive borrowed values still carry owner contracts; type-only pruning is unsound. `record_value_origins` has 1.61% exclusive /8.80% inclusive cost. Require stable ownership semantics, the full reference matrix and P10 diagnostics.
-- **Checker type/interface queries (3–5 days; hypothesis 4–9% CPU).**
-  Profile concrete callers and hit rates before narrowing repeated symbol/type work or compacting publication. Type helpers are 23.82%; interface publication is 8.70% inclusive. P9 cache-clear removal already exists; do not cache incomplete or context-dependent results. The gain ranges overlap and are not accepted speedups; targeted pass reuse alone does not promise the 20% goal.
-- **Tooling audit of 2026-11-17** ([`reviews/tooling-2026-11-17.md`](reviews/tooling-2026-11-17.md): 34 findings on Bun, Node and web, 11 serious; its test projects are outside the repository, in `/home/castor/fa-lead/reports/repros/tooling/`). One small task per group, each finding fixed with a CLI test:
-  1. *Silent successes*: errors of `workspace.fa` ignored (W1), `fa test <file.fa>` runs nothing and exits 0 (S2), a library-only package "builds" and "runs" an empty program (P7).
-  2. *Standalone files*: `@import` never resolves (S1), no `fa update` (S3), a non-script file of a package runs as a standalone file (P3), `fa run` without a path (P2).
-  3. *Build output*: a script build overwrites the application's (P1), concurrent builds share `<output>.partial` (W2), stale modules stay (W3), test files are analyzed (L2), one Bun call per module to minify (L1: 29 s for 600 files).
-  4. *Command surface*: `--format=json` loses load errors (C3), `fa <command> --help` (C1), suggestions (C2), broken pipe panic (C4), options silently ignored (C5), `fa new` nesting (C6), `fa format <package>` and name/folder ambiguity (C8, C9).
-  5. *Dependencies*: a mismatching tag is skipped with a warning (D1, decided), `fa update <key>` blocked by another dependency (D2), cycles between packages refused (W5, decided), `DEP008` for a missing sibling (W6), lockfile edges (L3), repeated workspace errors (W4).
-  6. *Processes*: busy port in `fa develop` (C7), `fa preview` leaves its server behind (P6).
-  7. *Pages against the tool* (P5, G1): check the remaining documentation of unsupported flags (`--coverage`, `preview --profile`, `test --overflow-checks`); the README and installation page were updated in `ac9603b84`, including the installation page's coverage claim; the web-server guide needs `std.http`; `--output` relative to the current folder (P8).
-  8. *Native and wasm*: the eleven groups of combinations listed at the end of the review, to run with `fa-native`.
-- **Raw benchmark series in the repository.** `benchmarks/results/` holds raw JSON benchmark series (about 178 MB across 63 top-level JSON files, checked 2026-12-11). Decide the retention (the generated Markdown tables and the current baseline stay; older raw series leave the tree), check what the audit driver's tests read, and stop committing a raw series per run.
-- **Command/shape matrix (WP13).** Standalone, package and workspace: check/build/run/test/develop/preview where supported, on every target. Cover native/wasm workspace package lookup, sibling/Git/remote dependencies on native/wasm/web, per-unit versus whole builds, link settings, standalone tests, watch and whole-workspace development/preview; make intentional target refusals explicit.
-- **CLI diagnostics and coverage policy.** Add CLI002/003/005/009, deno, missing-LLVM and fa update CLI001 cases; implement or revise advertised coverage and per-test configuration without silently ignoring options.
-- **Final reviews.** Schedule the second analyzer review after M2/M3, tooling review after the shape matrix, and final backend reviews after completeness. The trunk merge review is delivered; preserve its repros.
+### Diagnostics audit
+
+The [diagnostics audit](reviews/diagnostics-2026-11-17.md) covered 434 codes and 249 programs with one mistake each. It found 64 cascades, 6 incorrect programs that passed and over 40 ineffective fixes. The programs and outputs are in `/home/castor/fa-lead/reports/repros/diagnostics/`. Follow the [diagnostic style](decisions.md#diagnostics-give-one-actionable-fix-per-mistake) for each group.
+
+- [Assert diagnostic text columns and notes](tasks/Assert%20diagnostic%20text%20columns%20and%20notes.md) · F20
+- [Suppress warnings based on failed checks](tasks/Suppress%20warnings%20based%20on%20failed%20checks.md) · F8
+- [Order diagnostics and cut parser cascades](tasks/Order%20diagnostics%20and%20cut%20parser%20cascades.md) · F11
+- [Deduplicate diagnostics for one mistake](tasks/Deduplicate%20diagnostics%20for%20one%20mistake.md) · F18
+- [Explain foreign declaration syntax](tasks/Explain%20foreign%20declaration%20syntax.md) · F1
+- [Explain colons in object initializers](tasks/Explain%20colons%20in%20object%20initializers.md) · F2
+- [Explain foreign function declarations](tasks/Explain%20foreign%20function%20declarations.md) · F3
+- [Explain foreign operators](tasks/Explain%20foreign%20operators.md) · F10
+- [Distinguish unknown APIs from compiler gaps](tasks/Distinguish%20unknown%20APIs%20from%20compiler%20gaps.md) · F14
+- [Suggest corrections for unknown names](tasks/Suggest%20corrections%20for%20unknown%20names.md) · F6
+- [Remove obsolete generic syntax from fixes](tasks/Remove%20obsolete%20generic%20syntax%20from%20fixes.md) · F4
+- [Recommend the remainder operator](tasks/Recommend%20the%20remainder%20operator.md) · F5
+- [Accept unused catch bindings without warning](tasks/Accept%20unused%20catch%20bindings%20without%20warning.md) · F9
+- [Correct module diagnostic fixes](tasks/Correct%20module%20diagnostic%20fixes.md) · F12
+- [Use actual names in suggested fixes](tasks/Use%20actual%20names%20in%20suggested%20fixes.md) · F16
+- [Require the compile-time call marker](tasks/Require%20the%20compile-time%20call%20marker.md) · F7
+- [Reject invalid module filenames](tasks/Reject%20invalid%20module%20filenames.md) · F7
+- [Preserve related diagnostic locations in JSON](tasks/Preserve%20related%20diagnostic%20locations%20in%20JSON.md) · F13
+- [Render types as written in diagnostics](tasks/Render%20types%20as%20written%20in%20diagnostics.md) · F15
+- [Avoid spurious diagnostics inside strings](tasks/Avoid%20spurious%20diagnostics%20inside%20strings.md) · F17
+- [Audit diagnostic registry coverage and codes](tasks/Audit%20diagnostic%20registry%20coverage%20and%20codes.md) · WP8
+- [Audit nested call and stack limits](tasks/Audit%20nested%20call%20and%20stack%20limits.md)
+- [Reproduce the W-ERR-1 slice report](tasks/Reproduce%20the%20W-ERR-1%20slice%20report.md)
+
+### Checker performance
+
+- [Rerun checker acceptance on a quiet machine](tasks/Rerun%20checker%20acceptance%20on%20a%20quiet%20machine.md) · 7
+- [Reduce checker AST access costs](tasks/Reduce%20checker%20AST%20access%20costs.md)
+- [Reduce checker scratch allocations and copies](tasks/Reduce%20checker%20scratch%20allocations%20and%20copies.md)
+- [Eliminate duplicate checker parse and scan work](tasks/Eliminate%20duplicate%20checker%20parse%20and%20scan%20work.md)
+- [Reuse checker provenance worklists](tasks/Reuse%20checker%20provenance%20worklists.md) · O35
+- [Optimize checker type and interface queries](tasks/Optimize%20checker%20type%20and%20interface%20queries.md)
+
+### Tooling audit
+
+The [tooling audit](reviews/tooling-2026-11-17.md) reported 34 findings on Bun, Node and web, including 11 serious issues. Test projects live in `/home/castor/fa-lead/reports/repros/tooling/`. Cover each finding with a CLI test.
+
+- [Report workspace configuration errors](tasks/Report%20workspace%20configuration%20errors.md) · W1
+- [Discover standalone file tests](tasks/Discover%20standalone%20file%20tests.md) · S2, WP13
+- [Reject empty library entry points](tasks/Reject%20empty%20library%20entry%20points.md) · P7
+- [Resolve imports in standalone files](tasks/Resolve%20imports%20in%20standalone%20files.md) · S1
+- [Update standalone lockfiles](tasks/Update%20standalone%20lockfiles.md) · S3
+- [Preserve package context when running a file](tasks/Preserve%20package%20context%20when%20running%20a%20file.md) · P3
+- [Run the current package without a path](tasks/Run%20the%20current%20package%20without%20a%20path.md) · P2
+- [Separate script and application build outputs](tasks/Separate%20script%20and%20application%20build%20outputs.md) · P1
+- [Isolate concurrent build staging folders](tasks/Isolate%20concurrent%20build%20staging%20folders.md) · W2
+- [Remove stale modules from build output](tasks/Remove%20stale%20modules%20from%20build%20output.md) · W3
+- [Exclude test files from application builds](tasks/Exclude%20test%20files%20from%20application%20builds.md) · L2
+- [Batch Bun minification across modules](tasks/Batch%20Bun%20minification%20across%20modules.md) · L1
+- [Report load errors in JSON output](tasks/Report%20load%20errors%20in%20JSON%20output.md) · C3
+- [Support help for individual commands](tasks/Support%20help%20for%20individual%20commands.md) · C1
+- [Suggest corrections for mistyped commands](tasks/Suggest%20corrections%20for%20mistyped%20commands.md) · C2
+- [Handle broken output pipes](tasks/Handle%20broken%20output%20pipes.md) · C4
+- [Report ignored command options](tasks/Report%20ignored%20command%20options.md) · C5
+- [Guard against accidental nested projects](tasks/Guard%20against%20accidental%20nested%20projects.md) · C6
+- [Format workspace packages by name](tasks/Format%20workspace%20packages%20by%20name.md) · C8
+- [Resolve ambiguous folder and package names](tasks/Resolve%20ambiguous%20folder%20and%20package%20names.md) · C9
+- [Skip mismatching dependency tags with a warning](tasks/Skip%20mismatching%20dependency%20tags%20with%20a%20warning.md) · D1
+- [Isolate updates of a named dependency](tasks/Isolate%20updates%20of%20a%20named%20dependency.md) · D2
+- [Reject package dependency cycles](tasks/Reject%20package%20dependency%20cycles.md) · W5
+- [Clarify errors for missing sibling packages](tasks/Clarify%20errors%20for%20missing%20sibling%20packages.md) · W6
+- [Check lockfile recovery and range changes](tasks/Check%20lockfile%20recovery%20and%20range%20changes.md) · L3
+- [Report workspace dependency errors once](tasks/Report%20workspace%20dependency%20errors%20once.md) · W4
+- [Report a busy development port](tasks/Report%20a%20busy%20development%20port.md) · C7
+- [Stop the web preview server on exit](tasks/Stop%20the%20web%20preview%20server%20on%20exit.md) · P6
+- [Verify documented command flags](tasks/Verify%20documented%20command%20flags.md) · P5, G1
+- [Document the build output base directory](tasks/Document%20the%20build%20output%20base%20directory.md) · P8
+- [Audit native and WebAssembly command combinations](tasks/Audit%20native%20and%20WebAssembly%20command%20combinations.md)
+
+### Coverage and reviews
+
+- [Decide retention of raw benchmark series](tasks/Decide%20retention%20of%20raw%20benchmark%20series.md)
+- [Test the command and project shape matrix](tasks/Test%20the%20command%20and%20project%20shape%20matrix.md) · WP13
+- [Add missing CLI diagnostic cases](tasks/Add%20missing%20CLI%20diagnostic%20cases.md) · WP13
+- [Schedule the second analyzer review](tasks/Schedule%20the%20second%20analyzer%20review.md)
+- [Schedule the tooling review](tasks/Schedule%20the%20tooling%20review.md)
+- [Schedule final backend reviews](tasks/Schedule%20final%20backend%20reviews.md)
 
 ### Findings outside the links reference branch (second review)
 
-- Destructured loop variables must keep their element places: `for { value } in values { value += 10 }` currently assigns to a JavaScript `const`, the evaluator keeps 1, and native/wasm correctly produce 11. Reproduction: `design/reviews/repros/links-1a-2/pre-existing-destructured-loop-write.fa`; the loops specification requires references; on JavaScript a destructured name is also a copy when the body replaces its element or writes its field by index (`design/reviews/repros/js-loop-variable-reference/destructured.fa`: Bun `pair 1 2`, native `pair 11 12`; `destructured-field.fa`: Bun `field 1 2`, native `field 11 2`): bind the names to `items[position]` fields when the loop is `REPLACES_ELEMENTS` or written (review of js-loop-variable-reference, 2026-12-11).
-- Methods of a nested type must resolve the enclosing owner's fields: `World.Node` cannot currently read `owner.nodes` for a `World` parameter (EFF008/AN001). Reproduction: `design/reviews/repros/links-1a-2/pre-existing-nested-type-outer-field.fa` (also blocks `design/reviews/repros/links-1a-2/nested-default-effects.fa`).
+- [Preserve places for destructured loop variables](tasks/Preserve%20places%20for%20destructured%20loop%20variables.md)
+- [Resolve enclosing fields in nested type methods](tasks/Resolve%20enclosing%20fields%20in%20nested%20type%20methods.md)

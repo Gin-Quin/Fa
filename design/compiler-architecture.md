@@ -83,7 +83,7 @@ Run these from the repository root after [setting up the test tools](../README.m
 | Native execution | `cargo test -p fa --test jit` compares JIT and linked execution. `FA_JIT_TRACE=1` reports the path taken by `fa run` or `fa test` with `--target=native`. |
 | C library exports | `cargo test -p fa --test c_library` and `cargo test -p fa-codegen-llvm --test main c_library::` cover API diagnostics, headers, linking and loading. |
 | LLVM code generation | `cargo test -p fa-codegen-llvm --test main --test programs --test both_levels` includes [annotated programs](../packages/codegen-llvm/tests/programs.rs) and selected regressions at O0 and O3 with leak checks. Use `FA_PROGRAMS` to filter program paths. |
-| Reproductions linked from [todo.md](todo.md) | `cargo test -p fa --test cited_reproductions` checks that cited programs pass `fa check` or report the code declared in their first line with `-- refused: <code>`. |
+| Reproductions cited in the [index](todo.md) and [task notes](tasks/) | `cargo test -p fa --test cited_reproductions` checks that cited programs pass `fa check` or report the code declared in their first line with `-- refused: <code>`. |
 
 Additional checks outside the regular suite depend on the change.
 

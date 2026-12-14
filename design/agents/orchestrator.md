@@ -34,7 +34,7 @@ No silent model substitution. GPT Sol is sometimes stopped by its provider's fil
 - **A task is one to two hours of one engineer**, green alone, reviewable in one sitting, a few files. Write it to `/home/castor/fa-lead/tasks/<name>.md`: what is decided, the defect with its programs, the scope in numbered items (each committed separately, each able to land alone), the other running agents' areas, red-before tests, the gate, a size limit (from the architect's list of what is added and deleted when there is one; a fix that reads an analyzer fact in an engine also prices publishing it and reading it across units), deadlines in clock time, the report file. If you can't write the acceptance tests, the task is not understood: give an architect a read-only study first.
 - **At most three building agents** at once, in disjoint areas (e.g. analyzer moves / reference checker / native lowering). Reviewers and architects are light. **Owner, 2026-12-10: at most four agents at once on the machine, the cleanup architect included (nine used too much processor time); no fast mode; a decision you are not sure of goes to a Fable 5.2 architect.**
 - Check a repro on `main` before giving a task (the bug may be gone: three todo entries were stale in one day).
-- The queue is `design/todo.md` §0; update it when you launch, land or learn.
+- Keep `design/todo.md` §0 in sync with the `priority` in each task note. Keep active tasks at `todo` through review unless blocked. Mark them `done` when they land. Keep rejected ideas as `abandoned` with the reason. Remove both from the queue.
 
 ## Running agents (Paseo command line)
 
@@ -93,7 +93,7 @@ When the owner sets a stop time: no new task within about 4 hours of it (a task 
 |---|---|
 | `/home/castor/fa-lead/STATE.md` | Resume point (top), where things are, the merge counter |
 | `/home/castor/fa-lead/TASKS.md` | The board of the current wave: one line per task, its agent, status |
-| `design/todo.md` | The single list of open work; §0 is the queue, in order |
+| `design/todo.md` | Index of the notes in `design/tasks/` with the ordered queue in §0 |
 | `design/decisions.md` | Lasting choices and their rationale |
 | `design/journal.md` | One entry per landing or milestone |
 

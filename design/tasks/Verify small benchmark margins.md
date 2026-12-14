@@ -1,0 +1,14 @@
+---
+status: backlog
+priority: Non classée
+area: Benchmarks
+tags:
+  - performance
+  - benchmarks
+---
+
+# Verify small benchmark margins
+
+**Small margins.** Verify scheduling, alignment and induction variables in `mandelbrot` and `particles` before attributing the difference to code generation.
+
+[Benchmark protocol](../todo.md#Benchmark%20follow-ups)

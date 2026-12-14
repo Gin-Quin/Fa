@@ -1,0 +1,15 @@
+---
+status: backlog
+priority: Non classée
+area: Benchmarks
+tags:
+  - collections
+  - performance
+  - benchmarks
+---
+
+# Profile map initialization and short keys
+
+**Maps.** Separate the 64-bit borrow-initializer proof from short string keys in `word-count`. Preserve key widths and stable GrowingMap slots. Compare `lru` and `words` independently.
+
+[Benchmark protocol](../todo.md#Benchmark%20follow-ups)

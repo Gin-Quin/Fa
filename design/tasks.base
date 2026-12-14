@@ -1,0 +1,192 @@
+filters:
+  and:
+    - file.inFolder("design/tasks")
+    - file.ext == "md"
+formulas:
+  rank: if(["P1", "P2", "P3", "P4", "P5"].contains(priority), number(priority.slice(1)), 6)
+  topic: tags[0]
+properties:
+  file.name:
+    displayName: Task
+  note.priority:
+    displayName: Priority
+  note.tags:
+    displayName: Tags
+  note.status:
+    displayName: Status
+  note.area:
+    displayName: Area
+  note.ids:
+    displayName: IDs
+  formula.topic:
+    displayName: Primary tag
+  formula.rank:
+    displayName: Priority order
+views:
+  - type: table
+    rowHeight: medium
+    name: Table
+    order:
+      - file.name
+      - priority
+      - tags
+      - status
+      - area
+      - ids
+    sort:
+      - property: formula.rank
+        direction: ASC
+      - property: file.name
+        direction: ASC
+    columnSize:
+      file.name: 455
+      note.priority: 115
+      note.status: 100
+      note.tags: 350
+      note.area: 115
+      note.ids: 105
+  - type: table
+    rowHeight: medium
+    name: Next
+    filters:
+      and:
+        - formula.rank <= 5
+        - status != "done"
+        - status != "abandoned"
+    order:
+      - priority
+      - file.name
+      - tags
+      - status
+      - area
+      - ids
+    sort:
+      - property: formula.rank
+        direction: ASC
+      - property: file.name
+        direction: ASC
+    columnSize:
+      file.name: 455
+      note.priority: 115
+      note.status: 100
+      note.tags: 350
+      note.area: 115
+      note.ids: 105
+  - type: table
+    rowHeight: medium
+    name: By tag
+    groupBy:
+      property: formula.topic
+      direction: ASC
+    order:
+      - file.name
+      - priority
+      - tags
+      - status
+      - area
+      - ids
+    sort:
+      - property: formula.rank
+        direction: ASC
+      - property: file.name
+        direction: ASC
+    columnSize:
+      file.name: 455
+      note.priority: 115
+      note.status: 100
+      note.tags: 350
+      note.area: 115
+      note.ids: 105
+  - type: table
+    rowHeight: medium
+    name: By priority
+    groupBy:
+      property: priority
+      direction: ASC
+    groupOrder:
+      - P1
+      - P2
+      - P3
+      - P4
+      - P5
+      - Non classée
+    order:
+      - file.name
+      - tags
+      - status
+      - area
+      - ids
+    sort:
+      - property: file.name
+        direction: ASC
+    columnSize:
+      file.name: 455
+      note.status: 100
+      note.tags: 350
+      note.area: 115
+      note.ids: 105
+  - type: table
+    rowHeight: medium
+    name: By area
+    groupBy:
+      property: area
+      direction: ASC
+    order:
+      - file.name
+      - priority
+      - tags
+      - status
+      - ids
+    sort:
+      - property: formula.rank
+        direction: ASC
+      - property: file.name
+        direction: ASC
+    columnSize:
+      file.name: 455
+      note.priority: 115
+      note.status: 100
+      note.tags: 350
+      note.ids: 105
+  - type: kanban-property
+    name: Board
+    groupBy:
+      property: status
+      direction: ASC
+    order:
+      - priority
+      - tags
+      - ids
+    sort:
+      - property: formula.rank
+        direction: ASC
+      - property: file.name
+        direction: ASC
+    cardSize: 225
+    cardFolder: design/tasks
+    showEmptyColumns: true
+    userDefinedColumns: '["backlog","todo","blocked","done","abandoned"]'
+    boardState: '[{"name":"backlog","icon":null,"isCollapsed":false},{"name":"todo","icon":null,"isCollapsed":false},{"name":"blocked","icon":null,"isCollapsed":false},{"name":"done","icon":null,"isCollapsed":false},{"name":"abandoned","icon":null,"isCollapsed":false}]'
+  - type: table
+    rowHeight: medium
+    name: Blocked
+    filters:
+      and:
+        - status == "blocked"
+    order:
+      - file.name
+      - priority
+      - tags
+      - area
+      - ids
+    sort:
+      - property: formula.rank
+        direction: ASC
+      - property: file.name
+        direction: ASC
+    columnSize:
+      file.name: 455
+      note.priority: 115
+      note.tags: 350
+      note.area: 115
+      note.ids: 105

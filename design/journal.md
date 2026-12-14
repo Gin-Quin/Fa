@@ -1202,3 +1202,7 @@ The checker rejects [conditional write targets](../packages/analyzer/tests/cases
 Validation at `5074af3ad` passed formatting, clippy, the workspace (1,711 passed, 9 ignored), the full reference and string suites, the analyzer boundary, the build without LLVM, the site checks and build, and all 356 JavaScript runtime tests. The 18 new programs supported by LLVM produced matching output at `-O0` and `-O3` in 36 clean Valgrind runs with leak checks.
 
 Paired release medians against `662f06065`, in milliseconds, were 8.10 → 7.97 for checking, 18.38 → 18.06 for a Bun build and 320.74 → 318.97 for a native build. Joining 50,000 tasks took 8.74 → 8.76 on native and 53.30 → 53.56 on Bun. A focused check of 130 iterator chains took 73.7 → 76.0 ms after accounting for delayed callback effects. The generated JavaScript for that control stayed byte-identical.
+
+## 2026-12-14 — Organize open work as Obsidian notes
+
+The [task index](todo.md) links to one note per action. [Obsidian Bases](tasks.base) reads status, area, queue rank and earlier identifiers from those notes. The [reproduction test](../packages/cli/tests/cited_reproductions.rs) reads the index and the notes together. It checked the same 433 programs before and after the migration.

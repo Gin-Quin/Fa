@@ -29,6 +29,11 @@ dev package:
     	echo "❌ Invalid package: {{ package }}"; \
     fi
 
+# List or read filtered task notes (just tasks --help)
+[positional-arguments]
+tasks *arguments:
+    @bun scripts/tasks.ts "$@"
+
 # Run every test of the workspace, the test binaries concurrently (`FA_TEST_JOBS` at once, default 3)
 test *arguments:
     scripts/test-workspace.sh {{ arguments }}

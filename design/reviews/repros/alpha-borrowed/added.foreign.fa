@@ -1,0 +1,11 @@
+type Resource = {
+	values: Array<Integer>
+	function destroy = (self) => console.log("drop", self.values.get(0) ?? -2)
+}
+function read = (item: Resource?): Integer => if item is none { -1 } else { item.values.get(0) ?? -2 }
+function test = () => {
+	mutable groups: Array<Pool<Resource>> = [[]]
+	console.log("kept", read(groups.get(0)?.add(Resource { values = [30] })))
+	console.log("end")
+}
+test()

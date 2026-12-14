@@ -1,0 +1,19 @@
+type Box = { items: Array<String> }
+function pick = (index: Integer, boxes: Array<Box>): Box in boxes throws IndexError =>
+	try boxes[index]
+function grow = (list: Array<String>) mutates list => list.push("c")
+function run = (flag: Boolean) throws IndexError => {
+	mutable first = Box { items = ["a"] }
+	mutable second = Box { items = ["b"] }
+	mutable boxes = [first]
+	mutable others = [second]
+	(if flag { first } else { second }).items = []               -- error: E-DECL-3
+	(if flag { first } else { second }) .= { items = [] }        -- error: E-DECL-3
+	try (if flag { boxes } else { others })[0] = first           -- error: E-DECL-3
+	grow((try pick(0, if flag { boxes } else { others })).items) -- error: EF012, EF012
+	use chosen = try pick(0, if flag { boxes } else { others })  -- error: REF004
+	use items = (if flag { first } else { second }).items        -- error: REF004
+	grow(Box { items = [] }.items)                               -- error: EF012
+	grow([["a"]][0])                                             -- error: EF012
+}
+run(true) catch _ => {}

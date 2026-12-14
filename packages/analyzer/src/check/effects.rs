@@ -15,9 +15,9 @@
 //!   declare every effect it has (`EFF001`–`EFF004`); a single-expression
 //!   body, a lambda, a test and the top level infer theirs. The function
 //!   type carries the effects (`FnSig::effects`), substituted at each call.
-//! - A lambda's effects on places it captures are effects of the code that
-//!   creates it (it runs during the call it is given to); a local function's
-//!   are applied at each of its calls.
+//! - A lambda's captured writes ordinarily occur in the call it is given
+//!   to. Lazy adapters defer them until consumption. A local function's
+//!   writes are applied at each of its calls.
 
 use std::sync::Arc;
 
@@ -1910,7 +1910,12 @@ impl Walker<'_> {
 		let name = self.callee_name(callee);
 		// the local functions it calls or is given: the references they
 		// capture are read here
-		let closures = self.called_closures(callee, &info);
+		let adapter = Self::iterator_adapter(info.callee);
+		let closures = if adapter {
+			Vec::new()
+		} else {
+			self.called_closures(callee, &info)
+		};
 		// a built-in consumes what it owns (`builtins::effects::owns_argument`)
 		// before its callback runs: `reduce`'s initial value too
 		if let Callee::Builtin(_) = info.callee {
@@ -2364,9 +2369,22 @@ impl Walker<'_> {
 		}
 		self.kept_narrowings.clear();
 		self.effect_types.clear();
-		// a local function called or given: its effects on captured places
-		for declaration in closures {
+		// Consuming the chain runs its callbacks while iterating the source.
+		let consumer = !adapter && Self::iterator_method(info.callee);
+		let depth = self.body.flow.iterating.len();
+		if consumer && let Some((source, _)) = receiver.and_then(|node| self.iterator_source(node))
+		{
+			self.body.flow.iterating.extend(source);
+		}
+		for &declaration in &closures {
 			self.apply_closure_effects(declaration, n);
+		}
+		if consumer {
+			self.body.flow.iterating.truncate(depth);
+			// A callback may read its captures after any other callback ran.
+			for declaration in closures {
+				self.check_captured_references(n, declaration);
+			}
 		}
 	}
 
@@ -2552,12 +2570,17 @@ impl Walker<'_> {
 		info: &crate::analysis::CallInfo,
 	) -> Vec<NodeId> {
 		let mut closures = Vec::new();
+		let iterator = Self::iterator_method(info.callee);
+		if iterator && let Some((receiver, _)) = self.callee_access(callee) {
+			closures.extend(self.iterator_callbacks(receiver));
+		}
 		if let Callee::Function(declaration) = info.callee {
 			closures.push(declaration);
 		}
 		let given = info.arguments.iter().filter_map(|argument| match argument {
 			Argument::Given(value)
-				if !matches!(self.view(self.strip_groups(*value)), View::Lambda { .. }) =>
+				if iterator
+					|| !matches!(self.view(self.strip_groups(*value)), View::Lambda { .. }) =>
 			{
 				Some(*value)
 			}
@@ -2568,7 +2591,10 @@ impl Walker<'_> {
 				self.evaluated_origins(value)
 					.closures
 					.iter()
-					.filter_map(|origin| origin.callable.local())
+					.filter_map(|origin| match origin.callable {
+						crate::flow::values::CallableOrigin::Deferred(callback) => Some(callback),
+						other => other.local(),
+					})
 					.map(|lambda| {
 						self.a
 							.functions
@@ -3707,6 +3733,45 @@ impl Walker<'_> {
 			.collect()
 	}
 
+	/// A projection or a returned reference writes through its owner. Follow
+	/// the result's declared path, even if the owner isn't the first argument.
+	fn storage_root(&self, mut node: NodeId) -> NodeId {
+		loop {
+			node = self.strip_groups(node);
+			node = match self.view(node) {
+				View::Access { target, .. }
+				| View::OptionalAccess { target, .. }
+				| View::Index { target, .. }
+				| View::Try(target) => target,
+				View::Call { callee, .. } if self.reference_results.contains_key(&node) => {
+					let Some(call) = self.a.calls.get(&node) else {
+						break;
+					};
+					if matches!(call.callee, Callee::Builtin(_)) {
+						node = callee;
+						continue;
+					}
+					let Some(index) = self.signature_of(self.type_of(callee)).and_then(|sig| {
+						crate::lower::calls::reference_owner_position(&self.s.types, sig)
+					}) else {
+						break;
+					};
+					match call.arguments.get(index) {
+						Some(Argument::Given(value)) => *value,
+						Some(Argument::Receiver(receiver)) => *receiver,
+						_ => break,
+					}
+				}
+				_ => break,
+			};
+		}
+		node
+	}
+
+	pub(super) fn conditional_place(&self, node: NodeId) -> bool {
+		crate::lower::copies::is_value_form(&self.tree, &self.a, self.storage_root(node))
+	}
+
 	/// Whether `item` given to a parameter `callee` mutates is a temporary
 	/// (`EF012` reported on each result refused); a literal is judged only
 	/// when `literal` (a literal receiver isn't).
@@ -3715,16 +3780,10 @@ impl Walker<'_> {
 		if let View::Spread(operand) = self.view(argument) {
 			argument = self.strip_groups(operand);
 		}
-		// a member or an item of a conditional is read from its value
-		let mut root = argument;
-		while let View::Access { target, .. } | View::Index { target, .. } | View::Try(target) =
-			self.view(root)
-		{
-			root = self.strip_groups(target);
-		}
+		let root = self.storage_root(argument);
 		let (temporaries, conditional) = match self.value_argument_results(root) {
 			Some(results) => (results, true),
-			None if literal => (vec![argument], false),
+			None if literal => (vec![root], false),
 			None => return false,
 		};
 		let mut lost = false;

@@ -1,0 +1,24 @@
+-- Both accesses reach an inline array field. Only a reference to its item
+-- crosses an owning edge below the method's declared receiver.
+type Lists = { items: Array<Integer> }
+type Box = {
+	value: Lists
+	function set = (self, value: Lists) mutates self => { self.value = value }
+}
+type Holder = { maybe: Box? }
+function run = () => {
+	mutable holder = Holder { maybe = Box { value = Lists { items = [1] } } }
+	use field = holder.maybe?.value.items
+	use item = holder.maybe?.value.items.get(0)
+	holder.maybe?.set(Lists { items = [] })
+	console.log(field?.length ?? 0)
+	console.log(item ?? 0) -- error: REF001
+	if holder.maybe != none {
+		use narrowed = holder.maybe.value.items
+		holder.maybe.set(Lists { items = [1] })
+		console.log(narrowed.length)
+	}
+	holder.maybe = none
+	console.log(field?.length ?? 0) -- error: REF001
+}
+run()

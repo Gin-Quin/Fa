@@ -1,0 +1,42 @@
+function run = () => {
+	mutable local = ["first", "second"]
+	let lazy = [0, 1].values().map((_item) => local[0]) -- error: E-ERR-3
+	local.clear()
+	console.log(lazy.toArray())
+}
+function index = () => {
+	let fixed = ["first", "second"]
+	mutable position = 0
+	let lazy = [0, 1].values().map((_item) => fixed[position]) -- error: E-ERR-3
+	position = 2
+	console.log(lazy.toArray())
+}
+run()
+index()
+
+function consume = () => {
+	mutable names = ["first", "second"]
+	let lazy = [1, 2]
+		.values()
+		.map((item) => {
+			names.clear()
+			item
+		})
+	let found = lazy.some((value) => names[0].length > value) -- error: E-ERR-3
+	console.log(found)
+}
+consume()
+
+function readAlias = () => {
+	mutable names = ["first", "second"]
+	let lazy = [1, 2]
+		.values()
+		.map((item) => {
+			names.clear()
+			item
+		})
+	use first = names[0]
+	let found = lazy.every((item) => first.length > item) -- error: REF001
+	console.log(found)
+}
+readAlias()

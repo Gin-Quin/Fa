@@ -1,0 +1,23 @@
+function run = () => {
+	mutable local = ["first", "second"]
+	let fixed = "constant"
+	let lazy = [0, 1]
+		.values()
+		.map((item) => {
+			if local.length > 0 { local[0] } else { "{fixed} {item + local.length}" }
+		})
+	local.clear()
+	console.log(lazy.toArray())
+	mutable names = ["first", "second"]
+	let more = [1, 2]
+		.values()
+		.map((item) => {
+			names.clear()
+			item
+		})
+	let found = more.some((item) => names.length > 0 and names[0].length > item)
+	console.log(found)
+}
+run()
+-- prints: ["constant 0", "constant 1"]
+-- prints: false

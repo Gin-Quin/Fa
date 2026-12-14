@@ -1,0 +1,27 @@
+-- An iterator borrows its callback. The callback runs when the iterator
+-- is read. An earlier use of the reference is still valid.
+function run = () => {
+	mutable names = ["first", "second"]
+	use first = names[0]
+	let offset = 3
+	let lazy = [1, 2]
+		.values()
+		.map((item) => {
+			names.clear()
+			item + offset
+		})
+	let next = lazy.filter((item) => item > offset).firstValues()
+	console.log("{first} {names.length}")
+	let result = next.toArray()
+	console.log("{result} {names.length}")
+	let numbers = [10, 20]
+	use number = numbers[0]
+	function add = (value: Integer): Integer => value + number
+	let more = [1, 2].values().map(add)
+	for value in more { console.log(value) }
+}
+run()
+-- prints: first 2
+-- prints: [4] 0
+-- prints: 11
+-- prints: 12

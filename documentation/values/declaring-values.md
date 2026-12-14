@@ -105,6 +105,8 @@ total = 12 -- error: `total` is not declared
 
 An assignment is a statement, not a value: `a = b = c` is an error. The target is evaluated before the value, from left to right, as in JavaScript: in `items[next()] = compute()`, `next` is called before `compute`. Each step of the target is checked when it is evaluated: an index out of bounds fails before the value is computed (`try items[9] = compute()` doesn't call `compute`). Only a new key, added to a map by the last step of the target, waits for the value.
 
+The target must designate a place. A [conditional value](/functions/defining-functions#mutating-parameters) has no place to assign through, even through a field, an index or a call that returns a reference into it. Assign in each branch, or choose the place with [`mutable use` and `reuse`](#changing-what-a-reference-designates).
+
 The steps of the target are held from where they are evaluated to the store: a later step or the value must not invalidate them, nor replace the variable the target starts from. This is the rule of [evaluated before, used after](/advanced/reference-checking#evaluated-before-used-after), the one of a `use` declared at each step. It holds for `=`, the compound assignments (`+=`, …) and `.=`. Compute the value first:
 
 ```fa
@@ -413,6 +415,8 @@ do {
 
 :::implementation
 ## Implementation details
+
+The analyzer follows projections and the declared owner of a returned reference to check the source of a write or a `use`. It rejects a conditional source before lowering the assignment.
 
 ### Native
 

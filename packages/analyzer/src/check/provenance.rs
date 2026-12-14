@@ -148,6 +148,12 @@ impl Walker<'_> {
 							});
 						}
 					} else {
+						// An iterator's places are the source items. Its callbacks
+						// travel with the local itself, including across assignment.
+						if self.is_iterator_local(symbol) {
+							let place = self.places.symbol(symbol);
+							origins.closures = self.stored_origins(place).closures;
+						}
 						for &place in &origins.places {
 							origins.closures.extend(self.stored_origins(place).closures);
 						}
@@ -240,6 +246,35 @@ impl Walker<'_> {
 						origins.closures.push(closure);
 					}
 					shifted |= spread;
+				}
+				Computed::Owned(origins)
+			}
+			View::Call { callee, .. }
+				if let Some(info) = self.a.calls.get(&node)
+					&& Self::iterator_adapter(info.callee) =>
+			{
+				// An adapter carries the callbacks it would otherwise call.
+				// Keep them through assignments and joins without making them escape.
+				let mut origins = ValueOrigins::owned();
+				for callback in self.called_closures(callee, info) {
+					// A pure transform with no captures has nothing to replay.
+					if self
+						.a
+						.function(callback)
+						.is_some_and(|info| info.captures.is_empty())
+						&& self
+							.closure_effects
+							.get(&callback)
+							.is_none_or(Vec::is_empty)
+						&& !self.closure_cancels.contains_key(&callback)
+						&& !self.module_reference_reads.contains_key(&callback)
+					{
+						continue;
+					}
+					origins.closures.push(ClosureOrigin {
+						projection: Vec::new(),
+						callable: CallableOrigin::Deferred(callback),
+					});
 				}
 				Computed::Owned(origins)
 			}
@@ -492,7 +527,7 @@ impl Walker<'_> {
 					match origin.callable {
 						CallableOrigin::Local(lambda) => closures.push(lambda),
 						CallableOrigin::Parameter(parameter) => parameters.push(parameter),
-						CallableOrigin::External { .. } => {}
+						CallableOrigin::External { .. } | CallableOrigin::Deferred(_) => {}
 					}
 				}
 			}

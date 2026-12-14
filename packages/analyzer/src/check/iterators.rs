@@ -16,10 +16,12 @@
 
 use std::sync::Arc;
 
+use crate::analysis::Callee;
 use crate::check::Walker;
 use crate::check::copied_params::note_params;
 use crate::check::objects::MemberKind;
 use crate::diagnostics::codes::types::CL030;
+use crate::flow::values::CallableOrigin;
 use crate::ids::{NodeId, PlaceId, SymbolId, TypeId};
 use crate::symbols::Resolution;
 use crate::syntax::{self, View};
@@ -109,6 +111,56 @@ impl Walker<'_> {
 	pub(super) fn values_method(&mut self, item: TypeId) -> TypeId {
 		let iterator = self.s.types.iterator(item);
 		self.method(&[], iterator)
+	}
+
+	/// A lazy callback may run after any writable capture has changed.
+	/// Keep only stable facts, including both sides of index bounds.
+	pub(super) fn forget_lazy_facts(&mut self, source: Option<NodeId>) {
+		// A consumer runs now. Only earlier callbacks can change its entry
+		// facts. Captured references are checked at the call itself.
+		if let Some(source) = source {
+			let writes: Vec<_> = self
+				.iterator_callbacks(source)
+				.filter_map(|callback| self.closure_effects.get(&callback))
+				.flatten()
+				.map(|entry| entry.place)
+				.collect();
+			for place in writes {
+				self.drop_place_facts(place);
+			}
+			return;
+		}
+		let mut facts = std::mem::take(&mut self.body.flow.facts);
+		facts.retain(|place, id| {
+			let bound = self.facts.fact_value(id).below;
+			std::iter::once(place)
+				.chain(bound.map(|(owner, _)| owner))
+				.all(|place| {
+					matches!(self.place_writable(place), super::effects::Writable::No(_))
+						&& self.place_kinds(place) & super::reactivity::REACTIVE == 0
+				})
+		});
+		self.body.flow.facts = facts;
+	}
+
+	pub(super) fn iterator_adapter(kind: Callee) -> bool {
+		matches!(kind, Callee::Builtin(id) if matches!(
+			crate::builtins::get(id).path, "Iterator#map" | "Iterator#filter" | "Iterator#firstValues"
+		))
+	}
+
+	pub(super) fn iterator_method(kind: Callee) -> bool {
+		matches!(kind, Callee::Builtin(id) if crate::builtins::get(id).path.starts_with("Iterator#"))
+	}
+
+	pub(super) fn iterator_callbacks(&self, value: NodeId) -> impl Iterator<Item = NodeId> + '_ {
+		self.evaluated_origins(value)
+			.closures
+			.iter()
+			.filter_map(|origin| match origin.callable {
+				CallableOrigin::Deferred(callback) => Some(callback),
+				_ => None,
+			})
 	}
 
 	/// The collection an iterator expression reads, and whether its items

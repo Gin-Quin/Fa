@@ -6,6 +6,8 @@ use crate::intern::Interner;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum CallableOrigin {
 	Local(NodeId),
+	/// A borrowed callback carried by a lazy iterator until consumption.
+	Deferred(NodeId),
 	External {
 		key: DeclKey,
 		reference: Option<PathId>,
@@ -19,7 +21,7 @@ impl CallableOrigin {
 	pub fn local(self) -> Option<NodeId> {
 		match self {
 			Self::Local(node) => Some(node),
-			Self::External { .. } | Self::Parameter(_) => None,
+			Self::External { .. } | Self::Parameter(_) | Self::Deferred(_) => None,
 		}
 	}
 }

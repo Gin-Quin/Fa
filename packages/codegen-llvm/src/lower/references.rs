@@ -51,8 +51,8 @@ pub(crate) enum WriteBack<'ctx> {
 		owner: Option<Slot<'ctx>>,
 		publish: Option<(Slot<'ctx>, Slot<'ctx>, ViewMember)>,
 	},
-	/// The argument wasn't a place: the changed value is a temporary of the
-	/// statement.
+	/// A writable statement temporary. A variadic call takes its contents
+	/// into the array instead of writing them back to the slot.
 	Temporary(Slot<'ctx>),
 	/// Copy each item back before projecting any converted arguments.
 	Items {
@@ -689,10 +689,11 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			if borrowed {
 				return Ok((slot.pointer, None));
 			}
-			// A later argument can fail before the call takes the slot.
+			// Own the slot before a later argument can fail. The call
+			// changes what it holds, and the statement drops the final value.
 			self.cleanups
 				.borrow_mut()
-				.push(super::ownership::Cleanup::Local(slot));
+				.push(super::ownership::Cleanup::TemporarySlot(slot));
 			return Ok((slot.pointer, Some(WriteBack::Temporary(slot))));
 		};
 		self.place_view(call, node, place, repr, borrowed, None)
@@ -967,10 +968,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	pub(crate) fn write_back(&mut self, write_back: &WriteBack<'ctx>) -> Result<(), Error> {
 		match *write_back {
 			WriteBack::TaskView { .. } => unreachable!("a task writes its view at its end"),
-			WriteBack::Temporary(slot) => {
-				let value = self.load(slot)?;
-				self.fresh(value);
-			}
+			WriteBack::Temporary(_) => {}
 			WriteBack::Items {
 				array,
 				item,

@@ -1736,7 +1736,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			(closure, ty)
 		};
 		// a value of an `async` function type (tasks.rs)
-		self.handoff_arguments(write_backs);
+		self.lend_task_views(write_backs);
 		if let Some(value) =
 			self.async_value_call(closure, ty, arguments, places, write_backs, nodes, node)?
 		{

@@ -661,7 +661,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		self.pass_argument_sources(node, sig, variadic_array, &mut write_backs)?;
 		self.invalidate_named_map_probes(&function, node, info)?;
 		// an awaited or started call: its async instance (tasks.rs)
-		self.handoff_arguments(&write_backs);
+		self.lend_task_views(&write_backs);
 		let raw =
 			match self.task_call(node, &function, &arguments, &owned_arguments, &write_backs)? {
 				Some(super::tasks::TaskCall::Task(task)) => {

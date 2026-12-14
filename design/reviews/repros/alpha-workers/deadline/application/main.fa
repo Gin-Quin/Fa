@@ -1,0 +1,30 @@
+use { WorkerPool, AtomicInteger } = std.concurrency
+use { monotonic } = std.time
+
+function waitHere = () => {
+	let until = monotonic() + 500 * 1000000
+	mutable ticks = 0
+	while monotonic() < until { ticks += 1 }
+}
+
+async function test = (delay: Integer, busy: Boolean) => {
+	mutable pool = WorkerPool<Clock> { count = 1, state = Clock { count = 0 }, timeout = 200 }
+	let warm = await pool.submit((worker) => await worker.total())
+	console.log(await warm catch _ => -1)
+	mutable marker = AtomicInteger { value = 0 }
+	let job = await pool.submit((worker) => await worker.work(delay, marker))
+	let latest = monotonic() + 1000 * 1000000
+	while marker.load() == 0 and monotonic() < latest { await Task.yield() }
+	if busy { waitHere() }
+	console.log(marker.load(), await job catch _ => -1)
+	let current = await pool.submit((worker) => await worker.total())
+	console.log(await current catch _ => -1)
+	pool.shutdown()
+}
+
+export async function = () => {
+	await test(20, false)
+	await test(20, true)
+	await test(320, false)
+	await test(320, true)
+}

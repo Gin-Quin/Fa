@@ -1,0 +1,15 @@
+---
+status: todo
+priority: P1
+milestone: alpha
+area: Tasks
+tags: [tasks, native, concurrency, workers, cancellation]
+---
+
+# Expire late native worker results when the caller is busy
+
+[A warmed pool](../reviews/repros/alpha-workers/deadline/application/main.fa) runs a [short and a long job](../reviews/repros/alpha-workers/deadline/application/Clock.worker.fa), with and without a busy caller. A shared counter signals the beginning and end of work. The budget is 200 ms. Each short job must return 1 and leave the count at 1. Both 320 ms jobs must [time out and restart](../../documentation/advanced/concurrency.md#worker-pools), observed as `-1` and a fresh count of 0.
+
+At `1a904fba1` the last job returns 1 and the next call sees 1. The caller cannot dispatch the timer for 500 ms. A completion posted after the deadline can win before that timer is handled. The same symptom occurred under Valgrind in [the worker pool fixture](../../packages/codegen-llvm/tests/programs/async-worker-pool.fa) at -O0.
+
+Determine the outcome from the job's execution interval. Discard a late result exactly once, preserve fresh state for the next job, and keep an on-time result even if the caller is busy. Check immediate queue reuse, shutdown, cancellation and pending shared waiters. Exercise completion on both sides of the deadline with deterministic synchronization. [The inverse JavaScript case](Keep%20timely%20JavaScript%20worker%20results%20when%20the%20caller%20is%20busy.md) uses the same program.

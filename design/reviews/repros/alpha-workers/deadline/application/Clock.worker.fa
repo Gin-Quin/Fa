@@ -1,0 +1,15 @@
+use { AtomicInteger } = std.concurrency
+use { monotonic } = std.time
+
+export type = {
+	count: Integer
+	function work = (self, delay: Integer, flag: AtomicInteger): Integer mutates self => {
+		self.count += 1
+		flag.add(1)
+		let until = monotonic() + delay * 1000000
+		while monotonic() < until {}
+		flag.add(1)
+		self.count
+	}
+	function total = (self): Integer => self.count
+}

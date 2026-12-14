@@ -218,16 +218,8 @@ impl Generator<'_> {
 	/// The drop a generic function is given for a type parameter: its
 	/// argument type's `owned_drop`, else one doing nothing.
 	pub(crate) fn drop_argument(&mut self, ty: TypeId) -> String {
-		if let Some(drop) = self.owned_drop(ty) {
-			return drop;
-		}
-		if let Some(name) = self.drops.get(&TypeId::NONE) {
-			return name.clone();
-		}
-		let name = self.scopes.declare_global("drop$none");
-		self.drops.insert(TypeId::NONE, name.clone());
-		self.constants.push((name.clone(), "() => {}".into()));
-		name
+		self.owned_drop(ty)
+			.unwrap_or_else(|| self.helper("faDropNone").to_string())
 	}
 
 	/// Copy data out of a resource or move the selected fields of a record.
@@ -382,6 +374,14 @@ impl Generator<'_> {
 					}
 					_ => return None,
 				};
+				// Skip a settled array entirely when its caller has nothing to drop.
+				if kind == CollKind::Array
+					&& let Some(parameter) = self.outcome_parameter(item)
+				{
+					let drop = self.drop_function(parameter)?;
+					let none = self.helper("faDropNone");
+					return Some(vec![format!("if ({drop} === {none}) return;"), line]);
+				}
 				Some(vec![line])
 			}
 			// a member of a named union: by its tag
@@ -437,12 +437,33 @@ impl Generator<'_> {
 		}
 	}
 
-	/// Narrowing's test of a value of `union` being `member`; `None` for a
-	/// type parameter, or an object no field tells apart from another object
-	/// of the `members` (narrowing reads it structurally: both would hold).
+	/// A generic result is the only possible owner in a union with errors.
+	/// The errors have a runtime identity even if their payloads look like it.
+	fn outcome_parameter(&self, ty: TypeId) -> Option<TypeId> {
+		let TypeKind::Union(list) = self.types.kind(ty) else {
+			return None;
+		};
+		let mut result = None;
+		for &member in self.types.list_items(list) {
+			match self.types.kind(member) {
+				TypeKind::Param(_) if result.is_none() => result = Some(member),
+				TypeKind::NamedUnion(nominal, _) | TypeKind::Member(nominal, _)
+					if self.is_errors(nominal) => {}
+				TypeKind::ErrorTop | TypeKind::None => {}
+				_ => return None,
+			}
+		}
+		result
+	}
+
+	/// Narrowing's test of a value of `union` being `member`, if distinguishable.
 	fn member_test(&mut self, union: TypeId, member: TypeId, members: &[TypeId]) -> Option<String> {
+		if matches!(self.types.kind(member), TypeKind::Param(_)) {
+			return (self.outcome_parameter(union) == Some(member))
+				.then(|| format!("!{}($value)", self.helper("faIsError")));
+		}
+		// Narrowing cannot distinguish two objects without a separating field.
 		let told_apart = |other| match (self.types.kind(member), self.types.kind(other)) {
-			(TypeKind::Param(_), _) => false,
 			(TypeKind::Object(shape), TypeKind::Object(other_shape)) => {
 				other == member
 					|| self

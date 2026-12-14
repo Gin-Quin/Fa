@@ -1,6 +1,4 @@
-// helpers: FaStop, faStop, faOverflow, faCheckInteger, faReactive, faFlushed, faUtf8Encoder, faIsBytes, faSharedText, faUtf8Decoder, faSharedParse, faSharedHandle, faNeedSharedMemory, FaGuard, FaMutex, faUnlock, faCancelSignal, faSched, faLater, faMacrotask, faReady, faAlive, faRemove, faWaitShared, faLock, faWriteError, faExit, faStopMessage, faIsStackOverflow, faIsError, faReport, FaTask, faWhenDone, faEnd, faCancel, faFatal, faSettle, faRunTask, faRunAsync, faWaiting, faLockNow
-
-const drop$none = () => {};
+// helpers: FaStop, faStop, faOverflow, faCheckInteger, faReactive, faFlushed, faUtf8Encoder, faIsBytes, faSharedText, faUtf8Decoder, faSharedParse, faSharedHandle, faNeedSharedMemory, FaGuard, FaMutex, faUnlock, faDropNone, faCancelSignal, faSched, faLater, faMacrotask, faReady, faAlive, faRemove, faWaitShared, faLock, faWriteError, faExit, faStopMessage, faIsStackOverflow, faIsError, faReport, FaTask, faWhenDone, faEnd, faCancel, faFatal, faSettle, faRunTask, faRunAsync, faWaiting, faLockNow
 
 function read($$Value$drop, _guard) {
 	return 1;
@@ -19,7 +17,7 @@ async function main($task) {
 		$t8 = false;
 		try {
 			const $t4 = mutex;
-			$t7 = read(drop$none, ($t6 = ($t5 = faLockNow(faFlushed($t4))) !== faWaiting ? $t5 : await faLock($task, $t4, "guard-temporaries.fa:5:27")));
+			$t7 = read(faDropNone, ($t6 = ($t5 = faLockNow(faFlushed($t4))) !== faWaiting ? $t5 : await faLock($task, $t4, "guard-temporaries.fa:5:27")));
 		} catch ($t9) {
 			$t8 = true; faUnlock($t6); throw $t9;
 		}

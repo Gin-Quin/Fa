@@ -1,0 +1,84 @@
+type Ticket = { id: Integer, function destroy = (self) => console.log("drop", self.id) }
+type Failure = Errors { Missing = { id: Integer } }
+async function make = (id: Integer): Ticket => Ticket { id }
+async function number = (id: Integer): Integer => id
+async function checked = (id: Integer): Ticket throws Failure => {
+	if id < 0 { throw Failure.Missing { id } }
+	Ticket { id }
+}
+
+async function generic = <Item>(id: Integer, builder: async (Integer) => Item) => {
+	let first = start builder(id)
+	let second = start builder(id + 1)
+	second.cancel()
+	let outcomes = await Task.settled([first, second])
+	console.log("generic", id, outcomes.length)
+}
+
+async function throwing = <Item>(builder: async (Integer) => Item throws Failure) => {
+	let first = start builder(5)
+	let failed = start builder(-1)
+	let second = start builder(6)
+	second.cancel()
+	let outcomes = await Task.settled([first, failed, second])
+	console.log("throws", outcomes.length)
+}
+
+async function cancelled = <Item>(builder: async (Integer) => Item) => {
+	let first = start builder(7)
+	let second = start builder(8)
+	await Task.yield()
+	await Task.yield()
+	second.cancel()
+	let group = Task.settled([first, second])
+	group.cancel()
+	console.log("cancelled")
+}
+
+async function launch = (id: Integer): Task<Ticket> => {
+	let work = start make(id)
+	await Task.yield()
+	await Task.yield()
+	work
+}
+
+async function concrete = () => {
+	let first = start make(3)
+	let second = start make(4)
+	second.cancel()
+	let outcomes = await Task.settled([first, second])
+	console.log("concrete", outcomes.length)
+}
+
+async function tasks = () => {
+	let first = start launch(15)
+	let second = start launch(16)
+	second.cancel()
+	let outcomes = await Task.settled([first, second])
+	console.log("tasks", outcomes.length)
+}
+
+await generic(1, make)
+await concrete()
+await tasks()
+await generic(11, number)
+await throwing(checked)
+await cancelled(make)
+let noTasks: Array<Task<Ticket>> = []
+let emptyOutcomes = await Task.settled(noTasks)
+console.log("empty", emptyOutcomes.length)
+console.log("done")
+-- prints: generic 1 2
+-- prints: drop 1
+-- prints: concrete 2
+-- prints: drop 3
+-- prints: tasks 2
+-- prints: drop 15
+-- prints: generic 11 2
+-- prints: throws 3
+-- prints: drop 5
+-- prints: drop 8
+-- prints: drop 7
+-- prints: cancelled
+-- prints: empty 0
+-- prints: done

@@ -1,0 +1,8 @@
+use { Channel } = std.concurrency
+
+export type = {
+	id: Integer
+	async function publish = (self, values: Channel<Integer>) => {
+		await values.send(self.id) catch _error => return
+	}
+}

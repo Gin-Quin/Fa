@@ -1,0 +1,20 @@
+use { Channel } = std.concurrency
+
+async function consumer = (values: Channel<Integer>) => {
+	console.log(await values.receive())
+}
+
+async function main = () => {
+	mutable values = Channel<Integer> { capacity = 1 }
+	mutable worker = Producer { id = 42 }
+	let receiver = start consumer(values)
+	await Task.yield()
+	@if std.build.target is "native" { worker.publish(values) } @else { await worker.publish(values) }
+	receiver.cancel()
+	console.log("before")
+	await Task.yield()
+	console.log("after")
+	worker.stop()
+}
+
+await main()

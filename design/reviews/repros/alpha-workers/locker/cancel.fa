@@ -1,0 +1,15 @@
+use { Channel, Mutex } = std.concurrency
+
+async function main = () => {
+	mutable lock = Mutex<Integer> { value = 0 }
+	mutable acquired = Channel<Integer> { capacity = 1 }
+	mutable worker = Locker { id = 1 }
+	let job = start worker.hold(lock, acquired)
+	console.log(await acquired.receive())
+	job.cancel()
+	let guard = await lock.lock()
+	console.log(guard.value)
+	worker.stop()
+}
+
+await main()

@@ -3,6 +3,7 @@ status: todo
 priority: P1
 milestone: alpha
 area: Ownership
+depends-on: ["[[Preserve loans from collection calls in the analyzer]]"]
 tags: [native, ownership, collections, references]
 ---
 

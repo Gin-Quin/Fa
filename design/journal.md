@@ -1198,3 +1198,7 @@ The checker rejects [conditional write targets](../packages/analyzer/tests/cases
 [Indirect calls on writable temporaries](../packages/cli/tests/programs/indirect-mutable-temporary.foreign.fa) release the modified value on both return and failure. This uses the same slot as direct calls.
 
 [Generic settled results](../packages/cli/tests/programs/task-settled-generic.foreign.fa) on JavaScript keep the destructor of a successful value. Cancelled and failed inputs skip it. The generated cleanup checks for a no-op destructor before traversing a generic result array. Concrete primitive output stayed byte-identical.
+
+Validation at `5074af3ad` passed formatting, clippy, the workspace (1,711 passed, 9 ignored), the full reference and string suites, the analyzer boundary, the build without LLVM, the site checks and build, and all 356 JavaScript runtime tests. The 18 new programs supported by LLVM produced matching output at `-O0` and `-O3` in 36 clean Valgrind runs with leak checks.
+
+Paired release medians against `662f06065`, in milliseconds, were 8.10 → 7.97 for checking, 18.38 → 18.06 for a Bun build and 320.74 → 318.97 for a native build. Joining 50,000 tasks took 8.74 → 8.76 on native and 53.30 → 53.56 on Bun. A focused check of 130 iterator chains took 73.7 → 76.0 ms after accounting for delayed callback effects. The generated JavaScript for that control stayed byte-identical.

@@ -7,7 +7,11 @@
 //
 //   packages/codegen-llvm/runtime/test/run.sh
 
+static void after_remote_drain(void);
+#define FA_AFTER_REMOTE_DRAIN after_remote_drain
+#define sched_yield executor_test_yield
 #include "../fa_runtime.c"
+#undef sched_yield
 #include "fa_grapheme_cases.h"
 
 int printf(const char *format, ...);
@@ -292,6 +296,51 @@ static void test_timers(void) {
 	root->resume(root);
 	fa_run_main(root, 0);
 	CHECK(__builtin_strcmp(trace, "52431") == 0);
+}
+
+// Model a source paused between decrementing sources and writing the
+// event. Complete its notification when shutdown yields to it.
+static FaExecutor *notifying;
+int sched_yield(void);
+
+int executor_test_yield(void) {
+	if (notifying != 0 && notifying == current_executor) {
+		uint64_t one = 1;
+		CHECK(write(notifying->event, &one, sizeof one) == sizeof one);
+		__atomic_fetch_sub(&notifying->ending, 1, __ATOMIC_SEQ_CST);
+		notifying = 0;
+	}
+	return sched_yield();
+}
+
+static void test_last_notification(void) {
+	Frame *root = new_frame(finish, 0);
+	notifying = executor();
+	__atomic_fetch_add(&notifying->ending, 1, __ATOMIC_SEQ_CST);
+	finish(root);
+	fa_run_main(root, 0);
+	CHECK(notifying == 0);
+}
+
+// The last worker posts its wake and ends just after the tick saw an
+// empty queue. Run both operations at that boundary, without a timer.
+static Frame *last_wake;
+
+static void after_remote_drain(void) {
+	if (last_wake != 0) {
+		remote_push(current_executor, &last_wake->task);
+		fa_remote_source_end(current_executor);
+		last_wake = 0;
+	}
+}
+
+static void test_last_remote_wake(void) {
+	Frame *root = new_frame(finish, 0);
+	set_task_state(&root->task, TASK_WAITING);
+	fa_remote_source_start(executor());
+	last_wake = root;
+	fa_run_main(root, 0);
+	CHECK(last_wake == 0);
 }
 
 // ── a channel fed by other threads: remote wakes
@@ -3277,6 +3326,8 @@ int main(void) {
 	test_yields();
 	printf("test_timers\n");
 	test_timers();
+	test_last_notification();
+	test_last_remote_wake();
 	printf("test_remote_wakes\n");
 	test_remote_wakes();
 	printf("test_cancel\n");

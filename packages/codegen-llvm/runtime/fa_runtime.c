@@ -11013,7 +11013,14 @@ static void tick(FaExecutor *e) {
 	if (e->timer_count > 0) {
 		fire_timers(e, now);
 	}
+	// A source publishes its wake before it ends. Acquire the count before
+	// draining: zero makes all those wakes visible, and a source that ends
+	// after this snapshot is handled by the recheck in poll_events.
+	int64_t sources = __atomic_load_n(&e->sources, __ATOMIC_ACQUIRE);
 	drain_remote(e);
+#ifdef FA_AFTER_REMOTE_DRAIN
+	FA_AFTER_REMOTE_DRAIN();
+#endif
 	if (e->ready > 0) {
 		// the descriptors every 61 turns, or after a yield (a system call)
 		if (e->epoll >= 0 && (e->turns >= EVENT_INTERVAL || e->yielded)) {
@@ -11024,8 +11031,7 @@ static void tick(FaExecutor *e) {
 		return;
 	}
 	e->turns = 0;
-	if (frame_done(e->root) && e->detached == 0 &&
-	    __atomic_load_n(&e->sources, __ATOMIC_ACQUIRE) == 0) {
+	if (frame_done(e->root) && e->detached == 0 && sources == 0) {
 		return;
 	}
 	if (e->timer_count > 0) {
@@ -11033,7 +11039,7 @@ static void tick(FaExecutor *e) {
 		poll_events(e, wait > 0 ? wait : 0);
 		return;
 	}
-	if (__atomic_load_n(&e->sources, __ATOMIC_ACQUIRE) > 0 || e->io_waiting > 0) {
+	if (sources > 0 || e->io_waiting > 0) {
 		poll_events(e, -1);
 		return;
 	}
@@ -11056,6 +11062,14 @@ FA_EXPORT void fa_run_main(void *root, int32_t dev) {
 	if (e->timer_room > 0) {
 		fa_free(e->timers, (size_t)e->timer_room * sizeof(FaTimer), 64);
 	}
+	// The last source may still be writing to the event descriptor.
+	while (__atomic_load_n(&e->ending, __ATOMIC_SEQ_CST) != 0) {
+#if !defined(__wasm__)
+		if (sched_yield != 0) {
+			sched_yield();
+		}
+#endif
+	}
 #if !defined(__wasm__)
 	if (e->epoll >= 0) {
 		close(e->epoll);
@@ -11064,13 +11078,6 @@ FA_EXPORT void fa_run_main(void *root, int32_t dev) {
 		close(e->event);
 	}
 #endif
-	while (__atomic_load_n(&e->ending, __ATOMIC_SEQ_CST) != 0) {
-#if !defined(__wasm__)
-		if (sched_yield != 0) {
-			sched_yield();
-		}
-#endif
-	}
 	current_executor = 0;
 	fa_free(e, sizeof(FaExecutor), 16);
 }

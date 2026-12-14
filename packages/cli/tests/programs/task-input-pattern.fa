@@ -1,0 +1,24 @@
+type Holder = { task: Task<String>, name: String }
+type Pair = { left: Holder, right: Task<String> }
+async function work = (label: String): String => {
+	console.log("ran", label)
+	label
+}
+function name = ({ name }: Holder): String => name
+function forward = ({ left { task } }: Pair): Task<String> => task
+function skip = ({ task as _task }: Holder) => console.log("skip")
+
+async function run = () => {
+	console.log(name(Holder { task = start work("ignored"), name = "b" }))
+	skip(Holder { task = start work("unused"), name = "unused" })
+	let kept = forward(Pair {
+		left = Holder { task = start work("kept"), name = "c" }
+		right = start work("sibling")
+	})
+	console.log(await kept catch _ => "cancelled")
+}
+await run()
+-- prints: b
+-- prints: skip
+-- prints: ran kept
+-- prints: kept

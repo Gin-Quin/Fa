@@ -384,7 +384,6 @@ impl Generator<'_> {
 					.symbols
 					.symbol(param.symbol)
 					.is_consumed_parameter(g.types)
-					&& g.owns_resource(param.symbol)
 			});
 			// an escaping function's copies (the captures aliased by `copy_captures`)
 			// reach the local functions it calls, declared again here (tasks.rs)
@@ -406,7 +405,6 @@ impl Generator<'_> {
 						.symbols
 						.symbol(param.symbol)
 						.is_consumed_parameter(g.types)
-						&& g.owns_resource(param.symbol)
 					{
 						g.hoisted_bindings = Some(Vec::new());
 					}
@@ -536,31 +534,15 @@ impl Generator<'_> {
 					.symbols
 					.symbol(param.symbol)
 					.is_consumed_parameter(g.types)
-					&& g.owns_resource(param.symbol)
 				{
 					// its drop flags are declared before the `try` their drops end
 					let saved = std::mem::replace(&mut g.out, owner_declarations);
 					if let View::DestructuredParameter { pattern, .. } = g.view(param.node) {
 						let name = g.name_of(param.symbol);
 						g.own_pattern_parts(pattern, Some(&name), &mut drops);
-					} else if let Some(drop) = g.own_resource(param.symbol) {
+					} else if let Some(drop) = g.own_binding(param.symbol) {
 						drops.push(drop);
 					}
-					owner_declarations = std::mem::replace(&mut g.out, saved);
-				} else if g
-					.analysis
-					.symbols
-					.symbol(param.symbol)
-					.is_consumed_parameter(g.types)
-					&& !matches!(g.view(param.node), View::DestructuredParameter { .. })
-					&& g.holds_task(param.node)
-				{
-					// a consumed task: cancelled as a local's (a pattern's parts
-					// are its bindings, moved on their own), its flag declared
-					// before the `try`
-					let drop = g.task_drop(param.node);
-					let saved = std::mem::replace(&mut g.out, owner_declarations);
-					drops.push(g.own_value(param.symbol, &drop));
 					owner_declarations = std::mem::replace(&mut g.out, saved);
 				}
 			}

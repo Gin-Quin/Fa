@@ -705,7 +705,7 @@ impl Generator<'_> {
 		let drop = if let Some(drop) = &provided {
 			format!("{drop}({node});")
 		} else if let Some(symbol) = resource {
-			self.own_resource(symbol)?
+			self.own_binding(symbol)?
 		} else if self.holds_guard(n) {
 			format!("{}({node});", self.helper("faUnlock"))
 		} else if self.holds_task(n)

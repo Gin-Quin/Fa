@@ -5,14 +5,16 @@
 set -euo pipefail
 : "${LLVM_SYS_181_PREFIX:?Set LLVM_SYS_181_PREFIX to the LLVM 18 prefix}"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target/static-llvm}"
-FA_LLVM_LINK=static cargo build -p fa --release
+# Pin the runnable target so Cargo's configured default cannot change the output path.
+host=$(rustc --print host-tuple)
+FA_LLVM_LINK=static cargo build -p fa --release --target "$host"
 
 fail() {
 	echo "$1" >&2
 	exit 1
 }
 
-release=$(realpath "$CARGO_TARGET_DIR/release")
+release=$(realpath "$CARGO_TARGET_DIR/$host/release")
 scratch=$(mktemp -d "$release/check.XXXXXXXX")
 trap 'rm -rf "$scratch"' EXIT
 cd "$scratch"

@@ -686,7 +686,9 @@ impl Walker<'_> {
 					),
 				);
 				self.report(diagnostic);
-			} else if let Some((node, local)) = self.unique_mutable_local(value) {
+			} else if let Some((node, local)) =
+				self.unique_mutable_local(declaration, value, &effects.reads)
+			{
 				let (line, name) = (self.line_of(node), self.symbol_name(local));
 				let what = if self.a.symbols.symbol(local).kind == SymbolKind::Mutable {
 					format!(
@@ -707,8 +709,9 @@ impl Walker<'_> {
 				.reads
 				.iter()
 				.filter_map(|path| match path.root {
-					SRoot::Symbol(read) | SRoot::Param(read) => Some(read),
-					SRoot::Temp => None,
+					SRoot::Symbol(read) if self.path_is_reactive(path) => Some(read),
+					SRoot::Param(read) => Some(read),
+					SRoot::Symbol(_) | SRoot::Temp => None,
 				})
 				.collect();
 			pass.edges_push(symbol, declaration, reads);
@@ -718,23 +721,72 @@ impl Walker<'_> {
 	/// A read in the expression `value` of a `mutable` local declared outside
 	/// it, or of a `mutates` parameter, whose type is unique (the observer
 	/// would refer to it).
-	fn unique_mutable_local(&self, value: NodeId) -> Option<(NodeId, SymbolId)> {
+	fn unique_mutable_local(
+		&mut self,
+		declaration: NodeId,
+		value: NodeId,
+		reads: &[SPath],
+	) -> Option<(NodeId, SymbolId)> {
 		let span = self.span(value);
-		let mut pending = vec![value];
-		while let Some(n) = pending.pop() {
-			if let Resolution::Local(symbol) = self.a.resolution(n) {
-				let data = self.a.symbols.symbol(symbol);
-				let declared = self.span(data.decl_node);
-				let local = data.kind == SymbolKind::Mutable
-					&& self.a.symbols.scope(data.scope).kind != ScopeKind::Module;
-				if (local || copies::is_mutated_param(&self.a, &self.s.types, symbol))
-					&& (declared.end <= span.start || declared.start >= span.end)
-					&& self.s.types.is_unique(data.ty)
-				{
+		let mutable = |walker: &Self, symbol| {
+			let data = walker.a.symbols.symbol(symbol);
+			let declared = walker.span(data.decl_node);
+			let local = data.kind == SymbolKind::Mutable
+				&& walker.a.symbols.scope(data.scope).kind != ScopeKind::Module;
+			(local || copies::is_mutated_param(&walker.a, &walker.s.types, symbol))
+				&& (declared.end <= span.start || declared.start >= span.end)
+		};
+		// Local calls borrow their captures but must meet the same
+		// copyability condition as a direct read of an ordinary local.
+		for &(symbol, through) in self.called_captures.get(&declaration).into_iter().flatten() {
+			if mutable(self, symbol) && self.s.types.is_unique(self.a.symbols.symbol(symbol).ty) {
+				return Some((self.a.symbols.symbol(through).decl_node, symbol));
+			}
+		}
+		// The callee's read paths distinguish its ordinary reads from
+		// state fields of the same captured object.
+		for path in reads {
+			if let SRoot::Symbol(symbol) = path.root
+				&& !self.path_is_reactive(path)
+				&& mutable(self, symbol)
+			{
+				self.note_generic_copy(value, self.a.symbols.symbol(symbol).ty);
+			}
+		}
+		let mut pending = vec![(value, false)];
+		while let Some((n, field)) = pending.pop() {
+			if let Resolution::Local(symbol) = self.a.resolution(n)
+				&& mutable(self, symbol)
+			{
+				let ty = self.a.symbols.symbol(symbol).ty;
+				if self.s.types.is_unique(ty) {
 					return Some((n, symbol));
 				}
+				if !field {
+					self.note_generic_copy(n, ty);
+				}
 			}
-			self.tree.nodes[n.index()].for_each_child(|child| pending.push(NodeId::new(child)));
+			// A state field borrows its owner. Only its target, not an
+			// index expression or another read of the owner, is exempt.
+			let borrowed = field
+				|| self
+					.a
+					.reactive_reads
+					.get(&n)
+					.is_some_and(|place| matches!(place.root, ReactiveRoot::Field { .. }));
+			let target = match self.view(n) {
+				View::Access { target, .. }
+				| View::OptionalAccess { target, .. }
+				| View::Index { target, .. }
+				| View::Group(target)
+					if borrowed =>
+				{
+					Some(target.index())
+				}
+				_ => None,
+			};
+			self.tree.nodes[n.index()]
+				.for_each_child(|child| pending.push((NodeId::new(child), target == Some(child))));
 		}
 		None
 	}
@@ -842,6 +894,22 @@ impl Walker<'_> {
 				break;
 			}
 		}
+	}
+
+	/// Keep ordinary reads of generic mutable captures too, for the
+	/// copyability condition of a derived value calling the function.
+	fn summarize_read(&self, path: &SPath) -> bool {
+		if let SRoot::Symbol(symbol) = path.root {
+			let data = self.a.symbols.symbol(symbol);
+			if !data.ty.is_unset()
+				&& self.s.types.flags(data.ty).contains(TypeFlags::HAS_PARAM)
+				&& (data.kind == SymbolKind::Mutable
+					|| copies::is_mutated_param(&self.a, &self.s.types, symbol))
+			{
+				return true;
+			}
+		}
+		self.path_is_reactive(path) || matches!(path.root, SRoot::Param(_))
 	}
 
 	/// Whether a static path designates a reactive place (or a derived value).
@@ -986,7 +1054,7 @@ fn paths_overlap(a: &SPath, b: &SPath) -> bool {
 /// What a code may do, for reactivity.
 #[derive(Clone, Debug, Default)]
 struct Effects {
-	/// The paths it may read (reactive ones, parameters, derived values).
+	/// The paths it may read (reactive, parameters, generic mutable captures).
 	reads: Vec<SPath>,
 	/// The paths it may write, with the write.
 	writes: Vec<(SPath, NodeId)>,
@@ -1245,7 +1313,7 @@ impl Pass {
 				_ => {}
 			}
 		}
-		if w.path_is_reactive(&chain.path) || matches!(chain.path.root, SRoot::Param(_)) {
+		if w.summarize_read(&chain.path) {
 			effects.read(chain.path.clone());
 		}
 		// a reference to an element: what made it read it already
@@ -2001,7 +2069,7 @@ fn param_effects(
 		_ => None,
 	};
 	for path in callee.reads.iter().filter_map(below) {
-		if w.path_is_reactive(&path) || matches!(path.root, SRoot::Param(_)) {
+		if w.summarize_read(&path) {
 			effects.read(path);
 		}
 	}

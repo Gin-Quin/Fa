@@ -1,0 +1,11 @@
+type Counter = { value: Integer }
+function scoped = (): Void requires counter: Counter => {
+	state step = 0
+	function read = (): Integer => counter.value
+	watch { console.log(read(), step) }
+	step = 1
+}
+export function = () => {
+	provide Counter = Counter { value = 5 }
+	scoped()
+}

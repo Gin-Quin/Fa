@@ -1,0 +1,8 @@
+export async function = () => {
+	state step = 0
+	function read = (): Integer => step
+	let saved = [read]
+	watch { console.log("read {saved[0]() catch _ => -1}") }
+	step = 1
+	await Task.yield()
+}

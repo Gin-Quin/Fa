@@ -1,0 +1,21 @@
+-- A watch borrows the resource and copies the ordinary local. The second
+-- write queues another run, but the watch ends before the next flush.
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop {self.value}")
+}
+export async function = () => {
+	state step = 0
+	mutable held = Resource { value = 2 }
+	mutable count = 5
+	watch { console.log("held {held.value} count {count} step {step}") }
+	held = Resource { value = 20 }
+	count = 10
+	step = 1
+	await Task.yield()
+	step = 2
+}
+-- prints: held 2 count 5 step 0
+-- prints: drop 2
+-- prints: held 20 count 5 step 1
+-- prints: drop 20

@@ -977,12 +977,12 @@ pub fn analyze(session: &mut Session, file: FileId) {
 	walker.finish_relations();
 	// the last uses that are copies are moves (moves.rs)
 	walker.finish_moves();
-	// the generic bodies' copies, once the moves are known (copied_params.rs)
+	// the static sets of reactivity, and its tables (reactivity.rs)
+	walker.finish_reactivity();
+	// the generic bodies' copies, including observer snapshots (copied_params.rs)
 	if root.index() < walker.tree.nodes.len() {
 		walker.finish_copied_params();
 	}
-	// the static sets of reactivity, and its tables (reactivity.rs)
-	walker.finish_reactivity();
 	// the reads after a flush point that its `watch` blocks reach (tasks.rs)
 	walker.finish_flushed_references();
 	// the values never used (unused.rs)

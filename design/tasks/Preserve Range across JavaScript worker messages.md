@@ -4,6 +4,7 @@ priority: P1
 milestone: alpha
 area: JavaScript
 tags: [javascript, workers, unions]
+depends-on: ["[[Preserve deeply nested JavaScript worker values]]"]
 ---
 
 # Preserve Range across JavaScript worker messages

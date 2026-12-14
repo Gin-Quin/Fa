@@ -54,6 +54,9 @@ use crate::lower::{Lowering, Slot};
 enum Capture {
 	/// Its address (`captured_address`).
 	Reference(SymbolId, Repr),
+	/// A local function's borrowed environment. Calls read its captures
+	/// even if the observer also holds its own copies of those locals.
+	Function(SymbolId, Repr),
 	/// A copy of its value made when the observer is declared (a `mutable`
 	/// local that can be copied: later writes don't reach the observer).
 	Copy(SymbolId, Repr),
@@ -859,9 +862,20 @@ impl<'ctx> Lowering<'_, 'ctx> {
 
 	// ── derived values and watch blocks ─────────────────────────────────
 
-	/// The locals declared around a derived value or a watch block (node
-	/// `node`, body `body`) that it reads, and how.
-	fn observer_captures(&mut self, node: NodeId, body: NodeId) -> Result<Vec<Capture>, Error> {
+	/// Only a mutable capture can require two slots, one for the local
+	/// function's live read and one for the observer's own snapshot.
+	pub(super) fn observer_borrows_function(&self, declaration: NodeId) -> bool {
+		self.analysis.functions[&declaration]
+			.captures
+			.iter()
+			.any(|&symbol| {
+				self.analysis.symbols.symbol(symbol).kind == SymbolKind::Mutable
+					|| is_mutated_param(self.analysis, self.types(), symbol)
+			})
+	}
+
+	/// How a derived value or a watch block reads the locals around it.
+	fn observer_captures(&mut self, body: NodeId) -> Result<Vec<Capture>, Error> {
 		let span = self.tree.spans[body.index()];
 		// the values whose reactive fields it reads: referred to, not copied
 		let mut referred = Vec::new();
@@ -876,35 +890,45 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			referred.extend(self.root_symbol(place));
 		}
 		let mut found: Vec<SymbolId> = Vec::new();
-		let mut stack = vec![body.index()];
-		while let Some(index) = stack.pop() {
-			let at = NodeId::new(index);
-			let named = match self.analysis.resolution(at) {
-				Resolution::Local(symbol) => Some(symbol),
-				_ => None,
-			};
-			for symbol in named.into_iter().chain(self.reactive_values_at(at)) {
-				let data = self.analysis.symbols.symbol(symbol);
-				let declared = self.tree.spans[data.decl_node.index()];
-				// as for a lambda (`find_captures`): a `for`'s index or a
-				// `catch` binding is declared around the block
-				let outside = declared.start < span.start || declared.start >= span.end;
-				let value = !matches!(
-					data.kind,
-					SymbolKind::Function
-						| SymbolKind::Type
-						| SymbolKind::Namespace
-						| SymbolKind::Requirement { .. }
-				);
-				if outside && value && !found.contains(&symbol) {
+		let symbols = self.named_symbols(body);
+		for &symbol in &symbols {
+			let data = self.analysis.symbols.symbol(symbol);
+			let declared = self.tree.spans[data.decl_node.index()];
+			// as for a lambda (`find_captures`): a `for`'s index or a
+			// `catch` binding is declared around the block
+			let outside = declared.start < span.start || declared.start >= span.end;
+			let value = !matches!(
+				data.kind,
+				SymbolKind::Function
+					| SymbolKind::Type
+					| SymbolKind::Namespace
+					| SymbolKind::Requirement { .. }
+			);
+			if outside && value && !found.contains(&symbol) {
+				found.push(symbol);
+			}
+		}
+		let mut captures = Vec::new();
+		for function in self.named_local_functions(body, &symbols) {
+			let data = self.analysis.symbols.symbol(function);
+			if self.slots.contains_key(&function) {
+				found.push(function);
+				continue;
+			}
+			let lambda = self.analysis.functions[&data.decl_node].lambda;
+			let locals = self.find_captures(lambda);
+			if self.observer_borrows_function(data.decl_node) {
+				captures.push(Capture::Function(function, Repr::Function(data.ty)));
+			}
+			// Locals reached only through a call are read where they are.
+			for symbol in locals {
+				if !found.contains(&symbol) {
 					found.push(symbol);
+					referred.push(symbol);
 				}
 			}
-			self.tree.nodes[index].for_each_child(|child| stack.push(child));
 		}
-		let _ = node;
 		found.sort();
-		let mut captures = Vec::new();
 		for symbol in found {
 			let data = self.analysis.symbols.symbol(symbol);
 			let kind = data.kind;
@@ -953,7 +977,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let fields: Vec<BasicTypeEnum<'ctx>> = captures
 			.iter()
 			.map(|capture| match capture {
-				Capture::Copy(_, repr) => self.llvm_type(*repr),
+				Capture::Copy(_, repr) | Capture::Function(_, repr) => self.llvm_type(*repr),
 				Capture::Either(_, repr) => self.either_type(*repr).into(),
 				_ => self.pointer_type().into(),
 			})
@@ -985,6 +1009,17 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				.build_struct_gep(structure, pointer, index as u32, "")?;
 			let value: inkwell::values::BasicValueEnum<'ctx> = match *capture {
 				Capture::Reference(symbol, _) => self.captured_address(symbol, node)?.into(),
+				Capture::Function(symbol, _) => {
+					let data = self.analysis.symbols.symbol(symbol);
+					let declaration = data.decl_node;
+					let lambda = self.analysis.functions[&declaration].lambda;
+					let captures = self.find_captures(lambda);
+					let environment = self.build_environment(&captures, true, node)?;
+					// Only the environment is read. The call selects its own entry.
+					self.make_closure_of(self.pointer_type().const_null(), environment, data.ty)?
+						.value
+						.expect("a closure")
+				}
 				Capture::Copy(symbol, _) => {
 					let slot = self.slot_of(symbol, node)?;
 					let value = self.load(slot)?;
@@ -1078,7 +1113,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 							let pointer = load(self)?;
 							self.bind_captured_address(symbol, pointer, repr)?;
 						}
-						Capture::Copy(symbol, repr) => {
+						Capture::Copy(symbol, repr) | Capture::Function(symbol, repr) => {
 							self.slots.insert(
 								symbol,
 								Slot {
@@ -1212,7 +1247,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		if !repr.has_value() {
 			return Err(self.unsupported(node.index(), "this derived value"));
 		}
-		let captures = self.observer_captures(node, value)?;
+		let captures = self.observer_captures(value)?;
 		let flat = matches!(
 			repr,
 			Repr::Int(_)
@@ -1341,7 +1376,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let Some(info) = self.analysis.watches.get(&node).copied() else {
 			return Err(self.unsupported(node.index(), "this `watch` block"));
 		};
-		let captures = self.observer_captures(node, info.body)?;
+		let captures = self.observer_captures(info.body)?;
 		let cleanup_type = info.cleanup.map(|cleanup| self.type_of(cleanup));
 		let run = self.observer_function("fa.watch", &captures, |this, observer| {
 			let want = info.cleanup.is_some();

@@ -1,0 +1,16 @@
+-- file: main.foreign.fa
+type Resource = {
+	value: Integer
+	function destroy = (self) => {}
+}
+export function = () => {
+	state step = 0
+	mutable resource = Resource { value = 1 }
+	function read = (): Integer => resource.value
+	function indirect = (): Integer => read()
+	derived total = read() + step       -- error: REA002
+	derived another = indirect() + step -- error: REA002
+	resource = Resource { value = 10 }
+	step = 1
+	console.log(total, another)
+}

@@ -1,0 +1,49 @@
+-- file: main.foreign.fa
+type Handle = {
+	value: Integer
+	function destroy = (self) => {}
+}
+
+function observe = <Item>(value: Array<Item>): Integer mutates value => {
+	derived size = value.length
+	value.clear()
+	size
+}
+
+function local = <Item>(make: () => Item): Integer => {
+	mutable values: Array<Item> = [make()]
+	derived size = values.length
+	values.clear()
+	size
+}
+
+function indirect = <Item>(value: Array<Item>): Integer mutates value => {
+	function length = (): Integer => value.length
+	derived size = length()
+	value.clear()
+	size
+}
+
+type Box<Item> = { state count: Integer, items: Array<Item> }
+function mixed = <Item>(value: Box<Item>): Integer mutates value => {
+	derived size = value.count + value.items.length
+	value.items.clear()
+	size
+}
+
+function calledMixed = <Item>(value: Box<Item>): Integer mutates value => {
+	function length = (): Integer => value.count + value.items.length
+	derived size = length()
+	value.items.clear()
+	size
+}
+
+export function = () => {
+	mutable box = Box<Handle> { count = 1, items = [Handle { value = 2 }] }
+	console.log(calledMixed(box)) -- error: MEM003
+	console.log(mixed(box))       -- error: MEM003
+	mutable handles = [Handle { value = 1 }]
+	console.log(indirect(handles))                 -- error: MEM003
+	console.log(observe(handles))                  -- error: MEM003
+	console.log(local(() => Handle { value = 2 })) -- error: MEM003
+}

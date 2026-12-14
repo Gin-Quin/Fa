@@ -1523,22 +1523,7 @@ impl Generator<'_> {
 			}
 			"Array#push" => {
 				let inline = self.types.inline_array_types(self.receiver_type(callee));
-				let receiver = self.receiver(callee);
-				let nodes: Vec<NodeId> = arguments
-					.iter()
-					.filter_map(|argument| match argument {
-						Argument::Given(value) => Some(*value),
-						_ => None,
-					})
-					.collect();
-				let (lines, values) = self.capture(|g| {
-					g.in_order(&nodes, |g, node| {
-						let value = g.expr(node);
-						g.copy_stored(node, value)
-					})
-				});
-				let receiver = self.keep_before(receiver, &lines);
-				self.out.append(lines);
+				let (receiver, _, values) = self.collection_arguments(n, callee, arguments);
 				let values: Vec<String> = values.into_iter().map(|value| value.text).collect();
 				if let Some((_, capacity)) = inline
 					&& self
@@ -1590,22 +1575,7 @@ impl Generator<'_> {
 				self.pool_call(n, callee, path, arguments)
 			}
 			_ if path.starts_with("Set#") || path.starts_with("Map#") => {
-				let receiver = self.receiver(callee);
-				let nodes: Vec<NodeId> = arguments
-					.iter()
-					.filter_map(|argument| match argument {
-						Argument::Given(value) => Some(*value),
-						_ => None,
-					})
-					.collect();
-				let (lines, values) = self.capture(|g| {
-					g.in_order(&nodes, |g, node| {
-						let value = g.expr(node);
-						g.copy_stored(node, value)
-					})
-				});
-				let receiver = self.keep_before(receiver, &lines);
-				self.out.append(lines);
+				let (receiver, _, values) = self.collection_arguments(n, callee, arguments);
 				self.collection_method(n, path, receiver, values)
 			}
 			_ if path.starts_with("Array#") => self.array_method(n, callee, path, arguments),
@@ -1766,17 +1736,14 @@ impl Generator<'_> {
 		}
 	}
 
-	/// A method of an array (types brief §5.1): JavaScript's own where its
-	/// semantics are Fa's, a runtime helper otherwise. A function passed to
-	/// `map`, `filter`… that is not a lambda is wrapped, so that it doesn't
-	/// receive JavaScript's extra arguments (index, array).
-	pub(crate) fn array_method(
+	/// Borrowed arguments of collection methods keep their statement
+	/// cleanup. Stored items belong to the collection.
+	fn collection_arguments(
 		&mut self,
-		n: NodeId,
+		call: NodeId,
 		callee: NodeId,
-		path: &str,
 		arguments: &[Argument],
-	) -> Expr {
+	) -> (Expr, Vec<NodeId>, Vec<Expr>) {
 		let receiver = self.receiver(callee);
 		let nodes: Vec<NodeId> = arguments
 			.iter()
@@ -1788,11 +1755,27 @@ impl Generator<'_> {
 		let (lines, values) = self.capture(|g| {
 			g.in_order(&nodes, |g, node| {
 				let value = g.expr(node);
-				g.copy_stored(node, value)
+				let value = g.copy_stored(node, value);
+				g.passed_argument(call, node, value)
 			})
 		});
 		let receiver = self.keep_before(receiver, &lines);
 		self.out.append(lines);
+		(receiver, nodes, values)
+	}
+
+	/// A method of an array (types brief §5.1): JavaScript's own where its
+	/// semantics are Fa's, a runtime helper otherwise. A function passed to
+	/// `map`, `filter`… that is not a lambda is wrapped, so that it doesn't
+	/// receive JavaScript's extra arguments (index, array).
+	pub(crate) fn array_method(
+		&mut self,
+		n: NodeId,
+		callee: NodeId,
+		path: &str,
+		arguments: &[Argument],
+	) -> Expr {
+		let (receiver, nodes, values) = self.collection_arguments(n, callee, arguments);
 		let callback = |g: &Self, index: usize, arity: usize| -> String {
 			let value = &values[index];
 			// a lambda, or a declared function without defaults nor variadic

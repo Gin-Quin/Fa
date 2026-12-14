@@ -1,0 +1,43 @@
+type Holder = {
+	name: String
+	function destroy = (self) => console.log("destroy", self.name)
+}
+function make = (name: String): Holder => Holder { name }
+function read = (item: Holder): String => item.name
+function run = (flag: Boolean, index: Integer) throws IndexError => {
+	mutable holders: Array<Holder> = []
+	console.log("includes", holders.includes(make("search")))
+	console.log("index", [make("one"), make("two")][0].name)
+	console.log("optional", (if flag { make("present") } else { none })?.name ?? "none")
+	console.log("chosen", (try (if flag { [make("chosen")] } else { [make("other")] })[index]).name)
+	console.log("nested", read(try [make("nested")][index]))
+	holders.push(make("keep"))
+	holders.insert(0, make("first"))
+	console.log("saved", holders[0].name, holders[1].name)
+	console.log("end")
+}
+run(true, 0) catch _ => console.log("unexpected")
+run(false, 1) catch _ => console.log("caught")
+-- prints: includes false
+-- prints: destroy search
+-- prints: index one
+-- prints: destroy one
+-- prints: destroy two
+-- prints: destroy present
+-- prints: optional present
+-- prints: chosen chosen
+-- prints: destroy chosen
+-- prints: nested nested
+-- prints: destroy nested
+-- prints: saved first keep
+-- prints: end
+-- prints: destroy first
+-- prints: destroy keep
+-- prints: includes false
+-- prints: destroy search
+-- prints: index one
+-- prints: destroy one
+-- prints: destroy two
+-- prints: optional none
+-- prints: destroy other
+-- prints: caught

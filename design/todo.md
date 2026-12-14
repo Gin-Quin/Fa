@@ -155,11 +155,6 @@ The following IDs identify earlier task proposals. Verify dated findings against
   `growBox(try pick(if flag { boxes } else { others }))` with `pick` returning `Box in boxes` and `growBox` declaring `mutates box`: no `EF012`; Bun and native agree (`1 1`), the push went into the conditional's copy. `lost_temporary`'s walk to the root stops at the call; following `reference_argument` from a reference call to its argument would judge it. `design/reviews/repros/conditional-remaining-forms/reference-call-of-conditional.fa`.
 - **A member or an item of a literal given to a mutated parameter is accepted, while the same of a conditional of literals is `EF012`.**
   `grow(Box { items = [] }.items)`, `grow([["l"]][0])`; `defining-functions.md` says a literal is a temporary whatever it builds. One word in `lost_temporary` (`None if literal => (vec![root], false)`), with a count of the newly refused files. `design/reviews/repros/conditional-remaining-forms/literal-member.fa`.
-- **On Bun, the item read from a fresh array and a fresh conditional `?.` target are never destroyed.**
-  `[make("i1")][0].name`, `(try (if flag { [make("i2")] } else { [make("i3")] })[0]).name` and `(if flag { make("o1") } else { none })?.name`: Bun prints no `destroy`, native destroys each once (`destroy o1` before the line prints: the name was copied, so nothing destroyed is read). A `?.` target returned by a call (`maybe(flag)?.name`) is destroyed on Bun. Program: `design/reviews/repros/conditional-remaining-forms/fresh-index-optional.foreign.fa`.
-- **On Bun, a fresh unique value given to a built-in's parameter that borrows is never destroyed.**
-  `holders.includes(make("i1"))` on a type with `destroy`: natively `destroy i1` runs once after the call, on Bun never (`design/reviews/repros/conditional-value-everywhere/builtin-fresh.foreign.fa`). JavaScript leaves the temporary of a built-in's borrowed argument to no owner; it should end it after the call as it does for a declared function's (`unique-conditional-fresh.foreign.fa`).
-
 ### Unions and patterns
 
 - **Natively, a collection of wider objects is not converted to the collection of the narrower ones.**

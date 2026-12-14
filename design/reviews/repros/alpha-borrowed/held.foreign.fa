@@ -1,0 +1,10 @@
+function advance = (rows: Array<Array<Array<Integer>>>): Integer mutates rows => {
+	rows.delete(0)
+	0
+}
+function show = (row: Array<Integer>?, index: Integer): Integer => (row?.length ?? -1) + index
+function test = () => {
+	mutable rows = [[[1, 2, 3]], [[4]]]
+	console.log(show(rows.get(0)?.get(0), advance(rows)))
+}
+test()

@@ -1,0 +1,16 @@
+type Ticket = { id: Integer, function destroy = (self) => console.log("drop", self.id) }
+async function make = (): Ticket => Ticket { id = 1 }
+async function launch = (): Task<Ticket> => {
+	let task = start make()
+	await Task.yield()
+	await Task.yield()
+	task
+}
+async function run = <Item>(builder: async () => Item) => {
+	let first = start builder()
+	let second = start builder()
+	second.cancel()
+	let outcomes = await Task.settled([first, second])
+	console.log("outcomes", outcomes.length)
+}
+await run(launch)

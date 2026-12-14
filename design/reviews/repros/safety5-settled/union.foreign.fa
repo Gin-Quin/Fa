@@ -1,0 +1,8 @@
+type Ticket = { id: Integer, function destroy = (self) => console.log("drop", self.id) }
+function make = (n: Integer): Ticket => Ticket { id = n }
+function generic = <Item>(builder: (Integer) => Item) => {
+	let owned: Item | Integer = builder(1)
+	console.log("held", owned is Integer)
+}
+generic(make)
+console.log("done")

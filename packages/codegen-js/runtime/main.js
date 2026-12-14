@@ -53,6 +53,10 @@ export function faExit(code) {
 	}
 }
 
+// @fa-helper faDropNone
+/** A shared no-op lets generic cleanup skip whole collections across modules. */
+export function faDropNone() {}
+
 // @fa-helper faIsError
 /**
  * Whether an exception is a Fa error: an instance of a member class of an

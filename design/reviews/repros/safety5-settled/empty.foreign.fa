@@ -1,0 +1,7 @@
+type Ticket = { id: Integer, function destroy = (self) => console.log("drop", self.id) }
+async function empty = <Item>(tasks: Array<Task<Item>>) => {
+	let outcomes = await Task.settled(tasks)
+	console.log("empty", outcomes.length)
+}
+let tasks: Array<Task<Ticket>> = []
+await empty<Ticket>(tasks)

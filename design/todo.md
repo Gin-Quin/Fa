@@ -8,13 +8,11 @@ Keep each issue with its expected behavior and reproduction. The queue sets prio
 
 The current alpha work covers memory safety, ownership, references, concurrency, cancellation and reactivity. Recheck dated reports against the current compiler. Track new blockers found during review alongside existing failures.
 
-**In progress** — [detached calls](#detached-calls-and-argument-lifetime), [task results and cancellation](#task-cleanup-and-conditional-values) and [observer captures](#reactive-reads-and-subscriptions).
-
-1. Fix [detached calls through function values](#detached-calls-and-argument-lifetime) and [async callback arity](#escaping-functions-and-stored-tasks) on LLVM.
-2. Release [discarded task results](#task-cleanup-and-conditional-values) and stop [cancelled tasks](#returned-tasks-and-cancellation) on JavaScript.
-3. Preserve [observer captures](#reactive-reads-and-subscriptions) through local functions and generic parameters.
-4. Keep [temporary providers](#moves-destruction-and-temporary-values) alive and check [optional arguments](#flow-checks-and-effect-paths).
-5. Track [writes through reactive aliases](#reactive-reads-and-subscriptions) and references through lazy callbacks.
+1. Keep [temporary providers](#moves-destruction-and-temporary-values) alive and release [argument temporaries](#writable-views-and-variadics) on error.
+2. Transfer [fields of fresh optional records](#moves-destruction-and-temporary-values) and borrow [optional receivers](#flow-checks-and-effect-paths) once.
+3. Check [lazy callback effects](#flow-checks-and-effect-paths) and [ownership through generics](#calls-callbacks-and-generic-lifetimes).
+4. Stop [owned tasks and pending observers](#reactive-reads-and-subscriptions) on cancellation.
+5. Propagate [writes through reactive aliases](#reactive-reads-and-subscriptions).
 
 **Current scope (owner, 2026-12-13).** Prioritize correctness, robustness and developer productivity. Measure changes to the development loop. Defer unrelated optimizations. Keep diagnostic information in [development and test builds](#5-fa-check-and-the-three-project-shapes).
 

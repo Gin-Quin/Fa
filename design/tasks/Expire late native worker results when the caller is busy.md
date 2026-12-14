@@ -3,6 +3,7 @@ status: todo
 priority: P1
 milestone: alpha
 area: Tasks
+depends-on: ["[[Keep native worker wake sources through cancellation]]"]
 tags: [tasks, native, concurrency, workers, cancellation]
 ---
 
@@ -13,3 +14,5 @@ tags: [tasks, native, concurrency, workers, cancellation]
 At `1a904fba1` the last job returns 1 and the next call sees 1. The caller cannot dispatch the timer for 500 ms. A completion posted after the deadline can win before that timer is handled. The same symptom occurred under Valgrind in [the worker pool fixture](../../packages/codegen-llvm/tests/programs/async-worker-pool.fa) at -O0.
 
 Determine the outcome from the job's execution interval. Discard a late result exactly once, preserve fresh state for the next job, and keep an on-time result even if the caller is busy. Check immediate queue reuse, shutdown, cancellation and pending shared waiters. Exercise completion on both sides of the deadline with deterministic synchronization. [The inverse JavaScript case](Keep%20timely%20JavaScript%20worker%20results%20when%20the%20caller%20is%20busy.md) uses the same program.
+
+Ensure replacement can make progress even while the submitter is blocked on a full queue or waiting for shutdown. Start the budget at actual execution. A completion on time must survive delay acquiring the pool lock. An expired worker must never dequeue a successor.

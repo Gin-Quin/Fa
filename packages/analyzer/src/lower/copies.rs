@@ -211,11 +211,13 @@ pub fn element_view(
 	let crate::analysis::Callee::Builtin(id) = analysis.call(n)?.callee else {
 		return None;
 	};
-	let View::Access { target, .. } = syntax::view(tree, callee) else {
-		return None;
-	};
 	let path = crate::builtins::get(id).path;
 	let (owner, method) = path.split_once('#')?;
+	let target = match syntax::view(tree, callee) {
+		View::Access { target, .. } => target,
+		View::OptionalAccess { target, .. } if matches!(method, "get" | "find") => target,
+		_ => return None,
+	};
 	if !matches!(
 		owner,
 		"Array"

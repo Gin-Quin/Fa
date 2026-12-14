@@ -1,0 +1,21 @@
+-- file: main.foreign.fa
+type Resource = {
+	value: Integer
+	function read = (self): Integer => self.value
+	function destroy = (self) => {}
+}
+function make = (value: Integer): Array<Resource> => [Resource { value }]
+function block = (n: Integer): Array<Array<Resource>> => [make(n), make(n + 10)]
+let kept = block(10).get(0)?.get(0) -- error: MEM002
+let found = block(10).get(0)?.find((item) => item.value > 0) -- error: MEM002
+console.log(kept?.value, found?.value)
+let named = block(10)
+use row = named.get(0)
+console.log("read", row?.get(0)?.read())
+type Maker = {
+	value: Integer
+	function get = (self): Resource? => Resource { value = self.value }
+}
+function factory = (): Maker? => Maker { value = 30 }
+let owned = factory()?.get()
+console.log("owned", owned?.value)

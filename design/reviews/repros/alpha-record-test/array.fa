@@ -1,0 +1,3 @@
+async function child = (): Void => { await Task.yield() }
+function show = (value: Array<Task<Void>> | Boolean) => console.log(value is Array<Task<Void>>)
+show([start child()])

@@ -1,0 +1,5 @@
+type Jobs = { start: Array<Array<Task<Void>>> }
+async function child = (): Void => { await Task.yield() }
+function show = (value: Jobs | Boolean) => console.log(value is Jobs)
+let item = Jobs { start = [[start child()]] }
+show(item)
